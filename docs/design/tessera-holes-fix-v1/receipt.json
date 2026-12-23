@@ -1,0 +1,106 @@
+{
+  "schema": "tessera-holes-fix-v1",
+  "date": "2026-12-21",
+  "command": "cargo run --release -p foreplay-render --example tessera_holes_fix -- --out <dir> --stacks 700 --slices 720 --width 1024 --height 576 --warmup-frames 3",
+  "adapter": {"name": "Apple M5", "backend": "Metal", "device_type": "IntegratedGpu", "is_hardware_accelerated_report": true},
+  "mesh": {
+    "kind": "deterministic procedural displaced UV-sphere (closed; not an authored asset)",
+    "stacks": 700, "slices": 720, "triangles": 1006560, "vertices": 505421,
+    "builder_ms": 11047.559, "lod_count": 4, "lod_cluster_counts": [7923, 4647, 4276, 4125], "lod_triangle_counts": [1006560, 585608, 537980, 518602],
+    "total_clusters": 20971, "dag_valid": true, "cluster_count": 20971, "edge_count": 16846, "root_count": 4125, "leaf_count": 7923
+  },
+  "work_item_capacity": {"legacy_payload_alias": 2048, "renderer_absolute_capacity": 4294836225, "note": "G3f removed the renderer work-item cap; the legacy 2048 is a payload-field width only"},
+  "primary_camera": {
+    "distance_m": 11.608, "near": 4.0628, "far": 26.118, "fov_y_deg": 40.0, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+    "eye": [0, 0, 11.608129501342773], "view_proj_cols": [1.545456051826477, 0, 0, 0, 0, 2.7474775314331055, 0, 0, 0, 0, -1.1842105388641357, -1, 0, 0, 8.935205459594727, 11.608129501342773]
+  },
+  "oracle": {
+    "flat_gpu_cull_equals_hierarchical_primary": true,
+    "primary": [
+      {"label": "backface_on", "cull_flags": 7, "flat_visible_draws": 1460, "flat_total_tested": 20971, "flat_culled_frustum": 6523, "flat_culled_backface": 10034, "flat_culled_lod": 2954, "hier_selected_clusters": 1460, "hier_selected_triangles": 186706, "hier_selected_by_lod": [1050, 76, 29, 305], "hier_nodes_visited": 12983, "hier_backface_culled_by_lod": [3209, 175, 71, 551], "sets_equal": true},
+      {"label": "no_backface", "cull_flags": 5, "flat_visible_draws": 5466, "flat_total_tested": 20971, "flat_culled_frustum": 6523, "flat_culled_backface": 0, "flat_culled_lod": 8982, "hier_selected_clusters": 5466, "hier_selected_triangles": 699392, "hier_selected_by_lod": [4259, 251, 100, 856], "hier_nodes_visited": 12983, "hier_backface_culled_by_lod": [0, 0, 0, 0], "sets_equal": true}
+    ],
+    "sweep_views": 50, "sweep_views_matching_flat_oracle": 50,
+    "sweep_note": "default frustum+backface+LOD flags, 50 cameras identical to tessera_dag_hierarchy"
+  },
+  "culler": {"init_ms": 316.468, "workgroup_count_per_cull": 328},
+  "renders": {
+    "backface_on_local_quant": {
+      "cull_flags": 7,
+      "selected_clusters": 1460, "selected_triangles": 186706,
+      "selected_by_lod": [1050, 76, 29, 305],
+      "work_item_count": 1460, "index_count": 560118,
+      "bridge_clusters_per_lod": [1050, 76, 29, 305], "bridge_ms": 82.757, "encoded_pool_headers": 1460,
+      "dispatch": {"clear": [9216, 1, 1], "raster": [1460, 1, 1], "finalize": [1, 1, 1], "shade": [128, 72, 1]},
+      "routing": {"sw_clusters_count": 1460, "hw_clusters_count": 0, "sw_triangles_count": 186706, "hw_triangles_count": 0, "sw_pixels_written": 399016, "culled_triangles_count": 48414, "contested_pixels_count": 193, "hw_queue_overflow_count": 0},
+      "hw_cluster_queue_len": 0,
+      "covered_pixels": 398823, "covered_fraction": 0.676173,
+      "covered_pixels_by_lod": [282672, 22947, 9447, 83757],
+      "covered_pixels_from_item_ge_2048": 0,
+      "invalid_work_item_pixels": 0,
+      "interior_hole_pixels": 373,
+      "interior_hole_pixels_legacy_covered": 373,
+      "interior_hole_pixels_legacy_outside": 0,
+      "hole_neighbour_work_item": {"same_work_item": 19, "different_work_item": 354, "other": 0},
+      "both_covered": 398820, "only_visbuf": 3, "only_legacy": 408, "mask_iou": 0.998971,
+      "depth_mean_abs_ndc": 0.0000061, "depth_p95_abs_ndc": 0.0000187, "depth_max_abs_ndc": 0.0006176,
+      "vram_compressed_geometry_bytes": 2394936, "vram_equivalent_uncompressed_bytes": 9205896,
+      "snapshot_bit_identical_second_frame": true,
+      "frame_png": "visbuf_backface_on_local_quant.png", "diff_png": "coverage_diff_backface_on_local_quant.png"
+    },
+    "no_backface_local_quant": {
+      "cull_flags": 5,
+      "selected_clusters": 5466, "selected_triangles": 699392,
+      "selected_by_lod": [4259, 251, 100, 856],
+      "work_item_count": 5466, "index_count": 2098176,
+      "bridge_clusters_per_lod": [4259, 251, 100, 856], "bridge_ms": 301.868, "encoded_pool_headers": 5466,
+      "dispatch": {"clear": [9216, 1, 1], "raster": [5466, 1, 1], "finalize": [1, 1, 1], "shade": [128, 72, 1]},
+      "routing": {"sw_clusters_count": 5466, "hw_clusters_count": 0, "sw_triangles_count": 699392, "hw_triangles_count": 0, "sw_pixels_written": 399013, "culled_triangles_count": 561100, "contested_pixels_count": 190, "hw_queue_overflow_count": 0},
+      "hw_cluster_queue_len": 0,
+      "covered_pixels": 398823, "covered_fraction": 0.676173,
+      "covered_pixels_by_lod": [282672, 22947, 9447, 83757],
+      "covered_pixels_from_item_ge_2048": 282672,
+      "invalid_work_item_pixels": 0,
+      "interior_hole_pixels": 373,
+      "interior_hole_pixels_legacy_covered": 373,
+      "interior_hole_pixels_legacy_outside": 0,
+      "hole_neighbour_work_item": {"same_work_item": 19, "different_work_item": 354, "other": 0},
+      "both_covered": 398820, "only_visbuf": 3, "only_legacy": 408, "mask_iou": 0.998971,
+      "depth_mean_abs_ndc": 0.0000061, "depth_p95_abs_ndc": 0.0000187, "depth_max_abs_ndc": 0.0006176,
+      "vram_compressed_geometry_bytes": 8880764, "vram_equivalent_uncompressed_bytes": 34123632,
+      "snapshot_bit_identical_second_frame": true,
+      "frame_png": "visbuf_no_backface_local_quant.png", "diff_png": "coverage_diff_no_backface_local_quant.png"
+    },
+    "backface_on_grid_snap": {
+      "cull_flags": 7,
+      "selected_clusters": 1460, "selected_triangles": 186706,
+      "selected_by_lod": [1050, 76, 29, 305],
+      "work_item_count": 1460, "index_count": 560118,
+      "bridge_clusters_per_lod": [1050, 76, 29, 305], "bridge_ms": 25.228, "encoded_pool_headers": 1460,
+      "dispatch": {"clear": [9216, 1, 1], "raster": [1460, 1, 1], "finalize": [1, 1, 1], "shade": [128, 72, 1]},
+      "routing": {"sw_clusters_count": 1460, "hw_clusters_count": 0, "sw_triangles_count": 186706, "hw_triangles_count": 0, "sw_pixels_written": 399234, "culled_triangles_count": 48437, "contested_pixels_count": 0, "hw_queue_overflow_count": 0},
+      "hw_cluster_queue_len": 0,
+      "covered_pixels": 399234, "covered_fraction": 0.676870,
+      "covered_pixels_by_lod": [282934, 22973, 9447, 83880],
+      "covered_pixels_from_item_ge_2048": 0,
+      "invalid_work_item_pixels": 0,
+      "interior_hole_pixels": 0,
+      "interior_hole_pixels_legacy_covered": 0,
+      "interior_hole_pixels_legacy_outside": 0,
+      "hole_neighbour_work_item": {"same_work_item": 0, "different_work_item": 0, "other": 0},
+      "both_covered": 399227, "only_visbuf": 7, "only_legacy": 1, "mask_iou": 0.999980,
+      "depth_mean_abs_ndc": 0.0000062, "depth_p95_abs_ndc": 0.0000154, "depth_max_abs_ndc": 0.0010263,
+      "vram_compressed_geometry_bytes": 2975388, "vram_equivalent_uncompressed_bytes": 9205896,
+      "snapshot_bit_identical_second_frame": true,
+      "frame_png": "visbuf_fixed_grid_snap.png", "diff_png": "coverage_diff_fixed_grid_snap.png"
+    }
+  },
+  "legacy_control": {"kind": "UnifiedSceneRenderer uncompressed full-LOD0 mesh, same camera/config", "used_hardware_gpu": true, "covered_pixels": 399228, "covered_fraction": 0.676860, "interior_hole_pixels": 0, "control_png": "legacy_control.png"},
+  "limitations": [
+    "Single backend/adapter (Apple M5 Metal) and a single procedural closed mesh/camera; the fix is validated on this hierarchy, not on authored assets.",
+    "Hierarchical traversal is still the CPU reference; the flat GPU cull is the selection oracle.",
+    "`HardwareCompressedVisBufRenderer` still uses per-cluster local 11-11-10 quantization through `TesseraDagVisBufSelection` unless the bridge uses global grid snap.",
+    "No GPU frame timing; NO steady-state draw loop / zero readback; CPU cut readback remains.",
+    "The legacy 2048 constant is a payload-field width, not a renderer limit (G3f); the no-backface control's 5,466 items are an actual dispatch, not arithmetic."
+  ]
+}

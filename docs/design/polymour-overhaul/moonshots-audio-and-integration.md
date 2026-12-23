@@ -1,0 +1,41 @@
+# Audio and cross-system realism experiments
+
+These 24 proposals use the owner systems in the [procedural overhaul](README.md). Numerical thresholds are proposed for the named fixtures. Pin inputs and hardware and record the cost of each added stage.
+
+## PMS and scene acoustics
+
+Start with the existing [modal graph](../../../crates/foreplay-audio/src/modal_graph.rs), [fluid audio bridge](../../../crates/foreplay-audio/src/fluid_flux_audio.rs), and [acoustic ray tracing](../../../crates/foreplay-audio/src/acoustic_raytrace.rs). Keep each event attributable to a scene object and physical input revision.
+
+| # | Experiment | Pass condition |
+| --- | --- | --- |
+| 1 | **Surf tone from measured state.** Map wave-inflection, air entrainment and foam persistence to separate modal and turbulent source envelopes. Maintain sources in fixed spatial patches as waves pass. | On three filmed Surf Cove impacts, audio onset remains within 40 ms of projected impact and band-energy peaks follow the observed wave grouping. |
+| 2 | **Dry-to-wet footsteps.** Feed shoe stiffness, contact speed and surface wetness into impulse and grit layers. Use contact ID to preserve variation between left and right feet. | In level-matched blind clips, listeners order dry, damp and puddled surfaces correctly at least 80% of the time. |
+| 3 | **Leaf rustle from collisions.** Use active branch velocity and contact density to activate a small modal bank, with exposed thin leaves and stems weighted separately. | Two held-out gusts preserve rustle onset within 80 ms and sound decays smoothly through the zero-wind transition. |
+| 4 | **Rain on canopy and open ground.** Split upper and lower emitters using canopy transmittance and drop-size bins. Add delayed drips after rainfall stops. | Calibrated open and under-tree clips match broad spectral levels within 3 dB across three octave bands and distinguish decay durations. |
+| 5 | **Tire texture with speed and slip.** Drive tread interactions from contact patches, measured road microtexture, load and slip angle. | In five same-car recordings, speed ordering and onset of scrubbing match the source control. Sustained turns show no repeated event-ID pattern. |
+| 6 | **Rock fracture material signatures.** Map failed constraint energy and fragment contact timing to modal body frequencies and debris noise. | Held-out stone and wood impact clips retain distinguishable spectra and total event loudness follows a monotone input-energy sweep. |
+| 7 | **Portal acoustics through live terrain edits.** Use the committed cave graph and wet surface classes to update early reflections around a changed opening. | The same Rainline portal edit switches the sound and collider revision together. Early reflection delays agree with a ray oracle within 10 ms. |
+| 8 | **Waterfall reach as a source field.** Distribute bed impact, plunge pool and mist as separate emitters, with terrain occlusion and weather-dependent masking. | A pinned walking route changes apparent sound direction continuously. Measured attenuation along five markers agrees within 3 dB with the reference target. |
+| 9 | **Acoustic LOD of a living forest.** Merge distant plant sources using summed energy and directional moments, and hand off to explicit emitters near the listener. | A 25 m walk crosses two LOD bands with no short-time loudness jump greater than 1 dB or object-direction flip. |
+| 10 | **Anisotropic cloth sound with gait.** Separate bend, stretch and self-contact contributions and select a friction envelope from calibrated garment swatches. | Match three controlled garment moves within 2 frames for onset and distinguish dry from soaked cloth in listening tests. |
+| 11 | **Fit small procedural sound recipes offline.** Fit modal damping, diffusion and excitation against owned recordings, with parameter bounds and measured held-out error. | On unseen impulse and sustained textures, reduce log-spectral error by 20% versus the starting hand recipe while reporting recipe size. |
+| 12 | **Level-of-detail scene acoustics.** Combine explicit early rays with a compact late-tail descriptor for each boundary state. Transition on pose and door changes at the audio clock. | A live cave route sustains the baseline audio block time with zero underruns and matches measured early energy and late decay within declared error. |
+
+## Shared visual and physical diagnostics
+
+These experiments attach observable behavior to the same saved revision. Start with the current [verification status](verification-status.md) and the [Rainline portal receipt](../../trajectories/notes/2026-12-20T04-26-30Z_foreplay_rainline_fscn_navigation_stacked_neptune.md).
+
+| # | Experiment | Pass condition |
+| --- | --- | --- |
+| 1 | **Proof camera and clock recording.** Save view, projection, shutter, simulation tick, weather and adapter with the named capture. | One command reproduces shots at three pinned Surf Cove phases. It fails clearly when the requested tick or revision is missing. |
+| 2 | **Shared surface-age field.** Record time since wetting, loading or exposure on named surfaces, and let lighting, drainage and audio query it. | In a replayed drizzle, sand darkening, foam recession and audio follow ordered field transitions and agree with the recorded wetting tick. |
+| 3 | **Visible-to-collider silhouette check.** Project supporting geometry and cooked collision boundaries into the owning camera and report signed separation. | A driving replay identifies every intentional curb, rock and ditch discrepancy larger than a 2 cm supported-surface threshold. |
+| 4 | **Field ownership overlay.** Show which terrain, plant, road, water and animation revision each object reads, with expired values flagged. | A rejected staged edit leaves every consumer on its last accepted revision. A valid fixture update shows no mixed revisions. |
+| 5 | **Cross-domain impulse tracing.** Give each discrete event a shared ID and record energy estimates at collision, water, particles, deformation and sound. | All visible or audible secondary effects in a rock-impact clip resolve to one parent event and carry bounded attenuation. |
+| 6 | **Matched reference tile strip.** Record small material, lighting and contact specimens under several camera angles and multiple time steps. | CI locates a seeded failure to the correct material and pass with a pinned comparison mask and reproducible images. |
+| 7 | **Wet appearance as a constrained parameter fit.** Estimate roughness, normal detail and tint from owned wet/dry captures and keep flow conditions as calibration inputs. | On held-out rim light, reduce difference in protected highlight regions while preserving silhouette and dry diffuse appearance within 5%. |
+| 8 | **Budget by screen-space risk.** Pin contact points, wave edges and expressive facial areas. Spend solve and shading resolution where the relevant projected errors grow. | Fixed-route footage is within 2 px at pinned salient edges while the baseline p95 GPU interval falls. |
+| 9 | **Canonical sensor-equipped fixtures.** Equip one plant, shore transect, rock and animated character with stable landmark and force-sampling coordinates. | Reopening or recooking every fixture preserves coordinate ownership and every measured sample maps to an explicit provenance record. |
+| 10 | **Multi-clock replay barrier.** Sample a shared deterministic event between fixed simulation, animation, render and audio rates with interpolation chosen by data type. | 30/60/120 Hz visual rates hold identical discrete event order and expression extrema within one source simulation tick. |
+| 11 | **Affect only the local world.** Compare dirty region and output revision per dependent consumer when an artist moves one rock or ditch edge. | Collision, runoff, flora, foliage audio and lighting match the full-rebuild oracle in the affected region. Tiles outside the dependency halo remain byte-stable. |
+| 12 | **Compare quality, cost and iteration together.** Build a small owned benchmark set with captured input bytes, cold cook, edit-to-preview, edit-to-play and runtime costs. | Publish matched runs across the named CPU/GPU targets with quality/error thresholds fixed before comparison and attributable per-pass results. |

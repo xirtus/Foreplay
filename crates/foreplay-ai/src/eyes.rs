@@ -342,8 +342,7 @@ fn evaluate_single_point(
                 };
                 (z, 1.0, rf, 1.0 + 0.05 * speed)
             } else if angle <= peripheral_fov && dist <= config.peripheral_range {
-                let rf =
-                    (1.0 - 0.75 * (dist / config.peripheral_range.max(1e-4))).clamp(0.15, 1.0);
+                let rf = (1.0 - 0.75 * (dist / config.peripheral_range.max(1e-4))).clamp(0.15, 1.0);
                 let peripheral_base =
                     (config.peripheral_acuity + speed * config.motion_peripheral_boost).min(1.0);
                 let z = if is_shadow {
@@ -363,13 +362,9 @@ fn evaluate_single_point(
         1.0
     };
 
-    let score = (base_acuity
-        * range_factor
-        * illum_mult
-        * crouch_stance_mult
-        * motion_mult
-        * shadow_scale)
-        .clamp(0.0, 1.0);
+    let score =
+        (base_acuity * range_factor * illum_mult * crouch_stance_mult * motion_mult * shadow_scale)
+            .clamp(0.0, 1.0);
 
     Some((zone, score, dist))
 }
@@ -604,8 +599,9 @@ impl GazeController {
             } => {
                 let yaw = half_angle_radians * (self.elapsed_secs * frequency_hz * TAU).sin();
                 let pitch = pitch_radians.clamp(-self.max_pitch_radians, self.max_pitch_radians);
-                let dir =
-                    fwd * (pitch.cos() * yaw.cos()) + right * (pitch.cos() * yaw.sin()) + local_up * pitch.sin();
+                let dir = fwd * (pitch.cos() * yaw.cos())
+                    + right * (pitch.cos() * yaw.sin())
+                    + local_up * pitch.sin();
                 (dir.normalize(), self.turn_rate_rad_per_sec)
             }
             GazeMode::SaccadeSequence { fixations } => {
@@ -699,7 +695,11 @@ mod tests {
 
         // At 50 degrees off-axis and 10m away (inside peripheral cone <= 70 deg, <= 14m):
         // Stationary crouched target in dim light falls below threshold, while sprinting stands out!
-        let dir_50 = Vec3::new(50.0_f32.to_radians().sin(), 0.0, -50.0_f32.to_radians().cos());
+        let dir_50 = Vec3::new(
+            50.0_f32.to_radians().sin(),
+            0.0,
+            -50.0_f32.to_radians().cos(),
+        );
         let mut stealth_peripheral = EyeTargetObservation::new(EntityId(2), dir_50 * 10.0);
         stealth_peripheral.crouching = true;
         stealth_peripheral.illumination = 0.6;

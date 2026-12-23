@@ -276,6 +276,7 @@ struct Cover {
     near: Option<Cell>,
     sets: [Vec<Point>; BATCHES],
     active: Vec<Point>,
+    scratch_plots: Vec<Vec3>,
 }
 impl Cover {
     fn mount(game: &Campaign, archive: &std::path::Path) -> Result<Self, String> {
@@ -310,6 +311,7 @@ impl Cover {
             near: None,
             sets: std::array::from_fn(|_| Vec::new()),
             active: Vec::new(),
+            scratch_plots: Vec::new(),
         })
     }
     fn refresh(&mut self, floor: &Ground, water: f32, eye: Vec3) -> Result<(), String> {
@@ -369,10 +371,16 @@ impl Cover {
                 self.sets[lod].push(t);
             }
         }
-        let plots: Vec<_> = game.field_sites().map(|s| s.position).collect();
+        self.scratch_plots.clear();
+        self.scratch_plots
+            .extend(game.field_sites().map(|s| s.position));
         for &(kind, t) in self.field.values().chain(self.fringe.values()).flatten() {
             let at = position(&t);
-            if plots.iter().any(|p| p.distance_squared(at) < 1.65) {
+            if self
+                .scratch_plots
+                .iter()
+                .any(|p| p.distance_squared(at) < 1.65)
+            {
                 continue;
             }
             let d = eye.distance_squared(at);

@@ -242,9 +242,9 @@ impl PopulationZone {
         match self {
             Self::CoastalBay => "Coastal Bay",
             Self::WaterfallCliff => "Waterfall Cliff",
-            Self::VoyagerArena => "Voyager Tactical Arena",
-            Self::CitySampleHighway => "CitySample Highway",
-            Self::XTrickyPeak => "X-Tricky Alpine Peak",
+            Self::VoyagerArena => "Sisko Tactical Arena",
+            Self::CitySampleHighway => "Coastal Highway",
+            Self::XTrickyPeak => "Alpine Peak",
             Self::SkatePlaza => "Coastal Skate Plaza",
         }
     }
@@ -660,8 +660,9 @@ impl FloatingPropSpec {
     pub fn bob_height(&self, time_s: f32) -> f32 {
         let t = sanitize_finite(time_s, 0.0);
         let primary = (t * self.bob_freq_rad_s + self.phase_rad).sin() * self.bob_amplitude_m;
-        let chop =
-            (t * self.bob_freq_rad_s * 1.73 + self.phase_rad * 1.37).cos() * self.bob_amplitude_m * 0.28;
+        let chop = (t * self.bob_freq_rad_s * 1.73 + self.phase_rad * 1.37).cos()
+            * self.bob_amplitude_m
+            * 0.28;
         primary + chop
     }
 
@@ -926,12 +927,7 @@ pub struct PopulationSummary {
 /// Standalone wave bobbing helper (`y_offset` in meters) matching [`FloatingPropSpec::bob_height`].
 #[inline]
 #[must_use]
-pub fn wave_bob_height(
-    time_s: f32,
-    phase_rad: f32,
-    amplitude_m: f32,
-    freq_rad_s: f32,
-) -> f32 {
+pub fn wave_bob_height(time_s: f32, phase_rad: f32, amplitude_m: f32, freq_rad_s: f32) -> f32 {
     let t = sanitize_finite(time_s, 0.0);
     let primary = (t * freq_rad_s + phase_rad).sin() * amplitude_m;
     let chop = (t * freq_rad_s * 1.73 + phase_rad * 1.37).cos() * amplitude_m * 0.28;
@@ -1026,7 +1022,11 @@ pub fn is_road_or_track_corridor(x: f32, z: f32) -> bool {
     if (3.8..=11.0).contains(&u) && (-23.0..=0.5).contains(&w) {
         return true;
     }
-    if dist_xz_sq([x, z], [WATERFALL_PLUNGE_ORIGIN[0], WATERFALL_PLUNGE_ORIGIN[2]]) <= 10.0 * 10.0 {
+    if dist_xz_sq(
+        [x, z],
+        [WATERFALL_PLUNGE_ORIGIN[0], WATERFALL_PLUNGE_ORIGIN[2]],
+    ) <= 10.0 * 10.0
+    {
         return true;
     }
 
@@ -1040,7 +1040,7 @@ pub fn is_road_or_track_corridor(x: f32, z: f32) -> bool {
         return true;
     }
 
-    // 8. X-Tricky Alpine Peak downhill ski run & kicker chute.
+    // 8. Alpine Peak downhill ski run & kicker chute.
     let xtr_dx = x - XTRICKY_PEAK_ORIGIN[0];
     let xtr_dz = z - XTRICKY_PEAK_ORIGIN[2];
     let dn_len = (0.24_f32 * 0.24 + 0.97 * 0.97).sqrt();
@@ -1107,7 +1107,8 @@ pub fn default_island_height(x: f32, z: f32) -> f32 {
     }
 
     // 2. CitySampleHighway asphalt deck (~8.0 m).
-    let hwy_d = ((x - CITY_HIGHWAY_ORIGIN[0]).powi(2) + (z - CITY_HIGHWAY_ORIGIN[2]).powi(2)).sqrt();
+    let hwy_d =
+        ((x - CITY_HIGHWAY_ORIGIN[0]).powi(2) + (z - CITY_HIGHWAY_ORIGIN[2]).powi(2)).sqrt();
     if hwy_d < 78.0 {
         let t = 1.0 - smoothstep(58.0, 78.0, hwy_d);
         base_y = base_y + (8.0 - base_y) * t;
@@ -1301,17 +1302,7 @@ where
                     let fpitch = self.rng.range(-0.06, 0.06);
                     let froll = self.rng.range(-0.06, 0.06);
                     self.try_push_static(
-                        fx,
-                        fz,
-                        1.15,
-                        override_y,
-                        kind,
-                        zone,
-                        fyaw,
-                        fpitch,
-                        froll,
-                        f_scale,
-                        f_tint,
+                        fx, fz, 1.15, override_y, kind, zone, fyaw, fpitch, froll, f_scale, f_tint,
                     );
                 }
             }
@@ -1329,17 +1320,7 @@ where
             let fpitch = self.rng.range(-0.05, 0.05);
             let froll = self.rng.range(-0.05, 0.05);
             if self.try_push_static(
-                fx,
-                fz,
-                1.25,
-                override_y,
-                kind,
-                zone,
-                fyaw,
-                fpitch,
-                froll,
-                f_scale,
-                None,
+                fx, fz, 1.25, override_y, kind, zone, fyaw, fpitch, froll, f_scale, None,
             ) {
                 placed_loose += 1;
             }
@@ -1377,7 +1358,9 @@ impl FernbankWorldPopulation {
     /// analytical island topography (`default_island_height`).
     #[must_use]
     pub fn generate(seed: u64, water_surface_y: f32) -> Self {
-        Self::generate_with_terrain(seed, water_surface_y, |x, z| Some(default_island_height(x, z)))
+        Self::generate_with_terrain(seed, water_surface_y, |x, z| {
+            Some(default_island_height(x, z))
+        })
     }
 
     /// Generate the complete Fernbank world population snapped to a live terrain height sampler
@@ -1387,11 +1370,7 @@ impl FernbankWorldPopulation {
     ///   `terrain < water_surface_y + WATER_CLEARANCE_MARGIN_M` or inside road/track corridors.
     /// - Anchored vessels, buoys, and floaties are placed only where seabed depth is at least
     ///   `DEEP_WATER_MIN_DEPTH_M` below `water_surface_y`.
-    pub fn generate_with_terrain<F>(
-        seed: u64,
-        water_surface_y: f32,
-        terrain_height_at: F,
-    ) -> Self
+    pub fn generate_with_terrain<F>(seed: u64, water_surface_y: f32, terrain_height_at: F) -> Self
     where
         F: FnMut(f32, f32) -> Option<f32>,
     {
@@ -1421,12 +1400,48 @@ impl FernbankWorldPopulation {
         let ltz = dnx;
 
         let skate_spots = [
-            ([-109.6, 6.0, -128.0], CookedPropKind::Skate3CarbonSkateboard, 0.42, 0.0, 0.0),
-            ([-110.2, 6.0, -126.2], CookedPropKind::Skate3Longboard, -0.25, 0.18, 0.0),
-            ([-80.2, 6.0, -129.5], CookedPropKind::Skate3CarbonSkateboard, 1.10, 0.0, 0.0),
-            ([-79.8, 6.0, -124.0], CookedPropKind::Skate3Longboard, -0.85, 0.0, 0.0),
-            ([-109.5, 6.0, -135.5], CookedPropKind::Skate3CarbonSkateboard, 2.05, 0.0, 0.15),
-            ([-80.4, 6.0, -136.0], CookedPropKind::Skate3Longboard, -2.10, 0.0, 0.0),
+            (
+                [-109.6, 6.0, -128.0],
+                CookedPropKind::Skate3CarbonSkateboard,
+                0.42,
+                0.0,
+                0.0,
+            ),
+            (
+                [-110.2, 6.0, -126.2],
+                CookedPropKind::Skate3Longboard,
+                -0.25,
+                0.18,
+                0.0,
+            ),
+            (
+                [-80.2, 6.0, -129.5],
+                CookedPropKind::Skate3CarbonSkateboard,
+                1.10,
+                0.0,
+                0.0,
+            ),
+            (
+                [-79.8, 6.0, -124.0],
+                CookedPropKind::Skate3Longboard,
+                -0.85,
+                0.0,
+                0.0,
+            ),
+            (
+                [-109.5, 6.0, -135.5],
+                CookedPropKind::Skate3CarbonSkateboard,
+                2.05,
+                0.0,
+                0.15,
+            ),
+            (
+                [-80.4, 6.0, -136.0],
+                CookedPropKind::Skate3Longboard,
+                -2.10,
+                0.0,
+                0.0,
+            ),
         ];
         for (pos, kind, yaw, pitch, roll) in skate_spots {
             ctx.try_push_static(
@@ -1503,21 +1518,126 @@ impl FernbankWorldPopulation {
         }
 
         let crowd_placements: &[(CookedPropKind, PopulationZone, f32, f32, f32, Option<f32>)] = &[
-            (CookedPropKind::SwimmerRigged, PopulationZone::CoastalBay, 224.0, -30.5, -1.4, None),
-            (CookedPropKind::SwimmerRigged, PopulationZone::CoastalBay, 222.5, 25.0, -1.6, None),
-            (CookedPropKind::HawaiianShirtManRig, PopulationZone::CoastalBay, 219.0, -22.0, 1.2, None),
-            (CookedPropKind::CasualWomanRigged, PopulationZone::CoastalBay, 218.2, -20.5, -1.8, None),
-            (CookedPropKind::DvaWaveracer, PopulationZone::CoastalBay, 218.5, -16.0, -0.6, None),
-            (CookedPropKind::SwimmerRigged, PopulationZone::CoastalBay, -14.5, -177.0, 2.8, None),
-            (CookedPropKind::SwimmerRigged, PopulationZone::CoastalBay, 43.0, -204.5, 3.0, None),
-            (CookedPropKind::HawaiianShirtManRig, PopulationZone::CoastalBay, 32.0, -196.0, 0.4, None),
-            (CookedPropKind::RetroRunnerRigged, PopulationZone::CoastalBay, 10.0, -175.0, -1.1, None),
-            (CookedPropKind::HawaiianShirtManRig, PopulationZone::CoastalBay, -16.0, 8.0, 0.8, None),
-            (CookedPropKind::CasualWomanRigged, PopulationZone::CoastalBay, 18.0, -8.0, -0.5, None),
-            (CookedPropKind::AthleticManRigged, PopulationZone::CoastalBay, -32.0, 24.0, 1.5, None),
-            (CookedPropKind::TraditionalRobedRigged, PopulationZone::CoastalBay, -59.5, 134.0, 1.4, None),
-            (CookedPropKind::CasualWomanRigged, PopulationZone::CoastalBay, -34.0, 146.0, -1.2, None),
-            (CookedPropKind::HawaiianShirtManRig, PopulationZone::CoastalBay, -42.0, 162.0, 0.2, None),
+            (
+                CookedPropKind::SwimmerRigged,
+                PopulationZone::CoastalBay,
+                224.0,
+                -30.5,
+                -1.4,
+                None,
+            ),
+            (
+                CookedPropKind::SwimmerRigged,
+                PopulationZone::CoastalBay,
+                222.5,
+                25.0,
+                -1.6,
+                None,
+            ),
+            (
+                CookedPropKind::HawaiianShirtManRig,
+                PopulationZone::CoastalBay,
+                219.0,
+                -22.0,
+                1.2,
+                None,
+            ),
+            (
+                CookedPropKind::CasualWomanRigged,
+                PopulationZone::CoastalBay,
+                218.2,
+                -20.5,
+                -1.8,
+                None,
+            ),
+            (
+                CookedPropKind::DvaWaveracer,
+                PopulationZone::CoastalBay,
+                218.5,
+                -16.0,
+                -0.6,
+                None,
+            ),
+            (
+                CookedPropKind::SwimmerRigged,
+                PopulationZone::CoastalBay,
+                -14.5,
+                -177.0,
+                2.8,
+                None,
+            ),
+            (
+                CookedPropKind::SwimmerRigged,
+                PopulationZone::CoastalBay,
+                43.0,
+                -204.5,
+                3.0,
+                None,
+            ),
+            (
+                CookedPropKind::HawaiianShirtManRig,
+                PopulationZone::CoastalBay,
+                32.0,
+                -196.0,
+                0.4,
+                None,
+            ),
+            (
+                CookedPropKind::RetroRunnerRigged,
+                PopulationZone::CoastalBay,
+                10.0,
+                -175.0,
+                -1.1,
+                None,
+            ),
+            (
+                CookedPropKind::HawaiianShirtManRig,
+                PopulationZone::CoastalBay,
+                -16.0,
+                8.0,
+                0.8,
+                None,
+            ),
+            (
+                CookedPropKind::CasualWomanRigged,
+                PopulationZone::CoastalBay,
+                18.0,
+                -8.0,
+                -0.5,
+                None,
+            ),
+            (
+                CookedPropKind::AthleticManRigged,
+                PopulationZone::CoastalBay,
+                -32.0,
+                24.0,
+                1.5,
+                None,
+            ),
+            (
+                CookedPropKind::TraditionalRobedRigged,
+                PopulationZone::CoastalBay,
+                -59.5,
+                134.0,
+                1.4,
+                None,
+            ),
+            (
+                CookedPropKind::CasualWomanRigged,
+                PopulationZone::CoastalBay,
+                -34.0,
+                146.0,
+                -1.2,
+                None,
+            ),
+            (
+                CookedPropKind::HawaiianShirtManRig,
+                PopulationZone::CoastalBay,
+                -42.0,
+                162.0,
+                0.2,
+                None,
+            ),
             (
                 CookedPropKind::TraditionalRobedRigged,
                 PopulationZone::WaterfallCliff,
@@ -1534,12 +1654,54 @@ impl FernbankWorldPopulation {
                 -2.6,
                 Some(36.0),
             ),
-            (CookedPropKind::AndreasXirtus, PopulationZone::SkatePlaza, -109.8, -124.0, 1.5, Some(6.0)),
-            (CookedPropKind::AndreasGraphene, PopulationZone::SkatePlaza, -80.2, -127.0, -1.5, Some(6.0)),
-            (CookedPropKind::IanCrossland, PopulationZone::SkatePlaza, -109.5, -132.5, 1.3, Some(6.0)),
-            (CookedPropKind::RetroRunnerRigged, PopulationZone::SkatePlaza, -80.4, -121.5, -1.7, Some(6.0)),
-            (CookedPropKind::AndreasXirtus, PopulationZone::CitySampleHighway, -143.5, 102.0, -1.5, None),
-            (CookedPropKind::AthleticManRigged, PopulationZone::CitySampleHighway, -176.5, 104.0, 1.5, None),
+            (
+                CookedPropKind::AndreasXirtus,
+                PopulationZone::SkatePlaza,
+                -109.8,
+                -124.0,
+                1.5,
+                Some(6.0),
+            ),
+            (
+                CookedPropKind::AndreasGraphene,
+                PopulationZone::SkatePlaza,
+                -80.2,
+                -127.0,
+                -1.5,
+                Some(6.0),
+            ),
+            (
+                CookedPropKind::IanCrossland,
+                PopulationZone::SkatePlaza,
+                -109.5,
+                -132.5,
+                1.3,
+                Some(6.0),
+            ),
+            (
+                CookedPropKind::RetroRunnerRigged,
+                PopulationZone::SkatePlaza,
+                -80.4,
+                -121.5,
+                -1.7,
+                Some(6.0),
+            ),
+            (
+                CookedPropKind::AndreasXirtus,
+                PopulationZone::CitySampleHighway,
+                -143.5,
+                102.0,
+                -1.5,
+                None,
+            ),
+            (
+                CookedPropKind::AthleticManRigged,
+                PopulationZone::CitySampleHighway,
+                -176.5,
+                104.0,
+                1.5,
+                None,
+            ),
             (
                 CookedPropKind::DvaWaveracer,
                 PopulationZone::XTrickyPeak,
@@ -1576,55 +1738,94 @@ impl FernbankWorldPopulation {
         ];
 
         for &(kind, zone, cx, cz, yaw, ov_y) in crowd_placements {
-            ctx.try_push_static(
-                cx,
-                cz,
-                1.0,
-                ov_y,
-                kind,
-                zone,
-                yaw,
-                0.0,
-                0.0,
-                1.0,
-                None,
-            );
+            ctx.try_push_static(cx, cz, 1.0, ov_y, kind, zone, yaw, 0.0, 0.0, 1.0, None);
         }
 
         let parked_vehicles: &[(CookedPropKind, PopulationZone, f32, f32, f32)] = &[
-            (CookedPropKind::CityDodgeChallenger, PopulationZone::CitySampleHighway, -142.0, 96.0, 0.08),
-            (CookedPropKind::CityBmw1m, PopulationZone::CitySampleHighway, -142.0, 118.0, -0.05),
-            (CookedPropKind::CityFutureMotorbike, PopulationZone::CitySampleHighway, -177.5, 96.0, 0.25),
-            (CookedPropKind::CityFutureMotorbike, PopulationZone::CitySampleHighway, -177.5, 100.0, 0.15),
-            (CookedPropKind::CityGuntruck, PopulationZone::VoyagerArena, 123.5, -62.0, FRAC_PI_4),
-            (CookedPropKind::CityGuntruck, PopulationZone::VoyagerArena, 158.5, -54.0, -FRAC_PI_4),
-            (CookedPropKind::CityBmw1m, PopulationZone::SkatePlaza, -114.0, -112.0, 0.65),
-            (CookedPropKind::CityFutureMotorbike, PopulationZone::SkatePlaza, -75.5, -124.0, -0.55),
+            (
+                CookedPropKind::CityDodgeChallenger,
+                PopulationZone::CitySampleHighway,
+                -142.0,
+                96.0,
+                0.08,
+            ),
+            (
+                CookedPropKind::CityBmw1m,
+                PopulationZone::CitySampleHighway,
+                -142.0,
+                118.0,
+                -0.05,
+            ),
+            (
+                CookedPropKind::CityFutureMotorbike,
+                PopulationZone::CitySampleHighway,
+                -177.5,
+                96.0,
+                0.25,
+            ),
+            (
+                CookedPropKind::CityFutureMotorbike,
+                PopulationZone::CitySampleHighway,
+                -177.5,
+                100.0,
+                0.15,
+            ),
+            (
+                CookedPropKind::CityGuntruck,
+                PopulationZone::VoyagerArena,
+                123.5,
+                -62.0,
+                FRAC_PI_4,
+            ),
+            (
+                CookedPropKind::CityGuntruck,
+                PopulationZone::VoyagerArena,
+                158.5,
+                -54.0,
+                -FRAC_PI_4,
+            ),
+            (
+                CookedPropKind::CityBmw1m,
+                PopulationZone::SkatePlaza,
+                -114.0,
+                -112.0,
+                0.65,
+            ),
+            (
+                CookedPropKind::CityFutureMotorbike,
+                PopulationZone::SkatePlaza,
+                -75.5,
+                -124.0,
+                -0.55,
+            ),
         ];
         for &(kind, zone, vx, vz, yaw) in parked_vehicles {
-            ctx.try_push_static(
-                vx,
-                vz,
-                3.2,
-                None,
-                kind,
-                zone,
-                yaw,
-                0.0,
-                0.0,
-                1.0,
-                None,
-            );
+            ctx.try_push_static(vx, vz, 3.2, None, kind, zone, yaw, 0.0, 0.0, 1.0, None);
         }
 
         // Voyager Arena side armory racks (south of Waterfall gorge, flanking the proving ground!).
         let armory_props: &[(CookedPropKind, f32, f32, f32)] = &[
             (CookedPropKind::VoyagerUrgiCarbine, 126.5, -74.0, FRAC_PI_2),
             (CookedPropKind::VoyagerSniperRifle, 126.5, -71.5, FRAC_PI_2),
-            (CookedPropKind::VoyagerBenelliShotgun, 126.5, -69.0, FRAC_PI_2),
+            (
+                CookedPropKind::VoyagerBenelliShotgun,
+                126.5,
+                -69.0,
+                FRAC_PI_2,
+            ),
             (CookedPropKind::VoyagerMp7Smg, 126.5, -66.5, FRAC_PI_2),
-            (CookedPropKind::VoyagerPaintballCarbine, 155.5, -62.0, -FRAC_PI_2),
-            (CookedPropKind::VoyagerRpg7Launcher, 155.5, -59.5, -FRAC_PI_2),
+            (
+                CookedPropKind::VoyagerPaintballCarbine,
+                155.5,
+                -62.0,
+                -FRAC_PI_2,
+            ),
+            (
+                CookedPropKind::VoyagerRpg7Launcher,
+                155.5,
+                -59.5,
+                -FRAC_PI_2,
+            ),
             (CookedPropKind::VoyagerProximityMine, 155.5, -57.0, 0.0),
         ];
         for &(kind, ax, az, yaw) in armory_props {
@@ -1653,16 +1854,76 @@ impl FernbankWorldPopulation {
         ];
 
         // 1. East Beach Dunes & Coastal Bay Headland.
-        ctx.scatter_grove_patch(PopulationZone::CoastalBay, 198.0, 228.0, -95.0, 85.0, 18, 3, 24, None);
+        ctx.scatter_grove_patch(
+            PopulationZone::CoastalBay,
+            198.0,
+            228.0,
+            -95.0,
+            85.0,
+            18,
+            3,
+            24,
+            None,
+        );
         // 2. North-West Shoreline Dunes & Harbor Promenade.
-        ctx.scatter_grove_patch(PopulationZone::CoastalBay, -65.0, 70.0, -188.0, -140.0, 14, 3, 22, None);
+        ctx.scatter_grove_patch(
+            PopulationZone::CoastalBay,
+            -65.0,
+            70.0,
+            -188.0,
+            -140.0,
+            14,
+            3,
+            22,
+            None,
+        );
         // 3. Central Bay Headland & Village River North/South Banks.
-        ctx.scatter_grove_patch(PopulationZone::CoastalBay, -105.0, 35.0, 15.0, 27.5, 10, 3, 20, None);
-        ctx.scatter_grove_patch(PopulationZone::CoastalBay, -105.0, 35.0, 52.5, 68.0, 10, 3, 20, None);
+        ctx.scatter_grove_patch(
+            PopulationZone::CoastalBay,
+            -105.0,
+            35.0,
+            15.0,
+            27.5,
+            10,
+            3,
+            20,
+            None,
+        );
+        ctx.scatter_grove_patch(
+            PopulationZone::CoastalBay,
+            -105.0,
+            35.0,
+            52.5,
+            68.0,
+            10,
+            3,
+            20,
+            None,
+        );
         // Framing around CoastalBay overlook ridge (strictly outside 12m spawn clear zone).
-        ctx.scatter_grove_patch(PopulationZone::CoastalBay, -48.0, 48.0, -56.0, -12.0, 8, 3, 16, None);
+        ctx.scatter_grove_patch(
+            PopulationZone::CoastalBay,
+            -48.0,
+            48.0,
+            -56.0,
+            -12.0,
+            8,
+            3,
+            16,
+            None,
+        );
         // 4. Village Sanctuary & Path Borders (`LI_HyperVillage_Example` at [-46.8, 135.1]).
-        ctx.scatter_grove_patch(PopulationZone::CoastalBay, -84.0, 24.0, 106.0, 167.0, 10, 3, 22, None);
+        ctx.scatter_grove_patch(
+            PopulationZone::CoastalBay,
+            -84.0,
+            24.0,
+            106.0,
+            167.0,
+            10,
+            3,
+            22,
+            None,
+        );
 
         // 5. Waterfall Cliff Gorge Rim (upper basalt flanks at y ~36.0m + lower plunge pool shore).
         for side in [-1.0_f32, 1.0_f32] {
@@ -1704,19 +1965,89 @@ impl FernbankWorldPopulation {
             }
         }
         // Lower plunge pool volcanic boulder shore (`158..182, -98..-58`).
-        ctx.scatter_grove_patch(PopulationZone::WaterfallCliff, 158.0, 182.0, -98.0, -58.0, 5, 3, 14, None);
+        ctx.scatter_grove_patch(
+            PopulationZone::WaterfallCliff,
+            158.0,
+            182.0,
+            -98.0,
+            -58.0,
+            5,
+            3,
+            14,
+            None,
+        );
 
         // 6. Voyager Arena Perimeter Scrub (outside firing lane `[129..153.5, -96.5..-32]`).
-        ctx.scatter_grove_patch(PopulationZone::VoyagerArena, 116.0, 128.0, -94.0, -38.0, 4, 2, 10, None);
-        ctx.scatter_grove_patch(PopulationZone::VoyagerArena, 154.5, 168.0, -94.0, -38.0, 4, 2, 10, None);
+        ctx.scatter_grove_patch(
+            PopulationZone::VoyagerArena,
+            116.0,
+            128.0,
+            -94.0,
+            -38.0,
+            4,
+            2,
+            10,
+            None,
+        );
+        ctx.scatter_grove_patch(
+            PopulationZone::VoyagerArena,
+            154.5,
+            168.0,
+            -94.0,
+            -38.0,
+            4,
+            2,
+            10,
+            None,
+        );
 
         // 7. CitySampleHighway Roadside Palm Avenue & Coastal Scrub (strictly off asphalt!).
-        ctx.scatter_grove_patch(PopulationZone::CitySampleHighway, -194.0, -176.0, 78.0, 165.0, 8, 2, 12, None);
-        ctx.scatter_grove_patch(PopulationZone::CitySampleHighway, -143.0, -126.0, 78.0, 165.0, 8, 2, 12, None);
+        ctx.scatter_grove_patch(
+            PopulationZone::CitySampleHighway,
+            -194.0,
+            -176.0,
+            78.0,
+            165.0,
+            8,
+            2,
+            12,
+            None,
+        );
+        ctx.scatter_grove_patch(
+            PopulationZone::CitySampleHighway,
+            -143.0,
+            -126.0,
+            78.0,
+            165.0,
+            8,
+            2,
+            12,
+            None,
+        );
 
         // 8. SkatePlaza Boardwalk Palms & Shrubs (around concrete plaza edges).
-        ctx.scatter_grove_patch(PopulationZone::SkatePlaza, -120.0, -110.0, -136.0, -108.0, 4, 2, 8, None);
-        ctx.scatter_grove_patch(PopulationZone::SkatePlaza, -80.0, -68.0, -148.0, -112.0, 4, 2, 8, None);
+        ctx.scatter_grove_patch(
+            PopulationZone::SkatePlaza,
+            -120.0,
+            -110.0,
+            -136.0,
+            -108.0,
+            4,
+            2,
+            8,
+            None,
+        );
+        ctx.scatter_grove_patch(
+            PopulationZone::SkatePlaza,
+            -80.0,
+            -68.0,
+            -148.0,
+            -112.0,
+            4,
+            2,
+            8,
+            None,
+        );
 
         // 9. XTrickyPeak Lower Alpine Timberline Flanks (outside main downhill ski lane).
         for _ in 0..16 {
@@ -1753,34 +2084,342 @@ impl FernbankWorldPopulation {
         // --------------------------------------------------------------------
         let mut floating_anchors: Vec<FloatingPropSpec> = Vec::with_capacity(32);
 
-        let water_candidates: &[(CookedPropKind, PopulationZone, f32, f32, f32, f32, f32, f32, f32, f32)] = &[
-            (CookedPropKind::CoastalYacht, PopulationZone::SkatePlaza, -118.0, -184.0, 0.65, 1.0, 0.18, 0.82, 0.028, 0.35),
-            (CookedPropKind::CoastalYacht, PopulationZone::CoastalBay, -82.0, -206.0, -0.45, 0.92, 0.16, 0.88, 0.026, 0.30),
-            (CookedPropKind::Buoy, PopulationZone::SkatePlaza, -135.0, -175.0, 0.0, 1.0, 0.11, 1.42, 0.085, 0.18),
-            (CookedPropKind::Buoy, PopulationZone::SkatePlaza, -105.0, -172.0, 0.4, 1.0, 0.12, 1.48, 0.085, 0.18),
-            (CookedPropKind::Buoy, PopulationZone::CoastalBay, -76.0, -188.0, 0.9, 1.0, 0.11, 1.38, 0.080, 0.18),
-            (CookedPropKind::Buoy, PopulationZone::CoastalBay, -96.0, -212.0, 1.2, 1.0, 0.12, 1.45, 0.085, 0.18),
-            (CookedPropKind::FlamingoFloatie, PopulationZone::SkatePlaza, -124.0, -168.0, 0.7, 1.0, 0.09, 1.85, 0.10, 0.55),
-            (CookedPropKind::DuckFloatie, PopulationZone::SkatePlaza, -116.0, -166.0, -1.1, 1.0, 0.09, 1.95, 0.11, 0.60),
-            (CookedPropKind::SharkFloatie, PopulationZone::CoastalBay, -72.0, -174.0, 2.2, 1.0, 0.10, 1.78, 0.10, 0.65),
-            (CookedPropKind::CoastalYacht, PopulationZone::CoastalBay, 256.0, -24.0, -1.35, 1.05, 0.19, 0.80, 0.030, 0.40),
-            (CookedPropKind::CoastalYacht, PopulationZone::CoastalBay, 262.0, 48.0, 1.15, 0.96, 0.18, 0.84, 0.028, 0.35),
-            (CookedPropKind::Buoy, PopulationZone::CoastalBay, 248.0, -64.0, 0.2, 1.0, 0.12, 1.40, 0.085, 0.20),
-            (CookedPropKind::Buoy, PopulationZone::CoastalBay, 248.0, -10.0, 0.7, 1.0, 0.12, 1.44, 0.085, 0.20),
-            (CookedPropKind::Buoy, PopulationZone::CoastalBay, 250.0, 32.0, 1.4, 1.0, 0.12, 1.50, 0.090, 0.20),
-            (CookedPropKind::Buoy, PopulationZone::CoastalBay, 252.0, 78.0, 2.1, 1.0, 0.12, 1.36, 0.085, 0.20),
-            (CookedPropKind::FlamingoFloatie, PopulationZone::CoastalBay, 244.0, -34.0, -0.6, 1.0, 0.09, 1.88, 0.11, 0.55),
-            (CookedPropKind::FlamingoFloatie, PopulationZone::CoastalBay, 246.0, 22.0, 1.2, 1.0, 0.09, 1.82, 0.10, 0.60),
-            (CookedPropKind::DuckFloatie, PopulationZone::CoastalBay, 245.0, -26.0, 0.9, 1.0, 0.09, 1.92, 0.11, 0.55),
-            (CookedPropKind::DuckFloatie, PopulationZone::CoastalBay, 245.0, 29.0, -2.1, 1.0, 0.09, 1.90, 0.11, 0.55),
-            (CookedPropKind::SharkFloatie, PopulationZone::CoastalBay, 248.0, 5.0, 0.3, 1.0, 0.10, 1.75, 0.10, 0.65),
-            (CookedPropKind::CoastalYacht, PopulationZone::WaterfallCliff, 212.0, -214.0, 2.35, 1.0, 0.18, 0.83, 0.028, 0.35),
-            (CookedPropKind::Buoy, PopulationZone::WaterfallCliff, 192.0, -218.0, 0.5, 1.0, 0.11, 1.44, 0.085, 0.18),
-            (CookedPropKind::FlamingoFloatie, PopulationZone::WaterfallCliff, 224.0, -196.0, -1.4, 1.0, 0.09, 1.86, 0.10, 0.50),
-            (CookedPropKind::CoastalYacht, PopulationZone::CitySampleHighway, -184.0, 214.0, -0.75, 0.98, 0.18, 0.85, 0.028, 0.35),
-            (CookedPropKind::Buoy, PopulationZone::CitySampleHighway, -162.0, 206.0, 1.1, 1.0, 0.12, 1.42, 0.085, 0.18),
-            (CookedPropKind::DuckFloatie, PopulationZone::CitySampleHighway, -152.0, 202.0, 0.4, 1.0, 0.09, 1.92, 0.10, 0.50),
-            (CookedPropKind::SharkFloatie, PopulationZone::CitySampleHighway, -172.0, 204.0, -0.8, 1.0, 0.10, 1.76, 0.10, 0.60),
+        let water_candidates: &[(
+            CookedPropKind,
+            PopulationZone,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+        )] = &[
+            (
+                CookedPropKind::CoastalYacht,
+                PopulationZone::SkatePlaza,
+                -118.0,
+                -184.0,
+                0.65,
+                1.0,
+                0.18,
+                0.82,
+                0.028,
+                0.35,
+            ),
+            (
+                CookedPropKind::CoastalYacht,
+                PopulationZone::CoastalBay,
+                -82.0,
+                -206.0,
+                -0.45,
+                0.92,
+                0.16,
+                0.88,
+                0.026,
+                0.30,
+            ),
+            (
+                CookedPropKind::Buoy,
+                PopulationZone::SkatePlaza,
+                -135.0,
+                -175.0,
+                0.0,
+                1.0,
+                0.11,
+                1.42,
+                0.085,
+                0.18,
+            ),
+            (
+                CookedPropKind::Buoy,
+                PopulationZone::SkatePlaza,
+                -105.0,
+                -172.0,
+                0.4,
+                1.0,
+                0.12,
+                1.48,
+                0.085,
+                0.18,
+            ),
+            (
+                CookedPropKind::Buoy,
+                PopulationZone::CoastalBay,
+                -76.0,
+                -188.0,
+                0.9,
+                1.0,
+                0.11,
+                1.38,
+                0.080,
+                0.18,
+            ),
+            (
+                CookedPropKind::Buoy,
+                PopulationZone::CoastalBay,
+                -96.0,
+                -212.0,
+                1.2,
+                1.0,
+                0.12,
+                1.45,
+                0.085,
+                0.18,
+            ),
+            (
+                CookedPropKind::FlamingoFloatie,
+                PopulationZone::SkatePlaza,
+                -124.0,
+                -168.0,
+                0.7,
+                1.0,
+                0.09,
+                1.85,
+                0.10,
+                0.55,
+            ),
+            (
+                CookedPropKind::DuckFloatie,
+                PopulationZone::SkatePlaza,
+                -116.0,
+                -166.0,
+                -1.1,
+                1.0,
+                0.09,
+                1.95,
+                0.11,
+                0.60,
+            ),
+            (
+                CookedPropKind::SharkFloatie,
+                PopulationZone::CoastalBay,
+                -72.0,
+                -174.0,
+                2.2,
+                1.0,
+                0.10,
+                1.78,
+                0.10,
+                0.65,
+            ),
+            (
+                CookedPropKind::CoastalYacht,
+                PopulationZone::CoastalBay,
+                256.0,
+                -24.0,
+                -1.35,
+                1.05,
+                0.19,
+                0.80,
+                0.030,
+                0.40,
+            ),
+            (
+                CookedPropKind::CoastalYacht,
+                PopulationZone::CoastalBay,
+                262.0,
+                48.0,
+                1.15,
+                0.96,
+                0.18,
+                0.84,
+                0.028,
+                0.35,
+            ),
+            (
+                CookedPropKind::Buoy,
+                PopulationZone::CoastalBay,
+                248.0,
+                -64.0,
+                0.2,
+                1.0,
+                0.12,
+                1.40,
+                0.085,
+                0.20,
+            ),
+            (
+                CookedPropKind::Buoy,
+                PopulationZone::CoastalBay,
+                248.0,
+                -10.0,
+                0.7,
+                1.0,
+                0.12,
+                1.44,
+                0.085,
+                0.20,
+            ),
+            (
+                CookedPropKind::Buoy,
+                PopulationZone::CoastalBay,
+                250.0,
+                32.0,
+                1.4,
+                1.0,
+                0.12,
+                1.50,
+                0.090,
+                0.20,
+            ),
+            (
+                CookedPropKind::Buoy,
+                PopulationZone::CoastalBay,
+                252.0,
+                78.0,
+                2.1,
+                1.0,
+                0.12,
+                1.36,
+                0.085,
+                0.20,
+            ),
+            (
+                CookedPropKind::FlamingoFloatie,
+                PopulationZone::CoastalBay,
+                244.0,
+                -34.0,
+                -0.6,
+                1.0,
+                0.09,
+                1.88,
+                0.11,
+                0.55,
+            ),
+            (
+                CookedPropKind::FlamingoFloatie,
+                PopulationZone::CoastalBay,
+                246.0,
+                22.0,
+                1.2,
+                1.0,
+                0.09,
+                1.82,
+                0.10,
+                0.60,
+            ),
+            (
+                CookedPropKind::DuckFloatie,
+                PopulationZone::CoastalBay,
+                245.0,
+                -26.0,
+                0.9,
+                1.0,
+                0.09,
+                1.92,
+                0.11,
+                0.55,
+            ),
+            (
+                CookedPropKind::DuckFloatie,
+                PopulationZone::CoastalBay,
+                245.0,
+                29.0,
+                -2.1,
+                1.0,
+                0.09,
+                1.90,
+                0.11,
+                0.55,
+            ),
+            (
+                CookedPropKind::SharkFloatie,
+                PopulationZone::CoastalBay,
+                248.0,
+                5.0,
+                0.3,
+                1.0,
+                0.10,
+                1.75,
+                0.10,
+                0.65,
+            ),
+            (
+                CookedPropKind::CoastalYacht,
+                PopulationZone::WaterfallCliff,
+                212.0,
+                -214.0,
+                2.35,
+                1.0,
+                0.18,
+                0.83,
+                0.028,
+                0.35,
+            ),
+            (
+                CookedPropKind::Buoy,
+                PopulationZone::WaterfallCliff,
+                192.0,
+                -218.0,
+                0.5,
+                1.0,
+                0.11,
+                1.44,
+                0.085,
+                0.18,
+            ),
+            (
+                CookedPropKind::FlamingoFloatie,
+                PopulationZone::WaterfallCliff,
+                224.0,
+                -196.0,
+                -1.4,
+                1.0,
+                0.09,
+                1.86,
+                0.10,
+                0.50,
+            ),
+            (
+                CookedPropKind::CoastalYacht,
+                PopulationZone::CitySampleHighway,
+                -184.0,
+                214.0,
+                -0.75,
+                0.98,
+                0.18,
+                0.85,
+                0.028,
+                0.35,
+            ),
+            (
+                CookedPropKind::Buoy,
+                PopulationZone::CitySampleHighway,
+                -162.0,
+                206.0,
+                1.1,
+                1.0,
+                0.12,
+                1.42,
+                0.085,
+                0.18,
+            ),
+            (
+                CookedPropKind::DuckFloatie,
+                PopulationZone::CitySampleHighway,
+                -152.0,
+                202.0,
+                0.4,
+                1.0,
+                0.09,
+                1.92,
+                0.10,
+                0.50,
+            ),
+            (
+                CookedPropKind::SharkFloatie,
+                PopulationZone::CitySampleHighway,
+                -172.0,
+                204.0,
+                -0.8,
+                1.0,
+                0.10,
+                1.76,
+                0.10,
+                0.60,
+            ),
         ];
 
         for (idx, &(kind, zone, wx, wz, yaw, scale, amp, freq, tilt, drift)) in
@@ -1811,12 +2450,60 @@ impl FernbankWorldPopulation {
             });
         }
 
-        let marine_candidates: &[(CookedPropKind, PopulationZone, [f32; 2], f32, [f32; 2], f32, f32)] = &[
-            (CookedPropKind::SeaTurtle, PopulationZone::SkatePlaza, [-120.0, -190.0], 0.85, [22.0, 14.0], 0.14, 1.0),
-            (CookedPropKind::SeaTurtle, PopulationZone::CoastalBay, [252.0, 18.0], 0.90, [10.0, 24.0], -0.12, 1.0),
-            (CookedPropKind::GreatHammerheadShark, PopulationZone::CoastalBay, [256.0, -52.0], 1.75, [12.0, 28.0], 0.16, 1.0),
-            (CookedPropKind::HammerheadRigged, PopulationZone::SkatePlaza, [-102.0, -208.0], 1.60, [26.0, 16.0], -0.15, 1.0),
-            (CookedPropKind::RealisticShark, PopulationZone::CitySampleHighway, [-182.0, 222.0], 2.10, [22.0, 14.0], 0.14, 1.0),
+        let marine_candidates: &[(
+            CookedPropKind,
+            PopulationZone,
+            [f32; 2],
+            f32,
+            [f32; 2],
+            f32,
+            f32,
+        )] = &[
+            (
+                CookedPropKind::SeaTurtle,
+                PopulationZone::SkatePlaza,
+                [-120.0, -190.0],
+                0.85,
+                [22.0, 14.0],
+                0.14,
+                1.0,
+            ),
+            (
+                CookedPropKind::SeaTurtle,
+                PopulationZone::CoastalBay,
+                [252.0, 18.0],
+                0.90,
+                [10.0, 24.0],
+                -0.12,
+                1.0,
+            ),
+            (
+                CookedPropKind::GreatHammerheadShark,
+                PopulationZone::CoastalBay,
+                [256.0, -52.0],
+                1.75,
+                [12.0, 28.0],
+                0.16,
+                1.0,
+            ),
+            (
+                CookedPropKind::HammerheadRigged,
+                PopulationZone::SkatePlaza,
+                [-102.0, -208.0],
+                1.60,
+                [26.0, 16.0],
+                -0.15,
+                1.0,
+            ),
+            (
+                CookedPropKind::RealisticShark,
+                PopulationZone::CitySampleHighway,
+                [-182.0, 222.0],
+                2.10,
+                [22.0, 14.0],
+                0.14,
+                1.0,
+            ),
         ];
         let mut marine_swimmers = Vec::with_capacity(marine_candidates.len());
         for (idx, &(kind, zone, center, depth, radii, speed, scale)) in
@@ -2125,7 +2812,16 @@ mod tests {
             assert!(!p.is_dynamic);
         }
 
-        for &t in &[0.0_f32, 0.5, 4.25, 19.7, 120.0, -3.5, f32::NAN, f32::INFINITY] {
+        for &t in &[
+            0.0_f32,
+            0.5,
+            4.25,
+            19.7,
+            120.0,
+            -3.5,
+            f32::NAN,
+            f32::INFINITY,
+        ] {
             let dyn_props = pop.dynamic_props(t);
             assert_eq!(dyn_props.len(), summary.total_dynamic);
             for p in &dyn_props {
@@ -2231,7 +2927,10 @@ mod tests {
         let heli_disp = ((h2.position[0] - h0.position[0]).powi(2)
             + (h2.position[2] - h0.position[2]).powi(2))
         .sqrt();
-        assert!(heli_disp > 10.0, "helicopter patrol must traverse orbit: {heli_disp}");
+        assert!(
+            heli_disp > 10.0,
+            "helicopter patrol must traverse orbit: {heli_disp}"
+        );
         assert!((h12.yaw_rad - h0.yaw_rad).abs() > 0.1);
 
         // F-15 jet traverses broad high-altitude flyby corridor.
@@ -2241,7 +2940,10 @@ mod tests {
         let jet_disp = ((j2.position[0] - j0.position[0]).powi(2)
             + (j2.position[2] - j0.position[2]).powi(2))
         .sqrt();
-        assert!(jet_disp > 80.0, "F-15 flyby must cover rapid sky distance: {jet_disp}");
+        assert!(
+            jet_disp > 80.0,
+            "F-15 flyby must cover rapid sky distance: {jet_disp}"
+        );
     }
 
     #[test]
@@ -2292,7 +2994,10 @@ mod tests {
             .collect();
         assert!(snowboards.len() >= 4);
         for sb in snowboards {
-            assert!(sb.position[1] > 80.0, "snowboard must sit high on XTrickyPeak");
+            assert!(
+                sb.position[1] > 80.0,
+                "snowboard must sit high on XTrickyPeak"
+            );
         }
     }
 
@@ -2303,11 +3008,7 @@ mod tests {
             DEFAULT_POPULATION_SEED,
             0.0,
             |_x, z| {
-                if z < -100.0 {
-                    Some(-4.0)
-                } else {
-                    Some(11.25)
-                }
+                if z < -100.0 { Some(-4.0) } else { Some(11.25) }
             },
         );
 
@@ -2365,7 +3066,11 @@ mod tests {
         if props_dir.is_dir() {
             for &kind in &CookedPropKind::ALL {
                 let path = props_dir.join(kind.filename());
-                assert!(path.is_file(), "missing cooked prop on disk: {}", path.display());
+                assert!(
+                    path.is_file(),
+                    "missing cooked prop on disk: {}",
+                    path.display()
+                );
             }
         }
     }

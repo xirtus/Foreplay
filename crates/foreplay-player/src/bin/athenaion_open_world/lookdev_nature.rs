@@ -232,10 +232,38 @@ impl LookdevMeshBuilder {
         for (n_local, corners) in faces {
             let n = xf.xform_normal(n_local);
             let face_ao = if n_local[1] < -0.5 { ao * 0.72 } else { ao };
-            let i0 = self.push_vertex(WorldVertex::new(xf.xform_pos(corners[0]), n, rgb, mat_id, face_ao, seed));
-            let i1 = self.push_vertex(WorldVertex::new(xf.xform_pos(corners[1]), n, rgb, mat_id, face_ao, seed));
-            let i2 = self.push_vertex(WorldVertex::new(xf.xform_pos(corners[2]), n, rgb, mat_id, face_ao, seed));
-            let i3 = self.push_vertex(WorldVertex::new(xf.xform_pos(corners[3]), n, rgb, mat_id, face_ao, seed));
+            let i0 = self.push_vertex(WorldVertex::new(
+                xf.xform_pos(corners[0]),
+                n,
+                rgb,
+                mat_id,
+                face_ao,
+                seed,
+            ));
+            let i1 = self.push_vertex(WorldVertex::new(
+                xf.xform_pos(corners[1]),
+                n,
+                rgb,
+                mat_id,
+                face_ao,
+                seed,
+            ));
+            let i2 = self.push_vertex(WorldVertex::new(
+                xf.xform_pos(corners[2]),
+                n,
+                rgb,
+                mat_id,
+                face_ao,
+                seed,
+            ));
+            let i3 = self.push_vertex(WorldVertex::new(
+                xf.xform_pos(corners[3]),
+                n,
+                rgb,
+                mat_id,
+                face_ao,
+                seed,
+            ));
             self.push_quad(i0, i1, i2, i3);
         }
     }
@@ -275,8 +303,22 @@ impl LookdevMeshBuilder {
             let pt = [base[0] + ca * rt, base[1] + height, base[2] + sa * rt];
             let n_local = vec3_normalize([ca, slope_y, sa]);
             let n = xf.xform_normal(n_local);
-            bot_ring.push(self.push_vertex(WorldVertex::new(xf.xform_pos(pb), n, rgb, mat_id, ao * 0.85, seed)));
-            top_ring.push(self.push_vertex(WorldVertex::new(xf.xform_pos(pt), n, rgb, mat_id, ao, seed)));
+            bot_ring.push(self.push_vertex(WorldVertex::new(
+                xf.xform_pos(pb),
+                n,
+                rgb,
+                mat_id,
+                ao * 0.85,
+                seed,
+            )));
+            top_ring.push(self.push_vertex(WorldVertex::new(
+                xf.xform_pos(pt),
+                n,
+                rgb,
+                mat_id,
+                ao,
+                seed,
+            )));
         }
 
         for i in 0..segs {
@@ -396,7 +438,14 @@ impl LookdevMeshBuilder {
                     dir[1] / radii[1].max(1e-3),
                     dir[2] / radii[2].max(1e-3),
                 ]);
-                let idx = self.push_vertex(WorldVertex::new(xf.xform_pos(p), n, rgb, mat_id, ring_ao, seed));
+                let idx = self.push_vertex(WorldVertex::new(
+                    xf.xform_pos(p),
+                    n,
+                    rgb,
+                    mat_id,
+                    ring_ao,
+                    seed,
+                ));
                 grid.push(idx);
             }
         }
@@ -466,7 +515,15 @@ pub fn build_fallen_colossal_marble_head(origin: [f32; 3], scale: f32, yaw_rad: 
     let gold_bronze = [0.86, 0.68, 0.28];
 
     // Weathered rubble plinth & fallen stone blocks around the base
-    b.push_box(&base_xf, [0.0, 0.35, 0.0], [3.6, 0.35, 3.2], limestone, MAT_LIMESTONE, 0.72, 1.1);
+    b.push_box(
+        &base_xf,
+        [0.0, 0.35, 0.0],
+        [3.6, 0.35, 3.2],
+        limestone,
+        MAT_LIMESTONE,
+        0.72,
+        1.1,
+    );
     for i in 0..7 {
         let ang = (i as f32 / 7.0) * TAU + 0.4;
         let dist = 2.4 + hash_f32(101 + i) * 1.1;
@@ -481,7 +538,15 @@ pub fn build_fallen_colossal_marble_head(origin: [f32; 3], scale: f32, yaw_rad: 
             0.08 * (hash_f32(401 + i) - 0.5),
             0.12 * (hash_f32(501 + i) - 0.5),
         );
-        b.push_box(&block_xf, [0.0, 0.0, 0.0], [rw, rh, rw * 0.8], limestone, MAT_LIMESTONE, 0.78, i as f32);
+        b.push_box(
+            &block_xf,
+            [0.0, 0.0, 0.0],
+            [rw, rh, rw * 0.8],
+            limestone,
+            MAT_LIMESTONE,
+            0.78,
+            i as f32,
+        );
     }
 
     // Tilted colossal head (resting ~32 deg on its cheek/temple)
@@ -494,22 +559,135 @@ pub fn build_fallen_colossal_marble_head(origin: [f32; 3], scale: f32, yaw_rad: 
     );
 
     // Fractured neck stump
-    b.push_cylinder(&head_xf, [0.0, -2.05, -0.15], 1.15, 1.05, 0.92, 16, 0.0, marble_warm, MAT_MARBLE, 0.75, 2.0);
+    b.push_cylinder(
+        &head_xf,
+        [0.0, -2.05, -0.15],
+        1.15,
+        1.05,
+        0.92,
+        16,
+        0.0,
+        marble_warm,
+        MAT_MARBLE,
+        0.75,
+        2.0,
+    );
     // Cranium & jaw mass
-    b.push_ellipsoid(&head_xf, [0.0, 0.15, 0.0], [1.28, 1.58, 1.38], 14, 20, 0.025, marble, MAT_MARBLE, 0.92, 2.1);
-    b.push_ellipsoid(&head_xf, [0.0, -0.68, 0.28], [0.96, 0.74, 1.02], 10, 16, 0.02, marble, MAT_MARBLE, 0.86, 2.2);
+    b.push_ellipsoid(
+        &head_xf,
+        [0.0, 0.15, 0.0],
+        [1.28, 1.58, 1.38],
+        14,
+        20,
+        0.025,
+        marble,
+        MAT_MARBLE,
+        0.92,
+        2.1,
+    );
+    b.push_ellipsoid(
+        &head_xf,
+        [0.0, -0.68, 0.28],
+        [0.96, 0.74, 1.02],
+        10,
+        16,
+        0.02,
+        marble,
+        MAT_MARBLE,
+        0.86,
+        2.2,
+    );
 
     // Classical brow ridge, nose bridge, cheekbones & parted lips
-    b.push_box(&head_xf, [0.0, 0.38, 1.24], [0.84, 0.16, 0.24], marble, MAT_MARBLE, 0.94, 2.3);
-    b.push_box(&head_xf, [0.0, 0.02, 1.38], [0.16, 0.44, 0.26], marble, MAT_MARBLE, 0.96, 2.4);
-    b.push_ellipsoid(&head_xf, [-0.52, -0.05, 1.12], [0.34, 0.28, 0.26], 8, 10, 0.0, marble, MAT_MARBLE, 0.90, 2.5);
-    b.push_ellipsoid(&head_xf, [0.52, -0.05, 1.12], [0.34, 0.28, 0.26], 8, 10, 0.0, marble, MAT_MARBLE, 0.90, 2.6);
-    b.push_box(&head_xf, [0.0, -0.56, 1.24], [0.34, 0.10, 0.18], marble_warm, MAT_MARBLE, 0.84, 2.7);
-    b.push_ellipsoid(&head_xf, [0.0, -0.96, 1.08], [0.36, 0.28, 0.30], 8, 10, 0.0, marble, MAT_MARBLE, 0.88, 2.8);
+    b.push_box(
+        &head_xf,
+        [0.0, 0.38, 1.24],
+        [0.84, 0.16, 0.24],
+        marble,
+        MAT_MARBLE,
+        0.94,
+        2.3,
+    );
+    b.push_box(
+        &head_xf,
+        [0.0, 0.02, 1.38],
+        [0.16, 0.44, 0.26],
+        marble,
+        MAT_MARBLE,
+        0.96,
+        2.4,
+    );
+    b.push_ellipsoid(
+        &head_xf,
+        [-0.52, -0.05, 1.12],
+        [0.34, 0.28, 0.26],
+        8,
+        10,
+        0.0,
+        marble,
+        MAT_MARBLE,
+        0.90,
+        2.5,
+    );
+    b.push_ellipsoid(
+        &head_xf,
+        [0.52, -0.05, 1.12],
+        [0.34, 0.28, 0.26],
+        8,
+        10,
+        0.0,
+        marble,
+        MAT_MARBLE,
+        0.90,
+        2.6,
+    );
+    b.push_box(
+        &head_xf,
+        [0.0, -0.56, 1.24],
+        [0.34, 0.10, 0.18],
+        marble_warm,
+        MAT_MARBLE,
+        0.84,
+        2.7,
+    );
+    b.push_ellipsoid(
+        &head_xf,
+        [0.0, -0.96, 1.08],
+        [0.36, 0.28, 0.30],
+        8,
+        10,
+        0.0,
+        marble,
+        MAT_MARBLE,
+        0.88,
+        2.8,
+    );
 
     // Recessed eye globes
-    b.push_ellipsoid(&head_xf, [-0.42, 0.18, 1.14], [0.22, 0.14, 0.16], 6, 10, 0.0, marble_warm, MAT_MARBLE, 0.68, 2.9);
-    b.push_ellipsoid(&head_xf, [0.42, 0.18, 1.14], [0.22, 0.14, 0.16], 6, 10, 0.0, marble_warm, MAT_MARBLE, 0.68, 3.0);
+    b.push_ellipsoid(
+        &head_xf,
+        [-0.42, 0.18, 1.14],
+        [0.22, 0.14, 0.16],
+        6,
+        10,
+        0.0,
+        marble_warm,
+        MAT_MARBLE,
+        0.68,
+        2.9,
+    );
+    b.push_ellipsoid(
+        &head_xf,
+        [0.42, 0.18, 1.14],
+        [0.22, 0.14, 0.16],
+        6,
+        10,
+        0.0,
+        marble_warm,
+        MAT_MARBLE,
+        0.68,
+        3.0,
+    );
 
     // Archaic/Classical sculpted hair curls & gilded laurel diadem band
     for i in 0..14 {
@@ -530,7 +708,19 @@ pub fn build_fallen_colossal_marble_head(origin: [f32; 3], scale: f32, yaw_rad: 
             10.0 + i as f32,
         );
     }
-    b.push_cylinder(&head_xf, [0.0, 0.62, -0.04], 0.14, 1.32, 1.32, 20, 0.0, gold_bronze, MAT_GOLD, 0.95, 3.5);
+    b.push_cylinder(
+        &head_xf,
+        [0.0, 0.62, -0.04],
+        0.14,
+        1.32,
+        1.32,
+        20,
+        0.0,
+        gold_bronze,
+        MAT_GOLD,
+        0.95,
+        3.5,
+    );
 
     b.into_mesh_chunk((0, 0), 0)
 }
@@ -549,9 +739,33 @@ pub fn build_ruined_doric_portico(origin: [f32; 3], scale: f32, yaw_rad: f32) ->
     let ivy_col = [0.22, 0.36, 0.18];
 
     // 3-step crepidoma / stylobate
-    b.push_box(&xf, [0.0, 0.20, 0.0], [8.8, 0.20, 3.4], limestone, MAT_LIMESTONE, 0.78, 4.0);
-    b.push_box(&xf, [0.0, 0.55, 0.0], [8.3, 0.18, 3.0], limestone, MAT_LIMESTONE, 0.84, 4.1);
-    b.push_box(&xf, [0.0, 0.88, 0.0], [7.8, 0.16, 2.6], marble, MAT_MARBLE, 0.90, 4.2);
+    b.push_box(
+        &xf,
+        [0.0, 0.20, 0.0],
+        [8.8, 0.20, 3.4],
+        limestone,
+        MAT_LIMESTONE,
+        0.78,
+        4.0,
+    );
+    b.push_box(
+        &xf,
+        [0.0, 0.55, 0.0],
+        [8.3, 0.18, 3.0],
+        limestone,
+        MAT_LIMESTONE,
+        0.84,
+        4.1,
+    );
+    b.push_box(
+        &xf,
+        [0.0, 0.88, 0.0],
+        [7.8, 0.16, 2.6],
+        marble,
+        MAT_MARBLE,
+        0.90,
+        4.2,
+    );
 
     let col_y = 1.04;
     let col_h = 5.4;
@@ -576,21 +790,65 @@ pub fn build_ruined_doric_portico(origin: [f32; 3], scale: f32, yaw_rad: f32) ->
         );
         if !is_broken {
             // Echinus + Abacus capital
-            b.push_cylinder(&xf, [cx, col_y + h, 0.0], 0.24, 0.41, 0.58, 16, 0.0, marble, MAT_MARBLE, 0.94, 20.0);
-            b.push_box(&xf, [cx, col_y + h + 0.34, 0.0], [0.64, 0.12, 0.64], marble, MAT_MARBLE, 0.96, 21.0);
+            b.push_cylinder(
+                &xf,
+                [cx, col_y + h, 0.0],
+                0.24,
+                0.41,
+                0.58,
+                16,
+                0.0,
+                marble,
+                MAT_MARBLE,
+                0.94,
+                20.0,
+            );
+            b.push_box(
+                &xf,
+                [cx, col_y + h + 0.34, 0.0],
+                [0.64, 0.12, 0.64],
+                marble,
+                MAT_MARBLE,
+                0.96,
+                21.0,
+            );
         }
     }
 
     // Broken entablature spanning columns 0..=2 (left/center intact, right collapsed)
     let ent_y = col_y + col_h + 0.46;
-    b.push_box(&xf, [-3.2, ent_y + 0.32, 0.0], [3.9, 0.32, 0.62], marble, MAT_MARBLE, 0.92, 22.0);
+    b.push_box(
+        &xf,
+        [-3.2, ent_y + 0.32, 0.0],
+        [3.9, 0.32, 0.62],
+        marble,
+        MAT_MARBLE,
+        0.92,
+        22.0,
+    );
     // Triglyph blocks along the intact frieze
     for t_i in 0..7 {
         let tx = -6.4 + t_i as f32 * 1.06;
-        b.push_box(&xf, [tx, ent_y + 0.84, 0.0], [0.22, 0.22, 0.66], limestone, MAT_LIMESTONE, 0.88, 23.0 + t_i as f32);
+        b.push_box(
+            &xf,
+            [tx, ent_y + 0.84, 0.0],
+            [0.22, 0.22, 0.66],
+            limestone,
+            MAT_LIMESTONE,
+            0.88,
+            23.0 + t_i as f32,
+        );
     }
     // Partial sloping cornice / pediment fragment on left
-    b.push_box(&xf, [-4.8, ent_y + 1.24, 0.0], [2.4, 0.16, 0.76], marble, MAT_MARBLE, 0.95, 24.0);
+    b.push_box(
+        &xf,
+        [-4.8, ent_y + 1.24, 0.0],
+        [2.4, 0.16, 0.76],
+        marble,
+        MAT_MARBLE,
+        0.95,
+        24.0,
+    );
 
     // Fallen column drums near column 3
     for d_i in 0..2 {
@@ -601,11 +859,31 @@ pub fn build_ruined_doric_portico(origin: [f32; 3], scale: f32, yaw_rad: f32) ->
             PI * 0.5,
             0.15,
         );
-        b.push_cylinder(&drum_xf, [0.0, -0.45, 0.0], 0.95, 0.45, 0.43, 18, 0.05, marble, MAT_MARBLE, 0.82, 30.0 + d_i as f32);
+        b.push_cylinder(
+            &drum_xf,
+            [0.0, -0.45, 0.0],
+            0.95,
+            0.45,
+            0.43,
+            18,
+            0.05,
+            marble,
+            MAT_MARBLE,
+            0.82,
+            30.0 + d_i as f32,
+        );
     }
 
     // Creeping ivy climbing column 0
-    append_creeping_ivy(&mut b, &xf, [-6.4, col_y + 0.2, 0.48], 3.4, 0.42, ivy_col, 77);
+    append_creeping_ivy(
+        &mut b,
+        &xf,
+        [-6.4, col_y + 0.2, 0.48],
+        3.4,
+        0.42,
+        ivy_col,
+        77,
+    );
 
     b.into_mesh_chunk((1, 0), 0)
 }
@@ -649,9 +927,25 @@ pub fn build_stone_aqueduct(
     // Piers between bays
     for i in 0..=bay_count {
         let z = -span_len * 0.5 + i as f32 * bay_len;
-        b.push_box(&xf, [0.0, spring_y * 0.5, z], [half_w, spring_y * 0.5, pier_w * 0.5], limestone, MAT_LIMESTONE, 0.82, i as f32);
+        b.push_box(
+            &xf,
+            [0.0, spring_y * 0.5, z],
+            [half_w, spring_y * 0.5, pier_w * 0.5],
+            limestone,
+            MAT_LIMESTONE,
+            0.82,
+            i as f32,
+        );
         // Impost cornice cap
-        b.push_box(&xf, [0.0, spring_y + 0.14, z], [half_w + 0.18, 0.14, pier_w * 0.5 + 0.18], marble_trim, MAT_MARBLE, 0.90, 50.0 + i as f32);
+        b.push_box(
+            &xf,
+            [0.0, spring_y + 0.14, z],
+            [half_w + 0.18, 0.14, pier_w * 0.5 + 0.18],
+            marble_trim,
+            MAT_MARBLE,
+            0.90,
+            50.0 + i as f32,
+        );
     }
 
     // Semicircular arch voussoirs + spandrel walls per bay
@@ -675,8 +969,20 @@ pub fn build_stone_aqueduct(
             );
             let is_keystone = s == arch_segs / 2 || s + 1 == arch_segs / 2;
             let col = if is_keystone { marble_trim } else { limestone };
-            let mat = if is_keystone { MAT_MARBLE } else { MAT_LIMESTONE };
-            b.push_box(&v_xf, [0.0, 0.0, 0.0], [half_w * 0.96, 0.36, seg_len], col, mat, 0.88, 70.0 + s as f32);
+            let mat = if is_keystone {
+                MAT_MARBLE
+            } else {
+                MAT_LIMESTONE
+            };
+            b.push_box(
+                &v_xf,
+                [0.0, 0.0, 0.0],
+                [half_w * 0.96, 0.36, seg_len],
+                col,
+                mat,
+                0.88,
+                70.0 + s as f32,
+            );
         }
         // Spandrel wall above arch
         b.push_box(
@@ -692,9 +998,33 @@ pub fn build_stone_aqueduct(
 
     // Continuous top deck, parapets, and optional water channel
     let deck_y = spring_y + arch_r + 1.25;
-    b.push_box(&xf, [0.0, deck_y, 0.0], [half_w + 0.16, 0.22, span_len * 0.5], cobble, MAT_COBBLE, 0.92, 95.0);
-    b.push_box(&xf, [-half_w + 0.18, deck_y + 0.55, 0.0], [0.24, 0.45, span_len * 0.5], limestone, MAT_LIMESTONE, 0.90, 96.0);
-    b.push_box(&xf, [half_w - 0.18, deck_y + 0.55, 0.0], [0.24, 0.45, span_len * 0.5], limestone, MAT_LIMESTONE, 0.90, 97.0);
+    b.push_box(
+        &xf,
+        [0.0, deck_y, 0.0],
+        [half_w + 0.16, 0.22, span_len * 0.5],
+        cobble,
+        MAT_COBBLE,
+        0.92,
+        95.0,
+    );
+    b.push_box(
+        &xf,
+        [-half_w + 0.18, deck_y + 0.55, 0.0],
+        [0.24, 0.45, span_len * 0.5],
+        limestone,
+        MAT_LIMESTONE,
+        0.90,
+        96.0,
+    );
+    b.push_box(
+        &xf,
+        [half_w - 0.18, deck_y + 0.55, 0.0],
+        [0.24, 0.45, span_len * 0.5],
+        limestone,
+        MAT_LIMESTONE,
+        0.90,
+        97.0,
+    );
 
     if has_water_channel {
         b.push_box(
@@ -746,9 +1076,33 @@ pub fn build_old_town_facade_kit(
     let win_y = height * 0.54;
 
     // Stucco wall bay & limestone window surround
-    b.push_box(&xf, [0.0, height * 0.5, -0.15], [width * 0.5, height * 0.5, 0.15], plaster_col, MAT_PLASTER, 0.88, seed as f32);
-    b.push_box(&xf, [0.0, win_y, 0.02], [win_w * 0.5, win_h * 0.5, 0.03], [0.2, 0.2, 0.2], MAT_WINDOW_INTERIOR, 1.0, seed as f32);
-    b.push_box(&xf, [0.0, win_y + win_h * 0.5 + 0.09, 0.06], [win_w * 0.5 + 0.18, 0.09, 0.08], limestone, MAT_LIMESTONE, 0.92, 1.0);
+    b.push_box(
+        &xf,
+        [0.0, height * 0.5, -0.15],
+        [width * 0.5, height * 0.5, 0.15],
+        plaster_col,
+        MAT_PLASTER,
+        0.88,
+        seed as f32,
+    );
+    b.push_box(
+        &xf,
+        [0.0, win_y, 0.02],
+        [win_w * 0.5, win_h * 0.5, 0.03],
+        [0.2, 0.2, 0.2],
+        MAT_WINDOW_INTERIOR,
+        1.0,
+        seed as f32,
+    );
+    b.push_box(
+        &xf,
+        [0.0, win_y + win_h * 0.5 + 0.09, 0.06],
+        [win_w * 0.5 + 0.18, 0.09, 0.08],
+        limestone,
+        MAT_LIMESTONE,
+        0.92,
+        1.0,
+    );
 
     // LAS_PERSIANAS: Twin louvered wooden shutters swung slightly open
     for side in [-1.0f32, 1.0f32] {
@@ -757,30 +1111,105 @@ pub fn build_old_town_facade_kit(
         let sh_xf = LocalTransform::new(xf.xform_pos([hinge_x, win_y, 0.08]), 1.0, yaw_rad + swing);
         let panel_w = win_w * 0.48;
         // Shutter stiles
-        b.push_box(&sh_xf, [side * panel_w * 0.5, 0.0, 0.0], [panel_w * 0.5, win_h * 0.5, 0.025], shutter_col, MAT_WOOD, 0.86, 2.0);
+        b.push_box(
+            &sh_xf,
+            [side * panel_w * 0.5, 0.0, 0.0],
+            [panel_w * 0.5, win_h * 0.5, 0.025],
+            shutter_col,
+            MAT_WOOD,
+            0.86,
+            2.0,
+        );
         // Horizontal louver slats
         let slats = 7;
         for s in 0..slats {
             let sy = -win_h * 0.40 + (s as f32 / (slats - 1) as f32) * (win_h * 0.80);
-            b.push_box(&sh_xf, [side * panel_w * 0.5, sy, 0.03], [panel_w * 0.42, 0.03, 0.02], shutter_col, MAT_WOOD, 0.92, 3.0 + s as f32);
+            b.push_box(
+                &sh_xf,
+                [side * panel_w * 0.5, sy, 0.03],
+                [panel_w * 0.42, 0.03, 0.02],
+                shutter_col,
+                MAT_WOOD,
+                0.92,
+                3.0 + s as f32,
+            );
         }
     }
 
     // Wrought-iron Juliet balcony + marble sill + terracotta planter
     let sill_y = win_y - win_h * 0.5 - 0.08;
-    b.push_box(&xf, [0.0, sill_y, 0.36], [win_w * 0.65, 0.08, 0.36], limestone, MAT_MARBLE, 0.90, 4.0);
-    b.push_box(&xf, [0.0, sill_y + 0.82, 0.68], [win_w * 0.64, 0.03, 0.03], iron, MAT_CAR_METAL, 0.85, 5.0);
+    b.push_box(
+        &xf,
+        [0.0, sill_y, 0.36],
+        [win_w * 0.65, 0.08, 0.36],
+        limestone,
+        MAT_MARBLE,
+        0.90,
+        4.0,
+    );
+    b.push_box(
+        &xf,
+        [0.0, sill_y + 0.82, 0.68],
+        [win_w * 0.64, 0.03, 0.03],
+        iron,
+        MAT_CAR_METAL,
+        0.85,
+        5.0,
+    );
     for bal in 0..6 {
         let bx = -win_w * 0.56 + (bal as f32 / 5.0) * (win_w * 1.12);
-        b.push_box(&xf, [bx, sill_y + 0.42, 0.68], [0.02, 0.40, 0.02], iron, MAT_CAR_METAL, 0.85, 6.0 + bal as f32);
+        b.push_box(
+            &xf,
+            [bx, sill_y + 0.42, 0.68],
+            [0.02, 0.40, 0.02],
+            iron,
+            MAT_CAR_METAL,
+            0.85,
+            6.0 + bal as f32,
+        );
     }
-    b.push_box(&xf, [0.0, sill_y + 0.18, 0.52], [0.38, 0.12, 0.14], terracotta, MAT_TERRACOTTA, 0.86, 7.0);
-    b.push_ellipsoid(&xf, [0.0, sill_y + 0.34, 0.52], [0.40, 0.16, 0.16], 5, 8, 0.18, [0.24, 0.42, 0.20], MAT_FOLIAGE_OLIVE, 0.90, 8.0);
+    b.push_box(
+        &xf,
+        [0.0, sill_y + 0.18, 0.52],
+        [0.38, 0.12, 0.14],
+        terracotta,
+        MAT_TERRACOTTA,
+        0.86,
+        7.0,
+    );
+    b.push_ellipsoid(
+        &xf,
+        [0.0, sill_y + 0.34, 0.52],
+        [0.40, 0.16, 0.16],
+        5,
+        8,
+        0.18,
+        [0.24, 0.42, 0.20],
+        MAT_FOLIAGE_OLIVE,
+        0.90,
+        8.0,
+    );
 
     // Vintage 1950s Greek shop/taverna hanging signboard below balcony
     let sign_y = (sill_y - 0.55).max(2.3);
-    b.push_box(&xf, [0.0, sign_y, 0.16], [width * 0.34, 0.24, 0.04], shutter_col, MAT_WOOD, 0.90, 9.0);
-    b.push_box(&xf, [0.0, sign_y, 0.20], [width * 0.30, 0.16, 0.015], sign_gold, MAT_GOLD, 0.95, 10.0);
+    b.push_box(
+        &xf,
+        [0.0, sign_y, 0.16],
+        [width * 0.34, 0.24, 0.04],
+        shutter_col,
+        MAT_WOOD,
+        0.90,
+        9.0,
+    );
+    b.push_box(
+        &xf,
+        [0.0, sign_y, 0.20],
+        [width * 0.30, 0.16, 0.015],
+        sign_gold,
+        MAT_GOLD,
+        0.95,
+        10.0,
+    );
 
     b.into_mesh_chunk((3, 0), 0)
 }
@@ -794,12 +1223,36 @@ pub fn append_cypress(b: &mut LookdevMeshBuilder, pos: [f32; 3], scale: f32, see
     let xf = LocalTransform::new(pos, scale, hash_f32(seed) * TAU);
     let bark = [0.30, 0.23, 0.17];
     let foliage = [0.12, 0.24, 0.11];
-    b.push_cylinder(&xf, [0.0, 0.0, 0.0], 2.2, 0.24, 0.12, 8, 0.0, bark, MAT_WOOD, 0.78, seed as f32);
+    b.push_cylinder(
+        &xf,
+        [0.0, 0.0, 0.0],
+        2.2,
+        0.24,
+        0.12,
+        8,
+        0.0,
+        bark,
+        MAT_WOOD,
+        0.78,
+        seed as f32,
+    );
     for tier in 0..4 {
         let ty = 1.6 + tier as f32 * 1.65;
         let r = (0.95 - tier as f32 * 0.18).max(0.28);
         let h = 2.6 - tier as f32 * 0.22;
-        b.push_cylinder(&xf, [0.0, ty, 0.0], h, r, r * 0.22, 10, 0.0, foliage, MAT_FOLIAGE_CYPRESS, 0.88, (seed + tier) as f32);
+        b.push_cylinder(
+            &xf,
+            [0.0, ty, 0.0],
+            h,
+            r,
+            r * 0.22,
+            10,
+            0.0,
+            foliage,
+            MAT_FOLIAGE_CYPRESS,
+            0.88,
+            (seed + tier) as f32,
+        );
     }
 }
 
@@ -808,14 +1261,37 @@ pub fn append_olive_tree(b: &mut LookdevMeshBuilder, pos: [f32; 3], scale: f32, 
     let xf = LocalTransform::new(pos, scale, hash_f32(seed) * TAU);
     let bark = [0.36, 0.30, 0.23];
     let leaf = [0.30, 0.38, 0.22];
-    b.push_cylinder(&xf, [0.0, 0.0, 0.0], 2.1, 0.36, 0.22, 8, 0.0, bark, MAT_WOOD, 0.76, seed as f32);
+    b.push_cylinder(
+        &xf,
+        [0.0, 0.0, 0.0],
+        2.1,
+        0.36,
+        0.22,
+        8,
+        0.0,
+        bark,
+        MAT_WOOD,
+        0.76,
+        seed as f32,
+    );
     let lobes = [
         ([0.0, 2.8, 0.0], [1.65, 1.05, 1.55]),
         ([-1.1, 2.4, 0.6], [1.15, 0.82, 1.10]),
         ([1.0, 2.5, -0.5], [1.20, 0.86, 1.15]),
     ];
     for (idx, (c, r)) in lobes.iter().enumerate() {
-        b.push_ellipsoid(&xf, *c, *r, 7, 10, 0.16, leaf, MAT_FOLIAGE_OLIVE, 0.90, (seed + idx as u32) as f32);
+        b.push_ellipsoid(
+            &xf,
+            *c,
+            *r,
+            7,
+            10,
+            0.16,
+            leaf,
+            MAT_FOLIAGE_OLIVE,
+            0.90,
+            (seed + idx as u32) as f32,
+        );
     }
 }
 
@@ -824,9 +1300,43 @@ pub fn append_stone_pine(b: &mut LookdevMeshBuilder, pos: [f32; 3], scale: f32, 
     let xf = LocalTransform::new(pos, scale, hash_f32(seed) * TAU);
     let bark = [0.42, 0.28, 0.19];
     let needle = [0.16, 0.30, 0.14];
-    b.push_cylinder(&xf, [0.0, 0.0, 0.0], 5.6, 0.30, 0.18, 9, 0.0, bark, MAT_WOOD, 0.80, seed as f32);
-    b.push_ellipsoid(&xf, [0.0, 5.9, 0.0], [2.6, 0.85, 2.4], 7, 12, 0.12, needle, MAT_FOLIAGE_CYPRESS, 0.92, (seed + 5) as f32);
-    b.push_ellipsoid(&xf, [0.9, 5.6, 0.7], [1.6, 0.65, 1.5], 6, 10, 0.14, needle, MAT_FOLIAGE_CYPRESS, 0.88, (seed + 6) as f32);
+    b.push_cylinder(
+        &xf,
+        [0.0, 0.0, 0.0],
+        5.6,
+        0.30,
+        0.18,
+        9,
+        0.0,
+        bark,
+        MAT_WOOD,
+        0.80,
+        seed as f32,
+    );
+    b.push_ellipsoid(
+        &xf,
+        [0.0, 5.9, 0.0],
+        [2.6, 0.85, 2.4],
+        7,
+        12,
+        0.12,
+        needle,
+        MAT_FOLIAGE_CYPRESS,
+        0.92,
+        (seed + 5) as f32,
+    );
+    b.push_ellipsoid(
+        &xf,
+        [0.9, 5.6, 0.7],
+        [1.6, 0.65, 1.5],
+        6,
+        10,
+        0.14,
+        needle,
+        MAT_FOLIAGE_CYPRESS,
+        0.88,
+        (seed + 6) as f32,
+    );
 }
 
 /// Appends **Mediterranean Wildflowers** (poppy red, chamomile cream, wild gold).
@@ -839,13 +1349,28 @@ pub fn append_wildflowers(b: &mut LookdevMeshBuilder, pos: [f32; 3], scale: f32,
         [0.96, 0.94, 0.86], // Chamomile
     ];
     let blossom = blossom_colors[(hash_u32(seed) as usize) % blossom_colors.len()];
-    b.push_ellipsoid(&xf, [0.0, 0.18, 0.0], [0.36, 0.18, 0.36], 5, 7, 0.22, stem, MAT_FOLIAGE_OLIVE, 0.84, seed as f32);
+    b.push_ellipsoid(
+        &xf,
+        [0.0, 0.18, 0.0],
+        [0.36, 0.18, 0.36],
+        5,
+        7,
+        0.22,
+        stem,
+        MAT_FOLIAGE_OLIVE,
+        0.84,
+        seed as f32,
+    );
     for i in 0..4 {
         let a = (i as f32 / 4.0) * TAU + hash_f32(seed + i) * 0.5;
         let r = 0.16 + hash_f32(seed + 10 + i) * 0.14;
         b.push_ellipsoid(
             &xf,
-            [a.cos() * r, 0.34 + hash_f32(seed + 20 + i) * 0.08, a.sin() * r],
+            [
+                a.cos() * r,
+                0.34 + hash_f32(seed + 20 + i) * 0.08,
+                a.sin() * r,
+            ],
             [0.09, 0.06, 0.09],
             4,
             6,
@@ -902,7 +1427,11 @@ pub fn build_mediterranean_flora_patch(
         let s = seed.wrapping_add(i as u32 * 37);
         let ang = hash_f32(s + 1) * TAU;
         let r = hash_f32(s + 2).sqrt() * radius;
-        let p = [origin[0] + ang.cos() * r, origin[1], origin[2] + ang.sin() * r];
+        let p = [
+            origin[0] + ang.cos() * r,
+            origin[1],
+            origin[2] + ang.sin() * r,
+        ];
         let sc = 0.78 + hash_f32(s + 3) * 0.48;
         match i % 6 {
             0 | 1 => append_cypress(&mut b, p, sc, s),
@@ -935,21 +1464,38 @@ mod tests {
     use super::*;
 
     fn assert_valid_chunk(chunk: &MeshChunk, name: &str) {
-        assert!(!chunk.vertices.is_empty(), "{name}: vertices must be non-empty");
-        assert!(!chunk.indices.is_empty(), "{name}: indices must be non-empty");
-        assert_eq!(chunk.indices.len() % 3, 0, "{name}: indices must form triangles");
-        assert!(chunk.radius > 0.0, "{name}: bounding radius must be positive");
+        assert!(
+            !chunk.vertices.is_empty(),
+            "{name}: vertices must be non-empty"
+        );
+        assert!(
+            !chunk.indices.is_empty(),
+            "{name}: indices must be non-empty"
+        );
+        assert_eq!(
+            chunk.indices.len() % 3,
+            0,
+            "{name}: indices must form triangles"
+        );
+        assert!(
+            chunk.radius > 0.0,
+            "{name}: bounding radius must be positive"
+        );
         let vcount = chunk.vertices.len() as u32;
         for &idx in &chunk.indices {
             assert!(idx < vcount, "{name}: index {idx} out of bounds ({vcount})");
         }
         for (i, v) in chunk.vertices.iter().enumerate() {
-            let n2 = v.normal[0] * v.normal[0] + v.normal[1] * v.normal[1] + v.normal[2] * v.normal[2];
+            let n2 =
+                v.normal[0] * v.normal[0] + v.normal[1] * v.normal[1] + v.normal[2] * v.normal[2];
             assert!(
                 (n2 - 1.0).abs() < 0.02,
                 "{name}: vertex {i} normal not unit length (len^2 = {n2})"
             );
-            assert!(v.pos.iter().all(|c| c.is_finite()), "{name}: non-finite pos");
+            assert!(
+                v.pos.iter().all(|c| c.is_finite()),
+                "{name}: non-finite pos"
+            );
         }
     }
 

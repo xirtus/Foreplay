@@ -1,0 +1,138 @@
+{
+  "schema": "foreplay.hair-metrics.round13/1",
+  "date": "2026-12-20",
+  "shared_defaults": {
+    "look": "foreplay_persona::authored_groom::AuthoredGroomLook::ROUND12",
+    "melanin": 0.83,
+    "redness": 0.24,
+    "roughness_longitudinal": 0.55,
+    "roughness_azimuthal": 0.75,
+    "cuticle_tilt": 0.058,
+    "ior": 1.55,
+    "backlit": 1.05,
+    "specular_scale": 1.15,
+    "budget": "AUTHORED_GROOM_ALL_CURVES = usize::MAX => every curve (Tina 68,005)"
+  },
+  "legacy": {
+    "studio": "--hair-legacy-look (AuthoredGroomLook::LEGACY) + optional --strand-budget 20000",
+    "player": "FOREPLAY_PLAYER_AUTHORED_GROOM_LEGACY=1 => 8000 curves + AuthoredGroomLook::PLAYER_LEGACY"
+  },
+  "studio_default_check": {
+    "png_sha256": "f96e6e0300723fca129bdc80c4e401866373e5dd0f7361a230da29d31e2e0917",
+    "matches_round12_default": true
+  },
+  "studio_legacy_look_check": {
+    "png_sha256": "5126a90a75df4e48b7aa4b05b58351d6cb2e2c1cc71b39513d973e9d724c452c",
+    "matches_round10_68k": true
+  },
+  "player_new": {
+    "rendered_curves": 68005,
+    "groomed_draws": 10,
+    "groomed_triangles": 12310928,
+    "neutral_groom_coverage": 27583,
+    "posed_groom_coverage": 30011,
+    "pose_change": 98589,
+    "wall_seconds": 15.88,
+    "max_rss_bytes": 852197376.0,
+    "peak_memory_footprint": 3472738872.0
+  },
+  "player_legacy": {
+    "rendered_curves": 8000,
+    "groomed_draws": 10,
+    "groomed_triangles": 1556040,
+    "neutral_groom_coverage": 19771,
+    "posed_groom_coverage": 22264,
+    "pose_change": 93280,
+    "wall_seconds": 16.65,
+    "max_rss_bytes": 588283904.0,
+    "peak_memory_footprint": 2094843704.0
+  },
+  "player_metrics_new_neutral": {
+    "schema": "foreplay.hair-metrics/1",
+    "groomed": "port_mounts/persona-mc-tina-hair-round13/player-new/Player - Neutral.png",
+    "baseline": "port_mounts/persona-mc-tina-hair-round13/player-new/Player - Neutral without groom.png",
+    "width": 512,
+    "height": 512,
+    "hair_mask_px": 27583,
+    "hair_mask_frac": 0.105221,
+    "mean_lab_l": 44.4411,
+    "mean_lab_a": 5.5061,
+    "mean_lab_b": 6.68,
+    "mean_chroma_ab": 11.5453,
+    "luma_p50": 0.150092,
+    "luma_p95": 0.236416,
+    "spec_ratio": 1.575139,
+    "hairline_arc_samples": 97,
+    "hairline_arc_covered": 0,
+    "hairline_arc_frac": 0.0,
+    "hf_luma_samples": 23452,
+    "hf_luma_energy": 0.005110001,
+    "rendered_curves": null,
+    "packed_curves": null,
+    "pinned_roots": null,
+    "packed_segments": null,
+    "segment_bytes": null,
+    "segment_capacity_bytes": null,
+    "preview_ms": null,
+    "capture_wall_ms": null
+  },
+  "player_metrics_legacy_neutral": {
+    "schema": "foreplay.hair-metrics/1",
+    "groomed": "port_mounts/persona-mc-tina-hair-round13/player-legacy2/Player - Neutral.png",
+    "baseline": "port_mounts/persona-mc-tina-hair-round13/player-legacy2/Player - Neutral without groom.png",
+    "width": 512,
+    "height": 512,
+    "hair_mask_px": 19771,
+    "hair_mask_frac": 0.07542,
+    "mean_lab_l": 44.8302,
+    "mean_lab_a": 6.3767,
+    "mean_lab_b": 7.2922,
+    "mean_chroma_ab": 12.8282,
+    "luma_p50": 0.141277,
+    "luma_p95": 0.2626,
+    "spec_ratio": 1.85876,
+    "hairline_arc_samples": 97,
+    "hairline_arc_covered": 0,
+    "hairline_arc_frac": 0.0,
+    "hf_luma_samples": 15295,
+    "hf_luma_energy": 0.012143004,
+    "rendered_curves": null,
+    "packed_curves": null,
+    "pinned_roots": null,
+    "packed_segments": null,
+    "segment_bytes": null,
+    "segment_capacity_bytes": null,
+    "preview_ms": null,
+    "capture_wall_ms": null
+  },
+  "player_new_vs_legacy_neutral_changed_px": 27371,
+  "player_pixels": 262144,
+  "player_buffers": {
+    "subdivisions_per_segment": 1,
+    "segments": 3047186,
+    "segment_struct_bytes": 96,
+    "exact_bytes": 292529856,
+    "pow2_capacity_bytes": 402653184,
+    "note": "Studio packs 2 subdivisions => 6094372 segments / 585059712 exact / 805306368 capacity"
+  },
+  "remaining_studio_vs_player": [
+    "geometry: Studio packs 2 Catmull-Rom sub-segments per source edge (6094372 segments); Player UnifiedAuthoredGroomDraw packs 1 (3047186 segments)",
+    "camera: Studio pinned front-head framing; Player scene camera fov 30 at (0,1.552,0.735) looking at (0,1.546,0.025)",
+    "light rig: Studio persona preview defaults (key 3.85 warm [1,.94,.87], fill .62, rim, exposure 1.10); Player scene DirectionalLight3D direction (-.25,-.6,-1), energy 2.0, no shadows",
+    "renderer/tonemap/AA: Studio persona_gpu preview path vs Player unified HDR pipeline",
+    "exposure/background differ; metrics hairline_arc is Studio-camera-specific (0 on Player frames)"
+  ],
+  "source_files": [
+    "crates/foreplay-persona/src/authored_groom.rs",
+    "crates/foreplay-editor/src/persona_studio/source_intake.rs",
+    "crates/foreplay-editor/src/main.rs",
+    "crates/foreplay-render/src/unified_pipeline/authored_grooms.rs",
+    "crates/foreplay-player/src/portable_persona/groom.rs",
+    "crates/foreplay-player/src/portable_persona.rs",
+    "crates/foreplay-player/examples/persona_authored_groom_capture.rs"
+  ],
+  "studio_legacy_20k_check": {
+    "png_sha256": "778fb9bd9a08bc1caaa14f80480a9eb6af62ba627e80141ccb68b490bd0daccd",
+    "matches_round9_20k": true
+  }
+}

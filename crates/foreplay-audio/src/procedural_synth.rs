@@ -4,8 +4,8 @@
 //! Provides listener-relative 3D spatial panning with ITD/ILD HRTF and Doppler pitch calculations.
 //! Analyzes real-time stereo audio into 32 logarithmic frequency bands (20 Hz - 20 kHz) for DAW Channel EQ.
 
-use bevy_math::Vec3;
 use crate::timeline::SAMPLE_RATE;
+use bevy_math::Vec3;
 
 /// Continuous procedural skateboard Foley synthesizer.
 ///
@@ -120,7 +120,8 @@ impl SkateFoleySynth {
 
             // 3. Metallic rail grind FM ring resonance
             let grind_sample = if self.is_grinding {
-                self.grind_carrier_phase = (self.grind_carrier_phase + grind_c_inc) % std::f32::consts::TAU;
+                self.grind_carrier_phase =
+                    (self.grind_carrier_phase + grind_c_inc) % std::f32::consts::TAU;
                 self.grind_mod_phase = (self.grind_mod_phase + grind_m_inc) % std::f32::consts::TAU;
 
                 let mod_val = self.grind_mod_phase.sin();
@@ -134,7 +135,8 @@ impl SkateFoleySynth {
             // 4. Aerodynamic wind noise
             let wind_raw = self.next_noise();
             self.wind_filter_state += wind_alpha * (wind_raw - self.wind_filter_state);
-            let wind_gain = (self.air_speed * self.air_speed / (self.air_speed * self.air_speed + 100.0)) * 0.4;
+            let wind_gain =
+                (self.air_speed * self.air_speed / (self.air_speed * self.air_speed + 100.0)) * 0.4;
             let wind_sample = self.wind_filter_state * wind_gain;
 
             let mono_sum = wheel_tone + asphalt_noise + grind_sample + wind_sample;
@@ -216,10 +218,14 @@ impl SpatialPanner3D {
         // 1. Distance attenuation (inverse distance clamped model)
         let clamped_dist = dist.clamp(self.reference_distance, self.max_distance);
         let att = self.reference_distance
-            / (self.reference_distance + self.rolloff_factor * (clamped_dist - self.reference_distance));
+            / (self.reference_distance
+                + self.rolloff_factor * (clamped_dist - self.reference_distance));
 
         // 2. Azimuth angle relative to listener orientation
-        let right = self.listener_forward.cross(self.listener_up).normalize_or_zero();
+        let right = self
+            .listener_forward
+            .cross(self.listener_up)
+            .normalize_or_zero();
         let x_rel = diff.dot(right);
         let z_rel = diff.dot(self.listener_forward);
 
@@ -346,7 +352,10 @@ mod tests {
                 has_audio = true;
             }
         }
-        assert!(has_audio, "Procedural Foley should synthesize audible audio");
+        assert!(
+            has_audio,
+            "Procedural Foley should synthesize audible audio"
+        );
     }
 
     #[test]
@@ -358,14 +367,21 @@ mod tests {
         let source_pos = Vec3::new(0.0, 0.0, -50.0);
         let s_vel = Vec3::new(0.0, 0.0, 34.3); // Moving towards +Z (towards listener)
 
-        let pitch = SpatialPanner3D::compute_doppler_pitch(source_pos, s_vel, listener, l_vel, 343.0);
-        assert!(pitch > 1.05 && pitch < 1.15, "Approaching source pitch must be higher, got {pitch}");
+        let pitch =
+            SpatialPanner3D::compute_doppler_pitch(source_pos, s_vel, listener, l_vel, 343.0);
+        assert!(
+            pitch > 1.05 && pitch < 1.15,
+            "Approaching source pitch must be higher, got {pitch}"
+        );
 
         // Azimuth check
         let panner = SpatialPanner3D::new();
         // Source directly to right (+X)
         let right_stereo = panner.process_sample(1.0, Vec3::new(5.0, 0.0, 0.0));
-        assert!(right_stereo[1] > right_stereo[0], "Right ear should receive more energy than left ear");
+        assert!(
+            right_stereo[1] > right_stereo[0],
+            "Right ear should receive more energy than left ear"
+        );
     }
 
     #[test]
@@ -400,10 +416,21 @@ mod tests {
             (center_freq - 440.0).abs() < 120.0,
             "Max peak band {max_band} freq {center_freq} must be close to 440 Hz"
         );
-        assert!(max_db > -10.0, "Peak level must be strong (> -10 dB), got {max_db}");
+        assert!(
+            max_db > -10.0,
+            "Peak level must be strong (> -10 dB), got {max_db}"
+        );
 
         // Sub-bass band (20 Hz) and ultra-high (20 kHz) must have very low energy
-        assert!(spectrum[0] < -30.0, "20 Hz band must be low for 440 Hz tone, got {}", spectrum[0]);
-        assert!(spectrum[31] < -30.0, "20 kHz band must be low for 440 Hz tone, got {}", spectrum[31]);
+        assert!(
+            spectrum[0] < -30.0,
+            "20 Hz band must be low for 440 Hz tone, got {}",
+            spectrum[0]
+        );
+        assert!(
+            spectrum[31] < -30.0,
+            "20 kHz band must be low for 440 Hz tone, got {}",
+            spectrum[31]
+        );
     }
 }

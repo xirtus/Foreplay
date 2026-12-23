@@ -194,11 +194,7 @@ impl StemMixRule {
         let x = intensity.clamp(0.0, 1.0);
         let base = self.base_gain.clamp(0.0, 2.0);
         let in_gain = if self.full_on_intensity <= self.fade_in_start {
-            if x >= self.fade_in_start {
-                1.0
-            } else {
-                0.0
-            }
+            if x >= self.fade_in_start { 1.0 } else { 0.0 }
         } else {
             let t = ((x - self.fade_in_start) / (self.full_on_intensity - self.fade_in_start))
                 .clamp(0.0, 1.0);
@@ -271,7 +267,11 @@ impl MusicCue {
     }
 
     fn max_len(&self) -> usize {
-        self.stems.iter().map(|s| s.samples.len()).max().unwrap_or(0)
+        self.stems
+            .iter()
+            .map(|s| s.samples.len())
+            .max()
+            .unwrap_or(0)
     }
 }
 
@@ -605,12 +605,14 @@ impl ImuseDirector {
         }
 
         let (trigger_sample, crossfade_ms) = match quantize {
-            TransitionQuantize::NextBeat { crossfade_ms } => {
-                (self.next_beat_sample_after(self.current_sample_pos), crossfade_ms)
-            }
-            TransitionQuantize::NextBar { crossfade_ms } => {
-                (self.next_bar_sample_after(self.current_sample_pos), crossfade_ms)
-            }
+            TransitionQuantize::NextBeat { crossfade_ms } => (
+                self.next_beat_sample_after(self.current_sample_pos),
+                crossfade_ms,
+            ),
+            TransitionQuantize::NextBar { crossfade_ms } => (
+                self.next_bar_sample_after(self.current_sample_pos),
+                crossfade_ms,
+            ),
             TransitionQuantize::ImmediateCrossfade { crossfade_ms } => {
                 (self.current_sample_pos, crossfade_ms)
             }
@@ -775,10 +777,13 @@ impl ImuseDirector {
                 }
             }
 
-            self.current_duck_gain = slew_towards(self.current_duck_gain, target_duck, duck_slew_step);
+            self.current_duck_gain =
+                slew_towards(self.current_duck_gain, target_duck, duck_slew_step);
 
-            let combined_l = (music[0] * self.current_duck_gain + stinger_mix[0]) * self.master_gain;
-            let combined_r = (music[1] * self.current_duck_gain + stinger_mix[1]) * self.master_gain;
+            let combined_l =
+                (music[0] * self.current_duck_gain + stinger_mix[0]) * self.master_gain;
+            let combined_r =
+                (music[1] * self.current_duck_gain + stinger_mix[1]) * self.master_gain;
             frame[0] = combined_l.clamp(-1.0, 1.0);
             frame[1] = combined_r.clamp(-1.0, 1.0);
 
@@ -1022,7 +1027,9 @@ mod tests {
         director.register_cue(layered).expect("register layered");
         director.set_stem_slew_ms(50.0);
         director.set_intensity(0.0);
-        director.start_cue("dynamic_dungeon").expect("start layered");
+        director
+            .start_cue("dynamic_dungeon")
+            .expect("start layered");
 
         assert!((director.active_stem_gain(StemRole::ExploreStem).unwrap() - 1.0).abs() < 1e-5);
         assert!(director.active_stem_gain(StemRole::BossChoirStem).unwrap() < 1e-5);

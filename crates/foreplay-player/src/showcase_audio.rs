@@ -274,9 +274,9 @@ impl TrialSound {
                             + m.thud * (0.19 * noise + 0.29 * bass)
                     }
                     Game::Hyper => {
-                        let tread = (0.5 + 0.5*p.sin()).powi(6)*(velocity/4.).min(1.);
-                        let chime=0.013*(TAU*196.*(m.surf+0.0002*i as f32)).sin();
-                        tread * (0.16*bass+0.014*hiss) + chime
+                        let tread = (0.5 + 0.5 * p.sin()).powi(6) * (velocity / 4.).min(1.);
+                        let chime = 0.013 * (TAU * 196. * (m.surf + 0.0002 * i as f32)).sin();
+                        tread * (0.16 * bass + 0.014 * hiss) + chime
                     }
                     Game::Adventure => {
                         let step = (0.5 + 0.5 * p.sin()).powi(8);

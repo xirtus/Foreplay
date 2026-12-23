@@ -5,6 +5,8 @@
 //! - `PcgSplineExtruder`: generates grindable skate rail and curb vertex/index buffers plus collision lines along splines.
 //! - `PcgScatterGrid`: deterministic seeded Poisson-like point scattering with slope, height, and collision filters.
 
+use std::collections::HashMap;
+
 use bevy_math::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -177,10 +179,10 @@ impl CatmullRomSpline3D {
         let clamped_dist = distance.clamp(0.0, self.total_length);
 
         // Binary search in cumulative arc lengths
-        let idx = match self
-            .arc_lengths
-            .binary_search_by(|val| val.partial_cmp(&clamped_dist).unwrap_or(std::cmp::Ordering::Equal))
-        {
+        let idx = match self.arc_lengths.binary_search_by(|val| {
+            val.partial_cmp(&clamped_dist)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }) {
             Ok(exact) => exact,
             Err(next) => next.saturating_sub(1),
         };
@@ -200,7 +202,10 @@ impl CatmullRomSpline3D {
         let step_size = 1.0 / self.subdivisions_per_segment as f32;
         let u = (step_within_seg as f32 * step_size) + (sub_t * step_size);
 
-        (seg_idx.min(self.segment_count().saturating_sub(1)), u.clamp(0.0, 1.0))
+        (
+            seg_idx.min(self.segment_count().saturating_sub(1)),
+            u.clamp(0.0, 1.0),
+        )
     }
 
     /// Samples the 3D position along the spline at world-unit distance `distance`.
@@ -366,7 +371,8 @@ impl PcgSplineExtruder {
             for (p_idx, &[px, py]) in profile_pts.iter().enumerate() {
                 // Transform 2D profile offset onto 3D frame (px -> binormal, py -> normal)
                 let world_pos = frame.position + (frame.binormal * px) + (frame.normal * py);
-                let local_normal = ((frame.binormal * px) + (frame.normal * py)).normalize_or_zero();
+                let local_normal =
+                    ((frame.binormal * px) + (frame.normal * py)).normalize_or_zero();
 
                 positions.push(world_pos);
                 normals.push(if local_normal.length_squared() > 1e-4 {
@@ -469,7 +475,11 @@ struct PcgRng {
 impl PcgRng {
     const fn new(seed: u64) -> Self {
         Self {
-            state: if seed == 0 { 0xdead_beef_cafe_babe } else { seed },
+            state: if seed == 0 {
+                0xdead_beef_cafe_babe
+            } else {
+                seed
+            },
         }
     }
 
@@ -539,6 +549,11 @@ impl PcgScatterGrid {
 
         let cells_x = (dx / self.cell_size).ceil() as usize;
         let cells_z = (dz / self.cell_size).ceil() as usize;
+        let min_dist = self.min_distance.max(0.0);
+        let min_dist_sq = min_dist * min_dist;
+        let hash_cell = min_dist.max(0.05);
+        let inv_hash_cell = 1.0 / hash_cell;
+        let mut spatial_grid: HashMap<(i32, i32, i32), Vec<Vec3>> = HashMap::new();
 
         for cx in 0..cells_x {
             for cz in 0..cells_z {
@@ -569,12 +584,34 @@ impl PcgScatterGrid {
 
                 let candidate_pos = Vec3::new(x, y, z);
 
-                // Minimum distance rejection test
-                let too_close = instances.iter().any(|inst| {
-                    inst.position.distance_squared(candidate_pos) < self.min_distance * self.min_distance
-                });
-                if too_close {
-                    continue;
+                // O(1) 3D spatial-grid minimum distance rejection test
+                if min_dist > 0.0 {
+                    let gx = (candidate_pos.x * inv_hash_cell).floor() as i32;
+                    let gy = (candidate_pos.y * inv_hash_cell).floor() as i32;
+                    let gz = (candidate_pos.z * inv_hash_cell).floor() as i32;
+                    let mut too_close = false;
+                    'neighbor: for ox in -1..=1 {
+                        for oy in -1..=1 {
+                            for oz in -1..=1 {
+                                if let Some(bucket) = spatial_grid.get(&(gx + ox, gy + oy, gz + oz))
+                                {
+                                    for &pos in bucket {
+                                        if pos.distance_squared(candidate_pos) < min_dist_sq {
+                                            too_close = true;
+                                            break 'neighbor;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if too_close {
+                        continue;
+                    }
+                    spatial_grid
+                        .entry((gx, gy, gz))
+                        .or_default()
+                        .push(candidate_pos);
                 }
 
                 // Random yaw rotation + alignment to normal
@@ -600,5 +637,32 @@ impl PcgScatterGrid {
         }
 
         instances
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scatter_grid_spatial_hash_enforces_min_distance_and_determinism() {
+        let grid = PcgScatterGrid {
+            bounds_min: Vec3::new(-40.0, -10.0, -40.0),
+            bounds_max: Vec3::new(40.0, 50.0, 40.0),
+            cell_size: 1.5,
+            seed: 4242,
+            min_distance: 2.2,
+            ..Default::default()
+        };
+        let a = grid.scatter(|x, z| ((x * 0.1).sin() * 2.0 + z * 0.05, Vec3::Y));
+        let b = grid.scatter(|x, z| ((x * 0.1).sin() * 2.0 + z * 0.05, Vec3::Y));
+        assert_eq!(a, b);
+        assert!(a.len() > 200);
+        let min_d_sq = grid.min_distance * grid.min_distance - 1e-4;
+        for (i, inst_a) in a.iter().enumerate() {
+            for inst_b in a.iter().skip(i + 1) {
+                assert!(inst_a.position.distance_squared(inst_b.position) >= min_d_sq);
+            }
+        }
     }
 }

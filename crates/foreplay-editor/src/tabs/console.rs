@@ -29,7 +29,11 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     let tools = StudioTools::for_app(app);
     ui.horizontal(|ui| {
         if tools.in_drawer {
-            let title = if tools.symbolic { icon("terminal") } else { "Console" };
+            let title = if tools.symbolic {
+                icon("terminal")
+            } else {
+                "Console"
+            };
             ui.label(format!("{title}  {}", app.command_history_count))
                 .on_hover_text("Console · executed commands");
         } else {
@@ -41,13 +45,24 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if tools.button(ui, icon("trash-2"), "Clear log", "Clear Log").clicked() {
+            if tools
+                .button(ui, icon("trash-2"), "Clear log", "Clear Log")
+                .clicked()
+            {
                 app.console_logs.clear();
             }
-            if tools.button(ui, icon("redo-2"), "Redo", "Redo (Ctrl+Y)").on_hover_text("Ctrl+Y").clicked() {
+            if tools
+                .button(ui, icon("redo-2"), "Redo", "Redo (Ctrl+Y)")
+                .on_hover_text("Ctrl+Y")
+                .clicked()
+            {
                 app.redo();
             }
-            if tools.button(ui, icon("undo-2"), "Undo", "Undo (Ctrl+Z)").on_hover_text("Ctrl+Z").clicked() {
+            if tools
+                .button(ui, icon("undo-2"), "Undo", "Undo (Ctrl+Z)")
+                .on_hover_text("Ctrl+Z")
+                .clicked()
+            {
                 app.undo();
             }
         });
@@ -63,7 +78,10 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         .stick_to_bottom(true)
         .show(ui, |ui| {
             if app.console_logs.is_empty() {
-                ui.colored_label(COLOR_TEXT_MUTED, "Console is idle. Actions will be logged here.");
+                ui.colored_label(
+                    COLOR_TEXT_MUTED,
+                    "Console is idle. Actions will be logged here.",
+                );
                 return;
             }
 
@@ -81,7 +99,8 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                     };
                     ui.colored_label(color, tag);
                     if tools.in_drawer {
-                        ui.add(egui::Label::new(&entry.message).wrap()).on_hover_text(&entry.message);
+                        ui.add(egui::Label::new(&entry.message).wrap())
+                            .on_hover_text(&entry.message);
                     } else {
                         ui.label(&entry.message);
                     }

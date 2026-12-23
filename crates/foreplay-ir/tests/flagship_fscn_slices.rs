@@ -4,21 +4,18 @@ use foreplay_ir::{IrNode, IrScene, IrValue, builtin_node_catalog};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-const HAVANA_1960S_FSCN: &str =
-    include_str!("../../../templates/skate-sandbox/havana_1960s.fscn");
+const HAVANA_1960S_FSCN: &str = include_str!("../../../templates/skate-sandbox/havana_1960s.fscn");
 const KRAKATOA_ERUPTION_FSCN: &str =
     include_str!("../../../templates/skate-sandbox/krakatoa_eruption.fscn");
 const ATLANTIS_EGYPT_SAUCERS_FSCN: &str =
     include_str!("../../../templates/skate-sandbox/atlantis_egypt_saucers.fscn");
 const ANCIENT_ATHENS_HILLS_FSCN: &str =
     include_str!("../../../templates/skate-sandbox/ancient_athens_hills.fscn");
-const COMBAT_ARENA_FSCN: &str =
-    include_str!("../../../templates/hyper-rpg/combat_arena.fscn");
+const COMBAT_ARENA_FSCN: &str = include_str!("../../../templates/hyper-rpg/combat_arena.fscn");
 const ORBITAL_COMBAT_FSCN: &str =
     include_str!("../../../templates/tekkajem-orbital-mecha/orbital_combat.fscn");
 
-const CITY_THEMES_JSON: &str =
-    include_str!("../../../templates/skate-sandbox/city_themes.json");
+const CITY_THEMES_JSON: &str = include_str!("../../../templates/skate-sandbox/city_themes.json");
 const TEKKAJEM_TUNING_JSON: &str =
     include_str!("../../../templates/tekkajem-orbital-mecha/tekkajem_6dof_tuning.json");
 
@@ -33,7 +30,10 @@ fn find_node<'a>(scene: &'a IrScene, name: &str) -> &'a IrNode {
 fn prop_f64(node: &IrNode, key: &str) -> f64 {
     match node.properties.get(key) {
         Some(IrValue::F64(v)) => *v,
-        other => panic!("node '{}' property '{key}' expected F64, got {other:?}", node.name),
+        other => panic!(
+            "node '{}' property '{key}' expected F64, got {other:?}",
+            node.name
+        ),
     }
 }
 
@@ -50,20 +50,26 @@ fn prop_str<'a>(node: &'a IrNode, key: &str) -> &'a str {
 fn prop_bool(node: &IrNode, key: &str) -> bool {
     match node.properties.get(key) {
         Some(IrValue::Bool(b)) => *b,
-        other => panic!("node '{}' property '{key}' expected Bool, got {other:?}", node.name),
+        other => panic!(
+            "node '{}' property '{key}' expected Bool, got {other:?}",
+            node.name
+        ),
     }
 }
 
 fn prop_i64(node: &IrNode, key: &str) -> i64 {
     match node.properties.get(key) {
         Some(IrValue::I64(n)) => *n,
-        other => panic!("node '{}' property '{key}' expected I64, got {other:?}", node.name),
+        other => panic!(
+            "node '{}' property '{key}' expected I64, got {other:?}",
+            node.name
+        ),
     }
 }
 
 fn assert_common_scene_invariants(raw: &str, expected_name: &str, label: &str) -> IrScene {
-    let scene = IrScene::from_fscn_str(raw)
-        .unwrap_or_else(|e| panic!("{label} must parse cleanly: {e}"));
+    let scene =
+        IrScene::from_fscn_str(raw).unwrap_or_else(|e| panic!("{label} must parse cleanly: {e}"));
     assert_eq!(scene.name, expected_name, "{label} scene name mismatch");
 
     let canonical = scene.to_fscn_string();
@@ -77,7 +83,11 @@ fn assert_common_scene_invariants(raw: &str, expected_name: &str, label: &str) -
     assert_eq!(reparsed, scene, "{label} roundtrip must be lossless");
 
     // Hierarchy integrity: single root, valid parent links, acyclic tree.
-    let roots: Vec<_> = scene.nodes.values().filter(|n| n.parent.is_none()).collect();
+    let roots: Vec<_> = scene
+        .nodes
+        .values()
+        .filter(|n| n.parent.is_none())
+        .collect();
     assert_eq!(roots.len(), 1, "{label} must have exactly one root node");
 
     let catalog = builtin_node_catalog();
@@ -396,7 +406,11 @@ fn all_four_skate_worlds_match_city_themes_and_gameplay_invariants() {
                 Some(IrValue::Array(pts)) if pts.len() >= 3 && pts.iter().all(|p| matches!(p, IrValue::Vec3(_)))
             )
         });
-        assert!(has_valid_spline, "{} missing valid grind_spline", spec.label);
+        assert!(
+            has_valid_spline,
+            "{} missing valid grind_spline",
+            spec.label
+        );
 
         // Skater trick_landed signal wired to spring arm trauma and a gap obstacle
         assert!(scene.connections.iter().any(|c| {
@@ -460,7 +474,10 @@ fn tekkajem_orbital_combat_and_tuning_json_satisfy_flagship_invariants() {
     );
     let tuning: Value = serde_json::from_str(TEKKAJEM_TUNING_JSON)
         .expect("tekkajem_6dof_tuning.json must be valid JSON");
-    assert_eq!(tuning["template_id"].as_str(), Some("tekkajem-orbital-mecha"));
+    assert_eq!(
+        tuning["template_id"].as_str(),
+        Some("tekkajem-orbital-mecha")
+    );
     assert_eq!(tuning["license"].as_str(), Some("MPL-2.0"));
 
     for required in [
@@ -539,7 +556,10 @@ fn tekkajem_orbital_combat_and_tuning_json_satisfy_flagship_invariants() {
     }
 
     // Mutan 44-ability branches sum exactly to 44
-    assert_eq!(tuning["mutan_progression"]["total_abilities"].as_i64(), Some(44));
+    assert_eq!(
+        tuning["mutan_progression"]["total_abilities"].as_i64(),
+        Some(44)
+    );
     let branches = tuning["mutan_progression"]["ability_branches"]
         .as_array()
         .expect("ability_branches array");
@@ -553,10 +573,7 @@ fn tekkajem_orbital_combat_and_tuning_json_satisfy_flagship_invariants() {
     let gas_defs = tuning["gas_abilities"]
         .as_array()
         .expect("gas_abilities array");
-    let defined_ids: BTreeSet<&str> = gas_defs
-        .iter()
-        .filter_map(|a| a["id"].as_str())
-        .collect();
+    let defined_ids: BTreeSet<&str> = gas_defs.iter().filter_map(|a| a["id"].as_str()).collect();
     for actor in [hero, synergy] {
         if let Some(IrValue::Array(abilities)) = actor.properties.get("gas_abilities") {
             for ab in abilities {
@@ -574,7 +591,10 @@ fn tekkajem_orbital_combat_and_tuning_json_satisfy_flagship_invariants() {
     assert!(scene.connections.iter().any(|c| {
         c.from_node == hero.id && c.to_node == hull.id && c.signal_name == "magboot_attached"
     }));
-    assert!(scene.connections.iter().any(|c| {
-        c.from_node == synergy.id && c.signal_name == "decoy_deployed"
-    }));
+    assert!(
+        scene
+            .connections
+            .iter()
+            .any(|c| { c.from_node == synergy.id && c.signal_name == "decoy_deployed" })
+    );
 }

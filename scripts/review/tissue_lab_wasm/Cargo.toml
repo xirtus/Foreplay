@@ -1,0 +1,18 @@
+[package]
+name = "foreplay-review-tissue-lab"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+bevy_math = { version = "=0.20.1", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+lto = true
+codegen-units = 1

@@ -1,0 +1,16 @@
+Mounted Oxide visual reference
+Capture command
+OXIDE_MST_CAPTURE_DIR=/tmp/foreplay-oxide-environment.oys0ir CARGO_BUILD_JOBS=4 CARGO_INCREMENTAL=0 cargo test --offline --locked -p foreplay-player --bin foreplay-player oxide_mst_headless_metal_renders_cave_menu_and_island -- --nocapture
+
+Observed: 1 test passed, 0 failed, 346 filtered out, 84.92 s.
+Native Apple Metal mounted MstProIsland, 1792 x 1008 per capture.
+The archive, native terrain, props, actor and water use the mounted Oxide view.
+These images record the mounted Oxide baseline. The escarpment recipe measurements use native Fernbank.
+
+Selected stations
+oxide_timber_camp_road_detail.png — 4.4 m forward of the surveyed garage spawn, first-person eye 1.58 m above sampled terrain, 57-degree FOV.
+oxide_waterfall_active.png — Waterfall camera eye (-30, 2.65, 56) m, target (-60.5, 4.25, 47) m, 51-degree FOV. The native cascade is active.
+oxide_mst_pro_island_camp.png — Default mounted outdoor Timber Camp view across the inlet.
+
+The same gate also produced a clay road image, a paired disabled-waterfall frame,
+first- and third-person trail and falls frames, and camp and cave feature checks.

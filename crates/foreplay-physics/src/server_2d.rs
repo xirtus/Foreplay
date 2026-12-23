@@ -121,7 +121,10 @@ impl CharacterBody2D {
                 let exp_min = [obs.min[0] - char_half[0], obs.min[1] - char_half[1]];
                 let exp_max = [obs.max[0] + char_half[0], obs.max[1] + char_half[1]];
 
-                if let Some((t, n)) = swept_point_aabb_2d(self.position, remaining, exp_min, exp_max).filter(|&(t, _)| (0.0..earliest_t).contains(&t)) {
+                if let Some((t, n)) =
+                    swept_point_aabb_2d(self.position, remaining, exp_min, exp_max)
+                        .filter(|&(t, _)| (0.0..earliest_t).contains(&t))
+                {
                     earliest_t = t;
                     best_normal = n;
                     hit = true;
@@ -133,7 +136,8 @@ impl CharacterBody2D {
                 self.position[1] += remaining[1] * earliest_t.max(0.0) + best_normal[1] * 0.001;
 
                 // Normal classification
-                let dot_up = best_normal[0] * self.up_direction[0] + best_normal[1] * self.up_direction[1];
+                let dot_up =
+                    best_normal[0] * self.up_direction[0] + best_normal[1] * self.up_direction[1];
                 let cos_floor = self.floor_max_angle.cos();
 
                 if dot_up >= cos_floor {
@@ -168,7 +172,12 @@ impl CharacterBody2D {
     }
 }
 
-fn swept_point_aabb_2d(pos: [f32; 2], dir: [f32; 2], min: [f32; 2], max: [f32; 2]) -> Option<(f32, [f32; 2])> {
+fn swept_point_aabb_2d(
+    pos: [f32; 2],
+    dir: [f32; 2],
+    min: [f32; 2],
+    max: [f32; 2],
+) -> Option<(f32, [f32; 2])> {
     let mut tmin = f32::NEG_INFINITY;
     let mut tmax = f32::INFINITY;
     let mut normal = [0.0, 0.0];
@@ -239,7 +248,11 @@ impl PhysicsServer2D {
     }
 
     pub fn add_static_rect(&mut self, min: [f32; 2], max: [f32; 2], layer: u32) {
-        self.static_rects.push(StaticRect2D { min, max, collision_layer: layer });
+        self.static_rects.push(StaticRect2D {
+            min,
+            max,
+            collision_layer: layer,
+        });
     }
 
     /// Cast a 2D ray against static rects and bodies.
@@ -256,7 +269,9 @@ impl PhysicsServer2D {
         let mut hit = false;
 
         for rect in &self.static_rects {
-            if let Some((t, n)) = swept_point_aabb_2d(from, dir, rect.min, rect.max).filter(|&(t, _)| (0.0..closest_t).contains(&t)) {
+            if let Some((t, n)) = swept_point_aabb_2d(from, dir, rect.min, rect.max)
+                .filter(|&(t, _)| (0.0..closest_t).contains(&t))
+            {
                 closest_t = t;
                 closest_norm = n;
                 hit = true;

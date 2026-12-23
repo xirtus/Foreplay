@@ -31,14 +31,18 @@ pub(crate) fn fade(p: &egui::Painter, bounds: Rect, horizontal: bool, near: u8, 
 fn font(name: &str, sz: f32) -> FontId {
     FontId::new(sz, egui::FontFamily::Name(name.into()))
 }
-pub(super) fn wordmark(p: &egui::Painter, at: Pos2, alignment: Align2, size: f32) {
-    let title = p.text(
-        at,
-        alignment,
-        "Fernbank",
-        font("Coast Display", size),
-        LIGHT,
-    );
+pub(super) fn wordmark(
+    p: &egui::Painter,
+    at: Pos2,
+    alignment: Align2,
+    size: f32,
+    profile: foreplay_player::asset_profile::AssetProfile,
+) {
+    let heading = match profile {
+        foreplay_player::asset_profile::AssetProfile::Fernbank => "Fernbank",
+        foreplay_player::asset_profile::AssetProfile::Hyper => "Oxide",
+    };
+    let title = p.text(at, alignment, heading, font("Coast Display", size), LIGHT);
     let y = title.bottom() + size * 0.15;
     let from = egui::pos2(title.left(), y);
     p.line_segment(
@@ -95,7 +99,13 @@ impl Widgets {
         let at = c.rect.center();
         c.fill(c.rect, Color::from_black_alpha(47));
         fade(p, c.rect, false, 237, 0);
-        wordmark(p, at - vec2(0., 32.), Align2::CENTER_CENTER, 92.);
+        wordmark(
+            p,
+            at - vec2(0., 32.),
+            Align2::CENTER_CENTER,
+            92.,
+            self.profile,
+        );
         let pos = c.rect.center_bottom() - vec2(0., 96.);
         let ink = GOLD.gamma_multiply(0.9 + 0.1 * (seconds * 2.7).cos());
         let text = p.text(
@@ -143,7 +153,7 @@ impl Widgets {
             211,
             0,
         );
-        wordmark(p, start, Align2::LEFT_TOP, 74.);
+        wordmark(p, start, Align2::LEFT_TOP, 74., self.profile);
         for (i, button) in self.spec.buttons.iter().enumerate() {
             let selected = i == selection;
             let row =

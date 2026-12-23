@@ -1,0 +1,11 @@
+Round 34 body LOD0 oracle comparison
+Oracle: /tmp/persona_dna_v28_skin_probe port_mounts/persona-mc-tina-dna/SKM_NewMetaHumanCharacter_BodyMesh_DNA.dna preview /tmp/g3-r34-oracle-body
+  -> pose=neutral/blink/smile/jaw-open; skinned.positions=30455; preview hash 0x83ab9bfcc51277fa for all (body raw control names do not match those face presets -> identical input).
+Rust: target/debug/examples/skin_dna_v28 <body.dna> --lod 0 --pose neutral --write-positions-bin /tmp/g3-r34-rust-body/body_neutral.bin
+  -> skinned.meshes=1 skinned.positions=30455 preview hash 0x40e08708e5b43881
+neutral: vertices=30455 floats=91365 max_abs_error_m=4.76837158203125e-07 at=32344 differing_floats=42884
+blink: vertices=30455 floats=91365 max_abs_error_m=4.76837158203125e-07 at=32344 differing_floats=42884
+smile: vertices=30455 floats=91365 max_abs_error_m=4.76837158203125e-07 at=32344 differing_floats=42884
+jaw-open: vertices=30455 floats=91365 max_abs_error_m=4.76837158203125e-07 at=32344 differing_floats=42884
+Tolerance used: <= 1.0e-6 m (checked-in face sample tolerance; face envelope max 5.96e-7). Body neutral max 4.76837158203125e-7 = 0.4768 micrometre.
+NOTE: the deterministic raw body pose (evaluator) differs from OpenRigLogic by max joint 0.013106346130371094 and max skinned position 0.09169268608093262 m; docs attribute this to upstream RBF FMA-contraction (3.05e-5 joint difference when upstream RBF is fed). This is the documented evaluator rounding limitation, not a neutral FK/LBS skinning regression.

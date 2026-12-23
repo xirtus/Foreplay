@@ -50,19 +50,25 @@ struct Run {
 /// Drive the hero for `secs` at 60 fps: `speed` m/s along the facing, the
 /// facing turning at `turn` rad/s. Stats are taken after `settle` seconds.
 fn drive(world: &Ground, speed: f32, turn: f32, secs: f32, settle: f32, start: Vec3) -> Run {
-    let mut hero = Hero::andreas();
+    drive_hero(Hero::andreas(), world, speed, 0.0, turn, secs, settle, start)
+}
+
+/// The same for `hero`, going `way` radians to the left of the facing.
+#[allow(clippy::too_many_arguments)]
+fn drive_hero(mut hero: Hero, world: &Ground, speed: f32, way: f32, turn: f32, secs: f32, settle: f32, start: Vec3) -> Run {
     assert!(hero.body_model.is_some());
     let dt = 1.0 / 60.0;
     let mut a = AnimState { mode: AvatarMode::Walk, pos: Vec3::new(start.x, world.height(start.x, start.z), start.z), grounded: true, action: -1.0, ..Default::default() };
     let mut r = Run::default();
     let mut prev: Option<([Vec3; 2], [Vec3; 2], [f32; 2])> = None;
+    let mut ball = [Vec3::ZERO; 2];
     let n = (secs / dt) as u32;
     for f in 0..n {
         let t = f as f32 * dt;
         // ease in to the speed over 0.5 s (as the simulation accelerates)
         let v = speed * (t / 0.5).min(1.0);
         a.yaw += turn * dt;
-        let fwd = Vec3::new(a.yaw.sin(), 0.0, a.yaw.cos());
+        let fwd = Vec3::new((a.yaw + way).sin(), 0.0, (a.yaw + way).cos());
         a.velocity = fwd * v;
         a.speed = v;
         a.mode = if v > 4.0 { AvatarMode::Sprint } else { AvatarMode::Walk };
@@ -82,7 +88,11 @@ fn drive(world: &Ground, speed: f32, turn: f32, secs: f32, settle: f32, start: V
                 }
                 if let Some((pa, pb, pw)) = prev {
                     if st.planted[i] > 0.95 && pw[i] > 0.95 {
-                        let d = Vec2::new(st.ankle[i].x - pa[i].x, st.ankle[i].z - pa[i].z).length();
+                        let mut d = Vec2::new(st.ankle[i].x - pa[i].x, st.ankle[i].z - pa[i].z).length();
+                        if hero.anim.learned_on {
+                            // It rolls over the heel, then the ball of the foot.
+                            d = d.min(st.ball[i].distance(ball[i]));
+                        }
                         let d0 = Vec2::new(st.ankle_anim[i].x - pb[i].x, st.ankle_anim[i].z - pb[i].z).length();
                         r.slide += d;
                         r.slide_max = r.slide_max.max(d);
@@ -93,6 +103,7 @@ fn drive(world: &Ground, speed: f32, turn: f32, secs: f32, settle: f32, start: V
             }
         }
         r.steps = st.steps;
+        ball = st.ball;
         prev = Some((st.ankle, st.ankle_anim, st.planted));
     }
     let k = r.planted_n.max(1) as f32;
@@ -156,4 +167,35 @@ fn feet_stay_planted_on_flat_sloped_and_stepped_ground() {
     }
     assert!(get("turn in place").steps >= 4, "turning in place must shuffle the feet");
     assert!(get("idle flat").steps <= 1, "standing still must not shuffle");
+}
+
+#[test]
+fn the_learned_motion_keeps_the_imported_hero_planted() {
+    use crate::play::hero::learned::Learned;
+    use foreplay_motion::own::{database, Style};
+    if crate::play::asset_root().is_none() || crate::play::models::hero_asset().is_none() {
+        return;
+    }
+    let db = std::sync::Arc::new(database(&Style::confident()));
+    let flat = Ground { slope: Vec2::ZERO, riser: 0.0 };
+    let slope = Ground { slope: Vec2::new(0.12, 0.22), riser: 0.0 };
+    let side = std::f32::consts::FRAC_PI_2;
+    for (name, world, speed, way, turn) in [
+        ("stand", &flat, 0.0, 0.0, 0.0),
+        ("walk", &flat, 1.4, 0.0, 0.0),
+        ("walk slope", &slope, 1.4, 0.0, 0.0),
+        ("run", &flat, 4.5, 0.0, 0.0),
+        ("side steps", &flat, 1.4, side, 0.0),
+        ("backing up", &flat, 1.4, 2.0 * side, 0.0),
+        ("turn in place", &flat, 0.0, 0.0, 1.6),
+    ] {
+        let mut hero = Hero::andreas();
+        hero.anim.learned = Learned::new(db.clone(), &hero.ch.sk);
+        assert!(hero.anim.learned.is_some());
+        let r = drive_hero(hero, world, speed, way, turn, 4.0, 1.5, Vec3::ZERO);
+        report(name, &r);
+        assert!(r.planted_n > 10, "{name}: feet never planted");
+        assert!(r.sole < 0.005, "{name}: planted soles {:.1} mm off the ground", r.sole * 1e3);
+        assert!(r.slide < 0.002, "{name}: planted feet slide {:.2} mm/frame", r.slide * 1e3);
+    }
 }

@@ -196,7 +196,7 @@ impl SaveSlot {
     }
 
     fn generation(&self, revision: u64) -> PathBuf {
-        self.path(if revision % 2 == 0 { "b" } else { "a" })
+        self.path(if revision.is_multiple_of(2) { "b" } else { "a" })
     }
 
     fn scan(&self) -> io::Result<Vec<Generation>> {

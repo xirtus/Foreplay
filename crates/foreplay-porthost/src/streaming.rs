@@ -121,7 +121,9 @@ impl ByoRomWizard {
             }
 
             let score = found.len();
-            if missing.is_empty() && (best_match.is_none() || score > best_match.as_ref().unwrap().1) {
+            if missing.is_empty()
+                && (best_match.is_none() || score > best_match.as_ref().unwrap().1)
+            {
                 best_match = Some((sig, score, found, missing));
             }
         }

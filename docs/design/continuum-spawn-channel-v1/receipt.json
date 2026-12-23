@@ -1,0 +1,1334 @@
+{
+  "adapter": {
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "board_item": "Wave F G4d — Continuum spawn channel",
+  "checks": [
+    {
+      "detail": "WgpuRenderDevice::is_hardware_accelerated() == true",
+      "name": "hardware_adapter",
+      "pass": true
+    },
+    {
+      "detail": "capacity=100000 active=90000 (seed 60000 + append 10000 + burst 20000)",
+      "name": "scale_capacity_100k_and_active_90k",
+      "pass": true
+    },
+    {
+      "detail": "step 1 alive=54000 trail=6000 args=[324000, 1, 0, 0] particle_slots=100000",
+      "name": "seed_initial_alive_count",
+      "pass": true
+    },
+    {
+      "detail": "slots [60000..70000) active=70000 pt_p=640000 B pt_tr=320000 B append_uploads=1 append_bytes=640000",
+      "name": "append_receipt_is_incremental_partial_upload",
+      "pass": true
+    },
+    {
+      "detail": "slots [70000..90000) active=90000 pt_p=0 B descriptor=80 B gpu_burst=true dispatches=1",
+      "name": "burst_receipt_is_gpu_descriptor_only",
+      "pass": true
+    },
+    {
+      "detail": "alive step20=54000 -> step21 (after 10,000-slot append)=64000 (+10000)",
+      "name": "alive_count_increases_with_append",
+      "pass": true
+    },
+    {
+      "detail": "alive step30=60611 -> step31 (after 20,000-slot GPU burst)=80048 (+19437)",
+      "name": "alive_count_increases_with_burst",
+      "pass": true
+    },
+    {
+      "detail": "append slots 60000 & 69999 alive in step21 list=true ; burst slots 70000 & 89999 alive in step31 list=true ; alive step21=64000 step31=80048",
+      "name": "new_slots_join_alive_list",
+      "pass": true
+    },
+    {
+      "detail": "append slot 60000 alive=true age=0.016666668 seed=900000; burst slot 70000 alive=true age=0.016666668 seed=777777; burst slot 89999 alive=true age=0.016666668 seed=20316800 (expected 20316800)",
+      "name": "new_particles_stepped_in_same_frame",
+      "pass": true
+    },
+    {
+      "detail": "whole-array pt_p uploads=1 (bytes 6400000 at seed only); resident_seeds=1 trail_uploads=1 counter_resets=1; incrementally: append 640000 B + descriptor 80 B",
+      "name": "no_full_state_upload_through_spawn_sequence",
+      "pass": true
+    },
+    {
+      "detail": "steps 32..90: state_uploads=0 trail_uploads=0 resets=0 seeds=0 uniforms=59 steps=59 buffers_created=0 bind_groups_created=0 bytes=0",
+      "name": "post_burst_steady_zero_alloc_and_upload",
+      "pass": true
+    },
+    {
+      "detail": "7 checkpoints; billboard args: [(1, 324000), (20, 324000), (21, 384000), (30, 363666), (31, 480288), (60, 382368), (90, 205416)]",
+      "name": "all_checkpoint_indirect_args_consistent",
+      "pass": true
+    },
+    {
+      "detail": "alive: step1=54000 step20=54000 step21=64000 step30=60611 step31=80048 step60=63728 step90=34236",
+      "name": "alive_decays_after_burst_peak",
+      "pass": true
+    },
+    {
+      "detail": "compaction_steps=90 dispatches=270 indirect_arg_cpu_uploads=0 readbacks=7",
+      "name": "compaction_runs_on_gpu_every_step",
+      "pass": true
+    },
+    {
+      "detail": "append of 10001 slots over capacity rejected=true active before/after=90000/90000 spawn_rejections=1",
+      "name": "overflow_rejected_without_state_change",
+      "pass": true
+    },
+    {
+      "detail": "two fresh runners: 7 checkpoints; alive digests equal=true particle-state digests equal=true",
+      "name": "deterministic_two_run_digests",
+      "pass": true
+    },
+    {
+      "detail": "seed alive=256 args=[1536, 1, 0, 0] (resident_capacity=512 > seed slots=256)",
+      "name": "unified_seed_frame_alive_count",
+      "pass": true
+    },
+    {
+      "detail": "alive seed=256 pre_spawn=256 spawn_frame=448 (+192) after_spawn_1=448 alive; billboard_args=[2688, 1, 0, 0]",
+      "name": "unified_spawn_increases_alive_count",
+      "pass": true
+    },
+    {
+      "detail": "unified residency: state_uploads=1 state_bytes=32768 trail_uploads=1 resets=1 seeds=1 uniforms=5; spawn: append_uploads=1 append_bytes=6144 burst_dispatch=1 descriptor_bytes=80 slots_appended=192",
+      "name": "unified_no_full_state_upload",
+      "pass": true
+    },
+    {
+      "detail": "spawn frame alloc delta: buffers=1 (bytes 80) bind_groups=1 textures=0",
+      "name": "unified_spawn_frame_allocates_no_particle_state_buffer",
+      "pass": true
+    },
+    {
+      "detail": "after_spawn_1 delta buffers=0 bind_groups=0 bytes=0; after_spawn_2 delta buffers=0 bind_groups=0 bytes=0",
+      "name": "unified_post_spawn_zero_gpu_allocation",
+      "pass": true
+    },
+    {
+      "detail": "off hash equal=true seed hash equal=true pre-spawn hash equal=true pre-spawn diff changed=0",
+      "name": "unified_control_aligned_before_spawn",
+      "pass": true
+    },
+    {
+      "detail": "spawn frame vs aligned control: changed 6815/25600 px (26.621%), mean |dHDR|=0.156414, max=15.4814; spawn vs previous frame changed 7039 px",
+      "name": "unified_spawn_visible_pixels",
+      "pass": true
+    },
+    {
+      "detail": "after_spawn_1 vs control: changed 6825/25600 px, mean |dHDR|=0.159018, max=17.2627",
+      "name": "unified_spawn_visible_next_frame",
+      "pass": true
+    },
+    {
+      "detail": "fresh renderer replay: 5 frames, hdr/alive digests equal=true",
+      "name": "unified_replay_deterministic",
+      "pass": true
+    }
+  ],
+  "checks_passed": 25,
+  "checks_total": 25,
+  "config": {
+    "scale": {
+      "append_slots": 10000,
+      "append_step": 21,
+      "burst_slots": 20000,
+      "burst_step": 31,
+      "capacity": 100000,
+      "dt_seconds": 0.016666668,
+      "seed_slots": 60000,
+      "splitmix_seed": 20261221,
+      "steps": 90
+    },
+    "unified": {
+      "append_slots": 96,
+      "burst_slots": 96,
+      "capture_size": 160,
+      "frames_after_off": [
+        "seed",
+        "pre_spawn",
+        "spawn_frame",
+        "after_spawn_1",
+        "after_spawn_2"
+      ],
+      "resident_capacity": 512,
+      "seed_slots": 256
+    }
+  },
+  "date": "2026-12-21",
+  "generated_by": "continuum_spawn_channel_proof",
+  "not_claimed": [
+    "No sub-emitter consumption on the resident path: step_resident still rejects sub_emitter.is_some(); the existing stateless oracle keeps sub-emitters.",
+    "No Tessera / editor / IR scene-node trigger / ContinuumWorld changes; the spawn/burst input is a public runner + frame-input API only.",
+    "No GPU timestamp measurement in this slice: wall-clock numbers are harness-only; see continuum-indirect-scale-v1 for the 100k particle-stage timings.",
+    "No presentation / frame-time / 60Hz claim in this slice; the runner-level steady steps are what is measured for zero uploads/allocations.",
+    "No cross-backend validation: Apple M5 Metal only."
+  ],
+  "not_measured": [
+    {
+      "item": "gpu_step_ms",
+      "reason": "not measured in this slice (runner timing lives in continuum-indirect-scale-v1)"
+    },
+    {
+      "item": "unified_encoder_gpu_profile",
+      "reason": "unchanged from Wave E: pre-existing UnifiedEncoderTimestamps failure on this host"
+    },
+    {
+      "item": "sub_emitter_resident",
+      "reason": "not implemented; step_resident still rejects sub_emitter"
+    }
+  ],
+  "scale_runner": {
+    "active_after_overflow": 90000,
+    "active_count": 90000,
+    "alive_checkpoints": [
+      {
+        "alive": 54000,
+        "step": 1,
+        "trail": 6000
+      },
+      {
+        "alive": 54000,
+        "step": 20,
+        "trail": 6000
+      },
+      {
+        "alive": 64000,
+        "step": 21,
+        "trail": 7250
+      },
+      {
+        "alive": 60611,
+        "step": 30,
+        "trail": 6878
+      },
+      {
+        "alive": 80048,
+        "step": 31,
+        "trail": 26823
+      },
+      {
+        "alive": 63728,
+        "step": 60,
+        "trail": 24974
+      },
+      {
+        "alive": 34236,
+        "step": 90,
+        "trail": 12863
+      }
+    ],
+    "alloc_after_burst": {
+      "bind_group_reuses": 90,
+      "bind_groups_created": 4,
+      "buffer_bytes_allocated": 112333184,
+      "buffer_reuses": 355,
+      "buffers_created": 27,
+      "texture_reuses": 0,
+      "textures_created": 0
+    },
+    "alloc_after_seed": {
+      "bind_group_reuses": 0,
+      "bind_groups_created": 3,
+      "buffer_bytes_allocated": 65453072,
+      "buffer_reuses": 0,
+      "buffers_created": 19,
+      "texture_reuses": 0,
+      "textures_created": 0
+    },
+    "alloc_delta_post_burst": {
+      "bind_group_reuses": 177,
+      "bind_groups_created": 0,
+      "buffer_bytes_allocated": 0,
+      "buffer_reuses": 669,
+      "buffers_created": 0,
+      "texture_reuses": 0,
+      "textures_created": 0
+    },
+    "alloc_end": {
+      "bind_group_reuses": 267,
+      "bind_groups_created": 4,
+      "buffer_bytes_allocated": 112333184,
+      "buffer_reuses": 1024,
+      "buffers_created": 27,
+      "texture_reuses": 0,
+      "textures_created": 0
+    },
+    "append_probe_slot_60000": {
+      "age": 0.016666668,
+      "alive": true,
+      "lifetime": 1.440189,
+      "seed": 900000
+    },
+    "append_receipt": {
+      "active_count": 70000,
+      "burst_descriptor_bytes_uploaded": 0,
+      "capacity": 100000,
+      "gpu_burst": false,
+      "particle_state_bytes_uploaded": 640000,
+      "slot_count": 10000,
+      "slot_offset": 60000,
+      "trail_ring_bytes_uploaded": 320000
+    },
+    "burst_probe_slot_70000": {
+      "age": 0.016666668,
+      "alive": true,
+      "lifetime": 0.9439058,
+      "seed": 777777
+    },
+    "burst_probe_slot_89999": {
+      "age": 0.016666668,
+      "alive": true,
+      "lifetime": 1.0057313,
+      "seed": 20316800
+    },
+    "burst_receipt": {
+      "active_count": 90000,
+      "burst_descriptor_bytes_uploaded": 80,
+      "capacity": 100000,
+      "gpu_burst": true,
+      "particle_state_bytes_uploaded": 0,
+      "slot_count": 20000,
+      "slot_offset": 70000,
+      "trail_ring_bytes_uploaded": 0
+    },
+    "capacity": 100000,
+    "checkpoints": [
+      {
+        "alive_count": 54000,
+        "alive_index_set_sha256": "73a5c0d50de6e76529bd09444224ddacf8dcf38ab203003218a301b42c4c13c1",
+        "args_consistent": true,
+        "billboard_args": [
+          324000,
+          1,
+          0,
+          0
+        ],
+        "particle_readback_len": 60000,
+        "particle_slots": 100000,
+        "particle_state_sha256": "18f4a7303116066ff925004c74590e81ad4db6365a2d5a68cddfdd95665c6e7e",
+        "ribbon_args": [
+          36000,
+          1,
+          0,
+          0
+        ],
+        "step": 1,
+        "trail_count": 6000,
+        "trail_index_set_sha256": "1eb9bf48db8e6bcc064fc208028bd2d60c5fdcf12f3a336050c8188204c02ba3"
+      },
+      {
+        "alive_count": 54000,
+        "alive_index_set_sha256": "73a5c0d50de6e76529bd09444224ddacf8dcf38ab203003218a301b42c4c13c1",
+        "args_consistent": true,
+        "billboard_args": [
+          324000,
+          1,
+          0,
+          0
+        ],
+        "particle_readback_len": 60000,
+        "particle_slots": 100000,
+        "particle_state_sha256": "d45bfd451f5bfb6a03725d58bc4446db7bf8e880fccd3e7cb949acb8061430fc",
+        "ribbon_args": [
+          36000,
+          1,
+          0,
+          0
+        ],
+        "step": 20,
+        "trail_count": 6000,
+        "trail_index_set_sha256": "1eb9bf48db8e6bcc064fc208028bd2d60c5fdcf12f3a336050c8188204c02ba3"
+      },
+      {
+        "alive_count": 64000,
+        "alive_index_set_sha256": "0a28daed34a031c80b8d4d947c535c3d9610f795df6e264a76e632812f152b7f",
+        "args_consistent": true,
+        "billboard_args": [
+          384000,
+          1,
+          0,
+          0
+        ],
+        "particle_readback_len": 70000,
+        "particle_slots": 100000,
+        "particle_state_sha256": "9b5842e5bc02fd26598fe768bca1c2a6a49c8bf3271a58603c7152a2e4dd3207",
+        "ribbon_args": [
+          43500,
+          1,
+          0,
+          0
+        ],
+        "step": 21,
+        "trail_count": 7250,
+        "trail_index_set_sha256": "d663760f54b068c34e7b233868ab616a6200f324681e92ba03848b1426014d36"
+      },
+      {
+        "alive_count": 60611,
+        "alive_index_set_sha256": "c4c351a50d96278ec543fec34b9e402f9c1ec0e5cbe3845e297e92896af92445",
+        "args_consistent": true,
+        "billboard_args": [
+          363666,
+          1,
+          0,
+          0
+        ],
+        "particle_readback_len": 70000,
+        "particle_slots": 100000,
+        "particle_state_sha256": "d929836ea7b171ced2623b236ea8686e60194ee8e2512ded4e25db44d417271b",
+        "ribbon_args": [
+          41268,
+          1,
+          0,
+          0
+        ],
+        "step": 30,
+        "trail_count": 6878,
+        "trail_index_set_sha256": "57dc5137cfc5eae441a3a0532ea1bf839ad646c695ad27fd9fd084d73ba9b4da"
+      },
+      {
+        "alive_count": 80048,
+        "alive_index_set_sha256": "06b2a8f96db42577d048d3b572a0521ea529fc468860fd459ab4151c0de50c8a",
+        "args_consistent": true,
+        "billboard_args": [
+          480288,
+          1,
+          0,
+          0
+        ],
+        "particle_readback_len": 90000,
+        "particle_slots": 100000,
+        "particle_state_sha256": "57a0661fa5c61023910e3dca51b522819c41221116d98e9352088c6f4bc01733",
+        "ribbon_args": [
+          160938,
+          1,
+          0,
+          0
+        ],
+        "step": 31,
+        "trail_count": 26823,
+        "trail_index_set_sha256": "6aa6e77f15b59fdf5029cf2e5a685ff14822be4fe6b8cee4ed54591dd0c0570c"
+      },
+      {
+        "alive_count": 63728,
+        "alive_index_set_sha256": "42f707fd3daf6a449c92be0fcac487411306f2ee2ffdf64298935cea5da73ebd",
+        "args_consistent": true,
+        "billboard_args": [
+          382368,
+          1,
+          0,
+          0
+        ],
+        "particle_readback_len": 90000,
+        "particle_slots": 100000,
+        "particle_state_sha256": "2ee3164ce5a3906fce3877b843ae6f59dc0371d10a251a768dca4a31ec7d637a",
+        "ribbon_args": [
+          149844,
+          1,
+          0,
+          0
+        ],
+        "step": 60,
+        "trail_count": 24974,
+        "trail_index_set_sha256": "a70975e359595fb49fac1dbf8c783a9e9e072e93bab04a86697066c498d6424a"
+      },
+      {
+        "alive_count": 34236,
+        "alive_index_set_sha256": "101b7ccd0427ce23699d749e2c1c8f3cf61b3bf7dfa2cf271ba316c042374cb6",
+        "args_consistent": true,
+        "billboard_args": [
+          205416,
+          1,
+          0,
+          0
+        ],
+        "particle_readback_len": 90000,
+        "particle_slots": 100000,
+        "particle_state_sha256": "2f30ea450f738ee4fc311840bcdb8520ba2603b747c513eb57f5da10e32f9473",
+        "ribbon_args": [
+          77178,
+          1,
+          0,
+          0
+        ],
+        "step": 90,
+        "trail_count": 12863,
+        "trail_index_set_sha256": "7146e278ea9a6f4e7d40e6218014dd983fffd05660e1211d1deabc2d4a9a7b70"
+      }
+    ],
+    "compaction_metrics": {
+      "alive_compaction_steps": 90,
+      "compaction_dispatches": 270,
+      "compaction_readbacks": 7,
+      "indirect_arg_cpu_uploads": 0
+    },
+    "deterministic_two_run": {
+      "checkpoints_a": [
+        {
+          "alive_count": 54000,
+          "alive_index_set_sha256": "73a5c0d50de6e76529bd09444224ddacf8dcf38ab203003218a301b42c4c13c1",
+          "args_consistent": true,
+          "billboard_args": [
+            324000,
+            1,
+            0,
+            0
+          ],
+          "particle_readback_len": 60000,
+          "particle_slots": 100000,
+          "particle_state_sha256": "18f4a7303116066ff925004c74590e81ad4db6365a2d5a68cddfdd95665c6e7e",
+          "ribbon_args": [
+            36000,
+            1,
+            0,
+            0
+          ],
+          "step": 1,
+          "trail_count": 6000,
+          "trail_index_set_sha256": "1eb9bf48db8e6bcc064fc208028bd2d60c5fdcf12f3a336050c8188204c02ba3"
+        },
+        {
+          "alive_count": 54000,
+          "alive_index_set_sha256": "73a5c0d50de6e76529bd09444224ddacf8dcf38ab203003218a301b42c4c13c1",
+          "args_consistent": true,
+          "billboard_args": [
+            324000,
+            1,
+            0,
+            0
+          ],
+          "particle_readback_len": 60000,
+          "particle_slots": 100000,
+          "particle_state_sha256": "d45bfd451f5bfb6a03725d58bc4446db7bf8e880fccd3e7cb949acb8061430fc",
+          "ribbon_args": [
+            36000,
+            1,
+            0,
+            0
+          ],
+          "step": 20,
+          "trail_count": 6000,
+          "trail_index_set_sha256": "1eb9bf48db8e6bcc064fc208028bd2d60c5fdcf12f3a336050c8188204c02ba3"
+        },
+        {
+          "alive_count": 64000,
+          "alive_index_set_sha256": "0a28daed34a031c80b8d4d947c535c3d9610f795df6e264a76e632812f152b7f",
+          "args_consistent": true,
+          "billboard_args": [
+            384000,
+            1,
+            0,
+            0
+          ],
+          "particle_readback_len": 70000,
+          "particle_slots": 100000,
+          "particle_state_sha256": "9b5842e5bc02fd26598fe768bca1c2a6a49c8bf3271a58603c7152a2e4dd3207",
+          "ribbon_args": [
+            43500,
+            1,
+            0,
+            0
+          ],
+          "step": 21,
+          "trail_count": 7250,
+          "trail_index_set_sha256": "d663760f54b068c34e7b233868ab616a6200f324681e92ba03848b1426014d36"
+        },
+        {
+          "alive_count": 60611,
+          "alive_index_set_sha256": "c4c351a50d96278ec543fec34b9e402f9c1ec0e5cbe3845e297e92896af92445",
+          "args_consistent": true,
+          "billboard_args": [
+            363666,
+            1,
+            0,
+            0
+          ],
+          "particle_readback_len": 70000,
+          "particle_slots": 100000,
+          "particle_state_sha256": "d929836ea7b171ced2623b236ea8686e60194ee8e2512ded4e25db44d417271b",
+          "ribbon_args": [
+            41268,
+            1,
+            0,
+            0
+          ],
+          "step": 30,
+          "trail_count": 6878,
+          "trail_index_set_sha256": "57dc5137cfc5eae441a3a0532ea1bf839ad646c695ad27fd9fd084d73ba9b4da"
+        },
+        {
+          "alive_count": 80048,
+          "alive_index_set_sha256": "06b2a8f96db42577d048d3b572a0521ea529fc468860fd459ab4151c0de50c8a",
+          "args_consistent": true,
+          "billboard_args": [
+            480288,
+            1,
+            0,
+            0
+          ],
+          "particle_readback_len": 90000,
+          "particle_slots": 100000,
+          "particle_state_sha256": "57a0661fa5c61023910e3dca51b522819c41221116d98e9352088c6f4bc01733",
+          "ribbon_args": [
+            160938,
+            1,
+            0,
+            0
+          ],
+          "step": 31,
+          "trail_count": 26823,
+          "trail_index_set_sha256": "6aa6e77f15b59fdf5029cf2e5a685ff14822be4fe6b8cee4ed54591dd0c0570c"
+        },
+        {
+          "alive_count": 63728,
+          "alive_index_set_sha256": "42f707fd3daf6a449c92be0fcac487411306f2ee2ffdf64298935cea5da73ebd",
+          "args_consistent": true,
+          "billboard_args": [
+            382368,
+            1,
+            0,
+            0
+          ],
+          "particle_readback_len": 90000,
+          "particle_slots": 100000,
+          "particle_state_sha256": "2ee3164ce5a3906fce3877b843ae6f59dc0371d10a251a768dca4a31ec7d637a",
+          "ribbon_args": [
+            149844,
+            1,
+            0,
+            0
+          ],
+          "step": 60,
+          "trail_count": 24974,
+          "trail_index_set_sha256": "a70975e359595fb49fac1dbf8c783a9e9e072e93bab04a86697066c498d6424a"
+        },
+        {
+          "alive_count": 34236,
+          "alive_index_set_sha256": "101b7ccd0427ce23699d749e2c1c8f3cf61b3bf7dfa2cf271ba316c042374cb6",
+          "args_consistent": true,
+          "billboard_args": [
+            205416,
+            1,
+            0,
+            0
+          ],
+          "particle_readback_len": 90000,
+          "particle_slots": 100000,
+          "particle_state_sha256": "2f30ea450f738ee4fc311840bcdb8520ba2603b747c513eb57f5da10e32f9473",
+          "ribbon_args": [
+            77178,
+            1,
+            0,
+            0
+          ],
+          "step": 90,
+          "trail_count": 12863,
+          "trail_index_set_sha256": "7146e278ea9a6f4e7d40e6218014dd983fffd05660e1211d1deabc2d4a9a7b70"
+        }
+      ],
+      "checkpoints_b": [
+        {
+          "alive_count": 54000,
+          "alive_index_set_sha256": "73a5c0d50de6e76529bd09444224ddacf8dcf38ab203003218a301b42c4c13c1",
+          "args_consistent": true,
+          "billboard_args": [
+            324000,
+            1,
+            0,
+            0
+          ],
+          "particle_readback_len": 60000,
+          "particle_slots": 100000,
+          "particle_state_sha256": "18f4a7303116066ff925004c74590e81ad4db6365a2d5a68cddfdd95665c6e7e",
+          "ribbon_args": [
+            36000,
+            1,
+            0,
+            0
+          ],
+          "step": 1,
+          "trail_count": 6000,
+          "trail_index_set_sha256": "1eb9bf48db8e6bcc064fc208028bd2d60c5fdcf12f3a336050c8188204c02ba3"
+        },
+        {
+          "alive_count": 54000,
+          "alive_index_set_sha256": "73a5c0d50de6e76529bd09444224ddacf8dcf38ab203003218a301b42c4c13c1",
+          "args_consistent": true,
+          "billboard_args": [
+            324000,
+            1,
+            0,
+            0
+          ],
+          "particle_readback_len": 60000,
+          "particle_slots": 100000,
+          "particle_state_sha256": "d45bfd451f5bfb6a03725d58bc4446db7bf8e880fccd3e7cb949acb8061430fc",
+          "ribbon_args": [
+            36000,
+            1,
+            0,
+            0
+          ],
+          "step": 20,
+          "trail_count": 6000,
+          "trail_index_set_sha256": "1eb9bf48db8e6bcc064fc208028bd2d60c5fdcf12f3a336050c8188204c02ba3"
+        },
+        {
+          "alive_count": 64000,
+          "alive_index_set_sha256": "0a28daed34a031c80b8d4d947c535c3d9610f795df6e264a76e632812f152b7f",
+          "args_consistent": true,
+          "billboard_args": [
+            384000,
+            1,
+            0,
+            0
+          ],
+          "particle_readback_len": 70000,
+          "particle_slots": 100000,
+          "particle_state_sha256": "9b5842e5bc02fd26598fe768bca1c2a6a49c8bf3271a58603c7152a2e4dd3207",
+          "ribbon_args": [
+            43500,
+            1,
+            0,
+            0
+          ],
+          "step": 21,
+          "trail_count": 7250,
+          "trail_index_set_sha256": "d663760f54b068c34e7b233868ab616a6200f324681e92ba03848b1426014d36"
+        },
+        {
+          "alive_count": 60611,
+          "alive_index_set_sha256": "c4c351a50d96278ec543fec34b9e402f9c1ec0e5cbe3845e297e92896af92445",
+          "args_consistent": true,
+          "billboard_args": [
+            363666,
+            1,
+            0,
+            0
+          ],
+          "particle_readback_len": 70000,
+          "particle_slots": 100000,
+          "particle_state_sha256": "d929836ea7b171ced2623b236ea8686e60194ee8e2512ded4e25db44d417271b",
+          "ribbon_args": [
+            41268,
+            1,
+            0,
+            0
+          ],
+          "step": 30,
+          "trail_count": 6878,
+          "trail_index_set_sha256": "57dc5137cfc5eae441a3a0532ea1bf839ad646c695ad27fd9fd084d73ba9b4da"
+        },
+        {
+          "alive_count": 80048,
+          "alive_index_set_sha256": "06b2a8f96db42577d048d3b572a0521ea529fc468860fd459ab4151c0de50c8a",
+          "args_consistent": true,
+          "billboard_args": [
+            480288,
+            1,
+            0,
+            0
+          ],
+          "particle_readback_len": 90000,
+          "particle_slots": 100000,
+          "particle_state_sha256": "57a0661fa5c61023910e3dca51b522819c41221116d98e9352088c6f4bc01733",
+          "ribbon_args": [
+            160938,
+            1,
+            0,
+            0
+          ],
+          "step": 31,
+          "trail_count": 26823,
+          "trail_index_set_sha256": "6aa6e77f15b59fdf5029cf2e5a685ff14822be4fe6b8cee4ed54591dd0c0570c"
+        },
+        {
+          "alive_count": 63728,
+          "alive_index_set_sha256": "42f707fd3daf6a449c92be0fcac487411306f2ee2ffdf64298935cea5da73ebd",
+          "args_consistent": true,
+          "billboard_args": [
+            382368,
+            1,
+            0,
+            0
+          ],
+          "particle_readback_len": 90000,
+          "particle_slots": 100000,
+          "particle_state_sha256": "2ee3164ce5a3906fce3877b843ae6f59dc0371d10a251a768dca4a31ec7d637a",
+          "ribbon_args": [
+            149844,
+            1,
+            0,
+            0
+          ],
+          "step": 60,
+          "trail_count": 24974,
+          "trail_index_set_sha256": "a70975e359595fb49fac1dbf8c783a9e9e072e93bab04a86697066c498d6424a"
+        },
+        {
+          "alive_count": 34236,
+          "alive_index_set_sha256": "101b7ccd0427ce23699d749e2c1c8f3cf61b3bf7dfa2cf271ba316c042374cb6",
+          "args_consistent": true,
+          "billboard_args": [
+            205416,
+            1,
+            0,
+            0
+          ],
+          "particle_readback_len": 90000,
+          "particle_slots": 100000,
+          "particle_state_sha256": "2f30ea450f738ee4fc311840bcdb8520ba2603b747c513eb57f5da10e32f9473",
+          "ribbon_args": [
+            77178,
+            1,
+            0,
+            0
+          ],
+          "step": 90,
+          "trail_count": 12863,
+          "trail_index_set_sha256": "7146e278ea9a6f4e7d40e6218014dd983fffd05660e1211d1deabc2d4a9a7b70"
+        }
+      ],
+      "equal": true,
+      "spawn_a": {
+        "append_state_bytes_uploaded": 640000,
+        "append_state_uploads": 1,
+        "append_trail_bytes_uploaded": 320000,
+        "append_trail_uploads": 1,
+        "burst_descriptor_bytes_uploaded": 80,
+        "burst_descriptor_uploads": 1,
+        "burst_dispatches": 1,
+        "spawn_rejections": 0,
+        "spawn_requests": 2,
+        "spawn_slots_appended": 30000
+      },
+      "spawn_b": {
+        "append_state_bytes_uploaded": 640000,
+        "append_state_uploads": 1,
+        "append_trail_bytes_uploaded": 320000,
+        "append_trail_uploads": 1,
+        "burst_descriptor_bytes_uploaded": 80,
+        "burst_descriptor_uploads": 1,
+        "burst_dispatches": 1,
+        "spawn_rejections": 0,
+        "spawn_requests": 2,
+        "spawn_slots_appended": 30000
+      }
+    },
+    "overflow_rejected": true,
+    "residency_after_append": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 6400000,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 21,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 21
+    },
+    "residency_after_burst": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 6400000,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 31,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 31
+    },
+    "residency_after_seed": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 6400000,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 1,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 1
+    },
+    "residency_delta_post_burst": {
+      "counter_resets": 0,
+      "particle_state_bytes_uploaded": 0,
+      "particle_state_uploads": 0,
+      "resident_seeds": 0,
+      "resident_steps": 59,
+      "trail_ring_uploads": 0,
+      "uniform_uploads": 59
+    },
+    "residency_end": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 6400000,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 90,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 90
+    },
+    "seed_alive_count": 54000,
+    "spawn_metrics": {
+      "append_state_bytes_uploaded": 640000,
+      "append_state_uploads": 1,
+      "append_trail_bytes_uploaded": 320000,
+      "append_trail_uploads": 1,
+      "burst_descriptor_bytes_uploaded": 80,
+      "burst_descriptor_uploads": 1,
+      "burst_dispatches": 1,
+      "spawn_rejections": 0,
+      "spawn_requests": 2,
+      "spawn_slots_appended": 30000
+    },
+    "spawn_rejections_after_overflow": 1,
+    "wall_ms": 11209.238166000001
+  },
+  "schema": "continuum.spawn-channel-receipt/v1",
+  "status": "pass",
+  "unified": {
+    "after_spawn_1_alloc_delta": {
+      "bind_group_reuses": 16,
+      "bind_groups_created": 0,
+      "buffer_bytes_allocated": 0,
+      "buffer_reuses": 52,
+      "buffers_created": 0,
+      "texture_reuses": 10,
+      "textures_created": 0
+    },
+    "after_spawn_2_alloc_delta": {
+      "bind_group_reuses": 16,
+      "bind_groups_created": 0,
+      "buffer_bytes_allocated": 0,
+      "buffer_reuses": 52,
+      "buffers_created": 0,
+      "texture_reuses": 10,
+      "textures_created": 0
+    },
+    "compaction_metrics": {
+      "alive_compaction_steps": 5,
+      "compaction_dispatches": 15,
+      "compaction_readbacks": 5,
+      "indirect_arg_cpu_uploads": 0
+    },
+    "control_frames": [
+      {
+        "alive_count": 256,
+        "alive_index_set_sha256": "8808405eec6fbe306fe3369f88daed79dd5613ddbb5e801f632b01d6218c5f08",
+        "args_consistent": true,
+        "billboard_args": [
+          1536,
+          1,
+          0,
+          0
+        ],
+        "hdr_sha256": "fd0aead56a0cf3b56bc4717e6a184c73244095b99050b611b8076438aac45167",
+        "label": "seed",
+        "rgba8_sha256": "11b2f543550f1c2d29e49761fdcb332027d75091f04fe4c0d324289b698f4dc7",
+        "ribbon_args": [
+          384,
+          1,
+          0,
+          0
+        ],
+        "trail_count": 32,
+        "trail_index_set_sha256": "c500a915e49f16f2d258919e712b18cf62d1f97113093d8820a05a6523e18c3c"
+      },
+      {
+        "alive_count": 256,
+        "alive_index_set_sha256": "8808405eec6fbe306fe3369f88daed79dd5613ddbb5e801f632b01d6218c5f08",
+        "args_consistent": true,
+        "billboard_args": [
+          1536,
+          1,
+          0,
+          0
+        ],
+        "hdr_sha256": "40bda38576044ec4a2402bf5cb8165a28df7762d45390e9c76c77866cbc2289a",
+        "label": "pre_spawn",
+        "rgba8_sha256": "188970aadd7b2b9d77681f6635e0088e6d194041e527f002bc5c79955d429886",
+        "ribbon_args": [
+          384,
+          1,
+          0,
+          0
+        ],
+        "trail_count": 32,
+        "trail_index_set_sha256": "c500a915e49f16f2d258919e712b18cf62d1f97113093d8820a05a6523e18c3c"
+      },
+      {
+        "alive_count": 256,
+        "alive_index_set_sha256": "8808405eec6fbe306fe3369f88daed79dd5613ddbb5e801f632b01d6218c5f08",
+        "args_consistent": true,
+        "billboard_args": [
+          1536,
+          1,
+          0,
+          0
+        ],
+        "hdr_sha256": "5cf96323cc33a95aa1d91fc3a5d8ac26f8ea0a48c88672d76b1a78e9591e9da4",
+        "label": "spawn_frame",
+        "rgba8_sha256": "29bf0eb869b66ac4f3792d7e4005ae8838014f340b47b41b523ea5499ca31d28",
+        "ribbon_args": [
+          384,
+          1,
+          0,
+          0
+        ],
+        "trail_count": 32,
+        "trail_index_set_sha256": "c500a915e49f16f2d258919e712b18cf62d1f97113093d8820a05a6523e18c3c"
+      },
+      {
+        "alive_count": 256,
+        "alive_index_set_sha256": "8808405eec6fbe306fe3369f88daed79dd5613ddbb5e801f632b01d6218c5f08",
+        "args_consistent": true,
+        "billboard_args": [
+          1536,
+          1,
+          0,
+          0
+        ],
+        "hdr_sha256": "9138ebf93c93b8e963b8748f391f032d1e9a9ff1ca6ed487eb89518794cf71f2",
+        "label": "after_spawn_1",
+        "rgba8_sha256": "740bae684acb2f9f586e9eef2b2c16ba37e9a0d07203580f3687154f72c3b3d8",
+        "ribbon_args": [
+          384,
+          1,
+          0,
+          0
+        ],
+        "trail_count": 32,
+        "trail_index_set_sha256": "c500a915e49f16f2d258919e712b18cf62d1f97113093d8820a05a6523e18c3c"
+      },
+      {
+        "alive_count": 256,
+        "alive_index_set_sha256": "8808405eec6fbe306fe3369f88daed79dd5613ddbb5e801f632b01d6218c5f08",
+        "args_consistent": true,
+        "billboard_args": [
+          1536,
+          1,
+          0,
+          0
+        ],
+        "hdr_sha256": "2bc1bd11cbf38536594bd6ec7efb1fe5570107990083407530729fa6722ec2a4",
+        "label": "after_spawn_2",
+        "rgba8_sha256": "a018ec8dc9a775b939b4d4279125e38cb3b808913e16a0ff244d379363cd7b08",
+        "ribbon_args": [
+          384,
+          1,
+          0,
+          0
+        ],
+        "trail_count": 32,
+        "trail_index_set_sha256": "c500a915e49f16f2d258919e712b18cf62d1f97113093d8820a05a6523e18c3c"
+      }
+    ],
+    "diff_after_spawn_1_vs_control": {
+      "a_peak_channel": 18.328125,
+      "b_peak_channel": 7.4140625,
+      "changed_fraction": 0.2666015625,
+      "changed_pixels": 6825,
+      "max_abs_channel_delta": 17.262695,
+      "mean_abs_channel_delta": 0.1590183687210083,
+      "total_pixels": 25600
+    },
+    "diff_pre_spawn_vs_control": {
+      "a_peak_channel": 7.4140625,
+      "b_peak_channel": 7.4140625,
+      "changed_fraction": 0.0,
+      "changed_pixels": 0,
+      "max_abs_channel_delta": 0.0,
+      "mean_abs_channel_delta": 0.0,
+      "total_pixels": 25600
+    },
+    "diff_spawn_vs_control": {
+      "a_peak_channel": 16.546875,
+      "b_peak_channel": 7.4140625,
+      "changed_fraction": 0.2662109375,
+      "changed_pixels": 6815,
+      "max_abs_channel_delta": 15.481445,
+      "mean_abs_channel_delta": 0.15641363590955734,
+      "total_pixels": 25600
+    },
+    "diff_spawn_vs_pre_spawn": {
+      "a_peak_channel": 7.4140625,
+      "b_peak_channel": 16.546875,
+      "changed_fraction": 0.2749609375,
+      "changed_pixels": 7039,
+      "max_abs_channel_delta": 15.481445,
+      "mean_abs_channel_delta": 0.1614515647292137,
+      "total_pixels": 25600
+    },
+    "frames": [
+      {
+        "alive_count": 256,
+        "alive_index_set_sha256": "8808405eec6fbe306fe3369f88daed79dd5613ddbb5e801f632b01d6218c5f08",
+        "args_consistent": true,
+        "billboard_args": [
+          1536,
+          1,
+          0,
+          0
+        ],
+        "hdr_sha256": "fd0aead56a0cf3b56bc4717e6a184c73244095b99050b611b8076438aac45167",
+        "label": "seed",
+        "rgba8_sha256": "11b2f543550f1c2d29e49761fdcb332027d75091f04fe4c0d324289b698f4dc7",
+        "ribbon_args": [
+          384,
+          1,
+          0,
+          0
+        ],
+        "trail_count": 32,
+        "trail_index_set_sha256": "c500a915e49f16f2d258919e712b18cf62d1f97113093d8820a05a6523e18c3c"
+      },
+      {
+        "alive_count": 256,
+        "alive_index_set_sha256": "8808405eec6fbe306fe3369f88daed79dd5613ddbb5e801f632b01d6218c5f08",
+        "args_consistent": true,
+        "billboard_args": [
+          1536,
+          1,
+          0,
+          0
+        ],
+        "hdr_sha256": "40bda38576044ec4a2402bf5cb8165a28df7762d45390e9c76c77866cbc2289a",
+        "label": "pre_spawn",
+        "rgba8_sha256": "188970aadd7b2b9d77681f6635e0088e6d194041e527f002bc5c79955d429886",
+        "ribbon_args": [
+          384,
+          1,
+          0,
+          0
+        ],
+        "trail_count": 32,
+        "trail_index_set_sha256": "c500a915e49f16f2d258919e712b18cf62d1f97113093d8820a05a6523e18c3c"
+      },
+      {
+        "alive_count": 448,
+        "alive_index_set_sha256": "9121c08de965aa038fd8fc5b6b7a639551cd2173b6eafce02cc9e07ef87af83f",
+        "args_consistent": true,
+        "billboard_args": [
+          2688,
+          1,
+          0,
+          0
+        ],
+        "hdr_sha256": "1e34aca9b6e6d893340a53101de169a140b9b88074e1818ee109fd610a134f07",
+        "label": "spawn_frame",
+        "rgba8_sha256": "28a31c96063de858eb50ded344a5b8464c18a977033f79d1da8ee7f18743f50f",
+        "ribbon_args": [
+          1680,
+          1,
+          0,
+          0
+        ],
+        "trail_count": 140,
+        "trail_index_set_sha256": "14b897945a4f6d82a5a4a4b98b5c215df839c3f20e352e71a963f8ee2ae12bf5"
+      },
+      {
+        "alive_count": 448,
+        "alive_index_set_sha256": "9121c08de965aa038fd8fc5b6b7a639551cd2173b6eafce02cc9e07ef87af83f",
+        "args_consistent": true,
+        "billboard_args": [
+          2688,
+          1,
+          0,
+          0
+        ],
+        "hdr_sha256": "e659fc409ab6559a2775e9fc4e03ab6a402a4020373599bd1a533ccda240728a",
+        "label": "after_spawn_1",
+        "rgba8_sha256": "32dabcc78c3c554f2ff168eb4fabb93b4c6018c350135da41f91111e437c1181",
+        "ribbon_args": [
+          1680,
+          1,
+          0,
+          0
+        ],
+        "trail_count": 140,
+        "trail_index_set_sha256": "14b897945a4f6d82a5a4a4b98b5c215df839c3f20e352e71a963f8ee2ae12bf5"
+      },
+      {
+        "alive_count": 448,
+        "alive_index_set_sha256": "9121c08de965aa038fd8fc5b6b7a639551cd2173b6eafce02cc9e07ef87af83f",
+        "args_consistent": true,
+        "billboard_args": [
+          2688,
+          1,
+          0,
+          0
+        ],
+        "hdr_sha256": "f945dfcd8b72998bfcea2f0426629779b6d0c350387c87ac2122660b2c86cbbc",
+        "label": "after_spawn_2",
+        "rgba8_sha256": "6849d31afee339f8130bf43cfb142380beffcf0f9c566c3d98efe1161b69e1b3",
+        "ribbon_args": [
+          1680,
+          1,
+          0,
+          0
+        ],
+        "trail_count": 140,
+        "trail_index_set_sha256": "14b897945a4f6d82a5a4a4b98b5c215df839c3f20e352e71a963f8ee2ae12bf5"
+      }
+    ],
+    "off_hdr_sha256": "39c5139a8fb09b8f22a236f7af344c289fed0cf0028681ebe6faa644193a9fca",
+    "off_rgba8_sha256": "1821d39db4764c628931f3b87b6a7ac76ec02e0bd69c86d2d9574ab12b5458ef",
+    "post_spawn_zero_alloc": true,
+    "replay_equal": true,
+    "replay_frames": [
+      {
+        "alive_count": 256,
+        "alive_index_set_sha256": "8808405eec6fbe306fe3369f88daed79dd5613ddbb5e801f632b01d6218c5f08",
+        "args_consistent": true,
+        "billboard_args": [
+          1536,
+          1,
+          0,
+          0
+        ],
+        "hdr_sha256": "fd0aead56a0cf3b56bc4717e6a184c73244095b99050b611b8076438aac45167",
+        "label": "seed",
+        "rgba8_sha256": "11b2f543550f1c2d29e49761fdcb332027d75091f04fe4c0d324289b698f4dc7",
+        "ribbon_args": [
+          384,
+          1,
+          0,
+          0
+        ],
+        "trail_count": 32,
+        "trail_index_set_sha256": "c500a915e49f16f2d258919e712b18cf62d1f97113093d8820a05a6523e18c3c"
+      },
+      {
+        "alive_count": 256,
+        "alive_index_set_sha256": "8808405eec6fbe306fe3369f88daed79dd5613ddbb5e801f632b01d6218c5f08",
+        "args_consistent": true,
+        "billboard_args": [
+          1536,
+          1,
+          0,
+          0
+        ],
+        "hdr_sha256": "40bda38576044ec4a2402bf5cb8165a28df7762d45390e9c76c77866cbc2289a",
+        "label": "pre_spawn",
+        "rgba8_sha256": "188970aadd7b2b9d77681f6635e0088e6d194041e527f002bc5c79955d429886",
+        "ribbon_args": [
+          384,
+          1,
+          0,
+          0
+        ],
+        "trail_count": 32,
+        "trail_index_set_sha256": "c500a915e49f16f2d258919e712b18cf62d1f97113093d8820a05a6523e18c3c"
+      },
+      {
+        "alive_count": 448,
+        "alive_index_set_sha256": "9121c08de965aa038fd8fc5b6b7a639551cd2173b6eafce02cc9e07ef87af83f",
+        "args_consistent": true,
+        "billboard_args": [
+          2688,
+          1,
+          0,
+          0
+        ],
+        "hdr_sha256": "1e34aca9b6e6d893340a53101de169a140b9b88074e1818ee109fd610a134f07",
+        "label": "spawn_frame",
+        "rgba8_sha256": "28a31c96063de858eb50ded344a5b8464c18a977033f79d1da8ee7f18743f50f",
+        "ribbon_args": [
+          1680,
+          1,
+          0,
+          0
+        ],
+        "trail_count": 140,
+        "trail_index_set_sha256": "14b897945a4f6d82a5a4a4b98b5c215df839c3f20e352e71a963f8ee2ae12bf5"
+      },
+      {
+        "alive_count": 448,
+        "alive_index_set_sha256": "9121c08de965aa038fd8fc5b6b7a639551cd2173b6eafce02cc9e07ef87af83f",
+        "args_consistent": true,
+        "billboard_args": [
+          2688,
+          1,
+          0,
+          0
+        ],
+        "hdr_sha256": "e659fc409ab6559a2775e9fc4e03ab6a402a4020373599bd1a533ccda240728a",
+        "label": "after_spawn_1",
+        "rgba8_sha256": "32dabcc78c3c554f2ff168eb4fabb93b4c6018c350135da41f91111e437c1181",
+        "ribbon_args": [
+          1680,
+          1,
+          0,
+          0
+        ],
+        "trail_count": 140,
+        "trail_index_set_sha256": "14b897945a4f6d82a5a4a4b98b5c215df839c3f20e352e71a963f8ee2ae12bf5"
+      },
+      {
+        "alive_count": 448,
+        "alive_index_set_sha256": "9121c08de965aa038fd8fc5b6b7a639551cd2173b6eafce02cc9e07ef87af83f",
+        "args_consistent": true,
+        "billboard_args": [
+          2688,
+          1,
+          0,
+          0
+        ],
+        "hdr_sha256": "f945dfcd8b72998bfcea2f0426629779b6d0c350387c87ac2122660b2c86cbbc",
+        "label": "after_spawn_2",
+        "rgba8_sha256": "6849d31afee339f8130bf43cfb142380beffcf0f9c566c3d98efe1161b69e1b3",
+        "ribbon_args": [
+          1680,
+          1,
+          0,
+          0
+        ],
+        "trail_count": 140,
+        "trail_index_set_sha256": "14b897945a4f6d82a5a4a4b98b5c215df839c3f20e352e71a963f8ee2ae12bf5"
+      }
+    ],
+    "residency_before_spawn": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 32768,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 2,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 2
+    },
+    "residency_end": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 32768,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 5,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 5
+    },
+    "spawn_frame_alloc_delta": {
+      "bind_group_reuses": 16,
+      "bind_groups_created": 1,
+      "buffer_bytes_allocated": 80,
+      "buffer_reuses": 48,
+      "buffers_created": 1,
+      "texture_reuses": 10,
+      "textures_created": 0
+    },
+    "spawn_metrics": {
+      "append_state_bytes_uploaded": 6144,
+      "append_state_uploads": 1,
+      "append_trail_bytes_uploaded": 6144,
+      "append_trail_uploads": 1,
+      "burst_descriptor_bytes_uploaded": 80,
+      "burst_descriptor_uploads": 1,
+      "burst_dispatches": 1,
+      "spawn_rejections": 0,
+      "spawn_requests": 2,
+      "spawn_slots_appended": 192
+    },
+    "views": "UnifiedSceneRenderer::render_frame (BlockingCapture) — real unified HDR renderer, Wave C/D-style slab + key-light + camera scene; off / seed / pre-spawn / spawn / after-spawn frames"
+  }
+}

@@ -6,9 +6,12 @@
 //! a basalt escarpment with triple falls, and an underwater glass tunnel ring.
 
 pub mod cascade;
+pub mod cave;
 pub mod cliff;
 pub mod falls_fx;
+pub mod late_look;
 pub mod launch;
+pub mod ledge;
 pub mod layout;
 pub mod mesh;
 pub mod noise;
@@ -16,8 +19,10 @@ pub mod play;
 pub mod mapview;
 pub mod harbor;
 pub mod marine;
+pub mod skatepark;
 pub mod town;
 pub mod vegetation;
+pub mod railway;
 pub mod render;
 pub mod rocktex;
 pub mod groundtex;
@@ -27,5 +32,9 @@ pub mod townlife;
 pub mod rooftile;
 pub mod greek;
 pub mod scene;
+pub mod settings;
+pub mod wild;
 pub mod views;
 pub mod water_rt;
+pub mod tryst;
+pub mod tryst_floor;

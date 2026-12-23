@@ -1,0 +1,392 @@
+use super::*;
+use crate::VehicleInput;
+use crate::testworld::{SolidBox, TestWorld};
+use crate::vehicle::collide_cars;
+use foreplay_crumple::CARS;
+use std::sync::OnceLock;
+
+fn saloon() -> Arc<Pattern> {
+    static P: OnceLock<Arc<Pattern>> = OnceLock::new();
+    P.get_or_init(|| Arc::new(Pattern::new(CARS.iter().find(|c| c.name == "poplin").expect("built")))).clone()
+}
+
+fn go(car: &mut Vehicle, w: &TestWorld, secs: f32, i: &VehicleInput) -> Vec<VehicleEvent> {
+    let mut e = vec![];
+    for _ in 0..(secs * 120.0) as usize {
+        car.step_120hz(i, w);
+        e.extend_from_slice(car.events());
+    }
+    e
+}
+
+/// Wheels turning as fast as the car goes.
+fn rolling(car: &mut Vehicle) {
+    let w = car.forward_speed() / car.spec.wheel_radius_m;
+    car.wheels.iter_mut().for_each(|x| x.omega = w);
+}
+
+fn say(car: &Vehicle, what: &str) {
+    let s = car.shell().expect("parts");
+    let (lo, hi) = s.hull();
+    println!(
+        "{what}: pos {:.2} vel {:.2} ang {:.2} up {:.2} hull {lo:.2} {hi:.2} zones {:.2?} parts {:?} glass {:?} engine {:.0} scraps {:?}",
+        car.pos,
+        car.vel,
+        car.ang,
+        car.up(),
+        car.damage.zones,
+        car.damage.parts,
+        car.damage.glass,
+        car.engine_health,
+        s.scraps.iter().map(|x| s.pattern().parts[x.scrap.parts[0].0 as usize].name.as_str()).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn it_drives_like_a_car_and_a_nudge_leaves_no_mark() {
+    let mut w = TestWorld::flat();
+    w.boxes.push(SolidBox { min: Vec3::new(-5.0, 0.0, 120.0), max: Vec3::new(5.0, 3.0, 125.0) });
+    let mut car = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+    car.occupied = true;
+    go(&mut car, &w, 1.0, &VehicleInput::default());
+    assert!(car.vel.length() < 0.1 && car.up().y > 0.999, "it stands still: {:?}", car.vel);
+    for k in 0..4 {
+        let (s, hub) = (car.shell().expect("parts"), car.rot.inverse() * (car.wheels[k].hub - car.pos));
+        assert!((hub - (s.pattern().hubs[k] - s.origin())).length() < 0.02, "wheel {k} sits in its arch: {hub}");
+    }
+    go(&mut car, &w, 5.0, &VehicleInput { throttle: 1.0, ..Default::default() });
+    let v = car.vel.length();
+    assert!((13.0..32.0).contains(&v), "{v} m/s after five seconds");
+    let mut car = Vehicle::from_parts(saloon(), Vec3::new(0.0, 0.0, 115.0), 0.0, &w);
+    car.vel = Vec3::Z * 1.5;
+    go(&mut car, &w, 1.0, &VehicleInput::default());
+    assert_eq!(car.shell().map(Shell::revision), Some(0), "a parking bump bends nothing");
+}
+
+#[test]
+fn a_wall_at_35_mph_folds_the_nose_and_spares_the_cabin() {
+    let mut w = TestWorld::flat();
+    w.boxes.push(SolidBox { min: Vec3::new(-5.0, 0.0, 6.0), max: Vec3::new(5.0, 3.0, 9.0) });
+    let mut car = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+    car.occupied = true;
+    go(&mut car, &w, 0.2, &VehicleInput::default());
+    car.vel = Vec3::Z * 15.65;
+    rolling(&mut car);
+    let long = car.shell().map(|s| s.hull().1.z).unwrap_or_default();
+    let clock = std::time::Instant::now();
+    let mut slowest = std::time::Duration::ZERO;
+    for _ in 0..90 {
+        let t = std::time::Instant::now();
+        car.step_120hz(&VehicleInput::default(), &w);
+        slowest = slowest.max(t.elapsed());
+        if car.crashing() {
+            println!("z {:.3} v {:.2} ang {:.2}", car.pos.z, car.vel, car.ang);
+        }
+    }
+    println!("{:?}, slowest tick {slowest:?}, engine {:.0}", clock.elapsed(), car.engine_health);
+    assert!((200.0..900.0).contains(&car.engine_health), "steam, no fire: {}", car.engine_health);
+    say(&car, "wall");
+    assert!(!car.crashing(), "it is over");
+    let (lo, hi) = car.shell().expect("parts").hull();
+    assert!((0.3..0.9).contains(&(long - hi.z)), "nose shorter by {:.2} m", long - hi.z);
+    assert!(lo.z < -2.4, "the tail is whole: {lo}");
+    assert!(car.vel.length() < 3.0 && car.pos.y < 0.8 && car.up().y > 0.95);
+    assert!(car.damage.zones[1] > 0.4 && car.damage.zones[5] < 0.1, "{:?}", car.damage.zones);
+    // and it can still be pushed about as a rigid car
+    go(&mut car, &w, 1.0, &VehicleInput::default());
+    assert!(car.pos.is_finite() && car.up().y > 0.95);
+}
+
+#[test]
+fn hit_in_the_side_both_cars_bend_and_momentum_is_kept() {
+    let w = TestWorld::flat();
+    let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
+    let mut b = Vehicle::from_parts(saloon(), Vec3::new(4.4, 0.0, 0.0), 0.0, &w);
+    // feet off the pedals: braked wheels would take their share of the momentum
+    (a.occupied, b.occupied) = (true, true);
+    a.vel = a.forward() * 15.0;
+    rolling(&mut a);
+    let before = a.vel + b.vel;
+    let mut most = Vec3::ZERO;
+    for n in 0..60 {
+        a.step_120hz(&VehicleInput::default(), &w);
+        b.step_120hz(&VehicleInput::default(), &w);
+        collide_cars(&mut a, &mut b);
+        if n % 4 == 0 {
+            println!("{n} a {:.2} {:.2} b {:.2} {:.2} {} {}", a.pos, a.vel, b.pos, b.vel, a.crashing(), b.crashing());
+        }
+        most = most.max(b.vel);
+    }
+    say(&a, "a");
+    say(&b, "b");
+    let kept = (a.vel + b.vel).x / before.x;
+    assert!((0.6..1.05).contains(&kept), "{kept:.2} of the momentum is left");
+    assert!(most.x > 4.0, "the other car is pushed along");
+    let (za, zb) = (a.damage.zones, b.damage.zones);
+    assert!(za[0].max(za[1]).max(za[2]) > 0.1, "{za:?}");
+    assert!(zb[3].max(zb[7]) > 0.2, "{zb:?}");
+}
+
+#[test]
+fn a_kerb_taken_sideways_trips_the_car() {
+    let mut w = TestWorld::flat();
+    w.boxes.push(SolidBox { min: Vec3::new(-8.0, -1.0, 5.0), max: Vec3::new(8.0, 0.15, 60.0) });
+    let tilt = |kmh: f32| {
+        let mut c = Vehicle::from_parts(saloon(), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
+        c.occupied = true;
+        go(&mut c, &w, 0.5, &VehicleInput::default());
+        c.vel = Vec3::Z * kmh / 3.6;
+        (0..240).fold(0.0f32, |m, _| {
+            c.step_120hz(&VehicleInput::default(), &w);
+            m.max(c.up().y.clamp(-1.0, 1.0).acos().to_degrees())
+        })
+    };
+    let (slow, fast) = (tilt(20.0), tilt(50.0));
+    println!("{slow:.0} and {fast:.0} degrees");
+    assert!(slow < 15.0 && fast > 70.0, "{slow:.0} and {fast:.0} degrees");
+}
+
+#[test]
+fn hit_hard_in_the_side_a_car_leaves_the_ground() {
+    let w = TestWorld::flat();
+    let up = |drama: f32| {
+        let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+        let mut b = Vehicle::from_parts(saloon(), Vec3::new(-0.8, 0.0, a.spec.half_extents[2] + 1.6), std::f32::consts::FRAC_PI_2, &w);
+        for (c, kmh) in [(&mut a, 100.0), (&mut b, 40.0)] {
+            c.occupied = true;
+            c.drama = drama;
+            c.vel = c.forward() * (kmh / 3.6);
+            rolling(c);
+        }
+        let from = [a.center_of_gravity().y, b.center_of_gravity().y];
+        let mut high = 0.0f32;
+        for _ in 0..180 {
+            a.step_120hz(&VehicleInput::default(), &w);
+            b.step_120hz(&VehicleInput::default(), &w);
+            collide_cars(&mut a, &mut b);
+            high = high.max(a.center_of_gravity().y - from[0]).max(b.center_of_gravity().y - from[1]);
+        }
+        high
+    };
+    let (real, film) = (up(0.0), up(0.6));
+    println!("{real:.2} m and {film:.2} m");
+    assert!(film > 0.6 && film < 3.0 && film > real, "{real:.2} m and {film:.2} m");
+}
+
+#[test]
+fn cars_in_a_crash_touch_in_every_tick() {
+    let w = TestWorld::flat();
+    let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+    let mut b = Vehicle::from_parts(saloon(), Vec3::new(0.0, 0.0, 5.4), 0.0, &w);
+    (a.occupied, b.occupied) = (true, true);
+    a.vel = Vec3::Z * 20.0;
+    rolling(&mut a);
+    let mut still = 0;
+    for _ in 0..36 {
+        let was = a.vel.z;
+        a.step_120hz(&VehicleInput::default(), &w);
+        b.step_120hz(&VehicleInput::default(), &w);
+        collide_cars(&mut a, &mut b);
+        // once metal has met, no tick goes by without a push while they still close
+        if a.crashing() && was < 19.0 && a.vel.z - b.vel.z > 4.0 {
+            still += usize::from(was - a.vel.z < 0.02);
+        }
+    }
+    assert!(b.vel.z > 4.0 && still == 0, "{still} ticks without a push, {} {}", a.vel, b.vel);
+}
+
+#[test]
+fn a_car_of_the_old_kind_is_hit_as_hard() {
+    let w = TestWorld::flat();
+    let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+    let mut b = Vehicle::new(VehicleArchetype::VanguardMuscle, Vec3::new(0.0, 0.0, 5.6), 0.0, &w);
+    a.vel = Vec3::Z * 15.0;
+    let mut most = 0.0f32;
+    for _ in 0..60 {
+        a.step_120hz(&VehicleInput::default(), &w);
+        b.step_120hz(&VehicleInput::default(), &w);
+        collide_cars(&mut a, &mut b);
+        most = most.max(b.vel.z);
+    }
+    say(&a, "a");
+    println!("b {:.2} zones {:?}", b.vel, b.damage.zones);
+    assert!((4.0..13.0).contains(&most), "{most}");
+    assert!(b.damage.zones[5] > 0.1);
+    assert!(a.damage.zones[1] > 0.1);
+}
+
+#[test]
+fn a_roll_dents_the_roof_and_ends() {
+    let w = TestWorld::flat();
+    let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+    a.pos.y += 0.9;
+    a.vel = Vec3::new(9.0, 2.0, 6.0);
+    a.ang = Vec3::new(0.0, 0.0, -6.0);
+    let mut ticks = 0;
+    for n in 0..720 {
+        a.step_120hz(&VehicleInput::default(), &w);
+        ticks += usize::from(a.crashing());
+        if n % 60 == 0 {
+            println!("{n} {:.2} v {:.2} ang {:.2} up {:.2} {}", a.pos, a.vel, a.ang, a.up(), a.crashing());
+        }
+    }
+    println!("{ticks} ticks folding");
+    say(&a, "rolled");
+    assert!(a.vel.length() < 1.0 && a.pos.y < 1.6, "it lies still");
+    assert!(a.shell().is_some_and(|s| s.revision() > 0));
+}
+
+#[test]
+fn doors_can_be_torn_off() {
+    let w = TestWorld::flat();
+    let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+    assert!(a.tear_off(PartKind::DoorLeft, Vec3::X));
+    say(&a, "door");
+    assert!(a.damage.detached(PartKind::DoorLeft));
+    assert_eq!(a.damage.parts.iter().filter(|p| **p == Attach::Detached).count(), 1);
+    go(&mut a, &w, 3.0, &VehicleInput::default());
+    let s = a.shell().expect("parts");
+    assert!(!s.scraps.is_empty() && s.scraps[0].body.pos.y < 1.0);
+}
+
+#[test]
+fn a_heavy_car_at_town_speed_wrecks_a_light_one_but_leaves_it_a_car() {
+    let w = TestWorld::flat();
+    let of = |n: &str| Arc::new(Pattern::new(CARS.iter().find(|c| c.name == n).expect("built")));
+    let mut a = Vehicle::from_parts(of("brocade"), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
+    let mut b = Vehicle::from_parts(of("sateen"), Vec3::new(4.6, 0.0, 0.0), 0.0, &w);
+    a.vel = a.forward() * 12.5;
+    let mut apart = 0.0f32;
+    for _ in 0..60 {
+        a.step_120hz(&VehicleInput::default(), &w);
+        b.step_120hz(&VehicleInput::default(), &w);
+        collide_cars(&mut a, &mut b);
+        apart = apart.max(b.vel.x - a.vel.x);
+    }
+    say(&a, "a");
+    say(&b, "b");
+    assert!(!a.burning && !b.burning, "no fire at 45 km/h");
+    // metal gives little back: they part slowly, and hardly anything flies off
+    assert!(apart < 3.5, "they part at {apart:.1} m/s");
+    let loose: usize = [&a, &b].iter().filter_map(|v| v.shell()).map(|s| s.scraps.len()).sum();
+    assert!(loose < 8, "{loose} pieces on the road");
+}
+
+fn door(car: &Vehicle, name: &str) -> usize {
+    car.shell().expect("parts").doors().iter().position(|d| d.name == name).expect("it has one")
+}
+
+#[test]
+fn doors_open_shut_and_latch() {
+    let w = TestWorld::flat();
+    let mut car = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+    let still = VehicleInput::default();
+    let names: Vec<_> = car.shell().expect("parts").doors().iter().map(|d| d.name.clone()).collect();
+    assert_eq!(names.len(), 6, "four doors, a hood and a boot lid: {names:?}");
+    let before = car.shell().expect("parts").skin(car.pos, car.rot).0;
+    let beside = car.pos + car.rot * Vec3::new(1.6, 0.0, 0.3);
+    assert_eq!(car.door_near(beside, 1.5), Some(door(&car, "front door left")), "the one within reach");
+    assert_eq!(car.door_near(beside + Vec3::X * 9.0, 1.5), None);
+    for k in 0..names.len() {
+        assert!(car.open_door(k, true));
+    }
+    go(&mut car, &w, 1.0, &still);
+    let s = car.shell().expect("parts");
+    let open = s.skin(car.pos, car.rot).0;
+    let far = |name: &str| {
+        let r = &s.pattern().parts.iter().find(|p| p.name == name).expect("a part").points;
+        (r.start as usize..r.end as usize).map(|i| (open[i] - before[i]).length()).fold(0.0, f32::max)
+    };
+    for n in ["front door left", "front door glass left", "front door casing right", "rear door right", "hood", "hood frame", "boot lid"] {
+        assert!((0.45..2.0).contains(&far(n)), "{n} moved {} m", far(n));
+    }
+    for n in ["front wing left", "roof", "windscreen", "centre console"].into_iter().filter(|n| s.pattern().body(&[*n]).is_some()) {
+        assert!(far(n) < 1e-3, "{n} moved {} m", far(n));
+    }
+    // doors keep their shape: only a turn
+    for d in s.doors() {
+        for p in s.pattern().parts.iter().filter(|p| d.bodies.contains(&p.body)) {
+            let (a, b) = (p.points.start as usize, p.points.end as usize - 1);
+            assert!(((open[a] - open[b]).length() - (before[a] - before[b]).length()).abs() < 2e-3, "{} is bent", p.name);
+        }
+    }
+    for k in 0..names.len() {
+        assert!(car.open_door(k, false));
+    }
+    go(&mut car, &w, 1.0, &still);
+    let shut = car.shell().expect("parts").skin(car.pos, car.rot).0;
+    let off = shut.iter().zip(&before).map(|(a, b)| (*a - *b).length()).fold(0.0, f32::max);
+    assert!(off < 1e-3, "shut again to {off} m");
+    assert_eq!(car.damage.parts, [Attach::Intact; 10], "opening a door breaks nothing");
+}
+
+#[test]
+fn a_door_left_open_is_open_in_the_crash() {
+    let mut w = TestWorld::flat();
+    w.boxes.push(SolidBox { min: Vec3::new(-5.0, 0.0, 8.0), max: Vec3::new(5.0, 3.0, 12.0) });
+    let crash = |open: bool| {
+        let mut car = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+        let k = door(&car, "rear door left");
+        car.open_door(k, open);
+        go(&mut car, &w, 1.0, &VehicleInput::default());
+        car.vel = Vec3::Z * 13.0;
+        go(&mut car, &w, 1.0, &VehicleInput::default());
+        say(&car, if open { "open" } else { "shut" });
+        assert!(car.damage.zones[1] > 0.2 && car.pos.is_finite() && car.up().y > 0.9);
+        car
+    };
+    let (shut, mut open) = (crash(false), crash(true));
+    assert!((shut.pos.z - open.pos.z).abs() < 0.6, "one door does not change the crash");
+    let k = door(&open, "rear door left");
+    let s = open.shell().expect("parts");
+    assert!(!s.wreck().swings(k) || s.wreck().open(k) == 1.0);
+    // whatever still hangs can still be moved, or says that it can't
+    for k in 0..6 {
+        let hangs = open.shell().expect("parts").wreck().swings(k);
+        assert_eq!(open.open_door(k, true), hangs);
+    }
+    go(&mut open, &w, 1.0, &VehicleInput::default());
+    assert!(open.shell().expect("parts").skin(open.pos, open.rot).0.iter().all(|p| p.is_finite()));
+}
+
+#[test]
+fn a_fire_engine_wrecks_a_light_car_and_shoves_it_along() {
+    let w = TestWorld::flat();
+    let of = |n: &str| Arc::new(Pattern::new(CARS.iter().find(|c| c.name == n).expect("built")));
+    let mut a = Vehicle::from_parts(of("buckram"), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
+    let reach = a.spec.half_extents[2] + 1.2;
+    let mut b = Vehicle::from_parts(of("sateen"), Vec3::new(reach, 0.0, 0.0), 0.0, &w);
+    a.occupied = true;
+    a.vel = a.forward() * 10.0;
+    let mut most = 0.0f32;
+    for _ in 0..120 {
+        a.step_120hz(&VehicleInput::default(), &w);
+        b.step_120hz(&VehicleInput::default(), &w);
+        collide_cars(&mut a, &mut b);
+        most = most.max(b.vel.length());
+    }
+    say(&a, "a");
+    say(&b, "b");
+    assert!(a.vel.x > 6.0, "eleven tonnes hardly slow: {:.1} m/s", a.vel.x);
+    assert!((5.0..15.0).contains(&most), "the light one is pushed, not shot away: {most:.1} m/s");
+    assert!(b.pos.x > a.pos.x + 2.0, "and is ahead, not driven through");
+    // 45 kJ over the whole length of a side: about a quarter of a metre, as in side crash tests
+    let z = b.damage.zones;
+    assert!(z[3].max(z[7]) > 0.15 && z.iter().fold(0.0f32, |m, x| m.max(*x)) > 0.25, "{z:?}");
+}
+
+#[test]
+fn buses_and_trucks_pull_away_and_steer() {
+    let w = TestWorld::flat();
+    for name in ["worsted", "nankeen", "hopsack", "buckram", "gauze"] {
+        let p = Arc::new(Pattern::new(CARS.iter().find(|c| c.name == name).expect("built")));
+        let mut a = Vehicle::from_parts(p, Vec3::ZERO, 0.0, &w);
+        assert!(a.spec.wheelbase_half_z > 1.9 && a.spec.wheel_radius_m > 0.35, "{name} stands on its road wheels: {:?}", a.spec);
+        a.occupied = true;
+        go(&mut a, &w, 6.0, &VehicleInput { throttle: 1.0, ..Default::default() });
+        let v = a.vel.z;
+        assert!((4.0..16.0).contains(&v), "{name}: {v:.1} m/s after six seconds");
+        go(&mut a, &w, 2.0, &VehicleInput { throttle: 0.2, steer: 0.5, ..Default::default() });
+        assert!(a.forward().x.abs() > 0.2 && a.up().y > 0.98, "{name} turns and stays upright: {:.2} {:.2}", a.forward(), a.up());
+    }
+}

@@ -1,0 +1,2191 @@
+{
+  "schema": "foreplay.matsynth-causal-relief-parity-residual-metrics.v1",
+  "protocol": "ffmpeg ssim/psnr on the sRGB PNG pair; full 320x240; central crop 200x140 at offset (60,50); mean luma over that crop",
+  "stored_baseline": {
+    "directory": "matsynth-causal-relief-parity-sweep-v1/lobes-24",
+    "pair": {
+      "full_frame_ssim": 0.818789,
+      "full_frame_psnr_db": 17.36385,
+      "central_200x140_at_60_50_ssim": 0.740734,
+      "central_200x140_at_60_50_psnr_db": 14.689167,
+      "central_crop_mean_luma_8bit": {
+        "holoprism": 131.908,
+        "gaussian": 81.627
+      },
+      "central_crop_mean_rgb_8bit": {
+        "holoprism": [
+          137,
+          132,
+          116
+        ],
+        "gaussian": [
+          85,
+          82,
+          68
+        ]
+      },
+      "ffmpeg_commands": {
+        "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_gaussian.png -lavfi ssim -f null -",
+        "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_gaussian.png -lavfi psnr -f null -",
+        "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+        "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+      }
+    },
+    "artifacts": {
+      "fernbank_holoprism.png": "613d2197574eab8d57a13123d11e3b033f2fd5c962dc29942bc587b5850ea950",
+      "fernbank_gaussian.png": "6bbaeeb1d144634981242dac0fa4917689e44ae2bd38a7d42dfb38bb4ac4c412",
+      "fernbank_holoprism.hdr": "f50213768e9bccbfcb23b1bdc819376a80ae22c3d2eba9270b498f55e79d323a",
+      "fernbank_gaussian.hdr": "6fa8b5449aabb0ea0e070b2028c0b316a3628b5b83d9720c31fd3a5795f90a0c",
+      "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+      "gaussian_relief_receipt.json": "c00a0f051ccd2206935684a0ebe69090af8efb7286da6a780c54748e08ae5c5b"
+    },
+    "receipt": {
+      "requested_lobe_budget": 24,
+      "effective_lobe_budget": 24,
+      "lobe_budget_cap": 64,
+      "lobe_budget_clamped": false,
+      "height_amplitude_m": 0.045,
+      "accepted_pixels": 42791,
+      "accepted_pixels_hdr_delta_over_0_002": 42654,
+      "shared_depth_changed_pixels": 42785,
+      "shared_depth_max_ndc_error": 1.1920929e-07,
+      "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+      "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+      "authored_height_bounds_m": [
+        -0.02054567,
+        0.010590174
+      ],
+      "accepted_max_abs_local_height_m": 0.022309704,
+      "fit_diagnostics": {
+        "fitted_lobe_count": 24,
+        "dense_grid": 64,
+        "texel_node_height_rms_residual_m": 0.0035728822862467853,
+        "texel_node_height_max_abs_residual_m": 0.010506023,
+        "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+        "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+        "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+        "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+        "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+        "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+        "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+        "gaussian_height_bounds_m": [
+          -0.05808805857286113,
+          0.15906078408916627
+        ],
+        "gaussian_eval_env_amp_m": 0.02054567,
+        "holoprism_amplitude_m": 0.012960679,
+        "gaussian_slope_bound_uv": 2.5682456,
+        "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+        "gaussian_eval_ao_slope_term": 0.5621951,
+        "holoprism_eval_ao_slope_term": 0.07401067
+      }
+    }
+  },
+  "wave_c_reference": {
+    "directory": "matsynth-causal-relief-parity-fix-v1/lobes-24",
+    "pair": {
+      "full_frame_ssim": 0.975739,
+      "full_frame_psnr_db": 36.334252,
+      "central_200x140_at_60_50_ssim": 0.946128,
+      "central_200x140_at_60_50_psnr_db": 32.673446,
+      "central_crop_mean_luma_8bit": {
+        "holoprism": 132.908,
+        "gaussian": 130.695
+      },
+      "central_crop_mean_rgb_8bit": {
+        "holoprism": [
+          138,
+          133,
+          117
+        ],
+        "gaussian": [
+          135,
+          131,
+          115
+        ]
+      },
+      "ffmpeg_commands": {
+        "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_gaussian.png -lavfi ssim -f null -",
+        "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_gaussian.png -lavfi psnr -f null -",
+        "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+        "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+      }
+    },
+    "artifacts": {
+      "fernbank_holoprism.png": "ff498e1fcb5b1ee7d0117821865a836cbc1943c7d13a9421b49e3f4b70e42035",
+      "fernbank_gaussian.png": "f05718e56acd2e5134c58dbdc9fb31b00877a2e72cfa0bb815d92231d431c819",
+      "fernbank_holoprism.hdr": "5d71c9826fa61edce6410b7112074a99834bcfb0452bf621bf80f438f08d0798",
+      "fernbank_gaussian.hdr": "86a87608cafefc2149421a64367c716690cda78037eb72a05b22b535dd4a1765",
+      "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+      "gaussian_relief_receipt.json": "ee70d229b3a225cece7e0643832a54e15d49e3d0ea489b3b5a5329dd700c047a"
+    },
+    "receipt": {
+      "requested_lobe_budget": 24,
+      "effective_lobe_budget": 24,
+      "lobe_budget_cap": 64,
+      "lobe_budget_clamped": false,
+      "height_amplitude_m": 0.045,
+      "accepted_pixels": 42791,
+      "accepted_pixels_hdr_delta_over_0_002": 9391,
+      "shared_depth_changed_pixels": 42785,
+      "shared_depth_max_ndc_error": 1.1920929e-07,
+      "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+      "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+      "authored_height_bounds_m": [
+        -0.02054567,
+        0.010590174
+      ],
+      "accepted_max_abs_local_height_m": 0.022309704,
+      "fit_diagnostics": {
+        "fitted_lobe_count": 24,
+        "dense_grid": 64,
+        "texel_node_height_rms_residual_m": 0.0035728822862467853,
+        "texel_node_height_max_abs_residual_m": 0.010506023,
+        "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+        "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+        "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+        "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+        "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+        "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+        "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+        "gaussian_height_bounds_m": [
+          -0.05808805857286113,
+          0.15906078408916627
+        ],
+        "gaussian_eval_env_amp_m": 0.02054567,
+        "holoprism_amplitude_m": 0.012960679,
+        "gaussian_slope_bound_uv": 2.5682456,
+        "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+        "gaussian_eval_ao_slope_term": 0.5621951,
+        "holoprism_eval_ao_slope_term": 0.07401067
+      }
+    }
+  },
+  "captures": {
+    "preflight-lobes-24": {
+      "pair": {
+        "full_frame_ssim": 0.975739,
+        "full_frame_psnr_db": 36.334252,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "receipt": {
+        "requested_lobe_budget": 24,
+        "effective_lobe_budget": 24,
+        "lobe_budget_cap": 64,
+        "lobe_budget_clamped": false,
+        "height_amplitude_m": 0.045,
+        "accepted_pixels": 42791,
+        "accepted_pixels_hdr_delta_over_0_002": 9391,
+        "shared_depth_changed_pixels": 42785,
+        "shared_depth_max_ndc_error": 1.1920929e-07,
+        "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+        "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+        "authored_height_bounds_m": [
+          -0.02054567,
+          0.010590174
+        ],
+        "accepted_max_abs_local_height_m": 0.022309704,
+        "fit_diagnostics": {
+          "fitted_lobe_count": 24,
+          "dense_grid": 64,
+          "texel_node_height_rms_residual_m": 0.0035728822862467853,
+          "texel_node_height_max_abs_residual_m": 0.010506023,
+          "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+          "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+          "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+          "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+          "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+          "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+          "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+          "gaussian_height_bounds_m": [
+            -0.05808805857286113,
+            0.15906078408916627
+          ],
+          "gaussian_eval_env_amp_m": 0.02054567,
+          "holoprism_amplitude_m": 0.012960679,
+          "gaussian_slope_bound_uv": 2.5682456,
+          "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+          "gaussian_eval_ao_slope_term": 0.5621951,
+          "holoprism_eval_ao_slope_term": 0.07401067
+        }
+      },
+      "artifacts": {
+        "fernbank_holoprism.png": "ff498e1fcb5b1ee7d0117821865a836cbc1943c7d13a9421b49e3f4b70e42035",
+        "fernbank_gaussian.png": "f05718e56acd2e5134c58dbdc9fb31b00877a2e72cfa0bb815d92231d431c819",
+        "fernbank_holoprism.hdr": "5d71c9826fa61edce6410b7112074a99834bcfb0452bf621bf80f438f08d0798",
+        "fernbank_gaussian.hdr": "86a87608cafefc2149421a64367c716690cda78037eb72a05b22b535dd4a1765",
+        "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+        "gaussian_relief_receipt.json": "ee70d229b3a225cece7e0643832a54e15d49e3d0ea489b3b5a5329dd700c047a"
+      },
+      "gaussian_vs_stored_baseline_holoprism": {
+        "full_frame_ssim": 0.975654,
+        "full_frame_psnr_db": 36.456476,
+        "central_200x140_at_60_50_ssim": 0.946318,
+        "central_200x140_at_60_50_psnr_db": 32.854798,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 131.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            137,
+            132,
+            116
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "gaussian_vs_wave_c_holoprism": {
+        "full_frame_ssim": 0.975739,
+        "full_frame_psnr_db": 36.334252,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/preflight-lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      }
+    },
+    "probe-00": {
+      "pair": {
+        "full_frame_ssim": 0.975739,
+        "full_frame_psnr_db": 36.334252,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "receipt": {
+        "requested_lobe_budget": 24,
+        "effective_lobe_budget": 24,
+        "lobe_budget_cap": 64,
+        "lobe_budget_clamped": false,
+        "height_amplitude_m": 0.045,
+        "accepted_pixels": 42791,
+        "accepted_pixels_hdr_delta_over_0_002": 9391,
+        "shared_depth_changed_pixels": 42785,
+        "shared_depth_max_ndc_error": 1.1920929e-07,
+        "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+        "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+        "authored_height_bounds_m": [
+          -0.02054567,
+          0.010590174
+        ],
+        "accepted_max_abs_local_height_m": 0.022309704,
+        "fit_diagnostics": {
+          "fitted_lobe_count": 24,
+          "dense_grid": 64,
+          "texel_node_height_rms_residual_m": 0.0035728822862467853,
+          "texel_node_height_max_abs_residual_m": 0.010506023,
+          "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+          "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+          "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+          "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+          "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+          "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+          "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+          "gaussian_height_bounds_m": [
+            -0.05808805857286113,
+            0.15906078408916627
+          ],
+          "gaussian_eval_env_amp_m": 0.02054567,
+          "holoprism_amplitude_m": 0.012960679,
+          "gaussian_slope_bound_uv": 2.5682456,
+          "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+          "gaussian_eval_ao_slope_term": 0.5621951,
+          "holoprism_eval_ao_slope_term": 0.07401067
+        }
+      },
+      "artifacts": {
+        "fernbank_holoprism.png": "ff498e1fcb5b1ee7d0117821865a836cbc1943c7d13a9421b49e3f4b70e42035",
+        "fernbank_gaussian.png": "f05718e56acd2e5134c58dbdc9fb31b00877a2e72cfa0bb815d92231d431c819",
+        "fernbank_holoprism.hdr": "5d71c9826fa61edce6410b7112074a99834bcfb0452bf621bf80f438f08d0798",
+        "fernbank_gaussian.hdr": "86a87608cafefc2149421a64367c716690cda78037eb72a05b22b535dd4a1765",
+        "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+        "gaussian_relief_receipt.json": "ee70d229b3a225cece7e0643832a54e15d49e3d0ea489b3b5a5329dd700c047a"
+      },
+      "gaussian_vs_stored_baseline_holoprism": {
+        "full_frame_ssim": 0.975654,
+        "full_frame_psnr_db": 36.456476,
+        "central_200x140_at_60_50_ssim": 0.946318,
+        "central_200x140_at_60_50_psnr_db": 32.854798,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 131.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            137,
+            132,
+            116
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "gaussian_vs_wave_c_holoprism": {
+        "full_frame_ssim": 0.975739,
+        "full_frame_psnr_db": 36.334252,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-00/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      }
+    },
+    "probe-01": {
+      "pair": {
+        "full_frame_ssim": 0.975749,
+        "full_frame_psnr_db": 36.324271,
+        "central_200x140_at_60_50_ssim": 0.946151,
+        "central_200x140_at_60_50_psnr_db": 32.663682,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "receipt": {
+        "requested_lobe_budget": 24,
+        "effective_lobe_budget": 24,
+        "lobe_budget_cap": 64,
+        "lobe_budget_clamped": false,
+        "height_amplitude_m": 0.045,
+        "accepted_pixels": 42791,
+        "accepted_pixels_hdr_delta_over_0_002": 9394,
+        "shared_depth_changed_pixels": 42785,
+        "shared_depth_max_ndc_error": 1.1920929e-07,
+        "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+        "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+        "authored_height_bounds_m": [
+          -0.02054567,
+          0.010590174
+        ],
+        "accepted_max_abs_local_height_m": 0.022309704,
+        "fit_diagnostics": {
+          "fitted_lobe_count": 24,
+          "dense_grid": 64,
+          "texel_node_height_rms_residual_m": 0.0035728822862467853,
+          "texel_node_height_max_abs_residual_m": 0.010506023,
+          "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+          "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+          "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+          "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+          "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+          "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+          "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+          "gaussian_height_bounds_m": [
+            -0.05808805857286113,
+            0.15906078408916627
+          ],
+          "gaussian_eval_env_amp_m": 0.02054567,
+          "holoprism_amplitude_m": 0.012960679,
+          "gaussian_slope_bound_uv": 2.5682456,
+          "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+          "gaussian_eval_ao_slope_term": 0.5621951,
+          "holoprism_eval_ao_slope_term": 0.07401067
+        }
+      },
+      "artifacts": {
+        "fernbank_holoprism.png": "e1393ff55ffab3b9c5ddad78fc6fe43b4f40204fcbbeeebbd8d707bd91f74466",
+        "fernbank_gaussian.png": "21665ca36974bdf772191e69a39b15df4b2e0adfd850f4219a926f956ff078ab",
+        "fernbank_holoprism.hdr": "c20c426f15530e34f6383953d447f743bdd2b3edad300970d853b1458f943320",
+        "fernbank_gaussian.hdr": "af09e799e312ebf4e4880c598541d59ce67835adb790f48658743eafb42cec8c",
+        "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+        "gaussian_relief_receipt.json": "6b48dae295f21f9601e999662fc464f4db8523670037d0efbfa670103baa3604"
+      },
+      "gaussian_vs_stored_baseline_holoprism": {
+        "full_frame_ssim": 0.975655,
+        "full_frame_psnr_db": 36.456173,
+        "central_200x140_at_60_50_ssim": 0.946318,
+        "central_200x140_at_60_50_psnr_db": 32.854798,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 131.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            137,
+            132,
+            116
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "gaussian_vs_wave_c_holoprism": {
+        "full_frame_ssim": 0.975733,
+        "full_frame_psnr_db": 36.334024,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-01/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      }
+    },
+    "probe-02": {
+      "pair": {
+        "full_frame_ssim": 0.97572,
+        "full_frame_psnr_db": 36.304675,
+        "central_200x140_at_60_50_ssim": 0.946025,
+        "central_200x140_at_60_50_psnr_db": 32.639813,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "receipt": {
+        "requested_lobe_budget": 24,
+        "effective_lobe_budget": 24,
+        "lobe_budget_cap": 64,
+        "lobe_budget_clamped": false,
+        "height_amplitude_m": 0.045,
+        "accepted_pixels": 42791,
+        "accepted_pixels_hdr_delta_over_0_002": 9452,
+        "shared_depth_changed_pixels": 42785,
+        "shared_depth_max_ndc_error": 1.1920929e-07,
+        "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+        "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+        "authored_height_bounds_m": [
+          -0.02054567,
+          0.010590174
+        ],
+        "accepted_max_abs_local_height_m": 0.022309704,
+        "fit_diagnostics": {
+          "fitted_lobe_count": 24,
+          "dense_grid": 64,
+          "texel_node_height_rms_residual_m": 0.0035728822862467853,
+          "texel_node_height_max_abs_residual_m": 0.010506023,
+          "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+          "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+          "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+          "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+          "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+          "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+          "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+          "gaussian_height_bounds_m": [
+            -0.05808805857286113,
+            0.15906078408916627
+          ],
+          "gaussian_eval_env_amp_m": 0.02054567,
+          "holoprism_amplitude_m": 0.012960679,
+          "gaussian_slope_bound_uv": 2.5682456,
+          "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+          "gaussian_eval_ao_slope_term": 0.5621951,
+          "holoprism_eval_ao_slope_term": 0.07401067
+        }
+      },
+      "artifacts": {
+        "fernbank_holoprism.png": "ff498e1fcb5b1ee7d0117821865a836cbc1943c7d13a9421b49e3f4b70e42035",
+        "fernbank_gaussian.png": "81125b0f954b3b74000c3407fea2a777619da7f6f7a3b01a19bbbe376848b5bc",
+        "fernbank_holoprism.hdr": "5d71c9826fa61edce6410b7112074a99834bcfb0452bf621bf80f438f08d0798",
+        "fernbank_gaussian.hdr": "da6771c2923571d6cade4718d47ad1e4f7cf12098ce00ab4224b6304fc284c88",
+        "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+        "gaussian_relief_receipt.json": "d160608ffda333d6588f3099bc9058d309ef07adc4df6e1c516d8d9d273e5d3d"
+      },
+      "gaussian_vs_stored_baseline_holoprism": {
+        "full_frame_ssim": 0.975637,
+        "full_frame_psnr_db": 36.43313,
+        "central_200x140_at_60_50_ssim": 0.946221,
+        "central_200x140_at_60_50_psnr_db": 32.825555,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 131.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            137,
+            132,
+            116
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "gaussian_vs_wave_c_holoprism": {
+        "full_frame_ssim": 0.97572,
+        "full_frame_psnr_db": 36.304675,
+        "central_200x140_at_60_50_ssim": 0.946025,
+        "central_200x140_at_60_50_psnr_db": 32.639813,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-02/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      }
+    },
+    "probe-03": {
+      "pair": {
+        "full_frame_ssim": 0.975751,
+        "full_frame_psnr_db": 36.340429,
+        "central_200x140_at_60_50_ssim": 0.946147,
+        "central_200x140_at_60_50_psnr_db": 32.682605,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "receipt": {
+        "requested_lobe_budget": 24,
+        "effective_lobe_budget": 24,
+        "lobe_budget_cap": 64,
+        "lobe_budget_clamped": false,
+        "height_amplitude_m": 0.045,
+        "accepted_pixels": 42791,
+        "accepted_pixels_hdr_delta_over_0_002": 9407,
+        "shared_depth_changed_pixels": 42785,
+        "shared_depth_max_ndc_error": 1.1920929e-07,
+        "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+        "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+        "authored_height_bounds_m": [
+          -0.02054567,
+          0.010590174
+        ],
+        "accepted_max_abs_local_height_m": 0.022309704,
+        "fit_diagnostics": {
+          "fitted_lobe_count": 24,
+          "dense_grid": 64,
+          "texel_node_height_rms_residual_m": 0.0035728822862467853,
+          "texel_node_height_max_abs_residual_m": 0.010506023,
+          "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+          "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+          "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+          "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+          "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+          "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+          "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+          "gaussian_height_bounds_m": [
+            -0.05808805857286113,
+            0.15906078408916627
+          ],
+          "gaussian_eval_env_amp_m": 0.02054567,
+          "holoprism_amplitude_m": 0.012960679,
+          "gaussian_slope_bound_uv": 2.5682456,
+          "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+          "gaussian_eval_ao_slope_term": 0.5621951,
+          "holoprism_eval_ao_slope_term": 0.07401067
+        }
+      },
+      "artifacts": {
+        "fernbank_holoprism.png": "69d86de41494e8076cd3a3112b5c410307c318c18f075b071ab724dc5424e6e8",
+        "fernbank_gaussian.png": "b2e5445c77f7b39b8f2b52d49c0bc3aeb16811084edecd40b2f9caf11e6d6389",
+        "fernbank_holoprism.hdr": "68d31e9a0aef3ab77c60cbfd7890e14f4aa6821f6679347d5e55b9bd425e6209",
+        "fernbank_gaussian.hdr": "712c0cd54ae9e14d47b7d0f2cf0e68e5aa194590261b9d6dc0fed6897cdcd429",
+        "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+        "gaussian_relief_receipt.json": "0d37aaad744bcb69783020b0e370523f4c815942128e368f158de980db1a753c"
+      },
+      "gaussian_vs_stored_baseline_holoprism": {
+        "full_frame_ssim": 0.975655,
+        "full_frame_psnr_db": 36.477844,
+        "central_200x140_at_60_50_ssim": 0.946318,
+        "central_200x140_at_60_50_psnr_db": 32.881766,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 131.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            137,
+            132,
+            116
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "gaussian_vs_wave_c_holoprism": {
+        "full_frame_ssim": 0.975733,
+        "full_frame_psnr_db": 36.362757,
+        "central_200x140_at_60_50_ssim": 0.946134,
+        "central_200x140_at_60_50_psnr_db": 32.706174,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-03/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      }
+    },
+    "probe-08": {
+      "pair": {
+        "full_frame_ssim": 0.975739,
+        "full_frame_psnr_db": 36.334252,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "receipt": {
+        "requested_lobe_budget": 24,
+        "effective_lobe_budget": 24,
+        "lobe_budget_cap": 64,
+        "lobe_budget_clamped": false,
+        "height_amplitude_m": 0.045,
+        "accepted_pixels": 42791,
+        "accepted_pixels_hdr_delta_over_0_002": 9391,
+        "shared_depth_changed_pixels": 42785,
+        "shared_depth_max_ndc_error": 1.1920929e-07,
+        "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+        "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+        "authored_height_bounds_m": [
+          -0.02054567,
+          0.010590174
+        ],
+        "accepted_max_abs_local_height_m": 0.022309704,
+        "fit_diagnostics": {
+          "fitted_lobe_count": 24,
+          "dense_grid": 64,
+          "texel_node_height_rms_residual_m": 0.0035728822862467853,
+          "texel_node_height_max_abs_residual_m": 0.010506023,
+          "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+          "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+          "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+          "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+          "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+          "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+          "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+          "gaussian_height_bounds_m": [
+            -0.05808805857286113,
+            0.15906078408916627
+          ],
+          "gaussian_eval_env_amp_m": 0.02054567,
+          "holoprism_amplitude_m": 0.012960679,
+          "gaussian_slope_bound_uv": 2.5682456,
+          "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+          "gaussian_eval_ao_slope_term": 0.5621951,
+          "holoprism_eval_ao_slope_term": 0.07401067
+        }
+      },
+      "artifacts": {
+        "fernbank_holoprism.png": "ff498e1fcb5b1ee7d0117821865a836cbc1943c7d13a9421b49e3f4b70e42035",
+        "fernbank_gaussian.png": "f05718e56acd2e5134c58dbdc9fb31b00877a2e72cfa0bb815d92231d431c819",
+        "fernbank_holoprism.hdr": "5d71c9826fa61edce6410b7112074a99834bcfb0452bf621bf80f438f08d0798",
+        "fernbank_gaussian.hdr": "86a87608cafefc2149421a64367c716690cda78037eb72a05b22b535dd4a1765",
+        "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+        "gaussian_relief_receipt.json": "ee70d229b3a225cece7e0643832a54e15d49e3d0ea489b3b5a5329dd700c047a"
+      },
+      "gaussian_vs_stored_baseline_holoprism": {
+        "full_frame_ssim": 0.975654,
+        "full_frame_psnr_db": 36.456476,
+        "central_200x140_at_60_50_ssim": 0.946318,
+        "central_200x140_at_60_50_psnr_db": 32.854798,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 131.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            137,
+            132,
+            116
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "gaussian_vs_wave_c_holoprism": {
+        "full_frame_ssim": 0.975739,
+        "full_frame_psnr_db": 36.334252,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-08/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      }
+    },
+    "probe-09": {
+      "pair": {
+        "full_frame_ssim": 0.975749,
+        "full_frame_psnr_db": 36.324271,
+        "central_200x140_at_60_50_ssim": 0.946151,
+        "central_200x140_at_60_50_psnr_db": 32.663682,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "receipt": {
+        "requested_lobe_budget": 24,
+        "effective_lobe_budget": 24,
+        "lobe_budget_cap": 64,
+        "lobe_budget_clamped": false,
+        "height_amplitude_m": 0.045,
+        "accepted_pixels": 42791,
+        "accepted_pixels_hdr_delta_over_0_002": 9394,
+        "shared_depth_changed_pixels": 42785,
+        "shared_depth_max_ndc_error": 1.1920929e-07,
+        "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+        "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+        "authored_height_bounds_m": [
+          -0.02054567,
+          0.010590174
+        ],
+        "accepted_max_abs_local_height_m": 0.022309704,
+        "fit_diagnostics": {
+          "fitted_lobe_count": 24,
+          "dense_grid": 64,
+          "texel_node_height_rms_residual_m": 0.0035728822862467853,
+          "texel_node_height_max_abs_residual_m": 0.010506023,
+          "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+          "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+          "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+          "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+          "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+          "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+          "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+          "gaussian_height_bounds_m": [
+            -0.05808805857286113,
+            0.15906078408916627
+          ],
+          "gaussian_eval_env_amp_m": 0.02054567,
+          "holoprism_amplitude_m": 0.012960679,
+          "gaussian_slope_bound_uv": 2.5682456,
+          "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+          "gaussian_eval_ao_slope_term": 0.5621951,
+          "holoprism_eval_ao_slope_term": 0.07401067
+        }
+      },
+      "artifacts": {
+        "fernbank_holoprism.png": "e1393ff55ffab3b9c5ddad78fc6fe43b4f40204fcbbeeebbd8d707bd91f74466",
+        "fernbank_gaussian.png": "21665ca36974bdf772191e69a39b15df4b2e0adfd850f4219a926f956ff078ab",
+        "fernbank_holoprism.hdr": "c20c426f15530e34f6383953d447f743bdd2b3edad300970d853b1458f943320",
+        "fernbank_gaussian.hdr": "af09e799e312ebf4e4880c598541d59ce67835adb790f48658743eafb42cec8c",
+        "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+        "gaussian_relief_receipt.json": "6b48dae295f21f9601e999662fc464f4db8523670037d0efbfa670103baa3604"
+      },
+      "gaussian_vs_stored_baseline_holoprism": {
+        "full_frame_ssim": 0.975655,
+        "full_frame_psnr_db": 36.456173,
+        "central_200x140_at_60_50_ssim": 0.946318,
+        "central_200x140_at_60_50_psnr_db": 32.854798,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 131.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            137,
+            132,
+            116
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "gaussian_vs_wave_c_holoprism": {
+        "full_frame_ssim": 0.975733,
+        "full_frame_psnr_db": 36.334024,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-09/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      }
+    },
+    "probe-11": {
+      "pair": {
+        "full_frame_ssim": 0.975751,
+        "full_frame_psnr_db": 36.340429,
+        "central_200x140_at_60_50_ssim": 0.946147,
+        "central_200x140_at_60_50_psnr_db": 32.682605,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "receipt": {
+        "requested_lobe_budget": 24,
+        "effective_lobe_budget": 24,
+        "lobe_budget_cap": 64,
+        "lobe_budget_clamped": false,
+        "height_amplitude_m": 0.045,
+        "accepted_pixels": 42791,
+        "accepted_pixels_hdr_delta_over_0_002": 9407,
+        "shared_depth_changed_pixels": 42785,
+        "shared_depth_max_ndc_error": 1.1920929e-07,
+        "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+        "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+        "authored_height_bounds_m": [
+          -0.02054567,
+          0.010590174
+        ],
+        "accepted_max_abs_local_height_m": 0.022309704,
+        "fit_diagnostics": {
+          "fitted_lobe_count": 24,
+          "dense_grid": 64,
+          "texel_node_height_rms_residual_m": 0.0035728822862467853,
+          "texel_node_height_max_abs_residual_m": 0.010506023,
+          "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+          "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+          "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+          "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+          "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+          "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+          "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+          "gaussian_height_bounds_m": [
+            -0.05808805857286113,
+            0.15906078408916627
+          ],
+          "gaussian_eval_env_amp_m": 0.02054567,
+          "holoprism_amplitude_m": 0.012960679,
+          "gaussian_slope_bound_uv": 2.5682456,
+          "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+          "gaussian_eval_ao_slope_term": 0.5621951,
+          "holoprism_eval_ao_slope_term": 0.07401067
+        }
+      },
+      "artifacts": {
+        "fernbank_holoprism.png": "69d86de41494e8076cd3a3112b5c410307c318c18f075b071ab724dc5424e6e8",
+        "fernbank_gaussian.png": "b2e5445c77f7b39b8f2b52d49c0bc3aeb16811084edecd40b2f9caf11e6d6389",
+        "fernbank_holoprism.hdr": "68d31e9a0aef3ab77c60cbfd7890e14f4aa6821f6679347d5e55b9bd425e6209",
+        "fernbank_gaussian.hdr": "712c0cd54ae9e14d47b7d0f2cf0e68e5aa194590261b9d6dc0fed6897cdcd429",
+        "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+        "gaussian_relief_receipt.json": "0d37aaad744bcb69783020b0e370523f4c815942128e368f158de980db1a753c"
+      },
+      "gaussian_vs_stored_baseline_holoprism": {
+        "full_frame_ssim": 0.975655,
+        "full_frame_psnr_db": 36.477844,
+        "central_200x140_at_60_50_ssim": 0.946318,
+        "central_200x140_at_60_50_psnr_db": 32.881766,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 131.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            137,
+            132,
+            116
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "gaussian_vs_wave_c_holoprism": {
+        "full_frame_ssim": 0.975733,
+        "full_frame_psnr_db": 36.362757,
+        "central_200x140_at_60_50_ssim": 0.946134,
+        "central_200x140_at_60_50_psnr_db": 32.706174,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-11/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      }
+    },
+    "probe-16": {
+      "pair": {
+        "full_frame_ssim": 0.975739,
+        "full_frame_psnr_db": 36.334252,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "receipt": {
+        "requested_lobe_budget": 24,
+        "effective_lobe_budget": 24,
+        "lobe_budget_cap": 64,
+        "lobe_budget_clamped": false,
+        "height_amplitude_m": 0.045,
+        "accepted_pixels": 42791,
+        "accepted_pixels_hdr_delta_over_0_002": 9391,
+        "shared_depth_changed_pixels": 42785,
+        "shared_depth_max_ndc_error": 1.1920929e-07,
+        "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+        "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+        "authored_height_bounds_m": [
+          -0.02054567,
+          0.010590174
+        ],
+        "accepted_max_abs_local_height_m": 0.022309704,
+        "fit_diagnostics": {
+          "fitted_lobe_count": 24,
+          "dense_grid": 64,
+          "texel_node_height_rms_residual_m": 0.0035728822862467853,
+          "texel_node_height_max_abs_residual_m": 0.010506023,
+          "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+          "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+          "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+          "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+          "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+          "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+          "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+          "gaussian_height_bounds_m": [
+            -0.05808805857286113,
+            0.15906078408916627
+          ],
+          "gaussian_eval_env_amp_m": 0.02054567,
+          "holoprism_amplitude_m": 0.012960679,
+          "gaussian_slope_bound_uv": 2.5682456,
+          "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+          "gaussian_eval_ao_slope_term": 0.5621951,
+          "holoprism_eval_ao_slope_term": 0.07401067
+        }
+      },
+      "artifacts": {
+        "fernbank_holoprism.png": "ff498e1fcb5b1ee7d0117821865a836cbc1943c7d13a9421b49e3f4b70e42035",
+        "fernbank_gaussian.png": "f05718e56acd2e5134c58dbdc9fb31b00877a2e72cfa0bb815d92231d431c819",
+        "fernbank_holoprism.hdr": "5d71c9826fa61edce6410b7112074a99834bcfb0452bf621bf80f438f08d0798",
+        "fernbank_gaussian.hdr": "86a87608cafefc2149421a64367c716690cda78037eb72a05b22b535dd4a1765",
+        "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+        "gaussian_relief_receipt.json": "ee70d229b3a225cece7e0643832a54e15d49e3d0ea489b3b5a5329dd700c047a"
+      },
+      "gaussian_vs_stored_baseline_holoprism": {
+        "full_frame_ssim": 0.975654,
+        "full_frame_psnr_db": 36.456476,
+        "central_200x140_at_60_50_ssim": 0.946318,
+        "central_200x140_at_60_50_psnr_db": 32.854798,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 131.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            137,
+            132,
+            116
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "gaussian_vs_wave_c_holoprism": {
+        "full_frame_ssim": 0.975739,
+        "full_frame_psnr_db": 36.334252,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-16/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      }
+    },
+    "probe-17": {
+      "pair": {
+        "full_frame_ssim": 0.975749,
+        "full_frame_psnr_db": 36.324271,
+        "central_200x140_at_60_50_ssim": 0.946151,
+        "central_200x140_at_60_50_psnr_db": 32.663682,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "receipt": {
+        "requested_lobe_budget": 24,
+        "effective_lobe_budget": 24,
+        "lobe_budget_cap": 64,
+        "lobe_budget_clamped": false,
+        "height_amplitude_m": 0.045,
+        "accepted_pixels": 42791,
+        "accepted_pixels_hdr_delta_over_0_002": 9394,
+        "shared_depth_changed_pixels": 42785,
+        "shared_depth_max_ndc_error": 1.1920929e-07,
+        "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+        "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+        "authored_height_bounds_m": [
+          -0.02054567,
+          0.010590174
+        ],
+        "accepted_max_abs_local_height_m": 0.022309704,
+        "fit_diagnostics": {
+          "fitted_lobe_count": 24,
+          "dense_grid": 64,
+          "texel_node_height_rms_residual_m": 0.0035728822862467853,
+          "texel_node_height_max_abs_residual_m": 0.010506023,
+          "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+          "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+          "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+          "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+          "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+          "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+          "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+          "gaussian_height_bounds_m": [
+            -0.05808805857286113,
+            0.15906078408916627
+          ],
+          "gaussian_eval_env_amp_m": 0.02054567,
+          "holoprism_amplitude_m": 0.012960679,
+          "gaussian_slope_bound_uv": 2.5682456,
+          "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+          "gaussian_eval_ao_slope_term": 0.5621951,
+          "holoprism_eval_ao_slope_term": 0.07401067
+        }
+      },
+      "artifacts": {
+        "fernbank_holoprism.png": "e1393ff55ffab3b9c5ddad78fc6fe43b4f40204fcbbeeebbd8d707bd91f74466",
+        "fernbank_gaussian.png": "21665ca36974bdf772191e69a39b15df4b2e0adfd850f4219a926f956ff078ab",
+        "fernbank_holoprism.hdr": "c20c426f15530e34f6383953d447f743bdd2b3edad300970d853b1458f943320",
+        "fernbank_gaussian.hdr": "af09e799e312ebf4e4880c598541d59ce67835adb790f48658743eafb42cec8c",
+        "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+        "gaussian_relief_receipt.json": "6b48dae295f21f9601e999662fc464f4db8523670037d0efbfa670103baa3604"
+      },
+      "gaussian_vs_stored_baseline_holoprism": {
+        "full_frame_ssim": 0.975655,
+        "full_frame_psnr_db": 36.456173,
+        "central_200x140_at_60_50_ssim": 0.946318,
+        "central_200x140_at_60_50_psnr_db": 32.854798,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 131.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            137,
+            132,
+            116
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "gaussian_vs_wave_c_holoprism": {
+        "full_frame_ssim": 0.975733,
+        "full_frame_psnr_db": 36.334024,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-17/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      }
+    },
+    "probe-24": {
+      "pair": {
+        "full_frame_ssim": 0.975739,
+        "full_frame_psnr_db": 36.334252,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "receipt": {
+        "requested_lobe_budget": 24,
+        "effective_lobe_budget": 24,
+        "lobe_budget_cap": 64,
+        "lobe_budget_clamped": false,
+        "height_amplitude_m": 0.045,
+        "accepted_pixels": 42791,
+        "accepted_pixels_hdr_delta_over_0_002": 9391,
+        "shared_depth_changed_pixels": 42785,
+        "shared_depth_max_ndc_error": 1.1920929e-07,
+        "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+        "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+        "authored_height_bounds_m": [
+          -0.02054567,
+          0.010590174
+        ],
+        "accepted_max_abs_local_height_m": 0.022309704,
+        "fit_diagnostics": {
+          "fitted_lobe_count": 24,
+          "dense_grid": 64,
+          "texel_node_height_rms_residual_m": 0.0035728822862467853,
+          "texel_node_height_max_abs_residual_m": 0.010506023,
+          "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+          "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+          "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+          "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+          "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+          "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+          "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+          "gaussian_height_bounds_m": [
+            -0.05808805857286113,
+            0.15906078408916627
+          ],
+          "gaussian_eval_env_amp_m": 0.02054567,
+          "holoprism_amplitude_m": 0.012960679,
+          "gaussian_slope_bound_uv": 2.5682456,
+          "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+          "gaussian_eval_ao_slope_term": 0.5621951,
+          "holoprism_eval_ao_slope_term": 0.07401067
+        }
+      },
+      "artifacts": {
+        "fernbank_holoprism.png": "ff498e1fcb5b1ee7d0117821865a836cbc1943c7d13a9421b49e3f4b70e42035",
+        "fernbank_gaussian.png": "f05718e56acd2e5134c58dbdc9fb31b00877a2e72cfa0bb815d92231d431c819",
+        "fernbank_holoprism.hdr": "5d71c9826fa61edce6410b7112074a99834bcfb0452bf621bf80f438f08d0798",
+        "fernbank_gaussian.hdr": "86a87608cafefc2149421a64367c716690cda78037eb72a05b22b535dd4a1765",
+        "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+        "gaussian_relief_receipt.json": "ee70d229b3a225cece7e0643832a54e15d49e3d0ea489b3b5a5329dd700c047a"
+      },
+      "gaussian_vs_stored_baseline_holoprism": {
+        "full_frame_ssim": 0.975654,
+        "full_frame_psnr_db": 36.456476,
+        "central_200x140_at_60_50_ssim": 0.946318,
+        "central_200x140_at_60_50_psnr_db": 32.854798,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 131.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            137,
+            132,
+            116
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "gaussian_vs_wave_c_holoprism": {
+        "full_frame_ssim": 0.975739,
+        "full_frame_psnr_db": 36.334252,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      }
+    },
+    "probe-25": {
+      "pair": {
+        "full_frame_ssim": 0.975749,
+        "full_frame_psnr_db": 36.324271,
+        "central_200x140_at_60_50_ssim": 0.946151,
+        "central_200x140_at_60_50_psnr_db": 32.663682,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "receipt": {
+        "requested_lobe_budget": 24,
+        "effective_lobe_budget": 24,
+        "lobe_budget_cap": 64,
+        "lobe_budget_clamped": false,
+        "height_amplitude_m": 0.045,
+        "accepted_pixels": 42791,
+        "accepted_pixels_hdr_delta_over_0_002": 9394,
+        "shared_depth_changed_pixels": 42785,
+        "shared_depth_max_ndc_error": 1.1920929e-07,
+        "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+        "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+        "authored_height_bounds_m": [
+          -0.02054567,
+          0.010590174
+        ],
+        "accepted_max_abs_local_height_m": 0.022309704,
+        "fit_diagnostics": {
+          "fitted_lobe_count": 24,
+          "dense_grid": 64,
+          "texel_node_height_rms_residual_m": 0.0035728822862467853,
+          "texel_node_height_max_abs_residual_m": 0.010506023,
+          "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+          "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+          "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+          "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+          "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+          "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+          "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+          "gaussian_height_bounds_m": [
+            -0.05808805857286113,
+            0.15906078408916627
+          ],
+          "gaussian_eval_env_amp_m": 0.02054567,
+          "holoprism_amplitude_m": 0.012960679,
+          "gaussian_slope_bound_uv": 2.5682456,
+          "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+          "gaussian_eval_ao_slope_term": 0.5621951,
+          "holoprism_eval_ao_slope_term": 0.07401067
+        }
+      },
+      "artifacts": {
+        "fernbank_holoprism.png": "e1393ff55ffab3b9c5ddad78fc6fe43b4f40204fcbbeeebbd8d707bd91f74466",
+        "fernbank_gaussian.png": "21665ca36974bdf772191e69a39b15df4b2e0adfd850f4219a926f956ff078ab",
+        "fernbank_holoprism.hdr": "c20c426f15530e34f6383953d447f743bdd2b3edad300970d853b1458f943320",
+        "fernbank_gaussian.hdr": "af09e799e312ebf4e4880c598541d59ce67835adb790f48658743eafb42cec8c",
+        "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+        "gaussian_relief_receipt.json": "6b48dae295f21f9601e999662fc464f4db8523670037d0efbfa670103baa3604"
+      },
+      "gaussian_vs_stored_baseline_holoprism": {
+        "full_frame_ssim": 0.975655,
+        "full_frame_psnr_db": 36.456173,
+        "central_200x140_at_60_50_ssim": 0.946318,
+        "central_200x140_at_60_50_psnr_db": 32.854798,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 131.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            137,
+            132,
+            116
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "gaussian_vs_wave_c_holoprism": {
+        "full_frame_ssim": 0.975733,
+        "full_frame_psnr_db": 36.334024,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/probe-25/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      }
+    },
+    "restored-lobes-24": {
+      "pair": {
+        "full_frame_ssim": 0.975739,
+        "full_frame_psnr_db": 36.334252,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "receipt": {
+        "requested_lobe_budget": 24,
+        "effective_lobe_budget": 24,
+        "lobe_budget_cap": 64,
+        "lobe_budget_clamped": false,
+        "height_amplitude_m": 0.045,
+        "accepted_pixels": 42791,
+        "accepted_pixels_hdr_delta_over_0_002": 9391,
+        "shared_depth_changed_pixels": 42785,
+        "shared_depth_max_ndc_error": 1.1920929e-07,
+        "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+        "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+        "authored_height_bounds_m": [
+          -0.02054567,
+          0.010590174
+        ],
+        "accepted_max_abs_local_height_m": 0.022309704,
+        "fit_diagnostics": {
+          "fitted_lobe_count": 24,
+          "dense_grid": 64,
+          "texel_node_height_rms_residual_m": 0.0035728822862467853,
+          "texel_node_height_max_abs_residual_m": 0.010506023,
+          "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+          "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+          "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+          "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+          "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+          "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+          "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+          "gaussian_height_bounds_m": [
+            -0.05808805857286113,
+            0.15906078408916627
+          ],
+          "gaussian_eval_env_amp_m": 0.02054567,
+          "holoprism_amplitude_m": 0.012960679,
+          "gaussian_slope_bound_uv": 2.5682456,
+          "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+          "gaussian_eval_ao_slope_term": 0.5621951,
+          "holoprism_eval_ao_slope_term": 0.07401067
+        }
+      },
+      "artifacts": {
+        "fernbank_holoprism.png": "ff498e1fcb5b1ee7d0117821865a836cbc1943c7d13a9421b49e3f4b70e42035",
+        "fernbank_gaussian.png": "f05718e56acd2e5134c58dbdc9fb31b00877a2e72cfa0bb815d92231d431c819",
+        "fernbank_holoprism.hdr": "5d71c9826fa61edce6410b7112074a99834bcfb0452bf621bf80f438f08d0798",
+        "fernbank_gaussian.hdr": "86a87608cafefc2149421a64367c716690cda78037eb72a05b22b535dd4a1765",
+        "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+        "gaussian_relief_receipt.json": "ee70d229b3a225cece7e0643832a54e15d49e3d0ea489b3b5a5329dd700c047a"
+      },
+      "gaussian_vs_stored_baseline_holoprism": {
+        "full_frame_ssim": 0.975654,
+        "full_frame_psnr_db": 36.456476,
+        "central_200x140_at_60_50_ssim": 0.946318,
+        "central_200x140_at_60_50_psnr_db": 32.854798,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 131.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            137,
+            132,
+            116
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "gaussian_vs_wave_c_holoprism": {
+        "full_frame_ssim": 0.975739,
+        "full_frame_psnr_db": 36.334252,
+        "central_200x140_at_60_50_ssim": 0.946128,
+        "central_200x140_at_60_50_psnr_db": 32.673446,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 130.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            135,
+            131,
+            115
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-24/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      }
+    },
+    "restored-lobes-48": {
+      "pair": {
+        "full_frame_ssim": 0.981255,
+        "full_frame_psnr_db": 38.48835,
+        "central_200x140_at_60_50_ssim": 0.957183,
+        "central_200x140_at_60_50_psnr_db": 34.506443,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 131.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            136,
+            132,
+            116
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "receipt": {
+        "requested_lobe_budget": 48,
+        "effective_lobe_budget": 48,
+        "lobe_budget_cap": 64,
+        "lobe_budget_clamped": false,
+        "height_amplitude_m": 0.045,
+        "accepted_pixels": 42742,
+        "accepted_pixels_hdr_delta_over_0_002": 9130,
+        "shared_depth_changed_pixels": 42738,
+        "shared_depth_max_ndc_error": 1.1920929e-07,
+        "gaussian_minus_macro_ray_distance_rms_m": 0.013521363274579173,
+        "gaussian_minus_macro_ray_distance_max_abs_m": 0.026536703,
+        "authored_height_bounds_m": [
+          -0.02054567,
+          0.010590174
+        ],
+        "accepted_max_abs_local_height_m": 0.022238377,
+        "fit_diagnostics": {
+          "fitted_lobe_count": 48,
+          "dense_grid": 64,
+          "texel_node_height_rms_residual_m": 0.0026720327913842194,
+          "texel_node_height_max_abs_residual_m": 0.00588342,
+          "dense_fit_vs_holoprism_height_rms_m": 0.004407537716753395,
+          "dense_fit_vs_holoprism_height_max_abs_m": 0.016854623,
+          "dense_fit_vs_holoprism_slope_rms_per_m": 0.08963131889591922,
+          "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.40088224,
+          "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004286264313889994,
+          "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+          "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+          "gaussian_height_bounds_m": [
+            -0.0950633425187781,
+            0.21819302799779083
+          ],
+          "gaussian_eval_env_amp_m": 0.02054567,
+          "holoprism_amplitude_m": 0.012960679,
+          "gaussian_slope_bound_uv": 3.7220201,
+          "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+          "gaussian_eval_ao_slope_term": 0.6504731,
+          "holoprism_eval_ao_slope_term": 0.07401067
+        }
+      },
+      "artifacts": {
+        "fernbank_holoprism.png": "ff498e1fcb5b1ee7d0117821865a836cbc1943c7d13a9421b49e3f4b70e42035",
+        "fernbank_gaussian.png": "4511ba20e3e9ca43186b6df64b71bd5b6b02a68ad6d47ef9ababb3557470f80f",
+        "fernbank_holoprism.hdr": "5d71c9826fa61edce6410b7112074a99834bcfb0452bf621bf80f438f08d0798",
+        "fernbank_gaussian.hdr": "6e419f517ed544f243fced918744b460ffe823407390b24cdef2018f70b55ec2",
+        "fernbank_gaussian_depth_delta.png": "0acee39a53dae53ecc94364f6fe3c44cd4287b0007faec92d9442469a2c3dcb3",
+        "gaussian_relief_receipt.json": "09959e685b6bbbdc90611221391cc9938a719d1d3eb27c073ddb98629ba11152"
+      },
+      "gaussian_vs_stored_baseline_holoprism": {
+        "full_frame_ssim": 0.981097,
+        "full_frame_psnr_db": 38.529025,
+        "central_200x140_at_60_50_ssim": 0.957205,
+        "central_200x140_at_60_50_psnr_db": 34.62988,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 131.908,
+          "gaussian": 131.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            137,
+            132,
+            116
+          ],
+          "gaussian": [
+            136,
+            132,
+            116
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "gaussian_vs_wave_c_holoprism": {
+        "full_frame_ssim": 0.981255,
+        "full_frame_psnr_db": 38.48835,
+        "central_200x140_at_60_50_ssim": 0.957183,
+        "central_200x140_at_60_50_psnr_db": 34.506443,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 131.695
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            136,
+            132,
+            116
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-48/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      }
+    },
+    "restored-lobes-64": {
+      "pair": {
+        "full_frame_ssim": 0.984204,
+        "full_frame_psnr_db": 40.253891,
+        "central_200x140_at_60_50_ssim": 0.965649,
+        "central_200x140_at_60_50_psnr_db": 36.592051,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 131.908
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            137,
+            132,
+            116
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "receipt": {
+        "requested_lobe_budget": 64,
+        "effective_lobe_budget": 64,
+        "lobe_budget_cap": 64,
+        "lobe_budget_clamped": false,
+        "height_amplitude_m": 0.045,
+        "accepted_pixels": 41727,
+        "accepted_pixels_hdr_delta_over_0_002": 9199,
+        "shared_depth_changed_pixels": 41724,
+        "shared_depth_max_ndc_error": 1.1920929e-07,
+        "gaussian_minus_macro_ray_distance_rms_m": 0.01356745622694179,
+        "gaussian_minus_macro_ray_distance_max_abs_m": 0.026536226,
+        "authored_height_bounds_m": [
+          -0.02054567,
+          0.010590174
+        ],
+        "accepted_max_abs_local_height_m": 0.021003103,
+        "fit_diagnostics": {
+          "fitted_lobe_count": 64,
+          "dense_grid": 64,
+          "texel_node_height_rms_residual_m": 0.0022544369500860687,
+          "texel_node_height_max_abs_residual_m": 0.0050949156,
+          "dense_fit_vs_holoprism_height_rms_m": 0.004130449126993816,
+          "dense_fit_vs_holoprism_height_max_abs_m": 0.015418766,
+          "dense_fit_vs_holoprism_slope_rms_per_m": 0.08684215605878391,
+          "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.3621187,
+          "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004008113778258855,
+          "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+          "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+          "gaussian_height_bounds_m": [
+            -0.12673117836031056,
+            0.24042014855922242
+          ],
+          "gaussian_eval_env_amp_m": 0.02054567,
+          "holoprism_amplitude_m": 0.012960679,
+          "gaussian_slope_bound_uv": 4.3655615,
+          "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+          "gaussian_eval_ao_slope_term": 0.6858093,
+          "holoprism_eval_ao_slope_term": 0.07401067
+        }
+      },
+      "artifacts": {
+        "fernbank_holoprism.png": "ff498e1fcb5b1ee7d0117821865a836cbc1943c7d13a9421b49e3f4b70e42035",
+        "fernbank_gaussian.png": "d9c1d8a33eeaa272b60ed1ee06b55bb511d44b1c587ded937f427fa32c0c136e",
+        "fernbank_holoprism.hdr": "5d71c9826fa61edce6410b7112074a99834bcfb0452bf621bf80f438f08d0798",
+        "fernbank_gaussian.hdr": "7c13e9b86e60b0a8ae556e3de45e56a466ceb90b30520fde58e3e5c6a9ff532c",
+        "fernbank_gaussian_depth_delta.png": "06151006854fddf01f1cd56a4b62ac41206c0468c30163d8aba9013ad53cc84b",
+        "gaussian_relief_receipt.json": "efb0c05b7bfc61e2f48ffcb47c3c14624ad68331beeac2dfc08bb2e1b13034fa"
+      },
+      "gaussian_vs_stored_baseline_holoprism": {
+        "full_frame_ssim": 0.984027,
+        "full_frame_psnr_db": 40.215741,
+        "central_200x140_at_60_50_ssim": 0.965651,
+        "central_200x140_at_60_50_psnr_db": 36.681702,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 131.908,
+          "gaussian": 131.908
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            137,
+            132,
+            116
+          ],
+          "gaussian": [
+            137,
+            132,
+            116
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-sweep-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      },
+      "gaussian_vs_wave_c_holoprism": {
+        "full_frame_ssim": 0.984204,
+        "full_frame_psnr_db": 40.253891,
+        "central_200x140_at_60_50_ssim": 0.965649,
+        "central_200x140_at_60_50_psnr_db": 36.592051,
+        "central_crop_mean_luma_8bit": {
+          "holoprism": 132.908,
+          "gaussian": 131.908
+        },
+        "central_crop_mean_rgb_8bit": {
+          "holoprism": [
+            138,
+            133,
+            117
+          ],
+          "gaussian": [
+            137,
+            132,
+            116
+          ]
+        },
+        "ffmpeg_commands": {
+          "full_frame_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_gaussian.png -lavfi ssim -f null -",
+          "full_frame_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_gaussian.png -lavfi psnr -f null -",
+          "central_crop_ssim": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]ssim -f null -",
+          "central_crop_psnr": "ffmpeg -hide_banner -nostats -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-fix-v1/lobes-24/fernbank_holoprism.png -i /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/matsynth-causal-relief-parity-residual-v1/restored-lobes-64/fernbank_gaussian.png -lavfi [0:v]crop=200:140:60:50[a];[1:v]crop=200:140:60:50[b];[a][b]psnr -f null -"
+        }
+      }
+    }
+  }
+}

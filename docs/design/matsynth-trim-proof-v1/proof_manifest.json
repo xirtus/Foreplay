@@ -1,0 +1,130 @@
+{
+  "artifacts": [
+    "index.html",
+    "proof_manifest.json"
+  ],
+  "atlas_px": [
+    3072,
+    1536
+  ],
+  "date": "2026-12-21",
+  "fixture": "docs/design/matsynth-trim-baseline-fixture",
+  "kind": "cpu_preview_level0_no_self_shadow_no_mips_no_gi",
+  "light_vector_tangent": [
+    -0.57930523,
+    0.47942504,
+    0.6592095
+  ],
+  "limitations": [
+    "CPU preview, not the Foreplay real-time renderer or a GPU capture.",
+    "Level-0 maps only; no mip chain, gutter, bake, GI, shadow map, POM self-shadow or silhouette change.",
+    "Parallax is a bounded integer-layer CPU march for preview value only.",
+    "No claimed comparison to Assassin's Creed, Unreal or other external references."
+  ],
+  "parallax_layers": 24,
+  "parallax_max_uv_shift": 0.035,
+  "regions": [
+    {
+      "artifacts": [
+        {
+          "file": "flat_trim_mid_medieval_blocks_05.png",
+          "height": 384,
+          "role": "flat",
+          "sha256": "fe3018a7ae564696f4f95236b7f8e47b326568e8d626c5be566823c13d3fd308",
+          "width": 768
+        },
+        {
+          "file": "shaded_trim_mid_medieval_blocks_05.png",
+          "height": 384,
+          "role": "shaded",
+          "sha256": "507e6e985ef80bab68fcdb9dc4c96e65a9eb4b45d31720fe1b5578c61e771444",
+          "width": 768
+        },
+        {
+          "file": "parallax_trim_mid_medieval_blocks_05.png",
+          "height": 384,
+          "role": "parallax",
+          "sha256": "46c318ccf84a8970c8bc10032c3f825f698db9b1c4de2689cc12181eaf9d739f",
+          "width": 768
+        },
+        {
+          "file": "comparison_trim_mid_medieval_blocks_05.png",
+          "height": 384,
+          "role": "comparison",
+          "sha256": "10c52580667513a582403cdfdf37e744d079644853ba170973d234c5a0972d23",
+          "width": 2312
+        }
+      ],
+      "flat_vs_parallax_mean_abs_u8": 27.914412,
+      "flat_vs_shaded_mean_abs_u8": 17.71066,
+      "height": 384,
+      "height_max_m": 0.019017093,
+      "height_min_m": -0.0013527945,
+      "height_range_m": 0.020369887,
+      "n_pixels": 294912,
+      "normal_vs_height_angle_median_deg": 0.17804115,
+      "normal_vs_height_angle_p95_deg": 0.29208308,
+      "px_per_m": 768.0,
+      "recipe": "medieval_blocks_05",
+      "region_id": "trim_mid_medieval_blocks_05",
+      "seed": 128034743844866,
+      "shaded_vs_parallax_mean_abs_u8": 24.885801,
+      "width": 768
+    },
+    {
+      "artifacts": [
+        {
+          "file": "flat_trim_bottom_cobblestone_01.png",
+          "height": 768,
+          "role": "flat",
+          "sha256": "611e6dd70023434755cf2dc95cfc36c94c5b0314a97d718aec5f1e1a35fd7ef2",
+          "width": 512
+        },
+        {
+          "file": "shaded_trim_bottom_cobblestone_01.png",
+          "height": 768,
+          "role": "shaded",
+          "sha256": "06445d3e295211875af303c4d255f839eff2292c2fc585e105bbfd799f53a34a",
+          "width": 512
+        },
+        {
+          "file": "parallax_trim_bottom_cobblestone_01.png",
+          "height": 768,
+          "role": "parallax",
+          "sha256": "1cab66dee0da9eae811f7eef0c83fceadc44a6cfc6dfd47c4ec66d8cdb73d95e",
+          "width": 512
+        },
+        {
+          "file": "comparison_trim_bottom_cobblestone_01.png",
+          "height": 768,
+          "role": "comparison",
+          "sha256": "eabb7cd4558a0e17c9079ba0578e23003326aef848c0c0df3143ab07bd977492",
+          "width": 1544
+        }
+      ],
+      "flat_vs_parallax_mean_abs_u8": 27.089128,
+      "flat_vs_shaded_mean_abs_u8": 22.782572,
+      "height": 768,
+      "height_max_m": 0.01619012,
+      "height_min_m": -0.018914558,
+      "height_range_m": 0.035104677,
+      "n_pixels": 393216,
+      "normal_vs_height_angle_median_deg": 0.17471297,
+      "normal_vs_height_angle_p95_deg": 0.29275224,
+      "px_per_m": 768.0,
+      "recipe": "cobblestone_01",
+      "region_id": "trim_bottom_cobblestone_01",
+      "seed": 128034743844871,
+      "shaded_vs_parallax_mean_abs_u8": 30.643717,
+      "width": 512
+    }
+  ],
+  "schema": "foreplay.matsynth_trim_proof",
+  "schema_version": 1,
+  "shading": "albedo_linear * (0.24*AO + 0.98*NdotL*(0.32+0.68*AO)) + Blinn spec; ACES-like tone; sRGB",
+  "view_vector_tangent": [
+    -0.40038055,
+    0.34032348,
+    0.8508087
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "sizes_px": {
+    "snow-tread.png": [
+      2560,
+      1600
+    ],
+    "snow-before-quit.png": [
+      2560,
+      1600
+    ],
+    "snow-after-reload.png": [
+      2560,
+      1600
+    ],
+    "sand-tread.png": [
+      2560,
+      1600
+    ],
+    "sand-before-quit.png": [
+      2560,
+      1600
+    ],
+    "sand-after-reload.png": [
+      2560,
+      1600
+    ],
+    "mud-tread.png": [
+      2560,
+      1600
+    ],
+    "mud-before-quit.png": [
+      2560,
+      1600
+    ],
+    "mud-after-reload.png": [
+      2560,
+      1600
+    ]
+  },
+  "identical_before_after_pngs": {
+    "snow": true,
+    "sand": false,
+    "mud": true
+  },
+  "duration_ticks": 1618,
+  "player_slot_generations": [
+    1,
+    2
+  ]
+}

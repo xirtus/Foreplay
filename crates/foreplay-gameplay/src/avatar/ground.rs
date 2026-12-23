@@ -12,7 +12,7 @@
 
 use super::moves::{COIL_CLEARANCE, CROUCH_HEIGHT, LANDING_ROLL_TIME, ROLL_IMPACT};
 use super::{Avatar, AvatarEvent, AvatarInput, Hang, Mantle, Pressed};
-use crate::math::{flat, smoothstep, xz, G};
+use crate::math::{G, flat, smoothstep, xz};
 use crate::{AvatarMode, Surface, WorldQuery};
 use bevy_math::{Vec2, Vec3};
 
@@ -85,14 +85,21 @@ impl Avatar {
         let sub = d / n as f32;
         let cos_max = self.tuning.max_slope_deg.to_radians().cos();
         // low body (crouch, slide, roll) fits under ceilings a standing one can't
-        let low = matches!(self.mode, AvatarMode::Crouch | AvatarMode::Slide | AvatarMode::Roll);
+        let low = matches!(
+            self.mode,
+            AvatarMode::Crouch | AvatarMode::Slide | AvatarMode::Roll
+        );
         let span = (CROUCH_HEIGHT - step.max(0.05)).max(0.3);
         let mut wall = None;
         for _ in 0..n {
             let mut target = xz(self.pos) + sub;
             // props: push the body circle out, sliding along the wall
             let body = Vec3::new(target.x, self.pos.y + step.max(0.05), target.y);
-            let push = if low { world.push_out_span(body, r, span) } else { world.push_out(body, r) };
+            let push = if low {
+                world.push_out_span(body, r, span)
+            } else {
+                world.push_out(body, r)
+            };
             if push != Vec2::ZERO {
                 target += push;
                 let wn = push.normalize_or_zero();
@@ -119,7 +126,11 @@ impl Avatar {
                     }
                 }
                 let body = Vec3::new(q.x, me.pos.y + step.max(0.05), q.y);
-                if low { !world.blocked_span(body, r * 0.98, span) } else { !world.blocked(body, r * 0.98) }
+                if low {
+                    !world.blocked_span(body, r * 0.98, span)
+                } else {
+                    !world.blocked(body, r * 0.98)
+                }
             };
             if free(target, self) {
                 self.pos.x = target.x;
@@ -185,14 +196,23 @@ impl Avatar {
         }
         let top = world.ground_below(Vec3::new(probe.x, self.pos.y + VAULT_MAX + 0.05, probe.y));
         let above = Vec3::new(probe.x, top + 0.1, probe.y);
-        if top > self.pos.y + self.tuning.step && !Self::solid_at(world, above) && !world.blocked(above, self.tuning.radius * 0.8) {
+        if top > self.pos.y + self.tuning.step
+            && !Self::solid_at(world, above)
+            && !world.blocked(above, self.tuning.radius * 0.8)
+        {
             Some(top)
         } else {
             None
         }
     }
 
-    pub(crate) fn start_mantle(&mut self, world: &dyn WorldQuery, to: Vec3, dur: f32, exit_speed: f32) {
+    pub(crate) fn start_mantle(
+        &mut self,
+        world: &dyn WorldQuery,
+        to: Vec3,
+        dur: f32,
+        exit_speed: f32,
+    ) {
         // the edge: march from the feet toward the landing until the top is reached
         let from = self.pos;
         let d = xz(to) - xz(from);
@@ -207,7 +227,15 @@ impl Avatar {
         }
         let vault = to.y - from.y < 1.2 && exit_speed > 2.4;
         self.hang = None;
-        self.mantle = Some(Mantle { from, to, t: 0.0, dur, exit_speed, edge, vault });
+        self.mantle = Some(Mantle {
+            from,
+            to,
+            t: 0.0,
+            dur,
+            exit_speed,
+            edge,
+            vault,
+        });
         self.vel = Vec3::ZERO;
         self.grounded = false;
     }
@@ -228,11 +256,11 @@ impl Avatar {
             m.from.y + (m.to.y - m.from.y) * up,
             m.from.z + (m.to.z - m.from.z) * over,
         );
-        self.vel = (self.pos - prev) / dt.max(1e-4);
         if m.vault {
             // vaults clear the top: a little hop over the obstacle mid-move
             self.pos.y += (u * std::f32::consts::PI).sin() * 0.18;
         }
+        self.vel = (self.pos - prev) / dt.max(1e-4);
         if u >= 1.0 {
             self.mantle = None;
             self.pos.y = world.ground_below(self.pos + Vec3::Y * 0.1);
@@ -280,12 +308,20 @@ impl Avatar {
         }
     }
 
-    pub(crate) fn step_ground(&mut self, inp: &AvatarInput, pr: Pressed, world: &dyn WorldQuery, t: f32, dt: f32) {
-        if self.try_enter_water(world, t) {
-            return;
-        }
+    pub(crate) fn step_ground(
+        &mut self,
+        inp: &AvatarInput,
+        pr: Pressed,
+        world: &dyn WorldQuery,
+        t: f32,
+        dt: f32,
+    ) {
+        // First, or pulling out of the water would end back in it.
         if self.mantle.is_some() {
             self.step_mantle(world, dt);
+            return;
+        }
+        if self.try_enter_water(world, t) {
             return;
         }
         if self.mode == AvatarMode::Climb {
@@ -297,7 +333,10 @@ impl Avatar {
             return;
         }
         let tu = self.tuning;
-        if matches!(self.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Slide) {
+        if matches!(
+            self.mode,
+            AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Slide
+        ) {
             self.grounded = true;
         }
         if self.grounded {
@@ -308,7 +347,14 @@ impl Avatar {
         let _ = tu;
     }
 
-    fn step_grounded(&mut self, inp: &AvatarInput, pr: Pressed, world: &dyn WorldQuery, t: f32, dt: f32) {
+    fn step_grounded(
+        &mut self,
+        inp: &AvatarInput,
+        pr: Pressed,
+        world: &dyn WorldQuery,
+        t: f32,
+        dt: f32,
+    ) {
         let tu = self.tuning;
         self.air_jumps = 1;
         self.coyote = COYOTE;
@@ -324,7 +370,11 @@ impl Avatar {
         }
         let terrain_h = world.height(self.pos.x, self.pos.z);
         let on_terrain = (self.pos.y - terrain_h).abs() < 0.1;
-        let n = if on_terrain { world.normal(self.pos.x, self.pos.z) } else { Vec3::Y };
+        let n = if on_terrain {
+            world.normal(self.pos.x, self.pos.z)
+        } else {
+            Vec3::Y
+        };
         let steep = n.y < tu.max_slope_deg.to_radians().cos();
         let mut surf = world.surface(self.pos.x, self.pos.z);
         // wading: water over the feet slows you down
@@ -341,7 +391,11 @@ impl Avatar {
         let downhill = Vec2::new(n.x, n.z);
 
         // --- dodge roll (Hyper X)
-        if pr.dodge && self.recover <= 0.0 && self.mode != AvatarMode::Slide && self.try_dodge(inp, world) {
+        if pr.dodge
+            && self.recover <= 0.0
+            && self.mode != AvatarMode::Slide
+            && self.try_dodge(inp, world)
+        {
             return;
         }
         let stand_room = self.headroom(world);
@@ -384,15 +438,22 @@ impl Avatar {
                 self.turn_towards(v, 6.0, dt);
             }
             // Hyper: ends below the exit speed, or on release once there is room to stand
-            let done = !steep && (v.length() < SLIDE_EXIT || (!inp.crouch && self.mode_time > SLIDE_MIN_TIME && stand_room));
+            let done = !steep
+                && (v.length() < SLIDE_EXIT
+                    || (!inp.crouch && self.mode_time > SLIDE_MIN_TIME && stand_room));
             if done {
-                self.set_mode(if inp.crouch || !stand_room { AvatarMode::Crouch } else { AvatarMode::Walk });
+                self.set_mode(if inp.crouch || !stand_room {
+                    AvatarMode::Crouch
+                } else {
+                    AvatarMode::Walk
+                });
             }
         } else {
             // --- walk / sprint / crouch
             // stay down under a low ceiling (Hyper crouch capsule 1.2 m)
             let crouching = (inp.crouch && !inp.sprint) || !stand_room;
-            let sprinting = inp.sprint && !crouching && self.stamina > 0.02 && inp.mv.length_squared() > 0.04;
+            let sprinting =
+                inp.sprint && !crouching && self.stamina > 0.02 && inp.mv.length_squared() > 0.04;
             let base = if self.recover > 0.0 {
                 0.0
             } else if crouching {
@@ -406,9 +467,14 @@ impl Avatar {
             if let Some(dir) = inp.mv.try_normalize() {
                 // uphill costs speed, downhill gives a little
                 let grade = -downhill.dot(dir) / n.y.max(0.2);
-                target *= (1.0 - 0.55 * grade.clamp(0.0, 1.0)) * (1.0 + 0.1 * (-grade).clamp(0.0, 1.0));
+                target *=
+                    (1.0 - 0.55 * grade.clamp(0.0, 1.0)) * (1.0 + 0.1 * (-grade).clamp(0.0, 1.0));
             }
-            let accel = if self.roll.is_some() { ROLL_DECEL } else { tu.accel * af };
+            let accel = if self.roll.is_some() {
+                ROLL_DECEL
+            } else {
+                tu.accel * af
+            };
             let dv = (target - hv).clamp_length_max(accel * dt);
             self.vel.x += dv.x;
             self.vel.z += dv.y;
@@ -440,7 +506,10 @@ impl Avatar {
         let f = self.fwd2();
         let right = Vec2::new(-f.y, f.x);
         let la = self.last_accel;
-        self.lean = Vec2::new((la.dot(right) / 40.0).clamp(-0.3, 0.3), (la.dot(f) / 60.0).clamp(-0.2, 0.2));
+        self.lean = Vec2::new(
+            (la.dot(right) / 40.0).clamp(-0.3, 0.3),
+            (la.dot(f) / 60.0).clamp(-0.2, 0.2),
+        );
 
         // --- jump (buffered)
         if self.jump_buffer > 0.0 && self.recover <= 0.0 {
@@ -448,7 +517,11 @@ impl Avatar {
             // vault / climb a wall straight ahead instead of a jump
             let dir = inp.mv.try_normalize().unwrap_or(self.fwd2());
             if let Some(top) = self.ledge_ahead(world, dir, 0.4) {
-                let to = Vec3::new(self.pos.x + dir.x * (tu.radius + 0.55), top, self.pos.z + dir.y * (tu.radius + 0.55));
+                let to = Vec3::new(
+                    self.pos.x + dir.x * (tu.radius + 0.55),
+                    top,
+                    self.pos.z + dir.y * (tu.radius + 0.55),
+                );
                 self.turn_towards(dir, 100.0, 1.0);
                 self.start_mantle(world, to, 0.36, hs.max(2.0));
                 self.emit(AvatarEvent::Vaulted);
@@ -477,7 +550,11 @@ impl Avatar {
             if hs > 3.0 && self.mode != AvatarMode::Slide {
                 if let Some(top) = self.ledge_ahead(world, dir, 0.35) {
                     if top - self.pos.y < 1.15 {
-                        let to = Vec3::new(self.pos.x + dir.x * (tu.radius + 0.6), top, self.pos.z + dir.y * (tu.radius + 0.6));
+                        let to = Vec3::new(
+                            self.pos.x + dir.x * (tu.radius + 0.6),
+                            top,
+                            self.pos.z + dir.y * (tu.radius + 0.6),
+                        );
                         self.turn_towards(dir, 100.0, 1.0);
                         self.start_mantle(world, to, 0.3, hs);
                         self.emit(AvatarEvent::Vaulted);
@@ -502,9 +579,10 @@ impl Avatar {
         }
     }
 
-    fn wall_ahead(&self, world: &dyn WorldQuery, dir: Vec2) -> bool {
+    pub(crate) fn wall_ahead(&self, world: &dyn WorldQuery, dir: Vec2) -> bool {
         let p = xz(self.pos) + dir * (self.tuning.radius + 0.25);
-        Self::solid_at(world, Vec3::new(p.x, self.pos.y + 1.0, p.y)) && Self::solid_at(world, Vec3::new(p.x, self.pos.y + 1.7, p.y))
+        Self::solid_at(world, Vec3::new(p.x, self.pos.y + 1.0, p.y))
+            && Self::solid_at(world, Vec3::new(p.x, self.pos.y + 1.7, p.y))
     }
 
     fn begin_climb(&mut self, world: &dyn WorldQuery, dir: Vec2) {
@@ -517,7 +595,13 @@ impl Avatar {
         self.set_mode(AvatarMode::Climb);
     }
 
-    pub(crate) fn step_air(&mut self, inp: &AvatarInput, pr: Pressed, world: &dyn WorldQuery, dt: f32) {
+    pub(crate) fn step_air(
+        &mut self,
+        inp: &AvatarInput,
+        pr: Pressed,
+        world: &dyn WorldQuery,
+        dt: f32,
+    ) {
         let tu = self.tuning;
         self.coyote = (self.coyote - dt).max(0.0);
         let agl = self.agl(world);
@@ -529,7 +613,8 @@ impl Avatar {
             self.jump_buffer = 0.0;
             self.peak_y = self.pos.y;
             self.emit(AvatarEvent::Jumped);
-        } else if pr.jump && self.air_jumps == 0 && self.double_tap > 0.0 && agl >= WINGSUIT_MIN_AGL {
+        } else if pr.jump && self.air_jumps == 0 && self.double_tap > 0.0 && agl >= WINGSUIT_MIN_AGL
+        {
             // double-tap after the double jump opens the wingsuit
             self.open_wingsuit();
             return;
@@ -557,13 +642,14 @@ impl Avatar {
             return;
         }
         // grab a wall while holding jump
-        if inp.jump && self.vel.y < 2.5 && self.stamina > 0.1 {
-            if let Some(dir) = inp.mv.try_normalize() {
-                if self.wall_ahead(world, dir) {
-                    self.begin_climb(world, dir);
-                    return;
-                }
-            }
+        if inp.jump
+            && self.vel.y < 2.5
+            && self.stamina > 0.1
+            && let Some(dir) = inp.mv.try_normalize()
+            && self.wall_ahead(world, dir)
+        {
+            self.begin_climb(world, dir);
+            return;
         }
 
         // catch a ledge on the way down: hands reach the top of a wall in front
@@ -584,12 +670,20 @@ impl Avatar {
             self.turn_towards(inp.mv, 5.0, dt);
         }
         // variable jump height: release early for a short hop
-        let g = if self.vel.y > 0.0 && !inp.jump { tu.gravity * 1.8 } else { tu.gravity };
+        let g = if self.vel.y > 0.0 && !inp.jump {
+            tu.gravity * 1.8
+        } else {
+            tu.gravity
+        };
         self.vel.y = (self.vel.y - g * dt).max(-TERMINAL);
 
         // Voyager coil jump: crouch in the air tucks the legs over an edge
         self.tuck = inp.crouch && self.vel.y > -4.0;
-        let lift = if self.tuck { 0.12 + COIL_CLEARANCE } else { 0.12 };
+        let lift = if self.tuck {
+            0.12 + COIL_CLEARANCE
+        } else {
+            0.12
+        };
         let d = xz(self.vel) * dt;
         let _ = self.move_xz(world, d, lift);
         let floor_before = world.ground_below(self.pos + Vec3::Y * lift);
@@ -601,7 +695,7 @@ impl Avatar {
         if !self.grounded {
             self.set_mode(AvatarMode::Air);
         }
-        self.lean = self.lean * (1.0 - 4.0 * dt);
+        self.lean *= 1.0 - 4.0 * dt;
     }
 
     fn step_climb(&mut self, inp: &AvatarInput, pr: Pressed, world: &dyn WorldQuery, dt: f32) {
@@ -639,7 +733,11 @@ impl Avatar {
         let up_in = inp.mv.dot(into).clamp(-1.0, 1.0);
         let side_in = inp.mv.dot(tangent);
         let boost = (self.vel.y - 8.0 * dt).max(0.0);
-        let vy = (up_in * tu.climb_speed).max(boost.max(if up_in < 0.0 { up_in * tu.climb_speed } else { 0.0 }));
+        let vy = (up_in * tu.climb_speed).max(boost.max(if up_in < 0.0 {
+            up_in * tu.climb_speed
+        } else {
+            0.0
+        }));
         let vy = if boost > tu.climb_speed { boost } else { vy };
         let lat = tangent * side_in * 1.2;
         self.vel = Vec3::new(lat.x, vy, lat.y);
@@ -702,7 +800,9 @@ impl Avatar {
         }
         // room above the edge and nothing between the hands and the top
         let above = Vec3::new(q.x, top + 0.15, q.y);
-        if Self::solid_at(world, above) || Self::solid_at(world, Vec3::new(xz(self.pos).x, top + 0.1, xz(self.pos).y)) {
+        if Self::solid_at(world, above)
+            || Self::solid_at(world, Vec3::new(xz(self.pos).x, top + 0.1, xz(self.pos).y))
+        {
             return None;
         }
         Some((top, -dir))
@@ -761,8 +861,18 @@ impl Avatar {
             let q = xz(self.pos) + step;
             let probe = q + into * (tu.radius + 0.35);
             let top = world.ground_below(Vec3::new(probe.x, h.edge_y + 0.3, probe.y));
-            let wall = Self::solid_at(world, Vec3::new(q.x + into.x * (tu.radius + 0.22), self.pos.y + 1.2 * k, q.y + into.y * (tu.radius + 0.22)));
-            if (top - h.edge_y).abs() < 0.25 && wall && !world.blocked(Vec3::new(q.x, self.pos.y + 0.3, q.y), tu.radius * 0.9) {
+            let wall = Self::solid_at(
+                world,
+                Vec3::new(
+                    q.x + into.x * (tu.radius + 0.22),
+                    self.pos.y + 1.2 * k,
+                    q.y + into.y * (tu.radius + 0.22),
+                ),
+            );
+            if (top - h.edge_y).abs() < 0.25
+                && wall
+                && !world.blocked(Vec3::new(q.x, self.pos.y + 0.3, q.y), tu.radius * 0.9)
+            {
                 self.pos.x = q.x;
                 self.pos.z = q.y;
                 self.hang = Some(Hang { edge_y: top, ..h });
@@ -774,9 +884,19 @@ impl Avatar {
         self.yaw = into.x.atan2(into.y);
     }
 
-    pub(crate) fn step_wipeout(&mut self, inp: &AvatarInput, world: &dyn WorldQuery, t: f32, dt: f32) {
+    pub(crate) fn step_wipeout(
+        &mut self,
+        inp: &AvatarInput,
+        world: &dyn WorldQuery,
+        t: f32,
+        dt: f32,
+    ) {
         // in the water: board wipeout tumble, then swim (board on the leash)
-        if self.board.is_some() || world.water_at(self.pos + Vec3::Y * 0.9, t).is_some_and(|w| w.height - self.pos.y > 1.0) {
+        if self.board.is_some()
+            || world
+                .water_at(self.pos + Vec3::Y * 0.9, t)
+                .is_some_and(|w| w.height - self.pos.y > 1.0)
+        {
             self.step_board_wipeout(inp, world, t, dt);
             return;
         }

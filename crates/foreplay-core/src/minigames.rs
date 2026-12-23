@@ -185,7 +185,10 @@ impl LockpickMinigame {
     /// While tension is actively being applied (`tension_torque > 0.0`), pick angle is held fixed.
     pub fn set_pick_angle(&mut self, angle_deg: f32) {
         if self.tension_torque <= 0.0
-            && !matches!(self.status, LockpickStatus::Unlocked | LockpickStatus::OutOfPicks)
+            && !matches!(
+                self.status,
+                LockpickStatus::Unlocked | LockpickStatus::OutOfPicks
+            )
         {
             self.pick_angle_deg = angle_deg.clamp(Self::MIN_ANGLE_DEG, Self::MAX_ANGLE_DEG);
         }
@@ -233,7 +236,10 @@ impl LockpickMinigame {
 
     /// Advance the lockpicking simulation by `dt` seconds with `tension_torque` in `0.0..=1.0`.
     pub fn step(&mut self, dt: f32, tension_torque: f32) -> LockpickStatus {
-        if matches!(self.status, LockpickStatus::Unlocked | LockpickStatus::OutOfPicks) {
+        if matches!(
+            self.status,
+            LockpickStatus::Unlocked | LockpickStatus::OutOfPicks
+        ) {
             self.tension_torque = 0.0;
             self.jitter_intensity = 0.0;
             return self.status;
@@ -256,8 +262,8 @@ impl LockpickMinigame {
 
         if torque > 0.0 {
             let max_prog = self.max_allowed_progress();
-            let next_prog = (self.cylinder_progress + self.config.turn_speed * torque * dt)
-                .min(max_prog);
+            let next_prog =
+                (self.cylinder_progress + self.config.turn_speed * torque * dt).min(max_prog);
             self.cylinder_progress = next_prog;
 
             if max_prog >= 1.0 - 1e-5 && self.cylinder_progress >= 1.0 - 1e-5 {
@@ -659,7 +665,10 @@ mod tests {
                 break;
             }
         }
-        assert!(broke_first, "pick should snap when forced outside sweet spot");
+        assert!(
+            broke_first,
+            "pick should snap when forced outside sweet spot"
+        );
         assert_eq!(game.picks_remaining, 1);
 
         // Release tension to insert next pick
@@ -707,7 +716,10 @@ mod tests {
 
         // Smooth forward turn
         assert!(book.turn_next(0.5));
-        assert!(!book.turn_next(0.5), "cannot start second turn while turning");
+        assert!(
+            !book.turn_next(0.5),
+            "cannot start second turn while turning"
+        );
         let p_mid = book.step_turn(0.25);
         assert!((p_mid - 0.5).abs() < 1e-5);
         assert_eq!(book.current_spread_index(), 0);

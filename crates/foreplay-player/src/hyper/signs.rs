@@ -74,16 +74,22 @@ pub(super) fn apply(archive: &Path, project: &mut Project) -> Result<(), String>
     }
     let mut index = BTreeMap::new();
     let mut total = 0;
-    for group in layer.entries {
+    for mut group in layer.entries {
         let key = (group.owner, group.actor);
         total += group.signs.len();
         if total > 4096 || group.signs.len() > 128 || index.contains_key(&key) {
             return Err("Duplicate sign actor or display budget exceeded".into());
         }
-        for v in &group.signs {
+        for v in &mut group.signs {
             serde_json::from_value::<Label>(v.clone())
                 .map_err(|e| format!("Mounted sign: {e}"))?
                 .validate()?;
+            if let Some(text) = v.get("text").and_then(serde_json::Value::as_str) {
+                let sanitized = crate::fernbank_brand::sanitize_oxide_sign(text);
+                if let Some(slot) = v.get_mut("text") {
+                    *slot = serde_json::Value::String(sanitized);
+                }
+            }
         }
         index.insert(key, group.signs);
     }

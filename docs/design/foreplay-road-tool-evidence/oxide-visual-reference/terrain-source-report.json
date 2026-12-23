@@ -1,0 +1,134 @@
+{
+  "map": "mst_pro_island",
+  "mounted_heightfield_file": "landscape_mst_pro_island.f32",
+  "source_file": "oxide-timber-camp-source.json",
+  "meadow_source_file": "oxide-timber-camp-meadow-source.json",
+  "obj_file": "oxide-timber-camp-source.obj",
+  "obj": {
+    "schema": "foreplay.heightfield.obj/1",
+    "units": "metres",
+    "up_axis": "Y",
+    "width": 465,
+    "height": 465,
+    "origin_xz_m": [
+      4.0,
+      84.0
+    ],
+    "bounds_max_xz_m": [
+      62.0,
+      142.0
+    ],
+    "cell_size_m": 0.125,
+    "height_range_m": [
+      0.6308594,
+      21.971903
+    ],
+    "vertex_count": 216225,
+    "triangle_count": 430592
+  },
+  "native_base_pitch_xz_m": [
+    1.0,
+    1.0
+  ],
+  "native_water_level_m": 0.6,
+  "comparison": {
+    "sample_count": 26912,
+    "refined_road_sample_count": 9384,
+    "source_vs_native_terrain_max_m": 0.0020583272,
+    "source_vs_native_visible_terrain_max_m": 0.12498951,
+    "source_vs_native_refined_road_max_m": 3.0517578e-05
+  },
+  "witnesses": [
+    {
+      "name": "bank waterline",
+      "xz_m": [
+        10.8,
+        94.5
+      ],
+      "native_terrain_y_m": 2.641715,
+      "native_visible_terrain_y_m": 2.641715,
+      "native_combined_collision_y_m": 2.641715,
+      "native_surface_kind": "Sand",
+      "placed_support_above_terrain_m": 0.0,
+      "source_triangle_y_m": 2.6417186
+    },
+    {
+      "name": "camp shoreline rock",
+      "xz_m": [
+        28.16,
+        101.68
+      ],
+      "native_terrain_y_m": 11.779317,
+      "native_visible_terrain_y_m": 11.7769375,
+      "native_combined_collision_y_m": 11.779317,
+      "native_surface_kind": "Grass",
+      "placed_support_above_terrain_m": 0.0,
+      "source_triangle_y_m": 11.779276
+    },
+    {
+      "name": "crafting cabin approach",
+      "xz_m": [
+        11.2,
+        120.0
+      ],
+      "native_terrain_y_m": 11.035705,
+      "native_visible_terrain_y_m": 11.035705,
+      "native_combined_collision_y_m": 11.035705,
+      "native_surface_kind": "Grass",
+      "placed_support_above_terrain_m": 0.0,
+      "source_triangle_y_m": 11.035704
+    },
+    {
+      "name": "Timber Camp 601 garage",
+      "xz_m": [
+        53.053684,
+        134.43549
+      ],
+      "native_terrain_y_m": 18.385056,
+      "native_visible_terrain_y_m": 18.385056,
+      "native_combined_collision_y_m": 18.385056,
+      "native_surface_kind": "Concrete",
+      "placed_support_above_terrain_m": 0.0,
+      "source_triangle_y_m": 18.385056
+    },
+    {
+      "name": "raised Timber Camp farm foundation",
+      "xz_m": [
+        33.0,
+        115.8
+      ],
+      "native_terrain_y_m": 13.787576,
+      "native_visible_terrain_y_m": 13.787576,
+      "native_combined_collision_y_m": 14.684962,
+      "native_surface_kind": "Wood",
+      "placed_support_above_terrain_m": 0.89738655,
+      "source_triangle_y_m": 13.787578
+    },
+    {
+      "name": "meadow above Timber Camp farm",
+      "xz_m": [
+        32.0,
+        123.5
+      ],
+      "native_terrain_y_m": 15.076316,
+      "native_visible_terrain_y_m": 15.076316,
+      "native_combined_collision_y_m": 15.076316,
+      "native_surface_kind": "Grass",
+      "placed_support_above_terrain_m": 0.0,
+      "source_triangle_y_m": 15.076316
+    },
+    {
+      "name": "meadow downslope above Timber Camp farm",
+      "xz_m": [
+        28.5,
+        123.5
+      ],
+      "native_terrain_y_m": 14.2856,
+      "native_visible_terrain_y_m": 14.2856,
+      "native_combined_collision_y_m": 14.2856,
+      "native_surface_kind": "Grass",
+      "placed_support_above_terrain_m": 0.0,
+      "source_triangle_y_m": 14.2856
+    }
+  ]
+}

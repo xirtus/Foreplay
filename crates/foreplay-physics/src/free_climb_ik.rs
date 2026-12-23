@@ -681,11 +681,7 @@ impl FreeClimbController {
     }
 
     /// Attempts to attach to a climbable surface probed along `search_dir`.
-    pub fn try_attach<Q: ClimbSurfaceQuery>(
-        &mut self,
-        surface: &Q,
-        search_dir: [f32; 3],
-    ) -> bool {
+    pub fn try_attach<Q: ClimbSurfaceQuery>(&mut self, surface: &Q, search_dir: [f32; 3]) -> bool {
         if self.stamina <= 0.05 {
             return false;
         }
@@ -843,8 +839,7 @@ impl FreeClimbController {
                                 self.start_mantle(sample);
                             } else {
                                 self.attach_at_sample(surface, sample);
-                                self.total_dynos_caught =
-                                    self.total_dynos_caught.saturating_add(1);
+                                self.total_dynos_caught = self.total_dynos_caught.saturating_add(1);
                                 dyno_caught_this_tick = true;
                             }
                         }
@@ -886,8 +881,7 @@ impl FreeClimbController {
                         limb.anchored = false;
                     }
                     self.state = ClimbState::Detached;
-                    self.total_mantles_completed =
-                        self.total_mantles_completed.saturating_add(1);
+                    self.total_mantles_completed = self.total_mantles_completed.saturating_add(1);
                     mantle_completed_this_tick = true;
                 }
                 self.solve_all_limb_ik();
@@ -1052,8 +1046,8 @@ impl FreeClimbController {
             self.wall_normal = new_n.to_array();
             self.spine_tilt_rad = (-new_n.y).clamp(-1.0, 1.0).asin();
 
-            let target_pelvis = Vec3::from_array(center_sample.point)
-                + new_n * self.config.pelvis_wall_offset;
+            let target_pelvis =
+                Vec3::from_array(center_sample.point) + new_n * self.config.pelvis_wall_offset;
             let current_pelvis = Vec3::from_array(self.pelvis_pos);
             let blend = (14.0 * dt).clamp(0.0, 1.0);
             let next_pelvis = current_pelvis.lerp(target_pelvis, blend);
@@ -1165,9 +1159,9 @@ mod tests {
         let l2 = 0.30_f32;
 
         let targets = [
-            [0.25, 1.85, 0.05], // mid-range reachable
-            [0.20, 1.55, 0.30], // very close (compressed)
-            [0.80, 2.60, 0.00], // far beyond L1 + L2 (clamped full reach)
+            [0.25, 1.85, 0.05],  // mid-range reachable
+            [0.20, 1.55, 0.30],  // very close (compressed)
+            [0.80, 2.60, 0.00],  // far beyond L1 + L2 (clamped full reach)
             [-0.10, 1.90, 0.15], // cross-body reach
         ];
 
@@ -1187,7 +1181,10 @@ mod tests {
             if target_dist > (l1 - l2).abs() + 1e-3 && target_dist < l1 + l2 - 1e-3 {
                 assert!(!sol.clamped);
                 let end_err = (Vec3::from_array(sol.end) - Vec3::from_array(target)).length();
-                assert!(end_err < 1e-4, "reachable target error too large: {end_err}");
+                assert!(
+                    end_err < 1e-4,
+                    "reachable target error too large: {end_err}"
+                );
             }
         }
     }
@@ -1313,7 +1310,10 @@ mod tests {
             }
         }
 
-        assert!(entered_mantle, "climbing into crest should enter MantlingCrest");
+        assert!(
+            entered_mantle,
+            "climbing into crest should enter MantlingCrest"
+        );
         assert!(completed_mantle, "mantle should complete cleanly");
         assert_eq!(ctrl.state, ClimbState::Detached);
         assert_eq!(ctrl.total_mantles_completed, 1);

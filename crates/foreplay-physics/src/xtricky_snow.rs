@@ -17,7 +17,15 @@
 //! Coordinate convention (matching `foreplay-physics` & Godot 4 / Bevy):
 //! `-Z` forward (downhill), `+X` right, `+Y` up.
 
+pub mod aggregate;
+pub mod ice_support;
+pub mod seasonal;
+
 use bevy_math::{Vec2, Vec3};
+use foreplay_core::causal_field::{
+    ActiveTier, DIRTY_HYDRO, DIRTY_MECH, DIRTY_SEMANTIC, FieldCellCoord, ResponseCardGpu128,
+    ResponseCardId, ResponseEnv, ResponseEvaluation, WorldField, WorldFieldCell32,
+};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
@@ -392,8 +400,16 @@ impl SnowpackField {
         if dt <= 0.0 || !dt.is_finite() || !temp_c.is_finite() || !snowfall_rate_mps.is_finite() {
             return;
         }
-        let wind_x = if wind_vec.x.is_finite() { wind_vec.x } else { 0.0 };
-        let wind_z = if wind_vec.y.is_finite() { wind_vec.y } else { 0.0 };
+        let wind_x = if wind_vec.x.is_finite() {
+            wind_vec.x
+        } else {
+            0.0
+        };
+        let wind_z = if wind_vec.y.is_finite() {
+            wind_vec.y
+        } else {
+            0.0
+        };
         let wind = Vec2::new(wind_x, wind_z);
 
         // 1. Fresh powder accumulation
@@ -469,7 +485,8 @@ impl SnowpackField {
                         if moved > 0.0 {
                             delta_depth[src_idx] -= moved;
                             delta_depth[dst_idx] += moved;
-                            incoming_compaction_weighted[dst_idx] += moved * (src.compaction * 0.85);
+                            incoming_compaction_weighted[dst_idx] +=
+                                moved * (src.compaction * 0.85);
                         }
                     }
                 }
@@ -480,10 +497,9 @@ impl SnowpackField {
                     let new_d = (old_d + delta_depth[i]).max(0.0);
                     if delta_depth[i] > 0.0 && new_d > 1e-6 {
                         let kept_d = old_d.max(0.0);
-                        cell.compaction = ((kept_d * cell.compaction
-                            + incoming_compaction_weighted[i])
-                            / new_d)
-                            .clamp(0.0, 1.0);
+                        cell.compaction =
+                            ((kept_d * cell.compaction + incoming_compaction_weighted[i]) / new_d)
+                                .clamp(0.0, 1.0);
                     }
                     cell.snow_depth_m = new_d;
                 }
@@ -503,8 +519,9 @@ impl SnowpackField {
             for cell in &mut self.cells {
                 if cell.snow_depth_m > 0.0 {
                     cell.snow_depth_m = (cell.snow_depth_m - melt_rate_mps * dt).max(0.0);
-                    cell.compaction = (cell.compaction + wet_compact_rate * (0.58 - cell.compaction).max(0.0))
-                        .clamp(0.0, 1.0);
+                    cell.compaction = (cell.compaction
+                        + wet_compact_rate * (0.58 - cell.compaction).max(0.0))
+                    .clamp(0.0, 1.0);
                 }
             }
         } else {
@@ -516,11 +533,13 @@ impl SnowpackField {
                 }
                 if crossed_freezing_down && cell.compaction > 0.25 {
                     // Rapid meltwater crust refreeze across 0°C.
-                    cell.compaction = (cell.compaction + 0.55 * (1.0 - cell.compaction)).clamp(0.0, 1.0);
+                    cell.compaction =
+                        (cell.compaction + 0.55 * (1.0 - cell.compaction)).clamp(0.0, 1.0);
                 } else if cell.compaction > 0.45 {
                     // Cold sintering hardens already-packed snow toward ice.
                     let sinter = (0.015 * freeze_intensity * dt).clamp(0.0, 0.25);
-                    cell.compaction = (cell.compaction + sinter * (1.0 - cell.compaction)).clamp(0.0, 1.0);
+                    cell.compaction =
+                        (cell.compaction + sinter * (1.0 - cell.compaction)).clamp(0.0, 1.0);
                 }
             }
         }
@@ -569,9 +588,11 @@ impl SnowpackField {
         let (center_fx, center_fz) = self.world_to_grid(world_x, world_z);
         let search_cells = ((berm_outer.max(along_radius)) / self.cell_size_m).ceil() as isize + 1;
         let gx_min = (center_fx.floor() as isize - search_cells).max(0) as usize;
-        let gx_max = (center_fx.ceil() as isize + search_cells).min((self.width - 1) as isize) as usize;
+        let gx_max =
+            (center_fx.ceil() as isize + search_cells).min((self.width - 1) as isize) as usize;
         let gz_min = (center_fz.floor() as isize - search_cells).max(0) as usize;
-        let gz_max = (center_fz.ceil() as isize + search_cells).min((self.height - 1) as isize) as usize;
+        let gz_max =
+            (center_fz.ceil() as isize + search_cells).min((self.height - 1) as isize) as usize;
 
         if gx_min > gx_max || gz_min > gz_max {
             return None;
@@ -637,7 +658,8 @@ impl SnowpackField {
 
             // Trough floor gets compressed under the board edge.
             let compact_gain = (0.28 * pressure_clamped * weight).clamp(0.0, 0.65);
-            cell.compaction = (cell.compaction + compact_gain * (1.0 - cell.compaction)).clamp(0.0, 1.0);
+            cell.compaction =
+                (cell.compaction + compact_gain * (1.0 - cell.compaction)).clamp(0.0, 1.0);
         }
 
         // Distribute displaced snow mass-conservingly into the flanking side berms.
@@ -651,9 +673,9 @@ impl SnowpackField {
                 // Displaced berm snow is churned/fluffed relative to packed trough floor.
                 let churned_compaction = (cell.compaction * 0.75).clamp(0.05, 0.65);
                 if new_d > 1e-6 {
-                    cell.compaction =
-                        ((old_d * cell.compaction + added * churned_compaction) / new_d)
-                            .clamp(0.0, 1.0);
+                    cell.compaction = ((old_d * cell.compaction + added * churned_compaction)
+                        / new_d)
+                        .clamp(0.0, 1.0);
                 }
                 cell.snow_depth_m = new_d;
             }
@@ -708,6 +730,152 @@ impl SnowpackField {
             fnv1a_f32(&mut h, cell.drift_bias);
         }
         h
+    }
+
+    /// Projects a [`SnowCell`] into a quantized `32 B` [`WorldFieldCell32`] encoding
+    /// compaction, moisture, melt liquid_fraction, carved rut_depth, and `PowderSnow`/`WetSlush`
+    /// palette selection.
+    #[must_use]
+    pub fn cell_to_world_field_cell(
+        &self,
+        cell: &SnowCell,
+        reference_depth_m: f32,
+    ) -> WorldFieldCell32 {
+        let liquid_fraction = if self.last_temp_c > 0.0 {
+            ((self.last_temp_c * 0.12).min(0.65) + cell.compaction * 0.25).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let moisture = (0.58 + 0.40 * liquid_fraction + 0.12 * cell.compaction).clamp(0.0, 1.0);
+        let rut_depth_m = (reference_depth_m - cell.snow_depth_m).max(0.0);
+        let card = if liquid_fraction >= 0.30 || self.last_temp_c > 0.5 {
+            ResponseCardId::WetSlush
+        } else {
+            ResponseCardId::PowderSnow
+        };
+        let mut wf = WorldFieldCell32::with_card(card, self.last_temp_c);
+        wf.set_compaction(cell.compaction);
+        wf.set_looseness((1.0 - cell.compaction).clamp(0.0, 1.0));
+        wf.set_moisture(moisture);
+        wf.set_liquid_fraction(liquid_fraction);
+        wf.set_rut_depth_m(rut_depth_m);
+        wf.set_active_tier(if liquid_fraction > 0.05 || rut_depth_m > 1.0e-3 {
+            ActiveTier::Hz30
+        } else {
+            ActiveTier::Hz15
+        });
+        wf.set_dirty_bits(DIRTY_HYDRO | DIRTY_MECH | DIRTY_SEMANTIC);
+        wf
+    }
+
+    /// Synchronizes all snowpack cells within `[min_world_xz, max_world_xz]` into [`WorldField`]
+    /// (`compaction`, `moisture`, `liquid_fraction`, `rut_depth_m`).
+    pub fn update_world_field_region(
+        &self,
+        field: &mut WorldField,
+        min_world_xz: Vec2,
+        max_world_xz: Vec2,
+        reference_depth_m: f32,
+    ) -> usize {
+        let lo = min_world_xz.min(max_world_xz);
+        let hi = min_world_xz.max(max_world_xz);
+        let mut updated = 0_usize;
+        for gz in 0..self.height {
+            for gx in 0..self.width {
+                let (wx, wz) = self.grid_to_world(gx, gz);
+                if wx < lo.x || wx > hi.x || wz < lo.y || wz > hi.y {
+                    continue;
+                }
+                let cell = &self.cells[gz * self.width + gx];
+                let coord: FieldCellCoord =
+                    field.world_to_cell(Vec3::new(wx, cell.base_elevation_m, wz));
+                let wf_cell = self.cell_to_world_field_cell(cell, reference_depth_m);
+                field.set_cell(coord, wf_cell);
+                updated += 1;
+            }
+        }
+        updated
+    }
+
+    /// Synchronizes the entire [`SnowpackField`] into [`WorldField`].
+    pub fn sync_to_world_field(&self, field: &mut WorldField, reference_depth_m: f32) -> usize {
+        let (x0, z0) = self.grid_to_world(0, 0);
+        let (x1, z1) = self.grid_to_world(self.width - 1, self.height - 1);
+        self.update_world_field_region(
+            field,
+            Vec2::new(x0, z0),
+            Vec2::new(x1, z1),
+            reference_depth_m,
+        )
+    }
+
+    /// Carves a trench at `(world_x, world_z)` and immediately propagates updated compaction,
+    /// moisture, liquid_fraction, and rut_depth into [`WorldField`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn carve_trench_into_world_field(
+        &mut self,
+        world_x: f32,
+        world_z: f32,
+        width_m: f32,
+        pressure: f32,
+        vel: Vec3,
+        field: &mut WorldField,
+        reference_depth_m: f32,
+    ) -> Option<SnowSprayPlume> {
+        let plume = self.carve_trench(world_x, world_z, width_m, pressure, vel);
+        let pad = width_m.max(self.cell_size_m) * 1.5;
+        self.update_world_field_region(
+            field,
+            Vec2::new(world_x - pad, world_z - pad),
+            Vec2::new(world_x + pad, world_z + pad),
+            reference_depth_m,
+        );
+        plume
+    }
+
+    /// Evaluates a CausalField [`ResponseCardGpu128`] at `(world_x, world_z)` using local snow
+    /// compaction/moisture/melt state.
+    #[must_use]
+    pub fn evaluate_response_at(
+        &self,
+        world_x: f32,
+        world_z: f32,
+        card: &ResponseCardGpu128,
+        env: &ResponseEnv,
+    ) -> ResponseEvaluation {
+        let sample = self.sample_snow(world_x, world_z);
+        let synth = SnowCell {
+            base_elevation_m: sample.surface_y - sample.snow_depth_m,
+            snow_depth_m: sample.snow_depth_m,
+            compaction: sample.compaction,
+            drift_bias: sample.drift_bias,
+        };
+        let wf = self.cell_to_world_field_cell(&synth, sample.snow_depth_m);
+        card.evaluate(&wf, env)
+    }
+
+    /// Pulls CausalField thermal/compaction evolution (e.g. `PhysTalkCommand::InjectHeat` or
+    /// `WorldField::step` melt/crust sweeps) back into [`SnowpackField`].
+    pub fn pull_from_world_field(&mut self, field: &WorldField) -> usize {
+        let mut pulled = 0_usize;
+        for gz in 0..self.height {
+            for gx in 0..self.width {
+                let (wx, wz) = self.grid_to_world(gx, gz);
+                let idx = gz * self.width + gx;
+                let base_y = self.cells[idx].base_elevation_m;
+                let coord = field.world_to_cell(Vec3::new(wx, base_y, wz));
+                if let Some(wf) = field.get_cell(coord) {
+                    self.cells[idx].compaction = wf.compaction().clamp(0.0, 1.0);
+                    let liq = wf.liquid_fraction();
+                    if liq > 0.25 && self.cells[idx].snow_depth_m > 0.0 {
+                        self.cells[idx].snow_depth_m =
+                            (self.cells[idx].snow_depth_m * (1.0 - liq * 0.15)).max(0.0);
+                    }
+                    pulled += 1;
+                }
+            }
+        }
+        pulled
     }
 }
 
@@ -1150,14 +1318,16 @@ impl XTrickyBoardController {
 
                 // Edge grip drops sharply on packed ice, causing lateral washout/slip.
                 let edge_grip = lerp(0.95, 1.0 - self.spec.ice_slip_factor, ice_factor);
-                let edge_ratio = (self.edge_angle_rad / self.spec.max_edge_angle_rad.max(1e-4))
-                    .clamp(-1.0, 1.0);
+                let edge_ratio =
+                    (self.edge_angle_rad / self.spec.max_edge_angle_rad.max(1e-4)).clamp(-1.0, 1.0);
 
                 // Steer board heading proportional to edge bite and grip.
                 let speed_horiz = Vec2::new(self.velocity.x, self.velocity.z).length();
-                let turn_authority = (0.35 + 0.65 * (speed_horiz / 12.0).clamp(0.0, 1.0)) * edge_grip;
+                let turn_authority =
+                    (0.35 + 0.65 * (speed_horiz / 12.0).clamp(0.0, 1.0)) * edge_grip;
                 self.heading_yaw_rad = wrap_angle_pi(
-                    self.heading_yaw_rad + edge_ratio * self.spec.carve_turn_rate_rad_s * turn_authority * dt,
+                    self.heading_yaw_rad
+                        + edge_ratio * self.spec.carve_turn_rate_rad_s * turn_authority * dt,
                 );
 
                 // Gravity projected onto slope tangent accelerates rider downhill.
@@ -1173,9 +1343,11 @@ impl XTrickyBoardController {
                 }
 
                 if input.boost && self.boost_meter > 0.01 {
-                    let boost_accel = self.spec.boost_accel_mps2 * self.tricky_tier.boost_multiplier();
+                    let boost_accel =
+                        self.spec.boost_accel_mps2 * self.tricky_tier.boost_multiplier();
                     self.velocity += forward_tangent * (boost_accel * dt);
-                    self.boost_meter = (self.boost_meter - self.spec.boost_drain_rate * dt).max(0.0);
+                    self.boost_meter =
+                        (self.boost_meter - self.spec.boost_drain_rate * dt).max(0.0);
                     self.refresh_tricky_tier();
                 }
 
@@ -1190,15 +1362,16 @@ impl XTrickyBoardController {
                     // or slips sideways on ice.
                     let redirect_frac = (edge_grip * (6.5 * dt).clamp(0.0, 1.0)).clamp(0.0, 1.0);
                     let new_v_lat = v_lat * (1.0 - redirect_frac);
-                    let conserved_lat_energy = (v_lat.abs() - new_v_lat.abs())
-                        * self.spec.carve_speed_conservation;
+                    let conserved_lat_energy =
+                        (v_lat.abs() - new_v_lat.abs()) * self.spec.carve_speed_conservation;
                     let new_v_fwd = v_fwd + conserved_lat_energy * v_fwd.signum().max(0.0);
                     self.velocity = forward_tangent * new_v_fwd + right * new_v_lat;
                 }
 
                 // Aerodynamic + powder float drag (fresh powder adds cushion drag; ice has very low drag).
                 let aero_drag = 0.008 * self.velocity.length();
-                let snow_drag = self.spec.powder_float_drag * powder_factor * (0.4 + 0.6 * edge_ratio.abs());
+                let snow_drag =
+                    self.spec.powder_float_drag * powder_factor * (0.4 + 0.6 * edge_ratio.abs());
                 let drag_factor = (-(aero_drag + snow_drag) * dt).exp();
                 self.velocity *= drag_factor;
 
@@ -1208,7 +1381,9 @@ impl XTrickyBoardController {
                         self.register_trick(TrickKind::TailPress);
                         self.active_hold_trick = Some(TrickKind::TailPress);
                     }
-                    self.combo_points = self.combo_points.saturating_add((180.0 * dt).round() as u32);
+                    self.combo_points = self
+                        .combo_points
+                        .saturating_add((180.0 * dt).round() as u32);
                     self.add_boost(0.06 * dt);
                     self.pitch_rad = -0.35;
                 } else {
@@ -1238,7 +1413,8 @@ impl XTrickyBoardController {
                 // Crouch-charge pop state machine for big air.
                 if input.crouch_charge {
                     self.phase = RiderPhase::Crouching;
-                    self.crouch_charge = (self.crouch_charge + self.spec.crouch_charge_rate * dt).min(1.0);
+                    self.crouch_charge =
+                        (self.crouch_charge + self.spec.crouch_charge_rate * dt).min(1.0);
                     self.was_crouching = true;
                 } else if self.was_crouching {
                     // Release crouch -> pop into big air!
@@ -1303,8 +1479,9 @@ impl XTrickyBoardController {
                             self.register_trick(trick);
                             self.active_hold_trick = Some(trick);
                         }
-                        self.combo_points =
-                            self.combo_points.saturating_add((320.0 * dt).round() as u32);
+                        self.combo_points = self
+                            .combo_points
+                            .saturating_add((320.0 * dt).round() as u32);
                         self.add_boost(0.10 * dt);
                     }
                     Some(TrickKind::UberTricky) => {
@@ -1317,8 +1494,9 @@ impl XTrickyBoardController {
                                 self.active_hold_trick = Some(TrickKind::UberTricky);
                                 self.tricky_timer_s = self.tricky_timer_s.max(5.0);
                             }
-                            self.combo_points =
-                                self.combo_points.saturating_add((750.0 * dt).round() as u32);
+                            self.combo_points = self
+                                .combo_points
+                                .saturating_add((750.0 * dt).round() as u32);
                             self.add_boost(0.18 * dt);
                         }
                     }
@@ -1385,7 +1563,8 @@ impl XTrickyBoardController {
             self.combo_tricks.clear();
             return 0;
         }
-        let diversity_bonus = 1.0 + 0.15 * (self.combo_tricks.len().saturating_sub(1) as f32).min(6.0);
+        let diversity_bonus =
+            1.0 + 0.15 * (self.combo_tricks.len().saturating_sub(1) as f32).min(6.0);
         let mult = self.tricky_tier.score_multiplier() * diversity_bonus;
         let banked = ((self.combo_points as f32) * mult).round() as u32;
         self.score = self.score.saturating_add(u64::from(banked));
@@ -1459,7 +1638,9 @@ impl XTrickyBoardController {
             let full_score = self.bank_active_combo();
             let half_score = full_score / 2;
             // Adjust score down by the lost sloppy half.
-            self.score = self.score.saturating_sub(u64::from(full_score - half_score));
+            self.score = self
+                .score
+                .saturating_sub(u64::from(full_score - half_score));
             let speed_penalty = 0.22;
             self.velocity *= 1.0 - speed_penalty;
             self.phase = RiderPhase::Carving;
@@ -1848,11 +2029,24 @@ mod tests {
         let (board_b, snow_b, spray_b, tricky_b, clean_b) = run_scenario();
 
         assert_eq!(board_a.tick_count, 600);
-        assert!(spray_a > 100, "expected continuous carving rooster-tail spray, got {spray_a}");
-        assert!(tricky_a, "expected rider to reach TRICKY or UBER tier during jump combo");
-        assert!(clean_a, "expected clean stomped landing after spin/grab combo");
+        assert!(
+            spray_a > 100,
+            "expected continuous carving rooster-tail spray, got {spray_a}"
+        );
+        assert!(
+            tricky_a,
+            "expected rider to reach TRICKY or UBER tier during jump combo"
+        );
+        assert!(
+            clean_a,
+            "expected clean stomped landing after spin/grab combo"
+        );
         assert_eq!(board_a.wipeouts, 0, "expected zero wipeouts on clean run");
-        assert!(board_a.score >= 2500, "expected substantial combo score, got {}", board_a.score);
+        assert!(
+            board_a.score >= 2500,
+            "expected substantial combo score, got {}",
+            board_a.score
+        );
 
         // Bit-exact determinism verification across two independent 600-frame runs.
         assert_eq!(board_a.state_digest(), board_b.state_digest());
@@ -1860,5 +2054,46 @@ mod tests {
         assert_eq!(spray_a, spray_b);
         assert_eq!(tricky_a, tricky_b);
         assert_eq!(clean_a, clean_b);
+    }
+
+    #[test]
+    fn snowpack_causal_field_sync_updates_compaction_moisture_liquid_and_rut_depth() {
+        use foreplay_core::causal_field::ResponsePalette;
+
+        let mut snow = SnowpackField::new(10, 10, 1.0, 0.8);
+        let mut field = WorldField::new(1.0);
+        let synced = snow.sync_to_world_field(&mut field, 0.8);
+        assert_eq!(synced, 100);
+
+        // Carve a trench at origin and warm weather slightly above freezing
+        snow.step_weather(1.0, 0.0, Vec2::ZERO, 2.0);
+        let plume = snow.carve_trench_into_world_field(
+            0.0,
+            0.0,
+            1.4,
+            1.2,
+            Vec3::new(0.0, 0.0, -14.0),
+            &mut field,
+            0.8,
+        );
+        assert!(plume.is_some());
+
+        let center_coord = field.world_to_cell(Vec3::ZERO);
+        let center_cell = field.get_cell(center_coord).expect("center causal cell");
+        assert!(
+            center_cell.compaction() > 0.12,
+            "carve should raise compaction"
+        );
+        assert!(center_cell.moisture() > 0.55);
+        assert!(center_cell.liquid_fraction() > 0.05);
+        assert!(
+            center_cell.rut_depth_m() > 0.01,
+            "carve should produce positive rut_depth_m"
+        );
+
+        let palette = ResponsePalette::curated_default();
+        let card = &palette.get(ResponseCardId::PowderSnow.as_u16()).gpu;
+        let eval = snow.evaluate_response_at(0.0, 0.0, card, &ResponseEnv::default());
+        assert!(eval.friction_mu.is_finite() && eval.sinkage_m > 0.0);
     }
 }

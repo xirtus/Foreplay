@@ -288,6 +288,11 @@ struct Statics {
     room_cells: Cells,
     river: River,
     surf: SurfSet,
+    /// Ledges to climb: outline seen from above, underside and top.
+    shelves: Vec<(Shape, f32, f32)>,
+    shelf_cells: Cells,
+    /// The escarpment's rock, where there are ledges on it.
+    face: Option<crate::ledge::Face>,
     /// What each solid is made of (bullet impacts), parallel to `solids`.
     solid_mats: Vec<SolidMat>,
     /// The drawn asphalt / lane ribbons (gameplay floor = visible road).
@@ -656,6 +661,55 @@ fn build_statics(lay: &Layout) -> Statics {
     for &(base, top, rad) in &lay.sea_stacks {
         solids.push(solid(Shape::Circle { c: v2(base), r: rad }, base.y - 30.0, top, true));
     }
+    mat_marks.push((solids.len(), SolidMat::Stone));
+    // --- the railway: ballast and arches to walk on, parapets, platforms
+    if let Some(r) = &lay.railway {
+        use crate::railway::{BACK, EDGE, PLATFORM, RAMPS, place, platform};
+        let line = &r.line;
+        let flat = |x: f32, s: f32| v2(place(line, x, 0.0, s));
+        let n = (line.len() / 8.0).floor();
+        for k in 0..n as usize {
+            let (a, b) = (line.len() * k as f32 / n, line.len() * (k + 1) as f32 / n);
+            let top = r.track.sleeper_top();
+            let (ya, yb) = (line.point(a).y + top, line.point(b).y + top);
+            decks.push(Deck { a: flat(0.0, a), b: flat(0.0, b), hw: 1.75, y0: ya, y1: yb, surface: Surface::Dirt });
+            if r.on_arches(a) && r.on_arches(b) {
+                let low = r.track.formation() - top;
+                decks.push(Deck { a: flat(0.0, a), b: flat(0.0, b), hw: 2.5, y0: ya + low, y1: yb + low, surface: Surface::Dirt });
+                for x in [-2.44f32, 2.44] {
+                    solids.push(solid(Shape::Capsule { a: flat(x, a), b: flat(x, b), r: 0.19 }, ya.min(yb) - 1.4, ya.max(yb) + low + 1.08, true));
+                }
+            }
+        }
+        for a in &r.arches {
+            let count = ((a[1] - a[0]) / 11.5).round().max(1.0);
+            for k in 0..=count as usize {
+                let s = a[0] + (a[1] - a[0]) * k as f32 / count;
+                let c = [(-2.8, -1.1), (2.8, -1.1), (2.8, 1.1), (-2.8, 1.1)].map(|(x, z)| flat(x, s + z));
+                solids.push(solid(Shape::Poly { pts: c.to_vec() }, -30.0, line.point(s).y - 5.6, false));
+            }
+        }
+        for st in &r.stations {
+            let mid = (EDGE + BACK) * 0.5;
+            let y = |s: f32| line.point(s).y + platform(st, s);
+            // a step wider than the stone, over the gap to the carriages
+            let strip = |a: f32, b: f32| Deck { a: flat(-mid + 0.06, a), b: flat(-mid + 0.06, b), hw: (BACK - EDGE) * 0.5 + 0.08, y0: y(a), y1: y(b), surface: Surface::Cobble };
+            let cuts = [st.from - RAMPS, st.from, st.middle(), st.to, st.to + RAMPS];
+            decks.extend(cuts.windows(2).map(|w| strip(w[0], w[1])));
+            for (a, b) in [(st.from - RAMPS * 0.4, st.middle()), (st.middle(), st.to + RAMPS * 0.4)] {
+                let pts = [(-EDGE - 0.02, a), (-EDGE - 0.02, b), (-BACK, b), (-BACK, a)].map(|(x, s)| flat(x, s)).to_vec();
+                let top = y(a).min(y(b));
+                solids.push(solid(Shape::Poly { pts }, top - 2.4, top - 0.35, false));
+            }
+            // the steps at the back
+            let s = st.middle() + 6.0;
+            let h = line.point(s).y;
+            decks.push(Deck { a: flat(-BACK + 0.1, s), b: flat(-BACK - 3.0, s), hw: 2.0, y0: h + PLATFORM - 0.05, y1: h - crate::railway::ABOVE, surface: Surface::Cobble });
+            for p in crate::railway::columns(r, st) {
+                solids.push(solid(Shape::Circle { c: v2(p), r: 0.12 }, p.y - 0.2, p.y + 3.3, false));
+            }
+        }
+    }
     mat_marks.push((solids.len(), SolidMat::Metal));
     // --- glass tunnel: shell solids + dry rooms. Mirrors `Site` (marine.rs).
     {
@@ -714,6 +768,17 @@ fn build_statics(lay: &Layout) -> Statics {
         let (lo, hi) = s.shape.bounds();
         solid_cells.insert(i as u32, lo, hi);
     }
+    let mut shelves = Vec::new();
+    let mut shelf_cells = Cells::new();
+    for s in &lay.shelves {
+        for (pts, top) in s.blocks() {
+            let shape = Shape::Poly { pts };
+            let (lo, hi) = shape.bounds();
+            shelf_cells.insert(shelves.len() as u32, lo, hi);
+            shelves.push((shape, top - s.thick, top));
+        }
+    }
+    let face = (!shelves.is_empty()).then(|| crate::ledge::Face::new(&lay.cliff));
     let mut deck_cells = Cells::new();
     for (i, d) in decks.iter().enumerate() {
         let (lo, hi) = d.bounds();
@@ -743,7 +808,7 @@ fn build_statics(lay: &Layout) -> Statics {
     });
 
     let roads = RoadDecks::build(lay);
-    Statics { solids, solid_cells, decks, deck_cells, rooms, room_cells, river, surf, solid_mats, roads }
+    Statics { solids, solid_cells, decks, deck_cells, rooms, room_cells, river, surf, shelves, shelf_cells, face, solid_mats, roads }
 }
 
 // ---------------------------------------------------------------------------
@@ -756,6 +821,10 @@ pub struct IslandWorld<'a> {
     /// Knockable palms / lamps collide (off for cars: [`crate::play::flora`]
     /// handles their strikes).
     flora: bool,
+    /// The game's rocks and trees belong to this layout.
+    shared: bool,
+    /// The train as it stands now.
+    cars: Option<Arc<foreplay_rail::ride::Cars>>,
 }
 
 impl std::fmt::Debug for IslandWorld<'_> {
@@ -769,14 +838,26 @@ impl<'a> IslandWorld<'a> {
     /// process (the layout is deterministic) and shared.
     pub fn new(lay: &'a Layout) -> Self {
         let st = STATICS.get_or_init(|| Arc::new(build_statics(lay))).clone();
-        Self { lay, st, flora: true }
+        Self { lay, st, flora: true, shared: true, cars: None }
+    }
+
+    /// A world of its own for a layout that is not the shared one.
+    #[cfg(test)]
+    pub fn apart(lay: &'a Layout) -> Self {
+        Self { lay, st: Arc::new(build_statics(lay)), flora: true, shared: false, cars: None }
+    }
+
+    /// The same world with a train in it.
+    #[must_use]
+    pub fn with_cars(self, cars: Option<Arc<foreplay_rail::ride::Cars>>) -> Self {
+        Self { cars, ..self }
     }
 
     /// The same world without the knockable flora colliders (for cars,
     /// which meet palms and lamps in [`crate::play::flora::Flora::step`]).
     #[must_use]
     pub fn without_flora(&self) -> Self {
-        Self { lay: self.lay, st: self.st.clone(), flora: false }
+        Self { lay: self.lay, st: self.st.clone(), flora: false, shared: self.shared, cars: self.cars.clone() }
     }
 
     /// Register the knockable flora's trunk colliders: (centre, radius,
@@ -848,8 +929,77 @@ impl<'a> IslandWorld<'a> {
         self.st.roads.top(Vec2::new(x, z), h)
     }
 
+    /// `p` is in the air of one of the island's caves.
+    pub fn in_cave(&self, p: Vec3) -> bool {
+        self.cave(p).is_some()
+    }
+
+    /// Floor, clearance and way in when `p` is in one of the island's caves.
+    fn cave(&self, p: Vec3) -> Option<(f32, f32, Vec2)> {
+        crate::cave::IslandCave::around(self.lay, p)?.probe(self.lay, p)
+    }
+
+    /// The highest ledge or rock of the escarpment to stand on under `p`.
+    fn ledge_below(&self, p: Vec3) -> Option<f32> {
+        let st = &self.st;
+        let face = st.face.as_ref()?;
+        let lim = p.y + 0.05;
+        let q = v2(p);
+        let on = |i: &u32| {
+            let (shape, _, top) = &st.shelves[*i as usize];
+            (*top <= lim && shape.sdf(q).0 <= 1e-4).then_some(*top)
+        };
+        let shelves = st.shelf_cells.at(q).iter().filter_map(on);
+        shelves.chain(face.floor(p.x, p.z, lim)).reduce(f32::max)
+    }
+
+    /// The highest floor under `p`, ledges aside.
+    fn floor_below(&self, p: Vec3) -> f32 {
+        if let Some(f) = self.room_floor(p) {
+            return f;
+        }
+        let q = v2(p);
+        let st = &self.st;
+        let lim = p.y + 0.05;
+        let mut g = self.lay.ground(p.x, p.z);
+        // the drawn road ribbon (a 0.2-0.35 m deck over the carved terrain)
+        if let Some(r) = self.road_top(p.x, p.z) {
+            if r <= lim + ROAD_STEP_UP {
+                g = g.max(r);
+            }
+        }
+        for &i in st.deck_cells.at(q) {
+            if let Some(f) = st.decks[i as usize].floor(q) {
+                if f <= lim && f > g {
+                    g = f;
+                }
+            }
+        }
+        for &i in st.solid_cells.at(q) {
+            let s = &st.solids[i as usize];
+            if s.walkable && s.top <= lim && s.top > g && s.shape.sdf(q).0 <= 0.0 {
+                g = s.top;
+            }
+        }
+        if let Some(props) = PROPS.get().filter(|_| self.shared) {
+            for &i in props.cells.at(q) {
+                let (c, rad, bottom, top, walk) = props.items[i as usize];
+                if walk && q.distance(c) <= rad {
+                    let f = rock_dome(c, rad, bottom, top, q);
+                    if f <= lim && f > g {
+                        g = f;
+                    }
+                }
+            }
+        }
+        g
+    }
+
     /// Floor of the dry room containing `p` (tunnel, hub, domes, ramp).
     fn room_floor(&self, p: Vec3) -> Option<f32> {
+        if let Some((f, _, _)) = self.cave(p) {
+            return Some(f);
+        }
         let mut best: Option<f32> = None;
         for &i in self.st.room_cells.at(v2(p)) {
             if let Some((f, clr, _)) = self.st.rooms[i as usize].probe(p) {
@@ -864,7 +1014,7 @@ impl<'a> IslandWorld<'a> {
     /// Keep a body inside the rooms it is in: the room with the most
     /// clearance wins at junctions.
     fn room_push(&self, p: Vec3, r: f32) -> Option<Vec2> {
-        let mut best: Option<(f32, Vec2)> = None;
+        let mut best: Option<(f32, Vec2)> = self.cave(p).map(|(_, clear, inward)| (clear, inward));
         for &i in self.st.room_cells.at(v2(p)) {
             if let Some((_, clr, inward)) = self.st.rooms[i as usize].probe(p) {
                 if clr > -0.6 && best.is_none_or(|b| clr > b.0) {
@@ -942,7 +1092,7 @@ impl<'a> IslandWorld<'a> {
         }
         if p.y > h + 0.25 {
             // on a boulder (domed prop) or a walkable roof / wall top
-            let on_rock = PROPS.get().is_some_and(|pr| pr.cells.at(q).iter().any(|&i| {
+            let on_rock = PROPS.get().filter(|_| self.shared).is_some_and(|pr| pr.cells.at(q).iter().any(|&i| {
                 let (c, rad, _, _, walk) = pr.items[i as usize];
                 walk && q.distance(c) <= rad
             }));
@@ -1119,7 +1269,7 @@ fn build_props(sets: &[InstancedSet]) -> Props {
 
 impl WorldQuery for IslandWorld<'_> {
     fn height(&self, x: f32, z: f32) -> f32 {
-        let h = self.lay.h(x, z);
+        let h = self.lay.ground(x, z);
         self.road_top(x, z).map_or(h, |r| r.max(h))
     }
 
@@ -1131,6 +1281,13 @@ impl WorldQuery for IslandWorld<'_> {
         let q = v2(p);
         if let Some(push) = self.room_push(p, r) {
             return push;
+        }
+        // inside the train there is nothing but the train
+        if let Some(c) = &self.cars {
+            let push = c.push_out(p, r);
+            if push != Vec2::ZERO || c.on(p).is_some() {
+                return push;
+            }
         }
         let mut out = Vec2::ZERO;
         let st = &self.st;
@@ -1145,7 +1302,20 @@ impl WorldQuery for IslandWorld<'_> {
                 out += n * (r - d);
             }
         }
-        if let Some(props) = PROPS.get() {
+        for &i in st.shelf_cells.at(q) {
+            let (shape, bottom, top) = &st.shelves[i as usize];
+            if p.y >= top - 0.02 || p.y + 1.7 < *bottom {
+                continue;
+            }
+            let (d, n) = shape.sdf(q + out);
+            if d < r {
+                out += n * (r - d);
+            }
+        }
+        if let Some(face) = &st.face {
+            out.y += face.push(Vec3::new(p.x + out.x, p.y, p.z + out.y), r);
+        }
+        if let Some(props) = PROPS.get().filter(|_| self.shared) {
             for &i in props.cells.at(q) {
                 let (c, rad, bottom, top, walk) = props.items[i as usize];
                 // a rock's dome is a floor: only the part below the rim pushes
@@ -1164,51 +1334,30 @@ impl WorldQuery for IslandWorld<'_> {
     }
 
     fn ground_below(&self, p: Vec3) -> f32 {
-        if let Some(f) = self.room_floor(p) {
-            return f;
+        let g = self.floor_below(p);
+        if let Some(f) = self.cars.as_ref().and_then(|c| c.floor_below(p)) {
+            return g.max(f);
         }
-        let q = v2(p);
-        let st = &self.st;
-        let lim = p.y + 0.05;
-        let mut g = self.lay.h(p.x, p.z);
-        // the drawn road ribbon (a 0.2-0.35 m deck over the carved terrain)
-        if let Some(r) = self.road_top(p.x, p.z) {
-            if r <= lim + ROAD_STEP_UP {
-                g = g.max(r);
-            }
-        }
-        for &i in st.deck_cells.at(q) {
-            if let Some(f) = st.decks[i as usize].floor(q) {
-                if f <= lim && f > g {
-                    g = f;
-                }
-            }
-        }
-        for &i in st.solid_cells.at(q) {
-            let s = &st.solids[i as usize];
-            if s.walkable && s.top <= lim && s.top > g && s.shape.sdf(q).0 <= 0.0 {
-                g = s.top;
-            }
-        }
-        if let Some(props) = PROPS.get() {
-            for &i in props.cells.at(q) {
-                let (c, rad, bottom, top, walk) = props.items[i as usize];
-                if walk && q.distance(c) <= rad {
-                    let f = rock_dome(c, rad, bottom, top, q);
-                    if f <= lim && f > g {
-                        g = f;
-                    }
-                }
-            }
-        }
-        g
+        g.max(self.ledge_below(p).unwrap_or(g))
     }
 
     fn solid(&self, p: Vec3) -> bool {
+        if self.cave(p).is_some() {
+            return crate::cave::IslandCave::around(self.lay, p).is_some_and(|c| c.solid(p));
+        }
         if self.room_floor(p).is_some() {
             return self.push_out(p, 0.05) != Vec2::ZERO;
         }
-        self.blocked(p, 0.05) || self.ground_below(Vec3::new(p.x, p.y + 60.0, p.z)) > p.y + 0.02
+        if let Some(c) = &self.cars {
+            if c.push_out(p, 0.05) != Vec2::ZERO {
+                return true;
+            }
+            if c.on(p).is_some() {
+                return false;
+            }
+        }
+        // a ledge overhead is not matter here
+        self.blocked(p, 0.05) || self.floor_below(Vec3::new(p.x, p.y + 60.0, p.z)) > p.y + 0.02
     }
 
     fn surface(&self, x: f32, z: f32) -> Surface {
@@ -1218,6 +1367,9 @@ impl WorldQuery for IslandWorld<'_> {
             if d.floor(q).is_some_and(|f| f > self.lay.h(x, z) + 0.3) {
                 return d.surface;
             }
+        }
+        if self.lay.skatepark.as_ref().and_then(|g| g.lip(x, z)).is_some_and(|d| d < 4.0) {
+            return Surface::Asphalt;
         }
         let m = self.lay.masks(x, z);
         let h = self.lay.h(x, z);
@@ -1275,6 +1427,10 @@ impl WorldQuery for IslandWorld<'_> {
     }
 
     fn water_at(&self, p: Vec3, t: f32) -> Option<WaterSample> {
+        if self.cave(p).is_some() {
+            let level = crate::cave::IslandCave::around(self.lay, p)?.water(p)?;
+            return Some(WaterSample { height: level, normal: Vec3::Y, flow: Vec2::ZERO, breaking: 0.0 });
+        }
         if self.room_floor(p).is_some() {
             return None;
         }
@@ -1394,6 +1550,13 @@ fn build_skate_spot(lay: &Layout) -> SkateSpot {
     for (pts, r) in crate::town::plaza_grind_lines(lay) {
         names.push(if pts.len() > 2 { "fountain rim" } else { "plaza bench" });
         rails.push(GrindRail::polyline(pts, r, 0.45));
+    }
+
+    if let Some(park) = lay.skatepark.as_ref() {
+        for r in park.rails() {
+            rails.push(r);
+            names.push("skate park");
+        }
     }
 
     // ---- the spot: widest free plaza sector, between the fountain and the benches

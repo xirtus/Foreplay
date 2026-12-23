@@ -24,11 +24,7 @@ pub const MIN_OCEAN_DEPTH_M: f32 = 0.6;
 
 #[inline]
 fn sanitize_f32(value: f32, fallback: f32) -> f32 {
-    if value.is_finite() {
-        value
-    } else {
-        fallback
-    }
+    if value.is_finite() { value } else { fallback }
 }
 
 #[inline]
@@ -354,7 +350,8 @@ impl OceanAnimalSchool {
                     let patrol_target = Vec3::new(
                         self.config.domain_center_xz.x
                             + (self.config.domain_half_extents_xz.x * 0.55) * t.sin(),
-                        (self.config.water_surface_y - 18.0).clamp(min_seabed_y + 2.0, max_submerged_y - 4.0),
+                        (self.config.water_surface_y - 18.0)
+                            .clamp(min_seabed_y + 2.0, max_submerged_y - 4.0),
                         self.config.domain_center_xz.y
                             + (self.config.domain_half_extents_xz.y * 0.45) * (2.0 * t).sin(),
                     );
@@ -370,7 +367,8 @@ impl OceanAnimalSchool {
                 let safe_dist = obs.radius + self.config.obstacle_margin;
                 if dist < safe_dist {
                     let push_dir = safe_normalize_or(away, Vec3::Y);
-                    let strength = ((safe_dist - dist) / self.config.obstacle_margin.max(0.1)) * 14.0;
+                    let strength =
+                        ((safe_dist - dist) / self.config.obstacle_margin.max(0.1)) * 14.0;
                     accel += push_dir * strength;
                 }
             }
@@ -695,7 +693,8 @@ impl SkyFlockSystem {
             } else {
                 1.0 + scatter_intensity * 1.8
             };
-            bird.wing_flap_phase = wrap_tau(bird.wing_flap_phase + dt * TAU * base_flap_hz * flap_mult);
+            bird.wing_flap_phase =
+                wrap_tau(bird.wing_flap_phase + dt * TAU * base_flap_hz * flap_mult);
 
             let bank_rad = (tangent_dir.dot(safe_normalize_or(bird.velocity, Vec3::Z)) * 0.32)
                 .clamp(-0.55, 0.55);
@@ -793,7 +792,14 @@ impl EyeLeadController {
     }
 
     /// Advances eye and head tracking, returning `(eye_in_head_yaw, eye_in_head_pitch)`.
-    pub fn step(&mut self, dt: f32, eye_slew: f32, head_slew: f32, max_eye_yaw: f32, max_eye_pitch: f32) -> (f32, f32) {
+    pub fn step(
+        &mut self,
+        dt: f32,
+        eye_slew: f32,
+        head_slew: f32,
+        max_eye_yaw: f32,
+        max_eye_pitch: f32,
+    ) -> (f32, f32) {
         let eye_step = sanitize_f32(eye_slew, 14.0).max(0.1) * dt;
         let head_step = sanitize_f32(head_slew, 3.2).max(0.1) * dt;
 
@@ -808,7 +814,8 @@ impl EyeLeadController {
         self.head_pitch_rad += dp_head;
 
         let eye_yaw = (self.gaze_yaw_rad - self.head_yaw_rad).clamp(-max_eye_yaw, max_eye_yaw);
-        let eye_pitch = (self.gaze_pitch_rad - self.head_pitch_rad).clamp(-max_eye_pitch, max_eye_pitch);
+        let eye_pitch =
+            (self.gaze_pitch_rad - self.head_pitch_rad).clamp(-max_eye_pitch, max_eye_pitch);
         (eye_yaw, eye_pitch)
     }
 }
@@ -867,7 +874,9 @@ impl NpcEyeMicroGaze {
             );
         }
         let saccade_alpha = (dt * 28.0).clamp(0.0, 1.0);
-        self.saccade_current = self.saccade_current.lerp(self.saccade_target, saccade_alpha);
+        self.saccade_current = self
+            .saccade_current
+            .lerp(self.saccade_target, saccade_alpha);
 
         // 2. Blink envelope (0.0 open -> 1.0 closed -> 0.0 open)
         let blink_dur = self.config.blink_duration_secs.max(0.04);
@@ -900,9 +909,9 @@ impl NpcEyeMicroGaze {
         let log_lux = (lux + 1.0).log10();
         let target_dilation = (1.0 - (log_lux / 4.5)).clamp(0.08, 1.0);
         let pupil_alpha = (dt * 4.0).clamp(0.0, 1.0);
-        self.pupil_dilation_01 =
-            (self.pupil_dilation_01 + (target_dilation - self.pupil_dilation_01) * pupil_alpha)
-                .clamp(0.0, 1.0);
+        self.pupil_dilation_01 = (self.pupil_dilation_01
+            + (target_dilation - self.pupil_dilation_01) * pupil_alpha)
+            .clamp(0.0, 1.0);
 
         // 4. Head-turn eye-lead
         let (eye_yaw, eye_pitch) = self.eye_lead.step(
@@ -930,7 +939,9 @@ impl NpcEyeMicroGaze {
 // ============================================================================
 
 /// Intensity-curve pacing phase (`director` REA).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub enum DirectorPacingPhase {
     #[default]
     Calm,
@@ -940,7 +951,9 @@ pub enum DirectorPacingPhase {
 }
 
 /// Pedestrian crowd LOD tier (`crowdsim` REA).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub enum CrowdRingLod {
     #[default]
     FullSkeletal,
@@ -1014,8 +1027,8 @@ impl StaminaModulator {
         let beats_per_sec = self.heartbeat_bpm / 60.0;
         self.heartbeat_phase = (self.heartbeat_phase + dt * beats_per_sec).rem_euclid(1.0);
         // Sharp systolic pulse peak near phase = 0.1
-        self.heartbeat_pulse_01 = ((-((self.heartbeat_phase - 0.12) * 10.0).powi(2)).exp())
-            * (0.25 + 0.75 * fatigue);
+        self.heartbeat_pulse_01 =
+            ((-((self.heartbeat_phase - 0.12) * 10.0).powi(2)).exp()) * (0.25 + 0.75 * fatigue);
     }
 }
 
@@ -1119,7 +1132,8 @@ impl DynamicEncounterDirector {
 
         self.phase_elapsed_secs += dt;
         let alpha = (dt * 1.8).clamp(0.0, 1.0);
-        self.intensity_01 = (self.intensity_01 + (threat - self.intensity_01) * alpha).clamp(0.0, 1.0);
+        self.intensity_01 =
+            (self.intensity_01 + (threat - self.intensity_01) * alpha).clamp(0.0, 1.0);
 
         match self.phase {
             DirectorPacingPhase::Calm => {
@@ -1350,12 +1364,30 @@ mod tests {
         for _ in 0..300 {
             snap = dir.step(0.02, 0.85, true);
         }
-        assert!(snap.is_exhausted, "continuous sprinting should exhaust stamina");
-        assert!(snap.heartbeat_bpm > 110.0, "exhaustion + peak should elevate BPM");
-        assert_eq!(dir.crowd_ring.classify_distance(10.0), CrowdRingLod::FullSkeletal);
-        assert_eq!(dir.crowd_ring.classify_distance(30.0), CrowdRingLod::ThrottledAnim);
-        assert_eq!(dir.crowd_ring.classify_distance(80.0), CrowdRingLod::ImpostorProxy);
-        assert_eq!(dir.crowd_ring.classify_distance(150.0), CrowdRingLod::Culled);
+        assert!(
+            snap.is_exhausted,
+            "continuous sprinting should exhaust stamina"
+        );
+        assert!(
+            snap.heartbeat_bpm > 110.0,
+            "exhaustion + peak should elevate BPM"
+        );
+        assert_eq!(
+            dir.crowd_ring.classify_distance(10.0),
+            CrowdRingLod::FullSkeletal
+        );
+        assert_eq!(
+            dir.crowd_ring.classify_distance(30.0),
+            CrowdRingLod::ThrottledAnim
+        );
+        assert_eq!(
+            dir.crowd_ring.classify_distance(80.0),
+            CrowdRingLod::ImpostorProxy
+        );
+        assert_eq!(
+            dir.crowd_ring.classify_distance(150.0),
+            CrowdRingLod::Culled
+        );
     }
 
     #[test]

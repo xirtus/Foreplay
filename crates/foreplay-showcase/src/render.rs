@@ -26,6 +26,9 @@ const SHADOW_SIZE: u32 = 4096;
 /// brighter mid-tone, so scale them once here.
 const EXPOSURE_AGX: f32 = 0.80;
 
+/// Near plane of every view (m, reverse-Z, no far plane).
+const NEAR: f32 = 0.25;
+
 /// One camera view.
 #[derive(Clone, Debug)]
 pub struct View {
@@ -141,6 +144,9 @@ const DEFORM_SIZE: f32 = 24.0;
 const DEFORM_SNAP: f32 = 4.0;
 /// Cells per side of the deform buffer (the field's own grid).
 const DEFORM_RES: usize = 256;
+/// Rows for the player's veins behind the ground marks (skin.wgsl `SKIN_VEINS`):
+/// one buffer, because some devices allow very few.
+const VEIN_ROWS: usize = 32768;
 
 /// Light points from every emissive (`mat::EMISSIVE`) vertex cluster of the
 /// static scene and the instanced props (street lamps, wall lanterns, the
@@ -265,6 +271,26 @@ struct GpuMesh {
     vb: wgpu::Buffer,
     ib: wgpu::Buffer,
     count: u32,
+}
+
+struct DrawnGround {
+    origin: Vec2,
+    cell: f32,
+    nx: usize,
+    height: Vec<f32>,
+}
+
+impl DrawnGround {
+    /// Lowest corner of the cell at this place: the drawn triangles are never below it.
+    fn low(&self, x: f32, z: f32) -> f32 {
+        let q = (Vec2::new(x, z) - self.origin) / self.cell;
+        let (i, j) = (q.x.floor(), q.y.floor());
+        if i < 0.0 || j < 0.0 || i as usize + 1 >= self.nx || (j as usize + 2) * self.nx > self.height.len() {
+            return f32::NEG_INFINITY;
+        }
+        let k = j as usize * self.nx + i as usize;
+        self.height[k].min(self.height[k + 1]).min(self.height[k + self.nx]).min(self.height[k + self.nx + 1])
+    }
 }
 
 struct GpuSet {
@@ -513,11 +539,26 @@ pub struct Renderer {
     glass: GpuMesh,
     inland_water: GpuMesh,
     sets: Vec<GpuSet>,
+    /// Heights of the drawn ground, for the skyline; `FP_SKYLINE=1` skips what hills hide.
+    ground: DrawnGround,
+    skyline: bool,
     identity_inst: wgpu::Buffer,
     tunnel: [f32; 4],
     tunnel2: [f32; 4],
     domes: [[f32; 4]; 2],
     falls_fx: Option<crate::falls_fx::FallsFx>,
+    /// Tryst step 1: Iguazu draws the falls' spray in this frame (the clumps and long strands).
+    /// (In a cell: the frame is encoded through a shared borrow.)
+    /// Loose drops of the clear falls, made the first time they are chosen.
+    clear_drops: Option<std::cell::RefCell<foreplay_tryst::falls::FallsRenderer>>,
+    /// The simulated falls, likewise.
+    thread_falls: Option<std::cell::RefCell<foreplay_tryst::falls::FallsRenderer>>,
+    tryst_spray: Option<std::cell::RefCell<crate::tryst::TrystSpray>>,
+    tryst_floor: Option<std::cell::RefCell<crate::tryst_floor::TrystFloor>>,
+    /// What the player chose; the parts above are made when first chosen.
+    graphics: crate::settings::GraphicsSettings,
+    tryst_ground: iguazu::HeightField,
+    tryst_common: String,
     pool_center: Vec3,
     bg_ocean: wgpu::BindGroup,
     post_mod: wgpu::ShaderModule,
@@ -527,6 +568,8 @@ pub struct Renderer {
     out_cache: Vec<(u32, u32, Arc<wgpu::Texture>)>,
     sea_cache: Option<([i32; 4], GpuMesh)>,
     dyn_cache: DynCache,
+    /// Turns the finished frame to the newest mouse sample; `None` until a host asks.
+    pub late_look: Option<crate::late_look::LateLook>,
     hud: Option<crate::play::hud::HudRenderer>,
     tex_bgl: wgpu::BindGroupLayout,
     tex_cache: TexCache,
@@ -555,8 +598,11 @@ pub struct Renderer {
     /// Ground marks to press in on the next frame (`PlayFrame::ground_stamps`).
     pub ground_stamps: Vec<GroundStamp>,
     alive_lamps: Vec<[f32; 4]>,
+    caves: Vec<Arc<crate::cave::IslandCave>>,
     deform: Option<foreplay_render::mst_ground_system::GroundDeformField>,
     deform_buf: wgpu::Buffer,
+    /// The veins in `deform_buf`.
+    veins: Option<crate::play::skin::VeinTable>,
     deform_t: Option<f32>,
     deform_sent: f32,
 }
@@ -585,7 +631,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
         // fixed-function visibility-buffer raster: needs `enable primitive_index;` first
         return format!("enable primitive_index;\n{}\n{}", shader_src("scene", lay), src("visbuf_indexed.wgsl", include_str!("shaders/visbuf_indexed.wgsl")));
     }
-    let common = src("common.wgsl", include_str!("shaders/common.wgsl"));
+    let common = src("common.wgsl", include_str!("shaders/common.wgsl")) + &crate::cave::IslandCave::wgsl(&crate::cave::IslandCave::all(lay));
     // footprint of the tiered boulder cascade (its ledges shade as wet mossy rock)
     let c = &lay.cascade;
     let cas = format!(
@@ -603,14 +649,17 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
             let gf = foreplay_render::mst_ground_system::ground_foliage_bindings_wgsl(1, 2);
             let motion = foreplay_render::mst_ground_system::GROUND_FOLIAGE_MOTION_WGSL;
             return format!(
-                "{common}\n{cas}\n{}\n{gf}\n{motion}\n{}\n{}",
-                src("scene.wgsl", include_str!("shaders/scene.wgsl")),
+                "{common}\n{cas}\n{}\n{}\n{}\n{gf}\n{motion}\n{}\n{}",
+                foreplay_quarry::ROCK_LOOK_WGSL,
+                foreplay_caves::CAVE_LOOK_WGSL.to_owned() + foreplay_wetness::WET_LOOK_WGSL,
+                src("scene.wgsl", concat!(include_str!("shaders/scene.wgsl"), "\n", include_str!("shaders/skin.wgsl"))),
                 src("grass.wgsl", include_str!("shaders/grass.wgsl")),
                 src("visbuf.wgsl", include_str!("shaders/visbuf.wgsl"))
             );
         }
+        "common" => String::new(),
         "water" => src("water.wgsl", include_str!("shaders/water.wgsl")),
-        "textured" => src("textured.wgsl", include_str!("shaders/textured.wgsl")),
+        "textured" => foreplay_rail::look::pile_wgsl() + &src("textured.wgsl", include_str!("shaders/textured.wgsl")),
         _ => format!("{}\n{}", src("post.wgsl", include_str!("shaders/post.wgsl")), src("grade.wgsl", include_str!("shaders/grade.wgsl"))),
     };
     format!("{common}\n{cas}\n{body}")
@@ -1149,9 +1198,11 @@ impl Renderer {
             for i in 0..nx {
                 let (gi, gj) = (i * step, j * step);
                 let w = lay.height.world(gi, gj);
-                tv.push([w.x, lay.height.data[lay.height.idx(gi, gj)], w.y]);
+                tv.push([w.x, lay.cascade.drawn_ground(w.x, w.y, &|x, z| lay.h(x, z)), w.y]);
             }
         }
+        let mut ground = DrawnGround { origin: lay.height.world(0, 0), cell: CELL * step as f32, nx, height: tv.iter().map(|v| v[1]).collect() };
+        let caves = crate::cave::IslandCave::all(lay);
         let mut ti: Vec<u32> = Vec::with_capacity((nx - 1) * (nz - 1) * 6);
         for j in 0..nz - 1 {
             for i in 0..nx - 1 {
@@ -1159,6 +1210,14 @@ impl Renderer {
                 let b = a + 1;
                 let c = a + nx as u32;
                 let d = c + 1;
+                let w = lay.height.world(i * step, j * step);
+                if let Some(cave) = caves.iter().find(|c| c.cuts(w, CELL * step as f32)) {
+                    // a cave's mouth: redraw this square finely, without the hole
+                    cave.trim(lay, w, CELL * step as f32, &mut tv, &mut ti);
+                    // one can see in there: this square hides nothing
+                    ground.height[j * nx + i] = f32::NEG_INFINITY;
+                    continue;
+                }
                 ti.extend_from_slice(&[a, c, b, b, c, d]);
             }
         }
@@ -1244,6 +1303,7 @@ impl Renderer {
                 None
             }
         };
+        let tryst_ground = crate::tryst::height_field(lay, falls_fx.as_ref().map_or(&[], |fx| fx.emitters()));
         let bg_ocean = sea_ocean.bind_group(&device);
         // [alive] footprints / tyre ruts around the camera
         let deform = foreplay_render::mst_ground_system::GroundDeformField::new(&device, &queue, [-DEFORM_SIZE * 0.5, -DEFORM_SIZE * 0.5], [DEFORM_SIZE, DEFORM_SIZE]);
@@ -1251,6 +1311,13 @@ impl Renderer {
         final_pipes.insert(OUT, p_final);
         Self {
             falls_fx,
+            clear_drops: None,
+            thread_falls: None,
+            tryst_spray: None,
+            tryst_floor: None,
+            graphics: crate::settings::GraphicsSettings::default(),
+            tryst_ground,
+            tryst_common: shader_src("common", lay),
             pool_center: lay.pool_center,
             bg_ocean,
             post_mod,
@@ -1260,6 +1327,7 @@ impl Renderer {
             out_cache: Vec::new(),
             sea_cache: None,
             dyn_cache: DynCache::default(),
+            late_look: None,
             hud: None,
             tex_bgl,
             tex_cache: TexCache::default(),
@@ -1276,7 +1344,9 @@ impl Renderer {
             env: Env::default(),
             ground_stamps: Vec::new(),
             alive_lamps: alive_lamp_lights(scene),
-            deform_buf: device.create_buffer(&wgpu::BufferDescriptor { label: Some("alive deform cells"), size: (DEFORM_RES * DEFORM_RES * 16) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+            caves,
+            veins: None,
+            deform_buf: device.create_buffer(&wgpu::BufferDescriptor { label: Some("alive deform cells"), size: ((DEFORM_RES * DEFORM_RES + VEIN_ROWS) * 16) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
             deform: Some(deform),
             deform_t: None,
             deform_sent: f32::NEG_INFINITY,
@@ -1325,6 +1395,8 @@ impl Renderer {
             glass,
             inland_water,
             sets,
+            ground,
+            skyline: std::env::var("FP_SKYLINE").is_ok_and(|v| v != "0"),
             identity_inst,
             tunnel: [t.center.x, t.center.y, t.rx, t.rz],
             tunnel2: [t.y, t.radius - 0.15, t.dome_radius - 0.3, 0.0],
@@ -1349,6 +1421,59 @@ impl Renderer {
 
     fn main_bg(&self, shadow: &wgpu::TextureView, scene: &wgpu::TextureView, scene_depth: &wgpu::TextureView) -> wgpu::BindGroup {
         self.main_bg_with(&self.globals, shadow, scene, scene_depth)
+    }
+
+    /// What the picture is drawn with now.
+    #[must_use]
+    pub fn graphics(&self) -> crate::settings::GraphicsSettings {
+        self.graphics
+    }
+
+    /// Changes the picture from the next frame on. A part chosen for the first time is made here,
+    /// which takes a moment; if it can't be made, the picture stays with the part it has.
+    pub fn set_graphics(&mut self, want: crate::settings::GraphicsSettings) {
+        use crate::settings::{Falls, Floor};
+        if want == self.graphics {
+            return;
+        }
+        if !want.falls.neptune() && self.tryst_spray.is_none() {
+            if let Some(fx) = &self.falls_fx {
+                match crate::tryst::TrystSpray::new(&self.device, &self.queue, &self.tryst_ground, fx.emitters(), &fx.lips) {
+                    Ok(t) => self.tryst_spray = Some(std::cell::RefCell::new(t)),
+                    Err(e) => eprintln!("[render] Tryst falls unavailable ({e})"),
+                }
+            }
+        }
+        if let Some(t) = &self.tryst_spray {
+            t.borrow_mut().choose(want.falls, want.spray);
+        }
+        if let Some(fx) = &mut self.falls_fx {
+            fx.set_spray(want.spray);
+            fx.set_clear(matches!(want.falls, Falls::Clear | Falls::Threads), want.falls == Falls::Threads);
+            if want.falls == Falls::Threads {
+                let threads = self.thread_falls.get_or_insert_with(|| std::cell::RefCell::new(crate::tryst::threads(&self.device, &self.queue, &fx.lips)));
+                threads.get_mut().look.drops = crate::tryst::clear_drop_count(want.spray) / 2;
+            }
+            if want.falls == Falls::Clear {
+                let drops = self.clear_drops.get_or_insert_with(|| std::cell::RefCell::new(crate::tryst::clear_drops(&self.device, &self.queue, &fx.lips)));
+                drops.get_mut().look.drops = crate::tryst::clear_drop_count(want.spray);
+            }
+        }
+        if want.floor == Floor::Full && self.tryst_floor.is_none() {
+            match crate::tryst_floor::TrystFloor::new(&self.device, &self.queue, &self.bgl, &self.tryst_common) {
+                Ok(f) => self.tryst_floor = Some(std::cell::RefCell::new(f)),
+                Err(e) => eprintln!("[render] Tryst forest floor unavailable ({e})"),
+            }
+        }
+        if let Some(gr) = &mut self.grass {
+            let own = want.floor == Floor::Simple || self.tryst_floor.is_none();
+            if gr.field.own_ferns != own {
+                gr.field.own_ferns = own;
+                // ferns already scattered around the eye go, or come back
+                gr.stream = crate::grassfield::GrassStream::new();
+            }
+        }
+        self.graphics = want;
     }
 
     fn main_bg_with(&self, globals: &wgpu::Buffer, shadow: &wgpu::TextureView, scene: &wgpu::TextureView, scene_depth: &wgpu::TextureView) -> wgpu::BindGroup {
@@ -1501,8 +1626,34 @@ impl Renderer {
         let draws = self.prepare_dyn(&frame.draws, &frame.textured);
         self.trample.clone_from(&frame.trample);
         self.env = frame.env;
+        if let Some(v) = frame.veins.as_ref().filter(|v| v.len() <= VEIN_ROWS && self.veins.as_ref().is_none_or(|old| !Arc::ptr_eq(old, v))) {
+            self.queue.write_buffer(&self.deform_buf, (DEFORM_RES * DEFORM_RES * 16) as u64, bytemuck::cast_slice(v));
+            self.veins = Some(v.clone());
+        }
         self.ground_stamps.clone_from(&frame.ground_stamps);
-        let mut enc = self.encode_frame(&frame.view, iw, ih, true, &frame.draws, &frame.textured, overlays, target.view, target.format);
+        // late look: draw a little wider, turn the result to the newest mouse sample
+        let late = self.late_look.as_mut().filter(|l| l.view.is_some()).map(|l| l.color(&self.device, target.width, target.height, target.format));
+        let mut view = frame.view.clone();
+        if late.is_some() {
+            view.fov_deg = crate::late_look::widened(view.fov_deg);
+        }
+        let mut enc = self.encode_frame(&view, iw, ih, true, &frame.draws, &frame.textured, overlays, late.as_ref().unwrap_or(target.view), target.format);
+        if late.is_some() {
+            let depth = self.targets(iw, ih);
+            if let Some(l) = &mut self.late_look {
+                let shot = crate::late_look::Shot {
+                    eye: view.eye,
+                    target: view.target,
+                    fov_deg: frame.view.fov_deg,
+                    aspect: iw as f32 / ih as f32,
+                    near: NEAR,
+                    depth: &depth.v_depth,
+                    out: target.view,
+                    format: target.format,
+                };
+                l.encode(&self.device, &self.queue, &mut enc, &shot);
+            }
+        }
         let hud = self.hud.get_or_insert_with(|| crate::play::hud::HudRenderer::new(&self.device, &self.queue));
         hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud);
         self.queue.submit([enc.finish()]);
@@ -1868,7 +2019,7 @@ impl Renderer {
 
         // ---- camera
         let aspect = iw as f32 / ih as f32;
-        let near = 0.25;
+        let near = NEAR;
         let proj = Mat4::perspective_infinite_reverse_rh(view.fov_deg.to_radians(), aspect, near);
         let viewm = Mat4::look_at_rh(view.eye, view.target, Vec3::Y);
         let vp = proj * viewm;
@@ -1895,15 +2046,25 @@ impl Renderer {
         let shadow_near = near_proj * near_view;
         // the near map only pays off when it is much finer than the wide one
         // and only when it lands near the ground (aerials keep the wide map)
-        let (lamps, lamp_n) = alive_pick_lamps(&this.alive_lamps, view.eye, fwd, env.night.max(env.flash * 0.0), &env.point_lights);
-        let near_on = near_r < r * 0.75 && near_center.y - view.shadow_center.y.max(0.0) < near_r * 0.8 && std::env::var("POST_NO_NEAR").is_err();
+        // in the cave its own lamps light whatever moves there, day and night
+        let mut close: Vec<[f32; 4]> = env.point_lights.to_vec();
+        if let Some(cave) = this.caves.iter().find(|c| c.inside(view.eye)) {
+            close.extend(cave.lamp_lights(view.eye));
+        }
+        let (lamps, lamp_n) = alive_pick_lamps(&this.alive_lamps, view.eye, fwd, env.night.max(env.flash * 0.0), &close);
+        let near_on = near_r < r * 0.75 && near_center.y - view.shadow_center.y.max(0.0) < near_r * 0.8 && this.graphics.fine_shadows && std::env::var("POST_NO_NEAR").is_err();
+        // Tryst: the eye opens up under trees
+        let woods_eye = match &this.grass {
+            Some(gr) if this.graphics.bright_woods => crate::tryst_floor::eye_in_woods(&gr.field, view.eye, fwd),
+            _ => 1.0,
+        };
         let g = Globals {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: vp.inverse().to_cols_array_2d(),
             shadow_mat: shadow_mat.to_cols_array_2d(),
             cam_pos: view.eye.extend(view.time).to_array(),
             sun_dir: sun.extend(env.sun_intensity).to_array(),
-            sun_color: env.sun_color.extend(view.exposure * EXPOSURE_AGX * env.exposure).to_array(),
+            sun_color: env.sun_color.extend(view.exposure * EXPOSURE_AGX * env.exposure * woods_eye).to_array(),
             screen: [iw as f32, ih as f32, 1.0 / iw as f32, 1.0 / ih as f32],
             params: [near, 0.00006, env.cloud_cover, (env.wind.length() / GRASS_WIND.length()).clamp(0.3, 4.0)],
             tunnel: this.tunnel,
@@ -1915,7 +2076,7 @@ impl Renderer {
             shadow_near: shadow_near.to_cols_array_2d(),
             // depth bias in NDC: ~2.5 texels of the near map, wide map as before
             cascade: [near_texel, near_texel * 2.5 / (near_back + near_r * 3.0), 0.0004, if near_on { 1.0 } else { 0.0 }],
-            post: if std::env::var("POST_NO_AO").is_ok() { [0.0, 0.0, 0.0, 0.55] } else { [1.0, 1.0, 0.35, 0.55] },
+            post: if !this.graphics.corner_shade || std::env::var("POST_NO_AO").is_ok() { [0.0, 0.0, 0.0, 0.55] } else { [1.0, 1.0, 0.35, 0.55] },
             lens: [0.0012, 0.14, 0.006, 0.13],
             atmo: [0.00008 * env.fog, 0.000055 * env.fog, env.cloud_boost, 0.05],
             alive: [
@@ -1941,6 +2102,10 @@ impl Renderer {
             let fr = foreplay_render::pipeline::Frustum::from_view_projection(&fvp);
             foreplay_render::gpu_foliage_cull::GpuCullUniforms::from_frustum(&fr, view.eye, 0, Vec3::ZERO, view.time)
         };
+        let sky_t = std::time::Instant::now();
+        let skyline = if this.skyline { foreplay_tryst::skyline::Skyline::look(view.eye, 2600.0, |x, z| this.ground.low(x, z)) } else { Default::default() };
+        let sky_t = sky_t.elapsed();
+        let mut hidden = [0usize; 4];
         for (k, s) in this.sets.iter().enumerate() {
             let mut vis: Vec<InstanceRaw> = Vec::new();
             let mut shadow: Vec<InstanceRaw> = Vec::new();
@@ -1958,7 +2123,14 @@ impl Renderer {
                     None => dist < s.max_dist + rad && (dist < rad * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_half.acos() + (rad / dist).min(1.0).asin()).min(3.1).cos()),
                 };
                 if in_view {
-                    vis.push(raw);
+                    hidden[0] += 1;
+                    hidden[1] += s.mesh.count as usize / 3;
+                    if skyline.hides(inst.pos, rad) {
+                        hidden[2] += 1;
+                        hidden[3] += s.mesh.count as usize / 3;
+                    } else {
+                        vis.push(raw);
+                    }
                 }
                 if s.casts_shadow && Vec2::new(inst.pos.x - view.shadow_center.x, inst.pos.z - view.shadow_center.z).length() < r + rad && dist < s.max_dist.min(r * 2.5) {
                     shadow.push(raw);
@@ -1981,10 +2153,15 @@ impl Renderer {
             }
         }
 
+        if this.skyline && std::env::var("FP_TRYST_LOG").is_ok() {
+            eprintln!("[skyline] {}: {} of {} things hidden, {} of {} triangles, skyline {sky_t:?}", view.name, hidden[2], hidden[0], hidden[3], hidden[1]);
+        }
         let t_cull = tp.elapsed();
         // live play skips the (per-view warmed) FluidFlux falls when they are far away
-        let falls_near = !live || Vec2::new(view.eye.x - this.pool_center.x, view.eye.z - this.pool_center.z).length() < FALLS_LIVE_RADIUS;
-        let falls_frame = this.falls_fx.as_ref().filter(|_| falls_near).map(|fx| {
+        // FALLS_DRY leaves the water out, to look at the rock behind it
+        let falls_near = (!live || Vec2::new(view.eye.x - this.pool_center.x, view.eye.z - this.pool_center.z).length() < FALLS_LIVE_RADIUS) && std::env::var_os("FALLS_DRY").is_none();
+        let new_falls = this.tryst_spray.as_ref().filter(|_| falls_near && !this.graphics.falls.neptune());
+        let falls_frame = this.falls_fx.as_ref().filter(|_| falls_near && new_falls.is_none()).map(|fx| {
             let t0 = std::time::Instant::now();
             let ff = fx.prepare(&this.device, &this.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, &t.v_depth, (&this.shadow_layers[0], &this.sampler_shadow, shadow_mat));
             if !live {
@@ -1993,6 +2170,42 @@ impl Renderer {
             (fx, ff)
         });
         let mut enc = this.device.create_command_encoder(&Default::default());
+        let clear_drops = match this.graphics.falls {
+            crate::settings::Falls::Clear => this.clear_drops.as_ref(),
+            crate::settings::Falls::Threads => this.thread_falls.as_ref(),
+            _ => None,
+        }
+        .filter(|_| falls_frame.is_some());
+        if let Some(d) = clear_drops {
+            let frame = crate::tryst::frame(viewm, proj, view.eye, view.fov_deg, iw, ih, near, &env, view.time);
+            let sun = foreplay_tryst::falls::SunMap { depth: &this.shadow_layers[0], sampler: &this.sampler_shadow, matrix: shadow_mat, bias: 0.0015 };
+            d.borrow_mut().prepare(&this.device, &this.queue, &frame, &t.v_depth, Some(sun), Some(&t.v_hdr));
+        }
+        // Tryst: one frame (Fernbank's camera, depth and light) handed to Iguazu
+        {
+            if let Some(mut ts) = new_falls.map(std::cell::RefCell::borrow_mut) {
+                let frame = ts.frame(viewm, proj, view.eye, view.fov_deg, iw, ih, near, &env, view.time);
+                let sun = foreplay_tryst::falls::SunMap { depth: &this.shadow_layers[0], sampler: &this.sampler_shadow, matrix: shadow_mat, bias: 0.0015 };
+                ts.prepare(&this.device, &this.queue, &frame, &t.v_depth, sun, &t.v_hdr);
+                ts.simulate(&this.device, &this.queue, &mut enc, &frame, live);
+                if !live && std::env::var_os("FP_TRYST_LOG").is_some() {
+                    this.queue.submit(Some(std::mem::replace(&mut enc, this.device.create_command_encoder(&Default::default())).finish()));
+                    eprintln!("[tryst] live drops, mist: {:?}", ts.live_counts(&this.device, &this.queue));
+                }
+            }
+        }
+        // Tryst: the forest floor, picked by Tessera from the same camera
+        let full_floor = this.tryst_floor.as_ref().filter(|_| this.graphics.floor == crate::settings::Floor::Full);
+        if let (Some(fl), Some(gr)) = (full_floor, &this.grass) {
+            let mut fl = fl.borrow_mut();
+            let frame = crate::tryst::frame(viewm, proj, view.eye, view.fov_deg, iw, ih, near, &env, view.time);
+            if let Err(e) = fl.prepare(&this.device, &this.queue, &mut enc, &gr.field, &frame, near_on.then_some(shadow_near)) {
+                eprintln!("[render] Tryst floor: {e}");
+            }
+            if !live {
+                eprintln!("[tryst] {} things on the forest floor", fl.count());
+            }
+        }
         if let Some(gr) = &this.grass {
             let fvp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
             let fr = foreplay_render::pipeline::Frustum::from_view_projection(&fvp);
@@ -2074,6 +2287,9 @@ impl Renderer {
                     rp.set_pipeline(&this.p_tex_shadow);
                     this.draw_tex(&mut rp, textured, Some(false), near_keep);
                 }
+                if let Some(fl) = full_floor {
+                    fl.borrow().draw_shadow(&mut rp);
+                }
             }
         }
         // ---- opaque
@@ -2118,6 +2334,11 @@ impl Renderer {
             if let Some(gr) = &this.grass {
                 rp.set_pipeline(&gr.pipeline);
                 gr.gpu.draw_with_host_pipeline(&mut rp, 1, 2);
+                rp.set_pipeline(&this.p_object);
+            }
+            if let Some(fl) = full_floor {
+                fl.borrow().draw(&mut rp, &t.bg_main);
+                rp.set_bind_group(0, &t.bg_main, &[]);
                 rp.set_pipeline(&this.p_object);
             }
             let cos_cull = (cos_half.acos() + 0.05).min(3.1);
@@ -2202,6 +2423,14 @@ impl Renderer {
         }
         // ---- Hyper GTAO/SSGI + contact shadows: hdr -> hdr2
         fullscreen(&mut enc, &t.v_hdr2, &this.p_ao, &t.bg_main, &t.bg_ao);
+        // Tryst's falls go in after the occlusion pass: it reads the rock behind the water, and
+        // would draw that rock's creases on top of the spray
+        if let Some(ts) = new_falls {
+            ts.borrow().draw(&mut enc, &t.v_hdr2, &t.v_depth);
+        }
+        if let Some(d) = clear_drops {
+            d.borrow().draw(&mut crate::tryst::falls_pass(&mut enc, &t.v_hdr2, &t.v_depth));
+        }
         // ---- underwater medium: hdr2 -> hdr
         fullscreen(&mut enc, &t.v_hdr, &this.p_medium, &t.bg_main, &t.bg_med);
         // ---- bloom

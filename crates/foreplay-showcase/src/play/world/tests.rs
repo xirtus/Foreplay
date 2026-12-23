@@ -1,4 +1,5 @@
 use super::*;
+use crate::ledge::Shelf;
 use foreplay_gameplay::{Avatar, AvatarInput, Vehicle, VehicleArchetype, VehicleInput, SIM_DT};
 
 fn lay() -> &'static Layout {
@@ -292,4 +293,249 @@ fn a_crawler_in_low_range_walks_out_over_the_exit_slab() {
     let l = f.local(Vec2::new(car.pos.x, car.pos.z));
     assert!(car.crawl.low_range && l.x > f.river_half + 10.0 && l.y.abs() < 4.0, "walked out: {l:?} {:?}", car.crawl);
     assert!(min_up > 0.9, "stayed upright: {min_up}");
+}
+
+/// Someone who walks the cave's route never leaves its floor, never meets a wall and always has
+/// headroom; the rock beside the route stops them and the pool is deep enough to swim.
+#[test]
+fn the_cave_can_be_walked() {
+    let lay = test_layout();
+    let w = IslandWorld::new(lay);
+    let cave = crate::cave::IslandCave::get(lay, crate::cave::Which::Hall);
+    let route = &cave.spec.routes[0];
+    let mut p = route[0].at;
+    p.y = w.ground_below(p + Vec3::Y);
+    let (mut inside, mut steepest) = (0, 0.0f32);
+    for leg in route.windows(2) {
+        for k in 1..=60 {
+            let q = leg[0].at.lerp(leg[1].at, k as f32 / 60.0);
+            let mut n = Vec3::new(q.x, p.y, q.z);
+            let push = w.push_out(n, 0.30);
+            n += Vec3::new(push.x, 0.0, push.y);
+            assert!(push.length() < 0.5, "pushed {push:?} at {n:?}");
+            n.y = w.ground_below(n + Vec3::Y * 0.4);
+            steepest = steepest.max((n.y - p.y).abs());
+            if w.in_cave(n + Vec3::Y * 0.1) && !cave.hole(n.x, n.z) {
+                inside += 1;
+                assert!(!w.solid(n + Vec3::Y * 1.75), "no headroom at {n:?}");
+            }
+            p = n;
+        }
+    }
+    assert!(inside > 200, "{inside}");
+    assert!(steepest < 0.4, "{steepest}");
+    // into the side of the hall
+    let r = &cave.spec.rooms[0];
+    let mut n = r.at + Vec3::Y * 0.3;
+    for _ in 0..200 {
+        n += Vec3::new(-lay.cave.into.y, 0.0, lay.cave.into.x) * -0.1;
+        let push = w.push_out(n, 0.35);
+        n += Vec3::new(push.x, 0.0, push.y);
+        n.y = w.ground_below(n + Vec3::Y * 0.4);
+    }
+    assert!(w.in_cave(n), "walked through the wall to {n:?}");
+    let pool = r.pool.unwrap();
+    let q = r.at + Vec3::new(pool.offset.x, 0.4, pool.offset.y);
+    let level = w.water_at(q, 0.0).expect("a pool").height;
+    assert!(level - w.ground_below(q) > 1.0, "{level} over {}", w.ground_below(q));
+}
+
+/// Trail Island, with the mine.
+fn trail_layout() -> &'static Layout {
+    static L: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
+    L.get_or_init(|| crate::launch::level_layout("trail-island"))
+}
+
+/// Someone walks into the hill at one end of the mine and out at the other, and into the chamber.
+/// A post and the rock beside it stop them. Fernbank Island has no mine.
+#[test]
+fn the_mine_goes_through_the_hill() {
+    use crate::cave::{IslandCave, Which};
+    assert!(test_layout().mine.is_none());
+    let lay = trail_layout();
+    let w = IslandWorld::apart(lay);
+    let mine = IslandCave::get(lay, Which::Mine);
+    let walk = |route: &[foreplay_caves::Stop]| {
+        let mut p = route[0].at;
+        p.y = w.ground_below(p + Vec3::Y);
+        let (mut inside, mut steepest) = (0.0, 0.0f32);
+        for leg in route.windows(2) {
+            let n = (leg[0].at.distance(leg[1].at) / 0.1).ceil();
+            for k in 1..=n as i32 {
+                let q = leg[0].at.lerp(leg[1].at, k as f32 / n);
+                let mut n = Vec3::new(q.x, p.y, q.z);
+                let push = w.push_out(n, 0.30);
+                n += Vec3::new(push.x, 0.0, push.y);
+                assert!(push.length() < 0.5, "pushed {push:?} at {n:?}");
+                n.y = w.ground_below(n + Vec3::Y * 0.4);
+                steepest = steepest.max((n.y - p.y).abs());
+                if w.in_cave(n + Vec3::Y * 0.1) && !mine.hole(n.x, n.z) {
+                    inside += 0.1;
+                    assert!(!w.solid(n + Vec3::Y * 1.75), "no headroom at {n:?}");
+                }
+                p = n;
+            }
+        }
+        assert!(steepest < 0.4, "{steepest}");
+        (p, inside)
+    };
+    let (end, inside) = walk(&mine.spec.routes[0]);
+    let [a, b] = lay.mine.unwrap();
+    assert!(inside > 70.0, "{inside} m under the hill");
+    assert!(Vec2::new(end.x, end.z).distance(b.foot) < 6.0 && !w.in_cave(end), "still in the hill at {end:?}");
+    let (end, _) = walk(&mine.spec.routes[1]);
+    assert!(w.in_cave(end) && end.distance(mine.spec.rooms[0].at) < 4.0, "{end:?}");
+    // the posts
+    assert!(mine.sets.len() > 30, "{} sets", mine.sets.len());
+    for s in &mine.sets {
+        for [foot, _] in s.posts {
+            let to = Vec3::new(s.cap[0].x + s.cap[1].x, 0.0, s.cap[0].z + s.cap[1].z) * 0.5;
+            let away = Vec2::new(to.x - foot.x, to.z - foot.z).normalize();
+            let mut n = Vec3::new(foot.x + away.x * 0.15, foot.y + 0.1, foot.z + away.y * 0.15);
+            for _ in 0..6 {
+                let push = w.push_out(n, 0.30);
+                n += Vec3::new(push.x, 0.0, push.y);
+            }
+            let d = Vec2::new(n.x - foot.x, n.z - foot.z).length();
+            assert!(d > s.post_radius + 0.15, "in a post at {n:?}");
+        }
+    }
+    // lanterns hang in the air, and a ray does not go through the hill
+    assert!(mine.lamps.len() > 8 && mine.lamps.iter().all(|l| mine.grid.sample(l.at) > 0.08));
+    let eye = mine.spec.routes[0][3].at + Vec3::Y * 1.5;
+    let side = Vec3::new(a.into.y, 0.0, -a.into.x);
+    assert!(mine.ray(lay, eye, side, 8.0, 0.2).is_some_and(|t| t < 2.5));
+}
+
+/// The caves read back from their files are the ones that were cooked, and a damaged file is
+/// refused.
+#[test]
+fn the_caves_survive_their_files() {
+    use crate::cave::Which;
+    survives(test_layout(), Which::Hall, test_layout().cave);
+    survives(trail_layout(), Which::Mine, trail_layout().mine.unwrap()[0]);
+}
+
+fn survives(lay: &Layout, which: crate::cave::Which, site: crate::cave::Site) {
+    let cave = crate::cave::IslandCave::load_or_cook(lay, which);
+    let dir = std::env::temp_dir().join(format!("foreplay-cave-{}-{which:?}", std::process::id()));
+    let path = dir.join("test.bin");
+    let back = cave.file_round_trip(lay, which, &path);
+    let mut bytes = std::fs::read(&path).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    std::fs::write(&path, &bytes).unwrap();
+    let damaged = cave.file_is_whole(&path);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(!damaged);
+    assert_eq!(back.grid.v, cave.grid.v);
+    assert_eq!(format!("{:?} {:?}", back.lamps, back.sets), format!("{:?} {:?}", cave.lamps, cave.sets));
+    let mut open = 0;
+    for i in 0..60 * 40 {
+        let q = site.at((i % 60) as f32 * 0.25 - 8.0, (i / 60) as f32 * 0.25 - 5.0);
+        assert_eq!(back.hole(q.x, q.y), cave.hole(q.x, q.y));
+        open += i32::from(cave.hole(q.x, q.y));
+    }
+    assert!(open > 50, "{open}");
+    let (a, b) = (cave.mesh(lay, which), back.mesh(lay, which));
+    assert_eq!(a.indices, b.indices);
+    let text = |c| crate::cave::IslandCave::wgsl(&[std::sync::Arc::new(c)]);
+    assert_eq!(text(back), text(cave));
+    for (a, b) in a.vertices.iter().zip(&b.vertices) {
+        assert_eq!((a.pos, a.mat, a.aux, a.wind), (b.pos, b.mat, b.aux, b.wind));
+        let near = |x: f32, y: f32| (x - y).abs() < 1.0e-3;
+        assert!(near(a.ao, b.ao) && a.normal.iter().zip(b.normal).all(|(x, y)| near(*x, y)));
+        assert!(a.color.iter().chain(&a.uv).zip(b.color.iter().chain(&b.uv)).all(|(x, y)| near(*x, *y)), "{a:?} {b:?}");
+    }
+}
+
+/// Shelves a player can get to from each shelf, and the next one on the shortest way to any of
+/// `ends`, without the moves in `bad`.
+fn ways_up(shelves: &[Shelf], ends: &[usize], bad: &[(usize, usize)]) -> Vec<Option<usize>> {
+    let mut next = vec![None; shelves.len()];
+    let mut line = std::collections::VecDeque::from(ends.to_vec());
+    ends.iter().for_each(|e| next[*e] = Some(*e));
+    while let Some(b) = line.pop_front() {
+        let at = shelves[b].stand();
+        for a in 0..shelves.len() {
+            if next[a].is_none() && !bad.contains(&(a, b)) && shelves[a].cuts[0].rim.distance_squared(Vec2::new(at.x, at.z)) < 120.0 && shelves[a].reaches(&shelves[b]) {
+                next[a] = Some(b);
+                line.push_back(a);
+            }
+        }
+    }
+    next
+}
+
+/// Play climbs from the foot of the escarpment to its lip with the real body: walk to the next
+/// ledge, jump when it is above.
+#[test]
+fn a_player_climbs_the_escarpment_from_foot_to_lip() {
+    let lay = crate::wild::layout(1);
+    let w = IslandWorld::apart(&lay);
+    let shelves: Vec<Shelf> = lay.shelves.iter().filter(|s| s.cliff).cloned().collect();
+    // every ledge, on the smaller walls too, carries a body with room for it
+    let free = |s: &&Shelf| {
+        let p = s.stand();
+        (w.ground_below(p + Vec3::Y * 0.1) - p.y).abs() < 0.12 && !w.blocked(p + Vec3::Y * 0.45, 0.25)
+    };
+    let (good, small) = (lay.shelves.iter().filter(free).count(), lay.shelves.len() - shelves.len());
+    eprintln!("{good} of {} ledges have room, {small} on smaller walls", lay.shelves.len());
+    assert!(good * 100 >= lay.shelves.len() * 95 && small > 500, "{good} of {}, {small}", lay.shelves.len());
+    let column = |s: &Shelf| lay.cliff.column(s.stand().x);
+    let ends: Vec<usize> = (0..shelves.len()).filter(|i| column(&shelves[*i]).is_some_and(|c| shelves[*i].stand().y > c.h_top - 1.2)).collect();
+    let mut next = ways_up(&shelves, &ends, &[]);
+    let mut bad = Vec::new();
+    let feet: Vec<usize> = (0..shelves.len()).filter(|i| column(&shelves[*i]).is_some_and(|c| shelves[*i].stand().y < c.h_bot + 1.0 && c.h_top - c.h_bot > 15.0)).collect();
+    let ways = feet.iter().filter(|i| next[**i].is_some()).count();
+    eprintln!("{} shelves, {} at the lip, {ways} of {} at the foot lead up", shelves.len(), ends.len(), feet.len());
+    assert!(ways >= 8, "{ways} of {}", feet.len());
+    // the ledge under a pair of feet
+    let under = |p: Vec3| {
+        let near = |s: &Shelf| s.cuts.iter().map(|c| c.free.lerp(c.rim, 0.5).distance(Vec2::new(p.x, p.z)) + (c.top - p.y).abs() * 4.0).fold(f32::MAX, f32::min);
+        (0..shelves.len()).map(|i| (near(&shelves[i]), i)).filter(|n| n.0 < 0.9).min_by(|a, b| a.0.total_cmp(&b.0)).map(|n| n.1)
+    };
+    let starts: Vec<usize> = feet.iter().copied().filter(|i| next[*i].is_some()).step_by((ways / 12).max(1)).collect();
+    let mut up = 0;
+    let mut log = String::new();
+    for &foot in &starts {
+        let first = shelves[foot].stand();
+        let mut a = Avatar::new(first, 0.0);
+        let Some(mut goal) = next[foot] else { continue };
+        let mut on = foot;
+        let mut tried = 0;
+        let mut done = false;
+        let mut tick = 0;
+        while tick < 120 * 150 && !done {
+            tick += 1;
+            let Some(c) = lay.cliff.column(a.pos.x) else { break };
+            done = a.grounded && a.pos.z < c.z_top - 1.5;
+            if a.grounded && tick % 30 == 0 {
+                // on the way, or fallen to another ledge
+                {
+                    let i = under(a.pos).unwrap_or(on);
+                    tried = if i == on { tried + 1 } else { 0 };
+                    if tried > 24 && next[i].is_some_and(|n| n != i) {
+                        // six seconds of standing here: a player looks for another way
+                        bad.push((i, goal));
+                        next = ways_up(&shelves, &ends, &bad);
+                        tried = 0;
+                    }
+                    on = i;
+                    goal = if next[i] == Some(i) { usize::MAX } else { next[i].unwrap_or(goal) };
+                }
+            }
+            let lip = goal == usize::MAX;
+            let at = if lip { Vec3::new(a.pos.x, c.h_top + 1.0, c.z_top - 5.0) } else { shelves[goal].stand() };
+            let d = Vec2::new(at.x - a.pos.x, at.z - a.pos.z);
+            // a jump is held to its top, and tapped again to pull up from a ledge
+            let wall = a.mode == foreplay_gameplay::AvatarMode::Climb;
+            let jump = if wall { tick % 40 < 20 } else { a.vel.y > 1.0 || (at.y > a.pos.y + 0.3 && (lip || d.length() < 3.0) && tick % 60 < 20) };
+            a.step_120hz(&AvatarInput { mv: d.normalize_or_zero() * 0.6, jump, ..Default::default() }, &w, tick as f32 * SIM_DT);
+        }
+        up += usize::from(done);
+        log += &format!("x {:.0}: from {:.1} m to {:.1} m in {:.0} s, on top: {done}, at {:.1} {:?}\n", first.x, first.y, a.pos.y, tick as f32 * SIM_DT, a.pos, a.mode);
+    }
+    eprintln!("{up} of {} climbs, {} moves given up\n{log}", starts.len(), bad.len());
+    assert!(up * 10 >= starts.len() * 9, "{up} of {}\n{log}", starts.len());
 }

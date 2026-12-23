@@ -27,10 +27,7 @@ pub enum EmbeddedPackError {
     },
 
     #[error("checksum mismatch: expected {expected:#018x}, computed {computed:#018x}")]
-    ChecksumMismatch {
-        expected: u64,
-        computed: u64,
-    },
+    ChecksumMismatch { expected: u64, computed: u64 },
 
     #[error("corrupt trailer: {0}")]
     CorruptTrailer(String),
@@ -86,7 +83,9 @@ pub fn embed_pack_trailer(base_executable_bytes: &[u8], pack_bytes: &[u8]) -> Ve
 /// - `Ok(None)` if the binary does not contain the 32-byte `FPCK...EXEC` trailer.
 /// - `Ok(Some(pack_bytes))` if a valid, checksum-verified embedded pack is present.
 /// - `Err(EmbeddedPackError)` if trailer is present but bounds or checksum are corrupt or adversarial.
-pub fn extract_embedded_pack_from_bytes(exe_bytes: &[u8]) -> Result<Option<Vec<u8>>, EmbeddedPackError> {
+pub fn extract_embedded_pack_from_bytes(
+    exe_bytes: &[u8],
+) -> Result<Option<Vec<u8>>, EmbeddedPackError> {
     if exe_bytes.len() < EMBEDDED_TRAILER_SIZE {
         return Ok(None);
     }
@@ -95,7 +94,9 @@ pub fn extract_embedded_pack_from_bytes(exe_bytes: &[u8]) -> Result<Option<Vec<u
     let trailer = &exe_bytes[trailer_start..];
 
     // Check magic prefix and suffix
-    if &trailer[0..4] != EMBEDDED_TRAILER_MAGIC_PREFIX || &trailer[28..32] != EMBEDDED_TRAILER_MAGIC_SUFFIX {
+    if &trailer[0..4] != EMBEDDED_TRAILER_MAGIC_PREFIX
+        || &trailer[28..32] != EMBEDDED_TRAILER_MAGIC_SUFFIX
+    {
         return Ok(None);
     }
 
@@ -154,8 +155,9 @@ pub fn detect_current_exe_embedded_pack() -> Result<Option<Vec<u8>>, EmbeddedPac
 
 /// Reads a file from disk and attempts to extract an embedded `.fpck` package.
 pub fn extract_embedded_pack_from_path(path: &Path) -> Result<Option<Vec<u8>>, EmbeddedPackError> {
-    let bytes = std::fs::read(path)
-        .map_err(|e| EmbeddedPackError::Io(format!("failed to read file at {}: {e}", path.display())))?;
+    let bytes = std::fs::read(path).map_err(|e| {
+        EmbeddedPackError::Io(format!("failed to read file at {}: {e}", path.display()))
+    })?;
     extract_embedded_pack_from_bytes(&bytes)
 }
 
@@ -210,7 +212,8 @@ mod tests {
 
         bad_data[trailer_start..trailer_start + 4].copy_from_slice(b"FPCK");
         // offset = u64::MAX - 10
-        bad_data[trailer_start + 4..trailer_start + 12].copy_from_slice(&(u64::MAX - 10).to_le_bytes());
+        bad_data[trailer_start + 4..trailer_start + 12]
+            .copy_from_slice(&(u64::MAX - 10).to_le_bytes());
         // len = 100
         bad_data[trailer_start + 12..trailer_start + 20].copy_from_slice(&100u64.to_le_bytes());
         // hash

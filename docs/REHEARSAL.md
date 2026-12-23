@@ -1,0 +1,81 @@
+# Rehearsal: learn from a folder of animations
+
+Rehearsal is how [Instinct](LEARNED_ANIMATION.md) gets its Muscle Memory.
+
+One command. Give it a folder; it reads every move in it, puts each one on our skeleton, measures
+it, shows what our own moves lack, and trains the network that fills in a natural body.
+
+```
+cargo run --release -p foreplay-rehearsal -- FOLDER [OUT] [--minutes 2] [--size 128] [--against OLD] [--study]
+```
+
+`OUT` (default `../rehearsal`) gets:
+
+| File | What it is |
+|---|---|
+| `report.html` | Every move as a drawing with its timing, speed and lean, and a table of what our own moves do not cover yet, worst first. Start here. |
+| `moves.tsv` | The same numbers for a script. |
+| `instinct.bin` | The trained network, for `foreplay_motion::instinct::Instinct`. |
+
+`--study` measures and does not train. `--size` is the width of the network's two layers: 128 for a
+few hundred moves, 256 for thousands. `--against old/instinct.bin` tests an earlier network on the
+same moves, so you see whether the new one is better.
+
+## What it reads
+
+- GLB, and glTF with its `.bin` beside it
+- FBX, binary and plain text, from version 7 on
+- BVH
+- Unreal `.uasset` animations as an editor project keeps them (checked with 5.3 to 5.5; the 4.x and
+  5.0 forms are written but not yet checked on a person). Nothing has to be exported and Unreal is not needed. Files packaged for a
+  game hold no such keys and are refused.
+
+One folder may mix all of these, and any skeletons: Unreal, Mixamo, Motifect, Blender rigs and most
+others are told apart by bone names and by which way the bones run. If a file has no rest pose, the
+way its bones turn is worked out from the moves. Creatures and moves that only add to another move
+are left out; the report says what was skipped and why.
+
+Packs hold many copies of one move, under other names and on other skeletons. The best copy of each
+trains, the others do not, also when they are mirrored. So no move is tested that was learned.
+
+## What may go where
+
+`OUT` must lie outside any git repository, and the tool refuses otherwise. A folder can say what is
+allowed with a `rights.txt`:
+
+```
+private                 # the whole folder: train, the result stays with us
+open     our-own/       # made by us or under an open licence: may be given away
+study    bought/pack-x  # its licence rules out training: measure only
+```
+
+Without one, files made by Mixamo are measured only (Adobe's additional Mixamo terms, section 1,
+rule out training on them) and everything else trains a private file. `instinct.bin` lists what it
+learned from and says on its first line whether it may be published.
+
+## For an agent doing the next batch
+
+1. Read the pack's licence and write `rights.txt`.
+2. Run the command. Look at the drawings: a person should look like a person in every one.
+3. Take the folder with the lowest "poses we already come near". Read its timing, speeds and leans
+   from `moves.tsv`.
+4. Write the move with our own code in `foreplay-motion`: plan hips, hands, feet and head, let
+   `Instinct::fill` find the rest, and let `comfort::Body` keep it easy on the joints. Copy no keys.
+5. Run it again. `measure::Ours` lists the poses we own; add the new move there, and the gap closes
+   in the table.
+
+## How well it works
+
+3,972 moves on 26 kinds of skeleton, read and fitted in about 10 seconds, joints within 5.0 cm on
+average (bodies differ in build). 2,262 are left without copies. After seven minutes of training on
+1,933 of them with `--size 256`, tested on the 329 others and told only where hips, hands, feet and
+head are:
+
+| Average distance from the real move | standing easy, then reaching | trained on 273 moves | trained on 1,933 |
+|---|---|---|---|
+| elbows | 11.5 cm | 6.6 cm | 4.6 cm |
+| knees | 6.3 cm | 4.3 cm | 3.3 cm |
+| shoulders | 14.8 cm | 5.4 cm | 3.6 cm |
+
+Not there yet: fingers, two people in one move, tools in the hand, animals, and timing (the network
+knows poses, not when they happen).

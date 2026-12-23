@@ -1,0 +1,26 @@
+{
+  "schema": "continuum.persistent-effect-recipe/v1",
+  "id": "continuum.ember_shell.resident.v1",
+  "seed": 1337,
+  "units": { "length": "m", "time": "s" },
+  "particle_count": 160,
+  "dt_seconds": 0.016666668,
+  "gravity_mps2": [0.0, -0.45, 0.0],
+  "damping_per_second": 0.12,
+  "trail_capacity": 8,
+  "ribbon": { "sections": 6, "size_m": 0.06 },
+  "emitter": {
+    "shape": "sphere_shell",
+    "center_m": [0.0, 0.2, 0.0],
+    "shell_radius_m": 0.85,
+    "shell_jitter": 0.12,
+    "radial_speed_mps": [0.1, 0.55],
+    "tangential_speed_mps": [0.05, 0.4],
+    "lifetime_s": [2.5, 4.5],
+    "radius_m": [0.14, 0.22],
+    "color_linear": [0.11, 0.05, 0.012],
+    "color_jitter": 0.2,
+    "emit_trail": true
+  },
+  "budget": { "particle_cap": 160, "trail_capacity": 8, "tier": "spike_not_100k" }
+}

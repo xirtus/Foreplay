@@ -26,6 +26,8 @@ pub struct LaunchOptions {
     pub script: Option<PathBuf>,
     pub capture: Option<PathBuf>,
     pub views: Vec<String>,
+    /// One of [`LEVELS`].
+    pub level: String,
     pub spawn: String,
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -34,6 +36,12 @@ pub struct LaunchOptions {
     /// Frame budget for dynamic resolution; `None` = fixed resolution.
     pub budget_ms: Option<f32>,
     pub bench_frames: u32,
+    /// Still captures: this many frames of each view at 24 a second, instead of one picture.
+    pub film_frames: u32,
+    /// The game's starting graphics (see [`crate::settings`]).
+    pub graphics: crate::settings::GraphicsSettings,
+    /// Changes to them from `--set`, such as `falls=clumps,floor=full`.
+    pub graphics_set: String,
     /// Gameplay plugins switched on (`None` = all of them).
     pub plugins: Option<Vec<String>>,
 }
@@ -45,6 +53,7 @@ impl Default for LaunchOptions {
             script: None,
             capture: None,
             views: Vec::new(),
+            level: LEVELS[0].into(),
             spawn: "plaza".into(),
             width: None,
             height: None,
@@ -52,12 +61,35 @@ impl Default for LaunchOptions {
             render_scale: 1.0,
             budget_ms: Some(1000.0 / 60.0),
             bench_frames: 0,
+            film_frames: 0,
+            graphics: Default::default(),
+            graphics_set: String::new(),
             plugins: None,
         }
     }
 }
 
 impl LaunchOptions {
+    /// Graphics for captures and scripts: the player's saved choices are left out, so pictures
+    /// come out the same everywhere.
+    pub fn fixed_graphics(&self) -> Result<crate::settings::GraphicsSettings, String> {
+        self.changed(self.graphics)
+    }
+
+    /// The settings panel for live play, with the player's saved choices.
+    pub fn live_panel(&self) -> Result<crate::settings::SettingsPanel, String> {
+        use crate::settings::{GraphicsSettings, SettingsPanel, settings_file};
+        let file = settings_file();
+        let kept = file.as_deref().and_then(GraphicsSettings::load).unwrap_or(self.graphics);
+        Ok(SettingsPanel::new(self.changed(kept)?, file))
+    }
+
+    fn changed(&self, g: crate::settings::GraphicsSettings) -> Result<crate::settings::GraphicsSettings, String> {
+        let mut g = g.with_env();
+        g.set(&self.graphics_set)?;
+        Ok(g)
+    }
+
     /// Apply command-line flags on top of `self` (unknown flags are reported and skipped).
     #[must_use]
     pub fn with_args(mut self, args: &[String]) -> Self {
@@ -73,9 +105,12 @@ impl LaunchOptions {
                 "--play" => self.play = true,
                 "--still" => self.play = false,
                 "--play-script" => { self.script = Some(PathBuf::from(val(i))); i += 1; }
+                "--level" => { self.level = val(i); i += 1; }
                 "--spawn" => { self.spawn = val(i); i += 1; }
                 "--scale" => { self.render_scale = val(i).parse().expect("--scale"); i += 1; }
                 "--budget-ms" => { self.budget_ms = Some(val(i).parse().expect("--budget-ms")); i += 1; }
+                "--set" => { self.graphics_set = [self.graphics_set, val(i)].join(","); i += 1; }
+                "--film" => { self.film_frames = val(i).parse().expect("--film"); i += 1; }
                 "--fixed-res" => self.budget_ms = None,
                 "--bench" => { self.bench_frames = val(i).parse().expect("--bench"); i += 1; }
                 // read by play::weather::WeatherSystem::from_args
@@ -102,6 +137,8 @@ pub struct ProjectLaunch {
     pub render_scale: Option<f32>,
     pub frame_budget_ms: Option<f32>,
     pub fixed_resolution: Option<bool>,
+    /// The game's own starting graphics; what the player changes wins.
+    pub graphics: crate::settings::GraphicsSettings,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -114,7 +151,14 @@ struct ProjectFile {
 }
 
 /// Levels this runtime can host today. New levels register here.
-pub const LEVELS: &[&str] = &["fernbank-island"];
+/// `trail-island` is where new games start: TerrainForge land with dirt roads, bike trails and
+/// climbing ledges around the town and the harbour (`wild.rs`).
+pub const LEVELS: &[&str] = &["fernbank-island", "trail-island"];
+
+/// The ground, roads and landmarks of a level. Unknown names give Fernbank Island.
+pub fn level_layout(level: &str) -> crate::layout::Layout {
+    if level == "trail-island" { crate::wild::layout(1) } else { crate::layout::Layout::new() }
+}
 
 /// Read `Game.fpproject`, apply command-line flags, and run. Plays in a window
 /// unless the flags ask for a scripted run or still captures.
@@ -139,31 +183,38 @@ pub fn project_options(project: &Path, args: &[String]) -> Result<(String, Strin
         }
     }
     let mut o = LaunchOptions { play: true, ..Default::default() };
+    if let Some(level) = l.level { o.level = level; }
     if let Some(s) = l.spawn { o.spawn = s; }
+    o.graphics = l.graphics;
     o.width = l.width;
     o.height = l.height;
     if let Some(s) = l.render_scale { o.render_scale = s; }
     if let Some(b) = l.frame_budget_ms { o.budget_ms = Some(b); }
     if l.fixed_resolution == Some(true) { o.budget_ms = None; }
     o.plugins = file.plugins.clone();
-    Ok((file.name, l.level.unwrap_or_else(|| LEVELS[0].to_string()), o.with_args(args)))
+    let o = o.with_args(args);
+    Ok((file.name, o.level.clone(), o))
 }
 
 /// The island scene for playing: plants pulled out as interactive flora.
-pub(crate) fn play_scene() -> Scene {
-    let mut scene = Scene::build();
+pub(crate) fn play_scene(level: &str) -> Scene {
+    let mut scene = Scene::build_level(level);
     crate::play::flora::extract(&mut scene);
     scene
 }
 
 /// Run with explicit options.
 pub fn run(o: &LaunchOptions) -> Result<(), String> {
+    if !LEVELS.contains(&o.level.as_str()) {
+        return Err(format!("level \"{}\" is not one of {LEVELS:?}", o.level));
+    }
     if let Some(path) = &o.script {
         let script = PlayScript::load(path)?;
         let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures/play"));
         let (w, h) = (o.width.unwrap_or(960), o.height.unwrap_or(540));
-        let scene = Arc::new(play_scene());
+        let scene = Arc::new(play_scene(&o.level));
         let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
+        r.set_graphics(o.fixed_graphics()?);
         let mut game = island_game(scene.clone(), o);
         let t = std::time::Instant::now();
         let shots = run_script(&mut r, &mut game, &script, &dir, w, h, o.render_scale)?;
@@ -190,24 +241,37 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     }
     #[cfg(not(target_os = "hermit"))]
     if o.play {
-        let scene = Arc::new(play_scene());
+        let scene = Arc::new(play_scene(&o.level));
         let game = island_game(scene.clone(), o);
-        let cfg = WindowConfig { width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
+        let panel = o.live_panel()?;
+        let cfg = WindowConfig { graphics: panel.settings, graphics_file: crate::settings::settings_file(), width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
         return run_window(scene, game, cfg);
     }
 
     let (w, h) = (o.width.unwrap_or(1920), o.height.unwrap_or(1080));
     let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures"));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let scene = Scene::build();
+    let scene = Scene::build_level(&o.level);
     let t = std::time::Instant::now();
     let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
+    r.set_graphics(o.fixed_graphics()?);
     eprintln!("[launch] renderer ready {:?}", t.elapsed());
     for view in views::all(&scene.layout) {
         if !o.views.is_empty() && !o.views.iter().any(|f| view.name.contains(f.as_str())) {
             continue;
         }
         let t = std::time::Instant::now();
+        if o.film_frames > 0 {
+            let start = view.time;
+            let mut view = view;
+            for k in 0..o.film_frames {
+                view.time = start + k as f32 / 24.0;
+                let path = dir.join(format!("{}-{k:04}.png", view.name));
+                r.render(&view, w, h, o.supersample).save(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+            eprintln!("[launch] {} frames of {} in {:?}", o.film_frames, view.name, t.elapsed());
+            continue;
+        }
         let img = r.render(&view, w, h, o.supersample);
         let path = dir.join(format!("{}.png", view.name));
         img.save(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -224,6 +288,15 @@ pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGam
     // Oxide survival vitals: on unless the project's plugin list leaves Oxide out
     if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "oxide-mst" || p == "hyper-survival")) {
         g.enable_survival();
+    }
+    // Persona people (foreplay-people): the player and the passers-by are real
+    // scan-based people on Genny's skeleton. The skater's body needs one.
+    if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "persona-people")) {
+        g.use_persona_people();
+    }
+    // Learned walking and running for the player.
+    if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "learned-motion")) {
+        g.use_learned_motion();
     }
     PluginGate { inner: g, on: gate.on }
 }

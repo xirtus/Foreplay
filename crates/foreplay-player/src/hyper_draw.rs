@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Offscreen and interactive presentation share the same game and rendering code.
-use crate::{hyper_actor::HyperActor, hyper_geometry::HyperGeometry, hyper_land::Land};
 use crate::{
     fernbank_grade::{FernbankGradeParams, FernbankGradePass},
     fernbank_vfx_pass::{FernbankVfxPass, sun_tint_for_sky},
@@ -19,19 +18,26 @@ use crate::{
     hyper_signs::Signs,
     showcase_draw::look_at,
 };
+use crate::{hyper_actor::HyperActor, hyper_geometry::HyperGeometry, hyper_land::Land};
 use bevy_math::{Mat3, Mat4, Quat, Vec3, proj};
+use foreplay_core::causal_field::{
+    CausalClusterBinding16, ClusterProjectionDelta, ResponseCardGpu128, ResponsePalette,
+};
 use foreplay_core::rea_living_ecosystems::{
     BirdSpecies, OceanGpuTransform, OceanSpecies, SkyFlockOutput,
-};
-use foreplay_render::gaussian_causal_splats::{
-    CausalFieldUniforms, CausalGaussianSplat, CausalMaterialKind, CausalShockwave,
-    CausalSplatAnchor, MAX_CAUSAL_SHOCKWAVES, advect_causal_splats_cpu,
 };
 use foreplay_player::{
     asset_profile::{AssetProfile, AssetResolver},
     hyper::session::Campaign,
 };
+use foreplay_render::PerspectiveCamera3D;
+use foreplay_render::gaussian_causal_splats::{
+    CausalFieldUniforms, CausalGaussianSplat, CausalGaussianSplatPipeline, CausalMaterialKind,
+    CausalShockwave, CausalSplatAnchor, MAX_CAUSAL_SHOCKWAVES, RelightableCausalSplat48,
+    RelightableCausalSplatPipeline, SplatRelightUniforms,
+};
 use std::path::Path;
+use wgpu::util::DeviceExt;
 use wgpu::*;
 
 #[path = "hyper_cable.rs"]
@@ -63,6 +69,58 @@ struct WaterfallLayerStaging {
     foam_weights: Vec<f32>,
     indices: Vec<u32>,
     alpha: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HyperDemoBossVisual {
+    pub alive: bool,
+    pub state: foreplay_sim::hyper_demo::MonsterState,
+    pub attack: Option<foreplay_sim::hyper_demo::MonsterAttackKind>,
+    pub position: Vec3,
+    pub facing_xz: [f32; 2],
+    pub hp_ratio: f32,
+    pub poise_ratio: f32,
+    pub telegraph_progress: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HyperDemoPondVisual {
+    pub center: Vec3,
+    pub radius_m: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HyperDemoGatherVisual {
+    pub kind: foreplay_sim::hyper_demo::GatherResourceKind,
+    pub position: Vec3,
+    pub charges_remaining: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HyperDemoStationVisual {
+    pub kind: foreplay_sim::hyper_demo::CraftingStationKind,
+    pub position: Vec3,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HyperDemoArrowVisual {
+    pub position: Vec3,
+    pub velocity: Vec3,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HyperDemoLootVisual {
+    pub position: Vec3,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HyperDemoSceneSnapshot {
+    pub pond: Option<HyperDemoPondVisual>,
+    pub boss: Option<HyperDemoBossVisual>,
+    pub gather_spots: Vec<HyperDemoGatherVisual>,
+    pub stations: Vec<HyperDemoStationVisual>,
+    pub arrows: Vec<HyperDemoArrowVisual>,
+    pub loot_drops: Vec<HyperDemoLootVisual>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -127,8 +185,8 @@ fn discover_fernbank_props_dir(overrides: &AssetResolver) -> Option<std::path::P
             }
         }
     }
-    let manifest_cand = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../port_mounts/fernbank/props");
+    let manifest_cand =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/fernbank/props");
     manifest_cand.is_dir().then_some(manifest_cand)
 }
 
@@ -176,7 +234,9 @@ fn default_extra_roughness() -> f32 {
 type ExtraCookedMeshMap = std::collections::HashMap<CookedPropKind, CookedPropMesh>;
 
 static EXTRA_COOKED_MESH_CACHE: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, std::sync::Arc<ExtraCookedMeshMap>>>,
+    std::sync::Mutex<
+        std::collections::BTreeMap<std::path::PathBuf, std::sync::Arc<ExtraCookedMeshMap>>,
+    >,
 > = std::sync::OnceLock::new();
 
 fn extra_prop_tri_budget(kind: CookedPropKind) -> usize {
@@ -297,16 +357,12 @@ fn decimate_and_normalize_extra_prop(
             Quat::from_rotation_y(std::f32::consts::PI),
             target / span.z.max(span.x),
         ),
-        CookedPropKind::VoyagerRpg7Launcher => (
-            center_xyz,
-            Quat::IDENTITY,
-            target / span.z.max(span.x),
-        ),
-        _ if kind.category() == PopulationCategory::CharacterCrowd => (
-            center_xz,
-            Quat::IDENTITY,
-            target / span.y.max(0.5),
-        ),
+        CookedPropKind::VoyagerRpg7Launcher => {
+            (center_xyz, Quat::IDENTITY, target / span.z.max(span.x))
+        }
+        _ if kind.category() == PopulationCategory::CharacterCrowd => {
+            (center_xz, Quat::IDENTITY, target / span.y.max(0.5))
+        }
         _ => (
             center_xz,
             Quat::IDENTITY,
@@ -439,13 +495,8 @@ fn load_or_get_extra_cooked_meshes(props_dir: &Path) -> std::sync::Arc<ExtraCook
         let Some(parsed) = parse_fpskin01_static(&bytes) else {
             continue;
         };
-        let processed = decimate_and_normalize_extra_prop(
-            kind,
-            parsed,
-            props_dir,
-            &materials,
-            &mut tex_cache,
-        );
+        let processed =
+            decimate_and_normalize_extra_prop(kind, parsed, props_dir, &materials, &mut tex_cache);
         if !processed.positions.is_empty() && processed.indices.len() >= 3 {
             map.insert(kind, processed);
         }
@@ -522,14 +573,13 @@ fn fernbank_fluid_flux_waterfall_rock_placements() -> Vec<(CookedMeshId, Mat4, O
     let pool_w = (site.plunge_pool_pos[0] - site.cliff_lip_pos[0]) * site.outward_dir[0]
         + (site.plunge_pool_pos[2] - site.cliff_lip_pos[2]) * site.outward_dir[2];
 
-    let local_mat =
-        |u: f32, y: f32, w: f32, yaw: f32, pitch: f32, roll: f32, scale: f32| -> Mat4 {
-            let pos = (lip + right * u + outward * w).with_y(y);
-            let rot = Quat::from_rotation_y(gorge_yaw + yaw)
-                * Quat::from_rotation_x(pitch)
-                * Quat::from_rotation_z(roll);
-            Mat4::from_scale_rotation_translation(Vec3::splat(scale), rot, pos)
-        };
+    let local_mat = |u: f32, y: f32, w: f32, yaw: f32, pitch: f32, roll: f32, scale: f32| -> Mat4 {
+        let pos = (lip + right * u + outward * w).with_y(y);
+        let rot = Quat::from_rotation_y(gorge_yaw + yaw)
+            * Quat::from_rotation_x(pitch)
+            * Quat::from_rotation_z(roll);
+        Mat4::from_scale_rotation_translation(Vec3::splat(scale), rot, pos)
+    };
 
     let wet_dark = Some([0.66, 0.70, 0.74]);
     let wet_slate = Some([0.62, 0.68, 0.73]);
@@ -624,14 +674,86 @@ fn fernbank_fluid_flux_waterfall_rock_placements() -> Vec<(CookedMeshId, Mat4, O
     // 3. Plunge-Pool Rim ([148.72, 2.5, -78.56]): jagged cliff-base outcrops & wet river boulders.
     // Seated around y=3.8..4.5 so tilted outcrops anchor into the 2.5m basin and rise above the 4.8m shore.
     const RIM_SPECS: [(CookedMeshId, f32, f32, f32, f32, f32, f32, bool); 8] = [
-        (CookedMeshId::FluidFluxRevealRock2, -2.55, 11.4, 4.1, 0.52, -0.38, 3.8, true),
-        (CookedMeshId::FluidFluxRevealRock1, -1.95, 11.0, 4.0, 0.65, -0.45, 4.8, false),
-        (CookedMeshId::FluidFluxRevealRock2, -1.25, 11.8, 4.2, 0.48, -0.52, 4.0, true),
-        (CookedMeshId::FluidFluxRevealRock1, -0.68, 12.6, 4.3, 0.44, -0.36, 4.5, false),
-        (CookedMeshId::FluidFluxRevealRock1, 0.68, 12.4, 4.3, 0.46, 0.38, 4.5, false),
-        (CookedMeshId::FluidFluxRevealRock2, 1.25, 11.6, 4.2, 0.50, 0.50, 4.1, true),
-        (CookedMeshId::FluidFluxRevealRock1, 1.95, 11.2, 4.0, 0.62, 0.44, 4.7, false),
-        (CookedMeshId::FluidFluxRevealRock2, 2.55, 11.5, 4.1, 0.54, 0.36, 3.7, true),
+        (
+            CookedMeshId::FluidFluxRevealRock2,
+            -2.55,
+            11.4,
+            4.1,
+            0.52,
+            -0.38,
+            3.8,
+            true,
+        ),
+        (
+            CookedMeshId::FluidFluxRevealRock1,
+            -1.95,
+            11.0,
+            4.0,
+            0.65,
+            -0.45,
+            4.8,
+            false,
+        ),
+        (
+            CookedMeshId::FluidFluxRevealRock2,
+            -1.25,
+            11.8,
+            4.2,
+            0.48,
+            -0.52,
+            4.0,
+            true,
+        ),
+        (
+            CookedMeshId::FluidFluxRevealRock1,
+            -0.68,
+            12.6,
+            4.3,
+            0.44,
+            -0.36,
+            4.5,
+            false,
+        ),
+        (
+            CookedMeshId::FluidFluxRevealRock1,
+            0.68,
+            12.4,
+            4.3,
+            0.46,
+            0.38,
+            4.5,
+            false,
+        ),
+        (
+            CookedMeshId::FluidFluxRevealRock2,
+            1.25,
+            11.6,
+            4.2,
+            0.50,
+            0.50,
+            4.1,
+            true,
+        ),
+        (
+            CookedMeshId::FluidFluxRevealRock1,
+            1.95,
+            11.2,
+            4.0,
+            0.62,
+            0.44,
+            4.7,
+            false,
+        ),
+        (
+            CookedMeshId::FluidFluxRevealRock2,
+            2.55,
+            11.5,
+            4.1,
+            0.54,
+            0.36,
+            3.7,
+            true,
+        ),
     ];
     for (idx, (cid, theta, ring_r, base_y, pitch, roll, scale, damp)) in
         RIM_SPECS.into_iter().enumerate()
@@ -707,7 +829,14 @@ fn append_fernbank_fluid_flux_lagoon_palms(
         ([226.5, -72.0], 0.45, 0.04, -0.05, 0.72, [0.96, 1.03, 0.92]),
         ([225.0, -54.0], -1.10, -0.03, 0.06, 0.78, [1.02, 1.05, 0.94]),
         ([223.8, -36.0], 2.15, 0.05, 0.03, 0.68, [0.94, 1.00, 0.90]),
-        ([223.5, -18.0], -2.40, -0.04, -0.05, 0.82, [1.00, 1.04, 0.95]),
+        (
+            [223.5, -18.0],
+            -2.40,
+            -0.04,
+            -0.05,
+            0.82,
+            [1.00, 1.04, 0.95],
+        ),
         ([224.0, 2.0], 0.90, 0.03, 0.04, 0.74, [0.97, 1.02, 0.91]),
         ([223.8, 22.0], -0.65, -0.05, -0.03, 0.79, [1.01, 1.05, 0.93]),
         ([223.5, 44.0], 1.75, 0.04, 0.05, 0.70, [0.95, 1.01, 0.90]),
@@ -718,7 +847,14 @@ fn append_fernbank_fluid_flux_lagoon_palms(
         ([266.5, -84.0], 0.25, 0.06, 0.03, 0.62, [0.94, 0.99, 0.88]),
         // North-West Coastal Bay shoreline dunes.
         ([-44.0, -166.0], 1.15, 0.04, -0.04, 0.74, [0.98, 1.03, 0.93]),
-        ([156.0, -196.0], -0.85, -0.03, 0.05, 0.77, [1.01, 1.04, 0.94]),
+        (
+            [156.0, -196.0],
+            -0.85,
+            -0.03,
+            0.05,
+            0.77,
+            [1.01, 1.04, 0.94],
+        ),
         ([186.0, -186.0], 2.20, 0.05, 0.03, 0.72, [0.96, 1.01, 0.91]),
         // Plunge Lagoon coastal hillside framing.
         ([164.0, -72.0], -1.45, 0.04, -0.04, 0.76, [0.95, 1.03, 0.92]),
@@ -734,14 +870,10 @@ fn append_fernbank_fluid_flux_lagoon_palms(
         if !y.is_finite() || y < water_y + 0.25 {
             continue;
         }
-        let rot = Quat::from_rotation_y(yaw)
-            * Quat::from_rotation_x(pitch)
-            * Quat::from_rotation_z(roll);
-        let model = Mat4::from_scale_rotation_translation(
-            Vec3::splat(scale),
-            rot,
-            Vec3::new(px, y, pz),
-        );
+        let rot =
+            Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch) * Quat::from_rotation_z(roll);
+        let model =
+            Mat4::from_scale_rotation_translation(Vec3::splat(scale), rot, Vec3::new(px, y, pz));
         out.push((CookedMeshId::FluidFluxPalm, model, Some(tint)));
     }
 }
@@ -773,40 +905,169 @@ fn vehicle_model_matrix(
     )
 }
 
-const MAX_FERNBANK_CAUSAL_SPLATS: usize = 192;
+const INITIAL_FERNBANK_CAUSAL_SPLAT_CAPACITY: usize = 4_096;
+const MAX_FERNBANK_CAUSAL_SPLAT_CAPACITY: usize = 1_048_576;
 
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-struct CausalSplatDrawUniform {
-    view_proj: [[f32; 4]; 4],
-    eye_srgb: [f32; 4],
-    counts: [u32; 4],
-    splats: [GpuLiveCausalSplat; MAX_FERNBANK_CAUSAL_SPLATS],
+fn supports_gpu_causal_splats(device: &Device) -> bool {
+    let limits = device.limits();
+    limits.max_storage_buffers_per_shader_stage >= 6
+        && limits.max_storage_textures_per_shader_stage >= 1
 }
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-struct GpuLiveCausalSplat {
+struct DepthToVisbufUniform {
+    width: u32,
+    height: u32,
+    _pad0: u32,
+    _pad1: u32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct AgeFadeUniform {
+    splat_count: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct SplatCompositeUniform {
+    apply_srgb: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct FallbackCausalCameraUniform {
+    view_proj: [[f32; 4]; 4],
+    eye_srgb: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct FallbackLiveCausalSplat {
     pos_opacity: [f32; 4],
     axis_u_len: [f32; 4],
     color_minor: [f32; 4],
 }
 
-const FERNBANK_CAUSAL_SPLATS_WGSL: &str = r#"
-struct GpuLiveCausalSplat {
-    pos_opacity: vec4f,
-    axis_u_len: vec4f,
-    color_minor: vec4f,
+const FERNBANK_CAUSAL_GPU_HELPERS_WGSL: &str = r#"
+struct DepthToVisbufUniform {
+    width: u32,
+    height: u32,
+    _pad0: u32,
+    _pad1: u32,
+};
+
+@group(0) @binding(0) var<uniform> depth_u: DepthToVisbufUniform;
+@group(0) @binding(1) var depth_tex: texture_depth_2d;
+@group(0) @binding(2) var<storage, read_write> visbuf_rw: array<vec2<u32>>;
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_depth_to_visbuf(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let px = gid.x;
+    let py = gid.y;
+    if (px >= depth_u.width || py >= depth_u.height) {
+        return;
+    }
+    let d = clamp(textureLoad(depth_tex, vec2<i32>(i32(px), i32(py)), 0), 0.0, 1.0);
+    let depth_u24 = select(u32(round(d * 16777214.0)), 0x00FFFFFFu, d >= 0.999999);
+    visbuf_rw[py * depth_u.width + px] = vec2<u32>(0u, depth_u24 << 8u);
 }
 
-struct CausalDrawUniform {
+struct AgeFadeUniform {
+    splat_count: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
+};
+
+struct CausalGaussianSplat {
+    pos_age: vec4<f32>,
+    vel_damping: vec4<f32>,
+    scale_opacity: vec4<f32>,
+    rot_color_mat: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> fade_u: AgeFadeUniform;
+@group(0) @binding(1) var<storage, read_write> splats_rw: array<CausalGaussianSplat>;
+@group(0) @binding(2) var<storage, read> max_ages_ro: array<f32>;
+@group(0) @binding(3) var<storage, read> base_opacities_ro: array<f32>;
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_age_fade_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    if (idx >= fade_u.splat_count) {
+        return;
+    }
+    var s = splats_rw[idx];
+    let max_age = max_ages_ro[idx];
+    let base_op = base_opacities_ro[idx];
+    let age = s.pos_age.w;
+    if (max_age <= 0.0 || base_op <= 0.0 || age >= max_age) {
+        s.scale_opacity.w = 0.0;
+    } else {
+        let age_norm = clamp(age / max_age, 0.0, 1.0);
+        let fade = max(1.0 - age_norm * age_norm, 0.0);
+        s.scale_opacity.w = base_op * fade;
+    }
+    splats_rw[idx] = s;
+}
+"#;
+
+const FERNBANK_CAUSAL_COMPOSITE_WGSL: &str = r#"
+struct CompositeUniform {
+    apply_srgb: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
+};
+
+@group(0) @binding(0) var<uniform> comp_u: CompositeUniform;
+@group(0) @binding(1) var splat_hdr_tex: texture_2d<f32>;
+
+struct CompositeOut {
+    @builtin(position) pos: vec4<f32>,
+};
+
+@vertex
+fn vs_composite(@builtin(vertex_index) idx: u32) -> CompositeOut {
+    let uv = vec2<f32>(f32((idx << 1u) & 2u), f32(idx & 2u));
+    return CompositeOut(vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0));
+}
+
+@fragment
+fn fs_composite(in: CompositeOut) -> @location(0) vec4<f32> {
+    let dims = textureDimensions(splat_hdr_tex);
+    let coord = clamp(vec2<i32>(in.pos.xy), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1));
+    let texel = textureLoad(splat_hdr_tex, coord, 0);
+    if (texel.a >= 0.9999 && dot(texel.rgb, texel.rgb) < 1e-8) {
+        discard;
+    }
+    let lin = max(texel.rgb, vec3<f32>(0.0));
+    let rgb = select(lin, pow(lin, vec3<f32>(1.0 / 2.2)), comp_u.apply_srgb > 0.5);
+    return vec4<f32>(rgb, clamp(texel.a, 0.0, 1.0));
+}
+"#;
+
+const FERNBANK_CAUSAL_FALLBACK_WGSL: &str = r#"
+struct FallbackCameraUniform {
     view_proj: mat4x4f,
     eye_srgb: vec4f,
-    counts: vec4u,
-    splats: array<GpuLiveCausalSplat, 192>,
 }
 
-@group(0) @binding(0) var<uniform> u: CausalDrawUniform;
+@group(0) @binding(0) var<uniform> u: FallbackCameraUniform;
+
+struct VertexIn {
+    @location(0) pos_opacity: vec4f,
+    @location(1) axis_u_len: vec4f,
+    @location(2) color_minor: vec4f,
+}
 
 struct VertexOut {
     @builtin(position) clip_pos: vec4f,
@@ -833,19 +1094,15 @@ fn safe_norm(v: vec3f, fallback: vec3f) -> vec3f {
 }
 
 @vertex
-fn vs(
-    @builtin(vertex_index) vert_idx: u32,
-    @builtin(instance_index) inst_idx: u32,
-) -> VertexOut {
+fn vs(@builtin(vertex_index) vert_idx: u32, inst: VertexIn) -> VertexOut {
     let quad = QUAD[vert_idx % 6u];
-    if (inst_idx >= u.counts.x || inst_idx >= 192u) {
+    let alpha = clamp(inst.pos_opacity.w, 0.0, 0.95);
+    if (alpha <= 0.002) {
         return VertexOut(vec4f(0.0, 0.0, 2.0, 1.0), quad, vec3f(0.0), 0.0);
     }
-    let sp = u.splats[inst_idx];
-    let center = sp.pos_opacity.xyz;
-    let alpha = clamp(sp.pos_opacity.w, 0.0, 0.95);
+    let center = inst.pos_opacity.xyz;
     let to_cam = safe_norm(u.eye_srgb.xyz - center, vec3f(0.0, 0.0, 1.0));
-    var axis_u = sp.axis_u_len.xyz;
+    var axis_u = inst.axis_u_len.xyz;
     axis_u = axis_u - to_cam * dot(axis_u, to_cam);
     if (dot(axis_u, axis_u) < 1e-6) {
         let up_ref = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(to_cam.y) > 0.95);
@@ -853,12 +1110,11 @@ fn vs(
     }
     axis_u = safe_norm(axis_u, vec3f(1.0, 0.0, 0.0));
     let axis_v = safe_norm(cross(to_cam, axis_u), vec3f(0.0, 1.0, 0.0));
-
-    let r_major = max(sp.axis_u_len.w, 0.03);
-    let r_minor = max(sp.color_minor.w, 0.03);
+    let r_major = max(inst.axis_u_len.w, 0.03);
+    let r_minor = max(inst.color_minor.w, 0.03);
     let world_pos = center + axis_u * (quad.x * r_major) + axis_v * (quad.y * r_minor);
     let clip_pos = u.view_proj * vec4f(world_pos, 1.0);
-    return VertexOut(clip_pos, quad, max(sp.color_minor.rgb, vec3f(0.0)), alpha);
+    return VertexOut(clip_pos, quad, max(inst.color_minor.rgb, vec3f(0.0)), alpha);
 }
 
 @fragment
@@ -878,103 +1134,99 @@ fn fs(in: VertexOut) -> @location(0) vec4f {
 "#;
 
 #[derive(Debug)]
+struct FernbankCausalGpuStorage {
+    causal_pipe: CausalGaussianSplatPipeline,
+    relight_pipe: RelightableCausalSplatPipeline,
+    bgl_depth_to_visbuf: BindGroupLayout,
+    pipe_depth_to_visbuf: ComputePipeline,
+    bgl_age_fade: BindGroupLayout,
+    pipe_age_fade: ComputePipeline,
+    bgl_composite: BindGroupLayout,
+    pipe_composite: RenderPipeline,
+    comp_uniform_buf: Buffer,
+    splat_buf: Buffer,
+    anchor_buf: Buffer,
+    max_ages_buf: Buffer,
+    base_opacities_buf: Buffer,
+    gpu_capacity: usize,
+    // RelightableCausalSplat48 + ClusterProjectionDelta GPU-resident buffers
+    rest_relight_buf: Buffer,
+    live_relight_buf: Buffer,
+    bindings_buf: Buffer,
+    deltas_buf: Buffer,
+    cards_buf: Buffer,
+    relight_capacity: usize,
+    relight_count: u32,
+    relight_uniforms: SplatRelightUniforms,
+    // Viewport-cached VisBuffer + Rgba16Float HDR splat targets
+    cached_size: [u32; 2],
+    visbuf_buf: Option<Buffer>,
+    causal_hdr_view: Option<TextureView>,
+    relight_hdr_view: Option<TextureView>,
+    causal_comp_bg: Option<BindGroup>,
+    relight_comp_bg: Option<BindGroup>,
+    encoded_causal: bool,
+    encoded_relight: bool,
+}
+
+#[derive(Debug)]
+struct FernbankCausalVertexFallback {
+    pipeline: RenderPipeline,
+    cam_uniform_buf: Buffer,
+    bind_group: BindGroup,
+    instance_buf: Buffer,
+    instance_capacity: usize,
+    staged_instances: Vec<FallbackLiveCausalSplat>,
+}
+
+#[derive(Debug)]
+enum CausalFieldBackend {
+    GpuStorage(Box<FernbankCausalGpuStorage>),
+    VertexFallback(Box<FernbankCausalVertexFallback>),
+}
+
+#[derive(Debug)]
 struct FernbankCausalFieldPass {
     color_format: TextureFormat,
-    pipeline: RenderPipeline,
-    uniform_buf: Buffer,
-    bind_group: BindGroup,
-    splats: Vec<CausalGaussianSplat>,
-    anchors: Vec<CausalSplatAnchor>,
-    max_ages: Vec<f32>,
-    base_opacities: Vec<f32>,
-    alive: Vec<bool>,
+    backend: CausalFieldBackend,
+    capacity: usize,
+    max_capacity: usize,
+    cpu_splats: Vec<CausalGaussianSplat>,
+    cpu_anchors: Vec<CausalSplatAnchor>,
+    cpu_max_ages: Vec<f32>,
+    cpu_base_opacities: Vec<f32>,
+    expire_times: Vec<f32>,
+    pending_spawns: Vec<usize>,
+    active_span: usize,
     cursor: usize,
+    needs_full_upload: bool,
     field: CausalFieldUniforms,
     shockwave_cursor: usize,
     last_time: Option<f64>,
 }
 
 impl FernbankCausalFieldPass {
+    #[inline(never)]
+    fn new_boxed(
+        device: &Device,
+        color_format: TextureFormat,
+        depth_format: TextureFormat,
+    ) -> Result<Box<Self>, String> {
+        Self::new(device, color_format, depth_format).map(Box::new)
+    }
+
+    #[inline(never)]
     fn new(
         device: &Device,
         color_format: TextureFormat,
         depth_format: TextureFormat,
     ) -> Result<Self, String> {
-        let guard = device.push_error_scope(ErrorFilter::Validation);
-        let module = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("Fernbank 4D Gaussian causal splats"),
-            source: ShaderSource::Wgsl(FERNBANK_CAUSAL_SPLATS_WGSL.into()),
-        });
-        let bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("Fernbank causal splats BGL"),
-            entries: &[BindGroupLayoutEntry {
-                binding: 0,
-                visibility: ShaderStages::VERTEX_FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-        let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: Some("Fernbank causal splats layout"),
-            bind_group_layouts: &[Some(&bgl)],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("Fernbank causal splats pipeline"),
-            layout: Some(&layout),
-            vertex: VertexState {
-                module: &module,
-                entry_point: Some("vs"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(FragmentState {
-                module: &module,
-                entry_point: Some("fs"),
-                targets: &[Some(ColorTargetState {
-                    format: color_format,
-                    blend: Some(BlendState::ALPHA_BLENDING),
-                    write_mask: ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: PrimitiveState {
-                topology: PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(DepthStencilState {
-                format: depth_format,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(CompareFunction::Less),
-                stencil: StencilState::default(),
-                bias: DepthBiasState::default(),
-            }),
-            multisample: MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-        if let Some(err) = pollster::block_on(guard.pop()) {
-            return Err(err.to_string());
-        }
-        let uniform_buf = device.create_buffer(&BufferDescriptor {
-            label: Some("Fernbank causal splats uniform"),
-            size: std::mem::size_of::<CausalSplatDrawUniform>() as u64,
-            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let bind_group = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("Fernbank causal splats BG"),
-            layout: &bgl,
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: uniform_buf.as_entire_binding(),
-            }],
-        });
+        let max_binding = device.limits().max_storage_buffer_binding_size as usize;
+        let max_by_limit = (max_binding / std::mem::size_of::<CausalGaussianSplat>())
+            .max(INITIAL_FERNBANK_CAUSAL_SPLAT_CAPACITY);
+        let max_capacity = max_by_limit.min(MAX_FERNBANK_CAUSAL_SPLAT_CAPACITY);
+        let capacity = INITIAL_FERNBANK_CAUSAL_SPLAT_CAPACITY.min(max_capacity);
+
         let dummy = CausalGaussianSplat::new(
             Vec3::ZERO,
             Vec3::ZERO,
@@ -987,33 +1239,509 @@ impl FernbankCausalFieldPass {
             1.5,
             0.0,
         );
-        let mut field = CausalFieldUniforms::default();
-        field.splat_count = MAX_FERNBANK_CAUSAL_SPLATS as u32;
-        field.fluid_current_vel_level = [0.0, 0.0, 0.0, -100.0];
+        let cpu_splats = vec![dummy; capacity];
+        let cpu_anchors = vec![CausalSplatAnchor::free(); capacity];
+        let cpu_max_ages = vec![0.0_f32; capacity];
+        let cpu_base_opacities = vec![0.0_f32; capacity];
+        let expire_times = vec![0.0_f32; capacity];
+
+        let backend = if supports_gpu_causal_splats(device) {
+            let guard = device.push_error_scope(ErrorFilter::Validation);
+            let causal_pipe = CausalGaussianSplatPipeline::new(device);
+            let relight_pipe = RelightableCausalSplatPipeline::new(device);
+            let helper_mod = device.create_shader_module(ShaderModuleDescriptor {
+                label: Some("Fernbank causal GPU helpers"),
+                source: ShaderSource::Wgsl(FERNBANK_CAUSAL_GPU_HELPERS_WGSL.into()),
+            });
+            let comp_mod = device.create_shader_module(ShaderModuleDescriptor {
+                label: Some("Fernbank causal HDR composite"),
+                source: ShaderSource::Wgsl(FERNBANK_CAUSAL_COMPOSITE_WGSL.into()),
+            });
+
+            let bgl_depth_to_visbuf = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+                label: Some("Fernbank depth->visbuf BGL"),
+                entries: &[
+                    BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Texture {
+                            sample_type: TextureSampleType::Depth,
+                            view_dimension: TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+            let pipe_depth_to_visbuf = {
+                let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                    label: Some("Fernbank depth->visbuf layout"),
+                    bind_group_layouts: &[Some(&bgl_depth_to_visbuf)],
+                    immediate_size: 0,
+                });
+                device.create_compute_pipeline(&ComputePipelineDescriptor {
+                    label: Some("cs_depth_to_visbuf"),
+                    layout: Some(&layout),
+                    module: &helper_mod,
+                    entry_point: Some("cs_depth_to_visbuf"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
+            };
+
+            let bgl_age_fade = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+                label: Some("Fernbank causal age fade BGL"),
+                entries: &[
+                    BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+            let pipe_age_fade = {
+                let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                    label: Some("Fernbank causal age fade layout"),
+                    bind_group_layouts: &[Some(&bgl_age_fade)],
+                    immediate_size: 0,
+                });
+                device.create_compute_pipeline(&ComputePipelineDescriptor {
+                    label: Some("cs_age_fade_splats"),
+                    layout: Some(&layout),
+                    module: &helper_mod,
+                    entry_point: Some("cs_age_fade_splats"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
+            };
+
+            let bgl_composite = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+                label: Some("Fernbank causal HDR composite BGL"),
+                entries: &[
+                    BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: ShaderStages::FRAGMENT,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: ShaderStages::FRAGMENT,
+                        ty: BindingType::Texture {
+                            sample_type: TextureSampleType::Float { filterable: false },
+                            view_dimension: TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+            let comp_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                label: Some("Fernbank causal HDR composite layout"),
+                bind_group_layouts: &[Some(&bgl_composite)],
+                immediate_size: 0,
+            });
+            let pipe_composite = device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some("Fernbank causal HDR composite pipeline"),
+                layout: Some(&comp_layout),
+                vertex: VertexState {
+                    module: &comp_mod,
+                    entry_point: Some("vs_composite"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(FragmentState {
+                    module: &comp_mod,
+                    entry_point: Some("fs_composite"),
+                    targets: &[Some(ColorTargetState {
+                        format: color_format,
+                        blend: Some(BlendState {
+                            color: BlendComponent {
+                                src_factor: BlendFactor::One,
+                                dst_factor: BlendFactor::SrcAlpha,
+                                operation: BlendOperation::Add,
+                            },
+                            alpha: BlendComponent {
+                                src_factor: BlendFactor::Zero,
+                                dst_factor: BlendFactor::One,
+                                operation: BlendOperation::Add,
+                            },
+                        }),
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: PrimitiveState {
+                    topology: PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(DepthStencilState {
+                    format: depth_format,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(CompareFunction::Always),
+                    stencil: StencilState::default(),
+                    bias: DepthBiasState::default(),
+                }),
+                multisample: MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+
+            if let Some(err) = pollster::block_on(guard.pop()) {
+                return Err(err.to_string());
+            }
+
+            let apply_srgb = !color_format.is_srgb() && color_format != TextureFormat::Rgba16Float;
+            let comp_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Fernbank causal composite uniform"),
+                contents: bytemuck::bytes_of(&SplatCompositeUniform {
+                    apply_srgb: if apply_srgb { 1.0 } else { 0.0 },
+                    _pad0: 0.0,
+                    _pad1: 0.0,
+                    _pad2: 0.0,
+                }),
+                usage: BufferUsages::UNIFORM,
+            });
+
+            let (splat_buf, anchor_buf, max_ages_buf, base_opacities_buf) =
+                Self::alloc_dynamic_gpu_buffers(
+                    device,
+                    &cpu_splats,
+                    &cpu_anchors,
+                    &cpu_max_ages,
+                    &cpu_base_opacities,
+                );
+
+            let cards = ResponsePalette::curated_default().gpu_cards();
+            let rest_relight_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Fernbank relight rest splats"),
+                contents: bytemuck::bytes_of(&RelightableCausalSplat48::default()),
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            });
+            let live_relight_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Fernbank relight live splats"),
+                contents: bytemuck::bytes_of(&RelightableCausalSplat48::default()),
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
+            });
+            let bindings_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Fernbank relight cluster bindings"),
+                contents: bytemuck::bytes_of(&CausalClusterBinding16::default()),
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            });
+            let deltas_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Fernbank relight cluster deltas"),
+                contents: bytemuck::bytes_of(&ClusterProjectionDelta::identity()),
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            });
+            let cards_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Fernbank relight response cards"),
+                contents: bytemuck::cast_slice(&cards),
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            });
+
+            CausalFieldBackend::GpuStorage(Box::new(FernbankCausalGpuStorage {
+                causal_pipe,
+                relight_pipe,
+                bgl_depth_to_visbuf,
+                pipe_depth_to_visbuf,
+                bgl_age_fade,
+                pipe_age_fade,
+                bgl_composite,
+                pipe_composite,
+                comp_uniform_buf,
+                splat_buf,
+                anchor_buf,
+                max_ages_buf,
+                base_opacities_buf,
+                gpu_capacity: capacity,
+                rest_relight_buf,
+                live_relight_buf,
+                bindings_buf,
+                deltas_buf,
+                cards_buf,
+                relight_capacity: 1,
+                relight_count: 0,
+                relight_uniforms: SplatRelightUniforms::default(),
+                cached_size: [0, 0],
+                visbuf_buf: None,
+                causal_hdr_view: None,
+                relight_hdr_view: None,
+                causal_comp_bg: None,
+                relight_comp_bg: None,
+                encoded_causal: false,
+                encoded_relight: false,
+            }))
+        } else {
+            let guard = device.push_error_scope(ErrorFilter::Validation);
+            let module = device.create_shader_module(ShaderModuleDescriptor {
+                label: Some("Fernbank 4D Gaussian causal splats fallback"),
+                source: ShaderSource::Wgsl(FERNBANK_CAUSAL_FALLBACK_WGSL.into()),
+            });
+            let bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+                label: Some("Fernbank causal fallback BGL"),
+                entries: &[BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::VERTEX_FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+            let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                label: Some("Fernbank causal fallback layout"),
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
+            });
+            let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some("Fernbank causal fallback pipeline"),
+                layout: Some(&layout),
+                vertex: VertexState {
+                    module: &module,
+                    entry_point: Some("vs"),
+                    buffers: &[Some(VertexBufferLayout {
+                        array_stride: std::mem::size_of::<FallbackLiveCausalSplat>() as u64,
+                        step_mode: VertexStepMode::Instance,
+                        attributes: &[
+                            VertexAttribute {
+                                format: VertexFormat::Float32x4,
+                                offset: 0,
+                                shader_location: 0,
+                            },
+                            VertexAttribute {
+                                format: VertexFormat::Float32x4,
+                                offset: 16,
+                                shader_location: 1,
+                            },
+                            VertexAttribute {
+                                format: VertexFormat::Float32x4,
+                                offset: 32,
+                                shader_location: 2,
+                            },
+                        ],
+                    })],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(FragmentState {
+                    module: &module,
+                    entry_point: Some("fs"),
+                    targets: &[Some(ColorTargetState {
+                        format: color_format,
+                        blend: Some(BlendState::ALPHA_BLENDING),
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: PrimitiveState {
+                    topology: PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(DepthStencilState {
+                    format: depth_format,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(CompareFunction::Less),
+                    stencil: StencilState::default(),
+                    bias: DepthBiasState::default(),
+                }),
+                multisample: MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+            if let Some(err) = pollster::block_on(guard.pop()) {
+                return Err(err.to_string());
+            }
+            let cam_uniform_buf = device.create_buffer(&BufferDescriptor {
+                label: Some("Fernbank causal fallback cam uniform"),
+                size: std::mem::size_of::<FallbackCausalCameraUniform>() as u64,
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bind_group = device.create_bind_group(&BindGroupDescriptor {
+                label: Some("Fernbank causal fallback BG"),
+                layout: &bgl,
+                entries: &[BindGroupEntry {
+                    binding: 0,
+                    resource: cam_uniform_buf.as_entire_binding(),
+                }],
+            });
+            let instance_buf = device.create_buffer(&BufferDescriptor {
+                label: Some("Fernbank causal fallback instances"),
+                size: (capacity * std::mem::size_of::<FallbackLiveCausalSplat>()) as u64,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            CausalFieldBackend::VertexFallback(Box::new(FernbankCausalVertexFallback {
+                pipeline,
+                cam_uniform_buf,
+                bind_group,
+                instance_buf,
+                instance_capacity: capacity,
+                staged_instances: Vec::with_capacity(capacity),
+            }))
+        };
+
+        let field = CausalFieldUniforms {
+            splat_count: 0,
+            fluid_current_vel_level: [0.0, 0.0, 0.0, -100.0],
+            ..Default::default()
+        };
         Ok(Self {
             color_format,
-            pipeline,
-            uniform_buf,
-            bind_group,
-            splats: vec![dummy; MAX_FERNBANK_CAUSAL_SPLATS],
-            anchors: vec![CausalSplatAnchor::free(); MAX_FERNBANK_CAUSAL_SPLATS],
-            max_ages: vec![1.0; MAX_FERNBANK_CAUSAL_SPLATS],
-            base_opacities: vec![0.0; MAX_FERNBANK_CAUSAL_SPLATS],
-            alive: vec![false; MAX_FERNBANK_CAUSAL_SPLATS],
+            backend,
+            capacity,
+            max_capacity,
+            cpu_splats,
+            cpu_anchors,
+            cpu_max_ages,
+            cpu_base_opacities,
+            expire_times,
+            pending_spawns: Vec::new(),
+            active_span: 0,
             cursor: 0,
+            needs_full_upload: false,
             field,
             shockwave_cursor: 0,
             last_time: None,
         })
     }
 
+    fn alloc_dynamic_gpu_buffers(
+        device: &Device,
+        splats: &[CausalGaussianSplat],
+        anchors: &[CausalSplatAnchor],
+        max_ages: &[f32],
+        base_opacities: &[f32],
+    ) -> (Buffer, Buffer, Buffer, Buffer) {
+        let splat_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Fernbank causal splats SSBO"),
+            contents: bytemuck::cast_slice(splats),
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
+        });
+        let anchor_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Fernbank causal anchors SSBO"),
+            contents: bytemuck::cast_slice(anchors),
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        });
+        let max_ages_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Fernbank causal max_ages SSBO"),
+            contents: bytemuck::cast_slice(max_ages),
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        });
+        let base_opacities_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Fernbank causal base_opacities SSBO"),
+            contents: bytemuck::cast_slice(base_opacities),
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        });
+        (splat_buf, anchor_buf, max_ages_buf, base_opacities_buf)
+    }
+
+    fn grow_cpu_mirror(&mut self, new_capacity: usize) {
+        if new_capacity <= self.capacity {
+            return;
+        }
+        let dummy = CausalGaussianSplat::new(
+            Vec3::ZERO,
+            Vec3::ZERO,
+            Vec3::splat(0.1),
+            Quat::IDENTITY,
+            [0.5, 0.5, 0.5],
+            0.0,
+            CausalMaterialKind::Smoke,
+            0.8,
+            1.5,
+            0.0,
+        );
+        self.cpu_splats.resize(new_capacity, dummy);
+        self.cpu_anchors
+            .resize(new_capacity, CausalSplatAnchor::free());
+        self.cpu_max_ages.resize(new_capacity, 0.0);
+        self.cpu_base_opacities.resize(new_capacity, 0.0);
+        self.expire_times.resize(new_capacity, 0.0);
+        self.capacity = new_capacity;
+        self.needs_full_upload = true;
+    }
+
     fn clear(&mut self) {
-        self.alive.fill(false);
+        self.expire_times.fill(0.0);
+        self.cpu_max_ages.fill(0.0);
+        self.cpu_base_opacities.fill(0.0);
+        self.pending_spawns.clear();
+        self.active_span = 0;
         self.cursor = 0;
+        self.needs_full_upload = true;
+        self.field.splat_count = 0;
         self.field.shockwave_count = 0;
         self.field.shockwaves = [CausalShockwave::default(); MAX_CAUSAL_SHOCKWAVES];
         self.shockwave_cursor = 0;
         self.last_time = None;
+        if let CausalFieldBackend::GpuStorage(gpu) = &mut self.backend {
+            gpu.relight_count = 0;
+            gpu.encoded_causal = false;
+            gpu.encoded_relight = false;
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1032,10 +1760,22 @@ impl FernbankCausalFieldPass {
         if !pos.is_finite() || !vel.is_finite() || !scale.is_finite() {
             return;
         }
-        let idx = self.cursor;
-        self.cursor = (self.cursor + 1) % MAX_FERNBANK_CAUSAL_SPLATS;
+        let idx = if self.expire_times[self.cursor] > self.field.time
+            && self.capacity < self.max_capacity
+        {
+            let old_cap = self.capacity;
+            let new_cap = (old_cap * 2).min(self.max_capacity);
+            self.grow_cpu_mirror(new_cap);
+            self.cursor = (old_cap + 1) % self.capacity;
+            old_cap
+        } else {
+            let idx = self.cursor;
+            self.cursor = (self.cursor + 1) % self.capacity;
+            idx
+        };
         let op = opacity.clamp(0.02, 0.95);
-        self.splats[idx] = CausalGaussianSplat::new(
+        let max_age = max_age_s.clamp(0.08, 12.0);
+        self.cpu_splats[idx] = CausalGaussianSplat::new(
             pos,
             vel,
             scale.max(Vec3::splat(0.05)),
@@ -1047,10 +1787,110 @@ impl FernbankCausalFieldPass {
             damping,
             0.0,
         );
-        self.anchors[idx] = CausalSplatAnchor::free();
-        self.max_ages[idx] = max_age_s.clamp(0.08, 4.0);
-        self.base_opacities[idx] = op;
-        self.alive[idx] = true;
+        self.cpu_anchors[idx] = CausalSplatAnchor::free();
+        self.cpu_max_ages[idx] = max_age;
+        self.cpu_base_opacities[idx] = op;
+        self.expire_times[idx] = self.field.time + max_age;
+        self.active_span = self.active_span.max(idx + 1).min(self.capacity);
+        self.pending_spawns.push(idx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn set_relightable_clusters(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        splats: &[RelightableCausalSplat48],
+        bindings: &[CausalClusterBinding16],
+        deltas: &[ClusterProjectionDelta],
+        cards: &[ResponseCardGpu128],
+        relight_uniforms: SplatRelightUniforms,
+    ) {
+        let CausalFieldBackend::GpuStorage(gpu) = &mut self.backend else {
+            return;
+        };
+        if splats.is_empty() {
+            gpu.relight_count = 0;
+            return;
+        }
+        let n = splats.len().min(self.max_capacity);
+        if n > gpu.relight_capacity {
+            let new_cap = n.next_power_of_two().min(self.max_capacity);
+            gpu.rest_relight_buf = device.create_buffer(&BufferDescriptor {
+                label: Some("Fernbank relight rest splats"),
+                size: (new_cap * std::mem::size_of::<RelightableCausalSplat48>()) as u64,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            gpu.live_relight_buf = device.create_buffer(&BufferDescriptor {
+                label: Some("Fernbank relight live splats"),
+                size: (new_cap * std::mem::size_of::<RelightableCausalSplat48>()) as u64,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            gpu.relight_capacity = new_cap;
+        }
+        queue.write_buffer(&gpu.rest_relight_buf, 0, bytemuck::cast_slice(&splats[..n]));
+        queue.write_buffer(&gpu.live_relight_buf, 0, bytemuck::cast_slice(&splats[..n]));
+
+        let safe_bindings = if bindings.is_empty() {
+            vec![CausalClusterBinding16::default()]
+        } else {
+            bindings.to_vec()
+        };
+        if (std::mem::size_of_val(safe_bindings.as_slice()) as u64) > gpu.bindings_buf.size() {
+            gpu.bindings_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Fernbank relight cluster bindings"),
+                contents: bytemuck::cast_slice(&safe_bindings),
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            });
+        } else {
+            queue.write_buffer(&gpu.bindings_buf, 0, bytemuck::cast_slice(&safe_bindings));
+        }
+
+        let safe_deltas = if deltas.is_empty() {
+            vec![ClusterProjectionDelta::identity()]
+        } else {
+            deltas.to_vec()
+        };
+        if (std::mem::size_of_val(safe_deltas.as_slice()) as u64) > gpu.deltas_buf.size() {
+            gpu.deltas_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Fernbank relight cluster deltas"),
+                contents: bytemuck::cast_slice(&safe_deltas),
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            });
+        } else {
+            queue.write_buffer(&gpu.deltas_buf, 0, bytemuck::cast_slice(&safe_deltas));
+        }
+
+        if !cards.is_empty() {
+            if (std::mem::size_of_val(cards) as u64) > gpu.cards_buf.size() {
+                gpu.cards_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("Fernbank relight response cards"),
+                    contents: bytemuck::cast_slice(cards),
+                    usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                });
+            } else {
+                queue.write_buffer(&gpu.cards_buf, 0, bytemuck::cast_slice(cards));
+            }
+        }
+        gpu.relight_count = n as u32;
+        gpu.relight_uniforms = relight_uniforms;
+    }
+
+    fn update_cluster_deltas(
+        &mut self,
+        queue: &Queue,
+        deltas: &[ClusterProjectionDelta],
+        relight_uniforms: SplatRelightUniforms,
+    ) {
+        let CausalFieldBackend::GpuStorage(gpu) = &mut self.backend else {
+            return;
+        };
+        if !deltas.is_empty() && (std::mem::size_of_val(deltas) as u64) <= gpu.deltas_buf.size() {
+            queue.write_buffer(&gpu.deltas_buf, 0, bytemuck::cast_slice(deltas));
+        }
+        gpu.relight_uniforms = relight_uniforms;
     }
 
     fn trigger_shockwave(
@@ -1074,7 +1914,8 @@ impl FernbankCausalFieldPass {
             wave_speed.max(2.0),
             0.0,
         );
-        self.field.shockwave_count = (self.field.shockwave_count + 1).min(MAX_CAUSAL_SHOCKWAVES as u32);
+        self.field.shockwave_count =
+            (self.field.shockwave_count + 1).min(MAX_CAUSAL_SHOCKWAVES as u32);
     }
 
     fn update_field(&mut self, vortex_center: Vec3, vortex_omega: f32, wind_dir: Vec3) {
@@ -1091,7 +1932,7 @@ impl FernbankCausalFieldPass {
         }
     }
 
-    fn step(&mut self, dt: f32) {
+    fn advance_field_clock(&mut self, dt: f32) {
         if !dt.is_finite() || dt <= 0.0 {
             return;
         }
@@ -1105,16 +1946,22 @@ impl FernbankCausalFieldPass {
                 sw.impulse_falloff_speed_time[0] = 0.0;
             }
         }
-        if self.alive.iter().any(|&a| a) {
-            self.field.splat_count = MAX_FERNBANK_CAUSAL_SPLATS as u32;
-            advect_causal_splats_cpu(&mut self.splats, &self.anchors, &self.field);
-            for i in 0..MAX_FERNBANK_CAUSAL_SPLATS {
-                if !self.alive[i] {
-                    continue;
-                }
-                let age = self.splats[i].age();
-                if !age.is_finite() || age >= self.max_ages[i] {
-                    self.alive[i] = false;
+        if let CausalFieldBackend::VertexFallback(_) = &self.backend
+            && self.active_span > 0
+        {
+            let span = self.active_span;
+            self.field.splat_count = span as u32;
+            foreplay_render::gaussian_causal_splats::advect_causal_splats_cpu(
+                &mut self.cpu_splats[..span],
+                &self.cpu_anchors[..span],
+                &self.field,
+            );
+            for i in 0..span {
+                if self.expire_times[i] > 0.0
+                    && (!self.cpu_splats[i].age().is_finite()
+                        || self.cpu_splats[i].age() >= self.cpu_max_ages[i])
+                {
+                    self.expire_times[i] = 0.0;
                 }
             }
         }
@@ -1122,70 +1969,406 @@ impl FernbankCausalFieldPass {
 
     #[cfg(test)]
     fn active_count(&self) -> usize {
-        self.alive.iter().filter(|&&a| a).count()
+        self.expire_times[..self.active_span]
+            .iter()
+            .filter(|&&t| t > self.field.time)
+            .count()
     }
 
-    fn draw(&mut self, queue: &Queue, pass: &mut RenderPass<'_>, view_proj: Mat4, eye: Vec3, time: f64) {
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_gpu(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        encoder: &mut CommandEncoder,
+        depth_view: &TextureView,
+        size: [u32; 2],
+        camera: &PerspectiveCamera3D,
+        time: f64,
+    ) {
         let dt = self
             .last_time
             .map_or(0.0, |prev| (time - prev).clamp(0.0, 0.05) as f32);
         self.last_time = Some(time);
-        self.step(dt);
+        self.advance_field_clock(dt);
 
-        let mut uniform = CausalSplatDrawUniform {
-            view_proj: view_proj.to_cols_array_2d(),
-            eye_srgb: [
-                eye.x,
-                eye.y,
-                eye.z,
-                if !self.color_format.is_srgb() { 1.0 } else { 0.0 },
-            ],
-            counts: [0; 4],
-            splats: [GpuLiveCausalSplat {
-                pos_opacity: [0.0; 4],
-                axis_u_len: [0.0; 4],
-                color_minor: [0.0; 4],
-            }; MAX_FERNBANK_CAUSAL_SPLATS],
+        let CausalFieldBackend::GpuStorage(gpu) = &mut self.backend else {
+            return;
         };
-        let mut count = 0usize;
-        for i in 0..MAX_FERNBANK_CAUSAL_SPLATS {
-            if !self.alive[i] {
-                continue;
-            }
-            let sp = &self.splats[i];
-            let age_norm = (sp.age() / self.max_ages[i]).clamp(0.0, 1.0);
-            let fade = (1.0 - age_norm * age_norm).max(0.0);
-            let grow = 1.0 + age_norm * 1.45;
-            let op = self.base_opacities[i] * fade;
-            if op < 0.005 {
-                continue;
-            }
-            let p = sp.position();
-            let v = sp.velocity();
-            let s = sp.scale();
-            let col = sp.color_rgb();
-            let axis_u = if v.length_squared() > 0.04 {
-                v.normalize()
-            } else {
-                sp.rotation() * Vec3::X
-            };
-            let major = (s.x.max(s.y).max(s.z) * grow).clamp(0.06, 2.8);
-            let minor = (s.y.min(s.z) * (1.0 + age_norm * 1.1)).clamp(0.05, 2.2);
-            uniform.splats[count] = GpuLiveCausalSplat {
-                pos_opacity: [p.x, p.y, p.z, op],
-                axis_u_len: [axis_u.x, axis_u.y, axis_u.z, major],
-                color_minor: [col[0], col[1], col[2], minor],
-            };
-            count += 1;
-        }
-        if count == 0 {
+        gpu.encoded_causal = false;
+        gpu.encoded_relight = false;
+
+        let active_span = self.active_span;
+        let has_dynamic = self.expire_times[..active_span]
+            .iter()
+            .any(|&t| t > self.field.time);
+        let has_relight = gpu.relight_count > 0;
+        if !has_dynamic && !has_relight {
             return;
         }
-        uniform.counts[0] = count as u32;
-        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniform));
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.bind_group, &[]);
-        pass.draw(0..6, 0..count as u32);
+
+        if self.needs_full_upload || gpu.gpu_capacity < self.capacity {
+            if gpu.gpu_capacity < self.capacity {
+                let (sb, ab, mab, bob) = Self::alloc_dynamic_gpu_buffers(
+                    device,
+                    &self.cpu_splats,
+                    &self.cpu_anchors,
+                    &self.cpu_max_ages,
+                    &self.cpu_base_opacities,
+                );
+                gpu.splat_buf = sb;
+                gpu.anchor_buf = ab;
+                gpu.max_ages_buf = mab;
+                gpu.base_opacities_buf = bob;
+                gpu.gpu_capacity = self.capacity;
+            } else {
+                queue.write_buffer(&gpu.splat_buf, 0, bytemuck::cast_slice(&self.cpu_splats));
+                queue.write_buffer(&gpu.anchor_buf, 0, bytemuck::cast_slice(&self.cpu_anchors));
+                queue.write_buffer(
+                    &gpu.max_ages_buf,
+                    0,
+                    bytemuck::cast_slice(&self.cpu_max_ages),
+                );
+                queue.write_buffer(
+                    &gpu.base_opacities_buf,
+                    0,
+                    bytemuck::cast_slice(&self.cpu_base_opacities),
+                );
+            }
+            self.needs_full_upload = false;
+            self.pending_spawns.clear();
+        } else if !self.pending_spawns.is_empty() {
+            if self.pending_spawns.len() > 256 {
+                let n = self.active_span;
+                queue.write_buffer(
+                    &gpu.splat_buf,
+                    0,
+                    bytemuck::cast_slice(&self.cpu_splats[..n]),
+                );
+                queue.write_buffer(
+                    &gpu.anchor_buf,
+                    0,
+                    bytemuck::cast_slice(&self.cpu_anchors[..n]),
+                );
+                queue.write_buffer(
+                    &gpu.max_ages_buf,
+                    0,
+                    bytemuck::cast_slice(&self.cpu_max_ages[..n]),
+                );
+                queue.write_buffer(
+                    &gpu.base_opacities_buf,
+                    0,
+                    bytemuck::cast_slice(&self.cpu_base_opacities[..n]),
+                );
+            } else {
+                for &idx in &self.pending_spawns {
+                    let s_off = (idx * std::mem::size_of::<CausalGaussianSplat>()) as u64;
+                    let a_off = (idx * std::mem::size_of::<CausalSplatAnchor>()) as u64;
+                    let f_off = (idx * std::mem::size_of::<f32>()) as u64;
+                    queue.write_buffer(
+                        &gpu.splat_buf,
+                        s_off,
+                        bytemuck::bytes_of(&self.cpu_splats[idx]),
+                    );
+                    queue.write_buffer(
+                        &gpu.anchor_buf,
+                        a_off,
+                        bytemuck::bytes_of(&self.cpu_anchors[idx]),
+                    );
+                    queue.write_buffer(
+                        &gpu.max_ages_buf,
+                        f_off,
+                        bytemuck::bytes_of(&self.cpu_max_ages[idx]),
+                    );
+                    queue.write_buffer(
+                        &gpu.base_opacities_buf,
+                        f_off,
+                        bytemuck::bytes_of(&self.cpu_base_opacities[idx]),
+                    );
+                }
+            }
+            self.pending_spawns.clear();
+        }
+
+        let w = size[0].max(1);
+        let h = size[1].max(1);
+        if gpu.cached_size != [w, h] {
+            let vis_bytes = u64::from(w) * u64::from(h) * 8;
+            gpu.visbuf_buf = Some(device.create_buffer(&BufferDescriptor {
+                label: Some("Fernbank causal visbuf"),
+                size: vis_bytes.max(16),
+                usage: BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            }));
+            let mk_hdr = |label: &str| {
+                device
+                    .create_texture(&TextureDescriptor {
+                        label: Some(label),
+                        size: Extent3d {
+                            width: w,
+                            height: h,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: TextureDimension::D2,
+                        format: TextureFormat::Rgba16Float,
+                        usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    })
+                    .create_view(&Default::default())
+            };
+            let causal_v = mk_hdr("Fernbank causal splats Rgba16Float");
+            let relight_v = mk_hdr("Fernbank relight splats Rgba16Float");
+            let mk_comp_bg = |label: &str, view: &TextureView| {
+                device.create_bind_group(&BindGroupDescriptor {
+                    label: Some(label),
+                    layout: &gpu.bgl_composite,
+                    entries: &[
+                        BindGroupEntry {
+                            binding: 0,
+                            resource: gpu.comp_uniform_buf.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 1,
+                            resource: BindingResource::TextureView(view),
+                        },
+                    ],
+                })
+            };
+            gpu.causal_comp_bg = Some(mk_comp_bg("Fernbank causal comp BG", &causal_v));
+            gpu.relight_comp_bg = Some(mk_comp_bg("Fernbank relight comp BG", &relight_v));
+            gpu.causal_hdr_view = Some(causal_v);
+            gpu.relight_hdr_view = Some(relight_v);
+            gpu.cached_size = [w, h];
+        }
+
+        let visbuf_buf = gpu.visbuf_buf.as_ref().expect("visbuf allocated");
+
+        // 1. Convert Depth32Float -> VisPixel64 GPU buffer for per-pixel splat occlusion.
+        let d2v_u = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Fernbank depth->visbuf U"),
+            contents: bytemuck::bytes_of(&DepthToVisbufUniform {
+                width: w,
+                height: h,
+                _pad0: 0,
+                _pad1: 0,
+            }),
+            usage: BufferUsages::UNIFORM,
+        });
+        let d2v_bg = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("Fernbank depth->visbuf BG"),
+            layout: &gpu.bgl_depth_to_visbuf,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: d2v_u.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(depth_view),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: visbuf_buf.as_entire_binding(),
+                },
+            ],
+        });
+        {
+            let mut cpass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("Fernbank depth->visbuf"),
+                timestamp_writes: None,
+            });
+            cpass.set_pipeline(&gpu.pipe_depth_to_visbuf);
+            cpass.set_bind_group(0, &d2v_bg, &[]);
+            cpass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+        }
+
+        // 2. Dynamic 4D CausalGaussianSplatPipeline (GPU age-fade -> advect -> EWA project -> 4-pass LSD radix sort -> VisBuf raster).
+        if has_dynamic {
+            let splat_count = active_span as u32;
+            let fade_u = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Fernbank causal age fade U"),
+                contents: bytemuck::bytes_of(&AgeFadeUniform {
+                    splat_count,
+                    _pad0: 0,
+                    _pad1: 0,
+                    _pad2: 0,
+                }),
+                usage: BufferUsages::UNIFORM,
+            });
+            let fade_bg = device.create_bind_group(&BindGroupDescriptor {
+                label: Some("Fernbank causal age fade BG"),
+                layout: &gpu.bgl_age_fade,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: fade_u.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: gpu.splat_buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: gpu.max_ages_buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: gpu.base_opacities_buf.as_entire_binding(),
+                    },
+                ],
+            });
+            {
+                let mut cpass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                    label: Some("Fernbank causal age fade"),
+                    timestamp_writes: None,
+                });
+                cpass.set_pipeline(&gpu.pipe_age_fade);
+                cpass.set_bind_group(0, &fade_bg, &[]);
+                cpass.dispatch_workgroups(splat_count.div_ceil(64), 1, 1);
+            }
+
+            self.field.splat_count = splat_count;
+            let causal_hdr = gpu.causal_hdr_view.as_ref().expect("causal hdr view");
+            if gpu
+                .causal_pipe
+                .encode_frame_zero_readback(
+                    device,
+                    encoder,
+                    &gpu.splat_buf,
+                    &gpu.anchor_buf,
+                    &self.field,
+                    camera,
+                    w,
+                    h,
+                    Some(visbuf_buf),
+                    causal_hdr,
+                )
+                .is_ok()
+            {
+                gpu.encoded_causal = true;
+            }
+        }
+
+        // 3. RelightableCausalSplatPipeline (RelightableCausalSplat48 KHR_spz + ClusterProjectionDelta + 4-pass LSD radix sort).
+        if has_relight {
+            let relight_hdr = gpu.relight_hdr_view.as_ref().expect("relight hdr view");
+            let _ = gpu.relight_pipe.encode_frame_zero_readback(
+                device,
+                encoder,
+                &gpu.rest_relight_buf,
+                &gpu.live_relight_buf,
+                &gpu.bindings_buf,
+                &gpu.deltas_buf,
+                &gpu.cards_buf,
+                &gpu.relight_uniforms,
+                camera,
+                w,
+                h,
+                gpu.relight_count,
+                Some(visbuf_buf),
+                relight_hdr,
+                None,
+            );
+            gpu.encoded_relight = true;
+        }
+    }
+
+    fn draw_composite(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        pass: &mut RenderPass<'_>,
+        view_proj: Mat4,
+        eye: Vec3,
+    ) {
+        match &mut self.backend {
+            CausalFieldBackend::GpuStorage(gpu) => {
+                if gpu.encoded_relight
+                    && let Some(bg) = &gpu.relight_comp_bg
+                {
+                    pass.set_pipeline(&gpu.pipe_composite);
+                    pass.set_bind_group(0, bg, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+                if gpu.encoded_causal
+                    && let Some(bg) = &gpu.causal_comp_bg
+                {
+                    pass.set_pipeline(&gpu.pipe_composite);
+                    pass.set_bind_group(0, bg, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+            }
+            CausalFieldBackend::VertexFallback(fb) => {
+                fb.staged_instances.clear();
+                for i in 0..self.active_span {
+                    if self.expire_times[i] <= 0.0 {
+                        continue;
+                    }
+                    let sp = &self.cpu_splats[i];
+                    let age_norm = (sp.age() / self.cpu_max_ages[i].max(1e-3)).clamp(0.0, 1.0);
+                    let fade = (1.0 - age_norm * age_norm).max(0.0);
+                    let grow = 1.0 + age_norm * 1.45;
+                    let op = self.cpu_base_opacities[i] * fade;
+                    if op < 0.005 {
+                        continue;
+                    }
+                    let p = sp.position();
+                    let v = sp.velocity();
+                    let s = sp.scale();
+                    let col = sp.color_rgb();
+                    let axis_u = if v.length_squared() > 0.04 {
+                        v.normalize()
+                    } else {
+                        sp.rotation() * Vec3::X
+                    };
+                    let major = (s.x.max(s.y).max(s.z) * grow).clamp(0.06, 2.8);
+                    let minor = (s.y.min(s.z) * (1.0 + age_norm * 1.1)).clamp(0.05, 2.2);
+                    fb.staged_instances.push(FallbackLiveCausalSplat {
+                        pos_opacity: [p.x, p.y, p.z, op],
+                        axis_u_len: [axis_u.x, axis_u.y, axis_u.z, major],
+                        color_minor: [col[0], col[1], col[2], minor],
+                    });
+                }
+                if fb.staged_instances.is_empty() {
+                    return;
+                }
+                if fb.staged_instances.len() > fb.instance_capacity {
+                    let new_cap = fb.staged_instances.len().next_power_of_two();
+                    fb.instance_buf = device.create_buffer(&BufferDescriptor {
+                        label: Some("Fernbank causal fallback instances"),
+                        size: (new_cap * std::mem::size_of::<FallbackLiveCausalSplat>()) as u64,
+                        usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    });
+                    fb.instance_capacity = new_cap;
+                }
+                let cam_u = FallbackCausalCameraUniform {
+                    view_proj: view_proj.to_cols_array_2d(),
+                    eye_srgb: [
+                        eye.x,
+                        eye.y,
+                        eye.z,
+                        if !self.color_format.is_srgb() {
+                            1.0
+                        } else {
+                            0.0
+                        },
+                    ],
+                };
+                queue.write_buffer(&fb.cam_uniform_buf, 0, bytemuck::bytes_of(&cam_u));
+                queue.write_buffer(
+                    &fb.instance_buf,
+                    0,
+                    bytemuck::cast_slice(&fb.staged_instances),
+                );
+                pass.set_pipeline(&fb.pipeline);
+                pass.set_bind_group(0, &fb.bind_group, &[]);
+                pass.set_vertex_buffer(0, fb.instance_buf.slice(..));
+                pass.draw(0..6, 0..fb.staged_instances.len() as u32);
+            }
+        }
     }
 }
 
@@ -1236,12 +2419,15 @@ pub(crate) struct Renderer {
     fernbank_cooked_poses: FernbankCookedPoseSnapshot,
     fernbank_show_zone_map: bool,
     fernbank_clicked_zone: Option<usize>,
+    fernbank_clicked_quick_warp: Option<crate::fernbank_hud::FernbankQuickWarp>,
     fernbank_ui_events: Vec<egui::Event>,
     fernbank_cursor_pos: Option<egui::Pos2>,
     fernbank_last_scale: f32,
     fernbank_lens_wetness: f32,
     fernbank_camera_offset: Vec3,
     fernbank_driving_occupied: bool,
+    demo_props: Option<Box<FernbankWorldPropsPass>>,
+    hyper_demo_snapshot: Option<HyperDemoSceneSnapshot>,
     last_clip: Option<(Mat4, Vec3)>,
     smooth_fov: Option<f32>,
     smooth_fov_time: Option<f64>,
@@ -1580,7 +2766,11 @@ impl Renderer {
                     if !props_pass.has_cooked_mesh(cid) {
                         return None;
                     }
-                    Some((cid, Mat4::from_cols_array_2d(&p.to_col_major_mat4()), p.tint_rgb))
+                    Some((
+                        cid,
+                        Mat4::from_cols_array_2d(&p.to_col_major_mat4()),
+                        p.tint_rgb,
+                    ))
                 })
                 .collect();
             if props_pass.has_cooked_mesh(CookedMeshId::FluidFluxPalm) {
@@ -1590,14 +2780,15 @@ impl Renderer {
                     terrain_height_at,
                 );
             }
-            let wf_site = crate::fernbank_waterfall::WaterfallCliffSite::fernbank_coastal_overlook();
+            let wf_site =
+                crate::fernbank_waterfall::WaterfallCliffSite::fernbank_coastal_overlook();
             let beacons: Vec<([f32; 2], f32, [f32; 3])> = FernbankZone::ALL
                 .iter()
                 .map(|&zone| {
                     let wp = zone.waypoint();
-                    let base = game
-                        .floor
-                        .floor(wp.spawn_pos[0], wp.spawn_pos[2], wp.spawn_pos[1] + 24.0);
+                    let base =
+                        game.floor
+                            .floor(wp.spawn_pos[0], wp.spawn_pos[2], wp.spawn_pos[1] + 24.0);
                     let wf = wf_site
                         .cliff_floor_height_at(wp.spawn_pos[0], wp.spawn_pos[2])
                         .filter(|&h| h <= wp.spawn_pos[1] + 8.0);
@@ -1626,11 +2817,11 @@ impl Renderer {
                     scene_format,
                     TextureFormat::Depth32Float,
                 )?),
-                Some(Box::new(FernbankCausalFieldPass::new(
+                Some(FernbankCausalFieldPass::new_boxed(
                     d,
                     scene_format,
                     TextureFormat::Depth32Float,
-                )?)),
+                )?),
                 Some(fluid_gpu),
                 Some(props_pass),
                 Some(pop),
@@ -1639,7 +2830,17 @@ impl Renderer {
                 beacons,
             )
         } else {
-            (None, None, None, None, None, None, Vec::new(), None, Vec::new())
+            (
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Vec::new(),
+                None,
+                Vec::new(),
+            )
         };
         let residents = Residents::new(
             d,
@@ -1651,7 +2852,7 @@ impl Renderer {
             &game.world.scene,
             overrides,
         )?;
-        let signs = Signs::new(d, q, scene_format, SAMPLES, game)?;
+        let signs = Signs::new(d, q, scene_format, SAMPLES, game, profile)?;
         let mut land = Land::new(
             d,
             q,
@@ -1753,12 +2954,15 @@ impl Renderer {
             fernbank_cooked_poses: FernbankCookedPoseSnapshot::default(),
             fernbank_show_zone_map: false,
             fernbank_clicked_zone: None,
+            fernbank_clicked_quick_warp: None,
             fernbank_ui_events: Vec::new(),
             fernbank_cursor_pos: None,
             fernbank_last_scale: 1.0,
             fernbank_lens_wetness: 0.0,
             fernbank_camera_offset: Vec3::ZERO,
             fernbank_driving_occupied: false,
+            demo_props: None,
+            hyper_demo_snapshot: None,
             last_clip: None,
             smooth_fov: None,
             smooth_fov_time: None,
@@ -1802,6 +3006,7 @@ impl Renderer {
         self.fernbank_voyager_view = FernbankVoyagerViewState::default();
         self.fernbank_show_zone_map = false;
         self.fernbank_clicked_zone = None;
+        self.fernbank_clicked_quick_warp = None;
         self.fernbank_ui_events.clear();
         self.fernbank_lens_wetness = 0.0;
         self.fernbank_camera_offset = Vec3::ZERO;
@@ -1810,6 +3015,10 @@ impl Renderer {
         self.fernbank_mode_pill = None;
         self.fernbank_waterfall_layers.clear();
         self.fernbank_flood_surge = 0.0;
+        self.hyper_demo_snapshot = None;
+        if let Some(props) = &mut self.demo_props {
+            props.clear();
+        }
         self.last_clip = None;
         if let Some(vfx) = &mut self.vfx {
             vfx.clear_tracers();
@@ -1877,6 +3086,11 @@ impl Renderer {
     pub(crate) fn take_fernbank_clicked_zone(&mut self) -> Option<usize> {
         self.fernbank_clicked_zone.take()
     }
+    pub(crate) fn take_fernbank_clicked_quick_warp(
+        &mut self,
+    ) -> Option<crate::fernbank_hud::FernbankQuickWarp> {
+        self.fernbank_clicked_quick_warp.take()
+    }
     pub(crate) fn set_fernbank_cooked_poses(&mut self, poses: FernbankCookedPoseSnapshot) {
         if self.profile == AssetProfile::Fernbank {
             self.fernbank_cooked_poses = poses;
@@ -1902,12 +3116,8 @@ impl Renderer {
         flood_surge: f32,
     ) {
         if self.profile == AssetProfile::Fernbank {
-            self.land.inject_waterfall_plunge(
-                plunge_xz,
-                cliff_lip_xz,
-                discharge_m3_s,
-                flood_surge,
-            );
+            self.land
+                .inject_waterfall_plunge(plunge_xz, cliff_lip_xz, discharge_m3_s, flood_surge);
         }
     }
     pub(crate) fn clear_fernbank_world_props(&mut self) {
@@ -1930,6 +3140,24 @@ impl Renderer {
     }
     pub(crate) fn fernbank_world_population(&self) -> Option<&FernbankWorldPopulation> {
         self.world_population.as_deref()
+    }
+    pub(crate) fn set_hyper_demo_scene(
+        &mut self,
+        d: &Device,
+        deer: &[crate::hyper_actor::DemoDeerPose],
+        scene: Option<HyperDemoSceneSnapshot>,
+    ) -> Result<(), String> {
+        if self.profile != AssetProfile::Hyper {
+            self.hyper_demo_snapshot = None;
+            self.residents.set_demo_deer(&[]);
+            return Ok(());
+        }
+        self.residents.set_demo_deer(deer);
+        if scene.is_some() && self.demo_props.is_none() {
+            self.demo_props = Some(create_demo_props_pass(d, self.format)?);
+        }
+        self.hyper_demo_snapshot = scene;
+        Ok(())
     }
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn update_fernbank_world_props(
@@ -1954,57 +3182,57 @@ impl Renderer {
             0.0
         };
 
-        let push_vehicle_indexed =
-            |props: &mut FernbankWorldPropsPass,
-             verts: &[crate::fernbank_vehicles::VehicleRenderVertex],
-             indices: &[u32],
-             mat_kind: f32| {
-                for tri in indices.chunks_exact(3) {
-                    let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                    if i0 >= verts.len() || i1 >= verts.len() || i2 >= verts.len() {
-                        continue;
-                    }
-                    let mk = |v: &crate::fernbank_vehicles::VehicleRenderVertex| {
-                        PropVertex::new(
-                            Vec3::from_array(v.position),
-                            Vec3::from_array(v.normal),
-                            [v.position[0] * 0.25, v.position[2] * 0.25],
-                            [v.color[0], v.color[1], v.color[2]],
-                            v.roughness,
-                            v.metallic,
-                            0.0,
-                            mat_kind,
-                            v.color[3],
-                        )
-                    };
-                    props.push_opaque_triangle(mk(&verts[i0]), mk(&verts[i1]), mk(&verts[i2]));
+        let push_vehicle_indexed = |props: &mut FernbankWorldPropsPass,
+                                    verts: &[crate::fernbank_vehicles::VehicleRenderVertex],
+                                    indices: &[u32],
+                                    mat_kind: f32| {
+            for tri in indices.chunks_exact(3) {
+                let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                if i0 >= verts.len() || i1 >= verts.len() || i2 >= verts.len() {
+                    continue;
                 }
-            };
-
-        let push_arena_box = |props: &mut FernbankWorldPropsPass, b: &crate::fernbank_zones::ArenaPropBox| {
-            use crate::fernbank_zones::ArenaPropKind;
-            let mat = match b.kind {
-                ArenaPropKind::RangeFloorPad
-                | ArenaPropKind::CoverWall
-                | ArenaPropKind::BarrierLow => material_kind::CONCRETE,
-                ArenaPropKind::TargetStand
-                | ArenaPropKind::TargetPlate
-                | ArenaPropKind::TargetHeadPlate
-                | ArenaPropKind::ArmoredDrone => material_kind::BRUSHED_STEEL,
-                ArenaPropKind::DroneCore => material_kind::EMISSIVE_TECH,
-            };
-            let rot = Quat::from_rotation_y(b.yaw_rad) * Quat::from_rotation_x(b.pitch_rad);
-            props.push_box(
-                Vec3::from_array(b.center),
-                Vec3::from_array(b.half_extents),
-                rot,
-                [b.color_rgba[0], b.color_rgba[1], b.color_rgba[2]],
-                b.roughness,
-                b.metallic,
-                b.emissive_strength,
-                mat,
-            );
+                let mk = |v: &crate::fernbank_vehicles::VehicleRenderVertex| {
+                    PropVertex::new(
+                        Vec3::from_array(v.position),
+                        Vec3::from_array(v.normal),
+                        [v.position[0] * 0.25, v.position[2] * 0.25],
+                        [v.color[0], v.color[1], v.color[2]],
+                        v.roughness,
+                        v.metallic,
+                        0.0,
+                        mat_kind,
+                        v.color[3],
+                    )
+                };
+                props.push_opaque_triangle(mk(&verts[i0]), mk(&verts[i1]), mk(&verts[i2]));
+            }
         };
+
+        let push_arena_box =
+            |props: &mut FernbankWorldPropsPass, b: &crate::fernbank_zones::ArenaPropBox| {
+                use crate::fernbank_zones::ArenaPropKind;
+                let mat = match b.kind {
+                    ArenaPropKind::RangeFloorPad
+                    | ArenaPropKind::CoverWall
+                    | ArenaPropKind::BarrierLow => material_kind::CONCRETE,
+                    ArenaPropKind::TargetStand
+                    | ArenaPropKind::TargetPlate
+                    | ArenaPropKind::TargetHeadPlate
+                    | ArenaPropKind::ArmoredDrone => material_kind::BRUSHED_STEEL,
+                    ArenaPropKind::DroneCore => material_kind::EMISSIVE_TECH,
+                };
+                let rot = Quat::from_rotation_y(b.yaw_rad) * Quat::from_rotation_x(b.pitch_rad);
+                props.push_box(
+                    Vec3::from_array(b.center),
+                    Vec3::from_array(b.half_extents),
+                    rot,
+                    [b.color_rgba[0], b.color_rgba[1], b.color_rgba[2]],
+                    b.roughness,
+                    b.metallic,
+                    b.emissive_strength,
+                    mat,
+                );
+            };
 
         let push_sport_mesh =
             |props: &mut FernbankWorldPropsPass, mesh: &crate::fernbank_sports::SportPropMesh| {
@@ -2062,48 +3290,6 @@ impl Renderer {
 
         // 0. Static GPU Prop Cache (uploaded once to GPU VRAM with zero per-frame re-upload).
         if !props.has_static_opaque() {
-            for g in crate::fernbank_waterfall::WaterfallCliffSite::fernbank_coastal_overlook()
-                .gorge_prop_boxes()
-            {
-                use crate::fernbank_waterfall::GorgePropKind;
-                let mat = match g.kind {
-                    GorgePropKind::PlungeLagoon | GorgePropKind::SpillwayWater => {
-                        material_kind::EMISSIVE_TECH
-                    }
-                    GorgePropKind::OverlookPlatform
-                    | GorgePropKind::StoneParapet
-                    | GorgePropKind::ApproachRamp
-                    | GorgePropKind::GorgeCliffWall => material_kind::CONCRETE,
-                    GorgePropKind::SpillwayBed
-                    | GorgePropKind::RockLedge
-                    | GorgePropKind::PlungeBoulder => material_kind::GENERIC_PBR,
-                };
-                let rot = Quat::from_rotation_y(g.yaw_rad) * Quat::from_rotation_x(g.pitch_rad);
-                let color = [g.color_rgba[0], g.color_rgba[1], g.color_rgba[2]];
-                if g.is_ramp {
-                    props.push_ramp(
-                        Vec3::from_array(g.center),
-                        Vec3::from_array(g.half_extents),
-                        rot,
-                        color,
-                        g.roughness,
-                        g.metallic,
-                        g.emissive_strength,
-                        mat,
-                    );
-                } else {
-                    props.push_box(
-                        Vec3::from_array(g.center),
-                        Vec3::from_array(g.half_extents),
-                        rot,
-                        color,
-                        g.roughness,
-                        g.metallic,
-                        g.emissive_strength,
-                        mat,
-                    );
-                }
-            }
             push_vehicle_indexed(
                 props,
                 &vehicle_data.world_prop_vertices,
@@ -2226,7 +3412,8 @@ impl Renderer {
             let snow_rot = Quat::from_rotation_y(-poses.snowboard_yaw_rad)
                 * Quat::from_rotation_x(poses.snowboard_pitch_rad)
                 * Quat::from_rotation_z(poses.snowboard_roll_rad);
-            let snow_pos = Vec3::from_array(poses.snowboard_pos) + snow_rot * Vec3::new(0.0, 0.03, 0.0);
+            let snow_pos =
+                Vec3::from_array(poses.snowboard_pos) + snow_rot * Vec3::new(0.0, 0.03, 0.0);
             props.push_cooked_instance(
                 CookedMeshId::SportSnowboard,
                 Mat4::from_rotation_translation(snow_rot, snow_pos),
@@ -2276,13 +3463,7 @@ impl Renderer {
             };
             let facing_yaw = (-enemy.facing.x).atan2(-enemy.facing.z);
             if enemy.archetype != EnemyArchetype::WildWolf && self.fernbank_enemy_actor.is_some() {
-                props.push_ground_telegraph_ring(
-                    enemy.position,
-                    facing_yaw,
-                    arch,
-                    state,
-                    time_s,
-                );
+                props.push_ground_telegraph_ring(enemy.position, facing_yaw, arch, state, time_s);
             } else {
                 props.push_articulated_enemy(
                     enemy.position,
@@ -2367,7 +3548,10 @@ impl Renderer {
             let yacht_rot = Quat::from_rotation_y(-0.55) * Quat::from_rotation_z(yacht_roll);
             props.push_cooked_instance(
                 CookedMeshId::CoastalYacht,
-                Mat4::from_rotation_translation(yacht_rot, Vec3::new(26.0, water_y + yacht_heave, 38.0)),
+                Mat4::from_rotation_translation(
+                    yacht_rot,
+                    Vec3::new(26.0, water_y + yacht_heave, 38.0),
+                ),
                 None,
                 None,
             );
@@ -2544,6 +3728,30 @@ impl Renderer {
             cf.clear();
         }
     }
+    #[allow(dead_code)]
+    pub(crate) fn sync_megawave_runtime(
+        &mut self,
+        d: &Device,
+        q: &Queue,
+        runtime: &foreplay_player::MegawaveWorldRuntime,
+        eye: Vec3,
+        sun_dir: Vec3,
+    ) {
+        if let Some(cf) = &mut self.causal_field {
+            let cards = runtime.continuum.palette.gpu_cards();
+            let relight_u = runtime.build_relight_uniforms(eye, sun_dir);
+            cf.set_relightable_clusters(
+                d,
+                q,
+                &runtime.relight_splats,
+                &runtime.cluster_bindings,
+                &runtime.cluster_deltas,
+                &cards,
+                relight_u,
+            );
+            cf.update_cluster_deltas(q, &runtime.cluster_deltas, relight_u);
+        }
+    }
     #[cfg(test)]
     pub(crate) fn is_fernbank_driving_occupied(&self) -> bool {
         self.fernbank_driving_occupied
@@ -2598,9 +3806,9 @@ impl Renderer {
             if self.profile == AssetProfile::Fernbank
                 && let Some(fp) = &mut self.fluid_particles
             {
-                let fp_dt = self
-                    .fluid_last_time
-                    .map_or(1.0 / 60.0, |prev| (time - prev).clamp(1.0 / 240.0, 0.1) as f32);
+                let fp_dt = self.fluid_last_time.map_or(1.0 / 60.0, |prev| {
+                    (time - prev).clamp(1.0 / 240.0, 0.1) as f32
+                });
                 self.fluid_last_time = Some(time);
                 fp.config_mut().mist_updraft = 2.2 + 2.8 * self.fernbank_flood_surge;
                 fp.config_mut().impact_radial_expand = 3.6 + 3.4 * self.fernbank_flood_surge;
@@ -2632,13 +3840,14 @@ impl Renderer {
                 .or_else(|| conversation(game, ratio).map(|(e, l, f)| (e, l, f, false)))
                 .or_else(|| {
                     if self.profile == AssetProfile::Fernbank {
-                        self.fernbank_camera_override.map(|(ov_eye, ov_look, ov_vfov)| {
-                            let horiz = 2.0
-                                * ((ov_vfov.to_radians() * 0.5).tan() * ratio)
-                                    .atan()
-                                    .to_degrees();
-                            (ov_eye, ov_look, horiz.clamp(22.0, 112.0), true)
-                        })
+                        self.fernbank_camera_override
+                            .map(|(ov_eye, ov_look, ov_vfov)| {
+                                let horiz = 2.0
+                                    * ((ov_vfov.to_radians() * 0.5).tan() * ratio)
+                                        .atan()
+                                        .to_degrees();
+                                (ov_eye, ov_look, horiz.clamp(22.0, 112.0), true)
+                            })
                     } else {
                         None
                     }
@@ -3052,6 +4261,14 @@ impl Renderer {
                         self.fernbank_flood_surge,
                     );
                 }
+                if self.profile == AssetProfile::Hyper
+                    && self.lens.is_none()
+                    && let (Some(snap), Some(props)) =
+                        (&self.hyper_demo_snapshot, &mut self.demo_props)
+                {
+                    stage_hyper_demo_props(props, snap, time as f32);
+                    props.upload_and_draw(d, q, &mut pass, clip, eye, sky.light, time as f32, 0.0);
+                }
             }
             if self.land.has_water() {
                 self.land
@@ -3165,9 +4382,7 @@ impl Renderer {
                         }),
                         ..Default::default()
                     });
-                    if draw_waterfall
-                        && let Some(props) = &mut self.world_props
-                    {
+                    if draw_waterfall && let Some(props) = &mut self.world_props {
                         props.upload_and_draw(
                             d,
                             q,
@@ -3224,7 +4439,11 @@ impl Renderer {
             );
             let vfx_depth = self.vfx.as_ref().map(|_| scene.depth.clone());
             if let Some(grade) = &self.grade {
-                if self.grade_target.as_ref().is_none_or(|(sz, _)| *sz != [w, h]) {
+                if self
+                    .grade_target
+                    .as_ref()
+                    .is_none_or(|(sz, _)| *sz != [w, h])
+                {
                     let intermediate = d
                         .create_texture(&TextureDescriptor {
                             label: Some("Fernbank pre-grade scene"),
@@ -3258,13 +4477,18 @@ impl Renderer {
                     self.vfx_last_buttons = cur_buttons;
                     if self.lens.is_none() {
                         use foreplay_player::hyper::session::{ALTERNATE, VAULT};
-                        let (muzzle_origin, aim_dir) =
-                            fernbank_muzzle_ray(eye, look, game.player.position, game.player.first_person);
+                        let (muzzle_origin, aim_dir) = fernbank_muzzle_ray(
+                            eye,
+                            look,
+                            game.player.position,
+                            game.player.first_person,
+                        );
                         if pressed & ALTERNATE != 0 {
                             vfx.spawn_muzzle_flash(muzzle_origin.to_array(), aim_dir.to_array());
                         }
                         if pressed & VAULT != 0 {
-                            let guard_origin = game.player.position + Vec3::Y * 1.25 + aim_dir * 0.55;
+                            let guard_origin =
+                                game.player.position + Vec3::Y * 1.25 + aim_dir * 0.55;
                             vfx.spawn_parry_sparks(guard_origin.to_array(), (-aim_dir).to_array());
                         }
                         if self.fluid_particles.is_some() && vfx_dt > 0.0 {
@@ -3283,11 +4507,7 @@ impl Renderer {
                                         2.75,
                                         -78.56 + s * (2.4 + 2.2 * surge),
                                     ];
-                                    let lip = [
-                                        142.0 + s * 2.1,
-                                        36.5,
-                                        -88.0 + c * 1.5,
-                                    ];
+                                    let lip = [142.0 + s * 2.1, 36.5, -88.0 + c * 1.5];
                                     vfx.spawn_tracer_with_lifetime(
                                         plunge,
                                         [c * 0.55, 0.82 + 0.25 * surge, s * 0.55],
@@ -3303,6 +4523,17 @@ impl Renderer {
                                 }
                             }
                         }
+                    }
+
+                    if let Some(cf) = &mut self.causal_field {
+                        let mut causal_cam =
+                            PerspectiveCamera3D::new(eye, vertical.to_degrees(), ratio);
+                        causal_cam.near = 0.065;
+                        causal_cam.far = 2250.0;
+                        let fwd = (look - eye).normalize_or(Vec3::NEG_Z);
+                        let up_ref = if fwd.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
+                        causal_cam.look_at(look, up_ref);
+                        cf.prepare_gpu(d, q, &mut encoder, depth_view, [w, h], &causal_cam, time);
                     }
 
                     let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -3336,7 +4567,7 @@ impl Renderer {
                         sun_tint_for_sky(sky.light, sky.day),
                     );
                     if let Some(cf) = &mut self.causal_field {
-                        cf.draw(q, &mut pass, clip, eye, time);
+                        cf.draw_composite(d, q, &mut pass, clip, eye);
                     }
                 }
                 let grade_wetness = sky.wet.max(self.fernbank_lens_wetness);
@@ -3409,6 +4640,7 @@ impl Renderer {
             .unwrap()
             .native_pixels_per_point = Some(scale);
         let mut clicked_zone_out: Option<usize> = None;
+        let mut clicked_quick_warp_out: Option<crate::fernbank_hud::FernbankQuickWarp> = None;
         let mut ui = self.ui.run_ui(raw, |ui| {
             if world && pins {
                 self.link.paint_pings(ui, game);
@@ -3463,11 +4695,17 @@ impl Renderer {
                 if hud_out.clicked_zone.is_some() {
                     clicked_zone_out = hud_out.clicked_zone;
                 }
+                if hud_out.clicked_quick_warp.is_some() {
+                    clicked_quick_warp_out = hud_out.clicked_quick_warp;
+                }
             }
             self.link.paint(ui);
         });
         if clicked_zone_out.is_some() {
             self.fernbank_clicked_zone = clicked_zone_out;
+        }
+        if clicked_quick_warp_out.is_some() {
+            self.fernbank_clicked_quick_warp = clicked_quick_warp_out;
         }
         for (id, set) in &ui.textures_delta.set {
             for change in set {
@@ -3601,6 +4839,835 @@ pub(crate) fn capture(d: &Device, q: &Queue, t: &Texture, path: &Path) -> Result
     Ok(digest)
 }
 
+#[inline(never)]
+fn create_demo_props_pass(
+    d: &Device,
+    format: TextureFormat,
+) -> Result<Box<FernbankWorldPropsPass>, String> {
+    Ok(Box::new(FernbankWorldPropsPass::new(
+        d,
+        format,
+        TextureFormat::Depth32Float,
+    )?))
+}
+
+fn stage_hyper_demo_props(
+    props: &mut FernbankWorldPropsPass,
+    snap: &HyperDemoSceneSnapshot,
+    time_s: f32,
+) {
+    props.clear();
+    if let Some(pond) = snap.pond {
+        stage_demo_pond(props, pond);
+    }
+    if let Some(boss) = snap.boss {
+        stage_demo_boss(props, boss, time_s);
+    }
+    for spot in &snap.gather_spots {
+        stage_demo_gather_spot(props, *spot, time_s);
+    }
+    for station in &snap.stations {
+        stage_demo_station(props, *station, time_s);
+    }
+    for arrow in &snap.arrows {
+        stage_demo_arrow(props, *arrow);
+    }
+    for loot in &snap.loot_drops {
+        stage_demo_loot(props, *loot, time_s);
+    }
+}
+
+fn stage_demo_pond(props: &mut FernbankWorldPropsPass, pond: HyperDemoPondVisual) {
+    let r = pond.radius_m.max(1.2);
+    // Dark slate basin rim beneath water surface.
+    props.push_cylinder(
+        pond.center - Vec3::Y * 0.08,
+        r + 0.35,
+        0.09,
+        Quat::IDENTITY,
+        28,
+        [0.16, 0.19, 0.21],
+        0.86,
+        0.02,
+        0.0,
+        material_kind::CONCRETE,
+    );
+    // Calm teal-jade water surface with caustic shader ripples (`is_lagoon` criteria).
+    props.push_cylinder(
+        pond.center + Vec3::Y * 0.02,
+        r,
+        0.03,
+        Quat::IDENTITY,
+        32,
+        [0.08, 0.56, 0.62],
+        0.07,
+        0.02,
+        0.05,
+        material_kind::EMISSIVE_TECH,
+    );
+    // Subtle outer shoreline stones so the watering hole blends naturally into the clearing.
+    for i in 0..18u32 {
+        let a = (i as f32 / 18.0) * std::f32::consts::TAU;
+        let radial = r + 0.38 + 0.14 * ((i * 7) as f32).sin();
+        let pos = pond.center + Vec3::new(a.cos() * radial, 0.06, a.sin() * radial);
+        let stone = if i % 3 == 0 {
+            [0.34, 0.36, 0.34]
+        } else {
+            [0.24, 0.26, 0.28]
+        };
+        props.push_box(
+            pos,
+            Vec3::new(
+                0.34 + 0.09 * ((i * 3) as f32).cos().abs(),
+                0.13 + 0.05 * ((i * 5) as f32).sin().abs(),
+                0.28 + 0.08 * ((i * 2) as f32).sin().abs(),
+            ),
+            Quat::from_rotation_y(a + 0.4),
+            stone,
+            0.84,
+            0.03,
+            0.0,
+            material_kind::CONCRETE,
+        );
+    }
+    props.push_ground_ring(
+        pond.center + Vec3::Y * 0.055,
+        r + 0.04,
+        0.025,
+        28,
+        [0.18, 0.54, 0.58],
+        0.18,
+    );
+}
+
+fn demo_boss_yaw(facing_xz: [f32; 2]) -> f32 {
+    let fx = if facing_xz[0].is_finite() {
+        facing_xz[0]
+    } else {
+        0.0
+    };
+    let fz = if facing_xz[1].is_finite() {
+        facing_xz[1]
+    } else {
+        -1.0
+    };
+    if fx * fx + fz * fz > 1e-6 {
+        (-fx).atan2(-fz)
+    } else {
+        0.0
+    }
+}
+
+fn stage_demo_boss(props: &mut FernbankWorldPropsPass, boss: HyperDemoBossVisual, time_s: f32) {
+    use foreplay_sim::hyper_demo::{MonsterAttackKind, MonsterState};
+
+    let yaw = demo_boss_yaw(boss.facing_xz);
+    let base_rot = Quat::from_rotation_y(yaw);
+    let fwd = base_rot * Vec3::NEG_Z;
+    let right = base_rot * Vec3::X;
+    let t = if time_s.is_finite() { time_s } else { 0.0 };
+
+    if !boss.alive || boss.state == MonsterState::Defeated {
+        // Collapsed obsidian ruin slabs resting quietly on the ground.
+        for (offset, ext, rot_x) in [
+            (
+                Vec3::new(-0.5, 0.24, 0.2),
+                Vec3::new(0.65, 0.24, 0.48),
+                0.14_f32,
+            ),
+            (
+                Vec3::new(0.55, 0.20, -0.3),
+                Vec3::new(0.52, 0.20, 0.42),
+                -0.18_f32,
+            ),
+            (
+                Vec3::new(0.0, 0.28, -0.1),
+                Vec3::new(0.42, 0.28, 0.35),
+                0.22_f32,
+            ),
+        ] {
+            props.push_box(
+                boss.position + offset,
+                ext,
+                base_rot * Quat::from_rotation_x(rot_x),
+                [0.18, 0.19, 0.22],
+                0.78,
+                0.15,
+                0.0,
+                material_kind::CONCRETE,
+            );
+        }
+        return;
+    }
+
+    let (ring_color, ring_emissive, rune_color, mut rune_emissive) = match boss.state {
+        MonsterState::Patrol => ([0.84, 0.54, 0.16], 1.1, [0.90, 0.46, 0.12], 1.4),
+        MonsterState::Chasing => ([0.98, 0.58, 0.12], 1.6, [1.0, 0.52, 0.10], 2.1),
+        MonsterState::Windup | MonsterState::MeleeSlam | MonsterState::Charge => {
+            let pulse = 0.5 + 0.5 * (t * 14.0).sin();
+            let col = if matches!(boss.state, MonsterState::MeleeSlam | MonsterState::Charge) {
+                [1.0, 0.28, 0.08]
+            } else {
+                [1.0, 0.12, 0.10]
+            };
+            (col, 2.8 + 3.2 * pulse, col, 3.6 + 2.8 * pulse)
+        }
+        MonsterState::Staggered => {
+            let pulse = 0.5 + 0.5 * (t * 18.0).sin();
+            ([0.12, 0.90, 1.0], 2.7 + 2.4 * pulse, [0.16, 0.95, 1.0], 3.2)
+        }
+        MonsterState::Defeated => ([0.22, 0.24, 0.26], 0.0, [0.22, 0.24, 0.26], 0.0),
+    };
+    if boss.poise_ratio.clamp(0.0, 1.0) < 0.35 && boss.state != MonsterState::Staggered {
+        rune_emissive += 0.9 * (0.5 + 0.5 * (t * 16.0).cos());
+    }
+
+    // Primary telegraph circle + forward aim chevron.
+    let ring_pos = boss.position + Vec3::Y * 0.05;
+    let ring_r = 2.55;
+    props.push_ground_ring(ring_pos, ring_r, 0.055, 24, ring_color, ring_emissive);
+    let tip = ring_pos + fwd * (ring_r + 0.55);
+    let wing_l = ring_pos + fwd * (ring_r - 0.1) - right * 0.38;
+    let wing_r = ring_pos + fwd * (ring_r - 0.1) + right * 0.38;
+    props.push_rail(
+        wing_l,
+        tip,
+        0.042,
+        6,
+        ring_color,
+        0.25,
+        0.2,
+        ring_emissive,
+        material_kind::EMISSIVE_TECH,
+    );
+    props.push_rail(
+        wing_r,
+        tip,
+        0.042,
+        6,
+        ring_color,
+        0.25,
+        0.2,
+        ring_emissive,
+        material_kind::EMISSIVE_TECH,
+    );
+
+    if matches!(
+        boss.state,
+        MonsterState::Windup | MonsterState::MeleeSlam | MonsterState::Charge
+    ) {
+        match boss.attack {
+            Some(MonsterAttackKind::Charge) => {
+                for side in [-1.15_f32, 1.15_f32] {
+                    let s = ring_pos + right * side + fwd * 0.6;
+                    let e = s + fwd * 9.5;
+                    props.push_rail(
+                        s,
+                        e,
+                        0.04,
+                        6,
+                        ring_color,
+                        0.2,
+                        0.2,
+                        ring_emissive,
+                        material_kind::EMISSIVE_TECH,
+                    );
+                }
+            }
+            Some(MonsterAttackKind::MeleeSlam) => {
+                let sweep_r = 2.7 + boss.telegraph_progress.clamp(0.0, 1.0) * 1.9;
+                props.push_ground_ring(
+                    ring_pos,
+                    sweep_r,
+                    0.045,
+                    24,
+                    [1.0, 0.38, 0.08],
+                    ring_emissive * 0.9,
+                );
+            }
+            None => {}
+        }
+    }
+
+    // Articulated scaled Ruin Behemoth silhouette (~3.8 m tall armored obsidian golem).
+    let hp_burn = 1.0 - boss.hp_ratio.clamp(0.0, 1.0);
+    let stone_dark = [0.14 + hp_burn * 0.08, 0.15, 0.19 - hp_burn * 0.04];
+    let bronze_trim = [0.56, 0.43, 0.22];
+    let stride = if matches!(
+        boss.state,
+        MonsterState::Patrol | MonsterState::Chasing | MonsterState::Charge
+    ) {
+        let rate = if boss.state == MonsterState::Charge {
+            11.0
+        } else {
+            5.2
+        };
+        (t * rate).sin() * 0.28
+    } else {
+        0.0
+    };
+    let lean = match boss.state {
+        MonsterState::Windup => -0.26 - 0.18 * boss.telegraph_progress,
+        MonsterState::MeleeSlam => 0.42,
+        MonsterState::Charge => 0.32,
+        MonsterState::Staggered => -0.34,
+        _ => 0.04 * (t * 2.4).sin(),
+    };
+    let slump = if boss.state == MonsterState::Staggered {
+        -0.24
+    } else {
+        0.0
+    };
+    let pelvis_center = boss.position + Vec3::Y * (1.58 + slump + 0.06 * stride.abs());
+    let torso_rot = base_rot * Quat::from_rotation_x(lean);
+
+    // Legs & heavy stone boots.
+    for (side, phase) in [(-0.52_f32, 1.0_f32), (0.52_f32, -1.0_f32)] {
+        let hip = boss.position + Vec3::Y * (1.42 + slump) + right * side;
+        let leg_rot = base_rot * Quat::from_rotation_x(stride * phase);
+        props.push_box(
+            hip - Vec3::Y * 0.45,
+            Vec3::new(0.26, 0.48, 0.28),
+            leg_rot,
+            stone_dark,
+            0.72,
+            0.18,
+            0.0,
+            material_kind::CONCRETE,
+        );
+        let foot = boss.position + right * side + fwd * (stride * phase * 0.45) + Vec3::Y * 0.24;
+        props.push_box(
+            foot,
+            Vec3::new(0.30, 0.24, 0.38),
+            base_rot,
+            bronze_trim,
+            0.38,
+            0.78,
+            0.0,
+            material_kind::BRUSHED_STEEL,
+        );
+    }
+
+    // Broad torso, horned boulder pauldrons, glowing rune core & visor head.
+    let chest = pelvis_center + (torso_rot * Vec3::Y) * 0.78;
+    props.push_box(
+        chest,
+        Vec3::new(0.86, 0.74, 0.56),
+        torso_rot,
+        stone_dark,
+        0.68,
+        0.22,
+        0.0,
+        material_kind::CONCRETE,
+    );
+    props.push_box(
+        chest + (torso_rot * Vec3::NEG_Z) * 0.58,
+        Vec3::new(0.26, 0.26, 0.06),
+        torso_rot,
+        rune_color,
+        0.18,
+        0.1,
+        rune_emissive,
+        material_kind::EMISSIVE_TECH,
+    );
+    for side in [-1.06_f32, 1.06_f32] {
+        let pauldron = chest + (torso_rot * Vec3::new(side, 0.48, 0.0));
+        props.push_box(
+            pauldron,
+            Vec3::new(0.42, 0.36, 0.46),
+            torso_rot * Quat::from_rotation_z(-side * 0.22),
+            bronze_trim,
+            0.36,
+            0.80,
+            0.0,
+            material_kind::BRUSHED_STEEL,
+        );
+    }
+    let head = chest + (torso_rot * Vec3::Y) * 0.96;
+    props.push_box(
+        head,
+        Vec3::new(0.34, 0.34, 0.36),
+        torso_rot,
+        stone_dark,
+        0.64,
+        0.25,
+        0.0,
+        material_kind::CONCRETE,
+    );
+    props.push_box(
+        head + (torso_rot * Vec3::NEG_Z) * 0.36 + (torso_rot * Vec3::Y) * 0.04,
+        Vec3::new(0.22, 0.07, 0.04),
+        torso_rot,
+        rune_color,
+        0.15,
+        0.1,
+        rune_emissive * 1.2,
+        material_kind::EMISSIVE_TECH,
+    );
+
+    // Arms & Great-Cleaver Stone Maul.
+    let arm_raise = match boss.state {
+        MonsterState::Windup => 1.35 + boss.telegraph_progress * 0.6,
+        MonsterState::MeleeSlam => -0.95,
+        MonsterState::Charge => 0.85,
+        MonsterState::Staggered => -0.65,
+        _ => -0.15 + 0.15 * (t * 3.0).sin(),
+    };
+    let arm_rot_r = torso_rot * Quat::from_rotation_x(-arm_raise);
+    let arm_r = chest + (torso_rot * Vec3::new(1.08, 0.18, 0.0));
+    let hand_r = arm_r + (arm_rot_r * Vec3::new(0.0, -0.92, -0.12));
+    props.push_box(
+        arm_r + (arm_rot_r * Vec3::NEG_Y) * 0.45,
+        Vec3::new(0.24, 0.56, 0.24),
+        arm_rot_r,
+        stone_dark,
+        0.7,
+        0.2,
+        0.0,
+        material_kind::CONCRETE,
+    );
+    let maul_rot = arm_rot_r * Quat::from_rotation_x(0.8);
+    let maul_tip = hand_r + (maul_rot * Vec3::Y) * 2.15;
+    props.push_rail(
+        hand_r - (maul_rot * Vec3::Y) * 0.45,
+        maul_tip,
+        0.075,
+        8,
+        bronze_trim,
+        0.32,
+        0.84,
+        0.0,
+        material_kind::BRUSHED_STEEL,
+    );
+    props.push_box(
+        maul_tip,
+        Vec3::new(0.26, 0.36, 0.46),
+        maul_rot,
+        rune_color,
+        0.28,
+        0.4,
+        rune_emissive * 0.85,
+        material_kind::EMISSIVE_TECH,
+    );
+
+    let arm_l = chest + (torso_rot * Vec3::new(-1.08, 0.12, 0.0));
+    let arm_rot_l = torso_rot
+        * Quat::from_rotation_x(if boss.state == MonsterState::Staggered {
+            -0.8
+        } else {
+            0.22 - stride * 0.5
+        });
+    props.push_box(
+        arm_l + (arm_rot_l * Vec3::NEG_Y) * 0.45,
+        Vec3::new(0.24, 0.52, 0.24),
+        arm_rot_l,
+        stone_dark,
+        0.7,
+        0.2,
+        0.0,
+        material_kind::CONCRETE,
+    );
+}
+
+fn stage_demo_gather_spot(
+    props: &mut FernbankWorldPropsPass,
+    spot: HyperDemoGatherVisual,
+    time_s: f32,
+) {
+    use foreplay_sim::hyper_demo::GatherResourceKind;
+    let ready = spot.charges_remaining > 0;
+    let scale = if ready { 1.0 } else { 0.42 };
+    let pulse = if ready {
+        0.75 + 0.25 * (time_s * 3.2).sin()
+    } else {
+        0.0
+    };
+    let pos = spot.position;
+
+    match spot.kind {
+        GatherResourceKind::Wood => {
+            let bark = if ready {
+                [0.42, 0.25, 0.13]
+            } else {
+                [0.22, 0.18, 0.14]
+            };
+            props.push_cylinder(
+                pos + Vec3::Y * (0.28 * scale),
+                0.34 * scale,
+                0.28 * scale,
+                Quat::IDENTITY,
+                12,
+                bark,
+                0.88,
+                0.0,
+                0.0,
+                material_kind::CONCRETE,
+            );
+            for (dx, dz, yaw) in [(-0.42, 0.28, 0.35), (0.45, -0.22, -0.55)] {
+                props.push_cylinder(
+                    pos + Vec3::new(dx * scale, 0.14 * scale, dz * scale),
+                    0.14 * scale,
+                    0.56 * scale,
+                    Quat::from_rotation_y(yaw) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                    10,
+                    bark,
+                    0.86,
+                    0.0,
+                    0.0,
+                    material_kind::CONCRETE,
+                );
+            }
+            if ready {
+                props.push_ground_ring(
+                    pos + Vec3::Y * 0.04,
+                    0.88,
+                    0.02,
+                    16,
+                    [0.85, 0.62, 0.22],
+                    0.9 * pulse,
+                );
+            }
+        }
+        GatherResourceKind::Stone => {
+            let rock = if ready {
+                [0.46, 0.48, 0.50]
+            } else {
+                [0.25, 0.26, 0.28]
+            };
+            for (off, ext, rot_y) in [
+                (Vec3::new(0.0, 0.26, 0.0), Vec3::new(0.42, 0.28, 0.36), 0.2),
+                (
+                    Vec3::new(0.36, 0.18, 0.24),
+                    Vec3::new(0.28, 0.20, 0.26),
+                    1.1,
+                ),
+                (
+                    Vec3::new(-0.32, 0.16, -0.20),
+                    Vec3::new(0.26, 0.18, 0.24),
+                    -0.7,
+                ),
+            ] {
+                props.push_box(
+                    pos + off * scale,
+                    ext * scale,
+                    Quat::from_rotation_y(rot_y) * Quat::from_rotation_x(0.15),
+                    rock,
+                    0.84,
+                    0.04,
+                    0.0,
+                    material_kind::CONCRETE,
+                );
+            }
+            if ready {
+                props.push_ground_ring(
+                    pos + Vec3::Y * 0.04,
+                    0.85,
+                    0.02,
+                    16,
+                    [0.74, 0.80, 0.88],
+                    0.75 * pulse,
+                );
+            }
+        }
+        GatherResourceKind::Herbs => {
+            let leaf = if ready {
+                [0.16, 0.68, 0.30]
+            } else {
+                [0.20, 0.28, 0.18]
+            };
+            let blossom = if ready {
+                [0.95, 0.82, 0.26]
+            } else {
+                [0.35, 0.32, 0.22]
+            };
+            for i in 0..5u32 {
+                let a = (i as f32 / 5.0) * std::f32::consts::TAU;
+                let lean = Quat::from_rotation_y(a) * Quat::from_rotation_x(0.36);
+                props.push_box(
+                    pos + Vec3::new(a.cos() * 0.18, 0.22 * scale, a.sin() * 0.18),
+                    Vec3::new(0.08 * scale, 0.26 * scale, 0.04 * scale),
+                    lean,
+                    leaf,
+                    0.55,
+                    0.0,
+                    0.25 * pulse,
+                    material_kind::GENERIC_PBR,
+                );
+            }
+            props.push_cylinder(
+                pos + Vec3::Y * (0.42 * scale),
+                0.14 * scale,
+                0.10 * scale,
+                Quat::IDENTITY,
+                10,
+                blossom,
+                0.32,
+                0.0,
+                1.3 * pulse,
+                material_kind::EMISSIVE_TECH,
+            );
+            if ready {
+                props.push_ground_ring(
+                    pos + Vec3::Y * 0.04,
+                    0.72,
+                    0.02,
+                    16,
+                    [0.24, 0.90, 0.44],
+                    1.1 * pulse,
+                );
+            }
+        }
+        GatherResourceKind::IronOre => {
+            let basalt = [0.20, 0.21, 0.25];
+            let vein = if ready {
+                [0.34, 0.72, 0.92]
+            } else {
+                [0.24, 0.26, 0.30]
+            };
+            props.push_box(
+                pos + Vec3::Y * (0.24 * scale),
+                Vec3::new(0.46, 0.26, 0.40) * scale,
+                Quat::from_rotation_y(0.4),
+                basalt,
+                0.78,
+                0.12,
+                0.0,
+                material_kind::CONCRETE,
+            );
+            for (off, rot) in [
+                (Vec3::new(-0.14, 0.48, 0.08), Quat::from_rotation_z(0.28)),
+                (Vec3::new(0.18, 0.44, -0.10), Quat::from_rotation_x(-0.34)),
+                (Vec3::new(0.02, 0.56, 0.02), Quat::from_rotation_z(-0.14)),
+            ] {
+                props.push_box(
+                    pos + off * scale,
+                    Vec3::new(0.10, 0.26, 0.10) * scale,
+                    rot,
+                    vein,
+                    0.22,
+                    0.85,
+                    1.4 * pulse,
+                    material_kind::EMISSIVE_TECH,
+                );
+            }
+            if ready {
+                props.push_ground_ring(
+                    pos + Vec3::Y * 0.04,
+                    0.86,
+                    0.02,
+                    16,
+                    [0.32, 0.78, 1.0],
+                    1.2 * pulse,
+                );
+            }
+        }
+    }
+}
+
+fn stage_demo_station(
+    props: &mut FernbankWorldPropsPass,
+    station: HyperDemoStationVisual,
+    time_s: f32,
+) {
+    use foreplay_sim::hyper_demo::CraftingStationKind;
+    let pos = station.position;
+    match station.kind {
+        CraftingStationKind::Workbench => {
+            let timber = [0.44, 0.28, 0.16];
+            let iron = [0.36, 0.38, 0.44];
+            props.push_box(
+                pos + Vec3::Y * 0.82,
+                Vec3::new(0.82, 0.09, 0.48),
+                Quat::IDENTITY,
+                timber,
+                0.72,
+                0.02,
+                0.0,
+                material_kind::CONCRETE,
+            );
+            for (dx, dz) in [(-0.68, -0.36), (0.68, -0.36), (-0.68, 0.36), (0.68, 0.36)] {
+                props.push_box(
+                    pos + Vec3::new(dx, 0.38, dz),
+                    Vec3::new(0.07, 0.38, 0.07),
+                    Quat::IDENTITY,
+                    timber,
+                    0.78,
+                    0.02,
+                    0.0,
+                    material_kind::CONCRETE,
+                );
+            }
+            // Anvil + glowing craft lantern.
+            props.push_box(
+                pos + Vec3::new(-0.26, 1.02, 0.0),
+                Vec3::new(0.24, 0.12, 0.14),
+                Quat::IDENTITY,
+                iron,
+                0.30,
+                0.88,
+                0.0,
+                material_kind::BRUSHED_STEEL,
+            );
+            props.push_box(
+                pos + Vec3::new(0.45, 1.06, -0.18),
+                Vec3::new(0.11, 0.16, 0.11),
+                Quat::IDENTITY,
+                [1.0, 0.74, 0.24],
+                0.18,
+                0.1,
+                2.2,
+                material_kind::EMISSIVE_TECH,
+            );
+            props.push_ground_ring(
+                pos + Vec3::Y * 0.04,
+                1.15,
+                0.024,
+                20,
+                [0.95, 0.72, 0.24],
+                1.1,
+            );
+        }
+        CraftingStationKind::Campfire => {
+            for i in 0..8u32 {
+                let a = (i as f32 / 8.0) * std::f32::consts::TAU;
+                props.push_box(
+                    pos + Vec3::new(a.cos() * 0.56, 0.09, a.sin() * 0.56),
+                    Vec3::new(0.14, 0.09, 0.12),
+                    Quat::from_rotation_y(a),
+                    [0.30, 0.31, 0.34],
+                    0.85,
+                    0.04,
+                    0.0,
+                    material_kind::CONCRETE,
+                );
+            }
+            for yaw in [0.4_f32, -0.4_f32, 1.5_f32] {
+                props.push_cylinder(
+                    pos + Vec3::Y * 0.12,
+                    0.075,
+                    0.42,
+                    Quat::from_rotation_y(yaw)
+                        * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2 - 0.18),
+                    8,
+                    [0.24, 0.15, 0.09],
+                    0.90,
+                    0.0,
+                    0.0,
+                    material_kind::CONCRETE,
+                );
+            }
+            let flicker = 0.85 + 0.25 * (time_s * 11.0).sin();
+            props.push_cylinder(
+                pos + Vec3::Y * 0.08,
+                0.34,
+                0.05,
+                Quat::IDENTITY,
+                12,
+                [1.0, 0.36, 0.08],
+                0.3,
+                0.0,
+                2.4 * flicker,
+                material_kind::EMISSIVE_TECH,
+            );
+            props.push_box(
+                pos + Vec3::Y * (0.34 * flicker),
+                Vec3::new(0.14, 0.24 * flicker, 0.14),
+                Quat::from_rotation_y(time_s * 1.8),
+                [1.0, 0.72, 0.18],
+                0.2,
+                0.0,
+                3.6 * flicker,
+                material_kind::EMISSIVE_TECH,
+            );
+            props.push_ground_ring(
+                pos + Vec3::Y * 0.04,
+                0.78,
+                0.02,
+                16,
+                [1.0, 0.56, 0.16],
+                1.2 * flicker,
+            );
+        }
+    }
+}
+
+fn stage_demo_arrow(props: &mut FernbankWorldPropsPass, arrow: HyperDemoArrowVisual) {
+    let dir = if arrow.velocity.length_squared() > 1e-4 {
+        arrow.velocity.normalize()
+    } else {
+        Vec3::Z
+    };
+    let tail = arrow.position - dir * 0.42;
+    let tip = arrow.position + dir * 0.42;
+    props.push_rail(
+        tail,
+        tip,
+        0.024,
+        6,
+        [0.78, 0.62, 0.34],
+        0.48,
+        0.1,
+        0.0,
+        material_kind::CONCRETE,
+    );
+    props.push_box(
+        tip,
+        Vec3::new(0.045, 0.045, 0.09),
+        Quat::from_rotation_arc(Vec3::Z, dir),
+        [0.86, 0.92, 1.0],
+        0.2,
+        0.85,
+        1.6,
+        material_kind::EMISSIVE_TECH,
+    );
+}
+
+fn stage_demo_loot(props: &mut FernbankWorldPropsPass, loot: HyperDemoLootVisual, time_s: f32) {
+    let bob = 0.08 * (time_s * 2.6).sin();
+    let base = loot.position + Vec3::Y * (0.28 + bob);
+    let rot = Quat::from_rotation_y(time_s * 0.8);
+    props.push_box(
+        base,
+        Vec3::new(0.38, 0.22, 0.26),
+        rot,
+        [0.36, 0.24, 0.14],
+        0.48,
+        0.3,
+        0.0,
+        material_kind::CONCRETE,
+    );
+    props.push_box(
+        base + Vec3::Y * 0.18,
+        Vec3::new(0.40, 0.07, 0.28),
+        rot,
+        [0.92, 0.74, 0.24],
+        0.24,
+        0.88,
+        1.4,
+        material_kind::EMISSIVE_TECH,
+    );
+    props.push_cylinder(
+        loot.position + Vec3::Y * 1.4,
+        0.04,
+        1.15,
+        Quat::IDENTITY,
+        10,
+        [1.0, 0.86, 0.34],
+        0.2,
+        0.1,
+        2.8,
+        material_kind::EMISSIVE_TECH,
+    );
+    props.push_ground_ring(
+        loot.position + Vec3::Y * 0.05,
+        1.05,
+        0.03,
+        20,
+        [1.0, 0.84, 0.28],
+        2.2,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -3633,7 +5700,10 @@ mod tests {
     #[test]
     fn fernbank_fluid_flux_placements_and_emitters_cover_waterfall_and_lagoon() {
         let rocks = fernbank_fluid_flux_waterfall_rock_placements();
-        assert!(rocks.len() >= 25, "expected crest, ledge & plunge-pool rocks");
+        assert!(
+            rocks.len() >= 25,
+            "expected crest, ledge & plunge-pool rocks"
+        );
 
         let mut saw_rock1 = false;
         let mut saw_rock2 = false;
@@ -3693,7 +5763,10 @@ mod tests {
         for ((m0, _), (m1, _)) in boats_t0.iter().zip(&boats_t1) {
             assert!(m0.is_finite() && m1.is_finite());
             assert!((m0.w_axis.y - (-0.08)).abs() < 0.25);
-            assert!((m0.w_axis.y - m1.w_axis.y).abs() > 1e-4, "boats must heave over time");
+            assert!(
+                (m0.w_axis.y - m1.w_axis.y).abs() > 1e-4,
+                "boats must heave over time"
+            );
         }
 
         let mut palms = Vec::new();
@@ -3743,7 +5816,11 @@ mod tests {
             ..Default::default()
         };
         let mut fp = FluidParticlesGpu::new(&device, cfg, &emitters);
-        fp.init_render_pipeline(&device, TextureFormat::Rgba16Float, TextureFormat::Depth32Float);
+        fp.init_render_pipeline(
+            &device,
+            TextureFormat::Rgba16Float,
+            TextureFormat::Depth32Float,
+        );
         assert!(fp.has_render_pipeline());
 
         let mut props = FernbankWorldPropsPass::new(
@@ -3906,5 +5983,222 @@ mod tests {
             fov = blend_smooth_fov(Some(fov), 102.0, 1.0 / 60.0);
         }
         assert_eq!(fov, 102.0);
+    }
+
+    #[test]
+    fn fernbank_causal_field_pass_dispatches_over_4096_splats_and_relightable_clusters_on_gpu() {
+        use super::{CausalFieldBackend, FernbankCausalFieldPass};
+        use foreplay_player::{MegawaveCausalEvent, MegawaveWorldRuntime};
+        use foreplay_render::PerspectiveCamera3D;
+        use foreplay_render::gaussian_causal_splats::CausalMaterialKind;
+
+        let instance = Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+            power_preference: PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .expect("Metal/wgpu adapter should be available");
+        let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+            label: Some("Fernbank CausalField GPU validation device"),
+            ..Default::default()
+        }))
+        .expect("wgpu device should initialize");
+
+        let mut pass_state = FernbankCausalFieldPass::new(
+            &device,
+            TextureFormat::Rgba16Float,
+            TextureFormat::Depth32Float,
+        )
+        .expect("FernbankCausalFieldPass initializes");
+
+        assert!(
+            matches!(pass_state.backend, CausalFieldBackend::GpuStorage(_)),
+            "Desktop/Metal adapter must select GpuStorage backend"
+        );
+
+        // Spawn 5,120 dynamic 4D causal splats (> 4,096 and well past old 192 cap)
+        const TEST_SPLATS: usize = 5_120;
+        for i in 0..TEST_SPLATS {
+            let angle = (i as f32) * 0.05;
+            let r = 2.0 + (i % 32) as f32 * 0.25;
+            pass_state.spawn(
+                Vec3::new(angle.cos() * r, 2.5 + (i % 7) as f32 * 0.2, angle.sin() * r),
+                Vec3::new(-angle.sin() * 1.5, 0.4, angle.cos() * 1.5),
+                Vec3::splat(0.18),
+                [0.45, 0.72, 0.95],
+                0.78,
+                CausalMaterialKind::WaterMist,
+                0.85,
+                0.35,
+                3.0,
+            );
+        }
+        assert_eq!(
+            pass_state.active_count(),
+            TEST_SPLATS,
+            "all 5,120 splats must stay alive without 192-splat ring eviction"
+        );
+        assert!(pass_state.capacity >= TEST_SPLATS);
+
+        // Couple live MegawaveWorldRuntime cluster deltas + RelightableCausalSplat48 (KHR_spz)
+        let origin = Vec3::new(0.0, 2.0, 0.0);
+        let mut mw = MegawaveWorldRuntime::new(None, 0xCA05_A101, origin)
+            .expect("MegawaveWorldRuntime initializes");
+        mw.enqueue_event(MegawaveCausalEvent::Rain {
+            center: origin,
+            radius_m: 3.0,
+            intensity: 0.9,
+        });
+        mw.enqueue_event(MegawaveCausalEvent::TireRut {
+            center: origin + Vec3::new(-2.0, 0.0, 0.0),
+            velocity: Vec3::new(8.5, 0.0, 1.0),
+            load_n: 4_500.0,
+            area_m2: 0.045,
+        });
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 4.5, 10.0), 60.0, 1.0);
+        cam.near = 0.065;
+        cam.far = 2250.0;
+        cam.look_at(origin, Vec3::Y);
+        let _ = mw
+            .step(None, 1.0 / 60.0, &[], &cam)
+            .expect("MegawaveWorldRuntime step succeeds");
+
+        let cards = mw.continuum.palette.gpu_cards();
+        let relight_u = mw.build_relight_uniforms(cam.position, Vec3::new(0.45, 0.80, 0.39));
+        pass_state.set_relightable_clusters(
+            &device,
+            &queue,
+            &mw.relight_splats,
+            &mw.cluster_bindings,
+            &mw.cluster_deltas,
+            &cards,
+            relight_u,
+        );
+        pass_state.trigger_shockwave(origin, 1.0, 16.0, 3.0, 20.0);
+        pass_state.update_field(origin, 4.5, Vec3::new(3.5, 0.2, 1.0));
+
+        let color_tex = device.create_texture(&TextureDescriptor {
+            label: Some("Fernbank causal test Rgba16Float color"),
+            size: Extent3d {
+                width: 128,
+                height: 128,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba16Float,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let color_view = color_tex.create_view(&Default::default());
+        let depth_view = device
+            .create_texture(&TextureDescriptor {
+                label: Some("Fernbank causal test Depth32Float"),
+                size: Extent3d {
+                    width: 128,
+                    height: 128,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Depth32Float,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+
+        let guard = device.push_error_scope(ErrorFilter::Validation);
+        for frame in 0..2_u32 {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                // Clear depth to 1.0 (far)
+                let _clear_pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("Clear depth"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &color_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: Operations {
+                            load: LoadOp::Clear(Color::BLACK),
+                            store: StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Clear(1.0),
+                            store: StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+            }
+            pass_state.prepare_gpu(
+                &device,
+                &queue,
+                &mut encoder,
+                &depth_view,
+                [128, 128],
+                &cam,
+                (frame as f64) * (1.0 / 60.0),
+            );
+            {
+                let mut rpass = encoder.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("Fernbank causal composite pass"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &color_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: Operations {
+                            load: LoadOp::Load,
+                            store: StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Load,
+                            store: StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                pass_state.draw_composite(
+                    &device,
+                    &queue,
+                    &mut rpass,
+                    cam.view_projection_matrix(),
+                    cam.position,
+                );
+            }
+            queue.submit([encoder.finish()]);
+        }
+
+        let _ = device.poll(PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(5)),
+        });
+        assert!(
+            pollster::block_on(guard.pop()).is_none(),
+            "FernbankCausalFieldPass GPU LSD-radix + VisBuffer + RelightableCausalSplat48 must validate cleanly"
+        );
+        if let CausalFieldBackend::GpuStorage(gpu) = &pass_state.backend {
+            assert!(
+                gpu.encoded_causal,
+                "must dispatch CausalGaussianSplatPipeline"
+            );
+            assert!(
+                gpu.encoded_relight,
+                "must dispatch RelightableCausalSplatPipeline"
+            );
+            assert_eq!(gpu.relight_count as usize, mw.relight_splats.len());
+            assert!(gpu.gpu_capacity >= TEST_SPLATS);
+        }
     }
 }

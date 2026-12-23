@@ -347,7 +347,8 @@ impl PlatformerFeelSpec {
             },
             FeelSpecKnob {
                 key: "platformer.air_decel".into(),
-                intent: "Passive horizontal drag in mid-air when directional input is released".into(),
+                intent: "Passive horizontal drag in mid-air when directional input is released"
+                    .into(),
                 unit: "m/s^2".into(),
                 min: 0.0,
                 max: 100.0,
@@ -371,7 +372,8 @@ impl PlatformerFeelSpec {
             },
             FeelSpecKnob {
                 key: "platformer.triple_jump_scale".into(),
-                intent: "Vertical impulse multiplier for the chained TripleJump forward flip".into(),
+                intent: "Vertical impulse multiplier for the chained TripleJump forward flip"
+                    .into(),
                 unit: "ratio".into(),
                 min: 1.0,
                 max: 3.0,
@@ -419,7 +421,8 @@ impl PlatformerFeelSpec {
             },
             FeelSpecKnob {
                 key: "platformer.sideflip_min_speed".into(),
-                intent: "Minimum pre-reversal horizontal speed required to skid into a Sideflip".into(),
+                intent: "Minimum pre-reversal horizontal speed required to skid into a Sideflip"
+                    .into(),
                 unit: "m/s".into(),
                 min: 0.0,
                 max: 20.0,
@@ -427,7 +430,8 @@ impl PlatformerFeelSpec {
             },
             FeelSpecKnob {
                 key: "platformer.wall_kick_window_ticks".into(),
-                intent: "Wall-contact grace window in ticks permitting a WallKick reflection".into(),
+                intent: "Wall-contact grace window in ticks permitting a WallKick reflection"
+                    .into(),
                 unit: "ticks".into(),
                 min: 0.0,
                 max: 20.0,
@@ -467,7 +471,8 @@ impl PlatformerFeelSpec {
             },
             FeelSpecKnob {
                 key: "platformer.apex_speed_band".into(),
-                intent: "Vertical speed band |vel.y| <= threshold activating Celeste apex hang".into(),
+                intent: "Vertical speed band |vel.y| <= threshold activating Celeste apex hang"
+                    .into(),
                 unit: "m/s".into(),
                 min: 0.0,
                 max: 10.0,
@@ -491,7 +496,8 @@ impl PlatformerFeelSpec {
             },
             FeelSpecKnob {
                 key: "platformer.release_gravity_mult".into(),
-                intent: "Gravity multiplier when rising after releasing jump for short-hop control".into(),
+                intent: "Gravity multiplier when rising after releasing jump for short-hop control"
+                    .into(),
                 unit: "ratio".into(),
                 min: 1.0,
                 max: 5.0,
@@ -523,7 +529,9 @@ impl PlatformerFeelSpec {
             },
             FeelSpecKnob {
                 key: "platformer.ledge_clip_nudge_m".into(),
-                intent: "Maximum upward clearance nudge distance when grazing a ledge lip in mid-air".into(),
+                intent:
+                    "Maximum upward clearance nudge distance when grazing a ledge lip in mid-air"
+                        .into(),
                 unit: "m".into(),
                 min: 0.0,
                 max: 1.0,
@@ -531,7 +539,8 @@ impl PlatformerFeelSpec {
             },
             FeelSpecKnob {
                 key: "platformer.step_height".into(),
-                intent: "Maximum stair or curb height stepped up automatically when grounded".into(),
+                intent: "Maximum stair or curb height stepped up automatically when grounded"
+                    .into(),
                 unit: "m".into(),
                 min: 0.0,
                 max: 1.0,
@@ -539,7 +548,8 @@ impl PlatformerFeelSpec {
             },
             FeelSpecKnob {
                 key: "platformer.floor_snap_length".into(),
-                intent: "Downward floor snap distance keeping feet glued on descending slopes".into(),
+                intent: "Downward floor snap distance keeping feet glued on descending slopes"
+                    .into(),
                 unit: "m".into(),
                 min: 0.0,
                 max: 1.0,
@@ -714,8 +724,10 @@ impl RampBox {
             ),
         };
         let span = (ax_max - ax_min).max(1e-4);
-        let y_lo = self.start_y + (self.end_y - self.start_y) * ((lo - ax_min) / span).clamp(0.0, 1.0);
-        let y_hi = self.start_y + (self.end_y - self.start_y) * ((hi - ax_min) / span).clamp(0.0, 1.0);
+        let y_lo =
+            self.start_y + (self.end_y - self.start_y) * ((lo - ax_min) / span).clamp(0.0, 1.0);
+        let y_hi =
+            self.start_y + (self.end_y - self.start_y) * ((hi - ax_min) / span).clamp(0.0, 1.0);
         Some(y_lo.max(y_hi))
     }
 }
@@ -791,7 +803,10 @@ fn sweep_expanded_aabb(
         }
     }
 
-    if t_enter <= 1.0 && t_exit > SKIN_EPS && t_enter >= -SKIN_EPS && delta.dot(enter_normal) < -1e-7
+    if t_enter <= 1.0
+        && t_exit > SKIN_EPS
+        && t_enter >= -SKIN_EPS
+        && delta.dot(enter_normal) < -1e-7
     {
         Some(SweepHit {
             toi: t_enter.clamp(0.0, 1.0),
@@ -869,7 +884,9 @@ impl PlatformerWorldQuery for PlatformerAabbWorld {
                     hit.obstacle_top_y = Some(local_top);
                     if delta.y < -1e-6 && hit.normal.y > 0.5 {
                         // Landing on top of the sloped surface rather than bounding-box top.
-                        if start.y >= local_top - SKIN_EPS && start.y + delta.y <= local_top + SKIN_EPS {
+                        if start.y >= local_top - SKIN_EPS
+                            && start.y + delta.y <= local_top + SKIN_EPS
+                        {
                             let y_toi = if (start.y - local_top).abs() < SKIN_EPS {
                                 0.0
                             } else {
@@ -880,13 +897,19 @@ impl PlatformerWorldQuery for PlatformerAabbWorld {
                         } else {
                             continue;
                         }
-                    } else if delta.y.abs() <= 1e-6 && is_walkable && local_top <= start.y + spec.step_height {
+                    } else if delta.y.abs() <= 1e-6
+                        && is_walkable
+                        && local_top <= start.y + spec.step_height
+                    {
                         // Gentle walkable ramp: let floor probe climb it smoothly instead of blocking XZ.
                         continue;
                     } else if !is_walkable && hit.normal.y > 0.5 {
                         hit.normal = ramp_normal;
                     }
-                } else if is_walkable && delta.y.abs() <= 1e-6 && r.start_y.min(r.end_y) <= start.y + spec.step_height {
+                } else if is_walkable
+                    && delta.y.abs() <= 1e-6
+                    && r.start_y.min(r.end_y) <= start.y + spec.step_height
+                {
                     // Approaching low edge of a walkable ramp horizontally.
                     continue;
                 }
@@ -1312,10 +1335,22 @@ pub fn try_ceiling_corner_nudge(
         [0.0, 1.0],
         [-1.0, 0.0],
         [0.0, -1.0],
-        [std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2],
-        [-std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2],
-        [-std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2],
-        [std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2],
+        [
+            std::f32::consts::FRAC_1_SQRT_2,
+            std::f32::consts::FRAC_1_SQRT_2,
+        ],
+        [
+            -std::f32::consts::FRAC_1_SQRT_2,
+            std::f32::consts::FRAC_1_SQRT_2,
+        ],
+        [
+            -std::f32::consts::FRAC_1_SQRT_2,
+            -std::f32::consts::FRAC_1_SQRT_2,
+        ],
+        [
+            std::f32::consts::FRAC_1_SQRT_2,
+            -std::f32::consts::FRAC_1_SQRT_2,
+        ],
         [0.923_879_5, 0.382_683_43],
         [0.382_683_43, 0.923_879_5],
         [-0.382_683_43, 0.923_879_5],
@@ -1640,8 +1675,7 @@ impl PlatformerPrecisionController {
         }
 
         // 6. Execute libsm64 4-quarter-step swept collision & Celeste corner correction.
-        let sweep_report =
-            self.step_quarter_sweeps(world, dt, effective_gravity_scale, wish_dir);
+        let sweep_report = self.step_quarter_sweeps(world, dt, effective_gravity_scale, wish_dir);
 
         // 7. Post-sweep landing, coyote, rollout, and timer updates.
         let just_walked_off_ledge = was_grounded && !self.grounded && self.vel.y <= 0.0;
@@ -1667,7 +1701,11 @@ impl PlatformerPrecisionController {
                     let dir = if spd > 1e-4 { h / spd } else { self.facing_dir };
                     let rollout_spd = spd.max(self.spec.dive_rollout_min_speed);
                     self.vel.x = dir.x * rollout_spd;
-                    self.vel.z = if self.spec.mode_2d { 0.0 } else { dir.z * rollout_spd };
+                    self.vel.z = if self.spec.mode_2d {
+                        0.0
+                    } else {
+                        dir.z * rollout_spd
+                    };
                 } else {
                     self.jump_state = AcrobaticJumpState::Grounded;
                     self.chain_grace_ticks = self.spec.chain_grace_ticks;
@@ -1826,7 +1864,12 @@ impl PlatformerPrecisionController {
         )
     }
 
-    fn record_wall_contact(&mut self, normal: Vec3, pre_clip_horiz_vel: Vec3, report: &mut QuarterStepReport) {
+    fn record_wall_contact(
+        &mut self,
+        normal: Vec3,
+        pre_clip_horiz_vel: Vec3,
+        report: &mut QuarterStepReport,
+    ) {
         let horiz_n = Vec3::new(
             normal.x,
             0.0,
@@ -1845,7 +1888,11 @@ impl PlatformerPrecisionController {
         }
     }
 
-    fn resolve_wall_overlaps(&mut self, world: &dyn PlatformerWorldQuery, report: &mut QuarterStepReport) {
+    fn resolve_wall_overlaps(
+        &mut self,
+        world: &dyn PlatformerWorldQuery,
+        report: &mut QuarterStepReport,
+    ) {
         for _ in 0..4 {
             let Some(push) = world.find_wall_pushout(
                 self.pos,
@@ -1953,11 +2000,7 @@ impl PlatformerPrecisionController {
                     let horiz_n = Vec3::new(
                         hit.normal.x,
                         0.0,
-                        if self.spec.mode_2d {
-                            0.0
-                        } else {
-                            hit.normal.z
-                        },
+                        if self.spec.mode_2d { 0.0 } else { hit.normal.z },
                     )
                     .normalize_or_zero();
                     if horiz_n.length_squared() > 1e-6 {
@@ -1978,7 +2021,8 @@ impl PlatformerPrecisionController {
                 }
                 SurfaceCategory::Floor => {
                     // Walkable ramp face contacted horizontally: lift cleanly along slope.
-                    let lift = (leftover.length() * (1.0 - hit.normal.y).max(0.1)).min(self.spec.step_height);
+                    let lift = (leftover.length() * (1.0 - hit.normal.y).max(0.1))
+                        .min(self.spec.step_height);
                     let candidate = self.pos + leftover + Vec3::new(0.0, lift, 0.0);
                     if world.check_clearance(
                         candidate,
@@ -2023,11 +2067,9 @@ impl PlatformerPrecisionController {
 
         match self.spec.categorize_normal(hit.normal) {
             SurfaceCategory::Ceiling if dy > 0.0 => {
-                if let Some(nudge) = self.try_ceiling_corner_nudge(
-                    world,
-                    rem_dy.max(1e-3),
-                    preferred_horiz_dir,
-                ) {
+                if let Some(nudge) =
+                    self.try_ceiling_corner_nudge(world, rem_dy.max(1e-3), preferred_horiz_dir)
+                {
                     // Celeste corner correction: shift laterally and preserve upward `vel.y`.
                     self.pos += nudge;
                     self.pos.y += rem_dy;
@@ -2188,11 +2230,7 @@ impl PlatformerPrecisionController {
         }
 
         self.vel.x = reflected.x;
-        self.vel.z = if self.spec.mode_2d {
-            0.0
-        } else {
-            reflected.z
-        };
+        self.vel.z = if self.spec.mode_2d { 0.0 } else { reflected.z };
         self.vel.y = (self.vel.y.max(0.0) * self.spec.wall_kick_upward_carry
             + self.spec.wall_kick_vertical_impulse)
             .max(self.vel.y);
@@ -2262,17 +2300,17 @@ impl PlatformerPrecisionController {
                 if wish_dir.length_squared() > 1e-6 {
                     // Gently steer momentum without stripping `LongJump` / `Dive` speed boost.
                     let target = wish_dir * current_speed;
-                    move_toward_vec3(current, target, self.spec.air_accel * 0.35 * air_accel_scale * dt)
+                    move_toward_vec3(
+                        current,
+                        target,
+                        self.spec.air_accel * 0.35 * air_accel_scale * dt,
+                    )
                 } else {
                     move_toward_vec3(current, Vec3::ZERO, self.spec.air_decel * 0.15 * dt)
                 }
             } else if wish_dir.length_squared() > 1e-6 {
                 let target = wish_dir * self.spec.max_run_speed;
-                move_toward_vec3(
-                    current,
-                    target,
-                    self.spec.air_accel * air_accel_scale * dt,
-                )
+                move_toward_vec3(current, target, self.spec.air_accel * air_accel_scale * dt)
             } else {
                 move_toward_vec3(current, Vec3::ZERO, self.spec.air_decel * dt)
             }
@@ -2307,7 +2345,10 @@ mod tests {
 
     fn flat_ground_world() -> PlatformerAabbWorld {
         let mut world = PlatformerAabbWorld::new();
-        world.add_box(Vec3::new(-100.0, -2.0, -100.0), Vec3::new(100.0, 0.0, 100.0));
+        world.add_box(
+            Vec3::new(-100.0, -2.0, -100.0),
+            Vec3::new(100.0, 0.0, 100.0),
+        );
         world
     }
 
@@ -2357,7 +2398,8 @@ mod tests {
     #[test]
     fn single_double_triple_jump_escalation_and_8_tick_grace_expiry() {
         let world = flat_ground_world();
-        let mut ctrl = PlatformerPrecisionController::new(PlatformerFeelSpec::preset_3d(), Vec3::ZERO);
+        let mut ctrl =
+            PlatformerPrecisionController::new(PlatformerFeelSpec::preset_3d(), Vec3::ZERO);
 
         // Build horizontal speed above `triple_jump_min_speed` (4.0 m/s).
         for _ in 0..15 {
@@ -2506,7 +2548,8 @@ mod tests {
     #[test]
     fn sideflip_triggers_on_sharp_reversal_skid_and_reverses_velocity() {
         let world = flat_ground_world();
-        let mut ctrl = PlatformerPrecisionController::new(PlatformerFeelSpec::preset_3d(), Vec3::ZERO);
+        let mut ctrl =
+            PlatformerPrecisionController::new(PlatformerFeelSpec::preset_3d(), Vec3::ZERO);
 
         // Accelerate along +X above sideflip_min_speed.
         for _ in 0..20 {
@@ -2534,7 +2577,10 @@ mod tests {
             DT,
         );
         assert_eq!(sideflip.jump_state, AcrobaticJumpState::Sideflip);
-        assert!(sideflip.vel.x < -4.0, "Sideflip should reverse horizontal velocity");
+        assert!(
+            sideflip.vel.x < -4.0,
+            "Sideflip should reverse horizontal velocity"
+        );
         assert!(
             sideflip.vel.y > ctrl.spec.single_jump_impulse * 1.25,
             "Sideflip vertical impulse ({}) should exceed SingleJump ({})",
@@ -2642,7 +2688,8 @@ mod tests {
     #[test]
     fn dive_converts_into_dive_rollout_on_touchdown() {
         let world = flat_ground_world();
-        let mut ctrl = PlatformerPrecisionController::new(PlatformerFeelSpec::preset_3d(), Vec3::ZERO);
+        let mut ctrl =
+            PlatformerPrecisionController::new(PlatformerFeelSpec::preset_3d(), Vec3::ZERO);
 
         ctrl.step(
             &world,
@@ -2679,7 +2726,10 @@ mod tests {
                 break;
             }
         }
-        assert!(entered_rollout, "Dive must convert to DiveRollout on landing");
+        assert!(
+            entered_rollout,
+            "Dive must convert to DiveRollout on landing"
+        );
 
         // Rollout completes back to Grounded after `dive_rollout_duration_ticks`.
         for _ in 0..(ctrl.spec.dive_rollout_duration_ticks as usize + 2) {
@@ -2731,7 +2781,10 @@ mod tests {
         edge_ctrl.vel = Vec3::new(0.0, 8.0, 0.0);
 
         let report = edge_ctrl.step_quarter_sweeps(&world, DT, 1.0, Vec3::ZERO);
-        assert!(report.ceiling_nudged, "Expected Celeste ceiling corner nudge");
+        assert!(
+            report.ceiling_nudged,
+            "Expected Celeste ceiling corner nudge"
+        );
         assert!(!report.ceiling_bonked);
         assert!(
             edge_ctrl.vel.y > 7.0,
@@ -2993,7 +3046,10 @@ mod tests {
                 break;
             }
         }
-        assert!(bounced, "Buffered jump must fire automatically upon landing");
+        assert!(
+            bounced,
+            "Buffered jump must fire automatically upon landing"
+        );
     }
 
     #[test]
@@ -3021,7 +3077,10 @@ mod tests {
                 &PlatformerInput::new_3d(1.0, 0.0, false, false, false, false),
                 DT,
             );
-            assert!(res.grounded, "Player should stay grounded walking up gentle ramp");
+            assert!(
+                res.grounded,
+                "Player should stay grounded walking up gentle ramp"
+            );
         }
         assert!(
             (ctrl.pos.y - 2.0).abs() < 1e-3,
@@ -3036,7 +3095,10 @@ mod tests {
                 &PlatformerInput::new_3d(-1.0, 0.0, false, false, false, false),
                 DT,
             );
-            assert!(res.grounded, "Player should snap smoothly walking down gentle ramp");
+            assert!(
+                res.grounded,
+                "Player should snap smoothly walking down gentle ramp"
+            );
         }
         assert!(ctrl.pos.y < 1.0);
 
@@ -3058,7 +3120,11 @@ mod tests {
 
         let mut seen_keys = BTreeSet::new();
         for knob in &knobs {
-            assert!(seen_keys.insert(knob.key.clone()), "Duplicate key: {}", knob.key);
+            assert!(
+                seen_keys.insert(knob.key.clone()),
+                "Duplicate key: {}",
+                knob.key
+            );
             assert!(knob.key.starts_with("platformer."));
             assert!(knob.min <= knob.default_value && knob.default_value <= knob.max);
         }

@@ -1,0 +1,15 @@
+G3 round-33 audit inventory
+Snapshot 84fe4420a6ef8516556da3cac93fd3de657376b683714b4f040b5fb1bb08069d at 2026-12-21T17:12:31Z; 4193 files; 765897431 bytes; HEAD f1326c + dirty tree.
+Test commands:
+- G3-r33-foreplay-persona-dna-v28-lib-...: cargo test -q -p foreplay-persona --lib dna_v28 -> 36 passed.
+- G3-r33-foreplay-persona-rig-mhr-...: cargo test -q -p foreplay-persona --lib rig_eval -> 6 passed; env-gated mhr_static_parity with RIG/LOD1/full-ref -> 2 passed.
+- G3-r33-mhpkg-mc-tina-reference-...: 1 passed.
+- G3-r33-native-mhr-lod1-starter-...: new g3_native_mhr_lod1_starter test with FOREPLAY_PERSONA_MHR_STARTER -> 1 passed.
+- G3-r33-mhr-identity-and-document-cli-...: mhr_identity_parity_probe 3 passed; mhr_static_document_cli 1 passed.
+- G3-r33-face-oracle-compare.txt: direct oracle dump vs Rust skin positions.
+Findings:
+G3-1: face neutral/blink/jaw 4.76837158203125e-7 m, smile 5.960464477539062e-7 m after f32 preview conversion; 33845/9. Body: 30455 skinning finite and evaluator quaternion oracle nonzero counts/RBF prefix pass; no separate full-body positional oracle tolerance recorded.
+G3-2: PASS: runtime adapter eval/skin equals direct; dirty ECS output equals direct persona output; clean sentinel untouched; out-of-range tier keeps old output and dirty flag.
+G3-3: FAIL: all four Euler test groups + blend-shape copy stage pass; ML limitation explicit; but no DnaV28 references in foreplay-render/player/editor/core production source (only foreplay-render examples use DnaV28). Player runtime uses legacy pack.rig_solver.evaluate_into 263->808 path (persona_runtime.rs 101-103).
+G3-4: PASS on recorded Blender starter receipt and reopen digests (new round33 test); legacy rig_eval 6 tests pass, module docs labelled 263->808.
+No G3 candidate pass: G3-1 partial (body numeric oracle not recorded), G3-3 main renderer gap.

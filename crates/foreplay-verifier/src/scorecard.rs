@@ -15,6 +15,11 @@
 //! 5. **Localized Spatial-Bubble Rollback** (`SpatialBubbleRollbackManager`, 8-tick bit-exact
 //!    convergence, 64 untouched background bubbles).
 //!
+//! Separately from those five runtime benchmarks, [`ContinuumScorecard`] loads the persisted,
+//! SHA-256-pinned Tessera / Continuum / MatSynth trim evidence rows in
+//! `docs/design/continuum-scorecard-v1/scorecard.json` and fails closed when a receipt
+//! is missing, tampered with or malformed (closure board Wave I P-08).
+//!
 //! Zero `unsafe` code.
 
 use std::collections::BTreeMap;
@@ -28,8 +33,7 @@ use foreplay_ir::{IrNode, IrScene, IrValue, NodeId};
 use foreplay_net::COMPACT_FRAME_V2_BYTES;
 use foreplay_platform::{HostSatinDoorbell, HostTarget};
 use foreplay_player::{
-    BootMountStrategy, UniversalImageLoader, ZeroParseSlabKind,
-    foreplay_render::BOBBIN_SM86_MAGIC,
+    BootMountStrategy, UniversalImageLoader, ZeroParseSlabKind, foreplay_render::BOBBIN_SM86_MAGIC,
 };
 use foreplay_render::ntc::{
     CH_AO, CH_DIFFUSE_B, CH_DIFFUSE_G, CH_DIFFUSE_R, CH_METALNESS, CH_NORMAL_X, CH_NORMAL_Y,
@@ -47,6 +51,13 @@ mod tmem_visual;
 pub use tmem_visual::{
     TmemVisualComparison, TmemVisualError, TmemVisualFidelity, TmemVisualReport, TmemVisualSample,
     TmemVisualWork,
+};
+
+mod continuum_evidence;
+pub use continuum_evidence::{
+    CONTINUUM_SCORECARD_MANIFEST, CONTINUUM_SCORECARD_SCHEMA, ContinuumScorecard,
+    ContinuumScorecardCounts, ContinuumScorecardError, ContinuumScorecardMetric,
+    ContinuumScorecardRow, ContinuumScorecardVerdict,
 };
 
 /// Single benchmark row in a [`ForeplayScorecard`].
@@ -113,7 +124,11 @@ impl ForeplayScorecard {
             ));
         }
 
-        let overall = if self.all_passed { "ALL PASS" } else { "FAILED" };
+        let overall = if self.all_passed {
+            "ALL PASS"
+        } else {
+            "FAILED"
+        };
         out.push_str(&format!(
             "\n**Overall:** {overall} ({}/{} passed, {:.2} ms total)\n",
             self.metrics.iter().filter(|m| m.passed).count(),
@@ -156,7 +171,10 @@ impl ForeplayScorecard {
             name: "1,000 FPS Pipelined Frame Engine (SexOS)".to_string(),
             measured: format!(
                 "{:.1} FPS ({:.2} us/frame), {} syscalls, {} PSO hitches",
-                report.projected_fps, report.avg_step_us, report.syscalls_invoked, report.pso_hitches
+                report.projected_fps,
+                report.avg_step_us,
+                report.syscalls_invoked,
+                report.pso_hitches
             ),
             target: format!(
                 "> {:.0} FPS, 0 syscalls, 0 PSO hitches",
@@ -178,14 +196,8 @@ impl ForeplayScorecard {
         let bridge = SatinPlatformBridge::with_capacity(64, 0xCAFE, transport);
         let evaluator = build_benchmark_fntc_evaluator();
 
-        let mut pipeline = OneDrawVisBufPipeline::new(
-            64,
-            64,
-            evaluator,
-            MicroFrameMultiplier::X4,
-            250.0,
-            bridge,
-        );
+        let mut pipeline =
+            OneDrawVisBufPipeline::new(64, 64, evaluator, MicroFrameMultiplier::X4, 250.0, bridge);
 
         let wear = DynamicWearLatents::new(0.35, 0.15, 0.25, 0.0);
         match pipeline.execute_one_draw_frame(
@@ -222,7 +234,8 @@ impl ForeplayScorecard {
             Err(err) => ScorecardMetric {
                 name: "1-Draw Visibility-Buffer + Inline .fntc".to_string(),
                 measured: format!("pipeline error: {err}"),
-                target: "1 draw call, 0.0% overdraw, > 4.0x VRAM compression, 0 syscalls".to_string(),
+                target: "1 draw call, 0.0% overdraw, > 4.0x VRAM compression, 0 syscalls"
+                    .to_string(),
                 passed: false,
             },
         }
@@ -284,7 +297,9 @@ impl ForeplayScorecard {
                     0,
                 )
                 .and_then(|b| std::str::from_utf8(b).ok())
-                .is_some_and(|wgsl| wgsl.contains("16u") && !wgsl.contains("{{ACTIVE_LIGHT_COUNT}}"));
+                .is_some_and(|wgsl| {
+                    wgsl.contains("16u") && !wgsl.contains("{{ACTIVE_LIGHT_COUNT}}")
+                });
 
                 let shared_offsets_match = sexos_view
                     .find_slab(ZeroParseSlabKind::MeshletPage, 1)
@@ -340,7 +355,8 @@ impl ForeplayScorecard {
             (Err(err), _) | (_, Err(err)) => ScorecardMetric {
                 name: "Universal Dual-Target .fpck-v2 / .sexpkg-zero".to_string(),
                 measured: format!("mount error: {err}"),
-                target: "0 B geometry duplication, dual SexOS + Desktop zero-parse mount".to_string(),
+                target: "0 B geometry duplication, dual SexOS + Desktop zero-parse mount"
+                    .to_string(),
                 passed: false,
             },
         }

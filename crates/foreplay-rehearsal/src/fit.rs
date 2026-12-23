@@ -1,0 +1,479 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Puts a move from any human skeleton onto ours.
+//!
+//! Bones are told apart by name, so any of the usual naming habits works.
+//! What a bone's own axes mean is read from the rest pose the file carries,
+//! or from another file with the same habit when it carries none.
+
+use crate::read::{FPS, Take};
+use bevy_math::{Mat3, Quat, Vec3, Vec4};
+use foreplay_motion::skeleton::{Clip, Globals, Skeleton};
+use std::collections::HashMap;
+
+/// Which joints of a file play which part. Lists run from the hips outwards.
+#[derive(Clone, Debug, Default)]
+pub struct Parts {
+    pub hips: usize,
+    pub spine: Vec<usize>,
+    pub neck: Vec<usize>,
+    pub head: usize,
+    pub sides: [Side; 2],
+}
+
+/// Left or right limbs.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Side {
+    pub shoulder: Option<usize>,
+    pub arm: usize,
+    pub fore: usize,
+    pub hand: usize,
+    /// Base of the middle finger.
+    pub finger: Option<usize>,
+    pub leg: usize,
+    pub shin: usize,
+    pub foot: usize,
+    pub toe: Option<usize>,
+}
+
+const GLUED: [&str; 9] = ["shoulder", "arm_stretch", "forearm_stretch", "hand", "c_middle1", "thigh_stretch", "leg_stretch", "foot", "toes_01"];
+
+/// Side (0 left, 1 right) and the name without it, letters and digits only.
+fn split(name: &str) -> (Option<usize>, String) {
+    let n = name.rsplit([':', '|']).next().unwrap_or(name).to_lowercase();
+    // Some loaders drop the punctuation: "mixamorigLeftArm", "handl", "neckx".
+    let n = match n.strip_prefix("mixamorig") {
+        Some(r) => r.trim_start_matches(|c: char| c.is_ascii_digit()).to_string(),
+        None => n,
+    };
+    let n = n.trim_start_matches("bip01 ").trim_start_matches("bip001 ").to_string();
+    let (side, rest) = if let Some(r) = n.strip_prefix("left") {
+        (Some(0), r.to_string())
+    } else if let Some(r) = n.strip_prefix("right") {
+        (Some(1), r.to_string())
+    } else if let Some(r) = ["_l", ".l", " l", "-l"].iter().find_map(|s| n.strip_suffix(s)) {
+        (Some(0), r.to_string())
+    } else if let Some(r) = ["_r", ".r", " r", "-r"].iter().find_map(|s| n.strip_suffix(s)) {
+        (Some(1), r.to_string())
+    } else if let Some(r) = ["l_", "l "].iter().find_map(|s| n.strip_prefix(s)) {
+        (Some(0), r.to_string())
+    } else if let Some(r) = ["r_", "r "].iter().find_map(|s| n.strip_prefix(s)) {
+        (Some(1), r.to_string())
+    } else if let Some((k, r)) = [(0, 'l'), (1, 'r')].iter().find_map(|(k, c)| n.strip_suffix(*c).filter(|r| GLUED.contains(r)).map(|r| (*k, r))) {
+        (Some(k), r.to_string())
+    } else if ["spine_01x", "spine_02x", "spine_03x", "neckx", "headx"].contains(&n.as_str()) {
+        (None, n[..n.len() - 1].to_string())
+    } else {
+        (None, n.trim_end_matches(".x").to_string())
+    };
+    (side, rest.chars().filter(|c| c.is_ascii_alphanumeric()).collect())
+}
+
+impl Parts {
+    /// `Err` says which part is missing.
+    pub fn of(joints: &[String], parents: &[Option<usize>]) -> Result<Parts, String> {
+        let mut by: HashMap<(Option<usize>, String), usize> = HashMap::new();
+        for (i, n) in joints.iter().enumerate() {
+            by.entry(split(n)).or_insert(i);
+        }
+        let get = |side: Option<usize>, names: &[&str]| names.iter().find_map(|n| by.get(&(side, (*n).to_string())).copied());
+        let list = |names: &[&str]| -> Vec<usize> {
+            let mut v: Vec<usize> = names.iter().filter_map(|n| get(None, &[n])).collect();
+            v.dedup();
+            v
+        };
+        let need = |x: Option<usize>, what: &str| x.ok_or_else(|| format!("no {what} found"));
+        let mut p = Parts {
+            hips: get(None, &["hips", "pelvis", "hip"]).unwrap_or(usize::MAX),
+            spine: list(&["spine", "spine0", "spine01", "spine1", "spine02", "spine2", "spine03", "spine3", "spine04", "spine4", "spine05", "chest", "upperchest"]),
+            neck: list(&["neck", "neck01", "neck1", "neck02", "neck2"]),
+            head: 0,
+            sides: Default::default(),
+        };
+        if p.spine.is_empty() || p.neck.is_empty() {
+            return Err("no spine or neck found".into());
+        }
+        // Some packs leave the head out; it then follows the neck.
+        p.head = get(None, &["head"]).unwrap_or(p.neck[p.neck.len() - 1]);
+        for (k, s) in p.sides.iter_mut().enumerate() {
+            let g = |names: &[&str]| get(Some(k), names);
+            // "LeftLeg" is the shin next to an "UpLeg" and the thigh next to a "Shin".
+            let thigh = g(&["upleg", "thigh", "thighstretch", "upperleg", "hip"]);
+            let (leg, shin) = match thigh {
+                Some(t) => (Some(t), g(&["leg", "calf", "legstretch", "lowerleg", "shin", "knee"])),
+                None => (g(&["leg"]), g(&["shin", "knee", "calf"])),
+            };
+            *s = Side {
+                shoulder: g(&["shoulder", "clavicle", "collar"]),
+                arm: need(g(&["arm", "upperarm", "armstretch", "uparm"]), "upper arm")?,
+                fore: need(g(&["forearm", "lowerarm", "forearmstretch", "elbow"]), "forearm")?,
+                hand: need(g(&["hand", "wrist"]), "hand")?,
+                finger: g(&["handmiddle1", "middle01", "cmiddle1", "middle1"]),
+                leg: need(leg, "thigh")?,
+                shin: need(shin, "shin")?,
+                foot: need(g(&["foot", "ankle"]), "foot")?,
+                toe: g(&["toebase", "ball", "toes01", "toe", "toe0"]),
+            };
+        }
+        if p.hips == usize::MAX {
+            // Under another name, they are what both thighs hang from.
+            let up = |j: usize| std::iter::successors(parents[j], |x| parents[*x]);
+            let right: Vec<usize> = up(p.sides[1].leg).collect();
+            p.hips = need(up(p.sides[0].leg).find(|j| right.contains(j)), "hips")?;
+        }
+        Ok(p)
+    }
+}
+
+/// What a skeleton's bone axes mean: file axes to ours, one per part.
+#[derive(Clone, Debug)]
+pub struct Habit {
+    hips: Quat,
+    spine: Quat,
+    neck: Quat,
+    head: Quat,
+    sides: [[Quat; 8]; 2],
+}
+
+const SHOULDER: usize = 0;
+const ARM: usize = 1;
+const FORE: usize = 2;
+const HAND: usize = 3;
+const LEG: usize = 4;
+const SHIN: usize = 5;
+const FOOT: usize = 6;
+const TOE: usize = 7;
+
+fn frame(left: Vec3, up: Vec3) -> Quat {
+    let x = left.normalize_or_zero();
+    let z = x.cross(up).normalize_or_zero();
+    Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z)).normalize()
+}
+
+impl Habit {
+    /// Read from a rest pose in which the person stands up straight.
+    pub fn of(p: &Parts, rest: &[Option<(Vec3, Quat)>]) -> Option<Habit> {
+        let at = |j: usize| rest.get(j).copied().flatten();
+        let pos = |j: usize| at(j).map(|x| x.0);
+        let (l, r) = (p.sides[0], p.sides[1]);
+        let feet = (pos(l.foot)? + pos(r.foot)?) * 0.5;
+        let up = pos(p.head)? - feet;
+        let still = frame(pos(l.leg)? - pos(r.leg)?, up);
+        if !still.is_finite() || up.length() < 1e-6 {
+            return None;
+        }
+        // A rest pose stands: legs down, arms not above the head.
+        let down = |a: usize, b: usize| Some((pos(b)? - pos(a)?).normalize().dot(up.normalize()));
+        if down(l.leg, l.foot)? > -0.85 || down(r.leg, r.foot)? > -0.85 || down(l.arm, l.hand)? > 0.5 {
+            return None;
+        }
+        // Our bone, turned the shortest way onto theirs.
+        let onto = |have: Quat, ours: Vec3, theirs: Vec3| Quat::from_rotation_arc((have * ours).normalize(), theirs.normalize_or(have * ours)) * have;
+        let free = |j: usize, want: Quat| at(j).map(|x| (x.1.inverse() * want).normalize());
+        let mut sides = [[Quat::IDENTITY; 8]; 2];
+        for (k, s) in [l, r].iter().enumerate() {
+            let out = if k == 0 { Vec3::X } else { Vec3::NEG_X };
+            let arm = onto(still, out, pos(s.fore)? - pos(s.arm)?);
+            let fore = onto(arm, out, pos(s.hand)? - pos(s.fore)?);
+            let hand = match s.finger.and_then(pos) {
+                Some(f) => onto(fore, out, f - pos(s.hand)?),
+                None => fore,
+            };
+            let leg = onto(still, Vec3::NEG_Y, pos(s.shin)? - pos(s.leg)?);
+            let shin = onto(leg, Vec3::NEG_Y, pos(s.foot)? - pos(s.shin)?);
+            // Feet are flat in both; only how far they point outwards differs.
+            let foot = match s.toe.and_then(pos) {
+                Some(t) => {
+                    let d = still.inverse() * (t - pos(s.foot)?);
+                    still * Quat::from_rotation_y(d.x.atan2(d.z))
+                }
+                None => still,
+            };
+            sides[k] = [
+                match s.shoulder { Some(j) => free(j, still)?, None => Quat::IDENTITY },
+                free(s.arm, arm)?,
+                free(s.fore, fore)?,
+                free(s.hand, hand)?,
+                free(s.leg, leg)?,
+                free(s.shin, shin)?,
+                free(s.foot, foot)?,
+                match s.toe { Some(j) => free(j, foot).unwrap_or(Quat::IDENTITY), None => Quat::IDENTITY },
+            ];
+        }
+        Some(Habit { hips: free(p.hips, still)?, spine: free(*p.spine.last()?, still)?, neck: free(*p.neck.last()?, still)?, head: free(p.head, still)?, sides })
+    }
+}
+
+impl Habit {
+    /// Worked out from the moves themselves, for files without a rest pose:
+    /// joints that sit on one bone give its turn, elbows and knees show which
+    /// way they fold.
+    pub fn guess(p: &Parts, takes: &[&Take]) -> Option<Habit> {
+        #[derive(Clone, Copy, Default)]
+        struct Mean(Vec4, f32);
+        impl Mean {
+            fn add(&mut self, have: Quat, want: Quat, w: f32) {
+                let q = Vec4::from(have.inverse() * want);
+                if q.is_finite() && w > 0.0 {
+                    self.0 += q * w * if q.dot(self.0) < 0.0 { -1.0 } else { 1.0 };
+                    self.1 += w;
+                }
+            }
+            fn get(self) -> Option<Quat> {
+                (self.1 > 0.0 && self.0.length() > 0.5 * self.1).then(|| Quat::from_vec4(self.0).normalize())
+            }
+        }
+        let onto = |have: Quat, ours: Vec3, theirs: Vec3| Quat::from_rotation_arc((have * ours).normalize(), theirs.normalize_or(have * ours)) * have;
+        // Our axes when the bone points along `d` and folds towards `to`.
+        let bone = |ours: Vec3, fold: Vec3, d: Vec3, to: Vec3| {
+            let to = (to - d * to.dot(d)).normalize();
+            let a = Mat3::from_cols(ours, fold, ours.cross(fold));
+            Quat::from_mat3(&(Mat3::from_cols(d, to, d.cross(to)) * a.transpose())).normalize()
+        };
+        let (mut hips, mut spine, mut neck, mut head) = (Mean::default(), Mean::default(), Mean::default(), Mean::default());
+        let mut sides = [[Mean::default(); 8]; 2];
+        for f in takes.iter().flat_map(|t| t.frames.iter().step_by(3)) {
+            let at = |j: usize| f.pos[j];
+            let (l, r) = (p.sides[0], p.sides[1]);
+            let low = frame(at(l.leg) - at(r.leg), at(p.spine[0]) - (at(l.leg) + at(r.leg)) * 0.5);
+            let wide = match (l.shoulder, r.shoulder) { (Some(a), Some(b)) if at(a).distance(at(b)) > 1e-4 => at(a) - at(b), _ => at(l.arm) - at(r.arm) };
+            let last = *p.spine.last()?;
+            let top = frame(wide, at(p.neck[0]) - at(last));
+            hips.add(f.rot[p.hips], low, 1.0);
+            spine.add(f.rot[last], top, 1.0);
+            neck.add(f.rot[*p.neck.last()?], top, 1.0);
+            head.add(f.rot[p.head], top, 1.0);
+            for (k, s) in [l, r].iter().enumerate() {
+                let out = if k == 0 { Vec3::X } else { Vec3::NEG_X };
+                if let Some(j) = s.shoulder { sides[k][SHOULDER].add(f.rot[j], top, 1.0) }
+                for (up, low, end, first, ours, fold) in [(s.arm, s.fore, s.hand, ARM, out, Vec3::Z), (s.leg, s.shin, s.foot, LEG, Vec3::NEG_Y, Vec3::NEG_Z)] {
+                    let (a, b) = ((at(low) - at(up)).normalize_or_zero(), (at(end) - at(low)).normalize_or_zero());
+                    let bent = a.cross(b).length();
+                    if bent < 0.17 { continue }
+                    sides[k][first].add(f.rot[up], bone(ours, fold, a, b), bent);
+                    // The lower bone comes from the upper one by folding.
+                    let below = Quat::from_rotation_arc(a, b) * bone(ours, fold, a, b);
+                    sides[k][first + 1].add(f.rot[low], below, bent);
+                    if first == ARM {
+                        let d = s.finger.map_or(b, |x| at(x) - at(s.hand));
+                        sides[k][HAND].add(f.rot[s.hand], onto(below, out, d), bent);
+                    } else {
+                        let d = s.toe.map_or(below * Vec3::Z, |x| at(x) - at(s.foot));
+                        // A toe joint sits lower than the ankle on a flat foot.
+                        let flat = onto(below, Vec3::new(0.0, -0.5, 0.86), d);
+                        sides[k][FOOT].add(f.rot[s.foot], flat, bent);
+                        if let Some(t) = s.toe { sides[k][TOE].add(f.rot[t], flat, bent) }
+                    }
+                }
+            }
+        }
+        let mut out = [[Quat::IDENTITY; 8]; 2];
+        for k in 0..2 {
+            for q in 0..8 {
+                out[k][q] = match (sides[k][q].get(), q) { (Some(x), _) => x, (None, SHOULDER | TOE) => Quat::IDENTITY, _ => return None };
+            }
+        }
+        Some(Habit { hips: hips.get()?, spine: spine.get()?, neck: neck.get()?, head: head.get()?, sides: out })
+    }
+}
+
+/// How the joints are named and which way their bones run, so that files made
+/// by the same tool share a habit. Two rigs may use one set of names with
+/// other axes.
+pub fn family(take: &Take, p: &Parts) -> String {
+    let n = |j: usize| take.joints[j].rsplit(':').next().unwrap_or("").to_lowercase();
+    let f = &take.frames[0];
+    let along = |a: usize, b: usize| {
+        let d = f.rot[a].inverse() * (f.pos[b] - f.pos[a]);
+        let k = d.abs().max_position();
+        format!("{}{}", if d[k] < 0.0 { '-' } else { '+' }, ["x", "y", "z"][k])
+    };
+    let s = &p.sides;
+    let ways = [along(s[0].arm, s[0].fore), along(s[1].arm, s[1].fore), along(s[0].leg, s[0].shin), along(s[1].leg, s[1].shin), along(p.hips, p.neck[0])];
+    // Unreal's own files turn the other way round than what it exports.
+    let from = if take.file.extension().is_some_and(|x| x.eq_ignore_ascii_case("uasset")) { "unreal " } else { "" };
+    format!("{from}{} {} {} {} {}", n(p.hips), n(s[0].arm), n(s[0].leg), n(s[0].shin), ways.concat())
+}
+
+/// One move on our skeleton.
+#[derive(Clone, Debug)]
+pub struct Fitted {
+    pub clip: Clip,
+    /// Metres, on average, between where joints were in the file (at our size)
+    /// and where they are now. Bones of other lengths make this a few cm.
+    pub off: f32,
+}
+
+/// Put `take` on `sk` (made by `foreplay_motion::own::skeleton`).
+pub fn fit(take: &Take, p: &Parts, h: &Habit, sk: &Skeleton) -> Option<Fitted> {
+    let j = |n: &str| sk.names.iter().position(|x| x == n).unwrap();
+    let ids: [[usize; 8]; 2] = ["Left", "Right"].map(|s| ["Shoulder", "Arm", "ForeArm", "Hand", "Leg", "Shin", "Foot", "ToeBase"].map(|n| j(&format!("{s}{n}"))));
+    let (hips, s1, s2, chest, n1, n2, head) = (j("Hips"), j("Spine1"), j("Spine2"), j("Chest"), j("Neck1"), j("Neck2"), j("Head"));
+    let leg = |f: &Globals| (0..2).map(|k| { let s = &p.sides[k]; f.pos[s.leg].distance(f.pos[s.shin]) + f.pos[s.shin].distance(f.pos[s.foot]) }).sum::<f32>() * 0.5;
+    let theirs = take.frames.iter().map(leg).sum::<f32>() / take.frames.len() as f32;
+    if theirs < 1e-5 {
+        return None;
+    }
+    let scale = (sk.offsets[ids[0][SHIN]].length() + sk.offsets[ids[0][FOOT]].length()) / theirs;
+    let mut clip = Clip { fps: FPS, root: vec![], rot: vec![] };
+    let mut g = Globals::default();
+    let (mut off, mut count) = (0.0, 0);
+    for f in &take.frames {
+        let mut world = vec![None; sk.len()];
+        world[hips] = Some(f.rot[p.hips] * h.hips);
+        // Every spine joint of theirs carries the same habit as the last one
+        // up to a fixed bend, so the turn is shared out along ours.
+        let (low, top) = (world[hips].unwrap(), f.rot[*p.spine.last().unwrap()] * h.spine);
+        world[s1] = Some(low.slerp(top, 0.33));
+        world[s2] = Some(low.slerp(top, 0.67));
+        world[chest] = Some(top);
+        let (neck, face) = (f.rot[*p.neck.last().unwrap()] * h.neck, f.rot[p.head] * h.head);
+        world[n1] = Some(top.slerp(neck, 0.7));
+        world[n2] = Some(neck.slerp(face, 0.5));
+        world[head] = Some(face);
+        for k in 0..2 {
+            let s = &p.sides[k];
+            let from = [s.shoulder, Some(s.arm), Some(s.fore), Some(s.hand), Some(s.leg), Some(s.shin), Some(s.foot), s.toe];
+            for (q, src) in from.iter().enumerate() {
+                world[ids[k][q]] = src.map(|x| f.rot[x] * h.sides[k][q]);
+            }
+        }
+        // Files differ in where along a limb it twists. Ours turns the upper
+        // bone so that elbows and knees only fold.
+        for k in 0..2 {
+            let out = if k == 0 { Vec3::X } else { Vec3::NEG_X };
+            hinge(&mut world, ids[k][ARM], ids[k][FORE], out, Vec3::Z);
+            // A collar bone swings; it does not roll.
+            if let (Some(c), Some(q)) = (world[chest], world[ids[k][SHOULDER]]) {
+                let d = c.inverse() * q;
+                let roll = Quat::from_xyzw(d.x, 0.0, 0.0, d.w);
+                if roll.length_squared() > 0.05 { world[ids[k][SHOULDER]] = Some(q * roll.normalize().inverse()) }
+            }
+            // Nor does a wrist twist: that is the forearm's work.
+            if let (Some(f), Some(w)) = (world[ids[k][FORE]], world[ids[k][HAND]]) {
+                let d = f.inverse() * w;
+                let twist = Quat::from_xyzw(d.x, 0.0, 0.0, d.w);
+                if twist.length_squared() > 0.05 { world[ids[k][FORE]] = Some(f * twist.normalize()) }
+            }
+            hinge(&mut world, ids[k][LEG], ids[k][SHIN], Vec3::NEG_Y, Vec3::NEG_Z);
+        }
+        let mut rot = vec![Quat::IDENTITY; sk.len()];
+        let mut full = vec![Quat::IDENTITY; sk.len()];
+        for i in 0..sk.len() {
+            let up = sk.parents[i].map_or(Quat::IDENTITY, |x| full[x]);
+            full[i] = world[i].unwrap_or(up).normalize();
+            rot[i] = (up.inverse() * full[i]).normalize();
+        }
+        let between = (f.pos[p.sides[0].leg] + f.pos[p.sides[1].leg]) * 0.5 * scale;
+        let root = between + full[hips] * Vec3::new(0.0, 0.05, 0.0);
+        sk.fk(root, &rot, &mut g);
+        for k in 0..2 {
+            let s = &p.sides[k];
+            for (q, src) in [(ARM, s.arm), (FORE, s.fore), (HAND, s.hand), (SHIN, s.shin), (FOOT, s.foot)] {
+                off += g.pos[ids[k][q]].distance(f.pos[src] * scale);
+                count += 1;
+            }
+        }
+        clip.root.push(root);
+        clip.rot.push(rot);
+    }
+    let clip = settle(clip);
+    let ok = clip.rot.iter().all(|r| r.iter().all(|q| q.is_finite()));
+    ok.then_some(Fitted { clip, off: off / count as f32 })
+}
+
+/// Twist the upper bone about itself so that the lower one folds towards
+/// `fold`, as far as it is bent enough to tell; both point where they did.
+fn hinge(world: &mut [Option<Quat>], upper: usize, lower: usize, bone: Vec3, fold: Vec3) {
+    let (Some(u), Some(l)) = (world[upper], world[lower]) else { return };
+    let d = u.inverse() * (l * bone);
+    let side = bone.cross(fold);
+    let (a, b) = (d.dot(fold), d.dot(side));
+    let bent = a.hypot(b);
+    let sure = ((bent - 0.12) / 0.25).clamp(0.0, 1.0);
+    let sure = sure * sure * (3.0 - 2.0 * sure);
+    // About `bone`, fold goes to side.
+    let u2 = u * Quat::from_axis_angle(bone, b.atan2(a) * sure);
+    // The lower bone keeps its own turn; only what its twist is read against
+    // has changed.
+    world[upper] = Some(u2);
+}
+
+/// Starts over the origin with the floor at zero.
+fn settle(mut clip: Clip) -> Clip {
+    let s = clip.root[0];
+    for p in &mut clip.root {
+        *p -= Vec3::new(s.x, 0.0, s.z);
+    }
+    clip
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foreplay_motion::own;
+
+    /// Our own walk and run dressed up as a game engine's skeleton: other
+    /// names, other bone axes, twice the size, Y up, no rest pose.
+    fn disguised(clip: &Clip) -> (Take, Vec<Quat>) {
+        let sk = own::skeleton();
+        let name = |n: &str| {
+            let (s, p) = n.strip_prefix("Left").map(|p| ("_l", p)).or(n.strip_prefix("Right").map(|p| ("_r", p))).unwrap_or(("", n));
+            let p = match p { "Hips" => "pelvis", "Spine1" => "spine_01", "Spine2" => "spine_02", "Chest" => "spine_03", "Neck1" => "neck_01", "Neck2" => "neck_02", "Head" => "head", "Shoulder" => "clavicle", "Arm" => "upperarm", "ForeArm" => "lowerarm", "Hand" => "hand", "Leg" => "thigh", "Shin" => "calf", "Foot" => "foot", "ToeBase" => "ball", _ => "end" };
+            format!("{p}{s}")
+        };
+        let axes: Vec<Quat> = (0..sk.len()).map(|j| Quat::from_euler(bevy_math::EulerRot::XYZ, j as f32, 0.7 * j as f32, 1.3)).collect();
+        let frames = (0..clip.len()).map(|i| {
+            let mut g = Globals::default();
+            sk.fk(clip.root[i], &clip.rot[i], &mut g);
+            g.pos.iter_mut().for_each(|p| *p *= 2.0);
+            g.rot.iter_mut().zip(&axes).for_each(|(r, a)| *r *= *a);
+            g
+        }).collect();
+        (Take { file: "x".into(), name: "walk".into(), joints: sk.names.iter().map(|n| name(n)).collect(), parents: sk.parents.clone(), frames, rest: None }, axes)
+    }
+
+    fn worst(a: &Clip, b: &Clip) -> f32 {
+        let sk = own::skeleton();
+        let (mut g, mut h, mut far) = (Globals::default(), Globals::default(), 0.0f32);
+        for i in 0..a.len() {
+            sk.fk(Vec3::ZERO, &a.rot[i], &mut g);
+            sk.fk(Vec3::ZERO, &b.rot[i], &mut h);
+            for n in ["Head", "LeftForeArm", "RightHand", "LeftShin", "RightFoot"] {
+                let j = sk.find(&[n]).unwrap();
+                far = far.max(g.pos[j].distance(h.pos[j]));
+            }
+        }
+        far
+    }
+
+    #[test]
+    fn a_move_comes_back_from_a_strange_skeleton() {
+        let sk = own::skeleton();
+        let run = own::run(&own::Style::default(), 3.5);
+        let (mut take, axes) = disguised(&run);
+        let p = Parts::of(&take.joints, &take.parents).unwrap();
+        // With a rest pose it is nearly exact; the neck is shared out anew.
+        let mut g = Globals::default();
+        sk.fk(Vec3::ZERO, &vec![Quat::IDENTITY; sk.len()], &mut g);
+        take.rest = Some(g.pos.iter().zip(&axes).map(|(p, a)| Some((*p, *a))).collect());
+        let h = Habit::of(&p, take.rest.as_ref().unwrap()).unwrap();
+        let f = fit(&take, &p, &h, &sk).unwrap();
+        assert!(worst(&f.clip, &run) < 0.03, "{}", worst(&f.clip, &run));
+        // Without one it still finds which way elbows and knees fold.
+        let h = Habit::guess(&p, &[&take]).unwrap();
+        let f = fit(&take, &p, &h, &sk).unwrap();
+        assert!(worst(&f.clip, &run) < 0.10, "{}", worst(&f.clip, &run));
+        assert!(f.off < 0.04, "{}", f.off);
+    }
+
+    #[test]
+    fn names_from_many_tools_are_understood() {
+        for (n, side, part) in [("mixamorig:LeftArm", Some(0), "arm"), ("mixamorigRightHand", Some(1), "hand"), ("upperarm_l", Some(0), "upperarm"), ("thigh_stretch.r", Some(1), "thighstretch"), ("handl", Some(0), "hand"), ("spine_01x", None, "spine01"), ("neck.x", None, "neck"), ("pelvis", None, "pelvis")] {
+            assert_eq!(split(n), (side, part.to_string()), "{n}");
+        }
+        assert!(Parts::of(&["tail".into()], &[None]).is_err());
+    }
+}

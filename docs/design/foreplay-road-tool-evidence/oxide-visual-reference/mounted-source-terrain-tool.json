@@ -1,0 +1,62 @@
+{
+  "verified_requests": [
+    "foreplay/export_fscn",
+    "foreplay/terrain_preview",
+    "foreplay/export_fscn",
+    "foreplay/terrain_commit",
+    "foreplay/export_fscn",
+    "foreplay/undo",
+    "foreplay/export_fscn",
+    "foreplay/redo"
+  ],
+  "mechanics": {
+    "samples": [
+      {
+        "after_y_m": 15.132319450378418,
+        "before_y_m": 15.076315879821777,
+        "influence": 1.0,
+        "xz_m": [
+          32.0,
+          123.5
+        ]
+      },
+      {
+        "after_y_m": 15.643708229064941,
+        "before_y_m": 15.643708229064941,
+        "influence": 0.0,
+        "xz_m": [
+          33.625,
+          125.625
+        ]
+      },
+      {
+        "after_y_m": 13.089491844177246,
+        "before_y_m": 13.089491844177246,
+        "influence": 0.0,
+        "xz_m": [
+          27.600000381469727,
+          119.0999984741211
+        ]
+      }
+    ],
+    "changed_sample_count": 4084,
+    "max_delta_m": 0.1141958236694336,
+    "max_added_grade": 0.31999969482421875,
+    "accepted_scale": 0.3327674865722656
+  },
+  "source_bounds": {
+    "origin_xz_m": [
+      27.0,
+      118.5
+    ],
+    "cells": [
+      81,
+      81
+    ],
+    "pitch_m": 0.125
+  },
+  "prioritized_candidates": 2,
+  "preview_matches_commit": true,
+  "undo_restores_source": true,
+  "redo": true
+}

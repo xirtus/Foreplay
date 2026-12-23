@@ -1,0 +1,514 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Foreplay Persona tissue jiggle lab. */
+
+.tlab {
+  --tlab-page: #0d161d;
+  --tlab-panel: #15242f;
+  --tlab-panel-2: #1a2c39;
+  --tlab-line: #38505d;
+  --tlab-text: #edf3f6;
+  --tlab-quiet: #a9bfcc;
+  --tlab-accent: #a0e3c9;
+  --tlab-warm: #ffad96;
+  --tlab-cyan: #7fd3e6;
+  color: var(--tlab-text);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 336px;
+  gap: 18px;
+  align-items: start;
+  margin: 22px 0 10px;
+  font: 15px/1.5 system-ui, sans-serif;
+}
+
+.tlab *,
+.tlab *::before,
+.tlab *::after {
+  box-sizing: border-box;
+}
+
+.tlab [hidden] {
+  display: none !important;
+}
+
+.tlab-main {
+  min-width: 0;
+}
+
+.tlab-stage {
+  position: relative;
+  border: 1px solid var(--tlab-line);
+  border-radius: 16px;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 110% at 72% 22%, #1b303d 0%, #101c25 46%, #0a1218 100%);
+}
+
+.tlab-view {
+  height: clamp(330px, 47vh, 540px);
+}
+
+.tlab-canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  touch-action: none;
+}
+
+.tlab-stage-top {
+  position: absolute;
+  inset: 12px 14px auto 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.tlab-live,
+.tlab-link {
+  white-space: nowrap;
+  pointer-events: auto;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border: 1px solid #35505c;
+  background: rgba(9, 18, 24, 0.74);
+  color: var(--tlab-text);
+  border-radius: 999px;
+  padding: 5px 10px;
+  backdrop-filter: blur(5px);
+}
+
+.tlab-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--tlab-accent);
+  text-transform: none;
+  letter-spacing: 0.02em;
+  font-size: 0.76rem;
+}
+
+.tlab-live i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tlab-accent);
+  box-shadow: 0 0 10px var(--tlab-accent);
+}
+
+.tlab-link {
+  text-decoration: none;
+  color: var(--tlab-quiet);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.tlab-link:hover {
+  color: var(--tlab-accent);
+}
+
+.tlab-message {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: min(520px, 86%);
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--tlab-line);
+  border-radius: 12px;
+  background: rgba(8, 16, 22, 0.9);
+  text-align: center;
+  font-size: 0.92rem;
+  z-index: 3;
+}
+
+.tlab-hint {
+  position: absolute;
+  right: 14px;
+  bottom: 10px;
+  margin: 0;
+  color: #7e98a7;
+  font-size: 0.72rem;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.tlab-transport {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.tlab-button {
+  font: inherit;
+  font-size: 0.86rem;
+  color: var(--tlab-text);
+  background: var(--tlab-panel-2);
+  border: 1px solid var(--tlab-line);
+  border-radius: 10px;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+
+.tlab-button:hover {
+  border-color: var(--tlab-accent);
+}
+
+.tlab-button.tlab-primary {
+  background: var(--tlab-accent);
+  border-color: var(--tlab-accent);
+  color: #091a13;
+  font-weight: 650;
+}
+
+.tlab-summary {
+  margin-left: auto;
+  color: var(--tlab-quiet);
+  font: 0.78rem/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: right;
+}
+
+.tlab-chart-wrap {
+  position: relative;
+  margin-top: 12px;
+  border: 1px solid var(--tlab-line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0c161d;
+}
+
+.tlab-chart {
+  display: block;
+  width: 100%;
+}
+
+.tlab-chart-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 9px 3px;
+  color: var(--tlab-quiet);
+  font: 0.7rem/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+  pointer-events: none;
+}
+
+.tlab-chart-head [data-trace-value] {
+  color: var(--tlab-accent);
+}
+
+.tlab-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.tlab-stat {
+  min-width: 0;
+  border: 1px solid var(--tlab-line);
+  border-radius: 10px;
+  background: var(--tlab-panel);
+  padding: 7px 10px 8px;
+}
+
+.tlab-stat dt {
+  color: var(--tlab-quiet);
+  font-size: 0.68rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tlab-stat dd {
+  margin: 2px 0 0;
+  font-size: 1.02rem;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tlab-panel {
+  border: 1px solid var(--tlab-line);
+  border-radius: 16px;
+  background: var(--tlab-panel);
+  padding: 4px 16px 14px;
+}
+
+.tlab-section {
+  padding: 13px 0 14px;
+  border-bottom: 1px solid #2a3e4a;
+}
+
+.tlab-section:last-child {
+  border-bottom: 0;
+}
+
+.tlab .tlab-section > h2 {
+  margin: 0 0 9px;
+  color: var(--tlab-accent);
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.tlab-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.tlab-seg button,
+.tlab-levels button {
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--tlab-text);
+  background: var(--tlab-panel-2);
+  border: 1px solid #3d5765;
+  border-radius: 999px;
+  padding: 5px 11px;
+  cursor: pointer;
+  line-height: 1.25;
+}
+
+.tlab-seg button:hover,
+.tlab-levels button:hover {
+  border-color: var(--tlab-accent);
+}
+
+.tlab-seg button[aria-pressed="true"],
+.tlab-levels button[aria-pressed="true"] {
+  background: var(--tlab-accent);
+  border-color: var(--tlab-accent);
+  color: #091a13;
+  font-weight: 650;
+}
+
+.tlab-levels {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.tlab-levels button {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  text-align: left;
+  border-radius: 11px;
+  padding: 6px 9px;
+  flex-wrap: wrap;
+}
+
+.tlab-levels button b {
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.tlab-levels button span {
+  font-size: 0.67rem;
+  opacity: 0.8;
+  white-space: nowrap;
+}
+
+.tlab-slider {
+  display: block;
+  margin: 9px 0 0;
+  font-size: 0.82rem;
+}
+
+.tlab-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--tlab-quiet);
+}
+
+.tlab-slider output {
+  color: var(--tlab-accent);
+  font: 0.76rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tlab-slider input[type="range"] {
+  display: block;
+  width: 100%;
+  margin: 5px 0 0;
+  accent-color: var(--tlab-accent);
+  cursor: pointer;
+}
+
+.tlab-slider input[type="range"]:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.tlab-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  font-size: 0.82rem;
+  color: var(--tlab-text);
+  cursor: pointer;
+}
+
+.tlab-check input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--tlab-accent);
+}
+
+@media (max-width: 1020px) {
+  .tlab {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tlab-panel {
+    order: 2;
+  }
+}
+
+@media (max-width: 620px) {
+  .tlab-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tlab-view {
+    height: 320px;
+  }
+
+  .tlab-summary {
+    width: 100%;
+    margin-left: 0;
+    text-align: left;
+  }
+
+  .tlab-stage-top {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tlab-live i {
+    box-shadow: none;
+  }
+}
+
+/* --- standalone document chrome (also readable inside the Project Review reader) --- */
+body.tlab-doc {
+  margin: 0;
+  background: #101820;
+  color: #edf3f6;
+  font: 16px/1.6 system-ui, sans-serif;
+}
+
+.tlab-page {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: clamp(22px, 4vw, 56px);
+  overflow-wrap: anywhere;
+}
+
+.tlab-page code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.tlab-page h1 {
+  margin: 18px 0 12px;
+  font-size: clamp(2.5rem, 7vw, 4.6rem);
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+}
+
+.tlab-page h2 {
+  margin: 30px 0 8px;
+  font-size: clamp(1.35rem, 2.4vw, 1.8rem);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.tlab-page h3 {
+  margin: 18px 0 6px;
+  font-size: 1.08rem;
+}
+
+.tlab-page p,
+.tlab-page li {
+  max-width: 84ch;
+}
+
+.tlab-page a {
+  color: #a0e3c9;
+  text-underline-offset: 3px;
+}
+
+.tlab-page .tlab-product {
+  color: #a9bfcc;
+  font-size: 0.8rem;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.tlab-page .tlab-lede {
+  max-width: 70ch;
+  font-size: 1.12rem;
+  color: #cfdde5;
+}
+
+.tlab-page .tlab-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin: 18px 0 0;
+}
+
+.tlab-page .tlab-notes {
+  border-top: 1px solid #38505d;
+  margin-top: 34px;
+  padding-top: 6px;
+}
+
+.tlab-page .tlab-notes code {
+  color: #c6eee0;
+  font-size: 0.88em;
+}
+
+.tlab-page .tlab-small {
+  color: #a9bfcc;
+  font-size: 0.9rem;
+}
+
+.tlab-loading {
+  color: #a9bfcc;
+  padding: 20px 0;
+}
+
+/* The Project Review reader caps prose at 80ch; the lab needs the full dialog width. */
+.markdown:has([data-persona-tissue-lab]) {
+  max-width: none;
+}
+
+.tlab-body-note {
+  margin: 0 0 2px;
+  color: var(--tlab-quiet);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.tlab-seg-body button {
+  white-space: nowrap;
+}

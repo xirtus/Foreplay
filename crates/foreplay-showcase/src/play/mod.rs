@@ -32,8 +32,11 @@ pub mod weather_fx;
 pub mod audio;
 pub mod traffic;
 pub mod crowd;
+pub mod people;
+pub mod skin;
 pub mod flora;
 pub mod ragdoll;
+pub mod train;
 pub mod traverse;
 pub mod survival;
 pub mod host;
@@ -57,6 +60,10 @@ pub struct PlayInput {
     pub interact: bool,
     /// F: enter or leave a vehicle.
     pub vehicle: bool,
+    /// O: open or shut the car door, hood or lid at hand.
+    pub open: bool,
+    /// T: show what the enemies are thinking.
+    pub thoughts: bool,
     /// G: open the wingsuit in the air.
     pub wingsuit: bool,
     /// B: paddle out / pop up on a surfboard in the sea.
@@ -148,6 +155,8 @@ pub struct PlayFrame {
     pub env: crate::render::Env,
     /// Footprints, tyre ruts and skid marks pressed in this frame.
     pub ground_stamps: Vec<crate::render::GroundStamp>,
+    /// The veins under the player's living skin (the last ones stay on).
+    pub veins: Option<skin::VeinTable>,
 }
 
 /// An imported RGBA8 texture. The renderer keeps one GPU copy per `Arc`.

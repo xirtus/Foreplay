@@ -125,7 +125,8 @@ pub fn evaluate_trace(
             }
         }
 
-        let verdict = FrameDifferentialVerdict::evaluate(u.frame_index, pos_delta, vel_delta, epsilon);
+        let verdict =
+            FrameDifferentialVerdict::evaluate(u.frame_index, pos_delta, vel_delta, epsilon);
         if verdict.within_epsilon {
             passed_count += 1;
         }
@@ -257,7 +258,8 @@ mod tests {
     #[test]
     fn parses_cleanroom_port_oracle_trace_json_and_evaluates() {
         let trace_json = include_str!("../../../templates/cleanroom-port/oracle_trace.json");
-        let upstream: Vec<OracleFrameSample> = serde_json::from_str(trace_json).expect("valid oracle trace json");
+        let upstream: Vec<OracleFrameSample> =
+            serde_json::from_str(trace_json).expect("valid oracle trace json");
         assert_eq!(upstream.len(), 60);
 
         // Self-evaluation must pass 100%

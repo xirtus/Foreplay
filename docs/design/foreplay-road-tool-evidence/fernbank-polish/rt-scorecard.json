@@ -1,0 +1,373 @@
+{
+  "adapter_name": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+  "hardware_gpu": true,
+  "ray_query_supported": true,
+  "width": 1920,
+  "height": 1080,
+  "fprd_trained_epochs": 25,
+  "fprd_baseline_rmse": 0.003726689564790222,
+  "fprd_quantized_rmse": 0.003726689564790222,
+  "fprd_bytes_len": 252,
+  "m1": {
+    "analytic_sun_cwbvh8": {
+      "requested_backend": "ComputeCwbvh8",
+      "active_backend": "ComputeCwbvh8",
+      "lit_luma": 1.2785948505155742,
+      "occluded_luma": 0.0,
+      "contrast_ratio": 12785.948505155742,
+      "rt_shadow_pass_ms": 0.33825,
+      "rt_vram_bytes": 646972160,
+      "passed": true
+    },
+    "analytic_sun_rayquery": {
+      "requested_backend": "WgpuRayQuery",
+      "active_backend": "WgpuRayQuery",
+      "lit_luma": 1.2785948505155742,
+      "occluded_luma": 0.0,
+      "contrast_ratio": 12785.948505155742,
+      "rt_shadow_pass_ms": 0.272,
+      "rt_vram_bytes": 646973056,
+      "passed": true
+    },
+    "emissive_panel_cwbvh8": {
+      "requested_backend": "ComputeCwbvh8",
+      "active_backend": "ComputeCwbvh8",
+      "lit_luma": 0.7623228730540724,
+      "occluded_luma": 0.0,
+      "contrast_ratio": 7623.2287305407235,
+      "rt_shadow_pass_ms": 5.471708,
+      "rt_vram_bytes": 646981024,
+      "passed": true
+    },
+    "emissive_panel_rayquery": {
+      "requested_backend": "WgpuRayQuery",
+      "active_backend": "WgpuRayQuery",
+      "lit_luma": 0.952903581378981,
+      "occluded_luma": 0.0,
+      "contrast_ratio": 9529.03581378981,
+      "rt_shadow_pass_ms": 0.3435,
+      "rt_vram_bytes": 646981952,
+      "passed": true
+    },
+    "omm_foliage_cwbvh8": {
+      "requested_backend": "ComputeCwbvh8",
+      "active_backend": "ComputeCwbvh8",
+      "lit_luma": 0.6589076554059982,
+      "occluded_luma": 0.012153299994394183,
+      "contrast_ratio": 54.21635734408969,
+      "rt_shadow_pass_ms": 0.25879199999999997,
+      "rt_vram_bytes": 69888,
+      "passed": true
+    },
+    "omm_foliage_rayquery": {
+      "requested_backend": "WgpuRayQuery",
+      "active_backend": "WgpuRayQuery",
+      "lit_luma": 0.6589076554059982,
+      "occluded_luma": 0.012153299994394183,
+      "contrast_ratio": 54.21635734408969,
+      "rt_shadow_pass_ms": 2.086417,
+      "rt_vram_bytes": 68608,
+      "passed": true
+    },
+    "omm_reference_pt_psnr_hdr": 37.90480800634603,
+    "passed": true
+  },
+  "m2": {
+    "swinging_door": {
+      "name": "M2a_SwingingDoor",
+      "frames_run": 16,
+      "settle_frames": 0,
+      "peak_frame_delta": 0.022166019911920253,
+      "settled_frame_delta": 0.0005064685995536097,
+      "peak_fast_frames": 0.0,
+      "preserved_history_len": 3.0,
+      "clamped_history_len": 3.0,
+      "mean_unified_ms": 514.464624875,
+      "non_finite_count": 0,
+      "passed": true
+    },
+    "light_switch_toggle": {
+      "name": "M2b_LightSwitchToggle",
+      "frames_run": 16,
+      "settle_frames": 2,
+      "peak_frame_delta": 0.35860462973720186,
+      "settled_frame_delta": 0.0009944857494803769,
+      "peak_fast_frames": 4.0,
+      "preserved_history_len": 3.0,
+      "clamped_history_len": 3.0,
+      "mean_unified_ms": 635.4437631874998,
+      "non_finite_count": 0,
+      "passed": true
+    },
+    "fast_camera_pan": {
+      "name": "M2c_FastCameraPan",
+      "frames_run": 16,
+      "settle_frames": 0,
+      "peak_frame_delta": 0.23847206368036147,
+      "settled_frame_delta": 0.0011470009992696844,
+      "peak_fast_frames": 0.0,
+      "preserved_history_len": 14.0,
+      "clamped_history_len": 14.0,
+      "mean_unified_ms": 234.72949762500002,
+      "non_finite_count": 0,
+      "passed": true
+    },
+    "windblown_foliage": {
+      "name": "M2d_WindblownFoliageLeans",
+      "frames_run": 12,
+      "settle_frames": 0,
+      "peak_frame_delta": 0.027148304362567634,
+      "settled_frame_delta": 0.00020787482945369646,
+      "peak_fast_frames": 0.0,
+      "preserved_history_len": 12.0,
+      "clamped_history_len": 3.0,
+      "mean_unified_ms": 241.18288900000002,
+      "non_finite_count": 0,
+      "passed": true
+    },
+    "passed": true
+  },
+  "m3": {
+    "stations": [
+      {
+        "index": 0,
+        "name": "dark_ops_interior",
+        "zone_label": "Voyager Dark-Ops Command Core",
+        "camera_eye": [
+          12.0,
+          6.0,
+          20.0
+        ],
+        "camera_target": [
+          21.0,
+          5.6,
+          29.0
+        ],
+        "draw_items": 31,
+        "triangles": 108372,
+        "active_lights": 4,
+        "flora_trees": 8,
+        "flora_leaf_quads": 7994,
+        "matsynth_decals": 4,
+        "causal_matsynth_tiles": 3,
+        "causal_combustion_lights": 1,
+        "causal_radiative_drying_delta": 0.0,
+        "causal_splats_advected": 0,
+        "neptune_water_vertices": 0,
+        "rt_backend_used": "WgpuRayQuery",
+        "rt_shadow_pass_ms": 5.154708,
+        "rt_gi_pass_ms": 0.656625,
+        "denoiser_ms": 2.0256250000000002,
+        "total_frame_ms": 1853.593875,
+        "rt_vram_bytes": 1430980224,
+        "hdr_metrics": {
+          "mean_luma": 0.185707917078803,
+          "max_luma": 6.3249351562500005,
+          "non_finite_count": 0,
+          "active_pixels": 2073600
+        },
+        "streaming_light_remapped": false
+      },
+      {
+        "index": 1,
+        "name": "cave_bunker_threshold",
+        "zone_label": "Tartarus SDF Cave / Bunker Threshold",
+        "camera_eye": [
+          34.5,
+          5.3,
+          -9.5
+        ],
+        "camera_target": [
+          42.0,
+          5.9,
+          -28.0
+        ],
+        "draw_items": 39,
+        "triangles": 107064,
+        "active_lights": 4,
+        "flora_trees": 6,
+        "flora_leaf_quads": 7400,
+        "matsynth_decals": 4,
+        "causal_matsynth_tiles": 3,
+        "causal_combustion_lights": 1,
+        "causal_radiative_drying_delta": 0.25,
+        "causal_splats_advected": 0,
+        "neptune_water_vertices": 0,
+        "rt_backend_used": "WgpuRayQuery",
+        "rt_shadow_pass_ms": 0.838042,
+        "rt_gi_pass_ms": 0.80825,
+        "denoiser_ms": 1.774083,
+        "total_frame_ms": 1480.306,
+        "rt_vram_bytes": 1450012528,
+        "hdr_metrics": {
+          "mean_luma": 0.08159715929079323,
+          "max_luma": 2.44686337890625,
+          "non_finite_count": 0,
+          "active_pixels": 2073600
+        },
+        "streaming_light_remapped": false
+      },
+      {
+        "index": 2,
+        "name": "sunlit_exterior_foliage",
+        "zone_label": "Sunlit Coastal Foliage & Basalt Cliff",
+        "camera_eye": [
+          52.0,
+          8.0,
+          -38.0
+        ],
+        "camera_target": [
+          30.0,
+          6.5,
+          -20.0
+        ],
+        "draw_items": 33,
+        "triangles": 104506,
+        "active_lights": 1,
+        "flora_trees": 8,
+        "flora_leaf_quads": 6838,
+        "matsynth_decals": 0,
+        "causal_matsynth_tiles": 3,
+        "causal_combustion_lights": 0,
+        "causal_radiative_drying_delta": 0.203125,
+        "causal_splats_advected": 216,
+        "neptune_water_vertices": 248,
+        "rt_backend_used": "WgpuRayQuery",
+        "rt_shadow_pass_ms": 1.738958,
+        "rt_gi_pass_ms": 1.79975,
+        "denoiser_ms": 1.5560829999999999,
+        "total_frame_ms": 1950.173833,
+        "rt_vram_bytes": 1450641800,
+        "hdr_metrics": {
+          "mean_luma": 0.1463190554155986,
+          "max_luma": 1.8991189697265625,
+          "non_finite_count": 0,
+          "active_pixels": 2073600
+        },
+        "streaming_light_remapped": false
+      },
+      {
+        "index": 3,
+        "name": "plunge_pool_caustics",
+        "zone_label": "Waterfall Plunge Pool & Caustics",
+        "camera_eye": [
+          16.0,
+          10.5,
+          -60.0
+        ],
+        "camera_target": [
+          0.0,
+          1.5,
+          -28.0
+        ],
+        "draw_items": 29,
+        "triangles": 115860,
+        "active_lights": 1,
+        "flora_trees": 6,
+        "flora_leaf_quads": 7400,
+        "matsynth_decals": 0,
+        "causal_matsynth_tiles": 3,
+        "causal_combustion_lights": 0,
+        "causal_radiative_drying_delta": 0.203125,
+        "causal_splats_advected": 216,
+        "neptune_water_vertices": 589,
+        "rt_backend_used": "WgpuRayQuery",
+        "rt_shadow_pass_ms": 1.521541,
+        "rt_gi_pass_ms": 1.7615,
+        "denoiser_ms": 1.715041,
+        "total_frame_ms": 1674.496541,
+        "rt_vram_bytes": 1451016344,
+        "hdr_metrics": {
+          "mean_luma": 0.2028730280354241,
+          "max_luma": 1.2864062499999998,
+          "non_finite_count": 0,
+          "active_pixels": 2073600
+        },
+        "streaming_light_remapped": false
+      },
+      {
+        "index": 4,
+        "name": "streaming_boundary_cove",
+        "zone_label": "SW Surf Cove Streaming Boundary",
+        "camera_eye": [
+          -140.0,
+          8.5,
+          -174.0
+        ],
+        "camera_target": [
+          -110.0,
+          1.5,
+          -140.0
+        ],
+        "draw_items": 21,
+        "triangles": 28950,
+        "active_lights": 1,
+        "flora_trees": 4,
+        "flora_leaf_quads": 2580,
+        "matsynth_decals": 3,
+        "causal_matsynth_tiles": 3,
+        "causal_combustion_lights": 0,
+        "causal_radiative_drying_delta": 0.265625,
+        "causal_splats_advected": 152,
+        "neptune_water_vertices": 1068,
+        "rt_backend_used": "WgpuRayQuery",
+        "rt_shadow_pass_ms": 1.638917,
+        "rt_gi_pass_ms": 1.063125,
+        "denoiser_ms": 0.81175,
+        "total_frame_ms": 1517.3387919999998,
+        "rt_vram_bytes": 1451426024,
+        "hdr_metrics": {
+          "mean_luma": 0.2623137771259355,
+          "max_luma": 1.3142509765625,
+          "non_finite_count": 0,
+          "active_pixels": 2073600
+        },
+        "streaming_light_remapped": true
+      },
+      {
+        "index": 5,
+        "name": "harbor_golden_hour",
+        "zone_label": "SE Timber Harbor Village (Golden Hour)",
+        "camera_eye": [
+          132.0,
+          16.5,
+          -156.0
+        ],
+        "camera_target": [
+          90.0,
+          5.0,
+          -106.0
+        ],
+        "draw_items": 22,
+        "triangles": 29816,
+        "active_lights": 1,
+        "flora_trees": 5,
+        "flora_leaf_quads": 3130,
+        "matsynth_decals": 3,
+        "causal_matsynth_tiles": 3,
+        "causal_combustion_lights": 0,
+        "causal_radiative_drying_delta": 0.21875,
+        "causal_splats_advected": 96,
+        "neptune_water_vertices": 914,
+        "rt_backend_used": "WgpuRayQuery",
+        "rt_shadow_pass_ms": 0.839917,
+        "rt_gi_pass_ms": 0.8975,
+        "denoiser_ms": 0.891667,
+        "total_frame_ms": 1501.43125,
+        "rt_vram_bytes": 1453177216,
+        "hdr_metrics": {
+          "mean_luma": 0.17923433330343813,
+          "max_luma": 0.88254814453125,
+          "non_finite_count": 0,
+          "active_pixels": 2073600
+        },
+        "streaming_light_remapped": false
+      }
+    ],
+    "structure_version_transitions": 2,
+    "light_remap_preserved_sun": true,
+    "passed": true
+  },
+  "total_elapsed_ms": 92574.88341600001,
+  "all_passed": true
+}

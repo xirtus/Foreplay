@@ -1,0 +1,587 @@
+{
+  "schema": "foreplay.matsynth_trim_dense_truth_readout_v2",
+  "schema_version": 2,
+  "status": "v2 addendum: alternate normal-filter truth conventions and continuous-limit POM truth on the same one owned T1 region; still not T3, not a renderer proof",
+  "relationship_to_v1": {
+    "v1_report": "docs/design/matsynth-trim-dense-truth-v1/dense_truth_report.json",
+    "v1_evidence_modified": false,
+    "purpose": "v1's measured numbers are reproduced unchanged.  v2 adds the normal averaging-convention matrix and the continuous-limit POM solve that v1 lacked; v1's interpretation is superseded only where this report names a different truth convention.",
+    "reproduction_checks": {
+      "v1_report_path": "docs/design/matsynth-trim-dense-truth-v1/dense_truth_report.json",
+      "v1_report_read": true,
+      "v1_report_sha256": "a607a2d8484935691615a7209467eaf6d9aef1878ad1a11bd68898d9711bc0cb",
+      "max_abs_delta_vs_v1_report": 0.0,
+      "all_reproduced_within_1e-9": true
+    }
+  },
+  "region": {
+    "id": "trim_mid_medieval_blocks_05",
+    "recipe": "medieval_blocks_05",
+    "seed": 128034743844866,
+    "pixel_rect": {
+      "x": 0,
+      "y": 384,
+      "width": 768,
+      "height": 384
+    },
+    "physical_rect": {
+      "x": 0.0,
+      "y": 0.5,
+      "width": 1.0,
+      "height": 0.5
+    },
+    "px_per_m": 768.0,
+    "texel_mm": 1.3020833333333333,
+    "width": 768,
+    "height": 384,
+    "ptv_mm": 20.36989032153526,
+    "height_min_m": -0.0013527971965875407,
+    "height_max_m": 0.019017093124947718,
+    "height_quantisation_step_mm": 0.003141077921593718,
+    "source_side_px": 768,
+    "source_size_m": 1.0,
+    "statistics_border_excluded_px": 3,
+    "statistics_count": 288036
+  },
+  "inputs": {
+    "fixture_dir": "docs/design/matsynth-trim-baseline-fixture",
+    "sha256": {
+      "height16.png": "43c2ad8ffd9c72cd98bec357657b620108e9462471c7952d42d8baf01eb4c61b",
+      "normal_gl.png": "e34a53b6b46e23b9eb166739218578f71ff7852e4109ff08c60552711a57ffd1",
+      "trim_sheet_manifest.json": "ca0750ec303d788a89751366c17ee3da91aae3649fd361473f002d3cda17f35d",
+      "trim_sheet_spec.json": "77ec8fbd40e9240228b3eee8e20fd36c440103798237c7a2a0c233020123fc6c",
+      "scripts/matsynth_trim_dense_truth.py": "53d9dd26899c8dd0c53e0e0d8f6883a18a39bfd1cc51cb92ba9c4a8ec14d756d"
+    },
+    "height_decode": "height_m = min_m + (u16_code / 65535) * range_m"
+  },
+  "dense_reference_definition": {
+    "scale": 4,
+    "interpolation": "separable Catmull-Rom bicubic (a=-0.5), edge-clamped; no wrap assumption",
+    "dense_resolution": [
+      3072,
+      1536
+    ],
+    "normal_convention": "GL +Y; dense normals = central-difference normals of dense metric height",
+    "truth_normal_definitions": {
+      "uv_uniform_mean_of_unit_normals_v1": "normalize(mean over the 4x4 dense footprint of dense unit normals); equal weight per dense texel in UV space - the v1 truth",
+      "surface_area_weighted_mean_normal": "normalize(sum over 4x4 dense footprint of a_i * n_i), a_i = sqrt(1 + |grad_dense h_i|^2); the surface-area measure; equals the normal of the mean gradient",
+      "mean_gradient_normal_equivalent_check": "normalize([-mean(grad_x h), -mean(grad_y h), 1]); checked equal to the surface-area-weighted mean normal to 1e-6 deg",
+      "normal_of_mean_height_level0_fd": "finite_difference_normal(area-mean dense height, level-0 texel); the v1 regenerated-from-prefiltered-height candidate treated as a reference definition (tautological for that candidate)"
+    },
+    "truth_height_definition": "area-mean of dense metric height over the level-0 texel footprint",
+    "limitations": [
+      "same source samples as the candidates: prefilter self-consistency, not independent truth",
+      "Catmull-Rom is an interpolation assumption; a different kernel or a resolution-invariant procedural evaluator would change the truth",
+      "MatSynth grow(n) is resolution-dependent (masonry/rock scale = n/1024), so regrowing at higher n is NOT the same surface and was not used",
+      "the area-weighted mean normal uses the same dense finite-difference gradients as the dense normals"
+    ]
+  },
+  "normal_filter_truth_experiment": {
+    "question": "Does the v1 height-regen p95 6.77 deg failure depend on the choice of normal-averaging truth operator, and what are the alternatives?",
+    "definitions": {
+      "uv_uniform_mean_of_unit_normals_v1": "normalize(mean_i n_i) over the 4x4 dense footprint (equal UV weight)",
+      "surface_area_weighted_mean_normal": "normalize(sum_i a_i n_i), a_i = sqrt(1+|grad h_i|^2) (surface-area measure; shading-equivalent for Lambertian irradiance: integral(n dA) = integral((-grad h,1) dudv))",
+      "normal_of_mean_height": "finite_difference_normal(area-mean dense height): the normal of the box-filtered height field, i.e. the estimator the height-mip path uses",
+      "identity_check": "surface-area-weighted mean normal == normal of the mean gradient (max diff ~1e-6 deg); both differ from the discrete level-0 normal-of-mean-height because the central-difference stencil does not commute exactly with the box average"
+    },
+    "truth_definition_checks": {
+      "v1_truth_vs_area_weighted_truth_deg": {
+        "count": 288036,
+        "mean": 0.31299172364160216,
+        "median": 0.0010333423166814693,
+        "p95": 1.963601958025293,
+        "p99": 7.191942032308459,
+        "max": 23.13206284226627
+      },
+      "area_weighted_truth_vs_mean_gradient_truth_deg": {
+        "count": 288036,
+        "mean": 3.6687113868303413e-07,
+        "median": 0.0,
+        "p95": 1.2074182697257333e-06,
+        "p99": 1.4787793334710982e-06,
+        "max": 1.7075472925031877e-06
+      },
+      "area_weighted_truth_vs_normal_of_mean_height_deg": {
+        "count": 288036,
+        "mean": 1.0124159860623148,
+        "median": 0.33138962933921634,
+        "p95": 4.6624946529255595,
+        "p99": 11.833236376482596,
+        "max": 28.677669949971612
+      },
+      "area_weight_definition": "sqrt(1 + |grad_dense h|^2), dense central differences",
+      "area_weight_stats": {
+        "mean": 1.2165438344947133,
+        "median": 1.006282287216315,
+        "p95": 2.9545967459013345,
+        "max": 28.53687682152248,
+        "note": "mean(w) > 1 shows the surface-area weighting is not a no-op on this relief"
+      },
+      "id_checks": {
+        "area_weighted_equals_mean_gradient_max_deg": 1.7075472925031877e-06,
+        "v1_truth_unit_norm": true,
+        "v1_truth_vs_area_truth_mean_deg": 0.31299172364160216
+      }
+    },
+    "angle_matrix_deg": {
+      "authored_normal_gl": {
+        "uv_uniform_mean_of_unit_normals_v1": {
+          "count": 288036,
+          "mean": 0.9120470483422034,
+          "median": 0.30380077322245946,
+          "p95": 5.031638784565927,
+          "p99": 9.971904932765616,
+          "max": 20.27247650873461
+        },
+        "surface_area_weighted_mean_normal": {
+          "count": 288036,
+          "mean": 0.733219974580308,
+          "median": 0.3042743177993324,
+          "p95": 3.2543736474312093,
+          "p99": 7.589298678083163,
+          "max": 17.844465328819975
+        },
+        "normal_of_mean_height_level0_fd": {
+          "count": 288036,
+          "mean": 0.5300028178855093,
+          "median": 0.2420182421407382,
+          "p95": 2.2768017229197843,
+          "p99": 5.058873043568967,
+          "max": 17.29559507943091
+        }
+      },
+      "finite_difference_from_H0": {
+        "uv_uniform_mean_of_unit_normals_v1": {
+          "count": 288036,
+          "mean": 0.8599333525954962,
+          "median": 0.21972489260303846,
+          "p95": 5.034310548774933,
+          "p99": 9.958479675283996,
+          "max": 20.08649159094795
+        },
+        "surface_area_weighted_mean_normal": {
+          "count": 288036,
+          "mean": 0.6807525966147476,
+          "median": 0.22034896114643016,
+          "p95": 3.238215584940324,
+          "p99": 7.584446758183683,
+          "max": 17.778295770253777
+        },
+        "normal_of_mean_height_level0_fd": {
+          "count": 288036,
+          "mean": 0.4565990149453755,
+          "median": 0.12412592132965072,
+          "p95": 2.26350052464207,
+          "p99": 5.047701744777451,
+          "max": 17.28902771532942
+        }
+      },
+      "regenerated_from_prefiltered_height": {
+        "uv_uniform_mean_of_unit_normals_v1": {
+          "count": 288036,
+          "mean": 1.1897914468667323,
+          "median": 0.33074353157466607,
+          "p95": 6.769945488086139,
+          "p99": 13.27356970930252,
+          "max": 28.74558543044466
+        },
+        "surface_area_weighted_mean_normal": {
+          "count": 288036,
+          "mean": 1.0124159860623148,
+          "median": 0.33138962933921634,
+          "p95": 4.6624946529255595,
+          "p99": 11.833236376482596,
+          "max": 28.677669949971612
+        },
+        "normal_of_mean_height_level0_fd": {
+          "count": 288036,
+          "mean": 3.7684219870808964e-07,
+          "median": 0.0,
+          "p95": 1.2074182697257333e-06,
+          "p99": 1.4787793334710982e-06,
+          "max": 1.7075472925031877e-06
+        }
+      }
+    },
+    "negative_control_flat_normal_deg": {
+      "uv_uniform_mean_of_unit_normals_v1": {
+        "count": 288036,
+        "mean": 12.842229704238656,
+        "median": 6.343058796498315,
+        "p95": 67.98476983344545,
+        "p99": 75.97038586555031,
+        "max": 81.26624706786542
+      },
+      "surface_area_weighted_mean_normal": {
+        "count": 288036,
+        "mean": 13.13270842062332,
+        "median": 6.347726044039943,
+        "p95": 69.05064438529442,
+        "p99": 76.0830302340178,
+        "max": 81.30319635364174
+      },
+      "normal_of_mean_height_level0_fd": {
+        "count": 288036,
+        "mean": 12.999137084566618,
+        "median": 6.15601392866899,
+        "p95": 67.90120356866333,
+        "p99": 75.05727995304589,
+        "max": 80.54427193829075
+      }
+    },
+    "gate_table": [
+      {
+        "truth": "uv_uniform_mean_of_unit_normals_v1",
+        "candidate": "authored_normal_gl",
+        "mean_deg": 0.9120470483422034,
+        "p95_deg": 5.031638784565927,
+        "mean_threshold_deg": 2.0,
+        "p95_threshold_deg": 6.0,
+        "mean_verdict": "pass",
+        "p95_verdict": "pass"
+      },
+      {
+        "truth": "uv_uniform_mean_of_unit_normals_v1",
+        "candidate": "finite_difference_from_H0",
+        "mean_deg": 0.8599333525954962,
+        "p95_deg": 5.034310548774933,
+        "mean_threshold_deg": 2.0,
+        "p95_threshold_deg": 6.0,
+        "mean_verdict": "pass",
+        "p95_verdict": "pass"
+      },
+      {
+        "truth": "uv_uniform_mean_of_unit_normals_v1",
+        "candidate": "regenerated_from_prefiltered_height",
+        "mean_deg": 1.1897914468667323,
+        "p95_deg": 6.769945488086139,
+        "mean_threshold_deg": 2.0,
+        "p95_threshold_deg": 6.0,
+        "mean_verdict": "pass",
+        "p95_verdict": "fail"
+      },
+      {
+        "truth": "surface_area_weighted_mean_normal",
+        "candidate": "authored_normal_gl",
+        "mean_deg": 0.733219974580308,
+        "p95_deg": 3.2543736474312093,
+        "mean_threshold_deg": 2.0,
+        "p95_threshold_deg": 6.0,
+        "mean_verdict": "pass",
+        "p95_verdict": "pass"
+      },
+      {
+        "truth": "surface_area_weighted_mean_normal",
+        "candidate": "finite_difference_from_H0",
+        "mean_deg": 0.6807525966147476,
+        "p95_deg": 3.238215584940324,
+        "mean_threshold_deg": 2.0,
+        "p95_threshold_deg": 6.0,
+        "mean_verdict": "pass",
+        "p95_verdict": "pass"
+      },
+      {
+        "truth": "surface_area_weighted_mean_normal",
+        "candidate": "regenerated_from_prefiltered_height",
+        "mean_deg": 1.0124159860623148,
+        "p95_deg": 4.6624946529255595,
+        "mean_threshold_deg": 2.0,
+        "p95_threshold_deg": 6.0,
+        "mean_verdict": "pass",
+        "p95_verdict": "pass"
+      },
+      {
+        "truth": "normal_of_mean_height_level0_fd",
+        "candidate": "authored_normal_gl",
+        "mean_deg": 0.5300028178855093,
+        "p95_deg": 2.2768017229197843,
+        "mean_threshold_deg": 2.0,
+        "p95_threshold_deg": 6.0,
+        "mean_verdict": "pass",
+        "p95_verdict": "pass"
+      },
+      {
+        "truth": "normal_of_mean_height_level0_fd",
+        "candidate": "finite_difference_from_H0",
+        "mean_deg": 0.4565990149453755,
+        "p95_deg": 2.26350052464207,
+        "mean_threshold_deg": 2.0,
+        "p95_threshold_deg": 6.0,
+        "mean_verdict": "pass",
+        "p95_verdict": "pass"
+      },
+      {
+        "truth": "normal_of_mean_height_level0_fd",
+        "candidate": "regenerated_from_prefiltered_height",
+        "mean_deg": 3.7684219870808964e-07,
+        "p95_deg": 1.2074182697257333e-06,
+        "mean_threshold_deg": 2.0,
+        "p95_threshold_deg": 6.0,
+        "mean_verdict": "pass",
+        "p95_verdict": "pass",
+        "identity_by_construction": true,
+        "note": "candidate and reference are the same estimator; 0 deg is a tautology, not evidence that the estimator matches another truth"
+      }
+    ],
+    "height_roundtrip_H0_vs_area_mean": {
+      "mean_signed_mm": -5.5089937106169216e-06,
+      "rms_mm": 0.05345576469024384,
+      "max_abs_mm": 0.8042136842383284,
+      "rms_percent_of_ptv": 0.26242539280503563,
+      "max_abs_percent_of_ptv": 3.9480511261668667
+    },
+    "notes": [
+      "the identity row (normal_of_mean_height truth vs its own candidate) is zero by construction and is not evidence of agreement with another truth",
+      "flat-normal negative control fails both required gates under every truth (mean > 12 deg, p95 > 68 deg)",
+      "gate thresholds are unchanged from v1: mean <= 2 deg, p95 <= 6 deg",
+      "no threshold or region was tuned after seeing the numbers"
+    ],
+    "conclusion": "The v1 p95 FAIL (6.770 deg) is specific to the uv-uniform mean-of-unit-normals truth. Under the surface-area-weighted mean-normal truth the height-regen normal is 1.012 deg mean / 4.662 deg p95 and passes; the authored normal and fd-from-H0 also pass (0.733/3.254 and 0.681/3.238). Under the normal-of-mean-height truth that candidate is an identity. Therefore the v1 statement 'the normal regenerated from the prefiltered height fails the gate' is a truth-convention-dependent statement, not an unconditional gate failure. All of these remain T1 prefilter self-consistency numbers; the 6.5 relief-vs-dense-truth gate requires T3 (displaced mesh / ray-traced reference) which is still NOT_MEASURED."
+  },
+  "pom_depth_truth_experiment": {
+    "question": "Does comparing 24 layers to 1024/2048 layers conflate implementation convergence with dense truth, and what is the continuous-limit truth of the same UV-shift model?",
+    "model": "parallax_sample from crates/foreplay-player/src/bin/matsynth_trim_proof.rs; same normalized view, max_uv_shift, clamp sampling",
+    "view": [
+      -0.4,
+      0.34,
+      0.85
+    ],
+    "max_uv_shift": 0.035,
+    "depth_unit": "normalised height fraction (x PTV for mm)",
+    "layer_counts_compared": [
+      24,
+      1024,
+      2048
+    ],
+    "continuous_limit_definition": "first root t in [0,1] of g(t)=h_norm(u - t*sx, v - t*sy) - t: the (infinite-layer) limit of the same UV-shift model; bracket the first non-positive grid sample on a 4096-step depth grid, then bisect 48 times",
+    "continuous_solver": {
+      "grid_steps": 4096,
+      "bisection_iterations": 48,
+      "chunk_pixels": 256,
+      "pixels_without_nonpositive_crossing": 0,
+      "depth_unit": "normalised height fraction (x PTV for mm)",
+      "compute_seconds": 157.601,
+      "validation": "at the outlier pixel the bracket was re-scanned with 200k depth samples and the first crossing is t~0.31606 (205th/4096-grid bracket contains it)"
+    },
+    "v1_24_vs_2048_reproduced": {
+      "24": {
+        "count": 294912,
+        "mean_mm": 0.42558161342784606,
+        "median_mm": 0.42089087256128277,
+        "p95_mm": 0.805758842447343,
+        "p99_mm": 0.8388160867663685,
+        "max_mm": 16.717368300655593,
+        "rms_mm": 0.5638966652101105,
+        "rms_percent_of_ptv": 2.7682852303527286,
+        "max_percent_of_ptv": 82.06901478984312,
+        "fraction_over_1mm": 0.0006476508246527778,
+        "fraction_over_5pct_ptv": 0.0006476508246527778,
+        "layer_cap_hits": 1067
+      },
+      "1024": {
+        "count": 294912,
+        "mean_mm": 0.009771148263968117,
+        "median_mm": 0.009946235508562138,
+        "p95_mm": 0.009947682968556922,
+        "p99_mm": 0.009957038011676585,
+        "max_mm": 0.013465727565032353,
+        "rms_mm": 0.00985818372190214,
+        "rms_percent_of_ptv": 0.04839586058782047,
+        "max_percent_of_ptv": 0.0661060386309309,
+        "fraction_over_1mm": 0.0,
+        "fraction_over_5pct_ptv": 0.0
+      }
+    },
+    "by_layers_vs_continuous": {
+      "24": {
+        "count": 294912,
+        "mean_mm": 0.42557450656713997,
+        "median_mm": 0.4205901412668174,
+        "p95_mm": 0.8069227077864147,
+        "p99_mm": 0.8406695084349283,
+        "max_mm": 16.70796986823194,
+        "rms_mm": 0.5638990218757388,
+        "rms_percent_of_ptv": 2.768296799711184,
+        "max_percent_of_ptv": 82.02287594336285,
+        "fraction_over_1mm": 0.0006510416666666666,
+        "fraction_over_5pct_ptv": 0.0006510416666666666,
+        "layer_cap_hits": 1067,
+        "layer_cap_fraction": 0.0036180284288194445
+      },
+      "1024": {
+        "count": 294912,
+        "mean_mm": 0.00977351912132915,
+        "median_mm": 0.009751600117854264,
+        "p95_mm": 0.018882292886174802,
+        "p99_mm": 0.019686841178179836,
+        "max_mm": 3.7460591096455627,
+        "rms_mm": 0.013307321851918465,
+        "rms_percent_of_ptv": 0.06532839225869481,
+        "max_percent_of_ptv": 18.39017810363559,
+        "fraction_over_1mm": 3.3908420138888887e-06,
+        "fraction_over_5pct_ptv": 3.3908420138888887e-06,
+        "layer_cap_hits": 0,
+        "layer_cap_fraction": 0.0
+      },
+      "2048": {
+        "count": 294912,
+        "mean_mm": 0.004909840108651973,
+        "median_mm": 0.004891754996602036,
+        "p95_mm": 0.009449176765787498,
+        "p99_mm": 0.009845875161542395,
+        "max_mm": 3.736111364069628,
+        "rms_mm": 0.00893610756700761,
+        "rms_percent_of_ptv": 0.04386919824286076,
+        "max_percent_of_ptv": 18.34134256540288,
+        "fraction_over_1mm": 3.3908420138888887e-06,
+        "fraction_over_5pct_ptv": 3.3908420138888887e-06,
+        "layer_cap_hits": 0,
+        "layer_cap_fraction": 0.0
+      }
+    },
+    "gate_table_vs_continuous": [
+      {
+        "id": "pom24.depth.p95_1mm.vs_continuous",
+        "value_mm": 0.8069227077864147,
+        "threshold": "<= 1.0 mm",
+        "verdict": "pass"
+      },
+      {
+        "id": "pom24.depth.rms_1pct_ptv.vs_continuous",
+        "value_percent_of_ptv": 2.768296799711184,
+        "threshold": "<= 1.0% PTV",
+        "verdict": "fail"
+      },
+      {
+        "id": "pom24.depth.max_5pct_ptv.vs_continuous",
+        "value_percent_of_ptv": 82.02287594336285,
+        "threshold": "<= 5.0% PTV",
+        "verdict": "fail"
+      },
+      {
+        "id": "pom1024.depth.p95_1mm.vs_continuous",
+        "value_mm": 0.018882292886174802,
+        "threshold": "<= 1.0 mm",
+        "verdict": "pass"
+      },
+      {
+        "id": "pom1024.depth.rms_1pct_ptv.vs_continuous",
+        "value_percent_of_ptv": 0.06532839225869481,
+        "threshold": "<= 1.0% PTV",
+        "verdict": "pass"
+      },
+      {
+        "id": "pom1024.depth.max_5pct_ptv.vs_continuous",
+        "value_percent_of_ptv": 18.39017810363559,
+        "threshold": "<= 5.0% PTV",
+        "verdict": "fail"
+      },
+      {
+        "id": "pom2048.depth.p95_1mm.vs_continuous",
+        "value_mm": 0.009449176765787498,
+        "threshold": "<= 1.0 mm",
+        "verdict": "pass"
+      },
+      {
+        "id": "pom2048.depth.rms_1pct_ptv.vs_continuous",
+        "value_percent_of_ptv": 0.04386919824286076,
+        "threshold": "<= 1.0% PTV",
+        "verdict": "pass"
+      },
+      {
+        "id": "pom2048.depth.max_5pct_ptv.vs_continuous",
+        "value_percent_of_ptv": 18.34134256540288,
+        "threshold": "<= 5.0% PTV",
+        "verdict": "fail"
+      }
+    ],
+    "continuous_vs_2048_outlier": {
+      "pixel_xy": [
+        406,
+        362
+      ],
+      "flat_index": 278422,
+      "continuous_depth_fraction": 0.3160597110104222,
+      "depth_2048_fraction": 0.499473136664451,
+      "depth_1024_fraction": 0.4999614920467781,
+      "depth_24_fraction": 0.4598121817441566,
+      "abs_error_2048_vs_continuous_mm": 3.736111364069628,
+      "abs_error_1024_vs_continuous_mm": 3.7460591096455627,
+      "abs_error_24_vs_continuous_mm": 2.9282220622958772,
+      "pixels_2048_vs_continuous_over_0p02mm": 1,
+      "independent_200k_grid_scan_first_crossing_t": 0.31606,
+      "independent_200k_grid_scan_agrees": true,
+      "note": "first non-positive crossing of g(t)=h(u-t*sx,v-t*sy)-t is a narrow feature at t~0.31606; the 1024/2048 layer grids step over it and stop at the later crossing ~0.4995.  The continuous bracket (4096 grid + 48 bisections) was cross-checked at this pixel with a 200k-sample scan."
+    },
+    "continuous_solver_sanity": {
+      "grid_steps": 4096,
+      "bisection_iters": 48,
+      "pixels_without_nonpositive_crossing": 0,
+      "pixels_where_2048_earlier_than_continuous_by_more_than_one_2048_step": 0,
+      "max_early_2048_minus_continuous_mm": 0.009946229685783549,
+      "one_2048_layer_step_mm": 0.009946235508562138,
+      "p95_abs_diff_2048_vs_continuous_mm": 0.009449176765787498
+    },
+    "notes": [
+      "1024 vs 2048 (v1) is an implementation-convergence check of the same layer march; it is not dense truth",
+      "the continuous-limit solve is the dense truth of the same UV-shift model only: not T3, not a physically parameterised POM, no silhouette/self-shadow",
+      "the 24-layer gate verdicts are unchanged vs the continuous-limit truth: p95 pass, RMS fail, max fail",
+      "the layer-cap hits count pixels that used the last layer (steps == layers); it is not itself a failure count",
+      "at 24 layers, 192 px exceed 1 mm vs the continuous limit (v1 reported 191 vs the 2048 reference)"
+    ],
+    "conclusion": "Comparing 24 layers to 1024/2048 layers measures convergence of the same discretisation and cannot be called dense truth. Against the continuous-limit truth of the same model, 24 layers still passes p95 (0.8069 mm <= 1 mm) and still fails RMS (2.768% PTV) and max (82.02% PTV), so no 24-layer gate verdict changes. However, even 1024 and 2048 layers are not exact: both miss one narrow crossing (pixel (406,362); 2048 gives t~0.49947 instead of t~0.31606, 3.736 mm), so 1024/2048-vs-continuous fails the max gate at that pixel and 1024 is not fully converged to the model limit.  The model limit is still not T3 dense geometry truth."
+  },
+  "gate_status_changes": {
+    "v1_gate_table_unchanged_as_evidence": true,
+    "normal_height_regen_p95_vs_v1_truth": {
+      "truth": "uv_uniform_mean_of_unit_normals_v1",
+      "value_deg": 6.769945488086139,
+      "v1_verdict": "fail",
+      "v2_verdict_under_same_truth": "fail",
+      "changed": false
+    },
+    "normal_height_regen_p95_vs_area_weighted_truth": {
+      "truth": "surface_area_weighted_mean_normal",
+      "value_deg": 4.6624946529255595,
+      "v1_verdict_under_this_truth": "fail",
+      "v2_verdict_under_area_weighted_truth": "pass",
+      "changed": true,
+      "note": "This is the one T1 micro-gate verdict that flips (fail -> pass) when the surface-area-weighted mean normal is used as the normal truth.  It does NOT close the completion-report 6.5 T3 gate."
+    },
+    "pom24_gates_vs_continuous_truth": {
+      "p95": "pass",
+      "rms": "fail",
+      "max": "fail",
+      "changed_vs_v1": false
+    },
+    "pom_1024_reference_vs_continuous_truth": {
+      "p95": "pass",
+      "rms": "pass",
+      "max": "fail",
+      "note": "v1 said 1024 layers meets all three gates against the 2048-layer reference; against the continuous limit it fails max because one pixel (~0.00034%) skips a narrow crossing (3.746 mm)."
+    },
+    "completion_report_6_5_relief_vs_dense_truth_gate": {
+      "status_v1": "NOT_MEASURED (T3 dense geometry / ray-traced reference absent)",
+      "status_v2": "NOT_MEASURED (unchanged)"
+    }
+  },
+  "not_measured": [
+    "T3 dense geometry truth (displaced mesh / ray-traced implicit depth, supersampled, pinned camera): NOT_MEASURED",
+    "silhouette (POM never changes silhouette)",
+    "AO error vs dense truth",
+    "GI / shadow / POM self-shadow",
+    "performance (no timing / VRAM capture)",
+    "second verifier rerun",
+    "external AAA matched-peer comparison",
+    "holes for the parallax march (no hole signal)",
+    "physically parameterised POM (the model still uses the fixed proof-harness max_uv_shift)"
+  ],
+  "reproduce": {
+    "command": "python3.14 scripts/matsynth_trim_dense_truth_v2.py --fixture docs/design/matsynth-trim-baseline-fixture --out docs/design/matsynth-trim-dense-truth-v2 --region trim_mid_medieval_blocks_05",
+    "numpy": "2.4.6",
+    "pillow": "12.3.0",
+    "pom_layer_compute_seconds": 93.955,
+    "pom_continuous_compute_seconds": 157.601,
+    "pom_total_compute_seconds": 251.555
+  }
+}

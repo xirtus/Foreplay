@@ -1,0 +1,97 @@
+G2 round-25 re-audit inventory
+final snapshot digest: afc07bc0efb31ebe18292199b45fcf758b93565c5b3f8b90dc81ff3d9bf9e29a at 2026-12-21T13:35:57Z (paths 3993, files 3993, missing 0); earlier mid-audit digest 076228905a1eefbe... at 13:32:53Z is in G2-r25-tree-digest.txt
+
+SuperPersonaCommand variants:
+17 SetTitle ReplaceLook AttachCharacterDocument SetCharacterControls ClearCharacterDocument SetBodyControls ResetBodyControls ClearBodyControls PublishBodyControlsToCharacterDocument SetHumanoitMacro ResetHumanoitMacro ClearHumanoitMacro PublishHumanoitMacroToCharacterDocument SetCharacterFacePose ClearCharacterFacePose SetCharacterRightsLedger ClearCharacterRightsLedger
+
+New round-24 tests:
+program_editable_digest_redo tests: 3
+character_document_face_pose tests: 2
+
+Surface exposure of CharacterFacePose:
+crates/super-persona/src/program_cli.rs: 0
+crates/foreplay-harness/src/super_persona_mcp.rs: 0
+crates/foreplay-editor/src/super_persona_session.rs: 0
+crates/foreplay-editor/src/persona_studio.rs: 0
+
+G2-3 typed error use sites:
+crates/super-persona/src/rights.rs:238:        Self::RightsViolation(error.to_string())
+crates/super-persona/src/program.rs:392:    /// [`SuperPersonaError::RightsViolation`] precondition.
+crates/super-persona/src/program.rs:408:    /// be exported. Returns a typed [`SuperPersonaError::RightsViolation`]
+crates/super-persona/src/program.rs:417:            return Err(SuperPersonaError::RightsViolation(
+crates/super-persona/src/program.rs:423:            return Err(SuperPersonaError::RightsViolation(
+crates/super-persona/src/program.rs:435:    /// [`SuperPersonaError::TopologyMismatch`]; other geometry/input errors
+crates/super-persona/src/program.rs:447:                PersonaMorphError::TopologyMismatch => SuperPersonaError::TopologyMismatch(
+crates/super-persona/src/program.rs:458:    /// Reports [`SuperPersonaError::UnsupportedCapability`] when `setting`
+crates/super-persona/src/program.rs:473:            return Err(SuperPersonaError::UnsupportedCapability(format!(
+crates/super-persona/src/program.rs:482:    /// Fails with [`SuperPersonaError::DeterminismMismatch`] when the current
+crates/super-persona/src/program.rs:487:            return Err(SuperPersonaError::DeterminismMismatch(format!(
+crates/super-persona/src/program.rs:507:    /// [`SuperPersonaError::JobNotApproved`] precondition; unknown job ids
+crates/super-persona/src/program.rs:519:        Err(SuperPersonaError::JobNotApproved(format!(
+crates/super-persona/src/program.rs:676:                        return Err(SuperPersonaError::UnresolvedRefs(
+crates/super-persona/src/program.rs:1094:        CharacterDocumentError::SourcePath => SuperPersonaError::UnsupportedCapability(format!(
+crates/super-persona/src/program.rs:1097:        CharacterDocumentError::SourceChanged => SuperPersonaError::DeterminismMismatch(format!(
+
+Round-25 test totals:
+--- G2-r25-super-persona-program-tests-20261221T1252Z.log
+START 2026-12-21T12:52:03Z
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+EXIT 0
+END 2026-12-21T13:04:53Z
+--- G2-r25-editor-super-persona-tests-20261221T1305Z.log
+START 2026-12-21T13:05:01Z
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 187 filtered out; finished in 2.99s
+EXIT 0
+END 2026-12-21T13:05:04Z
+--- G2-r25-harness-super-persona-tests-20261221T1305Z.log
+START 2026-12-21T13:05:12Z
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 86 filtered out; finished in 0.07s
+EXIT 0
+END 2026-12-21T13:10:08Z
+--- G2-r25-super-persona-all-targets-20261221T1312Z.log
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.29s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 205.12s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 409.65s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+EXIT 0
+END 2026-12-21T13:34:39Z
+--- G2-r25-cross-surface-probe-20261221T1305Z.log
+START 2026-12-21T13:10:08Z
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+EXIT 0
+END 2026-12-21T13:11:28Z
+
+Round-25 rights-ledger additions (also present on snapshot 076228905a1eefbe...):
+- SuperPersonaCommand now 17 variants: + SetCharacterRightsLedger, ClearCharacterRightsLedger
+- CharacterDocument optional rights_ledger + with_revised_rights_ledger + publish_rights_ledger + Rights error
+- gate_character_redistributable_export(policy) reads the document ledger and returns typed RightsViolation
+- new tests: character_document_rights.rs 2 passed (rights_ledger_round_trips_file_history_gate_and_validation; program_rights_commands_undo_redo_roundtrip_and_export_gate)
+- Surface exposure: CharacterFacePose and rights-ledger commands are 0 in CLI/harness/Studio files (core only); original 13 commands still exposed.
+
+Test totals snapshot:
+- program/CLI/editable_digest_redo/face_pose/g2 probe: 42 passed (G2-r25-super-persona-program-tests-20261221T1252Z.log)
+- character_document_rights: 2 passed (G2-r25-character-document-rights-20261221T1335Z.log)
+- editor --lib super_persona: 33 passed (G2-r25-editor-super-persona-tests-20261221T1305Z.log)
+- harness --lib super_persona: 11 passed (G2-r25-harness-super-persona-tests-20261221T1305Z.log)
+- all-targets super-persona: 83 passed, 0 failed, 1 ignored (G2-r25-super-persona-all-targets-20261221T1312Z.log)
+- cross-surface probe: 1 passed (G2-r25-cross-surface-probe-20261221T1305Z.log)

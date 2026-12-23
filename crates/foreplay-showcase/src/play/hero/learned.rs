@@ -1,0 +1,291 @@
+//! Learned motion on the hero's rig (`foreplay-motion`, plugin
+//! `learned-motion`): standing, walking, running and sprinting picked frame
+//! by frame from our own motion, with planted feet, instead of a looping
+//! gait. Swimming is in `swimming`; the other modes (jump,
+//! climb, boards) keep their own poses.
+
+use super::rig::{self, Globals, Pose, Skeleton, HIPS, NJ, PARENT, ROOT};
+use bevy_math::{Quat, Vec3};
+use foreplay_motion::body::{BodyBone, BodyDriver, BodyNames, BodyPose};
+use foreplay_motion::database::Database;
+use foreplay_motion::own::{self, Style};
+use foreplay_motion::runtime::{Matcher, Output};
+use foreplay_motion::skeleton::Globals as MotionGlobals;
+use foreplay_gameplay::{AnimState, AvatarMode};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
+
+/// The last part of a leg's reach that is eased into.
+const EASE: f32 = 0.015;
+/// Faster than this (for a 1.75 m body) is a run, m/s.
+const RUN_FROM: f32 = 1.95;
+
+/// The 30-joint rig, named with side suffixes for [`BodyDriver`]. The A-pose
+/// arms are turned onto the motion's T-pose by the driver.
+const NAMES: BodyNames<'static> = BodyNames {
+    spine: &[
+        ("Hips", "Hips", "Hips", 0.0),
+        ("Spine", "Hips", "Spine1", 0.7),
+        ("Spine1", "Spine1", "Spine2", 0.7),
+        ("Spine2", "Chest", "Chest", 0.0),
+        ("Neck", "Neck1", "Neck2", 0.5),
+        ("Head", "Head", "Head", 0.0),
+    ],
+    limbs: &[
+        ("Shoulder", "Shoulder", ""),
+        ("Arm", "Arm", "ForeArm"),
+        ("ForeArm", "ForeArm", "Hand"),
+        ("Hand", "Hand", "HandEnd"),
+        ("UpLeg", "Leg", "Shin"),
+        ("Leg", "Shin", "Foot"),
+        ("Foot", "Foot", ""),
+        ("ToeBase", "ToeBase", ""),
+    ],
+    leg: ["UpLeg", "Leg", "Foot", "ToeBase", "Heel"],
+    arm: ["Arm", "ForeArm", "", "Hand"],
+    sides: [".L", ".R"],
+};
+
+/// `LeftUpLeg` -> `UpLeg.L`.
+fn sided(name: &str) -> String {
+    match (name.strip_prefix("Left"), name.strip_prefix("Right")) {
+        (Some(n), _) => format!("{n}.L"),
+        (_, Some(n)) => format!("{n}.R"),
+        _ => name.to_string(),
+    }
+}
+
+/// The rig as driver bones: joints `0..NJ` in rig order, then two heels.
+fn bones(sk: &Skeleton) -> Vec<BodyBone> {
+    let mut out: Vec<BodyBone> = (0..NJ)
+        .map(|j| {
+            // Bones point at their first child; the hand at its fingers.
+            let child = match j {
+                rig::L_HAND => Some(rig::L_FING1),
+                rig::R_HAND => Some(rig::R_FING1),
+                _ => (0..NJ).find(|c| PARENT[*c] == j),
+            };
+            BodyBone { name: sided(rig::JOINT_NAMES[j]), parent: (j != ROOT).then(|| PARENT[j]), head: sk.bind[j], tail: child.map_or(sk.bind[j] + Vec3::Y * 0.05, |c| sk.bind[c]) }
+        })
+        .collect();
+    for (foot, name) in [(rig::L_FOOT, "Heel.L"), (rig::R_FOOT, "Heel.R")] {
+        let p = sk.bind[foot];
+        out.push(BodyBone { name: name.into(), parent: Some(foot), head: p, tail: Vec3::new(p.x, 0.0, p.z - 0.055 * sk.scale()) });
+    }
+    out
+}
+
+/// Puts poses of the motion skeleton `from` on the rig.
+pub fn driver(from: &foreplay_motion::skeleton::Skeleton, sk: &Skeleton) -> Option<BodyDriver> {
+    BodyDriver::new(from, &NAMES, bones(sk))
+}
+
+/// One character's learned motion.
+pub struct Learned {
+    db: Arc<Database>,
+    runs: Vec<bool>,
+    matcher: Matcher,
+    driver: BodyDriver,
+    out: Output,
+    scaled: MotionGlobals,
+    /// The last two motion frames; the shown pose lies between them.
+    frames: [BodyPose; 2],
+    stands: [[bool; 2]; 2],
+    clock: f32,
+    scale: f32,
+    /// Weight of the character's own standing idle (upper body).
+    idle: f32,
+    /// Off its feet (or in another mode) last frame: start afresh.
+    away: bool,
+    /// Coming down on this foot (0 = left) from a jump.
+    pub lead: Option<usize>,
+}
+
+impl std::fmt::Debug for Learned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Learned").field("clip", &self.out.clip).finish()
+    }
+}
+
+impl Learned {
+    /// Build the motion on a worker thread (~0.1 s).
+    pub fn spawn(style: Style) -> Receiver<Arc<Database>> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("learned-motion".into())
+            .spawn(move || {
+                tx.send(Arc::new(own::database(&style))).ok();
+            })
+            .ok();
+        rx
+    }
+
+    /// `None` when the motion's skeleton misses a leg joint.
+    pub fn new(db: Arc<Database>, sk: &Skeleton) -> Option<Self> {
+        let scale = driver(&db.skeleton, sk)?.leg_ratio;
+        let driver = driver(&db.skeleton.scaled(scale), sk)?;
+        Some(Self {
+            runs: db.names.iter().map(|n| n.starts_with("run")).collect(),
+            matcher: Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0),
+            db,
+            driver,
+            out: Output::default(),
+            scaled: MotionGlobals::default(),
+            frames: Default::default(),
+            stands: Default::default(),
+            clock: 0.0,
+            scale,
+            idle: 0.0,
+            away: true,
+            lead: None,
+        })
+    }
+
+    /// Does the learned motion cover this state? On foot in any direction.
+    fn covers(a: &AnimState) -> bool {
+        a.grounded && matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint)
+    }
+
+    /// The pose for this frame in character space, on a flat floor at the
+    /// feet, or `None` when another pose has to do it. `base` gives the
+    /// joints the motion has nothing to say about (fingers, jaw).
+    pub fn pose(&mut self, sk: &Skeleton, a: &AnimState, dt: f32, base: &Pose) -> Option<Pose> {
+        if !Self::covers(a) {
+            self.away = true;
+            return None;
+        }
+        let frame = 1.0 / self.db.fps;
+        let pos = Vec3::new(a.pos.x, 0.0, a.pos.z);
+        let vel = Vec3::new(a.velocity.x, 0.0, a.velocity.z);
+        if self.away {
+            // Pick up at speed: landing on the run goes on running.
+            self.away = false;
+            let start = match vel.length() / self.scale {
+                v if v > 5.5 => "run_sprint",
+                v if v > RUN_FROM => "run",
+                v if v > 0.5 => "walk",
+                _ => "stand",
+            };
+            self.matcher = Matcher::new(self.db.clone(), start, pos / self.scale, a.yaw);
+            if let Some(k) = self.lead.take() {
+                self.matcher.start_on(k);
+            }
+            self.clock = 0.0;
+            self.advance(pos, a.yaw, vel);
+            self.advance(pos, a.yaw, vel);
+        }
+        self.clock = (self.clock + dt).min(0.25);
+        while self.clock >= frame {
+            self.clock -= frame;
+            // One frame ahead: the shown pose lies between the last two.
+            self.advance(pos + vel * (frame - self.clock), a.yaw, vel);
+        }
+        let mut pose = self.to_rig(sk, a, self.clock / frame, base);
+        // Standing: the character's own idle takes the upper body (glances,
+        // fidgets), over the feet where they stopped.
+        let want = if vel.length() < 0.1 && self.out.clip.starts_with("stand") { 1.0 } else { 0.0 };
+        self.idle += (want - self.idle) * (1.0 - (-dt / 0.3).exp());
+        if self.idle > 0.01 {
+            for j in (rig::SPINE..rig::L_THIGH).filter(|j| *j != rig::JAW) {
+                pose.rot[j] = rig::slerp_short(pose.rot[j], base.rot[j], self.idle);
+            }
+        }
+        Some(pose)
+    }
+
+    fn advance(&mut self, pos: Vec3, yaw: f32, vel: Vec3) {
+        let k = self.scale;
+        let run = vel.length() / k > RUN_FROM;
+        self.matcher.allowed.clear();
+        self.matcher.allowed.extend(self.runs.iter().map(|r| run || !r));
+        self.matcher.follow(pos / k, yaw, vel / k, &mut self.out);
+        self.scaled.rot.clone_from(&self.out.globals.rot);
+        self.scaled.pos.clear();
+        self.scaled.pos.extend(self.out.globals.pos.iter().map(|p| *p * k));
+        self.frames.swap(0, 1);
+        self.stands = [self.stands[1], self.out.contact];
+        self.driver.drive(&self.scaled, self.out.contact, 0.0, 1.0 / self.db.fps, &mut self.frames[1]);
+    }
+
+    fn to_rig(&self, sk: &Skeleton, a: &AnimState, t: f32, base: &Pose) -> Pose {
+        let [f0, f1] = &self.frames;
+        let back = Quat::from_rotation_y(-a.yaw);
+        let world = |j: usize| rig::slerp_short(f0.world[j], f1.world[j], t);
+        let mut pose = *base;
+        // The hips hang on the (unturned) root; the rest on their parents.
+        pose.rot[ROOT] = Quat::IDENTITY;
+        pose.rot[HIPS] = (back * world(HIPS)).normalize();
+        for j in HIPS + 1..=rig::R_TOE {
+            if j != rig::JAW {
+                pose.rot[j] = (world(PARENT[j]).inverse() * world(j)).normalize();
+            }
+        }
+        let hips = f0.pos[HIPS].lerp(f1.pos[HIPS], t);
+        let here = Vec3::new(a.pos.x, 0.0, a.pos.z);
+        pose.hips = back * (hips - here) - sk.bind[HIPS];
+        // Half way between two bends of the knee the foot is a few millimetres
+        // off the line between them: a planted one would flutter. Put the ball
+        // of the foot on that line.
+        for l in [super::anim::LEFT, super::anim::RIGHT] {
+            let ball = back * (f0.pos[l.toe].lerp(f1.pos[l.toe], t) - here);
+            let g = Globals::solve(sk, &pose);
+            let target = ball - (g.pos[l.toe] - g.pos[l.foot]);
+            // Ease into a straight leg; reaching for it snaps the knee.
+            let to = target - g.pos[l.thigh];
+            let (len, d) = (sk.offset(l.shin).length() + sk.offset(l.foot).length(), to.length().max(1e-3));
+            let (soft, rest) = (len * (1.0 - EASE), len * EASE);
+            let eased = if d > soft { soft + rest * (1.0 - (-(d - soft) / rest).exp()) } else { d };
+            let target = g.pos[l.thigh] + to * (eased / d);
+            let mid = (g.pos[l.thigh] + g.pos[l.foot]) * 0.5;
+            let pole = (g.pos[l.shin] - mid).normalize_or(Vec3::Z) + Vec3::Z * 0.2;
+            rig::two_bone_ik(sk, &mut pose, l.thigh, l.shin, l.foot, target, pole);
+            let now = Globals::solve(sk, &pose);
+            pose.rot[l.foot] = (now.rot[l.shin].inverse() * g.rot[l.foot]).normalize();
+        }
+        pose
+    }
+
+    /// The clip playing now (telemetry).
+    pub fn clip(&self) -> &str {
+        &self.out.clip
+    }
+
+    /// Feet standing (left, right) through the frame being shown.
+    pub fn stands(&self) -> [bool; 2] {
+        [0, 1].map(|k| self.stands[0][k] && self.stands[1][k])
+    }
+}
+
+/// Lift or lower the feet of a flat-floor pose onto the real ground
+/// (`ground` = height under a character-space point), soles along the slope,
+/// hips down to the lower foot.
+pub fn onto_ground(sk: &Skeleton, pose: &mut Pose, ground: impl Fn(Vec3) -> f32) {
+    let g = Globals::solve(sk, pose);
+    let legs = [super::anim::LEFT, super::anim::RIGHT];
+    let feet = legs.map(|l| {
+        // Heel and ball on the ground under them: how high, how steep.
+        let (ankle, ball) = (g.pos[l.foot], g.pos[l.toe]);
+        let ahead = Vec3::new(ball.x - ankle.x, 0.0, ball.z - ankle.z);
+        let (h0, h1) = (ground(ankle).clamp(-0.45, 0.45), ground(ball).clamp(-0.45, 0.45));
+        let len = ahead.length().max(0.02);
+        let pitch = ((h1 - h0) / len).atan().clamp(-0.6, 0.6);
+        let tilt = Quat::from_axis_angle(Vec3::Y.cross(ahead / len).normalize_or(Vec3::X), -pitch);
+        (h0, tilt)
+    });
+    if feet.iter().all(|(h, q)| h.abs() < 0.004 && q.w > 0.99999) {
+        return;
+    }
+    pose.hips.y += feet[0].0.min(feet[1].0);
+    for (l, (h, tilt)) in legs.iter().zip(feet) {
+        let target = g.pos[l.foot] + Vec3::Y * h;
+        // Keep the knee on the side the motion bends it.
+        let mid = (g.pos[l.thigh] + g.pos[l.foot]) * 0.5;
+        let pole = (g.pos[l.shin] - mid).normalize_or(Vec3::Z) + Vec3::Z * 0.2;
+        rig::two_bone_ik(sk, pose, l.thigh, l.shin, l.foot, target, pole);
+        let now = Globals::solve(sk, pose);
+        pose.rot[l.foot] = (now.rot[l.shin].inverse() * tilt * g.rot[l.foot]).normalize();
+    }
+}
+
+#[cfg(test)]
+mod tests;

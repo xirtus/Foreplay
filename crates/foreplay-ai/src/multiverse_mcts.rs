@@ -433,9 +433,9 @@ impl ForkableSimWorld for PrecognitiveCombatArena {
             && rel_z >= z_bounds[0]
             && rel_z <= z_bounds[1];
 
-        let player_speed =
-            (self.player_vel[0] * self.player_vel[0] + self.player_vel[1] * self.player_vel[1])
-                .sqrt();
+        let player_speed = (self.player_vel[0] * self.player_vel[0]
+            + self.player_vel[1] * self.player_vel[1])
+            .sqrt();
         let player_in_range = rel_x.abs() <= 2.6 && (0.2..=3.6).contains(&rel_z);
 
         // 4. Resolve hitboxes, parry timing, frame-traps, and punishes.
@@ -1128,9 +1128,11 @@ mod tests {
             arena.boss_cooldowns[BossTacticalAction::VerticalSlam as usize],
             2
         );
-        assert!(!arena
-            .legal_boss_actions()
-            .contains(&BossTacticalAction::VerticalSlam));
+        assert!(
+            !arena
+                .legal_boss_actions()
+                .contains(&BossTacticalAction::VerticalSlam)
+        );
 
         arena.step_simultaneous_turn(
             BossTacticalAction::GuardRecover,
@@ -1149,9 +1151,11 @@ mod tests {
             arena.boss_cooldowns[BossTacticalAction::VerticalSlam as usize],
             0
         );
-        assert!(arena
-            .legal_boss_actions()
-            .contains(&BossTacticalAction::VerticalSlam));
+        assert!(
+            arena
+                .legal_boss_actions()
+                .contains(&BossTacticalAction::VerticalSlam)
+        );
     }
 
     #[test]

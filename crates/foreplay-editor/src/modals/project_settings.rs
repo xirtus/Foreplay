@@ -4,10 +4,10 @@
 //! - General settings (Application name, main scene, physics ticks, gravity, window dimensions)
 //! - Godot `Input Map` tab: named actions, key/joypad bindings, deadzone sliders.
 
-use std::collections::BTreeMap;
-use egui::{DragValue, RichText, ScrollArea, Slider, Ui};
 use crate::ForeplayEditorApp;
 use crate::theme::{COLOR_ACCENT_BLUE, COLOR_SUCCESS_GREEN};
+use egui::{DragValue, RichText, ScrollArea, Slider, Ui};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct InputActionBinding {
@@ -60,7 +60,11 @@ impl Default for ProjectSettingsState {
             InputActionBinding {
                 name: "move_forward".into(),
                 deadzone: 0.2,
-                events: vec!["Key: W".into(), "Key: Up".into(), "Joypad: Left Stick Up".into()],
+                events: vec![
+                    "Key: W".into(),
+                    "Key: Up".into(),
+                    "Joypad: Left Stick Up".into(),
+                ],
             },
         );
         input_actions.insert(
@@ -68,7 +72,11 @@ impl Default for ProjectSettingsState {
             InputActionBinding {
                 name: "move_backward".into(),
                 deadzone: 0.2,
-                events: vec!["Key: S".into(), "Key: Down".into(), "Joypad: Left Stick Down".into()],
+                events: vec![
+                    "Key: S".into(),
+                    "Key: Down".into(),
+                    "Joypad: Left Stick Down".into(),
+                ],
             },
         );
         input_actions.insert(
@@ -76,7 +84,11 @@ impl Default for ProjectSettingsState {
             InputActionBinding {
                 name: "move_left".into(),
                 deadzone: 0.2,
-                events: vec!["Key: A".into(), "Key: Left".into(), "Joypad: Left Stick Left".into()],
+                events: vec![
+                    "Key: A".into(),
+                    "Key: Left".into(),
+                    "Joypad: Left Stick Left".into(),
+                ],
             },
         );
         input_actions.insert(
@@ -84,7 +96,11 @@ impl Default for ProjectSettingsState {
             InputActionBinding {
                 name: "move_right".into(),
                 deadzone: 0.2,
-                events: vec!["Key: D".into(), "Key: Right".into(), "Joypad: Left Stick Right".into()],
+                events: vec![
+                    "Key: D".into(),
+                    "Key: Right".into(),
+                    "Joypad: Left Stick Right".into(),
+                ],
             },
         );
 
@@ -105,7 +121,12 @@ impl Default for ProjectSettingsState {
 
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Project Settings").strong().size(16.0).color(COLOR_ACCENT_BLUE));
+        ui.label(
+            RichText::new("Project Settings")
+                .strong()
+                .size(16.0)
+                .color(COLOR_ACCENT_BLUE),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button("✖ Close").clicked() {
                 app.active_modal = None;
@@ -116,8 +137,16 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.separator();
 
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut app.project_settings_state.active_tab, ProjectSettingsTab::General, "⚙ General");
-        ui.selectable_value(&mut app.project_settings_state.active_tab, ProjectSettingsTab::InputMap, "🎮 Input Map");
+        ui.selectable_value(
+            &mut app.project_settings_state.active_tab,
+            ProjectSettingsTab::General,
+            "⚙ General",
+        );
+        ui.selectable_value(
+            &mut app.project_settings_state.active_tab,
+            ProjectSettingsTab::InputMap,
+            "🎮 Input Map",
+        );
     });
 
     ui.separator();
@@ -144,7 +173,10 @@ fn show_general_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         ui.label(RichText::new("Physics").strong());
         ui.horizontal(|ui| {
             ui.label("Physics Process Ticks/Sec:");
-            ui.add(DragValue::new(&mut app.project_settings_state.physics_ticks_per_sec).range(10..=240));
+            ui.add(
+                DragValue::new(&mut app.project_settings_state.physics_ticks_per_sec)
+                    .range(10..=240),
+            );
         });
         ui.horizontal(|ui| {
             ui.label("3D Default Gravity (m/s²):");
@@ -157,9 +189,14 @@ fn show_general_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             ui.label("Size / Viewport Width:");
             ui.add(DragValue::new(&mut app.project_settings_state.window_width));
             ui.label("Height:");
-            ui.add(DragValue::new(&mut app.project_settings_state.window_height));
+            ui.add(DragValue::new(
+                &mut app.project_settings_state.window_height,
+            ));
         });
-        ui.checkbox(&mut app.project_settings_state.vsync_enabled, "VSync Mode Enabled");
+        ui.checkbox(
+            &mut app.project_settings_state.vsync_enabled,
+            "VSync Mode Enabled",
+        );
     });
 }
 
@@ -167,7 +204,9 @@ fn show_input_map_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.label("Action Name:");
         ui.text_edit_singleline(&mut app.project_settings_state.new_action_name);
-        if ui.button("➕ Add Action").clicked() && !app.project_settings_state.new_action_name.is_empty() {
+        if ui.button("➕ Add Action").clicked()
+            && !app.project_settings_state.new_action_name.is_empty()
+        {
             let action_key = app.project_settings_state.new_action_name.clone();
             app.project_settings_state.input_actions.insert(
                 action_key.clone(),
@@ -189,7 +228,11 @@ fn show_input_map_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         for (action_key, binding) in &mut app.project_settings_state.input_actions {
             ui.group(|ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&binding.name).strong().color(COLOR_ACCENT_BLUE));
+                    ui.label(
+                        RichText::new(&binding.name)
+                            .strong()
+                            .color(COLOR_ACCENT_BLUE),
+                    );
                     ui.label("Deadzone:");
                     ui.add(Slider::new(&mut binding.deadzone, 0.0..=1.0).step_by(0.05));
 

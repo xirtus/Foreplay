@@ -1,0 +1,149 @@
+{
+  "process_id": 14895,
+  "ticks": 1618,
+  "parked_eye_m": [
+    36.16537,
+    9.098304,
+    44.450718
+  ],
+  "materials": {
+    "mud": {
+      "footfalls": 4,
+      "slide_stamps": 14,
+      "slide_moving_distance_m": 2.643425,
+      "print_at_m": [
+        27.75761,
+        33.415516
+      ],
+      "print_depth_m": 0.0071,
+      "rim_height_m": 0.0026,
+      "slide_at_m": [
+        28.943022,
+        35.509754
+      ],
+      "slide_depth_m": 0.0037983647,
+      "tread_relief_m": 0.004024846,
+      "print_water_depth_m": 0.002628957,
+      "storage_m3": 0.005271968923984154
+    },
+    "sand": {
+      "footfalls": 5,
+      "slide_stamps": 13,
+      "slide_moving_distance_m": 2.355423,
+      "print_at_m": [
+        27.108694,
+        36.89779
+      ],
+      "print_depth_m": 0.0096,
+      "rim_height_m": 0.004,
+      "slide_at_m": [
+        24.940681,
+        32.8635
+      ],
+      "slide_depth_m": 0.0060828365,
+      "tread_relief_m": 0.0057825055,
+      "print_water_depth_m": 0.00424396,
+      "storage_m3": 0.006246462118647508
+    },
+    "snow": {
+      "footfalls": 5,
+      "slide_stamps": 14,
+      "slide_moving_distance_m": 2.6678548,
+      "print_at_m": [
+        30.114372,
+        32.374336
+      ],
+      "print_depth_m": 0.0295,
+      "rim_height_m": 0.0061,
+      "slide_at_m": [
+        31.02891,
+        34.403507
+      ],
+      "slide_depth_m": 0.0114,
+      "tread_relief_m": 0.014529871,
+      "print_water_depth_m": 0.0141485315,
+      "storage_m3": 0.017280805489017146
+    }
+  },
+  "neptune_accepted_m3": 0.0009080793099656148,
+  "neptune_supplied_m3": 0.0001404533759492747,
+  "weather_step": {
+    "accepted_to_date_m3": 0.0009080793099656148,
+    "diffuse_runoff_m3": 0.024145547948468453,
+    "displaced_water_m3": 0.0,
+    "foot_exchange_balance_error_m3": 0.0,
+    "foot_exchange_roundoff_m3": 0.0,
+    "foot_surfaces": [
+      {
+        "final_storage_m3": 0.005271968907116914,
+        "from_neptune_m3": 0.0,
+        "material": "mud",
+        "snowmelt_m3": 0.0,
+        "support_id": 1601,
+        "trail": {
+          "active_cells": 11296,
+          "evaporated_m3": 0.0,
+          "infiltrated_m3": 9.531000284045937e-6,
+          "neighbor_transfer_m3": 0.0,
+          "previous_storage_m3": 0.005271968907116914,
+          "rainfall_m3": 0.007060000210404398,
+          "runoff_m3": 0.007050469210120352,
+          "stored_m3": 0.005271968907116914
+        }
+      },
+      {
+        "final_storage_m3": 0.006246462144328606,
+        "from_neptune_m3": 0.0,
+        "material": "sand",
+        "snowmelt_m3": 0.0,
+        "support_id": 1602,
+        "trail": {
+          "active_cells": 10034,
+          "evaporated_m3": 0.0,
+          "infiltrated_m3": 0.0029788438387764625,
+          "neighbor_transfer_m3": 0.000016292502292741897,
+          "previous_storage_m3": 0.005533047843005485,
+          "rainfall_m3": 0.006271250186897816,
+          "runoff_m3": 0.002578992046798232,
+          "stored_m3": 0.006246462144328606
+        }
+      },
+      {
+        "final_storage_m3": 0.01728080544037078,
+        "from_neptune_m3": 0.0,
+        "material": "snow",
+        "snowmelt_m3": 0.001783112553140894,
+        "support_id": 1603,
+        "trail": {
+          "active_cells": 10973,
+          "evaporated_m3": 0.0,
+          "infiltrated_m3": 0.00001131590658724029,
+          "neighbor_transfer_m3": 0.0001954093932233411,
+          "previous_storage_m3": 0.015238108796155865,
+          "rainfall_m3": 0.008641237757528949,
+          "runoff_m3": 0.006587225206726792,
+          "stored_m3": 0.01728080544037078
+        }
+      }
+    ],
+    "pool_accepted_m3": 0.0002818844175180857,
+    "pool_solver_flux_delta_m2_s": 0.0011867553,
+    "pool_volume_after_handoff_m3": 0.3374566468848557,
+    "pool_volume_after_solver_m3": 0.33745664499441297,
+    "pool_volume_before_m3": 0.33717476246733763,
+    "queued_m3": 0.022209188013335723,
+    "receiver_balance_error_m3": 0.0,
+    "sent_to_pools": 1,
+    "source_balance_error_m3": 1.4366979828039916e-14,
+    "trail": {
+      "active_cells": 0,
+      "evaporated_m3": 0.0,
+      "infiltrated_m3": 0.0,
+      "neighbor_transfer_m3": 0.0,
+      "previous_storage_m3": 0.0,
+      "rainfall_m3": 0.0,
+      "runoff_m3": 0.0,
+      "stored_m3": 0.0
+    }
+  }
+}

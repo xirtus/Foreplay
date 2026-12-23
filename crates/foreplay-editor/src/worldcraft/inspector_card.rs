@@ -360,6 +360,11 @@ fn focus_camera_on_node(app: &mut ForeplayEditorApp, node: &IrNode) {
 // =========================================================================
 
 fn render_quick_tab(app: &mut ForeplayEditorApp, ui: &mut Ui, node_id: NodeId, node: &IrNode) {
+    if crate::tabs::rock_forge::is_rock(node) {
+        crate::tabs::rock_forge::show_inspector(app, ui, node);
+        return;
+    }
+
     // 1. Equipped Capability Chips
     let symbolic = app.worldcraft.symbolic;
     section_heading(ui, symbolic, icon("blocks"), "Capabilities");
@@ -1351,7 +1356,7 @@ mod tests {
             events,
             ..Default::default()
         };
-        ctx.run_ui(input, |ui| render_inspector_card(app, ui, viewport))
+        crate::worldcraft::run_test_ui(ctx, input, |ui| render_inspector_card(app, ui, viewport))
     }
 
     fn position(output: &FullOutput, text: &str) -> Option<Pos2> {
@@ -1461,7 +1466,8 @@ mod tests {
         let destination = format!("{} {}.{}()", icon("arrow-right"), actor, conn.method_name);
         for symbolic in [true, false] {
             app.worldcraft.symbolic = symbolic;
-            let output = ctx.run_ui(
+            let output = crate::worldcraft::run_test_ui(
+                &ctx,
                 RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 1600.0))),
                     ..Default::default()

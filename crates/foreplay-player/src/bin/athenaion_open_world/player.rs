@@ -130,8 +130,8 @@ impl PlayerController {
             if idx < fleet.vehicles.len() {
                 let throttle = if input.forward { 1.0 } else { 0.0 };
                 let brake = if input.backward { 1.0 } else { 0.0 };
-                let steer = (if input.right { 1.0 } else { 0.0 })
-                    - (if input.left { 1.0 } else { 0.0 });
+                let steer =
+                    (if input.right { 1.0 } else { 0.0 }) - (if input.left { 1.0 } else { 0.0 });
 
                 fleet.step_all(
                     dt,
@@ -190,7 +190,8 @@ impl PlayerController {
                             car.pos[2] + left[2] * 0.38 - fwd[2] * 0.12,
                         ];
                         let look_yaw = car.yaw + self.cam_orbit_yaw;
-                        let look_dir = dir_from_yaw_pitch(look_yaw, (car.pitch * 0.6) + self.pitch * 0.35);
+                        let look_dir =
+                            dir_from_yaw_pitch(look_yaw, (car.pitch * 0.6) + self.pitch * 0.35);
                         let target = [
                             eye[0] + look_dir[0] * 25.0,
                             eye[1] + look_dir[1] * 25.0,
@@ -213,7 +214,10 @@ impl PlayerController {
                             car.pos[1] + 1.24,
                             car.pos[2] + fwd[2] * 0.62,
                         ];
-                        let look_dir = dir_from_yaw_pitch(car.yaw + self.cam_orbit_yaw * 0.5, car.pitch * 0.7 - 0.03);
+                        let look_dir = dir_from_yaw_pitch(
+                            car.yaw + self.cam_orbit_yaw * 0.5,
+                            car.pitch * 0.7 - 0.03,
+                        );
                         let target = [
                             eye[0] + look_dir[0] * 30.0,
                             eye[1] + look_dir[1] * 30.0,
@@ -394,7 +398,11 @@ impl PlayerController {
                 }
             }
 
-            self.pos = [exit_xz[0], terrain.height_at(exit_xz[0], exit_xz[1]), exit_xz[1]];
+            self.pos = [
+                exit_xz[0],
+                terrain.height_at(exit_xz[0], exit_xz[1]),
+                exit_xz[1],
+            ];
             self.yaw = car.yaw;
         }
 
@@ -416,10 +424,9 @@ impl PlayerController {
         let fwd = [self.yaw.sin(), 0.0, self.yaw.cos()];
         let right = [-self.yaw.cos(), 0.0, self.yaw.sin()];
 
-        let move_f = (if input.forward { 1.0 } else { 0.0 })
-            - (if input.backward { 1.0 } else { 0.0 });
-        let move_r = (if input.right { 1.0 } else { 0.0 })
-            - (if input.left { 1.0 } else { 0.0 });
+        let move_f =
+            (if input.forward { 1.0 } else { 0.0 }) - (if input.backward { 1.0 } else { 0.0 });
+        let move_r = (if input.right { 1.0 } else { 0.0 }) - (if input.left { 1.0 } else { 0.0 });
 
         let mut wish_x = fwd[0] * move_f + right[0] * move_r;
         let mut wish_z = fwd[2] * move_f + right[2] * move_r;
@@ -489,7 +496,8 @@ impl PlayerController {
         }
 
         if self.grounded && self.horiz_speed > 0.2 {
-            self.walk_phase = (self.walk_phase + self.horiz_speed * dt * 1.45) % std::f32::consts::TAU;
+            self.walk_phase =
+                (self.walk_phase + self.horiz_speed * dt * 1.45) % std::f32::consts::TAU;
         }
     }
 }

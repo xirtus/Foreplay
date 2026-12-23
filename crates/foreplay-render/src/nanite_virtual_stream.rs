@@ -288,7 +288,12 @@ impl NaniteStreamUniforms {
     ) -> Self {
         let mut frustum_planes = [[0.0_f32; 4]; 6];
         for (dst, plane) in frustum_planes.iter_mut().zip(frustum.planes.iter()) {
-            *dst = [plane.normal.x, plane.normal.y, plane.normal.z, plane.distance];
+            *dst = [
+                plane.normal.x,
+                plane.normal.y,
+                plane.normal.z,
+                plane.distance,
+            ];
         }
 
         let proj_m00 = projection.x_axis.x.abs().max(1e-4);
@@ -305,7 +310,12 @@ impl NaniteStreamUniforms {
         Self {
             frustum_planes,
             view_proj: view_proj.to_cols_array_2d(),
-            camera_pos_near: [camera_pos.x, camera_pos.y, camera_pos.z, near_plane.max(1e-4)],
+            camera_pos_near: [
+                camera_pos.x,
+                camera_pos.y,
+                camera_pos.z,
+                near_plane.max(1e-4),
+            ],
             proj_params: [proj_scale, sse_threshold_px.max(1e-4), proj_m00, proj_m11],
             viewport_hiz: [vp_w, vp_h, DEFAULT_HIZ_DEPTH_BIAS, 0.0],
             counts_flags: [cluster_count, page_count, pass_index, hiz_mip_count],
@@ -469,7 +479,11 @@ impl Default for VramPoolBudget {
 impl VramPoolBudget {
     /// Construct a custom VRAM pool budget.
     #[must_use]
-    pub const fn new(max_vram_bytes: u64, page_size_bytes: u64, virtual_geometry_bytes: u64) -> Self {
+    pub const fn new(
+        max_vram_bytes: u64,
+        page_size_bytes: u64,
+        virtual_geometry_bytes: u64,
+    ) -> Self {
         Self {
             max_vram_bytes,
             page_size_bytes,
@@ -491,7 +505,10 @@ impl VramPoolBudget {
     #[inline]
     #[must_use]
     pub const fn total_virtual_pages(&self) -> u64 {
-        match self.virtual_geometry_bytes.checked_div(self.page_size_bytes) {
+        match self
+            .virtual_geometry_bytes
+            .checked_div(self.page_size_bytes)
+        {
             Some(v) => v,
             None => 0,
         }
@@ -766,6 +783,26 @@ impl ResidentClusterPool {
             used_vram_bytes: self.used_vram_bytes(),
             budget_vram_bytes: self.budget.max_vram_bytes,
         }
+    }
+
+    /// Evict one page immediately, freeing its slot for reuse (no payload bytes live here — the
+    /// host page manager in [`crate::nanite_cluster_pages`] drops the bytes before calling this).
+    ///
+    /// Returns `false` when the page is not resident or is a pinned root page.
+    pub fn evict_page(&mut self, page_id: u32) -> bool {
+        let Some(&slot) = self.page_to_slot.get(&page_id) else {
+            return false;
+        };
+        if self.slots[slot as usize].pinned {
+            return false;
+        }
+        self.lru_detach(slot);
+        self.page_to_slot.remove(&page_id);
+        self.slots[slot as usize] = PoolSlot::default();
+        self.occupied_count = self.occupied_count.saturating_sub(1);
+        self.total_evictions += 1;
+        self.free_slots.push(slot);
+        true
     }
 
     /// Return the current LRU-ordered list of evictable page IDs (MRU head -> LRU tail).
@@ -1390,8 +1427,9 @@ fn read_mapped_bytes(
         let _ = tx.send(res);
     });
     device.poll(wgpu::PollType::wait_indefinitely())?;
-    rx.recv()
-        .map_err(|_| RenderHardwareError::Execution("Nanite GPU readback channel closed".into()))??;
+    rx.recv().map_err(|_| {
+        RenderHardwareError::Execution("Nanite GPU readback channel closed".into())
+    })??;
     let mapped = slice
         .get_mapped_range()
         .map_err(|e| RenderHardwareError::Execution(format!("Nanite GPU map failed: {e}")))?;
@@ -1605,7 +1643,11 @@ impl GpuNaniteVirtualStreamer {
     pub fn update_clusters(&self, queue: &wgpu::Queue, clusters: &[GpuVirtualCluster]) {
         let count = clusters.len().min(self.cluster_capacity as usize);
         if count > 0 {
-            queue.write_buffer(&self.cluster_buffer, 0, bytemuck::cast_slice(&clusters[..count]));
+            queue.write_buffer(
+                &self.cluster_buffer,
+                0,
+                bytemuck::cast_slice(&clusters[..count]),
+            );
         }
     }
 
@@ -1628,12 +1670,20 @@ impl GpuNaniteVirtualStreamer {
         let counters_reset = GpuNaniteCounters::new(vertex_count_per_cluster);
         let dedup_zeros = vec![0u32; (self.cluster_capacity + self.page_capacity) as usize];
 
-        queue.write_buffer(&self.counters_buffer, 0, bytemuck::bytes_of(&counters_reset));
+        queue.write_buffer(
+            &self.counters_buffer,
+            0,
+            bytemuck::bytes_of(&counters_reset),
+        );
         queue.write_buffer(&self.dedup_buffer, 0, bytemuck::cast_slice(&dedup_zeros));
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&p1_u));
         if let Some(hiz) = pass1_hiz {
             let n = hiz.as_slice().len().min(self.hiz_capacity_floats);
-            queue.write_buffer(&self.hiz_buffer, 0, bytemuck::cast_slice(&hiz.as_slice()[..n]));
+            queue.write_buffer(
+                &self.hiz_buffer,
+                0,
+                bytemuck::cast_slice(&hiz.as_slice()[..n]),
+            );
         }
 
         let cluster_count = p1_u.counts_flags[0];
@@ -1663,7 +1713,11 @@ impl GpuNaniteVirtualStreamer {
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&p2_u));
         if let Some(hiz) = pass2_hiz {
             let n = hiz.as_slice().len().min(self.hiz_capacity_floats);
-            queue.write_buffer(&self.hiz_buffer, 0, bytemuck::cast_slice(&hiz.as_slice()[..n]));
+            queue.write_buffer(
+                &self.hiz_buffer,
+                0,
+                bytemuck::cast_slice(&hiz.as_slice()[..n]),
+            );
         }
 
         let mut enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1715,26 +1769,48 @@ impl GpuNaniteVirtualStreamer {
         let mut copy_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("nanite_readback_copy"),
         });
-        copy_enc.copy_buffer_to_buffer(&self.counters_buffer, 0, &counters_staging, 0, counters_bytes as u64);
-        copy_enc.copy_buffer_to_buffer(&self.visible_buffer, 0, &visible_staging, 0, visible_bytes as u64);
-        copy_enc.copy_buffer_to_buffer(&self.page_fault_buffer, 0, &fault_staging, 0, fault_bytes as u64);
+        copy_enc.copy_buffer_to_buffer(
+            &self.counters_buffer,
+            0,
+            &counters_staging,
+            0,
+            counters_bytes as u64,
+        );
+        copy_enc.copy_buffer_to_buffer(
+            &self.visible_buffer,
+            0,
+            &visible_staging,
+            0,
+            visible_bytes as u64,
+        );
+        copy_enc.copy_buffer_to_buffer(
+            &self.page_fault_buffer,
+            0,
+            &fault_staging,
+            0,
+            fault_bytes as u64,
+        );
         copy_enc.copy_buffer_to_buffer(&self.occluded_buffer, 0, &occ_staging, 0, occ_bytes as u64);
         queue.submit(Some(copy_enc.finish()));
 
         let counters_raw = read_mapped_bytes(device, &counters_staging, counters_bytes)?;
         let counters = *bytemuck::from_bytes::<GpuNaniteCounters>(&counters_raw);
 
-        let vis_count = (counters.draw_indirect.instance_count as usize).min(self.cluster_capacity as usize);
+        let vis_count =
+            (counters.draw_indirect.instance_count as usize).min(self.cluster_capacity as usize);
         let vis_raw = read_mapped_bytes(device, &visible_staging, visible_bytes)?;
-        let visible_resident_clusters = bytemuck::cast_slice::<u8, u32>(&vis_raw)[..vis_count].to_vec();
+        let visible_resident_clusters =
+            bytemuck::cast_slice::<u8, u32>(&vis_raw)[..vis_count].to_vec();
 
         let fault_count = (counters.page_fault_count as usize).min(self.page_capacity as usize);
         let fault_raw = read_mapped_bytes(device, &fault_staging, fault_bytes)?;
-        let page_faults = bytemuck::cast_slice::<u8, PageFaultRequest>(&fault_raw)[..fault_count].to_vec();
+        let page_faults =
+            bytemuck::cast_slice::<u8, PageFaultRequest>(&fault_raw)[..fault_count].to_vec();
 
         let occ_count = (counters.occluded_count as usize).min(self.cluster_capacity as usize);
         let occ_raw = read_mapped_bytes(device, &occ_staging, occ_bytes)?;
-        let pass1_occluded_candidates = bytemuck::cast_slice::<u8, u32>(&occ_raw)[..occ_count].to_vec();
+        let pass1_occluded_candidates =
+            bytemuck::cast_slice::<u8, u32>(&occ_raw)[..occ_count].to_vec();
 
         Ok(NaniteTwoPassResult {
             counters,
@@ -1862,12 +1938,7 @@ pub fn build_virtual_cluster_dag_scene(tree_count: usize) -> VirtualClusterDagSc
         let mut l1_spheres = [[0.0_f32; 4]; 3];
         for i in 0..3 {
             let angle = (i as f32) * (std::f32::consts::TAU / 3.0);
-            let s = [
-                x + angle.cos() * 1.6,
-                y + angle.sin() * 1.6,
-                depth,
-                2.2,
-            ];
+            let s = [x + angle.cos() * 1.6, y + angle.sin() * 1.6, depth, 2.2];
             let cid = clusters.len() as u32;
             l1_cids[i] = cid;
             l1_spheres[i] = s;
@@ -1975,8 +2046,8 @@ mod tests {
     use std::mem::{align_of, size_of};
 
     use super::*;
-    use crate::wgpu_backend::WgpuRenderDevice;
     use crate::PerspectiveCamera3D;
+    use crate::wgpu_backend::WgpuRenderDevice;
 
     #[test]
     fn gpu_virtual_cluster_abi_alignment_and_roundtrip() {
@@ -2052,6 +2123,37 @@ mod tests {
         assert!(pool.resident_slot(40).is_some());
         assert_eq!(pool.evictable_lru_order(), vec![40, 10, 30]);
         assert!(pool.used_vram_bytes() <= tight.max_vram_bytes);
+        assert_eq!(pool.total_evictions(), 1);
+    }
+
+    #[test]
+    fn resident_pool_explicit_evict_frees_slot_and_never_evicts_pinned_roots() {
+        let tight = VramPoolBudget::new(4 * 128 * 1024, 128 * 1024, 20 * 1024 * 1024 * 1024);
+        let mut pool = ResidentClusterPool::new(tight);
+        pool.begin_frame();
+        let (root_slot, _) = pool.pin_root_page(0).expect("pin root");
+        assert!(pool.stream_in_page(10).is_some());
+        assert!(pool.stream_in_page(20).is_some());
+        assert!(pool.stream_in_page(30).is_some());
+        assert_eq!(pool.used_vram_bytes(), tight.max_vram_bytes);
+
+        // Explicit eviction of an unpinned page frees its slot and drops the page mapping.
+        assert!(pool.evict_page(10));
+        assert_eq!(pool.resident_slot(10), None);
+        assert_eq!(pool.used_vram_bytes(), 3 * 128 * 1024);
+        assert_eq!(pool.total_evictions(), 1);
+        assert!(!pool.evict_page(10), "already evicted");
+
+        // Pinned roots are never evictable.
+        assert!(!pool.evict_page(0));
+        assert_eq!(pool.resident_slot(0), Some(root_slot));
+
+        // The freed slot is reused by the next stream-in without evicting another page.
+        let (slot, evicted) = pool.stream_in_page(40).expect("stream 40");
+        assert_eq!(evicted, None);
+        assert_eq!(slot, 1);
+        assert_eq!(pool.resident_slot(40), Some(1));
+        assert_eq!(pool.used_vram_bytes(), tight.max_vram_bytes);
         assert_eq!(pool.total_evictions(), 1);
     }
 
@@ -2262,7 +2364,8 @@ mod tests {
 
         // Hard VRAM budget: 640 slots (80 MiB) = 512 pinned root pages + 128 evictable slots
         // serving 20 GiB virtual geometry -> forces active page faults AND LRU eviction!
-        let budget = VramPoolBudget::new(640 * 128 * 1024, 128 * 1024, DEFAULT_VIRTUAL_GEOMETRY_BYTES);
+        let budget =
+            VramPoolBudget::new(640 * 128 * 1024, 128 * 1024, DEFAULT_VIRTUAL_GEOMETRY_BYTES);
         let mut pool = ResidentClusterPool::new(budget);
         pool.begin_frame();
 
@@ -2275,7 +2378,10 @@ mod tests {
         }
         // Pre-warm 64 non-root pages so initial frame has both resident fine clusters and faults.
         for pid in 0..scene.page_clusters.len() as u32 {
-            if pool.resident_slot(pid).is_none() && (pid % 17 == 1) && pool.resident_page_count() < 576 {
+            if pool.resident_slot(pid).is_none()
+                && (pid % 17 == 1)
+                && pool.resident_page_count() < 576
+            {
                 if let Some((slot, _)) = pool.stream_in_page(pid) {
                     for &cid in &scene.page_clusters[pid as usize] {
                         scene.clusters[cid as usize].set_resident_slot(slot);
@@ -2382,10 +2488,19 @@ mod tests {
         let mut cpu_fault_pages: Vec<u32> = cpu.page_faults.iter().map(|f| f.page_id).collect();
         gpu_fault_pages.sort_unstable();
         cpu_fault_pages.sort_unstable();
-        assert_eq!(gpu_fault_pages, cpu_fault_pages, "page-fault page_id set mismatch");
+        assert_eq!(
+            gpu_fault_pages, cpu_fault_pages,
+            "page-fault page_id set mismatch"
+        );
 
-        assert!(gpu.counters.occluded_count > 0, "Pass 1 Hi-Z should occlude clusters behind wall");
-        assert!(gpu.counters.page_fault_count > 128, "scene should emit >128 page faults to stress LRU cap");
+        assert!(
+            gpu.counters.occluded_count > 0,
+            "Pass 1 Hi-Z should occlude clusters behind wall"
+        );
+        assert!(
+            gpu.counters.page_fault_count > 128,
+            "scene should emit >128 page faults to stress LRU cap"
+        );
 
         // Service GPU page faults into ResidentClusterPool -> enforces hard VRAM cap + LRU eviction.
         pool.begin_frame();
@@ -2396,7 +2511,10 @@ mod tests {
             256,
         );
         assert_eq!(receipt.pages_streamed_in, 256);
-        assert!(receipt.pages_evicted > 0, "streaming 256 pages into 128 evictable slots must trigger LRU eviction");
+        assert!(
+            receipt.pages_evicted > 0,
+            "streaming 256 pages into 128 evictable slots must trigger LRU eviction"
+        );
         assert!(
             receipt.used_vram_bytes <= budget.max_vram_bytes,
             "VRAM usage {} must never exceed hard budget {}",
@@ -2427,6 +2545,9 @@ mod tests {
         .expect("post-streaming live Metal dispatch must succeed");
 
         assert_eq!(gpu2.counters.draw_indirect, cpu2.counters.draw_indirect);
-        assert_eq!(gpu2.counters.page_fault_count, cpu2.counters.page_fault_count);
+        assert_eq!(
+            gpu2.counters.page_fault_count,
+            cpu2.counters.page_fault_count
+        );
     }
 }

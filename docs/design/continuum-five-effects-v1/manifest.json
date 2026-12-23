@@ -1,0 +1,498 @@
+{
+  "base_commit": "ad21f078e0e450b6ce8acaae1780d3ab9c9a7dac",
+  "board": "docs/design/continuum-tessera-closure-board.md (Wave I G4j)",
+  "canonical_recipes": [
+    {
+      "asset_id": "continuum.effect.rain.v1",
+      "canonical_index": 0,
+      "label": "rain",
+      "particle_count": 4096,
+      "path": "recipes/rain.json",
+      "sha256": "7d2a4535c7e256ba0632d668fc2689c3d6322dabe986f7e4a466a22f3ea95ec3",
+      "trail_capacity": 6
+    },
+    {
+      "asset_id": "continuum.effect.splash.v1",
+      "canonical_index": 1,
+      "label": "splash",
+      "particle_count": 512,
+      "path": "recipes/splash.json",
+      "sha256": "2aaf9dd232623f65e6cf72c0d59a535be25b1778c17e2c871fae428115bf9628",
+      "trail_capacity": 6
+    },
+    {
+      "asset_id": "continuum.ember_shell.resident.v1",
+      "canonical_index": 2,
+      "label": "ember",
+      "particle_count": 160,
+      "path": "recipes/ember.json",
+      "sha256": "bdeb98b1c850c0d1911a2d31102df452e6848ba4c2796404d87fb32faf59a899",
+      "trail_capacity": 8
+    },
+    {
+      "asset_id": "continuum.effect.waterfall.v1",
+      "canonical_index": 3,
+      "label": "waterfall",
+      "particle_count": 2048,
+      "path": "recipes/waterfall.json",
+      "sha256": "5b9113985bd155b5e2d88941bde091891d603b0fe03ef2a4d4df6ee4028bc630",
+      "trail_capacity": 12
+    },
+    {
+      "asset_id": "continuum.effect.pollen.v1",
+      "canonical_index": 4,
+      "label": "pollen",
+      "particle_count": 1024,
+      "path": "recipes/pollen.json",
+      "sha256": "ea2b5091294cce7e786389b154d54af476de851c904c180e2bafdaade56bfc59",
+      "trail_capacity": 4
+    }
+  ],
+  "checks": {
+    "passed": 70,
+    "total": 70
+  },
+  "evidence_files": [
+    {
+      "bytes": 19161,
+      "path": "README.md",
+      "sha256": "a830783955db50dc5a1e8e768fad661fc9f1dd33f555e6c8318766e687cfdd1c"
+    },
+    {
+      "bytes": 39543,
+      "path": "ember/capture-edit-color_gain_x2_5-minus-canonical.png",
+      "sha256": "39b3a3873b2d5e0847f08f451ab4de8d8daef8142d55b039ce6a5d8f1381f405"
+    },
+    {
+      "bytes": 37852,
+      "path": "ember/capture-edit-color_gain_x2_5-on.png",
+      "sha256": "71999a5235d29f291a63f26e1ce1b23a2a23c5c03d84e868d05d3c1d88d81d18"
+    },
+    {
+      "bytes": 57482,
+      "path": "ember/capture-edit-seed_plus_one-minus-canonical.png",
+      "sha256": "d3cc43d74f281bef86480c7b78a92e91a3ffc7f31544afdeabe00bb93b69c1c5"
+    },
+    {
+      "bytes": 39390,
+      "path": "ember/capture-edit-seed_plus_one-on.png",
+      "sha256": "0974581cca47df6c254f815a4d34bc50e519971e9400cbfaecf8ce5b4c825bc7"
+    },
+    {
+      "bytes": 33431,
+      "path": "ember/capture-off-control.png",
+      "sha256": "dc57efaf1dc5836d9fc46df1d6b42af4d2508aa91da113d05d5165ae105e9f6f"
+    },
+    {
+      "bytes": 33640,
+      "path": "ember/capture-off.png",
+      "sha256": "b81316d734a475c4cdc72e911cc9f0ffdc2a8e905c9e5329aa395ee8f848c96c"
+    },
+    {
+      "bytes": 41641,
+      "path": "ember/capture-on-minus-off.png",
+      "sha256": "9bfc4359892f99b4f927772fb751b8d78ae19ab9bc28a9b5eed04522c6e56134"
+    },
+    {
+      "bytes": 38820,
+      "path": "ember/capture-on-step01.png",
+      "sha256": "7c736ee092cd15d12bcdc25b419eb893c6c836ae4f3afc452369c206989d2e12"
+    },
+    {
+      "bytes": 39659,
+      "path": "ember/capture-on.png",
+      "sha256": "26c643241458c01e8ac94ba574932cb266a2619aa787a7ea7a049569675fa3aa"
+    },
+    {
+      "bytes": 12982,
+      "path": "pollen/capture-edit-color_gain_x2_5-minus-canonical.png",
+      "sha256": "9ec1c9cd4ae0797fccbb9f7aeea0798a8a5be8c4b72d141071da3a2a0b43fc00"
+    },
+    {
+      "bytes": 18687,
+      "path": "pollen/capture-edit-color_gain_x2_5-on.png",
+      "sha256": "3bf4656575ebaba7d4ab0b3d0fed2296dc47d482e560b21260c1b2bc83866507"
+    },
+    {
+      "bytes": 38838,
+      "path": "pollen/capture-edit-seed_plus_one-minus-canonical.png",
+      "sha256": "4d562917b8704b793bde0d9f4d937a988f0eda8ca051c55a27f0d9512df9496e"
+    },
+    {
+      "bytes": 19644,
+      "path": "pollen/capture-edit-seed_plus_one-on.png",
+      "sha256": "e382a04d95c545e380098d0bb935d9eaf2b586abdd9e8075adf9c36d74920f48"
+    },
+    {
+      "bytes": 1547,
+      "path": "pollen/capture-off-control.png",
+      "sha256": "8e87511b176d851a0d1060e44d9ff1de3200c45855d6f8df9c062f7025ee13b5"
+    },
+    {
+      "bytes": 1563,
+      "path": "pollen/capture-off.png",
+      "sha256": "71d13b04d5fa3dc8f5b9b2cae026239eb3183dd8494daf5332d50762a6d2a422"
+    },
+    {
+      "bytes": 18736,
+      "path": "pollen/capture-on-minus-off.png",
+      "sha256": "ec3b7098e33b041825352cb2f27a02897dcaa8c1e4d3ff7c52980ca3bf3b460a"
+    },
+    {
+      "bytes": 19535,
+      "path": "pollen/capture-on-step01.png",
+      "sha256": "25bedefdcaae1f0ecd8370fe45254b41fa91c50ca6bbd1fda87dacc1f8fe8b5b"
+    },
+    {
+      "bytes": 19181,
+      "path": "pollen/capture-on.png",
+      "sha256": "5f9e1764ad1682bdeb0e4e2037eaa7a03ebd2eb8f4328be64103ad0bfa207722"
+    },
+    {
+      "bytes": 40880,
+      "path": "rain/capture-edit-color_gain_x2_5-minus-canonical.png",
+      "sha256": "82b095edebfc89a8b60a17a5397aa768110c18444e71bb3b9819ad8beeacb151"
+    },
+    {
+      "bytes": 43274,
+      "path": "rain/capture-edit-color_gain_x2_5-on.png",
+      "sha256": "9443580988a7a29372958f38dc43e73cf19d6ef2e80a8874b811242500505ead"
+    },
+    {
+      "bytes": 71157,
+      "path": "rain/capture-edit-seed_plus_one-minus-canonical.png",
+      "sha256": "d511e07d470846362dee7c29bd4548f8ba3f4ac0b3cfe2ec7e6c7e901aaeea6d"
+    },
+    {
+      "bytes": 44817,
+      "path": "rain/capture-edit-seed_plus_one-on.png",
+      "sha256": "64f3add36dd644130f6a3bc784831e3199b93c2d1c5630d1e4e44d6c6b24f59c"
+    },
+    {
+      "bytes": 1349,
+      "path": "rain/capture-off-control.png",
+      "sha256": "b4b46c8ef114fb88b2a1af5b437c04dcfa8a8ca20832bf1a88b74844669533dd"
+    },
+    {
+      "bytes": 1350,
+      "path": "rain/capture-off.png",
+      "sha256": "134afabc69f622244faea5c8060dd3246eac52787c6c34319e047204d509812f"
+    },
+    {
+      "bytes": 43534,
+      "path": "rain/capture-on-minus-off.png",
+      "sha256": "1798341610272f878f06a3a8ce5265ed635fe5a30bbf1fe94eb82855c33d740a"
+    },
+    {
+      "bytes": 43991,
+      "path": "rain/capture-on-step01.png",
+      "sha256": "4b8317f4d3d1e9726354f2624ae14c8ce488215136aab06b19b4fc9573d27b5f"
+    },
+    {
+      "bytes": 43969,
+      "path": "rain/capture-on.png",
+      "sha256": "2fa85f135440d40c101b537ed1babbe2c8558a135675231c5c0593b8d8fb4207"
+    },
+    {
+      "bytes": 150943,
+      "path": "receipt.json",
+      "sha256": "8d73caa72f92255966519f92cfea3f2d4c8706c5d39b10bec8b22a13d4e561db"
+    },
+    {
+      "bytes": 1759,
+      "path": "recipes/ember.color_gain_x2_5.json",
+      "sha256": "d21537820f5bbb035eb55e5c17d15faa64dc9f02d9ba1d171623aa0fb8e86b07"
+    },
+    {
+      "bytes": 1751,
+      "path": "recipes/ember.json",
+      "sha256": "bdeb98b1c850c0d1911a2d31102df452e6848ba4c2796404d87fb32faf59a899"
+    },
+    {
+      "bytes": 1751,
+      "path": "recipes/ember.seed_plus_one.json",
+      "sha256": "b529552328eb2ccde3e4ddd36e4333990c32835c27f72254e386b248e09b7462"
+    },
+    {
+      "bytes": 1708,
+      "path": "recipes/pollen.color_gain_x2_5.json",
+      "sha256": "0cbd2b760dbe403daf2d50bd5db1b952f175a60b3db36eced8d516d0fa061d32"
+    },
+    {
+      "bytes": 1702,
+      "path": "recipes/pollen.json",
+      "sha256": "ea2b5091294cce7e786389b154d54af476de851c904c180e2bafdaade56bfc59"
+    },
+    {
+      "bytes": 1702,
+      "path": "recipes/pollen.seed_plus_one.json",
+      "sha256": "31fc91fb8f5d4c5b98c785d77cf6d93c4dccb103a7c181fd0b336917aebff090"
+    },
+    {
+      "bytes": 1734,
+      "path": "recipes/rain.color_gain_x2_5.json",
+      "sha256": "58745b216fc07ab05968304e06bb4bacc65153861649b7c97cb8d65336857d4e"
+    },
+    {
+      "bytes": 1728,
+      "path": "recipes/rain.json",
+      "sha256": "7d2a4535c7e256ba0632d668fc2689c3d6322dabe986f7e4a466a22f3ea95ec3"
+    },
+    {
+      "bytes": 1728,
+      "path": "recipes/rain.seed_plus_one.json",
+      "sha256": "1989f9c42455a7d397844c0746452c7ca8eb718680e6169c6a1c064af6c9582a"
+    },
+    {
+      "bytes": 1720,
+      "path": "recipes/splash.color_gain_x2_5.json",
+      "sha256": "d1828ba27357d6b27e455fd6c55eeaf11a2f0b6f9495a483acf5802be9de34f9"
+    },
+    {
+      "bytes": 1722,
+      "path": "recipes/splash.json",
+      "sha256": "2aaf9dd232623f65e6cf72c0d59a535be25b1778c17e2c871fae428115bf9628"
+    },
+    {
+      "bytes": 1722,
+      "path": "recipes/splash.seed_plus_one.json",
+      "sha256": "51f398cdaa88fb321438fef862e5653f5f0f23601a8309a36561139e64b592e5"
+    },
+    {
+      "bytes": 1737,
+      "path": "recipes/waterfall.color_gain_x2_5.json",
+      "sha256": "509927c623307667c9ca76fdc03bed3bbba95dc261515ba386340e772f1f8274"
+    },
+    {
+      "bytes": 1732,
+      "path": "recipes/waterfall.json",
+      "sha256": "5b9113985bd155b5e2d88941bde091891d603b0fe03ef2a4d4df6ee4028bc630"
+    },
+    {
+      "bytes": 1732,
+      "path": "recipes/waterfall.seed_plus_one.json",
+      "sha256": "4ff6ad20238f789556c9a474974442bdacee68e56ef05c2e3c7a7fdffd57b9df"
+    },
+    {
+      "bytes": 1341,
+      "path": "shared-camera/capture-off-control.png",
+      "sha256": "1629d5be7db092401c79a1bc9551598584a16e8d3e2c2c59f05471f924ba17a3"
+    },
+    {
+      "bytes": 1342,
+      "path": "shared-camera/capture-off.png",
+      "sha256": "688f9dca892d8675503b02e98f411b1eb729d8dc606b29769137f51b96432760"
+    },
+    {
+      "bytes": 1497,
+      "path": "shared-camera/ember-on-minus-off.png",
+      "sha256": "9d44aeef75903e4410d827ccfc2968d40a7dd16699907ff9e9a5e54ddaf5403d"
+    },
+    {
+      "bytes": 1506,
+      "path": "shared-camera/ember-on.png",
+      "sha256": "91a11034977574df429cbaf30f66e1cb08c17a3401b1950562ef1b238afa0c64"
+    },
+    {
+      "bytes": 8859,
+      "path": "shared-camera/pollen-on-minus-off.png",
+      "sha256": "3955089c9c41e4b3cb2334b826a03c8d7140307887247fce646629548c065943"
+    },
+    {
+      "bytes": 9413,
+      "path": "shared-camera/pollen-on.png",
+      "sha256": "605465b6072fdd1640957d554aa95190c258256b6d5a486faf527c5cd0e3c42b"
+    },
+    {
+      "bytes": 43430,
+      "path": "shared-camera/rain-on-minus-off.png",
+      "sha256": "89a56a6f6ec87f8c3a5983b6830e390f448ff24d4f31b6bb6955f3730fac15a8"
+    },
+    {
+      "bytes": 44078,
+      "path": "shared-camera/rain-on.png",
+      "sha256": "625e0f966338e3228ec4bddafe431b907fc20516fcd7d4bcb8ef1b50de106839"
+    },
+    {
+      "bytes": 1335,
+      "path": "shared-camera/splash-on-minus-off.png",
+      "sha256": "7b6e3b45c3cea69eeff98df818f21e3b66ccb1941d0007d2ba67a039a02a989f"
+    },
+    {
+      "bytes": 1433,
+      "path": "shared-camera/splash-on.png",
+      "sha256": "094cfdb50bc77eda143c5706d6b63da7e4669630d762e8477690f4258065042a"
+    },
+    {
+      "bytes": 1314,
+      "path": "shared-camera/waterfall-on-minus-off.png",
+      "sha256": "6ed3935825e15ee6d75b6ea79bd2ded5289d00ae7ebd8ca69f4a500f74fadc05"
+    },
+    {
+      "bytes": 1613,
+      "path": "shared-camera/waterfall-on.png",
+      "sha256": "3fca4f3a460d442d804c5d3b347203551be6797dc67cb2e89ba67ae1a41b1734"
+    },
+    {
+      "bytes": 95409,
+      "path": "splash/capture-edit-color_gain_x2_5-minus-canonical.png",
+      "sha256": "a6e762c4a86a20fef7182ee6bba8b0b70d6f55c00a94b96d6450aeab376c1cc2"
+    },
+    {
+      "bytes": 84040,
+      "path": "splash/capture-edit-color_gain_x2_5-on.png",
+      "sha256": "bfacec6590acdf60df0a52dfbd88bada4883bd193eea82a859fd22f756aca328"
+    },
+    {
+      "bytes": 114475,
+      "path": "splash/capture-edit-seed_plus_one-minus-canonical.png",
+      "sha256": "5c3ac4960ff173f6a72bb9dd6b249aec69bb3e41b5a79d1ccba9b950ecd9ffa0"
+    },
+    {
+      "bytes": 102239,
+      "path": "splash/capture-edit-seed_plus_one-on.png",
+      "sha256": "37934deae71621e574b377f3dd82a6a70dfa3e0caed89f0516664d1b6127eaa3"
+    },
+    {
+      "bytes": 106135,
+      "path": "splash/capture-off-control.png",
+      "sha256": "cdd9afa087e90db96e035017051021381f217d97aaf873d9302b6e468c53f273"
+    },
+    {
+      "bytes": 106471,
+      "path": "splash/capture-off.png",
+      "sha256": "22e875d67ead91dbf7fd3491832ed6f0aaceafed3afe858a05c93a952a548b83"
+    },
+    {
+      "bytes": 127313,
+      "path": "splash/capture-on-minus-off.png",
+      "sha256": "3cc17ba55b5f5cf4fb736f567917a9e31f421dcb7de15f990a09bdc9ffdfae0a"
+    },
+    {
+      "bytes": 106657,
+      "path": "splash/capture-on-step01.png",
+      "sha256": "10c90d9ed4b4c233ce2f342b83bf1f85d1d499a5dc8bb032cf3cab2a3b1508b6"
+    },
+    {
+      "bytes": 98363,
+      "path": "splash/capture-on.png",
+      "sha256": "3458010c960dd944b941c697a92a62f5f08d91f6458d8959302a4afc60e9b0da"
+    },
+    {
+      "bytes": 1252,
+      "path": "waterfall/capture-edit-color_gain_x2_5-minus-canonical.png",
+      "sha256": "9f6559e8eecc1381177c638d7bb2a427c7033df20eaa685d96306bac6ce03379"
+    },
+    {
+      "bytes": 2376,
+      "path": "waterfall/capture-edit-color_gain_x2_5-on.png",
+      "sha256": "7640c83094de1683079577d422a1fcd7aae05f0931fbcf55d9a65c26282de74a"
+    },
+    {
+      "bytes": 36974,
+      "path": "waterfall/capture-edit-seed_plus_one-minus-canonical.png",
+      "sha256": "cbe6e58ad49a46cfc564d319ceec6c54a2a55ed6434d75be0dad29589c934023"
+    },
+    {
+      "bytes": 7673,
+      "path": "waterfall/capture-edit-seed_plus_one-on.png",
+      "sha256": "ae6469c6a75cdc8479e60419a2bbb419cdaa4187d5ea72ccd24831f4cb8b2625"
+    },
+    {
+      "bytes": 1226,
+      "path": "waterfall/capture-off-control.png",
+      "sha256": "461a284ed7ae420a06e289b9210125b698a4f69d748b1649b45af181f69e9b84"
+    },
+    {
+      "bytes": 1226,
+      "path": "waterfall/capture-off.png",
+      "sha256": "461a284ed7ae420a06e289b9210125b698a4f69d748b1649b45af181f69e9b84"
+    },
+    {
+      "bytes": 1369,
+      "path": "waterfall/capture-on-minus-off.png",
+      "sha256": "4c67d91529158e7148b769912dec4384fddc778a5e61fbc1ec4b7611e88b526f"
+    },
+    {
+      "bytes": 6334,
+      "path": "waterfall/capture-on-step01.png",
+      "sha256": "82a2e79ab5be4fbfd0020ea0ae701d2055e5f539a6d74e3be25ba5822ccad427"
+    },
+    {
+      "bytes": 7848,
+      "path": "waterfall/capture-on.png",
+      "sha256": "d08353f9b82425ec6c113651d0295ededaf032217887dc1f9f38bcb3e3612ac0"
+    }
+  ],
+  "generated_by": "CARGO_TARGET_DIR=/tmp/foreplay-continuum-five-effects-target cargo run -p foreplay-player --bin continuum_five_effects_proof -- --out docs/design/continuum-five-effects-v1 --steps 12 --size 192",
+  "parameters": {
+    "effect_specific_code_branches": 0,
+    "fov_y_deg": 45.0,
+    "frame_distance_factor": 2.8,
+    "framed_camera_rule": "eye = recipe.emitter.center_m + (0, 0, recipe.emitter.shell_radius_m * 2.8); target = recipe.emitter.center_m; fov_y_deg = 45",
+    "shared_camera_rule": "one camera framing the union sphere of the five authored emitter shells, reused unchanged for all five",
+    "size": 192,
+    "steps": 12
+  },
+  "recipe_schema": "foreplay.ir.continuum-recipe/v1",
+  "schema": "continuum.five-effects-manifest/v1",
+  "slice": "Wave I G4j — five canonical ContinuumRecipe effects through the production PlayerRuntime -> ContinuumParticleProducer -> unified renderer path",
+  "source_files": [
+    {
+      "bytes": 78188,
+      "path": "crates/foreplay-player/src/bin/continuum_five_effects_proof.rs",
+      "sha256": "65152466987b4e5ee074c1fc39c94b99ac43edc7ee9622a0eb1ae7fee40446da"
+    },
+    {
+      "bytes": 31349,
+      "path": "crates/foreplay-player/src/continuum_producer.rs",
+      "sha256": "f8b36530804a748b9ba78768f6f49128ae83f09a40ddf04b39371aea9e053e1e"
+    },
+    {
+      "bytes": 82563,
+      "path": "crates/foreplay-player/src/runtime.rs",
+      "sha256": "e1bbf1ab2536553381b378a81e5d197ca38043fcbf6b760a29028fb78fff2738"
+    },
+    {
+      "bytes": 2964,
+      "path": "crates/foreplay-player/src/lib.rs",
+      "sha256": "3b8229835e1ca3ca5650ef6597e47d569f389ae8fe0a48b02b106c338384e0a7"
+    },
+    {
+      "bytes": 48223,
+      "path": "crates/foreplay-ir/src/continuum_recipe.rs",
+      "sha256": "cbdeca6d5a8a5b0e3636c770c7146932925f3ba8ff7de0f72769647426c57c25"
+    },
+    {
+      "bytes": 50487,
+      "path": "crates/foreplay-ir/src/lib.rs",
+      "sha256": "a8e395ccc2bc8eabf563590b37330485e31d71f5912d35be668fbd3f39a1c67b"
+    },
+    {
+      "bytes": 292601,
+      "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "sha256": "03a7535f19ce24e373212c7d5d404717c1c103d40e437b6bf8faab4cab337f55"
+    },
+    {
+      "bytes": 379052,
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "sha256": "7893ef066d7166eefb882a6852bee8d5f18331080457f28480b92228d1b3a396"
+    },
+    {
+      "bytes": 21558,
+      "path": "docs/design/continuum-tessera-ir-recipes-v1/README.md",
+      "sha256": "b300d9acd995a4f6ed9677970d79194af5a769fe84c9e91eeacd74280df5c274"
+    },
+    {
+      "bytes": 15715,
+      "path": "docs/design/continuum-ir-recipe-consumer-v1/README.md",
+      "sha256": "f847737e65c26df3b4f3cbf9eda137c59e94b024f1d55f70e20efda076862163"
+    },
+    {
+      "bytes": 44338,
+      "path": "docs/design/continuum-tessera-closure-board.md",
+      "sha256": "78f3e64b05e2608f731ab6ba9135a8f00183de2852c60525920947b44ad4c20a"
+    }
+  ],
+  "verify": "for each entry in evidence_files/source_files/canonical_recipes, sha256(file) == sha256 field"
+}

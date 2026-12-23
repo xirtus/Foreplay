@@ -1,0 +1,5 @@
+head a1903e9614a620536163380d72dd19a9006b418f
+computed_at_utc 2026-12-22T05:38:48Z
+dirty_files 23
+paths 5194 files 5194 missing 0 total_bytes 931417518
+source_tree_content_sha256 bdb2a1551fc3d9f77c97087c84996352af3ad00badf8373919e584e729f44121

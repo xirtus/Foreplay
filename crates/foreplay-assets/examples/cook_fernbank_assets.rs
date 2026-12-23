@@ -119,14 +119,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         FERNBANK_CANONICAL_GROUP_IDS.len()
     );
 
-    let f01_sha_for_display = pre_f01_sha
-        .as_deref()
-        .unwrap_or("unmounted");
-    let groups = build_track_f_asset_register(
-        f01_sha_for_display,
-        &report.male_rig,
-        &report.female_rig,
-    );
+    let f01_sha_for_display = pre_f01_sha.as_deref().unwrap_or("unmounted");
+    let groups =
+        build_track_f_asset_register(f01_sha_for_display, &report.male_rig, &report.female_rig);
 
     println!("Fernbank Track F Asset Independence Cooker & Verifier:");
     println!("  Output dir:       {}", report.out_dir.display());

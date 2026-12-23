@@ -1,0 +1,77 @@
+{
+  "name": "Mounted Oxide Timber Camp terrain study",
+  "recipe": {
+    "version": 1,
+    "seed": 4201,
+    "footprint_xz_m": [
+      [
+        28.2,
+        119.7
+      ],
+      [
+        35.8,
+        119.7
+      ],
+      [
+        35.8,
+        127.3
+      ],
+      [
+        28.2,
+        127.3
+      ]
+    ],
+    "max_delta_m": 0.45,
+    "max_added_grade": 0.32,
+    "features": [
+      {
+        "kind": "ridge",
+        "id": "bank-contour-crest",
+        "points_m": [
+          [
+            30.375,
+            15.063307,
+            124.75
+          ],
+          [
+            32.0,
+            15.076316,
+            123.5
+          ],
+          [
+            33.625,
+            14.642481,
+            122.25
+          ]
+        ],
+        "half_width_m": 0.9,
+        "height_m": 0.23
+      },
+      {
+        "kind": "protected_pad",
+        "id": "survey-pin",
+        "center_xz_m": [
+          33.625,
+          125.625
+        ],
+        "radius_m": 0.65,
+        "elevation_m": 15.643708
+      }
+    ]
+  },
+  "sample_xz_m": [
+    [
+      32.0,
+      123.5
+    ],
+    [
+      33.625,
+      125.625
+    ],
+    [
+      27.6,
+      119.1
+    ]
+  ],
+  "include_terrain": true
+}

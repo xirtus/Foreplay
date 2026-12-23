@@ -1,0 +1,440 @@
+{
+ "schema": "city-crowd-body-shape-ladder/1",
+ "captured": "2026-12-20",
+ "source": "City Sample Crowds local reference-only content; no mesh or texture is included in this file",
+ "method": [
+  "UE 5.9.0-61469031 headless GLTF exporter (GLTFExporter, nullrhi) exported the six tier _body meshes and jeans/turtleneck/loafers to /tmp (not checked in).",
+  "All six _body meshes are hand/forearm-only skin patches (97.4% of vertices hand-dominant; rest lowerarm_twist). Their bounds are not a body silhouette: male nrw extent 1.108 x 0.187 x 0.163 m.",
+  "Full-body proxy: union of jeans+turtleneck+loafers per tier, per-vertex dominant skin joint used to exclude arm/hand-weighted garment vertices for torso slices.",
+  "Torso slice y = spine_05.y-0.02 (chest), spine_03.y+0.05 (waist), pelvis.y+0.02 (hip); convex hull in x-z; perimeter is a circumference proxy for the outer garment.",
+  "estimated_stature_cm = head joint y + 0.115 m; this is an explicit proxy, not a measured stature."
+ ],
+ "limitations": [
+  "Reference-only; garment shells include ease and not skin. Perimeters are convex-hull proxies, not tape measurements.",
+  "Outfit proxy misses head, neck and hands; arm silhouette is excluded from torso slices by dominant skin joint.",
+  "Six tiers are labels only (NormalWeight/OverWeight/UnderWeight), not BMI.",
+  "No body DNA or editable controls in the source; no direct correspondence with our control ids is claimed beyond these proxy dimensions."
+ ],
+ "tiers": {
+  "Male/NormalWeight": {
+   "sex": "Male",
+   "tier": "NormalWeight",
+   "body_mesh": {
+    "lod0_vertices": 10648,
+    "bbox_span_m": [
+     1.1077,
+     0.1873,
+     0.1628
+    ],
+    "hand_or_wrist_dominant_vertices": 10372,
+    "other_dominant_joints": {
+     "lowerarm_twist_01_r": 137,
+     "lowerarm_twist_01_l": 139
+    },
+    "full_body_silhouette": false
+   },
+   "outfit_parts": [
+    "jeans",
+    "turtleneck",
+    "loafers"
+   ],
+   "envelope_height_m": 1.626,
+   "estimated_stature_cm": 174.08,
+   "landmarks_m": {
+    "head_y": 1.6258,
+    "pelvis_y": 0.959,
+    "spine03_y": 1.1342,
+    "spine05_y": 1.411,
+    "shoulder_joint_span": 0.3802,
+    "hip_joint_span": 0.1994,
+    "upperarm_len": 0.2777,
+    "lowerarm_len": 0.2725
+   },
+   "slices": {
+    "chest": {
+     "y_m": 1.391,
+     "n": 86,
+     "hull_n": 28,
+     "perimeter_m": 1.1275,
+     "width_m": 0.3911,
+     "depth_m": 0.2564,
+     "hull_area_m2": 0.0875
+    },
+    "waist": {
+     "y_m": 1.1842,
+     "n": 128,
+     "hull_n": 41,
+     "perimeter_m": 0.9255,
+     "width_m": 0.3099,
+     "depth_m": 0.2685,
+     "hull_area_m2": 0.0667
+    },
+    "hip": {
+     "y_m": 0.979,
+     "n": 847,
+     "hull_n": 59,
+     "perimeter_m": 1.0294,
+     "width_m": 0.3681,
+     "depth_m": 0.2705,
+     "hull_area_m2": 0.0808
+    }
+   },
+   "ratios": {
+    "waist_to_hip": 0.899,
+    "chest_to_hip": 1.095,
+    "waist_to_chest": 0.821,
+    "shoulder_span_to_hip_perimeter": 0.369
+   }
+  },
+  "Male/OverWeight": {
+   "sex": "Male",
+   "tier": "OverWeight",
+   "body_mesh": {
+    "lod0_vertices": 10648,
+    "bbox_span_m": [
+     1.1299,
+     0.1874,
+     0.164
+    ],
+    "hand_or_wrist_dominant_vertices": 10364,
+    "other_dominant_joints": {
+     "lowerarm_twist_01_r": 141,
+     "lowerarm_twist_01_l": 143
+    },
+    "full_body_silhouette": false
+   },
+   "outfit_parts": [
+    "jeans",
+    "turtleneck",
+    "loafers"
+   ],
+   "envelope_height_m": 1.6383,
+   "estimated_stature_cm": 174.69,
+   "landmarks_m": {
+    "head_y": 1.6319,
+    "pelvis_y": 0.9273,
+    "spine03_y": 1.1231,
+    "spine05_y": 1.4055,
+    "shoulder_joint_span": 0.4002,
+    "hip_joint_span": 0.1994,
+    "upperarm_len": 0.2814,
+    "lowerarm_len": 0.2763
+   },
+   "slices": {
+    "chest": {
+     "y_m": 1.3855,
+     "n": 66,
+     "hull_n": 30,
+     "perimeter_m": 1.2085,
+     "width_m": 0.4265,
+     "depth_m": 0.2796,
+     "hull_area_m2": 0.1012
+    },
+    "waist": {
+     "y_m": 1.1731,
+     "n": 81,
+     "hull_n": 44,
+     "perimeter_m": 1.2316,
+     "width_m": 0.3936,
+     "depth_m": 0.3828,
+     "hull_area_m2": 0.1185
+    },
+    "hip": {
+     "y_m": 0.9473,
+     "n": 1016,
+     "hull_n": 59,
+     "perimeter_m": 1.3272,
+     "width_m": 0.4651,
+     "depth_m": 0.3678,
+     "hull_area_m2": 0.1362
+    }
+   },
+   "ratios": {
+    "waist_to_hip": 0.928,
+    "chest_to_hip": 0.911,
+    "waist_to_chest": 1.019,
+    "shoulder_span_to_hip_perimeter": 0.302
+   }
+  },
+  "Male/UnderWeight": {
+   "sex": "Male",
+   "tier": "UnderWeight",
+   "body_mesh": {
+    "lod0_vertices": 10648,
+    "bbox_span_m": [
+     1.0595,
+     0.187,
+     0.1629
+    ],
+    "hand_or_wrist_dominant_vertices": 10372,
+    "other_dominant_joints": {
+     "lowerarm_twist_01_r": 137,
+     "lowerarm_twist_01_l": 139
+    },
+    "full_body_silhouette": false
+   },
+   "outfit_parts": [
+    "jeans",
+    "turtleneck",
+    "loafers"
+   ],
+   "envelope_height_m": 1.6245,
+   "estimated_stature_cm": 174.08,
+   "landmarks_m": {
+    "head_y": 1.6258,
+    "pelvis_y": 0.9843,
+    "spine03_y": 1.1684,
+    "spine05_y": 1.416,
+    "shoulder_joint_span": 0.3276,
+    "hip_joint_span": 0.1812,
+    "upperarm_len": 0.292,
+    "lowerarm_len": 0.2717
+   },
+   "slices": {
+    "chest": {
+     "y_m": 1.396,
+     "n": 65,
+     "hull_n": 35,
+     "perimeter_m": 1.0143,
+     "width_m": 0.3684,
+     "depth_m": 0.2293,
+     "hull_area_m2": 0.0705
+    },
+    "waist": {
+     "y_m": 1.2184,
+     "n": 136,
+     "hull_n": 41,
+     "perimeter_m": 0.8689,
+     "width_m": 0.2941,
+     "depth_m": 0.2425,
+     "hull_area_m2": 0.0583
+    },
+    "hip": {
+     "y_m": 1.0043,
+     "n": 813,
+     "hull_n": 59,
+     "perimeter_m": 0.97,
+     "width_m": 0.3431,
+     "depth_m": 0.2496,
+     "hull_area_m2": 0.0712
+    }
+   },
+   "ratios": {
+    "waist_to_hip": 0.896,
+    "chest_to_hip": 1.046,
+    "waist_to_chest": 0.857,
+    "shoulder_span_to_hip_perimeter": 0.338
+   }
+  },
+  "Female/NormalWeight": {
+   "sex": "Female",
+   "tier": "NormalWeight",
+   "body_mesh": {
+    "lod0_vertices": 10942,
+    "bbox_span_m": [
+     0.9584,
+     0.1821,
+     0.1423
+    ],
+    "hand_or_wrist_dominant_vertices": 10372,
+    "other_dominant_joints": {
+     "lowerarm_twist_01_r": 333,
+     "lowerarm_twist_01_l": 237
+    },
+    "full_body_silhouette": false
+   },
+   "outfit_parts": [
+    "jeans",
+    "turtleneck",
+    "loafers"
+   ],
+   "envelope_height_m": 1.4995,
+   "estimated_stature_cm": 162.95,
+   "landmarks_m": {
+    "head_y": 1.5145,
+    "pelvis_y": 0.9198,
+    "spine03_y": 1.0585,
+    "spine05_y": 1.3004,
+    "shoulder_joint_span": 0.2992,
+    "hip_joint_span": 0.208,
+    "upperarm_len": 0.2525,
+    "lowerarm_len": 0.2432
+   },
+   "slices": {
+    "chest": {
+     "y_m": 1.2804,
+     "n": 122,
+     "hull_n": 23,
+     "perimeter_m": 0.9504,
+     "width_m": 0.3134,
+     "depth_m": 0.2355,
+     "hull_area_m2": 0.0654
+    },
+    "waist": {
+     "y_m": 1.1085,
+     "n": 214,
+     "hull_n": 55,
+     "perimeter_m": 0.7681,
+     "width_m": 0.2504,
+     "depth_m": 0.2174,
+     "hull_area_m2": 0.0457
+    },
+    "hip": {
+     "y_m": 0.9398,
+     "n": 378,
+     "hull_n": 55,
+     "perimeter_m": 0.9545,
+     "width_m": 0.3437,
+     "depth_m": 0.2431,
+     "hull_area_m2": 0.0688
+    }
+   },
+   "ratios": {
+    "waist_to_hip": 0.805,
+    "chest_to_hip": 0.996,
+    "waist_to_chest": 0.808,
+    "shoulder_span_to_hip_perimeter": 0.313
+   }
+  },
+  "Female/OverWeight": {
+   "sex": "Female",
+   "tier": "OverWeight",
+   "body_mesh": {
+    "lod0_vertices": 10647,
+    "bbox_span_m": [
+     0.9622,
+     0.1721,
+     0.1308
+    ],
+    "hand_or_wrist_dominant_vertices": 10372,
+    "other_dominant_joints": {
+     "lowerarm_twist_01_l": 143,
+     "lowerarm_twist_01_r": 132
+    },
+    "full_body_silhouette": false
+   },
+   "outfit_parts": [
+    "jeans",
+    "turtleneck",
+    "loafers"
+   ],
+   "envelope_height_m": 1.5025,
+   "estimated_stature_cm": 163.27,
+   "landmarks_m": {
+    "head_y": 1.5177,
+    "pelvis_y": 0.892,
+    "spine03_y": 1.0396,
+    "spine05_y": 1.2929,
+    "shoulder_joint_span": 0.3246,
+    "hip_joint_span": 0.2462,
+    "upperarm_len": 0.2415,
+    "lowerarm_len": 0.2437
+   },
+   "slices": {
+    "chest": {
+     "y_m": 1.2729,
+     "n": 121,
+     "hull_n": 23,
+     "perimeter_m": 1.0795,
+     "width_m": 0.3477,
+     "depth_m": 0.2795,
+     "hull_area_m2": 0.0837
+    },
+    "waist": {
+     "y_m": 1.0896,
+     "n": 289,
+     "hull_n": 44,
+     "perimeter_m": 1.0313,
+     "width_m": 0.3547,
+     "depth_m": 0.2873,
+     "hull_area_m2": 0.0798
+    },
+    "hip": {
+     "y_m": 0.912,
+     "n": 368,
+     "hull_n": 61,
+     "perimeter_m": 1.233,
+     "width_m": 0.4416,
+     "depth_m": 0.333,
+     "hull_area_m2": 0.1165
+    }
+   },
+   "ratios": {
+    "waist_to_hip": 0.836,
+    "chest_to_hip": 0.876,
+    "waist_to_chest": 0.955,
+    "shoulder_span_to_hip_perimeter": 0.263
+   }
+  },
+  "Female/UnderWeight": {
+   "sex": "Female",
+   "tier": "UnderWeight",
+   "body_mesh": {
+    "lod0_vertices": 10658,
+    "bbox_span_m": [
+     0.9509,
+     0.172,
+     0.1307
+    ],
+    "hand_or_wrist_dominant_vertices": 10376,
+    "other_dominant_joints": {
+     "lowerarm_twist_01_l": 144,
+     "lowerarm_twist_01_r": 138
+    },
+    "full_body_silhouette": false
+   },
+   "outfit_parts": [
+    "jeans",
+    "turtleneck",
+    "loafers"
+   ],
+   "envelope_height_m": 1.4994,
+   "estimated_stature_cm": 162.99,
+   "landmarks_m": {
+    "head_y": 1.5149,
+    "pelvis_y": 0.9259,
+    "spine03_y": 1.0759,
+    "spine05_y": 1.3064,
+    "shoulder_joint_span": 0.275,
+    "hip_joint_span": 0.1614,
+    "upperarm_len": 0.2651,
+    "lowerarm_len": 0.2476
+   },
+   "slices": {
+    "chest": {
+     "y_m": 1.2864,
+     "n": 115,
+     "hull_n": 32,
+     "perimeter_m": 0.8547,
+     "width_m": 0.2835,
+     "depth_m": 0.2132,
+     "hull_area_m2": 0.0532
+    },
+    "waist": {
+     "y_m": 1.1259,
+     "n": 233,
+     "hull_n": 50,
+     "perimeter_m": 0.6933,
+     "width_m": 0.2316,
+     "depth_m": 0.1919,
+     "hull_area_m2": 0.037
+    },
+    "hip": {
+     "y_m": 0.9459,
+     "n": 404,
+     "hull_n": 54,
+     "perimeter_m": 0.8716,
+     "width_m": 0.3173,
+     "depth_m": 0.2257,
+     "hull_area_m2": 0.0574
+    }
+   },
+   "ratios": {
+    "waist_to_hip": 0.795,
+    "chest_to_hip": 0.981,
+    "waist_to_chest": 0.811,
+    "shoulder_span_to_hip_perimeter": 0.316
+   }
+  }
+ }
+}

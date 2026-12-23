@@ -1,0 +1,1242 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The house cast: ready people with fixed faces, hair and colours, in named
+//! sets ([`CAST_SETS`]): "cavepeople" (soft, light-hearted), "first real"
+//! and "real" (the first true-to-life generations), "eighth wave", and
+//! "lifelike" (scanned heads, the closest to real people).
+//!
+//! Each [`CastMember`] is a set of [`FaceSculpt`] sliders over the shared base
+//! head, so a game can ask for "Rosa" by name and always get the same face:
+//!
+//! ```
+//! use foreplay_persona::face_cast::{cast_member, cast_person};
+//! let rosa = cast_person(cast_member("Rosa").unwrap()).unwrap();
+//! assert!(rosa.height_m > 1.5);
+//! ```
+
+use crate::face_form::{FaceForm, FormMix, average_head};
+use crate::face_lifelike::{EIGHTH_WAVE, LIFELIKE, ScanForm};
+use crate::face_sculpt::FaceSculpt;
+use crate::face_space::{BrowShape, FaceParams, IrisColour, face_preset};
+use crate::lid_shape::EyeShape;
+use crate::people_bridge::{FACE_LOOKS, FaceLook, sculpt_face, shape_eyes};
+use crate::haircut::Haircut;
+use crate::scalp_hair::HairStyle;
+use bevy_math::Vec3;
+use foreplay_people::{Hair, Person, PersonError, PersonRecipe, RestingFace};
+
+/// One ready person.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CastMember {
+    /// Name to ask for.
+    pub name: &'static str,
+    /// Built on the male base (otherwise female).
+    pub man: bool,
+    /// Index into [`crate::FACE_PRESETS`] for the learned head under the sliders.
+    pub base: usize,
+    /// What the face is built from.
+    pub shape: Shape,
+    /// This person's own sliders: they replace a look's, and add to a form's.
+    pub own: &'static [(&'static str, f32)],
+    /// Share of the CC0 head sculpt (with a form: times the form's own share).
+    pub sculpted_head: f32,
+    /// 0 very fair .. 1 very deep.
+    pub skin_tone: f32,
+    /// Beard stubble, 0 .. 1.
+    pub stubble: f32,
+    /// Eye colour.
+    pub iris: IrisColour,
+    /// Cut.
+    pub hair: HairStyle,
+    /// Linear hair colour.
+    pub hair_colour: [f32; 3],
+    /// Linear top colour.
+    pub top: [f32; 3],
+    /// Brows, lashes, colour in the skin.
+    pub groom: Groom,
+}
+
+/// Where a cast member's face comes from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Shape {
+    /// Shared sliders; `true` keeps the ready face's own sliders under them
+    /// (the look replaces the ones it names).
+    Look(&'static FaceLook, bool),
+    /// A mix `t` of the two true-to-life forms ([`crate::face_form`]), with
+    /// `heritage` of what sets the ready face apart from the average.
+    Form {
+        /// 0 first form .. 1 second form.
+        t: f32,
+        /// 0 none .. 1 all.
+        heritage: f32,
+    },
+    /// One of the eighth wave's own forms ([`crate::face_lifelike`]).
+    Own(&'static FaceForm),
+    /// A scanned head under the sliders ([`crate::face_lifelike`]).
+    Scan(&'static ScanForm),
+    /// As `Form`, between the second-generation forms.
+    Real {
+        /// 0 first form .. 1 second form.
+        t: f32,
+        /// 0 none .. 1 all.
+        heritage: f32,
+    },
+}
+
+/// The small things that make a face read as real.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Groom {
+    /// Fuller, darker brows, 0 .. 1.
+    pub brows: f32,
+    /// Denser lashes, 0 .. 1.
+    pub lashes: f32,
+    /// Redness of nose, cheeks and lids, 0 .. 1.
+    pub flush: f32,
+    /// Lip colour, 0 bare .. 1 deep red.
+    pub lips: f32,
+    /// Freckle density, 0 .. 1.
+    pub freckles: f32,
+    /// Dark roots under dyed hair, 0 .. 1.
+    pub dark_roots: f32,
+    /// Upper lid rest, 0 wide open .. 1 closed.
+    pub lids: f32,
+    /// Age in years.
+    pub age: f32,
+    /// 0 made-up lids and lips .. 1 bare skin.
+    pub bare: f32,
+    /// Their own brow shape and clustered lashes, or the shared ones.
+    pub brow_shape: Option<BrowShape>,
+    /// Shading of the thin skin around the eyes, 0 .. 1.
+    pub eye_shade: f32,
+    /// The eye opening's outline.
+    pub eyes: EyeShape,
+}
+
+/// The "cavepeople" keep the plain finish.
+const PLAIN: Groom = Groom {
+    brows: 0.0,
+    lashes: 0.0,
+    flush: 0.0,
+    lips: 0.0,
+    freckles: 0.0,
+    dark_roots: 0.0,
+    lids: 0.2,
+    age: 28.0,
+    bare: 0.0,
+    brow_shape: None,
+    eye_shade: 0.0,
+    eyes: EyeShape::Round,
+};
+
+/// Women: slim nose, mouth, jaw and neck.
+const GENTLE: FaceLook = FaceLook {
+    name: "gentle",
+    sculpted_head: 0.0,
+    sliders: &[
+        ("head_width", -0.9),
+        ("feature_level", -0.75),
+        ("eye_open", 0.65),
+        ("eye_size", 0.35),
+        ("face_taper", 0.7),
+        ("neck_width", -0.9),
+        ("nose_width", -0.8),
+        ("nostril_flare", -0.35),
+        ("nose_bridge_width", -0.45),
+        ("nose_tip_width", -0.6),
+        ("nose_tip_up", 0.35),
+        ("mouth_width", -0.6),
+        ("lip_fullness", 0.6),
+        ("chin_width", -0.6),
+        ("jaw_width", -0.5),
+        ("brow_ridge", -0.4),
+    ],
+};
+
+/// Men: narrow head, firm jaw, lean cheeks.
+const FIRM: FaceLook = FaceLook {
+    name: "firm",
+    sculpted_head: 0.0,
+    sliders: &[
+        ("face_length", -0.8),
+        ("jaw_width", -0.3),
+        ("chin_length", -0.2),
+        ("head_width", -0.9),
+        ("face_width", -0.6),
+        ("face_taper", 0.5),
+        ("feature_level", -0.5),
+        ("eye_open", 0.45),
+        ("eye_size", 0.25),
+        ("neck_width", -1.0),
+        ("nose_width", -0.7),
+        ("nostril_flare", -0.3),
+        ("nose_bridge_width", -0.4),
+        ("nose_tip_width", -0.5),
+        ("nose_bridge", 0.2),
+        ("mouth_width", -0.2),
+        ("lip_fullness", 0.35),
+        ("jaw_angle", 0.4),
+        ("cheek_fullness", -0.9),
+        ("cheekbone_width", 0.3),
+        ("brow_ridge", 0.2),
+    ],
+};
+
+/// The first narrow-nosed woman.
+const FIRST: FaceLook = FaceLook {
+    name: "first",
+    sculpted_head: 0.0,
+    sliders: &[
+        ("feature_level", -0.6),
+        ("eye_open", 0.6),
+        ("eye_size", 0.3),
+        ("face_taper", 0.7),
+        ("neck_width", -0.9),
+        ("nose_width", -0.9),
+        ("nostril_flare", -0.5),
+        ("nose_bridge_width", -0.6),
+        ("nose_tip_width", -0.7),
+        ("nose_tip_up", 0.35),
+        ("nose_bridge", -0.1),
+        ("mouth_width", -0.8),
+        ("lip_fullness", 0.5),
+        ("chin_width", -0.6),
+        ("chin_projection", -0.2),
+        ("jaw_width", -0.5),
+        ("brow_ridge", -0.5),
+        ("head_width", -0.9),
+    ],
+};
+
+/// The "cavepeople" set: neon hair, soft light-hearted faces.
+pub const CAVEPEOPLE: [CastMember; 13] = [
+    CastMember {
+        name: "Rosa",
+        man: false,
+        base: 0,
+        shape: Shape::Look(&GENTLE, true),
+        own: &[("cheekbone_width", 0.4)],
+        sculpted_head: 0.2,
+        skin_tone: 0.2,
+        stubble: 0.0,
+        iris: IrisColour::Green,
+        hair: HairStyle::Bob,
+        hair_colour: [0.9, 0.02, 0.35],
+        top: [0.02, 0.7, 0.75],
+        groom: PLAIN,
+    },
+    CastMember {
+        name: "Marina",
+        man: false,
+        base: 2,
+        shape: Shape::Look(&GENTLE, true),
+        own: &[("lip_fullness", 1.0), ("nose_width", -0.3)],
+        sculpted_head: 0.1,
+        skin_tone: 0.8,
+        stubble: 0.0,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Coily,
+        hair_colour: [0.02, 0.75, 0.8],
+        top: [0.95, 0.05, 0.4],
+        groom: PLAIN,
+    },
+    CastMember {
+        name: "Violet",
+        man: false,
+        base: 10,
+        shape: Shape::Look(&GENTLE, true),
+        own: &[
+            ("eye_tilt", 0.6),
+            ("nose_bridge", -0.3),
+            ("cheekbone_height", 0.4),
+        ],
+        sculpted_head: 0.3,
+        skin_tone: 0.25,
+        stubble: 0.0,
+        iris: IrisColour::Brown,
+        hair: HairStyle::LongWavy,
+        hair_colour: [0.3, 0.05, 0.9],
+        top: [0.6, 0.9, 0.02],
+        groom: PLAIN,
+    },
+    CastMember {
+        name: "Basil",
+        man: true,
+        base: 1,
+        shape: Shape::Look(&FIRM, true),
+        own: &[],
+        sculpted_head: 1.0,
+        skin_tone: 0.3,
+        stubble: 0.35,
+        iris: IrisColour::Hazel,
+        hair: HairStyle::Short,
+        hair_colour: [0.05, 0.8, 0.12],
+        top: [0.95, 0.1, 0.02],
+        groom: PLAIN,
+    },
+    CastMember {
+        name: "Sol",
+        man: true,
+        base: 9,
+        shape: Shape::Look(&FIRM, true),
+        own: &[("lip_fullness", 0.6), ("nose_width", 0.0)],
+        sculpted_head: 0.8,
+        skin_tone: 0.9,
+        stubble: 0.5,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Short,
+        hair_colour: [0.95, 0.4, 0.01],
+        top: [0.25, 0.03, 0.9],
+        groom: PLAIN,
+    },
+    CastMember {
+        name: "Cobalt",
+        man: true,
+        base: 7,
+        shape: Shape::Look(&FIRM, true),
+        own: &[("chin_projection", 0.4)],
+        sculpted_head: 1.1,
+        skin_tone: 0.1,
+        stubble: 0.0,
+        iris: IrisColour::Blue,
+        hair: HairStyle::Short,
+        hair_colour: [0.02, 0.25, 0.95],
+        top: [0.95, 0.75, 0.0],
+        groom: PLAIN,
+    },
+    CastMember {
+        name: "Lime",
+        man: false,
+        base: 0,
+        shape: Shape::Look(&FIRST, true),
+        own: &[],
+        sculpted_head: 0.0,
+        skin_tone: 0.22,
+        stubble: 0.0,
+        iris: IrisColour::Hazel,
+        hair: HairStyle::Long,
+        hair_colour: [0.45, 0.9, 0.02],
+        top: [0.95, 0.05, 0.4],
+        groom: PLAIN,
+    },
+    CastMember {
+        name: "Peony",
+        man: false,
+        base: 0,
+        shape: Shape::Look(&FACE_LOOKS[0], false),
+        own: &[],
+        sculpted_head: 0.2,
+        skin_tone: 0.25,
+        stubble: 0.0,
+        iris: IrisColour::Hazel,
+        hair: HairStyle::Bob,
+        hair_colour: [0.95, 0.05, 0.6],
+        top: [0.02, 0.7, 0.75],
+        groom: PLAIN,
+    },
+    CastMember {
+        name: "Azure",
+        man: false,
+        base: 0,
+        shape: Shape::Look(&FACE_LOOKS[1], false),
+        own: &[],
+        sculpted_head: 0.5,
+        skin_tone: 0.12,
+        stubble: 0.0,
+        iris: IrisColour::Blue,
+        hair: HairStyle::Long,
+        hair_colour: [0.02, 0.25, 0.95],
+        top: [0.95, 0.15, 0.02],
+        groom: PLAIN,
+    },
+    CastMember {
+        name: "Jade",
+        man: false,
+        base: 2,
+        shape: Shape::Look(&FACE_LOOKS[1], false),
+        own: &[],
+        sculpted_head: 0.5,
+        skin_tone: 0.75,
+        stubble: 0.0,
+        iris: IrisColour::Brown,
+        hair: HairStyle::LongWavy,
+        hair_colour: [0.02, 0.8, 0.2],
+        top: [0.6, 0.05, 0.9],
+        groom: PLAIN,
+    },
+    CastMember {
+        name: "Clover",
+        man: true,
+        base: 1,
+        shape: Shape::Look(&FACE_LOOKS[2], false),
+        own: &[],
+        sculpted_head: 1.0,
+        skin_tone: 0.35,
+        stubble: 0.0,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Short,
+        hair_colour: [0.05, 0.8, 0.12],
+        top: [0.95, 0.05, 0.4],
+        groom: PLAIN,
+    },
+    CastMember {
+        name: "Amber",
+        man: true,
+        base: 9,
+        shape: Shape::Look(&FACE_LOOKS[3], false),
+        own: &[],
+        sculpted_head: 0.9,
+        skin_tone: 0.88,
+        stubble: 0.7,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Buzz,
+        hair_colour: [0.95, 0.6, 0.01],
+        top: [0.25, 0.03, 0.9],
+        groom: PLAIN,
+    },
+    CastMember {
+        name: "Ember",
+        man: true,
+        base: 1,
+        shape: Shape::Look(&FACE_LOOKS[4], false),
+        own: &[],
+        sculpted_head: 1.0,
+        skin_tone: 0.15,
+        stubble: 0.9,
+        iris: IrisColour::Green,
+        hair: HairStyle::Short,
+        hair_colour: [0.9, 0.12, 0.01],
+        top: [0.6, 0.9, 0.02],
+        groom: PLAIN,
+    },
+];
+
+/// Women's finish.
+const HERS: Groom = Groom {
+    brows: 1.0,
+    lashes: 0.3,
+    flush: 1.0,
+    lips: 0.7,
+    freckles: 0.3,
+    dark_roots: 0.9,
+    lids: 0.3,
+    age: 27.0,
+    ..PLAIN
+};
+
+/// Men's finish.
+const HIS: Groom = Groom {
+    brows: 1.0,
+    lashes: 0.1,
+    flush: 0.6,
+    lips: 0.12,
+    freckles: 0.2,
+    dark_roots: 0.9,
+    lids: 0.28,
+    age: 34.0,
+    ..PLAIN
+};
+
+/// The "first real" set: the first generation of true-to-life faces, kept as
+/// it is. The last four are the plain forms of [`crate::face_form::FACE_FORMS`].
+pub const FIRST_REAL: [CastMember; 12] = [
+    CastMember {
+        name: "Iris",
+        man: false,
+        base: 0,
+        shape: Shape::Form {
+            t: 0.0,
+            heritage: 0.0,
+        },
+        own: &[
+            ("face_taper", 0.35),
+            ("brow_height", 0.3),
+            ("nose_tip_up", 0.35),
+            ("nose_length", -0.3),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.36,
+        stubble: 0.0,
+        iris: IrisColour::Hazel,
+        hair: HairStyle::Bob,
+        hair_colour: [0.9, 0.02, 0.35],
+        top: [0.02, 0.7, 0.75],
+        groom: HERS,
+    },
+    CastMember {
+        name: "Freya",
+        man: false,
+        base: 6,
+        shape: Shape::Form {
+            t: 1.05,
+            heritage: 0.2,
+        },
+        own: &[
+            ("face_length", 0.35),
+            ("cheekbone_height", 0.5),
+            ("cheek_fullness", -0.4),
+            ("nose_bridge", 0.35),
+            ("nose_hump", 0.35),
+            ("lip_fullness", -0.3),
+            ("jaw_width", -0.3),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.24,
+        stubble: 0.0,
+        iris: IrisColour::Blue,
+        hair: HairStyle::Long,
+        hair_colour: [0.02, 0.45, 0.95],
+        top: [0.95, 0.15, 0.02],
+        groom: Groom {
+            freckles: 0.8,
+            lips: 0.4,
+            ..HERS
+        },
+    },
+    CastMember {
+        name: "Naomi",
+        man: false,
+        base: 2,
+        shape: Shape::Form {
+            t: 0.35,
+            heritage: 0.6,
+        },
+        own: &[
+            ("lip_fullness", 0.35),
+            ("nose_width", 0.5),
+            ("nose_tip_up", 0.3),
+            ("cheekbone_width", 0.4),
+            ("face_taper", 0.4),
+            ("eye_tilt", 0.3),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.82,
+        stubble: 0.0,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Coily,
+        hair_colour: [0.3, 0.05, 0.9],
+        top: [0.6, 0.9, 0.02],
+        groom: Groom { lips: 0.6, ..HERS },
+    },
+    CastMember {
+        name: "Mei",
+        man: false,
+        base: 10,
+        shape: Shape::Form {
+            t: 0.4,
+            heritage: 0.55,
+        },
+        own: &[
+            ("face_width", 0.35),
+            ("nose_bridge", -0.6),
+            ("nose_length", -0.4),
+            ("nose_projection", -0.35),
+            ("eye_depth", -0.5),
+            ("eye_tilt", 0.45),
+            ("face_length", -0.35),
+            ("chin_width", -0.4),
+            ("brow_height", 0.4),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.3,
+        stubble: 0.0,
+        iris: IrisColour::Brown,
+        hair: HairStyle::LongWavy,
+        hair_colour: [0.95, 0.05, 0.6],
+        top: [0.02, 0.8, 0.2],
+        groom: HERS,
+    },
+    CastMember {
+        name: "Marco",
+        man: true,
+        base: 1,
+        shape: Shape::Form {
+            t: 0.0,
+            heritage: 0.0,
+        },
+        own: &[
+            ("jaw_width", 0.45),
+            ("brow_ridge", 0.5),
+            ("nose_hump", 0.45),
+            ("nose_width", 0.3),
+            ("chin_width", 0.4),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.42,
+        stubble: 0.6,
+        iris: IrisColour::Hazel,
+        hair: HairStyle::Cut(Haircut::Quiff),
+        hair_colour: [0.05, 0.8, 0.12],
+        top: [0.95, 0.1, 0.02],
+        groom: HIS,
+    },
+    CastMember {
+        name: "Theo",
+        man: true,
+        base: 7,
+        shape: Shape::Form {
+            t: 1.0,
+            heritage: 0.2,
+        },
+        own: &[
+            ("face_length", 0.4),
+            ("face_width", -0.5),
+            ("cheek_fullness", -0.5),
+            ("nose_tip_up", 0.3),
+            ("nose_width", -0.3),
+            ("jaw_width", -0.4),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.28,
+        stubble: 0.25,
+        iris: IrisColour::Blue,
+        hair: HairStyle::Cut(Haircut::SidePart),
+        hair_colour: [0.02, 0.25, 0.95],
+        top: [0.95, 0.75, 0.0],
+        groom: Groom {
+            freckles: 0.6,
+            age: 26.0,
+            ..HIS
+        },
+    },
+    CastMember {
+        name: "Kofi",
+        man: true,
+        base: 9,
+        shape: Shape::Form {
+            t: 0.2,
+            heritage: 0.6,
+        },
+        own: &[
+            ("nose_width", 0.6),
+            ("nose_length", -0.4),
+            ("nose_bridge", -0.3),
+            ("lip_fullness", 0.5),
+            ("cheekbone_width", 0.4),
+            ("jaw_angle", 0.4),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.9,
+        stubble: 0.5,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Cut(Haircut::CrewCut),
+        hair_colour: [0.95, 0.4, 0.01],
+        top: [0.25, 0.03, 0.9],
+        groom: HIS,
+    },
+    CastMember {
+        name: "Jun",
+        man: true,
+        base: 11,
+        shape: Shape::Form {
+            t: 0.6,
+            heritage: 0.55,
+        },
+        own: &[
+            ("face_width", 0.3),
+            ("nose_bridge", -0.4),
+            ("nose_projection", -0.3),
+            ("nose_length", -0.3),
+            ("eye_depth", -0.5),
+            ("eye_tilt", 0.35),
+            ("brow_ridge", -0.4),
+            ("chin_width", -0.3),
+            ("face_length", -0.3),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.3,
+        stubble: 0.15,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Cut(Haircut::TexturedCrop),
+        hair_colour: [0.6, 0.05, 0.9],
+        top: [0.02, 0.7, 0.75],
+        groom: HIS,
+    },
+    CastMember {
+        name: "Alma",
+        man: false,
+        base: 0,
+        shape: Shape::Form {
+            t: 0.0,
+            heritage: 0.0,
+        },
+        own: &[],
+        sculpted_head: 1.0,
+        skin_tone: 0.36,
+        stubble: 0.0,
+        iris: IrisColour::Hazel,
+        hair: HairStyle::Long,
+        hair_colour: [0.95, 0.35, 0.01],
+        top: [0.25, 0.03, 0.9],
+        groom: HERS,
+    },
+    CastMember {
+        name: "Wren",
+        man: false,
+        base: 6,
+        shape: Shape::Form {
+            t: 1.0,
+            heritage: 0.0,
+        },
+        own: &[],
+        sculpted_head: 1.0,
+        skin_tone: 0.3,
+        stubble: 0.0,
+        iris: IrisColour::Blue,
+        hair: HairStyle::Bob,
+        hair_colour: [0.02, 0.8, 0.7],
+        top: [0.95, 0.15, 0.02],
+        groom: HERS,
+    },
+    CastMember {
+        name: "Dorian",
+        man: true,
+        base: 1,
+        shape: Shape::Form {
+            t: 0.0,
+            heritage: 0.0,
+        },
+        own: &[],
+        sculpted_head: 1.0,
+        skin_tone: 0.36,
+        stubble: 0.25,
+        iris: IrisColour::Hazel,
+        hair: HairStyle::Cut(Haircut::Flow),
+        hair_colour: [0.95, 0.05, 0.4],
+        top: [0.02, 0.7, 0.75],
+        groom: HIS,
+    },
+    CastMember {
+        name: "Ellis",
+        man: true,
+        base: 7,
+        shape: Shape::Form {
+            t: 1.0,
+            heritage: 0.0,
+        },
+        own: &[],
+        sculpted_head: 1.0,
+        skin_tone: 0.32,
+        stubble: 0.25,
+        iris: IrisColour::Blue,
+        hair: HairStyle::Cut(Haircut::SidePart),
+        hair_colour: [0.6, 0.9, 0.02],
+        top: [0.95, 0.05, 0.4],
+        groom: HIS,
+    },
+];
+
+/// Natural finish for the second generation; everyone adds their own brows.
+pub(crate) const BARE: Groom = Groom {
+    brows: 1.0,
+    flush: 0.8,
+    freckles: 0.2,
+    dark_roots: 0.9,
+    lids: 0.2,
+    age: 27.0,
+    bare: 1.0,
+    eye_shade: 0.75,
+    eyes: EyeShape::Almond,
+    ..PLAIN
+};
+
+/// [`BARE`] for men: a flatter, calmer opening.
+pub(crate) const BARE_MAN: Groom = Groom {
+    eyes: EyeShape::Level,
+    ..BARE
+};
+
+/// Brows from height, arch, drop, thickness and density.
+pub(crate) const fn brows(
+    height: f32,
+    arch: f32,
+    drop: f32,
+    thickness: f32,
+    density: f32,
+) -> Option<BrowShape> {
+    Some(BrowShape {
+        height,
+        arch,
+        drop,
+        thickness,
+        density,
+    })
+}
+
+/// The "real" set: the second true-to-life generation, each with their own
+/// features, brows and make-up.
+pub const REAL: [CastMember; 9] = [
+    CastMember {
+        name: "Nova",
+        man: false,
+        base: 0,
+        shape: Shape::Real {
+            t: 0.0,
+            heritage: 0.0,
+        },
+        own: &[("face_taper", 0.3)],
+        sculpted_head: 1.0,
+        skin_tone: 0.34,
+        stubble: 0.0,
+        iris: IrisColour::Hazel,
+        hair: HairStyle::Bob,
+        hair_colour: [0.02, 0.8, 0.7],
+        top: [0.95, 0.05, 0.4],
+        groom: Groom {
+            lips: 0.55,
+            bare: 0.35,
+            brow_shape: brows(1.40, 0.38, 0.12, 0.95, 0.85),
+            ..BARE
+        },
+    },
+    CastMember {
+        name: "Sky",
+        man: false,
+        base: 6,
+        shape: Shape::Real {
+            t: 1.0,
+            heritage: 0.35,
+        },
+        own: &[
+            ("face_length", 0.4),
+            ("cheek_line", -0.5),
+            ("nose_bridge", 0.35),
+            ("nose_hump", 0.4),
+            ("lip_fullness", -0.4),
+            ("jaw_width", -0.4),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.2,
+        stubble: 0.0,
+        iris: IrisColour::Blue,
+        hair: HairStyle::Long,
+        hair_colour: [0.95, 0.35, 0.01],
+        top: [0.25, 0.03, 0.9],
+        groom: Groom {
+            lips: 0.25,
+            bare: 0.7,
+            freckles: 0.9,
+            brow_shape: brows(1.50, 0.30, 0.2, 0.7, 0.6),
+            ..BARE
+        },
+    },
+    CastMember {
+        name: "Amara",
+        man: false,
+        base: 2,
+        shape: Shape::Real {
+            t: 0.3,
+            heritage: 0.85,
+        },
+        own: &[
+            ("lip_fullness", 0.9),
+            ("nose_width", 1.2),
+            ("nostril_flare", 0.9),
+            ("nose_tip_width", 0.8),
+            ("nose_bridge_width", 0.7),
+            ("nose_bridge", -0.7),
+            ("nose_length", -0.6),
+            ("nose_projection", -0.6),
+            ("cheekbone_width", 0.5),
+            ("face_taper", 0.4),
+            ("forehead_slope", 0.4),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.85,
+        stubble: 0.0,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Coily,
+        hair_colour: [0.95, 0.05, 0.6],
+        top: [0.6, 0.9, 0.02],
+        groom: Groom {
+            lips: 0.4,
+            bare: 0.5,
+            freckles: 0.1,
+            brow_shape: brows(1.45, 0.30, 0.35, 0.65, 0.9),
+            ..BARE
+        },
+    },
+    CastMember {
+        name: "Yuki",
+        man: false,
+        base: 10,
+        shape: Shape::Real {
+            t: 0.3,
+            heritage: 0.85,
+        },
+        own: &[
+            ("face_width", 0.5),
+            ("nose_bridge", -1.0),
+            ("nose_radix", -0.9),
+            ("nose_projection", -0.8),
+            ("nose_length", -0.7),
+            ("nose_tip_width", 0.4),
+            ("nose_hump", -0.4),
+            ("eye_depth", -0.7),
+            ("lid_hood", 0.8),
+            ("socket_hollow", -0.6),
+            ("face_length", -0.4),
+            ("cheek_front", 0.5),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.26,
+        stubble: 0.0,
+        iris: IrisColour::Brown,
+        hair: HairStyle::LongWavy,
+        hair_colour: [0.3, 0.05, 0.9],
+        top: [0.02, 0.8, 0.2],
+        groom: Groom {
+            lips: 0.35,
+            bare: 0.6,
+            freckles: 0.0,
+            brow_shape: brows(1.55, 0.15, 0.2, 0.6, 0.75),
+            ..BARE
+        },
+    },
+    // A soft, narrow chin under a full lower lip, and a slim jaw.
+    CastMember {
+        name: "Juno",
+        man: false,
+        base: 0,
+        shape: Shape::Real {
+            t: 0.4,
+            heritage: 0.0,
+        },
+        own: &[
+            ("chin_width", -0.25),
+            ("chin_crease", 0.2),
+            ("chin_under", -0.15),
+            ("jaw_width", -0.3),
+            ("jaw_corner", -0.25),
+            ("face_taper", 0.15),
+            ("cheek_fullness", 0.35),
+            ("cheekbone_width", -0.15),
+            ("nose_tip_up", 0.3),
+            ("nose_length", -0.25),
+            ("lip_fullness", 0.25),
+            ("neck_width", -0.3),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.28,
+        stubble: 0.0,
+        iris: IrisColour::Green,
+        hair: HairStyle::LongWavy,
+        hair_colour: [0.9, 0.04, 0.35],
+        top: [0.05, 0.75, 0.95],
+        groom: Groom {
+            lips: 0.45,
+            freckles: 0.35,
+            bare: 0.6,
+            brow_shape: brows(1.45, 0.35, 0.15, 0.75, 0.8),
+            ..BARE
+        },
+    },
+    CastMember {
+        name: "Luca",
+        man: true,
+        base: 1,
+        shape: Shape::Real {
+            t: 0.0,
+            heritage: 0.0,
+        },
+        own: &[("jaw_width", 0.5), ("nose_hump", 0.5), ("chin_side", 0.5)],
+        sculpted_head: 1.0,
+        skin_tone: 0.45,
+        stubble: 0.6,
+        iris: IrisColour::Hazel,
+        hair: HairStyle::Cut(Haircut::TexturedCrop),
+        hair_colour: [0.05, 0.8, 0.12],
+        top: [0.95, 0.1, 0.02],
+        groom: Groom {
+            brow_shape: brows(0.95, 0.20, 0.25, 0.85, 0.9),
+            ..BARE_MAN
+        },
+    },
+    CastMember {
+        name: "Finn",
+        man: true,
+        base: 7,
+        shape: Shape::Real {
+            t: 1.0,
+            heritage: 0.35,
+        },
+        own: &[
+            ("face_length", 0.4),
+            ("face_width", -0.5),
+            ("cheek_line", -0.6),
+            ("nose_tip_up", 0.4),
+            ("nose_width", -0.3),
+            ("jaw_width", -0.4),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.2,
+        stubble: 0.2,
+        iris: IrisColour::Blue,
+        hair: HairStyle::Cut(Haircut::CurlyTop),
+        hair_colour: [0.95, 0.4, 0.01],
+        top: [0.02, 0.45, 0.95],
+        groom: Groom {
+            freckles: 0.8,
+            age: 26.0,
+            brow_shape: brows(1.05, 0.25, 0.3, 0.65, 0.65),
+            ..BARE_MAN
+        },
+    },
+    CastMember {
+        name: "Kwame",
+        man: true,
+        base: 9,
+        shape: Shape::Real {
+            t: 0.2,
+            heritage: 0.85,
+        },
+        own: &[
+            ("nose_width", 1.3),
+            ("nostril_flare", 1.0),
+            ("nose_tip_width", 0.9),
+            ("nose_bridge_width", 0.8),
+            ("nose_bridge", -0.6),
+            ("nose_length", -0.6),
+            ("nose_projection", -0.5),
+            ("lip_fullness", 1.1),
+            ("cheekbone_width", 0.4),
+            ("forehead_slope", 0.4),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.92,
+        stubble: 0.4,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Coily,
+        hair_colour: [0.02, 0.25, 0.95],
+        top: [0.95, 0.75, 0.0],
+        groom: Groom {
+            freckles: 0.0,
+            brow_shape: brows(1.05, 0.20, 0.3, 0.75, 0.85),
+            ..BARE_MAN
+        },
+    },
+    CastMember {
+        name: "Ren",
+        man: true,
+        base: 11,
+        shape: Shape::Real {
+            t: 0.5,
+            heritage: 0.85,
+        },
+        own: &[
+            ("face_width", 0.5),
+            ("nose_bridge", -0.9),
+            ("nose_radix", -0.8),
+            ("nose_projection", -0.7),
+            ("nose_length", -0.5),
+            ("nose_hump", -0.4),
+            ("eye_depth", -0.7),
+            ("lid_hood", 0.8),
+            ("socket_hollow", -0.5),
+            ("brow_ridge", -0.6),
+            ("cheek_front", 0.5),
+            ("face_length", -0.3),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.28,
+        stubble: 0.1,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Cut(Haircut::SlickBack),
+        hair_colour: [0.6, 0.05, 0.9],
+        top: [0.02, 0.7, 0.75],
+        groom: Groom {
+            freckles: 0.0,
+            age: 29.0,
+            brow_shape: brows(1.10, 0.12, 0.25, 0.75, 0.75),
+            ..BARE_MAN
+        },
+    },
+];
+
+/// The named sets of ready people.
+pub static CAST_SETS: [(&str, &[CastMember]); 5] = [
+    ("cavepeople", &CAVEPEOPLE),
+    ("first real", &FIRST_REAL),
+    ("real", &REAL),
+    ("eighth wave", &EIGHTH_WAVE),
+    ("lifelike", &LIFELIKE),
+];
+
+/// Everyone in every set.
+pub fn all_cast() -> impl Iterator<Item = &'static CastMember> {
+    CAST_SETS.iter().flat_map(|(_, set)| set.iter())
+}
+
+/// Finds a cast member by name, ignoring case.
+#[must_use]
+pub fn cast_member(name: &str) -> Option<&'static CastMember> {
+    all_cast().find(|c| c.name.eq_ignore_ascii_case(name))
+}
+
+impl CastMember {
+    /// The whole face: learned head, CC0 share and sliders.
+    #[must_use]
+    pub fn face(&self) -> FormMix {
+        let ready = face_preset(self.base);
+        match self.shape {
+            Shape::Look(look, keep_base) => {
+                let mut sculpt = if keep_base {
+                    ready.sculpt
+                } else {
+                    FaceSculpt::default()
+                };
+                for &(name, v) in look.sliders.iter().chain(self.own) {
+                    sculpt.set(name, v);
+                }
+                FormMix {
+                    head: ready.head,
+                    sculpted_head: self.sculpted_head,
+                    sculpt,
+                    scan: None,
+                }
+            }
+            Shape::Own(form) => {
+                let mut mix = FormMix::of(form);
+                self.finish(&mut mix);
+                mix
+            }
+            Shape::Scan(form) => {
+                let mut mix = FormMix::scanned(form);
+                self.finish(&mut mix);
+                mix
+            }
+            Shape::Form { t, heritage } | Shape::Real { t, heritage } => {
+                let mut mix = if matches!(self.shape, Shape::Real { .. }) {
+                    FormMix::real(self.man, t)
+                } else {
+                    FormMix::new(self.man, t)
+                };
+                let mean = average_head(if self.man { 1.0 } else { 0.0 });
+                let mut apart = ready.head;
+                for (a, m) in apart.iter_mut().zip(mean) {
+                    *a -= m;
+                }
+                mix.add_face(&apart, &ready.sculpt, heritage);
+                self.finish(&mut mix);
+                mix
+            }
+        }
+    }
+
+    fn finish(&self, mix: &mut FormMix) {
+        for &(name, v) in self.own {
+            mix.add(name, v);
+        }
+        mix.sculpted_head *= self.sculpted_head;
+    }
+
+    /// Their own face when they do nothing in particular.
+    #[must_use]
+    pub fn resting_face(&self) -> RestingFace {
+        RestingFace::of(self.name.bytes().fold(17, |h: u64, b| h.wrapping_mul(31).wrapping_add(b.into())))
+    }
+
+    /// Settings for Persona's face rig, skin shader and portrait renderer. A
+    /// scanned face also needs [`FormMix::scan`] on the mesh
+    /// ([`crate::people_bridge::scan_face_offsets`]).
+    #[must_use]
+    pub fn params(&self) -> FaceParams {
+        let face = self.face();
+        FaceParams {
+            head: face.head,
+            sculpt: face.sculpt,
+            melanin: self.skin_tone,
+            stubble: self.stubble,
+            iris: self.iris,
+            hair: self.hair,
+            hair_colour: Vec3::from(self.hair_colour),
+            smile: 0.0,
+            brow_fullness: self.groom.brows,
+            lash_fullness: self.groom.lashes,
+            flush: self.groom.flush,
+            lip_colour: self.groom.lips,
+            bare: self.groom.bare,
+            brow_shape: self.groom.brow_shape,
+            eye_shade: self.groom.eye_shade * if self.man { 0.6 } else { 1.0 },
+            eye_shape: self.groom.eyes,
+            natural_lashes: self.groom.brow_shape.is_some(),
+            freckles: self.groom.freckles,
+            dark_roots: self.groom.dark_roots,
+            lid_rest: self.groom.lids,
+            age_years: self.groom.age,
+            ..face_preset(self.base)
+        }
+    }
+}
+
+/// A cast member as a posable game person.
+///
+/// # Errors
+/// As [`Person::new`].
+pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
+    let base = if c.man {
+        PersonRecipe::man(1, 1.79, 77.0)
+    } else {
+        PersonRecipe::woman(1, 1.68, 59.0)
+    };
+    let face = c.face();
+    let recipe = PersonRecipe {
+        face_variety: 0.0,
+        skin_tone: c.skin_tone,
+        sculpted_head: face.sculpted_head,
+        scan_face: if face.scan.is_some() { 1.0 } else { 0.0 },
+        ..base
+    };
+    let mut p = match &face.scan {
+        Some(scan) => Person::with_scan_face(&recipe, &scan[..])?,
+        None => Person::new(&recipe)?,
+    };
+    match c.shape {
+        Shape::Look(..) => sculpt_face(&mut p, &face.sculpt),
+        _ => face.apply(&mut p),
+    }
+    if c.groom.eyes != EyeShape::Round {
+        shape_eyes(&mut p, c.groom.eyes);
+    }
+    p.set_resting_face(c.resting_face());
+    p.outfit.top = c.top;
+    p.outfit.hair_color = c.hair_colour;
+    p.outfit.hair = match c.hair {
+        HairStyle::None | HairStyle::Buzz => Hair::Shaved,
+        HairStyle::Short | HairStyle::Bob => Hair::Short,
+        HairStyle::Long | HairStyle::LongWavy | HairStyle::Coily => Hair::Long,
+        HairStyle::Cut(c) => if c.is_long() { Hair::Long } else { Hair::Short },
+    };
+    Ok(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn look_sliders(c: &CastMember) -> &'static [(&'static str, f32)] {
+        match c.shape {
+            Shape::Look(l, _) => l.sliders,
+            Shape::Own(form) => form.sliders,
+            Shape::Scan(form) => form.sliders,
+            Shape::Form { .. } | Shape::Real { .. } => &[],
+        }
+    }
+
+    #[test]
+    fn every_cast_member_builds_with_known_sliders() {
+        for c in all_cast() {
+            for (name, _) in look_sliders(c).iter().chain(c.own) {
+                assert!(crate::SCULPT_CONTROLS.contains(name), "{}: {name}", c.name);
+            }
+            assert_eq!(
+                cast_member(&c.name.to_lowercase()).map(|m| m.name),
+                Some(c.name)
+            );
+            let p = cast_person(c).unwrap();
+            let skin = p.animate(foreplay_people::Motion::Idle, 0.0).unwrap();
+            assert!(skin.iter().flatten().all(|v| v.is_finite()), "{}", c.name);
+        }
+    }
+}

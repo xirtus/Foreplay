@@ -1,0 +1,12 @@
+RUN G3-r33-mhpkg-mc-tina-reference-20261221T1707Z
+START 2026-12-21T17:05:34Z
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.39s
+
+real 16.12
+user 2.75
+sys 0.94
+EXIT 0
+END 2026-12-21T17:05:50Z

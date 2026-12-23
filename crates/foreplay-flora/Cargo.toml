@@ -6,16 +6,21 @@ edition.workspace = true
 license = "MPL-2.0"
 
 [dependencies]
+foreplay-ir = { path = "../foreplay-ir" }
 bevy_math = { workspace = true }
 wgpu = { workspace = true }
 winit = { workspace = true }
 bytemuck = { workspace = true }
 pollster = { workspace = true }
 image = { workspace = true }
+parry3d = "0.31.1"
 gilrs = { workspace = true }
 foreplay-audio = { path = "../foreplay-audio" }
 foreplay-matsynth = { package = "matsynth", git = "https://github.com/xirtus/Matsynth", rev = "daf0bd23dbc0ae10b444f85f3fe440f231559944" }
 foreplay-core = { path = "../foreplay-core" }
+foreplay-ground = { path = "../foreplay-ground" }
+foreplay-quarry = { path = "../foreplay-quarry" }
+foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter" }
 
 [[bin]]
 name = "flora_forest"

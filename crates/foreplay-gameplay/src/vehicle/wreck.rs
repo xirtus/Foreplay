@@ -15,9 +15,9 @@
 //! speed, bumpers sag and drag. A panel that keeps hitting its stop hard, or
 //! flaps in a gale for long enough, tears off and tumbles as debris.
 
-use super::damage::{Attach, GlassState, Pane, PartKind, CRUSH_ZONE_COUNT};
+use super::damage::{Attach, CRUSH_ZONE_COUNT, GlassState, Pane, PartKind};
 use super::{Vehicle, VehicleEvent};
-use crate::math::{hash11, Digest, G};
+use crate::math::{Digest, G, hash11};
 use bevy_math::Vec3;
 
 pub const ENGINE_MAX: f32 = 1000.0;
@@ -37,7 +37,14 @@ pub struct Hinge {
 }
 
 /// Hinged panels in [`Vehicle::hinges`] order.
-pub const HINGED: [PartKind; 6] = [PartKind::Hood, PartKind::Trunk, PartKind::DoorLeft, PartKind::DoorRight, PartKind::BumperFront, PartKind::BumperRear];
+pub const HINGED: [PartKind; 6] = [
+    PartKind::Hood,
+    PartKind::Trunk,
+    PartKind::DoorLeft,
+    PartKind::DoorRight,
+    PartKind::BumperFront,
+    PartKind::BumperRear,
+];
 
 /// Opening limit per hinged panel.
 #[must_use]
@@ -72,10 +79,13 @@ impl Vehicle {
     pub(super) fn engine_hit(&mut self, local: Vec3, impulse: f32) {
         let nose = (local.z / self.spec.half_extents[2].max(0.1)).clamp(-1.0, 1.0);
         let k = if nose > 0.4 { 1.0 } else { 0.35 };
-        let loss = (impulse - super::damage::IMPACT_THRESHOLD).max(0.0) / 70.0 * k / self.spec.ram_resistance;
+        let loss = (impulse - super::damage::IMPACT_THRESHOLD).max(0.0) / 70.0 * k
+            / self.spec.ram_resistance;
         self.engine_health = (self.engine_health - loss).max(0.0);
         // a crushed engine bay cannot be healthier than the crush allows
-        self.engine_health = self.engine_health.min(ENGINE_MAX * (1.0 - self.damage.front_peak * 0.95));
+        self.engine_health = self
+            .engine_health
+            .min(ENGINE_MAX * (1.0 - self.damage.front_peak * 0.95));
     }
 
     /// A bullet (or any small projectile) hit at world point `p` travelling
@@ -87,18 +97,39 @@ impl Vehicle {
         let inv = self.rot.inverse();
         let local = inv * (p - self.pos);
         let local_in = (inv * dir).normalize_or(Vec3::NEG_Z);
+        // into a tyre: it hisses empty in half a minute, sooner with more holes
+        let (r, half) = (self.spec.wheel_radius_m, 0.5 * self.spec.wheel_width_m);
+        for (w, c) in self.wheels.iter().zip(&mut self.corners) {
+            let axle = self.rot * Vec3::X;
+            let out = p - w.hub;
+            let across = out.dot(axle);
+            let round = (out - axle * across).length();
+            if w.attached && !c.bare() && across.abs() < half + 0.03 && (c.rim_m..r + 0.03).contains(&round) {
+                c.leak += 0.08;
+                return;
+            }
+        }
         let [hx, hy, hz] = self.spec.half_extents;
         let bay = local.z > hz * 0.45 && local.y < hy * 0.9;
         self.engine_health = (self.engine_health - damage * if bay { 2.4 } else { 0.5 }).max(0.0);
         if self.damage.dents.len() >= 24 {
             self.damage.dents.remove(0);
         }
-        self.damage.dents.push(super::damage::Dent { at: local, dir: local_in, depth: 0.025, radius: 0.12 });
+        self.damage.dents.push(super::damage::Dent {
+            at: local,
+            dir: local_in,
+            depth: 0.025,
+            radius: 0.12,
+        });
         // glass: the pane the round went through
         let roof = hy + self.spec.cabin_height_m * 0.2;
         if local.y > roof * 0.75 {
             let pane = if local.x.abs() > hx * 0.8 {
-                if local.x > 0.0 { Pane::Left } else { Pane::Right }
+                if local.x > 0.0 {
+                    Pane::Left
+                } else {
+                    Pane::Right
+                }
             } else if local.z > 0.0 {
                 Pane::Windshield
             } else {
@@ -112,7 +143,8 @@ impl Vehicle {
                 }
                 GlassState::Cracked if damage > 20.0 => {
                     *g = GlassState::Shattered;
-                    self.events.push(VehicleEvent::GlassShattered { pane, pos: p });
+                    self.events
+                        .push(VehicleEvent::GlassShattered { pane, pos: p });
                 }
                 _ => {}
             }
@@ -179,7 +211,11 @@ impl Vehicle {
         self.events.push(VehicleEvent::Exploded { pos });
         let seed = self.tick.wrapping_mul(2_654_435_761);
         self.vel += Vec3::new(hash11(seed) * 2.0, 6.5, hash11(seed + 1) * 2.0);
-        self.ang += Vec3::new(hash11(seed + 2) * 2.5, hash11(seed + 3) * 1.0, hash11(seed + 4) * 2.5);
+        self.ang += Vec3::new(
+            hash11(seed + 2) * 2.5,
+            hash11(seed + 3) * 1.0,
+            hash11(seed + 4) * 2.5,
+        );
         // every panel goes, the glass blows out, the body balloons
         for z in 0..CRUSH_ZONE_COUNT {
             self.damage.zones[z] = (self.damage.zones[z] + 0.35).min(1.0);
@@ -227,7 +263,10 @@ impl Vehicle {
             let a = h.angle;
             let drive = match p {
                 // air gets under the lifted front edge; gravity shuts it
-                PartKind::Hood => 0.06 * q * (a + 0.12) * v_air.signum().max(0.0) - 0.8 * acc.y * a.cos() + 0.6 * acc.z,
+                PartKind::Hood => {
+                    0.06 * q * (a + 0.12) * v_air.signum().max(0.0) - 0.8 * acc.y * a.cos()
+                        + 0.6 * acc.z
+                }
                 PartKind::Trunk => -0.9 * acc.y * a.cos() + 0.5 * acc.z - 0.6 * acc.y.min(0.0),
                 // front-hinged doors: braking / cornering throws them open, airflow slams them
                 PartKind::DoorLeft => -1.2 * acc.z + 0.9 * acc.x - 0.004 * q * (a + 0.05),
@@ -248,7 +287,14 @@ impl Vehicle {
                 h.omega = -h.omega * 0.35;
             }
             // flapping in a gale / dragging along the road wears the hinge out
-            let gale = if matches!(p, PartKind::Hood | PartKind::BumperFront | PartKind::BumperRear) { ((q.sqrt() - 24.0) / 20.0).max(0.0) } else { ((q.sqrt() - 30.0) / 25.0).max(0.0) };
+            let gale = if matches!(
+                p,
+                PartKind::Hood | PartKind::BumperFront | PartKind::BumperRear
+            ) {
+                ((q.sqrt() - 24.0) / 20.0).max(0.0)
+            } else {
+                ((q.sqrt() - 30.0) / 25.0).max(0.0)
+            };
             h.fatigue += gale * (h.angle / max) * dt * 0.8;
             if h.fatigue >= 1.0 {
                 tear.push(p);
@@ -264,7 +310,9 @@ impl Vehicle {
 
     pub(super) fn digest_wreck(&self, d: &mut Digest) {
         d.f(self.engine_health);
-        d.f(f32::from(u8::from(self.burning) + 2 * u8::from(self.wrecked)));
+        d.f(f32::from(
+            u8::from(self.burning) + 2 * u8::from(self.wrecked),
+        ));
         for h in &self.hinges {
             d.f(h.angle);
             d.f(h.omega);

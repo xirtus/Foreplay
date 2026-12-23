@@ -1,5 +1,5 @@
 //! Island sea driven by the engine's 3-cascade JONSWAP IFFT ocean
-//! (`foreplay_render::ifft_ocean::IfftOceanGpu`).
+//! (`foreplay_render::neptune::ocean::IfftOceanGpu`).
 //!
 //! The solver is configured like Hyper's coastal sea (`hyper_land.rs`
 //! `coastal_ifft_config`) and sampled like FluxFluid v2 (`sample_ifft_disp`:
@@ -19,7 +19,7 @@ use crate::noise::{lerp, smoothstep};
 use bevy_math::{Vec2, Vec3};
 use foreplay_gameplay::waves::WaveSample;
 use foreplay_gameplay::SurfSet;
-use foreplay_render::ifft_ocean::{IfftCascadeParams, IfftGridSize, IfftOceanConfig, IfftOceanGpu};
+use foreplay_render::neptune::ocean::{IfftCascadeParams, IfftGridSize, IfftOceanConfig, IfftOceanGpu};
 use foreplay_render::ifft_ocean_cpu::IfftOceanCpuField;
 use std::sync::OnceLock;
 

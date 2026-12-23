@@ -7,7 +7,9 @@
 
 use foreplay_ir::{IrValue, NodeId};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+#[cfg(any(unix, windows))]
+use std::collections::BTreeSet;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -119,7 +121,10 @@ pub fn ir_value_to_json_compact(val: &IrValue) -> String {
 }
 
 /// Parses an `IrValue` from either standard JSON or enum-tagged JSON, guided by optional expected property type.
-pub fn parse_ir_value_from_json(json_str: &str, expected_type: Option<RustPropertyType>) -> IrValue {
+pub fn parse_ir_value_from_json(
+    json_str: &str,
+    expected_type: Option<RustPropertyType>,
+) -> IrValue {
     let trimmed = json_str.trim();
     if trimmed.is_empty() || trimmed == "null" {
         return IrValue::Nil;
@@ -250,10 +255,24 @@ pub struct ForeplayRustPluginVTable {
     pub on_init: Option<unsafe extern "C" fn(ctx: *mut RustScriptContext) -> i32>,
     pub on_ready: Option<unsafe extern "C" fn(ctx: *mut RustScriptContext) -> i32>,
     pub on_update: Option<unsafe extern "C" fn(ctx: *mut RustScriptContext, dt: f64) -> i32>,
-    pub on_physics_update: Option<unsafe extern "C" fn(ctx: *mut RustScriptContext, dt: f64) -> i32>,
+    pub on_physics_update:
+        Option<unsafe extern "C" fn(ctx: *mut RustScriptContext, dt: f64) -> i32>,
     pub on_unload: Option<unsafe extern "C" fn(ctx: *mut RustScriptContext) -> i32>,
-    pub get_property_json: Option<unsafe extern "C" fn(ctx: *const RustScriptContext, key: *const c_char, out_buf: *mut c_char, max_len: usize) -> i32>,
-    pub set_property_json: Option<unsafe extern "C" fn(ctx: *mut RustScriptContext, key: *const c_char, val_json: *const c_char) -> i32>,
+    pub get_property_json: Option<
+        unsafe extern "C" fn(
+            ctx: *const RustScriptContext,
+            key: *const c_char,
+            out_buf: *mut c_char,
+            max_len: usize,
+        ) -> i32,
+    >,
+    pub set_property_json: Option<
+        unsafe extern "C" fn(
+            ctx: *mut RustScriptContext,
+            key: *const c_char,
+            val_json: *const c_char,
+        ) -> i32,
+    >,
 }
 
 // SAFETY: ForeplayRustPluginVTable contains raw function pointers intended for static export across C-ABI.
@@ -286,8 +305,12 @@ pub struct MigrationReport {
 pub enum RustHotReloadError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    #[cfg(any(unix, windows))]
     #[error("dynamic library loading error: {0}")]
     LibLoading(#[from] libloading::Error),
+    #[cfg(not(any(unix, windows)))]
+    #[error("native dynamic library compilation and loading are unsupported on this target")]
+    UnsupportedPlatform,
     #[error("ABI mismatch: expected {expected}, found {actual}")]
     AbiMismatch { expected: u32, actual: u32 },
     #[error("entry symbol '{name}' not found: {details}")]
@@ -320,9 +343,11 @@ pub struct PluginInstance {
 #[derive(Debug)]
 pub struct RustHotReloadHost {
     plugin_name: String,
+    #[cfg(any(unix, windows))]
     temp_dir: PathBuf,
     generation: u64,
     active_shadow_path: Option<PathBuf>,
+    #[cfg(any(unix, windows))]
     library: Option<libloading::Library>,
     vtable: Option<ForeplayRustPluginVTable>,
     schemas: Vec<ParsedPropertySchema>,
@@ -334,12 +359,15 @@ impl RustHotReloadHost {
     /// Creates a new hot-reload host for the given plugin name.
     pub fn new(plugin_name: impl Into<String>, temp_dir: Option<PathBuf>) -> Self {
         let name = plugin_name.into();
-        let dir = temp_dir.unwrap_or_else(std::env::temp_dir);
+        #[cfg(not(any(unix, windows)))]
+        drop(temp_dir);
         Self {
             plugin_name: name,
-            temp_dir: dir,
+            #[cfg(any(unix, windows))]
+            temp_dir: temp_dir.unwrap_or_else(std::env::temp_dir),
             generation: 0,
             active_shadow_path: None,
+            #[cfg(any(unix, windows))]
             library: None,
             vtable: None,
             schemas: Vec::new(),
@@ -408,7 +436,9 @@ impl RustHotReloadHost {
             if let Some(set_prop) = vtable.set_property_json {
                 for (k, v) in &instance.properties {
                     let json_str = ir_value_to_json_compact(v);
-                    if let (Ok(c_key), Ok(c_val)) = (CString::new(k.as_str()), CString::new(json_str)) {
+                    if let (Ok(c_key), Ok(c_val)) =
+                        (CString::new(k.as_str()), CString::new(json_str))
+                    {
                         // SAFETY: Passing valid null-terminated strings and context to set_property_json.
                         unsafe {
                             let _ = set_prop(&mut instance.context, c_key.as_ptr(), c_val.as_ptr());
@@ -446,6 +476,7 @@ impl RustHotReloadHost {
     /// Copies the artifact to a unique generation-stamped shadow file, snapshots
     /// active instance properties, unloads generation N, loads generation N + 1,
     /// performs state-preserving schema migration, and re-initializes instances.
+    #[cfg(any(unix, windows))]
     pub fn load_from_path(
         &mut self,
         source_dylib_path: &Path,
@@ -564,7 +595,9 @@ impl RustHotReloadHost {
             if let Some(set_prop) = vtable.set_property_json {
                 for (k, v) in &instance.properties {
                     let json_str = ir_value_to_json_compact(v);
-                    if let (Ok(c_key), Ok(c_val)) = (CString::new(k.as_str()), CString::new(json_str)) {
+                    if let (Ok(c_key), Ok(c_val)) =
+                        (CString::new(k.as_str()), CString::new(json_str))
+                    {
                         // SAFETY: Passing migrated property name and JSON value to plugin vtable.
                         unsafe {
                             let _ = set_prop(&mut instance.context, c_key.as_ptr(), c_val.as_ptr());
@@ -585,6 +618,15 @@ impl RustHotReloadHost {
         self.active_shadow_path = Some(shadow_path);
 
         Ok(report)
+    }
+
+    /// Reports that native dynamic library loading is unsupported on this target.
+    #[cfg(not(any(unix, windows)))]
+    pub fn load_from_path(
+        &mut self,
+        _source_dylib_path: &Path,
+    ) -> Result<MigrationReport, RustHotReloadError> {
+        Err(RustHotReloadError::UnsupportedPlatform)
     }
 
     /// Queries the current value of an exported property.
@@ -608,7 +650,11 @@ impl RustHotReloadHost {
                 // SAFETY: Buffer contains null-terminated JSON written by plugin.
                 let cstr = unsafe { CStr::from_ptr(buf.as_ptr() as *const c_char) };
                 if let Ok(json_str) = cstr.to_str() {
-                    let expected_type = self.schemas.iter().find(|s| s.name == key).map(|s| s.prop_type);
+                    let expected_type = self
+                        .schemas
+                        .iter()
+                        .find(|s| s.name == key)
+                        .map(|s| s.prop_type);
                     return Some(parse_ir_value_from_json(json_str, expected_type));
                 }
             }
@@ -635,9 +681,8 @@ impl RustHotReloadHost {
             let json_str = ir_value_to_json_compact(&value);
             if let Ok(c_val) = CString::new(json_str) {
                 // SAFETY: Calling set_property_json on live instance context.
-                let res = unsafe {
-                    set_prop(&mut instance.context, c_key.as_ptr(), c_val.as_ptr())
-                };
+                let res =
+                    unsafe { set_prop(&mut instance.context, c_key.as_ptr(), c_val.as_ptr()) };
                 if res != 0 {
                     return Err(RustHotReloadError::PropertyError(format!(
                         "plugin rejected property '{key}' with code {res}"
@@ -697,6 +742,7 @@ impl RustHotReloadHost {
         Ok(())
     }
 
+    #[cfg(any(unix, windows))]
     fn snapshot_instances_from_vtable(&mut self) {
         let Some(vtable) = self.vtable else {
             return;
@@ -723,7 +769,11 @@ impl RustHotReloadHost {
                         // SAFETY: Buffer contains null-terminated JSON written by plugin.
                         let cstr = unsafe { CStr::from_ptr(buf.as_ptr() as *const c_char) };
                         if let Ok(json_str) = cstr.to_str() {
-                            let expected_type = self.schemas.iter().find(|s| s.name == key).map(|s| s.prop_type);
+                            let expected_type = self
+                                .schemas
+                                .iter()
+                                .find(|s| s.name == key)
+                                .map(|s| s.prop_type);
                             let val = parse_ir_value_from_json(json_str, expected_type);
                             instance.properties.insert(key, val);
                         }
@@ -733,6 +783,7 @@ impl RustHotReloadHost {
         }
     }
 
+    #[cfg(any(unix, windows))]
     fn unload_active_plugin(&mut self) {
         if let Some(vtable) = self.vtable
             && let Some(on_unload) = vtable.on_unload
@@ -755,6 +806,7 @@ impl RustHotReloadHost {
     }
 }
 
+#[cfg(any(unix, windows))]
 impl Drop for RustHotReloadHost {
     fn drop(&mut self) {
         self.unload_active_plugin();
@@ -762,6 +814,7 @@ impl Drop for RustHotReloadHost {
 }
 
 /// Helper to parse schemas from a C-ABI descriptor.
+#[cfg(any(unix, windows))]
 fn parse_descriptor_schemas(
     desc: &RustPluginDescriptor,
 ) -> Result<Vec<ParsedPropertySchema>, RustHotReloadError> {
@@ -784,7 +837,8 @@ fn parse_descriptor_schemas(
             ))
         })?;
         // SAFETY: raw_schema.default_json is null-terminated C string if valid descriptor.
-        let default_json = unsafe { c_str_to_string(raw_schema.default_json) }.unwrap_or_else(|| "null".into());
+        let default_json =
+            unsafe { c_str_to_string(raw_schema.default_json) }.unwrap_or_else(|| "null".into());
         let default_value = parse_ir_value_from_json(&default_json, Some(prop_type));
 
         schemas.push(ParsedPropertySchema {
@@ -885,6 +939,7 @@ unsafe impl Sync for ForeplayRustPluginVTable {}
 /// Compiles standalone Rust plugin source code into a native dynamic library (`.dylib`/`.so`/`.dll`).
 ///
 /// Invokes `rustc --edition 2024 --crate-type cdylib -O` to produce an optimized native binary.
+#[cfg(any(unix, windows))]
 pub fn compile_rust_plugin_source_to_cdylib(
     rust_src: &str,
     out_dir: &Path,
@@ -925,4 +980,14 @@ pub fn compile_rust_plugin_source_to_cdylib(
     }
 
     Ok(dylib_path)
+}
+
+/// Reports that compiling a native dynamic library is unsupported on this target.
+#[cfg(not(any(unix, windows)))]
+pub fn compile_rust_plugin_source_to_cdylib(
+    _rust_src: &str,
+    _out_dir: &Path,
+    _crate_name: &str,
+) -> Result<PathBuf, RustHotReloadError> {
+    Err(RustHotReloadError::UnsupportedPlatform)
 }

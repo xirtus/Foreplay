@@ -255,9 +255,13 @@ pub fn evaluate_analytic_pbr(
             // Anisotropic vertical grain along Y.
             let bark_coord = Vec3::new(p.x * 3.2, p.y * 0.35, p.z * 3.2);
             let ridge_noise = fbm_3d(bark_coord);
-            let furrow = ((p.x * 9.0 + p.z * 9.0 + ridge_noise * 5.0).sin() * 0.5 + 0.5)
-                .clamp(0.0, 1.0);
-            let albedo = lerp_rgb([0.14, 0.09, 0.06], [0.34, 0.24, 0.15], furrow * 0.7 + ridge_noise * 0.3);
+            let furrow =
+                ((p.x * 9.0 + p.z * 9.0 + ridge_noise * 5.0).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+            let albedo = lerp_rgb(
+                [0.14, 0.09, 0.06],
+                [0.34, 0.24, 0.15],
+                furrow * 0.7 + ridge_noise * 0.3,
+            );
             let roughness = (0.82 + (1.0 - furrow) * 0.15).clamp(0.04, 1.0);
             (albedo, roughness, 0.0)
         }
@@ -313,13 +317,15 @@ pub fn evaluate_analytic_pbr(
 
 /// Evaluates a Tier 2 far-field material using a single 4-band (L0 + L1) spherical-harmonic
 /// dot product per channel (`0` texture fetches, `0` VRAM).
-pub fn evaluate_vertex_sh_pbr(
-    preset: AnalyticMaterialPreset,
-    normal: Vec3,
-) -> AnalyticPbrOutput {
+pub fn evaluate_vertex_sh_pbr(preset: AnalyticMaterialPreset, normal: Vec3) -> AnalyticPbrOutput {
     let n = sanitize_unit(normal, Vec3::Y);
     // 4-band real spherical harmonics basis (L0 + L1: [1, n.y, n.z, n.x]).
-    let sh_basis = [0.886_227_f32, 1.023_326_f32 * n.y, 1.023_326_f32 * n.z, 1.023_326_f32 * n.x];
+    let sh_basis = [
+        0.886_227_f32,
+        1.023_326_f32 * n.y,
+        1.023_326_f32 * n.z,
+        1.023_326_f32 * n.x,
+    ];
 
     // Pre-integrated 4-band SH coefficients (L0 ambient + L1 directional sky/bounce) per preset.
     let (sh_r, sh_g, sh_b, roughness, metalness): ([f32; 4], [f32; 4], [f32; 4], f32, f32) =
@@ -477,54 +483,52 @@ impl OctahedralImpostorAtlas {
         self.source_mesh_triangles as f32 / self.impostor_triangles.max(1) as f32
     }
 
-    /// Encodes any 3D view direction into normalized full-sphere octahedral UV coordinates
-    /// in `[0.0, 1.0]^2` (Cigolle et al., 2014).
+    /// Encodes any 3D view direction into normalized Y-up full-sphere octahedral UV coordinates
+    /// in `[0.0, 1.0]^2` (matching `foreplay_polyamour::qem_impostor_baker` engine-wide).
     pub fn encode_octahedral_uv(view_dir: Vec3) -> [f32; 2] {
-        let d = sanitize_unit(view_dir, Vec3::Z);
-        let l1 = d.x.abs() + d.y.abs() + d.z.abs();
-        let inv_l1 = if l1 > 1e-12 { 1.0 / l1 } else { 1.0 };
-        let mut ox = d.x * inv_l1;
-        let mut oy = d.y * inv_l1;
+        let d = sanitize_unit(view_dir, Vec3::Y);
+        let l1 = (d.x.abs() + d.y.abs() + d.z.abs()).max(1e-12);
+        let mut ox = d.x / l1;
+        let mut oz = d.z / l1;
 
-        if d.z < 0.0 {
+        if d.y < 0.0 {
             let sign_x = if ox >= 0.0 { 1.0 } else { -1.0 };
-            let sign_y = if oy >= 0.0 { 1.0 } else { -1.0 };
-            let folded_x = (1.0 - oy.abs()) * sign_x;
-            let folded_y = (1.0 - ox.abs()) * sign_y;
+            let sign_z = if oz >= 0.0 { 1.0 } else { -1.0 };
+            let folded_x = (1.0 - oz.abs()) * sign_x;
+            let folded_z = (1.0 - ox.abs()) * sign_z;
             ox = folded_x;
-            oy = folded_y;
+            oz = folded_z;
         }
 
         [
             (ox * 0.5 + 0.5).clamp(0.0, 1.0),
-            (oy * 0.5 + 0.5).clamp(0.0, 1.0),
+            (oz * 0.5 + 0.5).clamp(0.0, 1.0),
         ]
     }
 
-    /// Decodes normalized octahedral UV coordinates in `[0.0, 1.0]^2` back into a unit 3D direction.
+    /// Decodes normalized Y-up octahedral UV coordinates in `[0.0, 1.0]^2` back into a unit 3D direction.
     pub fn decode_octahedral_uv(uv: [f32; 2]) -> Vec3 {
-        let mut x = uv[0].clamp(0.0, 1.0) * 2.0 - 1.0;
-        let mut y = uv[1].clamp(0.0, 1.0) * 2.0 - 1.0;
-        let z = 1.0 - x.abs() - y.abs();
-        if z < 0.0 {
-            let sign_x = if x >= 0.0 { 1.0 } else { -1.0 };
-            let sign_y = if y >= 0.0 { 1.0 } else { -1.0 };
-            let old_x = x;
-            x = (1.0 - y.abs()) * sign_x;
-            y = (1.0 - old_x.abs()) * sign_y;
+        let mut ox = uv[0].clamp(0.0, 1.0) * 2.0 - 1.0;
+        let mut oz = uv[1].clamp(0.0, 1.0) * 2.0 - 1.0;
+        let oy = 1.0 - ox.abs() - oz.abs();
+        if oy < 0.0 {
+            let sign_x = if ox >= 0.0 { 1.0 } else { -1.0 };
+            let sign_z = if oz >= 0.0 { 1.0 } else { -1.0 };
+            let old_x = ox;
+            ox = (1.0 - oz.abs()) * sign_x;
+            oz = (1.0 - old_x.abs()) * sign_z;
         }
-        sanitize_unit(Vec3::new(x, y, z), Vec3::Z)
+        sanitize_unit(Vec3::new(ox, oy, oz), Vec3::Y)
     }
 
-    /// Maps a 3D view direction to its octahedral atlas cell, UV rectangle, bilinear neighbor
-    /// weights, and triangle reduction factor.
-    pub fn sample_direction(&self, view_dir: Vec3) -> OctahedralSample {
+    /// Returns 3-sample barycentric octahedral triangle cells and weights summing to `1.0`
+    /// (matching `BakedOctahedralImpostorSheet::sample_impostor_triplanar_octahedral`).
+    #[must_use]
+    pub fn sample_triplanar_barycentric(&self, view_dir: Vec3) -> ([[u8; 2]; 3], [f32; 3]) {
         let n = self.grid_size.max(1);
-        let n_f = f32::from(n);
         let max_idx = n - 1;
         let oct_uv = Self::encode_octahedral_uv(view_dir);
 
-        // Continuous grid coordinate in [0, n - 1] for bilinear neighbor lookup.
         let gx = oct_uv[0] * f32::from(max_idx);
         let gy = oct_uv[1] * f32::from(max_idx);
 
@@ -536,10 +540,32 @@ impl OctahedralImpostorAtlas {
         let fx = (gx - f32::from(x0)).clamp(0.0, 1.0);
         let fy = (gy - f32::from(y0)).clamp(0.0, 1.0);
 
-        let w00 = (1.0 - fx) * (1.0 - fy);
-        let w10 = fx * (1.0 - fy);
-        let w01 = (1.0 - fx) * fy;
-        let w11 = fx * fy;
+        if fx + fy <= 1.0 {
+            (
+                [[x0, y0], [x1, y0], [x0, y1]],
+                [(1.0 - fx - fy).max(0.0), fx, fy],
+            )
+        } else {
+            (
+                [[x1, y1], [x1, y0], [x0, y1]],
+                [
+                    (fx + fy - 1.0).max(0.0),
+                    (1.0 - fy).max(0.0),
+                    (1.0 - fx).max(0.0),
+                ],
+            )
+        }
+    }
+
+    /// Maps a 3D view direction to its Y-up octahedral atlas cell, UV rectangle, 3-sample
+    /// barycentric neighbor weights, and triangle reduction factor.
+    pub fn sample_direction(&self, view_dir: Vec3) -> OctahedralSample {
+        let n = self.grid_size.max(1);
+        let n_f = f32::from(n);
+        let max_idx = n - 1;
+        let oct_uv = Self::encode_octahedral_uv(view_dir);
+
+        let (tri_cells, tri_weights) = self.sample_triplanar_barycentric(view_dir);
 
         // Primary nearest cell in [0..n-1].
         let cell_x = ((oct_uv[0] * n_f).floor() as u8).min(max_idx);
@@ -556,8 +582,8 @@ impl OctahedralImpostorAtlas {
             cell_xy: [cell_x, cell_y],
             uv_min,
             uv_max,
-            blend_weights: [w00, w10, w01, w11],
-            neighbor_cells: [[x0, y0], [x1, y0], [x0, y1], [x1, y1]],
+            blend_weights: [tri_weights[0], tri_weights[1], tri_weights[2], 0.0],
+            neighbor_cells: [tri_cells[0], tri_cells[1], tri_cells[2], tri_cells[0]],
             triangle_reduction_vs_mesh: self.triangle_reduction_ratio(),
         }
     }
@@ -755,7 +781,10 @@ mod tests {
     #[test]
     fn tier_selection_and_zero_texture_fetches_for_analytic_pbr() {
         assert_eq!(select_material_tier(0.0), MathMaterialTier::Tier0NeuralFntc);
-        assert_eq!(select_material_tier(34.9), MathMaterialTier::Tier0NeuralFntc);
+        assert_eq!(
+            select_material_tier(34.9),
+            MathMaterialTier::Tier0NeuralFntc
+        );
         assert_eq!(
             select_material_tier(35.0),
             MathMaterialTier::Tier1AnalyticAluPbr
@@ -868,13 +897,25 @@ mod tests {
                 "roundtrip mismatch for {dir:?}: got {decoded:?}"
             );
         }
+
+        // Verify Y-up pole & 3-sample barycentric convention matching qem_impostor_baker.
+        let top_uv = OctahedralImpostorAtlas::encode_octahedral_uv(Vec3::Y);
+        assert!((top_uv[0] - 0.5).abs() < 1e-6 && (top_uv[1] - 0.5).abs() < 1e-6);
+        let sample = atlas.sample_direction(Vec3::new(0.4, 0.7, -0.55));
+        assert_eq!(sample.blend_weights[3], 0.0);
+        let (cells, weights) = atlas.sample_triplanar_barycentric(Vec3::new(0.4, 0.7, -0.55));
+        assert_eq!(cells[0], sample.neighbor_cells[0]);
+        assert!((weights.iter().sum::<f32>() - 1.0).abs() < 1e-5);
     }
 
     #[test]
     fn palette_indexed_material_table_256_roundtrip() {
         let mut table = PaletteIndexedMaterialTable::new();
         assert_eq!(table.entries().len(), 256);
-        assert_eq!(table.as_bytes().len(), 256 * std::mem::size_of::<PaletteMaterialEntry>());
+        assert_eq!(
+            table.as_bytes().len(),
+            256 * std::mem::size_of::<PaletteMaterialEntry>()
+        );
         assert!((table.memory_savings_ratio() - 32.0).abs() < 1e-5);
         assert!((table.memory_savings_ratio_vs(16) - 16.0).abs() < 1e-5);
         assert!((table.memory_savings_ratio_vs(64) - 64.0).abs() < 1e-5);
@@ -908,7 +949,10 @@ mod tests {
         let mut scheduler = CheckerboardTemporalScheduler::new(0);
         assert!((scheduler.speedup_factor() - 4.0).abs() < 1e-5);
         assert!((scheduler.frame_coverage_fraction() - 0.25).abs() < 1e-5);
-        assert_eq!(CheckerboardTemporalScheduler::tile_dispatch_dims(W, H), (16, 12));
+        assert_eq!(
+            CheckerboardTemporalScheduler::tile_dispatch_dims(W, H),
+            (16, 12)
+        );
 
         let mut hit_counts = vec![0u32; TOTAL];
         for _ in 0..4 {

@@ -1290,7 +1290,10 @@ impl EnemyStep {
     ) -> bool {
         if !enemy_hurtbox_radius.is_finite()
             || enemy_hurtbox_radius < 0.0
-            || player_pos.iter().chain(enemy_pos.iter()).any(|v| !v.is_finite())
+            || player_pos
+                .iter()
+                .chain(enemy_pos.iter())
+                .any(|v| !v.is_finite())
         {
             return false;
         }
@@ -1668,10 +1671,12 @@ impl SharpnessAndHitlag {
         let attacker_boost = if is_weakspot { 1.25 } else { 1.0 };
         let defender_scale = if is_weakspot { 0.75 } else { 0.50 };
 
-        let attacker_hitlag_ticks =
-            (base_lag * mv_scale * hz_scale * attacker_boost).round().clamp(1.0, 14.0) as u32;
-        let defender_hitlag_ticks =
-            (base_lag * mv_scale * hz_scale * defender_scale).round().clamp(1.0, 10.0) as u32;
+        let attacker_hitlag_ticks = (base_lag * mv_scale * hz_scale * attacker_boost)
+            .round()
+            .clamp(1.0, 14.0) as u32;
+        let defender_hitlag_ticks = (base_lag * mv_scale * hz_scale * defender_scale)
+            .round()
+            .clamp(1.0, 10.0) as u32;
 
         SharpnessHitEvaluation {
             outcome: HitOutcome::CleanHit { is_weakspot },
@@ -1753,8 +1758,7 @@ impl ResourcePool {
             } else {
                 0.0
             },
-            sprint_drain_per_sec: if sprint_drain_per_sec.is_finite()
-                && sprint_drain_per_sec >= 0.0
+            sprint_drain_per_sec: if sprint_drain_per_sec.is_finite() && sprint_drain_per_sec >= 0.0
             {
                 sprint_drain_per_sec
             } else {
@@ -2028,7 +2032,10 @@ mod tests {
         assert!((riposte_dmg - 50.0).abs() < 1e-9);
         assert!((attacker.hp - 70.0).abs() < 1e-9);
         assert!(!attacker.posture.is_posture_broken());
-        assert_eq!(attacker.receive_riposte(50.0), Err(DuelError::NotPostureBroken));
+        assert_eq!(
+            attacker.receive_riposte(50.0),
+            Err(DuelError::NotPostureBroken)
+        );
 
         // 2. Late block outside deflect window (elapsed = 6 >= 5).
         defender.posture.start_guard();
@@ -2051,11 +2058,7 @@ mod tests {
 
     #[test]
     fn multi_part_giant_boss_break_increases_stagger_multiplier() {
-        let mut boss = DuelState::new(
-            1000.0,
-            AtbGauge::default(),
-            PostureState::new(200.0, 4, 45),
-        );
+        let mut boss = DuelState::new(1000.0, AtbGauge::default(), PostureState::new(200.0, 4, 45));
         boss.add_boss_part(BossPart::new("left_leg", 100.0, 0.5));
         boss.add_boss_part(BossPart::new("horn", 150.0, 0.75));
         assert!((boss.stagger_multiplier() - 1.0).abs() < 1e-9);
@@ -2088,7 +2091,10 @@ mod tests {
     fn resource_pool_rejects_negative_nan_and_infinite_costs() {
         let mut pool = ResourcePool::new(100.0, 15.0, 20.0, 1.0);
 
-        assert_eq!(pool.consume(-10.0), Err(ResourcePoolError::InvalidCost(-10.0)));
+        assert_eq!(
+            pool.consume(-10.0),
+            Err(ResourcePoolError::InvalidCost(-10.0))
+        );
         assert!(matches!(
             pool.consume(f64::NAN),
             Err(ResourcePoolError::InvalidCost(v)) if v.is_nan()
@@ -2179,12 +2185,8 @@ mod tests {
 
     #[test]
     fn fromsoftware_poise_hyperarmor_flinch_vs_break_and_delayed_regen() {
-        let mut poise = PoiseAndHyperarmor::new(60.0, 10, 5.0).with_hyperarmor(
-            Some((4, 20)),
-            2.0,
-            0.5,
-            10.0,
-        );
+        let mut poise =
+            PoiseAndHyperarmor::new(60.0, 10, 5.0).with_hyperarmor(Some((4, 20)), 2.0, 0.5, 10.0);
         poise.poise_break_excess_threshold = 25.0;
 
         // 1. Light hit absorbed by passive poise without flinching.
@@ -2294,7 +2296,9 @@ mod tests {
             locked_on: false,
             move_input: free_vec,
         });
-        let cmd = release_out.dodge_triggered.expect("tap-on-release should fire dodge");
+        let cmd = release_out
+            .dodge_triggered
+            .expect("tap-on-release should fire dodge");
         assert_eq!(cmd.style, DodgeStyle::OmniRoll);
         assert_eq!(cmd.quantized_octant, None);
         assert!((cmd.direction[0] - 0.6).abs() < 1e-9);
@@ -2427,16 +2431,18 @@ mod tests {
         assert!(enemy_step.double_jump_available);
         assert!(enemy_step.air_dash_available);
         assert_eq!(enemy_step.air_combo_count, 0);
-        assert!(asc
-            .effective_tags()
-            .has_tag(&crate::GameplayTag::new("State.Invulnerable")));
+        assert!(
+            asc.effective_tags()
+                .has_tag(&crate::GameplayTag::new("State.Invulnerable"))
+        );
 
         for _ in 0..6 {
             asc.step_tick();
         }
-        assert!(!asc
-            .effective_tags()
-            .has_tag(&crate::GameplayTag::new("State.Invulnerable")));
+        assert!(
+            !asc.effective_tags()
+                .has_tag(&crate::GameplayTag::new("State.Invulnerable"))
+        );
 
         // Second step succeeds (max_chain = 2), third step in same airtime is blocked until grounded!
         assert!(enemy_step.try_enemy_step(true, Some(&mut asc)).is_some());

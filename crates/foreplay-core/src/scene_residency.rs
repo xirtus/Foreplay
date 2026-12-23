@@ -345,7 +345,7 @@ mod tests {
             (
                 Variant {
                     pipeline: 4,
-                    mirrored: p.color % 2 == 0,
+                    mirrored: p.color.is_multiple_of(2),
                 },
                 match p.color {
                     0 | 16 => Handling::Ordered(-(p.color as i64)),

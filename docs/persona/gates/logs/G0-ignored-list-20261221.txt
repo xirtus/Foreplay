@@ -1,0 +1,7 @@
+garment_contact::tests::player_121_frame_overlap_receipt_matches_recorded_blender_receipt: test
+garment_contact::tests::player_frame_metrics_match_recorded_blender_receipt: test
+garment_fit::tests::g1_derivative_player_capture_round_trip: test
+garment_fit::tests::rest_fit_solver_training_gate_and_held_out_audit: test
+garment_sim::tests::garment_sim_player_playback_capture_gate: test
+garment_sim::tests::garment_sim_tina_clip_probe: test
+garment_sim::tests::garment_sim_tina_static_settle_probe: test

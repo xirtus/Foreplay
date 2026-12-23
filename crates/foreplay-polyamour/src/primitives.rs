@@ -61,7 +61,8 @@ pub fn primitive_plane(size: f32) -> PolyMesh {
     mesh
 }
 
-/// Creates a subdivided grid in the XZ plane.
+/// Creates a subdivided grid in the XZ plane, facing +Y with the UV layout of
+/// [`primitive_plane`].
 pub fn primitive_grid(
     size_x: f32,
     size_z: f32,
@@ -99,11 +100,11 @@ pub fn primitive_grid(
 
             let u0 = c as f32 / sub_x as f32;
             let u1 = (c + 1) as f32 / sub_x as f32;
-            let v0 = r as f32 / sub_z as f32;
-            let v1 = (r + 1) as f32 / sub_z as f32;
+            let v0 = 1.0 - r as f32 / sub_z as f32;
+            let v1 = 1.0 - (r + 1) as f32 / sub_z as f32;
 
-            let uvs = vec![[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
-            mesh.add_face(vec![i00, i10, i11, i01], uvs, false, 0);
+            let uvs = vec![[u0, v0], [u0, v1], [u1, v1], [u1, v0]];
+            mesh.add_face(vec![i00, i01, i11, i10], uvs, false, 0);
         }
     }
 
@@ -141,8 +142,12 @@ pub fn primitive_uv_sphere(radius: f32, segments: u32, rings: u32) -> PolyMesh {
         let next_s = (s + 1) % segs;
         let v1 = 1 + s;
         let v2 = 1 + next_s;
-        let uvs = vec![[0.5, 1.0], [s as f32 / segs as f32, 1.0 - 1.0 / num_rings as f32], [next_s as f32 / segs as f32, 1.0 - 1.0 / num_rings as f32]];
-        mesh.add_face(vec![north_idx, v1, v2], uvs, true, 0);
+        let uvs = vec![
+            [0.5, 1.0],
+            [next_s as f32 / segs as f32, 1.0 - 1.0 / num_rings as f32],
+            [s as f32 / segs as f32, 1.0 - 1.0 / num_rings as f32],
+        ];
+        mesh.add_face(vec![north_idx, v2, v1], uvs, true, 0);
     }
 
     // Intermediate quad rings
@@ -176,8 +181,12 @@ pub fn primitive_uv_sphere(radius: f32, segments: u32, rings: u32) -> PolyMesh {
         let next_s = (s + 1) % segs;
         let v1 = last_ring + next_s;
         let v2 = last_ring + s;
-        let uvs = vec![[0.5, 0.0], [next_s as f32 / segs as f32, 1.0 / num_rings as f32], [s as f32 / segs as f32, 1.0 / num_rings as f32]];
-        mesh.add_face(vec![south_idx, v1, v2], uvs, true, 0);
+        let uvs = vec![
+            [0.5, 0.0],
+            [s as f32 / segs as f32, 1.0 / num_rings as f32],
+            [next_s as f32 / segs as f32, 1.0 / num_rings as f32],
+        ];
+        mesh.add_face(vec![south_idx, v2, v1], uvs, true, 0);
     }
 
     mesh
@@ -417,8 +426,8 @@ pub fn primitive_torus(
             let v1 = (j + 1) as f32 / n_segs as f32;
 
             mesh.add_face(
-                vec![v00, v10, v11, v01],
-                vec![[u0, v0], [u1, v0], [u1, v1], [u0, v1]],
+                vec![v00, v01, v11, v10],
+                vec![[u0, v0], [u0, v1], [u1, v1], [u1, v0]],
                 true,
                 0,
             );

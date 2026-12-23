@@ -280,8 +280,20 @@ pub struct GrindSpline {
 impl GrindSpline {
     /// Construct a new grindable rail or ledge segment.
     #[must_use]
-    pub const fn new(id: u32, start: Vec3, end: Vec3, radius: f32, surface: SurfaceMaterial) -> Self {
-        Self { id, start, end, radius, surface }
+    pub const fn new(
+        id: u32,
+        start: Vec3,
+        end: Vec3,
+        radius: f32,
+        surface: SurfaceMaterial,
+    ) -> Self {
+        Self {
+            id,
+            start,
+            end,
+            radius,
+            surface,
+        }
     }
 
     /// Segment length in meters.
@@ -332,10 +344,7 @@ pub enum BoardMotionState {
     /// Free-flight after pop, launch, or rail exit.
     Airborne,
     /// Parabolic wallride along a near-vertical wall surface.
-    WallRiding {
-        wall_id: u32,
-        duration_secs: f32,
-    },
+    WallRiding { wall_id: u32, duration_secs: f32 },
     /// Locked onto a `GrindSpline`.
     Grinding {
         rail_id: u32,
@@ -590,7 +599,11 @@ impl SkateboardState {
         self.manual_stick_engaged = false;
 
         // Flip direction mirrors laterally in Goofy/Switch stances.
-        let mirror_x = if intent.stance.mirror_state().flip_x { -1.0 } else { 1.0 };
+        let mirror_x = if intent.stance.mirror_state().flip_x {
+            -1.0
+        } else {
+            1.0
+        };
 
         let (pitch_rate, yaw_rate, roll_rate) = match intent.trick {
             TrickKind::Ollie => (1.8, 0.0, 0.0),
@@ -599,10 +612,26 @@ impl SkateboardState {
             TrickKind::Heelflip => (1.2, 0.0, flip_angular_speed * mirror_x),
             TrickKind::PopShuvit => (0.8, -shuv_angular_speed * mirror_x, 0.0),
             TrickKind::FrontsideShuvit => (0.8, shuv_angular_speed * mirror_x, 0.0),
-            TrickKind::TreFlip => (1.0, -shuv_angular_speed * 2.0 * mirror_x, -flip_angular_speed * mirror_x),
-            TrickKind::LaserFlip => (1.0, shuv_angular_speed * 2.0 * mirror_x, flip_angular_speed * mirror_x),
-            TrickKind::Hardflip => (1.4, shuv_angular_speed * mirror_x, -flip_angular_speed * mirror_x),
-            TrickKind::InwardHeelflip => (1.4, -shuv_angular_speed * mirror_x, flip_angular_speed * mirror_x),
+            TrickKind::TreFlip => (
+                1.0,
+                -shuv_angular_speed * 2.0 * mirror_x,
+                -flip_angular_speed * mirror_x,
+            ),
+            TrickKind::LaserFlip => (
+                1.0,
+                shuv_angular_speed * 2.0 * mirror_x,
+                flip_angular_speed * mirror_x,
+            ),
+            TrickKind::Hardflip => (
+                1.4,
+                shuv_angular_speed * mirror_x,
+                -flip_angular_speed * mirror_x,
+            ),
+            TrickKind::InwardHeelflip => (
+                1.4,
+                -shuv_angular_speed * mirror_x,
+                flip_angular_speed * mirror_x,
+            ),
         };
 
         self.angular_velocity = Vec3::new(pitch_rate, yaw_rate, roll_rate);
@@ -672,13 +701,19 @@ impl SkateboardState {
         self.manual_pid.hash_bits(hash);
         match self.motion {
             BoardMotionState::Grounded => fnv1a_u64(hash, 0),
-            BoardMotionState::Manual { kind, duration_secs } => {
+            BoardMotionState::Manual {
+                kind,
+                duration_secs,
+            } => {
                 fnv1a_u64(hash, 1);
                 fnv1a_u32(hash, kind as u32);
                 fnv1a_u32(hash, duration_secs.to_bits());
             }
             BoardMotionState::Airborne => fnv1a_u64(hash, 2),
-            BoardMotionState::WallRiding { wall_id, duration_secs } => {
+            BoardMotionState::WallRiding {
+                wall_id,
+                duration_secs,
+            } => {
                 fnv1a_u64(hash, 5);
                 fnv1a_u32(hash, wall_id);
                 fnv1a_u32(hash, duration_secs.to_bits());
@@ -707,7 +742,8 @@ impl SkateboardState {
 /// Wrap an angle in radians into `[-PI, PI]`.
 #[must_use]
 pub fn wrap_angle_pi(angle: f32) -> f32 {
-    let mut a = (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    let mut a =
+        (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
     if a < -std::f32::consts::PI {
         a += std::f32::consts::TAU;
     }
@@ -944,7 +980,11 @@ impl WallRideState {
     /// Start riding a wall with outward `wall_normal` and travel `velocity`.
     pub fn begin(&mut self, wall_id: u32, wall_normal: Vec3, velocity: Vec3) {
         let n = Vec3::new(wall_normal.x, 0.0, wall_normal.z).normalize_or_zero();
-        let n = if n.length_squared() > 1e-6 { n } else { Vec3::Z };
+        let n = if n.length_squared() > 1e-6 {
+            n
+        } else {
+            Vec3::Z
+        };
         // Project horizontal velocity onto the wall plane tangent.
         let v_xz = Vec3::new(velocity.x, 0.0, velocity.z);
         let along = v_xz - n * v_xz.dot(n);

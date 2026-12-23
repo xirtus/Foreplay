@@ -78,22 +78,30 @@ impl Food {
     }
     /// Fraction of full durability, without the inventory badge's rounding.
     pub(super) fn carried_condition(&self, id: &str) -> f64 {
-        self.clocks.iter().find(|c| c.store.is_none() && c.id == id)
-            .map_or(1.0, |c| f64::from(self.limit - c.elapsed) / f64::from(self.limit))
+        self.clocks
+            .iter()
+            .find(|c| c.store.is_none() && c.id == id)
+            .map_or(1.0, |c| {
+                f64::from(self.limit - c.elapsed) / f64::from(self.limit)
+            })
     }
 
     pub(super) fn stored_age(&self, owner: NodeId, id: &str) -> u32 {
-        self.clocks.iter().find(|c| c.store == Some(owner) && c.id == id)
+        self.clocks
+            .iter()
+            .find(|c| c.store == Some(owner) && c.id == id)
             .map_or(0, |c| c.elapsed)
     }
     pub(super) fn valid_held_age(&self, id: &str, elapsed: u32) -> bool {
         elapsed == 0 || self.rules.contains_key(id) && elapsed < self.limit
     }
-    pub(super) fn prune_bag(&mut self, bag:&Inventory) {
-        self.clocks.retain(|c| c.store.is_some() || bag.count(&c.id) > 0);
+    pub(super) fn prune_bag(&mut self, bag: &Inventory) {
+        self.clocks
+            .retain(|c| c.store.is_some() || bag.count(&c.id) > 0);
     }
     pub(super) fn prune_store(&mut self, owner: NodeId, bag: &Inventory) {
-        self.clocks.retain(|c| c.store != Some(owner) || bag.count(&c.id) > 0);
+        self.clocks
+            .retain(|c| c.store != Some(owner) || bag.count(&c.id) > 0);
     }
     pub(super) fn enroll(&mut self, owner: Option<NodeId>, id: &str, elapsed: u32) {
         if self.suspended || !self.rules.contains_key(id) {
@@ -190,8 +198,11 @@ impl PlayState {
         // perishable always has a clock, even on its first tick.
         if self.pack.stock.slots.iter().any(|s| {
             self.food.rules.contains_key(&s.item_id)
-                && !saved.as_ref().is_some_and(|j| j.clocks.iter().any(|c|
-                    c.store == Some(backpack::OWNER) && c.id == s.item_id))
+                && !saved.as_ref().is_some_and(|j| {
+                    j.clocks
+                        .iter()
+                        .any(|c| c.store == Some(backpack::OWNER) && c.id == s.item_id)
+                })
         }) {
             return Err("Missing backpack food clock".into());
         }
@@ -258,7 +269,11 @@ impl PlayState {
                 && product.is_none_or(|k| next.add_item(k, 1, &self.book.catalog).is_ok());
             let mut new_limit = None;
             if success && packed {
-                let limit = allowance - next.current_weight(&self.book.catalog).ceil().min(next.max_weight);
+                let limit = allowance
+                    - next
+                        .current_weight(&self.book.catalog)
+                        .ceil()
+                        .min(next.max_weight);
                 success = carried <= limit + 1e-6;
                 if success {
                     new_limit = Some(limit);
@@ -293,7 +308,9 @@ impl PlayState {
             if store.count(&id) == 0 {
                 self.food.clocks.retain(|c| c.store != owner || c.id != id);
             }
-            if let Some(limit) = new_limit { self.hero.bag.max_weight = limit; }
+            if let Some(limit) = new_limit {
+                self.hero.bag.max_weight = limit;
+            }
             if owner.is_none() || packed {
                 self.message(if success {
                     format!("{} spoiled", self.label(&id))
@@ -307,7 +324,10 @@ impl PlayState {
         {
             self.menu(Menu::Walk);
         }
-        if matches!(self.menu, Menu::Bag | Menu::Pack(_) | Menu::Storage(..) | Menu::Market(..)) {
+        if matches!(
+            self.menu,
+            Menu::Bag | Menu::Pack(_) | Menu::Storage(..) | Menu::Market(..)
+        ) {
             self.cursor = self.cursor.min(self.choices().len().saturating_sub(1));
         }
     }
@@ -386,17 +406,21 @@ impl Journal {
         };
         merged.clocks.clear();
         if let Some(s) = here {
-            merged
-                .clocks
-                .extend(s.clocks.into_iter().filter(|v| v.store.is_some_and(|id| id != backpack::OWNER)));
+            merged.clocks.extend(
+                s.clocks
+                    .into_iter()
+                    .filter(|v| v.store.is_some_and(|id| id != backpack::OWNER)),
+            );
         }
         if let Some(s) = from {
             if s.source != merged.source || s.version != merged.version {
                 return Err("Map inventory revisions differ".into());
             }
-            merged
-                .clocks
-                .extend(s.clocks.into_iter().filter(|v| v.store.is_none_or(|id| id == backpack::OWNER)));
+            merged.clocks.extend(
+                s.clocks
+                    .into_iter()
+                    .filter(|v| v.store.is_none_or(|id| id == backpack::OWNER)),
+            );
         }
         merged
             .clocks

@@ -1,0 +1,91 @@
+{
+  "schema": "foreplay.persona.g5-4-actual-budget-contact-round84/1",
+  "round": 84,
+  "status": "actual Player budgets generated + deterministic-subset contact measured; after point push deep 0; proxy scope remains; not G5-4 pass",
+  "test": "mc_tina_contact_actual_lod_budgets_rest_pose9_neck_forearm; 1 passed, 111.13s",
+  "budgets": {
+    "hero": 68005,
+    "near": 34002,
+    "crowd": 17001,
+    "impostor": 0
+  },
+  "measurement_subset": {
+    "hero": {
+      "strands": 986,
+      "step": 69,
+      "points": 44195
+    },
+    "near": {
+      "strands": 972,
+      "step": 35,
+      "points": 43529
+    },
+    "crowd": {
+      "strands": 945,
+      "step": 18,
+      "points": 42312
+    },
+    "impostor": {
+      "strands": 0,
+      "points": 0
+    }
+  },
+  "rest": {
+    "hero": {
+      "deep": 57,
+      "worst": -4.8715,
+      "root_max": 0.2816,
+      "pushed": 100,
+      "after_deep": 0,
+      "after_worst": 0.25
+    },
+    "near": {
+      "deep": 38,
+      "worst": -7.726,
+      "root_max": 0.2909,
+      "pushed": 75
+    },
+    "crowd": {
+      "deep": 115,
+      "worst": -7.4518,
+      "root_max": 0.272,
+      "pushed": 159,
+      "after_worst": 0.2495
+    }
+  },
+  "pose9": "same as rest",
+  "neck": {
+    "hero": {
+      "deep": 56,
+      "worst": -4.8686,
+      "root": 0.2689
+    },
+    "near": {
+      "deep": 37,
+      "worst": -7.7303,
+      "root": 0.2817
+    },
+    "crowd": {
+      "deep": 115,
+      "worst": -7.4575,
+      "root": 0.2611
+    }
+  },
+  "forearm": "same contact stats as rest",
+  "hair_cloth_pair": {
+    "points": 44838,
+    "nearest_mm": 52.4925,
+    "within_0p5mm": 0,
+    "within_0p1mm": 0,
+    "backside_normal": 0,
+    "cloth_tris": 17304,
+    "scope": "rest hero 1000 sample nearest-surface proxy"
+  },
+  "limitations": [
+    "measurement is deterministic subset of actual tier arrays, not all control points",
+    "normal-sign proxy not watertight parity",
+    "hair-cloth nearest-surface rest only",
+    "root after not re-snapped in actual-budget loop",
+    "authored assets unchanged"
+  ]
+}

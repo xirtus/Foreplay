@@ -4,8 +4,8 @@
 #[path = "guild.rs"]
 mod guild;
 use super::*;
+use foreplay_player::hyper::identity::{split_command, suggestions};
 use std::collections::VecDeque;
-use foreplay_player::hyper::identity::{split_command,suggestions};
 const BYTES: usize = 160;
 const HEAD: usize = 10;
 pub(super) const CAP: usize = HEAD + BYTES;
@@ -71,7 +71,9 @@ pub(super) struct Chat {
 }
 
 impl Chat {
-    pub(super) fn as_host(&mut self) { self.guild.host=true; }
+    pub(super) fn as_host(&mut self) {
+        self.guild.host = true;
+    }
     fn push(&mut self, now: Duration, text: String) {
         if self.lines.len() >= 12 {
             self.lines.pop_front();
@@ -88,10 +90,14 @@ impl Chat {
         if m.seq == 0 || self.wire.ack.checked_add(1) != Some(m.seq) || now < self.accept_at {
             return;
         }
-        if self.guild_defer(m) { return; }
+        if self.guild_defer(m) {
+            return;
+        }
         self.wire.ack = m.seq;
         self.accept_at = now + COOLDOWN;
-        if self.guild_receive(m,now) { return; }
+        if self.guild_receive(m, now) {
+            return;
+        }
         if !self.muted {
             self.push(
                 now,
@@ -108,19 +114,36 @@ impl Chat {
             return;
         };
         let s = input.trim();
-        let (text,private)=match split_command(s){
-            None=>(s,false),
-            Some(("guild",body))=>{self.guild_local(now,body.unwrap_or("").trim());return;}
-            Some(("clear",None))=>{self.lines.clear();return;}
-            Some((key @ ("mute"|"unmute"),None))=>{
-                self.muted=key=="mute";
-                self.push(now,if self.muted{"Peer muted"}else{"Peer unmuted"}.into());
+        let (text, private) = match split_command(s) {
+            None => (s, false),
+            Some(("guild", body)) => {
+                self.guild_local(now, body.unwrap_or("").trim());
                 return;
             }
-            Some(("whisper"|"w",Some(body)))=>(body.trim(),true),
-            Some(_)=>{
-                self.push(now,"Commands   /guild   /whisper   /mute   /unmute   /clear".into());
-                self.draft=Some("/".into());
+            Some(("clear", None)) => {
+                self.lines.clear();
+                return;
+            }
+            Some((key @ ("mute" | "unmute"), None)) => {
+                self.muted = key == "mute";
+                self.push(
+                    now,
+                    if self.muted {
+                        "Peer muted"
+                    } else {
+                        "Peer unmuted"
+                    }
+                    .into(),
+                );
+                return;
+            }
+            Some(("whisper" | "w", Some(body))) => (body.trim(), true),
+            Some(_) => {
+                self.push(
+                    now,
+                    "Commands   /guild   /whisper   /mute   /unmute   /clear".into(),
+                );
+                self.draft = Some("/".into());
                 return;
             }
         };
@@ -160,8 +183,10 @@ impl Chat {
                 d.pop();
             }
             Tab if d.starts_with('/') => {
-                let completion=suggestions(d,&COMMANDS).next().map(str::to_owned);
-                if let Some(cmd)=completion{*d=cmd;}
+                let completion = suggestions(d, &COMMANDS).next().map(str::to_owned);
+                if let Some(cmd) = completion {
+                    *d = cmd;
+                }
             }
             _ => {
                 if let Some(s) = text {
@@ -186,9 +211,12 @@ impl Chat {
         let mut logs = Vec::new();
         if let Some(d) = &self.draft {
             logs.push(p.layout(format!("› {d}│"), FontId::proportional(15.), gold, width));
-            let names=suggestions(d,&COMMANDS).map(str::trim_end).collect::<Vec<_>>().join("     ");
-            if !names.is_empty(){
-                logs.push(p.layout(names,FontId::proportional(14.),gold,width));
+            let names = suggestions(d, &COMMANDS)
+                .map(str::trim_end)
+                .collect::<Vec<_>>()
+                .join("     ");
+            if !names.is_empty() {
+                logs.push(p.layout(names, FontId::proportional(14.), gold, width));
             }
             logs.push(p.layout(
                 format!(

@@ -3,7 +3,7 @@
   "name": "Neural deformation",
   "category": "character",
   "summary": "Learned corrective deformation (tiny network weights, cluster hierarchy, fixed-point gradients) for muscles and cloth.",
-  "status": "mac-only",
+  "status": "experimental",
   "crate": "foreplay-physics",
   "paths": [
     "crates/foreplay-physics/src/neural_deform.rs"

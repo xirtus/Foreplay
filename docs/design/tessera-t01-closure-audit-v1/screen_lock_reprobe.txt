@@ -1,0 +1,8 @@
+T-01 audit fresh screen-lock re-probe (read-only)
+Tue Dec 22 04:30:55 CST 2026
+
+CGSSessionScreenIsLocked = 1
+kCGSessionOnConsoleKey = nil
+kCGSSessionUserNameKey = xmacbookm5
+
+launchctl managername: Aqua

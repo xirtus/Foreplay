@@ -1,0 +1,47 @@
+{
+  "id": "living-skin",
+  "name": "Living skin (sliding, folds, sweat, flush, veins, cold)",
+  "category": "character",
+  "summary": "Skin that glides over the body and folds where it is squeezed, on a body that reacts: run and the heart and breath climb, the face flushes, sweat beads, veins stand out, then it all recovers; cold brings pale skin, goosebumps and shivering; fear and embarrassment show too. A separate dial for every reaction.",
+  "status": "experimental",
+  "crate": "foreplay-skin",
+  "paths": [
+    "crates/foreplay-skin",
+    "crates/foreplay-people/src/living.rs",
+    "crates/foreplay-people/src/skin_veins.rs",
+    "crates/foreplay-showcase/src/play/skin.rs",
+    "crates/foreplay-showcase/src/shaders/skin.wgsl"
+  ],
+  "entry": [
+    "LivingSkin",
+    "SkinControls",
+    "Vitals",
+    "Drive",
+    "Surroundings",
+    "SkinSlide",
+    "Wrinkles",
+    "look::beads",
+    "VeinMap",
+    "PhysiologicalSkinState::from_vitals",
+    "GameSkin"
+  ],
+  "used_by": [
+    "foreplay-showcase"
+  ],
+  "controls": {},
+  "depends": [
+    "persona-people"
+  ],
+  "tags": [
+    "sandbox",
+    "character",
+    "persona",
+    "people",
+    "skin"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/people/living-skin.md"
+  ],
+  "notes": "Body numbers alone: cargo run --release -p foreplay-skin --example vitals_log. Pictures and film frames: cargo run --release -p foreplay-persona --example persona_living_skin -- OUT a:build=Statue,run=15,speed=3.8,at=thoracic_4,tall=0.7. In the island game the player wears it (persona-people plugin): GameSkin settles it on a worker thread and skin.wgsl draws folds, sweat, flush, goosebumps and veins; stills with the foreplay-showcase example skin_stills."
+}

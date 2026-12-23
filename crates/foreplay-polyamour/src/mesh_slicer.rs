@@ -59,7 +59,11 @@ impl SlicePlane {
         let n = normal.normalize_or_zero();
         Self {
             origin,
-            normal: if n.length_squared() > 1e-6 { n } else { Vec3::Y },
+            normal: if n.length_squared() > 1e-6 {
+                n
+            } else {
+                Vec3::Y
+            },
         }
     }
 
@@ -67,7 +71,11 @@ impl SlicePlane {
     #[must_use]
     pub fn unit_normal(&self) -> Vec3 {
         let n = self.normal.normalize_or_zero();
-        if n.length_squared() > 1e-6 { n } else { Vec3::Y }
+        if n.length_squared() > 1e-6 {
+            n
+        } else {
+            Vec3::Y
+        }
     }
 
     /// Signed distance of `point` along [`Self::unit_normal`].
@@ -276,14 +284,18 @@ pub fn slice_polymesh_by_plane(
         let d0 = dists.get(e0 as usize).copied().unwrap_or(0.0);
         let d1 = dists.get(e1 as usize).copied().unwrap_or(0.0);
         if d0 >= -PLANE_EPS && d1 >= -PLANE_EPS {
-            let a0 = get_or_insert_orig_vert(e0, &mesh.positions, &mut above_mesh, &mut above_vert_map);
-            let a1 = get_or_insert_orig_vert(e1, &mesh.positions, &mut above_mesh, &mut above_vert_map);
+            let a0 =
+                get_or_insert_orig_vert(e0, &mesh.positions, &mut above_mesh, &mut above_vert_map);
+            let a1 =
+                get_or_insert_orig_vert(e1, &mesh.positions, &mut above_mesh, &mut above_vert_map);
             if a0 != a1 {
                 above_mesh.loose_edges.push([a0, a1]);
             }
         } else if d0 <= PLANE_EPS && d1 <= PLANE_EPS {
-            let b0 = get_or_insert_orig_vert(e0, &mesh.positions, &mut below_mesh, &mut below_vert_map);
-            let b1 = get_or_insert_orig_vert(e1, &mesh.positions, &mut below_mesh, &mut below_vert_map);
+            let b0 =
+                get_or_insert_orig_vert(e0, &mesh.positions, &mut below_mesh, &mut below_vert_map);
+            let b1 =
+                get_or_insert_orig_vert(e1, &mesh.positions, &mut below_mesh, &mut below_vert_map);
             if b0 != b1 {
                 below_mesh.loose_edges.push([b0, b1]);
             }
@@ -298,8 +310,18 @@ pub fn slice_polymesh_by_plane(
                 &mut split_cache,
             );
             if d0 > d1 {
-                let a0 = get_or_insert_orig_vert(e0, &mesh.positions, &mut above_mesh, &mut above_vert_map);
-                let b1 = get_or_insert_orig_vert(e1, &mesh.positions, &mut below_mesh, &mut below_vert_map);
+                let a0 = get_or_insert_orig_vert(
+                    e0,
+                    &mesh.positions,
+                    &mut above_mesh,
+                    &mut above_vert_map,
+                );
+                let b1 = get_or_insert_orig_vert(
+                    e1,
+                    &mesh.positions,
+                    &mut below_mesh,
+                    &mut below_vert_map,
+                );
                 if a0 != sa {
                     above_mesh.loose_edges.push([a0, sa]);
                 }
@@ -307,8 +329,18 @@ pub fn slice_polymesh_by_plane(
                     below_mesh.loose_edges.push([sb, b1]);
                 }
             } else {
-                let b0 = get_or_insert_orig_vert(e0, &mesh.positions, &mut below_mesh, &mut below_vert_map);
-                let a1 = get_or_insert_orig_vert(e1, &mesh.positions, &mut above_mesh, &mut above_vert_map);
+                let b0 = get_or_insert_orig_vert(
+                    e0,
+                    &mesh.positions,
+                    &mut below_mesh,
+                    &mut below_vert_map,
+                );
+                let a1 = get_or_insert_orig_vert(
+                    e1,
+                    &mesh.positions,
+                    &mut above_mesh,
+                    &mut above_vert_map,
+                );
                 if sb != b0 {
                     below_mesh.loose_edges.push([b0, sb]);
                 }
@@ -379,7 +411,11 @@ pub fn slice_polymesh_by_plane(
         );
         below_cap_triangles = below_cap_tris;
 
-        cut_loops = if !loops_a.is_empty() { loops_a } else { loops_b };
+        cut_loops = if !loops_a.is_empty() {
+            loops_a
+        } else {
+            loops_b
+        };
     }
 
     let vol_a = compute_signed_volume(&above_mesh).abs();
@@ -739,12 +775,7 @@ fn cleanup_wraparound(verts: &mut Vec<u32>, uvs: &mut Vec<[f32; 2]>) {
 }
 
 /// Welds vertices lying within `plane_tol` of `plane` if they are within `weld_eps` of one another.
-fn weld_cut_plane_vertices(
-    mesh: &mut PolyMesh,
-    plane: &SlicePlane,
-    plane_tol: f32,
-    weld_eps: f32,
-) {
+fn weld_cut_plane_vertices(mesh: &mut PolyMesh, plane: &SlicePlane, plane_tol: f32, weld_eps: f32) {
     if mesh.positions.is_empty() {
         return;
     }
@@ -840,10 +871,7 @@ fn cap_cut_boundary_loops(
     let mut cap_adj: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     let mut remaining_edges: BTreeSet<[u32; 2]> = BTreeSet::new();
     for &[a, b] in &directed_edges {
-        if on_plane[a as usize]
-            && on_plane[b as usize]
-            && !directed_edges.contains(&[b, a])
-        {
+        if on_plane[a as usize] && on_plane[b as usize] && !directed_edges.contains(&[b, a]) {
             cap_adj.entry(b).or_default().push(a);
             remaining_edges.insert([b, a]);
         }
@@ -1129,7 +1157,8 @@ fn merge_holes_into_outer(
                 let dy = (q[1] - m_pt[1]).abs();
                 let ang = dy.atan2(dx.max(1e-6));
                 let d2 = dx * dx + dy * dy;
-                if ang < best_angle - 1e-6 || ((ang - best_angle).abs() <= 1e-6 && d2 < best_dist_sq)
+                if ang < best_angle - 1e-6
+                    || ((ang - best_angle).abs() <= 1e-6 && d2 < best_dist_sq)
                 {
                     best_angle = ang;
                     best_dist_sq = d2;
@@ -1187,7 +1216,11 @@ fn ear_clip_2d(pts: &[[f32; 2]]) -> Vec<[usize; 3]> {
                 let cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 
                 let convex = if is_ccw {
-                    if allow_collinear { cross >= -1e-7 } else { cross > 1e-7 }
+                    if allow_collinear {
+                        cross >= -1e-7
+                    } else {
+                        cross > 1e-7
+                    }
                 } else if allow_collinear {
                     cross <= 1e-7
                 } else {
@@ -1253,7 +1286,11 @@ fn ear_clip_2d(pts: &[[f32; 2]]) -> Vec<[usize; 3]> {
 }
 
 fn triangulate_ngon_indices(verts: &[u32], positions: &[Vec3], normal: Vec3) -> Vec<[usize; 3]> {
-    let up = if normal.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
+    let up = if normal.y.abs() > 0.9 {
+        Vec3::X
+    } else {
+        Vec3::Y
+    };
     let u = up.cross(normal).normalize_or_zero();
     let v = normal.cross(u).normalize_or_zero();
     let pts_2d: Vec<[f32; 2]> = verts
@@ -1281,7 +1318,9 @@ fn point_in_triangle_2d_inclusive(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::primitives::{primitive_cube, primitive_cylinder, primitive_plane, primitive_quarterpipe};
+    use crate::primitives::{
+        primitive_cube, primitive_cylinder, primitive_plane, primitive_quarterpipe,
+    };
 
     /// Builds a watertight concave L-shaped solid (2m wide, 2m tall, 2m deep, notched corner).
     fn make_watertight_concave_l_block() -> PolyMesh {
@@ -1343,13 +1382,33 @@ mod tests {
         for i in 0..4u32 {
             let next = (i + 1) % 4;
             // Outer wall (outward)
-            m.add_face(vec![8 + i, 8 + next, next, i], vec![[0.0, 0.0]; 4], false, 0);
+            m.add_face(
+                vec![8 + i, 8 + next, next, i],
+                vec![[0.0, 0.0]; 4],
+                false,
+                0,
+            );
             // Inner wall (inward toward hole center)
-            m.add_face(vec![4 + i, 4 + next, 12 + next, 12 + i], vec![[0.0, 0.0]; 4], false, 0);
+            m.add_face(
+                vec![4 + i, 4 + next, 12 + next, 12 + i],
+                vec![[0.0, 0.0]; 4],
+                false,
+                0,
+            );
             // Top ring quad (+Y)
-            m.add_face(vec![i, next, 4 + next, 4 + i], vec![[0.0, 0.0]; 4], false, 0);
+            m.add_face(
+                vec![i, next, 4 + next, 4 + i],
+                vec![[0.0, 0.0]; 4],
+                false,
+                0,
+            );
             // Bottom ring quad (-Y)
-            m.add_face(vec![12 + i, 12 + next, 8 + next, 8 + i], vec![[0.0, 0.0]; 4], false, 0);
+            m.add_face(
+                vec![12 + i, 12 + next, 8 + next, 8 + i],
+                vec![[0.0, 0.0]; 4],
+                false,
+                0,
+            );
         }
         m
     }
@@ -1369,16 +1428,28 @@ mod tests {
         let above = res.above.as_ref().expect("above mesh");
         let below = res.below.as_ref().expect("below mesh");
 
-        assert!(is_watertight_manifold(above), "above half must be watertight manifold");
-        assert!(is_watertight_manifold(below), "below half must be watertight manifold");
+        assert!(
+            is_watertight_manifold(above),
+            "above half must be watertight manifold"
+        );
+        assert!(
+            is_watertight_manifold(below),
+            "below half must be watertight manifold"
+        );
         assert!(res.above_cap_triangles >= 2);
         assert!(res.below_cap_triangles >= 2);
 
         // Volumes must sum to original cube volume (8.0)
         let vol_a = compute_signed_volume(above);
         let vol_b = compute_signed_volume(below);
-        assert!((vol_a - 4.0).abs() < 1e-3, "expected above volume 4.0, got {vol_a}");
-        assert!((vol_b - 4.0).abs() < 1e-3, "expected below volume 4.0, got {vol_b}");
+        assert!(
+            (vol_a - 4.0).abs() < 1e-3,
+            "expected above volume 4.0, got {vol_a}"
+        );
+        assert!(
+            (vol_b - 4.0).abs() < 1e-3,
+            "expected below volume 4.0, got {vol_b}"
+        );
         assert!((vol_a + vol_b - orig_vol).abs() < 1e-3);
 
         // Combined AABB must cover original cube bounds [-1, 1]^3
@@ -1448,8 +1519,11 @@ mod tests {
         let opts = SliceOptions::default();
 
         // 1. Completely non-intersecting plane far above cube
-        let res_miss_above =
-            slice_polymesh_by_plane(&cube, SlicePlane::new(Vec3::new(0.0, 5.0, 0.0), Vec3::Y), &opts);
+        let res_miss_above = slice_polymesh_by_plane(
+            &cube,
+            SlicePlane::new(Vec3::new(0.0, 5.0, 0.0), Vec3::Y),
+            &opts,
+        );
         assert!(!res_miss_above.is_sliced());
         let (single, other) = res_miss_above.into_pair();
         assert!(other.is_none());
@@ -1503,11 +1577,18 @@ mod tests {
         assert!(res_l.is_sliced());
         let la = res_l.above.as_ref().unwrap();
         let lb = res_l.below.as_ref().unwrap();
-        assert!(is_watertight_manifold(la), "concave above half must be watertight");
-        assert!(is_watertight_manifold(lb), "concave below half must be watertight");
         assert!(
-            (compute_signed_volume(la) + compute_signed_volume(lb) - compute_signed_volume(&l_block))
-                .abs()
+            is_watertight_manifold(la),
+            "concave above half must be watertight"
+        );
+        assert!(
+            is_watertight_manifold(lb),
+            "concave below half must be watertight"
+        );
+        assert!(
+            (compute_signed_volume(la) + compute_signed_volume(lb)
+                - compute_signed_volume(&l_block))
+            .abs()
                 < 1e-3
         );
 
@@ -1539,8 +1620,14 @@ mod tests {
         assert!(res.is_sliced());
         let above = res.above.as_ref().unwrap();
         let below = res.below.as_ref().unwrap();
-        assert!(is_watertight_manifold(above), "annular capped above half must be watertight");
-        assert!(is_watertight_manifold(below), "annular capped below half must be watertight");
+        assert!(
+            is_watertight_manifold(above),
+            "annular capped above half must be watertight"
+        );
+        assert!(
+            is_watertight_manifold(below),
+            "annular capped below half must be watertight"
+        );
 
         let vol_a = compute_signed_volume(above); // (16 - 4) * 0.8 = 9.6
         let vol_b = compute_signed_volume(below); // (16 - 4) * 1.2 = 14.4

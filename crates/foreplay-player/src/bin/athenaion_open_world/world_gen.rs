@@ -606,7 +606,10 @@ impl AegeanTerrain {
 
     /// Returns the countryside spur road polylines.
     pub fn country_road_polylines(&self) -> Vec<Vec<[f32; 3]>> {
-        self.country_roads.iter().map(|r| r.points.clone()).collect()
+        self.country_roads
+            .iter()
+            .map(|r| r.points.clone())
+            .collect()
     }
 
     /// Coastline Z coordinate as a function of X. South of this (`z > z_coast`) is the Aegean Sea.
@@ -637,7 +640,8 @@ impl AegeanTerrain {
         let mut h = if inland_dist < 0.0 {
             // Smooth slope down to deep Aegean water (-32 m offshore).
             let off = -inland_dist;
-            let depth = -34.0 * (1.0 - (-off / 380.0).exp()) + seabed_noise * smoothstep(20.0, 200.0, off);
+            let depth =
+                -34.0 * (1.0 - (-off / 380.0).exp()) + seabed_noise * smoothstep(20.0, 200.0, off);
             depth
         } else {
             // Land rises smoothly from coastline.
@@ -647,7 +651,8 @@ impl AegeanTerrain {
             let base_land = 4.0 + rise * (34.0 + rolling * 26.0) + detail * rise;
             // Subtle Mediterranean hillside terracing in the olive countryside.
             let dist_origin = (wx * wx + wz * wz).sqrt();
-            let terrace_mask = smoothstep(760.0, 1050.0, dist_origin) * smoothstep(-1400.0, -900.0, wz);
+            let terrace_mask =
+                smoothstep(760.0, 1050.0, dist_origin) * smoothstep(-1400.0, -900.0, wz);
             let terraced = base_land + (base_land * 0.45).sin() * 1.15 * terrace_mask;
             terraced
         };
@@ -682,7 +687,8 @@ impl AegeanTerrain {
                 let basin_w = hx * basin_z;
                 if basin_w > 0.0 && h < 1.0 {
                     // Keep lagoon cove shallow near (0, 520), dredge rest of harbor to -6.5 m.
-                    let lagoon_protect = (-((wx / 135.0).powi(2) + ((wz - 520.0) / 115.0).powi(2))).exp();
+                    let lagoon_protect =
+                        (-((wx / 135.0).powi(2) + ((wz - 520.0) / 115.0).powi(2))).exp();
                     let target_basin = lerp(-6.8, -1.6, lagoon_protect);
                     h = lerp(h, target_basin, basin_w * 0.82);
                 }
@@ -734,7 +740,8 @@ impl AegeanTerrain {
                 let cliff = smoothstep(1.16, 0.72, ellip_r);
                 // Add subtle craggy limestone rock ribs only on the steep flanks, never on top plateau.
                 let flank_mask = cliff * (1.0 - cliff) * 4.0;
-                let rock_rib = (ridged2(wx * 0.025, wz * 0.025, 2, seed ^ 0x9931) - 0.5) * 7.5 * flank_mask;
+                let rock_rib =
+                    (ridged2(wx * 0.025, wz * 0.025, 2, seed ^ 0x9931) - 0.5) * 7.5 * flank_mask;
                 let target_h = Self::ACROPOLIS_CENTER[1] + rock_rib;
                 h = lerp(h, target_h, cliff);
             }
@@ -794,7 +801,10 @@ impl AegeanTerrain {
         let mut h = Self::base_height_raw(x, z, self.seed);
 
         // Grade coastal ring highway (half_width = 6.5 m, shoulder = 24.0 m).
-        if let Some((dist, road_y)) = self.highway_curve.nearest_within(x, z, self.highway_curve.grade_outer) {
+        if let Some((dist, road_y)) =
+            self.highway_curve
+                .nearest_within(x, z, self.highway_curve.grade_outer)
+        {
             let flat_inner = self.highway_curve.half_width + 2.0;
             let w = smoothstep(self.highway_curve.grade_outer, flat_inner, dist);
             h = lerp(h, road_y, w);

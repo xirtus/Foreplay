@@ -62,8 +62,8 @@ use foreplay_render::gen2_moonshots::{
 };
 use foreplay_render::gpu_visbuf_3dgs_sr::{
     ForeplaySrConfig, ForeplaySrUpscaler, GaussianSplat3D, composite_3dgs_over_visbuffer,
-    float_to_sortable_u32, project_and_sort_3dgs_splats, radix_sort_splat_depth_keys,
-    rgb_to_ycocg, ycocg_to_rgb,
+    float_to_sortable_u32, project_and_sort_3dgs_splats, radix_sort_splat_depth_keys, rgb_to_ycocg,
+    ycocg_to_rgb,
 };
 
 use crate::{
@@ -89,19 +89,23 @@ pub fn check_v2_visbuf_3dgs_radix_sort_and_foreplaysr_ycocg_bounds(
         .iter()
         .enumerate()
         .map(|(i, &d)| {
-            let finite_d = if d.is_finite() { d.clamp(-1e6, 1e6) } else { 0.0 };
+            let finite_d = if d.is_finite() {
+                d.clamp(-1e6, 1e6)
+            } else {
+                0.0
+            };
             (float_to_sortable_u32(finite_d), i as u32)
         })
         .collect();
-    let expected_xor: u64 = items
-        .iter()
-        .fold(0u64, |acc, &(k, v)| acc ^ ((u64::from(k) << 32) | u64::from(v)));
+    let expected_xor: u64 = items.iter().fold(0u64, |acc, &(k, v)| {
+        acc ^ ((u64::from(k) << 32) | u64::from(v))
+    });
 
     radix_sort_splat_depth_keys(&mut items);
 
-    let sorted_xor: u64 = items
-        .iter()
-        .fold(0u64, |acc, &(k, v)| acc ^ ((u64::from(k) << 32) | u64::from(v)));
+    let sorted_xor: u64 = items.iter().fold(0u64, |acc, &(k, v)| {
+        acc ^ ((u64::from(k) << 32) | u64::from(v))
+    });
     if expected_xor != sorted_xor {
         return Err("radix_sort_splat_depth_keys lost or corrupted elements".into());
     }
@@ -159,7 +163,10 @@ pub fn check_v2_visbuf_3dgs_radix_sort_and_foreplaysr_ycocg_bounds(
     }
     for s in &projected {
         if !s.sigma_2d_determinant().is_finite() || s.sigma_2d_determinant() <= 0.0 {
-            return Err(format!("3DGS projected det(Sigma2D) invalid: {}", s.sigma_2d_determinant()));
+            return Err(format!(
+                "3DGS projected det(Sigma2D) invalid: {}",
+                s.sigma_2d_determinant()
+            ));
         }
     }
 
@@ -205,7 +212,9 @@ pub fn check_v2_visbuf_3dgs_radix_sort_and_foreplaysr_ycocg_bounds(
     let rt = ycocg_to_rgb(ycc);
     for c in 0..3 {
         if !rt[c].is_finite() || (rt[c] - safe_rgb[c]).abs() > 1e-4 {
-            return Err(format!("rgb<->ycocg roundtrip error: {safe_rgb:?} -> {rt:?}"));
+            return Err(format!(
+                "rgb<->ycocg roundtrip error: {safe_rgb:?} -> {rt:?}"
+            ));
         }
     }
 
@@ -234,8 +243,7 @@ pub fn check_v2_visbuf_3dgs_radix_sort_and_foreplaysr_ycocg_bounds(
     Ok(())
 }
 
-pub fn verify_v2_visbuf_3dgs_radix_sort_and_foreplaysr_ycocg_bounds_suite() -> VerificationReceipt
-{
+pub fn verify_v2_visbuf_3dgs_radix_sort_and_foreplaysr_ycocg_bounds_suite() -> VerificationReceipt {
     let mut cases_executed = 0;
     let mut invariants_held = true;
 
@@ -298,7 +306,11 @@ pub fn check_simd_4wide_soa_parity_and_multiverse_cow_page_sharing(
     for i in 0..n {
         let f = i as f32;
         arena_simd.push_entity(SimdSoaEntityInput {
-            position: [(f * 0.7).sin() * 25.0, (f * 0.3).cos() * 10.0, -5.0 - f * 0.5],
+            position: [
+                (f * 0.7).sin() * 25.0,
+                (f * 0.3).cos() * 10.0,
+                -5.0 - f * 0.5,
+            ],
             velocity: [(f * 0.5).cos() * 4.0, (f * 0.2).sin() * 2.0, 1.5],
             acceleration: [0.25, -9.81, -0.5],
             quat_wxyz: [1.0, (f * 0.1).sin(), (f * 0.2).cos(), 0.25],
@@ -393,7 +405,10 @@ pub fn check_simd_4wide_soa_parity_and_multiverse_cow_page_sharing(
     // 3. MultiverseMctsDirector legal action bounds & deterministic budget
     let arena = PrecognitiveCombatArena::new(
         [0.0, 2.5],
-        [player_vel[0].clamp(-6.0, 6.0), player_vel[1].clamp(-6.0, 6.0)],
+        [
+            player_vel[0].clamp(-6.0, 6.0),
+            player_vel[1].clamp(-6.0, 6.0),
+        ],
         100.0,
     );
     let legal = arena.legal_boss_actions();
@@ -418,8 +433,7 @@ pub fn check_simd_4wide_soa_parity_and_multiverse_cow_page_sharing(
     Ok(())
 }
 
-pub fn verify_simd_4wide_soa_parity_and_multiverse_cow_page_sharing_suite() -> VerificationReceipt
-{
+pub fn verify_simd_4wide_soa_parity_and_multiverse_cow_page_sharing_suite() -> VerificationReceipt {
     let mut cases_executed = 0;
     let mut invariants_held = true;
 
@@ -501,9 +515,16 @@ pub fn check_qem_monotonic_lod_error_and_cmaes_softlock_prover(
     // 1. QEM monotonic LOD error + meshlet cluster bounds
     let dim = grid_dim.clamp(6, 14);
     let mesh = build_curved_grid_qem_mesh(dim, dim, hill_amp.clamp(0.1, 2.5));
-    let chain = build_qem_lod_chain(&mesh, &[1.0, 0.50, 0.25, 0.10], &QemSimplifierConfig::default());
+    let chain = build_qem_lod_chain(
+        &mesh,
+        &[1.0, 0.50, 0.25, 0.10],
+        &QemSimplifierConfig::default(),
+    );
     if chain.levels.len() != 4 {
-        return Err(format!("Expected 4 QEM LOD levels, got {}", chain.levels.len()));
+        return Err(format!(
+            "Expected 4 QEM LOD levels, got {}",
+            chain.levels.len()
+        ));
     }
     for pair in chain.levels.windows(2) {
         if !pair[0].qem_geometric_error.is_finite()
@@ -565,9 +586,27 @@ pub fn check_qem_monotonic_lod_error_and_cmaes_softlock_prover(
 
     // Case A: Clean clearable bridge
     let clearable = vec![
-        LevelPlatformNode::new(1, "Spawn", LevelPlatformKind::Spawn, Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.5, 2.0)),
-        LevelPlatformNode::new(2, "Mid", LevelPlatformKind::Standard, Vec3::new(4.5, 0.2, 0.0), Vec3::new(1.5, 0.5, 1.5)),
-        LevelPlatformNode::new(3, "Exit", LevelPlatformKind::Exit, Vec3::new(8.5, 0.4, 0.0), Vec3::new(2.0, 0.5, 2.0)),
+        LevelPlatformNode::new(
+            1,
+            "Spawn",
+            LevelPlatformKind::Spawn,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(2.0, 0.5, 2.0),
+        ),
+        LevelPlatformNode::new(
+            2,
+            "Mid",
+            LevelPlatformKind::Standard,
+            Vec3::new(4.5, 0.2, 0.0),
+            Vec3::new(1.5, 0.5, 1.5),
+        ),
+        LevelPlatformNode::new(
+            3,
+            "Exit",
+            LevelPlatformKind::Exit,
+            Vec3::new(8.5, 0.4, 0.0),
+            Vec3::new(2.0, 0.5, 2.0),
+        ),
     ];
     let proof_ok = prove_level_reachability_no_softlocks(&clearable, &env);
     if !proof_ok.is_proven_clearable_without_softlocks {
@@ -577,9 +616,27 @@ pub fn check_qem_monotonic_lod_error_and_cmaes_softlock_prover(
     // Case B: Deep trap pit softlock
     let pit_y = -trap_depth_m.clamp(8.0, 20.0);
     let trapped = vec![
-        LevelPlatformNode::new(1, "Spawn", LevelPlatformKind::Spawn, Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.5, 2.0)),
-        LevelPlatformNode::new(2, "TrapPit", LevelPlatformKind::Standard, Vec3::new(4.0, pit_y, 0.0), Vec3::new(2.0, 0.5, 2.0)),
-        LevelPlatformNode::new(3, "Exit", LevelPlatformKind::Exit, Vec3::new(8.5, 0.0, 0.0), Vec3::new(2.0, 0.5, 2.0)),
+        LevelPlatformNode::new(
+            1,
+            "Spawn",
+            LevelPlatformKind::Spawn,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(2.0, 0.5, 2.0),
+        ),
+        LevelPlatformNode::new(
+            2,
+            "TrapPit",
+            LevelPlatformKind::Standard,
+            Vec3::new(4.0, pit_y, 0.0),
+            Vec3::new(2.0, 0.5, 2.0),
+        ),
+        LevelPlatformNode::new(
+            3,
+            "Exit",
+            LevelPlatformKind::Exit,
+            Vec3::new(8.5, 0.0, 0.0),
+            Vec3::new(2.0, 0.5, 2.0),
+        ),
     ];
     let proof_trap = prove_level_reachability_no_softlocks(&trapped, &env);
     if proof_trap.is_softlock_free || proof_trap.softlock_sinks.is_empty() {
@@ -592,8 +649,20 @@ pub fn check_qem_monotonic_lod_error_and_cmaes_softlock_prover(
     // Case C: Impossible jump gap beyond envelope
     let gap = max_reach + unreachable_gap_m.clamp(4.0, 25.0);
     let unreach = vec![
-        LevelPlatformNode::new(1, "Spawn", LevelPlatformKind::Spawn, Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.5, 2.0)),
-        LevelPlatformNode::new(2, "FarExit", LevelPlatformKind::Exit, Vec3::new(2.0 + gap + 2.0, 0.0, 0.0), Vec3::new(2.0, 0.5, 2.0)),
+        LevelPlatformNode::new(
+            1,
+            "Spawn",
+            LevelPlatformKind::Spawn,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(2.0, 0.5, 2.0),
+        ),
+        LevelPlatformNode::new(
+            2,
+            "FarExit",
+            LevelPlatformKind::Exit,
+            Vec3::new(2.0 + gap + 2.0, 0.0, 0.0),
+            Vec3::new(2.0, 0.5, 2.0),
+        ),
     ];
     let proof_gap = prove_level_reachability_no_softlocks(&unreach, &env);
     if proof_gap.exit_reachable_from_spawn
@@ -650,10 +719,18 @@ pub fn check_fpck_v2_64b_alignment_64kib_micro_and_200gb_residency(
     // 1. .fpck-v2 64-byte alignment + zero-copy mount + bitflip rejection
     let mut inputs = Vec::with_capacity(slab_payloads.len().max(1));
     for (idx, p) in slab_payloads.iter().enumerate() {
-        inputs.push(FpckV2SlabInput::new(FpckV2SlabKind::MeshletPage, idx as u32, p));
+        inputs.push(FpckV2SlabInput::new(
+            FpckV2SlabKind::MeshletPage,
+            idx as u32,
+            p,
+        ));
     }
     if inputs.is_empty() {
-        inputs.push(FpckV2SlabInput::new(FpckV2SlabKind::MeshletPage, 0, b"foreplay_v2"));
+        inputs.push(FpckV2SlabInput::new(
+            FpckV2SlabKind::MeshletPage,
+            0,
+            b"foreplay_v2",
+        ));
     }
 
     let encoded = encode_fpck_v2_aligned(&inputs, 0)
@@ -795,7 +872,9 @@ pub fn check_fpck_v2_64b_alignment_64kib_micro_and_200gb_residency(
         || director.resident_ram_bytes() > budget.physical_ram_budget_bytes
         || director.resident_vram_bytes() > budget.physical_vram_budget_bytes
     {
-        return Err(format!("OutOfCore200GbDirector exceeded physical budget: {receipt:?}"));
+        return Err(format!(
+            "OutOfCore200GbDirector exceeded physical budget: {receipt:?}"
+        ));
     }
     if !director.is_resident(&boot_id) {
         return Err("Pinned BootCritical page was evicted!".into());
@@ -804,8 +883,7 @@ pub fn check_fpck_v2_64b_alignment_64kib_micro_and_200gb_residency(
     Ok(())
 }
 
-pub fn verify_fpck_v2_64b_alignment_64kib_micro_and_200gb_residency_suite() -> VerificationReceipt
-{
+pub fn verify_fpck_v2_64b_alignment_64kib_micro_and_200gb_residency_suite() -> VerificationReceipt {
     let mut cases_executed = 0;
     let mut invariants_held = true;
 
@@ -975,10 +1053,8 @@ pub fn check_gen2_holoprism_spectralswarm_vorton_divfree_and_holobrick(
     if !hit.normal.is_finite() || (hit.normal.length() - 1.0).abs() > 1e-4 || hit.alu_steps != 4 {
         return Err(format!("HoloPrism hit invalid: {hit:?}"));
     }
-    let illum = surface.analytical_ambient_and_directional_shadow(
-        &hit,
-        Vec3::new(0.4, 0.85, 0.3).normalize(),
-    );
+    let illum = surface
+        .analytical_ambient_and_directional_shadow(&hit, Vec3::new(0.4, 0.85, 0.3).normalize());
     for val in [
         illum.directional_shadow,
         illum.ambient_occlusion,
@@ -1035,7 +1111,10 @@ pub fn check_gen2_holoprism_spectralswarm_vorton_divfree_and_holobrick(
         / (2.0 * h);
     let div_u = du_dx + dv_dy + dw_dz;
     if !div_u.is_finite() || div_u.abs() >= 5e-3 {
-        return Err(format!("VortonFluidField divergence too high: |div(u)|={}", div_u.abs()));
+        return Err(format!(
+            "VortonFluidField divergence too high: |div(u)|={}",
+            div_u.abs()
+        ));
     }
 
     // 4. UnifiedHoloBrick64 CSG crater subtraction monotonicity + generation bump
@@ -1052,7 +1131,9 @@ pub fn check_gen2_holoprism_spectralswarm_vorton_divfree_and_holobrick(
     for iz in 0..4usize {
         for iy in 0..4usize {
             for ix in 0..4usize {
-                if brick.get_voxel_sdf_m(ix, iy, iz) + 1e-5 < before_brick.get_voxel_sdf_m(ix, iy, iz) {
+                if brick.get_voxel_sdf_m(ix, iy, iz) + 1e-5
+                    < before_brick.get_voxel_sdf_m(ix, iy, iz)
+                {
                     return Err("UnifiedHoloBrick64 CSG carve decreased SDF distance".into());
                 }
             }
@@ -1082,7 +1163,10 @@ pub fn verify_gen2_holoprism_spectralswarm_vorton_divfree_and_holobrick_suite()
         let f = i as f32;
         if check_gen2_holoprism_spectralswarm_vorton_divfree_and_holobrick(
             0.2 + (i % 5) as f32 * 0.25,
-            [0.2 + (i % 4) as f32 * 0.2, 0.25 + ((i + 1) % 4) as f32 * 0.18],
+            [
+                0.2 + (i % 4) as f32 * 0.2,
+                0.25 + ((i + 1) % 4) as f32 * 0.18,
+            ],
             (i as u32) * 1013 + 7,
             -10.0 + f * 1.1,
             2.0 + f * 0.7,
@@ -1130,7 +1214,11 @@ pub fn check_symbolic_kan_64b_n64_tmem_4kib_and_koopman_o1_time(
     let mut w30 = [0.0_f32; 30];
     for (idx, dst) in w30.iter_mut().enumerate() {
         let src = kan_weights.get(idx).copied().unwrap_or(0.2);
-        *dst = if src.is_finite() { src.clamp(-1.2, 1.2) } else { 0.0 };
+        *dst = if src.is_finite() {
+            src.clamp(-1.2, 1.2)
+        } else {
+            0.0
+        };
     }
     let formula = SymbolicSurfaceFormula64::from_f32_params(0.25, &w30);
     let u = uv_probe[0].clamp(0.05, 0.95);
@@ -1173,7 +1261,9 @@ pub fn check_symbolic_kan_64b_n64_tmem_4kib_and_koopman_o1_time(
         + (uv1_a[0] - uv1_b[0]).abs()
         + (uv1_a[1] - uv1_b[1]).abs();
     if d_uv < 1e-4 {
-        return Err(format!("Irrational UV pair repeated across integer offset: {d_uv}"));
+        return Err(format!(
+            "Irrational UV pair repeated across integer offset: {d_uv}"
+        ));
     }
     let rgba = tmem.evaluate_material(0, f64::from(u) * 100.0, f64::from(v) * 100.0, [1.0; 4]);
     for c in rgba {
@@ -1221,10 +1311,15 @@ pub fn verify_symbolic_kan_64b_n64_tmem_4kib_and_koopman_o1_time_suite() -> Veri
     for i in 0..24usize {
         cases_executed += 1;
         let f = i as f32;
-        let weights: Vec<f32> = (0..30).map(|k| ((k + i) as f32 * 0.37).sin() * 0.6).collect();
+        let weights: Vec<f32> = (0..30)
+            .map(|k| ((k + i) as f32 * 0.37).sin() * 0.6)
+            .collect();
         if check_symbolic_kan_64b_n64_tmem_4kib_and_koopman_o1_time(
             &weights,
-            [0.1 + (i % 8) as f32 * 0.1, 0.15 + ((i + 3) % 7) as f32 * 0.1],
+            [
+                0.1 + (i % 8) as f32 * 0.1,
+                0.15 + ((i + 3) % 7) as f32 * 0.1,
+            ],
             -0.02 * ((i % 6) as f32),
             0.8 + f * 0.25,
             15 + i * 7,
@@ -1289,7 +1384,10 @@ pub fn check_pga_motor8_screw_geodesic_and_spherical_gaussian_lighting(
         ));
     }
     if m.study_residual().abs() > 1e-4 {
-        return Err(format!("PgaMotor8 Study residual too large: {}", m.study_residual()));
+        return Err(format!(
+            "PgaMotor8 Study residual too large: {}",
+            m.study_residual()
+        ));
     }
 
     let m0 = PgaMotor8::IDENTITY;
@@ -1299,11 +1397,17 @@ pub fn check_pga_motor8_screw_geodesic_and_spherical_gaussian_lighting(
         || (q_interp.length() - 1.0).abs() > 1e-4
         || m_interp.study_residual().abs() > 1e-4
     {
-        return Err(format!("PgaMotor8 slerp_screw broke unit/Study manifold: {m_interp:?}"));
+        return Err(format!(
+            "PgaMotor8 slerp_screw broke unit/Study manifold: {m_interp:?}"
+        ));
     }
 
     // 2. SphericalGaussianLobe inner product non-negativity & symmetry
-    let g1 = SphericalGaussianLobe::new(axis, sg_sharpness.0.clamp(0.1, 20.0), Vec3::new(1.2, 0.9, 0.7));
+    let g1 = SphericalGaussianLobe::new(
+        axis,
+        sg_sharpness.0.clamp(0.1, 20.0),
+        Vec3::new(1.2, 0.9, 0.7),
+    );
     let g2 = SphericalGaussianLobe::from_cosine_hemisphere(Vec3::Y);
     let ip12 = g1.inner_product(&g2);
     let ip21 = g2.inner_product(&g1);
@@ -1312,11 +1416,16 @@ pub fn check_pga_motor8_screw_geodesic_and_spherical_gaussian_lighting(
             || ip12[c] < 0.0
             || (ip12[c] - ip21[c]).abs() > 1e-4 * ip12[c].max(1.0)
         {
-            return Err(format!("SG inner_product invalid: ip12={ip12:?}, ip21={ip21:?}"));
+            return Err(format!(
+                "SG inner_product invalid: ip12={ip12:?}, ip21={ip21:?}"
+            ));
         }
     }
     let _ = sg_sharpness.1;
-    let g3 = SphericalGaussianLobe::from_ggx_ndf(Vec3::Z, (sg_sharpness.1.abs() % 0.9 + 0.05).clamp(0.05, 1.0));
+    let g3 = SphericalGaussianLobe::from_ggx_ndf(
+        Vec3::Z,
+        (sg_sharpness.1.abs() % 0.9 + 0.05).clamp(0.05, 1.0),
+    );
     if !g3.integral_over_sphere().is_finite() || g3.integral_over_sphere().min_element() < 0.0 {
         return Err("SG GGX NDF sphere integral invalid".into());
     }
@@ -1326,14 +1435,18 @@ pub fn check_pga_motor8_screw_geodesic_and_spherical_gaussian_lighting(
     let exp_approx = fast_exp2_minimax(ex);
     let exp_ref = ex.exp2();
     if !exp_approx.is_finite() || (exp_approx - exp_ref).abs() > 1e-4 * exp_ref.max(1.0) {
-        return Err(format!("fast_exp2_minimax err at {ex}: {exp_approx} vs {exp_ref}"));
+        return Err(format!(
+            "fast_exp2_minimax err at {ex}: {exp_approx} vs {exp_ref}"
+        ));
     }
 
     let lx = log_x.clamp(0.01, 1000.0);
     let log_approx = fast_log2_ieee(lx);
     let log_ref = lx.log2();
     if !log_approx.is_finite() || (log_approx - log_ref).abs() > 1e-4 * log_ref.abs().max(1.0) {
-        return Err(format!("fast_log2_ieee err at {lx}: {log_approx} vs {log_ref}"));
+        return Err(format!(
+            "fast_log2_ieee err at {lx}: {log_approx} vs {log_ref}"
+        ));
     }
 
     let ay = if atan_yx[0].abs() < 1e-4 {
@@ -1349,7 +1462,9 @@ pub fn check_pga_motor8_screw_geodesic_and_spherical_gaussian_lighting(
     let at_approx = fast_atan2_pade(ay, ax);
     let at_ref = ay.atan2(ax);
     if !at_approx.is_finite() || (at_approx - at_ref).abs() > 1e-4 {
-        return Err(format!("fast_atan2_pade err at ({ay}, {ax}): {at_approx} vs {at_ref}"));
+        return Err(format!(
+            "fast_atan2_pade err at ({ay}, {ax}): {at_approx} vs {at_ref}"
+        ));
     }
 
     Ok(())
@@ -1414,12 +1529,18 @@ pub fn check_diegetic_mcp_5pill_cap_and_electric_dreams_fscn_hydration(
     ];
     let revealer = ProgressiveToolRevealer::default();
     if revealer.max_visible_pills > 5 {
-        return Err(format!("Default max_visible_pills > 5: {}", revealer.max_visible_pills));
+        return Err(format!(
+            "Default max_visible_pills > 5: {}",
+            revealer.max_visible_pills
+        ));
     }
     for &ctx in &all_contexts {
         let pills = revealer.recommend_primary(ctx);
         if pills.is_empty() || pills.len() > 5 {
-            return Err(format!("Context {ctx:?} returned {} primary pills (cap 5)", pills.len()));
+            return Err(format!(
+                "Context {ctx:?} returned {} primary pills (cap 5)",
+                pills.len()
+            ));
         }
         let shelf = revealer.reveal_progressive(ctx, ToolDisclosureDepth::SecondaryDrawer);
         if shelf.primary_pills.len() > 5 {
@@ -1524,7 +1645,9 @@ pub fn check_diegetic_mcp_5pill_cap_and_electric_dreams_fscn_hydration(
         .undo_all(&mut scene)
         .map_err(|e| format!("McpBubbleTransactionBatch::undo_all failed: {e}"))?;
     if scene != baseline {
-        return Err("McpBubbleTransactionBatch undo_all failed to restore bit-exact IrScene".into());
+        return Err(
+            "McpBubbleTransactionBatch undo_all failed to restore bit-exact IrScene".into(),
+        );
     }
 
     // 3. Electric Dreams 57GB clean-room .fscn hydration & deterministic 120 Hz stepping
@@ -1669,7 +1792,9 @@ pub fn issue_ship_readiness_certificate() -> Result<ShipReadinessCertificate, St
         || scorecard.vorton_vs_eulerian_fluid_memory_ratio < 25_000.0
         || scorecard.penumbra_portal_vs_pathtrace_ray_ratio < 1_000.0
     {
-        return Err("Gen-2 asymptotic moonshot efficiency benchmark below target thresholds".into());
+        return Err(
+            "Gen-2 asymptotic moonshot efficiency benchmark below target thresholds".into(),
+        );
     }
     fnv1a_mix_u64(&mut seal_hash, scorecard.holoprism_bytes as u64);
     fnv1a_mix_u64(&mut seal_hash, scorecard.spectralswarm_bytes as u64);
@@ -1688,7 +1813,9 @@ pub fn issue_ship_readiness_certificate() -> Result<ShipReadinessCertificate, St
 
     let tmem_bank_bytes = TmemMicroBank4KiB::byte_size();
     if tmem_bank_bytes > 4096 {
-        return Err(format!("TmemMicroBank4KiB exceeded 4,096 B: {tmem_bank_bytes}"));
+        return Err(format!(
+            "TmemMicroBank4KiB exceeded 4,096 B: {tmem_bank_bytes}"
+        ));
     }
 
     let symbolic_formula_bytes = std::mem::size_of::<SymbolicSurfaceFormula64>();

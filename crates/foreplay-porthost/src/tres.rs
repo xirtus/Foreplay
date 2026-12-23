@@ -73,10 +73,14 @@ impl From<&TresValue> for IrValue {
             TresValue::Vector3(v) => IrValue::Vec3(*v),
             TresValue::Vector3i(v) => IrValue::Vec3([v[0] as f32, v[1] as f32, v[2] as f32]),
             TresValue::Vector4(v) => IrValue::Color(*v),
-            TresValue::Vector4i(v) => IrValue::Color([v[0] as f32, v[1] as f32, v[2] as f32, v[3] as f32]),
+            TresValue::Vector4i(v) => {
+                IrValue::Color([v[0] as f32, v[1] as f32, v[2] as f32, v[3] as f32])
+            }
             TresValue::Color(c) => IrValue::Color(*c),
             TresValue::Rect2(r) => IrValue::Color(*r),
-            TresValue::Rect2i(r) => IrValue::Color([r[0] as f32, r[1] as f32, r[2] as f32, r[3] as f32]),
+            TresValue::Rect2i(r) => {
+                IrValue::Color([r[0] as f32, r[1] as f32, r[2] as f32, r[3] as f32])
+            }
             TresValue::Transform2D(t) => {
                 IrValue::Array(t.iter().map(|&x| IrValue::F64(x as f64)).collect())
             }
@@ -210,7 +214,9 @@ pub fn parse_tres(source: &str) -> Result<TresFile, TresParseError> {
                         .unwrap_or_default()
                         .trim_matches('"')
                         .to_string();
-                    let script_class = attrs.get("script_class").map(|s| s.trim_matches('"').to_string());
+                    let script_class = attrs
+                        .get("script_class")
+                        .map(|s| s.trim_matches('"').to_string());
                     let load_steps = attrs.get("load_steps").and_then(|s| s.parse::<u32>().ok());
                     let format = attrs
                         .get("format")
@@ -335,7 +341,10 @@ pub fn emit_tres(file: &TresFile) -> String {
     let mut out = String::new();
 
     // 1. [gd_resource ...]
-    out.push_str(&format!("[gd_resource type=\"{}\"", escape_godot_str(&file.header.res_type)));
+    out.push_str(&format!(
+        "[gd_resource type=\"{}\"",
+        escape_godot_str(&file.header.res_type)
+    ));
     if let Some(sc) = &file.header.script_class {
         out.push_str(&format!(" script_class=\"{}\"", escape_godot_str(sc)));
     }
@@ -353,7 +362,10 @@ pub fn emit_tres(file: &TresFile) -> String {
     sorted_ext.sort_by(|a, b| a.id.cmp(&b.id));
     for ext in sorted_ext {
         out.push('\n');
-        out.push_str(&format!("[ext_resource type=\"{}\"", escape_godot_str(&ext.res_type)));
+        out.push_str(&format!(
+            "[ext_resource type=\"{}\"",
+            escape_godot_str(&ext.res_type)
+        ));
         if let Some(uid) = &ext.uid {
             out.push_str(&format!(" uid=\"{}\"", escape_godot_str(uid)));
         }
@@ -730,11 +742,19 @@ pub fn format_tres_value(val: &TresValue) -> String {
             format!("Transform2D({xx}, {xy}, {yx}, {yy}, {ox}, {oy})")
         }
         TresValue::Transform3D(arr) => {
-            let inner = arr.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(", ");
+            let inner = arr
+                .iter()
+                .map(|f| f.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
             format!("Transform3D({inner})")
         }
         TresValue::Basis(arr) => {
-            let inner = arr.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(", ");
+            let inner = arr
+                .iter()
+                .map(|f| f.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
             format!("Basis({inner})")
         }
         TresValue::Quaternion([x, y, z, w]) => format!("Quaternion({x}, {y}, {z}, {w})"),
@@ -742,7 +762,11 @@ pub fn format_tres_value(val: &TresValue) -> String {
         TresValue::ExtResource(id) => format!("ExtResource(\"{}\")", escape_godot_str(id)),
         TresValue::SubResource(id) => format!("SubResource(\"{}\")", escape_godot_str(id)),
         TresValue::Array(arr) => {
-            let inner = arr.iter().map(format_tres_value).collect::<Vec<_>>().join(", ");
+            let inner = arr
+                .iter()
+                .map(format_tres_value)
+                .collect::<Vec<_>>()
+                .join(", ");
             format!("[{inner}]")
         }
         TresValue::Dictionary(map) => {
@@ -754,23 +778,43 @@ pub fn format_tres_value(val: &TresValue) -> String {
             format!("{{{inner}}}")
         }
         TresValue::PackedByteArray(b) => {
-            let inner = b.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
+            let inner = b
+                .iter()
+                .map(|x| x.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
             format!("PackedByteArray({inner})")
         }
         TresValue::PackedInt32Array(ia) => {
-            let inner = ia.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
+            let inner = ia
+                .iter()
+                .map(|x| x.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
             format!("PackedInt32Array({inner})")
         }
         TresValue::PackedInt64Array(ia) => {
-            let inner = ia.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
+            let inner = ia
+                .iter()
+                .map(|x| x.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
             format!("PackedInt64Array({inner})")
         }
         TresValue::PackedFloat32Array(fa) => {
-            let inner = fa.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
+            let inner = fa
+                .iter()
+                .map(|x| x.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
             format!("PackedFloat32Array({inner})")
         }
         TresValue::PackedFloat64Array(fa) => {
-            let inner = fa.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
+            let inner = fa
+                .iter()
+                .map(|x| x.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
             format!("PackedFloat64Array({inner})")
         }
         TresValue::PackedStringArray(sa) => {
@@ -800,7 +844,9 @@ pub fn format_tres_value(val: &TresValue) -> String {
         TresValue::PackedColorArray(ca) => {
             let inner = ca
                 .iter()
-                .flat_map(|[r, g, b, a]| vec![r.to_string(), g.to_string(), b.to_string(), a.to_string()])
+                .flat_map(|[r, g, b, a]| {
+                    vec![r.to_string(), g.to_string(), b.to_string(), a.to_string()]
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
             format!("PackedColorArray({inner})")
@@ -1187,7 +1233,10 @@ tonemap_mode = 3
 "#;
         let parsed = parse_tres(text).expect("Environment should parse");
         assert_eq!(parsed.header.res_type, "Environment");
-        assert_eq!(parsed.resource.properties.get("glow_enabled"), Some(&TresValue::Bool(true)));
+        assert_eq!(
+            parsed.resource.properties.get("glow_enabled"),
+            Some(&TresValue::Bool(true))
+        );
 
         let emitted = emit_tres(&parsed);
         let re_parsed = parse_tres(&emitted).expect("emitted Environment should re-parse");
@@ -1202,7 +1251,10 @@ tonemap_mode = 3
 size = Vector3(2, 4.5, 6)
 "#;
         let parsed = parse_tres(text).expect("BoxShape3D should parse");
-        assert_eq!(parsed.resource.properties.get("size"), Some(&TresValue::Vector3([2.0, 4.5, 6.0])));
+        assert_eq!(
+            parsed.resource.properties.get("size"),
+            Some(&TresValue::Vector3([2.0, 4.5, 6.0]))
+        );
 
         let emitted = emit_tres(&parsed);
         let re_parsed = parse_tres(&emitted).expect("emitted BoxShape3D should re-parse");
@@ -1218,8 +1270,14 @@ height = 1.8
 radius = 0.4
 "#;
         let parsed = parse_tres(text).expect("CapsuleShape3D should parse");
-        assert_eq!(parsed.resource.properties.get("height"), Some(&TresValue::F64(1.8)));
-        assert_eq!(parsed.resource.properties.get("radius"), Some(&TresValue::F64(0.4)));
+        assert_eq!(
+            parsed.resource.properties.get("height"),
+            Some(&TresValue::F64(1.8))
+        );
+        assert_eq!(
+            parsed.resource.properties.get("radius"),
+            Some(&TresValue::F64(0.4))
+        );
 
         let emitted = emit_tres(&parsed);
         let re_parsed = parse_tres(&emitted).expect("emitted CapsuleShape3D should re-parse");
@@ -1239,12 +1297,19 @@ animations = [{
 }]
 "#;
         let parsed = parse_tres(text).expect("SpriteFrames should parse");
-        let anims = parsed.resource.properties.get("animations").expect("animations prop");
+        let anims = parsed
+            .resource
+            .properties
+            .get("animations")
+            .expect("animations prop");
         if let TresValue::Array(arr) = anims {
             assert_eq!(arr.len(), 1);
             if let TresValue::Dictionary(dict) = &arr[0] {
                 assert_eq!(dict.get("loop"), Some(&TresValue::Bool(true)));
-                assert_eq!(dict.get("name"), Some(&TresValue::StringName("run".to_string())));
+                assert_eq!(
+                    dict.get("name"),
+                    Some(&TresValue::StringName("run".to_string()))
+                );
                 assert_eq!(dict.get("speed"), Some(&TresValue::F64(10.0)));
             } else {
                 panic!("expected dictionary entry");
@@ -1266,7 +1331,10 @@ animations = [{
 default_font_size = 14
 "#;
         let parsed = parse_tres(text).expect("Theme should parse");
-        assert_eq!(parsed.resource.properties.get("default_font_size"), Some(&TresValue::I64(14)));
+        assert_eq!(
+            parsed.resource.properties.get("default_font_size"),
+            Some(&TresValue::I64(14))
+        );
 
         let emitted = emit_tres(&parsed);
         let re_parsed = parse_tres(&emitted).expect("emitted Theme should re-parse");
@@ -1285,7 +1353,10 @@ bus/0/solo = false
 bus/0/volume_db = 0.0
 "#;
         let parsed = parse_tres(text).expect("AudioBusLayout should parse");
-        assert_eq!(parsed.resource.properties.get("bus/0/name"), Some(&TresValue::StringName("Master".to_string())));
+        assert_eq!(
+            parsed.resource.properties.get("bus/0/name"),
+            Some(&TresValue::StringName("Master".to_string()))
+        );
 
         let emitted = emit_tres(&parsed);
         let re_parsed = parse_tres(&emitted).expect("emitted AudioBusLayout should re-parse");
@@ -1300,7 +1371,10 @@ bus/0/volume_db = 0.0
 tile_size = Vector2i(32, 32)
 "#;
         let parsed = parse_tres(text).expect("TileSet should parse");
-        assert_eq!(parsed.resource.properties.get("tile_size"), Some(&TresValue::Vector2i([32, 32])));
+        assert_eq!(
+            parsed.resource.properties.get("tile_size"),
+            Some(&TresValue::Vector2i([32, 32]))
+        );
 
         let emitted = emit_tres(&parsed);
         let re_parsed = parse_tres(&emitted).expect("emitted TileSet should re-parse");
@@ -1317,9 +1391,18 @@ pressed = true
 strength = 1.0
 "#;
         let parsed = parse_tres(text).expect("InputEventAction should parse");
-        assert_eq!(parsed.resource.properties.get("action"), Some(&TresValue::StringName("jump".to_string())));
-        assert_eq!(parsed.resource.properties.get("pressed"), Some(&TresValue::Bool(true)));
-        assert_eq!(parsed.resource.properties.get("strength"), Some(&TresValue::F64(1.0)));
+        assert_eq!(
+            parsed.resource.properties.get("action"),
+            Some(&TresValue::StringName("jump".to_string()))
+        );
+        assert_eq!(
+            parsed.resource.properties.get("pressed"),
+            Some(&TresValue::Bool(true))
+        );
+        assert_eq!(
+            parsed.resource.properties.get("strength"),
+            Some(&TresValue::F64(1.0))
+        );
 
         let emitted = emit_tres(&parsed);
         let re_parsed = parse_tres(&emitted).expect("emitted InputEventAction should re-parse");
@@ -1340,8 +1423,14 @@ script = ExtResource("1_scr")
 "#;
         let parsed = parse_tres(text).expect("custom Resource should parse");
         assert_eq!(parsed.header.script_class.as_deref(), Some("PlayerStats"));
-        assert_eq!(parsed.resource.properties.get("script"), Some(&TresValue::ExtResource("1_scr".to_string())));
-        assert_eq!(parsed.resource.properties.get("max_health"), Some(&TresValue::I64(100)));
+        assert_eq!(
+            parsed.resource.properties.get("script"),
+            Some(&TresValue::ExtResource("1_scr".to_string()))
+        );
+        assert_eq!(
+            parsed.resource.properties.get("max_health"),
+            Some(&TresValue::I64(100))
+        );
 
         let emitted = emit_tres(&parsed);
         let re_parsed = parse_tres(&emitted).expect("emitted custom Resource should re-parse");

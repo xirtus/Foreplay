@@ -1,0 +1,2 @@
+flume_budget_error_m3,outlet_flux_m2_s,withdrawn_m3,deposited_m3,outlet_remainder_m3,exposed_depth_m,shaded_depth_m,evaporation_m3,field_digest
+0.000000007,0.05334696,0.000360000,0.000359774,0.000000226,0.000141144,0.000179887,0.000038743,42c3eb2b6eb7053c

@@ -467,12 +467,8 @@ impl VehicleCrushRig {
             _ => {}
         }
 
-        let newly_detached = self.evaluate_parts_and_spawn_debris(
-            vehicle_pos,
-            vehicle_vel,
-            vehicle_yaw,
-            intensity,
-        );
+        let newly_detached =
+            self.evaluate_parts_and_spawn_debris(vehicle_pos, vehicle_vel, vehicle_yaw, intensity);
         self.recompute_drivability_and_vfx();
         newly_detached
     }
@@ -707,8 +703,7 @@ fn step_bumper_spring(
     let road_kick = susp_heave_vel.clamp(-0.6, 0.6) * bend;
 
     bumper.vel += ((target_sag - bumper.sag) * 132.0 - bumper.vel * 6.0 + road_kick * 9.0) * dt;
-    bumper.angular_vel += ((target_angle - bumper.angle) * 104.0
-        - bumper.angular_vel * 5.0
+    bumper.angular_vel += ((target_angle - bumper.angle) * 104.0 - bumper.angular_vel * 5.0
         + road_kick * (left_dent - right_dent) * 4.0)
         * dt;
 
@@ -1304,7 +1299,10 @@ mod tests {
         }
         assert!(peak_seen > 0.01, "expected transient elastic rebound");
         assert_eq!(rig.zones[CrushZone::FrontCenter.index()].plastic_dent, 0.0);
-        assert_eq!(rig.zones[CrushZone::FrontCenter.index()].effective_crush(), 0.0);
+        assert_eq!(
+            rig.zones[CrushZone::FrontCenter.index()].effective_crush(),
+            0.0
+        );
         assert!(!rig.radiator_smoke);
         assert!(!rig.engine_fire);
     }
@@ -1322,7 +1320,10 @@ mod tests {
 
         assert!(detached.contains(&DetachablePart::BumperFront));
         assert!(detached.contains(&DetachablePart::Hood));
-        assert_eq!(rig.parts[DetachablePart::BumperFront.index()], PartState::Detached);
+        assert_eq!(
+            rig.parts[DetachablePart::BumperFront.index()],
+            PartState::Detached
+        );
         assert_eq!(rig.parts[DetachablePart::Hood.index()], PartState::Detached);
         assert!(rig.radiator_smoke, "front crush > 0.65 should emit smoke");
         assert!(rig.engine_fire, "front crush > 0.80 should emit fire");
@@ -1408,7 +1409,10 @@ mod tests {
 
         let slow_wet = hydroplane_traction(12.0, 3.5, 32.0);
         let fast_hydro = hydroplane_traction(36.0, 3.5, 32.0);
-        assert!(slow_wet > 0.85, "below critical speed traction remains high");
+        assert!(
+            slow_wet > 0.85,
+            "below critical speed traction remains high"
+        );
         assert!(
             fast_hydro < 0.30,
             "above critical speed in standing water traction must drop sharply: {fast_hydro}"
@@ -1474,7 +1478,10 @@ mod tests {
             v3_scale(evt.delta_vel_a, a.mass_kg),
             v3_scale(evt.delta_vel_b, b.mass_kg),
         );
-        assert!(v3_len(p_err) < 1e-2, "momentum must be conserved: {p_err:?}");
+        assert!(
+            v3_len(p_err) < 1e-2,
+            "momentum must be conserved: {p_err:?}"
+        );
         assert_eq!(evt.crush_zone_a, CrushZone::FrontCenter);
         assert_eq!(evt.crush_zone_b, Some(CrushZone::FrontCenter));
         assert!(evt.sparks_count > 0);

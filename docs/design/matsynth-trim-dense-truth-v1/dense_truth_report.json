@@ -1,0 +1,365 @@
+{
+  "schema": "foreplay.matsynth_trim_dense_truth_readout",
+  "schema_version": 1,
+  "status": "owned synthetic dense-truth micro-readout; one region; not an AAA or full-renderer claim",
+  "truth_class": "T1-interpolation-defined (area-integrated dense height/normal from the same owned 16-bit height)",
+  "source_evidence_vs_plan": {
+    "measured_here": "all numeric values in this JSON were computed by this script on the committed baseline fixture",
+    "plan_only": "gate thresholds are quoted from the completion report (6.2 M-09, 6.5); they are targets, not previously measured results",
+    "not_claimed": "no external reference image, no AAA comparison, no silhouette/POM self-shadow/GI claim"
+  },
+  "region": {
+    "id": "trim_mid_medieval_blocks_05",
+    "recipe": "medieval_blocks_05",
+    "seed": 128034743844866,
+    "pixel_rect": {
+      "x": 0,
+      "y": 384,
+      "width": 768,
+      "height": 384
+    },
+    "physical_rect": {
+      "x": 0.0,
+      "y": 0.5,
+      "width": 1.0,
+      "height": 0.5
+    },
+    "px_per_m": 768.0,
+    "texel_mm": 1.3020833333333333,
+    "width": 768,
+    "height": 384,
+    "ptv_mm": 20.36989032153526,
+    "height_min_m": -0.0013527971965875407,
+    "height_max_m": 0.019017093124947718,
+    "height_quantisation_step_mm": 0.003141077921593718,
+    "source_side_px": 768,
+    "source_size_m": 1.0
+  },
+  "inputs": {
+    "fixture_dir": "docs/design/matsynth-trim-baseline-fixture",
+    "sha256": {
+      "height16.png": "43c2ad8ffd9c72cd98bec357657b620108e9462471c7952d42d8baf01eb4c61b",
+      "normal_gl.png": "e34a53b6b46e23b9eb166739218578f71ff7852e4109ff08c60552711a57ffd1",
+      "trim_sheet_manifest.json": "ca0750ec303d788a89751366c17ee3da91aae3649fd361473f002d3cda17f35d",
+      "trim_sheet_spec.json": "77ec8fbd40e9240228b3eee8e20fd36c440103798237c7a2a0c233020123fc6c"
+    },
+    "height_decode": "height_m = min_m + (u16_code / 65535) * range_m"
+  },
+  "dense_reference_definition": {
+    "scale": 4,
+    "interpolation": "separable Catmull-Rom bicubic (a=-0.5), edge-clamped; no wrap assumption",
+    "dense_resolution": [
+      3072,
+      1536
+    ],
+    "area_integration": "4x4 dense texel block mean",
+    "normal_convention": "GL +Y; dense normals = central-difference normals of dense metric height",
+    "truth_normal_definition": "unit area-mean of dense unit normals over the level-0 texel footprint",
+    "truth_height_definition": "area-mean of dense metric height over the level-0 texel footprint",
+    "statistics_border_excluded_px": 3,
+    "limitations": [
+      "same source samples as the candidates: prefilter self-consistency, not independent truth",
+      "Catmull-Rom is an interpolation assumption; a different kernel or a resolution-invariant procedural evaluator would change the truth",
+      "MatSynth grow(n) is resolution-dependent (masonry/rock scale = n/1024), so regrowing at higher n is NOT the same surface and was not used"
+    ]
+  },
+  "prefilter": {
+    "normal_angle_deg_vs_area_mean_truth": {
+      "authored_normal_gl": {
+        "count": 288036,
+        "mean": 0.9120470483422034,
+        "median": 0.30380077322245946,
+        "p95": 5.031638784565927,
+        "p99": 9.971904932765616,
+        "max": 20.27247650873461
+      },
+      "finite_difference_from_H0": {
+        "count": 288036,
+        "mean": 0.8599333525954962,
+        "median": 0.21972489260303846,
+        "p95": 5.034310548774933,
+        "p99": 9.958479675283996,
+        "max": 20.08649159094795
+      },
+      "regenerated_from_prefiltered_height": {
+        "count": 288036,
+        "mean": 1.1897914468667323,
+        "median": 0.33074353157466607,
+        "p95": 6.769945488086139,
+        "p99": 13.27356970930252,
+        "max": 28.74558543044466
+      },
+      "identity_area_mean_renormalised_sanity": {
+        "count": 288036,
+        "mean": 4.420159399616805e-08,
+        "median": 0.0,
+        "p95": 8.537736462515939e-07,
+        "p99": 8.537736462515939e-07,
+        "max": 1.2074182697257333e-06
+      }
+    },
+    "height_roundtrip_H0_vs_area_mean": {
+      "mean_signed_mm": -5.5089937106169216e-06,
+      "rms_mm": 0.05345576469024384,
+      "max_abs_mm": 0.8042136842383284,
+      "rms_percent_of_ptv": 0.26242539280503563,
+      "max_abs_percent_of_ptv": 3.9480511261668667
+    },
+    "notes": [
+      "the identity row is an arithmetic sanity check (same vector after renormalisation -> ~0 deg); it is not a candidate estimator",
+      "the authored normal and finite-difference-from-H0 rows agree because the stored GL normal is generated from the same height (self-consistency check reproduced at 0.176/0.292 deg)",
+      "regenerated-from-prefiltered-height is the normal-of-the-mean-surface; the truth is the mean-of-the-normals (area mean). They are different filters and differ at edges"
+    ]
+  },
+  "seam": {
+    "axis": "u (horizontal, wrap_u=true in spec); region is a top-left crop, see manifest limitation",
+    "seam_adjacent_px": 384,
+    "seam_step_mm": {
+      "median": 0.0942323376478052,
+      "p95": 4.46959682853176,
+      "p99": 4.7749724240691,
+      "max": 4.837259999254329
+    },
+    "interior_dx_mm": {
+      "median": 0.08480910388303231,
+      "p95": 1.9411861555449077,
+      "p99": 4.422637713603961,
+      "max": 7.290441856019042
+    },
+    "ratio_p95_seam_over_interior": 2.3025080906148876,
+    "ratio_p99_seam_over_interior": 1.0796661931818117,
+    "v_top_bottom_step_mm_p95": 14.546017747108342,
+    "v_is_clamped_not_wrapped": true,
+    "interior_dy_mm_p95": 2.0102898698199785,
+    "gate_operational_definition_problem": "plan wording 'seam boundary step <= interior adjacent-texel p99' does not say whether step is seam median/p95/p99/max; p95 fails 2.30x, p99 fails 1.08x, max fails 1.09x, median is near the interior median",
+    "manifest_caveat": "each region is a top-left crop; wrap_u is spec metadata, not a measured seam guarantee"
+  },
+  "pom_depth_layer_convergence": {
+    "model": "parallax_sample from crates/foreplay-player/src/bin/matsynth_trim_proof.rs; same normalized view, max_uv_shift, 24 layers, clamp sampling",
+    "view": [
+      -0.4,
+      0.34,
+      0.85
+    ],
+    "max_uv_shift": 0.035,
+    "depth_unit": "normalised height fraction (x PTV for mm)",
+    "truth": "same model at 2048 layers",
+    "convergence_check_1024_vs_2048_mm": {
+      "p95": 0.009947682968556922,
+      "p99": 0.009957038011676585,
+      "max": 0.013465727565032353
+    },
+    "truth_layer_cap_hits": 0,
+    "truth_layer_cap_fraction": 0.0,
+    "by_layers_vs_2048": {
+      "8": {
+        "p50_mm": 1.451876555685554,
+        "p95_mm": 2.454797812481039,
+        "p99_mm": 2.5361620899915875,
+        "max_mm": 19.47194345793666,
+        "rms_mm": 1.6554048721169172,
+        "rms_percent_of_ptv": 8.126724523238135,
+        "fraction_over_1mm": 0.6698201497395834,
+        "fraction_over_5pct_ptv": 0.663299560546875,
+        "layer_cap_hits": 90467,
+        "layer_cap_fraction": 0.3067593044704861
+      },
+      "16": {
+        "p50_mm": 0.6305419646358876,
+        "p95_mm": 1.2042565165787398,
+        "p99_mm": 1.2631641245984444,
+        "max_mm": 17.285954861952604,
+        "rms_mm": 0.802154946324867,
+        "rms_percent_of_ptv": 3.9379443564152155,
+        "fraction_over_1mm": 0.2183770073784722,
+        "fraction_over_5pct_ptv": 0.203369140625,
+        "layer_cap_hits": 5997,
+        "layer_cap_fraction": 0.020334879557291668
+      },
+      "24": {
+        "p50_mm": 0.42089087256128277,
+        "p95_mm": 0.805758842447343,
+        "p99_mm": 0.8388160867663685,
+        "max_mm": 16.717368300655593,
+        "rms_mm": 0.5638966652101105,
+        "rms_percent_of_ptv": 2.7682852303527286,
+        "fraction_over_1mm": 0.0006476508246527778,
+        "fraction_over_5pct_ptv": 0.0006476508246527778,
+        "layer_cap_hits": 1067,
+        "layer_cap_fraction": 0.0036180284288194445
+      },
+      "32": {
+        "p50_mm": 0.30893596617425684,
+        "p95_mm": 0.6067026498026173,
+        "p99_mm": 0.626621413179726,
+        "max_mm": 16.649227437413536,
+        "rms_mm": 0.417191384985037,
+        "rms_percent_of_ptv": 2.0480787004728147,
+        "fraction_over_1mm": 0.0003458658854166667,
+        "fraction_over_5pct_ptv": 0.0003458658854166667,
+        "layer_cap_hits": 342,
+        "layer_cap_fraction": 0.00115966796875
+      },
+      "64": {
+        "p50_mm": 0.14947261032766285,
+        "p95_mm": 0.3083203541068213,
+        "p99_mm": 0.30834822422465347,
+        "max_mm": 15.083330884633659,
+        "rms_mm": 0.22573173542526578,
+        "rms_percent_of_ptv": 1.1081637252932082,
+        "fraction_over_1mm": 0.00016276041666666666,
+        "fraction_over_5pct_ptv": 0.00015936957465277778,
+        "layer_cap_hits": 56,
+        "layer_cap_fraction": 0.00018988715277777778
+      },
+      "128": {
+        "p50_mm": 0.06989045474839345,
+        "p95_mm": 0.14919403659195296,
+        "p99_mm": 0.14921389865285534,
+        "max_mm": 15.242438989437291,
+        "rms_mm": 0.15501057312410227,
+        "rms_percent_of_ptv": 0.7609789285915962,
+        "fraction_over_1mm": 0.00011867947048611111,
+        "fraction_over_5pct_ptv": 0.00011867947048611111,
+        "layer_cap_hits": 14,
+        "layer_cap_fraction": 4.7471788194444445e-05
+      },
+      "256": {
+        "p50_mm": 0.029971749686441805,
+        "p95_mm": 0.06962529816327802,
+        "p99_mm": 0.06964947868409276,
+        "max_mm": 15.162866446442116,
+        "rms_mm": 0.10298388506429118,
+        "rms_percent_of_ptv": 0.5055691682120427,
+        "fraction_over_1mm": 5.764431423611111e-05,
+        "fraction_over_5pct_ptv": 5.764431423611111e-05,
+        "layer_cap_hits": 4,
+        "layer_cap_fraction": 1.3563368055555555e-05
+      },
+      "512": {
+        "p50_mm": 0.009997991966861422,
+        "p95_mm": 0.029840356606694072,
+        "p99_mm": 0.029858390236631973,
+        "max_mm": 14.15075813003033,
+        "rms_mm": 0.061212942166032125,
+        "rms_percent_of_ptv": 0.3005069796635928,
+        "fraction_over_1mm": 2.0345052083333332e-05,
+        "fraction_over_5pct_ptv": 2.0345052083333332e-05,
+        "layer_cap_hits": 1,
+        "layer_cap_fraction": 3.3908420138888887e-06
+      },
+      "1024": {
+        "p50_mm": 0.009946235508562138,
+        "p95_mm": 0.009947682968556922,
+        "p99_mm": 0.009957038011676585,
+        "max_mm": 0.013465727565032353,
+        "rms_mm": 0.00985818372190214,
+        "rms_percent_of_ptv": 0.04839586058782047,
+        "fraction_over_1mm": 0.0,
+        "fraction_over_5pct_ptv": 0.0,
+        "layer_cap_hits": 0,
+        "layer_cap_fraction": 0.0
+      }
+    },
+    "notes": [
+      "this is layer-resolution convergence of the proof harness's UV-shift parallax model, not a physically parameterised ray trace",
+      "the harness has no hole/occlusion-failure signal; zero holes is NOT_MEASURED",
+      "24-layer p95 passes 1 mm but there is a long tail (see max and fraction over 1 mm)"
+    ]
+  },
+  "gates": [
+    {
+      "id": "prefilter.normal.authored.mean",
+      "metric": "mean angle, authored level-0 normal vs area-mean dense truth (deg)",
+      "value": 0.9120470483422034,
+      "threshold": "<= 2.0",
+      "source": "completion report 6.5 relief-vs-dense-truth normal gate",
+      "verdict": "pass"
+    },
+    {
+      "id": "prefilter.normal.authored.p95",
+      "value": 5.031638784565927,
+      "threshold": "<= 6.0",
+      "source": "completion report 6.5 relief-vs-dense-truth normal gate",
+      "verdict": "pass"
+    },
+    {
+      "id": "prefilter.normal.height_regen.mean",
+      "metric": "mean angle, normal regenerated from prefiltered height vs area-mean truth (deg)",
+      "value": 1.1897914468667323,
+      "threshold": "<= 2.0",
+      "source": "completion report 6.5 relief-vs-dense-truth normal gate",
+      "verdict": "pass"
+    },
+    {
+      "id": "prefilter.normal.height_regen.p95",
+      "value": 6.769945488086139,
+      "threshold": "<= 6.0",
+      "source": "completion report 6.5 relief-vs-dense-truth normal gate",
+      "verdict": "fail"
+    },
+    {
+      "id": "prefilter.height.roundtrip_rms",
+      "metric": "RMS height round-trip error, H0 vs area-mean dense height (% of region PTV)",
+      "value": 0.26242539280503563,
+      "threshold": "<= 1.0",
+      "source": "completion report 6.5 RMS depth <= 1% PTV (applied to the resampling analogue)",
+      "verdict": "pass"
+    },
+    {
+      "id": "prefilter.height.roundtrip_max",
+      "metric": "max |height round-trip error| (% of region PTV)",
+      "value": 3.9480511261668667,
+      "threshold": "<= 5.0",
+      "source": "completion report 6.5 max depth <= 5% PTV (applied to the resampling analogue)",
+      "verdict": "pass"
+    },
+    {
+      "id": "pom24.depth.p95_1mm",
+      "metric": "p95 |depth24 - depth1024| (mm)",
+      "value": 0.805758842447343,
+      "threshold": "<= 1.0",
+      "source": "completion report 6.2 M-09 POM p95 depth error <= 1 mm vs dense truth",
+      "verdict": "pass"
+    },
+    {
+      "id": "pom24.depth.rms_1pct_ptv",
+      "metric": "RMS |depth24 - depth1024| (% of PTV)",
+      "value": 2.7682852303527286,
+      "threshold": "<= 1.0",
+      "source": "completion report 6.5 RMS depth <= 1% PTV",
+      "verdict": "fail"
+    },
+    {
+      "id": "pom24.depth.max_5pct_ptv",
+      "metric": "max |depth24 - depth1024| (% of PTV)",
+      "value": 82.06901478984312,
+      "threshold": "<= 5.0",
+      "source": "completion report 6.5 max depth <= 5% PTV",
+      "verdict": "fail"
+    },
+    {
+      "id": "pom24.depth.fraction_over_1mm",
+      "metric": "fraction of pixels with |depth24 - depth1024| > 1 mm",
+      "value": 0.0006476508246527778,
+      "threshold": "reported, no frozen threshold",
+      "source": "informational",
+      "verdict": "informational"
+    }
+  ],
+  "not_measured": [
+    "silhouette (no silhouette-capable geometry path in this readout; POM never changes silhouette)",
+    "AO error vs dense truth (no dense AO reference)",
+    "GI / shadow / POM self-shadow",
+    "performance (no timing / VRAM capture; ms numbers are compute-only)",
+    "second verifier rerun",
+    "external AAA matched-peer comparison",
+    "holes for the parallax march (the proof-harness algorithm always returns a UV; no hole signal)"
+  ],
+  "reproduce": {
+    "command": "python3.14 scripts/matsynth_trim_dense_truth.py --fixture docs/design/matsynth-trim-baseline-fixture --out docs/design/matsynth-trim-dense-truth-v1 --region trim_mid_medieval_blocks_05",
+    "numpy": "2.4.6",
+    "pillow": "12.3.0",
+    "pom_compute_seconds": 113.582
+  }
+}

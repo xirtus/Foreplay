@@ -1,0 +1,60 @@
+{
+  "gate": "G7 — Scene / Player / Agent",
+  "round": 50,
+  "attempted_at_utc": "2026-12-22T06:09:06Z",
+  "recorded_at_utc": "2026-12-22T06:16:00Z",
+  "result": "fail",
+  "signed": false,
+  "candidate_signed_receipt_issued": false,
+  "summary": "G7 FAIL — 0 PASS / 4 FAIL (partial evidence only). G6 remains FAIL 2/4; no G7 candidate. Existing pieces: Studio scene_placement_command returns EditorCommand::InsertNode with a pinned persona_document_revision; generic PortablePersonaScene revision-pinned file loader exists; MCP has 30 tools covering all 25 SuperPersonaCommands. Missing: actual scene placement lifecycle roundtrip; Player Hero/Near/Crowd/Impostor LOD transitions and fallback reporting; OSC entirely; job-status/publish-release tools; provider capability revocation. No gate pass.",
+  "snapshot": {
+    "head": "8b65c857c294e9ea2be1001855bb0bfecca27b2c",
+    "head_message": "Round 49: G6-1 partial 3x4 assembled matrix; cards probe blocked on UE rules",
+    "content_sha256": "c8d9daccf3566e2ed071d48751caca84480f3e54941bd09a6d349e91d31bb817",
+    "computed_at_utc": "2026-12-22T06:11:41Z",
+    "files": 5226,
+    "total_bytes": 932481991,
+    "method": "git archive HEAD; docs/persona/gates excluded",
+    "digest_log": "docs/persona/gates/logs/G7-scene-player-agent-r50-tree-digest.txt",
+    "worktree_note": "4 unrelated dirty files at snapshot; excluded."
+  },
+  "bullets": [
+    {
+      "id": "G7-1",
+      "status": "fail",
+      "evidence": "Studio has SuperPersonaSession::scene_placement_command(scene, scene_file) returning EditorCommand::InsertNode with properties persona_document=Hero.persona.json and persona_document_revision=0 (pins the attached CharacterDocument revision; refuses no-document/out-of-folder path; builder does not mutate scene/session). Checked-in test scene_placement_command_pins_the_attached_character_document_revision exists but only builds/validates the command (not rerun in this audit). No evidence that the command is applied to a scene, nor save/reopen, delete+undo, and Player reload preserving exact character digest, selected LOD and state. Program-level undo/reopen tests are separate.",
+      "smallest_gap": "Apply scene_placement_command to a scene in a roundtrip test: save/reopen, delete+undo, and Player reload preserve exact character digest, selected LOD and state."
+    },
+    {
+      "id": "G7-2",
+      "status": "fail",
+      "evidence": "foreplay-player/src/portable_persona.rs has a generic file-backed revision-pinned loader: PortablePersonaScene::load reads persona_document + integer persona_document_revision, CharacterDocument::read_scene_source_with_groom checks exact revision and missing revision errors (current revision is N); no Fernbank-specific or synthetic pack path in that module. But no Hero/Near/Crowd/Impostor LOD tier transition implementation/test was found in portable_persona (only tissue-quality selector, no PersonaLodTier), no evidence that identity/skin/groom/cloth and no-visible-gap are preserved across tiers, and no explicit headless/CPU fallback reporting.",
+      "smallest_gap": "Implement and test Hero/Near/Crowd/Impostor transitions through the generic loader preserving identity, skin, groom, cloth (no gap), and report headless/CPU fallback explicitly."
+    },
+    {
+      "id": "G7-3",
+      "status": "fail",
+      "evidence": "MCP exists (foreplay-harness/src/super_persona_mcp.rs): 30 super_persona_* tools covering all 25 current SuperPersonaCommand variants, expected_revision argument and stale-revision rejection are tested; MCP edits apply revisioned program and undo is exposed. BUT no OSC implementation/surface found anywhere in foreplay-harness/src or docs (grep OSC none); no selected-character/revision session state/persistent selection found; no job status tool (only super_persona_begin_provider_job_submission; docs say no provider transitions beyond it and no publish-release/export-gate tool); no publish-release flow; docs explicitly list 'not provided' generic command/publish-release/job-status.",
+      "smallest_gap": "Add OSC transport targeting the selected character/revision, a job-status tool, and the missing publish-release/export-gate surface; prove stale conflicts and Studio-visible undo on the same selected revision."
+    },
+    {
+      "id": "G7-4",
+      "status": "fail",
+      "evidence": "Partial provider evidence exists: provider_http tests show approved request required and mismatch rejection; persisted ledger blocks duplicate submit after ambiguous transport (UnresolvedDuplicate) and allows explicit recover to same task; ledger JSON does not contain fixture-front-token or token=fixture (redaction asserts). Ledger persists across calls. But no capability grant/revoke model was found (grep revoke/capability across provider_http/provider_jobs/super_persona_mcp returns none), so 'revoking a capability stops future work' is unimplemented/untested; no end-to-end fresh-process restart reconciliation test found; no full approval-coverage proof for every network path.",
+      "smallest_gap": "Implement explicit provider capability grant/revoke applied before future transport calls (with a revocation-halts-work test), and a fresh-process mid-job restart reconciliation test with duplicate-cost guard and token-log assertion."
+    }
+  ],
+  "pass_count": 0,
+  "partial_count": 4,
+  "fail_count": 4,
+  "gaps": [
+    "No actual Studio scene placement lifecycle roundtrip (EditorCommand builder only).",
+    "No Player Hero/Near/Crowd/Impostor LOD transitions or headless/CPU fallback reporting; generic revision loader exists.",
+    "No OSC, no selected-character/revision session, no job-status tool, no publish-release flow.",
+    "No provider capability revocation; restart/cost/token/approval partial only."
+  ],
+  "verification_limits": [
+    "No new suites run for G7; evidence is checked-in code/docs/tests review at HEAD 8b65c857. Round49 partial G6-1 matrix does not change G6 2/4.",
+    "G7 cannot be a candidate while G6 remains 2/4; no G8 claim."
+  ]
+}

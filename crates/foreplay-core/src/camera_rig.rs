@@ -258,9 +258,7 @@ fn deterministic_value_noise_1d(x: f32, seed: u64) -> f32 {
     let frac = x - x.floor();
     let smooth = frac * frac * (3.0 - 2.0 * frac);
     let v0 = hash_u64_to_signed_unit((i0 as u64).wrapping_mul(0x517C_C1B7_2722_0A95) ^ seed);
-    let v1 = hash_u64_to_signed_unit(
-        ((i0 + 1) as u64).wrapping_mul(0x517C_C1B7_2722_0A95) ^ seed,
-    );
+    let v1 = hash_u64_to_signed_unit(((i0 + 1) as u64).wrapping_mul(0x517C_C1B7_2722_0A95) ^ seed);
     v0 + (v1 - v0) * smooth
 }
 
@@ -465,8 +463,7 @@ impl LockOnController {
         let mut best: Option<(u64, f32)> = None;
         for cand in candidates {
             let is_current = self.active_target == Some(cand.id);
-            if let Some(score) =
-                self.score_candidate(camera_pos, camera_forward, cand, is_current)
+            if let Some(score) = self.score_candidate(camera_pos, camera_forward, cand, is_current)
             {
                 let replace = match best {
                     None => true,
@@ -526,10 +523,7 @@ impl LockOnController {
             if cand.id == current_id {
                 continue;
             }
-            if self
-                .score_candidate(camera_pos, fwd, cand, false)
-                .is_none()
-            {
+            if self.score_candidate(camera_pos, fwd, cand, false).is_none() {
                 continue;
             }
 
@@ -1035,8 +1029,8 @@ impl CameraRig {
 
         // 3. Apply look input deltas.
         self.yaw = wrap_angle_rad(self.yaw + yaw_delta);
-        self.pitch = (self.pitch + pitch_delta)
-            .clamp(self.config.pitch_min_rad, self.config.pitch_max_rad);
+        self.pitch =
+            (self.pitch + pitch_delta).clamp(self.config.pitch_min_rad, self.config.pitch_max_rad);
 
         // 4. Update Z-Targeting lock-on and compute dual-anchor framing if locked.
         let prev_forward = self.last_output.rotation * (-Vec3::Z);
@@ -1063,13 +1057,9 @@ impl CameraRig {
         // 5. Resolve anti-clipping SpringArm from focal pivot along the camera's back vector.
         let orbit_rot = Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0);
         let arm_dir = orbit_rot * Vec3::Z;
-        let base_pos = self.spring_arm.resolve(
-            look_target,
-            arm_dir,
-            desired_arm_override,
-            dt,
-            raycast,
-        );
+        let base_pos =
+            self.spring_arm
+                .resolve(look_target, arm_dir, desired_arm_override, dt, raycast);
 
         // 6. Step trauma-squared procedural camera shake and compose final pose.
         let shake_sample = self.shake.step(dt);
@@ -1179,7 +1169,15 @@ mod tests {
         });
 
         // First frame initializes focus at player pivot (0, 1.65, 0)
-        let out0 = rig.update(Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, &[], 1.0 / 60.0, |_, _, _| None);
+        let out0 = rig.update(
+            Vec3::ZERO,
+            Vec3::ZERO,
+            0.0,
+            0.0,
+            &[],
+            1.0 / 60.0,
+            |_, _, _| None,
+        );
 
         // Micro-jiggle inside deadzone (0.2m < 0.5m) -> look_target stays rock-steady
         let out1 = rig.update(
@@ -1315,6 +1313,10 @@ mod tests {
         let knobs = rig.to_feel_spec_knobs();
         assert!(knobs.len() >= 11);
         assert!(knobs.iter().any(|k| k.key == "camera.arm_length"));
-        assert!(knobs.iter().any(|k| k.key == "camera.lock_on_acquire_distance"));
+        assert!(
+            knobs
+                .iter()
+                .any(|k| k.key == "camera.lock_on_acquire_distance")
+        );
     }
 }

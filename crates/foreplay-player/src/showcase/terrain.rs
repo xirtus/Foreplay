@@ -93,40 +93,53 @@ fn noise(x: f32, z: f32, salt: u32) -> f32 {
 fn road_drainage() -> &'static foreplay_core::surface_water::SurfaceWater {
     use foreplay_core::surface_water::SurfaceWater;
     static WATER: OnceLock<SurfaceWater> = OnceLock::new();
-    WATER.get_or_init(|| SurfaceWater::bake(149, 369, bevy_math::Vec2::new(-37.,-158.),
-        0.5, |x,z|offset(Game::Driving,x,z)).expect("finite driving surface and open drains"))
+    WATER.get_or_init(|| {
+        SurfaceWater::bake(149, 369, bevy_math::Vec2::new(-37., -158.), 0.5, |x, z| {
+            offset(Game::Driving, x, z)
+        })
+        .expect("finite driving surface and open drains")
+    })
 }
 
 /// Point on the road in an authored drainage zone. Cabinet-like
 /// boundaries are avoided by feathering the margins around pockets and
 /// rivulets. The exact same function drives tire friction and the renderer.
-pub fn wetness(x:f32,z:f32,center:Vec3,size:Vec3)->f32 {
-    if !x.is_finite() || !z.is_finite() || !center.is_finite() || !size.is_finite()
-       || size.x<=0. || size.z<=0. {return 0.;}
-    let u=2.*(x-center.x).abs()/size.x;
-    let v=2.*(z-center.z).abs()/size.z;
-    if u>=1. || v>=1. { return 0.; }
-    let outline=(u.powi(3)+v.powi(3)).cbrt();
-    let runoff=noise(x*0.89,z*0.44,481);
-    let ripple=noise(x*2.47,z*1.66,34);
+pub fn wetness(x: f32, z: f32, center: Vec3, size: Vec3) -> f32 {
+    if !x.is_finite()
+        || !z.is_finite()
+        || !center.is_finite()
+        || !size.is_finite()
+        || size.x <= 0.
+        || size.z <= 0.
+    {
+        return 0.;
+    }
+    let u = 2. * (x - center.x).abs() / size.x;
+    let v = 2. * (z - center.z).abs() / size.z;
+    if u >= 1. || v >= 1. {
+        return 0.;
+    }
+    let outline = (u.powi(3) + v.powi(3)).cbrt();
+    let runoff = noise(x * 0.89, z * 0.44, 481);
+    let ripple = noise(x * 2.47, z * 1.66, 34);
     // The centre of a spray source stays saturated. In the fringe, measured
     // drainage channels and depressions spread the film towards lower ground.
-    let catchment=road_drainage().tire_wetness(x,z,1.);
-    let t=0.70-outline+0.18*runoff+0.085*ripple+0.32*(catchment-0.215);
-    let margin=ease((t+0.19)/0.35);
-    margin.max(1.-ease((outline-0.35)/0.30))*ease((1.-u.max(v))*5.)
+    let catchment = road_drainage().tire_wetness(x, z, 1.);
+    let t = 0.70 - outline + 0.18 * runoff + 0.085 * ripple + 0.32 * (catchment - 0.215);
+    let margin = ease((t + 0.19) / 0.35);
+    margin.max(1. - ease((outline - 0.35) / 0.30)) * ease((1. - u.max(v)) * 5.)
 }
 
 /// X and Z bounds of all terrain faces, including the submerged fringe.
-pub fn region(game:Game) -> [f32;4] {
-    let (x0,x1,z0,z1,r)=bounds(game);
-    [x0-r,z0-r,x1-x0+2.*r,z1-z0+2.*r]
+pub fn region(game: Game) -> [f32; 4] {
+    let (x0, x1, z0, z1, r) = bounds(game);
+    [x0 - r, z0 - r, x1 - x0 + 2. * r, z1 - z0 + 2. * r]
 }
 
 fn bounds(game: Game) -> (f32, f32, f32, f32, f32) {
     // xmin, xmax, zmin, zmax and additional shore width
     match game {
-        Game::Hyper => (-32.,32.,-52.,24.,9.),
+        Game::Hyper => (-32., 32., -52., 24., 9.),
         Game::Adventure => (-8.5, 8.5, -19., 13., 5.),
         Game::Driving => (-37., 37., -158., 26., 10.),
         Game::Skating => (-6., 6., -55., 5., 5.),
@@ -144,18 +157,23 @@ fn rectangle(x: f32, z: f32, cx: f32, cz: f32, w: f32, d: f32) -> f32 {
 /// Signed clearance to the network of town paths. Used by vegetation exclusion,
 /// ground material and player contacts. The northern climb bends around the ridge.
 pub fn village_clearance(x: f32, z: f32) -> f32 {
-    let trunk = rectangle(x + 1.05*(z*0.14).sin(),z,0.,-10.,2.25,29.);
-    let trade = rectangle(x,z+0.49*(x*0.25).sin(),4.,4.,26.,1.7);
-    let farm = rectangle(x,z,8.,-17.,10.,1.5);
-    let grove = rectangle(x,z,-20.,0.,1.6,5.);
-    let square = (x+0.7).hypot(z-10.)-5.3;
-    let lookout = (x+0.2).hypot(z+36.)-4.3;
-    trunk.min(trade).min(farm).min(grove).min(square).min(lookout)
+    let trunk = rectangle(x + 1.05 * (z * 0.14).sin(), z, 0., -10., 2.25, 29.);
+    let trade = rectangle(x, z + 0.49 * (x * 0.25).sin(), 4., 4., 26., 1.7);
+    let farm = rectangle(x, z, 8., -17., 10., 1.5);
+    let grove = rectangle(x, z, -20., 0., 1.6, 5.);
+    let square = (x + 0.7).hypot(z - 10.) - 5.3;
+    let lookout = (x + 0.2).hypot(z + 36.) - 4.3;
+    trunk
+        .min(trade)
+        .min(farm)
+        .min(grove)
+        .min(square)
+        .min(lookout)
 }
 
 fn paved_distance(game: Game, x: f32, z: f32) -> f32 {
     match game {
-        Game::Hyper => village_clearance(x,z),
+        Game::Hyper => village_clearance(x, z),
         Game::Adventure => rectangle(x, z, 0., -3., 2.5, 16.),
         Game::Driving => rectangle(x, z, 0., -66., 12., 77.),
         Game::Flying => {
@@ -176,21 +194,21 @@ fn shore(game: Game, x: f32, z: f32) -> f32 {
         (z1 - z0) * 0.5,
     );
     let width = if game == Game::Skating { 3. } else { width };
-    let inlet=noise(x*0.059+17.,z*0.052,245);
-    let shelves=noise(x*0.33,z*0.33,39);
+    let inlet = noise(x * 0.059 + 17., z * 0.052, 245);
+    let shelves = noise(x * 0.33, z * 0.33, 39);
     // Expose narrow reefs and inlets along the coast while protecting paths.
-    let carve=match game {
-        Game::Flying=> {
-            let channel=(x-6.-9.*(z*0.031).sin()).abs();
-            ease(channel/41.)*(0.50+0.55*inlet+0.21*shelves)*1.36
+    let carve = match game {
+        Game::Flying => {
+            let channel = (x - 6. - 9. * (z * 0.031).sin()).abs();
+            ease(channel / 41.) * (0.50 + 0.55 * inlet + 0.21 * shelves) * 1.36
         }
-        Game::Driving=>ease((x.abs()-21.)/16.)*(0.28+0.47*inlet+0.31*shelves),
-        Game::Hyper => ease((x.abs()-26.)/9.)*(0.21+0.36*inlet+0.21*shelves),
-        Game::Adventure=>ease((x.abs()-7.75)/2.)*(0.12+0.32*inlet+0.16*shelves),
-        Game::Skating=>ease((x.abs()-6.)/1.5)*(0.13+0.27*inlet+0.27*shelves),
+        Game::Driving => ease((x.abs() - 21.) / 16.) * (0.28 + 0.47 * inlet + 0.31 * shelves),
+        Game::Hyper => ease((x.abs() - 26.) / 9.) * (0.21 + 0.36 * inlet + 0.21 * shelves),
+        Game::Adventure => ease((x.abs() - 7.75) / 2.) * (0.12 + 0.32 * inlet + 0.16 * shelves),
+        Game::Skating => ease((x.abs() - 6.) / 1.5) * (0.13 + 0.27 * inlet + 0.27 * shelves),
     };
-    let exterior=distance/(width*(0.71+0.12*inlet+0.13*shelves));
-    exterior+carve.max(0.)*ease(paved_distance(game,x,z)/3.)
+    let exterior = distance / (width * (0.71 + 0.12 * inlet + 0.13 * shelves));
+    exterior + carve.max(0.) * ease(paved_distance(game, x, z) / 3.)
 }
 
 fn height(game: Game, x: f32, z: f32, grit: f32) -> f32 {
@@ -199,13 +217,14 @@ fn height(game: Game, x: f32, z: f32, grit: f32) -> f32 {
     let ridge = noise(x * 0.082, z * 0.082, 689);
     let h = match game {
         Game::Hyper => {
-            let elevation=3.55*ease((-z-6.)/32.);
-            let headland=ease((-z-8.)/15.)*ease((x.abs()-6.)/18.);
-            let cliffs=(1.8+1.1*ridge+0.72*noise(x*0.105,z*0.1,692))*headland;
-            let wharf=-0.48*ease((x-15.)/13.);
-            let spine=0.163*((z-17.)*0.32+x*0.11).sin()+0.065*(x*0.67+z*0.08).sin();
-            let knolls=0.42*lawn+0.55*ridge+0.14*grit+cliffs;
-            elevation+spine+wharf+ease(d/4.8)*knolls+0.017*grit
+            let elevation = 3.55 * ease((-z - 6.) / 32.);
+            let headland = ease((-z - 8.) / 15.) * ease((x.abs() - 6.) / 18.);
+            let cliffs = (1.8 + 1.1 * ridge + 0.72 * noise(x * 0.105, z * 0.1, 692)) * headland;
+            let wharf = -0.48 * ease((x - 15.) / 13.);
+            let spine =
+                0.163 * ((z - 17.) * 0.32 + x * 0.11).sin() + 0.065 * (x * 0.67 + z * 0.08).sin();
+            let knolls = 0.42 * lawn + 0.55 * ridge + 0.14 * grit + cliffs;
+            elevation + spine + wharf + ease(d / 4.8) * knolls + 0.017 * grit
         }
         Game::Adventure => {
             let t = z - 8.;
@@ -229,9 +248,9 @@ fn height(game: Game, x: f32, z: f32, grit: f32) -> f32 {
         Game::Flying => {
             let runway =
                 0.15 * (z * 0.044).sin() + 0.035 * (z * 0.15 + x * 0.2).sin() + 0.006 * grit;
-            let valley=(x-1.-12.*(0.019*z+0.4).sin()).abs();
-            let mass = noise(x*0.032,z*0.026,537);
-            let rise=ease((valley-11.)/22.)*(1.1+mass)*2.7;
+            let valley = (x - 1. - 12. * (0.019 * z + 0.4).sin()).abs();
+            let mass = noise(x * 0.032, z * 0.026, 537);
+            let rise = ease((valley - 11.) / 22.) * (1.1 + mass) * 2.7;
             // Runways retain gentle grade. Outside the flight path the
             // foothills vary in scale from rough turf up to whole ridges.
             runway + ease(d / 13.) * (0.86 + rise + 1.65 * ridge + 0.48 * lawn + 0.095 * grit)
@@ -266,9 +285,37 @@ fn axes(game: Game) -> (Vec<f32>, Vec<f32>) {
         a
     }
     match game {
-        Game::Hyper=>(
-            axis(-41.,&[(-32.,9),(-20.,15),(-8.,15),(0.,10),(8.,10),(16.,10),(27.,14),(32.,6),(41.,9)]),
-            axis(-61.,&[(-52.,9),(-36.,20),(-21.,19),(-17.,5),(-9.,10),(-2.,9),(4.,8),(12.,10),(17.,6),(24.,9),(33.,9)]),
+        Game::Hyper => (
+            axis(
+                -41.,
+                &[
+                    (-32., 9),
+                    (-20., 15),
+                    (-8., 15),
+                    (0., 10),
+                    (8., 10),
+                    (16., 10),
+                    (27., 14),
+                    (32., 6),
+                    (41., 9),
+                ],
+            ),
+            axis(
+                -61.,
+                &[
+                    (-52., 9),
+                    (-36., 20),
+                    (-21., 19),
+                    (-17., 5),
+                    (-9., 10),
+                    (-2., 9),
+                    (4., 8),
+                    (12., 10),
+                    (17., 6),
+                    (24., 9),
+                    (33., 9),
+                ],
+            ),
         ),
         Game::Adventure => (
             axis(
@@ -355,7 +402,10 @@ fn shifted(a: &[f32], i: usize, locked: &[f32], r: f32) -> f32 {
 
 fn vertex(game: Game, x: &[f32], z: &[f32], i: usize, j: usize) -> Vec3 {
     let (fixed_x, fixed_z): (&[f32], &[f32]) = match game {
-        Game::Hyper => (&[-20.,-8.,0.,8.,16.,27.],&[-36.,-21.,-17.,-9.,-2.,4.,12.,17.]),
+        Game::Hyper => (
+            &[-20., -8., 0., 8., 16., 27.],
+            &[-36., -21., -17., -9., -2., 4., 12., 17.],
+        ),
         Game::Adventure => (&[-2.5, 0., 2.5], &[-19., 8., 13.]),
         Game::Driving => (&[-12., 0., 12.], &[-143., 0., 11.]),
         Game::Skating => (&[-6., 0., 6.], &[-55., 0., 5.]),
@@ -364,7 +414,11 @@ fn vertex(game: Game, x: &[f32], z: &[f32], i: usize, j: usize) -> Vec3 {
     let rand = |salt| random(i as i32, j as i32, salt);
     let x = shifted(x, i, fixed_x, rand(16));
     let z = shifted(z, j, fixed_z, rand(81));
-    let spawn_z = match game {Game::Hyper=>17., Game::Adventure=>8., _=>0.};
+    let spawn_z = match game {
+        Game::Hyper => 17.,
+        Game::Adventure => 8.,
+        _ => 0.,
+    };
     let y = if x == 0. && z == spawn_z {
         0.
     } else {
@@ -604,25 +658,27 @@ mod tests {
 
     #[test]
     fn wet_footprint_is_contained_broken_up_and_continuous() {
-        let c=Vec3::new(8.8,0.,-49.);
-        let s=Vec3::new(4.4,0.02,11.);
-        let mut shoreline=Vec::new();
-        for i in 0..71{
-            let z=c.z+(i as f32-35.)*0.1;
-            let mut last=0.;
-            let mut width=0;
-            for j in 0..501{
-                let x=c.x-2.5+j as f32*0.01;
-                let a=wetness(x,z,c,s);
-                assert!((0.0..=1.).contains(&a) && (a-last).abs()<0.13);
-                if (x-c.x).abs()>s.x*0.5 {assert_eq!(a,0.);}
-                width+=i32::from(a>=0.5);
-                last=a;
+        let c = Vec3::new(8.8, 0., -49.);
+        let s = Vec3::new(4.4, 0.02, 11.);
+        let mut shoreline = Vec::new();
+        for i in 0..71 {
+            let z = c.z + (i as f32 - 35.) * 0.1;
+            let mut last = 0.;
+            let mut width = 0;
+            for j in 0..501 {
+                let x = c.x - 2.5 + j as f32 * 0.01;
+                let a = wetness(x, z, c, s);
+                assert!((0.0..=1.).contains(&a) && (a - last).abs() < 0.13);
+                if (x - c.x).abs() > s.x * 0.5 {
+                    assert_eq!(a, 0.);
+                }
+                width += i32::from(a >= 0.5);
+                last = a;
             }
             shoreline.push(width);
         }
-        assert!(*shoreline.iter().max().unwrap()-*shoreline.iter().min().unwrap()>35);
-        assert!(wetness(c.x,c.z,c,s)>0.99);
+        assert!(*shoreline.iter().max().unwrap() - *shoreline.iter().min().unwrap() > 35);
+        assert!(wetness(c.x, c.z, c, s) > 0.99);
     }
 
     #[test]

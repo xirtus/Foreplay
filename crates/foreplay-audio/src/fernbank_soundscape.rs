@@ -33,11 +33,7 @@ const MAX_LOOT_VOICES: usize = 4;
 /// Sanitize a floating-point value, mapping `NaN` / `±Inf` to `fallback`.
 #[inline]
 fn sanitize_f32(val: f32, fallback: f32) -> f32 {
-    if val.is_finite() {
-        val
-    } else {
-        fallback
-    }
+    if val.is_finite() { val } else { fallback }
 }
 
 /// Deterministic XorShift64 PRNG for bit-exact, zero-allocation noise & droplet synthesis.
@@ -365,12 +361,10 @@ impl VoyagerShotVoice {
             let chirp_hz = 320.0 + (2_800.0 - 320.0) * (-t * 38.0).exp();
             self.thump_phase = (self.thump_phase + TAU * chirp_hz / sample_rate) % TAU;
             self.bolt_phase_a = (self.bolt_phase_a + TAU * (chirp_hz * 1.505) / sample_rate) % TAU;
-            let chirp_l = (0.72 * self.thump_phase.sin() + 0.28 * self.bolt_phase_a.sin())
-                * chirp_env
-                * 0.58;
-            let chirp_r = (0.68 * self.thump_phase.sin() + 0.32 * self.bolt_phase_a.sin())
-                * chirp_env
-                * 0.58;
+            let chirp_l =
+                (0.72 * self.thump_phase.sin() + 0.28 * self.bolt_phase_a.sin()) * chirp_env * 0.58;
+            let chirp_r =
+                (0.68 * self.thump_phase.sin() + 0.32 * self.bolt_phase_a.sin()) * chirp_env * 0.58;
 
             self.age_samples = self.age_samples.saturating_add(1);
             return (snap * 0.95 + chirp_l, snap * 1.05 + chirp_r);
@@ -408,9 +402,8 @@ impl VoyagerShotVoice {
                 };
                 self.bolt_phase_a = (self.bolt_phase_a + TAU * 2_950.0 / sample_rate) % TAU;
                 self.bolt_phase_b = (self.bolt_phase_b + TAU * 4_720.0 / sample_rate) % TAU;
-                let metal = 0.55 * self.bolt_phase_a.sin()
-                    + 0.35 * self.bolt_phase_b.sin()
-                    + 0.15 * noise;
+                let metal =
+                    0.55 * self.bolt_phase_a.sin() + 0.35 * self.bolt_phase_b.sin() + 0.15 * noise;
                 bolt = metal * (click1 + click2) * 0.34;
             }
         }
@@ -535,8 +528,7 @@ impl LootChimeVoice {
                 let nt = t - start;
                 let freq = Self::NOTE_FREQS_HZ[i];
                 self.phases[i] = (self.phases[i] + TAU * freq / sample_rate) % TAU;
-                self.harmonics[i] =
-                    (self.harmonics[i] + TAU * (freq * 2.005) / sample_rate) % TAU;
+                self.harmonics[i] = (self.harmonics[i] + TAU * (freq * 2.005) / sample_rate) % TAU;
                 let env = (1.0 - (-nt * 160.0).exp()) * (-nt * 7.8).exp();
                 let tone =
                     (0.76 * self.phases[i].sin() + 0.24 * self.harmonics[i].sin()) * env * 0.28;
@@ -1214,7 +1206,8 @@ impl FernbankSoundscapeEngine {
                     let drop_prob = (self.smooth_rain * 110.0 * dt).min(0.08);
                     for tap in &mut self.rain_taps {
                         if self.rng_fx.next_unit_f32() < drop_prob {
-                            let amp = (0.06 + 0.14 * self.rng_fx.next_unit_f32()) * self.smooth_rain;
+                            let amp =
+                                (0.06 + 0.14 * self.rng_fx.next_unit_f32()) * self.smooth_rain;
                             let jitter = self.rng_fx.next_bipolar_f32() * 140.0;
                             tap.trigger(amp, jitter);
                         }
@@ -1229,7 +1222,8 @@ impl FernbankSoundscapeEngine {
                 if self.smooth_wind_mps > 0.05 {
                     let wind_norm = 1.0 - (-self.smooth_wind_mps / 18.0).exp();
                     let gust = 0.72 + 0.28 * self.wind_gust_phase.sin();
-                    let fc_l = 210.0 + self.smooth_wind_mps * 22.0 + 45.0 * self.wind_gust_phase.sin();
+                    let fc_l =
+                        210.0 + self.smooth_wind_mps * 22.0 + 45.0 * self.wind_gust_phase.sin();
                     let fc_r = fc_l * 1.07;
                     let q = 2.6 + wind_norm * 3.8;
                     let (_, bp_l, _) = self.wind_svf_l.process(pink_l, fc_l, q, sr);
@@ -1245,13 +1239,14 @@ impl FernbankSoundscapeEngine {
                     // Strictly monotonic drive across 0..=120 m/s
                     let air_norm = 1.0 - (-self.smooth_airspeed_mps / 42.0).exp();
                     let mode_scale = 0.24 + 0.76 * self.smooth_wingsuit_mix;
-                    let flutter = 1.0
-                        + 0.22 * self.smooth_wingsuit_mix * self.wingsuit_flutter_phase.sin();
+                    let flutter =
+                        1.0 + 0.22 * self.smooth_wingsuit_mix * self.wingsuit_flutter_phase.sin();
                     let rush_fc = 420.0 + self.smooth_airspeed_mps * 24.0;
                     let exc_l = 0.65 * pink_l + 0.35 * white_l;
                     let exc_r = 0.65 * pink_r + 0.35 * white_r;
                     let (_, rush_l, _) = self.wingsuit_svf_l.process(exc_l, rush_fc, 0.85, sr);
-                    let (_, rush_r, _) = self.wingsuit_svf_r.process(exc_r, rush_fc * 1.05, 0.85, sr);
+                    let (_, rush_r, _) =
+                        self.wingsuit_svf_r.process(exc_r, rush_fc * 1.05, 0.85, sr);
                     let rumble_l = self
                         .wingsuit_rumble_lp_l
                         .process_lp(pink_l, wingsuit_rumble_alpha);
@@ -1260,8 +1255,10 @@ impl FernbankSoundscapeEngine {
                         .process_lp(pink_r, wingsuit_rumble_alpha);
 
                     let rush_gain = air_norm * mode_scale * 0.68;
-                    mix_l += (rush_l * flutter + rumble_l * 0.55 * self.smooth_wingsuit_mix) * rush_gain;
-                    mix_r += (rush_r * flutter + rumble_r * 0.55 * self.smooth_wingsuit_mix) * rush_gain;
+                    mix_l +=
+                        (rush_l * flutter + rumble_l * 0.55 * self.smooth_wingsuit_mix) * rush_gain;
+                    mix_r +=
+                        (rush_r * flutter + rumble_r * 0.55 * self.smooth_wingsuit_mix) * rush_gain;
                 }
 
                 // --- 5. Fixed-Pool Combat, Weather & Splash One-Shots ---
@@ -1309,12 +1306,9 @@ impl FernbankSoundscapeEngine {
                 }
 
                 // --- 6. Underwater Cascaded 24 dB/oct Low-Pass Muffling ---
-                let (uw_l, uw_r) = self.underwater_filter.process(
-                    mix_l,
-                    mix_r,
-                    self.smooth_underwater_depth,
-                    sr,
-                );
+                let (uw_l, uw_r) =
+                    self.underwater_filter
+                        .process(mix_l, mix_r, self.smooth_underwater_depth, sr);
 
                 // --- 7. Master Zero-NaN Brickwall Limiter (|s| <= 1.0) ---
                 let (lim_l, lim_r) = self.limiter.process(uw_l, uw_r);

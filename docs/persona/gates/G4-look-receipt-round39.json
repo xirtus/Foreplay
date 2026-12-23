@@ -1,0 +1,81 @@
+{
+  "gate": "G4 \u2014 Look / skin / material (all settings)",
+  "round": 39,
+  "attempted_at_utc": "2026-12-21T22:51:16Z",
+  "recorded_at_utc": "2026-12-21T23:13:00Z",
+  "result": "fail",
+  "signed": false,
+  "candidate_signed_receipt_issued": false,
+  "summary": "Round 39 re-audit after e8e98ab: still FAIL \u2014 3 PASS / 1 FAIL. G4-1,G4-2,G4-3 PASS retained. G4-4 moved materially: (a) Persona skin shader now actually consumes authored metallic/fuzz and Scatter MFP scalar (numeric 96x96 test, metallic=1 3477px changed, fuzz=1 2939px, MFP=0 3171px; T_Body_SRMF.B=0 dielectric default exact); (b) v38-cal authored pupil .955 + authored sclera chroma luma-calibrated gain .57242 passes all eye-band-v2 gates (lit-right140<=300, shadow29<=40, lid18.3<=20, frac1.00, catchlight606), but is not full authored-eye parity; (c) jaw-open T_Gray_Teeth_D atlas diff 8872px proves binding; (d) RuntimeLookPreviewParams applies 12/158 active fields (roughness, freckle density, 8 accent reds, foundation color+intensity). Still not pass: no authored iris material map (procedural fallback), no authored eye/teeth SRMF/normal, no per-texel face SRMF/normal/Scatter (MFP luminance only, chroma partial), 146/158 active fields unconsumed, no final board for every final surface, no closed hero fail gate. No G4 candidate.",
+  "snapshot": {
+    "head": "169b2b3af2ff57ea672f1e919bf006c3e1d84180",
+    "content_sha256": "32eb10d708c8ac08f85a675b8f0c6f5126178a983bd6edf390c1dc9a5609fae1",
+    "computed_at_utc": "2026-12-21T23:10:20Z",
+    "files": 4790,
+    "total_bytes": 858698452,
+    "method": "git archive HEAD tree; docs/persona/gates excluded",
+    "digest_log": "docs/persona/gates/logs/G4-look-r39-tree-digest.txt",
+    "head_message": "Round 38: concurrent convergence and raindrop doc/code updates (includes e8e98ab Round 38 follow-up)",
+    "worktree_note": "HEAD 169b2b3 includes e8e98ab/e8e98ab-adjacent G4 changes; worktree has unrelated concurrent dirty edits. Snapshot digest is the clean commit tree."
+  },
+  "bullets": [
+    {
+      "id": "G4-1",
+      "status": "pass",
+      "requirement": "Typed look document maps losslessly to explicit layers, values, masks and texture roles; old two-field complexion shortcut is not the production path.",
+      "evidence": "New foreplay-persona/src/runtime_look.rs: MhpkgLookSpec::to_runtime_look() -> RuntimeLookDocument. MC Tina fixture: 359 authored leaf fields partition exactly into 158 active fields + 201 inactive/context fields (test proves active u inactive == all serialized leaves, disjoint, each once); 26 layers over 11 families (skin 1, nails 2, freckles 1, accents 8, makeup 4, eye iris 2, pupil 2, cornea 2, sclera 2, eyelashes 1, teeth 1); 13 texture roles (8 requested-resolution + 5 explicit overrides); typed values Scalar/Integer/Bool/Text/Color; masks for freckle, accents, makeup type, eye side/iris pattern, eyelash type; tears and wetness explicitly unavailable because no authored fields (no fabricated values). Legacy to_skin_complexion_params is compatibility-only (freckle density only), not called by to_runtime_look; no production call to old shortcut found (only a render example/test). runtime_look 2 tests pass.",
+      "smallest_gap": "None for the data-model bullet with current data-only implementation. (Runtime shading of these layers remains G4-4; data-only is the recorded scope.)"
+    },
+    {
+      "id": "G4-2",
+      "status": "pass",
+      "requirement": "Consume MC Tina exact channel contract: SRMF R/G/B/A \u2192 Specular/Roughness/Metallic/Fuzz; Scatter RGB\u2192Opacity\u2192Mean Free Path; reference-array slice order 0..9; micro mask channel roles; runtime UI setter and baked family names; T_Body_SRMF.B=0 \u2192 metallic 0.",
+      "evidence": "mhpkg_material.rs round37 now carries exact per-texel arrays: MhpkgSkinSrmfPreview { rgba(R spec,G rough), metallic[] from source B, fuzz[] from source A, source_stats[4], has_* }; MH_SKIN_SRMF_CHANNEL_ORDER stated and tested; srmf_b_zero_yields_zero_metallic_channel_not_a_flag gives all-zero metallic plane and metallic_is_zero for T_Body_SRMF (authored zero, not unread channel). compile_baked_skin_scatter_preview copies RGB to mfp_rgb + stats, anisotropy 0.0; micro mask order MaskA..D and body strengths [1,1,0,0] / head [0,0,0,1]; MH_SKIN_HEAD_MASK_SLICES is the exact 10-entry order 0..9; UI setter names and baked material/parameter family names are separate tables. mhpkg_material 10 tests pass; prior mhpkg_look 11 tests pass.",
+      "smallest_gap": "None for the channel data contract. Per-texel metallic/fuzz (and MFP/micro masks) are carried, not shaded, per MH_SKIN_SRMF_PREVIEW_COVERAGE; actual shading remains G4-4."
+    },
+    {
+      "id": "G4-3",
+      "status": "pass",
+      "requirement": "Explicit texture overrides resolve as final for enabled look; final 9-face/11-body logical keys emitted; unresolved high-res never grey placeholder; Cavity_Chest VT reported unsupported.",
+      "evidence": "New super-persona/src/look_import.rs + tests/look_texture_keys.rs (3 tests pass). resolve_look_texture_keys(look, plan) always emits exactly 9 face keys (Basecolor, 3 Basecolor_Animated_CM, Cavity, Normal, 3 Normal_Animated_WM) and 11 body keys (Body_Basecolor/Cavity/Normal, Body_Underwear_* x4, Chest_* x4) in canonical order; real MC Tina test equals fixture info map keys. Enabled nonempty explicit overrides are final (2 face +3 body =5) with documented runtime parameter and VT name; remaining 7+8 HighResolution entries; missing high-res becomes UnresolvedHighResolution + exact warning, never placeholder; overrides disabled yields all HighResolution; missing-plan override still final + warning. Exactly one unsupported parameter Cavity_Chest VT for Chest_Cavity (supported Cavity_Chest runtime param).",
+      "smallest_gap": "None for resolver/emission; actual renderer consumption of resolved keys remains G4-4."
+    },
+    {
+      "id": "G4-4",
+      "status": "fail",
+      "requirement": "Render receipts show real supplied channels for every final surface (no constant SRMF, no flat teeth/eye colour in final board); missing channel explicit fallback warning; skin optics/eye shader params consume authored values.",
+      "evidence": "Round38 follow-up (e8e98ab) moved G4-4 but did not close it. NOW PASSING: authored shader consumption test authored_metallic_fuzz_and_mfp_channels_are_consumed_by_the_skin_shader asserts metallic/fuzz/MFP WGSL textures and output deltas (metallic=1 3477 px, fuzz=1 2939 px, MFP=0 3171 px; authoritative docs); v38-cal (pupil .955, sclera chroma luma-scaled by gain .57242 to v18 luminance) passes all eye-band-v2 gates: lit-right140<=300, shadow29<=40, lid mean18.3<=20, frac1.00, catchlight606, but calibration is a bounded global luma scaling and not full authored-eye parity; jaw-open teeth atlas diff 8872 px (6176>16) over clay, proving T_Gray_Teeth_D sampled; RuntimeLookPreviewParams consumes 12/158 active fields (skin roughness, freckle density, eight accent redness, foundation color+intensity; 146 unsupported). STILL FAILING: no authored iris pattern/material map (Iris006 is picker; procedural iris fallback), no eye or teeth SRMF/normal maps (teeth use neutral dielectric SRMF), no per-texel face SRMF/normal/Scatter path (MFP only luminance-scales scalar scatter; chroma partial), micro masks/microdetail not shaded, 146/158 active fields unconsumed (eyes, teeth, nails, regional makeup etc), no final board showing real supplied channels for every final surface, and no fail-closed hero-output gate on missing-channel warnings.",
+      "smallest_gap": "One smallest next step: replace the procedural iris fallback with an actual authored Iris006 color/material texture path and record that final eye surface receipt; after that remaining blockers are eye/teeth SRMF/normal and per-texel skin SRMF/Scatter. Do not claim full G4-4 until every final surface has a supplied-channel receipt and missing channels can fail hero output."
+    }
+  ],
+  "pass_count": 3,
+  "partial_count": 0,
+  "fail_count": 1,
+  "verification_runs": [
+    {
+      "run": "G4-look-r38-persona-tests-20261221T2140Z",
+      "command": "cargo test --offline --locked -q -p foreplay-persona --lib runtime_look; ... mhpkg_material",
+      "result": "runtime_look 2 passed; mhpkg_material 10 passed; 0 failed",
+      "log": "docs/persona/gates/logs/G4-look-r38-persona-tests-20261221T2140Z.log"
+    },
+    {
+      "run": "G4-look-r38-texture-key-tests-20261221T2140Z",
+      "command": "cargo test --offline --locked -q -p super-persona --test look_texture_keys",
+      "result": "3 passed; 0 failed",
+      "log": "docs/persona/gates/logs/G4-look-r38-texture-key-tests-20261221T2140Z.log"
+    },
+    {
+      "run": "G4-look-r39-preview-look-test",
+      "command": "cargo test -p foreplay-editor --lib preview_look_params_apply_the_runtime_look",
+      "result": "lead-reported 1 passed / 240 filtered",
+      "log": "none in this audit"
+    }
+  ],
+  "verification_limits": [
+    "Round39 tests attempted but blocked by shared cargo build lock (other agent preview test); no round39 test result from our attempt. Evidence is checked-in tests/numeric receipt plus lead-reported preview_look_params test 1 passed/240 filtered. Prior round38 audit tests: runtime_look2, mhpkg_material10, look_texture_keys3 (on c9ac820)."
+  ],
+  "gaps": [
+    "G4-4 only: still no authored iris map/eye and teeth SRMF normal, per-texel face SRMF/Scatter, micro-mask shading, or full supplied-channel final board; 146/158 active look fields clearly marked unsupported; no hero fail gate."
+  ],
+  "prior_receipt": "docs/persona/gates/G4-look-receipt-round38.md"
+}

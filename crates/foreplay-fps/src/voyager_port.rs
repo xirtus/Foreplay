@@ -583,12 +583,7 @@ impl VoyagerWeaponArchetype {
                 flame_range_m: 0.0,
                 flame_dot_dps: 0.0,
                 flame_dot_duration_s: 0.0,
-                recoil_pattern_deg: vec![
-                    [0.08, 1.55],
-                    [-0.12, 1.65],
-                    [0.14, 1.72],
-                    [-0.16, 1.75],
-                ],
+                recoil_pattern_deg: vec![[0.08, 1.55], [-0.12, 1.65], [0.14, 1.72], [-0.16, 1.75]],
                 recoil_pitch_limit_deg: 14.0,
                 recoil_recovery_stiffness: 135.0,
                 recoil_recovery_damping: 22.0,
@@ -642,12 +637,7 @@ impl VoyagerWeaponArchetype {
                 flame_range_m: 0.0,
                 flame_dot_dps: 0.0,
                 flame_dot_duration_s: 0.0,
-                recoil_pattern_deg: vec![
-                    [0.04, 2.80],
-                    [-0.10, 3.05],
-                    [0.12, 3.20],
-                    [-0.14, 3.30],
-                ],
+                recoil_pattern_deg: vec![[0.04, 2.80], [-0.10, 3.05], [0.12, 3.20], [-0.14, 3.30]],
                 recoil_pitch_limit_deg: 20.0,
                 recoil_recovery_stiffness: 85.0,
                 recoil_recovery_damping: 16.5,
@@ -701,11 +691,7 @@ impl VoyagerWeaponArchetype {
                 flame_range_m: 0.0,
                 flame_dot_dps: 0.0,
                 flame_dot_duration_s: 0.0,
-                recoil_pattern_deg: vec![
-                    [0.10, 4.20],
-                    [-0.18, 4.45],
-                    [0.20, 4.60],
-                ],
+                recoil_pattern_deg: vec![[0.10, 4.20], [-0.18, 4.45], [0.20, 4.60]],
                 recoil_pitch_limit_deg: 24.0,
                 recoil_recovery_stiffness: 78.0,
                 recoil_recovery_damping: 16.0,
@@ -825,11 +811,7 @@ impl VoyagerWeaponArchetype {
                 flame_range_m: 0.0,
                 flame_dot_dps: 0.0,
                 flame_dot_duration_s: 0.0,
-                recoil_pattern_deg: vec![
-                    [0.14, 2.00],
-                    [-0.18, 2.15],
-                    [0.16, 2.25],
-                ],
+                recoil_pattern_deg: vec![[0.14, 2.00], [-0.18, 2.15], [0.16, 2.25]],
                 recoil_pitch_limit_deg: 10.0,
                 recoil_recovery_stiffness: 120.0,
                 recoil_recovery_damping: 20.0,
@@ -883,11 +865,7 @@ impl VoyagerWeaponArchetype {
                 flame_range_m: 0.0,
                 flame_dot_dps: 0.0,
                 flame_dot_duration_s: 0.0,
-                recoil_pattern_deg: vec![
-                    [0.08, 0.80],
-                    [-0.08, 0.85],
-                    [0.06, 0.80],
-                ],
+                recoil_pattern_deg: vec![[0.08, 0.80], [-0.08, 0.85], [0.06, 0.80]],
                 recoil_pitch_limit_deg: 10.0,
                 recoil_recovery_stiffness: 130.0,
                 recoil_recovery_damping: 22.0,
@@ -941,10 +919,7 @@ impl VoyagerWeaponArchetype {
                 flame_range_m: 11.5,
                 flame_dot_dps: 18.0,
                 flame_dot_duration_s: 3.0,
-                recoil_pattern_deg: vec![
-                    [0.04, 0.40],
-                    [-0.04, 0.42],
-                ],
+                recoil_pattern_deg: vec![[0.04, 0.40], [-0.04, 0.42]],
                 recoil_pitch_limit_deg: 10.0,
                 recoil_recovery_stiffness: 140.0,
                 recoil_recovery_damping: 22.0,
@@ -998,12 +973,7 @@ impl VoyagerWeaponArchetype {
                 flame_range_m: 0.0,
                 flame_dot_dps: 0.0,
                 flame_dot_duration_s: 0.0,
-                recoil_pattern_deg: vec![
-                    [0.14, 1.00],
-                    [-0.20, 1.05],
-                    [0.22, 1.10],
-                    [-0.18, 1.12],
-                ],
+                recoil_pattern_deg: vec![[0.14, 1.00], [-0.20, 1.05], [0.22, 1.10], [-0.18, 1.12]],
                 recoil_pitch_limit_deg: 3.0,
                 recoil_recovery_stiffness: 115.0,
                 recoil_recovery_damping: 20.0,
@@ -1057,10 +1027,7 @@ impl VoyagerWeaponArchetype {
                 flame_range_m: 0.0,
                 flame_dot_dps: 0.0,
                 flame_dot_duration_s: 0.0,
-                recoil_pattern_deg: vec![
-                    [0.20, 10.0],
-                    [-0.20, 10.0],
-                ],
+                recoil_pattern_deg: vec![[0.20, 10.0], [-0.20, 10.0]],
                 recoil_pitch_limit_deg: 20.0,
                 recoil_recovery_stiffness: 75.0,
                 recoil_recovery_damping: 16.0,
@@ -1119,10 +1086,7 @@ impl VoyagerWeaponArchetype {
                 flame_range_m: 0.0,
                 flame_dot_dps: 0.0,
                 flame_dot_duration_s: 0.0,
-                recoil_pattern_deg: vec![
-                    [0.05, 0.50],
-                    [-0.06, 0.55],
-                ],
+                recoil_pattern_deg: vec![[0.05, 0.50], [-0.06, 0.55]],
                 recoil_pitch_limit_deg: 5.0,
                 recoil_recovery_stiffness: 120.0,
                 recoil_recovery_damping: 20.0,
@@ -1230,10 +1194,7 @@ impl VoyagerWeaponArchetype {
                 flame_range_m: 0.0,
                 flame_dot_dps: 0.0,
                 flame_dot_duration_s: 0.0,
-                recoil_pattern_deg: vec![
-                    [0.06, 2.00],
-                    [-0.08, 2.15],
-                ],
+                recoil_pattern_deg: vec![[0.06, 2.00], [-0.08, 2.15]],
                 recoil_pitch_limit_deg: 7.0,
                 recoil_recovery_stiffness: 80.0,
                 recoil_recovery_damping: 16.0,
@@ -1287,10 +1248,7 @@ impl VoyagerWeaponArchetype {
                 flame_range_m: 0.0,
                 flame_dot_dps: 0.0,
                 flame_dot_duration_s: 0.0,
-                recoil_pattern_deg: vec![
-                    [0.08, 0.30],
-                    [-0.08, 0.32],
-                ],
+                recoil_pattern_deg: vec![[0.08, 0.30], [-0.08, 0.32]],
                 recoil_pitch_limit_deg: 4.0,
                 recoil_recovery_stiffness: 145.0,
                 recoil_recovery_damping: 22.0,
@@ -1592,9 +1550,9 @@ impl VoyagerWeaponController {
         } else {
             0.0
         };
-        let ads_dur =
-            (self.optic.profile().ads_time_s / input.stance_modifiers.ads_speed_multiplier.max(0.25))
-                .max(0.02);
+        let ads_dur = (self.optic.profile().ads_time_s
+            / input.stance_modifiers.ads_speed_multiplier.max(0.25))
+        .max(0.02);
         let ads_delta = dt / ads_dur;
         if target_ads > self.ads_alpha {
             self.ads_alpha = (self.ads_alpha + ads_delta).min(1.0);
@@ -1614,7 +1572,10 @@ impl VoyagerWeaponController {
 
         let trigger_rising = input.trigger_held && !self.prev_trigger_held;
         if !self.is_reloading() {
-            if self.fire_mode == VoyagerFireMode::Burst && trigger_rising && self.burst_rounds_remaining == 0 {
+            if self.fire_mode == VoyagerFireMode::Burst
+                && trigger_rising
+                && self.burst_rounds_remaining == 0
+            {
                 self.burst_rounds_remaining = self.spec.burst_count.max(1);
             }
 
@@ -1654,10 +1615,10 @@ impl VoyagerWeaponController {
             - self.recoil_velocity_deg * self.spec.recoil_recovery_damping;
         self.recoil_velocity_deg += recoil_accel * dt;
         self.recoil_angles_deg += self.recoil_velocity_deg * dt;
-        self.recoil_angles_deg.y = self
-            .recoil_angles_deg
-            .y
-            .clamp(-self.spec.recoil_pitch_limit_deg, self.spec.recoil_pitch_limit_deg);
+        self.recoil_angles_deg.y = self.recoil_angles_deg.y.clamp(
+            -self.spec.recoil_pitch_limit_deg,
+            self.spec.recoil_pitch_limit_deg,
+        );
 
         // 6. Spread bloom decay & thermal cooling.
         self.spread_bloom_deg =
@@ -2191,8 +2152,9 @@ impl VoyagerBallisticSolver {
                 // Deterministic golden-angle Vogel disc inside the spread cone.
                 let frac = (f32::from(pellet_idx) + 0.5) / f32::from(pellets);
                 let r = frac.sqrt() * spread_rad;
-                let theta =
-                    (f32::from(pellet_idx) * GOLDEN_ANGLE_RAD + (shot_sequence as f32) * 0.73) % TAU;
+                let theta = (f32::from(pellet_idx) * GOLDEN_ANGLE_RAD
+                    + (shot_sequence as f32) * 0.73)
+                    % TAU;
                 (forward + right * (r * theta.cos()) + up * (r * theta.sin())).normalize_or_zero()
             };
 
@@ -2213,7 +2175,9 @@ impl VoyagerBallisticSolver {
             if spec.splash_radius_m > 0.0
                 || matches!(
                     spec.damage_kind,
-                    VoyagerDamageKind::Flame | VoyagerDamageKind::Plasma | VoyagerDamageKind::Electrical
+                    VoyagerDamageKind::Flame
+                        | VoyagerDamageKind::Plasma
+                        | VoyagerDamageKind::Electrical
                 )
             {
                 proj.ricochets_remaining = 0;
@@ -2312,7 +2276,9 @@ impl VoyagerBallisticSolver {
         }
 
         let pre_targets: Vec<BallisticTarget> = targets.to_vec();
-        let events = self.inner.step_projectile(tick, proj, dt, obstacles, targets);
+        let events = self
+            .inner
+            .step_projectile(tick, proj, dt, obstacles, targets);
 
         // Determine distance to earliest ballistic event from `start`.
         let earliest_event_dist = events
@@ -2366,11 +2332,14 @@ impl VoyagerBallisticSolver {
                         detonated_at = Some(*point);
                     } else {
                         if *hit_zone == HitZone::Vulnerable
-                            && (meta.vulnerable_damage_multiplier - HitZone::Vulnerable.damage_multiplier())
-                                .abs()
+                            && (meta.vulnerable_damage_multiplier
+                                - HitZone::Vulnerable.damage_multiplier())
+                            .abs()
                                 > 1e-4
-                            && let Some(pre) = pre_targets.iter().find(|t| t.entity_id == *target_id)
-                            && let Some(tgt) = targets.iter_mut().find(|t| t.entity_id == *target_id)
+                            && let Some(pre) =
+                                pre_targets.iter().find(|t| t.entity_id == *target_id)
+                            && let Some(tgt) =
+                                targets.iter_mut().find(|t| t.entity_id == *target_id)
                         {
                             let base_dmg = *damage / HitZone::Vulnerable.damage_multiplier();
                             let scaled = base_dmg * meta.vulnerable_damage_multiplier;
@@ -2464,7 +2433,8 @@ impl VoyagerBallisticSolver {
                 impulse_strength: meta.radial_impulse,
                 upward_impulse: 0.0,
             };
-            let report = resolve_radial_blast(blast_spec, blast_origin, Some(proj.owner_id), targets);
+            let report =
+                resolve_radial_blast(blast_spec, blast_origin, Some(proj.owner_id), targets);
             for hit in &report.hits {
                 if hit.damage > 0.0 {
                     outcome.hit_confirmations.push(VoyagerHitConfirmation {
@@ -2515,12 +2485,17 @@ impl VoyagerBallisticSolver {
         barriers: &[VoyagerEnergyBarrier],
     ) -> VoyagerElectricBeamReport {
         let dir = origin.aim_direction.normalize_or_zero();
-        let dir = if dir.length_squared() > 1e-6 { dir } else { Vec3::Z };
+        let dir = if dir.length_squared() > 1e-6 {
+            dir
+        } else {
+            Vec3::Z
+        };
         let max_range = spec.beam_range_m.max(1.0);
 
         let mut closest_obs: Option<(f32, Vec3)> = None;
         for obs in obstacles {
-            if let Some((t, pt)) = intersect_segment_disc_t(origin.muzzle_position, dir, max_range, obs)
+            if let Some((t, pt)) =
+                intersect_segment_disc_t(origin.muzzle_position, dir, max_range, obs)
                 && closest_obs.is_none_or(|(best, _)| t < best)
             {
                 closest_obs = Some((t, pt));
@@ -2596,7 +2571,13 @@ impl VoyagerBallisticSolver {
                 };
                 let dmg = base_tick_dmg * zone_mult;
                 tgt.health = (tgt.health - dmg).max(0.0);
-                (tgt.entity_id, tgt.hit_zone, tgt.surface, dmg, tgt.health <= 0.0)
+                (
+                    tgt.entity_id,
+                    tgt.hit_zone,
+                    tgt.surface,
+                    dmg,
+                    tgt.health <= 0.0,
+                )
             };
             let feedback = HitFeedbackEvent {
                 tick,
@@ -2673,11 +2654,19 @@ impl VoyagerBallisticSolver {
             burn_applications: Vec::new(),
         };
         let dir = origin.aim_direction.normalize_or_zero();
-        let dir = if dir.length_squared() > 1e-6 { dir } else { Vec3::Z };
+        let dir = if dir.length_squared() > 1e-6 {
+            dir
+        } else {
+            Vec3::Z
+        };
         let range = spec.flame_range_m.max(0.5);
         let cos_cone = spec.flame_cone_half_angle_deg.to_radians().cos();
         let shot_rate_hz = (spec.rpm / 60.0).max(1.0);
-        let direct_dmg_scale = if dt > 0.0 { (dt * shot_rate_hz).min(1.0) } else { 1.0 };
+        let direct_dmg_scale = if dt > 0.0 {
+            (dt * shot_rate_hz).min(1.0)
+        } else {
+            1.0
+        };
 
         for tgt in targets.iter_mut() {
             if tgt.entity_id == origin.shooter_id || tgt.health <= 0.0 {
@@ -2692,7 +2681,14 @@ impl VoyagerBallisticSolver {
             if to_dir.dot(dir) < cos_cone {
                 continue;
             }
-            if is_ray_occluded(origin.muzzle_position, to_dir, dist, origin.shooter_id, obstacles, barriers) {
+            if is_ray_occluded(
+                origin.muzzle_position,
+                to_dir,
+                dist,
+                origin.shooter_id,
+                obstacles,
+                barriers,
+            ) {
                 continue;
             }
 
@@ -2826,15 +2822,29 @@ impl VoyagerWeaponSpec {
     #[must_use]
     pub fn with_tune_up(mut self, levels: VoyagerWeaponTuneUpLevels) -> Self {
         let p = f32::from(levels.power_tier.min(VoyagerWeaponTuneUpLevels::MAX_TIER));
-        let a = f32::from(levels.ammo_capacity_tier.min(VoyagerWeaponTuneUpLevels::MAX_TIER));
-        let r = f32::from(levels.rate_of_fire_tier.min(VoyagerWeaponTuneUpLevels::MAX_TIER));
-        let pr = f32::from(levels.precision_tier.min(VoyagerWeaponTuneUpLevels::MAX_TIER));
+        let a = f32::from(
+            levels
+                .ammo_capacity_tier
+                .min(VoyagerWeaponTuneUpLevels::MAX_TIER),
+        );
+        let r = f32::from(
+            levels
+                .rate_of_fire_tier
+                .min(VoyagerWeaponTuneUpLevels::MAX_TIER),
+        );
+        let pr = f32::from(
+            levels
+                .precision_tier
+                .min(VoyagerWeaponTuneUpLevels::MAX_TIER),
+        );
 
         self.base_damage *= 1.0 + 0.12 * p;
         self.beam_dps *= 1.0 + 0.12 * p;
         if self.magazine_capacity > 0 && levels.ammo_capacity_tier > 0 {
             let bonus = (f32::from(self.magazine_capacity) * 0.15 * a).ceil() as u16;
-            self.magazine_capacity = self.magazine_capacity.saturating_add(bonus.max(u16::from(levels.ammo_capacity_tier)));
+            self.magazine_capacity = self
+                .magazine_capacity
+                .saturating_add(bonus.max(u16::from(levels.ammo_capacity_tier)));
         }
         self.rpm *= 1.0 + 0.08 * r;
         let prec_scale = (1.0 - 0.10 * pr).clamp(0.4, 1.0);
@@ -2895,15 +2905,21 @@ pub struct VoyagerMountedGunInput {
 /// Discrete events emitted by [`VoyagerMountedGun`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum VoyagerMountedGunEvent {
-    Mounted { operator_id: u64 },
-    Dismounted { operator_id: u64 },
+    Mounted {
+        operator_id: u64,
+    },
+    Dismounted {
+        operator_id: u64,
+    },
     Fired {
         shot_origin: VoyagerShotOrigin,
         shot_sequence: u32,
         spread_deg: f32,
         heat: f32,
     },
-    HeatStatusChanged { status: HeatStatus },
+    HeatStatusChanged {
+        status: HeatStatus,
+    },
     Overheated,
 }
 
@@ -2963,7 +2979,11 @@ impl VoyagerMountedGun {
     }
 
     /// Advances the mounted turret by one canonical `120 Hz` tick.
-    pub fn tick_120hz(&mut self, tick: u64, input: VoyagerMountedGunInput) -> Vec<VoyagerMountedGunEvent> {
+    pub fn tick_120hz(
+        &mut self,
+        tick: u64,
+        input: VoyagerMountedGunInput,
+    ) -> Vec<VoyagerMountedGunEvent> {
         self.tick(tick, VOYAGER_DT, input)
     }
 
@@ -2991,13 +3011,18 @@ impl VoyagerMountedGun {
         }
 
         // Clamp desired turret rotation strictly inside [min_yaw_deg, max_yaw_deg] (±80°).
-        let target_yaw = input.desired_yaw_deg.clamp(self.min_yaw_deg, self.max_yaw_deg);
-        let target_pitch = input.desired_pitch_deg.clamp(self.min_pitch_deg, self.max_pitch_deg);
+        let target_yaw = input
+            .desired_yaw_deg
+            .clamp(self.min_yaw_deg, self.max_yaw_deg);
+        let target_pitch = input
+            .desired_pitch_deg
+            .clamp(self.min_pitch_deg, self.max_pitch_deg);
         let max_step = self.max_slew_deg_per_s * dt;
         self.yaw_deg = (self.yaw_deg + (target_yaw - self.yaw_deg).clamp(-max_step, max_step))
             .clamp(self.min_yaw_deg, self.max_yaw_deg);
-        self.pitch_deg = (self.pitch_deg + (target_pitch - self.pitch_deg).clamp(-max_step, max_step))
-            .clamp(self.min_pitch_deg, self.max_pitch_deg);
+        self.pitch_deg = (self.pitch_deg
+            + (target_pitch - self.pitch_deg).clamp(-max_step, max_step))
+        .clamp(self.min_pitch_deg, self.max_pitch_deg);
 
         self.fire_cooldown_s = (self.fire_cooldown_s - dt).max(0.0);
         if self.fire_cooldown_s <= 1e-5 {
@@ -3888,7 +3913,11 @@ impl VoyagerGadgetLoadout {
             return Vec::new();
         }
         let dir = throw_dir.normalize_or_zero();
-        let dir = if dir.length_squared() > 1e-6 { dir } else { Vec3::Z };
+        let dir = if dir.length_squared() > 1e-6 {
+            dir
+        } else {
+            Vec3::Z
+        };
         let mut pos = origin;
         let mut vel = dir * spec.throw_speed_mps + Vec3::new(0.0, 2.2, 0.0);
         let gravity = Vec3::new(0.0, spec.gravity_mps2, 0.0);
@@ -4066,7 +4095,9 @@ impl VoyagerGadgetLoadout {
                 let g_spec = g.kind.spec();
                 if g.stuck {
                     if let Some(tgt_id) = g.attached_target_id
-                        && let Some(tgt) = targets.iter().find(|t| t.entity_id == tgt_id && t.health > 0.0)
+                        && let Some(tgt) = targets
+                            .iter()
+                            .find(|t| t.entity_id == tgt_id && t.health > 0.0)
                     {
                         g.position = tgt.center;
                     }
@@ -4088,11 +4119,7 @@ impl VoyagerGadgetLoadout {
                                 continue;
                             }
                             if let Some((t, pt)) = intersect_segment_sphere_t(
-                                prev_pos,
-                                seg_dir,
-                                seg_len,
-                                tgt.center,
-                                tgt.radius,
+                                prev_pos, seg_dir, seg_len, tgt.center, tgt.radius,
                             ) && best_tgt.is_none_or(|(bt, _, _)| t < bt)
                             {
                                 best_tgt = Some((t, tgt.entity_id, pt));
@@ -4977,7 +5004,8 @@ impl EnergyAbilityState {
                     }
                     if turret.burst_remaining > 0 && turret.fire_cooldown_s <= 0.0 {
                         let proj_id = solver.next_projectile_id;
-                        solver.next_projectile_id = solver.next_projectile_id.wrapping_add(1).max(1);
+                        solver.next_projectile_id =
+                            solver.next_projectile_id.wrapping_add(1).max(1);
                         let muzzle = turret.position + turret.aim_direction * 0.45;
                         let mut proj = Projectile::new(
                             proj_id,
@@ -5428,9 +5456,7 @@ fn propagate_chain_zap(
             .iter()
             .enumerate()
             .filter(|(_, t)| {
-                t.entity_id != shooter_id
-                    && t.health > 0.0
-                    && !visited.contains(&t.entity_id)
+                t.entity_id != shooter_id && t.health > 0.0 && !visited.contains(&t.entity_id)
             })
             .filter_map(|(idx, t)| {
                 let delta = t.center - anchor_pos;
@@ -5565,24 +5591,28 @@ mod tests {
             reload_pressed: true,
             ..Default::default()
         });
-        assert!(start_ev.iter().any(|e| matches!(
-            e,
-            VoyagerWeaponEvent::ReloadStarted { tactical: true, .. }
-        )));
+        assert!(
+            start_ev
+                .iter()
+                .any(|e| matches!(e, VoyagerWeaponEvent::ReloadStarted { tactical: true, .. }))
+        );
 
-        let tac_ticks = (carbine.spec.tactical_reload_s * (VOYAGER_SIM_HZ as f32)).ceil() as u32 + 2;
+        let tac_ticks =
+            (carbine.spec.tactical_reload_s * (VOYAGER_SIM_HZ as f32)).ceil() as u32 + 2;
         let mut completed_tac = false;
         for _ in 0..tac_ticks {
             let evs = carbine.tick_120hz(VoyagerWeaponInput::default());
-            if evs.iter().any(|e| matches!(
-                e,
-                VoyagerWeaponEvent::ReloadCompleted {
-                    tactical: true,
-                    mag_rounds: 30,
-                    chambered: true,
-                    reserve_ammo: 89
-                }
-            )) {
+            if evs.iter().any(|e| {
+                matches!(
+                    e,
+                    VoyagerWeaponEvent::ReloadCompleted {
+                        tactical: true,
+                        mag_rounds: 30,
+                        chambered: true,
+                        reserve_ammo: 89
+                    }
+                )
+            }) {
                 completed_tac = true;
             }
         }
@@ -5611,10 +5641,10 @@ mod tests {
         }
         assert!(carbine.is_reloading());
 
-        let rem_ticks =
-            ((carbine.spec.empty_reload_s - carbine.spec.tactical_reload_s) * (VOYAGER_SIM_HZ as f32))
-                .ceil() as u32
-                + 5;
+        let rem_ticks = ((carbine.spec.empty_reload_s - carbine.spec.tactical_reload_s)
+            * (VOYAGER_SIM_HZ as f32))
+            .ceil() as u32
+            + 5;
         for _ in 0..rem_ticks {
             carbine.tick_120hz(VoyagerWeaponInput::default());
         }
@@ -5678,7 +5708,10 @@ mod tests {
                 .filter(|e| matches!(e, VoyagerWeaponEvent::Fired { .. }))
                 .count();
         }
-        assert!((12..=13).contains(&auto_shots), "expected ~12 shots/s at 720 RPM, got {auto_shots}");
+        assert!(
+            (12..=13).contains(&auto_shots),
+            "expected ~12 shots/s at 720 RPM, got {auto_shots}"
+        );
         assert_eq!(carbine.total_loaded_rounds(), 26 - auto_shots as u16);
     }
 
@@ -5710,13 +5743,18 @@ mod tests {
             let fov = w.current_fov_deg();
             let sway = w.current_sway_scale(&stance);
             assert!(fov <= prev_fov + 1e-3, "higher optics must narrow FOV");
-            assert!(sway <= prev_sway + 1e-3, "higher optics must tighten sway scale");
+            assert!(
+                sway <= prev_sway + 1e-3,
+                "higher optics must tighten sway scale"
+            );
             prev_fov = fov;
             prev_sway = sway;
 
             if matches!(
                 optic,
-                VoyagerOpticSpec::Acog4x | VoyagerOpticSpec::Variable6x | VoyagerOpticSpec::Sniper8x
+                VoyagerOpticSpec::Acog4x
+                    | VoyagerOpticSpec::Variable6x
+                    | VoyagerOpticSpec::Sniper8x
             ) {
                 assert!(optic.is_dual_render_active(w.ads_alpha));
                 assert!(optic.supports_breath_hold());
@@ -5816,10 +5854,15 @@ mod tests {
                 std::slice::from_ref(&floor),
                 &mut [],
             );
-            if evs
-                .iter()
-                .any(|e| matches!(e, BallisticEvent::Ricocheted { material: SurfaceMaterial::Metal, .. }))
-            {
+            if evs.iter().any(|e| {
+                matches!(
+                    e,
+                    BallisticEvent::Ricocheted {
+                        material: SurfaceMaterial::Metal,
+                        ..
+                    }
+                )
+            }) {
                 ricocheted = true;
                 break;
             }
@@ -5899,7 +5942,10 @@ mod tests {
             lean_axis: 0.0,
             ..Default::default()
         });
-        assert!(matches!(stance.locomotion.mode, LocomotionMode::Sliding { .. }));
+        assert!(matches!(
+            stance.locomotion.mode,
+            LocomotionMode::Sliding { .. }
+        ));
         assert!(stance.locomotion.velocity.length() > pre_slide_speed);
         assert!(slide_mods.sway_multiplier > 1.3);
 
@@ -5915,12 +5961,18 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(stance.last_vault_kind, Some(VaultKind::Hurdle));
-        assert!(matches!(stance.locomotion.mode, LocomotionMode::Traversing { .. }));
+        assert!(matches!(
+            stance.locomotion.mode,
+            LocomotionMode::Traversing { .. }
+        ));
 
         for _ in 0..70 {
             stance.tick_120hz(VoyagerStanceInput::default());
         }
-        assert!(matches!(stance.locomotion.mode, LocomotionMode::Grounded { .. }));
+        assert!(matches!(
+            stance.locomotion.mode,
+            LocomotionMode::Grounded { .. }
+        ));
         assert!((stance.locomotion.position - Vec3::new(0.0, 0.85, 12.0)).length() < 1e-3);
 
         // 4. Crouched stance reduces recoil & sway compared to standing.
@@ -5973,7 +6025,8 @@ mod tests {
                             &weapon.spec,
                             VoyagerShotOrigin {
                                 shooter_id: 1,
-                                muzzle_position: stance.locomotion.position + Vec3::new(0.0, s_mods.eye_height_m, 0.0),
+                                muzzle_position: stance.locomotion.position
+                                    + Vec3::new(0.0, s_mods.eye_height_m, 0.0),
                                 aim_direction: Vec3::Z,
                                 tick,
                             },
@@ -6085,9 +6138,11 @@ mod tests {
             trigger_held: true,
             ..Default::default()
         });
-        assert!(auto_evs
-            .iter()
-            .any(|e| matches!(e, VoyagerWeaponEvent::Fired { .. })));
+        assert!(
+            auto_evs
+                .iter()
+                .any(|e| matches!(e, VoyagerWeaponEvent::Fired { .. }))
+        );
     }
 
     #[test]
@@ -6131,13 +6186,15 @@ mod tests {
         let mut detonated = false;
         for _ in 0..370 {
             let evs = loadout.tick_120hz(VoyagerGadgetInput::default());
-            if evs.iter().any(|e| matches!(
-                e,
-                VoyagerGadgetEvent::Detonated {
-                    kind: VoyagerGadgetKind::FragGrenade,
-                    ..
-                }
-            )) {
+            if evs.iter().any(|e| {
+                matches!(
+                    e,
+                    VoyagerGadgetEvent::Detonated {
+                        kind: VoyagerGadgetKind::FragGrenade,
+                        ..
+                    }
+                )
+            }) {
                 detonated = true;
                 break;
             }
@@ -6221,13 +6278,33 @@ mod tests {
         }
 
         // Verify exact UE specs for expanded firearms.
-        assert_eq!(VoyagerWeaponArchetype::BlastPistol.spec().magazine_capacity, 12);
+        assert_eq!(
+            VoyagerWeaponArchetype::BlastPistol.spec().magazine_capacity,
+            12
+        );
         assert_eq!(VoyagerWeaponArchetype::BlastPistol.spec().base_damage, 50.0);
-        assert_eq!(VoyagerWeaponArchetype::ElectricGun.spec().magazine_capacity, 100);
-        assert_eq!(VoyagerWeaponArchetype::FlameThrower.spec().magazine_capacity, 70);
-        assert_eq!(VoyagerWeaponArchetype::PlasmaRifle.spec().magazine_capacity, 15);
-        assert_eq!(VoyagerWeaponArchetype::PlasmaRifle.spec().muzzle_speed_mps, 300.0);
-        assert_eq!(VoyagerWeaponArchetype::SniperRifle.spec().base_damage, 233.0);
+        assert_eq!(
+            VoyagerWeaponArchetype::ElectricGun.spec().magazine_capacity,
+            100
+        );
+        assert_eq!(
+            VoyagerWeaponArchetype::FlameThrower
+                .spec()
+                .magazine_capacity,
+            70
+        );
+        assert_eq!(
+            VoyagerWeaponArchetype::PlasmaRifle.spec().magazine_capacity,
+            15
+        );
+        assert_eq!(
+            VoyagerWeaponArchetype::PlasmaRifle.spec().muzzle_speed_mps,
+            300.0
+        );
+        assert_eq!(
+            VoyagerWeaponArchetype::SniperRifle.spec().base_damage,
+            233.0
+        );
 
         // HeavyMachineGun: 50-rd open belt + 20x armor vulnerability multiplier.
         let mut hmg = VoyagerWeaponController::new(VoyagerWeaponArchetype::HeavyMachineGun, 150);
@@ -6237,7 +6314,11 @@ mod tests {
             trigger_held: true,
             ..Default::default()
         });
-        assert!(hmg_fire.iter().any(|e| matches!(e, VoyagerWeaponEvent::Fired { .. })));
+        assert!(
+            hmg_fire
+                .iter()
+                .any(|e| matches!(e, VoyagerWeaponEvent::Fired { .. }))
+        );
         assert_eq!(hmg.total_loaded_rounds(), 49);
 
         let mut solver = VoyagerBallisticSolver::default();
@@ -6271,7 +6352,10 @@ mod tests {
         assert_eq!(out.hit_confirmations.len(), 1);
         let hit_dmg = out.hit_confirmations[0].damage;
         // 30 base dmg * 20.0 VulnMult = ~600 (minor quadratic drag over 0.35m).
-        assert!(hit_dmg > 580.0 && hit_dmg <= 600.0, "expected ~600 20x HMG vuln dmg, got {hit_dmg}");
+        assert!(
+            hit_dmg > 580.0 && hit_dmg <= 600.0,
+            "expected ~600 20x HMG vuln dmg, got {hit_dmg}"
+        );
         assert!((armor_target[0].health - (700.0 - hit_dmg)).abs() < 1e-3);
 
         // Launcher: 333 splash dmg, 5m radius, 70k radial impulse.
@@ -6348,11 +6432,24 @@ mod tests {
         }
         assert_eq!(rocket_outcome.radial_blasts.len(), 1);
         let blast = &rocket_outcome.radial_blasts[0];
-        assert!((splash_targets[0].health - 67.0).abs() < 1e-3, "inner target takes 333 splash");
+        assert!(
+            (splash_targets[0].health - 67.0).abs() < 1e-3,
+            "inner target takes 333 splash"
+        );
         assert!(splash_targets[1].health < 400.0 && splash_targets[1].health > 100.0);
-        assert!((splash_targets[2].health - 400.0).abs() < 1e-3, "outside 5m takes 0 splash dmg");
-        let outer_hit = blast.hits.iter().find(|h| h.target_id == 12).expect("inside 7m impulse radius");
-        assert!(outer_hit.impulse.length() > 14_000.0, "expected strong 70k-based radial impulse");
+        assert!(
+            (splash_targets[2].health - 400.0).abs() < 1e-3,
+            "outside 5m takes 0 splash dmg"
+        );
+        let outer_hit = blast
+            .hits
+            .iter()
+            .find(|h| h.target_id == 12)
+            .expect("inside 7m impulse radius");
+        assert!(
+            outer_hit.impulse.length() > 14_000.0,
+            "expected strong 70k-based radial impulse"
+        );
     }
 
     #[test]
@@ -6517,7 +6614,8 @@ mod tests {
 
         let mut total_dot_ticks = 0;
         for _ in 0..120 {
-            let dot_ticks = VoyagerBallisticSolver::step_burn_dots(VOYAGER_DT, &mut burns, &mut flame_targets);
+            let dot_ticks =
+                VoyagerBallisticSolver::step_burn_dots(VOYAGER_DT, &mut burns, &mut flame_targets);
             total_dot_ticks += dot_ticks.len();
         }
         assert_eq!(total_dot_ticks, 120);
@@ -6541,7 +6639,11 @@ mod tests {
                 },
             );
         }
-        assert!((gun.yaw_deg - 80.0).abs() < 1e-3, "must clamp at +80 deg, got {}", gun.yaw_deg);
+        assert!(
+            (gun.yaw_deg - 80.0).abs() < 1e-3,
+            "must clamp at +80 deg, got {}",
+            gun.yaw_deg
+        );
 
         for tick in 120..300_u64 {
             gun.tick_120hz(
@@ -6555,7 +6657,11 @@ mod tests {
                 },
             );
         }
-        assert!((gun.yaw_deg - (-80.0)).abs() < 1e-3, "must clamp at -80 deg, got {}", gun.yaw_deg);
+        assert!(
+            (gun.yaw_deg - (-80.0)).abs() < 1e-3,
+            "must clamp at -80 deg, got {}",
+            gun.yaw_deg
+        );
 
         // Sustained firing heats gun to HeatStatus::Overheated and locks out firing until cooled.
         let mut shots = 0_u32;
@@ -6598,7 +6704,10 @@ mod tests {
                     ads_held: false,
                 },
             );
-            assert!(!evs.iter().any(|e| matches!(e, VoyagerMountedGunEvent::Fired { .. })));
+            assert!(
+                !evs.iter()
+                    .any(|e| matches!(e, VoyagerMountedGunEvent::Fired { .. }))
+            );
         }
         assert_eq!(gun.heat_status, HeatStatus::Cool);
     }
@@ -6651,7 +6760,11 @@ mod tests {
         let dash_evs = abilities
             .try_activate(EnergyAbilityKind::Dash, &ctx, &mut targets)
             .expect("Dash must succeed");
-        assert!(dash_evs.iter().any(|e| matches!(e, EnergyAbilityEvent::DashTriggered { .. })));
+        assert!(
+            dash_evs
+                .iter()
+                .any(|e| matches!(e, EnergyAbilityEvent::DashTriggered { .. }))
+        );
         assert!((abilities.energy - 95.0).abs() < 1e-4);
         assert_eq!(abilities.cooldown_remaining(EnergyAbilityKind::Dash), 0.0);
 
@@ -6680,7 +6793,11 @@ mod tests {
         let bar_evs = abilities
             .try_activate(EnergyAbilityKind::EnergyBarrier, &ctx, &mut targets)
             .expect("Barrier must deploy");
-        assert!(bar_evs.iter().any(|e| matches!(e, EnergyAbilityEvent::BarrierDeployed { .. })));
+        assert!(
+            bar_evs
+                .iter()
+                .any(|e| matches!(e, EnergyAbilityEvent::BarrierDeployed { .. }))
+        );
         assert!((abilities.energy - 35.0).abs() < 1e-4);
 
         // InsufficientEnergy check: HealingProbe costs 70, only 35 remaining.
@@ -6695,23 +6812,51 @@ mod tests {
         // Barrier absorbs incoming enemy projectile (owner_id = 2) while letting owner's pass (owner_id = 1).
         let mut solver = VoyagerBallisticSolver::default();
         let mut projectiles = vec![
-            Projectile::new(101, 2, Vec3::new(0.0, 1.15, 2.3), Vec3::NEG_Z, 100.0, 45.0, 200.0),
-            Projectile::new(102, 1, Vec3::new(0.0, 1.15, 2.1), Vec3::Z, 100.0, 45.0, 200.0),
+            Projectile::new(
+                101,
+                2,
+                Vec3::new(0.0, 1.15, 2.3),
+                Vec3::NEG_Z,
+                100.0,
+                45.0,
+                200.0,
+            ),
+            Projectile::new(
+                102,
+                1,
+                Vec3::new(0.0, 1.15, 2.1),
+                Vec3::Z,
+                100.0,
+                45.0,
+                200.0,
+            ),
         ];
 
         // Step 240 ticks (2.0s < 3.0s RefillStartDelay): energy stays at 35.0; enemy round absorbed!
         let mut absorbed_ev = false;
         for _ in 0..240 {
             let evs = abilities.step_120hz(&mut projectiles, &targets, &mut [], &mut solver);
-            if evs.iter().any(|e| matches!(e, EnergyAbilityEvent::BarrierAbsorbed(_))) {
+            if evs
+                .iter()
+                .any(|e| matches!(e, EnergyAbilityEvent::BarrierAbsorbed(_)))
+            {
                 absorbed_ev = true;
             }
         }
         assert!(absorbed_ev);
-        assert!(!projectiles[0].alive, "enemy projectile must be absorbed by EnergyBarrier");
-        assert!(projectiles[1].alive, "owner projectile must pass through own EnergyBarrier");
+        assert!(
+            !projectiles[0].alive,
+            "enemy projectile must be absorbed by EnergyBarrier"
+        );
+        assert!(
+            projectiles[1].alive,
+            "owner projectile must pass through own EnergyBarrier"
+        );
         assert_eq!(abilities.active_barriers[0].absorbed_projectiles, 1);
-        assert!((abilities.energy - 35.0).abs() < 1e-3, "must not refill before 3.0s delay");
+        assert!(
+            (abilities.energy - 35.0).abs() < 1e-3,
+            "must not refill before 3.0s delay"
+        );
 
         // Step 360 more ticks (total 5.0s = 3.0s delay + 2.0s refill at 10/s -> ~55.0 energy).
         for _ in 0..360 {
@@ -6788,9 +6933,18 @@ mod tests {
         }
         assert!(heal_pulses >= 3);
         assert!(allies[0].health > 300.0, "in-range ally must heal");
-        assert!((allies[1].health - 250.0).abs() < 1e-4, "out-of-range ally must not heal");
-        assert!(turret_shots >= 6, "turret must fire multiple 3-round bursts, got {turret_shots}");
-        assert!(enemies[0].health < 400.0, "turret projectiles must damage target");
+        assert!(
+            (allies[1].health - 250.0).abs() < 1e-4,
+            "out-of-range ally must not heal"
+        );
+        assert!(
+            turret_shots >= 6,
+            "turret must fire multiple 3-round bursts, got {turret_shots}"
+        );
+        assert!(
+            enemies[0].health < 400.0,
+            "turret projectiles must damage target"
+        );
 
         // Advance another 13.5 seconds so both 15.0s deployables self-destruct cleanly.
         for _ in 0..(13 * 120 + 60) {
@@ -6859,16 +7013,22 @@ mod tests {
         ];
 
         for _ in 0..380 {
-            let (evs, blasts) =
-                loadout.tick_with_world(VOYAGER_DT, VoyagerGadgetInput::default(), &[], &mut targets);
-            if evs.iter().any(|e| matches!(
-                e,
-                VoyagerGadgetEvent::Stuck {
-                    kind: VoyagerGadgetKind::StickyGrenade,
-                    attached_target_id: None,
-                    ..
-                }
-            )) {
+            let (evs, blasts) = loadout.tick_with_world(
+                VOYAGER_DT,
+                VoyagerGadgetInput::default(),
+                &[],
+                &mut targets,
+            );
+            if evs.iter().any(|e| {
+                matches!(
+                    e,
+                    VoyagerGadgetEvent::Stuck {
+                        kind: VoyagerGadgetKind::StickyGrenade,
+                        attached_target_id: None,
+                        ..
+                    }
+                )
+            }) {
                 stuck_event = true;
                 let active = &loadout.active_gadgets[0];
                 assert_eq!(active.bounces, 0);
@@ -6880,11 +7040,20 @@ mod tests {
                 break;
             }
         }
-        assert!(stuck_event, "StickyGrenade must stick dead-stop on floor contact");
+        assert!(
+            stuck_event,
+            "StickyGrenade must stick dead-stop on floor contact"
+        );
         let blast = blast_report.expect("StickyGrenade must detonate after 3.0s fuse");
         assert_eq!(blast.damage_radius_m, 5.0);
-        assert!(targets[0].health < 400.0, "target inside 5m radius must take heavy 700-scale dmg");
-        assert!((targets[1].health - 800.0).abs() < 1e-4, "target outside 5m must take 0 dmg");
+        assert!(
+            targets[0].health < 400.0,
+            "target inside 5m radius must take heavy 700-scale dmg"
+        );
+        assert!(
+            (targets[1].health - 800.0).abs() < 1e-4,
+            "target outside 5m must take 0 dmg"
+        );
 
         // 2. Target attachment (`BP_GrenadeAttached`): sticks to target 90 and tracks its movement.
         loadout.use_cooldown_s = 0.0;
@@ -6924,13 +7093,15 @@ mod tests {
                 &[],
                 &mut attached_targets,
             );
-            if evs.iter().any(|e| matches!(
-                e,
-                VoyagerGadgetEvent::Stuck {
-                    attached_target_id: Some(90),
-                    ..
-                }
-            )) {
+            if evs.iter().any(|e| {
+                matches!(
+                    e,
+                    VoyagerGadgetEvent::Stuck {
+                        attached_target_id: Some(90),
+                        ..
+                    }
+                )
+            }) {
                 attached = true;
             }
             if !blasts.is_empty() {

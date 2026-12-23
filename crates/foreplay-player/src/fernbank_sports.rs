@@ -200,7 +200,10 @@ impl SportPropMesh {
     /// normals are non-degenerate, and every index is within `vertices.len()`.
     #[must_use]
     pub fn is_valid_finite(&self) -> bool {
-        if self.vertices.is_empty() || self.indices.is_empty() || !self.indices.len().is_multiple_of(3) {
+        if self.vertices.is_empty()
+            || self.indices.is_empty()
+            || !self.indices.len().is_multiple_of(3)
+        {
             return false;
         }
         let vcount = self.vertices.len() as u32;
@@ -393,12 +396,10 @@ impl AlpineSlopeProfile {
     /// Convert `(run_dist_m, lateral_m)` into world-space `[x, y, z]` resting on the snowpack.
     #[must_use]
     pub fn world_point_on_snow(&self, run_m: f32, lateral_m: f32) -> [f32; 3] {
-        let x = self.peak_origin[0]
-            + self.downhill_dir[0] * run_m
-            + self.lateral_dir[0] * lateral_m;
-        let z = self.peak_origin[2]
-            + self.downhill_dir[2] * run_m
-            + self.lateral_dir[2] * lateral_m;
+        let x =
+            self.peak_origin[0] + self.downhill_dir[0] * run_m + self.lateral_dir[0] * lateral_m;
+        let z =
+            self.peak_origin[2] + self.downhill_dir[2] * run_m + self.lateral_dir[2] * lateral_m;
         let (y, _) = self.sample_height_and_normal(x, z);
         [x, y, z]
     }
@@ -412,11 +413,12 @@ impl AlpineSlopeProfile {
         let base_y = if run <= self.cliff_lip_run_m {
             let gentle_undulation = (run * 0.045).sin() * 1.4;
             let banked_halfpipe = (lat / 36.0).powi(2) * 3.8;
-            self.peak_origin[1] - run.max(-20.0) * self.slope_grade + gentle_undulation + banked_halfpipe
+            self.peak_origin[1] - run.max(-20.0) * self.slope_grade
+                + gentle_undulation
+                + banked_halfpipe
         } else {
             let over = run - self.cliff_lip_run_m;
-            let lip_y = self.peak_origin[1]
-                - self.cliff_lip_run_m * self.slope_grade
+            let lip_y = self.peak_origin[1] - self.cliff_lip_run_m * self.slope_grade
                 + (self.cliff_lip_run_m * 0.045).sin() * 1.4;
             (lip_y - over * 2.8).max(4.0)
         };
@@ -437,11 +439,12 @@ impl AlpineSlopeProfile {
         if run <= self.cliff_lip_run_m {
             let gentle_undulation = (run * 0.045).sin() * 1.4;
             let banked_halfpipe = (lat / 36.0).powi(2) * 3.8;
-            self.peak_origin[1] - run.max(-20.0) * self.slope_grade + gentle_undulation + banked_halfpipe
+            self.peak_origin[1] - run.max(-20.0) * self.slope_grade
+                + gentle_undulation
+                + banked_halfpipe
         } else {
             let over = run - self.cliff_lip_run_m;
-            let lip_y = self.peak_origin[1]
-                - self.cliff_lip_run_m * self.slope_grade
+            let lip_y = self.peak_origin[1] - self.cliff_lip_run_m * self.slope_grade
                 + (self.cliff_lip_run_m * 0.045).sin() * 1.4;
             (lip_y - over * 2.8).max(4.0)
         }
@@ -747,26 +750,70 @@ impl SnowCarveRingBuffer {
             let b_right = v3_add(b.position, v3_scale(b.right, b.trench_half_width_m));
 
             // Depressed V-trench left & right faces.
-            mesh.push_quad(a_left, a_mid, b_mid, b_left, trench_col, [0.0, 0.0], [0.5, 1.0]);
-            mesh.push_quad(a_mid, a_right, b_right, b_mid, trench_col, [0.5, 0.0], [1.0, 1.0]);
+            mesh.push_quad(
+                a_left,
+                a_mid,
+                b_mid,
+                b_left,
+                trench_col,
+                [0.0, 0.0],
+                [0.5, 1.0],
+            );
+            mesh.push_quad(
+                a_mid,
+                a_right,
+                b_right,
+                b_mid,
+                trench_col,
+                [0.5, 0.0],
+                [1.0, 1.0],
+            );
 
             // Displaced snow berm ridge on the outside edge of the carve.
             let sign = if a.edge_sign >= 0.0 { 1.0 } else { -1.0 };
             let a_inner = if sign > 0.0 { a_right } else { a_left };
             let b_inner = if sign > 0.0 { b_right } else { b_left };
             let a_crest = v3_add(
-                v3_add(a.position, v3_scale(a.right, sign * (a.trench_half_width_m + 0.24))),
+                v3_add(
+                    a.position,
+                    v3_scale(a.right, sign * (a.trench_half_width_m + 0.24)),
+                ),
                 [0.0, a.berm_height_m, 0.0],
             );
             let b_crest = v3_add(
-                v3_add(b.position, v3_scale(b.right, sign * (b.trench_half_width_m + 0.24))),
+                v3_add(
+                    b.position,
+                    v3_scale(b.right, sign * (b.trench_half_width_m + 0.24)),
+                ),
                 [0.0, b.berm_height_m, 0.0],
             );
-            let a_outer = v3_add(a.position, v3_scale(a.right, sign * (a.trench_half_width_m + 0.52)));
-            let b_outer = v3_add(b.position, v3_scale(b.right, sign * (b.trench_half_width_m + 0.52)));
+            let a_outer = v3_add(
+                a.position,
+                v3_scale(a.right, sign * (a.trench_half_width_m + 0.52)),
+            );
+            let b_outer = v3_add(
+                b.position,
+                v3_scale(b.right, sign * (b.trench_half_width_m + 0.52)),
+            );
 
-            mesh.push_quad(a_inner, a_crest, b_crest, b_inner, berm_col, [0.0, 0.0], [0.5, 1.0]);
-            mesh.push_quad(a_crest, a_outer, b_outer, b_crest, berm_col, [0.5, 0.0], [1.0, 1.0]);
+            mesh.push_quad(
+                a_inner,
+                a_crest,
+                b_crest,
+                b_inner,
+                berm_col,
+                [0.0, 0.0],
+                [0.5, 1.0],
+            );
+            mesh.push_quad(
+                a_crest,
+                a_outer,
+                b_outer,
+                b_crest,
+                berm_col,
+                [0.5, 0.0],
+                [1.0, 1.0],
+            );
         }
 
         mesh
@@ -1075,7 +1122,9 @@ impl XTrickyLiveSession {
         let damp = (1.0 - 2.6 * dt).clamp(0.0, 1.0);
         self.velocity = v3_scale(self.velocity, damp);
         self.position = v3_add(self.position, v3_scale(self.velocity, dt));
-        let (ground_y, _) = self.slope.sample_height_and_normal(self.position[0], self.position[2]);
+        let (ground_y, _) = self
+            .slope
+            .sample_height_and_normal(self.position[0], self.position[2]);
         self.position[1] = ground_y;
         self.pitch_rad *= (1.0 - 4.0 * dt).clamp(0.0, 1.0);
         self.edge_angle_rad *= (1.0 - 5.0 * dt).clamp(0.0, 1.0);
@@ -1103,7 +1152,9 @@ impl XTrickyLiveSession {
         let board_right = horizontal_right(self.yaw_rad);
 
         // Sample snowpack + check if riding on one of the 3 alpine snow kickers.
-        let (snow_y, snow_normal) = self.slope.sample_height_and_normal(self.position[0], self.position[2]);
+        let (snow_y, snow_normal) = self
+            .slope
+            .sample_height_and_normal(self.position[0], self.position[2]);
         let mut surface_y = snow_y;
         let mut active_kicker: Option<(usize, f32)> = None;
         for (idx, kicker) in self.kickers.iter().enumerate() {
@@ -1157,7 +1208,9 @@ impl XTrickyLiveSession {
         self.position[2] += self.velocity[2] * dt;
 
         // Re-sample surface height at new XZ.
-        let (new_snow_y, _) = self.slope.sample_height_and_normal(self.position[0], self.position[2]);
+        let (new_snow_y, _) = self
+            .slope
+            .sample_height_and_normal(self.position[0], self.position[2]);
         let mut new_surface_y = new_snow_y;
         let mut new_kicker: Option<(usize, f32)> = None;
         for (idx, kicker) in self.kickers.iter().enumerate() {
@@ -1194,9 +1247,11 @@ impl XTrickyLiveSession {
             let kicker = self.kickers[self.on_kicker_id.unwrap_or(0) as usize];
             let boost_air = if self.boost_active { 1.28 } else { 1.0 };
             let speed = v_fwd.max(14.0);
-            let launch_vy = (speed * kicker.launch_angle_rad.sin() + 4.8 + self.crouch_charge * 3.8)
-                * boost_air;
-            let launch_fwd = (speed * kicker.launch_angle_rad.cos()) * (if self.boost_active { 1.12 } else { 1.0 });
+            let launch_vy =
+                (speed * kicker.launch_angle_rad.sin() + 4.8 + self.crouch_charge * 3.8)
+                    * boost_air;
+            let launch_fwd = (speed * kicker.launch_angle_rad.cos())
+                * (if self.boost_active { 1.12 } else { 1.0 });
             self.velocity = [
                 board_fwd[0] * launch_fwd,
                 launch_vy,
@@ -1249,7 +1304,11 @@ impl XTrickyLiveSession {
                 trench_depth_m: depth,
                 trench_half_width_m: 0.22 + 0.14 * edge_abs,
                 berm_height_m: berm,
-                edge_sign: if self.edge_angle_rad >= 0.0 { 1.0 } else { -1.0 },
+                edge_sign: if self.edge_angle_rad >= 0.0 {
+                    1.0
+                } else {
+                    -1.0
+                },
                 speed_mps: v_fwd,
                 age_s: 0.0,
             });
@@ -1259,7 +1318,11 @@ impl XTrickyLiveSession {
         let spray_intensity = self.edge_angle_rad.abs() * v_fwd;
         if spray_intensity > 2.2 {
             let count = ((spray_intensity / 5.5).ceil() as usize).clamp(1, 4);
-            let out_sign = if self.edge_angle_rad >= 0.0 { 1.0 } else { -1.0 };
+            let out_sign = if self.edge_angle_rad >= 0.0 {
+                1.0
+            } else {
+                -1.0
+            };
             for _ in 0..count {
                 self.vfx_seed = self.vfx_seed.wrapping_add(1);
                 let r1 = det_hash01(self.vfx_seed);
@@ -1305,11 +1368,15 @@ impl XTrickyLiveSession {
         self.velocity[1] -= GRAVITY_MPS2 * dt;
         self.position = v3_add(self.position, v3_scale(self.velocity, dt));
 
-        let (ground_y, _) = self.slope.sample_height_and_normal(self.position[0], self.position[2]);
+        let (ground_y, _) = self
+            .slope
+            .sample_height_and_normal(self.position[0], self.position[2]);
         let altitude_agl = self.position[1] - ground_y;
 
         // Seamless Wingsuit (`X`) cliff handoff!
-        if input.wingsuit_deploy && (altitude_agl >= 3.5 || self.slope.is_past_cliff_lip(self.position)) {
+        if input.wingsuit_deploy
+            && (altitude_agl >= 3.5 || self.slope.is_past_cliff_lip(self.position))
+        {
             self.trick_callout = "WINGSUIT DEPLOYED FROM ALPINE CLIFF!".to_string();
             return Some(WingsuitHandoff {
                 position: self.position,
@@ -1351,15 +1418,16 @@ impl XTrickyLiveSession {
         }
 
         // Mid-air Grabs & Signature UBER Tricky!
-        let requested_grab = if input.uber_trick && (self.is_tricky_uber || self.tricky_meter >= 0.85) {
-            Some(XTrickyTrick::UberTricky)
-        } else if input.grab_method {
-            Some(XTrickyTrick::MethodGrab)
-        } else if input.grab_indy {
-            Some(XTrickyTrick::IndyGrab)
-        } else {
-            None
-        };
+        let requested_grab =
+            if input.uber_trick && (self.is_tricky_uber || self.tricky_meter >= 0.85) {
+                Some(XTrickyTrick::UberTricky)
+            } else if input.grab_method {
+                Some(XTrickyTrick::MethodGrab)
+            } else if input.grab_indy {
+                Some(XTrickyTrick::IndyGrab)
+            } else {
+                None
+            };
 
         if let Some(grab) = requested_grab {
             if self.active_air_trick != Some(grab) {
@@ -1729,7 +1797,15 @@ impl QuarterPipeRamp {
         // Back vertical wall.
         let l_bot = [l_back[0], self.base_pos[1], l_back[2]];
         let r_bot = [r_back[0], self.base_pos[1], r_back[2]];
-        mesh.push_quad(l_back, r_back, r_bot, l_bot, concrete, [0.0, 0.0], [1.0, 1.0]);
+        mesh.push_quad(
+            l_back,
+            r_back,
+            r_bot,
+            l_bot,
+            concrete,
+            [0.0, 0.0],
+            [1.0, 1.0],
+        );
 
         mesh
     }
@@ -2122,7 +2198,9 @@ impl Skate3LiveSession {
         // Check if entering / riding a Quarter-Pipe Transition Ramp.
         let mut on_qp: Option<(usize, f32, f32)> = None;
         for (idx, qp) in self.quarter_pipes.iter().enumerate() {
-            if let Some((y, theta)) = qp.sample_transition(self.board.position[0], self.board.position[2]) {
+            if let Some((y, theta)) =
+                qp.sample_transition(self.board.position[0], self.board.position[2])
+            {
                 on_qp = Some((idx, y, theta));
                 break;
             }
@@ -2172,7 +2250,9 @@ impl Skate3LiveSession {
 
         // Manual balance management.
         if is_manual {
-            let drift = (self.grind_balance.signum() * 0.55 + (self.board.wheel_spin_rad * 0.3).sin() * 0.35) * dt;
+            let drift = (self.grind_balance.signum() * 0.55
+                + (self.board.wheel_spin_rad * 0.3).sin() * 0.35)
+                * dt;
             self.grind_balance += drift + input.manual_tilt.clamp(-1.0, 1.0) * 1.35 * dt;
             self.combo_score += (260.0 * dt) as u64;
             if self.grind_balance.abs() >= 1.0 {
@@ -2218,7 +2298,8 @@ impl Skate3LiveSession {
     fn step_airborne(&mut self, input: Skate3Input, dt: f32) {
         self.velocity[1] -= GRAVITY_MPS2 * dt;
         self.board.position = v3_add(self.board.position, v3_scale(self.velocity, dt));
-        self.board.yaw_rad = wrap_angle_pi(self.board.yaw_rad + input.carve.clamp(-1.0, 1.0) * 3.6 * dt);
+        self.board.yaw_rad =
+            wrap_angle_pi(self.board.yaw_rad + input.carve.clamp(-1.0, 1.0) * 3.6 * dt);
         self.board.pitch_rad *= (1.0 - 4.0 * dt).clamp(0.0, 1.0);
 
         // Trigger mid-air Kickflip (`Q`), Heelflip (`E`), or 360 Shuvit (`R`).
@@ -2274,7 +2355,8 @@ impl Skate3LiveSession {
                     self.grind_t = t;
                     self.grind_dir_sign = dir_sign;
                     self.grind_balance = 0.0;
-                    self.board.position = [closest[0], closest[1] + rail.radius_m + 0.06, closest[2]];
+                    self.board.position =
+                        [closest[0], closest[1] + rail.radius_m + 0.06, closest[2]];
                     self.board.deck_flip_roll_rad = 0.0;
                     self.board.deck_spin_yaw_rad = 0.0;
                     self.air_flip_remaining = 0.0;
@@ -2303,7 +2385,9 @@ impl Skate3LiveSession {
         // Ground / Quarter-Pipe landing check.
         let mut floor_y = self.origin[1] + 0.09;
         for qp in &self.quarter_pipes {
-            if let Some((qy, _)) = qp.sample_transition(self.board.position[0], self.board.position[2]) {
+            if let Some((qy, _)) =
+                qp.sample_transition(self.board.position[0], self.board.position[2])
+            {
                 floor_y = floor_y.max(qy + 0.09);
             }
         }
@@ -2531,7 +2615,11 @@ impl Skate3LiveSession {
         };
 
         // Grip-tape maple deck (`0.21 m` wide × `0.80 m` long × `0.016 m` thick).
-        push_box([0.0, 0.02, 0.0], [0.105, 0.008, 0.40], [0.14, 0.15, 0.17, 1.0]);
+        push_box(
+            [0.0, 0.02, 0.0],
+            [0.105, 0.008, 0.40],
+            [0.14, 0.15, 0.17, 1.0],
+        );
         // Two metallic trucks (front & rear axles).
         let truck_col = [0.78, 0.81, 0.86, 1.0];
         push_box([0.0, -0.025, -0.22], [0.095, 0.02, 0.022], truck_col);
@@ -2975,8 +3063,15 @@ mod tests {
             }
         }
 
-        assert_eq!(locked_rail, Some(0), "expected magnetic lock-on to Plaza Flatbar rail 0");
-        assert!(saw_sparks, "expected metallic grind sparks during rail grind");
+        assert_eq!(
+            locked_rail,
+            Some(0),
+            "expected magnetic lock-on to Plaza Flatbar rail 0"
+        );
+        assert!(
+            saw_sparks,
+            "expected metallic grind sparks during rail grind"
+        );
         assert!(
             skate.grind_balance.abs() < 1.0,
             "counter-steering should hold grind balance in bounds"
@@ -3008,7 +3103,10 @@ mod tests {
             },
             SPORTS_SIM_DT,
         );
-        assert!(skate.body.switch_stance, "180° revert should toggle switch stance");
+        assert!(
+            skate.body.switch_stance,
+            "180° revert should toggle switch stance"
+        );
         assert!(
             wrap_angle_pi(skate.board.yaw_rad - yaw_before).abs() > 2.5,
             "180° revert should pivot board yaw by ~pi"
@@ -3051,7 +3149,10 @@ mod tests {
             }
         }
         assert_eq!(skate.state, SkateState::Rolling);
-        assert!(skate.total_score >= 1_000, "expected banked Kickflip + Ollie score");
+        assert!(
+            skate.total_score >= 1_000,
+            "expected banked Kickflip + Ollie score"
+        );
 
         // Trigger a high-speed bail and verify tumble recovery back to Rolling.
         skate.trigger_bail("HIGH-SPEED RAIL IMPACT BAIL!");

@@ -1,0 +1,386 @@
+{
+  "schema": "foreplay.continuum.c02-closure-gates/v1",
+  "date": "2026-12-22",
+  "board_item": "Wave K G4k",
+  "base_commit": "af4f52d6f114e0db314a86b86df704ce72282d80",
+  "mode": "ENGINE R&D, Track X convergence",
+  "gate_source": {
+    "path": "docs/design/continuum-tessera-rea-completion-report.md",
+    "line": 111,
+    "quote": "One production scene path; 100k particles 60 Hz; p95 GPU sim cost < 2 ms; zero map/readback per frame; zero per-frame pipeline/buffer creation; visible pixels; no fallback counted as pass",
+    "companion_brief": "docs/design/continuum-tessera-next-wave-brief.md \u00a72 adds: correct alive compaction + indirect draw; one game event or WorldField input visibly changes the result. The seven gates above are the completion-report row; the extra brief criterion is recorded in cross_cutting_findings and is not counted in the 7-gate tally."
+  },
+  "overall": {
+    "closed": false,
+    "verdict": "NOT_CLOSED",
+    "summary": "C-02 is not closed: 3 of 7 gates PASS (zero per-frame creation, visible pixels, no fallback), 4 are PARTIAL (production scene path, 100k at 60 Hz, p95 GPU sim < 2 ms, zero map/readback per frame). The main gap is that the GPU timing series is a 90,000-alive, trail-2/section-1, BlockingCapture UnifiedSceneRenderer run, not the 100,000-live, trail-8/section-6 production PlayerRuntime recipe; no 60 Hz frame and no GPU timing of the exact production recipe exist.",
+    "verdict_counts": {
+      "PASS": 3,
+      "PARTIAL": 4,
+      "FAIL": 0,
+      "NOT_MEASURED": 0
+    },
+    "closure_claim": false,
+    "no_claim": "No C-02 closure is claimed. Do not change the scorecard row continuum.c02_closure on this dossier alone."
+  },
+  "gates": [
+    {
+      "id": "G1",
+      "gate": "production scene path",
+      "verdict": "PARTIAL",
+      "requirement": "One production scene path.",
+      "what_is_established": [
+        "The 100k runtime receipt drives PlayerRuntime::render_offscreen_unified_hdr -> PlayerRuntime::unified_scene_input -> ContinuumParticleProducer::frame_input -> UnifiedRenderFrameInput.particles = Some -> cached UnifiedSceneRenderer -> AdvancedParticlesGpuRunner::step_resident, on a real IrScene, for 24 enabled frames (ticks 4..27).",
+        "receipt checks runtime_builder_sets_particles_some and two_indirect_particle_draw_calls pass; the off/on/off sequence, aligned never-enabled control and deterministic replay pass.",
+        "Current source still has the hook: runtime.rs `input.particles = producer.frame_input(camera_position, self.tick_count as u32)` inside unified_scene_input. A resident_state input calls step_resident when debug_readback is false (Producer default; the 100k receipt sets debug_readback=false), and step_resident_with_readback only for the explicit debug_readback opt-in added at Round 59."
+      ],
+      "gaps": [
+        "The effect is attached and enabled through public PlayerRuntime methods by a proof binary; no IrScene/cook/node property triggers it (100k-runtime README, Limits; source has no scene-node binding for Continuum).",
+        "Only the offscreen BlockingCapture player entrypoint was captured at 100k. render_windowed_raster (zero-copy present) and the editor viewport share unified_scene_input but were not exercised at 100k (100k-runtime README)."
+      ],
+      "remaining_evidence": [
+        "Run the 100k effect through the windowed zero-copy/present path (or an editor viewport) and capture pixels plus frame counters.",
+        "Add or demonstrate a scene/cook-level trigger for the producer, or explicitly scope this gate to the offscreen PlayerRuntime entrypoint."
+      ],
+      "evidence": [
+        "docs/design/continuum-100k-runtime-v1/receipt.json"
+      ]
+    },
+    {
+      "id": "G2",
+      "gate": "100k particles 60 Hz",
+      "verdict": "PARTIAL",
+      "requirement": "100,000 particles at 60 Hz (simulation step dt = 1/60 s and a real 60 Hz frame).",
+      "what_is_established": [
+        "The validated IR recipe declares particle_count = budget.particle_cap = 100000, dt_seconds = 0.016666668, trail_capacity 8, ribbon sections 6, seed 1337; the GPU-compacted alive count starts at 100000 (step 1) and decays to 47420 after 24 resident steps (tick 27).",
+        "24 enabled frames ran through the production PlayerRuntime path at the 1/60 s clock; all 24 alive counts equal the independent seed-lifetime predicate; 24 distinct HDR hashes prove stateful stepping.",
+        "The recipe's budget tier is the authored declaration target_100k_60hz; the receipt explicitly says that is not a measured 60 Hz claim."
+      ],
+      "gaps": [
+        "No real 60 Hz frame rate: the 23 post-seed 192x192 frames measure CPU wall-clock p50 140.735875 ms / p95 242.246083 ms, min 76.669917, max 433.991125 (includes the frame's pixel readback and the 19.2 MB producer seed clone; excludes the harness verification readback). The recipe's frame budget is 16.666668 ms.",
+        "The native-GPU-timing run is a BlockingCapture 192x192 offline sequence with cpu_wall p50 119.130792 ms / p95 252.984833 ms; it has no swapchain/present command buffer and its own not_measured list excludes presentation.",
+        "No GPU timing exists for this runtime 100k recipe at all (see G3)."
+      ],
+      "remaining_evidence": [
+        "A production-path measurement that sustains 100,000 live particles with real 60 Hz pacing, or a budget statement excluding capture readback and reporting CPU + GPU frame time separately.",
+        "Headroom measurement for the 19.2 MB/frame seed clone + 12.8 MB/step scratch trail copy before claiming 60 Hz on the CPU side."
+      ],
+      "evidence": [
+        "docs/design/continuum-100k-runtime-v1/receipt.json",
+        "docs/design/continuum-gpu-timing-native-v1/receipt.json"
+      ]
+    },
+    {
+      "id": "G3",
+      "gate": "p95 GPU sim <2ms",
+      "verdict": "PARTIAL",
+      "requirement": "p95 GPU simulation cost < 2 ms.",
+      "what_is_established": [
+        "Native Metal command-buffer timing receipt status pass (16/16 checks), 3 rounds x 119 measured on frames = 357, Apple M5/Metal, hardware accelerated.",
+        "The particle_step stage bundle (step + sub-emitters + compaction + trail geometry) has p50 1.071292 ms / p95 1.146875 ms (< 2 ms), max 1.233167 ms; three-round p95 spread 1.018667. Pooled alive-vs-surface_overlay Pearson r = 0.966617.",
+        "Wider GPU numbers from the same run: surface_overlay p95 2.690333 ms, total_gpu_busy_union p95 4.247460 ms (p50 2.982629)."
+      ],
+      "gaps": [
+        "Config mismatch: the timed series is capacity 100000 but alive_first_measured = 90000 -> 0 (median 44284; 12 zero-alive frames, 345 alive>0 frames of 357), trail_capacity 2, ribbon_sections 1, seed 20261221, 192x192, BlockingCapture. The production 100k recipe has 100000 alive at step 1, trail_capacity 8, ribbon sections 6, seed 1337.",
+        "The timed API is UnifiedSceneRenderer::capture_frame_with_blocking_readback, not PlayerRuntime. The runtime receipt records gpu_full_frame_timing = NOT_MEASURED and gpu_particle_compute_timing_for_this_path = NOT_MEASURED.",
+        "If 'GPU sim' includes the particle draw (surface_overlay p95 2.690333 ms), the measured p95 is already > 2 ms; total GPU busy union p95 is 4.247460 ms. The gate metric definition must be fixed."
+      ],
+      "remaining_evidence": [
+        "GPU timing for the exact production 100k recipe (100000 alive at the seed, trail 8 / sections 6) on the production PlayerRuntime path.",
+        "State the gate metric explicitly: particle_step stage bundle only (1.146875 ms measured, but on the wrong config), or GPU sim + particle draw = surface_overlay (2.690333 ms measured, fails)."
+      ],
+      "evidence": [
+        "docs/design/continuum-gpu-timing-native-v1/receipt.json",
+        "docs/design/continuum-100k-runtime-v1/receipt.json",
+        "docs/design/continuum-indirect-scale-v1/receipt.json"
+      ]
+    },
+    {
+      "id": "G4",
+      "gate": "zero map/readback per frame",
+      "verdict": "PARTIAL",
+      "requirement": "Zero map/readback per frame in the steady-state frame path.",
+      "what_is_established": [
+        "The production particle frame path calls step_resident (readback=false); every step row has compaction_metrics_delta.compaction_readbacks = 0 and indirect_arg_cpu_uploads = 0, and the total frame-path readback count over 24 steps is 0.",
+        "Alive counts / indirect args are read back by a separate harness-only call after the per-step metrics snapshot: 1 compaction readback per step, 24 total. Its 4 staging buffers (800032 B) are allocated once on the seed step and reused (0 new buffers on later steps). This count is a harness verification readback, not the production frame path.",
+        "At the 100k receipt snapshot the producer sets debug_readback = false and produces particles = Some(seed clone with resident_state = true) each frame (continuum_producer.rs frame_input). Current source defaults debug_readback to false and exposes an explicit set_debug_readback_enabled(true) opt-in; the opt-in path was not used by this receipt."
+      ],
+      "gaps": [
+        "The 100k run actually executed one copy + map + wait verification readback after every step. It is outside the timed render call (wall_ms is measured around render only) and is excluded from the frame-path counters, but the executed 100k sequence as a whole is not map-free: 24 readbacks / 24 steps.",
+        "render_offscreen_unified_hdr calls UnifiedSceneRenderer::render_frame with input.config.readback_mode, whose default is UnifiedReadbackMode::BlockingCapture; it returns HDR + RGBA8 pixels, so the captured frame itself necessarily does a blocking pixel readback (map_and_wait_read_buffers). The zero-copy windowed path (render_scene_unified_zero_copy / render_windowed_raster) was not run at 100k.",
+        "Therefore zero readback is demonstrated for the particle-step/state path only, not for the whole delivered 100k frame loop or a live presented view."
+      ],
+      "remaining_evidence": [
+        "Run the 100k effect through the windowed zero-copy path (or a zero-copy viewport) for a steady-state window and show readbacks = 0 with a counter, without the harness readback.",
+        "Or state explicitly that the gate excludes capture pixel readback and harness verification readback, and keep the claim scoped to the simulation frame path."
+      ],
+      "evidence": [
+        "docs/design/continuum-100k-runtime-v1/receipt.json"
+      ]
+    },
+    {
+      "id": "G5",
+      "gate": "zero per-frame pipeline/buffer creation",
+      "verdict": "PASS",
+      "requirement": "Zero per-frame pipeline / buffer / texture / bind-group creation after warm-up.",
+      "what_is_established": [
+        "23 post-seed steps (2..24) sum to buffers_created 0, textures_created 0, bind_groups_created 0, buffer_bytes_allocated 0; pipeline counts stay 6 render / 7 compute / 12 shader for all 24 rows.",
+        "Seed frame is the only allocation: 1 state upload 6400000 B, 1 trail upload 12800000 B, 1 counter reset, 1 seed; enabled-window 17 buffers / 197908112 B / 4 bind groups / 1 texture; plus 4 harness staging buffers / 800032 B once.",
+        "Each post-seed frame still uploads 1 uniform block and runs 1 resident step (uploads, not allocations)."
+      ],
+      "gaps": [
+        "Only 24 enabled frames at 192x192; a longer soak was not run. Gate is about steady-state creation, which is met."
+      ],
+      "remaining_evidence": [
+        "None required for this gate; optional longer soak / leak check."
+      ],
+      "evidence": [
+        "docs/design/continuum-100k-runtime-v1/receipt.json"
+      ]
+    },
+    {
+      "id": "G6",
+      "gate": "visible pixels",
+      "verdict": "PASS",
+      "requirement": "Effect is visible in the real unified view with an aligned off/on control.",
+      "what_is_established": [
+        "aligned tick 27 off vs on: 19842 / 36864 pixels changed (53.82%), mean abs channel delta 0.868690, max 13.328750; on peak 13.34375 vs off peak 1.000.",
+        "on-frame deterministic replay matches; 24 enabled frames produce 24 distinct HDR hashes; off and off-again match aligned never-enabled twins; captures and manifest hashes present (192x192).",
+        "GPU indirect args at capture: billboard 284520 verts / ribbon 1707120 verts, alive 47420, args_consistent=true."
+      ],
+      "gaps": [
+        "192x192 offscreen only, not a presented window; additive ember output is saturated (on peak 13.34375 vs off 1.0) so this is an existence/pixel-delta proof, not an art-directed look."
+      ],
+      "remaining_evidence": [
+        "None for the literal visible-pixels gate; an on-screen presentation capture remains useful but is not required by this gate."
+      ],
+      "evidence": [
+        "docs/design/continuum-100k-runtime-v1/receipt.json"
+      ]
+    },
+    {
+      "id": "G7",
+      "gate": "no fallback counted as pass",
+      "verdict": "PASS",
+      "requirement": "Evidence must come from the hardware path; no CPU/software fallback may be counted.",
+      "what_is_established": [
+        "The 100k runtime receipt reports Apple M5 / Metal / IntegratedGpu, hardware_accelerated = true, and check hardware_adapter passes.",
+        "All 24 on-step rows have particles_output_present = true and draw_calls = 4 (2 scene + 2 indirect particle draws); the runner is the cached AdvancedParticlesGpuRunner::step_resident with 1 resident seed and 24 resident steps.",
+        "If no hardware device is present, render_frame_inner routes to render_unified_software_fallback, whose output has particles_output = None; the proof's hardware_adapter and particles_output checks would fail. The recipe's fallback = cpu_reference is a declared reference capability, not the executed path."
+      ],
+      "gaps": [
+        "Single host/backend (Apple M5 / Metal) only; no cross-backend validation was performed."
+      ],
+      "remaining_evidence": [
+        "None for this gate on this host; cross-backend (e.g. Vulkan/D3D) hardware validation is a separate reach goal."
+      ],
+      "evidence": [
+        "docs/design/continuum-100k-runtime-v1/receipt.json",
+        "docs/design/continuum-gpu-timing-native-v1/receipt.json"
+      ]
+    }
+  ],
+  "cross_cutting_findings": {
+    "timing_config_is_not_runtime_recipe": {
+      "native_timing": {
+        "capacity": 100000,
+        "alive_first_measured": 90000,
+        "alive_last_measured": 0,
+        "alive_max": 90000,
+        "alive_median": 44284,
+        "frames": 357,
+        "trail_capacity": 2,
+        "ribbon_sections": 1,
+        "seed": 20261221,
+        "size_px": 192,
+        "frame_api": "UnifiedSceneRenderer::capture_frame_with_blocking_readback (BlockingCapture readback_mode) for every frame; no UnifiedSceneRenderer timestamp pool is touched"
+      },
+      "runtime_recipe": {
+        "particle_count": 100000,
+        "budget_particle_cap": 100000,
+        "dt_seconds": 0.016666668,
+        "trail_capacity": 8,
+        "ribbon_sections": 6,
+        "seed": 1337,
+        "alive_step1": 100000,
+        "alive_step24": 47420,
+        "enabled_steps": 24
+      }
+    },
+    "harness_verification_readback": {
+      "frame_path_readbacks": 0,
+      "harness_readbacks": 24,
+      "per_step": true,
+      "seed_staging_buffers": 4,
+      "seed_staging_bytes": 800032,
+      "note": "readbacks happen after the per-step metrics snapshot and outside the timed render call; they are harness-only but the executed 100k sequence still performs one per step."
+    },
+    "full_frame_time": {
+      "runtime_steady_wall_ms_p50": 140.73587500000002,
+      "runtime_steady_wall_ms_p95": 242.246083,
+      "runtime_wall_includes": "PlayerRuntime::render_offscreen_unified_hdr pixel readback + 19.2 MB/frame producer seed clone; excludes harness verification readback",
+      "native_on_total_gpu_busy_union_ms_p50": 2.982629,
+      "native_on_total_gpu_busy_union_ms_p95": 4.24746,
+      "native_on_total_gpu_envelope_ms_p50": 104.276875,
+      "native_on_total_gpu_envelope_ms_p95": 227.966417,
+      "native_on_cpu_wall_ms_p50": 119.130792,
+      "native_on_cpu_wall_ms_p95": 252.984833,
+      "frame_budget_ms": 16.666668,
+      "note": "total_gpu_busy_union is GPU-busy only and excludes CPU readback stalls; envelope includes idle gaps; neither is a present/swapchain frame."
+    },
+    "producer_and_scratch_cpu_overhead": {
+      "frame_input_seed_clone_bytes_per_enabled_frame": 19200000,
+      "breakdown": "6,400,000 B particle state + 12,800,000 B trail ring; cloned by ContinuumParticleProducer::frame_input each enabled frame",
+      "scratch_trail_copy_bytes_per_step": 12800000,
+      "note": "CPU copy traffic, not a GPU upload; included in the 100k runtime wall. Not separately timed."
+    },
+    "extra_brief_criterion_worldfield_or_game_event": {
+      "status": "NOT_MEASURED / not in this seven-gate tally",
+      "note": "next-wave brief \u00a72 (Wave 1 closure gate still owed) also requires 'one game event or WorldField input visibly changes the result'. No such input channel is exercised by these receipts; 100k-runtime README explicitly lists no scene-node/cook binding and only the authored initial state is seeded."
+    },
+    "source_manifest_drift": {
+      "evidence_files_all_match": true,
+      "source_hashes_not_matching_HEAD": {
+        "continuum-100k-runtime-v1": [
+          "crates/foreplay-player/src/continuum_producer.rs",
+          "crates/foreplay-player/src/runtime.rs",
+          "crates/foreplay-player/src/lib.rs",
+          "crates/foreplay-render/src/unified_pipeline.rs",
+          "crates/foreplay-render/src/gpu_particles_advanced.rs",
+          "crates/foreplay-ir/src/continuum_recipe.rs",
+          "crates/foreplay-ir/src/lib.rs"
+        ],
+        "continuum-gpu-timing-native-v1": [
+          "crates/foreplay-player/src/continuum_metal_timing.rs",
+          "crates/foreplay-player/src/lib.rs",
+          "crates/foreplay-render/src/unified_pipeline.rs",
+          "crates/foreplay-render/src/gpu_particles_advanced.rs"
+        ],
+        "continuum-indirect-scale-v1": [
+          "crates/foreplay-render/src/gpu_particles_advanced.rs",
+          "crates/foreplay-render/src/unified_pipeline.rs"
+        ],
+        "continuum-production-producer-v1": [
+          "crates/foreplay-player/src/continuum_producer.rs",
+          "crates/foreplay-player/src/runtime.rs",
+          "crates/foreplay-player/src/lib.rs",
+          "crates/foreplay-player/src/bin/continuum_production_producer_proof.rs"
+        ]
+      },
+      "note": "Evidence hashes verify against manifests. Source files advanced in Waves L/M/N (performance, zero-copy, scene node, release optimizations), so receipts are historical snapshots; updated Wave-N drift snapshot. A fresh replay at the closing commit remains required for any closure claim."
+    }
+  },
+  "evidence_files": [
+    {
+      "path": "docs/design/continuum-100k-runtime-v1/receipt.json",
+      "bytes": 83835,
+      "sha256": "9dd4c733c554579f40f2ca7d03bb3cac0e25db056aedbb1ff7f15d321f6db5ab"
+    },
+    {
+      "path": "docs/design/continuum-100k-runtime-v1/README.md",
+      "bytes": 18908,
+      "sha256": "c77cf7a3c3db11c8e57126be192a7357266b8941d41647f963f64337d887befd"
+    },
+    {
+      "path": "docs/design/continuum-100k-runtime-v1/manifest.json",
+      "bytes": 4569,
+      "sha256": "7d11113e48ffc5dd30f8a69aa75ab430beea00315e83b424a17933784ccc3987"
+    },
+    {
+      "path": "docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+      "bytes": 1744,
+      "sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e"
+    },
+    {
+      "path": "docs/design/continuum-gpu-timing-native-v1/receipt.json",
+      "bytes": 48135,
+      "sha256": "3cbd7f749cb2cdb46657bab1012d827abd06bf94f46ad9dac482d2a5093d36d3"
+    },
+    {
+      "path": "docs/design/continuum-gpu-timing-native-v1/series.json",
+      "bytes": 1088554,
+      "sha256": "d4e98372d8d61d932dd5d1dd757afc1e24b967757105b5ffaa805b3030eb114a"
+    },
+    {
+      "path": "docs/design/continuum-gpu-timing-native-v1/README.md",
+      "bytes": 19029,
+      "sha256": "7b18d03175c044cc49c338f016e941fbcd40f09e9134d83ef719dbbaf7d1e8fb"
+    },
+    {
+      "path": "docs/design/continuum-gpu-timing-native-v1/manifest.json",
+      "bytes": 1881,
+      "sha256": "952d793f86b97c50eda73469cbcbe845add0ce18cae576e316701e9071e30e3b"
+    },
+    {
+      "path": "docs/design/continuum-indirect-scale-v1/receipt.json",
+      "bytes": 47308,
+      "sha256": "ba9b3b7165ce4ab9a043883c4ecde67f2351976f059149687d9ef1f16945e219"
+    },
+    {
+      "path": "docs/design/continuum-indirect-scale-v1/README.md",
+      "bytes": 19174,
+      "sha256": "24ba7b0593251d4b4262d5b76313559d469cd66b0a0672faaa10fdfc08172759"
+    },
+    {
+      "path": "docs/design/continuum-production-producer-v1/receipt.json",
+      "bytes": 23341,
+      "sha256": "2260e721be4d92da253fcf63ac405566e55e554a4cd8de95e73d2761f88d5da8"
+    },
+    {
+      "path": "docs/design/continuum-production-producer-v1/README.md",
+      "bytes": 13670,
+      "sha256": "d0fb18a663ec8a8232c1c0825de1986690e3cae93dc64fd12cea9c38c15b03a8"
+    },
+    {
+      "path": "docs/design/continuum-tessera-rea-completion-report.md",
+      "bytes": 132715,
+      "sha256": "159a8f7bf23f134e6a6788cac5b5f8168cf6fedd6b5a0656b687ff566aa51c36"
+    },
+    {
+      "path": "docs/design/continuum-tessera-next-wave-brief.md",
+      "bytes": 33758,
+      "sha256": "4315db06b020c598ce685b4450e01f6bc19b4a68dcdf8396080e1afc5a0239b8"
+    },
+    {
+      "path": "docs/design/continuum-scorecard-v1/scorecard.json",
+      "bytes": 37214,
+      "sha256": "6745f450d138be8424ba6edf31f248c79687bce8e51a35c7d3066caa97c8a0b1"
+    }
+  ],
+  "source_anchors": [
+    {
+      "path": "crates/foreplay-player/src/runtime.rs",
+      "contains": "input.particles = producer.frame_input(camera_position, self.tick_count as u32)"
+    },
+    {
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "contains": "runner.step_resident(device, queue, part_in)?"
+    },
+    {
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "contains": "particles_output: None"
+    },
+    {
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "contains": "render_unified_software_fallback("
+    },
+    {
+      "path": "crates/foreplay-player/src/continuum_producer.rs",
+      "contains": "let mut sim = if self.seed_payload_emitted {"
+    },
+    {
+      "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "contains": "self.compaction.compaction_readbacks += 1;"
+    },
+    {
+      "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "contains": "self.trail_ring_scratch[..copy_tr].copy_from_slice(&input.trail_ring[..copy_tr]);"
+    },
+    {
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "contains": "#[default]\n    BlockingCapture,"
+    }
+  ],
+  "verifier": "scripts/verify_continuum_c02_closure.py",
+  "generated_by": "Wave K G4k C-02 closure dossier (no new GPU run; recomputed from receipts)"
+}

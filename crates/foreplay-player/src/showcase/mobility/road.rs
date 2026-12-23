@@ -198,11 +198,13 @@ impl Handling {
             if !wheel.grounded {
                 continue;
             }
-            let p=wheel.contact_point;
-            let wet = water.iter().map(|zone|terrain::wetness(p.x,p.z,zone.p,zone.size))
-                .fold(0.0_f32,f32::max);
+            let p = wheel.contact_point;
+            let wet = water
+                .iter()
+                .map(|zone| terrain::wetness(p.x, p.z, zone.p, zone.size))
+                .fold(0.0_f32, f32::max);
             self.wet |= wet > 0.08;
-            let friction = 0.72+(1.-wet)*(1.55-0.72);
+            let friction = 0.72 + (1. - wet) * (1.55 - 0.72);
             let traction = wheel.suspension_force * friction;
             let request = vec3(wheel.lateral_force, 0., -wheel.longitudinal_force);
             let demand = request.length();
@@ -519,8 +521,9 @@ mod tests {
         }
         // Centre the braking run inside the saturated core. The full ground
         // rectangle puts the starting tires in its feathered (drier) margin.
-        wet.track.water.push(Zone{
-            p:Vec3::new(0.,0.,-4.),size:Vec3::new(32.,0.02,48.)
+        wet.track.water.push(Zone {
+            p: Vec3::new(0., 0., -4.),
+            size: Vec3::new(32., 0.02, 48.),
         });
         for _ in 0..65 {
             let input = LabInput {
@@ -533,9 +536,9 @@ mod tests {
             max_slip = max_slip.max(wet.handling.slip);
             for wheel in wet.car.wheel_states {
                 assert!(wheel.grounded);
-                let p=wheel.contact_point;
-                let zone=wet.track.water[0];
-                assert_eq!(terrain::wetness(p.x,p.z,zone.p,zone.size),1.);
+                let p = wheel.contact_point;
+                let zone = wet.track.water[0];
+                assert_eq!(terrain::wetness(p.x, p.z, zone.p, zone.size), 1.);
                 let force = wheel.longitudinal_force.hypot(wheel.lateral_force);
                 assert!(force <= wheel.suspension_force * 0.72 + 0.01);
             }

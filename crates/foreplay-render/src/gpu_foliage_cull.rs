@@ -19,10 +19,16 @@
 
 use std::time::Instant;
 
-use bevy_math::Vec3;
+use bevy_math::{Vec2, Vec3};
 use bytemuck::{Pod, Zeroable};
+use foreplay_core::pcg_botanical_tree::TreeWindVertexAttrib;
 use wgpu::util::DeviceExt;
 
+use crate::arbor_nanite_gpu::{
+    CanopyGaussianSplat48, FAR_CANOPY_TRANSITION_END_M, FAR_CANOPY_TRANSITION_START_M,
+    LightFieldKanTableGpu, blue_noise_lod_transition, intersect_canopy_gaussian_splat,
+};
+use crate::console_magic::OctahedralImpostorAtlas;
 use crate::pipeline::Frustum;
 use crate::wgpu_backend::RenderHardwareError;
 
@@ -48,6 +54,41 @@ pub const MAX_FOLIAGE_WIND_SPEED: f32 = 40.0;
 // ============================================================================
 // 1. GPU-Shared ABI Structs (48 B / 20 B / 160 B)
 // ============================================================================
+
+/// LOD2 far-field representation mode encoded in `GpuFoliageInstance::species_flags[2] & 0x3`.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FoliageLod2Mode {
+    /// Unified Y-up 3-sample barycentric octahedral impostor atlas (`console_magic` / `qem_impostor_baker`).
+    #[default]
+    OctahedralYUp3Sample = 0,
+    /// Moonshot #2: `LightFieldKan2KiB` Chebyshev-KAN distant tree evaluator (`2 KiB`/species).
+    LightFieldKan2KiB = 1,
+    /// Anisotropic 3D Gaussian/L1-SH Canopy Splat inside CWBVH8 (`140–200 m` blue-noise blend).
+    CanopyGaussianSplat48 = 2,
+}
+
+impl FoliageLod2Mode {
+    #[inline]
+    #[must_use]
+    pub const fn from_flags(flags: u32) -> Self {
+        match flags & 0x3 {
+            1 => Self::LightFieldKan2KiB,
+            2 => Self::CanopyGaussianSplat48,
+            _ => Self::OctahedralYUp3Sample,
+        }
+    }
+}
+
+/// Output of evaluating a `LOD2` foliage representation (Y-up 3-sample octahedral, KAN, or 3DGS).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FoliageLod2Eval {
+    pub mode: FoliageLod2Mode,
+    pub octahedral_cells: [[u8; 2]; 3],
+    pub octahedral_weights: [f32; 3],
+    pub rgba: [f32; 4],
+    pub use_stochastic_splat: bool,
+}
 
 /// Per-instance foliage transform, bounding sphere, wind parameters, and species metadata (48 bytes).
 #[repr(C)]
@@ -91,6 +132,21 @@ impl GpuFoliageInstance {
     #[must_use]
     pub fn bounding_radius(&self) -> f32 {
         self.bounds_wind[0].max(0.0)
+    }
+
+    /// Configured `LOD2` far-field representation mode (`species_flags[2] & 0x3`).
+    #[inline]
+    #[must_use]
+    pub const fn lod2_mode(&self) -> FoliageLod2Mode {
+        FoliageLod2Mode::from_flags(self.species_flags[2])
+    }
+
+    /// Override `LOD2` far-field representation mode.
+    #[inline]
+    #[must_use]
+    pub const fn with_lod2_mode(mut self, mode: FoliageLod2Mode) -> Self {
+        self.species_flags[2] = (self.species_flags[2] & !0x3) | (mode as u32);
+        self
     }
 }
 
@@ -161,7 +217,12 @@ impl GpuCullUniforms {
     ) -> Self {
         let mut planes = [[0.0_f32; 4]; 6];
         for (dst, plane) in planes.iter_mut().zip(frustum.planes.iter()) {
-            *dst = [plane.normal.x, plane.normal.y, plane.normal.z, plane.distance];
+            *dst = [
+                plane.normal.x,
+                plane.normal.y,
+                plane.normal.z,
+                plane.distance,
+            ];
         }
 
         Self {
@@ -185,7 +246,10 @@ impl GpuCullUniforms {
 
     /// Build default 3-tier indirect draw templates partitioned by `lod_stride = counts[1]`.
     #[must_use]
-    pub const fn default_indirect_templates(&self, index_counts: [u32; 3]) -> [GpuDrawIndexedIndirect; 3] {
+    pub const fn default_indirect_templates(
+        &self,
+        index_counts: [u32; 3],
+    ) -> [GpuDrawIndexedIndirect; 3] {
         let stride = self.counts[1];
         [
             GpuDrawIndexedIndirect::template(index_counts[0], 0, 0, 0),
@@ -295,6 +359,89 @@ pub fn eval_foliage_wind_offset(
     let vertical_droop = -0.15 * horiz_len_sq.min(2.0) * h;
 
     Vec3::new(horiz.x, vertical_droop, horiz.z)
+}
+
+/// Unified foliage wind evaluator combining instance-level [`eval_foliage_wind_offset`] with
+/// per-vertex hierarchical [`TreeWindVertexAttrib`] pivot/order/stiffness/flutter ABI.
+#[must_use]
+pub fn eval_foliage_wind_unified(
+    local_pos: Vec3,
+    world_origin: Vec3,
+    height_factor: f32,
+    wind_vec: Vec3,
+    time_sec: f32,
+    tree_attrib: Option<&TreeWindVertexAttrib>,
+) -> Vec3 {
+    let base_sway = eval_foliage_wind_offset(world_origin, height_factor, wind_vec, time_sec);
+    let Some(attrib) = tree_attrib else {
+        return base_sway;
+    };
+    let amp = Vec3::new(wind_vec.x, 0.0, wind_vec.z)
+        .length()
+        .min(MAX_FOLIAGE_WIND_SPEED)
+        * 0.035;
+    let hier = attrib.evaluate_wind_offset(local_pos, wind_vec, amp, time_sec, 1.15);
+    base_sway * 0.5 + hier
+}
+
+/// Evaluate `LOD2` foliage representation (Y-up 3-sample octahedral, `LightFieldKan2KiB`, or
+/// `CanopyGaussianSplat48` with `140–200 m` blue-noise stochastic transition).
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_lod2_foliage_cpu(
+    inst: &GpuFoliageInstance,
+    pixel_xy: [u32; 2],
+    camera_pos: Vec3,
+    light_dir: Vec3,
+    local_uv: Vec2,
+    atlas: &OctahedralImpostorAtlas,
+    kan_table: &LightFieldKanTableGpu,
+    splat: Option<&CanopyGaussianSplat48>,
+) -> FoliageLod2Eval {
+    let inst_pos = inst.position();
+    let delta = inst_pos - camera_pos;
+    let dist_m = delta.length();
+    let view_dir = (-delta).normalize_or_zero();
+    let (octahedral_cells, octahedral_weights) = atlas.sample_triplanar_barycentric(view_dir);
+    let use_stochastic_splat = blue_noise_lod_transition(
+        pixel_xy[0],
+        pixel_xy[1],
+        dist_m,
+        FAR_CANOPY_TRANSITION_START_M,
+        FAR_CANOPY_TRANSITION_END_M,
+    );
+
+    let mode = inst.lod2_mode();
+    let rgba = match mode {
+        FoliageLod2Mode::OctahedralYUp3Sample => [
+            octahedral_weights[0],
+            octahedral_weights[1],
+            octahedral_weights[2],
+            1.0,
+        ],
+        FoliageLod2Mode::LightFieldKan2KiB => kan_table.evaluate_cpu(view_dir, light_dir, local_uv),
+        FoliageLod2Mode::CanopyGaussianSplat48 => {
+            if let Some(s) = splat {
+                let ray_dir = (s.center() - camera_pos).normalize_or_zero();
+                if let Some((_t, alpha)) = intersect_canopy_gaussian_splat(camera_pos, ray_dir, s) {
+                    let sh = s.eval_sh_l1(ray_dir);
+                    [sh.x, sh.y, sh.z, alpha]
+                } else {
+                    [0.0, 0.0, 0.0, 0.0]
+                }
+            } else {
+                kan_table.evaluate_cpu(view_dir, light_dir, local_uv)
+            }
+        }
+    };
+
+    FoliageLod2Eval {
+        mode,
+        octahedral_cells,
+        octahedral_weights,
+        rgba,
+        use_stochastic_splat,
+    }
 }
 
 // ============================================================================
@@ -477,6 +624,72 @@ fn eval_foliage_wind_offset(
     return vec3<f32>(horiz.x, vertical_droop, horiz.z);
 }
 
+// Unified Y-up octahedral UV encoding (matching console_magic & qem_impostor_baker).
+fn encode_octahedral_uv_y_up(dir: vec3<f32>) -> vec2<f32> {
+    let d = normalize(dir);
+    let l1 = max(abs(d.x) + abs(d.y) + abs(d.z), 1e-8);
+    var ox = d.x / l1;
+    var oz = d.z / l1;
+    if (d.y < 0.0) {
+        let sx = select(-1.0, 1.0, ox >= 0.0);
+        let sz = select(-1.0, 1.0, oz >= 0.0);
+        let fx = (1.0 - abs(oz)) * sx;
+        let fz = (1.0 - abs(ox)) * sz;
+        ox = fx;
+        oz = fz;
+    }
+    return clamp(vec2<f32>(ox, oz) * 0.5 + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
+}
+
+// 3-sample barycentric octahedral triangle weights summing to 1.0.
+fn sample_octahedral_3sample_weights(dir: vec3<f32>, grid_dim: u32) -> vec3<f32> {
+    let uv = encode_octahedral_uv_y_up(dir);
+    let max_f = f32(max(grid_dim, 2u) - 1u);
+    let gx = uv.x * max_f;
+    let gy = uv.y * max_f;
+    let fx = clamp(gx - floor(gx), 0.0, 1.0);
+    let fy = clamp(gy - floor(gy), 0.0, 1.0);
+    if (fx + fy <= 1.0) {
+        return vec3<f32>(max(1.0 - fx - fy, 0.0), fx, fy);
+    }
+    return vec3<f32>(max(fx + fy - 1.0, 0.0), max(1.0 - fy, 0.0), max(1.0 - fx, 0.0));
+}
+
+// Blue-noise stochastic transition band (140..200 m) for far-canopy 3DGS / LightFieldKan2KiB.
+fn blue_noise_lod2_transition(px_seed: u32, dist_m: f32, start_m: f32, end_m: f32) -> bool {
+    let t = clamp((dist_m - start_m) / max(end_m - start_m, 1e-3), 0.0, 1.0);
+    let r2 = fract(f32(px_seed & 0xFFFFu) * 0.7548777 + f32((px_seed >> 16u) & 0xFFFFu) * 0.5698403);
+    return t > r2;
+}
+
+// Unified hierarchical TreeWindVertexAttrib + instance wind offset.
+fn eval_foliage_wind_unified_wgsl(
+    local_pos: vec3<f32>,
+    world_origin: vec3<f32>,
+    pivot: vec3<f32>,
+    stiffness: f32,
+    phase_offset: f32,
+    leaf_flutter: f32,
+    height_factor: f32,
+    wind_vec: vec3<f32>,
+    time_sec: f32,
+) -> vec3<f32> {
+    let base_sway = eval_foliage_wind_offset(world_origin, height_factor, wind_vec, time_sec);
+    let speed = min(length(vec2<f32>(wind_vec.x, wind_vec.z)), MAX_FOLIAGE_WIND_SPEED);
+    if (speed <= 1e-6) {
+        return base_sway;
+    }
+    let dir = normalize(vec3<f32>(wind_vec.x, 0.0, wind_vec.z));
+    let amp = speed * 0.035;
+    let lever = length(local_pos - pivot);
+    let flexibility = clamp(1.0 - stiffness, 0.0, 1.0);
+    let primary = dir * (amp * flexibility * (0.25 + 0.18 * lever) * sin(time_sec * 1.15 + phase_offset));
+    let side = normalize(cross(dir, vec3<f32>(0.0, 1.0, 0.0)) + vec3<f32>(1e-5, 0.0, 0.0));
+    let flutter = (side * 0.7 + vec3<f32>(0.0, 0.3, 0.0))
+        * (amp * 0.22 * leaf_flutter * sin(time_sec * 1.15 * 4.3 + phase_offset * 2.7));
+    return base_sway * 0.5 + primary + flutter;
+}
+
 @compute @workgroup_size(64, 1, 1)
 fn cs_cull_foliage_lods(@builtin(global_invocation_id) gid: vec3<u32>) {
     let idx = gid.x;
@@ -567,8 +780,9 @@ fn read_mapped_bytes(
         let _ = tx.send(res);
     });
     device.poll(wgpu::PollType::wait_indefinitely())?;
-    rx.recv()
-        .map_err(|_| RenderHardwareError::Execution("GPU foliage readback channel closed".into()))??;
+    rx.recv().map_err(|_| {
+        RenderHardwareError::Execution("GPU foliage readback channel closed".into())
+    })??;
     let mapped = slice
         .get_mapped_range()
         .map_err(|e| RenderHardwareError::Execution(format!("GPU foliage map failed: {e}")))?;
@@ -765,7 +979,11 @@ impl GpuFoliageCuller {
         clamped_uniforms.counts[0] = uniforms.counts[0].min(self.instance_capacity);
         clamped_uniforms.counts[1] = self.lod_stride;
 
-        queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&clamped_uniforms));
+        queue.write_buffer(
+            &self.uniform_buffer,
+            0,
+            bytemuck::bytes_of(&clamped_uniforms),
+        );
         queue.write_buffer(&self.indirect_buffer, 0, bytemuck::cast_slice(&reset_draws));
 
         let instance_count = clamped_uniforms.counts[0];
@@ -1105,7 +1323,10 @@ mod tests {
         );
 
         assert!(gpu.total_visible() <= INSTANCE_COUNT as u32);
-        assert!(g0 > 0 && g1 > 0 && g2 > 0, "all 3 LOD tiers must be populated");
+        assert!(
+            g0 > 0 && g1 > 0 && g2 > 0,
+            "all 3 LOD tiers must be populated"
+        );
         assert_eq!(
             [g0, g1, g2],
             [c0, c1, c2],
@@ -1114,10 +1335,22 @@ mod tests {
 
         // Indirect draw metadata preserved verbatim (only instance_count mutated by GPU).
         for lod in 0..FOLIAGE_LOD_COUNT {
-            assert_eq!(gpu.indirect_draws[lod].index_count, templates[lod].index_count);
-            assert_eq!(gpu.indirect_draws[lod].first_index, templates[lod].first_index);
-            assert_eq!(gpu.indirect_draws[lod].base_vertex, templates[lod].base_vertex);
-            assert_eq!(gpu.indirect_draws[lod].first_instance, templates[lod].first_instance);
+            assert_eq!(
+                gpu.indirect_draws[lod].index_count,
+                templates[lod].index_count
+            );
+            assert_eq!(
+                gpu.indirect_draws[lod].first_index,
+                templates[lod].first_index
+            );
+            assert_eq!(
+                gpu.indirect_draws[lod].base_vertex,
+                templates[lod].base_vertex
+            );
+            assert_eq!(
+                gpu.indirect_draws[lod].first_instance,
+                templates[lod].first_instance
+            );
         }
 
         // Verify exact visible index set parity per LOD (0 frustum false-negatives / false-positives).
@@ -1131,5 +1364,78 @@ mod tests {
         assert_eq!(gpu_l0, cpu.lod0_indices, "LOD0 visible index set mismatch");
         assert_eq!(gpu_l1, cpu.lod1_indices, "LOD1 visible index set mismatch");
         assert_eq!(gpu_l2, cpu.lod2_indices, "LOD2 visible index set mismatch");
+    }
+
+    #[test]
+    fn lod2_modes_yup_3sample_kan_splat_and_unified_wind_abi() {
+        let atlas = OctahedralImpostorAtlas::new(8, 10_000);
+        let kan = LightFieldKanTableGpu::foliage_preset([0.16, 0.44, 0.12], 0.9);
+        let splat = CanopyGaussianSplat48::new(
+            Vec3::new(0.0, 4.0, -170.0),
+            bevy_math::Quat::IDENTITY,
+            Vec3::new(4.0, 3.0, 4.0),
+            0.85,
+            [[0.2, 0.5, 0.15], [0.0; 3], [0.05, 0.1, 0.02], [0.0; 3]],
+        );
+
+        let inst_oct = GpuFoliageInstance::new([0.0, 0.0, -170.0], 1.0, 4.0, 0.0, 0)
+            .with_lod2_mode(FoliageLod2Mode::OctahedralYUp3Sample);
+        let inst_kan = inst_oct.with_lod2_mode(FoliageLod2Mode::LightFieldKan2KiB);
+        let inst_splat = inst_oct.with_lod2_mode(FoliageLod2Mode::CanopyGaussianSplat48);
+
+        let cam = Vec3::ZERO;
+        let eval_oct = evaluate_lod2_foliage_cpu(
+            &inst_oct,
+            [12, 19],
+            cam,
+            Vec3::Y,
+            Vec2::splat(0.5),
+            &atlas,
+            &kan,
+            Some(&splat),
+        );
+        assert_eq!(eval_oct.mode, FoliageLod2Mode::OctahedralYUp3Sample);
+        assert!((eval_oct.octahedral_weights.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+
+        let eval_kan = evaluate_lod2_foliage_cpu(
+            &inst_kan,
+            [12, 19],
+            cam,
+            Vec3::Y,
+            Vec2::splat(0.5),
+            &atlas,
+            &kan,
+            Some(&splat),
+        );
+        assert!(eval_kan.rgba[1] > eval_kan.rgba[0] && eval_kan.rgba[3] > 0.8);
+
+        let eval_splat = evaluate_lod2_foliage_cpu(
+            &inst_splat,
+            [12, 19],
+            Vec3::new(0.0, 4.0, 0.0),
+            Vec3::Y,
+            Vec2::splat(0.5),
+            &atlas,
+            &kan,
+            Some(&splat),
+        );
+        assert!(eval_splat.rgba[3] > 0.5);
+
+        let attrib = TreeWindVertexAttrib {
+            branch_pivot_pos: [0.0, 1.0, 0.0],
+            hierarchy_order: 3,
+            stiffness: 0.25,
+            phase_offset: 0.6,
+            leaf_flutter: 0.9,
+        };
+        let wind_off = eval_foliage_wind_unified(
+            Vec3::new(0.5, 4.0, 0.2),
+            Vec3::new(10.0, 0.0, -10.0),
+            0.8,
+            Vec3::new(6.0, 0.0, 2.0),
+            1.7,
+            Some(&attrib),
+        );
+        assert!(wind_off.is_finite() && wind_off.length() > 0.01);
     }
 }

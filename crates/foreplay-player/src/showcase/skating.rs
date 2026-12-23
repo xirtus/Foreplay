@@ -233,9 +233,15 @@ impl Skating {
         let p = deck_to_world(b.position);
         let yaw = Quat::from_rotation_y(-b.yaw_rad);
         let tilt = if b.motion == BoardMotionState::Grounded {
-            Quat::from_rotation_arc(Vec3::Y, super::terrain::normal(super::Game::Skating, p.x, p.z))
-        } else { Quat::IDENTITY };
-        let deck = tilt * yaw * Quat::from_rotation_x(b.pitch_rad) * Quat::from_rotation_z(-b.roll_rad);
+            Quat::from_rotation_arc(
+                Vec3::Y,
+                super::terrain::normal(super::Game::Skating, p.x, p.z),
+            )
+        } else {
+            Quat::IDENTITY
+        };
+        let deck =
+            tilt * yaw * Quat::from_rotation_x(b.pitch_rad) * Quat::from_rotation_z(-b.roll_rad);
         let mut part = |offset, size, color| {
             items.push(Item::new(Shape::Box, p + deck * offset, size, color).rotated(deck))
         };
@@ -305,7 +311,7 @@ impl Trial for Skating {
         let p = display(b.position);
         if b.motion == BoardMotionState::Grounded {
             let n = super::terrain::normal(super::Game::Skating, p.x, p.z);
-            let downhill = (n*n.y-Vec3::Y)*self.world.tuning.gravity.abs();
+            let downhill = (n * n.y - Vec3::Y) * self.world.tuning.gravity.abs();
             b.velocity += display(downhill.with_y(0.)) / HZ as f32;
         } else if b.motion == BoardMotionState::Airborne {
             // Keep the world-space arc independent of changing floor height.

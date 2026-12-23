@@ -1,0 +1,3 @@
+run,cook_ms,capture_readback_ms,solid_triangles,translucent_triangles,backend
+baseline,27.830167,1317.247541,232582,50807,"Apple M5 Metal"
+variant,8.338833,1326.102875,232582,50807,"Apple M5 Metal"

@@ -1,0 +1,133 @@
+{
+      "schema": "foreplay.mhpkg-look/1",
+      "asset": {
+        "name": "FixtureCharacter",
+        "class": "MetaHumanCharacter",
+        "class_path": "/Script/MetaHumanCharacter.MetaHumanCharacter",
+        "object_path": "/Game/Fixture/FixtureCharacter.FixtureCharacter",
+        "loaded_asset_path": "/Game/Fixture/FixtureCharacter",
+        "engine_version": "5.9.0-test"
+      },
+      "preview_material_type": "Editable",
+      "fixed_body_type": false,
+      "has_high_resolution_textures": true,
+      "skin_settings": {
+        "skin": {
+          "u": 0.25, "v": 0.75, "show_top_underwear": false,
+          "body_texture_index": 2, "face_texture_index": 1, "roughness": 0.5,
+          "palm_lightness": 0.4, "palm_tint": 0.3, "palm_cavity_darkness": 0.2,
+          "fingernail_tint_color": {"r": 0.1, "g": 0.2, "b": 0.3, "a": 1.0},
+          "fingernail_tint_intensity": 0.1, "fingernail_metallic": 0.2, "fingernail_roughness": 0.3,
+          "toenail_tint_color": {"r": 0.2, "g": 0.3, "b": 0.4, "a": 1.0},
+          "toenail_tint_intensity": 0.4, "toenail_metallic": 0.5, "toenail_roughness": 0.6
+        },
+        "freckles": {"density": 0.35, "strength": 0.4, "saturation": 0.5, "tone_shift": 0.6, "mask": "Type1"},
+        "accents": {
+          "scalp": {"redness": 0.10, "saturation": 0.20, "lightness": 0.30},
+          "forehead": {"redness": 0.11, "saturation": 0.21, "lightness": 0.31},
+          "nose": {"redness": 0.12, "saturation": 0.22, "lightness": 0.32},
+          "under_eye": {"redness": 0.13, "saturation": 0.23, "lightness": 0.33},
+          "cheeks": {"redness": 0.14, "saturation": 0.24, "lightness": 0.34},
+          "lips": {"redness": 0.15, "saturation": 0.25, "lightness": 0.35},
+          "chin": {"redness": 0.16, "saturation": 0.26, "lightness": 0.36},
+          "ears": {"redness": 0.17, "saturation": 0.27, "lightness": 0.37}
+        },
+        "desired_texture_sources_resolutions": {
+          "face_albedo": "Res2k", "face_normal": "Res2k", "face_cavity": "Res2k", "face_animated_maps": "Res2k",
+          "body_albedo": "Res4k", "body_normal": "Res4k", "body_cavity": "Res4k", "body_masks": "Res4k"
+        },
+        "texture_material_overrides": {
+          "enable_texture_overrides": true,
+          "texture_overrides": {
+            "face": {"Basecolor": "/Game/Fixture/Head"},
+            "body": {"Body_Basecolor": "/Game/Fixture/Body"}
+          },
+          "enable_material_overrides": false,
+          "material_overrides": {"skin": {}, "teeth_and_eyes": {}, "body": null},
+          "inherit_ui_params_and_src_textures": false
+        }
+      },
+      "eyes_settings": {
+        "eye_left": {
+          "iris": {
+            "pattern": "Iris004", "rotation": 0.1, "primary_color_u": 0.2, "primary_color_v": 0.3,
+            "secondary_color_u": 0.4, "secondary_color_v": 0.5, "color_blend": 0.6,
+            "color_blend_softness": 0.7, "blend_method": "Radial", "shadow_details": 0.8,
+            "limbal_ring_size": 0.7, "limbal_ring_softness": 0.09,
+            "limbal_ring_color": {"r": 0.1, "g": 0.1, "b": 0.1, "a": 1.0},
+            "global_saturation": 2.0, "global_tint": {"r": 1.0, "g": 0.9, "b": 0.8, "a": 1.0}
+          },
+          "pupil": {"dilation": 0.9, "feather": 0.5},
+          "cornea": {"size": 0.17, "limbus_softness": 0.08, "limbus_color": {"r": 0.9, "g": 0.9, "b": 1.0, "a": 1.0}},
+          "sclera": {
+            "rotation": 0.05, "use_custom_tint": true, "tint": {"r": 0.8, "g": 0.7, "b": 0.6, "a": 1.0},
+            "transmission_spread": 0.04, "transmission_color": {"r": 0.7, "g": 0.7, "b": 0.7, "a": 1.0},
+            "vascularity_intensity": 0.2, "vascularity_coverage": 0.3
+          }
+        },
+        "eye_right": {
+          "iris": {
+            "pattern": "Iris004", "rotation": 0.1, "primary_color_u": 0.2, "primary_color_v": 0.3,
+            "secondary_color_u": 0.4, "secondary_color_v": 0.5, "color_blend": 0.6,
+            "color_blend_softness": 0.7, "blend_method": "Radial", "shadow_details": 0.8,
+            "limbal_ring_size": 0.7, "limbal_ring_softness": 0.09,
+            "limbal_ring_color": {"r": 0.1, "g": 0.1, "b": 0.1, "a": 1.0},
+            "global_saturation": 2.0, "global_tint": {"r": 1.0, "g": 0.9, "b": 0.8, "a": 1.0}
+          },
+          "pupil": {"dilation": 0.9, "feather": 0.5},
+          "cornea": {"size": 0.17, "limbus_softness": 0.08, "limbus_color": {"r": 0.9, "g": 0.9, "b": 1.0, "a": 1.0}},
+          "sclera": {
+            "rotation": 0.05, "use_custom_tint": true, "tint": {"r": 0.8, "g": 0.7, "b": 0.6, "a": 1.0},
+            "transmission_spread": 0.04, "transmission_color": {"r": 0.7, "g": 0.7, "b": 0.7, "a": 1.0},
+            "vascularity_intensity": 0.2, "vascularity_coverage": 0.3
+          }
+        }
+      },
+      "makeup_settings": {
+        "foundation": {"apply_foundation": true, "preset_index": 3, "color": {"r": 0.6, "g": 0.4, "b": 0.3, "a": 1.0}, "intensity": 0.2, "roughness": 0.3, "concealer": 0.4},
+        "eyes": {"type": "ThinLiner", "primary_color": {"r": 0.1, "g": 0.0, "b": 0.0, "a": 1.0}, "secondary_color": {"r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0}, "roughness": 0.7, "opacity": 0.8, "metalness": 0.1},
+        "blush": {"type": "None", "color": {"r": 0.2, "g": 0.0, "b": 0.0, "a": 1.0}, "intensity": 0.4, "roughness": 0.6},
+        "lips": {"type": "None", "color": {"r": 0.2, "g": 0.0, "b": 0.0, "a": 1.0}, "roughness": 0.25, "opacity": 0.7, "metalness": 1.0}
+      },
+      "head_model_settings": {
+        "eyelashes": {"type": "LongCurl", "dye_color": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0}, "melanin": 0.3, "redness": 0.28, "roughness": 0.25, "salt_and_pepper": 0.2, "lightness": 0.5, "enable_grooms": true},
+        "teeth": {
+          "tooth_length": 0.01, "tooth_spacing": 0.02, "upper_shift": 0.03, "lower_shift": 0.04,
+          "overbite": 0.05, "overjet": 0.06, "worn_down": 0.07, "polycanine": 0.08,
+          "receding_gums": 0.09, "narrowness": 0.10, "variation": 0.11, "jaw_open": 0.12,
+          "teeth_color": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0},
+          "gum_color": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0},
+          "plaque_color": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0},
+          "plaque_amount": 0.13
+        }
+      },
+      "face_evaluation_settings": {"global_delta": 0.9, "high_frequency_delta": 0.2, "head_scale": 1.05},
+      "viewport_settings": {
+        "character_environment": "Studio", "custom_lighting_environment": null,
+        "custom_lighting_environment_key": "", "background_color": {"r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0},
+        "light_rotation": -30.0, "level_of_detail": "LOD0", "camera_frame": "Face",
+        "use_distance_scaled_camera_speed": true, "rendering_quality_profile_index": 0,
+        "always_use_hair_cards": false, "show_viewport_overlays": false,
+        "show_face_bones": false, "show_body_bones": false,
+        "show_face_normals": false, "show_body_normals": false,
+        "show_face_tangents": false, "show_body_tangents": false,
+        "show_face_binormals": false, "show_body_binormals": false,
+        "face_bone_size": 1.0, "body_bone_size": 1.0
+      },
+      "assembly_settings": {
+        "pipeline_type": "Cinematic", "pipeline_quality": "High",
+        "root_directory": {"path": "/Game/MetaHumans"},
+        "common_directory": {"path": "/Game/MetaHumans/Common"},
+        "animation_system_name": "AnimBP", "name_override": "FixtureCharacter",
+        "archive_name": "", "output_folder": {"path": ""},
+        "bake_makeup": true, "export_zip_file": false
+      },
+      "high_res_body_textures_info": {
+        "BODY_BASECOLOR": {"size_x": 4096, "size_y": 4096, "num_slices": 1, "format": 2, "gamma_space": 1}
+      },
+      "synthesized_face_textures_info": {
+        "BASECOLOR": {"size_x": 4096, "size_y": 4096, "num_slices": 1, "format": 2, "gamma_space": 1}
+      },
+      "body_textures": {},
+      "synthesized_face_textures": {}
+    }

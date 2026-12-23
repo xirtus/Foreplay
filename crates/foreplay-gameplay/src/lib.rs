@@ -7,11 +7,14 @@
 use bevy_math::{Quat, Vec2, Vec3};
 
 pub mod avatar;
+pub mod camp_road;
+pub mod drift;
 pub mod math;
 #[cfg(feature = "neptune")]
 pub mod neptune_water;
 #[cfg(feature = "oxide")]
 pub mod oxide_body;
+pub mod pilot;
 pub mod surf;
 pub mod surface;
 pub mod testworld;
@@ -19,8 +22,15 @@ pub mod vehicle;
 pub mod waves;
 
 pub use avatar::{Avatar, AvatarEvent, AvatarInput, AvatarTuning, Jetpack, JetpackTuning};
+pub use pilot::{Pilot, Route, Want};
 pub use surf::{SurfBoard, SurfInput, SurfState};
-pub use surface::{ContactKind, ContactPatch, FieldState, Material, MaterialMix, SurfaceResponse, SurfaceSound};
+pub use surface::{
+    CausalAcousticParams, CausalParticleRates, CausalSurfaceEvaluation, CausalWorldOverlay,
+    ContactFeedback, ContactKind, ContactPatch, FieldState, Material, MaterialMix, SurfaceResponse,
+    SurfaceSound, apply_contact_to_world_field, apply_contact_to_world_field_with_palette,
+    default_response_palette, field_state_to_world_cell, surface_cell_coord,
+    world_cell_to_field_state,
+};
 pub use vehicle::{Vehicle, VehicleArchetype, VehicleEvent, VehicleInput};
 pub use waves::{SeaState, SurfSet, SurfWaveParams};
 
@@ -106,7 +116,34 @@ pub trait WorldQuery {
     /// sinking, water, FX). Defaults to [`SurfaceResponse::from_legacy`] of
     /// [`WorldQuery::surface`], which keeps every world driving as before.
     fn surface_response(&self, patch: &ContactPatch, t: f32) -> SurfaceResponse {
-        SurfaceResponse::from_legacy(self.surface(patch.center.x, patch.center.z), self.water_at(patch.center, t), patch)
+        if let Some(causal) = self.causal_surface_response(patch, t) {
+            return causal.surface;
+        }
+        SurfaceResponse::from_legacy(
+            self.surface(patch.center.x, patch.center.z),
+            self.water_at(patch.center, t),
+            patch,
+        )
+    }
+
+    /// Optional [`CausalSurfaceEvaluation`] from a backing
+    /// [`foreplay_core::causal_field::WorldField`]. Worlds without a causal field
+    /// return `None` and fall back to [`WorldQuery::surface_response`].
+    fn causal_surface_response(
+        &self,
+        _patch: &ContactPatch,
+        _t: f32,
+    ) -> Option<CausalSurfaceEvaluation> {
+        None
+    }
+
+    /// Optional copy from a resident causal page validated against the current solver snapshot.
+    /// A cache must return `None` once its snapshot changes. Misses read the authoritative field.
+    fn cached_causal_cell(
+        &self,
+        _coord: foreplay_core::causal_field::FieldCellCoord,
+    ) -> Option<foreplay_core::causal_field::WorldFieldCell32> {
+        None
     }
 
     /// Is the point inside solid matter (a prop, a building, or under the
@@ -178,7 +215,18 @@ pub struct BoardAnim {
 
 impl Default for BoardAnim {
     fn default() -> Self {
-        Self { pos: Vec3::ZERO, rot: Quat::IDENTITY, crouch: 0.0, push: -1.0, trick_id: 0, caught: true, balance: 0.0, pitch: 0.0, slide: 0.0, bail: -1.0 }
+        Self {
+            pos: Vec3::ZERO,
+            rot: Quat::IDENTITY,
+            crouch: 0.0,
+            push: -1.0,
+            trick_id: 0,
+            caught: true,
+            balance: 0.0,
+            pitch: 0.0,
+            slide: 0.0,
+            bail: -1.0,
+        }
     }
 }
 

@@ -87,9 +87,18 @@ impl Stance {
     #[must_use]
     pub const fn mirror_state(self) -> MirrorState {
         match self {
-            Self::Regular => MirrorState { flip_x: false, flip_y: false },
-            Self::Goofy | Self::Switch => MirrorState { flip_x: true, flip_y: false },
-            Self::Fakie => MirrorState { flip_x: false, flip_y: true },
+            Self::Regular => MirrorState {
+                flip_x: false,
+                flip_y: false,
+            },
+            Self::Goofy | Self::Switch => MirrorState {
+                flip_x: true,
+                flip_y: false,
+            },
+            Self::Fakie => MirrorState {
+                flip_x: false,
+                flip_y: true,
+            },
         }
     }
 
@@ -179,7 +188,8 @@ pub fn normalize_stick(raw: Stick2, cfg: &FlickItConfig) -> Stick2 {
         return Stick2::ZERO;
     }
 
-    let remapped = ((mag - cfg.radial_deadzone) * cfg.radial_gain + cfg.anti_deadzone).clamp(0.0, 1.0);
+    let remapped =
+        ((mag - cfg.radial_deadzone) * cfg.radial_gain + cfg.anti_deadzone).clamp(0.0, 1.0);
     if remapped <= ZERO_EPSILON {
         return Stick2::ZERO;
     }
@@ -389,88 +399,200 @@ pub const TRICK_PATTERNS: [TrickPattern; MAX_TRICK_CANDIDATES] = [
         trick: TrickKind::TreFlip,
         priority: 5,
         nodes: &[
-            PatternNode { target: Stick2::new(0.0, -1.0), tolerance: 0.35, require_anticipation: true },
-            PatternNode { target: Stick2::new(DIAG, -DIAG), tolerance: 0.38, require_anticipation: false },
-            PatternNode { target: Stick2::new(0.95, 0.0), tolerance: 0.40, require_anticipation: false },
-            PatternNode { target: Stick2::new(-DIAG, DIAG), tolerance: 0.40, require_anticipation: false },
+            PatternNode {
+                target: Stick2::new(0.0, -1.0),
+                tolerance: 0.35,
+                require_anticipation: true,
+            },
+            PatternNode {
+                target: Stick2::new(DIAG, -DIAG),
+                tolerance: 0.38,
+                require_anticipation: false,
+            },
+            PatternNode {
+                target: Stick2::new(0.95, 0.0),
+                tolerance: 0.40,
+                require_anticipation: false,
+            },
+            PatternNode {
+                target: Stick2::new(-DIAG, DIAG),
+                tolerance: 0.40,
+                require_anticipation: false,
+            },
         ],
     },
     TrickPattern {
         trick: TrickKind::LaserFlip,
         priority: 5,
         nodes: &[
-            PatternNode { target: Stick2::new(0.0, -1.0), tolerance: 0.35, require_anticipation: true },
-            PatternNode { target: Stick2::new(-DIAG, -DIAG), tolerance: 0.38, require_anticipation: false },
-            PatternNode { target: Stick2::new(-0.95, 0.0), tolerance: 0.40, require_anticipation: false },
-            PatternNode { target: Stick2::new(DIAG, DIAG), tolerance: 0.40, require_anticipation: false },
+            PatternNode {
+                target: Stick2::new(0.0, -1.0),
+                tolerance: 0.35,
+                require_anticipation: true,
+            },
+            PatternNode {
+                target: Stick2::new(-DIAG, -DIAG),
+                tolerance: 0.38,
+                require_anticipation: false,
+            },
+            PatternNode {
+                target: Stick2::new(-0.95, 0.0),
+                tolerance: 0.40,
+                require_anticipation: false,
+            },
+            PatternNode {
+                target: Stick2::new(DIAG, DIAG),
+                tolerance: 0.40,
+                require_anticipation: false,
+            },
         ],
     },
     TrickPattern {
         trick: TrickKind::Hardflip,
         priority: 4,
         nodes: &[
-            PatternNode { target: Stick2::new(0.0, -1.0), tolerance: 0.35, require_anticipation: true },
-            PatternNode { target: Stick2::new(-DIAG, -DIAG), tolerance: 0.38, require_anticipation: false },
-            PatternNode { target: Stick2::new(-DIAG, DIAG), tolerance: 0.40, require_anticipation: false },
+            PatternNode {
+                target: Stick2::new(0.0, -1.0),
+                tolerance: 0.35,
+                require_anticipation: true,
+            },
+            PatternNode {
+                target: Stick2::new(-DIAG, -DIAG),
+                tolerance: 0.38,
+                require_anticipation: false,
+            },
+            PatternNode {
+                target: Stick2::new(-DIAG, DIAG),
+                tolerance: 0.40,
+                require_anticipation: false,
+            },
         ],
     },
     TrickPattern {
         trick: TrickKind::InwardHeelflip,
         priority: 4,
         nodes: &[
-            PatternNode { target: Stick2::new(0.0, -1.0), tolerance: 0.35, require_anticipation: true },
-            PatternNode { target: Stick2::new(DIAG, -DIAG), tolerance: 0.38, require_anticipation: false },
-            PatternNode { target: Stick2::new(DIAG, DIAG), tolerance: 0.40, require_anticipation: false },
+            PatternNode {
+                target: Stick2::new(0.0, -1.0),
+                tolerance: 0.35,
+                require_anticipation: true,
+            },
+            PatternNode {
+                target: Stick2::new(DIAG, -DIAG),
+                tolerance: 0.38,
+                require_anticipation: false,
+            },
+            PatternNode {
+                target: Stick2::new(DIAG, DIAG),
+                tolerance: 0.40,
+                require_anticipation: false,
+            },
         ],
     },
     TrickPattern {
         trick: TrickKind::PopShuvit,
         priority: 3,
         nodes: &[
-            PatternNode { target: Stick2::new(0.0, -1.0), tolerance: 0.35, require_anticipation: true },
-            PatternNode { target: Stick2::new(0.95, 0.0), tolerance: 0.40, require_anticipation: false },
-            PatternNode { target: Stick2::new(0.0, 1.0), tolerance: 0.40, require_anticipation: false },
+            PatternNode {
+                target: Stick2::new(0.0, -1.0),
+                tolerance: 0.35,
+                require_anticipation: true,
+            },
+            PatternNode {
+                target: Stick2::new(0.95, 0.0),
+                tolerance: 0.40,
+                require_anticipation: false,
+            },
+            PatternNode {
+                target: Stick2::new(0.0, 1.0),
+                tolerance: 0.40,
+                require_anticipation: false,
+            },
         ],
     },
     TrickPattern {
         trick: TrickKind::FrontsideShuvit,
         priority: 3,
         nodes: &[
-            PatternNode { target: Stick2::new(0.0, -1.0), tolerance: 0.35, require_anticipation: true },
-            PatternNode { target: Stick2::new(-0.95, 0.0), tolerance: 0.40, require_anticipation: false },
-            PatternNode { target: Stick2::new(0.0, 1.0), tolerance: 0.40, require_anticipation: false },
+            PatternNode {
+                target: Stick2::new(0.0, -1.0),
+                tolerance: 0.35,
+                require_anticipation: true,
+            },
+            PatternNode {
+                target: Stick2::new(-0.95, 0.0),
+                tolerance: 0.40,
+                require_anticipation: false,
+            },
+            PatternNode {
+                target: Stick2::new(0.0, 1.0),
+                tolerance: 0.40,
+                require_anticipation: false,
+            },
         ],
     },
     TrickPattern {
         trick: TrickKind::Kickflip,
         priority: 2,
         nodes: &[
-            PatternNode { target: Stick2::new(0.0, -1.0), tolerance: 0.35, require_anticipation: true },
-            PatternNode { target: Stick2::new(-DIAG, DIAG), tolerance: 0.35, require_anticipation: false },
+            PatternNode {
+                target: Stick2::new(0.0, -1.0),
+                tolerance: 0.35,
+                require_anticipation: true,
+            },
+            PatternNode {
+                target: Stick2::new(-DIAG, DIAG),
+                tolerance: 0.35,
+                require_anticipation: false,
+            },
         ],
     },
     TrickPattern {
         trick: TrickKind::Heelflip,
         priority: 2,
         nodes: &[
-            PatternNode { target: Stick2::new(0.0, -1.0), tolerance: 0.35, require_anticipation: true },
-            PatternNode { target: Stick2::new(DIAG, DIAG), tolerance: 0.35, require_anticipation: false },
+            PatternNode {
+                target: Stick2::new(0.0, -1.0),
+                tolerance: 0.35,
+                require_anticipation: true,
+            },
+            PatternNode {
+                target: Stick2::new(DIAG, DIAG),
+                tolerance: 0.35,
+                require_anticipation: false,
+            },
         ],
     },
     TrickPattern {
         trick: TrickKind::Ollie,
         priority: 1,
         nodes: &[
-            PatternNode { target: Stick2::new(0.0, -1.0), tolerance: 0.35, require_anticipation: true },
-            PatternNode { target: Stick2::new(0.0, 1.0), tolerance: 0.35, require_anticipation: false },
+            PatternNode {
+                target: Stick2::new(0.0, -1.0),
+                tolerance: 0.35,
+                require_anticipation: true,
+            },
+            PatternNode {
+                target: Stick2::new(0.0, 1.0),
+                tolerance: 0.35,
+                require_anticipation: false,
+            },
         ],
     },
     TrickPattern {
         trick: TrickKind::Nollie,
         priority: 1,
         nodes: &[
-            PatternNode { target: Stick2::new(0.0, 1.0), tolerance: 0.35, require_anticipation: true },
-            PatternNode { target: Stick2::new(0.0, -1.0), tolerance: 0.35, require_anticipation: false },
+            PatternNode {
+                target: Stick2::new(0.0, 1.0),
+                tolerance: 0.35,
+                require_anticipation: true,
+            },
+            PatternNode {
+                target: Stick2::new(0.0, -1.0),
+                tolerance: 0.35,
+                require_anticipation: false,
+            },
         ],
     },
 ];
@@ -671,7 +793,9 @@ impl FlickItRecognizer {
         if last_dist > last_node.tolerance {
             return None;
         }
-        if last_node.require_anticipation && newest_canonical.length() < self.config.anticipation_gate {
+        if last_node.require_anticipation
+            && newest_canonical.length() < self.config.anticipation_gate
+        {
             return None;
         }
 
@@ -750,7 +874,11 @@ pub(crate) fn fnv1a_u64(hash: &mut u64, value: u64) {
 mod tests {
     use super::*;
 
-    fn feed_sequence(rec: &mut FlickItRecognizer, stance: Stance, seq: &[Stick2]) -> Option<TrickIntent> {
+    fn feed_sequence(
+        rec: &mut FlickItRecognizer,
+        stance: Stance,
+        seq: &[Stick2],
+    ) -> Option<TrickIntent> {
         let mut result = None;
         for &s in seq {
             if let Some(intent) = rec.push_sample(s, stance) {
@@ -799,22 +927,45 @@ mod tests {
             Stance::Regular,
             &[Stick2::new(0.0, -0.70), Stick2::new(0.0, 1.0)],
         );
-        assert!(intent.is_none(), "should not pop below 0.9 anticipation gate");
+        assert!(
+            intent.is_none(),
+            "should not pop below 0.9 anticipation gate"
+        );
     }
 
     #[test]
     fn recognizes_all_ten_canonical_tricks() {
         let cases: &[(&[Stick2], TrickKind)] = &[
-            (&[Stick2::new(0.0, -1.0), Stick2::new(0.0, 1.0)], TrickKind::Ollie),
-            (&[Stick2::new(0.0, 1.0), Stick2::new(0.0, -1.0)], TrickKind::Nollie),
-            (&[Stick2::new(0.0, -1.0), Stick2::new(-0.75, 0.75)], TrickKind::Kickflip),
-            (&[Stick2::new(0.0, -1.0), Stick2::new(0.75, 0.75)], TrickKind::Heelflip),
             (
-                &[Stick2::new(0.0, -1.0), Stick2::new(1.0, 0.0), Stick2::new(0.0, 1.0)],
+                &[Stick2::new(0.0, -1.0), Stick2::new(0.0, 1.0)],
+                TrickKind::Ollie,
+            ),
+            (
+                &[Stick2::new(0.0, 1.0), Stick2::new(0.0, -1.0)],
+                TrickKind::Nollie,
+            ),
+            (
+                &[Stick2::new(0.0, -1.0), Stick2::new(-0.75, 0.75)],
+                TrickKind::Kickflip,
+            ),
+            (
+                &[Stick2::new(0.0, -1.0), Stick2::new(0.75, 0.75)],
+                TrickKind::Heelflip,
+            ),
+            (
+                &[
+                    Stick2::new(0.0, -1.0),
+                    Stick2::new(1.0, 0.0),
+                    Stick2::new(0.0, 1.0),
+                ],
                 TrickKind::PopShuvit,
             ),
             (
-                &[Stick2::new(0.0, -1.0), Stick2::new(-1.0, 0.0), Stick2::new(0.0, 1.0)],
+                &[
+                    Stick2::new(0.0, -1.0),
+                    Stick2::new(-1.0, 0.0),
+                    Stick2::new(0.0, 1.0),
+                ],
                 TrickKind::FrontsideShuvit,
             ),
             (
@@ -855,8 +1006,7 @@ mod tests {
 
         for &(seq, expected) in cases {
             let mut rec = FlickItRecognizer::default();
-            let got = feed_sequence(&mut rec, Stance::Regular, seq)
-                .map(|i| i.trick);
+            let got = feed_sequence(&mut rec, Stance::Regular, seq).map(|i| i.trick);
             assert_eq!(got, Some(expected), "failed to recognize {expected:?}");
         }
     }

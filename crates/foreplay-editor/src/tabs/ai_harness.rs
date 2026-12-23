@@ -35,7 +35,11 @@ impl Default for AiHarnessState {
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     let tools = StudioTools::for_app(app);
     if !tools.in_drawer {
-        ui.label(RichText::new("AI Agent Harness (3JSE Bridge)").strong().color(COLOR_ACCENT_BLUE));
+        ui.label(
+            RichText::new("AI Agent Harness (3JSE Bridge)")
+                .strong()
+                .color(COLOR_ACCENT_BLUE),
+        );
         ui.separator();
     }
 

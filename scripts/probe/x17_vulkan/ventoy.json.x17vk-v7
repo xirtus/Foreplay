@@ -1,0 +1,13 @@
+{
+  "control": [
+    { "VTOY_MENU_TIMEOUT": "3" },
+    { "VTOY_DEFAULT_IMAGE": "/x17-nouveau-r535-hdmi-v4-AUTO-6.13.8.iso" },
+    { "VTOY_SECONDARY_BOOT_MENU": "0" }
+  ],
+  "conf_replace": [
+    { "iso": "/x17-nouveau-r535-hdmi-v4-AUTO-6.13.8.iso", "org": "/boot/grub/kernels.cfg", "new": "/x17vk/v7/kernels.cfg" }
+  ],
+  "injection": [
+    { "image": "/x17-nouveau-r535-hdmi-v4-AUTO-6.13.8.iso", "archive": "/x17vk/x17vk-inject-v7.tar.gz" }
+  ]
+}

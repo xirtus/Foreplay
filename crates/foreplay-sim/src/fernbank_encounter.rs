@@ -1270,11 +1270,7 @@ impl FernbankEncounterDirector {
     }
 
     /// Spawns a Fernbank [`WorkbenchStation`] backed by `CraftingQueue::bench`.
-    pub fn spawn_workbench(
-        &mut self,
-        name: impl Into<String>,
-        position: [f32; 3],
-    ) -> StableSimId {
+    pub fn spawn_workbench(&mut self, name: impl Into<String>, position: [f32; 3]) -> StableSimId {
         let id = self.id_alloc.alloc();
         self.workbenches.insert(
             id,
@@ -1318,12 +1314,12 @@ impl FernbankEncounterDirector {
         }
 
         // Determine next combo step (1 -> 2 -> 3) within the active combo chain window.
-        let next_step = if self.player.combo_window_remaining_ticks > 0 && self.player.combo_step < 3
-        {
-            self.player.combo_step + 1
-        } else {
-            1
-        };
+        let next_step =
+            if self.player.combo_window_remaining_ticks > 0 && self.player.combo_step < 3 {
+                self.player.combo_step + 1
+            } else {
+                1
+            };
 
         let is_heavy_blow = strike_kind == StrikeKind::Heavy || next_step == 3;
         let (dmg_mult, stam_mult, stun_mult) = match (strike_kind, next_step) {
@@ -1457,11 +1453,8 @@ impl FernbankEncounterDirector {
             if let Some(drop) = defeated_loot {
                 let loot_pile_id =
                     self.spawn_loot_pile(drop.position, drop.currency, drop.items.clone());
-                self.player.wallet.experience = self
-                    .player
-                    .wallet
-                    .experience
-                    .saturating_add(drop.xp_reward);
+                self.player.wallet.experience =
+                    self.player.wallet.experience.saturating_add(drop.xp_reward);
                 events.push(EncounterEvent::EnemyDefeated {
                     enemy_id,
                     archetype: drop.archetype,
@@ -1928,13 +1921,7 @@ impl FernbankEncounterDirector {
         out_outcomes.extend(q.drain());
     }
 
-    fn step_enemies(
-        &mut self,
-        tick: u64,
-        dt: f32,
-        dt_f64: f64,
-        frame: &mut EncounterFrameEvents,
-    ) {
+    fn step_enemies(&mut self, tick: u64, dt: f32, dt_f64: f64, frame: &mut EncounterFrameEvents) {
         let player_id = self.player.id;
         let player_pos = self.player.position;
         let player_speed = len3(self.player.velocity);
@@ -2060,97 +2047,105 @@ impl FernbankEncounterDirector {
 
                 // 5. High-level AI movement & attack initiation by alertness tier.
                 if !skip_ai_locomotion {
-                match enemy.perception.alertness {
-                    AlertnessTier::Combat if player_alive => {
-                        let to_player = sub3(player_pos, enemy.position);
-                        let dist = len3(to_player);
-                        if dist > f32::EPSILON {
-                            enemy.facing =
-                                [to_player[0] / dist, to_player[1] / dist, to_player[2] / dist];
-                        }
+                    match enemy.perception.alertness {
+                        AlertnessTier::Combat if player_alive => {
+                            let to_player = sub3(player_pos, enemy.position);
+                            let dist = len3(to_player);
+                            if dist > f32::EPSILON {
+                                enemy.facing = [
+                                    to_player[0] / dist,
+                                    to_player[1] / dist,
+                                    to_player[2] / dist,
+                                ];
+                            }
 
-                        if dist <= enemy.attack_range_m {
-                            // Try to start a telegraphed attack.
-                            enemy.defense.lower_guard();
-                            if enemy
-                                .weapon_state
-                                .try_start_attack(&enemy.weapon_spec, &mut enemy.defense.stamina)
-                                .is_ok()
-                            {
-                                let windup = enemy.weapon_spec.attack_window.windup_ticks;
-                                enemy.behavior = EnemyAiBehavior::Telegraphing {
-                                    ticks_remaining: windup,
-                                };
-                                frame.events.push(EncounterEvent::EnemyTelegraphStarted {
-                                    enemy_id: enemy.id,
-                                    archetype: enemy.archetype,
-                                    windup_ticks: windup,
-                                    tick,
-                                });
+                            if dist <= enemy.attack_range_m {
+                                // Try to start a telegraphed attack.
+                                enemy.defense.lower_guard();
+                                if enemy
+                                    .weapon_state
+                                    .try_start_attack(
+                                        &enemy.weapon_spec,
+                                        &mut enemy.defense.stamina,
+                                    )
+                                    .is_ok()
+                                {
+                                    let windup = enemy.weapon_spec.attack_window.windup_ticks;
+                                    enemy.behavior = EnemyAiBehavior::Telegraphing {
+                                        ticks_remaining: windup,
+                                    };
+                                    frame.events.push(EncounterEvent::EnemyTelegraphStarted {
+                                        enemy_id: enemy.id,
+                                        archetype: enemy.archetype,
+                                        windup_ticks: windup,
+                                        tick,
+                                    });
+                                } else {
+                                    if enemy.uses_guard_stance {
+                                        enemy.defense.raise_guard(&enemy.defense_attrs, tick);
+                                    }
+                                    enemy.behavior = EnemyAiBehavior::Chasing;
+                                }
                             } else {
                                 if enemy.uses_guard_stance {
                                     enemy.defense.raise_guard(&enemy.defense_attrs, tick);
                                 }
+                                let step = (enemy.chase_speed_mps * dt).min(dist);
+                                enemy.position = [
+                                    enemy.position[0] + enemy.facing[0] * step,
+                                    enemy.position[1] + enemy.facing[1] * step,
+                                    enemy.position[2] + enemy.facing[2] * step,
+                                ];
                                 enemy.behavior = EnemyAiBehavior::Chasing;
                             }
-                        } else {
-                            if enemy.uses_guard_stance {
-                                enemy.defense.raise_guard(&enemy.defense_attrs, tick);
+                        }
+                        AlertnessTier::Suspicious | AlertnessTier::Alerted => {
+                            if let Some(target_pos) =
+                                enemy.perception.last_known_position(player_id)
+                            {
+                                let to_target = sub3(target_pos, enemy.position);
+                                let dist = len3(to_target);
+                                if dist > 0.35 {
+                                    let dir = [
+                                        to_target[0] / dist,
+                                        to_target[1] / dist,
+                                        to_target[2] / dist,
+                                    ];
+                                    enemy.facing = dir;
+                                    let step = (enemy.patrol_speed_mps * 1.2 * dt).min(dist);
+                                    enemy.position = [
+                                        enemy.position[0] + dir[0] * step,
+                                        enemy.position[1] + dir[1] * step,
+                                        enemy.position[2] + dir[2] * step,
+                                    ];
+                                }
                             }
-                            let step = (enemy.chase_speed_mps * dt).min(dist);
-                            enemy.position = [
-                                enemy.position[0] + enemy.facing[0] * step,
-                                enemy.position[1] + enemy.facing[1] * step,
-                                enemy.position[2] + enemy.facing[2] * step,
-                            ];
-                            enemy.behavior = EnemyAiBehavior::Chasing;
+                            enemy.behavior = EnemyAiBehavior::Investigating;
+                        }
+                        _ => {
+                            // Patrol along waypoints.
+                            if !enemy.patrol_waypoints.is_empty() {
+                                let wp = enemy.patrol_waypoints
+                                    [enemy.patrol_index % enemy.patrol_waypoints.len()];
+                                let to_wp = sub3(wp, enemy.position);
+                                let dist = len3(to_wp);
+                                if dist <= 0.25 {
+                                    enemy.patrol_index =
+                                        (enemy.patrol_index + 1) % enemy.patrol_waypoints.len();
+                                } else {
+                                    let dir = [to_wp[0] / dist, to_wp[1] / dist, to_wp[2] / dist];
+                                    enemy.facing = dir;
+                                    let step = (enemy.patrol_speed_mps * dt).min(dist);
+                                    enemy.position = [
+                                        enemy.position[0] + dir[0] * step,
+                                        enemy.position[1] + dir[1] * step,
+                                        enemy.position[2] + dir[2] * step,
+                                    ];
+                                }
+                            }
+                            enemy.behavior = EnemyAiBehavior::Patrolling;
                         }
                     }
-                    AlertnessTier::Suspicious | AlertnessTier::Alerted => {
-                        if let Some(target_pos) = enemy.perception.last_known_position(player_id) {
-                            let to_target = sub3(target_pos, enemy.position);
-                            let dist = len3(to_target);
-                            if dist > 0.35 {
-                                let dir = [
-                                    to_target[0] / dist,
-                                    to_target[1] / dist,
-                                    to_target[2] / dist,
-                                ];
-                                enemy.facing = dir;
-                                let step = (enemy.patrol_speed_mps * 1.2 * dt).min(dist);
-                                enemy.position = [
-                                    enemy.position[0] + dir[0] * step,
-                                    enemy.position[1] + dir[1] * step,
-                                    enemy.position[2] + dir[2] * step,
-                                ];
-                            }
-                        }
-                        enemy.behavior = EnemyAiBehavior::Investigating;
-                    }
-                    _ => {
-                        // Patrol along waypoints.
-                        if !enemy.patrol_waypoints.is_empty() {
-                            let wp =
-                                enemy.patrol_waypoints[enemy.patrol_index % enemy.patrol_waypoints.len()];
-                            let to_wp = sub3(wp, enemy.position);
-                            let dist = len3(to_wp);
-                            if dist <= 0.25 {
-                                enemy.patrol_index =
-                                    (enemy.patrol_index + 1) % enemy.patrol_waypoints.len();
-                            } else {
-                                let dir = [to_wp[0] / dist, to_wp[1] / dist, to_wp[2] / dist];
-                                enemy.facing = dir;
-                                let step = (enemy.patrol_speed_mps * dt).min(dist);
-                                enemy.position = [
-                                    enemy.position[0] + dir[0] * step,
-                                    enemy.position[1] + dir[1] * step,
-                                    enemy.position[2] + dir[2] * step,
-                                ];
-                            }
-                        }
-                        enemy.behavior = EnemyAiBehavior::Patrolling;
-                    }
-                }
                 }
             }
 
@@ -2234,11 +2229,8 @@ impl FernbankEncounterDirector {
             if let Some(drop) = defeated_loot {
                 let loot_pile_id =
                     self.spawn_loot_pile(drop.position, drop.currency, drop.items.clone());
-                self.player.wallet.experience = self
-                    .player
-                    .wallet
-                    .experience
-                    .saturating_add(drop.xp_reward);
+                self.player.wallet.experience =
+                    self.player.wallet.experience.saturating_add(drop.xp_reward);
                 frame.events.push(EncounterEvent::EnemyDefeated {
                     enemy_id,
                     archetype: drop.archetype,
@@ -2555,7 +2547,11 @@ mod tests {
         let raider_id = dir.spawn_enemy(EnemyArchetype::BanditRaider, [0.0, 0.0, 2.0], vec![]);
 
         // Escalate raider to Combat so it initiates a telegraphed attack.
-        dir.enemies.get_mut(&raider_id).unwrap().perception.alertness = AlertnessTier::Combat;
+        dir.enemies
+            .get_mut(&raider_id)
+            .unwrap()
+            .perception
+            .alertness = AlertnessTier::Combat;
         dir.enemies
             .get_mut(&raider_id)
             .unwrap()
@@ -2674,7 +2670,10 @@ mod tests {
                 crafted = true;
             }
         }
-        assert!(crafted, "iron longsword craft should complete after 60 ticks");
+        assert!(
+            crafted,
+            "iron longsword craft should complete after 60 ticks"
+        );
         assert_eq!(dir.player.inventory.count(dir.ids.item_iron_longsword), 1);
 
         // Equip the crafted iron_longsword and verify player combat damage increased.
@@ -2682,16 +2681,13 @@ mod tests {
             .equip_player_item(EquipSlot::MainHand, dir.ids.item_iron_longsword)
             .expect("equip iron longsword");
         assert!(matches!(equip_ev, EncounterEvent::EquipmentChanged { .. }));
-        assert!(
-            dir.player.effective_weapon.attributes.base_damage >= base_damage_before + 16.0
-        );
+        assert!(dir.player.effective_weapon.attributes.base_damage >= base_damage_before + 16.0);
     }
 
     #[test]
     fn shield_sentinel_guard_break_and_consumable_healing() {
         let mut dir = FernbankEncounterDirector::new(0x15C0_0005);
-        let sentinel_id =
-            dir.spawn_enemy(EnemyArchetype::ShieldSentinel, [0.0, 0.0, 2.0], vec![]);
+        let sentinel_id = dir.spawn_enemy(EnemyArchetype::ShieldSentinel, [0.0, 0.0, 2.0], vec![]);
         let herb_id = dir.spawn_gather_node(GatherNode::HealingHerb, [1.0, 0.0, 0.0]);
 
         assert!(dir.enemies[&sentinel_id].defense.blocking);
@@ -2711,7 +2707,10 @@ mod tests {
                 }
             )
         });
-        assert!(broke_guard, "heavy strike should break ShieldSentinel guard");
+        assert!(
+            broke_guard,
+            "heavy strike should break ShieldSentinel guard"
+        );
 
         // Gather herbs, craft a portable herbal_tonic, injure player, and heal.
         dir.gather_resource_node(herb_id).expect("gather herb");
@@ -2772,15 +2771,11 @@ mod tests {
                 player_pos = [1.5, 0.0, 0.0];
                 player_vel = [0.0, 0.0, 0.0];
                 if tick == 430 {
-                    let _ = dir.enqueue_craft_at_workbench(
-                        bench_id,
-                        dir.ids.recipe_iron_longsword,
-                        1,
-                    );
+                    let _ =
+                        dir.enqueue_craft_at_workbench(bench_id, dir.ids.recipe_iron_longsword, 1);
                 }
                 if !equipped_sword && dir.player.inventory.count(dir.ids.item_iron_longsword) > 0 {
-                    let _ =
-                        dir.equip_player_item(EquipSlot::MainHand, dir.ids.item_iron_longsword);
+                    let _ = dir.equip_player_item(EquipSlot::MainHand, dir.ids.item_iron_longsword);
                     equipped_sword = true;
                 }
             } else {
@@ -2844,10 +2839,22 @@ mod tests {
         }
 
         assert_eq!(dir.clock.tick, 2_400);
-        assert!(total_gathered >= 4, "expected >= 4 gathers, got {total_gathered}");
-        assert!(total_respawns >= 1, "expected >= 1 node respawn, got {total_respawns}");
-        assert!(total_crafted >= 1, "expected >= 1 crafted item, got {total_crafted}");
-        assert!(equipped_sword, "expected crafted iron_longsword to be equipped");
+        assert!(
+            total_gathered >= 4,
+            "expected >= 4 gathers, got {total_gathered}"
+        );
+        assert!(
+            total_respawns >= 1,
+            "expected >= 1 node respawn, got {total_respawns}"
+        );
+        assert!(
+            total_crafted >= 1,
+            "expected >= 1 crafted item, got {total_crafted}"
+        );
+        assert!(
+            equipped_sword,
+            "expected crafted iron_longsword to be equipped"
+        );
         assert!(
             total_enemies_defeated >= 2,
             "expected >= 2 enemies defeated over 2400 ticks, got {total_enemies_defeated}"

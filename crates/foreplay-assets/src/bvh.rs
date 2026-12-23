@@ -162,10 +162,11 @@ impl BvhClip {
     /// Looks up a joint index by exact name, falling back to ASCII case-insensitive match.
     #[must_use]
     pub fn find_joint_index(&self, name: &str) -> Option<usize> {
-        self.joints
-            .iter()
-            .position(|j| j.name == name)
-            .or_else(|| self.joints.iter().position(|j| j.name.eq_ignore_ascii_case(name)))
+        self.joints.iter().position(|j| j.name == name).or_else(|| {
+            self.joints
+                .iter()
+                .position(|j| j.name.eq_ignore_ascii_case(name))
+        })
     }
 
     /// Total duration of the clip in seconds.
@@ -1008,7 +1009,11 @@ fn extract_motion_matching_database_indices(
 
     let root_positions: Vec<Vec3> = world_frames
         .iter()
-        .map(|pose| pose.get(root_idx).map(|(p, _)| *p * scale).unwrap_or(Vec3::ZERO))
+        .map(|pose| {
+            pose.get(root_idx)
+                .map(|(p, _)| *p * scale)
+                .unwrap_or(Vec3::ZERO)
+        })
         .collect();
     let left_foot_positions: Vec<Vec3> = world_frames
         .iter()
@@ -1077,23 +1082,19 @@ fn extract_motion_matching_database_indices(
                 ([0.0; 3], [0.0; 3], 0.0, 0.0)
             };
 
-        let (
-            right_foot_local_pos,
-            right_foot_local_velocity,
-            right_foot_world_y,
-            right_foot_speed,
-        ) = if right_foot_idx.is_some() {
-            let rf_pos = right_foot_positions[frame_idx];
-            let rf_vel = compute_velocity_3d(&right_foot_positions, frame_idx, dt);
-            (
-                world_to_root_local_3d(rf_pos - root_pos, facing),
-                world_to_root_local_3d(rf_vel, facing),
-                rf_pos.y,
-                rf_vel.length(),
-            )
-        } else {
-            ([0.0; 3], [0.0; 3], 0.0, 0.0)
-        };
+        let (right_foot_local_pos, right_foot_local_velocity, right_foot_world_y, right_foot_speed) =
+            if right_foot_idx.is_some() {
+                let rf_pos = right_foot_positions[frame_idx];
+                let rf_vel = compute_velocity_3d(&right_foot_positions, frame_idx, dt);
+                (
+                    world_to_root_local_3d(rf_pos - root_pos, facing),
+                    world_to_root_local_3d(rf_vel, facing),
+                    rf_pos.y,
+                    rf_vel.length(),
+                )
+            } else {
+                ([0.0; 3], [0.0; 3], 0.0, 0.0)
+            };
 
         let left_foot_locked = left_foot_idx.is_some()
             && left_foot_world_y < config.foot_lock_height_threshold
@@ -1141,7 +1142,10 @@ impl Mixamo24Mapping {
     /// Returns the number of Mixamo 24-bone slots matched to a BVH joint.
     #[must_use]
     pub fn mapped_count(&self) -> usize {
-        self.mixamo_to_bvh_joint.iter().filter(|m| m.is_some()).count()
+        self.mixamo_to_bvh_joint
+            .iter()
+            .filter(|m| m.is_some())
+            .count()
     }
 
     /// Looks up the BVH joint index mapped to a canonical Mixamo bone name.
@@ -1186,10 +1190,16 @@ fn split_side_and_stem(raw: &str) -> (Option<Side>, String) {
     };
     let lower = without_ns.to_ascii_lowercase();
 
-    if let Some(stem) = lower.strip_suffix(".l").or_else(|| lower.strip_suffix("_l")) {
+    if let Some(stem) = lower
+        .strip_suffix(".l")
+        .or_else(|| lower.strip_suffix("_l"))
+    {
         return (Some(Side::Left), normalize_joint_stem(stem));
     }
-    if let Some(stem) = lower.strip_suffix(".r").or_else(|| lower.strip_suffix("_r")) {
+    if let Some(stem) = lower
+        .strip_suffix(".r")
+        .or_else(|| lower.strip_suffix("_r"))
+    {
         return (Some(Side::Right), normalize_joint_stem(stem));
     }
     if let Some(stem) = lower.strip_prefix("l_") {
@@ -1595,7 +1605,8 @@ Frame Time: 0.1
 
         let clip = parse_bvh(&bvh).expect("motion matching test BVH should parse");
         let db = extract_motion_matching_database(&clip, "LeftFoot", "RightFoot");
-        let db_auto = extract_motion_matching_database_auto(&clip, &MotionMatchingConfig::default());
+        let db_auto =
+            extract_motion_matching_database_auto(&clip, &MotionMatchingConfig::default());
         assert_eq!(db, db_auto);
         assert_eq!(db.len(), 10);
 

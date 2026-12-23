@@ -691,7 +691,11 @@ mod tests {
         assert_eq!(desktop_8.core_for(CoreRole::PhysicsAndSdfIsland), 1);
         assert_eq!(desktop_8.core_for(CoreRole::SatinAndBobbinGpu), 2);
         assert_eq!(desktop_8.core_for(CoreRole::NetRingAndAudioDsp), 3);
-        assert!(!desktop_8.assignment_for(CoreRole::InputAndSim1000Hz).dedicated);
+        assert!(
+            !desktop_8
+                .assignment_for(CoreRole::InputAndSim1000Hz)
+                .dedicated
+        );
 
         let desktop_2 = CorePinningPlan::for_host(HostTarget::MacOsAppleSilicon, 2);
         assert!(!desktop_2.no_preempt);

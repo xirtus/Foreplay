@@ -1,0 +1,1946 @@
+{
+  "schema": "foreplay.super-persona/1",
+  "project_id": "sp_8723a0416cd84500",
+  "revision": 0,
+  "parent_revision": null,
+  "title": "MHC_NR",
+  "source": {
+    "package_path": "/Users/xmacbookm5/Projects/rustgames/fab/mhc_nr.mhpkg",
+    "package_file_bytes": 466988693,
+    "package_sha256": "dac493b875414ae055e69eafd9e9add99d0f28f687b373695670691a7a2e84f9",
+    "look_path": "port_mounts/persona-mhc-nr-look.json",
+    "look_sha256": "9f329c2bafdf0d62eb743cf6929342b0b876048ee6660ea75e015e184e32ad9d",
+    "package_name": "MHC_NR",
+    "object_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR",
+    "asset_type": "Character",
+    "engine_version": "5.8"
+  },
+  "inspection": {
+    "name": "MHC_NR",
+    "asset_type": "Character",
+    "object_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR",
+    "engine_version": "5.8",
+    "archive_entry_count": 5,
+    "uasset_entry_count": 3,
+    "file_list_entry_count": 3,
+    "archive_total_bytes": 466988693,
+    "uasset_total_bytes": 466986392,
+    "manifest_total_size": 466986392,
+    "manifest_total_matches_uasset_sum": true,
+    "file_list_matches_archive_uassets": true,
+    "class_counts": {
+      "MetaHumanCharacter": 1,
+      "Texture2D": 2
+    },
+    "uassets": [
+      {
+        "path": "MHC_NR.uasset",
+        "package_class": "MetaHumanCharacter",
+        "bytes": 429283279,
+        "header_bytes": 37664
+      },
+      {
+        "path": "Ref/Base4K.uasset",
+        "package_class": "Texture2D",
+        "bytes": 9912421,
+        "header_bytes": 6504
+      },
+      {
+        "path": "Ref/Normal4K.uasset",
+        "package_class": "Texture2D",
+        "bytes": 27790692,
+        "header_bytes": 6531
+      }
+    ],
+    "dna_streams": [],
+    "manifest": {
+      "name": "MHC_NR",
+      "assetType": "Character",
+      "assetData": {
+        "objectPath": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR"
+      },
+      "dependentPackages": [
+        "/Game/MyMetahumans/NR/MHC_NR",
+        "/Game/MyMetahumans/NR/Ref/Base4K",
+        "/Game/MyMetahumans/NR/Ref/Normal4K"
+      ],
+      "details": {
+        "engineVersion": "5.8",
+        "bIsEditableCharacter": true,
+        "bContainsGrooms": false,
+        "bContainsClothing": false,
+        "bHasLods": false,
+        "bPhysics": false,
+        "includedLods": 0,
+        "lod0VertCount": 0,
+        "numUniqueCharacters": 1,
+        "numUniqueClothingItems": 0,
+        "numUniqueGrooms": 0,
+        "numMaterials": 0,
+        "strandsCount": 0,
+        "strandsPointCount": 0,
+        "cardMeshCount": 0,
+        "cardMeshVertices": 0,
+        "volumeMeshCount": 0,
+        "volumeMeshVertices": 0,
+        "numVirtualTextures": 0,
+        "numSubstrateMaterials": 0
+      },
+      "totalSize": 466986392,
+      "verificationReport": {
+        "subject": "MHC_NR",
+        "infos": [],
+        "warnings": [],
+        "errors": []
+      },
+      "packageRedirects": {}
+    },
+    "file_list": {
+      "files": [
+        {
+          "path": "MHC_NR.uasset",
+          "version": "0.0"
+        },
+        {
+          "path": "Ref/Base4K.uasset",
+          "version": "0.0"
+        },
+        {
+          "path": "Ref/Normal4K.uasset",
+          "version": "0.0"
+        }
+      ]
+    }
+  },
+  "plan": {
+    "package_name": "MHC_NR",
+    "object_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR",
+    "uasset_count": 3,
+    "class_count": 2,
+    "class_counts": {
+      "MetaHumanCharacter": 1,
+      "Texture2D": 2
+    },
+    "root_packages": [
+      {
+        "path": "MHC_NR.uasset",
+        "package_class": "MetaHumanCharacter",
+        "bytes": 429283279,
+        "header_bytes": 37664
+      }
+    ],
+    "dna_assets": [],
+    "face_dna": null,
+    "body_dna": null,
+    "grooms": [],
+    "outfits": [],
+    "fab_groups": [],
+    "assets_outside_fab_groups": 3,
+    "textures": [
+      {
+        "asset": {
+          "path": "Ref/Base4K.uasset",
+          "package_class": "Texture2D",
+          "bytes": 9912421,
+          "header_bytes": 6504
+        },
+        "role": "unknown",
+        "fab_group": null,
+        "reason": "no skin/groom/outfit/placeholder path pattern or class-backed Fab group matched"
+      },
+      {
+        "asset": {
+          "path": "Ref/Normal4K.uasset",
+          "package_class": "Texture2D",
+          "bytes": 27790692,
+          "header_bytes": 6531
+        },
+        "role": "unknown",
+        "fab_group": null,
+        "reason": "no skin/groom/outfit/placeholder path pattern or class-backed Fab group matched"
+      }
+    ],
+    "texture_role_counts": {
+      "skin": 0,
+      "groom": 0,
+      "outfit": 0,
+      "placeholder": 0,
+      "unknown": 2,
+      "total": 2
+    },
+    "warnings": [
+      "groom/outfit bundle membership is inferred from the top-level Fab directory root; root-export classes identify each asset role, so the directory association remains a heuristic to verify during import",
+      "no face DNA asset (class DNA) was resolved",
+      "no body DNA asset (class DNA) was resolved"
+    ]
+  },
+  "look": {
+    "schema": "foreplay.mhpkg-look/1",
+    "asset": {
+      "name": "MHC_NR",
+      "class": "MetaHumanCharacter",
+      "class_path": "/Script/MetaHumanCharacter.MetaHumanCharacter",
+      "object_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR",
+      "loaded_asset_path": "/Game/MyMetahumans/NR/MHC_NR",
+      "engine_version": "5.9.0-61469031+++UE5+Release-5.9"
+    },
+    "preview_material_type": "Editable",
+    "fixed_body_type": false,
+    "has_high_resolution_textures": true,
+    "skin_settings": {
+      "skin": {
+        "u": 0.34449762,
+        "v": 0.8359375,
+        "show_top_underwear": false,
+        "body_texture_index": 0,
+        "face_texture_index": 0,
+        "roughness": 1.06,
+        "palm_lightness": 0.75,
+        "palm_tint": 0.5,
+        "palm_cavity_darkness": 0.15,
+        "fingernail_tint_color": {
+          "r": 0.083333,
+          "g": 0.0,
+          "b": 0.004665,
+          "a": 1.0
+        },
+        "fingernail_tint_intensity": 0.0,
+        "fingernail_metallic": 0.0,
+        "fingernail_roughness": 0.5,
+        "toenail_tint_color": {
+          "r": 0.083333,
+          "g": 0.0,
+          "b": 0.004665,
+          "a": 1.0
+        },
+        "toenail_tint_intensity": 0.0,
+        "toenail_metallic": 0.0,
+        "toenail_roughness": 0.5
+      },
+      "freckles": {
+        "density": 0.5,
+        "strength": 0.2,
+        "saturation": 0.6,
+        "tone_shift": 0.65,
+        "mask": "None"
+      },
+      "accents": {
+        "scalp": {
+          "redness": 0.5,
+          "saturation": 0.5,
+          "lightness": 0.5
+        },
+        "forehead": {
+          "redness": 0.5,
+          "saturation": 0.5,
+          "lightness": 0.5
+        },
+        "nose": {
+          "redness": 0.5,
+          "saturation": 0.5,
+          "lightness": 0.5
+        },
+        "under_eye": {
+          "redness": 0.5,
+          "saturation": 0.5,
+          "lightness": 0.5
+        },
+        "cheeks": {
+          "redness": 0.5,
+          "saturation": 0.5,
+          "lightness": 0.5
+        },
+        "lips": {
+          "redness": 0.5,
+          "saturation": 0.5,
+          "lightness": 0.5
+        },
+        "chin": {
+          "redness": 0.5,
+          "saturation": 0.5,
+          "lightness": 0.5
+        },
+        "ears": {
+          "redness": 0.5,
+          "saturation": 0.5,
+          "lightness": 0.5
+        }
+      },
+      "desired_texture_sources_resolutions": {
+        "face_albedo": "Res4k",
+        "face_normal": "Res4k",
+        "face_cavity": "Res4k",
+        "face_animated_maps": "Res4k",
+        "body_albedo": "Res4k",
+        "body_normal": "Res4k",
+        "body_cavity": "Res4k",
+        "body_masks": "Res4k"
+      },
+      "texture_material_overrides": {
+        "enable_texture_overrides": true,
+        "texture_overrides": {
+          "face": {
+            "Basecolor": "/Game/MyMetahumans/NR/Ref/Base4K.Base4K",
+            "Normal": "/Game/MyMetahumans/NR/Ref/Normal4K.Normal4K"
+          },
+          "body": {}
+        },
+        "enable_material_overrides": false,
+        "material_overrides": {
+          "skin": {},
+          "teeth_and_eyes": {},
+          "body": null
+        },
+        "inherit_ui_params_and_src_textures": false
+      }
+    },
+    "eyes_settings": {
+      "eye_left": {
+        "iris": {
+          "pattern": "Iris008",
+          "rotation": 0.0,
+          "primary_color_u": 0.4473684,
+          "primary_color_v": 0.5390625,
+          "secondary_color_u": 0.3641147,
+          "secondary_color_v": 0.4765625,
+          "color_blend": 0.62673324,
+          "color_blend_softness": 0.77,
+          "blend_method": "Structural",
+          "shadow_details": 0.93106854,
+          "limbal_ring_size": 0.8062191,
+          "limbal_ring_softness": 0.08500001,
+          "limbal_ring_color": {
+            "r": 0.7,
+            "g": 0.7,
+            "b": 0.7,
+            "a": 1.0
+          },
+          "global_saturation": 1.0,
+          "global_tint": {
+            "r": 1.0,
+            "g": 1.0,
+            "b": 1.0,
+            "a": 1.0
+          }
+        },
+        "pupil": {
+          "dilation": 0.95500004,
+          "feather": 0.72
+        },
+        "cornea": {
+          "size": 0.1638,
+          "limbus_softness": 0.072,
+          "limbus_color": {
+            "r": 0.84687346,
+            "g": 0.8962697,
+            "b": 1.0,
+            "a": 1.0
+          }
+        },
+        "sclera": {
+          "rotation": 0.0,
+          "use_custom_tint": false,
+          "tint": {
+            "r": 0.9458126,
+            "g": 0.93167675,
+            "b": 0.9246088,
+            "a": 1.0
+          },
+          "transmission_spread": 0.115,
+          "transmission_color": {
+            "r": 0.8538007,
+            "g": 0.86441475,
+            "b": 0.88229114,
+            "a": 1.0
+          },
+          "vascularity_intensity": 0.5,
+          "vascularity_coverage": 0.2
+        }
+      },
+      "eye_right": {
+        "iris": {
+          "pattern": "Iris008",
+          "rotation": 0.0,
+          "primary_color_u": 0.4473684,
+          "primary_color_v": 0.5390625,
+          "secondary_color_u": 0.3641147,
+          "secondary_color_v": 0.4765625,
+          "color_blend": 0.62673324,
+          "color_blend_softness": 0.77,
+          "blend_method": "Structural",
+          "shadow_details": 0.93106854,
+          "limbal_ring_size": 0.8062191,
+          "limbal_ring_softness": 0.08500001,
+          "limbal_ring_color": {
+            "r": 0.7,
+            "g": 0.7,
+            "b": 0.7,
+            "a": 1.0
+          },
+          "global_saturation": 1.0,
+          "global_tint": {
+            "r": 1.0,
+            "g": 1.0,
+            "b": 1.0,
+            "a": 1.0
+          }
+        },
+        "pupil": {
+          "dilation": 0.95500004,
+          "feather": 0.72
+        },
+        "cornea": {
+          "size": 0.1638,
+          "limbus_softness": 0.072,
+          "limbus_color": {
+            "r": 0.84687346,
+            "g": 0.8962697,
+            "b": 1.0,
+            "a": 1.0
+          }
+        },
+        "sclera": {
+          "rotation": 0.0,
+          "use_custom_tint": false,
+          "tint": {
+            "r": 0.9458126,
+            "g": 0.93167675,
+            "b": 0.9246088,
+            "a": 1.0
+          },
+          "transmission_spread": 0.115,
+          "transmission_color": {
+            "r": 0.8538007,
+            "g": 0.86441475,
+            "b": 0.88229114,
+            "a": 1.0
+          },
+          "vascularity_intensity": 0.5,
+          "vascularity_coverage": 0.2
+        }
+      }
+    },
+    "makeup_settings": {
+      "foundation": {
+        "apply_foundation": false,
+        "preset_index": 0,
+        "color": {
+          "r": 0.76934654,
+          "g": 0.47596923,
+          "b": 0.37795785,
+          "a": 1.0
+        },
+        "intensity": 0.5,
+        "roughness": 0.65,
+        "concealer": 0.57
+      },
+      "eyes": {
+        "type": "None",
+        "primary_color": {
+          "r": 0.086,
+          "g": 0.013,
+          "b": 0.004,
+          "a": 1.0
+        },
+        "secondary_color": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 1.0
+        },
+        "roughness": 0.75,
+        "opacity": 0.85,
+        "metalness": 0.0
+      },
+      "blush": {
+        "type": "None",
+        "color": {
+          "r": 0.224,
+          "g": 0.011,
+          "b": 0.02,
+          "a": 1.0
+        },
+        "intensity": 0.4,
+        "roughness": 0.6
+      },
+      "lips": {
+        "type": "None",
+        "color": {
+          "r": 0.22,
+          "g": 0.01,
+          "b": 0.008,
+          "a": 1.0
+        },
+        "roughness": 0.25,
+        "opacity": 0.7,
+        "metalness": 1.0
+      }
+    },
+    "head_model_settings": {
+      "eyelashes": {
+        "type": "ShortSparse",
+        "dye_color": {
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
+          "a": 1.0
+        },
+        "melanin": 0.3,
+        "redness": 0.28,
+        "roughness": 0.25,
+        "salt_and_pepper": 0.2,
+        "lightness": 0.5,
+        "enable_grooms": true
+      },
+      "teeth": {
+        "tooth_length": 0.0,
+        "tooth_spacing": 0.0,
+        "upper_shift": 0.0,
+        "lower_shift": 0.0,
+        "overbite": 0.0,
+        "overjet": 0.0,
+        "worn_down": 0.0,
+        "polycanine": 0.0,
+        "receding_gums": 0.0,
+        "narrowness": 0.0,
+        "variation": 0.0,
+        "jaw_open": 0.0,
+        "teeth_color": {
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
+          "a": 1.0
+        },
+        "gum_color": {
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
+          "a": 1.0
+        },
+        "plaque_color": {
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
+          "a": 1.0
+        },
+        "plaque_amount": 0.0
+      }
+    },
+    "face_evaluation_settings": {
+      "global_delta": 1.0,
+      "high_frequency_delta": 0.0,
+      "head_scale": 1.0
+    },
+    "viewport_settings": {
+      "character_environment": "RedLantern",
+      "custom_lighting_environment": null,
+      "custom_lighting_environment_key": "",
+      "background_color": {
+        "r": 0.32584637,
+        "g": 0.7971826,
+        "b": 0.9479167,
+        "a": 1.0
+      },
+      "light_rotation": 0.0,
+      "level_of_detail": "LOD0",
+      "camera_frame": "Face",
+      "use_distance_scaled_camera_speed": true,
+      "rendering_quality_profile_index": 0,
+      "always_use_hair_cards": false,
+      "show_viewport_overlays": false,
+      "show_face_bones": false,
+      "show_body_bones": false,
+      "show_face_normals": false,
+      "show_body_normals": false,
+      "show_face_tangents": false,
+      "show_body_tangents": false,
+      "show_face_binormals": false,
+      "show_body_binormals": false,
+      "face_bone_size": 1.0,
+      "body_bone_size": 1.0
+    },
+    "assembly_settings": {
+      "pipeline_type": "Cinematic",
+      "pipeline_quality": "High",
+      "root_directory": {
+        "path": "/Game/MetaHumans"
+      },
+      "common_directory": {
+        "path": "/Game/MetaHumans/Common"
+      },
+      "animation_system_name": "AnimBP",
+      "name_override": "MHC_NR",
+      "archive_name": "",
+      "output_folder": {
+        "path": ""
+      },
+      "bake_makeup": true,
+      "export_zip_file": false
+    },
+    "internal_collection": {
+      "name": "InternalCollection",
+      "class": "MetaHumanCollection",
+      "class_path": "/Script/MetaHumanCharacterPalette.MetaHumanCollection",
+      "object_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection",
+      "is_built": false,
+      "quality": "Production",
+      "pipeline": {
+        "name": "BP_DefaultPipeline_C_2",
+        "class": "BP_DefaultPipeline_C",
+        "class_path": "/MetaHumanCharacter/BuildPipeline/BP_DefaultPipeline.BP_DefaultPipeline_C",
+        "object_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection.BP_DefaultPipeline_C_2"
+      },
+      "pipeline_specification": {
+        "name": "Specification",
+        "class": "MetaHumanCharacterPipelineSpecification",
+        "class_path": "/Script/MetaHumanCharacterPalette.MetaHumanCharacterPipelineSpecification",
+        "object_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection.BP_DefaultPipeline_C_2.Specification"
+      },
+      "slot_names": [
+        "Hair",
+        "Eyebrows",
+        "Beard",
+        "Mustache",
+        "Eyelashes",
+        "Peachfuzz",
+        "Outfits",
+        "Top Garment",
+        "Bottom Garment",
+        "SkeletalMesh",
+        "Character"
+      ],
+      "all_item_keys": [
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": false,
+          "reference_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR",
+          "reference_asset_name": "MHC_NR"
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        },
+        {
+          "variation": "None",
+          "references_external_wardrobe_item": false,
+          "is_null": true,
+          "reference_path": null,
+          "reference_asset_name": null
+        }
+      ],
+      "items": [
+        {
+          "index": 0,
+          "slot_name": "Character",
+          "variation": "None",
+          "display_name": "MHC_CH_clo",
+          "wardrobe_item": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection.MetaHumanWardrobeItem_2",
+          "principal_asset": {
+            "is_null": false,
+            "asset_name": "MHC_NR",
+            "path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR"
+          },
+          "unresolved": false
+        },
+        {
+          "index": 1,
+          "slot_name": "Hair",
+          "variation": "None",
+          "display_name": "Hair_S_BrushCut",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 2,
+          "slot_name": "Hair",
+          "variation": "None",
+          "display_name": "Hair_S_CurlyFade_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 3,
+          "slot_name": "Eyebrows",
+          "variation": "None",
+          "display_name": "Eyebrows_M_FlatThick_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 4,
+          "slot_name": "Eyebrows",
+          "variation": "None",
+          "display_name": "Eyebrows_M_Full_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 5,
+          "slot_name": "Eyebrows",
+          "variation": "None",
+          "display_name": "Eyebrows_L_Shaded_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 6,
+          "slot_name": "Eyebrows",
+          "variation": "None",
+          "display_name": "Eyebrows_S_FlatThin_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 7,
+          "slot_name": "Eyelashes",
+          "variation": "None",
+          "display_name": "Eyelashes_S_Sparse_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 8,
+          "slot_name": "Mustache",
+          "variation": "None",
+          "display_name": "Mustache_S_ChinStrap_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 9,
+          "slot_name": "Mustache",
+          "variation": "None",
+          "display_name": "Mustache_S_Curly_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 10,
+          "slot_name": "Mustache",
+          "variation": "None",
+          "display_name": "Mustache_S_Full_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 11,
+          "slot_name": "Mustache",
+          "variation": "None",
+          "display_name": "Mustache_M_Curly_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 12,
+          "slot_name": "Mustache",
+          "variation": "None",
+          "display_name": "Mustache_L_Wavy_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 13,
+          "slot_name": "Beard",
+          "variation": "None",
+          "display_name": "Beard_S_Curly_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 14,
+          "slot_name": "Beard",
+          "variation": "None",
+          "display_name": "Beard_S_Stubble_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 15,
+          "slot_name": "Beard",
+          "variation": "None",
+          "display_name": "Beard_S_Uneven_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 16,
+          "slot_name": "Beard",
+          "variation": "None",
+          "display_name": "Goatee_M_Pointed_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 17,
+          "slot_name": "Beard",
+          "variation": "None",
+          "display_name": "Beard_M_Curly_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 18,
+          "slot_name": "Beard",
+          "variation": "None",
+          "display_name": "Beard_L_Full_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 19,
+          "slot_name": "Hair",
+          "variation": "None",
+          "display_name": "Hair_S_PulledBack_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 20,
+          "slot_name": "Beard",
+          "variation": "None",
+          "display_name": "Goatee_S_ChinStrap_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 21,
+          "slot_name": "Beard",
+          "variation": "None",
+          "display_name": "Goatee_M_Soulpatch_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 22,
+          "slot_name": "Beard",
+          "variation": "None",
+          "display_name": "Goatee_L_Wavy_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 23,
+          "slot_name": "Mustache",
+          "variation": "None",
+          "display_name": "Mustache_S_Uneven_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 24,
+          "slot_name": "Hair",
+          "variation": "None",
+          "display_name": "Hair_M_Layered_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 25,
+          "slot_name": "Hair",
+          "variation": "None",
+          "display_name": "Hair_M_BobCurly_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 26,
+          "slot_name": "Hair",
+          "variation": "None",
+          "display_name": "Hair_M_BobMessy_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 27,
+          "slot_name": "Hair",
+          "variation": "None",
+          "display_name": "Hair_M_SideSweptFringe_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        },
+        {
+          "index": 28,
+          "slot_name": "Hair",
+          "variation": "None",
+          "display_name": "Hair_S_BobLayered_Binding",
+          "wardrobe_item": null,
+          "principal_asset": null,
+          "unresolved": true
+        }
+      ],
+      "available_item_keys_by_slot": {
+        "Beard": [
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          }
+        ],
+        "Bottom Garment": [],
+        "Character": [
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": false,
+            "reference_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR",
+            "reference_asset_name": "MHC_NR"
+          }
+        ],
+        "Eyebrows": [
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          }
+        ],
+        "Eyelashes": [
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          }
+        ],
+        "Hair": [
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          }
+        ],
+        "Mustache": [
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          },
+          {
+            "variation": "None",
+            "references_external_wardrobe_item": false,
+            "is_null": true,
+            "reference_path": null,
+            "reference_asset_name": null
+          }
+        ],
+        "Outfits": [],
+        "Peachfuzz": [],
+        "SkeletalMesh": [],
+        "Top Garment": []
+      },
+      "allowed_item_keys_by_slot": {
+        "Beard": [],
+        "Bottom Garment": [],
+        "Character": [],
+        "Eyebrows": [],
+        "Eyelashes": [],
+        "Hair": [],
+        "Mustache": [],
+        "Outfits": [],
+        "Peachfuzz": [],
+        "SkeletalMesh": [],
+        "Top Garment": []
+      },
+      "default_instance": {
+        "name": "DefaultInstance",
+        "class": "MetaHumanInstance",
+        "class_path": "/Script/MetaHumanCharacterPalette.MetaHumanInstance",
+        "object_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection.DefaultInstance",
+        "is_assembled": false,
+        "slot_selections": [
+          {
+            "slot_name": "Character",
+            "selected_item": {
+              "variation": "None",
+              "references_external_wardrobe_item": false,
+              "is_null": false,
+              "reference_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR",
+              "reference_asset_name": "MHC_NR"
+            },
+            "resolved_slot_name": "Character",
+            "resolved_display_name": "MHC_CH_clo"
+          }
+        ],
+        "unselected_slot_names": [
+          "Hair",
+          "Eyebrows",
+          "Beard",
+          "Mustache",
+          "Eyelashes",
+          "Peachfuzz",
+          "Outfits",
+          "Top Garment",
+          "Bottom Garment",
+          "SkeletalMesh"
+        ]
+      },
+      "log_derived_missing_item_selections": [
+        {
+          "source": "editor_log",
+          "item_name": "WI_Goatee_S_ChinStrap",
+          "asset_path": "/MetaHumanCharacter/Optional/Grooms/Bindings/Beards/WI_Goatee_S_ChinStrap.WI_Goatee_S_ChinStrap",
+          "variation": "None",
+          "instance_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection.DefaultInstance",
+          "collection_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection",
+          "message": "LogMetaHumanCharacterPalette: Warning: Removing slot selection with missing item from Instance /Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection.DefaultInstance. SelectedItem=(Asset=/MetaHumanCharacter/Optional/Grooms/Bindings/Beards/WI_Goatee_S_ChinStrap.WI_Goatee_S_ChinStrap,Variation=\"None\") is missing from Collection /Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection."
+        },
+        {
+          "source": "editor_log",
+          "item_name": "WI_Eyebrows_S_FlatThin",
+          "asset_path": "/MetaHumanCharacter/Optional/Grooms/Bindings/Eyebrows/WI_Eyebrows_S_FlatThin.WI_Eyebrows_S_FlatThin",
+          "variation": "None",
+          "instance_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection.DefaultInstance",
+          "collection_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection",
+          "message": "LogMetaHumanCharacterPalette: Warning: Removing slot selection with missing item from Instance /Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection.DefaultInstance. SelectedItem=(Asset=/MetaHumanCharacter/Optional/Grooms/Bindings/Eyebrows/WI_Eyebrows_S_FlatThin.WI_Eyebrows_S_FlatThin,Variation=\"None\") is missing from Collection /Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection."
+        },
+        {
+          "source": "editor_log",
+          "item_name": "WI_Eyelashes_S_Sparse",
+          "asset_path": "/MetaHumanCharacter/Optional/Grooms/Bindings/Eyelashes/WI_Eyelashes_S_Sparse.WI_Eyelashes_S_Sparse",
+          "variation": "None",
+          "instance_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection.DefaultInstance",
+          "collection_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection",
+          "message": "LogMetaHumanCharacterPalette: Warning: Removing slot selection with missing item from Instance /Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection.DefaultInstance. SelectedItem=(Asset=/MetaHumanCharacter/Optional/Grooms/Bindings/Eyelashes/WI_Eyelashes_S_Sparse.WI_Eyelashes_S_Sparse,Variation=\"None\") is missing from Collection /Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection."
+        },
+        {
+          "source": "editor_log",
+          "item_name": "WI_Hair_M_SideSweptFringe",
+          "asset_path": "/MetaHumanCharacter/Optional/Grooms/Bindings/Hair/WI_Hair_M_SideSweptFringe.WI_Hair_M_SideSweptFringe",
+          "variation": "None",
+          "instance_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection.DefaultInstance",
+          "collection_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection",
+          "message": "LogMetaHumanCharacterPalette: Warning: Removing slot selection with missing item from Instance /Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection.DefaultInstance. SelectedItem=(Asset=/MetaHumanCharacter/Optional/Grooms/Bindings/Hair/WI_Hair_M_SideSweptFringe.WI_Hair_M_SideSweptFringe,Variation=\"None\") is missing from Collection /Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection."
+        },
+        {
+          "source": "editor_log",
+          "item_name": "WI_Mustache_S_Curly",
+          "asset_path": "/MetaHumanCharacter/Optional/Grooms/Bindings/Mustaches/WI_Mustache_S_Curly.WI_Mustache_S_Curly",
+          "variation": "None",
+          "instance_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection.DefaultInstance",
+          "collection_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection",
+          "message": "LogMetaHumanCharacterPalette: Warning: Removing slot selection with missing item from Instance /Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection.DefaultInstance. SelectedItem=(Asset=/MetaHumanCharacter/Optional/Grooms/Bindings/Mustaches/WI_Mustache_S_Curly.WI_Mustache_S_Curly,Variation=\"None\") is missing from Collection /Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection."
+        }
+      ]
+    },
+    "direct_object_references": {
+      "head": null,
+      "body": null,
+      "face": null,
+      "lookup_errors": {
+        "body": "MetaHumanCharacter: Failed to find property 'body' for attribute 'body' on 'MetaHumanCharacter'",
+        "face": "MetaHumanCharacter: Failed to find property 'face' for attribute 'face' on 'MetaHumanCharacter'",
+        "head": "MetaHumanCharacter: Failed to find property 'head' for attribute 'head' on 'MetaHumanCharacter'"
+      }
+    },
+    "high_res_body_textures_info": {
+      "Body_Basecolor": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Body_Cavity": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Body_Normal": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Body_Underwear_Basecolor": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Body_Underwear_Mask": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Body_Underwear_Normal": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Chest_Basecolor": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Chest_Cavity": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Chest_Normal": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Chest_Underwear_Basecolor": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Chest_Underwear_Normal": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      }
+    },
+    "synthesized_face_textures_info": {
+      "Basecolor": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Basecolor_Animated_CM1": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Basecolor_Animated_CM2": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Basecolor_Animated_CM3": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Cavity": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Normal": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Normal_Animated_WM1": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Normal_Animated_WM2": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      },
+      "Normal_Animated_WM3": {
+        "size_x": 4096,
+        "size_y": 4096,
+        "num_slices": 1,
+        "format": 1,
+        "gamma_space": 2
+      }
+    },
+    "body_textures": {},
+    "synthesized_face_textures": {}
+  },
+  "look_import_report": {
+    "active_fields": [
+      "skin_settings.freckles.density"
+    ],
+    "unsupported_fields": [
+      "skin_settings.skin",
+      "skin_settings.freckles.strength",
+      "skin_settings.freckles.saturation",
+      "skin_settings.freckles.tone_shift",
+      "skin_settings.freckles.mask",
+      "skin_settings.accents",
+      "skin_settings.desired_texture_sources_resolutions",
+      "skin_settings.texture_material_overrides",
+      "eyes_settings",
+      "makeup_settings",
+      "head_model_settings",
+      "face_evaluation_settings",
+      "viewport_settings",
+      "assembly_settings",
+      "internal_collection",
+      "direct_object_references",
+      "high_res_body_textures_info",
+      "synthesized_face_textures_info",
+      "body_textures",
+      "synthesized_face_textures"
+    ]
+  },
+  "identity": {
+    "live_selections": [
+      {
+        "source": "live_slot_selection",
+        "slot_name": "Character",
+        "slot_name_inferred": false,
+        "item_name": "MHC_CH_clo",
+        "variation": "None",
+        "collection_item_index": 0,
+        "look_object_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR",
+        "package_path": "/Game/MyMetahumans/NR/MHC_NR",
+        "asset": {
+          "path": "MHC_NR.uasset",
+          "package_path": "/Game/MyMetahumans/NR/MHC_NR",
+          "package_class": "MetaHumanCharacter",
+          "bytes": 429283279
+        },
+        "principal_look_object_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR",
+        "principal_package_path": "/Game/MyMetahumans/NR/MHC_NR",
+        "principal_asset": {
+          "path": "MHC_NR.uasset",
+          "package_path": "/Game/MyMetahumans/NR/MHC_NR",
+          "package_class": "MetaHumanCharacter",
+          "bytes": 429283279
+        },
+        "category": "character",
+        "bundle": null,
+        "resolved": true,
+        "warnings": []
+      }
+    ],
+    "log_derived_missing": [
+      {
+        "source": "editor_log_missing_selection",
+        "slot_name": null,
+        "slot_name_inferred": false,
+        "item_name": "WI_Goatee_S_ChinStrap",
+        "variation": "None",
+        "collection_item_index": null,
+        "look_object_path": "/MetaHumanCharacter/Optional/Grooms/Bindings/Beards/WI_Goatee_S_ChinStrap.WI_Goatee_S_ChinStrap",
+        "package_path": "/MetaHumanCharacter/Optional/Grooms/Bindings/Beards/WI_Goatee_S_ChinStrap",
+        "asset": null,
+        "principal_look_object_path": null,
+        "principal_package_path": null,
+        "principal_asset": null,
+        "category": "other",
+        "bundle": null,
+        "resolved": false,
+        "warnings": [
+          "log-derived missing selection (source=editor_log); not a live default-instance slot selection",
+          "could not infer a unique slot for this log-derived missing entry from its asset path"
+        ]
+      },
+      {
+        "source": "editor_log_missing_selection",
+        "slot_name": "Eyebrows",
+        "slot_name_inferred": true,
+        "item_name": "WI_Eyebrows_S_FlatThin",
+        "variation": "None",
+        "collection_item_index": null,
+        "look_object_path": "/MetaHumanCharacter/Optional/Grooms/Bindings/Eyebrows/WI_Eyebrows_S_FlatThin.WI_Eyebrows_S_FlatThin",
+        "package_path": "/MetaHumanCharacter/Optional/Grooms/Bindings/Eyebrows/WI_Eyebrows_S_FlatThin",
+        "asset": null,
+        "principal_look_object_path": null,
+        "principal_package_path": null,
+        "principal_asset": null,
+        "category": "groom",
+        "bundle": null,
+        "resolved": false,
+        "warnings": [
+          "log-derived missing selection (source=editor_log); not a live default-instance slot selection"
+        ]
+      },
+      {
+        "source": "editor_log_missing_selection",
+        "slot_name": "Eyelashes",
+        "slot_name_inferred": true,
+        "item_name": "WI_Eyelashes_S_Sparse",
+        "variation": "None",
+        "collection_item_index": null,
+        "look_object_path": "/MetaHumanCharacter/Optional/Grooms/Bindings/Eyelashes/WI_Eyelashes_S_Sparse.WI_Eyelashes_S_Sparse",
+        "package_path": "/MetaHumanCharacter/Optional/Grooms/Bindings/Eyelashes/WI_Eyelashes_S_Sparse",
+        "asset": null,
+        "principal_look_object_path": null,
+        "principal_package_path": null,
+        "principal_asset": null,
+        "category": "groom",
+        "bundle": null,
+        "resolved": false,
+        "warnings": [
+          "log-derived missing selection (source=editor_log); not a live default-instance slot selection"
+        ]
+      },
+      {
+        "source": "editor_log_missing_selection",
+        "slot_name": "Hair",
+        "slot_name_inferred": true,
+        "item_name": "WI_Hair_M_SideSweptFringe",
+        "variation": "None",
+        "collection_item_index": null,
+        "look_object_path": "/MetaHumanCharacter/Optional/Grooms/Bindings/Hair/WI_Hair_M_SideSweptFringe.WI_Hair_M_SideSweptFringe",
+        "package_path": "/MetaHumanCharacter/Optional/Grooms/Bindings/Hair/WI_Hair_M_SideSweptFringe",
+        "asset": null,
+        "principal_look_object_path": null,
+        "principal_package_path": null,
+        "principal_asset": null,
+        "category": "groom",
+        "bundle": null,
+        "resolved": false,
+        "warnings": [
+          "log-derived missing selection (source=editor_log); not a live default-instance slot selection"
+        ]
+      },
+      {
+        "source": "editor_log_missing_selection",
+        "slot_name": null,
+        "slot_name_inferred": false,
+        "item_name": "WI_Mustache_S_Curly",
+        "variation": "None",
+        "collection_item_index": null,
+        "look_object_path": "/MetaHumanCharacter/Optional/Grooms/Bindings/Mustaches/WI_Mustache_S_Curly.WI_Mustache_S_Curly",
+        "package_path": "/MetaHumanCharacter/Optional/Grooms/Bindings/Mustaches/WI_Mustache_S_Curly",
+        "asset": null,
+        "principal_look_object_path": null,
+        "principal_package_path": null,
+        "principal_asset": null,
+        "category": "other",
+        "bundle": null,
+        "resolved": false,
+        "warnings": [
+          "log-derived missing selection (source=editor_log); not a live default-instance slot selection",
+          "could not infer a unique slot for this log-derived missing entry from its asset path"
+        ]
+      }
+    ],
+    "unselected_slot_names": [
+      "Hair",
+      "Eyebrows",
+      "Beard",
+      "Mustache",
+      "Eyelashes",
+      "Peachfuzz",
+      "Outfits",
+      "Top Garment",
+      "Bottom Garment",
+      "SkeletalMesh"
+    ],
+    "slot_names": [
+      "Hair",
+      "Eyebrows",
+      "Beard",
+      "Mustache",
+      "Eyelashes",
+      "Peachfuzz",
+      "Outfits",
+      "Top Garment",
+      "Bottom Garment",
+      "SkeletalMesh",
+      "Character"
+    ],
+    "collection_object_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection",
+    "default_instance_object_path": "/Game/MyMetahumans/NR/MHC_NR.MHC_NR:InternalCollection.DefaultInstance",
+    "collection_item_count": 29,
+    "resolved_collection_item_count": 1,
+    "unresolved_collection_items": [
+      {
+        "index": 1,
+        "slot_name": "Hair",
+        "display_name": "Hair_S_BrushCut",
+        "variation": "None"
+      },
+      {
+        "index": 2,
+        "slot_name": "Hair",
+        "display_name": "Hair_S_CurlyFade_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 3,
+        "slot_name": "Eyebrows",
+        "display_name": "Eyebrows_M_FlatThick_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 4,
+        "slot_name": "Eyebrows",
+        "display_name": "Eyebrows_M_Full_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 5,
+        "slot_name": "Eyebrows",
+        "display_name": "Eyebrows_L_Shaded_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 6,
+        "slot_name": "Eyebrows",
+        "display_name": "Eyebrows_S_FlatThin_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 7,
+        "slot_name": "Eyelashes",
+        "display_name": "Eyelashes_S_Sparse_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 8,
+        "slot_name": "Mustache",
+        "display_name": "Mustache_S_ChinStrap_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 9,
+        "slot_name": "Mustache",
+        "display_name": "Mustache_S_Curly_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 10,
+        "slot_name": "Mustache",
+        "display_name": "Mustache_S_Full_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 11,
+        "slot_name": "Mustache",
+        "display_name": "Mustache_M_Curly_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 12,
+        "slot_name": "Mustache",
+        "display_name": "Mustache_L_Wavy_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 13,
+        "slot_name": "Beard",
+        "display_name": "Beard_S_Curly_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 14,
+        "slot_name": "Beard",
+        "display_name": "Beard_S_Stubble_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 15,
+        "slot_name": "Beard",
+        "display_name": "Beard_S_Uneven_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 16,
+        "slot_name": "Beard",
+        "display_name": "Goatee_M_Pointed_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 17,
+        "slot_name": "Beard",
+        "display_name": "Beard_M_Curly_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 18,
+        "slot_name": "Beard",
+        "display_name": "Beard_L_Full_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 19,
+        "slot_name": "Hair",
+        "display_name": "Hair_S_PulledBack_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 20,
+        "slot_name": "Beard",
+        "display_name": "Goatee_S_ChinStrap_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 21,
+        "slot_name": "Beard",
+        "display_name": "Goatee_M_Soulpatch_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 22,
+        "slot_name": "Beard",
+        "display_name": "Goatee_L_Wavy_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 23,
+        "slot_name": "Mustache",
+        "display_name": "Mustache_S_Uneven_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 24,
+        "slot_name": "Hair",
+        "display_name": "Hair_M_Layered_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 25,
+        "slot_name": "Hair",
+        "display_name": "Hair_M_BobCurly_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 26,
+        "slot_name": "Hair",
+        "display_name": "Hair_M_BobMessy_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 27,
+        "slot_name": "Hair",
+        "display_name": "Hair_M_SideSweptFringe_Binding",
+        "variation": "None"
+      },
+      {
+        "index": 28,
+        "slot_name": "Hair",
+        "display_name": "Hair_S_BobLayered_Binding",
+        "variation": "None"
+      }
+    ],
+    "direct_object_references": {
+      "head": null,
+      "body": null,
+      "face": null,
+      "lookup_errors": {
+        "body": "MetaHumanCharacter: Failed to find property 'body' for attribute 'body' on 'MetaHumanCharacter'",
+        "face": "MetaHumanCharacter: Failed to find property 'face' for attribute 'face' on 'MetaHumanCharacter'",
+        "head": "MetaHumanCharacter: Failed to find property 'head' for attribute 'head' on 'MetaHumanCharacter'"
+      }
+    },
+    "warnings": [
+      "direct head/body/face object references are unavailable (3 lookup error(s) retained); identity uses internal_collection only",
+      "collection items: 1 resolved, 28 unresolved; unresolved items are listed but never promoted to selected identities"
+    ]
+  },
+  "face_dna": null,
+  "body_dna": null,
+  "edit_log": {
+    "base_revision": 0,
+    "commands": []
+  },
+  "warnings": [
+    "groom/outfit bundle membership is inferred from the top-level Fab directory root; root-export classes identify each asset role, so the directory association remains a heuristic to verify during import",
+    "no face DNA asset (class DNA) was resolved",
+    "no body DNA asset (class DNA) was resolved",
+    "direct head/body/face object references are unavailable (3 lookup error(s) retained); identity uses internal_collection only",
+    "collection items: 1 resolved, 28 unresolved; unresolved items are listed but never promoted to selected identities"
+  ]
+}

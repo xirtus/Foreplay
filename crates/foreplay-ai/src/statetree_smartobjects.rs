@@ -559,11 +559,7 @@ impl StateTreeInstance {
     }
 
     /// Queues an event tag with an optional origin label.
-    pub fn send_event_with_origin(
-        &mut self,
-        tag: impl Into<String>,
-        origin: impl Into<String>,
-    ) {
+    pub fn send_event_with_origin(&mut self, tag: impl Into<String>, origin: impl Into<String>) {
         self.pending_events.push_back(StateTreeEvent {
             tag: tag.into(),
             origin: Some(origin.into()),
@@ -847,10 +843,7 @@ impl StateTreeInstance {
 
         // 3. Evaluate completion transitions from completed state up toward root.
         if let Some((completed_state, status)) = self.pending_completion.take()
-            && let Some(start_depth) = self
-                .active_path
-                .iter()
-                .position(|&s| s == completed_state)
+            && let Some(start_depth) = self.active_path.iter().position(|&s| s == completed_state)
         {
             for depth in (0..=start_depth).rev() {
                 let state_id = self.active_path[depth];
@@ -981,8 +974,7 @@ impl StateTreeInstance {
 
                 let exited_states = self.exit_range_bottom_up(lcp, asset, blackboard);
                 let sustained_states = new_path[..lcp].to_vec();
-                let entered_states =
-                    self.enter_range_top_down(&new_path, lcp, asset, blackboard);
+                let entered_states = self.enter_range_top_down(&new_path, lcp, asset, blackboard);
 
                 self.active_path = new_path.clone();
                 self.pending_completion = None;
@@ -1127,11 +1119,7 @@ pub struct SmartObjectSlotTemplate {
 
 impl SmartObjectSlotTemplate {
     /// Creates a new slot template with `entry_offset`, identity rotation, and a `120`-tick reservation TTL.
-    pub fn new(
-        name: impl Into<String>,
-        slot_kind: impl Into<String>,
-        entry_offset: Vec3,
-    ) -> Self {
+    pub fn new(name: impl Into<String>, slot_kind: impl Into<String>, entry_offset: Vec3) -> Self {
         Self {
             name: name.into(),
             slot_kind: slot_kind.into(),
@@ -1521,8 +1509,11 @@ impl SmartObjectRegistry {
                 if !slot.enabled {
                     continue;
                 }
-                if !slot.matches_activity_tags(&obj.activity_tags, obj.tag_merging_policy, &req_refs)
-                {
+                if !slot.matches_activity_tags(
+                    &obj.activity_tags,
+                    obj.tag_merging_policy,
+                    &req_refs,
+                ) {
                     continue;
                 }
                 if !slot.matches_user_tags(&obj.required_user_tags, &query.user_tags) {
@@ -1905,13 +1896,7 @@ pub struct ZoneLane {
 
 impl ZoneLane {
     /// Builds a new arc-length-parameterized [`ZoneLane`].
-    pub fn new(
-        id: LaneId,
-        zone_id: u32,
-        points: Vec<Vec3>,
-        width: f32,
-        speed_limit: f32,
-    ) -> Self {
+    pub fn new(id: LaneId, zone_id: u32, points: Vec<Vec3>, width: f32, speed_limit: f32) -> Self {
         let mut lane = Self {
             id,
             zone_id,
@@ -1973,9 +1958,7 @@ impl ZoneLane {
     }
 
     pub fn is_traversable(&self, required_tags: &[&str]) -> bool {
-        !self.closed
-            && self.direction != LaneDirection::None
-            && self.passes_tags(required_tags)
+        !self.closed && self.direction != LaneDirection::None && self.passes_tags(required_tags)
     }
 
     /// Samples `(world_position, forward_tangent)` at `distance` along the lane.
@@ -2142,9 +2125,8 @@ impl ZoneGraphTopology {
             return false;
         }
         if let Some(src) = self.lanes.get_mut(&from) {
-            src.links.push(
-                ZoneLaneLink::new(to, kind).with_opposite_direction(opposite_direction),
-            );
+            src.links
+                .push(ZoneLaneLink::new(to, kind).with_opposite_direction(opposite_direction));
             true
         } else {
             false
@@ -2258,7 +2240,11 @@ impl ZoneGraphTopology {
             }
 
             // Encode speed_limit descending deterministically via Reverse(f32::to_bits).
-            let key = (side_rank, Reverse(dest.speed_limit.max(0.0).to_bits()), dest.id);
+            let key = (
+                side_rank,
+                Reverse(dest.speed_limit.max(0.0).to_bits()),
+                dest.id,
+            );
             let replace = match best {
                 None => true,
                 Some(cur) => key < cur,
@@ -2429,25 +2415,29 @@ mod tests {
         let patrol = tree.add_child(root, "Patrol").unwrap();
 
         // Combat enters only when in_combat == true; otherwise falls through to Patrol.
-        tree.node_mut(combat).unwrap().enter_conditions.push(
-            WorldCondition::Equals {
+        tree.node_mut(combat)
+            .unwrap()
+            .enter_conditions
+            .push(WorldCondition::Equals {
                 key: "in_combat".into(),
                 value: BlackboardValue::Bool(true),
-            },
-        );
+            });
 
         // Combat uses HighestUtility between Melee and Ranged.
         tree.node_mut(combat).unwrap().selection_behavior = SelectionBehavior::HighestUtility;
-        tree.node_mut(melee).unwrap().considerations.push(Consideration {
-            blackboard_key: "melee_score".into(),
-            min_input: 0.0,
-            max_input: 1.0,
-            curve: ResponseCurve::Linear {
-                slope: 1.0,
-                intercept: 0.0,
-            },
-            invert: false,
-        });
+        tree.node_mut(melee)
+            .unwrap()
+            .considerations
+            .push(Consideration {
+                blackboard_key: "melee_score".into(),
+                min_input: 0.0,
+                max_input: 1.0,
+                curve: ResponseCurve::Linear {
+                    slope: 1.0,
+                    intercept: 0.0,
+                },
+                invert: false,
+            });
         tree.node_mut(ranged)
             .unwrap()
             .considerations
@@ -3135,7 +3125,9 @@ mod tests {
             .expect("multi-hop mid-route lane change path should succeed");
         assert_eq!(
             route.lanes,
-            vec![entry, mid_right, mid_center, mid_left, ramp_split, merge_goal]
+            vec![
+                entry, mid_right, mid_center, mid_left, ramp_split, merge_goal
+            ]
         );
         assert_eq!(route.steps[2].via_link, Some(LaneLinkKind::AdjacentLeft));
         assert_eq!(route.steps[3].via_link, Some(LaneLinkKind::AdjacentLeft));
@@ -3153,7 +3145,11 @@ mod tests {
             .find_nearest_lane(Vec3::new(80.0, 5.0, -2.5), &["ped_or_car"])
             .unwrap();
         assert_eq!(nearest, ramp_split);
-        let (sample_pos, _) = graph.lane(ramp_split).unwrap().sample_at_distance(along).unwrap();
+        let (sample_pos, _) = graph
+            .lane(ramp_split)
+            .unwrap()
+            .sample_at_distance(along)
+            .unwrap();
         assert!((sample_pos - Vec3::new(80.0, 5.0, -2.5)).length() < 1e-3);
     }
 }

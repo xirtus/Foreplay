@@ -8,7 +8,9 @@ description = "Headless, deterministic Bevy 0.20 ECS gameplay simulation substra
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-core = { path = "../foreplay-core" }
 foreplay-abilities = { path = "../foreplay-abilities" }
+foreplay-ai = { path = "../foreplay-ai" }
 foreplay-physics = { path = "../foreplay-physics" }
 foreplay-rpg = { path = "../foreplay-rpg" }
 bevy_ecs = { workspace = true }

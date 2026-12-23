@@ -4,11 +4,11 @@
 //! Provides quick fuzzy search across all editor actions, workspace switches,
 //! node creation presets, and dialog openers.
 
-use egui::{Key, RichText, ScrollArea, Ui};
-use crate::ForeplayEditorApp;
 use crate::EditorWorkspace;
+use crate::ForeplayEditorApp;
 use crate::modals::ActiveModal;
 use crate::theme::{COLOR_TEXT_MUTED, COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW};
+use egui::{Key, RichText, ScrollArea, Ui};
 
 #[derive(Clone, Debug, Default)]
 pub struct CommandPaletteState {
@@ -72,7 +72,6 @@ pub fn all_palette_actions() -> Vec<PaletteAction> {
             shortcut: "F6",
             run: Box::new(|app| app.set_workspace(EditorWorkspace::AssetLib)),
         },
-
         // Transport
         PaletteAction {
             category: "Transport",
@@ -98,7 +97,6 @@ pub fn all_palette_actions() -> Vec<PaletteAction> {
             shortcut: "F8",
             run: Box::new(|app| app.pie_stop()),
         },
-
         // Node Creation
         PaletteAction {
             category: "Scene",
@@ -142,7 +140,6 @@ pub fn all_palette_actions() -> Vec<PaletteAction> {
             shortcut: "",
             run: Box::new(|app| app.create_preset_node("TileMapLayer", false)),
         },
-
         // Edit
         PaletteAction {
             category: "Edit",
@@ -156,7 +153,6 @@ pub fn all_palette_actions() -> Vec<PaletteAction> {
             shortcut: "Ctrl+Y",
             run: Box::new(|app| app.redo()),
         },
-
         // Project Modals
         PaletteAction {
             category: "Project",
@@ -176,43 +172,54 @@ pub fn all_palette_actions() -> Vec<PaletteAction> {
             shortcut: "",
             run: Box::new(|app| app.active_modal = Some(ActiveModal::ProjectManager)),
         },
-
         // Bottom Panels
         PaletteAction {
             category: "View",
             title: "Toggle Debugger & Profiler",
             shortcut: "Ctrl+1",
-            run: Box::new(|app| app.toggle_bottom_panel(crate::bottom_panel::BottomPanelTab::Debugger)),
+            run: Box::new(|app| {
+                app.toggle_bottom_panel(crate::bottom_panel::BottomPanelTab::Debugger)
+            }),
         },
         PaletteAction {
             category: "View",
             title: "Toggle Audio Bus Mixer",
             shortcut: "Ctrl+2",
-            run: Box::new(|app| app.toggle_bottom_panel(crate::bottom_panel::BottomPanelTab::AudioMixer)),
+            run: Box::new(|app| {
+                app.toggle_bottom_panel(crate::bottom_panel::BottomPanelTab::AudioMixer)
+            }),
         },
         PaletteAction {
             category: "View",
             title: "Toggle Animation Timeline",
             shortcut: "Ctrl+3",
-            run: Box::new(|app| app.toggle_bottom_panel(crate::bottom_panel::BottomPanelTab::Animation)),
+            run: Box::new(|app| {
+                app.toggle_bottom_panel(crate::bottom_panel::BottomPanelTab::Animation)
+            }),
         },
         PaletteAction {
             category: "View",
             title: "Toggle Shader Editor",
             shortcut: "Ctrl+4",
-            run: Box::new(|app| app.toggle_bottom_panel(crate::bottom_panel::BottomPanelTab::ShaderEditor)),
+            run: Box::new(|app| {
+                app.toggle_bottom_panel(crate::bottom_panel::BottomPanelTab::ShaderEditor)
+            }),
         },
         PaletteAction {
             category: "View",
             title: "Toggle TileMap Painter",
             shortcut: "Ctrl+5",
-            run: Box::new(|app| app.toggle_bottom_panel(crate::bottom_panel::BottomPanelTab::TileMap)),
+            run: Box::new(|app| {
+                app.toggle_bottom_panel(crate::bottom_panel::BottomPanelTab::TileMap)
+            }),
         },
         PaletteAction {
             category: "View",
             title: "Toggle AI Agent Harness",
             shortcut: "Ctrl+6",
-            run: Box::new(|app| app.toggle_bottom_panel(crate::bottom_panel::BottomPanelTab::AiHarness)),
+            run: Box::new(|app| {
+                app.toggle_bottom_panel(crate::bottom_panel::BottomPanelTab::AiHarness)
+            }),
         },
     ]
 }
@@ -265,7 +272,10 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     let mut action_to_run: Option<usize> = None;
 
     if enter_pressed && !filtered_actions.is_empty() {
-        let selected_idx = app.command_palette_state.selected_index.min(filtered_actions.len() - 1);
+        let selected_idx = app
+            .command_palette_state
+            .selected_index
+            .min(filtered_actions.len() - 1);
         action_to_run = Some(filtered_actions[selected_idx].0);
     }
 
@@ -276,7 +286,9 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             let row_resp = ui.horizontal(|ui| {
                 ui.colored_label(COLOR_TEXT_MUTED, format!("[{}]", action.category));
                 let title_text = if is_highlighted {
-                    RichText::new(action.title).color(COLOR_WARN_YELLOW).strong()
+                    RichText::new(action.title)
+                        .color(COLOR_WARN_YELLOW)
+                        .strong()
                 } else {
                     RichText::new(action.title).color(COLOR_TEXT_NORMAL)
                 };

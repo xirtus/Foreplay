@@ -10,10 +10,9 @@
 use bevy_math::{Quat, Vec3};
 use foreplay_assets::mannequins::{
     BindStance, BodyRegion, CanonicalBone, OwnSkinRetargeter, RigDialect, RigSkeletonBind,
-    StandardCharacterId, WardrobeLook, build_dialect_bind_skeleton,
-    build_procedural_bind_skeleton, build_procedural_bind_skeleton_with_stance,
-    classify_skinned_vertex_regions, convert_spec_gloss_to_metallic_roughness,
-    extract_garment_shell_mesh, resolve_canonical_bone,
+    StandardCharacterId, WardrobeLook, build_dialect_bind_skeleton, build_procedural_bind_skeleton,
+    build_procedural_bind_skeleton_with_stance, classify_skinned_vertex_regions,
+    convert_spec_gloss_to_metallic_roughness, extract_garment_shell_mesh, resolve_canonical_bone,
 };
 use foreplay_core::locomotion_crafter::{
     AnatomicalLookAtConfig, AnatomicalLookAtSolver, BoneFeatherMask, BonePoseInertializer,
@@ -109,7 +108,9 @@ pub fn check_mannequin_6_dialect_retarget_identity_and_unit_quats(
         .enumerate()
     {
         if !got.is_finite() || (got.length() - 1.0).abs() > 1e-4 {
-            return Err(format!("Bind output local quat[{i}] not unit-norm: {got:?}"));
+            return Err(format!(
+                "Bind output local quat[{i}] not unit-norm: {got:?}"
+            ));
         }
         if !quat_equiv_close(got, expected, 1e-4) {
             return Err(format!(
@@ -142,9 +143,21 @@ pub fn check_mannequin_6_dialect_retarget_identity_and_unit_quats(
     }
 
     let safe_delta = Vec3::new(
-        if hip_delta[0].is_finite() { hip_delta[0].clamp(-2.0, 2.0) } else { 0.0 },
-        if hip_delta[1].is_finite() { hip_delta[1].clamp(-1.0, 1.0) } else { 0.0 },
-        if hip_delta[2].is_finite() { hip_delta[2].clamp(-2.0, 2.0) } else { 0.0 },
+        if hip_delta[0].is_finite() {
+            hip_delta[0].clamp(-2.0, 2.0)
+        } else {
+            0.0
+        },
+        if hip_delta[1].is_finite() {
+            hip_delta[1].clamp(-1.0, 1.0)
+        } else {
+            0.0
+        },
+        if hip_delta[2].is_finite() {
+            hip_delta[2].clamp(-2.0, 2.0)
+        } else {
+            0.0
+        },
     );
     let out = retargeter.retarget_pose(&perturbed_rots, src_bind_hips + safe_delta);
 
@@ -245,10 +258,26 @@ pub fn check_wardrobe_garment_shell_and_spec_gloss_pbr_bounds(
         ]);
         let raw_w = weights.get(i).copied().unwrap_or([1.0, 0.0, 0.0, 0.0]);
         j_weights.push([
-            if raw_w[0].is_finite() { raw_w[0].clamp(0.0, 1.0) } else { 0.5 },
-            if raw_w[1].is_finite() { raw_w[1].clamp(0.0, 1.0) } else { 0.0 },
-            if raw_w[2].is_finite() { raw_w[2].clamp(0.0, 1.0) } else { 0.0 },
-            if raw_w[3].is_finite() { raw_w[3].clamp(0.0, 1.0) } else { 0.0 },
+            if raw_w[0].is_finite() {
+                raw_w[0].clamp(0.0, 1.0)
+            } else {
+                0.5
+            },
+            if raw_w[1].is_finite() {
+                raw_w[1].clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            if raw_w[2].is_finite() {
+                raw_w[2].clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            if raw_w[3].is_finite() {
+                raw_w[3].clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
         ]);
 
         positions.push([
@@ -258,9 +287,21 @@ pub fn check_wardrobe_garment_shell_and_spec_gloss_pbr_bounds(
         ]);
         let raw_n = normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]);
         safe_normals.push([
-            if raw_n[0].is_finite() { raw_n[0].clamp(-10.0, 10.0) } else { 0.0 },
-            if raw_n[1].is_finite() { raw_n[1].clamp(-10.0, 10.0) } else { 1.0 },
-            if raw_n[2].is_finite() { raw_n[2].clamp(-10.0, 10.0) } else { 0.0 },
+            if raw_n[0].is_finite() {
+                raw_n[0].clamp(-10.0, 10.0)
+            } else {
+                0.0
+            },
+            if raw_n[1].is_finite() {
+                raw_n[1].clamp(-10.0, 10.0)
+            } else {
+                1.0
+            },
+            if raw_n[2].is_finite() {
+                raw_n[2].clamp(-10.0, 10.0)
+            } else {
+                0.0
+            },
         ]);
     }
 
@@ -326,17 +367,49 @@ pub fn check_wardrobe_garment_shell_and_spec_gloss_pbr_bounds(
     }
 
     let safe_diff = [
-        if diffuse_factor[0].is_finite() { diffuse_factor[0] } else { 0.5 },
-        if diffuse_factor[1].is_finite() { diffuse_factor[1] } else { 0.5 },
-        if diffuse_factor[2].is_finite() { diffuse_factor[2] } else { 0.5 },
-        if diffuse_factor[3].is_finite() { diffuse_factor[3] } else { 1.0 },
+        if diffuse_factor[0].is_finite() {
+            diffuse_factor[0]
+        } else {
+            0.5
+        },
+        if diffuse_factor[1].is_finite() {
+            diffuse_factor[1]
+        } else {
+            0.5
+        },
+        if diffuse_factor[2].is_finite() {
+            diffuse_factor[2]
+        } else {
+            0.5
+        },
+        if diffuse_factor[3].is_finite() {
+            diffuse_factor[3]
+        } else {
+            1.0
+        },
     ];
     let safe_spec = [
-        if specular_factor[0].is_finite() { specular_factor[0] } else { 0.5 },
-        if specular_factor[1].is_finite() { specular_factor[1] } else { 0.5 },
-        if specular_factor[2].is_finite() { specular_factor[2] } else { 0.5 },
+        if specular_factor[0].is_finite() {
+            specular_factor[0]
+        } else {
+            0.5
+        },
+        if specular_factor[1].is_finite() {
+            specular_factor[1]
+        } else {
+            0.5
+        },
+        if specular_factor[2].is_finite() {
+            specular_factor[2]
+        } else {
+            0.5
+        },
     ];
-    let safe_gloss = if glossiness.is_finite() { glossiness } else { 0.5 };
+    let safe_gloss = if glossiness.is_finite() {
+        glossiness
+    } else {
+        0.5
+    };
 
     let converted = convert_spec_gloss_to_metallic_roughness(safe_diff, safe_spec, safe_gloss);
     if !converted.metallic_factor.is_finite() || !(0.0..=1.0).contains(&converted.metallic_factor) {
@@ -345,8 +418,7 @@ pub fn check_wardrobe_garment_shell_and_spec_gloss_pbr_bounds(
             converted.metallic_factor
         ));
     }
-    if !converted.roughness_factor.is_finite()
-        || !(0.0..=1.0).contains(&converted.roughness_factor)
+    if !converted.roughness_factor.is_finite() || !(0.0..=1.0).contains(&converted.roughness_factor)
     {
         return Err(format!(
             "PBR roughness_factor out of [0,1]: {}",
@@ -433,12 +505,22 @@ pub fn check_bollo_quintic_inertializer_zero_overshoot_and_c2_decay(
     } else {
         1.0
     };
-    let safe_v0 = if v0.is_finite() { v0.clamp(-100.0, 100.0) } else { 0.0 };
-    let safe_dur = if duration.is_finite() { duration.clamp(0.02, 2.0) } else { 0.25 };
+    let safe_v0 = if v0.is_finite() {
+        v0.clamp(-100.0, 100.0)
+    } else {
+        0.0
+    };
+    let safe_dur = if duration.is_finite() {
+        duration.clamp(0.02, 2.0)
+    } else {
+        0.25
+    };
 
     let decay = QuinticScalarDecay::new(safe_x0, safe_v0, safe_dur);
     if decay.t1 <= 1e-6 {
-        return Err(format!("Expected active decay for x0={safe_x0}, dur={safe_dur}"));
+        return Err(format!(
+            "Expected active decay for x0={safe_x0}, dur={safe_dur}"
+        ));
     }
 
     let at_zero = decay.evaluate_at(0.0);
@@ -471,7 +553,9 @@ pub fn check_bollo_quintic_inertializer_zero_overshoot_and_c2_decay(
         let d1 = decay.derivative_at(t);
         let d2 = decay.second_derivative_at(t);
         if !val.is_finite() || !d1.is_finite() || !d2.is_finite() {
-            return Err(format!("Non-finite quintic sample at t={t}: ({val}, {d1}, {d2})"));
+            return Err(format!(
+                "Non-finite quintic sample at t={t}: ({val}, {d1}, {d2})"
+            ));
         }
         if val * sgn < -1e-5 {
             return Err(format!(
@@ -502,9 +586,21 @@ pub fn check_bollo_quintic_inertializer_zero_overshoot_and_c2_decay(
         0.6
     };
     let safe_pelvis = Vec3::new(
-        if pelvis_offset[0].is_finite() { pelvis_offset[0].clamp(-1.0, 1.0) } else { 0.1 },
-        if pelvis_offset[1].is_finite() { pelvis_offset[1].clamp(-0.5, 0.5) } else { -0.05 },
-        if pelvis_offset[2].is_finite() { pelvis_offset[2].clamp(-1.0, 1.0) } else { 0.2 },
+        if pelvis_offset[0].is_finite() {
+            pelvis_offset[0].clamp(-1.0, 1.0)
+        } else {
+            0.1
+        },
+        if pelvis_offset[1].is_finite() {
+            pelvis_offset[1].clamp(-0.5, 0.5)
+        } else {
+            -0.05
+        },
+        if pelvis_offset[2].is_finite() {
+            pelvis_offset[2].clamp(-1.0, 1.0)
+        } else {
+            0.2
+        },
     );
 
     if let Some(p_idx) = rig.bone_index(HumanoidBone::Pelvis) {
@@ -702,9 +798,30 @@ pub fn check_locomotion_feather_mask_sync_phase_and_look_clamps(
     sync.add_clip("Sprint", 0.54, 6.0, markers_a);
 
     sync.set_weights(&[
-        ("Walk", if sync_weights[0].is_finite() { sync_weights[0].max(0.0) } else { 1.0 }),
-        ("Jog", if sync_weights[1].is_finite() { sync_weights[1].max(0.0) } else { 0.5 }),
-        ("Sprint", if sync_weights[2].is_finite() { sync_weights[2].max(0.0) } else { 0.0 }),
+        (
+            "Walk",
+            if sync_weights[0].is_finite() {
+                sync_weights[0].max(0.0)
+            } else {
+                1.0
+            },
+        ),
+        (
+            "Jog",
+            if sync_weights[1].is_finite() {
+                sync_weights[1].max(0.0)
+            } else {
+                0.5
+            },
+        ),
+        (
+            "Sprint",
+            if sync_weights[2].is_finite() {
+                sync_weights[2].max(0.0)
+            } else {
+                0.0
+            },
+        ),
     ]);
 
     for &raw_dt in dt_steps {
@@ -718,7 +835,9 @@ pub fn check_locomotion_feather_mask_sync_phase_and_look_clamps(
             return Err(format!("FootPhaseSyncGroup phase out of [0, 1): {phase}"));
         }
         for idx in 0..sync.entries.len() {
-            let st = sync.clip_sample_time(idx).ok_or("Missing sync clip sample time")?;
+            let st = sync
+                .clip_sample_time(idx)
+                .ok_or("Missing sync clip sample time")?;
             if !st.is_finite() || st < 0.0 || st > sync.entries[idx].duration_s + 1e-5 {
                 return Err(format!("Invalid clip_sample_time({idx}): {st}"));
             }
@@ -744,7 +863,10 @@ pub fn check_locomotion_feather_mask_sync_phase_and_look_clamps(
         .apply_to_pose(&mut warped_pose, &rig, Vec3::Z, spd, 1.8)
         .ok_or("StrideWarper::apply_to_pose returned None")?;
     if !warp_out.hip_drop_y.is_finite() || warp_out.hip_drop_y > 1e-5 {
-        return Err(format!("Invalid StrideWarper hip_drop_y: {}", warp_out.hip_drop_y));
+        return Err(format!(
+            "Invalid StrideWarper hip_drop_y: {}",
+            warp_out.hip_drop_y
+        ));
     }
     for (i, j) in warped_pose.joints.iter().enumerate() {
         if !j.rotation.is_finite() || (j.rotation.length() - 1.0).abs() > 1e-4 {
@@ -756,9 +878,21 @@ pub fn check_locomotion_feather_mask_sync_phase_and_look_clamps(
     let cfg = AnatomicalLookAtConfig::default();
     let mut look_at = AnatomicalLookAtSolver::new(cfg);
     let safe_dir = Vec3::new(
-        if gaze_dir[0].is_finite() { gaze_dir[0] } else { 1.0 },
-        if gaze_dir[1].is_finite() { gaze_dir[1] } else { 0.0 },
-        if gaze_dir[2].is_finite() { gaze_dir[2] } else { 1.0 },
+        if gaze_dir[0].is_finite() {
+            gaze_dir[0]
+        } else {
+            1.0
+        },
+        if gaze_dir[1].is_finite() {
+            gaze_dir[1]
+        } else {
+            0.0
+        },
+        if gaze_dir[2].is_finite() {
+            gaze_dir[2]
+        } else {
+            1.0
+        },
     );
     for step_dt in [0.016_f32, 0.05, 0.0] {
         let out = look_at.solve_direction(safe_dir, step_dt);
@@ -842,10 +976,7 @@ const ALL_GAIT_ARCHETYPES: [GaitArchetype; 8] = [
     GaitArchetype::BoardRideTrim,
 ];
 
-fn verify_clip_loop_periodicity(
-    frames: &[HumanoidPoseTrs],
-    label: &str,
-) -> Result<(), String> {
+fn verify_clip_loop_periodicity(frames: &[HumanoidPoseTrs], label: &str) -> Result<(), String> {
     let first = frames.first().ok_or("Empty synthesized clip frames")?;
     let last = frames.last().ok_or("Empty synthesized clip frames")?;
     if first.joints.len() != last.joints.len() {
@@ -855,7 +986,9 @@ fn verify_clip_loop_periodicity(
     for (k, frame) in frames.iter().enumerate() {
         for (j_idx, j) in frame.joints.iter().enumerate() {
             if !j.translation.is_finite() || !j.scale.is_finite() || !j.rotation.is_finite() {
-                return Err(format!("{label}: non-finite TRS at frame {k} joint {j_idx}"));
+                return Err(format!(
+                    "{label}: non-finite TRS at frame {k} joint {j_idx}"
+                ));
             }
             if (j.rotation.length() - 1.0).abs() > 1e-4 {
                 return Err(format!(

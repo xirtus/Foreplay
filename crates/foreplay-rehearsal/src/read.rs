@@ -1,0 +1,240 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Reads animation files into one plain form: every joint's place and turn in
+//! the world, frame by frame, plus the pose the skeleton was built in.
+
+use bevy_math::{Mat4, Quat, Vec3};
+use foreplay_motion::skeleton::Globals;
+use std::path::{Path, PathBuf};
+
+/// Frames per second everything is read at.
+pub const FPS: f32 = 30.0;
+
+/// One move as the file tells it, on the file's own skeleton.
+#[derive(Clone, Debug)]
+pub struct Take {
+    pub file: PathBuf,
+    pub name: String,
+    pub joints: Vec<String>,
+    pub parents: Vec<Option<usize>>,
+    /// World places and turns, one per frame, Y up, in the file's own units.
+    pub frames: Vec<Globals>,
+    /// Places and turns while the skeleton stands in its rest pose, if the
+    /// file has a skin that says so. Its up may be any axis.
+    pub rest: Option<Vec<Option<(Vec3, Quat)>>>,
+}
+
+/// Every animation file under a folder, in a steady order.
+pub fn find(folder: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    let mut todo = vec![folder.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        if d.is_file() {
+            out.push(d);
+            continue;
+        }
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                todo.push(p);
+            } else if p.extension().and_then(|x| x.to_str()).is_some_and(|x| ["glb", "gltf", "bvh", "fbx", "uasset"].contains(&x.to_lowercase().as_str())) {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// All moves in one file. An error names what is wrong with it.
+pub fn read(path: &Path) -> Result<Vec<Take>, String> {
+    let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+    match ext.as_str() {
+        "bvh" => read_bvh(path),
+        "fbx" => crate::fbx::read(path),
+        "uasset" => crate::unreal::read(path),
+        _ => read_gltf(path),
+    }
+}
+
+pub fn stem(path: &Path) -> String {
+    path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn read_bvh(path: &Path) -> Result<Vec<Take>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let (sk, clip) = foreplay_motion::bvh::parse(&text, 0.01).map_err(|e| e.to_string())?;
+    let n = ((clip.len() as f32 / clip.fps * FPS) as usize).max(1);
+    let mut frames = Vec::with_capacity(n);
+    for i in 0..n {
+        let k = ((i as f32 / FPS * clip.fps).round() as usize).min(clip.len() - 1);
+        let mut g = Globals::default();
+        sk.fk(clip.root[k], &clip.rot[k], &mut g);
+        frames.push(g);
+    }
+    // A BVH stands in its rest pose when no joint turns.
+    let mut g = Globals::default();
+    sk.fk(Vec3::ZERO, &vec![Quat::IDENTITY; sk.len()], &mut g);
+    let rest = g.pos.iter().zip(&g.rot).map(|(p, r)| Some((*p, *r))).collect();
+    Ok(vec![Take { file: path.into(), name: stem(path), parents: sk.parents, joints: sk.names, frames, rest: Some(rest) }])
+}
+
+enum Track {
+    Place(Vec<f32>, Vec<Vec3>, How),
+    Turn(Vec<f32>, Vec<Quat>, How),
+    Size(Vec<f32>, Vec<Vec3>, How),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    Step,
+    Line,
+    Cubic,
+}
+
+/// Where time `t` falls: key before, key after, and how far between.
+fn between(times: &[f32], t: f32) -> (usize, usize, f32) {
+    let k = times.partition_point(|x| *x <= t);
+    if k == 0 {
+        (0, 0, 0.0)
+    } else if k >= times.len() {
+        (times.len() - 1, times.len() - 1, 0.0)
+    } else {
+        (k - 1, k, (t - times[k - 1]) / (times[k] - times[k - 1]).max(1e-6))
+    }
+}
+
+/// Cubic keys are stored as in-slope, value, out-slope; the values are enough
+/// at our rate, because exporters bake densely.
+fn value(how: How, k: usize) -> usize {
+    if how == How::Cubic { 3 * k + 1 } else { k }
+}
+
+fn read_gltf(path: &Path) -> Result<Vec<Take>, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let g = gltf::Gltf::from_slice_without_validation(&bytes).map_err(|e| e.to_string())?;
+    if g.animations().len() == 0 {
+        return Ok(vec![]);
+    }
+    let mut buffers: Vec<Vec<u8>> = vec![];
+    for b in g.buffers() {
+        buffers.push(match b.source() {
+            gltf::buffer::Source::Bin => g.blob.clone().ok_or("no binary chunk")?,
+            gltf::buffer::Source::Uri(u) if u.starts_with("data:") => return Err("its data is packed as text; save it as .glb".into()),
+            gltf::buffer::Source::Uri(u) => {
+                let near = Path::new(u);
+                if near.is_absolute() || near.components().any(|c| c.as_os_str() == "..") {
+                    return Err("points outside its own folder".into());
+                }
+                std::fs::read(path.with_file_name(u)).map_err(|e| format!("{u}: {e}"))?
+            }
+        });
+    }
+    let nodes: Vec<_> = g.nodes().collect();
+    let mut parent = vec![None; nodes.len()];
+    for n in &nodes {
+        for c in n.children() {
+            parent[c.index()] = Some(n.index());
+        }
+    }
+    let mut order = vec![];
+    let mut todo: Vec<usize> = (0..nodes.len()).filter(|i| parent[*i].is_none()).collect();
+    while let Some(i) = todo.pop() {
+        order.push(i);
+        todo.extend(nodes[i].children().map(|c| c.index()));
+    }
+    if order.len() != nodes.len() {
+        return Err("its joints go round in a circle".into());
+    }
+    let start: Vec<(Vec3, Quat, Vec3)> = nodes.iter().map(|n| { let (t, r, s) = n.transform().decomposed(); (t.into(), Quat::from_array(r), s.into()) }).collect();
+    let joints: Vec<String> = nodes.iter().map(|n| n.name().unwrap_or("").to_string()).collect();
+    let rest = rest_of(&g, &buffers, nodes.len());
+    let mut out = vec![];
+    for a in g.animations() {
+        let mut tracks = vec![];
+        let mut end = 0.0f32;
+        for c in a.channels() {
+            let s = c.sampler();
+            let how = match s.interpolation() {
+                gltf::animation::Interpolation::Step => How::Step,
+                gltf::animation::Interpolation::Linear => How::Line,
+                gltf::animation::Interpolation::CubicSpline => How::Cubic,
+            };
+            let r = c.reader(|b| buffers.get(b.index()).map(|v| v.as_slice()));
+            let (Some(times), Some(vals)) = (r.read_inputs(), r.read_outputs()) else { continue };
+            let times: Vec<f32> = times.collect();
+            let need = times.len() * if how == How::Cubic { 3 } else { 1 };
+            let node = c.target().node().index();
+            let track = match vals {
+                gltf::animation::util::ReadOutputs::Translations(v) => Track::Place(times, v.map(Vec3::from).collect(), how),
+                gltf::animation::util::ReadOutputs::Rotations(v) => Track::Turn(times, v.into_f32().map(|q| Quat::from_array(q).normalize()).collect(), how),
+                gltf::animation::util::ReadOutputs::Scales(v) => Track::Size(times, v.map(Vec3::from).collect(), how),
+                gltf::animation::util::ReadOutputs::MorphTargetWeights(_) => continue,
+            };
+            let (n, last) = match &track {
+                Track::Place(t, v, _) | Track::Size(t, v, _) => (v.len(), t.last().copied()),
+                Track::Turn(t, v, _) => (v.len(), t.last().copied()),
+            };
+            if n < need || need == 0 { continue }
+            end = end.max(last.unwrap_or(0.0));
+            tracks.push((node, track));
+        }
+        let turns = tracks.iter().filter(|t| matches!(t.1, Track::Turn(..))).count();
+        if turns < 10 || end < 0.1 || end > 600.0 {
+            continue;
+        }
+        let n = (end * FPS).round() as usize + 1;
+        let mut frames = Vec::with_capacity(n);
+        for i in 0..n {
+            let t = i as f32 / FPS;
+            let mut local = start.clone();
+            for (node, track) in &tracks {
+                match track {
+                    Track::Place(ts, v, how) | Track::Size(ts, v, how) => {
+                        let (a, b, k) = between(ts, t);
+                        let k = if *how == How::Step { 0.0 } else { k };
+                        let p = v[value(*how, a)].lerp(v[value(*how, b)], k);
+                        if matches!(track, Track::Place(..)) { local[*node].0 = p } else { local[*node].2 = p }
+                    }
+                    Track::Turn(ts, v, how) => {
+                        let (a, b, k) = between(ts, t);
+                        local[*node].1 = if *how == How::Step { v[value(*how, a)] } else { v[value(*how, a)].slerp(v[value(*how, b)], k) };
+                    }
+                }
+            }
+            let mut world = vec![(Mat4::IDENTITY, Quat::IDENTITY); nodes.len()];
+            for &j in &order {
+                let m = Mat4::from_scale_rotation_translation(local[j].2, local[j].1, local[j].0);
+                world[j] = match parent[j] {
+                    Some(p) => (world[p].0 * m, (world[p].1 * local[j].1).normalize()),
+                    None => (m, local[j].1),
+                };
+            }
+            frames.push(Globals { pos: world.iter().map(|w| w.0.w_axis.truncate()).collect(), rot: world.iter().map(|w| w.1).collect() });
+        }
+        if frames.iter().any(|f| f.pos.iter().any(|p| !p.is_finite())) {
+            return Err("has places that are not numbers".into());
+        }
+        let own = a.name().unwrap_or("");
+        let plain = own.is_empty() || ["animation", "take 001", "take 01", "default take", "mixamo.com", "armature"].iter().any(|s| own.to_lowercase().contains(s));
+        out.push(Take { file: path.into(), name: if plain || g.animations().len() == 1 { stem(path) } else { own.into() }, joints: joints.clone(), parents: parent.clone(), frames, rest: rest.clone() });
+    }
+    Ok(out)
+}
+
+/// The pose a skin was bound in: the inverse of each joint's inverse bind.
+fn rest_of(g: &gltf::Gltf, buffers: &[Vec<u8>], n: usize) -> Option<Vec<Option<(Vec3, Quat)>>> {
+    let skin = g.skins().max_by_key(|s| s.joints().count())?;
+    let r = skin.reader(|b| buffers.get(b.index()).map(|v| v.as_slice()));
+    let mut out = vec![None; n];
+    for (j, m) in skin.joints().zip(r.read_inverse_bind_matrices()?) {
+        let m = Mat4::from_cols_array_2d(&m);
+        if m.determinant().abs() < 1e-20 { continue }
+        let m = m.inverse();
+        let (_, q, p) = m.to_scale_rotation_translation();
+        if p.is_finite() && q.is_finite() { out[j.index()] = Some((p, q)) }
+    }
+    Some(out)
+}

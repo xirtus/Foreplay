@@ -15,7 +15,7 @@ use bevy_math::{Vec2, Vec3};
 use foreplay_ai::blackboard::EntityId;
 use foreplay_ai::crowd::{CrowdAgent, CrowdAvoidance, CrowdConfig};
 use foreplay_ai::eyes::{
-    EyesAcuityConfig, EyeTargetObservation, GazeController, GazeMode, LightKind, LightSourceSample,
+    EyeTargetObservation, EyesAcuityConfig, GazeController, GazeMode, LightKind, LightSourceSample,
     SaccadeFixation, compute_point_illumination, evaluate_target_visibility,
 };
 use foreplay_ai::flock::{
@@ -104,12 +104,14 @@ fn build_plugin_dag(chain_len: usize) -> (GameFeatureRegistry, Vec<String>) {
             input_config: InputTagConfig::new(format!("InputCfg_{i}"))
                 .with_ability(format!("IA_Skill_{i}"), format!("InputTag.Skill.{i}")),
         });
-        plugin.actions.push(GameFeatureAction::RegisterWidgetLayout {
-            layer_tag: GameplayTag::new("UI.Layer.Game"),
-            slot_tag: Some(GameplayTag::new(format!("HUD.Slot.{i}"))),
-            widget_id: format!("Widget_{i}"),
-            z_order: i as i32,
-        });
+        plugin
+            .actions
+            .push(GameFeatureAction::RegisterWidgetLayout {
+                layer_tag: GameplayTag::new("UI.Layer.Game"),
+                slot_tag: Some(GameplayTag::new(format!("HUD.Slot.{i}"))),
+                widget_id: format!("Widget_{i}"),
+                z_order: i as i32,
+            });
         plugin.actions.push(GameFeatureAction::RegisterCameraMode {
             target_class: Some("LyraCharacter".into()),
             mode: CameraModeSpec {
@@ -126,7 +128,9 @@ fn build_plugin_dag(chain_len: usize) -> (GameFeatureRegistry, Vec<String>) {
     exp.default_pawn_data = Some(PawnData {
         id: "PawnData_Dag".into(),
         pawn_class: "LyraCharacter".into(),
-        input_config: Some(InputTagConfig::new("BaseInput").with_native("IA_Move", "InputTag.Move")),
+        input_config: Some(
+            InputTagConfig::new("BaseInput").with_native("IA_Move", "InputTag.Move"),
+        ),
         default_camera_mode: Some(CameraModeSpec::third_person_default()),
         ..PawnData::default()
     });
@@ -319,13 +323,17 @@ pub fn check_lyra_experience_dag_filo_and_camera_stack_bounds(
 
         for &dt in eval_dts {
             let view = stack.evaluate(dt.max(0.0));
-            if !view.fov_deg.is_finite()
-                || !(5.0 - 1e-3..=170.0 + 1e-3).contains(&view.fov_deg)
-            {
-                return Err(format!("CameraModeStack FOV out of [5, 170]: {}", view.fov_deg));
+            if !view.fov_deg.is_finite() || !(5.0 - 1e-3..=170.0 + 1e-3).contains(&view.fov_deg) {
+                return Err(format!(
+                    "CameraModeStack FOV out of [5, 170]: {}",
+                    view.fov_deg
+                ));
             }
             if !view.arm_length.is_finite() || view.arm_length < -1e-4 {
-                return Err(format!("CameraModeStack arm_length invalid: {}", view.arm_length));
+                return Err(format!(
+                    "CameraModeStack arm_length invalid: {}",
+                    view.arm_length
+                ));
             }
             if !view.pivot_offset.is_finite()
                 || !view.pitch_min_deg.is_finite()
@@ -906,7 +914,8 @@ pub fn check_jrpg_ctb_timeline_and_elemental_affinities(
     let mut committed_prev_tick = timeline.current_tick;
     for _ in 0..n {
         if let Some(_actor) = timeline.commit_current_turn(1.0) {
-            if !timeline.current_tick.is_finite() || timeline.current_tick + 1e-9 < committed_prev_tick
+            if !timeline.current_tick.is_finite()
+                || timeline.current_tick + 1e-9 < committed_prev_tick
             {
                 return Err("CTB commit_current_turn regressed current_tick".into());
             }
@@ -987,7 +996,11 @@ pub fn verify_jrpg_ctb_timeline_and_elemental_affinities_suite() -> Verification
             6 + (i as usize % 16),
             0.5 + f64::from(i % 4) * 0.5,
             f64::from(i % 5) * 3.0,
-            if i % 7 == 0 { -20.0 } else { 100.0 + f64::from(i) * 15.0 },
+            if i % 7 == 0 {
+                -20.0
+            } else {
+                100.0 + f64::from(i) * 15.0
+            },
             i,
         )
         .is_err()
@@ -1116,9 +1129,7 @@ pub fn verify_vehicle_gearbox_hysteresis_and_idm_safe_stopping_suite() -> Verifi
     let mut invariants_held = true;
     for i in 0..24u32 {
         cases_executed += 1;
-        let speeds: Vec<f32> = (0..32)
-            .map(|k| (((k + i) % 16) as f32) * 3.5)
-            .collect();
+        let speeds: Vec<f32> = (0..32).map(|k| (((k + i) % 16) as f32) * 3.5).collect();
         let throttles: Vec<f32> = (0..32)
             .map(|k| 0.1 + (((k * 3 + i) % 9) as f32) * 0.1)
             .collect();

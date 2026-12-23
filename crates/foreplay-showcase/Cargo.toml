@@ -16,13 +16,29 @@ foreplay-core = { path = "../foreplay-core" }
 foreplay-audio = { path = "../foreplay-audio" }
 foreplay-gameplay = { path = "../foreplay-gameplay", features = ["neptune", "oxide"] }
 foreplay-physics = { path = "../foreplay-physics" }
+foreplay-rail = { path = "../foreplay-rail" }
+foreplay-crumple = { path = "../foreplay-crumple" }
+rayon = "1.11"
+foreplay-terrain = { path = "../foreplay-terrain" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 foreplay-rpg = { path = "../foreplay-rpg" }
 foreplay-abilities = { path = "../foreplay-abilities" }
 foreplay-fps = { path = "../foreplay-fps" }
+foreplay-caves = { path = "../foreplay-caves" }
+foreplay-quarry = { path = "../foreplay-quarry" }
+foreplay-wetness = { path = "../foreplay-wetness" }
+foreplay-motion = { path = "../foreplay-motion" }
+foreplay-people = { path = "../foreplay-people" }
+foreplay-skate = { path = "../foreplay-skate" }
+foreplay-skin = { path = "../foreplay-skin" }
+foreplay-persona = { path = "../foreplay-persona" }
 foreplay-ai = { path = "../foreplay-ai" }
+foreplay-eris = { path = "../foreplay-eris" }
 foreplay-assets = { path = "../foreplay-assets" }
+foreplay-tryst = { path = "../foreplay-tryst" }
+tessera_scatter = { package = "foreplay-tessera-scatter", path = "../foreplay-tessera-scatter" }
+iguazu = { package = "foreplay-iguazu", path = "../foreplay-iguazu" }
 gltf = { workspace = true }
 
 [lints]
@@ -32,3 +48,8 @@ workspace = true
 # and feeds input through `play::host`; winit is desktop only.
 [target.'cfg(not(target_os = "hermit"))'.dependencies]
 winit = { workspace = true }
+
+# late_look: Vulkan types for the one buffer the CPU writes while the GPU reads it
+# (the version wgpu-hal uses; no loader of its own).
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "hermit"))'.dependencies]
+ash = { version = "0.38", default-features = false, features = ["std", "debug"] }

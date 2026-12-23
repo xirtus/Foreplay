@@ -524,8 +524,8 @@ impl CitySampleHighwayTrack {
         let dx = x - self.drift_corner_center[0];
         let dz = z - self.drift_corner_center[2];
         let r = (dx * dx + dz * dz).sqrt();
-        let on_corner = (r - self.drift_corner_radius_m).abs() <= self.road_width_m * 0.62
-            && dz >= -18.0;
+        let on_corner =
+            (r - self.drift_corner_radius_m).abs() <= self.road_width_m * 0.62 && dz >= -18.0;
 
         let surface = if on_straight || on_corner {
             DistrictSurface::Asphalt
@@ -1089,10 +1089,22 @@ impl FernbankVehicleMode {
             [spec.track_half_x, y_off, -spec.wheelbase_half_z],
         ];
         [
-            WheelState::new(WheelCorner::FrontLeft, basis.local_point_to_world(pos, offsets[0])),
-            WheelState::new(WheelCorner::FrontRight, basis.local_point_to_world(pos, offsets[1])),
-            WheelState::new(WheelCorner::RearLeft, basis.local_point_to_world(pos, offsets[2])),
-            WheelState::new(WheelCorner::RearRight, basis.local_point_to_world(pos, offsets[3])),
+            WheelState::new(
+                WheelCorner::FrontLeft,
+                basis.local_point_to_world(pos, offsets[0]),
+            ),
+            WheelState::new(
+                WheelCorner::FrontRight,
+                basis.local_point_to_world(pos, offsets[1]),
+            ),
+            WheelState::new(
+                WheelCorner::RearLeft,
+                basis.local_point_to_world(pos, offsets[2]),
+            ),
+            WheelState::new(
+                WheelCorner::RearRight,
+                basis.local_point_to_world(pos, offsets[3]),
+            ),
         ]
     }
 
@@ -1262,7 +1274,10 @@ impl FernbankVehicleMode {
                 if ry >= ext_c - 0.05 {
                     (ry.max(avg_wheel_ground_y), DistrictSurface::RampSteel)
                 } else {
-                    (avg_wheel_ground_y, self.external_surface.unwrap_or(track_surface))
+                    (
+                        avg_wheel_ground_y,
+                        self.external_surface.unwrap_or(track_surface),
+                    )
                 }
             } else {
                 let blended = 0.5 * (ext_c + avg_wheel_ground_y);
@@ -1283,19 +1298,19 @@ impl FernbankVehicleMode {
         let rear_y = 0.5 * (wheel_ground_y[2] + wheel_ground_y[3]);
         let left_y = 0.5 * (wheel_ground_y[0] + wheel_ground_y[2]);
         let right_y = 0.5 * (wheel_ground_y[1] + wheel_ground_y[3]);
-        let wheel_slope_pitch =
-            ((front_y - rear_y) / (2.0 * spec.wheelbase_half_z.max(0.2))).atan().clamp(-0.62, 0.62);
-        let wheel_slope_roll =
-            ((left_y - right_y) / (2.0 * spec.track_half_x.max(0.2))).atan().clamp(-0.52, 0.52);
+        let wheel_slope_pitch = ((front_y - rear_y) / (2.0 * spec.wheelbase_half_z.max(0.2)))
+            .atan()
+            .clamp(-0.62, 0.62);
+        let wheel_slope_roll = ((left_y - right_y) / (2.0 * spec.track_half_x.max(0.2)))
+            .atan()
+            .clamp(-0.52, 0.52);
 
         let target_ride_y = ground_y + spec.ride_height_m();
         let height_above_target = self.position[1] - target_ride_y;
 
         // Check if currently grounded or airborne (crests launch cleanly when ground drops beneath wheels).
         let was_airborne = self.airborne;
-        let crest_launch = !was_airborne
-            && self.velocity[1] > 1.25
-            && height_above_target > 0.14;
+        let crest_launch = !was_airborne && self.velocity[1] > 1.25 && height_above_target > 0.14;
         let grounded_now = !crest_launch && height_above_target <= 0.24 && self.velocity[1] <= 3.5;
 
         // Detect stunt ramp launch lip: if moving fast up the ramp and reaching the lip, launch upward!
@@ -1349,7 +1364,8 @@ impl FernbankVehicleMode {
         }
 
         // Nitrous charge & activation.
-        let want_nitrous = input.nitrous && input.throttle > 0.1 && self.drivetrain.nitrous_charge > 0.02;
+        let want_nitrous =
+            input.nitrous && input.throttle > 0.1 && self.drivetrain.nitrous_charge > 0.02;
         self.drivetrain.nitrous_active = want_nitrous;
         if want_nitrous {
             self.drivetrain.nitrous_charge = (self.drivetrain.nitrous_charge - dt * 0.28).max(0.0);
@@ -1360,7 +1376,8 @@ impl FernbankVehicleMode {
         }
 
         // Engine health scaling from front crush.
-        self.drivetrain.engine_health = (1.0 - self.damage.front_crush_peak * 0.58).clamp(0.32, 1.0);
+        self.drivetrain.engine_health =
+            (1.0 - self.damage.front_crush_peak * 0.58).clamp(0.32, 1.0);
 
         // Speed-sensitive steering angle (keeps ample authority at high speeds too).
         let speed_abs = vz.abs();
@@ -1380,7 +1397,8 @@ impl FernbankVehicleMode {
             if !on_ramp {
                 let slope_vy = vz * wheel_slope_pitch.tan();
                 let spring_err = target_ride_y - self.position[1];
-                let ay = (spring_err * 95.0 + (slope_vy - self.velocity[1]) * 14.0).clamp(-35.0, 45.0);
+                let ay =
+                    (spring_err * 95.0 + (slope_vy - self.velocity[1]) * 14.0).clamp(-35.0, 45.0);
                 self.velocity[1] += ay * dt;
             } else {
                 // Smoothly follow ramp slope while on the ramp.
@@ -1404,7 +1422,11 @@ impl FernbankVehicleMode {
                 1.0
             };
             let max_speed = spec.top_speed_mps
-                * (if self.drivetrain.nitrous_active { 1.14 } else { 1.0 })
+                * (if self.drivetrain.nitrous_active {
+                    1.14
+                } else {
+                    1.0
+                })
                 * self.drivetrain.engine_health.sqrt()
                 * (if self.limp_mode_active { 0.72 } else { 1.0 });
 
@@ -1431,7 +1453,8 @@ impl FernbankVehicleMode {
                     long_force -= spec.brake_force_n * input.brake_reverse;
                 } else if vz > -18.0 {
                     // Reverse gear.
-                    long_force -= spec.peak_drive_force_n * 0.52 * input.brake_reverse * wheel_fraction;
+                    long_force -=
+                        spec.peak_drive_force_n * 0.52 * input.brake_reverse * wheel_fraction;
                 }
             }
 
@@ -1481,8 +1504,8 @@ impl FernbankVehicleMode {
             // Fade lateral tire forces cleanly to zero at crawl speed to prevent oscillation.
             let low_speed_blend = (v3_len([vx, 0.0, vz]) / 0.8).clamp(0.0, 1.0);
             lat_force += (fy_front + fy_rear) * low_speed_blend;
-            yaw_torque =
-                (fy_front * spec.wheelbase_half_z - fy_rear * spec.wheelbase_half_z) * low_speed_blend;
+            yaw_torque = (fy_front * spec.wheelbase_half_z - fy_rear * spec.wheelbase_half_z)
+                * low_speed_blend;
 
             // Crisp speed-adaptive yaw steering & counter-steer assist when turning.
             if input.steer.abs() > 0.02 && !input.handbrake && speed_abs > 0.6 {
@@ -1526,8 +1549,16 @@ impl FernbankVehicleMode {
             // Update per-wheel telemetry & spin.
             for (i, w) in self.wheels.iter_mut().enumerate() {
                 w.grounded = w.attached;
-                w.steer_angle_rad = if w.corner.is_front() { steer_angle } else { 0.0 };
-                let wheel_slip_angle = if w.corner.is_front() { alpha_f } else { alpha_r };
+                w.steer_angle_rad = if w.corner.is_front() {
+                    steer_angle
+                } else {
+                    0.0
+                };
+                let wheel_slip_angle = if w.corner.is_front() {
+                    alpha_f
+                } else {
+                    alpha_r
+                };
                 w.slip_angle_rad = wheel_slip_angle;
 
                 if w.attached {
@@ -1559,7 +1590,8 @@ impl FernbankVehicleMode {
                     };
                     w.tire_smoke_intensity = smoke;
                     w.hub_spark_intensity = 0.0;
-                    w.compression = (0.38 + (target_ride_y - self.position[1]) * 1.6).clamp(0.05, 0.95);
+                    w.compression =
+                        (0.38 + (target_ride_y - self.position[1]) * 1.6).clamp(0.05, 0.95);
                 } else {
                     w.slip_ratio = 0.0;
                     w.tire_smoke_intensity = 0.0;
@@ -1584,7 +1616,11 @@ impl FernbankVehicleMode {
             for w in &mut self.wheels {
                 w.grounded = false;
                 w.compression = lerp(w.compression, 0.05, 0.2);
-                w.steer_angle_rad = if w.corner.is_front() { steer_angle } else { 0.0 };
+                w.steer_angle_rad = if w.corner.is_front() {
+                    steer_angle
+                } else {
+                    0.0
+                };
                 w.tire_smoke_intensity = 0.0;
                 w.hub_spark_intensity = 0.0;
                 if w.attached {
@@ -1602,7 +1638,11 @@ impl FernbankVehicleMode {
         self.velocity[2] += world_accel_xz[2] * dt;
 
         // Damp tiny crawl drift when stopped.
-        if !self.airborne && input.throttle < 0.01 && input.brake_reverse < 0.01 && v3_len([self.velocity[0], 0.0, self.velocity[2]]) < 0.15 {
+        if !self.airborne
+            && input.throttle < 0.01
+            && input.brake_reverse < 0.01
+            && v3_len([self.velocity[0], 0.0, self.velocity[2]]) < 0.15
+        {
             self.velocity[0] *= 0.85;
             self.velocity[2] *= 0.85;
         }
@@ -1653,9 +1693,10 @@ impl FernbankVehicleMode {
                     .asin()
             };
             let target_pitch =
-                (slope_pitch + (local_az / 95.0).clamp(-0.08, 0.09) + limp_pitch_bias).clamp(-0.55, 0.58);
-            let target_roll =
-                (slope_roll + (-local_ax / 68.0).clamp(-0.14, 0.14) + limp_roll_bias).clamp(-0.48, 0.48);
+                (slope_pitch + (local_az / 95.0).clamp(-0.08, 0.09) + limp_pitch_bias)
+                    .clamp(-0.55, 0.58);
+            let target_roll = (slope_roll + (-local_ax / 68.0).clamp(-0.14, 0.14) + limp_roll_bias)
+                .clamp(-0.48, 0.48);
             self.pitch_rad = lerp(self.pitch_rad, target_pitch, 0.18);
             self.roll_rad = lerp(self.roll_rad, target_roll, 0.18);
         } else {
@@ -1678,9 +1719,17 @@ impl FernbankVehicleMode {
                 .map(|(ry, _)| ry);
             ramp_c.map_or(ext_c, |ry| ry.max(ext_c))
         } else {
-            self.track.sample_ground(self.position[0], self.position[2]).0
+            self.track
+                .sample_ground(self.position[0], self.position[2])
+                .0
         };
-        let min_y = post_ground_y + spec.half_extents[1] * 0.72 + if self.limp_mode_active { 0.05 } else { spec.wheel_radius_m * 0.55 };
+        let min_y = post_ground_y
+            + spec.half_extents[1] * 0.72
+            + if self.limp_mode_active {
+                0.05
+            } else {
+                spec.wheel_radius_m * 0.55
+            };
         if self.position[1] < min_y {
             self.position[1] = min_y;
             if self.velocity[1] < 0.0 {
@@ -1707,8 +1756,10 @@ impl FernbankVehicleMode {
             let rest_hub = final_basis.local_point_to_world(self.position, *offset);
             if !self.airborne && self.wheels[i].attached {
                 let target_hub_y = wheel_ground_y[i] + spec.wheel_radius_m;
-                let delta_y = (target_hub_y - rest_hub[1])
-                    .clamp(-spec.suspension_travel_m * 0.65, spec.suspension_travel_m * 0.75);
+                let delta_y = (target_hub_y - rest_hub[1]).clamp(
+                    -spec.suspension_travel_m * 0.65,
+                    spec.suspension_travel_m * 0.75,
+                );
                 self.wheels[i].compression = (0.38
                     + (delta_y / spec.suspension_travel_m.max(0.08)) * 0.55)
                     .clamp(0.02, 0.98);
@@ -1717,10 +1768,8 @@ impl FernbankVehicleMode {
                 self.wheels[i].world_pos = [rest_hub[0], rest_hub[1] + delta_y, rest_hub[2]];
             } else {
                 let lift = (self.wheels[i].compression - 0.35) * spec.suspension_travel_m * 0.6;
-                self.wheels[i].world_pos = final_basis.local_point_to_world(
-                    self.position,
-                    [offset[0], offset[1] + lift, offset[2]],
-                );
+                self.wheels[i].world_pos = final_basis
+                    .local_point_to_world(self.position, [offset[0], offset[1] + lift, offset[2]]);
             }
         }
 
@@ -1777,7 +1826,8 @@ impl FernbankVehicleMode {
         let in_gear = ((norm_speed - band_lo) / (band_hi - band_lo).max(0.05)).clamp(0.0, 1.0);
         let idle = 900.0 + throttle * 650.0;
         let target_rpm = lerp(idle, spec.redline_rpm, in_gear.powf(0.85));
-        self.drivetrain.rpm = lerp(self.drivetrain.rpm, target_rpm, 0.25).clamp(850.0, spec.redline_rpm);
+        self.drivetrain.rpm =
+            lerp(self.drivetrain.rpm, target_rpm, 0.25).clamp(850.0, spec.redline_rpm);
     }
 
     fn resolve_barrier_collisions(&mut self, spec: &VehicleArchetypeSpec) {
@@ -1833,7 +1883,8 @@ impl FernbankVehicleMode {
                     let pz_min = wp[2] - bmin[2];
                     let pz_max = bmax[2] - wp[2];
 
-                    let (pen, normal) = if px_min <= px_max && px_min <= pz_min && px_min <= pz_max {
+                    let (pen, normal) = if px_min <= px_max && px_min <= pz_min && px_min <= pz_max
+                    {
                         (px_min, [-1.0, 0.0, 0.0])
                     } else if px_max <= pz_min && px_max <= pz_max {
                         (px_max, [1.0, 0.0, 0.0])
@@ -1926,7 +1977,8 @@ impl FernbankVehicleMode {
         let next_zone = (primary_zone + 1) % CRUSH_ZONE_COUNT;
 
         // Normalize impulse into [0..1] crush increment scaled by archetype ram resistance.
-        let crush_delta = ((impulse_ns - 1_200.0) / (46_000.0 * spec.ram_resistance)).clamp(0.0, 0.95);
+        let crush_delta =
+            ((impulse_ns - 1_200.0) / (46_000.0 * spec.ram_resistance)).clamp(0.0, 0.95);
         self.damage.crush_zones[primary_zone] =
             (self.damage.crush_zones[primary_zone] + crush_delta).clamp(0.0, 1.0);
         self.damage.crush_zones[prev_zone] =
@@ -1938,7 +1990,8 @@ impl FernbankVehicleMode {
         self.damage.last_impact_impulse_ns = impulse_ns;
 
         // Camera crash trauma proportional to impact severity.
-        self.camera_trauma = (self.camera_trauma + (crush_delta * 1.35).clamp(0.18, 1.0)).clamp(0.0, 1.0);
+        self.camera_trauma =
+            (self.camera_trauma + (crush_delta * 1.35).clamp(0.18, 1.0)).clamp(0.0, 1.0);
 
         // Update front crush peak & engine smoke/fire flags.
         self.damage.front_crush_peak = self.damage.crush_zones[0]
@@ -1946,8 +1999,7 @@ impl FernbankVehicleMode {
             .max(self.damage.crush_zones[2]);
         self.damage.engine_smoke_active =
             self.damage.front_crush_peak > ENGINE_SMOKE_CRUSH_THRESHOLD;
-        self.damage.engine_fire_active =
-            self.damage.front_crush_peak > ENGINE_FIRE_CRUSH_THRESHOLD;
+        self.damage.engine_fire_active = self.damage.front_crush_peak > ENGINE_FIRE_CRUSH_THRESHOLD;
 
         // Windshield cracking / shattering on severe front/high-energy impacts.
         let max_crush = self
@@ -1961,7 +2013,11 @@ impl FernbankVehicleMode {
                 self.damage.windshield = WindshieldState::Shattered;
                 let glass_pos = basis.local_point_to_world(
                     self.position,
-                    [0.0, spec.half_extents[1] + spec.cabin_height_m * 0.45, spec.half_extents[2] * 0.32],
+                    [
+                        0.0,
+                        spec.half_extents[1] + spec.cabin_height_m * 0.45,
+                        spec.half_extents[2] * 0.32,
+                    ],
                 );
                 self.transient_vfx.push(VehicleVfxEvent {
                     kind: VehicleVfxKind::GlassShatter,
@@ -2079,22 +2135,38 @@ impl FernbankVehicleMode {
             ),
             DetachablePartKind::WheelFL => (
                 [-spec.track_half_x, y_wheel, spec.wheelbase_half_z],
-                [spec.wheel_width_m * 0.5, spec.wheel_radius_m, spec.wheel_radius_m],
+                [
+                    spec.wheel_width_m * 0.5,
+                    spec.wheel_radius_m,
+                    spec.wheel_radius_m,
+                ],
                 [0.12, 0.12, 0.13, 1.0],
             ),
             DetachablePartKind::WheelFR => (
                 [spec.track_half_x, y_wheel, spec.wheelbase_half_z],
-                [spec.wheel_width_m * 0.5, spec.wheel_radius_m, spec.wheel_radius_m],
+                [
+                    spec.wheel_width_m * 0.5,
+                    spec.wheel_radius_m,
+                    spec.wheel_radius_m,
+                ],
                 [0.12, 0.12, 0.13, 1.0],
             ),
             DetachablePartKind::WheelRL => (
                 [-spec.track_half_x, y_wheel, -spec.wheelbase_half_z],
-                [spec.wheel_width_m * 0.5, spec.wheel_radius_m, spec.wheel_radius_m],
+                [
+                    spec.wheel_width_m * 0.5,
+                    spec.wheel_radius_m,
+                    spec.wheel_radius_m,
+                ],
                 [0.12, 0.12, 0.13, 1.0],
             ),
             DetachablePartKind::WheelRR => (
                 [spec.track_half_x, y_wheel, -spec.wheelbase_half_z],
-                [spec.wheel_width_m * 0.5, spec.wheel_radius_m, spec.wheel_radius_m],
+                [
+                    spec.wheel_width_m * 0.5,
+                    spec.wheel_radius_m,
+                    spec.wheel_radius_m,
+                ],
                 [0.12, 0.12, 0.13, 1.0],
             ),
         };
@@ -2148,7 +2220,9 @@ impl FernbankVehicleMode {
             piece.rotation_euler[1] += piece.angular_velocity[1] * dt;
             piece.rotation_euler[2] += piece.angular_velocity[2] * dt;
 
-            let (ground_y, _, _) = self.track.sample_ground(piece.position[0], piece.position[2]);
+            let (ground_y, _, _) = self
+                .track
+                .sample_ground(piece.position[0], piece.position[2]);
             let min_y = ground_y + piece.half_extents[1].max(0.06);
             if piece.position[1] <= min_y {
                 piece.position[1] = min_y;
@@ -2218,7 +2292,11 @@ impl FernbankVehicleMode {
             target = v3_add(target, [ox * 0.4, oy * 0.4, 0.0]);
         }
 
-        let nitrous_fov = if self.drivetrain.nitrous_active { 6.0 } else { 0.0 };
+        let nitrous_fov = if self.drivetrain.nitrous_active {
+            6.0
+        } else {
+            0.0
+        };
         let fov_deg = (62.0 + 22.0 * speed_norm.min(1.0) + nitrous_fov).clamp(60.0, 92.0);
 
         ChaseCameraPose {
@@ -2243,7 +2321,12 @@ impl FernbankVehicleMode {
         let basis = Basis3::from_yaw_pitch_roll(self.yaw_rad, self.pitch_rad, self.roll_rad);
 
         // 1. Deformed chassis body (vertices physically pushed inward by the 8 crush zones!).
-        self.emit_deformed_chassis(&spec, &basis, &mut out.chassis_vertices, &mut out.chassis_indices);
+        self.emit_deformed_chassis(
+            &spec,
+            &basis,
+            &mut out.chassis_vertices,
+            &mut out.chassis_indices,
+        );
 
         // 2. Rotating & steering 3D wheel cylinders (skip detached wheels).
         for wheel in &self.wheels {
@@ -2310,7 +2393,11 @@ impl FernbankVehicleMode {
         out
     }
 
-    fn deform_local_chassis_vertex(&self, local: [f32; 3], spec: &VehicleArchetypeSpec) -> [f32; 3] {
+    fn deform_local_chassis_vertex(
+        &self,
+        local: [f32; 3],
+        spec: &VehicleArchetypeSpec,
+    ) -> [f32; 3] {
         let hx = spec.half_extents[0].max(0.1);
         let hz = spec.half_extents[2].max(0.1);
         let nx = (local[0] / hx).clamp(-1.2, 1.2);
@@ -2318,14 +2405,14 @@ impl FernbankVehicleMode {
 
         // 8 perimeter zone anchor directions in normalized (nx, nz) plane.
         const ZONE_ANCHORS: [[f32; 2]; CRUSH_ZONE_COUNT] = [
-            [-0.85, 0.90], // 0: FL
-            [0.00, 1.00],  // 1: FC
-            [0.85, 0.90],  // 2: FR
-            [1.00, 0.00],  // 3: SR
-            [0.85, -0.90], // 4: RR
-            [0.00, -1.00], // 5: RC
-            [-0.85, -0.90],// 6: RL
-            [-1.00, 0.00], // 7: SL
+            [-0.85, 0.90],  // 0: FL
+            [0.00, 1.00],   // 1: FC
+            [0.85, 0.90],   // 2: FR
+            [1.00, 0.00],   // 3: SR
+            [0.85, -0.90],  // 4: RR
+            [0.00, -1.00],  // 5: RC
+            [-0.85, -0.90], // 6: RL
+            [-1.00, 0.00],  // 7: SL
         ];
 
         let mut weighted_crush = 0.0_f32;
@@ -2648,8 +2735,16 @@ impl FernbankVehicleMode {
             if w.tire_smoke_intensity > 0.08 {
                 events.push(VehicleVfxEvent {
                     kind: VehicleVfxKind::TireSmoke,
-                    position: [w.world_pos[0], w.world_pos[1] - spec.wheel_radius_m * 0.75, w.world_pos[2]],
-                    velocity: [self.velocity[0] * 0.25, 1.2 + w.tire_smoke_intensity * 1.4, self.velocity[2] * 0.25],
+                    position: [
+                        w.world_pos[0],
+                        w.world_pos[1] - spec.wheel_radius_m * 0.75,
+                        w.world_pos[2],
+                    ],
+                    velocity: [
+                        self.velocity[0] * 0.25,
+                        1.2 + w.tire_smoke_intensity * 1.4,
+                        self.velocity[2] * 0.25,
+                    ],
                     color: [0.84, 0.85, 0.88, 0.65 * w.tire_smoke_intensity],
                     radius_m: 0.38 + w.tire_smoke_intensity * 0.45,
                     lifetime_s: 0.95,
@@ -2674,7 +2769,11 @@ impl FernbankVehicleMode {
             for side in [-0.42_f32, 0.42_f32] {
                 let exhaust_pos = basis.local_point_to_world(
                     self.position,
-                    [side, -spec.half_extents[1] * 0.48, -spec.half_extents[2] * 1.04],
+                    [
+                        side,
+                        -spec.half_extents[1] * 0.48,
+                        -spec.half_extents[2] * 1.04,
+                    ],
                 );
                 events.push(VehicleVfxEvent {
                     kind: VehicleVfxKind::NitrousFlame,
@@ -2692,22 +2791,32 @@ impl FernbankVehicleMode {
         if self.damage.engine_smoke_active {
             let hood_pos = basis.local_point_to_world(
                 self.position,
-                [0.0, spec.half_extents[1] + 0.12, spec.half_extents[2] * 0.62],
+                [
+                    0.0,
+                    spec.half_extents[1] + 0.12,
+                    spec.half_extents[2] * 0.62,
+                ],
             );
-            let smoke_intensity =
-                ((self.damage.front_crush_peak - ENGINE_SMOKE_CRUSH_THRESHOLD) / 0.35).clamp(0.25, 1.0);
+            let smoke_intensity = ((self.damage.front_crush_peak - ENGINE_SMOKE_CRUSH_THRESHOLD)
+                / 0.35)
+                .clamp(0.25, 1.0);
             events.push(VehicleVfxEvent {
                 kind: VehicleVfxKind::EngineSmoke,
                 position: hood_pos,
-                velocity: [self.velocity[0] * 0.3, 3.2 + smoke_intensity * 2.0, self.velocity[2] * 0.3],
+                velocity: [
+                    self.velocity[0] * 0.3,
+                    3.2 + smoke_intensity * 2.0,
+                    self.velocity[2] * 0.3,
+                ],
                 color: [0.18, 0.18, 0.20, 0.78],
                 radius_m: 0.55 + smoke_intensity * 0.45,
                 lifetime_s: 1.35,
                 intensity: smoke_intensity,
             });
             if self.damage.engine_fire_active {
-                let fire_intensity =
-                    ((self.damage.front_crush_peak - ENGINE_FIRE_CRUSH_THRESHOLD) / 0.20).clamp(0.35, 1.0);
+                let fire_intensity = ((self.damage.front_crush_peak - ENGINE_FIRE_CRUSH_THRESHOLD)
+                    / 0.20)
+                    .clamp(0.35, 1.0);
                 events.push(VehicleVfxEvent {
                     kind: VehicleVfxKind::EngineFire,
                     position: hood_pos,
@@ -2830,12 +2939,12 @@ fn emit_deformed_subdivided_box<F>(
 {
     // Subdivide each of the 6 faces into a 2x2 quad grid so perimeter crush zones visibly dent corners & mid-panels.
     let faces: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
-        ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),  // +Z Front
+        ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), // +Z Front
         ([0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), // -Z Rear
-        ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),  // +X Right
-        ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),  // -X Left
-        ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),  // +Y Top
-        ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),  // -Y Bottom
+        ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]), // +X Right
+        ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]), // -X Left
+        ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]), // +Y Top
+        ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]), // -Y Bottom
     ];
 
     let steps = 2usize;
@@ -2863,7 +2972,9 @@ fn emit_deformed_subdivided_box<F>(
                     v3_cross(v3_sub(p01, p00), v3_sub(p10, p00)),
                     basis_face_hint(n_axis, p00, p10, p01),
                 );
-                emit_quad(p00, p10, p11, p01, face_n, color, roughness, metallic, verts, indices);
+                emit_quad(
+                    p00, p10, p11, p01, face_n, color, roughness, metallic, verts, indices,
+                );
             }
         }
     }
@@ -2904,7 +3015,9 @@ fn emit_oriented_box(
         (0, 1, 5, 4, v3_scale(basis.up, -1.0)),
     ];
     for (a, b, c, d, n) in quads {
-        emit_quad(w[a], w[b], w[c], w[d], n, color, roughness, metallic, verts, indices);
+        emit_quad(
+            w[a], w[b], w[c], w[d], n, color, roughness, metallic, verts, indices,
+        );
     }
 }
 
@@ -2954,17 +3067,40 @@ fn emit_wheel_cylinder(
         );
         // Sidewall / alloy rim caps (alternating spoke tint so wheel spin is visible).
         let cap_color = if i % 2 == 0 { rim_color } else { tire_color };
-        emit_tri(center_l, ring_l[next], ring_l[i], left_n, cap_color, 0.35, 0.72, verts, indices);
-        emit_tri(center_r, ring_r[i], ring_r[next], right_n, cap_color, 0.35, 0.72, verts, indices);
+        emit_tri(
+            center_l,
+            ring_l[next],
+            ring_l[i],
+            left_n,
+            cap_color,
+            0.35,
+            0.72,
+            verts,
+            indices,
+        );
+        emit_tri(
+            center_r,
+            ring_r[i],
+            ring_r[next],
+            right_n,
+            cap_color,
+            0.35,
+            0.72,
+            verts,
+            indices,
+        );
     }
 }
 
 /// Helper verifying that every vertex position and normal in a slice is finite (non-NaN, non-Inf).
 #[must_use]
 pub fn vertices_are_all_finite(verts: &[VehicleRenderVertex]) -> bool {
-    verts
-        .iter()
-        .all(|v| v3_is_finite(v.position) && v3_is_finite(v.normal) && v.roughness.is_finite() && v.metallic.is_finite())
+    verts.iter().all(|v| {
+        v3_is_finite(v.position)
+            && v3_is_finite(v.normal)
+            && v.roughness.is_finite()
+            && v.metallic.is_finite()
+    })
 }
 
 // Keep unused math constant clean if not referenced elsewhere.
@@ -3016,7 +3152,9 @@ mod tests {
                 archetype,
                 max_gear
             );
-            assert!(mode.drivetrain.rpm >= 900.0 && mode.drivetrain.rpm <= archetype.spec().redline_rpm);
+            assert!(
+                mode.drivetrain.rpm >= 900.0 && mode.drivetrain.rpm <= archetype.spec().redline_rpm
+            );
 
             // Engage nitrous boost and confirm blue nitrous flame VFX and FOV increase.
             let pre_fov = mode.chase_camera_eye_and_target().fov_deg;
@@ -3084,12 +3222,18 @@ mod tests {
             }
         }
 
-        assert!(saw_drifting, "expected handbrake turn to trigger drift state");
+        assert!(
+            saw_drifting,
+            "expected handbrake turn to trigger drift state"
+        );
         assert!(
             peak_drift_angle > 0.14,
             "expected substantial drift slip angle, got {peak_drift_angle} rad"
         );
-        assert!(saw_tire_smoke, "expected handbrake drift to emit TireSmoke VFX");
+        assert!(
+            saw_tire_smoke,
+            "expected handbrake drift to emit TireSmoke VFX"
+        );
     }
 
     #[test]
@@ -3114,7 +3258,10 @@ mod tests {
             }
         }
 
-        assert!(saw_airborne, "expected vehicle driving straight over stunt ramp to go airborne");
+        assert!(
+            saw_airborne,
+            "expected vehicle driving straight over stunt ramp to go airborne"
+        );
         assert!(
             mode.max_airborne_time_s > 0.35,
             "expected meaningful stunt hang time, got {} s",
@@ -3160,7 +3307,8 @@ mod tests {
             mode.damage.front_crush_peak
         );
         assert!(
-            mode.damage.is_part_detached(DetachablePartKind::FrontBumper),
+            mode.damage
+                .is_part_detached(DetachablePartKind::FrontBumper),
             "expected FrontBumper to detach on high-speed barrier crash"
         );
         assert!(
@@ -3177,7 +3325,9 @@ mod tests {
             "expected detached parts to spawn flying DebrisPiece instances"
         );
         assert!(
-            mode.debris.iter().any(|d| d.bounce_count >= 1 || d.grounded),
+            mode.debris
+                .iter()
+                .any(|d| d.bounce_count >= 1 || d.grounded),
             "expected flying debris to arc under gravity and bounce on the ground"
         );
         assert!(
@@ -3418,7 +3568,10 @@ mod tests {
             car.position[2] + spec.half_extents[2],
         ];
         let impulse = car.resolve_external_obstacle_hit(front_bumper, [0.0, 0.0, -1.0], 0.32);
-        assert!(impulse > 10_000.0, "expected strong impact impulse, got {impulse}");
+        assert!(
+            impulse > 10_000.0,
+            "expected strong impact impulse, got {impulse}"
+        );
         assert!(
             car.velocity[2] < 0.0,
             "front wall bounce must reverse forward velocity (vz={})",

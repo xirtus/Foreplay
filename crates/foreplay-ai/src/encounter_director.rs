@@ -22,6 +22,12 @@ use std::collections::BTreeMap;
 use bevy_ecs::prelude::{Component, Resource};
 use serde::{Deserialize, Serialize};
 
+mod challenge;
+pub use challenge::{
+    AuthoredChallenge, ChallengeChoice, ChallengeChoiceReason, ChallengeDirector,
+    ChallengeDirectorConfig, ChallengeObservation, ChallengeObservationResult, ComfortEstimate,
+};
+
 const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV1A_PRIME: u64 = 0x0000_0100_0000_01b3;
 
@@ -556,10 +562,7 @@ impl EncounterPacingDirector {
         let kill_intensity = (telemetry.recent_kills as f32 / 8.0).clamp(0.0, 1.0);
         let accuracy_relief = sanitize_unit(telemetry.accuracy_ratio) * 0.10;
 
-        (0.50 * hp_missing
-            + 0.45 * damage_pressure
-            + 0.15 * ammo_scarcity
-            + 0.18 * kill_intensity
+        (0.50 * hp_missing + 0.45 * damage_pressure + 0.15 * ammo_scarcity + 0.18 * kill_intensity
             - accuracy_relief)
             .clamp(0.0, 1.0)
     }
@@ -570,11 +573,7 @@ impl EncounterPacingDirector {
     /// (`BuildUp` -> `Peak` -> `SustainPeak` -> `Relax`), modulates spawn pressure and
     /// [`CombatAttackTokenPool`] aggression, and enforces breather windows when player
     /// stress spikes.
-    pub fn tick(
-        &mut self,
-        dt_secs: f32,
-        telemetry: &PlayerTelemetry,
-    ) -> EncounterDirectorDecision {
+    pub fn tick(&mut self, dt_secs: f32, telemetry: &PlayerTelemetry) -> EncounterDirectorDecision {
         let dt = sanitize_non_negative(dt_secs);
         self.tick_count = self.tick_count.saturating_add(1);
         self.elapsed_secs += dt;

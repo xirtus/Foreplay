@@ -1,0 +1,90 @@
+{
+  "schema": "continuum.gpu-timing-100k-attempts/v1",
+  "host": {
+    "adapter": "Apple M5",
+    "backend": "Metal",
+    "device_type": "IntegratedGpu",
+    "macos": "27.0.1 (26A434)",
+    "features": {
+      "timestamp_query": true,
+      "timestamp_query_inside_encoders": false,
+      "timestamp_query_inside_passes": false
+    },
+    "timestamp_period_ns": 1
+  },
+  "proof_binary": "crates/foreplay-player/src/bin/continuum_gpu_timing_proof.rs",
+  "status": "NOT_MEASURED",
+  "reason": "Apple Metal pass-boundary counter samples return zero / stale / inverted ticks even after late re-resolve after queue completion; known driver bug (Mozilla 2088073, wgpu 9414).",
+  "attempts": [
+    {
+      "stage": "after empty-pass fix only (beginning_of_pass markers)",
+      "config": {
+        "particles": 1000,
+        "size": 64,
+        "frames": 30,
+        "rounds": 1
+      },
+      "outcome": "failed",
+      "error": "Hardware execution error: Invalid GPU timestamps for hdr_resolve_and_tonemap: begin=4616573669269208 end=0 (expected a nonzero begin and end >= begin)"
+    },
+    {
+      "stage": "after empty-pass fix only (beginning_of_pass markers)",
+      "config": {
+        "particles": 1000,
+        "size": 64,
+        "frames": 30,
+        "rounds": 1
+      },
+      "outcome": "failed",
+      "error": "Hardware execution error: Invalid GPU timestamps for deferred_lighting: begin=4616582219286583 end=4616582219265875 (expected a nonzero begin and end >= begin)"
+    },
+    {
+      "stage": "after end_of_pass write for the end marker",
+      "config": {
+        "particles": 100000,
+        "size": 192,
+        "frames": 120,
+        "rounds": 3
+      },
+      "outcome": "failed after ~16 s",
+      "error": "Hardware execution error: Invalid GPU timestamps for geometry_shadows: begin=4617154140958791 end=4617154140570333 (expected a nonzero begin and end >= begin); 8 late re-resolve attempt(s) after GPU completion also failed"
+    },
+    {
+      "stage": "after end_of_pass write, with proof frame-level retry (12 attempts/frame)",
+      "config": {
+        "particles": 100000,
+        "size": 192,
+        "frames": 120,
+        "rounds": 3
+      },
+      "outcome": "failed after ~85 s",
+      "error": "Hardware execution error: Invalid GPU timestamps for deferred_lighting: begin=4617278295335958 end=4617278295285625 (expected a nonzero begin and end >= begin); 8 late re-resolve attempt(s) after GPU completion also failed"
+    },
+    {
+      "stage": "after end_of_pass write, with proof frame-level retry",
+      "config": {
+        "particles": 100000,
+        "size": 64,
+        "frames": 30,
+        "rounds": 1
+      },
+      "outcome": "failed after ~8 s",
+      "error": "Hardware execution error: Invalid GPU timestamps for deferred_lighting: begin=4617297486494000 end=4617297486353750 (expected a nonzero begin and end >= begin); 8 late re-resolve attempt(s) after GPU completion also failed"
+    }
+  ],
+  "valid_control": {
+    "config": {
+      "particles": 1000,
+      "size": 64,
+      "frames": 120,
+      "rounds": 1
+    },
+    "receipt": "receipt.json",
+    "checks": "11/11 pass",
+    "note": "proves the deterministic empty-pass error is fixed and query accounting works; values still show multi-ms outliers (off geometry_shadows max 253.99 ms at 64x64) and alive-vs-surface_overlay Pearson r=0.136, so this is NOT a trustworthy timing claim and not the 100k path."
+  },
+  "references": [
+    "https://bugzilla.mozilla.org/show_bug.cgi?id=2088073",
+    "https://github.com/gfx-rs/wgpu/issues/9414"
+  ]
+}

@@ -57,7 +57,11 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 
 #[inline]
 fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]
+    [
+        lerp(a[0], b[0], t),
+        lerp(a[1], b[1], t),
+        lerp(a[2], b[2], t),
+    ]
 }
 
 // ============================================================================
@@ -274,8 +278,12 @@ impl InlineFntcMaterialEvaluator {
         ];
         let mut metalness = clamp01(out[CH_METALNESS]);
         let mut roughness = out[CH_ROUGHNESS].clamp(0.04, 1.0);
-        let mut normal_vec = Vec3::new(out[CH_NORMAL_X], out[CH_NORMAL_Y], out[CH_NORMAL_Z].max(1e-4))
-            .normalize_or(Vec3::Z);
+        let mut normal_vec = Vec3::new(
+            out[CH_NORMAL_X],
+            out[CH_NORMAL_Y],
+            out[CH_NORMAL_Z].max(1e-4),
+        )
+        .normalize_or(Vec3::Z);
         let mut emissive = [
             out[CH_MASK_0].max(0.0),
             out[CH_MASK_1].max(0.0),
@@ -314,18 +322,30 @@ impl InlineFntcMaterialEvaluator {
         if wear.wetness > 0.0 {
             let w = wear.wetness;
             let darken = 1.0 - 0.45 * w;
-            diffuse = [diffuse[0] * darken, diffuse[1] * darken, diffuse[2] * darken];
+            diffuse = [
+                diffuse[0] * darken,
+                diffuse[1] * darken,
+                diffuse[2] * darken,
+            ];
             roughness = lerp(roughness, 0.05, 0.78 * w);
             // Water film smooths micro-normal perturbations slightly toward geometric +Z.
             normal_vec = normal_vec.lerp(Vec3::Z, 0.30 * w).normalize_or(Vec3::Z);
         }
 
         InlinePbrSample {
-            diffuse: [clamp01(diffuse[0]), clamp01(diffuse[1]), clamp01(diffuse[2])],
+            diffuse: [
+                clamp01(diffuse[0]),
+                clamp01(diffuse[1]),
+                clamp01(diffuse[2]),
+            ],
             roughness: roughness.clamp(0.04, 1.0),
             metalness: clamp01(metalness),
             normal: [normal_vec.x, normal_vec.y, normal_vec.z],
-            emissive: [emissive[0].max(0.0), emissive[1].max(0.0), emissive[2].max(0.0)],
+            emissive: [
+                emissive[0].max(0.0),
+                emissive[1].max(0.0),
+                emissive[2].max(0.0),
+            ],
             ao: clamp01(ao),
         }
     }
@@ -402,12 +422,7 @@ pub struct TensorMicroFrameExtrapolator {
 impl TensorMicroFrameExtrapolator {
     /// Pre-allocate all frame, depth, motion-vector, and disocclusion buffers for `width × height`.
     #[must_use]
-    pub fn new(
-        width: u32,
-        height: u32,
-        multiplier: MicroFrameMultiplier,
-        native_fps: f32,
-    ) -> Self {
+    pub fn new(width: u32, height: u32, multiplier: MicroFrameMultiplier, native_fps: f32) -> Self {
         let w = width.max(1);
         let h = height.max(1);
         let len = (w as usize).saturating_mul(h as usize);
@@ -604,7 +619,8 @@ impl TensorMicroFrameExtrapolator {
                     let mv_diff = (b_mv[0] - mv[0]).abs() + (b_mv[1] - mv[1]).abs();
                     let depth_diff = (base_depth[b_idx] - base_depth[idx]).abs();
                     // Only accept backward sample if motion and depth are coherent (not a foreground edge).
-                    if mv_diff < 0.5 && depth_diff < 0.25 && (b_mv[0].abs() + b_mv[1].abs()) < 0.25 {
+                    if mv_diff < 0.5 && depth_diff < 0.25 && (b_mv[0].abs() + b_mv[1].abs()) < 0.25
+                    {
                         self.output_rgba[idx] = base_color[b_idx];
                         self.warped_depth[idx] = base_depth[b_idx];
                         self.warped_motion[idx] = b_mv;
@@ -946,7 +962,8 @@ mod tests {
         let uv = [0.35, 0.65];
 
         let dry = evaluator.evaluate_inline(uv, latent, DynamicWearLatents::ZERO);
-        let wet = evaluator.evaluate_inline(uv, latent, DynamicWearLatents::new(0.9, 0.0, 0.0, 0.0));
+        let wet =
+            evaluator.evaluate_inline(uv, latent, DynamicWearLatents::new(0.9, 0.0, 0.0, 0.0));
         let scorched =
             evaluator.evaluate_inline(uv, latent, DynamicWearLatents::new(0.0, 0.9, 0.0, 0.0));
         let rusted =
@@ -1007,8 +1024,7 @@ mod tests {
             }
         }
 
-        let mut extrap =
-            TensorMicroFrameExtrapolator::new(w, h, MicroFrameMultiplier::X4, 250.0);
+        let mut extrap = TensorMicroFrameExtrapolator::new(w, h, MicroFrameMultiplier::X4, 250.0);
 
         // Verify LateLatchCamera shift integration.
         let mut cam = LateLatchCamera::new(
@@ -1113,6 +1129,10 @@ mod tests {
 
         // Unaligned or empty allocations are rejected cleanly.
         assert!(bridge.grant_ai_gbuffer_view(0x1234, 4096, 1).is_err());
-        assert!(bridge.grant_silk_scanout_view(0x7000_0000_1000, 0, 1).is_err());
+        assert!(
+            bridge
+                .grant_silk_scanout_view(0x7000_0000_1000, 0, 1)
+                .is_err()
+        );
     }
 }

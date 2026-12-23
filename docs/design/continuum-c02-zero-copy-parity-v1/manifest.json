@@ -1,0 +1,95 @@
+{
+  "evidence_files": [
+    {
+      "bytes": 145630,
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/receipt.json",
+      "sha256": "b4e26ddca68b8bf7a6987413bda671d45922065570922d036d1708b46fa5adfa"
+    },
+    {
+      "bytes": 30999,
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/capture-zero-copy-default.png",
+      "sha256": "ee8ffaf9fdba503004af5e0c5f6682c90cffdda32153beda6cfa63349b0af155"
+    },
+    {
+      "bytes": 45224,
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/capture-blocking-default.png",
+      "sha256": "c43ea4426ebeba5be3a1858cafb868ce4f0d843fb1d2fb69fdb51fb3abbca4b1"
+    },
+    {
+      "bytes": 30999,
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/capture-zero-copy-shared.png",
+      "sha256": "ee8ffaf9fdba503004af5e0c5f6682c90cffdda32153beda6cfa63349b0af155"
+    },
+    {
+      "bytes": 30999,
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/capture-blocking-shared.png",
+      "sha256": "ee8ffaf9fdba503004af5e0c5f6682c90cffdda32153beda6cfa63349b0af155"
+    },
+    {
+      "bytes": 2098,
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/off-zero-copy-default.png",
+      "sha256": "09d0d71c32447d3007b68d6ff5e4788b8cb191e2378a2cd27fce5c801beb2699"
+    },
+    {
+      "bytes": 27995,
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/off-blocking-default.png",
+      "sha256": "b1537a7a2583f40fa37b710050bbaaa3f1d61f2a79cca8031e236fe96d84319c"
+    },
+    {
+      "bytes": 33926,
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/diff-default-zero-copy-vs-blocking.png",
+      "sha256": "0a988399c61189ebfc6c8206edd6916ab5a047542ae3ff1074935f7426fd5de6"
+    },
+    {
+      "bytes": 1222,
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/diff-shared-zero-copy-vs-blocking.png",
+      "sha256": "988e3564e35f5496b6b2f63be180adb727bd896486ef80ce0bc2e0beeca629f3"
+    },
+    {
+      "bytes": 33926,
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/diff-blocking-default-vs-shared.png",
+      "sha256": "0a988399c61189ebfc6c8206edd6916ab5a047542ae3ff1074935f7426fd5de6"
+    },
+    {
+      "bytes": 17665,
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/diff-zero-copy-off-vs-capture.png",
+      "sha256": "486ed658875f2264c960dab74d8675ef6466f6fc25a92d2ae3d13155453ce419"
+    },
+    {
+      "bytes": 22073,
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/README.md",
+      "sha256": "407f1335f43b4574eec6680239d233c3d5774b03af4f6ff5e272ff5a9bd2cbc0"
+    }
+  ],
+  "linked_inputs": [
+    {
+      "bytes": 1744,
+      "path": "docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+      "sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e"
+    }
+  ],
+  "schema": "continuum.c02-zero-copy-parity-manifest/v1",
+  "slice": "Wave M G4q \u2014 C-02 zero-copy vs BlockingCapture content parity",
+  "source_files": [
+    {
+      "bytes": 389955,
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "sha256": "290f2bda8ec67ffeee9632fd8a05a5c30d0cf9dcb738f10bdc37b9770839db44"
+    },
+    {
+      "bytes": 20449,
+      "path": "crates/foreplay-render/src/zero_copy_viewport.rs",
+      "sha256": "668f3dde8c55e9138af889e09c168cd04fd96746f38af19182704f3acb2b737d"
+    },
+    {
+      "bytes": 100597,
+      "path": "crates/foreplay-player/src/runtime.rs",
+      "sha256": "677394e0654da8acad07a738c8d7f6c57de6882a6bbb5ba418432057b08761b8"
+    },
+    {
+      "bytes": 64265,
+      "path": "crates/foreplay-player/src/bin/continuum_c02_zero_copy_parity_proof.rs",
+      "sha256": "0fff2306f616503cc713a645f807c371749f39caeb69bd66e9d4542711cb2873"
+    }
+  ]
+}

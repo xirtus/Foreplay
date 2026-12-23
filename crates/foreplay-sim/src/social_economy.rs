@@ -50,7 +50,17 @@ macro_rules! define_social_id {
     ($name:ident, $doc:expr) => {
         #[doc = $doc]
         #[derive(
-            Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+            Clone,
+            Copy,
+            Debug,
+            Default,
+            PartialEq,
+            Eq,
+            PartialOrd,
+            Ord,
+            Hash,
+            Serialize,
+            Deserialize,
         )]
         pub struct $name(pub u32);
     };
@@ -104,7 +114,9 @@ pub enum SocialEconomyError {
     InvalidTradeQuantity,
     #[error("vendor {vendor:?} does not stock item {item:?}")]
     ItemNotStocked { vendor: VendorId, item: ItemId },
-    #[error("vendor {vendor:?} has insufficient stock of {item:?} (need {needed}, have {available})")]
+    #[error(
+        "vendor {vendor:?} has insufficient stock of {item:?} (need {needed}, have {available})"
+    )]
     InsufficientVendorStock {
         vendor: VendorId,
         item: ItemId,
@@ -558,7 +570,11 @@ impl QuestJournal {
     }
 
     /// Increments matching `Discovery` objectives across all active quests.
-    pub fn record_discovery(&mut self, catalog: &QuestCatalog, target: TargetId) -> Vec<QuestEvent> {
+    pub fn record_discovery(
+        &mut self,
+        catalog: &QuestCatalog,
+        target: TargetId,
+    ) -> Vec<QuestEvent> {
         self.advance_matching(catalog, ObjectiveKind::Discovery { target }, 1)
     }
 
@@ -573,7 +589,11 @@ impl QuestJournal {
         if quantity == 0 {
             return Vec::new();
         }
-        self.advance_matching(catalog, ObjectiveKind::Delivery { item, recipient }, quantity)
+        self.advance_matching(
+            catalog,
+            ObjectiveKind::Delivery { item, recipient },
+            quantity,
+        )
     }
 
     /// Increments matching `Kill` objectives across all active quests.
@@ -776,7 +796,9 @@ pub fn step_quest_commands(
             continue;
         };
         let emitted = match cmd {
-            QuestCmd::Accept { quest, .. } => journal.accept_quest(&catalog, quest).unwrap_or_default(),
+            QuestCmd::Accept { quest, .. } => {
+                journal.accept_quest(&catalog, quest).unwrap_or_default()
+            }
             QuestCmd::RecordDiscovery { target, .. } => journal.record_discovery(&catalog, target),
             QuestCmd::RecordDelivery {
                 item,
@@ -819,11 +841,7 @@ impl DialogueGate {
     /// Evaluates whether all gate predicates are satisfied.
     #[must_use]
     pub fn is_satisfied(&self, ctx: &DialogueEvalContext<'_>) -> bool {
-        if !self
-            .required_flags
-            .iter()
-            .all(|&f| ctx.journal.has_flag(f))
-        {
+        if !self.required_flags.iter().all(|&f| ctx.journal.has_flag(f)) {
             return false;
         }
         if self
@@ -1220,7 +1238,11 @@ impl ResaleRounding {
 
 /// Computes exact integer resale unit price using basis points and [`ResaleRounding`].
 #[must_use]
-pub fn compute_resale_unit_price(base_price: u64, resale_bps: u32, rounding: ResaleRounding) -> u64 {
+pub fn compute_resale_unit_price(
+    base_price: u64,
+    resale_bps: u32,
+    rounding: ResaleRounding,
+) -> u64 {
     let numer = u128::from(base_price) * u128::from(resale_bps);
     let denom = u128::from(BASIS_POINTS_DENOM);
     let rounded = match rounding {
@@ -1606,7 +1628,9 @@ pub fn step_vendor_restock_system(
 // ============================================================================
 
 /// Discrete standing tier between two factions.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub enum AffiliationStanding {
     Hostile,
     #[default]
@@ -1666,11 +1690,7 @@ impl FactionMatrix {
         if let Some(&s) = self.scores.get(&(observer, target)) {
             return s;
         }
-        if observer == target {
-            100
-        } else {
-            0
-        }
+        if observer == target { 100 } else { 0 }
     }
 
     /// Returns the discrete [`AffiliationStanding`] from `observer` toward `target`.
@@ -1694,7 +1714,8 @@ impl FactionMatrix {
 
     /// Sets a directed standing score clamped to `[-100, 100]`.
     pub fn set_score(&mut self, observer: FactionId, target: FactionId, score: i32) {
-        self.scores.insert((observer, target), score.clamp(-100, 100));
+        self.scores
+            .insert((observer, target), score.clamp(-100, 100));
     }
 
     /// Sets a symmetric standing score for both `(a, b)` and `(b, a)`.
@@ -1748,7 +1769,9 @@ impl FactionMatrix {
 }
 
 /// AI alertness escalation tier.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub enum AlertnessTier {
     #[default]
     Unaware,
@@ -2129,10 +2152,8 @@ pub fn step_perception_8hz_system(
     if clock.tick == 0 || !clock.tick.is_multiple_of(PERCEPTION_CADENCE_TICKS) {
         return;
     }
-    let mut ordered: Vec<(StableSimId, PerceptionConfig)> = observers
-        .iter()
-        .map(|(id, cfg, _)| (*id, *cfg))
-        .collect();
+    let mut ordered: Vec<(StableSimId, PerceptionConfig)> =
+        observers.iter().map(|(id, cfg, _)| (*id, *cfg)).collect();
     ordered.sort_by_key(|(id, _)| *id);
 
     for (observer_id, cfg) in ordered {
@@ -2403,7 +2424,9 @@ mod tests {
                 &mut tiny_inv,
                 &item_catalog
             ),
-            Err(SocialEconomyError::Inventory(SimError::WeightExceeded { .. }))
+            Err(SocialEconomyError::Inventory(
+                SimError::WeightExceeded { .. }
+            ))
         ));
         assert_eq!(wallet.currency, 10);
         assert_eq!(wallet.experience, 0);
@@ -2477,7 +2500,9 @@ mod tests {
                         },
                         effects: vec![
                             DialogueEffect::GrantCurrency { amount: 75 },
-                            DialogueEffect::OpenVendor { vendor: VendorId(9) },
+                            DialogueEffect::OpenVendor {
+                                vendor: VendorId(9),
+                            },
                         ],
                         next_node: None,
                     },
@@ -2534,7 +2559,9 @@ mod tests {
                 inventory: &inv,
                 factions: &mut factions,
             };
-            session.start(&dialogue_catalog, DialogueId(5), &mut ctx).unwrap();
+            session
+                .start(&dialogue_catalog, DialogueId(5), &mut ctx)
+                .unwrap();
             // Option 1 requires Allied standing with Faction 2, so only Option 2 is available.
             assert_eq!(
                 session.available_options(&dialogue_catalog, &ctx.as_eval()),
@@ -2579,7 +2606,14 @@ mod tests {
 
         // Overdraft refusal: 3 * 15 = 45 > 40 -> rejected with zero side effects.
         assert_eq!(
-            execute_buy(&mut vendor, &mut wallet, &mut inv, &item_catalog, ItemId(1), 3),
+            execute_buy(
+                &mut vendor,
+                &mut wallet,
+                &mut inv,
+                &item_catalog,
+                ItemId(1),
+                3
+            ),
             Err(SocialEconomyError::InsufficientCurrency {
                 needed: 45,
                 available: 40,
@@ -2590,8 +2624,15 @@ mod tests {
         assert_eq!(inv.count(ItemId(1)), 0);
 
         // Valid buy: 2 * 15 = 30.
-        let buy = execute_buy(&mut vendor, &mut wallet, &mut inv, &item_catalog, ItemId(1), 2)
-            .unwrap();
+        let buy = execute_buy(
+            &mut vendor,
+            &mut wallet,
+            &mut inv,
+            &item_catalog,
+            ItemId(1),
+            2,
+        )
+        .unwrap();
         assert_eq!(buy.total_price, 30);
         assert_eq!(wallet.currency, 10);
         assert_eq!(vendor.vendor_currency, 530);
@@ -2599,9 +2640,18 @@ mod tests {
         assert_eq!(vendor.stock[&ItemId(1)].ticks_until_restock, 120);
 
         // Resale rounding check: 15 * 3333 / 10000 = 4.9995 -> HalfUp = 5, Floor = 4, Ceil = 5.
-        assert_eq!(compute_resale_unit_price(15, 3_333, ResaleRounding::HalfUp), 5);
-        assert_eq!(compute_resale_unit_price(15, 3_333, ResaleRounding::Floor), 4);
-        assert_eq!(compute_resale_unit_price(15, 3_333, ResaleRounding::Ceil), 5);
+        assert_eq!(
+            compute_resale_unit_price(15, 3_333, ResaleRounding::HalfUp),
+            5
+        );
+        assert_eq!(
+            compute_resale_unit_price(15, 3_333, ResaleRounding::Floor),
+            4
+        );
+        assert_eq!(
+            compute_resale_unit_price(15, 3_333, ResaleRounding::Ceil),
+            5
+        );
 
         let sell = execute_sell(
             &mut vendor,
@@ -2643,7 +2693,11 @@ mod tests {
         let guard_faction = FactionId(1);
         let bandit_faction = FactionId(2);
         let ally_faction = FactionId(3);
-        factions.set_standing_symmetric(guard_faction, bandit_faction, AffiliationStanding::Hostile);
+        factions.set_standing_symmetric(
+            guard_faction,
+            bandit_faction,
+            AffiliationStanding::Hostile,
+        );
         factions.set_standing_symmetric(guard_faction, ally_faction, AffiliationStanding::Allied);
 
         let config = PerceptionConfig {
@@ -2679,7 +2733,9 @@ mod tests {
 
         // Ticks 1..=14 must NOT evaluate (strict 8 Hz = 15-tick cadence).
         for tick in 1..15 {
-            assert!(step_perception_8hz(tick, observer_id, &config, &mut mem, &factions).is_empty());
+            assert!(
+                step_perception_8hz(tick, observer_id, &config, &mut mem, &factions).is_empty()
+            );
         }
         assert_eq!(mem.alertness, AlertnessTier::Unaware);
 
@@ -2735,10 +2791,9 @@ mod tests {
         let mut saw_lost = false;
         for step in 5..=10 {
             let events = step_perception_8hz(step * 15, observer_id, &config, &mut mem, &factions);
-            if events
-                .iter()
-                .any(|e| matches!(e, PerceptionEvent::TargetLost { target, .. } if *target == bandit_id))
-            {
+            if events.iter().any(
+                |e| matches!(e, PerceptionEvent::TargetLost { target, .. } if *target == bandit_id),
+            ) {
                 saw_lost = true;
             }
         }
@@ -2774,7 +2829,10 @@ mod tests {
         });
         step_perception_8hz(30, StableSimId(1), &config, &mut mem, &factions);
         assert_eq!(mem.alertness, AlertnessTier::Suspicious);
-        assert_eq!(mem.last_known_position(StableSimId(5)), Some([0.0, 0.0, -5.0]));
+        assert_eq!(
+            mem.last_known_position(StableSimId(5)),
+            Some([0.0, 0.0, -5.0])
+        );
     }
 
     #[test]
@@ -2844,7 +2902,15 @@ mod tests {
                 restock_interval_ticks: 60,
                 ticks_until_restock: 0,
             });
-            execute_buy(&mut vendor, &mut wallet, &mut inv, &item_catalog, ItemId(1), 2).unwrap();
+            execute_buy(
+                &mut vendor,
+                &mut wallet,
+                &mut inv,
+                &item_catalog,
+                ItemId(1),
+                2,
+            )
+            .unwrap();
             step_vendor_restock(&mut vendor, 60);
 
             let mut mem = PerceptionMemory::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], FactionId(1));

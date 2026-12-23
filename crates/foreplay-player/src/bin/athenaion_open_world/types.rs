@@ -60,7 +60,14 @@ pub struct WorldVertex {
 
 impl WorldVertex {
     #[inline]
-    pub fn new(pos: [f32; 3], normal: [f32; 3], rgb: [f32; 3], mat_id: u32, ao: f32, seed: f32) -> Self {
+    pub fn new(
+        pos: [f32; 3],
+        normal: [f32; 3],
+        rgb: [f32; 3],
+        mat_id: u32,
+        ao: f32,
+        seed: f32,
+    ) -> Self {
         Self {
             pos,
             ao,

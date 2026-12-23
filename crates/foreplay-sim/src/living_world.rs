@@ -1194,15 +1194,15 @@ impl BiomeEcology {
             biomass_min_fp: 50 * FP_SCALE,
             herbivore_min_fp: 5 * FP_SCALE,
             predator_min_fp: 2 * FP_SCALE,
-            plant_growth_rate_fp: 2_000,    // 0.0020 / hr
+            plant_growth_rate_fp: 2_000, // 0.0020 / hr
             grazing_half_sat_fp: 250 * FP_SCALE,
-            max_grazing_rate_fp: 4_000,     // 0.0040 / hr
+            max_grazing_rate_fp: 4_000,       // 0.0040 / hr
             herbivore_efficiency_fp: 350_000, // 0.35
-            herbivore_mortality_fp: 800,    // 0.0008 / hr
+            herbivore_mortality_fp: 800,      // 0.0008 / hr
             predation_half_sat_fp: 80 * FP_SCALE,
-            max_predation_rate_fp: 3_000,   // 0.0030 / hr
+            max_predation_rate_fp: 3_000,    // 0.0030 / hr
             predator_efficiency_fp: 250_000, // 0.25
-            predator_mortality_fp: 450,     // 0.00045 / hr
+            predator_mortality_fp: 450,      // 0.00045 / hr
         }
     }
 
@@ -1210,14 +1210,11 @@ impl BiomeEcology {
     #[must_use]
     pub const fn carrying_capacity_fp(&self, sim_hour: u64) -> i64 {
         let wave = seasonal_wave_fp(sim_hour) as i128;
-        let scale = (FP_SCALE as i128) + (self.seasonal_amplitude_fp as i128 * wave) / (FP_SCALE as i128);
+        let scale =
+            (FP_SCALE as i128) + (self.seasonal_amplitude_fp as i128 * wave) / (FP_SCALE as i128);
         let k = ((self.base_carrying_capacity_fp as i128) * scale) / (FP_SCALE as i128);
         let min_k = self.biomass_min_fp as i128 * 2;
-        if k < min_k {
-            min_k as i64
-        } else {
-            k as i64
-        }
+        if k < min_k { min_k as i64 } else { k as i64 }
     }
 
     /// Evaluates instantaneous hourly derivatives `(dB/dt, dH/dt, dP/dt)` in fixed-point per hour
@@ -1293,8 +1290,12 @@ impl BiomeEcology {
 
     /// Advances the biome by a single continuous hour (1-hour Euler step).
     pub fn step_one_hour(&mut self, sim_hour: u64) {
-        let (db, dh, dp) =
-            self.derivatives_fp(self.biomass_fp, self.herbivores_fp, self.predators_fp, sim_hour);
+        let (db, dh, dp) = self.derivatives_fp(
+            self.biomass_fp,
+            self.herbivores_fp,
+            self.predators_fp,
+            sim_hour,
+        );
         let (b, h, p) = self.clamp_state(
             self.biomass_fp.saturating_add(db),
             self.herbivores_fp.saturating_add(dh),
@@ -1317,8 +1318,12 @@ impl BiomeEcology {
             return;
         }
         let dt = dt_hours as i128;
-        let (db1, dh1, dp1) =
-            self.derivatives_fp(self.biomass_fp, self.herbivores_fp, self.predators_fp, start_hour);
+        let (db1, dh1, dp1) = self.derivatives_fp(
+            self.biomass_fp,
+            self.herbivores_fp,
+            self.predators_fp,
+            start_hour,
+        );
 
         let mid_b = (self.biomass_fp as i128 + (db1 as i128 * dt) / 2) as i64;
         let mid_h = (self.herbivores_fp as i128 + (dh1 as i128 * dt) / 2) as i64;
@@ -1815,9 +1820,7 @@ impl BiomeFieldCell {
             - (200_000 * h) / s
             - (((150_000 * h) / s) * h) / s
             - predation;
-        let dp = (480_000 * predation) / s
-            - (150_000 * p) / s
-            - (((200_000 * p) / s) * p) / s;
+        let dp = (480_000 * predation) / s - (150_000 * p) / s - (((200_000 * p) / s) * p) / s;
 
         // Soil fertility litterfall restoration minus heavy-grazing depletion.
         let mut target_soil = 450_000 + (300_000 * g) / s + (450_000 * c) / s;
@@ -2198,10 +2201,10 @@ impl BuildingEpochState {
             renovation_count: 0,
             abandoned: false,
             ruined: false,
-            occupied_decay_yr_fp: 25_000,    // 2.5% / yr
-            abandoned_decay_yr_fp: 55_000,   // 5.5% / yr
+            occupied_decay_yr_fp: 25_000,     // 2.5% / yr
+            abandoned_decay_yr_fp: 55_000,    // 5.5% / yr
             renovation_threshold_fp: 550_000, // 0.55
-            ruin_threshold_fp: 150_000,      // 0.15
+            ruin_threshold_fp: 150_000,       // 0.15
             last_transition_hour: 0,
         }
     }
@@ -2406,9 +2409,8 @@ impl LivingWorldSim {
                 .initial_money_supply
                 .saturating_sub(prev.total_coins());
             for i in 0..MACRO_COMMODITY_COUNT {
-                self.economy_ledger.initial_stockpiles[i] = self.economy_ledger.initial_stockpiles
-                    [i]
-                    .saturating_sub(prev.stockpiles[i]);
+                self.economy_ledger.initial_stockpiles[i] =
+                    self.economy_ledger.initial_stockpiles[i].saturating_sub(prev.stockpiles[i]);
             }
         }
         self.economy_ledger.initial_money_supply = self
@@ -2416,8 +2418,8 @@ impl LivingWorldSim {
             .initial_money_supply
             .saturating_add(econ.total_coins());
         for i in 0..MACRO_COMMODITY_COUNT {
-            self.economy_ledger.initial_stockpiles[i] = self.economy_ledger.initial_stockpiles[i]
-                .saturating_add(econ.stockpiles[i]);
+            self.economy_ledger.initial_stockpiles[i] =
+                self.economy_ledger.initial_stockpiles[i].saturating_add(econ.stockpiles[i]);
         }
         self.cohort_economies.insert(econ.cohort_id, econ);
     }
@@ -2728,19 +2730,20 @@ impl LivingWorldSim {
             }
         }
 
-        let rec = match self
-            .identity
-            .allocate_tier1(cohort_id, ParentLineage::default(), birth_hour)
-        {
-            Ok(r) => r,
-            Err(e) => {
-                // Roll back cohort decrement on cap failure.
-                if let Some(cohort) = self.identity.cohort_mut(cohort_id) {
-                    cohort.adults = cohort.adults.saturating_add(1);
+        let rec =
+            match self
+                .identity
+                .allocate_tier1(cohort_id, ParentLineage::default(), birth_hour)
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    // Roll back cohort decrement on cap failure.
+                    if let Some(cohort) = self.identity.cohort_mut(cohort_id) {
+                        cohort.adults = cohort.adults.saturating_add(1);
+                    }
+                    return Err(e);
                 }
-                return Err(e);
-            }
-        };
+            };
 
         let genome = if self.identity.max_tier2_genomes() > 0
             && self.identity.tier2_count() < self.identity.max_tier2_genomes()
@@ -2974,8 +2977,9 @@ impl LivingWorldSim {
                     let boundary_hour = epoch.saturating_mul(DISTURBANCE_EPOCH_HOURS);
                     let seg_hours = boundary_hour.saturating_sub(cur_hour);
                     if seg_hours > 0 {
-                        let seg_yr_fp =
-                            ((seg_hours as i128 * FP_SCALE as i128) / HOURS_PER_YEAR as i128) as i64;
+                        let seg_yr_fp = ((seg_hours as i128 * FP_SCALE as i128)
+                            / HOURS_PER_YEAR as i128)
+                            as i64;
                         self.biome_grid.step_years_fp(seg_yr_fp);
                     }
                     let triggered = self.biome_grid.evaluate_seeded_disturbances(
@@ -3047,10 +3051,10 @@ impl LivingWorldSim {
             let timber_yield_factor = 600_000 + fp_mul(700_000, mean_canopy_fp);
 
             let prod_rates_per_adult_yr_fp: [i64; MACRO_COMMODITY_COUNT] = [
-                fp_mul(2_200_000, food_yield_factor),   // Food
-                fp_mul(650_000, timber_yield_factor),   // Timber
-                450_000,                                // Stone
-                550_000,                                // Goods
+                fp_mul(2_200_000, food_yield_factor), // Food
+                fp_mul(650_000, timber_yield_factor), // Timber
+                450_000,                              // Stone
+                550_000,                              // Goods
             ];
             let cons_rates_per_capita_yr_fp: [i64; MACRO_COMMODITY_COUNT] = [
                 1_200_000, // Food
@@ -3106,9 +3110,10 @@ impl LivingWorldSim {
             econ.treasury -= wages;
             econ.household_wealth = econ.household_wealth.saturating_add(wages);
 
-            let tax_and_market = (((econ.household_wealth as i128) * 140_000 * (dt_years_fp as i128))
-                / ((FP_SCALE as i128) * (FP_SCALE as i128)))
-                .max(0) as u64;
+            let tax_and_market =
+                (((econ.household_wealth as i128) * 140_000 * (dt_years_fp as i128))
+                    / ((FP_SCALE as i128) * (FP_SCALE as i128)))
+                    .max(0) as u64;
             let taxes = tax_and_market.min(econ.household_wealth);
             econ.household_wealth -= taxes;
             econ.treasury = econ.treasury.saturating_add(taxes);
@@ -3131,7 +3136,8 @@ impl LivingWorldSim {
             }
 
             // --- C. Age-structured demography (births, aging, mortality) ---
-            let food_adequacy_fp = if econ.stockpiles[MacroCommodity::Food as usize] > total_pop / 4 {
+            let food_adequacy_fp = if econ.stockpiles[MacroCommodity::Food as usize] > total_pop / 4
+            {
                 FP_SCALE
             } else if econ.stockpiles[MacroCommodity::Food as usize] > 0 {
                 700_000
@@ -3151,7 +3157,10 @@ impl LivingWorldSim {
                 dt_years_fp,
             );
             let maturations_fp = fp_mul(
-                fp_mul((cohort.juveniles as i64) * FP_SCALE, econ.juvenile_maturation_yr_fp),
+                fp_mul(
+                    (cohort.juveniles as i64) * FP_SCALE,
+                    econ.juvenile_maturation_yr_fp,
+                ),
                 dt_years_fp,
             );
             let agings_fp = fp_mul(
@@ -3235,7 +3244,8 @@ impl LivingWorldSim {
                 let excess = (cohort.total_population() - max_pop) as u32;
                 let trimmed = excess.min(cohort.adults.saturating_sub(econ.population_floor));
                 cohort.adults -= trimmed;
-                econ.total_migrants_out = econ.total_migrants_out.saturating_add(u64::from(trimmed));
+                econ.total_migrants_out =
+                    econ.total_migrants_out.saturating_add(u64::from(trimmed));
             }
 
             if let Some(target_cohort) = self.identity.cohort_mut(cid) {
@@ -3267,11 +3277,7 @@ impl LivingWorldSim {
                 && src_id != dst_id
                 && src_p - dst_p > 150_000
             {
-                let src_adults = self
-                    .identity
-                    .cohort(src_id)
-                    .map(|c| c.adults)
-                    .unwrap_or(0);
+                let src_adults = self.identity.cohort(src_id).map(|c| c.adults).unwrap_or(0);
                 let src_floor = self
                     .cohort_economies
                     .get(&src_id)
@@ -3294,7 +3300,8 @@ impl LivingWorldSim {
                             se.total_migrants_out.saturating_add(u64::from(moved));
                     }
                     if let Some(de) = self.cohort_economies.get_mut(&dst_id) {
-                        de.total_migrants_in = de.total_migrants_in.saturating_add(u64::from(moved));
+                        de.total_migrants_in =
+                            de.total_migrants_in.saturating_add(u64::from(moved));
                     }
                 }
             }
@@ -3318,9 +3325,8 @@ impl LivingWorldSim {
                         se.treasury = se.treasury.saturating_add(price);
                     }
                     if let Some(be) = self.cohort_economies.get_mut(&buyer_id) {
-                        be.stockpiles[MacroCommodity::Food as usize] = be.stockpiles
-                            [MacroCommodity::Food as usize]
-                            .saturating_add(qty);
+                        be.stockpiles[MacroCommodity::Food as usize] =
+                            be.stockpiles[MacroCommodity::Food as usize].saturating_add(qty);
                         be.treasury -= price;
                     }
                     self.economy_ledger.total_traded[MacroCommodity::Food as usize] =
@@ -3415,10 +3421,8 @@ impl LivingWorldSim {
                         if let Some(econ) = self.cohort_economies.get_mut(&b.cohort_id) {
                             let cost = RENOVATION_COIN_COST * 2;
                             econ.treasury -= cost;
-                            self.economy_ledger.clearing_pool_coins = self
-                                .economy_ledger
-                                .clearing_pool_coins
-                                .saturating_add(cost);
+                            self.economy_ledger.clearing_pool_coins =
+                                self.economy_ledger.clearing_pool_coins.saturating_add(cost);
                             econ.stockpiles[MacroCommodity::Timber as usize] -=
                                 RENOVATION_TIMBER_COST;
                             econ.stockpiles[MacroCommodity::Stone as usize] -=
@@ -3588,7 +3592,9 @@ mod tests {
     fn explicit_parent_lineage_heredity() {
         let mut reg = IdentityRegistry::new(
             0xabcd_ef01_2345_6789,
-            IdentityFidelity::PromotedLineages { max_dna_records: 16 },
+            IdentityFidelity::PromotedLineages {
+                max_dna_records: 16,
+            },
             16,
         );
         reg.register_cohort(Tier0Cohort::new(1, 1, 1, 50, 200, 30));
@@ -3683,7 +3689,9 @@ mod tests {
         fn make_sim() -> LivingWorldSim {
             let mut sim = LivingWorldSim::new(
                 0x2026_0014_0001_0001,
-                IdentityFidelity::PromotedLineages { max_dna_records: 32 },
+                IdentityFidelity::PromotedLineages {
+                    max_dna_records: 32,
+                },
                 128,
             );
             sim.register_biome(BiomeEcology::temperate_default(1));
@@ -3701,7 +3709,13 @@ mod tests {
                     predator_delta_fp: 0,
                 },
             );
-            sim.schedule_des_event(1_440, DesEventKind::CohortBirthWave { cohort_id: 1, count: 45 });
+            sim.schedule_des_event(
+                1_440,
+                DesEventKind::CohortBirthWave {
+                    cohort_id: 1,
+                    count: 45,
+                },
+            );
             sim.schedule_des_event(2_160, DesEventKind::SeasonalShift { season: 2 });
             sim
         }
@@ -3769,7 +3783,9 @@ mod tests {
         fn run_once() -> u64 {
             let mut sim = LivingWorldSim::new(
                 0x501a_1234_9876_fedc,
-                IdentityFidelity::PromotedLineages { max_dna_records: 16 },
+                IdentityFidelity::PromotedLineages {
+                    max_dna_records: 16,
+                },
                 64,
             );
             sim.register_biome(BiomeEcology::temperate_default(1));
@@ -3823,9 +3839,27 @@ mod tests {
         assert_eq!(clock.macro_hour, 1);
 
         let mut q = DesEventQueue::new();
-        let seq_a = q.schedule(10, DesEventKind::Custom { tag: 1, payload: 100 });
-        let seq_b = q.schedule(10, DesEventKind::Custom { tag: 2, payload: 200 });
-        let seq_c = q.schedule(5, DesEventKind::Custom { tag: 3, payload: 300 });
+        let seq_a = q.schedule(
+            10,
+            DesEventKind::Custom {
+                tag: 1,
+                payload: 100,
+            },
+        );
+        let seq_b = q.schedule(
+            10,
+            DesEventKind::Custom {
+                tag: 2,
+                payload: 200,
+            },
+        );
+        let seq_c = q.schedule(
+            5,
+            DesEventKind::Custom {
+                tag: 3,
+                payload: 300,
+            },
+        );
         assert_eq!((seq_a, seq_b, seq_c), (0, 1, 2));
 
         let drained = q.drain_due(10);
@@ -3839,7 +3873,9 @@ mod tests {
     fn headless_throughput_benchmark_exceeds_10k_ticks_per_sec() {
         let mut sim = LivingWorldSim::new(
             0xbeac_0000_0001_0001,
-            IdentityFidelity::PromotedLineages { max_dna_records: 64 },
+            IdentityFidelity::PromotedLineages {
+                max_dna_records: 64,
+            },
             512,
         );
         for b in 0..8u32 {
@@ -3848,7 +3884,13 @@ mod tests {
                 .register_cohort(Tier0Cohort::new(b, b, b % 4, 100, 1_000, 120));
         }
         for h in (1..=24u64).step_by(2) {
-            sim.schedule_des_event(h, DesEventKind::CohortBirthWave { cohort_id: 0, count: 2 });
+            sim.schedule_des_event(
+                h,
+                DesEventKind::CohortBirthWave {
+                    cohort_id: 0,
+                    count: 2,
+                },
+            );
         }
 
         const TICKS: u64 = 50_000;
@@ -3878,7 +3920,9 @@ mod tests {
     fn make_m3_macro_world(seed: u64) -> LivingWorldSim {
         let mut sim = LivingWorldSim::new(
             seed,
-            IdentityFidelity::PromotedLineages { max_dna_records: 32 },
+            IdentityFidelity::PromotedLineages {
+                max_dna_records: 32,
+            },
             256,
         );
         sim.register_biome(BiomeEcology::temperate_default(1));
@@ -4015,7 +4059,10 @@ mod tests {
         }
         assert!(total_births > 100, "expected births over 100 years");
         assert!(total_deaths > 100, "expected mortality over 100 years");
-        assert!(total_migrants > 0, "expected inter-cohort migration over 100 years");
+        assert!(
+            total_migrants > 0,
+            "expected inter-cohort migration over 100 years"
+        );
 
         // Verify legacy biomes & scalar field cells are finite, positive, and non-collapsed.
         for bid in [1u32, 2u32] {
@@ -4025,8 +4072,12 @@ mod tests {
             assert!(b.predators_fp >= b.predator_min_fp);
         }
         for cell in sim.biome_grid().cells() {
-            assert!(cell.grass_biomass().is_finite() && cell.grass_biomass_fp >= FIELD_MIN_GRASS_FP);
-            assert!(cell.forest_canopy().is_finite() && cell.forest_canopy_fp >= FIELD_MIN_CANOPY_FP);
+            assert!(
+                cell.grass_biomass().is_finite() && cell.grass_biomass_fp >= FIELD_MIN_GRASS_FP
+            );
+            assert!(
+                cell.forest_canopy().is_finite() && cell.forest_canopy_fp >= FIELD_MIN_CANOPY_FP
+            );
             assert!(
                 cell.herbivore_density().is_finite()
                     && cell.herbivore_density_fp >= FIELD_MIN_HERBIVORE_FP
@@ -4035,7 +4086,9 @@ mod tests {
                 cell.predator_density().is_finite()
                     && cell.predator_density_fp >= FIELD_MIN_PREDATOR_FP
             );
-            assert!(cell.soil_fertility().is_finite() && cell.soil_fertility_fp >= FIELD_MIN_SOIL_FP);
+            assert!(
+                cell.soil_fertility().is_finite() && cell.soil_fertility_fp >= FIELD_MIN_SOIL_FP
+            );
         }
     }
 
@@ -4044,7 +4097,10 @@ mod tests {
         // 1. Pure natural succession on a fresh grassland grid (no disturbance):
         //    Grassland -> Shrubland -> YoungForest/OldGrowthForest over 40 years.
         let mut pure_grid = BiomeScalarGrid::new_grassland(2, 2);
-        assert_eq!(pure_grid.get(0, 0).unwrap().succession_stage(), SuccessionStage::Grassland);
+        assert_eq!(
+            pure_grid.get(0, 0).unwrap().succession_stage(),
+            SuccessionStage::Grassland
+        );
         pure_grid.step_years_fp(15 * FP_SCALE);
         assert!(
             pure_grid.get(0, 0).unwrap().succession_stage() >= SuccessionStage::Shrubland,
@@ -4057,11 +4113,7 @@ mod tests {
         );
 
         // 2. Full 100-year simulation with seeded Wildfire/Drought/Flood disturbances.
-        let mut sim = LivingWorldSim::new(
-            0xec01_061c_1000_0001,
-            IdentityFidelity::SeedOnly,
-            16,
-        );
+        let mut sim = LivingWorldSim::new(0xec01_061c_1000_0001, IdentityFidelity::SeedOnly, 16);
         sim.set_biome_grid(BiomeScalarGrid::new_mixed(4, 4));
         let report = sim.skip_years(100);
 
@@ -4077,7 +4129,10 @@ mod tests {
                 break;
             }
         }
-        assert!(saw_wildfire_reset, "expected at least one wildfire disturbance in 100 years");
+        assert!(
+            saw_wildfire_reset,
+            "expected at least one wildfire disturbance in 100 years"
+        );
 
         // Zero extinction collapse across all 16 cells after 100 years of disturbances.
         for cell in sim.biome_grid().cells() {
@@ -4096,11 +4151,7 @@ mod tests {
 
     #[test]
     fn building_aging_renovation_ruin_and_sparse_diff_compactness() {
-        let mut sim = LivingWorldSim::new(
-            0xb01d_0000_2026_0001,
-            IdentityFidelity::SeedOnly,
-            16,
-        );
+        let mut sim = LivingWorldSim::new(0xb01d_0000_2026_0001, IdentityFidelity::SeedOnly, 16);
         sim.fund_economy_clearing_pool(20_000);
 
         // Cohort 1: prosperous settlement that maintains & renovates its buildings.
@@ -4141,8 +4192,14 @@ mod tests {
 
         // Unmaintained outpost building became abandoned and collapsed into ruin.
         let ruin = sim.building(999).unwrap();
-        assert!(ruin.abandoned, "bankrupt outpost building must be abandoned");
-        assert!(ruin.ruined, "abandoned building must collapse to ruin over 100y");
+        assert!(
+            ruin.abandoned,
+            "bankrupt outpost building must be abandoned"
+        );
+        assert!(
+            ruin.ruined,
+            "abandoned building must collapse to ruin over 100y"
+        );
         assert!(ruin.structural_condition_fp <= ruin.ruin_threshold_fp);
 
         // Sparse diff compactness: far fewer entries than dense per-year history (21 * 100 = 2100).
@@ -4183,7 +4240,10 @@ mod tests {
         assert!(r_fine.money_conserved && r_coarse.money_conserved);
         assert!(r_fine.items_conserved && r_coarse.items_conserved);
         // Epoch-aligned disturbances fire identically across both step sizes.
-        assert_eq!(r_fine.disturbances_triggered, r_coarse.disturbances_triggered);
+        assert_eq!(
+            r_fine.disturbances_triggered,
+            r_coarse.disturbances_triggered
+        );
 
         let fine_grass = fine.biome_grid().mean_grass_biomass_fp();
         let coarse_grass = coarse.biome_grid().mean_grass_biomass_fp();

@@ -1,0 +1,50 @@
+{
+  "format_version": 1,
+  "asset_id": "tessera.geometry.beech_budget.v1",
+  "source_revision": "tessera-gpu-first-slice-v1",
+  "seed": 1337,
+  "units": {
+    "length": "m",
+    "screen": "px"
+  },
+  "owner": "tessera",
+  "fallback": "source_lod0_mesh",
+  "capabilities": [
+    "cluster_dag_v1",
+    "packed_cluster_codec_v1",
+    "compressed_visbuf_v1",
+    "virtual_geometry_streaming_v1",
+    "meshlet_lod_selection_v1"
+  ],
+  "source": {
+    "source_asset": "rainline/data/beech-2.glb",
+    "triangle_count": 5708,
+    "vertex_count": 5708
+  },
+  "cluster_build": {
+    "max_tris_per_cluster": 128,
+    "max_verts_per_cluster": 128,
+    "max_lod_levels": 4,
+    "group_size": 4
+  },
+  "encode": {
+    "vertex_profile": "full_12b",
+    "global_grid_snap_m": null
+  },
+  "lod": {
+    "full_meshlet_min_px": 128.0,
+    "coarse_meshlet_min_px": 36.0,
+    "impostor_min_px": 1.0
+  },
+  "vram": {
+    "max_vram_bytes": 268435456,
+    "page_size_bytes": 131072,
+    "virtual_geometry_bytes": 21474836480
+  },
+  "budget": {
+    "max_visible_triangles": 5708,
+    "max_resident_clusters": 2048,
+    "max_draws_per_frame": 2,
+    "target_frame_time_ms": 16.666668
+  }
+}

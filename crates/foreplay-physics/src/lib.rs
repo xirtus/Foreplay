@@ -5,46 +5,71 @@
 
 pub mod active_ragdoll_locomotion;
 pub mod aerial_armor;
-pub mod chaos_flesh_vehicles_fluids;
+pub mod arbor_physics;
+pub mod avbd;
+pub mod bmx;
+pub mod bspline_cloth;
 pub mod chaos_fracture;
 pub mod character_controller;
 pub mod chemistry_recall;
 pub mod conservative;
 pub mod crush_collapse;
-pub mod destruction_cloth_crush;
 pub mod euphoria_ragdoll;
 pub mod expedition;
 pub mod fluid_buoyancy;
 pub mod free_climb_ik;
+pub mod godot_bridge;
 pub mod grab_and_time;
 pub mod ipc;
 pub mod magnus;
 pub mod mover2;
+pub mod neural_deform;
 pub mod parkour_climb;
+pub mod persona_cloth;
 pub mod rapier_backend;
 pub mod server_2d;
 pub mod skate;
 pub mod skate_v2;
 pub mod spinner_drone_ecb;
+pub mod surf;
+pub mod tile_terrain_colliders;
 pub mod traversal;
 pub mod trimesh_convex;
 pub mod vehicle;
 pub mod vehicle_demolition;
+pub mod vehicle_obstacles;
 pub mod xtricky_snow;
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, RwLock};
 use bevy_math::Vec3;
 use foreplay_ir::{NodeId, PhysicsBackend};
+use std::collections::BTreeSet;
+use std::sync::{Arc, RwLock};
 
 pub use aerial_armor::{
     AerialFlightController, FlightEnvironment, FlightFeelSpec, FlightInput, FlightMode,
     FlightTelemetry, TankFeelSpec, TankInput, TankStepOutput, TrackedTankDynamics,
 };
-pub use chaos_flesh_vehicles_fluids::*;
+pub use avbd::{
+    AvbdConfig, AvbdContactConstraint, AvbdContactKind, AvbdDistanceConstraint, AvbdNode,
+    AvbdPinConstraint, AvbdRigidAttachConstraint, AvbdRigidBody, AvbdRigidCollider,
+    AvbdRigidJointConstraint, AvbdStaticPlane, AvbdStepReport, AvbdStiffness, AvbdTetMuscleElement,
+    AvbdWarmStartMode, AvbdWorld,
+};
+pub use bspline_cloth::{
+    BSplineClothPatch, BSplineControlCageExtraction, BSplineRenderMesh, BSplineSurfaceSample,
+    BSplineUpsampleWeight, MicroWrinkleSample, build_open_uniform_knots,
+    eval_basis_derivs_for_degree, eval_cubic_basis_derivs, eval_quadratic_basis_derivs,
+};
 pub use chaos_fracture::{
-    CollapseReceipt, FractureDebrisChunk, StructuralMaterial, StructuralPiece,
-    StructuralStressGraph,
+    BlastChunkNode, BlastPromotionEvent, BlastSolverReport, BlastStressSettings, BlastSupportBond,
+    BlastSupportHierarchy, CollapseReceipt, ConvexPolyhedron, FractureChunkNode,
+    FractureDebrisChunk, ReleasedDebrisIsland, StrainBond, StrainDestructionGraph,
+    StrainImpactReceipt, StructuralMaterial, StructuralPiece, StructuralStressGraph,
+    VoronoiShardCell, slice_aabb_voronoi_cells, slice_convex_hull_voronoi_cells,
+};
+pub use character_controller::{
+    CharacterBody2DController, CharacterBody3DController, KinematicSlideCollision2D,
+    KinematicSlideCollision3D,
 };
 pub use chemistry_recall::{
     CellCoord, ChemistryCell, ChemistryEvent, ChemistryGrid, ChemistryMaterial,
@@ -53,70 +78,158 @@ pub use chemistry_recall::{
     RecallHistoryRing, RecallMode, RecallSample, RecallWorldCoordinator, ThermalUpdraft,
     WeldAssemblyGraph, WeldBodySpec, WeldError, WeldJoint,
 };
-pub use destruction_cloth_crush::*;
-pub use character_controller::{
-    CharacterBody2DController, CharacterBody3DController, KinematicSlideCollision2D,
-    KinematicSlideCollision3D,
+pub use crush_collapse::{
+    CoachworkCrushConfig, CoachworkCrushRig, CoachworkImpactOutcome, CoachworkPanel,
+    CoachworkPanelState, CrushZone, CrushZoneState, PanelLatchState,
 };
+#[allow(deprecated)]
+pub use euphoria_ragdoll::ActiveRagdollController;
 pub use euphoria_ragdoll::{
-    ActiveRagdollController, ActiveRagdollReceipt, BalanceState, LIMB_COUNT, PdMuscleConfig,
-    RagdollLimbId, RagdollLimbState,
+    ActiveRagdollReceipt, BalanceState, ContextualPhysicsBreakController,
+    ContextualPhysicsStepInput, ContextualPhysicsStepOutcome, EntanglementContact, LIMB_COUNT,
+    MultiNpcEntanglementGrab, NpcTorsoCollider, PdMuscleConfig, RagdollLimbId, RagdollLimbState,
+    RapierSdfHit, RapierSdfWorldAdapter,
 };
 pub use fluid_buoyancy::{
-    BuoyancyConfig, BuoyancyPontoon, BuoyancyStepOutcome, DEFAULT_FRESHWATER_DENSITY_KG_M3,
-    DEFAULT_GRAVITY_M_S2, DEFAULT_SEAWATER_DENSITY_KG_M3, FlatFluidSurface, FloatingRigidBody,
-    FluidDomainKind, FluidSample, FluidSurfaceSampler, RigidBuoyancyState, SineWaveFluidSurface,
+    BuoyancyConfig, BuoyancyPontoon, BuoyancyStepOutcome, CausalFluidDragSample,
+    CausalWorldFluidSampler, DEFAULT_FRESHWATER_DENSITY_KG_M3, DEFAULT_GRAVITY_M_S2,
+    DEFAULT_SEAWATER_DENSITY_KG_M3, FlatFluidSurface, FloatingRigidBody, FluidDomainKind,
+    FluidSample, FluidSurfaceSampler, GasStepStats, HydroplaneConfig, NiagaraGasConfig,
+    NiagaraGasGrid3D, RigidBuoyancyState, SineWaveFluidSurface, StormDrainageGrid, StormGrateCell,
     SwimmingConfig, SwimmingInput, SwimmingMode, SwimmingState, SwimmingStepOutcome,
-    evaluate_pontoon_buoyancy, fluidflux_area_in_fluid, map_directional_resistance,
-    sphere_cap_submerged_volume, sphere_push_area, sphere_under_plane_volume, sphere_volume,
-    step_pontoon_buoyancy, step_swimming,
+    TireHydroplaneState, evaluate_causal_fluid_drag, evaluate_pontoon_buoyancy,
+    fluidflux_area_in_fluid, map_directional_resistance, sphere_cap_submerged_volume,
+    sphere_push_area, sphere_under_plane_volume, sphere_volume, step_pontoon_buoyancy,
+    step_swimming,
+};
+pub use godot_bridge::{
+    Area2DZoneBuilder, Area3DZoneBuilder, BonePdMotorConfig, CharacterMotionMode,
+    CharacterMotionReport2D, CharacterSlideCollision2D, CharacterSlideCollision3D,
+    GodotCharacterBody2D, JointLimitTelemetry, PhysicalBoneConfig3D, PhysicalBoneJointConfig3D,
+    PhysicalBoneJointKind, PhysicalBonePose3D, PhysicalBoneSimulator3D, PlatformOnLeave,
+    RagdollJointBackend, RecoveryResult2D, RecoveryResult3D, SoftBendingConstraint, SoftBody3D,
+    SoftBodyParticle3D, SoftDistanceConstraint, SoftTetraConstraint, recover_from_penetration_2d,
+    recover_from_penetration_3d,
 };
 pub use grab_and_time::{
     DisabledRotationAxes, GrabError, GrabHandleFeelSpec, GrabInput, GrabOwnershipToken,
-    GrabReconcileResult, GrabReleaseReason, GrabRotationAxis, GrabStepResult,
-    ReplicatedGrabHandle, ServerGrabArbiter, ServerGrabSnapshot, TimeBubble,
-    TimeDilationController, TimeDilationFeelSpec, TimeEntityConfig, TimeStepSummary,
+    GrabReconcileResult, GrabReleaseReason, GrabRotationAxis, GrabStepResult, ReplicatedGrabHandle,
+    ServerGrabArbiter, ServerGrabSnapshot, TimeBubble, TimeDilationController,
+    TimeDilationFeelSpec, TimeEntityConfig, TimeStepSummary,
 };
 pub use mover2::{
-    forward_from_yaw, yaw_from_xz, ActiveLayeredMove, AnimNextEvalContext, AnimNextEvalOutput,
-    AnimNextTrait, AnimNextTraitStack, GaitBlendWeights, InertialBlendOutput, LayeredMove,
-    LayeredMoveStack, MixMode, MoverAuxState, MoverController, MoverEvent, MoverEventBuffer,
-    MoverFeelSpec, MoverInput, MoverModeId, MoverStepOutput, MoverSyncState, ProposedMove,
-    TransitionEval, MAX_ANIM_TRAITS, MAX_LAYERED_MOVES, MAX_MOVER_EVENTS,
+    ActiveLayeredMove, AnimNextEvalContext, AnimNextEvalOutput, AnimNextTrait, AnimNextTraitStack,
+    GaitBlendWeights, InertialBlendOutput, LayeredMove, LayeredMoveStack, MAX_ANIM_TRAITS,
+    MAX_LAYERED_MOVES, MAX_MOVER_EVENTS, MixMode, MoverAuxState, MoverController, MoverEvent,
+    MoverEventBuffer, MoverFeelSpec, MoverInput, MoverModeId, MoverStepOutput, MoverSyncState,
+    ProposedMove, TransitionEval, forward_from_yaw, yaw_from_xz,
+};
+pub use neural_deform::{
+    AnisotropicClothMembrane, BroadphasePairLists, CageBinding, CapeGridConfig, ChaosFleshTetMesh,
+    ClothAeroConfig, ClothBodyCollider, CoarseToFineCageUpsampler, CosseratElasticRod,
+    CoupledRigidBody, DeterministicFixedPointGrad64, GRAD_FIX_LIMIT, LraTetherConstraint,
+    MeshSdfSample, NEDO_F16_BYTES, NEDO_F32_BYTES, NEDO_HIDDEN, NEDO_INITIAL_SCALE,
+    NEDO_MAX_LOG_SCALE, NEDO_MIN_LOG_SCALE, NEDO_NORM_EPS, NEDO_POOL_SCALE, NEDO_TOTAL_WEIGHTS,
+    NEDO_WIDTH, NeuralDeformError, PlanarDatSolver, RigidColliderKind, SeparatingPlane,
+    SolidAngleMeshSdfBaker, TearPlasticReport, TetSoftBodyParticle, TetrahedronElement,
+    TinyNedoDeformSolver, TinyNedoStepReport, TinyNedoV3Weights, TwoWayRigidCoupling,
+    VcycleClusterHierarchy, Vec3GradAcc64, VolumetricTetElasticity, VoxelSdfGrid,
+    XpbdBendingConstraint, XpbdClothMesh, XpbdClothParticle, XpbdDistanceConstraint, f16_to_f32,
+    f32_to_f16,
 };
 pub use parkour_climb::{
     ClimbActionResult, ClimbFeelSpec, ClimbInput, ClimbState, CornerTransitionKind,
     FreeClimbController, GrappleFeelSpec, GrappleInput, GrapplePendulumSolver, GrappleState,
-    SwimController, SwimFeelSpec, SwimInput, SwimMode, SwimStepOutput, WallProbeResult,
-    WaterVolume,
+    PendulumWebTether, SwimController, SwimFeelSpec, SwimInput, SwimMode, SwimStepOutput,
+    WallProbeResult, WaterVolume, WebTetherConfig, WebTetherInput, WebTetherState,
+    WebTetherStepResult,
 };
 pub use rapier_backend::{
-    BodyStateSnapshot3D, BodyType, HotswapPhysicsBridge3D, JointConfig2D, JointConfig3D,
-    JointMotorConfig, PhysicsDirectSpaceState2D, PhysicsDirectSpaceState3D,
-    PhysicsStateSnapshot3D, PointHit2D, PointHit3D, RapierBackend3D, RapierSpace2D, RapierSpace3D,
-    RigidBodyConfig2D, RigidBodyConfig3D, ShapeConfig2D, ShapeConfig3D, ShapeHit2D, ShapeHit3D,
+    Area2DOverrideConfig, Area3DOverrideConfig, AreaBuoyancyZone2D, AreaBuoyancyZone3D,
+    AreaWindZone2D, AreaWindZone3D, BodyStateSnapshot3D, BodyType, HotswapPhysicsBridge3D,
+    JointConfig2D, JointConfig3D, JointMotorConfig, OneWayCollisionConfig2D,
+    OneWayCollisionConfig3D, PhysicsContactEvent2D, PhysicsContactEvent3D,
+    PhysicsDirectSpaceState2D, PhysicsDirectSpaceState3D, PhysicsStateSnapshot3D, PointHit2D,
+    PointHit3D, RapierBackend3D, RapierSpace2D, RapierSpace3D, RegisteredArea2D, RegisteredArea3D,
+    RigidBodyConfig2D, RigidBodyConfig3D, SeparationRaySpec2D, SeparationRaySpec3D, ShapeConfig2D,
+    ShapeConfig3D, ShapeHit2D, ShapeHit3D, SpaceEnvironmentSample2D, SpaceEnvironmentSample3D,
+    SpaceOverrideMode,
 };
-pub use server_2d::{CharacterBody2D, Collider2D, PhysicsBody2D, PhysicsServer2D, RayHit2D, StaticRect2D};
+pub use server_2d::{
+    CharacterBody2D, Collider2D, PhysicsBody2D, PhysicsServer2D, RayHit2D, StaticRect2D,
+};
 pub use spinner_drone_ecb::{
     EcbCollisionOutcome, EcbDiamond, KiteDroneController, KiteDroneFeelSpec, KiteDroneInput,
     KiteDroneSnapshot, KiteDroneState, KiteDroneTelemetry, LedgeGrabContext, LedgeGrabResult,
     LedgeSide, LedgeSweetspotBox, SableSpinnerFeelSpec, SableSpinnerInput, SableSpinnerRig,
-    SableSpinnerSnapshot, SableSpinnerTelemetry, SmashAttackSpec, SmashDiConfig,
-    SmashDiKnockback, SmashHitSolution, SmashHitstunTracker, StageLedge2D, StagePlatform2D,
+    SableSpinnerSnapshot, SableSpinnerTelemetry, SmashAttackSpec, SmashDiConfig, SmashDiKnockback,
+    SmashHitSolution, SmashHitstunTracker, StageLedge2D, StagePlatform2D,
+};
+pub use surf::{
+    BalanceMeter, PerfectWaveField, SURF_FIXED_DT, SurfFeelConfig, SurfInput, SurfStepOutput,
+    SurfTrickEvent, SurfTrickKind, SurfboardController, WaveSample,
+};
+pub use tile_terrain_colliders::{
+    AntiRollBar3D, GreedyMeshStats, GridMapCollider3D, HeightMapChunk3D, HeightMapChunkCoord,
+    MergedAabb2D, MergedAabb3D, PacejkaTireParams, StreamingHeightMapTerrain3D,
+    TerrainNavMeshTriangles, TerrainStreamReport, TileMapLayerCollider2D, VehicleBody3D,
+    VehicleInput3D, VehicleWheel3D, VehicleWheelConfig3D, VehicleWheelState3D, WheelProbeKind,
+    compute_ackermann_steer_angles, pacejka_magic_formula,
 };
 pub use trimesh_convex::{
-    closest_point_on_triangle, gjk_intersects, ContactManifold3D, ConvexHullCollider3D,
-    RagdollBone, RagdollBoneId, RagdollRig3D, TriMeshCollider3D,
+    ContactManifold3D, ConvexHullCollider3D, RagdollBone, RagdollBoneId, RagdollRig3D,
+    TriMeshCollider3D, closest_point_on_triangle, gjk_intersects,
 };
 pub use vehicle::{
-    BurnoutBoostAndTakedown, BurnoutBoostConfig, BurnoutBoostTelemetry, BurnoutDriveContext,
+    AerofoilKind, AerofoilSurface, AerofoilWrench, ArcadeTorqueControl, BurnoutBoostAndTakedown,
+    BurnoutBoostConfig, BurnoutBoostTelemetry, BurnoutDriveContext, DifferentialSplitMode,
     DirtbikeFeelSpec, DirtbikeInput, DirtbikeLandingCheck, DirtbikeLandingQuality,
     DirtbikeRollbackSnapshot, DirtbikeStepOutput, DirtbikeWheelConfig, DirtbikeWheelState,
-    LeadVehicleObservation, NearMissObservation, PowertrainStepOutput, RaycastVehicle,
-    TakedownContactInput, TakedownEvaluation, TakedownOutcome, TrafficIdmConfig,
-    TrafficVehicleFollower, TransmissionGearbox, TwoWheelDirtbikeRig, VehicleFeelSpec,
-    VehicleInput, VehicleRollbackSnapshot, WheelConfig, WheelState,
+    LeadVehicleObservation, ModularThruster, ModularVehicleDynamics, ModularVehicleInput,
+    ModularVehicleStepOutput, NearMissObservation, PowertrainStepOutput, RaycastVehicle,
+    TakedownContactInput, TakedownEvaluation, TakedownOutcome, TorqueCurveDrivetrain,
+    TorqueCurvePoint, TrafficIdmConfig, TrafficVehicleFollower, TransmissionGearbox,
+    TwoWheelDirtbikeRig, VehicleFeelSpec, VehicleInput, VehicleRollbackSnapshot, WheelConfig,
+    WheelState, compute_aerofoil_wrench,
 };
+
+/// Consolidated compatibility re-exports for legacy `destruction_cloth_crush` callers.
+pub mod destruction_cloth_crush {
+    pub use crate::chaos_fracture::{
+        FractureChunkNode, ReleasedDebrisIsland, StrainBond, StrainDestructionGraph,
+        StrainImpactReceipt,
+    };
+    pub use crate::crush_collapse::{
+        CoachworkCrushConfig, CoachworkCrushRig, CoachworkImpactOutcome, CoachworkPanel,
+        CoachworkPanelState, CrushZone, CrushZoneState, PanelLatchState,
+    };
+    pub use crate::fluid_buoyancy::{
+        HydroplaneConfig, StormDrainageGrid, StormGrateCell, TireHydroplaneState,
+    };
+    pub use crate::neural_deform::{
+        CapeGridConfig, ClothAeroConfig, ClothBodyCollider, LraTetherConstraint,
+        XpbdBendingConstraint, XpbdClothMesh, XpbdClothParticle, XpbdDistanceConstraint,
+    };
+    pub use crate::parkour_climb::{
+        PendulumWebTether, WebTetherConfig, WebTetherInput, WebTetherState, WebTetherStepResult,
+    };
+}
+
+/// Consolidated compatibility re-exports for legacy `chaos_flesh_vehicles_fluids` callers.
+pub mod chaos_flesh_vehicles_fluids {
+    pub use crate::chaos_fracture::{
+        BlastChunkNode, BlastPromotionEvent, BlastSolverReport, BlastStressSettings,
+        BlastSupportBond, BlastSupportHierarchy, ConvexPolyhedron, VoronoiShardCell,
+        slice_aabb_voronoi_cells, slice_convex_hull_voronoi_cells,
+    };
+    pub use crate::fluid_buoyancy::{GasStepStats, NiagaraGasConfig, NiagaraGasGrid3D};
+    pub use crate::neural_deform::{ChaosFleshTetMesh, TetSoftBodyParticle, TetrahedronElement};
+    pub use crate::vehicle::{
+        AerofoilKind, AerofoilSurface, AerofoilWrench, ArcadeTorqueControl, DifferentialSplitMode,
+        ModularThruster, ModularVehicleDynamics, ModularVehicleInput, ModularVehicleStepOutput,
+        TorqueCurveDrivetrain, TorqueCurvePoint, compute_aerofoil_wrench,
+    };
+}
 
 /// 3D collision shape for broad-phase and narrow-phase queries.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -204,7 +317,11 @@ pub struct StaticAabb {
 impl StaticAabb {
     #[must_use]
     pub const fn new(min: Vec3, max: Vec3) -> Self {
-        Self { min, max, collision_layer: 1 }
+        Self {
+            min,
+            max,
+            collision_layer: 1,
+        }
     }
 }
 
@@ -342,12 +459,20 @@ impl PhysicsWorldState {
 
     /// Add a static obstacle AABB box.
     pub fn add_static_aabb(&mut self, min: Vec3, max: Vec3) {
-        self.static_aabbs.push(StaticAabb { min, max, collision_layer: 1 });
+        self.static_aabbs.push(StaticAabb {
+            min,
+            max,
+            collision_layer: 1,
+        });
     }
 
     /// Add a static obstacle AABB box with explicit collision layer bitmask.
     pub fn add_static_aabb_with_layer(&mut self, min: Vec3, max: Vec3, layer: u32) {
-        self.static_aabbs.push(StaticAabb { min, max, collision_layer: layer });
+        self.static_aabbs.push(StaticAabb {
+            min,
+            max,
+            collision_layer: layer,
+        });
     }
 
     /// Add a grind rail segment.
@@ -426,10 +551,15 @@ impl PhysicsWorldState {
                 continue;
             }
             let hit_opt = match body.collider {
-                Collider3D::Sphere { radius } => ray_intersect_sphere(from, dir, body.position, radius),
-                Collider3D::Aabb { half_extents } => {
-                    ray_intersect_aabb(from, dir, body.position - half_extents, body.position + half_extents)
+                Collider3D::Sphere { radius } => {
+                    ray_intersect_sphere(from, dir, body.position, radius)
                 }
+                Collider3D::Aabb { half_extents } => ray_intersect_aabb(
+                    from,
+                    dir,
+                    body.position - half_extents,
+                    body.position + half_extents,
+                ),
             };
 
             if let Some((t, n)) = hit_opt {
@@ -450,7 +580,13 @@ impl PhysicsWorldState {
 
     /// Sweep a sphere along a segment, detecting the earliest collision point and normal.
     #[must_use]
-    pub fn shape_cast_sphere_3d(&self, from: Vec3, to: Vec3, radius: f32, mask: u32) -> Option<RayHit3D> {
+    pub fn shape_cast_sphere_3d(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        radius: f32,
+        mask: u32,
+    ) -> Option<RayHit3D> {
         let dir = to - from;
         let len = dir.length();
         if len <= 1e-6 {
@@ -520,14 +656,20 @@ impl PhysicsWorldState {
             // Detect newly entered bodies
             for &id in &current_overlaps {
                 if !area.overlapping_bodies.contains(&id) {
-                    events.push(AreaEvent::BodyEntered { area_id: area.id, body_id: id });
+                    events.push(AreaEvent::BodyEntered {
+                        area_id: area.id,
+                        body_id: id,
+                    });
                 }
             }
 
             // Detect newly exited bodies
             for &id in &area.overlapping_bodies {
                 if !current_overlaps.contains(&id) {
-                    events.push(AreaEvent::BodyExited { area_id: area.id, body_id: id });
+                    events.push(AreaEvent::BodyExited {
+                        area_id: area.id,
+                        body_id: id,
+                    });
                 }
             }
 
@@ -559,9 +701,13 @@ fn ray_intersect_aabb(from: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<(f3
             let mut t1 = (mi - p) * inv_d;
             let mut t2 = (ma - p) * inv_d;
             let n = if inv_d < 0.0 {
-                let mut v = Vec3::ZERO; v[i] = 1.0; v
+                let mut v = Vec3::ZERO;
+                v[i] = 1.0;
+                v
             } else {
-                let mut v = Vec3::ZERO; v[i] = -1.0; v
+                let mut v = Vec3::ZERO;
+                v[i] = -1.0;
+                v
             };
 
             if t1 > t2 {
@@ -613,7 +759,11 @@ fn ray_intersect_sphere(from: Vec3, dir: Vec3, center: Vec3, radius: f32) -> Opt
     }
 }
 
-/// Godot 4 `CharacterBody3D` controller with signature `move_and_slide`.
+/// Godot 4 `CharacterBody3D` controller supporting both lightweight `PhysicsWorldState`
+/// (`move_and_slide`) and production `RapierSpace3D` (`move_and_slide_rapier`,
+/// `move_and_collide_rapier`, `recover_from_penetration_rapier`, `apply_floor_snap_rapier`).
+///
+/// Mirrors `CharacterBody3D` (`scene/3d/physics/character_body_3d.h`, `character_body_3d.cpp`).
 #[derive(Clone, PartialEq, Debug)]
 pub struct CharacterBody3D {
     pub id: NodeId,
@@ -624,14 +774,38 @@ pub struct CharacterBody3D {
     pub floor_snap_length: f32,
     pub max_slides: u32,
     pub collider: Collider3D,
+    /// Optional richer Rapier collider shape (e.g., `CapsuleY`, `Compound` with `SeparationRay`).
+    /// When `None`, `move_and_slide_rapier` converts [`Self::collider`] automatically.
+    pub shape_override: Option<ShapeConfig3D>,
     pub collision_layer: u32,
     pub collision_mask: u32,
     pub floor_stop_on_slope: bool,
+    pub floor_constant_speed: bool,
+    pub floor_block_on_wall: bool,
+    pub wall_min_slide_angle: f32,
+    pub safe_margin: f32,
+    pub recovery_as_collision: bool,
+    pub max_recovery_iterations: u32,
+    pub motion_mode: CharacterMotionMode,
+    pub platform_on_leave: PlatformOnLeave,
+    pub platform_floor_layers: u32,
+    pub platform_wall_layers: u32,
+    pub mass: f32,
+    pub push_force_factor: f32,
     on_floor: bool,
     on_wall: bool,
     on_ceiling: bool,
     floor_normal: Vec3,
     wall_normal: Vec3,
+    ceiling_normal: Vec3,
+    platform_body_id: Option<NodeId>,
+    platform_collider_handle: Option<rapier3d::prelude::ColliderHandle>,
+    platform_layer: u32,
+    platform_velocity: Vec3,
+    platform_angular_velocity: Vec3,
+    real_velocity: Vec3,
+    last_motion: Vec3,
+    slide_collisions: Vec<CharacterSlideCollision3D>,
 }
 
 impl CharacterBody3D {
@@ -647,15 +821,45 @@ impl CharacterBody3D {
             floor_snap_length: 0.1,
             max_slides: 6,
             collider,
+            shape_override: None,
             collision_layer: 1,
             collision_mask: 1,
             floor_stop_on_slope: true,
+            floor_constant_speed: false,
+            floor_block_on_wall: true,
+            wall_min_slide_angle: 15.0_f32.to_radians(),
+            safe_margin: 0.001,
+            recovery_as_collision: false,
+            max_recovery_iterations: 4,
+            motion_mode: CharacterMotionMode::Grounded,
+            platform_on_leave: PlatformOnLeave::AddVelocity,
+            platform_floor_layers: u32::MAX,
+            platform_wall_layers: 0,
+            mass: 70.0,
+            push_force_factor: 1.0,
             on_floor: false,
             on_wall: false,
             on_ceiling: false,
             floor_normal: Vec3::Y,
             wall_normal: Vec3::ZERO,
+            ceiling_normal: Vec3::NEG_Y,
+            platform_body_id: None,
+            platform_collider_handle: None,
+            platform_layer: 0,
+            platform_velocity: Vec3::ZERO,
+            platform_angular_velocity: Vec3::ZERO,
+            real_velocity: Vec3::ZERO,
+            last_motion: Vec3::ZERO,
+            slide_collisions: Vec::with_capacity(6),
         }
+    }
+
+    /// Builder helper to attach an explicit Rapier [`ShapeConfig3D`] (e.g. `CapsuleY` or
+    /// `Compound` with `SeparationRay` stair/suspension rays).
+    #[must_use]
+    pub fn with_shape(mut self, shape: ShapeConfig3D) -> Self {
+        self.shape_override = Some(shape);
+        self
     }
 
     #[must_use]
@@ -674,13 +878,216 @@ impl CharacterBody3D {
     }
 
     #[must_use]
+    pub const fn is_on_floor_only(&self) -> bool {
+        self.on_floor && !self.on_wall && !self.on_ceiling
+    }
+
+    #[must_use]
+    pub const fn is_on_wall_only(&self) -> bool {
+        self.on_wall && !self.on_floor && !self.on_ceiling
+    }
+
+    #[must_use]
+    pub const fn is_on_ceiling_only(&self) -> bool {
+        self.on_ceiling && !self.on_floor && !self.on_wall
+    }
+
+    #[must_use]
     pub const fn floor_normal(&self) -> Vec3 {
+        self.floor_normal
+    }
+
+    #[must_use]
+    pub const fn get_floor_normal(&self) -> Vec3 {
         self.floor_normal
     }
 
     #[must_use]
     pub const fn wall_normal(&self) -> Vec3 {
         self.wall_normal
+    }
+
+    #[must_use]
+    pub const fn get_wall_normal(&self) -> Vec3 {
+        self.wall_normal
+    }
+
+    #[must_use]
+    pub const fn get_ceiling_normal(&self) -> Vec3 {
+        self.ceiling_normal
+    }
+
+    /// Floor slope angle in radians relative to `up_direction` (or `self.up_direction` if `None`).
+    #[must_use]
+    pub fn get_floor_angle(&self, up_direction: Option<Vec3>) -> f32 {
+        let up = up_direction
+            .unwrap_or(self.up_direction)
+            .normalize_or_zero();
+        let up = if up.length_squared() > 0.5 {
+            up
+        } else {
+            Vec3::Y
+        };
+        self.floor_normal
+            .normalize_or_zero()
+            .dot(up)
+            .clamp(-1.0, 1.0)
+            .acos()
+    }
+
+    /// Linear velocity of the moving platform currently supporting this character.
+    ///
+    /// Mirrors `CharacterBody3D::get_platform_velocity` (`scene/3d/physics/character_body_3d.cpp`).
+    #[must_use]
+    pub const fn get_platform_velocity(&self) -> Vec3 {
+        self.platform_velocity
+    }
+
+    /// Angular velocity (rad/s) of the rotating platform currently supporting this character.
+    ///
+    /// Mirrors `CharacterBody3D::get_platform_angular_velocity` (`scene/3d/physics/character_body_3d.cpp`).
+    #[must_use]
+    pub const fn get_platform_angular_velocity(&self) -> Vec3 {
+        self.platform_angular_velocity
+    }
+
+    /// Real frame-averaged velocity `(final_pos - initial_pos) / dt` from the last `move_and_slide_rapier`.
+    #[must_use]
+    pub const fn get_real_velocity(&self) -> Vec3 {
+        self.real_velocity
+    }
+
+    /// Total world-space displacement applied during the last `move_and_slide_rapier`.
+    #[must_use]
+    pub const fn get_last_motion(&self) -> Vec3 {
+        self.last_motion
+    }
+
+    #[must_use]
+    pub fn get_slide_collision_count(&self) -> usize {
+        self.slide_collisions.len()
+    }
+
+    #[must_use]
+    pub fn get_slide_collision(&self, index: usize) -> Option<&CharacterSlideCollision3D> {
+        self.slide_collisions.get(index)
+    }
+
+    #[must_use]
+    pub fn get_slide_collisions(&self) -> &[CharacterSlideCollision3D] {
+        &self.slide_collisions
+    }
+
+    pub(crate) const fn platform_body_id(&self) -> Option<NodeId> {
+        self.platform_body_id
+    }
+
+    pub(crate) const fn platform_layer(&self) -> u32 {
+        self.platform_layer
+    }
+
+    pub(crate) fn reset_tick_contact_state(&mut self, up: Vec3) {
+        self.on_floor = false;
+        self.on_wall = false;
+        self.on_ceiling = false;
+        self.floor_normal = up;
+        self.wall_normal = Vec3::ZERO;
+        self.ceiling_normal = -up;
+        self.slide_collisions.clear();
+    }
+
+    pub(crate) fn set_floor_hit(&mut self, normal: Vec3) {
+        self.on_floor = true;
+        self.floor_normal = normal;
+    }
+
+    pub(crate) fn set_wall_hit(&mut self, normal: Vec3) {
+        self.on_wall = true;
+        self.wall_normal = normal;
+    }
+
+    pub(crate) fn set_ceiling_hit(&mut self, normal: Vec3) {
+        self.on_ceiling = true;
+        self.ceiling_normal = normal;
+    }
+
+    pub(crate) fn push_slide_collision(&mut self, col: CharacterSlideCollision3D) {
+        self.slide_collisions.push(col);
+    }
+
+    pub(crate) fn set_platform_state(
+        &mut self,
+        body_id: Option<NodeId>,
+        collider_handle: Option<rapier3d::prelude::ColliderHandle>,
+        layer: u32,
+        vel: Vec3,
+        ang_vel: Vec3,
+    ) {
+        self.platform_body_id = body_id;
+        self.platform_collider_handle = collider_handle;
+        self.platform_layer = layer;
+        self.platform_velocity = vel;
+        self.platform_angular_velocity = ang_vel;
+    }
+
+    pub(crate) fn clear_platform_state(&mut self) {
+        self.platform_body_id = None;
+        self.platform_collider_handle = None;
+        self.platform_layer = 0;
+        self.platform_velocity = Vec3::ZERO;
+        self.platform_angular_velocity = Vec3::ZERO;
+    }
+
+    pub(crate) fn set_motion_telemetry(&mut self, last_motion: Vec3, real_velocity: Vec3) {
+        self.last_motion = last_motion;
+        self.real_velocity = real_velocity;
+    }
+
+    /// Run Godot-style iterative penetration recovery against [`RapierSpace3D`].
+    pub fn recover_from_penetration_rapier(&mut self, space: &RapierSpace3D) -> RecoveryResult3D {
+        let shape_cfg = self.shape_override.clone().unwrap_or(match self.collider {
+            Collider3D::Sphere { radius } => ShapeConfig3D::Ball { radius },
+            Collider3D::Aabb { half_extents } => ShapeConfig3D::Cuboid { half_extents },
+        });
+        let Some(solid) = shape_cfg.to_solid_shared_shape() else {
+            return RecoveryResult3D::default();
+        };
+        let (pos, res) = godot_bridge::recover_from_penetration_3d(
+            space,
+            &solid,
+            self.position,
+            self.safe_margin,
+            self.max_recovery_iterations,
+            self.collision_mask,
+            Some(self.id),
+        );
+        self.position = pos;
+        res
+    }
+
+    /// Apply downward floor snap against [`RapierSpace3D`] within `floor_snap_length`.
+    pub fn apply_floor_snap_rapier(&mut self, space: &RapierSpace3D) -> bool {
+        godot_bridge::apply_floor_snap_3d_rapier(self, space)
+    }
+
+    /// Single-sweep `move_and_collide` against [`RapierSpace3D`].
+    pub fn move_and_collide_rapier(
+        &mut self,
+        motion: Vec3,
+        space: &mut RapierSpace3D,
+        test_only: bool,
+    ) -> Option<CharacterSlideCollision3D> {
+        godot_bridge::move_and_collide_3d_rapier(self, motion, space, test_only)
+    }
+
+    /// Production Godot 4 `move_and_slide` wired directly to [`RapierSpace3D`]:
+    /// depenetration recovery, moving/rotating platform carry, slope/wall sliding,
+    /// `floor_constant_speed`, `wall_min_slide_angle`, `floor_snap_length`, one-way platforms,
+    /// `SeparationRay` stair/suspension rays, and dynamic rigid-body push impulses.
+    ///
+    /// Mirrors `CharacterBody3D::move_and_slide` (`scene/3d/physics/character_body_3d.cpp`).
+    pub fn move_and_slide_rapier(&mut self, dt_seconds: f32, space: &mut RapierSpace3D) -> Vec3 {
+        godot_bridge::move_and_slide_3d_rapier(self, dt_seconds, space)
     }
 
     /// Godot 4 signature `move_and_slide`: slides along obstacles and updates floor/wall/ceiling state.
@@ -727,7 +1134,9 @@ impl CharacterBody3D {
                 let exp_min = aabb.min - half_extents;
                 let exp_max = aabb.max + half_extents;
 
-                if let Some((t, n)) = ray_intersect_aabb(self.position, motion, exp_min, exp_max).filter(|&(t, _)| (0.0..earliest_t).contains(&t)) {
+                if let Some((t, n)) = ray_intersect_aabb(self.position, motion, exp_min, exp_max)
+                    .filter(|&(t, _)| (0.0..earliest_t).contains(&t))
+                {
                     earliest_t = t;
                     best_normal = n;
                     hit = true;
@@ -754,7 +1163,11 @@ impl CharacterBody3D {
                 let rem_factor = 1.0 - earliest_t;
                 let rem_motion = motion * rem_factor;
                 let slide_motion = rem_motion - best_normal * rem_motion.dot(best_normal);
-                remaining_velocity = if dt_seconds > 0.0 { slide_motion / dt_seconds } else { Vec3::ZERO };
+                remaining_velocity = if dt_seconds > 0.0 {
+                    slide_motion / dt_seconds
+                } else {
+                    Vec3::ZERO
+                };
 
                 // Adjust body velocity vector
                 self.velocity -= best_normal * self.velocity.dot(best_normal);
@@ -929,9 +1342,12 @@ fn resolve_static_aabb_collision(body: &mut PhysicsBody3D, aabb: &StaticAabb) {
     let b_max = body.position + half_ext;
 
     // Check overlap
-    if b_max.x > aabb.min.x && b_min.x < aabb.max.x
-        && b_max.y > aabb.min.y && b_min.y < aabb.max.y
-        && b_max.z > aabb.min.z && b_min.z < aabb.max.z
+    if b_max.x > aabb.min.x
+        && b_min.x < aabb.max.x
+        && b_max.y > aabb.min.y
+        && b_min.y < aabb.max.y
+        && b_max.z > aabb.min.z
+        && b_min.z < aabb.max.z
     {
         // Compute overlap along each axis
         let dx1 = aabb.max.x - b_min.x;
@@ -1070,7 +1486,9 @@ impl PhysicsBackend for SkatePortArcadeBackend {
                         // Snap position to rail surface
                         let rail_up = Vec3::Y * (rail.radius + body.collider.bottom_offset());
                         let target_pos = closest_point + rail_up;
-                        body.position = body.position.lerp(target_pos, (0.5 * dt_seconds * 60.0).clamp(0.0, 1.0));
+                        body.position = body
+                            .position
+                            .lerp(target_pos, (0.5 * dt_seconds * 60.0).clamp(0.0, 1.0));
 
                         // Lock velocity along rail vector
                         let rail_dir = rail_vec.normalize();
@@ -1173,6 +1591,18 @@ impl PhysicsServer3D {
         }
     }
 
+    /// Construct server initialized with a caller-owned shared [`RapierSpace3D`] for direct
+    /// `CharacterBody3D::move_and_slide_rapier`, `SoftBody3D`, `Area3D`, and `PhysicalBoneSimulator3D` access.
+    #[must_use]
+    pub fn new_rapier_with_space(space: Arc<RwLock<RapierSpace3D>>) -> Self {
+        let state = Arc::new(RwLock::new(PhysicsWorldState::new()));
+        let backend = RapierBackend3D::new(space, state.clone());
+        Self {
+            active: Box::new(backend),
+            world_state: state,
+        }
+    }
+
     /// Add a physics body to the server simulation.
     pub fn add_body(&mut self, body: PhysicsBody3D) {
         self.world_state.write().unwrap().add_body(body);
@@ -1202,18 +1632,27 @@ impl PhysicsServer3D {
 
     /// Live mid-frame backend hotswap between `StandardRigid`, `SkatePortArcade`, and `Rapier3D`
     /// seamlessly preserving every body's position, linear velocity, angular velocity, and collider!
-    pub fn hotswap_preserving_bodies(&mut self, kind: PhysicsBackendKind) -> Box<dyn PhysicsBackend> {
+    pub fn hotswap_preserving_bodies(
+        &mut self,
+        kind: PhysicsBackendKind,
+    ) -> Box<dyn PhysicsBackend> {
         let next: Box<dyn PhysicsBackend> = match kind {
-            PhysicsBackendKind::StandardRigid => {
-                Box::new(StandardRigidBackend::from_shared_state(self.world_state.clone()))
-            }
-            PhysicsBackendKind::SkatePortArcade => {
-                Box::new(SkatePortArcadeBackend::from_shared_state(self.world_state.clone()))
-            }
+            PhysicsBackendKind::StandardRigid => Box::new(StandardRigidBackend::from_shared_state(
+                self.world_state.clone(),
+            )),
+            PhysicsBackendKind::SkatePortArcade => Box::new(
+                SkatePortArcadeBackend::from_shared_state(self.world_state.clone()),
+            ),
             PhysicsBackendKind::Rapier3D => {
                 let mut space = RapierSpace3D::new();
-                HotswapPhysicsBridge3D::swap_to_rapier(&self.world_state.read().unwrap(), &mut space);
-                Box::new(RapierBackend3D::new(Arc::new(RwLock::new(space)), self.world_state.clone()))
+                HotswapPhysicsBridge3D::swap_to_rapier(
+                    &self.world_state.read().unwrap(),
+                    &mut space,
+                );
+                Box::new(RapierBackend3D::new(
+                    Arc::new(RwLock::new(space)),
+                    self.world_state.clone(),
+                ))
             }
         };
         std::mem::replace(&mut self.active, next)
@@ -1239,7 +1678,11 @@ mod tests {
     fn standard_rigid_gravity_and_ground_bounce() {
         let mut server = PhysicsServer3D::new_standard();
         let skater_id = NodeId::new(1, 1).unwrap();
-        let body = PhysicsBody3D::new(skater_id, Vec3::new(0.0, 5.0, 0.0), Collider3D::Sphere { radius: 0.5 });
+        let body = PhysicsBody3D::new(
+            skater_id,
+            Vec3::new(0.0, 5.0, 0.0),
+            Collider3D::Sphere { radius: 0.5 },
+        );
         server.add_body(body);
 
         // Step simulation forward until all bounce cycles settle to rest (t = 3.0s)
@@ -1249,7 +1692,11 @@ mod tests {
 
         let skater = server.get_body(skater_id).unwrap();
         // Skater should have fallen to the ground (y = bottom_offset = 0.5)
-        assert!((skater.position.y - 0.5).abs() < 0.01, "expected settled y ~= 0.5, got {}", skater.position.y);
+        assert!(
+            (skater.position.y - 0.5).abs() < 0.01,
+            "expected settled y ~= 0.5, got {}",
+            skater.position.y
+        );
         assert!(skater.grounded);
     }
 
@@ -1269,7 +1716,9 @@ mod tests {
         let mut body = PhysicsBody3D::new(
             skater_id,
             Vec3::new(0.0, 1.2, 0.2), // Within 0.65m snap distance
-            Collider3D::Aabb { half_extents: Vec3::new(0.2, 0.4, 0.2) },
+            Collider3D::Aabb {
+                half_extents: Vec3::new(0.2, 0.4, 0.2),
+            },
         );
         body.velocity = Vec3::new(8.0, 0.0, 1.0); // Has lateral drift
         body.restitution = 0.0;
@@ -1296,7 +1745,11 @@ mod tests {
 
         let skater_id = NodeId::new(42, 1).unwrap();
         let initial_vel = Vec3::new(12.0, 0.0, 3.0);
-        let mut body = PhysicsBody3D::new(skater_id, Vec3::new(0.0, 0.5, 0.0), Collider3D::Sphere { radius: 0.5 });
+        let mut body = PhysicsBody3D::new(
+            skater_id,
+            Vec3::new(0.0, 0.5, 0.0),
+            Collider3D::Sphere { radius: 0.5 },
+        );
         body.velocity = initial_vel;
         body.grounded = true;
         server.add_body(body);
@@ -1334,13 +1787,18 @@ mod tests {
     #[test]
     fn static_aabb_obstacle_sliding_collision() {
         let mut server = PhysicsServer3D::new_standard();
-        server.world_state.write().unwrap().add_static_aabb(
-            Vec3::new(5.0, 0.0, -5.0),
-            Vec3::new(6.0, 5.0, 5.0),
-        );
+        server
+            .world_state
+            .write()
+            .unwrap()
+            .add_static_aabb(Vec3::new(5.0, 0.0, -5.0), Vec3::new(6.0, 5.0, 5.0));
 
         let body_id = NodeId::new(10, 1).unwrap();
-        let mut body = PhysicsBody3D::new(body_id, Vec3::new(4.5, 0.5, 0.0), Collider3D::Sphere { radius: 0.5 });
+        let mut body = PhysicsBody3D::new(
+            body_id,
+            Vec3::new(4.5, 0.5, 0.0),
+            Collider3D::Sphere { radius: 0.5 },
+        );
         body.velocity = Vec3::new(10.0, 0.0, 2.0);
         body.restitution = 0.0;
         body.grounded = true;
@@ -1359,7 +1817,11 @@ mod tests {
     fn skate_pop_impulse_and_wobble_damping() {
         let mut backend = SkatePortArcadeBackend::new();
         let body_id = NodeId::new(20, 1).unwrap();
-        let mut body = PhysicsBody3D::new(body_id, Vec3::new(0.0, 0.5, 0.0), Collider3D::Sphere { radius: 0.5 });
+        let mut body = PhysicsBody3D::new(
+            body_id,
+            Vec3::new(0.0, 0.5, 0.0),
+            Collider3D::Sphere { radius: 0.5 },
+        );
         body.velocity = Vec3::new(10.0, 0.0, 0.0);
         body.angular_velocity = Vec3::new(5.0, 0.0, 5.0);
         body.grounded = true;
@@ -1385,7 +1847,11 @@ mod tests {
         world.add_static_aabb(Vec3::new(5.0, 0.0, -5.0), Vec3::new(6.0, 5.0, 5.0));
 
         let char_id = NodeId::new(50, 1).unwrap();
-        let mut char_body = CharacterBody3D::new(char_id, Vec3::new(0.0, 0.5, 0.0), Collider3D::Sphere { radius: 0.5 });
+        let mut char_body = CharacterBody3D::new(
+            char_id,
+            Vec3::new(0.0, 0.5, 0.0),
+            Collider3D::Sphere { radius: 0.5 },
+        );
         char_body.velocity = Vec3::new(10.0, -2.0, 0.0); // Moving towards wall and falling
 
         let _ = char_body.move_and_slide(0.1, &world);
@@ -1432,12 +1898,16 @@ mod tests {
         world.add_static_aabb(box_min, box_max);
 
         // Raycast straight at the box
-        let hit = world.ray_cast_3d(Vec3::new(0.0, 1.0, 0.0), Vec3::new(10.0, 1.0, 0.0), 1).expect("ray hits box");
+        let hit = world
+            .ray_cast_3d(Vec3::new(0.0, 1.0, 0.0), Vec3::new(10.0, 1.0, 0.0), 1)
+            .expect("ray hits box");
         assert!((hit.point.x - 5.0).abs() < 1e-3);
         assert_eq!(hit.normal, Vec3::NEG_X);
 
         // Shapecast sphere towards box: hits at X = 5.0 - radius (0.5) = 4.5
-        let shape_hit = world.shape_cast_sphere_3d(Vec3::new(0.0, 1.0, 0.0), Vec3::new(10.0, 1.0, 0.0), 0.5, 1).expect("sphere hits box");
+        let shape_hit = world
+            .shape_cast_sphere_3d(Vec3::new(0.0, 1.0, 0.0), Vec3::new(10.0, 1.0, 0.0), 0.5, 1)
+            .expect("sphere hits box");
         assert!((shape_hit.point.x - 5.0).abs() < 1e-3);
         assert!((shape_hit.distance - 4.5).abs() < 1e-3);
     }
@@ -1446,11 +1916,19 @@ mod tests {
     fn area_3d_body_entered_and_exited_events() {
         let mut world = PhysicsWorldState::new();
         let area_id = NodeId::new(99, 1).unwrap();
-        let area = Area3D::new(area_id, Vec3::new(10.0, 0.0, 0.0), Collider3D::Sphere { radius: 2.0 });
+        let area = Area3D::new(
+            area_id,
+            Vec3::new(10.0, 0.0, 0.0),
+            Collider3D::Sphere { radius: 2.0 },
+        );
         world.add_area(area);
 
         let body_id = NodeId::new(100, 1).unwrap();
-        let mut body = PhysicsBody3D::new(body_id, Vec3::new(0.0, 0.0, 0.0), Collider3D::Sphere { radius: 0.5 });
+        let mut body = PhysicsBody3D::new(
+            body_id,
+            Vec3::new(0.0, 0.0, 0.0),
+            Collider3D::Sphere { radius: 0.5 },
+        );
         world.add_body(body.clone());
 
         // Initially body is at X=0, outside area at X=10

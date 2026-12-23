@@ -522,7 +522,7 @@ pub fn populate(anchors: &[Anchor], opaque: &mut Mesh) -> Vec<InstancedSet> {
         .iter()
         .filter(|a| a.kind != Kind::Ivy)
         .map(|a| {
-            let pt = PcgPoint { position: a.pos, rotation_yaw: a.yaw, scale: a.size, bounds_radius: a.size.max_element(), density: 1.0, steepness: 0.0, biome_tag: "town".into(), seed: a.seed };
+            let pt = PcgPoint { position: a.pos, rotation_yaw: a.yaw, scale: a.size, bounds_radius: a.size.max_element(), density: 1.0, steepness: 0.0, biome_tag: "town".into(), seed: a.seed, channels: Default::default() };
             AssemblyScatterPlacement::from_pcg_point(pt, a.kind.id())
         })
         .collect();

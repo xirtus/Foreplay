@@ -141,7 +141,9 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     } else {
         10.0
     };
-    app.audio_mixer_state.synth.set_telemetry(speed, 0.65, true, speed * 0.8);
+    app.audio_mixer_state
+        .synth
+        .set_telemetry(speed, 0.65, true, speed * 0.8);
     let mut buf = vec![[0.0_f32; 2]; 512];
     app.audio_mixer_state.synth.generate_block(&mut buf);
     let dbs = app.audio_mixer_state.analyzer.process_block(&buf);
@@ -149,17 +151,30 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         *bar = ((dbs[i] + 70.0) / 70.0).clamp(0.05, 0.95);
     }
 
-    let (master_low, master_mid, master_high) = if let Some(master) = app.audio_mixer_state.strips.first() {
-        (master.eq_low_db, master.eq_mid_db, master.eq_high_db)
-    } else {
-        (0.0, 0.0, 0.0)
-    };
+    let (master_low, master_mid, master_high) =
+        if let Some(master) = app.audio_mixer_state.strips.first() {
+            (master.eq_low_db, master.eq_mid_db, master.eq_high_db)
+        } else {
+            (0.0, 0.0, 0.0)
+        };
 
     ui.group(|ui| {
         ui.horizontal(|ui| {
-            let title = if tools.symbolic { icon("audio-waveform") } else { "Master Channel EQ Response" };
-            ui.label(RichText::new(title).strong().color(CHROMA_AMBER_AUDIO)).on_hover_text("Master EQ and spectrum");
-            ui.colored_label(COLOR_TEXT_MUTED, if tools.in_drawer { "20 Hz – 20 kHz" } else { "(Live 20Hz - 20kHz Transfer Function)" });
+            let title = if tools.symbolic {
+                icon("audio-waveform")
+            } else {
+                "Master Channel EQ Response"
+            };
+            ui.label(RichText::new(title).strong().color(CHROMA_AMBER_AUDIO))
+                .on_hover_text("Master EQ and spectrum");
+            ui.colored_label(
+                COLOR_TEXT_MUTED,
+                if tools.in_drawer {
+                    "20 Hz – 20 kHz"
+                } else {
+                    "(Live 20Hz - 20kHz Transfer Function)"
+                },
+            );
         });
         eq_response_and_spectrum_canvas(
             ui,
@@ -192,31 +207,57 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     } else {
         "🎵 SexLife Moan DAW — Adaptive Skate Soundtrack Stems"
     };
-    egui::CollapsingHeader::new(stems).id_salt("adaptive_audio_stems").show(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            let moan_link = foreplay_script::MoanProjectStemLink::default_skate_soundtrack();
-            let feel_intensity = ((speed - 5.0) / 15.0).clamp(0.0, 1.0);
-            let snap = moan_link.evaluate_adaptive_mix(feel_intensity, true, 16.0);
+    egui::CollapsingHeader::new(stems)
+        .id_salt("adaptive_audio_stems")
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let moan_link = foreplay_script::MoanProjectStemLink::default_skate_soundtrack();
+                let feel_intensity = ((speed - 5.0) / 15.0).clamp(0.0, 1.0);
+                let snap = moan_link.evaluate_adaptive_mix(feel_intensity, true, 16.0);
 
-            ui.group(|ui| {
-                ui.label(RichText::new("Track: 'SkateOrCry_Mix' (120.0 BPM)").strong().color(CHROMA_AMBER_AUDIO));
-                ui.label(format!("Bar: {} | Beat: {:.1} | Intensity: {:.2}", snap.current_bar, snap.beat_in_bar, snap.intensity));
-                let trans_str = if snap.is_quantized_transition_point { "● QUANTIZED TRANSITION" } else { "○ IN-BAR" };
-                ui.colored_label(CHROMA_MINT_UI, trans_str);
-            });
-
-            for (stem_name, gain) in &snap.stem_gains {
-                let cutoff = snap.stem_cutoffs_hz.get(stem_name).copied().unwrap_or(20000.0);
                 ui.group(|ui| {
-                    ui.label(RichText::new(stem_name).strong().color(CHROMA_CYAN_2D));
-                    ui.label(format!("Gain: {:.2}", gain));
-                    ui.label(format!("Cutoff: {:.0} Hz", cutoff));
-                    let audible = *gain > 0.05;
-                    ui.colored_label(if audible { COLOR_SUCCESS_GREEN } else { COLOR_TEXT_MUTED }, if audible { "● AUDIBLE" } else { "○ MUTED" });
+                    ui.label(
+                        RichText::new("Track: 'SkateOrCry_Mix' (120.0 BPM)")
+                            .strong()
+                            .color(CHROMA_AMBER_AUDIO),
+                    );
+                    ui.label(format!(
+                        "Bar: {} | Beat: {:.1} | Intensity: {:.2}",
+                        snap.current_bar, snap.beat_in_bar, snap.intensity
+                    ));
+                    let trans_str = if snap.is_quantized_transition_point {
+                        "● QUANTIZED TRANSITION"
+                    } else {
+                        "○ IN-BAR"
+                    };
+                    ui.colored_label(CHROMA_MINT_UI, trans_str);
                 });
-            }
-        });
-    }).header_response.on_hover_text("Adaptive soundtrack stems");
+
+                for (stem_name, gain) in &snap.stem_gains {
+                    let cutoff = snap
+                        .stem_cutoffs_hz
+                        .get(stem_name)
+                        .copied()
+                        .unwrap_or(20000.0);
+                    ui.group(|ui| {
+                        ui.label(RichText::new(stem_name).strong().color(CHROMA_CYAN_2D));
+                        ui.label(format!("Gain: {:.2}", gain));
+                        ui.label(format!("Cutoff: {:.0} Hz", cutoff));
+                        let audible = *gain > 0.05;
+                        ui.colored_label(
+                            if audible {
+                                COLOR_SUCCESS_GREEN
+                            } else {
+                                COLOR_TEXT_MUTED
+                            },
+                            if audible { "● AUDIBLE" } else { "○ MUTED" },
+                        );
+                    });
+                }
+            });
+        })
+        .header_response
+        .on_hover_text("Adaptive soundtrack stems");
 }
 
 fn render_channel_strip(ui: &mut Ui, strip: &mut AudioBusStrip, tools: StudioTools) {
@@ -224,17 +265,27 @@ fn render_channel_strip(ui: &mut Ui, strip: &mut AudioBusStrip, tools: StudioToo
     ui.allocate_ui_with_layout(Vec2::new(170.0, 310.0), column, |ui| {
         ui.group(|ui| {
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new(strip.name).strong().color(STUDIO_OBSIDIAN_ACCENT));
+                ui.label(
+                    RichText::new(strip.name)
+                        .strong()
+                        .color(STUDIO_OBSIDIAN_ACCENT),
+                );
             });
             ui.separator();
 
             // VU Meter & Fader
             ui.horizontal(|ui| {
                 // VU Meter bar
-                let (meter_rect, _resp) = ui.allocate_exact_size(Vec2::new(12.0, 110.0), egui::Sense::hover());
+                let (meter_rect, _resp) =
+                    ui.allocate_exact_size(Vec2::new(12.0, 110.0), egui::Sense::hover());
                 let painter = ui.painter_at(meter_rect);
                 painter.rect_filled(meter_rect, 2.0, Color32::from_rgb(0x11, 0x14, 0x1c));
-                painter.rect_stroke(meter_rect, 2.0, Stroke::new(1.0, COLOR_BORDER), egui::StrokeKind::Inside);
+                painter.rect_stroke(
+                    meter_rect,
+                    2.0,
+                    Stroke::new(1.0, COLOR_BORDER),
+                    egui::StrokeKind::Inside,
+                );
 
                 let level_ratio = if strip.is_muted {
                     0.0
@@ -289,40 +340,97 @@ fn render_channel_strip(ui: &mut Ui, strip: &mut AudioBusStrip, tools: StudioToo
                 }
             });
             if tools.in_drawer {
-                ui.colored_label(COLOR_TEXT_MUTED, format!("{}  {}", icon("arrow-right"), strip.send_target))
-                    .on_hover_text("Send target");
+                ui.colored_label(
+                    COLOR_TEXT_MUTED,
+                    format!("{}  {}", icon("arrow-right"), strip.send_target),
+                )
+                .on_hover_text("Send target");
             }
 
             ui.separator();
 
             // Tactile FX Rack with Rotary Arc Knobs
-            let rack = if tools.symbolic { icon("sliders-horizontal") } else { "Smart FX Rack" };
-            egui::CollapsingHeader::new(rack).id_salt(("channel_fx", strip.name)).show(ui, |ui| {
-                if !tools.in_drawer {
-                    ui.checkbox(&mut strip.eq_enabled, "3-Band Parametric EQ");
-                } else if tools.toggle(ui, strip.eq_enabled, icon("audio-lines"), "3-band EQ", "3-Band Parametric EQ").clicked() {
-                    strip.eq_enabled = !strip.eq_enabled;
-                }
-                if strip.eq_enabled {
-                    ui.horizontal_wrapped(|ui| {
-                        rotary_arc_knob(ui, "Low", &mut strip.eq_low_db, -12.0, 12.0, CHROMA_CYAN_2D);
-                        rotary_arc_knob(ui, "Mid", &mut strip.eq_mid_db, -12.0, 12.0, CHROMA_AMBER_AUDIO);
-                        rotary_arc_knob(ui, "High", &mut strip.eq_high_db, -12.0, 12.0, CHROMA_VIOLET_ANIM);
-                    });
-                }
+            let rack = if tools.symbolic {
+                icon("sliders-horizontal")
+            } else {
+                "Smart FX Rack"
+            };
+            egui::CollapsingHeader::new(rack)
+                .id_salt(("channel_fx", strip.name))
+                .show(ui, |ui| {
+                    if !tools.in_drawer {
+                        ui.checkbox(&mut strip.eq_enabled, "3-Band Parametric EQ");
+                    } else if tools
+                        .toggle(
+                            ui,
+                            strip.eq_enabled,
+                            icon("audio-lines"),
+                            "3-band EQ",
+                            "3-Band Parametric EQ",
+                        )
+                        .clicked()
+                    {
+                        strip.eq_enabled = !strip.eq_enabled;
+                    }
+                    if strip.eq_enabled {
+                        ui.horizontal_wrapped(|ui| {
+                            rotary_arc_knob(
+                                ui,
+                                "Low",
+                                &mut strip.eq_low_db,
+                                -12.0,
+                                12.0,
+                                CHROMA_CYAN_2D,
+                            );
+                            rotary_arc_knob(
+                                ui,
+                                "Mid",
+                                &mut strip.eq_mid_db,
+                                -12.0,
+                                12.0,
+                                CHROMA_AMBER_AUDIO,
+                            );
+                            rotary_arc_knob(
+                                ui,
+                                "High",
+                                &mut strip.eq_high_db,
+                                -12.0,
+                                12.0,
+                                CHROMA_VIOLET_ANIM,
+                            );
+                        });
+                    }
 
-                ui.separator();
-                if !tools.in_drawer {
-                    ui.checkbox(&mut strip.reverb_enabled, "Studio Reverb");
-                } else if tools.toggle(ui, strip.reverb_enabled, icon("droplets"), "Reverb", "Studio Reverb").clicked() {
-                    strip.reverb_enabled = !strip.reverb_enabled;
-                }
-                if strip.reverb_enabled {
-                    ui.horizontal(|ui| {
-                        rotary_arc_knob(ui, "Wet", &mut strip.reverb_wet, 0.0, 1.0, CHROMA_MINT_UI);
-                    });
-                }
-            }).header_response.on_hover_text("Channel effects rack");
+                    ui.separator();
+                    if !tools.in_drawer {
+                        ui.checkbox(&mut strip.reverb_enabled, "Studio Reverb");
+                    } else if tools
+                        .toggle(
+                            ui,
+                            strip.reverb_enabled,
+                            icon("droplets"),
+                            "Reverb",
+                            "Studio Reverb",
+                        )
+                        .clicked()
+                    {
+                        strip.reverb_enabled = !strip.reverb_enabled;
+                    }
+                    if strip.reverb_enabled {
+                        ui.horizontal(|ui| {
+                            rotary_arc_knob(
+                                ui,
+                                "Wet",
+                                &mut strip.reverb_wet,
+                                0.0,
+                                1.0,
+                                CHROMA_MINT_UI,
+                            );
+                        });
+                    }
+                })
+                .header_response
+                .on_hover_text("Channel effects rack");
         });
     });
 }

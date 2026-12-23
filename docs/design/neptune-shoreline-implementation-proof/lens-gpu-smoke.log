@@ -1,0 +1,160 @@
+   Compiling foreplay-render v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-render)
+warning: unused import: `compute_linear_hdr_metrics`
+  --> crates/foreplay-render/src/rays_house/denoiser.rs:36:45
+   |
+36 |     ReferencePathTracer, ReferencePtConfig, compute_linear_hdr_metrics,
+   |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling foreplay-terrain v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-terrain)
+warning: `foreplay-render` (lib) generated 1 warning (run `cargo fix --lib -p foreplay-render` to apply 1 suggestion)
+   Compiling foreplay-player v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-player)
+warning: method `frame_count` is never used
+   --> crates/foreplay-player/src/portable_persona/cloth_playback.rs:105:12
+    |
+ 35 | impl ClothPlayback {
+    | ------------------ method in this implementation
+...
+105 |     pub fn frame_count(&self) -> usize {
+    |            ^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+  --> crates/foreplay-player/src/character_motion.rs:42:1
+   |
+42 | / pub struct MotionRig {
+43 | |     pub names: Vec<String>,
+44 | |     pub parents: Vec<i32>,
+45 | |     pub inv_binds: Vec<Mat4>,
+46 | | }
+   | |_^
+   |
+   = note: requested on the command line with `-W missing-debug-implementations`
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+   --> crates/foreplay-player/src/character_motion.rs:221:1
+    |
+221 | / pub struct CharacterHyperMotion {
+222 | |     idle: Clip,
+223 | |     walk: Clip,
+224 | | }
+    | |_^
+
+warning: `foreplay-player` (lib) generated 3 warnings
+warning: method `set_lens_seed` is never used
+   --> crates/foreplay-player/src/bin/fernbank_island/renderer.rs:228:12
+    |
+205 | impl IslandRenderer {
+    | ------------------- method in this implementation
+...
+228 |     pub fn set_lens_seed(&mut self, seed: f32) {
+    |            ^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `band_water_depth_at`, `band_front_at`, `band_flow_at`, `film_at`, `pore_at`, and `strand_foam_at` are never used
+   --> crates/foreplay-player/src/bin/fernbank_island/rocky_shore_sim.rs:345:19
+    |
+164 | impl ShoreSim {
+    | ------------- methods in this implementation
+...
+345 |     pub(super) fn band_water_depth_at(&self, x: f32, z: f32) -> Option<f32> {
+    |                   ^^^^^^^^^^^^^^^^^^^
+...
+355 |     pub(super) fn band_front_at(&self, x: f32, z: f32) -> Option<f32> {
+    |                   ^^^^^^^^^^^^^
+...
+360 |     pub(super) fn band_flow_at(&self, x: f32, z: f32) -> Option<[f32; 2]> {
+    |                   ^^^^^^^^^^^^
+...
+423 |     pub(super) fn film_at(&self, x: f32, z: f32) -> f32 {
+    |                   ^^^^^^^
+...
+428 |     pub(super) fn pore_at(&self, x: f32, z: f32) -> f32 {
+    |                   ^^^^^^^
+...
+444 |     pub(super) fn strand_foam_at(&self, column: usize, row: usize) -> f32 {
+    |                   ^^^^^^^^^^^^^^
+
+warning: fields `band` and `parent` are never read
+   --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:203:5
+    |
+202 | struct BoundaryLink {
+    |        ------------ fields in this struct
+203 |     band: u32,
+    |     ^^^^
+204 |     parent: u32,
+    |     ^^^^^^
+    |
+    = note: `BoundaryLink` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: field `boundary_links` is never read
+   --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:211:5
+    |
+208 | struct BandTopology {
+    |        ------------ field in this struct
+...
+211 |     boundary_links: Vec<BoundaryLink>,
+    |     ^^^^^^^^^^^^^^
+    |
+    = note: `BandTopology` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: methods `surface_height_at`, `breaking_at`, `front_at`, `flow_at`, `tick`, and `last_receipt` are never used
+   --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:864:12
+    |
+237 | impl ShoreBand {
+    | -------------- methods in this implementation
+...
+864 |     pub fn surface_height_at(&self, x: f32, z: f32) -> Option<f32> {
+    |            ^^^^^^^^^^^^^^^^^
+...
+876 |     pub fn breaking_at(&self, x: f32, z: f32) -> Option<f32> {
+    |            ^^^^^^^^^^^
+...
+882 |     pub fn front_at(&self, x: f32, z: f32) -> Option<f32> {
+    |            ^^^^^^^^
+...
+888 |     pub fn flow_at(&self, x: f32, z: f32) -> Option<[f32; 2]> {
+    |            ^^^^^^^
+...
+909 |     pub fn tick(&self) -> u32 {
+    |            ^^^^
+...
+922 |     pub fn last_receipt(&self) -> BandReceipt {
+    |            ^^^^^^^^^^^^
+
+warning: methods `origin` and `is_bound` are never used
+   --> crates/foreplay-player/src/bin/fernbank_island/shore_bed.rs:257:19
+    |
+179 | impl ShoreBed {
+    | ------------- methods in this implementation
+...
+257 |     pub(super) fn origin(&self) -> Vec2 {
+    |                   ^^^^^^
+...
+584 |     pub(super) fn is_bound(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: method `reset` is never used
+   --> crates/foreplay-player/src/bin/fernbank_island/shore_tracks.rs:101:19
+    |
+ 47 | impl TrackTrail {
+    | --------------- method in this implementation
+...
+101 |     pub(super) fn reset(&mut self) {
+    |                   ^^^^^
+
+warning: `foreplay-player` (bin "fernbank_island" test) generated 7 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 53.24s
+     Running unittests src/bin/fernbank_island.rs (target/debug/deps/fernbank_island-25639c8d7f67d945)
+
+running 1 test
+lens GPU smoke: mean|delta|=1.026/255 pixel_mean=1.759 pixel_std=2.087 max_delta=32 changed_pixels=229017/230400
+  dry: /var/folders/fx/0czznwbs2j73wwbmbgzxktx40000gn/T/fernbank_lens_47666_dry.png
+  wet: /var/folders/fx/0czznwbs2j73wwbmbgzxktx40000gn/T/fernbank_lens_47666_wet.png
+test renderer::lens_post_tests::lens_capture_gpu_smoke ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 98 filtered out; finished in 9.19s
+

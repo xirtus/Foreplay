@@ -1,0 +1,31 @@
+[package]
+name = "foreplay-eris"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Foreplay's AI for every character, animal, enemy and driver: decisions, drives, memory, habits, fighting, traffic, and a living world of needs, jobs and stories"
+
+[[bin]]
+name = "eris"
+path = "src/bin/eris.rs"
+
+[dependencies]
+bevy_math = { workspace = true }
+foreplay-ai = { path = "../foreplay-ai" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = "0.2"
+
+# The live map: scripts/eris_page.sh
+[[example]]
+name = "eris_page"
+path = "examples/page/main.rs"
+
+# The first life: the same script
+[[example]]
+name = "first_life_page"
+path = "examples/first_life/main.rs"
+
+[lints]
+workspace = true

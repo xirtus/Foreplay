@@ -1,0 +1,19 @@
+    Blocking waiting for file lock on build directory
+   Compiling foreplay-render v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 59.70s
+     Running unittests src/lib.rs (target/debug/deps/foreplay_render-0ab1560b543dd693)
+
+running 9 tests
+test atmosphere::tests::stateless_mod_precipitation_wrapping_periodicity ... ok
+test precipitation::tests::active_counts_scale_both_populations_and_transition_safely ... ok
+test precipitation::tests::snow_projection_and_lod_classes_are_diameter_driven ... ok
+test precipitation::tests::snow_wrap_positions_are_deterministic_and_near_shell_is_bounded ... ok
+test precipitation::tests::snow_is_physical_size_not_the_old_35_mm_ribbon ... ok
+test precipitation::tests::rain_terminal_speeds_and_size_distribution_are_physical ... ok
+test precipitation::tests::precipitation_shader_parses_and_validates_with_naga ... ok
+test precipitation::tests::snow_lod_shapes_keep_the_alpha_area_target ... ok
+precipitation GPU validation: 415 lit pixels, brightest sum 741
+test precipitation::tests::live_wgpu30_precipitation_pass_executes_on_hardware_or_skips ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 634 filtered out; finished in 6.37s
+

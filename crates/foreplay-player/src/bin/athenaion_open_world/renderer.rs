@@ -18,9 +18,9 @@ use bevy_math::{Mat4, Vec3, Vec4};
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
+use crate::arch_mesh::WorldGeometry;
 use crate::types::{CameraFrame, DynamicMeshDraw, MeshChunk, WorldVertex};
 use crate::vehicles::DynamicMeshData;
-use crate::arch_mesh::WorldGeometry;
 
 const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -246,7 +246,7 @@ impl WorldRenderer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
                     min_binding_size: wgpu::BufferSize::new(
-                        std::mem::size_of::<FrameUniforms>() as u64,
+                        std::mem::size_of::<FrameUniforms>() as u64
                     ),
                 },
                 count: None,
@@ -351,7 +351,7 @@ impl WorldRenderer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: true,
                     min_binding_size: wgpu::BufferSize::new(
-                        std::mem::size_of::<ObjectUniforms>() as u64,
+                        std::mem::size_of::<ObjectUniforms>() as u64
                     ),
                 },
                 count: None,
@@ -554,7 +554,8 @@ impl WorldRenderer {
             ..Default::default()
         });
 
-        let (hdr_tex, hdr_view, depth_tex, depth_view) = create_frame_targets(device, width, height);
+        let (hdr_tex, hdr_view, depth_tex, depth_view) =
+            create_frame_targets(device, width, height);
         let grade_bind_group =
             create_grade_bind_group(device, &grade_bgl, &grade_buf, &hdr_view, &grade_sampler);
 
@@ -570,7 +571,8 @@ impl WorldRenderer {
             }
         }
         let sea_mesh = upload_chunk(device, "athenaion_sea", &world.sea_chunk);
-        let fountain_mesh = upload_chunk(device, "athenaion_fountains", &world.fountain_water_chunk);
+        let fountain_mesh =
+            upload_chunk(device, "athenaion_fountains", &world.fountain_water_chunk);
 
         // Upload dynamic meshes (cars, wheels, avatars, boats)
         let mut uploaded_dynamics = Vec::with_capacity(dynamic_meshes.len());
@@ -630,7 +632,8 @@ impl WorldRenderer {
         }
         self.width = width;
         self.height = height;
-        let (hdr_tex, hdr_view, depth_tex, depth_view) = create_frame_targets(device, width, height);
+        let (hdr_tex, hdr_view, depth_tex, depth_view) =
+            create_frame_targets(device, width, height);
         self.grade_bind_group = create_grade_bind_group(
             device,
             &self.grade_bgl,
@@ -797,7 +800,8 @@ impl WorldRenderer {
         let eye = Vec3::from_array(cam.eye);
         let target = Vec3::from_array(cam.target);
         let forward = (target - eye).normalize_or(Vec3::NEG_Z);
-        let sun_dir = Vec3::from_array(cam.sun_dir).normalize_or(Vec3::new(0.45, 0.72, 0.52).normalize());
+        let sun_dir =
+            Vec3::from_array(cam.sun_dir).normalize_or(Vec3::new(0.45, 0.72, 0.52).normalize());
 
         let aspect = self.width as f32 / self.height.max(1) as f32;
         let view = mat4_look_at_rh(eye, target, Vec3::Y);
@@ -836,16 +840,25 @@ impl WorldRenderer {
 
         // Cascade 0 shadow pass reads light_view_proj_0; Cascade 1 shadow pass also reads light_view_proj_0
         // from its dedicated uniform buffer so both passes share the exact same vs_shadow entrypoint.
-        queue.write_buffer(&self.shadow_frame_bufs[0], 0, bytemuck::bytes_of(&frame_uniforms));
+        queue.write_buffer(
+            &self.shadow_frame_bufs[0],
+            0,
+            bytemuck::bytes_of(&frame_uniforms),
+        );
         let mut frame_uniforms_c1 = frame_uniforms;
         frame_uniforms_c1.light_view_proj_0 = light_vp_1.to_cols_array_2d();
-        queue.write_buffer(&self.shadow_frame_bufs[1], 0, bytemuck::bytes_of(&frame_uniforms_c1));
+        queue.write_buffer(
+            &self.shadow_frame_bufs[1],
+            0,
+            bytemuck::bytes_of(&frame_uniforms_c1),
+        );
 
         // Ensure dynamic object uniform capacity (slot 0 = identity, 1..=N = dynamics)
         let needed_slots = 1 + dynamics.len();
         if needed_slots > self.obj_capacity {
             self.obj_capacity = needed_slots.next_power_of_two();
-            let (buf, bg) = create_object_buffer(device, &self.obj_bgl, self.obj_stride, self.obj_capacity);
+            let (buf, bg) =
+                create_object_buffer(device, &self.obj_bgl, self.obj_stride, self.obj_capacity);
             self.obj_buf = buf;
             self.obj_bind_group = bg;
             self.obj_staging
@@ -883,12 +896,7 @@ impl WorldRenderer {
                 0.16,
                 f32::from(dst_format.is_srgb()),
             ],
-            params1: [
-                0.15,
-                0.65,
-                f32::from(cam.first_person),
-                cam.time_sec,
-            ],
+            params1: [0.15, 0.65, f32::from(cam.first_person), cam.time_sec],
             sun_screen: [sun_uv_x, sun_uv_y, sun_forward, aspect],
         };
         queue.write_buffer(&self.grade_buf, 0, bytemuck::bytes_of(&grade_uniforms));
@@ -1042,8 +1050,7 @@ impl WorldRenderer {
                     continue;
                 };
                 let pos = Vec3::new(d.model_mat[3][0], d.model_mat[3][1], d.model_mat[3][2]);
-                if pos.distance(eye) > max_draw_dist + 25.0
-                    || !frustum.intersects_sphere(pos, 14.0)
+                if pos.distance(eye) > max_draw_dist + 25.0 || !frustum.intersects_sphere(pos, 14.0)
                 {
                     continue;
                 }
@@ -1274,14 +1281,7 @@ fn mat4_perspective_rh(fov_y_rad: f32, aspect: f32, z_near: f32, z_far: f32) -> 
 
 /// Builds a right-handed orthographic projection matrix for `wgpu` `[0, 1]` clip-space Z.
 #[inline]
-fn mat4_orthographic_rh(
-    left: f32,
-    right: f32,
-    bottom: f32,
-    top: f32,
-    near: f32,
-    far: f32,
-) -> Mat4 {
+fn mat4_orthographic_rh(left: f32, right: f32, bottom: f32, top: f32, near: f32, far: f32) -> Mat4 {
     let rcp_w = 1.0 / (right - left);
     let rcp_h = 1.0 / (top - bottom);
     let r = 1.0 / (near - far);
@@ -1289,13 +1289,22 @@ fn mat4_orthographic_rh(
         Vec4::new(2.0 * rcp_w, 0.0, 0.0, 0.0),
         Vec4::new(0.0, 2.0 * rcp_h, 0.0, 0.0),
         Vec4::new(0.0, 0.0, r, 0.0),
-        Vec4::new(-(right + left) * rcp_w, -(top + bottom) * rcp_h, r * near, 1.0),
+        Vec4::new(
+            -(right + left) * rcp_w,
+            -(top + bottom) * rcp_h,
+            r * near,
+            1.0,
+        ),
     )
 }
 
 /// Builds a texel-snapped directional shadow cascade view-projection matrix.
 fn build_cascade_vp(center_world: Vec3, sun_dir: Vec3, half_extent: f32) -> Mat4 {
-    let light_up = if sun_dir.y.abs() > 0.96 { Vec3::Z } else { Vec3::Y };
+    let light_up = if sun_dir.y.abs() > 0.96 {
+        Vec3::Z
+    } else {
+        Vec3::Y
+    };
     let light_view_raw = mat4_look_at_rh(center_world + sun_dir * 450.0, center_world, light_up);
     let texel_world = (2.0 * half_extent) / SHADOW_MAP_SIZE as f32;
     let center_ls = light_view_raw.transform_point3(center_world);

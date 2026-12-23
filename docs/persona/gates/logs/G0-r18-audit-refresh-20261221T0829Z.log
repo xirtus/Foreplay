@@ -1,0 +1,12 @@
+RUN G0-r18-audit-refresh-20261221T0829Z
+START 2026-12-21T08:28:29Z
+WHY cargo metadata target list changed after adding two super-persona test targets (metadata_bytes_sha256); SBOM and markdown were unchanged
+CMD python3 -B scripts/audit_super_persona_dependency_licenses.py --write
+wrote docs/persona/super-persona-release-dependency-audit.json (73358 bytes)
+wrote docs/persona/super-persona-release-sbom.cdx.json (1033042 bytes)
+wrote docs/persona/super-persona-release-dependency-licenses.md (14029 bytes)
+WRITE_EXIT 0
+CMD python3 -B scripts/audit_super_persona_dependency_licenses.py --check
+dependency audit/SBOM up to date (3 files)
+CHECK_EXIT 0
+END 2026-12-21T08:28:30Z

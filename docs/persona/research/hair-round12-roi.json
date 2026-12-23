@@ -1,0 +1,103 @@
+{
+  "note": "Directional only: hand-chosen hair boxes on the Round 9 board 640px tiles; UE camera-only matched/default lights, not pixel aligned or segmented. boxes=[(215, 82, 425, 140), (170, 185, 228, 300), (415, 185, 472, 300)]",
+  "UE": [
+    19.38,
+    15.36,
+    16.97
+  ],
+  "round10_default": [
+    19.25,
+    7.17,
+    10.83
+  ],
+  "round12_default": [
+    20.81,
+    7.11,
+    11.41
+  ],
+  "vertex_colour": [
+    17.81,
+    5.94,
+    8.93
+  ],
+  "sweep-gainC": [
+    17.39,
+    7.47,
+    11.09
+  ],
+  "sweep-melE": [
+    22.49,
+    7.0,
+    13.08
+  ],
+  "sweep-melF": [
+    23.68,
+    6.77,
+    13.49
+  ],
+  "sweep-melJ": [
+    16.36,
+    6.44,
+    7.67
+  ],
+  "sweep-mixD": [
+    17.8,
+    7.5,
+    11.31
+  ],
+  "sweep-mixG": [
+    25.51,
+    6.69,
+    15.02
+  ],
+  "sweep-mixH": [
+    18.69,
+    7.27,
+    10.99
+  ],
+  "sweep-roughA": [
+    19.89,
+    7.13,
+    11.03
+  ],
+  "sweep-roughB": [
+    20.81,
+    7.11,
+    11.41
+  ],
+  "sweep-tiltI": [
+    20.77,
+    6.92,
+    10.64
+  ],
+  "cand-r60": [
+    25.03,
+    8.03,
+    15.24
+  ],
+  "cand-r60m65": [
+    26.37,
+    7.85,
+    15.97
+  ],
+  "cand-roughB_m70": [
+    24.31,
+    7.17,
+    13.87
+  ],
+  "cand-vcRoughB": [
+    19.21,
+    6.02,
+    9.52
+  ],
+  "cand-vcRoughB_m70": [
+    21.88,
+    6.02,
+    11.34
+  ],
+  "cand-vcRoughB_m70r35": [
+    22.04,
+    6.21,
+    11.66
+  ]
+}

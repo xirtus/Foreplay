@@ -1,0 +1,39 @@
+{
+  "id": "genny",
+  "name": "Genny anatomy and tissue",
+  "category": "character",
+  "summary": "Procedural human anatomy: skeleton, muscles, tendons, fat and skin grown from a compact AnatomyDna, plus a GPU tissue solver so bodies bulge, jiggle and slide under the skin when posed. Works on Persona bodies.",
+  "status": "experimental",
+  "crate": "foreplay-anatomy",
+  "paths": [
+    "crates/foreplay-anatomy",
+    "crates/foreplay-render/src/anatomy"
+  ],
+  "entry": [
+    "generate_anatomy",
+    "AnatomyDna",
+    "AnatomySolver",
+    "GennyCharacter",
+    "GennyCharacter::step_protocol",
+    "pose::protocol_pose",
+    "rigged::GennyBody"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "persona"
+  ],
+  "tags": [
+    "sandbox",
+    "character",
+    "anatomy",
+    "persona"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/genny/README.md",
+    "docs/ai/ANATOMY.md"
+  ],
+  "repo": "https://github.com/xirtus/genny",
+  "notes": "Genny = our procedural Houdini-style anatomy tool (the Houdini Otis rig is a reference only, never copied). Game entry: GennyCharacter (new -> settle -> step(pose, activation, dt) -> read_skin / correction_for). Realistic bodies to put it on: plugin persona-people (foreplay-people). Try: cargo run --release -p foreplay-render --example genny_pose_suite. Standalone GPL-3 repo: github.com/xirtus/genny."
+}

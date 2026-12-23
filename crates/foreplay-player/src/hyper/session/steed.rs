@@ -262,8 +262,11 @@ impl Campaign {
                     ..Default::default()
                 },
                 |x, z| self.floor.floor(x, z, s.feet.y + 0.36),
-                |p, r| self.floor.blocked_height(p, r, 2.85) || self.play.building_blocked(p, r)
-                    || self.gates.as_ref().is_some_and(|g| g.blocked(p,r,2.85)),
+                |p, r| {
+                    self.floor.blocked_height(p, r, 2.85)
+                        || self.play.building_blocked(p, r)
+                        || self.gates.as_ref().is_some_and(|g| g.blocked(p, r, 2.85))
+                },
             );
             next.feet = trial.position;
             let delta = next.feet - s.feet;

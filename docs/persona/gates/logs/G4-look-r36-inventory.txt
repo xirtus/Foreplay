@@ -1,0 +1,8 @@
+G4 look/skin/material round-36 audit inventory
+Snapshot 5fb12a6deb0ebaedadcc50fd92b41dd32d6b9d35d9fadeb03b13e3c6d93812a1 at 20:50:25Z; 4652 files; 824474902 bytes; HEAD a7192f7ace553520447604d0cb7a5e1446937b64; dirty (concurrent unrelated edits included).
+Tests: mhpkg_look 11 pass; mhpkg_material 2 pass; skin_optics 5 pass; mhpkg_mc_tina_reference 1 pass; SRMF/eye-route render test 1 pass (649 filtered); remaining eye override tests did not complete (cargo build >10m, job cancelled).
+Findings:
+- G4-1 fail: MhpkgLookSpec parses full fields and preserves them but import_report active_fields == ["skin_settings.freckles.density"]; to_skin_complexion_params only maps freckle_density. No layer/value/mask/texture-role mapping.
+- G4-2 fail: channel contract research is exact but code compile_baked_skin_srmf_preview only keeps R/G and booleans has_metallic/has_fuzz (B/A values discarded; preview writes neutral cavity/zero flush). No Scatter RGB->MFP, slice-order, micro-mask or setter/baked-family consumer found.
+- G4-3 fail: real look fixture counts 9 face / 11 body keys and 2 face / 3 body overrides; unresolved_look_texture_warnings exists; no final-key resolver, override finalization, unresolved high-res path or Cavity_Chest VT unsupported code.
+- G4-4 fail: one SRMF texture modulation/eye route test passes; docs/persona/mhpkg-visual-board.md says teeth/eyes are constant clay with no eye/teeth textures. MhpkgLookSpec -> SkinComplexionParams only freckle density; no final supplied-channel render receipt or missing-channel fallback warning.

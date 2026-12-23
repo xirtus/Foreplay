@@ -74,7 +74,9 @@ pub(crate) struct PlaySnapshot {
     age: u16,
 }
 
-fn false_value(value: &bool) -> bool { !*value }
+fn false_value(value: &bool) -> bool {
+    !*value
+}
 
 impl PlaySnapshot {
     pub(crate) fn total_xp(&self) -> f64 {
@@ -242,8 +244,14 @@ impl PlayState {
         self.chests = s.chests;
         self.restore_food(s.food)?;
         self.restore_fuel(s.fuel)?;
-        if s.stock_bench.is_some_and(|i| !self.stock_enabled() || !self.chests.contains_key(&i)
-            || !self.objects.get(i).is_some_and(|o| matches!(o.kind, Kind::Bench(_)))) {
+        if s.stock_bench.is_some_and(|i| {
+            !self.stock_enabled()
+                || !self.chests.contains_key(&i)
+                || !self
+                    .objects
+                    .get(i)
+                    .is_some_and(|o| matches!(o.kind, Kind::Bench(_)))
+        }) {
             return Err("Invalid station inventory owner".into());
         }
         self.stock_bench = s.stock_bench;
@@ -299,8 +307,12 @@ impl PlayState {
             let cap = ((row.seconds * 120. * f64::from(job.batches)).ceil() as u32).max(1);
             if job.bench.is_some_and(|i| !bench(i))
                 || job.retry > 119
-                || job.per_batch && (job.batches < 2 || job.held.is_empty() || job.next_delivery(row.seconds) == 0)
-                || job.retry > 0 && (job.held.is_empty() || job.next_delivery(row.seconds) != 1 || i != 0)
+                || job.per_batch
+                    && (job.batches < 2
+                        || job.held.is_empty()
+                        || job.next_delivery(row.seconds) == 0)
+                || job.retry > 0
+                    && (job.held.is_empty() || job.next_delivery(row.seconds) != 1 || i != 0)
                 || !self.validate_stock(job)
                 || job.batches == 0
                 || job.batches > row.queue
@@ -329,14 +341,18 @@ impl PlayState {
         self.menu = s.menu;
         self.work = s.work;
         self.queue.waiting = s.waiting;
-        if let Menu::Order(o) = self.menu && !o.valid(self) {
+        if let Menu::Order(o) = self.menu
+            && !o.valid(self)
+        {
             return Err("Invalid order context".into());
         }
         if s.cursor >= self.choices().len().max(1) || s.age > 360 || s.feedback.len() > 4096 {
             return Err("saved menu bounds".into());
         }
         self.cursor = s.cursor;
-        if s.base_class.is_some_and(|v| !v.valid(self)) || (s.menu==Menu::Classes && !classes::available(self)) {
+        if s.base_class.is_some_and(|v| !v.valid(self))
+            || (s.menu == Menu::Classes && !classes::available(self))
+        {
             return Err("Invalid class selection or catalog".into());
         }
         self.base_class = s.base_class;
@@ -419,13 +435,29 @@ fn reject_forged_queue_waiting_slots() -> Result<(), String> {
     let fresh = || PlayState::load(&root, &world.scene);
     let mut s = fresh()?;
     s.menu(Menu::Craft(None));
-    let key = s.choices().into_iter().find(|k| {
-        s.book.recipes[k].output.id.as_ref().is_some_and(|id| s.label(id) == "Minor Stamina Potion")
-    }).ok_or("Personal recipe")?;
-    let input = s.book.recipes[&key].inputs[0].id.clone().ok_or("Missing ingredient")?;
+    let key = s
+        .choices()
+        .into_iter()
+        .find(|k| {
+            s.book.recipes[k]
+                .output
+                .id
+                .as_ref()
+                .is_some_and(|id| s.label(id) == "Minor Stamina Potion")
+        })
+        .ok_or("Personal recipe")?;
+    let input = s.book.recipes[&key].inputs[0]
+        .id
+        .clone()
+        .ok_or("Missing ingredient")?;
     s.hero.bag.add_item(&input, 3, &s.book.catalog).unwrap();
     s.start_work(None, &key, Quantity::One)?;
-    assert!(serde_json::to_value(s.snapshot()).unwrap().get("waiting").is_none());
+    assert!(
+        serde_json::to_value(s.snapshot())
+            .unwrap()
+            .get("waiting")
+            .is_none()
+    );
     fresh()?.restore(s.snapshot())?;
     s.start_work(None, &key, Quantity::One)?;
     fresh()?.restore(s.snapshot())?;

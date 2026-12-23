@@ -1,0 +1,60 @@
+{
+  "capture": {
+    "adapter": "Apple M5",
+    "backend": "Metal",
+    "beach_tick": 249,
+    "dragon_tick": 434,
+    "frame_sequence_30hz": false,
+    "frames": 0,
+    "fuel_cut_tick": 960,
+    "hearth_tick": 840,
+    "rock_impact_tick": 585,
+    "size": [
+      1600,
+      900
+    ],
+    "smolder_tick": 1004,
+    "squall_tick": 1200,
+    "wet_dry_comparison_tick": 634
+  },
+  "centerline_peak_foam": 1.0,
+  "dragon_state": "Taking off",
+  "impact_ticks": [
+    113,
+    194,
+    205,
+    232,
+    238,
+    285,
+    297,
+    323,
+    420,
+    424,
+    426,
+    498,
+    501,
+    528,
+    565,
+    585,
+    658,
+    757,
+    761,
+    763,
+    836
+  ],
+  "rendered_crest_z_m": -8.577879905700684,
+  "rock_impacts": 21,
+  "rock_overtoppable_cells": 111,
+  "rock_solid_cells": 197,
+  "shore_flux_range_m2s": [
+    -0.4475513994693756,
+    2.8004610538482666
+  ],
+  "ticks": 840,
+  "volume_residual_m3": 0.000018426435726581758,
+  "wash_range_m": [
+    -0.6000003814697266,
+    4.600000381469727
+  ],
+  "windward_damp_band_above_water_m": 2.1299691200256348
+}

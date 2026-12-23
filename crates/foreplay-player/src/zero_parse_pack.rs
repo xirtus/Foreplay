@@ -271,7 +271,9 @@ pub enum ZeroParseError {
     #[error("unknown slab kind discriminant: {0}")]
     UnknownSlabKind(u8),
 
-    #[error("slab {id} ({kind:?}) out of bounds: offset={offset}, len={len}, image_len={image_len}")]
+    #[error(
+        "slab {id} ({kind:?}) out of bounds: offset={offset}, len={len}, image_len={image_len}"
+    )]
     SlabOutOfBounds {
         kind: ZeroParseSlabKind,
         id: u32,
@@ -356,8 +358,8 @@ impl<'a> ZeroParseImageView<'a> {
             });
         }
 
-        let slab_count = usize::try_from(slab_count_u32)
-            .map_err(|_| ZeroParseError::SlabTableOutOfBounds)?;
+        let slab_count =
+            usize::try_from(slab_count_u32).map_err(|_| ZeroParseError::SlabTableOutOfBounds)?;
         let slab_table_offset = usize::try_from(slab_table_offset_u64)
             .map_err(|_| ZeroParseError::SlabTableOutOfBounds)?;
         let slab_table_bytes = slab_count
@@ -392,16 +394,15 @@ impl<'a> ZeroParseImageView<'a> {
                 .slab_kind()
                 .ok_or(ZeroParseError::UnknownSlabKind(entry.kind))?;
 
-            let end = entry
-                .byte_offset
-                .checked_add(entry.byte_len)
-                .ok_or(ZeroParseError::SlabOutOfBounds {
+            let end = entry.byte_offset.checked_add(entry.byte_len).ok_or(
+                ZeroParseError::SlabOutOfBounds {
                     kind,
                     id: entry.id,
                     offset: entry.byte_offset,
                     len: entry.byte_len,
                     image_len: bytes.len(),
-                })?;
+                },
+            )?;
             if end > bytes.len() as u64 {
                 return Err(ZeroParseError::SlabOutOfBounds {
                     kind,
@@ -420,7 +421,10 @@ impl<'a> ZeroParseImageView<'a> {
                         offset: entry.byte_offset,
                     });
                 }
-            } else if !entry.byte_offset.is_multiple_of(CACHE_LINE_ALIGNMENT as u64) {
+            } else if !entry
+                .byte_offset
+                .is_multiple_of(CACHE_LINE_ALIGNMENT as u64)
+            {
                 return Err(ZeroParseError::MisalignedSlab {
                     kind,
                     id: entry.id,
@@ -430,8 +434,8 @@ impl<'a> ZeroParseImageView<'a> {
             }
         }
 
-        let entity_count = usize::try_from(entity_count_u32)
-            .map_err(|_| ZeroParseError::InvalidSceneSoaBounds)?;
+        let entity_count =
+            usize::try_from(entity_count_u32).map_err(|_| ZeroParseError::InvalidSceneSoaBounds)?;
         let scene_soa_offset = usize::try_from(scene_soa_offset_u64)
             .map_err(|_| ZeroParseError::InvalidSceneSoaBounds)?;
         let scene_soa_len = usize::try_from(scene_soa_len_u64)

@@ -6,45 +6,45 @@ mod open_spawn;
 pub use open_spawn::{OpenSpawn, SpawnChoice};
 mod pooling;
 pub use pooling::{PoolDisplay, PoolMark};
-mod replication;
 mod hearth;
+mod replication;
 pub use replication::{Replica, ReplicaTracker};
-mod paint;
 pub(crate) mod exhibits;
+mod paint;
 mod transfer;
 pub use transfer::Transfer;
-mod village;
 mod cable;
-mod ping;
 mod palette;
+mod ping;
+mod village;
 pub use palette::PaletteView;
 mod focus;
 pub use focus::FocusView;
-mod outliner;
 mod distance;
+mod outliner;
 pub use distance::ProximityDisplay;
 #[path = "../hyper_roam.rs"]
 pub mod roam;
 pub use roam::LeaderHint;
 mod swimming;
 pub use swimming::swimming_tour;
-mod training;
-mod sliding;
 mod catch;
-mod roll;
 mod gates;
+mod roll;
+mod sliding;
+mod training;
 pub use gates::GateView;
 mod starwheel;
 pub use starwheel::StarwheelView;
 mod regions;
-pub use regions::{RegionChange,RegionView,RouteView};
+pub use regions::{RegionChange, RegionView, RouteView};
 mod steed;
 pub use steed::Steed;
-mod wayfarer;
-mod level_clock;
 mod homestead;
+mod level_clock;
+mod wayfarer;
 pub use crate::hyper_play::{FieldHint, FieldKind, FieldSite};
-pub use training::{catch_tour, roll_tour, sliding_tour, training_tour, trail_tour};
+pub use training::{catch_tour, roll_tour, sliding_tour, trail_tour, training_tour};
 mod checkpoint;
 use super::{Arrival, Counts, Placement, Project, World, ground::Ground};
 use crate::hyper_play::{PlayInput, PlayState};
@@ -237,7 +237,10 @@ enum Remote {
         target: NodeId,
         action: crate::hyper_play::RoomQuestAction,
     },
-    QuestPickup { feet: [f32; 3], node: NodeId },
+    QuestPickup {
+        feet: [f32; 3],
+        node: NodeId,
+    },
 }
 const MAX_REMOTE: usize = 4096;
 
@@ -261,7 +264,7 @@ struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     replication_v1: Option<(u64, u32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pooling_v1: Option<(u64,u32)>,
+    pooling_v1: Option<(u64, u32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     queue_v1: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -301,7 +304,7 @@ pub struct Campaign {
     focus: focus::Focus,
     palette: palette::Palette,
     outliner: Option<outliner::Outliner>,
-    distance:Option<distance::Field>,
+    distance: Option<distance::Field>,
     pub tuning: Tuning,
     motion: Option<Movement>,
     slide: sliding::Drive,
@@ -397,7 +400,11 @@ impl Campaign {
         let mut survey = ping::Survey::load(dir, &world, &placements)?;
         let preview = super::loading::contacts(proj, key, &placements)?;
         let mut floor = Ground::build_with_marker(
-            dir, key, proj.showcase, preview.as_deref().unwrap_or(&placements), &play,
+            dir,
+            key,
+            proj.showcase,
+            preview.as_deref().unwrap_or(&placements),
+            &play,
             survey.as_ref().and_then(|s| s.part()),
             village.as_ref().map(|v| &v.parts),
         )?;
@@ -459,7 +466,13 @@ impl Campaign {
         let motion = Movement::load(dir)?;
         let cable = Cable::mount(&world, &floor, motion)?;
         let mut c = Self {
-            districts: regions::Districts::mount(proj, atlas.as_ref(), &arrivals, &placements, dir)?,
+            districts: regions::Districts::mount(
+                proj,
+                atlas.as_ref(),
+                &arrivals,
+                &placements,
+                dir,
+            )?,
             survey,
             focus: focus::Focus::load(&world),
             palette: palette::Palette::load(&world, &placements),
@@ -471,7 +484,7 @@ impl Campaign {
             pooling_from: 0,
             paint_from: 0,
             outliner: outliner::Outliner::load(dir, &world, &placements)?,
-            distance:distance::Field::load(dir,&world,&placements,&proj.data.property_sha256)?,
+            distance: distance::Field::load(dir, &world, &placements, &proj.data.property_sha256)?,
             residents: roam::Population::load(dir, &world.scene)?,
             world,
             placements,
@@ -593,7 +606,10 @@ impl Campaign {
                 if pos.y > -79.
                     && !self.floor.blocked(pos, 0.33)
                     && !self.steed.is_some_and(|s| s.overlaps(pos, RADIUS))
-                    && !self.gates.as_ref().is_some_and(|g| g.blocked(pos,RADIUS,1.72))
+                    && !self
+                        .gates
+                        .as_ref()
+                        .is_some_and(|g| g.blocked(pos, RADIUS, 1.72))
                     && (!check_buildings || !self.play.building_blocked(pos, RADIUS))
                 {
                     let error = (p.y - pos.y - 0.92).abs() + ring as f32 * 0.42;
@@ -610,7 +626,9 @@ impl Campaign {
     }
     fn reset_body(&mut self, p: Vec3, yaw: f32) {
         self.wheel = None;
-        if let Some(s) = &mut self.steed { s.parked(); }
+        if let Some(s) = &mut self.steed {
+            s.parked();
+        }
         self.play.reset_action();
         self.ride = None;
         self.slide.state = None;
@@ -651,10 +669,19 @@ impl Campaign {
             // CH_Base_Mover_FP's socket-local translation, approximating the
             // animated socket with the view basis at the body anchor.
             let eye = focus + forward.with_y(0.).normalize_or_zero() * 0.042 + right * 0.032;
-            let eye = if self.floor.obstructed(eye) { focus } else { eye };
+            let eye = if self.floor.obstructed(eye) {
+                focus
+            } else {
+                eye
+            };
             return (eye, eye + forward);
         }
-        let shoulder = right * if self.side < 0. { self.tuning.left } else { self.tuning.right };
+        let shoulder = right
+            * if self.side < 0. {
+                self.tuning.left
+            } else {
+                self.tuning.right
+            };
         let boom = if self.player.mounted { 1.25 } else { 1. };
         let desired = -forward * (zoom.clamp(self.tuning.min_zoom, self.tuning.max_zoom) * boom)
             + Vec3::Y * 0.62
@@ -662,27 +689,39 @@ impl Campaign {
         // Sample a finite-width boom against the same columns as gameplay.
         // Stop before the near plane enters a narrow wall, then refine the hit.
         let edge = right * 0.075;
-        let blocked = |t:f32| {
-            let c = focus + desired*t;
-            self.floor.obstructed(c) || self.floor.obstructed(c+edge) || self.floor.obstructed(c-edge)
-                || self.gates.as_ref().is_some_and(|g| g.blocked(c,0.075,0.075))
+        let blocked = |t: f32| {
+            let c = focus + desired * t;
+            self.floor.obstructed(c)
+                || self.floor.obstructed(c + edge)
+                || self.floor.obstructed(c - edge)
+                || self
+                    .gates
+                    .as_ref()
+                    .is_some_and(|g| g.blocked(c, 0.075, 0.075))
         };
         let samples = (desired.length() / 0.08).ceil().clamp(12., 128.) as u32;
         let mut fraction = 1.;
         for j in 1..=samples {
             let mut hi = j as f32 / samples as f32;
             if blocked(hi) {
-                let mut lo = (j-1) as f32 / samples as f32;
+                let mut lo = (j - 1) as f32 / samples as f32;
                 for _ in 0..4 {
-                    let mid=(lo+hi)*0.5;
-                    if blocked(mid) {hi=mid;} else {lo=mid;}
+                    let mid = (lo + hi) * 0.5;
+                    if blocked(mid) {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
                 }
-                fraction = (lo-0.09/desired.length().max(0.001)).max(0.);
+                fraction = (lo - 0.09 / desired.length().max(0.001)).max(0.);
                 break;
             }
         }
-        fraction=fraction.min(self.floor.boom_limit(focus,desired));
-        (focus + desired * fraction, focus + forward * 1.35 + shoulder * 0.85)
+        fraction = fraction.min(self.floor.boom_limit(focus, desired));
+        (
+            focus + desired * fraction,
+            focus + forward * 1.35 + shoulder * 0.85,
+        )
     }
     /// The guest chooses a collision-free adjacent spawn, never the peer's
     /// exact position. Store the request, so the local world revalidates it
@@ -776,7 +815,8 @@ impl Campaign {
     /// same map and gameplay inputs used for checkpoint compatibility.
     pub fn room_id(&self) -> u64 {
         super::fingerprint(0xcbf29ce484222325, self.source.as_bytes())
-            ^ self.play.social_id() ^ 0x7175_6573_7473_0001
+            ^ self.play.social_id()
+            ^ 0x7175_6573_7473_0001
             ^ self.motion.map_or(0, |m| m.signature)
             ^ self.slide.signature
             ^ self.roll.signature
@@ -821,7 +861,10 @@ impl Campaign {
     }
 
     pub fn room_quest(
-        &mut self, feet: Vec3, target: NodeId, action: crate::hyper_play::RoomQuestAction,
+        &mut self,
+        feet: Vec3,
+        target: NodeId,
+        action: crate::hyper_play::RoomQuestAction,
     ) -> Result<(), String> {
         self.network_allowed()?;
         if !feet.is_finite() {
@@ -829,7 +872,11 @@ impl Campaign {
         }
         self.play.accept_room_quest(feet, target, action)?;
         self.floor.sync(&self.play);
-        self.record_remote(Remote::Quest { feet: feet.to_array(), target, action });
+        self.record_remote(Remote::Quest {
+            feet: feet.to_array(),
+            target,
+            action,
+        });
         Ok(())
     }
 
@@ -839,7 +886,10 @@ impl Campaign {
             return Err("Unavailable shared pickup".into());
         }
         self.play.collect_for_room_quests(node)?;
-        self.record_remote(Remote::QuestPickup { feet: feet.to_array(), node });
+        self.record_remote(Remote::QuestPickup {
+            feet: feet.to_array(),
+            node,
+        });
         Ok(())
     }
 
@@ -872,17 +922,25 @@ impl Campaign {
                 } => self.room_control(Vec3::from_array(*feet), *node, *expected)?,
                 Remote::Fixtures(bytes) => self.room_receive(bytes)?,
                 Remote::QuestMode(active) => self.room_quest_mode(*active)?,
-                Remote::Quest { feet, target, action } => {
+                Remote::Quest {
+                    feet,
+                    target,
+                    action,
+                } => {
                     self.room_quest(Vec3::from_array(*feet), *target, *action)?;
                 }
-                Remote::QuestPickup { feet, node } => self.room_quest_pickup(Vec3::from_array(*feet), *node)?,
+                Remote::QuestPickup { feet, node } => {
+                    self.room_quest_pickup(Vec3::from_array(*feet), *node)?
+                }
             }
             *events = &events[1..];
         }
         Ok(())
     }
     pub fn step(&mut self, c: Command) -> Result<(), String> {
-        if (self.visiting() && (c.arrival.is_some() || c.buttons & (GUEST | MIRROR_CIRCUIT | (u32::MAX << PLATE_SHIFT)) != 0))
+        if (self.visiting()
+            && (c.arrival.is_some()
+                || c.buttons & (GUEST | MIRROR_CIRCUIT | (u32::MAX << PLATE_SHIFT)) != 0))
             || !c.valid()
             || !self.valid_variant(c)
             || !self.play.valid_pressure((c.buttons >> PLATE_SHIFT) as u8)
@@ -904,7 +962,11 @@ impl Campaign {
             if c.buttons & JUMP != 0 && self.player.mode == Mode::Grounded {
                 self.player.pad_launch(4.5);
             }
-            Command { movement: c.movement, look: c.look, ..Default::default() }
+            Command {
+                movement: c.movement,
+                look: c.look,
+                ..Default::default()
+            }
         } else if self.play.showing_sequence() {
             Command {
                 buttons: c.buttons & (CONFIRM | GUEST | MIRROR_CIRCUIT | (u32::MAX << PLATE_SHIFT)),
@@ -914,7 +976,10 @@ impl Campaign {
             && c.buttons & INTERACT != 0
             && self.play.at_camera_switch()
         {
-            Command { buttons: (c.buttons & !INTERACT) | CAMERA, ..c }
+            Command {
+                buttons: (c.buttons & !INTERACT) | CAMERA,
+                ..c
+            }
         } else {
             c
         };
@@ -958,27 +1023,36 @@ impl Campaign {
             let scale = self.play.movement_scale();
             let mut movement_tuning = if preview {
                 // Expedition limits airborne acceleration to 7 m/s² (35%).
-                MovementTuning { walk: 4.5, sprint: 4.5, acceleration: 20. }
-            } else { MovementTuning {
-                walk: (if let Some(g) = self.motion
-                    && (low || held(WALK))
-                {
-                    let speeds = if low { g.crouch } else { g.walk };
-                    let along = z / x.hypot(z).max(0.001);
-                    let end = if along >= 0. { speeds[0] } else { speeds[2] };
-                    speeds[1] + (end - speeds[1]) * along.abs()
-                } else if held(CROUCH | WALK) {
-                    self.tuning.walk
-                } else {
-                    self.tuning.jog
-                }) * scale,
-                sprint: self.tuning.sprint * scale,
-                acceleration: self.tuning.acceleration,
-            }};
+                MovementTuning {
+                    walk: 4.5,
+                    sprint: 4.5,
+                    acceleration: 20.,
+                }
+            } else {
+                MovementTuning {
+                    walk: (if let Some(g) = self.motion
+                        && (low || held(WALK))
+                    {
+                        let speeds = if low { g.crouch } else { g.walk };
+                        let along = z / x.hypot(z).max(0.001);
+                        let end = if along >= 0. { speeds[0] } else { speeds[2] };
+                        speeds[1] + (end - speeds[1]) * along.abs()
+                    } else if held(CROUCH | WALK) {
+                        self.tuning.walk
+                    } else {
+                        self.tuning.jog
+                    }) * scale,
+                    sprint: self.tuning.sprint * scale,
+                    acceleration: self.tuning.acceleration,
+                }
+            };
             let slide = self.slide_command(&mut movement, &mut movement_tuning, low);
             let roll = self.roll_request(&mut movement, &mut movement_tuning);
             let committed = self.rolling() && roll.is_some();
-            let heading = movement.with_y(0.).normalize_or(Vec3::new(self.yaw.sin(), 0., -self.yaw.cos()));
+            let heading =
+                movement
+                    .with_y(0.)
+                    .normalize_or(Vec3::new(self.yaw.sin(), 0., -self.yaw.cos()));
             let catch = self.catch_landing(heading);
             let ceiling = catch.map_or(m.position.y + 0.43, |q| q.y + 0.08);
             let previous_mode = self.player.mode;
@@ -1025,9 +1099,12 @@ impl Campaign {
                         _ => base,
                     }
                 },
-                |p, r| h.blocked_height(p, r, height) || self.play.building_blocked(p, r)
-                    || self.steed.is_some_and(|s| s.overlaps(p, r))
-                    || self.gates.as_ref().is_some_and(|g| g.blocked(p,r,height)),
+                |p, r| {
+                    h.blocked_height(p, r, height)
+                        || self.play.building_blocked(p, r)
+                        || self.steed.is_some_and(|s| s.overlaps(p, r))
+                        || self.gates.as_ref().is_some_and(|g| g.blocked(p, r, height))
+                },
             );
             submerged = report.submerged;
             if !report.valid {
@@ -1039,7 +1116,9 @@ impl Campaign {
                 }
             }
             self.slide.state = slide.map(|(state, _)| state);
-            if let Some((_, cost)) = slide && cost > 0. {
+            if let Some((_, cost)) = slide
+                && cost > 0.
+            {
                 self.play.debit_slide(cost);
             }
             self.finish_roll(roll, report.blocked);
@@ -1065,7 +1144,11 @@ impl Campaign {
             } else {
                 v.x.atan2(-v.z)
             }) - self.yaw;
-            let limit = if preview { 540f32.to_radians() / 120. } else { 0.14 };
+            let limit = if preview {
+                540f32.to_radians() / 120.
+            } else {
+                0.14
+            };
             self.yaw += angle.sin().atan2(angle.cos()).clamp(-limit, limit);
         }
         if self.player.position.y < -50. {
@@ -1074,7 +1157,8 @@ impl Campaign {
         self.play
             .build_focus(self.player.position, self.player.forward(), &self.floor);
         self.play.suspend_queue(self.tick < self.queue_from);
-        self.play.suspend_batch_delivery(self.tick < self.batch_delivery_from);
+        self.play
+            .suspend_batch_delivery(self.tick < self.batch_delivery_from);
         self.play.suspend_cinema(self.tick < self.cinema_from);
         self.play.suspend_roster(self.tick < self.roster_from);
         self.play.suspend_aging(self.tick < self.food_from);
@@ -1086,7 +1170,8 @@ impl Campaign {
             held(GUEST | MIRROR_CIRCUIT) || c.buttons >> PLATE_SHIFT != 0,
             Some(&self.floor),
         );
-        let magic = (10..=16).contains(&c.slot) && self.play.walking() && !on_cable && c.arrival.is_none();
+        let magic =
+            (10..=16).contains(&c.slot) && self.play.walking() && !on_cable && c.arrival.is_none();
         let launch = self.play.step_room_at_depth(
             self.player.position,
             PlayInput {
@@ -1121,10 +1206,12 @@ impl Campaign {
         }
         self.field_tick(c.slot == 19, !on_cable && c.arrival.is_none());
         self.play.finish_cycle_tick(eligible);
-        if self.tick >= self.world_line_from && recorded.arrival.is_none()
+        if self.tick >= self.world_line_from
+            && recorded.arrival.is_none()
             && previous_feet.distance_squared(self.player.position) < 0.25
         {
-            self.play.world_crossing(previous_feet, self.player.position);
+            self.play
+                .world_crossing(previous_feet, self.player.position);
         }
         if let Some(speed) = launch {
             self.player.pad_launch(speed);
@@ -1156,17 +1243,25 @@ impl Campaign {
         self.residents
             .tick(&self.floor, &self.play, self.player.position, loud);
         if let Some(o) = &mut self.outliner {
-            o.tick(self.player.position, self.last_command.buttons & CROUCH != 0);
+            o.tick(
+                self.player.position,
+                self.last_command.buttons & CROUCH != 0,
+            );
         }
         self.tick = self.tick.saturating_add(1);
-        if let Some(field)=&mut self.distance{
-            let height=if self.last_command.buttons & CROUCH!=0{self.motion.map_or(0.525,|m|m.crouch_height*0.5)}else{0.86};
-            field.sample(self.tick,&[self.player.position+Vec3::Y*height])
+        if let Some(field) = &mut self.distance {
+            let height = if self.last_command.buttons & CROUCH != 0 {
+                self.motion.map_or(0.525, |m| m.crouch_height * 0.5)
+            } else {
+                0.86
+            };
+            field.sample(self.tick, &[self.player.position + Vec3::Y * height])
         }
         if let Some(s) = &mut self.survey {
             s.sync(self.tick, &mut self.floor);
         }
-        self.districts.advance(self.player.position, self.tick, recorded.arrival.is_some());
+        self.districts
+            .advance(self.player.position, self.tick, recorded.arrival.is_some());
         self.step_focus(c.slot, c.arrival.is_some());
         self.step_palette(c.slot, c.arrival.is_some());
         if self.overflow {
@@ -1219,7 +1314,9 @@ impl Campaign {
         ] {
             h = (h ^ u64::from(v)).wrapping_mul(0x100000001b3);
         }
-        if let Some((revision, mask)) = self.village_snapshot() && mask != 0 {
+        if let Some((revision, mask)) = self.village_snapshot()
+            && mask != 0
+        {
             h = (h ^ revision ^ u64::from(mask)).wrapping_mul(0x100000001b3);
         }
         let h = self.wheel_digest(self.gate_digest(h));
@@ -1411,7 +1508,10 @@ fn mounted_every_showcase_arrival_steps_and_restores() -> Result<(), String> {
     std::fs::create_dir(&scratch).map_err(|e| e.to_string())?;
     let result = (|| {
         for index in 0..starts {
-            game.step(Command { arrival: Some(index as u32), ..Command::default() })?;
+            game.step(Command {
+                arrival: Some(index as u32),
+                ..Command::default()
+            })?;
             assert_eq!(game.current, index);
             let name = game.arrival().title.clone();
             for _ in 0..24 {
@@ -1420,7 +1520,8 @@ fn mounted_every_showcase_arrival_steps_and_restores() -> Result<(), String> {
             }
             let slot = SaveSlot::in_directory(&scratch, &format!("start-{index}"))
                 .map_err(|e| e.to_string())?;
-            game.save_to(&slot, None).map_err(|e| format!("{name}: {e}"))?;
+            game.save_to(&slot, None)
+                .map_err(|e| format!("{name}: {e}"))?;
             let (saved, used_backup) = game.load(&slot)?;
             assert!(!used_backup, "{name}");
             assert_eq!(saved.digest(), game.digest(), "{name}");
@@ -1431,4 +1532,3 @@ fn mounted_every_showcase_arrival_steps_and_restores() -> Result<(), String> {
     std::fs::remove_dir_all(&scratch).map_err(|e| e.to_string())?;
     result
 }
-

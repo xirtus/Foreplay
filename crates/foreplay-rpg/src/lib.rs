@@ -33,10 +33,10 @@ pub use building_survival::{
     DEFAULT_MIN_STABILITY, DamageOutcome, DynamicVendorShop, EdgeAxis, FactionProfile,
     FactionStandingMatrix, FastTravelBeacon, FastTravelNetwork, GridCoord, HeatSource,
     METAL_STABILITY_LOSS, PerishableEntry, PerishableTracker, ReputationChangeReport,
-    ReputationDelta, ReputationTier, STONE_STABILITY_LOSS, SnapSlot, SpoilageReport,
-    SpoilageState, StoragePreservation, SurvivalConfig, SurvivalVitals, ThermalState, TradeReceipt,
-    TravelContext, TravelQuote, TravelReceipt, VendorStockEntry, WOOD_STABILITY_LOSS,
-    WeatherExposure, WeatherKind,
+    ReputationDelta, ReputationTier, STONE_STABILITY_LOSS, SnapSlot, SpoilageReport, SpoilageState,
+    StoragePreservation, SurvivalConfig, SurvivalVitals, ThermalState, TradeReceipt, TravelContext,
+    TravelQuote, TravelReceipt, VendorStockEntry, WOOD_STABILITY_LOSS, WeatherExposure,
+    WeatherKind,
 };
 pub use crafting::{CraftingRecipe, CraftingRegistry, RecipeIngredient};
 pub use factory_waves::{
@@ -309,12 +309,21 @@ mod tests {
 
         inv.add_item("iron_sword", 1, &catalog).unwrap();
         equip
-            .equip(EquipSlot::MainHand, "iron_sword", &mut inv, &mut asc, &catalog)
+            .equip(
+                EquipSlot::MainHand,
+                "iron_sword",
+                &mut inv,
+                &mut asc,
+                &catalog,
+            )
             .unwrap();
 
         assert_eq!(inv.count("iron_sword"), 0);
         assert_eq!(asc.attributes.current("AttackPower"), Some(25.0));
-        assert!(asc.effective_tags().has_tag(&GameplayTag::new("Gear.Weapon.Sword")));
+        assert!(
+            asc.effective_tags()
+                .has_tag(&GameplayTag::new("Gear.Weapon.Sword"))
+        );
         assert_eq!(asc.try_activate_slot("MainHand").unwrap(), "sword_cleave");
 
         let unequipped = equip
@@ -323,7 +332,10 @@ mod tests {
         assert_eq!(unequipped.as_deref(), Some("iron_sword"));
         assert_eq!(inv.count("iron_sword"), 1);
         assert_eq!(asc.attributes.current("AttackPower"), Some(10.0));
-        assert!(!asc.effective_tags().has_tag(&GameplayTag::new("Gear.Weapon.Sword")));
+        assert!(
+            !asc.effective_tags()
+                .has_tag(&GameplayTag::new("Gear.Weapon.Sword"))
+        );
         assert!(asc.try_activate_slot("MainHand").is_err());
     }
 
@@ -415,13 +427,22 @@ mod tests {
             Err(RpgError::MissingPrerequisite(_, _))
         ));
         quests.accept(q1).unwrap();
-        assert!(!quests.advance_objective("q_forge_blade", "gather_ore", 2).unwrap());
-        assert!(quests.advance_objective("q_forge_blade", "gather_ore", 1).unwrap());
+        assert!(
+            !quests
+                .advance_objective("q_forge_blade", "gather_ore", 2)
+                .unwrap()
+        );
+        assert!(
+            quests
+                .advance_objective("q_forge_blade", "gather_ore", 1)
+                .unwrap()
+        );
         let reward = quests.complete("q_forge_blade").unwrap();
         ledger.xp += reward.xp;
         ledger.gold += reward.gold;
         for stack in &reward.items {
-            inv.add_item(&stack.item_id, stack.quantity, &catalog).unwrap();
+            inv.add_item(&stack.item_id, stack.quantity, &catalog)
+                .unwrap();
         }
         quests.accept(q2).unwrap();
 

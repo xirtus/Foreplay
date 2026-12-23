@@ -327,7 +327,14 @@ impl SpringDamper3 {
 
     /// Advances the spring toward `target` by `dt` seconds using unconditionally stable
     /// implicit Euler integration.
-    pub fn step(&mut self, target: Vec3, frequency_hz: f32, damping_ratio: f32, max_mag: f32, dt: f32) {
+    pub fn step(
+        &mut self,
+        target: Vec3,
+        frequency_hz: f32,
+        damping_ratio: f32,
+        max_mag: f32,
+        dt: f32,
+    ) {
         if dt <= 0.0 || !dt.is_finite() {
             return;
         }
@@ -469,7 +476,11 @@ impl HyperFpsArmSolver {
     /// Injects a weapon-fire recoil impulse (mirrors `UHyperFPSComponent::NotifyShot`).
     pub fn notify_shot(&mut self, scale: f32) {
         let s = scale.max(0.0) * self.profile.settings.shot_strength;
-        let ads_scale = lerp(1.0, self.profile.settings.recoil_layer.aimed_scale, self.aim_amount);
+        let ads_scale = lerp(
+            1.0,
+            self.profile.settings.recoil_layer.aimed_scale,
+            self.aim_amount,
+        );
         let mult = s * ads_scale;
         self.recoil_translation
             .add_impulse(self.profile.recoil_kick_linear * mult);
@@ -516,25 +527,48 @@ impl HyperFpsArmSolver {
         } else {
             settings.ads_out_time_s.max(1e-4)
         };
-        self.aim_amount = move_toward(self.aim_amount, if wants_ads { 1.0 } else { 0.0 }, dt / ads_dur);
+        self.aim_amount = move_toward(
+            self.aim_amount,
+            if wants_ads { 1.0 } else { 0.0 },
+            dt / ads_dur,
+        );
 
         // 2. Sprint, crouch, and shoulder blends.
         let stance_rate = dt / settings.standard_blend_time_s.max(1e-4);
         let fast_rate = dt / settings.fast_blend_time_s.max(1e-4);
         let planar_speed = Vec2::new(input.velocity.x, input.velocity.z).length();
         let active_sprint = input.sprinting && input.grounded && planar_speed > 0.25;
-        self.sprint_alpha = move_toward(self.sprint_alpha, if active_sprint { 1.0 } else { 0.0 }, stance_rate);
-        self.crouch_alpha = move_toward(self.crouch_alpha, if input.crouching { 1.0 } else { 0.0 }, stance_rate);
-        self.shoulder_alpha = move_toward(self.shoulder_alpha, self.shoulder_side.sign(), fast_rate * 2.0);
+        self.sprint_alpha = move_toward(
+            self.sprint_alpha,
+            if active_sprint { 1.0 } else { 0.0 },
+            stance_rate,
+        );
+        self.crouch_alpha = move_toward(
+            self.crouch_alpha,
+            if input.crouching { 1.0 } else { 0.0 },
+            stance_rate,
+        );
+        self.shoulder_alpha = move_toward(
+            self.shoulder_alpha,
+            self.shoulder_side.sign(),
+            fast_rate * 2.0,
+        );
 
         // 3. Stride phase integration.
-        let stride_len = lerp(settings.walk_stride_m, settings.sprint_stride_m, self.sprint_alpha).max(0.5);
+        let stride_len = lerp(
+            settings.walk_stride_m,
+            settings.sprint_stride_m,
+            self.sprint_alpha,
+        )
+        .max(0.5);
         if input.grounded && planar_speed > 0.05 {
-            self.stride_phase_rad = (self.stride_phase_rad + (planar_speed / stride_len) * TAU * dt) % TAU;
+            self.stride_phase_rad =
+                (self.stride_phase_rad + (planar_speed / stride_len) * TAU * dt) % TAU;
         }
 
         // 4. Sway target from look delta + lateral movement.
-        let sway_scale = lerp(1.0, settings.aimed_sway_scale, self.aim_amount) * settings.sway_layer.amplitude;
+        let sway_scale =
+            lerp(1.0, settings.aimed_sway_scale, self.aim_amount) * settings.sway_layer.amplitude;
         let look_x = input.look_delta.x.clamp(-1.0, 1.0);
         let look_y = input.look_delta.y.clamp(-1.0, 1.0);
         let move_x = (input.velocity.x / settings.walk_ref_speed_mps.max(0.5)).clamp(-1.5, 1.5);
@@ -564,7 +598,8 @@ impl HyperFpsArmSolver {
         );
 
         // 5. Breathing + locomotion bob target (mirror lateral X with shoulder_alpha).
-        let bob_scale = lerp(1.0, settings.bob_layer.aimed_scale, self.aim_amount) * settings.bob_layer.amplitude;
+        let bob_scale = lerp(1.0, settings.bob_layer.aimed_scale, self.aim_amount)
+            * settings.bob_layer.amplitude;
         let breath_phase = self.elapsed_time_s * settings.breathing_frequency_hz * TAU;
         let breath_offset = Vec3::new(
             breath_phase.cos() * settings.breathing_amplitude_m * 0.35 * self.shoulder_alpha,
@@ -576,7 +611,9 @@ impl HyperFpsArmSolver {
         let stride_offset = if input.grounded {
             Vec3::new(
                 self.stride_phase_rad.cos() * settings.additive_bob_amplitude_m * speed_ratio,
-                (self.stride_phase_rad * 2.0).sin().abs() * -settings.additive_bob_amplitude_m * speed_ratio,
+                (self.stride_phase_rad * 2.0).sin().abs()
+                    * -settings.additive_bob_amplitude_m
+                    * speed_ratio,
                 0.0,
             ) * bob_scale
         } else {
@@ -629,8 +666,10 @@ impl HyperFpsArmSolver {
 
         let base_pos = hip.lerp(self.profile.sight_anchor_offset, self.aim_amount);
         let stance_pos = sprint * self.sprint_alpha + crouch * self.crouch_alpha;
-        let procedural_pos =
-            (self.sway_translation.value + self.bob_translation.value + self.recoil_translation.value) * weight;
+        let procedural_pos = (self.sway_translation.value
+            + self.bob_translation.value
+            + self.recoil_translation.value)
+            * weight;
 
         let mut weapon_offset = base_pos + stance_pos + procedural_pos;
         // Clamp Z eye distance within [min_eye_distance_m, max_eye_distance_m] and total delta.
@@ -638,22 +677,25 @@ impl HyperFpsArmSolver {
         if delta_from_base.length() > settings.max_translation_m {
             weapon_offset = base_pos + delta_from_base.normalize() * settings.max_translation_m;
         }
-        weapon_offset.z = weapon_offset
-            .z
-            .clamp(settings.min_eye_distance_m, settings.max_eye_distance_m + 0.15);
+        weapon_offset.z = weapon_offset.z.clamp(
+            settings.min_eye_distance_m,
+            settings.max_eye_distance_m + 0.15,
+        );
 
         let mut sprint_rot = self.profile.sprint_rotation_deg;
         sprint_rot.y *= self.shoulder_alpha;
         sprint_rot.z *= self.shoulder_alpha;
-        let mut weapon_rotation_deg =
-            sprint_rot * self.sprint_alpha + (self.sway_rotation_deg.value + self.recoil_rotation_deg.value) * weight;
+        let mut weapon_rotation_deg = sprint_rot * self.sprint_alpha
+            + (self.sway_rotation_deg.value + self.recoil_rotation_deg.value) * weight;
         let rot_len = weapon_rotation_deg.length();
         if rot_len > settings.max_rotation_deg {
             weapon_rotation_deg *= settings.max_rotation_deg / rot_len;
         }
 
         let camera_offset = Vec3::new(
-            self.shoulder_alpha * self.profile.shoulder_lateral_offset_m * (1.0 - self.aim_amount * 0.5),
+            self.shoulder_alpha
+                * self.profile.shoulder_lateral_offset_m
+                * (1.0 - self.aim_amount * 0.5),
             self.bob_translation.value.y * 0.25,
             self.recoil_translation.value.z * 0.15,
         ) * weight;
@@ -664,10 +706,14 @@ impl HyperFpsArmSolver {
         let primary_pole = Vec3::new(0.4 * self.shoulder_alpha, -1.0, -0.2).normalize();
         let support_pole = Vec3::new(-0.4 * self.shoulder_alpha, -1.0, -0.2).normalize();
 
-        let primary_target = primary_shoulder.lerp(weapon_offset, input.primary_hand_weight.clamp(0.0, 1.0));
+        let primary_target =
+            primary_shoulder.lerp(weapon_offset, input.primary_hand_weight.clamp(0.0, 1.0));
         let mut grip = self.profile.support_grip_offset;
         grip.x *= self.shoulder_alpha;
-        let support_target = support_shoulder.lerp(weapon_offset + grip, input.support_hand_weight.clamp(0.0, 1.0));
+        let support_target = support_shoulder.lerp(
+            weapon_offset + grip,
+            input.support_hand_weight.clamp(0.0, 1.0),
+        );
 
         let primary_arm = Self::solve_two_bone_arm(
             primary_shoulder,
@@ -729,7 +775,11 @@ impl HyperFpsArmSolver {
         // Orthonormalize pole direction perpendicular to `dir`.
         let mut bend_dir = pole_hint - dir * pole_hint.dot(dir);
         if bend_dir.length_squared() < 1e-6 {
-            let fallback = if dir.y.abs() < 0.9 { Vec3::NEG_Y } else { Vec3::X };
+            let fallback = if dir.y.abs() < 0.9 {
+                Vec3::NEG_Y
+            } else {
+                Vec3::X
+            };
             bend_dir = fallback - dir * fallback.dot(dir);
         }
         bend_dir = bend_dir.normalize();
@@ -848,8 +898,14 @@ mod tests {
             peak_kick_z = peak_kick_z.min(solver.recoil_translation.value.z);
             peak_pitch = peak_pitch.max(solver.recoil_rotation_deg.value.x);
         }
-        assert!(peak_kick_z < -0.002, "expected backward kickback, got {peak_kick_z}");
-        assert!(peak_pitch > 0.2, "expected upward pitch kick, got {peak_pitch}");
+        assert!(
+            peak_kick_z < -0.002,
+            "expected backward kickback, got {peak_kick_z}"
+        );
+        assert!(
+            peak_pitch > 0.2,
+            "expected upward pitch kick, got {peak_pitch}"
+        );
 
         // Over 1.5 s (180 ticks) at 120 Hz, spring decays back near rest.
         for _ in 0..180 {
@@ -914,7 +970,10 @@ mod tests {
         }
         assert!(solver.sprint_alpha > 0.99);
         assert!(solver.aim_amount() < 1e-4, "sprinting must suppress ADS");
-        assert!(pose.weapon_rotation_deg.x < -5.0, "sprint should pitch weapon down");
+        assert!(
+            pose.weapon_rotation_deg.x < -5.0,
+            "sprint should pitch weapon down"
+        );
 
         let crouch_in = HyperFpsInputState {
             crouching: true,

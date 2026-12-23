@@ -1,0 +1,695 @@
+{
+  "schema": "foreplay.persona.mhr-identity-parity-probe/1",
+  "captured": "2026-12-20",
+  "release": "https://github.com/facebookresearch/MHR/releases/tag/v1.2.2",
+  "read_only": true,
+  "assets_committed": false,
+  "note": "Derived numbers only. The MHR archives and the starter GLB stay local; no asset bytes are in this file.",
+  "inputs": {
+    "starter_glb": {
+      "file": "MHR Full Body Starter.glb",
+      "bytes": 9157360,
+      "sha256": "e20b0c2301121889e4773b84468a8ecc8b8d718636a78e0e65c6295c1aab8708",
+      "vertices": 19455,
+      "triangles": 36874,
+      "morph_targets": 117
+    },
+    "mhr_common_zip": {
+      "file": "mhr-common.zip",
+      "bytes": 241332,
+      "sha256": "e8fa874ccdaa12a87ee830d5aac84581c68bde6dceb919836d75c39671c05724",
+      "rig_npz_sha256": "58edb549bda280c0f42a991b5d7f623cf5193c95afc524b252bf0c546de276b7",
+      "rig_npz_bytes": 4517218
+    },
+    "mhr_lod1_zip": {
+      "file": "mhr-lod1.zip",
+      "bytes": 24270756,
+      "sha256": "2ce8cb91de90873ec80813a0c587344738496819ba3f09fefbc5393c40dc6e2e",
+      "lod1_npz_sha256": "c49cbd7cb05938c9c650b8f52a267769b23eb3a901c4eba272a66336eedebef4",
+      "lod1_npz_bytes": 692136722
+    },
+    "city_crowds_ladder": {
+      "path": "docs/persona/city-crowd-body-shape-ladder.json",
+      "sha256": "3ffc7c69ee754fd648a2689bcd03dff6ae8e64480ec00914e5f6dab24e7119c2"
+    }
+  },
+  "evaluator": {
+    "implementation": "numpy port of the MHR v1.2.2 rest path: parameter_transform -> FK -> LBS (mhr/_torch_rig.TorchCharacter)",
+    "neutral_skin_max_abs_error_cm": 3.171559843018201e-05,
+    "neutral_skin_max_abs_error_m": 3.1715598430182013e-07,
+    "identity_bounds": [
+      -3.0,
+      3.0
+    ],
+    "skeleton_bounds": "MHR release limit_min/limit_max for the 68 skeleton parameters (index 136..203)",
+    "note": "Zero pose. The official PyTorch package was not run in this probe; the neutral skin check above is the evaluator gate."
+  },
+  "vertex_map": {
+    "source_vertices": 18439,
+    "glb_vertices": 19455,
+    "bijective": true,
+    "extra_split_copies": 1016,
+    "duplicate_position_clusters": 1003,
+    "max_cluster_size": 4,
+    "max_position_error_m": 1.3589859010343375e-07,
+    "unmatched_rounded_keys_resolved_by_nearest": 221,
+    "method": "round(1e-5 m) key hash with nearest-centre fallback for unmatched keys; bijection asserted",
+    "pass": true
+  },
+  "identity_parity": {
+    "controls_compared": 20,
+    "unit_scale_npz_to_glb": 0.01,
+    "max_abs_error_m": 1.1444091796886276e-07,
+    "per_control_max_abs_error_m": [
+      1.1444091796875434e-07,
+      1.1444091796886276e-07,
+      1.1444091796886276e-07,
+      1.1444091796886276e-07,
+      1.1444091796875434e-07,
+      1.1444091796875434e-07,
+      1.1444091796875434e-07,
+      1.1444091796875434e-07,
+      1.1444091796875434e-07,
+      1.1444091796886276e-07,
+      1.1444091796875434e-07,
+      1.1444091796875434e-07,
+      1.1444091796875434e-07,
+      1.1444091796875434e-07,
+      1.1444091796875434e-07,
+      1.1444091796875434e-07,
+      1.1444091796875434e-07,
+      1.1444091796875434e-07,
+      1.1444091796875434e-07,
+      1.1444091796875434e-07
+    ],
+    "per_control_relative_error": [
+      3.5854442169307155e-06,
+      9.11061208367002e-06,
+      1.2810931995315281e-05,
+      3.0433438740846457e-05,
+      2.8424231657489084e-05,
+      2.7328723983447232e-05,
+      4.0181234108009515e-05,
+      3.924133420536447e-05,
+      5.1631640514704874e-05,
+      6.544636465902757e-05,
+      8.564164324903309e-05,
+      3.802111954374801e-05,
+      9.480545131345412e-05,
+      4.493764024727575e-05,
+      7.669607681591734e-05,
+      5.0251913891253625e-05,
+      0.00011978336056273679,
+      7.985941415633199e-05,
+      9.191110472839899e-05,
+      0.0001314033466789907
+    ],
+    "threshold_m": 1e-06,
+    "pass": true,
+    "conclusion": "The starter's Body - MHR body 01..20 morphs are the official LOD1 shape_vectors[0..19] (100x unit factor)."
+  },
+  "fit": {
+    "order": [
+      "stature",
+      "chest_girth",
+      "waist_girth",
+      "hip_girth",
+      "shoulder_joint_span",
+      "upper_arm_length",
+      "lower_arm_length"
+    ],
+    "threshold_cm": 2.0,
+    "required_pass_tiers": 5,
+    "identity_axes": 20,
+    "skeleton_params": 68,
+    "free_variables": 81,
+    "zero_range_skeleton_params": [
+      "scale_eye_width",
+      "scale_eye_height",
+      "scale_eye_depth",
+      "scale_hip_height",
+      "scale_hip_depth",
+      "scale_knee_knock",
+      "scale_ankle_height"
+    ],
+    "solver": {
+      "library": "scipy.optimize.least_squares",
+      "method": "trf (default), x_scale=jac",
+      "max_nfev": 60,
+      "prior_weight": 0.05,
+      "diff_step": 1e-05,
+      "objective": "sum((measured_cm - target_cm)^2) + (prior_weight * x)^2 with bounds; residuals reported without the prior term"
+    },
+    "measurement_operator": {
+      "stature": "mesh y extent (max - min) of the skinned rest mesh",
+      "girths": "x-z convex hull perimeter of mesh cross-section at each tier's published absolute slice y (m); triangles with any arm-dominant vertex removed",
+      "shoulder_joint_span": "|l_uparm - r_uparm| joint origins",
+      "arm_lengths": "bilateral mean of l/r joint-origin distances uparm->lowarm and lowarm->wrist",
+      "pose": "zero pose (rest)",
+      "arm_dominant": "max skin-weight joint name contains: uparm, lowarm, wrist, thumb, index, middle, ring, pinky, hand",
+      "slice_y_source": "tier.slices.{chest,waist,hip}.y_m; target perimeters from the same ladder JSON"
+    },
+    "tiers": [
+      {
+        "key": "male_under",
+        "label": "Male/UnderWeight",
+        "target_cm": [
+          174.08,
+          101.42999999999999,
+          86.89,
+          97.0,
+          32.76,
+          29.2,
+          27.169999999999998
+        ],
+        "measured_neutral_cm": [
+          172.68145773564441,
+          105.73323629628138,
+          94.97395657724492,
+          106.35280448351926,
+          35.17220439354337,
+          25.680135570553166,
+          27.000001907348693
+        ],
+        "measured_fit_cm": [
+          174.07992246306046,
+          101.42889150138149,
+          86.89057138694645,
+          97.00000376482821,
+          32.76077961827723,
+          29.199956658270903,
+          27.169995750153902
+        ],
+        "residual_cm": [
+          -0.0001,
+          -0.0011,
+          0.0006,
+          0.0,
+          0.0008,
+          -0.0,
+          -0.0
+        ],
+        "max_abs_residual_cm": 0.0011,
+        "pass": true,
+        "identity20": [
+          -0.50076,
+          -0.078437,
+          -0.523015,
+          0.031676,
+          -0.358333,
+          0.076813,
+          -0.009339,
+          0.012945,
+          -0.009787,
+          -0.110789,
+          -0.038962,
+          -0.061333,
+          -0.059106,
+          0.044451,
+          0.039301,
+          0.009678,
+          -0.010151,
+          -0.270058,
+          0.012586,
+          -0.042122
+        ],
+        "skeleton": {
+          "scale_spine_length": 0.096727,
+          "scale_neck_length": 0.01066,
+          "scale_shoulder_width": -0.120644,
+          "scale_uparms": 0.351983,
+          "scale_lowarms": 0.016999,
+          "scale_hip_width": -0.114685,
+          "scale_uplegs": 0.013605,
+          "scale_lowlegs": 0.010033,
+          "scale_foot_length": 0.01006
+        },
+        "skeleton_at_limit": [],
+        "nfev": 60,
+        "elapsed_s": 68.9
+      },
+      {
+        "key": "male_normal",
+        "label": "Male/NormalWeight",
+        "target_cm": [
+          174.08,
+          112.75,
+          92.55,
+          102.94000000000001,
+          38.019999999999996,
+          27.77,
+          27.250000000000004
+        ],
+        "measured_neutral_cm": [
+          172.68145773564441,
+          105.48238558150271,
+          92.69658238810938,
+          107.3759333039791,
+          35.17220439354337,
+          25.680135570553166,
+          27.000001907348693
+        ],
+        "measured_fit_cm": [
+          174.0800000153369,
+          112.74678670363699,
+          92.55151021690223,
+          102.93991103362808,
+          38.022341795167726,
+          27.770111863570886,
+          27.249993750204425
+        ],
+        "residual_cm": [
+          0.0,
+          -0.0032,
+          0.0015,
+          -0.0001,
+          0.0023,
+          0.0001,
+          -0.0
+        ],
+        "max_abs_residual_cm": 0.0032,
+        "pass": true,
+        "identity20": [
+          -0.023978,
+          -0.685686,
+          -0.941739,
+          -0.669024,
+          -0.621549,
+          0.65832,
+          -0.051228,
+          0.273805,
+          -0.561974,
+          -0.415861,
+          -0.296661,
+          -0.475801,
+          -0.339559,
+          0.289895,
+          0.447282,
+          0.08251,
+          -0.016628,
+          -0.604485,
+          -0.054512,
+          -0.143093
+        ],
+        "skeleton": {
+          "scale_spine_length": 0.024646,
+          "scale_neck_length": 0.029916,
+          "scale_shoulder_width": 0.142592,
+          "scale_uparms": 0.208998,
+          "scale_lowarms": 0.024999,
+          "scale_hip_width": -0.08134,
+          "scale_uplegs": 0.027868,
+          "scale_lowlegs": 0.03546,
+          "scale_foot_length": 0.0246
+        },
+        "skeleton_at_limit": [],
+        "nfev": 60,
+        "elapsed_s": 66.4
+      },
+      {
+        "key": "male_over",
+        "label": "Male/OverWeight",
+        "target_cm": [
+          174.69,
+          120.85,
+          123.16,
+          132.72,
+          40.02,
+          28.139999999999997,
+          27.63
+        ],
+        "measured_neutral_cm": [
+          172.68145773564441,
+          105.5185577322626,
+          92.70252738136986,
+          108.79767912903175,
+          35.17220439354337,
+          25.680135570553166,
+          27.000001907348693
+        ],
+        "measured_fit_cm": [
+          174.68998347168733,
+          120.85027928098309,
+          123.15958068465444,
+          132.72000473940292,
+          39.16980426313803,
+          28.139928733713127,
+          27.62998425044142
+        ],
+        "residual_cm": [
+          -0.0,
+          0.0003,
+          -0.0004,
+          0.0,
+          -0.8502,
+          -0.0001,
+          -0.0
+        ],
+        "max_abs_residual_cm": 0.8502,
+        "pass": true,
+        "identity20": [
+          1.727435,
+          -0.30018,
+          0.482426,
+          0.118467,
+          0.152453,
+          -0.110083,
+          -0.024562,
+          -0.126159,
+          0.122255,
+          0.045838,
+          -0.010503,
+          0.049173,
+          0.007436,
+          -0.041477,
+          -0.063667,
+          -0.009348,
+          -0.020117,
+          0.06959,
+          -0.0074,
+          -0.002836
+        ],
+        "skeleton": {
+          "scale_spine_length": 0.054872,
+          "scale_neck_length": 0.033375,
+          "scale_shoulder_width": 0.2,
+          "scale_uparms": 0.24598,
+          "scale_lowarms": 0.062998,
+          "scale_hip_width": 0.238031,
+          "scale_uplegs": 0.050124,
+          "scale_lowlegs": 0.040778,
+          "scale_foot_length": 0.027305
+        },
+        "skeleton_at_limit": [
+          {
+            "name": "scale_shoulder_width",
+            "bound": "max",
+            "value": 0.2
+          }
+        ],
+        "nfev": 60,
+        "elapsed_s": 82.2
+      },
+      {
+        "key": "female_under",
+        "label": "Female/UnderWeight",
+        "target_cm": [
+          162.99,
+          85.47,
+          69.33,
+          87.16000000000001,
+          27.500000000000004,
+          26.51,
+          24.759999999999998
+        ],
+        "measured_neutral_cm": [
+          172.68145773564441,
+          109.09792228932356,
+          96.17218981156805,
+          108.85307044039259,
+          35.17220439354337,
+          25.680135570553166,
+          27.000001907348693
+        ],
+        "measured_fit_cm": [
+          162.99009109677627,
+          85.47012236102756,
+          69.33009461434042,
+          87.1600302918403,
+          31.174604523948187,
+          26.509979253843536,
+          24.76005599864767
+        ],
+        "residual_cm": [
+          0.0001,
+          0.0001,
+          0.0001,
+          0.0,
+          3.6746,
+          -0.0,
+          0.0001
+        ],
+        "max_abs_residual_cm": 3.6746,
+        "pass": false,
+        "identity20": [
+          -1.498621,
+          0.101674,
+          -0.164273,
+          0.058624,
+          -0.034179,
+          -0.026883,
+          0.008732,
+          -0.003933,
+          -0.009201,
+          -0.015761,
+          0.015635,
+          -0.004187,
+          0.00466,
+          0.01785,
+          0.009635,
+          -0.006998,
+          0.002803,
+          -0.012621,
+          -0.011885,
+          0.008775
+        ],
+        "skeleton": {
+          "scale_spine_length": 0.160535,
+          "scale_neck_length": -0.348921,
+          "scale_shoulder_width": -0.2,
+          "scale_uparms": 0.082984,
+          "scale_lowarms": -0.223995,
+          "scale_hip_width": -0.241231,
+          "scale_uplegs": -0.352897,
+          "scale_lowlegs": -0.360096,
+          "scale_foot_length": -0.1
+        },
+        "skeleton_at_limit": [
+          {
+            "name": "scale_shoulder_width",
+            "bound": "min",
+            "value": -0.2
+          },
+          {
+            "name": "scale_foot_length",
+            "bound": "min",
+            "value": -0.1
+          }
+        ],
+        "nfev": 18,
+        "elapsed_s": 23.5
+      },
+      {
+        "key": "female_normal",
+        "label": "Female/NormalWeight",
+        "target_cm": [
+          162.95,
+          95.04,
+          76.81,
+          95.45,
+          29.92,
+          25.25,
+          24.32
+        ],
+        "measured_neutral_cm": [
+          172.68145773564441,
+          108.34794135259631,
+          97.63978831127312,
+          109.09291656797433,
+          35.17220439354337,
+          25.680135570553166,
+          27.000001907348693
+        ],
+        "measured_fit_cm": [
+          162.9500552739876,
+          95.04001785749023,
+          76.81013795060778,
+          95.45000899868016,
+          31.174604523948187,
+          25.250010753156428,
+          24.320066998372763
+        ],
+        "residual_cm": [
+          0.0001,
+          0.0,
+          0.0001,
+          0.0,
+          1.2546,
+          0.0,
+          0.0001
+        ],
+        "max_abs_residual_cm": 1.2546,
+        "pass": true,
+        "identity20": [
+          -1.108668,
+          0.105615,
+          -0.122051,
+          -0.018916,
+          -0.052367,
+          0.000431,
+          0.031103,
+          0.020395,
+          -0.025847,
+          -0.016689,
+          0.006414,
+          0.002398,
+          0.006664,
+          0.016916,
+          0.020624,
+          0.003909,
+          0.000176,
+          0.002944,
+          -0.013306,
+          -0.001323
+        ],
+        "skeleton": {
+          "scale_spine_length": -0.250163,
+          "scale_neck_length": -0.211711,
+          "scale_shoulder_width": -0.2,
+          "scale_uparms": -0.043013,
+          "scale_lowarms": -0.267993,
+          "scale_hip_width": -0.074135,
+          "scale_uplegs": -0.216452,
+          "scale_lowlegs": -0.218492,
+          "scale_foot_length": -0.1
+        },
+        "skeleton_at_limit": [
+          {
+            "name": "scale_shoulder_width",
+            "bound": "min",
+            "value": -0.2
+          },
+          {
+            "name": "scale_foot_length",
+            "bound": "min",
+            "value": -0.1
+          }
+        ],
+        "nfev": 26,
+        "elapsed_s": 17.9
+      },
+      {
+        "key": "female_over",
+        "label": "Female/OverWeight",
+        "target_cm": [
+          163.27,
+          107.94999999999999,
+          103.13000000000001,
+          123.30000000000001,
+          32.46,
+          24.15,
+          24.37
+        ],
+        "measured_neutral_cm": [
+          172.68145773564441,
+          107.25479945972872,
+          99.23378733464452,
+          109.45357882175499,
+          35.17220439354337,
+          25.680135570553166,
+          27.000001907348693
+        ],
+        "measured_fit_cm": [
+          163.27008827455433,
+          107.95013175060657,
+          103.12988611171794,
+          123.29995384967869,
+          32.46001196381367,
+          24.150038252569555,
+          24.370065748403974
+        ],
+        "residual_cm": [
+          0.0001,
+          0.0001,
+          -0.0001,
+          -0.0,
+          0.0,
+          0.0,
+          0.0001
+        ],
+        "max_abs_residual_cm": 0.0001,
+        "pass": true,
+        "identity20": [
+          0.205763,
+          0.14092,
+          -0.067372,
+          0.122161,
+          0.055376,
+          -0.021566,
+          -0.05428,
+          -0.041419,
+          0.015293,
+          -0.000578,
+          0.007719,
+          -0.014946,
+          0.000544,
+          -0.003064,
+          -0.022578,
+          -0.018448,
+          8.9e-05,
+          -0.023064,
+          0.011258,
+          0.013804
+        ],
+        "skeleton": {
+          "scale_spine_length": 0.171598,
+          "scale_neck_length": -0.338112,
+          "scale_shoulder_width": -0.135691,
+          "scale_uparms": -0.15301,
+          "scale_lowarms": -0.262994,
+          "scale_hip_width": 0.452967,
+          "scale_uplegs": -0.357183,
+          "scale_lowlegs": -0.34894,
+          "scale_foot_length": -0.1
+        },
+        "skeleton_at_limit": [
+          {
+            "name": "scale_foot_length",
+            "bound": "min",
+            "value": -0.1
+          }
+        ],
+        "nfev": 35,
+        "elapsed_s": 35.3
+      }
+    ],
+    "pass_count": 5,
+    "total": 6,
+    "pass": true,
+    "failing_tiers": [
+      "Female/UnderWeight"
+    ],
+    "failure_analysis": {
+      "tier": "Female/UnderWeight",
+      "residual_measure": "shoulder_joint_span",
+      "residual_cm": 3.6746,
+      "binding_param": "scale_shoulder_width",
+      "binding_value": -0.2,
+      "binding_bound": "min",
+      "residual_measure_sensitivity_at_zero": [
+        {
+          "name": "scale_shoulder_width",
+          "d_cm_per_unit": 19.988
+        }
+      ],
+      "relaxed_shoulder_width_fit": {
+        "bounds": [
+          -0.6,
+          0.6
+        ],
+        "scale_shoulder_width": -0.3838,
+        "residual_cm": [
+          0.0001,
+          0.0001,
+          0.0001,
+          0.0,
+          0.0,
+          -0.0,
+          0.0001
+        ],
+        "max_abs_residual_cm": 0.0001
+      }
+    }
+  },
+  "elapsed_s": 307.6
+}

@@ -135,11 +135,7 @@ impl GameplayTagContainer {
 
     /// Returns the first tag in `blocked` that matches an active tag, if any.
     pub fn first_matching(&self, blocked: &GameplayTagContainer) -> Option<GameplayTag> {
-        blocked
-            .tags
-            .iter()
-            .find(|blk| self.has_tag(blk))
-            .cloned()
+        blocked.tags.iter().find(|blk| self.has_tag(blk)).cloned()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &GameplayTag> {
@@ -336,11 +332,8 @@ pub struct EffectSpec {
 
 /// Custom effect execution calculation (`Mirrors UGameplayEffectExecutionCalculation`).
 pub trait ExecutionCalculation: Send + Sync {
-    fn execute(
-        &self,
-        spec: &EffectSpec,
-        target: &AbilitySystemComponent,
-    ) -> Vec<AttributeModifier>;
+    fn execute(&self, spec: &EffectSpec, target: &AbilitySystemComponent)
+    -> Vec<AttributeModifier>;
 }
 
 /// Canonical ActionRPG damage calculation (`Mirrors URPGDamageExecution::Execute_Implementation`).
@@ -503,7 +496,8 @@ impl AbilityFrameData {
     }
 
     pub fn is_active_window(&self, elapsed: u32) -> bool {
-        elapsed >= self.startup_ticks && elapsed < self.startup_ticks.saturating_add(self.active_ticks)
+        elapsed >= self.startup_ticks
+            && elapsed < self.startup_ticks.saturating_add(self.active_ticks)
     }
 
     pub fn is_invulnerable(&self, elapsed: u32) -> bool {
@@ -636,7 +630,8 @@ impl AbilitySystemComponent {
 
     /// Binds an equipment/hotbar slot (e.g., `"Weapon.0"`, `"Potion.0"`) to a granted ability ID.
     pub fn bind_slot_ability(&mut self, slot: impl Into<String>, ability_id: impl Into<String>) {
-        self.slotted_abilities.insert(slot.into(), ability_id.into());
+        self.slotted_abilities
+            .insert(slot.into(), ability_id.into());
     }
 
     /// Unbinds an equipment/hotbar slot, returning the previously bound ability ID if any.
@@ -712,13 +707,15 @@ impl AbilitySystemComponent {
         // equal their bases. Check the public fields directly so changes
         // made by scripts, snapshots and dynamic clamps are still observed.
         let attrs = &self.attributes.attributes;
-        if self.active_effects.is_empty() && attrs.values().all(|attr| {
-            attr.current.to_bits() == attr.base.to_bits()
-                && attr.max_attribute.as_ref().is_none_or(|key| {
-                    let hi = attrs.get(key).map_or(attr.max, |m| m.current);
-                    attr.base >= attr.min && attr.base <= hi
-                })
-        }) {
+        if self.active_effects.is_empty()
+            && attrs.values().all(|attr| {
+                attr.current.to_bits() == attr.base.to_bits()
+                    && attr.max_attribute.as_ref().is_none_or(|key| {
+                        let hi = attrs.get(key).map_or(attr.max, |m| m.current);
+                        attr.base >= attr.min && attr.base <= hi
+                    })
+            })
+        {
             return;
         }
 
@@ -1069,7 +1066,11 @@ impl AbilitySystemComponent {
         count
     }
 
-    fn apply_instant_modifiers(&mut self, modifiers: &[AttributeModifier], context: &EffectContext) {
+    fn apply_instant_modifiers(
+        &mut self,
+        modifiers: &[AttributeModifier],
+        context: &EffectContext,
+    ) {
         let mut pending_damage = 0.0_f64;
 
         for m in modifiers {
@@ -1196,16 +1197,16 @@ impl AbilitySystemComponent {
         }
 
         if let Some(running) = &self.running_ability {
-            let can_cancel_current = self
-                .granted_abilities
-                .get(&running.ability_id)
-                .is_some_and(|cur| {
-                    cur.frame_data.can_cancel(running.elapsed_ticks)
-                        || cur
-                            .ability_tags
-                            .first_matching(&spec.cancel_abilities_with_tags)
-                            .is_some()
-                });
+            let can_cancel_current =
+                self.granted_abilities
+                    .get(&running.ability_id)
+                    .is_some_and(|cur| {
+                        cur.frame_data.can_cancel(running.elapsed_ticks)
+                            || cur
+                                .ability_tags
+                                .first_matching(&spec.cancel_abilities_with_tags)
+                                .is_some()
+                    });
             if !can_cancel_current {
                 return Err(AbilityError::CannotInterrupt(
                     ability_id.to_string(),
@@ -1322,7 +1323,9 @@ impl AbilitySystemComponent {
                         let mut scaled = m.clone();
                         match scaled.op {
                             ModifierOp::Add => scaled.magnitude *= stacks,
-                            ModifierOp::Multiply => scaled.magnitude = scaled.magnitude.powf(stacks),
+                            ModifierOp::Multiply => {
+                                scaled.magnitude = scaled.magnitude.powf(stacks)
+                            }
                             ModifierOp::Override => {}
                         }
                         mods.push(scaled);
@@ -1523,7 +1526,8 @@ mod tests {
     #[test]
     fn hierarchical_tag_matching_and_blocking() {
         let mut asc = sample_rpg_asc();
-        asc.loose_tags.insert(GameplayTag::new("State.Stunned.GuardBreak"));
+        asc.loose_tags
+            .insert(GameplayTag::new("State.Stunned.GuardBreak"));
         let err = asc.try_activate("dodge_roll").unwrap_err();
         assert_eq!(
             err,
@@ -1544,7 +1548,10 @@ mod tests {
         // Advance 2 ticks into i-frame window [2, 12).
         asc.step_tick();
         asc.step_tick();
-        assert!(asc.effective_tags().has_tag(&GameplayTag::new("State.Invulnerable")));
+        assert!(
+            asc.effective_tags()
+                .has_tag(&GameplayTag::new("State.Invulnerable"))
+        );
 
         // Buffer light_slash right before cancel window opens at tick 14.
         for _ in 0..10 {
@@ -1581,11 +1588,14 @@ mod tests {
             asc.step_tick();
         }
         assert_eq!(asc.attributes.current("Health"), Some(70.0));
-        assert!(!asc.effective_tags().has_tag(&GameplayTag::new("State.Status.Burning")));
+        assert!(
+            !asc.effective_tags()
+                .has_tag(&GameplayTag::new("State.Status.Burning"))
+        );
         let events = asc.drain_events();
-        assert!(events
-            .iter()
-            .any(|e| matches!(e, AbilityEvent::EffectExpired { effect_id, .. } if effect_id == "burn")));
+        assert!(events.iter().any(
+            |e| matches!(e, AbilityEvent::EffectExpired { effect_id, .. } if effect_id == "burn")
+        ));
 
         // Rollback restores exact pre-burn state.
         asc.restore(snap);
@@ -1598,7 +1608,11 @@ mod tests {
         let asc = sample_rpg_asc();
         let knobs = asc.attributes.to_feel_spec_knobs("hero");
         assert_eq!(knobs.len(), 6);
-        assert!(knobs.iter().any(|k| k.key == "hero.Stamina" && k.default_value == 100.0));
+        assert!(
+            knobs
+                .iter()
+                .any(|k| k.key == "hero.Stamina" && k.default_value == 100.0)
+        );
     }
 
     #[test]
@@ -1865,7 +1879,10 @@ mod tests {
         assert_eq!(asc.try_activate_slot("Skill.1").unwrap(), "skill_ice");
 
         // Unbind and revoke cleanly.
-        assert_eq!(asc.unbind_slot_ability("Skill.0"), Some("skill_fire".into()));
+        assert_eq!(
+            asc.unbind_slot_ability("Skill.0"),
+            Some("skill_fire".into())
+        );
         assert!(asc.try_activate_slot("Skill.0").is_err());
         assert!(asc.revoke_ability("skill_ice").is_some());
         assert!(asc.try_activate_slot("Skill.1").is_err());

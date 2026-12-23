@@ -1,0 +1,198 @@
+{
+  "adapter": {
+    "adapter_name_from_renderer": "Apple M5",
+    "adapter_summary": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "is_hardware_accelerated_report": true,
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "capture_host": {
+    "actual_eframe_window": false,
+    "desktop_window_screenshot": false,
+    "egui_frames": 6,
+    "final_screenshot_lit_pixels": 1296000,
+    "height": 900,
+    "method": "headless same-device host: egui_wgpu::Renderer::new(editor_device, Rgba8Unorm) wrapped in a manually constructed public egui_wgpu::RenderState; app.install_tessera_egui_wgpu_host(&state); one egui::Context; each frame = ctx.run_ui(app.render_ui) -> renderer.update_texture -> tessellate -> update_buffers -> offscreen render pass -> submit; final frame read back to PNG",
+    "why_not_onscreen": "No on-screen eframe window was opened (headless capture). The WgpuSetup::Existing handoff that the real eframe entry point uses is constructed and checked for handle identity here; eframe's own surface creation, begin_pass and winit event loop are not exercised by this capture.",
+    "width": 1440
+  },
+  "date": "2026-12-21",
+  "frame_history": [
+    {
+      "after": {
+        "frames_rendered": 1,
+        "native_present_tex_set": true,
+        "presentation_readbacks": 1,
+        "zero_copy_present_frames": 0
+      },
+      "before": null,
+      "frame": 0
+    },
+    {
+      "after": {
+        "frames_rendered": 2,
+        "native_present_tex_set": true,
+        "presentation_readbacks": 1,
+        "zero_copy_present_frames": 1
+      },
+      "before": {
+        "frames_rendered": 1,
+        "presentation_readbacks": 1,
+        "zero_copy_present_frames": 0
+      },
+      "frame": 1
+    },
+    {
+      "after": {
+        "frames_rendered": 3,
+        "native_present_tex_set": true,
+        "presentation_readbacks": 1,
+        "zero_copy_present_frames": 2
+      },
+      "before": {
+        "frames_rendered": 2,
+        "presentation_readbacks": 1,
+        "zero_copy_present_frames": 1
+      },
+      "frame": 2
+    },
+    {
+      "after": {
+        "frames_rendered": 4,
+        "native_present_tex_set": true,
+        "presentation_readbacks": 1,
+        "zero_copy_present_frames": 3
+      },
+      "before": {
+        "frames_rendered": 3,
+        "presentation_readbacks": 1,
+        "zero_copy_present_frames": 2
+      },
+      "frame": 3
+    },
+    {
+      "after": {
+        "frames_rendered": 5,
+        "native_present_tex_set": true,
+        "presentation_readbacks": 1,
+        "zero_copy_present_frames": 4
+      },
+      "before": {
+        "frames_rendered": 4,
+        "presentation_readbacks": 1,
+        "zero_copy_present_frames": 3
+      },
+      "frame": 4
+    },
+    {
+      "after": {
+        "frames_rendered": 6,
+        "native_present_tex_set": true,
+        "presentation_readbacks": 1,
+        "zero_copy_present_frames": 5
+      },
+      "before": {
+        "frames_rendered": 5,
+        "presentation_readbacks": 1,
+        "zero_copy_present_frames": 4
+      },
+      "frame": 5
+    }
+  ],
+  "gate_flags": {
+    "g3g_actual_eframe_window_zero_copy_verified": false,
+    "g3g_deterministic_same_device_host_test_added": true,
+    "g3g_headless_same_device_zero_copy_frames_measured": true,
+    "g3g_same_device_host_wiring_delivered": true,
+    "g3g_wgpu_setup_existing_handoff_built": true,
+    "stock_eframe_cpu_presentation_copy_removed_for_installed_host": true,
+    "t01_closed": false,
+    "ta_closed_for_gate_capture_wave_e": true
+  },
+  "handoff": {
+    "adapter_same": true,
+    "basis": "existing_device_wgpu_configuration() returns the editor's cloned wgpu handles in WgpuSetup::Existing; src/main.rs assigns that configuration to eframe::NativeOptions and installs cc.wgpu_render_state with install_tessera_egui_wgpu_host (same wgpu::Instance Arc identity AND same wgpu::Device; Device PartialEq alone can collide across instances)",
+    "device_same": true,
+    "host_device_equals_editor_device": true,
+    "host_install_ok": true,
+    "instance_same": true,
+    "mechanism": "eframe::egui_wgpu::WgpuSetup::Existing built from the editor's WgpuRenderDevice (instance = editor_gpu.instance(), adapter = editor_gpu.adapter(), device = editor_gpu.device(), queue = editor_gpu.queue())",
+    "queue_same": true,
+    "setup_kind": "Existing",
+    "where": "crates/foreplay-editor/src/main.rs: native_options.wgpu_options = existing_device_wgpu_configuration(app.render_device)"
+  },
+  "limitations": [
+    "This is a headless same-device host capture: no actual eframe window, winit event loop, surface, begin_pass or on-screen screenshot was produced. Whether the real window host takes the zero-copy path (it should: main.rs hands its own device to eframe and installs cc.wgpu_render_state) is not observed here.",
+    "The editor's WgpuRenderDevice::new_or_fallback instance is wgpu::Instance::default() without a display handle. On platforms whose presentation requires a display-handle instance (eframe names Wayland with GLES), the WgpuSetup::Existing handoff may not yield a surface-compatible instance; not exercised on this macOS/Metal machine.",
+    "Only the ViewMode3D::TesseraVisBuf view mode's present path is studied. The rest of the editor's UnifiedSceneRenderer viewport path still uses its CPU readback route.",
+    "T-01 is still open: no DAG/hierarchical culling, no streaming, no 1M-triangle gate, no frame-time parity, one fixed 168-triangle sphere scene and the 2048-work-item compressed-visbuf cap.",
+    "The frame-0 CPU presentation copy is still made once per view creation/rebuild (by design: it creates the persistent renderer and bridge texture before native registration); the zero-copy path starts with the next frame.",
+    "The same-device host test and this capture construct egui_wgpu::RenderState manually from its public fields (the same fields eframe fills). eframe's own RenderState construction is not exercised headlessly."
+  ],
+  "mode": "ENGINE R&D / Track X convergence / Wave F G3g (Tessera stock eframe host same-device zero-copy)",
+  "schema": "foreplay.tessera_eframe_host.v1",
+  "tessera_view": {
+    "dispatch_counts": {
+      "clear_workgroups": [
+        2400,
+        1,
+        1
+      ],
+      "composite_instances": 1,
+      "composite_vertices": 3,
+      "finalize_workgroups": [
+        1,
+        1,
+        1
+      ],
+      "raster_workgroups": [
+        2,
+        1,
+        1
+      ],
+      "shade_workgroups": [
+        64,
+        38,
+        1
+      ]
+    },
+    "height": 300,
+    "last_submit_ms": 12.152,
+    "scene_counts": {
+      "cluster_vertices": 504,
+      "clusters": 2,
+      "draw_items": 1,
+      "instances": 1,
+      "source_vertices": 504,
+      "triangles": 168
+    },
+    "scene_digest": 15434189039345706841,
+    "vram": {
+      "compressed_geometry_bytes": 6684,
+      "compression_ratio": 3.921005385996409,
+      "equivalent_uncompressed_bytes": 26208,
+      "uncompressed_vertex_buffer_bytes": 0
+    },
+    "width": 512
+  },
+  "zero_copy": {
+    "actual_eframe_window_verified": false,
+    "basis": "frame 0: ViewMode3D::TesseraVisBuf -> draw_tessera_visbuf_viewport -> render_tessera_visbuf_frame (one read_texture_rgba8 presentation copy, creates the persistent view) -> ensure_native_present_registration -> register_native_texture(bridge texture view); frames 1..N: view_current && tessera_native_present_tex -> render_tessera_visbuf_frame_gpu_only (render_and_composite only: no read_texture_rgba8, no staging, no map_async, no device.poll, no ctx.load_texture) and painter.image(native_id)",
+    "cpu_presentation_frames": 1,
+    "host_install_ok": true,
+    "native_present_error": null,
+    "registered_native_texture": true,
+    "registrations": 1,
+    "same_device_host": true,
+    "stale_registrations_released": 0,
+    "stock_eframe_host_wiring_present": true,
+    "tessera_frames_rendered": 6,
+    "tessera_renderer_builds": 1,
+    "zero_copy_present_frames": 5
+  }
+}

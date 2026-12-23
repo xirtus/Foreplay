@@ -32,6 +32,16 @@ impl VehicleArchetype {
         }
     }
 
+    /// The tyres it leaves the works with.
+    #[must_use]
+    pub const fn compound(self) -> super::tyre::Compound {
+        match self {
+            Self::ApexGT => super::tyre::SPORT,
+            Self::VanguardMuscle => super::tyre::ROAD,
+            Self::Outlander4x4 => super::tyre::ALL_TERRAIN,
+        }
+    }
+
     /// Mirrors `VehicleArchetype::spec` (fernbank_vehicles.rs).
     #[must_use]
     pub fn spec(self) -> VehicleSpec {
@@ -53,7 +63,6 @@ impl VehicleArchetype {
                 brake_force_n: 26_000.0,
                 max_steer_rad: 0.56,
                 tire_grip: 1.24,
-                drift_grip_scale: 0.52,
                 front_drive_bias: 0.20,
                 ram_resistance: 0.85,
                 gear_ratios: [3.45, 2.38, 1.72, 1.30, 1.02, 0.82],
@@ -83,7 +92,6 @@ impl VehicleArchetype {
                 brake_force_n: 28_500.0,
                 max_steer_rad: 0.54,
                 tire_grip: 1.08,
-                drift_grip_scale: 0.40,
                 front_drive_bias: 0.0,
                 ram_resistance: 1.22,
                 gear_ratios: [3.20, 2.18, 1.56, 1.18, 0.94, 0.76],
@@ -113,7 +121,6 @@ impl VehicleArchetype {
                 brake_force_n: 29_000.0,
                 max_steer_rad: 0.58,
                 tire_grip: 1.14,
-                drift_grip_scale: 0.58,
                 front_drive_bias: 0.50,
                 ram_resistance: 1.30,
                 gear_ratios: [3.85, 2.52, 1.78, 1.32, 1.00, 0.80],
@@ -154,8 +161,6 @@ pub struct VehicleSpec {
     pub brake_force_n: f32,
     pub max_steer_rad: f32,
     pub tire_grip: f32,
-    /// Rear lateral grip while the handbrake is pulled.
-    pub drift_grip_scale: f32,
     /// Fraction of drive torque to the front axle (0 RWD, 0.5 AWD).
     pub front_drive_bias: f32,
     /// Crush resistance multiplier.
@@ -210,7 +215,11 @@ impl VehicleSpec {
         let [x, y, z] = self.half_extents;
         let (w, h, l) = (2.0 * x, 2.0 * (y + self.cabin_height_m * 0.5), 2.0 * z);
         let m = self.mass_kg;
-        [m * (h * h + l * l) / 12.0, m * (w * w + l * l) / 12.0, m * (w * w + h * h) / 12.0]
+        [
+            m * (h * h + l * l) / 12.0,
+            m * (w * w + l * l) / 12.0,
+            m * (w * w + h * h) / 12.0,
+        ]
     }
 }
 

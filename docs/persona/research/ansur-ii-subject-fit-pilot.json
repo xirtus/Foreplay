@@ -1,0 +1,304 @@
+{
+ "schema": "foreplay.persona.ansur2-subject-fit-pilot/1",
+ "captured": "2026-12-21",
+ "read_only": true,
+ "raw_data_committed": false,
+ "sources": {
+  "ansur_csv_files": {
+   "Male": {
+    "file": "ANSUR_II_MALE_Public.csv",
+    "url": "https://tools.openlab.psu.edu/publicData/ANSUR_II_MALE_Public.csv",
+    "sha256": "0547aea0170e5293de519389981135e75803f02e6d40c77ace740decc0caac64",
+    "bytes": 2000794,
+    "rows": 4082
+   },
+   "Female": {
+    "file": "ANSUR_II_FEMALE_Public.csv",
+    "url": "https://tools.openlab.psu.edu/publicData/ANSUR_II_FEMALE_Public.csv",
+    "sha256": "ed7e800aa97a4d42f8286b988be2fe1883a2e789588169db959864b707d1757a",
+    "bytes": 976573,
+    "rows": 1986
+   }
+  },
+  "mhr_rig_npz_sha256": "58edb549bda280c0f42a991b5d7f623cf5193c95afc524b252bf0c546de276b7",
+  "mhr_lod1_npz_sha256": "c49cbd7cb05938c9c650b8f52a267769b23eb3a901c4eba272a66336eedebef4",
+  "scipy_version": "1.18.1",
+  "note": "ANSUR CSV rows and MHR NPZ arrays remain local-only; this receipt is aggregates only (no subject ids or per-subject rows)."
+ },
+ "pilot": {
+  "n": 20,
+  "n_per_sex": 10,
+  "sex_counts": {
+   "Male": 10,
+   "Female": 10
+  },
+  "selection": "round-16 heldout pool only; within each sex sort by (stature_cm, sha256('foreplay-ansur2-r18-pilot|'+sex+'|'+subjectid)); take ranks floor((i+0.5)*n_pool/n_per_sex) for i=0..n_per_sex-1 (stature-stratified deciles).",
+  "pilot_salt": "foreplay-ansur2-r18-pilot",
+  "stature_range_cm": [
+   152.0,
+   186.7
+  ],
+  "note": "per-subject generative fit; no cross-subject training parameter was fitted; all pilot subjects are from the round-16 heldout cohort. 'Held-out' below means measures excluded from each subject's objective."
+ },
+ "fit_problem": {
+  "operator": "round-17 ANSUR landmark-matched surface loop (chestheight / waistheightomphalion / buttockheight; MHR floor; torso largest loop)",
+  "target_measures": [
+   "stature_cm",
+   "chest_cm",
+   "waist_cm",
+   "hip_cm"
+  ],
+  "heldout_measures": [
+   "chest_breadth_cm",
+   "chest_depth_cm",
+   "waist_breadth_cm",
+   "waist_depth_cm",
+   "hip_breadth_cm",
+   "buttock_depth_cm"
+  ],
+  "identity_axes": 20,
+  "identity_bounds": [
+   -3.0,
+   3.0
+  ],
+  "skeleton_subset": [
+   "scale_spine_length",
+   "scale_neck_length",
+   "scale_shoulder_width",
+   "scale_uparms",
+   "scale_lowarms",
+   "scale_hip_width",
+   "scale_uplegs",
+   "scale_lowlegs",
+   "scale_foot_length",
+   "scale_r_hands",
+   "scale_l_hands"
+  ],
+  "free_variables": 31,
+  "skeleton_bounds": "official MHR rig limit_min/limit_max",
+  "objective": "minimize sum_i (measure_i - target_i)^2 + (prior*x)^2, x = free vector; prior=0.05, scipy least_squares trf, x_scale=jac, diff_step=1e-5, max_nfev=60",
+  "initialization": "zero identity; skeleton height-sensitive scales (spine_length, neck_length, uplegs, lowlegs, foot_length) set by bisection on a uniform fraction of their bounds to match target stature before joint optimization.",
+  "convergence_rule": "max absolute training residual <= 0.5 cm (post-fit, not prior-weighted)"
+ },
+ "fit_measurements_train_before": {
+  "stature_cm": {
+   "median_abs_error_cm": 7.4,
+   "p90_abs_error_cm": 14.421,
+   "median_relative_error_pct": 4.287,
+   "p90_relative_error_pct": 9.115
+  },
+  "chest_cm": {
+   "median_abs_error_cm": 8.232,
+   "p90_abs_error_cm": 24.258,
+   "median_relative_error_pct": 7.902,
+   "p90_relative_error_pct": 21.509
+  },
+  "waist_cm": {
+   "median_abs_error_cm": 15.737,
+   "p90_abs_error_cm": 25.922,
+   "median_relative_error_pct": 17.675,
+   "p90_relative_error_pct": 32.219
+  },
+  "hip_cm": {
+   "median_abs_error_cm": 10.449,
+   "p90_abs_error_cm": 36.379,
+   "median_relative_error_pct": 10.572,
+   "p90_relative_error_pct": 36.658
+  }
+ },
+ "fit_measurements_train_after": {
+  "stature_cm": {
+   "median_abs_error_cm": 0.0,
+   "p90_abs_error_cm": 0.0,
+   "median_relative_error_pct": 0.0,
+   "p90_relative_error_pct": 0.0
+  },
+  "chest_cm": {
+   "median_abs_error_cm": 0.0,
+   "p90_abs_error_cm": 0.0,
+   "median_relative_error_pct": 0.0,
+   "p90_relative_error_pct": 0.0
+  },
+  "waist_cm": {
+   "median_abs_error_cm": 0.0,
+   "p90_abs_error_cm": 0.0,
+   "median_relative_error_pct": 0.0,
+   "p90_relative_error_pct": 0.001
+  },
+  "hip_cm": {
+   "median_abs_error_cm": 0.0,
+   "p90_abs_error_cm": 0.0,
+   "median_relative_error_pct": 0.0,
+   "p90_relative_error_pct": 0.0
+  }
+ },
+ "heldout_measures_before": {
+  "chest_breadth_cm": {
+   "median_abs_error_cm": 6.713,
+   "p90_abs_error_cm": 28.444,
+   "median_relative_error_pct": 25.287,
+   "p90_relative_error_pct": 97.267
+  },
+  "chest_depth_cm": {
+   "median_abs_error_cm": 2.61,
+   "p90_abs_error_cm": 4.59,
+   "median_relative_error_pct": 10.008,
+   "p90_relative_error_pct": 20.082
+  },
+  "waist_breadth_cm": {
+   "median_abs_error_cm": 5.837,
+   "p90_abs_error_cm": 11.061,
+   "median_relative_error_pct": 18.946,
+   "p90_relative_error_pct": 38.194
+  },
+  "waist_depth_cm": {
+   "median_abs_error_cm": 4.711,
+   "p90_abs_error_cm": 10.785,
+   "median_relative_error_pct": 19.878,
+   "p90_relative_error_pct": 57.367
+  },
+  "hip_breadth_cm": {
+   "median_abs_error_cm": 6.355,
+   "p90_abs_error_cm": 14.812,
+   "median_relative_error_pct": 18.473,
+   "p90_relative_error_pct": 43.873
+  },
+  "buttock_depth_cm": {
+   "median_abs_error_cm": 1.685,
+   "p90_abs_error_cm": 5.255,
+   "median_relative_error_pct": 7.184,
+   "p90_relative_error_pct": 21.661
+  }
+ },
+ "heldout_measures_after": {
+  "chest_breadth_cm": {
+   "median_abs_error_cm": 6.701,
+   "p90_abs_error_cm": 9.155,
+   "median_relative_error_pct": 23.025,
+   "p90_relative_error_pct": 32.743
+  },
+  "chest_depth_cm": {
+   "median_abs_error_cm": 1.128,
+   "p90_abs_error_cm": 2.74,
+   "median_relative_error_pct": 4.634,
+   "p90_relative_error_pct": 11.065
+  },
+  "waist_breadth_cm": {
+   "median_abs_error_cm": 0.958,
+   "p90_abs_error_cm": 2.237,
+   "median_relative_error_pct": 2.942,
+   "p90_relative_error_pct": 6.857
+  },
+  "waist_depth_cm": {
+   "median_abs_error_cm": 2.104,
+   "p90_abs_error_cm": 3.293,
+   "median_relative_error_pct": 8.636,
+   "p90_relative_error_pct": 16.016
+  },
+  "hip_breadth_cm": {
+   "median_abs_error_cm": 2.629,
+   "p90_abs_error_cm": 4.007,
+   "median_relative_error_pct": 7.401,
+   "p90_relative_error_pct": 11.448
+  },
+  "buttock_depth_cm": {
+   "median_abs_error_cm": 1.429,
+   "p90_abs_error_cm": 3.303,
+   "median_relative_error_pct": 5.815,
+   "p90_relative_error_pct": 13.611
+  }
+ },
+ "heldout_improvement_per_field": {
+  "chest_breadth_cm": {
+   "median_abs_before_cm": 6.713,
+   "median_abs_after_cm": 6.701,
+   "p90_abs_before_cm": 28.444,
+   "p90_abs_after_cm": 9.155,
+   "subjects_improved": 13,
+   "median_abs_improvement_cm": 0.012
+  },
+  "chest_depth_cm": {
+   "median_abs_before_cm": 2.61,
+   "median_abs_after_cm": 1.128,
+   "p90_abs_before_cm": 4.59,
+   "p90_abs_after_cm": 2.74,
+   "subjects_improved": 14,
+   "median_abs_improvement_cm": 1.482
+  },
+  "waist_breadth_cm": {
+   "median_abs_before_cm": 5.837,
+   "median_abs_after_cm": 0.958,
+   "p90_abs_before_cm": 11.061,
+   "p90_abs_after_cm": 2.237,
+   "subjects_improved": 19,
+   "median_abs_improvement_cm": 4.879
+  },
+  "waist_depth_cm": {
+   "median_abs_before_cm": 4.711,
+   "median_abs_after_cm": 2.104,
+   "p90_abs_before_cm": 10.785,
+   "p90_abs_after_cm": 3.293,
+   "subjects_improved": 17,
+   "median_abs_improvement_cm": 2.607
+  },
+  "hip_breadth_cm": {
+   "median_abs_before_cm": 6.355,
+   "median_abs_after_cm": 2.629,
+   "p90_abs_before_cm": 14.812,
+   "p90_abs_after_cm": 4.007,
+   "subjects_improved": 16,
+   "median_abs_improvement_cm": 3.726
+  },
+  "buttock_depth_cm": {
+   "median_abs_before_cm": 1.685,
+   "median_abs_after_cm": 1.429,
+   "p90_abs_before_cm": 5.255,
+   "p90_abs_after_cm": 3.303,
+   "subjects_improved": 12,
+   "median_abs_improvement_cm": 0.256
+  }
+ },
+ "aggregate": {
+  "n_attempted": 20,
+  "n_converged_max_train_le_0_5cm": 20,
+  "max_train_residual_cm": {
+   "median": 0.0,
+   "p90": 0.001,
+   "max": 0.008
+  },
+  "elapsed_s_total": 339.168,
+  "seconds_per_fit": {
+   "median": 17.971,
+   "max": 23.278
+  },
+  "nfev": {
+   "median": 47.5,
+   "max": 60
+  },
+  "bounds_hit_counts": {
+   "scale_foot_length:max": 2,
+   "scale_foot_length:min": 8,
+   "scale_neck_length:max": 1,
+   "scale_neck_length:min": 1,
+   "scale_shoulder_width:max": 1,
+   "scale_uplegs:min": 1
+  },
+  "heldout_median_error_mean_across_6_fields_before_cm": 4.652,
+  "heldout_median_error_mean_across_6_fields_after_cm": 2.491,
+  "heldout_p90_error_mean_across_6_fields_before_cm": 12.491,
+  "heldout_p90_error_mean_across_6_fields_after_cm": 4.123,
+  "heldout_fields_improved_median": 6,
+  "heldout_fields_improved_p90": 6,
+  "heldout_fields_total": 6
+ },
+ "limitations": [
+  "pilot n=20 (10 male + 10 female); not a population estimate",
+  "fit targets = stature + chest/waist/hip circumferences only; heldout = width/depth (6 caliper comparators), no held-out girth or limb length",
+  "ANSUR chest breadth was taken at maximal inspiration with tissue compression; breadth/depth calipers are not identical to surface extents",
+  "no exact omphalion/chest-point/buttock-point surface landmark; only the subject's own vertical heights are matched",
+  "breathing, posture and tape compression are not modelled; MHR rest pose",
+  "11 body-scale skeleton parameters + identity20 only (finger/eye/hand scales fixed at 0); bounds are the official MHR limits",
+  "no ANSUR training-subject regression: per-subject generative fit only; no cross-subject train/heldout split",
+  "shoulder/limb-length and other circumference definitions remain unresolved"
+ ]
+}

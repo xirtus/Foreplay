@@ -662,7 +662,8 @@ impl FeelAutoTuner {
                 } else {
                     -1.0
                 };
-                state.enemy_vx = chase_dir * params.move_speed * (0.75 + 0.25 * params.enemy_aggression);
+                state.enemy_vx =
+                    chase_dir * params.move_speed * (0.75 + 0.25 * params.enemy_aggression);
             }
 
             // 3. Integrate kinematics for both combatants.
@@ -696,13 +697,14 @@ impl FeelAutoTuner {
                 state.player_vx -= params.weapon_recoil * 3.5;
 
                 let recoil_accuracy = (1.0 / (1.0 + 0.18 * params.weapon_recoil)).clamp(0.12, 1.0);
-                let hit_chance =
-                    (recoil_accuracy * (1.0 + player_skill + params.custom_balance_bias))
-                        .clamp(0.05, 0.98);
+                let hit_chance = (recoil_accuracy
+                    * (1.0 + player_skill + params.custom_balance_bias))
+                    .clamp(0.05, 0.98);
                 let roll = next_unit_f32(&mut rng);
                 if roll < hit_chance {
                     let dmg_roll = 0.85 + 0.30 * next_unit_f32(&mut rng);
-                    let dmg = (11.5 * params.damage_scale * dmg_roll).clamp(0.0, state.enemy_max_hp);
+                    let dmg =
+                        (11.5 * params.damage_scale * dmg_roll).clamp(0.0, state.enemy_max_hp);
                     state.enemy_hp = (state.enemy_hp - dmg).max(0.0);
 
                     if params.hitstop_frames >= 1.0 && roll < hit_chance * 0.35 {
@@ -721,8 +723,8 @@ impl FeelAutoTuner {
             state.enemy_cd -= dt;
             if state.enemy_cd <= 0.0 && state.enemy_hp > 0.0 {
                 state.enemy_cd = (0.55 / params.enemy_aggression.max(0.05)) * tempo;
-                let hit_chance = (0.80 * (1.0 + enemy_skill) * (1.0 - 0.16 * dodge_bonus))
-                    .clamp(0.05, 0.98);
+                let hit_chance =
+                    (0.80 * (1.0 + enemy_skill) * (1.0 - 0.16 * dodge_bonus)).clamp(0.05, 0.98);
                 let roll = next_unit_f32(&mut rng);
                 if roll < hit_chance {
                     let dmg_roll = 0.85 + 0.30 * next_unit_f32(&mut rng);
@@ -951,7 +953,10 @@ mod tests {
         );
 
         // Verify strict determinism across repeated runs with identical seed.
-        assert_eq!(receipt_a.candidates_evaluated, receipt_b.candidates_evaluated);
+        assert_eq!(
+            receipt_a.candidates_evaluated,
+            receipt_b.candidates_evaluated
+        );
         assert_eq!(
             receipt_a.total_simulated_matches,
             receipt_b.total_simulated_matches
@@ -1019,7 +1024,8 @@ mod tests {
         // 1. Direct evaluation of the exploit-inducing initial point must flag violations and
         //    apply the heavy rejection penalty.
         let exploit_vals: Vec<f32> = exploit_knobs.iter().map(|k| k.initial).collect();
-        let exploit_score = tuner.evaluate_candidate(42, &exploit_knobs, &exploit_vals, &target, 16);
+        let exploit_score =
+            tuner.evaluate_candidate(42, &exploit_knobs, &exploit_vals, &target, 16);
         assert!(
             exploit_score.violations > 0,
             "expected exploit configuration to trigger invariant violations"

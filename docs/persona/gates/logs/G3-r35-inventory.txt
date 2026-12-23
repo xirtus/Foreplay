@@ -1,0 +1,11 @@
+G3 round-35 candidate PASS evidence inventory
+Snapshot 0b38690478615d98bcfe7908b12886733517fc88bfbfb90c3f94d4ef67ddca88 at 20:15:59Z; 4621 files; 805649787 bytes; HEAD 4ebd99e8ca93ba94a934fb30b8efd7083087eaba; clean tree.
+Round35 tests:
+- G3-r35-player-persona-runtime-tests-...: cargo test --locked -q -p foreplay-player --lib persona_runtime -> 9 passed.
+- G3-r35-player-assets-tests-...: cargo test --locked -q -p foreplay-assets --lib persona_pack -> 5 passed (player section had earlier pre-export compile error; assets section passed after export landed).
+- G3-r35-editor-dna-v28-preview-tests-...: cargo test --locked -q -p foreplay-editor --lib dna_v28_preview -> 5 passed (4 module + 1 Studio checkbox test) 235 filtered.
+Round35 code:
+- cook_persona_pack_from_dna now calls cook_persona_pack_from_dna_v28 when DnaV28Document::parse succeeds (persona_pack.rs ~289-290); FPPERS01 v3 dna_v28 optional payload; from_pack -> try_from_pack -> attach_dna_v28 when pack.dna_v28 Some; update_resident routes DnaV28Rig when Some; legacy only when no DNA.
+- Studio super_persona_dna_v28_preview checkbox default false uses production dna_v28_preview module.
+- new test cooked_v28_pack_auto_attaches_dna_default_and_survives_restart passes and covers from_pack, update_resident equals DnaV28Rig, v3 restart, corrupt DNA Err.
+Round34 pending evidence retained: G3-1 face/body numeric oracle; G3-2 ECS parity; G3-4 MHR LOD1 starter. G3 remains PASS candidate in this round.

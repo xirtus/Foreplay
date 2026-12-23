@@ -66,9 +66,8 @@ use foreplay_render::lumen_vsm_hair_volumes::{
 };
 use foreplay_render::megalights_substrate::{
     LightPowerDeltaTracker, MegaLightKind, MegaLightReservoir, MegaLightSource,
-    SubstrateMaterialGraph, SubstrateOperator, SubstrateSlabKind,
-    evaluate_stochastic_glint_ndf, evaluate_thin_film_iridescence_rgb,
-    evaluate_unshadowed_contribution_weight,
+    SubstrateMaterialGraph, SubstrateOperator, SubstrateSlabKind, evaluate_stochastic_glint_ndf,
+    evaluate_thin_film_iridescence_rgb, evaluate_unshadowed_contribution_weight,
 };
 
 use crate::VerificationReceipt;
@@ -103,7 +102,8 @@ pub fn check_megalights_wrs_and_substrate_energy_conservation(
     let shading_normal = Vec3::Y;
     let mut lights = Vec::with_capacity(light_radiances.len().max(2));
     for (idx, &rad) in light_radiances.iter().enumerate() {
-        let r = Vec3::new(rad[0].abs(), rad[1].abs(), rad[2].abs()).clamp(Vec3::splat(0.1), Vec3::splat(50.0));
+        let r = Vec3::new(rad[0].abs(), rad[1].abs(), rad[2].abs())
+            .clamp(Vec3::splat(0.1), Vec3::splat(50.0));
         let angle = (idx as f32) * 0.9;
         let kind = match idx % 4 {
             0 => MegaLightKind::Point,
@@ -362,7 +362,12 @@ pub fn verify_megalights_wrs_and_substrate_energy_conservation_suite() -> Verifi
                 ((i + 3) % 5) as f32 * 0.25,
             ],
             1 + (i % 4),
-            (f * 0.3, 0.2 + (i % 5) as f32 * 0.25, f * 0.7, 0.3 + (i % 4) as f32 * 0.25),
+            (
+                f * 0.3,
+                0.2 + (i % 5) as f32 * 0.25,
+                f * 0.7,
+                0.3 + (i % 4) as f32 * 0.25,
+            ),
         )
         .is_err()
         {
@@ -432,7 +437,9 @@ pub fn check_lumen_octahedral_vsm_selective_dirty_and_avboit_order_invariance(
     vsm.mark_receiver_footprint(&[static_pos, dynamic_pos]);
     let committed = vsm.commit_rendered_dirty_pages();
     if committed < 2 {
-        return Err(format!("Expected at least 2 committed VSM pages, got {committed}"));
+        return Err(format!(
+            "Expected at least 2 committed VSM pages, got {committed}"
+        ));
     }
     let clean_before = vsm.count_pages_in_state(VsmPageState::CachedClean);
     let inv = vsm.invalidate_dynamic_caster_aabb(
@@ -461,7 +468,12 @@ pub fn check_lumen_octahedral_vsm_selective_dirty_and_avboit_order_invariance(
     };
     let bsdf = evaluate_marschner_hair_bsdf(&params, Vec3::Y, safe_ldir, dir_unit);
     for c in 0..3 {
-        let vals = [bsdf.r_lobe[c], bsdf.tt_lobe[c], bsdf.trt_lobe[c], bsdf.total[c]];
+        let vals = [
+            bsdf.r_lobe[c],
+            bsdf.tt_lobe[c],
+            bsdf.trt_lobe[c],
+            bsdf.total[c],
+        ];
         if vals.iter().any(|&x| !x.is_finite() || x < 0.0) {
             return Err(format!("Marschner hair BSDF invalid at ch {c}: {bsdf:?}"));
         }
@@ -524,7 +536,10 @@ pub fn check_lumen_octahedral_vsm_selective_dirty_and_avboit_order_invariance(
         }
     }
     if !(0.0..=1.0).contains(&res_fwd[3]) {
-        return Err(format!("AVBOIT resolved alpha out of [0,1]: {}", res_fwd[3]));
+        return Err(format!(
+            "AVBOIT resolved alpha out of [0,1]: {}",
+            res_fwd[3]
+        ));
     }
 
     Ok(())
@@ -592,9 +607,15 @@ pub fn check_controlrig_pbik_lengths_rmf_spline_and_dqs_volume(
     let foot = pbik.add_bone("foot", Some(knee), Vec3::new(0.0, 2.0, 0.0), Quat::IDENTITY);
 
     let (min_h, max_h) = if hinge_bounds.0 <= hinge_bounds.1 {
-        (hinge_bounds.0.clamp(-2.5, 0.0), hinge_bounds.1.clamp(0.0, 2.5))
+        (
+            hinge_bounds.0.clamp(-2.5, 0.0),
+            hinge_bounds.1.clamp(0.0, 2.5),
+        )
     } else {
-        (hinge_bounds.1.clamp(-2.5, 0.0), hinge_bounds.0.clamp(0.0, 2.5))
+        (
+            hinge_bounds.1.clamp(-2.5, 0.0),
+            hinge_bounds.0.clamp(0.0, 2.5),
+        )
     };
     pbik.set_joint_setting(
         knee,
@@ -636,8 +657,12 @@ pub fn check_controlrig_pbik_lengths_rmf_spline_and_dqs_volume(
             return Err(format!("PBIK bone {i} invalid transform: {b:?}"));
         }
     }
-    let solved_len_1 = solved[knee].world_position.distance(solved[root].world_position);
-    let solved_len_2 = solved[foot].world_position.distance(solved[knee].world_position);
+    let solved_len_1 = solved[knee]
+        .world_position
+        .distance(solved[root].world_position);
+    let solved_len_2 = solved[foot]
+        .world_position
+        .distance(solved[knee].world_position);
     if (solved_len_1 - rest_len_1).abs() > 1e-4 || (solved_len_2 - rest_len_2).abs() > 1e-4 {
         return Err(format!(
             "PBIK segment lengths drifted: ({rest_len_1}, {rest_len_2}) -> ({solved_len_1}, {solved_len_2})"
@@ -711,7 +736,9 @@ pub fn check_controlrig_pbik_lengths_rmf_spline_and_dqs_volume(
             let bend = Quat::from_rotation_arc(prev.tangent, b.tangent);
             let dot_n = (bend * prev.normal).dot(b.normal);
             if !dot_n.is_finite() || dot_n < 0.0 {
-                return Err(format!("SplineIK RMF normal flipped at bone {i}: dot={dot_n}"));
+                return Err(format!(
+                    "SplineIK RMF normal flipped at bone {i}: dot={dot_n}"
+                ));
             }
         }
     }
@@ -742,10 +769,8 @@ pub fn check_controlrig_pbik_lengths_rmf_spline_and_dqs_volume(
         })
         .collect();
     let dqs_out = evaluate_dqs_vertex_batch(&ring_verts, &[dq0, dq1]);
-    let lbs_out = evaluate_lbs_vertex_batch(
-        &ring_verts,
-        &[Mat4::IDENTITY, Mat4::from_rotation_y(theta)],
-    );
+    let lbs_out =
+        evaluate_lbs_vertex_batch(&ring_verts, &[Mat4::IDENTITY, Mat4::from_rotation_y(theta)]);
     for (idx, v) in dqs_out.iter().enumerate() {
         let rad = (v.position.x * v.position.x + v.position.z * v.position.z).sqrt();
         if !rad.is_finite() || (rad - r0).abs() > 1e-4 {
@@ -837,7 +862,8 @@ pub fn check_acl_random_access_bounds_and_mutable_skin_cull(
             0.0,
             (t * PI).cos() * 0.25,
         );
-        b1.rotations[f] = Quat::from_euler(bevy_math::EulerRot::XYZ, angle, angle * 0.3, -angle * 0.2);
+        b1.rotations[f] =
+            Quat::from_euler(bevy_math::EulerRot::XYZ, angle, angle * 0.3, -angle * 0.2);
         b1.scales[f] = Vec3::new(1.0 + 0.1 * t, 1.0, 1.0 - 0.05 * t);
     }
     raw.push_bone(b0);
@@ -857,8 +883,8 @@ pub fn check_acl_random_access_bounds_and_mutable_skin_cull(
     }
 
     let bytes = clip.to_bytes();
-    let decoded = AclCompressedClip::from_bytes(&bytes)
-        .map_err(|e| format!("ACL from_bytes failed: {e}"))?;
+    let decoded =
+        AclCompressedClip::from_bytes(&bytes).map_err(|e| format!("ACL from_bytes failed: {e}"))?;
 
     let q_t = query_frac.clamp(0.0, 1.0) * clip.duration_sec();
     let pose_orig = clip.sample_pose_at(q_t);
@@ -866,7 +892,12 @@ pub fn check_acl_random_access_bounds_and_mutable_skin_cull(
     if pose_orig.bones.len() != 3 || pose_dec.bones.len() != 3 {
         return Err("ACL sample_pose_at bone count mismatch".into());
     }
-    for (idx, (a, b)) in pose_orig.bones.iter().zip(pose_dec.bones.iter()).enumerate() {
+    for (idx, (a, b)) in pose_orig
+        .bones
+        .iter()
+        .zip(pose_dec.bones.iter())
+        .enumerate()
+    {
         if !a.rotation.is_finite()
             || !a.translation.is_finite()
             || !a.scale.is_finite()
@@ -1057,7 +1088,9 @@ pub fn check_chaos_flesh_inversion_recovery_voronoi_volume_and_niagara_div(
     }
     for (idx, p) in tet.particles.iter().enumerate() {
         if !p.position.is_finite() || !p.velocity.is_finite() {
-            return Err(format!("ChaosFlesh particle {idx} became non-finite: {p:?}"));
+            return Err(format!(
+                "ChaosFlesh particle {idx} became non-finite: {p:?}"
+            ));
         }
     }
     let min_det = tet.min_det_f();
@@ -1084,10 +1117,7 @@ pub fn check_chaos_flesh_inversion_recovery_voronoi_volume_and_niagara_div(
             u[2].clamp(0.05, 0.95) * bz,
         );
         // Deduplicate near-identical seeds for clean Voronoi cells.
-        if seeds
-            .iter()
-            .all(|s: &Vec3| s.distance_squared(cand) > 1e-3)
-        {
+        if seeds.iter().all(|s: &Vec3| s.distance_squared(cand) > 1e-3) {
             seeds.push(cand);
         } else {
             seeds.push(Vec3::new(
@@ -1142,7 +1172,9 @@ pub fn check_chaos_flesh_inversion_recovery_voronoi_volume_and_niagara_div(
         || !div_history.iter().all(|d| d.is_finite())
         || div_history.last().unwrap() > div_history.first().unwrap()
     {
-        return Err(format!("Niagara pressure projection failed to reduce residual: {div_history:?}"));
+        return Err(format!(
+            "Niagara pressure projection failed to reduce residual: {div_history:?}"
+        ));
     }
 
     for _ in 0..4 {
@@ -1224,13 +1256,16 @@ pub fn check_landmass_daysequence_24h_wrap_and_significance_hard_caps(
             base.push(5.0 + (gx as f32) * 0.5 + (gz as f32) * 0.75);
         }
     }
-    let mut comp = LandmassHeightfieldCompositor::from_base_heights(17, 17, [0.0, 0.0], 1.0, base.clone());
+    let mut comp =
+        LandmassHeightfieldCompositor::from_base_heights(17, 17, [0.0, 0.0], 1.0, base.clone());
     let terrace = if use_terrace {
-        Some(foreplay_core::ue59_world_cameras_mass::LandmassTerraceSettings {
-            alpha: 0.8,
-            step_height: 2.0,
-            smoothness: 0.1,
-        })
+        Some(
+            foreplay_core::ue59_world_cameras_mass::LandmassTerraceSettings {
+                alpha: 0.8,
+                step_height: 2.0,
+                smoothness: 0.1,
+            },
+        )
     } else {
         None
     };
@@ -1239,7 +1274,10 @@ pub fn check_landmass_daysequence_24h_wrap_and_significance_hard_caps(
         id: "carve_road".into(),
         enabled: true,
         priority: 1,
-        points: vec![[0.0, road_elevation.clamp(-10.0, 40.0), 8.0], [16.0, road_elevation.clamp(-10.0, 40.0), 8.0]],
+        points: vec![
+            [0.0, road_elevation.clamp(-10.0, 40.0), 8.0],
+            [16.0, road_elevation.clamp(-10.0, 40.0), 8.0],
+        ],
         closed: false,
         blend_mode: LandmassBrushBlendMode::MinCarveRoad,
         alpha: 1.0,
@@ -1264,7 +1302,10 @@ pub fn check_landmass_daysequence_24h_wrap_and_significance_hard_caps(
         id: "raise_ridge".into(),
         enabled: true,
         priority: 2,
-        points: vec![[8.0, ridge_elevation.clamp(-10.0, 50.0), 0.0], [8.0, ridge_elevation.clamp(-10.0, 50.0), 16.0]],
+        points: vec![
+            [8.0, ridge_elevation.clamp(-10.0, 50.0), 0.0],
+            [8.0, ridge_elevation.clamp(-10.0, 50.0), 16.0],
+        ],
         closed: false,
         blend_mode: LandmassBrushBlendMode::MaxRaise,
         alpha: 1.0,
@@ -1287,10 +1328,22 @@ pub fn check_landmass_daysequence_24h_wrap_and_significance_hard_caps(
     // 2. DaySequence 24h wrap & cave SDF restoration
     let track = DaySequenceCurveTrack::from_keyframes(
         vec![
-            DaySequenceKeyframe { time_hours: 0.0, value: keyframes_vals[0] },
-            DaySequenceKeyframe { time_hours: 6.0, value: keyframes_vals[1] },
-            DaySequenceKeyframe { time_hours: 12.0, value: keyframes_vals[2] },
-            DaySequenceKeyframe { time_hours: 18.0, value: keyframes_vals[3] },
+            DaySequenceKeyframe {
+                time_hours: 0.0,
+                value: keyframes_vals[0],
+            },
+            DaySequenceKeyframe {
+                time_hours: 6.0,
+                value: keyframes_vals[1],
+            },
+            DaySequenceKeyframe {
+                time_hours: 12.0,
+                value: keyframes_vals[2],
+            },
+            DaySequenceKeyframe {
+                time_hours: 18.0,
+                value: keyframes_vals[3],
+            },
         ],
         DaySequenceInterpMode::CubicSmooth,
     );
@@ -1369,7 +1422,10 @@ pub fn check_landmass_daysequence_24h_wrap_and_significance_hard_caps(
             "SignificanceBudgetScheduler exceeded hard caps ({b0_cap},{b1_cap},{b2_cap}): {counts:?}"
         ));
     }
-    if entries.iter().any(|e| !e.score.is_finite() || e.score < 0.0) {
+    if entries
+        .iter()
+        .any(|e| !e.score.is_finite() || e.score < 0.0)
+    {
         return Err("SignificanceEntry produced non-finite or negative score".into());
     }
 
@@ -1480,7 +1536,11 @@ pub fn check_targeting_autortfm_atomic_abort_and_fp_anticlip(
     for (idx, &p) in candidate_positions.iter().enumerate() {
         candidates.push(TargetingCandidate {
             entity_id: (idx + 2) as u64,
-            position: [p[0].clamp(-12.0, 12.0), p[1].clamp(-4.0, 4.0), p[2].clamp(-12.0, 12.0)],
+            position: [
+                p[0].clamp(-12.0, 12.0),
+                p[1].clamp(-4.0, 4.0),
+                p[2].clamp(-12.0, 12.0),
+            ],
             bounding_radius: 0.5,
             team_id: Some(if idx % 4 == 0 { 1 } else { 2 }),
             tags: GameplayTagContainer::from_strs(&["Unit.Enemy"]),
@@ -1493,17 +1553,20 @@ pub fn check_targeting_autortfm_atomic_abort_and_fp_anticlip(
     let cap = max_cap.clamp(1, 5);
     let pipeline = TargetingPresetPipeline::new("cone_cap")
         .with_shape(TargetingShape::SphereAoe { radius: 10.0 })
-        .with_filter(TargetingFilter::TeamAffiliationFilter(TeamAffiliationRule::HostileOnly))
+        .with_filter(TargetingFilter::TeamAffiliationFilter(
+            TeamAffiliationRule::HostileOnly,
+        ))
         .with_filter(TargetingFilter::NotOccludedMask)
         .with_filter(TargetingFilter::MaxTargetCap(cap))
         .with_sort(TargetingSortRule::NearestDistance);
     let res = pipeline.execute(&origin, &candidates);
     if res.targets.len() > cap
         || res.targets.iter().any(|t| t.entity_id == 1)
-        || res.selected_before_filter
-            != res.filtered_out + res.targets.len() + res.truncated_by_cap
+        || res.selected_before_filter != res.filtered_out + res.targets.len() + res.truncated_by_cap
     {
-        return Err(format!("TargetingPresetPipeline invariant violated: {res:?}"));
+        return Err(format!(
+            "TargetingPresetPipeline invariant violated: {res:?}"
+        ));
     }
 
     // 2. InteractionArbitrator
@@ -1763,7 +1826,11 @@ pub fn check_harmonix_songmap_bijection_and_repgraph_netprediction(
     graph.add_actor(10, dpos, RepActorRoutingClass::SpatialDormant);
     graph.add_actor(11, dpos, RepActorRoutingClass::SpatialDormant);
     graph.add_actor(20, [5.0, 0.0, 5.0], RepActorRoutingClass::TearOff);
-    graph.add_actor(30, [1000.0, 0.0, 1000.0], RepActorRoutingClass::AlwaysRelevant);
+    graph.add_actor(
+        30,
+        [1000.0, 0.0, 1000.0],
+        RepActorRoutingClass::AlwaysRelevant,
+    );
 
     let g1 = graph.gather_relevant_actors_for_client(1, [0.0, 0.0, 0.0], 80.0);
     let stats1 = graph.last_gather_stats();
@@ -1773,7 +1840,9 @@ pub fn check_harmonix_songmap_bijection_and_repgraph_netprediction(
         || !g1.contains(&20)
         || !g1.contains(&30)
     {
-        return Err(format!("RepGraph initial gather violated invariants: g1={g1:?}, stats={stats1:?}"));
+        return Err(format!(
+            "RepGraph initial gather violated invariants: g1={g1:?}, stats={stats1:?}"
+        ));
     }
 
     // Second gather for client 1: TearOff (20) must NEVER be sent again.
@@ -1792,8 +1861,13 @@ pub fn check_harmonix_songmap_bijection_and_repgraph_netprediction(
         return Err("flush_dormancy(10) failed".into());
     }
     let g1_flush = graph.gather_relevant_actors_for_client(1, [0.0, 0.0, 0.0], 80.0);
-    if !g1_flush.contains(&10) || g1_flush.contains(&11) || graph.last_gather_stats().dirty_dormant_actors_scanned != 1 {
-        return Err(format!("RepGraph flush_dormancy gather failed: {g1_flush:?}"));
+    if !g1_flush.contains(&10)
+        || g1_flush.contains(&11)
+        || graph.last_gather_stats().dirty_dormant_actors_scanned != 1
+    {
+        return Err(format!(
+            "RepGraph flush_dormancy gather failed: {g1_flush:?}"
+        ));
     }
     graph.end_replication_frame();
     if graph.dormancy_state(10) != Some(RepDormancyState::DormantAll) {
@@ -1811,7 +1885,11 @@ pub fn check_harmonix_songmap_bijection_and_repgraph_netprediction(
     let mut inputs = Vec::with_capacity(input_accels.len().max(4));
     for a in input_accels {
         inputs.push(NetTestInput {
-            accel: [a[0].clamp(-10.0, 10.0), a[1].clamp(-10.0, 10.0), a[2].clamp(-10.0, 10.0)],
+            accel: [
+                a[0].clamp(-10.0, 10.0),
+                a[1].clamp(-10.0, 10.0),
+                a[2].clamp(-10.0, 10.0),
+            ],
         });
     }
     while inputs.len() < 4 {
@@ -1890,8 +1968,7 @@ pub fn check_harmonix_songmap_bijection_and_repgraph_netprediction(
     Ok(())
 }
 
-pub fn verify_harmonix_songmap_bijection_and_repgraph_netprediction_suite() -> VerificationReceipt
-{
+pub fn verify_harmonix_songmap_bijection_and_repgraph_netprediction_suite() -> VerificationReceipt {
     let mut cases_executed = 0;
     let mut invariants_held = true;
 
@@ -1951,7 +2028,8 @@ pub fn check_nne_int8_gru_zero_alloc_and_ppo_masked_action(
     }
     let norm = NneLayerNorm::identity(8);
     let gru = NneGruCell::from_seeded_init(8, 6, 0.8, seed ^ 0xB2);
-    let dense_out = NneDenseLayer::from_seeded_init(6, 4, NneActivation::Identity, 1.0, seed ^ 0xC3);
+    let dense_out =
+        NneDenseLayer::from_seeded_init(6, 4, NneActivation::Identity, 1.0, seed ^ 0xC3);
 
     let model = NneSequentialModel::new(vec![
         NneLayer::QuantizedDense(q_in),
@@ -2046,7 +2124,8 @@ pub fn check_nne_int8_gru_zero_alloc_and_ppo_masked_action(
     if !legal_mask[best] {
         return Err(format!("argmax picked illegal action {best}"));
     }
-    let head = MaskedDiscreteAction::new(n).map_err(|e| format!("MaskedDiscreteAction::new: {e}"))?;
+    let head =
+        MaskedDiscreteAction::new(n).map_err(|e| format!("MaskedDiscreteAction::new: {e}"))?;
     let mut rng = seed ^ 0x9E37_79B9_7F4A_7C15;
     for _ in 0..8 {
         let (chosen, lp) = head

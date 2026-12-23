@@ -323,11 +323,19 @@ fn build_player_skeleton_mixamo(spec: &StandardMannequinSpec) -> Vec<PlayerJoint
         (5, Vec3::new(0.0, 0.055 * h, 0.0), Quat::IDENTITY),
         (6, Vec3::new(0.0, 0.100 * h, 0.0), Quat::IDENTITY),
         (4, Vec3::new(clav_start_x, 0.010 * h, 0.0), Quat::IDENTITY),
-        (8, Vec3::new(clav_len, 0.0, 0.0), Quat::from_rotation_z(-arm_drop)),
+        (
+            8,
+            Vec3::new(clav_len, 0.0, 0.0),
+            Quat::from_rotation_z(-arm_drop),
+        ),
         (9, Vec3::new(upper_arm_len, 0.0, 0.0), Quat::IDENTITY),
         (10, Vec3::new(lower_arm_len, 0.0, 0.0), Quat::IDENTITY),
         (4, Vec3::new(-clav_start_x, 0.010 * h, 0.0), Quat::IDENTITY),
-        (12, Vec3::new(-clav_len, 0.0, 0.0), Quat::from_rotation_z(arm_drop)),
+        (
+            12,
+            Vec3::new(-clav_len, 0.0, 0.0),
+            Quat::from_rotation_z(arm_drop),
+        ),
         (13, Vec3::new(-upper_arm_len, 0.0, 0.0), Quat::IDENTITY),
         (14, Vec3::new(-lower_arm_len, 0.0, 0.0), Quat::IDENTITY),
         (1, Vec3::new(hip_half, -0.010 * h, 0.0), Quat::IDENTITY),
@@ -451,10 +459,7 @@ fn append_tapered_limb(
     verts.push(SkinnedVertex {
         pos: start,
         normal: -dir,
-        uv: [
-            0.5 * (uv_u_range[0] + uv_u_range[1]),
-            uv_v_range[0],
-        ],
+        uv: [0.5 * (uv_u_range[0] + uv_u_range[1]), uv_v_range[0]],
         joints: [joint_start, 0, 0, 0],
         weights: [1.0, 0.0, 0.0, 0.0],
     });
@@ -469,10 +474,7 @@ fn append_tapered_limb(
     verts.push(SkinnedVertex {
         pos: end,
         normal: dir,
-        uv: [
-            0.5 * (uv_u_range[0] + uv_u_range[1]),
-            uv_v_range[1],
-        ],
+        uv: [0.5 * (uv_u_range[0] + uv_u_range[1]), uv_v_range[1]],
         joints: [joint_end, 0, 0, 0],
         weights: [1.0, 0.0, 0.0, 0.0],
     });
@@ -566,10 +568,26 @@ fn append_grounded_foot(
         (Vec3::new(cx + half_w, 0.0, heel_z), foot_joint, 0.0f32),
         (Vec3::new(cx + half_w * 0.92, 0.0, toe_z), toe_joint, 1.0f32),
         (Vec3::new(cx - half_w * 0.92, 0.0, toe_z), toe_joint, 1.0f32),
-        (Vec3::new(cx - half_w * 0.90, top_y, heel_z), foot_joint, 0.0f32),
-        (Vec3::new(cx + half_w * 0.90, top_y, heel_z), foot_joint, 0.0f32),
-        (Vec3::new(cx + half_w * 0.80, toe_top_y, toe_z), toe_joint, 1.0f32),
-        (Vec3::new(cx - half_w * 0.80, toe_top_y, toe_z), toe_joint, 1.0f32),
+        (
+            Vec3::new(cx - half_w * 0.90, top_y, heel_z),
+            foot_joint,
+            0.0f32,
+        ),
+        (
+            Vec3::new(cx + half_w * 0.90, top_y, heel_z),
+            foot_joint,
+            0.0f32,
+        ),
+        (
+            Vec3::new(cx + half_w * 0.80, toe_top_y, toe_z),
+            toe_joint,
+            1.0f32,
+        ),
+        (
+            Vec3::new(cx - half_w * 0.80, toe_top_y, toe_z),
+            toe_joint,
+            1.0f32,
+        ),
     ];
 
     let faces: [([usize; 4], Vec3); 6] = [
@@ -588,7 +606,10 @@ fn append_grounded_foot(
             let (joints, weights) = if primary_j == foot_joint {
                 ([foot_joint, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
             } else {
-                ([foot_joint, toe_joint, 0, 0], [1.0 - t_toe, t_toe, 0.0, 0.0])
+                (
+                    [foot_joint, toe_joint, 0, 0],
+                    [1.0 - t_toe, t_toe, 0.0, 0.0],
+                )
             };
             let uv = match k {
                 0 => [0.75, 0.0],
@@ -680,7 +701,11 @@ fn build_procedural_hero_mesh(
     preset: FernbankHeroPreset,
     spec: &StandardMannequinSpec,
     joints: &[PlayerJoint],
-) -> (Vec<SkinnedVertex>, Vec<u32>, Vec<CookedWardrobeShellSummary>) {
+) -> (
+    Vec<SkinnedVertex>,
+    Vec<u32>,
+    Vec<CookedWardrobeShellSummary>,
+) {
     let h = spec.height_meters;
     let s = h / 1.75;
     let is_male = preset == FernbankHeroPreset::WayfarerMale;
@@ -915,9 +940,24 @@ fn build_procedural_hero_mesh(
     let boot_regions = vec![BodyRegion::Foot];
 
     let shell_specs = [
-        ("wayfarer_jacket", top_regions.as_slice(), 0.012 * s, 0.15f32),
-        ("wayfarer_trousers", bottom_regions.as_slice(), 0.008 * s, 0.30f32),
-        ("wayfarer_boots", boot_regions.as_slice(), 0.009 * s, 0.45f32),
+        (
+            "wayfarer_jacket",
+            top_regions.as_slice(),
+            0.012 * s,
+            0.15f32,
+        ),
+        (
+            "wayfarer_trousers",
+            bottom_regions.as_slice(),
+            0.008 * s,
+            0.30f32,
+        ),
+        (
+            "wayfarer_boots",
+            boot_regions.as_slice(),
+            0.009 * s,
+            0.45f32,
+        ),
     ];
 
     let base_snapshot_verts = verts.clone();
@@ -978,9 +1018,8 @@ pub fn cook_fernbank_player_fpa(preset: FernbankHeroPreset) -> Result<CookedPlay
     let nv = verts.len();
     let ni = indices.len();
 
-    let mut fpa_bytes = Vec::with_capacity(
-        24 + joints.len() * 64 + 8 + nv * FPSKIN01_VERTEX_STRIDE + ni * 4,
-    );
+    let mut fpa_bytes =
+        Vec::with_capacity(24 + joints.len() * 64 + 8 + nv * FPSKIN01_VERTEX_STRIDE + ni * 4);
 
     // 1. Header: magic + (joints, nv, ni, np = 1)
     fpa_bytes.extend_from_slice(FPSKIN01_MAGIC);
@@ -1270,11 +1309,7 @@ impl FernbankAssetIndependenceAudit {
 
     /// Adds an arbitrary named reference (e.g. from `actor.json` or material tables) to scan.
     #[must_use]
-    pub fn with_reference(
-        mut self,
-        location: impl Into<String>,
-        value: impl Into<String>,
-    ) -> Self {
+    pub fn with_reference(mut self, location: impl Into<String>, value: impl Into<String>) -> Self {
         self.extra_references.insert(location.into(), value.into());
         self
     }
@@ -1590,7 +1625,9 @@ pub struct FernbankPackCookReport {
 /// `900001_albedo.png`, or `.fpclip` files), merges `materials/materials.json` and
 /// `fernbank_overrides.json`, evaluates the full `F-01`..`F-08` [`FernbankAssetIndependenceAudit`],
 /// and writes `fernbank_independence_report.json`.
-pub fn cook_fernbank_player_assets_to_dir(out_dir: &Path) -> Result<FernbankPackCookReport, String> {
+pub fn cook_fernbank_player_assets_to_dir(
+    out_dir: &Path,
+) -> Result<FernbankPackCookReport, String> {
     let motion_dir = out_dir.join("motion");
     let native_dir = motion_dir.join("native");
     let materials_dir = out_dir.join("materials");
@@ -1663,8 +1700,12 @@ pub fn cook_fernbank_player_assets_to_dir(out_dir: &Path) -> Result<FernbankPack
         materials_dir: Some("materials".to_owned()),
         sha256: Some(female_rig.fpa_sha256.clone()),
     };
-    manifest.bodies.insert("actor".to_owned(), male_override.clone());
-    manifest.bodies.insert("actor_male".to_owned(), male_override);
+    manifest
+        .bodies
+        .insert("actor".to_owned(), male_override.clone());
+    manifest
+        .bodies
+        .insert("actor_male".to_owned(), male_override);
     manifest
         .bodies
         .insert("actor_female".to_owned(), female_override);
@@ -1736,11 +1777,7 @@ pub fn cook_fernbank_player_assets_to_dir(out_dir: &Path) -> Result<FernbankPack
     })
 }
 
-fn scan_string_for_hyper_tokens(
-    location: &str,
-    value: &str,
-    out: &mut Vec<HyperFallbackFinding>,
-) {
+fn scan_string_for_hyper_tokens(location: &str, value: &str, out: &mut Vec<HyperFallbackFinding>) {
     let lower = value.to_ascii_lowercase();
     for &token in &FERNBANK_FORBIDDEN_HYPER_TOKENS {
         if lower.contains(&token.to_ascii_lowercase()) {
@@ -1909,10 +1946,9 @@ mod tests {
                 sha256: None,
             },
         );
-        partial_manifest.clips.insert(
-            "idle".to_owned(),
-            "SKM_Quinn_Idle.fpclip".to_owned(),
-        );
+        partial_manifest
+            .clips
+            .insert("idle".to_owned(), "SKM_Quinn_Idle.fpclip".to_owned());
 
         let audit = FernbankAssetIndependenceAudit::new()
             .with_manifest(partial_manifest)
@@ -2197,7 +2233,10 @@ mod tests {
             assert_eq!(entry.fpa, "fernbank_mannequin.fpa");
             assert_eq!(entry.sha256.as_deref(), Some(sentinel_sha.as_str()));
         }
-        let actor = merged_manifest.bodies.get("actor").expect("actor entry added");
+        let actor = merged_manifest
+            .bodies
+            .get("actor")
+            .expect("actor entry added");
         assert_eq!(actor.fpa, "fernbank_wayfarer_male.fpa");
         assert_eq!(actor.json, "actor.json");
         assert_eq!(
@@ -2232,7 +2271,10 @@ mod tests {
         )
         .expect("parse report");
         assert!(disk_report.is_complete_track_f_independent());
-        assert_eq!(disk_report.register_sha256, report.independence_report.register_sha256);
+        assert_eq!(
+            disk_report.register_sha256,
+            report.independence_report.register_sha256
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2241,9 +2283,15 @@ mod tests {
     fn track_f_register_explicitly_covers_all_npcs_15_clips_and_multi_zone_subsystems() {
         use crate::fernbank_cook::FERNBANK_RESIDENT_POSE_ROLES;
 
-        assert_eq!(FERNBANK_RESIDENT_CLIP_ROLES.len(), 1 + FERNBANK_RESIDENT_POSE_ROLES.len());
+        assert_eq!(
+            FERNBANK_RESIDENT_CLIP_ROLES.len(),
+            1 + FERNBANK_RESIDENT_POSE_ROLES.len()
+        );
         assert_eq!(FERNBANK_RESIDENT_CLIP_ROLES[0], "idle");
-        assert_eq!(&FERNBANK_RESIDENT_CLIP_ROLES[1..], &FERNBANK_RESIDENT_POSE_ROLES);
+        assert_eq!(
+            &FERNBANK_RESIDENT_CLIP_ROLES[1..],
+            &FERNBANK_RESIDENT_POSE_ROLES
+        );
 
         let male = cook_fernbank_player_fpa(FernbankHeroPreset::WayfarerMale).expect("male");
         let female = cook_fernbank_player_fpa(FernbankHeroPreset::WayfarerFemale).expect("female");
@@ -2255,7 +2303,10 @@ mod tests {
 
         // F-01: mannequin + all 4 resident body IDs (2855-2858).
         let f01 = by_id["F-01"];
-        assert!(f01.replacement_refs.contains(&"motion/fernbank_mannequin.fpa".to_owned()));
+        assert!(
+            f01.replacement_refs
+                .contains(&"motion/fernbank_mannequin.fpa".to_owned())
+        );
         for id in FERNBANK_RESIDENT_BODY_IDS {
             assert!(f01.replacement_refs.contains(&format!("motion/{id}.json")));
         }
@@ -2264,7 +2315,10 @@ mod tests {
         let f02 = by_id["F-02"];
         assert_eq!(f02.replacement_refs.len(), 30);
         for role in FERNBANK_RESIDENT_CLIP_ROLES {
-            assert!(f02.replacement_refs.contains(&format!("motion/fernbank_{role}.fpclip")));
+            assert!(
+                f02.replacement_refs
+                    .contains(&format!("motion/fernbank_{role}.fpclip"))
+            );
             assert!(
                 f02.replacement_refs
                     .contains(&format!("motion/native/fernbank_{role}.fpclip.fp"))
@@ -2273,8 +2327,14 @@ mod tests {
 
         // F-03: WayfarerMale + WayfarerFemale hero rigs.
         let f03 = by_id["F-03"];
-        assert!(f03.replacement_refs.contains(&"motion/fernbank_wayfarer_male.fpa".to_owned()));
-        assert!(f03.replacement_refs.contains(&"motion/fernbank_wayfarer_female.fpa".to_owned()));
+        assert!(
+            f03.replacement_refs
+                .contains(&"motion/fernbank_wayfarer_male.fpa".to_owned())
+        );
+        assert!(
+            f03.replacement_refs
+                .contains(&"motion/fernbank_wayfarer_female.fpa".to_owned())
+        );
 
         // F-04: all 6 live ProceduralPbrAtlas layers.
         let f04 = by_id["F-04"];
@@ -2291,13 +2351,25 @@ mod tests {
 
         // F-06: fernbank_brand + fernbank_hud.
         let f06 = by_id["F-06"];
-        assert!(f06.replacement_refs.contains(&"procedural://fernbank/ui/fernbank_brand".to_owned()));
-        assert!(f06.replacement_refs.contains(&"procedural://fernbank/ui/fernbank_hud".to_owned()));
+        assert!(
+            f06.replacement_refs
+                .contains(&"procedural://fernbank/ui/fernbank_brand".to_owned())
+        );
+        assert!(
+            f06.replacement_refs
+                .contains(&"procedural://fernbank/ui/fernbank_hud".to_owned())
+        );
 
         // F-07: Continuum water, waterfall curtain, and 4D Gaussian causal splats.
         let f07 = by_id["F-07"];
-        assert!(f07.replacement_refs.contains(&"procedural://fernbank/vfx/continuum_water".to_owned()));
-        assert!(f07.replacement_refs.contains(&"procedural://fernbank/vfx/waterfall_curtain".to_owned()));
+        assert!(
+            f07.replacement_refs
+                .contains(&"procedural://fernbank/vfx/continuum_water".to_owned())
+        );
+        assert!(
+            f07.replacement_refs
+                .contains(&"procedural://fernbank/vfx/waterfall_curtain".to_owned())
+        );
         assert!(
             f07.replacement_refs
                 .contains(&"procedural://fernbank/vfx/gaussian_4d_causal_splats".to_owned())

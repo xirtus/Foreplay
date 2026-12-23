@@ -71,11 +71,16 @@ impl PlayState {
             if pos.stage != r.stage {
                 continue;
             }
-            let Some((o, count)) = q.stages[r.stage]
-                .objectives
-                .iter()
-                .zip(&pos.counts)
-                .find(|(o, n)| o.target == r.tag && **n < o.amount.max(1) && (allow_delivery || o.kind != Task::Deliver))
+            let Some((o, count)) =
+                q.stages[r.stage]
+                    .objectives
+                    .iter()
+                    .zip(&pos.counts)
+                    .find(|(o, n)| {
+                        o.target == r.tag
+                            && **n < o.amount.max(1)
+                            && (allow_delivery || o.kind != Task::Deliver)
+                    })
             else {
                 continue;
             };

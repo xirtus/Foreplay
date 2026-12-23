@@ -230,6 +230,7 @@ impl Signs {
         format: TextureFormat,
         samples: u32,
         game: &Campaign,
+        profile: foreplay_player::asset_profile::AssetProfile,
     ) -> Result<Self, String> {
         let displays = game.proximity_displays();
         let mut labels = labels(&game.world.scene)?;
@@ -253,6 +254,12 @@ impl Signs {
                 }
             }
             labels.extend(extra);
+        }
+        if profile == foreplay_player::asset_profile::AssetProfile::Fernbank {
+            for label in &mut labels {
+                label.field.text =
+                    foreplay_player::fernbank_brand::sanitize_fernbank_label(&label.field.text);
+            }
         }
         let atlas = build(&labels)?;
         println!(

@@ -268,7 +268,11 @@ impl ModOverlayVfs {
         if layer.name.trim().is_empty() {
             return Err(ModVfsError::EmptyLayerName);
         }
-        if self.layers.iter().any(|existing| existing.name == layer.name) {
+        if self
+            .layers
+            .iter()
+            .any(|existing| existing.name == layer.name)
+        {
             return Err(ModVfsError::DuplicateLayer(layer.name.clone()));
         }
         Ok(())
@@ -635,7 +639,9 @@ impl ModOverlayVfs {
                         record_alive = true;
                         field_winner_idx = fields.contains_key(field).then_some(idx);
                     }
-                    RecordMutation::OverrideField { field: f, .. } if record_alive && f == field => {
+                    RecordMutation::OverrideField { field: f, .. }
+                        if record_alive && f == field =>
+                    {
                         field_winner_idx = Some(idx);
                     }
                     RecordMutation::RemoveField { field: f } if record_alive && f == field => {
@@ -899,10 +905,7 @@ mod tests {
             vfs.resolve_file("res://audio/slash.ogg"),
             Some(b"base-sfx".as_slice())
         );
-        assert_eq!(
-            vfs.winning_layer_of("res://audio/slash.ogg"),
-            Some("base")
-        );
+        assert_eq!(vfs.winning_layer_of("res://audio/slash.ogg"), Some("base"));
         // Tombstoned file is hidden
         assert_eq!(vfs.resolve_file("res://scripts/obsolete.gd"), None);
         assert_eq!(vfs.winning_layer_of("res://scripts/obsolete.gd"), None);
@@ -985,13 +988,18 @@ mod tests {
         reordered.move_layer("dlc", 2).unwrap();
         assert_ne!(digest_a, reordered.load_order_digest());
         assert_eq!(
-            reordered.resolve_record("weapon:iron_sword").unwrap().winning_layer,
+            reordered
+                .resolve_record("weapon:iron_sword")
+                .unwrap()
+                .winning_layer,
             "dlc"
         );
 
         // Disabling user_mod_1 reverts `value` back to base (25) while keeping dlc `damage` (14)
         let mut disabled_test = vfs.clone();
-        disabled_test.set_layer_enabled("user_mod_1", false).unwrap();
+        disabled_test
+            .set_layer_enabled("user_mod_1", false)
+            .unwrap();
         let sword_no_user = disabled_test.resolve_record("weapon:iron_sword").unwrap();
         assert_eq!(sword_no_user.fields.get("damage"), Some(&IrValue::I64(14)));
         assert_eq!(sword_no_user.fields.get("value"), Some(&IrValue::I64(25)));

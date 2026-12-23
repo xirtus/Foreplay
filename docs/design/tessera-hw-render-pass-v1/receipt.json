@@ -1,0 +1,183 @@
+{
+  "schema": "tessera-hw-render-pass-v1",
+  "date": "2026-12-22",
+  "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-hw-renderpass-target cargo run --release -p foreplay-render --example tessera_hw_render_pass -- --out <dir> --width 256 --height 192 --warmup-frames 10 --steady-frames 3",
+  "adapter": { "name": "Apple M5", "backend": "Metal", "device_type": "IntegratedGpu", "is_hardware_accelerated_report": true },
+  "workload": {
+    "kind": "synthetic mode-2 scene: large 2-triangle quad (extent > 64 px), near-plane-crossing triangle (one vertex behind camera), small off-centre SW quad",
+    "width": 256, "height": 192, "total_pixels": 49152,
+    "work_items": 3, "large_clusters": 1, "small_clusters": 1, "near_clusters": 1, "triangles_in_source": 5,
+    "camera": { "position": [0, 0, 4], "fov_y_deg": 55.0, "near": 1, "far": 100 }
+  },
+  "routing": {
+    "sw_clusters_count": 1, "hw_clusters_count": 2,
+    "sw_triangles_count": 2, "hw_triangles_count": 3,
+    "sw_pixels_written": 870, "culled_triangles_count": 0,
+    "contested_pixels_count": 0, "hw_queue_overflow_count": 0
+  },
+  "hw_queue": {
+    "hw_cluster_queue_len": 2,
+    "hw_cluster_queue": [0, 2],
+    "hw_indirect_args": [384, 2, 0, 0],
+    "hw_indirect_args_meaning": ["vertex_count = max_cluster_tris * 3 (mode-2 vertex pulling range per instance)", "instance_count = min(hw_clusters_count, hw_queue_capacity)", "first_vertex", "first_instance"],
+    "hw_render_pass_draw_indirect_calls_per_frame": 1,
+    "hw_render_pass_indirect": true, "hw_fallback_indirect": false,
+    "hw_fallback_dispatch": [0, 0, 0],
+    "render_pass_hw_queue_counters": { "clusters_consumed": 2, "triangles_considered": 3, "triangles_rasterized": 3, "pixels_written": 26190, "pixel_contests": 0 },
+    "compute_fallback_hw_queue_counters": { "clusters_consumed": 2, "triangles_considered": 3, "triangles_rasterized": 3, "pixels_written": 26190, "pixel_contests": 0 },
+    "compute_fallback_dispatch": [2, 1, 1],
+    "dispatch_counts_render_pass": { "clear_workgroups": [768, 1, 1], "raster_workgroups": [3, 1, 1], "finalize_workgroups": [1, 1, 1], "shade_workgroups": [32, 24, 1], "hw_fallback_indirect": false, "hw_render_pass_indirect": true, "hw_render_pass_draw_indirect_calls": 1, "raster_indirect": false, "composite_vertices": 3, "composite_instances": 1 }
+  },
+  "render_pass": {
+    "enabled_by": "HardwareCompressedVisBufRenderer::enable_hw_render_pass / HardwareCompressedVisBufPipeline::execute_with_hw_consumer(RenderPass)",
+    "render_pass_label": "nanite_compressed_hw_render_pass",
+    "vertex_entry": "vs_compressed_hw_cluster", "fragment_entry": "fs_compressed_hw_cluster", "merge_entry": "cs_compressed_hw_render_pass_merge",
+    "vertex_buffers": 0, "vertex_pulling": "packed_vertex_words + packed_index_words + cluster_headers + work_items + instances storage bindings; @builtin(vertex_index) = tri_local*3+corner; @builtin(instance_index) = hw_cluster_queue slot",
+    "draw": "pass.draw_indirect(&draw_indirect_buf, 0) from the 16-byte copy of GpuSwRoutingHeader::hw_indirect_args written by cs_finalize_hw_args",
+    "color_attachments": ["R32Uint depth_bits (bitcast of @builtin(position).z, reverse-Z)", "R32Uint payload", "R32Uint work_item"],
+    "depth_stencil_attachment": { "format": "Depth32Float", "depth_compare": "Greater", "depth_write_enabled": true, "clear": 0.0, "note": "vertex clip.z = w - z puts ndc.z' = 1 - ndc.z in [0,1]; larger = nearer, matching the SW reverse-Z atomicMax" },
+    "primitive": { "topology": "TriangleList", "cull_mode": "Back", "front_face": "Ccw" },
+    "merge_pass": "per-pixel compute cs_compressed_hw_render_pass_merge: hw depth replaces SW when strictly greater; fills hw_queue_counters",
+    "hw_pixels_owned": 26190, "hw_invalid_payload": 0, "hw_bad_work_item_index": 0,
+    "frame_covered_pixels": 27060, "frame_coverage_fraction": 0.550537,
+    "compute_fallback_covered_pixels": 27060
+  },
+  "comparisons": {
+  "render_pass_vs_compute_fallback": {
+    "both": 27060, "only_subject": 0, "only_control": 0,
+    "mask_iou": 1.00000000,
+    "depth_abs_mean": 0.000000330, "depth_abs_max": 0.000005960, "depth_exact_pixels": 870,
+    "payload_equal": 27060, "payload_differ": 0,
+    "work_item_equal": 27060, "work_item_differ": 0,
+    "color_abs_mean_per_channel": 0.000000, "color_max_channel_diff": 0, "color_exact_pixels": 27060, "color_pixels_compared": 27060
+  },
+  "render_pass_vs_software_split": {
+    "both": 27054, "only_subject": 6, "only_control": 0,
+    "mask_iou": 0.99977827,
+    "depth_abs_mean": 0.000005211, "depth_abs_max": 0.000167668, "depth_exact_pixels": 870,
+    "payload_equal": 0, "payload_differ": 27054,
+    "work_item_equal": 0, "work_item_differ": 27054,
+    "color_abs_mean_per_channel": 0.000028, "color_max_channel_diff": 1, "color_exact_pixels": 27051, "color_pixels_compared": 27054
+  },
+  "compute_fallback_vs_software_split": {
+    "both": 27054, "only_subject": 6, "only_control": 0,
+    "mask_iou": 0.99977827,
+    "depth_abs_mean": 0.000005036, "depth_abs_max": 0.000161707, "depth_exact_pixels": 870,
+    "payload_equal": 0, "payload_differ": 27054,
+    "work_item_equal": 0, "work_item_differ": 27054,
+    "color_abs_mean_per_channel": 0.000028, "color_max_channel_diff": 1, "color_exact_pixels": 27051, "color_pixels_compared": 27054
+  }
+  },
+  "software_split_control": {
+    "description": "same scene clipped at near plane and midpoint-subdivided in world space until every triangle has screen extent <= 22.4 px; hw_clusters_count == 0",
+    "split_work_items": 11, "split_triangles": 642, "covered_pixels": 27054, "sw_clusters_count": 11, "hw_clusters_count": 0
+  },
+  "pipeline_creation": {
+    "hal_feature": "wgpu counters (dev-dependency feature, enabled for examples/tests)",
+    "compute_renderer_build_delta": {
+      "buffers": 28,
+      "textures": 1,
+      "texture_views": 1,
+      "bind_groups": 9,
+      "bind_group_layouts": 1,
+      "render_pipelines": 1,
+      "compute_pipelines": 5,
+      "pipeline_layouts": 3,
+      "shader_modules": 3,
+      "command_encoders": 0,
+      "memory_allocations": 0,
+      "buffer_memory": 0,
+      "texture_memory": 0
+    },
+    "render_pass_enable_delta": {
+      "buffers": 2,
+      "textures": 4,
+      "texture_views": 8,
+      "bind_groups": 5,
+      "bind_group_layouts": 2,
+      "render_pipelines": 1,
+      "compute_pipelines": 1,
+      "pipeline_layouts": 2,
+      "shader_modules": 1,
+      "command_encoders": 0,
+      "memory_allocations": 0,
+      "buffer_memory": 0,
+      "texture_memory": 0
+    },
+    "render_pass_enable_created_render_pipeline": true,
+    "render_pass_enable_created_merge_compute_pipeline": true,
+    "render_pass_enable_created_shader_module": true,
+    "note": "first delta: HardwareCompressedVisBufRenderer::new (compute fallback + composite pipeline); second: enable_hw_render_pass(device) builds the G3p render pipeline, merge compute pipeline, R32Uint/Depth32Float attachments and bind groups once"
+  },
+  "steady_state": {
+    "warmup_frames": 10, "measured_frames": 3, "steady_cpu_wall_ms_mean": 0.3408,
+    "hal_before": {
+      "buffers": 28,
+      "textures": 5,
+      "texture_views": 9,
+      "bind_groups": 23,
+      "bind_group_layouts": 20,
+      "render_pipelines": 5,
+      "compute_pipelines": 16,
+      "pipeline_layouts": 15,
+      "shader_modules": 14,
+      "command_encoders": 9,
+      "memory_allocations": 0,
+      "buffer_memory": 0,
+      "texture_memory": 0
+    },
+    "hal_after": {
+      "buffers": 28,
+      "textures": 5,
+      "texture_views": 9,
+      "bind_groups": 23,
+      "bind_group_layouts": 20,
+      "render_pipelines": 5,
+      "compute_pipelines": 16,
+      "pipeline_layouts": 15,
+      "shader_modules": 14,
+      "command_encoders": 9,
+      "memory_allocations": 0,
+      "buffer_memory": 0,
+      "texture_memory": 0
+    },
+    "hal_delta": {
+      "buffers": 0,
+      "textures": 0,
+      "texture_views": 0,
+      "bind_groups": 0,
+      "bind_group_layouts": 0,
+      "render_pipelines": 0,
+      "compute_pipelines": 0,
+      "pipeline_layouts": 0,
+      "shader_modules": 0,
+      "command_encoders": 0,
+      "memory_allocations": 0,
+      "buffer_memory": 0,
+      "texture_memory": 0
+    },
+    "gpu_resource_allocations_in_steady_frames": 0,
+    "stable_across_render_calls": true,
+    "note": "read_back_frame() is verification-only and allocates staging; it is called after the steady window. steady_cpu_wall_ms is CPU wall time around render(), not GPU time."
+  },
+  "wgpu_validation": {
+    "error_scope": "Validation",
+    "errors": 0, "error": null,
+    "covered_ops": "HardwareCompressedVisBufRenderer::new + compute-fallback render/readback + enable_hw_render_pass + 10 warmup + 3 steady RenderPass render() calls + readback",
+    "note": "device.push_error_scope(wgpu::ErrorFilter::Validation) around the persistent RenderPass path; poll + pop_error_scope returned None"
+  },
+  "verification": {
+    "persistent_renderer_compute_fallback_equals_execute": true,
+    "persistent_renderer_render_pass_equals_execute": true,
+    "render_pass_writes_every_queued_work_item": true,
+    "pngs": ["render_pass_frame.png", "compute_fallback_frame.png", "software_split_control.png", "coverage_diff_render_pass_vs_software_split.png", "coverage_diff_render_pass_vs_compute_fallback.png"]
+  },
+  "limits": [
+    "single backend (Apple M5 Metal), synthetic triangles only; no DAG/tessera/editor/Continuum changes, no GPU frame time",
+    "whole-cluster routing unchanged: every triangle of a routed cluster is pulled by the vertex shader",
+    "RenderPass is opt-in via enable_hw_render_pass / execute_with_hw_consumer(RenderPass); default constructors keep the G3j compute fallback",
+    "equal-depth ties keep the SW payload (hardware depth compare is Greater, SW uses atomicMax/re-store); the compute fallback re-stores payload on equal depth",
+    "compute fallback is a per-pixel ray test so its mask can differ by a boundary pixel (recorded in comparisons); RenderPass is hardware top-left rasterization",
+    "no GPU timestamp / frame-time measurement; steady-state measurement is HAL resource-count delta + CPU submit wall time"
+  ]
+}

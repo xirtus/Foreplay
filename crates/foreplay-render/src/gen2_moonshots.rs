@@ -203,13 +203,7 @@ impl HoloPrismFace64 {
         }
 
         Self::from_spectral_coeffs(
-            origin,
-            tangent_u,
-            tangent_v,
-            coeffs,
-            roughness,
-            metallic,
-            palette_id,
+            origin, tangent_u, tangent_v, coeffs, roughness, metallic, palette_id,
         )
     }
 
@@ -486,8 +480,7 @@ impl HoloPrismFace64 {
             if d_uvw.z <= 0.0 && f0.abs() <= h_env * 2.0 {
                 let normal = self.normal_from_jet(&jet0);
                 let hit_pos = origin + tu * uv0.x + tv * uv0.y + n0 * jet0.height_m;
-                let slope_magnitude =
-                    (jet0.dh_du * jet0.dh_du + jet0.dh_dv * jet0.dh_dv).sqrt();
+                let slope_magnitude = (jet0.dh_du * jet0.dh_du + jet0.dh_dv * jet0.dh_dv).sqrt();
                 return Some(HoloPrismHit {
                     face_index,
                     distance: t_enter,
@@ -605,7 +598,8 @@ impl HoloPrismFace64 {
         // 1. Cavity ambient occlusion from local surface height deficit vs peak envelope + slope.
         let env = self.amplitude_m.max(1e-4);
         let depth_deficit = ((env - hit.height_m) / (2.0 * env)).clamp(0.0, 1.0);
-        let slope_term = (self.lipschitz_max_slope / (self.lipschitz_max_slope + 2.0)).clamp(0.0, 1.0);
+        let slope_term =
+            (self.lipschitz_max_slope / (self.lipschitz_max_slope + 2.0)).clamp(0.0, 1.0);
         let ambient_occlusion = (1.0 - 0.55 * depth_deficit * slope_term).clamp(0.2, 1.0);
 
         // 2. Horizon cone self-shadowing: project light into (tu, tv, n0) tangent-elevation cone.
@@ -709,8 +703,7 @@ impl HoloPrismSurface {
                     }
                 }
 
-                let tile_origin =
-                    world_origin + Vec3::new((ix as f32) * dx, 0.0, (iz as f32) * dz);
+                let tile_origin = world_origin + Vec3::new((ix as f32) * dx, 0.0, (iz as f32) * dz);
                 // Orient tangent_u = +X, tangent_v = -Z so tangent_u × tangent_v = +Y upward.
                 let face = HoloPrismFace64::compile_from_patch(
                     tile_origin + Vec3::new(0.0, 0.0, dz),
@@ -946,8 +939,15 @@ impl ChronosEmitter64 {
         let ballistic_vel = v0 + g * tau;
 
         // 3-octave Kolmogorov divergence-free curl cascade (-5/6 amplitude scaling per octave).
-        let (curl_disp, curl_vel) =
-            kolmogorov_curl_cascade(ballistic_pos, self.curl_freq, self.curl_amp, tau, id, c_u32, self.seed);
+        let (curl_disp, curl_vel) = kolmogorov_curl_cascade(
+            ballistic_pos,
+            self.curl_freq,
+            self.curl_amp,
+            tau,
+            id,
+            c_u32,
+            self.seed,
+        );
 
         StatelessParticleSample {
             particle_id: id,
@@ -1169,7 +1169,7 @@ impl Default for SpectralSwarmGridConfig {
         Self {
             grid_origin: Vec3::new(-16.0, 0.0, -32.0),
             cell_size_m: 2.0,
-            dims: [16, 8, 16], // 2,048 cells
+            dims: [16, 8, 16],       // 2,048 cells
             particles_per_cell: 512, // 1,048,576 virtual particles!
             viewport_width: 64,
             viewport_height: 64,
@@ -1219,8 +1219,8 @@ pub fn evaluate_frustum_visible_swarm(
     for cz in 0..nz {
         for cy in 0..ny {
             for cx in 0..nx {
-                let cmin = grid.grid_origin
-                    + Vec3::new(cx as f32, cy as f32, cz as f32) * cell_size;
+                let cmin =
+                    grid.grid_origin + Vec3::new(cx as f32, cy as f32, cz as f32) * cell_size;
                 let cmax = cmin + Vec3::splat(cell_size);
 
                 // 1. Reverse-frustum AABB cull.
@@ -1292,9 +1292,21 @@ fn is_cell_occluded_by_visbuf(
     let mut cell_min_z = f32::INFINITY;
 
     for corner_bits in 0..8u32 {
-        let px = if (corner_bits & 1) != 0 { cmax.x } else { cmin.x };
-        let py = if (corner_bits & 2) != 0 { cmax.y } else { cmin.y };
-        let pz = if (corner_bits & 4) != 0 { cmax.z } else { cmin.z };
+        let px = if (corner_bits & 1) != 0 {
+            cmax.x
+        } else {
+            cmin.x
+        };
+        let py = if (corner_bits & 2) != 0 {
+            cmax.y
+        } else {
+            cmin.y
+        };
+        let pz = if (corner_bits & 4) != 0 {
+            cmax.z
+        } else {
+            cmin.z
+        };
         let clip = *vp * Vec4::new(px, py, pz, 1.0);
         if clip.w <= 1e-5 {
             return false;
@@ -1528,7 +1540,8 @@ impl PenumbraHologramSolver {
             let cell_wx = self.config.world_size_xz[0] / (grid_size as f32);
             let cell_wz = self.config.world_size_xz[1] / (grid_size as f32);
 
-            let total_entries = (grid_size as usize) * (grid_size as usize) * (dirs_per_probe as usize);
+            let total_entries =
+                (grid_size as usize) * (grid_size as usize) * (dirs_per_probe as usize);
             let mut rt = vec![[0.0_f32; 4]; total_entries];
 
             for py in 0..grid_size {
@@ -1666,8 +1679,9 @@ impl PenumbraHologramSolver {
                             let s01 = far.radiance_transmittance[far_b01 + cd];
                             let s11 = far.radiance_transmittance[far_b11 + cd];
                             for ch in 0..3 {
-                                far_rad[ch] += (s00[ch] * w00 + s10[ch] * w10 + s01[ch] * w01 + s11[ch] * w11)
-                                    * inv_b;
+                                far_rad[ch] +=
+                                    (s00[ch] * w00 + s10[ch] * w10 + s01[ch] * w01 + s11[ch] * w11)
+                                        * inv_b;
                             }
                         }
 
@@ -1869,7 +1883,8 @@ impl PortalHarmonicNetwork {
                 // Energy form-factor bounded strictly < 0.85 for stable multi-bounce relaxation.
                 let form = (portal.area_m2.max(0.0) * 0.12).clamp(0.0, 0.75) * open;
 
-                let rad_a_to_b = eval_l1_sh_irradiance(&self.rooms[portal.room_a].resolved_sh, -n_ab);
+                let rad_a_to_b =
+                    eval_l1_sh_irradiance(&self.rooms[portal.room_a].resolved_sh, -n_ab);
                 let bounce_b = self.rooms[portal.room_b].bounce_albedo.clamp(0.0, 0.9);
                 let in_b_rgb = [
                     rad_a_to_b[0] * form * portal.tint[0] * (0.4 + 0.6 * bounce_b),
@@ -1879,7 +1894,8 @@ impl PortalHarmonicNetwork {
                 let lobe_into_b = project_l1_sh_lobe(in_b_rgb, -n_ab, in_b_rgb);
                 add_sh_inplace(&mut scratch[portal.room_b], &lobe_into_b);
 
-                let rad_b_to_a = eval_l1_sh_irradiance(&self.rooms[portal.room_b].resolved_sh, n_ab);
+                let rad_b_to_a =
+                    eval_l1_sh_irradiance(&self.rooms[portal.room_b].resolved_sh, n_ab);
                 let bounce_a = self.rooms[portal.room_a].bounce_albedo.clamp(0.0, 0.9);
                 let in_a_rgb = [
                     rad_b_to_a[0] * form * portal.tint[0] * (0.4 + 0.6 * bounce_a),
@@ -1911,10 +1927,26 @@ fn project_l1_sh_lobe(ambient_rgb: [f32; 3], dir: Vec3, dir_rgb: [f32; 3]) -> [[
     const C1: f32 = 1.023_327;
     let d = dir.normalize_or_zero();
     [
-        [ambient_rgb[0] / C0, ambient_rgb[1] / C0, ambient_rgb[2] / C0],
-        [dir_rgb[0] * d.y / C1, dir_rgb[1] * d.y / C1, dir_rgb[2] * d.y / C1],
-        [dir_rgb[0] * d.z / C1, dir_rgb[1] * d.z / C1, dir_rgb[2] * d.z / C1],
-        [dir_rgb[0] * d.x / C1, dir_rgb[1] * d.x / C1, dir_rgb[2] * d.x / C1],
+        [
+            ambient_rgb[0] / C0,
+            ambient_rgb[1] / C0,
+            ambient_rgb[2] / C0,
+        ],
+        [
+            dir_rgb[0] * d.y / C1,
+            dir_rgb[1] * d.y / C1,
+            dir_rgb[2] * d.y / C1,
+        ],
+        [
+            dir_rgb[0] * d.z / C1,
+            dir_rgb[1] * d.z / C1,
+            dir_rgb[2] * d.z / C1,
+        ],
+        [
+            dir_rgb[0] * d.x / C1,
+            dir_rgb[1] * d.x / C1,
+            dir_rgb[2] * d.x / C1,
+        ],
     ]
 }
 
@@ -1925,8 +1957,7 @@ fn eval_l1_sh_irradiance(sh: &[[f32; 3]; 4], normal: Vec3) -> [f32; 3] {
     let n = normal.normalize_or_zero();
     let mut out = [0.0_f32; 3];
     for ch in 0..3 {
-        let v = sh[0][ch] * C0
-            + (sh[1][ch] * n.y + sh[2][ch] * n.z + sh[3][ch] * n.x) * C1;
+        let v = sh[0][ch] * C0 + (sh[1][ch] * n.y + sh[2][ch] * n.z + sh[3][ch] * n.x) * C1;
         out[ch] = v.max(0.0);
     }
     out
@@ -2249,12 +2280,7 @@ impl UnifiedHoloBrick64 {
 
     /// **Subsystem 2 (Lighting/GI):** 4-tap SDF cone soft shadow visibility in `[0.0, 1.0]` (`0` BVH!).
     #[must_use]
-    pub fn cone_occlusion_soft_shadow(
-        &self,
-        local_o: Vec3,
-        local_dir: Vec3,
-        cone_tan: f32,
-    ) -> f32 {
+    pub fn cone_occlusion_soft_shadow(&self, local_o: Vec3, local_dir: Vec3, cone_tan: f32) -> f32 {
         let dir = local_dir.normalize_or_zero();
         if dir.length_squared() <= 1e-8 {
             return 1.0;
@@ -2303,7 +2329,11 @@ impl UnifiedHoloBrick64 {
             return (local_pos, vel, false);
         }
         let n = grad.normalize_or_zero();
-        let n = if n.length_squared() > 1e-6 { n } else { Vec3::Y };
+        let n = if n.length_squared() > 1e-6 {
+            n
+        } else {
+            Vec3::Y
+        };
         let pushed_pos = local_pos + n * (-d + self.voxel_size_m() * 0.01);
         let rest = restitution.clamp(0.0, 1.0);
         let vn = vel.dot(n);
@@ -2872,7 +2902,12 @@ pub fn execute_gen2_gpu_smoke_on_device(
             used_hardware_gpu: false,
             adapter_summary: device_wrapper.adapter_summary(),
             holoprism_gpu_out: [jet.height_m, n_prism.x, n_prism.y, n_prism.z],
-            particle0_gpu_out: [p0.position.x, p0.position.y, p0.position.z, p0.normalized_age],
+            particle0_gpu_out: [
+                p0.position.x,
+                p0.position.y,
+                p0.position.z,
+                p0.normalized_age,
+            ],
             cascade_merge_gpu_out: [1.0, 0.5, 0.25, 0.0],
             holobrick_gpu_out: b_vec,
         });
@@ -2987,14 +3022,38 @@ pub fn execute_gen2_gpu_smoke_on_device(
         label: Some("gen2_bg"),
         layout: &bgl,
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: face_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 2, resource: emitter_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 3, resource: vorton_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 4, resource: far_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 5, resource: near_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 6, resource: brick_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 7, resource: out_buf.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: u_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: face_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: emitter_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: vorton_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: far_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: near_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: brick_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: out_buf.as_entire_binding(),
+            },
         ],
     });
 
@@ -3125,8 +3184,8 @@ pub fn benchmark_gen2_vs_ue5_and_gen1() -> Gen2EfficiencyScorecard {
     // UE5 Nanite cliff: 48B standard vertex geometry + 12B tri indices + ~25 MB Nanite cluster/4K maps = ~96 MiB
     let nanite_equivalent_bytes =
         nanite_verts * STANDARD_VERTEX_BYTES + nanite_tris * 12 + 25_067_472;
-    let velocluster_equivalent_bytes = nanite_verts * crate::velo_cluster::VELOCLUSTER_VERTEX_BYTES
-        + nanite_tris * 6;
+    let velocluster_equivalent_bytes =
+        nanite_verts * crate::velo_cluster::VELOCLUSTER_VERTEX_BYTES + nanite_tris * 6;
     let holoprism_vs_nanite_memory_ratio =
         nanite_equivalent_bytes as f64 / holoprism_bytes.max(1) as f64;
     let holoprism_vs_velocluster_memory_ratio =
@@ -3316,8 +3375,7 @@ mod tests {
             for x in 0..gw {
                 let u = (x as f32 + 0.5) / (gw as f32);
                 // Smooth multi-frequency cliff relief
-                let h = 0.65 * (PI * u * 2.0).cos() * (PI * v).cos()
-                    + 0.25 * (PI * u * 3.0).cos();
+                let h = 0.65 * (PI * u * 2.0).cos() * (PI * v).cos() + 0.25 * (PI * u * 3.0).cos();
                 heights.push(h);
             }
         }
@@ -3358,8 +3416,12 @@ mod tests {
         // Verify exact analytical gradient matches finite differences on the surface heightfield.
         let face = &surface.faces()[hit.face_index];
         let eps = 1e-3_f32;
-        let h_u_pos = face.eval_jet2_nyquist(hit.uv + Vec2::new(eps, 0.0), 0.002).height_m;
-        let h_u_neg = face.eval_jet2_nyquist(hit.uv - Vec2::new(eps, 0.0), 0.002).height_m;
+        let h_u_pos = face
+            .eval_jet2_nyquist(hit.uv + Vec2::new(eps, 0.0), 0.002)
+            .height_m;
+        let h_u_neg = face
+            .eval_jet2_nyquist(hit.uv - Vec2::new(eps, 0.0), 0.002)
+            .height_m;
         let fd_du = (h_u_pos - h_u_neg) / (2.0 * eps);
         let jet = face.eval_jet2_nyquist(hit.uv, 0.002);
         assert!(
@@ -3454,15 +3516,8 @@ mod tests {
 
         // Open scene (visbuffer depth = 1.0 everywhere)
         let open_vis = vec![1.0_f32; (grid.viewport_width * grid.viewport_height) as usize];
-        let out_open = evaluate_frustum_visible_swarm(
-            &emitter,
-            None,
-            &grid,
-            &cam,
-            &open_vis,
-            1.0,
-            1.0 / 60.0,
-        );
+        let out_open =
+            evaluate_frustum_visible_swarm(&emitter, None, &grid, &cam, &open_vis, 1.0, 1.0 / 60.0);
         assert_eq!(out_open.total_virtual_particles, 1_048_576);
         assert!(out_open.cells_frustum_culled > 0);
         assert!(out_open.cells_evaluated > 0);
@@ -3470,15 +3525,8 @@ mod tests {
 
         // Solid wall right in front of the camera (ndc_z = 0.05) -> VisBuffer occlusion culls grid!
         let wall_vis = vec![0.05_f32; (grid.viewport_width * grid.viewport_height) as usize];
-        let out_wall = evaluate_frustum_visible_swarm(
-            &emitter,
-            None,
-            &grid,
-            &cam,
-            &wall_vis,
-            1.0,
-            1.0 / 60.0,
-        );
+        let out_wall =
+            evaluate_frustum_visible_swarm(&emitter, None, &grid, &cam, &wall_vis, 1.0, 1.0 / 60.0);
         assert!(
             out_wall.cells_visbuf_occluded > 0,
             "wall visbuffer must cull cells behind opaque geometry"
@@ -3565,13 +3613,14 @@ mod tests {
     #[test]
     fn portal_harmonic_network_modulates_room_lighting_by_door_openness_with_zero_rays() {
         let mut net = PortalHarmonicNetwork::new();
-        net.rooms.push(PortalShTransferRoom::with_directional_source(
-            0,
-            [2.0, 1.8, 1.4],
-            Vec3::new(-1.0, -0.3, 0.0),
-            [4.0, 3.6, 2.8],
-            0.5,
-        ));
+        net.rooms
+            .push(PortalShTransferRoom::with_directional_source(
+                0,
+                [2.0, 1.8, 1.4],
+                Vec3::new(-1.0, -0.3, 0.0),
+                [4.0, 3.6, 2.8],
+                0.5,
+            ));
         net.rooms.push(PortalShTransferRoom::default()); // dark interior room
         net.portals.push(PortalConnection {
             room_a: 0,
@@ -3585,14 +3634,20 @@ mod tests {
         let r_closed = net.solve_transfer(4);
         assert_eq!(r_closed.rays_traced, 0);
         let dark_val = net.rooms[1].sample_irradiance(Vec3::NEG_X)[0];
-        assert!(dark_val < 1e-4, "closed blast door must isolate interior room");
+        assert!(
+            dark_val < 1e-4,
+            "closed blast door must isolate interior room"
+        );
 
         net.portals[0].openness = 1.0;
         let r_open = net.solve_transfer(4);
         assert_eq!(r_open.rays_traced, 0);
         let lit_facing_door = net.rooms[1].sample_irradiance(Vec3::NEG_X)[0];
         let lit_away = net.rooms[1].sample_irradiance(Vec3::X)[0];
-        assert!(lit_facing_door > 0.5, "open doorway must flood interior: {lit_facing_door}");
+        assert!(
+            lit_facing_door > 0.5,
+            "open doorway must flood interior: {lit_facing_door}"
+        );
         assert!(
             lit_facing_door > lit_away,
             "L1 SH must preserve directional doorway light flow"
@@ -3601,15 +3656,10 @@ mod tests {
 
     #[test]
     fn unified_holobrick_powers_all_five_subsystems_from_one_64b_struct() {
-        let mut brick = UnifiedHoloBrick64::from_sdf_fn(
-            250,
-            750,
-            [0.8, 0.4, 0.2],
-            0.45,
-            0.25,
-            24,
-            |p| p.distance(Vec3::splat(0.5)) - 0.35,
-        );
+        let mut brick =
+            UnifiedHoloBrick64::from_sdf_fn(250, 750, [0.8, 0.4, 0.2], 0.45, 0.25, 24, |p| {
+                p.distance(Vec3::splat(0.5)) - 0.35
+            });
 
         // 1. Render: sphere trace without triangles
         let hit = brick
@@ -3637,7 +3687,10 @@ mod tests {
         let hz_intact = brick.derive_modal_fundamental_hz();
         let flow_near = brick.sample_ai_avoidance_flow(Vec3::new(0.5, 0.86, 0.5));
         assert!(hz_intact > 100.0);
-        assert!(flow_near.y > 0.0, "AI repulsion must steer upward out of sphere: {flow_near:?}");
+        assert!(
+            flow_near.y > 0.0,
+            "AI repulsion must steer upward out of sphere: {flow_near:?}"
+        );
 
         // 5. Destruction: O(1) CSG sphere crater carving shifts modal audio & clears center SDF
         let gen_before = brick.generation();
@@ -3649,7 +3702,10 @@ mod tests {
             "carving explosion crater must lower modal Hz: {hz_intact} -> {hz_damaged}"
         );
         let (d_center, _) = brick.sample_sdf_and_grad(Vec3::splat(0.5));
-        assert!(d_center > 0.0, "center must now be open air after CSG crater");
+        assert!(
+            d_center > 0.0,
+            "center must now be open air after CSG crater"
+        );
     }
 
     #[test]
@@ -3700,7 +3756,10 @@ mod tests {
             });
         }
         let err = pollster::block_on(scope.pop());
-        assert!(err.is_none(), "GEN2_MOONSHOTS_WGSL validation error: {err:?}");
+        assert!(
+            err.is_none(),
+            "GEN2_MOONSHOTS_WGSL validation error: {err:?}"
+        );
     }
 
     #[test]
@@ -3818,28 +3877,35 @@ mod tests {
     #[test]
     fn holoprism_ray_misses_outside_quad_and_degenerate_basis_safely() {
         let face = HoloPrismFace64::default();
-        assert!(face
-            .intersect_ray_nyquist(Vec3::new(5.0, 2.0, 5.0), Vec3::NEG_Y, 0.01, 0)
-            .is_none());
+        assert!(
+            face.intersect_ray_nyquist(Vec3::new(5.0, 2.0, 5.0), Vec3::NEG_Y, 0.01, 0)
+                .is_none()
+        );
         let deg = HoloPrismFace64 {
             tangent_u: [0.0, 0.0, 0.0],
             ..Default::default()
         };
-        assert!(deg
-            .intersect_ray_nyquist(Vec3::new(0.5, 2.0, 0.5), Vec3::NEG_Y, 0.01, 0)
-            .is_none());
+        assert!(
+            deg.intersect_ray_nyquist(Vec3::new(0.5, 2.0, 0.5), Vec3::NEG_Y, 0.01, 0)
+                .is_none()
+        );
     }
 
     #[test]
     fn holobrick_carve_completely_vaporized_yields_zero_hz_and_zero_collision() {
-        let mut brick = UnifiedHoloBrick64::from_sdf_fn(250, 750, [0.5, 0.5, 0.5], 0.5, 0.0, 20, |p| {
-            p.distance(Vec3::splat(0.5)) - 0.35
-        });
+        let mut brick =
+            UnifiedHoloBrick64::from_sdf_fn(250, 750, [0.5, 0.5, 0.5], 0.5, 0.0, 20, |p| {
+                p.distance(Vec3::splat(0.5)) - 0.35
+            });
         brick.carve_explosion_sphere_csg(Vec3::splat(0.5), 2.5);
         assert_eq!(brick.derive_modal_fundamental_hz(), 0.0);
         let (_, _, hit) = brick.collide_and_deflect_particle(Vec3::splat(0.5), Vec3::NEG_Y, 0.5);
         assert!(!hit);
-        assert!(brick.sphere_trace_brick(Vec3::new(0.5, 0.5, -0.5), Vec3::Z).is_none());
+        assert!(
+            brick
+                .sphere_trace_brick(Vec3::new(0.5, 0.5, -0.5), Vec3::Z)
+                .is_none()
+        );
     }
 
     #[test]
@@ -3914,6 +3980,9 @@ mod tests {
         );
         assert!(baseline.particles_evaluated > 0);
         assert_eq!(baseline.particles_evaluated, swirled.particles_evaluated);
-        assert_ne!(baseline.visible_particles[0].position, swirled.visible_particles[0].position);
+        assert_ne!(
+            baseline.visible_particles[0].position,
+            swirled.visible_particles[0].position
+        );
     }
 }

@@ -11,12 +11,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::SimError;
 use crate::building::PlacedStructure;
+use crate::causal_ecs::{CausalWorldFieldResource, hash_causal_ecs_state};
 use crate::clock::{SimClock, SimRng};
 use crate::crafting::{CraftingJob, CraftingQueue};
 use crate::ids::StableSimId;
 use crate::inventory::SimInventory;
 use crate::modifiers::{EffectiveStats, StatModifierStack};
-use crate::vitals::{ActiveStateEffects, SurvivalMeters};
+use crate::vitals::{ActiveStateEffects, CausalVitalsExposure, SurvivalMeters};
 
 /// Canonical FNV-1a 64-bit offset basis.
 pub const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -333,7 +334,23 @@ pub fn compute_world_digest(world: &mut World) -> u64 {
             hash_snap_slot(&mut h, placed.slot);
             hash_facing(&mut h, placed.facing);
         }
+
+        if let Some(exp) = world.get::<CausalVitalsExposure>(entity) {
+            h.write_u8(0x51);
+            h.write_f32(exp.last_cell_temp_c);
+            h.write_f32(exp.last_effective_temp_c);
+            h.write_f32(exp.last_wetness);
+            h.write_f32(exp.last_water_depth_m);
+            h.write_f32(exp.last_emissive_intensity);
+            h.write_bool(exp.hypothermia_active);
+            h.write_bool(exp.heatstroke_active);
+            h.write_bool(exp.wet_chill_active);
+            h.write_bool(exp.burn_active);
+            h.write_f64(exp.last_health_delta);
+        }
     }
+
+    hash_causal_ecs_state(world, &mut h);
 
     h.finish()
 }
@@ -364,6 +381,8 @@ pub struct SimSnapshot {
     pub clock: SimClock,
     pub rng_state: u64,
     pub digest: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_field_digest: Option<u64>,
     pub build_pieces: Vec<BuildPiece>,
     pub entities: Vec<SimEntitySnapshot>,
 }
@@ -372,10 +391,14 @@ impl SimSnapshot {
     /// Captures a canonical snapshot of `world`.
     pub fn capture(world: &mut World) -> Self {
         let digest = compute_world_digest(world);
-        let clock = world.get_resource::<SimClock>().copied().unwrap_or_default();
-        let rng_state = world
-            .get_resource::<SimRng>()
-            .map_or(0, SimRng::state);
+        let world_field_digest = world
+            .get_resource::<CausalWorldFieldResource>()
+            .map(|wf| wf.0.digest_fnv1a());
+        let clock = world
+            .get_resource::<SimClock>()
+            .copied()
+            .unwrap_or_default();
+        let rng_state = world.get_resource::<SimRng>().map_or(0, SimRng::state);
         let build_pieces = world
             .get_resource::<BuildGridGraph>()
             .map(|g| g.pieces().cloned().collect())
@@ -405,6 +428,7 @@ impl SimSnapshot {
             clock,
             rng_state,
             digest,
+            world_field_digest,
             build_pieces,
             entities,
         }

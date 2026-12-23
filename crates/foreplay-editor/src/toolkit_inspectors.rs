@@ -25,7 +25,7 @@ use foreplay_core::world_director::{DirectorTier, TierHysteresisBand, WorldDirec
 use foreplay_ir::{EditorCommand, FeelSpecKnob, IrNode, IrScene, IrValue};
 use foreplay_physics::skate::SkateTuning;
 use foreplay_render::{
-    evaluate_sky_palette, CelestialFeelSpec, DayPhase, JerlovWaterOptics, WaterFeelSpec,
+    CelestialFeelSpec, DayPhase, JerlovWaterOptics, WaterFeelSpec, evaluate_sky_palette,
 };
 
 use crate::locomotion_studio::LocomotionStudioState;
@@ -205,10 +205,18 @@ impl HistoricalMythicWorld {
     #[must_use]
     pub const fn summary(self) -> &'static str {
         match self {
-            Self::Havana1960s => "Malecón coral-stone seawall, vintage Bel-Air gaps & golden Caribbean sun",
-            Self::AncientKrakatoa => "Obsidian basalt sea-cliffs, caldera rim spine & volcanic ember haze",
-            Self::AtlantisAliensEgypt => "Saucer tractor-beam pyramids, crystal Nile aqueducts & sky gardens",
-            Self::AncientAthensHills => "Acropolis marble hill-bombs, colonnade rails & Aegean stone bowls",
+            Self::Havana1960s => {
+                "Malecón coral-stone seawall, vintage Bel-Air gaps & golden Caribbean sun"
+            }
+            Self::AncientKrakatoa => {
+                "Obsidian basalt sea-cliffs, caldera rim spine & volcanic ember haze"
+            }
+            Self::AtlantisAliensEgypt => {
+                "Saucer tractor-beam pyramids, crystal Nile aqueducts & sky gardens"
+            }
+            Self::AncientAthensHills => {
+                "Acropolis marble hill-bombs, colonnade rails & Aegean stone bowls"
+            }
         }
     }
 
@@ -519,7 +527,8 @@ impl UniversalToolkitPanel {
             ui.horizontal_wrapped(|ui| {
                 for (idx, world) in HistoricalMythicWorld::ALL.iter().enumerate() {
                     let selected = *world == active_world;
-                    let resp = studio_pill_button(ui, world.display_name(), selected, CHROMA_CYAN_2D);
+                    let resp =
+                        studio_pill_button(ui, world.display_name(), selected, CHROMA_CYAN_2D);
                     self.widget_rects
                         .insert(format!("world:{}", world.id()), resp.rect);
                     if resp.clicked() {
@@ -552,12 +561,8 @@ impl UniversalToolkitPanel {
             ui.horizontal_wrapped(|ui| {
                 for (idx, rig) in HeroRigPreset::ALL.iter().enumerate() {
                     let selected = *rig == active_rig;
-                    let resp = studio_pill_button(
-                        ui,
-                        rig.display_name(),
-                        selected,
-                        CHROMA_GOLD_POLYAMOUR,
-                    );
+                    let resp =
+                        studio_pill_button(ui, rig.display_name(), selected, CHROMA_GOLD_POLYAMOUR);
                     self.widget_rects
                         .insert(format!("rig:{}", rig.id()), resp.rect);
                     if resp.clicked() {
@@ -755,7 +760,11 @@ impl UniversalToolkitPanel {
                 );
                 ui.colored_label(
                     STUDIO_OBSIDIAN_TEXT_MUTED,
-                    format!("Solar {:02}:{:02}", solar_hour as u32, ((solar_hour.fract()) * 60.0) as u32),
+                    format!(
+                        "Solar {:02}:{:02}",
+                        solar_hour as u32,
+                        ((solar_hour.fract()) * 60.0) as u32
+                    ),
                 );
             });
 
@@ -1007,15 +1016,10 @@ impl UniversalToolkitPanel {
                 self.widget_rects
                     .insert("director:preset_dense_arena".into(), dense_resp.rect);
                 if dense_resp.clicked() {
-                    emit_world_director_preset(
-                        scene,
-                        [24.0, 32.0, 64.0, 82.0, 140.0, 175.0],
-                        cmds,
-                    );
+                    emit_world_director_preset(scene, [24.0, 32.0, 64.0, 82.0, 140.0, 175.0], cmds);
                 }
 
-                let open_resp =
-                    studio_pill_button(ui, "Preset: Open World", false, CHROMA_CYAN_2D);
+                let open_resp = studio_pill_button(ui, "Preset: Open World", false, CHROMA_CYAN_2D);
                 self.widget_rects
                     .insert("director:preset_open_world".into(), open_resp.rect);
                 if open_resp.clicked() {
@@ -1067,12 +1071,7 @@ impl UniversalToolkitPanel {
                 .copied()
                 .unwrap_or(knob.default_value);
             let mut slider_val = current_val;
-            let rect = render_feel_slider_value(
-                ui,
-                &knob,
-                &mut slider_val,
-                CHROMA_MAGENTA_AI,
-            );
+            let rect = render_feel_slider_value(ui, &knob, &mut slider_val, CHROMA_MAGENTA_AI);
             self.widget_rects.insert(format!("feel:{}", knob.key), rect);
 
             if (slider_val - current_val).abs() > 1e-5 {
@@ -1096,12 +1095,7 @@ impl UniversalToolkitPanel {
     }
 }
 
-fn studio_pill_button(
-    ui: &mut Ui,
-    label: &str,
-    selected: bool,
-    accent: Color32,
-) -> egui::Response {
+fn studio_pill_button(ui: &mut Ui, label: &str, selected: bool, accent: Color32) -> egui::Response {
     let text = if selected {
         RichText::new(label).strong().color(Color32::WHITE)
     } else {
@@ -1136,7 +1130,11 @@ fn render_feel_rotary_dial(
     accent: Color32,
     cmds: &mut Vec<EditorCommand>,
 ) {
-    let current = scene.feel_overrides.get(key).copied().unwrap_or(default_val);
+    let current = scene
+        .feel_overrides
+        .get(key)
+        .copied()
+        .unwrap_or(default_val);
     let mut val = current;
     if rotary_arc_knob_f64(ui, label, &mut val, min, max, accent) && (val - current).abs() > 1e-5 {
         cmds.push(EditorCommand::TuneFeelSpec {
@@ -1183,10 +1181,7 @@ fn render_feel_slider_value(
             ui.label(RichText::new(&knob.key).strong().color(accent));
             ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, &knob.intent);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.colored_label(
-                    CHROMA_MINT_UI,
-                    format!("{:.3} {}", *slider_val, knob.unit),
-                );
+                ui.colored_label(CHROMA_MINT_UI, format!("{:.3} {}", *slider_val, knob.unit));
             });
         });
         let resp = ui.add(
@@ -1211,12 +1206,7 @@ fn push_tune_feel(scene: &IrScene, key: &str, new_val: f64, cmds: &mut Vec<Edito
     });
 }
 
-fn push_set_property(
-    node: &IrNode,
-    key: &str,
-    new_val: IrValue,
-    cmds: &mut Vec<EditorCommand>,
-) {
+fn push_set_property(node: &IrNode, key: &str, new_val: IrValue, cmds: &mut Vec<EditorCommand>) {
     let old_value = node.properties.get(key).cloned();
     if old_value.as_ref() == Some(&new_val) {
         return;
@@ -1285,9 +1275,19 @@ fn emit_world_preset_commands(
     cmds: &mut Vec<EditorCommand>,
 ) {
     push_tune_feel(scene, "world.preset_index", world_idx as f64, cmds);
-    push_tune_feel(scene, "celestial.solar_time_hours", world.solar_hour(), cmds);
+    push_tune_feel(
+        scene,
+        "celestial.solar_time_hours",
+        world.solar_hour(),
+        cmds,
+    );
     push_tune_feel(scene, "celestial.turbidity", world.turbidity(), cmds);
-    push_tune_feel(scene, "water.jerlov_turbidity", world.jerlov_turbidity(), cmds);
+    push_tune_feel(
+        scene,
+        "water.jerlov_turbidity",
+        world.jerlov_turbidity(),
+        cmds,
+    );
     push_tune_feel(scene, "skate.gravity", world.gravity(), cmds);
 
     if let Some(root) = find_root_node(scene) {
@@ -1305,9 +1305,11 @@ fn emit_world_preset_commands(
         );
     }
 
-    if let Some(sky) = scene.nodes.values().find(|n| {
-        n.class_name == "WorldEnvironment" || n.groups.iter().any(|g| g == "sky")
-    }) {
+    if let Some(sky) = scene
+        .nodes
+        .values()
+        .find(|n| n.class_name == "WorldEnvironment" || n.groups.iter().any(|g| g == "sky"))
+    {
         push_set_property(sky, "haze", IrValue::F64(world.haze()), cmds);
         push_set_property(
             sky,
@@ -1334,12 +1336,7 @@ fn emit_hero_rig_commands(
     push_tune_feel(scene, "skate.stance_goofy", goofy_flag, cmds);
 
     if let Some(hero) = find_skater_or_hero_node(scene) {
-        push_set_property(
-            hero,
-            "hero_rig",
-            IrValue::String(rig.id().to_owned()),
-            cmds,
-        );
+        push_set_property(hero, "hero_rig", IrValue::String(rig.id().to_owned()), cmds);
         push_set_property(
             hero,
             "rig_path",
@@ -1376,11 +1373,7 @@ fn emit_duel_stance_commands(
     }
 }
 
-fn emit_world_director_preset(
-    scene: &IrScene,
-    radii: [f64; 6],
-    cmds: &mut Vec<EditorCommand>,
-) {
+fn emit_world_director_preset(scene: &IrScene, radii: [f64; 6], cmds: &mut Vec<EditorCommand>) {
     let keys = [
         "world_director.tier0_promote_radius",
         "world_director.tier0_demote_radius",
@@ -1810,12 +1803,36 @@ fn ai_crowd_feel_knobs() -> Vec<FeelSpecKnob> {
 
 fn world_director_config_from_scene(scene: &IrScene) -> WorldDirectorConfig {
     let mut cfg = WorldDirectorConfig::default();
-    let t0_p = feel_f32(scene, "world_director.tier0_promote_radius", cfg.tier0.promote_radius);
-    let t0_d = feel_f32(scene, "world_director.tier0_demote_radius", cfg.tier0.demote_radius);
-    let t1_p = feel_f32(scene, "world_director.tier1_promote_radius", cfg.tier1.promote_radius);
-    let t1_d = feel_f32(scene, "world_director.tier1_demote_radius", cfg.tier1.demote_radius);
-    let t2_p = feel_f32(scene, "world_director.tier2_promote_radius", cfg.tier2.promote_radius);
-    let t2_d = feel_f32(scene, "world_director.tier2_demote_radius", cfg.tier2.demote_radius);
+    let t0_p = feel_f32(
+        scene,
+        "world_director.tier0_promote_radius",
+        cfg.tier0.promote_radius,
+    );
+    let t0_d = feel_f32(
+        scene,
+        "world_director.tier0_demote_radius",
+        cfg.tier0.demote_radius,
+    );
+    let t1_p = feel_f32(
+        scene,
+        "world_director.tier1_promote_radius",
+        cfg.tier1.promote_radius,
+    );
+    let t1_d = feel_f32(
+        scene,
+        "world_director.tier1_demote_radius",
+        cfg.tier1.demote_radius,
+    );
+    let t2_p = feel_f32(
+        scene,
+        "world_director.tier2_promote_radius",
+        cfg.tier2.promote_radius,
+    );
+    let t2_d = feel_f32(
+        scene,
+        "world_director.tier2_demote_radius",
+        cfg.tier2.demote_radius,
+    );
     cfg.tier0 = TierHysteresisBand::new(t0_p, t0_d);
     cfg.tier1 = TierHysteresisBand::new(t1_p, t1_d);
     cfg.tier2 = TierHysteresisBand::new(t2_p, t2_d);
@@ -2000,12 +2017,18 @@ fn draw_lod_hysteresis_visualizer(
     let raw_x = x_for(raw_dist);
     let eff_x = x_for(eff_dist);
     painter.line_segment(
-        [Pos2::new(raw_x, bar_top - 4.0), Pos2::new(raw_x, bar_bottom + 4.0)],
+        [
+            Pos2::new(raw_x, bar_top - 4.0),
+            Pos2::new(raw_x, bar_bottom + 4.0),
+        ],
         Stroke::new(2.0, Color32::WHITE),
     );
     if (eff_x - raw_x).abs() > 1.0 {
         painter.line_segment(
-            [Pos2::new(eff_x, bar_top - 4.0), Pos2::new(eff_x, bar_bottom + 4.0)],
+            [
+                Pos2::new(eff_x, bar_top - 4.0),
+                Pos2::new(eff_x, bar_bottom + 4.0),
+            ],
             Stroke::new(2.0, CHROMA_CORAL_3D),
         );
     }
@@ -2048,8 +2071,7 @@ mod tests {
 
     const HAVANA_1960S_FSCN: &str =
         include_str!("../../../templates/skate-sandbox/havana_1960s.fscn");
-    const COMBAT_ARENA_FSCN: &str =
-        include_str!("../../../templates/hyper-rpg/combat_arena.fscn");
+    const COMBAT_ARENA_FSCN: &str = include_str!("../../../templates/hyper-rpg/combat_arena.fscn");
     const MANNEQUIN_SHOWCASE_FSCN: &str =
         include_str!("../../../templates/standard-heroes/mannequin_locomotion_showcase.fscn");
 
@@ -2149,8 +2171,8 @@ mod tests {
             HAVANA_1960S_FSCN,
             "havana_1960s.fscn must match canonical IrScene::to_fscn_string() byte-for-byte"
         );
-        let havana_roundtrip = IrScene::from_fscn_str(&havana.to_fscn_string())
-            .expect("havana roundtrip must parse");
+        let havana_roundtrip =
+            IrScene::from_fscn_str(&havana.to_fscn_string()).expect("havana roundtrip must parse");
         assert_eq!(havana_roundtrip, havana);
 
         let havana_names: Vec<&str> = havana.nodes.values().map(|n| n.name.as_str()).collect();
@@ -2305,7 +2327,10 @@ mod tests {
         for cmd in &rig_cmds {
             cmd.apply(&mut scene).expect("apply hero rig command");
         }
-        assert_eq!(HeroRigPreset::from_scene(&scene), HeroRigPreset::IanCrossland);
+        assert_eq!(
+            HeroRigPreset::from_scene(&scene),
+            HeroRigPreset::IanCrossland
+        );
 
         // 3. Interact with skate.pop_impulse FeelSpec slider
         let _ = run_panel_pass(&ctx, &mut panel, &scene, Vec::new());
@@ -2586,7 +2611,11 @@ mod tests {
                 "mannequin_locomotion_showcase.fscn missing node '{required}'"
             );
         }
-        assert!(showcase.feel_overrides.contains_key("loco.inertial_blend_sec"));
+        assert!(
+            showcase
+                .feel_overrides
+                .contains_key("loco.inertial_blend_sec")
+        );
         assert!(showcase.feel_overrides.contains_key("loco.craft.hip_sway"));
         let tree = foreplay_core::SceneTree::from_ir(showcase);
         assert!(tree.active_scene.nodes.len() >= 8);
@@ -2595,8 +2624,8 @@ mod tests {
     #[test]
     fn headless_egui_mannequins_and_locomotion_emits_valid_editor_commands() {
         use crate::locomotion_studio::{
-            compute_blendspace_weights, GaitCrafterPreset, RigDialect, StandardMannequinPreset,
-            WardrobePreset, CRAFTER_KNOB_SPECS,
+            CRAFTER_KNOB_SPECS, GaitCrafterPreset, RigDialect, StandardMannequinPreset,
+            WardrobePreset, compute_blendspace_weights,
         };
 
         // Part A: Empty scene spawns StandardMannequin3D via InsertNode and undoes cleanly
@@ -2830,9 +2859,12 @@ mod tests {
         all_applied.extend(feather_cmds);
 
         let mut knob_cmds = Vec::new();
-        panel
-            .locomotion_studio
-            .set_crafter_knob(&scene, &CRAFTER_KNOB_SPECS[0], 1.25, &mut knob_cmds);
+        panel.locomotion_studio.set_crafter_knob(
+            &scene,
+            &CRAFTER_KNOB_SPECS[0],
+            1.25,
+            &mut knob_cmds,
+        );
         panel
             .locomotion_studio
             .set_inertial_blend_sec(&scene, 0.42, &mut knob_cmds);
@@ -2843,7 +2875,10 @@ mod tests {
 
         let _ = run_panel_pass(&ctx, &mut panel, &scene, Vec::new());
         let gait_pos = panel
-            .widget_rect(&format!("loco:gait:{}", GaitCrafterPreset::StealthCrouch.id()))
+            .widget_rect(&format!(
+                "loco:gait:{}",
+                GaitCrafterPreset::StealthCrouch.id()
+            ))
             .expect("Stealth Crouch gait preset rect")
             .center();
         let gait_cmds = click_widget(&ctx, &mut panel, &scene, gait_pos);

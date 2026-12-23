@@ -1,0 +1,7 @@
+G6 Render/export round45 audit inventory
+Snapshot HEAD1237d72ef806827ca8da584178144ac4ae514ca7; digest017b756721dabbf804b68a2fb3e280fb07e55b0c5760e62a047444a2d6ed4cd5 at04:07:28Z; 5074 files/900604234B; dirty20 unrelated.
+G6-1 FAIL no complete fixed-rig complete-character 3-view×4-state board matrix/surface readout; existing boards partial; G4-4 FAIL/G5 1/3.
+G6-2 FAIL export_character_document pure receipt only; no package writer/fresh-process source-free load; provenance metadata-only.
+G6-3 FAIL no export→fresh-import eval hash/count/capability roundtrip.
+G6-4 FAIL mhpkg-visual-board not-matched list unchanged/node re-audit.
+Focused export test blocked >5min on shared cargo lock, cancelled; no test result.

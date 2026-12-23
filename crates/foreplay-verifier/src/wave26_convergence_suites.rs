@@ -41,9 +41,7 @@ use foreplay_net::shard_handoff::{
     SparseDiffEntry, migrate_save_payload,
 };
 use foreplay_physics::crush_collapse::{BuildingCollapseSim, VehicleCrushBody};
-use foreplay_physics::skate_v2::{
-    FootStance, GrindRail, SkateEnvironment, SkateInput, SkateRigV2,
-};
+use foreplay_physics::skate_v2::{FootStance, GrindRail, SkateEnvironment, SkateInput, SkateRigV2};
 use foreplay_sim::living_world::{
     BiomeEcology, DesEventKind, FP_SCALE, IdentityFidelity, LivingWorldSim, Tier1SeedIdentity,
     Tier2PromotedGenome,
@@ -72,7 +70,16 @@ pub enum SimAdversarialOp {
     StepTicks(u8),
 }
 
-fn build_sim_world(seed: u64) -> (SimWorld, foreplay_sim::StableSimId, foreplay_sim::StableSimId, foreplay_sim::ItemId, foreplay_sim::ItemId, foreplay_sim::RecipeId) {
+fn build_sim_world(
+    seed: u64,
+) -> (
+    SimWorld,
+    foreplay_sim::StableSimId,
+    foreplay_sim::StableSimId,
+    foreplay_sim::ItemId,
+    foreplay_sim::ItemId,
+    foreplay_sim::RecipeId,
+) {
     let mut world = SimWorld::new(SimConfig {
         hz: 120,
         rng_seed: seed,
@@ -270,7 +277,8 @@ pub fn check_sim_determinism_inventory_overdraft_and_craft_refund(
                         .world()
                         .get::<SimInventory>(entity)
                         .map_or(0, |inv| inv.count(wood_a));
-                    let unfinished_batches = job.total_batches.saturating_sub(job.completed_batches);
+                    let unfinished_batches =
+                        job.total_batches.saturating_sub(job.completed_batches);
                     let expected_refund = unfinished_batches.saturating_mul(3);
 
                     world_a.push_craft_cmd(CraftCmd::Cancel {
@@ -372,11 +380,8 @@ pub fn verify_sim_determinism_inventory_overdraft_and_craft_refund_suite() -> Ve
     ];
     let mut ok = true;
     for (idx, seq) in sequences.iter().enumerate() {
-        if check_sim_determinism_inventory_overdraft_and_craft_refund(
-            0x51a0_0000 + idx as u64,
-            seq,
-        )
-        .is_err()
+        if check_sim_determinism_inventory_overdraft_and_craft_refund(0x51a0_0000 + idx as u64, seq)
+            .is_err()
         {
             ok = false;
         }
@@ -405,7 +410,9 @@ pub fn check_living_world_sizes_non_negative_ecology_and_skip_equivalence(
     }
     let t2_size = std::mem::size_of::<Tier2PromotedGenome>();
     if t2_size != 64 {
-        return Err(format!("Tier2PromotedGenome size must be 64 B, got {t2_size}"));
+        return Err(format!(
+            "Tier2PromotedGenome size must be 64 B, got {t2_size}"
+        ));
     }
 
     let hours = skip_hours.clamp(24, 720);
@@ -637,7 +644,9 @@ pub fn check_fp_parkour_zero_nan(steps: &[(ParkourInput, bool)]) -> Result<(), S
         let out_m = ctrl_mirror.tick(1.0 / 120.0, input, probe);
 
         if ctrl.state_digest() != ctrl_mirror.state_digest() || out != out_m {
-            return Err(format!("FpParkourController nondeterministic at tick {idx}"));
+            return Err(format!(
+                "FpParkourController nondeterministic at tick {idx}"
+            ));
         }
         if !out.position.is_finite() || !out.velocity.is_finite() {
             return Err(format!(
@@ -771,13 +780,17 @@ pub fn verify_skate_v2_zero_nan_and_finite_kinematics_suite() -> VerificationRec
     for i in 0..40_u32 {
         inputs.push(SkateInput {
             left_stick: Vec2::new(((i % 5) as f32 - 2.0) * 0.4, 0.8),
-            right_stick: Vec2::new(if i % 7 == 0 { 0.9 } else { 0.0 }, if i % 6 < 3 { -1.0 } else { 1.0 }),
+            right_stick: Vec2::new(
+                if i % 7 == 0 { 0.9 } else { 0.0 },
+                if i % 6 < 3 { -1.0 } else { 1.0 },
+            ),
             push: i < 15,
             pump: i % 4 == 0,
             powerslide: i % 11 == 0,
             revert: i == 25,
             catch_board: i % 9 == 0,
             spine_transfer: i == 30,
+            ..Default::default()
         });
     }
     let ok = check_skate_v2_zero_nan(&inputs).is_ok();
@@ -799,9 +812,8 @@ pub fn check_crush_collapse_mass_conservation(
     vehicle_impacts: &[(Vec3, Vec3, f32)],
 ) -> Result<(), String> {
     // 1. Multi-story building collapse simulation
-    let mut bldg = BuildingCollapseSim::new_multi_story_grid(
-        2, 2, 3, 4.0, 3.0, 250.0, 40_000.0, 25_000.0,
-    );
+    let mut bldg =
+        BuildingCollapseSim::new_multi_story_grid(2, 2, 3, 4.0, 3.0, 250.0, 40_000.0, 25_000.0);
     let initial_bldg_mass = bldg.total_mass_kg();
 
     for &(center, radius, impulse_ns) in blasts {
@@ -825,7 +837,8 @@ pub fn check_crush_collapse_mass_conservation(
     }
 
     // 2. Vehicle perimeter crush & detachable parts simulation
-    let mut sedan = VehicleCrushBody::new_sedan(Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 0.0, 22.0));
+    let mut sedan =
+        VehicleCrushBody::new_sedan(Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 0.0, 22.0));
     let initial_veh_mass = sedan.total_mass_kg();
     let mut prev_dents = [0.0_f32; 8];
 
@@ -871,8 +884,16 @@ pub fn verify_crush_collapse_mass_conservation_and_zero_nan_suite() -> Verificat
         (Vec3::new(4.0, 4.5, 4.0), 6.0, 250_000.0),
     ];
     let impacts = [
-        (Vec3::new(0.0, 0.5, 2.2), Vec3::new(0.0, 0.0, -18_000.0), 85_000.0),
-        (Vec3::new(0.9, 0.6, 0.0), Vec3::new(-12_000.0, 1_500.0, 0.0), 65_000.0),
+        (
+            Vec3::new(0.0, 0.5, 2.2),
+            Vec3::new(0.0, 0.0, -18_000.0),
+            85_000.0,
+        ),
+        (
+            Vec3::new(0.9, 0.6, 0.0),
+            Vec3::new(-12_000.0, 1_500.0, 0.0),
+            65_000.0,
+        ),
     ];
     let ok = check_crush_collapse_mass_conservation(&blasts, &impacts).is_ok();
     VerificationReceipt {
@@ -901,11 +922,15 @@ pub fn check_seed_tree_pcg_zero_softlock(
     let influence = fields.sample((district as f32) * 32.0, (block as f32) * 32.0);
     let lot_path = SeedPath::world().district(district).block(block).lot(lot);
 
-    let plan_a = catalog.generate_floor_plan(world_seed, rule_set, lot_path, building_id, 0, influence);
-    let plan_b = catalog.generate_floor_plan(world_seed, rule_set, lot_path, building_id, 0, influence);
+    let plan_a =
+        catalog.generate_floor_plan(world_seed, rule_set, lot_path, building_id, 0, influence);
+    let plan_b =
+        catalog.generate_floor_plan(world_seed, rule_set, lot_path, building_id, 0, influence);
 
     if plan_a != plan_b {
-        return Err(format!("FloorPlan generation nondeterministic for seed {world_seed}"));
+        return Err(format!(
+            "FloorPlan generation nondeterministic for seed {world_seed}"
+        ));
     }
 
     let report = validate_floor_plan(&plan_a);
@@ -963,7 +988,12 @@ pub fn check_gpu_traffic_tiers_zero_collision(
     // Place vehicles with safe initial spacing (24 m apart), ordered front-to-back.
     let count = follow_speeds_mps.len().min(6) + 1;
     let lead_s = 200.0_f32;
-    world.add_vehicle(TrafficVehicle::new(1, 1, lead_s, lead_speed_mps.clamp(0.0, 22.0)));
+    world.add_vehicle(TrafficVehicle::new(
+        1,
+        1,
+        lead_s,
+        lead_speed_mps.clamp(0.0, 22.0),
+    ));
     for (idx, &spd) in follow_speeds_mps.iter().take(6).enumerate() {
         let s = lead_s - ((idx + 1) as f32) * 24.0;
         world.add_vehicle(TrafficVehicle::new(
@@ -1076,7 +1106,14 @@ pub fn check_shard_handoff_split_brain_rejection(
 
     // Cross into shard 1 (x >= 100.0) while old_shard still owns epoch 1.
     let _ = router
-        .submit_authoritative_update(entity_id, old_shard, old_epoch, 2, [102.0, 0.0, z], [10.0, 0.0, 0.0])
+        .submit_authoritative_update(
+            entity_id,
+            old_shard,
+            old_epoch,
+            2,
+            [102.0, 0.0, z],
+            [10.0, 0.0, 0.0],
+        )
         .map_err(|e| format!("border crossing update failed: {e}"))?;
 
     let receipts = router.commit_pending_handoffs(3);
@@ -1109,7 +1146,9 @@ pub fn check_shard_handoff_split_brain_rejection(
     }
 
     // Attack 2: Future spoofed epoch write.
-    let spoof_epoch = current.authority_epoch.saturating_add((stale_delta % 10) + 1);
+    let spoof_epoch = current
+        .authority_epoch
+        .saturating_add((stale_delta % 10) + 1);
     let err_future = router.submit_authoritative_update(
         entity_id,
         current.owner_shard,
@@ -1119,7 +1158,9 @@ pub fn check_shard_handoff_split_brain_rejection(
         [0.0, 0.0, 0.0],
     );
     if !matches!(err_future, Err(ShardError::StaleAuthorityEpoch { .. })) {
-        return Err(format!("Expected StaleAuthorityEpoch for future epoch, got {err_future:?}"));
+        return Err(format!(
+            "Expected StaleAuthorityEpoch for future epoch, got {err_future:?}"
+        ));
     }
 
     // Attack 3: Unauthorized shard spoofing the current epoch.
@@ -1266,9 +1307,9 @@ pub fn check_modal_graph_bounded_pcm(events: &[CollisionAudioEvent]) -> Result<(
     for (ev_idx, event) in events.iter().enumerate() {
         graph.dispatch_collision(event);
         for block in 0..3 {
-            graph
-                .process_block(&mut left, &mut right)
-                .map_err(|e| format!("process_block failed at event {ev_idx} block {block}: {e}"))?;
+            graph.process_block(&mut left, &mut right).map_err(|e| {
+                format!("process_block failed at event {ev_idx} block {block}: {e}")
+            })?;
             for (s_idx, (&l, &r)) in left.iter().zip(right.iter()).enumerate() {
                 if !l.is_finite() || !r.is_finite() {
                     return Err(format!(
@@ -1364,7 +1405,9 @@ pub fn check_foreplay_canvas_dag_and_json_fuzz(
         label: "self".into(),
     });
     if !matches!(self_loop, Err(CanvasError::CycleDetected { .. })) {
-        return Err(format!("Expected self-loop CycleDetected, got {self_loop:?}"));
+        return Err(format!(
+            "Expected self-loop CycleDetected, got {self_loop:?}"
+        ));
     }
 
     for (next_link_id, &(u, v)) in (2_u64..).zip(proposed_edges.iter()) {
@@ -1570,6 +1613,7 @@ mod tests {
                 revert,
                 catch_board: pump,
                 spine_transfer: false,
+                ..Default::default()
             })
     }
 

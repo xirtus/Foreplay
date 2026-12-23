@@ -111,6 +111,8 @@ and Hyper parity.
 
 ## Foreplay-advantage substitutions for Fernbank (planned)
 
+The playable [Surf Cove showcase](../convergence/RAYSYNAPSE_PORT_REPORT.md#fernbanks-native-surf-cove-showcase) exercises native nearshore waves, RockForge wetness, flame and weather effects, campsite recovery, and autonomous dragon flight in the Fernbank Island player. It is a dedicated entry point and has an [original asset register](assets.md#original-surf-cove-showcase).
+
 These intentionally replace Hyper behaviour/looks in Fernbank; they are not
 Hyper parity evidence and do not modify Track H. They are early adopters of
 components prepared by the [Convergence track](../convergence/README.md),

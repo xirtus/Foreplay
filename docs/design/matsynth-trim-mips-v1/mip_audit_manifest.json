@@ -1,0 +1,307 @@
+{
+  "atlas_padding_has_any_safe_region_through_mip6": false,
+  "date": "2026-12-21",
+  "fixture": "docs/design/matsynth-trim-baseline-fixture",
+  "gutter_rule": "padding_px >= 2^(M+1) to sample through mip M; current packed baseline has 0",
+  "height_aware_filtering": "box filter height in metres then regenerate tangent normals; compare to box-filtered vectors + normalise",
+  "limitations": [
+    "Per-region mips are a diagnostic implementation with wrap_u and clamp_v, not an atlas-resident GPU mip chain.",
+    "No anisotropic sampling, mip bias, texture compression or seam-lighting measurement was run.",
+    "The packed 12-region atlas has zero gutter; it should not be sampled with a cross-region bilinear atlas sampler without repacking or a separate per-region mip tail.",
+    "Normal-from-height comparison is an angular sanity check, not an image-quality claim."
+  ],
+  "max_mip": 6,
+  "per_region_demo": [
+    {
+      "levels": [
+        {
+          "albedo": "mips/trim_mid_medieval_blocks_05/mip_0_albedo.png",
+          "height": 384,
+          "height_max_m": 0.019017093,
+          "height_min_m": -0.0013527945,
+          "level": 0,
+          "normal_from_height": "mips/trim_mid_medieval_blocks_05/mip_0_normal_from_height.png",
+          "normal_from_height_vs_naive_median_deg": 0.17913678,
+          "normal_from_height_vs_naive_p95_deg": 0.29341987,
+          "normal_naive": "mips/trim_mid_medieval_blocks_05/mip_0_normal_naive.png",
+          "roughness": "mips/trim_mid_medieval_blocks_05/mip_0_roughness.png",
+          "width": 768
+        },
+        {
+          "albedo": "mips/trim_mid_medieval_blocks_05/mip_1_albedo.png",
+          "height": 192,
+          "height_max_m": 0.018951131,
+          "height_min_m": -0.0013527945,
+          "level": 1,
+          "normal_from_height": "mips/trim_mid_medieval_blocks_05/mip_1_normal_from_height.png",
+          "normal_from_height_vs_naive_median_deg": 0.9206861,
+          "normal_from_height_vs_naive_p95_deg": 14.050111,
+          "normal_naive": "mips/trim_mid_medieval_blocks_05/mip_1_normal_naive.png",
+          "roughness": "mips/trim_mid_medieval_blocks_05/mip_1_roughness.png",
+          "width": 384
+        },
+        {
+          "albedo": "mips/trim_mid_medieval_blocks_05/mip_2_albedo.png",
+          "height": 96,
+          "height_max_m": 0.018808998,
+          "height_min_m": -0.0013527945,
+          "level": 2,
+          "normal_from_height": "mips/trim_mid_medieval_blocks_05/mip_2_normal_from_height.png",
+          "normal_from_height_vs_naive_median_deg": 2.365792,
+          "normal_from_height_vs_naive_p95_deg": 25.588736,
+          "normal_naive": "mips/trim_mid_medieval_blocks_05/mip_2_normal_naive.png",
+          "roughness": "mips/trim_mid_medieval_blocks_05/mip_2_roughness.png",
+          "width": 192
+        },
+        {
+          "albedo": "mips/trim_mid_medieval_blocks_05/mip_3_albedo.png",
+          "height": 48,
+          "height_max_m": 0.018564776,
+          "height_min_m": -0.0013527945,
+          "level": 3,
+          "normal_from_height": "mips/trim_mid_medieval_blocks_05/mip_3_normal_from_height.png",
+          "normal_from_height_vs_naive_median_deg": 3.0896516,
+          "normal_from_height_vs_naive_p95_deg": 21.889168,
+          "normal_naive": "mips/trim_mid_medieval_blocks_05/mip_3_normal_naive.png",
+          "roughness": "mips/trim_mid_medieval_blocks_05/mip_3_roughness.png",
+          "width": 96
+        },
+        {
+          "albedo": "mips/trim_mid_medieval_blocks_05/mip_4_albedo.png",
+          "height": 24,
+          "height_max_m": 0.01818975,
+          "height_min_m": -0.0009882951,
+          "level": 4,
+          "normal_from_height": "mips/trim_mid_medieval_blocks_05/mip_4_normal_from_height.png",
+          "normal_from_height_vs_naive_median_deg": 3.4412801,
+          "normal_from_height_vs_naive_p95_deg": 14.023851,
+          "normal_naive": "mips/trim_mid_medieval_blocks_05/mip_4_normal_naive.png",
+          "roughness": "mips/trim_mid_medieval_blocks_05/mip_4_roughness.png",
+          "width": 48
+        },
+        {
+          "albedo": "mips/trim_mid_medieval_blocks_05/mip_5_albedo.png",
+          "height": 12,
+          "height_max_m": 0.01754371,
+          "height_min_m": 0.0004952038,
+          "level": 5,
+          "normal_from_height": "mips/trim_mid_medieval_blocks_05/mip_5_normal_from_height.png",
+          "normal_from_height_vs_naive_median_deg": 2.9463663,
+          "normal_from_height_vs_naive_p95_deg": 8.878542,
+          "normal_naive": "mips/trim_mid_medieval_blocks_05/mip_5_normal_naive.png",
+          "roughness": "mips/trim_mid_medieval_blocks_05/mip_5_roughness.png",
+          "width": 24
+        },
+        {
+          "albedo": "mips/trim_mid_medieval_blocks_05/mip_6_albedo.png",
+          "height": 6,
+          "height_max_m": 0.016765423,
+          "height_min_m": 0.0014967837,
+          "level": 6,
+          "normal_from_height": "mips/trim_mid_medieval_blocks_05/mip_6_normal_from_height.png",
+          "normal_from_height_vs_naive_median_deg": 1.819299,
+          "normal_from_height_vs_naive_p95_deg": 5.543761,
+          "normal_naive": "mips/trim_mid_medieval_blocks_05/mip_6_normal_naive.png",
+          "roughness": "mips/trim_mid_medieval_blocks_05/mip_6_roughness.png",
+          "width": 12
+        }
+      ],
+      "max_mip": 6,
+      "px_per_m": 768.0,
+      "recipe": "medieval_blocks_05",
+      "region_id": "trim_mid_medieval_blocks_05",
+      "wrap_u": true,
+      "wrap_v": false
+    },
+    {
+      "levels": [
+        {
+          "albedo": "mips/trim_bottom_cobblestone_01/mip_0_albedo.png",
+          "height": 768,
+          "height_max_m": 0.01619012,
+          "height_min_m": -0.018914558,
+          "level": 0,
+          "normal_from_height": "mips/trim_bottom_cobblestone_01/mip_0_normal_from_height.png",
+          "normal_from_height_vs_naive_median_deg": 0.17582937,
+          "normal_from_height_vs_naive_p95_deg": 0.29673544,
+          "normal_naive": "mips/trim_bottom_cobblestone_01/mip_0_normal_naive.png",
+          "roughness": "mips/trim_bottom_cobblestone_01/mip_0_roughness.png",
+          "width": 512
+        },
+        {
+          "albedo": "mips/trim_bottom_cobblestone_01/mip_1_albedo.png",
+          "height": 384,
+          "height_max_m": 0.016157137,
+          "height_min_m": -0.018914558,
+          "level": 1,
+          "normal_from_height": "mips/trim_bottom_cobblestone_01/mip_1_normal_from_height.png",
+          "normal_from_height_vs_naive_median_deg": 3.9328823,
+          "normal_from_height_vs_naive_p95_deg": 9.306539,
+          "normal_naive": "mips/trim_bottom_cobblestone_01/mip_1_normal_naive.png",
+          "roughness": "mips/trim_bottom_cobblestone_01/mip_1_roughness.png",
+          "width": 256
+        },
+        {
+          "albedo": "mips/trim_bottom_cobblestone_01/mip_2_albedo.png",
+          "height": 192,
+          "height_max_m": 0.016097851,
+          "height_min_m": -0.018914558,
+          "level": 2,
+          "normal_from_height": "mips/trim_bottom_cobblestone_01/mip_2_normal_from_height.png",
+          "normal_from_height_vs_naive_median_deg": 8.187195,
+          "normal_from_height_vs_naive_p95_deg": 17.654997,
+          "normal_naive": "mips/trim_bottom_cobblestone_01/mip_2_normal_naive.png",
+          "roughness": "mips/trim_bottom_cobblestone_01/mip_2_roughness.png",
+          "width": 128
+        },
+        {
+          "albedo": "mips/trim_bottom_cobblestone_01/mip_3_albedo.png",
+          "height": 96,
+          "height_max_m": 0.015923817,
+          "height_min_m": -0.01882337,
+          "level": 3,
+          "normal_from_height": "mips/trim_bottom_cobblestone_01/mip_3_normal_from_height.png",
+          "normal_from_height_vs_naive_median_deg": 9.893125,
+          "normal_from_height_vs_naive_p95_deg": 23.06683,
+          "normal_naive": "mips/trim_bottom_cobblestone_01/mip_3_normal_naive.png",
+          "roughness": "mips/trim_bottom_cobblestone_01/mip_3_roughness.png",
+          "width": 64
+        },
+        {
+          "albedo": "mips/trim_bottom_cobblestone_01/mip_4_albedo.png",
+          "height": 48,
+          "height_max_m": 0.013114125,
+          "height_min_m": -0.017430587,
+          "level": 4,
+          "normal_from_height": "mips/trim_bottom_cobblestone_01/mip_4_normal_from_height.png",
+          "normal_from_height_vs_naive_median_deg": 9.5075,
+          "normal_from_height_vs_naive_p95_deg": 22.390036,
+          "normal_naive": "mips/trim_bottom_cobblestone_01/mip_4_normal_naive.png",
+          "roughness": "mips/trim_bottom_cobblestone_01/mip_4_roughness.png",
+          "width": 32
+        },
+        {
+          "albedo": "mips/trim_bottom_cobblestone_01/mip_5_albedo.png",
+          "height": 24,
+          "height_max_m": 0.009096103,
+          "height_min_m": -0.013673162,
+          "level": 5,
+          "normal_from_height": "mips/trim_bottom_cobblestone_01/mip_5_normal_from_height.png",
+          "normal_from_height_vs_naive_median_deg": 4.989748,
+          "normal_from_height_vs_naive_p95_deg": 13.255304,
+          "normal_naive": "mips/trim_bottom_cobblestone_01/mip_5_normal_naive.png",
+          "roughness": "mips/trim_bottom_cobblestone_01/mip_5_roughness.png",
+          "width": 16
+        },
+        {
+          "albedo": "mips/trim_bottom_cobblestone_01/mip_6_albedo.png",
+          "height": 12,
+          "height_max_m": 0.0054786485,
+          "height_min_m": -0.0053800647,
+          "level": 6,
+          "normal_from_height": "mips/trim_bottom_cobblestone_01/mip_6_normal_from_height.png",
+          "normal_from_height_vs_naive_median_deg": 2.3374102,
+          "normal_from_height_vs_naive_p95_deg": 6.769845,
+          "normal_naive": "mips/trim_bottom_cobblestone_01/mip_6_normal_naive.png",
+          "roughness": "mips/trim_bottom_cobblestone_01/mip_6_roughness.png",
+          "width": 8
+        }
+      ],
+      "max_mip": 6,
+      "px_per_m": 768.0,
+      "recipe": "cobblestone_01",
+      "region_id": "trim_bottom_cobblestone_01",
+      "wrap_u": true,
+      "wrap_v": false
+    }
+  ],
+  "region_gutter_audit": [
+    {
+      "min_border_gap_px": 0,
+      "region_id": "trim_top_red_plaster_weathered",
+      "required_padding_for_mip0_px": 2,
+      "required_padding_for_mip6_px": 128,
+      "safe_for_atlas_sampler_through_mip6": false
+    },
+    {
+      "min_border_gap_px": 0,
+      "region_id": "trim_top_white_stucco",
+      "required_padding_for_mip0_px": 2,
+      "required_padding_for_mip6_px": 128,
+      "safe_for_atlas_sampler_through_mip6": false
+    },
+    {
+      "min_border_gap_px": 0,
+      "region_id": "trim_mid_medieval_blocks_05",
+      "required_padding_for_mip0_px": 2,
+      "required_padding_for_mip6_px": 128,
+      "safe_for_atlas_sampler_through_mip6": false
+    },
+    {
+      "min_border_gap_px": 0,
+      "region_id": "trim_mid_large_sandstone_blocks",
+      "required_padding_for_mip0_px": 2,
+      "required_padding_for_mip6_px": 128,
+      "safe_for_atlas_sampler_through_mip6": false
+    },
+    {
+      "min_border_gap_px": 0,
+      "region_id": "trim_mid_old_stone_wall",
+      "required_padding_for_mip0_px": 2,
+      "required_padding_for_mip6_px": 128,
+      "safe_for_atlas_sampler_through_mip6": false
+    },
+    {
+      "min_border_gap_px": 0,
+      "region_id": "trim_mid_sandstone_blocks_04",
+      "required_padding_for_mip0_px": 2,
+      "required_padding_for_mip6_px": 128,
+      "safe_for_atlas_sampler_through_mip6": false
+    },
+    {
+      "min_border_gap_px": 0,
+      "region_id": "trim_bottom_gravel_ground_01",
+      "required_padding_for_mip0_px": 2,
+      "required_padding_for_mip6_px": 128,
+      "safe_for_atlas_sampler_through_mip6": false
+    },
+    {
+      "min_border_gap_px": 0,
+      "region_id": "trim_bottom_cobblestone_01",
+      "required_padding_for_mip0_px": 2,
+      "required_padding_for_mip6_px": 128,
+      "safe_for_atlas_sampler_through_mip6": false
+    },
+    {
+      "min_border_gap_px": 0,
+      "region_id": "trim_bottom_rock_face",
+      "required_padding_for_mip0_px": 2,
+      "required_padding_for_mip6_px": 128,
+      "safe_for_atlas_sampler_through_mip6": false
+    },
+    {
+      "min_border_gap_px": 0,
+      "region_id": "trim_bottom_cliff_side",
+      "required_padding_for_mip0_px": 2,
+      "required_padding_for_mip6_px": 128,
+      "safe_for_atlas_sampler_through_mip6": false
+    },
+    {
+      "min_border_gap_px": 0,
+      "region_id": "trim_bottom_worn_cracked_plaster",
+      "required_padding_for_mip0_px": 2,
+      "required_padding_for_mip6_px": 128,
+      "safe_for_atlas_sampler_through_mip6": false
+    },
+    {
+      "min_border_gap_px": 0,
+      "region_id": "trim_bottom_quarry_wall",
+      "required_padding_for_mip0_px": 2,
+      "required_padding_for_mip6_px": 128,
+      "safe_for_atlas_sampler_through_mip6": false
+    }
+  ],
+  "schema": "foreplay.matsynth_trim_mip_audit",
+  "schema_version": 1,
+  "state": "diagnostic_demo_not_an_atlas_sampler_implementation"
+}

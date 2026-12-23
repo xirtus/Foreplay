@@ -1,0 +1,89 @@
+# Foil UV / texel-density integration audit
+
+**Status:** read-only audit. **Evidence labels:** *observed* = read in source or measured; *inferred* = engineering conclusion. Audit date 2026-12-21.
+
+## 1. Source verification, license, reproducibility
+
+- Clone: `/tmp/foil-inspect`, remote `https://github.com/codepawl/foil`, HEAD `3a525785a23092b85a918e7f5a3b9a31217c319a` ("Prepare foil 0.2.0 for Blender and Three.js (#13)"), 2026-12-20. Workspace `foil-core`, `foil-cli`, `foil-wasm` are 0.2.0 and all `license = "MIT"` (`crates/*/Cargo.toml`); npm `@codepawlhq/foil` 0.2.0 is MIT (`wasm/package.json:2-5`). `LICENSE` is MIT, "Copyright (c) 2026 CodePawl", SHA-256 `614fcf18…c99c69`. README separately marks the **Blender add-on GPL-3.0-or-later** (`README.md:325-326`): do not take `blender/`.
+- **Observed local run:** `CARGO_HOME=/tmp/foil-cargo-home cargo test -p foil-core` → **70 passed, 0 failed**. Core is 8,337 LOC in 23 `.rs` files, `#![forbid(unsafe_code)]` (`crates/foil-core/src/lib.rs:1`). Dependencies: serde 1.0 + optional rayon 1.10; the wasm crate uses `default-features = false`, with hand-written JS glue (no wasm-bindgen).
+- **Probe (new code in `/tmp/foil-probe`, outside the engine repo):** a flat 4 m × 4 m, 8×8-quad grid (128 tris, one `face_group` per quad), `unwrap_and_pack` at 1024 / 4 px margin gave 1 chart, 94.67% UV fill, **every face 249.1 px/m (min = max)**, 0 negative faces, and bit-identical UVs on a second run. Then `tools::Pack` at `density=250` succeeded on 1 tile; **densities 300/350/400/512 px/m failed for every tile_count 1, 2, 4, 9 and 16**. Code explains it: each island must fit wholly inside one 1024 packing grid (`crates/foil-core/src/pack.rs:598`), so UDIM tiles are extra boards, not a continuous high-resolution surface (`pack/tiles.rs:95-97`).
+- Benchmark meshes are download-only (`data/meshes/manifest.json` only), so the 12-mesh figures below are the repository's checked-in results, not re-measured. `README.md:260-272`, `results/artist_presets.csv`, `results/foil_v08.json`, `results/xatlas_baseline.json`.
+
+## 2. What foil implements (observed unless marked)
+
+| Capability | Reality |
+| --- | --- |
+| Core unwrap | `unwrap_and_pack` / `unwrap_with_options` take triangle `MeshInput {positions, faces, forced_seams, face_groups}`, return `UvOutput {positions, uvs, face_positions, face_uvs}` + `UnwrapStats` (`lib.rs:24-37,268-276,79-95`). Positions are metres, f64; the adapters validate float32 collapse (`tools/layout.rs:230-238`). |
+| Seam hiding | Edge cost from cast rays (default 24/edge) plus creases; `front` biases cuts away from the indicated object-space side (`README.md:301-310`, `artist.rs:79-104`). Symmetry defaults off; plane through bbox centre. |
+| Flatten/split | SLIM parameterisation, stretch split above `sd_limit` 4.2, then pack, then a local area-distortion relaxation (`README.md:303-310`). |
+| Packing | `pack_uvs` repacks existing islands; joins across an edge only when both endpoint UVs match exactly; preserves relative scale/shape (`existing.rs:8-10`). `optimize_uvs` redistributes area inside fixed island boundaries (`existing.rs:108-110`). Zero-area UV triangles are rejected (`README.md:32-33`). |
+| Artist controls | Presets balanced/fewer-islands/low-stretch/compact; mirror symmetry pairs aligned; pins, selected faces, lock rotation, material boundaries (`ArtistOptions` `artist.rs:23-33`; `EditOptions` `edit.rs:14-25`). Material boundaries become forced seams after welding (`edit.rs:99-104`). Polygon IDs are per triangle (`face_groups`), keeping quads whole. |
+| Density / UDIM | Only through `tools::run_tools` with `Operation::Pack` (not `Unwrap`): `density` px/m or 0 to fit, `tile_start` 1001–1999, `tile_count` 1–100 (`tools.rs:74-84,174-192`). Density rescales each chart to area `surface·(density/resolution)²` (`tools/layout.rs:199-201`), then exact-fit placement refuses to shrink/split islands. Tiles are 10 columns wide starting at 1001 (`pack/tiles.rs:6-8`). |
+| Diagnostics | `diagnose` yields per-face island, stretch ratio, px/m density, flags FLIPPED / DEGENERATE / OVERLAP / TINY_ISLAND / INSUFFICIENT_GAP / STRETCHED; aggregate overlap_pairs, close_pairs, island_count, density (`diagnostics.rs:10-39,47`). Independent of the packer. |
+| Outputs | One UV set in triangle-corner order (`uvs` + `face_uvs`); **no chart ID, no lightmap/UV2 mode, no vertex welding back to engine topology** — the adapter must do all three. |
+
+**Limits (observed + inferred).** Per-island single-tile cap makes UDIM unusable for a whole 4 m wall at >250 px/m. Density is exact per chart area (`layout.rs:201`) but local stretch remains: published mean texel-density CV is **0.0618** for foil vs **0.0418** for xatlas (`results/foil_v08.json`, mean of 12). Other published results: fill 59.9% vs 55.4%; overlap 0.00% vs 0.02%; flipped 0 vs 0; stretch mean 2.071 (p95 2.370) vs 2.015 (2.101); seams on creases 64.1% vs 75.6%; mean 255.0 ms vs 533.7 ms (`README.md:262-272`). Margin is scaled to `resolution` but the packer works on a 1024 grid and rejects half-margins > 32 cells ("at most 1/16 of the texture resolution", `pack/tiles.rs:20-26`). Limits in `tools.rs`: 1–1024 meshes, ≤2 M tris / 6 M verts, resolution 1–65536. Error string cases: non-finite data/bad indices, pin-blocked packing, exact density cannot fit, float32 collapse at high UDIM tiles. `fast` mode skirts the cleanup/stretch passes. Determinism looks intentional (`fast_hash.rs:1-5` fixed hasher for stable iteration order; `par_iter().map().collect()` is order-preserving) and the probe was bit-identical, but cross-host/cross-wasm hashes are not tested upstream — keep that as a gate.
+
+## 3. Existing Foreplay UV state (observed)
+
+- **`SopOp::AutoUv`** (`crates/foreplay-polyamour/src/sop_dag.rs:273,1037,2037-2110`): per-polygon dominant-axis box projection normalised into an owned grid cell. No shared-vertex charts, seam cost, merging, or physical density (each face stretches to its cell, so aspect and px/m differ). Useful preview, **not** a trim/texel-density path. Writes the same data to `uv0` and `uv1`.
+- **`generate_smart_uv2_atlas`** (`crates/foreplay-polyamour/src/semantic_tags.rs:449-620`): every face becomes its own tangent-plane island, shelf-packed with hard-coded 5% padding (line 525), normalised to [0,1]; returns flat `uv2_coords`, per-face `uv2_by_face`, and `UvIsland` bounds (line 127). Called from `compile_polyamour_game_bundle` (line 201). The only test checks 6 cube islands are in-bounds and pair-wise non-overlapping (`lib.rs:810-828`). No seam hiding, island merging, density control, or chart IDs.
+- **`rock_authoring::project_uv`** (`rock_authoring.rs:83-110`): fixed 3×2 atlas-cell projection for rock previews.
+- **`fabric_optics::pack_pattern_uv_atlas`** (`crates/foreplay-render/src/fabric_optics.rs:828-960`): shelf packer for 2-D garment sewing rectangles with uniform uv/m and seam-bleed margin; it never sees mesh geometry and cannot replace unwrapping.
+- **Baking consumers:** `lightmapper_bake` expects caller-supplied `[0,1]²` UV2 **plus explicit `chart_id` per triangle** (`lightmapper_bake.rs:39-70`), and dilates 2 px by default (max 8, lines 263-280, 998-1032). `causal_matsynth/uv_print.rs:28-90` is a 16×16-texel masked albedo print with caller-supplied seam-pair checks — not an unwrapper. `textures.rs` is decode/mip/upload only. Repo search finds no unwrap/pack/texel-density implementation, no xatlas dependency, and "trim sheet" only as a VRAM pool name. **Gap:** all three of seam-aware unwrap, UDIM/density packing and UV chart metadata are missing.
+
+## 4. Recommended integration (`foreplay-polyamour` owner; cook/eval before any MatSynth bake)
+
+1. **Adapter module, not a fork.** New `foreplay-polyamour/src/uv_atlas.rs` behind engine-owned types; `foil-core` as a pinned dependency (or vendored copy with its MIT `LICENSE`). Converts `PolyMesh` corners → `MeshInput` (triangulate + stable vertex weld, preserve source vertex/corner map), runs, converts back. Engine keeps `UvSet { per-corner uv: [f32;2], chart_id: u32, seam_edge_mask }`; never leak foil types into IR. Add the MIT notice to `NOTICE`; compatible with the MPL-2.0 runtime boundary in `AGENTS.md`. Attribution is the MIT copyright + permission text.
+2. **Types / command.** `UvAuthorRequest { channel: u8, purpose: TrimSheet|UniqueAtlas|LightmapUv2, resolution, density_px_per_m or Fit, margin_px, tile_start, tile_count, preset, symmetry, front, material_ids, forced/preferred/protected edge ids, lock_rotation, pinned_corners }`; `UvAuthorReceipt { input_hash, foil_commit, config_hash, chart_count, island list {face_ids, uv bounds, area_m², density, stretch}, diagnostics counts, float32_roundtrip: bool }`. Expose through the existing `EditorCommand`/IR mutation path and as a SOP/cook node; read-only preview via a diagnostics command. Deterministic cache key = mesh hash + request JSON.
+3. **Cook stage (order matters):** after geometry is final (modifiers/LOD/fracture) → weld/triangulate → UV authoring → validation → persist → MatSynth/albedo/normal/lightmap bakes → compression. Author seam policy as data: existing UV seams, sharp edges, `face_groups`, material boundaries (`material_ids`), optional artist-painted protected/preferred edges. `forced_seams` are cut unconditionally; `protected_edges` only bias. Any later topology edit invalidates the receipt.
+4. **Trim-sheet contract.** Foil is a *unique-atlas* generator, not a trim-sheet template assigner. Add an authored `TrimSheetTemplate { rects: {material_id, physical_width_m, physical_height_m}, resolution, padding_px }`; templates own UV rect placement. Mapped faces get UV = rect origin + world footprint × px/m. Use foil only for (a) unique atlases for props/buildings and (b) `pack_uvs`/`optimize_uvs` over already assigned strips. For all strips to share px/m, resample the strip copy; get unwrap→exact-density via a two-pass `unwrap` then `tools::Pack {density}` and **cut any chart wider than one tile first**. Do not promise cross-tile islands.
+5. **Density semantics.** `target px/m = sqrt(uv_area/surface_area)·resolution` per face. With a template, density is fixed by `rect_px / rect_m`. Enforce all faces of one trim sheet use the same density; fail the request rather than silently rescaling to fit. Accept `density` only as an exact request: resolution/tile shortage is an error (already foil's behavior).
+6. **Lightmap UV2.** Separate request/purpose; reuse foil unwrap with `margin_px ≥ 2 × lightmapper dilation_radius_px` (default 2 → ≥4), and set chart IDs from UV connectivity (foil diagnostics island). No UV overlap, all in [0,1]. Test against `LightmapTriangle`/`bake_lightmap_cpu` contract (`lightmapper_bake.rs:39-100`). Do not reuse the trim UV for lightmapping; budget extra atlas area and expect more charts.
+7. **Artifacts.** `*.uvatlas.bin` (per-corner UV f32×2, chart_id u32, seam edge ids) + `*.uvatlas.json` receipt + optional preview PNG; content-addressed by receipt config hash. Cook output is the artifact; caches must fail closed on version mismatch.
+8. **Test meshes.** unit square/box/cylinder, an 8×8 quad grid (the probe), a 25k-tri module, a 2 m × 4 m wall (UDIM rejection case), a fractured/triangle-soup mesh, mirrored half, multi-material quads (triangulation disagreement case), and the 12 upstream benchmark meshes. Test both host and wasm for identical hashes. First run should assert the probe's failure: a 4 m square at 300 px/m cannot fit any tile_count.
+9. **Failure policy.** Return typed states (`DensityDoesNotFit {required_tiles}`, `ChartTooLargeForTile`, `Float32Collapse`, `PinBlocked`, `DegenerateInput`, `StretchLimit`) and keep the last good UV set; never auto-lower density, never publish partial channels. Cap input (e.g. 200k tris per asset until measured), timeout, and memory budget.
+
+## 5. Measurable gates (proposed; numbers justified by the published baseline)
+
+| Gate | Threshold | Probe |
+| --- | --- | --- |
+| Overlap / flip | 0 pairs, 0 flips after float32 round-trip | foil diagnostics + independent raster test |
+| Density | per-island px/m within ±2% of target on axis-aligned tests; benchmark mean CV ≤6.2% (foil today), target ≤5% on hard-surface trim set | per-face sqrt(uv_area/3D_area)·resolution |
+| Stretch | benchmark mean ≤2.10, p95 ≤2.40 (foil today 2.071/2.370); hard-surface planar stretch = 1.000, p95 ≤1.15 | per-triangle scale ratio / symmetric Dirichlet |
+| Seams | 100% forced + material-boundary edges cut; selected-faces/pin masks preserved; seam visibility ≤0.674 baseline, crease alignment ≥64% (or record waiver) | compare seam edge set + benchmark score |
+| Padding | min island gap ≥ 2×bake dilation (≥4 px at 1024); measured via distance transform; no margin loss in `close_pairs` | diagnostics + raster |
+| Bake parity | UV0 bake between xatlas and foil on same mesh: ≥99.5% texels covered, seam-band luminance delta ≤1%; lightmap: 0 uncovered chart texels, dilation ≥ radius, SH furnace energy within 1e-3 | bake both, compare |
+| Determinism | same digest across 2 runs and host vs wasm, for all fixtures | SHA-256 of `uvatlas.bin` |
+| Time / memory | single ≤25k-tri asset ≤1.5 s host (publisher mean 0.87 s/mesh, xatlas 0.53 s); wasm ≤2 s; peak RSS < ~256 MB; no regression >2× vs xatlas on the bench set | cook timing fixture |
+
+## 6. Approaches around UV / trim-sheet density (baseline + high-risk)
+
+| # | Approach | Cheap go/no-go probe | Verdict |
+| --- | --- | --- | --- |
+| 1 | **foil unwrap → unique atlas** for props (baseline) | 4 m grid: 1 chart, 249.1 px/m uniform, 0 flips, deterministic; benchmark 0.00% overlap | **GO P0**, behind adapter + gates |
+| 2 | foil unwrap then `Pack` at exact px/m, 1 tile | 250 px/m OK; 300 px/m fails 1–16 tiles | **GO only when every chart fits one tile**; P0 with pre-cut |
+| 3 | foil multi-tile UDIM for buildings | test spans tiles 1010..1011; code says per tile only; our 4 m grid fails | **NO-GO for spanning walls**; GO P1 for separate modules |
+| 4 | foil `pack_uvs` on existing authored trim UVs | preserves shapes/relative scale; 5 existing-UV tests pass | **GO P1** for template repack; not for new trim mapping |
+| 5 | foil `optimize_uvs` inside fixed outlines | 8 edit tests pass; limits mean energy increase 1% | **GO P2** repair pass; measure stretch gain |
+| 6 | xatlas 0.0.11 baseline | published: better density CV (0.0418) and crease seams (75.6%), slower (533.7 ms) | **GO P1** as alternate/fallback for hard-surface if local bake parity confirms |
+| 7 | existing `SopOp::AutoUv` box projection | per-face normalised cells | **NO-GO** for density/trim; keep preview |
+| 8 | existing `SmartUv2` shelf atlas | 1 island per face, 5% fixed padding, only cube test | **NO-GO** for lightmap; replace with #10 |
+| 9 | world-space triplanar / no UV | no per-asset bake; density auto-varies with world size | GO for distant tiling only; not trim sheet |
+| 10 | foil separate **Lightmap UV2** request | must supply chart_id; dilation default 2 px; needs bake test | **GO P1** with contract test; measure chart count/area |
+| 11 | authored trim-sheet template + UV assignment | fixed rects, one px/m, no unwrap; deterministic | **GO P0 baseline for trim sheets**; needs new allocator |
+| 12 | mirror-symmetry unwrap (axis) | README: mean tile use 52.64% vs 51.04%, 21/21 pairs aligned on Suzanne | **GO P2** for mirrored architecture; probe pair alignment |
+| 13 | seam-painted unwrap (`preferredEdges`/`protectedEdges`, `front`) | API exists, only upstream cleanup tests | **GO P2**; gates: forced seams 100%, stretch budget |
+| 14 | low-stretch preset for hard surface | published mean stretch 1.073 vs 1.168 balanced, but 5,721 islands vs 5,612 | **GO P1** candidate; measure density CV and bake |
+| 15 | per-triangle atlas | guarantees no overlap, maximal seams | **NO-GO**: seam count and bake bleed explode |
+| 16 | high-risk: browser/wasm authoring with same core | wasm crate + npm types exist; no host/wasm hash-parity test | **GO P1** only with hash-parity gate |
+| 17 | high-risk: skip unwrap, bake from projected spatial texture | cannot use the UV print/seam contract | **NO-GO** for trim sheet; maybe background |
+| 18 | high-risk: global conformal/ABF++-style reparameterisation instead of foil | no in-repo implementation; SLIM already used | **NO-GO** now; revisit only if gates fail |
+
+## 7. Recommendation and priority
+
+- **Foil itself: conditional GO** for UV0 unique atlases and (separately) UV2 lightmaps. It is a credible, tested, MIT-licensed small-core library with strong published numbers: 0.00% overlap, 0 flips, 59.9% fill, mean 255 ms. Do **not** adopt it as a trim-sheet layout system or as a promise of uniform texel density: density is per-chart area only, CV is worse than xatlas, and islands cannot cross UDIM tiles (observed).
+- **P0:** vendor/pin `foil-core` on the exact commit; build the `uv_atlas` adapter, diagnostics validation, deterministic receipt and the failure-first tests; trim-sheet template path (author-owned rects + px/m); 4 m-grid and cube tests; host-only.
+- **P1:** exact-density Pack two-pass with pre-cut rule; multi-tile UDIM for separate modules; foil lightmap UV2; wasm parity; xatlas comparison fallback; attribution in `NOTICE`.
+- **P2:** symmetry, low-stretch preset, seam painting UI, `optimize_uvs` repair, cross-tool bake-parity corpus, benchmarks in CI.
+- **Case against a direct dependency:** adds a young (0.2.0, 2026) project, serde/rayon and MIT attribution; its UDIM and density limits may be mistaken for capability; fallback needed. **Case for:** the alternative is writing and maintaining seam-cost visibility, SLIM, chart splitting and a 1024-grid packer — thousands of LOC with no local tests; foil covers them at 70 passing tests and benchmarked quality. Pin, isolate behind an engine trait, keep an xatlas/existing-UV path, and gate adoption on the table in section 5.

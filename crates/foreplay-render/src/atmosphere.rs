@@ -25,6 +25,10 @@ use wgpu::util::DeviceExt;
 use crate::weather_surface::WeatherCondition;
 use crate::wgpu_backend::{RenderHardwareError, WgpuRenderDevice};
 
+mod gaussian_air;
+
+pub use gaussian_air::{GaussianAirForcing, GaussianAirOptics, GaussianAirTransport};
+
 /// Maximum stateless precipitation particle instances rendered in a single GPU draw call.
 pub const MAX_STATELESS_PRECIP_PARTICLES: u32 = 100_000;
 
@@ -384,7 +388,12 @@ impl PanoramaCacheSchedule {
     }
 }
 
-/// Stateless GPU vertex-shader precipitation parameters (zero CPU per-frame particle loop).
+/// Legacy atmosphere-state precipitation validation parameters.
+///
+/// The live shared renderer is [`crate::precipitation::PrecipitationPass`].
+/// This older single-kind schema and its `vs_stateless_precip` WGSL remain
+/// only for [`AtmosphereState`] serialization and the atmosphere pipeline
+/// validation test; new scene code should not call them as a weather pass.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PrecipitationParams {
     /// Particle kind (`None`, `Rain`, `Snow`, `Dust`).
@@ -467,9 +476,12 @@ impl PrecipitationParams {
         let raw_z = h[2] * box_size + self.wind_drift_mps[2] * time_secs;
 
         // Euclidean mod() wrapping centered on camera_pos
-        let wrapped_x = wrap_mod(raw_x - camera_pos[0] + half_box, box_size) - half_box + camera_pos[0];
-        let wrapped_y = wrap_mod(raw_y - camera_pos[1] + half_box, box_size) - half_box + camera_pos[1];
-        let wrapped_z = wrap_mod(raw_z - camera_pos[2] + half_box, box_size) - half_box + camera_pos[2];
+        let wrapped_x =
+            wrap_mod(raw_x - camera_pos[0] + half_box, box_size) - half_box + camera_pos[0];
+        let wrapped_y =
+            wrap_mod(raw_y - camera_pos[1] + half_box, box_size) - half_box + camera_pos[1];
+        let wrapped_z =
+            wrap_mod(raw_z - camera_pos[2] + half_box, box_size) - half_box + camera_pos[2];
 
         [wrapped_x, wrapped_y, wrapped_z]
     }
@@ -512,12 +524,8 @@ impl SurfaceWeatherPbrResponse {
             roughness_scale: lerp_f32(a.roughness_scale, b.roughness_scale, t).clamp(0.05, 1.0),
             porosity_darken: lerp_f32(a.porosity_darken, b.porosity_darken, t).clamp(0.0, 1.0),
             puddle_level: lerp_f32(a.puddle_level, b.puddle_level, t).clamp(0.0, 1.0),
-            snow_accumulation_bias: lerp_f32(
-                a.snow_accumulation_bias,
-                b.snow_accumulation_bias,
-                t,
-            )
-            .clamp(0.0, 1.0),
+            snow_accumulation_bias: lerp_f32(a.snow_accumulation_bias, b.snow_accumulation_bias, t)
+                .clamp(0.0, 1.0),
         }
     }
 }
@@ -943,8 +951,8 @@ pub struct GpuAtmosphereUniforms {
 /// Unified WGSL shader module for Convergence Phase 3 Atmosphere & Weather:
 /// - `cs_atmosphere_panorama`: `@compute` Hillaire sky transmittance + Perlin-Worley volumetric
 ///   cloud raymarcher writing amortized panorama slices.
-/// - `vs_stateless_precip` / `fs_stateless_precip`: stateless vertex-shader `mod()` precipitation
-///   wrapping supporting 100k rain/snow/dust particles in 1 draw call (zero CPU per-frame loop).
+/// - Legacy validation-only `vs_stateless_precip` / `fs_stateless_precip`: the old stateless
+///   ribbon precipitation. The live renderer is [`crate::precipitation::PrecipitationPass`].
 pub const ATMOSPHERE_WEATHER_WGSL: &str = r#"
 struct AtmosphereUniforms {
     view_proj: mat4x4<f32>,
@@ -1302,8 +1310,8 @@ pub fn validate_atmosphere_pipelines_on_device(
         usage: wgpu::BufferUsages::UNIFORM,
     });
 
-    let texel_count = test_state.panorama_cache.panorama_width
-        * test_state.panorama_cache.panorama_height;
+    let texel_count =
+        test_state.panorama_cache.panorama_width * test_state.panorama_cache.panorama_height;
     let byte_size = u64::from(texel_count) * (std::mem::size_of::<[f32; 4]>() as u64);
 
     let output_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1482,10 +1490,8 @@ pub fn validate_atmosphere_pipelines_on_device(
     let horizon_row_idx = (h / 2).saturating_sub(1);
     let horizon_row = &texels[horizon_row_idx * w..(horizon_row_idx + 1) * w];
 
-    let zenith_luminance =
-        zenith_row.iter().map(|&p| luma(p)).sum::<f32>() / (w.max(1) as f32);
-    let horizon_luminance =
-        horizon_row.iter().map(|&p| luma(p)).sum::<f32>() / (w.max(1) as f32);
+    let zenith_luminance = zenith_row.iter().map(|&p| luma(p)).sum::<f32>() / (w.max(1) as f32);
+    let horizon_luminance = horizon_row.iter().map(|&p| luma(p)).sum::<f32>() / (w.max(1) as f32);
 
     drop(mapped);
     staging_buf.unmap();
@@ -1520,7 +1526,10 @@ mod tests {
                 + s.sun_direction[1] * s.sun_direction[1]
                 + s.sun_direction[2] * s.sun_direction[2])
                 .sqrt();
-            assert!((sun_len - 1.0).abs() < 1e-4, "sun_direction must be unit length for {preset:?}");
+            assert!(
+                (sun_len - 1.0).abs() < 1e-4,
+                "sun_direction must be unit length for {preset:?}"
+            );
             assert!((0.0..=1.0).contains(&s.clouds.coverage));
             assert!((0.0..=1.0).contains(&s.surface_pbr.wetness));
             assert!((0.0..=1.0).contains(&s.surface_pbr.puddle_level));
@@ -1536,18 +1545,42 @@ mod tests {
 
         // Midpoint monotonic interpolation
         let mid = AtmosphereState::lerp(&clear, &storm, 0.5);
-        assert!(mid.clouds.coverage > clear.clouds.coverage && mid.clouds.coverage < storm.clouds.coverage);
-        assert!(mid.surface_pbr.wetness > clear.surface_pbr.wetness && mid.surface_pbr.wetness < storm.surface_pbr.wetness);
-        assert!(mid.surface_pbr.roughness_scale < clear.surface_pbr.roughness_scale && mid.surface_pbr.roughness_scale > storm.surface_pbr.roughness_scale);
-        assert!(mid.surface_pbr.puddle_level > clear.surface_pbr.puddle_level && mid.surface_pbr.puddle_level < storm.surface_pbr.puddle_level);
+        assert!(
+            mid.clouds.coverage > clear.clouds.coverage
+                && mid.clouds.coverage < storm.clouds.coverage
+        );
+        assert!(
+            mid.surface_pbr.wetness > clear.surface_pbr.wetness
+                && mid.surface_pbr.wetness < storm.surface_pbr.wetness
+        );
+        assert!(
+            mid.surface_pbr.roughness_scale < clear.surface_pbr.roughness_scale
+                && mid.surface_pbr.roughness_scale > storm.surface_pbr.roughness_scale
+        );
+        assert!(
+            mid.surface_pbr.puddle_level > clear.surface_pbr.puddle_level
+                && mid.surface_pbr.puddle_level < storm.surface_pbr.puddle_level
+        );
         assert_eq!(mid.precipitation.kind, PrecipitationKind::Rain);
-        assert_eq!(mid.precipitation.particle_count, MAX_STATELESS_PRECIP_PARTICLES / 2);
+        assert_eq!(
+            mid.precipitation.particle_count,
+            MAX_STATELESS_PRECIP_PARTICLES / 2
+        );
 
         // WeatherCondition bridge
-        assert!(matches!(clear.to_weather_condition(), WeatherCondition::Clear));
-        assert!(matches!(storm.to_weather_condition(), WeatherCondition::Storm { .. }));
+        assert!(matches!(
+            clear.to_weather_condition(),
+            WeatherCondition::Clear
+        ));
+        assert!(matches!(
+            storm.to_weather_condition(),
+            WeatherCondition::Storm { .. }
+        ));
         let snow = AtmosphereState::from_preset(WeatherPreset::SnowSquall);
-        assert!(matches!(snow.to_weather_condition(), WeatherCondition::Blizzard { .. }));
+        assert!(matches!(
+            snow.to_weather_condition(),
+            WeatherCondition::Blizzard { .. }
+        ));
     }
 
     #[test]
@@ -1605,7 +1638,11 @@ mod tests {
         let box_size = precip.cell_extent_m;
         let half_box = box_size * 0.5;
         let cam_a = [12.5, 4.0, -28.0];
-        let cam_b = [cam_a[0] + box_size * 3.0, cam_a[1] - box_size * 2.0, cam_a[2] + box_size];
+        let cam_b = [
+            cam_a[0] + box_size * 3.0,
+            cam_a[1] - box_size * 2.0,
+            cam_a[2] + box_size,
+        ];
 
         // Sample across the 100k particle ID space
         for id in (0..MAX_STATELESS_PRECIP_PARTICLES).step_by(997) {

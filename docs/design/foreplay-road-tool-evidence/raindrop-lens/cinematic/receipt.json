@@ -1,0 +1,366 @@
+{
+  "adapter": "Apple M5",
+  "backend": "Metal",
+  "camera_path": {
+    "end": {
+      "eye_m": [
+        7.5,
+        2.85,
+        5.0
+      ],
+      "target_m": [
+        -2.5,
+        4.0,
+        -24.5
+      ],
+      "vertical_fov_deg": 53.0
+    },
+    "hero_anchor": "camera-locked screen-space near-lens partition: candidate 563 stays at its fixed screen UV; it is a preview anchor, not a world-parallax drop",
+    "start": {
+      "eye_m": [
+        2.8,
+        2.84,
+        -7.9
+      ],
+      "target_m": [
+        1.1852386,
+        5.186994,
+        -23.786562
+      ],
+      "vertical_fov_deg": 18.0
+    }
+  },
+  "command": "target/debug/rainline --capture-rain-lens-cinematic OUTPUT_DIR",
+  "device_type": "IntegratedGpu",
+  "duration_s": 2.9583333,
+  "easing": "s = smoothstep(t); fov = start_fov * (end_fov/start_fov)^s; eye and target lerp(start,end,s)",
+  "fixed_step": "time_s = 5.25 + frame / 24; camera is a pure eased path, no wall-clock input",
+  "fps": 24,
+  "frame_count": 72,
+  "frames_pattern": "frames/frame-%03d.png",
+  "gate": {
+    "diameter_full_px": 6.0,
+    "diameter_min_px": 3.0,
+    "max_smear_diameters": 1.25
+  },
+  "hero_candidate": {
+    "diameter_mm": 4.028529,
+    "distance_m": 0.36579943,
+    "id": 563,
+    "screen_uv": [
+      0.7639737,
+      0.373855
+    ]
+  },
+  "keyframes": [
+    {
+      "candidate_id": 563,
+      "diameter_mm": 4.028529,
+      "diameter_px": 31.28981,
+      "eye_m": [
+        2.8,
+        2.84,
+        -7.9
+      ],
+      "frame": 0,
+      "gate": 1.0,
+      "motion_gate": 1.0,
+      "screen_uv": [
+        0.76397336,
+        0.37385583
+      ],
+      "size_gate": 1.0,
+      "smear_diameters": 0.54185176,
+      "smear_px": 16.95444,
+      "target_m": [
+        1.1852386,
+        5.186994,
+        -23.786562
+      ],
+      "time_s": 5.25,
+      "vertical_fov_deg": 18.0
+    },
+    {
+      "candidate_id": 563,
+      "diameter_mm": 4.028529,
+      "diameter_px": 30.10195,
+      "eye_m": [
+        2.9655652,
+        2.840352,
+        -7.4455767
+      ],
+      "frame": 8,
+      "gate": 1.0,
+      "motion_gate": 1.0,
+      "screen_uv": [
+        0.76397395,
+        0.37385482
+      ],
+      "size_gate": 1.0,
+      "smear_diameters": 0.5418518,
+      "smear_px": 16.310797,
+      "target_m": [
+        1.05542,
+        5.14518,
+        -23.811693
+      ],
+      "time_s": 5.5833335,
+      "vertical_fov_deg": 18.697947
+    },
+    {
+      "candidate_id": 563,
+      "diameter_mm": 4.028529,
+      "diameter_px": 27.13418,
+      "eye_m": [
+        3.408473,
+        2.8412945,
+        -6.2299356
+      ],
+      "frame": 16,
+      "gate": 1.0,
+      "motion_gate": 1.0,
+      "screen_uv": [
+        0.763976,
+        0.37385583
+      ],
+      "size_gate": 1.0,
+      "smear_diameters": 0.5418518,
+      "smear_px": 14.702704,
+      "target_m": [
+        0.7081389,
+        5.033323,
+        -23.878925
+      ],
+      "time_s": 5.9166665,
+      "vertical_fov_deg": 20.700974
+    },
+    {
+      "candidate_id": 563,
+      "diameter_mm": 4.028529,
+      "diameter_px": 23.33739,
+      "eye_m": [
+        4.048042,
+        2.8426554,
+        -4.4745235
+      ],
+      "frame": 24,
+      "gate": 1.0,
+      "motion_gate": 1.0,
+      "screen_uv": [
+        0.76397616,
+        0.37385443
+      ],
+      "size_gate": 1.0,
+      "smear_diameters": 0.5418519,
+      "smear_px": 12.645409,
+      "target_m": [
+        0.20665723,
+        4.8717985,
+        -23.97601
+      ],
+      "time_s": 6.25,
+      "vertical_fov_deg": 23.977951
+    },
+    {
+      "candidate_id": 563,
+      "diameter_mm": 4.028529,
+      "diameter_px": 19.49667,
+      "eye_m": [
+        4.803591,
+        2.844263,
+        -2.4007826
+      ],
+      "frame": 32,
+      "gate": 1.0,
+      "motion_gate": 1.0,
+      "screen_uv": [
+        0.7639737,
+        0.37385434
+      ],
+      "size_gate": 1.0,
+      "smear_diameters": 0.5418518,
+      "smear_px": 10.564306,
+      "target_m": [
+        -0.38576365,
+        4.6809835,
+        -24.090698
+      ],
+      "time_s": 6.5833335,
+      "vertical_fov_deg": 28.523756
+    },
+    {
+      "candidate_id": 563,
+      "diameter_mm": 4.028529,
+      "diameter_px": 16.105303,
+      "eye_m": [
+        5.5944376,
+        2.8459454,
+        -0.23016047
+      ],
+      "frame": 40,
+      "gate": 1.0,
+      "motion_gate": 1.0,
+      "screen_uv": [
+        0.7639748,
+        0.37385577
+      ],
+      "size_gate": 1.0,
+      "smear_diameters": 0.5418519,
+      "smear_px": 8.726688,
+      "target_m": [
+        -1.0058613,
+        4.4812536,
+        -24.210743
+      ],
+      "time_s": 6.9166665,
+      "vertical_fov_deg": 34.207687
+    },
+    {
+      "candidate_id": 563,
+      "diameter_mm": 4.028529,
+      "diameter_px": 13.397784,
+      "eye_m": [
+        6.339901,
+        2.8475316,
+        1.8158985
+      ],
+      "frame": 48,
+      "gate": 1.0,
+      "motion_gate": 1.0,
+      "screen_uv": [
+        0.76397324,
+        0.37385458
+      ],
+      "size_gate": 1.0,
+      "smear_diameters": 0.5418518,
+      "smear_px": 7.259614,
+      "target_m": [
+        -1.5903742,
+        4.292985,
+        -24.323902
+      ],
+      "time_s": 7.25,
+      "vertical_fov_deg": 40.598682
+    },
+    {
+      "candidate_id": 563,
+      "diameter_mm": 4.028529,
+      "diameter_px": 11.450031,
+      "eye_m": [
+        6.9593,
+        2.8488495,
+        3.5159507
+      ],
+      "frame": 56,
+      "gate": 1.0,
+      "motion_gate": 1.0,
+      "screen_uv": [
+        0.76397437,
+        0.373855
+      ],
+      "size_gate": 1.0,
+      "smear_diameters": 0.5418518,
+      "smear_px": 6.2042203,
+      "target_m": [
+        -2.0760407,
+        4.1365547,
+        -24.417925
+      ],
+      "time_s": 7.583333,
+      "vertical_fov_deg": 46.808044
+    },
+    {
+      "candidate_id": 563,
+      "diameter_mm": 4.028529,
+      "diameter_px": 10.282874,
+      "eye_m": [
+        7.3719525,
+        2.8497276,
+        4.64855
+      ],
+      "frame": 64,
+      "gate": 1.0,
+      "motion_gate": 1.0,
+      "screen_uv": [
+        0.7639753,
+        0.37385452
+      ],
+      "size_gate": 1.0,
+      "smear_diameters": 0.5418518,
+      "smear_px": 5.571794,
+      "target_m": [
+        -2.3995986,
+        4.0323386,
+        -24.480562
+      ],
+      "time_s": 7.916667,
+      "vertical_fov_deg": 51.46338
+    },
+    {
+      "candidate_id": 563,
+      "diameter_mm": 4.028529,
+      "diameter_px": 9.939848,
+      "eye_m": [
+        7.5,
+        2.85,
+        5.0
+      ],
+      "frame": 71,
+      "gate": 1.0,
+      "motion_gate": 1.0,
+      "screen_uv": [
+        0.763975,
+        0.373855
+      ],
+      "size_gate": 1.0,
+      "smear_diameters": 0.5418518,
+      "smear_px": 5.385925,
+      "target_m": [
+        -2.5,
+        4.0,
+        -24.5
+      ],
+      "time_s": 8.208333,
+      "vertical_fov_deg": 53.0
+    }
+  ],
+  "lens": {
+    "candidate_count": 1024,
+    "enabled": true,
+    "near_max_m": 2.0,
+    "near_min_m": 0.3,
+    "only_id": 563,
+    "strength": 1.0
+  },
+  "live_renderer": "foreplay-render::precipitation::PrecipitationPass + PrecipitationLensPass",
+  "note": "The FOV and eye/target path are a deliberate cinematic preview framing, not a new physical drop, density or gameplay camera. The 45,600-drop field and hero diameter/speed sample are unchanged; the hero lens is presentation-only and camera-locked.",
+  "outputs": {
+    "contact_sheet": "contact-sheet.jpg",
+    "mp4": "macro-pullback.mp4",
+    "poster": "poster.png"
+  },
+  "resolution_px": [
+    1440,
+    900
+  ],
+  "shutter_s": 0.00025,
+  "source": "LIVE — Rainline 1440×900 Metal capture, not reference footage",
+  "time_end_s": 8.208333,
+  "time_start_s": 5.25,
+  "weather": {
+    "max_rain_particles": 48000,
+    "max_snow_particles": 72000,
+    "rain_extent_m": 36.0,
+    "rain_intensity": 0.95,
+    "shutter_s": 0.00025,
+    "snow_extent_m": 32.0,
+    "snow_intensity": 0.0,
+    "snow_near_extent_m": 5.0,
+    "snow_near_fraction": 0.08,
+    "wind_mps": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  }
+}

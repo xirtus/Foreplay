@@ -3,16 +3,46 @@
 //!
 //! See `docs/FLORA.md` for the design. Modules:
 //! - [`species`], [`grow`]: growth recipes and the tree grower.
+pub mod dynamics;
 pub mod env;
+pub mod floor;
+pub mod flowers;
+pub mod grass;
 pub mod grow;
+pub mod hornbeam;
+pub mod omm;
+pub mod patch;
+pub mod plant_lod;
 pub mod materials;
 pub mod render;
 pub mod rng;
 pub mod rocks;
 pub mod species;
-pub mod world;
+pub mod stones;
+pub mod splat;
+pub mod understory;
 pub mod viewer;
 pub mod views;
+pub mod wave_fruit;
+pub mod wave_ground;
+pub mod wave_woody;
+pub mod world;
+
+pub use dynamics::{
+    CausalEnvSample, FloraCausalResponse, FloraDynamicState, FoliageMotionOutput,
+    GPU_INSTANCE_CUTOUT_OMM, GPU_INSTANCE_LEANS, GPU_INSTANCE_MOVING_CASTER, KoopmanWind64,
+};
+pub use omm::{
+    LeafCardOmmGrid, LeafQuadOmmGpu, OmmMicroState, SoftwareOmm4State, SoftwareOmm64,
+    bake_all_species_card_omm, bake_all_species_omm, bake_alpha_card_omm, bake_leaf_shape_omm,
+    bake_software_omm_4state, bake_software_omm_64,
+};
+pub use splat::{
+    FarCanopyAggregate64, FarCanopyHierarchy, FoliageTier, LightFieldKan2KiB,
+    RelightableFloraSplat48, bake_all_species_light_field_kan, bake_tree_canopy_splats,
+    blue_noise_lod_transition, blue_noise_rank_keep, blue_noise_splat_blend,
+    intersect_relightable_splat, relight_flora_splat, select_foliage_tier,
+};
 
 use grow::TreeModel;
 
@@ -22,12 +52,23 @@ pub fn grow_all(seed: u64) -> Vec<TreeModel> {
     let mut jobs = Vec::new();
     for (si, sp) in species::ALL.iter().enumerate() {
         for v in 0..species::VARIANTS[si] {
-            jobs.push((*sp, seed.wrapping_mul(1_000_003).wrapping_add((si * 64 + v) as u64)));
+            let grown = species::VARIANTS[si] - species::YOUNG[si];
+            jobs.push((
+                if v < grown { *sp } else { species::young(sp) },
+                seed.wrapping_mul(1_000_003)
+                    .wrapping_add((si * 64 + v) as u64),
+            ));
         }
     }
     std::thread::scope(|s| {
-        let handles: Vec<_> = jobs.iter().map(|(sp, sd)| s.spawn(move || grow::grow(sp, *sd))).collect();
-        handles.into_iter().map(|h| h.join().expect("grow thread")).collect()
+        let handles: Vec<_> = jobs
+            .iter()
+            .map(|(sp, sd)| s.spawn(move || grow::grow(sp, *sd)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("grow thread"))
+            .collect()
     })
 }
 
@@ -43,7 +84,10 @@ pub fn build_world(cfg: world::WorldConfig) -> (Vec<TreeModel>, world::Forest) {
             a += 1;
         }
     }
-    let forest = match std::env::var("FLORA_SOLO").ok().and_then(|v| v.parse::<usize>().ok()) {
+    let forest = match std::env::var("FLORA_SOLO")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
         Some(a) => world::Forest::solo(cfg, archs, a),
         None => world::Forest::new(cfg, archs),
     };

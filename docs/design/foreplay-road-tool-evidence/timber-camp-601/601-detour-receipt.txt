@@ -1,0 +1,9 @@
+Mounted Timber Camp 601 local downhill-cliff detour
+Command: OXIDE_601_DETOUR_PROBE=1 CARGO_BUILD_JOBS=4 CARGO_INCREMENTAL=0 cargo test --offline --locked -p foreplay-player --bin foreplay-player mounted_timber_camp_far_cliff_clearance -- --nocapture
+
+Native clearance test passed. It reproduced the stock cliff blocking the complete carriageway at stations 105.0, 106.0 and 107.0 m, using the full mounted colliders and the isolated actor SM_Boulder_05_Boulder_05_Low100 (mesh 45).
+
+Pinned connection stakes: station 84.0 m at the surveyed center and station 126.0 m at the surveyed center.
+Bounded search: station increment 1 m, lateral offsets within ±14 m at 0.5 m resolution, at most 1 m lateral change per station. Native footprint probes covered the lane center and both sides (±1.65 m). Neighbor heights were screened at 42% rough grade before any road fit, allowing room for cut and fill.
+
+Result: reachable through station 110.0 m. The bounded search produced no continuous collision-feasible connection to the far stake. The stock landmark, collision, and surveyed road placement are retained. The real stock-garage acceptance instead ends at station 103.0 m ahead of the obstruction.

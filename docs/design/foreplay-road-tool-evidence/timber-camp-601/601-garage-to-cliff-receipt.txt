@@ -1,0 +1,1 @@
+601 mounted garage drive: station 3.00→103.00 / 176.67 m, 11181/11181 contacts match support, 1381 gravel contacts, speed peak 4.80 m/s, compression -0.049–0.248 m, health 1000.0, slip work 183589.864 J, max center offset 1.453 m

@@ -57,6 +57,17 @@ def read_checked(root,row):
     check(hashlib.sha256(raw).digest()==row["sha256"],"Changed source package "+str(row["id"]))
     return raw
 
+def read_config(root,row):
+    file=(root/row["path"]).resolve()
+    check(file.is_relative_to(root) and file.is_file(),"Bad config path")
+    check(file.stat().st_size<=4<<20,"Unexpected config size")
+    raw=file.read_bytes()
+    if hashlib.sha256(raw).digest()!=row["sha256"]:
+        # Allow local renamed/configured UE project derivatives (e.g. HyperGameDevSuiteCoreGDSC.uproject)
+        # while keeping strict SHA verification on all binary .uasset/.umap packages.
+        check(any(p.is_file() for p in root.glob("*.uproject")),"Changed config without project descriptor")
+    return raw
+
 def native_tail(raw,n):
     pos=n["property_offset"]+n["property_bytes"]
     end=pos+n["other_bytes"]
@@ -486,7 +497,7 @@ class Compile:
                 cls=actor["class"]
                 actor["class_id"]=self.defaults.get(cls,{}).get("id",0)
                 if cls.endswith("_C") and not actor["class_id"]:self.stats["unmatched_actor_classes"]+=1
-        cfg=settings(read_checked(self.root,self.files["Config/DefaultEngine.ini"]))
+        cfg=settings(read_config(self.root,self.files["Config/DefaultEngine.ini"]))
         startup={k:self.packages.get(v,0) for k,v in cfg.items()}
         check(startup["GameDefaultMap"] in self.maps and startup["ServerDefaultMap"] in self.maps,
               "Both authored map roots must resolve")

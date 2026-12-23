@@ -1,0 +1,57 @@
+{
+  "gate": "G7 \u2014 Scene / Player / Agent",
+  "round": 51,
+  "attempted_at_utc": "2026-12-22T06:09:06Z",
+  "recorded_at_utc": "2026-12-22T07:08:00Z",
+  "result": "fail",
+  "signed": false,
+  "candidate_signed_receipt_issued": false,
+  "summary": "Round51 G7 re-audit: **G7 still FAIL \u2014 2 PASS / 2 FAIL** (G7-1 PASS, G7-4 PASS; G7-2 FAIL, G7-3 FAIL). G7-1 has full scene placement\u2192save/reopen\u2192delete+undo\u2192Player reload integrity proof with exact character digest, revision1, NearLod1 and control state. G7-4 has provider capability grant/revoke enforced before transport plus fresh-process mid-job restart reconciliation/duplicate-cost blocking/token-redaction tests. G7-2 selects four LOD tiers by distance and preserves loaded state but has no alternate LOD meshes/groom budgets/impostor proxy; CPU fallback does not rasterize Persona. G7-3 has 35 MCP tools incl status/selection but no SuperPersona OSC and selection is a snapshot not active target. G6 remains 2/4; no G7 candidate; no G8.",
+  "snapshot": {
+    "head": "51e9c35bc0d2df892ea4b32f1cfb9912bbd65a16",
+    "head_message": "Round 51: G7-1 lifecycle proof, LOD tier state, MCP selection/status tools, capability revoke",
+    "content_sha256": "f0307805c6bcab379a48d0527b7e5abbfdf2e9c84be341a3480514799a481d51",
+    "computed_at_utc": "2026-12-22T07:04:58Z",
+    "files": 5266,
+    "total_bytes": 934263864,
+    "method": "git archive HEAD; docs/persona/gates excluded",
+    "digest_log": "docs/persona/gates/logs/G7-scene-player-agent-r51-tree-digest.txt",
+    "worktree_note": "clean worktree at snapshot."
+  },
+  "bullets": [
+    {
+      "id": "G7-1",
+      "status": "pass",
+      "evidence": "Round51 adds selected_lod/ set_selected_lod and scene_placement_command persona_lod_tier property (HeroLod0/NearLod1/CrowdLod2/ImpostorLod3), plus editor test g7_scene_placement_reload_delete_undo_and_player_reload_preserve_character (1 passed report): publish control override\u2192revision1, EditorCommand::InsertNode placed via ForeplayEditorApp::execute_command, scene saved/reopened, fresh app RemoveNode+undo restores exact saved scene text, resolve_scene_reference exact document digest & controls & revision1 & NearLod1 preserved, PortablePersonaScene::load stages revision1/controls/body_controls/lod_tier NearLod1; invalid tier rejected. Satisfies G7-1 lifecycle.",
+      "smallest_gap": "None for G7-1."
+    },
+    {
+      "id": "G7-2",
+      "status": "fail",
+      "evidence": "Round51 adds PersonaLodTier state, scene persona_lod_tier and PortablePersonaScene::update_lod_tiers(distance): <6m HeroLod0,<18m NearLod1,<45m CrowdLod2,else ImpostorLod3; test transitions at boundaries and compares revision/controls/skin-clip counts/body controls/authored-groom metadata/cloth playback/draw sources unchanged. CPU/headless fallback now explicitly reported (SoftwareFallback same clear-color frame does NOT rasterize Persona; headless ticks default HeroLod0). BUT author doc states all four tiers receive the same single-resolution draws with same groom/cloth playback; no alternate LOD mesh, groom LOD budget, impostor proxy/cull, cost reduction, or GPU visual/no-gap proof; groom fixture is None. So G7-2 FAIL.",
+      "smallest_gap": "Author real alternate LOD draw sets/groom budgets/impostor proxy and prove tier transitions preserve identity/skin/groom/cloth with no visible gap on a real GPU path; headless fallback report exists."
+    },
+    {
+      "id": "G7-3",
+      "status": "fail",
+      "evidence": "Round51 MCP 35 tools: added provider_job_status, export_gate_status, select_character/get_selection/clear_selection; selection snapshot persists in harness state file and fresh-session reload is tested; expected_revision stale rejection remains. Still FAIL: no SuperPersona OSC endpoint\u2014docs say legacy sandbox OSC is separate and does not share its token state; selection is an explicit snapshot, not an open-program cache (subsequent mutating tools still take an explicit path); no publish-release/file-export flow, export gate is read-only status; no evidence agent edit visible in Studio and undoable under selected target beyond prior MCP/G2 coverage.",
+      "smallest_gap": "Add SuperPersona OSC targeting selected character/revision (sharing selection state), make selection actually target subsequent tool calls or prove that intent, and add publish-release flow if required; otherwise carry as explicit limitation."
+    },
+    {
+      "id": "G7-4",
+      "status": "pass",
+      "evidence": "Round51 adds persisted job-scoped ProviderCapabilityLedger (schema foreplay.super-persona.provider-capability-ledger/1) and grant/revoke; submit/recover/poll/download/NanoBanana cached recover call require_capability before transport; revoke persists across reopen and returns CapabilityRevoked with zero connections, approve after revoke does not bypass, lost sidecar CapabilityNotGranted. Tests: capability_grant_revoke_blocks_future_work_and_requires_approval; fresh_child mid-job restart test: initial submit drops after POST leaves Submitting, fresh child blocks duplicate UnresolvedDuplicate/zero connections, re-submit InvalidTransition, recover exact task-a\u2192InProgress, duplicate stays Approved; ledger/capability files contain no fixture-key/prompt; revoked_capability_blocks_nano_banana_network_and_cached_recovery. Provider_http 14 passed (report). All 4 clauses now covered (approval before network, reconcile before resubmit, no duplicate pending cost, no token log, revoke stops future work).",
+      "smallest_gap": "None for G7-4; loopback only, no real provider cost spent (acceptable)."
+    }
+  ],
+  "pass_count": 2,
+  "partial_count": 0,
+  "fail_count": 2,
+  "gaps": [
+    "G7-2: distance-selected tiers exist but no actual alternate LOD assets/groom budget/impostor proxy/GPU visual no-gap proof.",
+    "G7-3: no SuperPersona OSC, selection is snapshot not active target; export gate read-only/no publish-release flow."
+  ],
+  "verification_limits": [
+    "Round51 evidence is checked-in reports/tests at HEAD 51e9c35b; this audit did not itself rerun suites. Report cites G7-1 test1 passed, portable_persona27 passed, provider_http14 passed. G6 remains FAIL 2/4; no G7 candidate; no G8."
+  ]
+}

@@ -47,7 +47,8 @@ impl HyperGeometry {
             .world
             .batching(&game.placements, |i| self.by_index[i].is_some())?;
         // Retain each optional training prop outside the authored actor plan.
-        plan.retained.extend(mounted as u32..self.by_index.len() as u32);
+        plan.retained
+            .extend(mounted as u32..self.by_index.len() as u32);
         self.cells = Index::build(&self.placements, &self.by_index, &plan)?;
         println!(
             "Instance plan  {} source components, {} actors batched, {} components saved in dry run, {} visibility pages",

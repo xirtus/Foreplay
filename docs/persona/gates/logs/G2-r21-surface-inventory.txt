@@ -1,0 +1,49 @@
+G2 round-21 static surface inventory (snapshot 2026-12-21T09:41:49Z)
+
+SuperPersonaCommand variants (crates/super-persona/src/program.rs):
+13 SetTitle ReplaceLook AttachCharacterDocument SetCharacterControls ClearCharacterDocument SetBodyControls ResetBodyControls ClearBodyControls PublishBodyControlsToCharacterDocument SetHumanoitMacro ResetHumanoitMacro ClearHumanoitMacro PublishHumanoitMacroToCharacterDocument
+
+SuperPersonaError variants (crates/super-persona/src/project.rs):
+Io Mhpkg Look Json Dna UnsupportedSchema MissingDnaStream DnaStreamTooLarge DnaRangeOutOfBounds StaleRevision Validation IdempotencyConflict NothingToUndo RevisionOverflow
+
+EditorCommand occurrences in Studio SuperPersona surfaces:
+crates/foreplay-editor/src/super_persona_session.rs:0
+crates/foreplay-editor/src/super_persona_preview.rs:0
+crates/foreplay-editor/src/persona_studio.rs:0
+
+SuperPersonaError taxonomy terms found in super-persona sources:
+TopologyMismatch: 0
+RightsViolation: 0
+UnsupportedCapability: 0
+UnresolvedRefs: 0
+DeterminismMismatch: 0
+JobNotApproved: 0
+
+Tests in G2 runs:
+--- docs/persona/gates/logs/G2-r21-super-persona-program-tests-20261221T0938Z.log
+START 2026-12-21T09:38:14Z
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+EXIT 0
+END 2026-12-21T09:38:15Z
+--- docs/persona/gates/logs/G2-r21-editor-super-persona-tests-20261221T0938Z.log
+START 2026-12-21T09:38:18Z
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 186 filtered out; finished in 8.20s
+EXIT 0
+END 2026-12-21T09:39:16Z
+--- docs/persona/gates/logs/G2-r21-harness-super-persona-tests-20261221T0939Z.log
+START 2026-12-21T09:39:22Z
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 86 filtered out; finished in 0.12s
+EXIT 0
+END 2026-12-21T09:40:46Z
+--- docs/persona/gates/logs/G2-r21-cross-surface-probe-20261221T0942Z.log
+START 2026-12-21T09:41:06Z
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+EXIT 0
+END 2026-12-21T09:41:34Z

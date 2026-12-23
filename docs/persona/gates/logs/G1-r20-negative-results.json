@@ -1,0 +1,83 @@
+{
+  "baseline_warnings": [
+    "groom/outfit bundle membership is inferred from the top-level Fab directory root; root-export classes identify each asset role, so the directory association remains a heuristic to verify during import",
+    "unresolved look texture override body.Body_Underwear_Mask: '/Engine/EngineResources/Black.Black' does not match any plan asset",
+    "direct head/body/face object references are unavailable (3 lookup error(s) retained); identity uses internal_collection only",
+    "collection items: 7 resolved, 9 unresolved; unresolved items are listed but never promoted to selected identities"
+  ],
+  "clean_minimal_control": {
+    "exit_code": 0,
+    "stderr": "",
+    "summary": {
+      "archive_entry_count": 2,
+      "hashes": {
+        "package_sha256": "def1424d79e40622f2664a81bf200240033c1ca19a2a8e7989a14bf06430d916"
+      },
+      "look_warnings": [],
+      "name": "MC_Tina",
+      "report": null,
+      "uasset_entry_count": 0,
+      "warnings": 4
+    },
+    "wall_s": 0.047
+  },
+  "duplicate": {
+    "exit_code": 1,
+    "stderr": "super-persona: mhpkg error: duplicate archive member path 'Dup.txt'",
+    "wall_s": 0.012
+  },
+  "malformed": {
+    "exit_code": 1,
+    "stderr": "super-persona: mhpkg error: invalid ZIP archive: no end-of-central-directory record with a matching comment length",
+    "wall_s": 0.286
+  },
+  "missing_texture": {
+    "exit_code": 0,
+    "stderr": "",
+    "summary": {
+      "archive_entry_count": 282,
+      "hashes": {
+        "body_dna_sha256": "b168d79b38c1f336b370872c5deb5c54de8bdda0a5e3a9da6bbe6366292317eb",
+        "face_dna_sha256": "a57db121564c8d7b2739f664b8dd77ddc22c87ed98b3ee964a309e521eea2fed",
+        "look_sha256": "cc794a59740d5cb3b23881578289a7c5e0c78fa3ba05108ae4c8eed3b4bd05a6",
+        "package_sha256": "952e30feacbebcb24a24e04bc375c99cb3cc6fd2dbec29cde64af6667d116279"
+      },
+      "look_warnings": [
+        "unresolved look texture override body.Body_Basecolor: '/Game/Tina/Tex/Body/Definitely_Missing_From_Archive.uasset' does not match any plan asset",
+        "unresolved look texture override body.Body_Underwear_Mask: '/Engine/EngineResources/Black.Black' does not match any plan asset"
+      ],
+      "name": "MC_Tina",
+      "report": {
+        "active_fields": [
+          "skin_settings.freckles.density"
+        ],
+        "unsupported_fields": [
+          "skin_settings.skin",
+          "skin_settings.freckles.strength",
+          "skin_settings.freckles.saturation",
+          "skin_settings.freckles.tone_shift",
+          "skin_settings.freckles.mask",
+          "skin_settings.accents",
+          "skin_settings.desired_texture_sources_resolutions",
+          "skin_settings.texture_material_overrides",
+          "eyes_settings",
+          "makeup_settings",
+          "head_model_settings",
+          "face_evaluation_settings",
+          "viewport_settings",
+          "assembly_settings",
+          "internal_collection",
+          "direct_object_references",
+          "high_res_body_textures_info",
+          "synthesized_face_textures_info",
+          "body_textures",
+          "synthesized_face_textures"
+        ]
+      },
+      "uasset_entry_count": 280,
+      "warnings": 5
+    },
+    "wall_s": 65.885
+  },
+  "missing_texture_warning": "unresolved look texture override body.Body_Basecolor: '/Game/Tina/Tex/Body/Definitely_Missing_From_Archive.uasset' does not match any plan asset"
+}

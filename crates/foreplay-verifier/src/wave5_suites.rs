@@ -36,8 +36,8 @@ use foreplay_fps::{
 };
 use foreplay_physics::skate::{SkateInput, SkateWorld, Stick2};
 use foreplay_render::meshlet::{
-    MAX_MESHLET_TRIANGLES, MAX_MESHLET_VERTICES, VIS_CLUSTER_ID_MASK, VisBuffer,
-    build_meshlet_dag, pack_vis_pixel, unpack_vis_pixel,
+    MAX_MESHLET_TRIANGLES, MAX_MESHLET_VERTICES, VIS_CLUSTER_ID_MASK, VisBuffer, build_meshlet_dag,
+    pack_vis_pixel, unpack_vis_pixel,
 };
 use foreplay_render::ntc::{
     FNTC_MLP_FP16_BYTES, FntcBlob, FntcHeader, FntcMlpWeights, WEBGPU_MIN_WORKGROUP_STORAGE_BYTES,
@@ -259,7 +259,9 @@ pub fn check_ai_utility_compensation_and_rvo_finite_velocities(
     if !consideration_values.is_empty() {
         if any_zero {
             if score != 0.0 {
-                return Err(format!("vetoed consideration produced non-zero score {score}"));
+                return Err(format!(
+                    "vetoed consideration produced non-zero score {score}"
+                ));
             }
         } else if score + 1e-9 < expected_product {
             return Err(format!(
@@ -557,7 +559,15 @@ pub fn check_fps_ballistics_energy_monotonicity_and_rollback(
     let mut persp = PerspectiveRig::new(PerspectiveMode::FppToTpp);
     let mut rig = ProceduralWeaponRig::default();
     let mut loco = TacticalLocomotion::default();
-    let mut projectiles = vec![Projectile::new(2, 0, Vec3::ZERO, Vec3::Z, speed, 35.0, energy)];
+    let mut projectiles = vec![Projectile::new(
+        2,
+        0,
+        Vec3::ZERO,
+        Vec3::Z,
+        speed,
+        35.0,
+        energy,
+    )];
     let mut feedback = Vec::new();
 
     for tick in 0..5_u64 {
@@ -580,7 +590,13 @@ pub fn check_fps_ballistics_energy_monotonicity_and_rollback(
         lin.lean_request = LeanState::Left;
         loco.tick(1.0 / 60.0, lin);
         for p in &mut projectiles {
-            let _ = solver.step_projectile(tick, p, 1.0 / 60.0, std::slice::from_ref(&obstacle), &mut []);
+            let _ = solver.step_projectile(
+                tick,
+                p,
+                1.0 / 60.0,
+                std::slice::from_ref(&obstacle),
+                &mut [],
+            );
         }
     }
 
@@ -622,7 +638,13 @@ pub fn check_fps_ballistics_energy_monotonicity_and_rollback(
     let first_end =
         FpsAgentSnapshot::capture(end_tick, &persp, &rig, &loco, &projectiles, &feedback);
 
-    snap5.restore(&mut persp, &mut rig, &mut loco, &mut projectiles, &mut feedback);
+    snap5.restore(
+        &mut persp,
+        &mut rig,
+        &mut loco,
+        &mut projectiles,
+        &mut feedback,
+    );
     if FpsAgentSnapshot::capture(5, &persp, &rig, &loco, &projectiles, &feedback).state_hash()
         != hash5
     {
@@ -773,7 +795,13 @@ pub fn check_water_shallow_grid_mass_conservation_and_non_negative_depth(
 ) -> Result<(), String> {
     let w = width.clamp(3, 12);
     let h = height.clamp(3, 12);
-    let mut grid = ShallowWaterGrid::new(w, h, cell_size.clamp(0.25, 4.0), Vec2::ZERO, initial_depth.clamp(0.0, 5.0));
+    let mut grid = ShallowWaterGrid::new(
+        w,
+        h,
+        cell_size.clamp(0.25, 4.0),
+        Vec2::ZERO,
+        initial_depth.clamp(0.0, 5.0),
+    );
 
     for z in 0..h {
         for x in 0..w {
@@ -875,7 +903,8 @@ pub fn check_ntc_bitflip_rejection_and_workgroup_budget(
     let blob = FntcBlob::new(header, weights, latent_payload.to_vec());
     let encoded = blob.encode();
 
-    let decoded = FntcBlob::decode(&encoded).map_err(|e| format!("valid blob failed decode: {e}"))?;
+    let decoded =
+        FntcBlob::decode(&encoded).map_err(|e| format!("valid blob failed decode: {e}"))?;
     if decoded.latent_payload != latent_payload {
         return Err("decoded latent_payload mismatch".into());
     }
@@ -901,7 +930,9 @@ pub fn verify_ntc_bitflip_rejection_and_workgroup_budget_suite() -> Verification
     let mut invariants_held = true;
     for i in 0..32usize {
         cases_executed += 1;
-        let payload: Vec<u8> = (0..(16 + (i % 64))).map(|b| ((b + i) & 0xFF) as u8).collect();
+        let payload: Vec<u8> = (0..(16 + (i % 64)))
+            .map(|b| ((b + i) & 0xFF) as u8)
+            .collect();
         if check_ntc_bitflip_rejection_and_workgroup_budget(
             256,
             256,
@@ -1000,7 +1031,13 @@ pub fn check_nanite_dag_monotonic_error_and_visbuffer_bijection(
             return Err("nearer depth failed to overwrite farther pixel in VisBuffer".into());
         }
         let read = vb.read_pixel(1, 1);
-        if read != Some((d_near, (cid ^ 1) & VIS_CLUSTER_ID_MASK, tri_id.wrapping_add(1))) {
+        if read
+            != Some((
+                d_near,
+                (cid ^ 1) & VIS_CLUSTER_ID_MASK,
+                tri_id.wrapping_add(1),
+            ))
+        {
             return Err("VisBuffer readback mismatch after nearer depth write".into());
         }
     }
@@ -1091,7 +1128,9 @@ pub fn check_world_director_hysteresis_and_spring_arm_non_negative(
     for _ in 0..5 {
         let rep = director.step(&obs, 1.0 / 60.0);
         if !rep.transitions.is_empty() {
-            return Err("WorldDirector thrashed tier while actor hovered in hysteresis band".into());
+            return Err(
+                "WorldDirector thrashed tier while actor hovered in hysteresis band".into(),
+            );
         }
     }
 
@@ -1114,7 +1153,10 @@ pub fn check_world_director_hysteresis_and_spring_arm_non_negative(
         |_o, _d, _max| hit_dist_opt,
     );
     if !arm.current_length.is_finite() || arm.current_length < 0.0 {
-        return Err(format!("SpringArm current_length invalid: {}", arm.current_length));
+        return Err(format!(
+            "SpringArm current_length invalid: {}",
+            arm.current_length
+        ));
     }
     if arm.current_length + 1e-5 < cfg_min || arm.current_length > cfg_des + 1e-5 {
         return Err(format!(
@@ -1181,8 +1223,8 @@ struct ParsedCrateManifest {
 }
 
 fn parse_crate_manifest(path: &Path) -> Result<ParsedCrateManifest, String> {
-    let content = fs::read_to_string(path)
-        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let content =
+        fs::read_to_string(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
 
     let mut section = String::new();
     let mut name: Option<String> = None;
@@ -1522,6 +1564,9 @@ mod tests {
     fn verify_workspace_mpl_gpl_license_boundary() {
         let count = audit_workspace_mpl_gpl_license_boundary()
             .expect("Workspace MPL-2.0 / GPL-3.0-only license boundary violated!");
-        assert!(count >= 15, "Expected >= 15 workspace crates, scanned {count}");
+        assert!(
+            count >= 15,
+            "Expected >= 15 workspace crates, scanned {count}"
+        );
     }
 }

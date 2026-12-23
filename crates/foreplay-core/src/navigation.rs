@@ -249,7 +249,10 @@ impl AStarGrid2D {
 
         impl Ord for NodeState {
             fn cmp(&self, other: &Self) -> Ordering {
-                other.f_score.partial_cmp(&self.f_score).unwrap_or(Ordering::Equal)
+                other
+                    .f_score
+                    .partial_cmp(&self.f_score)
+                    .unwrap_or(Ordering::Equal)
             }
         }
 
@@ -271,12 +274,7 @@ impl AStarGrid2D {
         });
 
         let neighbors_deltas: &[([i32; 2], f32)] = match self.diagonal_mode {
-            DiagonalMode::Never => &[
-                ([1, 0], 1.0),
-                ([-1, 0], 1.0),
-                ([0, 1], 1.0),
-                ([0, -1], 1.0),
-            ],
+            DiagonalMode::Never => &[([1, 0], 1.0), ([-1, 0], 1.0), ([0, 1], 1.0), ([0, -1], 1.0)],
             DiagonalMode::Always | DiagonalMode::OnlyIfNoObstacles => &[
                 ([1, 0], 1.0),
                 ([-1, 0], 1.0),

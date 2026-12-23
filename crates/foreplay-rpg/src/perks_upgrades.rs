@@ -56,7 +56,9 @@ pub enum PerkUpgradeError {
     },
     #[error("perk socket index {index} out of bounds (socket count: {count})")]
     SocketIndexOutOfBounds { index: usize, count: usize },
-    #[error("perk socket {index} is locked until item tier +{required_tier} (current: +{current_tier})")]
+    #[error(
+        "perk socket {index} is locked until item tier +{required_tier} (current: +{current_tier})"
+    )]
     SocketLocked {
         index: usize,
         required_tier: u32,
@@ -356,20 +358,20 @@ impl GearUpgradeTable {
         target_tier: u32,
         consecutive_failures: u32,
     ) -> Result<(u16, bool), PerkUpgradeError> {
-        let spec = self
-            .tiers
-            .get(target_tier as usize)
-            .ok_or_else(|| PerkUpgradeError::MissingUpgradeTier {
+        let spec = self.tiers.get(target_tier as usize).ok_or_else(|| {
+            PerkUpgradeError::MissingUpgradeTier {
                 item_id: self.item_id.clone(),
                 tier: target_tier,
-            })?;
+            }
+        })?;
         let guaranteed = spec
             .guaranteed_at_pity
             .is_some_and(|pity| consecutive_failures >= pity);
         if guaranteed {
             return Ok((10_000, true));
         }
-        let pity_bonus = u32::from(spec.pity_bonus_bps_per_fail).saturating_mul(consecutive_failures);
+        let pity_bonus =
+            u32::from(spec.pity_bonus_bps_per_fail).saturating_mul(consecutive_failures);
         let eff = u32::from(spec.success_chance_bps)
             .saturating_add(pity_bonus)
             .min(10_000) as u16;
@@ -598,7 +600,9 @@ impl UpgradeableItem {
         self.total_upgrade_attempts = self.total_upgrade_attempts.saturating_add(1);
         let attempt_seed = base_seed
             ^ self.instance_id.wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            ^ self.total_upgrade_attempts.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            ^ self
+                .total_upgrade_attempts
+                .wrapping_mul(0xBF58_476D_1CE4_E5B9);
         let roll_bps = (DeterministicRng::new(attempt_seed).next_u64() % 10_000) as u16;
         let succeeded = guaranteed || roll_bps < effective_bps;
 
@@ -647,12 +651,13 @@ impl UpgradeableItem {
         inventory: Option<&mut Inventory>,
     ) -> Result<Option<String>, PerkUpgradeError> {
         let socket_count = self.sockets.len();
-        let socket = self.sockets.get(socket_idx).ok_or(
-            PerkUpgradeError::SocketIndexOutOfBounds {
-                index: socket_idx,
-                count: socket_count,
-            },
-        )?;
+        let socket =
+            self.sockets
+                .get(socket_idx)
+                .ok_or(PerkUpgradeError::SocketIndexOutOfBounds {
+                    index: socket_idx,
+                    count: socket_count,
+                })?;
         if self.tier < socket.required_tier {
             return Err(PerkUpgradeError::SocketLocked {
                 index: socket_idx,
@@ -729,12 +734,13 @@ impl UpgradeableItem {
     /// Clears `socket_idx` and returns the previously engraved perk ID, if any.
     pub fn remove_perk(&mut self, socket_idx: usize) -> Result<Option<String>, PerkUpgradeError> {
         let socket_count = self.sockets.len();
-        let socket = self.sockets.get_mut(socket_idx).ok_or(
-            PerkUpgradeError::SocketIndexOutOfBounds {
-                index: socket_idx,
-                count: socket_count,
-            },
-        )?;
+        let socket =
+            self.sockets
+                .get_mut(socket_idx)
+                .ok_or(PerkUpgradeError::SocketIndexOutOfBounds {
+                    index: socket_idx,
+                    count: socket_count,
+                })?;
         Ok(socket.engraved_perk_id.take())
     }
 }
@@ -1030,7 +1036,10 @@ impl EquipmentVisualMount {
             SocketAttachmentSpec::weapon("hand_l", "thigh_l_holster"),
         );
         slot_sockets.insert(EquipSlot::Head, SocketAttachmentSpec::armor("head_socket"));
-        slot_sockets.insert(EquipSlot::Chest, SocketAttachmentSpec::armor("torso_socket"));
+        slot_sockets.insert(
+            EquipSlot::Chest,
+            SocketAttachmentSpec::armor("torso_socket"),
+        );
         slot_sockets.insert(EquipSlot::Legs, SocketAttachmentSpec::armor("legs_socket"));
         slot_sockets.insert(EquipSlot::Feet, SocketAttachmentSpec::armor("feet_socket"));
         slot_sockets.insert(
@@ -1159,7 +1168,10 @@ impl EquipmentVisualMount {
     }
 
     /// Synchronizes `last_resolved_sockets` against `equipment`, emitting socket transition diffs.
-    pub fn sync_with_equipment(&mut self, equipment: &EquipmentSlots) -> Vec<VisualSocketTransition> {
+    pub fn sync_with_equipment(
+        &mut self,
+        equipment: &EquipmentSlots,
+    ) -> Vec<VisualSocketTransition> {
         let resolved = self.resolve_attachments(equipment);
         let mut transitions = Vec::new();
         let mut next_map = BTreeMap::new();
@@ -1373,7 +1385,8 @@ mod tests {
         let mut ledger = SaveLedger::new();
         ledger.gold = 350;
 
-        let mut sword = UpgradeableItem::new(42, "spartan_sword", Some(EquipSlot::MainHand), vec![]);
+        let mut sword =
+            UpgradeableItem::new(42, "spartan_sword", Some(EquipSlot::MainHand), vec![]);
 
         // Insufficient currency is rejected atomically without consuming materials.
         let mut broke_gold = 50;
@@ -1664,8 +1677,14 @@ mod tests {
         assert!((asc.attributes.current("DefensePower").unwrap() - 44.0).abs() < 1e-6);
         assert!((asc.attributes.current("Poise").unwrap() - 25.0).abs() < 1e-6);
         assert!((asc.attributes.current("CritChance").unwrap() - 0.20).abs() < 1e-6);
-        assert!(asc.effective_tags().has_tag(&GameplayTag::new("Perk.SolarCleave")));
-        assert!(asc.effective_tags().has_tag(&GameplayTag::new("Perk.IronWard")));
+        assert!(
+            asc.effective_tags()
+                .has_tag(&GameplayTag::new("Perk.SolarCleave"))
+        );
+        assert!(
+            asc.effective_tags()
+                .has_tag(&GameplayTag::new("Perk.IronWard"))
+        );
 
         SynthesizedPerkLoadout::remove_from_asc(&mut asc, "gear:loadout");
         assert!((asc.attributes.current("AttackPower").unwrap() - 10.0).abs() < 1e-6);
@@ -1685,13 +1704,31 @@ mod tests {
 
         let mut equip = EquipmentSlots::new();
         equip
-            .equip(EquipSlot::MainHand, "spartan_sword", &mut inv, &mut asc, &cat)
+            .equip(
+                EquipSlot::MainHand,
+                "spartan_sword",
+                &mut inv,
+                &mut asc,
+                &cat,
+            )
             .unwrap();
         equip
-            .equip(EquipSlot::OffHand, "sidearm_dagger", &mut inv, &mut asc, &cat)
+            .equip(
+                EquipSlot::OffHand,
+                "sidearm_dagger",
+                &mut inv,
+                &mut asc,
+                &cat,
+            )
             .unwrap();
         equip
-            .equip(EquipSlot::Chest, "spartan_cuirass", &mut inv, &mut asc, &cat)
+            .equip(
+                EquipSlot::Chest,
+                "spartan_cuirass",
+                &mut inv,
+                &mut asc,
+                &cat,
+            )
             .unwrap();
 
         let mut mount = EquipmentVisualMount::adventurer_default();
@@ -1707,11 +1744,15 @@ mod tests {
         // Initial Sheathed state: weapons sit in holsters/scabbard, armor sits on torso_socket.
         mount.sync_with_equipment(&equip);
         assert_eq!(
-            mount.active_socket_for(EquipSlot::MainHand, &equip).as_deref(),
+            mount
+                .active_socket_for(EquipSlot::MainHand, &equip)
+                .as_deref(),
             Some("spine_back_scabbard")
         );
         assert_eq!(
-            mount.active_socket_for(EquipSlot::OffHand, &equip).as_deref(),
+            mount
+                .active_socket_for(EquipSlot::OffHand, &equip)
+                .as_deref(),
             Some("thigh_l_holster")
         );
         assert_eq!(
@@ -1751,11 +1792,15 @@ mod tests {
         assert!(!mount.are_weapons_drawn());
         assert_eq!(sheathe_transitions.len(), 2);
         assert_eq!(
-            mount.active_socket_for(EquipSlot::MainHand, &equip).as_deref(),
+            mount
+                .active_socket_for(EquipSlot::MainHand, &equip)
+                .as_deref(),
             Some("spine_back_scabbard")
         );
         assert_eq!(
-            mount.active_socket_for(EquipSlot::OffHand, &equip).as_deref(),
+            mount
+                .active_socket_for(EquipSlot::OffHand, &equip)
+                .as_deref(),
             Some("thigh_l_holster")
         );
     }

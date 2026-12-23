@@ -1,0 +1,309 @@
+{
+  "schema": "foreplay.matsynth-causal-relief-parity-fix.v1",
+  "date": "2026-12-21",
+  "mode": "ENGINE R&D",
+  "state": "fixed_measured_gain_not_parity",
+  "question": "Does replacing the certified-Lipschitz-bound AO/crest shading slope with a shared local gradient magnitude improve the 24-lobe Gaussian HoloPrism parity at identical coverage?",
+  "source_commit": "169b2b3af2ff57ea672f1e919bf006c3e1d84180",
+  "source_commit_note": "The shader change and the two tests were committed during the work in concurrent Round 38 commits (5dee9fc then e8e98ab); the capture was run after the shader build. Old sweep source_commit was 8257866. Only the shader/test changes in causal_matsynth.rs plus this new directory are authored by this task.",
+  "change": {
+    "path": "crates/foreplay-render/src/rays_house/causal_matsynth.rs",
+    "sha256": "3ddb63c963fc0bf823e14c7e1f5b2b4210da1d83107399a1b9943378987b962d",
+    "summary": [
+      "WGSL_CAUSAL_MATSYNTH_EVAL: AO and crest-horizon slope now use local_slope = max(sqrt(jet.dh_du^2 + jet.dh_dv^2), 1e-4) for both representations",
+      "slope_term = local_slope / (local_slope + 2); crest_slope = depth_def * local_slope * 0.5 (original 0.35/0.15 blend over the shared local slope)",
+      "lip_s (gaussian_slope_bound / holoprism Lipschitz) is kept for the shadow-march step and gaussian_intersect is untouched",
+      "env_amp (0.02055 vs 0.01296 m), AO coefficients and smoothstep width unchanged"
+    ],
+    "shader_lines": {
+      "WGSL_CAUSAL_MATSYNTH_EVAL": "1430-1484",
+      "local_slope": "1446",
+      "slope_term": "1447",
+      "crest_slope": "1460",
+      "shadow_march_lip_s_step": "1483"
+    },
+    "new_tests_lines": {
+      "naga_validation": "2598-2637",
+      "numeric_local_slope": "2639-2732"
+    },
+    "gaussian_intersect_untouched": "crates/foreplay-render/src/rays_house/causal_matsynth/gaussian_relief_live.wgsl:22-67"
+  },
+  "protocol": {
+    "resolution": [
+      320,
+      240
+    ],
+    "tile_size_m": 1.8,
+    "texel_grid": [
+      16,
+      16
+    ],
+    "mm_per_texel": 112.5,
+    "height_amplitude_m": 0.045,
+    "lobe_budget": 24,
+    "lobe_budget_cap": 64,
+    "island_seed": 5063543852120493643,
+    "basalt_center_world_m": [
+      -12.0,
+      3.8194058,
+      -108.0
+    ],
+    "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+    "camera": "center + 3.1*normal + 0.24*tangent, 37 deg vertical FOV, far 16.0; identical for both modes",
+    "light": "directional, toward surface = -(0.57*normal + 0.75*tangent + 0.32*bitangent).normalize(), RGB [1.0,0.91,0.79], intensity 3.4",
+    "metric": "ffmpeg 9.0.2 ssim/psnr on the sRGB PNG pair, full 320x240 and central crop 200x140 at (60,50); mean luma over the crop",
+    "coverage": "accepted_pixels = pixels where gaussian_depths hit==1; baseline 42791, fixed 42791 (identical)",
+    "reproduce": "CARGO_TARGET_DIR=/tmp/foreplay-relief-bound-target bash docs/design/matsynth-causal-relief-parity-fix-v1/run_fix.sh",
+    "metric_script": "python3 docs/design/matsynth-causal-relief-parity-fix-v1/measure_fix.py docs/design/matsynth-causal-relief-parity-fix-v1"
+  },
+  "stored_baseline": {
+    "directory": "matsynth-causal-relief-parity-sweep-v1/lobes-24",
+    "pair": {
+      "full_frame_ssim": 0.818789,
+      "full_frame_psnr_db": 17.36385,
+      "central_200x140_at_60_50_ssim": 0.740734,
+      "central_200x140_at_60_50_psnr_db": 14.689167,
+      "central_crop_mean_luma_8bit": {
+        "holoprism": 131.908,
+        "gaussian": 81.627
+      }
+    },
+    "artifacts": {
+      "fernbank_holoprism.png": "613d2197574eab8d57a13123d11e3b033f2fd5c962dc29942bc587b5850ea950",
+      "fernbank_gaussian.png": "6bbaeeb1d144634981242dac0fa4917689e44ae2bd38a7d42dfb38bb4ac4c412",
+      "fernbank_holoprism.hdr": "f50213768e9bccbfcb23b1bdc819376a80ae22c3d2eba9270b498f55e79d323a",
+      "fernbank_gaussian.hdr": "6fa8b5449aabb0ea0e070b2028c0b316a3628b5b83d9720c31fd3a5795f90a0c",
+      "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+      "gaussian_relief_receipt.json": "c00a0f051ccd2206935684a0ebe69090af8efb7286da6a780c54748e08ae5c5b"
+    },
+    "accepted_pixels": 42791,
+    "accepted_pixels_hdr_delta_over_0_002": 42654,
+    "shared_depth_changed_pixels": 42785,
+    "shared_depth_max_ndc_error": 1.1920929e-07,
+    "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+    "fit_diagnostics": {
+      "fitted_lobe_count": 24,
+      "dense_grid": 64,
+      "texel_node_height_rms_residual_m": 0.0035728822862467853,
+      "texel_node_height_max_abs_residual_m": 0.010506023,
+      "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+      "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+      "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+      "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+      "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+      "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+      "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+      "gaussian_height_bounds_m": [
+        -0.05808805857286113,
+        0.15906078408916627
+      ],
+      "gaussian_eval_env_amp_m": 0.02054567,
+      "holoprism_amplitude_m": 0.012960679,
+      "gaussian_slope_bound_uv": 2.5682456,
+      "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+      "gaussian_eval_ao_slope_term": 0.5621951,
+      "holoprism_eval_ao_slope_term": 0.07401067
+    }
+  },
+  "fixed_capture": {
+    "directory": "lobes-24",
+    "pair": {
+      "full_frame_ssim": 0.975739,
+      "full_frame_psnr_db": 36.334252,
+      "central_200x140_at_60_50_ssim": 0.946128,
+      "central_200x140_at_60_50_psnr_db": 32.673446,
+      "central_crop_mean_luma_8bit": {
+        "holoprism": 132.908,
+        "gaussian": 130.695
+      }
+    },
+    "artifacts": {
+      "fernbank_holoprism.png": "ff498e1fcb5b1ee7d0117821865a836cbc1943c7d13a9421b49e3f4b70e42035",
+      "fernbank_gaussian.png": "f05718e56acd2e5134c58dbdc9fb31b00877a2e72cfa0bb815d92231d431c819",
+      "fernbank_holoprism.hdr": "5d71c9826fa61edce6410b7112074a99834bcfb0452bf621bf80f438f08d0798",
+      "fernbank_gaussian.hdr": "86a87608cafefc2149421a64367c716690cda78037eb72a05b22b535dd4a1765",
+      "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+      "gaussian_relief_receipt.json": "ee70d229b3a225cece7e0643832a54e15d49e3d0ea489b3b5a5329dd700c047a"
+    },
+    "accepted_pixels": 42791,
+    "accepted_pixels_hdr_delta_over_0_002": 9391,
+    "shared_depth_changed_pixels": 42785,
+    "shared_depth_max_ndc_error": 1.1920929e-07,
+    "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+    "fit_diagnostics": {
+      "fitted_lobe_count": 24,
+      "dense_grid": 64,
+      "texel_node_height_rms_residual_m": 0.0035728822862467853,
+      "texel_node_height_max_abs_residual_m": 0.010506023,
+      "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+      "dense_fit_vs_holoprism_height_max_abs_m": 0.014821285,
+      "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+      "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.35546428,
+      "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+      "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+      "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.003560529055433693,
+      "gaussian_height_bounds_m": [
+        -0.05808805857286113,
+        0.15906078408916627
+      ],
+      "gaussian_eval_env_amp_m": 0.02054567,
+      "holoprism_amplitude_m": 0.012960679,
+      "gaussian_slope_bound_uv": 2.5682456,
+      "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+      "gaussian_eval_ao_slope_term": 0.5621951,
+      "holoprism_eval_ao_slope_term": 0.07401067
+    }
+  },
+  "fixed_gaussian_vs_stored_baseline_holoprism": {
+    "full_frame_ssim": 0.975654,
+    "full_frame_psnr_db": 36.456476,
+    "central_200x140_at_60_50_ssim": 0.946318,
+    "central_200x140_at_60_50_psnr_db": 32.854798,
+    "central_crop_mean_luma_8bit": {
+      "holoprism": 131.908,
+      "gaussian": 130.695
+    }
+  },
+  "fixed_holoprism_drift_vs_stored_baseline_holoprism": {
+    "full_frame_ssim": 0.998992,
+    "full_frame_psnr_db": 51.803029,
+    "central_200x140_at_60_50_ssim": 0.998286,
+    "central_200x140_at_60_50_psnr_db": 49.924743,
+    "central_crop_mean_luma_8bit": {
+      "holoprism": 131.908,
+      "gaussian": 132.908
+    }
+  },
+  "fixed_gaussian_drift_vs_stored_baseline_gaussian": {
+    "full_frame_ssim": 0.833514,
+    "full_frame_psnr_db": 17.412076,
+    "central_200x140_at_60_50_ssim": 0.774471,
+    "central_200x140_at_60_50_psnr_db": 14.812132,
+    "central_crop_mean_luma_8bit": {
+      "holoprism": 81.627,
+      "gaussian": 130.695
+    }
+  },
+  "delta_fixed_pair_minus_stored_baseline_pair": {
+    "full_frame_ssim": 0.15695,
+    "full_frame_psnr_db": 18.970402,
+    "central_200x140_at_60_50_ssim": 0.205394,
+    "central_200x140_at_60_50_psnr_db": 17.984279
+  },
+  "delta_fixed_gaussian_vs_stored_baseline_holoprism": {
+    "full_frame_ssim": 0.156865,
+    "full_frame_psnr_db": 19.092626,
+    "central_200x140_at_60_50_ssim": 0.205584,
+    "central_200x140_at_60_50_psnr_db": 18.165631
+  },
+  "fixed_lobe_budget_check": {
+    "lobes-24": {
+      "full_frame_ssim": 0.975739,
+      "full_frame_psnr_db": 36.334252,
+      "central_200x140_at_60_50_ssim": 0.946128,
+      "central_200x140_at_60_50_psnr_db": 32.673446,
+      "central_crop_mean_luma_8bit": {
+        "holoprism": 132.908,
+        "gaussian": 130.695
+      },
+      "accepted_pixels": 42791,
+      "shared_depth_max_ndc_error": 1.1920929e-07,
+      "requested_lobe_budget": 24
+    },
+    "lobes-48": {
+      "full_frame_ssim": 0.981255,
+      "full_frame_psnr_db": 38.48835,
+      "central_200x140_at_60_50_ssim": 0.957183,
+      "central_200x140_at_60_50_psnr_db": 34.506443,
+      "central_crop_mean_luma_8bit": {
+        "holoprism": 132.908,
+        "gaussian": 131.695
+      },
+      "accepted_pixels": 42742,
+      "shared_depth_max_ndc_error": 1.1920929e-07,
+      "requested_lobe_budget": 48
+    },
+    "lobes-64": {
+      "full_frame_ssim": 0.984204,
+      "full_frame_psnr_db": 40.253891,
+      "central_200x140_at_60_50_ssim": 0.965649,
+      "central_200x140_at_60_50_psnr_db": 36.592051,
+      "central_crop_mean_luma_8bit": {
+        "holoprism": 132.908,
+        "gaussian": 131.908
+      },
+      "accepted_pixels": 41727,
+      "shared_depth_max_ndc_error": 1.1920929e-07,
+      "requested_lobe_budget": 64
+    }
+  },
+  "tests": {
+    "command": "CARGO_TARGET_DIR=/tmp/foreplay-relief-bound-target cargo test -p foreplay-render --lib rays_house::causal_matsynth::tests:: -- --nocapture",
+    "result": "4 passed; 0 failed; 648 filtered out",
+    "new_tests": [
+      "causal_matsynth_eval_shaders_validate_with_and_without_gaussian_relief (Naga parse+validate, both shader assemblies)",
+      "local_slope_heuristic_is_budget_flat_while_the_certified_bound_grows (dense 32x32 procedural stone tile)"
+    ],
+    "numeric_heuristic_check": {
+      "tile": "MatsynthCausalTile::procedural_stone_fissures (not the WetBasalt capture tile)",
+      "holoprism_mean_local_slope": 0.08299,
+      "holoprism_mean_local_slope_term": 0.03945,
+      "holoprism_lipschitz_bound": 0.19855,
+      "holoprism_bound_term": 0.09031,
+      "gaussian_budget_24": {
+        "local_slope_mean": 0.14904,
+        "local_slope_term": 0.06736,
+        "bound_slope": 5.0793,
+        "bound_term": 0.71749
+      },
+      "gaussian_budget_48": {
+        "local_slope_mean": 0.15747,
+        "local_slope_term": 0.07011,
+        "bound_slope": 8.73193,
+        "bound_term": 0.81364
+      },
+      "gaussian_budget_64": {
+        "local_slope_mean": 0.16326,
+        "local_slope_term": 0.07205,
+        "bound_slope": 10.41953,
+        "bound_term": 0.83896
+      }
+    },
+    "log": "tests_causal_matsynth.log"
+  },
+  "findings": [
+    "24-lobe full-frame SSIM 0.818789 -> 0.975739, PSNR 17.363850 -> 36.334252 dB; central crop SSIM 0.740734 -> 0.946128, PSNR 14.689167 -> 32.673446 dB.",
+    "Coverage is unchanged at 42,791 accepted pixels and all geometry/depth receipt fields are identical; only shading changed (accepted HDR delta>0.002 count dropped 42,654 -> 9,391).",
+    "Fixed Gaussian vs the stored unmodified baseline HoloPrism PNG: SSIM 0.975654 full / 0.946318 crop, PSNR 36.456476 / 32.854798 dB.",
+    "Shared local slope also shifts HoloPrism slightly (SSIM 0.998992 vs stored Holo; crop mean luma 131.908 -> 132.908).",
+    "With the fix, increasing the budget now improves parity: 24/48/64 full SSIM 0.975739/0.981255/0.984204 and crop mean Gaussian luma 130.695/131.695/131.908 vs Holo 132.908; 48/64 coverage matches the old sweep exactly (42,742 / 41,727).",
+    "NOT parity: residual crop SSIM gap 0.054; fit mismatch (dense height RMS 4.414 mm, slope RMS 0.0809 per UV) and env_amp asymmetry (0.02055 vs 0.01296 m) remain."
+  ],
+  "limitations": [
+    "Not parity. One 320x240 capture, one basalt tile at 112.5 mm/texel, one camera, one light.",
+    "The shared local-slope rule changes the HoloPrism reference slightly relative to the stored baseline; both new-pair and stored-Holo comparisons are reported.",
+    "env_amp still differs by representation (Gaussian 0.02055 m vs HoloPrism 0.01296 m) and feeds depth_def; not changed by this fix.",
+    "The shadow-march step still uses the conservative lip_s (intentional); residual shadow-reach differences are possible.",
+    "The numeric unit test uses a procedural stone tile, not the WetBasalt capture tile; the capture receipt records the WetBasalt bounds (gaussian 2.5682456 vs holoprism 0.1598521).",
+    "Source HEAD moved during the work (concurrent Round 38 commits); the old sweep directory was not modified."
+  ],
+  "artifacts": {
+    "captures": "lobes-24/, lobes-48/, lobes-64/ (each: fernbank_holoprism.{png,hdr}, fernbank_gaussian.{png,hdr}, fernbank_gaussian_depth_delta.png, gaussian_relief_receipt.json, stdout.log, stderr.log)",
+    "metrics": "fix_metrics.json",
+    "readme": "README.md",
+    "measure_script": "measure_fix.py",
+    "run_script": "run_fix.sh",
+    "test_log": "tests_causal_matsynth.log",
+    "file_sha256": {
+      "README.md": "0755a17d67fcae04282d9afd91be1729517a6d485e35a1236ec9b17e91bd370c",
+      "measure_fix.py": "216300d950b82850c3b75851c69b17d2bbb15af445fa24abd4617b93c388d091",
+      "run_fix.sh": "276c698572d0f9d00be2e601b8a2fa364bc817368dec57cb21477cc3dd23b676",
+      "tests_causal_matsynth.log": "1dd64a89f555ab7c481670b5fddebd5403155c5bc07a1f9c78e77225f1b5afb2",
+      "fix_metrics.json": "469aecce820e5f784fd6d26acf0f35e269fcf5ff92e1773cd5d6e1d739ae8b42"
+    }
+  },
+  "changed_files": [
+    "crates/foreplay-render/src/rays_house/causal_matsynth.rs (WGSL_CAUSAL_MATSYNTH_EVAL local-slope AO/crest heuristic; 2 new tests)",
+    "docs/design/matsynth-causal-relief-parity-fix-v1/ (new README, manifest, scripts, metrics, tests log, lobe captures)"
+  ]
+}

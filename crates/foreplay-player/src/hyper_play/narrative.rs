@@ -82,7 +82,7 @@ struct Visit {
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Journal {
-    #[serde(default, skip_serializing_if="library::Library::empty")]
+    #[serde(default, skip_serializing_if = "library::Library::empty")]
     library: library::Library,
     visits: u32,
     active: Option<Visit>,
@@ -228,25 +228,43 @@ impl Story {
             _ => "Read information",
         })
     }
-    pub(super) fn guide_text_for_site(&self,export:i64)->Result<(&str,&str),String>{
-        let binding=self.book.bindings.get(&format!("1708/{export}")).and_then(|v|v.first()).ok_or("Guide story missing")?;
+    pub(super) fn guide_text_for_site(&self, export: i64) -> Result<(&str, &str), String> {
+        let binding = self
+            .book
+            .bindings
+            .get(&format!("1708/{export}"))
+            .and_then(|v| v.first())
+            .ok_or("Guide story missing")?;
         Ok(self.guide_text(&binding.start))
     }
-    pub(super) fn is_guide(&self, export:i64, page:&str)->bool{
-        let id=format!("1708/{export}");
-        self.sites.iter().any(|s|s.id==id) && self.book.bindings[&id].first().is_some_and(|l|l.start==page && l.role=="guide") &&
-        self.book.pages.get(page).is_some_and(|p|p.lines.len()==1)
+    pub(super) fn is_guide(&self, export: i64, page: &str) -> bool {
+        let id = format!("1708/{export}");
+        self.sites.iter().any(|s| s.id == id)
+            && self.book.bindings[&id]
+                .first()
+                .is_some_and(|l| l.start == page && l.role == "guide")
+            && self
+                .book
+                .pages
+                .get(page)
+                .is_some_and(|p| p.lines.len() == 1)
     }
-    pub(super) fn guide(&mut self,export:i64,page:&str,confirm:bool){
-        if confirm{
-            let id=format!("1708/{export}");
-            let index=self.sites.iter().position(|s|s.id==id).expect("guide validated at mount");
-            self.show(index,page.to_owned());
-        }else{self.journal.library.remember(page);}
+    pub(super) fn guide(&mut self, export: i64, page: &str, confirm: bool) {
+        if confirm {
+            let id = format!("1708/{export}");
+            let index = self
+                .sites
+                .iter()
+                .position(|s| s.id == id)
+                .expect("guide validated at mount");
+            self.show(index, page.to_owned());
+        } else {
+            self.journal.library.remember(page);
+        }
     }
-    pub(super) fn guide_text(&self,page:&str)->(&str,&str){
-        let p=&self.book.pages[page];
-        (&p.title,&p.lines[0])
+    pub(super) fn guide_text(&self, page: &str) -> (&str, &str) {
+        let p = &self.book.pages[page];
+        (&p.title, &p.lines[0])
     }
     fn show(&mut self, site: usize, id: String) {
         let p = &self.book.pages[&id];
@@ -302,16 +320,19 @@ impl PlayState {
     }
     /// Opaque mounted page, displayed line and visit. Playback or captions
     /// may observe this cursor without consuming a dialogue event.
-    pub fn narrative_line(&self)->Option<(&str,usize,u32)>{
-        let active=self.story.journal.active.as_ref()?;
-        Some((active.page.as_str(),active.line,self.story.journal.visits))
+    pub fn narrative_line(&self) -> Option<(&str, usize, u32)> {
+        let active = self.story.journal.active.as_ref()?;
+        Some((active.page.as_str(), active.line, self.story.journal.visits))
     }
     /// Mounted actor pivot for an NPC conversation. Information boards, books
     /// and ambient triggers deliberately keep the exploration camera.
-    pub fn speaking_pivot(&self)->Option<Vec3>{
-        let active=self.story.journal.active.as_ref()?;
-        let site=&self.story.sites[active.site];
-        self.story.book.bindings[&site.id].iter().any(|l|l.role=="dialogue").then_some(site.pos)
+    pub fn speaking_pivot(&self) -> Option<Vec3> {
+        let active = self.story.journal.active.as_ref()?;
+        let site = &self.story.sites[active.site];
+        self.story.book.bindings[&site.id]
+            .iter()
+            .any(|l| l.role == "dialogue")
+            .then_some(site.pos)
     }
     pub fn narrative_montage(&self) -> Option<u32> {
         self.story.book.pages[&self.story.journal.active.as_ref()?.page].montage
@@ -425,8 +446,11 @@ impl PlayState {
         }
         // In the crafting yard signs overlap the furnace. Keep Alternate
         // for the sign, but let Shift+Alternate reach the selected store.
-        if input.alternate && input.single
-            && self.near.is_some_and(|j| matches!(self.objects[j].kind, Kind::Bench(_)))
+        if input.alternate
+            && input.single
+            && self
+                .near
+                .is_some_and(|j| matches!(self.objects[j].kind, Kind::Bench(_)))
         {
             return false;
         }
@@ -477,7 +501,11 @@ impl PlayState {
                 return Err("No active delivery".into());
             }
         }
-        if self.guest_quests && events.iter().any(|(op, _, _)| matches!(op.as_str(), "Start Quest" | "Update Objective")) {
+        if self.guest_quests
+            && events
+                .iter()
+                .any(|(op, _, _)| matches!(op.as_str(), "Start Quest" | "Update Objective"))
+        {
             return Err("Ask the host to choose this quest dialogue".into());
         }
         for (op, id, n) in events {

@@ -25,7 +25,11 @@ fn site(c: &Campaign, id: i64) -> Result<Vec3, String> {
         .ok_or_else(|| format!("Missing guide site {id}"))
 }
 
-pub(super) fn approach(c: &mut Campaign, r: &mut dyn FnMut(Command), id: i64) -> Result<(), String> {
+pub(super) fn approach(
+    c: &mut Campaign,
+    r: &mut dyn FnMut(Command),
+    id: i64,
+) -> Result<(), String> {
     let target = site(c, id)?.with_y(c.player.position.y);
     walk(c, r, target, None).map_err(|e| format!("Guide {id}: {e}"))?;
     for _ in 0..210 {

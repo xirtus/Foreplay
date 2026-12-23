@@ -153,9 +153,10 @@ impl Alive {
             WeaponKind::Shotgun => 2,
             WeaponKind::Sniper => 3,
             WeaponKind::Coil => 4,
-            WeaponKind::Blade => 9,
+            WeaponKind::Blade | WeaponKind::Great => 9,
+            WeaponKind::Fists => 10,
         };
-        if w != 9 && ce.causal.iter().any(|(_, _, k)| matches!(k, super::causal::ImpulseKind::GunSmoke)) {
+        if weapon.is_gun() && ce.causal.iter().any(|(_, _, k)| matches!(k, super::causal::ImpulseKind::GunSmoke)) {
             self.bus.publish(GameplayEvent::WeaponFire { entity_id: 0, muzzle_pos: pos.to_array(), direction: [0.0, 0.0, 1.0], weapon_id: w, recoil_impulse: 1.0 });
         }
         if let Some((id, prog)) = ce.anim_action {
@@ -254,6 +255,10 @@ impl Alive {
             }
         }
 
+        if let Some((tel, whistle)) = g.train.as_mut().and_then(|t| t.sound(a.eye)) {
+            a.audio.mix.set_train(tel, whistle);
+        }
+
         // ---- cars: engines, tyres, crashes, ruts and skid marks
         a.wheel_marks.resize(g.garage.cars.len(), [Vec3::splat(f32::MAX); 4]);
         for i in 0..g.garage.cars.len() {
@@ -261,14 +266,15 @@ impl Alive {
             let d = car.pos.distance(a.eye);
             let driven = g.driving == Some(i);
             let ai = a.traffic.throttle_of(i);
-            let running = (driven || ai.is_some()) && !car.wrecked;
+            let running = (driven || ai.is_some()) && !car.wrecked && car.ride().is_none_or(|r| r.bike().cylinders() > 0);
             let throttle = if driven { input.mv.y.max(0.0) } else { ai.unwrap_or(0.0) };
             let slip = car.wheels.iter().filter(|w| w.contact).map(|w| w.skid).fold(0.0, f32::max);
             let surf = car.wheels.iter().find(|w| w.contact).map_or(Surface::Asphalt, |w| w.surface);
             if (running || car.vel.length() > 1.0) && d < 160.0 {
-                let cyl = match car.archetype {
-                    foreplay_gameplay::VehicleArchetype::VanguardMuscle => 8,
-                    foreplay_gameplay::VehicleArchetype::ApexGT => 6,
+                let cyl = match (car.ride(), car.archetype) {
+                    (Some(r), _) => r.bike().cylinders(),
+                    (_, foreplay_gameplay::VehicleArchetype::VanguardMuscle) => 8,
+                    (_, foreplay_gameplay::VehicleArchetype::ApexGT) => 6,
                     _ => 4,
                 };
                 a.audio.mix.set_engine(i as u32, EngineTelemetry { pos: car.pos, vel: car.vel, rpm: car.rpm, load: throttle, slip, speed: car.vel.length(), surface: step_surface(surf, false), cylinders: cyl, running });
@@ -295,7 +301,7 @@ impl Alive {
                 let s = step_surface(w.surface, wet_ground);
                 let last = a.wheel_marks[i][k];
                 let moved = w.contact_point.distance(last);
-                let skid = w.skid > 0.35;
+                let skid = car.tyres[k].mark > 0.35;
                 if moved > 0.22 && moved < 3.0 && (soft(s) || skid) {
                     let v = Vec2::new(car.vel.x, car.vel.z);
                     let depth = if soft(s) { if s == StepSurface::WetSand || s == StepSurface::Dirt { 0.05 } else { 0.035 } } else { 0.0 };

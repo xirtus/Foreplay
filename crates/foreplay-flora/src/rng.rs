@@ -42,7 +42,11 @@ impl Rng {
     /// Random unit vector.
     pub fn dir(&mut self) -> bevy_math::Vec3 {
         loop {
-            let v = bevy_math::Vec3::new(self.range(-1.0, 1.0), self.range(-1.0, 1.0), self.range(-1.0, 1.0));
+            let v = bevy_math::Vec3::new(
+                self.range(-1.0, 1.0),
+                self.range(-1.0, 1.0),
+                self.range(-1.0, 1.0),
+            );
             let l = v.length_squared();
             if l > 1e-4 && l <= 1.0 {
                 return v / l.sqrt();
@@ -54,7 +58,9 @@ impl Rng {
 /// Integer hash to [0, 1).
 #[must_use]
 pub fn hash2(x: i32, y: i32, seed: u32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(0x8DA6_B343) ^ (y as u32).wrapping_mul(0xD816_3841) ^ seed.wrapping_mul(0xCB1A_B31F);
+    let mut h = (x as u32).wrapping_mul(0x8DA6_B343)
+        ^ (y as u32).wrapping_mul(0xD816_3841)
+        ^ seed.wrapping_mul(0xCB1A_B31F);
     h ^= h >> 13;
     h = h.wrapping_mul(0x5BD1_E995);
     h ^= h >> 15;
@@ -83,7 +89,11 @@ pub fn fbm(x: f32, y: f32, octaves: u32, seed: u32) -> f32 {
         // rotate each octave a little to hide the grid
         let (c, sn) = (0.8_f32, 0.6_f32);
         let (rx, ry) = (x * f * c - y * f * sn, x * f * sn + y * f * c);
-        s += a * vnoise(rx + o as f32 * 17.3, ry - o as f32 * 9.1, seed.wrapping_add(o));
+        s += a * vnoise(
+            rx + o as f32 * 17.3,
+            ry - o as f32 * 9.1,
+            seed.wrapping_add(o),
+        );
         norm += a;
         a *= 0.5;
         f *= 2.03;

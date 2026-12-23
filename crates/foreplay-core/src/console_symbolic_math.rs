@@ -103,7 +103,11 @@ pub fn f16_bits_to_f32(bits: u16) -> f32 {
             sign | norm_exp | (norm_mant << 13)
         }
     } else if exp == 31 {
-        let nan_bits = if mant != 0 { 0x0040_0000 | (mant << 13) } else { 0 };
+        let nan_bits = if mant != 0 {
+            0x0040_0000 | (mant << 13)
+        } else {
+            0
+        };
         sign | 0x7F80_0000 | nan_bits
     } else {
         let out_exp = (exp + (127 - 15)) << 23;
@@ -212,7 +216,11 @@ impl ChebyshevKanEdge {
                 let fx = f(x);
                 sum += fx * ((j as f32) * theta).cos();
             }
-            let scale = if j == 0 { 1.0 / (n as f32) } else { 2.0 / (n as f32) };
+            let scale = if j == 0 {
+                1.0 / (n as f32)
+            } else {
+                2.0 / (n as f32)
+            };
             *slot = sum * scale;
         }
         Self {
@@ -446,7 +454,11 @@ fn solve_linear_system_f64(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
         for c in (i + 1)..n {
             sum -= a[i][c] * x[c];
         }
-        x[i] = if a[i][i].abs() >= 1e-14 { sum / a[i][i] } else { 0.0 };
+        x[i] = if a[i][i].abs() >= 1e-14 {
+            sum / a[i][i]
+        } else {
+            0.0
+        };
     }
     x
 }
@@ -574,8 +586,7 @@ pub fn fit_chebyshev_kan_surface(
     let mut params: [f64; 31] = [
         0.0, // bias
         // Branch 0: low-frequency + radial curvature
-        0.8, 0.2, 0.0, 0.8, -0.2, 0.0, 0.0, 0.3, 0.2, 0.1,
-        // Branch 1: diagonal sum wave
+        0.8, 0.2, 0.0, 0.8, -0.2, 0.0, 0.0, 0.3, 0.2, 0.1, // Branch 1: diagonal sum wave
         0.9, 0.0, 0.25, 0.9, 0.0, -0.25, 0.2, 0.3, -0.2, 0.2,
         // Branch 2: diagonal difference wave
         0.9, -0.2, -0.3, -0.9, 0.2, 0.3, -0.2, 0.3, 0.15, -0.2,
@@ -987,7 +998,8 @@ impl TmemTile16x16I4 {
                 .wrapping_add(seed.wrapping_mul(1_442_695_041));
             h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
             let n = ((h ^ (h >> 16)) & 0xFF) as f32 / 255.0;
-            let wave = 0.5 + 0.35 * ((x as f32) * TAU / 16.0).sin() * ((y as f32) * TAU / 16.0).cos();
+            let wave =
+                0.5 + 0.35 * ((x as f32) * TAU / 16.0).sin() * ((y as f32) * TAU / 16.0).cos();
             (0.65 * wave + 0.35 * n).clamp(0.0, 1.0)
         })
     }
@@ -1376,7 +1388,11 @@ impl KoopmanLinearizedSystem {
     pub fn evaluate_at_time(&self, t: f32) -> [f32; 4] {
         let tf = f64::from(t);
         let mut out = [0.0f64; 4];
-        for mode in self.modes.iter().take(self.mode_count.min(KOOPMAN_MAX_MODES)) {
+        for mode in self
+            .modes
+            .iter()
+            .take(self.mode_count.min(KOOPMAN_MAX_MODES))
+        {
             if !mode.active {
                 continue;
             }
@@ -1403,7 +1419,11 @@ impl KoopmanLinearizedSystem {
     #[must_use]
     pub fn evaluate_at_time_fast_f32(&self, t: f32) -> [f32; 4] {
         let mut out = [0.0f32; 4];
-        for mode in self.modes.iter().take(self.mode_count.min(KOOPMAN_MAX_MODES)) {
+        for mode in self
+            .modes
+            .iter()
+            .take(self.mode_count.min(KOOPMAN_MAX_MODES))
+        {
             if !mode.active {
                 continue;
             }
@@ -1587,7 +1607,11 @@ fn real_matrix_eigenvalues(mat: &[Vec<f64>]) -> Vec<(f64, f64)> {
                 }
             }
             for row in &mut h {
-                let dot: f64 = v.iter().enumerate().map(|(j, &vj)| row[k + 1 + j] * vj).sum();
+                let dot: f64 = v
+                    .iter()
+                    .enumerate()
+                    .map(|(j, &vj)| row[k + 1 + j] * vj)
+                    .sum();
                 for (j, &vj) in v.iter().enumerate() {
                     row[k + 1 + j] -= beta * dot * vj;
                 }
@@ -2104,8 +2128,7 @@ impl PgaMotor8 {
             e23: a.s * b.e23 + a.e23 * b.s - a.e31 * b.e12 + a.e12 * b.e31,
             e31: a.s * b.e31 + a.e23 * b.e12 + a.e31 * b.s - a.e12 * b.e23,
             e12: a.s * b.e12 - a.e23 * b.e31 + a.e31 * b.e23 + a.e12 * b.s,
-            e01: a.s * b.e01 - a.e23 * b.e0123 - a.e31 * b.e03 + a.e12 * b.e02
-                + a.e01 * b.s
+            e01: a.s * b.e01 - a.e23 * b.e0123 - a.e31 * b.e03 + a.e12 * b.e02 + a.e01 * b.s
                 - a.e02 * b.e12
                 + a.e03 * b.e31
                 - a.e0123 * b.e23,
@@ -2114,8 +2137,7 @@ impl PgaMotor8 {
                 + a.e02 * b.s
                 - a.e03 * b.e23
                 - a.e0123 * b.e31,
-            e03: a.s * b.e03 - a.e23 * b.e02 + a.e31 * b.e01 - a.e12 * b.e0123
-                - a.e01 * b.e31
+            e03: a.s * b.e03 - a.e23 * b.e02 + a.e31 * b.e01 - a.e12 * b.e0123 - a.e01 * b.e31
                 + a.e02 * b.e23
                 + a.e03 * b.s
                 - a.e0123 * b.e12,
@@ -2173,7 +2195,8 @@ impl PgaMotor8 {
     #[inline]
     #[must_use]
     pub fn normalized(self) -> Self {
-        let norm2 = self.s * self.s + self.e23 * self.e23 + self.e31 * self.e31 + self.e12 * self.e12;
+        let norm2 =
+            self.s * self.s + self.e23 * self.e23 + self.e31 * self.e31 + self.e12 * self.e12;
         if norm2 < 1e-24 {
             return Self::IDENTITY;
         }
@@ -2621,7 +2644,8 @@ mod tests {
         }
 
         let mean = field.iter().sum::<f32>() / (field.len() as f32);
-        let baseline_mse = field.iter().map(|&y| (y - mean).powi(2)).sum::<f32>() / (field.len() as f32);
+        let baseline_mse =
+            field.iter().map(|&y| (y - mean).powi(2)).sum::<f32>() / (field.len() as f32);
 
         let formula = fit_chebyshev_kan_surface(&field, w, h);
         let fitted_mse = evaluate_field_mse(&formula, &field, w, h);
@@ -2774,9 +2798,9 @@ mod tests {
         assert!(sys.mode_count >= 2);
 
         // Verify a recovered mode closely matches (true_sigma, true_omega)
-        let matched = sys.modes[..sys.mode_count].iter().any(|m| {
-            (m.sigma - true_sigma).abs() < 1e-2 && (m.omega - true_omega).abs() < 1e-2
-        });
+        let matched = sys.modes[..sys.mode_count]
+            .iter()
+            .any(|m| (m.sigma - true_sigma).abs() < 1e-2 && (m.omega - true_omega).abs() < 1e-2);
         assert!(
             matched,
             "DMD failed to recover damped oscillator ({true_sigma}, {true_omega}): {:?}",
@@ -2786,8 +2810,18 @@ mod tests {
         // Verify trajectory reconstruction & O(1) extrapolation accuracy
         for (k, snap) in snapshots.iter().enumerate() {
             let pred = sys.evaluate_at_time((k as f32) * dt);
-            assert!((pred[0] - snap[0]).abs() < 5e-3, "k={k}: pred={}, snap={}", pred[0], snap[0]);
-            assert!((pred[1] - snap[1]).abs() < 5e-3, "k={k}: pred={}, snap={}", pred[1], snap[1]);
+            assert!(
+                (pred[0] - snap[0]).abs() < 5e-3,
+                "k={k}: pred={}, snap={}",
+                pred[0],
+                snap[0]
+            );
+            assert!(
+                (pred[1] - snap[1]).abs() < 5e-3,
+                "k={k}: pred={}, snap={}",
+                pred[1],
+                snap[1]
+            );
         }
     }
 

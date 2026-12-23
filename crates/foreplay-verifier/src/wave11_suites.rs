@@ -106,8 +106,7 @@ pub fn check_mass_city_traffic_no_conflicting_greens_and_vat_64b(
         for &(event_step, approach_raw, prio, ttl, siren_active) in preempt_events {
             if event_step % total_ticks == t {
                 let veh_id = 1000 + (approach_raw as u64 % 8);
-                let mut req_4 =
-                    EmergencyPreemptionRequest::new(veh_id, approach_raw % 4, 2.0);
+                let mut req_4 = EmergencyPreemptionRequest::new(veh_id, approach_raw % 4, 2.0);
                 req_4.priority = prio.max(1);
                 req_4.ttl_ticks = ttl.clamp(1, 20);
                 req_4.siren_active = siren_active;
@@ -312,7 +311,13 @@ pub fn verify_heroic_beam_and_meteor_aoe_suite() -> VerificationReceipt {
     for i in 0..24usize {
         cases_executed += 1;
         let pattern: Vec<(bool, bool, f32)> = (0..32)
-            .map(|k| ((k + i) % 4 != 3, (k + i) % 5 == 4, 0.03 + (k % 4) as f32 * 0.04))
+            .map(|k| {
+                (
+                    (k + i) % 4 != 3,
+                    (k + i) % 5 == 4,
+                    0.03 + (k % 4) as f32 * 0.04,
+                )
+            })
             .collect();
         let fracs = vec![0.05, 0.15, 0.3, 0.5, 0.7, 0.85, 0.99];
         if check_heroic_beam_heat_bounds_and_meteor_aoe_monotonic(
@@ -479,7 +484,11 @@ pub fn check_gear_upgrade_pity_guarantee_and_perk_stack_caps(
         &registry,
         &GearAttributeMapping::default(),
     );
-    let active_count = loadout.active_perk_counts.get("rune_fury").copied().unwrap_or(0);
+    let active_count = loadout
+        .active_perk_counts
+        .get("rune_fury")
+        .copied()
+        .unwrap_or(0);
     if active_count > stack_cap {
         return Err(format!(
             "SynthesizedPerkLoadout active stacks {active_count} exceeded cap {stack_cap}"
@@ -534,7 +543,10 @@ pub fn check_mover2_time_refund_conservation_and_sync_rollback(
     rollback_inputs: &[(f32, f32, bool, bool)],
 ) -> Result<(), String> {
     let mut world = PhysicsWorldState::new();
-    world.add_static_aabb(Vec3::new(-100.0, -2.0, -100.0), Vec3::new(100.0, 0.0, 100.0));
+    world.add_static_aabb(
+        Vec3::new(-100.0, -2.0, -100.0),
+        Vec3::new(100.0, 0.0, 100.0),
+    );
 
     let feel = MoverFeelSpec::default();
     let dt = dt_s.clamp(0.012, 0.05);
@@ -578,9 +590,7 @@ pub fn check_mover2_time_refund_conservation_and_sync_rollback(
         return Err("Missing MoverEvent::Landed on mid-tick landing".into());
     };
     if !refund_ms.is_finite() || refund_ms <= 0.0 || refund_ms >= dt_ms {
-        return Err(format!(
-            "Invalid refunded_ms={refund_ms} for dt_ms={dt_ms}"
-        ));
+        return Err(format!("Invalid refunded_ms={refund_ms} for dt_ms={dt_ms}"));
     }
     if !out.total_refunded_ms.is_finite() || out.total_refunded_ms > dt_ms + 1e-3 {
         return Err(format!(
@@ -593,7 +603,11 @@ pub fn check_mover2_time_refund_conservation_and_sync_rollback(
     }
 
     // Bit-exact MoverSyncState save/restore rollback verification.
-    let mut ctrl = MoverController::new(Vec3::new(0.0, feel.capsule_radius, 0.0), MoverModeId::Walking, feel);
+    let mut ctrl = MoverController::new(
+        Vec3::new(0.0, feel.capsule_radius, 0.0),
+        MoverModeId::Walking,
+        feel,
+    );
     let snap_t0 = ctrl.snapshot_sync_state();
     let hash_t0 = snap_t0.state_hash_u64();
 
@@ -709,7 +723,11 @@ pub fn check_statetree_smartobject_mutual_exclusion_and_zonegraph(
     let obj_a = registry.register_object(&def, Vec3::ZERO, Quat::IDENTITY);
     let obj_b = registry.register_object(&def, Vec3::new(10.0, 0.0, 0.0), Quat::IDENTITY);
 
-    let prios = [ClaimPriority::Low, ClaimPriority::Normal, ClaimPriority::High];
+    let prios = [
+        ClaimPriority::Low,
+        ClaimPriority::Normal,
+        ClaimPriority::High,
+    ];
     let mut issued_handles = Vec::new();
 
     for &(op_raw, agent_raw, prio_raw, advance) in ops {
@@ -773,9 +791,7 @@ pub fn check_statetree_smartobject_mutual_exclusion_and_zonegraph(
                         } if (holder == agent || ClaimPriority::Normal <= holder_prio)
                             && !matches!(res, Err(SmartObjectError::SlotUnavailable { .. })) =>
                         {
-                            return Err(
-                                "claim_slot bypassed same-or-higher-priority holder".into(),
-                            );
+                            return Err("claim_slot bypassed same-or-higher-priority holder".into());
                         }
                         _ => {}
                     }
@@ -919,12 +935,8 @@ pub fn verify_statetree_smartobject_and_zonegraph_suite() -> VerificationReceipt
                 )
             })
             .collect();
-        if check_statetree_smartobject_mutual_exclusion_and_zonegraph(
-            1 + (i % 4),
-            &ops,
-            i % 2 == 0,
-        )
-        .is_err()
+        if check_statetree_smartobject_mutual_exclusion_and_zonegraph(1 + (i % 4), &ops, i % 2 == 0)
+            .is_err()
         {
             invariants_held = false;
         }
@@ -954,12 +966,19 @@ pub fn check_pcg_biome_weights_normalized_and_nanite_assembly_cycle_safe(
     max_hierarchy_depth: usize,
     max_total_instances: usize,
 ) -> Result<(), String> {
-    let mut resolver = BiomeTaxonomyResolver::with_default_world_presets(falloff_m.clamp(0.0, 80.0));
+    let mut resolver =
+        BiomeTaxonomyResolver::with_default_world_presets(falloff_m.clamp(0.0, 80.0));
     resolver.climate_ecotone_softness = softness.clamp(0.02, 4.0);
     resolver.max_active_biomes = max_active_biomes % 6;
 
-    resolver.add_voronoi_seed(VoronoiBiomeSeed::new("tropical_caribbean_coast", [0.0, 0.0]));
-    resolver.add_voronoi_seed(VoronoiBiomeSeed::new("volcanic_basalt_caldera", [50.0, 10.0]));
+    resolver.add_voronoi_seed(VoronoiBiomeSeed::new(
+        "tropical_caribbean_coast",
+        [0.0, 0.0],
+    ));
+    resolver.add_voronoi_seed(VoronoiBiomeSeed::new(
+        "volcanic_basalt_caldera",
+        [50.0, 10.0],
+    ));
     resolver.add_voronoi_seed(VoronoiBiomeSeed::new("alpine_forest", [-35.0, 45.0]));
 
     let results = [
@@ -973,7 +992,9 @@ pub fn check_pcg_biome_weights_normalized_and_nanite_assembly_cycle_safe(
 
     for (label, res) in results {
         if res.weights.is_empty() {
-            return Err(format!("BiomeTaxonomyResolver ({label}) returned empty weights"));
+            return Err(format!(
+                "BiomeTaxonomyResolver ({label}) returned empty weights"
+            ));
         }
         let sum = res.total_weight();
         if !sum.is_finite() || (sum - 1.0).abs() > 1e-4 {
@@ -1180,8 +1201,11 @@ pub fn check_arena_kinetic_mouse_zero_aim_assist_and_quake_airstrafe(
         return Err("MouseKeyboard modified look delta or engaged target".into());
     }
 
-    let mag = envelope.apply_bullet_magnetism(InputDeviceKind::MouseKeyboard, origin, dir, &targets);
-    if mag.deflection_deg != 0.0 || mag.target_id.is_some() || (mag.adjusted_dir - dir).length() > 1e-6
+    let mag =
+        envelope.apply_bullet_magnetism(InputDeviceKind::MouseKeyboard, origin, dir, &targets);
+    if mag.deflection_deg != 0.0
+        || mag.target_id.is_some()
+        || (mag.adjusted_dir - dir).length() > 1e-6
     {
         return Err(format!(
             "MouseKeyboard bullet magnetism deflected shot: {mag:?}"
@@ -1210,7 +1234,9 @@ pub fn check_arena_kinetic_mouse_zero_aim_assist_and_quake_airstrafe(
         dt.clamp(0.001, 0.05),
     );
     if !next.is_finite() || next.y.to_bits() != vel.y.to_bits() {
-        return Err(format!("accelerate_wishdir altered Y or produced non-finite: {next:?}"));
+        return Err(format!(
+            "accelerate_wishdir altered Y or produced non-finite: {next:?}"
+        ));
     }
     let prev_h = Vec2::new(vel.x, vel.z).length();
     let next_h = Vec2::new(next.x, next.z).length();

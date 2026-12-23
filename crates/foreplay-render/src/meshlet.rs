@@ -6,8 +6,8 @@
 
 use std::collections::BTreeMap;
 
-use bevy_math::{Mat4, Vec3, Vec4};
 use crate::pipeline::Frustum;
+use bevy_math::{Mat4, Vec3, Vec4};
 
 /// Maximum unique vertices per meshlet (DirectX 12 / Vulkan Mesh Shader hardware constraint).
 pub const MAX_MESHLET_VERTICES: usize = 64;
@@ -144,7 +144,9 @@ fn try_add_triangle(meshlet: &mut Meshlet, triangle: [u32; 3]) -> bool {
         return false;
     }
 
-    meshlet.vertices.extend_from_slice(&new_vertices[..new_count]);
+    meshlet
+        .vertices
+        .extend_from_slice(&new_vertices[..new_count]);
     meshlet.triangles.push(local);
     true
 }
@@ -443,7 +445,12 @@ impl GpuMeshletCuller {
         }
         let uniforms = GpuMeshletCullUniforms {
             planes,
-            camera_and_count: [camera_pos.x, camera_pos.y, camera_pos.z, packed.len() as f32],
+            camera_and_count: [
+                camera_pos.x,
+                camera_pos.y,
+                camera_pos.z,
+                packed.len() as f32,
+            ],
             counts: [packed.len() as u32, 0, 0, 0],
         };
 
@@ -1181,7 +1188,14 @@ impl VisBuffer {
     /// Atomically (min-depth) write `(depth_u32, cluster_id, tri_id)` at `(x, y)`.
     ///
     /// Returns `true` if the new fragment won the depth test and updated the pixel.
-    pub fn write_pixel_raw(&mut self, x: u32, y: u32, depth_u32: u32, cluster_id: u32, tri_id: u8) -> bool {
+    pub fn write_pixel_raw(
+        &mut self,
+        x: u32,
+        y: u32,
+        depth_u32: u32,
+        cluster_id: u32,
+        tri_id: u8,
+    ) -> bool {
         if x >= self.width || y >= self.height {
             return false;
         }
@@ -1441,11 +1455,7 @@ mod tests {
 
     #[test]
     fn meshlet_culling_frustum_and_cone() {
-        let positions = vec![
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-        ];
+        let positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         let indices = vec![0, 1, 2];
         let meshlets = build_meshlets(&positions, &indices);
         assert_eq!(meshlets.len(), 1);
@@ -1462,16 +1472,16 @@ mod tests {
         // Camera behind triangle (facing away)
         let behind_cam_pos = Vec3::new(0.0, 0.0, -5.0);
         let behind_visible = cull_meshlets(&meshlets, &frustum, behind_cam_pos);
-        assert_eq!(behind_visible.len(), 0, "Backfacing meshlet should be culled by normal cone");
+        assert_eq!(
+            behind_visible.len(),
+            0,
+            "Backfacing meshlet should be culled by normal cone"
+        );
     }
 
     #[test]
     fn gpu_meshlet_culler_matches_cpu_parity() {
-        let positions = vec![
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-        ];
+        let positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         let indices = vec![0, 1, 2];
         let meshlets = build_meshlets(&positions, &indices);
 
@@ -1534,12 +1544,8 @@ mod tests {
         let threshold_px = 2.0;
 
         // Close camera should refine down to fine LOD clusters
-        let near_cut = dag.select_lod_cut(
-            Vec3::new(16.0, 2.0, 16.0),
-            fov_y,
-            viewport_h,
-            threshold_px,
-        );
+        let near_cut =
+            dag.select_lod_cut(Vec3::new(16.0, 2.0, 16.0), fov_y, viewport_h, threshold_px);
         // Medium distance should select intermediate clusters
         let mid_cut = dag.select_lod_cut(
             Vec3::new(16.0, 180.0, 16.0),
@@ -1568,7 +1574,10 @@ mod tests {
             near_cut.len(),
             far_cut.len()
         );
-        assert_eq!(far_cut, dag.roots, "very distant camera should select root cluster");
+        assert_eq!(
+            far_cut, dag.roots,
+            "very distant camera should select root cluster"
+        );
     }
 
     #[test]

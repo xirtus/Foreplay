@@ -1,0 +1,16 @@
+$ vulkan-portability-no-loader: ['/tmp/foreplay-tessera-second-backend-target/release/tessera-second-backend-probe', '--out', '/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/tessera-second-backend-probe-v1/runs/vulkan-portability-no-loader', '--label', 'vulkan-portability-no-loader', '--backend', 'vulkan', '--skip-dag']
+# cwd=/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine started=2026-12-22T12:42:35Z
+# env VK_DRIVER_FILES=None
+# env VK_ICD_FILENAMES=None
+# env VK_LOADER_DRIVERS_SELECT=None
+# env DYLD_LIBRARY_PATH=None
+# env DYLD_FALLBACK_LIBRARY_PATH=None
+# env WGPU_BACKEND=None
+# env WGPU_ADAPTER_NAME=None
+
+== probe backend: vulkan
+[probe-log DEBUG wgpu_core::instance] Instance::new: failed to create Vulkan backend: InstanceError { message: "missing Vulkan entry points", source: Some(LibraryLoadFailure(DlOpen { desc: "dlopen(libvulkan.dylib, 0x0005): tried: \'libvulkan.dylib\' (no such file), \'/System/Volumes/Preboot/Cryptexes/OSlibvulkan.dylib\' (no such file), \'/usr/lib/libvulkan.dylib\' (no such file, not in dyld cache), \'libvulkan.dylib\' (no such file)" })) }
+[probe-log DEBUG wgpu_core::instance] Request adapter didn't find compatible adapters.
+wrote /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/tessera-second-backend-probe-v1/runs/vulkan-portability-no-loader/receipt.json
+
+# exit=0 elapsed_s=0.2

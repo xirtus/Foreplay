@@ -14,19 +14,23 @@ use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, RichText, ScrollArea, Sense,
     Stroke, StrokeKind, TextEdit, Ui, Vec2,
 };
+use foreplay_atlas::arbor_canvas::{
+    compile_arbor_canvas_to_commands, compile_arbor_canvas_to_commands_in_scene,
+};
 use foreplay_atlas::foreplay_canvas::{
     CameraPose3D, CanvasAgentAction, CanvasCard, CanvasCardId, CanvasCardKind, CanvasError,
     CanvasLink, CanvasLinkId, CanvasWorkspace, GeneratedAssetKind, SpatialPin3D, SpatialPinId,
     ViewportPassKind, canvas_mcp_tool_catalog,
 };
-use foreplay_ir::IrScene;
+use foreplay_ir::{EditorCommand, IrScene};
 
 use crate::theme::{
-    CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_EMERALD_THREEJS, CHROMA_GOLD_POLYAMOUR,
-    CHROMA_MAGENTA_AI, CHROMA_MINT_UI, CHROMA_VIOLET_ANIM, COLOR_ACCENT_BLUE, COLOR_BORDER,
-    COLOR_ERROR_RED, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED, COLOR_WARN_YELLOW, SEXOS_GLASS_CARD,
-    STUDIO_OBSIDIAN_ACCENT, STUDIO_OBSIDIAN_BORDER, STUDIO_OBSIDIAN_CANVAS, STUDIO_OBSIDIAN_CARD,
-    STUDIO_OBSIDIAN_PANEL, STUDIO_OBSIDIAN_TEXT_MUTED, STUDIO_OBSIDIAN_TEXT_NORMAL,
+    CHROMA_AMBER_AUDIO, CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_EMERALD_THREEJS,
+    CHROMA_GOLD_POLYAMOUR, CHROMA_MAGENTA_AI, CHROMA_MINT_UI, CHROMA_VIOLET_ANIM,
+    COLOR_ACCENT_BLUE, COLOR_BORDER, COLOR_ERROR_RED, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED,
+    COLOR_WARN_YELLOW, SEXOS_GLASS_CARD, STUDIO_OBSIDIAN_ACCENT, STUDIO_OBSIDIAN_BORDER,
+    STUDIO_OBSIDIAN_CANVAS, STUDIO_OBSIDIAN_CARD, STUDIO_OBSIDIAN_PANEL,
+    STUDIO_OBSIDIAN_TEXT_MUTED, STUDIO_OBSIDIAN_TEXT_NORMAL,
 };
 
 /// Hard progressive-disclosure cap on primary liquid-glass toolshelf pills.
@@ -270,7 +274,10 @@ impl CanvasDockState {
 
     /// Places the currently selected `GeneratedAsset` card (or creates and places a new generated prop card)
     /// into `scene` via an atomic, 1-click-undoable `CanvasTransaction`.
-    pub fn place_prop_in_scene(&mut self, scene: &mut IrScene) -> Result<CanvasCardId, CanvasError> {
+    pub fn place_prop_in_scene(
+        &mut self,
+        scene: &mut IrScene,
+    ) -> Result<CanvasCardId, CanvasError> {
         let board_id = self.workspace.active_board_id;
         let selected_generated = self.selected_card.and_then(|raw_id| {
             let cid = CanvasCardId(raw_id);
@@ -408,6 +415,42 @@ impl CanvasDockState {
                 Ok(false)
             }
         }
+    }
+
+    /// Compiles the active `CanvasBoard`'s Arbor cards (`ArborGenome`, `StandBiomeGraph`,
+    /// `NiagaraModuleGraph`, `GenesisEpochTimeline`, `PhotoToDnaExtract`) into a deterministic
+    /// `EditorCommand::Batch`.
+    pub fn compile_arbor_commands(&self, scene: &IrScene) -> Result<EditorCommand, CanvasError> {
+        let board = self
+            .workspace
+            .active_board()
+            .ok_or_else(|| CanvasError::IrFailed("no active CanvasBoard".into()))?;
+        if scene.nodes.is_empty() {
+            compile_arbor_canvas_to_commands(board)
+        } else {
+            compile_arbor_canvas_to_commands_in_scene(board, scene, None)
+        }
+    }
+
+    /// Compiles the active `CanvasBoard` via `arbor_canvas` and applies the resulting
+    /// `EditorCommand::Batch` to `scene`, returning the number of emitted sub-commands.
+    pub fn compile_and_apply_arbor_to_scene(
+        &mut self,
+        scene: &mut IrScene,
+    ) -> Result<usize, CanvasError> {
+        let cmd = self.compile_arbor_commands(scene)?;
+        let count = match &cmd {
+            EditorCommand::Batch { commands, .. } => commands.len(),
+            _ => 1,
+        };
+        cmd.apply(scene)
+            .map_err(|e| CanvasError::IrFailed(e.to_string()))?;
+        self.status_toast = Some(format!(
+            "Compiled Arbor Canvas -> EditorCommand::Batch ({count} cmds, {} nodes in '{}')",
+            scene.nodes.len(),
+            scene.name
+        ));
+        Ok(count)
     }
 }
 
@@ -632,10 +675,7 @@ fn draw_toolshelf_header(ui: &mut Ui, state: &mut CanvasDockState, scene: &mut I
                 state.zoom = 1.0;
                 state.pan = [0.0, 0.0];
             }
-            ui.colored_label(
-                COLOR_TEXT_MUTED,
-                format!("Zoom {:.0}%", state.zoom * 100.0),
-            );
+            ui.colored_label(COLOR_TEXT_MUTED, format!("Zoom {:.0}%", state.zoom * 100.0));
         });
     });
 
@@ -841,7 +881,8 @@ fn draw_node_graph_canvas(ui: &mut Ui, state: &mut CanvasDockState) {
 
         // Header bar with semantic chroma accent stripe
         let header_h = 26.0 * zoom;
-        let header_rect = Rect::from_min_size(card_rect.min, Vec2::new(card_rect.width(), header_h));
+        let header_rect =
+            Rect::from_min_size(card_rect.min, Vec2::new(card_rect.width(), header_h));
         painter.rect_filled(
             header_rect,
             CornerRadius {
@@ -884,10 +925,7 @@ fn draw_node_graph_canvas(ui: &mut Ui, state: &mut CanvasDockState) {
         );
 
         painter.text(
-            Pos2::new(
-                card_rect.min.x + 10.0 * zoom,
-                card_rect.max.y - 16.0 * zoom,
-            ),
+            Pos2::new(card_rect.min.x + 10.0 * zoom, card_rect.max.y - 16.0 * zoom),
             Align2::LEFT_TOP,
             format!("Card #{} · rev {}", card.id.0, card.provenance.revision),
             FontId::proportional((9.5 * zoom).clamp(7.5, 13.0)),
@@ -962,11 +1000,26 @@ fn draw_side_inspector(ui: &mut Ui, state: &mut CanvasDockState, scene: &mut IrS
                     }
                     ui.separator();
                     ui.label(card_kind_summary(&card.kind));
+                    draw_arbor_card_inspector_fields(ui, &card.kind);
 
                     if matches!(card.kind, CanvasCardKind::GeneratedAsset { .. }) {
                         ui.add_space(4.0);
                         if ui.button("Place Selected Prop in IrScene").clicked()
                             && let Err(err) = state.place_prop_in_scene(scene)
+                        {
+                            state.status_toast = Some(format!("Error: {err}"));
+                        }
+                    }
+
+                    if is_arbor_card_kind(&card.kind) {
+                        ui.add_space(4.0);
+                        if ui
+                            .button("Compile Arbor -> EditorCommand")
+                            .on_hover_text(
+                                "Compile Arbor Canvas DAG into EditorCommand::Batch and apply to IrScene",
+                            )
+                            .clicked()
+                            && let Err(err) = state.compile_and_apply_arbor_to_scene(scene)
                         {
                             state.status_toast = Some(format!("Error: {err}"));
                         }
@@ -977,6 +1030,23 @@ fn draw_side_inspector(ui: &mut Ui, state: &mut CanvasDockState, scene: &mut IrS
                 STUDIO_OBSIDIAN_TEXT_MUTED,
                 "Click a card on the canvas to inspect its payload and provenance.",
             );
+        }
+
+        let has_arbor_cards = state.workspace.active_board().is_some_and(|b| {
+            b.cards.values().any(|c| is_arbor_card_kind(&c.kind))
+        });
+        if has_arbor_cards {
+            ui.add_space(4.0);
+            if ui
+                .button("Compile Board Arbor DAG -> EditorCommand")
+                .on_hover_text(
+                    "Compile all Arbor cards on the active board via compile_arbor_canvas_to_commands",
+                )
+                .clicked()
+                && let Err(err) = state.compile_and_apply_arbor_to_scene(scene)
+            {
+                state.status_toast = Some(format!("Error: {err}"));
+            }
         }
 
         ui.separator();
@@ -1076,6 +1146,162 @@ fn draw_canvas_grid(painter: &egui::Painter, rect: Rect, pan: [f32; 2], zoom: f3
     }
 }
 
+fn is_arbor_card_kind(kind: &CanvasCardKind) -> bool {
+    matches!(
+        kind,
+        CanvasCardKind::ArborGenome { .. }
+            | CanvasCardKind::StandBiomeGraph { .. }
+            | CanvasCardKind::NiagaraModuleGraph { .. }
+            | CanvasCardKind::GenesisEpochTimeline { .. }
+            | CanvasCardKind::PhotoToDnaExtract { .. }
+    )
+}
+
+fn draw_arbor_card_inspector_fields(ui: &mut Ui, kind: &CanvasCardKind) {
+    match kind {
+        CanvasCardKind::ArborGenome {
+            species_id,
+            seed,
+            genome_uri,
+            crown_shyness,
+            apical_dominance,
+            phototropism,
+            max_age_years,
+            parameters,
+        } => {
+            ui.add_space(4.0);
+            ui.colored_label(
+                STUDIO_OBSIDIAN_TEXT_MUTED,
+                format!("Species: {species_id} (seed {seed})"),
+            );
+            ui.colored_label(
+                STUDIO_OBSIDIAN_TEXT_MUTED,
+                format!("Genome URI: {genome_uri}"),
+            );
+            ui.colored_label(
+                STUDIO_OBSIDIAN_TEXT_MUTED,
+                format!(
+                    "Shyness: {crown_shyness:.2} | Apical: {apical_dominance:.2} | Photo: {phototropism:.2} | Max Age: {max_age_years:.0}y"
+                ),
+            );
+            if !parameters.is_empty() {
+                ui.colored_label(
+                    COLOR_TEXT_MUTED,
+                    format!("Parameters: {} overrides", parameters.len()),
+                );
+            }
+        }
+        CanvasCardKind::StandBiomeGraph {
+            biome_id,
+            sector_bounds_min,
+            sector_bounds_max,
+            density_per_ha,
+            canopy_layers,
+            soil_moisture,
+            slope_limit_deg,
+        } => {
+            ui.add_space(4.0);
+            ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, format!("Biome: {biome_id}"));
+            ui.colored_label(
+                STUDIO_OBSIDIAN_TEXT_MUTED,
+                format!(
+                    "Bounds: [{:.0},{:.0},{:.0}]..[{:.0},{:.0},{:.0}]",
+                    sector_bounds_min[0],
+                    sector_bounds_min[1],
+                    sector_bounds_min[2],
+                    sector_bounds_max[0],
+                    sector_bounds_max[1],
+                    sector_bounds_max[2],
+                ),
+            );
+            ui.colored_label(
+                STUDIO_OBSIDIAN_TEXT_MUTED,
+                format!(
+                    "Density: {density_per_ha:.1}/ha | Layers: {canopy_layers} | Moisture: {soil_moisture:.2} | Slope <= {slope_limit_deg:.1}°"
+                ),
+            );
+        }
+        CanvasCardKind::NiagaraModuleGraph {
+            emitter_name,
+            module_stage,
+            wind_velocity,
+            turbulence_strength,
+            grid_resolution,
+            bytecode_hash,
+        } => {
+            ui.add_space(4.0);
+            ui.colored_label(
+                STUDIO_OBSIDIAN_TEXT_MUTED,
+                format!("Emitter: {emitter_name} ({module_stage})"),
+            );
+            ui.colored_label(
+                STUDIO_OBSIDIAN_TEXT_MUTED,
+                format!(
+                    "Wind: [{:.1}, {:.1}, {:.1}] m/s | Turb: {turbulence_strength:.2}",
+                    wind_velocity[0], wind_velocity[1], wind_velocity[2]
+                ),
+            );
+            ui.colored_label(
+                COLOR_TEXT_MUTED,
+                format!(
+                    "Grid: {}x{}x{} | Bytecode: 0x{bytecode_hash:016x}",
+                    grid_resolution[0], grid_resolution[1], grid_resolution[2]
+                ),
+            );
+        }
+        CanvasCardKind::GenesisEpochTimeline {
+            epoch_label,
+            epoch_years,
+            climate_moisture,
+            fire_disturbance_rate,
+            pinned,
+            target_stand_node,
+        } => {
+            ui.add_space(4.0);
+            ui.colored_label(
+                STUDIO_OBSIDIAN_TEXT_MUTED,
+                format!("Epoch: {epoch_label} ({epoch_years:.0} yrs) | Pinned: {pinned}"),
+            );
+            ui.colored_label(
+                STUDIO_OBSIDIAN_TEXT_MUTED,
+                format!("Moisture: {climate_moisture:.2} | Fire Rate: {fire_disturbance_rate:.3}"),
+            );
+            if let Some(nid) = target_stand_node {
+                ui.colored_label(
+                    COLOR_TEXT_MUTED,
+                    format!("Target Stand: IrNode({}:{})", nid.index, nid.generation),
+                );
+            }
+        }
+        CanvasCardKind::PhotoToDnaExtract {
+            source_image_card,
+            sam_mask_model,
+            depth_model,
+            extracted_species,
+            confidence,
+            recipe_uri,
+        } => {
+            ui.add_space(4.0);
+            ui.colored_label(
+                STUDIO_OBSIDIAN_TEXT_MUTED,
+                format!(
+                    "Extracted: {extracted_species} ({:.1}% conf)",
+                    confidence * 100.0
+                ),
+            );
+            ui.colored_label(
+                STUDIO_OBSIDIAN_TEXT_MUTED,
+                format!("SAM: {sam_mask_model} | Depth: {depth_model}"),
+            );
+            ui.colored_label(COLOR_TEXT_MUTED, format!("Recipe: {recipe_uri}"));
+            if let Some(src) = source_image_card {
+                ui.colored_label(COLOR_TEXT_MUTED, format!("Source Card: #{}", src.0));
+            }
+        }
+        _ => {}
+    }
+}
+
 fn card_kind_accent(kind: &CanvasCardKind) -> Color32 {
     match kind {
         CanvasCardKind::Prompt { .. } => CHROMA_MAGENTA_AI,
@@ -1085,6 +1311,11 @@ fn card_kind_accent(kind: &CanvasCardKind) -> Color32 {
         CanvasCardKind::GeneratedAsset { .. } => CHROMA_EMERALD_THREEJS,
         CanvasCardKind::PcgRule { .. } => CHROMA_MINT_UI,
         CanvasCardKind::AgentTask { .. } => CHROMA_VIOLET_ANIM,
+        CanvasCardKind::ArborGenome { .. } => CHROMA_EMERALD_THREEJS,
+        CanvasCardKind::StandBiomeGraph { .. } => CHROMA_MINT_UI,
+        CanvasCardKind::NiagaraModuleGraph { .. } => CHROMA_CYAN_2D,
+        CanvasCardKind::GenesisEpochTimeline { .. } => CHROMA_AMBER_AUDIO,
+        CanvasCardKind::PhotoToDnaExtract { .. } => CHROMA_MAGENTA_AI,
     }
 }
 
@@ -1097,6 +1328,11 @@ fn card_kind_badge(kind: &CanvasCardKind) -> &'static str {
         CanvasCardKind::GeneratedAsset { .. } => "GENERATED ASSET",
         CanvasCardKind::PcgRule { .. } => "PCG RULE",
         CanvasCardKind::AgentTask { .. } => "AGENT TASK",
+        CanvasCardKind::ArborGenome { .. } => "ARBOR GENOME",
+        CanvasCardKind::StandBiomeGraph { .. } => "STAND BIOME GRAPH",
+        CanvasCardKind::NiagaraModuleGraph { .. } => "NIAGARA MODULE GRAPH",
+        CanvasCardKind::GenesisEpochTimeline { .. } => "GENESIS EPOCH TIMELINE",
+        CanvasCardKind::PhotoToDnaExtract { .. } => "PHOTO-TO-DNA EXTRACT",
     }
 }
 
@@ -1108,10 +1344,20 @@ fn card_kind_summary(kind: &CanvasCardKind) -> String {
             width,
             height,
             ..
-        } => format!("{}x{} · {}", width, height, truncate_summary(asset_path, 22)),
+        } => format!(
+            "{}x{} · {}",
+            width,
+            height,
+            truncate_summary(asset_path, 22)
+        ),
         CanvasCardKind::ViewportCapture {
             pass, resolution, ..
-        } => format!("{} pass · {}x{}", pass.as_str(), resolution[0], resolution[1]),
+        } => format!(
+            "{} pass · {}x{}",
+            pass.as_str(),
+            resolution[0],
+            resolution[1]
+        ),
         CanvasCardKind::SpatialAnnotation {
             label,
             mask_radius_m,
@@ -1122,7 +1368,12 @@ fn card_kind_summary(kind: &CanvasCardKind) -> String {
             placed_node_id,
             ..
         } => match placed_node_id {
-            Some(nid) => format!("{} · IrNode({}:{})", asset_kind.as_str(), nid.index, nid.generation),
+            Some(nid) => format!(
+                "{} · IrNode({}:{})",
+                asset_kind.as_str(),
+                nid.index,
+                nid.generation
+            ),
             None => format!("{} · unplaced", asset_kind.as_str()),
         },
         CanvasCardKind::PcgRule {
@@ -1131,6 +1382,59 @@ fn card_kind_summary(kind: &CanvasCardKind) -> String {
         CanvasCardKind::AgentTask {
             agent_role, status, ..
         } => format!("{} · {}", truncate_summary(agent_role, 18), status.as_str()),
+        CanvasCardKind::ArborGenome {
+            species_id,
+            seed,
+            max_age_years,
+            ..
+        } => format!(
+            "{} · #{} ({:.0}y)",
+            truncate_summary(species_id, 18),
+            seed % 10_000,
+            max_age_years
+        ),
+        CanvasCardKind::StandBiomeGraph {
+            biome_id,
+            density_per_ha,
+            canopy_layers,
+            ..
+        } => format!(
+            "{} · {:.0}/ha · {}L",
+            truncate_summary(biome_id, 16),
+            density_per_ha,
+            canopy_layers
+        ),
+        CanvasCardKind::NiagaraModuleGraph {
+            emitter_name,
+            module_stage,
+            turbulence_strength,
+            ..
+        } => format!(
+            "{} [{}] · t={:.2}",
+            truncate_summary(emitter_name, 14),
+            truncate_summary(module_stage, 10),
+            turbulence_strength
+        ),
+        CanvasCardKind::GenesisEpochTimeline {
+            epoch_label,
+            epoch_years,
+            pinned,
+            ..
+        } => format!(
+            "{} ({:.0}y){}",
+            truncate_summary(epoch_label, 18),
+            epoch_years,
+            if *pinned { " ★" } else { "" }
+        ),
+        CanvasCardKind::PhotoToDnaExtract {
+            extracted_species,
+            confidence,
+            ..
+        } => format!(
+            "{} ({:.0}%)",
+            truncate_summary(extracted_species, 20),
+            confidence * 100.0
+        ),
     }
 }
 
@@ -1249,5 +1553,109 @@ mod tests {
 
         // Render after redo to ensure UI stays consistent.
         let _ = run_dock_headless(&mut state, &mut scene);
+    }
+
+    #[test]
+    fn canvas_dock_renders_and_compiles_five_arbor_card_kinds() {
+        let mut state = CanvasDockState::default();
+        let mut scene = IrScene::new("ArborCanvasDockScene");
+        let board_id = state.workspace.active_board_id;
+
+        let cards = [
+            (
+                101,
+                "Oak Genome",
+                [40.0, 40.0],
+                CanvasCardKind::ArborGenome {
+                    species_id: "urban_street_oak".into(),
+                    seed: 42059,
+                    genome_uri: "arbor://genomes/oak.json".into(),
+                    crown_shyness: 0.72,
+                    apical_dominance: 0.65,
+                    phototropism: 0.45,
+                    max_age_years: 120.0,
+                    parameters: BTreeMap::new(),
+                },
+            ),
+            (
+                102,
+                "Ravine Stand",
+                [340.0, 40.0],
+                CanvasCardKind::StandBiomeGraph {
+                    biome_id: "temperate_ravine".into(),
+                    sector_bounds_min: [-32.0, 0.0, -32.0],
+                    sector_bounds_max: [32.0, 40.0, 32.0],
+                    density_per_ha: 240.0,
+                    canopy_layers: 3,
+                    soil_moisture: 0.68,
+                    slope_limit_deg: 38.0,
+                },
+            ),
+            (
+                103,
+                "Falling Leaves",
+                [640.0, 40.0],
+                CanvasCardKind::NiagaraModuleGraph {
+                    emitter_name: "NS_Leaves_Falling_Frustum_01".into(),
+                    module_stage: "ParticleUpdate".into(),
+                    wind_velocity: [3.2, 0.1, 1.4],
+                    turbulence_strength: 0.42,
+                    grid_resolution: [64, 32, 64],
+                    bytecode_hash: 0x1234_5678_9abc_def0,
+                },
+            ),
+            (
+                104,
+                "Century Epoch",
+                [40.0, 260.0],
+                CanvasCardKind::GenesisEpochTimeline {
+                    epoch_label: "100-Yr Climax".into(),
+                    epoch_years: 100.0,
+                    climate_moisture: 0.74,
+                    fire_disturbance_rate: 0.02,
+                    pinned: true,
+                    target_stand_node: None,
+                },
+            ),
+            (
+                105,
+                "Photo DNA",
+                [340.0, 260.0],
+                CanvasCardKind::PhotoToDnaExtract {
+                    source_image_card: None,
+                    sam_mask_model: "sam-2.1-onnx".into(),
+                    depth_model: "depth-anything-3-onnx".into(),
+                    extracted_species: "Hornbeam".into(),
+                    confidence: 0.94,
+                    recipe_uri: "arbor://recipes/hornbeam.json".into(),
+                },
+            ),
+        ];
+
+        for (id, title, pos, kind) in cards {
+            let card = CanvasCard::new(CanvasCardId(id), title, pos, kind);
+            let tx = state
+                .workspace
+                .plan_transaction(
+                    format!("Add {title}"),
+                    &[CanvasAgentAction::AddCard { board_id, card }],
+                    None,
+                )
+                .expect("plan arbor card");
+            state
+                .workspace
+                .commit_transaction(tx, None)
+                .expect("commit arbor card");
+        }
+        state.selected_card = Some(101);
+
+        let out = run_dock_headless(&mut state, &mut scene);
+        assert!(!out.shapes.is_empty());
+
+        let emitted = state
+            .compile_and_apply_arbor_to_scene(&mut scene)
+            .expect("compile arbor canvas to EditorCommand::Batch");
+        assert!(emitted >= 5);
+        assert!(scene.nodes.len() >= 5);
     }
 }

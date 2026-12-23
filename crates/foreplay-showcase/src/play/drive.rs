@@ -11,10 +11,13 @@
 //! island gets Andreas's own cars instead: [`fit`] fits the rig to each GLB,
 //! [`skin`] draws the imported body (crushed, panels detaching, glass
 //! cracking and shattering into [`GlassShard`]s) on the live rig.
+//!
+//! [`parts`] brings the cars that are made of all their real parts.
 
 pub mod fit;
 pub mod glb;
 mod meshopt;
+pub mod parts;
 pub mod react;
 pub mod skin;
 
@@ -85,6 +88,10 @@ pub struct Garage {
     cache: Mutex<HashMap<CacheKey, (Arc<PartMesh>, Arc<Mesh>)>>,
     /// Imported body per car (`None` = procedural rig body).
     skins: Mutex<Vec<Option<CarSkin>>>,
+    /// Meshes of the cars made of parts, by car index.
+    parts: Mutex<HashMap<usize, parts::PartsSkin>>,
+    /// Such cars that are still being worked out.
+    coming: Option<parts::Coming>,
     /// Shattered glass tumbling on the ground.
     pub shards: Vec<GlassShard>,
     /// AI drivers' inputs by car index (`traffic.rs`); the other cars the
@@ -129,7 +136,7 @@ impl Garage {
     /// An empty garage (add cars with [`Garage::push`]).
     #[must_use]
     pub fn new() -> Self {
-        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), shards: Vec::new(), autopilot: HashMap::new() }
+        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), parts: Mutex::default(), coming: None, shards: Vec::new(), autopilot: HashMap::new() }
     }
 
     pub fn push(&mut self, car: Vehicle, livery: [f32; 4]) -> usize {
@@ -354,6 +361,10 @@ impl Garage {
         let count = self.cars.len();
         for i in 0..count {
             let p = a + f * (4.0 + i as f32 * 3.6);
+            if let Some(s) = self.cars[i].shell() {
+                self.cars[i] = Vehicle::from_parts(s.pattern().clone(), p, yaw, world);
+                continue;
+            }
             let fresh = Vehicle::with_spec(self.cars[i].archetype, self.cars[i].spec, p, yaw, world);
             self.cars[i].pos = fresh.pos;
             self.cars[i].rot = fresh.rot;
@@ -394,11 +405,58 @@ impl Garage {
         Some(Vec3::new(d.x, world.height(d.x, d.z), d.z))
     }
 
+    /// Capture set-up: the first two cars on the straightest stretch of the coast road, one going
+    /// `kmh` and the other turning across in front of it at 40. Returns where to stand at the
+    /// roadside to see it, and which way to face.
+    pub fn clash_course(&mut self, lay: &Layout, world: &dyn WorldQuery, kmh: f32) -> Option<(Vec3, Vec3)> {
+        const LONG: f32 = 90.0;
+        let ring = lay.roads.iter().filter(|r| matches!(r.kind, RoadKind::Asphalt)).max_by_key(|r| r.pts.len())?;
+        let (pts, n) = (&ring.pts, ring.pts.len());
+        let far = |k: usize| {
+            let mut run = 0.0;
+            (1..n).find(|&j| {
+                run += pts[(k + j - 1) % n].distance(pts[(k + j) % n]);
+                run > LONG
+            })
+        };
+        // how far the road strays from a straight line, sideways and up
+        let strays = |k: usize| {
+            let j = far(k)?;
+            let (a, b) = (pts[k], pts[(k + j) % n]);
+            let along = (b - a).normalize_or_zero();
+            let most = (0..=j).map(|m| pts[(k + m) % n] - a).map(|v| (v - along * v.dot(along)).length()).fold(0.0, f32::max);
+            Some((k, j, most + 20.0 * along.y.abs()))
+        };
+        let (k, j, _) = (0..n).filter_map(strays).min_by(|a, b| a.2.total_cmp(&b.2))?;
+        let (a, b) = (pts[k], pts[(k + j) % n]);
+        let f = Vec3::new(b.x - a.x, 0.0, b.z - a.z).normalize();
+        let (yaw, across) = (f.x.atan2(f.z), Vec3::new(f.z, 0.0, -f.x));
+        let half = self.cars.first()?.spec.half_extents[2];
+        // both are this far (s) from where they meet
+        let before = 0.5;
+        let meet = a + f * (kmh / 3.6 * before + 4.0);
+        let turning = across * -(0.8 + 40.0 / 3.6 * before) + f * (half + 1.6);
+        for (i, (at, yaw, kmh)) in [(a + f * 4.0, yaw, kmh), (meet + turning, yaw + std::f32::consts::FRAC_PI_2, 40.0)].into_iter().enumerate() {
+            let shell = self.cars.get(i)?.shell()?.pattern().clone();
+            let mut c = Vehicle::from_parts(shell, at, yaw, world);
+            c.vel = c.forward() * (kmh / 3.6);
+            let turns = kmh / 3.6 / c.spec.wheel_radius_m;
+            c.wheels.iter_mut().for_each(|w| w.omega = turns);
+            self.cars[i] = c;
+            self.autopilot.insert(i, VehicleInput::default());
+        }
+        let stand = meet + f * 14.0 - across * 9.0;
+        let look = (meet + f * 7.0 - stand).with_y(0.0).normalize();
+        Some((Vec3::new(stand.x, world.height(stand.x, stand.z), stand.z), look))
+    }
+
     /// Swap two cars (with their liveries and models).
     pub fn swap_cars(&mut self, a: usize, b: usize) {
         self.cars.swap(a, b);
         self.liveries.swap(a, b);
         self.skins_mut().swap(a, b);
+        // drawn anew
+        self.parts.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|k, _| *k != a && *k != b);
     }
 
     /// The car whose door is within [`ENTER_RANGE`] of `pos`, nearest first.
@@ -419,9 +477,18 @@ impl Garage {
             .map(|(i, _, _)| i)
     }
 
+    /// The door, hood or lid at hand for somebody at `pos`, or in car `own`: which car, which door.
+    #[must_use]
+    pub fn door_at(&self, pos: Vec3, own: Option<usize>) -> Option<(usize, usize)> {
+        const HAND: f32 = 1.1;
+        let near = |i: &usize| own.map_or_else(|| self.cars[*i].pos.distance(pos) < 6.0, |o| o == *i);
+        (0..self.cars.len()).filter(near).find_map(|i| Some((i, self.cars[i].door_near(pos, HAND)?)))
+    }
+
     /// Step every car one 120 Hz tick. `driven` is the car the player sits
     /// in and its input; the others stay parked (brake + handbrake).
     pub fn step_120hz(&mut self, driven: Option<(usize, &VehicleInput)>, world: &dyn WorldQuery) {
+        self.receive(world);
         let idle = VehicleInput::default();
         for (i, car) in self.cars.iter_mut().enumerate() {
             let inp = match driven {
@@ -454,10 +521,14 @@ impl Garage {
         for (ci, car) in self.cars.iter().enumerate() {
             for e in car.events() {
                 if let VehicleEvent::GlassShattered { pane, .. } = e {
-                    let Some(m) = self.skins.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).get(ci).and_then(|s| s.as_ref().map(|s| s.model.clone())) else { continue };
                     // shards from the pane's own triangles
-                    let region = fit::Region::Glass(*pane);
-                    let pts: Vec<Vec3> = m.pieces.iter().filter(|p| p.region == region).flat_map(|p| p.positions.iter().copied()).collect();
+                    let pts: Vec<Vec3> = if let Some(s) = car.shell() {
+                        s.pane(*pane)
+                    } else {
+                        let Some(m) = self.skins.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).get(ci).and_then(|s| s.as_ref().map(|s| s.model.clone())) else { continue };
+                        let region = fit::Region::Glass(*pane);
+                        m.pieces.iter().filter(|p| p.region == region).flat_map(|p| p.positions.iter().copied()).collect()
+                    };
                     if pts.is_empty() {
                         continue;
                     }
@@ -549,9 +620,14 @@ impl Garage {
         let mut skins = self.skins.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = Vec::new();
         let mut tex = Vec::new();
+        let mut parts = self.parts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (i, (car, livery)) in self.cars.iter().zip(&self.liveries).enumerate() {
             if let Some(Some(skin)) = skins.get_mut(i) {
                 skin.draws(car, &mut out, &mut tex);
+                continue;
+            }
+            if let Some(shell) = car.shell() {
+                parts.entry(i).or_default().draws(car, shell, &mut tex);
                 continue;
             }
             for part in car.render_parts() {

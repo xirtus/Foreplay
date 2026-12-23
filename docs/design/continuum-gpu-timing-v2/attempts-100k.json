@@ -1,0 +1,114 @@
+{
+  "schema": "continuum.gpu-timing-v2-attempts/v1",
+  "host": {
+    "adapter": "Apple M5",
+    "backend": "Metal",
+    "device_type": "IntegratedGpu",
+    "macos": "27.0.1 (26A434)",
+    "features": {
+      "timestamp_query": true,
+      "timestamp_query_inside_encoders": false,
+      "timestamp_query_inside_passes": false
+    },
+    "timestamp_period_ns": 1
+  },
+  "workaround": "persistent shared query set (1280 slots = 128 ranges x 10 slots per renderer), disjoint per-frame range, resolve only after Queue::on_submitted_work_done, each range resolved twice and required bit-identical, per-frame chain monotonic, cross-frame timestamps strictly increasing",
+  "status": "STILL NOT_MEASURED",
+  "reason": "The v2 workaround did not make Metal pass-boundary timestamps reliable on this host: two inverted pairs survived eight completion-awaited re-resolves, and accepted samples still have huge positive outliers with no correlation to the alive particle count.",
+  "requested_run": {
+    "config": {
+      "particles": 100000,
+      "size": 192,
+      "frames": 120,
+      "warmup_frames": 1,
+      "rounds": 3,
+      "seed": 20261221
+    },
+    "elapsed": "2m02s",
+    "receipt": "receipt.json",
+    "receipt_status": "fail",
+    "checks": "15/18 pass",
+    "failed_checks": [
+      "no_metal_retries_needed: failed_profile_attempts=2 extra_attempts=2 resolve_retries=0",
+      "alive_vs_surface_overlay_correlation_strong: pooled Pearson r=-0.000039 over 357 measured on frames (gate r >= 0.8)",
+      "multi_round_stability_bounded_spread: p50 spread 1.019326 (<=2.0) but p95 spread 3.517721 (gate <=3.0)"
+    ],
+    "structural_validation": {
+      "measured_off_frames": 357,
+      "measured_on_frames": 357,
+      "resolves_bitwise_equal_all_frames": true,
+      "monotonic_per_frame_all_frames": true,
+      "cross_frame_timestamps_strictly_increase": true,
+      "shared_query_ranges_disjoint": true,
+      "query_set_capacity": 1280,
+      "frame_range_slots": 10,
+      "frame_ranges": 128,
+      "queries_written_off": 2142,
+      "queries_written_on": 2856,
+      "skipped_encoders": 0,
+      "resolve_retries_total": 0
+    },
+    "hard_failures": [
+      {
+        "round": 0,
+        "series": "on",
+        "frame": 8,
+        "attempt": 1,
+        "error": "Hardware execution error: Invalid GPU timestamps for geometry_shadows: begin=4620573185483791 end=4620573185059333 (expected a nonzero begin and end >= begin); 8 late re-resolve attempt(s) after GPU completion also failed"
+      },
+      {
+        "round": 0,
+        "series": "on",
+        "frame": 19,
+        "attempt": 1,
+        "error": "Hardware execution error: Invalid GPU timestamps for geometry_shadows: begin=4620577615496500 end=4620577615458291 (expected a nonzero begin and end >= begin); 8 late re-resolve attempt(s) after GPU completion also failed"
+      }
+    ],
+    "retry_side_effect": "the two failed profile attempts advanced the 100k particle sim an extra step each in round 0: its alive series differs from rounds 1 and 2 after frame 8/19 (e.g. 83791 vs 84570 at measured index 8), and two query ranges were consumed by the failed attempts",
+    "pooled_ms": {
+      "off": {
+        "geometry_shadows": {"p50": 0.190375, "p95": 33.944708, "max": 105.534209},
+        "deferred_lighting": {"p50": 0.085583, "p95": 8.978875, "max": 190.045459},
+        "hdr_resolve_and_tonemap": {"p50": 0.023584, "p95": 4.185708, "max": 64.615125},
+        "encoder_sum": {"p50": 0.399416, "p95": 46.904375, "max": 190.470876},
+        "gpu_timeline_span": {"p50": 34.506958, "p95": 209.537209, "max": 539.498709}
+      },
+      "on": {
+        "geometry_shadows": {"p50": 0.186958, "p95": 16.217916, "max": 125.138709},
+        "deferred_lighting": {"p50": 0.085958, "p95": 3.249917, "max": 75.530834},
+        "surface_overlay": {"p50": 0.024, "p95": 6.464459, "max": 137.311417},
+        "hdr_resolve_and_tonemap": {"p50": 0.024125, "p95": 9.154625, "max": 67.154834},
+        "encoder_sum": {"p50": 0.836542, "p95": 36.902415, "max": 137.605541},
+        "gpu_timeline_span": {"p50": 112.862, "p95": 277.904542, "max": 480.609417}
+      },
+      "surface_overlay_p50_per_round": [0.024, 0.024209, 0.02375],
+      "surface_overlay_p95_per_round": [12.634334, 3.591625, 4.843083],
+      "encoder_sum_p50_per_round": [1.059043, 0.836542, 0.565667],
+      "alive_vs_surface_overlay_pearson_r": -0.000039,
+      "alive_frames_positive": 343,
+      "alive_first_last_per_round": [[90000, 0], [90000, 0], [90000, 0]]
+    },
+    "verdict": "NOT a valid p50/p95 timing; do not quote these numbers as 100k timing. All structural cross-checks passed with wrong values, so they are not sufficient validation on this driver."
+  },
+  "other_attempts": [
+    {
+      "stage": "v2 control, 64x64 / 1000 particles / 120 frames / 1 round, after shader unblock",
+      "outcome": "failed at deferred_lighting after all 12 proof frame attempts",
+      "error": "Hardware execution error: Invalid GPU timestamps for deferred_lighting: begin=4619922056057291 end=4619922056056416 (expected a nonzero begin and end >= begin); 8 late re-resolve attempt(s) after GPU completion also failed"
+    },
+    {
+      "stage": "v2 control, 64x64 / 1000 particles / 120 frames / 1 round",
+      "outcome": "completed, 16/18 checks (correlation + rounds>=3 stability gate fail)",
+      "metrics": {
+        "surface_overlay": {"p50": 0.022583, "p95": 3.062209, "max": 11.539083},
+        "geometry_shadows_on": {"p50": 0.182833, "p95": 15.559042, "max": 64.432917},
+        "alive_vs_surface_overlay_pearson_r": -0.033619,
+        "failed_profile_attempts": 0
+      }
+    }
+  ],
+  "references": [
+    "https://bugzilla.mozilla.org/show_bug.cgi?id=2088073",
+    "https://github.com/gfx-rs/wgpu/issues/9414"
+  ]
+}

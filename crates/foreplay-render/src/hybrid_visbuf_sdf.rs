@@ -208,11 +208,7 @@ impl VisPixel64 {
     #[inline]
     #[must_use]
     pub const fn min_frontmost(self, other: Self) -> Self {
-        if self.0 < other.0 {
-            self
-        } else {
-            other
-        }
+        if self.0 < other.0 { self } else { other }
     }
 
     /// Split into portable `(hi, lo)` 32-bit words for core WGSL (no `SHADER_INT64` required).
@@ -738,10 +734,10 @@ impl HybridVisBufScene {
             .iter()
             .map(|c| c.triangle_count as usize)
             .sum();
-        let macro_meshlet_bytes = self.clusters.len() * std::mem::size_of::<GpuMacroMeshletCluster>()
+        let macro_meshlet_bytes = self.clusters.len()
+            * std::mem::size_of::<GpuMacroMeshletCluster>()
             + macro_triangle_count * QUANTIZED_BYTES_PER_TRI;
-        let analytical_sdf_bytes =
-            self.sdf_details.len() * std::mem::size_of::<GpuAnalyticalSdf>();
+        let analytical_sdf_bytes = self.sdf_details.len() * std::mem::size_of::<GpuAnalyticalSdf>();
         let total_hybrid_bytes = macro_meshlet_bytes + analytical_sdf_bytes;
 
         let dense_sdf_tris = self.sdf_details.len().saturating_mul(dense_tris_per_sdf);
@@ -1171,11 +1167,7 @@ pub fn eval_sdf_normal_cpu(p_world: Vec3, s: &GpuAnalyticalSdf) -> Vec3 {
         - eval_single_sdf_cpu(p_world - Vec3::new(0.0, 0.0, eps), s);
     let n = Vec3::new(dx, dy, dz);
     let len = n.length();
-    if len > 1e-6 {
-        n / len
-    } else {
-        Vec3::Y
-    }
+    if len > 1e-6 { n / len } else { Vec3::Y }
 }
 
 #[inline]
@@ -1321,8 +1313,11 @@ pub fn evaluate_hybrid_visbuf_cpu(
     height: u32,
 ) -> HybridVisBufOutput {
     let pixel_count = (width * height) as usize;
-    let gpu_clusters: Vec<GpuMacroMeshletCluster> =
-        scene.clusters.iter().map(MacroMeshletCluster::to_gpu).collect();
+    let gpu_clusters: Vec<GpuMacroMeshletCluster> = scene
+        .clusters
+        .iter()
+        .map(MacroMeshletCluster::to_gpu)
+        .collect();
     let gpu_sdfs: Vec<GpuAnalyticalSdf> = scene
         .sdf_details
         .iter()
@@ -1546,8 +1541,11 @@ pub fn evaluate_hybrid_visbuf_gpu(
     };
 
     let pixel_count = (width * height) as usize;
-    let mut gpu_clusters: Vec<GpuMacroMeshletCluster> =
-        scene.clusters.iter().map(MacroMeshletCluster::to_gpu).collect();
+    let mut gpu_clusters: Vec<GpuMacroMeshletCluster> = scene
+        .clusters
+        .iter()
+        .map(MacroMeshletCluster::to_gpu)
+        .collect();
     if gpu_clusters.is_empty() {
         gpu_clusters.push(GpuMacroMeshletCluster::default());
     }
@@ -1954,8 +1952,7 @@ mod tests {
             "expected substantial macro meshlet coverage, got {init_meshlet_hits}"
         );
 
-        let cpu_out =
-            evaluate_hybrid_visbuf_cpu(&scene, &camera, &init_meshlet_vis, width, height);
+        let cpu_out = evaluate_hybrid_visbuf_cpu(&scene, &camera, &init_meshlet_vis, width, height);
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let gpu_out = evaluate_hybrid_visbuf_gpu(
             Some(&device_wrap),
@@ -2022,13 +2019,17 @@ mod tests {
                     id_mismatches += 1;
                 }
                 let g_mat = match gu.kind {
-                    VisSurfaceKind::Meshlet => scene.clusters[gu.cluster_or_sdf_id as usize].material_id,
+                    VisSurfaceKind::Meshlet => {
+                        scene.clusters[gu.cluster_or_sdf_id as usize].material_id
+                    }
                     VisSurfaceKind::AnalyticalSdf => {
                         scene.sdf_details[gu.cluster_or_sdf_id as usize].material_id
                     }
                 };
                 let c_mat = match cu.kind {
-                    VisSurfaceKind::Meshlet => scene.clusters[cu.cluster_or_sdf_id as usize].material_id,
+                    VisSurfaceKind::Meshlet => {
+                        scene.clusters[cu.cluster_or_sdf_id as usize].material_id
+                    }
                     VisSurfaceKind::AnalyticalSdf => {
                         scene.sdf_details[cu.cluster_or_sdf_id as usize].material_id
                     }
@@ -2095,21 +2096,17 @@ mod tests {
 
     #[test]
     fn analytical_sdf_smooth_min_and_lipschitz_gyroid_convergence() {
-        let gyroid = AnalyticalSdfMicroDetail::gyroid_displacement(
-            Vec3::ZERO,
-            0.5,
-            8.0,
-            0.05,
-            1,
-            0,
-            0,
-        );
+        let gyroid =
+            AnalyticalSdfMicroDetail::gyroid_displacement(Vec3::ZERO, 0.5, 8.0, 0.05, 1, 0, 0);
         assert!(gyroid.lipschitz_scale > 1.5);
         let gpu_g = gyroid.to_gpu();
         let d_center = eval_single_sdf_cpu(Vec3::ZERO, &gpu_g);
         assert!(d_center < 0.0, "center of gyroid sphere must be interior");
         let n = eval_sdf_normal_cpu(Vec3::new(0.5, 0.0, 0.0), &gpu_g);
-        assert!((n.length() - 1.0).abs() < 1e-4, "normal must be unit length");
+        assert!(
+            (n.length() - 1.0).abs() < 1e-4,
+            "normal must be unit length"
+        );
 
         // Verify polynomial smooth-min produces a strictly smoother union than hard min
         let hard = 0.1_f32.min(0.12_f32);

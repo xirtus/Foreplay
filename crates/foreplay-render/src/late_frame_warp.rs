@@ -30,8 +30,8 @@ use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 use wgpu::util::DeviceExt;
 
-use crate::wgpu_backend::RenderHardwareError;
 use crate::PerspectiveCamera3D;
+use crate::wgpu_backend::RenderHardwareError;
 
 /// Compute workgroup dimension (`8x8x1` = 64 threads per workgroup).
 pub const LATE_FRAME_WARP_WORKGROUP_DIM: u32 = 8;
@@ -589,9 +589,15 @@ pub fn eval_late_frame_warp_cpu(
             if hud_enabled && hud_mask[src_idx] > 0.5 {
                 continue;
             }
-            if let Some((dst_idx, depth_u32)) =
-                reproject_pixel_cpu(sx, sy, old_depth[src_idx], &inv_old_vp, &new_vp, width, height)
-                && depth_u32 < warp_depth[dst_idx]
+            if let Some((dst_idx, depth_u32)) = reproject_pixel_cpu(
+                sx,
+                sy,
+                old_depth[src_idx],
+                &inv_old_vp,
+                &new_vp,
+                width,
+                height,
+            ) && depth_u32 < warp_depth[dst_idx]
             {
                 warp_depth[dst_idx] = depth_u32;
             }
@@ -605,9 +611,15 @@ pub fn eval_late_frame_warp_cpu(
             if hud_enabled && hud_mask[src_idx] > 0.5 {
                 continue;
             }
-            if let Some((dst_idx, depth_u32)) =
-                reproject_pixel_cpu(sx, sy, old_depth[src_idx], &inv_old_vp, &new_vp, width, height)
-                && depth_u32 == warp_depth[dst_idx]
+            if let Some((dst_idx, depth_u32)) = reproject_pixel_cpu(
+                sx,
+                sy,
+                old_depth[src_idx],
+                &inv_old_vp,
+                &new_vp,
+                width,
+                height,
+            ) && depth_u32 == warp_depth[dst_idx]
                 && (src_idx as u32) < warp_src_idx[dst_idx]
             {
                 warp_src_idx[dst_idx] = src_idx as u32;
@@ -759,8 +771,9 @@ fn readback_gpu_buffer(
         let _ = tx.send(res);
     });
     device.poll(wgpu::PollType::wait_indefinitely())?;
-    rx.recv()
-        .map_err(|_| RenderHardwareError::Execution("late frame warp readback channel closed".into()))??;
+    rx.recv().map_err(|_| {
+        RenderHardwareError::Execution("late frame warp readback channel closed".into())
+    })??;
     let mapped = slice
         .get_mapped_range()
         .map_err(|e| RenderHardwareError::Execution(format!("late frame warp map failed: {e}")))?;
@@ -1057,7 +1070,13 @@ pub fn eval_late_frame_warp_gpu(
         pass.dispatch_workgroups(wg_x, wg_y, 1);
     }
 
-    encoder.copy_buffer_to_buffer(&out_color_buf, 0, &out_color_staging, 0, color_byte_len as u64);
+    encoder.copy_buffer_to_buffer(
+        &out_color_buf,
+        0,
+        &out_color_staging,
+        0,
+        color_byte_len as u64,
+    );
     encoder.copy_buffer_to_buffer(&stats_buf, 0, &stats_staging, 0, stats_byte_len as u64);
 
     let gpu_start = Instant::now();
@@ -1161,7 +1180,10 @@ mod tests {
 
         let out = eval_late_frame_warp_cpu(&color, &depth, &hud, &uniforms, &cfg);
         assert!(!out.bypassed);
-        assert_eq!(out.inpainted_pixels, 0, "identity camera should produce zero holes");
+        assert_eq!(
+            out.inpainted_pixels, 0,
+            "identity camera should produce zero holes"
+        );
 
         let mut max_err = 0.0_f32;
         for (a, b) in color.iter().zip(out.color.iter()) {

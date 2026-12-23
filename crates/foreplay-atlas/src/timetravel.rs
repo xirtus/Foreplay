@@ -132,14 +132,15 @@ impl TimeTravelAtlasRecorder {
 
     /// Scrubs to a historical tick, returning active pulses and feel changes at that exact tick.
     pub fn scrub_to_tick(&self, tick: u64) -> Option<TimeTravelScrubView<'_>> {
-        self.frames.iter().find(|f| f.tick == tick).map(|f| {
-            TimeTravelScrubView {
+        self.frames
+            .iter()
+            .find(|f| f.tick == tick)
+            .map(|f| TimeTravelScrubView {
                 tick: f.tick,
                 state_hash: f.state_hash,
                 active_pulses: &f.pulses,
                 active_feel_changes: &f.feel_changes,
-            }
-        })
+            })
     }
 
     /// Returns active signal wire connections `(from_node, to_node, signal_name)` pulsed at `tick`.

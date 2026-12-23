@@ -1,0 +1,25 @@
+{
+  "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+  "width": 320,
+  "height": 240,
+  "island_seed": 5063543852120493643,
+  "basalt_center_world_m": [
+    -12.0,
+    3.8194058,
+    -108.0
+  ],
+  "tile_size_m": 1.8,
+  "authored_height_bounds_m": [
+    -0.02054567,
+    0.010590174
+  ],
+  "macro_plane_sample_max_m": 0.016913563,
+  "accepted_pixels": 42791,
+  "accepted_pixels_hdr_delta_over_0_002": 42654,
+  "accepted_max_abs_local_height_m": 0.022309704,
+  "gaussian_minus_macro_ray_distance_rms_m": 0.012383350292239517,
+  "gaussian_minus_macro_ray_distance_max_abs_m": 0.023867369,
+  "signed_depth_image_clamp_m": 0.03,
+  "shared_depth_changed_pixels": 42785,
+  "shared_depth_max_ndc_error": 1.1920929e-7
+}

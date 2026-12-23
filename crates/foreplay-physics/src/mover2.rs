@@ -107,7 +107,9 @@ fn fnv1a_mix(hash: &mut u64, bytes: &[u8]) {
 /// Compare two `Vec3` values bit-for-bit using IEEE-754 bit representations.
 #[must_use]
 fn vec3_bit_eq(a: Vec3, b: Vec3) -> bool {
-    a.x.to_bits() == b.x.to_bits() && a.y.to_bits() == b.y.to_bits() && a.z.to_bits() == b.z.to_bits()
+    a.x.to_bits() == b.x.to_bits()
+        && a.y.to_bits() == b.y.to_bits()
+        && a.z.to_bits() == b.z.to_bits()
 }
 
 // ============================================================================
@@ -117,7 +119,9 @@ fn vec3_bit_eq(a: Vec3, b: Vec3) -> bool {
 /// Modular movement mode identifiers.
 ///
 /// Mirrors `DefaultModeNames` (`MoverSimulationTypes.h`) plus `Sliding` and `RailGrind`.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize,
+)]
 pub enum MoverModeId {
     /// Airborne ballistic movement with air control, gravity, and mid-tick landing sweeps.
     #[default]
@@ -668,11 +672,7 @@ impl LayeredMoveStack {
     }
 
     #[must_use]
-    fn evaluate_entry_velocity(
-        entry: &ActiveLayeredMove,
-        orientation_yaw: f32,
-        dt_s: f32,
-    ) -> Vec3 {
+    fn evaluate_entry_velocity(entry: &ActiveLayeredMove, orientation_yaw: f32, dt_s: f32) -> Vec3 {
         match entry.kind {
             LayeredMove::JumpImpulse { upward_speed } => Vec3::new(0.0, upward_speed, 0.0),
             LayeredMove::LaunchVelocity { velocity, .. } => velocity,
@@ -1157,7 +1157,8 @@ impl MoverFeelSpec {
             },
             FeelSpecKnob {
                 key: "mover2.max_walk_slope_deg".into(),
-                intent: "Maximum floor inclination walkable without transitioning to Sliding".into(),
+                intent: "Maximum floor inclination walkable without transitioning to Sliding"
+                    .into(),
                 unit: "deg".into(),
                 min: 5.0,
                 max: 80.0,
@@ -1337,7 +1338,9 @@ impl MoverController {
             });
         }
 
-        self.sync.layered_moves.initialize_unstarted(self.sync.position);
+        self.sync
+            .layered_moves
+            .initialize_unstarted(self.sync.position);
 
         let mut remaining_ms = dt_s * 1000.0;
         let max_substeps = self.feel.max_substeps_per_tick.max(1);
@@ -1440,7 +1443,9 @@ impl MoverController {
 
         output.substeps_executed = substep_idx.max(1);
         self.sync.orientation_yaw = wrap_angle_pi(self.sync.orientation_yaw);
-        self.sync.layered_moves.advance_and_retire(&mut output.events);
+        self.sync
+            .layered_moves
+            .advance_and_retire(&mut output.events);
         self.sync.sim_tick = self.sync.sim_tick.saturating_add(1);
         output
     }
@@ -1487,7 +1492,10 @@ impl MoverController {
 
         // Rail attach check when requested.
         if input.rail_grind_requested
-            && !matches!(self.sync.active_mode, MoverModeId::RailGrind | MoverModeId::Flying)
+            && !matches!(
+                self.sync.active_mode,
+                MoverModeId::RailGrind | MoverModeId::Flying
+            )
             && let Some((idx, snap_pos, sign)) =
                 self.find_nearest_rail(world, self.sync.position, self.sync.velocity)
         {
@@ -1579,8 +1587,7 @@ impl MoverController {
                     .normalize_or_zero()
                     * clamped_intent.length();
                 let target_vel = slope_intent * max_speed;
-                let cur_planar =
-                    self.sync.velocity - normal * self.sync.velocity.dot(normal);
+                let cur_planar = self.sync.velocity - normal * self.sync.velocity.dot(normal);
                 out.linear_velocity = accelerate_toward(
                     cur_planar,
                     target_vel,
@@ -1643,7 +1650,8 @@ impl MoverController {
                     && input.move_intent.y.abs() < 1e-3
                 {
                     // Gentle buoyancy trim toward neutral surface immersion height.
-                    let target_y = water_y - self.feel.swim_immersion_depth + self.feel.capsule_radius;
+                    let target_y =
+                        water_y - self.feel.swim_immersion_depth + self.feel.capsule_radius;
                     target_vel.y = ((target_y - self.sync.position.y) * 3.0).clamp(-2.0, 2.0);
                 }
                 out.linear_velocity = accelerate_toward(
@@ -1661,10 +1669,13 @@ impl MoverController {
                 } else {
                     Vec3::Y
                 };
-                let cur_planar =
-                    self.sync.velocity - normal * self.sync.velocity.dot(normal);
+                let cur_planar = self.sync.velocity - normal * self.sync.velocity.dot(normal);
                 // Downhill gravity component projected onto slope plane.
-                let grav_vec = Vec3::new(0.0, -self.aux.effective_gravity(self.feel.gravity_mps2), 0.0);
+                let grav_vec = Vec3::new(
+                    0.0,
+                    -self.aux.effective_gravity(self.feel.gravity_mps2),
+                    0.0,
+                );
                 let slope_grav = grav_vec - normal * grav_vec.dot(normal);
                 let slope_boost = if slope_grav.length_squared() > 1e-6 {
                     slope_grav.normalize() * self.feel.slide_slope_accel * substep_dt
@@ -1747,9 +1758,7 @@ impl MoverController {
                     let used_ms = remaining_ms * frac;
                     let refunded_ms = (remaining_ms - used_ms).max(0.0);
 
-                    if hit.normal.y >= self.feel.max_walk_slope_cosine()
-                        && move_delta.y <= 0.0
-                    {
+                    if hit.normal.y >= self.feel.max_walk_slope_cosine() && move_delta.y <= 0.0 {
                         // Walkable floor landing: cancel vertical velocity, preserve horizontal momentum!
                         let landing_pos = Vec3::new(
                             hit_center.x,
@@ -1872,7 +1881,8 @@ impl MoverController {
                 }
 
                 // If a vertical velocity override (e.g. RootMotionWarp upward) moved vertically, apply it.
-                if proposed.linear_velocity.y.abs() > 1e-4 && self.sync.layered_moves.has_root_motion_warp()
+                if proposed.linear_velocity.y.abs() > 1e-4
+                    && self.sync.layered_moves.has_root_motion_warp()
                 {
                     horiz_delta.y = proposed.linear_velocity.y * substep_dt;
                     pos.y += horiz_delta.y;
@@ -2058,7 +2068,8 @@ impl MoverController {
                     let end_pt = rail.start + dir * clamped_dist;
                     self.sync.position =
                         end_pt + Vec3::Y * (rail.radius + self.feel.capsule_radius);
-                    self.sync.velocity = dir * (self.feel.rail_grind_speed * self.active_rail_dir_sign);
+                    self.sync.velocity =
+                        dir * (self.feel.rail_grind_speed * self.active_rail_dir_sign);
                     self.sync.is_grounded = false;
                     self.active_rail_index = None;
                     let refunded_ms = (remaining_ms * (1.0 - used_ratio)).max(0.0);
@@ -2459,14 +2470,12 @@ impl AnimNextTraitStack {
                     let horiz_speed = Vec3::new(sync.velocity.x, 0.0, sync.velocity.z).length();
                     let a = exp_alpha(*smoothing_hz, safe_dt);
                     *smoothed_speed += (horiz_speed - *smoothed_speed) * a;
-                    let target_air = if matches!(
-                        sync.active_mode,
-                        MoverModeId::Falling | MoverModeId::Flying
-                    ) {
-                        1.0
-                    } else {
-                        0.0
-                    };
+                    let target_air =
+                        if matches!(sync.active_mode, MoverModeId::Falling | MoverModeId::Flying) {
+                            1.0
+                        } else {
+                            0.0
+                        };
                     *airborne_alpha += (target_air - *airborne_alpha) * a;
 
                     let grounded_scale = (1.0 - *airborne_alpha).clamp(0.0, 1.0);
@@ -2563,7 +2572,10 @@ impl AnimNextTraitStack {
                         let horiz_speed = Vec3::new(sync.velocity.x, 0.0, sync.velocity.z).length();
 
                         // Slope contribution along character forward axis.
-                        let n = ctx.slope_normal.unwrap_or(sync.floor_normal).normalize_or_zero();
+                        let n = ctx
+                            .slope_normal
+                            .unwrap_or(sync.floor_normal)
+                            .normalize_or_zero();
                         let slope_pitch = if n.length_squared() > 1e-5 {
                             -n.dot(fwd) * 0.45
                         } else {
@@ -2590,9 +2602,9 @@ impl AnimNextTraitStack {
 
                     out.lean_pitch_rad = *current_pitch_rad;
                     out.lean_roll_rad = *current_roll_rad;
-                    raw_trait_weights[idx] =
-                        ((current_pitch_rad.abs() + current_roll_rad.abs()) / (*max_lean_rad).max(1e-3))
-                            .clamp(0.1, 1.0);
+                    raw_trait_weights[idx] = ((current_pitch_rad.abs() + current_roll_rad.abs())
+                        / (*max_lean_rad).max(1e-3))
+                    .clamp(0.1, 1.0);
                 }
                 AnimNextTrait::LookAtAimTrait {
                     max_yaw_rad,
@@ -2699,7 +2711,11 @@ mod tests {
         assert!((ctrl.sync.position.y - 0.5).abs() < 1e-4);
         assert!((ctrl.sync.velocity.x - 10.0).abs() < 1e-3);
         assert!(ctrl.sync.velocity.y.abs() < 1e-4);
-        assert!(out.events.iter().any(|e| matches!(e, MoverEvent::Landed { .. })));
+        assert!(
+            out.events
+                .iter()
+                .any(|e| matches!(e, MoverEvent::Landed { .. }))
+        );
         assert!(out.events.iter().any(|e| matches!(
             e,
             MoverEvent::ModeChanged {
@@ -2792,7 +2808,8 @@ mod tests {
         let out1 = ctrl.step(&MoverInput::default(), &world, 1.0 / 60.0);
         assert_eq!(ctrl.sync.layered_moves.active_count(), 1);
         let speed_prev_horiz = (prev_vel.x * prev_vel.x + prev_vel.z * prev_vel.z).sqrt();
-        let drag_factor = ((speed_prev_horiz - feel.air_deceleration / 60.0) / speed_prev_horiz).max(0.0);
+        let drag_factor =
+            ((speed_prev_horiz - feel.air_deceleration / 60.0) / speed_prev_horiz).max(0.0);
         let expected_mode_z = prev_vel.z * drag_factor;
         let expected_knockback_delta_z = 2.0 * (-4.0_f32 / 60.0).exp();
         let observed_delta_z = out1.proposed_move.linear_velocity.z - expected_mode_z;
@@ -3090,8 +3107,7 @@ mod tests {
         let blend_start = stack.evaluate(&sync, &ctx, 1.0 / 60.0);
         assert!(blend_start.inertial.is_blending);
         assert!(
-            (blend_start.inertial.previous_pose_weight
-                + blend_start.inertial.target_pose_weight
+            (blend_start.inertial.previous_pose_weight + blend_start.inertial.target_pose_weight
                 - 1.0)
                 .abs()
                 < 1e-5

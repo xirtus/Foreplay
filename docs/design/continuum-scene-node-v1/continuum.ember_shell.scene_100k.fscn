@@ -1,0 +1,25 @@
+[foreplay_scene name="ContinuumSceneNode100k" format=1]
+
+[node id="0:1" name="EffectStage" type="Node3D"]
+
+[node id="1:1" name="FloorSlab" type="MeshInstance3D"]
+albedo_color = Color(0.2, 0.22, 0.26, 1.0)
+position = Vec3(0.0, -1.15, 0.0)
+roughness = 0.7
+scale = Vec3(2.6, 0.12, 2.6)
+
+[node id="2:1" name="Key" type="DirectionalLight3D"]
+direction = Vec3(-0.4, -1.0, -0.35)
+light_color = Color(0.9, 0.95, 1.0, 1.0)
+light_energy = 1.6
+shadow_enabled = false
+
+[node id="3:1" name="ProofCamera" type="Camera3D"]
+fov = 45.0
+position = Vec3(0.0, 0.55, 3.6)
+target = Vec3(0.0, 0.2, 0.0)
+
+[node id="4:1" name="EmberShell" type="ContinuumEffect3D" parent="0:1"]
+continuum_enabled = true
+continuum_recipe = ResourcePath("res://docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json")
+continuum_render_radius_scale = 0.1599999964237213

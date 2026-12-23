@@ -542,7 +542,8 @@ impl QuantizedVec3Bounds {
         let mut q = [0u32; 3];
         for axis in 0..3 {
             let clamped = v[axis].clamp(self.min[axis], self.max[axis]);
-            let offset = (f64::from(clamped) - f64::from(self.min[axis])) / f64::from(self.precision);
+            let offset =
+                (f64::from(clamped) - f64::from(self.min[axis])) / f64::from(self.precision);
             let step = (offset.round() as u64).min(u64::from(self.max_step[axis])) as u32;
             q[axis] = step;
         }
@@ -553,9 +554,15 @@ impl QuantizedVec3Bounds {
     #[must_use]
     pub fn dequantize(&self, q: [u32; 3]) -> [f32; 3] {
         [
-            (f64::from(self.min[0]) + f64::from(q[0].min(self.max_step[0])) * f64::from(self.precision)) as f32,
-            (f64::from(self.min[1]) + f64::from(q[1].min(self.max_step[1])) * f64::from(self.precision)) as f32,
-            (f64::from(self.min[2]) + f64::from(q[2].min(self.max_step[2])) * f64::from(self.precision)) as f32,
+            (f64::from(self.min[0])
+                + f64::from(q[0].min(self.max_step[0])) * f64::from(self.precision))
+                as f32,
+            (f64::from(self.min[1])
+                + f64::from(q[1].min(self.max_step[1])) * f64::from(self.precision))
+                as f32,
+            (f64::from(self.min[2])
+                + f64::from(q[2].min(self.max_step[2])) * f64::from(self.precision))
+                as f32,
         ]
     }
 
@@ -871,8 +878,7 @@ impl IrisSpatialPrioritizer {
                 * inv_fwd
                 * inv_dist)
                 .clamp(-1.0, 1.0);
-            let half_fov_rad =
-                (self.config.cone_fov_degrees.clamp(1.0, 179.0) * 0.5).to_radians();
+            let half_fov_rad = (self.config.cone_fov_degrees.clamp(1.0, 179.0) * 0.5).to_radians();
             if dot >= half_fov_rad.cos() {
                 let inner_c = self.config.inner_cone_length_m.max(0.0);
                 let outer_c = self.config.cone_length_m.max(inner_c + 1e-3);
@@ -976,8 +982,14 @@ mod tests {
 
     fn quat_angular_error_rad(a: [f32; 4], b: [f32; 4]) -> f64 {
         let norm = |q: [f32; 4]| -> [f64; 4] {
-            let q64 = [f64::from(q[0]), f64::from(q[1]), f64::from(q[2]), f64::from(q[3])];
-            let len = (q64[0] * q64[0] + q64[1] * q64[1] + q64[2] * q64[2] + q64[3] * q64[3]).sqrt();
+            let q64 = [
+                f64::from(q[0]),
+                f64::from(q[1]),
+                f64::from(q[2]),
+                f64::from(q[3]),
+            ];
+            let len =
+                (q64[0] * q64[0] + q64[1] * q64[1] + q64[2] * q64[2] + q64[3] * q64[3]).sqrt();
             [q64[0] / len, q64[1] / len, q64[2] / len, q64[3] / len]
         };
         let na = norm(a);
@@ -1014,17 +1026,29 @@ mod tests {
             assert_eq!(got, val, "mismatch at bit width {width}");
         }
         assert_eq!(reader.bits_remaining(), 0);
-        assert_eq!(reader.read_bits(1), Err(IrisNetError::UnexpectedEndOfStream));
+        assert_eq!(
+            reader.read_bits(1),
+            Err(IrisNetError::UnexpectedEndOfStream)
+        );
     }
 
     #[test]
     fn bitstream_signed_values_bools_and_bounds_errors() {
         let mut writer = BitPackWriter::with_max_bytes(4);
-        assert_eq!(writer.write_bits(1, 0), Err(IrisNetError::InvalidBitCount(0)));
-        assert_eq!(writer.write_bits(1, 33), Err(IrisNetError::InvalidBitCount(33)));
+        assert_eq!(
+            writer.write_bits(1, 0),
+            Err(IrisNetError::InvalidBitCount(0))
+        );
+        assert_eq!(
+            writer.write_bits(1, 33),
+            Err(IrisNetError::InvalidBitCount(33))
+        );
         assert_eq!(
             writer.write_signed_bits(16, 5),
-            Err(IrisNetError::SignedValueOutOfRange { value: 16, bit_count: 5 })
+            Err(IrisNetError::SignedValueOutOfRange {
+                value: 16,
+                bit_count: 5
+            })
         );
 
         writer.write_bool(true).unwrap();
@@ -1032,7 +1056,10 @@ mod tests {
         writer.write_signed_bits(15, 5).unwrap();
         writer.write_bits(0x3FFF, 14).unwrap();
         // 1 + 5 + 5 + 14 = 25 bits used; 7 bits left in 4-byte cap -> 8 bits overflows cleanly.
-        assert_eq!(writer.write_bits(1, 8), Err(IrisNetError::BitStreamOverflow));
+        assert_eq!(
+            writer.write_bits(1, 8),
+            Err(IrisNetError::BitStreamOverflow)
+        );
 
         let bytes = writer.into_bytes();
         let mut reader = BitPackReader::new(&bytes);
@@ -1070,8 +1097,11 @@ mod tests {
         }
 
         // Antipodal quaternions must produce identical canonical 48-bit wire representation.
-        let p_pos = pack_quat_smallest_three_48([0.3, -0.4, 0.5, std::f32::consts::FRAC_1_SQRT_2]).unwrap();
-        let p_neg = pack_quat_smallest_three_48([-0.3, 0.4, -0.5, -std::f32::consts::FRAC_1_SQRT_2]).unwrap();
+        let p_pos =
+            pack_quat_smallest_three_48([0.3, -0.4, 0.5, std::f32::consts::FRAC_1_SQRT_2]).unwrap();
+        let p_neg =
+            pack_quat_smallest_three_48([-0.3, 0.4, -0.5, -std::f32::consts::FRAC_1_SQRT_2])
+                .unwrap();
         assert_eq!(p_pos, p_neg);
     }
 
@@ -1223,7 +1253,10 @@ mod tests {
         let s1 = prioritizer.score_entity(&view, &in_cone_fast);
         let s2 = prioritizer.score_entity(&view, &behind_far);
         let s3 = prioritizer.score_entity(&view, &clean_idle);
-        assert!(s1 > s2 * 10.0, "in-cone accelerating entity should far outrank rear entity ({s1} vs {s2})");
+        assert!(
+            s1 > s2 * 10.0,
+            "in-cone accelerating entity should far outrank rear entity ({s1} vs {s2})"
+        );
         assert_eq!(s3, 0.0);
     }
 
@@ -1244,9 +1277,17 @@ mod tests {
                     position: if is_foreground {
                         [0.0, 0.0, 10.0 + (id as f32)]
                     } else {
-                        [((id % 50) as f32) * 3.0, 0.0, -150.0 - ((id / 50) as f32) * 5.0]
+                        [
+                            ((id % 50) as f32) * 3.0,
+                            0.0,
+                            -150.0 - ((id / 50) as f32) * 5.0,
+                        ]
                     },
-                    velocity: if is_foreground { [8.0, 0.0, 0.0] } else { [0.0; 3] },
+                    velocity: if is_foreground {
+                        [8.0, 0.0, 0.0]
+                    } else {
+                        [0.0; 3]
+                    },
                     prev_velocity: [0.0; 3],
                     ticks_since_last_sent: 0,
                     estimated_bytes: 16,
@@ -1282,12 +1323,30 @@ mod tests {
     #[test]
     fn compact_u32_and_delta_error_handling_boundaries() {
         let mut writer = BitPackWriter::new();
-        for &id in &[0u32, 255, 256, 65_535, 65_536, 0x00FF_FFFF, 0x0100_0000, u32::MAX] {
+        for &id in &[
+            0u32,
+            255,
+            256,
+            65_535,
+            65_536,
+            0x00FF_FFFF,
+            0x0100_0000,
+            u32::MAX,
+        ] {
             writer.write_compact_u32(id).unwrap();
         }
         let bytes = writer.into_bytes();
         let mut reader = BitPackReader::new(&bytes);
-        for &expected in &[0u32, 255, 256, 65_535, 65_536, 0x00FF_FFFF, 0x0100_0000, u32::MAX] {
+        for &expected in &[
+            0u32,
+            255,
+            256,
+            65_535,
+            65_536,
+            0x00FF_FFFF,
+            0x0100_0000,
+            u32::MAX,
+        ] {
             assert_eq!(reader.read_compact_u32().unwrap(), expected);
         }
 

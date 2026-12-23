@@ -1,0 +1,544 @@
+{
+  "adapter": "Apple M5",
+  "airborne_peak": 5,
+  "backend": "Metal",
+  "cap_patches": 41,
+  "clumps": {
+    "airborne": 0,
+    "airborne_kg": 0.0,
+    "cap_deposited_kg": 10.32361090183258,
+    "emitted_clumps": 128,
+    "emitted_kg": 16.13070519408211,
+    "fines_kg": 0.0,
+    "residual_kg": 7.105427357601002e-15,
+    "returned_kg": 10.32361090183258,
+    "settled": 128,
+    "settled_events": 128,
+    "settled_kg": 5.807094292249523
+  },
+  "cold_state": "exact",
+  "fps": 24,
+  "frames": [
+    {
+      "airborne": 0,
+      "file": "frame-0000.png",
+      "host": "Crown",
+      "released": false
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0001.png",
+      "host": "Crown",
+      "released": false
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0002.png",
+      "host": "Crown",
+      "released": false
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0003.png",
+      "host": "Crown",
+      "released": false
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0004.png",
+      "host": "Crown",
+      "released": false
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0005.png",
+      "host": "Crown",
+      "released": false
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0006.png",
+      "host": "Crown",
+      "released": false
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0007.png",
+      "host": "Crown",
+      "released": false
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0008.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0009.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0010.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0011.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0012.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0013.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0014.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0015.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0016.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0017.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0018.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0019.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0020.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0021.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0022.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0023.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0024.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0025.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0026.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0027.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0028.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0029.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0030.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0031.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0032.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0033.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0034.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0035.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0036.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0037.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0038.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0039.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0040.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0041.png",
+      "host": "Crown",
+      "released": true
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0042.png",
+      "host": "Rock shelf",
+      "released": false
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0043.png",
+      "host": "Rock shelf",
+      "released": false
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0044.png",
+      "host": "Rock shelf",
+      "released": false
+    },
+    {
+      "airborne": 5,
+      "file": "frame-0045.png",
+      "host": "Rock shelf",
+      "released": false
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0046.png",
+      "host": "Rock shelf",
+      "released": false
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0047.png",
+      "host": "Rock shelf",
+      "released": false
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0048.png",
+      "host": "Rock shelf",
+      "released": false
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0049.png",
+      "host": "Rock shelf",
+      "released": false
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0050.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0051.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0052.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0053.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0054.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0055.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0056.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0057.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0058.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0059.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0060.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0061.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0062.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0063.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0064.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0065.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0066.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0067.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0068.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0069.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0070.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0071.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0072.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0073.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0074.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0075.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0076.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0077.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0078.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0079.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0080.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0081.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0082.png",
+      "host": "Rock shelf",
+      "released": true
+    },
+    {
+      "airborne": 0,
+      "file": "frame-0083.png",
+      "host": "Rock shelf",
+      "released": true
+    }
+  ],
+  "released_kg": 16.13070519408211,
+  "resolution": [
+    960,
+    600
+  ],
+  "road_stations": 144,
+  "rock_donor_kg": 15.82436129450798,
+  "shed_ids": [
+    8,
+    33
+  ],
+  "snowman": {
+    "pitch_m": 0.035,
+    "triangles": 11604,
+    "voxel_count": 16940
+  },
+  "tree_donor_kg": 0.3063438995741308
+}

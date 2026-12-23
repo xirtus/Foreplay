@@ -1,0 +1,538 @@
+{
+  "schema": "tessera-dag-first-slice-v1",
+  "date": "2026-12-21",
+  "command": "cargo run --release -p foreplay-render --example tessera_dag_first_slice -- --out <dir> --stacks 700 --slices 720 --width 1024 --height 576 --warmup-frames 3",
+  "adapter": {
+    "name": "Apple M5",
+    "backend": "Metal",
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "is_hardware_accelerated_report": true,
+    "adapter_summary": "Apple M5 (Metal) - Driver:  [IntegratedGpu]"
+  },
+  "mesh": {
+    "kind": "deterministic procedural displaced UV-sphere (closed; not an authored asset)",
+    "stacks": 700, "slices": 720,
+    "triangles": 1006560, "vertices": 505421,
+    "bounds_min": [-5.058591842651367, -4.765824794769287, -5.259260654449463], "bounds_max": [5.209342002868652, 5.658188343048096, 5.360164642333984],
+    "builder_ms": 3806.518,
+    "lod_count": 4,
+    "lod_cluster_counts": [7923, 2568, 486, 134],
+    "lod_triangle_counts": [1006560, 326979, 54759, 12530],
+    "total_clusters": 11111,
+    "lod_root_counts": [2079, 1328, 42, 134],
+    "lod_root_triangle_counts": [258629, 169124, 4382, 12530],
+    "lod0_clusters_over_flat_cap": true,
+    "flat_work_item_cap": 2048,
+    "flat_cap_max_triangles_formula": 262144,
+    "flat_cap_max_triangles_note": "2048 * 128 arithmetic upper bound; NOT a measured count"
+  },
+  "camera_sweep": [
+    {
+      "distance_m": 11.608, "near": 4.0628, "far": 26.118, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 1460,
+      "culled_frustum": 3134, "culled_backface": 5663, "culled_lod": 854,
+      "lod0_drawn": 1460, "lod1_drawn": 0, "lod2_plus_drawn": 0,
+      "selected_index_count": 560118, "selected_triangles": 186706,
+      "unique_selected_clusters": 1460, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": true
+    },
+    {
+      "distance_m": 17.412, "near": 9.8669, "far": 31.922, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2584,
+      "culled_frustum": 0, "culled_backface": 7161, "culled_lod": 1366,
+      "lod0_drawn": 2583, "lod1_drawn": 1, "lod2_plus_drawn": 0,
+      "selected_index_count": 991530, "selected_triangles": 330510,
+      "unique_selected_clusters": 2584, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 26.118, "near": 18.5730, "far": 40.628, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2981,
+      "culled_frustum": 0, "culled_backface": 6546, "culled_lod": 1584,
+      "lod0_drawn": 2942, "lod1_drawn": 39, "lod2_plus_drawn": 0,
+      "selected_index_count": 1143699, "selected_triangles": 381233,
+      "unique_selected_clusters": 2981, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 39.177, "near": 31.6322, "far": 53.688, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 3302,
+      "culled_frustum": 0, "culled_backface": 5835, "culled_lod": 1974,
+      "lod0_drawn": 2986, "lod1_drawn": 316, "lod2_plus_drawn": 0,
+      "selected_index_count": 1266078, "selected_triangles": 422026,
+      "unique_selected_clusters": 3302, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 58.766, "near": 51.2209, "far": 73.276, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 3412,
+      "culled_frustum": 0, "culled_backface": 4988, "culled_lod": 2711,
+      "lod0_drawn": 2486, "lod1_drawn": 923, "lod2_plus_drawn": 3,
+      "selected_index_count": 1295037, "selected_triangles": 431679,
+      "unique_selected_clusters": 3412, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 88.149, "near": 80.6040, "far": 102.659, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 3346,
+      "culled_frustum": 0, "culled_backface": 4645, "culled_lod": 3120,
+      "lod0_drawn": 2113, "lod1_drawn": 1215, "lod2_plus_drawn": 18,
+      "selected_index_count": 1261302, "selected_triangles": 420434,
+      "unique_selected_clusters": 3346, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 132.224, "near": 124.6786, "far": 146.734, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 3119,
+      "culled_frustum": 0, "culled_backface": 4441, "culled_lod": 3551,
+      "lod0_drawn": 1725, "lod1_drawn": 1304, "lod2_plus_drawn": 90,
+      "selected_index_count": 1169901, "selected_triangles": 389967,
+      "unique_selected_clusters": 3119, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 198.336, "near": 190.7905, "far": 212.846, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2883,
+      "culled_frustum": 0, "culled_backface": 4322, "culled_lod": 3906,
+      "lod0_drawn": 1461, "lod1_drawn": 1243, "lod2_plus_drawn": 179,
+      "selected_index_count": 1075497, "selected_triangles": 358499,
+      "unique_selected_clusters": 2883, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 297.504, "near": 289.9584, "far": 312.014, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2761,
+      "culled_frustum": 0, "culled_backface": 4250, "culled_lod": 4100,
+      "lod0_drawn": 1430, "lod1_drawn": 1094, "lod2_plus_drawn": 237,
+      "selected_index_count": 1026435, "selected_triangles": 342145,
+      "unique_selected_clusters": 2761, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 446.255, "near": 438.7102, "far": 460.766, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2640,
+      "culled_frustum": 0, "culled_backface": 4212, "culled_lod": 4259,
+      "lod0_drawn": 1420, "lod1_drawn": 983, "lod2_plus_drawn": 237,
+      "selected_index_count": 976860, "selected_triangles": 325620,
+      "unique_selected_clusters": 2640, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 669.383, "near": 661.8380, "far": 683.893, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2525,
+      "culled_frustum": 0, "culled_backface": 4194, "culled_lod": 4392,
+      "lod0_drawn": 1414, "lod1_drawn": 901, "lod2_plus_drawn": 210,
+      "selected_index_count": 931293, "selected_triangles": 310431,
+      "unique_selected_clusters": 2525, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 1004.075, "near": 996.5296, "far": 1018.585, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2458,
+      "culled_frustum": 0, "culled_backface": 4176, "culled_lod": 4477,
+      "lod0_drawn": 1418, "lod1_drawn": 864, "lod2_plus_drawn": 176,
+      "selected_index_count": 905517, "selected_triangles": 301839,
+      "unique_selected_clusters": 2458, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 1506.112, "near": 1498.5670, "far": 1520.622, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2424,
+      "culled_frustum": 0, "culled_backface": 4163, "culled_lod": 4524,
+      "lod0_drawn": 1418, "lod1_drawn": 855, "lod2_plus_drawn": 151,
+      "selected_index_count": 892755, "selected_triangles": 297585,
+      "unique_selected_clusters": 2424, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 2259.168, "near": 2251.6233, "far": 2273.679, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2417,
+      "culled_frustum": 0, "culled_backface": 4159, "culled_lod": 4535,
+      "lod0_drawn": 1419, "lod1_drawn": 855, "lod2_plus_drawn": 143,
+      "selected_index_count": 890772, "selected_triangles": 296924,
+      "unique_selected_clusters": 2417, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 3388.753, "near": 3381.2075, "far": 3403.263, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2419,
+      "culled_frustum": 0, "culled_backface": 4149, "culled_lod": 4543,
+      "lod0_drawn": 1421, "lod1_drawn": 855, "lod2_plus_drawn": 143,
+      "selected_index_count": 891540, "selected_triangles": 297180,
+      "unique_selected_clusters": 2419, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 5083.129, "near": 5075.5835, "far": 5097.639, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2419,
+      "culled_frustum": 0, "culled_backface": 4146, "culled_lod": 4546,
+      "lod0_drawn": 1421, "lod1_drawn": 855, "lod2_plus_drawn": 143,
+      "selected_index_count": 891540, "selected_triangles": 297180,
+      "unique_selected_clusters": 2419, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 7624.693, "near": 7617.1479, "far": 7639.204, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2419,
+      "culled_frustum": 0, "culled_backface": 4146, "culled_lod": 4546,
+      "lod0_drawn": 1421, "lod1_drawn": 855, "lod2_plus_drawn": 143,
+      "selected_index_count": 891540, "selected_triangles": 297180,
+      "unique_selected_clusters": 2419, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 58.041, "near": 50.4954, "far": 72.551, "fov_y_deg": 24.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 3972,
+      "culled_frustum": 0, "culled_backface": 5002, "culled_lod": 2137,
+      "lod0_drawn": 3711, "lod1_drawn": 261, "lod2_plus_drawn": 0,
+      "selected_index_count": 1511262, "selected_triangles": 503754,
+      "unique_selected_clusters": 3972, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 58.041, "near": 50.4954, "far": 72.551, "fov_y_deg": 15.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 4115,
+      "culled_frustum": 0, "culled_backface": 5002, "culled_lod": 1994,
+      "lod0_drawn": 4041, "lod1_drawn": 74, "lod2_plus_drawn": 0,
+      "selected_index_count": 1566306, "selected_triangles": 522102,
+      "unique_selected_clusters": 4115, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 116.081, "near": 108.5360, "far": 130.591, "fov_y_deg": 24.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 3549,
+      "culled_frustum": 0, "culled_backface": 4500, "culled_lod": 3062,
+      "lod0_drawn": 2396, "lod1_drawn": 1147, "lod2_plus_drawn": 6,
+      "selected_index_count": 1339839, "selected_triangles": 446613,
+      "unique_selected_clusters": 3549, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 116.081, "near": 108.5360, "far": 130.591, "fov_y_deg": 15.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 4097,
+      "culled_frustum": 0, "culled_backface": 4500, "culled_lod": 2514,
+      "lod0_drawn": 3543, "lod1_drawn": 554, "lod2_plus_drawn": 0,
+      "selected_index_count": 1551291, "selected_triangles": 517097,
+      "unique_selected_clusters": 4097, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 58.041, "near": 50.4954, "far": 72.551, "fov_y_deg": 40.0, "target_x": 15.844, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 3416,
+      "culled_frustum": 0, "culled_backface": 5002, "culled_lod": 2693,
+      "lod0_drawn": 2512, "lod1_drawn": 901, "lod2_plus_drawn": 3,
+      "selected_index_count": 1297386, "selected_triangles": 432462,
+      "unique_selected_clusters": 3416, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 92.865, "near": 85.3198, "far": 107.375, "fov_y_deg": 40.0, "target_x": 25.350, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 3139,
+      "culled_frustum": 323, "culled_backface": 4610, "culled_lod": 3039,
+      "lod0_drawn": 1924, "lod1_drawn": 1189, "lod2_plus_drawn": 26,
+      "selected_index_count": 1181229, "selected_triangles": 393743,
+      "unique_selected_clusters": 3139, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 139.298, "near": 131.7523, "far": 153.808, "fov_y_deg": 40.0, "target_x": 38.025, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2420,
+      "culled_frustum": 1549, "culled_backface": 4426, "culled_lod": 2716,
+      "lod0_drawn": 1319, "lod1_drawn": 1008, "lod2_plus_drawn": 93,
+      "selected_index_count": 901797, "selected_triangles": 300599,
+      "unique_selected_clusters": 2420, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 208.946, "near": 201.4010, "far": 223.456, "fov_y_deg": 40.0, "target_x": 57.038, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 1195,
+      "culled_frustum": 4670, "culled_backface": 4161, "culled_lod": 1085,
+      "lod0_drawn": 693, "lod1_drawn": 409, "lod2_plus_drawn": 93,
+      "selected_index_count": 432087, "selected_triangles": 144029,
+      "unique_selected_clusters": 1195, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": true
+    },
+    {
+      "distance_m": 92.865, "near": 85.3198, "far": 107.375, "fov_y_deg": 40.0, "target_x": 33.800, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2203,
+      "culled_frustum": 2238, "culled_backface": 4600, "culled_lod": 2070,
+      "lod0_drawn": 1336, "lod1_drawn": 841, "lod2_plus_drawn": 26,
+      "selected_index_count": 822066, "selected_triangles": 274022,
+      "unique_selected_clusters": 2203, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 139.298, "near": 131.7523, "far": 153.808, "fov_y_deg": 40.0, "target_x": 50.700, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 398,
+      "culled_frustum": 6656, "culled_backface": 3585, "culled_lod": 472,
+      "lod0_drawn": 152, "lod1_drawn": 217, "lod2_plus_drawn": 29,
+      "selected_index_count": 151314, "selected_triangles": 50438,
+      "unique_selected_clusters": 398, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": true
+    },
+    {
+      "distance_m": 92.865, "near": 85.3198, "far": 107.375, "fov_y_deg": 40.0, "target_x": 43.940, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 280,
+      "culled_frustum": 7341, "culled_backface": 3172, "culled_lod": 318,
+      "lod0_drawn": 136, "lod1_drawn": 140, "lod2_plus_drawn": 4,
+      "selected_index_count": 107112, "selected_triangles": 35704,
+      "unique_selected_clusters": 280, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": true
+    },
+    {
+      "distance_m": 139.298, "near": 131.7523, "far": 153.808, "fov_y_deg": 40.0, "target_x": 65.910, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2,
+      "culled_frustum": 11100, "culled_backface": 7, "culled_lod": 2,
+      "lod0_drawn": 2, "lod1_drawn": 0, "lod2_plus_drawn": 0,
+      "selected_index_count": 768, "selected_triangles": 256,
+      "unique_selected_clusters": 2, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": true
+    },
+    {
+      "distance_m": 34.824, "near": 27.2791, "far": 49.335, "fov_y_deg": 70.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2668,
+      "culled_frustum": 0, "culled_backface": 6068, "culled_lod": 2375,
+      "lod0_drawn": 1791, "lod1_drawn": 871, "lod2_plus_drawn": 6,
+      "selected_index_count": 1022277, "selected_triangles": 340759,
+      "unique_selected_clusters": 2668, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 46.433, "near": 38.8872, "far": 60.943, "fov_y_deg": 70.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2959,
+      "culled_frustum": 0, "culled_backface": 5364, "culled_lod": 2788,
+      "lod0_drawn": 1852, "lod1_drawn": 1086, "lod2_plus_drawn": 21,
+      "selected_index_count": 1123023, "selected_triangles": 374341,
+      "unique_selected_clusters": 2959, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 69.649, "near": 62.1035, "far": 84.159, "fov_y_deg": 70.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2955,
+      "culled_frustum": 0, "culled_backface": 4812, "culled_lod": 3344,
+      "lod0_drawn": 1629, "lod1_drawn": 1240, "lod2_plus_drawn": 86,
+      "selected_index_count": 1110759, "selected_triangles": 370253,
+      "unique_selected_clusters": 2955, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 92.865, "near": 85.3198, "far": 107.375, "fov_y_deg": 70.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2847,
+      "culled_frustum": 0, "culled_backface": 4610, "culled_lod": 3654,
+      "lod0_drawn": 1449, "lod1_drawn": 1255, "lod2_plus_drawn": 143,
+      "selected_index_count": 1063830, "selected_triangles": 354610,
+      "unique_selected_clusters": 2847, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 139.298, "near": 131.7523, "far": 153.808, "fov_y_deg": 70.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2751,
+      "culled_frustum": 0, "culled_backface": 4426, "culled_lod": 3934,
+      "lod0_drawn": 1417, "lod1_drawn": 1109, "lod2_plus_drawn": 225,
+      "selected_index_count": 1023405, "selected_triangles": 341135,
+      "unique_selected_clusters": 2751, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 46.433, "near": 38.8872, "far": 60.943, "fov_y_deg": 90.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2699,
+      "culled_frustum": 0, "culled_backface": 5364, "culled_lod": 3048,
+      "lod0_drawn": 1464, "lod1_drawn": 1163, "lod2_plus_drawn": 72,
+      "selected_index_count": 1020639, "selected_triangles": 340213,
+      "unique_selected_clusters": 2699, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 69.649, "near": 62.1035, "far": 84.159, "fov_y_deg": 90.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2723,
+      "culled_frustum": 0, "culled_backface": 4812, "culled_lod": 3576,
+      "lod0_drawn": 1368, "lod1_drawn": 1203, "lod2_plus_drawn": 152,
+      "selected_index_count": 1018722, "selected_triangles": 339574,
+      "unique_selected_clusters": 2723, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 92.865, "near": 85.3198, "far": 107.375, "fov_y_deg": 90.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2691,
+      "culled_frustum": 0, "culled_backface": 4610, "culled_lod": 3810,
+      "lod0_drawn": 1371, "lod1_drawn": 1114, "lod2_plus_drawn": 206,
+      "selected_index_count": 1002075, "selected_triangles": 334025,
+      "unique_selected_clusters": 2691, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 139.298, "near": 131.7523, "far": 153.808, "fov_y_deg": 90.0, "target_x": 0.000, "pixel_error_threshold": 1.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2620,
+      "culled_frustum": 0, "culled_backface": 4426, "culled_lod": 4065,
+      "lod0_drawn": 1389, "lod1_drawn": 995, "lod2_plus_drawn": 236,
+      "selected_index_count": 970383, "selected_triangles": 323461,
+      "unique_selected_clusters": 2620, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 46.433, "near": 38.8872, "far": 60.943, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 2.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2934,
+      "culled_frustum": 0, "culled_backface": 5364, "culled_lod": 2813,
+      "lod0_drawn": 1806, "lod1_drawn": 1102, "lod2_plus_drawn": 26,
+      "selected_index_count": 1113177, "selected_triangles": 371059,
+      "unique_selected_clusters": 2934, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 69.649, "near": 62.1035, "far": 84.159, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 2.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2937,
+      "culled_frustum": 0, "culled_backface": 4812, "culled_lod": 3362,
+      "lod0_drawn": 1603, "lod1_drawn": 1244, "lod2_plus_drawn": 90,
+      "selected_index_count": 1103745, "selected_triangles": 367915,
+      "unique_selected_clusters": 2937, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 92.865, "near": 85.3198, "far": 107.375, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 2.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2828,
+      "culled_frustum": 0, "culled_backface": 4610, "culled_lod": 3673,
+      "lod0_drawn": 1435, "lod1_drawn": 1243, "lod2_plus_drawn": 150,
+      "selected_index_count": 1056195, "selected_triangles": 352065,
+      "unique_selected_clusters": 2828, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 139.298, "near": 131.7523, "far": 153.808, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 2.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2736,
+      "culled_frustum": 0, "culled_backface": 4426, "culled_lod": 3949,
+      "lod0_drawn": 1409, "lod1_drawn": 1098, "lod2_plus_drawn": 229,
+      "selected_index_count": 1017105, "selected_triangles": 339035,
+      "unique_selected_clusters": 2736, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 208.946, "near": 201.4010, "far": 223.456, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 2.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2631,
+      "culled_frustum": 0, "culled_backface": 4311, "culled_lod": 4169,
+      "lod0_drawn": 1407, "lod1_drawn": 994, "lod2_plus_drawn": 230,
+      "selected_index_count": 974142, "selected_triangles": 324714,
+      "unique_selected_clusters": 2631, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 46.433, "near": 38.8872, "far": 60.943, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 4.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2475,
+      "culled_frustum": 0, "culled_backface": 5364, "culled_lod": 3272,
+      "lod0_drawn": 1196, "lod1_drawn": 1143, "lod2_plus_drawn": 136,
+      "selected_index_count": 931803, "selected_triangles": 310601,
+      "unique_selected_clusters": 2475, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 69.649, "near": 62.1035, "far": 84.159, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 4.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2583,
+      "culled_frustum": 0, "culled_backface": 4812, "culled_lod": 3716,
+      "lod0_drawn": 1310, "lod1_drawn": 1056, "lod2_plus_drawn": 217,
+      "selected_index_count": 962484, "selected_triangles": 320828,
+      "unique_selected_clusters": 2583, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 92.865, "near": 85.3198, "far": 107.375, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 4.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2568,
+      "culled_frustum": 0, "culled_backface": 4610, "culled_lod": 3933,
+      "lod0_drawn": 1347, "lod1_drawn": 991, "lod2_plus_drawn": 230,
+      "selected_index_count": 951852, "selected_triangles": 317284,
+      "unique_selected_clusters": 2568, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 139.298, "near": 131.7523, "far": 153.808, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 4.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2524,
+      "culled_frustum": 0, "culled_backface": 4426, "culled_lod": 4161,
+      "lod0_drawn": 1377, "lod1_drawn": 911, "lod2_plus_drawn": 236,
+      "selected_index_count": 930435, "selected_triangles": 310145,
+      "unique_selected_clusters": 2524, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 208.946, "near": 201.4010, "far": 223.456, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 4.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2442,
+      "culled_frustum": 0, "culled_backface": 4311, "culled_lod": 4358,
+      "lod0_drawn": 1391, "lod1_drawn": 862, "lod2_plus_drawn": 189,
+      "selected_index_count": 899451, "selected_triangles": 299817,
+      "unique_selected_clusters": 2442, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 92.865, "near": 85.3198, "far": 107.375, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 8.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2372,
+      "culled_frustum": 0, "culled_backface": 4610, "culled_lod": 4129,
+      "lod0_drawn": 1327, "lod1_drawn": 845, "lod2_plus_drawn": 200,
+      "selected_index_count": 873279, "selected_triangles": 291093,
+      "unique_selected_clusters": 2372, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    },
+    {
+      "distance_m": 139.298, "near": 131.7523, "far": 153.808, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 8.00, "viewport": [1024, 576],
+      "total_tested": 11111, "visible_draws": 2387,
+      "culled_frustum": 0, "culled_backface": 4426, "culled_lod": 4298,
+      "lod0_drawn": 1373, "lod1_drawn": 840, "lod2_plus_drawn": 174,
+      "selected_index_count": 878601, "selected_triangles": 292867,
+      "unique_selected_clusters": 2387, "ancestor_overlap_violations": 0,
+      "fits_flat_work_item_cap": false
+    }
+  ],
+  "camera_sweep_summary": {"views": 50, "in_cap_views": 5, "over_cap_views": 45, "min_visible_draws": 2, "min_visible_draws_full_sphere_fov40_err1": 1460},
+  "primary_camera_index": 0,
+  "primary_camera": {
+    "distance_m": 11.608, "near": 4.0628, "far": 26.118, "fov_y_deg": 40.0, "target_x": 0.000, "pixel_error_threshold": 1.00,
+    "eye": [0, 0, 11.608129501342773], "view_proj_cols": [1.545456051826477, 0, 0, 0, 0, 2.7474775314331055, 0, 0, 0, 0, -1.1842105388641357, -1, 0, 0, 8.935205459594727, 11.608129501342773],
+    "total_tested": 11111, "visible_draws": 1460,
+    "culled_frustum": 3134, "culled_backface": 5663, "culled_lod": 854,
+    "lod0_drawn": 1460, "lod1_drawn": 0, "lod2_plus_drawn": 0,
+    "selected_index_count": 560118, "selected_triangles": 186706,
+    "ancestor_overlap_violations": 0
+  },
+  "culler": {
+    "init_ms": 211.508,
+    "supports_indirect_first_instance": true,
+    "workgroup_count_per_cull": 174
+  },
+  "bridge": {
+    "work_item_count": 1460,
+    "index_count": 560118,
+    "clusters_per_lod": [1460, 0, 0, 0],
+    "bridge_ms": 23.113,
+    "encoded_pool_headers": 1460,
+    "encoded_vertex_words": 435339, "encoded_index_words": 140035
+  },
+  "visbuf_render": {
+    "width": 1024, "height": 576, "warmup_frames": 3,
+    "dispatch": {"clear": [9216, 1, 1], "raster": [1460, 1, 1], "finalize": [1, 1, 1], "shade": [128, 72, 1], "composite_vertices": 3, "composite_instances": 1},
+    "routing": {"sw_clusters_count": 1460, "hw_clusters_count": 0, "sw_triangles_count": 186706, "hw_triangles_count": 0, "sw_pixels_written": 399012, "culled_triangles_count": 48414, "contested_pixels_count": 189, "hw_queue_overflow_count": 0},
+    "hw_cluster_queue_len": 0, "hw_indirect_args": [384, 0, 0, 0],
+    "covered_pixels": 398823, "total_pixels": 589824, "covered_fraction": 0.676173,
+    "covered_pixels_by_lod": [398823, 0, 0, 0],
+    "invalid_payload_pixels": 0,
+    "interior_hole_pixels": 373,
+    "vram_compressed_geometry_bytes": 2394936, "vram_equivalent_uncompressed_bytes": 9205896, "vram_uncompressed_vertex_buffer_bytes": 0, "vram_compression_ratio": 3.8439,
+    "cpu_submit_ms": [1.0363750457763672, 0.9507920145988464, 2.9280829429626465],
+    "snapshot_bit_identical_second_frame": true,
+    "png": "visbuf_dag_frame.png"
+  },
+  "verification": {
+    "selection_index_count_matches_gpu_draws": true,
+    "routing_clusters_equal_work_items": true,
+    "routing_triangles_equal_selected": true,
+    "payload_validity": "every covered pixel decoded to instance 0 and a work item index < work_item_count",
+    "readback_is_draw_path": false,
+    "readback_note": "read_back_frame is verification-only; cull selection is read back to CPU each camera (NOT steady-state GPU-driven)"
+  },
+  "limitations": [
+    "DAG selection uses the existing flat over-all-clusters GPU cull (error-cut test), not a hierarchical GPU traversal; a selected cut is read back to CPU before visbuf work-item encoding.",
+    "No main-view presentation path and no steady-state zero-readback draw loop: each camera is a fresh cull readback plus a one-time renderer build.",
+    "No mode=2 HW rasterization: hw_clusters_count triangles remain un-rasterized (see visbuf_render.routing).",
+    "The 1M source geometry is the procedural displaced sphere; the actual GPU-selected triangle count is recorded, not 1M drawn triangles.",
+    "ClusterDagBuilder leaves many LOD0/LOD1 clusters unparented on this mesh (lod_root_counts): their parent_error is ROOT_PARENT_ERROR so every cut keeps them and full-sphere far cuts stay above the 2048 work-item cap (camera_sweep_summary). The primary in-cap cut is therefore 100% LOD0; frustum + backface culling brought it under the cap. An in-cap mixed-LOD limb view was also selected during the sweep but was not rendered here (see the README).",
+    "warmup_frames and cpu_submit_ms are CPU submit timings, not GPU frame-time evidence.",
+    "Single backend (this host's adapter); no frame-time parity, no streaming, no skinning, no authored-asset material binding."
+  ]
+}

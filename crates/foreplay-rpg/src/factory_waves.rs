@@ -539,7 +539,9 @@ impl BeltTransportLine {
     /// Empty slots ahead of the leading item before the belt exit (`total_slots` when empty).
     #[must_use]
     pub fn head_gap(&self) -> u32 {
-        self.entries.front().map_or(self.total_slots, |e| e.gap_to_ahead)
+        self.entries
+            .front()
+            .map_or(self.total_slots, |e| e.gap_to_ahead)
     }
 
     /// Sum of internal gaps behind the leading item (`0` when fully backed up or empty).
@@ -800,13 +802,14 @@ impl MachineSleepBitset {
 
     /// Iterates indices of awake machines in ascending order via `trailing_zeros`.
     pub fn iter_awake(&self) -> impl Iterator<Item = usize> + '_ {
-        self.words.iter().enumerate().flat_map(|(word_idx, &word)| {
-            AwakeWordIter {
+        self.words
+            .iter()
+            .enumerate()
+            .flat_map(|(word_idx, &word)| AwakeWordIter {
                 base: word_idx * 64,
                 word,
                 limit: self.machine_count,
-            }
-        })
+            })
     }
 }
 
@@ -1022,7 +1025,9 @@ impl FactoryNetwork {
             {
                 let has_power_fuel = match fuel_item_id {
                     None => true,
-                    Some(fid) => *fuel_progress > 0.0 || m.input_buffer.get(fid).copied().unwrap_or(0) > 0,
+                    Some(fid) => {
+                        *fuel_progress > 0.0 || m.input_buffer.get(fid).copied().unwrap_or(0) > 0
+                    }
                 };
                 if has_power_fuel {
                     generation += m.power_gen_mw.max(0.0);
@@ -1071,7 +1076,10 @@ impl FactoryNetwork {
                     let wake_for_power = power_changed
                         && m.enabled
                         && m.power_draw_mw > 1e-9
-                        && matches!(m.state, ProductionState::Brownout | ProductionState::TurnedOn);
+                        && matches!(
+                            m.state,
+                            ProductionState::Brownout | ProductionState::TurnedOn
+                        );
                     let wake_for_tech = tech_changed
                         && matches!(
                             m.state,
@@ -1110,7 +1118,11 @@ impl FactoryNetwork {
                 continue;
             }
 
-            let effective_ratio = if requires_power { satisfaction_ratio } else { 1.0 };
+            let effective_ratio = if requires_power {
+                satisfaction_ratio
+            } else {
+                1.0
+            };
 
             match &mut machine.kind {
                 MachineKind::Generator {
@@ -1328,12 +1340,12 @@ impl FactoryNetwork {
         } else {
             0.0
         };
-        let tps = if self.analytical_ticks_per_sec.is_finite() && self.analytical_ticks_per_sec > 0.0
-        {
-            self.analytical_ticks_per_sec
-        } else {
-            DEFAULT_ANALYTICAL_TICKS_PER_SEC
-        };
+        let tps =
+            if self.analytical_ticks_per_sec.is_finite() && self.analytical_ticks_per_sec > 0.0 {
+                self.analytical_ticks_per_sec
+            } else {
+                DEFAULT_ANALYTICAL_TICKS_PER_SEC
+            };
         let effective_ticks = dt * tps;
 
         let (_, _, satisfaction_ratio) = self.evaluate_power_grid();
@@ -1377,7 +1389,11 @@ impl FactoryNetwork {
                 self.machines.insert(id, machine);
                 continue;
             }
-            let eff_ratio = if requires_power { satisfaction_ratio } else { 1.0 };
+            let eff_ratio = if requires_power {
+                satisfaction_ratio
+            } else {
+                1.0
+            };
 
             match &mut machine.kind {
                 MachineKind::Generator {
@@ -1438,7 +1454,8 @@ impl FactoryNetwork {
                     if room == 0 {
                         machine.state = ProductionState::OutputFull;
                     } else {
-                        let total_prog = machine.craft_progress + rate * eff_ratio * effective_ticks;
+                        let total_prog =
+                            machine.craft_progress + rate * eff_ratio * effective_ticks;
                         let whole = (total_prog.floor().max(0.0) as u32).min(room);
                         machine.craft_progress = if whole >= room {
                             0.0
@@ -1485,11 +1502,7 @@ impl FactoryNetwork {
                                 .iter()
                                 .filter(|ing| ing.quantity > 0)
                                 .map(|ing| {
-                                    machine
-                                        .input_buffer
-                                        .get(&ing.item_id)
-                                        .copied()
-                                        .unwrap_or(0)
+                                    machine.input_buffer.get(&ing.item_id).copied().unwrap_or(0)
                                         / ing.quantity
                                 })
                                 .min()
@@ -1503,15 +1516,16 @@ impl FactoryNetwork {
                                     ProductionState::Idle
                                 };
                             } else {
-                                let total_prog = machine.craft_progress
-                                    + speed * eff_ratio * effective_ticks;
+                                let total_prog =
+                                    machine.craft_progress + speed * eff_ratio * effective_ticks;
                                 let crafts = ((total_prog / ticks_req).floor().max(0.0) as u32)
                                     .min(total_possible);
                                 let new_inputs_needed = crafts.saturating_sub(in_flight);
                                 for ing in &recipe.inputs {
                                     let consume = ing.quantity.saturating_mul(new_inputs_needed);
                                     if consume > 0
-                                        && let Some(slot) = machine.input_buffer.get_mut(&ing.item_id)
+                                        && let Some(slot) =
+                                            machine.input_buffer.get_mut(&ing.item_id)
                                     {
                                         *slot = slot.saturating_sub(consume);
                                         if *slot == 0 {
@@ -1530,17 +1544,22 @@ impl FactoryNetwork {
                                 for out in &recipe.outputs {
                                     let prod = out.quantity.saturating_mul(crafts);
                                     if prod > 0 {
-                                        *machine.output_buffer.entry(out.item_id.clone()).or_insert(0) += prod;
-                                        *items_produced.entry(out.item_id.clone()).or_insert(0) += prod;
+                                        *machine
+                                            .output_buffer
+                                            .entry(out.item_id.clone())
+                                            .or_insert(0) += prod;
+                                        *items_produced.entry(out.item_id.clone()).or_insert(0) +=
+                                            prod;
                                     }
                                 }
-                                machine.state = if machine.total_output_items() >= machine.buffer_capacity {
-                                    ProductionState::OutputFull
-                                } else if crafts < total_possible {
-                                    ProductionState::TurnedOn
-                                } else {
-                                    ProductionState::Idle
-                                };
+                                machine.state =
+                                    if machine.total_output_items() >= machine.buffer_capacity {
+                                        ProductionState::OutputFull
+                                    } else if crafts < total_possible {
+                                        ProductionState::TurnedOn
+                                    } else {
+                                        ProductionState::Idle
+                                    };
                             }
                         }
                     } else {
@@ -1574,7 +1593,9 @@ impl FactoryNetwork {
             };
             belt.moved_last_tick = 0;
             if belt.enabled && belt.items_per_tick > 0 && belt.from_machine != belt.to_machine {
-                let cap = (f64::from(belt.items_per_tick) * effective_ticks).floor().max(0.0) as u32;
+                let cap = (f64::from(belt.items_per_tick) * effective_ticks)
+                    .floor()
+                    .max(0.0) as u32;
                 if cap > 0 {
                     let mut synthetic = belt.clone();
                     synthetic.items_per_tick = cap;
@@ -1666,7 +1687,10 @@ impl FactoryNetwork {
 
             for out in &recipe.outputs {
                 if out.quantity > 0 {
-                    *machine.output_buffer.entry(out.item_id.clone()).or_insert(0) += out.quantity;
+                    *machine
+                        .output_buffer
+                        .entry(out.item_id.clone())
+                        .or_insert(0) += out.quantity;
                     *items_produced.entry(out.item_id.clone()).or_insert(0) += out.quantity;
                 }
             }
@@ -1677,8 +1701,7 @@ impl FactoryNetwork {
             let next_room = machine
                 .buffer_capacity
                 .saturating_sub(machine.total_output_items());
-            if has_next_inputs && next_room >= output_batch_total && machine.craft_progress > 1e-9
-            {
+            if has_next_inputs && next_room >= output_batch_total && machine.craft_progress > 1e-9 {
                 for ing in &recipe.inputs {
                     if let Some(count) = machine.input_buffer.get_mut(&ing.item_id) {
                         *count -= ing.quantity;
@@ -2433,8 +2456,7 @@ impl HordeWaveDirector {
         let chosen_weight = chosen.threat_weight;
         let chosen_is_boss = chosen.is_boss;
 
-        let spawn_point_index =
-            (self.rng.next_u64() as usize) % self.spawn_point_count.max(1);
+        let spawn_point_index = (self.rng.next_u64() as usize) % self.spawn_point_count.max(1);
         let cmd = SpawnCommand {
             wave,
             archetype_id: chosen_id,
@@ -2458,10 +2480,7 @@ impl HordeWaveDirector {
         let non_boss: Vec<&EnemyArchetype> = archetypes
             .iter()
             .filter(|a| {
-                !a.is_boss
-                    && a.min_wave <= wave
-                    && a.threat_weight > 0
-                    && a.threat_weight <= budget
+                !a.is_boss && a.min_wave <= wave && a.threat_weight > 0 && a.threat_weight <= budget
             })
             .collect();
         if !non_boss.is_empty() {
@@ -2604,7 +2623,9 @@ impl ScorestreakTracker {
     pub fn record_event(&mut self, event: ScoreEvent) -> Vec<ScorestreakUnlockEvent> {
         let pts = event.points();
         match event {
-            ScoreEvent::Kill { .. } => self.kills_this_life = self.kills_this_life.saturating_add(1),
+            ScoreEvent::Kill { .. } => {
+                self.kills_this_life = self.kills_this_life.saturating_add(1)
+            }
             ScoreEvent::Assist { .. } => {
                 // Assists contribute points and preserve the active streak cleanly.
                 self.assists_this_life = self.assists_this_life.saturating_add(1);
@@ -2763,8 +2784,13 @@ mod tests {
         net.add_machine(MachineNode::storage("box_1", 128)).unwrap();
 
         // Belts with finite throughput: Mk1 = 1 item/tick, Mk2 = 2 items/tick
-        net.add_belt(BeltLink::new("b_mine_smelt", "miner_1", "smelter_1", BeltTier::Mk1))
-            .unwrap();
+        net.add_belt(BeltLink::new(
+            "b_mine_smelt",
+            "miner_1",
+            "smelter_1",
+            BeltTier::Mk1,
+        ))
+        .unwrap();
         net.add_belt(BeltLink::new(
             "b_smelt_assem",
             "smelter_1",
@@ -2772,8 +2798,13 @@ mod tests {
             BeltTier::Mk2,
         ))
         .unwrap();
-        net.add_belt(BeltLink::new("b_assem_box", "assembler_1", "box_1", BeltTier::Mk2))
-            .unwrap();
+        net.add_belt(BeltLink::new(
+            "b_assem_box",
+            "assembler_1",
+            "box_1",
+            BeltTier::Mk2,
+        ))
+        .unwrap();
 
         let mut tree = TechResearchTree::new();
         tree.register(TechNode::new(
@@ -2831,7 +2862,9 @@ mod tests {
         let r3 = net.tick_with_research(&mut tree);
         assert_eq!(r3.items_produced.get("iron_plate").copied(), Some(1));
         assert_eq!(
-            net.machine("assembler_1").unwrap().input_count("iron_plate"),
+            net.machine("assembler_1")
+                .unwrap()
+                .input_count("iron_plate"),
             1
         );
 
@@ -2887,10 +2920,7 @@ mod tests {
             .output_buffer
             .insert("iron_ore".into(), 10);
         let _ = net.tick_with_research(&mut tree);
-        assert_eq!(
-            net.belts.get("b_mine_smelt").unwrap().moved_last_tick,
-            1
-        );
+        assert_eq!(net.belts.get("b_mine_smelt").unwrap().moved_last_tick, 1);
         assert_eq!(net.machine("miner_1").unwrap().output_count("iron_ore"), 9);
     }
 
@@ -3047,9 +3077,21 @@ mod tests {
         );
 
         // 2 kills (200) + 1 assist (50) + 1 objective (150) = 400 -> unlocks UAV without reset!
-        assert!(tracker.record_event(ScoreEvent::Kill { points: 100 }).is_empty());
-        assert!(tracker.record_event(ScoreEvent::Kill { points: 100 }).is_empty());
-        assert!(tracker.record_event(ScoreEvent::Assist { points: 50 }).is_empty());
+        assert!(
+            tracker
+                .record_event(ScoreEvent::Kill { points: 100 })
+                .is_empty()
+        );
+        assert!(
+            tracker
+                .record_event(ScoreEvent::Kill { points: 100 })
+                .is_empty()
+        );
+        assert!(
+            tracker
+                .record_event(ScoreEvent::Assist { points: 50 })
+                .is_empty()
+        );
         assert_eq!(tracker.current_points(), 250);
         assert_eq!(tracker.assists_this_life(), 1);
 
@@ -3103,9 +3145,8 @@ mod tests {
     #[test]
     fn fueled_generator_blackout_belt_filter_and_backpressure() {
         let mut net = FactoryNetwork::new();
-        let mut burner =
-            MachineNode::generator("burner", GeneratorKind::CoalGenerator, 40.0)
-                .with_fuel("coal", 2.0);
+        let mut burner = MachineNode::generator("burner", GeneratorKind::CoalGenerator, 40.0)
+            .with_fuel("coal", 2.0);
         burner.push_input("coal", 1);
         net.add_machine(burner).unwrap();
 
@@ -3113,7 +3154,8 @@ mod tests {
         miner.output_buffer.insert("stone".into(), 3);
         net.add_machine(miner).unwrap();
 
-        net.add_machine(MachineNode::storage("copper_bin", 2)).unwrap();
+        net.add_machine(MachineNode::storage("copper_bin", 2))
+            .unwrap();
         net.add_belt(
             BeltLink::new("copper_only", "miner", "copper_bin", BeltTier::Mk3)
                 .with_filter("copper_ore"),
@@ -3123,19 +3165,32 @@ mod tests {
         // Tick 1: coal fuels 2 ticks; miner produces 1 copper_ore -> belt moves only copper_ore (ignores stone).
         let r1 = net.tick();
         assert!((r1.satisfaction_ratio - 1.0).abs() < 1e-9);
-        assert_eq!(net.machine("copper_bin").unwrap().output_count("copper_ore"), 1);
+        assert_eq!(
+            net.machine("copper_bin")
+                .unwrap()
+                .output_count("copper_ore"),
+            1
+        );
         assert_eq!(net.machine("copper_bin").unwrap().output_count("stone"), 0);
 
         // Tick 2: last tick of fuel; copper_bin fills to capacity 2.
         let r2 = net.tick();
         assert!((r2.satisfaction_ratio - 1.0).abs() < 1e-9);
-        assert_eq!(net.machine("copper_bin").unwrap().output_count("copper_ore"), 2);
+        assert_eq!(
+            net.machine("copper_bin")
+                .unwrap()
+                .output_count("copper_ore"),
+            2
+        );
 
         // Tick 3: fuel exhausted -> total blackout (satisfaction_ratio == 0.0) and miner stalls.
         let r3 = net.tick();
         assert_eq!(r3.satisfaction_ratio, 0.0);
         assert!(r3.is_brownout);
-        assert_eq!(net.machine("miner").unwrap().state, ProductionState::Brownout);
+        assert_eq!(
+            net.machine("miner").unwrap().state,
+            ProductionState::Brownout
+        );
         assert_eq!(r3.items_moved_on_belts, 0); // copper_bin is full (backpressure)
     }
 
@@ -3292,11 +3347,15 @@ mod tests {
         for _ in 0..5 {
             let _ = net.tick();
         }
-        assert_eq!(net.machine("miner").unwrap().state, ProductionState::OutputFull);
+        assert_eq!(
+            net.machine("miner").unwrap().state,
+            ProductionState::OutputFull
+        );
         assert!(!net.is_machine_awake("miner"));
 
         // Add a storage box + belt from miner -> belt drains miner & wakes it up automatically!
-        net.add_machine(MachineNode::storage("storage", 100)).unwrap();
+        net.add_machine(MachineNode::storage("storage", 100))
+            .unwrap();
         net.add_belt(BeltLink::new("b_out", "miner", "storage", BeltTier::Mk2))
             .unwrap();
         let rep = net.tick();

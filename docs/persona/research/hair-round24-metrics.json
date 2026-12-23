@@ -1,0 +1,87 @@
+{
+  "schema": "foreplay.hair-metrics.round24/1",
+  "date": "2026-12-21",
+  "feature": "Studio authored-groom compact LOD tier via Catmull-Rom subdivision count (--hair-look subdiv=N; dispatch hero_strand_subdivisions default 2; segment accounting follows).",
+  "tiers": {
+    "lod0_default_subdiv2": {
+      "mean_lab_l": 22.9615,
+      "mean_lab_a": 11.6998,
+      "mean_lab_b": 14.3273,
+      "mean_chroma_ab": 20.194,
+      "spec_ratio": 8.25164,
+      "hair_mask_px": 35362,
+      "hairline_arc_covered": 63,
+      "hf_luma_energy": 0.002372525,
+      "packed_segments": 6094372,
+      "segment_bytes": 585059712,
+      "segment_capacity_bytes": 805306368,
+      "rendered_curves": 68005
+    },
+    "lod1_compact_subdiv1": {
+      "mean_lab_l": 22.9798,
+      "mean_lab_a": 11.7359,
+      "mean_lab_b": 14.3732,
+      "mean_chroma_ab": 20.2424,
+      "spec_ratio": 8.212191,
+      "hair_mask_px": 35260,
+      "hairline_arc_covered": 63,
+      "hf_luma_energy": 0.002328332,
+      "packed_segments": 3047186,
+      "segment_bytes": 292529856,
+      "segment_capacity_bytes": 402653184,
+      "rendered_curves": 68005
+    },
+    "rejected_budget51004_subdiv1": {
+      "mean_lab_l": 24.5134,
+      "mean_lab_a": 12.6382,
+      "mean_lab_b": 15.8191,
+      "mean_chroma_ab": 21.8775,
+      "spec_ratio": 7.920638,
+      "hair_mask_px": 34071,
+      "hairline_arc_covered": 56,
+      "hf_luma_energy": 0.002771519,
+      "packed_segments": 2285400,
+      "segment_bytes": 219398400,
+      "segment_capacity_bytes": 402653184,
+      "rendered_curves": 51004
+    },
+    "rejected_budget34003_subdiv1": {
+      "mean_lab_l": 26.6553,
+      "mean_lab_a": 13.7114,
+      "mean_lab_b": 17.6505,
+      "mean_chroma_ab": 23.8562,
+      "spec_ratio": 7.204928,
+      "hair_mask_px": 32287,
+      "hairline_arc_covered": 51,
+      "hf_luma_energy": 0.003097926,
+      "packed_segments": 1523601,
+      "segment_bytes": 146265696,
+      "segment_capacity_bytes": 201326592,
+      "rendered_curves": 34003
+    },
+    "rejected_budget34003_subdiv2": {
+      "mean_lab_l": 26.6511,
+      "mean_lab_a": 13.6949,
+      "mean_lab_b": 17.6243,
+      "mean_chroma_ab": 23.8319,
+      "spec_ratio": 7.196118,
+      "hair_mask_px": 32369,
+      "hairline_arc_covered": 51,
+      "hf_luma_energy": 0.003154161,
+      "packed_segments": 3047202,
+      "segment_bytes": 292531392,
+      "segment_capacity_bytes": 402653184,
+      "rendered_curves": 34003
+    }
+  },
+  "hashes": {
+    "default": "d21635aad7a084a12ad2979f8205e03c2f7e4457514bfcb00e9016501a2a9923",
+    "compact_subdiv1": "6283814a8fc99d39a8fd808192a4eca16a6e3e3f884b99ba80b9349959d1a43a",
+    "default_equals_round15": true
+  },
+  "triangles_est": {
+    "lod0": 12188744,
+    "lod1": 6094372
+  },
+  "board_sha256": "c525294707035810697d9200db7296724997d63f6635e2c9922735339d63b731"
+}

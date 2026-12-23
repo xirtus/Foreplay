@@ -10,8 +10,8 @@
 
 use foreplay_ir::{IrNode, IrScene, IrValue};
 use foreplay_player::foreplay_render::{
-    build_meshlets, BobbinLiveSpecializer, Cwbvh8, Cwbvh8Node, GpuPathTriangle, Meshlet,
-    ShaderSpecializationKey,
+    BobbinLiveSpecializer, Cwbvh8, Cwbvh8Node, GpuPathTriangle, Meshlet, ShaderSpecializationKey,
+    build_meshlets,
 };
 use foreplay_player::{
     SceneEntitySoaRecord, ZeroParseBuildReceipt, ZeroParseImageBuilder, ZeroParseSlabKind,
@@ -300,9 +300,9 @@ mod tests {
     use std::time::Instant;
 
     use foreplay_ir::NodeId;
-    use foreplay_player::foreplay_render::{ForeplaySatinStage, BOBBIN_SM86_MAGIC};
+    use foreplay_player::foreplay_render::{BOBBIN_SM86_MAGIC, ForeplaySatinStage};
     use foreplay_player::{
-        ZeroParseError, ZeroParseImageView, VRAM_PAGE_ALIGNMENT, ZERO_PARSE_HEADER_SIZE,
+        VRAM_PAGE_ALIGNMENT, ZERO_PARSE_HEADER_SIZE, ZeroParseError, ZeroParseImageView,
     };
 
     use super::*;
@@ -481,7 +481,10 @@ mod tests {
 
         let last = view.read_entity_soa(9_999).expect("entity 9999");
         assert_eq!(last.entity_id, (1u64 << 32) | 9_999);
-        assert_eq!(last.position, [9_999.0 * 0.5, (9_999 % 17) as f32, -9_999.0 * 0.25]);
+        assert_eq!(
+            last.position,
+            [9_999.0 * 0.5, (9_999 % 17) as f32, -9_999.0 * 0.25]
+        );
         assert!(view.read_entity_soa(10_000).is_none());
 
         // Verify MeshletPage, Cwbvh8Blas (80-byte nodes), and BobbinSm86Kernel slabs.

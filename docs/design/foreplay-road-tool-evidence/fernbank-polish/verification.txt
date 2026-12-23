@@ -1,0 +1,23 @@
+Fernbank native terrain and waterfall review
+
+Native gate
+CARGO_BUILD_JOBS=4 CARGO_INCREMENTAL=0 cargo test --offline --locked -p foreplay-player --bin fernbank_island -- --nocapture
+29 passed, 0 failed. Dry cliff displacement sampled from -9.023 m to +13.714 m.
+Protected road, lake, river, waterfall and bunker elevation samples are bit-identical.
+The river bridge replay retained 355 wheel hits, 2.39 m depth and 2.40 m/s flow.
+The Alpine ford replay retained 340 wet bed contacts, 0.39 m depth, 0.85 m/s flow and a dry exit.
+
+Native capture and six-mode replay
+CARGO_BUILD_JOBS=4 CARGO_INCREMENTAL=0 cargo build --offline --locked -p foreplay-player --bin fernbank_island
+target/debug/fernbank_island --capture /tmp/foreplay-fernbank-polish-palm-fix/png
+target/debug/fernbank_island --verify
+Ten native 1920x1080 images. The simulation digest 0xfb5a4b0bfb49c6c1 matches the baseline.
+232,582 static solid triangles vs. 235,658 before, including 6,112 net new terrain triangles.
+50,807 static translucent triangles vs. 50,255 before. 45,691 grass instances vs. 45,860 before.
+
+Rays House
+target/debug/fernbank_island --rt-capture /tmp/foreplay-fernbank-polish-rt-streaks
+Passed M1, M2 and M3. Plunge pool used WgpuRayQuery on Apple M5 Metal.
+589 Neptune vertices, 216 advected splats and zero non-finite pixels at the pool.
+ComputeCwbvh8 was exercised as an explicitly selected backend in M1.
+The scorecard is rt-scorecard.json. Station 03 is the paired RT pool capture.

@@ -1,0 +1,30 @@
+[launch] Island Assembly on fernbank-island
+[cascade] 464 rocks, 74 lips fused from 915 raw cells (flux_sum=679.54 m^2/s, mean_tau=1.460 s)
+[cascade] tier 0: 15 chutes, widths [4.0, 5.7, 5.2, 4.9, 3.5, 3.6, 3.9, 1.5, 4.4, 2.0, 3.4, 1.8, 6.1, 2.1, 3.2]
+[cascade] tier 1: 16 chutes, widths [1.6, 3.7, 6.1, 6.2, 6.2, 6.2, 6.2, 6.2, 5.7, 3.5, 4.9, 1.8, 5.9, 4.3, 2.5, 5.1]
+[cascade] tier 2: 17 chutes, widths [6.2, 6.2, 4.7, 6.2, 6.2, 6.2, 5.9, 4.7, 6.2, 4.3, 6.2, 3.1, 1.8, 6.2, 3.0, 3.5, 3.9]
+[cascade] tier 3: 17 chutes, widths [4.3, 6.2, 6.2, 6.2, 4.3, 6.2, 6.2, 6.2, 1.8, 3.8, 6.0, 2.5, 5.4, 1.6, 1.8, 2.2, 1.7]
+[scene] layout 16.47475275s
+[scene] town 887.47975ms
+[scene] harbour+marine 1.136774792s
+[scene] vegetation 5.743916917s
+[scene] opaque 1870958 tris, glass 85446 tris, roads 5592 tris, 163 instanced sets (21549498 tris)
+[flora] 98 knockable palms, 29 lamps
+[render] adapter: "Apple M5"
+[grass] cover field 1641x1401 in 1.951071792s (occupancy 436.437334ms)
+[rocktex] synthesised in 14.008127167s
+[groundtex] built in 5.605962166s
+[walltex] built in 3.243722s
+[render] ray-traced water: 3024550 triangles in 475.871458ms
+[render] static clusters: 51794 meshlets -> 11090 clusters (955.509958ms)
+[visbuf] weld: 3076310 -> 2267220 vertices
+[visbuf] id raster: vertex pulling, one draw_indirect
+[visbuf] static DAG: 1870958 tris -> 35119 clusters, LOD tris [1870958, 494345, 153930, 84341, 42065, 21978, 10807, 5861, 2946, 2126], 0 alpha-tested tris stay forward (15137 ms)
+[falls_fx] 87 lip segments, 41 emitters, 262144 droplets
+[play] shot captures/triton-cave/cave-approach.png t=0.000s 834 ms
+[play] shot captures/triton-cave/cave-mouth.png t=3.500s 315 ms
+[play] shot captures/triton-cave/cave-passage.png t=5.000s 821 ms
+[play] shot captures/triton-cave/cave-exit.png t=6.700s 720 ms
+[play] shot captures/triton-cave/dismounted.png t=7.750s 1416 ms
+[play] shot captures/triton-cave/remounted.png t=8.200s 771 ms
+[launch] 6 shots in 11.792479333s, mean frame 813 ms

@@ -276,6 +276,49 @@ pub enum CanvasCardKind {
         requires_approval: bool,
         approved: bool,
     },
+    ArborGenome {
+        species_id: String,
+        seed: u64,
+        genome_uri: String,
+        crown_shyness: f32,
+        apical_dominance: f32,
+        phototropism: f32,
+        max_age_years: f32,
+        parameters: BTreeMap<String, String>,
+    },
+    StandBiomeGraph {
+        biome_id: String,
+        sector_bounds_min: [f32; 3],
+        sector_bounds_max: [f32; 3],
+        density_per_ha: f32,
+        canopy_layers: u32,
+        soil_moisture: f32,
+        slope_limit_deg: f32,
+    },
+    NiagaraModuleGraph {
+        emitter_name: String,
+        module_stage: String,
+        wind_velocity: [f32; 3],
+        turbulence_strength: f32,
+        grid_resolution: [u32; 3],
+        bytecode_hash: u64,
+    },
+    GenesisEpochTimeline {
+        epoch_label: String,
+        epoch_years: f32,
+        climate_moisture: f32,
+        fire_disturbance_rate: f32,
+        pinned: bool,
+        target_stand_node: Option<NodeId>,
+    },
+    PhotoToDnaExtract {
+        source_image_card: Option<CanvasCardId>,
+        sam_mask_model: String,
+        depth_model: String,
+        extracted_species: String,
+        confidence: f32,
+        recipe_uri: String,
+    },
 }
 
 /// Single node on a `CanvasBoard`.
@@ -499,6 +542,11 @@ pub enum CanvasToolCategory {
     SpatialAnnotation,
     PcgWorld,
     Agent,
+    ArborGenome,
+    StandBiomeGraph,
+    NiagaraModuleGraph,
+    GenesisEpochTimeline,
+    PhotoToDnaExtract,
 }
 
 impl CanvasToolCategory {
@@ -513,6 +561,11 @@ impl CanvasToolCategory {
             Self::SpatialAnnotation => "SpatialAnnotation",
             Self::PcgWorld => "PcgWorld",
             Self::Agent => "Agent",
+            Self::ArborGenome => "ArborGenome",
+            Self::StandBiomeGraph => "StandBiomeGraph",
+            Self::NiagaraModuleGraph => "NiagaraModuleGraph",
+            Self::GenesisEpochTimeline => "GenesisEpochTimeline",
+            Self::PhotoToDnaExtract => "PhotoToDnaExtract",
         }
     }
 
@@ -527,6 +580,11 @@ impl CanvasToolCategory {
             "SpatialAnnotation" => Ok(Self::SpatialAnnotation),
             "PcgWorld" => Ok(Self::PcgWorld),
             "Agent" => Ok(Self::Agent),
+            "ArborGenome" => Ok(Self::ArborGenome),
+            "StandBiomeGraph" => Ok(Self::StandBiomeGraph),
+            "NiagaraModuleGraph" => Ok(Self::NiagaraModuleGraph),
+            "GenesisEpochTimeline" => Ok(Self::GenesisEpochTimeline),
+            "PhotoToDnaExtract" => Ok(Self::PhotoToDnaExtract),
             other => Err(CanvasError::JsonParseError(format!(
                 "unknown CanvasToolCategory: {other}"
             ))),
@@ -644,6 +702,56 @@ impl CanvasToolshelf {
                 input_ports: vec!["mesh_asset".into(), "spatial_pin".into()],
                 output_ports: vec!["ir_node".into()],
             },
+            CanvasToolSpec {
+                id: "arbor.genome_author".into(),
+                name: "Arbor Genome".into(),
+                category: CanvasToolCategory::ArborGenome,
+                description: "Authors botanical growth DNA (crown shyness, apical dominance, phototropism).".into(),
+                local_model_hook: None,
+                requires_approval: false,
+                input_ports: vec!["photo_dna".into()],
+                output_ports: vec!["arbor_genome".into()],
+            },
+            CanvasToolSpec {
+                id: "arbor.stand_biome".into(),
+                name: "Stand Biome Graph".into(),
+                category: CanvasToolCategory::StandBiomeGraph,
+                description: "Composes forest stand density, canopy layers, moisture, and sector bounds.".into(),
+                local_model_hook: None,
+                requires_approval: true,
+                input_ports: vec!["arbor_genome".into(), "niagara_wind".into(), "genesis_epoch".into()],
+                output_ports: vec!["arbor_stand".into()],
+            },
+            CanvasToolSpec {
+                id: "arbor.niagara_wind".into(),
+                name: "Niagara LBM Wind".into(),
+                category: CanvasToolCategory::NiagaraModuleGraph,
+                description: "Drives foliage wind gusts, curl turbulence, and VectorVM particle stages.".into(),
+                local_model_hook: None,
+                requires_approval: false,
+                input_ports: vec!["arbor_stand".into()],
+                output_ports: vec!["niagara_wind".into()],
+            },
+            CanvasToolSpec {
+                id: "arbor.genesis_epoch".into(),
+                name: "Genesis Epoch Timeline".into(),
+                category: CanvasToolCategory::GenesisEpochTimeline,
+                description: "Scrubs forest stand succession across decades and disturbance epochs.".into(),
+                local_model_hook: None,
+                requires_approval: false,
+                input_ports: vec!["arbor_stand".into()],
+                output_ports: vec!["genesis_epoch".into()],
+            },
+            CanvasToolSpec {
+                id: "arbor.photo_to_dna".into(),
+                name: "Photo to Arbor DNA".into(),
+                category: CanvasToolCategory::PhotoToDnaExtract,
+                description: "Extracts botanical species DNA from reference/viewport images via SAM 2.1 + Depth Anything 3.".into(),
+                local_model_hook: Some("sam-2.1-onnx+depth-anything-3-onnx".into()),
+                requires_approval: false,
+                input_ports: vec!["image".into(), "mask_uri".into(), "depth_map".into()],
+                output_ports: vec!["photo_dna".into(), "arbor_genome".into()],
+            },
         ];
 
         let tools = specs.into_iter().map(|s| (s.id.clone(), s)).collect();
@@ -658,6 +766,24 @@ impl CanvasToolshelf {
         self.tools
             .values()
             .filter(|t| t.category == category)
+            .collect()
+    }
+
+    /// Returns the progressive primary dock pills for Arbor workflows (strictly `<= 5`).
+    pub fn arbor_primary_dock_pills(&self) -> Vec<&CanvasToolSpec> {
+        self.tools
+            .values()
+            .filter(|t| {
+                matches!(
+                    t.category,
+                    CanvasToolCategory::ArborGenome
+                        | CanvasToolCategory::StandBiomeGraph
+                        | CanvasToolCategory::NiagaraModuleGraph
+                        | CanvasToolCategory::GenesisEpochTimeline
+                        | CanvasToolCategory::PhotoToDnaExtract
+                )
+            })
+            .take(5)
             .collect()
     }
 }
@@ -1309,10 +1435,7 @@ impl CanvasWorkspace {
                         "canvas_asset_uri".into(),
                         IrValue::ResourcePath(asset_uri.clone()),
                     );
-                    properties.insert(
-                        "canvas_card_id".into(),
-                        IrValue::I64(card_id.0 as i64),
-                    );
+                    properties.insert("canvas_card_id".into(), IrValue::I64(card_id.0 as i64));
 
                     let node = IrNode {
                         id: new_node_id,
@@ -1621,6 +1744,111 @@ impl CanvasWorkspace {
                         h.write_str(status.as_str());
                         h.write_u8(u8::from(*requires_approval));
                         h.write_u8(u8::from(*approved));
+                    }
+                    CanvasCardKind::ArborGenome {
+                        species_id,
+                        seed,
+                        genome_uri,
+                        crown_shyness,
+                        apical_dominance,
+                        phototropism,
+                        max_age_years,
+                        parameters,
+                    } => {
+                        h.write_u8(8);
+                        h.write_str(species_id);
+                        h.write_u64(*seed);
+                        h.write_str(genome_uri);
+                        h.write_f32(*crown_shyness);
+                        h.write_f32(*apical_dominance);
+                        h.write_f32(*phototropism);
+                        h.write_f32(*max_age_years);
+                        h.write_u64(parameters.len() as u64);
+                        for (k, v) in parameters {
+                            h.write_str(k);
+                            h.write_str(v);
+                        }
+                    }
+                    CanvasCardKind::StandBiomeGraph {
+                        biome_id,
+                        sector_bounds_min,
+                        sector_bounds_max,
+                        density_per_ha,
+                        canopy_layers,
+                        soil_moisture,
+                        slope_limit_deg,
+                    } => {
+                        h.write_u8(9);
+                        h.write_str(biome_id);
+                        for c in sector_bounds_min {
+                            h.write_f32(*c);
+                        }
+                        for c in sector_bounds_max {
+                            h.write_f32(*c);
+                        }
+                        h.write_f32(*density_per_ha);
+                        h.write_u32(*canopy_layers);
+                        h.write_f32(*soil_moisture);
+                        h.write_f32(*slope_limit_deg);
+                    }
+                    CanvasCardKind::NiagaraModuleGraph {
+                        emitter_name,
+                        module_stage,
+                        wind_velocity,
+                        turbulence_strength,
+                        grid_resolution,
+                        bytecode_hash,
+                    } => {
+                        h.write_u8(10);
+                        h.write_str(emitter_name);
+                        h.write_str(module_stage);
+                        for c in wind_velocity {
+                            h.write_f32(*c);
+                        }
+                        h.write_f32(*turbulence_strength);
+                        for r in grid_resolution {
+                            h.write_u32(*r);
+                        }
+                        h.write_u64(*bytecode_hash);
+                    }
+                    CanvasCardKind::GenesisEpochTimeline {
+                        epoch_label,
+                        epoch_years,
+                        climate_moisture,
+                        fire_disturbance_rate,
+                        pinned,
+                        target_stand_node,
+                    } => {
+                        h.write_u8(11);
+                        h.write_str(epoch_label);
+                        h.write_f32(*epoch_years);
+                        h.write_f32(*climate_moisture);
+                        h.write_f32(*fire_disturbance_rate);
+                        h.write_u8(u8::from(*pinned));
+                        match target_stand_node {
+                            Some(nid) => {
+                                h.write_u8(1);
+                                h.write_u32(nid.index);
+                                h.write_u32(nid.generation.get());
+                            }
+                            None => h.write_u8(0),
+                        }
+                    }
+                    CanvasCardKind::PhotoToDnaExtract {
+                        source_image_card,
+                        sam_mask_model,
+                        depth_model,
+                        extracted_species,
+                        confidence,
+                        recipe_uri,
+                    } => {
+                        h.write_u8(12);
+                        h.write_opt_u64(source_image_card.map(|c| c.0));
+                        h.write_str(sam_mask_model);
+                        h.write_str(depth_model);
+                        h.write_str(extracted_species);
+                        h.write_f32(*confidence);
+                        h.write_str(recipe_uri);
                     }
                 }
             }
@@ -2236,7 +2464,9 @@ mod json_codec {
             JVal::Null => out.push_str("null"),
             JVal::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             JVal::Num(n) => {
-                if n.fract() == 0.0 && *n >= -9_007_199_254_740_991.0 && *n <= 9_007_199_254_740_991.0
+                if n.fract() == 0.0
+                    && *n >= -9_007_199_254_740_991.0
+                    && *n <= 9_007_199_254_740_991.0
                 {
                     out.push_str(&format!("{}", *n as i64));
                 } else {
@@ -2547,6 +2777,130 @@ mod json_codec {
                 kind.insert("requires_approval".into(), JVal::Bool(*requires_approval));
                 kind.insert("approved".into(), JVal::Bool(*approved));
             }
+            CanvasCardKind::ArborGenome {
+                species_id,
+                seed,
+                genome_uri,
+                crown_shyness,
+                apical_dominance,
+                phototropism,
+                max_age_years,
+                parameters,
+            } => {
+                kind.insert("type".into(), JVal::Str("ArborGenome".into()));
+                kind.insert("species_id".into(), JVal::Str(species_id.clone()));
+                kind.insert("seed".into(), j_u64(*seed));
+                kind.insert("genome_uri".into(), JVal::Str(genome_uri.clone()));
+                kind.insert("crown_shyness".into(), JVal::Num(f64::from(*crown_shyness)));
+                kind.insert(
+                    "apical_dominance".into(),
+                    JVal::Num(f64::from(*apical_dominance)),
+                );
+                kind.insert("phototropism".into(), JVal::Num(f64::from(*phototropism)));
+                kind.insert("max_age_years".into(), JVal::Num(f64::from(*max_age_years)));
+                let params: BTreeMap<String, JVal> = parameters
+                    .iter()
+                    .map(|(k, v)| (k.clone(), JVal::Str(v.clone())))
+                    .collect();
+                kind.insert("parameters".into(), JVal::Obj(params));
+            }
+            CanvasCardKind::StandBiomeGraph {
+                biome_id,
+                sector_bounds_min,
+                sector_bounds_max,
+                density_per_ha,
+                canopy_layers,
+                soil_moisture,
+                slope_limit_deg,
+            } => {
+                kind.insert("type".into(), JVal::Str("StandBiomeGraph".into()));
+                kind.insert("biome_id".into(), JVal::Str(biome_id.clone()));
+                kind.insert("sector_bounds_min".into(), j_f32_arr3(*sector_bounds_min));
+                kind.insert("sector_bounds_max".into(), j_f32_arr3(*sector_bounds_max));
+                kind.insert(
+                    "density_per_ha".into(),
+                    JVal::Num(f64::from(*density_per_ha)),
+                );
+                kind.insert("canopy_layers".into(), JVal::Num(f64::from(*canopy_layers)));
+                kind.insert("soil_moisture".into(), JVal::Num(f64::from(*soil_moisture)));
+                kind.insert(
+                    "slope_limit_deg".into(),
+                    JVal::Num(f64::from(*slope_limit_deg)),
+                );
+            }
+            CanvasCardKind::NiagaraModuleGraph {
+                emitter_name,
+                module_stage,
+                wind_velocity,
+                turbulence_strength,
+                grid_resolution,
+                bytecode_hash,
+            } => {
+                kind.insert("type".into(), JVal::Str("NiagaraModuleGraph".into()));
+                kind.insert("emitter_name".into(), JVal::Str(emitter_name.clone()));
+                kind.insert("module_stage".into(), JVal::Str(module_stage.clone()));
+                kind.insert("wind_velocity".into(), j_f32_arr3(*wind_velocity));
+                kind.insert(
+                    "turbulence_strength".into(),
+                    JVal::Num(f64::from(*turbulence_strength)),
+                );
+                kind.insert(
+                    "grid_resolution".into(),
+                    JVal::Arr(vec![
+                        JVal::Num(f64::from(grid_resolution[0])),
+                        JVal::Num(f64::from(grid_resolution[1])),
+                        JVal::Num(f64::from(grid_resolution[2])),
+                    ]),
+                );
+                kind.insert("bytecode_hash".into(), j_u64(*bytecode_hash));
+            }
+            CanvasCardKind::GenesisEpochTimeline {
+                epoch_label,
+                epoch_years,
+                climate_moisture,
+                fire_disturbance_rate,
+                pinned,
+                target_stand_node,
+            } => {
+                kind.insert("type".into(), JVal::Str("GenesisEpochTimeline".into()));
+                kind.insert("epoch_label".into(), JVal::Str(epoch_label.clone()));
+                kind.insert("epoch_years".into(), JVal::Num(f64::from(*epoch_years)));
+                kind.insert(
+                    "climate_moisture".into(),
+                    JVal::Num(f64::from(*climate_moisture)),
+                );
+                kind.insert(
+                    "fire_disturbance_rate".into(),
+                    JVal::Num(f64::from(*fire_disturbance_rate)),
+                );
+                kind.insert("pinned".into(), JVal::Bool(*pinned));
+                kind.insert("target_stand_node".into(), j_node_id(*target_stand_node));
+            }
+            CanvasCardKind::PhotoToDnaExtract {
+                source_image_card,
+                sam_mask_model,
+                depth_model,
+                extracted_species,
+                confidence,
+                recipe_uri,
+            } => {
+                kind.insert("type".into(), JVal::Str("PhotoToDnaExtract".into()));
+                kind.insert(
+                    "source_image_card".into(),
+                    match source_image_card {
+                        Some(cid) => j_u64(cid.0),
+                        None => JVal::Null,
+                    },
+                );
+                kind.insert("sam_mask_model".into(), JVal::Str(sam_mask_model.clone()));
+                kind.insert("depth_model".into(), JVal::Str(depth_model.clone()));
+                kind.insert(
+                    "extracted_species".into(),
+                    JVal::Str(extracted_species.clone()),
+                );
+                kind.insert("confidence".into(), JVal::Num(f64::from(*confidence)));
+                kind.insert("recipe_uri".into(), JVal::Str(recipe_uri.clone()));
+            }
         }
         m.insert("kind".into(), JVal::Obj(kind));
         JVal::Obj(m)
@@ -2586,7 +2940,10 @@ mod json_codec {
         cam.insert("position".into(), j_f32_arr3(p.camera_pose.position));
         cam.insert("forward".into(), j_f32_arr3(p.camera_pose.forward));
         cam.insert("up".into(), j_f32_arr3(p.camera_pose.up));
-        cam.insert("fov_deg".into(), JVal::Num(f64::from(p.camera_pose.fov_deg)));
+        cam.insert(
+            "fov_deg".into(),
+            JVal::Num(f64::from(p.camera_pose.fov_deg)),
+        );
         m.insert("camera_pose".into(), JVal::Obj(cam));
         m.insert("pass_type".into(), JVal::Str(p.pass_type.as_str().into()));
         m.insert("target_node_id".into(), j_node_id(p.target_node_id));
@@ -2727,9 +3084,9 @@ mod json_codec {
             }
             let slice = std::str::from_utf8(&self.bytes[start..self.pos])
                 .map_err(|e| CanvasError::JsonParseError(e.to_string()))?;
-            let n: f64 = slice
-                .parse()
-                .map_err(|e: std::num::ParseFloatError| CanvasError::JsonParseError(e.to_string()))?;
+            let n: f64 = slice.parse().map_err(|e: std::num::ParseFloatError| {
+                CanvasError::JsonParseError(e.to_string())
+            })?;
             Ok(JVal::Num(n))
         }
 
@@ -3083,6 +3440,63 @@ mod json_codec {
                 requires_approval: as_bool(req(km, "requires_approval")?)?,
                 approved: as_bool(req(km, "approved")?)?,
             },
+            "ArborGenome" => {
+                let mut parameters = BTreeMap::new();
+                for (k, v) in as_obj(req(km, "parameters")?)? {
+                    parameters.insert(k.clone(), as_str(v)?);
+                }
+                CanvasCardKind::ArborGenome {
+                    species_id: as_str(req(km, "species_id")?)?,
+                    seed: as_u64(req(km, "seed")?)?,
+                    genome_uri: as_str(req(km, "genome_uri")?)?,
+                    crown_shyness: as_f32(req(km, "crown_shyness")?)?,
+                    apical_dominance: as_f32(req(km, "apical_dominance")?)?,
+                    phototropism: as_f32(req(km, "phototropism")?)?,
+                    max_age_years: as_f32(req(km, "max_age_years")?)?,
+                    parameters,
+                }
+            }
+            "StandBiomeGraph" => CanvasCardKind::StandBiomeGraph {
+                biome_id: as_str(req(km, "biome_id")?)?,
+                sector_bounds_min: as_f32_arr3(req(km, "sector_bounds_min")?)?,
+                sector_bounds_max: as_f32_arr3(req(km, "sector_bounds_max")?)?,
+                density_per_ha: as_f32(req(km, "density_per_ha")?)?,
+                canopy_layers: as_u32(req(km, "canopy_layers")?)?,
+                soil_moisture: as_f32(req(km, "soil_moisture")?)?,
+                slope_limit_deg: as_f32(req(km, "slope_limit_deg")?)?,
+            },
+            "NiagaraModuleGraph" => {
+                let res = as_arr(req(km, "grid_resolution")?)?;
+                if res.len() != 3 {
+                    return Err(CanvasError::JsonParseError(
+                        "expected [u32; 3] grid_resolution".into(),
+                    ));
+                }
+                CanvasCardKind::NiagaraModuleGraph {
+                    emitter_name: as_str(req(km, "emitter_name")?)?,
+                    module_stage: as_str(req(km, "module_stage")?)?,
+                    wind_velocity: as_f32_arr3(req(km, "wind_velocity")?)?,
+                    turbulence_strength: as_f32(req(km, "turbulence_strength")?)?,
+                    grid_resolution: [as_u32(&res[0])?, as_u32(&res[1])?, as_u32(&res[2])?],
+                    bytecode_hash: as_u64(req(km, "bytecode_hash")?)?,
+                }
+            }
+            "GenesisEpochTimeline" => CanvasCardKind::GenesisEpochTimeline {
+                epoch_label: as_str(req(km, "epoch_label")?)?,
+                epoch_years: as_f32(req(km, "epoch_years")?)?,
+                climate_moisture: as_f32(req(km, "climate_moisture")?)?,
+                fire_disturbance_rate: as_f32(req(km, "fire_disturbance_rate")?)?,
+                pinned: as_bool(req(km, "pinned")?)?,
+                target_stand_node: as_opt_node_id(req(km, "target_stand_node")?)?,
+            },
+            "PhotoToDnaExtract" => CanvasCardKind::PhotoToDnaExtract {
+                source_image_card: as_opt_u64(req(km, "source_image_card")?)?.map(CanvasCardId),
+                sam_mask_model: as_str(req(km, "sam_mask_model")?)?,
+                depth_model: as_str(req(km, "depth_model")?)?,
+                extracted_species: as_str(req(km, "extracted_species")?)?,
+                confidence: as_f32(req(km, "confidence")?)?,
+                recipe_uri: as_str(req(km, "recipe_uri")?)?,
+            },
             other => {
                 return Err(CanvasError::JsonParseError(format!(
                     "unknown CanvasCardKind: {other}"
@@ -3338,9 +3752,11 @@ mod tests {
         let digest_after_tx2 = ws.digest();
         assert_eq!(ws.board(root).unwrap().cards.len(), 1);
         assert!(ws.board(root).unwrap().links.is_empty());
-        assert!(ws.board(root).unwrap().decks[&CanvasDeckId(1)]
-            .card_ids
-            .is_empty());
+        assert!(
+            ws.board(root).unwrap().decks[&CanvasDeckId(1)]
+                .card_ids
+                .is_empty()
+        );
 
         // Undo tx2 -> bit-exact match with digest_after_tx1.
         ws.undo(None).expect("undo tx2");
@@ -3767,7 +4183,11 @@ mod tests {
                 .and_then(|t| t.local_model_hook.as_deref()),
             Some("depth-anything-3-onnx")
         );
-        assert!(!shelf.tools_in_category(CanvasToolCategory::Image).is_empty());
+        assert!(
+            !shelf
+                .tools_in_category(CanvasToolCategory::Image)
+                .is_empty()
+        );
 
         // Planning a transaction whose second action creates a cycle leaves workspace untouched.
         let ws = CanvasWorkspace::new("ws_err", "RollbackCheck");
@@ -3795,5 +4215,113 @@ mod tests {
         );
         assert!(matches!(err, Err(CanvasError::CycleDetected { .. })));
         assert!(ws.board(root).unwrap().cards.is_empty());
+    }
+
+    #[test]
+    fn arbor_canvas_card_kinds_json_roundtrip_and_dock_pill_budget() {
+        let mut ws = CanvasWorkspace::new("ws_arbor_cards", "Arbor Cards");
+        let root = ws.active_board_id;
+        let pills = ws.toolshelf.arbor_primary_dock_pills();
+        assert_eq!(pills.len(), 5);
+        assert!(pills.len() <= 5);
+
+        let mut genome_params = BTreeMap::new();
+        genome_params.insert("leaf_habit".into(), "evergreen".into());
+
+        let actions = vec![
+            CanvasAgentAction::AddCard {
+                board_id: root,
+                card: CanvasCard::new(
+                    CanvasCardId(10),
+                    "Aegean Pine DNA",
+                    [0.0, 0.0],
+                    CanvasCardKind::ArborGenome {
+                        species_id: "aegean_pine".into(),
+                        seed: 777,
+                        genome_uri: "arbor://genomes/aegean_pine.dna".into(),
+                        crown_shyness: 0.35,
+                        apical_dominance: 0.82,
+                        phototropism: 0.45,
+                        max_age_years: 220.0,
+                        parameters: genome_params,
+                    },
+                ),
+            },
+            CanvasAgentAction::AddCard {
+                board_id: root,
+                card: CanvasCard::new(
+                    CanvasCardId(11),
+                    "North Ridge Stand",
+                    [300.0, 0.0],
+                    CanvasCardKind::StandBiomeGraph {
+                        biome_id: "coastal_pine_ridge".into(),
+                        sector_bounds_min: [-50.0, 0.0, -50.0],
+                        sector_bounds_max: [50.0, 40.0, 50.0],
+                        density_per_ha: 340.0,
+                        canopy_layers: 3,
+                        soil_moisture: 0.58,
+                        slope_limit_deg: 38.0,
+                    },
+                ),
+            },
+            CanvasAgentAction::AddCard {
+                board_id: root,
+                card: CanvasCard::new(
+                    CanvasCardId(12),
+                    "Mistral Wind LBM",
+                    [600.0, 0.0],
+                    CanvasCardKind::NiagaraModuleGraph {
+                        emitter_name: "MistralWindField".into(),
+                        module_stage: "LbmForce".into(),
+                        wind_velocity: [6.5, 0.2, -3.1],
+                        turbulence_strength: 0.42,
+                        grid_resolution: [32, 16, 32],
+                        bytecode_hash: 0xABCD_1234_5678_90EF,
+                    },
+                ),
+            },
+            CanvasAgentAction::AddCard {
+                board_id: root,
+                card: CanvasCard::new(
+                    CanvasCardId(13),
+                    "250yr Old Growth",
+                    [900.0, 0.0],
+                    CanvasCardKind::GenesisEpochTimeline {
+                        epoch_label: "OldGrowth_250yr".into(),
+                        epoch_years: 250.0,
+                        climate_moisture: 0.64,
+                        fire_disturbance_rate: 0.08,
+                        pinned: true,
+                        target_stand_node: NodeId::new(11, 1),
+                    },
+                ),
+            },
+            CanvasAgentAction::AddCard {
+                board_id: root,
+                card: CanvasCard::new(
+                    CanvasCardId(14),
+                    "Photo-to-DNA Cypress",
+                    [1200.0, 0.0],
+                    CanvasCardKind::PhotoToDnaExtract {
+                        source_image_card: Some(CanvasCardId(2)),
+                        sam_mask_model: "sam-2.1-onnx".into(),
+                        depth_model: "depth-anything-3-onnx".into(),
+                        extracted_species: "cupressus_sempervirens".into(),
+                        confidence: 0.94,
+                        recipe_uri: "arbor://recipes/cypress_01.json".into(),
+                    },
+                ),
+            },
+        ];
+
+        let tx = ws
+            .plan_transaction("Add Arbor cards", &actions, None)
+            .unwrap();
+        ws.commit_transaction(tx, None).unwrap();
+
+        let json = ws.to_json();
+        let reloaded = CanvasWorkspace::from_json(&json).unwrap();
+        assert_eq!(reloaded.boards, ws.boards);
+        assert_eq!(reloaded.digest(), ws.digest());
     }
 }
