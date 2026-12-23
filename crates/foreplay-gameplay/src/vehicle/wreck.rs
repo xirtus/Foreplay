@@ -97,6 +97,18 @@ impl Vehicle {
         let inv = self.rot.inverse();
         let local = inv * (p - self.pos);
         let local_in = (inv * dir).normalize_or(Vec3::NEG_Z);
+        // into a tyre: it hisses empty in half a minute, sooner with more holes
+        let (r, half) = (self.spec.wheel_radius_m, 0.5 * self.spec.wheel_width_m);
+        for (w, c) in self.wheels.iter().zip(&mut self.corners) {
+            let axle = self.rot * Vec3::X;
+            let out = p - w.hub;
+            let across = out.dot(axle);
+            let round = (out - axle * across).length();
+            if w.attached && !c.bare() && across.abs() < half + 0.03 && (c.rim_m..r + 0.03).contains(&round) {
+                c.leak += 0.08;
+                return;
+            }
+        }
         let [hx, hy, hz] = self.spec.half_extents;
         let bay = local.z > hz * 0.45 && local.y < hy * 0.9;
         self.engine_health = (self.engine_health - damage * if bay { 2.4 } else { 0.5 }).max(0.0);

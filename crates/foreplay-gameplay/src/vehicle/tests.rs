@@ -750,6 +750,39 @@ fn bullets_into_the_engine_bay_set_it_smoking_then_burning() {
 }
 
 #[test]
+fn a_bullet_in_a_tyre_lets_the_air_out() {
+    let w = TestWorld::flat();
+    let mut car = new_car(&w, VehicleArchetype::ApexGT);
+    let full = car.tyres[0].pressure_bar();
+    let out = car.rot * Vec3::X;
+    let tread = car.wheels[0].hub + car.forward() * (car.spec.wheel_radius_m - 0.03) + out * 0.05;
+    car.bullet_hit(tread, -out, 25.0);
+    assert_eq!(car.engine_health, new_car(&w, VehicleArchetype::ApexGT).engine_health);
+    drive(&mut car, &w, 10.0, |_| VehicleInput::default());
+    let half = car.tyres[0].pressure_bar();
+    assert!(half < full - 0.5 && half > 0.6, "{full} then {half}");
+    drive(&mut car, &w, 30.0, |_| VehicleInput::default());
+    assert!(car.tyres[0].pressure_bar() < 0.1 && car.tyres[1].pressure_bar() > full - 0.1);
+    assert!(car.wheels[0].hub.y < car.wheels[1].hub.y - 0.03, "it stands on its sidewall");
+}
+
+#[test]
+fn a_kerb_taken_with_one_side_ruins_that_side_and_the_car_then_pulls() {
+    let mut w = TestWorld::flat();
+    w.boxes.push(SolidBox { min: Vec3::new(0.0, -1.0, 15.0), max: Vec3::new(8.0, 0.15, 60.0) });
+    let mut car = new_car(&w, VehicleArchetype::ApexGT);
+    car.vel = car.forward() * 17.0;
+    let mut struck = 0;
+    for _ in 0..240 {
+        car.step_120hz(&VehicleInput::default(), &w);
+        struck += car.events().iter().filter(|e| matches!(e, VehicleEvent::RimStrike { .. })).count();
+    }
+    let c = &car.corners;
+    assert!(struck == 2 && c[0].bent_m > 0.005 && c[2].bent_m > 0.005, "{struck} {c:?}");
+    assert!(car.tyres[0].burst && !car.tyres[1].burst && c[1].toe == 0.0 && c[0].toe < -0.005, "{c:?}");
+}
+
+#[test]
 fn bent_door_swings_open_under_braking() {
     let w = TestWorld::flat();
     let mut car = new_car(&w, VehicleArchetype::VanguardMuscle);

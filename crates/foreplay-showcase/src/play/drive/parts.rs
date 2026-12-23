@@ -373,7 +373,8 @@ pub struct PartsSkin {
     revision: Option<u32>,
     /// The body; that of a two-wheeler in as many shares as move by themselves.
     body: Vec<(Goes, Pair)>,
-    wheels: [Pair; 4],
+    /// With their tyres, and without.
+    wheels: [[Pair; 2]; 4],
     scraps: Vec<(Arc<Scrap>, Pair)>,
     under: Option<Arc<Mesh>>,
 }
@@ -408,7 +409,13 @@ impl PartsSkin {
         let share = |k: usize| (k as u32, pat.parts[k].points.clone(), pat.parts[k].tris.clone());
         if self.revision.is_none() {
             let s: &Skin = &pat.skin;
-            self.wheels = std::array::from_fn(|w| Pair::new(pat, (0..pat.parts.len()).filter(|&k| pat.parts[k].wheel == Some(w as u8)).map(share), None, &s.points, &s.normals, &s.tris, pat.hubs[w]));
+            let rubber = |k: usize| pat.parts[k].finish == Finish::Tyre || pat.parts[k].name.ends_with(" tyre");
+            self.wheels = std::array::from_fn(|w| {
+                [false, true].map(|bare| {
+                    let on = (0..pat.parts.len()).filter(|&k| pat.parts[k].wheel == Some(w as u8) && !(bare && rubber(k)));
+                    Pair::new(pat, on.map(share), None, &s.points, &s.normals, &s.tris, pat.hubs[w])
+                })
+            });
         }
         // while metal folds the mesh is in the frame of this very moment
         if self.revision != Some(shell.revision()) || shell.crashing() {
@@ -428,7 +435,8 @@ impl PartsSkin {
             self.body = if car.ride().is_some() { Goes::ALL.map(some).to_vec() } else { vec![some(Goes::Frame)] };
         }
         let frame = Mat4::from_rotation_translation(rot, pos);
-        for (w, pair) in self.wheels.iter().enumerate() {
+        for (w, pairs) in self.wheels.iter().enumerate() {
+            let pair = &pairs[usize::from(car.corners[w].bare())];
             if !(0..pat.parts.len()).any(|k| pat.parts[k].wheel == Some(w as u8) && shell.wreck().drawn(k)) {
                 continue;
             }
@@ -441,7 +449,7 @@ impl PartsSkin {
             }
             let hub = rot.inverse() * (wheel.hub - pos);
             let bent = shell.wheel(w, pos, rot).1;
-            pair.draw(frame * Mat4::from_rotation_translation(bent * Quat::from_rotation_y(-wheel.steer) * Quat::from_rotation_x(wheel.spin), hub), out);
+            pair.draw(frame * Mat4::from_rotation_translation(bent * Quat::from_rotation_y(-wheel.steer) * Quat::from_rotation_z(car.corners[w].camber) * Quat::from_rotation_x(wheel.spin), hub), out);
         }
         // no sky gets under a car that stands on its wheels
         if car.wheels.iter().all(|w| w.contact) {
