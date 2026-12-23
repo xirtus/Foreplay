@@ -67,6 +67,11 @@ fn coat(f: K, car: &Car, paint: Option<Vec3>) -> Coat {
         K::Rubber | K::Black => c(F::Rubber, 0.018, 0.018, 0.018),
         K::Leather => Coat { finish: F::Moulded, color: Vec3::from(car.trim.seats) },
         K::Carpet => Coat { finish: F::Cloth, color: Vec3::from(car.trim.carpet) },
+        K::Moulded => Coat { finish: F::Moulded, color: Vec3::from(car.trim.second) * 0.8 },
+        K::Cladding => c(F::Moulded, 0.045, 0.046, 0.048),
+        K::Smoked => c(F::Glass, 0.30, 0.31, 0.31),
+        K::Fascia => Coat { finish: F::Moulded, color: Vec3::from(car.trim.seats) * 0.8 },
+        K::FasciaDark => Coat { finish: F::Moulded, color: Vec3::from(car.trim.seats) * 0.4 },
         K::Wood => c(F::Wood, 0.30, 0.16, 0.07),
         K::Cloth | K::Lining => c(F::Cloth, 0.42, 0.40, 0.36),
     }

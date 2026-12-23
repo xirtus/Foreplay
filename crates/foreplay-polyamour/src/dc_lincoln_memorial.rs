@@ -282,13 +282,15 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
 
     // ---- cella: walls through to the attic, open front with two columns in antis ----
     let cella = s.cella();
+    // Colorado Yule marble outside, Indiana limestone lining the hall
     let wall = AshlarSpec {
-        thick: 1.5 * k,
+        thick: 0.9 * k,
         course: 0.61 * k,
         length: 1.5 * k,
         edge: 0.004,
         stuff: st,
     };
+    let lining = AshlarSpec { thick: 0.6 * k, stuff: Stuff::Limestone, ..wall };
     let attic_top = s.height - 0.8 * k;
     let opening = 4.0 * (ax / f64::from(s.long - 1));
     let mut door = none.clone();
@@ -297,6 +299,10 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
         y: [floor, ceil],
     });
     rect_walls(&mut m, &mut b, cella, [floor, attic_top], &door, &wall);
+    // indoor stone is clean (tint 1)
+    m.tint = 1.0;
+    rect_walls(&mut m, &mut b, cella - DVec2::splat(wall.thick + 0.002), [floor, attic_top], &door, &lining);
+    m.tint = 0.0;
     m.storeys.push(Storey {
         outline: vec![
             v2(-cella.x + wall.thick, -cella.y + wall.thick),
@@ -382,10 +388,11 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
     slabs(&mut m, -r, r, [attic_top - 0.5 * k, attic_top - 0.2 * k], 3.0 * k, 0.01, Stuff::Lead);
 
     // ---- inside: two rows of Ionic columns, marble beams and bronze girders of the ceiling ----
+    m.tint = 1.0;
     let inner = ColumnSpec {
         height: Some(s.inner_height),
         swag: false,
-        ..ColumnSpec::new(Order::Ionic, s.inner_diameter, st)
+        ..ColumnSpec::new(Order::Ionic, s.inner_diameter, Stuff::Limestone)
     };
     let ic = Order::Ionic.canon();
     let tall = ((s.chamber.y - s.inner_height) / (ic.entablature() * s.inner_diameter)).clamp(0.5, 1.2);
@@ -414,10 +421,11 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
                 bearings: ax.clone(),
                 triglyphs: vec![],
                 crown: true,
-                stuff: st,
+                stuff: Stuff::Limestone,
             },
         );
     }
+    m.tint = 0.0;
     let ceiling = floor + s.chamber.y;
     let mut x = -r.x;
     m.bears = true;
@@ -437,7 +445,11 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
     );
     // the seated statue on its plinth
     let statue = SeatedSpec { height: SeatedSpec::default().height * k, chair: SeatedSpec::default().chair * k, plinth: SeatedSpec::default().plinth * k, ..SeatedSpec::default() };
-    if let Ok(st) = seated_statue(&statue) {
+    if let Ok(mut st) = seated_statue(&statue) {
+        // statuary white Georgia marble, kept clean indoors (tint 1)
+        for p in &mut st.pieces {
+            p.tint = 1.0;
+        }
         m.append(&st, v3(0.0, floor + 6.5 * 0.0254 * k + 10.0 * FT * k, pz), 0.0);
     }
     inscriptions(&mut m, r, floor, k);

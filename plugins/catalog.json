@@ -222,13 +222,14 @@
     "id": "avatar-locomotion",
     "name": "Hero locomotion and parkour",
     "category": "gameplay",
-    "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch with headroom, Hyper slide (3.8 m/s gate, 0.2 s boost, stamina), jump with coyote time and stamina cost, double jump, vault, Hyper dodge roll, Hyper falling ledge catch, ledge hang with shimmy, Voyager wall run + wall kick, Voyager landing roll, coil tuck, wall climb, mantle, landing impacts; AvatarTuning::hyper() preset.",
+    "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch with headroom, Hyper slide (3.8 m/s gate, 0.2 s boost, stamina), jump with coyote time and stamina cost, double jump, vault, Hyper dodge roll, Hyper falling ledge catch, ledge hang with shimmy, Voyager wall run + wall kick, Voyager landing roll, coil tuck, wall climb, mantle, landing impacts; AvatarTuning::hyper() preset. Pilot steers the same body for anybody the game controls: finds a way that runs, vaults, climbs, drops, leaps and swims, priced by the breath it takes.",
     "status": "shipping",
     "crate": "foreplay-gameplay",
     "paths": [
       "crates/foreplay-gameplay/src/avatar/mod.rs",
       "crates/foreplay-gameplay/src/avatar/ground.rs",
       "crates/foreplay-gameplay/src/avatar/moves.rs",
+      "crates/foreplay-gameplay/src/pilot.rs",
       "crates/foreplay-gameplay/src/lib.rs",
       "crates/foreplay-gameplay/src/math.rs"
     ],
@@ -237,10 +238,14 @@
       "AvatarInput",
       "AvatarTuning",
       "WorldQuery",
-      "AnimState"
+      "AnimState",
+      "Pilot",
+      "Route",
+      "Want"
     ],
     "used_by": [
-      "crates/foreplay-showcase/src/play/game.rs"
+      "crates/foreplay-showcase/src/play/game.rs",
+      "crates/foreplay-showcase/src/play/combat/enemies.rs"
     ],
     "controls": {
       "Ctrl or C": "crouch, slide, tuck legs in the air, tap just before a big landing to roll it off, drop from a ledge",
@@ -692,12 +697,18 @@
       "living::World",
       "living::street::Driver"
     ],
-    "used_by": [],
-    "controls": {},
+    "used_by": [
+      "crates/foreplay-showcase/src/play/combat/enemies.rs"
+    ],
+    "controls": {
+      "T": "show what the nearest enemies are doing and why"
+    },
     "depends": [
-      "ai"
+      "ai",
+      "avatar-locomotion"
     ],
     "tags": [
+      "sandbox",
       "ai",
       "enemies",
       "people",
@@ -713,7 +724,7 @@
       "crates/foreplay-eris/README.md"
     ],
     "repo": "",
-    "notes": "Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
+    "notes": "Enemies in the sandbox: Eris decides (Cast::order), avatar-locomotion's Pilot finds the way, the Oxide body moves; Cast::thought says why. See one do it: cargo run --release -p foreplay-showcase --example raider_stills -- OUT roof|wall|shot|pool. Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
   },
   {
     "id": "export",
@@ -2628,6 +2639,45 @@
     "notes": ""
   },
   {
+    "id": "rumple",
+    "name": "Rumple: nothing is ever flat",
+    "category": "geometry",
+    "summary": "Takes the ruler out of any model. One smooth field moves everything that stands in it by millimetres and centimetres, a little more than nature would, so walls wave, floors dip and towers lean while joints stay shut and buildings can still be demolished. Every landmark and every BuildingModel that is drawn gets it without asking (BuildingModel::never_flat). A flatness meter says in plain words what is still ruler-straight, and where.",
+    "status": "experimental",
+    "crate": "foreplay-rumple",
+    "paths": [
+      "crates/foreplay-rumple",
+      "crates/foreplay-polyamour/src/never_flat.rs"
+    ],
+    "entry": [
+      "Rumple::new",
+      "Mesh::bend",
+      "hand",
+      "Meter",
+      "BuildingModel::never_flat",
+      "BuildingModel::flat_faults"
+    ],
+    "used_by": [
+      "polyamour"
+    ],
+    "controls": {
+      "FLAT": "1 draws the Tessera example buildings ruler-straight, to compare",
+      "flat_check": "cargo run --release -p foreplay-polyamour --example flat_check -- [id ...]: how flat each landmark was and is"
+    },
+    "depends": [],
+    "tags": [
+      "geometry",
+      "buildings",
+      "realism"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/polymour-overhaul/BUILDING_KIT.md"
+    ],
+    "repo": "",
+    "notes": "A model of your own that is not a BuildingModel: fill a foreplay_rumple::Mesh, make one Rumple for the whole object and bend every part with it, so parts that touch stay together."
+  },
+  {
     "id": "sisko",
     "name": "Sisko combat kernel",
     "category": "gameplay",
@@ -3156,7 +3206,7 @@
     "id": "vehicles",
     "name": "Cars (crush, damage, xtricky surfaces)",
     "category": "gameplay",
-    "summary": "Drivable cars and ridden motorcycles, scooters and bicycles with suspension, gears, surface grip, tyres that heat, wear, smoke, flat-spot and burst, crush damage, losing doors and hoods, wrecks and debris. Seven are made of all their real parts (`crumple`) and fold, tear and shed them in real time; 13 more models in the showcase garage. `LevelRide` is an active suspension that keeps the body level over bumps, in corners and under braking; `cashmere` has it, and any car takes it.",
+    "summary": "Drivable cars and ridden motorcycles, scooters and bicycles with suspension, gears, surface grip, tyres that heat, wear, smoke, flat-spot, leak and burst, bare rims that spark and grind away, alignment and suspension that curbs and bumps ruin, crush damage, losing doors and hoods, wrecks and debris. Seven are made of all their real parts (`crumple`) and fold, tear and shed them in real time; 13 more models in the showcase garage. `LevelRide` is an active suspension that keeps the body level over bumps, in corners and under braking; `cashmere` has it, and any car takes it.",
     "status": "shipping",
     "crate": "foreplay-gameplay",
     "paths": [
@@ -3199,7 +3249,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "`car.level = Some(LevelRide::new(24_000.0, 7000.0))` (air spring rate in N/m, pump force in N) gives a car active suspension; see `vehicle/level.rs`, and the `champagne` example in foreplay-physics for a drive with 55 loose glasses on the hood. Two-wheelers (`Vehicle::from_parts` with a pattern of `crumple::cycles`) lean, wheelie, hop, fall over and are picked up again; `Vehicle::saddle()` says where a rider's seat, hands and feet go, and `Saddle::perch` hands that to the riding pose (`foreplay_motion::riding`, worn by `foreplay_people::astride::AstrideBody`). `Vehicle::part_place` moves bars, forks, wheels and pedals. On the island they stand across the road from the cars at the harbour, those for dirt by a bike trail; a rider who is thrown tumbles on. Pictures of anyone on any bike: `cargo run --release -p foreplay-gameplay --example riders -- --bike habotai --who dorian`. The cars made of parts wait in groups along the coast road, the first near the harbour, and are fetched when the player comes near (worked out once, then kept in the cache folder). `--spawn parts` lines the first seven up, `--spawn parts:denim,twill` the ones named, `--spawn parts_crash` sets up a ram. Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
+    "notes": "`car.corners[i]` is the wear and damage of one wheel's tyre, rim, alignment and suspension (`vehicle/corner.rs`); `bullet_hit` in a tyre lets its air out. `car.level = Some(LevelRide::new(24_000.0, 7000.0))` (air spring rate in N/m, pump force in N) gives a car active suspension; see `vehicle/level.rs`, and the `champagne` example in foreplay-physics for a drive with 55 loose glasses on the hood. Two-wheelers (`Vehicle::from_parts` with a pattern of `crumple::cycles`) lean, wheelie, hop, fall over and are picked up again; `Vehicle::saddle()` says where a rider's seat, hands and feet go, and `Saddle::perch` hands that to the riding pose (`foreplay_motion::riding`, worn by `foreplay_people::astride::AstrideBody`). `Vehicle::part_place` moves bars, forks, wheels and pedals. On the island they stand across the road from the cars at the harbour, those for dirt by a bike trail; a rider who is thrown tumbles on. Pictures of anyone on any bike: `cargo run --release -p foreplay-gameplay --example riders -- --bike habotai --who dorian`. The cars made of parts wait in groups along the coast road, the first near the harbour, and are fetched when the player comes near (worked out once, then kept in the cache folder). `--spawn parts` lines the first seven up, `--spawn parts:denim,twill` the ones named, `--spawn parts_crash` sets up a ram. Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
   },
   {
     "id": "veil",
