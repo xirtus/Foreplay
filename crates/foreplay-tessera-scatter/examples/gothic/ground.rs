@@ -288,7 +288,7 @@ fn water(s: &mut Scene) {
 
 /// Quay wall of coursed stone along the island, with a coping and a towpath.
 fn quay(s: &mut Scene, r: &Rng) {
-    let block = cube(s, 0.03, mat::STONE);
+    let block = cube(s, 0.018, mat::STONE);
     let mut line: Vec<DVec2> = (0..40).map(|i| v2(58.0, 100.0 - 5.3 * f64::from(i))).collect();
     line.extend((0..=60).map(|i| { let a = TAU * 0.5 * f64::from(i) / 60.0; v2(58.0 * a.cos(), -112.0 - 58.0 * a.sin()) }));
     for w in line.windows(2) {
@@ -297,10 +297,15 @@ fn quay(s: &mut Scene, r: &Rng) {
         let n = v2(-d.y, d.x) * -1.0;
         let k = (l / 1.6).round().max(1.0);
         for j in 0..12 {
-            for i in 0..k as u32 {
-                let shift = if j % 2 == 0 { 0.5 } else { 0.0 };
-                let p = w[0] + d * l * ((f64::from(i) + shift) / k) + n * (-0.10 - 0.030 * f64::from(j));
-                put(s, block, v3(p.x, -7.6 + 0.62 * f64::from(j), p.y), yaw, v3(l / k - 0.015, 0.612, 1.0), r.next(), 0.0);
+            // half stones at the ends of every other course
+            let shift = if j % 2 == 0 { 0.0 } else { 0.5 };
+            for i in 0..=k as u32 {
+                let e = [f64::from(i) - shift, f64::from(i) + 1.0 - shift].map(|e| e.clamp(0.0, k) * l / k);
+                if e[1] - e[0] < 0.1 {
+                    continue;
+                }
+                let p = w[0] + d * (e[0] + e[1]) * 0.5 + n * (-0.10 - 0.030 * f64::from(j));
+                put(s, block, v3(p.x, -7.6 + 0.62 * f64::from(j), p.y), yaw, v3(e[1] - e[0] + 0.03, 0.62, 1.0), r.next(), 2.0);
             }
         }
         let p = w[0] + d * l * 0.5 - n * 0.35;
@@ -315,7 +320,7 @@ fn houses(s: &mut Scene, r: &Rng, a: DVec2, b: DVec2, deep: f64) {
     let (d, len) = ((b - a).normalize_or(DVec2::X), a.distance(b));
     let yaw = (-d.y).atan2(d.x);
     // out of the front, right of the walk seen from above
-    let out = v2(-d.y, d.x);
+    let out = v2(d.y, -d.x) * -1.0;
     let mut x = 0.0;
     while x < len {
         let w = r.span(13.0, 21.0);
@@ -398,14 +403,16 @@ fn kerbs(s: &mut Scene, r: &Rng) {
 }
 
 /// The square in the west.
-pub fn parvis(s: &mut Scene, eye: [f64; 2]) {
+pub fn parvis(s: &mut Scene, eye: [f64; 2], town: bool) {
     sheet(s, 520.0, [eye[0], eye[1] - 18.0], 0.2, 0.0, &height);
     water(s);
     let r = Rng(Cell::new(31));
     quay(s, &r);
     kerbs(s, &r);
     let p = Plants::new(s);
-    houses(s, &r, v2(-56.0, -120.0), v2(-56.0, 60.0), 14.0);
+    if town {
+        houses(s, &r, v2(-50.0, 60.0), v2(-50.0, -120.0), 14.0);
+    }
     // trees between the square and the river, clipped hedges in front of them
     for i in 0..9 {
         for (x, w) in [(39.0, 8.0), (49.0, 8.5)] {
@@ -414,7 +421,7 @@ pub fn parvis(s: &mut Scene, eye: [f64; 2]) {
             p.tree(s, &r, v3(x, height(x, z) - 0.1, z), r.span(10.0, 12.5), w * r.span(0.9, 1.1), 0.0);
         }
         let z = 80.0 - 10.5 * f64::from(i);
-        if i < 6 {
+        if i < 6 && town {
             p.tree(s, &r, v3(-42.0, height(-42.0, z) - 0.1, z), r.span(8.5, 10.5), 7.0, 0.0);
         }
     }
@@ -469,7 +476,16 @@ pub fn garden(s: &mut Scene, eye: [f64; 2]) {
         let (x, z) = (q * a.cos(), -110.0 - q * a.sin());
         p.bush(s, &r, v3(x, height(x, z), z), r.span(0.4, 1.0), if r.next() > 0.5 { 2.0 } else { 0.0 });
     }
-    houses(s, &r, v2(-72.0, -190.0), v2(-72.0, 40.0), 14.0);
+    // ivy and shrubs in the wall
+    for _ in 0..900 {
+        let a = r.span(0.0, TAU * 0.5);
+        let n = fbm(a * 9.0, 4.0);
+        if n > 0.50 {
+            let y = -0.2 - 5.5 * r.next().powf(1.4) * smooth(0.50, 0.70, n);
+            p.bush(s, &r, v3(58.9 * a.cos(), y, -112.0 - 58.9 * a.sin()), r.span(0.35, 0.7), 1.0);
+        }
+    }
+    houses(s, &r, v2(-70.0, 40.0), v2(-70.0, -150.0), 14.0);
     far_trees(s, &p, &r, eye);
 }
 

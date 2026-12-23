@@ -82,7 +82,7 @@ fn travertine(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Lo
     var r = h1(s.seed); var r2 = h1(s.seed + 3u);
     let side = 1.0 - abs(n0.y);
     var joint = 0.0;
-    if (s.a > 0.5 && abs(n0.y) < 0.5) {
+    if (s.a > 0.5 && s.a < 1.5 && abs(n0.y) < 0.5) {
         let row = w.y / 0.52;
         let t = normalize(vec3f(n0.z, 0.0, -n0.x) + vec3f(1e-4, 0.0, 0.0));
         let along = dot(w, t) / 1.02 + 0.5 * floor(row) + 0.2 * h3(vec3i(i32(floor(row)), 1, 2));
@@ -93,7 +93,7 @@ fn travertine(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Lo
         let e = vec2f((0.5 - abs(fract(along) - 0.5)) * 1.02, (0.5 - abs(fract(row) - 0.5)) * 0.52);
         joint = smoothstep(0.012 + px, 0.003, min(e.x, e.y)) * smoothstep(140.0, 25.0, dist);
     }
-    var c = mix(vec3f(0.395, 0.345, 0.268), vec3f(0.555, 0.492, 0.392), r * 0.6 + 0.4 * r2);
+    var c = mix(vec3f(0.385, 0.348, 0.288), vec3f(0.540, 0.495, 0.418), r * 0.6 + 0.4 * r2);
     c = mix(c, vec3f(0.50, 0.385, 0.245), smoothstep(0.78, 1.0, r2) * 0.45);
     c = mix(c, vec3f(0.385, 0.375, 0.345), smoothstep(0.70, 1.0, r) * 0.35);
     c *= 0.90 + 0.18 * vnoise(vec3f(w.x * 0.8, w.y * 7.0 + r * 30.0, w.z * 0.8));
@@ -110,7 +110,9 @@ fn travertine(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Lo
         // cleaned stone inside
         c = mix(c, vec3f(0.545, 0.490, 0.400), 0.62);
     }
-    c *= 1.0 - 0.45 * joint;
+    // river wall: damp and green towards the water
+    if (s.a > 1.5) { c *= mix(vec3f(0.36, 0.40, 0.28), vec3f(0.74, 0.72, 0.68), smoothstep(-7.2, -3.0, w.y + 1.6 * vnoise(w * 0.5))); }
+    c *= 1.0 - select(0.45, 0.28, env.streaks[0].z > 0.5) * joint;
     o.albedo = c; o.rough = 0.88;
     o.n = bump(w, n0, 11.0, 0.10 * smoothstep(60.0, 8.0, dist));
     return o;
@@ -188,7 +190,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.n = bump(w, n0, 6.0, 0.18 * near);
         }
         case 8u: {                                             // lead
-            o.albedo = mix(vec3f(0.20, 0.215, 0.225), vec3f(0.33, 0.345, 0.355), fbm3(w * vec3f(1.6, 0.5, 1.6))) * (0.88 + 0.24 * r); o.rough = 0.55; o.f0 = 0.06;
+            o.albedo = mix(vec3f(0.115, 0.125, 0.133), vec3f(0.205, 0.215, 0.222), fbm3(w * vec3f(1.6, 0.5, 1.6))) * (0.88 + 0.24 * r); o.rough = 0.55; o.f0 = 0.06;
         }
         case 11u: {                                            // light paving
             var c = mix(vec3f(0.40, 0.375, 0.325), vec3f(0.52, 0.49, 0.43), r);
@@ -201,7 +203,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 let id = floor(q); let e = 0.5 - abs(fract(q) - 0.5);
                 let k = h3(vec3i(vec2i(id), 2));
                 let dark = fract((id.x + id.y) * 0.5) > 0.25;
-                var p = select(mix(vec3f(0.44, 0.405, 0.345), vec3f(0.56, 0.52, 0.45), k), mix(vec3f(0.105, 0.105, 0.11), vec3f(0.17, 0.165, 0.16), k), dark);
+                var p = select(mix(vec3f(0.44, 0.405, 0.345), vec3f(0.56, 0.52, 0.45), k), mix(vec3f(0.19, 0.185, 0.175), vec3f(0.27, 0.26, 0.24), k), dark);
                 p *= 0.82 + 0.34 * fbm3(w * 2.0);
                 p *= 1.0 - 0.55 * smoothstep(0.012 + 0.0016 * dist, 0.004, min(e.x, e.y));
                 o.albedo = p; o.rough = 0.30; o.mirror = 0.6;
@@ -216,9 +218,9 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             if (env.streaks[0].z > 0.5) {
                 let toward = 0.75 + 1.9 * max(dot(-n0, normalize(SUN)), 0.0);
                 o.albedo = vec3f(0.01); o.rough = 0.6;
-                o.glow = (g.rgb * 1.25 + 0.012) * g.w * toward;
+                o.glow = (g.rgb * 2.1 + 0.02) * g.w * toward;
             } else {
-                o.albedo = mix(vec3f(0.035, 0.036, 0.040), g.rgb * 0.10 + 0.012, g.w); o.rough = mix(0.6, 0.12, g.w);
+                o.albedo = mix(vec3f(0.035, 0.036, 0.040), g.rgb * 0.17 + 0.014, g.w); o.rough = mix(0.6, 0.12, g.w);
                 o.n = normalize(n0 + 0.10 * (vec3f(vnoise(w * 5.0), vnoise(w * 5.0 + 7.0), vnoise(w * 5.0 + 3.0)) - 0.5));
             }
         }
@@ -242,7 +244,8 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
         case 20u: { o = travertine(s, o, w, n0, dist); }
         case 32u: {
             let g = fbm3(w * vec3f(14.0, 2.0, 1.2));
-            o.albedo = mix(vec3f(0.15, 0.105, 0.07), vec3f(0.27, 0.205, 0.14), g) * (0.85 + 0.3 * r); o.rough = 0.8;
+            o.albedo = mix(vec3f(0.20, 0.135, 0.080), vec3f(0.36, 0.265, 0.165), g) * (0.85 + 0.3 * r); o.rough = 0.8;
+            if (env.streaks[0].z < 0.5) { o.albedo *= 0.42; }
         }
         case 33u: { o = marble(s, o, w, n0, dist); }
         case 35u: {                                            // town houses: a 1 wall, 0 trim
@@ -311,14 +314,17 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     if (mode.z > 0.5 && sun > 0.0) {
         var q = p + l * max((6.47 - p.x) / max(l.x, 0.05), 0.0);
         if (q.y < 18.5 || p.x > 6.2) { q = p + l * max((23.53 - p.x) / max(l.x, 0.05), 0.0); }
-        // soft edges: a few rays
+        // the sun is half a degree wide: far from the pane its colours melt together
+        let wide = 0.006 * distance(p, q);
         var sum = vec3f(0.0);
-        for (var i = 0; i < 5; i = i + 1) {
-            let a = turn + f32(i) * 1.2566; let e = 0.05 * f32(i) * 0.6;
+        for (var i = 0; i < 9; i = i + 1) {
+            let a = turn + f32(i) * 2.399963; let e = wide * sqrt((f32(i) + 0.5) / 9.0) * 1.6;
             let g = leaded(q.z + e * cos(a), q.y + e * sin(a));
-            sum += g.rgb * g.w;
+            sum += g.rgb * (0.25 + 0.75 * g.w);
         }
-        tint = sum / 5.0 * 1.9 + 0.03;
+        tint = sum / 9.0;
+        let grey = dot(tint, vec3f(0.3, 0.5, 0.2));
+        tint = max(mix(vec3f(grey), tint, 1.55), vec3f(0.0)) * 1.05 + 0.015;
     }
     // sky light, each direction with its own shadow map
     // the maps get coarser with the size of the view
@@ -392,8 +398,9 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     // the finishing pass hazes for a street; undo most of it for a big view
     let was = exp(-max(dist - 6.0, 0.0) * 0.0018);
     let now = exp(-max(dist - 6.0, 0.0) * mode.y);
-    let haze = select(vec3f(0.95, 0.80, 0.66), vec3f(0.42, 0.36, 0.30), mode.z > 0.5);
-    c = (mix(haze * vec3f(0.80, 0.95, 1.20), c, now) - haze * (1.0 - was)) / was;
+    let haze = vec3f(0.95, 0.80, 0.66);
+    let air = select(haze * vec3f(0.80, 0.95, 1.20), vec3f(0.55, 0.47, 0.38), mode.z > 0.5);
+    c = (mix(air, c, now) - haze * (1.0 - was)) / was;
     var o: GBufferOut;
     o.color = vec4f(c, 1.0);
     // mirror weight for wet ground, resolved on screen afterwards

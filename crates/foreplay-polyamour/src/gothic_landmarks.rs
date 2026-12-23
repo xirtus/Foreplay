@@ -257,7 +257,7 @@ fn blank() -> BuildingModel {
 const ROCK: Stuff = Stuff::Limestone;
 /// Tint of panels that stand for many stones; the material draws their joints.
 const PANEL: f32 = 1.0;
-const PANELS: DVec2 = DVec2::new(2.6, 1.56);
+const PANELS: DVec2 = DVec2::new(3.1, 2.08);
 
 fn panels(m: &mut BuildingModel, f: impl FnOnce(&mut BuildingModel)) {
     let was = m.tint;
@@ -338,7 +338,7 @@ fn bay(s: &CathedralSpec, l: &Levels, cell: &Cell, sort: Sort) -> BuildingModel 
     }
     let a = s.aisle;
     // aisle vaults, with those of the tribune
-    for (k, y0, top, rows) in [(0.0, l.spring, s.aisle_height, 6), (1.0, l.spring, s.aisle_height, 6), (0.0, l.trib[0] + s.tribune * 0.35, l.trib[1] + 0.1, 4)] {
+    for (k, y0, top, rows) in [(0.0, l.spring, s.aisle_height, 5), (1.0, l.spring, s.aisle_height, 5), (0.0, l.trib[0] + s.tribune * 0.35, l.trib[1] + 0.1, 4)] {
         let (z0, z1) = (k * a + 0.35, (k + 1.0) * a - if k > 0.0 { 0.0 } else { 0.05 });
         let p = |u: f64, z: f64| cell.at(u, y0, z);
         let rise = top - y0;
@@ -468,18 +468,20 @@ fn joint(s: &CathedralSpec, l: &Levels, sort: Sort, major: bool) -> BuildingMode
     }
     let wide = 1.45;
     let top = l.wall - 2.6;
-    let f = Flyer { from: 0.62, to: 2.0 * a - 0.1, top, rise: (2.0 * a) * 0.60, slope: 0.56, width: 0.72, ring: 0.52 };
+    // the upper pier stands far out, so that the flight clears both aisles
+    let foot = far - (s.chapel * 0.45).max(2.2);
+    let f = Flyer { from: 0.62, to: foot, top, rise: foot * 0.50, slope: 0.52, width: 0.72, ring: 0.52 };
     let end = flying_arch(m, at(0.0, 0.0), out, &f, ROCK);
     let shoulder = (l.terrace + end) * 0.5;
     buttress(m, at(0.0, 0.0), out, &[
         [0.0, l.terrace * 0.45, 2.0 * a, far + 1.3, wide + 0.15],
         [l.terrace * 0.45, l.terrace + 0.6, 2.0 * a, far + 0.85, wide],
-        [l.terrace + 0.6, shoulder, 2.0 * a - 0.1, far + 0.25, wide * 0.86],
-        [shoulder, end, 2.0 * a - 0.1, far - s.chapel * 0.22, wide * 0.80],
+        [l.terrace + 0.6, shoulder, foot - 0.05, far + 0.35, wide * 0.86],
+        [shoulder, end, foot - 0.05, far, wide * 0.80],
     ], 0.62, ROCK);
     // gabled top, pinnacle on the outer end, gargoyles
-    let z1 = far - s.chapel * 0.22;
-    let ridge = prism(&[v2(-wide * 0.47, 0.0), v2(wide * 0.47, 0.0), v2(wide * 0.47, 0.12), v2(0.0, 0.95), v2(-wide * 0.47, 0.12)], 2.0 * a - 0.2, z1 + 0.1, 0.01);
+    let z1 = far;
+    let ridge = prism(&[v2(-wide * 0.47, 0.0), v2(wide * 0.47, 0.0), v2(wide * 0.47, 0.12), v2(0.0, 0.95), v2(-wide * 0.47, 0.12)], foot - 0.1, z1 + 0.1, 0.01);
     let ridge = m.shape(ridge, ROCK);
     m.place(ridge, at(0.0, end), id, DVec3::ONE);
     kit.pinnacle(m, at(z1 - 0.75, end + 0.35), id, 1.15, 7.4);
@@ -590,6 +592,9 @@ fn tower(s: &CathedralSpec, half: DVec2, y: [f64; 2]) -> BuildingModel {
             m.block(v3(-half.x - 0.6, y, -half.y - 0.6), v3(half.x + 0.6, y + 0.5, half.y + 0.6), 0.0, st);
         });
     }
+    // the oak frame that carries the bells
+    let b = half * 0.60;
+    m.block(v3(-b.x, foot, -b.y), v3(b.x, top - 3.0, b.y), 0.05, Stuff::Timber);
     // corners of the parapet
     for (i, p) in pts.iter().enumerate() {
         let o = v3(p.x.signum(), 0.0, p.z.signum());
@@ -1034,7 +1039,7 @@ fn main_vaults(m: &mut BuildingModel, s: &CathedralSpec, l: &Levels, arm_bays: u
     let r = s.nave * 0.5 - 0.6;
     let (zc, ze, tw) = (-s.crossing(), -s.choir_end(), s.transept * 0.5);
     let h = s.vault - l.ribs;
-    let base = VaultSpec { supports: vec![], crown: DVec3::ZERO, sides: vec![], rib: v2(0.46, 0.42), thick: 0.25, rows: 12, swell: 0.22, closed: true, stuff: ROCK };
+    let base = VaultSpec { supports: vec![], crown: DVec3::ZERO, sides: vec![], rib: v2(0.46, 0.42), thick: 0.25, rows: 10, swell: 0.22, closed: true, stuff: ROCK };
     let p = |x: f64, z: f64| v3(x, l.ribs, z);
     // rises: along the walls stilted, across the nave full
     let wall = [h - 0.35, (h * 0.34).max(0.0)];

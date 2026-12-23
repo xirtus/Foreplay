@@ -61,7 +61,7 @@ fn main() -> Res<()> {
     // `room`: light inside, haze per metre, 1 = inside
     let paint = |s: &Scene, v: &View, dir: [f32; 3], lights: &[[f32; 4]]| -> Res<()> {
         let n = dir.iter().map(|x| x * x).sum::<f32>().sqrt();
-        let sun = Sun { dir: dir.map(|x| x / n), ..Default::default() };
+        let sun = Sun { dir: dir.map(|x| x / n), color: [5.7, 4.7, 3.6], drift: 0.0 };
         let mut r = Renderer::new(&s.protos, &s.instances, &[], include_str!("material.wgsl"), Quality::still(opt.size, opt.samples))?;
         let (img, [shadow, ms]) = r.frame(v, &sun, lights, &s.instances, |_| true)?;
         img.save(opt.out.join(format!("{}.png", v.name)))?;
@@ -72,18 +72,18 @@ fn main() -> Res<()> {
     if wants("west") {
         let mut s = Scene::default();
         s.model(&load(&spec)?, material);
-        let eye = [-17.0, 2.6, 104.0];
-        ground::parvis(&mut s, f(eye));
-        let v = View { name: "west", cam: cam(eye, [-1.0, 2.6, 0.0], 41.0, 0.78, 0.4, 1500.0), sun: ([0.0, 25.0, 0.0], 78.0), reach: 190.0, exposure: 0.46 };
+        let eye = [-9.0, 2.6, 106.0];
+        ground::parvis(&mut s, f(eye), true);
+        let v = View { name: "west", cam: cam(eye, [2.0, 2.6, 0.0], 41.0, 0.78, 0.4, 1500.0), sun: ([0.0, 25.0, 0.0], 78.0), reach: 190.0, exposure: 0.46 };
         paint(&s, &v, [0.80, 0.52, 0.46], &[[0.0, 0.0010, 0.0, 0.0]])?;
     }
     if wants("east") {
         let mut s = Scene::default();
         s.model(&load(&spec)?, material);
-        let eye = [84.0, 0.5, -212.0];
+        let eye = [66.0, 5.0, -262.0];
         ground::garden(&mut s, f(eye));
-        let v = View { name: "east", cam: cam(eye, [3.0, 24.0, -92.0], 36.0, 0.28, 0.5, 1500.0), sun: ([14.0, 20.0, -105.0], 92.0), reach: 190.0, exposure: 0.46 };
-        paint(&s, &v, [0.72, 0.52, -0.02], &[[0.0, 0.0010, 0.0, 0.0]])?;
+        let v = View { name: "east", cam: cam(eye, [2.0, 26.0, -92.0], 28.5, 0.30, 0.5, 1500.0), sun: ([14.0, 20.0, -105.0], 92.0), reach: 190.0, exposure: 0.46 };
+        paint(&s, &v, [0.80, 0.55, -0.32], &[[0.0, 0.0004, 0.0, 0.0]])?;
     }
     if wants("inside") {
         let mut s = Scene::default();
@@ -91,23 +91,23 @@ fn main() -> Res<()> {
         open_panes(&mut m);
         s.model(&m, material);
         ground::chairs(&mut s, [-29.0, -58.0]);
-        let v = View { name: "inside", cam: cam([0.9, 3.4, -18.5], [0.0, 13.0, -70.0], 66.0, 0.12, 0.15, 260.0), sun: ([0.0, 16.0, -66.0], 66.0), reach: 110.0, exposure: 1.0 };
-        paint(&s, &v, [0.62, 0.80, -0.22], &[[0.20, 0.0010, 1.0, 0.0]])?;
+        let v = View { name: "inside", cam: cam([1.9, 3.6, -18.7], [-1.0, 13.0, -70.0], 66.0, 0.12, 0.15, 260.0), sun: ([0.0, 16.0, -66.0], 66.0), reach: 110.0, exposure: 1.25 };
+        paint(&s, &v, [0.56, 0.82, -0.24], &[[0.44, 0.0006, 1.0, 0.0]])?;
     }
     if wants("portal") {
         let mut s = Scene::default();
         s.model(&load(&spec)?, material);
         let eye = [-5.4, 2.0, 15.5];
-        ground::parvis(&mut s, f(eye));
+        ground::parvis(&mut s, f(eye), true);
         let v = View { name: "portal", cam: cam(eye, [-0.2, 7.0, -2.0], 49.0, 0.05, 0.2, 900.0), sun: ([0.0, 9.0, 0.0], 24.0), reach: 120.0, exposure: 0.50 };
         paint(&s, &v, [0.62, 0.62, 0.62], &[[0.0, 0.0010, 0.0, 0.0]])?;
     }
     if wants("twin") {
         let mut s = Scene::default();
         s.model(&load(&CathedralSpec::twin_spires())?, material);
-        let eye = [-62.0, 2.6, 150.0];
-        ground::parvis(&mut s, f(eye));
-        let v = View { name: "twin", cam: cam(eye, [2.0, 2.6, -20.0], 52.0, 0.84, 0.4, 1800.0), sun: ([0.0, 60.0, -30.0], 135.0), reach: 240.0, exposure: 0.46 };
+        let eye = [-40.0, 2.6, 186.0];
+        ground::parvis(&mut s, f(eye), false);
+        let v = View { name: "twin", cam: cam(eye, [-4.0, 2.6, -20.0], 46.0, 0.84, 0.4, 1800.0), sun: ([0.0, 60.0, -30.0], 135.0), reach: 240.0, exposure: 0.46 };
         paint(&s, &v, [0.80, 0.52, 0.46], &[[0.0, 0.0010, 0.0, 0.0]])?;
     }
     Ok(())
