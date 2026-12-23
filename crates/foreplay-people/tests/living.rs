@@ -121,7 +121,8 @@ fn veins_lie_on_the_skin_of_every_build() {
             }
             for q in &v.points {
                 let near = rest.iter().map(|r| dist(*r, *q)).fold(1.0, f32::min);
-                assert!(near < 0.015, "{near} off the skin");
+                // Broad hips have triangles 4 cm across.
+                assert!(near < 0.025, "{near} off the skin");
             }
         }
     }

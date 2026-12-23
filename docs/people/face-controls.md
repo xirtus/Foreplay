@@ -152,3 +152,39 @@ not given a tissue move as they always did.
 Try it: `persona_face_portrait ... --cast Elowen --act Smile=0.8 --tissue 5`.
 
 ![One smile, different people and different muscles](face-muscles-smiles.jpg)
+
+## Playing face animation made elsewhere
+
+`face_curves::muscles` turns named animation curves into `FaceMuscles`: the 52
+shapes phones record (`mouthSmileLeft`, `jawOpen`) and MetaHuman's rig controls
+(`mouthCornerPullL`, with or without `CTRL_expressions_`).
+
+```rust
+use foreplay_persona::face_curves::muscles;
+use foreplay_persona::people_bridge::HeadActor;
+
+let muscles = muscles(|name| curves.get(name).copied().unwrap_or(0.0));
+let mouth_rig = MouthRig::new(&mean_cm).seated(&mean_cm, &calm_head); // teeth fit these lips
+let head = actor.pose(&muscles);              // HeadActor: one person's head
+let mouth = mouth_rig.pose_tongue(&mean_cm, &head, muscles.tongue_out);
+```
+
+The lids follow `look_side` and `look_up`; whoever draws the eyeballs turns them
+(`portrait::Scene::look` does). A tongue put out opens the mouth by itself.
+
+See every shape on a cast member, one picture each:
+
+`cargo run --release -p foreplay-persona --example persona_face_sweep -- OUT_FOLDER --pssp mhr_lod0_face.pssp --cast Elowen`
+
+`--clip` plays a clip of your own, and `--dna` draws that rig's own head beside
+ours in plain clay. Neither comes with this repository.
+
+Not there yet: the tongue only goes straight out, the lips cannot stick together
+in the corners as the mouth opens, and lip shapes come from the average scan, not
+from each person's own.
+
+## Pictures from code
+
+`portrait` draws a finished face with skin, eyes, hair and lights: fill a `Scene`,
+pick a `Shot` (view, size, turn, shadows) and call `Scene::draw`. `Shadows::Draft`
+is for moving pictures, `Shadows::Fine` for stills.

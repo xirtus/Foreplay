@@ -29,6 +29,41 @@ CC BY 4.0. Licence, changes and hashes: `crates/foreplay-people/data/`. The vess
 `tests/inner_body.rs` holds it to: under 1.25 % of points outside the skin and none by more than 8 mm, for a man of 78 kg,
 a man of 112 kg and a woman of 59 kg.
 
+## In motion
+![A curl and a squat, with and without the skin; working muscles glow](muscles.jpg)
+
+`InnerRig` fits once and then follows any pose in about 3 ms. `MuscleRig` adds what the muscles do about it.
+
+```rust
+use foreplay_people::{Flex, InnerRig, Load, MuscleRig};
+
+let rig = MuscleRig::new(&person, InnerRig::new(&person, BodyScan::builtin())?)?;   // seconds, at load
+// every frame:
+let mats = person.bone_matrices(&pose)?;
+let load = Load { hands: [12.0, 0.0], feet: None };                 // kg in the left and right hand
+let states = rig.read(&person, &mats, &Flex::default(), Some(&load)); // stretch, effort, thickness per muscle
+let skin = person.skin(&mats);
+let bulge = rig.bulge(&mats, &states);                              // offset (m) and tension (0..1) per skin vertex
+let inside = rig.inner(&mats, &skin, &states);                      // every part, muscles swollen
+```
+- **Length.** Each of 188 muscles has a middle line from bone to bone. Its length now against its length in `fit_stance()`
+  is the stretch. A muscle keeps its volume, so a short one is thick; tendons hardly give.
+- **Effort.** `Flex` is effort on purpose, one number per group (`MUSCLE_GROUPS`) and side. `Load` adds what it takes to
+  hold the pose: body weight, what the hands carry and the push of the ground, shared at each joint by the muscles that
+  can turn it that way.
+- **Order.** Pose, these muscles, soft tissue in motion (Jiggle), living skin. Nothing here remembers the last frame, and
+  in `fit_stance()` with no effort nothing moves, so the resting shape stays the body's own.
+
+What is measured and what is not: muscle sizes and paths come from the scan. Force per area (60 N/cm²), tendon give and
+the extra roundness of a tense belly (16 %) are typical values, and muscles share a load by strength and lever, not as a
+nervous system would. Read the efforts as a good estimate for games and films, not as a clinical measurement. Holding
+still is all it counts: speed and momentum are left out.
+
+Pictures and film: `cargo run --release -p foreplay-persona --example muscle_film -- FRAMES`, then
+`python3 scripts/anatomy/muscle_film.py FRAMES muscles.mp4`.
+
+`tests/muscles.rs` checks a man of 64 kg, a man of 118 kg and a woman of 60 kg.
+
 ## The film
 ```sh
 cargo run --release -p foreplay-persona --example anatomy_film -- crates/foreplay-people/data/inner_body.fpan FRAMES --size 1920 1080
@@ -41,5 +76,5 @@ python3 scripts/anatomy/film.py FRAMES still.jpg --still 1500 --title "Skeleton"
 ## Limits
 - One fit takes seconds (about 3 s for the light scan, 20 s for the full one): do it at load, or in the background, not per frame.
 - The scan is of a man. A woman gets his organs and pelvis scaled to her. Reproductive organs are left out for everyone.
-- The body does not deform the parts as it moves yet: fit again for a new pose.
+- One fit is one pose. For a body in motion use `InnerRig`, below.
 - The face muscles are thin in the scan, so some skull shows between them.

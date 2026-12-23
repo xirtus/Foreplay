@@ -163,7 +163,10 @@ impl Scene {
             m[1][3] += lift as f32;
             self.instances.push(ScatterInstance { m, proto: base + i.shape, seed: i.seed, a, sat: i.rand });
         }
-        self.once(&set.backing, behind, v3(0.0, lift, 0.0), a);
+        // in panels, so that a wall can come apart
+        for m in cut_to_cells(&set.backing, v3(0.6, 0.45, 0.6)) {
+            self.once(&m, behind, v3(0.0, lift, 0.0), a);
+        }
     }
 }
 
@@ -193,10 +196,13 @@ fn railing(s: &mut Scene, bar: u32, post: u32, rail: u32, a: DVec3, b: DVec3, st
     let n = (len / 0.115).round().max(1.0);
     let yaw = -(b.z - a.z).atan2(b.x - a.x);
     let h = 1.02;
+    // rails come in lengths under two metres, joined at posts
+    let runs = (len / 2.0).ceil().max(1.0) as usize;
+    let joints: Vec<usize> = (0..=runs).map(|k| (n * k as f64 / runs as f64).round() as usize).collect();
     for i in 0..=n as usize {
         let t = i as f64 / n;
         let p = a.lerp(b, t);
-        let end = i == 0 || i == n as usize;
+        let end = joints.contains(&i);
         let foot = step_floor.map_or(p.y, |f| f(p.z));
         // bars reach the ground under a sloping rail
         s.put(if end { post } else { bar }, v3(p.x, foot, p.z), yaw, v3(1.0, (p.y + h - foot) / h, 1.0), 0.0);
@@ -208,7 +214,10 @@ fn railing(s: &mut Scene, bar: u32, post: u32, rail: u32, a: DVec3, b: DVec3, st
         // short lengths follow the slope
         let k = if (a.y - b.y).abs() > 0.01 { 24 } else { 1 };
         if k == 1 {
-            s.put(rail, (a + b) * 0.5 + DVec3::Y * y, yaw, v3(len, 1.0, 1.0), 0.0);
+            for j in joints.windows(2) {
+                let (p, q) = (j[0] as f64 / n, j[1] as f64 / n);
+                s.put(rail, a.lerp(b, (p + q) * 0.5) + DVec3::Y * y, yaw, v3(len * (q - p), 1.0, 1.0), 0.0);
+            }
         } else {
             let m = tube(&[a + DVec3::Y * (y + 0.02), b + DVec3::Y * (y + 0.02)], 0.02, 10);
             s.once(&m, mat::IRON, DVec3::ZERO, 0.0);
@@ -347,7 +356,12 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
     s.block(v3(x0 + 0.12, -2.4, -DEPTH + 0.05), v3(x0 + w - 0.12, top, -0.34), 0.01, mat::DARK, 0.0);
 
     let round = [v3(x0, 0.0, -DEPTH), v3(x0, 0.0, 0.0), v3(x0 + w, 0.0, 0.0), v3(x0 + w, 0.0, -DEPTH)];
-    let band = |s: &mut Scene, p: &[DVec2], y: f64| s.once(&sweep(p, &round, DVec3::Y, false), mat::STONE, v3(0.0, y, 0.0), t);
+    // each course is laid in stones, with one turning every corner
+    let band = |s: &mut Scene, p: &[DVec2], y: f64| {
+        for stone in stone_paths(&round, 0.9, 0.003) {
+            s.once(&sweep(p, &stone, DVec3::Y, false), mat::STONE, v3(0.0, y, 0.0), t);
+        }
+    };
     // plinth top, belt with drip, cornice
     s.mark(Part::Plinth);
     band(s, &[v2(-0.05, 0.0), v2(0.052, 0.0), v2(0.075, 0.012), v2(0.075, 0.05), v2(0.055, 0.062), v2(0.045, 0.08), v2(0.02, 0.098), v2(-0.05, 0.104)], 0.8);
@@ -484,7 +498,9 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
     s.mark(Part::Gutter);
     let ge = cout + 0.075;
     let gut = [v3(x0 - ge, 0.0, -DEPTH), v3(x0 - ge, 0.0, ge), v3(x0 + w + ge, 0.0, ge), v3(x0 + w + ge, 0.0, -DEPTH)];
-    s.once(&sweep(&gutter_profile(0.07), &gut, DVec3::Y, false), mat::IRON, v3(0.0, top - 0.015, 0.0), 1.0);
+    for length in stone_paths(&gut, 1.8, 0.0) {
+        s.once(&sweep(&gutter_profile(0.07), &length, DVec3::Y, false), mat::IRON, v3(0.0, top - 0.015, 0.0), 1.0);
+    }
     let ns = ((w + 0.5) / 0.75).round();
     for i in 0..=ns as usize {
         s.put(sh.strap, v3(x0 - 0.2 + (w + 0.4) * i as f64 / ns, top - 0.015, ge), 0.0, DVec3::ONE, 1.0);
@@ -499,10 +515,13 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
     let mut path = vec![g0];
     path.extend(bend(g0, g1, g2, 0.09));
     path.extend(bend(g1, g2, g3, 0.09));
-    path.push(g3);
-    s.once(&tube(&path, 0.038, 16), mat::IRON, DVec3::ZERO, 1.0);
+    // the swan neck, then a length down to each collar
     let mut y = cy - 0.62;
+    path.push(v3(px, y + 0.05, 0.125));
+    s.once(&tube(&path, 0.038, 16), mat::IRON, DVec3::ZERO, 1.0);
     while y > 0.3 {
+        let foot = if y - 1.83 > 0.3 { y - 1.78 } else { g3.y };
+        s.once(&tube(&[v3(px, y + 0.05, 0.125), v3(px, foot, 0.125)], 0.038, 16), mat::IRON, DVec3::ZERO, 1.0);
         s.once(&tube(&[v3(0.0, 0.0, 0.0), v3(0.0, 0.10, 0.0)], 0.047, 16), mat::IRON, v3(px, y, 0.125), 1.0);
         s.block(v3(px - 0.085, y + 0.03, 0.0), v3(px + 0.085, y + 0.07, 0.10), 0.006, mat::IRON, 1.0);
         y -= 1.83;

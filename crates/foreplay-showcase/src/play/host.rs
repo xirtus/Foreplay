@@ -93,7 +93,7 @@ impl HostSession {
 
     /// Build from explicit options.
     pub fn with_options(opts: LaunchOptions) -> Result<Self, String> {
-        let scene = Arc::new(play_scene());
+        let scene = Arc::new(play_scene(&opts.level));
         let renderer = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
         let mut game = island_game(scene.clone(), &opts);
         // the host plays the sound: never open the machine's output device

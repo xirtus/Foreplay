@@ -20,8 +20,9 @@ use foreplay_terrain::{
     colorize::{apply_colorize, compute_analytical_masks},
     graph::ColorizePreset,
     landform::{
-        BedrockConfig, CarveConfig, GroundConfig, GroundLook, JumpLine, LandRoute, PathNetwork,
-        RouteCarveConfig, carve_bedrock, carve_with_routes, openness_mask, paint_ground,
+        BedrockConfig, CarveConfig, GroundConfig, GroundLook, JumpLine, LandRoute, MapConfig,
+        MapPlace, PathNetwork, RouteCarveConfig, carve_bedrock, carve_with_routes, openness_mask,
+        paint_ground,
     },
     layered_erosion::{ErosionMasks, ErosionPreset, LayeredErosionConfig, erode_layered},
     noise::{fbm_2d, hash2_unit},
@@ -298,7 +299,41 @@ fn scene(name: &str) -> Scene {
             paths: 45.0,
             routes: Vec::new(),
         },
-        other => panic!("unknown scene {other}"),
+        // The starting point of every map: `map-` and a place, such as `map-highland`.
+        _ => {
+            let map = map_config(name);
+            Scene {
+                extent: map.size_m,
+                carve: map.carve(),
+                ground: map.look(),
+                views: [
+                    ([0.12, 0.14], [0.54, 0.54], 120.0, -120.0),
+                    ([0.06, 0.06], [0.5, 0.5], 260.0, -60.0),
+                    ([0.42, 0.42], [0.56, 0.56], 4.0, 0.0),
+                ],
+                tree: match map.place {
+                    MapPlace::Alpine => [2.3, 11.0],
+                    _ => [0.9, 1.8],
+                },
+                ..scene("highland")
+            }
+        }
+    }
+}
+
+/// `map-canyon`, or `map-canyon-7` for seed 7.
+fn map_config(name: &str) -> MapConfig {
+    let mut parts = name.split('-').skip(1);
+    let place = match parts.next() {
+        Some("highland") => MapPlace::Highland,
+        Some("canyon") => MapPlace::Canyon,
+        Some("badlands") => MapPlace::Badlands,
+        Some("alpine") => MapPlace::Alpine,
+        _ => panic!("unknown scene {name}"),
+    };
+    MapConfig {
+        seed: parts.next().map_or(1, |s| s.parse().expect("seed")),
+        ..MapConfig::new(place)
     }
 }
 
@@ -308,6 +343,16 @@ fn starting_ground(
     extent: f32,
 ) -> (TerrainGraph, foreplay_terrain::NodeId) {
     let mut graph = TerrainGraph::new(Vec2::ZERO, extent, tier);
+    if name.starts_with("map-") {
+        let (noise, mountain) = map_config(name).starting_ground();
+        let noise = graph.add_node(TerrainNodeKind::NoiseFbm(noise));
+        let Some(mountain) = mountain else {
+            return (graph, noise);
+        };
+        let peak = graph.add_node(TerrainNodeKind::Mountain(mountain));
+        graph.connect(noise, peak, 0).unwrap();
+        return (graph, peak);
+    }
     let (seed, period, amplitude, base_height_m, octaves) = match name {
         "canyon" => (12, 1900.0, 150.0, 420.0, 6),
         "alpine" => (21, 900.0, 170.0, 260.0, 7),
@@ -687,7 +732,12 @@ fn main() {
             }),
             ..Default::default()
         };
-        let mut formed = carve_with_routes(&ground.heightfield, &config).unwrap();
+        let mut formed = if name.starts_with("map-") {
+            let map = map_config(name);
+            map.grow_on(&ground.heightfield).unwrap().land
+        } else {
+            carve_with_routes(&ground.heightfield, &config).unwrap()
+        };
         println!("carve with routes {:?}", clock.elapsed());
         for route in &formed.routes {
             let most = |f: fn(&foreplay_terrain::landform::RouteStation) -> f32| {
@@ -857,7 +907,7 @@ fn main() {
         scene: &scene,
         sun: scene.sun.normalize(),
         top,
-        conifer: name == "alpine",
+        conifer: name.contains("alpine"),
         pixel: 2.0 * lens / width as f32,
     };
     let mut pixels = vec![[0_u8; 3]; (width * height) as usize];
