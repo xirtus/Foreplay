@@ -2,7 +2,7 @@
 //! Draws the skyline set: the Chrysler Building in its Manhattan blocks and the Guggenheim on
 //! Fifth Avenue, built piece by piece.
 //!
-//! `cargo run --release -p foreplay-tessera-scatter --example skyline -- [--view chrysler|chrysler_crown|chrysler_street|empire|empire_top|empire_street|seagram|seagram_plaza|guggenheim|guggenheim_inside|all]
+//! `cargo run --release -p foreplay-tessera-scatter --example skyline -- [--view chrysler|chrysler_crown|chrysler_street|empire|empire_top|empire_street|seagram|seagram_plaza|transamerica|transamerica_street|sfmoma|sfmoma_drum|sfmoma_screen|guggenheim|guggenheim_inside|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
 
 mod city;
@@ -21,6 +21,8 @@ use foreplay_polyamour::skyline_chrysler::{ChryslerSpec, chrysler};
 use foreplay_polyamour::skyline_empire::{EmpireSpec, empire};
 use foreplay_polyamour::skyline_guggenheim::{GuggenheimSpec, guggenheim};
 use foreplay_polyamour::skyline_seagram::{SeagramSpec, seagram};
+use foreplay_polyamour::skyline_sfmoma::{SfmomaSpec, sfmoma};
+use foreplay_polyamour::skyline_transamerica::{TransamericaSpec, transamerica};
 use house::Scene;
 use render::{Options, Quality, Renderer, Res, Sun, View, look};
 
@@ -199,7 +201,127 @@ fn main() -> Res<()> {
         }
         paint(&s, &views, &opt)?;
     }
+    if ["transamerica", "transamerica_street"].iter().any(|v| wants(v)) {
+        let t = Instant::now();
+        let (m, f) = transamerica(&TransamericaSpec::default())?;
+        println!("transamerica: tip {:.1} m, top floor {:.1} m, {} floors, {} windows", f.tip, f.top_floor, f.floors, f.windows);
+        let mut s = Scene::default();
+        load(&mut s, &m, "transamerica", t);
+        let g = financial_district();
+        let near = DVec2::new(0.0, 0.0);
+        // the plaza round the base and Redwood Park east of it stay open
+        city::streets(&mut s, &g, near, 260.0, &[[-28.0, 70.0, -40.0, 40.0]]);
+        let t = Instant::now();
+        let eyes = [DVec3::new(-250.0, 60.0, -330.0), DVec3::new(-30.0, 1.7, 75.0)];
+        let foot = DVec3::new(0.0, 10.0, 0.0);
+        let limit = move |x: f64, z: f64| {
+            eyes.iter().fold(f64::MAX, |lim, e| {
+                let d = DVec2::new(e.x - foot.x, e.z - foot.z);
+                let p = DVec2::new(x - foot.x, z - foot.z);
+                let t = (p.dot(d) / d.length_squared()).clamp(0.0, 1.2);
+                let side = (p - d * t).length();
+                if side > 60.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 10.0) }
+            })
+        };
+        let towns = city::towers(&g, &[[-28.0, 70.0, -40.0, 40.0]], near, 110.0, 30, 41, &limit);
+        load(&mut s, &towns, "financial district", t);
+        let mut views = Vec::new();
+        if wants("transamerica") {
+            views.push((View { name: "transamerica", cam: cam([-250.0, 60.0, -330.0], [0.0, 125.0, 0.0], 46.0, 0.0, 1.0, 3000.0), sun: ([0.0, 120.0, 0.0], 300.0), reach: 500.0, exposure: 0.48 }, [0.45, 0.62, 0.64]));
+        }
+        if wants("transamerica_street") {
+            views.push((View { name: "transamerica_street", cam: cam([-30.0, 1.7, 75.0], [0.0, 90.0, 0.0], 74.0, 0.78, 0.3, 3000.0), sun: ([0.0, 60.0, 20.0], 160.0), reach: 400.0, exposure: 0.48 }, [0.45, 0.62, 0.64]));
+        }
+        paint(&s, &views, &opt)?;
+    }
+    if ["sfmoma", "sfmoma_drum", "sfmoma_screen"].iter().any(|v| wants(v)) {
+        let t = Instant::now();
+        let (m, f) = sfmoma(&SfmomaSpec::default())?;
+        println!("sfmoma: skylight {:.1} m, addition {:.1} m, {} panels, {} stripes", f.skylight, f.addition, f.panels, f.stripes);
+        let mut s = Scene::default();
+        load(&mut s, &m, "sfmoma", t);
+        let g = south_of_market();
+        let near = DVec2::new(40.0, 0.0);
+        city::streets(&mut s, &g, near, 260.0, &[[-2.0, 112.0, -62.0, 82.0]]);
+        let t = Instant::now();
+        let eyes = [DVec3::new(-110.0, 1.7, -20.0), DVec3::new(-60.0, 15.0, -30.0), DVec3::new(200.0, 22.0, 120.0)];
+        let foot = DVec3::new(40.0, 10.0, 0.0);
+        let limit = move |x: f64, z: f64| {
+            eyes.iter().fold(f64::MAX, |lim, e| {
+                let d = DVec2::new(e.x - foot.x, e.z - foot.z);
+                let p = DVec2::new(x - foot.x, z - foot.z);
+                let t = (p.dot(d) / d.length_squared()).clamp(0.0, 1.2);
+                let side = (p - d * t).length();
+                if side > 70.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 4.0) }
+            })
+        };
+        let towns = city::towers(&g, &[[-2.0, 112.0, -62.0, 82.0]], near, 110.0, 30, 53, &limit);
+        load(&mut s, &towns, "south of market", t);
+        // Yerba Buena Gardens across Third Street: a lawn on gentle mounds
+        let t = Instant::now();
+        let mut lawn = foreplay_polyamour::building_model::BuildingModel::default();
+        let mut mm = foreplay_polyamour::skyline_kit::Mesher::default();
+        let (nx, nz) = (60, 120);
+        let at = |i: usize, j: usize| {
+            let (x, z) = (-200.0 + 174.0 * i as f64 / nx as f64, -150.0 + 300.0 * j as f64 / nz as f64);
+            let rim = ((x + 27.0).abs().min(12.0) / 12.0).min(1.0);
+            DVec3::new(x, -0.05 + rim * (0.35 + 0.3 * (x * 0.071).sin() * (z * 0.053).cos() + 0.15 * (z * 0.19 + x * 0.11).sin()), z)
+        };
+        let mut ids = Vec::new();
+        for j in 0..=nz {
+            for i in 0..=nx {
+                let p = at(i, j);
+                let n = (at((i + 1).min(nx), j) - at(i.saturating_sub(1), j)).cross(at(i, j.saturating_sub(1)) - at(i, (j + 1).min(nz))).normalize();
+                ids.push(mm.v(p, if n.y < 0.0 { -n } else { n }, bevy_math::DVec2::new(p.x, p.z), 0.0));
+            }
+        }
+        for j in 0..nz {
+            for i in 0..nx {
+                let a = (j * (nx + 1) + i) as u32;
+                mm.quad([a, a + 1, a + nx as u32 + 2, a + nx as u32 + 1]);
+            }
+        }
+        lawn.once(mm.done(), foreplay_polyamour::building_model::Stuff::Earth);
+        load(&mut s, &lawn, "yerba buena lawn", t);
+        let mut views = Vec::new();
+        if wants("sfmoma") {
+            views.push((View { name: "sfmoma", cam: cam([-110.0, 1.7, -20.0], [20.0, 26.0, 0.0], 58.0, 0.2, 0.3, 3000.0), sun: ([30.0, 20.0, 0.0], 160.0), reach: 400.0, exposure: 0.48 }, [-0.55, 0.62, 0.55]));
+        }
+        if wants("sfmoma_drum") {
+            views.push((View { name: "sfmoma_drum", cam: cam([-60.0, 15.0, -30.0], [16.0, 34.0, 0.0], 40.0, 0.0, 0.3, 3000.0), sun: ([16.0, 30.0, 0.0], 60.0), reach: 300.0, exposure: 0.48 }, [-0.55, 0.62, 0.55]));
+        }
+        if wants("sfmoma_screen") {
+            views.push((View { name: "sfmoma_screen", cam: cam([200.0, 22.0, 120.0], [96.0, 34.0, 10.0], 52.0, 0.0, 0.3, 3000.0), sun: ([90.0, 30.0, 20.0], 140.0), reach: 400.0, exposure: 0.48 }, [0.55, 0.62, 0.35]));
+        }
+        paint(&s, &views, &opt)?;
+    }
     Ok(())
+}
+
+/// South of Market round the museum: Third Street west (-x) with Yerba Buena Gardens beyond it,
+/// Howard Street south (+z), Mission Street north.
+fn south_of_market() -> city::Grid {
+    let av = |mid: f64, half: f64| city::Road { along_x: false, mid, half };
+    let st = |mid: f64, half: f64| city::Road { along_x: true, mid, half };
+    city::Grid {
+        avenues: vec![av(-14.0, 12.0), av(150.0, 10.0), av(290.0, 12.0), av(440.0, 12.0)],
+        streets: vec![st(-330.0, 12.0), st(-170.0, 12.0), st(94.0, 12.0), st(260.0, 12.0), st(420.0, 12.0)],
+        extent: 700.0,
+        west: -26.0,
+    }
+}
+
+/// San Francisco's Financial District round the pyramid at the origin: Montgomery Street west
+/// (-x), Sansome east, Washington Street north (-z), Clay Street south.
+fn financial_district() -> city::Grid {
+    let av = |mid: f64, half: f64| city::Road { along_x: false, mid, half };
+    let st = |mid: f64, half: f64| city::Road { along_x: true, mid, half };
+    city::Grid {
+        avenues: vec![av(-375.0, 10.0), av(-250.0, 10.0), av(-125.0, 10.0), av(-40.0, 12.0), av(86.0, 10.0), av(212.0, 10.0), av(338.0, 10.0)],
+        streets: vec![st(-330.0, 10.0), st(-215.0, 10.0), st(-131.0, 8.0), st(-52.0, 10.0), st(52.0, 10.0), st(136.0, 10.0), st(220.0, 10.0), st(304.0, 10.0)],
+        extent: 700.0,
+        west: -700.0,
+    }
 }
 
 /// Fifth Avenue and 34th Street, with the Empire State lot at the origin: Fifth Avenue east
