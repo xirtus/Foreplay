@@ -290,7 +290,7 @@ fn panels(b: &mut Bench) {
         let rest = 0.050 * ease(0.560, 0.585, q.z) * ease(0.660, 0.640, q.z) * ease(1.72, 1.84, q.x) * ease(2.62, 2.50, q.x);
         Vec3::new(p.x - rest, p.y, p.z)
     }).hem(0.004, 0.012, |_| true), Finish::Leather, 2.0, 5.5, &soft);
-    b.sheet("door beam ~", beam(&[FORM.side(1.72, 0.47, -0.060), FORM.side(2.10, 0.47, -0.060), FORM.side(2.52, 0.47, -0.060)], 0.016, 0.040), Finish::Under, 2.0, 6.0, &hot());
+    b.sheet("door beam ~", beam(&[FORM.side(1.695, 0.47, -0.060), FORM.side(2.10, 0.47, -0.060), FORM.side(2.52, 0.47, -0.060)], 0.016, 0.040), Finish::Under, 2.0, 6.0, &hot());
     b.rides("door pull ~", Mesh::tube(&path(&[FORM.side(1.98, 0.700, -0.045), FORM.side(2.10, 0.715, -0.085), FORM.side(2.22, 0.700, -0.045)], 0.008), 0.009, 14), Finish::Black, 0.2, "door casing ~");
     // the little window one pays tolls through
     let toll = [[2.000, 0.820], [2.225, 0.940], [2.290, 0.952], [2.500, 0.952], [2.545, 0.934], [2.604, 0.820]];
@@ -518,5 +518,8 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     damask::joints(&mut b, &FORM, &[
         ("front lower fascia", "front bumper"), ("front lower fascia", "front valance"), ("rear lower fascia", "rear bumper"), ("rear lower fascia", "rear valance"),
     ]);
+    // the beam inside the door leans on both posts, so that a crash does not throw the door off
+    b.weld("door beam ~", "hinge post ~", 0.17, 0.05, 14.0);
+    b.weld("door beam ~", "lock post ~", 0.16, 0.05, 11.0);
     b.done()
 }
