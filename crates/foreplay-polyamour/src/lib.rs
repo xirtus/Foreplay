@@ -44,6 +44,10 @@ pub mod fracture_levels;
 pub mod geo_carry;
 pub mod geo_detail;
 mod geo_fingerprint;
+pub mod giza_khafre;
+pub mod giza_khufu;
+pub mod giza_plateau;
+pub mod giza_pyramid;
 pub mod glue_spread;
 pub mod instance_attrs;
 pub mod fair_court_administration;
@@ -205,6 +209,7 @@ pub mod wrangle_math;
 pub mod wall_relief;
 pub mod carved_wall;
 pub mod building_contacts;
+pub mod building_seal;
 pub mod stained_glass;
 pub mod wrangle_vm;
 
