@@ -48,7 +48,7 @@ const GENNY_ON_RIG: BodyNames<'static> = BodyNames {
 };
 
 /// Turns the T-pose's arm onto the rig's arm at rest.
-fn arm_rest(j: usize) -> Quat {
+pub(super) fn arm_rest(j: usize) -> Quat {
     use rig::*;
     match j {
         L_UARM | L_FARM | L_HAND | L_FING1 | L_FING2 | L_THUMB => Quat::from_rotation_z(-ARM_DROP),
@@ -151,7 +151,7 @@ impl PersonBody {
         let mut spec = pose_spec(&self.driver, &self.pose, 0.0);
         for (side, finger) in [(Side::Left, rig::L_FING1), (Side::Right, rig::R_FING1)] {
             // The rig's first finger joint bends 1.35 rad in a fist.
-            curl_hand(&mut spec, side, (pose.rot[finger].angle_between(Quat::IDENTITY) / 1.35).clamp(0.0, 1.0));
+            curl_hand(&mut spec, side, (pose.rot[finger].angle_between(Quat::IDENTITY) / 1.35).clamp(0.0, 1.3));
         }
         match self.body.person.pose(&spec) {
             Ok(mut skin) => {

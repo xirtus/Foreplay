@@ -160,6 +160,8 @@ pub enum Held {
     Rifle,
     Pistol,
     Machete,
+    /// A sword for both hands.
+    Great,
 }
 
 pub fn smooth(t: f32) -> f32 {
@@ -1126,6 +1128,9 @@ pub struct Animator {
     pub idle: super::idle::IdleStyle,
     /// Learned walking and running (plugin `learned-motion`), once built.
     pub learned: Option<super::learned::Learned>,
+    /// Hand to hand (plugin `combat`), and what the fight wants now.
+    pub fight: Option<super::fight::Fight>,
+    pub cue: Option<crate::play::combat::fight::Cue>,
     /// The imported body plants its own feet: leave them on a flat floor.
     pub flat_feet: bool,
     /// The learned motion drove the last frame.
@@ -1159,6 +1164,8 @@ impl Animator {
             look_at: None,
             idle: super::idle::IdleStyle::HERO,
             learned: None,
+            fight: None,
+            cue: None,
             flat_feet: false,
             learned_on: false,
             jump: Default::default(),
@@ -1288,16 +1295,38 @@ impl Animator {
                 None => land_layer(&c, &mut pose),
             }
         }
-        if matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide) {
+        // ---- hand to hand
+        let mut planted = None;
+        let fighting = match self.fight.as_mut() {
+            Some(f) => {
+                let shown = f.apply(sk, a, self.cue.as_ref(), dt, &mut pose);
+                if shown.whole {
+                    if !self.flat_feet {
+                        super::learned::onto_ground(sk, &mut pose, |p| c.ground_local(p));
+                    }
+                    planted = Some(super::fight::ankles(sk, &pose));
+                }
+                if let Some(s) = shown.fade {
+                    (self.from, self.blend_dur, self.blend_t) = (self.last, s, 0.0);
+                }
+                f.on()
+            }
+            None => false,
+        };
+        if !fighting && matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide) {
             upper_layer(&c, &mut pose);
         }
         talk_layer(&c, &mut pose);
-        if !matches!(a.mode, AvatarMode::Wipeout | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wingsuit) {
+        if !fighting && !matches!(a.mode, AvatarMode::Wipeout | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wingsuit) {
             look_layer(&c, &mut pose);
         }
         if self.blend_t < 1.0 {
             self.blend_t = (self.blend_t + dt / self.blend_dur.max(1e-3)).min(1.0);
             pose = self.from.blend(&pose, smooth(self.blend_t));
+            // A fighter's feet stand through the change.
+            if let Some(feet) = &planted {
+                super::fight::replant(sk, &mut pose, feet, smooth(self.blend_t * 2.5));
+            }
         }
         self.last = pose;
         (pose, model)

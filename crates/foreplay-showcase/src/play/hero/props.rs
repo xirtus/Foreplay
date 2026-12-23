@@ -324,6 +324,12 @@ pub fn weapon(kind: super::anim::Held) -> Option<Mesh> {
     let i = Mat4::IDENTITY;
     match kind {
         Held::None => return None,
+        // Edge up in the mesh, down in the hand.
+        Held::Machete | Held::Great => {
+            let sword = if kind == Held::Great { crate::play::combat::meshes::great_sword() } else { crate::play::combat::meshes::blade() };
+            m.append(&sword, Mat4::from_rotation_z(PI));
+            return Some(m);
+        }
         Held::Rifle => {
             m.cuboid(i * Mat4::from_translation(Vec3::new(0.0, 0.06, 0.08)), Vec3::new(0.025, 0.035, 0.17), &dark); // receiver
             m.cuboid(Mat4::from_translation(Vec3::new(0.0, 0.055, 0.34)), Vec3::new(0.028, 0.032, 0.11), &poly); // handguard
@@ -337,11 +343,6 @@ pub fn weapon(kind: super::anim::Held) -> Option<Mesh> {
         Held::Pistol => {
             m.cuboid(Mat4::from_translation(Vec3::new(0.0, 0.045, 0.05)), Vec3::new(0.014, 0.018, 0.095), &dark);
             m.cuboid(Mat4::from_translation(Vec3::new(0.0, -0.01, 0.0)) * Mat4::from_rotation_x(-0.25), Vec3::new(0.014, 0.05, 0.02), &poly);
-        }
-        Held::Machete => {
-            m.cuboid(Mat4::from_translation(Vec3::new(0.0, 0.0, 0.0)), Vec3::new(0.014, 0.016, 0.065), &poly);
-            let blade = Paint::new(mat::METAL, [0.55, 0.56, 0.58]);
-            m.cuboid(Mat4::from_translation(Vec3::new(0.0, 0.01, 0.30)), Vec3::new(0.002, 0.024, 0.23), &blade);
         }
     }
     Some(m)

@@ -942,7 +942,7 @@ impl IslandGame {
             // down or getting up: the reaction layer owns the body this tick
         } else {
             let (f, r) = yaw_axes(self.cam_yaw);
-            let wish = (r * inp.mv.x + f * inp.mv.y).clamp_length_max(1.0) * self.phys_control;
+            let wish = (r * inp.mv.x + f * inp.mv.y).clamp_length_max(1.0) * self.phys_control * if self.combat.fight.acting() { 0.0 } else { 1.0 };
             let ai = AvatarInput {
                 mv: Vec2::new(wish.x, wish.z),
                 jump: inp.jump,
@@ -961,7 +961,7 @@ impl IslandGame {
                 None => self.avatar.step_120hz(&ai, &world, t),
             }
             self.traverse.post_step(&mut self.avatar, &world, &ai);
-            if self.phys_push != Vec3::ZERO {
+            if self.phys_push != Vec3::ZERO && !self.combat.fight.acting() {
                 // stagger steps: the body walks off the disturbance
                 let q = self.avatar.pos + self.phys_push * DT;
                 if !world.blocked(q + Vec3::Y * 0.3, 0.3) {
@@ -1047,6 +1047,9 @@ impl IslandGame {
             let first = self.view_mode == ViewMode::First;
             let eye = if first { self.hero.head_pos() } else { anim.pos + Vec3::Y * 1.6 - dir * 3.5 };
             self.combat.car_targets = DriveReact::car_targets(&self.garage, anim.pos);
+            if let Some((feet, size)) = self.hero.fight_feet() {
+                (self.combat.fight.feet, self.combat.fight.scale) = (Some(feet), size);
+            }
             let ce = self.combat.step_120hz(&inp, &anim, eye, dir, first, &world, t);
             self.alive.on_combat(&ce, self.combat.weapon, anim.pos);
             let dead_now = ce.player_dead && !self.phys.is_down();
@@ -1091,11 +1094,15 @@ impl IslandGame {
         } else {
             self.fov_scale = 1.0;
             self.shoulder_aim = false;
+            self.combat.fight.cue = None;
         }
+        self.hero.set_fight(self.combat.fight.cue.as_ref());
         self.hero.set_held(match self.combat.weapon {
             WeaponKind::Rifle | WeaponKind::Shotgun | WeaponKind::Sniper | WeaponKind::Coil => Held::Rifle,
             WeaponKind::Pistol => Held::Pistol,
             WeaponKind::Blade => Held::Machete,
+            WeaponKind::Great => Held::Great,
+            WeaponKind::Fists => Held::None,
         });
         self.hero.set_look_at(self.combat.locked_target());
         self.anim = anim;

@@ -25,6 +25,7 @@
 pub mod anim;
 pub mod body;
 pub mod build;
+pub mod fight;
 pub mod ground;
 pub mod idle;
 pub mod jump;
@@ -122,7 +123,7 @@ impl Hero {
             boards: [Arc::new(props::surfboard(0)), Arc::new(props::surfboard(1)), Arc::new(props::surfboard(2))],
             canopy: Arc::new(props::parachute()),
             skateboard: Arc::new(props::skateboard()),
-            weapons: [Held::Rifle, Held::Pistol, Held::Machete].into_iter().filter_map(|k| props::weapon(k).map(|m| (k, Arc::new(m)))).collect(),
+            weapons: [Held::Rifle, Held::Pistol, Held::Machete, Held::Great].into_iter().filter_map(|k| props::weapon(k).map(|m| (k, Arc::new(m)))).collect(),
             board_tier: 0,
             model: Mat4::IDENTITY,
             globals,
@@ -216,13 +217,27 @@ impl Hero {
             self.body_model = None;
             self.person_rx = None;
             // The motion has to be fitted to the new legs.
+            self.anim.fight = fight::Fight::new(&self.ch.sk);
             self.anim.learned = self.learned_db.clone().and_then(|db| learned::Learned::new(db, &self.ch.sk));
         }
         if let Some(db) = self.learned_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.anim.learned = learned::Learned::new(db.clone(), &self.ch.sk);
+            if self.body_model.is_none() {
+                self.anim.fight = fight::Fight::new(&self.ch.sk);
+            }
             self.learned_db = Some(db);
             self.learned_rx = None;
         }
+    }
+
+    /// What the fight wants the body to do (`play::combat::fight`).
+    pub fn set_fight(&mut self, cue: Option<&crate::play::combat::fight::Cue>) {
+        self.anim.cue = cue.cloned();
+    }
+
+    /// The feet as last posed, and the body's size, for the next move.
+    pub fn fight_feet(&self) -> Option<(crate::play::combat::fight::Feet, f32)> {
+        self.anim.fight.as_ref().map(|f| (fight::feet(&self.globals, self.model, f.scale), f.scale))
     }
 
     /// World point the head turns towards.
@@ -271,7 +286,7 @@ impl Hero {
         }
         // Free hands only swing; holding a weapon, a wheel or a ledge they must fit it.
         let free = matches!(anim.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wipeout);
-        let grip = !free || self.anim.held != Held::None || self.limb_ik.as_ref().is_some_and(|ik| ik.weight > 0.01);
+        let grip = !free || self.anim.held != Held::None && !self.anim.fight.as_ref().is_some_and(|f| f.free_hands()) || self.limb_ik.as_ref().is_some_and(|ik| ik.weight > 0.01);
         if let Some(ik) = self.limb_ik.take().filter(|ik| ik.weight > 0.01) {
             let inv = model.inverse();
             let base = pose;
@@ -357,14 +372,21 @@ impl Hero {
         let held = self.anim.held;
         let showing = match held {
             Held::None => false,
-            Held::Machete => matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air),
+            Held::Machete | Held::Great => matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air),
             _ => matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide),
         };
         if showing {
             if let Some((_, mesh)) = self.weapons.iter().find(|(k, _)| *k == held) {
                 let (hp, hr) = self.joint_world(rig::R_HAND);
                 let (_, mr, _) = self.model.to_scale_rotation_translation();
-                let rot = if held == Held::Machete {
+                let blade = matches!(held, Held::Machete | Held::Great);
+                let rot = if let Some(f) = self.anim.fight.as_ref().filter(|_| blade) {
+                    // Out by the thumb, as the fighting hand holds it.
+                    let hand = hr * person::arm_rest(rig::R_HAND);
+                    let grip = hp + hand * (foreplay_motion::combat::GRIP * f.scale);
+                    out.push(DynDraw { mesh: mesh.clone(), model: Mat4::from_rotation_translation(hand * f.blade, grip) });
+                    return;
+                } else if blade {
                     hr * Quat::from_rotation_arc(Vec3::Z, rig::arm_dir(-1.0))
                 } else {
                     mr * Quat::from_rotation_x(-self.aim_pitch.clamp(-1.2, 1.2))

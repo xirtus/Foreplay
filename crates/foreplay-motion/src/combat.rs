@@ -1,0 +1,1541 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Our own fighting: punches, kicks, knees, sword cuts and thrusts, blocks,
+//! dodges and being hit, made on the spot instead of picked from clips.
+//!
+//! A [`Blow`] says what to do and a [`Target`] where it should land. [`Move`]
+//! writes that as a score: the feet step or turn on their balls, the hips go
+//! first, the chest follows, then shoulder, elbow and hand (or knee and foot,
+//! or blade), and everything comes back to the guard. Because the target is a
+//! number, the same blow fits a tall enemy, a crouching one or one a step too
+//! far away, so there is no list of clips to run out of.
+//!
+//! Written for the skeleton of [`crate::own`] (1.75 m, +Z ahead, +X left).
+//! The timings are hand-set, informed by measuring how long wind-ups take and
+//! how fast hands, feet and hips go in good fighting animation; no clip is
+//! copied or fitted.
+
+use crate::own;
+use crate::skeleton::{Globals, Rig, Skeleton};
+use bevy_math::{Mat3, Quat, Vec3};
+
+/// Ankle joint over the floor, and the ball joint seen from it (foot flat).
+const ANKLE: f32 = 0.08;
+const BALL: Vec3 = Vec3::new(0.0, 0.025 - ANKLE, 0.13);
+/// Wrist to the knuckles.
+const FIST: f32 = 0.085;
+/// Straight arm, shoulder to wrist, and straight leg, hip to ankle.
+const ARM: f32 = 0.54;
+const LEG: f32 = 0.84;
+/// Hips over the floor in the guard.
+const HIPS: f32 = 0.915;
+
+const L: usize = 0;
+const R: usize = 1;
+
+/// What is in the hands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Arms {
+    Fists,
+    /// One-handed blade in the right hand.
+    Blade,
+    /// Both hands on one long grip.
+    Great,
+}
+
+/// Something to do in a fight. `lead` is the hand or leg on the side of the
+/// front foot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Blow {
+    /// Jab (lead) or cross.
+    Straight { lead: bool },
+    Hook { lead: bool },
+    Uppercut { lead: bool },
+    /// Over the top with the rear hand.
+    Overhand,
+    Knee,
+    FrontKick,
+    /// Round kick with the rear leg; the target's height makes it a leg kick,
+    /// a body kick or a head kick.
+    RoundKick,
+    /// With the front leg, side on.
+    SideKick,
+    /// A cut whose tip travels at `angle` degrees as the fighter sees it:
+    /// 0 to their left, 90 up, 180 to their right, -90 straight down.
+    Cut { angle: f32 },
+    Thrust,
+    /// Fists: forearms up. Blades: the blade across at the target's height.
+    Block,
+    /// Head off the line, to the left or right.
+    Slip { left: bool },
+    Duck,
+    /// Step out of reach: metres to the left and ahead.
+    Dodge { left: f32, ahead: f32 },
+    /// Hit by something travelling `left` / `ahead` (a unit direction), 0..1
+    /// strong; the target's height says where.
+    Hurt { left: f32, ahead: f32, power: f32 },
+}
+
+/// Where a blow lands, for a 1.75 m body: metres ahead of the fighter, to
+/// their left, and over the floor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Target {
+    pub ahead: f32,
+    pub left: f32,
+    pub height: f32,
+}
+
+impl Target {
+    pub fn at(ahead: f32, height: f32) -> Self {
+        Self { ahead, left: 0.0, height }
+    }
+}
+
+/// `N` numbers over time through keys, smooth and never past a key.
+#[derive(Clone, Debug, Default)]
+struct Track<const N: usize>(Vec<(f32, [f32; N])>);
+
+impl<const N: usize> Track<N> {
+    fn new(keys: &[(f32, [f32; N])]) -> Self {
+        debug_assert!(keys.windows(2).all(|w| w[1].0 > w[0].0), "{keys:?}");
+        Self(keys.to_vec())
+    }
+
+    fn at(&self, t: f32) -> [f32; N] {
+        let k = &self.0;
+        let Some(last) = k.last() else { return [0.0; N] };
+        if t >= last.0 {
+            return last.1;
+        }
+        let i = k.partition_point(|p| p.0 <= t);
+        if i == 0 {
+            return k[0].1;
+        }
+        let ((t0, a), (t1, b)) = (k[i - 1], k[i]);
+        let h = t1 - t0;
+        let u = (t - t0) / h;
+        std::array::from_fn(|c| {
+            // Slope at a key: none where the value turns round or rests, else
+            // the harmonic mean of both sides.
+            let slope = |j: usize| -> f32 {
+                if j == 0 || j + 1 >= k.len() {
+                    return 0.0;
+                }
+                let (h0, h1) = (k[j].0 - k[j - 1].0, k[j + 1].0 - k[j].0);
+                let (d0, d1) = ((k[j].1[c] - k[j - 1].1[c]) / h0, (k[j + 1].1[c] - k[j].1[c]) / h1);
+                if d0 * d1 <= 0.0 {
+                    return 0.0;
+                }
+                let (w0, w1) = (2.0 * h1 + h0, h1 + 2.0 * h0);
+                (w0 + w1) / (w0 / d0 + w1 / d1)
+            };
+            let (m0, m1) = (slope(i - 1) * h, slope(i) * h);
+            let (u2, u3) = (u * u, u * u * u);
+            (2.0 * u3 - 3.0 * u2 + 1.0) * a[c] + (u3 - 2.0 * u2 + u) * m0 + (3.0 * u2 - 2.0 * u3) * b[c] + (u3 - u2) * m1
+        })
+    }
+
+    fn vec(&self, t: f32) -> Vec3
+    where
+        [f32; N]: Into<[f32; N]>,
+    {
+        let v = self.at(t);
+        Vec3::new(v[0], v[1], v[2])
+    }
+}
+
+fn track1(keys: &[(f32, f32)]) -> Track<1> {
+    Track(keys.iter().map(|(t, v)| (*t, [*v])).collect())
+}
+
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Starts slow, is fastest late, and still arrives without a jolt.
+fn whip(x: f32) -> f32 {
+    smooth(x.clamp(0.0, 1.0).powf(1.7))
+}
+
+fn yaw(deg: f32) -> Quat {
+    Quat::from_rotation_y(deg.to_radians())
+}
+
+/// Turned, leaning ahead and to the left, degrees.
+fn posture(turn: f32, ahead: f32, left: f32) -> Quat {
+    Quat::from_rotation_z(-left.to_radians()) * Quat::from_rotation_x(ahead.to_radians()) * yaw(turn)
+}
+
+/// A standing foot: where its ball is and how it is turned.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stand {
+    pub ball: Vec3,
+    /// Degrees to the left of the fighter's heading.
+    pub yaw: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Step {
+    up: f32,
+    down: f32,
+    to: Stand,
+    lift: f32,
+}
+
+/// Being on a path: leaves at `from`, is there from `on` to `hold`, back at
+/// `off`.
+#[derive(Clone, Copy, Debug, Default)]
+struct Window {
+    from: f32,
+    on: f32,
+    hold: f32,
+    off: f32,
+}
+
+impl Window {
+    fn new(from: f32, on: f32, hold: f32, off: f32) -> Self {
+        debug_assert!(from < on && on <= hold && hold < off, "{from} {on} {hold} {off}");
+        Self { from, on, hold, off }
+    }
+
+    /// Out with `out`, back slow-fast-slow.
+    fn at(&self, t: f32, out: fn(f32) -> f32) -> f32 {
+        if t <= self.from || t >= self.off {
+            0.0
+        } else if t < self.hold {
+            out((t - self.from) / (self.on - self.from))
+        } else {
+            1.0 - smooth((t - self.hold) / (self.off - self.hold))
+        }
+    }
+}
+
+/// Something that leaves the guard for a path in the fighter's space.
+#[derive(Clone, Debug, Default)]
+struct Reach {
+    path: Track<3>,
+    on: Window,
+    /// Where the elbow (or knee) points on the path.
+    bend: Vec3,
+    /// Palm of the hand on the path.
+    palm: Vec3,
+}
+
+/// The blade swung about the chest.
+#[derive(Clone, Debug)]
+struct Swing {
+    /// The direction the tip travels at the target.
+    across: Vec3,
+    /// Where the edge looks there; a wrist cannot turn it up, so rising cuts
+    /// lead with the flat or the back edge.
+    edge: Vec3,
+    /// Angle of the hands and of the blade from straight at the target.
+    hands: Track<1>,
+    blade: Track<1>,
+    /// Hands from the shoulder line, metres.
+    radius: Track<1>,
+    on: Window,
+    /// Straight at this point instead (thrusts, blocks).
+    line: Option<Track<3>>,
+    /// Where the point of the blade looks with `line`.
+    point: Vec3,
+}
+
+/// One blow, written out. Everything is a function of time, so it can be
+/// played at any frame rate, slowed, or stopped when it lands.
+#[derive(Clone, Debug)]
+pub struct Move {
+    pub blow: Blow,
+    pub arms: Arms,
+    /// Left foot in front at the start / at the end.
+    pub left_leads: bool,
+    pub ends_left: bool,
+    /// Seconds: when it lands, when the follow-through is done, when the
+    /// guard is back.
+    pub hit: f32,
+    pub through: f32,
+    pub end: f32,
+    /// Fists and feet are written with the left foot in front and mirrored.
+    mirror: bool,
+    travel: Track<3>,
+    stands: [Stand; 2],
+    steps: [Vec<Step>; 2],
+    /// Turn (degrees) and raised heel (degrees) over the ball while standing.
+    pivot: [Track<2>; 2],
+    /// Share of the weight on the left foot.
+    weight: Track<1>,
+    /// Hips down, metres.
+    crouch: Track<1>,
+    /// Turn, lean ahead, lean left, degrees.
+    hips: Track<3>,
+    chest: Track<3>,
+    hands: [Reach; 2],
+    /// Extra offset of the guard hands, chest space.
+    cover: [Track<3>; 2],
+    kick: Option<(usize, Reach, Track<1>)>,
+    swing: Option<Swing>,
+    /// Head turn away from the target (ahead, left), degrees.
+    head: Track<3>,
+    /// The sword arm: solved at the beats of a swing and turned from one to
+    /// the next joint by joint, so that no wrist or elbow is ever asked for
+    /// something it cannot do. Shoulder, arm, forearm, hand of the right and
+    /// the left, grip tilt.
+    arm: Option<Track<33>>,
+    /// Found by trying: what the limb and the hips add to land on the point.
+    aim: Vec3,
+    lunge: Vec3,
+}
+
+/// One moment of a [`Move`].
+#[derive(Clone, Debug, Default)]
+pub struct Frame {
+    /// Hips position and local turns for [`own::skeleton`], relative to the
+    /// place and heading where the move began.
+    pub root: Vec3,
+    pub rot: Vec<Quat>,
+    pub globals: Globals,
+    /// Feet standing.
+    pub contact: [bool; 2],
+    /// Where the fighter stands now (the game's position), same space.
+    pub place: Vec3,
+    /// Grip and direction (+Z along the blade, +Y its back) of a blade.
+    pub blade: Option<(Vec3, Quat)>,
+    /// The point that hits: knuckles, foot, knee or blade.
+    pub striker: Vec3,
+    /// How far the grip is tipped along the palm, radians.
+    tilt: f32,
+}
+
+/// The guard's feet, `left_leads` in front.
+pub fn stance(arms: Arms, left_leads: bool) -> [Stand; 2] {
+    let (ahead, back, wide) = match arms {
+        Arms::Fists => (0.27, -0.25, 0.12),
+        Arms::Blade => (0.26, -0.25, 0.10),
+        Arms::Great => (0.27, -0.27, 0.13),
+    };
+    let front = |s: f32| Stand { ball: Vec3::new(wide * s, 0.025, ahead + 0.05), yaw: -8.0 * s };
+    let rear = |s: f32| Stand { ball: Vec3::new((wide + 0.02) * s, 0.025, back + 0.05), yaw: 42.0 * s };
+    if left_leads { [front(1.0), rear(-1.0)] } else { [rear(1.0), front(-1.0)] }
+}
+
+fn moved(s: Stand, by: Vec3) -> Stand {
+    Stand { ball: s.ball + by, ..s }
+}
+
+/// Turn of hips and chest in the guard, degrees, for the left foot leading.
+fn guard_turn(arms: Arms) -> (f32, f32) {
+    match arms {
+        Arms::Fists => (-38.0, -28.0),
+        Arms::Blade => (-20.0, -10.0),
+        Arms::Great => (-26.0, -14.0),
+    }
+}
+
+/// Resting hands, from the chest joint in the chest's own axes; left, right.
+fn guard_hands(arms: Arms) -> [Vec3; 2] {
+    match arms {
+        Arms::Fists => [Vec3::new(0.10, 0.25, 0.36), Vec3::new(-0.10, 0.22, 0.24)],
+        Arms::Blade => [Vec3::new(0.21, -0.02, 0.20), Vec3::new(-0.19, -0.03, 0.35)],
+        Arms::Great => [Vec3::new(0.00, -0.14, 0.27), Vec3::new(-0.03, -0.06, 0.34)],
+    }
+}
+
+/// How far ahead of the feet's middle a blow lands without a step.
+pub fn reach(blow: Blow, arms: Arms) -> f32 {
+    match blow {
+        Blow::Straight { lead: true } => 0.84,
+        Blow::Straight { lead: false } => 0.86,
+        Blow::Hook { .. } => 0.58,
+        Blow::Uppercut { .. } => 0.52,
+        Blow::Overhand => 0.74,
+        Blow::Knee => 0.55,
+        Blow::FrontKick => 1.05,
+        Blow::RoundKick => 0.98,
+        Blow::SideKick => 1.02,
+        Blow::Cut { .. } => if arms == Arms::Great { 1.55 } else { 1.30 },
+        Blow::Thrust => if arms == Arms::Great { 1.45 } else { 1.30 },
+        _ => 0.0,
+    }
+}
+
+impl Move {
+    /// Write `blow` at `target`, starting with the left or the right foot in
+    /// front. `feet` are the feet as they stand now (fighter's space, 1.75 m
+    /// body); feet that are not in the guard step into it first.
+    pub fn new(blow: Blow, arms: Arms, target: Target, left_leads: bool, feet: Option<[Stand; 2]>) -> Self {
+        // Without a blade the whole body mirrors; a blade stays in its hand.
+        let mirror = arms == Arms::Fists && !left_leads;
+        let (blow, target, feet) = if mirror {
+            let feet = feet.map(|[l, r]| [flip_stand(r), flip_stand(l)]);
+            (flip_blow(blow), Target { left: -target.left, ..target }, feet)
+        } else {
+            (blow, target, feet)
+        };
+        let lead = left_leads || mirror;
+        let mut m = Self::guard(arms, lead);
+        m.blow = blow;
+        m.write(blow, target);
+        m.settle_into(feet);
+        if matches!(blow, Blow::Block) && arms != Arms::Fists {
+            let (sk, rig) = body();
+            m.solve_arm(&sk, &rig, &mut Frame::default());
+        }
+        m.settle_on(Vec3::new(target.left, target.height, target.ahead));
+        m.mirror = mirror;
+        if mirror {
+            m.left_leads = false;
+            m.ends_left = !m.ends_left;
+            m.blow = flip_blow(blow);
+        }
+        m
+    }
+
+    /// Standing ready.
+    pub fn guard(arms: Arms, left_leads: bool) -> Self {
+        if arms == Arms::Fists && !left_leads {
+            return Self { mirror: true, left_leads, ends_left: left_leads, ..Self::guard(arms, true) };
+        }
+        let s = if left_leads { 1.0 } else { -1.0 };
+        let (h, c) = guard_turn(arms);
+        let lean = if arms == Arms::Fists { 7.0 } else { 4.0 };
+        Self {
+            blow: Blow::Block,
+            arms,
+            left_leads,
+            ends_left: left_leads,
+            hit: 0.0,
+            through: 0.0,
+            end: 0.0,
+            mirror: false,
+            travel: Track::new(&[(0.0, [0.0; 3])]),
+            stands: stance(arms, left_leads),
+            steps: Default::default(),
+            pivot: Default::default(),
+            weight: track1(&[(0.0, 0.5)]),
+            crouch: track1(&[(0.0, 0.0)]),
+            hips: Track::new(&[(0.0, [h * s, 2.0, 0.0])]),
+            chest: Track::new(&[(0.0, [c * s, lean, 0.0])]),
+            hands: Default::default(),
+            cover: Default::default(),
+            kick: None,
+            swing: None,
+            head: Track::new(&[(0.0, [0.0; 3])]),
+            arm: None,
+            aim: Vec3::ZERO,
+            lunge: Vec3::ZERO,
+        }
+    }
+
+    /// Back into the guard from feet that stand anywhere else.
+    pub fn ready(arms: Arms, left_leads: bool, feet: [Stand; 2]) -> Self {
+        let mirror = arms == Arms::Fists && !left_leads;
+        let mut m = Self::guard(arms, left_leads || mirror);
+        (m.hit, m.through, m.end) = (0.24, 0.30, 0.42);
+        m.settle_into(Some(if mirror { [flip_stand(feet[1]), flip_stand(feet[0])] } else { feet }));
+        (m.mirror, m.left_leads, m.ends_left) = (mirror, left_leads, left_leads);
+        m
+    }
+
+    /// Try the blow and correct it until it lands on `p`: the limb takes what
+    /// it can, the hips give the rest.
+    fn settle_on(&mut self, p: Vec3) {
+        if !matches!(self.blow, Blow::Straight { .. } | Blow::Hook { .. } | Blow::Uppercut { .. } | Blow::Overhand | Blow::Knee | Blow::FrontKick | Blow::RoundKick | Blow::SideKick | Blow::Cut { .. } | Blow::Thrust) {
+            return;
+        }
+        let (sk, rig) = body();
+        let mut f = Frame::default();
+        // A knee is not where the ankle is: moving that far only folds the leg.
+        let most = if self.blow == Blow::Knee { 0.10 } else { 0.45 };
+        let mut best = (f32::INFINITY, Vec3::ZERO, Vec3::ZERO, None);
+        for i in 0..10 {
+            self.solve_arm(&sk, &rig, &mut f);
+            self.at(self.hit, 0.0, &sk, &rig, &mut f);
+            let off = p - f.striker;
+            // A straight punch lands with a long arm: too near, the hips give way.
+            let short = if let Blow::Straight { lead } = self.blow {
+                let k = if lead { ["LeftArm", "LeftHand"] } else { ["RightArm", "RightHand"] }.map(|n| f.globals.pos[sk.find(&[n]).expect("own skeleton")]);
+                let arm = k[1] - k[0];
+                arm.with_y(0.0).normalize_or_zero() * (0.95 * ARM - arm.length()).max(0.0)
+            } else {
+                Vec3::ZERO
+            };
+            let miss = off.length() + 0.25 * short.length();
+            if miss < best.0 {
+                best = (miss, self.aim, self.lunge, self.arm.clone());
+            }
+            if miss < 0.004 {
+                break;
+            }
+            // Gentler once the first corrections are in.
+            let gain = if i < 3 { 1.0 } else { 0.5 };
+            self.aim = (self.aim + off * gain).clamp_length_max(most);
+            if i > 0 {
+                let flat = Vec3::new(off.x * 0.5, off.y.min(0.0) * 0.4, off.z);
+                self.lunge = (self.lunge + (flat * 0.8 - short) * gain).clamp_length_max(0.26);
+            }
+        }
+        (self.aim, self.lunge, self.arm) = (best.1, best.2, best.3);
+    }
+
+    fn solve_arm(&mut self, sk: &Skeleton, rig: &Rig, f: &mut Frame) {
+        let Some(s) = &self.swing else { return };
+        let mut beats = vec![0.0];
+        match &s.line {
+            Some(l) => beats.extend(l.0.iter().map(|k| k.0)),
+            None => beats.extend(s.hands.0.iter().map(|k| k.0)),
+        }
+        beats.push(self.end);
+        self.arm = None;
+        let joints = sword_arm(sk);
+        let mut keys: Vec<(f32, [f32; 33])> = Vec::new();
+        for t in beats {
+            self.at(t, 0.0, sk, rig, f);
+            let mut key = [f.tilt; 33];
+            for (i, j) in joints.iter().enumerate() {
+                let mut q = f.rot[*j];
+                if let Some((_, last)) = keys.last() {
+                    let was = Quat::from_slice(&last[4 * i..4 * i + 4]);
+                    if was.dot(q) < 0.0 {
+                        q = -q;
+                    }
+                }
+                key[4 * i..4 * i + 4].copy_from_slice(&q.to_array());
+            }
+            keys.push((t, key));
+        }
+        self.arm = Some(Track(keys));
+    }
+
+    /// How much of [`Self::settle_on`]'s correction applies at `t`.
+    fn aiming(&self, t: f32) -> f32 {
+        smooth(t / (0.85 * self.hit).max(0.01)) * (1.0 - smooth((t - self.through) / (self.end - self.through - 0.02).max(0.01)))
+    }
+
+    fn write(&mut self, blow: Blow, to: Target) {
+        // Beats: wind-up, landing, follow-through, back in the guard.
+        let (hit, through, end) = match (blow, self.arms) {
+            (Blow::Straight { lead: true }, _) => (0.17, 0.20, 0.42),
+            (Blow::Straight { .. }, _) => (0.23, 0.27, 0.56),
+            (Blow::Hook { .. }, _) => (0.27, 0.34, 0.64),
+            (Blow::Uppercut { .. }, _) => (0.29, 0.35, 0.66),
+            (Blow::Overhand, _) => (0.31, 0.38, 0.70),
+            (Blow::Knee, _) => (0.32, 0.38, 0.74),
+            (Blow::FrontKick, _) => (0.38, 0.42, 0.88),
+            (Blow::RoundKick, _) => (0.42, 0.50, 1.02),
+            (Blow::SideKick, _) => (0.42, 0.47, 0.98),
+            (Blow::Cut { .. }, Arms::Great) => (0.46, 0.62, 1.12),
+            (Blow::Cut { .. }, _) => (0.31, 0.43, 0.80),
+            (Blow::Thrust, Arms::Great) => (0.40, 0.46, 0.92),
+            (Blow::Thrust, _) => (0.28, 0.33, 0.70),
+            (Blow::Block, _) => (0.10, 0.30, 0.52),
+            (Blow::Slip { .. }, _) => (0.15, 0.25, 0.50),
+            (Blow::Duck, _) => (0.18, 0.32, 0.62),
+            (Blow::Dodge { left, ahead }, _) => {
+                let far = (left.hypot(ahead) - 0.8).max(0.0);
+                (0.18 + 0.07 * far, 0.26 + 0.10 * far, 0.46 + 0.14 * far)
+            }
+            (Blow::Hurt { power, .. }, _) => (0.07, 0.13, 0.42 + 0.45 * power),
+        };
+        (self.hit, self.through, self.end) = (hit, through, end);
+        let step = (to.ahead - reach(blow, self.arms)).clamp(-0.25, 0.75);
+        let point = Vec3::new(to.left, to.height, to.ahead);
+        match blow {
+            Blow::Straight { lead } => self.straight(lead, point, step),
+            Blow::Hook { lead } => self.hook(lead, point, step),
+            Blow::Uppercut { lead } => self.uppercut(lead, point, step),
+            Blow::Overhand => self.overhand(point, step),
+            Blow::Knee => self.knee(point, step),
+            Blow::FrontKick => self.front_kick(point, step),
+            Blow::RoundKick => self.round_kick(point, step),
+            Blow::SideKick => self.side_kick(point, step),
+            Blow::Cut { angle } => self.cut(angle, point, step),
+            Blow::Thrust => self.thrust(point, step),
+            Blow::Block => self.block(point),
+            Blow::Slip { left } => self.slip(if left { 1.0 } else { -1.0 }),
+            Blow::Duck => self.duck(),
+            Blow::Dodge { left, ahead } => self.dodge(Vec3::new(left, 0.0, ahead)),
+            Blow::Hurt { left, ahead, power } => self.hurt(Vec3::new(left, 0.0, ahead), to.height, power),
+        }
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    fn lead(&self) -> usize {
+        if self.left_leads { L } else { R }
+    }
+
+    /// The guard's posture at the start and at the end (stance may change).
+    fn base(&self) -> ([f32; 3], [f32; 3]) {
+        (self.hips.0[0].1, self.chest.0[0].1)
+    }
+
+    /// Hips and chest through `(time, turn, ahead, left)` keys, from the guard
+    /// and back to it. The chest runs a little behind the hips.
+    fn body(&mut self, hips: &[(f32, [f32; 3])], chest: &[(f32, [f32; 3])]) {
+        let (h, c) = self.base();
+        let s = if self.left_leads == self.ends_left { 1.0 } else { -1.0 };
+        let back = |k: [f32; 3]| [k[0] * s, k[1], k[2]];
+        let run = |first: [f32; 3], keys: &[(f32, [f32; 3])]| {
+            let mut v = vec![(0.0, first)];
+            v.extend_from_slice(keys);
+            v.push((self.end, back(first)));
+            Track::new(&v)
+        };
+        (self.hips, self.chest) = (run(h, hips), run(c, chest));
+    }
+
+    /// Both feet go `by` along: the front foot first for going ahead, the
+    /// rear one closes up after the blow.
+    fn shuffle(&mut self, by: Vec3) {
+        if by.length() < 0.02 {
+            return;
+        }
+        let ahead = by.z >= 0.0;
+        let first = if ahead { self.lead() } else { 1 - self.lead() };
+        let size = 0.02 + 0.06 * by.length();
+        let to = [0, 1].map(|k| moved(self.stands[k], by));
+        self.steps[first].push(Step { up: 0.15 * self.hit, down: (self.hit - 0.015).max(0.5 * self.hit), to: to[first], lift: size });
+        let up = self.through + 0.02;
+        self.steps[1 - first].push(Step { up, down: up + 0.5 * (self.end - up) + 0.05, to: to[1 - first], lift: size });
+        self.go(by);
+    }
+
+    /// The fighter's place moves `by`.
+    fn go(&mut self, by: Vec3) {
+        let share = |k: f32| (by * k).to_array();
+        self.travel = Track::new(&[(0.0, [0.0; 3]), (0.12 * self.hit, [0.0; 3]), (self.hit, share(0.72)), (self.end, share(1.0))]);
+    }
+
+    /// The rear foot passes the front one and lands `down`; the stance flips.
+    fn pass(&mut self, by: Vec3, up: f32, down: f32, lift: f32) {
+        let rear = 1 - self.lead();
+        self.ends_left = !self.left_leads;
+        let to = stance(self.arms, self.ends_left);
+        self.steps[rear].push(Step { up, down, to: moved(to[rear], by), lift });
+        // The other one is left behind, turned out: it follows on its ball.
+        let other = 1 - rear;
+        let up = self.through + 0.04;
+        self.steps[other].push(Step { up, down: (up + 0.22).min(self.end - 0.02), to: moved(to[other], by), lift: 0.03 });
+        self.go(by);
+    }
+
+    fn turn_foot(&mut self, k: usize, from: f32, turn: f32, heel: f32) {
+        let (hit, back) = (self.hit, self.through + 0.05);
+        self.pivot[k] = Track::new(&[(from, [0.0; 2]), (hit, [turn, heel]), (back, [turn, heel * 0.8]), (self.end - 0.04, [0.0; 2])]);
+    }
+
+    /// The hand's path: `(time, point)`; on it from `from`, off it by `off`.
+    fn throw(&mut self, k: usize, keys: &[(f32, Vec3)], from: f32, on: f32, off: f32, bend: Vec3, palm: Vec3) {
+        self.hands[k] = Reach {
+            path: Track::new(&keys.iter().map(|(t, p)| (*t, p.to_array())).collect::<Vec<_>>()),
+            on: Window::new(from, on, self.through.max(on), off),
+            bend,
+            palm,
+        };
+    }
+
+    // ------------------------------------------------------------ hands
+
+    fn straight(&mut self, lead: bool, p: Vec3, step: f32) {
+        let (t, th) = (self.hit, self.through);
+        self.shuffle(Vec3::Z * step);
+        // A little through the target, so it lands with speed left.
+        let fist = p + Vec3::Z * (0.05 - FIST);
+        let low = ((1.45 - p.y) / 0.45).clamp(0.0, 1.0);
+        if lead {
+            self.weight = track1(&[(0.0, 0.5), (0.3 * t, 0.42), (t, 0.68), (th, 0.68), (self.end, 0.5)]);
+            self.body(&[(0.35 * t, [-36.0, 2.0, 0.0]), (0.92 * t, [-44.0, 4.0, 0.0]), (th, [-44.0, 4.0, 0.0])],
+                &[(0.4 * t, [-22.0, 7.0, 0.0]), (t, [-52.0, 10.0 + 14.0 * low, 3.0]), (th, [-52.0, 10.0 + 14.0 * low, 3.0])]);
+            self.throw(L, &[(0.0, fist)], 0.50 * t, t + 0.025, self.end - 0.02, Vec3::new(0.35, -1.0, 0.0), Vec3::NEG_Y);
+        } else {
+            self.weight = track1(&[(0.0, 0.5), (0.35 * t, 0.40), (t, 0.76), (th, 0.76), (self.end, 0.5)]);
+            self.body(&[(0.35 * t, [-46.0, 3.0, 0.0]), (0.88 * t, [24.0, 6.0, 0.0]), (th, [28.0, 6.0, 0.0])],
+                &[(0.45 * t, [-38.0, 7.0, 0.0]), (t, [42.0, 12.0 + 14.0 * low, -4.0]), (th, [46.0, 12.0 + 14.0 * low, -4.0])]);
+            self.turn_foot(R, 0.3 * t, 46.0, 34.0);
+            self.throw(R, &[(0.0, fist)], 0.56 * t, t + 0.03, self.end - 0.04, Vec3::new(-0.35, -1.0, 0.0), Vec3::NEG_Y);
+        }
+        self.crouch = track1(&[(0.0, 0.0), (0.4 * t, 0.02), (t, 0.02 + 0.13 * low), (th, 0.02 + 0.13 * low), (self.end, 0.0)]);
+    }
+
+    fn hook(&mut self, lead: bool, p: Vec3, step: f32) {
+        let (t, th) = (self.hit, self.through);
+        self.shuffle(Vec3::Z * step);
+        let low = ((1.45 - p.y) / 0.45).clamp(0.0, 1.0);
+        let s = if lead { 1.0 } else { -1.0 };
+        let k = if lead { L } else { R };
+        // Round from the side, through the target, short on the far side.
+        let mid = step * 0.6;
+        let wide = Vec3::new(0.47 * s, p.y - 0.06, mid + 0.24);
+        let path = [(0.45 * t, wide), (0.78 * t, Vec3::new(0.34 * s + p.x, p.y, p.z - 0.17)), (t, p + Vec3::new(0.05 * s, 0.0, -0.03)), (th, p + Vec3::new(-0.16 * s, 0.0, -0.08))];
+        let sit = 0.03 + 0.15 * low;
+        if lead {
+            self.weight = track1(&[(0.0, 0.5), (0.45 * t, 0.68), (t, 0.42), (th, 0.40), (self.end, 0.5)]);
+            self.body(&[(0.45 * t, [-18.0, 4.0, 3.0]), (0.9 * t, [-72.0, 3.0, 0.0]), (th, [-80.0, 3.0, 0.0])],
+                &[(0.5 * t, [4.0, 9.0, 7.0]), (t, [-68.0, 7.0 + 8.0 * low, 0.0]), (th, [-84.0, 7.0 + 8.0 * low, -2.0])]);
+            self.turn_foot(L, 0.4 * t, -52.0, 30.0);
+        } else {
+            self.weight = track1(&[(0.0, 0.5), (0.4 * t, 0.34), (t, 0.70), (th, 0.72), (self.end, 0.5)]);
+            self.body(&[(0.4 * t, [-50.0, 4.0, -2.0]), (0.9 * t, [34.0, 4.0, 0.0]), (th, [44.0, 4.0, 0.0])],
+                &[(0.48 * t, [-48.0, 9.0, -6.0]), (t, [44.0, 9.0 + 8.0 * low, 0.0]), (th, [62.0, 9.0 + 8.0 * low, 3.0])]);
+            self.turn_foot(R, 0.35 * t, 56.0, 38.0);
+        }
+        self.crouch = track1(&[(0.0, 0.0), (0.45 * t, sit + 0.02), (t, sit), (th, sit), (self.end, 0.0)]);
+        // Elbow up behind the fist, palm down.
+        self.throw(k, &path, 0.08 * t, 0.62 * t, self.end - 0.10, Vec3::new(1.0 * s, 0.30 - 0.5 * low, -0.4), Vec3::new(-0.35 * s, -1.0, 0.0));
+    }
+
+    fn uppercut(&mut self, lead: bool, p: Vec3, step: f32) {
+        let (t, th) = (self.hit, self.through);
+        self.shuffle(Vec3::Z * step);
+        let s = if lead { 1.0 } else { -1.0 };
+        let k = if lead { L } else { R };
+        let z = step * 0.6;
+        let path = [(0.48 * t, Vec3::new(0.23 * s, 1.00, z + 0.16)), (0.76 * t, Vec3::new(0.14 * s, 1.08, z + 0.33)), (t, p - Vec3::Y * FIST), (th, p + Vec3::new(-0.02 * s, 0.07, -0.08))];
+        if lead {
+            self.weight = track1(&[(0.0, 0.5), (0.45 * t, 0.68), (t, 0.55), (self.end, 0.5)]);
+            self.body(&[(0.45 * t, [-14.0, 6.0, 4.0]), (0.9 * t, [-46.0, -2.0, 0.0]), (th, [-52.0, -3.0, 0.0])],
+                &[(0.5 * t, [4.0, 18.0, 9.0]), (t, [-50.0, 1.0, 0.0]), (th, [-60.0, -3.0, 0.0])]);
+            self.turn_foot(L, 0.45 * t, -30.0, 22.0);
+        } else {
+            self.weight = track1(&[(0.0, 0.5), (0.45 * t, 0.36), (t, 0.70), (self.end, 0.5)]);
+            self.body(&[(0.45 * t, [-46.0, 6.0, -3.0]), (0.9 * t, [18.0, -2.0, 0.0]), (th, [26.0, -3.0, 0.0])],
+                &[(0.5 * t, [-46.0, 18.0, -9.0]), (t, [30.0, 1.0, 0.0]), (th, [42.0, -3.0, 0.0])]);
+            self.turn_foot(R, 0.35 * t, 48.0, 36.0);
+        }
+        self.crouch = track1(&[(0.0, 0.0), (0.5 * t, 0.11), (t, 0.0), (th, -0.01), (self.end, 0.0)]);
+        self.throw(k, &path, 0.06 * t, 0.46 * t, self.end - 0.10, Vec3::new(0.25 * s, -1.0, -0.6), Vec3::new(0.0, 0.1, -1.0));
+    }
+
+    fn overhand(&mut self, p: Vec3, step: f32) {
+        let (t, th) = (self.hit, self.through);
+        self.shuffle(Vec3::new(0.04, 0.0, step));
+        let z = step * 0.6;
+        let path = [(0.46 * t, Vec3::new(-0.36, 1.50, z + 0.02)), (0.76 * t, Vec3::new(-0.26, p.y + 0.20, z + 0.36)), (t, p + Vec3::new(-0.02, 0.03, -0.05)), (th, p + Vec3::new(0.12, -0.22, -0.12))];
+        self.weight = track1(&[(0.0, 0.5), (0.4 * t, 0.36), (t, 0.80), (th, 0.82), (self.end, 0.5)]);
+        self.body(&[(0.4 * t, [-54.0, 0.0, 0.0]), (0.9 * t, [30.0, 9.0, 4.0]), (th, [38.0, 11.0, 5.0])],
+            &[(0.48 * t, [-52.0, 3.0, -4.0]), (t, [46.0, 20.0, 10.0]), (th, [62.0, 26.0, 12.0])]);
+        self.turn_foot(R, 0.35 * t, 54.0, 44.0);
+        self.crouch = track1(&[(0.0, 0.0), (0.45 * t, 0.02), (t, 0.07), (th, 0.09), (self.end, 0.0)]);
+        self.throw(R, &path, 0.05 * t, 0.46 * t, self.end - 0.12, Vec3::new(-1.0, 0.5, -0.3), Vec3::new(0.2, -1.0, 0.2));
+    }
+
+    // ------------------------------------------------------------ legs
+
+    /// Weight on the other leg, hands kept up, kicking foot along `keys`
+    /// (ankle), landing back in the guard `by` along.
+    fn kick_with(&mut self, k: usize, keys: &[(f32, Vec3)], bend: Vec3, point: &[(f32, f32)], by: Vec3) {
+        let (t, th, end) = (self.hit, self.through, self.end);
+        let s = if k == L { 1.0 } else { -1.0 };
+        let _ = s;
+        let support = if k == L { 0.03 } else { 0.97 };
+        self.weight = track1(&[(0.0, 0.5), (0.42 * t, support), (th + 0.14, support), (end - 0.05, 0.5)]);
+        if by.length() > 0.02 {
+            // The standing foot opens with a short step.
+            let other = 1 - k;
+            self.steps[other].push(Step { up: 0.02, down: 0.36 * t, to: moved(self.stands[other], by), lift: 0.03 });
+        }
+        self.steps[k].push(Step { up: 0.30 * t, down: end - 0.10, to: moved(self.stands[k], by), lift: 0.0 });
+        self.go(by);
+        self.travel = Track::new(&[(0.0, [0.0; 3]), (0.7 * t, by.to_array()), (end, by.to_array())]);
+        self.kick = Some((
+            k,
+            Reach {
+                path: Track::new(&keys.iter().map(|(t, p)| (*t, (*p + if *t < 0.45 * self.hit { by * 0.8 } else { by * 0.0 }).to_array())).collect::<Vec<_>>()),
+                on: Window::new(0.30 * t, 0.62 * t, th + 0.12, end - 0.11),
+                bend,
+                palm: Vec3::ZERO,
+            },
+            track1(point),
+        ));
+    }
+
+    fn front_kick(&mut self, p: Vec3, step: f32) {
+        let (t, th) = (self.hit, self.through);
+        let by = Vec3::Z * step.max(-0.1);
+        let z = by.z;
+        let keys = [
+            (0.62 * t, Vec3::new(-0.10, 0.52, z + 0.14)),
+            (t, p + Vec3::new(-0.02, -0.03, -0.09)),
+            (th, p + Vec3::new(-0.02, -0.03, -0.09)),
+            (th + 0.14, Vec3::new(-0.10, 0.50, z + 0.16)),
+        ];
+        self.kick_with(R, &keys, Vec3::new(-0.1, 0.45, 1.0), &[(0.3 * t, 10.0), (0.6 * t, 5.0), (t, -8.0), (th + 0.15, 12.0), (self.end - 0.1, 0.0)], by);
+        self.body(&[(0.5 * t, [-14.0, -4.0, 2.0]), (t, [20.0, -16.0, 4.0]), (th, [20.0, -16.0, 4.0]), (th + 0.16, [-8.0, -4.0, 2.0])],
+            &[(0.5 * t, [-20.0, 6.0, 0.0]), (t, [4.0, -12.0, 2.0]), (th, [4.0, -12.0, 2.0]), (th + 0.18, [-14.0, 6.0, 0.0])]);
+        self.turn_foot(L, 0.45 * t, 18.0, 0.0);
+        self.crouch = track1(&[(0.0, 0.0), (0.4 * t, 0.03), (t, -0.01), (th, -0.01), (self.end, 0.0)]);
+    }
+
+    fn round_kick(&mut self, p: Vec3, step: f32) {
+        let (t, th) = (self.hit, self.through);
+        let by = Vec3::new(0.05, 0.0, step.max(-0.1));
+        let z = by.z;
+        // How high: 0 a leg kick, 1 a head kick.
+        let high = ((p.y - 0.4) / 1.1).clamp(0.0, 1.0);
+        let keys = [
+            (0.62 * t, Vec3::new(-0.42, 0.45 + 0.35 * high, z + 0.02)),
+            (0.84 * t, Vec3::new(-0.42, p.y * 0.9 + 0.05, z + 0.52)),
+            (t, p + Vec3::new(-0.05, 0.0, -0.12)),
+            (th, p + Vec3::new(0.32, -0.05, -0.24)),
+            (th + 0.18, Vec3::new(0.02, 0.45, z + 0.22)),
+        ];
+        self.kick_with(R, &keys, Vec3::new(-0.75, 0.35 + 0.4 * high, 0.9), &[(0.3 * t, 15.0), (0.7 * t, 38.0), (th, 42.0), (th + 0.2, 15.0), (self.end - 0.1, 0.0)], by);
+        let lean = 9.0 + 24.0 * high;
+        self.body(&[(0.45 * t, [-34.0, 0.0, 4.0]), (0.86 * t, [52.0, -6.0, lean * 0.6]), (t, [74.0, -8.0, lean * 0.7]), (th, [84.0, -8.0, lean * 0.7]), (th + 0.2, [20.0, 0.0, 4.0])],
+            &[(0.5 * t, [-36.0, 5.0, 4.0]), (0.9 * t, [26.0, -4.0, lean]), (t, [42.0, -6.0, lean]), (th, [56.0, -6.0, lean]), (th + 0.22, [6.0, 5.0, 4.0])]);
+        // The standing foot turns out on its ball.
+        self.turn_foot(L, 0.38 * t, 78.0, 16.0);
+        self.crouch = track1(&[(0.0, 0.0), (0.45 * t, 0.03), (t, -0.01), (th, 0.0), (self.end, 0.0)]);
+        // The arm on that side swings back for balance.
+        self.cover[R] = Track::new(&[(0.45 * t, [0.0; 3]), (t, [-0.16, -0.30, -0.22]), (th, [-0.16, -0.32, -0.24]), (self.end - 0.1, [0.0; 3])]);
+    }
+
+    fn side_kick(&mut self, p: Vec3, step: f32) {
+        let (t, th) = (self.hit, self.through);
+        // The rear foot skips up under the body.
+        let by = Vec3::Z * (step.max(-0.1) + 0.30);
+        let z = by.z;
+        let high = ((p.y - 0.4) / 1.1).clamp(0.0, 1.0);
+        let keys = [
+            (0.62 * t, Vec3::new(0.10, 0.62 + 0.15 * high, z + 0.20)),
+            (t, p + Vec3::new(0.0, 0.0, -0.08)),
+            (th, p + Vec3::new(0.0, 0.0, -0.08)),
+            (th + 0.16, Vec3::new(0.10, 0.58, z + 0.22)),
+        ];
+        self.kick_with(L, &keys, Vec3::new(-1.0, 0.35, 0.35), &[(0.3 * t, 5.0), (0.6 * t, -12.0), (th, -12.0), (self.end - 0.1, 0.0)], by);
+        let lean = 10.0 + 22.0 * high;
+        self.body(&[(0.55 * t, [-76.0, 0.0, 0.0]), (t, [-98.0, -lean, 0.0]), (th, [-98.0, -lean, 0.0]), (th + 0.2, [-66.0, 0.0, 0.0])],
+            &[(0.55 * t, [-60.0, 0.0, 0.0]), (t, [-72.0, -lean * 1.2, 0.0]), (th, [-72.0, -lean * 1.2, 0.0]), (th + 0.2, [-50.0, 3.0, 0.0])]);
+        self.turn_foot(R, 0.30 * t, -62.0, 8.0);
+        self.crouch = track1(&[(0.0, 0.0), (0.5 * t, 0.04), (t, 0.0), (th, 0.0), (self.end, 0.0)]);
+    }
+
+    fn knee(&mut self, p: Vec3, step: f32) {
+        let (t, th) = (self.hit, self.through);
+        let by = Vec3::Z * step.max(-0.1);
+        let z = by.z;
+        // Thigh from the hip towards the point, shin folded under it.
+        let hip = Vec3::new(-0.05, 0.93, z + 0.24);
+        let thigh = (p - hip).normalize_or(Vec3::Z);
+        let ankle = hip + thigh * 0.43 + (Vec3::NEG_Y * 0.9 - thigh * 0.45).normalize() * 0.41;
+        let keys = [(0.55 * t, Vec3::new(-0.11, 0.36, z - 0.22)), (t, ankle), (th, ankle), (th + 0.16, Vec3::new(-0.10, 0.36, z + 0.02))];
+        self.kick_with(R, &keys, Vec3::new(-0.05, 0.6, 1.0), &[(0.3 * t, 15.0), (t, 40.0), (th, 40.0), (self.end - 0.1, 0.0)], by);
+        self.body(&[(0.5 * t, [-20.0, 2.0, 0.0]), (t, [18.0, -20.0, 3.0]), (th, [18.0, -20.0, 3.0]), (th + 0.18, [-10.0, 0.0, 0.0])],
+            &[(0.5 * t, [-22.0, 10.0, 0.0]), (t, [6.0, -8.0, 0.0]), (th, [6.0, -8.0, 0.0]), (th + 0.2, [-14.0, 8.0, 0.0])]);
+        // Both hands pull the head down onto it.
+        for (k, s) in [(L, 1.0), (R, -1.0)] {
+            self.cover[k] = Track::new(&[(0.25 * t, [0.0; 3]), (0.6 * t, [-0.02 * s, 0.10, 0.10]), (t, [0.05 * s, -0.22, 0.02]), (th, [0.05 * s, -0.22, 0.02]), (self.end - 0.1, [0.0; 3])]);
+        }
+        self.turn_foot(L, 0.45 * t, 14.0, 22.0);
+        self.crouch = track1(&[(0.0, 0.0), (0.45 * t, 0.04), (t, -0.02), (th, -0.02), (self.end, 0.0)]);
+    }
+
+    // ------------------------------------------------------------ blades
+
+    fn cut(&mut self, angle: f32, p: Vec3, step: f32) {
+        let (t, th) = (self.hit, self.through);
+        let (up, left) = angle.to_radians().sin_cos();
+        let great = self.arms == Arms::Great;
+        let edge = if up > 0.8 {
+            -Vec3::new(left, up, 0.0)
+        } else {
+            Vec3::new(left, up.min(0.1), 0.0).normalize()
+        };
+        // The leg on the side the blade comes from steps through.
+        let from_right = left > -0.35;
+        let wants_left = if great || !from_right { !from_right && great } else { false };
+        let by = Vec3::Z * step.max(-0.05);
+        let flips = if great { self.left_leads == from_right } else { from_right && self.left_leads != wants_left };
+        if flips {
+            self.pass(by, 0.30 * t, t - 0.01, 0.06);
+        } else {
+            self.shuffle(by);
+        }
+        let ends = if self.ends_left { 1.0 } else { 0.0 };
+        let on = |k: f32| 0.5 + (ends - 0.5) * k;
+        let starts = if self.left_leads { 1.0 } else { 0.0 };
+        // Load the back leg, or stand on the front one while the rear passes.
+        let first = if flips { 0.5 + (starts - 0.5) * 0.92 } else { 0.5 - (starts - 0.5) * 0.5 };
+        self.weight = track1(&[(0.0, 0.5), (0.38 * t, first), (t, on(0.55)), (th, on(0.62)), (self.end, 0.5)]);
+        // Sideways part turns the body, the downward part bends it.
+        let big = if great { 1.15 } else { 1.0 };
+        let (h, c) = (left * big, left * big);
+        let down = -up;
+        self.body(
+            &[(0.45 * t, [-42.0 * h, -3.0 * down, 0.0]), (0.92 * t, [8.0 * h, 6.0 * down.max(0.0), 0.0]), (th, [30.0 * h, 9.0 * down.max(0.0), 0.0])],
+            &[(0.52 * t, [-62.0 * c, -9.0 * down + 2.0, -5.0 * left]), (t, [14.0 * c, 13.0 * down.max(0.0) + 6.0, 2.0 * left]), (th, [50.0 * c, 24.0 * down.max(0.0) + 6.0, 5.0 * left])],
+        );
+        self.crouch = track1(&[(0.0, 0.0), (0.45 * t, 0.02 + 0.06 * up.max(0.0)), (t, 0.04 + 0.05 * down.max(0.0)), (th, 0.05 + 0.08 * down.max(0.0)), (self.end, 0.0)]);
+        // The hands lead, the blade lags and overtakes them after the target.
+        let (load, wind) = if great { (-88.0, -138.0) } else { (-84.0, -140.0) };
+        let far = if great { 0.47 } else { 0.52 };
+        self.swing = Some(Swing {
+            across: Vec3::new(left, up, 0.0),
+            edge,
+            hands: track1(&[(0.52 * t, load), (0.80 * t, -34.0), (t, 2.0), (th, 58.0)]),
+            blade: track1(&[(0.52 * t, wind), (0.80 * t, -72.0), (t, 0.0), (th, 88.0)]),
+            radius: track1(&[(0.52 * t, 0.30), (0.80 * t, far * 0.92), (t, far), (th, 0.40)]),
+            on: Window::new(0.0, 0.52 * t, th, self.end - 0.04),
+            line: None,
+            point: Vec3::ZERO,
+        });
+        // Aim the height of the pivot at the target.
+        self.head = Track::new(&[(0.0, [0.0, p.y - 1.25, p.x])]);
+        if !great {
+            // The free hand counterbalances.
+            self.cover[L] = Track::new(&[(0.1 * t, [0.0; 3]), (0.5 * t, [-0.06, 0.06, 0.10]), (th, [0.12, -0.02, -0.18]), (self.end - 0.05, [0.0; 3])]);
+        }
+    }
+
+    fn thrust(&mut self, p: Vec3, step: f32) {
+        let (t, th) = (self.hit, self.through);
+        self.shuffle(Vec3::Z * step);
+        let great = self.arms == Arms::Great;
+        let ends = if self.ends_left { 1.0 } else { 0.0 };
+        self.weight = track1(&[(0.0, 0.5), (0.4 * t, 0.5 - (ends - 0.5) * 0.4), (t, 0.5 + (ends - 0.5) * 0.8), (th, 0.5 + (ends - 0.5) * 0.8), (self.end, 0.5)]);
+        self.body(&[(0.42 * t, [-34.0, 2.0, 0.0]), (0.9 * t, [22.0, 6.0, 0.0]), (th, [24.0, 6.0, 0.0])],
+            &[(0.48 * t, [-44.0, 3.0, 0.0]), (t, [34.0, 14.0, 0.0]), (th, [36.0, 14.0, 0.0])]);
+        self.crouch = track1(&[(0.0, 0.0), (0.45 * t, 0.03), (t, 0.09), (th, 0.09), (self.end, 0.0)]);
+        let blade = if great { 0.84 } else { 0.58 };
+        let z = step * 0.5;
+        let line = Track::new(&[
+            (0.48 * t, [-0.20, 1.12, z + 0.02]),
+            (t, (p - Vec3::Z * (blade - 0.08)).to_array()),
+            (th, (p - Vec3::Z * (blade - 0.08)).to_array()),
+        ]);
+        self.swing = Some(Swing {
+            across: Vec3::X,
+            edge: Vec3::NEG_Y,
+            hands: Track::default(),
+            blade: Track::default(),
+            radius: Track::default(),
+            on: Window::new(0.0, 0.48 * t, th, self.end - 0.04),
+            line: Some(line),
+            point: Vec3::Z,
+        });
+    }
+
+    fn block(&mut self, p: Vec3) {
+        let (t, th) = (self.hit, self.through);
+        let (h, c) = self.base();
+        self.body(&[(t, [h[0], -2.0, 0.0]), (th, [h[0], -3.0, 0.0])], &[(t, [c[0] * 0.6, 6.0, 0.0]), (th, [c[0] * 0.6, 2.0, 0.0])]);
+        let back = if self.left_leads { 0.38 } else { 0.62 };
+        self.weight = track1(&[(0.0, 0.5), (t, back), (th, back), (self.end, 0.5)]);
+        self.crouch = track1(&[(0.0, 0.0), (t, 0.05), (th, 0.06), (self.end, 0.0)]);
+        if self.arms == Arms::Fists {
+            let up = (p.y - 1.42).clamp(-0.35, 0.12);
+            for (k, s) in [(L, 1.0), (R, -1.0)] {
+                let ahead = if k == L { -0.10 } else { 0.02 };
+                self.cover[k] = Track::new(&[(0.0, [0.0; 3]), (t, [-0.02 * s, 0.05 + up, ahead]), (th, [-0.02 * s, 0.03 + up, ahead - 0.03]), (self.end, [0.0; 3])]);
+            }
+            return;
+        }
+        // The blade across, hilt on the right; it gives a little.
+        let hold = Vec3::new(-0.24, p.y - 0.03, 0.42);
+        self.swing = Some(Swing {
+            across: Vec3::X,
+            edge: Vec3::NEG_Y,
+            hands: Track::default(),
+            blade: Track::default(),
+            radius: Track::default(),
+            on: Window::new(0.0, t, th, self.end - 0.02),
+            line: Some(Track::new(&[(t, hold.to_array()), (0.5 * (t + th), (hold - Vec3::Z * 0.05).to_array()), (th, hold.to_array())])),
+            point: Vec3::new(0.90, 0.40, 0.16),
+        });
+    }
+
+    // ------------------------------------------------------------ getting away
+
+    fn slip(&mut self, s: f32) {
+        let (t, th) = (self.hit, self.through);
+        let (h, c) = self.base();
+        self.weight = track1(&[(0.0, 0.5), (t, 0.5 + 0.26 * s), (th, 0.5 + 0.26 * s), (self.end, 0.5)]);
+        self.body(&[(t, [h[0] - 14.0 * s, 6.0, 5.0 * s]), (th, [h[0] - 14.0 * s, 6.0, 5.0 * s])],
+            &[(t, [c[0] - 26.0 * s, 17.0, 21.0 * s]), (th, [c[0] - 28.0 * s, 17.0, 21.0 * s])]);
+        self.crouch = track1(&[(0.0, 0.0), (t, 0.08), (th, 0.08), (self.end, 0.0)]);
+    }
+
+    fn duck(&mut self) {
+        let (t, th) = (self.hit, self.through);
+        let (h, c) = self.base();
+        self.body(&[(t, [h[0], 14.0, 0.0]), (th, [h[0], 14.0, 0.0])], &[(t, [c[0], 38.0, 0.0]), (th, [c[0], 36.0, 0.0])]);
+        self.crouch = track1(&[(0.0, 0.0), (t, 0.30), (th, 0.31), (self.end, 0.0)]);
+    }
+
+    fn dodge(&mut self, by: Vec3) {
+        let (t, th, end) = (self.hit, self.through, self.end);
+        // The foot on the side it goes to leaves first.
+        let first = (0..2).max_by(|a, b| self.stands[*a].ball.dot(by).total_cmp(&self.stands[*b].ball.dot(by))).unwrap_or(L);
+        let lift = 0.03 + 0.05 * by.length();
+        self.steps[first].push(Step { up: 0.02, down: t + 0.02, to: moved(self.stands[first], by), lift });
+        self.steps[1 - first].push(Step { up: 0.55 * t, down: 0.5 * (th + end), to: moved(self.stands[1 - first], by), lift });
+        self.travel = Track::new(&[(0.0, [0.0; 3]), (0.5 * (th + end), by.to_array())]);
+        let to = if first == L { 0.80 } else { 0.20 };
+        self.weight = track1(&[(0.0, 0.5), (0.4 * t, 1.0 - to), (th, to), (end, 0.5)]);
+        let (h, c) = self.base();
+        let d = by.normalize_or_zero();
+        self.body(&[(t, [h[0], 6.0 + 4.0 * d.z, 3.0 * d.x]), (th, [h[0], 5.0, -2.0 * d.x])],
+            &[(t, [c[0], 14.0 - 6.0 * d.z, 9.0 * d.x]), (th, [c[0], 11.0, -4.0 * d.x])]);
+        self.crouch = track1(&[(0.0, 0.0), (0.4 * t, 0.07), (t, 0.05), (th, 0.08), (end, 0.0)]);
+    }
+
+    fn hurt(&mut self, way: Vec3, height: f32, power: f32) {
+        let (t, th, end) = (self.hit, self.through, self.end);
+        let way = way.normalize_or(Vec3::NEG_Z);
+        let (h, c) = self.base();
+        // 0 at the belly, 1 at the head.
+        let high = ((height - 1.05) / 0.5).clamp(0.0, 1.0);
+        let a = 10.0 + 22.0 * power;
+        // The body folds round a low blow and is thrown back by a high one.
+        let fold = way.z * a * high - (1.0 - high) * a * way.z.abs() * -1.0;
+        let twist = way.x * a * 0.8;
+        self.body(&[(t * 1.4, [h[0] + twist * 0.4, fold * 0.25, way.x * a * 0.2]), (th * 1.3, [h[0] + twist * 0.3, fold * 0.2, way.x * a * 0.15])],
+            &[(t, [c[0] + twist, fold, way.x * a * 0.8]), (th, [c[0] + twist * 0.9, fold * 0.95, way.x * a * 0.75]), (th + 0.4 * (end - th), [c[0], fold.abs() * 0.3 + 4.0, 0.0])]);
+        self.head = Track::new(&[(0.0, [0.0; 3]), (t * 0.8, [way.x * a * 0.9 * high, way.z * a * 1.3 * high, 1.0]), (th, [way.x * a * 0.5 * high, way.z * a * 0.4, 1.0]), (end - 0.05, [0.0; 3])]);
+        self.crouch = track1(&[(0.0, 0.0), (t, 0.02 + 0.05 * power), (th + 0.05, 0.05 + 0.09 * power), (end, 0.0)]);
+        for (k, s) in [(L, 1.0), (R, -1.0)] {
+            // Hands fly out, or clutch at the belly.
+            let out = [0.08 * s * power * high, -0.10 * power, 0.10 * power * high - 0.10 * (1.0 - high)];
+            self.cover[k] = Track::new(&[(0.0, [0.0; 3]), (t + 0.03, out), (th + 0.06, [out[0] * 1.3, out[1] * 1.6, out[2]]), (end - 0.04, [0.0; 3])]);
+        }
+        // Hard blows cost ground: the feet catch the body.
+        let by = way * 0.48 * ((power - 0.25) / 0.75).max(0.0);
+        if by.length() > 0.05 {
+            let first = (0..2).max_by(|a, b| self.stands[*a].ball.dot(by).total_cmp(&self.stands[*b].ball.dot(by))).unwrap_or(L);
+            let mid = 0.06 + 0.5 * (end - 0.06) * 0.62;
+            self.steps[first].push(Step { up: 0.05, down: mid, to: moved(self.stands[first], by), lift: 0.05 });
+            self.steps[1 - first].push(Step { up: mid - 0.01, down: end - 0.05, to: moved(self.stands[1 - first], by), lift: 0.05 });
+            self.travel = Track::new(&[(0.0, [0.0; 3]), (mid, (by * 0.7).to_array()), (end, by.to_array())]);
+            let to = if first == L { 0.70 } else { 0.30 };
+            self.weight = track1(&[(0.0, 0.5), (0.05, 0.5), (0.10, 1.0 - to), (mid, to), (end, 0.5)]);
+        }
+    }
+
+    /// Start with the feet where they are.
+    fn settle_into(&mut self, feet: Option<[Stand; 2]>) {
+        let Some(feet) = feet else { return };
+        for k in 0..2 {
+            let plan = self.stands[k];
+            let off = (feet[k].ball - plan.ball).length();
+            if off < 0.03 && (feet[k].yaw - plan.yaw).abs() < 12.0 {
+                continue;
+            }
+            self.stands[k] = feet[k];
+            let lift = 0.015 + 0.10 * off.min(0.5);
+            let first = self.steps[k].first().map_or(self.end, |s| s.up);
+            // The blow's own step can carry it, else a quick one before it.
+            let up = if k == self.lead() { 0.01 } else { 0.06 };
+            let need = 0.09 + 0.20 * off.min(0.5);
+            if first - 0.005 >= up + need {
+                let down = (0.55 * self.hit + up).max(up + need).min(first - 0.005);
+                self.steps[k].insert(0, Step { up, down, to: plan, lift });
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ playing
+
+    /// Foot `k` on the floor at `t`: ball, turn, raised heel, and is it down.
+    fn foot(&self, k: usize, t: f32) -> (Vec3, f32, f32, bool) {
+        let mut at = self.stands[k];
+        // The turn on the ball belongs to the blow; a later step ends it.
+        let mut turning = 1.0;
+        let pivot = |t: f32| self.pivot[k].at(t);
+        for s in &self.steps[k] {
+            let after = if s.down <= self.hit { turning } else { 0.0 };
+            if t >= s.down {
+                (at, turning) = (s.to, after);
+            } else if t > s.up {
+                let e = smooth((t - s.up) / (s.down - s.up));
+                let ([y0, h0], [y1, h1]) = (pivot(s.up), pivot(s.down));
+                let arc = (std::f32::consts::PI * e).sin();
+                let ball = at.ball.lerp(s.to.ball, e) + Vec3::Y * (s.lift * arc);
+                let (y0, y1) = (at.yaw + y0 * turning, s.to.yaw + y1 * after);
+                let heel = h0 * turning * (1.0 - e) + h1 * after * e + 22.0 * arc * (1.0 - 0.6 * e) * (s.lift / 0.06).min(1.0);
+                return (ball, y0 + (y1 - y0) * e, heel, false);
+            }
+        }
+        let [turn, heel] = pivot(t);
+        (at.ball, at.yaw + turn * turning, heel * turning, true)
+    }
+
+    /// The pose `t` seconds in; `alive` seconds of standing add breathing.
+    pub fn at(&self, t: f32, alive: f32, sk: &Skeleton, rig: &Rig, out: &mut Frame) {
+        let n = |name: &str| sk.find(&[name]).expect("own skeleton");
+        out.rot.clear();
+        out.rot.resize(sk.len(), Quat::IDENTITY);
+        out.place = self.travel.vec(t);
+        let mut feet = [self.foot(L, t), self.foot(R, t)];
+        // ---- hips between the feet
+        let still = 1.0 - smooth((self.end - t).abs().min(t) / 0.15).min(if self.end > 0.0 { 1.0 } else { 0.0 });
+        let bob = (alive * std::f32::consts::TAU * 1.15).sin() * still;
+        let w = self.weight.at(t)[0] + 0.03 * (alive * 3.1).sin() * still;
+        let mid = feet[R].0.lerp(feet[L].0, w);
+        let [turn, ahead, left] = self.hips.at(t);
+        let mut root = Vec3::new(mid.x, HIPS - self.crouch.at(t)[0] - 0.006 * (1.0 + bob), mid.z - 0.055);
+        let aiming = if self.end > 0.0 { self.aiming(t) } else { 0.0 };
+        let aim = self.aim * aiming;
+        root += self.lunge * aiming;
+        let hips = posture(turn, ahead, left);
+        // ---- feet: the ball stays, ankle and heel turn over it
+        let kick_on = self.kick.as_ref().map_or(0.0, |(_, r, _)| r.on.at(t, smooth));
+        let mut ankles = [Vec3::ZERO; 2];
+        let mut turns = [Quat::IDENTITY; 2];
+        for k in 0..2 {
+            let (ball, yaw_, heel, _) = feet[k];
+            turns[k] = yaw(yaw_) * Quat::from_rotation_x(heel.to_radians());
+            ankles[k] = ball - turns[k] * BALL;
+        }
+        let leg_off = |k: usize| sk.offsets[rig.legs[k].hip];
+        // A standing leg never stretches: first its heel comes up, then the
+        // hips come down to it.
+        let mut drop: f32 = 0.0;
+        for k in 0..2 {
+            let held = 1.0 - self.kick.as_ref().map_or(0.0, |(kk, ..)| if *kk == k { kick_on } else { 0.0 });
+            if held <= 0.0 {
+                continue;
+            }
+            let hip = root + hips * leg_off(k);
+            let reach = 0.985 * LEG;
+            let (ball, yaw_, heel, _) = feet[k];
+            let foot = |up: f32| {
+                let q = yaw(yaw_) * Quat::from_rotation_x((heel + up).to_radians());
+                (ball - q * BALL, q)
+            };
+            let most = (58.0 - heel).max(0.0);
+            if (foot(0.0).0 - hip).length() > reach {
+                let (mut a, mut b) = (0.0, most);
+                for _ in 0..14 {
+                    let m = 0.5 * (a + b);
+                    if (foot(m).0 - hip).length() > reach { a = m } else { b = m }
+                }
+                (ankles[k], turns[k]) = foot(b);
+                feet[k].2 = heel + b;
+            }
+            let d = ankles[k] - hip;
+            let flat = (d.x * d.x + d.z * d.z).min(reach * reach - 0.04);
+            drop = drop.max(held * (-(reach * reach - flat).sqrt() - d.y));
+        }
+        root.y -= drop.min(0.30);
+        // And should that not be enough, they go to the foot.
+        for _ in 0..3 {
+            for k in 0..2 {
+                if self.kick.as_ref().is_some_and(|(kk, ..)| *kk == k) && kick_on > 0.0 {
+                    continue;
+                }
+                let d = ankles[k] - (root + hips * leg_off(k));
+                root += d.normalize_or_zero() * (d.length() - 0.99 * LEG).max(0.0);
+            }
+        }
+        // ---- spine from hips to chest, head on the target
+        let [turn, ahead, left] = self.chest.at(t);
+        let chest = posture(turn, ahead - 1.0 * bob, left);
+        out.rot[0] = hips;
+        let mut was = hips;
+        for (name, k) in [("Spine1", 0.33), ("Spine2", 0.67), ("Chest", 1.0)] {
+            let now = hips.slerp(chest, k);
+            out.rot[n(name)] = was.inverse() * now;
+            was = now;
+        }
+        let nod = if matches!(self.blow, Blow::Hurt { .. }) { self.head.at(t) } else { [0.0; 3] };
+        // The eyes stay on it, as far as the neck goes.
+        let look = {
+            let want = posture(0.0 + nod[0], 4.0 - nod[1] * -1.0, nod[0] * 0.6);
+            let local = chest.inverse() * want;
+            let (axis, angle) = (if local.w < 0.0 { -local } else { local }).to_axis_angle();
+            Quat::from_axis_angle(axis, soft(angle, 1.15))
+        };
+        for (name, k) in [("Neck1", 0.3), ("Neck2", 0.3), ("Head", 0.4)] {
+            out.rot[n(name)] = Quat::IDENTITY.slerp(look, k);
+        }
+        out.root = root;
+        // ---- hands
+        let mut g = std::mem::take(&mut out.globals);
+        sk.fk(root, &out.rot, &mut g);
+        let ci = n("Chest");
+        let (cp, cq) = (g.pos[ci], g.rot[ci]);
+        let rest = guard_hands(self.arms);
+        let mut hand = [0, 1].map(|k| cp + cq * (rest[k] + self.cover[k].vec(t) + Vec3::Y * 0.004 * bob));
+        let mut bend = [0, 1].map(|k| {
+            let s = if k == L { 1.0 } else { -1.0 };
+            cq * if self.arms == Arms::Fists { Vec3::new(0.25 * s, -1.0, -0.25) } else { Vec3::new(0.6 * s, -1.0, -0.35) }
+        });
+        let mut palm = [cq * Vec3::new(-1.0, 0.1, -0.35), cq * Vec3::new(1.0, 0.1, -0.35)];
+        if self.arms == Arms::Blade {
+            // The free hand hangs easy, palm in and down.
+            palm[L] = cq * Vec3::new(-0.7, -0.7, -0.1);
+        }
+        for k in 0..2 {
+            let r = &self.hands[k];
+            let on = r.on.at(t, if r.path.0.len() > 1 { smooth } else { whip });
+            if on > 0.0 {
+                hand[k] = hand[k].lerp(r.path.vec(t) + aim, on);
+                bend[k] = bend[k].normalize().lerp(r.bend.normalize(), on);
+                palm[k] = palm[k].normalize().lerp(r.palm.normalize(), on);
+            }
+        }
+        // ---- blade
+        let mut blade = None;
+        if self.arms != Arms::Fists {
+            let ready = cq * if self.arms == Arms::Great { Vec3::new(0.10, 0.62, 0.78) } else { Vec3::new(0.22, 0.66, 0.72) }.normalize();
+            let mut dir = ready;
+            // The back of the blade: away from where it goes.
+            let mut back = cq * Vec3::new(0.0, 0.75, -0.66);
+            if let Some(s) = &self.swing {
+                let on = s.on.at(t, smooth);
+                if on > 0.0 {
+                    let (to, d, b) = if let Some(line) = &s.line {
+                        (line.vec(t), s.point.normalize(), Vec3::Y)
+                    } else {
+                        let [_, dy, dx] = self.head.at(t);
+                        let around = |deg: f32| {
+                            let (s_, c_) = deg.to_radians().sin_cos();
+                            Vec3::Z * c_ + s.across * s_
+                        };
+                        let side = if self.arms == Arms::Great { -0.02 } else { -0.10 };
+                        let pivot = cp + Vec3::new(side + dx * 0.5, 0.13 + dy * 0.6, 0.02);
+                        let a = s.blade.at(t)[0];
+                        let turn = Quat::from_axis_angle(Vec3::Z.cross(s.across).normalize(), a.to_radians());
+                        (pivot + around(s.hands.at(t)[0]) * s.radius.at(t)[0], around(a), turn * -s.edge)
+                    };
+                    hand[R] = hand[R].lerp(to + aim, on);
+                    // The whole blade turns the short way.
+                    let turn = |d: Vec3, b: Vec3| basis(b.cross(d).normalize_or(d.any_orthonormal_vector()), d);
+                    let q = turn(dir, back).slerp(turn(d, b), on);
+                    (dir, back) = (q * Vec3::Z, q * Vec3::Y);
+                }
+            }
+            let back = (back - dir * back.dot(dir)).normalize_or(dir.any_orthonormal_vector());
+            blade = Some((dir, back));
+        }
+        // ---- arms
+        for k in [R, L] {
+            let s = if k == L { 1.0 } else { -1.0 };
+            let side = if k == L { "Left" } else { "Right" };
+            let [sh, ar, fo, ha, _] = ["Shoulder", "Arm", "ForeArm", "Hand", "HandEnd"].map(|j| n(&format!("{side}{j}")));
+            if k == L && self.arms == Arms::Great {
+                if let Some((dir, _)) = blade {
+                    hand[L] = g.pos[n("RightHand")] - dir * 0.15;
+                }
+            }
+            if k == R
+                && let Some(arm) = &self.arm
+            {
+                let key = arm.at(t);
+                for (i, j) in [sh, ar, fo, ha].into_iter().enumerate() {
+                    out.rot[j] = Quat::from_slice(&key[4 * i..4 * i + 4]).normalize();
+                }
+                sk.fk(root, &out.rot, &mut g);
+                out.tilt = key[32];
+                blade = Some(held(g.rot[ha], out.tilt, s));
+                continue;
+            }
+            // The second arm goes along the same way, then closes on the grip.
+            let along_with = if k == L && self.arms == Arms::Great { self.arm.as_ref() } else { None };
+            if let Some(arm) = along_with {
+                let key = arm.at(t);
+                for (i, j) in [sh, ar, fo, ha].into_iter().enumerate() {
+                    out.rot[j] = Quat::from_slice(&key[16 + 4 * i..20 + 4 * i]).normalize();
+                }
+                sk.fk(root, &out.rot, &mut g);
+                bend[L] = g.pos[fo] - 0.5 * (g.pos[ar] + g.pos[ha]);
+            }
+            // The shoulder blade goes along with a long reach.
+            let from = g.pos[ar];
+            let to = hand[k] - from;
+            let long = smooth((to.length() / ARM - 0.75) / 0.3);
+            let along = cq.inverse() * to.normalize_or(Vec3::Z);
+            let reach = Quat::from_axis_angle(Vec3::Y, -s * (0.32 * along.z.max(-0.4) - 0.12 * (along.x * s)) * long)
+                * Quat::from_axis_angle(Vec3::Z, s * 0.30 * along.y.max(0.0) * (0.3 + 0.7 * long));
+            if along_with.is_none() {
+                out.rot[sh] = reach;
+            }
+            sk.fk(root, &out.rot, &mut g);
+            let (upper, fore) = (sk.offsets[fo].length(), sk.offsets[ha].length());
+            let to = hand[k] - g.pos[ar];
+            let holds = blade.filter(|_| k == R || self.arms == Arms::Great);
+            let palm_down = |f: Vec3| {
+                let y = -(palm[k] - f * palm[k].dot(f)).normalize_or(Vec3::NEG_Y);
+                Quat::from_mat3(&Mat3::from_cols(f * s, y, (f * s).cross(y)))
+            };
+            let (mut u, mut f) = two_bones(to, bend[k], upper, fore, 0.995);
+            let mut qh = palm_down(f);
+            if along_with.is_some() {
+                qh = g.rot[ha];
+            } else if let Some((dir, back)) = holds {
+                // The grip turns a little in the fingers to ease the wrist,
+                // more so in the second hand.
+                let turns = if k == R { 0.3 } else { 0.9 };
+                bend[k] = easy_elbow(to, bend[k].normalize(), upper, fore, s, if k == R { 2.2 } else { 5.0 }, |f| grip(dir, back, f, s, turns));
+                (u, f) = two_bones(to, bend[k], upper, fore, 0.995);
+                qh = grip(dir, back, f, s, turns);
+                // A wrist only bends so far, and a forearm only rolls so far;
+                // the blade follows them.
+                let (axis, angle) = Quat::from_rotation_arc(qh * Vec3::X * s, f).to_axis_angle();
+                qh = Quat::from_axis_angle(axis, angle - soft(angle, 1.25)) * qh;
+                let roll = arm_roll(u, f, qh, s);
+                qh = Quat::from_axis_angle(f, roll.signum() * soft(roll.abs(), 1.7) - roll) * qh;
+                if k == R {
+                    out.tilt = grip_tilt(dir, f);
+                    blade = Some(held(qh, out.tilt, s));
+                }
+            }
+            // Elbow hinge: the forearm folds towards local +Z.
+            let hinge = u.cross(f).normalize_or(u.any_orthonormal_vector());
+            let qa = basis(u * s, hinge.cross(u));
+            let qf = basis(f * s, hinge.cross(f));
+            // Half of the forearm's roll happens along it.
+            let roll = twist_about(qh * qf.inverse(), f);
+            let qf = Quat::from_axis_angle(f, roll * 0.5) * qf;
+            out.rot[ar] = (g.rot[sh].inverse() * qa).normalize();
+            out.rot[fo] = (qa.inverse() * qf).normalize();
+            out.rot[ha] = (qf.inverse() * qh).normalize();
+            sk.fk(root, &out.rot, &mut g);
+        }
+        out.blade = blade.map(|(dir, back)| {
+            let q = Quat::from_mat3(&Mat3::from_cols(back.cross(dir), back, dir));
+            (g.pos[n("RightHand")] + g.rot[n("RightHand")] * GRIP, q)
+        });
+        // ---- legs
+        for (k, leg) in rig.legs.iter().enumerate() {
+            let s = if k == L { 1.0 } else { -1.0 };
+            let (mut ankle, mut foot) = (ankles[k], turns[k]);
+            // Knees over the toes, a little out.
+            let toes = foot * Vec3::Z;
+            let ahead = hips * Vec3::Z;
+            let mut pole = Vec3::new(toes.x, 0.0, toes.z).normalize_or(Vec3::Z) * 0.7 + Vec3::new(ahead.x, 0.0, ahead.z) * 0.5 + hips * Vec3::X * 0.10 * s;
+            let mut free = None;
+            if let Some((kk, r, point)) = &self.kick
+                && *kk == k
+                && kick_on > 0.0
+            {
+                let e = kick_on;
+                ankle = ankle.lerp(r.path.vec(t) + aim, e);
+                pole = pole.normalize().lerp(r.bend.normalize(), e);
+                free = Some((e, point.at(t)[0]));
+            }
+            let (u, f) = two_bones(ankle - g.pos[leg.hip], pole, sk.offsets[leg.knee].length(), sk.offsets[leg.ankle].length(), 0.995);
+            let knee = (u - f).normalize_or(pole.normalize_or(Vec3::Z));
+            let front = |along: Vec3| {
+                let p = if (u - f).length() > 0.05 { knee } else { pole };
+                (p - along * p.dot(along)).normalize_or(Vec3::Z)
+            };
+            let up = |along: Vec3| {
+                let (y, z) = (-along, front(along));
+                Quat::from_mat3(&Mat3::from_cols(y.cross(z), y, z))
+            };
+            let (qt, qs) = (up(u), up(f));
+            if let Some((e, point)) = free {
+                foot = foot.slerp(qs * Quat::from_rotation_x(point.to_radians()), e);
+            }
+            out.rot[leg.hip] = (hips.inverse() * qt).normalize();
+            out.rot[leg.knee] = (qt.inverse() * qs).normalize();
+            out.rot[leg.ankle] = (qs.inverse() * foot).normalize();
+            // Toes stay flat under a raised heel.
+            let heel = feet[k].2.max(0.0) * (1.0 - free.map_or(0.0, |f| f.0));
+            out.rot[leg.toe] = Quat::from_rotation_x(-heel.to_radians());
+            out.contact[k] = feet[k].3;
+        }
+        sk.fk(root, &out.rot, &mut g);
+        out.striker = self.striker(sk, rig, &g, out.blade);
+        out.globals = g;
+        if self.mirror {
+            flip_frame(sk, out);
+        }
+    }
+
+    fn striker(&self, sk: &Skeleton, rig: &Rig, g: &Globals, blade: Option<(Vec3, Quat)>) -> Vec3 {
+        let hand = |k: usize| {
+            let j = sk.find(&[if k == L { "LeftHand" } else { "RightHand" }]).unwrap_or(0);
+            g.pos[j] + g.rot[j] * Vec3::X * (if k == L { FIST } else { -FIST })
+        };
+        match self.blow {
+            Blow::Straight { lead } | Blow::Hook { lead } | Blow::Uppercut { lead } => hand(if lead { L } else { R }),
+            Blow::Overhand => hand(R),
+            Blow::Knee => g.pos[rig.legs[R].knee],
+            Blow::FrontKick | Blow::RoundKick => g.pos[rig.legs[R].toe],
+            Blow::SideKick => g.pos[rig.legs[L].ankle],
+            _ => blade.map_or(g.pos[0], |(p, q)| p + q * Vec3::Z * if self.arms == Arms::Great { 0.84 } else { 0.58 }),
+        }
+    }
+
+    /// The fighter's place `t` seconds in, from where the move began.
+    pub fn place(&self, t: f32) -> Vec3 {
+        let p = self.travel.vec(t);
+        if self.mirror { Vec3::new(-p.x, p.y, p.z) } else { p }
+    }
+
+    /// Game time to move time: the game's own wind-up, hit window and
+    /// recovery (each 0..1) stretched onto this move's beats.
+    pub fn beat(&self, windup: f32, window: f32, recovery: f32) -> f32 {
+        self.hit * windup.clamp(0.0, 1.0) + (self.through - self.hit) * window.clamp(0.0, 1.0) + (self.end - self.through) * recovery.clamp(0.0, 1.0)
+    }
+}
+
+/// `x`, eased so that it never passes `most`.
+fn soft(x: f32, most: f32) -> f32 {
+    let free = most * 0.6;
+    if x <= free { x } else { free + (most - free) * (1.0 - (-(x - free) / (most - free)).exp()) }
+}
+
+/// Directions of two bones from their root to `to`, the joint between them
+/// towards `bend`; `most` is the share of the length they may reach.
+fn two_bones(to: Vec3, bend: Vec3, a: f32, b: f32, most: f32) -> (Vec3, Vec3) {
+    let dir = to.normalize_or(Vec3::NEG_Y);
+    let len = to.length().clamp((a - b).abs() + 0.02, (a + b) * most);
+    let side = (bend - dir * bend.dot(dir)).normalize_or(dir.any_orthonormal_vector());
+    let cos = ((a * a + len * len - b * b) / (2.0 * a * len)).clamp(-1.0, 1.0);
+    let u = (dir * cos + side * (1.0 - cos * cos).sqrt()).normalize();
+    (u, (dir * len - u * a).normalize_or(dir))
+}
+
+/// How far a hand is rolled against its elbow's hinge, radians; 0 = thumb
+/// towards the upper arm.
+fn arm_roll(u: Vec3, f: Vec3, hand: Quat, s: f32) -> f32 {
+    let hinge = u.cross(f).normalize_or(u.any_orthonormal_vector());
+    twist_about(hand * basis(f * s, hinge.cross(f)).inverse(), f)
+}
+
+/// Where the elbow is most comfortable for a hand that must be turned a
+/// certain way: near `natural`, without wringing the forearm or breaking the
+/// wrist; `held` is how much it minds leaving `natural`. An average over all the places it could be, so it never jumps.
+fn easy_elbow(to: Vec3, natural: Vec3, upper: f32, fore: f32, s: f32, held: f32, hand: impl Fn(Vec3) -> Quat) -> Vec3 {
+    const N: usize = 24;
+    let dir = to.normalize_or(Vec3::NEG_Y);
+    let a = dir.any_orthonormal_vector();
+    let b = dir.cross(a);
+    let mut costs = [(0.0f32, Vec3::ZERO); N];
+    let mut least = f32::INFINITY;
+    for (i, c) in costs.iter_mut().enumerate() {
+        let (y, x) = (i as f32 / N as f32 * std::f32::consts::TAU).sin_cos();
+        let out = a * x + b * y;
+        let (u, f) = two_bones(to, out, upper, fore, 0.995);
+        let q = hand(f);
+        let roll = arm_roll(u, f, q, s) / 1.6;
+        let wrist = (q * Vec3::X * s).angle_between(f) / 1.1;
+        *c = (held * (1.0 - out.dot(natural)) + roll * roll + wrist * wrist, out);
+        least = least.min(c.0);
+    }
+    let sum: Vec3 = costs.iter().map(|(c, out)| *out * (-(c - least) / 0.35).exp()).sum();
+    sum.normalize_or(natural)
+}
+
+/// Local X along `x`, local Z towards `z` (unit, square to it).
+fn basis(x: Vec3, z: Vec3) -> Quat {
+    Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z))
+}
+
+/// How far the blade is tipped along the palm: the more, the more it lines up
+/// with the forearm.
+fn grip_tilt(dir: Vec3, fore: Vec3) -> f32 {
+    (18.0 + 32.0 * smooth(0.5 + 0.7 * dir.dot(fore))).to_radians()
+}
+
+/// In the hand's own axes: where the blade points (out by the thumb) and where
+/// its edge looks (with the knuckles).
+fn grip_axes(tilt: f32, s: f32) -> (Vec3, Vec3) {
+    (Vec3::new(tilt.sin() * s, 0.0, tilt.cos()), Vec3::new(tilt.cos() * s, 0.0, -tilt.sin()))
+}
+
+/// Direction and back of the blade in a hand.
+fn held(hand: Quat, tilt: f32, s: f32) -> (Vec3, Vec3) {
+    let (dir, edge) = grip_axes(tilt, s);
+    (hand * dir, -(hand * edge))
+}
+
+fn sword_arm(sk: &Skeleton) -> [usize; 8] {
+    ["RightShoulder", "RightArm", "RightForeArm", "RightHand", "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand"].map(|n| sk.find(&[n]).unwrap_or(0))
+}
+
+/// How a hand holds a grip whose blade points along `dir` with its back to
+/// `back`: thumb side to the blade, knuckles to the edge.
+fn grip(dir: Vec3, back: Vec3, fore: Vec3, s: f32, turns: f32) -> Quat {
+    let (own, own_ahead) = grip_axes(grip_tilt(dir, fore), s);
+    let across = (fore - dir * fore.dot(dir)) * turns - back;
+    let ahead = (across - dir * across.dot(dir)).normalize_or(-back);
+    let a = Mat3::from_cols(own, own_ahead, own.cross(own_ahead));
+    let b = Mat3::from_cols(dir, ahead, dir.cross(ahead));
+    Quat::from_mat3(&(b * a.transpose())).normalize()
+}
+
+/// The part of `q` that turns about `axis`, radians.
+fn twist_about(q: Quat, axis: Vec3) -> f32 {
+    let q = if q.w < 0.0 { -q } else { q };
+    2.0 * q.xyz().dot(axis).atan2(q.w)
+}
+
+fn flip_stand(s: Stand) -> Stand {
+    Stand { ball: Vec3::new(-s.ball.x, s.ball.y, s.ball.z), yaw: -s.yaw }
+}
+
+fn flip_blow(b: Blow) -> Blow {
+    match b {
+        Blow::Slip { left } => Blow::Slip { left: !left },
+        Blow::Dodge { left, ahead } => Blow::Dodge { left: -left, ahead },
+        Blow::Hurt { left, ahead, power } => Blow::Hurt { left: -left, ahead, power },
+        b => b,
+    }
+}
+
+fn flip_frame(sk: &Skeleton, f: &mut Frame) {
+    let x = |p: Vec3| Vec3::new(-p.x, p.y, p.z);
+    let mq = |q: Quat| Quat::from_xyzw(q.x, -q.y, -q.z, q.w);
+    for j in 0..sk.len() {
+        f.rot[j] = mq(f.rot[j]);
+    }
+    for j in 0..sk.len() {
+        if let Some(r) = sk.names[j].strip_prefix("Left")
+            && let Some(o) = sk.find(&[&format!("Right{r}")])
+        {
+            f.rot.swap(j, o);
+        }
+    }
+    (f.root, f.place, f.striker) = (x(f.root), x(f.place), x(f.striker));
+    f.contact.swap(0, 1);
+    sk.fk(f.root, &f.rot, &mut f.globals);
+}
+
+/// The blows a fighter chooses from, with the heights that make sense.
+pub fn repertoire(arms: Arms) -> Vec<(Blow, [f32; 2])> {
+    let head = [1.42, 1.62];
+    let body = [1.02, 1.62];
+    if arms != Arms::Fists {
+        let mut v: Vec<(Blow, [f32; 2])> = (0..24).map(|k| (Blow::Cut { angle: -180.0 + 15.0 * k as f32 }, [0.75, 1.5])).collect();
+        v.push((Blow::Thrust, [0.95, 1.45]));
+        return v;
+    }
+    let mut v = vec![(Blow::Overhand, head), (Blow::Knee, [0.85, 1.10]), (Blow::FrontKick, [0.80, 1.25]), (Blow::RoundKick, [0.35, 1.50]), (Blow::SideKick, [0.45, 1.25])];
+    for lead in [true, false] {
+        v.extend([(Blow::Straight { lead }, body), (Blow::Hook { lead }, body), (Blow::Uppercut { lead }, [1.10, 1.50])]);
+    }
+    v
+}
+
+/// Our own skeleton with its legs found, for [`Move::at`].
+pub fn body() -> (Skeleton, Rig) {
+    let sk = own::skeleton();
+    let rig = Rig::detect(&sk).expect("our own skeleton has legs");
+    (sk, rig)
+}
+
+/// Blade in the right hand's own axes (+Z along it, +Y its back) when it is
+/// just carried.
+pub fn carried() -> Quat {
+    let (dir, back) = held(Quat::IDENTITY, 0.6, -1.0);
+    Quat::from_mat3(&Mat3::from_cols(back.cross(dir), back, dir))
+}
+
+/// Where the ball of a foot is whose ankle is at `ankle`, turned `turn` from
+/// standing straight ahead, on a body `scale` times this one.
+pub fn ball_of(ankle: Vec3, turn: Quat, scale: f32) -> Vec3 {
+    ankle + turn * BALL * scale
+}
+
+/// The grip from the wrist, in the right hand's own axes.
+pub const GRIP: Vec3 = Vec3::new(-0.075, -0.025, 0.0);
+
+#[cfg(test)]
+mod tests;

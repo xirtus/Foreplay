@@ -298,9 +298,9 @@
   },
   {
     "id": "combat",
-    "name": "Combat: guns, blade, enemies",
+    "name": "Combat: guns, swords, fists, enemies",
     "category": "gameplay",
-    "summary": "First-person and over-the-shoulder shooting, weapon models, recoil, hit FX, a third-person blade with combos, and enemies that patrol, take cover and fight.",
+    "summary": "First-person and over-the-shoulder shooting, weapon models, recoil, hit FX, third-person fists, kicks, a sword and a great sword whose moves are made on the spot for the enemy who is there (learned-motion), and enemies that patrol, take cover and fight.",
     "status": "experimental",
     "crate": "foreplay-showcase",
     "paths": [
@@ -316,22 +316,27 @@
       "crates/foreplay-showcase/src/play/game.rs"
     ],
     "controls": {
-      "1-6": "weapons",
+      "1-8": "weapons (4 sword, 7 fists, 8 great sword)",
       "Left mouse": "fire",
+      "Left mouse with hands or swords": "light combo",
       "Q": "melee",
+      "Q with hands or swords": "heavy blow or kick",
       "R": "reload",
       "Right mouse": "aim"
     },
     "depends": [
       "voyager-weapons",
-      "avatar-locomotion"
+      "avatar-locomotion",
+      "learned-motion"
     ],
     "tags": [
       "sandbox",
       "combat"
     ],
     "license": "GPL-3.0-only",
-    "docs": [],
+    "docs": [
+      "docs/LEARNED_ANIMATION.md"
+    ],
     "repo": "",
     "notes": ""
   },
@@ -1319,13 +1324,14 @@
     "id": "learned-motion",
     "name": "Learned motion (motion matching locomotion)",
     "category": "character",
-    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps ankles, toes and knees inside human limits, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps ankles, toes and knees inside human limits, fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
       "crates/foreplay-motion",
       "crates/foreplay-showcase/src/play/hero/learned.rs",
-      "crates/foreplay-showcase/src/play/hero/jump.rs"
+      "crates/foreplay-showcase/src/play/hero/jump.rs",
+      "crates/foreplay-showcase/src/play/hero/fight.rs"
     ],
     "entry": [
       "bvh::parse",
@@ -1335,6 +1341,7 @@
       "grow::Gait",
       "body::BodyDriver",
       "joints::limit",
+      "combat::Move",
       "own::database",
       "foreplay_people::Mover"
     ],

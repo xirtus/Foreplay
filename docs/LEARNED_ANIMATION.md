@@ -176,6 +176,32 @@ foot that stands too far back comes up on its ball before the hips drop. Scale t
 database by `leg_ratio` first, so strides fit the person. Genny people's toes
 now bend at the ball of the foot, so heels can lift.
 
+### Fighting (`combat.rs`)
+
+No clips. `combat::Move::new(blow, arms, target, left_leads, feet)` writes one move for the
+enemy who is there and the feet as they stand: jab, cross, hook, uppercut, overhand, knee,
+front, round and side kick, cuts at any angle, thrusts, blocks, slips, ducks, dodges and being
+hit from any side. `Move::at` gives the pose at any moment, `Move::place` how far the body has
+gone, `Move::beat` ties it to a game's wind-up, active and recovery frames.
+
+- The blow is tried and corrected until the fist, foot or edge lands on the target.
+- Power runs from the hips to the chest to the hand; feet step or turn on the ball, and stand
+  otherwise. The body travels as far as its feet carry it, instead of being pushed.
+- A sword is aimed, then the arm is solved for it: edge along the cut, second hand on the grip
+  of a great sword, wrist and forearm inside their range.
+
+In the showcase `play/combat/fight.rs` picks the blow and the target and keeps time with the
+melee rules (hit-stop included); `play/hero/fight.rs` puts it on the hero. Slots: 4 sword,
+7 fists, 8 great sword.
+
+| checked over 1,098 variants | |
+|---|---|
+| lands within | 15 cm at worst, most cuts 2 cm, punches 7 cm |
+| standing foot slides | under 3 cm/s |
+| hand or foot peak speed | punches from 9 m/s, round kick from 12, blades from 15 |
+
+Missing: enemies still have their own simpler bodies; throws, ground fighting and shields.
+
 ### Joints that never break (`joints.rs`)
 
 Whatever asks for a pose (a clip, a foot lock, a slope, a skateboard), `BodyDriver` keeps the

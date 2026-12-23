@@ -7,17 +7,18 @@
 //! animation action, and impulses for the Gaussian causal fields).
 //!
 //! Controls (all from [`PlayInput`]):
-//! - `choice` 1..6: carbine, sidearm, pump shotgun, blade, marksman rifle,
-//!   coil gun (carbine, marksman rifle and coil gun are Andreas's models when
+//! - `choice` 1..8: carbine, sidearm, pump shotgun, blade, marksman rifle,
+//!   coil gun, fists, great sword (carbine, marksman rifle and coil gun are Andreas's models when
 //!   the SupraSurfer folder is present, see [`models`]).
 //! - Guns: `fire` shoots, `aim` aims down sights (over the shoulder in third
 //!   person), `reload`, `melee` = quick weapon bash.
-//! - Blade: `fire` light combo, `melee` heavy combo (light then heavy chains
+//! - Fists and swords: `fire` light combo, `melee` heavy combo (light then heavy chains
 //!   into the finisher), `aim` held = guard (raise it just before a hit to
 //!   parry), `crouch` tap = dodge. Lock-on is automatic in front of you;
 //!   [`Combat::toggle_lock_on`] cycles / clears it.
 
 pub mod enemies;
+pub mod fight;
 pub mod fx;
 pub mod melee;
 pub mod meshes;
@@ -43,6 +44,7 @@ use foreplay_ai::tactics::CombatSlotAllocator;
 use foreplay_fps::ballistics::{HitZone, SurfaceMaterial};
 use foreplay_fps::heroic_combat::SplitMix64;
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
+use foreplay_motion::combat::Arms;
 use melee::{MeleeRig, MoveId, Press};
 use std::sync::Arc;
 use weapons::{camera_frame, Ballistics, Gun, ShotEvent, Shooter, WeaponKind, DT, ENEMY_ID_BASE, PLATE_ID_BASE};
@@ -117,6 +119,8 @@ pub struct Combat {
     blade_mesh: Arc<Mesh>,
     pub weapon: WeaponKind,
     pub melee: MeleeRig,
+    /// The body in hand to hand: what it does and where its feet are.
+    pub fight: fight::Fighter,
     pub ballistics: Ballistics,
     pub enemies: Vec<Enemy>,
     slots: CombatSlotAllocator,
@@ -222,6 +226,7 @@ impl Combat {
             blade_mesh: Arc::new(meshes::blade()),
             weapon: WeaponKind::Rifle,
             melee: MeleeRig::default(),
+            fight: fight::Fighter::default(),
             ballistics: Ballistics::default(),
             enemies,
             slots: CombatSlotAllocator::new(2, 3, 150, 90),
@@ -285,6 +290,7 @@ impl Combat {
         self.stamina.current = self.stamina.max;
         self.dead_time = None;
         self.melee = MeleeRig::default();
+        self.fight.cue = None;
     }
 
     pub fn current_gun(&self) -> Option<&Gun> {
@@ -412,7 +418,11 @@ impl Combat {
         self.obstruct += (target_ob - self.obstruct) * (DT * 12.0).min(1.0);
 
         // ---- melee (blade, or the quick bash with a gun)
-        let blade = self.weapon == WeaponKind::Blade;
+        let arms = self.weapon.arms();
+        let blade = arms.is_some();
+        if !self.melee.busy() {
+            self.melee.arms = arms.unwrap_or(Arms::Blade);
+        }
         let press = if !can_fight {
             None
         } else if blade {
@@ -450,13 +460,36 @@ impl Combat {
         let stamina = &mut self.stamina;
         let mut spend = |c: f64| c <= 0.0 || stamina.consume(c).is_ok() || stamina.current > 1.0 && stamina.consume(stamina.current).is_ok();
         let mtick = self.melee.tick(press, melee_face, move_world, riposte_target.is_some(), &mut spend);
-        ev.root_motion += mtick.root_motion;
+        // ---- the body: a move made for whoever is there
+        let hands = arms.filter(|_| can_fight && player.grounded && !first_person);
+        let face = melee_face.x.atan2(melee_face.z);
+        if let Some(arms) = hands {
+            if let Some(id) = mtick.started {
+                let to = self.lock.or(riposte_target).or_else(|| self.best_lock_target(3.2, 0.4)).map(|i| {
+                    let e = &self.enemies[i];
+                    (e.center(), if e.kind == EnemyKind::Drone { 0.35 } else { 0.18 })
+                });
+                self.fight.attack(arms, id, player.pos, face, to);
+            }
+            if let (true, melee::MeleeState::Dodge { dir, dist, .. }) = (mtick.dodged, &self.melee.state) {
+                self.fight.dodge(arms, player.pos, player.yaw, *dir, *dist);
+            }
+        }
+        let dodge = match self.melee.state {
+            melee::MeleeState::Dodge { tick, .. } => Some(tick as f32 / melee::DODGE_TICKS as f32),
+            _ => None,
+        };
+        let (go, fight_face) = self.fight.step(hands, self.melee.attacking(), dodge, self.guarding, self.melee.hit_stop > 0, player.pos, player.yaw, player.speed);
+        // It goes as far as the feet step; the rules' own lunge is for bodies
+        // that cannot.
+        ev.root_motion += if self.fight.acting() { go } else { mtick.root_motion };
         if let Some(a) = mtick.anim {
             ev.anim_action = Some(a);
         }
         if mtick.started.is_some() || self.melee.attacking().is_some() {
-            ev.face_yaw = Some(melee_face.x.atan2(melee_face.z));
+            ev.face_yaw = Some(face);
         }
+        ev.face_yaw = fight_face.or(ev.face_yaw);
         if mtick.dodged {
             ev.causal.push((player.pos, 0.6, ImpulseKind::ImpactDust));
         }
@@ -778,7 +811,7 @@ impl Combat {
             }
             DefendOutcome::LateBlock { hp_damage_taken, posture_broken, .. } => {
                 ev.player_damage += hp_damage_taken as f32;
-                ev.root_motion += dir * 0.25;
+                self.fight_shove(dir, 0.25, ev);
                 if posture_broken {
                     self.melee.stagger(70);
                     self.guarding = false;
@@ -789,7 +822,7 @@ impl Combat {
             DefendOutcome::DirectHit { hp_damage_taken, .. } => {
                 ev.player_damage += hp_damage_taken as f32;
                 ev.player_hits.push((chest - dir * 0.2, dir, hp_damage_taken as f32 * 2.0));
-                ev.root_motion += dir * 0.45;
+                self.take_blow(dir, chest.y, (damage / 30.0).clamp(0.35, 1.0), ev);
                 let st = self.player.poise.receive_poise_damage(45.0, 0);
                 if st.stagger != PoiseStagger::None {
                     self.melee.stagger(st.stagger_ticks.max(20));
@@ -801,9 +834,26 @@ impl Combat {
         }
     }
 
+    /// Struck: the body reels and steps where the blow sends it. Without a
+    /// fighting body it is just pushed.
+    fn take_blow(&mut self, dir: Vec3, at: f32, power: f32, ev: &mut CombatEvents) {
+        match self.weapon.arms().filter(|_| self.body.grounded && !self.first_person && self.body.mode != AvatarMode::Driving) {
+            Some(arms) => self.fight.hurt(arms, self.body.pos, self.body.yaw, dir, at, power),
+            None => ev.root_motion += dir * 0.45,
+        }
+    }
+
+    /// Pushed back behind the guard.
+    fn fight_shove(&mut self, dir: Vec3, dist: f32, ev: &mut CombatEvents) {
+        match self.weapon.arms().filter(|_| self.body.grounded && !self.first_person) {
+            Some(arms) => self.fight.dodge_back(arms, self.body.pos, self.body.yaw, dir * dist),
+            None => ev.root_motion += dir * dist,
+        }
+    }
+
     fn resolve_swing(&mut self, sw: melee::SwingQuery, origin: Vec3, facing: Vec3, ev: &mut CombatEvents, _world: &dyn WorldQuery) {
         self.swing_hits.retain(|(s, _)| *s == sw.serial);
-        let data = melee::move_data(sw.id);
+        let data = melee::weapon_data(self.melee.arms, sw.id);
         for i in 0..self.enemies.len() {
             if self.swing_hits.contains(&(sw.serial, i)) {
                 continue;
@@ -863,7 +913,7 @@ impl Combat {
     pub fn weapon_socket_draw(&mut self, hand_xform: Mat4) -> Option<DynDraw> {
         self.hand_xform = Some(hand_xform);
         let mesh = match self.weapon {
-            WeaponKind::Blade => self.blade_mesh.clone(),
+            WeaponKind::Blade | WeaponKind::Great => self.blade_mesh.clone(),
             _ => {
                 let g = self.current_gun()?;
                 if g.model.is_some() {
@@ -913,7 +963,7 @@ impl Combat {
             // no hero socket wired yet: draw the weapon at the stand-in hand
             let h = self.hand();
             let mesh = match self.weapon {
-                WeaponKind::Blade => self.blade_mesh.clone(),
+                WeaponKind::Blade | WeaponKind::Great => self.blade_mesh.clone(),
                 _ => self.current_gun().map(|g| g.mesh.clone()).unwrap_or_else(|| self.blade_mesh.clone()),
             };
             out.push(DynDraw { mesh, model: h });
@@ -958,7 +1008,7 @@ impl Combat {
             // blade in first person: held low right, swings across the view
             let (swing, k) = match self.melee.attacking() {
                 Some((id, tick)) => {
-                    let s = melee::move_data(id).spec;
+                    let s = melee::weapon_data(self.melee.arms, id).spec;
                     let total = (s.startup_frames + s.active_frames + s.recovery_frames) as f32 * 2.0;
                     (Some(id), tick as f32 / total)
                 }
@@ -975,7 +1025,9 @@ impl Combat {
                 rot = Quat::from_rotation_y(-1.2 * a) * Quat::from_rotation_x(-0.2 - 0.9 * arc) * Quat::from_rotation_z(-1.4 * dir);
             }
             let m = lower * Mat4::from_rotation_translation(rot, pos);
-            out.push(DynDraw { mesh: self.blade_mesh.clone(), model: cam * m });
+            if self.weapon != WeaponKind::Fists {
+                out.push(DynDraw { mesh: self.blade_mesh.clone(), model: cam * m });
+            }
             out.push(DynDraw { mesh: self.fp_glove.clone(), model: cam * m * Mat4::from_translation(Vec3::new(0.0, 0.0, -0.04)) });
         }
     }
