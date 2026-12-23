@@ -23,14 +23,15 @@
 use crate::building_model::Stuff;
 use crate::building_pieces::PieceMesh;
 use crate::building_trim::{join, lathe, plate, tube};
-use crate::classical::{Order, lid, skin};
+use crate::classical::Order;
 use crate::classical_column::{ColumnSpec, column_shapes, pilaster_shapes};
 use crate::classical_run::{EntablatureSpec, Run, entablature};
 use crate::classical_wall::railing;
 use crate::iron_glass::{Rolled, bar};
 use crate::nyc_facade::Works;
 use crate::nyc_masonry::{FT, v2, v3};
-use crate::roman_arch::{Coffer, DomeSpec, dome, vault_panel, vault_web};
+use crate::nyc_structure::{FLAG, Wall, Way, panel, room, solid, vault};
+use crate::roman_arch::{Coffer, DomeSpec, dome, vault_panel};
 use bevy_math::{DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
@@ -59,170 +60,6 @@ pub(crate) struct Shell {
     pub tiles: f64,
     pub tile: f64,
 }
-
-type Plan<'a> = &'a dyn Fn(f64, f64) -> DVec2;
-
-/// Solid between two outlines with as many corners; the upper one may slope.
-fn solid(low: &[DVec3], top: &[DVec3]) -> PieceMesh {
-    let n = low.len();
-    let (mut low, mut top) = (low.to_vec(), top.to_vec());
-    // round the way that turns the sides outwards
-    if (0..n).map(|i| (low[i] - low[0]).cross(low[(i + 1) % n] - low[0]).y).sum::<f64>() < 0.0 {
-        low.reverse();
-        top.reverse();
-    }
-    let mut m = skin(&[low.clone(), top.clone()], true);
-    join(&mut m, &lid(&low, -DVec3::Y));
-    let up = (top[n / 2] - top[0]).cross(top[1] - top[0]).normalize_or(DVec3::Y);
-    join(&mut m, &lid(&top, if up.y < 0.0 { -up } else { up }));
-    m
-}
-
-/// Brick, stone or plaster over a piece of plan: `s` along from `s[0]` to `s[1]`, `t` across,
-/// from `y0` up to a level or slope.
-fn panel(w: &mut Works, plan: Plan, s: [f64; 2], t: [f64; 2], y0: f64, top: &dyn Fn(DVec2) -> f64, bend: usize, stuff: Stuff) {
-    let step = |i: usize| s[0] + (s[1] - s[0]) * i as f64 / bend as f64;
-    let mut p: Vec<DVec2> = (0..=bend).map(|i| plan(step(i), t[0])).collect();
-    p.extend((0..=bend).rev().map(|i| plan(step(i), t[1])));
-    let low: Vec<DVec3> = p.iter().map(|q| v3(q.x, y0, q.y)).collect();
-    let high: Vec<DVec3> = p.iter().map(|q| v3(q.x, top(*q), q.y)).collect();
-    w.m.once(solid(&low, &high), stuff);
-}
-
-/// Way through a wall: from, to along it; bottom and top.
-type Way = [f64; 4];
-
-struct Wall<'a> {
-    plan: Plan<'a>,
-    long: f64,
-    /// The two faces across.
-    t: [f64; 2],
-    y0: f64,
-    top: &'a dyn Fn(DVec2) -> f64,
-    ways: &'a [Way],
-    bend: usize,
-    stuff: Stuff,
-    /// Which faces are plastered.
-    coat: [bool; 2],
-    /// Whether the start and the end stand free and are plastered too.
-    ends: [bool; 2],
-    size: f64,
-}
-
-impl Wall<'_> {
-    fn lay(&self, w: &mut Works) {
-        let mut cuts = vec![0.0, self.long];
-        cuts.extend(self.ways.iter().flat_map(|w| [w[0], w[1]]).filter(|s| *s > 0.02 && *s < self.long - 0.02));
-        cuts.sort_by(f64::total_cmp);
-        cuts.dedup_by(|a, b| (*a - *b).abs() < 0.02);
-        for c in cuts.windows(2) {
-            let mid = (c[0] + c[1]) * 0.5;
-            let mut free: Vec<[f64; 2]> = self.ways.iter().filter(|w| w[0] < mid && w[1] > mid).map(|w| [w[2], w[3]]).collect();
-            free.sort_by(|a, b| a[0].total_cmp(&b[0]));
-            // the piece over a way through reaches from side to side in one
-            let n = if free.is_empty() { ((c[1] - c[0]) / self.size).round().max(1.0) } else { 1.0 };
-            for i in 0..n as usize {
-                let s = [i, i + 1].map(|i| c[0] + (c[1] - c[0]) * i as f64 / n);
-                let mut at = self.y0;
-                for f in &free {
-                    if f[0] > at + 0.02 {
-                        self.courses(w, s, at, &|_| f[0], f[0]);
-                    }
-                    at = at.max(f[1]);
-                }
-                let ends = [s[0], s[1]].into_iter().flat_map(|s| self.t.map(|t| (self.top)((self.plan)(s, t))));
-                let least = ends.fold(f64::MAX, f64::min);
-                if least > at + 0.02 {
-                    self.courses(w, s, at, self.top, least);
-                }
-            }
-        }
-        // plaster in the ways through
-        if self.coat[0] && self.coat[1] {
-            w.light(|w| {
-                for &[a, b, lo, hi] in self.ways.iter().filter(|w| w[1] - w[0] < 2.5) {
-                    for (s, y) in [([a, a + COAT], [lo, hi]), ([b - COAT, b], [lo, hi]), ([a + COAT, b - COAT], [hi - COAT, hi])] {
-                        panel(w, self.plan, s, self.t, y[0], &|_| y[1], 1, Stuff::Plaster);
-                    }
-                }
-            });
-        }
-    }
-    fn courses(&self, w: &mut Works, s: [f64; 2], y0: f64, top: &dyn Fn(DVec2) -> f64, least: f64) {
-        let n = ((least - y0) / self.size).round().max(1.0);
-        let h = (least - y0) / n;
-        for j in 0..n as usize {
-            let (a, last) = (y0 + h * j as f64, j + 1 == n as usize);
-            let flat = |_: DVec2| a + h;
-            let t: &dyn Fn(DVec2) -> f64 = if last { top } else { &flat };
-            panel(w, self.plan, s, self.t, a, t, self.bend, self.stuff);
-            w.light(|w| {
-                for (k, out) in [-COAT, COAT].into_iter().enumerate() {
-                    if self.coat[k] {
-                        let f = self.t[k];
-                        panel(w, self.plan, s, [f.min(f + out), f.max(f + out)], a, t, self.bend, Stuff::Plaster);
-                    }
-                }
-                // free ends
-                for (k, (at, out)) in [(s[0], -COAT), (s[1], COAT)].into_iter().enumerate() {
-                    if self.ends[k] && (at - [0.0, self.long][k]).abs() < 0.01 {
-                        panel(w, self.plan, [at.min(at + out), at.max(at + out)], self.t, a, t, 1, Stuff::Plaster);
-                    }
-                }
-            });
-        }
-    }
-}
-
-/// Thickness of the plaster.
-pub(crate) const COAT: f64 = 0.018;
-
-type Soffit<'a> = &'a dyn Fn(f64, f64, f64) -> DVec3;
-
-/// Brick vault with the soffit `at`, plaster under it and rubble on it, level at `top`.
-fn vault(w: &mut Works, at: Soffit, n: [u32; 2], thick: f64, top: f64, wrap: bool) {
-    vault_web(&mut w.m, at, n, thick, None, 3, wrap, Stuff::Brick);
-    let fill = |u: f64, v: f64, d: f64| {
-        let p = at(u, v, thick);
-        v3(p.x, p.y + (top - p.y) * d, p.z)
-    };
-    let coat = |u: f64, v: f64, d: f64| at(u, v, d - COAT);
-    let share = |i: u32, n: u32| [f64::from(i) / f64::from(n), f64::from(i + 1) / f64::from(n)];
-    for i in 0..n[0] {
-        for j in 0..n[1] {
-            let (u, v) = (share(i, n[0]), share(j, n[1]));
-            w.m.once(vault_panel(&fill, u, v, 1.0, None, 3, 0.002), Stuff::Concrete);
-            w.light(|w| w.m.once(vault_panel(&coat, u, v, COAT, None, 3, 0.001), Stuff::Plaster));
-        }
-    }
-}
-
-/// Segmental barrel over a rectangle whose floor lies at `floor`; it spans the shorter side.
-fn room(w: &mut Works, lo: DVec2, hi: DVec2, floor: f64, k: f64, finish: Stuff) {
-    let d = hi - lo;
-    let along = d.x > d.y;
-    let (span, long) = if along { (d.y, d.x) } else { (d.x, d.y) };
-    let (rise, thick) = (span * 0.15, 0.24 * k);
-    let r = (span * span * 0.25 + rise * rise) / (2.0 * rise);
-    let half = (span * 0.5 / r).asin();
-    let foot = floor - FLAG - 0.08 * k - thick - rise;
-    let at = |u: f64, v: f64, e: f64| {
-        let a = half * (2.0 * u - 1.0);
-        let (s, c) = a.sin_cos();
-        // the back stays between the walls
-        let x = ((r + e) * s).clamp(-span * 0.5, span * 0.5) + span * 0.5;
-        let y = foot + rise - r + (r + e) * c;
-        if along { v3(lo.x + long * v, y, lo.y + x) } else { v3(lo.x + x, y, lo.y + long * v) }
-    };
-    let n = [((span / (1.1 * k)).round() as u32).max(3) | 1, ((long / (1.3 * k)).round() as u32).max(1)];
-    vault(w, &at, n, thick, floor - FLAG, false);
-    w.m.tint = if finish == Stuff::Marble { 4.0 } else { 0.0 };
-    w.light(|w| w.slabs(lo, hi, [floor - FLAG, floor], 1.0 * k, finish));
-    w.m.tint = 0.0;
-}
-
-/// Thickness of the paving.
-const FLAG: f64 = 0.06;
 
 /// Fills the shell with everything that holds the building up.
 pub(crate) fn rooms(w: &mut Works, s: &Shell) {
