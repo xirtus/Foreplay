@@ -537,4 +537,28 @@ mod tests {
         }
         assert!(best > 0.6, "{best} m");
     }
+
+    #[test]
+    fn a_hard_hit_breaks_off_crumbs_and_holds_the_cars_for_an_instant() {
+        let lay = crate::play::world::test_layout();
+        let world = crate::play::world::IslandWorld::new(lay);
+        let shell = Arc::new(ready((0..CARS.len()).find(|k| made(*k).name == "poplin").expect("built")));
+        let mut g = Garage::new();
+        for z in [0.0, 20.0] {
+            g.push(Vehicle::from_parts(shell.clone(), Vec3::new(0.0, 50.0, z), 0.0, &world), [1.0; 4]);
+        }
+        g.clash_course(lay, &world, 100.0).expect("a straight road");
+        while g.shards.is_empty() {
+            assert!((0..2).all(|i| g.cars[i].vel.is_finite() && g.cars[0].vel.length() > 20.0), "they never met");
+            g.step_120hz(None, &world);
+        }
+        assert!(g.shards.len() >= 40, "{}", g.shards.len());
+        g.hold(0.05);
+        let from = g.cars[0].pos;
+        (0..6).for_each(|_| g.step_120hz(None, &world));
+        let held = g.cars[0].pos.distance(from);
+        let from = g.cars[0].pos;
+        (0..6).for_each(|_| g.step_120hz(None, &world));
+        assert!(held < 0.6 * g.cars[0].pos.distance(from), "{held}");
+    }
 }

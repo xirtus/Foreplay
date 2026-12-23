@@ -94,12 +94,13 @@ pub struct Garage {
     coming: Option<parts::Coming>,
     /// Shattered glass tumbling on the ground.
     pub shards: Vec<GlassShard>,
+    held: u32,
     /// AI drivers' inputs by car index (`traffic.rs`); the other cars the
     /// player is not in stay parked.
     pub autopilot: HashMap<usize, VehicleInput>,
 }
 
-/// One piece of shattered glass.
+/// One piece of shattered glass, or a crumb of lamp, trim or paint.
 #[derive(Clone, Copy, Debug)]
 pub struct GlassShard {
     pub pos: Vec3,
@@ -109,10 +110,22 @@ pub struct GlassShard {
     pub spin: f32,
     pub size: f32,
     pub age: f32,
+    /// Material and colour.
+    pub look: (u32, [f32; 4]),
 }
 
 const SHARD_LIFE: f32 = 9.0;
-const MAX_SHARDS: usize = 400;
+const MAX_SHARDS: usize = 900;
+const GLASS: (u32, [f32; 4]) = (mat::GLASS_DARK, [0.55, 0.62, 0.66, 0.6]);
+/// What a crash breaks off in crumbs: black trim, lamp glass, amber and red lenses, bare metal.
+const CRUMBS: [(u32, [f32; 4]); 6] = [
+    (mat::GLOSS_PAINT, [0.02, 0.02, 0.022, 1.0]),
+    (mat::GLOSS_PAINT, [0.03, 0.03, 0.03, 1.0]),
+    GLASS,
+    (mat::GLOSS_PAINT, [0.85, 0.32, 0.03, 1.0]),
+    (mat::GLOSS_PAINT, [0.5, 0.015, 0.01, 1.0]),
+    (mat::METAL, [0.55, 0.56, 0.58, 1.0]),
+];
 
 impl std::fmt::Debug for Garage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -136,7 +149,7 @@ impl Garage {
     /// An empty garage (add cars with [`Garage::push`]).
     #[must_use]
     pub fn new() -> Self {
-        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), parts: Mutex::default(), coming: None, shards: Vec::new(), autopilot: HashMap::new() }
+        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), parts: Mutex::default(), coming: None, shards: Vec::new(), held: 0, autopilot: HashMap::new() }
     }
 
     pub fn push(&mut self, car: Vehicle, livery: [f32; 4]) -> usize {
@@ -450,6 +463,11 @@ impl Garage {
         Some((Vec3::new(stand.x, world.height(stand.x, stand.z), stand.z), look))
     }
 
+    /// Slow every car to a third for this long (s): the instant of a hard hit.
+    pub fn hold(&mut self, seconds: f32) {
+        self.held = self.held.max((seconds / foreplay_gameplay::SIM_DT) as u32);
+    }
+
     /// Swap two cars (with their liveries and models).
     pub fn swap_cars(&mut self, a: usize, b: usize) {
         self.cars.swap(a, b);
@@ -489,6 +507,14 @@ impl Garage {
     /// in and its input; the others stay parked (brake + handbrake).
     pub fn step_120hz(&mut self, driven: Option<(usize, &VehicleInput)>, world: &dyn WorldQuery) {
         self.receive(world);
+        if self.held > 0 {
+            self.held -= 1;
+            // one tick in three
+            if self.held % 3 != 0 {
+                self.cars.iter_mut().for_each(Vehicle::hush);
+                return;
+            }
+        }
         let idle = VehicleInput::default();
         for (i, car) in self.cars.iter_mut().enumerate() {
             let inp = match driven {
@@ -520,6 +546,23 @@ impl Garage {
         let mut new = Vec::new();
         for (ci, car) in self.cars.iter().enumerate() {
             for e in car.events() {
+                if let VehicleEvent::Impact { point, impulse, .. } = e
+                    && *impulse > 8000.0
+                {
+                    for s in 0..(impulse / 700.0).min(70.0) as u32 {
+                        let h = |k: u32| (((s.wrapping_mul(2_654_435_761) ^ (k + 7 * ci as u32).wrapping_mul(40_503)) >> 5) % 1000) as f32 / 500.0 - 1.0;
+                        new.push(GlassShard {
+                            pos: *point + Vec3::new(h(1), h(2) * 0.4, h(3)) * 0.5,
+                            vel: car.vel * (0.6 + 0.4 * h(4)) + Vec3::new(h(5), 0.6 + 0.6 * h(6), h(7)) * 6.0,
+                            axis: Vec3::new(h(8), h(9), h(10)).normalize_or(Vec3::X),
+                            angle: h(11) * 3.0,
+                            spin: h(12) * 25.0,
+                            size: 0.015 + 0.05 * h(13).abs() * h(14).abs(),
+                            age: 0.0,
+                            look: CRUMBS[s as usize % CRUMBS.len()],
+                        });
+                    }
+                }
                 if let VehicleEvent::GlassShattered { pane, .. } = e {
                     // shards from the pane's own triangles
                     let pts: Vec<Vec3> = if let Some(s) = car.shell() {
@@ -546,6 +589,7 @@ impl Garage {
                             spin: h(9) * 14.0,
                             size: 0.035 + h(10).abs() * 0.06,
                             age: 0.0,
+                            look: GLASS,
                         });
                     }
                 }
@@ -588,7 +632,7 @@ impl Garage {
             let n = (q * Vec3::Y).to_array();
             let base = m.vertices.len() as u32;
             for p in [a, b, c] {
-                m.vertices.push(Vertex { pos: (s.pos + p).to_array(), normal: n, uv: [0.0; 2], color: [0.55, 0.62, 0.66, 0.6], mat: mat::GLASS_DARK, aux: 0.0, wind: 0.0, ao: 1.0 });
+                m.vertices.push(Vertex { pos: (s.pos + p).to_array(), normal: n, uv: [0.0; 2], color: s.look.1, mat: s.look.0, aux: 0.0, wind: 0.0, ao: 1.0 });
             }
             m.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 1]);
         }
