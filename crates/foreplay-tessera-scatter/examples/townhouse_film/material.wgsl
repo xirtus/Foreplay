@@ -284,7 +284,8 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             if (e.y > e.x && e.y > e.z) { g = q.xyz; } else if (e.z > e.x) { g = q.xzy; }
             // g.y runs along the grain
             let ring = fbm3(vec3f(g.x * 38.0, g.y * 1.6, g.z * 38.0) + k * 50.0);
-            var c = paint_of(s) * (0.55 + 0.75 * ring) * (0.72 + 0.5 * k);
+            var c = paint_of(s) * (0.35 + 1.05 * ring) * (0.65 + 0.6 * k);
+            c = mix(c, vec3f(0.36, 0.31, 0.26), 0.45 * smoothstep(0.35, 0.65, fbm3(q * 4.5 + k * 13.0)));   // dust and old dirt
             c = mix(c, vec3f(0.10, 0.075, 0.05), smoothstep(0.55, 0.8, fbm3(q * 3.0 + k * 20.0)) * 0.6);
             if (max(abs(s.local_pos.x) * step(e.y, e.x) * step(e.z, e.x), max(abs(s.local_pos.y) * step(e.x, e.y) * step(e.z, e.y), abs(s.local_pos.z) * step(e.x, e.z) * step(e.y, e.z))) > 0.4995) {
                 c = vec3f(0.42, 0.30, 0.17) * (0.7 + 0.5 * vnoise(q * 90.0));       // fresh break across the grain

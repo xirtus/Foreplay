@@ -194,7 +194,9 @@ impl Air {
                     let hold = 1.0 - (-f / (2.0 * cell_volume) * 300.0 * dt).exp();
                     v += (own - v) * hold;
                 }
-                v + (wind[a] - v) * dt * 0.10
+                // a breeze over the roofs, hardly any between the houses
+                let high = ((LO.y + y as f32 * H - 4.0) / 8.0).clamp(0.0, 1.0);
+                v + (wind[a] * (0.25 + 0.75 * high) - v) * dt * (0.10 + 0.7 * high)
             });
             self.v[a] = new;
         }
@@ -261,14 +263,14 @@ impl Air {
                 new
             })
             .collect();
-        let fade = 1.0 - 0.10 * dt;
-        let sink = Vec3::Y * (0.12 * k);
+        let fade = 1.0 - 0.26 * dt;
+        let sink = Vec3::Y * (0.30 * k);
         for f in [&mut self.dust, &mut self.red] {
             let mut new = vec![0.0f32; CELLS];
             fill(&mut new, |x, y, z| {
                 let i = x + N[0] * (y + N[1] * z);
                 let edge = x == 0 || y == 0 || z == 0 || x + 1 == N[0] || y + 1 == N[1] || z + 1 == N[2];
-                if edge || solid[i] { 0.0 } else { read(f, trace[i] + sink) * fade }
+                if edge || solid[i] { 0.0 } else { (read(f, trace[i] + sink) * fade - 0.03 * dt).max(0.0) }
             });
             *f = new;
         }

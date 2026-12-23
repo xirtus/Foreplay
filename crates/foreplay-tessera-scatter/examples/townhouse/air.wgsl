@@ -64,8 +64,13 @@ fn fs_dust(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         if (v.r < 0.012) { t += pace * 1.6; continue; }
         let step = min(pace, stop - t + 0.02);
         let raw = v.r * v.r * air.lo.w;
-        let na = lumps(p + textureSampleLevel(drift_a, clamped, w, 0.0).xyz * 4.0);
-        let nb = lumps(p + textureSampleLevel(drift_b, clamped, w, 0.0).xyz * 4.0);
+        let pa = p + textureSampleLevel(drift_a, clamped, w, 0.0).xyz * 4.0;
+        let pb = p + textureSampleLevel(drift_b, clamped, w, 0.0).xyz * 4.0;
+        let na = lumps(pa); let nb = lumps(pb);
+        // a lump is bright on the side of the sun and shades what is behind it
+        let toward = normalize(normalize(SUN) - dir * 0.35) * 0.55;
+        let rise = mix(na - lumps(pa + toward), nb - lumps(pb + toward), air.size.w);
+        let relief = clamp(1.0 + 2.1 * rise, 0.35, 1.7);
         // the blend of two noises is flatter than one: stretch it back
         let k = air.size.w;
         let n = clamp(0.5 + (mix(na, nb, k) - 0.5) / sqrt(k * k + (1.0 - k) * (1.0 - k)), 0.0, 1.0);
@@ -79,8 +84,8 @@ fn fs_dust(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         // hollows between lumps get less light
         let hollow = mix(1.0, 0.28 + 1.05 * n, min(raw * 0.9, 1.0));
         let tone = mix(vec3f(0.74, 0.69, 0.62), vec3f(0.62, 0.45, 0.36), v.a * 0.75);
-        let sun = SUN_COL * (lit * (v.g * phase * 0.62 + 0.10 * sqrt(v.g)));
-        let glow = (up * v.b + vec3f(0.22, 0.17, 0.13)) * 0.62;
+        let sun = SUN_COL * (lit * (v.g * phase * 0.62 * relief + 0.10 * sqrt(v.g)));
+        let glow = (up * v.b + vec3f(0.22, 0.17, 0.13)) * 0.62 * mix(1.0, relief, 0.45);
         light += clear * (1.0 - s) * tone * hollow * (sun + glow);
         clear *= s;
         t += pace;

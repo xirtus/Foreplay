@@ -37,6 +37,8 @@ use timeline::{DONE, ramp};
 
 const FPS: f32 = 24.0;
 const LENGTH: f32 = 24.0;
+/// A moment when the whole street is finished and nothing has begun to come apart.
+const STANDS: f32 = 14.5;
 /// Length of the film that ends with the wrecking ball.
 const SMASH: f32 = 10.75;
 /// When the main house starts to come apart.
@@ -273,7 +275,7 @@ fn main() -> Res<()> {
         let fallen = smash.as_ref().filter(|_| clip >= smash::BEFORE - 1e-4);
         // the ball swings in a street where time has stopped for the builders
         let t = if smash.is_some() { smash::FROM + clip } else { clip };
-        picture(if fallen.is_some() { APART } else { t }, &mut now);
+        picture(if fallen.is_some() { STANDS } else { t }, &mut now);
         let mut dusty = 0.0;
         if let Some(m) = fallen {
             let at = m.when(clip);
@@ -313,8 +315,8 @@ fn main() -> Res<()> {
         let tan = (c[5].to_radians() * 0.5).tan();
         let cam = look(opt.q.size, [c[0], c[1], c[2]], [c[3], c[1], 0.0], c[5], (c[4] - c[1]) / ((c[3] - c[0]).hypot(c[2]) * tan), 0.1, 220.0);
         let v = View { name: "film", cam, sun: ([3.8, 6.0, 1.0], 21.0), reach: 40.0, exposure: 0.70 };
-        // a third of the sky's shadow maps is new in each picture
-        let (img, ms) = r.frame(&v, &sun(if fallen.is_some() { APART } else { t }), &streaks, &now, |k| fresh || opt.every > 1 || k % 3 == f % 3 || fallen.is_some_and(|_| clip < smash::BEFORE + 1.5 / FPS))?;
+        // a part of the sky's shadow maps is new in each picture
+        let (img, ms) = r.frame(&v, &sun(if fallen.is_some() { STANDS } else { t }), &streaks, &now, |k| fresh || opt.every > 1 || k % (if smash.is_some() { 4 } else { 3 }) == f % (if smash.is_some() { 4 } else { 3 }) || fallen.is_some_and(|_| clip < smash::BEFORE + 1.5 / FPS))?;
         fresh = false;
         img.save(&file)?;
         println!("picture {f}: shadows {:.0} ms, picture {:.0} ms, {:.0} s so far", ms[0], ms[1], t0.elapsed().as_secs_f32());

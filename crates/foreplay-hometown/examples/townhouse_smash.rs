@@ -447,7 +447,6 @@ fn main() -> Res<()> {
         part_of[i] = Some(inner + k);
     }
     let mut strikes = Vec::new();
-    let (mut still, mut was) = (vec![0.0f32; rest.len()], vec![Vec3::ZERO; rest.len()]);
     let frames = (seconds * fps as f32) as usize;
     let mut done = 0u32;
     let clock = std::time::Instant::now();
@@ -495,22 +494,12 @@ fn main() -> Res<()> {
                 debris.step(dev, queue, 1.0 / 120.0);
             }
         }
-        // a few loose bricks stay asleep in the air when what they lay on goes: they fall here
-        for i in 0..rest.len() {
-            let c = wreck.parts[i].center;
-            let loose = !wreck.gone[i] && c.distance(rest[i].center) > 0.3 && c.z > 2.6;
-            still[i] = if loose && c == was[i] { still[i] + 1.0 / fps as f32 } else { 0.0 };
-            was[i] = c;
-        }
         let moved = |i: usize, col: [Vec3; 4]| -> [f32; 12] {
             if wreck.gone[i] {
                 return [0.0; 12];
             }
-            let c = wreck.parts[i].center;
-            let fall = (still[i] - 0.10).max(0.0);
-            let fall = Vec3::Z * (4.9 * fall * fall).min(c.z - street(c.x, c.y) - 0.05);
             let q = wreck.parts[i].rotation * rest[i].rotation.inverse();
-            let t = wreck.parts[i].center - fall - q * rest[i].center;
+            let t = wreck.parts[i].center - q * rest[i].center;
             row([up(q * col[0]), up(q * col[1]), up(q * col[2]), up(q * col[3] + t)])
         };
         for (k, i) in s.instances.iter().enumerate() {

@@ -74,6 +74,8 @@ pub struct Smash {
     /// Blocks that only fill the house, gone with the first blow.
     core: Vec<usize>,
     lift: f32,
+    /// Pieces that the physics left asleep in the air, and since when: they fall from there.
+    asleep: Vec<(usize, f32)>,
     /// Fixed things that only this film has.
     pub props: Vec<ScatterInstance>,
 }
@@ -161,8 +163,8 @@ impl Smash {
                 "Brick" => (WALL, Vec3::new(0.16, 0.07, 0.052)),
                 "Drywall" | "CeilingTile" => (PLASTER, Vec3::splat(0.6)),
                 "Concrete" | "Tile" | "Ceramic" => (RUBBLE, Vec3::new(0.36, 0.34, 0.30)),
-                "Timber" => (BOARD, Vec3::new(0.30, 0.205, 0.115)),
-                "Oak" | "Osb" | "Laminate" => (BOARD, Vec3::new(0.25, 0.155, 0.08)),
+                "Timber" => (BOARD, Vec3::new(0.225, 0.155, 0.095)),
+                "Oak" | "Osb" | "Laminate" => (BOARD, Vec3::new(0.205, 0.140, 0.085)),
                 "Copper" | "Steel" | "Pipe" | "PaintedMetal" => (STEEL, Vec3::new(0.06, 0.055, 0.05)),
                 _ => (PLASTER, Vec3::new(0.4, 0.38, 0.34)),
             };
@@ -316,7 +318,7 @@ impl Smash {
             }
         }
         println!("smash: {frames} pictures of {fps} a second, {parts} parts inside, {} events, {} crumbs", events.len(), crumbs.len());
-        Ok(Self {
+        let mut o = Self {
             dir: dir.to_owned(),
             pieces: File::open(dir.join("pieces.bin"))?,
             inside: File::open(dir.join("inside.bin"))?,
@@ -340,8 +342,47 @@ impl Smash {
             glass,
             core,
             lift,
+            asleep: Vec::new(),
             props,
-        })
+        };
+        o.asleep = o.sleepers()?;
+        println!("{} pieces hang asleep in the air at the end and are let go", o.asleep.len());
+        Ok(o)
+    }
+
+    fn sleepers(&self) -> Res<Vec<(usize, f32)>> {
+        let last = self.places((self.frames - 1) as f32 / self.fps)?;
+        let first = self.places(0.0)?;
+        let apart = |a: &Place, b: &Place| a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+        // the physics now and then forgets a few loose bricks in the air; the heap is left alone
+        let cell = |k: usize| (at(&last[k], self.middle[k]) / 0.9).floor().as_ivec3();
+        let mut crowd = std::collections::HashMap::<_, usize>::new();
+        for k in (0..last.len()).filter(|&k| !away(&last[k])) {
+            *crowd.entry(cell(k)).or_default() += 1;
+        }
+        let alone = |k: usize| {
+            let c = cell(k);
+            (0..27).map(|n| crowd.get(&(c + bevy_math::IVec3::new(n % 3 - 1, n / 3 % 3 - 1, n / 9 - 1))).copied().unwrap_or(0)).sum::<usize>() < 25
+        };
+        let mut open: Vec<usize> = (0..last.len()).filter(|&k| !away(&last[k]) && at(&last[k], self.middle[k]).y > 0.6 && apart(&last[k], &first[k]) > 0.3 && (alone(k) || at(&last[k], self.middle[k]).y > 5.2)).collect();
+        let creeps: Vec<bool> = (0..last.len()).map(alone).collect();
+        let mut out = Vec::new();
+        for f in (0..self.frames - 1).rev() {
+            let now = self.places(f as f32 / self.fps)?;
+            open.retain(|&k| {
+                // they creep a little
+                let same = at(&now[k], self.middle[k]).distance(at(&last[k], self.middle[k])) < if creeps[k] { 0.05 + 0.4 * (self.length - f as f32 / self.fps) } else { 0.10 };
+                let since = (f + 1) as f32 / self.fps;
+                if !same && self.length - since > 0.35 {
+                    out.push((k, since));
+                }
+                same
+            });
+            if open.is_empty() {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     /// Second of the smash at film second `t`: half speed around the first blow.
@@ -388,6 +429,10 @@ impl Smash {
                     *x += (y - *x) * u;
                 }
             }
+        }
+        for &(k, since) in self.asleep.iter().filter(|s| t > s.1) {
+            let p = at(&a[k], self.middle[k]);
+            a[k][7] -= (4.905 * (t - since).powi(2)).min(p.y - floor(p.x, p.z, &self.plots) - 0.05).max(0.0);
         }
         // the street is closed off: what would fly to the people or into the camera drops short of them
         for (k, m) in a.iter_mut().enumerate().filter(|(_, m)| !away(m)) {
@@ -555,9 +600,12 @@ impl Smash {
                     }
                 }
                 let part = 1.0 / steps as f32;
+                // when the air is full, more rubble adds little
+                let there = air.dust.iter().sum::<f32>() * dust::H.powi(3);
+                let part = part * (1.15 - there / 2600.0).clamp(0.10, 1.0);
                 puffs.iter_mut().for_each(|p| p.much *= part);
                 for _ in 0..steps {
-                    air.step(span * part, &load, &puffs, Vec3::new(0.7, 0.0, 0.15));
+                    air.step(span / steps as f32, &load, &puffs, Vec3::new(2.0, 0.0, 0.5));
                 }
                 before = places;
                 last = now;
