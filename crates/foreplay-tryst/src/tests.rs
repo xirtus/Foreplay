@@ -129,3 +129,14 @@ fn sheets_blend_far_to_near() {
     let z: Vec<f32> = crate::falls::FallsRenderer::far_to_near(&lips, Vec3::new(0.0, 2.0, 40.0), 9.81).iter().map(|l| l.pos.z).collect();
     assert_eq!(z, [-20.0, -10.0, 0.0]);
 }
+
+#[test]
+fn bigger_falls_throw_more_drops() {
+    let big = lip(Vec3::ZERO);
+    let small = Lip { width: big.width * 0.25, ..lip(Vec3::X * 50.0) };
+    let from = crate::falls::drop_sources(&[big, small]);
+    let small_share = from.iter().filter(|l| l[0] == 50.0).count() as f32 / from.len() as f32;
+    assert!((small_share - 0.2).abs() < 0.01, "{small_share}");
+    // no lips: one still entry, so the buffer is never empty
+    assert_eq!(crate::falls::drop_sources(&[]).len(), 1);
+}

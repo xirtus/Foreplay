@@ -546,6 +546,8 @@ pub struct Renderer {
     falls_fx: Option<crate::falls_fx::FallsFx>,
     /// Tryst step 1: Iguazu draws the falls' spray in this frame (the clumps and long strands).
     /// (In a cell: the frame is encoded through a shared borrow.)
+    /// Loose drops of the clear falls, made the first time they are chosen.
+    clear_drops: Option<std::cell::RefCell<foreplay_tryst::falls::FallsRenderer>>,
     tryst_spray: Option<std::cell::RefCell<crate::tryst::TrystSpray>>,
     tryst_floor: Option<std::cell::RefCell<crate::tryst_floor::TrystFloor>>,
     /// What the player chose; the parts above are made when first chosen.
@@ -1302,6 +1304,7 @@ impl Renderer {
         final_pipes.insert(OUT, p_final);
         Self {
             falls_fx,
+            clear_drops: None,
             tryst_spray: None,
             tryst_floor: None,
             graphics: crate::settings::GraphicsSettings::default(),
@@ -1424,7 +1427,7 @@ impl Renderer {
         if want == self.graphics {
             return;
         }
-        if want.falls != Falls::Gemini && self.tryst_spray.is_none() {
+        if !want.falls.neptune() && self.tryst_spray.is_none() {
             if let Some(fx) = &self.falls_fx {
                 match crate::tryst::TrystSpray::new(&self.device, &self.queue, &self.tryst_ground, fx.emitters(), &fx.lips) {
                     Ok(t) => self.tryst_spray = Some(std::cell::RefCell::new(t)),
@@ -1437,6 +1440,11 @@ impl Renderer {
         }
         if let Some(fx) = &mut self.falls_fx {
             fx.set_spray(want.spray);
+            fx.set_clear(want.falls == Falls::Clear);
+            if want.falls == Falls::Clear {
+                let drops = self.clear_drops.get_or_insert_with(|| std::cell::RefCell::new(crate::tryst::clear_drops(&self.device, &fx.lips)));
+                drops.get_mut().look.drops = crate::tryst::clear_drop_count(want.spray);
+            }
         }
         if want.floor == Floor::Full && self.tryst_floor.is_none() {
             match crate::tryst_floor::TrystFloor::new(&self.device, &self.queue, &self.bgl, &self.tryst_common) {
@@ -2117,7 +2125,7 @@ impl Renderer {
         // live play skips the (per-view warmed) FluidFlux falls when they are far away
         // FALLS_DRY leaves the water out, to look at the rock behind it
         let falls_near = (!live || Vec2::new(view.eye.x - this.pool_center.x, view.eye.z - this.pool_center.z).length() < FALLS_LIVE_RADIUS) && std::env::var_os("FALLS_DRY").is_none();
-        let new_falls = this.tryst_spray.as_ref().filter(|_| falls_near && this.graphics.falls != crate::settings::Falls::Gemini);
+        let new_falls = this.tryst_spray.as_ref().filter(|_| falls_near && !this.graphics.falls.neptune());
         let falls_frame = this.falls_fx.as_ref().filter(|_| falls_near && new_falls.is_none()).map(|fx| {
             let t0 = std::time::Instant::now();
             let ff = fx.prepare(&this.device, &this.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, &t.v_depth, (&this.shadow_layers[0], &this.sampler_shadow, shadow_mat));
@@ -2127,6 +2135,12 @@ impl Renderer {
             (fx, ff)
         });
         let mut enc = this.device.create_command_encoder(&Default::default());
+        let clear_drops = this.clear_drops.as_ref().filter(|_| falls_frame.is_some() && this.graphics.falls == crate::settings::Falls::Clear);
+        if let Some(d) = clear_drops {
+            let frame = crate::tryst::frame(viewm, proj, view.eye, view.fov_deg, iw, ih, near, &env, view.time);
+            let sun = foreplay_tryst::falls::SunMap { depth: &this.shadow_layers[0], sampler: &this.sampler_shadow, matrix: shadow_mat, bias: 0.0015 };
+            d.borrow_mut().prepare(&this.device, &this.queue, &frame, &t.v_depth, Some(sun), Some(&t.v_hdr));
+        }
         // Tryst: one frame (Fernbank's camera, depth and light) handed to Iguazu
         {
             if let Some(mut ts) = new_falls.map(std::cell::RefCell::borrow_mut) {
@@ -2373,6 +2387,9 @@ impl Renderer {
         // would draw that rock's creases on top of the spray
         if let Some(ts) = new_falls {
             ts.borrow().draw(&mut enc, &t.v_hdr2, &t.v_depth);
+        }
+        if let Some(d) = clear_drops {
+            d.borrow().draw(&mut crate::tryst::falls_pass(&mut enc, &t.v_hdr2, &t.v_depth));
         }
         // ---- underwater medium: hdr2 -> hdr
         fullscreen(&mut enc, &t.v_hdr, &this.p_medium, &t.bg_main, &t.bg_med);
