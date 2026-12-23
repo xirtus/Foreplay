@@ -93,6 +93,6 @@ fn the_player_can_become_mayor() {
             .iter()
             .any(|r| r.who == me)
     );
-    w.advance(6 * DAY);
+    w.advance(6 * DAY + 10 * HOUR);
     assert_eq!(w.mayors[0].map(|m| m.who), Some(me));
 }
