@@ -184,6 +184,22 @@ impl HostSession {
     /// Sample rate of [`Self::audio`] (Hz).
     /// One line on the GPU for a host's log: the features the
     /// device was made with, e.g. `ray_query=1` when the water is ray traced.
+    /// Where the last [`Self::frame`] spent its render time, one line:
+    /// `internal=WxH draws= encode_ms= wait_ms= copy_ms=` (encode = CPU encode and
+    /// submit, wait = until the GPU finished the frame and the readback, copy =
+    /// reading the mapped pixels).
+    pub fn timing(&self) -> String {
+        let s = self.renderer.last_play_stats;
+        let (wait, copy) = self.renderer.last_readback_ms;
+        format!("internal={}x{} draws={} encode_ms={:.1} wait_ms={:.1} copy_ms={:.1}", s.internal.0, s.internal.1, s.draws, s.cpu_ms, wait, copy)
+    }
+
+    /// Skip the pixel copy out of the readback buffer (still submit and wait):
+    /// [`Self::frame`] then returns a black image.
+    pub fn set_skip_readback_copy(&mut self, skip: bool) {
+        self.renderer.skip_readback_copy = skip;
+    }
+
     pub fn gpu_summary(&self) -> String {
         let f = self.renderer.device.features();
         format!(

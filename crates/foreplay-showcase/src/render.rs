@@ -543,6 +543,12 @@ pub struct Renderer {
     pub live_ocean: bool,
     /// Stats of the last `render_play` call.
     pub last_play_stats: PlayStats,
+    /// Where the last `render_play_image` spent its time (ms): waiting for the GPU
+    /// to finish the frame and the readback copy, and copying the pixels out.
+    pub last_readback_ms: (f32, f32),
+    /// Skip the pixel copy in `render_play_image` (still submit and wait), to test
+    /// whether reading the mapped buffer is what costs the time.
+    pub skip_readback_copy: bool,
     /// Per-blade ground foliage (None with `GRASS_OFF`).
     grass: Option<GrassPass>,
     /// Trample spheres `(centre, radius)` bending the grass this frame
@@ -1271,6 +1277,8 @@ impl Renderer {
             p_tex_blend,
             live_ocean: true,
             last_play_stats: PlayStats::default(),
+            last_readback_ms: (0.0, 0.0),
+            skip_readback_copy: false,
             grass,
             trample: Vec::new(),
             env: Env::default(),
@@ -2285,7 +2293,7 @@ impl Renderer {
         rp.draw_indexed(0..self.terrain.count, 0, 0..1);
     }
 
-    fn readback(&self, tex: &wgpu::Texture, w: u32, h: u32) -> image::RgbaImage {
+    fn readback(&mut self, tex: &wgpu::Texture, w: u32, h: u32) -> image::RgbaImage {
         let bpr = (w * 4).div_ceil(256) * 256;
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback"),
@@ -2305,16 +2313,22 @@ impl Renderer {
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
+        let t_wait = std::time::Instant::now();
         let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
         let _ = rx.recv();
+        let t_copy = std::time::Instant::now();
         let data = slice.get_mapped_range().expect("map");
         let mut img = image::RgbaImage::new(w, h);
-        for y in 0..h {
-            let row = &data[(y * bpr) as usize..(y * bpr + w * 4) as usize];
-            img.as_mut()[(y * w * 4) as usize..((y + 1) * w * 4) as usize].copy_from_slice(row);
+        if !self.skip_readback_copy {
+            for y in 0..h {
+                let row = &data[(y * bpr) as usize..(y * bpr + w * 4) as usize];
+                img.as_mut()[(y * w * 4) as usize..((y + 1) * w * 4) as usize].copy_from_slice(row);
+            }
         }
         drop(data);
         buf.unmap();
+        let done = std::time::Instant::now();
+        self.last_readback_ms = ((t_copy - t_wait).as_secs_f32() * 1000.0, (done - t_copy).as_secs_f32() * 1000.0);
         img
     }
 }
