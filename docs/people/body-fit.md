@@ -23,7 +23,7 @@ difference. Right: a T-pose man, 0.87 cm. Grey is the model, blue is our fitted 
 - `NAME.fpbody`: the preset, a dozen numbers in a text file. Nothing of the model is in it.
   Fits are made on the sculpted body (`sculpt = 1`, `measured = 1` in the file). Presets written before
   it have neither line, read as 0, and keep the plain scan body they were fitted on.
-- `NAME-compare.png`: model and our body from the front and side, and both outlines on top of each other.
+- `NAME-compare.png`: model and our body from the front, side and back, and both outlines on top of each other.
 - `NAME-report.txt` and `.json`: how the model was stood up, closeness, anatomical measures (model vs ours),
   the difference per body region, sliders that hit their limit, every slider.
 - For several models: `summary.csv` (one row per body: every measure, gap and slider, ready for
