@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Pictures of a house: `house_pictures OUT_DIR VIEW[,VIEW...] [--form ranch] [--seed N]
 //! [--size WxH] [--spp N] [--street] [--smash SECONDS] [--age 0..1]`. Views: street, corner, tower,
-//! veranda, bed, back, cut, plan, `row` and `shopfront` for shops, and rooms by name such as
+//! veranda, bed, back, cut, plan, `row`, `side`, `bricks` and `shopfront` for shops, and rooms by name such as
 //! `living`, `kitchen`, `hall`, `dining`, `bedroom`, `bathroom`, `office`, `landing`, `shop`.
 
 use bevy_math::{Vec3, Vec4};
@@ -263,9 +263,13 @@ fn row(b: &Building, m: &mut HouseMesh) {
         };
         // the shops at both ends show their side walls
         party_walls(&n, &mut o, [k != 4, k != 3], true);
-        let by = Vec3::X * x as f32;
+        // no two builders kept quite the same line along the street
+        let by = Vec3::new(x as f32, [0.0, 0.05, -0.04, 0.09, 0.02][k as usize], 0.0);
         for p in &mut o.positions {
             *p += by;
+        }
+        for q in &mut o.murals {
+            q.origin += by;
         }
         for s in &mut o.stains {
             s.a += by;
@@ -449,6 +453,19 @@ fn view(b: &Building, name: &str) -> View {
             Vec3::new(c.x - 9.5, lo[1] - 15.5, 1.75),
             Vec3::new(c.x + 0.6, lo[1], 4.3),
             62.0,
+            vec![],
+        ),
+        // one piece of wall, near enough to count the bricks
+        "bricks" => open(
+            Vec3::new(c.x - 2.3, lo[1] - 2.4, 5.2),
+            Vec3::new(c.x - 0.2, lo[1], 6.0),
+            52.0,
+            vec![],
+        ),
+        "side" => open(
+            Vec3::new(lo[0] - 10.5, lo[1] - 10.0, 1.75),
+            Vec3::new(lo[0] + 0.6, lo[1] + 2.2, 4.0),
+            60.0,
             vec![],
         ),
         "shopfront" => open(

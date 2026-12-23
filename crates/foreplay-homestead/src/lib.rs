@@ -21,6 +21,7 @@ pub mod masonry;
 pub mod mesh;
 pub mod plan;
 pub mod roof;
+mod shopsigns;
 pub mod things;
 mod victorian;
 pub mod yard;

@@ -23,7 +23,9 @@ let mesh = dress(&building, &DressOptions::default());
   sign, goods and counter. Around it: a plate-glass front with a recessed door and mosaic step, prism
   glass, awning, stone window heads, pressed-metal cornice, tin ceiling, wall cases and a till, and
   outside a flagged pavement with kerb, brick gutter, lamps, benches and a hydrant.
-- `masonry` lays brick with Polymour's bonds and wedge-brick arches, and adds stone sills,
+- `shopsigns` paints the shops' signs with `foreplay_polyamour::signwriting`: every shop has its own
+  lettering, colours and layout.
+- `masonry` lays brick by hand with `foreplay_polyamour::brickwork`, Polymour's bonds and wedge-brick arches, and adds stone sills,
   chimneys, worn steps and iron railings. `craft` has the joiner's shapes: swept curves, moulded
   tops, turned legs, balusters, the scroll handrail, dining and Windsor chairs.
 - Every piece is a closed solid with its own axes, look, colour, seed and owner, so a solid

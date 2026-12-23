@@ -9,10 +9,12 @@ use crate::dress::{self, HALF, Scheme, plate, raised, scheme};
 use crate::look::{Look, fbm};
 use crate::masonry::{self, LIMESTONE, PROUD};
 use crate::mesh::{HouseMesh, P, Pen, Stain};
+use crate::shopsigns;
 use crate::victorian::corbel;
 use bevy_math::{Quat, Vec3};
 use foreplay_hometown::model::*;
 use foreplay_hometown::parts::Owner;
+use foreplay_polyamour::signwriting::Lettering;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 type C = [f32; 3];
@@ -44,17 +46,6 @@ impl Trade {
         Self::DryGoods,
         Self::Books,
     ];
-
-    #[must_use]
-    pub fn sign(self) -> &'static str {
-        match self {
-            Self::Hardware => "HARDWARE",
-            Self::Drugs => "DRUG STORE",
-            Self::Groceries => "GROCERIES",
-            Self::DryGoods => "DRY GOODS",
-            Self::Books => "BOOKS",
-        }
-    }
 }
 
 /// The trade of a shop, nothing for a house.
@@ -72,274 +63,10 @@ pub(crate) fn is_shopfront(b: &Building, s: usize, wall: &Wall) -> bool {
     s == 0 && is_shop(b) && wall.is_exterior() && wall.assembly != WallAssembly::OldBrick
 }
 
-fn family(b: &Building) -> &'static str {
+pub(crate) fn family(b: &Building) -> &'static str {
     [
         "HOLLIS", "BECKER", "WHITLOCK", "MARSH", "ODELL", "PRUITT", "LANDRY",
     ][(b.seed * 3 % 7) as usize]
-}
-
-/// Middle strokes of a letter in a box one unit high; the second value is its width.
-fn strokes(ch: char) -> (Vec<Vec<P>>, f32) {
-    let arc = |cx: f32, cy: f32, rx: f32, ry: f32, a: f32, z: f32| -> Vec<P> {
-        (0..=10)
-            .map(|k| {
-                let t = (a + (z - a) * k as f32 / 10.0) * TAU;
-                [cx + rx * t.cos(), cy + ry * t.sin()]
-            })
-            .collect()
-    };
-    let l = |v: &[P]| v.to_vec();
-    let bowl = |y0: f32, y1: f32, w: f32| {
-        let (c, r) = ((y0 + y1) / 2.0, (y1 - y0) / 2.0);
-        let mut v = vec![[0.0, y0]];
-        v.extend(arc(w - r * 0.9, c, r * 0.9, r, -0.25, 0.25));
-        v.push([0.0, y1]);
-        v
-    };
-    match ch {
-        'A' => (
-            vec![
-                l(&[[0.0, 0.0], [0.34, 1.0], [0.68, 0.0]]),
-                l(&[[0.12, 0.34], [0.56, 0.34]]),
-            ],
-            0.68,
-        ),
-        'B' => (
-            vec![
-                l(&[[0.0, 0.0], [0.0, 1.0]]),
-                bowl(0.0, 0.53, 0.56),
-                bowl(0.53, 1.0, 0.50),
-            ],
-            0.56,
-        ),
-        'C' => (vec![arc(0.34, 0.5, 0.34, 0.5, 0.13, 0.87)], 0.60),
-        'D' => (
-            vec![l(&[[0.0, 0.0], [0.0, 1.0]]), {
-                let mut v = vec![[0.0, 0.0]];
-                v.extend(arc(0.22, 0.5, 0.38, 0.5, -0.25, 0.25));
-                v.push([0.0, 1.0]);
-                v
-            }],
-            0.60,
-        ),
-        'E' => (
-            vec![
-                l(&[[0.50, 1.0], [0.0, 1.0], [0.0, 0.0], [0.50, 0.0]]),
-                l(&[[0.0, 0.52], [0.42, 0.52]]),
-            ],
-            0.50,
-        ),
-        'F' => (
-            vec![
-                l(&[[0.50, 1.0], [0.0, 1.0], [0.0, 0.0]]),
-                l(&[[0.0, 0.52], [0.40, 0.52]]),
-            ],
-            0.48,
-        ),
-        'G' => (
-            vec![
-                arc(0.34, 0.5, 0.34, 0.5, 0.13, 0.86),
-                l(&[[0.40, 0.44], [0.62, 0.44], [0.62, 0.06]]),
-            ],
-            0.64,
-        ),
-        'H' => (
-            vec![
-                l(&[[0.0, 0.0], [0.0, 1.0]]),
-                l(&[[0.58, 0.0], [0.58, 1.0]]),
-                l(&[[0.0, 0.52], [0.58, 0.52]]),
-            ],
-            0.58,
-        ),
-        'I' | '1' => (vec![l(&[[0.04, 0.0], [0.04, 1.0]])], 0.08),
-        'J' => (
-            vec![{
-                let mut v = arc(0.22, 0.24, 0.22, 0.24, -0.5, 0.0);
-                v.push([0.44, 1.0]);
-                v
-            }],
-            0.44,
-        ),
-        'K' => (
-            vec![
-                l(&[[0.0, 0.0], [0.0, 1.0]]),
-                l(&[[0.55, 1.0], [0.03, 0.42]]),
-                l(&[[0.20, 0.60], [0.58, 0.0]]),
-            ],
-            0.58,
-        ),
-        'L' => (vec![l(&[[0.0, 1.0], [0.0, 0.0], [0.48, 0.0]])], 0.48),
-        'M' => (
-            vec![l(&[
-                [0.0, 0.0],
-                [0.0, 1.0],
-                [0.36, 0.28],
-                [0.72, 1.0],
-                [0.72, 0.0],
-            ])],
-            0.72,
-        ),
-        'N' => (
-            vec![l(&[[0.0, 0.0], [0.0, 1.0], [0.58, 0.0], [0.58, 1.0]])],
-            0.58,
-        ),
-        'O' | '0' => (
-            vec![
-                arc(0.36, 0.5, 0.36, 0.5, 0.0, 0.5),
-                arc(0.36, 0.5, 0.36, 0.5, 0.5, 1.0),
-            ],
-            0.72,
-        ),
-        'P' => (
-            vec![l(&[[0.0, 0.0], [0.0, 1.0]]), bowl(0.45, 1.0, 0.54)],
-            0.54,
-        ),
-        'R' => (
-            vec![
-                l(&[[0.0, 0.0], [0.0, 1.0]]),
-                bowl(0.47, 1.0, 0.54),
-                l(&[[0.26, 0.47], [0.58, 0.0]]),
-            ],
-            0.58,
-        ),
-        'S' | '5' => (
-            vec![{
-                let mut v = arc(0.27, 0.74, 0.25, 0.26, 0.10, 0.75);
-                v.extend(arc(0.27, 0.26, 0.27, 0.26, 0.25, -0.40).into_iter().skip(1));
-                v
-            }],
-            0.54,
-        ),
-        'T' => (
-            vec![
-                l(&[[0.0, 1.0], [0.60, 1.0]]),
-                l(&[[0.30, 1.0], [0.30, 0.0]]),
-            ],
-            0.60,
-        ),
-        'U' => (
-            vec![{
-                let mut v = vec![[0.0, 1.0]];
-                v.extend(arc(0.29, 0.29, 0.29, 0.29, 0.5, 1.0));
-                v.push([0.58, 1.0]);
-                v
-            }],
-            0.58,
-        ),
-        'V' => (vec![l(&[[0.0, 1.0], [0.33, 0.0], [0.66, 1.0]])], 0.66),
-        'W' => (
-            vec![l(&[
-                [0.0, 1.0],
-                [0.24, 0.0],
-                [0.47, 0.80],
-                [0.70, 0.0],
-                [0.94, 1.0],
-            ])],
-            0.94,
-        ),
-        'Y' => (
-            vec![
-                l(&[[0.0, 1.0], [0.31, 0.46], [0.62, 1.0]]),
-                l(&[[0.31, 0.46], [0.31, 0.0]]),
-            ],
-            0.62,
-        ),
-        '8' => (
-            vec![
-                arc(0.27, 0.74, 0.23, 0.26, 0.0, 0.5),
-                arc(0.27, 0.74, 0.23, 0.26, 0.5, 1.0),
-                arc(0.27, 0.25, 0.27, 0.25, 0.0, 0.5),
-                arc(0.27, 0.25, 0.27, 0.25, 0.5, 1.0),
-            ],
-            0.54,
-        ),
-        '9' => (
-            vec![
-                arc(0.27, 0.70, 0.25, 0.30, 0.0, 0.5),
-                arc(0.27, 0.70, 0.25, 0.30, 0.5, 1.0),
-                l(&[[0.52, 0.70], [0.46, 0.25], [0.16, 0.0]]),
-            ],
-            0.54,
-        ),
-        '&' => (
-            vec![
-                l(&[
-                    [0.64, 0.0],
-                    [0.16, 0.66],
-                    [0.17, 0.90],
-                    [0.30, 1.0],
-                    [0.43, 0.88],
-                    [0.40, 0.68],
-                    [0.08, 0.36],
-                ]),
-                l(&[
-                    [0.08, 0.36],
-                    [0.03, 0.18],
-                    [0.16, 0.0],
-                    [0.38, 0.05],
-                    [0.64, 0.44],
-                ]),
-            ],
-            0.66,
-        ),
-        _ => (Vec::new(), 0.34),
-    }
-}
-
-/// A line of raised letters `tall` high round `mid`, at most `room` wide, standing from `y0`
-/// towards `y1`.
-pub(crate) fn letters(
-    p: &mut Pen,
-    text: &str,
-    mid: P,
-    tall: f32,
-    room: f32,
-    y: [f32; 2],
-    look: (Look, C),
-) {
-    let gap = 0.24;
-    let wide: f32 = text.chars().map(|c| strokes(c).1 + gap).sum::<f32>() - gap;
-    let squeeze = (room / (wide * tall)).min(1.0);
-    let (sx, sz) = (tall * squeeze, tall);
-    let t = 0.080 * tall * squeeze.sqrt();
-    let mut x = mid[0] - wide * sx / 2.0;
-    for ch in text.chars() {
-        let (lines, w) = strokes(ch);
-        for line in lines {
-            let path: Vec<P> = line
-                .iter()
-                .map(|q| [x + q[0] * sx, mid[1] - tall / 2.0 + q[1] * sz])
-                .collect();
-            plate(p, look.0, look.1, &ribbon(&path, t), y[0], y[1]);
-        }
-        x += (w + gap) * sx;
-    }
-}
-
-/// Outline of a stroke `2 t` wide along a line, mitred at its corners.
-fn ribbon(path: &[P], t: f32) -> Vec<P> {
-    let n = path.len();
-    let dir = |i: usize, j: usize| {
-        let d = [path[j][0] - path[i][0], path[j][1] - path[i][1]];
-        let l = d[0].hypot(d[1]).max(1e-9);
-        [d[0] / l, d[1] / l]
-    };
-    let side = |s: f32| -> Vec<P> {
-        (0..n)
-            .map(|i| {
-                let a = dir(i.saturating_sub(1), i.max(1));
-                let b = dir(i.min(n - 2), (i + 1).min(n - 1));
-                let m = [-(a[1] + b[1]), a[0] + b[0]];
-                let l = m[0].hypot(m[1]).max(1e-6);
-                let m = [m[0] / l, m[1] / l];
-                let k = (t / (m[0] * -a[1] + m[1] * a[0]).max(0.45)) * s;
-                [path[i][0] + m[0] * k, path[i][1] + m[1] * k]
-            })
-            .collect()
-    };
-    let mut v = side(-1.0);
-    v.extend(side(1.0).into_iter().rev());
-    v
 }
 
 /// Show window: one sheet of plate glass, and above a bar small prisms that throw daylight to
@@ -364,6 +91,11 @@ pub(crate) fn show_window(p: &mut Pen, x: [f32; 2], z: [f32; 2], sch: &Scheme) {
         [e, 0.004, TRANSOM - 0.045],
         0.0,
     );
+    if e - a > 1.0
+        && let Some(what) = sch.trade
+    {
+        shopsigns::on_glass(p, what, [a, e], [z[0] + 0.07, TRANSOM - 0.045]);
+    }
     // prisms in strips of zinc
     let (z0, z1) = (TRANSOM + 0.045, z[1] - r);
     let nx = ((e - a) / 0.104).round().max(1.0) as usize;
@@ -485,15 +217,15 @@ pub(crate) fn front(b: &Building, s: usize, w: usize, pen: &mut Pen) {
                 [z, -HALF, h[1]],
                 0.0,
             );
-            let number = format!("{}", 100 + b.seed % 40 * 10 + 9 * (o.id.0 % 2));
-            let digits: String = number.chars().filter(|c| "01589".contains(*c)).collect();
-            letters(
+            let number = format!("{}", 100 + b.seed * 6 % 88 + o.id.0 % 2);
+            shopsigns::raised(
                 pen,
-                &digits,
+                &number,
+                Lettering::ALL[(b.seed % 8) as usize],
                 [(a + z) / 2.0, (h[0] + h[1]) / 2.0],
-                0.15,
+                0.17,
                 (z - a) * 0.6,
-                [-HALF - 0.011, -HALF - 0.005],
+                [-HALF - 0.011, -HALF - 0.0065],
                 (Look::Brass, GILT),
             );
             for u in [a, z - 0.03] {
@@ -571,7 +303,7 @@ fn p_foot(p: &mut Pen, x: P, y: f32, foot: f32) {
 }
 
 /// Sides and front of a building, from its lowest storey: left, right, front.
-fn sides(b: &Building) -> (f32, f32, f32) {
+pub(crate) fn sides(b: &Building) -> (f32, f32, f32) {
     let (lo, hi, _) = b.extent();
     (lo[0] as f32, hi[0] as f32, lo[1] as f32)
 }
@@ -592,6 +324,8 @@ pub(crate) fn outside(b: &Building, m: &mut HouseMesh) {
     if b.seed % 3 != 0 {
         awning(b, &mut pen);
     }
+    shopsigns::hanging(b, m);
+    shopsigns::on_wall(b, m);
     arches(b, m, &sch);
     let base = b.roofs[0].base as f32;
     let own = Owner {
@@ -764,13 +498,6 @@ fn ground_front(b: &Building, p: &mut Pen, sch: &Scheme) {
         z,
         [[0.0; 2]; 2],
     );
-    // the sign: a long board in a gilded frame over the shop, a small one over the street door
-    let mid = (BOARD[0] + BOARD[1]) / 2.0 + 0.045;
-    let ground = [
-        [0.028, 0.060, 0.045],
-        [0.115, 0.022, 0.020],
-        [0.024, 0.038, 0.075],
-    ][(b.seed / 5 % 3) as usize];
     let sale = [shop.0.max(x0 + 0.14) + 0.10, shop.1.min(x1 - 0.14) - 0.10];
     let (s0, s1) = (
         if inner == shop.0 {
@@ -784,44 +511,7 @@ fn ground_front(b: &Building, p: &mut Pen, sch: &Scheme) {
             sale[1]
         },
     );
-    let board = [mid - 0.225, mid + 0.225];
-    q.block(
-        Look::Paint,
-        ground,
-        [s0, FACE + 0.030, board[0]],
-        [s1, FACE + 0.054, board[1]],
-        0.003,
-    );
-    for (u, v) in [
-        ([s0, s1], [board[0], board[0] + 0.030]),
-        ([s0, s1], [board[1] - 0.030, board[1]]),
-        ([s0, s0 + 0.030], [board[0] + 0.030, board[1] - 0.030]),
-        ([s1 - 0.030, s1], [board[0] + 0.030, board[1] - 0.030]),
-    ] {
-        q.block(
-            Look::Brass,
-            GILT,
-            [u[0], FACE + 0.012, v[0]],
-            [u[1], FACE + 0.030, v[1]],
-            0.007,
-        );
-    }
-    let what = trade(b).map_or("", Trade::sign);
-    let text = match b.seed % 4 {
-        0 => format!("{} {what}", family(b)),
-        1 => format!("{} & SONS {what}", family(b)),
-        2 => format!("{} BROS {what}", family(b)),
-        _ => what.to_string(),
-    };
-    letters(
-        &mut q,
-        &text,
-        [(s0 + s1) / 2.0, mid],
-        0.25,
-        (s1 - s0) - 0.34,
-        [FACE + 0.006, FACE + 0.030],
-        (Look::Brass, GILT),
-    );
+    shopsigns::board(b, &mut q, [s0, s1], BOARD, FACE);
     // cornice of the shopfront, with a row of dentils, flashed with lead
     let c = 4.17;
     let n = ((z - a) / 0.105).round();
@@ -1458,23 +1148,34 @@ fn cornice(b: &Building, p: &mut Pen, sch: &Scheme) {
     });
     // dark, to be read from across the road
     let dark = (paint, [0.050, 0.030, 0.026]);
-    letters(
+    // each founder had the name cut in his own taste
+    let cut = [
+        Lettering::Egyptian,
+        Lettering::Latin,
+        Lettering::Tuscan,
+        Lettering::Roman,
+    ][(b.seed % 4) as usize];
+    let depth = [y1 - 0.022, y1 + 0.002];
+    let room = half * 1.62;
+    shopsigns::raised(
         &mut q,
         family(b),
+        cut,
         [c, base + 0.50],
-        0.20,
-        half * 1.70,
-        [y1 - 0.022, y1 + 0.002],
+        0.21,
+        room,
+        depth,
         dark,
     );
     let year = ["1889", "1890", "1895", "1898"][(b.seed / 3 % 4) as usize];
-    letters(
+    shopsigns::raised(
         &mut q,
         year,
+        cut,
         [c, base + 0.80],
-        0.17,
-        half * 0.75,
-        [y1 - 0.022, y1 + 0.002],
+        0.16,
+        half * 0.70,
+        depth,
         dark,
     );
     // urns over the end brackets

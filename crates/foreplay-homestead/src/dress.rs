@@ -47,11 +47,30 @@ impl Default for DressOptions {
     }
 }
 
+/// An old house has sunk at one end and leans a little: one to three centimetres over its size.
+/// Straight things stay straight, so what lies flat on a board still does.
+fn settle(b: &Building, m: &mut HouseMesh) {
+    let k = |s: i32| crate::look::hash(s, 7, 3, b.seed as u32 ^ 0x0d1d) * 2.0 - 1.0;
+    let (lo, hi, _) = b.extent();
+    let (x, y) = ((lo[0] + hi[0]) as f32 / 2.0, lo[1] as f32);
+    let (tip, back) = (0.0042 * k(1), 0.0020 * k(2));
+    let lean = Vec3::new(0.0038 * k(3), 0.0030 * k(4), 0.0);
+    let shift = |p: &mut Vec3| {
+        *p += Vec3::Z * ((p.x - x) * tip + (p.y - y) * back) + lean * p.z.max(0.0);
+    };
+    m.positions.iter_mut().for_each(shift);
+    for s in &mut m.stains {
+        shift(&mut s.a);
+        shift(&mut s.b);
+    }
+}
+
 /// Draws the whole building. Z up, metres, the ground outside at 0.
 #[must_use]
 pub fn dress(b: &Building, options: &DressOptions) -> HouseMesh {
     let mut m = HouseMesh {
         age: options.age,
+        by_hand: masonry::by_hand(b),
         ..HouseMesh::default()
     };
     rough(b, options, &mut m);
@@ -78,6 +97,9 @@ pub fn dress(b: &Building, options: &DressOptions) -> HouseMesh {
         }
     }
     outside(b, &mut m);
+    if b.era == Era::Victorian {
+        settle(b, &mut m);
+    }
     if options.yard {
         yard::yard(b, options.grass, &mut m);
     }

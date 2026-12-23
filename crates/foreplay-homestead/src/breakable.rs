@@ -113,6 +113,7 @@ fn plain(p: &Part) -> (Look, [f32; 3]) {
 pub fn skin(b: &Building, options: &DressOptions) -> Skin {
     let mut m = HouseMesh {
         age: options.age,
+        by_hand: masonry::by_hand(b),
         ..HouseMesh::default()
     };
     for s in 0..b.storeys.len() {
