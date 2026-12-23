@@ -18,6 +18,7 @@ const CODE: [&str; 13] = [
     include_str!("../works.rs"),
     include_str!("../wedge.rs"),
     include_str!("../outfit.rs"),
+    include_str!("../farm.rs"),
     include_str!("../vehicle.rs"),
     include_str!("../solver.rs"),
     include_str!("../deck.rs"),
