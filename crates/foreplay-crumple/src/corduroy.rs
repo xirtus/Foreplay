@@ -524,14 +524,14 @@ fn shell(b: &mut Bench) {
     let hot = metal(2.6e8, 4.1e8, 0.55);
     b.stage = 0;
     // an open channel, dropped in the middle and humped over the rear axle
-    let rail = path(&[c(0.115, 0.405, 0.600), c(0.45, 0.405, 0.625), c(0.85, 0.405, 0.635), c(1.25, 0.410, 0.590), c(1.65, 0.420, 0.535), c(2.60, 0.430, 0.530), c(3.05, 0.440, 0.575), c(3.45, 0.450, 0.690), c(3.83, 0.450, 0.655 + 0.045), c(4.25, 0.450, 0.655), c(4.785, 0.450, 0.655)], 0.025);
+    let rail = path(&[c(0.085, 0.405, 0.575), c(0.45, 0.405, 0.592), c(0.85, 0.405, 0.598), c(1.25, 0.410, 0.578), c(1.65, 0.420, 0.545), c(2.60, 0.430, 0.530), c(3.05, 0.440, 0.575), c(3.45, 0.450, 0.690), c(3.83, 0.450, 0.655 + 0.045), c(4.25, 0.450, 0.655), c(4.785, 0.450, 0.655)], 0.025);
     b.sheet("frame rail ~", Mesh::sweep(&rail, &[[-0.064, -0.072], [-0.030, -0.073], [-0.006, -0.073], [0.0, -0.067], [0.0, -0.034], [0.0, 0.0], [0.0, 0.034], [0.0, 0.067], [-0.006, 0.073], [-0.030, 0.073], [-0.064, 0.072]].map(|p| Vec2::new(-p[0], p[1])), false, false, |_| Vec3::Y, |_| 1.0), Finish::Under, 4.2, 58.0, &hot);
-    for (n, x, z, w, h, mm, kg) in [("front crossmember", 0.170, 0.610, 0.050, 0.030, 4.0, 9.0), ("engine crossmember", 1.020, 0.600, 0.085, 0.032, 4.5, 15.0), ("gearbox crossmember", 1.840, 0.500, 0.055, 0.022, 4.0, 9.0), ("axle crossmember", 3.560, 0.700, 0.055, 0.030, 4.0, 8.0), ("tail crossmember", 4.700, 0.655, 0.050, 0.030, 3.5, 7.0)] {
+    for (n, x, z, w, h, mm, kg) in [("front crossmember", 0.170, 0.580, 0.050, 0.030, 4.0, 9.0), ("engine crossmember", 1.020, 0.585, 0.085, 0.032, 4.5, 15.0), ("gearbox crossmember", 1.840, 0.500, 0.055, 0.022, 4.0, 9.0), ("axle crossmember", 3.560, 0.700, 0.055, 0.030, 4.0, 8.0), ("tail crossmember", 4.700, 0.655, 0.050, 0.030, 3.5, 7.0)] {
         // the one under the engine dips below its sump
         let dip = if n == "engine crossmember" { 0.095 } else { 0.0 };
         b.sheet(n, beam(&[c(x, -0.400, z), c(x, -0.27, z - dip), c(x, 0.0, z - dip), c(x, 0.27, z - dip), c(x, 0.400, z)], w, h), Finish::Under, mm, kg, &hot);
     }
-    b.sheet("front bumper bracket ~", Mesh::sweep(&path(&[c(0.022, 0.405, 0.560), c(0.12, 0.405, 0.575), c(0.27, 0.405, 0.605)], 0.02), &[[-0.004, -0.045], [0.004, -0.045], [0.004, 0.045], [-0.004, 0.045]].map(Vec2::from), true, false, |_| Vec3::Y, |_| 1.0), Finish::Under, 5.0, 3.5, &hot);
+    b.sheet("front bumper bracket ~", Mesh::sweep(&path(&[c(0.022, 0.405, 0.560), c(0.12, 0.405, 0.566), c(0.27, 0.405, 0.584)], 0.02), &[[-0.004, -0.045], [0.004, -0.045], [0.004, 0.045], [-0.004, 0.045]].map(Vec2::from), true, false, |_| Vec3::Y, |_| 1.0), Finish::Under, 5.0, 3.5, &hot);
     b.sheet("rear bumper bracket ~", Mesh::sweep(&path(&[c(4.68, 0.450, 0.650), c(4.82, 0.450, 0.615), c(4.965, 0.450, 0.595)], 0.02), &[[-0.004, -0.045], [0.004, -0.045], [0.004, 0.045], [-0.004, 0.045]].map(Vec2::from), true, false, |_| Vec3::Y, |_| 1.0), Finish::Under, 5.0, 3.5, &hot);
     b.stage = 3;
     let hump = |x: f32, y: f32| (0.150 - 0.06 * ease(1.5, 2.5, x)) * ease(0.24, 0.13, y.abs());
@@ -651,7 +651,7 @@ fn works(b: &mut Bench) {
     b.lump("transfer case", boxed(at(1.165, -0.10, 0.715), [0.190, 0.115, 0.085], 0.05).with(&turned(at(1.05, -0.27, 0.675), Vec3::Z, &[[0.0, 0.0], [0.0, 0.075], [0.08, 0.05], [0.10, 0.0]], 28)).with(&turned(at(1.24, 0.0, 0.770), -Vec3::Z, &[[0.0, 0.0], [0.0, 0.070], [0.12, 0.050], [0.14, 0.0]], 28)), Finish::Alloy, 36.0, "engine");
     b.inner("rear prop shaft", rod(at(1.37, 0.0, 0.765), k + Vec3::new(0.0, 0.0, 0.25), 0.038), Finish::Under, 10.0, "rear axle");
     b.inner("front prop shaft", rod(at(0.95, -0.27, 0.675), f + Vec3::new(-0.27, 0.01, -0.25), 0.026), Finish::Under, 8.0, "front axle");
-    b.lump("steering box", boxed(c(0.62, 0.335, 0.655), [0.050, 0.075, 0.10], 0.02).with(&rod(c(0.66, 0.34, 0.60), c(0.60, 0.33, 0.44), 0.016)), Finish::Iron, 16.0, "steering box");
+    b.lump("steering box", boxed(c(0.62, 0.335, 0.625), [0.050, 0.075, 0.10], 0.02).with(&rod(c(0.66, 0.34, 0.60), c(0.60, 0.33, 0.44), 0.016)), Finish::Iron, 16.0, "steering box");
     let mut fins = boxed(c(0.425, 0.0, 0.845), [0.330, 0.195, 0.022], 0.006);
     for i in 0..56 {
         fins.add(&boxed(c(0.425, 0.0, 0.665 + 0.0066 * i as f32), [0.325, 0.0006, 0.029], 0.0003));
@@ -756,12 +756,12 @@ fn joints(b: &mut Bench) {
     for (y, z) in [(0.76, 1.08), (0.76, 0.75)] {
         b.bolt("radiator support", "front wing ~", c(0.40, y, z), 9.0);
     }
-    b.bolt("radiator support", "frame rail ~", c(0.40, 0.42, 0.655), 14.0);
+    b.bolt("radiator support", "frame rail ~", c(0.40, 0.42, 0.635), 14.0);
     b.bolt("radiator support", "grille", c(0.30, 0.45, 1.05), 4.0);
     b.bolt("radiator support", "grille", c(0.30, 0.45, 0.78), 4.0);
-    for z in [0.585, 0.625] {
+    for z in [0.565, 0.600] {
         b.bolt("front bumper bracket ~", "frame rail ~", c(0.21, 0.405, z), 26.0);
-        b.bolt("rear bumper bracket ~", "frame rail ~", c(4.73, 0.450, z + 0.045), 26.0);
+        b.bolt("rear bumper bracket ~", "frame rail ~", c(4.73, 0.450, z + 0.070), 26.0);
     }
     for z in [0.53, 0.59] {
         b.bolt("front bumper bracket ~", "front bumper", c(0.020, 0.405, z), 20.0);
@@ -777,8 +777,8 @@ fn joints(b: &mut Bench) {
     }
     b.bolt("door ~", "lock post ~", c(2.590, 0.935, 1.00), 11.0);
     // cab and bed each on their own mounts
-    for x in [1.62, 2.68] {
-        b.bolt("cab floor", "frame rail ~", c(x, 0.45, 0.62), 22.0);
+    for x in [1.62, 2.14, 2.68] {
+        b.bolt("cab floor", "frame rail ~", c(x, 0.45, 0.62), 30.0);
     }
     for (i, x) in [2.90, 3.30, 3.83, 4.34, 4.74].into_iter().enumerate() {
         b.bolt(&format!("bed sill {}", i + 1), "frame rail ~", c(x, 0.45, 0.72), 16.0);
@@ -788,11 +788,11 @@ fn joints(b: &mut Bench) {
     // engine, axles, and what hangs below
     b.bolt("engine block", "engine crossmember", c(1.00, 0.20, 0.60), 20.0);
     b.bolt_once("transfer case", "gearbox crossmember", c(1.86, 0.0, 0.53), 16.0);
-    for (n, x, z) in [("front leaf spring ~", 0.27, 0.560), ("front leaf spring ~", 1.42, 0.540), ("rear leaf spring ~", 3.18, 0.560), ("rear leaf spring ~", 4.48, 0.560)] {
+    for (n, x, z) in [("front leaf spring ~", 0.27, 0.530), ("front leaf spring ~", 1.42, 0.520), ("rear leaf spring ~", 3.18, 0.560), ("rear leaf spring ~", 4.48, 0.560)] {
         b.bolt(n, "frame rail ~", c(x, 0.42, z), 34.0);
     }
     for x in [0.56, 0.68] {
-        b.bolt_once("steering box", "frame rail left", c(x, 0.385, 0.655), 14.0);
+        b.bolt_once("steering box", "frame rail left", c(x, 0.385, 0.620), 14.0);
     }
     b.bolt("radiator", "radiator support", c(0.41, 0.37, 0.98), 6.0);
     b.bolt("radiator", "radiator support", c(0.41, 0.37, 0.70), 6.0);
