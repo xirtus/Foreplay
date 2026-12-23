@@ -6,6 +6,7 @@
 
 use crate::chassis::Mid;
 use crate::damask::{self, Exhaust};
+use crate::damask_cabin;
 use crate::kit::{Bench, Car, Finish, Piece, boxed, laminated, toughened, turned};
 use crate::rig::Fix;
 use crate::shape::{Mesh, ease, path};
@@ -512,7 +513,7 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     let m = Mid { form: FORM, ends: [0.250, 4.020], ..damask::chassis() };
     damask::frame(&mut b, &m);
     damask::works(&mut b, &m, &Exhaust { silencer: [4.020, 0.352], tip: [[4.030, 0.440, 0.345], [4.140, 0.535, 0.338], [4.262, 0.585, 0.322]] });
-    damask::inside(&mut b, &m);
+    damask_cabin::inside(&mut b, &m);
     panels(&mut b);
     damask::joints(&mut b, &FORM, &[
         ("front lower fascia", "front bumper"), ("front lower fascia", "front valance"), ("rear lower fascia", "rear bumper"), ("rear lower fascia", "rear valance"),
