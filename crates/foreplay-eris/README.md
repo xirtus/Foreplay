@@ -64,6 +64,16 @@ Day 34 Sat 22:18  Rosa Fenn went for Noor Okoro at 44 Mercy Street.
 
 No line of that is written in advance. Each comes from somebody's needs, purse, temper and memory.
 
+## The accident hunter
+
+`hunt` lives through many towns and picks the strangest chains that nobody wrote: at least four areas of life, joined by links that hardly ever happen. It also lists the areas that never touch, which is where a new rule would do the most.
+
+```sh
+cargo run --release -p foreplay-eris --bin accidents -- --towns 24 --days 120 --seen seen.txt
+```
+
+With `--seen`, a chain through the same areas in the same order is shown only once. A new kind of event needs an area in `Area::of`; a test names the ones without.
+
 ## In a game
 
 ```rust
@@ -215,12 +225,51 @@ rely on.
 - **Company.** A friend comes along with the player for a few hours
   (`Do::Along`, `World::with_player`) if they like and trust them.
 
+### What people hold dear, and what they belong to
+
+`living::circles`.
+
+- **Values.** Everybody cares more or less for family, money, the law, faith, work
+  and freedom. Children take after their parents, friends grow alike, and what
+  happens to people moves it. Too far apart, they quarrel over it.
+- **Clubs and faiths.** Friends start clubs that meet once a week. Two faiths,
+  both made up, meet on Sundays, ease people's minds and give to the poorest.
+- **Guilds.** Unhappy workers join up, ask for a raise, and strike if they get none.
+- **Gangs.** Dishonest friends make shops pay to be left alone. Whoever will not
+  pay loses the windows.
+- **Secrets.** Culprits confide in somebody they trust, who may keep it, tell it,
+  sell it, or go to the police. Some officers take bribes.
+- **The town.** One feast in every season, and once a year a vote for mayor.
+  What the mayor cares for changes how strict the police are and where the
+  town's money goes.
+
+The player can join (`Do::Join`), vote (`Do::Vote`) and stand (`Do::Run`).
+
 The player has the same: `Do::PayBack`, `Do::Sorry`, `Do::Listen`, `Do::Invite`, and
 `Act::Meet` when somebody waits.
 
 ```
 cargo run --release -p foreplay-eris --example trust -- 7 60    # seed, days
 ```
+
+## A million people
+
+`living::pack`.
+
+- `World::pack` writes one being into a few hundred bytes and `World::unpack` brings
+  it back. A share takes one byte, and only what is unusual about somebody is
+  written at all.
+- With `Rules::keeps` set to some days, the book lets go of small events older than
+  that. What matters for good stays, and so does what somebody still remembers.
+  Nobody behaves differently for it. Events keep their numbers, and a forgotten one
+  reads as `What::Nothing`.
+- `tests/pack.rs` fails when a person and their share of the history take more than
+  1,000 bytes after 300 days. A new feature is written down only for those it
+  happens to.
+- Every decision has its own dice (`World::own_dice`), so one small change alters
+  what follows from it and nothing else.
+
+A running `World` still holds everybody unpacked.
 
 ## Buildings, rents and owners
 

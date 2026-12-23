@@ -19,6 +19,7 @@
 pub mod cast;
 pub mod cradle;
 pub mod drives;
+pub mod hunt;
 pub mod inner;
 pub mod living;
 

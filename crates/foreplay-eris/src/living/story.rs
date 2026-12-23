@@ -169,9 +169,193 @@ pub enum What {
     LeftOut,
     CameAlong,
     NoCompany,
+    FoundFaith,
+    LostFaith,
+    /// Started a circle (`n`).
+    Founded,
+    Joined,
+    LeftCircle,
+    Disbanded,
+    /// What a faith gave to somebody poor.
+    Alms,
+    RaiseWon,
+    Strike,
+    StrikeLost,
+    /// Took money from a shop for leaving it alone.
+    Extorted,
+    Smashed,
+    Bribed,
+    Confided,
+    /// Told what was told in trust.
+    Betrayed,
+    Blackmailed,
+    WouldNotPay,
+    /// Brought it out into the open.
+    Exposed,
+    Runs,
+    Elected,
+    Feast,
 }
 
 impl What {
+    pub const ALL: [Self; 152] = {
+        use What::*;
+        [
+            Nothing,
+            CameToTown,
+            Hired,
+            RefusedFull,
+            RefusedSkill,
+            RefusedRecord,
+            RefusedDislike,
+            Fired,
+            LaidOff,
+            Reopened,
+            MissedWork,
+            Evicted,
+            RentCovered,
+            FoundHome,
+            TookIn,
+            WentHungry,
+            Gave,
+            Lent,
+            PaidBack,
+            WouldNotLend,
+            ToldOfWork,
+            Friends,
+            FellOut,
+            Fought,
+            MadePeace,
+            Mugged,
+            FoughtOffMugger,
+            Stole,
+            StoleLetGo,
+            Burgled,
+            CaughtBurglar,
+            ToldPolice,
+            FoundOut,
+            Arrested,
+            Ran,
+            CaseCold,
+            Released,
+            Drunk,
+            Crashed,
+            CrashedAlone,
+            HitAnimal,
+            Helped,
+            LeftLying,
+            Treated,
+            Recovered,
+            FellIll,
+            Died,
+            SoldCar,
+            BoughtCar,
+            ShopShut,
+            Fish,
+            MetAtWater,
+            Mauled,
+            Killed,
+            Escaped,
+            Scavenged,
+            Born,
+            Wandered,
+            TookHen,
+            ChasedOff,
+            Bins,
+            Starved,
+            DroveOff,
+            WentRound,
+            ToldWrong,
+            Staged,
+            Bonded,
+            StoodGround,
+            Clashed,
+            CaughtFish,
+            CaughtMice,
+            FishedOut,
+            Restocked,
+            DiedOut,
+            CameBack,
+            FoodDear,
+            FoodCheap,
+            PaysMore,
+            FellInLove,
+            TurnedDown,
+            Dating,
+            FirstKiss,
+            StoodUp,
+            Argued,
+            MadeUp,
+            BrokeUp,
+            MovedIn,
+            Married,
+            Expecting,
+            ChildBorn,
+            GrewUp,
+            Buried,
+            Inherited,
+            Adopted,
+            RentRaised,
+            BoughtHouse,
+            BoughtToLet,
+            Foreclosed,
+            WentUnder,
+            CameToStudy,
+            Graduated,
+            LeftTown,
+            Quit,
+            TookStudio,
+            Finished,
+            GaveUp,
+            NotYet,
+            Promised,
+            KeptWord,
+            BrokeWord,
+            Flirted,
+            Jealous,
+            Apologised,
+            Comforted,
+            Snapped,
+            Changed,
+            Relived,
+            Hooked,
+            SworeOff,
+            Relapsed,
+            CameOff,
+            WonBig,
+            LostBig,
+            Injured,
+            Maimed,
+            Invited,
+            Partied,
+            NobodyCame,
+            LeftOut,
+            CameAlong,
+            NoCompany,
+            FoundFaith,
+            LostFaith,
+            Founded,
+            Joined,
+            LeftCircle,
+            Disbanded,
+            Alms,
+            RaiseWon,
+            Strike,
+            StrikeLost,
+            Extorted,
+            Smashed,
+            Bribed,
+            Confided,
+            Betrayed,
+            Blackmailed,
+            WouldNotPay,
+            Exposed,
+            Runs,
+            Elected,
+            Feast,
+        ]
+    };
+
     /// Who is judged for it by those who see it or hear of it, and how good (1)
     /// or bad (-1) it looks. Most things are nobody else's business.
     pub fn judged(self, who: Id, other: Option<Id>) -> Option<(Id, f32)> {
@@ -182,6 +366,9 @@ impl What {
             PaidBack => 0.25,
             WouldNotLend => -0.15,
             Comforted => 0.3,
+            Alms => 0.5,
+            Betrayed => -0.4,
+            Smashed => -0.8,
             BrokeWord => -0.25,
             Flirted => -0.35,
             Drunk => -0.2,
@@ -230,6 +417,20 @@ impl What {
             NotYet => (0.0, -0.4),
             KeptWord => (0.35, 0.35),
             Hooked => (-0.3, 0.0),
+            FoundFaith | Founded => (0.5, 0.0),
+            LostFaith => (-0.4, 0.0),
+            Joined => (0.3, 0.0),
+            Alms => (0.2, 0.5),
+            RaiseWon => (0.6, 0.0),
+            StrikeLost => (-0.5, 0.2),
+            Extorted => (0.0, -0.6),
+            Smashed => (0.0, -0.8),
+            Confided => (0.3, 0.0),
+            Betrayed => (0.0, -0.8),
+            Blackmailed => (0.0, -0.7),
+            Exposed => (0.0, -0.7),
+            Elected => (0.9, -0.5),
+            Feast => (0.4, 0.0),
             SworeOff => (0.2, 0.0),
             Relapsed => (-0.6, 0.0),
             CameOff => (0.8, 0.0),
@@ -284,7 +485,11 @@ impl What {
             RentRaised | BoughtToLet | CameToStudy | Graduated | LeftTown | Quit | NotYet => 2.0,
             TookStudio | GaveUp => 3.0,
             Promised | Invited | NoCompany => 0.5,
-            CameAlong => 1.0,
+            CameAlong | Joined | LeftCircle => 1.0,
+            Confided | Alms | Runs => 1.5,
+            FoundFaith | LostFaith | Founded | Disbanded | WouldNotPay => 3.0,
+            RaiseWon | Strike | StrikeLost | Feast | Bribed | Betrayed | Blackmailed => 4.0,
+            Extorted | Smashed | Exposed | Elected => 5.0,
             WonBig | LostBig | Partied | LeftOut => 2.0,
             Injured | Maimed | Hooked | SworeOff | Relapsed | NobodyCame => 3.0,
             CameOff => 4.0,
@@ -307,7 +512,7 @@ impl What {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Event {
     pub when: Time,
     pub what: What,
@@ -319,16 +524,125 @@ pub struct Event {
     pub n: i64,
 }
 
+/// All events that are still known. An event keeps its number for good, also when
+/// others around it have been forgotten; `events[n]` of a forgotten one is
+/// [`What::Nothing`].
 #[derive(Clone, Debug)]
-pub struct Chronicle {
-    pub events: Vec<Event>,
+pub struct Events {
+    /// The first stands for "no event".
+    list: Vec<Event>,
+    /// The number of each, once some are gone. Empty while none are.
+    ids: Vec<EventId>,
+    next: EventId,
 }
 
-impl Default for Chronicle {
+impl Events {
+    fn at(&self, id: usize) -> Option<usize> {
+        if self.ids.is_empty() {
+            (id < self.list.len()).then_some(id)
+        } else {
+            self.ids.binary_search(&(id as EventId)).ok()
+        }
+    }
+
+    /// Adds an event under its number, which is above all others.
+    pub(crate) fn put(&mut self, id: EventId, e: Event) {
+        if self.ids.is_empty() && id as usize != self.list.len() {
+            self.ids = (0..self.list.len() as EventId).collect();
+        }
+        if !self.ids.is_empty() {
+            self.ids.push(id);
+        }
+        self.list.push(e);
+        self.next = id + 1;
+    }
+
+    /// The number the next event gets. Some below it may be forgotten.
+    pub fn len(&self) -> usize {
+        self.next as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.next <= 1
+    }
+
+    /// How many are still known.
+    pub fn known(&self) -> usize {
+        self.list.len() - 1
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, Event> {
+        self.list.iter()
+    }
+
+    /// With their numbers, oldest first.
+    pub fn numbered(&self) -> impl DoubleEndedIterator<Item = (EventId, &Event)> {
+        (1..self.list.len()).map(|i| (self.ids.get(i).map_or(i as EventId, |&n| n), &self.list[i]))
+    }
+
+    /// Drops what `keep` does not hold on to. What follows from a dropped event
+    /// then follows from the last kept one before it.
+    pub fn forget(&mut self, keep: impl Fn(EventId, &Event) -> bool) {
+        let n = self.list.len();
+        let ids: Vec<EventId> = (0..n)
+            .map(|i| self.ids.get(i).map_or(i as EventId, |&n| n))
+            .collect();
+        // For each event the one that stands for it from now on.
+        let mut stands: Vec<EventId> = Vec::with_capacity(n);
+        let (mut list, mut kept) = (Vec::new(), Vec::new());
+        for (i, e) in self.list.iter().enumerate() {
+            let cause = ids[..i].binary_search(&e.cause).map_or(0, |c| stands[c]);
+            if i == 0 || keep(ids[i], e) {
+                stands.push(ids[i]);
+                kept.push(ids[i]);
+                list.push(Event { cause, ..*e });
+            } else {
+                stands.push(cause);
+            }
+        }
+        (self.list, self.ids) = (list, kept);
+    }
+}
+
+impl std::ops::Index<usize> for Events {
+    type Output = Event;
+
+    fn index(&self, id: usize) -> &Event {
+        &self.list[self.at(id).unwrap_or(0)]
+    }
+}
+
+/// `events[1..]` is every event that is still known.
+impl std::ops::Index<std::ops::RangeFrom<usize>> for Events {
+    type Output = [Event];
+
+    fn index(&self, from: std::ops::RangeFrom<usize>) -> &[Event] {
+        let start = match self.ids.is_empty() {
+            true => from.start,
+            false => self.ids.partition_point(|&i| (i as usize) < from.start),
+        };
+        &self.list[start..]
+    }
+}
+
+impl<'a> IntoIterator for &'a Events {
+    type Item = &'a Event;
+    type IntoIter = std::slice::Iter<'a, Event>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Chronicle {
+    pub events: Events,
+}
+
+impl Default for Events {
     fn default() -> Self {
-        // Event 0 stands for "no event".
         Self {
-            events: vec![Event {
+            list: vec![Event {
                 when: 0,
                 what: What::Nothing,
                 who: 0,
@@ -337,14 +651,21 @@ impl Default for Chronicle {
                 cause: 0,
                 n: 0,
             }],
+            ids: Vec::new(),
+            next: 1,
         }
     }
 }
 
 impl Chronicle {
-    pub fn add(&mut self, e: Event) -> EventId {
-        self.events.push(e);
-        self.events.len() as EventId - 1
+    pub fn add(&mut self, mut e: Event) -> EventId {
+        // Nobody knows any more what led to it.
+        if self.events.at(e.cause as usize).is_none() {
+            e.cause = 0;
+        }
+        let id = self.events.next;
+        self.events.put(id, e);
+        id
     }
 
     /// The event and everything that led to it, oldest first.
@@ -361,26 +682,21 @@ impl Chronicle {
 
     pub fn of(&self, who: Id) -> impl Iterator<Item = EventId> + '_ {
         self.events
-            .iter()
-            .enumerate()
-            .skip(1)
+            .numbered()
             .filter(move |(_, e)| e.who == who || e.other == Some(who))
-            .map(|(i, _)| i as EventId)
+            .map(|(i, _)| i)
     }
 
     /// The best stories so far: long chains, with weight, variety and more than one person.
     pub fn stories(&self, most: usize) -> Vec<Vec<EventId>> {
-        let n = self.events.len();
-        let mut has_child = vec![false; n];
-        for e in &self.events[1..] {
-            has_child[e.cause as usize] = true;
-        }
+        let led_on: std::collections::HashSet<EventId> =
+            self.events.iter().map(|e| e.cause).collect();
         let mut found: Vec<(f32, Vec<EventId>)> = Vec::new();
-        for (id, &led_on) in has_child.iter().enumerate().skip(1) {
-            if led_on {
+        for (id, _) in self.events.numbered() {
+            if led_on.contains(&id) {
                 continue;
             }
-            let chain = self.back(id as EventId);
+            let chain = self.back(id);
             if chain.len() < 3 {
                 continue;
             }

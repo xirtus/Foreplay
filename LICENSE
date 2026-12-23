@@ -14,8 +14,9 @@ crate. This top-level file is a scope map; it does not replace those notices.
   crates whose manifests declare `MPL-2.0`.
 - **GPL-3.0-only (studio, tooling and verification crates):**
   `foreplay-editor`, `foreplay-threejs`, `foreplay-harness`, `foreplay-atlas`,
-  `foreplay-porthost`, `foreplay-export`, `foreplay-verifier`, and the other
-  crates whose manifests declare `GPL-3.0-only`.
+  `foreplay-porthost`, `foreplay-export`, `foreplay-verifier`,
+  `foreplay-physiology`, and the other crates whose manifests declare
+  `GPL-3.0-only`.
 
 The full MPL 2.0 text is in [`LICENSES/MPL-2.0.txt`](LICENSES/MPL-2.0.txt). The
 GNU GPL version 3 text is in

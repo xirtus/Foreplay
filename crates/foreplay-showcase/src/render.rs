@@ -43,6 +43,16 @@ pub struct View {
     pub exposure: f32,
 }
 
+/// Name of the view from a driver's own eyes.
+pub const AT_THE_WHEEL: &str = "at the wheel";
+
+impl View {
+    /// Nothing nearer than this is drawn (m). The driver's own arms are.
+    fn near(&self) -> f32 {
+        if self.name == AT_THE_WHEEL { 0.05 } else { NEAR }
+    }
+}
+
 // ============================================================================
 // [alive] time of day, weather, wet surfaces, night lights, ground marks.
 // Owned by the play/weather* worker. The sky / cloud / sea shading reads
@@ -668,6 +678,9 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
     };
     format!("{common}\n{cas}\n{body}")
 }
+
+/// One-off meshes share a buffer up to this many vertices in a frame; beyond it each gets its own.
+const STREAM_VERTICES: usize = 1 << 19;
 
 fn upload_mesh(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
     let verts: &[Vertex] = if m.vertices.is_empty() { &[Vertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], uv: [0.0; 2], color: [0.0; 4], mat: 0, aux: 0.0, wind: 0.0, ao: 0.0 }] } else { &m.vertices };
@@ -1650,7 +1663,7 @@ impl Renderer {
                     target: view.target,
                     fov_deg: frame.view.fov_deg,
                     aspect: iw as f32 / ih as f32,
-                    near: NEAR,
+                    near: view.near(),
                     depth: &depth.v_depth,
                     out: target.view,
                     format: target.format,
@@ -1713,7 +1726,8 @@ impl Renderer {
                 e.streak = 1;
             }
             e.last = frame;
-            if e.gpu.is_none() && e.streak >= 2 {
+            // a whole model coming into view at once would swell the stream buffers for good
+            if e.gpu.is_none() && (e.streak >= 2 || sv.len() + d.mesh.vertices.len() > STREAM_VERTICES) {
                 e.gpu = Some(upload_mesh(&self.device, &d.mesh, "dyn mesh"));
                 c.uploads += 1;
             }
@@ -1733,7 +1747,7 @@ impl Renderer {
             inst.push(InstanceRaw::from_mat(d.model, [1.0; 3], tex.map_or(0.0, |k| textured[k].wet.clamp(0.0, 1.0))));
         }
         // evict: streamed one-offs after a frame, cached meshes after ~2 s unseen
-        c.meshes.retain(|_, e| if e.gpu.is_some() { e.last + 240 > frame } else { e.last + 2 > frame });
+        c.meshes.retain(|_, e| if e.gpu.is_some() && e.streak >= 2 { e.last + 240 > frame } else { e.last + 2 > frame });
         let dev = &self.device;
         let q = &self.queue;
         let grow = |slot: &mut Option<(wgpu::Buffer, u64)>, bytes: &[u8], usage: wgpu::BufferUsages, label: &str| {
@@ -2023,7 +2037,7 @@ impl Renderer {
 
         // ---- camera
         let aspect = iw as f32 / ih as f32;
-        let near = NEAR;
+        let near = view.near();
         let proj = Mat4::perspective_infinite_reverse_rh(view.fov_deg.to_radians(), aspect, near);
         let viewm = Mat4::look_at_rh(view.eye, view.target, Vec3::Y);
         let vp = proj * viewm;

@@ -6,6 +6,7 @@
 //! [`World::choose`] does it. Whatever others want of the player waits in
 //! [`World::asked`] for an answer.
 
+use crate::living::circles::Value;
 use crate::living::estate::Owner;
 use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
@@ -25,6 +26,12 @@ pub enum Do {
     /// Ask a friend to come along for a few hours, or say goodbye to them.
     Along(Id),
     PartWays,
+    /// Become one of a circle (see `World::circles`), or leave it.
+    Join(u32),
+    Leave(u32),
+    /// Vote for this one, or stand for mayor oneself, for something.
+    Vote(Id),
+    Run(Value),
     /// Ask everybody you like to your home tomorrow evening.
     Invite,
     /// Say sorry to somebody.
@@ -169,6 +176,9 @@ impl World {
         if let Some(f) = self.funerals.iter().find(|f| f.place == at) {
             add(now + HOUR > f.at, Act::Mourn(f.who), HOUR);
         }
+        if let Some((i, _, _)) = self.gathering(id).filter(|g| g.1.place == at) {
+            add(true, Act::Circle(i), 2 * HOUR);
+        }
         if let Some(x) = self.party_for(id).filter(|x| x.place == at) {
             add(true, Act::Party(x.host), 3 * HOUR);
         }
@@ -303,6 +313,16 @@ impl World {
             }
             out.push(Do::BreakUp);
         }
+        out.extend(self.open_circles(id, at).into_iter().map(Do::Join));
+        out.extend(p.circles.iter().map(|&c| Do::Leave(c)));
+        if let Some(r) = self.races.get(town as usize).and_then(|r| r.as_ref()) {
+            let others = r.runners.iter().filter(|x| Some(x.who) != r.mine);
+            out.extend(others.map(|x| Do::Vote(x.who)));
+            let known = p.ties.iter().filter(|t| t.friends).count() >= 3;
+            if known && p.record == 0 && !r.runners.iter().any(|x| x.who == id) {
+                out.extend(Value::ALL.map(Do::Run));
+            }
+        }
         if self.along.is_some() {
             out.push(Do::PartWays);
         }
@@ -348,6 +368,15 @@ impl World {
                     self.part(goes, stays, at, 9, why);
                 }
             }
+            Do::Join(c) => self.join_circle(id, c, None, at),
+            Do::Leave(c) => self.leave_circle(id, c),
+            Do::Vote(o) => {
+                let town = self.beings[id as usize].town as usize;
+                if let Some(r) = &mut self.races[town] {
+                    r.mine = Some(o);
+                }
+            }
+            Do::Run(v) => self.player_runs(id, v),
             Do::Along(o) => self.ask_along(id, o, at),
             Do::PartWays => self.part_ways(),
             Do::Invite => {
@@ -473,6 +502,10 @@ impl World {
             Do::Talk(o) => format!("Talk to {}", name(o)),
             Do::Ask(o, w) => format!("Ask {}", ask(name(o), w)),
             Do::BreakUp => "Break up".into(),
+            Do::Join(c) => format!("Join {}", self.circles[c as usize].name),
+            Do::Leave(c) => format!("Leave {}", self.circles[c as usize].name),
+            Do::Vote(o) => format!("Vote for {}", name(o)),
+            Do::Run(v) => format!("Stand for mayor, for {}", v.name()),
             Do::Along(o) => format!("Ask {} to come along", name(o)),
             Do::PartWays => "Say goodbye to your company".into(),
             Do::Invite => "Ask your friends to a party tomorrow".into(),
@@ -515,6 +548,7 @@ impl World {
                 Act::Soup => "Have the soup".into(),
                 Act::Bar => "Have a few drinks".into(),
                 Act::Date(o) => format!("Spend the evening with {}", name(o)),
+                Act::Circle(i) => format!("Join in with {}", self.circles[i as usize].name),
                 Act::Wash => "Wash".into(),
                 Act::Toilet => "Use the bathroom".into(),
                 Act::Cards => "Play cards for money".into(),

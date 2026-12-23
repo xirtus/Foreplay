@@ -325,7 +325,17 @@ impl World {
             let spare = 5.0 + 9.0 * n.diligent + 5.0 * self.job_feel(id);
             let lead = travel as Time + (spare.max(0.0) * MINUTE as f32) as Time;
             leaves = Some(start.saturating_sub(lead)).filter(|&l| l > now);
-            if start.saturating_sub(now) <= lead && end > now + 40 * MINUTE {
+            let out = self.on_strike(id).is_some();
+            if out && start.saturating_sub(now) <= lead && end > now + 40 * MINUTE {
+                w.add(
+                    t.picket,
+                    Act::Picket,
+                    Some(job.place),
+                    2 * HOUR,
+                    &[Why::Strikes],
+                    &[],
+                );
+            } else if start.saturating_sub(now) <= lead && end > now + 40 * MINUTE {
                 let lasts = end.saturating_sub(now.max(start));
                 w.add(
                     t.work,
@@ -519,6 +529,19 @@ impl World {
                 lasts,
                 &[Why::Promised],
                 &[(f.liking, p.likes(v.to).max(0.0))],
+            );
+        }
+        if let Some((i, c, at)) = self
+            .gathering(id)
+            .filter(|_| !on_shift && health > 0.5 && p.shut_in < now)
+        {
+            w.add(
+                t.gather,
+                Act::Circle(i),
+                Some(c.place),
+                (at + 2 * HOUR).saturating_sub(now),
+                &[Why::Belongs],
+                &[(f.liking, self.fits(id, c))],
             );
         }
         if let Some(party) = self
@@ -1091,6 +1114,7 @@ impl World {
         let now = self.now;
         let drink = self.who(a).drunk.max(self.who(b).drunk);
         for (x, y, heat) in [(a, b, nb.hot), (b, a, na.hot)] {
+            let agree = 0.03 * self.who(x).values.alike(&self.who(y).values);
             let smells = (self.who(y).grime - 0.8).max(0.0);
             let mood = self.rng.range(-0.55, 0.55);
             let t = self.who_mut(x).tie_mut(y);
@@ -1100,6 +1124,7 @@ impl World {
                 - 0.1 * (heat - 0.55).max(0.0)
                 - 0.06 * t.irked
                 - 0.2 * smells
+                + agree
                 - 0.05 * drink * (mood < 0.0) as u32 as f32;
             // First impressions count most. Old acquaintances rarely change their minds.
             let warm = warm * (1.0 - 0.8 * t.known);
@@ -1190,7 +1215,11 @@ impl World {
         for (x, y) in [(a, b), (b, a)] {
             self.may_say_sorry(x, y, here);
             self.may_comfort(x, y, here);
+            self.may_bring(x, y, here);
+            self.may_confide(x, y, here);
+            self.may_tell_on(x, y, here);
         }
+        self.rub_off(a, b);
         self.promise_to_meet(a, b, here);
         self.court(a, b, here);
         // Help, and news of work.
@@ -1263,6 +1292,10 @@ impl World {
         if self.who(a).drunk.max(self.who(b).drunk) > 0.3 {
             return 2;
         }
+        let (over, much) = self.who(a).values.rift(&self.who(b).values);
+        if much > 1.05 {
+            return 20 + over as i64;
+        }
         let honest = (na.honest - nb.honest).abs();
         let hot = (na.hot - nb.hot).abs().max(na.hot.max(nb.hot) - 0.4);
         let social = (na.social - nb.social).abs();
@@ -1315,6 +1348,7 @@ impl World {
             Act::Toilet => self.who_mut(id).urge = 0.0,
             Act::Cards => self.play_cards(id, at),
             Act::Party(host) => self.after_party(id, host, at),
+            Act::Circle(i) => self.after_gathering(id, i),
             Act::Along(_) if self.along.is_some_and(|a| a.0 == id) => self.part_ways(),
             Act::Shop => {
                 let price = self.food_price(town);
@@ -1536,9 +1570,9 @@ impl World {
             if liked < -0.3 {
                 no = What::RefusedDislike;
             } else if p.record > 0
-                && vouch < 0.45
                 && (job.trade == Trade::Officer
-                    || (p.record as f32 * 0.35 + (now / DAY + id) as f32 * 0.618 % 1.0) > 0.7)
+                    || vouch < 0.45
+                        && (p.record as f32 * 0.35 + (now / DAY + id) as f32 * 0.618 % 1.0) > 0.7)
             {
                 no = What::RefusedRecord;
             } else if p.skill[job.trade as usize] < bar {
@@ -1654,6 +1688,7 @@ impl World {
         let worked = std::mem::take(&mut self.who_mut(id).worked).min(hours * HOUR + HOUR);
         let share = worked as f32 / (hours * HOUR) as f32;
         let wage = self.wage(town, trade) * i64::from(worked) / i64::from(HOUR);
+        let wage = (wage as f32 * (1.0 + self.firms[firm].raise)) as i64;
         if trade == Trade::Hand {
             self.harvest(town, worked as f32 / HOUR as f32);
         } else if trade == Trade::Mill {
@@ -1699,7 +1734,7 @@ impl World {
             self.lose_job(id, What::LaidOff, why, 0);
             return;
         }
-        if share < 0.5 {
+        if share < 0.5 && self.on_strike(id).is_none() {
             self.who_mut(id).missed += 1;
             let b = &self.beings[id as usize];
             let p = self.who(id);

@@ -31,6 +31,7 @@
 //! ```
 
 pub mod animal;
+pub mod circles;
 pub mod driving;
 pub mod estate;
 pub mod land;
@@ -41,6 +42,7 @@ pub mod market;
 pub mod mind;
 pub mod minds;
 pub mod nature;
+pub mod pack;
 pub mod player;
 pub mod rng;
 pub mod spaces;
