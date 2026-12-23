@@ -35,6 +35,7 @@ pub mod mat {
     pub const FLOWER: u32 = 27;
     pub const FLAG: u32 = 28;
     pub const WHITE_MARBLE: u32 = 30;
+    pub const VERDIGRIS: u32 = 31;
 }
 
 fn v2(x: f64, y: f64) -> DVec2 {
@@ -640,6 +641,42 @@ pub fn west_end(s: &mut Scene, eye: [f64; 2], look: DVec2) {
         let (x, z) = (a.sin() * d, a.cos() * d);
         if z < 40.0 {
             p.tree(s, &r, v3(x, h(x, z) - 0.1, z), r.span(14.0, 21.0), r.span(12.0, 17.0), 0.0);
+        }
+    }
+}
+
+/// Liberty Island: lawn round the fort, a sea wall, the harbour all round.
+pub fn island_height(x: f64, z: f64) -> f64 {
+    // the island is longer than wide
+    let r = (x / 1.25).hypot(z);
+    let swell = (fbm(x * 0.03 + 1.0, z * 0.03) - 0.5) * 0.5 * smooth(70.0, 120.0, r);
+    let ripple = (fbm(x * 0.3, z * 0.3) - 0.5) * 0.05;
+    0.15 * smooth(60.0, 150.0, r) + swell + ripple - 4.5 * smooth(166.0, 172.0, r) - 0.03
+}
+
+pub fn island(s: &mut Scene, eye: [f64; 2], look: DVec2) {
+    let h = island_height;
+    sheet(s, 1600.0, [eye[0] * 0.5, eye[1] * 0.5], 0.3, 0.0, &h);
+    let p = Plants::new(s);
+    let r = Rng(Cell::new(31));
+    let water = proto(s, vec![lod(&soft_box(v3(-3000.0, -0.05, -3000.0), v3(3000.0, 0.0, 3000.0), 0.0), 0.0)], mat::WATER, false);
+    put(s, water, v3(0.0, -1.4, 0.0), 0.0, DVec3::ONE, 0.5, 0.0);
+    // granite sea wall round the island
+    let cope = soft_box(v3(-0.6, -2.2, -1.0), v3(0.6, 0.0, 1.0), 0.03);
+    let cid = proto(s, vec![lod(&cope, 0.0)], mat::PAVING, false);
+    let n = 560;
+    for i in 0..n {
+        let a = TAU * f64::from(i) / f64::from(n);
+        let (x, z) = (a.sin() * 167.5 * 1.25, a.cos() * 167.5);
+        put(s, cid, v3(x, 0.15, z), a, v3(1.0, 1.0, 1.3), r.next(), 0.0);
+    }
+    grass(s, &p, &r, eye, look, 50.0, &h, &|x, z| (x / 1.25).hypot(z) < 165.0 && x.hypot(z) > 66.0);
+    for i in 0..70 {
+        let a = TAU * f64::from(i) / 70.0 + r.span(-0.03, 0.03);
+        let d = r.span(95.0, 150.0);
+        let (x, z) = (a.sin() * d * 1.2, a.cos() * d);
+        if (x - eye[0]).hypot(z - eye[1]) > 60.0 {
+            p.tree(s, &r, v3(x, h(x, z) - 0.1, z), r.span(9.0, 15.0), r.span(8.0, 13.0), 0.0);
         }
     }
 }

@@ -2309,6 +2309,7 @@ dependencies = [
  "foil-core",
  "foreplay-core",
  "foreplay-ir",
+ "foreplay-people",
  "foreplay-persona",
  "gltf",
  "rayon",

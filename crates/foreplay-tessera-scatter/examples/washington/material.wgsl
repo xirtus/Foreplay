@@ -197,6 +197,16 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.albedo = c; o.rough = 0.65;
             o.n = bump(w, n0, 14.0, 0.05 * smoothstep(80.0, 10.0, dist));
         }
+        case 31u: {                                            // copper gone green: verdigris over brown, streaked
+            let streak = vnoise(vec3f(w.x * 3.0, w.y * 0.25, w.z * 3.0));
+            var c = mix(vec3f(0.30, 0.52, 0.44), vec3f(0.42, 0.62, 0.52), r);
+            c = mix(c, vec3f(0.20, 0.33, 0.27), smoothstep(0.45, 0.8, fbm3(w * 0.9 + r * 3.0)) * 0.6);
+            c = mix(c, vec3f(0.18, 0.15, 0.10), smoothstep(0.1, -0.6, n0.y) * 0.45 * smoothstep(0.3, 0.7, streak));
+            c *= 0.85 + 0.25 * fbm3(w * 2.5);
+            c *= 1.0 - 0.25 * s.aux * smoothstep(40.0, 6.0, dist);
+            o.albedo = c; o.rough = 0.6; o.f0 = 0.05;
+            o.n = bump(w, n0, 6.0, 0.05 * smoothstep(60.0, 8.0, dist));
+        }
         case 30u: {                                            // white American marble; a picks the quarry bed
             let warm = smoothstep(0.35, 0.0, s.a) - 0.6 * smoothstep(0.6, 0.9, s.a);
             var c = mix(vec3f(0.70, 0.68, 0.64), vec3f(0.78, 0.765, 0.73), r);
