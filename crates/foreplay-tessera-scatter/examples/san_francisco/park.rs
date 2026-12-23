@@ -224,6 +224,106 @@ fn slab(l: &mut ScatterLod, c: (f64, f64), y: f64, r0: f64, r1: f64, a0: f64, a1
     }
 }
 
+/// A walked path draped on the survey: its width wanders, the walked line is worn a little
+/// lower, and past the edge it sinks under the ground so the litter closes over it unevenly.
+/// uv = (metres along, metres across), aux = half width there.
+fn trail(g: &Ground, pts: &[(f64, f64)], half: f64, seed: u64) -> ScatterLod {
+    // even steps of 0.3 m along the line
+    let mut line = vec![pts[0]];
+    for w in pts.windows(2) {
+        let d = ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+        let n = (d / 0.3).ceil().max(1.0) as usize;
+        for k in 1..=n {
+            let t = k as f64 / n as f64;
+            line.push((w[0].0 + (w[1].0 - w[0].0) * t, w[0].1 + (w[1].1 - w[0].1) * t));
+        }
+    }
+    let wave = |s: f64, k: u64| {
+        // smooth noise along the path: a few sines of odd lengths
+        let ph = unit(seed * 31 + k) * 6.283;
+        0.55 * (s / 7.3 + ph).sin() + 0.3 * (s / 2.9 + 2.0 * ph).sin() + 0.15 * (s / 1.1 + 3.0 * ph).sin()
+    };
+    let across = 16;
+    let mut l = ScatterLod::default();
+    let mut along = 0.0;
+    for k in 0..line.len() {
+        if k > 0 {
+            along += ((line[k].0 - line[k - 1].0).powi(2) + (line[k].1 - line[k - 1].1).powi(2)).sqrt();
+        }
+        let (a, b) = (line[k.saturating_sub(1)], line[(k + 1).min(line.len() - 1)]);
+        let (tx, tz) = (b.0 - a.0, b.1 - a.1);
+        let n = (tx * tx + tz * tz).sqrt().max(1e-6);
+        let (nx, nz) = (-tz / n, tx / n);
+        // each side has its own ragged edge
+        let wl = half * (1.0 + 0.16 * wave(along, 1));
+        let wr = half * (1.0 + 0.16 * wave(along, 2));
+        let mid = 0.22 * half * wave(along, 3);
+        for q in 0..=across {
+            let f = q as f64 / across as f64 * 2.0 - 1.0;
+            let (w, c) = if f < 0.0 { (wl, f * (wl + 0.35)) } else { (wr, f * (wr + 0.35)) };
+            let (x, z) = (line[k].0 + nx * c, line[k].1 + nz * c);
+            let out = ((c.abs() - w) / 0.35).clamp(0.0, 1.0);
+            let worn = 0.014 * (-((c - mid) / (0.45 * half)).powi(2)).exp();
+            let bump = 0.006 * (along * 3.7 + c * 5.0 + unit(seed + 9) * 9.0).sin() * (c * 2.3 - along * 1.3).cos();
+            let lift = 0.04 - worn + bump - 0.09 * out * out;
+            let y = g.survey_at(x, z) + lift;
+            let up = DVec3::new(-(g.survey_at(x + 0.5, z) - g.survey_at(x - 0.5, z)), 1.0, -(g.survey_at(x, z + 0.5) - g.survey_at(x, z - 0.5))).normalize();
+            l.vertices.push(ScatterVertex { pos: [x as f32, y as f32, z as f32], normal: up.as_vec3().to_array(), uv: [along as f32, c as f32], aux: w as f32 });
+        }
+    }
+    let w = across as u32 + 1;
+    for k in 0..line.len() as u32 - 1 {
+        for q in 0..across as u32 {
+            let i = k * w + q;
+            l.indices.extend([i, i + 1, i + w + 1, i, i + w + 1, i + w]);
+        }
+    }
+    l
+}
+
+/// RockForge's quarried rocks (Flora's set), as prototypes in sandstone, with their half widths.
+pub fn rocks(s: &mut Scene) -> Vec<(u32, f64)> {
+    let shapes = foreplay_flora::stones::Shapes::quarry();
+    shapes
+        .protos()
+        .iter()
+        .map(|p| {
+            let mut p = p.clone();
+            p.material = mat::FLAGSTONE;
+            let v = &p.lods[0].vertices;
+            let (lo, hi) = v.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v.pos[0]).min(v.pos[2]), b.max(v.pos[0]).max(v.pos[2])));
+            s.protos.push(p);
+            (s.protos.len() as u32 - 1, f64::from(hi - lo) * 0.5)
+        })
+        .collect()
+}
+
+/// Stones kicked to the sides of a path, and a few pebbles left on it near the edges.
+fn kicked_stones(s: &mut Scene, g: &Ground, pts: &[(f64, f64)], half: f64, rocks: &[(u32, f64)], seed: u64) {
+    let mut n = seed * 1000;
+    let mut along = 0.0;
+    for w in pts.windows(2) {
+        let d = ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+        let (tx, tz) = ((w[1].0 - w[0].0) / d.max(1e-6), (w[1].1 - w[0].1) / d.max(1e-6));
+        let mut t = 0.0;
+        while t < d {
+            n += 1;
+            t += 0.15 + 0.55 * unit(n);
+            let side = if unit(n + 1) < 0.5 { -1.0 } else { 1.0 };
+            // most sit just past the edge, a few out on the tread
+            let on = unit(n + 2) < 0.18;
+            let c = side * if on { half * (0.55 + 0.4 * unit(n + 3)) } else { half * (1.0 + 0.3 * unit(n + 3)) };
+            let size = if on { 0.025 + 0.035 * unit(n + 4) } else { 0.05 + 0.16 * unit(n + 4).powi(2) };
+            let (x, z) = (w[0].0 + tx * t - tz * c, w[0].1 + tz * t + tx * c);
+            let (proto, r) = rocks[(n as usize) % rocks.len()];
+            let k = size / r.max(0.05);
+            s.put(proto, DVec3::new(x, g.survey_at(x, z) + 0.02 - size * 0.45, z), unit(n + 5) * 6.283, DVec3::new(k, k * (0.6 + 0.4 * unit(n + 6)), k), 1.0);
+        }
+        along += d;
+    }
+    let _ = along;
+}
+
 /// The grove's path and the Circle of Friends.
 pub fn grove_paths(s: &mut Scene, g: &Ground, gr: &Grove) {
     // the path ends at the circle's edge and comes on again past it
@@ -231,8 +331,13 @@ pub fn grove_paths(s: &mut Scene, g: &Ground, gr: &Grove) {
     let off = |p: &(f64, f64)| ((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt() > 7.4;
     let west: Vec<(f64, f64)> = gr.path.iter().copied().take_while(off).collect();
     let east: Vec<(f64, f64)> = gr.path.iter().copied().skip_while(|p| p.0 < c.0).skip_while(|p| !off(p)).collect();
-    for lod in ribbon(g, &west, 0.9, 0.04, 20).into_iter().chain(ribbon(g, &east, 0.9, 0.04, 20)) {
-        instance(s, lod, mat::PATH, 0.0);
+    let rocks = rocks(s);
+    for (k, part) in [&west, &east].into_iter().enumerate() {
+        if part.len() < 2 {
+            continue;
+        }
+        instance(s, trail(g, part, 0.9, k as u64 + 1), mat::PATH, 0.0);
+        kicked_stones(s, g, part, 0.9, &rocks, k as u64 + 7);
     }
     // the circle is laid level, cut into the uphill side, its edge stepped down to the lowest ground
     let ring: Vec<f64> = (0..16).map(|i| {
@@ -265,13 +370,9 @@ pub fn grove_paths(s: &mut Scene, g: &Ground, gr: &Grove) {
         let (x, z) = (c.0 + r * a.cos(), c.1 + r * a.sin());
         let size = 0.45 + 0.35 * unit(i + 50);
         let yb = g.survey_at(x, z);
-        s.block(
-            DVec3::new(x - size, yb - 0.3, z - size * 0.8),
-            DVec3::new(x + size, yb + size * 1.1, z + size * 0.8),
-            size * 0.45,
-            mat::FLAGSTONE,
-            1.0,
-        );
+        let (proto, r) = rocks[i as usize % rocks.len()];
+        let k = size / r.max(0.05);
+        s.put(proto, DVec3::new(x, yb - 0.25 * size, z), unit(i + 60) * 6.283, DVec3::new(k, k * 1.1, k * 0.85), 1.0);
     }
 }
 

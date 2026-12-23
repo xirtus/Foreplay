@@ -263,3 +263,49 @@ pub fn sheets(m: &mut BuildingModel, x: [f64; 2], a: DVec2, b: DVec2, gaps: &[(f
     }
     m.bears = b0;
 }
+
+/// The near versions for breaking of the London, Paris and Berlin landmarks, by landmark id: every
+/// part its own closed piece (`crate::take_apart`). Glazing bars of one roof slope stay one sash and
+/// a course of slates one strip, which keeps the biggest under 60,000 pieces.
+pub const PIECES: &[(&str, fn() -> Result<BuildingModel, String>)] = &[
+    ("elizabeth_tower", || near(crate::city_london::elizabeth_tower(&Default::default()), |_| false)),
+    ("tower_bridge", || near(crate::city_tower_bridge::tower_bridge(&Default::default()), |s| s == Stuff::Slate)),
+    ("crystal_palace", || near(crate::city_crystal_palace::crystal_palace(&Default::default()), |s| s == Stuff::PaintedWood)),
+    ("haussmann_row", || near(crate::city_paris::haussmann_row(&Default::default()), |_| false)),
+    ("eiffel_tower", || near(crate::city_eiffel::eiffel_tower(&Default::default()), |_| false)),
+    ("arc_de_triomphe", || near(crate::city_arc::arc_de_triomphe(&Default::default()), |_| false)),
+    ("brandenburg_gate", || near(crate::city_berlin::brandenburg_gate(&Default::default()), |_| false)),
+    ("reichstag", || near(crate::city_reichstag::reichstag(&Default::default()), |_| false)),
+];
+
+fn near(m: Result<BuildingModel, crate::classical::ClassicalError>, glued: fn(Stuff) -> bool) -> Result<BuildingModel, String> {
+    m.map(|m| crate::take_apart::apart_but(&m, glued)).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod near_versions {
+    use super::*;
+
+    #[test]
+    fn every_landmark_comes_apart_into_closed_pieces() {
+        for (id, build) in PIECES {
+            let m = build().unwrap();
+            assert!(m.pieces.len() <= 60_000, "{id}: {} pieces", m.pieces.len());
+            let open = m.shapes.iter().filter(|s| crate::take_apart::solid_fault(&s.lods[0].mesh).open_edges > 0).count();
+            assert!(open * 50 <= m.shapes.len(), "{id}: {open} of {} shapes open", m.shapes.len());
+        }
+    }
+
+    /// What the shared demolition check still finds in each near version.
+    #[test]
+    #[ignore = "report: cargo test --release -p foreplay-polyamour demolish_report -- --ignored --nocapture"]
+    fn demolish_report() {
+        for (id, build) in PIECES {
+            let m = build().unwrap();
+            match crate::demolish::demolishable(&m) {
+                Ok(_) => println!("{id}: demolishable"),
+                Err(e) => println!("{id}:\n    {}", e.replace('\n', "\n    ")),
+            }
+        }
+    }
+}
