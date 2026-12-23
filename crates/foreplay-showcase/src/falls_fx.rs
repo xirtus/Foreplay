@@ -29,6 +29,9 @@ const GRAVITY: f32 = 9.81;
 const PARTICLE_COUNT: u32 = 16_384;
 /// Gemini's streak-camera exposure (`WaterfallMultiphaseRig::make_camera`).
 const EXPOSURE: f32 = 0.58;
+/// How dense the spray cloud is against the library's own. At full density its white puffs hide the
+/// clear water, which is what this waterfall is about.
+const SPRAY_CLOUD: f32 = 0.2;
 
 const CONVERT_WGSL: &str = r#"
 struct P { near_rev: f32, near_s: f32, far_s: f32, pad: f32 };
@@ -376,7 +379,7 @@ impl FallsFx {
             let mut spray = FluidSprayVolume::new(device, particles.particle_buffer(), particles.alive_indices_buffer(), crate::render::HDR, iw, ih, &std_depth_view);
             // Gemini's SprayVolumeRig runs the library defaults
             spray.params = FluidSprayVolumeParams::default();
-            spray.params.k_ext *= self.spray_thickness;
+            spray.params.k_ext *= SPRAY_CLOUD * self.spray_thickness;
             spray.set_shadow_map(device, &std_depth_view, shadow.0, shadow.1, shadow.2.to_cols_array_2d());
             spray.set_time_s(time);
             let (sun_vp, sun_range) = spray_sun_view_proj(&self.emitters, &self.lips, POOL_LEVEL, sun);

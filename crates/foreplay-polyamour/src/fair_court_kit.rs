@@ -38,6 +38,20 @@ pub mod tone {
     pub const DEEP: f32 = 4.0;
 }
 
+/// A block cut into a grid of blocks no larger than `most` along each axis.
+pub(crate) fn tiles(m: &mut BuildingModel, lo: DVec3, hi: DVec3, most: DVec3, stuff: Stuff) {
+    let n = ((hi - lo) / most).ceil().max(DVec3::ONE);
+    let d = (hi - lo) / n;
+    let shape = m.shape(soft_box(-d * 0.5 + 0.001, d * 0.5 - 0.001, 0.004), stuff);
+    for i in 0..n.x as i32 {
+        for j in 0..n.y as i32 {
+            for k in 0..n.z as i32 {
+                m.stand(shape, lo + d * (v3(f64::from(i), f64::from(j), f64::from(k)) + 0.5), 0.0);
+            }
+        }
+    }
+}
+
 /// Bends or moves every point of a mesh; normals follow the turn `t`.
 pub(crate) fn moved(mut m: PieceMesh, t: DMat3, at: DVec3) -> PieceMesh {
     for v in &mut m.vertices {
