@@ -25,12 +25,26 @@ pub enum Move {
     Ride { to: Vec2, speed: f32 },
     /// Pop `trick` at `at`; `power` is how hard (0..1), `spin` the
     /// stick in the air (-1..1, positive to the right).
-    Pop { at: Vec2, trick: SkateTrick, power: f32, spin: f32 },
+    Pop {
+        at: Vec2,
+        trick: SkateTrick,
+        power: f32,
+        spin: f32,
+    },
     /// Pop at `at` onto a rail or ledge; leave it at its end, or with a trick
     /// when `out` says so (trick, spin, share of the rail).
-    Grind { at: Vec2, slide: Slide, power: f32, out: Option<(SkateTrick, f32, f32)> },
+    Grind {
+        at: Vec2,
+        slide: Slide,
+        power: f32,
+        out: Option<(SkateTrick, f32, f32)>,
+    },
     /// Up the wall towards `over` and into the air.
-    Air { over: Vec2, grab: Option<SkateGrab>, spin: f32 },
+    Air {
+        over: Vec2,
+        grab: Option<SkateGrab>,
+        spin: f32,
+    },
     /// On the back wheels to `to`.
     Manual { to: Vec2 },
     /// Turn the board across and stop.
@@ -52,7 +66,14 @@ pub struct Pilot {
 impl Pilot {
     #[must_use]
     pub fn new(moves: Vec<Move>) -> Self {
-        Self { moves, now: 0, flew: false, on_rail: false, load_s: 0.0, last: None }
+        Self {
+            moves,
+            now: 0,
+            flew: false,
+            on_rail: false,
+            load_s: 0.0,
+            last: None,
+        }
     }
 
     #[must_use]
@@ -76,7 +97,11 @@ impl Pilot {
         let d = Vec3::new(to.x - p.x, 0.0, to.y - p.z);
         let d = d - rig.up * d.dot(rig.up);
         let off = rig.up.dot(way.cross(d)).atan2(way.dot(d));
-        if d.length() < 0.25 { 0.0 } else { (-off * 2.2 * back).clamp(-1.0, 1.0) }
+        if d.length() < 0.25 {
+            0.0
+        } else {
+            (-off * 2.2 * back).clamp(-1.0, 1.0)
+        }
     }
 
     /// Whether `to` is reached or has gone by.
@@ -89,7 +114,9 @@ impl Pilot {
     /// Input for the next step of `dt` seconds.
     pub fn step(&mut self, rig: &SkateRigV2, dt: f32) -> SkateInput {
         let mut input = SkateInput::default();
-        let Some(&now) = self.moves.get(self.now) else { return input };
+        let Some(&now) = self.moves.get(self.now) else {
+            return input;
+        };
         let air = rig.state == SkateState::Airborne;
         let grinding = rig.state == SkateState::Grinding;
         let speed = rig.rider_vel.length();
@@ -102,7 +129,12 @@ impl Pilot {
                     self.next();
                 }
             }
-            Move::Pop { at, trick, power, spin } => {
+            Move::Pop {
+                at,
+                trick,
+                power,
+                spin,
+            } => {
                 if self.approach(rig, at, trick, power, dt, &mut input) {
                     input.left_stick.x = spin;
                 }
@@ -111,7 +143,12 @@ impl Pilot {
                     return SkateInput::default();
                 }
             }
-            Move::Grind { at, slide, power, out } => {
+            Move::Grind {
+                at,
+                slide,
+                power,
+                out,
+            } => {
                 self.approach(rig, at, SkateTrick::Ollie, power, dt, &mut input);
                 if air {
                     input.powerslide = slide == Slide::Boardslide;
@@ -126,7 +163,11 @@ impl Pilot {
                     input.left_stick.x = (-1.4 * rig.balance_meter).clamp(-1.0, 1.0);
                     if let Some((trick, spin, share)) = out {
                         let done = rig.active_rail_arc_t;
-                        let done = if self.last.is_some_and(|s| s.x < 0.5) { done } else { 1.0 - done };
+                        let done = if self.last.is_some_and(|s| s.x < 0.5) {
+                            done
+                        } else {
+                            1.0 - done
+                        };
                         if self.last.is_none() || self.last.is_some_and(|s| s.y != -7.0) {
                             self.last = Some(Vec2::new(rig.active_rail_arc_t, -7.0));
                         } else if done > share - 0.12 {
@@ -158,7 +199,11 @@ impl Pilot {
                     self.next();
                 } else {
                     // Straight at the wall; on it, just let it run.
-                    input.left_stick.x = if rig.up.y > 0.8 { Self::steer(rig, over) } else { 0.0 };
+                    input.left_stick.x = if rig.up.y > 0.8 {
+                        Self::steer(rig, over)
+                    } else {
+                        0.0
+                    };
                 }
             }
             Move::Manual { to } => {
@@ -184,7 +229,15 @@ impl Pilot {
     }
 
     /// Rolls to `at`, crouches in time and pops there. True once in the air.
-    fn approach(&mut self, rig: &SkateRigV2, at: Vec2, trick: SkateTrick, power: f32, dt: f32, input: &mut SkateInput) -> bool {
+    fn approach(
+        &mut self,
+        rig: &SkateRigV2,
+        at: Vec2,
+        trick: SkateTrick,
+        power: f32,
+        dt: f32,
+        input: &mut SkateInput,
+    ) -> bool {
         match rig.state {
             SkateState::Airborne => {
                 self.flew |= self.load_s > 0.0;

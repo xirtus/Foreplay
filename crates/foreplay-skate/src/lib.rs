@@ -35,14 +35,16 @@ impl SkateMesh {
         let i = self.positions.len() as u32;
         self.positions.extend(p);
         self.normals.extend([n; 4]);
-        self.triangles.extend([[i, i + 1, i + 2], [i, i + 2, i + 3]]);
+        self.triangles
+            .extend([[i, i + 1, i + 2], [i, i + 2, i + 3]]);
     }
 
     pub fn append(&mut self, other: &SkateMesh) {
         let i = self.positions.len() as u32;
         self.positions.extend(&other.positions);
         self.normals.extend(&other.normals);
-        self.triangles.extend(other.triangles.iter().map(|t| t.map(|v| v + i)));
+        self.triangles
+            .extend(other.triangles.iter().map(|t| t.map(|v| v + i)));
     }
 
     /// A tube along `line`, `sides` round.
@@ -57,7 +59,13 @@ impl SkateMesh {
                 (line[i.saturating_sub(1)], line[(i + 1).min(n - 1)])
             };
             let along = (b - a).normalize_or(Vec3::X);
-            let side = along.cross(if along.y.abs() > 0.9 { Vec3::X } else { Vec3::Y }).normalize();
+            let side = along
+                .cross(if along.y.abs() > 0.9 {
+                    Vec3::X
+                } else {
+                    Vec3::Y
+                })
+                .normalize();
             let up = side.cross(along);
             for k in 0..sides {
                 let (s, c) = (k as f32 / sides as f32 * std::f32::consts::TAU).sin_cos();
@@ -71,7 +79,8 @@ impl SkateMesh {
             for k in 0..sides {
                 let l = (k + 1) % sides;
                 let v = |r: u32, k: u32| r * sides + k;
-                m.triangles.extend([[v(i, k), v(j, k), v(j, l)], [v(i, k), v(j, l), v(i, l)]]);
+                m.triangles
+                    .extend([[v(i, k), v(j, k), v(j, l)], [v(i, k), v(j, l), v(i, l)]]);
             }
         }
         if !closed {

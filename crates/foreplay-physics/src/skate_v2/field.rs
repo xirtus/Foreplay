@@ -89,7 +89,11 @@ impl SkateField {
             n = self.normal(at.x, at.z);
         }
         let point = Vec3::new(at.x, self.height(at.x, at.z), at.z);
-        FieldContact { point, normal: n, gap: (deck - point).dot(n) - DECK_RIDE_HEIGHT }
+        FieldContact {
+            point,
+            normal: n,
+            gap: (deck - point).dot(n) - DECK_RIDE_HEIGHT,
+        }
     }
 
     /// Bend of the surface along `dir` (`1/m`), positive in a bowl.
@@ -225,7 +229,10 @@ impl SkateRigV2 {
     /// takes a tenth of a second.
     #[must_use]
     pub fn board_look(&self) -> (Vec3, Quat) {
-        (self.board.position + self.settle_p, (self.settle_q * self.board.orientation).normalize())
+        (
+            self.board.position + self.settle_p,
+            (self.settle_q * self.board.orientation).normalize(),
+        )
     }
 
     /// Keeps [`Self::board_look`] continuous over this step's jumps.
@@ -236,11 +243,19 @@ impl SkateRigV2 {
         let turned = (before.1 * self.board.orientation.inverse()).normalize();
         let turned = if turned.w < 0.0 { -turned } else { turned };
         let bailed = self.state == SkateState::Bailed;
-        self.settle_p = if moved.length() > 1.0 || bailed { Vec3::ZERO } else { moved * keep };
+        self.settle_p = if moved.length() > 1.0 || bailed {
+            Vec3::ZERO
+        } else {
+            moved * keep
+        };
         // Flips are meant to be fast; only a jump beyond any spin is a jump.
         let jump = turned.to_axis_angle().1 > self.settle_q.to_axis_angle().1.abs() + 0.35;
         let left = if jump { turned } else { self.settle_q };
-        self.settle_q = if bailed { Quat::IDENTITY } else { Quat::IDENTITY.slerp(left, keep) };
+        self.settle_q = if bailed {
+            Quat::IDENTITY
+        } else {
+            Quat::IDENTITY.slerp(left, keep)
+        };
         self.since_landing_s += dt;
     }
 
@@ -254,7 +269,12 @@ impl SkateRigV2 {
             return Some(RecognizedFlick {
                 trick,
                 load_duration_s: loaded,
-                pop_strength: if input.strength > 0.0 { input.strength } else { loaded / 0.4 }.clamp(0.0, 1.0),
+                pop_strength: if input.strength > 0.0 {
+                    input.strength
+                } else {
+                    loaded / 0.4
+                }
+                .clamp(0.0, 1.0),
                 flick_vector: Vec2::Y,
             });
         }
@@ -306,7 +326,9 @@ impl SkateRigV2 {
         recognized: Option<RecognizedFlick>,
         events: &mut SkateStepEvents,
     ) {
-        let Some(field) = env.field.as_ref() else { return };
+        let Some(field) = env.field.as_ref() else {
+            return;
+        };
         self.air = None;
         self.grab = None;
         self.grab_reach = (self.grab_reach - dt * 7.0).max(0.0);
@@ -327,7 +349,8 @@ impl SkateRigV2 {
         }
         if let Some(flick) = recognized {
             let speed = self.config.min_pop_velocity
-                + (self.config.max_pop_velocity - self.config.min_pop_velocity) * flick.pop_strength;
+                + (self.config.max_pop_velocity - self.config.min_pop_velocity)
+                    * flick.pop_strength;
             self.rider_vel += (Vec3::Y + n).normalize() * speed;
             self.leave_ground(field, Some(flick.trick), input, events);
             return;
@@ -352,8 +375,16 @@ impl SkateRigV2 {
                 self.active_trick = Some(trick);
                 events.triggered_trick = Some(trick);
             }
-            self.state = if trick == SkateTrick::Manual { SkateState::Manual } else { SkateState::NoseManual };
-            let ideal = if trick == SkateTrick::Manual { -0.36 } else { 0.36 };
+            self.state = if trick == SkateTrick::Manual {
+                SkateState::Manual
+            } else {
+                SkateState::NoseManual
+            };
+            let ideal = if trick == SkateTrick::Manual {
+                -0.36
+            } else {
+                0.36
+            };
             self.balance_meter += (self.balance_meter * 1.45 + (stick.y - ideal) * 3.8) * dt;
         }
         if was_manual && (wants.is_none() || self.balance_meter.abs() > 1.0) {
@@ -410,7 +441,8 @@ impl SkateRigV2 {
         let bend = field.curvature(here.point, self.forward);
         if input.pump && bend > 0.08 && speed.abs() > 1.0 && !manual {
             self.state = SkateState::Pumping;
-            speed += self.config.pump_gain * bend.min(0.8) * speed.abs().min(12.0) * dt * speed.signum();
+            speed +=
+                self.config.pump_gain * bend.min(0.8) * speed.abs().min(12.0) * dt * speed.signum();
         } else if !manual {
             self.state = SkateState::Rolling;
         }
@@ -500,7 +532,14 @@ impl SkateRigV2 {
 
     fn plan_air(&mut self, field: &SkateField, vert: bool) {
         let (total, up_to, roll_to) = self.landing(field);
-        let spec = self.active_trick.map_or(TrickSpec { flips: 0.0, shuvs: 0.0, pop: 0.0 }, trick_spec);
+        let spec = self.active_trick.map_or(
+            TrickSpec {
+                flips: 0.0,
+                shuvs: 0.0,
+                pop: 0.0,
+            },
+            trick_spec,
+        );
         let spins = spec.flips != 0.0 || spec.shuvs != 0.0;
         self.board.board_caught = !spins;
         self.board.front_wheels_grounded = false;
@@ -529,7 +568,9 @@ impl SkateRigV2 {
         env: &SkateEnvironment,
         events: &mut SkateStepEvents,
     ) {
-        let Some(field) = env.field.as_ref() else { return };
+        let Some(field) = env.field.as_ref() else {
+            return;
+        };
         if self.air.is_none() {
             // Off a rail or a wall.
             self.plan_air(field, false);
@@ -554,7 +595,11 @@ impl SkateRigV2 {
         let turn = Quat::from_rotation_arc(air.up_from, air.up_to);
         let up = Quat::IDENTITY.slerp(turn, s) * air.up_from;
         // At the top of a big air the body comes a little upright.
-        let lift = if air.vert { 0.22 * (PI * air.share()).sin() } else { 0.0 };
+        let lift = if air.vert {
+            0.22 * (PI * air.share()).sin()
+        } else {
+            0.0
+        };
         self.face(up.lerp(Vec3::Y, lift).normalize());
 
         // Spin: as fast as asked, ending lined up with the way it will roll.
@@ -587,7 +632,11 @@ impl SkateRigV2 {
         self.board.pitch_angle = air.spec.pop * 0.68 * snap;
 
         // Across for a boardslide.
-        let across = if input.powerslide { FRAC_PI_2 * if input.left_stick.x < 0.0 { 1.0 } else { -1.0 } } else { 0.0 };
+        let across = if input.powerslide {
+            FRAC_PI_2 * if input.left_stick.x < 0.0 { 1.0 } else { -1.0 }
+        } else {
+            0.0
+        };
         self.slide_yaw += (across - self.slide_yaw) * (dt * 9.0).min(1.0);
 
         // A hand on the board, let go in time to land.
@@ -607,7 +656,8 @@ impl SkateRigV2 {
         if self.rail_regrab_cooldown == 0 && self.rider_vel.y <= 0.6 && self.board.board_caught {
             for (idx, rail) in env.rails.iter().enumerate() {
                 if let Some(sample) = rail.closest_point(self.board.position) {
-                    let flat = Vec3::new(self.rider_vel.x, 0.0, self.rider_vel.z).normalize_or_zero();
+                    let flat =
+                        Vec3::new(self.rider_vel.x, 0.0, self.rider_vel.z).normalize_or_zero();
                     let inside = sample.arc_t > 0.0 && sample.arc_t < 0.97;
                     if inside
                         && sample.distance <= rail.radius + self.config.rail_snap_radius
@@ -640,7 +690,12 @@ impl SkateRigV2 {
         self.landing_speed = -self.rider_vel.dot(c.normal);
         self.since_landing_s = 0.0;
         let roll = self.rider_vel - c.normal * self.rider_vel.dot(c.normal);
-        let off = roll.normalize_or_zero().cross(self.forward).length().clamp(0.0, 1.0).asin();
+        let off = roll
+            .normalize_or_zero()
+            .cross(self.forward)
+            .length()
+            .clamp(0.0, 1.0)
+            .asin();
         if roll.length() > 1.2 && off > self.config.max_landing_angle_rad {
             self.trigger_bail(BailReason::SidewaysLanding, off, events);
             return;
@@ -655,7 +710,12 @@ impl SkateRigV2 {
             };
         }
         // The last few degrees are pulled straight by the wheels.
-        let speed = roll.length() * if roll.dot(self.forward) < 0.0 { -1.0 } else { 1.0 };
+        let speed = roll.length()
+            * if roll.dot(self.forward) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
         if let Some(dir) = (roll * speed.signum()).try_normalize() {
             self.forward = dir;
             self.face(c.normal);
@@ -700,14 +760,22 @@ mod tests {
 
     fn rig(at: Vec3, vel: Vec3) -> SkateRigV2 {
         let mut rig = SkateRigV2::new(at, FootStance::Regular);
-        rig.config = SkateConfig { rolling_drag: 0.0, min_pop_velocity: 2.8, max_pop_velocity: 3.8, ..SkateConfig::default() };
+        rig.config = SkateConfig {
+            rolling_drag: 0.0,
+            min_pop_velocity: 2.8,
+            max_pop_velocity: 3.8,
+            ..SkateConfig::default()
+        };
         rig.rider_vel = vel;
         rig.forward = vel.normalize_or(Vec3::Z);
         rig
     }
 
     fn env(field: SkateField) -> SkateEnvironment {
-        SkateEnvironment { field: Some(field), ..SkateEnvironment::default() }
+        SkateEnvironment {
+            field: Some(field),
+            ..SkateEnvironment::default()
+        }
     }
 
     fn energy(r: &SkateRigV2) -> f32 {
@@ -724,7 +792,12 @@ mod tests {
             assert_eq!(r.state, SkateState::Rolling);
             assert!(half_pipe().contact(r.board.position).gap.abs() < 0.01);
         }
-        assert!((energy(&r) / before - 1.0).abs() < 0.06, "{} -> {}", before, energy(&r));
+        assert!(
+            (energy(&r) / before - 1.0).abs() < 0.06,
+            "{} -> {}",
+            before,
+            energy(&r)
+        );
     }
 
     /// One wall: how high above the lip, how long, how far it turned, and the rig after.
@@ -754,8 +827,15 @@ mod tests {
         let (top, time, _, r) = air(8.0, 0.0);
         assert!((0.8..2.0).contains(&top), "{top} m above the lip");
         assert!(time > 0.8, "{time}");
-        assert_eq!((r.state, r.last_landed_trick), (SkateState::Rolling, Some(SkateTrick::Air)));
-        assert!(r.board.position.x < LIP && r.rider_vel.length() > 3.0, "{:?}", r.rider_vel);
+        assert_eq!(
+            (r.state, r.last_landed_trick),
+            (SkateState::Rolling, Some(SkateTrick::Air))
+        );
+        assert!(
+            r.board.position.x < LIP && r.rider_vel.length() > 3.0,
+            "{:?}",
+            r.rider_vel
+        );
     }
 
     #[test]
@@ -763,18 +843,30 @@ mod tests {
         for (spin, half_turns) in [(0.6, 1.0), (-0.6, 1.0), (1.0, 2.0)] {
             let (_, time, turned, r) = air(8.6, spin);
             assert_eq!(r.state, SkateState::Rolling, "spin {spin}");
-            assert!((turned.abs() / PI - half_turns).abs() < 0.12, "{spin}: {turned} rad in {time} s");
+            assert!(
+                (turned.abs() / PI - half_turns).abs() < 0.12,
+                "{spin}: {turned} rad in {time} s"
+            );
         }
     }
 
     #[test]
     fn flips_are_caught_and_landed_on_a_slope() {
         let env = env(SkateField::new(|x, z| 0.08 * x - 0.05 * z));
-        for trick in [SkateTrick::Kickflip, SkateTrick::Heelflip, SkateTrick::Treflip, SkateTrick::VarialKickflip] {
+        for trick in [
+            SkateTrick::Kickflip,
+            SkateTrick::Heelflip,
+            SkateTrick::Treflip,
+            SkateTrick::VarialKickflip,
+        ] {
             let mut r = rig(Vec3::ZERO, Vec3::Z * 5.0);
             let (mut caught, mut landed) = (0, None);
             for i in 0..200 {
-                let input = SkateInput { load: i < 40, pop: (i == 40).then_some(trick), ..SkateInput::default() };
+                let input = SkateInput {
+                    load: i < 40,
+                    pop: (i == 40).then_some(trick),
+                    ..SkateInput::default()
+                };
                 let e = r.step_120hz(&input, &env);
                 caught += i32::from(e.caught_board);
                 landed = landed.or(e.landed_trick);
@@ -782,13 +874,22 @@ mod tests {
                     assert_eq!(r.state, SkateState::Airborne);
                 }
             }
-            assert_eq!((caught, landed, r.state), (1, Some(trick), SkateState::Rolling));
+            assert_eq!(
+                (caught, landed, r.state),
+                (1, Some(trick), SkateState::Rolling)
+            );
         }
     }
 
     #[test]
     fn a_kicker_throws_and_a_curb_stops() {
-        let kicker = env(SkateField::new(|_, z| if (0.0..2.0).contains(&z) { 0.15 * z * z } else { 0.0 }));
+        let kicker = env(SkateField::new(|_, z| {
+            if (0.0..2.0).contains(&z) {
+                0.15 * z * z
+            } else {
+                0.0
+            }
+        }));
         let mut r = rig(Vec3::new(0.0, 0.0, -3.0), Vec3::Z * 7.0);
         let mut far = 0.0_f32;
         for _ in 0..300 {
@@ -797,7 +898,11 @@ mod tests {
                 far = far.max(r.board.position.z);
             }
         }
-        assert!(far > 5.0 && r.state == SkateState::Rolling, "{far} {:?}", r.state);
+        assert!(
+            far > 5.0 && r.state == SkateState::Rolling,
+            "{far} {:?}",
+            r.state
+        );
 
         let curb = env(SkateField::new(|_, z| if z > 0.0 { 0.4 } else { 0.0 }));
         let mut r = rig(Vec3::new(0.0, 0.0, -2.0), Vec3::Z * 5.0);
@@ -811,18 +916,34 @@ mod tests {
     #[test]
     fn an_ollie_onto_a_ledge_grinds_it_and_rolls_away() {
         let mut env = env(SkateField::new(|x, z| {
-            if x.abs() < 0.3 && (0.0..4.0).contains(&z) { 0.40 } else { 0.0 }
+            if x.abs() < 0.3 && (0.0..4.0).contains(&z) {
+                0.40
+            } else {
+                0.0
+            }
         }));
-        env.rails.push(GrindRail::segment(Vec3::new(-0.28, 0.40, 0.0), Vec3::new(-0.28, 0.40, 4.0), 0.02));
+        env.rails.push(GrindRail::segment(
+            Vec3::new(-0.28, 0.40, 0.0),
+            Vec3::new(-0.28, 0.40, 4.0),
+            0.02,
+        ));
         let mut r = rig(Vec3::new(-0.42, 0.0, -3.4), Vec3::Z * 5.5);
         let mut ground = 0;
         for i in 0..400 {
-            let input = SkateInput { load: i < 40, pop: (i == 40).then_some(SkateTrick::Ollie), ..SkateInput::default() };
+            let input = SkateInput {
+                load: i < 40,
+                pop: (i == 40).then_some(SkateTrick::Ollie),
+                ..SkateInput::default()
+            };
             r.step_120hz(&input, &env);
             ground += i32::from(r.state == SkateState::Grinding);
             assert!(!r.board.position.is_nan());
         }
-        assert!(ground > 40, "{ground} steps on the ledge, {:?}", r.trick_history);
+        assert!(
+            ground > 40,
+            "{ground} steps on the ledge, {:?}",
+            r.trick_history
+        );
         assert_eq!(r.state, SkateState::Rolling);
     }
 }

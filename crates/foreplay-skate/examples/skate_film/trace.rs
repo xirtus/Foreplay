@@ -41,16 +41,30 @@ impl Tree {
     fn build(boxes: &[Bounds], leaf: usize) -> Self {
         let mut order: Vec<u32> = (0..boxes.len() as u32).collect();
         let mid: Vec<Vec3> = boxes.iter().map(|b| (b.0 + b.1) * 0.5).collect();
-        let mut nodes = vec![Node { lo: Vec3::ZERO, first: 0, hi: Vec3::ZERO, count: 0 }];
+        let mut nodes = vec![Node {
+            lo: Vec3::ZERO,
+            first: 0,
+            hi: Vec3::ZERO,
+            count: 0,
+        }];
         let mut todo = vec![(0usize, 0usize, boxes.len())];
         while let Some((at, from, to)) = todo.pop() {
             let items = &mut order[from..to];
-            let all = items.iter().fold(NOTHING, |a, i| join(a, boxes[*i as usize]));
-            nodes[at] = Node { lo: all.0, first: from as u32, hi: all.1, count: (to - from) as u32 };
+            let all = items
+                .iter()
+                .fold(NOTHING, |a, i| join(a, boxes[*i as usize]));
+            nodes[at] = Node {
+                lo: all.0,
+                first: from as u32,
+                hi: all.1,
+                count: (to - from) as u32,
+            };
             if to - from <= leaf {
                 continue;
             }
-            let span = items.iter().fold(NOTHING, |a, i| join(a, (mid[*i as usize], mid[*i as usize])));
+            let span = items.iter().fold(NOTHING, |a, i| {
+                join(a, (mid[*i as usize], mid[*i as usize]))
+            });
             const BINS: usize = 16;
             let mut best = (f32::INFINITY, 0, 0);
             for axis in 0..3 {
@@ -60,7 +74,8 @@ impl Tree {
                 }
                 let mut bins = [(NOTHING, 0u32); BINS];
                 for i in items.iter() {
-                    let k = (((mid[*i as usize][axis] - lo) / wide * BINS as f32) as usize).min(BINS - 1);
+                    let k = (((mid[*i as usize][axis] - lo) / wide * BINS as f32) as usize)
+                        .min(BINS - 1);
                     bins[k] = (join(bins[k].0, boxes[*i as usize]), bins[k].1 + 1);
                 }
                 let mut right = [(NOTHING, 0u32); BINS + 1];
@@ -84,7 +99,10 @@ impl Tree {
                 let (lo, wide) = (span.0[axis], span.1[axis] - span.0[axis]);
                 let mut s = 0;
                 for i in 0..items.len() {
-                    if (((mid[items[i] as usize][axis] - lo) / wide * BINS as f32) as usize).min(BINS - 1) < k {
+                    if (((mid[items[i] as usize][axis] - lo) / wide * BINS as f32) as usize)
+                        .min(BINS - 1)
+                        < k
+                    {
                         items.swap(i, s);
                         s += 1;
                     }
@@ -109,7 +127,8 @@ impl Tree {
             let b = if n.count > 0 {
                 (n.first..n.first + n.count).fold(NOTHING, |a, k| join(a, boxes(k as usize)))
             } else {
-                let [a, b] = [n.first as usize, n.first as usize + 1].map(|k| (self.nodes[k].lo, self.nodes[k].hi));
+                let [a, b] = [n.first as usize, n.first as usize + 1]
+                    .map(|k| (self.nodes[k].lo, self.nodes[k].hi));
                 join(a, b)
             };
             (self.nodes[i].lo, self.nodes[i].hi) = b;
@@ -127,7 +146,11 @@ impl Tree {
         let enter = |n: &Node, far: f32| {
             let (a, b) = ((n.lo - o) * inv, (n.hi - o) * inv);
             let near = a.min(b).max_element().max(0.0);
-            if near <= a.max(b).min_element().min(far) { near } else { f32::INFINITY }
+            if near <= a.max(b).min_element().min(far) {
+                near
+            } else {
+                f32::INFINITY
+            }
         };
         if enter(&self.nodes[0], far) == f32::INFINITY {
             return;
@@ -145,8 +168,15 @@ impl Tree {
                 }
             } else {
                 let (a, b) = (n.first, n.first + 1);
-                let (ta, tb) = (enter(&self.nodes[a as usize], far), enter(&self.nodes[b as usize], far));
-                let ((n0, t0), (n1, t1)) = if ta <= tb { ((a, ta), (b, tb)) } else { ((b, tb), (a, ta)) };
+                let (ta, tb) = (
+                    enter(&self.nodes[a as usize], far),
+                    enter(&self.nodes[b as usize], far),
+                );
+                let ((n0, t0), (n1, t1)) = if ta <= tb {
+                    ((a, ta), (b, tb))
+                } else {
+                    ((b, tb), (a, ta))
+                };
                 if t1 < f32::INFINITY {
                     stack[top] = (n1, t1);
                     top += 1;
@@ -192,7 +222,14 @@ impl Solid {
     pub fn new(p: &[Vec3], tris: &[[u32; 3]]) -> Self {
         let boxes: Vec<Bounds> = tris.iter().map(|t| bounds(&corners(p, *t))).collect();
         let tree = Tree::build(&boxes, 3);
-        Self { tris: tree.order.iter().map(|i| corners(p, tris[*i as usize])).collect(), tree }
+        Self {
+            tris: tree
+                .order
+                .iter()
+                .map(|i| corners(p, tris[*i as usize]))
+                .collect(),
+            tree,
+        }
     }
 
     /// The same triangles with moved points.
@@ -268,13 +305,20 @@ impl Scene {
             .map(|p| {
                 let n = solids[p.solid].tree.nodes[0];
                 (0..8).fold(NOTHING, |b, k| {
-                    let c = Vec3::new(if k & 1 == 0 { n.lo.x } else { n.hi.x }, if k & 2 == 0 { n.lo.y } else { n.hi.y }, if k & 4 == 0 { n.lo.z } else { n.hi.z });
+                    let c = Vec3::new(
+                        if k & 1 == 0 { n.lo.x } else { n.hi.x },
+                        if k & 2 == 0 { n.lo.y } else { n.hi.y },
+                        if k & 4 == 0 { n.lo.z } else { n.hi.z },
+                    );
                     let c = p.at + p.turn * (c * p.scale);
                     join(b, (c, c))
                 })
             })
             .collect();
-        Self { tree: Tree::build(&boxes, 1), placed }
+        Self {
+            tree: Tree::build(&boxes, 1),
+            placed,
+        }
     }
 
     pub fn hit(&self, solids: &[&Solid], o: Vec3, d: Vec3, far: f32, any: bool) -> Option<Hit> {
@@ -286,7 +330,13 @@ impl Scene {
             let (o, d) = (back * (o - p.at) / p.scale, back * d / p.scale);
             match solids[p.solid].hit(o, d, far, any) {
                 Some((t, u, v, tri)) => {
-                    best = Some(Hit { t, u, v, tri, placed: id });
+                    best = Some(Hit {
+                        t,
+                        u,
+                        v,
+                        tri,
+                        placed: id,
+                    });
                     if any { -1.0 } else { t }
                 }
                 None => far,

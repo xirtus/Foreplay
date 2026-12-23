@@ -60,9 +60,14 @@ fn deck() -> [(BoardPart, SkateMesh); 3] {
             for k in 0..=NX {
                 let p = point(i, k, down);
                 let e = 0.002;
-                let n = Vec3::new(deck_top(p.x - e, p.z) - deck_top(p.x + e, p.z), 2.0 * e, deck_top(p.x, p.z - e) - deck_top(p.x, p.z + e));
+                let n = Vec3::new(
+                    deck_top(p.x - e, p.z) - deck_top(p.x + e, p.z),
+                    2.0 * e,
+                    deck_top(p.x, p.z - e) - deck_top(p.x, p.z + e),
+                );
                 m.positions.push(p);
-                m.normals.push(n.normalize() * if down > 0.0 { -1.0 } else { 1.0 });
+                m.normals
+                    .push(n.normalize() * if down > 0.0 { -1.0 } else { 1.0 });
             }
         }
         for i in 0..NZ {
@@ -79,12 +84,17 @@ fn deck() -> [(BoardPart, SkateMesh); 3] {
         for i in 0..NZ {
             let (a, b) = (point(i, k, 0.0), point(i + 1, k, 0.0));
             let along = b - a;
-            let n = Vec3::new(along.z, 0.0, -along.x).normalize_or(Vec3::X) * if k == 0 { -1.0 } else { 1.0 };
+            let n = Vec3::new(along.z, 0.0, -along.x).normalize_or(Vec3::X)
+                * if k == 0 { -1.0 } else { 1.0 };
             let d = Vec3::Y * PLY;
             edge.quad([a, b, b - d, a - d], n);
         }
     }
-    [(BoardPart::Grip, face(0.0)), (BoardPart::Edge, edge), (BoardPart::Graphic, face(PLY))]
+    [
+        (BoardPart::Grip, face(0.0)),
+        (BoardPart::Edge, edge),
+        (BoardPart::Graphic, face(PLY)),
+    ]
 }
 
 /// A solid turned about the x axis from `profile` (x, radius), about `centre`.
@@ -96,7 +106,10 @@ fn turned(profile: &[Vec2], centre: Vec3, sides: usize) -> SkateMesh {
         for k in 0..sides {
             let at = |p: Vec2, k: usize| {
                 let (s, c) = (k as f32 / sides as f32 * std::f32::consts::TAU).sin_cos();
-                (centre + Vec3::new(p.x, p.y * c, p.y * s), Vec3::new(n.x, n.y * c, n.y * s))
+                (
+                    centre + Vec3::new(p.x, p.y * c, p.y * s),
+                    Vec3::new(n.x, n.y * c, n.y * s),
+                )
             };
             let i = m.positions.len() as u32;
             for (p, n) in [at(w[0], k), at(w[1], k), at(w[1], k + 1), at(w[0], k + 1)] {
@@ -118,18 +131,46 @@ pub fn board_mesh() -> Vec<(BoardPart, SkateMesh)> {
     for side in [-1.0, 1.0] {
         let z = side * TRUCK_Z;
         // Axle, hanger, the post up to the baseplate, the plate.
-        truck.append(&SkateMesh::tube(&[Vec3::new(-0.107, axle, z), Vec3::new(0.107, axle, z)], 0.004, 10, false));
+        truck.append(&SkateMesh::tube(
+            &[Vec3::new(-0.107, axle, z), Vec3::new(0.107, axle, z)],
+            0.004,
+            10,
+            false,
+        ));
         truck.append(&turned(
-            &[Vec2::new(-0.066, 0.0), Vec2::new(-0.066, 0.0095), Vec2::new(-0.02, 0.014), Vec2::new(0.02, 0.014), Vec2::new(0.066, 0.0095), Vec2::new(0.066, 0.0)],
+            &[
+                Vec2::new(-0.066, 0.0),
+                Vec2::new(-0.066, 0.0095),
+                Vec2::new(-0.02, 0.014),
+                Vec2::new(0.02, 0.014),
+                Vec2::new(0.066, 0.0095),
+                Vec2::new(0.066, 0.0),
+            ],
             Vec3::new(0.0, axle, z),
             18,
         ));
-        let (low, high) = (Vec3::new(0.0, axle + 0.004, z), Vec3::new(0.0, -PLY - 0.004, z - side * 0.022));
+        let (low, high) = (
+            Vec3::new(0.0, axle + 0.004, z),
+            Vec3::new(0.0, -PLY - 0.004, z - side * 0.022),
+        );
         truck.append(&SkateMesh::tube(&[low, high], 0.0125, 14, false));
-        truck.append(&SkateMesh::tube(&[low + Vec3::new(0.0, 0.0, side * 0.026), Vec3::new(0.0, -PLY - 0.004, z + side * 0.03)], 0.008, 12, false));
+        truck.append(&SkateMesh::tube(
+            &[
+                low + Vec3::new(0.0, 0.0, side * 0.026),
+                Vec3::new(0.0, -PLY - 0.004, z + side * 0.03),
+            ],
+            0.008,
+            12,
+            false,
+        ));
         let plate = [-1.0, 1.0].map(|k| Vec3::new(0.0, -PLY - 0.004, z + k * 0.040));
         for x in [-0.019, 0.0, 0.019] {
-            truck.append(&SkateMesh::tube(&plate.map(|p| p + Vec3::X * x), 0.0065, 8, false));
+            truck.append(&SkateMesh::tube(
+                &plate.map(|p| p + Vec3::X * x),
+                0.0065,
+                8,
+                false,
+            ));
         }
     }
     parts.push((BoardPart::Truck, truck));
@@ -157,6 +198,7 @@ pub fn wheel_mesh() -> (SkateMesh, [Vec3; 4]) {
         28,
     );
     let y = r - DECK_RIDE_HEIGHT;
-    let at = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(x, z)| Vec3::new(x * WHEEL_X, y, z * TRUCK_Z));
+    let at = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
+        .map(|(x, z)| Vec3::new(x * WHEEL_X, y, z * TRUCK_Z));
     (mesh, at)
 }

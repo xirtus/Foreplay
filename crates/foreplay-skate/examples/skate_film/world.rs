@@ -33,14 +33,18 @@ pub fn spread<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
                 })
             })
             .collect();
-        work.into_iter().flat_map(|w| w.join().expect("a worker thread")).collect()
+        work.into_iter()
+            .flat_map(|w| w.join().expect("a worker thread"))
+            .collect()
     });
     out.sort_by_key(|(i, _)| *i);
     out.into_iter().map(|(_, t)| t).collect()
 }
 
 fn hash(x: i32, y: i32, z: i32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(0x8DA6_B343) ^ (y as u32).wrapping_mul(0xD816_3841) ^ (z as u32).wrapping_mul(0xCB1A_B31F);
+    let mut h = (x as u32).wrapping_mul(0x8DA6_B343)
+        ^ (y as u32).wrapping_mul(0xD816_3841)
+        ^ (z as u32).wrapping_mul(0xCB1A_B31F);
     h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
     h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
     ((h ^ (h >> 15)) & 0xFF_FFFF) as f32 / 16_777_216.0
@@ -54,7 +58,11 @@ pub fn noise(p: Vec3) -> f32 {
     let (x, y, z) = (i.x as i32, i.y as i32, i.z as i32);
     let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
     let row = |y: i32, z: i32| mix(hash(x, y, z), hash(x + 1, y, z), f.x);
-    mix(mix(row(y, z), row(y + 1, z), f.y), mix(row(y, z + 1), row(y + 1, z + 1), f.y), f.z)
+    mix(
+        mix(row(y, z), row(y + 1, z), f.y),
+        mix(row(y, z + 1), row(y + 1, z + 1), f.y),
+        f.z,
+    )
 }
 
 pub fn fbm(p: Vec3, octaves: u32) -> f32 {
@@ -81,7 +89,10 @@ pub struct Light {
 
 impl Default for Light {
     fn default() -> Self {
-        Self { sun: Vec3::new(-0.52, 0.52, 0.62).normalize(), sun_colour: Vec3::new(1.0, 0.76, 0.50) * 3.5 }
+        Self {
+            sun: Vec3::new(-0.52, 0.52, 0.62).normalize(),
+            sun_colour: Vec3::new(1.0, 0.76, 0.50) * 3.5,
+        }
     }
 }
 
@@ -136,9 +147,16 @@ fn concrete(m: SkateMesh, stuff: Stuff, colour: Vec3) -> Drawn {
 }
 
 fn unoct(v: u32) -> Vec3 {
-    let (x, y) = ((v & 0xFFFF) as u16 as i16 as f32 / 32767.0, (v >> 16) as u16 as i16 as f32 / 32767.0);
+    let (x, y) = (
+        (v & 0xFFFF) as u16 as i16 as f32 / 32767.0,
+        (v >> 16) as u16 as i16 as f32 / 32767.0,
+    );
     let up = 1.0 - x.abs() - y.abs();
-    let (x, z) = if up < 0.0 { ((1.0 - y.abs()) * x.signum(), (1.0 - x.abs()) * y.signum()) } else { (x, y) };
+    let (x, z) = if up < 0.0 {
+        ((1.0 - y.abs()) * x.signum(), (1.0 - x.abs()) * y.signum())
+    } else {
+        (x, y)
+    };
     Vec3::new(x, up, z).normalize_or(Vec3::Y)
 }
 
@@ -146,10 +164,16 @@ fn tree(sp: &species::Species, seed: u64, share: f32) -> [Drawn; 2] {
     let t = grow::grow(sp, seed);
     let at: Vec<Vec3> = t.bark.iter().map(|b| Vec3::from(b.pos)).collect();
     let normal: Vec<Vec3> = t.bark.iter().map(|b| unoct(b.normal)).collect();
-    let tris = t.bark_index[..t.bark_counts[1] as usize].chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
+    let tris = t.bark_index[..t.bark_counts[1] as usize]
+        .chunks_exact(3)
+        .map(|t| [t[0], t[1], t[2]])
+        .collect();
     let n = at.len();
     let bark = Drawn::new(Stuff::Bark, at, normal, vec![Vec3::from(sp.bark); n], tris);
-    let mut leaves = Drawn { stuff: Some(Stuff::Leaf), ..Drawn::default() };
+    let mut leaves = Drawn {
+        stuff: Some(Stuff::Leaf),
+        ..Drawn::default()
+    };
     let keep = (t.leaves.len() as f32 * share) as usize;
     // Fewer leaves, each larger, cover the same.
     let grown = share.powf(-0.5);
@@ -161,10 +185,17 @@ fn tree(sp: &species::Species, seed: u64, share: f32) -> [Drawn; 2] {
         let ao = ((l.rank_ao >> 16) & 255) as f32 / 255.0;
         let tint = 0.8 + 0.5 * hash(i as i32, 3, 9);
         let c = (Vec3::from(sp.leaf_summer) * 0.75 + Vec3::from(sp.leaf_spring) * 0.25) * tint;
-        leaves.at.extend([base, base + axis * long * 0.45 + side, base + axis * long, base + axis * long * 0.45 - side]);
+        leaves.at.extend([
+            base,
+            base + axis * long * 0.45 + side,
+            base + axis * long,
+            base + axis * long * 0.45 - side,
+        ]);
         // Leaves are lit as part of the crown, not one by one.
         let crown = (base - Vec3::Y * t.height * 0.6).normalize_or(Vec3::Y);
-        leaves.normal.extend([(n * n.dot(crown).signum() + crown).normalize_or(crown); 4]);
+        leaves
+            .normal
+            .extend([(n * n.dot(crown).signum() + crown).normalize_or(crown); 4]);
         leaves.colour.extend([c; 4]);
         leaves.ambient.extend([Vec3::splat(0.35 + 0.65 * ao); 4]);
         leaves.tris.extend([[k, k + 1, k + 2], [k, k + 2, k + 3]]);
@@ -176,7 +207,10 @@ const TUFT: f32 = 1.1;
 
 /// A square of lawn.
 fn lawn(seed: i32) -> Drawn {
-    let mut d = Drawn { stuff: Some(Stuff::Grass), ..Drawn::default() };
+    let mut d = Drawn {
+        stuff: Some(Stuff::Grass),
+        ..Drawn::default()
+    };
     for i in 0..1500 {
         let r = |k: i32| hash(i, k, seed);
         let root = Vec3::new(r(0) - 0.5, 0.0, r(1) - 0.5) * TUFT;
@@ -186,13 +220,29 @@ fn lawn(seed: i32) -> Drawn {
         let side = Vec3::new(-a.sin(), 0.0, a.cos()) * (0.0022 + 0.0022 * r(7));
         let k = d.at.len() as u32;
         let mid = root + Vec3::Y * high * 0.6 + bend * 0.35;
-        d.at.extend([root - side - Vec3::Y * 0.02, root + side - Vec3::Y * 0.02, mid - side * 0.8, mid + side * 0.8, root + Vec3::Y * high + bend]);
-        d.normal.extend([Vec3::new(bend.x * 3.0, 0.6, bend.z * 3.0).normalize(); 5]);
+        d.at.extend([
+            root - side - Vec3::Y * 0.02,
+            root + side - Vec3::Y * 0.02,
+            mid - side * 0.8,
+            mid + side * 0.8,
+            root + Vec3::Y * high + bend,
+        ]);
+        d.normal
+            .extend([Vec3::new(bend.x * 3.0, 0.6, bend.z * 3.0).normalize(); 5]);
         let dry = r(8) * r(8);
-        let c = Vec3::new(0.085, 0.19, 0.035).lerp(Vec3::new(0.30, 0.29, 0.10), dry * 0.6) * (0.75 + 0.6 * r(9));
-        d.colour.extend([c * 0.4, c * 0.4, c * 0.9, c * 0.9, c * 1.25]);
-        d.ambient.extend([Vec3::splat(0.35), Vec3::splat(0.35), Vec3::splat(0.8), Vec3::splat(0.8), Vec3::ONE]);
-        d.tris.extend([[k, k + 1, k + 3], [k, k + 3, k + 2], [k + 2, k + 3, k + 4]]);
+        let c = Vec3::new(0.085, 0.19, 0.035).lerp(Vec3::new(0.30, 0.29, 0.10), dry * 0.6)
+            * (0.75 + 0.6 * r(9));
+        d.colour
+            .extend([c * 0.4, c * 0.4, c * 0.9, c * 0.9, c * 1.25]);
+        d.ambient.extend([
+            Vec3::splat(0.35),
+            Vec3::splat(0.35),
+            Vec3::splat(0.8),
+            Vec3::splat(0.8),
+            Vec3::ONE,
+        ]);
+        d.tris
+            .extend([[k, k + 1, k + 3], [k, k + 3, k + 2], [k + 2, k + 3, k + 4]]);
     }
     d
 }
@@ -201,19 +251,35 @@ impl World {
     pub fn new(park: Park, quick: bool) -> Self {
         let steel = Vec3::new(0.56, 0.57, 0.60);
         let mut drawn = vec![
-            concrete(park.ground_mesh(Vec2::new(24.0, 15.0), if quick { 0.12 } else { 0.06 }), Stuff::Ground, Vec3::ONE),
+            concrete(
+                park.ground_mesh(Vec2::new(24.0, 15.0), if quick { 0.12 } else { 0.06 }),
+                Stuff::Ground,
+                Vec3::ONE,
+            ),
             concrete(park.steel_mesh(), Stuff::Steel, steel),
         ];
         for kind in [ObstacleKind::Ledge, ObstacleKind::ManualPad] {
-            drawn.push(concrete(park.block_mesh(&park.obstacle(kind)), Stuff::Block, Vec3::ONE));
+            drawn.push(concrete(
+                park.block_mesh(&park.obstacle(kind)),
+                Stuff::Block,
+                Vec3::ONE,
+            ));
         }
         // Land further out, with a hole where the fine ground lies.
         let mut far = park.ground_mesh(Vec2::new(90.0, 90.0), 0.75);
         let p = far.positions.clone();
-        far.triangles.retain(|t| t.iter().any(|i| p[*i as usize].x.abs() > 23.9 || p[*i as usize].z.abs() > 14.9));
+        far.triangles.retain(|t| {
+            t.iter()
+                .any(|i| p[*i as usize].x.abs() > 23.9 || p[*i as usize].z.abs() > 14.9)
+        });
         drawn.push(concrete(far, Stuff::Ground, Vec3::ONE));
         let still = drawn.len();
-        let kinds = [(&species::MAPLE, 11, 0.40), (&species::BIRCH, 5, 0.5), (&species::OAK, 8, 0.36), (&species::PINE, 3, 0.4)];
+        let kinds = [
+            (&species::MAPLE, 11, 0.40),
+            (&species::BIRCH, 5, 0.5),
+            (&species::OAK, 8, 0.36),
+            (&species::PINE, 3, 0.4),
+        ];
         let kinds = &kinds[..if quick { 2 } else { 4 }];
         for t in spread(kinds.len(), |i| tree(kinds[i].0, kinds[i].1, kinds[i].2)) {
             drawn.extend(t);
@@ -223,7 +289,12 @@ impl World {
         drawn.extend((0..3).map(lawn));
 
         let solids = spread(drawn.len(), |i| Solid::new(&drawn[i].at, &drawn[i].tris));
-        let here = |solid| Placed { solid, at: Vec3::ZERO, turn: Quat::IDENTITY, scale: 1.0 };
+        let here = |solid| Placed {
+            solid,
+            at: Vec3::ZERO,
+            turn: Quat::IDENTITY,
+            scale: 1.0,
+        };
         let mut placed: Vec<Placed> = (0..still).map(here).collect();
         let shape = park.shape.clone();
         // Trees in loose rows round the park, more of them further out.
@@ -232,7 +303,10 @@ impl World {
             let r = |k: i32| hash(i, k, 77);
             let p = Vec2::new(r(0) - 0.5, r(1) - 0.5) * 150.0;
             let d = shape.lip(p);
-            if d < 9.5 || r(2) > step(6.0, 30.0, d) * 0.7 + 0.12 || stand.iter().any(|q| q.distance(p) < 5.5) {
+            if d < 9.5
+                || r(2) > step(6.0, 30.0, d) * 0.7 + 0.12
+                || stand.iter().any(|q| q.distance(p) < 5.5)
+            {
                 continue;
             }
             stand.push(p);
@@ -241,7 +315,12 @@ impl World {
             let turn = Quat::from_rotation_y(r(4) * 6.283);
             let scale = (0.42 + 0.22 * r(5)) * if d > 25.0 { 1.35 } else { 1.0 };
             for part in 0..2 {
-                placed.push(Placed { solid: trees.start + kind * 2 + part, at, turn, scale });
+                placed.push(Placed {
+                    solid: trees.start + kind * 2 + part,
+                    at,
+                    turn,
+                    scale,
+                });
             }
         }
         let all: Vec<&Solid> = solids.iter().collect();
@@ -260,13 +339,24 @@ impl World {
                     placed.push(Placed {
                         solid: lawns.start + (r(1) * 3.0) as usize,
                         at: Vec3::new(p.x, shape.base(p), p.y),
-                        turn: Quat::from_rotation_arc(Vec3::Y, n) * Quat::from_rotation_y((r(2) * 4.0).floor() * std::f32::consts::FRAC_PI_2),
+                        turn: Quat::from_rotation_arc(Vec3::Y, n)
+                            * Quat::from_rotation_y(
+                                (r(2) * 4.0).floor() * std::f32::consts::FRAC_PI_2,
+                            ),
                         scale: 1.0,
                     });
                 }
             }
         }
-        let mut w = Self { park, light: Light::default(), drawn, solids, placed, rough, dirs: sphere(96) };
+        let mut w = Self {
+            park,
+            light: Light::default(),
+            drawn,
+            solids,
+            placed,
+            rough,
+            dirs: sphere(96),
+        };
         for i in 0..still {
             let light = w.ambient(&w.drawn[i], None);
             w.drawn[i].ambient = light;
@@ -277,9 +367,14 @@ impl World {
     /// Light from everywhere but the sun on each point of `d`, with `more` in the way.
     pub fn ambient(&self, d: &Drawn, more: Option<(&Scene, &[&Solid])>) -> Vec<Vec3> {
         let solids: Vec<&Solid> = self.solids.iter().collect();
-        let sky: Vec<Vec3> = self.dirs.iter().map(|s| self.light.sky(*s, false)).collect();
+        let sky: Vec<Vec3> = self
+            .dirs
+            .iter()
+            .map(|s| self.light.sky(*s, false))
+            .collect();
         // Sunlit concrete seen from anywhere.
-        let ground = Vec3::new(0.40, 0.36, 0.31) * (self.light.sun_colour * self.light.sun.y * 0.75 + Vec3::new(0.35, 0.42, 0.55));
+        let ground = Vec3::new(0.40, 0.36, 0.31)
+            * (self.light.sun_colour * self.light.sun.y * 0.75 + Vec3::new(0.35, 0.42, 0.55));
         const LOT: usize = 256;
         let mut used = vec![d.tris.is_empty(); d.at.len()];
         for i in d.tris.iter().flatten() {
@@ -300,7 +395,9 @@ impl World {
                             continue;
                         }
                         all += c;
-                        if more.is_some_and(|(m, solids)| m.hit(solids, from, *s, 1.5, true).is_some()) {
+                        if more
+                            .is_some_and(|(m, solids)| m.hit(solids, from, *s, 1.5, true).is_some())
+                        {
                             sum += ground * 0.22 * c;
                             continue;
                         }
@@ -328,7 +425,12 @@ impl World {
     fn paint(&self, p: Vec3, d: f32) -> (Vec3, f32) {
         let q = Vec2::new(p.x, p.z);
         let edge = |x: f32, half: f32| 1.0 - step(half - 0.006, half + 0.006, x.abs());
-        let (pink, cyan, lime, violet) = (Vec3::new(0.86, 0.02, 0.28), Vec3::new(0.0, 0.52, 0.72), Vec3::new(0.52, 0.80, 0.02), Vec3::new(0.24, 0.05, 0.72));
+        let (pink, cyan, lime, violet) = (
+            Vec3::new(0.86, 0.02, 0.28),
+            Vec3::new(0.0, 0.52, 0.72),
+            Vec3::new(0.52, 0.80, 0.02),
+            Vec3::new(0.24, 0.05, 0.72),
+        );
         let mut c = (Vec3::ZERO, 0.0f32);
         let mut lay = |colour: Vec3, k: f32| {
             if k > 0.0 {
@@ -361,7 +463,14 @@ impl World {
 
     /// Colour, normal, roughness of poured concrete; `px` is a pixel's width there.
     fn concrete(&self, p: Vec3, n: Vec3, px: f32, block: bool) -> (Vec3, Vec3, f32) {
-        let a = At { p: [p.x * 0.8, p.z * 0.8, p.y * 0.8], n: [n.x, n.z, n.y], half: [40.0, 40.0, 1.0], seed: if block { 5 } else { 3 }, px, ..At::default() };
+        let a = At {
+            p: [p.x * 0.8, p.z * 0.8, p.y * 0.8],
+            n: [n.x, n.z, n.y],
+            half: [40.0, 40.0, 1.0],
+            seed: if block { 5 } else { 3 },
+            px,
+            ..At::default()
+        };
         let l = look(Matter::Concrete, &a);
         let mut c = Vec3::from(l.albedo);
         let fine = Vec3::new(l.normal[0], l.normal[2], l.normal[1]);
@@ -370,7 +479,13 @@ impl World {
         let grey = c.element_sum() / 3.0;
         let cloudy = fbm(p * 0.55 + 4.0, 4);
         let blotch = fbm(p * 2.7 + 9.0, 3);
-        c = Vec3::new(0.415, 0.385, 0.345) * (if block { 0.90 + 0.10 * grey / 0.36 } else { 0.55 + 0.45 * grey / 0.36 }) * (0.72 + 0.38 * cloudy + 0.20 * blotch);
+        c = Vec3::new(0.415, 0.385, 0.345)
+            * (if block {
+                0.90 + 0.10 * grey / 0.36
+            } else {
+                0.55 + 0.45 * grey / 0.36
+            })
+            * (0.72 + 0.38 * cloudy + 0.20 * blotch);
         let mut rough = 0.62;
         let d = self.park.shape.lip(Vec2::new(p.x, p.z));
         if !block {
@@ -383,17 +498,33 @@ impl World {
                 1.0 - step(0.0025, 0.0045 + px * 0.6, x.abs())
             };
             let bend = 0.02 * (p.x * 1.1).sin();
-            let line = if d < -2.0 { cut(p.x + bend, 3.3).max(cut(p.z, 3.1)) } else if d > 0.0 { cut(p.x + p.z * 0.1, 2.9).max(1.0 - step(0.003, 0.006 + px, (d - 1.6).abs())) } else { cut(p.x * 0.9 - p.z * 0.7, 3.7) };
+            let line = if d < -2.0 {
+                cut(p.x + bend, 3.3).max(cut(p.z, 3.1))
+            } else if d > 0.0 {
+                cut(p.x + p.z * 0.1, 2.9).max(1.0 - step(0.003, 0.006 + px, (d - 1.6).abs()))
+            } else {
+                cut(p.x * 0.9 - p.z * 0.7, 3.7)
+            };
             c *= 1.0 - 0.62 * line;
             // A few cracks wander off the cuts.
             let vein = |p: Vec3| noise(p * 0.55) + 0.22 * noise(p * 2.3) + 0.05 * noise(p * 11.0);
             let (w, e) = (vein(p), 0.02);
-            let steep = Vec2::new(vein(p + Vec3::X * e) - w, vein(p + Vec3::Z * e) - w).length() / e;
-            let crack = 1.0 - step(0.0010, 0.0024 + px * 0.7, (w - 0.62).abs() / steep.max(0.15));
-            c *= 1.0 - 0.55 * crack * step(0.54, 0.60, noise(p * 0.19 + 30.0)) * step(0.15, 0.3, steep);
+            let steep =
+                Vec2::new(vein(p + Vec3::X * e) - w, vein(p + Vec3::Z * e) - w).length() / e;
+            let crack = 1.0
+                - step(
+                    0.0010,
+                    0.0024 + px * 0.7,
+                    (w - 0.62).abs() / steep.max(0.15),
+                );
+            c *= 1.0
+                - 0.55 * crack * step(0.54, 0.60, noise(p * 0.19 + 30.0)) * step(0.15, 0.3, steep);
             // Black rubber where everybody turns: under the lip and in the bowl.
             let lane = step(-1.5, -0.35, d) * step(0.10, -0.05, d);
-            let streak = fbm(Vec3::new(p.x * 0.9 + p.z * 0.4, p.y * 6.0, p.z * 0.9 - p.x * 0.4) * 2.2, 4);
+            let streak = fbm(
+                Vec3::new(p.x * 0.9 + p.z * 0.4, p.y * 6.0, p.z * 0.9 - p.x * 0.4) * 2.2,
+                4,
+            );
             c *= 1.0 - (0.42 * lane + 0.10) * step(0.50, 0.70, streak);
             // Water stains run down the walls.
             if d < -0.02 && d > -1.8 {
@@ -402,27 +533,53 @@ impl World {
             }
         } else {
             // Waxed and blackened edges.
-            let o = self.park.shape.obstacles.iter().min_by(|a, b| a.at.distance(Vec2::new(p.x, p.z)).total_cmp(&b.at.distance(Vec2::new(p.x, p.z)))).copied();
+            let o = self
+                .park
+                .shape
+                .obstacles
+                .iter()
+                .min_by(|a, b| {
+                    a.at.distance(Vec2::new(p.x, p.z))
+                        .total_cmp(&b.at.distance(Vec2::new(p.x, p.z)))
+                })
+                .copied();
             if let Some(o) = o {
                 let q = Vec2::new(p.x, p.z) - o.at;
                 let side = (q.dot(Vec2::new(-o.along().y, o.along().x))).abs();
                 let top = p.y - self.park.shape.base(Vec2::new(p.x, p.z)) - o.height;
                 let edge = step(0.07, 0.0, o.half.y - side) * step(-0.075, -0.004, top);
-                let wax = edge * (0.55 + 0.45 * fbm(Vec3::new(q.dot(o.along()) * 5.0, top * 30.0, side * 30.0), 3));
+                let wax = edge
+                    * (0.55
+                        + 0.45
+                            * fbm(
+                                Vec3::new(q.dot(o.along()) * 5.0, top * 30.0, side * 30.0),
+                                3,
+                            ));
                 c = c.lerp(Vec3::new(0.055, 0.050, 0.055), wax * 0.75);
                 rough -= 0.30 * wax;
                 // Cast in a form: small air holes, a joint every 1.2 m, drips.
                 let l = q.dot(o.along());
-                let hole = step(0.80, 0.86, noise(Vec3::new(l, p.y, side) * 70.0)) * step(0.45, 0.6, noise(Vec3::new(l, p.y, side) * 7.0));
-                let joint = 1.0 - step(0.0025, 0.0045 + px * 0.6, ((l / 1.2).fract() - 0.5).abs() * 1.2);
-                let run = step(0.52, 0.74, fbm(Vec3::new(l * 9.0, p.y * 0.8, side), 3)) * step(-0.38, -0.02, top);
+                let hole = step(0.80, 0.86, noise(Vec3::new(l, p.y, side) * 70.0))
+                    * step(0.45, 0.6, noise(Vec3::new(l, p.y, side) * 7.0));
+                let joint = 1.0
+                    - step(
+                        0.0025,
+                        0.0045 + px * 0.6,
+                        ((l / 1.2).fract() - 0.5).abs() * 1.2,
+                    );
+                let run = step(0.52, 0.74, fbm(Vec3::new(l * 9.0, p.y * 0.8, side), 3))
+                    * step(-0.38, -0.02, top);
                 c *= (1.0 - 0.45 * hole) * (1.0 - 0.5 * joint) * (1.0 - 0.28 * run);
                 // One end painted.
                 let band = step(o.half.x - 0.34, o.half.x - 0.33, q.dot(o.along()).abs());
                 // Chipped in small flakes, more of them near the edge.
-                let flake = fbm(p * 34.0, 4) + 0.10 * step(-0.12, 0.0, top);
-                let kept = 1.0 - step(0.60, 0.64, flake);
-                c = c.lerp(Vec3::new(0.86, 0.02, 0.28) * (0.85 + 0.15 * noise(p * 3.0)), band * 0.9 * kept * (1.0 - wax));
+                let flake =
+                    0.6 * fbm(p * 9.0, 4) + 0.4 * fbm(p * 45.0, 3) + 0.07 * step(-0.10, 0.0, top);
+                let kept = 1.0 - 0.9 * step(0.56, 0.62, flake);
+                c = c.lerp(
+                    Vec3::new(0.86, 0.02, 0.28) * (0.85 + 0.15 * noise(p * 3.0)),
+                    band * 0.9 * kept * (1.0 - wax),
+                );
             }
         }
         if n.y < 0.0 {
@@ -434,7 +591,8 @@ impl World {
     /// Ground colour away from the concrete.
     fn earth(&self, p: Vec3) -> Vec3 {
         let k = fbm(p * 0.35, 4);
-        Vec3::new(0.055, 0.105, 0.028).lerp(Vec3::new(0.125, 0.135, 0.050), k) * (0.8 + 0.4 * noise(p * 6.0))
+        Vec3::new(0.055, 0.105, 0.028).lerp(Vec3::new(0.125, 0.135, 0.050), k)
+            * (0.8 + 0.4 * noise(p * 6.0))
     }
 }
 
@@ -452,7 +610,15 @@ pub struct Surface {
 
 impl World {
     /// What is at a hit on `d`, as it stands at `place`.
-    pub fn surface(&self, d: &Drawn, place: &Placed, h: &Hit, o: Vec3, dir: Vec3, px: f32) -> Surface {
+    pub fn surface(
+        &self,
+        d: &Drawn,
+        place: &Placed,
+        h: &Hit,
+        o: Vec3,
+        dir: Vec3,
+        px: f32,
+    ) -> Surface {
         let t = d.tris[h.tri as usize].map(|i| i as usize);
         let w = [1.0 - h.u - h.v, h.u, h.v];
         let mix = |v: &[Vec3]| v[t[0]] * w[0] + v[t[1]] * w[1] + v[t[2]] * w[2];
@@ -468,7 +634,10 @@ impl World {
                 let edge = 3.75 + 0.10 * (at.x * 1.3).sin();
                 if lip < edge {
                     (colour, n, rough) = self.concrete(at, n, px, false);
-                    colour = colour.lerp(self.earth(at), step(edge - 0.10, edge, lip + 0.05 * noise(at * 9.0)));
+                    colour = colour.lerp(
+                        self.earth(at),
+                        step(edge - 0.10, edge, lip + 0.05 * noise(at * 9.0)),
+                    );
                 } else {
                     colour = self.earth(at);
                 }
@@ -529,7 +698,15 @@ impl World {
         if n.dot(dir) > 0.0 && !matches!(stuff, Stuff::Leaf | Stuff::Grass) {
             n = (n - dir * n.dot(dir) * 1.02).normalize_or(-dir);
         }
-        Surface { at, colour, normal: n, ambient, rough, shine, through }
+        Surface {
+            at,
+            colour,
+            normal: n,
+            ambient,
+            rough,
+            shine,
+            through,
+        }
     }
 
     /// Light a surface sends along `-dir`; `sun` is how much of the sun reaches it.
@@ -537,7 +714,12 @@ impl World {
         let (n, l, v) = (s.normal, self.light.sun, -dir);
         let nl = n.dot(l);
         let wrap = 0.35 * s.through;
-        let lit = ((nl + wrap) / (1.0 + wrap)).max(0.0) + if s.through > 0.5 { 0.45 * (-nl).max(0.0) } else { 0.0 };
+        let lit = ((nl + wrap) / (1.0 + wrap)).max(0.0)
+            + if s.through > 0.5 {
+                0.45 * (-nl).max(0.0)
+            } else {
+                0.0
+            };
         let direct = self.light.sun_colour * sun;
         let mut c = s.colour * (direct * lit + s.ambient);
         // GGX highlight.
@@ -545,7 +727,8 @@ impl World {
         let (nh, nv, vh) = (n.dot(h).max(0.0), n.dot(v).max(0.05), v.dot(h).max(0.0));
         let a = (s.rough * s.rough).max(0.004);
         let d = a * a / (std::f32::consts::PI * (nh * nh * (a * a - 1.0) + 1.0).powi(2));
-        let fresnel = |c: f32| s.shine + (Vec3::ONE - s.shine) * (1.0 - c).powi(5) * (1.0 - s.rough * 0.7);
+        let fresnel =
+            |c: f32| s.shine + (Vec3::ONE - s.shine) * (1.0 - c).powi(5) * (1.0 - s.rough * 0.7);
         if nl > 0.0 {
             let k = (s.rough + 1.0).powi(2) / 8.0;
             let g = 1.0 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k) * 4.0);
@@ -554,8 +737,14 @@ impl World {
         // The sky mirrored, dimmed where little sky is seen.
         let r = dir - n * 2.0 * dir.dot(n);
         let open = (s.ambient.element_sum() / 1.6).min(1.0);
-        let up = self.light.sky(Vec3::new(r.x, r.y.abs().max(0.02), r.z).normalize(), false);
-        let seen = if r.y > 0.0 { up } else { Vec3::new(0.40, 0.36, 0.31) };
+        let up = self
+            .light
+            .sky(Vec3::new(r.x, r.y.abs().max(0.02), r.z).normalize(), false);
+        let seen = if r.y > 0.0 {
+            up
+        } else {
+            Vec3::new(0.40, 0.36, 0.31)
+        };
         c + seen * fresnel(nv) * open * (1.0 - 0.75 * s.rough)
     }
 }

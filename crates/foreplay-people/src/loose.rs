@@ -73,7 +73,10 @@ impl LooseGarment {
     /// Shirt, trousers and shoes for `person`; put them on with [`Self::step`].
     #[must_use]
     pub fn outfit(person: &Person) -> Vec<Self> {
-        [Piece::Trousers, Piece::Shirt, Piece::Shoes].into_iter().filter_map(|p| Self::cut(person, p)).collect()
+        [Piece::Trousers, Piece::Shirt, Piece::Shoes]
+            .into_iter()
+            .filter_map(|p| Self::cut(person, p))
+            .collect()
     }
 
     fn cut(person: &Person, piece: Piece) -> Option<Self> {
@@ -81,15 +84,27 @@ impl LooseGarment {
         let regions = person.regions();
         let height = rest.iter().map(|p| p.y).fold(0.0, f32::max);
         // The painted waistline.
-        let mut waist: Vec<f32> = (0..rest.len()).filter(|i| regions[*i] == Region::Top).map(|i| rest[i].y).collect();
+        let mut waist: Vec<f32> = (0..rest.len())
+            .filter(|i| regions[*i] == Region::Top)
+            .map(|i| rest[i].y)
+            .collect();
         waist.sort_by(f32::total_cmp);
         let waist = *waist.get(waist.len() / 200)?;
-        let ankle = (0..rest.len()).filter(|i| regions[*i] == Region::Shoes).map(|i| rest[i].y).fold(0.0, f32::max);
+        let ankle = (0..rest.len())
+            .filter(|i| regions[*i] == Region::Shoes)
+            .map(|i| rest[i].y)
+            .fold(0.0, f32::max);
         let over = 0.052 * height;
         let wears = |i: usize| match piece {
             // The shirt hangs over the waistband, the trousers over the shoes.
-            Piece::Shirt => regions[i] == Region::Top || (regions[i] == Region::Bottom && rest[i].y > waist - over),
-            Piece::Trousers => regions[i] == Region::Bottom || (regions[i] == Region::Shoes && rest[i].y > ankle - 0.022 * height),
+            Piece::Shirt => {
+                regions[i] == Region::Top
+                    || (regions[i] == Region::Bottom && rest[i].y > waist - over)
+            }
+            Piece::Trousers => {
+                regions[i] == Region::Bottom
+                    || (regions[i] == Region::Shoes && rest[i].y > ankle - 0.022 * height)
+            }
             Piece::Shoes => regions[i] == Region::Shoes,
         };
         let mut index = HashMap::new();
@@ -120,7 +135,8 @@ impl LooseGarment {
                         let down = smooth((height * 0.80 - p.y) / (height * 0.22));
                         // Lies on the shoulders and at the neck.
                         let body = 0.007 + 0.026 * down;
-                        let arm = 0.012 + 0.020 * smooth((p.x.abs() - 0.19 * k) / (reach - 0.19 * k).max(0.05));
+                        let arm = 0.012
+                            + 0.020 * smooth((p.x.abs() - 0.19 * k) / (reach - 0.19 * k).max(0.05));
                         body + (arm - body) * sleeve
                     }
                     Piece::Trousers => {
@@ -142,7 +158,16 @@ impl LooseGarment {
                 }
             }
         }
-        let edge = near.iter().enumerate().map(|(i, n)| n.iter().map(|j| points[i].distance(points[*j as usize])).sum::<f32>() / n.len().max(1) as f32).collect();
+        let edge = near
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                n.iter()
+                    .map(|j| points[i].distance(points[*j as usize]))
+                    .sum::<f32>()
+                    / n.len().max(1) as f32
+            })
+            .collect();
 
         // Every triangle in four, so that folds are round.
         let mut parents: Vec<[u32; 2]> = (0..points.len() as u32).map(|i| [i, i]).collect();
@@ -155,9 +180,17 @@ impl LooseGarment {
                     parents.len() as u32 - 1
                 })
             });
-            triangles.extend([[t[0], m[0], m[2]], [m[0], t[1], m[1]], [m[2], m[1], t[2]], m]);
+            triangles.extend([
+                [t[0], m[0], m[2]],
+                [m[0], t[1], m[1]],
+                [m[2], m[1], t[2]],
+                m,
+            ]);
         }
-        let fine = parents.iter().map(|[a, b]| (points[*a as usize] + points[*b as usize]) * 0.5).collect();
+        let fine = parents
+            .iter()
+            .map(|[a, b]| (points[*a as usize] + points[*b as usize]) * 0.5)
+            .collect();
         Some(Self {
             piece,
             speed: vec![Vec3::ZERO; points.len()],
@@ -178,16 +211,34 @@ impl LooseGarment {
     fn spread(&self, v: &[Vec3], share: f32) -> Vec<Vec3> {
         v.iter()
             .zip(&self.near)
-            .map(|(p, n)| if n.is_empty() { *p } else { p.lerp(n.iter().map(|j| v[*j as usize]).sum::<Vec3>() / n.len() as f32, share) })
+            .map(|(p, n)| {
+                if n.is_empty() {
+                    *p
+                } else {
+                    p.lerp(
+                        n.iter().map(|j| v[*j as usize]).sum::<Vec3>() / n.len() as f32,
+                        share,
+                    )
+                }
+            })
             .collect()
     }
 
     /// Follows the posed `skin` of [`Person::pose`] for `dt` seconds. With `dt`
     /// 0, or the first time, it hangs at rest there.
     pub fn step(&mut self, skin: &[[f32; 3]], dt: f32) {
-        let body: Vec<Vec3> = self.skin.iter().map(|i| Vec3::from(skin[*i as usize])).collect();
+        let body: Vec<Vec3> = self
+            .skin
+            .iter()
+            .map(|i| Vec3::from(skin[*i as usize]))
+            .collect();
         let out = normals(&body, &self.coarse);
-        let mut goal: Vec<Vec3> = body.iter().zip(&out).zip(&self.room).map(|((p, n), r)| *p + *n * *r).collect();
+        let mut goal: Vec<Vec3> = body
+            .iter()
+            .zip(&out)
+            .zip(&self.room)
+            .map(|((p, n), r)| *p + *n * *r)
+            .collect();
         // Cloth bridges what skin follows: behind knees, between muscles.
         let rounds = if self.piece == Piece::Shoes { 3 } else { 7 };
         for _ in 0..rounds {
@@ -251,7 +302,12 @@ impl LooseGarment {
                 rim[i] |= near.iter().any(|j| was[*j as usize]);
             }
         }
-        self.skin.iter().zip(rim).filter(|(_, r)| !r).map(|(i, _)| *i).collect()
+        self.skin
+            .iter()
+            .zip(rim)
+            .filter(|(_, r)| !r)
+            .map(|(i, _)| *i)
+            .collect()
     }
 
     /// Points and normals to draw with [`Self::triangles`], folds included.
@@ -262,7 +318,11 @@ impl LooseGarment {
         let slack: Vec<f32> = (0..self.at.len())
             .map(|i| {
                 let near = &self.near[i];
-                let now = near.iter().map(|j| self.at[i].distance(self.at[*j as usize])).sum::<f32>() / near.len().max(1) as f32;
+                let now = near
+                    .iter()
+                    .map(|j| self.at[i].distance(self.at[*j as usize]))
+                    .sum::<f32>()
+                    / near.len().max(1) as f32;
                 (1.12 - now / self.edge[i].max(1e-4)).clamp(0.0, 0.5)
             })
             .collect();
@@ -282,7 +342,10 @@ impl LooseGarment {
         if self.piece != Piece::Shoes {
             for (i, p) in at.iter_mut().enumerate() {
                 let [a, b] = self.parents[i].map(|a| a as usize);
-                let (s, room) = ((slack[a] + slack[b]) * 0.5, (self.room[a] + self.room[b]) * 0.5);
+                let (s, room) = (
+                    (slack[a] + slack[b]) * 0.5,
+                    (self.room[a] + self.room[b]) * 0.5,
+                );
                 let deep = room * (0.10 + 1.5 * s);
                 *p += (n[a] + n[b]).normalize_or(Vec3::Y) * folds(self.rest[i], self.piece) * deep;
             }
@@ -292,17 +355,32 @@ impl LooseGarment {
     }
 }
 
-/// Where cloth folds, -0.6..1, from the place on the garment at rest.
+/// Where cloth folds, about -0.4..1, from the place on the garment at rest.
 fn folds(p: Vec3, piece: Piece) -> f32 {
-    // Rings round a leg, slanted; from chest to hem on a shirt they run down.
-    let wander = (p.x * 9.0 + p.y * 5.0).sin() * 1.3 + (p.z * 13.0 - p.y * 7.0).sin();
-    let a = match piece {
-        Piece::Trousers => p.y * 118.0 + p.x * 34.0 + p.z * 26.0 + wander * 1.6,
-        _ => p.x * 74.0 - p.y * 38.0 + p.z * 40.0 + wander * 1.4,
-    };
-    let b = p.y * 61.0 - p.x * 47.0 + p.z * 52.0 + wander;
     // Narrow ridges, wide valleys.
     let ridge = |a: f32| (1.0 - (a * 0.5).sin().abs()).powi(2) * 1.6 - 0.6;
+    // A fold runs a hand's width or two and dies away.
+    let part = |a: f32| {
+        let t = (0.5 + 0.8 * a.sin()).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let wander = (p.x * 9.0 + p.y * 5.0).sin() * 1.3 + (p.z * 13.0 - p.y * 7.0).sin();
+    if piece == Piece::Trousers {
+        // Round each leg: two sets of slanted folds that cross and take turns,
+        // and the cloth hanging down in pleats between them.
+        let round = p.z.atan2(p.x.abs() - 0.10);
+        let side = p.x * 11.0;
+        let rising =
+            ridge(p.y * 62.0 + round * 2.0 + wander * 1.5) * part(p.y * 13.0 - round + side);
+        let falling = ridge(p.y * 49.0 - round * 3.0 + wander * 1.8 + 2.0)
+            * part(p.y * 10.0 + round * 2.0 - side + 2.4);
+        let hanging =
+            ridge(round * 4.0 + p.y * 9.0 + wander) * part(p.y * 7.0 + round + side + 4.0);
+        return 0.60 * rising + 0.55 * falling + 0.35 * hanging;
+    }
+    // From chest to hem on a shirt they run down.
+    let a = p.x * 74.0 - p.y * 38.0 + p.z * 40.0 + wander * 1.4;
+    let b = p.y * 61.0 - p.x * 47.0 + p.z * 52.0 + wander;
     0.7 * ridge(a) + 0.3 * ridge(b)
 }
 
@@ -322,12 +400,25 @@ mod tests {
             c.step(&skin, 0.0);
             let start = c.at.clone();
             c.step(&moved, 1.0 / 60.0);
-            let lag = c.at.iter().zip(&start).map(|(a, b)| 0.08 - (a.x - b.x)).fold(0.0, f32::max);
-            assert_eq!(lag > 0.004, c.piece != Piece::Shoes, "{:?} lags {lag}", c.piece);
+            let lag =
+                c.at.iter()
+                    .zip(&start)
+                    .map(|(a, b)| 0.08 - (a.x - b.x))
+                    .fold(0.0, f32::max);
+            assert_eq!(
+                lag > 0.004,
+                c.piece != Piece::Shoes,
+                "{:?} lags {lag}",
+                c.piece
+            );
             for _ in 0..240 {
                 c.step(&moved, 1.0 / 60.0);
             }
-            let body: Vec<Vec3> = c.skin.iter().map(|i| Vec3::from(moved[*i as usize])).collect();
+            let body: Vec<Vec3> = c
+                .skin
+                .iter()
+                .map(|i| Vec3::from(moved[*i as usize]))
+                .collect();
             let out = normals(&body, &c.coarse);
             for i in 0..body.len() {
                 assert!((c.at[i] - body[i]).dot(out[i]) > 0.003);

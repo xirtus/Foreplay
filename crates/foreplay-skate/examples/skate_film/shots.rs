@@ -8,24 +8,37 @@ use crate::camera::{Eye, Lens};
 use crate::people::Colours;
 use crate::world::noise;
 use bevy_math::{Vec2, Vec3};
-use foreplay_physics::skate_v2::{FIXED_DT_120HZ, FootStance, SkateConfig, SkateGrab, SkateRigV2, SkateState, SkateTrick};
+use foreplay_physics::skate_v2::{
+    FIXED_DT_120HZ, FootStance, SkateConfig, SkateGrab, SkateRigV2, SkateState, SkateTrick,
+};
 use foreplay_skate::park::{ObstacleKind, Park, ParkSpec};
 use foreplay_skate::pilot::Slide;
 use foreplay_skate::{Move, Pilot, Rider};
 
 pub fn spec() -> ParkSpec {
-    ParkSpec { seed: 1, ..ParkSpec::default() }
+    ParkSpec {
+        seed: 1,
+        ..ParkSpec::default()
+    }
 }
 
 pub fn cast() -> Vec<(&'static str, Colours)> {
     vec![
         (
             "Dorian",
-            Colours { shirt: Vec3::new(0.90, 0.90, 0.88), trousers: Vec3::new(0.03, 0.09, 0.62), shoes: Vec3::new(0.85, 0.03, 0.25) },
+            Colours {
+                shirt: Vec3::new(0.90, 0.90, 0.88),
+                trousers: Vec3::new(0.03, 0.09, 0.62),
+                shoes: Vec3::new(0.85, 0.03, 0.25),
+            },
         ),
         (
             "Wren",
-            Colours { shirt: Vec3::new(0.80, 0.02, 0.28), trousers: Vec3::new(0.030, 0.028, 0.040), shoes: Vec3::new(0.42, 0.80, 0.02) },
+            Colours {
+                shirt: Vec3::new(0.80, 0.02, 0.28),
+                trousers: Vec3::new(0.030, 0.028, 0.040),
+                shoes: Vec3::new(0.42, 0.80, 0.02),
+            },
         ),
     ]
 }
@@ -35,7 +48,12 @@ pub fn cast() -> Vec<(&'static str, Colours)> {
 pub enum View {
     /// Rolls along beside the skater: to the right and behind (`m`), height of
     /// the lens over the ground.
-    Beside { right: f32, behind: f32, high: f32, lens: Lens },
+    Beside {
+        right: f32,
+        behind: f32,
+        high: f32,
+        lens: Lens,
+    },
     /// Stands at a place (over the ground there) and pans.
     From { at: Vec2, high: f32, lens: Lens },
 }
@@ -104,7 +122,8 @@ impl Take {
         rig.rider_vel = rig.forward * shot.speed;
         let mut pilot = Pilot::new(shot.moves.clone());
         let mut rider = Rider::new(&rig, scale, false);
-        let (mut riders, mut mid, mut flights, mut log) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut riders, mut mid, mut flights, mut log) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut end = None;
         for i in 0..(40.0 / STEP) as usize {
             let t = i as f32 * STEP;
@@ -114,10 +133,19 @@ impl Take {
             rider.follow(&rig, &input, STEP);
             if rig.state == SkateState::Airborne && was != SkateState::Airborne {
                 flights.push(t);
-                log.push(format!("{t:.2} up {:?} at {:.1} m/s", rig.active_trick, rig.rider_vel.length()));
+                log.push(format!(
+                    "{t:.2} up {:?} at {:.1} m/s",
+                    rig.active_trick,
+                    rig.rider_vel.length()
+                ));
             }
             if let Some(k) = e.landed_trick {
-                log.push(format!("{t:.2} did {k:?}, {:.1} m/s, peak {:.2}, turned {:.0}°", rig.rider_vel.length(), rig.air_peak_y, 0.0));
+                log.push(format!(
+                    "{t:.2} did {k:?}, {:.1} m/s, peak {:.2}, turned {:.0}°",
+                    rig.rider_vel.length(),
+                    rig.air_peak_y,
+                    0.0
+                ));
             }
             if rig.state == SkateState::Bailed {
                 if end.is_none() {
@@ -130,7 +158,15 @@ impl Take {
                 log.push(format!("{t:.2} foot {miss:.2} m off"));
             }
             if std::env::var("TRACE").is_ok() && i % 12 == 0 {
-                log.push(format!("{t:.1} {:?} move {} at {:.2} speed {:.2} push {:.2} up {:.2}", rig.state, pilot.now, rig.board.position, rig.speed_along(), rig.push_phase, rig.up.y));
+                log.push(format!(
+                    "{t:.1} {:?} move {} at {:.2} speed {:.2} push {:.2} up {:.2}",
+                    rig.state,
+                    pilot.now,
+                    rig.board.position,
+                    rig.speed_along(),
+                    rig.push_phase,
+                    rig.up.y
+                ));
             }
             riders.push(rider.clone());
             mid.push(rig.board.position + rig.up * 0.62);
@@ -148,25 +184,47 @@ impl Take {
             time.push(t);
             let slow = shot.slow.map_or(1.0, |(k, n)| {
                 let from = flights.get(n).copied().unwrap_or(f32::INFINITY);
-                let inside = crate::world::step(from - 0.10, from + 0.02, t) * (1.0 - crate::world::step(from + 0.75, from + 1.0, t));
+                let inside = crate::world::step(from - 0.10, from + 0.02, t)
+                    * (1.0 - crate::world::step(from + 0.75, from + 1.0, t));
                 1.0 + (k - 1.0) * inside
             });
             t += slow / 240.0;
         }
         let path = blur(&mid, 0.30);
-        let mut way: Vec<Vec3> = (0..path.len()).map(|i| path[(i + 1).min(path.len() - 1)] - path[i.saturating_sub(1)]).collect();
+        let mut way: Vec<Vec3> = (0..path.len())
+            .map(|i| path[(i + 1).min(path.len() - 1)] - path[i.saturating_sub(1)])
+            .collect();
         // Somebody who has stopped is still seen from the same side.
         for i in 1..way.len() {
             if Vec2::new(way[i].x, way[i].z).length() < 1.6 * 2.0 * STEP {
                 way[i] = way[i - 1];
             }
         }
-        let way = blur(&way.iter().map(|w| Vec3::new(w.x, 0.0, w.z).normalize_or_zero()).collect::<Vec<_>>(), 0.35);
-        Self { aim: blur(&mid, 0.085), path, way, riders, time, view: shot.view, park: park.clone(), log }
+        let way = blur(
+            &way.iter()
+                .map(|w| Vec3::new(w.x, 0.0, w.z).normalize_or_zero())
+                .collect::<Vec<_>>(),
+            0.35,
+        );
+        Self {
+            aim: blur(&mid, 0.085),
+            path,
+            way,
+            riders,
+            time,
+            view: shot.view,
+            park: park.clone(),
+            log,
+        }
     }
 
     pub fn report(&self, shot: &Shot) -> String {
-        format!("{} ({:.1} s)\n  {}", shot.name, self.seconds(), self.log.join("\n  "))
+        format!(
+            "{} ({:.1} s)\n  {}",
+            shot.name,
+            self.seconds(),
+            self.log.join("\n  ")
+        )
     }
 
     /// Length on film.
@@ -177,36 +235,68 @@ impl Take {
     /// Ride second at a film second.
     pub fn at(&self, film: f32) -> f32 {
         let i = (film * 240.0).clamp(0.0, self.time.len() as f32 - 1.0);
-        let (a, b) = (self.time[i as usize], self.time[(i as usize + 1).min(self.time.len() - 1)]);
+        let (a, b) = (
+            self.time[i as usize],
+            self.time[(i as usize + 1).min(self.time.len() - 1)],
+        );
         a + (b - a) * i.fract()
     }
 
     /// The skater at a ride second, between two steps of the rig.
     pub fn rider(&self, t: f32) -> Rider {
         let i = (t / STEP).clamp(0.0, self.riders.len() as f32 - 1.0);
-        let (a, b) = (&self.riders[i as usize], &self.riders[(i as usize + 1).min(self.riders.len() - 1)]);
+        let (a, b) = (
+            &self.riders[i as usize],
+            &self.riders[(i as usize + 1).min(self.riders.len() - 1)],
+        );
         a.between(b, i.fract())
     }
 
     pub fn eye(&self, film: f32) -> Eye {
         let i = (self.at(film) / STEP).clamp(0.0, self.riders.len() as f32 - 1.001);
         let get = |v: &[Vec3]| v[i as usize].lerp(v[(i as usize + 1).min(v.len() - 1)], i.fract());
-        let (aim, path, way) = (get(&self.aim), get(&self.path), get(&self.way).normalize_or(Vec3::X));
+        let (aim, path, way) = (
+            get(&self.aim),
+            get(&self.path),
+            get(&self.way).normalize_or(Vec3::X),
+        );
         // Somebody holds it.
-        let shake = |k: f32, hz: f32| noise(Vec3::new(film * hz, k * 9.1, 0.5)) - 0.5 + 0.35 * (noise(Vec3::new(film * hz * 3.1, k * 5.7, 7.5)) - 0.5);
+        let shake = |k: f32, hz: f32| {
+            noise(Vec3::new(film * hz, k * 9.1, 0.5)) - 0.5
+                + 0.35 * (noise(Vec3::new(film * hz * 3.1, k * 5.7, 7.5)) - 0.5)
+        };
         match self.view {
-            View::Beside { right, behind, high, lens } => {
+            View::Beside {
+                right,
+                behind,
+                high,
+                lens,
+            } => {
                 let side = way.cross(Vec3::Y);
                 let p = path + side * right - way * behind;
                 let floor = self.park.shape.height(Vec2::new(p.x, p.z));
-                let at = Vec3::new(p.x, floor + high, p.z) + Vec3::new(shake(1.0, 2.6), shake(2.0, 3.4), shake(3.0, 2.6)) * 0.07;
-                Eye::new(at, aim - Vec3::Y * 0.02 + Vec3::new(shake(4.0, 2.2), shake(5.0, 2.8), shake(6.0, 2.2)) * 0.08, 0.10 * shake(7.0, 1.6), lens)
+                let at = Vec3::new(p.x, floor + high, p.z)
+                    + Vec3::new(shake(1.0, 2.6), shake(2.0, 3.4), shake(3.0, 2.6)) * 0.07;
+                Eye::new(
+                    at,
+                    aim - Vec3::Y * 0.02
+                        + Vec3::new(shake(4.0, 2.2), shake(5.0, 2.8), shake(6.0, 2.2)) * 0.08,
+                    0.10 * shake(7.0, 1.6),
+                    lens,
+                )
             }
             View::From { at, high, lens } => {
                 let floor = self.park.shape.height(at);
-                let at = Vec3::new(at.x, floor + high, at.y) + Vec3::new(shake(1.0, 1.1), shake(2.0, 1.4), shake(3.0, 1.1)) * 0.025;
+                let at = Vec3::new(at.x, floor + high, at.y)
+                    + Vec3::new(shake(1.0, 1.1), shake(2.0, 1.4), shake(3.0, 1.1)) * 0.025;
                 let d = at.distance(aim);
-                Eye::new(at, aim + Vec3::Y * 0.10 + Vec3::new(shake(4.0, 1.3), shake(5.0, 1.7), shake(6.0, 1.3)) * 0.012 * d, 0.02 * shake(7.0, 0.9), lens)
+                Eye::new(
+                    at,
+                    aim + Vec3::Y * 0.10
+                        + Vec3::new(shake(4.0, 1.3), shake(5.0, 1.7), shake(6.0, 1.3)) * 0.012 * d,
+                    0.02 * shake(7.0, 0.9),
+                    lens,
+                )
             }
         }
     }
@@ -234,16 +324,41 @@ pub fn all(park: &Park) -> Vec<Shot> {
             to: box_.at,
             speed: 5.4,
             moves: vec![
-                Move::Ride { to: box_.at - a * (foot + 1.0), speed: 7.0 },
-                Move::Pop { at: box_.at + a * (box_.half.x - 0.35), trick: SkateTrick::Kickflip, power: 0.35, spin: 0.0 },
-                Move::Pop { at: pad.at - a * (pad.half.x + 0.75), trick: SkateTrick::Ollie, power: 0.08, spin: 0.0 },
-                Move::Manual { to: pad.at + a * (pad.half.x - 1.25) },
-                Move::Pop { at: pad.at + a * (pad.half.x - 0.12), trick: SkateTrick::Kickflip, power: 0.25, spin: 0.0 },
+                Move::Ride {
+                    to: box_.at - a * (foot + 1.0),
+                    speed: 7.0,
+                },
+                Move::Pop {
+                    at: box_.at + a * (box_.half.x - 0.35),
+                    trick: SkateTrick::Kickflip,
+                    power: 0.35,
+                    spin: 0.0,
+                },
+                Move::Pop {
+                    at: pad.at - a * (pad.half.x + 0.75),
+                    trick: SkateTrick::Ollie,
+                    power: 0.08,
+                    spin: 0.0,
+                },
+                Move::Manual {
+                    to: pad.at + a * (pad.half.x - 1.25),
+                },
+                Move::Pop {
+                    at: pad.at + a * (pad.half.x - 0.12),
+                    trick: SkateTrick::Kickflip,
+                    power: 0.25,
+                    spin: 0.0,
+                },
             ],
             from_s: 0.0,
             after_s: 0.9,
             slow: None,
-            view: View::Beside { right: 1.12, behind: 0.35, high: 0.30, lens: Lens::Fisheye(50.0) },
+            view: View::Beside {
+                right: 1.12,
+                behind: 0.35,
+                high: 0.30,
+                lens: Lens::Fisheye(50.0),
+            },
         },
         // The rail, across it.
         Shot {
@@ -253,13 +368,25 @@ pub fn all(park: &Park) -> Vec<Shot> {
             to: rail.at,
             speed: 3.4,
             moves: vec![
-                Move::Ride { to: rail.at + a * 4.2 + side * 0.34, speed: 5.4 },
-                Move::Grind { at: rail.at + a * (rail.half.x + 1.15) + side * 0.22, slide: Slide::Boardslide, power: 0.15, out: None },
+                Move::Ride {
+                    to: rail.at + a * 4.2 + side * 0.34,
+                    speed: 5.4,
+                },
+                Move::Grind {
+                    at: rail.at + a * (rail.half.x + 1.15) + side * 0.22,
+                    slide: Slide::Boardslide,
+                    power: 0.15,
+                    out: None,
+                },
             ],
             from_s: 0.45,
             after_s: 0.8,
             slow: None,
-            view: View::From { at: rail.at - a * 3.4 - side * 3.1, high: 0.55, lens: Lens::Long(33.0) },
+            view: View::From {
+                at: rail.at - a * 3.4 - side * 3.1,
+                high: 0.55,
+                lens: Lens::Long(33.0),
+            },
         },
         // Up the deep wall and out.
         Shot {
@@ -268,11 +395,19 @@ pub fn all(park: &Park) -> Vec<Shot> {
             start: bowl.0 + v(bowl.1 * 0.45, 0.0),
             to: bowl.0,
             speed: 7.7,
-            moves: vec![Move::Air { over: bowl.0 - v(bowl.1 + 1.0, 0.0), grab: Some(SkateGrab::Indy), spin: 0.6 }],
+            moves: vec![Move::Air {
+                over: bowl.0 - v(bowl.1 + 1.0, 0.0),
+                grab: Some(SkateGrab::Indy),
+                spin: 0.6,
+            }],
             from_s: 0.7,
             after_s: 0.7,
             slow: None,
-            view: View::From { at: bowl.0 + v(-bowl.1 - 0.6, -2.6), high: 0.5, lens: Lens::Long(50.0) },
+            view: View::From {
+                at: bowl.0 + v(-bowl.1 - 0.6, -2.6),
+                high: 0.5,
+                lens: Lens::Long(50.0),
+            },
         },
         // Along the ledge on both trucks, out with a shove-it.
         Shot {
@@ -282,7 +417,10 @@ pub fn all(park: &Park) -> Vec<Shot> {
             to: ledge.at,
             speed: 3.8,
             moves: vec![
-                Move::Ride { to: ledge.at + a * 4.6 - side * (ledge.half.y + 0.40), speed: 5.6 },
+                Move::Ride {
+                    to: ledge.at + a * 4.6 - side * (ledge.half.y + 0.40),
+                    speed: 5.6,
+                },
                 Move::Grind {
                     at: ledge.at + a * (ledge.half.x + 1.0) - side * (ledge.half.y + 0.24),
                     slide: Slide::FiveO,
@@ -293,7 +431,12 @@ pub fn all(park: &Park) -> Vec<Shot> {
             from_s: 0.4,
             after_s: 0.8,
             slow: None,
-            view: View::Beside { right: 1.15, behind: 0.45, high: 0.30, lens: Lens::Fisheye(50.0) },
+            view: View::Beside {
+                right: 1.15,
+                behind: 0.45,
+                high: 0.30,
+                lens: Lens::Fisheye(50.0),
+            },
         },
         // The big flip off the funbox, slowed down.
         Shot {
@@ -303,13 +446,25 @@ pub fn all(park: &Park) -> Vec<Shot> {
             to: box_.at,
             speed: 5.8,
             moves: vec![
-                Move::Ride { to: box_.at - a * (foot + 1.0), speed: 7.2 },
-                Move::Pop { at: box_.at + a * (box_.half.x - 0.35), trick: SkateTrick::Treflip, power: 0.6, spin: 0.0 },
+                Move::Ride {
+                    to: box_.at - a * (foot + 1.0),
+                    speed: 7.2,
+                },
+                Move::Pop {
+                    at: box_.at + a * (box_.half.x - 0.35),
+                    trick: SkateTrick::Treflip,
+                    power: 0.6,
+                    spin: 0.0,
+                },
             ],
             from_s: 1.0,
             after_s: 0.8,
             slow: Some((0.25, 0)),
-            view: View::From { at: box_.at + a * (foot + 1.2) + side * 2.1, high: 0.28, lens: Lens::Long(44.0) },
+            view: View::From {
+                at: box_.at + a * (foot + 1.2) + side * 2.1,
+                high: 0.28,
+                lens: Lens::Long(44.0),
+            },
         },
         // One and a half turns over the deep end.
         Shot {
@@ -318,11 +473,19 @@ pub fn all(park: &Park) -> Vec<Shot> {
             start: bowl.0 + v(bowl.1 * 0.45, 0.4),
             to: bowl.0,
             speed: 9.4,
-            moves: vec![Move::Air { over: bowl.0 - v(bowl.1 + 1.0, 0.0), grab: Some(SkateGrab::Mute), spin: -1.0 }],
+            moves: vec![Move::Air {
+                over: bowl.0 - v(bowl.1 + 1.0, 0.0),
+                grab: Some(SkateGrab::Mute),
+                spin: -1.0,
+            }],
             from_s: 0.35,
             after_s: 0.7,
             slow: Some((0.35, 0)),
-            view: View::From { at: bowl.0 + v(-bowl.1 - 0.2, 1.9), high: 0.75, lens: Lens::Fisheye(36.0) },
+            view: View::From {
+                at: bowl.0 + v(-bowl.1 - 0.2, 1.9),
+                high: 0.75,
+                lens: Lens::Fisheye(36.0),
+            },
         },
         // Round the deep end high on the wall, then stop across the way.
         Shot {
@@ -332,16 +495,33 @@ pub fn all(park: &Park) -> Vec<Shot> {
             to: bowl.0 + v(-bowl.1 * 0.4, -bowl.1 * 0.8),
             speed: 7.4,
             moves: vec![
-                Move::Ride { to: bowl.0 + v(-bowl.1 * 0.62, -bowl.1 * 0.64), speed: 0.0 },
-                Move::Ride { to: bowl.0 + v(-bowl.1 * 0.90, 0.0), speed: 0.0 },
-                Move::Ride { to: bowl.0 + v(-bowl.1 * 0.50, bowl.1 * 0.70), speed: 0.0 },
-                Move::Ride { to: bowl.0 + v(bowl.1 * 0.5, bowl.1 * 0.30), speed: 0.0 },
+                Move::Ride {
+                    to: bowl.0 + v(-bowl.1 * 0.62, -bowl.1 * 0.64),
+                    speed: 0.0,
+                },
+                Move::Ride {
+                    to: bowl.0 + v(-bowl.1 * 0.90, 0.0),
+                    speed: 0.0,
+                },
+                Move::Ride {
+                    to: bowl.0 + v(-bowl.1 * 0.50, bowl.1 * 0.70),
+                    speed: 0.0,
+                },
+                Move::Ride {
+                    to: bowl.0 + v(bowl.1 * 0.5, bowl.1 * 0.30),
+                    speed: 0.0,
+                },
                 Move::Stop,
             ],
             from_s: 0.5,
             after_s: 0.7,
             slow: None,
-            view: View::Beside { right: -1.7, behind: 0.7, high: 0.6, lens: Lens::Fisheye(52.0) },
+            view: View::Beside {
+                right: -1.7,
+                behind: 0.7,
+                high: 0.6,
+                lens: Lens::Fisheye(52.0),
+            },
         },
     ]
 }

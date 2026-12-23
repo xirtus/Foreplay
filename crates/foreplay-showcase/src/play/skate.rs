@@ -400,6 +400,7 @@ impl SkateSession {
             revert: c.revert && !self.revert_prev,
             catch_board: false,
             spine_transfer: false,
+            ..SkateInput::default()
         };
         self.revert_prev = c.revert;
 

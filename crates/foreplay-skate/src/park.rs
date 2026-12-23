@@ -31,7 +31,12 @@ pub struct ParkSpec {
 
 impl Default for ParkSpec {
     fn default() -> Self {
-        Self { seed: 1, half: Vec2::new(18.5, 10.0), radius: [2.0, 2.7], steep: [64.0, 76.0] }
+        Self {
+            seed: 1,
+            half: Vec2::new(18.5, 10.0),
+            radius: [2.0, 2.7],
+            steep: [64.0, 76.0],
+        }
     }
 }
 
@@ -138,17 +143,43 @@ impl Shape {
         let shallow = d.roll(0.62, 0.74) * w;
         let circles = vec![
             (Vec2::new(deep - l, flip * d.roll(0.12, 0.26) * w), deep),
-            (Vec2::new(l - shallow, -flip * d.roll(0.10, 0.34) * w), shallow),
-            (Vec2::new(d.roll(-0.16, 0.10) * l, flip * d.roll(0.36, 0.46) * w), d.roll(0.58, 0.66) * w),
-            (Vec2::new(d.roll(0.16, 0.36) * l, -flip * d.roll(0.34, 0.44) * w), d.roll(0.56, 0.64) * w),
+            (
+                Vec2::new(l - shallow, -flip * d.roll(0.10, 0.34) * w),
+                shallow,
+            ),
+            (
+                Vec2::new(d.roll(-0.16, 0.10) * l, flip * d.roll(0.36, 0.46) * w),
+                d.roll(0.58, 0.66) * w,
+            ),
+            (
+                Vec2::new(d.roll(0.16, 0.36) * l, -flip * d.roll(0.34, 0.44) * w),
+                d.roll(0.56, 0.64) * w,
+            ),
         ];
-        let core = (Vec2::new(l * d.roll(0.64, 0.72), w * d.roll(0.69, 0.75)), w * d.roll(0.38, 0.50));
+        let core = (
+            Vec2::new(l * d.roll(0.64, 0.72), w * d.roll(0.69, 0.75)),
+            w * d.roll(0.38, 0.50),
+        );
         let mut wave = |long: f32, high: f32| {
-            let (a, k) = (d.roll(0.0, std::f32::consts::TAU), std::f32::consts::TAU / long);
+            let (a, k) = (
+                d.roll(0.0, std::f32::consts::TAU),
+                std::f32::consts::TAU / long,
+            );
             (Vec2::from_angle(a) * k, high)
         };
-        let waves = [wave(9.0, 0.012), wave(6.1, 0.008), wave(4.3, 0.004), wave(2.9, 0.0018), wave(2.3, 0.0012)];
-        let hills = [wave(47.0, 1.0), wave(29.0, 0.55), wave(17.0, 0.28), wave(8.0, 0.08)];
+        let waves = [
+            wave(9.0, 0.012),
+            wave(6.1, 0.008),
+            wave(4.3, 0.004),
+            wave(2.9, 0.0018),
+            wave(2.3, 0.0012),
+        ];
+        let hills = [
+            wave(47.0, 1.0),
+            wave(29.0, 0.55),
+            wave(17.0, 0.28),
+            wave(8.0, 0.08),
+        ];
         // The street line runs down the middle; ledge and pad on one side, rail on the other.
         let yaw = d.roll(-0.05, 0.05);
         let mid = d.roll(-0.02, 0.08) * l;
@@ -162,12 +193,47 @@ impl Shape {
             bank,
         };
         let obstacles = vec![
-            place(ObstacleKind::Funbox, mid, 0.0, [d.roll(1.0, 1.3), d.roll(1.1, 1.4)], d.roll(0.50, 0.60), d.roll(1.5, 1.7)),
-            place(ObstacleKind::Rail, mid - 0.4, flip * side, [d.roll(2.2, 2.7), 0.025], d.roll(0.34, 0.40), 0.0),
-            place(ObstacleKind::Ledge, mid - d.roll(0.2, 1.0), -flip * side, [d.roll(1.9, 2.3), 0.26], d.roll(0.36, 0.42), 0.0),
-            place(ObstacleKind::ManualPad, mid + d.roll(8.6, 9.2), d.roll(-0.3, 0.3), [d.roll(2.3, 2.6), 0.95], d.roll(0.15, 0.18), 0.0),
+            place(
+                ObstacleKind::Funbox,
+                mid,
+                0.0,
+                [d.roll(1.0, 1.3), d.roll(1.1, 1.4)],
+                d.roll(0.50, 0.60),
+                d.roll(1.5, 1.7),
+            ),
+            place(
+                ObstacleKind::Rail,
+                mid - 0.4,
+                flip * side,
+                [d.roll(2.2, 2.7), 0.025],
+                d.roll(0.34, 0.40),
+                0.0,
+            ),
+            place(
+                ObstacleKind::Ledge,
+                mid - d.roll(0.2, 1.0),
+                -flip * side,
+                [d.roll(1.9, 2.3), 0.26],
+                d.roll(0.36, 0.42),
+                0.0,
+            ),
+            place(
+                ObstacleKind::ManualPad,
+                mid + d.roll(8.6, 9.2),
+                d.roll(-0.3, 0.3),
+                [d.roll(2.3, 2.6), 0.95],
+                d.roll(0.15, 0.18),
+                0.0,
+            ),
         ];
-        Self { spec: *spec, circles, core, obstacles, waves, hills }
+        Self {
+            spec: *spec,
+            circles,
+            core,
+            obstacles,
+            waves,
+            hills,
+        }
     }
 
     fn outline_raw(&self, p: Vec2) -> f32 {
@@ -200,7 +266,10 @@ impl Shape {
     }
 
     fn ripple(&self, p: Vec2) -> f32 {
-        self.waves.iter().map(|(k, a)| a * (k.dot(p) + a * 900.0).sin()).sum()
+        self.waves
+            .iter()
+            .map(|(k, a)| a * (k.dot(p) + a * 900.0).sin())
+            .sum()
     }
 
     /// The ground without obstacles.
@@ -214,7 +283,11 @@ impl Shape {
             floor + r * (1.0 - (1.0 - across * across).max(0.0).sqrt())
         } else {
             let away = smooth((d - 3.0) / 16.0);
-            let hills: f32 = self.hills.iter().map(|(k, a)| a * (k.dot(p) + a * 7.0).sin()).sum();
+            let hills: f32 = self
+                .hills
+                .iter()
+                .map(|(k, a)| a * (k.dot(p) + a * 7.0).sin())
+                .sum();
             -0.018 * d.min(3.6) + away * (1.5 + 1.5 * hills) + (d - 3.6).clamp(0.0, 60.0) * 0.045
         };
         ground + self.ripple(p)
@@ -233,7 +306,10 @@ impl Shape {
 
     /// Drawn ground: the funbox is part of the pour, boxes are their own mesh.
     fn poured(&self, p: Vec2) -> f32 {
-        let funbox = self.obstacles.iter().filter(|o| o.kind == ObstacleKind::Funbox);
+        let funbox = self
+            .obstacles
+            .iter()
+            .filter(|o| o.kind == ObstacleKind::Funbox);
         self.base(p) + funbox.map(|o| o.rise(p)).fold(0.0, f32::max)
     }
 }
@@ -267,28 +343,48 @@ impl Park {
                     .collect::<Vec<_>>()
             };
             match o.kind {
-                ObstacleKind::Rail => rails.push(GrindRail::polyline(line(0.0), COPING_RADIUS, 0.35)),
+                ObstacleKind::Rail => {
+                    rails.push(GrindRail::polyline(line(0.0), COPING_RADIUS, 0.35))
+                }
                 ObstacleKind::Ledge => {
                     for side in [-1.0, 1.0] {
-                        rails.push(GrindRail::polyline(line(side * (o.half.y - 0.03)), 0.02, 0.6));
+                        rails.push(GrindRail::polyline(
+                            line(side * (o.half.y - 0.03)),
+                            0.02,
+                            0.6,
+                        ));
                     }
                 }
                 _ => {}
             }
         }
         let f = shape.clone();
-        Self { coping: trace_lip(&shape), field: SkateField::new(move |x, z| f.height(Vec2::new(x, z))), shape, rails }
+        Self {
+            coping: trace_lip(&shape),
+            field: SkateField::new(move |x, z| f.height(Vec2::new(x, z))),
+            shape,
+            rails,
+        }
     }
 
     /// Everything the rig rides on.
     #[must_use]
     pub fn environment(&self) -> SkateEnvironment {
-        SkateEnvironment { field: Some(self.field.clone()), rails: self.rails.clone(), ..SkateEnvironment::default() }
+        SkateEnvironment {
+            field: Some(self.field.clone()),
+            rails: self.rails.clone(),
+            ..SkateEnvironment::default()
+        }
     }
 
     #[must_use]
     pub fn obstacle(&self, kind: ObstacleKind) -> Obstacle {
-        *self.shape.obstacles.iter().find(|o| o.kind == kind).expect("every park has one of each")
+        *self
+            .shape
+            .obstacles
+            .iter()
+            .find(|o| o.kind == kind)
+            .expect("every park has one of each")
     }
 
     /// A point on the surface.
@@ -319,7 +415,9 @@ impl Park {
                 m.positions.push(Vec3::new(p.x, s.poured(p), p.y));
                 let e = 0.02;
                 let h = |x: f32, z: f32| s.poured(p + Vec2::new(x, z));
-                m.normals.push(Vec3::new(h(-e, 0.0) - h(e, 0.0), 2.0 * e, h(0.0, -e) - h(0.0, e)).normalize());
+                m.normals.push(
+                    Vec3::new(h(-e, 0.0) - h(e, 0.0), 2.0 * e, h(0.0, -e) - h(0.0, e)).normalize(),
+                );
             }
         }
         for j in 0..nz {
@@ -359,17 +457,52 @@ impl Park {
         for i in 0..n {
             let (a, b) = (x(i), x(i + 1));
             let z = hz - CHAMFER;
-            m.quad([at(a, -z, top), at(a, z, top), at(b, z, top), at(b, -z, top)], Vec3::Y);
+            m.quad(
+                [at(a, -z, top), at(a, z, top), at(b, z, top), at(b, -z, top)],
+                Vec3::Y,
+            );
             for side in [-1.0, 1.0] {
                 let (inner, outer) = (side * z, side * hz);
-                m.quad([at(a, inner, top), at(b, inner, top), at(b, outer, top - CHAMFER), at(a, outer, top - CHAMFER)], dir(0.0, side, 1.0));
-                m.quad([at(a, outer, top - CHAMFER), at(b, outer, top - CHAMFER), at(b, outer, -0.05), at(a, outer, -0.05)], dir(0.0, side, 0.0));
+                m.quad(
+                    [
+                        at(a, inner, top),
+                        at(b, inner, top),
+                        at(b, outer, top - CHAMFER),
+                        at(a, outer, top - CHAMFER),
+                    ],
+                    dir(0.0, side, 1.0),
+                );
+                m.quad(
+                    [
+                        at(a, outer, top - CHAMFER),
+                        at(b, outer, top - CHAMFER),
+                        at(b, outer, -0.05),
+                        at(a, outer, -0.05),
+                    ],
+                    dir(0.0, side, 0.0),
+                );
             }
         }
         for side in [-1.0, 1.0] {
             let (inner, outer, z) = (side * (hx - CHAMFER), side * hx, hz);
-            m.quad([at(inner, -z, top), at(inner, z, top), at(outer, z, top - CHAMFER), at(outer, -z, top - CHAMFER)], dir(side, 0.0, 1.0));
-            m.quad([at(outer, -z, top - CHAMFER), at(outer, z, top - CHAMFER), at(outer, z, -0.05), at(outer, -z, -0.05)], dir(side, 0.0, 0.0));
+            m.quad(
+                [
+                    at(inner, -z, top),
+                    at(inner, z, top),
+                    at(outer, z, top - CHAMFER),
+                    at(outer, -z, top - CHAMFER),
+                ],
+                dir(side, 0.0, 1.0),
+            );
+            m.quad(
+                [
+                    at(outer, -z, top - CHAMFER),
+                    at(outer, z, top - CHAMFER),
+                    at(outer, z, -0.05),
+                    at(outer, -z, -0.05),
+                ],
+                dir(side, 0.0, 0.0),
+            );
         }
         m
     }
@@ -378,16 +511,34 @@ impl Park {
     #[must_use]
     pub fn steel_mesh(&self) -> SkateMesh {
         // A centimetre proud of deck and wall, as they are set.
-        let pipe: Vec<Vec3> = self.coping.iter().map(|p| *p - Vec3::Y * (COPING_RADIUS - 0.008)).collect();
+        let pipe: Vec<Vec3> = self
+            .coping
+            .iter()
+            .map(|p| *p - Vec3::Y * (COPING_RADIUS - 0.008))
+            .collect();
         let mut m = SkateMesh::tube(&pipe, COPING_RADIUS, 14, true);
         let o = self.obstacle(ObstacleKind::Rail);
-        let line: Vec<Vec3> = self.rails[0].points.iter().map(|p| *p - Vec3::Y * COPING_RADIUS).collect();
+        let line: Vec<Vec3> = self.rails[0]
+            .points
+            .iter()
+            .map(|p| *p - Vec3::Y * COPING_RADIUS)
+            .collect();
         m.append(&SkateMesh::tube(&line, COPING_RADIUS, 16, false));
         for x in [-0.8, 0.0, 0.8] {
             let p = o.world(Vec2::new(x * o.half.x, 0.0));
             let foot = Vec3::new(p.x, self.shape.base(p), p.y);
-            m.append(&SkateMesh::tube(&[foot - Vec3::Y * 0.05, foot + Vec3::Y * (o.height - 0.05)], 0.022, 12, false));
-            m.append(&SkateMesh::tube(&[foot - Vec3::Y * 0.02, foot + Vec3::Y * 0.008], 0.07, 20, false));
+            m.append(&SkateMesh::tube(
+                &[foot - Vec3::Y * 0.05, foot + Vec3::Y * (o.height - 0.05)],
+                0.022,
+                12,
+                false,
+            ));
+            m.append(&SkateMesh::tube(
+                &[foot - Vec3::Y * 0.02, foot + Vec3::Y * 0.008],
+                0.07,
+                20,
+                false,
+            ));
         }
         m
     }
@@ -398,7 +549,11 @@ fn trace_lip(s: &Shape) -> Vec<Vec3> {
     const STEP: f32 = 0.12;
     let slope = |p: Vec2| {
         let e = 0.02;
-        Vec2::new(s.lip(p + Vec2::X * e) - s.lip(p - Vec2::X * e), s.lip(p + Vec2::Y * e) - s.lip(p - Vec2::Y * e)).normalize_or(Vec2::X)
+        Vec2::new(
+            s.lip(p + Vec2::X * e) - s.lip(p - Vec2::X * e),
+            s.lip(p + Vec2::Y * e) - s.lip(p - Vec2::Y * e),
+        )
+        .normalize_or(Vec2::X)
     };
     let onto = |mut p: Vec2| {
         for _ in 0..4 {
@@ -431,26 +586,51 @@ mod tests {
     fn parks_are_rideable_and_all_different() {
         let mut seen = Vec::new();
         for seed in 1..=8 {
-            let park = Park::grow(&ParkSpec { seed, ..ParkSpec::default() });
-            assert!((300..2000).contains(&park.coping.len()), "seed {seed}: lip of {} points", park.coping.len());
+            let park = Park::grow(&ParkSpec {
+                seed,
+                ..ParkSpec::default()
+            });
+            assert!(
+                (300..2000).contains(&park.coping.len()),
+                "seed {seed}: lip of {} points",
+                park.coping.len()
+            );
             let first = park.coping[0];
-            assert!(first.distance(*park.coping.last().unwrap()) < 0.3, "the lip closes");
+            assert!(
+                first.distance(*park.coping.last().unwrap()) < 0.3,
+                "the lip closes"
+            );
             for o in &park.shape.obstacles {
                 for x in [-1.0, 1.0] {
                     for z in [-1.0, 1.0] {
                         let p = o.world(o.half * Vec2::new(x, z));
-                        assert!(park.shape.lip(p) < -1.95, "seed {seed}: {:?} stands in a wall ({})", o.kind, park.shape.lip(p));
+                        assert!(
+                            park.shape.lip(p) < -1.95,
+                            "seed {seed}: {:?} stands in a wall ({})",
+                            o.kind,
+                            park.shape.lip(p)
+                        );
                     }
                 }
             }
             for a in &park.shape.obstacles {
                 for b in &park.shape.obstacles {
-                    let gap = (a.at - b.at).abs() - a.half - b.half - Vec2::splat(a.bank.max(b.bank));
-                    assert!(a == b || gap.max_element() > 0.3, "seed {seed}: {:?} and {:?} touch", a.kind, b.kind);
+                    let gap =
+                        (a.at - b.at).abs() - a.half - b.half - Vec2::splat(a.bank.max(b.bank));
+                    assert!(
+                        a == b || gap.max_element() > 0.3,
+                        "seed {seed}: {:?} and {:?} touch",
+                        a.kind,
+                        b.kind
+                    );
                 }
             }
             let rail = park.obstacle(ObstacleKind::Rail);
-            seen.push(Vec3::new(park.coping.len() as f32 * 0.12, rail.at.x, park.shape.circles[0].0.y));
+            seen.push(Vec3::new(
+                park.coping.len() as f32 * 0.12,
+                rail.at.x,
+                park.shape.circles[0].0.y,
+            ));
         }
         for (i, a) in seen.iter().enumerate() {
             assert!(seen[i + 1..].iter().all(|b| a.distance(*b) > 0.05));

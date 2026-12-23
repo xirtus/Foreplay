@@ -49,8 +49,22 @@ pub struct Drawn {
 }
 
 impl Drawn {
-    pub fn new(stuff: Stuff, at: Vec<Vec3>, normal: Vec<Vec3>, colour: Vec<Vec3>, tris: Vec<[u32; 3]>) -> Self {
-        Self { ambient: vec![Vec3::ZERO; at.len()], at, normal, colour, tris, stuff: Some(stuff), between: vec![] }
+    pub fn new(
+        stuff: Stuff,
+        at: Vec<Vec3>,
+        normal: Vec<Vec3>,
+        colour: Vec<Vec3>,
+        tris: Vec<[u32; 3]>,
+    ) -> Self {
+        Self {
+            ambient: vec![Vec3::ZERO; at.len()],
+            at,
+            normal,
+            colour,
+            tris,
+            stuff: Some(stuff),
+            between: vec![],
+        }
     }
 }
 
@@ -91,7 +105,8 @@ impl Skater {
         });
         let looks: FaceParams = c.params();
         let skin = person.pose(&PoseSpec::rest()).ok()?;
-        let skull = (0..person.anatomy.bones().len()).find(|i| person.anatomy.bone_name(*i) == Some("skull"))?;
+        let skull = (0..person.anatomy.bones().len())
+            .find(|i| person.anatomy.bone_name(*i) == Some("skull"))?;
         let h = person.anatomy.bones()[skull].head;
         let face = people_face(&person, &skin, [0.0, person.height_m * 0.93, 6.0]).ok()?;
         let rest = person.mesh(&skin);
@@ -106,7 +121,10 @@ impl Skater {
             .filter(|((_, r), _)| **r == Region::Hair)
             .map(|((p, _), b)| {
                 let w = 0.85 * scalp_weight(Vec3::from(*b) * 100.0);
-                (bits(p), Vec3::from(albedo) * (1.0 - w) + Vec3::from(person.outfit.hair_color) * w)
+                (
+                    bits(p),
+                    Vec3::from(albedo) * (1.0 - w) + Vec3::from(person.outfit.hair_color) * w,
+                )
             })
             .collect();
         for (c, p) in skin_colour.iter_mut().zip(&rest.positions) {
@@ -115,15 +133,31 @@ impl Skater {
             }
         }
         let place = |t: [usize; 3]| t.map(|i| bits(&skin[i]));
-        let shown: HashSet<_> = face.skin_triangles.iter().map(|t| place(t.map(|i| i as usize))).collect();
-        let closed: HashSet<_> = person.triangles().iter().map(|t| place(t.map(|i| i as usize))).filter(|t| !shown.contains(t)).collect();
+        let shown: HashSet<_> = face
+            .skin_triangles
+            .iter()
+            .map(|t| place(t.map(|i| i as usize)))
+            .collect();
+        let closed: HashSet<_> = person
+            .triangles()
+            .iter()
+            .map(|t| place(t.map(|i| i as usize)))
+            .filter(|t| !shown.contains(t))
+            .collect();
         let clothes = LooseGarment::outfit(&person);
-        let covered: HashSet<_> = clothes.iter().flat_map(LooseGarment::covers).map(|i| bits(&skin[i as usize])).collect();
+        let covered: HashSet<_> = clothes
+            .iter()
+            .flat_map(LooseGarment::covers)
+            .map(|i| bits(&skin[i as usize]))
+            .collect();
         let skin_tris = rest
             .indices
             .chunks_exact(3)
             .filter(|t| !closed.contains(&[0, 1, 2].map(|k| bits(&rest.positions[t[k] as usize]))))
-            .filter(|t| !t.iter().all(|k| covered.contains(&bits(&rest.positions[*k as usize]))))
+            .filter(|t| {
+                !t.iter()
+                    .all(|k| covered.contains(&bits(&rest.positions[*k as usize])))
+            })
             .map(|t| [t[0], t[1], t[2]])
             .collect();
 
@@ -138,20 +172,45 @@ impl Skater {
                 eyes.normal.push(out);
                 eyes.colour.push(eye_colour(out, g, &looks));
             }
-            eyes.tris.extend(g.indices.chunks_exact(3).map(|t| [t[0] + first, t[1] + first, t[2] + first]));
+            eyes.tris.extend(
+                g.indices
+                    .chunks_exact(3)
+                    .map(|t| [t[0] + first, t[1] + first, t[2] + first]),
+            );
         }
         let centre = (face.eyes[0].centre + face.eyes[1].centre) * 0.5 - Vec3::Z * 0.06;
         for l in &face.hairs[..face.lash_count] {
-            ribbon(&mut hair, &l.points, l.root_width * 1.5, l.tip_width, Vec3::new(0.012, 0.009, 0.007), centre);
+            ribbon(
+                &mut hair,
+                &l.points,
+                l.root_width * 1.5,
+                l.tip_width,
+                Vec3::new(0.012, 0.009, 0.007),
+                centre,
+            );
         }
         let pos: Vec<Vec3> = skin.iter().map(|p| Vec3::from(*p)).collect();
         let normals = vertex_normals(&pos, person.triangles());
         for l in face_rig().ok()?.brows(&pos, &normals, &looks, &face.eyes) {
-            ribbon(&mut hair, &l.points, l.root_width * 1.5, l.tip_width, brow_colour(looks.hair_colour), centre);
+            ribbon(
+                &mut hair,
+                &l.points,
+                l.root_width * 1.5,
+                l.tip_width,
+                brow_colour(looks.hair_colour),
+                centre,
+            );
         }
         let wide = (6_000.0 / strands.max(1) as f32).sqrt();
         for s in people_hair(&person, &skin, strands) {
-            ribbon(&mut hair, &s.strand.points, 0.0024 * wide, 0.0009 * wide, s.colour, centre);
+            ribbon(
+                &mut hair,
+                &s.strand.points,
+                0.0024 * wide,
+                0.0009 * wide,
+                s.colour,
+                centre,
+            );
         }
         for d in [&mut eyes, &mut hair] {
             d.ambient = vec![Vec3::ZERO; d.at.len()];
@@ -180,7 +239,13 @@ impl Skater {
     pub fn draw(&self, skin: &[[f32; 3]]) -> Vec<Drawn> {
         let m = self.person.mesh(skin);
         let v = |a: &[[f32; 3]]| a.iter().map(|p| Vec3::from(*p)).collect::<Vec<_>>();
-        let mut out = vec![Drawn::new(Stuff::Skin, v(&m.positions), v(&m.normals), self.skin_colour.clone(), self.skin_tris.clone())];
+        let mut out = vec![Drawn::new(
+            Stuff::Skin,
+            v(&m.positions),
+            v(&m.normals),
+            self.skin_colour.clone(),
+            self.skin_tris.clone(),
+        )];
         for c in &self.clothes {
             let (at, normal) = c.mesh();
             let k = self.person.height_m / 1.75;
@@ -189,7 +254,9 @@ impl Skater {
                 .iter()
                 .map(|p| match c.piece {
                     // A wide band across the chest.
-                    Piece::Shirt if (p.y / k - 1.245).abs() < 0.030 && p.x.abs() < 0.20 * k => self.colours.trousers,
+                    Piece::Shirt if (p.y / k - 1.245).abs() < 0.030 && p.x.abs() < 0.20 * k => {
+                        self.colours.trousers
+                    }
                     Piece::Shirt => self.colours.shirt,
                     Piece::Trousers => self.colours.trousers,
                     // White rubber soles.
@@ -197,8 +264,15 @@ impl Skater {
                     Piece::Shoes => self.colours.shoes,
                 })
                 .collect();
-            let stuff = if c.piece == Piece::Shoes { Stuff::Rubber } else { Stuff::Cloth };
-            out.push(Drawn { between: c.parents.clone(), ..Drawn::new(stuff, at, normal, colour, c.triangles.clone()) });
+            let stuff = if c.piece == Piece::Shoes {
+                Stuff::Rubber
+            } else {
+                Stuff::Cloth
+            };
+            out.push(Drawn {
+                between: c.parents.clone(),
+                ..Drawn::new(stuff, at, normal, colour, c.triangles.clone())
+            });
         }
         out
     }

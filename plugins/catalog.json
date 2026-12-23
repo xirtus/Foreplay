@@ -1566,7 +1566,7 @@
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",
-    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, and painted everyday clothes. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, painted everyday clothes, and loose ones that swing and fold (LooseGarment: T-shirt, baggy trousers, shoes). In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
     "status": "experimental",
     "crate": "foreplay-people",
     "paths": [
@@ -1586,6 +1586,7 @@
       "Expression",
       "Motion",
       "Outfit",
+      "LooseGarment",
       "ScanFaces",
       "ScanFeature",
       "SCAN_CAST",
@@ -1989,20 +1990,28 @@
     "id": "skate",
     "name": "Skateboarding (Skate v2)",
     "category": "gameplay",
-    "summary": "The skate_v2 rig: push, ollie, flip tricks, manuals, grinds on rails and ledges, powerslides, bails with ragdoll hand-off, trick lines and scoring. Andreas: the best skate setup we have.",
+    "summary": "The skate_v2 rig: push, ollie, flip tricks, manuals, grinds on rails and ledges, powerslides, bails with ragdoll hand-off, trick lines and scoring. Rides any curved ground (bowls, banks, coping) with airs that land back on the wall, spins and grabs; foreplay-skate adds a park grown from a seed, a procedural rider body with no motion clips, and a pilot that skates a planned line. Andreas: the best skate setup we have.",
     "status": "shipping",
     "crate": "foreplay-physics",
     "paths": [
       "crates/foreplay-physics/src/skate_v2.rs",
+      "crates/foreplay-physics/src/skate_v2/field.rs",
+      "crates/foreplay-skate",
       "crates/foreplay-showcase/src/play/skate.rs"
     ],
     "entry": [
       "SkateRigV2",
       "SkateInput",
       "SkateTrick",
-      "SkateSession"
+      "SkateSession",
+      "SkateField",
+      "Park",
+      "Rider",
+      "Pilot",
+      "SkaterBody"
     ],
     "used_by": [
+      "crates/foreplay-skate/examples/skate_film",
       "crates/foreplay-showcase/src/play/skate.rs"
     ],
     "controls": {
@@ -2018,10 +2027,11 @@
     ],
     "license": "MPL-2.0",
     "docs": [
+      "crates/foreplay-skate/README.md",
       "templates/skate-sandbox/README.md"
     ],
     "repo": "",
-    "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset."
+    "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset. Film: cargo run --release -p foreplay-skate --example skate_film -- film OUT 1280. The island player does not use Rider yet."
   },
   {
     "id": "smash-props",

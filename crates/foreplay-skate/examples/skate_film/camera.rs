@@ -29,7 +29,8 @@ impl Eye {
         let back = (at - to).normalize_or(Vec3::Z);
         let right = Vec3::Y.cross(back).normalize_or(Vec3::X);
         let up = back.cross(right);
-        let turn = Quat::from_mat3(&bevy_math::Mat3::from_cols(right, up, back)) * Quat::from_rotation_z(roll);
+        let turn = Quat::from_mat3(&bevy_math::Mat3::from_cols(right, up, back))
+            * Quat::from_rotation_z(roll);
         Self { at, turn, lens }
     }
 
@@ -40,7 +41,10 @@ impl Eye {
             Lens::Long(high) => {
                 let k = (high.to_radians() * 0.5).tan();
                 let dim = 1.0 - 0.10 * q.length_squared() / 4.0;
-                Some((self.turn * Vec3::new(q.x * k, q.y * k, -1.0).normalize(), dim))
+                Some((
+                    self.turn * Vec3::new(q.x * k, q.y * k, -1.0).normalize(),
+                    dim,
+                ))
             }
             Lens::Fisheye(half) => {
                 let r = q.length();
@@ -51,7 +55,10 @@ impl Eye {
                 let a = r * half.to_radians();
                 let (s, c) = a.sin_cos();
                 let side = q / r.max(1e-6) * s;
-                Some((self.turn * Vec3::new(side.x, side.y, -c), dim * (1.0 - 0.12 * r * r / 3.0)))
+                Some((
+                    self.turn * Vec3::new(side.x, side.y, -c),
+                    dim * (1.0 - 0.12 * r * r / 3.0),
+                ))
             }
         }
     }
