@@ -7,6 +7,7 @@
 pub mod coarse;
 pub mod cycles;
 pub mod deck;
+mod fascia;
 pub mod heavy;
 pub(crate) mod family;
 pub mod kit;

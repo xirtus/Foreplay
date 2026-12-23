@@ -467,17 +467,3 @@ pub(crate) fn bend(k: &[Vec2], r: f32) -> Vec<Vec2> {
     l
 }
 
-/// A square lamp: ribbed lens, mirror behind it, dark rim. `out` faces away from the car.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn square_lamp(b: &mut Bench, n: &str, c: Vec3, half: [f32; 2], out: f32, lens: Finish, on: &str) {
-    b.rides(&format!("{n} ~"), Mesh::grid(30, 40, |s, t| {
-        let (p, r) = (2.0 * t - 1.0, 2.0 * s - 1.0);
-        c + Vec3::new(half[0] * p, half[1] * r, out * (0.012 * ((1.0 - p.powi(10)) * (1.0 - r.powi(10))).max(0.0).powf(0.4) + 0.0009 * (p * half[0] * 420.0).sin()))
-    }), lens, 0.35, on);
-    b.rides(&format!("{n} reflector ~"), Mesh::grid(20, 24, |s, t| {
-        let (p, r) = (2.0 * t - 1.0, 2.0 * s - 1.0);
-        c + Vec3::new(half[0] * p, half[1] * r, -out * (0.004 + 0.030 * (1.0 - p * p) * (1.0 - r * r)))
-    }), Finish::Mirror, 0.10, on);
-    let k = [[-1.0f32, -1.0f32], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|w| c + Vec3::new((half[0] + 0.003) * w[0], (half[1] + 0.003) * w[1], 0.0));
-    b.rides(&format!("{n} rim ~"), bead(&resample(&k, 120), 0.0050, 0.0080, true), Finish::Black, 0.1, on);
-}

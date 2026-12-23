@@ -207,6 +207,7 @@ pub(crate) enum Sprung {
     /// Coils this far from the middle, with their upper seat this high above the road.
     Coils { y: f32, top: f32 },
     /// No axle: each wheel on arms of its own, see [`arms`].
+    #[allow(dead_code, reason = "no car on arms has landed yet")]
     Arms,
 }
 

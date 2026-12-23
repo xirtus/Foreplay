@@ -2,18 +2,19 @@
 //! Moleskin: a big four-wheel-drive wagon of the middle eighties, its roof raised a hand's breadth.
 //! Four doors, a tail that opens up and down, a winch on a long steel bumper, and stripes.
 
+use crate::fascia::{Board, ClothSeat, Dial, board, cloth_seat, head_rest, pad_and_blades, stalks};
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, Tyre, at, blob, boxed, metal, resample, rod, turned};
-use crate::outfit::{Dials, Sprung, battery, casing, corners, exhaust, helm, pedals, radiator, round_lamp, servo, settle, skin_of, smooth_min, wheel_box, wheels};
-use crate::ranch::{Hut, Ladder, apron, belt, lever, pair_of_seats, pane, steering_box, straight, support};
+use crate::outfit::{Sprung, battery, corners, exhaust, pedals, radiator, round_lamp, servo, settle, skin_of, smooth_min, wheel_box, wheels};
+use crate::ranch::{Hut, Ladder, apron, belt, lever, pane, steering_box, straight, support};
 use crate::rig::Fix;
 use crate::shape::{Curve, Mesh, ease, path, rounded};
 use crate::works::{bead, beam, glide, smooth_max, steel_wheel};
 use bevy_math::{Quat, Vec2, Vec3};
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 pub const CAR: Car = Car {
     name: "moleskin",
-    trim: Trim { paint: [0.215, 0.116, 0.076], second: [0.900, 0.560, 0.025], metal: 0.62, seats: [0.300, 0.205, 0.120], carpet: [0.060, 0.030, 0.020] },
+    trim: Trim { paint: [0.215, 0.116, 0.076], second: [0.900, 0.560, 0.025], metal: 0.62, seats: [0.500, 0.365, 0.220], carpet: [0.082, 0.058, 0.049] },
     weighs: 2200.0,
     drives: Drives { low: false, top_speed: 40.0, to_sixty: 18.0, grip: 0.76, front_drive: 0.5, redline_rpm: 4200.0, drag_area: 1.72, spring: 50_000.0 },
     make,
@@ -229,11 +230,6 @@ fn hood(p: Vec3) -> f32 {
 fn gate(p: Vec3) -> f32 {
     let v = q(p);
     corners(Vec2::new(v.y, v.z), &[[-0.4, 0.700], [0.742, 0.700], [0.742, 1.046], [0.728, 1.215], [0.632, 1.704], [-0.4, 1.716]], 0.024).max(3.2 - v.x)
-}
-
-/// The skin beside a place, `off` out from it.
-fn lay(u: f32, y: f32, h: f32, off: f32) -> Vec3 {
-    settle(&whole, at(u, y, h), off)
 }
 
 /// Round the front at height `h`: `s` runs outward from the middle and back along the wing.
@@ -725,84 +721,40 @@ fn chrome_wheel() -> (Mesh, Mesh) {
 }
 
 fn inside(b: &mut Bench) {
-    let steel = metal(1.9e8, 3.2e8, 0.6);
     HUT.line(b, Finish::Carpet, [1.36, 3.50, 0.560]);
     b.stage = 5;
-    pair_of_seats(b, "front seat", 1.615, 0.385, 0.915, 0.632, 0.262, Finish::Leather, 24.0);
-    let (c, k) = crate::farm::seat(2.330, 0.0, 0.980, 0.650, 0.47, 0.56, 0.24, 17.0);
-    b.lump("rear seat cushion", c.with(&boxed(at(2.330, 0.0, 0.745), [0.560, 0.080, 0.180], 0.01)), Finish::Leather, 19.0, "rear seat");
-    b.lump("rear seat back", k, Finish::Leather, 17.0, "rear seat");
-    let rest = |y: f32| boxed(Vec3::ZERO, [0.135, 0.070, 0.036], 0.030).turned(Quat::from_rotation_x(0.20)).moved(at(2.745, y, 1.590)).with(&rod(at(2.725, y - 0.05, 1.46), at(2.742, y - 0.05, 1.57), 0.006)).with(&rod(at(2.725, y + 0.05, 1.46), at(2.742, y + 0.05, 1.57), 0.006));
-    b.inner("rear seat head rests", rest(0.360).with(&rest(-0.360)), Finish::Leather, 2.0, "rear seat");
+    let one = ClothSeat { u: 1.640, y: 0.385, top: 0.892, half: 0.268, deep: 0.500, tall: 0.600, lean: 0.30, places: 1 };
+    let [cushion, base, cloth, back, cord] = cloth_seat(&one);
+    let g = "front seat ~";
+    b.lump("front seat woven cushion ~", cushion, Finish::Leather, 9.0, g);
+    b.lump("front seat base ~", base.with(&boxed(at(1.640, 0.385, 0.700), [0.215, 0.045, 0.200], 0.012)), Finish::Black, 5.0, g);
+    b.lump("front seat back shell ~", back, Finish::Black, 4.0, g);
+    b.inner("front seat woven back ~", cloth, Finish::Leather, 4.0, g);
+    b.inner("front seat piping ~", cord, Finish::Lining, 0.1, g);
+    let [pad, posts] = head_rest(at(2.066, 0.385, 1.428), 0.140, 0.22);
+    b.inner("front seat woven head rest ~", pad, Finish::Leather, 0.9, g);
+    b.inner("front seat head rest posts ~", posts, Finish::Steel, 0.3, g);
+    b.inner("front seat runners ~", boxed(at(1.610, 0.180, 0.652), [0.012, 0.014, 0.230], 0.003).with(&boxed(at(1.610, 0.590, 0.652), [0.012, 0.014, 0.230], 0.003)), Finish::Steel, 2.0, g);
+    b.inner("front seat hinge cover ~", boxed(at(1.840, 0.645, 0.820), [0.014, 0.050, 0.090], 0.012), Finish::Black, 0.5, g);
+    for u in [1.46, 1.80] {
+        b.bolt("front seat base ~", "front floor", at(u, 0.385, 0.650), 14.0);
+    }
+    let [cushion, base, cloth, back, cord] = cloth_seat(&ClothSeat { u: 2.330, y: 0.0, top: 0.975, half: 0.655, deep: 0.470, tall: 0.560, lean: 0.24, places: 2 });
+    b.lump("rear seat woven cushion", cushion, Finish::Leather, 13.0, "rear seat");
+    b.lump("rear seat base", base.with(&boxed(at(2.330, 0.0, 0.745), [0.560, 0.080, 0.180], 0.01)), Finish::Black, 6.0, "rear seat");
+    b.lump("rear seat back shell", back, Finish::Black, 9.0, "rear seat");
+    b.inner("rear seat woven back", cloth, Finish::Leather, 7.0, "rear seat");
+    b.inner("rear seat piping", cord, Finish::Lining, 0.2, "rear seat");
+    let [[lp, lr], [rp, rr]] = [0.360f32, -0.360].map(|y| head_rest(at(2.690, y, 1.470), 0.140, 0.20));
+    b.inner("rear seat woven head rests", lp.with(&rp), Finish::Leather, 1.6, "rear seat");
+    b.inner("rear seat head rest posts", lr.with(&rr), Finish::Steel, 0.4, "rear seat");
     b.stage = 6;
-    casing(b, "front door casing", "front door ~", 0.800, [0.860, 1.780], [0.560, 1.190], 5.0);
-    casing(b, "rear door casing", "rear door ~", 0.806, [1.846, 2.500], [0.840, 1.190], 3.5);
+    cards(b, "front door casing", "front door ~", 0.800, [0.860, 1.780], [0.560, 1.190], 5.0);
+    cards(b, "rear door casing", "rear door ~", 0.806, [1.846, 2.500], [0.840, 1.190], 3.5);
     b.stage = 5;
-    // the dash: a dark padded top, a grey-brown panel for dials and vents, a pale one below
-    let line = Curve::new(&[[0.790, 1.262], [0.900, 1.226], [1.030, 1.200], [1.100, 1.190], [1.128, 1.168], [1.140, 1.140], [1.146, 1.030], [1.170, 1.010], [1.176, 0.900], [1.160, 0.868], [1.080, 0.850]]);
-    let cut = 1.022;
-    let dash = Mesh::grid(70, 130, |s, t| { let [u, h] = line.at(line.len() * s); at(u, 0.765 * (2.0 * t - 1.0), h) });
-    b.sheet("dash", dash.keep(|p| cut - p.y).hem(0.002, 0.004, |_| true), Finish::Black, 1.6, 12.0, &steel);
-    b.sheet("lower dash", dash.keep(|p| p.y - cut + 0.004), Finish::Leather, 1.4, 6.0, &steel);
-    b.weld("lower dash", "dash", 0.03, 0.05, 5.0);
-    // the hood over the dials
-    let d = DRIVER;
-    let cowl = Mesh::grid(50, 50, |s, t| {
-        let a = PI * t;
-        let (sn, c) = a.sin_cos();
-        let f = |k: f32| k.signum() * k.abs().powf(0.42);
-        at(0.985 + 0.205 * s, d + 0.205 * f(c), 1.055 + 0.225 * f(sn) - 0.010 * s)
-    }).thick(0.008);
-    b.rides("dial hood", cowl, Finish::Black, 1.6, "dash");
-    b.rides("dial panel", Mesh::grid(30, 40, |s, t| at(1.150 + 0.026 * (1.0 - s), d + 0.196 * (2.0 * t - 1.0), 1.050 + 0.212 * s)), Finish::Black, 0.6, "dash");
-    let lean = Vec3::new(0.0, 0.12, -1.0).normalize();
-    let mut dial = Dials::new();
-    for (y, h, r, turn) in [(d + 0.118, 1.158f32, 0.062f32, -1.9f32), (d, 1.192, 0.036, -1.7), (d - 0.118, 1.158, 0.062, 0.6)] {
-        dial.add(at(1.168, y, h), lean, r, turn);
-    }
-    dial.fit(b, "dash");
-    // three round vents in reach of the driver, one far left
-    let mut vents = Mesh::default();
-    let mut rims = Mesh::default();
-    for y in [-0.690f32, -0.120, 0.010, 0.690] {
-        let c = at(1.146, y, 1.096);
-        rims.add(&turned(c, Vec3::NEG_Z, &[[0.0, 0.052], [0.010, 0.050], [0.012, 0.043], [0.002, 0.041], [-0.010, 0.040], [-0.010, 0.0]], 44));
-        for i in 0..5 {
-            let k = 0.015 * (i as f32 - 2.0);
-            vents.add(&boxed(c + Vec3::new(0.0, k, -0.003), [(0.040f32 * 0.040 - k * k).sqrt(), 0.0012, 0.006], 0.0006));
-        }
-        vents.add(&turned(c, Vec3::NEG_Z, &[[0.0, 0.010], [0.012, 0.009], [0.013, 0.0]], 20));
-    }
-    b.rides("vent rims", rims, Finish::Rubber, 0.6, "dash");
-    b.rides("vents", vents, Finish::Iron, 0.3, "dash");
-    // the wireless in the middle, its two knobs, and the heater's levers under it
-    let mut set = boxed(at(1.146, 0.205, 1.096), [0.110, 0.034, 0.008], 0.004);
-    for y in [0.115f32, 0.295] {
-        set.add(&turned(at(1.152, y, 1.094), Vec3::NEG_Z, &[[0.0, 0.017], [0.016, 0.015], [0.018, 0.0]], 28));
-    }
-    b.rides("wireless", set, Finish::Black, 1.6, "dash");
-    b.rides("wireless face", boxed(at(1.1548, 0.205, 1.106), [0.062, 0.012, 0.0005], 0.0004), Finish::Silver, 0.1, "dash");
-    b.rides("heater panel", boxed(at(1.174, 0.110, 0.976), [0.205, 0.030, 0.005], 0.004), Finish::Black, 0.6, "lower dash");
-    let marks = (0..3).fold(boxed(at(1.1795, 0.060, 0.978), [0.110, 0.0012, 0.0005], 0.0004), |m, i| m.with(&boxed(at(1.186, 0.020 + 0.055 * i as f32, 0.978), [0.004, 0.012, 0.007], 0.002)));
-    b.rides("heater levers", marks, Finish::White, 0.1, "lower dash");
-    let mut sw = Mesh::default();
-    for y in [-0.140f32, -0.096, -0.052, -0.008, 0.320] {
-        sw.add(&boxed(at(1.176, y, 0.912), [0.014, 0.022, 0.007], 0.003));
-    }
-    b.rides("switches", sw.with(&boxed(at(1.176, 0.190, 0.916), [0.090, 0.020, 0.006], 0.004)), Finish::Black, 0.6, "lower dash");
-    b.rides("glove box lid", boxed(at(1.176, 0.555, 0.945), [0.175, 0.056, 0.005], 0.010), Finish::Leather, 1.0, "lower dash");
-    b.rides("glove box lock", turned(at(1.182, 0.555, 0.985), Vec3::NEG_Z, &[[0.0, 0.012], [0.005, 0.011], [0.006, 0.0]], 24), Finish::Chrome, 0.1, "lower dash");
-    helm(b, at(1.340, d, 1.130), Vec3::new(0.0, 0.52, -0.855), 0.205, 0.0125, &[1.95, -1.95], at(0.740, d, 0.900), at(-0.250, -0.300, 0.640), Finish::Black);
-    b.inner("horn pad", boxed(Vec3::ZERO, [0.086, 0.050, 0.016], 0.014).turned(Quat::from_rotation_x(0.546)).moved(at(1.347, d, 1.122)), Finish::Black, 0.5, "steering wheel");
-    pedals(b, 0.900, 0.790, &[[-0.310, 0.040], [-0.450, 0.034], [-0.540, 0.026]], "bulkhead");
-    // the selector stands in a box on the tunnel, the transfer lever beside it
-    b.rides("selector box", boxed(at(1.330, 0.010, 0.800), [0.075, 0.040, 0.130], 0.012), Finish::Black, 1.2, "front floor");
-    let top = at(1.300, 0.010, 1.000);
-    b.rides("selector", rod(at(1.330, 0.010, 0.835), top, 0.008).with(&rod(top - Vec3::X * 0.058, top + Vec3::X * 0.058, 0.015)), Finish::Chrome, 0.7, "front floor");
-    b.rides("transfer lever", lever(at(1.360, 0.125, 0.765), at(1.330, 0.150, 0.930)), Finish::Black, 0.9, "front floor");
-    b.rides("console", boxed(at(1.640, 0.0, 0.830), [0.088, 0.075, 0.170], 0.020), Finish::Leather, 2.4, "front floor");
+    fascia(b);
     b.stage = 6;
-    belt(b, "front belt ~", HUT.within(MID, 1.560, 0.090), at(1.700, 0.600, 1.050), HUT.within(MID, 0.720, 0.090), "centre post ~");
+    belt(b, "front belt ~", HUT.within(MID, 1.560, 0.090), at(1.790, 0.640, 1.050), HUT.within(MID, 0.720, 0.090), "centre post ~");
     b.rides("mirror", boxed(at(1.330, 0.0, 1.640), [0.115, 0.032, 0.011], 0.010).with(&rod(at(1.325, 0.0, 1.655), at(1.330, 0.0, 1.775), 0.006)), Finish::White, 0.5, "roof");
     let mut visors = Mesh::default();
     for s in [1.0f32, -1.0] {
@@ -812,6 +764,157 @@ fn inside(b: &mut Bench) {
     b.rides("cargo lamp", blob(Vec3::new(0.060, 0.014, 0.034)).moved(at(2.95, 0.0, 1.846)), Finish::LampGlass, 0.1, "roof");
     let grips = |u: f32| Mesh::tube(&path(&[HUT.within(u - 0.10, 1.700, 0.060), HUT.within(u - 0.08, 1.672, 0.100), HUT.within(u + 0.08, 1.672, 0.100), HUT.within(u + 0.10, 1.700, 0.060)], 0.01), 0.010, 12);
     b.rides("grab handles ~", grips(1.560).with(&grips(2.300)), Finish::Black, 0.6, "roof rail ~");
+}
+
+/// The inside of a door: dark vinyl below, a band of seat cloth with the pull on it, a brown cap.
+fn cards(b: &mut Bench, name: &str, door: &str, y: f32, u: [f32; 2], h: [f32; 2], kg: f32) {
+    let on = |v: f32, k: f32, o: f32| at(v, y - o - 0.030 * ease(1.085, 1.130, k), k);
+    let sheet = |lo: f32, hi: f32, o: f32| Mesh::grid(((hi - lo) / 0.012) as usize, ((u[1] - u[0]) / 0.012) as usize, |t, s| {
+        let edge = ease(0.0, 0.10, t).min(ease(1.0, 0.90, t));
+        on(u[0] + (u[1] - u[0]) * s, lo + (hi - lo) * t, o * edge)
+    });
+    let part = |what: &str| format!("{name} {what} ~");
+    b.sheet(&format!("{name} ~"), sheet(h[0], h[1], 0.0), Finish::Black, 1.2, kg, &metal(1.9e8, 3.2e8, 0.6));
+    b.weld(&format!("{name} ~"), door, 0.17, 0.10, 3.0);
+    let host = format!("{name} ~");
+    b.rides(&part("woven band"), sheet(0.900, 1.075, 0.007), Finish::Leather, 0.4, &host);
+    b.rides(&part("cap"), sheet(1.085, h[1], 0.012), Finish::Carpet, 0.8, &host);
+    let mid = 0.5 * (u[0] + u[1]) + 0.06;
+    let pull = path(&[on(mid - 0.15, 0.955, 0.004), on(mid - 0.12, 0.965, 0.045), on(mid, 0.970, 0.052), on(mid + 0.12, 0.965, 0.045), on(mid + 0.15, 0.955, 0.004)], 0.008);
+    b.rides(&part("pull"), Mesh::sweep(&pull, &crate::kit::ellipse(0.016, 0.011, 18), true, false, |_| Vec3::Y, |_| 1.0), Finish::Black, 0.4, &host);
+    let c = on(u[0] + 0.40 * (u[1] - u[0]), 0.830, 0.0);
+    let knob = c + Vec3::new(-0.020, -0.060, 0.050);
+    let crank = turned(c, Vec3::NEG_X, &[[0.0, 0.026], [0.006, 0.025], [0.014, 0.014], [0.018, 0.0]], 32).with(&rod(c - Vec3::X * 0.014, knob, 0.0065)).with(&turned(knob, Vec3::NEG_X, &[[-0.004, 0.0], [0.0, 0.011], [0.024, 0.012], [0.030, 0.0]], 24));
+    b.rides(&part("winder"), crank, Finish::Black, 0.35, &host);
+    let l = on(u[0] + 0.20 * (u[1] - u[0]), 1.030, 0.006);
+    b.rides(&part("opener"), boxed(l, [0.005, 0.020, 0.042], 0.004).with(&boxed(l - Vec3::X * 0.008, [0.004, 0.009, 0.030], 0.003)), Finish::Chrome, 0.2, &host);
+}
+
+/// The dash: a grey-brown upper half with the dials in a box, wireless and vents, a tan half
+/// below with clock, heater, tray and switches, and the wheel.
+fn fascia(b: &mut Bench) {
+    let steel = metal(1.9e8, 3.2e8, 0.6);
+    let d = DRIVER;
+    let cut = 1.022;
+    let dash = board(&[[0.790, 1.262], [0.900, 1.226], [1.030, 1.196], [1.095, 1.182], [1.122, 1.164], [1.130, 1.146], [1.133, 1.120], [1.136, 1.080], [1.139, 1.045], [1.139, 1.030], [1.128, 1.022], [1.126, 1.014], [1.144, 1.010], [1.147, 0.990], [1.150, 0.950], [1.152, 0.905], [1.142, 0.872], [1.080, 0.850]], 0.765);
+    b.sheet("dash", dash.keep(|p| cut - p.y).hem(0.002, 0.004, |_| true), Finish::Carpet, 1.6, 12.0, &steel);
+    b.sheet("lower dash", dash.keep(|p| p.y - cut + 0.004), Finish::Leather, 1.4, 6.0, &steel);
+    b.weld("lower dash", "dash", 0.03, 0.05, 5.0);
+
+    // the box round the dials, its rim, and the panel sunk in it
+    let lean = Vec3::new(0.0, 0.12, -1.0).normalize();
+    let mid = at(1.176, d, 1.122);
+    let round = |a: f32, w: f32, h: f32| { let (s, c) = a.sin_cos(); let f = |v: f32| v.signum() * v.abs().powf(0.30); (w * f(c), h * f(s)) };
+    let ring = Curve::new(&[[-0.250, 0.0], [-0.020, 0.0], [-0.004, -0.004], [0.0, -0.010], [-0.004, -0.015], [-0.022, -0.017]]);
+    let hood = Mesh::grid(60, 180, |s, t| {
+        let [out, inset] = ring.at(ring.len() * s);
+        let (x, y) = round(TAU * t, 0.208 + inset, 0.097 + inset);
+        mid + Vec3::new(x, y - 0.10 * out.min(0.0) * 0.3, -out)
+    });
+    b.rides("dash dial box", hood, Finish::Carpet, 1.6, "dash");
+    b.rides("dash dial panel", Mesh::grid(20, 120, |s, t| { let (x, y) = round(TAU * t, 0.193 * s, 0.082 * s); mid + Vec3::new(x, y, 0.021 + 0.12 * y) }), Finish::Carpet, 0.6, "dash");
+    let mut k = Board::default();
+    k.dial(&Dial { x: -0.116, y: 0.006, r: 0.058, sweep: [-2.45, 2.45], marks: 9, steps: 4, says: &["0", "20", "40", "60", "80", "100", "120", "140", "160"], needle: 0.0, red: 2.0 });
+    k.dial(&Dial { x: 0.0, y: 0.028, r: 0.034, sweep: [-1.95, 1.95], marks: 6, steps: 5, says: &["0", "1", "2", "3", "4", "5"], needle: 0.0, red: 0.80 });
+    // four small gauges share the right one
+    k.dial(&Dial { x: 0.116, y: 0.006, r: 0.058, sweep: [-1.30, -0.35], marks: 3, steps: 2, says: &["C", "", "H"], needle: 0.0, red: 0.90 });
+    let c = Vec3::new(0.116, 0.006, 0.0);
+    let on = |a: f32, l: f32| c + Vec3::new(a.sin() * l, a.cos() * l, 0.0018);
+    for (from, to, says) in [(0.35f32, 1.30f32, ["F", "E"]), (-2.45, -1.65, ["L", "H"]), (1.65, 2.45, ["32", "16"])] {
+        let m = Mesh::grid(24, 2, |s, t| on(from + (to - from) * s, (0.90 - 0.055 * t) * 0.058));
+        k.add(Finish::White, &m);
+        for (a, w) in [(from, says[0]), (to, says[1])] {
+            let p = on(a, 0.042);
+            k.words(Finish::White, w, [p.x, p.y], 0.0068, 0.0018);
+        }
+        let n = from + 0.12 * (to - from);
+        k.add(Finish::Amber, &rod(on(n, 0.030), on(n, 0.047), 0.0007));
+    }
+    // arrows, warning lamps
+    for s in [-1.0f32, 1.0] {
+        let t = |x: f32, y: f32| Vec3::new(s * (0.050 + x), 0.062 + y, 0.0015);
+        k.add(Finish::Black, &Mesh::plate(&[t(0.008, 0.0), t(0.0, 0.007), t(0.0, 0.003), t(-0.007, 0.003), t(-0.007, -0.003), t(0.0, -0.003), t(0.0, -0.007)]));
+    }
+    k.frame(Finish::Black, [0.0, -0.022], [0.036, 0.008], 0.002, 0.0012, 0.002).slab(Finish::Red, [-0.017, -0.022], [0.013, 0.005], 0.0015).slab(Finish::Amber, [0.017, -0.022], [0.013, 0.005], 0.0015);
+    k.slab(Finish::Black, [0.0, -0.066], [0.186, 0.013], 0.002).slab(Finish::Red, [0.130, -0.066], [0.018, 0.006], 0.0032).slab(Finish::Dial, [-0.120, -0.066], [0.020, 0.006], 0.0036);
+    k.fit(b, "dial panel", mid + Vec3::Z * 0.0195, lean, "dash");
+
+    // the upper board, its middle at the wireless
+    let mut k = Board::default();
+    let x = |y: f32| 0.135 - y;
+    k.frame(Finish::Carpet, [0.0, 0.0], [0.109, 0.037], 0.010, 0.0030, 0.004).wireless([0.0, 0.0], [0.100, 0.029]);
+    for y in [0.705f32, -0.027, -0.120, -0.662] {
+        k.vent([x(y), 0.0], 0.041);
+    }
+    let front = Vec3::new(0.0, 0.09, -1.0);
+    k.fit(b, "dash", at(1.1385, 0.135, 1.080), front, "dash");
+
+    // the lower board: clock, tilt gauge and heater behind one glass, tray, lighter, switches
+    let mut k = Board::default();
+    let x = |y: f32| 0.020 - y;
+    k.frame(Finish::Leather, [0.0, 0.0], [0.232, 0.062], 0.012, 0.0045, 0.006);
+    k.slab(Finish::Dial, [0.0, 0.028], [0.207, 0.030], 0.003);
+    k.words(Finish::Amber, "10:00", [-0.172, 0.036], 0.010, 0.0034);
+    for q in [-0.112f32, -0.056] {
+        k.add(Finish::Black, &turned(Vec3::new(q, 0.029, 0.0030), Vec3::Z, &[[0.0, 0.0165], [0.0015, 0.0160], [0.0018, 0.0]], 40));
+        k.slab(Finish::Silver, [q, 0.028], [0.0085, 0.0028], 0.0052).slab(Finish::Silver, [q, 0.033], [0.0055, 0.0028], 0.0052);
+        k.slab(Finish::White, [q - 0.005, 0.0235], [0.0014, 0.0020], 0.0052).slab(Finish::White, [q + 0.005, 0.0235], [0.0014, 0.0020], 0.0052);
+        for i in 0..7 {
+            let a = (i as f32 - 3.0) * 0.27 + if q < -0.08 { FRAC_PI_2 } else { -FRAC_PI_2 };
+            let p = |l: f32| Vec3::new(q + a.sin() * l, 0.029 + a.cos() * l, 0.0046);
+            k.add(if i == 3 { Finish::White } else { Finish::Amber }, &rod(p(0.0175), p(0.0215), 0.0007));
+        }
+    }
+    for (y, knobs) in [(0.050f32, [0.005f32, 0.120]), (0.008, [0.004, 0.140])] {
+        k.slab(Finish::Black, [0.095, y], [0.098, 0.0022], 0.0036);
+        for q in knobs {
+            k.slab(Finish::White, [q, y], [0.0028, 0.0068], 0.014);
+        }
+    }
+    k.slab(Finish::Red, [0.066, 0.0265], [0.022, 0.0017], 0.0036).slab(Finish::Silver, [0.026, 0.0265], [0.018, 0.0017], 0.0036);
+    for i in 0..5 {
+        k.slab(Finish::White, [0.012 + 0.038 * i as f32, 0.0365], [0.0100, 0.0012], 0.0036);
+        k.slab(Finish::White, [0.130 + 0.010 * i as f32, 0.0265], [0.0010 + 0.0002 * i as f32, 0.0010 + 0.0002 * i as f32], 0.0036);
+    }
+    k.slab(Finish::Leather, [0.100, -0.008], [0.108, 0.0030], 0.010);
+    k.slab(Finish::Dial, [x(0.106), -0.034], [0.070, 0.0215], 0.002).frame(Finish::Black, [x(0.106), -0.034], [0.070, 0.0215], 0.004, 0.0020, 0.005).slab(Finish::Black, [x(0.106), -0.017], [0.064, 0.0030], 0.009);
+    k.rocker([x(0.200), -0.034], [0.0125, 0.0185], Finish::Amber);
+    for (i, y) in [-0.045f32, -0.083, -0.123, -0.162].iter().enumerate() {
+        k.rocker([x(*y), -0.034], [0.0125, 0.0185], if i == 2 { Finish::Red } else { Finish::White });
+    }
+    let l = Vec3::new(x(-0.001), -0.034, 0.0);
+    k.add(Finish::Chrome, &turned(l, Vec3::Z, &[[0.0, 0.0215], [0.005, 0.0210], [0.006, 0.0185], [0.003, 0.0165]], 48)).add(Finish::Black, &turned(l, Vec3::Z, &[[0.003, 0.0165], [0.010, 0.0155], [0.012, 0.0125], [0.010, 0.0]], 40));
+    // ash drawer and throttle knob on the driver's right, the glove box on the far side
+    k.frame(Finish::Leather, [x(-0.600), -0.040], [0.088, 0.028], 0.004, 0.0022, 0.005).slab(Finish::Leather, [x(-0.600), -0.022], [0.030, 0.0035], 0.012);
+    let t = Vec3::new(x(-0.655), 0.022, 0.0);
+    k.add(Finish::Black, &turned(t, Vec3::Z, &[[0.0, 0.017], [0.004, 0.016], [0.005, 0.010], [0.016, 0.0095], [0.019, 0.0150], [0.026, 0.0145], [0.029, 0.0]], 40));
+    k.frame(Finish::Leather, [x(0.510), 0.002], [0.215, 0.055], 0.012, 0.0024, 0.005);
+    k.add(Finish::Chrome, &turned(Vec3::new(x(0.510), 0.034, 0.0), Vec3::Z, &[[0.0, 0.0125], [0.005, 0.0115], [0.006, 0.0]], 32));
+    k.fit(b, "lower dash", at(1.1525, 0.020, 0.956), Vec3::new(0.0, 0.055, -1.0), "lower dash");
+
+    // the wheel: a thick brown rim, two broad dark blades, a deep soft pad
+    let (hub, axis) = (at(1.345, d, 1.120), Vec3::new(0.0, 0.52, -0.855).normalize());
+    crate::wedge::helm(b, hub, axis, 0.198, 0.0135, &[], 0.050, Finish::Carpet, Finish::Black, at(0.740, d, 0.880), at(-0.250, -0.300, 0.640));
+    let [pad, blades] = pad_and_blades(hub, axis, 0.198, [0.090, 0.060, 0.126], 0.052);
+    b.inner("horn pad", pad, Finish::Carpet, 0.6, "steering wheel");
+    b.inner("steering wheel blades", blades, Finish::Black, 0.7, "steering wheel");
+    b.rides("stalks", stalks(hub, axis, 0.185), Finish::Black, 0.3, "steering column");
+    b.rides("column cover", boxed(Vec3::ZERO, [0.052, 0.046, 0.085], 0.022).turned(Quat::from_rotation_x(axis.y.asin())).moved(hub - axis * 0.150), Finish::Black, 0.8, "steering column");
+    pedals(b, 0.900, 0.790, &[[-0.310, 0.040], [-0.450, 0.034], [-0.540, 0.026]], "bulkhead");
+
+    // the selector stands in its gate on the tunnel, the transfer lever beside it
+    let mut k = Board::default();
+    k.slab(Finish::Black, [0.0, 0.0], [0.058, 0.115], 0.012).frame(Finish::Chrome, [0.012, 0.010], [0.036, 0.085], 0.006, 0.0020, 0.016).slab(Finish::Dial, [0.022, 0.010], [0.018, 0.080], 0.014).slab(Finish::Rubber, [-0.010, 0.010], [0.006, 0.076], 0.0145);
+    for i in 0..6 {
+        k.slab(if i == 0 { Finish::Red } else { Finish::White }, [0.022, 0.072 - 0.025 * i as f32], [0.0050, 0.0010], 0.0150);
+    }
+    k.fit(b, "selector", at(1.400, 0.0, 0.832), Vec3::new(0.0, 1.0, -0.42), "front floor");
+    b.rides("selector box", boxed(at(1.400, 0.0, 0.788), [0.060, 0.042, 0.120], 0.014), Finish::Black, 1.2, "front floor");
+    let top = at(1.335, 0.010, 1.015);
+    b.rides("selector lever", rod(at(1.385, 0.010, 0.835), top, 0.0075).with(&turned(top - Vec3::Y * 0.030, Vec3::Y, &[[0.0, 0.0], [0.0, 0.012], [0.030, 0.014], [0.034, 0.0]], 24)), Finish::Chrome, 0.7, "front floor");
+    b.rides("selector handle", boxed(top + Vec3::Y * 0.010, [0.056, 0.0125, 0.0145], 0.010), Finish::Carpet, 0.2, "front floor");
+    b.rides("transfer lever", lever(at(1.360, 0.135, 0.765), at(1.330, 0.160, 0.930)), Finish::Black, 0.9, "front floor");
+    b.rides("console", boxed(at(1.720, 0.0, 0.830), [0.080, 0.072, 0.170], 0.020), Finish::Black, 2.4, "front floor");
 }
 
 fn joints(b: &mut Bench) {
@@ -880,7 +983,7 @@ fn joints(b: &mut Bench) {
     b.bolt_once("silencer left", "frame rail left", at(1.860, 0.430, 0.450), 3.0);
     b.bolt_once("tail pipe left", "frame rail left", at(3.200, 0.520, 0.500), 2.0);
     for (u, h) in [(2.16, 0.680), (2.50, 0.680)] {
-        b.bolt("rear seat cushion", "front floor", at(u, 0.500, h), 15.0);
+        b.bolt("rear seat base", "front floor", at(u, 0.500, h), 15.0);
     }
     b.weld("dash", "scuttle box", 0.22, 0.16, 7.0);
     b.bolt("dash", "hinge post ~", at(0.980, 0.755, 1.120), 9.0);
