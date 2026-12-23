@@ -2266,40 +2266,31 @@ impl PelvicAnatomy {
         // throat rings to the height field's established +z orientation so
         // shared edges never disagree. (The throat's own back-facing is a
         // geometry issue: its canal-axis rings cross the front sheet.)
-        // ---- separate clitoral hood shell (pass 6: asymmetric fan leaf) ---
-        // See docs/people/vulva-hood-leaf-pass-6.md. A closed thin "pillow"
+        // ---- separate clitoral hood shell (pass 7: smooth asymmetric fan leaf) ---
+        // See docs/people/vulva-hood-leaf-pass-7.md. A closed thin "pillow"
         // leaf rooted on the upper mound (grid row JROOT) that fans from a
-        // narrow 4 mm root to a 10.4 mm lower edge, with an asymmetric
-        // slanted hem: the +x side hangs to y=839.86 mm (below the glans
-        // anchor 840.618) while an arch at u=-0.25 lifts the hem clear of
-        // the glans' upper half so part of the glans shows. z carries a
-        // forward ridge on the low side, a trough on the raised side and a
-        // twist (left/right folds). The root row and the two lateral
-        // columns have zero thickness and share top/bottom vertices, so
-        // the shell is a closed genus-0 2-manifold (1628 tris) appended
-        // after the 121x161 sheet (separate component, chi 2).
+        // 5.2 mm root to a 10.8 mm lower edge, with a gently slanted hem
+        // (+x hangs to y=839.70 mm, below the glans anchor 840.618; the
+        // -x side ends higher). No narrow arch/ridge/trough gaussians and
+        // no twist: a smooth forward dome (BULGE 2.3 mm) replaces the
+        // pass-6 fold fields so the normals shade smoothly. The root row
+        // and the two lateral columns have zero thickness and share
+        // top/bottom vertices, so the shell is a closed genus-0 2-manifold
+        // (1628 tris) appended after the 121x161 sheet (chi 2).
         {
             const NU: usize = 24;
             const NV: usize = 16;
             const JROOT: usize = 30;
-            // metres; pass-6 sweep winner (variant 6, see the doc).
-            const W_ROOT: f32 = 0.0020;
-            const W_HEM: f32 = 0.0052;
+            // metres; pass-7 sweep winner (variant 19, see the doc).
+            // Smooth dome: no narrow arch/ridge/trough gaussians, no twist;
+            // a slightly wider root and hem, lower drop and gentle slant.
+            const W_ROOT: f32 = 0.0026;
+            const W_HEM: f32 = 0.0054;
             const E_FLOOR: f32 = 0.30;
-            const DROP: f32 = 0.00505;
-            const SLANT: f32 = 0.30;
-            const ARCH_U: f32 = -0.25;
-            const ARCH_W: f32 = 0.30;
-            const ARCH_AMP: f32 = 0.22;
-            const BULGE: f32 = 0.0013;
+            const DROP: f32 = 0.0053;
+            const SLANT: f32 = 0.25;
+            const BULGE: f32 = 0.0023;
             const LIFT: f32 = 0.00065;
-            const RIDGE_U: f32 = 0.35;
-            const RIDGE_W: f32 = 0.28;
-            const RIDGE_AMP: f32 = 0.0009;
-            const TROUGH_U: f32 = -0.45;
-            const TROUGH_W: f32 = 0.22;
-            const TROUGH_AMP: f32 = 0.00035;
-            const TWIST: f32 = 0.0008;
             const T0: f32 = 0.0004;
             const EPS: f32 = 0.00005;
             let rootrow: Vec<[f32; 3]> =
@@ -2341,23 +2332,14 @@ impl PelvicAnatomy {
                 let wv = W_ROOT + (W_HEM - W_ROOT) * v;
                 let x = u * wv;
                 let e = E_FLOOR + (1.0 - E_FLOOR) * (1.0 - u * u).max(0.0).sqrt();
-                let d = DROP * e * (1.0 + SLANT * u)
-                    - DROP * ARCH_AMP
-                        * (-((u - ARCH_U) / ARCH_W).powi(2)).exp();
+                let d = DROP * e * (1.0 + SLANT * u);
                 let yy = y_root - d * v;
                 let zr = zrow(x) + EPS;
                 let s = (std::f32::consts::PI * v).sin();
                 let zz = zr
                     + 0.0004 * e * v
                     + BULGE * e * s
-                    + LIFT * smoothstep(0.0, 0.16, v)
-                    + TWIST * u * v
-                    + RIDGE_AMP
-                        * (-((u - RIDGE_U) / RIDGE_W).powi(2)).exp()
-                        * s
-                    - TROUGH_AMP
-                        * (-((u - TROUGH_U) / TROUGH_W).powi(2)).exp()
-                        * s;
+                    + LIFT * smoothstep(0.0, 0.16, v);
                 [x, yy, zz]
             };
             let thick = |u: f32, v: f32| -> f32 {
@@ -2425,7 +2407,7 @@ impl PelvicAnatomy {
                     let pm = mid(u, 1.0);
                     let t = thick(u, 1.0);
                     let tang = unit(sub(pm, mid(u, 1.0 - 1.0 / NV as f32)));
-                    let ph = add(pm, mul(tang, 0.5 * t));
+                    let ph = add(pm, mul(tang, 0.35 * t));
                     hem[i] = mk(&mut layer, ph, x, u);
                 }
             }
