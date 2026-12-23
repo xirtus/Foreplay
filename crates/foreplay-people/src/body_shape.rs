@@ -135,16 +135,97 @@ impl BodyArea {
     }
 }
 
-/// Body sliders, one per [`BodyArea`]. All zero is the body as scanned.
+/// How many detail controls there are.
+pub const DETAILS: usize = 9;
+
+/// A fine shape the tape measure can't hold: set straight in centimetres
+/// (on a person 1.727 m tall) after the [`BodyArea`] sliders. These follow
+/// anatomy that differs a lot between adults and that whole-body scans smooth
+/// away. The body stays smooth; nothing here adds genital detail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(usize)]
+pub enum BodyDetail {
+    /// Space between the upper inner thighs, just under the crotch: more
+    /// takes inner thigh flesh away so the legs part higher up.
+    ThighGap,
+    /// Depth of the cleft between the buttocks.
+    ButtockCleft,
+    /// How low the fold under the buttocks sits: more fills the lower
+    /// buttock so the fold moves down.
+    GlutealFold,
+    /// Hollow at the side of the chest under the arm, so the arm hangs clear.
+    Armpit,
+    /// Narrower waist from the sides only, keeping front and back.
+    WaistPinch,
+    /// Moves the breasts apart (more) or together, keeping their size.
+    BreastSpacing,
+    /// Roundness of the upper half of each breast: more fills the slope
+    /// under the collarbone forward into a round upper curve.
+    BreastRoundness,
+    /// Depth of the crease under each breast (the inframammary fold), so
+    /// the breast's lower curve reads as its own line.
+    BreastFold,
+    /// Depth of the navel beyond the usual 0.8 cm (every body has one).
+    Navel,
+}
+
+impl BodyDetail {
+    /// Every detail, in order.
+    pub const ALL: [BodyDetail; DETAILS] = [
+        BodyDetail::ThighGap,
+        BodyDetail::ButtockCleft,
+        BodyDetail::GlutealFold,
+        BodyDetail::Armpit,
+        BodyDetail::WaistPinch,
+        BodyDetail::BreastSpacing,
+        BodyDetail::BreastRoundness,
+        BodyDetail::BreastFold,
+        BodyDetail::Navel,
+    ];
+
+    /// Name for menus and files.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        [
+            "thigh_gap_cm",
+            "buttock_cleft_cm",
+            "gluteal_fold_cm",
+            "armpit_cm",
+            "waist_pinch_cm",
+            "breast_spacing_cm",
+            "breast_roundness_cm",
+            "breast_fold_cm",
+            "navel_cm",
+        ][self as usize]
+    }
+
+    /// The detail with this [`BodyDetail::name`].
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.name() == name)
+    }
+
+    /// How far it may go either way, centimetres. Past this the smooth
+    /// skin would fold over itself.
+    #[must_use]
+    pub fn limit_cm(self) -> f32 {
+        [3.0, 6.0, 4.0, 5.0, 4.0, 3.0, 3.0, 1.5, 0.6][self as usize]
+    }
+}
+
+/// Body sliders, one per [`BodyArea`], and the [`BodyDetail`] controls.
+/// All zero is the body as scanned.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BodyShape {
     amount: [f32; AREAS],
+    detail: [f32; DETAILS],
 }
 
 impl BodyShape {
     /// The body as scanned.
     pub const SCAN: BodyShape = BodyShape {
         amount: [0.0; AREAS],
+        detail: [0.0; DETAILS],
     };
 
     /// How far a slider goes either way.
@@ -181,19 +262,51 @@ impl BodyShape {
         self
     }
 
+    /// A detail's value, centimetres.
+    #[must_use]
+    pub fn detail(&self, d: BodyDetail) -> f32 {
+        self.detail[d as usize]
+    }
+
+    /// Sets a detail, held to [`BodyDetail::limit_cm`].
+    pub fn set_detail(&mut self, d: BodyDetail, cm: f32) {
+        let v = if cm.is_finite() { cm } else { 0.0 };
+        // Grooves and dimples only go in: pushed out they would make a shelf.
+        let lo = match d {
+            BodyDetail::BreastFold | BodyDetail::Navel | BodyDetail::ButtockCleft => 0.0,
+            _ => -d.limit_cm(),
+        };
+        let lo = if d == BodyDetail::Navel {
+            -NAVEL_DEPTH_CM
+        } else {
+            lo
+        };
+        self.detail[d as usize] = v.clamp(lo, d.limit_cm());
+    }
+
+    /// With one detail set.
+    #[must_use]
+    pub fn with_detail(mut self, d: BodyDetail, cm: f32) -> Self {
+        self.set_detail(d, cm);
+        self
+    }
+
     /// This shape plus `t` times `other`.
     #[must_use]
     pub fn plus(mut self, other: &BodyShape, t: f32) -> Self {
         for a in A::ALL {
             self.set(a, self.get(a) + other.get(a) * t);
         }
+        for d in BodyDetail::ALL {
+            self.set_detail(d, self.detail(d) + other.detail(d) * t);
+        }
         self
     }
 
-    /// No slider is moved.
+    /// No slider or detail is moved.
     #[must_use]
     pub fn is_scan(&self) -> bool {
-        self.amount.iter().all(|&x| x == 0.0)
+        self.amount.iter().chain(&self.detail).all(|&x| x == 0.0)
     }
 
     /// How far down a slider may go before skin would sink into the ribs.
@@ -209,9 +322,91 @@ impl BodyShape {
     /// Applies the sliders to a body in the basis rest pose (metres, feet at
     /// y = 0, basis vertex and joint order).
     pub fn apply(&self, skin: &mut [[f32; 3]], joints: &mut [[f32; 3]]) {
-        if self.is_scan() {
+        if self.amount.iter().any(|&x| x != 0.0) {
+            self.apply_areas(skin, joints);
+        }
+        if self.detail.iter().any(|&x| x != 0.0) {
+            let start = skin.to_vec();
+            self.apply_details(skin);
+            smooth_change(&start, skin);
+        }
+        add_navel(skin, NAVEL_DEPTH_CM + self.detail(BodyDetail::Navel));
+    }
+
+    /// Adds the [`BodyDetail`] controls (but the navel) straight onto the skin. Where each
+    /// lies is read on the mean body, so every body is treated the same.
+    fn apply_details(&self, skin: &mut [[f32; 3]]) {
+        if self.detail.iter().all(|&x| x == 0.0) {
             return;
         }
+        let b = Basis::builtin();
+        let g = Guide::builtin();
+        let k = scale_of(skin);
+        let d = self.detail.map(|x| 0.01 * x * k);
+        for (i, (&c, p)) in b.base.iter().zip(skin.iter_mut()).enumerate() {
+            let [x, y, z] = c;
+            let (ax, s) = (x.abs(), if x < 0.0 { -1.0 } else { 1.0 });
+            let body = 1.0 - ease(0.0, 0.6, g.arm[i]);
+            let n = b_normal(i);
+            let rear = ease(-0.1, 0.35, -n[2]) * body;
+            let front = ease(-0.1, 0.35, n[2]) * body;
+            let mut add = |amount: f32, w: f32, dir: [f32; 3]| {
+                if amount != 0.0 && w > 1e-4 {
+                    for q in 0..3 {
+                        p[q] += amount * w * dir[q];
+                    }
+                }
+            };
+            // Thigh gap: the inner face of each thigh, from the crotch
+            // (0.80 m on the mean body) down to mid thigh, moves outwards.
+            let hip_x = 0.082 + (0.906 - y).max(0.0) * 0.12;
+            let inner = ease(hip_x - 0.01, hip_x - 0.065, ax) * ease(0.0, 0.012, ax);
+            let gap = plateau(0.58, 0.70, 0.80, 0.86, y) * inner * body;
+            add(d[BodyDetail::ThighGap as usize], gap, [s, 0.0, 0.0]);
+            // Buttock cleft: the back midline between the buttocks moves in.
+            let cleft = plateau(0.78, 0.83, 0.93, 1.00, y) * (1.0 - ease(0.008, 0.04, ax)) * rear;
+            add(d[BodyDetail::ButtockCleft as usize], cleft, [0.0, 0.0, 1.0]);
+            // Gluteal fold: the lower buttock fills out backwards and down,
+            // so the fold under it sits lower.
+            let fold =
+                plateau(0.70, 0.76, 0.82, 0.88, y) * plateau(0.015, 0.04, 0.12, 0.17, ax) * rear;
+            add(d[BodyDetail::GlutealFold as usize], fold, [0.0, -0.3, -1.0]);
+            // Armpit: the side of the chest under the arm moves in.
+            let armpit = plateau(1.18, 1.26, 1.34, 1.40, y)
+                * ease(0.10, 0.15, ax)
+                * plateau(-0.11, -0.06, 0.05, 0.09, z)
+                * (1.0 - ease(0.15, 0.5, g.arm[i]));
+            add(d[BodyDetail::Armpit as usize], armpit, [-s, 0.0, 0.0]);
+            // Waist pinch: the sides of the waist move in.
+            let pinch = plateau(0.94, 1.06, 1.14, 1.24, y) * ease(0.03, 0.12, ax) * body;
+            add(d[BodyDetail::WaistPinch as usize], pinch, [-s, 0.0, 0.0]);
+            // Breast spacing: the bust mound slides sideways.
+            let q = ((ax - BUST[0]) / 0.10).powi(2) + ((y - BUST[1]) / 0.11).powi(2);
+            let breast = mound(q) * front * ease(0.0, 0.04, ax);
+            add(d[BodyDetail::BreastSpacing as usize], breast, [s, 0.0, 0.0]);
+            // Breast roundness: a mound over the upper half of the breast,
+            // fullest just above the middle, fading at the collarbone.
+            let dy = y - BUST[1];
+            let q = ((ax - BUST[0]) / 0.085).powi(2) + ((dy - 0.035) / 0.065).powi(2);
+            let upper = mound(q) * front * ease(0.0, 0.035, ax) * ease(-0.03, 0.01, dy);
+            add(
+                d[BodyDetail::BreastRoundness as usize],
+                upper,
+                [0.0, 0.0, 1.0],
+            );
+            // Breast fold: a narrow groove along the lower half circle of the
+            // breast's outline, going in under it.
+            let across = (ax - BUST[0]) / 0.11;
+            if across.abs() < 1.0 {
+                let fold_y = BUST[1] - 0.074 * (1.0 - across * across).sqrt();
+                let t = (y - fold_y) / 0.02;
+                let groove = (-t * t).exp() * (1.0 - across.abs().powi(4)) * front;
+                add(d[BodyDetail::BreastFold as usize], groove, [0.0, 0.2, -1.0]);
+            }
+        }
+    }
+
+    fn apply_areas(&self, skin: &mut [[f32; 3]], joints: &mut [[f32; 3]]) {
         let g = Guide::builtin();
         let k = scale_of(skin);
         let fields = g.fields(skin, joints, k);
@@ -289,6 +484,108 @@ impl BodyTape {
     #[must_use]
     pub fn cm(&self, area: BodyArea) -> f32 {
         self.cm[area as usize]
+    }
+}
+
+/// Usual depth of the navel, centimetres.
+const NAVEL_DEPTH_CM: f32 = 0.6;
+
+/// Mean-body vertex neighbours.
+fn neighbours() -> &'static Vec<Vec<u32>> {
+    static N: OnceLock<Vec<Vec<u32>>> = OnceLock::new();
+    N.get_or_init(|| {
+        let b = Basis::builtin();
+        let mut n: Vec<Vec<u32>> = vec![Vec::new(); b.vertex_count()];
+        for t in &b.triangles {
+            for e in 0..3 {
+                let (a, c) = (t[e], t[(e + 1) % 3]);
+                if !n[a as usize].contains(&c) {
+                    n[a as usize].push(c);
+                    n[c as usize].push(a);
+                }
+            }
+        }
+        n
+    })
+}
+
+/// Smooths how far a change moved the skin over the torso, hips and
+/// thighs, so shapes that overlap (bust, bust lift, chest) can't leave ridges
+/// or creases. The shape they make stays; only its ripples go.
+fn smooth_change(start: &[[f32; 3]], skin: &mut [[f32; 3]]) {
+    let mut d: Vec<[f32; 3]> = skin.iter().zip(start).map(|(p, s)| sub(*p, *s)).collect();
+    smooth_torso(&mut d);
+    for ((p, s), dd) in skin.iter_mut().zip(start).zip(&d) {
+        for q in 0..3 {
+            p[q] = s[q] + dd[q];
+        }
+    }
+}
+
+/// Smooths a per-vertex displacement over the torso, hips and thighs.
+fn smooth_torso(d: &mut [[f32; 3]]) {
+    let b = Basis::builtin();
+    let g = Guide::builtin();
+    let n = neighbours();
+    let weight: Vec<f32> = b
+        .base
+        .iter()
+        .enumerate()
+        .map(|(i, c)| plateau(0.45, 0.60, 1.42, 1.50, c[1]) * (1.0 - ease(0.1, 0.5, g.arm[i])))
+        .collect();
+    for _ in 0..10 {
+        let prev = d.to_vec();
+        for (i, nb) in n.iter().enumerate() {
+            let w = 0.6 * weight[i];
+            if w < 1e-3 || nb.is_empty() {
+                continue;
+            }
+            let mut m = [0.0; 3];
+            for &j in nb {
+                for q in 0..3 {
+                    m[q] += prev[j as usize][q];
+                }
+            }
+            for q in 0..3 {
+                d[i][q] += w * (m[q] / nb.len() as f32 - prev[i][q]);
+            }
+        }
+    }
+}
+
+/// A field list made dense, smoothed over the torso, and made sparse again.
+fn smoothed(list: &[(u32, [f32; 3])], n: usize) -> Vec<(u32, [f32; 3])> {
+    if list.is_empty() {
+        return Vec::new();
+    }
+    let mut d = vec![[0.0f32; 3]; n];
+    for (i, v) in list {
+        d[*i as usize] = *v;
+    }
+    smooth_torso(&mut d);
+    d.into_iter()
+        .enumerate()
+        .filter(|(_, v)| v.iter().any(|x| x.abs() > 1e-7))
+        .map(|(i, v)| (i as u32, v))
+        .collect()
+}
+
+/// A small round dimple on the front midline, a little below the waist
+/// (1.03 m up on the mean body), `cm` deep, scaled with the body.
+fn add_navel(skin: &mut [[f32; 3]], cm: f32) {
+    if cm <= 0.0 {
+        return;
+    }
+    let b = Basis::builtin();
+    let k = scale_of(skin);
+    let depth = 0.01 * cm * k;
+    for (i, (c, p)) in b.base.iter().zip(skin.iter_mut()).enumerate() {
+        if c[2] < 0.0 {
+            continue;
+        }
+        let q = (c[0] / 0.02).powi(2) + ((c[1] - 1.035) / 0.016).powi(2);
+        let w = mound(q) * ease(0.1, 0.5, b_normal(i)[2]);
+        p[2] -= depth * w;
     }
 }
 
@@ -804,6 +1101,13 @@ impl Guide {
                     .joints
                     .push((i, [0.0, leg_shift(r[1]) * k, 0.0]));
             }
+        }
+        // Soft edges: where fields overlap (bust, bust lift, chest) their
+        // edges can't stack into ridges.
+        let n = v.len();
+        for f in &mut out {
+            f.skin = smoothed(&f.skin, n);
+            f.heavy = smoothed(&f.heavy, n);
         }
         out
     }

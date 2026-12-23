@@ -500,14 +500,15 @@ impl Person {
             }
             body_c[0] = 0.5 * (lo + hi);
         }
-        let (mut pos, mut joints, mut vol) = shape(&body_c);
-        if !recipe.body.is_scan() || finish.is_some() {
+        let (mut pos, mut joints, _) = shape(&body_c);
+        // Always: every body gets its navel here, even with no slider moved.
+        let vol = {
             recipe.body.apply(&mut pos, &mut joints);
             if let Some(f) = finish {
                 f(&mut pos, &joints);
             }
-            vol = mesh_volume(&pos, &basis.triangles);
-        }
+            mesh_volume(&pos, &basis.triangles)
+        };
         let tape = BodyTape::measure(&pos, &joints);
         let rig = RiggedMesh {
             positions: pos,

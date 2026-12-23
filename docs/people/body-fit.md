@@ -67,13 +67,27 @@ long hair count as body. Hands, feet, head and face are not fitted (faces have t
 2. **Measure** (`Profile`): 64 horizontal slices from ankles to chin. In each: the girth (convex
    hull, as a tape reads) of every piece and of the torso, the torso's width, the side reach, and the
    front and back outline in 7 columns across the body (middle line, each breast's inner slope, peak
-   and outer side; each buttock the same way).
+   and outer side; each buttock the same way), and two gaps per side: from the middle line to the
+   first skin (between the thighs) and the widest gap further out (between arm and chest). The gaps
+   change smoothly where legs or arms join the trunk, so the fit can follow a thigh gap or a clear
+   armpit.
 3. **Match the pose**: arm and leg angles are read off the model, and our body is posed the same.
+   The fit then also moves the feet (pointed, as for heels), the arms (swung back or forward) and
+   the head and neck (tipped forward or back), and the head size.
 4. **Fit**: the best plain scan body over sex and a build range from BMI 13.5 to 52 (about 90 to
    300 lb at average heights), then Gauss-Newton with Levenberg damping over the 20 scan shape
-   components and the 19 sliders (bodies built in parallel), Huber loss at 3 cm so one bad slice (a
+   components, the 19 sliders and the body details below (bodies built in parallel), Huber loss at 3 cm so one bad slice (a
    hand on a hip) can't pull the fit, and a small pull to 0 so shapes the tape can't see stay put.
    Sliders are held to +-4, scan components to +-6.
+
+### Body details (`BodyDetail`, centimetres)
+Shapes whole-body scans smooth away, set straight in centimetres after the sliders (and smoothed, so
+nothing stacks into a ridge): `thigh_gap_cm`, `buttock_cleft_cm`, `gluteal_fold_cm` (fold sits
+lower), `armpit_cm` (chest hollow under the arm), `waist_pinch_cm` (sides only),
+`breast_spacing_cm`, `breast_roundness_cm` (round upper curve), `breast_fold_cm` (crease under the
+breast, set by hand) and `navel_cm` (every body now has a navel, 0.6 cm deep; this adds to it). They
+are in `.fpbody` files by name. The slider fields themselves are smoothed too, so overlapping bust,
+bust lift and chest sliders no longer leave creases.
 
 Our own extreme bodies, fitted (average difference, cm): 45 kg / 1.78 m woman 0.19, 120 kg / 1.62 m
 woman 0.79, 135 kg / 1.75 m man 0.26, full-busted woman 0.24, lean man 0.28.

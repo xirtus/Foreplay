@@ -65,7 +65,7 @@ pub mod scan_cast;
 pub mod scan_face;
 pub mod scan_feature;
 
-pub use body_shape::{BodyArea, BodyShape, BodyTape};
+pub use body_shape::{BodyArea, BodyDetail, BodyShape, BodyTape};
 pub use living::{LivingSkin, SkinControls};
 pub use body_types::{BODY_TYPES, BodyType, body_type};
 pub use face::{Expression, FaceMuscles};
