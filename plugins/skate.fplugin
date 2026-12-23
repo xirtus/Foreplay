@@ -9,7 +9,8 @@
     "crates/foreplay-physics/src/skate_v2.rs",
     "crates/foreplay-physics/src/skate_v2/field.rs",
     "crates/foreplay-skate",
-    "crates/foreplay-showcase/src/play/skate.rs"
+    "crates/foreplay-showcase/src/play/skate.rs",
+    "crates/foreplay-showcase/src/skatepark.rs"
   ],
   "entry": [
     "SkateRigV2",
@@ -28,7 +29,10 @@
   ],
   "controls": {
     "K": "drop the board and ride / pick it up",
-    "Space (skate)": "ollie"
+    "Space (skate)": "ollie; with A, D or S a kickflip, heelflip or shove-it",
+    "A / D (in the air)": "spin",
+    "Space or E (in the air)": "grab",
+    "Ctrl (up a wall)": "go over the lip"
   },
   "depends": [
     "avatar-locomotion"
@@ -43,5 +47,5 @@
     "templates/skate-sandbox/README.md"
   ],
   "repo": "",
-  "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset. Film: cargo run --release -p foreplay-skate --example skate_film -- film OUT 1280. The island player does not use Rider yet."
+  "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset. Film: cargo run --release -p foreplay-skate --example skate_film -- film OUT 1280. The island player rides with the same body: --play --spawn skatepark starts in the park, K drops the board anywhere."
 }

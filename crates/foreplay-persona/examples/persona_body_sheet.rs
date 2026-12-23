@@ -13,161 +13,177 @@
 //! `estrogen`, `testosterone`, `age`, `fitness`, `weight` and `life` (0 to 1). `build=Statue` starts
 //! from a named build (`foreplay_people::BODY_TYPES`).
 //! `motion=walk` or `run` with `t` (seconds) shows the person moving.
-//! `grid=1` shows a plain grey mannequin with the mesh lines over it, at twice
+//! `hair=0` leaves the hair out, to see neck and shoulders; other numbers are
+//! strands. People are drawn as they are: their own skin, eyes, brows and
+//! hair, with their face at rest. `grid=1` instead shows a plain grey mannequin with the mesh lines over it, at twice
 //! the size, for judging shape.
 //! Views: front, three-quarter, side and back. Writes PPM images.
 
+#[path = "common/living_studio.rs"]
+mod studio;
 #[path = "common/closeup_raster.rs"]
 mod raster;
 
 use bevy_math::{Quat, Vec3};
-use foreplay_people::{BodyArea, Hormones, Life, Motion, Person, PersonRecipe, body_type};
+use foreplay_people::{BodyArea, Hormones, Life, LivingSkin, Motion, Person, PersonRecipe, body_type};
 use foreplay_persona::people_bridge::persona_person;
-use raster::{Camera, Frame, Look, Mesh, write_ppm};
+use foreplay_skin::{Drive, Surroundings};
+use raster::write_ppm;
 
-const W: usize = 560;
-const H: usize = 1200;
+const W: usize = 840;
+const H: usize = 1800;
+/// Name and turn (degrees) of each view.
+const VIEWS: [(&str, f32); 4] = [("front", 0.0), ("three", 40.0), ("side", 90.0), ("back", 180.0)];
+/// Middle of the pictures: the same for everyone, so that sizes compare.
+const MIDDLE: Vec3 = Vec3::new(0.0, 0.95, 0.0);
 
-/// Above 0 where fitted sportswear covers the rest skin: shorts for all, a
-/// sports top for women.
-fn sportswear(p: &Person) -> Vec<f32> {
-    let k = p.rest_height() / 1.7;
-    // Anyone with breast tissue gets the top too.
-    let woman = p.recipe.sex < 0.5 || p.recipe.hormones().estrogen > 0.4;
-    p.body
-        .rest_positions
-        .iter()
-        .map(|q| {
-            let (x, y) = (q[0].abs() / k, q[1] / k);
-            let shorts = (y - 0.70).min(1.0 - y).min(0.30 - x);
-            // A tank top: scooped neckline, straps over the shoulders.
-            let neck = 1.335 + 0.1 * (x / 0.08).powi(4);
-            let armhole = 0.135 + 1.6 * (1.345 - y).max(0.0);
-            let top = (y - 1.085).min(neck - y).min(armhole - x);
-            if woman { shorts.max(top) } else { shorts }
-        })
-        .collect()
+/// What to draw, from the command line.
+struct Job {
+    recipe: PersonRecipe,
+    motion: Motion,
+    time: f32,
+    grid: bool,
+    /// Degrees below level, on the rest T-pose.
+    arms: Option<f32>,
+    hair: usize,
+}
+
+impl Job {
+    fn parse(keys: &str) -> Self {
+        let recipe = PersonRecipe { variety: 0.0, face_variety: 0.4, ..PersonRecipe::default() };
+        let mut job = Self { recipe, motion: Motion::Idle, time: 0.0, grid: false, arms: None, hair: 120_000 };
+        for kv in keys.split(',').filter(|s| !s.is_empty()) {
+            let (k, v) = kv.split_once('=').expect("key=value");
+            if k == "build" {
+                job.recipe = job.recipe.with_build(body_type(v).unwrap_or_else(|| panic!("no build {v}")));
+            } else if k == "motion" {
+                job.motion = match v {
+                    "walk" => Motion::Walk,
+                    "run" => Motion::Run,
+                    _ => Motion::Idle,
+                };
+            } else {
+                job.set(k, v.parse().expect("number"));
+            }
+        }
+        job
+    }
+
+    fn set(&mut self, k: &str, v: f32) {
+        let r = &mut self.recipe;
+        match k {
+            "t" => self.time = v,
+            "arms" => self.arms = Some(v),
+            "grid" => self.grid = v > 0.0,
+            "hair" => self.hair = v as usize,
+            "sex" => r.sex = v,
+            "h" => r.height_m = v,
+            "kg" => r.mass_kg = Some(v),
+            "fat" => r.body_fat = v,
+            "muscle" => r.muscle = v,
+            "seed" => r.seed = v as u64,
+            "variety" => r.variety = v,
+            "sculpt" => r.sculpt = v,
+            "measured" => r.measured = v,
+            "estrogen" => r.set_hormones(Hormones { estrogen: v, ..r.hormones() }),
+            "testosterone" => r.set_hormones(Hormones { testosterone: v, ..r.hormones() }),
+            "life" => r.set_life(Life::at(v)),
+            "age" => r.set_life(Life { age_years: v, ..r.life() }),
+            "fitness" => r.set_life(Life { fitness: v, ..r.life() }),
+            "weight" => r.set_life(Life { weight: v, ..r.life() }),
+            _ if r.layers.set(k, v) => {}
+            _ => r.body.set(BodyArea::from_name(k).unwrap_or_else(|| panic!("unknown key {k}")), v),
+        }
+    }
 }
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let out = std::path::Path::new(&a[1]);
     std::fs::create_dir_all(out).expect("out dir");
-    let next = std::sync::atomic::AtomicUsize::new(2);
-    let (a, next) = (&a, &next);
-    std::thread::scope(|sc| {
-        for _ in 0..4 {
-            sc.spawn(move || {
-                while let Some(job) = a.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
-                {
-                    let (name, keys) = job.split_once(':').expect("NAME:key=value");
-                    let mut r = PersonRecipe {
-                        variety: 0.0,
-                        face_variety: 0.4,
-                        ..PersonRecipe::default()
-                    };
-                    let (mut motion, mut time) = (Motion::Idle, 0.0);
-                    let mut grid = false;
-                    // Degrees below level, on the rest T-pose.
-                    let mut arms = None;
-                    for kv in keys.split(',').filter(|s| !s.is_empty()) {
-                        let (k, v) = kv.split_once('=').expect("key=value");
-                        if k == "build" {
-                            r = r
-                                .with_build(body_type(v).unwrap_or_else(|| panic!("no build {v}")));
-                            continue;
-                        }
-                        if k == "motion" {
-                            motion = match v {
-                                "walk" => Motion::Walk,
-                                "run" => Motion::Run,
-                                _ => Motion::Idle,
-                            };
-                            continue;
-                        }
-                        let v: f32 = v.parse().expect("number");
-                        match k {
-                            "t" => time = v,
-                            "arms" => arms = Some(v),
-                            "grid" => grid = v > 0.0,
-                            "sex" => r.sex = v,
-                            "h" => r.height_m = v,
-                            "kg" => r.mass_kg = Some(v),
-                            "fat" => r.body_fat = v,
-                            "muscle" => r.muscle = v,
-                            "seed" => r.seed = v as u64,
-                            "variety" => r.variety = v,
-                            "sculpt" => r.sculpt = v,
-                            "measured" => r.measured = v,
-                                "estrogen" => r.set_hormones(Hormones { estrogen: v, ..r.hormones() }),
-                            "testosterone" => r.set_hormones(Hormones { testosterone: v, ..r.hormones() }),
-                            "life" => r.set_life(Life::at(v)),
-                            "age" => r.set_life(Life { age_years: v, ..r.life() }),
-                            "fitness" => r.set_life(Life { fitness: v, ..r.life() }),
-                            "weight" => r.set_life(Life { weight: v, ..r.life() }),
-                            _ if r.layers.set(k, v) => {}
-                            _ => r.body.set(
-                                BodyArea::from_name(k).unwrap_or_else(|| panic!("unknown key {k}")),
-                                v,
-                            ),
-                        }
-                    }
-                    let t0 = std::time::Instant::now();
-                    let person = persona_person(&r).expect("person");
-                    println!(
-                        "{name}: {:.2} m, {:.0} kg, waist {:.0}, hips {:.0}, ribs {:.0}, thigh {:.0}, calf {:.0}, upper arm {:.0} cm, {} ms",
-                        person.height_m,
-                        person.mass_kg,
-                        person.tape.cm(BodyArea::Waist),
-                        person.tape.cm(BodyArea::Hips),
-                        person.tape.cm(BodyArea::Ribcage),
-                        person.tape.cm(BodyArea::Thighs),
-                        person.tape.cm(BodyArea::Calves),
-                        person.tape.cm(BodyArea::UpperArms),
-                        t0.elapsed().as_millis()
-                    );
-                    let mut pose = motion.pose(&person.anatomy, time);
-                r.life().stoop(&mut pose);
-                if let Some(d) = arms {
-                    pose = pose.scaled(0.0);
-                    pose.rotate("humerus.L", [0.0, 0.0, 1.0], -d);
-                    pose.rotate("humerus.R", [0.0, 0.0, 1.0], d);
-                }
-                let skin = person.pose(&pose).expect("pose");
-                    let cover = sportswear(&person);
-                    let idx: Vec<u32> = person.triangles().iter().flatten().copied().collect();
-                    let c = Vec3::new(0.0, 0.92, 0.0);
-                    let (w, h) = if grid { (2 * W, 2 * H) } else { (W, H) };
-                    for (view, deg) in [
-                        ("front", 0.0_f32),
-                        ("three", 40.0),
-                        ("side", 90.0),
-                        ("back", 180.0),
-                    ] {
-                        // The person turns, so every side gets the same light.
-                        let turn = Quat::from_rotation_y(-deg.to_radians());
-                        let pos: Vec<Vec3> = skin.iter().map(|&p| turn * Vec3::from(p)).collect();
-                        let eye = c + Vec3::new(0.0, 0.1, 6.0);
-                        let mut f = Frame::new(w, h, Camera::look(eye, c, 20.0), c, 1.1);
-                        f.exposure = 0.55;
-                        f.add(&Mesh {
-                            pos: &pos,
-                            idx: &idx,
-                            look: if grid {
-                                Look::Mannequin(Vec3::splat(0.35))
-                            } else {
-                                Look::Sportswear(&cover, Vec3::new(0.05, 0.07, 0.10))
-                            },
-                        });
-                        write_ppm(
-                            &out.join(format!("{name}_{view}.ppm")).to_string_lossy(),
-                            w,
-                            h,
-                            &f.resolve(),
-                        );
-                    }
-                }
-            });
+    for job in &a[2..] {
+        let (name, keys) = job.split_once(':').expect("NAME:key=value");
+        let job = Job::parse(keys);
+        let t0 = std::time::Instant::now();
+        let person = persona_person(&job.recipe).expect("person");
+        println!(
+            "{name}: {:.2} m, {:.0} kg, waist {:.0}, hips {:.0}, ribs {:.0}, thigh {:.0}, calf {:.0}, upper arm {:.0} cm, {} ms",
+            person.height_m,
+            person.mass_kg,
+            person.tape.cm(BodyArea::Waist),
+            person.tape.cm(BodyArea::Hips),
+            person.tape.cm(BodyArea::Ribcage),
+            person.tape.cm(BodyArea::Thighs),
+            person.tape.cm(BodyArea::Calves),
+            person.tape.cm(BodyArea::UpperArms),
+            t0.elapsed().as_millis()
+        );
+        let mut pose = job.motion.pose(&person.anatomy, job.time);
+        job.recipe.life().stoop(&mut pose);
+        if let Some(d) = job.arms {
+            pose = pose.scaled(0.0);
+            pose.rotate("humerus.L", [0.0, 0.0, 1.0], -d);
+            pose.rotate("humerus.R", [0.0, 0.0, 1.0], d);
         }
-    });
+        let body = person.pose(&pose).expect("pose");
+        if job.grid {
+            mannequin(&person, &body, out, name);
+        } else {
+            portrait(&person, &body, &job, out, name);
+        }
+    }
+}
+
+/// The person as they are.
+fn portrait(person: &Person, body: &[[f32; 3]], job: &Job, out: &std::path::Path, name: &str) {
+    let mut living = LivingSkin::new(person);
+    living.set_age(job.recipe.life().age_years);
+    living.vitals.advance(120.0, &Drive::REST, &Surroundings::at(21.0));
+    for _ in 0..8 {
+        living.settle(body);
+    }
+    let skin = living.settle(body).to_vec();
+    let cloth = studio::sportswear(person);
+    let subject = studio::Subject {
+        person,
+        living: &living,
+        skin: skin.into_iter().map(Vec3::from).collect(),
+        folded: true,
+        paint: studio::Paint::Skin,
+        cloth: &cloth,
+        cloth_colour: Vec3::new(0.02, 0.35, 0.55),
+        hair_strands: job.hair,
+        // Straight ahead, wherever the camera is.
+        look_at: Some(Vec3::new(0.0, person.height_m * 0.93, 6.0)),
+    };
+    for (view, deg) in VIEWS {
+        // The lights go with the camera, so every side gets the same light.
+        let turn = Quat::from_rotation_y(deg.to_radians());
+        let shot = studio::Shot {
+            width: W,
+            height: H,
+            camera: studio::Camera::look(MIDDLE + turn * Vec3::new(0.0, 0.1, 6.0), MIDDLE, 2.0),
+            samples: 2,
+            split: 2,
+            exposure: 0.7,
+            light_yaw: deg.to_radians(),
+        };
+        write_ppm(&out.join(format!("{name}_{view}.ppm")).to_string_lossy(), W, H, &studio::shoot(&subject, &shot));
+    }
+}
+
+/// A plain grey mannequin with mesh lines, for judging shape.
+fn mannequin(person: &Person, body: &[[f32; 3]], out: &std::path::Path, name: &str) {
+    let idx: Vec<u32> = person.triangles().iter().flatten().copied().collect();
+    let (w, h) = (W * 4 / 3, H * 4 / 3);
+    let c = Vec3::new(0.0, 0.92, 0.0);
+    for (view, deg) in VIEWS {
+        let turn = Quat::from_rotation_y(-deg.to_radians());
+        let pos: Vec<Vec3> = body.iter().map(|&p| turn * Vec3::from(p)).collect();
+        let camera = raster::Camera::look(c + Vec3::new(0.0, 0.1, 6.0), c, 20.0);
+        let mut f = raster::Frame::new(w, h, camera, c, 1.1);
+        f.exposure = 0.55;
+        f.add(&raster::Mesh { pos: &pos, idx: &idx, look: raster::Look::Mannequin(Vec3::splat(0.35)) });
+        write_ppm(&out.join(format!("{name}_{view}.ppm")).to_string_lossy(), w, h, &f.resolve());
+    }
 }
