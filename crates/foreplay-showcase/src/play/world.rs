@@ -661,6 +661,55 @@ fn build_statics(lay: &Layout) -> Statics {
     for &(base, top, rad) in &lay.sea_stacks {
         solids.push(solid(Shape::Circle { c: v2(base), r: rad }, base.y - 30.0, top, true));
     }
+    mat_marks.push((solids.len(), SolidMat::Stone));
+    // --- the railway: ballast and arches to walk on, parapets, platforms
+    if let Some(r) = &lay.railway {
+        use crate::railway::{BACK, EDGE, PLATFORM, RAMPS, place, platform};
+        let line = &r.line;
+        let flat = |x: f32, s: f32| v2(place(line, x, 0.0, s));
+        let n = (line.len() / 8.0).floor();
+        for k in 0..n as usize {
+            let (a, b) = (line.len() * k as f32 / n, line.len() * (k + 1) as f32 / n);
+            let top = r.track.sleeper_top();
+            let (ya, yb) = (line.point(a).y + top, line.point(b).y + top);
+            decks.push(Deck { a: flat(0.0, a), b: flat(0.0, b), hw: 1.75, y0: ya, y1: yb, surface: Surface::Dirt });
+            if r.on_arches(a) && r.on_arches(b) {
+                let low = r.track.formation() - top;
+                decks.push(Deck { a: flat(0.0, a), b: flat(0.0, b), hw: 2.5, y0: ya + low, y1: yb + low, surface: Surface::Dirt });
+                for x in [-2.44f32, 2.44] {
+                    solids.push(solid(Shape::Capsule { a: flat(x, a), b: flat(x, b), r: 0.19 }, ya.min(yb) - 1.4, ya.max(yb) + low + 1.08, true));
+                }
+            }
+        }
+        for a in &r.arches {
+            let count = ((a[1] - a[0]) / 11.5).round().max(1.0);
+            for k in 0..=count as usize {
+                let s = a[0] + (a[1] - a[0]) * k as f32 / count;
+                let c = [(-2.8, -1.1), (2.8, -1.1), (2.8, 1.1), (-2.8, 1.1)].map(|(x, z)| flat(x, s + z));
+                solids.push(solid(Shape::Poly { pts: c.to_vec() }, -30.0, line.point(s).y - 5.6, false));
+            }
+        }
+        for st in &r.stations {
+            let mid = (EDGE + BACK) * 0.5;
+            let y = |s: f32| line.point(s).y + platform(st, s);
+            // a step wider than the stone, over the gap to the carriages
+            let strip = |a: f32, b: f32| Deck { a: flat(-mid + 0.06, a), b: flat(-mid + 0.06, b), hw: (BACK - EDGE) * 0.5 + 0.08, y0: y(a), y1: y(b), surface: Surface::Cobble };
+            let cuts = [st.from - RAMPS, st.from, st.middle(), st.to, st.to + RAMPS];
+            decks.extend(cuts.windows(2).map(|w| strip(w[0], w[1])));
+            for (a, b) in [(st.from - RAMPS * 0.4, st.middle()), (st.middle(), st.to + RAMPS * 0.4)] {
+                let pts = [(-EDGE - 0.02, a), (-EDGE - 0.02, b), (-BACK, b), (-BACK, a)].map(|(x, s)| flat(x, s)).to_vec();
+                let top = y(a).min(y(b));
+                solids.push(solid(Shape::Poly { pts }, top - 2.4, top - 0.35, false));
+            }
+            // the steps at the back
+            let s = st.middle() + 6.0;
+            let h = line.point(s).y;
+            decks.push(Deck { a: flat(-BACK + 0.1, s), b: flat(-BACK - 3.0, s), hw: 2.0, y0: h + PLATFORM - 0.05, y1: h - crate::railway::ABOVE, surface: Surface::Cobble });
+            for p in crate::railway::columns(r, st) {
+                solids.push(solid(Shape::Circle { c: v2(p), r: 0.12 }, p.y - 0.2, p.y + 3.3, false));
+            }
+        }
+    }
     mat_marks.push((solids.len(), SolidMat::Metal));
     // --- glass tunnel: shell solids + dry rooms. Mirrors `Site` (marine.rs).
     {
@@ -774,6 +823,8 @@ pub struct IslandWorld<'a> {
     flora: bool,
     /// The game's rocks and trees belong to this layout.
     shared: bool,
+    /// The train as it stands now.
+    cars: Option<Arc<foreplay_rail::ride::Cars>>,
 }
 
 impl std::fmt::Debug for IslandWorld<'_> {
@@ -787,20 +838,26 @@ impl<'a> IslandWorld<'a> {
     /// process (the layout is deterministic) and shared.
     pub fn new(lay: &'a Layout) -> Self {
         let st = STATICS.get_or_init(|| Arc::new(build_statics(lay))).clone();
-        Self { lay, st, flora: true, shared: true }
+        Self { lay, st, flora: true, shared: true, cars: None }
     }
 
     /// A world of its own for a layout that is not the shared one.
     #[cfg(test)]
     pub fn apart(lay: &'a Layout) -> Self {
-        Self { lay, st: Arc::new(build_statics(lay)), flora: true, shared: false }
+        Self { lay, st: Arc::new(build_statics(lay)), flora: true, shared: false, cars: None }
+    }
+
+    /// The same world with a train in it.
+    #[must_use]
+    pub fn with_cars(self, cars: Option<Arc<foreplay_rail::ride::Cars>>) -> Self {
+        Self { cars, ..self }
     }
 
     /// The same world without the knockable flora colliders (for cars,
     /// which meet palms and lamps in [`crate::play::flora::Flora::step`]).
     #[must_use]
     pub fn without_flora(&self) -> Self {
-        Self { lay: self.lay, st: self.st.clone(), flora: false, shared: self.shared }
+        Self { lay: self.lay, st: self.st.clone(), flora: false, shared: self.shared, cars: self.cars.clone() }
     }
 
     /// Register the knockable flora's trunk colliders: (centre, radius,
@@ -1225,6 +1282,13 @@ impl WorldQuery for IslandWorld<'_> {
         if let Some(push) = self.room_push(p, r) {
             return push;
         }
+        // inside the train there is nothing but the train
+        if let Some(c) = &self.cars {
+            let push = c.push_out(p, r);
+            if push != Vec2::ZERO || c.on(p).is_some() {
+                return push;
+            }
+        }
         let mut out = Vec2::ZERO;
         let st = &self.st;
         for &i in st.solid_cells.at(q) {
@@ -1271,6 +1335,9 @@ impl WorldQuery for IslandWorld<'_> {
 
     fn ground_below(&self, p: Vec3) -> f32 {
         let g = self.floor_below(p);
+        if let Some(f) = self.cars.as_ref().and_then(|c| c.floor_below(p)) {
+            return g.max(f);
+        }
         g.max(self.ledge_below(p).unwrap_or(g))
     }
 
@@ -1280,6 +1347,14 @@ impl WorldQuery for IslandWorld<'_> {
         }
         if self.room_floor(p).is_some() {
             return self.push_out(p, 0.05) != Vec2::ZERO;
+        }
+        if let Some(c) = &self.cars {
+            if c.push_out(p, 0.05) != Vec2::ZERO {
+                return true;
+            }
+            if c.on(p).is_some() {
+                return false;
+            }
         }
         // a ledge overhead is not matter here
         self.blocked(p, 0.05) || self.floor_below(Vec3::new(p.x, p.y + 60.0, p.z)) > p.y + 0.02

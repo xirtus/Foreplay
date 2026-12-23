@@ -10,6 +10,21 @@ fn v(name: &str, eye: Vec3, target: Vec3, fov: f32, shadow_center: Vec3, shadow_
 
 pub fn all(lay: &Layout) -> Vec<View> {
     let mut out = Vec::new();
+    // 44. the railway: both stations, the viaduct from the beach, from the sea and from above
+    if let Some(r) = &lay.railway {
+        let at = |x: f32, y: f32, s: f32| crate::railway::place(&r.line, x, y, s);
+        for (k, st) in r.stations.iter().enumerate() {
+            let m = st.middle();
+            out.push(v(["44_railway_surf_station", "44b_railway_east_station"][k], at(-9.5, 3.4, m - 38.0), at(-3.0, 2.0, m), 62.0, at(0.0, 0.0, m), 70.0));
+            out.push(v(["44c_railway_surf_platform", "44d_railway_east_platform"][k], at(-3.0, 2.55, m - 30.0), at(-3.6, 2.4, m), 66.0, at(0.0, 0.0, m), 60.0));
+        }
+        let a = r.arches[0];
+        let q = a[0] + 260.0;
+        out.push(v("44e_railway_viaduct", at(38.0, -3.0, q - 60.0), at(0.0, -2.0, q + 20.0), 58.0, at(0.0, 0.0, q), 160.0));
+        out.push(v("44f_railway_on_arches", at(-1.0, 3.2, q), at(0.0, 0.6, q + 60.0), 62.0, at(0.0, 0.0, q + 30.0), 90.0));
+        let long = r.line.len();
+        out.push(v("44g_railway_round_the_coast", at(90.0, 70.0, long * 0.93), at(0.0, 0.0, long * 0.98), 60.0, at(0.0, 0.0, long * 0.97), 300.0));
+    }
     // 40. the limestone cave: before its mouth, looking back out, the hall and its dripstone
     {
         let foot = lay.h(lay.cave.foot.x, lay.cave.foot.y);
