@@ -256,11 +256,11 @@ impl Avatar {
             m.from.y + (m.to.y - m.from.y) * up,
             m.from.z + (m.to.z - m.from.z) * over,
         );
-        self.vel = (self.pos - prev) / dt.max(1e-4);
         if m.vault {
             // vaults clear the top: a little hop over the obstacle mid-move
             self.pos.y += (u * std::f32::consts::PI).sin() * 0.18;
         }
+        self.vel = (self.pos - prev) / dt.max(1e-4);
         if u >= 1.0 {
             self.mantle = None;
             self.pos.y = world.ground_below(self.pos + Vec3::Y * 0.1);

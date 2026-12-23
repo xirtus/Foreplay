@@ -420,10 +420,22 @@ impl Cast {
         for r in self
             .why(who)
             .iter()
-            .filter(|r| !r.gate && r.gives.abs() > 0.02)
+            // What let it, as well as what drew it or held it back.
+            .filter(|r| {
+                if r.gate {
+                    r.value > 0.5 && r.gives > 0.5
+                } else {
+                    r.gives.abs() > 0.02
+                }
+            })
             .take(3)
         {
-            out += &format!("{sep}{} {:+.2}", r.fact, r.gives);
+            out += sep;
+            out += &if r.gate {
+                r.fact.clone()
+            } else {
+                format!("{} {:+.2}", r.fact, r.gives)
+            };
             sep = ", ";
         }
         out

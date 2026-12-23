@@ -435,7 +435,7 @@ impl Pilot {
                 let ready = edge || a.grounded && (a.ledge_ahead(world, line, 0.4).is_some() || a.wall_ahead(world, line));
                 if (ready || a.hanging()) && !was_jump {
                     (out.jump, self.jump) = (true, true);
-                } else if !a.grounded && !up {
+                } else if a.mode == AvatarMode::Air {
                     // Holding on is what catches the wall.
                     out.jump = true;
                 }

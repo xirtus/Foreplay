@@ -132,3 +132,17 @@ fn it_rolls_when_told() {
     }
     assert!(rolled && a.pos.x > 1.0);
 }
+
+#[test]
+fn a_sprinter_falls_into_a_pool_and_gets_out() {
+    let mut w = TestWorld::with_ground(|_, z| if (5.0..11.0).contains(&z) { -3.0 } else { 0.0 });
+    w.pools.push(Pool { min: Vec2::new(-40.0, 5.0), max: Vec2::new(40.0, 11.0), level: -0.2, flow: Vec2::ZERO });
+    let mut a = Avatar::new(Vec3::ZERO, 0.0);
+    let mut pilot = Pilot::default();
+    for i in 0..120 * 12 {
+        let t = i as f32 * SIM_DT;
+        let input = pilot.drive(&a, &w, &Want { go: Some(Vec3::Z * 16.0), speed: 7.4, spare: 0.2, ..Want::default() }, t);
+        a.step_120hz(&input, &w, t);
+    }
+    assert!(a.pos.z > 14.5, "stopped at {}", a.pos);
+}

@@ -182,6 +182,10 @@ impl Raiders {
             h.set_look_at(e.last_seen.filter(|_| e.alert > 0.0).map(|p| p + Vec3::Y * 1.5));
             h.set_flinch(e.flinch);
             h.limb_ik = e.limbs(t - r.posed);
+            if h.limb_ik.is_some() || matches!(e.anim().mode, foreplay_gameplay::AvatarMode::Climb | foreplay_gameplay::AvatarMode::Roll | foreplay_gameplay::AvatarMode::Swim) {
+                // Both hands are needed.
+                h.set_held(Held::None);
+            }
             r.posed = t;
             let a = e.anim();
             let d = h.pose(&a, world, t);
