@@ -9,6 +9,7 @@ use crate::works::{Finish, Works};
 use bevy_math::{Affine3A, Mat3A, Vec2, Vec3, Vec3A};
 use foreplay_crumple::trace::{Bvh, noise};
 use rayon::prelude::*;
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
 struct Shape {
@@ -53,13 +54,21 @@ pub struct Day {
     pub horizon: Vec3,
     /// 0 clear, 1 overcast.
     pub clouds: f32,
+    /// Share of the view lost in the air per metre.
+    pub haze: f32,
 }
 
 impl Day {
     /// A clear late afternoon.
     #[must_use]
     pub fn afternoon(sun: Vec3) -> Self {
-        Self { sun: sun.normalize(), sunlight: Vec3::new(5.2, 4.3, 3.2), sky: Vec3::new(0.24, 0.42, 0.80), horizon: Vec3::new(0.85, 0.90, 0.98), clouds: 0.45 }
+        Self { sun: sun.normalize(), sunlight: Vec3::new(5.2, 4.3, 3.2), sky: Vec3::new(0.24, 0.42, 0.80), horizon: Vec3::new(0.85, 0.90, 0.98), clouds: 0.45, haze: 0.0006 }
+    }
+
+    /// Just after sunset: windows and lamps are as bright as the sky.
+    #[must_use]
+    pub fn dusk(sun: Vec3) -> Self {
+        Self { sun: sun.normalize(), sunlight: Vec3::new(0.10, 0.055, 0.035), sky: Vec3::new(0.030, 0.052, 0.13), horizon: Vec3::new(0.24, 0.155, 0.14), clouds: 0.5, haze: 0.0010 }
     }
 
     fn seen(&self, d: Vec3) -> Vec3 {
@@ -71,7 +80,7 @@ impl Day {
             let q = Vec3::new(d.x / d.y, 0.0, d.z / d.y) * 0.9;
             let n = noise(q) * 0.5 + noise(q * 2.2 + 3.0) * 0.27 + noise(q * 4.7 + 1.0) * 0.15 + noise(q * 9.9) * 0.08;
             let k = ((n - (0.78 - 0.55 * self.clouds)) * 4.0).clamp(0.0, 1.0) * (d.y * 6.0).min(1.0);
-            c = c.lerp(Vec3::splat(1.15) * (0.75 + 0.4 * (1.0 - n)), k * 0.85);
+            c = c.lerp(self.horizon * 1.22 * (0.75 + 0.4 * (1.0 - n)), k * 0.85);
         }
         if d.y < 0.0 { c * 0.35 } else { c }
     }
@@ -83,6 +92,8 @@ pub struct Camera {
     pub at: Vec3,
     /// Upright, in degrees.
     pub fov: f32,
+    /// Leaves out everything on the near side of this z, like a section drawing.
+    pub cut: Option<f32>,
 }
 
 impl Camera {
@@ -101,6 +112,8 @@ pub struct Stage<'a> {
     placed: Vec<Placed>,
     tree: Vec<Node>,
     lights: Vec<Light>,
+    /// For each cell of the scene, the lamps that matter there.
+    near: HashMap<[i32; 3], Vec<u32>>,
     pub day: Option<Day>,
 }
 
@@ -115,10 +128,57 @@ impl Rng {
 }
 
 struct Met {
+    /// The ray came from within something solid.
+    inside: bool,
     p: Vec3,
     face: Vec3,
     skin: Skin,
     n: Vec3,
+}
+
+/// Side of a cell in the lamp table.
+const CELL: f32 = 3.0;
+
+fn cell(p: Vec3) -> [i32; 3] {
+    (p / CELL).floor().as_ivec3().to_array()
+}
+
+/// Lists the lamps worth asking in every cell: as far out as each still gives something, the
+/// strongest forty of them.
+fn reaches(lights: &[Light]) -> HashMap<[i32; 3], Vec<u32>> {
+    let mut all: HashMap<[i32; 3], Vec<(f32, u32)>> = HashMap::new();
+    for (k, l) in lights.iter().enumerate() {
+        let power = l.light.max_element() * l.area;
+        let far = (power / 0.004).sqrt().min(36.0);
+        let r = (far / CELL).ceil() as i32;
+        let c = cell(l.center);
+        for x in -r..=r {
+            for y in -r..=r {
+                for z in -r..=r {
+                    let at = [c[0] + x, c[1] + y, c[2] + z];
+                    let mid = (Vec3::from(at.map(|q| q as f32)) + 0.5) * CELL;
+                    let way = mid - l.center;
+                    let d = (way.length() - CELL).max(CELL * 0.5);
+                    // nothing behind the lamp
+                    if d < far && way.dot(l.n) > -CELL {
+                        all.entry(at).or_default().push((power / (d * d), k as u32));
+                    }
+                }
+            }
+        }
+    }
+    all.into_iter().map(|(c, mut v)| {
+        v.sort_by(|a, b| b.0.total_cmp(&a.0));
+        v.truncate(40);
+        (c, v.into_iter().map(|q| q.1).collect())
+    }).collect()
+}
+
+impl Met {
+    /// Just clear of the surface, on the side `d` goes to.
+    fn off(&self, d: Vec3) -> Vec3 {
+        self.p + self.face * if self.face.dot(d) < 0.0 { -3e-4 } else { 3e-4 }
+    }
 }
 
 fn plant(boxes: &[(Vec3, Vec3)], id: &mut [u32], first: u32, out: &mut Vec<Node>) {
@@ -234,12 +294,13 @@ impl<'a> Stage<'a> {
         }
         let mut slots: Vec<Option<Placed>> = all.drain(..).map(Some).collect();
         let placed = id.iter().filter_map(|&i| slots[i as usize].take()).collect();
-        let lights = works.lamps.iter().map(|l| {
+        let lights: Vec<Light> = works.lamps.iter().map(|l| {
             let (u, v) = (l.half_u.as_vec3(), l.half_v.as_vec3());
             let c = u.cross(v);
             Light { center: l.center.as_vec3() + c.normalize() * 1e-3, u, v, n: c.normalize(), area: c.length() * 4.0, light: l.light }
         }).collect();
-        Self { works, shapes, placed, tree, lights, day }
+        let near = reaches(&lights);
+        Self { works, shapes, placed, tree, lights, near, day }
     }
 
     /// Nearest piece on a ray: distance, place in the list, triangle and where on it.
@@ -296,12 +357,13 @@ impl<'a> Stage<'a> {
         let s = &self.shapes[p.shape as usize];
         let ns = s.normals[tri as usize];
         let n = Vec3::from(p.back * Vec3A::from(ns[0] * (1.0 - u - v) + ns[1] * u + ns[2] * v)).normalize_or(-d);
-        let n = if n.dot(d) > 0.0 { -n } else { n };
+        let inside = n.dot(d) > 0.0;
+        let n = if inside { -n } else { n };
         let at = o + d * t;
         let piece = &self.works.model.pieces[p.piece as usize];
         let spot = Spot { world: at, own: p.into.transform_point3(at), normal: n, seed: piece.seed, px: (run + t) * spread };
         let k = skin(self.works.coats[p.piece as usize], &spot);
-        Some(Met { p: at, face: n, n: if k.normal.dot(d) < 0.0 { k.normal } else { n }, skin: k })
+        Some(Met { inside, p: at, face: n, n: if k.normal.dot(d) < 0.0 { k.normal } else { n }, skin: k })
     }
 
     /// Light that gets past thin glass over `far` metres.
@@ -327,6 +389,10 @@ impl<'a> Stage<'a> {
     fn dull(s: &Met, v: Vec3, l: Vec3) -> Vec3 {
         let k = &s.skin;
         let (nl, nv) = (s.n.dot(l), s.n.dot(v).max(1e-3));
+        if s.face.dot(l) < 0.0 && k.through > 0.0 {
+            // light from behind comes out yellower
+            return k.base * Vec3::new(1.5, 1.4, 0.7) * (k.through / PI * -s.face.dot(l));
+        }
         if nl <= 0.0 || s.face.dot(l) <= 0.0 {
             return Vec3::ZERO;
         }
@@ -378,11 +444,16 @@ impl<'a> Stage<'a> {
             let w = smith(nv, nl, a) * nl * 4.0 * vh / c.max(1e-4);
             let f = if coat { Vec3::splat(k.coat * fresnel(Vec3::splat(0.04), vh).x) / pc } else { fresnel(f0, vh) * (1.0 - fc) / ps };
             (l, f * w, rough < SHARP)
+        } else if k.through > 0.0 && r.f() < 0.5 {
+            let q = u.sqrt();
+            let l = t * (q * turn.cos()) + b * (q * turn.sin()) - s.n * (1.0 - u).sqrt();
+            (l, k.base * Vec3::new(1.5, 1.4, 0.7) * (k.through * 2.0 / pd.max(1e-4)), false)
         } else {
+            let k_two = if k.through > 0.0 { 2.0 } else { 1.0 };
             let q = u.sqrt();
             let l = t * (q * turn.cos()) + b * (q * turn.sin()) + s.n * (1.0 - u).sqrt();
             let h = (v + l).normalize_or(s.n);
-            let w = if s.face.dot(l) > 0.0 { k.base * (1.0 - k.metal) * (Vec3::ONE - fresnel(f0, v.dot(h).max(0.0))) * (1.0 - fc) / pd.max(1e-4) } else { Vec3::ZERO };
+            let w = if s.face.dot(l) > 0.0 { k.base * (1.0 - k.metal) * (Vec3::ONE - fresnel(f0, v.dot(h).max(0.0))) * ((1.0 - fc) * k_two / pd.max(1e-4)) } else { Vec3::ZERO };
             (l, w, false)
         }
     }
@@ -390,14 +461,12 @@ impl<'a> Stage<'a> {
     /// Light straight from one lamp, picked by how much it gives here.
     fn lamplight(&self, s: &Met, v: Vec3, r: &mut Rng) -> Vec3 {
         const ASK: usize = 24;
-        let n = self.lights.len();
-        if n == 0 {
-            return Vec3::ZERO;
-        }
+        let Some(here) = self.near.get(&cell(s.p)) else { return Vec3::ZERO };
+        let n = here.len();
         let (mut sum, mut pick) = (0.0, None);
         for k in 0..ASK.min(n) {
             let i = if n <= ASK { k } else { (r.f() * n as f32) as usize % n };
-            let l = &self.lights[i];
+            let l = &self.lights[here[i] as usize];
             let q = l.center + l.u * (2.0 * r.f() - 1.0) + l.v * (2.0 * r.f() - 1.0);
             let way = q - s.p;
             let d2 = way.length_squared().max(1e-4);
@@ -417,10 +486,21 @@ impl<'a> Stage<'a> {
         }
         let Some((give, w, d, far)) = pick else { return Vec3::ZERO };
         let many = if n <= ASK { 1.0 } else { n as f32 / ASK as f32 };
-        give * (sum / w * many * self.open(s.p + s.face * 3e-4, d, far - 6e-4))
+        give * (sum / w * many * self.open(s.off(d), d, far - 6e-4))
     }
 
-    fn ray(&self, mut o: Vec3, mut d: Vec3, spread: f32, r: &mut Rng) -> Vec3 {
+    /// Light coming along a ray from the camera. No later bounce may bring more than `most`.
+    fn sight(&self, o: Vec3, d: Vec3, spread: f32, most: f32, cut: bool, r: &mut Rng) -> Vec3 {
+        if cut && let Some(s) = self.meet(o, d, spread, 0.0) && s.inside && s.skin.clear == 0.0 && s.skin.glow == Vec3::ZERO {
+            // cut through: the plain colour of the stuff, evenly lit
+            let day = self.day.map_or(Vec3::splat(0.3), |d| (d.horizon + d.sky) * 0.16 + 0.03);
+            return s.skin.base * day;
+        }
+        self.follow(o, d, spread, most, 0, r)
+    }
+
+    /// `split` counts the panes where the ray has already been divided in two.
+    fn follow(&self, mut o: Vec3, mut d: Vec3, spread: f32, most: f32, mut split: u32, r: &mut Rng) -> Vec3 {
         let (mut light, mut carry) = (Vec3::ZERO, Vec3::ONE);
         let (mut sees, mut turns, mut run) = (true, 0, 0.0);
         for _ in 0..28 {
@@ -435,17 +515,36 @@ impl<'a> Stage<'a> {
                 break;
             };
             run += s.p.distance(o);
+            if turns == 0 && let Some(day) = &self.day {
+                // air between here and there
+                let t = (-s.p.distance(o) * day.haze).exp();
+                light += carry * day.horizon * (0.62 * (1.0 - t));
+                carry *= t;
+            }
             let v = -d;
             let k = &s.skin;
             if k.glow != Vec3::ZERO {
                 if sees {
-                    light += carry * k.glow;
+                    light += if turns > 0 { (carry * k.glow).min(Vec3::splat(most * 0.6)) } else { carry * k.glow };
                 }
                 break;
             }
             if k.clear > 0.0 {
                 let f = 0.04 + 0.96 * (1.0 - s.n.dot(v).abs()).powi(5);
                 let f = 2.0 * f / (1.0 + f);
+                // seen straight on, a pane both mirrors and shows: follow both
+                if turns == 0 && split < 2 && k.clear > 0.5 {
+                    split += 1;
+                    let back = (d - s.n * (2.0 * d.dot(s.n))).normalize();
+                    light += carry * f * self.follow(s.p + s.face * 3e-4, back, spread, most, 2, r);
+                    let dust = 1.0 - k.clear;
+                    if dust > 0.0 && let Some(day) = &self.day {
+                        light += carry * dust * (1.0 - f) * 0.35 * day.horizon * 0.25;
+                    }
+                    carry *= k.base * ((1.0 - f) * k.clear);
+                    o = s.p + d * 2e-4;
+                    continue;
+                }
                 let x = r.f();
                 if x < f {
                     d = (d - s.n * (2.0 * d.dot(s.n))).normalize();
@@ -471,18 +570,18 @@ impl<'a> Stage<'a> {
                 let l = (day.sun + t * (q * a.cos()) + b * (q * a.sin())).normalize();
                 let f = Self::dull(&s, v, l);
                 if f != Vec3::ZERO {
-                    near += f * day.sunlight * PI * 0.6 * self.open(s.p + s.face * 3e-4, l, 1e5);
+                    near += f * day.sunlight * PI * 0.6 * self.open(s.off(l), l, 1e5);
                 }
             }
             let add = carry * near;
-            light += if turns > 1 { add.min(Vec3::splat(4.0)) } else { add };
+            light += if turns > 1 { add.min(Vec3::splat(most * 0.35)) } else { add };
             let (l, w, sharp) = Self::bounce(&s, v, r);
             if w == Vec3::ZERO {
                 break;
             }
             carry *= w;
             sees = sharp;
-            o = s.p + s.face * 3e-4;
+            o = s.off(l);
             d = l;
             if turns > 2 {
                 let q = carry.max_element().min(0.92);
@@ -502,13 +601,17 @@ impl<'a> Stage<'a> {
         let (f, right, up, k) = cam.axes();
         let spread = 2.0 * k / h as f32;
         let way = |x: f32, y: f32| (f + right * ((2.0 * x / w as f32 - 1.0) * k * w as f32 / h as f32) + up * ((1.0 - 2.0 * y / h as f32) * k)).normalize();
+        let start = |d: Vec3| match cam.cut {
+            Some(z) if (z - cam.eye.z) * d.z > 0.0 => cam.eye + d * ((z - cam.eye.z) / d.z),
+            _ => cam.eye,
+        };
         let half = (samples / 2).max(1);
         // what is seen first: colour, normal and distance, averaged over the point
         let first: Vec<(Vec3, Vec3, f32)> = (0..w * h).into_par_iter().map(|i| {
             let mut sum = (Vec3::ZERO, Vec3::ZERO, 0.0);
             for j in 0..4 {
                 let d = way((i % w) as f32 + [0.13, 0.63, 0.37, 0.87][j], (i / w) as f32 + [0.37, 0.13, 0.87, 0.63][j]);
-                let (mut o, mut tint, mut run) = (cam.eye, Vec3::ONE, 0.0);
+                let (mut o, mut tint, mut run) = (start(d), Vec3::ONE, 0.0);
                 for _ in 0..6 {
                     match self.meet(o, d, spread, run) {
                         Some(s) if s.skin.clear > 0.5 => {
@@ -530,15 +633,28 @@ impl<'a> Stage<'a> {
             }
             (sum.0 + 0.02, sum.1, sum.2.max(1e-3))
         }).collect();
+        // a rough look first, to know how bright one ray may be before it is only a speck
+        let guess = exposure.unwrap_or_else(|| {
+            let mut l: Vec<f32> = (0..2500usize).into_par_iter().map(|i| {
+                let mut r = Rng(i as u64 * 0x9E37_79B9 + 7);
+                r.f();
+                let (x, y) = (r.f() * w as f32, r.f() * h as f32);
+                (0..6).map(|_| self.sight(start(way(x, y)), way(x, y), spread, 1e3, cam.cut.is_some(), &mut r).dot(Vec3::new(0.2126, 0.7152, 0.0722))).sum::<f32>() / 6.0
+            }).collect();
+            l.sort_by(f32::total_cmp);
+            meter(&l)
+        });
+        let most = 5.0 / guess;
         let pass = |seed: u64| -> Vec<Vec3> {
             (0..w * h).into_par_iter().map(|i| {
                 let mut r = Rng((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ seed);
                 r.f();
                 let mut sum = Vec3::ZERO;
                 for _ in 0..half {
-                    let c = self.ray(cam.eye, way((i % w) as f32 + r.f() * 0.5 + r.f() * 0.5, (i / w) as f32 + r.f() * 0.5 + r.f() * 0.5), spread, &mut r);
+                    let d = way((i % w) as f32 + r.f() * 0.5 + r.f() * 0.5, (i / w) as f32 + r.f() * 0.5 + r.f() * 0.5);
+                    let c = self.sight(start(d), d, spread, most, cam.cut.is_some(), &mut r);
                     if c.is_finite() {
-                        sum += c.min(Vec3::splat(14.0));
+                        sum += c.min(Vec3::splat(most * 2.0));
                     }
                 }
                 sum / half as f32 / first[i].0
@@ -550,11 +666,18 @@ impl<'a> Stage<'a> {
         let gain = exposure.unwrap_or_else(|| {
             let mut l: Vec<f32> = out.iter().map(|c| c.dot(Vec3::new(0.2126, 0.7152, 0.0722))).collect();
             l.sort_by(f32::total_cmp);
-            0.17 / l[l.len() / 2].max(1e-3)
+            meter(&l)
         });
         println!("exposure {gain:.3}");
         develop(&bloom(&out, w, h, gain), gain)
     }
+}
+
+/// Exposure for a picture from its brightnesses in order: the middle one grey, the bright part not
+/// burnt out.
+fn meter(l: &[f32]) -> f32 {
+    let at = |t: f32| l[((l.len() - 1) as f32 * t) as usize].max(1e-4);
+    (0.17 / at(0.5)).min(0.95 / at(0.86))
 }
 
 /// Smooths the light while keeping shapes and shadows: a point only borrows from points that show

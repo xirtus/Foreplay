@@ -9,18 +9,21 @@ description = "An underground railway and the city over it: stainless steel cars
 [features]
 default = []
 # Path-traced pictures on the processor: the `metroshot` program.
-render = ["dep:foreplay-crumple", "dep:image", "dep:rayon"]
+render = ["foreplay-crumple/render", "dep:foreplay-flora", "dep:foreplay-terrain", "dep:image", "dep:rayon"]
 
 [[bin]]
 name = "metroshot"
-path = "src/bin/metroshot.rs"
+path = "src/bin/metroshot/main.rs"
 required-features = ["render"]
 
 [dependencies]
 bevy_math = { workspace = true }
+foreplay-rail = { path = "../foreplay-rail" }
 foreplay-polyamour = { path = "../foreplay-polyamour" }
 ttf-parser = "0.25"
-foreplay-crumple = { path = "../foreplay-crumple", features = ["render"], optional = true }
+foreplay-crumple = { path = "../foreplay-crumple" }
+foreplay-flora = { path = "../foreplay-flora", optional = true }
+foreplay-terrain = { path = "../foreplay-terrain", optional = true }
 image = { workspace = true, optional = true }
 rayon = { version = "1.11", optional = true }
 

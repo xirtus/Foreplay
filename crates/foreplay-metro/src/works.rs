@@ -25,6 +25,8 @@ pub enum Finish {
     Platform,
     /// Vitreous enamel or fresh gloss paint.
     Enamel,
+    /// Car paint: colour under clear lacquer, with road dust low down.
+    Lacquer,
     /// Many coats of gloss paint on old steel.
     OldPaint,
     Stainless,
@@ -32,6 +34,12 @@ pub enum Finish {
     Polished,
     /// The running face of a rail.
     RailHead,
+    /// Rolled steel, bright where wheels or shoes run on it.
+    Rail,
+    /// Broken stone.
+    Ballast,
+    /// Black running gear under oil and brake dust.
+    Grimy,
     Rust,
     CastIron,
     Rubber,
@@ -50,6 +58,8 @@ pub enum Finish {
     Granite,
     Bluestone,
     Brick,
+    /// A whole wall of bricks in one piece, for sides nobody comes close to.
+    Brickwork,
     Mortar,
     /// Painted iron front of a building.
     IronFront,
@@ -70,14 +80,14 @@ impl Finish {
             Self::Tile | Self::Mosaic => Stuff::GlazedTile,
             Self::Grout | Self::Mortar => Stuff::Mortar,
             Self::Concrete | Self::Platform => Stuff::Concrete,
-            Self::Enamel | Self::OldPaint => Stuff::PaintedSteel,
+            Self::Enamel | Self::OldPaint | Self::Lacquer => Stuff::PaintedSteel,
             Self::Stainless | Self::Polished => Stuff::Stainless,
-            Self::RailHead | Self::Rust => Stuff::Steel,
+            Self::RailHead | Self::Rust | Self::Rail | Self::Grimy => Stuff::Steel,
             Self::CastIron | Self::IronFront => Stuff::CastIron,
             Self::Glass | Self::OldGlass | Self::Lamp => Stuff::Glass,
             Self::Wood | Self::Creosote => Stuff::Timber,
-            Self::Granite | Self::Bluestone => Stuff::Granite,
-            Self::Brick => Stuff::Brick,
+            Self::Granite | Self::Bluestone | Self::Ballast => Stuff::Granite,
+            Self::Brick | Self::Brickwork => Stuff::Brick,
             Self::Asphalt => Stuff::Paving,
             Self::Plaster => Stuff::Plaster,
             Self::Earth => Stuff::Earth,
@@ -181,7 +191,25 @@ impl Works {
     pub fn append(&mut self, other: &Self, at: DVec3, yaw: f64) {
         self.model.append(&other.model, at, yaw);
         self.coats.extend_from_slice(&other.coats);
-        let turn = DMat3::from_rotation_y(yaw);
+        self.light(other, DMat3::from_rotation_y(yaw), at);
+    }
+
+    /// Stands the same work in many places; its shapes are kept once.
+    pub fn many(&mut self, other: &Self, places: impl IntoIterator<Item = (DVec3, f64)>) {
+        let first = self.model.shapes.len() as u32;
+        self.model.shapes.extend_from_slice(&other.model.shapes);
+        for (at, yaw) in places {
+            let turn = DMat3::from_rotation_y(yaw);
+            for p in &other.model.pieces {
+                let c = [0, 1, 2, 3].map(|k| turn * DVec3::new(f64::from(p.m[0][k]), f64::from(p.m[1][k]), f64::from(p.m[2][k])));
+                self.model.place(first + p.shape, c[3] + at, DMat3::from_cols(c[0], c[1], c[2]), DVec3::ONE);
+            }
+            self.coats.extend_from_slice(&other.coats);
+            self.light(other, turn, at);
+        }
+    }
+
+    fn light(&mut self, other: &Self, turn: DMat3, at: DVec3) {
         self.lamps.extend(other.lamps.iter().map(|l| Lamp { center: turn * l.center + at, half_u: turn * l.half_u, half_v: turn * l.half_v, ..*l }));
     }
 

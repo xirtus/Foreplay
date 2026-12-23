@@ -3,9 +3,13 @@
 
 #![allow(clippy::too_many_arguments)]
 
+pub mod building;
 pub mod car;
 pub mod letters;
+pub mod parked;
+pub mod rails;
 pub mod station;
+pub mod street;
 pub mod tunnel;
 pub mod works;
 

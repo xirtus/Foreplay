@@ -10,6 +10,7 @@
 //! X runs along the car, Y up from the top of the rail, Z across. The car looks the same turned
 //! by half a circle, so it is built as one half placed twice.
 
+use crate::rails::trucks;
 use crate::letters::{bead, cut, frame};
 use crate::works::{Coat, Finish as F, Works, coat, extrude, luck, moved, pierced, round_rect, sheet};
 use bevy_math::{DMat3, DVec2, DVec3, Vec3};
@@ -117,7 +118,7 @@ fn bench_seats(long: f64) -> usize {
     (long / 0.445).floor().max(0.0) as usize
 }
 
-/// The whole car, wheels aside.
+/// The whole car on its trucks.
 #[must_use]
 pub fn car(s: &CarSpec) -> Works {
     let k = Kit {
@@ -558,8 +559,9 @@ fn end(w: &mut Works, s: &CarSpec, k: &Kit) {
     }
 }
 
-/// Boxes, tanks and pipes under the floor.
+/// Trucks, boxes, tanks and pipes under the floor.
 fn under(w: &mut Works, s: &CarSpec, k: &Kit) {
+    trucks(w, f64::from(s.number % 97) * 0.31);
     let f = s.floor - 0.16;
     for (x, long, z0, z1, deep) in [(0.4, 1.5, 0.55, 1.36, 0.52), (2.1, 0.9, 0.62, 1.34, 0.46), (3.2, 0.7, 0.55, 1.38, 0.40), (-1.4, 1.2, 0.60, 1.36, 0.55), (-3.0, 1.2, 0.72, 1.34, 0.36)] {
         w.block(v(x, f - deep, z0), v(x + long, f, z1), 0.02, k.under);

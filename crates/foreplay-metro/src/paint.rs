@@ -19,6 +19,8 @@ pub struct Skin {
     pub clear: f32,
     pub glow: Vec3,
     pub normal: Vec3,
+    /// Share of the light that goes through a thin thing such as a leaf.
+    pub through: f32,
 }
 
 /// Where a ray met a piece.
@@ -61,7 +63,7 @@ pub fn skin(c: Coat, s: &Spot) -> Skin {
     let own = (s.seed & 0xffff) as f32 / 65535.0;
     let other = (s.seed >> 16) as f32 / 65535.0;
     let far = |size: f32| 1.0 - ramp(0.5, 2.0, s.px / size);
-    let mut k = Skin { base: c.color, metal: 0.0, rough: 0.6, coat: 0.0, coat_rough: 0.05, clear: 0.0, glow: Vec3::ZERO, normal: s.normal };
+    let mut k = Skin { base: c.color, metal: 0.0, rough: 0.6, coat: 0.0, coat_rough: 0.05, clear: 0.0, glow: Vec3::ZERO, normal: s.normal, through: 0.0 };
     let broad = fbm(s.world * 0.9);
     let mid = fbm(s.world * 6.0);
     let drift = Vec3::splat(own * 31.0);
@@ -120,6 +122,13 @@ pub fn skin(c: Coat, s: &Spot) -> Skin {
             k.coat = 1.0;
             k.coat_rough = 0.06 + 0.10 * ramp(0.45, 0.8, broad);
         }
+        F::Lacquer => {
+            let dust = ramp(0.55, 0.05, s.own.y) * (0.10 + 0.5 * mid) + 0.05 * mid;
+            k.base = k.base.lerp(Vec3::new(0.20, 0.17, 0.14), dust * 0.6);
+            k.rough = 0.45;
+            k.coat = 1.0 - 0.6 * dust;
+            k.coat_rough = 0.035 + 0.30 * dust;
+        }
         F::OldPaint | F::IronFront => {
             // brush marks and drips under the gloss; chips to older coats and rust
             k.base *= 0.86 + 0.22 * broad;
@@ -127,7 +136,7 @@ pub fn skin(c: Coat, s: &Spot) -> Skin {
             k.coat = if c.finish == F::OldPaint { 0.85 } else { 0.25 };
             k.coat_rough = 0.16 + 0.12 * mid;
             k.normal = bumpy(s.normal, s.world * Vec3::new(1.0, 0.35, 1.0), 0.012, 0.09, s.px);
-            let chip = ramp(0.70, 0.74, fbm(s.world * 11.0 + 5.0) + 0.10 * noise(s.world * 60.0));
+            let chip = ramp(0.755, 0.79, fbm(s.world * 11.0 + 5.0) + 0.10 * noise(s.world * 60.0));
             let low = if c.finish == F::OldPaint { 0.75 } else { 0.35 };
             k.base = k.base.lerp(Vec3::new(0.12, 0.055, 0.03), chip * low);
             k.coat *= 1.0 - chip;
@@ -153,6 +162,25 @@ pub fn skin(c: Coat, s: &Spot) -> Skin {
         F::RailHead => {
             k.metal = 1.0;
             k.rough = 0.18;
+        }
+        F::Rail => {
+            // the shapes stand with the running face at the top
+            let run = ramp(0.86, 0.97, s.normal.y);
+            let r = fbm(s.world * 23.0);
+            k.base = (c.color * (0.5 + 1.0 * r)).lerp(Vec3::new(0.55, 0.54, 0.52), run);
+            k.metal = run;
+            k.rough = 0.9 - 0.68 * run;
+        }
+        F::Ballast => {
+            k.base *= (0.75 + 0.5 * noise(s.world * 150.0)) * (0.7 + 0.6 * broad);
+            k.rough = 0.92;
+            k.normal = bumpy(s.normal, s.world, 0.006, 0.25, s.px);
+        }
+        F::Grimy => {
+            let dust = ramp(0.35, 0.8, mid * 0.6 + broad * 0.5);
+            k.base = k.base.lerp(Vec3::new(0.075, 0.052, 0.036), dust * (0.35 + 0.5 * s.normal.y.max(0.0)));
+            k.rough = 0.55 + 0.35 * dust;
+            k.normal = bumpy(s.normal, s.world, 0.005, 0.12, s.px);
         }
         F::Rust => {
             let r = fbm(s.world * 23.0);
@@ -195,7 +223,7 @@ pub fn skin(c: Coat, s: &Spot) -> Skin {
             let dust = ramp(0.45, 0.95, broad * 0.7 + fbm(s.world * Vec3::new(3.0, 0.6, 3.0)) * 0.5);
             k.base = Vec3::new(0.86, 0.90, 0.88) * c.color;
             k.rough = 0.05;
-            k.clear = 1.0 - 0.18 * dust;
+            k.clear = 1.0 - 0.10 * dust;
             // rolled glass is never quite flat
             k.normal = bumpy(s.normal, s.world + drift, 0.35, 0.012, s.px);
         }
@@ -227,6 +255,24 @@ pub fn skin(c: Coat, s: &Spot) -> Skin {
             k.rough = 0.92;
             k.normal = bumpy(s.normal, s.world, 0.007, 0.25, s.px);
         }
+        F::Brickwork => {
+            let u = if s.normal.z.abs() > s.normal.x.abs() { s.world.x } else { s.world.z };
+            let row = (s.world.y / 0.067).floor();
+            let q = u / 0.213 + 0.5 * (row.rem_euclid(2.0));
+            let (cu, cv) = (q.fract().abs() * 0.213, (s.world.y / 0.067 - row) * 0.067);
+            let id = Vec3::new(q.floor() * 0.617 + own * 50.0, row * 0.731, 0.5);
+            let near = far(0.05);
+            let joint = (1.0 - ramp(0.004, 0.007, cu.min(0.213 - cu).min(cv).min(0.067 - cv)) * near.max(0.0)) * near + 0.18 * (1.0 - near);
+            let soot = ramp(0.35, 0.9, fbm(s.world * Vec3::new(0.7, 0.18, 0.7))) * 0.5;
+            // rows of slightly different kilns and years, patches laid again, rain marks from the coping
+            let years = fbm(Vec3::new(u * 0.22 + own * 90.0, s.world.y * 0.35, 3.0));
+            let rows = noise(Vec3::new(own * 70.0, s.world.y * 2.3, u * 0.08));
+            k.base *= (0.42 + 0.62 * (noise(id * 7.3) * near + 0.5 * (1.0 - near))) * (0.62 + 0.55 * years + 0.25 * rows) * (1.0 - soot);
+            k.base = k.base.lerp(Vec3::new(0.22, 0.20, 0.175), joint * 0.8);
+            k.base *= 1.0 - 0.30 * ramp(0.50, 0.85, fbm(Vec3::new(u * 2.6, s.world.y * 0.10, own * 40.0)));
+            k.rough = 0.93;
+            k.normal = bumpy(s.normal, s.world, 0.007, 0.25, s.px);
+        }
         F::Print => {
             k.rough = 0.35;
             k.coat = 0.5;
@@ -243,8 +289,9 @@ pub fn skin(c: Coat, s: &Spot) -> Skin {
             k.rough = 0.95;
         }
         F::Leaf => {
-            k.base *= 0.6 + 0.8 * own;
-            k.rough = 0.5;
+            k.base *= 0.75 + 0.5 * noise(s.world * 14.0);
+            k.rough = 0.45;
+            k.through = 0.45;
         }
         F::Earth => {
             k.base *= 0.5 + 0.9 * mid;
