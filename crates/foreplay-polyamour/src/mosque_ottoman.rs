@@ -420,8 +420,10 @@ impl Build {
         let y = l.drum[0] - 1.6 * k;
         let leaf = Leaves { thick: 1.3 * u, outer: STONE, inner: INNER, frames: [false; 2] };
         for out in SIDES {
+            // the crowns of the half domes pass under the block
+            let low = if out.z.abs() > 0.5 { 0.5 * k } else { 0.0 };
             let f = Face::wall(out * w + DVec3::Y * y, out);
-            self.w.wall(&mut self.m, &f, &rect(v2(-w, 0.0), v2(w, 2.0 * k)), &[], &leaf);
+            self.w.wall(&mut self.m, &f, &rect(v2(-w, low), v2(w, 2.0 * k)), &[], &leaf);
         }
         self.cornice(&plan_rect(v2(-w, -w), v2(w, w)), y + 2.0 * k, 0.45, 0.6, Stuff::Limestone);
         let ring = plan_ring(DVec3::ZERO, r + 0.6 * u, 48, 0.0);
@@ -937,11 +939,13 @@ impl Build {
                 ];
                 if j == n / 2 && out == DVec3::NEG_Z {
                     holes.drain(..2); // the prayer niche stands here
+                } else if j.abs_diff(n / 2) == 1 && out == DVec3::NEG_Z {
+                    holes.clear(); // tiles and round panels beside the niche
                 } else if j == n / 2 && out == DVec3::Z {
                     holes = vec![Hole { x: 0.0, y: 0.0, w: 2.6 * u, spring: 3.9 * k, head: Head::Pointed(0.35), fill: Fill::Open }];
                 }
                 self.w.wall(&mut self.m, &f, &rect(v2(a, -1.6), v2(b, l.low)), &holes, &leaves);
-                if holes[0].fill == Fill::Grille {
+                if holes.first().is_some_and(|h| h.fill == Fill::Grille) {
                     self.lunette(&f.moved(0.0, 4.85 * k, 0.0), 2.05 * u, false);
                     self.lunette(&Face::wall(f.point(0.0, 4.85 * k, -t), -out), 2.05 * u, true);
                 }

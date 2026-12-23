@@ -218,6 +218,8 @@ fn glazed(kind: u32, uv: vec2f, aux: f32, px: f32) -> Orn {
         case 2u: {                                             // fine turquoise scrolls under large ones in gold
                 o = scroll(o, uv + 0.3, 0.44, px, Hues(TURQ * 0.75, TURQ, PALE * 0.8, COBALT, TURQ), 0.003);
                 o = scroll(o, uv, 1.55, px, Hues(YELLOW, WHITE, WHITE, RED * 1.1, YELLOW), 0.009);
+                // from far away the blue holds
+                o.c = mix(o.c, vec3f(0.035, 0.085, 0.290), 0.75 * smoothstep(0.05, 0.16, px));
             }
         case 13u: {
                 o.c = TURQ;

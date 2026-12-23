@@ -45,7 +45,6 @@ fn material(s: Stuff) -> u32 {
 }
 const GLASS: u32 = 43;
 
-#[derive(Clone, Copy)]
 struct Shot {
     name: &'static str,
     id: &'static str,
@@ -126,11 +125,6 @@ fn main() -> Res<()> {
                 let away = look(opt.size, [0.0, 900.0, 0.0], [0.0, 1000.0, 1.0], 20.0, 0.0, 0.1, 10.0);
                 r.frame(&view(cut, away), &sun, &lights, &s.instances, |_| true)?;
             }
-            // TEMP
-            let e: Vec<f32> = std::env::var("EYE").unwrap_or_default().split(',').filter_map(|x| x.parse().ok()).collect();
-            let mut v2: Shot = ***v;
-            if e.len() == 7 { v2.eye = [e[0], e[1], e[2]]; v2.target = [e[3], e[4], e[5]]; v2.fov = e[6]; v2.rise = 0.0; }
-            let v = &v2;
             let cam = look(opt.size, v.eye, v.target, v.fov, v.rise, 0.1, if inside { 300.0 } else { 5000.0 });
             let (img, [shadow, ms]) = r.frame(&view(reach, cam), &sun, &lights, &s.instances, |_| !inside)?;
             img.save(opt.out.join(format!("{}.png", v.name)))?;
