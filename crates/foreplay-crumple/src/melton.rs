@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Loden: a long saloon for people with drivers, late seventies: four framed doors, an upright
+//! Melton: a long saloon for people with drivers, late seventies: four framed doors, an upright
 //! bright grille that lifts with the hood, wide lamps wrapped round the corners, double bumpers,
 //! a large vee-eight, wishbones in front and trailing arms behind.
 
@@ -15,7 +15,7 @@ use bevy_math::{Vec2, Vec3};
 use std::f32::consts::TAU;
 
 pub const CAR: Car = Car {
-    name: "loden",
+    name: "melton",
     trim: Trim { paint: [0.235, 0.300, 0.350], second: [0.03, 0.03, 0.03], metal: 0.75, seats: [0.020, 0.034, 0.095], carpet: [0.018, 0.024, 0.055] },
     weighs: 1935.0,
     drives: Drives { low: false, top_speed: 62.5, to_sixty: 7.2, grip: 0.84, front_drive: 0.0, redline_rpm: 5300.0, drag_area: 0.90, spring: 30_000.0 },
@@ -151,7 +151,7 @@ fn cut() -> Cut {
             rails: 0.430, track: [1.521, 1.505], tyre: TYRE, kg: 1.02, brow: 0.755, bumpers: [[0.085, 0.430, 0.480], [4.975, 0.440, 0.475]],
         },
         cell: 0.0095, wide: 0.99, arch, low, nose: front, hood, scuttle, door, sill, roof, deck: shelf, boot, tail: stern, screen, rear, glass, quarter: |_| 1.0,
-        vent: None, over: Finish::Paint, cloth: (mild, 0.95), bright: true, behind: Some(Behind { door: door2, glass: glass2, lock: 3.600 }),
+        vent: None, over: Finish::Paint, cloth: (mild, 0.95), bright: true, behind: Some(Behind { door: door2, glass: glass2, lock: 3.600 }), bed: None,
     }
 }
 

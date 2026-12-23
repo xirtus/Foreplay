@@ -57,5 +57,6 @@ garage! {
     velvet
     charmeuse
     houndstooth
-    loden
+    melton
+    madras
 }

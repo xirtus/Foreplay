@@ -3,6 +3,7 @@
 //! trailing arms behind, a slanted four and a single line of exhaust.
 
 use crate::chassis::Coupe;
+use crate::hardtop::Bed;
 use crate::kit::{Bench, Finish, blob, boxed, coil, ellipse, rod, turned};
 use crate::shape::{Mesh, ease, path};
 use crate::tailor::{Form, hot, silencer, tip};
@@ -121,6 +122,34 @@ impl Coupe {
         b.sheet("inner sill ~", beam(&[inner(w + 0.12), inner(0.5 * (w + s1)), inner(s1 - 0.02)], 0.020, 0.066), Finish::Under, 1.8, 9.0 * self.kg, &hot());
         for (x, y, reach, kn) in [("floor rail ~", "front rail ~", 0.08, 24.0), ("floor rail ~", "front torque box ~", 0.10, 14.0), ("floor rail ~", "front floor", 0.05, 10.0), ("floor rail ~", "rear floor", 0.05, 10.0), ("floor rail ~", "rear torque box ~", 0.10, 14.0), ("inner sill ~", "sill ~", 0.05, 12.0), ("inner sill ~", "front torque box ~", 0.09, 12.0), ("inner sill ~", "front floor", 0.08, 9.0), ("inner sill ~", "rear floor", 0.08, 9.0)] {
             b.weld(x, y, reach, 0.05, kn);
+        }
+    }
+
+    /// A bed behind the cab: the shelf behind the seats stays short, and what carries the bed
+    /// stays under its floor.
+    pub fn open_back(&self, b: &mut Bench, bed: &Bed) {
+        let top = bed.floor - 0.016;
+        // No boot lid, and the cabin's back wall and posts stand on the bed instead of the boot.
+        b.fixes.retain(|x| !matches!(x, crate::rig::Fix::Seam { a, b, .. }
+            if a == "boot lid frame" || (a == "rear seat wall" && b == "boot floor") || (a.starts_with("rear post") && b.starts_with("rear wheelhouse"))));
+        b.weld("rear post ~", "bed side ~", 0.20, 0.06, 8.0);
+        for p in &mut b.parts {
+            match p.name.as_str() {
+                "parcel shelf" => {
+                    let (x0, wide, z) = (self.seat - 0.030, self.rails + 0.19, self.belt - 0.030);
+                    p.mesh = Mesh::grid(8, 60, |s, t| self.form.c(x0 + (bed.from - 0.030 - x0) * s, wide * (2.0 * t - 1.0), z));
+                }
+                "boot floor" | "lower back" | "rear wheelhouse left" | "rear wheelhouse right" => {
+                    let hold = p.name.starts_with("rear");
+                    let mesh = std::mem::take(&mut p.mesh);
+                    let foot = self.boot - 0.03;
+                    p.mesh = mesh.map(|q| {
+                        let high = if hold { let u = Vec2::new(self.form.axle - q.z - bed.wheel[0], q.y - 0.30); if u.length() > bed.wheel[1] - 0.018 { let u = u.normalize() * (bed.wheel[1] - 0.018); return Vec3::new(q.x, 0.30 + u.y, self.form.axle - bed.wheel[0] - u.x); } f32::MAX } else { top };
+                        if q.y > foot && high < f32::MAX { Vec3::new(q.x, foot + (q.y - foot) * ((top - foot) / 0.24).min(1.0), q.z) } else { q }
+                    });
+                }
+                _ => {}
+            }
         }
     }
 
