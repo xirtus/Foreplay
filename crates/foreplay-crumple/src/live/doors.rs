@@ -67,7 +67,15 @@ const USUAL: [(&[&str], Way, f32); 9] = [
 ];
 
 /// Cars that do it their own way.
+/// The second drawing of a car ("poplin-v2") does it like the first unless it has a line of its own.
 fn odd(car: &str) -> &'static [(&'static [&'static str], Way, f32)] {
+    match (its_own(car), car.strip_suffix("-v2")) {
+        ([], Some(first)) => its_own(first),
+        (own, _) => own,
+    }
+}
+
+fn its_own(car: &str) -> &'static [(&'static [&'static str], Way, f32)] {
     match car {
         "brocade" => const { &[(&["rear door ~"], Way::Rear, 1.15), (&["hood", "hood frame"], Way::Nose, 0.8)] },
         "corduroy" => const { &[(&["tailgate"], Way::Drop, 1.5)] },
