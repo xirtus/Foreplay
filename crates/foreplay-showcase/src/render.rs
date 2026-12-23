@@ -26,6 +26,9 @@ const SHADOW_SIZE: u32 = 4096;
 /// brighter mid-tone, so scale them once here.
 const EXPOSURE_AGX: f32 = 0.80;
 
+/// Near plane of every view (m, reverse-Z, no far plane).
+const NEAR: f32 = 0.25;
+
 /// One camera view.
 #[derive(Clone, Debug)]
 pub struct View {
@@ -541,6 +544,8 @@ pub struct Renderer {
     skinner: crate::gpu_skin::GpuSkinner,
     /// GPU timestamps between passes (`FP_GPU_TIMES=1`).
     gpu_timer: Option<crate::gpu_timer::GpuTimer>,
+    /// Turns the finished frame to the newest mouse sample; `None` until a host asks.
+    pub late_look: Option<crate::late_look::LateLook>,
     /// `name=ms` per GPU span of the last read frame.
     pub last_gpu_times: Option<String>,
     /// Triangles submitted last live frame: main view, shadow, near shadow
@@ -1304,6 +1309,7 @@ impl Renderer {
             dyn_cache: DynCache::default(),
             skinner: crate::gpu_skin::GpuSkinner::new(&device),
             gpu_timer: crate::gpu_timer::GpuTimer::new(&device, &queue),
+            late_look: None,
             last_gpu_times: None,
             last_tris: [0; 3],
             shadow_cache: None,
@@ -1569,7 +1575,32 @@ impl Renderer {
         }
         self.dyn_cache.skin_vb = self.skinner.out_buffer().cloned();
         let prep_ms = t0.elapsed().as_secs_f32() * 1000.0;
-        let mut enc = self.encode_frame(&frame.view, iw, ih, true, &frame.draws, &frame.textured, overlays, target.view, target.format);
+        // late look: draw a little wider, turn the result to the newest mouse sample
+        let late = self.late_look.as_mut().filter(|l| l.view.is_some()).map(|l| l.color(&self.device, target.width, target.height, target.format));
+        let mut view = frame.view.clone();
+        if late.is_some() {
+            view.fov_deg = crate::late_look::widened(view.fov_deg);
+        }
+        let mut enc = self.encode_frame(&view, iw, ih, true, &frame.draws, &frame.textured, overlays, late.as_ref().unwrap_or(target.view), target.format);
+        if late.is_some() {
+            let depth = self.targets(iw, ih);
+            if let Some(l) = &mut self.late_look {
+                let shot = crate::late_look::Shot {
+                    eye: view.eye,
+                    target: view.target,
+                    fov_deg: frame.view.fov_deg,
+                    aspect: iw as f32 / ih as f32,
+                    near: NEAR,
+                    depth: &depth.v_depth,
+                    out: target.view,
+                    format: target.format,
+                };
+                l.encode(&self.device, &self.queue, &mut enc, &shot);
+            }
+            if let Some(gt) = &self.gpu_timer {
+                gt.mark(&mut enc, "late");
+            }
+        }
         let th = std::time::Instant::now();
         let hud = self.hud.get_or_insert_with(|| crate::play::hud::HudRenderer::new(&self.device, &self.queue));
         hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud);
@@ -2018,7 +2049,7 @@ impl Renderer {
 
         // ---- camera
         let aspect = iw as f32 / ih as f32;
-        let near = 0.25;
+        let near = NEAR;
         let proj = Mat4::perspective_infinite_reverse_rh(view.fov_deg.to_radians(), aspect, near);
         let viewm = Mat4::look_at_rh(view.eye, view.target, Vec3::Y);
         let vp = proj * viewm;

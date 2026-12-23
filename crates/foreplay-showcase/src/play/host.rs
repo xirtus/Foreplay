@@ -24,8 +24,10 @@ use super::app::{DynRes, InputState, TICK};
 use super::game::IslandGame;
 use super::Game;
 use crate::launch::{island_game, play_scene, project_options, LaunchOptions, PluginGate};
+use crate::late_look::{LateLook, LateMouse, Taken};
 use crate::render::Renderer;
 use crate::scene::Scene;
+use bevy_math::Vec2;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -51,6 +53,8 @@ pub struct HostSession {
     acc: f64,
     fps_ema: f32,
     image: image::RgbaImage,
+    /// Pointer position of the last motion the host passed on, see [`Self::late_pointer`].
+    late_base: Option<Vec2>,
 }
 
 impl std::fmt::Debug for HostSession {
@@ -119,12 +123,40 @@ impl HostSession {
             acc: 0.0,
             fps_ema: 60.0,
             image: image::RgbaImage::new(1, 1),
+            late_base: None,
         })
     }
 
     /// Keys, mouse buttons and mouse motion for the next ticks.
     pub fn input(&mut self) -> &mut InputState {
         &mut self.input
+    }
+
+    /// Turn on late look ([`crate::late_look`]): each frame is turned to the
+    /// newest mouse sample as the last thing the GPU does on it. Returns the 4 KiB
+    /// input page the host (or its driver) keeps writing, `None` where the GPU
+    /// cannot read memory the CPU still writes. `FP_LATE_LOOK=0` keeps it off.
+    pub fn late_look(&mut self) -> Option<*mut u8> {
+        if std::env::var("FP_LATE_LOOK").is_ok_and(|v| v == "0") {
+            return None;
+        }
+        if self.renderer.late_look.is_none() {
+            self.renderer.late_look = LateLook::new(&self.renderer.device);
+        }
+        self.renderer.late_look.as_ref().map(LateLook::page)
+    }
+
+    /// The pointer position (window pixels) up to which the host has passed the
+    /// motion on with [`InputState::mouse_motion`]; `None` while the pointer is
+    /// away. Frames turn by what the page holds beyond it.
+    pub fn late_pointer(&mut self, at: Option<(i16, i16)>) {
+        self.late_base = at.map(|(x, y)| Vec2::new(x as f32, y as f32));
+    }
+
+    /// What the frame [`Self::frame`] returned last took from the page.
+    pub fn late_taken(&self) -> Option<Taken> {
+        let l = self.renderer.late_look.as_ref()?;
+        l.taken(l.frame().wrapping_sub(self.renderer.pipelined_readback as u32))
     }
 
     /// The host's window changed size (pixels).
@@ -173,6 +205,10 @@ impl HostSession {
         self.game.frame_stats(self.fps_ema, ms, scale);
         let alpha = (self.acc / TICK) as f32;
         let frame = self.game.frame(alpha, self.t as f32);
+        let mouse = self.late_base.map(|base| LateMouse { base, owed: self.input.pending_look(), sensitivity: self.input.sensitivity });
+        if let Some(l) = &mut self.renderer.late_look {
+            l.view = self.game.inner.late_view.zip(mouse);
+        }
         let mut overlays = self.game.overlays();
         self.image = self.renderer.render_play_image(&frame, &mut overlays, self.width, self.height, scale);
         &self.image
@@ -266,5 +302,41 @@ mod tests {
         let n = s.audio(&mut buf);
         assert!(n > 0, "no sound queued");
         assert!(s.sample_rate() >= 8000);
+    }
+
+    /// A frame turned by late look is much closer to the frame the turned camera
+    /// draws than to the one it started from. `FP_SHOTS=dir` keeps the pictures.
+    /// `cargo test -p foreplay-showcase --release late_look_turns -- --ignored`.
+    #[test]
+    #[ignore = "builds the island and needs a Vulkan adapter"]
+    fn late_look_turns_the_island() {
+        let args: Vec<String> = ["--spawn", "plaza", "--width", "640", "--height", "360", "--fixed-res"].iter().map(|s| s.to_string()).collect();
+        let mut s = HostSession::new(&args).expect("session");
+        s.renderer.pipelined_readback = false;
+        assert!(s.late_look().is_some(), "no shared memory");
+        s.late_pointer(Some((100, 100)));
+        let put = |s: &HostSession, x: i16, y: i16| s.renderer.late_look.as_ref().expect("on").put(x, y, 7);
+        put(&s, 100, 100);
+        for _ in 0..3 {
+            s.frame(1.0 / 60.0);
+        }
+        let before = s.frame(0.0).clone();
+        put(&s, 140, 90);
+        let late = s.frame(0.0).clone();
+        let took = s.late_taken().expect("record");
+        s.input().mouse_motion(40.0, -10.0);
+        s.late_pointer(Some((140, 90)));
+        s.frame(super::TICK * 1.01);
+        let truth = s.frame(0.0).clone();
+        if let Some(d) = std::env::var_os("FP_SHOTS") {
+            for (n, i) in [("before", &before), ("late", &late), ("truth", &truth)] {
+                i.save(Path::new(&d).join(format!("{n}.png"))).expect("save");
+            }
+        }
+        let diff = |a: &image::RgbaImage, b: &image::RgbaImage| a.as_raw().iter().zip(b.as_raw()).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / a.as_raw().len() as f64;
+        let (moved, left) = (diff(&before, &truth), diff(&late, &truth));
+        println!("mean difference from the turned camera's frame: before={moved:.2} late={left:.2}");
+        assert!((took.motion.x - 40.0 * 0.0022).abs() < 1e-5 && took.tsc == 7);
+        assert!(left < moved * 0.5, "before={moved:.2} late={left:.2}");
     }
 }

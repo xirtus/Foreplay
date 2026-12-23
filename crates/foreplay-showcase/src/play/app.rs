@@ -120,6 +120,11 @@ impl InputState {
         self.mouse += Vec2::new(dx as f32, dy as f32);
     }
 
+    /// Look motion not taken by a tick yet (radians, as [`PlayInput::look`]).
+    pub fn pending_look(&self) -> Vec2 {
+        Vec2::new(self.mouse.x, -self.mouse.y) * self.sensitivity
+    }
+
     /// Release everything (focus lost, cursor released).
     pub fn clear(&mut self) {
         self.held.clear();
@@ -137,7 +142,7 @@ impl InputState {
         let choice = (1..=9u8).find(|&d| on(Key::Digit(d))).unwrap_or(0);
         let input = PlayInput {
             mv: mv.clamp_length_max(1.0),
-            look: Vec2::new(self.mouse.x, -self.mouse.y) * self.sensitivity,
+            look: self.pending_look(),
             jump: on(Key::Space),
             sprint: on(Key::Shift) || on(Key::ShiftRight),
             crouch: on(Key::Ctrl) || on(Key::CtrlRight) || on(Key::C),

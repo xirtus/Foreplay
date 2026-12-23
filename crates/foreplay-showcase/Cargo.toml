@@ -32,3 +32,8 @@ workspace = true
 # and feeds input through `play::host`; winit is desktop only.
 [target.'cfg(not(target_os = "hermit"))'.dependencies]
 winit = { workspace = true }
+
+# late_look: Vulkan types for the one buffer the CPU writes while the GPU reads it
+# (the version wgpu-hal uses; no loader of its own).
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "hermit"))'.dependencies]
+ash = { version = "0.38", default-features = false, features = ["std", "debug"] }
