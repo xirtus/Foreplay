@@ -379,7 +379,7 @@ fn garb_light(g: &Garb, f: &Fine, hit: &Hit, cam: &Camera, lights: &[SkinLight],
     let c = (c + room_soft(nd) * w.albedo * ao) * (0.35 + 0.65 * w.open);
     if w.metal > 0.0 {
         let to = nd * (2.0 * nd.dot(v)) - v;
-        let mut m = room(to).lerp(room_soft(to), 0.35) * ao;
+        let mut m = room(to).lerp(room_soft(to), (1.25 * w.rough).clamp(0.0, 0.92)) * ao;
         for l in lights {
             m += l.colour * (ggx(nd, v, l.dir, w.rough, 0.9) * l.visibility(p, n).0);
         }

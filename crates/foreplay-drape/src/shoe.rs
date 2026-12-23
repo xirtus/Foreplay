@@ -555,7 +555,7 @@ impl Shoe {
                 let mut q = ring[k] + normal[k] * (o + 0.0008);
                 if j >= rows {
                     // the tread closes toward the middle line
-                    q.x = q.x * (1.0 - (j + 1 - rows) as f32 / drop as f32);
+                    q.x *= 1.0 - (j + 1 - rows) as f32 / drop as f32;
                 }
                 let p = Vec3::new(q.x, y, q.y);
                 if j > 0 {

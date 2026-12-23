@@ -189,7 +189,7 @@ impl Design {
                     left.extend(down((band + hip.y) * 0.5));
                 }
                 Top::Tube { high } => {
-                    let y = chest - 0.045 + high;
+                    let y = chest + high;
                     left.push((true, vec![Vec2::new(0.0, y + if front { 0.006 } else { -0.012 })]));
                     left.extend(down(y));
                 }

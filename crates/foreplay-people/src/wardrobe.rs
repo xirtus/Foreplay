@@ -42,6 +42,8 @@ pub struct Dressed {
     pub worn: Vec<Worn>,
     body: Body,
     measures: Measures,
+    /// How much of a shoe is round each point of the skin, metres.
+    shoes: Vec<f32>,
 }
 
 fn points(skin: &[[f32; 3]]) -> Vec<Vec3> {
@@ -85,7 +87,26 @@ impl Dressed {
             worn: Vec::new(),
             body: Body { from: skin.clone(), to: skin, tris: person.triangles().to_vec() },
             measures: measure(person)?,
+            shoes: Vec::new(),
         })
+    }
+
+    /// Leaves room for shoes that reach `high` metres over the floor, so that trousers fall over
+    /// them. Say so before the first garment.
+    pub fn leave_room_for_shoes(&mut self, high: f32) {
+        let floor = self.body.to.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        self.shoes = self.body.to.iter().map(|p| 0.012 * ((floor + high - p.y) / 0.02).clamp(0.0, 1.0)).collect();
+        let skin = std::mem::take(&mut self.body.to);
+        self.body.to = self.with_shoes(skin);
+        self.body.from.clone_from(&self.body.to);
+    }
+
+    fn with_shoes(&self, mut skin: Vec<Vec3>) -> Vec<Vec3> {
+        if !self.shoes.is_empty() {
+            let out = foreplay_drape::trim::normals(&skin, &self.body.tris);
+            skin.iter_mut().zip(&out).zip(&self.shoes).for_each(|((p, n), s)| *p += *n * *s);
+        }
+        skin
     }
 
     /// Cuts a garment and hangs it round the body, puffed up; it has not fallen
@@ -172,8 +193,8 @@ impl Dressed {
     fn settle(&mut self) {
         // Cloth taken off a hanger does not whip about.
         let drag = std::mem::replace(&mut self.cloth.drag, 9.0);
-        // a bib would fall over before anything held it
-        if matches!(self.worn.last().map(|w| w.cut), Some(Cut::Made(Top::Bib { .. }))) {
+        // a bib would fall over and a tube slide down before anything held it
+        if matches!(self.worn.last().map(|w| w.cut), Some(Cut::Made(Top::Bib { .. } | Top::Tube { .. }))) {
             self.hold(self.worn.len() - 1);
         }
         for k in 0..24 {
@@ -257,7 +278,7 @@ impl Dressed {
 
     /// Follows the posed skin of [`Person::pose`] for `dt` seconds.
     pub fn step(&mut self, skin: &[[f32; 3]], dt: f32) {
-        self.body.from = std::mem::replace(&mut self.body.to, points(skin));
+        self.body.from = { let new = self.with_shoes(points(skin)); std::mem::replace(&mut self.body.to, new) };
         self.cloth.step(&self.body, dt);
     }
 }

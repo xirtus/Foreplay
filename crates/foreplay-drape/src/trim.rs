@@ -41,6 +41,17 @@ pub struct Piece {
     pub stuff: Stuff,
 }
 
+impl Piece {
+    /// Takes out the triangles whose points are all `hidden`.
+    pub fn leave_out(&mut self, hidden: &[bool]) {
+        let keep: Vec<bool> = self.tris.iter().map(|t| !t.iter().all(|i| hidden[*i as usize])).collect();
+        let mut k = keep.iter();
+        self.tris.retain(|_| *k.next().unwrap_or(&true));
+        let mut k = keep.iter();
+        self.flat.retain(|_| *k.next().unwrap_or(&true));
+    }
+}
+
 /// Worn cloth to lay things on.
 pub struct Lay<'a> {
     at: &'a [Vec3],

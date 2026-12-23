@@ -122,7 +122,7 @@ pub const CLOSET: [Garment; 42] = [
     made("boxy t-shirt", top(round(0.092, 0.080), sleeve(0.45, 0.13), 0.0, 0.26, hem(0.57, 0.0)), Fabric::JERSEY, "jersey", same([0.16, 0.115, 0.075]), &[Trim::Neckband(0.024)], 0.3),
     made("baby tee", top(round(0.095, 0.085), sleeve(0.24, 0.02), 0.7, 0.05, hem(0.16, 0.0)), Fabric::JERSEY, "jersey", same([0.60, 0.22, 0.27]), &[Trim::Neckband(0.012)], 0.4),
     made("tank top", top(round(0.100, 0.150), Arms::Strap(0.035), 0.8, -0.03, hem(0.37, 0.0)), Fabric::JERSEY, "rib knit", same(WHITE), &[], 0.2),
-    made("tube top", top(Top::Tube { high: 0.045 }, Arms::Strap(0.0), 1.0, -0.08, hem(0.05, 0.0)), Fabric::STRETCH, "velour", [[0.24, 0.012, 0.055], [0.12, 0.006, 0.028]], &[], 0.6),
+    made("tube top", top(Top::Tube { high: 0.055 }, Arms::Strap(0.0), 1.0, -0.08, hem(0.05, 0.0)), Fabric::STRETCH, "velour", [[0.24, 0.012, 0.055], [0.12, 0.006, 0.028]], &[], 0.6),
     made("camisole", top(Top::Neck { line: Line::Heart, wide: 0.105, front: 0.165, back: 0.13 }, Arms::Strap(0.012), 0.7, 0.05, hem(0.37, 0.08)), Fabric::SATIN, "silk satin", same([0.58, 0.44, 0.34]), &[], 0.7),
     made("blouse", Design { elastic: CUFFED, ..top(VEE, sleeve(1.0, 0.16), 0.35, 0.18, hem(0.47, 0.05)) }, Fabric { ..Fabric::SATIN }, "silk", [[0.50, 0.42, 0.33], [0.56, 0.48, 0.38]], &[Trim::Collar(0.022, 0.040, 0.012), Trim::Buttons(0.075)], 0.6),
     made("dress shirt", Design { elastic: CUFFED, ..top(SHIRT_NECK, sleeve(1.0, 0.06), 0.45, 0.14, hem(0.62, 0.0)) }, Fabric::POPLIN, "poplin", [[0.68, 0.70, 0.74], [0.68, 0.70, 0.74]], &[Trim::Collar(0.030, 0.044, 0.030), Trim::Buttons(0.085), Trim::ChestPocket(0.11, 0.20)], 0.6),
@@ -662,15 +662,24 @@ let whole = [Vec2::new(-0.175, y), Vec2::new(0.175, y), Vec2::new(0.175, y + 0.0
             let cover = Lay::new(&d.cloth.at[o.point..o.point + o.sewn.at.len()], &o.sewn);
             for p in &mut out {
                 let hidden: Vec<bool> = p.at.iter().map(|q| cover.near(*q).is_some_and(|(far, up)| far < 0.022 && up < 0.014)).collect();
-                let keep: Vec<bool> = p.tris.iter().map(|t| !t.iter().all(|i| hidden[*i as usize])).collect();
-                let mut k = keep.iter();
-                p.tris.retain(|_| *k.next().unwrap_or(&true));
-                let mut k = keep.iter();
-                p.flat.retain(|_| *k.next().unwrap_or(&true));
+                p.leave_out(&hidden);
             }
         }
         out.retain(|p| !p.tris.is_empty());
         out
+    }
+}
+
+/// Leaves away what trousers and long skirts hang over: the shafts of boots, tongues, laces.
+pub fn under_hems(d: &Dressed, shod: &mut Shod) {
+    for o in &d.worn {
+        let cover = Lay::new(&d.cloth.at[o.point..o.point + o.sewn.at.len()], &o.sewn);
+        // the cloth has to go on below, or it is the hem that only comes near
+        let close = |q: Vec3| cover.near(q).is_some_and(|(far, up)| far < 0.022 && up < 0.012);
+        for p in std::iter::once(&mut shod.upper).chain(&mut shod.tongue).chain(&mut shod.laces).chain(&mut shod.eyelets) {
+            let hidden: Vec<bool> = p.at.iter().map(|q| close(*q) && close(*q - Vec3::Y * 0.022)).collect();
+            p.leave_out(&hidden);
+        }
     }
 }
 

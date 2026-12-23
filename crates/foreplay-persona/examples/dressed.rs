@@ -24,7 +24,7 @@ use bevy_math::{Vec2, Vec3};
 use foreplay_anatomy::pose::Side;
 use foreplay_drape::shoe::{Panel, Shod, Sole};
 use foreplay_drape::trim::{Piece, Stuff};
-use foreplay_people::closet::{CLOSE, CLOSET, Close, Footwear, Garment, Matter, OUTFITS, Print, Row, Trim, close_fit, dress_up, footwear, garment};
+use foreplay_people::closet::{CLOSE, CLOSET, Close, Footwear, Garment, Matter, OUTFITS, Print, Row, Trim, close_fit, dress_up, footwear, garment, under_hems};
 use foreplay_people::fitted::{Fitted, fit};
 use foreplay_people::{Dressed, LivingSkin, Motion};
 use foreplay_persona::face_cast::{cast_member, cast_person};
@@ -41,7 +41,7 @@ fn clothes(set: &str) -> Vec<&'static Garment> {
     if set == "none" {
         return vec![];
     }
-    let names: Vec<&str> = OUTFITS.iter().find(|o| o.0 == set).map_or_else(|| set.split('+').collect(), |o| o.1.to_vec());
+    let names: Vec<&str> = OUTFITS.iter().find(|o| o.0 == set.replace('_', " ")).map_or_else(|| set.split('+').collect(), |o| o.1.to_vec());
     names.into_iter().map(|n| garment(&n.replace('_', " ")).unwrap_or_else(|| panic!("no garment called {n}"))).collect()
 }
 
@@ -118,11 +118,18 @@ impl Bolt {
         let mut rough = here.rough.clamp(0.22, 1.0);
         if here.metal > 0.0 {
             // every knot was hammered flat by hand, each a little its own way
-            for (size, much) in [(0.0036, 0.42), (0.011, 0.20), (0.034, 0.10)] {
+            for (size, much) in [(0.0036, 0.36), (0.013, 0.22), (0.041, 0.12)] {
                 let k = (1.0 - px / (size * 1.6)).clamp(0.0, 1.0);
                 let q = uv / size;
-                let n = |a: f32, b: f32| ((q.x.floor() * a + q.y.floor() * b).sin() * 43758.547).rem_euclid(1.0) - 0.5;
-                tilt += Vec2::new(n(12.9898, 78.233), n(39.346, 11.135)) * (2.0 * much * k);
+                let n = |o: Vec2| {
+                    let c = q.floor() + o;
+                    let r = |a: f32, b: f32| ((c.x * a + c.y * b).sin() * 43758.547).rem_euclid(1.0) - 0.5;
+                    Vec2::new(r(12.9898, 78.233), r(39.346, 11.135))
+                };
+                // a knot is one flat, a dent goes over into the next
+                let t = if size < 0.005 { Vec2::ZERO } else { let f = q - q.floor(); f * f * (Vec2::splat(3.0) - 2.0 * f) };
+                let low = n(Vec2::ZERO).lerp(n(Vec2::X), t.x);
+                tilt += low.lerp(n(Vec2::Y).lerp(n(Vec2::ONE), t.x), t.y) * (2.0 * much * k);
                 rough = rough.max(0.50 * (1.0 - k) + 0.24 * k);
             }
         }
@@ -441,6 +448,11 @@ fn main() {
     let body = person.pose(&pose).expect("pose");
 
     let mut d = Dressed::new(&person).expect("measures");
+    let outfit = OUTFITS.iter().find(|o| text("wear").is_some_and(|w| w.replace('_', " ") == o.0)).map_or("", |o| o.2);
+    let pair = footwear(&text("shoes").unwrap_or(outfit).replace('_', " ")).or(picked.as_ref().and_then(|p| p.1));
+    if let Some(f) = pair {
+        d.leave_room_for_shoes(f.shoe.collar[0]);
+    }
     let kept = text("keep").and_then(|f| std::fs::read(f).ok());
     let t = std::time::Instant::now();
     for g in &set {
@@ -580,8 +592,6 @@ fn main() {
     let closest: Vec<&Close> = text("under").map_or(vec![], |t| t.split('+').map(|n| close_fit(&n.replace('_', " ")).unwrap_or_else(|| panic!("nothing called {n}"))).collect());
     let fits: Vec<(Fitted, Bolt, &Close)> = closest.iter().enumerate().map(|(i, c)| (Fitted::cut(&person, &fit(c.fit).expect("fit")).expect("cut"), Bolt::close(c, 40 + i as u32), *c)).collect();
     // shoes, on the feet as they stand
-    let outfit = OUTFITS.iter().find(|o| Some(o.0) == text("wear")).map_or("", |o| o.2);
-    let pair = footwear(&text("shoes").unwrap_or(outfit).replace('_', " ")).or(picked.as_ref().and_then(|p| p.1));
     let stand = person.bone_matrices(&pose).expect("pose");
     let ankles = ["talus.L", "talus.R"].map(|n| {
         let i = foreplay_anatomy::pose::bone_index(&person.anatomy, n).expect("ankle");
@@ -589,7 +599,8 @@ fn main() {
         Vec3::from(foreplay_anatomy::pose::affine_point(&stand[i], [h[0], h[1], h[2]]).map(|v| v as f32))
     });
     let bare: Vec<Vec3> = body.iter().map(|p| Vec3::from(*p)).collect();
-    let shod: Vec<(&Footwear, Shod)> = pair.into_iter().flat_map(|f| f.pair(&bare, person.triangles(), ankles).into_iter().map(move |s| (f, s))).collect();
+    let mut shod: Vec<(&Footwear, Shod)> = pair.into_iter().flat_map(|f| f.pair(&bare, person.triangles(), ankles).into_iter().map(move |s| (f, s))).collect();
+    shod.iter_mut().for_each(|(_, s)| under_hems(&d, s));
     let mut shoe_parts: Vec<(&Piece, Box<dyn Fn(usize, Vec3, f32) -> Woven + Sync>)> = vec![];
     for (f, s) in &shod {
         let f: &Footwear = f;
