@@ -139,11 +139,12 @@ pub fn bake(level: &Level, care: Care, mut tell: impl FnMut(&str, f32)) -> Light
             tell("Working out the light", done as f32 / whole as f32);
         }
         for (i, m) in level.mirrors.iter().enumerate().filter(|(_, m)| m.scene == k) {
-            let at = m.at.as_vec3();
+            let at = m.axes.out(m.at).as_vec3();
+            let turn = m.axes.turn.as_mat3();
             let first = i * n * n * 6;
             out.mirrors[first..first + n * n * 6].par_iter_mut().enumerate().for_each(|(q, c)| {
                 let (u, v) = (((q % n) as f32 + 0.5) / n as f32, ((q / n % n) as f32 + 0.5) / n as f32);
-                *c = stage.look(at, cube_way(q / n / n, u, v), 2.0 / n as f32, care.looks, q as u32).to_array();
+                *c = stage.look(at, turn * cube_way(q / n / n, u, v), 2.0 / n as f32, care.looks, q as u32).to_array();
             });
             done += n * n;
             tell("Working out the reflections", done as f32 / whole as f32);

@@ -12,7 +12,7 @@ use crate::tunnel::{UNIT, UNITS, unit};
 use crate::works::Works;
 use bevy_math::{Affine3A, DMat3, DVec2, DVec3, Mat3, Vec3};
 use foreplay_rail::alignment::Alignment;
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, PI};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineSpec {
@@ -65,12 +65,14 @@ pub struct Line {
     /// back. Both are drawn in the direction of the line.
     pub tracks: [Alignment; 2],
     /// Middles of the stations, along the line.
-    pub stops: [f64; 2],
+    pub stops: Vec<f64>,
     /// Middles of the tails: a train passing the second goes on from the first.
     pub round: [f64; 2],
     /// Where the second station stands.
     pub second: (DVec3, DMat3),
-    pub halves: [f64; 2],
+    pub halves: Vec<f64>,
+    /// The line is a ring: this much at either end lies over the other end.
+    pub over: f64,
 }
 
 /// A frame of the railway kit (z ahead, x left) as one of ours (x ahead, z right).
@@ -158,9 +160,10 @@ impl Line {
         let there = DVec3::new(s.apart.x, s.climb, -s.apart.y);
         let stops = [find(DVec3::ZERO), find(there)];
         let round = [TAIL * 0.5, f64::from(way.len()) - (long / STEP).ceil() * STEP + long - TAIL * 0.5];
-        let mut l = Self { tracks: [draw(-TRACK), draw(TRACK)], stops, round, second: (there, DMat3::from_rotation_y(FRAC_PI_2)), halves, way };
+        let mut l = Self { tracks: [draw(-TRACK), draw(TRACK)], stops: stops.to_vec(), round, second: (there, DMat3::from_rotation_y(FRAC_PI_2)), halves: halves.to_vec(), over: 0.0, way };
         // both at the start of the same kind of tunnel unit, so that the lamps stay where they are
-        let [a, _, b] = l.bores();
+        let all = l.bores();
+        let (a, b) = (all[0], all[2]);
         let count = |b: (f64, f64)| ((b.1 - b.0) / UNIT).round().max(1.0);
         let place = |b: (f64, f64), i: f64| b.0 + (b.1 - b.0) * i / count(b);
         let i = ((round[0] - a.0) / (a.1 - a.0) * count(a)).round();
@@ -168,6 +171,25 @@ impl Line {
         let j = j + (i - j).rem_euclid(UNITS as f64);
         l.round = [place(a, i), place(b, j)];
         l
+    }
+
+    /// A ring of radius `r` bending left, with one station `half` long to either side of its middle
+    /// at the origin, where the track runs along +X.
+    #[must_use]
+    pub fn ring(r: f64, half: f64) -> Self {
+        let over = 90.0;
+        let reach = PI * r + over;
+        let n = (reach / STEP).ceil() as i32;
+        let draw = |side: f64| Alignment::through(&(-n..=n).map(|i| {
+            let a = f64::from(i) * reach / f64::from(n) / r;
+            Vec3::new((r - (r - side) * a.cos()) as f32, 0.0, ((r - side) * a.sin()) as f32)
+        }).collect::<Vec<_>>(), 9.0);
+        let way = draw(0.0);
+        let long = f64::from(way.len());
+        // the drawn line cuts the corners by a hair
+        let scale = long / (2.0 * reach);
+        let (mid, turn) = (long * 0.5, PI * r * scale);
+        Self { tracks: [draw(-TRACK), draw(TRACK)], stops: vec![mid], round: [mid - turn, mid + turn], second: (DVec3::ZERO, DMat3::IDENTITY), halves: vec![half], over: over * scale, way }
     }
 
     #[must_use]
@@ -188,10 +210,22 @@ impl Line {
 
     /// Stretches of tunnel: before, between and after the stations.
     #[must_use]
-    pub fn bores(&self) -> [(f64, f64); 3] {
-        let [a, b] = self.stops;
-        let [p, q] = self.halves;
-        [(0.0, a - p), (a + p, b - q), (b + q, self.len())]
+    pub fn bores(&self) -> Vec<(f64, f64)> {
+        let mut from = self.over;
+        let mut out = Vec::new();
+        for (s, h) in self.stops.iter().zip(&self.halves) {
+            out.push((from, s - h));
+            from = s + h;
+        }
+        out.push((from, self.len() - self.over));
+        out
+    }
+
+    /// Units in a stretch of tunnel; in a ring whole sets of them, so that the ends match.
+    #[must_use]
+    pub fn units_in(&self, long: f64) -> usize {
+        let n = (long / UNIT).round().max(1.0) as usize;
+        if self.over > 0.0 { n.next_multiple_of(UNITS) } else { n }
     }
 
     /// Every ten feet of tunnel: which of the [`UNITS`] kinds, and where.
@@ -199,7 +233,7 @@ impl Line {
     pub fn units(&self) -> Vec<(usize, DVec3, DMat3)> {
         let mut out = Vec::new();
         for (a, b) in self.bores() {
-            let n = ((b - a) / UNIT).round().max(1.0) as usize;
+            let n = self.units_in(b - a);
             let step = (b - a) / n as f64;
             for i in 0..n {
                 let s = a + i as f64 * step;

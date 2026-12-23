@@ -65,6 +65,8 @@ pub fn turned(s: f64) -> DMat3 {
 fn right(s: f64) -> DVec3 {
     turned(s) * DVec3::Z
 }
+/// Its name, which is nobody's.
+pub const NAME: &str = "CROWN SQUARE";
 /// Half the length of the station along the line.
 #[must_use]
 pub fn half_length() -> f64 {
@@ -1112,6 +1114,67 @@ pub(crate) fn key(x: f64, y: f64, ink: Coat, rose: Coat, bone: Coat) -> Coat {
     }
 }
 
+/// Wall at an end of the station, where the tracks go into the tunnel under a flat arch.
+fn portal(w: &mut Works, e: f64) {
+    let k = &WARE;
+    let s = e * half_length();
+    let look = turned(s) * DVec3::NEG_X * e;
+    let at = |p: DVec2| (bent(s, p.y, p.x), look);
+    let gate = |z: f64| 2.90 + 0.90 * (1.0 - (z.abs() / PORTAL).powi(3)).max(0.0).sqrt();
+    let vault = |z: f64| SPRING + RISE * (1.0 - ((z - ZC) / HALF).powi(2)).max(0.0).sqrt();
+    let open = |p: DVec2, d: f64| p.x.abs() < PORTAL + d && p.y < gate(p.x) + d;
+    let mut b = Bed::new(&at, 0.5);
+    let floor = PLATFORM + 0.20;
+    for j in 0..70 {
+        let y = floor + 0.0762 * f64::from(j);
+        for i in -1..84 {
+            let z = ACROSS + 0.152 * (f64::from(i) + 0.5 * f64::from(j % 2));
+            let c = p2(z + 0.076, y + 0.038);
+            // the ribs and the ring round the arch cover the edges
+            if c.x > WALL || c.x < ACROSS || c.y > vault(c.x) || open(c, 0.10) {
+                continue;
+            }
+            let n = j - 13;
+            b.tile(w, &quad(p2(z, y), p2(z + 0.152, y + 0.0762)), TILE, if n < 0 { k.green } else if n == 0 || n == 3 { k.gilt } else if n < 3 { k.cobalt } else if (c.x - ZC).hypot(c.y - 4.72) % 0.62 < 0.075 && c.y > 4.1 { k.sea } else { k.cream });
+        }
+    }
+    b.done(w);
+    let foot_: Vec<[DVec3; 3]> = [PORTAL, WALL].iter().map(|z| [bent(s, PLATFORM, *z), look, DVec3::Y]).collect();
+    w.add(run(&foot_, &foot(0.05, 0.22), false), k.verde);
+    // moulded ring, with stones of two colours set across it
+    let n = 56;
+    let line = |t: f64| -> (DVec2, DVec2) {
+        // up one side, over, and down
+        let side = 2.90 - INVERT;
+        let q = |t: f64| if t < 0.0 { p2(-PORTAL, 2.90 + t * side) } else if t > 1.0 { p2(PORTAL, 2.90 - (t - 1.0) * side) } else { let z = -PORTAL * (PI * t).cos(); p2(z, gate(z)) };
+        let d = (q(t + 1e-3) - q(t - 1e-3)).normalize_or_zero();
+        (q(t), p2(-d.y, d.x))
+    };
+    let stop = |t: f64| { let (p, out) = line(t); let o = bent(s, p.y, p.x); let across = (bent(s, p.y, p.x + 0.01) - o).normalize(); [o, across * out.x + DVec3::Y * out.y, look] };
+    let ts: Vec<f64> = [-1.0, -0.5, -0.002].into_iter().chain((1..n).map(|i| f64::from(i) / f64::from(n))).chain([1.002, 1.5, 2.0]).collect();
+    let stops: Vec<[DVec3; 3]> = ts.iter().map(|t| stop(*t)).collect();
+    w.add(run(&stops, &[p2(-0.004, -0.42), p2(0.060, -0.42), p2(0.060, -0.002), p2(0.300, -0.002), p2(0.300, 0.024), p2(0.286, 0.040), p2(0.262, 0.044), p2(0.248, 0.030), p2(0.070, 0.030), p2(0.060, 0.048), p2(0.036, 0.058), p2(-0.004, 0.044)], false), k.green);
+    let m = 27;
+    for i in 0..m {
+        let (a, c) = ((f64::from(i) + 0.03) / f64::from(m), (f64::from(i) + 0.97) / f64::from(m));
+        let on = |p: DVec2| { let q = stop(p.x); (q[0] + q[1] * p.y, look) };
+        w.add(patch(&on, p2(a, 0.082), p2(c, 0.236), [0.010, 0.040], [3, 1]), if i == m / 2 { k.gilt } else if i % 2 == 0 { k.ivory } else { k.brown });
+    }
+    // masonry behind
+    let mut cuts: Vec<f64> = (0..=16).map(|i| -PORTAL + PORTAL * f64::from(i) / 8.0).collect();
+    cuts.insert(0, ACROSS - 0.40);
+    cuts.extend((1..=5).map(|i| PORTAL + (WALL + 0.40 - PORTAL) * f64::from(i) / 5.0));
+    for q in cuts.windows(2) {
+        let low = |z: f64| if (q[0] + q[1]).abs() * 0.5 < PORTAL { gate(z) } else { INVERT };
+        for j in 0..3 {
+            let on = |p: DVec2| (bent(s, low(p.x) + (vault(p.x).max(SPRING) + 0.5 - low(p.x)) * p.y, p.x), look);
+            w.add(patch(&on, p2(q[0], f64::from(j) / 3.0), p2(q[1], f64::from(j + 1) / 3.0), [-0.42, -0.002], [2, 1]), k.bed);
+        }
+    }
+}
+/// Half the width of the way into the tunnel.
+const PORTAL: f64 = 4.05;
+
 /// The whole station around the middle of its curve.
 #[must_use]
 pub fn grand(name: &str) -> Works {
@@ -1143,6 +1206,8 @@ pub fn grand(name: &str) -> Works {
     for (w, at) in &kinds {
         out.many(w, at.iter().map(|i| place(mid(*i))));
     }
+    portal(&mut out, 1.0);
+    portal(&mut out, -1.0);
     crate::mezzanine::mezzanine(&mut out, name);
     // benches under the garlands, clocks over the platform
     let mut bench = Works::default();

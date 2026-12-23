@@ -15,8 +15,8 @@ use bevy_math::{DMat3, DVec2, DVec3, Vec3};
 use foreplay_polyamour::building_trim::{join, lathe, soft_box, tube};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-const OAK: Coat = ware(F::Varnish, 0.33, 0.140, 0.042);
-const OAK_UP: Coat = ware(F::VarnishUp, 0.33, 0.140, 0.042);
+const OAK: Coat = ware(F::Varnish, 0.235, 0.098, 0.032);
+const OAK_UP: Coat = ware(F::VarnishUp, 0.235, 0.098, 0.032);
 const BRONZE: Coat = ware(F::Brass, 0.42, 0.25, 0.105);
 const INK: Coat = ware(F::Enamel, 0.012, 0.011, 0.010);
 

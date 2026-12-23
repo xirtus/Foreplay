@@ -84,7 +84,7 @@ pub const FLIPPED: u32 = 1 << 22;
 pub const OPEN: u32 = 1 << 21;
 
 /// Finishes of stones and tiles that are only ever set in something: nobody sees behind them.
-const BEDDED: [Finish; 10] = [Finish::Glass, Finish::OldGlass, Finish::Granite, Finish::Bluestone, Finish::Brick, Finish::Tile, Finish::Mosaic, Finish::Glazed, Finish::Grout, Finish::Ballast];
+const BEDDED: [Finish; 14] = [Finish::Faience, Finish::Marble, Finish::Gilt, Finish::Jewel, Finish::Glass, Finish::OldGlass, Finish::Granite, Finish::Bluestone, Finish::Brick, Finish::Tile, Finish::Mosaic, Finish::Glazed, Finish::Grout, Finish::Ballast];
 
 #[derive(Clone, Debug, Default)]
 pub struct Cooked {
