@@ -761,6 +761,25 @@ fn aged(o: ptr<function, Look>, s: ScatterSurface, t: Tile, n0: vec3f) {
     (*o).albedo = c;
 }
 
+// what a fire leaves, `sat`: 4 and 0 to 1 for how charred, and 2 more while it burns. Black scales with grey
+// ash in their cracks, embers in the cracks of what burns.
+fn charred(o: ptr<function, Look>, s: ScatterSurface, n0: vec3f, dist: f32) {
+    let alight = s.sat > 5.5;
+    let much = s.sat - select(4.0, 6.0, alight);
+    let w = s.local_pos + f32(s.seed % 977u) * 0.37;
+    let big = fbm3(w * 2.1); let fine = fbm3(w * 13.0);
+    let k = smoothstep(0.02, 0.30, much * 1.15 - 0.45 * big);
+    let crack = smoothstep(0.07, 0.0, abs(vnoise(w * 21.0) - 0.5));
+    var c = mix(vec3f(0.012, 0.011, 0.011), vec3f(0.045, 0.040, 0.036), fine);
+    c = mix(c, vec3f(0.24, 0.23, 0.22), smoothstep(0.56, 0.74, fine) * smoothstep(0.6, 1.0, much) * 0.6);
+    // brown where the heat only just reached
+    (*o).albedo = mix((*o).albedo * mix(vec3f(1.0), vec3f(0.42, 0.30, 0.20), smoothstep(0.0, 0.25, much)), c, k);
+    (*o).rough = mix((*o).rough, 0.88, k); (*o).metal *= 1.0 - k; (*o).f0 = mix((*o).f0, 0.04, k); (*o).mirror *= 1.0 - k;
+    (*o).n = bump(w, (*o).n, 24.0, 0.5 * k * smoothstep(40.0, 6.0, dist));
+    let ember = select(0.0, 1.0, alight) * k * (0.12 + crack) * smoothstep(0.35, 0.65, vnoise(w * 3.0 + 9.0));
+    (*o).glow = (*o).glow * (1.0 - k) + vec3f(3.2, 0.55, 0.06) * ember;
+}
+
 fn sun_at(p: vec3f, n: vec3f, turn: f32) -> f32 {
     let q = env.sun_vp * vec4f(p + n * env.misc.z + normalize(SUN) * env.misc.z, 1.0);
     let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
@@ -797,6 +816,8 @@ fn scatter_gbuffer(s0: ScatterSurface, n0: vec3f) -> GBufferOut {
         else { broken_face(&k, s, n0, dist); }
     }
     if (RUIN > 0.5) { dusted(&k, s, n0); }
+    let burnt = s.sat > 3.99;
+    if (burnt) { charred(&k, s, n0, dist); }
     let n = k.n;
     let p = s.world_pos;
     let turn = 6.2831853 * h3(vec3i(floor(p * 1931.0)));
@@ -860,7 +881,7 @@ fn scatter_gbuffer(s0: ScatterSurface, n0: vec3f) -> GBufferOut {
     let env_spec = mix(mirror, amb * 0.9 + 0.03, blur) * F * mix(open, 1.0, 0.35 * (1.0 - blur));
     var c = k.albedo * (1.0 - k.metal) * (SUN_COL * ndl * sun + amb);
     c += (SUN_COL * spec * sun + env_spec) * k.tint;
-    if (wrecked || s.material == 6u || s.material == 38u || s.material == 30u || s.material == 24u) { c = c + k.glow * (1.0 - F.x); }
+    if (burnt || wrecked || s.material == 6u || s.material == 38u || s.material == 30u || s.material == 24u) { c = c + k.glow * (1.0 - F.x); }
     if (s.material == 23u) { c = c * 0.6 + k.glow; }
     // sun through leaves and grass
     if (s.material == 17u || s.material == 18u || s.material == 27u || s.material == 39u) {

@@ -32,8 +32,8 @@ forest (`examples/isla/land.rs`).
 # fly over it and walk in it: click to look, W A S D, Space and C, Shift, F to walk, 1 to 9 districts
 cargo run --release -p foreplay-tessera-scatter --example isla -- --view window --size 1600x900
 # B goes to the block with the car, E gets in and out: W S A D and Space drive it,
-# G calls our giant, Big Crush, to the house
-# pictures: block (the car drives into the house), giant (it comes to the house), island, valley, midtown, colinas, viejo, medina, cupulas, main_street, jardines, playa
+# G calls our giant, Big Crush, to the house, T holds a torch to it, R builds it up again
+# pictures: block (the car drives into the house), giant (it comes to the house), fire (the house burns), island, valley, midtown, colinas, viejo, medina, cupulas, main_street, jardines, playa
 cargo run --release -p foreplay-tessera-scatter --example isla -- --view valley --size 1920x1080 --samples 2
 ```
 
