@@ -7,6 +7,7 @@ use crate::living::land::{Leg, PlaceId, PlaceKind};
 use crate::living::love::Heart;
 use crate::living::story::EventId;
 use crate::living::trust::Vow;
+use crate::living::ways::{Craving, Injury};
 use bevy_math::Vec2;
 use foreplay_ai::living_routines::Chronotype;
 
@@ -295,6 +296,14 @@ pub enum Act {
     Soup,
     Bar,
     Visit(Id),
+    Wash,
+    Toilet,
+    /// Plays for money at the bar.
+    Cards,
+    /// At the home of this person, with others.
+    Party(Id),
+    /// Keeps the player company.
+    Along(Id),
     /// With somebody, as promised.
     Meet(Id),
     /// Out with the one they love.
@@ -366,6 +375,10 @@ pub enum Why {
     Grieves,
     Idea,
     Promised,
+    Dirty,
+    MustGo,
+    Craves,
+    Invited,
 }
 
 impl Why {
@@ -397,6 +410,10 @@ impl Why {
             Self::TownIsQuiet => "the town is asleep",
             Self::HeardOfWork => "heard they need people",
             Self::InLove => "in love",
+            Self::Dirty => "needs a wash",
+            Self::MustGo => "cannot wait",
+            Self::Craves => "cannot leave it alone",
+            Self::Invited => "invited",
             Self::Promised => "gave their word",
             Self::Grieves => "says goodbye",
             Self::Idea => "cannot let go of an idea",
@@ -547,6 +564,14 @@ impl Trade {
         [0.2, 0.05, 0.45, 0.0, 0.1, 0.15, 0.55, 0.5, 0.25, 0.6][self as usize]
     }
 
+    /// Done with arms and back.
+    pub fn by_hand(self) -> bool {
+        matches!(
+            self,
+            Self::Cook | Self::Mechanic | Self::Hand | Self::Mill | Self::Nurse
+        )
+    }
+
     /// Cents an hour.
     pub fn wage(self) -> i64 {
         [1500, 1300, 2100, 1300, 1700, 1400, 2600, 2400, 2200, 3600][self as usize]
@@ -646,6 +671,15 @@ pub struct Person {
     /// When it last was too much, and when a friend last helped. 0 is never.
     pub broke: Time,
     pub eased: Time,
+    /// Needs a wash, and needs to go, 0 to 1.
+    pub grime: f32,
+    pub urge: f32,
+    /// How easily this person gets hooked, and on what they are (see `Vice`).
+    pub prone: f32,
+    pub cravings: [Craving; 2],
+    pub injuries: Vec<Injury>,
+    /// When they last gave a party.
+    pub hosted: Time,
     /// Wants to see nobody until then.
     pub shut_in: Time,
     /// Routines this person has grown.

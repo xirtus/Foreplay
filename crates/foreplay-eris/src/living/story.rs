@@ -151,6 +151,24 @@ pub enum What {
     Changed,
     /// An old memory came back.
     Relived,
+    /// Cannot do without it any more.
+    Hooked,
+    SworeOff,
+    Relapsed,
+    /// Free of it.
+    CameOff,
+    WonBig,
+    LostBig,
+    Injured,
+    /// It healed as far as it will.
+    Maimed,
+    Invited,
+    Partied,
+    NobodyCame,
+    /// Heard of a party they were not asked to.
+    LeftOut,
+    CameAlong,
+    NoCompany,
 }
 
 impl What {
@@ -211,6 +229,18 @@ impl What {
             Dating | FirstKiss => (0.8, 0.8),
             NotYet => (0.0, -0.4),
             KeptWord => (0.35, 0.35),
+            Hooked => (-0.3, 0.0),
+            SworeOff => (0.2, 0.0),
+            Relapsed => (-0.6, 0.0),
+            CameOff => (0.8, 0.0),
+            WonBig => (0.6, 0.0),
+            LostBig => (-0.6, 0.0),
+            Injured => (-0.6, 0.0),
+            Maimed => (-0.7, 0.0),
+            Partied => (0.6, 0.0),
+            NobodyCame => (-0.8, 0.0),
+            LeftOut => (-0.35, 0.0),
+            CameAlong => (0.3, 0.3),
             BrokeWord => (-0.1, -0.45),
             Jealous => (-0.6, -0.2),
             Apologised => (0.1, 0.3),
@@ -253,7 +283,11 @@ impl What {
             FellInLove | TurnedDown | Dating | MovedIn | Buried => 3.0,
             RentRaised | BoughtToLet | CameToStudy | Graduated | LeftTown | Quit | NotYet => 2.0,
             TookStudio | GaveUp => 3.0,
-            Promised => 0.5,
+            Promised | Invited | NoCompany => 0.5,
+            CameAlong => 1.0,
+            WonBig | LostBig | Partied | LeftOut => 2.0,
+            Injured | Maimed | Hooked | SworeOff | Relapsed | NobodyCame => 3.0,
+            CameOff => 4.0,
             KeptWord => 1.0,
             Relived => 1.5,
             Flirted | Apologised | Comforted => 2.0,
