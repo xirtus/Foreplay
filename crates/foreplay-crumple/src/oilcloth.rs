@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Burlap: a long four-wheel drive wagon of the middle eighties, skinned in aluminium over a
+//! Oilcloth: a long four-wheel drive wagon of the middle eighties, skinned in aluminium over a
 //! tall ladder frame. Round brows over its wheels, a flat black face, a white roof with little
 //! windows in its shoulders, stripes along the doors, and a bare spare wheel on the back.
 
@@ -13,7 +13,7 @@ use crate::works::{bead, beam, bench_seat, glide, smooth_max, steel_wheel, vee_e
 use bevy_math::{Quat, Vec2, Vec3};
 
 pub const CAR: Car = Car {
-    name: "burlap",
+    name: "oilcloth",
     trim: Trim { paint: [0.052, 0.185, 0.158], second: [0.780, 0.770, 0.710], metal: 0.0, seats: [0.230, 0.215, 0.185], carpet: [0.050, 0.052, 0.052] },
     weighs: 1880.0,
     drives: Drives { low: false, top_speed: 37.0, to_sixty: 14.0, grip: 0.78, front_drive: 0.5, redline_rpm: 5200.0, drag_area: 1.70, spring: 44_000.0 },

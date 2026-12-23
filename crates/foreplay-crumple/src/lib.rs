@@ -58,7 +58,7 @@ garage! {
     crinoline
     serge
     loden
-    burlap
+    oilcloth
     ripstop
     chiffon
     lame
