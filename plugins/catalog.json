@@ -1823,7 +1823,7 @@
     "id": "metro",
     "name": "New York subway and city",
     "category": "world",
-    "summary": "Walk a dusk street, go down through the turnstiles, ride a stainless subway train to another station and come up in another street. Car with its whole interior and trucks, tiled mosaic stations, curving tunnel, and a seeded city of granite setts, iron fronts, brick lofts and tenements with stocked shops, going on to the horizon. Whole houses, station and tunnel in every real piece for demolition. Path-traced picture tool.",
+    "summary": "Walk a dusk street, go down through the turnstiles, ride a stainless subway train to another station and come up in another street. Car with its whole interior and trucks, tiled mosaic stations, curving tunnel, and a seeded city of granite setts, iron fronts, brick lofts and tenements with stocked shops, going on to the horizon. Whole houses, station and tunnel in every real piece for demolition. Also a grand mosaic station of about 1904 in its prime, with a domed ticket hall and a train of ornate wooden cars on a loop to ride. Path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-metro",
     "paths": [
@@ -1848,7 +1848,12 @@
       "building",
       "whole",
       "station_whole",
-      "tunnel_whole"
+      "tunnel_whole",
+      "Which",
+      "grand",
+      "grand_whole",
+      "coach",
+      "Bed"
     ],
     "used_by": [],
     "controls": {
@@ -1877,7 +1882,7 @@
       "crates/foreplay-metro/README.md"
     ],
     "repo": "",
-    "notes": "Play: cargo run --release -p foreplay-metro --features play --bin metro (first start builds the level and measures its light, 10 to 30 minutes; --quick for a rough one). Tests: cargo test --release -p foreplay-metro --features play. The street follows any land through Grade::over."
+    "notes": "Play: cargo run --release -p foreplay-metro --features play --bin metro (first start builds the level and measures its light, 10 to 30 minutes; --quick for a rough one; --grand for the old mosaic station and its wooden train). Tests: cargo test --release -p foreplay-metro --features play. The street follows any land through Grade::over."
   },
   {
     "id": "motion-library",
