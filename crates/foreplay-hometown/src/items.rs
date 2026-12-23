@@ -292,6 +292,23 @@ pub fn item_parts(item: &Item) -> Vec<Part> {
             p.b(M::PaintedMetal, WHITE, [-x, -y + 0.02, 0.0], [x, y, h]);
             p.b(M::Glass, BLACK, [-0.17, -y, h * 0.32], [0.17, -y + 0.019, h * 0.32 + 0.34]);
         }
+        I::Dishwasher => {
+            p.b(M::PaintedMetal, GREY, [-x, -y + 0.02, 0.0], [x, y, h - 0.03]);
+            p.b(M::Steel, GREY, [-x, -y, 0.1], [x, -y + 0.019, h - 0.03]);
+            p.b(M::Ceramic, [0.6, 0.58, 0.55], [-x, -y, h - 0.03], [x, y, h]);
+        }
+        I::RangeHood => {
+            p.b(M::Steel, GREY, [-x, -y, 0.0], [x, y, 0.07]);
+            p.b(M::Steel, GREY, [-0.14, y - 0.26, 0.07], [0.14, y, h]);
+        }
+        I::KitchenIsland => {
+            p.b(M::Laminate, WHITE, [-x + 0.03, -y + 0.28, 0.0], [x - 0.03, y - 0.03, h - 0.03]);
+            p.b(M::Ceramic, [0.6, 0.58, 0.55], [-x, -y, h - 0.03], [x, y, h]);
+        }
+        I::Stool => {
+            p.legs(M::Oak, wood, 0.03, h - 0.04, 0.01);
+            p.b(M::Oak, wood, [-x, -y, h - 0.04], [x, y, h]);
+        }
         I::WaterHeater => p.add(M::PaintedMetal, Cylinder, WHITE, [-x, -y, 0.0], [x, y, h]),
         I::ReceptionDesk | I::CashDesk => {
             p.b(M::Laminate, wood, [-x, -y, 0.0], [x, -y + 0.04, h - 0.04]);

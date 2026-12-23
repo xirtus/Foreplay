@@ -1,0 +1,48 @@
+[package]
+name = "foreplay-causeway"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Road surfaces grown from how roads are built and worn: asphalt stone by stone, cracks from a solver, ruts and potholes, concrete pavement, dirt tracks"
+
+[features]
+default = []
+# Draw roads with wgpu, headless: Tessera places the loose pieces, a ray finds the surface.
+render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:bevy_math", "dep:foreplay-tessera-scatter", "foreplay-soil/render"]
+# Wheels throw grit and dust as Iguazu particles.
+iguazu = ["render", "dep:foreplay-iguazu"]
+
+# Lay roads on the land and routes that foreplay-terrain forms.
+terrain = ["render", "dep:foreplay-terrain", "dep:foreplay-ir", "dep:bevy_math"]
+
+[[bin]]
+name = "landshots"
+path = "src/bin/landshots.rs"
+required-features = ["terrain"]
+
+[[bin]]
+name = "roadshots"
+path = "src/bin/roadshots.rs"
+required-features = ["render"]
+
+[dependencies]
+foreplay-lattice = { path = "../foreplay-lattice" }
+foreplay-quarry = { path = "../foreplay-quarry" }
+foreplay-soil = { path = "../foreplay-soil" }
+foreplay-wetness = { path = "../foreplay-wetness" }
+foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter", optional = true }
+foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
+foreplay-terrain = { path = "../foreplay-terrain", optional = true }
+foreplay-ir = { path = "../foreplay-ir", optional = true }
+bevy_math = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+
+[lints]
+workspace = true

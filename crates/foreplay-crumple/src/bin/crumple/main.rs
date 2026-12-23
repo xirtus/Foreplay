@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Build a car, look at it, wreck it, film it.
+//!
+//! ```text
+//! crumple still SKY.hdr OUT.png [--car NAME] [--without PART,PART] [--eye x,y,z --at x,y,z --fov DEG]
+//! crumple parts [--car NAME]
+//! crumple crash [--speed M/S] [--deck FILE.key --weigh KG]      numbers only
+//! crumple film SKY.hdr OUTDIR [--shots assembly,wall,rear,side,roll] [--every N]
+//! ```
+
+mod film;
+mod paint;
+
+use bevy_math::Vec3;
+use foreplay_crumple::rig::Rig;
+use foreplay_crumple::solver::Wall;
+use foreplay_crumple::trace::{Bvh, Camera, Scene, Sky, Studio, develop};
+use foreplay_crumple::{CARS, deck, kit, lab};
+use std::error::Error;
+use std::path::Path;
+
+/// `--name value` pairs after the command.
+#[derive(Debug)]
+pub struct Args(Vec<String>);
+
+impl Args {
+    pub fn text(&self, name: &str) -> Option<&str> {
+        self.0.iter().position(|a| a == name).and_then(|i| self.0.get(i + 1)).map(String::as_str)
+    }
+
+    pub fn number(&self, name: &str, or: f32) -> Result<f32, Box<dyn Error>> {
+        self.text(name).map_or(Ok(or), |s| s.parse().map_err(|_| format!("{name} wants a number, not {s}").into()))
+    }
+
+    fn place(&self, name: &str, or: Vec3) -> Result<Vec3, Box<dyn Error>> {
+        let Some(s) = self.text(name) else { return Ok(or) };
+        let v: Vec<f32> = s.split(',').map(str::parse).collect::<Result<_, _>>()?;
+        let [x, y, z] = v[..] else { return Err(format!("{name} wants x,y,z").into()) };
+        Ok(Vec3::new(x, y, z))
+    }
+
+    /// The `k`th word after the command.
+    pub fn word(&self, k: usize) -> Result<&str, Box<dyn Error>> {
+        self.0.get(k).map(String::as_str).ok_or_else(|| "something is missing; see the top of this file".into())
+    }
+}
+
+pub fn sky(file: &str, turn: f32) -> Result<Sky, Box<dyn Error>> {
+    let img = image::open(file)?.into_rgb32f();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    Ok(Sky::new(w, h, img.pixels().map(|p| Vec3::from(p.0)).collect(), turn, 1.0))
+}
+
+pub fn picture(scene: &Scene, sky: &Sky, cam: &Camera, size: (usize, usize), samples: u32, out: &Path) -> Result<(), Box<dyn Error>> {
+    let bvh = Bvh::new(&scene.tris);
+    let studio = Studio { scene, bvh: &bvh, sky, ground: Some(paint::asphalt()), exposure: 1.0 };
+    let px = studio.shoot_clean(cam, size.0, size.1, samples);
+    image::save_buffer(out, &develop(&px), size.0 as u32, size.1 as u32, image::ColorType::Rgb8)?;
+    Ok(())
+}
+
+pub fn size(a: &Args) -> Result<(usize, usize), Box<dyn Error>> {
+    let (w, h) = a.text("--size").unwrap_or("1280x720").split_once('x').ok_or("--size wants WIDTHxHEIGHT")?;
+    Ok((w.parse()?, h.parse()?))
+}
+
+/// `--car NAME`; the first of them when nothing is said.
+pub fn car(a: &Args) -> Result<kit::Car, Box<dyn Error>> {
+    let want = a.text("--car").unwrap_or(CARS[0].name);
+    CARS.into_iter().find(|c| c.name == want).ok_or_else(|| format!("no car {want}; there are {}", CARS.map(|c| c.name).join(", ")).into())
+}
+
+fn still(a: &Args) -> Result<(), Box<dyn Error>> {
+    let mut scene = Scene::default();
+    let car = car(a)?;
+    for p in (car.make)().0 {
+        if a.text("--without").is_some_and(|w| w.split(',').any(|w| p.name.contains(w))) {
+            continue;
+        }
+        paint::part(&mut scene, &p.mesh.points, &p.mesh.tris, &[], p.finish, &car.trim);
+    }
+    let cam = Camera { eye: a.place("--eye", Vec3::new(3.3, 1.5, 4.2))?, look_at: a.place("--at", Vec3::new(0.0, 0.45, -0.7))?, fov: a.number("--fov", 32.0)?, lens: 0.0 };
+    picture(&scene, &sky(a.word(0)?, a.number("--turn", 0.0)?)?, &cam, size(a)?, a.number("--samples", 24.0)? as u32, Path::new(a.word(1)?))
+}
+
+/// A road and a wall just ahead of the car.
+pub fn stage(items: &[foreplay_crumple::rig::Item]) -> Vec<Wall> {
+    let at = |f: fn(Vec3) -> f32| items.iter().flat_map(|p| &p.mesh.points).map(move |p| f(*p));
+    let (front, low) = (at(|p| p.z).fold(f32::MIN, f32::max), at(|p| p.y).fold(f32::MAX, f32::min));
+    let still = |at: Vec3, normal: Vec3, friction: f32| Wall { at, normal, half: None, velocity: Vec3::ZERO, mass: f32::INFINITY, friction };
+    vec![still(Vec3::Y * (low - 0.001), Vec3::Y, 0.7), still(Vec3::Z * (front + 0.02), Vec3::NEG_Z, 0.4)]
+}
+
+fn crash(a: &Args) -> Result<(), Box<dyn Error>> {
+    let (mut items, fixes) = match a.text("--deck") {
+        Some(d) => lab::ready(&deck::read_deck(std::fs::File::open(d)?)?),
+        None => {
+            let (p, f) = (car(a)?.make)();
+            (p.into_iter().map(Into::into).collect(), f)
+        }
+    };
+    if a.text("--weigh").is_some() {
+        // people, instruments and fluids the drawing leaves out ride on the floor
+        let short = a.number("--weigh", 0.0)? - items.iter().map(|p| p.mass).sum::<f32>();
+        let n = items.iter().filter(|p| p.name.contains("Floor")).count() as f32;
+        for p in items.iter_mut().filter(|p| p.name.contains("Floor")) {
+            p.mass += short / n;
+        }
+    }
+    let walls = stage(&items);
+    let mut r = Rig::new(items, &fixes, walls, Vec3::Z * a.number("--speed", 15.65)?, a.number("--cell", 0.035)?, a.number("--dt", 5.0e-6)?);
+    let e0 = r.crash.energy().moving;
+    println!("{:.0} kg, {} joints, {} triangles", r.crash.mass(), r.joints.len(), r.crash.state().count());
+    let (every, until) = (f64::from(a.number("--every", 0.005)?), f64::from(a.number("--until", 0.1)?));
+    let mut was = r.crash.drift().z;
+    // how far the middle of the car has gone on since it first touched
+    let (mut cabin, mut gone) = (was, 0.0);
+    while r.crash.time < until {
+        r.run(every);
+        let (e, v) = (r.crash.energy(), r.crash.drift().z);
+        let c = r.crash.drift_behind(-1.2).z;
+        gone += 0.5 * (cabin + c) * every;
+        println!("{:5.1} ms  {v:6.2} m/s  {:6.0} kN  cabin {c:6.2} m/s {:5.1} g {gone:.2} m  energy {:.3} (crushed {:.0} kJ)  joints broken {}  torn {}", r.crash.time * 1e3, (was - v) / every * r.crash.mass() * 1e-3, (cabin - c) / every / 9.81, (e.moving + e.crushed + e.rubbed) / e0, e.crushed * 1e-3, r.crash.broken_ties(), r.crash.state().filter(|s| !s.0).count());
+        (was, cabin) = (v, c);
+    }
+    Ok(())
+}
+
+/// What the car is made of, one line a part.
+fn parts(a: &Args) -> Result<(), Box<dyn Error>> {
+    let (mut kg, mut n) = (0.0, 0);
+    for p in (car(a)?.make)().0 {
+        let (lo, hi) = p.mesh.points.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+        let d = hi - lo;
+        println!("{:32} {:6.1} kg {:4.1} mm  {:6} triangles  {:.2} x {:.2} x {:.2} m  middle {:.2}", p.name, p.mass, p.sheet * 1e3, p.mesh.tris.len(), d.x, d.y, d.z, (lo + hi) * 0.5);
+        kg += p.mass;
+        n += 1;
+    }
+    println!("{n} parts, {kg:.0} kg");
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut a: Vec<String> = std::env::args().skip(1).collect();
+    if a.is_empty() {
+        return Err("say still, parts, crash or film".into());
+    }
+    let what = a.remove(0);
+    let a = Args(a);
+    match what.as_str() {
+        "still" => still(&a),
+        "parts" => parts(&a),
+        "crash" => crash(&a),
+        "film" => film::film(&a),
+        w => Err(format!("{w}? say still, parts, crash or film").into()),
+    }
+}

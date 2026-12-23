@@ -29,6 +29,8 @@ use bevy_math::{Mat4, Vec3, Vec4};
 
 pub const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Sunlight caught by the haze, at half size.
+const SHAFTS: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 const IMP: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Draw buckets per archetype: 4 mesh levels + impostor.
 const NB: usize = LEVELS + 1;
@@ -38,17 +40,9 @@ const IMP_SIZE: u32 = IMP_GRID * IMP_CELL;
 const SHADOW_SIZE: u32 = 2048;
 const FRAME_STRIDE: u64 = 768;
 const DRAW_STRIDE: u64 = 256;
-/// Byte offset of the per-frame rock instances in the rock buffer (after
-/// every archetype's near and far mesh; must match `ROCK_INST` in draw.wgsl).
-const ROCK_INST_OFFSET: u64 =
-    crate::rocks::ARCHS as u64 * (crate::rocks::HI_VERTS + crate::rocks::LO_VERTS) as u64 * 32;
-const ROCK_MAX: u32 = 4096;
 
 /// Quads per side of the near-ground detail grid (draw.wgsl DETAIL_N).
 const DETAIL_N: u32 = 192;
-/// Ground-cover clumps per side and vertices per clump (draw.wgsl).
-const COVER_G: u32 = 128;
-const COVER_VERTS: u32 = 84;
 
 /// What every Flora shader starts with: the shared gusts and the common declarations.
 fn common_wgsl() -> String {
@@ -85,6 +79,9 @@ pub struct FrameU {
     pub relief: [f32; 4],
     /// xy how far the air has moved (m), z how gusty it is.
     pub gusts: [f32; 4],
+    /// Haze under the trees: light scattered per metre at the ground, height of that ground (m),
+    /// how fast it thins with height (1/m), how far it reaches (m).
+    pub haze: [f32; 4],
 }
 
 #[repr(C)]
@@ -163,7 +160,9 @@ struct Targets {
     hdr: wgpu::TextureView,
     aux: wgpu::TextureView,
     depth: wgpu::TextureView,
+    shafts: wgpu::TextureView,
     post_bg: wgpu::BindGroup,
+    shafts_bg: wgpu::BindGroup,
 }
 
 struct Pipes {
@@ -173,16 +172,12 @@ struct Pipes {
     terrain: wgpu::RenderPipeline,
     sky: wgpu::RenderPipeline,
     particles: wgpu::RenderPipeline,
-    cover: wgpu::RenderPipeline,
-    cover_shadow: wgpu::RenderPipeline,
     leaf_shadow: wgpu::RenderPipeline,
     bark_shadow: wgpu::RenderPipeline,
     imp_shadow: wgpu::RenderPipeline,
     terrain_shadow: wgpu::RenderPipeline,
     terrain_detail: wgpu::RenderPipeline,
     terrain_detail_shadow: wgpu::RenderPipeline,
-    rock: wgpu::RenderPipeline,
-    rock_shadow: wgpu::RenderPipeline,
     leaf_bake: wgpu::RenderPipeline,
     bark_bake: wgpu::RenderPipeline,
     cull: wgpu::ComputePipeline,
@@ -260,6 +255,7 @@ pub struct FloraRenderer {
     pipes: Pipes,
     post_pipe: wgpu::RenderPipeline,
     post_bgl: wgpu::BindGroupLayout,
+    shafts_pipe: wgpu::RenderPipeline,
     bgl0: wgpu::BindGroupLayout,
     bg1: wgpu::BindGroup,
     bg2_main: wgpu::BindGroup,
@@ -276,14 +272,16 @@ pub struct FloraRenderer {
     shadow_layers: [wgpu::TextureView; 2],
     canopy: wgpu::Texture,
     canopy_n: u32,
+    /// The same cover on the CPU, 0..1.
+    canopy_cpu: Vec<f32>,
     targets: Option<Targets>,
     terrain_n: u32,
     terrain_size: f32,
     frame_index: u32,
-    rocks: Vec<crate::rocks::Rock>,
-    rock_buf: wgpu::Buffer,
-    /// This frame's rock instances: (near, total).
-    rock_n: (u32, u32),
+    shared_light: crate::floor::SharedLight,
+    stones: crate::stones::Stones,
+    /// Moss, ferns, grass and fallen leaves around the eye.
+    floor: crate::floor::Floor,
 }
 
 impl std::fmt::Debug for FloraRenderer {
@@ -754,7 +752,6 @@ impl FloraRenderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
-                storage_entry(16, wgpu::ShaderStages::VERTEX, true),
             ],
         });
         let bgl2 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -821,20 +818,11 @@ impl FloraRenderer {
                 },
                 tex_entry(1, fnf, d2),
                 tex_entry(2, fnf, d2),
+                tex_entry(3, fnf, d2),
             ],
         });
 
         let (scans, relief) = crate::materials::upload(&device, &queue);
-        // rock archetype meshes, then room for this frame's instances
-        let rock_verts = crate::rocks::archetype_vertices(forest.cfg.seed);
-        debug_assert_eq!(rock_verts.len() as u64 * 32, ROCK_INST_OFFSET);
-        let rock_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("rocks"),
-            size: ROCK_INST_OFFSET + ROCK_MAX as u64 * 32,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        queue.write_buffer(&rock_buf, 0, bytemuck::cast_slice(&rock_verts));
         let scans_view = scans.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(d2a),
             ..Default::default()
@@ -919,10 +907,6 @@ impl FloraRenderer {
                     wgpu::BindGroupEntry {
                         binding: 15,
                         resource: wgpu::BindingResource::Sampler(&tile),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 16,
-                        resource: rock_buf.as_entire_binding(),
                     },
                 ],
             })
@@ -1075,7 +1059,7 @@ impl FloraRenderer {
                 source: wgpu::ShaderSource::Wgsl(format!("{common}\n{src}").into()),
             })
         };
-        let draw_m = module("flora draw", include_str!("shaders/draw.wgsl"));
+        let draw_m = module("flora draw", concat!(include_str!("shaders/draw.wgsl"), "\n", include_str!("shaders/light.wgsl")));
         let cull_m = module("flora cull", include_str!("shaders/cull.wgsl"));
         let post_m = module("flora post", include_str!("shaders/post.wgsl"));
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1090,7 +1074,7 @@ impl FloraRenderer {
         });
         let post_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("flora post"),
-            bind_group_layouts: &[Some(&post_bgl)],
+            bind_group_layouts: &[Some(&post_bgl), Some(&bgl2)],
             immediate_size: 0,
         });
         let samples = quality.msaa.max(1);
@@ -1297,24 +1281,6 @@ impl FloraRenderer {
                 false,
                 true,
             ),
-            cover: mk(
-                "cover",
-                "vs_cover",
-                Some("fs_leaf"),
-                Kind::Main,
-                None,
-                true,
-                false,
-            ),
-            cover_shadow: mk(
-                "cover shadow",
-                "vs_cover",
-                Some("fs_leaf_shadow"),
-                Kind::Shadow,
-                None,
-                false,
-                false,
-            ),
             leaf_shadow: mk(
                 "leaf shadow",
                 "vs_leaf",
@@ -1360,24 +1326,6 @@ impl FloraRenderer {
                 false,
                 false,
             ),
-            rock: mk(
-                "rock",
-                "vs_rock",
-                Some("fs_rock"),
-                Kind::Main,
-                back,
-                false,
-                false,
-            ),
-            rock_shadow: mk(
-                "rock shadow",
-                "vs_rock_shadow",
-                None,
-                Kind::Shadow,
-                None,
-                false,
-                false,
-            ),
             leaf_bake: mk(
                 "leaf bake",
                 "vs_leaf",
@@ -1413,8 +1361,8 @@ impl FloraRenderer {
                 cache: None,
             }),
         };
-        let post_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("post"),
+        let mk_post = |entry: &str, format: wgpu::TextureFormat| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(entry),
             layout: Some(&post_layout),
             vertex: wgpu::VertexState {
                 module: &post_m,
@@ -1424,9 +1372,9 @@ impl FloraRenderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &post_m,
-                entry_point: Some("fs_post"),
+                entry_point: Some(entry),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: output_format,
+                    format,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -1438,7 +1386,29 @@ impl FloraRenderer {
             multiview_mask: None,
             cache: None,
         });
+        let post_pipe = mk_post("fs_post", output_format);
+        let shafts_pipe = mk_post("fs_shafts", SHAFTS);
 
+        let shared_light = crate::floor::SharedLight::new(
+            &device,
+            &[HDR, HDR],
+            samples,
+            &crate::floor::LightViews {
+                frame: &views[0].frame,
+                frame_size: std::mem::size_of::<FrameU>() as u64,
+                canopy: &canopy_view,
+                canopy_sampler: &lin,
+                shadow: &shadow_arr,
+                shadow_sampler: &cmp,
+            },
+        );
+        let t0 = std::time::Instant::now();
+        let shapes = crate::stones::Shapes::quarry();
+        eprintln!("[flora] rocks quarried in {:.1?}", t0.elapsed());
+        let stones = crate::stones::Stones::new(&device, &shapes, &forest.rocks, &shared_light)
+            .expect("the rocks' shaders and pipelines");
+        let floor = crate::floor::Floor::new(&device, &queue, &shared_light, shapes.perches)
+            .expect("the floor's shaders and pipelines");
         let mut r = Self {
             device,
             queue,
@@ -1450,6 +1420,7 @@ impl FloraRenderer {
             output_format,
             pipes,
             post_pipe,
+            shafts_pipe,
             post_bgl,
             bgl0,
             bg1,
@@ -1467,13 +1438,14 @@ impl FloraRenderer {
             shadow_layers,
             canopy,
             canopy_n,
+            canopy_cpu: Vec::new(),
             targets: None,
             terrain_n: tn,
             terrain_size: forest.terrain.size,
             frame_index: 0,
-            rocks: forest.rocks.clone(),
-            rock_buf,
-            rock_n: (0, 0),
+            shared_light,
+            stones,
+            floor,
         };
         r.upload_forest(forest);
         let t0 = std::time::Instant::now();
@@ -1521,6 +1493,9 @@ impl FloraRenderer {
                 }
             }
         }
+        for c in &mut cover {
+            *c = c.min(1.0);
+        }
         let bytes: Vec<u8> = cover.iter().map(|c| (c.min(1.0) * 255.0) as u8).collect();
         self.queue.write_texture(
             self.canopy.as_image_copy(),
@@ -1536,6 +1511,25 @@ impl FloraRenderer {
                 depth_or_array_layers: 1,
             },
         );
+        self.floor.set_forest(forest, &cover, n);
+        self.canopy_cpu = cover;
+    }
+
+    /// How closed the canopy is around a place, 0 in the open to 1 in dense forest.
+    fn canopy_near(&self, p: Vec3) -> f32 {
+        let n = self.canopy_n as i32;
+        let cell = self.terrain_size / self.canopy_n as f32;
+        let at = |v: f32| ((v + self.terrain_size * 0.5) / cell) as i32;
+        let (cx, cz) = (at(p.x), at(p.z));
+        let reach = (24.0 / cell).ceil() as i32;
+        let (mut sum, mut count) = (0.0, 0.0);
+        for z in (cz - reach).max(0)..=(cz + reach).min(n - 1) {
+            for x in (cx - reach).max(0)..=(cx + reach).min(n - 1) {
+                sum += self.canopy_cpu[(z * n + x) as usize];
+                count += 1.0;
+            }
+        }
+        (sum / f32::max(count, 1.0) * 2.0).min(1.0)
     }
 
     /// Update the CausalField environmental sample driving drought/wet/burn/char/snow shader responses.
@@ -1568,6 +1562,7 @@ impl FloraRenderer {
             fog: light.fog_col.extend(light.fog_density).to_array(),
             wind: light.wind,
             gusts: light.gusts,
+            haze: [light.haze, 0.0, 1.0 / 14.0, 90.0],
             season: light.season,
             weather: light.weather,
             lod: [
@@ -1879,7 +1874,25 @@ impl FloraRenderer {
         let hdr = tex("hdr", HDR, 1, rt);
         let aux = tex("aux", HDR, 1, rt);
         let depth = tex("depth", DEPTH, samples, ra);
-        let post_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let shafts = self
+            .device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("shafts"),
+                size: wgpu::Extent3d {
+                    width: w.div_ceil(2),
+                    height: h.div_ceil(2),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: SHAFTS,
+                usage: rt,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        // the shafts pass writes the shafts, so it reads the picture in their place
+        let mk_bg = |third: &wgpu::TextureView| self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("post"),
             layout: &self.post_bgl,
             entries: &[
@@ -1899,8 +1912,13 @@ impl FloraRenderer {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&aux),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(third),
+                },
             ],
         });
+        let (post_bg, shafts_bg) = (mk_bg(&shafts), mk_bg(&hdr));
         self.targets = Some(Targets {
             w,
             h,
@@ -1910,7 +1928,9 @@ impl FloraRenderer {
             hdr,
             aux,
             depth,
+            shafts,
             post_bg,
+            shafts_bg,
         });
     }
 
@@ -1967,7 +1987,11 @@ impl FloraRenderer {
             1.0 / view.width as f32,
             1.0 / view.height as f32,
         ];
-        fu.shadow_dir = sun.extend(0.0).to_array();
+        // from high above there is no floor to see
+        let floor = show.trees && view.above_ground < 45.0;
+        fu.shadow_dir = sun.extend(if floor { crate::floor::FERN_NEAR } else { 0.0 }).to_array();
+        fu.haze[0] *= self.canopy_near(view.pos);
+        fu.haze[1] = view.pos.y - view.above_ground;
         let main = fu;
         let mut sh0 = fu;
         sh0.view_proj = m4(s0);
@@ -1983,13 +2007,19 @@ impl FloraRenderer {
                 .write_buffer(&self.views[k].frame, 0, bytemuck::bytes_of(f));
         }
 
-        let (rock_inst, rock_near) = crate::rocks::select(&self.rocks, view.pos, ROCK_MAX as usize);
-        self.queue.write_buffer(
-            &self.rock_buf,
-            ROCK_INST_OFFSET,
-            bytemuck::cast_slice(&rock_inst),
-        );
-        self.rock_n = (rock_near, rock_inst.len() as u32);
+        // trees, shrubs and rocks near the eye stand on the banks that are drawn there
+        let eye = view.pos.to_array();
+        let moves = self.floor.raise(eye);
+        if !moves.is_empty() {
+            let floor = &self.floor;
+            self.stones.raise(&self.queue, eye, |x, z, r| floor.relief_under(eye, [x, z], r));
+        }
+        for (id, y) in moves {
+            let at = u64::from(id) * std::mem::size_of::<Instance>() as u64 + 4;
+            if (id as usize) < self.tree_cap {
+                self.queue.write_buffer(&self.trees, at, bytemuck::bytes_of(&y));
+            }
+        }
         let mut enc = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -2017,6 +2047,17 @@ impl FloraRenderer {
                 cp.set_pipeline(&self.pipes.finalize);
                 cp.dispatch_workgroups((self.n_buckets as u32).div_ceil(64), 1, 1);
             }
+        }
+        let camera = foreplay_tessera_scatter::ScatterCamera {
+            view_proj: vp.to_cols_array_2d(),
+            position: eye,
+            proj_scale: px_per,
+        };
+        let suns = [s0, s1].map(|s| s.to_cols_array_2d());
+        self.stones.encode_cull(&self.queue, &mut enc, &camera, suns);
+        if floor {
+            self.floor.update(&self.device, &self.queue, eye, light);
+            self.floor.encode_cull(&self.queue, &mut enc, &camera, s0);
         }
         let n_arch = self.archs.len();
         // ---- shadow cascades
@@ -2048,8 +2089,6 @@ impl FloraRenderer {
                     &self.pipes.imp_shadow,
                 );
             }
-            rp.set_bind_group(3, &self.bg3, &[0]);
-            self.draw_rocks(&mut rp, &self.pipes.rock_shadow);
             if c == 1 {
                 rp.set_bind_group(3, &self.bg3, &[0]);
                 rp.set_pipeline(&self.pipes.terrain_shadow);
@@ -2057,10 +2096,9 @@ impl FloraRenderer {
                 rp.set_pipeline(&self.pipes.terrain_detail_shadow);
                 rp.draw(0..DETAIL_N * DETAIL_N * 6, 0..1);
             }
-            if c == 0 && show.trees {
-                rp.set_bind_group(3, &self.bg3, &[0]);
-                rp.set_pipeline(&self.pipes.cover_shadow);
-                rp.draw(0..COVER_VERTS, 0..COVER_G * COVER_G);
+            self.stones.draw_shadow(&mut rp, c as u32);
+            if c == 0 && floor {
+                self.floor.draw_shadow(&mut rp);
             }
         }
         // ---- main
@@ -2130,11 +2168,14 @@ impl FloraRenderer {
             rp.draw(0..(self.terrain_n - 1) * (self.terrain_n - 1) * 6, 0..1);
             rp.set_pipeline(&self.pipes.terrain_detail);
             rp.draw(0..DETAIL_N * DETAIL_N * 6, 0..1);
-            self.draw_rocks(&mut rp, &self.pipes.rock);
-            if show.trees {
-                rp.set_pipeline(&self.pipes.cover);
-                rp.draw(0..COVER_VERTS, 0..COVER_G * COVER_G);
+            self.stones.draw(&mut rp, &self.shared_light);
+            if floor {
+                self.floor.draw(&mut rp, &self.shared_light);
             }
+            rp.set_bind_group(0, &v.bg0, &[0]);
+            rp.set_bind_group(1, &self.bg1, &[]);
+            rp.set_bind_group(2, &self.bg2_main, &[]);
+            rp.set_bind_group(3, &self.bg3, &[0]);
             rp.set_pipeline(&self.pipes.sky);
             rp.draw(0..3, 0..1);
             // weather particles
@@ -2156,11 +2197,14 @@ impl FloraRenderer {
                 }
             }
         }
-        {
+        for (label, view, pipe, bg) in [
+            ("shafts", &t.shafts, &self.shafts_pipe, &t.shafts_bg),
+            ("post", target, &self.post_pipe, &t.post_bg),
+        ] {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("post"),
+                label: Some(label),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
+                    view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -2171,23 +2215,12 @@ impl FloraRenderer {
                 depth_stencil_attachment: None,
                 ..Default::default()
             });
-            rp.set_pipeline(&self.post_pipe);
-            rp.set_bind_group(0, &t.post_bg, &[0]);
+            rp.set_pipeline(pipe);
+            rp.set_bind_group(0, bg, &[0]);
+            rp.set_bind_group(1, &self.bg2_main, &[]);
             rp.draw(0..3, 0..1);
         }
         self.queue.submit([enc.finish()]);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn draw_rocks(&self, rp: &mut wgpu::RenderPass<'_>, pipe: &wgpu::RenderPipeline) {
-        let (near, all) = self.rock_n;
-        rp.set_pipeline(pipe);
-        if near > 0 {
-            rp.draw(0..crate::rocks::HI_VERTS, 0..near);
-        }
-        if all > near {
-            rp.draw(0..crate::rocks::LO_VERTS, near..all);
-        }
     }
 
     fn draw_trees(
@@ -2372,7 +2405,7 @@ mod tests {
         let common = common_wgsl();
         for (name, src) in [
             ("cull", include_str!("shaders/cull.wgsl")),
-            ("draw", include_str!("shaders/draw.wgsl")),
+            ("draw", concat!(include_str!("shaders/draw.wgsl"), "\n", include_str!("shaders/light.wgsl"))),
             ("post", include_str!("shaders/post.wgsl")),
             ("splat", include_str!("shaders/splat.wgsl")),
         ] {

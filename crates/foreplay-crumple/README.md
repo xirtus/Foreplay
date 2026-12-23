@@ -1,0 +1,60 @@
+# foreplay-crumple
+
+Cars made of their real parts, that fold, tear and come apart because of how their metal is made,
+not because somebody drew a dented version.
+
+| Car | What it is | Parts | Weight |
+|---|---|---|---|
+| Sateen | low two-seat open sports car, early sixties, tube frame in the nose | about 175 | 1.1 t |
+| Brocade | long four-door saloon, middle sixties, doors that open away from each other | about 215 | 2.3 t |
+| Corduroy | short-bed four-wheel-drive pickup, early eighties, ladder frame, two solid axles | about 220 | 2.2 t |
+
+They are our own designs in the manner of their time. No badges, no names, no maker's drawings.
+
+## How a car is made
+
+A car is a Rust file (`roadster.rs`, `brocade.rs`, `corduroy.rs`). It draws a skin from a table of
+rows, cuts the shut lines, folds the edges, and puts everything else inside. A `kit::Bench` keeps
+each part with its finish, its sheet thickness, its weight and its role in a crash:
+
+- `sheet`: folds and tears. `caged`: the same, but something plainer does the crashing.
+- `lump`: solid, such as an engine. `inner`: part of a lump that touches nothing.
+- `rides`: goes wherever another part goes.
+- `weld` and `bolt`: what holds two parts, and how many newtons that takes to break.
+
+A `~` in a name makes the part twice, left and right. `works.rs` holds what cars share: a vee-eight,
+bench seats, steering, bumper blades, box beams, the shape of a cabin.
+
+## How it crashes
+
+`solver.rs` is an explicit shell solver: membrane stress with yield, hardening and strain rate,
+bending at every fold with its own plastic hinge, contact between all sheets, welds and bolts that
+let go at their strength, glass that crazes or bursts. `coarse.rs` makes a plainer copy of each part
+for the solver and carries the drawn part along. `rig.rs` puts a car together and gives it back
+bent, with crumbs of glass and with folds marked where paint would crack.
+
+Checked against theory in the tests: a strip pulls with its yield stress, a square tube folds with
+the known mean force, a spinning body neither gains nor loses. Checked against published crash
+tests of cars like them, at 56 km/h into a wall:
+
+| Car | Nose lost | Real | Cabin peak | Real |
+|---|---|---|---|---|
+| Brocade | 0.82 m | 0.72 m | 27 g | 27 to 33 g |
+| Corduroy | 0.73 m | 0.75 m | 33 g | 27 g |
+
+It is not real time. A tenth of a second of crash takes a few minutes on four cores. It is the
+reference a quicker model is fitted to.
+
+## Pictures and films
+
+`trace.rs` is a small path tracer on the processor. SKY is any equirectangular `.hdr`.
+
+```sh
+cargo run --release -p foreplay-crumple --features render -- still SKY car.png --car corduroy
+cargo run --release -p foreplay-crumple --features render -- parts --car brocade
+cargo run --release -p foreplay-crumple --features render -- crash --car brocade --until 0.12
+cargo run --release -p foreplay-crumple --features render -- film SKY frames --shots assembly,wall,rear,side,roll
+```
+
+`crash --deck FILE` reads a crash-laboratory keyword deck you have downloaded yourself (`deck.rs`,
+`lab.rs`). None is included here.

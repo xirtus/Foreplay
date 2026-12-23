@@ -256,6 +256,47 @@
     "notes": ""
   },
   {
+    "id": "causeway-roads",
+    "name": "Causeway road surfaces: asphalt, pavement and dirt, stone by stone",
+    "category": "terrain",
+    "summary": "Roads grown from how they are built and worn. Traffic load polishes, ruts and tires the road; a spring-net solver runs cold cracks, alligator cracks and mud plates; loose pieces leave potholes; wheels sweep loose stone into berms; rain fills the low places. road_skin (WGSL) gives height, colour and roughness of single stones, bitumen, worn paint, sealed cracks, broomed concrete and tyre prints with no repeating tile. Tessera draws the loose stones, grass and leaves; an Iguazu wheel digs, throws the road's own stones and raises dust with a closed count. Road::contact gives a tyre height, slope, water, looseness and grip. Land lays a gravel road or a BMX trail on hills and routes that TerrainForge formed, with puddles where the land holds them; bank cuts the rock of a road cut as one volume in the hill, with beds, joints, ledges and overhangs.",
+    "status": "experimental",
+    "crate": "foreplay-causeway",
+    "paths": [
+      "crates/foreplay-causeway"
+    ],
+    "entry": [
+      "Road",
+      "Build",
+      "Net",
+      "ROAD_SURFACE_WGSL",
+      "render::Renderer",
+      "wheel::Spray",
+      "land::Land",
+      "bank::banks"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "wetness",
+      "tessera-scatter",
+      "iguazu",
+      "foreplay-soil"
+    ],
+    "tags": [
+      "sandbox",
+      "terrain",
+      "road",
+      "vehicles"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-causeway/README.md"
+    ],
+    "repo": "",
+    "notes": "Pictures: cargo run --release -p foreplay-causeway --features iguazu --bin roadshots -- DIR (--only NAME, --size WxH, --samples N, --ground N). Tests: cargo test --release -p foreplay-causeway --features iguazu. On TerrainForge's hills: --features terrain --bin landshots."
+  },
+  {
     "id": "combat",
     "name": "Combat: guns, blade, enemies",
     "category": "gameplay",
@@ -293,6 +334,41 @@
     "docs": [],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "crumple",
+    "name": "Cars made of real parts that crumple",
+    "category": "physics",
+    "summary": "Three whole cars (open sports car, long four-door, four-wheel-drive pickup), each a couple of hundred real parts with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
+    "status": "experimental",
+    "crate": "foreplay-crumple",
+    "paths": [
+      "crates/foreplay-crumple"
+    ],
+    "entry": [
+      "CARS",
+      "Car",
+      "Rig",
+      "Crash",
+      "Mesh",
+      "Scene"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "vehicles"
+    ],
+    "tags": [
+      "sandbox",
+      "vehicles",
+      "destruction"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-crumple/README.md"
+    ],
+    "repo": "",
+    "notes": "Not real time: it is the reference that the drivable cars in `vehicles` are to be fitted to. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
   },
   {
     "id": "destruction",
@@ -950,6 +1026,43 @@
     "notes": "Model files are local-only (assets-local/suprasurfer, scripts/fetch_suprasurfer_assets.sh); without them a procedural hero is used. Persona will replace both."
   },
   {
+    "id": "homestead",
+    "name": "Homestead (whole suburban houses, inside and out)",
+    "category": "world",
+    "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, furnished rooms, turned stairs with a scroll handrail, kitchens, brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
+    "status": "experimental",
+    "crate": "foreplay-homestead",
+    "paths": [
+      "crates/foreplay-homestead"
+    ],
+    "entry": [
+      "HouseBrief",
+      "house",
+      "dress",
+      "HouseMesh",
+      "Frames"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "hometown",
+      "polyamour",
+      "matsynth"
+    ],
+    "tags": [
+      "buildings",
+      "procedural",
+      "interiors",
+      "furniture"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-homestead/README.md"
+    ],
+    "repo": "",
+    "notes": "Pictures: cargo run --release -p foreplay-homestead --example house_pictures -- OUT_DIR corner,living,cut --street --size 1200x750 --spp 24. Units: metres, Z up, ground at 0. PlantSpots are left for Flora; the example shows how to fill them. A furnished house is about 70,000 pieces and 6 million triangles at full detail."
+  },
+  {
     "id": "hometown",
     "name": "Hometown (smashable buildings made of real parts)",
     "category": "world",
@@ -1188,6 +1301,49 @@
     ],
     "repo": "",
     "notes": "Moves the player on foot in any direction (side steps, backing up, turning on the spot, jumps and landings included), and the persona-people passers-by. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
+  },
+  {
+    "id": "living-skin",
+    "name": "Living skin (sliding, folds, sweat, flush, veins, cold)",
+    "category": "character",
+    "summary": "Skin that glides over the body and folds where it is squeezed, on a body that reacts: run and the heart and breath climb, the face flushes, sweat beads, veins stand out, then it all recovers; cold brings pale skin, goosebumps and shivering; fear and embarrassment show too. A separate dial for every reaction.",
+    "status": "experimental",
+    "crate": "foreplay-skin",
+    "paths": [
+      "crates/foreplay-skin",
+      "crates/foreplay-people/src/living.rs",
+      "crates/foreplay-people/src/skin_veins.rs"
+    ],
+    "entry": [
+      "LivingSkin",
+      "SkinControls",
+      "Vitals",
+      "Drive",
+      "Surroundings",
+      "SkinSlide",
+      "Wrinkles",
+      "look::beads",
+      "VeinMap",
+      "PhysiologicalSkinState::from_vitals"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "persona-people"
+    ],
+    "tags": [
+      "sandbox",
+      "character",
+      "persona",
+      "people",
+      "skin"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/people/living-skin.md"
+    ],
+    "repo": "",
+    "notes": "Body numbers alone: cargo run --release -p foreplay-skin --example vitals_log. Pictures and film frames: cargo run --release -p foreplay-persona --example persona_living_skin -- OUT a:build=Statue,run=15,speed=3.8,at=thoracic_4,tall=0.7. The CPU studio draws every reaction; the game's GPU skin shader so far takes only pulse, sweat and blush through PhysiologicalSkinState::from_vitals."
   },
   {
     "id": "mass-city",
@@ -1526,7 +1682,7 @@
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",
-    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), and painted everyday clothes. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, and painted everyday clothes. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
     "status": "experimental",
     "crate": "foreplay-people",
     "paths": [
@@ -1549,7 +1705,11 @@
       "ScanFaces",
       "ScanFeature",
       "SCAN_CAST",
-      "ScanExpression"
+      "ScanExpression",
+      "BodyShape",
+      "BodyArea",
+      "BODY_TYPES",
+      "body_type"
     ],
     "used_by": [
       "foreplay-showcase"
@@ -2164,7 +2324,7 @@
     "id": "terrain",
     "name": "Terrain generation",
     "category": "world",
-    "summary": "TerrainForge: terrain graph with Merkle-cached nodes, mountain synthesis, tilted rock layers that shape cliffs, valleys and rubble, roads and BMX trails that cut the land and turn its water, ground colour and plant cover, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
+    "summary": "TerrainForge: terrain graph with Merkle-cached nodes, mountain synthesis, tilted rock layers that shape cliffs, valleys and rubble, roads and BMX trails that cut the land and turn its water, rough dirt roads, dirt jumps, and a network of tracks, bike trails, animal trails and goat climbs that the land finds itself, ground colour and plant cover, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
     "status": "shipping",
     "crate": "foreplay-terrain",
     "paths": [
@@ -2176,6 +2336,7 @@
       "synthesize_mountain",
       "carve_bedrock",
       "carve_with_routes",
+      "PathNetwork",
       "Bedrock",
       "paint_ground",
       "route_road_anisotropic",

@@ -5,7 +5,7 @@
 //! `flora_forest --capture DIR [--views floor,vista,...]` renders stills
 //! headless. Options: `--seed N --trees N --understory N --width W --height H
 //! --season PHASE --hour H --rain R --snow --years N --msaa N
-//! --wind STRENGTH --frames N` (with several frames each view is filmed, 15 a second).
+//! --haze AMOUNT --wind STRENGTH --frames N` (with several frames each view is filmed, 15 a second).
 
 use foreplay_flora::env::Env;
 use foreplay_flora::render::{FloraRenderer, Quality, Show, View};
@@ -25,6 +25,7 @@ struct Args {
     season: Option<f32>,
     hour: Option<f32>,
     rain: Option<f32>,
+    haze: Option<f32>,
     wind: Option<f32>,
     frames: u32,
     snow: bool,
@@ -50,6 +51,7 @@ fn parse() -> Args {
             "--season" => a.season = next(i).parse().ok(),
             "--hour" => a.hour = next(i).parse().ok(),
             "--rain" => a.rain = next(i).parse().ok(),
+            "--haze" => a.haze = next(i).parse().ok(),
             "--wind" => a.wind = next(i).parse().ok(),
             "--frames" => a.frames = next(i).parse().unwrap_or(1).max(1),
             "--years" => a.years = next(i).parse().unwrap_or(0.0),
@@ -132,6 +134,9 @@ fn main() {
         env.snow_pack = 0.9;
     }
     env.time = 12.0;
+    if let Some(h) = args.haze {
+        env.haze = h;
+    }
     if let Some(w) = args.wind {
         env.wind = w;
     }

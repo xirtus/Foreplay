@@ -3,8 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The house cast: ready people with fixed faces, hair and colours, in named
-//! sets ([`CAST_SETS`]): "cavepeople" (soft, light-hearted) and "first real"
-//! (the first true-to-life generation).
+//! sets ([`CAST_SETS`]): "cavepeople" (soft, light-hearted), "first real"
+//! and "real" (the first true-to-life generations), "eighth wave", and
+//! "lifelike" (scanned heads, the closest to real people).
 //!
 //! Each [`CastMember`] is a set of [`FaceSculpt`] sliders over the shared base
 //! head, so a game can ask for "Rosa" by name and always get the same face:
@@ -15,10 +16,12 @@
 //! assert!(rosa.height_m > 1.5);
 //! ```
 
-use crate::face_form::{FormMix, average_head};
+use crate::face_form::{FaceForm, FormMix, average_head};
+use crate::face_lifelike::{EIGHTH_WAVE, LIFELIKE, ScanForm};
 use crate::face_sculpt::FaceSculpt;
 use crate::face_space::{BrowShape, FaceParams, IrisColour, face_preset};
-use crate::people_bridge::{FACE_LOOKS, FaceLook, sculpt_face};
+use crate::lid_shape::EyeShape;
+use crate::people_bridge::{FACE_LOOKS, FaceLook, sculpt_face, shape_eyes};
 use crate::scalp_hair::HairStyle;
 use bevy_math::Vec3;
 use foreplay_people::{Hair, Person, PersonError, PersonRecipe};
@@ -68,6 +71,10 @@ pub enum Shape {
         /// 0 none .. 1 all.
         heritage: f32,
     },
+    /// One of the eighth wave's own forms ([`crate::face_lifelike`]).
+    Own(&'static FaceForm),
+    /// A scanned head under the sliders ([`crate::face_lifelike`]).
+    Scan(&'static ScanForm),
     /// As `Form`, between the second-generation forms.
     Real {
         /// 0 first form .. 1 second form.
@@ -100,6 +107,10 @@ pub struct Groom {
     pub bare: f32,
     /// Their own brow shape and clustered lashes, or the shared ones.
     pub brow_shape: Option<BrowShape>,
+    /// Shading of the thin skin around the eyes, 0 .. 1.
+    pub eye_shade: f32,
+    /// The eye opening's outline.
+    pub eyes: EyeShape,
 }
 
 /// The "cavepeople" keep the plain finish.
@@ -114,6 +125,8 @@ const PLAIN: Groom = Groom {
     age: 28.0,
     bare: 0.0,
     brow_shape: None,
+    eye_shade: 0.0,
+    eyes: EyeShape::Round,
 };
 
 /// Women: slim nose, mouth, jaw and neck.
@@ -714,7 +727,7 @@ pub const FIRST_REAL: [CastMember; 12] = [
 ];
 
 /// Natural finish for the second generation; everyone adds their own brows.
-const BARE: Groom = Groom {
+pub(crate) const BARE: Groom = Groom {
     brows: 1.0,
     flush: 0.8,
     freckles: 0.2,
@@ -722,11 +735,19 @@ const BARE: Groom = Groom {
     lids: 0.2,
     age: 27.0,
     bare: 1.0,
+    eye_shade: 0.75,
+    eyes: EyeShape::Almond,
     ..PLAIN
 };
 
+/// [`BARE`] for men: a flatter, calmer opening.
+pub(crate) const BARE_MAN: Groom = Groom {
+    eyes: EyeShape::Level,
+    ..BARE
+};
+
 /// Brows from height, arch, drop, thickness and density.
-const fn brows(
+pub(crate) const fn brows(
     height: f32,
     arch: f32,
     drop: f32,
@@ -744,7 +765,7 @@ const fn brows(
 
 /// The "real" set: the second true-to-life generation, each with their own
 /// features, brows and make-up.
-pub const REAL: [CastMember; 8] = [
+pub const REAL: [CastMember; 9] = [
     CastMember {
         name: "Nova",
         man: false,
@@ -764,7 +785,7 @@ pub const REAL: [CastMember; 8] = [
         groom: Groom {
             lips: 0.55,
             bare: 0.35,
-            brow_shape: brows(0.9, 0.5, 0.12, 0.95, 0.85),
+            brow_shape: brows(1.40, 0.38, 0.12, 0.95, 0.85),
             ..BARE
         },
     },
@@ -795,7 +816,7 @@ pub const REAL: [CastMember; 8] = [
             lips: 0.25,
             bare: 0.7,
             freckles: 0.9,
-            brow_shape: brows(1.0, 0.4, 0.2, 0.7, 0.6),
+            brow_shape: brows(1.50, 0.30, 0.2, 0.7, 0.6),
             ..BARE
         },
     },
@@ -831,7 +852,7 @@ pub const REAL: [CastMember; 8] = [
             lips: 0.4,
             bare: 0.5,
             freckles: 0.1,
-            brow_shape: brows(0.95, 0.4, 0.35, 0.65, 0.9),
+            brow_shape: brows(1.45, 0.30, 0.35, 0.65, 0.9),
             ..BARE
         },
     },
@@ -868,7 +889,45 @@ pub const REAL: [CastMember; 8] = [
             lips: 0.35,
             bare: 0.6,
             freckles: 0.0,
-            brow_shape: brows(1.05, 0.2, 0.2, 0.6, 0.75),
+            brow_shape: brows(1.55, 0.15, 0.2, 0.6, 0.75),
+            ..BARE
+        },
+    },
+    // A soft, narrow chin under a full lower lip, and a slim jaw.
+    CastMember {
+        name: "Juno",
+        man: false,
+        base: 0,
+        shape: Shape::Real {
+            t: 0.4,
+            heritage: 0.0,
+        },
+        own: &[
+            ("chin_width", -0.25),
+            ("chin_crease", 0.2),
+            ("chin_under", -0.15),
+            ("jaw_width", -0.3),
+            ("jaw_corner", -0.25),
+            ("face_taper", 0.15),
+            ("cheek_fullness", 0.35),
+            ("cheekbone_width", -0.15),
+            ("nose_tip_up", 0.3),
+            ("nose_length", -0.25),
+            ("lip_fullness", 0.25),
+            ("neck_width", -0.3),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.28,
+        stubble: 0.0,
+        iris: IrisColour::Green,
+        hair: HairStyle::LongWavy,
+        hair_colour: [0.9, 0.04, 0.35],
+        top: [0.05, 0.75, 0.95],
+        groom: Groom {
+            lips: 0.45,
+            freckles: 0.35,
+            bare: 0.6,
+            brow_shape: brows(1.45, 0.35, 0.15, 0.75, 0.8),
             ..BARE
         },
     },
@@ -889,8 +948,8 @@ pub const REAL: [CastMember; 8] = [
         hair_colour: [0.05, 0.8, 0.12],
         top: [0.95, 0.1, 0.02],
         groom: Groom {
-            brow_shape: brows(0.8, 0.2, 0.25, 0.85, 0.9),
-            ..BARE
+            brow_shape: brows(0.95, 0.20, 0.25, 0.85, 0.9),
+            ..BARE_MAN
         },
     },
     CastMember {
@@ -919,8 +978,8 @@ pub const REAL: [CastMember; 8] = [
         groom: Groom {
             freckles: 0.8,
             age: 26.0,
-            brow_shape: brows(0.9, 0.25, 0.3, 0.65, 0.65),
-            ..BARE
+            brow_shape: brows(1.05, 0.25, 0.3, 0.65, 0.65),
+            ..BARE_MAN
         },
     },
     CastMember {
@@ -952,8 +1011,8 @@ pub const REAL: [CastMember; 8] = [
         top: [0.95, 0.75, 0.0],
         groom: Groom {
             freckles: 0.0,
-            brow_shape: brows(0.9, 0.2, 0.3, 0.75, 0.85),
-            ..BARE
+            brow_shape: brows(1.05, 0.20, 0.3, 0.75, 0.85),
+            ..BARE_MAN
         },
     },
     CastMember {
@@ -988,17 +1047,19 @@ pub const REAL: [CastMember; 8] = [
         groom: Groom {
             freckles: 0.0,
             age: 29.0,
-            brow_shape: brows(0.95, 0.12, 0.25, 0.75, 0.75),
-            ..BARE
+            brow_shape: brows(1.10, 0.12, 0.25, 0.75, 0.75),
+            ..BARE_MAN
         },
     },
 ];
 
 /// The named sets of ready people.
-pub const CAST_SETS: [(&str, &[CastMember]); 3] = [
+pub static CAST_SETS: [(&str, &[CastMember]); 5] = [
     ("cavepeople", &CAVEPEOPLE),
     ("first real", &FIRST_REAL),
     ("real", &REAL),
+    ("eighth wave", &EIGHTH_WAVE),
+    ("lifelike", &LIFELIKE),
 ];
 
 /// Everyone in every set.
@@ -1031,7 +1092,18 @@ impl CastMember {
                     head: ready.head,
                     sculpted_head: self.sculpted_head,
                     sculpt,
+                    scan: None,
                 }
+            }
+            Shape::Own(form) => {
+                let mut mix = FormMix::of(form);
+                self.finish(&mut mix);
+                mix
+            }
+            Shape::Scan(form) => {
+                let mut mix = FormMix::scanned(form);
+                self.finish(&mut mix);
+                mix
             }
             Shape::Form { t, heritage } | Shape::Real { t, heritage } => {
                 let mut mix = if matches!(self.shape, Shape::Real { .. }) {
@@ -1045,16 +1117,22 @@ impl CastMember {
                     *a -= m;
                 }
                 mix.add_face(&apart, &ready.sculpt, heritage);
-                for &(name, v) in self.own {
-                    mix.add(name, v);
-                }
-                mix.sculpted_head *= self.sculpted_head;
+                self.finish(&mut mix);
                 mix
             }
         }
     }
 
-    /// Settings for Persona's face rig, skin shader and portrait renderer.
+    fn finish(&self, mix: &mut FormMix) {
+        for &(name, v) in self.own {
+            mix.add(name, v);
+        }
+        mix.sculpted_head *= self.sculpted_head;
+    }
+
+    /// Settings for Persona's face rig, skin shader and portrait renderer. A
+    /// scanned face also needs [`FormMix::scan`] on the mesh
+    /// ([`crate::people_bridge::scan_face_offsets`]).
     #[must_use]
     pub fn params(&self) -> FaceParams {
         let face = self.face();
@@ -1073,6 +1151,8 @@ impl CastMember {
             lip_colour: self.groom.lips,
             bare: self.groom.bare,
             brow_shape: self.groom.brow_shape,
+            eye_shade: self.groom.eye_shade * if self.man { 0.6 } else { 1.0 },
+            eye_shape: self.groom.eyes,
             natural_lashes: self.groom.brow_shape.is_some(),
             freckles: self.groom.freckles,
             dark_roots: self.groom.dark_roots,
@@ -1094,15 +1174,23 @@ pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
         PersonRecipe::woman(1, 1.68, 59.0)
     };
     let face = c.face();
-    let mut p = Person::new(&PersonRecipe {
+    let recipe = PersonRecipe {
         face_variety: 0.0,
         skin_tone: c.skin_tone,
         sculpted_head: face.sculpted_head,
+        scan_face: if face.scan.is_some() { 1.0 } else { 0.0 },
         ..base
-    })?;
+    };
+    let mut p = match &face.scan {
+        Some(scan) => Person::with_scan_face(&recipe, &scan[..])?,
+        None => Person::new(&recipe)?,
+    };
     match c.shape {
         Shape::Look(..) => sculpt_face(&mut p, &face.sculpt),
-        Shape::Form { .. } | Shape::Real { .. } => face.apply(&mut p),
+        _ => face.apply(&mut p),
+    }
+    if c.groom.eyes != EyeShape::Round {
+        shape_eyes(&mut p, c.groom.eyes);
     }
     p.outfit.top = c.top;
     p.outfit.hair_color = c.hair_colour;
@@ -1121,6 +1209,8 @@ mod tests {
     fn look_sliders(c: &CastMember) -> &'static [(&'static str, f32)] {
         match c.shape {
             Shape::Look(l, _) => l.sliders,
+            Shape::Own(form) => form.sliders,
+            Shape::Scan(form) => form.sliders,
             Shape::Form { .. } | Shape::Real { .. } => &[],
         }
     }

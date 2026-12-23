@@ -344,6 +344,8 @@ pub fn shade_skin(
     let wrap = Vec3::new(0.34, 0.2, 0.15);
     let mut diffuse = Vec3::ZERO;
     let mut spec_col = Vec3::ZERO;
+    // The film of oil fills the finest relief, so the shine runs smoother than the skin.
+    let gloss = s.n.lerp(s.nd, 0.6).normalize_or(s.n);
     for (li, l) in lights.iter().enumerate() {
         let (sn, sw) = l.visibility(s.p, s.n);
         let sh = Vec3::new(
@@ -360,10 +362,10 @@ pub fn shade_skin(
         // Warm glow just past the terminator, and through thin parts lit from behind.
         let nl = s.n.dot(l.dir);
         let term = (((nl + 0.3) / 1.3).max(0.0) - nl.max(0.0)).max(0.0) * sw;
-        diffuse += l.colour * Vec3::new(0.24, 0.08, 0.045) * term * if li == 0 { 1.0 } else { 0.5 };
+        diffuse += l.colour * Vec3::new(0.12, 0.05, 0.03) * term * if li == 0 { 1.0 } else { 0.5 };
         diffuse += l.colour * Vec3::new(0.45, 0.15, 0.08) * (-nl).max(0.0) * s.thin * sw;
-        let lobe = 0.85 * ggx(s.nd, v, l.dir, s.roughness, 0.028)
-            + 0.15 * ggx(s.nd, v, l.dir, s.roughness * 0.55, 0.028);
+        let lobe = 0.8 * ggx(gloss, v, l.dir, s.roughness, 0.028)
+            + 0.5 * ggx(gloss, v, l.dir, s.roughness * 0.55, 0.028);
         spec_col += l.colour * lobe * sn;
     }
     let a = s.ao;
@@ -452,12 +454,34 @@ pub fn shade_eye(
     iris: IrisColour,
     seed: u32,
 ) -> Vec3 {
+    let p = eye_surface_point(eye, p, v);
     let lids = eye_lid_distances(eye, p);
     // The shared grown eye unless the classic one is asked for.
     if std::env::var("FOREPLAY_PERSONA_EYES").as_deref() == Ok("classic") {
         return shade_eye_with(eye, p, v, &lids, lights, sky, iris, seed);
     }
     shade_eye_grown(eye, p, v, &lids, lights, sky, iris, seed)
+}
+
+/// The point of the true globe seen through mesh point `p` (view direction
+/// `v`, toward the camera). Toward the lids the eyeball mesh bulges off the
+/// sphere and, seen at an angle, its rings fold into terraces; shading from
+/// the mesh point would print those folds as bands on the white.
+#[must_use]
+pub fn eye_surface_point(eye: &EyeGlobe, p: Vec3, v: Vec3) -> Vec3 {
+    let c = eye.centre;
+    let r = eye.radius;
+    // Ray p - v t; nearest approach to the centre.
+    let t0 = (c - p).dot(-v);
+    let q = p - v * t0;
+    let h2 = (q - c).length_squared();
+    // Past the silhouette (the mesh's bulge into the corners) the mesh
+    // point is all there is; fade to it over the last 0.3 mm so there is
+    // no seam.
+    let h = h2.sqrt();
+    let on = if h < r { p - v * (t0 - (r * r - h2).sqrt()) } else { c + (q - c) / h.max(1e-9) * r };
+    let k = ((r - h) / 0.0003).clamp(0.0, 1.0);
+    p + (on - p) * k
 }
 
 /// Distances (metres) from a point on the eyeball to the lid margins and
@@ -781,13 +805,15 @@ pub fn shade_eye_grown(
     eye: &EyeGlobe,
     p: Vec3,
     v: Vec3,
-    lids: &EyeLidDistances,
+    _lids: &EyeLidDistances,
     lights: &[SkinLight],
     sky: impl Fn(Vec3) -> Vec3,
     iris: IrisColour,
     seed: u32,
 ) -> Vec3 {
     let grown = grown_eye(eye, iris, seed);
+    let p = eye_surface_point(eye, p, v);
+    let lids = &eye_lid_distances(eye, p);
     let g = eye.gaze;
     let ax = Vec3::Y.cross(g).normalize_or(Vec3::X);
     let ay = g.cross(ax);
@@ -860,6 +886,8 @@ pub fn shade_eye_grown(
             None => local_lights.push(foreplay_eyes::EyeLight { dir, colour: l.colour, size: 0.05 }),
         }
     }
+    // Softboxes sampled as many small lights count as the one they are.
+    let brightest = local_lights.iter().map(|l| l.colour.max_element()).fold(0.0, f32::max);
     let around = Around {
         sky: &sky,
         to_world: &to_world,
@@ -870,7 +898,11 @@ pub fn shade_eye_grown(
                 (to_local(l.dir), sn * 0.6 + sw * 0.4)
             })
             .collect(),
-        windows: lights.iter().filter(|l| l.colour.max_element() > 1.0).map(|l| (to_local(l.dir), l.colour)).collect(),
+        windows: local_lights
+            .iter()
+            .filter(|l| l.colour.max_element() > 0.6 * brightest)
+            .map(|l| (l.dir, l.colour))
+            .collect(),
         lid,
     };
     let s = 1000.0;
@@ -894,11 +926,20 @@ pub fn shade_eye_grown(
     else {
         return shade_eye_with(eye, p, v, lids, lights, sky, iris, seed);
     };
-    let mut c = hit.radiance;
+    // Under the lids and in the corners, what little light arrives has already
+    // bounced off skin, so the shade there is red-brown and deep.
+    let open = smoothstep01((du / 0.0045).min(0.45 + dl / 0.003))
+        * (0.3 + 0.7 * (outer.min(inner) / 0.009).clamp(0.0, 1.0));
+    let white = smoothstep01((phi - limbus_phi + 0.05) / 0.06);
+    // Lids and lashes shade the iris most of all, so it reads deep, not lit.
+    let deep = Vec3::new(0.95, 0.8, 0.86) * (0.75 + 0.25 * smoothstep01(du / 0.006));
+    let mut c = hit.radiance
+        * Vec3::new(0.42, 0.24, 0.19).lerp(Vec3::ONE, open)
+        * deep.lerp(Vec3::new(0.86, 0.73, 0.69), white);
     // Inner corner caruncle (pink, wet) as in the classic shader.
     // From the corner tip, the plica and caruncle: pink, moist tissue that
     // fills the inner corner, with a soft wet sheen.
-    let k = smoothstep01(1.0 - inner / 0.0028);
+    let k = smoothstep01(1.25 - inner / 0.0034);
     if k > 0.0 {
         let mut lit = Vec3::ZERO;
         let mut wet = Vec3::ZERO;
@@ -907,7 +948,7 @@ pub fn shade_eye_grown(
             lit += l.colour * ((d.dot(l.dir) + 0.4) / 1.4).max(0.0);
             wet += l.colour * ggx(nc, v, l.dir, 0.18, 0.025) * 0.5;
         }
-        let tissue = Vec3::new(0.48, 0.17, 0.16) * (lit * 0.45 + sky(d) * 0.45) + wet * 0.6;
+        let tissue = Vec3::new(0.40, 0.14, 0.13) * (lit * 0.36 + sky(d) * 0.45) + wet * 0.6;
         c = c.lerp(tissue, k);
     }
     // Tear meniscus along the lower lid: a thin continuous wet bead. Its
@@ -916,7 +957,7 @@ pub fn shade_eye_grown(
     if dl < 0.001 {
         let w = smoothstep01(1.0 - dl / 0.001);
         let nm = (d * 0.5 + Vec3::Y * 0.8 + v * 0.3).normalize();
-        let mut m = sky(nm) * 0.3 * w;
+        let mut m = sky(nm) * Vec3::new(0.3, 0.19, 0.17) * w;
         for l in lights {
             m += l.colour * ggx(nm, v, l.dir, 0.2, 0.06) * w * 0.25;
         }

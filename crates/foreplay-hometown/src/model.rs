@@ -425,6 +425,10 @@ pub enum ItemKind {
     CeilingLight,
     WorkBench,
     Car,
+    Dishwasher,
+    RangeHood,
+    KitchenIsland,
+    Stool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -482,6 +486,25 @@ impl Building {
         let (lo, hi) = bounds(&all);
         let top = self.storeys.iter().map(|s| s.elevation + s.height).fold(0.0, f64::max);
         (lo, hi, top)
+    }
+
+    /// How far the roof runs past each end of its ridge (low end, high end), counted from the
+    /// outline. Negative where the end meets the wall of a higher part of the building.
+    #[must_use]
+    pub fn roof_ends(&self, r: &Roof) -> [f64; 2] {
+        let (lo, hi) = bounds(&r.outline);
+        let k = usize::from(hi[0] - lo[0] < hi[1] - lo[1]);
+        let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        [(lo[k], -0.05), (hi[k], 0.05)].map(|(end, out)| {
+            let mut p = mid;
+            p[k] = end + out;
+            let meets = self.roofs.iter().any(|o| o.id != r.id && o.base > r.base + 1.0 && inside(&o.outline, p))
+                || self.storeys.iter().any(|s| {
+                    s.elevation + 0.1 > r.base && s.outlines.iter().any(|o| inside(o, p))
+                })
+                || self.roofs.iter().any(|o| o.id < r.id && (o.base - r.base).abs() < 1.0 && inside(&o.outline, p));
+            if meets { -0.09 } else { 0.07 + r.eaves * 0.6 }
+        })
     }
 
     /// Everything a planner or an edit could get wrong, in plain words. Empty when sound.
