@@ -463,7 +463,7 @@ pub fn st_pauls(s: &StPaulsSpec) -> Result<BuildingModel, ClassicalError> {
         order_foot: low.top + 0.95 * k,
         top: s.parapet - bal,
         order: Order::Composite,
-        bay: BayStyle { width: 2.0 * k, height: 4.7 * k, sill: 2.1 * k, blind: true, aedicule: true, swag: false },
+        bay: BayStyle { width: 2.5 * k, height: 5.3 * k, sill: 1.3 * k, blind: true, aedicule: true, swag: false },
         ..low
     };
     for (y0, y1, l) in [(0.0, foot, &low), (foot, low.top, &low), (low.top, high.top, &high)] {
@@ -744,10 +744,10 @@ fn west_tower(m: &mut BuildingModel, at: DVec3, w: f64, h: f64, with_clock: bool
         columns: 1,
         order: Order::Corinthian,
         parts: [0.05, 0.38, 0.13],
-        cap: DomeProfile::Bulb { swell: -0.20, rise: 1.0 },
+        cap: DomeProfile::Bell { rise: 1.0 },
         finial: Finial::Pineapple,
         finial_height: rest * 0.17,
-        ..LanternSpec::new(r * 0.74, rest * 0.83)
+        ..LanternSpec::new(r * 0.80, rest * 0.83)
     });
 }
 

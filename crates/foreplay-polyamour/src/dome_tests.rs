@@ -54,7 +54,7 @@ fn dome_shells_stand_in_every_cover_and_shape() {
     let ribs = RibSpec { count: 8, width: [0.8, 0.4], height: 0.3, rolled: false, stuff: Stuff::Marble };
     let luc = Lucarne { t: 0.3, count: 8, shift: 0.5, width: 0.9, height: 1.4, head: Opening::Arched, stuff: Stuff::Marble };
     for r in [1.2, 6.0, 26.0] {
-        for p in [DomeProfile::Round { rise: 1.0 }, DomeProfile::Pointed { arc: 0.8 }, DomeProfile::Bulb { swell: 0.15, rise: 1.7 }, DomeProfile::Cone { rise: 1.2 }] {
+        for p in [DomeProfile::Round { rise: 1.0 }, DomeProfile::Pointed { arc: 0.8 }, DomeProfile::Bulb { swell: 0.15, rise: 1.7 }, DomeProfile::Cone { rise: 1.2 }, DomeProfile::Bell { rise: 1.5 }] {
             for c in [Cover::Lead, Cover::Copper, Cover::Tiles, Cover::CastIron, Cover::Stone(Stuff::Limestone)] {
                 for form in [DomeForm::round(r, p), DomeForm::octagon(r, p)] {
                     let s = ShellSpec { ribs: Some(ribs), lucarnes: vec![luc], ..ShellSpec::new(form.with_eye(r * 0.15), c) };

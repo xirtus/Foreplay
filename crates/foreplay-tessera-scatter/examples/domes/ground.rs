@@ -445,7 +445,7 @@ pub fn london(s: &mut Scene, eye: [f64; 2], focus: [f64; 2], far: bool) {
         }
         lamps(s, &[-30.0, 30.0].map(|x| v3(x, h(x, 128.0), 128.0)));
         // the queen's monument, plinth and railing only
-        put(s, k.stone, v3(0.0, -0.05, 118.0), 0.0, v3(5.6, 0.5, 5.6), r.next(), 0.0);
+        put(s, k.stone, v3(0.0, -0.60, 118.0), 0.0, v3(5.6, 1.05, 5.6), r.next(), 0.0);
         put(s, k.stone, v3(0.0, 0.40, 118.0), 0.0, v3(4.4, 0.35, 4.4), r.next(), 0.0);
         put(s, k.stone, v3(0.0, 0.70, 118.0), 0.0, v3(2.4, 2.5, 2.4), r.next(), 0.0);
         put(s, k.stone, v3(0.0, 3.15, 118.0), 0.0, v3(2.8, 0.3, 2.8), r.next(), 0.0);
@@ -557,7 +557,7 @@ pub fn florence(s: &mut Scene, eye: [f64; 2]) {
     let p = Plants::new(s);
     for _ in 0..1500 {
         let a = r.span(0.0, TAU);
-        let d = r.span(560.0, 1700.0);
+        let d = r.span(560.0, 1150.0);
         let (x, z) = (a.sin() * d, a.cos() * d);
         if v2(x - eye[0], z - eye[1]).dot(v2(-eye[0], -eye[1])) > 0.0 {
             p.bush(s, &r, v3(x, h(x, z) + 1.0, z), r.span(3.5, 7.0), if r.next() > 0.5 { 1.0 } else { 3.0 });

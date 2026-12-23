@@ -85,7 +85,7 @@ fn sandstone(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Loo
 fn copper(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f) -> Look {
     var o = o0;
     let r = h1(s.seed);
-    var c = mix(vec3f(0.185, 0.355, 0.285), vec3f(0.300, 0.475, 0.385), r * 0.7 + 0.3 * fbm3(w * 1.7));
+    var c = mix(vec3f(0.150, 0.305, 0.240), vec3f(0.250, 0.415, 0.330), r * 0.7 + 0.3 * fbm3(w * 1.7));
     let run = vnoise(vec3f(w.x * 1.9, w.y * 0.10, w.z * 1.9)) * 0.55 + 0.45 * vnoise(vec3f(w.x * 6.0, w.y * 0.22, w.z * 6.0));
     c = mix(c, vec3f(0.095, 0.125, 0.095), smoothstep(0.50, 0.80, run) * 0.60);
     c = mix(c, vec3f(0.41, 0.56, 0.47), smoothstep(0.42, 0.20, run) * 0.35);
@@ -151,7 +151,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.albedo = c; o.rough = 0.55; o.f0 = 0.07;
         }
         case 10u: {                                            // tiles in rows, brown-red with lichen
-            var c = mix(vec3f(0.215, 0.086, 0.048), vec3f(0.335, 0.160, 0.092), r * 0.6 + 0.4 * fbm3(w * 0.7));
+            var c = mix(vec3f(0.215, 0.086, 0.048), vec3f(0.335, 0.160, 0.092), r * 0.22 + 0.78 * fbm3(w * 0.7));
             let side = along(w, n0) / 0.30; let row = w.y / 0.36;
             let clear = smoothstep(130.0, 30.0, dist);
             c *= mix(1.0, 0.72 + 0.56 * h3(vec3i(i32(floor(side + 0.5 * floor(row))), i32(floor(row)), 7)), clear);
@@ -289,7 +289,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     // soot where the rain does not reach
     if (s.material == 36u || s.material == 37u || s.material == 40u) {
         let soot = smoothstep(0.62, 0.18, open) * smoothstep(0.30, 0.62, fbm3(p * vec3f(0.8, 0.45, 0.8) + 50.0));
-        k.albedo *= mix(vec3f(1.0), vec3f(0.33, 0.31, 0.295), soot * (1.0 - mode.z) * select(0.95, 0.40, s.material == 40u));
+        k.albedo *= mix(vec3f(1.0), vec3f(0.33, 0.31, 0.295), soot * (1.0 - mode.z) * select(select(0.95, 0.40, s.material == 40u), 0.62, s.material == 37u));
     }
     // light off the sunny ground, dimmer the deeper a place is
     let down = clamp(0.5 - 0.5 * n.y, 0.0, 1.0);

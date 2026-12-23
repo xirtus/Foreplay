@@ -23,7 +23,7 @@
 //! ```
 
 use crate::building_model::{BuildingModel, Stuff};
-use crate::building_pieces::PieceMesh;
+use crate::building_pieces::{PieceLod, PieceMesh};
 use crate::building_trim::*;
 use crate::classical::*;
 use crate::classical_column::*;
@@ -48,6 +48,26 @@ pub enum DomeProfile {
     Bulb { swell: f64, rise: f64 },
     /// Straight sides.
     Cone { rise: f64 },
+    /// Hollow foot under a round top, for the caps of towers.
+    Bell { rise: f64 },
+}
+
+/// Smooth line through (radius, height) points, `x` in points from the first.
+fn through(k: &[(f64, f64)], rise: f64, t: f64) -> DVec2 {
+    let n = k.len() - 1;
+    let x = t.clamp(0.0, 1.0) * n as f64;
+    let i = (x.floor() as usize).min(n - 1);
+    let f = x - i as f64;
+    let p = |j: isize| {
+        let q = k[(i as isize + j).clamp(0, n as isize) as usize];
+        v2(q.0, q.1 * rise)
+    };
+    let (a, b, c, d) = (p(-1), p(0), p(1), p(2));
+    let q = b * 2.0
+        + (c - a) * f
+        + (a * 2.0 - b * 5.0 + c * 4.0 - d) * f * f
+        + (b * 3.0 - a - c * 3.0 + d) * f * f * f;
+    v2((q.x * 0.5).max(0.0), q.y * 0.5)
 }
 
 impl DomeProfile {
@@ -76,20 +96,11 @@ impl DomeProfile {
                     (0.09, 0.87),
                     (0.0, 1.0),
                 ];
-                let n = k.len() - 1;
-                let x = t.clamp(0.0, 1.0) * n as f64;
-                let i = (x.floor() as usize).min(n - 1);
-                let f = x - i as f64;
-                let p = |j: isize| {
-                    let q = k[(i as isize + j).clamp(0, n as isize) as usize];
-                    v2(q.0, q.1 * rise)
-                };
-                let (a, b, c, d) = (p(-1), p(0), p(1), p(2));
-                let q = b * 2.0
-                    + (c - a) * f
-                    + (a * 2.0 - b * 5.0 + c * 4.0 - d) * f * f
-                    + (b * 3.0 - a - c * 3.0 + d) * f * f * f;
-                v2((q.x * 0.5).max(0.0), q.y * 0.5)
+                through(&k, rise, t)
+            }
+            Self::Bell { rise } => {
+                let k = [(1.0, 0.0), (0.86, 0.07), (0.77, 0.20), (0.72, 0.36), (0.645, 0.53), (0.50, 0.70), (0.29, 0.86), (0.0, 1.0)];
+                through(&k, rise, t)
             }
         }
     }
@@ -241,7 +252,19 @@ pub fn ring_cornice(out: f64, h: f64, back: f64) -> Vec<DVec2> {
 pub fn around(
     m: &mut BuildingModel,
     mid: DVec3,
+    mesh: PieceMesh,
+    stuff: Stuff,
+    angles: impl IntoIterator<Item = f64>,
+) -> Vec<u32> {
+    around_far(m, mid, mesh, None, stuff, angles)
+}
+
+/// The same with a plainer mesh for pieces that are smaller than so many pixels on the screen.
+fn around_far(
+    m: &mut BuildingModel,
+    mid: DVec3,
     mut mesh: PieceMesh,
+    far: Option<(PieceMesh, f32)>,
     stuff: Stuff,
     angles: impl IntoIterator<Item = f64>,
 ) -> Vec<u32> {
@@ -255,7 +278,10 @@ pub fn around(
     }
     let c = (lo + hi) * 0.5;
     mesh = shifted(mesh, -c);
-    let s = m.shape(mesh, stuff);
+    let s = match far {
+        Some((plain, px)) => m.shape_lods(vec![PieceLod { mesh, min_px: px }, PieceLod { mesh: shifted(plain, -c), min_px: 0.0 }], stuff),
+        None => m.shape(mesh, stuff),
+    };
     angles
         .into_iter()
         .map(|a| {
@@ -573,7 +599,12 @@ pub fn shell(m: &mut BuildingModel, mid: DVec3, s: &ShellSpec) -> f64 {
         p.extend((0..=3).rev().map(|i| v2(t0 + dt * f64::from(i) / 3.0, -s.thick)));
         for k in 0..na {
             let a = [k, k + 1].map(|k| f.turn + w * f64::from(k) / f64::from(na));
-            around(m, mid, patch(f, a, &p, fine), stuff, turns(bays));
+            // from afar the rows of tiles are left to the colour
+            let far = (s.cover == Cover::Tiles).then(|| {
+                let q: Vec<DVec2> = (0..=4).map(|i| v2(t0 + dt * f64::from(i) / 4.0, 0.017)).chain((0..=3).rev().map(|i| v2(t0 + dt * f64::from(i) / 3.0, -s.thick))).collect();
+                (patch(f, a, &q, fine), 260.0)
+            });
+            around_far(m, mid, patch(f, a, &p, fine), far, stuff, turns(bays));
         }
     }
     let bears = m.bears;
@@ -1210,6 +1241,7 @@ pub fn lantern(m: &mut BuildingModel, at: DVec3, s: &LanternSpec) -> f64 {
         DomeProfile::Round { .. } => DomeProfile::Round { rise: cap / (attic * 1.02) },
         DomeProfile::Bulb { swell, .. } => DomeProfile::Bulb { swell, rise: cap / (attic * 1.02) },
         DomeProfile::Cone { .. } => DomeProfile::Cone { rise: cap / (attic * 1.02) },
+        DomeProfile::Bell { .. } => DomeProfile::Bell { rise: cap / (attic * 1.02) },
         p => p,
     });
     let form = form.with_eye(attic * 0.10);
