@@ -440,7 +440,7 @@ fn rear(b: &mut Bench, clean: &Mesh, chin: &Mesh) {
             let m = Mesh::grid(32, 20, |s, t| {
                 let (y, z) = (a[0] + (z[0] - a[0]) * s, a[1] + (z[1] - a[1]) * t);
                 on(y, z, if i == 2 { 0.010 } else { 0.013 } + 0.00025 * ((y * 420.0).sin() * (z * 420.0).sin()))
-            }).keep(&lens);
+            }).keep(lens);
             kinds[[0, 1, 2, 1, 3, 3][i]].add(&m);
         }
     }
