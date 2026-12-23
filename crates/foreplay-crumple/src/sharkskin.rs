@@ -158,7 +158,7 @@ fn coat() -> Coat {
             rails: [[0.360, 0.350], [0.570, 0.214], [0.470, 0.430]], rail: [0.038, 0.040], round: false, rail_mm: 2.6, tunnel: 0.150, track: [1.430, 1.448], tyre: TYRE,
             inner: (grp, 3.0), kg: 1.0, bumpers: [[0.030, 0.470, 0.462], [4.405, 0.520, 0.480]],
         },
-        cell: 0.0084, wide: 0.92, high: 0.98, arch, low, nose: front, hood, scuttle, cockpit, door, boot, deck: deck_panel, tail: stern, cloth: (grp, 2.8), kg: 1.22, casing,
+        cell: 0.0084, wide: 0.92, high: 0.98, arch, low, nose: front, hood, scuttle, cockpit, door, boot, deck: deck_panel, tail: stern, cloth: (grp, 2.8), kg: 1.22, casing, flush: false, winds: true,
     }
 }
 

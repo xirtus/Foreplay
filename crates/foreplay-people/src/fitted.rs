@@ -146,7 +146,9 @@ impl Fit {
                     (b.sleeve * 2.0 * arm.length() - far).min(1.0)
                 } else {
                     // strap, then curving out under the arm
-                    let edge = middle + b.strap * 0.5 + 0.075 * smooth(shoulder.y - 0.02, shoulder.y - 0.145, p.y);
+                    // a full chest is covered to its side: there the armhole runs further out
+                    let full = smooth(0.02, 0.10, p.z - shoulder.z) * smooth(shoulder.y, shoulder.y - 0.13, p.y);
+                    let edge = middle + b.strap * 0.5 + 0.075 * smooth(shoulder.y - 0.02, shoulder.y - 0.145, p.y) + 0.06 * full;
                     let under = smooth(shoulder.y - 0.105, shoulder.y - 0.150, p.y);
                     (edge - x).max(if hand { -1.0 } else { -0.05 + 0.10 * under }).min(-on_arm + 0.02)
                 };
@@ -238,7 +240,7 @@ impl Fitted {
                 at.push(p);
                 o.from.push(way);
                 o.edge.push(e.max(0.0));
-                o.off.push(f.thick * smooth(-0.0005, 0.0025, e) + 0.0004 + f.loose * hang);
+                o.off.push(f.thick * smooth(-0.0005, 0.0025, e) + 0.0010 + f.loose * hang);
                 at.len() as u32 - 1
             };
             let mut poly: Vec<u32> = vec![];
@@ -303,7 +305,7 @@ impl Fitted {
     pub fn tuck(&self, skin: &mut [Vec3], under: f32) {
         let out = normals(skin, &self.skin_tris);
         for ((p, n), c) in skin.iter_mut().zip(out).zip(&self.cover) {
-            *p -= n * (under * smooth(0.003, 0.014, *c));
+            *p -= n * (under * smooth(-0.001, 0.011, *c));
         }
     }
 
@@ -326,9 +328,15 @@ impl Fitted {
                 n.push(ni.lerp(nj, *s).normalize_or(ni));
             }
         }
-        // the scissors and the elastic make a clean line of the hem
+        // the scissors and the elastic make a clean line of the hem, along the skin and
+        // never into it
+        let lie: Vec<Vec3> = self.rim.iter().map(|(i, _)| p[*i as usize]).collect();
         for _ in 0..14 {
-            let new: Vec<Vec3> = self.rim.iter().map(|(i, [a, b])| p[*i as usize] * 0.5 + (p[*a as usize] + p[*b as usize]) * 0.25).collect();
+            let new: Vec<Vec3> = self.rim.iter().zip(&lie).map(|((i, [a, b]), l)| {
+                let q = p[*i as usize] * 0.5 + (p[*a as usize] + p[*b as usize]) * 0.25;
+                let n = n[*i as usize];
+                q + n * (*l - q).dot(n).max(0.0)
+            }).collect();
             self.rim.iter().zip(new).for_each(|((i, _), q)| p[*i as usize] = q);
         }
         let floor = p.clone();
@@ -373,6 +381,23 @@ mod tests {
                 let long = c.tris.iter().flat_map(|t| (0..3).map(|k| at[t[k] as usize].distance(at[t[(k + 1) % 3] as usize]))).fold(0.0, f32::max);
                 assert!(long < 0.05, "{n}: side of {long}");
             }
+        }
+    }
+
+    #[test]
+    fn a_full_chest_is_covered_to_its_side() {
+        for size in [0.0, 1.5, 3.0] {
+            let mut r = PersonRecipe::woman(2, 1.68, 66.0);
+            r.body.set(crate::BodyArea::Bust, size);
+            let p = Person::new(&r).unwrap();
+            let m = measure(&p).unwrap();
+            let skin = crate::Dressed::new(&p).unwrap().skin().to_vec();
+            let c = Fitted::cut(&p, &fit("one-piece").unwrap()).unwrap();
+            let y = m.joints[0];
+            let side = skin.iter().zip(&c.cover).filter(|(p, _)| p.x.abs() > 0.115 && p.x.abs() < y.x + 0.02 && p.z > y.z + 0.085 && p.y < y.y - 0.07 && p.y > y.y - 0.20);
+            let (least, n) = side.fold((f32::MAX, 0), |(l, n), (_, c)| (l.min(*c), n + 1));
+            println!("size {size}: {n} points, least {least}");
+            assert!(n == 0 || least > 0.0, "size {size}: bare by {least} m");
         }
     }
 }
