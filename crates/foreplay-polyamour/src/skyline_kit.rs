@@ -247,6 +247,8 @@ pub struct Kit {
     /// The structure inside: when set, [`lay_tiers`] builds columns, beams, slabs cut per bay and
     /// a core, so the tower can be taken apart; when not, one slab a floor and a dark core.
     pub frame: Option<Frame>,
+    /// Modelled wall bays, see [`crate::facade`].
+    pub tiles: crate::facade::Tiles,
 }
 
 /// What a tower's structure is made of and how it is laid out.
@@ -579,6 +581,9 @@ pub struct Bays {
     pub frame: Stuff,
     /// Colour of the panes; the spandrel's when not given.
     pub glass: Option<f32>,
+    /// Design of the bay with the stuff and colour of its trim. Without it piers and panels are
+    /// plain blocks.
+    pub cut: Option<(crate::facade::Cut, Stuff, f32)>,
 }
 
 impl Bays {
@@ -600,6 +605,7 @@ impl Bays {
             spandrel_out: 0.0,
             frame: Stuff::Steel,
             glass: None,
+            cut: None,
         }
     }
 }
@@ -649,6 +655,11 @@ pub fn lay_edge_floor(
             let bay = span / n as f64;
             let ww = b.window_w.min(bay - 0.12);
             let wh = b.window_h.min(h - b.sill - 0.1);
+            if let Some((cut, trim, trim_tint)) = b.cut {
+                lay_cut_floor(m, kit, f, y0, h, &b, [bay, ww, wh], n, (cut, trim, trim_tint));
+                m.tint = t0;
+                return n;
+            }
             let (wp, gp) = kit.window(m, ww, wh, b.lights, b.rows, b.frame);
             let turn = f.window_turn();
             // piers: ends and between windows
@@ -693,6 +704,54 @@ pub fn lay_edge_floor(
             n
         }
     }
+}
+
+/// The bays of [`lay_edge_floor`] with modelled piers, panels, sills and windows, every one a
+/// closed piece. Ends stay plain blocks, and pieces come in the same order as plain ones do.
+#[allow(clippy::too_many_arguments)]
+fn lay_cut_floor(m: &mut BuildingModel, kit: &mut Kit, f: &EdgeFrame, y0: f64, h: f64, b: &Bays, [bay, ww, wh]: [f64; 3], n: usize, (cut, trim, trim_tint): (crate::facade::Cut, Stuff, f32)) {
+    use crate::facade::{Bay, Role};
+    let one = Bay { cut, width: bay, height: h, window: DVec2::new(ww, wh), sill: b.sill, depth: b.depth, reveal: b.reveal, panel_out: b.spandrel_out, lights: b.lights, rows: b.rows, habit: 0 };
+    let stuff = |r: Role| match r {
+        Role::Wall => b.pier,
+        Role::Panel => b.spandrel,
+        Role::Trim | Role::Sign => trim,
+        Role::Glass => Stuff::Glass,
+        Role::Awning => Stuff::Cloth,
+        Role::Metal => Stuff::Aluminium,
+        Role::Frame => b.frame,
+    };
+    let parts = kit.tiles.solid(m, &one, &stuff);
+    let turn = f.window_turn();
+    let at = |i: usize| f.at(b.end + bay * (i as f64 + 0.5), y0, 0.0);
+    m.tint = b.pier_tint;
+    let side = b.end + (bay - ww) * 0.5;
+    for i in 0..=n {
+        if i == 0 || i == n {
+            let u = if i == 0 { [0.0, side] } else { [f.len - side, f.len] };
+            kit.slab_in(m, f, u, [y0, y0 + h], [-b.depth, 0.0], b.pier);
+        } else {
+            m.place(parts[0].1, at(i - 1), turn, DVec3::ONE);
+        }
+    }
+    for i in 0..n {
+        for want in 0..4 {
+            for &(role, s) in &parts[1..] {
+                let (order, tint) = match role {
+                    Role::Wall => (0, b.pier_tint),
+                    Role::Panel => (0, b.spandrel_tint),
+                    Role::Frame => (1, 0.0),
+                    Role::Glass => (2, b.glass.unwrap_or(b.spandrel_tint)),
+                    _ => (3, trim_tint),
+                };
+                if order == want {
+                    m.tint = if role == Role::Frame { b.spandrel_tint } else { tint };
+                    m.place(s, at(i), turn, DVec3::ONE);
+                }
+            }
+        }
+    }
+    kit.windows_laid += n;
 }
 
 /// One run of floors with the same outline.
@@ -1302,50 +1361,6 @@ pub fn cross_vault(half: f64, base: f64, spring: f64, at: DVec3, steps: usize) -
         }
     }
     mm.done()
-}
-
-/// Far form of [`lay_tiers`]: one slab per side and tier, tinted `tint + 10`, and a roof.
-pub fn lay_tiers_far(
-    m: &mut BuildingModel,
-    kit: &mut Kit,
-    tiers: &[Tier],
-    levels: &[f64],
-    wall: Stuff,
-    tint: f32,
-    coping: Stuff,
-) -> TowerFacts {
-    let mut facts = TowerFacts::default();
-    let old = m.tint;
-    for t in tiers {
-        let n = t.outline.len();
-        let (y0, y1) = (levels[t.floors[0]], levels[t.floors[1]]);
-        m.tint = tint + 10.0;
-        for e in 0..n {
-            let f = EdgeFrame::new(t.outline[e], t.outline[(e + 1) % n]);
-            kit.slab_in(m, &f, [0.0, f.len], [y0, y1], [-0.5, 0.0], wall);
-        }
-        m.tint = 0.0;
-        m.once(
-            floor_plate(&grow(&t.outline, -0.45), y1 - 0.3, y1 + 0.3, 0.0),
-            Stuff::Concrete,
-        );
-        for e in 0..n {
-            let f = EdgeFrame::new(t.outline[e], t.outline[(e + 1) % n]);
-            kit.slab_in(
-                m,
-                &f,
-                [-0.1, f.len + 0.1],
-                [y1, y1 + 1.2],
-                [-0.4, 0.1],
-                coping,
-            );
-        }
-        facts.floors = facts.floors.max(t.floors[1]);
-        facts.floor_area += signed_area(&t.outline).abs() * (t.floors[1] - t.floors[0]) as f64;
-    }
-    m.tint = old;
-    facts.top_floor = levels[facts.floors.max(1) - 1];
-    facts
 }
 
 /// The skyline set: skyscrapers, Art Deco and modern museums.

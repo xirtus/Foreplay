@@ -46,9 +46,15 @@ fn haze(uv: vec2f, there: f32) -> vec4f {
     }
     return sum / all;
 }
+// light scattered into the view by the air: warm round the sun, blue away from it by day
+fn air_colour(d: vec3f) -> vec3f {
+    if (DAY < 0.5) { return vec3f(0.95, 0.80, 0.66); }
+    let s = max(dot(d, normalize(SUN)), 0.0);
+    return mix(vec3f(0.56, 0.68, 0.86), vec3f(1.10, 0.92, 0.72), 0.75 * pow(s, 5.0));
+}
 @fragment
 fn fs_final(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-    SUN = post.sun.xyz; SUN_COL = post.sun_col.xyz; DRIFT = post.sun.w;
+    SUN = post.sun.xyz; SUN_COL = post.sun_col.xyz; DRIFT = post.sun.w; DAY = post.air.y;
     let uv = pos.xy / post.size.xy;
     let ss = i32(post.size.z);
     let base = vec2i(pos.xy) * ss;
@@ -116,7 +122,7 @@ fn fs_final(@builtin(position) pos: vec4f) -> @location(0) vec4f {
                 t = t * 1.075 + 0.02;
             }
         }
-        c = mix(c, vec3f(0.95, 0.80, 0.66), 1.0 - exp(-max(dist - 6.0, 0.0) * post.air.x));
+        c = mix(c, air_colour(ray / dist), 1.0 - exp(-max(dist - 6.0, 0.0) * post.air.x));
     }
     let dusty = haze(uv, distance(world_at(uv, d), post.eye.xyz));
     c = c * dusty.a + dusty.rgb;

@@ -260,6 +260,7 @@ impl Film {
             legs: Legs::Shorts,
             hair: Hair::Short,
             barefoot: true,
+            plain: false,
         });
         let rig = MuscleRig::new(&person, InnerRig::new(&person, scan).expect("fit")).expect("muscles");
         let mats = person.bone_matrices(&fit_stance()).expect("stance");

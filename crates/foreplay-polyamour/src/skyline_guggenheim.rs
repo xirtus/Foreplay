@@ -740,6 +740,7 @@ fn annex(m: &mut BuildingModel, s: &GuggenheimSpec) {
         spandrel_out: 0.0,
         frame: Stuff::Aluminium,
         glass: None,
+        cut: None,
     };
     let style = move |fl: usize, _: usize, _: &Tier| {
         if fl == 0 {
