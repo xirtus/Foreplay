@@ -79,6 +79,43 @@
     "notes": ""
   },
   {
+    "id": "air",
+    "name": "One wind that pushes everything",
+    "category": "physics",
+    "summary": "The wind of the whole engine: a steady wind with travelling gusts, plus Puffs, soft moving blobs of air (gusts, whirls, blast shells, breath, wakes) that add up. They carry momentum, ride on each other, widen and fade, are heard no faster than sound, go round Blocks, push bodies and lose what they give away. Tornado is a chain of them. The same sum in Rust and WGSL.",
+    "status": "experimental",
+    "crate": "foreplay-ground",
+    "paths": [
+      "crates/foreplay-ground/src/blow.rs",
+      "crates/foreplay-ground/shaders/blow.wgsl",
+      "crates/foreplay-ground/src/wind.rs"
+    ],
+    "entry": [
+      "Air",
+      "Puff",
+      "Block",
+      "Tornado",
+      "BLOW_WGSL"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "ground"
+    ],
+    "tags": [
+      "sandbox",
+      "physics",
+      "wind",
+      "weather"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/air.md"
+    ],
+    "repo": "",
+    "notes": "Air::at(place) gives m/s; Air::on_body(body, dt) gives N s and takes it from the gust; Air::stir leaves the wake of a moving body; Air::near(box) picks puffs for a shader or a gas solver. Blast fronts (front = 1) push gas and cloth only: give bodies the impulse. Tests: cargo test -p foreplay-ground."
+  },
+  {
     "id": "athenaion-level",
     "name": "Athenaion open world",
     "category": "world",
