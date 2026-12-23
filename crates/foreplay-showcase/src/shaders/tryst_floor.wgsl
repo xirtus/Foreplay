@@ -44,6 +44,12 @@ fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut {
     m.rough = 0.9;
     m.metal = 0.0;
     m.ao = 0.25 + 0.75 * c.a;
+    if (s.proto >= FERN_FIRST && s.proto < FERN_END) {
+        // little sky reaches the heart of a fern, or the lower fronds near the ground
+        let out_of_heart = smoothstep(0.03, 0.55, length(s.local_pos) * s.scale);
+        let off_ground = smoothstep(0.0, 0.4, p.y - terrain_h(p.xz));
+        m.ao *= (0.3 + 0.7 * out_of_heart) * (0.45 + 0.55 * off_ground);
+    }
     m.transl = select(select(0.0, 0.25, s.material == 1u || s.material == 2u), 0.7, leafy);
     m.emissive = vec3f(0.0);
     m.spec = 0.0;

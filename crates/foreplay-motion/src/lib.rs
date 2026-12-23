@@ -20,6 +20,8 @@
 //!   decay, no cross-fade), and [`ik`] pins planted feet so nothing skates.
 //! * [`runtime::LoopBaseline`]: the "before": a looping walk / idle clip
 //!   moved and turned by the game, cross-faded, like how our people move today.
+//! * [`joints`]: how far human ankles, toes and knees go; [`body`] keeps every
+//!   driven person inside that, whatever asked for the pose.
 //! * [`metrics`]: foot skate, pops and turn behaviour as numbers.
 //!
 //! Units: metres, seconds, Y up, characters face +Z in their own frame.
@@ -31,6 +33,7 @@ pub mod database;
 pub mod grow;
 pub mod ik;
 pub mod inertia;
+pub mod joints;
 pub mod metrics;
 pub mod own;
 pub mod runtime;

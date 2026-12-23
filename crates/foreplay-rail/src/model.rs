@@ -144,6 +144,17 @@ impl Model {
         }
     }
 
+    /// The same boneless model in many places; its shapes are kept once.
+    pub fn copies(&mut self, other: &Self, places: impl IntoIterator<Item = Affine3A>) {
+        let shapes = self.shapes.len() as u32;
+        self.shapes.extend_from_slice(&other.shapes);
+        for at in places {
+            for p in &other.placed {
+                self.drop_in(p.shape + shapes, at * p.at);
+            }
+        }
+    }
+
     /// Which bone has this name.
     #[must_use]
     pub fn bone_of(&self, name: &str) -> Option<u16> {

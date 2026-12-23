@@ -3,6 +3,7 @@
 
 use bevy_math::{Quat, Vec3};
 use foreplay_crumple::live::{Face, Pattern, STEP, Whose, Wreck};
+use rayon::prelude::*;
 use std::sync::Arc;
 
 #[test]
@@ -58,4 +59,28 @@ fn the_vans_fold_at_the_nose_and_stay_there() {
         assert!((-3.5..0.5).contains(&back), "{} left the wall at {back} m/s", car.name);
         assert!(w.skin().0.iter().all(|x| x.is_finite()));
     }
+}
+
+/// Opening everything on a car moves the panels and nothing else, and shutting it puts it back.
+#[test]
+fn every_car_opens_and_shuts() {
+    foreplay_crumple::CARS.par_iter().with_max_len(1).for_each(|car| {
+        let mut w = Wreck::new(Arc::new(Pattern::new(car)));
+        let p = w.pattern.clone();
+        assert!(p.doors.len() >= 2, "{} has only {} things that open", car.name, p.doors.len());
+        let was = w.at.clone();
+        for k in 0..p.doors.len() {
+            assert!(w.swing(k, 1.0));
+            let d = &p.doors[k];
+            let mass: f32 = p.parts.iter().filter(|x| d.bodies.contains(&x.body)).map(|x| x.mass).sum();
+            assert!((0.5..160.0).contains(&mass), "{}: {} weighs {mass} kg", car.name, d.name);
+            let far = w.at.iter().zip(&was).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+            assert!((0.2..3.5).contains(&far), "{}: {} moved {far} m", car.name, d.name);
+            w.sort_out();
+            assert!((0..p.parts.len()).all(|x| w.holds(x)), "{}: something fell off with {} open", car.name, d.name);
+            assert!(w.swing(k, 0.0));
+            assert!(w.at.iter().zip(&was).all(|(a, b)| a.distance(*b) < 1e-4), "{}: {} does not shut", car.name, d.name);
+            assert_eq!(w.hold(d.bodies[0]), foreplay_crumple::live::Hold::Fast);
+        }
+    });
 }
