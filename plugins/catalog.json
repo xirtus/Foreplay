@@ -1251,9 +1251,9 @@
   },
   {
     "id": "homestead",
-    "name": "Homestead (whole suburban houses, inside and out)",
+    "name": "Homestead (whole American houses and shops, inside and out)",
     "category": "world",
-    "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, or a Queen Anne Victorian with corner tower, wraparound porch, patterned slates and fireplaces; furnished rooms, turned stairs with a scroll handrail, kitchens, brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
+    "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, or a Queen Anne Victorian with corner tower, wraparound porch, patterned slates and fireplaces, or an 1890s main street shop (hardware, drugs, groceries, dry goods, books) with show windows, tin ceiling, stocked shelves, hand-lettered signs and a flat above; furnished rooms, turned stairs with a scroll handrail, kitchens, hand-laid brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
     "status": "experimental",
     "crate": "foreplay-homestead",
     "paths": [
@@ -1262,6 +1262,8 @@
     "entry": [
       "HouseBrief",
       "house",
+      "HouseForm::Shop",
+      "mainstreet::Trade",
       "dress",
       "HouseMesh",
       "breakable",
@@ -1278,7 +1280,9 @@
       "buildings",
       "procedural",
       "interiors",
-      "furniture"
+      "furniture",
+      "shops",
+      "main street"
     ],
     "license": "MPL-2.0",
     "docs": [
@@ -2174,7 +2178,7 @@
     "id": "polyamour",
     "name": "Polymour procedural modelling",
     "category": "tools",
-    "summary": "Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout. Half-edge mesh core shared with the Polymour 3D suite.",
+    "summary": "Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout; hand-laid brick walls with sunken mortar (brickwork) and hand-lettered 1890s signs (signwriting). Half-edge mesh core shared with the Polymour 3D suite.",
     "status": "shipping",
     "crate": "foreplay-polyamour",
     "paths": [
@@ -2188,7 +2192,9 @@
       "FractureSet",
       "ConstraintGraph",
       "FhdaInterface",
-      "RemeshSpec"
+      "RemeshSpec",
+      "Brickwork",
+      "Lettering"
     ],
     "used_by": [],
     "controls": {},
@@ -2239,11 +2245,14 @@
     "id": "rail",
     "name": "Railways made of their real parts",
     "category": "world",
-    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. All drawn by code, with procedural finishes and a path-traced picture tool.",
+    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. Trail Island has a line round its shore with two halts and three viaducts: wait for the express, step in, walk through, or take the regulator. All drawn by code, with procedural finishes and a path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-rail",
     "paths": [
-      "crates/foreplay-rail"
+      "crates/foreplay-rail",
+      "crates/foreplay-showcase/src/railway.rs",
+      "crates/foreplay-showcase/src/play/train.rs",
+      "crates/foreplay-audio/src/train_voice.rs"
     ],
     "entry": [
       "Alignment",
@@ -2256,6 +2265,10 @@
       "Running",
       "Plan",
       "Cars",
+      "Lite",
+      "Railway",
+      "IslandTrain",
+      "TrainTelemetry",
       "Works",
       "seek",
       "viaduct",
@@ -2265,8 +2278,15 @@
       "WheelSpec",
       "Model"
     ],
-    "used_by": [],
-    "controls": {},
+    "used_by": [
+      "foreplay-showcase",
+      "foreplay-metro"
+    ],
+    "controls": {
+      "E": "when the next train comes, the next stop, take or leave the regulator",
+      "F": "climb onto or down from the engine",
+      "W / S": "steam and brake at the regulator"
+    },
     "depends": [
       "crumple"
     ],
@@ -2280,7 +2300,7 @@
       "crates/foreplay-rail/README.md"
     ],
     "repo": "",
-    "notes": "The steam train and the subway are built on this. Not in the game yet. Tests: cargo test -p foreplay-rail."
+    "notes": "The steam train and the subway are built on this. In the game: suprasurfer_island --level trail-island --spawn station (or train, footplate). Tests: cargo test -p foreplay-rail."
   },
   {
     "id": "raindrops",

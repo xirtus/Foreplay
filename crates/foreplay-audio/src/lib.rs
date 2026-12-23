@@ -14,6 +14,7 @@ pub mod modal_graph;
 pub mod physical_metasound;
 pub mod procedural_synth;
 pub mod spatial3d;
+pub mod train_voice;
 pub mod timeline;
 
 pub use acoustic_raytrace::{
@@ -48,6 +49,7 @@ pub use interactive::{
     MAX_INTERACTIVE_CLIPS, MAX_SYNCHRONIZED_STREAMS, SyncLengthMode, SynchronizedStem,
     TransitionFromTime, TransitionRule, TransitionSchedule, TransitionToTime,
 };
+pub use train_voice::TrainTelemetry;
 pub use island_soundscape::{
     EngineTelemetry, IslandAmbience, IslandSound, IslandSoundscape, StepSurface,
 };

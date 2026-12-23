@@ -371,6 +371,20 @@ impl Lie {
     }
 }
 
+/// Where a point of a piece falls on its wide side, in metres.
+#[must_use]
+pub fn flat(shape: &Shape, p: Vec3) -> Vec2 {
+    Lie::new(shape.half).flat(p)
+}
+
+/// Where a point falls on whichever side it lies: along the grain first.
+#[must_use]
+pub fn wrapped(shape: &Shape, p: Vec3, n: Vec3) -> Vec2 {
+    let lie = Lie::new(shape.half);
+    let (p, n) = (lie.grain(p), lie.grain(n).abs());
+    if n.x > n.y.max(n.z) { Vec2::new(p.y, p.z) } else if n.y > n.z { Vec2::new(p.x, p.z) } else { Vec2::new(p.x, p.y) }
+}
+
 /// Colour of polished wood and its open pores. `p.x` runs along the grain.
 fn wood(p: Vec3, seed: u32, tint: Vec3, px: f32) -> (Vec3, f32) {
     let r = |k| chance(seed, k);
