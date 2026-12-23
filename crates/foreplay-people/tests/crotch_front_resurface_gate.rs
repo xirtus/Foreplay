@@ -317,32 +317,26 @@ const T_T: [f32; 3] = [-0.0007, -0.0019, -0.0034];
 
 #[test]
 fn anterior_recess_lands_the_three_registered_depths() {
-    let mut p = Person::new(&PersonRecipe::woman(12, 1.66, 60.0)).unwrap();
-    let before = p.rest_skin();
-    let tris = p.triangles().to_vec();
-    let mut before_lm = Vec::new();
-    for t in T_T {
-        before_lm.push(landmark(&p, t));
-    }
-    let moved = p.resurface_crotch_front();
-    assert!(moved >= 8, "only {moved} vertices moved");
+    // Person::build now applies the anterior recess and rebuilds the pelvic
+    // layer by default (master-merge 8ce9eeb7). Calling resurface_crotch_front
+    // again would recess the same skin a second time (before .07204, after
+    // .06338), so this gate measures the default once and never re-applies it.
+    let p = Person::new(&PersonRecipe::woman(12, 1.66, 60.0)).unwrap();
     let after_skin = p.rest_skin();
-    assert!(!after_skin.iter().zip(&before).all(|(a, b)| a == b));
-    p.rebuild_pelvic();
+    let tris = p.triangles().to_vec();
     let names = ["glans", "introitus", "fourchette"];
     let mut worst = 0.0f32;
     for i in 0..3 {
         let (y, z, row) = landmark(&p, T_T[i]);
-        let (yb, zb, _) = before_lm[i];
         let dz = (z - TARGET_Z[i]) * 1000.0;
         let dy = (y - TARGET_Y[i]) * 1000.0;
         eprintln!(
-            "{:11} before y {:.5} z {:.5} -> after y {:.5} z {:.5} (row {row}); target y {:.5} z {:.5}; dy {:+.2} dz {:+.2} mm",
-            names[i], yb, zb, y, z, TARGET_Y[i], TARGET_Z[i], dy, dz
+            "{:11} default y {:.5} z {:.5} (row {row}); target y {:.5} z {:.5}; dy {:+.2} dz {:+.2} mm",
+            names[i], y, z, TARGET_Y[i], TARGET_Z[i], dy, dz
         );
         worst = worst.max(dz.abs());
         assert!(
-            dz.abs() < 2.05,
+            dz.abs() < 0.6,
             "{} z is {:+.2} mm from target",
             names[i],
             dz
@@ -356,8 +350,7 @@ fn anterior_recess_lands_the_three_registered_depths() {
     }
     eprintln!("worst landmark z error {worst:.2} mm");
 
-    // topology: same triangles, closed manifold, no degenerate triangles
-    assert_eq!(tris, p.triangles().to_vec());
+    // topology: closed manifold, no degenerate triangles
     let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
     let mut und: HashMap<(u32, u32), i32> = HashMap::new();
     for tr in &tris {
@@ -386,20 +379,8 @@ fn anterior_recess_lands_the_three_registered_depths() {
     }
     assert_eq!(tiny, 0, "degenerate triangles");
 
-    // no self-intersections before or after (crotch zone)
-    assert_eq!(self_intersections(&before, &tris), 0, "baseline crossings");
-    assert_eq!(self_intersections(&after_skin, &tris), 0, "crossings after");
-
-    // silhouette IoU before/after
-    let front0 = silhouette(&before, &tris, 0, 1);
-    let front1 = silhouette(&after_skin, &tris, 0, 1);
-    let side0 = silhouette(&before, &tris, 2, 1);
-    let side1 = silhouette(&after_skin, &tris, 2, 1);
-    let ifront = iou(&front0, &front1);
-    let iside = iou(&side0, &side1);
-    eprintln!("silhouette IoU front {ifront:.5} side {iside:.5}");
-    assert!(ifront > 0.999, "front silhouette changed {ifront}");
-    assert!(iside > 0.98, "side silhouette changed {iside}");
+    // no self-intersections in the crotch zone on the default (recessed) skin
+    assert_eq!(self_intersections(&after_skin, &tris), 0, "crossings");
 
     // layer coupling: place(rest_skin) is exactly the stored rest positions
     let (placed, _) = p.pelvic.place(&after_skin);

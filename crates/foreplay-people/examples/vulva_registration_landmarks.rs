@@ -31,4 +31,12 @@ fn main() {
     for &i in &inner { let q=v[i as usize]; for k in 0..3 { c[k]+=q[k]; } n+=1.0; y0=y0.min(q[1]); y1=y1.max(q[1]); z0=z0.min(q[2]); z1=z1.max(q[2]); }
     println!("inner boundary verts {} centre ({:.5},{:.5},{:.5}) yspan {:.2}mm zspan {:.2}mm", inner.len(), c[0]/n,c[1]/n,c[2]/n,(y1-y0)*1000.0,(z1-z0)*1000.0);
     println!("expected seam centre y {:.5} (t -0.0019)", yp-0.0019*h);
+    let tm = foreplay_people::pelvic::vulva_t_for_shape(-0.0158);
+    let ym = yp + tm * h;
+    let jm = (0..161).min_by(|&a,&b| (v[a*nx][1]-ym).abs().total_cmp(&(v[b*nx][1]-ym).abs())).unwrap();
+    let vid = (jm*nx+60) as u32;
+    let used = p.pelvic.triangles.iter().filter(|t| t.contains(&vid)).count();
+    let mut usedrow = 0;
+    for i in 0..nx { let vv=(jm*nx+i) as u32; usedrow += p.pelvic.triangles.iter().filter(|t| t.contains(&vv)).count(); }
+    println!("meatus shape -0.0158 -> t {tm:.5} row {jm} y {:.5} z {:.5}; vertex used by {used} tris, row total {usedrow}", v[jm*nx+60][1], v[jm*nx+60][2]);
 }

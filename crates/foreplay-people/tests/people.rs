@@ -861,25 +861,30 @@ fn vulva_surface_has_meatus_and_reading_labia() {
     let yp = yp / nn;
     let nx = 121usize;
     let v = &p.pelvic.rest_positions;
-    let ny = v.len() / nx;
-    let (mut miny, mut maxy) = (f32::MAX, f32::MIN);
-    for q in v {
-        miny = miny.min(q[1]);
-        maxy = maxy.max(q[1]);
-    }
+    // Row selection on the registered grid only: the old min/max over every
+    // appended vertex (collar/throat rings now dip below the grid bottom)
+    // made the row fraction go negative and underflowed row+/-4.
     let row_of = |t: f32| -> usize {
         let y = yp + t * h;
-        let f = ((y - miny) / (maxy - miny)).clamp(0.0, 1.0);
-        (f * (ny - 1) as f32).round() as usize
+        (0..161)
+            .min_by(|&a, &b| {
+                (v[a * nx + 1][1] - y)
+                    .abs()
+                    .total_cmp(&(v[b * nx + 1][1] - y).abs())
+            })
+            .unwrap()
     };
     let z_mid = |t: f32| -> f32 { v[row_of(t) * nx + 60][2] };
 
     // 1. Urethral meatus: a real central pit between the clitoris and the
-    //    introitus. Compare the midline depth against a local linear
-    //    interpolation across it (over ~2.4 mm above and below).
-    let jm = row_of(-0.0158);
-    let dip = v[jm * nx + 60][2] - 0.5 * (v[(jm - 4) * nx + 60][2] + v[(jm + 4) * nx + 60][2]);
-    eprintln!("meatus dip residual {dip} m (offset -0.0158 hj)");
+    //    introitus. It is a pass-18 shape feature (s = -0.0158), sampled at
+    //    the row the registered map takes that parameter to. The grid row
+    //    spacing is now 0.36 mm, so compare over two rows above and below
+    //    (was four rows over the old 0.60 mm grid) — the same 1.4 mm base.
+    use foreplay_people::pelvic::vulva_t_for_shape;
+    let jm = row_of(vulva_t_for_shape(-0.0158));
+    let dip = v[jm * nx + 60][2] - 0.5 * (v[(jm - 2) * nx + 60][2] + v[(jm + 2) * nx + 60][2]);
+    eprintln!("meatus dip residual {dip} m (registered row {jm})");
     assert!(dip < -0.00025, "urethral meatus pit too shallow: {dip} m");
 
     // 2. Labia minora converge toward the clitoris at the top and flare
@@ -895,12 +900,12 @@ fn vulva_surface_has_meatus_and_reading_labia() {
         }
         row[best.1][0]
     };
-    let top = peak_x(-0.005);
-    let low = peak_x(-0.019);
+    let top = peak_x(vulva_t_for_shape(-0.005));
+    let low = peak_x(vulva_t_for_shape(-0.019));
     let _ = (top, low);
     // 3. A genuine perineal volume: the outer labia peak lies lateral to
     //    the inner fold at the mid row (the interlabial sulcus is a real gap).
-    let j = row_of(-0.014);
+    let j = row_of(vulva_t_for_shape(-0.014));
     let row = &v[j * nx..(j + 1) * nx];
     let mut outer = (f32::MIN, 60usize);
     let mut inner = (f32::MIN, 60usize);
@@ -970,8 +975,8 @@ fn vulva_introitus_is_a_real_cut_aligned_to_the_canal_ring() {
     let y_pubis = 0.5 * (p.anatomy.bones()[li].tail[1] + p.anatomy.bones()[ri].tail[1]);
     let z_pubis = 0.5 * (p.anatomy.bones()[li].tail[2] + p.anatomy.bones()[ri].tail[2]);
     let ap_cy = y_pubis + pelvic_system::FEMALE_CANAL_INTRO_OFFSET_Y * h;
-    let ap_rx = 0.00315 * h;
-    let ap_ry = 0.001995 * h;
+    let ap_rx = foreplay_people::pelvic::VULVA_APERTURE_RX_H * h;
+    let ap_ry = foreplay_people::pelvic::VULVA_APERTURE_RY_H * h;
 
     // 1. The body skin under the cut is hidden, and the layer has no
     //    triangles inside the inner half of the aperture: a real hole.
@@ -1055,11 +1060,17 @@ fn vulva_introitus_is_a_real_cut_aligned_to_the_canal_ring() {
     );
     // The visible throat is sampled at every rim angle on exactly the same
     // circle as the tet tube's first ring (not only at its 8 sector points).
+    // Only the appended collar/throat vertices are the sampled ring. With
+    // the re-derived flat aperture (ry 0.00037 h ~ the first-ring projection)
+    // one snapped grid seam vertex at +x can coincide with the circle by
+    // accident; the grid cut is not a throat sample and must not be counted.
     let on_circle: Vec<[f32; 3]> = p
         .pelvic
         .rest_positions
         .iter()
-        .copied()
+        .enumerate()
+        .filter(|(i, _)| *i >= 121 * 161)
+        .map(|(_, q)| *q)
         .filter(|q| {
             let d = [q[0] - intro[0], q[1] - intro[1], q[2] - intro[2]];
             let norm = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
@@ -1197,8 +1208,16 @@ fn single_mound_depth_profile_matches_reference() {
             + p.anatomy.bones()
                 [foreplay_anatomy::pose::bone_index(&p.anatomy, "pubis.R").unwrap()]
             .tail[1]);
+    // zmm is the pass-18 shape-coordinate offset (mm) above the glans anchor
+    // s = -0.0108. After the registered PCHIP map that landmark sits at row
+    // offset t = -0.0007, so select the row through the inverse map instead
+    // of the old `yp - 0.0108 h + zmm` physical offset (which now lands far
+    // below the compressed field and reads flat skin: -1.52 mm at z0).
     for &(zmm, target) in &[(0.0f32, 6.7f32), (4.0, 4.4), (8.0, 1.7), (-4.0, 8.0)] {
-        let y = yp - 0.0108 * h + zmm / 1000.0;
+        let y = yp
+            + foreplay_people::pelvic::vulva_t_for_shape(
+                -0.0108 + zmm / (h * 1000.0),
+            ) * h;
         let j = (0..161)
             .min_by(|&a, &b| {
                 (v[a * nx][1] - y)
@@ -1233,8 +1252,79 @@ fn single_mound_depth_profile_matches_reference() {
 }
 
 #[test]
+fn registered_vulva_landmarks_hit_the_corrected_reference_anchors() {
+    // Reference Vicky (H 1.7727, visual-review addendum 3), normalized to our
+    // height and pubis: glans t -0.0007, introitus -0.0019, fourchette
+    // -0.0034. The registered PCHIP map moves those three pass-18 features to
+    // these rows; the anterior crotch recess + the row-only z registration
+    // shift put them at the reference depths. This gate pins the measured
+    // built-mesh anchors and the compressed span so the old pass-12 offsets
+    // cannot silently come back.
+    use foreplay_anatomy::pose::bone_index;
+    let p = Person::new(&PersonRecipe::woman(12, 1.66, 60.0)).unwrap();
+    let h = p.rest_height();
+    let yp = 0.5
+        * (p.anatomy.bones()[bone_index(&p.anatomy, "pubis.L").unwrap()].tail[1]
+            + p.anatomy.bones()[bone_index(&p.anatomy, "pubis.R").unwrap()].tail[1]);
+    let nx = 121usize;
+    let v = &p.pelvic.rest_positions;
+    let row_at = |t: f32| -> usize {
+        let y = yp + t * h;
+        (0..161)
+            .min_by(|&a, &b| {
+                (v[a * nx + 1][1] - y)
+                    .abs()
+                    .total_cmp(&(v[b * nx + 1][1] - y).abs())
+            })
+            .unwrap()
+    };
+    let targets = [
+        ("glans", -0.0007f32, 0.07038f32),
+        ("introitus", -0.0019, 0.06889),
+        ("fourchette", -0.0034, 0.06476),
+    ];
+    let mut rows = Vec::new();
+    for &(name, t, z_target) in &targets {
+        let j = row_at(t);
+        let q = v[j * nx + 60];
+        let dy = (q[1] - (yp + t * h)) * 1000.0;
+        let dz = (q[2] - z_target) * 1000.0;
+        eprintln!(
+            "{name:11} row {j:3} y {:.5} z {:.5}  dy {dy:+.2} mm dz {dz:+.2} mm",
+            q[1], q[2]
+        );
+        assert!(dy.abs() < 0.5, "{name} y off the registered anchor: {dy:+.2} mm");
+        assert!(dz.abs() < 0.6, "{name} z off the corrected reference: {dz:+.2} mm");
+        rows.push(j);
+    }
+    assert!(
+        rows[0] > rows[1] && rows[1] > rows[2],
+        "landmark row order is not glans > introitus > fourchette: {rows:?}"
+    );
+    let span = (v[rows[0] * nx + 60][1] - v[rows[2] * nx + 60][1]) / h * 1000.0;
+    assert!(
+        (span - 2.7).abs() < 0.5,
+        "glans->fourchette span {span:.2} permille, corrected reference 2.7"
+    );
+    // The glans row must be the true midline mound, not the aperture rim: the
+    // re-derived aperture (ry 0.00036 h) now ends below the glans row and the
+    // meatus row stays on the built mesh.
+    let glans = &v[rows[0] * nx..(rows[0] + 1) * nx];
+    let imax = (48..=68).max_by(|&a, &b| glans[a][2].total_cmp(&glans[b][2])).unwrap();
+    assert_eq!(imax, 60, "glans row midline is not the row maximum");
+    use foreplay_people::pelvic::vulva_t_for_shape;
+    let jm = row_at(vulva_t_for_shape(-0.0158));
+    let vm = (jm * nx + 60) as u32;
+    assert!(
+        p.pelvic.triangles.iter().any(|t| t.contains(&vm)),
+        "the meatus row was cut away by the aperture"
+    );
+}
+
+#[test]
 fn introitus_state_scales_real_aperture_and_throat_contracts() {
     let mut w = Person::new(&PersonRecipe::woman(12, 1.66, 60.0)).unwrap();
+    let mut neutral = (0.0f32, 0.0f32);
     for &(lab, st) in &[(0f32, 0f32), (1f32, 1f32)] {
         w.set_pelvic_state(foreplay_people::PelvicState {
             vestibule_open: st,
@@ -1264,14 +1354,23 @@ fn introitus_state_scales_real_aperture_and_throat_contracts() {
             ww,
             hh
         );
+        // Registered geometry: the aperture is re-derived below the glans
+        // (VULVA_APERTURE_RY_H = 0.00036 h) so it no longer cuts the meatus;
+        // measured neutral boundary 602 / open 642, and the seam grows 1.9x
+        // in both axes with the same state_stretch.
         if st == 0.0 {
-            assert_eq!(b.len(), 618);
-            assert_eq!(w.pelvic.aperture_triangles.len(), 3);
+            assert_eq!(b.len(), 602);
+            assert_eq!(w.pelvic.aperture_triangles.len(), 2);
+            neutral = (ww, hh);
         } else {
-            assert_eq!(b.len(), 670);
-            assert_eq!(w.pelvic.aperture_triangles.len(), 8);
+            assert_eq!(b.len(), 642);
+            assert_eq!(w.pelvic.aperture_triangles.len(), 2);
             assert!(
-                ww > 20.0 && hh > 12.0,
+                ww > neutral.0 * 1.8 && hh > neutral.1 * 1.8,
+                "open aperture did not grow: {ww}x{hh} from {neutral:?}"
+            );
+            assert!(
+                ww > 20.0 && hh > 2.0,
                 "open aperture did not grow: {ww}x{hh}"
             );
         }

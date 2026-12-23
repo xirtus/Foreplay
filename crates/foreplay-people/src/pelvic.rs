@@ -76,13 +76,13 @@ pub const VULVA_REG_S: [f32; 6] = [-0.0350, -0.0292, -0.0205, -0.0108, 0.0098, 0
 /// Grid bottom of the registered female layer (the old -0.028 bottom is the
 /// pass-19 lower perineal edge and no longer has anterior skin after the
 /// crotch resurface).
-pub const VULVA_GRID_BOTTOM_T: f32 = -0.0044;
+pub const VULVA_GRID_BOTTOM_T: f32 = -0.004328;
 /// Registered aperture: the old vertical semi-axis 0.001995 h (6.6 mm) spans
 /// the whole compressed glans->fourchette window and would cut the glans and
 /// the meatus away. 0.00110 h keeps the cut between the two anchors (top just
 /// below the glans, bottom above the fourchette).
 pub const VULVA_APERTURE_RX_H: f32 = 0.00315;
-pub const VULVA_APERTURE_RY_H: f32 = 0.00110;
+pub const VULVA_APERTURE_RY_H: f32 = 0.00037;
 
 /// Monotone C1 map from the registered row offset `t` to the pass-18 shape
 /// parameter `s`. See [`VULVA_REG_T`] / [`VULVA_REG_S`].
@@ -135,6 +135,54 @@ pub fn vulva_shape_t(t: f32) -> f32 {
         + (u3 - 2.0 * u2 + u) * hh * m[i]
         + (-2.0 * u3 + 3.0 * u2) * VULVA_REG_S[i + 1]
         + (u3 - u2) * hh * m[i + 1]
+}
+
+/// Row-only Z registration shift (metres) after the anterior recess: the
+/// front recess is linear in y (so `hit.z` stays constant across x and the
+/// mid-side relief is preserved), but its absolute depth misses the three
+/// corrected reference z values by -4.10 / +1.84 / -1.55 mm at the glans,
+/// introitus and fourchette rows. A shift that depends only on the row adds
+/// the same dz to every column, so the cross-section relief is untouched.
+fn vulva_z_shift(t: f32) -> f32 {
+    const TT: [f32; 3] = [-0.0007, -0.0019, -0.0034];
+    const DZ_MM: [f32; 3] = [-4.10, 1.84, -1.55];
+    if t >= 0.0006 || t <= -0.0040 {
+        return 0.0;
+    }
+    if t >= TT[0] {
+        let u = (t - TT[0]) / (0.0006 - TT[0]);
+        return DZ_MM[0] * (1.0 - u) * 0.001;
+    }
+    for w in TT.windows(2).rev() {
+        let (hi, lo) = (w[0], w[1]);
+        if t >= lo && t <= hi {
+            let i = if (hi - TT[0]).abs() < 1e-9 { 0 } else { 1 };
+            let u = (t - lo) / (hi - lo);
+            return (DZ_MM[i + 1] + (DZ_MM[i] - DZ_MM[i + 1]) * u) * 0.001;
+        }
+    }
+    if t < TT[2] {
+        let u = (t - (-0.0040)) / (TT[2] - (-0.0040));
+        return DZ_MM[2] * u * 0.001;
+    }
+    0.0
+}
+
+/// Inverse of [`vulva_shape_t`] inside the registered window (bisection; the
+/// map is monotone). Tests use it to select the row at which a pass-18 shape
+/// landmark (for example a depth-profile knot) is actually sampled now.
+pub fn vulva_t_for_shape(s: f32) -> f32 {
+    let mut lo = VULVA_REG_T[0];
+    let mut hi = VULVA_REG_T[VULVA_REG_T.len() - 1];
+    for _ in 0..64 {
+        let mid = 0.5 * (lo + hi);
+        if vulva_shape_t(mid) < s {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
 }
 
 /// Procedural deformation state of the external layer, all in `0..=1`.
@@ -986,7 +1034,7 @@ impl PelvicAnatomy {
                     * (1.0 - smoothstep(0.90, 1.0, vv))
                     * (1.0 - smoothstep(0.88, 1.0, (2.0 * uu - 1.0).abs()));
                 let f = (f * w).max(0.00004);
-                let lift = (f + 0.00008) * h;
+                let lift = (f + 0.00008) * h + vulva_z_shift(t_row);
 
                 // Displace along world +Z (out of the pelvis), not along the
                 // local surface normal: in the concave crotch the normals

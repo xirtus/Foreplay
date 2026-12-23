@@ -106,10 +106,10 @@ pub const FEMALE_CANAL_SECTORS: usize = 8;
 /// `z_pubis`) in units of standing height. These match the most forward
 /// skin point the external pelvic layer ray-casts at the mid-introitus row.
 pub const FEMALE_CANAL_INTRO_OFFSET_Y: f32 = -0.0019;
-pub const FEMALE_CANAL_INTRO_OFFSET_Z: f32 = 0.00313;
+pub const FEMALE_CANAL_INTRO_OFFSET_Z: f32 = -0.001899;
 /// Apex offsets (unchanged from the original canal).
-pub const FEMALE_CANAL_APEX_OFFSET_Y: f32 = 0.008;
-pub const FEMALE_CANAL_APEX_OFFSET_Z: f32 = -0.030;
+pub const FEMALE_CANAL_APEX_OFFSET_Y: f32 = 0.03246;
+pub const FEMALE_CANAL_APEX_OFFSET_Z: f32 = -0.005963;
 /// First-ring (introitus) inner radius in `h` units. The old canal began at
 /// 0.0105 h, much wider than the visible introitus and 1.7 cm below it; the
 /// ring now sits inside the cut aperture.

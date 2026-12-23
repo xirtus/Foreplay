@@ -124,10 +124,10 @@ pub(crate) fn rest_height_of(pos: &[[f32; 3]]) -> f32 {
 // fourchette +1.70 mm from the reference targets on woman 12 after
 // `rebuild_pelvic`. (A 3-point exact fit would need a third row; the global
 // Basis topology is shared, so no vertex may be added.)
-const FRONT_ROW_A_T: f32 = -0.00281;
-const FRONT_ROW_B_T: f32 = 0.00963;
-const FRONT_SHIFT_A_H: f32 = 0.00576;
-const FRONT_SHIFT_B_H: f32 = 0.00696;
+const FRONT_ROW_A_T: f32 = -0.010;
+const FRONT_ROW_B_T: f32 = 0.014;
+const FRONT_SHIFT_A_H: f32 = 0.005066;
+const FRONT_SHIFT_B_H: f32 = 0.007382;
 const FRONT_TAPER_LO_H: f32 = 0.00240;
 const FRONT_TAPER_HI_H: f32 = 0.00361;
 const FRONT_HALF_W_H: f32 = 0.01803;
@@ -137,6 +137,37 @@ const FRONT_HALF_W_H: f32 = 0.01803;
 /// registered landmark depths, and smooth tapers to zero below/above the
 /// block. z and y only; topology, weights and the rest of the body stay.
 /// `sex` blends it (0 = woman, 1 = nothing).
+/// Extra recess (mm, scaled by h below) so the re-registered landmarks land
+/// on the corrected reference depths: the pass-2 linear ramp was tuned to the
+/// old boundary-snapped glans row (the aperture rim), not to the registered
+/// mound top. After the aperture was re-derived (semi-axis 0.00060 h) the
+/// glans row is a real field vertex and sits 4.1 mm too far forward; the
+/// introitus is 1.9 mm too far back. These four corrections are a smooth
+/// tent over the registered vulva window only, zero outside it.
+const FRONT_FIX_T: [f32; 4] = [-0.0042, -0.0034, -0.0019, -0.0007];
+const FRONT_FIX_MM: [f32; 4] = [0.0, 1.53, -1.94, 4.10];
+const FRONT_FIX_END_T: f32 = 0.0008;
+
+#[allow(dead_code)]
+fn front_depth_fix(t: f32, height: f32) -> f32 {
+    if t <= FRONT_FIX_T[0] || t >= FRONT_FIX_END_T {
+        return 0.0;
+    }
+    if t >= FRONT_FIX_T[3] {
+        let u = (t - FRONT_FIX_T[3]) / (FRONT_FIX_END_T - FRONT_FIX_T[3]);
+        return FRONT_FIX_MM[3] * (1.0 - u) * 0.001 * height;
+    }
+    for w in FRONT_FIX_T.windows(2) {
+        if t <= w[1] {
+            let (t0, t1) = (w[0], w[1]);
+            let i = FRONT_FIX_T.iter().position(|&x| x == t0).unwrap();
+            let u = (t - t0) / (t1 - t0);
+            return (FRONT_FIX_MM[i] + (FRONT_FIX_MM[i + 1] - FRONT_FIX_MM[i]) * u) * 0.001 * height;
+        }
+    }
+    0.0
+}
+
 pub fn resurface_front(
     pos: &mut [[f32; 3]],
     y_pubis: f32,
@@ -168,11 +199,23 @@ pub fn resurface_front(
         } else if v[1] > yb {
             d *= (1.0 - (v[1] - yb) / taper_hi).clamp(0.0, 1.0);
         }
+        // Flat plateau over the vulva: the body mesh has vertices only at
+        // |x| 0/15/26/28 mm here, so a cosine from the midline made the recess
+        // 1.7x deeper at x=0 than at the +-4 mm groove and flattened the whole
+        // registered mound (mid-side 6.7 -> 2.48 mm). Hold the full shift out
+        // to the old half-width, then taper to zero outside it so the relative
+        // vulva relief is preserved.
+        let outer = xw + 0.010 * height;
         let ax = v[0].abs();
-        if ax >= xw || d <= 0.0 {
+        if ax >= outer || d <= 0.0 {
             continue;
         }
-        let wx = 0.5 * (1.0 + (std::f32::consts::PI * ax / xw).cos());
+        let wx = if ax <= xw {
+            1.0
+        } else {
+            let u = (ax - xw) / (outer - xw);
+            1.0 - u * u * (3.0 - 2.0 * u)
+        };
         let shift = d * wx * strength;
         if shift > 1e-7 {
             v[2] -= shift;
