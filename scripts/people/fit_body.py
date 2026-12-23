@@ -8,6 +8,7 @@ matched to the model's shape with our sliders.
     python3 scripts/people/fit_body.py                 # pick a file in a window
     python3 scripts/people/fit_body.py body.glb        # or name it (drag it in)
     python3 scripts/people/fit_body.py body.fbx --name "Coach" --sex man
+    python3 scripts/people/fit_body.py ~/Scans/            # a whole folder
 
 Reads OBJ, glTF, GLB, PLY and STL with plain Python (nothing to install).
 FBX, DAE, BLEND and USD go through Blender when it is installed; otherwise
@@ -17,11 +18,14 @@ A-pose or arms down.
 Writes three files to ~/Foreplay Bodies (or --out):
     NAME.fpbody          the preset: a dozen numbers, nothing of the model
     NAME-compare.png     the model and our body, front and side, outlines on top
-    NAME-report.txt      tape measures, closeness, every slider
+    NAME-report.txt      tape measures, closeness, every slider (and .json)
+
+A folder or several files also writes summary.csv (every measure, slider
+and closeness per body) and reach.md (where our controls fall short).
 
 Use the preset in a game:
     let preset = BodyPreset::from_text(&std::fs::read_to_string("NAME.fpbody")?);
-    let person = Person::new(&preset.recipe(seed))?;
+    let person = preset.person(seed)?;
 
 Adults only. Use models you made yourself, CC0 models, or models you have
 permission to use. Your model never leaves your computer: it is read here,
@@ -348,40 +352,17 @@ def open_file(p):
         pass
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("model", nargs="?", help="OBJ, GLB/glTF, PLY, STL (FBX/DAE/BLEND/USD with Blender)")
-    ap.add_argument("--name", help="preset name (default: the file name)")
-    ap.add_argument("--sex", help="woman, man, or 0..1 (default: the fit decides)")
-    ap.add_argument("--height", type=float, help="real height in metres, if the model's units are odd")
-    ap.add_argument("--fat", type=float, default=0.25, help="body fat fraction (sets mass, not shape)")
-    ap.add_argument("--out", help="folder for the preset (default: ~/Foreplay Bodies)")
-    ap.add_argument("--yes", action="store_true", help="skip the adults-only question")
-    ap.add_argument("--no-open", action="store_true", help="don't open the picture")
-    a = ap.parse_args()
+MODEL_EXT = {".obj", ".glb", ".gltf", ".ply", ".stl", ".fbx", ".dae", ".blend", ".usd", ".usda", ".usdc", ".usdz"}
 
-    asked = False
-    if not a.model:
-        a.model, asked = pick_file()
-        if not a.model:
-            sys.exit(0)
-    elif not a.yes:
-        print(NOTICE)
-        if input("Is this an adult body you may use? [y/N] ").strip().lower() not in ("y", "yes"):
-            sys.exit(0)
-    model = Path(a.model).expanduser()
-    if not model.exists():
-        sys.exit(f"No such file: {model}")
-    name = a.name or model.stem
-    out = Path(a.out).expanduser() if a.out else Path.home() / "Foreplay Bodies"
-    out.mkdir(parents=True, exist_ok=True)
 
+def fit_one(model, name, out, a):
     with tempfile.TemporaryDirectory(prefix="fpbody-") as tmp:
         print(f"Reading {model.name} ...")
         pos, tris = load(str(model), tmp)
         if not tris:
-            sys.exit("The model has no triangles.")
-        print(f"  {len(pos)} points, {len(tris)} triangles. Fitting our body (a few seconds) ...")
+            print("  no triangles, skipped")
+            return False
+        print(f"  {len(pos)} points, {len(tris)} triangles. Fitting our body ...")
         mesh = Path(tmp) / "model.fpm"
         write_fpm(mesh, pos, tris)
         del pos, tris
@@ -393,12 +374,100 @@ def main():
             cmd += ["--height", str(a.height)]
         r = subprocess.run(cmd, cwd=REPO)
         # The temporary copy of the model is deleted here, with the folder.
-    if r.returncode != 0:
-        sys.exit(r.returncode)
-    pic = out / f"{name}-compare.png"
-    print(f"\nPreset: {out / (name + '.fpbody')}\nPicture: {pic}")
-    if not a.no_open:
-        open_file(pic)
+    return r.returncode == 0
+
+
+def summarise(names, out):
+    """summary.csv (one row per body: measures, sliders, closeness) and
+    reach.md (where our controls fall short, over the whole set)."""
+    rows = []
+    for n in names:
+        f = out / f"{n}-report.json"
+        if f.exists():
+            rows.append(json.loads(f.read_text()))
+    if not rows:
+        return
+    measures = list(rows[0]["model"].keys())
+    sliders = list(rows[0]["sliders"].keys())
+    gaps = list(rows[0]["gaps"].keys())
+    with open(out / "summary.csv", "w") as f:
+        head = ["name", "sex", "height_m", "mass_kg", "rms_cm"] + [f"model {m}" for m in measures] \
+            + [f"ours {m}" for m in measures] + [f"gap {g}" for g in gaps] + sliders
+        f.write(",".join(f'"{h}"' for h in head) + "\n")
+        for r in rows:
+            vals = [r["name"], r["sex"], r["height_m"], r["mass_kg"], r["rms_cm"]] \
+                + [r["model"][m] for m in measures] + [r["ours"][m] for m in measures] \
+                + [r["gaps"][g] for g in gaps] + [r["sliders"][s] for s in sliders]
+            f.write(",".join(f'"{v}"' if isinstance(v, str) else f"{v}" for v in vals) + "\n")
+    lines = ["# Where our body controls fall short", "",
+             f"{len(rows)} bodies. Average difference per region, cm (over 1 cm = our controls can't follow).", "",
+             "| body | " + " | ".join(gaps) + " | sliders at their limit |",
+             "|---" * (len(gaps) + 2) + "|"]
+    for r in rows:
+        lines.append(f"| {r['name']} | " + " | ".join(f"{r['gaps'][g]:.2f}" for g in gaps)
+                     + f" | {', '.join(r['at_limit']) or '-'} |")
+    lines.append("| **average** | " + " | ".join(
+        f"{sum(r['gaps'][g] for r in rows) / len(rows):.2f}" for g in gaps) + " | |")
+    lines += ["", "Largest measure differences (model vs ours):", ""]
+    diffs = []
+    for r in rows:
+        for m in measures:
+            if "%" in m or "deg" in m:
+                continue
+            diffs.append((abs(r["model"][m] - r["ours"][m]), r["name"], m, r["model"][m], r["ours"][m]))
+    for d, n, m, x, y in sorted(diffs, reverse=True)[:15]:
+        lines.append(f"- {n}: {m} {x:.1f} vs ours {y:.1f} cm")
+    (out / "reach.md").write_text("\n".join(lines) + "\n")
+    print(f"\nSummary: {out / 'summary.csv'}\nWhere our controls fall short: {out / 'reach.md'}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("models", nargs="*", help="model files or folders of them: OBJ, GLB/glTF, PLY, STL "
+                    "(FBX/DAE/BLEND/USD with Blender)")
+    ap.add_argument("--name", help="preset name for a single model (default: the file name)")
+    ap.add_argument("--sex", help="woman, man, or 0..1 (default: the fit decides)")
+    ap.add_argument("--height", type=float, help="real height in metres, if the model's units are odd")
+    ap.add_argument("--fat", type=float, default=0.25, help="body fat fraction (sets mass, not shape)")
+    ap.add_argument("--out", help="folder for the presets (default: ~/Foreplay Bodies)")
+    ap.add_argument("--yes", action="store_true", help="skip the adults-only question")
+    ap.add_argument("--no-open", action="store_true", help="don't open the picture")
+    a = ap.parse_args()
+
+    if not a.models:
+        m, _ = pick_file()
+        if not m:
+            sys.exit(0)
+        a.models = [m]
+    elif not a.yes:
+        print(NOTICE)
+        if input("Are these adult bodies you may use? [y/N] ").strip().lower() not in ("y", "yes"):
+            sys.exit(0)
+    files = []
+    for m in a.models:
+        m = Path(m).expanduser()
+        if m.is_dir():
+            files += sorted(f for f in m.rglob("*") if f.suffix.lower() in MODEL_EXT)
+        elif m.exists():
+            files.append(m)
+        else:
+            sys.exit(f"No such file: {m}")
+    out = Path(a.out).expanduser() if a.out else Path.home() / "Foreplay Bodies"
+    out.mkdir(parents=True, exist_ok=True)
+    names = []
+    for f in files:
+        name = a.name if (a.name and len(files) == 1) else f.stem
+        if fit_one(f, name, out, a):
+            names.append(name)
+    if not names:
+        sys.exit(1)
+    if len(names) > 1:
+        summarise(names, out)
+    else:
+        pic = out / f"{names[0]}-compare.png"
+        print(f"\nPreset: {out / (names[0] + '.fpbody')}\nPicture: {pic}")
+        if not a.no_open:
+            open_file(pic)
 
 
 if __name__ == "__main__":

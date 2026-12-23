@@ -254,7 +254,7 @@ fn normals(p: &[[f32; 3]], tris: &[[u32; 3]]) -> Vec<[f32; 3]> {
 
 /// The region of every vertex, read off the mean body: which joint moves it,
 /// and on the trunk and head where it lies.
-fn regions(b: &Basis) -> Vec<SkinRegion> {
+pub(crate) fn regions(b: &Basis) -> Vec<SkinRegion> {
     let n = normals(&b.base, &b.triangles);
     let knees = [joint(b, "l_lowleg"), joint(b, "r_lowleg")];
     let (hip, shoulder) = (joint(b, "l_upleg")[1], joint(b, "l_uparm")[1]);

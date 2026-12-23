@@ -21,10 +21,10 @@ let mesh = dress(&building, &DressOptions::default());
 - `HouseMesh::stains` lists the edges rain drips from, `look::Frames::shade` weathers the walls
   below them. `HouseMesh::plants` lists places for plants; fill them with Flora.
 
-- `outside::breakable` hangs the outside on the Hometown frame as parts: bricks, boards, casings,
-  shutters, sashes, panes, gutters, shingles, chimney and porch. Give its `frame` to
-  `foreplay_hometown::wreck::Wreck` (feature `collapse`) and draw the result at any moment with
-  `Breakable::draw`. A brick colonial has 59,399 parts, 44,313 of them outside.
+- `breakable::breakable` hangs all finishes on the Hometown frame as parts: bricks, boards,
+  sashes, shingles, chimney and porch outside; floor boards, tiles, trim, doors, stairs and
+  furniture inside. Give its `frame` to `foreplay_hometown::wreck::Wreck` (feature `collapse`)
+  and draw the result at any moment with `Breakable::draw`.
 
 The seed picks the cladding (brick, brick front or boards), brick and paint colours, roof,
 cabinets, counters, oak and furniture.
@@ -34,6 +34,3 @@ cargo run --release -p foreplay-homestead --example house_pictures -- OUT corner
 # three swings of a wrecking ball
 cargo run --release -p foreplay-homestead --example house_pictures -- OUT hit --smash 3.6 --grass 400
 ```
-
-The walls and furniture inside a smashed house are Hometown's plain ones for now; the finished
-rooms do not break yet.
