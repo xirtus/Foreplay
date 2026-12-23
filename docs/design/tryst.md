@@ -69,3 +69,12 @@ The eye opens up to 3x under trees, where the picture used to be nearly black.
 
 So on the software renderer it costs 4 to 11 % more for much more on the ground. No real graphics
 card timed yet. The plants do not cast shadows yet (step 3, one sun map).
+
+## Falls, second pass
+
+The sheets looked like combed strings: a pattern fixed at the lip is stretched by free fall into
+ever longer threads. As in Neptune's falls, the pattern now keeps its length: a finer set of clumps
+takes over as the water speeds up. Each clump is a comet with a dense head and a thin tail.
+Film any view with `--film FRAMES` (24 a second), for example
+`--capture DIR --views 03e_falls_profile --film 48`. Judge falls in motion and close up.
+Open: clear refracting water at the lip, straight cuts where ledges cross a sheet.
