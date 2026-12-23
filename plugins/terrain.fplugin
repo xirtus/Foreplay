@@ -2,13 +2,15 @@
   "id": "terrain",
   "name": "Terrain generation",
   "category": "world",
-  "summary": "TerrainForge: terrain graph with Merkle-cached nodes, mountain synthesis, tilted rock layers that shape cliffs, valleys and rubble, roads and BMX trails that cut the land and turn its water, rough dirt roads, dirt jumps, and a network of tracks, bike trails, animal trails and goat climbs that the land finds itself, ground colour and plant cover, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
+  "summary": "TerrainForge, where every map starts: one call (MapConfig) grows highland, canyon, badlands or alpine land with dirt roads, bike trails and ledges. Terrain graph with Merkle-cached nodes, mountain synthesis, tilted rock layers that shape cliffs, valleys and rubble, roads and BMX trails that cut the land and turn its water, rough dirt roads, dirt jumps, and a network of tracks, bike trails, animal trails and goat climbs that the land finds itself, ground colour and plant cover, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
   "status": "shipping",
   "crate": "foreplay-terrain",
   "paths": [
     "crates/foreplay-terrain"
   ],
   "entry": [
+    "MapConfig",
+    "GameMap",
     "TerrainGraph",
     "HeightField",
     "synthesize_mountain",
@@ -21,7 +23,9 @@
     "grade_terrain_with_roads",
     "GpuComputePool"
   ],
-  "used_by": [],
+  "used_by": [
+    "fernbank-island"
+  ],
   "controls": {},
   "depends": [],
   "tags": [
