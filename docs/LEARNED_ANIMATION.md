@@ -240,6 +240,23 @@ eight people and styles (`cargo test -p foreplay-people --test people -- --nocap
 | before | 86° | 78° | 105° | 108° | 2.1 to 3.2 cm/s |
 | with the limits | 45° | 50° | 33° | 38° | 2.2 to 3.3 cm/s |
 
+### A body with a sense of pain (`comfort.rs`)
+
+Every joint has a `Rule`: where it rests, how far it goes at ease, how far it goes at all, how
+stiff it is, and how a neighbour opens it up (an arm raised to the side turns further). Inside its
+ease a joint costs nothing. Past it, the cost climbs faster the further it goes, so a limb is held
+back softly and never hits a wall.
+
+`Body::reach` shares one reach over a whole chain. When a hand is pulled behind the back, the
+collarbone, chest and hips turn a little each until no joint hurts more than it must; a high kick
+tilts the hips and leans the chest away. An easy pose is not touched at all. The answer depends
+only on the pose it is given, so nothing jumps from frame to frame.
+
+The rules are data and `Body::new` takes any skeleton: `Body::human` is ours, a camel or a robot
+arm brings its own table. `BodyDriver` uses it for every person; `Body::pain` says how strained a
+joint is. To see it, the arm or leg alone on the left and the whole body on the right:
+`cargo run --release -p foreplay-showcase --example comfort_pull -- OUT_DIR behind|low|kick`.
+
 ### Running it out (`runout.rs`)
 
 When whatever carried a person stops (a board at a curb, a jump off a cart, a shove), hand the
