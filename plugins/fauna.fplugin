@@ -2,7 +2,7 @@
   "id": "fauna",
   "name": "Fauna: animals grown from measurements",
   "category": "character",
-  "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, looks about, and shows alarm with ears and tail. White-tailed deer first.",
+  "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, looks about, and shows alarm with ears and tail. White-tailed deer, and riding horses in five colours that also canter, with mane and tail that stream.",
   "status": "experimental",
   "crate": "foreplay-fauna",
   "paths": [
@@ -12,7 +12,8 @@
     "Plan",
     "Body",
     "Walker",
-    "Intent"
+    "Intent",
+    "Paint"
   ],
   "tags": [
     "animals",

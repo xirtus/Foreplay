@@ -1,7 +1,8 @@
 //! From flesh on bones to one closed, skinned skin.
 
 use crate::coat::{Spot, noise};
-use crate::plan::{Flesh, Plan, bone};
+use crate::gait::Pose;
+use crate::plan::{Flesh, Lock, Plan, bone, dice};
 use bevy_math::{Quat, UVec3, Vec3, uvec3, vec3};
 
 #[derive(Clone, Copy, Debug)]
@@ -15,6 +16,8 @@ pub struct Vertex {
     pub hair: f32,
     /// Which way the hair lies, along the skin.
     pub grain: Vec3,
+    /// 0 is fixed to the animal; towards 1 it is hair that streams.
+    pub loose: f32,
     pub bones: [u8; 4],
     pub weights: [f32; 4],
 }
@@ -30,14 +33,20 @@ pub struct Body {
 }
 
 fn smin(a: f32, b: f32, k: f32) -> f32 {
-    let h = (k - (a - b).abs()).max(0.0) / k;
+    let h = (k - (a - b).abs()).max(0.0) / k.max(1e-6);
     a.min(b) - h * h * k * 0.25
 }
 
 impl Flesh {
     fn distance(&self, p: Vec3) -> f32 {
         let ab = self.b - self.a;
-        let t = ((p - self.a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+        let long = ab.length().max(1e-5);
+        let x = (p - self.a).dot(ab) / long;
+        // Leaned over by the taper, so that it touches the balls at its ends
+        // without a crease.
+        let away = (p - self.a - ab * (x / long)).length();
+        let s = ((self.rb - self.ra) / long).clamp(-0.95, 0.95);
+        let t = ((x + away * s / (1.0 - s * s).sqrt()) / long).clamp(0.0, 1.0);
         let r = self.ra + (self.rb - self.ra) * t;
         let v = p - (self.a + ab * t);
         let round = vec3(v.x / self.wide, v.y, v.z).length();
@@ -221,6 +230,9 @@ impl Plan {
         for eye in self.eyes {
             self.eye(&mut body, eye, fine);
         }
+        for (i, lock) in self.locks.iter().enumerate() {
+            self.lock(&mut body, lock, i as u64, fine);
+        }
         for branch in &self.antlers {
             self.antler(&mut body, branch, fine);
         }
@@ -265,6 +277,7 @@ impl Plan {
             rough,
             hair,
             grain: lie(way, normal),
+            loose: 0.0,
             bones,
             weights,
         }
@@ -331,7 +344,7 @@ impl Plan {
                 .sin()
                 .max(0.0)
                 .powf(0.62);
-            let r = (0.031 * leaf + 0.0012) * k;
+            let r = self.ear * tall * leaf + 0.0012 * k;
             let a = v * (2.35 + (1.15 - 2.35) * u);
             let bend = open * (-0.012 * k * u * u);
             let round = -open * a.cos() + across * a.sin();
@@ -355,6 +368,7 @@ impl Plan {
                     rough: spot.rough,
                     hair: spot.hair,
                     grain: lie(if inside { up - across * v } else { up }, n),
+                    loose: 0.0,
                     bones: [id as u8, bone::HEAD as u8, 0, 0],
                     weights: if u < 0.1 {
                         [0.5 + u * 5.0, 0.5 - u * 5.0, 0.0, 0.0]
@@ -378,8 +392,61 @@ impl Plan {
                 rough: 0.04,
                 hair: 0.0,
                 grain: Vec3::Y,
+                loose: 0.0,
                 bones: [bone::HEAD as u8, 0, 0, 0],
                 weights: [1.0, 0.0, 0.0, 0.0],
+            }
+        });
+    }
+
+    /// A flat, tapering strand that falls and lies on whatever is under it.
+    fn lock(&self, body: &mut Body, lock: &Lock, id: u64, fine: f32) {
+        let steps = (12.0 * fine) as usize + 5;
+        let reach = lock.long / steps as f32;
+        let (mut p, mut way) = (lock.root, lock.way.normalize_or(Vec3::NEG_Y));
+        let own = |k: u64| dice(self.seed + 7, id * 8 + k) - 0.5;
+        let mut path = vec![(p, Vec3::Y)];
+        for i in 0..steps {
+            let curl = vec3(own(1), 0.0, own(2)) * 0.35 * (i as f32 * 1.7 + own(3) * 9.0).sin();
+            way = (way + Vec3::NEG_Y * 0.42 + curl * 0.35).normalize();
+            p += way * reach;
+            let gap = field(&self.flesh, p) - 0.006 * (1.0 + own(4));
+            let out = slope(&self.flesh, p).normalize_or(Vec3::Y);
+            if gap < 0.0 && lock.bone != bone::TAIL {
+                p -= out * gap;
+                way = lie(way, out);
+            }
+            path.push((p, out));
+        }
+        let look = &self.skin.lock(id);
+        let root = self.dress(lock.root, Vec3::Y);
+        let tail = lock.bone == bone::TAIL;
+        Self::sheet(body, 2, steps, false, |u, v| {
+            let i = (v * steps as f32).round() as usize;
+            let (c, out) = path[i];
+            let along = (path[(i + 1).min(steps)].0 - path[i.saturating_sub(1)].0)
+                .normalize_or(Vec3::NEG_Y);
+            let turned = Quat::from_axis_angle(along, own(5) * if tail { 6.0 } else { 0.7 });
+            let out = turned * lie(out, along);
+            let half = lock.wide * 0.5 * (1.0 - 0.75 * v * v) * (u * 2.0 - 1.0);
+            Vertex {
+                pos: c + along.cross(out) * half,
+                normal: (out + along.cross(out) * (u - 0.5)).normalize_or(Vec3::Y),
+                colour: look.colour,
+                rough: look.rough,
+                hair: look.hair,
+                grain: along,
+                loose: v * (lock.long / (0.55 * self.hip)).min(1.0),
+                bones: if tail {
+                    [bone::TAIL as u8, 0, 0, 0]
+                } else {
+                    root.bones
+                },
+                weights: if tail {
+                    [1.0, 0.0, 0.0, 0.0]
+                } else {
+                    root.weights
+                },
             }
         });
     }
@@ -421,6 +488,7 @@ impl Plan {
                 rough: 0.55,
                 hair: 0.0,
                 grain: Vec3::Y,
+                loose: 0.0,
                 bones: [bone::HEAD as u8, 0, 0, 0],
                 weights: [1.0, 0.0, 0.0, 0.0],
             }
@@ -430,16 +498,17 @@ impl Plan {
 
 impl Body {
     /// Where a vertex is and faces in this pose, and which way its hair lies.
-    pub fn posed(&self, v: &Vertex, pose: &[(Quat, Vec3)]) -> (Vec3, Vec3, Vec3) {
+    pub fn posed(&self, v: &Vertex, pose: &Pose) -> (Vec3, Vec3, Vec3) {
         let (mut p, mut n, mut g) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
         for (&b, w) in v.bones.iter().zip(v.weights) {
             if w > 0.0 {
-                let (turn, start) = pose[b as usize];
+                let (turn, start) = pose.joints[b as usize];
                 p += (start + turn * (v.pos - self.rest[b as usize])) * w;
                 n += turn * v.normal * w;
                 g += turn * v.grain * w;
             }
         }
+        p += pose.stream * v.loose * v.loose;
         (p, n.normalize_or(Vec3::Y), g.normalize_or(Vec3::NEG_Y))
     }
 }

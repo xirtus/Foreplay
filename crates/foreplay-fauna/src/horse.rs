@@ -1,0 +1,592 @@
+//! The riding horse: about 1.55 m at the withers.
+
+use crate::coat::Skin;
+use crate::horse_coat::Paint;
+use crate::plan::{Flesh, Gait, Limb, Lock, Plan, bone, dice};
+use bevy_math::{Vec3, vec3};
+
+/// A leg from the elbow or stifle down: x, y, z, radius, and how wide it is
+/// for its depth. The knee or hock is point 3 to 4, the fetlock point 8.
+type Leg = [[f32; 5]; 11];
+
+const FORELEG: Leg = [
+    [0.154, 0.920, 0.455, 0.092, 0.80],
+    [0.146, 0.775, 0.464, 0.066, 0.82],
+    [0.139, 0.640, 0.474, 0.047, 0.84],
+    [0.133, 0.530, 0.482, 0.043, 0.88],
+    [0.131, 0.470, 0.482, 0.040, 0.88],
+    [0.130, 0.400, 0.474, 0.029, 0.90],
+    [0.128, 0.310, 0.470, 0.026, 0.90],
+    [0.126, 0.245, 0.466, 0.030, 0.90],
+    [0.125, 0.205, 0.460, 0.038, 0.90],
+    [0.125, 0.150, 0.492, 0.032, 0.95],
+    [0.125, 0.095, 0.522, 0.037, 0.97],
+];
+
+const HINDLEG: Leg = [
+    [0.176, 0.940, -0.475, 0.118, 0.66],
+    [0.160, 0.820, -0.640, 0.080, 0.68],
+    [0.146, 0.715, -0.775, 0.056, 0.72],
+    [0.137, 0.630, -0.860, 0.047, 0.76],
+    [0.135, 0.560, -0.872, 0.043, 0.80],
+    [0.134, 0.470, -0.860, 0.031, 0.86],
+    [0.132, 0.350, -0.845, 0.028, 0.88],
+    [0.131, 0.250, -0.834, 0.031, 0.90],
+    [0.130, 0.210, -0.832, 0.038, 0.90],
+    [0.130, 0.150, -0.800, 0.032, 0.95],
+    [0.130, 0.095, -0.774, 0.037, 0.97],
+];
+
+/// Short pieces of a smooth curve through the points of a leg, each with
+/// where along the leg it starts.
+fn curve(leg: &Leg) -> impl Iterator<Item = ([f32; 5], [f32; 5], f32)> + '_ {
+    const PIECES: usize = 4;
+    let last = leg.len() - 1;
+    let at = move |i: usize| {
+        let (k, t) = (i / PIECES, (i % PIECES) as f32 / PIECES as f32);
+        let p = |j: usize| leg[j.min(last)];
+        let (a, b, c, d) = (p(k.max(1) - 1), p(k), p(k + 1), p(k + 2));
+        std::array::from_fn(|n| {
+            let (a, b, c, d) = (a[n], b[n], c[n], d[n]);
+            b + 0.5
+                * t
+                * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+        })
+    };
+    (0..last * PIECES).map(move |i| (at(i), at(i + 1), i as f32 / PIECES as f32))
+}
+
+impl Plan {
+    /// A riding horse. The seed picks its build and its colour: bay, chestnut,
+    /// black, dapple grey or palomino, with its own socks and blaze.
+    pub fn horse(seed: u64) -> Self {
+        Self::horse_in(seed, Paint::pick(seed))
+    }
+
+    /// The same, in a colour you choose.
+    pub fn horse_in(seed: u64, paint: Paint) -> Self {
+        use bone::*;
+        let front = Limb {
+            blade: Some(vec3(0.060, 1.470, 0.400)),
+            joints: [
+                vec3(0.150, 1.070, 0.660),
+                vec3(0.152, 0.905, 0.450),
+                vec3(0.131, 0.480, 0.476),
+                vec3(0.125, 0.205, 0.464),
+                vec3(0.125, 0.0, 0.590),
+            ],
+        };
+        let hind = Limb {
+            blade: None,
+            joints: [
+                vec3(0.115, 1.215, -0.600),
+                vec3(0.185, 0.945, -0.420),
+                vec3(0.135, 0.600, -0.880),
+                vec3(0.130, 0.210, -0.830),
+                vec3(0.130, 0.0, -0.700),
+            ],
+        };
+        let neck = vec3(0.0, 1.240, 0.560);
+        let nape = vec3(0.0, 1.590, 0.880);
+        let poll = vec3(0.0, 1.850, 1.080);
+        let nose = vec3(0.0, 1.410, 1.440);
+        let (bones, legs) = Self::frame(
+            [
+                vec3(0.0, 1.330, -0.420),
+                vec3(0.0, 1.300, 0.020),
+                neck,
+                nape,
+                poll,
+                nose,
+            ],
+            vec3(0.0, 1.310, -0.850),
+            [vec3(0.042, 1.880, 1.085), vec3(0.068, 2.045, 1.105)],
+            [vec3(0.0, 1.290, -0.890), vec3(0.0, 1.000, -1.010)],
+            &front,
+            &hind,
+        );
+
+        let mut flesh = Vec::new();
+        let mut put = |bone, a: Vec3, b: Vec3, ra: f32, rb: f32, wide: f32, soft: f32| {
+            flesh.push(Flesh {
+                bone,
+                a,
+                b,
+                ra,
+                rb,
+                wide,
+                soft,
+            });
+        };
+        let stout = 0.95 + 0.10 * dice(seed, 1);
+        // A deep chest, a level back, a round croup.
+        put(
+            CHEST,
+            vec3(0.0, 1.130, 0.420),
+            vec3(0.0, 1.130, 0.100),
+            0.285,
+            0.325,
+            0.77 * stout,
+            0.10,
+        );
+        put(
+            CHEST,
+            vec3(0.0, 1.425, 0.370),
+            vec3(0.0, 1.335, 0.040),
+            0.125,
+            0.112,
+            0.55,
+            0.10,
+        );
+        put(
+            CHEST,
+            vec3(0.0, 1.110, 0.560),
+            vec3(0.0, 0.970, 0.380),
+            0.170,
+            0.130,
+            0.95,
+            0.18,
+        );
+        put(
+            LOIN,
+            vec3(0.0, 1.130, 0.100),
+            vec3(0.0, 1.160, -0.340),
+            0.325,
+            0.285,
+            0.80 * stout,
+            0.03,
+        );
+        put(
+            LOIN,
+            vec3(0.0, 1.335, 0.060),
+            vec3(0.0, 1.330, -0.400),
+            0.115,
+            0.128,
+            1.05,
+            0.09,
+        );
+        put(
+            PELVIS,
+            vec3(0.0, 1.160, -0.340),
+            vec3(0.0, 1.190, -0.690),
+            0.285,
+            0.240,
+            0.94,
+            0.04,
+        );
+        put(
+            PELVIS,
+            vec3(0.0, 1.295, -0.460),
+            vec3(0.0, 1.235, -0.780),
+            0.165,
+            0.130,
+            1.25,
+            0.11,
+        );
+        // The neck: deep at the shoulder, flat-sided, arched along the crest.
+        put(
+            CHEST,
+            vec3(0.0, 1.220, 0.340),
+            vec3(0.0, 1.240, 0.560),
+            0.290,
+            0.245,
+            0.50,
+            0.16,
+        );
+        put(
+            NECK,
+            vec3(0.0, 1.240, 0.560),
+            vec3(0.0, 1.570, 0.875),
+            0.245,
+            0.152,
+            0.44,
+            0.06,
+        );
+        put(
+            NAPE,
+            vec3(0.0, 1.570, 0.875),
+            vec3(0.0, 1.780, 1.040),
+            0.152,
+            0.106,
+            0.56,
+            0.05,
+        );
+        put(
+            NECK,
+            vec3(0.0, 1.450, 0.560),
+            vec3(0.0, 1.705, 0.825),
+            0.070,
+            0.055,
+            0.62,
+            0.14,
+        );
+        put(
+            NAPE,
+            vec3(0.0, 1.705, 0.825),
+            vec3(0.0, 1.840, 1.010),
+            0.055,
+            0.050,
+            0.72,
+            0.10,
+        );
+        // The head: braincase, the long straight face, the round cheek.
+        put(
+            HEAD,
+            vec3(0.0, 1.808, 1.100),
+            vec3(0.0, 1.742, 1.172),
+            0.086,
+            0.090,
+            0.92,
+            0.05,
+        );
+        put(
+            HEAD,
+            vec3(0.0, 1.742, 1.172),
+            vec3(0.0, 1.520, 1.362),
+            0.088,
+            0.054,
+            0.78,
+            0.04,
+        );
+        put(
+            HEAD,
+            vec3(0.0, 1.520, 1.362),
+            vec3(0.0, 1.452, 1.408),
+            0.054,
+            0.054,
+            0.98,
+            0.03,
+        );
+        put(
+            HEAD,
+            vec3(0.0, 1.690, 1.110),
+            vec3(0.0, 1.575, 1.225),
+            0.122,
+            0.066,
+            0.60,
+            0.04,
+        );
+        put(
+            HEAD,
+            vec3(0.0, 1.575, 1.225),
+            vec3(0.0, 1.440, 1.350),
+            0.060,
+            0.034,
+            0.74,
+            0.03,
+        );
+        put(
+            HEAD,
+            vec3(0.0, 1.432, 1.352),
+            vec3(0.0, 1.420, 1.362),
+            0.034,
+            0.032,
+            1.00,
+            0.02,
+        );
+        for s in [1.0f32, -1.0] {
+            let v = |x: f32, y: f32, z: f32| vec3(x * s, y, z);
+            // The brow bone, the ridge down the cheek, the flare of the nostril.
+            put(
+                HEAD,
+                v(0.066, 1.772, 1.172),
+                v(0.060, 1.722, 1.222),
+                0.028,
+                0.020,
+                1.0,
+                0.025,
+            );
+            put(
+                HEAD,
+                v(0.058, 1.700, 1.190),
+                v(0.036, 1.590, 1.290),
+                0.022,
+                0.010,
+                1.0,
+                0.025,
+            );
+            put(
+                HEAD,
+                v(0.032, 1.488, 1.412),
+                v(0.036, 1.462, 1.420),
+                0.023,
+                0.022,
+                1.0,
+                0.02,
+            );
+            put(
+                HEAD,
+                v(0.036, 1.866, 1.082),
+                v(0.044, 1.878, 1.080),
+                0.022,
+                0.012,
+                1.0,
+                0.03,
+            );
+        }
+        put(
+            TAIL,
+            vec3(0.0, 1.315, -0.880),
+            vec3(0.0, 1.100, -1.000),
+            0.044,
+            0.022,
+            1.0,
+            0.05,
+        );
+        for (i, leg) in legs.iter().enumerate() {
+            let s = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let v = |x: f32, y: f32, z: f32| vec3(x * s, y, z);
+            if let Some(blade) = leg.blade {
+                put(
+                    blade,
+                    v(0.090, 1.360, 0.420),
+                    v(0.145, 1.110, 0.600),
+                    0.125,
+                    0.122,
+                    0.52,
+                    0.14,
+                );
+                put(
+                    blade,
+                    v(0.130, 1.200, 0.330),
+                    v(0.155, 1.010, 0.480),
+                    0.120,
+                    0.120,
+                    0.56,
+                    0.10,
+                );
+                put(
+                    leg.upper,
+                    v(0.148, 1.070, 0.630),
+                    v(0.155, 0.930, 0.470),
+                    0.112,
+                    0.096,
+                    0.72,
+                    0.12,
+                );
+            } else {
+                put(
+                    leg.upper,
+                    v(0.105, 1.195, -0.500),
+                    v(0.150, 0.990, -0.460),
+                    0.215,
+                    0.165,
+                    0.58,
+                    0.12,
+                );
+                put(
+                    leg.upper,
+                    v(0.105, 1.150, -0.735),
+                    v(0.142, 0.910, -0.690),
+                    0.165,
+                    0.112,
+                    0.62,
+                    0.18,
+                );
+                put(
+                    leg.upper,
+                    v(0.143, 1.010, -0.440),
+                    v(0.168, 0.940, -0.420),
+                    0.112,
+                    0.082,
+                    0.66,
+                    0.16,
+                );
+            }
+            // From the forearm or gaskin to the hoof in one line, then the
+            // tendon behind the cannon bone.
+            let (line, tendon) = if leg.front {
+                (&FORELEG, [v(0.130, 0.430, 0.456), v(0.126, 0.235, 0.446)])
+            } else {
+                (&HINDLEG, [v(0.134, 0.500, -0.888), v(0.131, 0.235, -0.858)])
+            };
+            for (a, b, t) in curve(line) {
+                let bone = if t < 3.6 {
+                    leg.lower
+                } else if t < 8.0 {
+                    leg.cannon
+                } else {
+                    leg.foot
+                };
+                let soft = if t < 0.3 { 0.05 } else { 0.0 };
+                let (p, q) = (v(a[0], a[1], a[2]), v(b[0], b[1], b[2]));
+                put(bone, p, q, a[3], b[3], a[4], soft);
+            }
+            put(
+                leg.cannon, tendon[0], tendon[1], 0.0165, 0.0185, 0.80, 0.014,
+            );
+            if !leg.front {
+                // The point of the hock and the cord above it.
+                put(
+                    leg.lower,
+                    v(0.155, 0.810, -0.800),
+                    v(0.136, 0.655, -0.935),
+                    0.022,
+                    0.019,
+                    0.8,
+                    0.035,
+                );
+                put(
+                    leg.cannon,
+                    v(0.136, 0.650, -0.930),
+                    v(0.135, 0.520, -0.900),
+                    0.026,
+                    0.024,
+                    0.85,
+                    0.025,
+                );
+            }
+            // One hoof, widest where it stands.
+            let (x, z) = if leg.front {
+                (0.125, 0.464)
+            } else {
+                (0.130, -0.830)
+            };
+            let f = |dx: f32, y: f32, dz: f32| v(x + dx, y, z + dz);
+            put(
+                leg.foot,
+                f(0.0, 0.092, 0.058),
+                f(0.0, 0.022, 0.080),
+                0.044,
+                0.055,
+                0.98,
+                0.008,
+            );
+            put(
+                leg.foot,
+                f(0.0, 0.080, 0.050),
+                f(0.0, 0.025, 0.040),
+                0.038,
+                0.042,
+                1.00,
+                0.008,
+            );
+        }
+
+        let mut locks = Vec::new();
+        let own = |k: u64| dice(seed + 3, k);
+        // The mane falls to one side.
+        let mane = if own(1) < 0.5 { 1.0 } else { -1.0 };
+        let crest = [
+            (NAPE, vec3(0.0, 1.888, 1.030)),
+            (NAPE, vec3(0.0, 1.765, 0.800)),
+            (NECK, vec3(0.0, 1.640, 0.650)),
+            (NECK, vec3(0.0, 1.530, 0.480)),
+        ];
+        let count = 230;
+        for i in 0..count {
+            let u = (i as f32 + own(100 + i)) / count as f32 * 3.0;
+            let k = (u as usize).min(2);
+            let root = crest[k].1.lerp(crest[k + 1].1, u - k as f32);
+            locks.push(Lock {
+                bone: crest[k].0,
+                root: root + vec3(0.012 * mane * own(700 + i), -0.004, 0.0),
+                way: vec3(
+                    mane * 0.9,
+                    0.55 - 0.3 * own(1000 + i),
+                    0.25 * (own(1300 + i) - 0.6),
+                ),
+                long: (0.20 + 0.14 * own(1600 + i))
+                    * (0.75 + 0.35 * (u - 1.2).clamp(0.0, 1.0))
+                    * (1.0 - 0.75 * (u - 2.2).clamp(0.0, 1.0))
+                    + 0.03,
+                wide: 0.016,
+            });
+        }
+        for i in 0..22 {
+            let a = own(2000 + i) - 0.5;
+            locks.push(Lock {
+                bone: HEAD,
+                root: vec3(0.030 * a, 1.892, 1.095),
+                way: vec3(a * 0.22, 0.15, 1.0),
+                long: 0.15 + 0.09 * own(2100 + i),
+                wide: 0.013,
+            });
+        }
+        for i in 0..210 {
+            let (a, d) = (own(3000 + i) * std::f32::consts::TAU, own(3300 + i));
+            let at = vec3(0.0, 1.320, -0.915).lerp(vec3(0.0, 1.110, -1.005), d);
+            let round = vec3(a.cos(), 0.0, a.sin()) * 0.024;
+            locks.push(Lock {
+                bone: TAIL,
+                root: at + round,
+                way: vec3(a.cos() * 0.35, -0.6, a.sin() * 0.2 - 0.40),
+                long: 0.62 + 0.28 * own(3600 + i) - 0.10 * d,
+                wide: 0.020,
+            });
+        }
+        let mut plan = Self {
+            name: "riding horse",
+            seed,
+            bones,
+            flesh,
+            legs,
+            hip: 1.215,
+            mouth: vec3(0.0, 1.398, 1.395),
+            eyes: [vec3(0.0725, 1.742, 1.196), vec3(-0.0725, 1.742, 1.196)],
+            eye_radius: 0.0235,
+            antlers: Vec::new(),
+            locks,
+            ear: 0.150,
+            easy: [0.14, 0.06, -0.10],
+            graze: [1.25, 0.70, -1.30],
+            bow: 0.35,
+            flag: 0.55,
+            gaits: vec![
+                Gait {
+                    name: "walk",
+                    from: 0.0,
+                    lands: [0.25, 0.75, 0.0, 0.5],
+                    duty: 0.63,
+                    lift: 0.07,
+                    bob: [0.009, 2.0, 0.32],
+                    rock: [-0.012, 2.0, 0.05],
+                    arch: [0.0, 0.0],
+                    sway: 0.022,
+                    rush: 0.0,
+                },
+                Gait {
+                    name: "trot",
+                    from: 0.50,
+                    lands: [0.5, 1.0, 0.0, 0.5],
+                    duty: 0.42,
+                    lift: 0.15,
+                    bob: [0.028, 2.0, 0.21],
+                    rock: [0.0, 2.0, 0.0],
+                    arch: [0.0, 0.0],
+                    sway: 0.0,
+                    rush: 0.0,
+                },
+                // Three beats: a hind foot, a pair, and the leading forefoot.
+                Gait {
+                    name: "canter",
+                    from: 2.1,
+                    lands: [0.56, 0.30, 0.28, 0.0],
+                    duty: 0.33,
+                    lift: 0.15,
+                    bob: [0.034, 1.0, 0.42],
+                    rock: [0.075, 1.0, 0.10],
+                    arch: [0.07, 0.95],
+                    sway: 0.0,
+                    rush: 0.25,
+                },
+                // Four beats, then all of it in the air, gathered.
+                Gait {
+                    name: "gallop",
+                    from: 4.0,
+                    lands: [0.50, 0.37, 0.13, 0.0],
+                    duty: 0.215,
+                    lift: 0.19,
+                    bob: [0.026, 1.0, 0.34],
+                    rock: [0.055, 1.0, 0.10],
+                    arch: [0.11, 0.93],
+                    sway: 0.0,
+                    rush: 1.0,
+                },
+            ],
+            skin: Skin::horse(seed, paint),
+        };
+        plan.scale(0.96 + 0.09 * dice(seed, 3));
+        plan
+    }
+}
