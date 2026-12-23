@@ -2,20 +2,18 @@
 //! Pictures of the railway: `metroshot DIR [VIEW[,VIEW...]] [--size WxH] [--samples N]
 //! [--eye x,y,z --at x,y,z --fov DEGREES]`.
 
-mod trees;
-
-use bevy_math::{DVec3, Vec2, Vec3};
+use bevy_math::{DVec3, Vec3};
 use foreplay_crumple::CARS;
 use foreplay_metro::building::{BuildingSpec, Side, Style, building};
 use foreplay_metro::car::{CarSpec, car};
+use foreplay_metro::level::land;
 use foreplay_metro::parked::car_at_kerb;
 use foreplay_metro::render::{Camera, Day, Stage};
 use foreplay_metro::rails::both_tracks;
 use foreplay_metro::station::{BENT, StationSpec, TRACK, station};
-use foreplay_metro::street::{CitySpec, Grade, city, earth};
+use foreplay_metro::street::{CitySpec, city, earth};
 use foreplay_metro::tunnel::tunnel;
 use foreplay_metro::works::{Finish, Works, coat};
-use foreplay_terrain::landform::{MapConfig, MapPlace};
 use rayon::prelude::*;
 use std::error::Error;
 use std::time::Instant;
@@ -78,19 +76,6 @@ const VIEWS: &[View] = &[
     View { name: "stairs-up", scene: Scene::Station, eye: [14.6, 2.6, 7.5], at: [21.0, 4.7, 7.5], fov: 58.0, exposure: None },
 ];
 
-/// The street's rise and fall, taken from land grown by TerrainForge.
-fn land(s: &StationSpec, half: f64) -> Grade {
-    let size = half as f32 * 2.0 + 60.0;
-    let map = MapConfig { seed: 11, size_m: size, cells: 512, origin: Vec2::splat(-size * 0.5), roads: 0, plants: 0.0, ..MapConfig::new(MapPlace::Highland) }.grow();
-    match map {
-        Ok(m) => Grade::over(s, half, 0.04, |x| f64::from(m.height(x as f32, 0.0))),
-        Err(e) => {
-            println!("no land ({e}); using plain swells");
-            Grade::rolling(s, half)
-        }
-    }
-}
-
 /// Station, tunnels, track and a train at the far platform.
 fn line(w: &mut Works, s: &StationSpec) {
     w.append(&station(s), DVec3::ZERO, 0.0);
@@ -129,13 +114,13 @@ fn build(scene: Scene) -> (Works, Option<Day>) {
             let s = StationSpec::default();
             let c = CitySpec::default();
             line(&mut w, &s);
-            let grade = land(&s, c.half + 40.0);
+            let grade = land(&s, c.half + 40.0, 11);
             let town = city(&c, &s, &grade);
             if scene == Scene::Section {
                 w.append(&earth(&c, &s, &grade), DVec3::ZERO, 0.0);
             }
             w.append(&town.works, DVec3::ZERO, 0.0);
-            for (k, t) in trees::street_trees().iter().enumerate() {
+            for (k, t) in foreplay_metro::trees::street_trees().iter().enumerate() {
                 w.many(t, town.trees.iter().skip(k).step_by(2).map(|p| (p.at, p.yaw)));
             }
             let cars: Vec<Works> = (0..CARS.len()).into_par_iter().map(|k| car_at_kerb(k, None)).collect();

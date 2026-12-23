@@ -496,13 +496,78 @@ impl<'a> Stage<'a> {
             let day = self.day.map_or(Vec3::splat(0.3), |d| (d.horizon + d.sky) * 0.16 + 0.03);
             return s.skin.base * day;
         }
-        self.follow(o, d, spread, most, 0, r)
+        self.follow(o, d, spread, most, 0, true, r)
     }
 
-    /// `split` counts the panes where the ray has already been divided in two.
-    fn follow(&self, mut o: Vec3, mut d: Vec3, spread: f32, most: f32, mut split: u32, r: &mut Rng) -> Vec3 {
+    /// Light arriving at a point from all round: its mean, and its mean times the way it comes
+    /// from, on three axes. None inside something solid.
+    #[must_use]
+    pub fn gauge(&self, p: Vec3, rays: u32, seed: u32) -> Option<[Vec3; 4]> {
+        let mut r = Rng((u64::from(seed) << 20) ^ 0x9E37_79B9_7F4A_7C15);
+        r.f();
+        let turn = bevy_math::Quat::from_euler(bevy_math::EulerRot::XYZ, r.f() * TAU, r.f() * TAU, r.f() * TAU);
+        let way = |i: u32| {
+            let y = 1.0 - 2.0 * (i as f32 + 0.5) / rays as f32;
+            let a = i as f32 * 2.399_963;
+            let q = (1.0 - y * y).sqrt();
+            turn * Vec3::new(q * a.cos(), y, q * a.sin())
+        };
+        // a few looks round first: backs of things mean the point is within them
+        let backs = (0..rays).step_by((rays as usize / 12).max(1)).filter(|i| self.meet(p, way(*i), 0.05, 0.0).is_some_and(|m| m.inside && m.skin.clear == 0.0 && m.skin.through == 0.0)).count();
+        if backs > 3 {
+            return None;
+        }
+        let mut sum = [Vec3::ZERO; 4];
+        let mut add = |d: Vec3, l: Vec3| {
+            if l.is_finite() {
+                for (s, k) in sum.iter_mut().zip([1.0, d.x, d.y, d.z]) {
+                    *s += l * k;
+                }
+            }
+        };
+        for i in 0..rays {
+            let d = way(i);
+            add(d, self.follow(p, d, 0.03, 4.0, 2, false, &mut r) / rays as f32);
+        }
+        // lamps are asked for directly
+        for i in self.near.get(&cell(p)).into_iter().flatten() {
+            let l = &self.lights[*i as usize];
+            for k in 0..4 {
+                let (a, b) = ((k & 1) as f32 - 0.5, (k >> 1) as f32 - 0.5);
+                let q = l.center + l.u * (a + (r.f() - 0.5) * 0.9) + l.v * (b + (r.f() - 0.5) * 0.9);
+                let way = q - p;
+                let far = way.length().max(1e-3);
+                let d = way / far;
+                let cos = -d.dot(l.n);
+                if cos > 0.0 {
+                    let give = l.light * (cos * l.area / (far * far).max(0.04) / 4.0);
+                    if give.max_element() > 1e-4 {
+                        add(d, give * (self.open(p, d, far - 4e-3) / (4.0 * PI)));
+                    }
+                }
+            }
+        }
+        if let Some(day) = &self.day {
+            add(day.sun, day.sunlight * (0.6 * PI * self.open(p, day.sun, 1e5) / (4.0 * PI)));
+        }
+        Some(sum)
+    }
+
+    /// One look in a direction, for pictures that mirrors show.
+    #[must_use]
+    pub fn look(&self, p: Vec3, d: Vec3, spread: f32, rays: u32, seed: u32) -> Vec3 {
+        let mut r = Rng((u64::from(seed) << 20) ^ 0x51ED_270B_A1F3_9E37);
+        r.f();
+        let (t, b) = frame(d);
+        let sum: Vec3 = (0..rays).map(|_| self.follow(p, (d + (t * (r.f() - 0.5) + b * (r.f() - 0.5)) * spread).normalize(), spread, 3.0, 1, true, &mut r).min(Vec3::splat(60.0))).filter(|c| c.is_finite()).sum();
+        sum / rays as f32
+    }
+
+    /// `split` counts the panes where the ray has already been divided in two; `sees` says whether
+    /// lamps met straight away count.
+    fn follow(&self, mut o: Vec3, mut d: Vec3, spread: f32, most: f32, mut split: u32, mut sees: bool, r: &mut Rng) -> Vec3 {
         let (mut light, mut carry) = (Vec3::ZERO, Vec3::ONE);
-        let (mut sees, mut turns, mut run) = (true, 0, 0.0);
+        let (mut turns, mut run) = (0, 0.0);
         for _ in 0..28 {
             let Some(s) = self.meet(o, d, spread, run) else {
                 if let Some(day) = &self.day {
@@ -536,7 +601,7 @@ impl<'a> Stage<'a> {
                 if turns == 0 && split < 2 && k.clear > 0.5 {
                     split += 1;
                     let back = (d - s.n * (2.0 * d.dot(s.n))).normalize();
-                    light += carry * f * self.follow(s.p + s.face * 3e-4, back, spread, most, 2, r);
+                    light += carry * f * self.follow(s.p + s.face * 3e-4, back, spread, most, 2, true, r);
                     let dust = 1.0 - k.clear;
                     if dust > 0.0 && let Some(day) = &self.day {
                         light += carry * dust * (1.0 - f) * 0.35 * day.horizon * 0.25;

@@ -10,11 +10,18 @@ description = "An underground railway and the city over it: stainless steel cars
 default = []
 # Path-traced pictures on the processor: the `metroshot` program.
 render = ["foreplay-crumple/render", "dep:foreplay-flora", "dep:foreplay-terrain", "dep:image"]
+# The level to walk and ride in: `cargo run --release -p foreplay-metro --features play --bin metro`
+play = ["render", "dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:winit", "dep:cpal", "dep:foreplay-gameplay"]
 
 [[bin]]
 name = "metroshot"
 path = "src/bin/metroshot/main.rs"
 required-features = ["render"]
+
+[[bin]]
+name = "metro"
+path = "src/bin/metro/main.rs"
+required-features = ["play"]
 
 [dependencies]
 bevy_math = { workspace = true }
@@ -26,6 +33,15 @@ foreplay-flora = { path = "../foreplay-flora", optional = true }
 foreplay-terrain = { path = "../foreplay-terrain", optional = true }
 image = { workspace = true, optional = true }
 rayon = "1.11"
+wgpu = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+winit = { workspace = true, optional = true }
+cpal = { workspace = true, optional = true }
+foreplay-gameplay = { path = "../foreplay-gameplay", optional = true }
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }
 
 [lints]
 workspace = true
