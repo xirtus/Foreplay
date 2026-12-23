@@ -82,7 +82,7 @@ fn its_own(car: &str) -> &'static [(&'static [&'static str], Way, f32)] {
         "canvas" => const { &[(&["rear door ~"], Way::Rear, 1.35), (&["drop gate", "drop gate frame"], Way::Drop, 1.5)] },
         "calico" => const { &[(&["side door front"], Way::Front, 1.5), (&["side door rear"], Way::Rear, 1.5)] },
         "twill" => const { &[(&["sliding door"], Way::Slide { clear: Vec3::new(-0.09, 0.0, 0.0), along: Vec3::new(0.0, 0.0, -1.05) }, 0.0)] },
-        "damask" => const { &[(&["door ~"], Way::Wing, 1.35)] },
+        "damask" | "damask-v2" => const { &[(&["door ~"], Way::Wing, 1.35)] },
         "chiffon" => const { &[(&["door ~"], Way::Blade, 1.05)] },
         "lame" => const { &[(&["canopy frame"], Way::Hood, 0.95)] },
         "tulle" => const { &[(&["canopy", "canopy front bow", "canopy arch", "canopy rail left", "canopy rail right"], Way::Slide { clear: Vec3::new(0.0, 0.16, 0.10), along: Vec3::new(0.0, 0.10, 1.05) }, 0.0)] },

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Every vehicle comes apart into all its parts, in an order that works, and goes back together.
+//! `CAR=NAME` tries only that car.
 
 use foreplay_crumple::cycles::CYCLES;
 use foreplay_crumple::kit::Car;
@@ -42,7 +43,8 @@ fn wrong(car: &Car) -> Vec<String> {
 
 #[test]
 fn every_car_comes_apart_and_goes_back_together() {
-    let bad: Vec<String> = foreplay_crumple::CARS.iter().flat_map(wrong).collect();
+    let one = std::env::var("CAR").ok();
+    let bad: Vec<String> = foreplay_crumple::CARS.iter().filter(|c| one.as_ref().is_none_or(|n| c.name == n)).flat_map(wrong).collect();
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 

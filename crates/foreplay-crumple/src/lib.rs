@@ -73,6 +73,7 @@ garage! {
     buckram
     gauze
     damask
+    damask_v2
     denim
     gingham
     paisley
