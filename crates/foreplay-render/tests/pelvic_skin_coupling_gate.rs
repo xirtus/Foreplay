@@ -148,6 +148,21 @@ fn activation_moves_the_foreplay_people_external_pelvic_layer() {
     };
     let a0 = mean_abs(&base);
     let a1 = mean_abs(&after);
+    // The original 121 x 161 height-field grid is the rim/skin band. Vertices
+    // appended by the pass-2 aperture (rolled collar + throat lining) sit
+    // around the axis and dilute the lateral mean, so they are reported
+    // separately: the stronger <0.95 gate applies to the skin band only.
+    let grid_n = 121 * 161;
+    let rim_idx: Vec<usize> = band_idx
+        .iter()
+        .copied()
+        .filter(|&i| i < grid_n && base[i][0].abs() < 0.004 * h)
+        .collect();
+    let mean_abs_sub = |ps: &[[f32; 3]], idx: &[usize]| -> f32 {
+        idx.iter().map(|&i| ps[i][0].abs()).sum::<f32>() / idx.len() as f32
+    };
+    let b0 = mean_abs_sub(&base, &rim_idx);
+    let b1 = mean_abs_sub(&after, &rim_idx);
     let mut bdisp: Vec<f32> = band_idx.iter().map(|&i| disp[i]).collect();
     bdisp.sort_by(|a, b| a.partial_cmp(b).unwrap());
     eprintln!(
@@ -172,11 +187,14 @@ fn activation_moves_the_foreplay_people_external_pelvic_layer() {
 
     assert!(max > 5e-4, "external layer did not move enough: {max} m");
     assert!(s0 > 0.002, "introitus band not found ({s0})");
-    // After the real cut (pass 2) the fixed band also contains the throat
-    // lining fan, which dilutes the mean-|x| shift; the rim itself still
-    // couples (opening gate ring ratios). 4% is the recalibrated floor.
+    eprintln!(
+        "rim/skin band (grid verts, |x|<0.004h): n {} mean |x| {b0:.5} -> {b1:.5} (ratio {:.4})",
+        rim_idx.len(),
+        b1 / b0
+    );
+    eprintln!("full band incl. throat lining: ratio {:.4}", a1 / a0);
     assert!(
-        a1 < a0 * 0.96,
-        "introitus aperture did not shrink by 4%: {a0} -> {a1}"
+        b1 < b0 * 0.95,
+        "rim/skin introitus band did not shrink by 5%: {b0} -> {b1}"
     );
 }

@@ -756,8 +756,8 @@ impl PelvicAnatomy {
         // which are hidden from Person::mesh (aperture_triangles).
         let ap_cx = 0.0f32;
         let ap_cy = y_pubis + foreplay_anatomy::pelvic_system::FEMALE_CANAL_INTRO_OFFSET_Y * h;
-        let ap_rx = 0.0030 * h;
-        let ap_ry = 0.0019 * h;
+        let ap_rx = 0.00375 * h;
+        let ap_ry = 0.002375 * h;
         let inside_ap = |x: f32, y: f32| -> bool {
             let u = (x - ap_cx) / ap_rx;
             let v = (y - ap_cy) / ap_ry;
