@@ -242,6 +242,11 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
         Finish::Cloth => m([0.03, 0.03, 0.032], 0.0, 0.95, 0.5),
         Finish::Lining => m([0.40, 0.38, 0.34], 0.0, 0.95, 0.4),
         Finish::Dial => m([0.02; 3], 0.0, 0.3, 0.5),
+        Finish::Enamel => m([0.64, 0.64, 0.62], 0.0, 0.4, 0.6),
+        Finish::Yellow => Paint { mat: mat::GLOSS_PAINT, ..m([0.64, 0.37, 0.010], 0.0, 0.35, 0.9) },
+        Finish::Linen => m([0.66, 0.66, 0.65], 0.0, 0.95, 0.6),
+        Finish::Lit => m([1.0, 0.96, 0.88], 0.0, 0.5, 1.0),
+        Finish::Screen => m([0.08, 0.50, 0.28], 0.0, 0.3, 1.0),
     }
 }
 

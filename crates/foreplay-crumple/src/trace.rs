@@ -394,7 +394,8 @@ fn frame(n: Vec3) -> (Vec3, Vec3) {
 }
 
 fn ggx_d(nh: f32, a: f32) -> f32 {
-    let k = nh * nh * (a * a - 1.0) + 1.0;
+    // written so that a mirror seen square on does not round to a nought below
+    let k = (1.0 - nh * nh).max(0.0) + nh * nh * a * a;
     a * a / (PI * k * k)
 }
 
@@ -438,6 +439,37 @@ pub struct Studio<'a> {
     pub ground: Option<Look>,
     pub exposure: f32,
 }
+
+/// The lamps in a scene: their triangles, and their area summed up as one goes along.
+#[derive(Default)]
+struct Lamps {
+    tri: Vec<(u32, f32)>,
+    area: f32,
+}
+
+impl Lamps {
+    /// Glows weaker than this are found by chance alone.
+    const FAINT: f32 = 2.0;
+
+    fn of(scene: &Scene) -> Self {
+        let mut l = Self::default();
+        for (i, t) in scene.tris.iter().enumerate() {
+            if scene.looks[scene.look[i] as usize].glow.max_element() > Self::FAINT {
+                l.area += (t[1] - t[0]).cross(t[2] - t[0]).length() * 0.5;
+                l.tri.push((i as u32, l.area));
+            }
+        }
+        l
+    }
+
+    /// Chance of aiming at a spot `far` off whose face leans by `cos`.
+    fn chance(&self, far: f32, cos: f32) -> f32 {
+        if self.area > 0.0 { far * far / (cos.abs().max(1e-4) * self.area) } else { 0.0 }
+    }
+}
+
+/// The most one bounced ray may add: far above lit white paint, far below the sun.
+const DIM: Vec3 = Vec3::splat(2.0);
 
 struct Surface {
     p: Vec3,
@@ -578,7 +610,33 @@ impl Studio<'_> {
         0.0
     }
 
-    fn ray(&self, mut o: Vec3, mut d: Vec3, r: &mut Rng) -> Vec3 {
+    /// Light straight from a lamp picked by chance to a surface.
+    fn lamp(&self, lamps: &Lamps, s: &Surface, v: Vec3, r: &mut Rng) -> Vec3 {
+        if lamps.tri.is_empty() {
+            return Vec3::ZERO;
+        }
+        let x = r.f() * lamps.area;
+        let i = lamps.tri[lamps.tri.partition_point(|t| t.1 < x).min(lamps.tri.len() - 1)].0 as usize;
+        let t = self.scene.tris[i];
+        let u = r.v();
+        let q = u.x.sqrt();
+        let at = t[0] * (1.0 - q) + t[1] * (q * (1.0 - u.y)) + t[2] * (q * u.y);
+        let o = s.p + s.face * 2e-4;
+        let far = at.distance(o);
+        let l = (at - o) / far.max(1e-4);
+        let (f, p) = Self::shade(s, v, l);
+        if f == Vec3::ZERO || far < 1e-3 {
+            return Vec3::ZERO;
+        }
+        let Some(h) = self.bvh.hit(o, l, 1e-4, far + 1e-3, false) else { return Vec3::ZERO };
+        if h.t < far - 2e-3 {
+            return Vec3::ZERO;
+        }
+        let q = lamps.chance(far, l.dot((t[1] - t[0]).cross(t[2] - t[0]).normalize_or(Vec3::Y)));
+        self.scene.looks[self.scene.look[i] as usize].glow * f / (q + p)
+    }
+
+    fn ray(&self, mut o: Vec3, mut d: Vec3, lamps: &Lamps, r: &mut Rng) -> Vec3 {
         let (mut light, mut carry) = (Vec3::ZERO, Vec3::ONE);
         let mut chance = f32::INFINITY;
         let mut turns = 0;
@@ -586,11 +644,16 @@ impl Studio<'_> {
             let Some(mut s) = self.meet(o, d) else {
                 let e = self.sky.seen(d);
                 let w = if chance.is_finite() { chance / (chance + self.sky.chance(d)) } else { 1.0 };
-                light += carry * e * w;
+                // the sun found by luck in a mirror or a pane is a spark, not light
+                light += if turns > 1 || turns == 1 && chance.is_infinite() { (carry * e * w).min(DIM) } else { carry * e * w };
                 break;
             };
             let v = -d;
-            light += carry * s.look.glow;
+            if s.look.glow != Vec3::ZERO {
+                let known = chance.is_finite() && s.look.glow.max_element() > Lamps::FAINT;
+                let add = carry * s.look.glow * if known { chance / (chance + lamps.chance(s.p.distance(o), s.face.dot(d))) } else { 1.0 };
+                light += if turns > 0 { add.min(DIM) } else { add };
+            }
             if s.look.craze > 0.0 && crack(s.p / s.look.craze) {
                 s.look = Look { base: Vec3::splat(0.75), rough: 0.35, ..Look::default() };
             }
@@ -633,12 +696,14 @@ impl Studio<'_> {
                 let left = if q > 0.0 { self.open(s.p + s.face * 2e-4, l) } else { 0.0 };
                 if left > 0.0 {
                     let add = carry * f * self.sky.seen(l) * (left / (q + p));
-                    light += if turns > 1 { add.min(Vec3::splat(8.0)) } else { add };
+                    light += if turns > 1 { add.min(DIM) } else { add };
                 }
             }
+            let add = carry * self.lamp(lamps, &s, v, r);
+            light += if turns > 1 { add.min(DIM) } else { add };
             let l = Self::bounce(&s, v, r);
             let (f, p) = Self::shade(&s, v, l);
-            if p <= 0.0 {
+            if p <= 0.0 || !p.is_finite() {
                 break;
             }
             carry *= f / p;
@@ -735,6 +800,7 @@ impl Studio<'_> {
     fn shoot_seeded(&self, cam: &Camera, w: usize, h: usize, samples: u32, seed: u64) -> Vec<Vec3> {
         let (f, right, up, k) = cam.axes();
         let focus = (cam.look_at - cam.eye).length();
+        let lamps = Lamps::of(self.scene);
         (0..w * h)
             .into_par_iter()
             .map(|i| {
@@ -750,7 +816,7 @@ impl Studio<'_> {
                     let u = r.v();
                     let q = cam.lens * u.x.sqrt();
                     let eye = cam.eye + right * (q * (TAU * u.y).cos()) + up * (q * (TAU * u.y).sin());
-                    let c = self.ray(eye, (aim - eye).normalize(), &mut r) * self.exposure;
+                    let c = self.ray(eye, (aim - eye).normalize(), &lamps, &mut r) * self.exposure;
                     if c.is_finite() {
                         sum += c.min(Vec3::splat(12.0));
                     }

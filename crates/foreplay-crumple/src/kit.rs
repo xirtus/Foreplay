@@ -51,10 +51,20 @@ pub enum Finish {
     Lining,
     Black,
     Dial,
+    /// Clean smooth white: laminate and enamel indoors, with no road dust on it.
+    Enamel,
+    /// Safety yellow, powder coated.
+    Yellow,
+    /// White sheets and blankets.
+    Linen,
+    /// The cover of a lamp indoors, lit.
+    Lit,
+    /// A screen or a gauge that glows.
+    Screen,
 }
 
 impl Finish {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 36] = [
         Self::Paint,
         Self::Second,
         Self::Under,
@@ -86,6 +96,11 @@ impl Finish {
         Self::Lining,
         Self::Black,
         Self::Dial,
+        Self::Enamel,
+        Self::Yellow,
+        Self::Linen,
+        Self::Lit,
+        Self::Screen,
     ];
 }
 

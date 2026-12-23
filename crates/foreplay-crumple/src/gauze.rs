@@ -10,11 +10,11 @@ use crate::rig::Fix;
 use crate::shape::{Curve, Mesh, ease, path};
 use crate::works::{Hull, bead, beam, blade, glide, smooth_max, vee_eight};
 use bevy_math::{Quat, Vec2, Vec3};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
 pub const CAR: Car = Car {
     name: "gauze",
-    trim: Trim { paint: [0.82, 0.82, 0.80], second: [0.80, 0.13, 0.008], metal: 0.0, seats: [0.035, 0.060, 0.095], carpet: [0.26, 0.27, 0.28] },
+    trim: Trim { paint: [0.82, 0.82, 0.80], second: [0.80, 0.13, 0.008], metal: 0.0, seats: [0.022, 0.024, 0.028], carpet: [0.23, 0.24, 0.25] },
     weighs: 4600.0,
     drives: Drives { low: false, top_speed: 36.0, to_sixty: 17.0, grip: 0.72, front_drive: 0.0, redline_rpm: 4200.0, drag_area: 3.6, spring: 145_000.0 },
     make,
@@ -22,23 +22,23 @@ pub const CAR: Car = Car {
 
 /// Axles, behind the face of the front bumper.
 const AXLE: f32 = 0.780;
-const REAR: f32 = 4.790;
+pub(crate) const REAR: f32 = 4.790;
 const GANG: Gang = Gang {
     tyre: Tyre { r: 0.374, wide: 0.223, bead: 0.203, hub: 0.360, blocks: false },
     base: REAR - AXLE, track: 1.750, rear_track: 2.020, twin: 0.262, springs: [0.430, 0.500], long: [0.54, 0.70], kg: 0.80,
     rim: Finish::White, hub: Finish::Steel, holes: [8, 8], drive: 1.0,
 };
-const FLOOR: f32 = 0.840;
+pub(crate) const FLOOR: f32 = 0.840;
 /// Front and back of the body.
 const BOX: [f32; 2] = [2.500, 6.840];
 const HEAD: f32 = 2.692;
 
 /// `x` behind the face of the bumper, `y` left of the middle, `z` above the road.
-fn c(x: f32, y: f32, z: f32) -> Vec3 {
+pub(crate) fn c(x: f32, y: f32, z: f32) -> Vec3 {
     at(x - AXLE, y, z)
 }
 
-fn r(p: Vec3) -> Vec3 {
+pub(crate) fn r(p: Vec3) -> Vec3 {
     Vec3::new(AXLE - p.z, p.x.abs(), p.y)
 }
 
@@ -131,7 +131,7 @@ const LOCKERS: [([[f32; 2]; 2], f32); 7] = [
     ([[3.220, 0.660], [4.180, 1.240]], 1.0),
     ([[5.380, 0.660], [6.640, 1.460]], 1.0),
     ([[2.620, 0.660], [2.990, 2.080]], -1.0),
-    ([[5.380, 0.660], [5.900, 1.240]], -1.0),
+    ([[5.380, 0.660], [5.900, 1.125]], -1.0),
     ([[6.000, 0.660], [6.640, 2.080]], -1.0),
     ([[3.130, 0.640], [3.980, 2.380]], -1.0),
 ];
@@ -151,7 +151,7 @@ fn way_glass(p: Vec3) -> f32 {
     square(q.x, q.z, [3.270, 1.620], [3.840, 2.200], 0.060)
 }
 
-fn side_glass(p: Vec3) -> f32 {
+pub(crate) fn side_glass(p: Vec3) -> f32 {
     let q = r(p);
     if q.x < 3.0 || p.x > -1.0 { return 1.0; }
     square(q.x, q.z, [4.330, 1.620], [5.250, 2.050], 0.060)
@@ -269,13 +269,21 @@ fn outside(b: &mut Bench, k: f32) {
             }
             // a paddle in a bright dish
             let p = c(v[1][0] - 0.075, s * 1.222, if i == WAY_IN { 1.400 } else { 0.5 * (v[0][1] + v[1][1]) });
-            b.rides(&format!("{name} latch"), swing(boxed(p, [0.004, 0.062, 0.050], 0.003).with(&boxed(p + Vec3::X * s * 0.008, [0.006, 0.040, 0.030], 0.004))), Finish::Steel, 0.7, &name);
+            b.rides(&format!("{name} latch"), swing(boxed(p, [0.004, 0.070, 0.056], 0.003).with(&boxed(p + Vec3::new(s * 0.009, 0.010, 0.0), [0.006, 0.034, 0.036], 0.004)).with(&turned(p + Vec3::new(s * 0.004, -0.046, 0.0), Vec3::X * s, &[[0.0, 0.012], [0.004, 0.011], [0.005, 0.0]], 24))), Finish::Chrome, 0.7, &name);
+            b.rides(&format!("{name} latch well"), swing(boxed(p + Vec3::X * s * 0.003, [0.002, 0.055, 0.046], 0.001)), Finish::Black, 0.1, &name);
+            // rubber round the opening, a drip rail over it, a strut to hold it open
+            let edge = |d: f32| { let (lo, hi) = ([v[0][0] - d, v[0][1] - d], [v[1][0] + d, v[1][1] + d]); let q = |x: f32, z: f32| c(x, s * 1.206, z); let m = 0.5 * (lo[0] + hi[0]); elbow(&[q(m, lo[1]), q(lo[0], lo[1]), q(lo[0], hi[1]), q(hi[0], hi[1]), q(hi[0], lo[1]), q(m - 0.004, lo[1])], 0.0085, 0.045) };
+            b.rides(&format!("{name} rubber"), edge(0.004), Finish::Rubber, 0.8, &on);
+            b.rides(&format!("{name} drip rail"), beam(&[c(v[0][0] - 0.05, s * 1.228, v[1][1] + 0.030), c(0.5 * (v[0][0] + v[1][0]), s * 1.228, v[1][1] + 0.030), c(v[1][0] + 0.05, s * 1.228, v[1][1] + 0.030)], 0.009, 0.005), Finish::Silver, 0.4, &on);
+            if i != WAY_IN {
+                b.rides(&format!("{name} inner"), swing(boxed(c(0.5 * (v[0][0] + v[1][0]), s * 1.196, 0.5 * (v[0][1] + v[1][1])), [0.002, 0.5 * (v[1][1] - v[0][1]) - 0.045, 0.5 * (v[1][0] - v[0][0]) - 0.045], 0.0015)), Finish::Brushed, 2.0, &name);
+            }
             let seam = rod(c(v[0][0] - 0.004, s * 1.226, v[0][1] + 0.03), c(v[0][0] - 0.004, s * 1.226, v[1][1] - 0.03), 0.008);
             b.rides(&format!("{name} hinge"), seam, Finish::Steel, 1.0, &on);
             if i == WAY_IN {
                 b.rides("side entry glass", swing(all.keep(way_glass).offset(-0.004)), Finish::Pane, 6.0, &name);
                 b.rides("side entry glass seal", swing(bead(&crate::works::rim_of(&all.keep(way_glass), 200), 0.012, 0.010, true)), Finish::Rubber, 0.5, &name);
-                b.rides("side entry lining", swing(Mesh::grid(20, 40, |a, t| c(v[0][0] + 0.03 + 0.79 * a, -1.170, 0.70 + 0.88 * t))), Finish::White, 4.0, &name);
+                b.rides("side entry lining", swing(Mesh::grid(20, 40, |a, t| c(v[0][0] + 0.03 + 0.79 * a, -1.170, 0.70 + 0.88 * t))), Finish::Enamel, 4.0, &name);
                 let g = c(v[1][0] - 0.12, -1.165, 1.10);
                 b.rides("side entry grip", swing(handrail(g, g + Vec3::Y * 0.36, Vec3::X * 0.05, 0.013)), Finish::Steel, 1.0, &name);
             }
@@ -292,7 +300,7 @@ fn outside(b: &mut Bench, k: f32) {
         if v[1][1] > 1.3 {
             m.add(&floor(0.5 * (v[0][1] + v[1][1])));
         }
-        b.sheet(&format!("locker {}", i + 1), m, Finish::White, 2.0, 0.0, &alloy);
+        b.sheet(&format!("locker {}", i + 1), m, Finish::Enamel, 2.0, 0.0, &alloy);
     }
     // what they hold
     let bottle = |m: Vec3, q: f32, tall: f32| turned(m, Vec3::Y, &[[0.0, 0.0], [0.0, q * 0.8], [0.02, q], [tall * 0.84, q], [tall * 0.94, q * 0.5], [tall * 0.95, q * 0.25], [tall, q * 0.25], [tall, 0.0]], 40);
@@ -314,13 +322,16 @@ fn outside(b: &mut Bench, k: f32) {
     b.rides("tail door stripe ~", swing(leaf.keep(band).offset(0.0015)), Finish::Second, 0.1, "tail door ~");
     b.rides("tail door glass ~", swing(leaf.keep(tail_glass).offset(-0.004)), Finish::Pane, 3.0, "tail door ~");
     b.rides("tail door seal ~", swing(bead(&crate::works::rim_of(&leaf.keep(tail_glass), 180), 0.012, 0.010, true)), Finish::Rubber, 0.4, "tail door ~");
-    b.rides("tail door lining ~", swing(Mesh::grid(16, 36, |a, t| c(BOX[1] - 0.045, 0.03 + 0.64 * a, 0.78 + 0.72 * t)).with(&Mesh::grid(6, 20, |a, t| c(BOX[1] - 0.047, 0.03 + 0.64 * t, 1.010 + 0.10 * a)))), Finish::White, 4.0, "tail door ~");
+    b.rides("tail door lining ~", swing(Mesh::grid(16, 36, |a, t| c(BOX[1] - 0.045, 0.03 + 0.64 * a, 0.78 + 0.72 * t)).with(&Mesh::grid(6, 20, |a, t| c(BOX[1] - 0.047, 0.03 + 0.64 * t, 1.190 + 0.05 * a)))), Finish::Enamel, 4.0, "tail door ~");
     let g = c(BOX[1] + 0.003, 0.085, 1.330);
     b.rides("tail door handle ~", swing(boxed(g, [0.040, 0.075, 0.004], 0.003).with(&boxed(g - Vec3::Z * 0.010, [0.022, 0.050, 0.007], 0.004))), Finish::Steel, 0.8, "tail door ~");
     let q = |z: f32| rod(c(BOX[1] + 0.006, 0.710, z - 0.05), c(BOX[1] + 0.006, 0.710, z + 0.05), 0.011);
     b.rides("tail door hinges ~", q(0.95).with(&q(1.55)).with(&q(2.20)), Finish::Steel, 1.5, "module tail");
     let g = c(BOX[1] - 0.047, 0.14, 1.55 - 0.40);
-    b.rides("tail door grip ~", swing(handrail(g, g + Vec3::X * 0.42, Vec3::Z * 0.045, 0.012)), Finish::Steel, 1.0, "tail door ~");
+    b.rides("tail door window frame ~", swing(bead(&crate::works::rim_of(&leaf.keep(tail_glass), 180).iter().map(|p| *p + Vec3::Z * 0.040).collect::<Vec<_>>(), 0.022, 0.010, true)), Finish::Silver, 0.6, "tail door ~");
+    b.rides("tail door plate ~", swing(tread_plate(0.300, 0.600, |a, w| c(BOX[1] - 0.049, 0.050 + w, 0.800 + a))), Finish::Brushed, 1.0, "tail door ~");
+    b.rides("tail door reflectors ~", swing(boxed(c(BOX[1] - 0.050, 0.350, 1.470), [0.270, 0.020, 0.0015], 0.001)), Finish::Red, 0.1, "tail door ~");
+    b.rides("tail door grip ~", swing(elbow(&[g, g + Vec3::Z * 0.05, g + Vec3::new(0.42, 0.0, 0.05), g + Vec3::X * 0.42], 0.0145, 0.04)), Finish::Yellow, 1.0, "tail door ~");
 
     b.stage = 9;
     // red lamps high at every corner, white ones to work by
@@ -351,12 +362,35 @@ fn outside(b: &mut Bench, k: f32) {
         b.rides(n, lens(c(BOX[1] + 0.003, 1.000, z), -Vec3::Z, [0.085, 0.050, 0.020]), f, 0.4, "module tail");
     }
     let side = |s: f32, text: &str, x0: f32, z0: f32, tall: f32, bold: f32| letters(text, tall, bold, |x, z| (c(x0 + s * x, s * 1.2225, z0 + z), Vec3::X * s));
-    b.rides("lettering left", side(1.0, "AMBULANCE", 4.650, 2.060, 0.230, 0.036).with(&side(1.0, "SELVEDGE COUNTY RESCUE", 4.650, 1.860, 0.105, 0.017)).with(&side(1.0, "MEDIC 7", 4.650, 1.520, 0.150, 0.024)), Finish::Second, 0.3, "module side left");
+    b.rides("lettering left", side(1.0, "AMBULANCE", 4.650, 2.060, 0.230, 0.046).with(&side(1.0, "SELVEDGE COUNTY RESCUE", 4.650, 1.860, 0.105, 0.021)).with(&side(1.0, "MEDIC 7", 4.650, 1.520, 0.150, 0.031)), Finish::Second, 0.3, "module side left");
     b.rides("lettering right", side(-1.0, "AMBULANCE", 5.050, 2.180, 0.160, 0.026).with(&side(-1.0, "MEDIC 7", 4.800, 1.400, 0.120, 0.019)), Finish::Second, 0.3, "module side right");
-    b.rides("front letters", letters("AMBULANCE", 0.125, 0.020, |x, z| (c(BOX[0] - 0.003, x, 2.235 + z), Vec3::Z)), Finish::Second, 0.2, "module front");
-    b.rides("tail letters", letters("AMBULANCE", 0.115, 0.018, |x, z| (c(BOX[1] + 0.004, -x, 2.435 + z), -Vec3::Z)), Finish::Second, 0.2, "module tail");
+    b.rides("front letters", letters("AMBULANCE", 0.125, 0.026, |x, z| (c(BOX[0] - 0.003, x, 2.235 + z), Vec3::Z)), Finish::Second, 0.2, "module front");
+    b.rides("tail letters", letters("AMBULANCE", 0.105, 0.022, |x, z| (c(BOX[1] + 0.004, -x, 2.462 + z), -Vec3::Z)), Finish::Second, 0.2, "module tail");
     let lip: Vec<Vec3> = (0..=60).filter_map(|i| { let (n, k) = (PI * i as f32 / 60.0).sin_cos(); let (u, z) = (0.470 * k.signum() * k.abs().powf(0.8), GANG.tyre.hub + 0.447 * n.max(0.0).powf(0.8)); (z > 0.61).then(|| c(REAR + u, 1.228, z)) }).collect();
     b.rides("rear wheel lip ~", bead(&lip, 0.014, 0.018, false), Finish::Steel, 2.0, "module side ~");
+    // bright plate where stones and boots reach: the front corners, the tail corners, under the doors
+    let wrap = |x0: f32, x1: f32, tail: bool, high: f32| Mesh::grid(60, 46, |s, t| {
+        let l = Curve::new(&if tail { [[x1 - 0.20, 1.2205], [x1 - 0.132, 1.2205], [x1 - 0.085, 1.212], [x1 - 0.040, 1.180], [x1 - 0.010, 1.135], [x1, 1.088], [x1, 0.800]] } else { [[x0 + 0.20, 1.2205], [x0 + 0.132, 1.2205], [x0 + 0.085, 1.212], [x0 + 0.040, 1.180], [x0 + 0.010, 1.135], [x0, 1.088], [x0, 0.985]] });
+        let [x, y] = l.at(l.len() * s);
+        let out = if tail { 0.0025 } else { -0.0025 };
+        c(x + out * ease(1.215, 1.15, y), y + 0.0025 * ease(1.10, 1.20, y), 0.606 + (high - 0.606) * t)
+    });
+    b.rides("corner plate ~", wrap(BOX[0], 0.0, false, 0.96).both(), Finish::Brushed, 1.6, "module side ~");
+    b.rides("tail corner plate ~", wrap(0.0, BOX[1], true, 0.700).both(), Finish::Brushed, 1.6, "module side ~");
+    b.rides("tail kick plate", tread_plate(0.120, 1.560, |a, w| c(BOX[1] + 0.003, w - 0.780, 0.607 + a)), Finish::Brushed, 1.5, "module tail");
+    // a rail to rub against along the bottom, with its reflectors
+    for (n, x0, x1) in [("ahead", 2.660f32, 4.290f32), ("behind", 5.290, 6.660)] {
+        b.rides(&format!("rub rail {n} ~"), beam(&[c(x0, 1.232, 0.634), c(0.5 * (x0 + x1), 1.232, 0.634), c(x1, 1.232, 0.634)], 0.011, 0.016), Finish::Silver, 1.6, "module side ~");
+        b.rides(&format!("rub rail tape {n} ~"), (0..4).fold(Mesh::default(), |g, i| { let u = x0 + (x1 - x0) * (0.14 + 0.24 * i as f32); g.with(&boxed(c(u, 1.2436, 0.634), [0.0008, 0.0115, 0.085], 0.0006)) }), Finish::Red, 0.1, "module side ~");
+    }
+    let mut spots = Mesh::default();
+    for u in [2.690f32, 6.690] {
+        spots.add(&lens(c(u, 1.2235, 0.735), Vec3::X, [0.036, 0.016, 0.014]));
+    }
+    b.rides("side markers ~", spots, Finish::Amber, 0.2, "module side ~");
+    b.rides("tail rubber", elbow(&[c(BOX[1] - 0.014, 0.0, 0.732), c(BOX[1] - 0.014, 0.708, 0.732), c(BOX[1] - 0.014, 0.708, 2.388), c(BOX[1] - 0.014, -0.708, 2.388), c(BOX[1] - 0.014, -0.708, 0.732), c(BOX[1] - 0.014, -0.004, 0.732)], 0.0095, 0.03), Finish::Rubber, 1.4, "module tail");
+    b.rides("tail drip rail", beam(&[c(BOX[1] + 0.010, -0.760, 2.410), c(BOX[1] + 0.010, 0.0, 2.410), c(BOX[1] + 0.010, 0.760, 2.410)], 0.005, 0.009), Finish::Silver, 0.8, "module tail");
+    b.rides("tail hold-open ~", boxed(c(BOX[1] + 0.020, 1.130, 1.300), [0.022, 0.030, 0.018], 0.006).with(&turned(c(BOX[1] + 0.036, 1.130, 1.300), -Vec3::Z, &[[0.0, 0.015], [0.020, 0.015], [0.022, 0.0]], 24)), Finish::Rubber, 0.4, "module tail");
     b.rides("kick plate ~", tread_plate(1.10, 0.10, |a, w| c(5.40 + a * 1.18, 1.2235, 0.602 + w * 0.5)).flipped(), Finish::Steel, 1.0, "module side ~");
 }
 
@@ -420,17 +454,17 @@ fn chassis(b: &mut Bench) {
         let x = REAR - 0.490 * m.signum() * m.abs().powf(0.8);
         let z = 0.580 + 0.370 * n.max(0.0).powf(0.5);
         if t < 0.65 { c(x, 1.205 - 0.590 * t / 0.65, z) } else { c(x, 0.615, z - (z - 0.58) * (t - 0.65) / 0.35 * 0.85) }
-    }), Finish::White, 2.4, 0.0, &soft);
+    }), Finish::Enamel, 2.4, 0.0, &soft);
     b.sheet("entry step", tread_plate(0.810, 0.380, |a, w| c(3.150 + a, -1.170 + w, 0.560)).with(&Mesh::grid(14, 30, |s, t| c(3.150 + 0.81 * t, -0.790, 0.560 + 0.262 * s))).with(&Mesh::grid(14, 14, |s, t| c(3.150, -1.170 + 0.38 * t, 0.560 + 0.262 * s))).with(&Mesh::grid(14, 14, |s, t| c(3.960, -1.170 + 0.38 * t, 0.560 + 0.262 * s))), Finish::Steel, 3.0, 0.0, &soft);
     for i in 0..RIBS.len() {
         let x = RIBS[i];
-        b.sheet(&format!("module rib {}", i + 1), hoop(&BODY, x - AXLE, 0.720, 0.036, [0.022, 0.022]), Finish::White, 3.0, 0.0, &soft);
+        b.sheet(&format!("module rib {}", i + 1), hoop(&BODY, x - AXLE, 0.720, 0.036, [0.022, 0.022]), Finish::Enamel, 3.0, 0.0, &soft);
     }
     let along = |y: f32, z: f32| (0..=40).map(|i| c(2.580 + 4.180 * i as f32 / 40.0, y, z)).collect::<Vec<_>>();
-    b.sheet("roof rail ~", beam(&along(1.165, 2.585), 0.020, 0.024), Finish::White, 3.0, 0.0, &soft);
-    b.sheet("tail post ~", beam(&[c(6.795, 0.755, 0.72), c(6.795, 0.755, 1.60), c(6.795, 0.755, 2.56)], 0.022, 0.022), Finish::White, 3.0, 0.0, &soft);
-    b.sheet("tail header", beam(&[c(6.795, -1.10, 2.440), c(6.795, 0.0, 2.440), c(6.795, 1.10, 2.440)], 0.022, 0.030), Finish::White, 3.0, 0.0, &soft);
-    b.sheet("bulkhead", Mesh::grid(60, 80, |s, t| c(2.560, 1.170 * (2.0 * t - 1.0), 0.84 + 1.74 * s)).drop(|p| square(p.x, p.y, [-0.330, 1.000], [0.330, 1.900], 0.06)), Finish::White, 2.6, 0.0, &soft);
+    b.sheet("roof rail ~", beam(&along(1.165, 2.585), 0.020, 0.024), Finish::Enamel, 3.0, 0.0, &soft);
+    b.sheet("tail post ~", beam(&[c(6.795, 0.755, 0.72), c(6.795, 0.755, 1.60), c(6.795, 0.755, 2.56)], 0.022, 0.022), Finish::Enamel, 3.0, 0.0, &soft);
+    b.sheet("tail header", beam(&[c(6.795, -1.10, 2.440), c(6.795, 0.0, 2.440), c(6.795, 1.10, 2.440)], 0.022, 0.030), Finish::Enamel, 3.0, 0.0, &soft);
+    b.sheet("bulkhead", Mesh::grid(60, 80, |s, t| c(2.560, 1.170 * (2.0 * t - 1.0), 0.84 + 1.74 * s)).drop(|p| square(p.x, p.y, [-0.330, 1.000], [0.330, 1.900], 0.06)), Finish::Enamel, 2.6, 0.0, &soft);
     b.sheet("rear bumper", tread_plate(0.190, 2.200, |a, w| c(BOX[1] + 0.010 + a, w - 1.100, 0.560)).hem(0.010, 0.080, |_| true), Finish::Steel, 5.0, 0.0, &soft);
     b.sheet("rear bumper bracket ~", beam(&[c(6.700, 0.520, 0.520), c(6.84, 0.520, 0.510), c(6.990, 0.520, 0.505)], 0.030, 0.030), Finish::Under, 5.0, 0.0, &hot);
     b.rides("rear plate", boxed(c(BOX[1] + 0.006, 0.0, 0.660), [0.150, 0.060, 0.002], 0.001), Finish::White, 0.2, "module tail");
@@ -483,184 +517,6 @@ fn front_seats(b: &mut Bench) {
     b.rides("pedals", [0.660f32, 0.500].iter().fold(Mesh::default(), |g, y| g.with(&boxed(c(1.190, *y, 0.930), [0.040, 0.036, 0.007], 0.005)).with(&rod(c(1.18, *y, 0.94), c(1.12, *y, 1.12), 0.008))), Finish::Rubber, 2.0, "cab floor");
     b.rides("map box", boxed(c(1.860, 0.0, 0.950), [0.130, 0.150, 0.180], 0.015), Finish::Black, 6.0, "cab floor");
     b.rides("sun visor ~", boxed(c(1.790, 0.420, 1.965), [0.200, 0.006, 0.075], 0.005), Finish::Lining, 0.6, "roof");
-}
-
-/// The room behind: bench, cabinets, the seat at the head, all that hangs on the walls.
-fn room(b: &mut Bench) {
-    let soft = light();
-    b.stage = 4;
-    b.rides("room floor", Mesh::grid(140, 60, |s, t| c(2.590 + 4.200 * s, 1.170 * (2.0 * t - 1.0), FLOOR)).drop(|p| { let q = r(p); let tub = (q.x - REAR).abs() - 0.500; if q.y > 0.60 && tub < 0.0 { tub.max(0.60 - q.y) } else if p.x < -0.700 { square(q.x, q.y, [3.130, 0.760], [3.980, 1.30], 0.02) } else { 1.0 } }), Finish::Carpet, 95.0, "module floor");
-    let wall = |s: f32, a: f32, e: f32, z0: f32, z1: f32| { let m = Mesh::grid(60, 30, |u, t| c(a + (e - a) * u, s * 1.160, z0 + (z1 - z0) * t)); if s > 0.0 { m.flipped() } else { m } };
-    b.rides("room wall left", wall(1.0, 2.60, 6.72, 2.10, 2.56), Finish::White, 12.0, "module side left");
-    b.rides("room wall right", wall(-1.0, 3.99, 6.72, FLOOR, 2.56).drop(|p| side_glass(Vec3::new(-1.2, p.y, p.z)) + 0.010), Finish::White, 26.0, "module side right");
-    b.rides("room ceiling", Mesh::grid(80, 60, |s, t| c(2.600 + 4.140 * s, 1.140 * (2.0 * t - 1.0), 2.575 - 0.06 * ((2.0 * t - 1.0f32).abs()).powi(8))).flipped(), Finish::White, 30.0, "module roof");
-    let mut lamps = Mesh::default();
-    for i in 0..4 {
-        for y in [0.42f32, -0.42] {
-            lamps.add(&lens(c(3.15 + 0.95 * i as f32, y, 2.572), Vec3::NEG_Y, [0.075, 0.180, 0.020]));
-        }
-    }
-    b.rides("room lamps", lamps, Finish::LampGlass, 6.0, "module roof");
-    b.rides("ceiling rails", handrail(c(3.10, 0.14, 2.565), c(6.40, 0.14, 2.565), Vec3::NEG_Y * 0.085, 0.015).with(&handrail(c(3.10, -0.14, 2.565), c(6.40, -0.14, 2.565), Vec3::NEG_Y * 0.085, 0.015)), Finish::Steel, 8.0, "module roof");
-
-    // cabinets all along the left: a counter, clear sliding doors over it, drawers under
-    let box_ = |x0: f32, x1: f32, y0: f32, y1: f32, z0: f32, z1: f32| {
-        // open to the room, with its back to the wall
-        let q = |u: Vec3, v: Vec3, o: Vec3| Mesh::grid(((u.length() / 0.05) as usize).max(3), ((v.length() / 0.05) as usize).max(3), |s, t| o + u * s + v * t);
-        let (o, l, d, h) = (c(x0, y0, z0), c(x1, y0, z0) - c(x0, y0, z0), Vec3::X * (y1 - y0), Vec3::Y * (z1 - z0));
-        q(l, d, o).with(&q(l, d, o + h)).with(&q(d, h, o)).with(&q(d, h, o + l)).with(&q(l, h, o + d))
-    };
-    let deep = 0.760;
-    b.sheet("upper cabinets", box_(3.20, 4.62, deep + 0.06, 1.155, 1.62, 2.30).with(&box_(4.62, 6.10, deep + 0.06, 1.155, 1.62, 2.30)), Finish::White, 2.0, 0.0, &soft);
-    b.sheet("lower cabinets", box_(3.20, 4.28, deep, 1.155, FLOOR + 0.450, 1.28).with(&box_(5.30, 6.10, deep, 1.155, FLOOR + 0.650, 1.42)), Finish::White, 2.0, 0.0, &soft);
-    b.sheet("counter", Mesh::grid(60, 14, |s, t| c(3.18 + 2.94 * s, deep - 0.030 + 0.42 * t, 1.300 + if s > 0.72 { 0.150 } else { 0.0 })).flipped().thick(0.018), Finish::Steel, 1.2, 0.0, &soft);
-    let mut frames = Mesh::default();
-    for (a, z) in [(3.20f32, 4.62f32), (4.62, 6.10)] {
-        for h in [1.62f32, 1.96, 2.30] {
-            frames.add(&boxed(c(0.5 * (a + z), deep + 0.055, h), [0.012, 0.012, 0.5 * (z - a)], 0.003));
-        }
-        for x in [a, 0.5 * (a + z), z] {
-            frames.add(&boxed(c(x, deep + 0.055, 1.96), [0.012, 0.340, 0.012], 0.003));
-        }
-    }
-    b.rides("cabinet frames", frames, Finish::Alloy, 9.0, "upper cabinets");
-    let mut panes = Mesh::default();
-    let mut knobs = Mesh::default();
-    for i in 0..8 {
-        let (x, h) = (3.555 + 0.710 * (i / 2) as f32, if i % 2 == 0 { 1.79 } else { 2.13 });
-        panes.add(&boxed(c(x + 0.02, deep + 0.056, h), [0.0025, 0.155, 0.335], 0.001));
-        knobs.add(&turned(c(x - 0.24, deep + 0.050, h), -Vec3::X, &[[0.0, 0.016], [0.010, 0.014], [0.012, 0.0]], 20));
-    }
-    b.rides("cabinet panes", panes, Finish::Pane, 14.0, "upper cabinets");
-    b.rides("cabinet pulls", knobs, Finish::Black, 0.4, "upper cabinets");
-    // bandages, gloves, masks and bottles on the shelves
-    let mut packs = Mesh::default();
-    let mut boxes = Mesh::default();
-    let mut vials = Mesh::default();
-    for i in 0..26 {
-        let x = 3.30 + 0.106 * i as f32;
-        for (j, h) in [1.625f32, 1.965].into_iter().enumerate() {
-            match (i * 5 + j * 3) % 4 {
-                0 => { packs.add(&rod(c(x, 0.90, h + 0.045), c(x, 1.10, h + 0.045), 0.040)); }
-                1 => { boxes.add(&boxed(c(x, 0.98, h + 0.075), [0.110, 0.070, 0.043], 0.004)); }
-                2 => { vials.add(&turned(c(x, 0.92, h + 0.006), Vec3::Y, &[[0.0, 0.0], [0.0, 0.030], [0.11, 0.030], [0.13, 0.014], [0.16, 0.014], [0.16, 0.0]], 24)).add(&turned(c(x, 1.03, h + 0.006), Vec3::Y, &[[0.0, 0.0], [0.0, 0.030], [0.11, 0.030], [0.13, 0.014], [0.16, 0.014], [0.16, 0.0]], 24)); }
-                _ => { packs.add(&boxed(c(x, 0.98, h + 0.030), [0.100, 0.024, 0.042], 0.010)).add(&boxed(c(x, 0.98, h + 0.082), [0.100, 0.024, 0.042], 0.010)); }
-            }
-        }
-    }
-    b.rides("bandages", packs, Finish::White, 9.0, "upper cabinets");
-    b.rides("glove boxes", boxes, Finish::Second, 6.0, "upper cabinets");
-    b.rides("bottles", vials, Finish::Amber, 7.0, "upper cabinets");
-    b.rides("drawers", (0..3).fold(Mesh::default(), |g, i| g.with(&boxed(c(3.38 + 0.36 * i as f32, deep - 0.006, 1.165 - 0.05), [0.008, 0.130, 0.168], 0.006))).with(&(0..2).fold(Mesh::default(), |g, i| g.with(&boxed(c(5.50 + 0.40 * i as f32, deep - 0.006, 1.420 - 0.11 - 0.055), [0.008, 0.090, 0.190], 0.006)))), Finish::White, 9.0, "lower cabinets");
-    b.rides("drawer pulls", (0..3).fold(Mesh::default(), |g, i| { let p = c(3.32 + 0.36 * i as f32, deep - 0.014, 1.19); g.with(&handrail(p, p - Vec3::Z * 0.12, -Vec3::X * 0.022, 0.005)) }).with(&(0..2).fold(Mesh::default(), |g, i| { let p = c(5.44 + 0.40 * i as f32, deep - 0.014, 1.29); g.with(&handrail(p, p - Vec3::Z * 0.12, -Vec3::X * 0.022, 0.005)) })), Finish::Steel, 0.8, "lower cabinets");
-    // on the counter: a heart monitor with its leads, and suction
-    let m = c(3.72, 0.960, 1.330);
-    b.rides("heart monitor", boxed(m + Vec3::Y * 0.130, [0.110, 0.130, 0.165], 0.018).with(&handrail(m + Vec3::new(0.0, 0.250, 0.13), m + Vec3::new(0.0, 0.250, -0.13), Vec3::Y * 0.045, 0.013)), Finish::Black, 9.0, "counter");
-    b.rides("monitor screen", boxed(m + Vec3::new(-0.111, 0.150, 0.045), [0.002, 0.075, 0.100], 0.001), Finish::Dial, 0.3, "counter");
-    b.rides("monitor knobs", (0..6).fold(Mesh::default(), |g, i| g.with(&turned(m + Vec3::new(-0.110, 0.195 - 0.05 * (i / 2) as f32, -0.085 - 0.040 * (i % 2) as f32), -Vec3::X, &[[0.0, 0.013], [0.010, 0.011], [0.012, 0.0]], 20))), Finish::Second, 0.2, "counter");
-    b.rides("monitor leads", (0..3).fold(Mesh::default(), |g, i| { let e = 0.05 * i as f32; g.with(&pipe(&[m + Vec3::new(-0.11, 0.045, -0.02 - e), m + Vec3::new(-0.19, 0.02, -0.04 - e), m + Vec3::new(-0.235, -0.16 - e, -0.02), m + Vec3::new(-0.225, -0.30, 0.06 + e)], 0.0035)) }), Finish::Black, 0.3, "counter");
-    let m = c(4.80, 0.980, 1.330);
-    b.rides("suction jar", turned(m, Vec3::Y, &[[0.0, 0.0], [0.0, 0.060], [0.20, 0.068], [0.205, 0.0]], 36), Finish::LampGlass, 0.8, "counter");
-    b.rides("suction lid", turned(m + Vec3::Y * 0.205, Vec3::Y, &[[0.0, 0.072], [0.018, 0.070], [0.024, 0.030], [0.040, 0.012], [0.042, 0.0]], 36).with(&pipe(&[m + Vec3::Y * 0.245, m + Vec3::new(-0.10, 0.26, 0.0), m + Vec3::new(-0.16, 0.12, 0.10), m + Vec3::new(-0.10, 0.02, 0.22)], 0.007)), Finish::Red, 0.5, "counter");
-    let mut taps = Mesh::default();
-    for i in 0..3 {
-        let p = c(4.36 + 0.10 * i as f32, 1.150, 1.480);
-        taps.add(&boxed(p, [0.012, 0.035, 0.026], 0.004)).add(&rod(p - Vec3::X * 0.01, p - Vec3::X * 0.055, 0.010)).add(&rod(p + Vec3::new(-0.045, 0.0, 0.0), p + Vec3::new(-0.045, 0.10, 0.0), 0.012));
-    }
-    b.rides("oxygen taps", taps, Finish::Steel, 1.6, "upper cabinets");
-    b.rides("glove holder", boxed(c(2.60, 0.62, 1.70), [0.140, 0.060, 0.030], 0.006).with(&boxed(c(2.60, 0.62, 1.84), [0.140, 0.060, 0.030], 0.006)), Finish::Second, 1.0, "bulkhead");
-
-    // the bench on the right, its lid padded
-    b.sheet("bench box", Mesh::grid(60, 14, |s, t| c(4.02 + 2.62 * s, -0.600, FLOOR + 0.330 * t)).with(&Mesh::grid(60, 14, |s, t| c(4.02 + 2.62 * s, -0.600 - 0.555 * t, FLOOR + 0.330))).with(&Mesh::grid(14, 14, |s, t| c(4.02, -0.600 - 0.555 * t, FLOOR + 0.330 * s))).with(&Mesh::grid(14, 14, |s, t| c(6.64, -0.600 - 0.555 * t, FLOOR + 0.330 * s))), Finish::White, 2.0, 0.0, &soft);
-    b.lump("bench cushion", boxed(c(5.33, -0.870, FLOOR + 0.378), [0.275, 0.044, 1.290], 0.030), Finish::Leather, 22.0, "bench cushion");
-    b.rides("bench back", (0..3).fold(Mesh::default(), |g, i| g.with(&boxed(c(4.50 + 0.85 * i as f32, -1.130, 1.440), [0.026, 0.120, 0.395], 0.022))), Finish::Leather, 9.0, "module side right");
-    let strap = |x: f32| Mesh::sweep(&path(&[c(x, -1.12, 1.26), c(x + 0.02, -0.95, 1.270), c(x + 0.04, -0.70, 1.272), c(x + 0.05, -0.585, 1.20)], 0.02), &ellipse(0.0012, 0.023, 10), true, false, |_| Vec3::Z, |_| 1.0);
-    b.rides("bench belts", strap(4.45).with(&strap(5.25)).with(&strap(6.10)), Finish::Black, 1.2, "bench box");
-    b.rides("bench rail", pipe(&[c(4.06, -0.62, FLOOR + 0.34), c(4.06, -0.62, 1.62), c(4.06, -0.70, 1.70), c(4.06, -1.10, 1.70)], 0.016), Finish::Steel, 3.0, "bench box");
-    // a seat at the patient's head, looking back
-    let foot = c(2.980, 0.080, FLOOR);
-    let about = |m: Mesh| m.map(|p| Vec3::new(2.0 * foot.x - p.x, p.y, 2.0 * foot.z - p.z));
-    let (cushion, legs) = pew(foot, 0.230, 0.420, 0.450, 0.600, 0.10);
-    b.lump("attendant seat", about(cushion), Finish::Leather, 16.0, "attendant seat");
-    b.lump("attendant seat frame", about(legs).with(&boxed(foot + Vec3::Y * 0.17, [0.17, 0.17, 0.15], 0.02)), Finish::White, 20.0, "attendant seat");
-    // a jump bag, a drip on its hook, a bin
-    let m = c(6.38, 0.950, FLOOR);
-    b.rides("jump bag", boxed(m + Vec3::Y * 0.170, [0.150, 0.165, 0.240], 0.050).with(&boxed(m + Vec3::new(-0.150, 0.130, 0.0), [0.030, 0.095, 0.170], 0.025)), Finish::Red, 11.0, "module floor");
-    b.rides("jump bag straps", handrail(m + Vec3::new(0.0, 0.33, 0.12), m + Vec3::new(0.0, 0.33, -0.12), Vec3::Y * 0.07, 0.010).with(&boxed(m + Vec3::Y * 0.170, [0.153, 0.168, 0.018], 0.04)), Finish::Black, 0.6, "module floor");
-    let h = c(4.75, 0.300, 2.570);
-    b.rides("drip bags", [0.0f32, 0.16].iter().fold(Mesh::default(), |g, d| g.with(&boxed(h + Vec3::new(0.0, -0.190, -d), [0.052, 0.090, 0.018], 0.016))), Finish::LampGlass, 1.6, "module roof");
-    b.rides("drip lines", [0.0f32, 0.16].iter().fold(Mesh::default(), |g, d| { let p = h - Vec3::Z * *d; g.with(&rod(p, p - Vec3::Y * 0.10, 0.004)).with(&pipe(&[p - Vec3::Y * 0.28, p - Vec3::Y * 0.44, p + Vec3::new(-0.10, -0.72, -0.05), p + Vec3::new(-0.13, -1.05, -0.02)], 0.0032)).with(&rod(p - Vec3::Y * 0.31, p - Vec3::Y * 0.38, 0.009)) }), Finish::Steel, 0.3, "module roof");
-    b.rides("needle bin", boxed(c(6.42, 0.990, 1.300), [0.090, 0.110, 0.080], 0.012), Finish::Red, 1.0, "module side left");
-}
-
-/// The wheeled stretcher: `out` = 0 folded down on the floor, 1 out behind with its legs down.
-fn stretcher(b: &mut Bench, out: f32) {
-    b.stage = 8;
-    let (x0, ground) = (3.560 + 4.000 * out, FLOOR + 0.004 + (0.0 - FLOOR) * out);
-    let top = ground + 0.330 + 0.520 * out;
-    let y0 = 0.080;
-    let p = |x: f32, y: f32, z: f32| c(x0 + x, y0 + y, z);
-    let mut rail = Mesh::default();
-    // the bed: two long tubes with round ends
-    rail.add(&elbow(&[p(0.95, 0.265, top), p(0.02, 0.265, top), p(0.02, -0.265, top), p(1.93, -0.265, top), p(1.93, 0.265, top), p(0.94, 0.265, top)], 0.0165, 0.09));
-    for i in 0..6 {
-        let x = 0.24 + 0.29 * i as f32;
-        rail.add(&rod(p(x, -0.265, top - 0.004), p(x, 0.265, top - 0.004), 0.011));
-    }
-    // the carriage under it
-    let low = ground + 0.075;
-    rail.add(&elbow(&[p(0.95, 0.205, low + 0.055), p(0.12, 0.205, low + 0.055), p(0.12, -0.205, low + 0.055), p(1.82, -0.205, low + 0.055), p(1.82, 0.205, low + 0.055), p(0.94, 0.205, low + 0.055)], 0.0150, 0.05));
-    b.lump("stretcher frame", rail, Finish::AmberLens, 22.0, "stretcher");
-    let mut legs = Mesh::default();
-    for s in [-1.0f32, 1.0] {
-        // crossed legs, flat when the bed is down
-        let reach = 0.62 - 0.18 * out;
-        legs.add(&rod(p(0.95 - reach, s * 0.232, low + 0.055), p(0.95 + reach, s * 0.232, top - 0.02), 0.0145)).add(&rod(p(0.95 + reach, s * 0.215, low + 0.055), p(0.95 - reach, s * 0.215, top - 0.02), 0.0145));
-        legs.add(&rod(p(0.95, s * 0.205, 0.5 * (low + 0.055 + top - 0.02)), p(0.95, s * 0.245, 0.5 * (low + 0.055 + top - 0.02)), 0.020));
-    }
-    legs.add(&rod(p(0.95, -0.205, 0.5 * (low + top + 0.035)), p(0.95, 0.205, 0.5 * (low + top + 0.035)), 0.011));
-    b.lump("stretcher legs", legs, Finish::Steel, 11.0, "stretcher");
-    let (mut wheels, mut forks) = (Mesh::default(), Mesh::default());
-    for x in [0.14f32, 1.80] {
-        for s in [-1.0f32, 1.0] {
-            let m = p(x, s * 0.205, ground + 0.076);
-            wheels.add(&turned(m - Vec3::X * 0.016, Vec3::X, &[[0.0, 0.048], [0.0, 0.066], [0.006, 0.075], [0.026, 0.075], [0.032, 0.066], [0.032, 0.048]], 44));
-            forks.add(&turned(m - Vec3::X * 0.014, Vec3::X, &[[0.0, 0.0], [0.004, 0.049], [0.024, 0.049], [0.028, 0.0]], 32)).add(&boxed(m + Vec3::new(0.022, 0.040, 0.0), [0.003, 0.050, 0.018], 0.002)).add(&boxed(m + Vec3::new(-0.022, 0.040, 0.0), [0.003, 0.050, 0.018], 0.002)).add(&rod(m + Vec3::Y * 0.085, m + Vec3::Y * 0.120, 0.015));
-        }
-    }
-    b.inner("stretcher tyres", wheels, Finish::Rubber, 4.0, "stretcher");
-    b.inner("stretcher forks", forks, Finish::Steel, 5.0, "stretcher");
-    // the mattress, its back raised
-    let lift = 0.42f32;
-    let bend = |x: f32| if x < 0.72 { ((0.72 - x) * lift.cos(), (0.72 - x) * lift.sin()) } else { (0.72 - x, 0.0) };
-    let pad = Mesh::grid(96, 48, |s, t| {
-        let a = t * TAU;
-        let (n, m) = a.sin_cos();
-        let e = (m.abs().powi(6) + n.abs().powi(6)).powf(-1.0 / 6.0);
-        let x = 0.05 + 1.83 * s;
-        let cap = (1.0 - (2.0 * s - 1.0).abs().powi(30)).max(0.0).powf(0.4);
-        let (u, h) = bend(x);
-        let up = 0.062 + 0.045 * n * e * cap;
-        p(0.72 - u + if x < 0.72 { up * lift.sin() } else { 0.0 }, 0.255 * m * e * (0.9 + 0.1 * cap), top + h + up)
-    });
-    b.inner("mattress", pad.flipped(), Finish::Leather, 7.0, "stretcher");
-    let (u, h) = bend(0.24);
-    b.inner("pillow", crate::kit::blob(Vec3::new(0.200, 0.045, 0.130)).turned(Quat::from_rotation_x(lift)).moved(p(0.72 - u + 0.05, 0.0, top + h + 0.145)), Finish::White, 0.8, "stretcher");
-    b.inner("blanket", Mesh::grid(70, 60, |s, t| {
-        let y = 0.330 * (2.0 * t - 1.0);
-        let side = (y.abs() - 0.262).max(0.0);
-        let x = 0.84 + 1.02 * s;
-        p(x, (y - side * y.signum()) * 1.02, top + 0.114 - side * 1.35 + 0.004 * (x * 31.0 + y * 13.0).sin() + 0.017 * (-((y.abs() - 0.10) / 0.07).powi(2)).exp() * ease(0.8, 1.0, x))
-    }).thick(0.006), Finish::Lining, 1.6, "stretcher");
-    let mut belts = Mesh::default();
-    for x in [0.95f32, 1.38] {
-        belts.add(&Mesh::sweep(&path(&[p(x, 0.272, top - 0.01), p(x, 0.268, top + 0.110), p(x, 0.12, top + 0.142), p(x, -0.12, top + 0.142), p(x, -0.268, top + 0.110), p(x, -0.272, top - 0.01)], 0.02), &ellipse(0.0015, 0.024, 10), true, false, |_| Vec3::Z, |_| 1.0));
-    }
-    b.inner("stretcher belts", belts, Finish::Red, 0.8, "stretcher");
-    let guard = |s: f32| elbow(&[p(0.86, s * 0.290, top), p(0.90, s * 0.290, top + 0.190), p(1.36, s * 0.290, top + 0.190), p(1.40, s * 0.290, top)], 0.010, 0.05).with(&rod(p(1.04, s * 0.290, top), p(1.04, s * 0.290, top + 0.190), 0.008)).with(&rod(p(1.22, s * 0.290, top), p(1.22, s * 0.290, top + 0.190), 0.008));
-    b.inner("stretcher guards", guard(1.0).with(&guard(-1.0)), Finish::Steel, 3.0, "stretcher");
-    // the rail and hook on the floor that hold it
-    b.rides("stretcher catch", boxed(c(3.640, 0.345, FLOOR + 0.030), [0.016, 0.030, 0.090], 0.006).with(&elbow(&[c(3.52, -0.14, FLOOR), c(3.52, -0.14, FLOOR + 0.12), c(3.52, 0.30, FLOOR + 0.12), c(3.52, 0.30, FLOOR)], 0.012, 0.04)).with(&boxed(c(5.10, 0.345, FLOOR + 0.012), [0.022, 0.010, 0.500], 0.003)), Finish::Steel, 9.0, "module floor");
 }
 
 fn joints(b: &mut Bench) {
@@ -746,7 +602,7 @@ fn joints(b: &mut Bench) {
     for x in [2.84, 3.12] {
         b.bolt_once("attendant seat frame", "module floor", c(x, 0.080, FLOOR), 20.0);
     }
-    for x in [4.30, 5.40, 6.40] {
+    for x in [4.30, 5.00, 5.80] {
         b.bolt_once("bench cushion", "bench box", c(x, -0.870, FLOOR + 0.330), 6.0);
     }
     b.bolt("stretcher frame", "module floor", c(3.80, 0.285, FLOOR + 0.12), 14.0);
@@ -759,10 +615,10 @@ pub(crate) fn build(k: f32) -> (Vec<Piece>, Vec<Fix>) {
     let mut b = Bench::default();
     chassis(&mut b);
     front_seats(&mut b);
-    room(&mut b);
+    crate::ward::room(&mut b);
     cab(&mut b);
     outside(&mut b, ease(0.0, 0.5, k));
-    stretcher(&mut b, ease(0.5, 1.0, k));
+    crate::ward::stretcher(&mut b, ease(0.5, 1.0, k));
     joints(&mut b);
     weigh(&mut b);
     b.done()

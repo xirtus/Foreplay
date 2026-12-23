@@ -21,6 +21,8 @@ pub mod solver;
 pub mod tailor;
 pub mod trace;
 pub mod vehicle;
+pub(crate) mod cockpit;
+pub(crate) mod ward;
 pub(crate) mod wedge;
 pub(crate) mod chassis;
 pub(crate) mod hardtop;
