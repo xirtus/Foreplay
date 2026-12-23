@@ -115,56 +115,6 @@ fn roof_line(s: &HaussmannSpec, p: &HaussmannPlan) -> Vec<DVec2> {
     vec![v2(z0, p.eaves), v2(z1, p.break_line), v2(-s.depth * 0.5, p.ridge)]
 }
 
-/// Zinc sheets with a standing seam on one edge, laid on a plane slope from `a` to `b` (z, y in
-/// section) between `x0` and `x1`, leaving out the stretches `gaps` (x from, x to, up to y).
-fn zinc(m: &mut BuildingModel, x: [f64; 2], a: DVec2, b: DVec2, gaps: &[(f64, f64, f64)], back: bool) {
-    let sheet = 0.55;
-    let n = ((x[1] - x[0]) / sheet).round().max(1.0);
-    let w = (x[1] - x[0]) / n;
-    let d = b - a;
-    let len = d.length();
-    let up = v3(0.0, d.y, d.x).normalize();
-    let up = if back { v3(0.0, up.y, -up.z) } else { up };
-    let normal = DVec3::X.cross(up).normalize();
-    let turn = DMat3::from_cols(DVec3::X, up, normal);
-    let mut shapes: Vec<(i64, u32)> = Vec::new();
-    let mut shape = |m: &mut BuildingModel, l: f64| -> u32 {
-        let k = (l * 1000.0).round() as i64;
-        if let Some(s) = shapes.iter().find(|s| s.0 == k) {
-            return s.1;
-        }
-        let mut mesh = soft_box(v3(0.002, 0.0, -0.008), v3(w - 0.002, l, 0.0), 0.002);
-        join(&mut mesh, &soft_box(v3(w - 0.012, 0.0, 0.0), v3(w + 0.002, l, 0.03), 0.004));
-        let id = m.shape(mesh, Stuff::Zinc);
-        shapes.push((k, id));
-        id
-    };
-    let at = |x: f64, t: f64| {
-        let q = a + d * t;
-        v3(x, q.y, if back { q.x } else { q.x })
-    };
-    for i in 0..n as usize {
-        let x0 = x[0] + w * i as f64;
-        let gap = gaps.iter().find(|g| x0 + w > g.0 + 0.01 && x0 < g.1 - 0.01);
-        match gap {
-            None => {
-                let s = shape(m, len);
-                m.place(s, at(x0, 0.0), turn, DVec3::ONE);
-            }
-            Some(&(_, _, top)) => {
-                let t = ((top - a.y) / d.y).clamp(0.0, 1.0);
-                if t < 0.999 {
-                    let s = shape(m, len * (1.0 - t));
-                    m.place(s, at(x0, t), turn, DVec3::ONE);
-                }
-                // a short strip below the dormer
-                let s = shape(m, 0.35);
-                m.place(s, at(x0, 0.0), turn, DVec3::ONE);
-            }
-        }
-    }
-}
-
 /// One dormer standing on the steep slope at `x`, its sill `sill` above the eaves line.
 fn dormer(m: &mut BuildingModel, s: &HaussmannSpec, p: &HaussmannPlan, x: f64, w: f64, h: f64, sill: f64, kit: &Kit, head: Hood) -> f64 {
     let st = s.stuff;
@@ -377,12 +327,12 @@ pub fn haussmann(s: &HaussmannSpec) -> Result<BuildingModel, ClassicalError> {
         let top = dormer(&mut m, s, &p, x, dw, dh, 0.45, &dk, head);
         gaps.push((x - dw * 0.5 - 0.2, x + dw * 0.5 + 0.2, top));
     }
-    zinc(&mut m, [0.0, w], line[0], line[1], &gaps, false);
-    zinc(&mut m, [0.0, w], line[1], line[2], &[], false);
+    sheets(&mut m, [0.0, w], line[0], line[1], &gaps, false, &ZINC);
+    sheets(&mut m, [0.0, w], line[1], line[2], &[], false, &ZINC);
     // back slopes: mirror the section about the middle of the depth
     let mirror = |q: DVec2| v2(-s.depth - q.x, q.y);
-    zinc(&mut m, [0.0, w], mirror(line[0]), mirror(line[1]), &[], true);
-    zinc(&mut m, [0.0, w], mirror(line[1]), mirror(line[2]), &[], true);
+    sheets(&mut m, [0.0, w], mirror(line[0]), mirror(line[1]), &[], true, &ZINC);
+    sheets(&mut m, [0.0, w], mirror(line[1]), mirror(line[2]), &[], true, &ZINC);
     // roll of zinc along the ridge and lead flashing on the break
     m.bears = false;
     m.block(v3(0.0, p.ridge - 0.02, -s.depth * 0.5 - 0.08), v3(w, p.ridge + 0.07, -s.depth * 0.5 + 0.08), 0.03, Stuff::Zinc);

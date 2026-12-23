@@ -21,6 +21,7 @@ mod classical_tests;
 pub mod classical_wall;
 pub mod city_berlin;
 pub mod city_eiffel;
+pub mod city_london;
 pub mod city_paris;
 pub mod city_street;
 pub mod constraint_graph;

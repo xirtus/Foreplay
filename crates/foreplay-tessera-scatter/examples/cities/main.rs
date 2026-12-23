@@ -19,6 +19,7 @@ use std::time::Instant;
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::city_berlin::{GateSpec, brandenburg_gate};
 use foreplay_polyamour::city_eiffel::{EiffelSpec, eiffel_tower};
+use foreplay_polyamour::city_london::{ClockTowerSpec, elizabeth_tower};
 use foreplay_polyamour::city_paris::{RowSpec, haussmann_row};
 use house::Scene;
 use land::mat;
@@ -94,6 +95,35 @@ fn main() -> Res<()> {
         let mut s = load(&eiffel_tower(&EiffelSpec::default())?, "eiffel tower", t);
         land::square(&mut s);
         draw(&s, shader, &views, &opt)?;
+    }
+    let views = [
+        View { name: "bigben", cam: cam([-38.0, 1.7, 70.0], [0.0, 50.0, 0.0], 62.0, 0.0, 0.5, 900.0), sun: ([0.0, 48.0, 0.0], 60.0), reach: 150.0, exposure: 0.50 },
+        View { name: "bigben_clock", cam: cam([-12.0, 44.0, 30.0], [0.0, 58.0, 6.0], 42.0, 0.0, 0.5, 400.0), sun: ([0.0, 60.0, 0.0], 18.0), reach: 60.0, exposure: 0.50 },
+    ];
+    if views.iter().any(wants) {
+        let t = Instant::now();
+        let mut s = load(&elizabeth_tower(&ClockTowerSpec::default())?, "elizabeth tower", t);
+        land::square(&mut s);
+        draw(&s, shader, &views, &opt)?;
+    }
+    // a London terrace: the townhouse kit as it is, side by side, with its own materials
+    let views = [View { name: "london_street", cam: cam([9.0, 1.7, 15.5], [15.0, 6.0, 0.0], 64.0, 0.35, 0.1, 300.0), sun: ([15.0, 6.5, 0.0], 24.0), reach: 60.0, exposure: 0.70 }];
+    if views.iter().any(wants) {
+        let mut s = Scene::default();
+        let shared = house::Shared::new(&mut s);
+        let mut x = 0.0;
+        let mut gaps = Vec::new();
+        for i in 0..7u32 {
+            let modules = [18, 21, 18, 19, 21, 18, 20][i as usize];
+            let w = f64::from(modules) * 0.3375 + 0.215;
+            let bays = vec![w * 0.2, w * 0.5, w * 0.8];
+            let h = house::House { x0: x, modules, bays, door_bay: [0, 1, 2, 0, 1, 2, 0][i as usize], up: [0.0, 0.3, -0.2, 0.15, 0.0, -0.3, 0.2][i as usize], tint: (i % 3) as f32, seed: 100 + u64::from(i) * 37 };
+            house::build(&mut s, &shared, &h)?;
+            x += w + 1.05;
+            gaps.push((x - 1.05, x));
+        }
+        house::ground(&mut s, &gaps, -8.0, x + 8.0)?;
+        draw(&s, include_str!("../townhouse/material.wgsl"), &views, &opt)?;
     }
     Ok(())
 }

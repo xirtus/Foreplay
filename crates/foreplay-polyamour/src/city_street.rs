@@ -173,3 +173,93 @@ pub fn shop_front(w: f64, h: f64, back: f64) -> Vec<(Stuff, PieceMesh)> {
 pub fn slab(outline: &[DVec2], t: f64, bevel: f64) -> PieceMesh {
     plate(outline, -t, 0.0, bevel)
 }
+
+/// How a slope is covered: pieces `width` across and `length` down the slope, laid in courses
+/// `gauge` apart (a whole sheet when `gauge` is 0), with a standing seam on one edge when `seam`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cover {
+    pub width: f64,
+    pub length: f64,
+    pub gauge: f64,
+    pub thick: f64,
+    pub seam: bool,
+    pub stuff: Stuff,
+}
+
+/// Zinc in long sheets with standing seams, as on Paris roofs.
+pub const ZINC: Cover = Cover { width: 0.55, length: 0.0, gauge: 0.0, thick: 0.008, seam: true, stuff: Stuff::Zinc };
+/// Natural slates in courses.
+pub const SLATES: Cover = Cover { width: 0.30, length: 0.50, gauge: 0.21, thick: 0.008, seam: false, stuff: Stuff::Slate };
+/// Plain clay tiles in courses.
+pub const TILES: Cover = Cover { width: 0.18, length: 0.38, gauge: 0.15, thick: 0.014, seam: false, stuff: Stuff::Terracotta };
+
+/// Covers a plane slope from `a` to `b` (z, y in section; up the slope) between `x[0]` and `x[1]`,
+/// leaving out the stretches `gaps` (x from, x to, up to y) for dormers. `back` slopes face -Z.
+pub fn sheets(m: &mut BuildingModel, x: [f64; 2], a: DVec2, b: DVec2, gaps: &[(f64, f64, f64)], back: bool, c: &Cover) {
+    let n = ((x[1] - x[0]) / c.width).round().max(1.0);
+    let w = (x[1] - x[0]) / n;
+    let d = b - a;
+    let len = d.length();
+    let up = v3(0.0, d.y, d.x).normalize();
+    let normal = DVec3::X.cross(up).normalize();
+    let normal = if normal.y < 0.0 { -normal } else { normal };
+    let along = if back { DVec3::NEG_X } else { DVec3::X };
+    let turn = DMat3::from_cols(along, up, normal);
+    let mut cache: Vec<(i64, u32)> = Vec::new();
+    let mut shape = |m: &mut BuildingModel, l: f64| -> u32 {
+        let k = (l * 1000.0).round() as i64;
+        if let Some(s) = cache.iter().find(|s| s.0 == k) {
+            return s.1;
+        }
+        let mut mesh = soft_box(v3(0.002, 0.0, -c.thick), v3(w - 0.002, l, 0.0), (c.thick * 0.3).min(0.003));
+        if c.seam {
+            join(&mut mesh, &soft_box(v3(w - 0.012, 0.0, 0.0), v3(w + 0.002, l, 0.03), 0.004));
+        }
+        let id = m.shape(mesh, c.stuff);
+        cache.push((k, id));
+        id
+    };
+    let at = |x: f64, t: f64, lift: f64| {
+        let q = a + d * t;
+        let xx = if back { x + w } else { x };
+        v3(xx, q.y, q.x) + normal * lift
+    };
+    let b0 = m.bears;
+    m.bears = false;
+    for i in 0..n as usize {
+        let x0 = x[0] + w * i as f64;
+        let top = gaps.iter().find(|g| x0 + w > g.0 + 0.01 && x0 < g.1 - 0.01).map(|g| g.2);
+        // stretches of the slope to cover: below the dormer and above it
+        let spans: Vec<(f64, f64)> = match top {
+            None => vec![(0.0, 1.0)],
+            Some(y) => {
+                let t = ((y - a.y) / d.y).clamp(0.0, 1.0);
+                vec![(0.0, (0.35 / len).min(t)), (t, 1.0)]
+            }
+        };
+        for (t0, t1) in spans {
+            if t1 - t0 < 1e-3 {
+                continue;
+            }
+            if c.gauge <= 0.0 {
+                let s = shape(m, len * (t1 - t0));
+                m.place(s, at(x0, t0, 0.0), turn, DVec3::ONE);
+            } else {
+                // courses from the bottom, each lapping the one below; every second one shifted
+                let span = len * (t1 - t0);
+                let rows = (span / c.gauge).ceil().max(1.0) as usize;
+                let s = shape(m, c.length.min(span + 0.05));
+                for r in 0..rows {
+                    let t = t0 + (r as f64 * c.gauge) / len;
+                    let shift = if r % 2 == 1 { w * 0.5 } else { 0.0 };
+                    let lift = c.thick * 0.6 * (r % 2) as f64;
+                    if shift > 0.0 && i + 1 == n as usize {
+                        continue;
+                    }
+                    m.place(s, at(x0 + shift, t, lift), turn, DVec3::ONE);
+                }
+            }
+        }
+    }
+    m.bears = b0;
+}
