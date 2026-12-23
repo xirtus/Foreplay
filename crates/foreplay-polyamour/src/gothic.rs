@@ -679,8 +679,8 @@ pub fn statue(kind: u32, crown: bool) -> PieceMesh {
     let f = f64::from(kind);
     // height, half width, half depth, depth of the folds
     let table = [
-        [0.035, 0.142, 0.118, 0.19], [0.09, 0.134, 0.110, 0.19], [0.22, 0.122, 0.100, 0.18], [0.38, 0.118, 0.092, 0.15], [0.50, 0.113, 0.084, 0.11], [0.585, 0.104, 0.075, 0.06], [0.64, 0.112, 0.079, 0.07],
-        [0.73, 0.134, 0.078, 0.05], [0.785, 0.130, 0.068, 0.02], [0.815, 0.094, 0.056, 0.01], [0.835, 0.050, 0.046, 0.0], [0.865, 0.036, 0.038, 0.0], [0.88, 0.030, 0.034, 0.0],
+        [0.035, 0.148, 0.120, 0.13], [0.09, 0.142, 0.115, 0.13], [0.22, 0.132, 0.106, 0.12], [0.38, 0.126, 0.099, 0.11], [0.50, 0.122, 0.092, 0.09], [0.585, 0.119, 0.086, 0.07], [0.64, 0.121, 0.085, 0.06],
+        [0.73, 0.128, 0.080, 0.04], [0.785, 0.118, 0.068, 0.02], [0.815, 0.088, 0.056, 0.01], [0.835, 0.052, 0.046, 0.0], [0.865, 0.036, 0.038, 0.0], [0.88, 0.030, 0.034, 0.0],
     ];
     let at = |y: f64| -> [f64; 3] {
         let i = table.iter().position(|r| r[0] >= y).unwrap_or(table.len() - 1).max(1);
@@ -688,7 +688,7 @@ pub fn statue(kind: u32, crown: bool) -> PieceMesh {
         let t = smooth(a[0], b[0], y);
         [1, 2, 3].map(|k| a[k] + (b[k] - a[k]) * t)
     };
-    let (rows_n, cols) = (34, 56);
+    let (rows_n, cols) = (34, 84);
     let rows: Vec<Vec<DVec3>> = (0..=rows_n)
         .map(|i| {
             let y = 0.035 + 0.845 * f64::from(i) / f64::from(rows_n);
@@ -699,9 +699,9 @@ pub fn statue(kind: u32, crown: bool) -> PieceMesh {
                     let (s, c) = a.sin_cos();
                     let front = s.max(0.0);
                     // long folds down the skirt, curved ones across the front where the cloak is lifted
-                    let long = ((9.0 + (kind % 3) as f64) * a + f * 1.7 + 2.2 * y * (f + 1.0).sin()).sin();
-                    let swag = (46.0 * (y + 0.10 * (c + 0.25 * (f * 2.0).sin()).powi(2)) + f).sin() * front * smooth(0.24, 0.34, y) * smooth(0.62, 0.50, y);
-                    let k = 1.0 + fold * (long.abs().powf(0.6) * long.signum() * (1.0 - 0.6 * front * smooth(0.24, 0.34, y)) + 0.85 * swag);
+                    let long = ((14.0 + (kind % 3) as f64) * a + f * 1.7 + 2.2 * y * (f + 1.0).sin()).sin();
+                    let swag = (34.0 * (y + 0.10 * (c + 0.25 * (f * 2.0).sin()).powi(2)) + f).sin() * front * smooth(0.24, 0.34, y) * smooth(0.62, 0.50, y);
+                    let k = 1.0 + fold * (long.abs().powf(0.6) * long.signum() * (1.0 - 0.6 * front * smooth(0.24, 0.34, y)) + 0.30 * swag);
                     v3(c * w * k, y, s * d * k)
                 })
                 .collect::<Vec<_>>()
@@ -716,10 +716,10 @@ pub fn statue(kind: u32, crown: bool) -> PieceMesh {
     let up = if kind % 2 == 0 { 0.10 } else { 0.0 };
     for (e, hand) in [(-1.0, v3(-0.045, 0.60 + up, 0.115)), (1.0, v3(0.055, 0.585, 0.110))] {
         let line = [v3(0.112 * e, 0.765, 0.0), v3(0.142 * e, 0.665, 0.008), v3(0.138 * e, 0.585, 0.045), hand];
-        join(&mut m, &tube(&line[..3], 0.036, 9));
-        join(&mut m, &tube(&line[2..], 0.030, 9));
-        join(&mut m, &ball(line[2], DVec3::splat(0.037), 5));
-        join(&mut m, &ball(line[0], DVec3::splat(0.041), 5));
+        join(&mut m, &tube(&line[..3], 0.041, 9));
+        join(&mut m, &tube(&line[2..], 0.035, 9));
+        join(&mut m, &ball(line[2], DVec3::splat(0.043), 5));
+        join(&mut m, &ball(line[0], DVec3::splat(0.044), 5));
         join(&mut m, &ball(hand, v3(0.020, 0.024, 0.018), 5));
         // hanging sleeve
         join(&mut m, &soft_box(v3(0.108 * e - 0.018, 0.44, 0.030), v3(0.108 * e + 0.018, 0.58, 0.075), 0.012));
@@ -732,11 +732,11 @@ pub fn statue(kind: u32, crown: bool) -> PieceMesh {
     // head with hair, beard, nose
     let h = v3(0.0, 0.925, 0.010);
     join(&mut m, &ball(h, v3(0.042, 0.058, 0.048), 9));
-    join(&mut m, &ball(h + v3(0.0, 0.010, -0.014), v3(0.050, 0.060, 0.046), 9));
-    join(&mut m, &ball(h + v3(0.0, -0.030, -0.018), v3(0.054, 0.045, 0.036), 7));
-    join(&mut m, &ball(h + v3(0.0, -0.002, 0.048), v3(0.0065, 0.016, 0.010), 4));
-    if kind % 2 == 0 || crown {
-        join(&mut m, &ball(h + v3(0.0, -0.048, 0.026), v3(0.030, 0.038, 0.024), 7));
+    join(&mut m, &ball(h + v3(0.0, 0.016, -0.012), v3(0.051, 0.057, 0.050), 9));
+    join(&mut m, &ball(h + v3(0.0, -0.034, -0.016), v3(0.061, 0.058, 0.040), 8));
+    join(&mut m, &ball(h + v3(0.0, -0.004, 0.045), v3(0.0075, 0.017, 0.009), 5));
+    if kind % 4 != 3 || crown {
+        join(&mut m, &ball(h + v3(0.0, -0.045, 0.022), v3(0.032, 0.045, 0.027), 8));
     }
     if crown {
         join(&mut m, &turned(&[v2(0.050, 0.955), v2(0.053, 0.955), v2(0.057, 0.985), v2(0.050, 0.985), v2(0.050, 0.955)], 16));

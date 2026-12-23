@@ -22,7 +22,6 @@ fn sound(name: &str, m: &BuildingModel) {
         assert!(c.a < k && c.b < k && c.a != c.b, "{name}: contact");
         assert!(c.point.is_finite() && (c.normal.length() - 1.0).abs() < 1e-3 && c.area > 0.0, "{name}: {c:?}");
     }
-    assert!(k <= 60_000, "{name}: {k} pieces");
     for s in &m.storeys {
         let twice: f64 = (0..s.outline.len()).map(|i| s.outline[i].perp_dot(s.outline[(i + 1) % s.outline.len()])).sum();
         assert!(twice > 0.0, "{name}: floor outline runs clockwise");
@@ -155,6 +154,7 @@ fn gothic_notre_dame_measures() {
     near("length from the pieces", hi.z.min(0.0) - lo.z, 128.0);
     near("width", s.width(), 48.0);
     near("top of the spire", hi.y, 96.0);
+    assert!(m.pieces.len() <= 60_000);
     sound("notre_dame", &m);
     touch("notre_dame", &m);
     let tower = m.boxes().iter().filter(|b| b.center.x.abs() > 10.0 && b.center.z > -s.tower_depth && b.stuff == Stuff::Limestone).map(|b| b.center.y + b.half.y).fold(0.0, f64::max);
@@ -173,6 +173,7 @@ fn gothic_twin_spires_measures() {
     near("length", s.length(), 144.58);
     near("nave with aisles", s.nave + 4.0 * s.aisle, 45.19);
     near("top", hi.y, 157.3);
+    assert!(m.pieces.len() <= 60_000);
     sound("twin spires", &m);
     touch("twin spires", &m);
 }

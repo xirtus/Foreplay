@@ -478,7 +478,7 @@ fn joint(s: &CathedralSpec, l: &Levels, sort: Sort, major: bool) -> BuildingMode
         [l.terrace * 0.45, l.terrace + 0.6, 2.0 * a, far + 0.85, wide],
         [l.terrace + 0.6, shoulder, foot - 0.05, far + 0.35, wide * 0.86],
         [shoulder, end, foot - 0.05, far, wide * 0.80],
-    ], 0.62, ROCK);
+    ], 0.74, ROCK);
     // gabled top, pinnacle on the outer end, gargoyles
     let z1 = far;
     let ridge = prism(&[v2(-wide * 0.47, 0.0), v2(wide * 0.47, 0.0), v2(wide * 0.47, 0.12), v2(0.0, 0.95), v2(-wide * 0.47, 0.12)], foot - 0.1, z1 + 0.1, 0.01);
@@ -531,7 +531,7 @@ fn tower(s: &CathedralSpec, half: DVec2, y: [f64; 2]) -> BuildingModel {
                     ring_of(m, &c, u, spring, &arch, [d - order, d], [z1 - 0.48, z1], 8);
                     for e in [-1.0, 1.0] {
                         let x = arch.span * 0.5 + d - order;
-                        for q in crate::roman_arch::courses(sill, spring, 2.0) {
+                        for q in crate::roman_arch::courses(sill, spring, 2.8) {
                             let p = [v2(u + e * x, q[0]), v2(u + e * (x + order), q[0]), v2(u + e * (x + order), q[1]), v2(u + e * x, q[1])];
                             let p = if e < 0.0 { [p[1], p[0], p[3], p[2]] } else { p };
                             stone(m, &c, &p, [z1 - 0.48, z1], 0.01, ROCK);
