@@ -335,7 +335,22 @@ impl Dunes {
             }
             std::mem::swap(&mut last, &mut now);
         }
-        out
+        // where the sun only just grazes the sand, a centimetre decides: even that out between
+        // neighbours, or the grid shows as a honeycomb of light
+        let mut even = out.clone();
+        for (i, e) in even.iter_mut().enumerate() {
+            let own = out[i];
+            if own.abs() > 0.4 {
+                continue;
+            }
+            let (x, z) = (i % n, i / n);
+            let mut sum = own * 4.0;
+            for (dx, dz, k) in [(1, 0, 2.0), (n - 1, 0, 2.0), (0, 1, 2.0), (0, n - 1, 2.0), (1, 1, 1.0), (n - 1, 1, 1.0), (1, n - 1, 1.0), (n - 1, n - 1, 1.0)] {
+                sum += k * out[(z + dz) % n * n + (x + dx) % n].clamp(own - 0.2, own + 0.2);
+            }
+            *e = sum / 16.0;
+        }
+        even
     }
 
     /// The fine sand that the wind tears off the crests: for every point how thick it hangs there

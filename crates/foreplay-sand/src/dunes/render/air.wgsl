@@ -23,6 +23,39 @@ fn plume(p: vec3f, dist: f32) -> f32 {
     let w = g.wind.xy; let q = vec3f(dot(p.xz, w) - g.ripple.z * 1.3, p.y * 1.6, dot(p.xz, vec2f(-w.y, w.x)));
     let n = textureSampleLevel(puff_t, lin_s, q * vec3f(.045, .16, .20), max(0., log2(dist * g.res.w * 26.))).x * .6 + textureSampleLevel(puff_t, lin_s, q * vec3f(.13, .52, .66), max(0., log2(dist * g.res.w * 84.))).x * .4; return f.z * k * smoothstep(.34, .85, n) * 1.5 * mix(.02, 1., dune_shade(p, 2.));
 }
+
+// small clouds of dust, each a soft ball that swells and thins, and a whirlwind
+struct Clouds { much: vec4f, foot: vec4f, twist: vec4f, puff: array<vec4f, 192> } // much: balls, seconds; foot: x, y, z, radius of the core; twist: height, lean x, lean z, thickness
+@group(0) @binding(16) var<uniform> clouds: Clouds;
+fn twister(p: vec3f) -> f32 {
+    let r0 = clouds.foot.w; let y = p.y - clouds.foot.y; let h = y / clouds.twist.x; if (h > 1. || h < -.2) { return 0.; } let t = clouds.much.y; let up = max(h, 0.);
+    let mid = clouds.foot.xz + clouds.twist.yz * up * up + vec2f(sin(up * 5.1 - t * .55), cos(up * 4.3 - t * .47)) * r0 * 1.5 * up * (1.2 - up); let q = p.xz - mid; let r = length(q); let a = atan2(q.y, q.x);
+    let wide = r0 * (.55 + .5 * exp(-y / (r0 * 1.6)) + 1.1 * up + 5.5 * pow(up, 5.)); if (r > wide * 2.2 + r0 * 6. * exp(-y / (r0 * 1.2))) { return 0.; }
+    // billows wind round it and climb
+    let turn = a / 6.2832 - t * .42; let n = textureSampleLevel(puff_t, lin_s, vec3f(turn * 2. + up * 1.3, y / 46. - t * .13, r / 40.), 0.).x * .62 + textureSampleLevel(puff_t, lin_s, vec3f(turn * 5. + up * 4., y / 17. - t * .31, r / 15.), 0.).x * .38;
+    let wall = exp(-pow((r - wide * .80) / (wide * .34), 2.)) + .30 * exp(-r * r / (wide * wide)); let skirt = exp(-pow(max(y, 0.) / (r0 * (.75 + .8 * n)), 2.)) * exp(-pow((r - r0 * 1.5) / (r0 * 1.5), 2.)) * 1.5;
+    return (wall * smoothstep(.22, .72, n + .16 * (1. - up)) * (1. - smoothstep(.72, 1., h)) + skirt * smoothstep(.2, .75, n)) * clouds.twist.w;
+}
+// light and what is left of it, both to be laid over the rest
+fn small_clouds(d: vec3f, far: f32, jit: f32, m: f32) -> vec4f {
+    let eye = g.eye.xyz; var thick = 0.; let glow = hg(m, .72) * .55 + hg(m, .25) * .45; let up = g.above.rgb; let sun = g.sun_c.rgb; var c = vec3f(0.); var left = 1.;
+    for (var i = 0; i < i32(clouds.much.x); i++) {
+        let b = clouds.puff[i * 2]; let k = clouds.puff[i * 2 + 1]; let to = b.xyz - eye; let t = dot(to, d); let off = eye + d * t - b.xyz; let o2 = dot(off, off) / (b.w * b.w); if (o2 > 5. || t < -b.w * 2.) { continue; }
+        let q = eye + d * clamp(t, 0., far) - b.xyz; let n = textureSampleLevel(puff_t, lin_s, q / (b.w * 5.) + vec3f(k.y, k.y * 3.7, k.y * 7.1), 0.).x * .6 + textureSampleLevel(puff_t, lin_s, q / (b.w * 1.9) + k.y, 0.).x * .4;
+        thick += k.x * b.w * .886 * (tanh(1.2 * (far - t) / b.w) - tanh(1.2 * -t / b.w)) * exp(-o2 * 1.3) * smoothstep(.15, .8, n) * 1.6;
+    }
+    if (thick > 0.) { let a = exp(-thick); c = (sun * (glow + .10) * 2.4 * (.45 + .55 * a) + up * .30) * g.sand.rgb * 1.5 * (1. - a); left = a; }
+    if (clouds.twist.w > 0.) {
+        let axis = clouds.foot.xyz + vec3f(clouds.twist.y, 0., clouds.twist.z) * .3; let flat_ = d.xz; let l2 = max(dot(flat_, flat_), 1e-6); let tc = dot(axis.xz - eye.xz, flat_) / l2; let reach = clouds.foot.w * 9.; let near = eye.xz + flat_ * tc - axis.xz; let o2 = dot(near, near);
+        if (o2 < reach * reach) {
+            let half = sqrt((reach * reach - o2) / l2); let t0 = max(tc - half, 0.); let t1 = min(tc + half, far); let dt = (t1 - t0) / 56.;
+            if (dt > 0.) { var s = vec3f(0.); var a = 1.; for (var i = 0; i < 56; i++) { let p = eye + d * (t0 + dt * (f32(i) + jit)); let k = twister(p); if (k < 1e-4) { continue; }
+                let w = clouds.foot.w; let shade = twister(p + g.sun.xyz * w * .5) * w * .8 + twister(p + g.sun.xyz * w * 1.4) * w * 1.1; let e = exp(-k * dt); s += a * (1. - e) * (sun * (exp(-shade * .8) * (glow + .13) + exp(-shade * .2) * .035) * 2.4 + up * (.10 + .20 * exp(-shade * .3))) * mix(g.sand.rgb * 1.4, vec3f(.62, .43, .27), .35); a *= e; if (a < .01) { break; } }
+              c += s * left; left *= a; }
+        }
+    }
+    return vec4f(c, left);
+}
 @fragment fn fs_air(v: Full) -> @location(0) vec4f {
     let d = way(v.uv); let far = far_of(v.uv); let jit = ign(floor(v.pos.xy)); var left = vec3f(1.); var sum = vec3f(0.); let m = dot(d, g.sun.xyz);
     let glow = hg(m, .72) * .55 + hg(m, .25) * .45; let storm = g.storm_lo.w > .5;
@@ -44,5 +77,6 @@ fn plume(p: vec3f, dist: f32) -> f32 {
         let c = (sun * (glow * exp(-q.x * .3) + .085) * 2.6 + up * .28) * mix(vec3f(.78, .49, .265), g.sand.rgb * 1.6, sat(low / thick));
         let a = exp(-thick * dt * vec3f(.93, 1., 1.12)); sum += left * c * (1. - a); left *= a; if (max(left.x, left.z) < .004) { break; }
     }
-    return vec4f(sum, dot(left, vec3f(.35, .4, .25)));
+    let all = dot(left, vec3f(.35, .4, .25)); if (clouds.much.x + clouds.twist.w <= 0.) { return vec4f(sum, all); }
+    let e = small_clouds(d, far, jit, m); return vec4f(sum * (.5 + .5 * e.w) + e.rgb * all, all * e.w);
 }

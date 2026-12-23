@@ -27,7 +27,7 @@ fn puppet() -> Res<Puppet> {
         skin.iter_mut().for_each(|v| v[1] -= low);
         let mesh = person.mesh(&skin);
         let all = |a: &[[f32; 3]]| a.iter().map(|&p| Vec3::from(p)).collect();
-        let p = Posed { points: all(&mesh.positions), normals: all(&mesh.normals) };
+        let p = Posed { points: all(&mesh.positions), normals: all(&mesh.normals), shape: None };
         last = Some(mesh);
         Ok(p)
     };
@@ -38,7 +38,7 @@ fn puppet() -> Res<Puppet> {
     let tall = still.points.iter().map(|p| p.y).fold(0.0, f32::max);
     let seen: Vec<_> = still.points.iter().zip(&still.normals).zip(&mesh.colors).map(|((p, n), c)| under_robe(*p, *n, [c[0], c[1], c[2]], tall)).collect();
     // the trousers hang a little loose in every step
-    let loose = |a: &Posed| Posed { points: a.points.iter().zip(&a.normals).zip(still.points.iter().zip(&seen)).map(|((p, n), (q, s))| *p + *n * s.map_or(0.0, |s| s.0.distance(*q))).collect(), normals: a.normals.clone() };
+    let loose = |a: &Posed| Posed { points: a.points.iter().zip(&a.normals).zip(still.points.iter().zip(&seen)).map(|((p, n), (q, s))| *p + *n * s.map_or(0.0, |s| s.0.distance(*q))).collect(), normals: a.normals.clone(), shape: None };
     let triangles: Vec<[u32; 3]> = mesh.indices.chunks_exact(3).filter(|f| f.iter().all(|&i| seen[i as usize].is_some())).map(|f| [f[0], f[1], f[2]]).collect();
     let colors: Vec<[f32; 3]> = seen.iter().map(|s| s.map_or([0.0; 3], |s| s.1)).collect();
     let (walk, still) = (walk.iter().map(loose).collect::<Vec<_>>(), loose(&still));

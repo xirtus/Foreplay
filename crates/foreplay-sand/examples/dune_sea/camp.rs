@@ -262,6 +262,7 @@ fn add_camel(t: &mut Things, c: &Camel, place: &dyn Fn(Vec3) -> Vec3, turn: &dyn
             Part::Eye => (kind::PERSON, 0.0),
             Part::Woven => (kind::CLOTH, 5.0),
             Part::Rope => (kind::ROPE, 0.0),
+            Part::Wood => (kind::WOOD, 0.0),
         };
         let q = c.colors[i];
         t.vertices.push(ThingVertex { pos: place(c.points[i]).to_array(), normal: turn(c.normals[i]).to_array(), uv: c.uv[i], color: [q[0], q[1], q[2], 0.0], kind: [kind, tint, seed, 0.0] });

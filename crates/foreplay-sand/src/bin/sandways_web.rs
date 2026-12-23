@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Sandways in a browser with WebGPU. The page draws and plays (`Game`), a worker turns the dunes
+//! The desert in a browser with WebGPU: the camel race and the walk along the rims. The page draws
+//! and plays (`Game`), a worker turns the dunes
 //! (`Turner`). `web/build.sh` makes it.
 
 #[cfg(target_arch = "wasm32")]
 mod page {
+    use foreplay_sand::dunes::live::mount::Stable;
+    use foreplay_sand::dunes::live::race::{Race, Rein};
     use foreplay_sand::dunes::live::{Mill, Pack, Sandways, State, Wish};
     use foreplay_sand::dunes::render::{Looks, NEEDS};
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -46,6 +49,11 @@ mod page {
         }
     }
 
+    enum Play {
+        Race(Box<Race>),
+        Walk(Box<Sandways>),
+    }
+
     #[wasm_bindgen]
     #[allow(missing_debug_implementations)]
     pub struct Game {
@@ -53,7 +61,12 @@ mod page {
         queue: wgpu::Queue,
         surface: wgpu::Surface<'static>,
         config: wgpu::SurfaceConfiguration,
-        game: Sandways,
+        game: Play,
+        pack: Pack,
+        stable: Stable,
+        samples: u32,
+        /// The camera of the race turned aside by hand, radians.
+        side: f32,
         waiting: Arc<AtomicU32>,
         trouble: Arc<Mutex<String>>,
         card: String,
@@ -61,9 +74,10 @@ mod page {
 
     #[wasm_bindgen]
     impl Game {
-        pub async fn open(canvas: web_sys::HtmlCanvasElement, file: Vec<u8>, samples: u32) -> Result<Game, JsValue> {
+        pub async fn open(canvas: web_sys::HtmlCanvasElement, file: Vec<u8>, camels: Vec<u8>, samples: u32, race: bool) -> Result<Game, JsValue> {
             console_error_panic_hook::set_once();
             let pack = Pack::read(&file).ok_or_else(|| failed("the game file is not whole"))?;
+            let stable = Stable::read(&camels).ok_or_else(|| failed("the camels' file is not whole"))?;
             let (w, h) = (canvas.width().max(1), canvas.height().max(1));
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::BROWSER_WEBGPU, ..wgpu::InstanceDescriptor::new_without_display_handle() });
             let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas)).map_err(failed)?;
@@ -88,9 +102,24 @@ mod page {
             let mut config = surface.get_default_config(&adapter, w, h).ok_or_else(|| failed("the canvas cannot be drawn on"))?;
             config.format = config.format.remove_srgb_suffix();
             surface.configure(&dev, &config);
+            let samples = samples.clamp(1, 3);
+            let game = Self::begin(&dev, &queue, config.format, samples, &pack, &stable, race);
+            Ok(Game { dev, queue, surface, config, game, pack, stable, samples, side: 0.0, waiting: Arc::default(), trouble, card })
+        }
+
+        fn begin(dev: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat, samples: u32, pack: &Pack, stable: &Stable, race: bool) -> Play {
             let mill = Mill::new(&pack.sea);
-            let game = Sandways::new(&dev, &queue, config.format, samples.clamp(1, 3), pack, &mill);
-            Ok(Game { dev, queue, surface, config, game, waiting: Arc::default(), trouble, card })
+            if race {
+                Play::Race(Box::new(Race::new(dev, queue, target, samples, &pack.ripples, stable.clone(), &mill)))
+            } else {
+                Play::Walk(Box::new(Sandways::new(dev, queue, target, samples, pack.clone(), &mill)))
+            }
+        }
+
+        /// Starts afresh, on a camel or on foot.
+        pub fn start(&mut self, race: bool) {
+            self.game = Self::begin(&self.dev, &self.queue, self.config.format, self.samples, &self.pack, &self.stable, race);
+            self.side = 0.0;
         }
 
         #[wasm_bindgen(getter)]
@@ -113,44 +142,83 @@ mod page {
 
         /// The next state of the dunes, from the worker.
         pub fn arrive(&mut self, sand: &[f32], still: Vec<f32>, slid: &[f32], state: Vec<u8>, flow: Vec<u8>, seconds: f32) {
-            self.game.arrive(&self.queue, sand, still, slid, &Looks { state, flow }, seconds);
+            let looks = Looks { state, flow };
+            match &mut self.game {
+                Play::Race(g) => g.arrive(&self.queue, sand, still, slid, &looks, seconds),
+                Play::Walk(g) => g.arrive(&self.queue, sand, still, slid, &looks, seconds),
+            }
         }
 
         pub fn step(&mut self, right: f32, ahead: f32, run: bool, alone: bool, dt: f32) {
-            self.game.step(&self.queue, &Wish { go: [right, ahead], run, alone }, dt);
+            match &mut self.game {
+                Play::Race(g) => {
+                    self.side *= (-dt * 0.35).exp();
+                    let pace = if run { 1.0 } else { ahead };
+                    g.step(&self.queue, &Rein { turn: right, pace, alone }, dt);
+                }
+                Play::Walk(g) => g.step(&self.queue, &Wish { go: [right, ahead], run, alone }, dt),
+            }
         }
 
         pub fn look(&mut self, round: f32, up: f32, nearer: f32) {
-            self.game.turn += round;
-            self.game.tilt = (self.game.tilt + up).clamp(-0.25, 1.2);
-            self.game.far = (self.game.far * nearer).clamp(2.2, 40.0);
+            let (turn, tilt, far, near, wide) = match &mut self.game {
+                Play::Race(g) => (&mut self.side, &mut g.tilt, &mut g.far, 4.5, 60.0),
+                Play::Walk(g) => (&mut g.turn, &mut g.tilt, &mut g.far, 2.2, 40.0),
+            };
+            *turn += round;
+            *tilt = (*tilt + up).clamp(-0.25, 1.2);
+            *far = (*far * nearer).clamp(near, wide);
+        }
+
+        /// Keeps the camels behind the line until the player is ready.
+        pub fn hold(&mut self, on: bool) {
+            if let Play::Race(g) = &mut self.game {
+                g.hold = on;
+            }
         }
 
         pub fn pull(&mut self) {
-            self.game.pull();
+            if let Play::Walk(g) = &mut self.game {
+                g.pull();
+            }
         }
 
         pub fn again(&mut self) {
-            self.game.again();
+            match &mut self.game {
+                Play::Walk(g) => g.again(),
+                Play::Race(_) => self.start(true),
+            }
         }
 
-        /// x, z, pace of the ground close by, depth, metres to the flag, its direction, flag, flags,
-        /// seconds, patience used (0 to 1), and 0 walking, 1 lost, 2 there.
+        /// x, z, pace of the ground close by, depth, metres to the flag or gate, its direction, flag,
+        /// flags, seconds, patience used or breath left (0 to 1), 0 while it goes on, 1 lost, 2 there;
+        /// in the race then place, camels and speed.
         pub fn report(&self) -> Vec<f32> {
-            let g = &self.game;
-            let (far, turn) = g.flag();
-            let state = match g.state {
-                State::Walking => 0.0,
-                State::Lost => 1.0,
-                State::There => 2.0,
-            };
-            vec![g.who.at[0], g.who.at[1], g.pace(), g.who.down, far, turn, g.next as f32, g.flags.len() as f32 - 1.0, g.seconds, (g.stuck / 9.0).min(1.0), state]
+            match &self.game {
+                Play::Walk(g) => {
+                    let (far, turn) = g.flag();
+                    let state = match g.state {
+                        State::Walking => 0.0,
+                        State::Lost => 1.0,
+                        State::There => 2.0,
+                    };
+                    vec![g.who.at[0], g.who.at[1], g.pace(), g.who.down, far, turn, g.next as f32, g.flags.len() as f32 - 1.0, g.seconds, (g.stuck / 9.0).min(1.0), state]
+                }
+                Play::Race(g) => {
+                    let ((far, turn), r) = (g.gate(), &g.racers[0]);
+                    vec![r.at()[0], r.at()[1], g.pace(), r.down, far, turn - self.side, (r.gates + 1).min(g.gates.len()) as f32, g.gates.len() as f32, r.done.unwrap_or(g.seconds), r.breath, if r.done.is_some() { 2.0 } else { 0.0 }, g.place(0) as f32, g.racers.len() as f32, r.walker.speed]
+                }
+            }
         }
 
         pub fn draw(&mut self) -> bool {
             let (wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t)) = self.surface.get_current_texture() else { return false };
             let view = t.texture.create_view(&Default::default());
-            self.game.draw(&self.dev, &self.queue, &view, (self.config.width, self.config.height));
+            let size = (self.config.width, self.config.height);
+            match &mut self.game {
+                Play::Race(g) => g.draw(&self.dev, &self.queue, &view, size, self.side),
+                Play::Walk(g) => g.draw(&self.dev, &self.queue, &view, size),
+            }
             self.queue.present(t);
             self.waiting.fetch_add(1, Relaxed);
             let w = self.waiting.clone();

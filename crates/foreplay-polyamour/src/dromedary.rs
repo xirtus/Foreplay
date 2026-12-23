@@ -5,6 +5,8 @@
 //!
 //! Metres, Y up, it looks along +Z and stands on y = 0.
 
+pub mod ridden;
+
 use bevy_math::{IVec3, Vec3};
 
 /// What a corner of the mesh belongs to.
@@ -15,6 +17,8 @@ pub enum Part {
     /// Saddle cloth and packs: woven, with cloth coordinates in metres.
     Woven,
     Rope,
+    /// Painted wood of a saddle.
+    Wood,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -39,6 +43,8 @@ pub struct CamelSpec {
     /// 0 stands still, 1 walks out.
     pub walking: f32,
     pub loaded: bool,
+    /// A racer's saddle in front of the hump, no packs. Goes before `loaded`.
+    pub racing: bool,
     /// Another number, another coat and size.
     pub seed: u32,
     /// Side of the cells the skin is built from, metres.
@@ -47,7 +53,7 @@ pub struct CamelSpec {
 
 impl Default for CamelSpec {
     fn default() -> Self {
-        Self { stride: 0.0, walking: 0.0, loaded: true, seed: 1, cell: 0.02 }
+        Self { stride: 0.0, walking: 0.0, loaded: true, racing: false, seed: 1, cell: 0.02 }
     }
 }
 
@@ -55,6 +61,7 @@ impl Default for CamelSpec {
 pub const STRIDE: f32 = 2.3;
 
 /// A bone with flesh on it: a cone between two balls, or a ball drawn out along the axes.
+#[derive(Clone, Copy, Debug)]
 enum Flesh {
     Limb { a: Vec3, b: Vec3, r: [f32; 2], melt: f32 },
     Ball { at: Vec3, r: Vec3, lean: f32, melt: f32 },
@@ -142,6 +149,11 @@ fn leg(front: bool, side: f32, phase: f32, walking: f32) -> [Vec3; 5] {
 
 /// Builds one camel.
 pub fn camel(spec: &CamelSpec) -> Camel {
+    grown(spec).0
+}
+
+/// The camel, its flesh as it stood before the feet were put on the ground, what that took, and size.
+fn grown(spec: &CamelSpec) -> (Camel, Vec<Flesh>, f32, f32) {
     let v = Vec3::new;
     let u = |k| unit(spec.seed, k);
     let mut f = vec![
@@ -212,18 +224,21 @@ pub fn camel(spec: &CamelSpec) -> Camel {
         let dark = ((slit - 0.014) / 0.008).clamp(0.0, 1.0) * (0.35 + 0.65 * lips) * ((p.y - 0.004) / 0.03).clamp(0.45, 1.0);
         col = col.map(|v| v * (0.12 + 0.88 * dark));
         c.colors.push(col);
-        c.uv.push([p.z, p.y]);
+        // round the chest, the rump and over the back the coat goes on without a stretch
+        c.uv.push([p.z + p.x.abs(), p.y + 0.8 * p.x.abs()]);
     }
     for e in eyes {
         add_ball(&mut c, e, 0.0215, Part::Eye);
     }
-    if spec.loaded {
+    if spec.racing {
+        ridden::saddle(&mut c, &f, spec);
+    } else if spec.loaded {
         load(&mut c, &f, spec);
     }
     // whichever foot is lowest stands on the ground
     let size = 0.95 + 0.10 * u(4);
     c.points.iter_mut().chain([&mut c.chin, &mut c.back]).for_each(|p| *p = (*p - Vec3::Y * lowest) * size);
-    c
+    (c, f, lowest, size)
 }
 
 /// Saddle cloth, two packs, a girth and a halter.
@@ -258,7 +273,12 @@ fn load(c: &mut Camel, f: &[Flesh], spec: &CamelSpec) {
         c.parts.push(Part::Woven);
         c.colors.push([0.3, 0.05, 0.04]);
     }
-    // the girth goes round the chest, the halter round the muzzle, both by feeling for the skin
+    straps(c, f);
+}
+
+/// The girth goes round the chest, the halter round the muzzle, both by feeling for the skin.
+fn straps(c: &mut Camel, f: &[Flesh]) {
+    let v = Vec3::new;
     let round = |mid: Vec3, tilt: f32, far: f32| -> Vec<Vec3> {
         (0..=40)
             .map(|k| {

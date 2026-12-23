@@ -163,9 +163,16 @@ fn sky_open(p: vec3f, n: vec3f, pix: vec2f) -> f32 { // how much of the sky the 
     return s / w;
 }
 fn dune_shade(p: vec3f, grain: f32) -> f32 { return shade_above(p.xz, max(p.y - quick_height(p.xz, grain), 0.), grain); }
+// height of the shade, evened over the cells round it: a shadow one cell wide is a band and not a row of beads
+fn shade_at(uv: vec2f, l: f32) -> f32 {
+    let n = vec2f(textureDimensions(flow_t)); let q = uv * n - .5; let i = floor(q); let f = q - i;
+    let w0 = (1. - f) * (1. - f) * (1. - f) / 6.; let w1 = 2. / 3. - f * f + f * f * f * .5; let w3 = f * f * f / 6.; let w2 = 1. - w0 - w1 - w3;
+    let a = w0 + w1; let b = w2 + w3; let u = (i - .5 + w1 / a) / n; let v = (i + 1.5 + w3 / b) / n;
+    return a.y * (a.x * textureSampleLevel(flow_t, lin_s, u, l).y + b.x * textureSampleLevel(flow_t, lin_s, vec2f(v.x, u.y), l).y) + b.y * (a.x * textureSampleLevel(flow_t, lin_s, vec2f(u.x, v.y), l).y + b.x * textureSampleLevel(flow_t, lin_s, v, l).y);
+}
 fn shade_above(x: vec2f, up: f32, grain: f32) -> f32 { // sun over the crests, with the soft edge of a sun that has a width
-    let l = max(log2(max(grain, 1e-4) / g.field.y), 0.); let h = textureSampleLevel(flow_t, lin_s, field_uv(x), l).y * stature(x);
-    return 1. - smoothstep(-.02, .10 + .02 * max(h, 0.), h - up);
+    let l = max(log2(max(grain, 1e-4) / g.field.y), 0.); let h = shade_at(field_uv(x), l) * stature(x);
+    return 1. - smoothstep(-.03, .22 + .02 * max(h, 0.), h - up);
 }
 fn sky_light(n: vec3f) -> vec3f { // what comes from the sky and off the sunlit sand
     let f = sat(n.y * .5 + .5); let warm = vec3f(.58, .36, .19) * (g.sun_c.rgb * max(g.sun.y, 0.) + g.above.rgb) * .8;

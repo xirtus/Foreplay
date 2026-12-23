@@ -120,6 +120,33 @@ pub struct Mood {
     pub sand: [f32; 3],
 }
 
+/// A ball of dust: soft, thinning towards its edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Puff {
+    pub at: Vec3,
+    pub radius: f32,
+    /// Thickness in the middle, 1/m.
+    pub thick: f32,
+    /// Any number: another ball, other billows.
+    pub seed: f32,
+}
+
+/// The most balls of dust in one picture.
+pub const PUFFS: usize = 96;
+
+/// A whirlwind full of sand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Twister {
+    pub foot: Vec3,
+    /// Of the core, metres.
+    pub radius: f32,
+    pub height: f32,
+    /// How far its top hangs over, metres.
+    pub lean: [f32; 2],
+    /// 1/m.
+    pub thick: f32,
+}
+
 /// Old sand, red with iron.
 pub const NAMIB: [f32; 3] = [0.660, 0.262, 0.070];
 
@@ -186,6 +213,8 @@ fn upload(queue: &wgpu::Queue, t: &wgpu::Texture, level: u32, bytes: &[u8], w: u
     );
 }
 
+const CLOUDS: u64 = (3 + 2 * PUFFS as u64) * 16;
+
 struct Targets {
     size: (u32, u32),
     scene: wgpu::TextureView,
@@ -198,6 +227,7 @@ struct Targets {
 pub struct Desert {
     samples: u32,
     globals: wgpu::Buffer,
+    clouds: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     scene_layout: wgpu::BindGroupLayout,
     finish_layout: wgpu::BindGroupLayout,
@@ -383,7 +413,7 @@ impl Desert {
         for b in 3..=12 {
             slots.push(entry(b, pic(if matches!(b, 9 | 11 | 12) { v3 } else { v2 })));
         }
-        slots.extend([entry(13, dep(v2)), entry(14, dep(va)), entry(15, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison))]);
+        slots.extend([entry(16, uni), entry(13, dep(v2)), entry(14, dep(va)), entry(15, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison))]);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("desert"), entries: &slots });
         let one = |label, e: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: e });
         let scene_layout = one("desert scene", &[entry(0, pic(v2))]);
@@ -406,6 +436,7 @@ impl Desert {
         let samplers = [sampler(rep, None, 8), sampler(edge, None, 1), sampler(edge, Some(wgpu::CompareFunction::LessEqual), 1)];
         let uniform = |label, size| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let globals = uniform("desert", size_of::<Globals>() as u64);
+        let clouds = uniform("small clouds", CLOUDS);
         let rings = uniform("desert rings", RING_ROOM * RINGS as u64);
         let dome_nr = uniform("desert dome", RING_ROOM * 4);
         for k in 0..4u32 {
@@ -488,11 +519,12 @@ impl Desert {
         let (puff, sky_view) = (puff_t.create_view(&Default::default()), sky_t.create_view(&Default::default()));
         let (sun_map, dome_map) = (sun_t.create_view(&Default::default()), array(&dome_t));
         let (no_sun, no_dome) = (no_sun.create_view(&Default::default()), array(&no_dome));
-        let make = |sun: &wgpu::TextureView, dome: &wgpu::TextureView| bind_all(device, &layout, &globals, &samplers, &views, &puff, &sky_view, [&empty, &empty], sun, dome);
+        let make = |sun: &wgpu::TextureView, dome: &wgpu::TextureView| bind_all(device, &layout, [&globals, &clouds], &samplers, &views, &puff, &sky_view, [&empty, &empty], sun, dome);
         let (bind, bind_dark) = (make(&sun_map, &dome_map), make(&no_sun, &no_dome));
         let mut d = Self {
             samples,
             globals,
+            clouds,
             scene_layout,
             finish_layout,
             samplers,
@@ -623,6 +655,21 @@ impl Desert {
         self.dome_done = false;
     }
 
+    /// Dust in the air for the pictures to come: small balls of it, and a whirlwind. `time` turns it.
+    pub fn set_clouds(&self, queue: &wgpu::Queue, puffs: &[Puff], twister: Option<&Twister>, time: f32) {
+        let mut a = vec![[0.0f32; 4]; CLOUDS as usize / 16];
+        a[0] = [puffs.len().min(PUFFS) as f32, time, 0.0, 0.0];
+        if let Some(t) = twister {
+            a[1] = [t.foot.x, t.foot.y, t.foot.z, t.radius];
+            a[2] = [t.height, t.lean[0], t.lean[1], t.thick];
+        }
+        for (k, p) in puffs.iter().take(PUFFS).enumerate() {
+            a[3 + k * 2] = [p.at.x, p.at.y, p.at.z, p.radius.max(0.01)];
+            a[4 + k * 2] = [p.thick, p.seed, 0.0, 0.0];
+        }
+        queue.write_buffer(&self.clouds, 0, bytemuck::cast_slice(&a));
+    }
+
     /// Starts a storm, or ends it.
     pub fn set_storm(&mut self, device: &wgpu::Device, spec: Option<StormSpec>) {
         self.storm = spec.map(|s| Storm::new(device, s, &self.land.create_view(&wgpu::TextureViewDescriptor { mip_level_count: Some(1), ..Default::default() })));
@@ -647,7 +694,7 @@ impl Desert {
     fn rebind(&mut self, device: &wgpu::Device) {
         let sky = self.sky.create_view(&Default::default());
         let dust = self.storm.as_ref().map_or([&self.empty, &self.empty], |s| [&s.air[0], &s.shine]);
-        let make = |sun: &wgpu::TextureView, dome: &wgpu::TextureView| bind_all(device, &self.layout, &self.globals, &self.samplers, &self.views, &self.puff, &sky, dust, sun, dome);
+        let make = |sun: &wgpu::TextureView, dome: &wgpu::TextureView| bind_all(device, &self.layout, [&self.globals, &self.clouds], &self.samplers, &self.views, &self.puff, &sky, dust, sun, dome);
         let (a, b) = (make(&self.sun_map, &self.dome_map), make(&self.no_sun, &self.no_dome));
         (self.bind, self.bind_dark) = (a, b);
     }
@@ -808,7 +855,7 @@ fn rh_look(at: Vec3, to: Vec3) -> Mat4 {
 fn bind_all(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    globals: &wgpu::Buffer,
+    [globals, clouds]: [&wgpu::Buffer; 2],
     samplers: &[wgpu::Sampler; 3],
     views: &[wgpu::TextureView],
     puff: &wgpu::TextureView,
@@ -818,7 +865,7 @@ fn bind_all(
     dome: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     let sampler = |binding, s| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::Sampler(s) };
-    let mut e = vec![wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() }, sampler(1, &samplers[0]), sampler(2, &samplers[1]), sampler(15, &samplers[2])];
+    let mut e = vec![wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() }, wgpu::BindGroupEntry { binding: 16, resource: clouds.as_entire_binding() }, sampler(1, &samplers[0]), sampler(2, &samplers[1]), sampler(15, &samplers[2])];
     let all = views.iter().chain([puff, sky, dust[0], dust[1], sun, dome]);
     e.extend((3..).zip(all).map(|(binding, v)| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) }));
     device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("desert"), layout, entries: &e })

@@ -9,6 +9,13 @@
 //! The dunes are solved apart from the picture ([`Mill`], in a browser on a worker of its own) and
 //! glide from one state to the next. Tracks live on a fine square that goes along with the walker.
 
+pub mod dust;
+pub mod ground;
+pub mod mount;
+pub mod race;
+pub mod wall;
+
+use self::ground::{Land, Marks};
 use bevy_math::Vec3;
 use foreplay_persona::robe::Sheet;
 use foreplay_persona::robe::puppet::Puppet;
@@ -19,9 +26,8 @@ use super::{Blow, Dunes, Tread, Wader, turn_to};
 
 /// Cells of the field and the side of one, metres.
 pub const FIELD: (usize, f32) = (512, 2.0);
-/// The fine square: cells, side of one, and the sand depth that means untouched.
+/// The fine square: cells, side of one.
 const FINE: (usize, f32) = (512, 0.05);
-const LEVEL: f32 = 1.0;
 /// Seconds deep in the sand before it keeps you.
 const PATIENCE: f32 = 9.0;
 const SKY: Sky = Sky { up: 0.40, around: 2.75, dust: 0.9 };
@@ -147,14 +153,8 @@ pub struct Sandways {
     pub seconds: f32,
     /// Seconds spent too deep.
     pub stuck: f32,
-    /// The dunes as they show now, and where they come from and go to.
-    land: Dunes,
-    still: [Vec<f32>; 2],
-    from: Vec<f32>,
-    to: Vec<f32>,
-    glide: [f32; 2],
-    marks: Dunes,
-    corner: [f32; 2],
+    land: Land,
+    marks: Marks,
     puppet: Puppet,
     beat: f32,
     goes: f32,
@@ -169,7 +169,6 @@ pub struct Sandways {
     /// The way they walk by themselves.
     way: f32,
     time: f32,
-    dirty: Option<[[usize; 2]; 2]>,
 }
 
 /// The puppet looks along +Z.
@@ -187,24 +186,14 @@ impl Sandways {
         let mut who = Wader::new(flags[0]);
         let ahead = [flags[1][0] - who.at[0], flags[1][1] - who.at[1]];
         who.facing = ahead[1].atan2(ahead[0]);
-        let mut marks = Dunes::new(FINE.0, FINE.1);
-        marks.sand.fill(LEVEL);
-        marks.pocket.fill(LEVEL);
-        marks.air.fill(1.0);
-        let still = mill.still();
         let mut g = Self {
             desert,
             state: State::Walking,
             next: 1,
             seconds: 0.0,
             stuck: 0.0,
-            still: [still.clone(), still],
-            from: land.sand.clone(),
-            to: land.sand.clone(),
-            land,
-            glide: [1.0, 1.0],
-            marks,
-            corner: [0.0; 2],
+            land: Land::new(land, mill.still()),
+            marks: Marks::new(FINE.0, FINE.1),
             puppet: pack.puppet,
             beat: 0.0,
             goes: 0.0,
@@ -217,83 +206,23 @@ impl Sandways {
             frame: 0,
             way: who.facing,
             time: 0.0,
-            dirty: None,
             flags,
             who,
         };
+        g.marks.follow(g.who.at, 0.0);
         g.look = g.feet();
-        g.recentre(true);
         g
     }
 
     /// The next state of the dunes has come: glide there within `seconds`.
     pub fn arrive(&mut self, queue: &wgpu::Queue, sand: &[f32], still: Vec<f32>, slid: &[f32], looks: &Looks, seconds: f32) {
-        if sand.len() != self.to.len() || still.len() != sand.len() || slid.len() != sand.len() {
-            return;
+        if self.land.arrive(sand, still, slid, seconds) {
+            self.land.show(&self.desert, queue, looks);
         }
-        self.from.copy_from_slice(&self.land.sand);
-        self.to.copy_from_slice(sand);
-        self.still[0] = std::mem::replace(&mut self.still[1], still);
-        self.land.slid.copy_from_slice(slid);
-        self.glide = [0.0, seconds.clamp(0.05, 2.0)];
-        self.desert.set_looks(queue, looks);
     }
 
     fn feet(&self) -> Vec3 {
-        let [x, z] = self.who.at;
-        Vec3::new(x, self.land.smooth_height(x, z) + self.marks.height(x - self.corner[0], z - self.corner[1]) - LEVEL, z)
-    }
-
-    fn grade(&self, p: [f32; 2]) -> [f32; 2] {
-        let h = |x: f32, z: f32| self.land.smooth_height(p[0] + x, p[1] + z);
-        [(h(0.4, 0.0) - h(-0.4, 0.0)) / 0.8, (h(0.0, 0.4) - h(0.0, -0.4)) / 0.8]
-    }
-
-    /// Keeps the fine square round the walker; the tracks stay where they are.
-    fn recentre(&mut self, anew: bool) {
-        let (n, cell) = FINE;
-        let half = n as f32 * cell * 0.5;
-        let mid = [self.who.at[0] - self.corner[0] - half, self.who.at[1] - self.corner[1] - half];
-        if !anew && mid[0].hypot(mid[1]) < 5.0 {
-            return;
-        }
-        let by = mid.map(|v| (v / cell).round() as i32);
-        self.corner = [self.corner[0] + by[0] as f32 * cell, self.corner[1] + by[1] as f32 * cell];
-        let shift = |a: &mut Vec<f32>, fill: f32| {
-            let old = std::mem::replace(a, vec![fill; n * n]);
-            for z in 0..n as i32 {
-                let from = z + by[1];
-                if (0..n as i32).contains(&from) {
-                    let (x0, x1) = ((-by[0]).clamp(0, n as i32), (n as i32 - by[0]).clamp(0, n as i32));
-                    if x0 < x1 {
-                        let (t, f) = ((z * n as i32 + x0) as usize, (from * n as i32 + x0 + by[0]) as usize);
-                        let w = (x1 - x0) as usize;
-                        a[t..t + w].copy_from_slice(&old[f..f + w]);
-                    }
-                }
-            }
-        };
-        shift(&mut self.marks.sand, LEVEL);
-        shift(&mut self.marks.slid, 0.0);
-        shift(&mut self.marks.pocket, LEVEL);
-        self.dirty = Some([[0; 2], [n; 2]]);
-    }
-
-    /// Marks cells round a point of the fine square as changed. Where sand has just moved there are
-    /// no ripples.
-    fn touch(&mut self, at: [f32; 2], reach: f32) {
-        let (n, cell) = FINE;
-        let lo = at.map(|v| (((v - reach) / cell).max(0.0) as usize).min(n));
-        let hi = at.map(|v| (((v + reach) / cell).max(0.0) as usize + 1).min(n));
-        for z in lo[1]..hi[1] {
-            for i in z * n + lo[0]..z * n + hi[0] {
-                self.marks.pocket[i] = self.marks.sand[i] + ((self.marks.sand[i] - LEVEL).abs() * 30.0).min(1.5);
-            }
-        }
-        self.dirty = Some(match self.dirty {
-            Some([a, b]) => [[a[0].min(lo[0]), a[1].min(lo[1])], [b[0].max(hi[0]), b[1].max(hi[1])]],
-            None => [lo, hi],
-        });
+        ground::foot(&self.land, &self.marks, self.who.at)
     }
 
     /// A hard pull to get out. Not more than three a second.
@@ -312,7 +241,7 @@ impl Sandways {
         }
         self.who = Wader { facing: self.turn, ..Wader::new(self.flags[self.next - 1]) };
         (self.stuck, self.state) = (0.0, State::Walking);
-        self.recentre(true);
+        self.marks.follow(self.who.at, 0.0);
         self.look = self.feet();
     }
 
@@ -329,17 +258,7 @@ impl Sandways {
         let dt = dt.clamp(1e-4, 0.05);
         self.frame += 1;
         self.pull_wait -= dt;
-        // the land glides on
-        if self.glide[0] < 1.0 {
-            self.glide[0] = (self.glide[0] + dt / self.glide[1]).min(1.0);
-            let t = self.glide[0];
-            for i in 0..self.land.sand.len() {
-                let h = self.from[i] + (self.to[i] - self.from[i]) * t;
-                self.land.sand[i] = h;
-                self.land.pocket[i] = h + self.still[0][i] + (self.still[1][i] - self.still[0][i]) * t;
-            }
-            self.desert.set_heights(queue, &self.land);
-        }
+        self.land.step(&self.desert, queue, dt);
         // the walker
         let mut go = [0.0f32; 2];
         if self.state == State::Walking {
@@ -349,7 +268,7 @@ impl Sandways {
                 let to = self.turn + turn;
                 // look for the firm way now and then and keep to it in between, or they dither
                 if self.frame % 20 == 1 {
-                    let now = self.land.firm_way(self.who.at, if far < 25.0 { to } else { to + 0.6 * turn_to(to, self.way).clamp(-1.0, 1.0) });
+                    let now = self.land.now.firm_way(self.who.at, if far < 25.0 { to } else { to + 0.6 * turn_to(to, self.way).clamp(-1.0, 1.0) });
                     self.way += 0.5 * turn_to(self.way, now);
                 }
                 go = [self.way.cos() * 1.9, self.way.sin() * 1.9];
@@ -368,39 +287,23 @@ impl Sandways {
             }
         }
         let was = self.who.at;
-        let went = self.who.walk(&self.land, go, dt);
+        let went = self.who.walk(&self.land.now, go, dt);
         let step = (self.who.at[0] - was[0]).hypot(self.who.at[1] - was[1]);
         self.beat = (self.beat + step / 1.40 * if self.who.down > 0.3 { 1.8 } else { 1.0 }).fract();
-        self.recentre(false);
-        let here = |p: [f32; 2]| [p[0] - self.corner[0], p[1] - self.corner[1]];
-        let (a, b) = (here(was), here(self.who.at));
-        let grade = self.grade(self.who.at);
-        if let Some(at) = went.foot.filter(|_| self.who.down < 0.35).map(here) {
+        self.marks.follow(self.who.at, 5.0);
+        let grade = self.land.grade(self.who.at);
+        if let Some(at) = went.foot.filter(|_| self.who.down < 0.35) {
             let (s, c) = self.who.facing.sin_cos();
-            self.marks.stamp(&Tread { at, toward: [c, s], deep: 0.05 + 0.07 * went.bed.loose + self.who.down.min(0.12) }, grade);
-            self.marks.slide_near(at, 0.8, grade, 14);
-            self.touch(at, 0.9);
+            self.marks.stamp(Tread { at, toward: [c, s], deep: 0.05 + 0.07 * went.bed.loose + self.who.down.min(0.12) }, grade);
         }
         if self.who.down > 0.18 {
-            self.marks.part(a, b, self.who.down);
-            self.marks.slide_near(b, 1.4, grade, 2);
-            self.touch(b, 1.5);
+            self.marks.part(was, self.who.at, self.who.down, grade);
         }
         // the wind closes the tracks; a little at a time is all the eye can follow
         if self.frame % 12 == 0 {
-            let (last, seconds) = (45.0f32, dt * 12.0);
-            self.marks.rub_out(wind(), seconds);
-            let keep = (-3.0 * seconds / last).exp();
-            for i in 0..self.marks.sand.len() {
-                let left = (self.marks.sand[i] - LEVEL) * keep;
-                self.marks.sand[i] = LEVEL + left;
-                self.marks.pocket[i] = LEVEL + left + (left.abs() * 30.0).min(1.5);
-            }
-            self.dirty = Some([[0; 2], [FINE.0; 2]]);
+            self.marks.fade(wind(), dt * 12.0, 45.0);
         }
-        if let Some([lo, hi]) = self.dirty.take() {
-            self.desert.set_drift_part(queue, &self.marks, self.corner, LEVEL, lo, hi);
-        }
+        self.marks.send(&mut self.desert, queue);
         // the rules
         if self.state == State::Walking {
             self.stuck = if self.who.down > 0.62 { self.stuck + dt } else { (self.stuck - 2.0 * dt).max(0.0) };
@@ -452,7 +355,7 @@ impl Sandways {
         let mut things = Things::default();
         self.show_walker(&mut things, feet);
         for (k, f) in self.flags.iter().enumerate().skip(1) {
-            let foot = Vec3::new(f[0], self.land.smooth_height(f[0], f[1]), f[1]);
+            let foot = Vec3::new(f[0], self.land.now.smooth_height(f[0], f[1]), f[1]);
             flag(&mut things, foot, if k < self.next { [0.10, 0.22, 0.10] } else { [0.62, 0.035, 0.020] }, k as f32 * 0.21);
         }
         self.desert.set_things(device, &things);
@@ -460,7 +363,7 @@ impl Sandways {
         let (s, c) = self.turn.sin_cos();
         let to = self.look + Vec3::Y * (1.45 - 0.55 * self.who.down);
         let mut at = to - Vec3::new(c * self.tilt.cos(), -self.tilt.sin(), s * self.tilt.cos()) * self.far + Vec3::new(-s, 0.0, c) * 0.5;
-        at.y = at.y.max(self.land.smooth_height(at.x, at.z) + 0.5);
+        at.y = at.y.max(self.land.now.smooth_height(at.x, at.z) + 0.5);
         let eye = Eye { at, to: to + Vec3::new(c, 0.0, s) * 2.0, fov: 56.0 };
         let mood = Mood { exposure: 0.85, blowing: 0.5 * gust, flap: 0.8, dusty: 0.05, sand: NAMIB, haze: 0.00010, time: t, sand_gone: t * 8.0, ripples_gone: t * 0.02, ..Default::default() };
         let mut enc = device.create_command_encoder(&Default::default());

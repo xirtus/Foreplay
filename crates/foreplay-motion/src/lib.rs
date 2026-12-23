@@ -63,6 +63,7 @@
 //! Units: metres, seconds, Y up, characters face +Z in their own frame.
 
 pub mod body;
+pub mod buried;
 pub mod bvh;
 pub mod combat;
 pub mod comfort;

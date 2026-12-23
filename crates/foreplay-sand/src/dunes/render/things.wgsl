@@ -51,7 +51,7 @@ fn cloth(uv: vec2f, tint: u32, seed: f32, base: vec3f, px: f32) -> vec3f {
         case 5u: { c = vec3f(.025); }
         case 6u: { c = vec3f(.45, .21, .11) * (.8 + .4 * f.x); }
         case 8u: { // short wool: strands that lie downwards, thicker where the coat is long
-            let near = smoothstep(.02, .003, px); let a = noise(v.uv * vec2f(5.1, 1.3)); let b = noise(v.uv * vec2f(17., 4.1) + a.xy * .2); c *= mix(1., .62 + .5 * b.x + .3 * a.z, .25 + .75 * near); n = normalize(n + vec3f(b.y - .5, (a.w - .5) * .6, b.z - .5) * .55 * near); }
+            let near = smoothstep(.02, .003, px); let a = noise(v.uv * vec2f(5.1, 1.3)); let b = noise(v.uv * vec2f(17., 4.1) + a.xy * .2); c *= mix(1., .62 + .5 * b.x + .3 * a.z, .25 + .75 * near); n = normalize(n + vec3f(b.y - .5, (a.w - .5) * .6, b.z - .5) * .36 * near); }
         default: { shiny = .06; }
     }
     // sand settles on whatever faces up or into the wind

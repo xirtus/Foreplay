@@ -10,6 +10,7 @@ description = "Built-in Blender/Polyamour-class 3D modeling, HalfEdgeMesh, modif
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-persona = { path = "../foreplay-persona" }
+foreplay-fauna = { path = "../foreplay-fauna" }
 foreplay-people = { path = "../foreplay-people" }
 foreplay-rumple = { path = "../foreplay-rumple" }
 foil-core = { git = "https://github.com/codepawl/foil", rev = "3a525785a23092b85a918e7f5a3b9a31217c319a" }

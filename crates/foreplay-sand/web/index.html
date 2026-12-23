@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sandways</title>
-<meta name="claude:search" content="A desert walking game in 3D with WebGPU. The dunes are solved live and keep moving; walk the firm rims from flag to flag and get out of soft sand before it keeps you.">
+<title>Camel race on moving dunes</title>
+<meta name="claude:search" content="A desert in 3D with WebGPU. Race a camel against five others round the highest dune while the sand moves under you, or walk the firm rims from flag to flag before soft sand keeps you.">
 <style>
 :root{color-scheme:dark;--paper:#fff3df;--shade:#2a150a;--flag:#d8391f}
 *{box-sizing:border-box;min-width:0}
@@ -22,6 +22,7 @@ canvas:active{cursor:grabbing}
 #sink b{display:block;height:100%;width:0;background:var(--flag)}
 nav{position:fixed;left:0;right:0;bottom:0;padding:12px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
 button{min-height:46px;padding:0 16px;border:0;border-radius:4px;background:#2a150ae0;color:var(--paper);font:700 17px "Alegreya Sans",system-ui,sans-serif;cursor:pointer}
+[hidden]{display:none!important}
 button:hover{background:#4a2a17f0}
 button[aria-pressed=true]{background:var(--flag)}
 :focus-visible{outline:3px solid var(--paper);outline-offset:2px}
@@ -35,11 +36,12 @@ button[aria-pressed=true]{background:var(--flag)}
 <canvas id="view" tabindex="0" aria-label="The dunes"></canvas>
 <svg id="arrow" viewBox="-10 -10 20 20" aria-hidden="true"><path id="point" d="M0-9 7 7 0 3-7 7z" fill="#d8391f" stroke="#fff3df" stroke-width="1.2"/></svg>
 <div class="top"><div id="goal"></div><div id="speed"></div></div>
-<div id="sink" role="status"><span id="deep"></span><i id="bar"><b id="used"></b></i></div>
+<div id="sink" role="status"><span id="deep"></span><i id="bar" aria-hidden="true"><b id="used"></b></i></div>
 <nav>
-  <button id="pull">Pull free (Space)</button>
-  <button id="alone" aria-pressed="false">Walk by itself</button>
-  <button id="again">Back to the last flag</button>
+  <button id="pull" data-only="walk">Pull free (Space)</button>
+  <button id="alone" aria-pressed="false">By itself</button>
+  <button id="again">Start again</button>
+  <button id="other">Walk the rims</button>
 </nav>
 <div id="note"><p id="words">Loading the desert…</p><button id="go" hidden>Start walking</button></div>
 <script type="module">
@@ -47,6 +49,8 @@ const $ = id => document.getElementById(id);
 const canvas = $('view');
 const say = (text, go) => { $('note').hidden = !text; $('words').textContent = text || ''; $('go').hidden = !go; $('go').textContent = go || ''; if (go) $('go').focus(); };
 const fit = () => { const k = Math.min(devicePixelRatio || 1, 1600 / Math.max(innerWidth, 1), 2); return [Math.max(1, Math.round(innerWidth * k)), Math.max(1, Math.round(innerHeight * k))]; };
+let race = true;
+let news = null; // the next state of the dunes: taken with a picture, so that a slow card is never flooded
 let game, broken = false, playing = false, alone = false, took = 0, wait = 0, sent = 0, ended = false;
 const keys = new Set();
 const stick = [0, 0]; let pushed = false;
@@ -54,11 +58,11 @@ const mill = new Worker('./turner.js', { type: 'module' });
 const ask = () => { const r = game.report(); sent = performance.now(); mill.postMessage({ x: r[0], z: r[1], near: r[2] }); };
 mill.onmessage = ({ data }) => {
   if (data.error) { console.error(data.error); broken = true; say(`The dunes stopped: ${data.error}`); return; }
-  took = data.took; wait = wait ? wait * 0.7 + (performance.now() - sent) * 0.3 : performance.now() - sent;
-  game.arrive(data.sand, data.still, data.slid, data.state, data.flow, Math.max(wait * 1.08, 60) / 1000);
-  ask();
+  took = data.took; news = data; wait = wait ? wait * 0.7 + (performance.now() - sent) * 0.3 : performance.now() - sent;
 };
 const deep = d => d > 0.75 ? 'Up to your hips. Pull free!' : d > 0.42 ? 'Over your knees' : d > 0.2 ? 'Up to your shins' : '';
+const nth = n => ['', 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth'][n];
+const clock = s => `${Math.floor(s / 60)} min ${Math.floor(s % 60)} s`;
 let last = 0, smooth = 0, shown = 0;
 function frame(now) {
   requestAnimationFrame(frame);
@@ -67,24 +71,39 @@ function frame(now) {
   if (game.waiting > 1) return;
   const real = (now - last) / 1000; last = now;
   const dt = Math.min(real, 0.05);
+  if (news) { const d = news; news = null; game.arrive(d.sand, d.still, d.slid, d.state, d.flow, Math.max(wait * 1.08, 60) / 1000); ask(); }
   const k = (...a) => a.some(c => keys.has(c)) ? 1 : 0;
   const right = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') + stick[0], ahead = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') + stick[1];
-  game.step(playing ? right : 0, playing ? ahead : 0, k('ShiftLeft', 'ShiftRight') > 0 || Math.hypot(...stick) > 0.95, alone && playing, dt);
+  game.hold(!playing && !ended); // afterwards the camels run out by themselves
+  game.step(playing ? right : 0, playing ? ahead : 0, k('ShiftLeft', 'ShiftRight') > 0 || Math.hypot(...stick) > 0.95, (alone && playing) || (race && ended), dt);
   if (!game.draw()) return;
   smooth += (real * 1000 - smooth) * 0.06;
   const r = game.report();
   $('point').setAttribute('transform', `rotate(${r[5] * 57.3})`);
   if (now - shown > 200) {
     shown = now;
-    $('goal').innerHTML = ''; $('goal').append(`Flag ${r[6]} of ${r[7]}`, Object.assign(document.createElement('small'), { textContent: `${Math.round(r[4])} m to go` }));
-    $('speed').textContent = `${Math.floor(r[8] / 60)}:${String(Math.floor(r[8] % 60)).padStart(2, '0')}\n${Math.round(1000 / Math.max(smooth, 1))} pictures a second`;
-    $('deep').textContent = deep(r[3]); $('bar').style.visibility = r[9] > 0.02 ? 'visible' : 'hidden'; $('used').style.width = `${r[9] * 100}%`;
+    const small = document.createElement('small');
+    small.textContent = race ? `Gate ${r[6]} of ${r[7]}, ${Math.round(r[4])} m` : `${Math.round(r[4])} m to go`;
+    $('goal').replaceChildren(race ? `${nth(r[11])} of ${r[12]}` : `Flag ${r[6]} of ${r[7]}`, small);
+    const t = Math.max(r[8], 0);
+    $('speed').textContent = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}\n${race ? `${Math.round(r[13] * 3.6)} km/h\n` : ''}${Math.round(1000 / Math.max(smooth, 1))} pictures a second`;
+    $('deep').textContent = !race ? deep(r[3]) : r[8] < 0 ? `${Math.ceil(-r[8])}` : r[8] < 1 ? 'Go!' : r[9] < 0.03 ? 'Out of breath' : r[3] > 0.14 ? 'Loose sand' : '';
+    $('bar').style.visibility = race || r[9] > 0.02 ? 'visible' : 'hidden'; $('used').style.width = `${r[9] * 100}%`;
   }
-  if (r[10] && !ended) { ended = true; playing = false; say(r[10] === 1 ? 'The sand has kept you.' : `You are on the highest dune, after ${Math.floor(r[8] / 60)} min ${Math.floor(r[8] % 60)} s.`, r[10] === 1 ? 'Back to the last flag' : 'Walk it again'); }
+  if (race && r[10] && !ended) { ended = true; playing = false; say(`${nth(r[11])} of ${r[12]}, after ${clock(r[8])}.`, 'Race again'); }
+  if (!race && r[10] && !ended) { ended = true; playing = false; say(r[10] === 1 ? 'The sand has kept you.' : `You are on the highest dune, after ${clock(r[8])}.`, r[10] === 1 ? 'Back to the last flag' : 'Walk it again'); }
 }
 $('go').addEventListener('click', () => { if (ended) { game.again(); ended = false; } playing = true; say(''); canvas.focus(); });
 $('pull').addEventListener('click', () => { game?.pull(); canvas.focus(); });
-$('again').addEventListener('click', () => { game?.again(); canvas.focus(); });
+$('again').addEventListener('click', () => { game?.again(); if (race) { ended = false; playing = true; say(''); } canvas.focus(); });
+const RIDE = 'One round about the highest dune, through ten gates, against five others. Steer with A and D or the left and right arrows. Up urges your camel on and costs breath, down lets it get its breath back. Rims and rippled sand are fast. Smooth sand behind a crest is loose and slow, and climbing is hard work. Drag to look round. On a phone, steer with your left thumb.';
+const WALK = 'The dunes never stop moving. Keep to the rims and to rippled sand: it carries you. Smooth sand behind a crest is loose, and if you stop there you sink. Walk with W A S D or the arrow keys, run with Shift, look round by dragging, pull free with Space. On a phone, push with your left thumb.';
+const dress = () => {
+  document.querySelectorAll('[data-only]').forEach(b => { b.hidden = race; });
+  $('other').textContent = race ? 'Walk the rims' : 'Race a camel'; $('again').textContent = race ? 'Start again' : 'Back to the last flag';
+  say(race ? RIDE : WALK, race ? 'Start the race' : 'Start walking');
+};
+$('other').addEventListener('click', () => { if (!game) return; race = !race; playing = ended = false; game.start(race); dress(); });
 $('alone').addEventListener('click', () => { alone = !alone; $('alone').setAttribute('aria-pressed', alone); canvas.focus(); });
 addEventListener('keydown', e => { if (e.target instanceof HTMLButtonElement && (e.code === 'Space' || e.code === 'Enter')) return; if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) game?.pull(); } if (e.code.startsWith('Arrow')) e.preventDefault(); keys.add(e.code); });
 addEventListener('keyup', e => keys.delete(e.code));
@@ -103,13 +122,14 @@ canvas.addEventListener('wheel', e => { e.preventDefault(); game?.look(0, 0, Mat
 addEventListener('resize', () => { if (!game) return; [canvas.width, canvas.height] = fit(); game.resize(canvas.width, canvas.height); });
 try {
   if (!navigator.gpu) throw new Error('This desert is worked out on your graphics card and needs WebGPU. Open it in a current Chrome, Edge or Safari.');
-  const [{ default: init, Game }, file] = await Promise.all([import('./sandways.js'), fetch('./sandways.bin').then(r => { if (!r.ok) throw new Error('The desert could not be loaded.'); return r.arrayBuffer(); })]);
+  const load = name => fetch(`./${name}`).then(r => { if (!r.ok) throw new Error('The desert could not be loaded.'); return r.arrayBuffer(); });
+  const [{ default: init, Game }, file, camels] = await Promise.all([import('./sandways.js'), load('sandways.bin'), load('race.bin')]);
   await init();
   [canvas.width, canvas.height] = fit();
-  game = await Game.open(canvas, new Uint8Array(file), 1);
+  game = await Game.open(canvas, new Uint8Array(file), new Uint8Array(camels), 1, race);
   const r = game.report(); sent = performance.now();
   mill.postMessage({ file, x: r[0], z: r[1], near: r[2] });
-  say('The dunes never stop moving. Keep to the rims and to rippled sand: it carries you. Smooth sand behind a crest is loose, and if you stop there you sink. Walk with W A S D or the arrow keys, run with Shift, look round by dragging, pull free with Space. On a phone, push with your left thumb.', 'Start walking');
+  dress();
   self.sandways = { game, get took() { return took; }, get wait() { return wait; }, auto() { alone = playing = true; say(''); } };
   requestAnimationFrame(t => { last = t; frame(t); });
 } catch (e) { broken = true; const text = String(e?.message ?? e); say(/no adapters|adapter found/.test(text) ? 'The browser has WebGPU but gives this page no graphics card. Try a current Chrome, Edge or Safari with hardware acceleration on.' : text); }

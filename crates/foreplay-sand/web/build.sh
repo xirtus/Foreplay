@@ -8,9 +8,10 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:-$here/out}
 cd "$here/../../.."
-cargo build --release -p foreplay-sand --features web --bin sandways-web --target wasm32-unknown-unknown
+RUSTFLAGS="-C target-feature=+simd128" cargo build --release -p foreplay-sand --features web --bin sandways-web --target wasm32-unknown-unknown
 mkdir -p "$out"
 wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name sandways "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/sandways-web.wasm"
 cp "$here/index.html" "$here/turner.js" "$out/"
-# dunes after years of wind, ripples, and the walker
+# dunes after years of wind, ripples, the walker, and the camels with their riders
 [ -f "$out/sandways.bin" ] || cargo run --release -p foreplay-sand --features app,live --example sandways -- pack "$out/sandways.bin"
+[ -f "$out/race.bin" ] || cargo run --release -p foreplay-sand --features app,live --example camel_race -- pack "$out/race.bin"

@@ -83,21 +83,113 @@ impl Body {
         Self { low, size, cell, far }
     }
 
-    /// Distance to the skin (below 0 inside) and the way out.
-    pub fn at(&self, p: Vec3) -> (f32, Vec3) {
-        let q = ((p - self.low) / self.cell).clamp(Vec3::ZERO, (self.size - 2).as_vec3() + 0.999);
-        let (c, f) = (q.floor().as_ivec3(), q.fract());
-        let v = |x: i32, y: i32, z: i32| self.far[(c.x + x + self.size.x * (c.y + y + self.size.y * (c.z + z))) as usize];
-        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
-        let x = |y, z| mix(v(0, y, z), v(1, y, z), f.x);
-        let d = mix(mix(x(0, 0), x(1, 0), f.y), mix(x(0, 1), x(1, 1), f.y), f.z);
-        let dx = |y, z| v(1, y, z) - v(0, y, z);
-        let gx = mix(mix(dx(0, 0), dx(1, 0), f.y), mix(dx(0, 1), dx(1, 1), f.y), f.z);
-        let gy = mix(x(1, 0) - x(0, 0), x(1, 1) - x(0, 1), f.z);
-        let gz = mix(x(0, 1), x(1, 1), f.y) - mix(x(0, 0), x(1, 0), f.y);
-        let out = ((p - self.low) / self.cell - q).length() * self.cell;
-        (d + out, Vec3::new(gx, gy, gz).normalize_or(Vec3::Y))
+    /// The room a body takes under wide clothes: at every height the tightest band round everything
+    /// there, legs and arms with the gaps between them. Cloth cannot get caught in it, and one step
+    /// of a walk runs evenly into the next.
+    pub fn banded(points: &[Vec3], low: Vec3, size: IVec3, cell: f32) -> Self {
+        let mut layers = vec![Vec::new(); size.y as usize];
+        for p in points {
+            let k = ((p.y - low.y) / cell).round() as i32;
+            for k in [k - 1, k, k + 1] {
+                if (0..size.y).contains(&k) && (p.y - low.y - k as f32 * cell).abs() < cell {
+                    layers[k as usize].push([p.x, p.z]);
+                }
+            }
+        }
+        let bands: Vec<_> = layers.into_iter().map(band).collect();
+        let flat = (size.x * size.z) as usize;
+        // distance to the band of each height, below 0 inside
+        let near: Vec<Vec<f32>> = bands
+            .iter()
+            .map(|b| (0..flat as i32).map(|i| beside(b, [low.x + (i % size.x) as f32 * cell, low.z + (i / size.x) as f32 * cell])).collect())
+            .collect();
+        let mut far = vec![0.0; flat * size.y as usize];
+        for z in 0..size.z {
+            for y in 0..size.y {
+                for x in 0..size.x {
+                    let i = (x + size.x * z) as usize;
+                    let own = near[y as usize][i];
+                    let mut best = own.abs();
+                    for k in (y - 6).max(0)..(y + 7).min(size.y) {
+                        let there = near[k as usize][i];
+                        let side = if own > 0.0 { there.max(0.0) } else { (-there).max(0.0) };
+                        best = best.min(side.hypot((k - y) as f32 * cell));
+                    }
+                    far[(x + size.x * (y + size.y * z)) as usize] = best.copysign(own);
+                }
+            }
+        }
+        Self { low, size, cell, far }
     }
+
+}
+
+/// What cloth can lie on.
+trait Room {
+    /// Distance to the skin (below 0 inside) and the way out.
+    fn at(&self, p: Vec3) -> (f32, Vec3);
+}
+
+/// [`Room::at`] on a grid of distances.
+fn probe(low: Vec3, size: IVec3, cell: f32, p: Vec3, far: impl Fn(usize) -> f32) -> (f32, Vec3) {
+    let q = ((p - low) / cell).clamp(Vec3::ZERO, (size - 2).as_vec3() + 0.999);
+    let (c, f) = (q.floor().as_ivec3(), q.fract());
+    let v: [f32; 8] = std::array::from_fn(|k| {
+        let k = k as i32;
+        far((c.x + (k & 1) + size.x * (c.y + (k >> 1 & 1) + size.y * (c.z + (k >> 2)))) as usize)
+    });
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let x = [0, 1, 2, 3].map(|k| mix(v[2 * k], v[2 * k + 1], f.x));
+    let dx = [0, 1, 2, 3].map(|k| v[2 * k + 1] - v[2 * k]);
+    let d = mix(mix(x[0], x[1], f.y), mix(x[2], x[3], f.y), f.z);
+    let gx = mix(mix(dx[0], dx[1], f.y), mix(dx[2], dx[3], f.y), f.z);
+    let gy = mix(x[1] - x[0], x[3] - x[2], f.z);
+    let gz = mix(x[2], x[3], f.y) - mix(x[0], x[1], f.y);
+    let out = ((p - low) / cell - q).length() * cell;
+    (d + out, Vec3::new(gx, gy, gz).normalize_or(Vec3::Y))
+}
+
+impl Room for Body {
+    fn at(&self, p: Vec3) -> (f32, Vec3) {
+        probe(self.low, self.size, self.cell, p, |i| self.far[i])
+    }
+}
+
+/// The tightest closed line round some points, counter-clockwise.
+fn band(mut p: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
+    p.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    p.dedup();
+    if p.len() < 3 {
+        return Vec::new();
+    }
+    let turn = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let half = |all: &mut dyn Iterator<Item = &[f32; 2]>| {
+        let mut h: Vec<[f32; 2]> = Vec::new();
+        for q in all {
+            while h.len() > 1 && turn(h[h.len() - 2], h[h.len() - 1], *q) <= 0.0 {
+                h.pop();
+            }
+            h.push(*q);
+        }
+        h.pop();
+        h
+    };
+    let mut out = half(&mut p.iter());
+    out.extend(half(&mut p.iter().rev()));
+    out
+}
+
+/// Distance to such a line, below 0 inside.
+fn beside(line: &[[f32; 2]], q: [f32; 2]) -> f32 {
+    let (mut best, mut inside) = (9.0f32, line.len() > 2);
+    for (k, a) in line.iter().enumerate() {
+        let b = line[(k + 1) % line.len()];
+        let (e, d) = ([b[0] - a[0], b[1] - a[1]], [q[0] - a[0], q[1] - a[1]]);
+        let t = ((d[0] * e[0] + d[1] * e[1]) / (e[0] * e[0] + e[1] * e[1]).max(1e-12)).clamp(0.0, 1.0);
+        best = best.min((d[0] - e[0] * t).hypot(d[1] - e[1] * t));
+        inside &= e[0] * d[1] - e[1] * d[0] >= 0.0;
+    }
+    if inside { -best } else { best }
 }
 
 /// Wool for the desert, kg/m2.
@@ -129,15 +221,17 @@ impl Cloth {
     fn new(rest: &[Vec3], start: Vec<Vec3>, rows: usize, cols: usize, round: bool, soft: f32) -> Self {
         let mut ties = Vec::new();
         let i = |r: usize, c: usize| (r * cols + c % cols) as u32;
-        for r in 0..rows {
-            for c in 0..cols {
-                for (dr, dc, k) in [(0, 1, 1.0), (1, 0, 1.0), (1, 1, 0.35), (0, 2, soft), (2, 0, soft)] {
-                    if r + dr < rows && (round || c + dc < cols) {
-                        ties.push((i(r, c), i(r + dr, c + dc), k));
+        // one kind after the other, first every second one and then those between: neighbours in the
+        // list share no point, so that a processor works on several at once
+        for (dr, dc, k) in [(0, 1i32, 1.0), (1, 0, 1.0), (1, 1, 0.35), (1, -1, 0.35), (0, 2, soft), (2, 0, soft)] {
+            for turn in 0..2 {
+                for r in (0..rows - dr).filter(|r| dr == 0 || dc != 0 || r / dr % 2 == turn) {
+                    for c in (0..cols).filter(|c| dc == 0 || c / (dc.unsigned_abs() as usize) % 2 == turn) {
+                        let to = c as i32 + dc;
+                        if round || (0..cols as i32).contains(&to) {
+                            ties.push((i(r, c), i(r + dr, (to + cols as i32) as usize), k));
+                        }
                     }
-                }
-                if r + 1 < rows && (round || c > 0) {
-                    ties.push((i(r, c), i(r + 1, c + cols - 1), 0.35));
                 }
             }
         }
@@ -160,7 +254,7 @@ impl Cloth {
     }
 
     /// Lets it fall for `seconds` in a wind (m/s), out of the way of the bodies.
-    fn fall(&mut self, bodies: &[&Body], wind: Vec3, seconds: f32, drag: f32) {
+    fn fall(&mut self, bodies: &[&dyn Room], wind: Vec3, seconds: f32, drag: f32) {
         let dt = 1.0 / self.rate;
         let steps = (seconds / dt).round() as usize;
         let gale = wind.length();
@@ -190,11 +284,9 @@ impl Cloth {
                     let (a, b) = (a as usize, b as usize);
                     let w = self.give[a] + self.give[b];
                     let d = self.p[b] - self.p[a];
-                    let l = d.length();
-                    if w == 0.0 || l < 1e-6 {
-                        continue;
-                    }
-                    let m = d * ((l - rest) / l * k / w);
+                    // (l - rest) / l without the root: the same up to the square of the stretch
+                    let (l, r) = (d.length_squared(), rest * rest);
+                    let m = d * ((l - r) * k / ((l + r) * w).max(1e-9));
                     self.p[a] += m * self.give[a];
                     self.p[b] -= m * self.give[b];
                 }
@@ -234,8 +326,38 @@ impl Cloth {
         }
     }
 
+    /// Lies over another sheet: every point that has slipped under it comes out on top.
+    fn over(&mut self, under: &[Vec3], axis: [f32; 2]) {
+        const ROUND: usize = 40;
+        const UP: f32 = 0.035;
+        let slot = |p: Vec3| {
+            let (x, z) = (p.x - axis[0], p.z - axis[1]);
+            let a = ((z.atan2(x) / std::f32::consts::TAU + 1.0).fract() * ROUND as f32) as usize % ROUND;
+            (((p.y / UP).max(0.0) as usize).min(79) * ROUND + a, x.hypot(z))
+        };
+        let mut out = vec![0.0f32; 80 * ROUND];
+        for p in under {
+            let (k, r) = slot(*p);
+            out[k] = out[k].max(r);
+        }
+        for i in 0..self.p.len() {
+            if self.give[i] == 0.0 {
+                continue;
+            }
+            let (k, r) = slot(self.p[i]);
+            let short = out[k] + 0.012 - r;
+            if out[k] > 0.0 && short > 0.0 {
+                let way = Vec3::new(self.p[i].x - axis[0], 0.0, self.p[i].z - axis[1]).normalize_or(Vec3::Z);
+                // on the shoulders up is the shorter way
+                let m = if short > 0.09 { Vec3::Y * 0.01 + way * 0.02 } else { way * short.min(0.03) };
+                self.p[i] += m;
+                self.old[i] += m * 0.8;
+            }
+        }
+    }
+
     /// The last word is the body's: nothing stays inside it, held points included.
-    fn clear(&mut self, bodies: &[&Body]) {
+    fn clear(&mut self, bodies: &[&dyn Room]) {
         let floor = self.floor;
         for p in &mut self.p {
             for _ in 0..4 {
@@ -283,7 +405,7 @@ impl Cloth {
         }
     }
 
-    fn sheet(&self, bodies: &[&Body], uv: Vec<[f32; 2]>) -> Sheet {
+    fn sheet(&self, bodies: &[&dyn Room], uv: Vec<[f32; 2]>) -> Sheet {
         let mut triangles = Vec::new();
         let i = |r: usize, c: usize| (r * self.cols + c % self.cols) as u32;
         for r in 0..self.rows - 1 {
