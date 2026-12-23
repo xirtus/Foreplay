@@ -115,13 +115,19 @@ fn noise1(x: f64, seed: i64) -> f64 {
 
 /// Poses the person, robes her and scales her to `s.height`. Errors if the person cannot be built.
 pub fn liberty_figure(s: &FigureSpec) -> Result<Figure, String> {
+    robed_figure(s, &liberty_pose())
+}
+
+/// A standing woman in the same gown and cloak in any pose. The left arm, or a lowered right one,
+/// hangs outside the cloth.
+pub fn robed_figure(s: &FigureSpec, pose: &PoseSpec) -> Result<Figure, String> {
     let person = Person::new(&PersonRecipe {
         body_fat: 0.24,
         ..PersonRecipe::woman(s.seed, 1.70, 62.0)
     })
     .map_err(|e| format!("{e:?}"))?;
     let rest = person.rest_skin();
-    let posed = person.pose(&liberty_pose()).map_err(|e| format!("{e:?}"))?;
+    let posed = person.pose(pose).map_err(|e| format!("{e:?}"))?;
     let mesh = person.mesh(&posed);
     let p3 = |v: [f32; 3]| DVec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2]));
 
