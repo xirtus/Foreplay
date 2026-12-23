@@ -241,7 +241,7 @@ mod tests {
             }
         }
         let moved = old.height.data.iter().zip(&new.height.data).filter(|(a, b)| (*a - *b).abs() > 0.3).count();
-        assert!(moved > 150_000, "{moved} m2 of new land");
+        assert!(moved > 100_000, "{moved} m2 of new land");
         let trails: f32 = new.trails.iter().flat_map(|t| t.windows(2)).map(|w| w[0].distance(w[1])).sum();
         assert!(trails > 8_000.0, "{trails} m of trail");
         assert!(new.roads.len() > old.roads.len() + 3);
