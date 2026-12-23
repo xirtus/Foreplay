@@ -572,8 +572,11 @@ pub fn camp_on(s: &CampSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
         let d = rng.span(2.0, 5.0);
         let (x, z) = (a.cos() * d, a.sin() * d + s.radius * 0.6 - 4.0);
         camp.tint = if rng.next() < 0.5 { 7.0 } else { 4.0 };
-        let c = camp.shape(cushion(v3(rng.span(0.6, 0.9), rng.span(0.35, 0.5), rng.span(0.45, 0.6)), rng.seed()), Stuff::Cloth);
-        camp.place(c, v3(x, ground(x, z) + 0.2, z), DMat3::from_rotation_y(rng.next() * TAU), DVec3::ONE);
+        let size = v3(rng.span(0.6, 0.9), rng.span(0.35, 0.5), rng.span(0.45, 0.6));
+        let c = camp.shape(cushion(size, rng.seed()), Stuff::Cloth);
+        // heavy: it has sunk in a little, also on the low side of a slope
+        let low = [(-0.35, 0.0), (0.35, 0.0), (0.0, -0.35), (0.0, 0.35)].iter().map(|(a, b)| ground(x + a, z + b)).fold(f64::MAX, f64::min);
+        camp.place(c, v3(x, low + size.y * 0.5 - 0.12, z), DMat3::from_rotation_y(rng.next() * TAU), DVec3::ONE);
     }
     camp.tint = 0.0;
     // the camp fire in the middle

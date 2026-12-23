@@ -90,6 +90,7 @@ fn turned(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 
     var sum = vec3f(0.0);
     let blocks = vec3f(s.n.xyz) / 8.0;
     let side = 8.0 * h;
+    var fine_ = 1.0;
     for (var i = 0; i < 700 && t < end && through > 0.01; i++) {
         let q = eye + ray * t;
         let u = (q - s.origin.xyz) / size;
@@ -103,7 +104,7 @@ fn turned(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 
             continue;
         }
         // the further away, the longer the steps
-        let step = base * (1.0 + 0.0015 * t / h);
+        let step = base * (1.0 + 0.0015 * t / h) * fine_;
         var m = textureSampleLevel(gas, lin, u, 0.0);
         if (m.y + m.w * 30.0 + m.x < 0.004) { t += step; continue; }
         let v = textureSampleLevel(vel, lin, u, 0.0).xyz + wind_at(q.y);
@@ -112,12 +113,20 @@ fn turned(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 
         // shift the place we look at, so that edges curl, then eat into thin parts
         let bent = u + ((rags.xyz - 0.5) * 2.2 + (fine.xyz - 0.5) * 0.8) * h * s.sky.w / size;
         m = textureSampleLevel(gas, lin, bent, 0.0);
-        let r = mix(rags.w, fine.w, 0.35);
-        let eat = clamp(1.0 + s.sky.w * (2.6 * r - 1.45), 0.02, 3.0);
+        let tiny = carried(q + 5.1, v, s.ground.w * 0.085);
+        let r = rags.w * 0.50 + fine.w * 0.30 + tiny.w * 0.20;
+        // Thick smoke has billows; where it thins out it is torn into shreds with clear air between.
+        let raw = thick(m, s.soot.w, s.dust.w);
+        let body_ = smoothstep(0.1, 1.6, (raw.x + raw.y + young(m)) * h);
+        let eat = mix(1.0, mix(clamp((r - 0.40) * 6.0, 0.0, 2.4), clamp(2.9 * r - 0.45, 0.02, 3.0), body_), s.sky.w);
         m.x *= 1.0 + s.sky.w * 0.55 * (r - 0.5);
-        let k = thick(m, s.soot.w, s.dust.w) * eat;
+        let k = raw * eat;
         let glowing_soot = young(m) * eat;
         let all_ = k.x + k.y + glowing_soot;
+        // where a ray enters something thick, go back and take smaller steps: with long ones the
+        // skin would show where each ray happened to begin
+        if (all_ * step > 0.7 && fine_ > 0.3 && through > 0.2) { t -= step * 0.5; fine_ *= 0.5; continue; }
+        fine_ = min(fine_ * 1.25, 1.0);
         if (all_ > 1e-5) {
             // three looks reach six cells: from there on the coarse grid knows
             let close = near_sun(q, h, size) * (0.55 + 0.45 * eat);
@@ -156,10 +165,11 @@ fn turned(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 
         let o = vec2f(f32(i & 3), f32(i >> 2)) - 1.0;
         let c = clamp(b + o, vec2f(0.0), n - 1.0);
         let w = max(1.0 - abs(o - t) * 0.5, vec2f(0.0));
-        // only from pixels that saw about as deep
+        // only from pixels that saw about as deep, unless the smoke hides what is there anyway
         let there = textureLoad(depth, min(vec2i((c + 0.5) * shrink), top), 0);
-        let k = w.x * w.y / (1e-3 + abs(there - own) / max(max(own, there), 1e-6));
-        sum += textureLoad(small, vec2i(c), 0) * k; all_ += k;
+        let seen = textureLoad(small, vec2i(c), 0);
+        let k = w.x * w.y / (1e-3 + max(0.985 - seen.a, 0.0) * abs(there - own) / max(max(own, there), 1e-6));
+        sum += seen * k; all_ += k;
     }
     return sum / max(all_, 1e-6);
 }
