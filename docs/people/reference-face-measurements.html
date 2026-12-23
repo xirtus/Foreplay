@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Genny face fidelity — what real faces measure</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1018;--panel:#131c29;--panel2:#192535;--line:#2b3d52;--text:#dce8f5;--muted:#93a6ba;--accent:#7bc8ff;--teal:#64d7c4;--orange:#ffb86c;--red:#ff6b7a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+main{max-width:1200px;margin:auto;padding:28px 26px 80px}
+a{color:var(--accent)}
+header{padding:30px 32px;border:1px solid var(--line);background:linear-gradient(135deg,#142033,#101824);border-radius:18px}
+.eyebrow{margin:0 0 6px;color:var(--teal);font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700}
+h1{font-size:44px;line-height:1.08;margin:0 0 12px;letter-spacing:-.02em}
+.lede{max-width:940px;color:#b9cce0;margin:10px 0 16px;font-size:17px}
+.badge{display:inline-block;border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:4px 12px;margin:2px 4px 2px 0;font-size:12px;color:#b8cce0}
+nav.toc{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+nav.toc a{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 11px;text-decoration:none;font-size:13px;color:var(--accent)}
+h2{font-size:28px;margin:52px 0 8px;border-top:1px solid var(--line);padding-top:28px;letter-spacing:-.01em}
+h3{font-size:18px;margin:26px 0 6px}
+p{margin:10px 0}
+.small{font-size:13px;color:var(--muted)}
+figure{margin:22px 0;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+figure img{display:block;width:100%;height:auto}
+figcaption{padding:10px 16px 12px;color:var(--muted);font-size:13px;border-top:1px solid var(--line)}
+figure.plain img{border-radius:0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:18px 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.card .num{font-size:30px;font-weight:750;color:var(--accent);line-height:1.1}
+.card .sub{font-size:13px;color:var(--muted);margin-top:4px}
+.finding{border-left:3px solid var(--red);background:var(--panel2);border-radius:0 10px 10px 0;padding:10px 16px;margin:10px 0}
+.finding b{color:#ffd7db}
+.finding.ok{border-left-color:var(--teal)}
+.note{border-left:3px solid var(--accent);background:var(--panel2);padding:10px 16px;border-radius:0 8px 8px 0;color:#bfd3e8;margin:14px 0;font-size:14px}
+.warn{border-left-color:var(--orange);color:#f3d6ae}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:14px}
+th,td{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+th{color:var(--accent);font-weight:650;font-size:12.5px;letter-spacing:.02em}
+td.num,th.num{text-align:right;white-space:nowrap}
+code{background:#0e1622;border:1px solid #233247;border-radius:5px;padding:1px 5px;font-size:13px;color:#cfe6fa}
+pre{background:#0e1622;border:1px solid #233247;border-radius:10px;padding:14px 16px;overflow:auto;font-size:12.5px;line-height:1.5;color:#cfe6fa}
+details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 16px;margin:14px 0}
+summary{cursor:pointer;color:var(--accent);font-weight:600}
+ul{margin:8px 0 8px 20px;padding:0}
+li{margin:5px 0}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:26px}
+.foot{margin-top:44px;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+.kicker{color:var(--teal);font-weight:700;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+@media (max-width:860px){.cols,.grid2{grid-template-columns:1fr} h1{font-size:34px}}
+</style>
+</head>
+<body><main>
+
+<header>
+<p class="eyebrow">Genny · foreplay-people · face fidelity</p>
+<h1>What a real face measures</h1>
+<p class="lede">Six local character references — Mandy, Vicki, Nicole, James, Jason and Tina — measured at the same ten midsagittal landmarks that master's generated faces now report. This page is the illustrated version of <a href="reference-face-measurements.md">reference-face-measurements.md</a>: what a realistic adult face measures, where the scanned-face mean sits, and how far today's 16 <code>ScanFeature</code> sliders can take it.</p>
+<span class="badge">Measurements only</span><span class="badge">6 references · 5 with eyes</span><span class="badge">No mesh, weight or texture in repo</span><span class="badge">Commit 60e6bbc2 + figures</span>
+<nav class="toc">
+<a href="#measure">1 · The measurement</a><a href="#gap">2 · The gap</a><a href="#controls">3 · What the controls reach</a><a href="#added">4 · What was added</a><a href="#limits">5 · Limits &amp; next</a>
+</nav>
+</header>
+
+<div class="cards">
+  <div class="card"><div class="num">10</div><div class="sub">midsagittal landmarks on the neutral face</div></div>
+  <div class="card"><div class="num">6</div><div class="sub">references: 4 women, 2 men; 5 have eyeballs</div></div>
+  <div class="card"><div class="num">37 / 40</div><div class="sub">random scanned seeds that yield all ten landmarks</div></div>
+  <div class="card"><div class="num">0</div><div class="sub">reference meshes, weights or textures committed</div></div>
+</div>
+
+<figure class="plain"><img src="scan-faces.jpg" alt="Eight named scanned-face people from SCAN_CAST: Paloma, Freya, Marisol, Imani, Mina, Yuna, Kenji, Ren">
+<figcaption>Master's scanned faces today (SCAN_CAST: Paloma, Freya, Marisol, Imani, Mina, Yuna, Kenji, Ren; from <a href="README.md">docs/people/README.md</a>). GNM gives real variety — this report asks how its proportions compare with real reference faces.</figcaption></figure>
+
+<section id="measure">
+<h2>1 · The measurement</h2>
+<p>The face's midsagittal profile is read by casting rays from the front at x = 0 every 0.25 mm of height, taking the frontmost triangle hit, and smoothing with a 5-tap mean. Alternating local minima and maxima give ten landmarks from glabella to menton. The numbers below are on master's mean scanned woman (neutral rest skin, <code>face_variety = 0</code>), in millimetres relative to the nasion.</p>
+
+<figure><img src="figures/face-landmarks.svg" alt="Diagram of the ten midsagittal landmarks of the mean scanned woman, plotted as up/forward mm relative to nasion, with a table naming each and giving its coordinates">
+<figcaption><b>Figure 1 — the ten landmarks.</b> Glabella, nasion, pronasale, subnasale, labrale superius, stomion, labrale inferius, sublabiale, pogonion, menton. The dashed guide is a reading aid, not a mesh. Source: <code>cargo run --release -p foreplay-people --example face_measure</code>.</figcaption></figure>
+
+<div class="cols">
+<div>
+<h3>Landmark definitions</h3>
+<ul>
+<li><b>nasion</b> — first local minimum above the nose tip (deepest nasal root)</li>
+<li><b>glabella</b> — next local maximum above it (most anterior brow point)</li>
+<li><b>pronasale</b> — the nose tip (profile maximum)</li>
+<li><b>subnasale</b> — next local minimum (columella meets upper lip)</li>
+<li><b>labrale superius</b> / <b>stomion</b> / <b>labrale inferius</b> — upper-lip max, lip contact min, lower-lip max</li>
+<li><b>sublabiale</b> — mentolabial groove (next minimum)</li>
+<li><b>pogonion</b> — most anterior chin point (next maximum)</li>
+<li><b>menton</b> — below pogonion, the steepest rise of the smoothed profile (the chin's lower turn)</li>
+</ul>
+<p class="small">A local extremum must sit ±1.2 mm over its neighbours and differ ≥0.05 mm from the previous landmark; consecutive landmarks are ≥0.8 mm apart. These are operational definitions — a clinician's landmarks may differ by 1–2 mm.</p>
+</div>
+<div>
+<h3>How the eyes were measured</h3>
+<p>Each eyeball mesh is fitted with a least-squares sphere. On a 0.25 mm front grid, a cell is <b>palpebral fissure</b> when the eyeball sphere is in front of the skin surface (or the skin misses). Its extents give fissure width / height / area; the mean heights of its inner and outer edges give canthal tilt. IPD is the horizontal distance between the two globe bounding-box centres.</p>
+<p>Jason has no separate eyeball mesh, so his eye rows are <b>null</b>. MetaHuman eye meshes include an outer eye shell (~16.5 mm radius) — these are mesh sizes, not clinical eyewall measurements.</p>
+</div>
+</div>
+
+<figure><img src="figures/eye-fissures.svg" alt="Measured palpebral fissures for Mandy, Vicki, Nicole, James and Tina at a common scale: almond outlines at the measured globe centres, with fissure width by height, canthal tilt, IPD and intercanthal distance">
+<figcaption><b>Figure 2 — measured eye apertures at a common scale.</b> Reference fissure width 20.5–29.0 mm, height 7.5–11.4 mm, IPD 58.2–62.6 mm (n = 5). The outlines are the measured width × height boxes; real lid shapes differ. Mandy's fissure is 29.2 × 10.0 mm with a 62.6 mm IPD; Tina's 25.0 × 11.2 mm with 61.9 mm.</figcaption></figure>
+
+<figure><img src="figures/face-gap.svg" alt="Range chart comparing the female reference range, female mean, master mean and master random scanned seed range for eleven face measurements">
+<figcaption><b>Figure 3 — master vs. the female reference values.</b> Teal band = female reference range (n = 4), teal tick = its mean; orange line = 37-seed <code>random_scanned</code> range; red diamond = master mean scanned woman. Sources: <a href="reference-face-measurements.json">reference-face-measurements.json</a> and the 40-seed survey in the report.</figcaption></figure>
+
+<details>
+<summary>Full per-reference and aggregate numbers (same as the JSON)</summary>
+<div class="cols">
+<div>
+<table>
+<tr><th>metric (mm / °)</th><th class="num">female refs</th><th class="num">master woman</th></tr>
+<tr><td>facial height</td><td class="num">101.8–121.5 (112.0)</td><td class="num">125.3</td></tr>
+<tr><td>upper face</td><td class="num">51.0–61.8 (53.8)</td><td class="num">54.3</td></tr>
+<tr><td>lower face</td><td class="num">50.5–63.8 (58.2)</td><td class="num">71.0</td></tr>
+<tr><td>upper / lower</td><td class="num">0.80–1.03 (0.92)</td><td class="num">0.76</td></tr>
+<tr><td>middle third</td><td class="num">64.0–75.2 (70.6)</td><td class="num">69.0</td></tr>
+<tr><td>face width</td><td class="num">123.2–130.4 (126.4)</td><td class="num">137.2</td></tr>
+<tr><td>jaw width</td><td class="num">92.5–110.5 (98.5)</td><td class="num">122.4</td></tr>
+<tr><td>chin projection</td><td class="num">−5.1–0.0 (−1.9)</td><td class="num">+5.8</td></tr>
+<tr><td>nasal length</td><td class="num">51.0–61.9 (54.0)</td><td class="num">54.9</td></tr>
+<tr><td>tip projection</td><td class="num">13.7–18.1 (16.1)</td><td class="num">14.2</td></tr>
+<tr><td>bridge projection</td><td class="num">4.5–10.8 (8.4)</td><td class="num">11.3</td></tr>
+<tr><td>bridge width</td><td class="num">17–21 (18.5)</td><td class="num">22</td></tr>
+<tr><td>alar base width</td><td class="num">24–35 (29.0)</td><td class="num">32</td></tr>
+<tr><td>nose width</td><td class="num">26–41 (32.5)</td><td class="num">38</td></tr>
+<tr><td>brow ridge</td><td class="num">0.7–2.6 (1.7)</td><td class="num">2.15</td></tr>
+<tr><td>nasofrontal angle</td><td class="num">143.7–150.8 (147.0)</td><td class="num">140.5</td></tr>
+<tr><td>nasolabial angle</td><td class="num">96.4–114.9 (108.2)</td><td class="num">122.3</td></tr>
+<tr><td>facial convexity</td><td class="num">164.4–177.2 (170.7)</td><td class="num">171.0</td></tr>
+<tr><td>mentolabial angle</td><td class="num">124.4–136.5 (130.1)</td><td class="num">138.6</td></tr>
+</table>
+</div>
+<div>
+<table>
+<tr><th>eye (mm, °)</th><th class="num">female refs</th><th class="num">all refs</th></tr>
+<tr><td>IPD</td><td class="num">59.3–62.6 (61.4)</td><td class="num">58.2–62.6</td></tr>
+<tr><td>intercanthal</td><td class="num">36.1–40.4 (38.5)</td><td class="num">36.1–40.4</td></tr>
+<tr><td>fissure width</td><td class="num">20.5–29.0 (25.5)</td><td class="num">20.5–29.0</td></tr>
+<tr><td>fissure height</td><td class="num">7.5–11.4 (9.6)</td><td class="num">7.5–11.4</td></tr>
+<tr><td>canthal tilt</td><td class="num">−0.5–3.4° (2.2)</td><td class="num">−0.5–3.5°</td></tr>
+<tr><td>corneal apex − nasion</td><td class="num">−10.0 to −4.1</td><td class="num">−11.3 to −4.1</td></tr>
+<tr><td>glabella − corneal apex</td><td class="num">6.8–12.5</td><td class="num">6.8–14.8</td></tr>
+</table>
+<p class="small">Masters of these numbers, per reference, are in <a href="reference-face-measurements.md">the markdown report</a> and the <a href="reference-face-measurements.json">JSON</a>. The male group is only two faces (one with eyes); the female group four — not population norms.</p>
+<details style="margin-top:14px"><summary>Per-reference landmarks (up / forward mm from nasion)</summary>
+<pre>                  Mandy      Vicki     Nicole     James      Jason       Tina
+glabella      +13.0/+1.1 +24.3/+2.5 +17.3/+2.6 +14.8/+3.5 +11.5/+1.2 +12.8/+0.7
+nasion          0.0/0.0    0.0/0.0    0.0/0.0    0.0/0.0    0.0/0.0    0.0/0.0
+pronasale    -42.8/+22.9 -35.3/+18.7 -36.8/+19.2 -42.3/+22.6 -48.0/+22.5 -38.0/+18.5
+subnasale    -61.8/+4.8  -51.0/+0.7  -51.3/+4.7  -62.0/+3.8  -66.8/+3.9  -51.3/+4.8
+labrale sup. -69.8/+8.0  -59.8/+4.6  -63.8/+9.4  -65.0/+4.1  -73.8/+7.0  -57.5/+9.7
+stomion     -78.3/+2.2  -68.8/-0.3  -72.5/+3.5  -74.3/-1.4  -81.8/+1.1  -65.3/-11.4
+labrale inf. -83.3/+3.7  -75.8/+1.9  -79.5/+7.2  -80.8/+1.6  -88.5/+4.3  -70.5/+5.0
+sublabiale  -96.3/-6.1  -82.8/-3.5  -89.0/-2.2  -92.3/-6.3  -99.3/-3.6  -80.0/-2.9
+pogonion   -105.5/-5.1  -90.3/-2.1  -99.8/-0.0 -104.5/-4.3 -113.0/+1.3  -90.0/-0.6
+menton     -121.5/-34.8 -109.8/-32.4 -115.0/-22.7 -118.8/-26.2 -134.0/-39.1 -101.8/-20.6</pre>
+</details>
+</div>
+</div>
+</details>
+</section>
+
+<section id="gap">
+<h2>2 · The gap</h2>
+<p>The same measurement on master's mean scanned woman, and on 40 <code>random_scanned</code> seeds:</p>
+<div class="finding"><b>Lower face is too long.</b> Mean 71.0 mm vs female 58.2 (male 62.0); the upper/lower ratio is 0.76 vs 0.92 female / 1.04 male, and the 37-seed range ends at 1.00. The upper face and middle third are normal.</div>
+<div class="finding"><b>Chin is too far forward.</b> Pogonion 5.8 mm ahead of nasion, vs −1.9 female / −1.5 male. No reference female is positive; only 1 of 37 scanned seeds is below +1.2 mm.</div>
+<div class="finding"><b>Face and jaw are too wide.</b> Face width 137.2 vs 126.4 (+10.8 mm, outside every reference); jaw 122.4 vs 98.5 (+23.9 mm, 24% over). The scanned range for jaw (105.7–135.9) is above the female mean throughout.</div>
+<div class="finding"><b>Nose details are a little off.</b> Tip projection −1.9 mm vs the female mean, bridge +2.9 mm, nose width +5.5 mm, nasolabial angle +14.1° (more upturned). Nasal length, bridge width, brow ridge, convexity and mentolabial angle are close.</div>
+<p class="small">The gap chart above shows all eleven rows; the full range survey is in <a href="reference-face-measurements.md#how-master-compares">the report</a>. Values are in mm unless the row is an angle or a ratio.</p>
+</section>
+
+<section id="controls">
+<h2>3 · What the controls reach</h2>
+<p><code>ScanFeature</code> gives 16 orthogonal sliders in standard deviations of real faces (<code>ScanFaces::shape</code>). They do move the right measured targets — but most of the gaps sit well outside the everyday ±2 SD range.</p>
+
+<figure><img src="figures/face-slider-reach.svg" alt="Bar chart: gap between master mean and female reference mean next to the measured change at +2 SD ScanFeature slider; labels show about 4.6 SD for face width, 19.9 SD for jaw width, 5.5 for chin, 4.4 for lower face, 2.8 for nose width, 1.2 for tip projection, 0.5 for brow ridge">
+<figcaption><b>Figure 4 — reach vs. gap.</b> Grey = |master mean − female reference mean|; teal = measured |change| at +2 SD on the mean scanned woman. SD needed = gap ÷ (change at +2 SD ÷ 2). The measured change table for all 16 features is <code>cargo run --release -p foreplay-people --example face_measure -- features</code>.</figcaption></figure>
+
+<table>
+<tr><th>measured target</th><th>available now</th><th>verdict</th></tr>
+<tr><td>facial height, upper / lower</td><td><code>FaceLength</code>: +4.8 mm total at +2 SD, lower +5.8, upper −1.0</td><td><b>partial</b> — one total-length slider, no separate thirds. −2 SD gets the ratio toward ~0.85 but shortens the whole face and nose.</td></tr>
+<tr><td>bizygomatic width</td><td><code>FaceWidth</code> +4.7 mm at +2 SD</td><td>controllable, but mean needs ≈ −4.6 SD</td></tr>
+<tr><td>bigonial width</td><td><code>JawWidth</code> +2.4 mm at +2 SD</td><td>controllable, but mean needs ≈ −20 SD</td></tr>
+<tr><td>chin projection</td><td><code>ChinForward</code> +2.8 mm at +2 SD</td><td>controllable, but mean needs ≈ −5.5 SD</td></tr>
+<tr><td>nasal length · tip projection · nose width · brow ridge</td><td><code>NoseLength</code> +4.4 · <code>NoseTip</code> +3.3 (−5.8° nasolabial) · <code>NoseWidth</code> +4.0 · <code>BrowRidge</code> +1.6</td><td>covered; standard deviations reach the reference range</td></tr>
+<tr><td>tip rotation (nasolabial angle)</td><td>no dedicated slider; <code>NoseTip</code> moves it −5.8° per +2 SD</td><td><b>missing as an independent control</b></td></tr>
+<tr><td>bridge projection, width</td><td><code>NoseBridge</code> −1.8 mm projection (and widths); width has no own feature</td><td>partial</td></tr>
+<tr><td>alar base width</td><td>none directly; <code>NoseWidth</code> moves the wing span</td><td><b>no distinct control</b></td></tr>
+<tr><td>eye fissure width / height / tilt / spacing</td><td><code>EyeWidth</code>, <code>EyeHeight</code>, <code>EyeTilt</code>, <code>EyeSpacing</code> (lid-region vertices). Mean feature values 26.3 / 8.7 / −0.1 mm / 20.7 mm sit inside the measured ranges</td><td>sliders exist; <b>the aperture cannot be verified on a Person</b> — it has no eyeball mesh</td></tr>
+<tr><td>IPD, globe position, protrusion</td><td><b>nothing in <code>ScanFeature</code></b>; Persona <code>FaceControls</code> has <code>eye_forward</code>, <code>eye_scale</code>, <code>socket_*</code> (tuned by eye, not measured)</td><td><b>missing</b>. Targets: IPD 58.2–62.6 mm, corneal apex 4.1–11.3 mm behind nasion, glabella 6.8–14.8 mm over the apex</td></tr>
+<tr><td>eye-socket / orbital rim size</td><td>no <code>ScanFeature</code>; Persona <code>socket_height</code>, <code>socket_width</code>, <code>socket_rim</code></td><td>not mirrored here; skin alone cannot measure the bony orbit</td></tr>
+<tr><td>nostril shape · upper third · soft tissue</td><td>—</td><td><b>not measured</b> (texture / hairline / skull layer)</td></tr>
+</table>
+<p class="note">Sliders are orthogonal on the 16 features' own vertex measurements, not on the whole face: at +2 SD <code>NoseBridge</code> also moves face width −5.0 mm, jaw −2.3 mm and chin −3.0 mm; <code>NoseLength</code> moves upper/lower face ±4.5 mm. The measured table makes that cross-talk visible.</p>
+<p class="small">Existing face controls (Persona's 116 <code>FaceControls</code> and sliders such as <code>socket_height</code>, <code>socket_width</code>, <code>socket_rim</code>, <code>eye_forward</code>, <code>eye_scale</code>, <code>upper_lid</code>) are described in <a href="face-controls.md">face-controls.md</a>. They are tuned by eye, not by these measured targets.</p>
+</section>
+
+<section id="added">
+<h2>4 · What was added</h2>
+<ul>
+<li><a href="../../scripts/people/measure_reference_faces.py"><code>scripts/people/measure_reference_faces.py</code></a> — reads the six references under Blender 5.2 with <code>--factory-startup --disable-autoexec</code>, directly for the Tina GLB; zeroes <code>facs_*</code>/<code>*EyeLook*</code> keys but keeps identity shape keys (zeroing MetaHuman eye identity keys puts the eyes behind the lids); bypasses modifiers; excludes hair, brows, lashes, teeth and clothes; writes only measurements.</li>
+<li><a href="reference-face-measurements.md"><code>docs/people/reference-face-measurements.md</code></a> + <a href="reference-face-measurements.json">the JSON</a> — the full tables, methods, control coverage, limits and next steps.</li>
+<li><a href="../../crates/foreplay-people/src/face_measure.rs"><code>crates/foreplay-people/src/face_measure.rs</code></a> — <code>FaceLandmark</code>, <code>FaceMeasure::measure(vertices, triangles)</code>, <code>FaceMeasure::of_person(&amp;Person)</code>, <code>midsagittal_profile</code>, and height/angle/projection helpers. Same landmark definitions as the Python harness; uses the neutral <code>Person::body.rest_positions</code>, so expressions do not move landmarks.</li>
+<li><a href="../../crates/foreplay-people/examples/face_measure.rs"><code>examples/face_measure.rs</code></a> — the reported numbers, plus <code>-- features</code> for the slider table.</li>
+<li><a href="../../crates/foreplay-people/tests/face_measure.rs"><code>tests/face_measure.rs</code></a> — 3 tests: landmark order and plausibility, neutral/deterministic measurement, slider response.</li>
+<li><a href="../../scripts/people/make_face_report_figures.py"><code>scripts/people/make_face_report_figures.py</code></a> + <code>docs/people/figures/*.svg</code> — the four figures on this page.</li>
+</ul>
+<pre>cargo run --release -p foreplay-people --example face_measure
+cargo run --release -p foreplay-people --example face_measure -- features
+cargo test  -p foreplay-people --test face_measure     # 3 passed, ~35 s (debug)
+cargo check -p foreplay-people --all-targets           # clean</pre>
+<p>No generative default was changed. Six licence-unclear references with a biased 4-woman / 2-man sample are evidence of a gap, not a fitted population model — re-centring GNM on them would be speculative.</p>
+</section>
+
+<section id="limits">
+<h2>5 · Limits &amp; next</h2>
+<ul>
+<li><b>Licence-unclear local references.</b> Only measurements are recorded; no mesh, weights, texture or raw data is in the repo. Do not redistribute the references. All 14 Tina GLB exports share the same Head skin bytes (<code>sha256 35cec3596f8f…</code>), so one was measured.</li>
+<li><b>Small, biased sample.</b> 4 women (2 MetaHuman, 1 Daz Genesis 9, 1 Tina export) and 2 men (1 Genesis 9, 1 Genesis 8); only 5 have eyes. Do not average them into "the" ideal face. Tina's head is small (facial height 101.8 mm) — ratios are safer than absolute mm across sources.</li>
+<li><b>Neutral cage, not render surface.</b> Subdivision, displacement and masks are bypassed. The base cage is the common neutral reference; a subdivided surface could shift landmarks by fractions of a mm.</li>
+<li><b>Operational landmarks.</b> Menton = steepest chin turn; subnasale and stomion are profile extrema. The upper third (trichion) is unmeasurable because hair covers the hairline. Face/jaw widths are surface proxies anterior to <code>nasion.z − 40 mm</code> (ears excluded), not bone measurements. Half-prominence widths assume a ±30 / ±20 mm cheek baseline.</li>
+<li><b>Eyes.</b> Globe = least-squares sphere of an outer eye shell; fissure = "eyeball ahead of skin" on a 0.25 mm grid (cornea bulge and lid contact approximated); canthal tilt from edge-cell means. Jason has no eye mesh.</li>
+<li><b>Strict landmark finder.</b> On 40 <code>random_scanned</code> seeds 37 give all ten landmarks; seeds 12, 26 and 31 return <code>None</code> (no separable nasion, chin or mentolabial turn in the scan noise). An honest refusal instead of a guessed landmark.</li>
+</ul>
+<h3>Next concrete step</h3>
+<p>A small explicit target (or a new shape, not a fitted population) for <b>(a)</b> lower-face / upper-face proportion, <b>(b)</b> bizygomatic / bigonial width and <b>(c)</b> chin projection — all three are outside their current sliders' reach at the mean. Eye-socket and globe targets need eyeball geometry attached to a Person first (Persona's <code>people_face</code>), otherwise they cannot be measured or verified end to end.</p>
+<p class="small">This page and its figures are generated from the JSON; see <code>scripts/people/make_face_report_figures.py</code>. Local measurements only — no claim of endorsement by any referenced product.</p>
+</section>
+
+<p class="foot">Genny face fidelity · <a href="reference-face-measurements.md">reference-face-measurements.md</a> · <a href="reference-face-measurements.json">reference-face-measurements.json</a> · <a href="README.md">people README</a></p>
+</main></body></html>

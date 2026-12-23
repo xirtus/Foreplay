@@ -12,6 +12,7 @@ this file, in the JSON or anywhere in the repo. Do not redistribute them.
 Generated reference data: [`reference-face-measurements.json`](reference-face-measurements.json)
 (schema `genny.reference-face-measurements.v1`, written by
 [`scripts/people/measure_reference_faces.py`](../../scripts/people/measure_reference_faces.py)).
+Illustrated version with diagrams and charts: [`reference-face-measurements.html`](reference-face-measurements.html).
 The harness is additive; it does not ship geometry.
 
 ## Sources and the neutral head
