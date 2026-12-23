@@ -271,6 +271,12 @@ pub fn vessels(person: &Person, skin: &[[f32; 3]]) -> Result<Vec<Vessel>, Person
                 let d = front * cs + outside * sn;
                 let o = k.a + (k.b - k.a) * t;
                 let r = skin_at(o, d, &pos, tris)?;
+                // Near the trunk a ray can leave the limb and cross the chest.
+                let r = r.min(match at {
+                    Arm => 0.062,
+                    Thigh => 0.125,
+                    _ => 0.2,
+                });
                 let r = if c.surface { (r - depth - 0.0004).max(0.0) * f } else { r * f };
                 Some(o + d * r)
             };

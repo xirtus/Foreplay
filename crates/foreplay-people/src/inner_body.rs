@@ -995,9 +995,22 @@ impl BodyScan {
                 out[i].iter().zip(&side_of[i]).map(|(&p, &s)| p + field.at(p, s)).collect()
             });
         }
+        // Last, the outer few millimetres are pressed together, not cut off, so
+        // thin sheets keep their two sides and layers their order.
+        let band = 0.004;
         out = parallel(&all, |&i| {
             let Some(k) = keep(i).filter(|_| seg_of[i].is_none()) else { return out[i].clone() };
-            iron(i, &out[i], 6).iter().map(|&p| (0..3).fold(p, |p, _| over(p, k).map_or(p, |d| p + d))).collect()
+            let press = |p: Vec3| {
+                let Some((_, near)) = shell.nearest(p, 0.03, |k| used[k as usize]) else { return p };
+                let (q, m) = (cover.0[near as usize], cn[near as usize]);
+                let deep = (q - p).dot(m);
+                let faces = deep > 0.0 || -deep > 0.6 * p.distance(q);
+                if deep >= k + band || !faces {
+                    return p;
+                }
+                p - m * (k + band * ((deep - k - band) / band).exp() - deep)
+            };
+            iron(i, &out[i], 6).iter().map(|&p| press(p)).collect()
         });
         Ok(InnerBody { positions: out, fat })
     }
@@ -1099,7 +1112,7 @@ fn ring_map(rest: &[Vec3], now: &[Vec3], p: Vec3, reach: f32, ok: impl Fn(usize)
 }
 
 /// The person's joints in the pose of `skin`, named as in the scan file, and
-/// the direction across each elbow (left, right) toward the body.
+/// the direction across each elbow (left, right) toward its inner side.
 pub(crate) fn person_joints(person: &Person, skin: &[Vec3]) -> Option<(HashMap<String, Vec3>, [Vec3; 2])> {
     let basis = Basis::builtin();
     let (mut rest, mut joints) = basis.evaluate(&person.body_coefficients, &person.head_coefficients);
@@ -1153,11 +1166,13 @@ pub(crate) fn person_joints(person: &Person, skin: &[Vec3]) -> Option<(HashMap<S
             j.insert(format!("{s}_{ours}"), carry(p, reach).1);
         }
         let k = |n: &str| find(&format!("{s}_{n}"));
-        let hinge = (k("lowarm")? - k("uparm")?).cross(k("wrist")? - k("lowarm")?);
+        let reach = k("wrist")? - k("uparm")?;
+        // The inner side of an elbow looks down and toward the body, and a
+        // little back: a relaxed arm is turned in. A nearly straight elbow's own
+        // hinge is only noise.
+        let inner = Vec3::new(-reach.x.signum(), -1.0, 0.0).reject_from(reach).normalize_or(Vec3::NEG_Y);
         let (turn, _) = carry(mid(k("uparm")?, k("lowarm")?), 1.8);
-        // Bending an elbow turns it about an axis that points at the body on
-        // the left and away from it on the right.
-        sides[si] = turn * hinge;
+        sides[si] = turn * (inner - Vec3::Z * 0.45);
         let (ankle, ball) = (j[&format!("{s}_ankle")], j[&format!("{s}_ball")]);
         let ahead = Vec3::new(ball.x - ankle.x, 0.0, ball.z - ankle.z).normalize();
         let left = ankle.x > 0.0;
