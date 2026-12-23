@@ -1852,6 +1852,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-causeway"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "foreplay-iguazu",
+ "foreplay-ir",
+ "foreplay-lattice",
+ "foreplay-soil",
+ "foreplay-terrain",
+ "foreplay-tessera-scatter",
+ "foreplay-wetness",
+ "image",
+ "naga",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-caves"
 version = "1.1.0"
 dependencies = [
@@ -1963,6 +1982,8 @@ dependencies = [
  "foreplay-core",
  "foreplay-ground",
  "foreplay-ir",
+ "foreplay-quarry",
+ "foreplay-tessera-scatter",
  "gilrs",
  "image",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=daf0bd23dbc0ae10b444f85f3fe440f231559944)",
@@ -2068,12 +2089,14 @@ dependencies = [
  "bevy_math",
  "bytemuck",
  "foreplay-iguazu",
+ "foreplay-polyamour",
  "foreplay-tessera-scatter",
  "image",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=b2a2a9a)",
  "pollster",
  "rapier3d",
  "serde",
+ "serde_json",
  "wgpu",
  "winit",
 ]
@@ -2207,6 +2230,7 @@ dependencies = [
  "foreplay-ai",
  "foreplay-assets",
  "foreplay-audio",
+ "foreplay-causeway",
  "foreplay-core",
  "foreplay-eyes",
  "foreplay-flora",
@@ -2226,6 +2250,7 @@ dependencies = [
  "foreplay-rpg",
  "foreplay-script",
  "foreplay-sim",
+ "foreplay-soil",
  "foreplay-terrain",
  "foreplay-wetness",
  "getrandom 0.4.3",
@@ -2440,11 +2465,13 @@ dependencies = [
 name = "foreplay-soil"
 version = "1.1.0"
 dependencies = [
+ "bevy_math",
  "bytemuck",
  "foreplay-ground",
  "foreplay-iguazu",
  "foreplay-lattice",
  "foreplay-quarry",
+ "foreplay-sand",
  "foreplay-tessera-scatter",
  "foreplay-wetness",
  "image",
