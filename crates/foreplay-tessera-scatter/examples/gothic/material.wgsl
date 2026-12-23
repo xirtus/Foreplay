@@ -45,43 +45,111 @@ fn outside(d: vec3f) -> vec3f {
     return mix(o, vec3f(0.12, 0.15, 0.055), smoothstep(0.02, -0.02, d.y));
 }
 
-// leaded glass at the height y and the place h along its wall: medallions on a mosaic; w is 0 on the lead
-fn leaded(h: f32, y: f32) -> vec4f {
-    let win = floor(h / 2.8);
-    let c = vec2f(h, y) / vec2f(0.86, 0.98);
-    let id = floor(c); let q = (fract(c) - 0.5) * vec2f(0.86, 0.98);
-    let r = length(q);
-    let k = h3(vec3i(vec2i(id), 5 + i32(win)));
-    let blue = vec3f(0.035, 0.11, 0.78); let red = vec3f(0.80, 0.022, 0.018); let gold = vec3f(0.92, 0.50, 0.05); let green = vec3f(0.04, 0.42, 0.13); let pale = vec3f(0.62, 0.68, 0.72);
-    let tone = h3(vec3i(i32(win), 3, i32(floor(y / 9.0))));
-    var a = select(blue, red, tone > 0.62); var b = select(red, blue, tone > 0.62);
-    var col = a; var lead = 1.0;
-    if (r < 0.34) {
-        // figures: broken pieces of many colours
-        let s = floor(vec2f(atan2(q.y, q.x) * 1.35 + k * 6.0, r * 8.0));
-        let j = h3(vec3i(vec2i(s) + vec2i(id) * 7, 9));
-        col = select(select(select(b, gold, j > 0.45), green, j > 0.68), pale, j > 0.84);
-        let f = abs(fract(vec2f(atan2(q.y, q.x) * 1.35 + k * 6.0, r * 8.0)) - 0.5);
-        lead = 1.0 - smoothstep(0.44, 0.47, max(f.x * min(r * 5.0, 1.0), f.y));
-    } else {
-        let g = vec2f(h + y, h - y) / 0.155;
-        let j = h3(vec3i(vec2i(floor(g)), 21));
-        col = select(a, b, j > 0.72) * (0.75 + 0.5 * j);
-        let f = abs(fract(g) - 0.5);
-        lead = 1.0 - smoothstep(0.43, 0.47, max(f.x, f.y));
+// Leaded glass drawn by sound. A dish of water or a plate of sand that sings at one pitch falls into a
+// standing wave; its still lines are the lead here and its swells the colours. Every medallion of a
+// light is one note, and the notes rise from the sill to the head.
+// `ripple` is the figure of `folds` pairs of waves that cross in the middle: value and slope.
+fn ripple(p: vec2f, folds: i32, k: f32) -> vec3f {
+    var f = vec3f(0.0);
+    for (var i = 0; i < folds; i = i + 1) {
+        let a = 3.14159265 * f32(i) / f32(folds);
+        let d = vec2f(sin(a), cos(a));
+        let q = k * dot(p, d);
+        f += vec3f(cos(q), -k * sin(q) * d);
     }
-    if (abs(r - 0.36) < 0.022) { col = select(gold, pale, k > 0.6); }
-    lead *= smoothstep(0.004, 0.010, abs(r - 0.338)) * smoothstep(0.004, 0.010, abs(r - 0.384));
-    col *= 0.7 + 0.6 * vnoise(vec3f(h * 9.0, y * 9.0, k * 9.0));
-    return vec4f(col, lead);
+    return f / f32(folds);
+}
+// sand on a square plate, sides 2, held in the middle
+fn chladni(p: vec2f, a: f32, b: f32) -> vec3f {
+    let q = p * 3.14159265 * 0.5; let u = vec2f(a, b) * 3.14159265 * 0.5;
+    let x = cos(vec2f(a, b) * q.x); let y = cos(vec2f(a, b) * q.y);
+    let sx = -u * sin(vec2f(a, b) * q.x); let sy = -u * sin(vec2f(a, b) * q.y);
+    return vec3f(x.x * y.y - x.y * y.x, sx.x * y.y - sx.y * y.x, x.x * sy.y - x.y * sy.x) * 0.5;
+}
+const BLUE = vec3f(0.020, 0.075, 0.80); const RUBY = vec3f(0.80, 0.012, 0.022); const GOLD = vec3f(0.95, 0.52, 0.04);
+const LEAF = vec3f(0.03, 0.42, 0.12); const PALE = vec3f(0.66, 0.74, 0.80); const VIOLET = vec3f(0.30, 0.04, 0.52); const SKYB = vec3f(0.10, 0.36, 0.86);
+
+// colour of the value `f`; w is 0 on the lead. `m` metres for one unit of p, `px` metres that a pixel covers
+fn tones(f: vec3f, m: f32, px: f32, warm: bool) -> vec4f {
+    let slope = max(length(f.yz), 0.25) / m;
+    var gap = 1e3;
+    var level = array<f32, 5>(-0.30, -0.10, 0.10, 0.34, 0.66);
+    for (var i = 0; i < 5; i = i + 1) { gap = min(gap, abs(f.x - level[i]) / slope); }
+    var c = select(VIOLET, LEAF, warm);
+    if (f.x > level[0]) { c = BLUE; }
+    if (f.x > level[1]) { c = select(SKYB, RUBY, warm); }
+    if (f.x > level[2]) { c = select(RUBY, BLUE, warm); }
+    if (f.x > level[3]) { c = GOLD; }
+    if (f.x > level[4]) { c = PALE; }
+    return vec4f(c, smoothstep(0.0045 - px, 0.0085 + px, gap));
+}
+// p: metres on the window from its middle and from the floor. a > 0: distance between two lights;
+// a <= -1: a wheel round p = 0, turned by the rest
+fn leaded(p: vec2f, a: f32, win: i32, px: f32) -> vec4f {
+    var o = vec4f(0.0); var seed = win;
+    if (a < 0.0) {
+        let t = (-1.0 - a) * 6.2831853;
+        let q = vec2f(p.x * cos(t) + p.y * sin(t), -p.x * sin(t) + p.y * cos(t));
+        let r = length(q);
+        // two notes at once: twelve arms, finer towards the rim
+        var f = ripple(q, 6, 7.0) + 0.55 * ripple(q, 12, 15.0);
+        f.x = f.x * (1.0 + 0.55 * r) ;
+        o = tones(f, 1.0, px, fract(r * 0.62) > 0.5);
+    } else {
+        let w = max(a, 0.6);
+        let id = floor(vec2f(p.x / w, p.y / w));
+        let q = vec2f((fract(p.x / w) - 0.5) * w, (fract(p.y / w) - 0.5) * w);
+        let k = h3(vec3i(vec2i(id), win));
+        let r = length(q); let rim = 0.415 * w;
+        let warm = h3(vec3i(win, 3, 1)) > 0.55;
+        if (r < rim) {
+            let note = 7.0 + 0.95 * id.y * w + 3.0 * h3(vec3i(win, 7, 2));
+            let folds = 3 + i32(floor(k * 5.0));
+            let u = q / rim;
+            let f = ripple(u, folds, note) + 0.45 * ripple(u, folds, note * 1.93);
+            o = tones(f, rim, px, warm);
+        } else {
+            // between the medallions: a plate that sings lower
+            let n = vec2f(2.0 + floor(k * 2.99), 5.0 + floor(fract(k * 17.0) * 2.99));
+            let f = chladni(q / (0.5 * w), n.x, n.y);
+            let g = abs(f.x) / (max(length(f.yz), 0.35) / (0.5 * w));
+            o = vec4f(select(select(BLUE, RUBY, warm), select(VIOLET, BLUE, warm), f.x > 0.0), smoothstep(0.0045 - px, 0.0085 + px, g));
+        }
+        let e = abs(r - rim);
+        if (e < 0.030) { o = vec4f(select(GOLD, PALE, fract(k * 9.0) > 0.7), 1.0); o.w = smoothstep(0.003, 0.008 + px, abs(e - 0.026)); }
+        seed = win + i32(id.y) * 5;
+    }
+    // hand-blown: thick and thin, streaks, seeds
+    o = vec4f(o.rgb * (0.66 + 0.62 * vnoise(vec3f(p * vec2f(7.0, 9.0), f32(seed & 63) * 3.1))) * (0.86 + 0.28 * vnoise(vec3f(p * vec2f(90.0, 16.0), 4.0))), clamp(o.w, 0.0, 1.0));
+    return o;
+}
+// place on its window of a point of the long walls of nave and choir (they count from the towers and
+// from the crossing): x from the middle of the bay, number of the bay
+fn long_wall(z: f32) -> vec2f {
+    var q = (-16.0 - z) / 5.6;
+    if (z < -67.8) { q = (-74.8 - z) / 5.6 + 20.0; }
+    return vec2f((fract(q) - 0.5) * 5.6, floor(q));
+}
+fn long_glass(z: f32, y: f32, high: bool, side: f32, px: f32) -> vec4f {
+    let b = long_wall(z);
+    return leaded(vec2f(b.x, y), select(0.925, 1.85, high), i32(b.y) + select(0, 40, side > 0.0), px);
 }
 
-// pale limestone of the Paris basin: beds, washed faces, grey where dirt stays (see `soot`); a = 1: a panel of many stones
+// pale limestone of the Paris basin: beds, washed faces, grey where dirt stays (see `soot`); 
+// a = 1: a panel of many stones, 2: the river wall, 3: carved, 4: drums of a shaft
 fn travertine(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Look {
     var o = o0;
     var r = h1(s.seed); var r2 = h1(s.seed + 3u);
     let side = 1.0 - abs(n0.y);
     var joint = 0.0;
+    let inside = env.streaks[0].z > 0.5;
+    if (s.a > 3.5 && abs(n0.y) < 0.3) {
+        // a shaft: drums 0.74 m high, each from its own block
+        let row = (w.y - 0.93) / 0.74;
+        let id = vec3i(i32(floor(w.x / 3.0 + 0.5)), i32(floor(row)), i32(floor(w.z / 5.6)));
+        r = h3(id); r2 = h3(id + vec3i(0, 50, 4));
+        joint = smoothstep(0.008 + 0.0011 * dist, 0.002, (0.5 - abs(fract(row) - 0.5)) * 0.74) * smoothstep(90.0, 20.0, dist);
+    }
     if (s.a > 0.5 && s.a < 1.5 && abs(n0.y) < 0.5) {
         let row = w.y / 0.52;
         let t = normalize(vec3f(n0.z, 0.0, -n0.x) + vec3f(1e-4, 0.0, 0.0));
@@ -107,14 +175,43 @@ fn travertine(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Lo
         c = mix(c, vec3f(0.20, 0.190, 0.160), smoothstep(0.45, 0.95, n0.y) * smoothstep(0.25, 0.55, fbm3(w * 0.9 + 2.0)) * 0.80);
         c = mix(c, vec3f(0.115, 0.105, 0.092), smoothstep(0.1, -0.7, n0.y) * 0.60);
     } else {
-        // cleaned stone inside
-        c = mix(c, vec3f(0.545, 0.490, 0.400), 0.62);
+        // cleaned stone inside: cream blocks, some honey, some grey, each with its own bedding
+        c = mix(vec3f(0.500, 0.462, 0.398), vec3f(0.655, 0.618, 0.545), 0.25 + 0.75 * r);
+        c = mix(c, vec3f(0.600, 0.500, 0.350), smoothstep(0.62, 1.0, r2) * 0.55);
+        c = mix(c, vec3f(0.470, 0.470, 0.455), smoothstep(0.30, 0.0, r2) * 0.50);
+        let bed = fbm3(vec3f(w.x * 0.9, w.y * 6.5 + r * 40.0, w.z * 0.9));
+        c *= 0.86 + 0.28 * bed;
+        // shells and small holes
+        let close = smoothstep(26.0, 5.0, dist);
+        c *= 1.0 - 0.34 * smoothstep(0.70, 0.80, vnoise(w * 46.0 + r * 20.0)) * close;
+        c = mix(c, c * vec3f(1.10, 1.07, 1.02), smoothstep(0.72, 0.82, vnoise(w * vec3f(34.0, 60.0, 34.0))) * close);
+        // candle smoke high up, hands and shoulders low down
+        c *= 1.0 - 0.20 * smoothstep(0.40, 0.75, fbm3(w * vec3f(0.35, 0.10, 0.35) + 11.0)) * smoothstep(4.0, 16.0, w.y);
+        c *= mix(1.0, 0.86, smoothstep(2.0, 1.0, w.y) * smoothstep(0.35, 0.65, fbm3(w * 1.6)) * side);
     }
     // river wall: damp and green towards the water
-    if (s.a > 1.5) { c *= mix(vec3f(0.36, 0.40, 0.28), vec3f(0.74, 0.72, 0.68), smoothstep(-7.2, -3.0, w.y + 1.6 * vnoise(w * 0.5))); }
-    c *= 1.0 - select(0.45, 0.28, env.streaks[0].z > 0.5) * joint;
-    o.albedo = c; o.rough = 0.88;
+    if (s.a > 1.5 && s.a < 2.5) { c *= mix(vec3f(0.36, 0.40, 0.28), vec3f(0.74, 0.72, 0.68), smoothstep(-7.2, -3.0, w.y + 1.6 * vnoise(w * 0.5))); }
+    c *= 1.0 - select(0.45, 0.34, inside) * joint;
+    o.rough = 0.88;
     o.n = bump(w, n0, 11.0, 0.10 * smoothstep(60.0, 8.0, dist));
+    if (inside) {
+        // strokes of a toothed chisel, slanting, turned from block to block
+        let t = normalize(vec3f(n0.z, 0.0, -n0.x) + vec3f(1e-4, 0.0, 0.0));
+        let q = vec2f(dot(w, t), w.y) * 1.0; let lean = select(0.85, -0.7, r > 0.5);
+        let near = smoothstep(16.0, 3.0, dist) * side * select(1.0, 0.25, s.a > 2.5 && s.a < 3.5);
+        let wave = (q.x * lean + q.y) * 210.0 + 3.0 * vnoise(w * 9.0);
+        o.n = normalize(o.n + (t * lean + vec3f(0.0, 1.0, 0.0)) * cos(wave) * 0.13 * near * smoothstep(0.25, 0.6, vnoise(w * 3.0 + r * 8.0)));
+        o.n = normalize(mix(o.n, bump(w, o.n, 38.0, 0.10), smoothstep(12.0, 3.0, dist)));
+        // worn smooth where people pass
+        o.rough = mix(0.86, 0.52, smoothstep(2.2, 1.2, w.y) * side);
+        if (s.a > 2.5 && s.a < 3.5) {
+            // the ground of a carving keeps its dust and its shade, the ridges are rubbed clean
+            let up = smoothstep(0.02, 0.85, s.aux);
+            c *= mix(vec3f(0.36, 0.33, 0.29), vec3f(1.10, 1.09, 1.07), up);
+            o.occ = mix(0.45, 1.0, up); o.rough = mix(0.9, 0.55, up);
+        }
+    }
+    o.albedo = c;
     return o;
 }
 
@@ -178,6 +275,117 @@ fn earth(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Look {
 // the same patches as ground.rs draws its lawns in, near enough
 fn noise2(w: vec3f) -> f32 { return fbm3(vec3f(w.x * 0.05 + 3.0, 0.0, w.z * 0.05)); }
 
+// ---- floor inside: cut marble and small cubes, after the star patterns of Seville, Toledo and Granada
+const CREAM = vec3f(0.60, 0.555, 0.465); const COAL = vec3f(0.045, 0.045, 0.050); const OXBLOOD = vec3f(0.330, 0.050, 0.042);
+const VERDE = vec3f(0.050, 0.205, 0.130); const AMBER = vec3f(0.660, 0.400, 0.085); const AZUL = vec3f(0.030, 0.105, 0.360);
+
+// eight-pointed star of two squares, half side 1 at the value 1
+fn star(p: vec2f) -> f32 {
+    let a = abs(p);
+    return min(max(a.x, a.y), (a.x + a.y) * 0.70710678);
+}
+fn line(d: f32, w: f32, px: f32) -> f32 { return smoothstep(w + px, max(w - px, 0.0), abs(d)); }
+fn past(d: f32, px: f32) -> f32 { return smoothstep(-px, px, d); }
+
+// two ribbons that cross over and under along x, in a lane from -1 to 1
+fn braid(p: vec2f, px: f32) -> vec3f {
+    let half = 1.35;
+    let k = floor(p.x / half); let t = p.x * 3.14159265 / half;
+    let steep = sqrt(1.0 + pow(0.62 * 3.14159265 / half * cos(t), 2.0));
+    let a = (p.y - 0.62 * sin(t)) / steep; let b = (p.y + 0.62 * sin(t)) / steep;
+    // the crossings lie at whole k; the one on top changes from one to the next
+    let near = i32(round(p.x / half)); let first = (near & 1) == 0;
+    var c = COAL;
+    let da = select(b, a, first); let db = select(a, b, first);
+    let ca = select(OXBLOOD, AZUL, first); let cb = select(AZUL, OXBLOOD, first);
+    c = mix(c, mix(CREAM, cb, past(0.15 - abs(db), px)), past(0.25 - abs(db), px));
+    c = mix(c, COAL, past(0.31 - abs(da), px));
+    c = mix(c, mix(CREAM, ca, past(0.15 - abs(da), px)), past(0.25 - abs(da), px));
+    // a bead in every eye
+    let e = vec2f(p.x - (k + 0.5) * half, p.y);
+    return mix(c, AMBER, past(0.16 - length(e), px));
+}
+fn mosaic(w: vec3f, dist: f32) -> vec3f {
+    let px0 = 0.0006 * dist + 0.0015;
+    let ax = abs(w.x);
+    var c = CREAM;
+    if (ax < 0.92) {
+        // the middle walk: great stars, one after another, with small ones between
+        let s = 1.70; let px = px0 / 0.85;
+        var q = vec2f(w.x, (fract(w.z / s) - 0.5) * s) / 0.85;
+        let m = star(q); let turned = star(vec2f(q.x + q.y, q.x - q.y) * 0.70710678 * 1.0);
+        c = VERDE;
+        c = mix(c, CREAM, past(0.705 - m, px));
+        c = mix(c, OXBLOOD, past(0.665 - m, px));
+        c = mix(c, CREAM, past(0.525 - m, px));
+        c = mix(c, AZUL, past(0.495 - m, px));
+        // rays between the points
+        let a = atan2(q.y, q.x); let r = length(q);
+        let ray = abs(fract(a / 0.78539816) - 0.5) * 0.78539816 * r;
+        c = mix(c, CREAM, past(0.36 - m, px));
+        c = mix(c, AMBER, past(0.335 - m, px));
+        c = mix(c, COAL, past(0.05 * (1.0 - r * 1.6) - ray, px) * step(r, 0.45));
+        c = mix(c, OXBLOOD, past(0.135 - turned, px));
+        c = mix(c, CREAM, past(0.055 - r, px));
+        // corners
+        let o = abs(q) - vec2f(1.0);
+        let n = star(o);
+        c = mix(c, CREAM, past(0.33 - n, px)); c = mix(c, AMBER, past(0.29 - n, px)); c = mix(c, COAL, past(0.17 - n, px)); c = mix(c, CREAM, past(0.09 - n, px));
+        c = mix(c, CREAM, line(ax / 0.85 - 1.05, 0.025, px));
+    } else if (ax < 1.20) {
+        c = braid(vec2f(w.z, ax - 1.06) / 0.14, px0 / 0.14);
+    } else if (ax < 4.95 || (ax > 5.35 && w.z < -60.8 && w.z > -74.8)) {
+        // stars and crosses that share their edges
+        let s = 0.62; let px = px0 / s;
+        let g = vec2f(ax - 1.20, w.z) / s; let id = floor(g);
+        let q = fract(g) - 0.5; let m = star(q);
+        let k = (i32(id.x) + i32(id.y)) & 1;
+        let o = 0.5 - abs(q); let n = star(o);
+        c = CREAM;
+        c = mix(c, select(OXBLOOD, VERDE, k == 0), past(0.330 - m, px));
+        c = mix(c, CREAM, past(0.225 - m, px));
+        c = mix(c, select(AZUL, COAL, k == 0), past(0.195 - m, px));
+        c = mix(c, AMBER, past(0.085 - m, px));
+        c = mix(c, COAL, past(0.115 - n, px)); c = mix(c, AMBER, past(0.050 - n, px));
+    } else if (ax < 5.35) {
+        c = braid(vec2f(w.z, ax - 5.15) / 0.20, px0 / 0.20);
+    } else {
+        // aisles: cubes that seem to stand, framed bay by bay, with a wheel in each
+        let bay = long_wall(w.z).x; let mid = select(9.45, 15.35, ax > 12.4);
+        let q = vec2f(ax - mid, bay); let r = length(q); let px = px0;
+        let s = 0.30;
+        let h = vec2f(q.x / s, q.y / (s * 1.7320508));
+        let a = h - round(h); let b = h - 0.5 - round(h - 0.5);
+        let A = a * vec2f(1.0, 1.7320508); let B = b * vec2f(1.0, 1.7320508);
+        let v = select(B, A, dot(A, A) < dot(B, B));
+        let t = atan2(v.y, v.x) + 6.2831853;
+        let face = i32(floor(t / 2.0943951 + 0.25)) % 3;
+        c = select(select(COAL * 1.6, CREAM, face == 0), VERDE, face == 1);
+        // wheel of sixteen
+        let R = 1.62;
+        if (r < R) {
+            let seg = atan2(q.y, q.x) / 0.39269908; let u = abs(fract(seg) - 0.5) * 0.39269908 * r;
+            c = CREAM;
+            c = mix(c, OXBLOOD, past(0.30 * (1.0 - abs(r - 0.85) / 0.62) * 0.55 - u, px));
+            let seg2 = seg + 0.5; let u2 = abs(fract(seg2) - 0.5) * 0.39269908 * r;
+            c = mix(c, AZUL, past(0.13 * (1.0 - abs(r - 1.12) / 0.30) - u2, px));
+            c = mix(c, COAL, line(r - 1.55, 0.05, px)); c = mix(c, AMBER, line(r - 1.47, 0.018, px));
+            let m = star(q);
+            c = mix(c, COAL, past(0.27 - m, px)); c = mix(c, AMBER, past(0.24 - m, px)); c = mix(c, AZUL, past(0.13 - m, px));
+        }
+        let e = min(2.72 - abs(q.x), 2.72 - abs(q.y));
+        c = mix(c, CREAM, past(0.16 - e, px)); c = mix(c, OXBLOOD, line(e - 0.05, 0.035, px));
+    }
+    // small cubes with mortar between, no two alike; veins
+    let q = w.xz / 0.034; let id = floor(q);
+    let e = 0.5 - abs(fract(q) - 0.5);
+    let near = smoothstep(13.0, 4.0, dist);
+    c *= mix(1.0, 0.74 + 0.50 * h3(vec3i(vec2i(id), 3)), near);
+    c = mix(c, vec3f(0.23, 0.215, 0.19), smoothstep(0.10 + 0.03 * dist, 0.02, min(e.x, e.y)) * near * 0.75);
+    c *= 0.80 + 0.36 * fbm3(w * 2.1);
+    return c;
+}
+
 fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
     let w = s.world_pos;
     let r = h1(s.seed); let r2 = h1(s.seed + 3u); let r3 = h1(s.seed + 7u);
@@ -198,25 +406,21 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c *= mix(1.0, 0.86 + 0.28 * vnoise(w * 70.0), near);
             o.albedo = c * (1.0 - 0.15 * s.aux); o.rough = 0.8;
             if (env.streaks[0].z > 0.5) {
-                // black and white squares set on the corner, polished by feet
-                let q = vec2f(w.x + w.z, w.x - w.z) / 0.86;
-                let id = floor(q); let e = 0.5 - abs(fract(q) - 0.5);
-                let k = h3(vec3i(vec2i(id), 2));
-                let dark = fract((id.x + id.y) * 0.5) > 0.25;
-                var p = select(mix(vec3f(0.44, 0.405, 0.345), vec3f(0.56, 0.52, 0.45), k), mix(vec3f(0.19, 0.185, 0.175), vec3f(0.27, 0.26, 0.24), k), dark);
-                p *= 0.82 + 0.34 * fbm3(w * 2.0);
-                p *= 1.0 - 0.55 * smoothstep(0.012 + 0.0016 * dist, 0.004, min(e.x, e.y));
+let p = mosaic(w, dist);
                 o.albedo = p; o.rough = 0.30; o.mirror = 0.6;
             }
         }
         case 40u: {                                            // leaded glass
-            let t = normalize(vec3f(n0.z, 0.0, -n0.x) + vec3f(1e-5, 0.0, 0.0));
-            // the walls along the nave count by z, so that the light on the floor matches
-            var h = dot(w, t);
-            if (abs(n0.x) > 0.95) { h = w.z; }
-            let g = leaded(h, w.y);
+            let px = 0.00055 * dist;
+            var g = vec4f(0.0);
+            if (s.a > 0.0 && abs(n0.x) > 0.95) {
+                // as the light on the floor and the walls sees it
+                g = long_glass(w.z, w.y, w.y > 18.5, w.x, px);
+            } else {
+                g = leaded(s.local_pos.xy + vec2f(0.0, select(0.0, 0.0, s.a > 0.0)), select(s.a, 0.95, s.a == 0.0), i32(floor((w.x - w.z * 1.7) / 3.7)), px);
+            }
             if (env.streaks[0].z > 0.5) {
-                let toward = 0.75 + 1.9 * max(dot(-n0, normalize(SUN)), 0.0);
+                let toward = 0.62 + 1.0 * max(dot(-n0, normalize(SUN)), 0.0);
                 o.albedo = vec3f(0.01); o.rough = 0.6;
                 o.glow = (g.rgb * 2.1 + 0.02) * g.w * toward;
             } else {
@@ -319,7 +523,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
         var sum = vec3f(0.0);
         for (var i = 0; i < 9; i = i + 1) {
             let a = turn + f32(i) * 2.399963; let e = wide * sqrt((f32(i) + 0.5) / 9.0) * 1.6;
-            let g = leaded(q.z + e * cos(a), q.y + e * sin(a));
+            let g = long_glass(q.z + e * cos(a), q.y + e * sin(a), q.y > 18.5, q.x, 0.004);
             sum += g.rgb * (0.25 + 0.75 * g.w);
         }
         tint = sum / 9.0;
@@ -398,7 +602,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     // this scene hazes itself: the finishing pass is told to add none
     let now = exp(-max(dist - 6.0, 0.0) * mode.y);
     let haze = vec3f(0.95, 0.80, 0.66);
-    let air = select(haze * vec3f(0.80, 0.95, 1.20), vec3f(0.55, 0.47, 0.38), mode.z > 0.5);
+    let air = select(haze * vec3f(0.80, 0.95, 1.20), vec3f(0.50, 0.475, 0.45), mode.z > 0.5);
     c = mix(air, c, now);
     var o: GBufferOut;
     o.color = vec4f(c, 1.0);

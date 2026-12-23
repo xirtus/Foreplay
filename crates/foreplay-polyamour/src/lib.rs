@@ -47,6 +47,7 @@ mod iron_glass_tests;
 pub mod io;
 pub mod kinefx;
 pub mod kinefx_retarget;
+pub mod knotwork;
 pub mod live_bakers;
 pub mod live_link;
 pub mod mesh;

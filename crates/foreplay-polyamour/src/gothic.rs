@@ -451,21 +451,33 @@ pub struct WindowSpec {
     pub stuff: Stuff,
 }
 
+/// Lays a window. The `tint` of its panes tells a material how to draw the glass: above 0 it is the
+/// distance between two lights, whose middles lie half of it to each side of x = 0; at -1 the pane
+/// has its own middle as origin. See [`rose`] for the rest.
 pub fn window(m: &mut BuildingModel, cell: &Cell, u: f64, s: &WindowSpec) {
     let mut l = Vec::new();
     window_lights(0.0, s.sill, s.spring, s.arch, s.lights, s.bar, &mut l);
-    let outer = Light::Lancet { x: 0.0, sill: s.sill, spring: s.spring, arch: s.arch }.outline(0.0);
+    let outer = Light::Lancet { x: 0.0, sill: s.sill, spring: s.spring, arch: s.arch };
+    // between walls that are not square to it the opening widens outwards: reach into the stone
+    let outer = outer.outline(if cell.na.distance(cell.nb) > 1e-6 { 0.12 } else { 0.0 });
     let (at, turn) = (cell.at(u, 0.0, 0.0), cell_turn(cell));
     let plate = m.shape(pierced(&outer, &l, s.z, s.bar * 0.36), s.stuff);
     m.place(plate, at, turn, DVec3::ONE);
     if s.glazed {
         let z = (s.z[0] + s.z[1]) * 0.5;
-        let was = m.bears;
+        let was = (m.bears, m.tint);
         m.bears = false;
         let mut bars = PieceMesh::default();
         for q in &l {
-            let g = m.shape(pane(q, z), Stuff::StainedGlass);
-            m.place(g, at, turn, DVec3::ONE);
+            if let Light::Foil { c, r, n, turn: t } = *q {
+                m.tint = -1.0;
+                let g = m.shape(pane(&Light::Foil { c: DVec2::ZERO, r, n, turn: t }, z), Stuff::StainedGlass);
+                m.place(g, at + turn * c.extend(0.0), turn, DVec3::ONE);
+            } else {
+                m.tint = (s.arch.span / f64::from(s.lights.max(1))) as f32;
+                let g = m.shape(pane(q, z), Stuff::StainedGlass);
+                m.place(g, at, turn, DVec3::ONE);
+            }
             if let Light::Lancet { x, sill, spring, arch } = *q {
                 let k = ((spring - sill) / 0.95).floor() as i32;
                 for i in 1..=k {
@@ -476,9 +488,10 @@ pub fn window(m: &mut BuildingModel, cell: &Cell, u: f64, s: &WindowSpec) {
         }
         if !bars.indices.is_empty() {
             let b = m.shape(bars, Stuff::WroughtIron);
+            m.tint = was.1;
             m.place(b, at, turn, DVec3::ONE);
         }
-        m.bears = was;
+        (m.bears, m.tint) = was;
     }
 }
 
@@ -504,9 +517,12 @@ pub fn rose(m: &mut BuildingModel, cell: &Cell, u: f64, y: f64, s: &RoseSpec) {
         for i in 0..n {
             let t = turn * DMat3::from_rotation_z(-TAU * (f64::from(i) + shift) / f64::from(n));
             m.place(plate, at, t, DVec3::ONE);
+            // a share of a turn below -1: a material can draw one figure over the whole wheel
+            let was = std::mem::replace(&mut m.tint, -1.0 - (f64::from(i) / f64::from(n)) as f32);
             for p in &panes {
                 m.place(*p, at, t, DVec3::ONE);
             }
+            m.tint = was;
         }
     };
     let circle: Vec<DVec2> = (0..48).map(|i| DVec2::from_angle(TAU * f64::from(i) / 48.0) * hub).collect();

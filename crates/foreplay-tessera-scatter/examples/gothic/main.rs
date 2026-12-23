@@ -91,7 +91,7 @@ fn main() -> Res<()> {
         let mut m = load(&spec)?;
         open_panes(&mut m);
         s.model(&m, material);
-        ground::chairs(&mut s, [-29.0, -58.0]);
+        ground::chairs(&mut s, [-33.0, -58.0]);
         let v = View { name: "inside", cam: cam([1.9, 3.6, -18.7], [-1.0, 13.0, -70.0], 66.0, 0.12, 0.15, 260.0), sun: ([0.0, 16.0, -66.0], 66.0), reach: 110.0, exposure: 1.25 };
         paint(&s, &v, [0.56, 0.82, -0.24], &[[0.44, 0.0006, 1.0, 0.0]])?;
     }

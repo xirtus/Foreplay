@@ -10,8 +10,10 @@
 
 use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::building_trim::{join, shifted, soft_box};
-use crate::classical::{ClassicalError, check_count, check_size, plan_solid, v2, v3, worn};
+use crate::building_pieces::{PieceLod, PieceMesh};
+use crate::classical::{ClassicalError, check_count, check_size, plan_solid, turned, v2, v3, worn};
 use crate::gothic::*;
+use crate::knotwork::{Knot, Strap, on_ring, on_shaft};
 use crate::landmark_set::{Landmark, built};
 use crate::roman_arch::{Cell, prism, stone};
 use bevy_math::{DMat3, DVec2, DVec3};
@@ -73,6 +75,8 @@ pub struct CathedralSpec {
     pub west_rose: f64,
     pub transept_rose: f64,
     pub kings: u32,
+    /// Knotwork carved on the piers, round the arcade and in the spandrels.
+    pub carved: bool,
 }
 
 impl Default for CathedralSpec {
@@ -102,6 +106,7 @@ impl Default for CathedralSpec {
             west_rose: 9.7,
             transept_rose: 13.1,
             kings: 28,
+            carved: true,
         }
     }
 }
@@ -133,6 +138,7 @@ impl CathedralSpec {
             west_rose: 9.0,
             transept_rose: 9.0,
             kings: 32,
+            carved: false,
         }
     }
 
@@ -266,6 +272,143 @@ fn panels(m: &mut BuildingModel, f: impl FnOnce(&mut BuildingModel)) {
     m.tint = was;
 }
 
+/// Tint of carved stone: the `edge` of its vertices is 0 on the ground of the carving, 1 on top.
+const CARVED: f32 = 3.0;
+/// Tint of a shaft built of drums; the material draws their joints.
+const DRUMS: f32 = 4.0;
+
+/// Lays a carving with its simpler shape for far away.
+fn carving(m: &mut BuildingModel, fine: PieceMesh, far: PieceMesh, at: DVec3) {
+    let was = (m.bears, std::mem::replace(&mut m.tint, CARVED));
+    m.bears = false;
+    let shape = m.shape_lods(vec![PieceLod { mesh: fine, min_px: 90.0 }, PieceLod { mesh: far, min_px: 0.0 }], ROCK);
+    m.place(shape, at, DMat3::IDENTITY, DVec3::ONE);
+    (m.bears, m.tint) = was;
+}
+
+/// Band of knotwork round a shaft of the radius `r` from `foot` upwards, between two rolls.
+/// Returns its height.
+fn knot_belt(m: &mut BuildingModel, r: f64, foot: f64, knot: &Knot, at: DVec3) -> f64 {
+    let turn = TAU * r;
+    let unit = turn / (2.0 * knot.wide as f64);
+    let (h, roll) = (knot.size(unit).y, 0.045);
+    let ground = |n: usize| {
+        let mut p = vec![v2(r - 0.02, foot)];
+        let round = |y: f64| (0..=4).map(move |i| { let a = FRAC_PI_2 * (f64::from(i) * 0.5 - 1.0); v2(r + 0.004 + 0.036 * a.cos(), y + roll * 0.5 * (1.0 + a.sin())) });
+        p.extend(round(foot));
+        p.extend([v2(r + 0.004, foot + roll), v2(r + 0.004, foot + roll + h)]);
+        p.extend(round(foot + roll + h));
+        p.push(v2(r - 0.02, foot + 2.0 * roll + h));
+        let mut g = turned(&p, n);
+        for v in &mut g.vertices {
+            let out = f64::from(v.pos[0]).hypot(f64::from(v.pos[2])) - r;
+            v.edge = (out / 0.036).clamp(0.0, 1.0) as f32;
+        }
+        g
+    };
+    let mut fine = ground(40);
+    let strap = Strap { unit, width: 0.66, relief: 0.034, fine: 4 };
+    join(&mut fine, &knot.carve(&strap, &on_shaft(r + 0.004, foot + roll, turn)));
+    let mut far = ground(12);
+    far.vertices.iter_mut().for_each(|v| v.edge = 0.6);
+    carving(m, fine, far, at);
+    h + 2.0 * roll
+}
+
+/// Pier of the arcade with carved bands: a wide belt between narrow ones, or knotwork from
+/// the base to the capital.
+fn carved_pier(m: &mut BuildingModel, r: f64, h: f64, rich: bool) {
+    let (lo, hi) = (Kit::BASE * r + 0.05, h - Kit::CAP * r - 0.05);
+    let o = DVec3::ZERO;
+    let narrow = Knot::figure(18, 2, true, 3, 0.0, 0);
+    let low = knot_belt(m, r, lo, &narrow, o);
+    knot_belt(m, r, hi - low, &narrow, o);
+    let (lo, hi) = (lo + low, hi - low);
+    let wide = 16;
+    let unit = TAU * r / (2.0 * wide as f64);
+    let room = ((hi - lo - 0.09) / (2.0 * unit)).floor().max(2.0) as usize;
+    let knot = if rich { Knot::figure(wide, room, true, 4, 0.24, 11) } else { Knot::figure(wide, room.min(5), true, 8, 0.26, 5) };
+    let tall = 2.0 * unit * knot.high as f64 + 0.09;
+    knot_belt(m, r, (lo + hi - tall) * 0.5, &knot, o);
+}
+
+/// Knotwork over the arch of the arcade and a wheel in each spandrel. `face` is the wall seen from
+/// the nave, `top` the string course over it.
+fn carved_arch(m: &mut BuildingModel, face: &Cell, spring: f64, arch: &Pointed, top: f64) {
+    let mid = face.width() * 0.5;
+    let put = |p: DVec2, h: f64| face.at(mid + p.x, spring + p.y, h);
+    let (d0, high) = (0.42, 2usize);
+    let lane = arch.line(d0 + 0.15, 40);
+    let mut sums = vec![0.0];
+    for w in lane.windows(2) {
+        sums.push(sums[sums.len() - 1] + w[0].distance(w[1]));
+    }
+    let len = sums[sums.len() - 1];
+    let wide = (len / (2.0 * 0.0745)).round() as usize;
+    let unit = len / (2.0 * wide as f64);
+    let strap = Strap { unit, width: 0.66, relief: 0.040, fine: 4 };
+    let on = |p: DVec2, h: f64| {
+        let i = sums.partition_point(|s| *s < p.x).clamp(1, lane.len() - 1);
+        let (a, b) = (lane[i - 1], lane[i]);
+        let q = a.lerp(b, (p.x - sums[i - 1]) / (sums[i] - sums[i - 1]));
+        // outwards from the centre of the arc on this side
+        let c = v2(if q.x > 0.0 { -arch.centre() } else { arch.centre() }, 0.0);
+        let out = (q - c).normalize_or(DVec2::Y);
+        put(q + out * (p.y - high as f64 * unit), h)
+    };
+    let fine = Knot::plait(wide, high, false).carve(&strap, &on);
+    let far = soft_box(DVec3::ZERO, DVec3::splat(0.002), 0.0);
+    let mid_of = |m: &PieceMesh| { let n = m.vertices.len().max(1) as f64; m.vertices.iter().map(|v| DVec3::from(v.pos.map(f64::from))).sum::<DVec3>() / n };
+    let c = mid_of(&fine);
+    let far = shifted(far, c);
+    carving(m, fine, far, DVec3::ZERO);
+    // wheels: the largest that fits between the shafts, the arch and the string course
+    let (side, y1) = (mid - 0.52, top - 0.10 - spring);
+    let mut best = (0.0, DVec2::ZERO);
+    for i in 0..60 {
+        for j in 0..60 {
+            let p = v2(side * f64::from(i) / 60.0, y1 * f64::from(j) / 60.0);
+            let to_arch = p.distance(v2(-arch.centre(), 0.0)) - arch.radius - 0.78;
+            let r = to_arch.min(side - p.x).min(y1 - p.y);
+            if r > best.0 {
+                best = (r, p);
+            }
+        }
+    }
+    let (r, p) = (best.0 - 0.03, best.1);
+    if r < 0.18 {
+        return;
+    }
+    let turn = cell_turn(face);
+    // rim, ground, a boss in the middle and a ring of knots between
+    let hub = r * 0.30;
+    let rim = [v2(r, -0.02), v2(r, 0.030), v2(r - 0.015, 0.048), v2(r - 0.035, 0.048), v2(r - 0.05, 0.030), v2(r - 0.052, 0.004), v2(hub, 0.004), v2(hub - 0.012, 0.034), v2(hub * 0.62, 0.052), v2(hub * 0.5, 0.030), v2(hub * 0.36, 0.055), v2(0.0, 0.072)];
+    let plate = |n: usize| {
+        let mut g = turned(&rim, n);
+        for v in &mut g.vertices {
+            v.edge = (v.pos[1] / 0.045).clamp(0.0, 1.0);
+        }
+        g
+    };
+    let lay = |g: PieceMesh, k: DMat3| PieceMesh {
+        vertices: g.vertices.into_iter().map(|mut v| { v.pos = (k * DVec3::from(v.pos.map(f64::from))).as_vec3().to_array(); v.normal = (k * DVec3::from(v.normal.map(f64::from))).as_vec3().to_array(); v }).collect(),
+        indices: g.indices,
+    };
+    let stand = turn * DMat3::from_rotation_x(FRAC_PI_2);
+    let knot = Knot::figure(12, 2, true, 3, 0.22, 4);
+    // as wide as the ring at its middle
+    let (r0, r1) = (hub + 0.012, r - 0.056);
+    let unit = (r1 - r0) / (2.0 * knot.high as f64);
+    let round = knot.size(unit).x;
+    let ring = knot.carve(&Strap { unit, width: 0.62, relief: 0.036, fine: 4 }, &on_ring(r0, round));
+    let mut fine = lay(plate(36), stand);
+    join(&mut fine, &lay(ring, turn));
+    let far = lay(plate(12), stand);
+    for e in [-1.0, 1.0] {
+        carving(m, fine.clone(), far.clone(), put(v2(e * p.x, p.y), 0.0));
+    }
+}
+
 /// What stands under and beside a bay.
 #[derive(Clone, Copy, PartialEq)]
 struct Sort {
@@ -298,6 +441,9 @@ fn bay(s: &CathedralSpec, l: &Levels, cell: &Cell, sort: Sort) -> BuildingModel 
             ring_of(m, &face, mid, spring, &arch, [0.36, 0.74], [0.0, 0.60], 8);
         }
         panels(m, |m| wall_round(m, cell, [0.0, w], [l.spring, l.trib[0]], [-0.6, 0.6], PANELS, &[Gap::Arch { u: mid, sill: 0.0, spring, arch, d: 0.74 }], 0.006, ROCK));
+        if s.carved {
+            carved_arch(m, &inside, spring, &arch, l.trib[0] - 0.12);
+        }
     } else {
         let arch = Pointed::equilateral((w - 2.2).min(4.6));
         let spring = s.aisle_height - 0.8 - arch.rise(0.4);
@@ -439,7 +585,12 @@ fn joint(s: &CathedralSpec, l: &Levels, sort: Sort, major: bool) -> BuildingMode
     let at = |z: f64, y: f64| o + out * z + DVec3::Y * y;
     let id = DMat3::IDENTITY;
     if sort.arcade {
+        let was = std::mem::replace(&mut m.tint, DRUMS);
         kit.colonnette(m, at(0.0, 0.0), 0.62, l.spring, id);
+        m.tint = was;
+        if s.carved {
+            carved_pier(m, 0.62, l.spring, major);
+        }
     } else {
         kit.block(m, at(0.0, 0.0), v3(0.9, l.spring, 1.2), id);
     }
