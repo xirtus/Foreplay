@@ -1030,11 +1030,7 @@ impl World {
         self.inner_hour();
         self.ways_hour(h);
         self.circles_hour(h);
-        if let Some(days) = self
-            .rules
-            .keeps
-            .filter(|_| h == 4 && today.is_multiple_of(7))
-        {
+        if let Some(days) = self.rules.keeps.filter(|_| h == 4 && today.is_multiple_of(7)) {
             self.forget(days);
         }
         self.player_hour();
