@@ -1107,6 +1107,20 @@ pub(crate) fn helm(b: &mut Bench, k: &Helm) {
     b.inner("stalks", [-1.0f32, 1.0].iter().fold(Mesh::default(), |g, s| g.with(&Mesh::tube(&path(&[m - axis * 0.072, m - axis * 0.066 + out * *s * 0.090, m - axis * 0.050 + out * *s * 0.158 + up * 0.010], 0.01), 0.0062, 10)).with(&boxed(m - axis * 0.050 + out * *s * 0.160 + up * 0.010, [0.012, 0.008, 0.008], 0.005))), Finish::Black, 0.3, "steering wheel");
 }
 
+/// Carpet up the sides of the footwell, from the bulkhead to the post the door hangs on.
+pub(crate) fn kick_trim(b: &mut Bench, o: &Body, f: &Frame) {
+    let wide = f.sill[2] - 0.030;
+    let foot = f.floor + 0.146;
+    let hinge = f.hinge[1][0];
+    b.rides("footwell trim ~", Mesh::grid(24, 24, |s, t| {
+        let x = f.fire + 0.060 + (hinge + 0.034 - f.fire - 0.060) * s;
+        let low = pan(f, x, wide - 0.02) - 0.004;
+        let z = low + (foot + 0.310 - low) * t;
+        let y = wide - 0.034 - 0.050 * ((z - foot) / (f.cowl[1] - foot)).max(0.0);
+        o.c(x, y + (o.wall(hinge, z.max(f.hinge[0][1]), 0.100) - y) * ease(0.25, 1.0, s) * ease(foot - 0.10, foot + 0.02, z), z)
+    }), Finish::Carpet, 0.8, "kick panel ~");
+}
+
 /// Pedals hung from the bulkhead: brake and accelerator, and a clutch when there is one.
 pub(crate) fn pedals(b: &mut Bench, on: &str, brake: Vec3, clutch: bool) {
     let mut pads = Mesh::default();
