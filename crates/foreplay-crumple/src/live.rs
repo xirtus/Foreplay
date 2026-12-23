@@ -20,6 +20,9 @@ use bevy_math::{Mat3, Quat, Vec3};
 use rayon::prelude::*;
 use std::collections::HashMap;
 
+mod keep;
+pub use keep::key;
+
 /// Speed at which things that have got into each other are eased apart, m/s.
 pub const EASE: f32 = 1.0;
 /// Seconds in one step of the solver.

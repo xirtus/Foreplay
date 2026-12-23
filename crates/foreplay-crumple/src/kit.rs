@@ -46,6 +46,38 @@ pub enum Finish {
     Dial,
 }
 
+impl Finish {
+    pub const ALL: [Self; 27] = [
+        Self::Paint,
+        Self::Second,
+        Self::Under,
+        Self::Chrome,
+        Self::Steel,
+        Self::Iron,
+        Self::Alloy,
+        Self::Silver,
+        Self::Tube,
+        Self::Glass,
+        Self::Pane,
+        Self::LampGlass,
+        Self::Mirror,
+        Self::Red,
+        Self::Amber,
+        Self::RedLens,
+        Self::AmberLens,
+        Self::Tyre,
+        Self::White,
+        Self::Rubber,
+        Self::Leather,
+        Self::Carpet,
+        Self::Wood,
+        Self::Cloth,
+        Self::Lining,
+        Self::Black,
+        Self::Dial,
+    ];
+}
+
 /// One part, in place on the car.
 #[derive(Clone, Debug)]
 pub struct Piece {

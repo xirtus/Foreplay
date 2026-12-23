@@ -44,6 +44,10 @@ fn it_drives_like_a_car_and_a_nudge_leaves_no_mark() {
     car.occupied = true;
     go(&mut car, &w, 1.0, &VehicleInput::default());
     assert!(car.vel.length() < 0.1 && car.up().y > 0.999, "it stands still: {:?}", car.vel);
+    for k in 0..4 {
+        let (s, hub) = (car.shell().expect("parts"), car.rot.inverse() * (car.wheels[k].hub - car.pos));
+        assert!((hub - (s.pattern().hubs[k] - s.origin())).length() < 0.02, "wheel {k} sits in its arch: {hub}");
+    }
     go(&mut car, &w, 5.0, &VehicleInput { throttle: 1.0, ..Default::default() });
     let v = car.vel.length();
     assert!((13.0..32.0).contains(&v), "{v} m/s after five seconds");

@@ -223,6 +223,14 @@ impl Shell {
         (p, n)
     }
 
+    /// Points of a pane on the unharmed car, in the frame of the car.
+    #[must_use]
+    pub fn pane(&self, pane: Pane) -> Vec<Vec3> {
+        let p = &self.wreck.pattern;
+        let Some(b) = p.body(pane_names(pane)) else { return vec![] };
+        p.parts.iter().filter(|x| x.body == b).flat_map(|x| &p.skin.points[x.points.start as usize..x.points.end as usize]).map(|x| *x - self.origin).collect()
+    }
+
     /// Middle of a wheel and the way it stands, in the frame of a car at `pos`, `rot`.
     #[must_use]
     pub fn wheel(&self, k: usize, pos: Vec3, rot: Quat) -> (Vec3, Quat) {
