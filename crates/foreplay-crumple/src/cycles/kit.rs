@@ -544,6 +544,11 @@ impl Tubes {
         Self { list: vec![], finish, of }
     }
 
+    /// Take in tubes of another colour, to be brazed with these.
+    pub fn join(&mut self, other: Self) {
+        self.list.extend(other.list);
+    }
+
     /// A tube through `keys`, `r` thick, with a wall of `mm`. The mass follows from that.
     pub fn put(&mut self, b: &mut Bench, name: &str, keys: &[Vec3], r: f32, mm: f32) {
         self.shaped(b, name, keys, [r, r], mm);
@@ -612,7 +617,7 @@ pub(crate) struct Laced {
 /// `{end} wheel hub`, made by whoever calls; the spokes tie the two together.
 pub(crate) fn laced(b: &mut Bench, end: &str, hub: Vec3, w: &Laced) {
     let tyre = w.tyre.mesh().moved(hub);
-    b.sheet(&format!("{end} tyre"), tyre, Finish::Tyre, 3.0, w.kg[0], &hoop(w.strong));
+    b.sheet(&format!("{end} tyre"), tyre, Finish::Rubber, 3.0, w.kg[0], &hoop(w.strong));
     let on = format!("{end} tyre");
     let deep = w.rim[1];
     let r = w.tyre.bead - deep;

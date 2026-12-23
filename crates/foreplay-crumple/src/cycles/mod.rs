@@ -53,5 +53,5 @@ macro_rules! shed {
 
 // A new one is a file of its own and its name here.
 shed! {
-    jersey burlap dupioni fringe cheviot percale voile cambric shantung melton bullion
+    jersey burlap dupioni fringe cheviot percale voile cambric shantung melton bullion batiste tricot
 }

@@ -86,7 +86,7 @@ fn billet(n: usize, hub: [f32; 2], reach: f32, wide: [f32; 2], deep: f32) -> (Me
                 let a = turn + 0.62 * k * k + bow * step * (k.powf(0.8) * PI).sin().max(0.0);
                 Vec3::new(0.0, r * a.cos(), r * a.sin())
             }).collect();
-            Mesh::sweep(&l, &ellipse(d, w[0], 20), true, false, |_| Vec3::X, |k| 1.0 + (w[1] / w[0] - 1.0) * k)
+            Mesh::sweep(&l, &ellipse(w[0], d, 20), true, false, |_| Vec3::X, |k| 1.0 + (w[1] / w[0] - 1.0) * k)
         };
         m.add(&arm(0.30, hub[0] * 0.8, reach, wide, deep));
         m.add(&arm(-0.30, hub[0] * 0.8, reach, wide, deep));
@@ -118,7 +118,6 @@ fn wheels(b: &mut Bench, front: Vec3, rear: Vec3) {
     b.lump("rear wheel casting", rim(REAR.bead, 0.1290, 0.026).with(&both).moved(rear), Finish::Chrome, 15.0, g);
     b.inner("rear wheel leaves", ribs.clone().moved(rear + x * 0.072).with(&ribs.moved(rear - x * 0.072)), Finish::Gold, 1.0, g);
     b.inner("rear axle", rod(rear - x * 0.224, rear + x * 0.224, 0.0140).with(&hex(rear + x * 0.218, x, 0.0160)).with(&hex(rear - x * 0.206, -x, 0.0160)), Finish::Chrome, 1.4, g);
-    b.bolt("rear axle plates ~", "rear wheel casting", rear + x * 0.170, 90.0);
     b.bolt("frame rail ~", "rear wheel casting", rear + x * 0.170 + at(-0.030, 0.0, -0.010), 70.0);
     b.bolt("frame upper stay ~", "rear wheel casting", rear + x * 0.170 + at(-0.030, 0.0, 0.014), 70.0);
 }
@@ -150,8 +149,8 @@ fn front_end(b: &mut Bench, front: Vec3) {
     // blade mirrors hung under the bar ends
     let stalk = perch + Vec3::Y * 0.016;
     let c = stalk + at(-0.030, 0.062, 0.096);
-    b.rides("bar mirror ~", Mesh::sweep(&path(&[stalk, stalk + at(-0.020, 0.020, 0.050), c], 0.005), &ellipse(0.0045, 0.0085, 14), true, false, |_| x, |_| 1.0).with(&pod(&[[-0.010, 0.0, 0.0, 0.040, 0.010, 0.010, 2.2], [-0.004, 0.0, 0.0, 0.066, 0.020, 0.020, 2.6], [0.006, 0.0, 0.0, 0.070, 0.022, 0.022, 2.8], [0.008, 0.0, 0.0, 0.066, 0.020, 0.020, 2.8]], 10, 56).moved(c + x * 0.030)), Finish::Chrome, 0.35, "handlebar ~");
-    b.rides("bar mirror glass ~", boxed(c + x * 0.030 + at(0.0092, 0.0, 0.0), [0.060, 0.016, 0.0010], 0.0008), Finish::Mirror, 0.04, "handlebar ~");
+    b.rides("bar mirror ~", Mesh::sweep(&path(&[stalk, stalk + at(-0.020, 0.020, 0.050), c], 0.005), &ellipse(0.0045, 0.0085, 14), true, false, |_| x, |_| 1.0).with(&column(c + x * 0.030 - at(0.012, 0.0, 0.0), at(1.0, 0.0, 0.0), x, &[[0.0, 0.0], [0.0, 0.40], [0.004, 0.75], [0.014, 1.0], [0.020, 0.97], [0.020, 0.0]], [0.0, 0.0, 2.6], [0.056, 0.019, 2.8])), Finish::Chrome, 0.35, "handlebar ~");
+    b.rides("bar mirror glass ~", boxed(c + x * 0.030 + at(0.0092, 0.0, 0.0), [0.046, 0.013, 0.0010], 0.0008), Finish::Mirror, 0.04, "handlebar ~");
     b.rides("bar hoses", cable(&[foot - along * 0.046, foot - along * 0.100 + at(0.0, 0.0, 0.004), g(0.100, 0.040, 0.030), HEAD.leg(0.880, 0.070), HEAD.leg(0.760, 0.150), at(0.190, 0.158, 0.560), at(0.130, 0.105, 0.440)], 0.0040).with(&cable(&[(foot - along * 0.046) * Vec3::new(-1.0, 1.0, 1.0), g(-0.200, 0.070, 0.070), g(-0.070, 0.020, 0.040), at(0.660, -0.050, 0.850), at(0.780, -0.080, 0.740), at(0.840, -0.140, 0.680)], 0.0040)), Finish::Steel, 0.3, "handlebar middle");
     let lamp = at(0.392, 0.0, 0.812);
     headlamp(b, lamp, at(-1.0, 0.0, -0.05).normalize(), 0.0720, Finish::Chrome, "stem lower yoke");
@@ -167,7 +166,7 @@ fn engine(b: &mut Bench) {
     let c = at(CRANK[0], 0.0, CRANK[1]);
     let round = |r: f32, k: f32| -> Vec<[f32; 2]> { (0..20).map(|i| { let a = (-28.0 + 236.0 * i as f32 / 19.0).to_radians(); [CRANK[0] + r * a.cos(), CRANK[1] - r * 0.92 * a.sin()] }).chain([[CRANK[0] - 0.118 * k, CRANK[1] + 0.112 * k], [CRANK[0], CRANK[1] + 0.128 * k], [CRANK[0] + 0.118 * k, CRANK[1] + 0.112 * k]]).collect() };
     b.lump("engine crankcase", casting(&round(0.150, 1.0), -0.074, 0.074, 0.020, 0.004), Finish::Alloy, 44.0, g);
-    b.inner("engine case ribs", (0..9).fold(Mesh::default(), |m, i| { let a = (200.0 + 17.5 * i as f32).to_radians(); let d = Vec3::new(0.0, a.sin(), a.cos()); m.with(&Mesh::sweep(&[c + d * 0.070, c + d * 0.146], &ellipse(0.0790, 0.0036, 24), true, false, |_| x, |_| 1.0)) }), Finish::Alloy, 1.5, g);
+    b.inner("engine case ribs", (0..9).fold(Mesh::default(), |m, i| { let a = (200.0 + 17.5 * i as f32).to_radians(); let d = Vec3::new(0.0, a.sin(), a.cos()); m.with(&Mesh::sweep(&[c + d * 0.070, c + d * 0.146], &ellipse(0.0036, 0.0790, 24), true, false, |_| x, |_| 1.0)) }), Finish::Alloy, 1.5, g);
     b.lump("engine cam cover", casting(&[[0.868, 0.300], [0.872, 0.372], [0.910, 0.418], [0.985, 0.440], [1.060, 0.418], [1.098, 0.372], [1.102, 0.300], [1.062, 0.236], [0.985, 0.212], [0.908, 0.236]], -0.070, -0.108, 0.014, 0.006), Finish::Chrome, 4.0, g);
     let ring: Vec<Vec3> = (0..10).map(|i| { let (s, k) = (i as f32 / 10.0 * TAU).sin_cos(); at(0.985 + 0.104 * k, -0.110, 0.327 + 0.098 * s) }).collect();
     b.inner("engine cover screws", hexes(&ring, -x, 0.0042), Finish::Gold, 0.1, g);
@@ -358,8 +357,8 @@ fn drive(b: &mut Bench, rear: Vec3) {
     let edge = hull(0.0);
     let m = edge.len();
     let l: Vec<Vec3> = (0..=m).map(|i| at(edge[i % m][0], y, edge[i % m][1])).collect();
-    cover.add(&Mesh::sweep(&path(&l, 0.006), &ellipse(0.0060, 0.0200, 22), true, false, |_| Vec3::X, |_| 1.0));
-    let bow = |keys: &[[f32; 2]], w: f32| Mesh::sweep(&path(&keys.iter().map(|p| at(p[0], y + 0.001, p[1])).collect::<Vec<_>>(), 0.005), &ellipse(0.0055, w * 1.9, 20), true, false, |_| Vec3::X, |t| 1.0 - 0.45 * (t * PI).sin());
+    cover.add(&Mesh::sweep(&path(&l, 0.006), &ellipse(0.0130, 0.0065, 22), true, false, |_| Vec3::X, |_| 1.0));
+    let bow = |keys: &[[f32; 2]], w: f32| Mesh::sweep(&path(&keys.iter().map(|p| at(p[0], y + 0.001, p[1])).collect::<Vec<_>>(), 0.005), &ellipse(w * 1.25, 0.0055, 20), true, false, |_| Vec3::X, |t| 1.0 - 0.45 * (t * PI).sin());
     cover.add(&bow(&[[0.918, 0.345], [1.000, 0.362], [1.090, 0.330], [1.180, 0.262], [1.250, 0.258]], 0.0130));
     cover.add(&bow(&[[0.960, 0.253], [1.010, 0.300], [1.090, 0.370], [1.170, 0.424], [1.240, 0.442]], 0.0130));
     cover.add(&bow(&[[1.205, 0.310], [1.262, 0.332], [1.312, 0.352], [1.370, 0.372], [1.420, 0.390]], 0.0120));
@@ -378,7 +377,7 @@ fn drive(b: &mut Bench, rear: Vec3) {
     let arms = (0..5).fold(turned(rear + x * (CHAIN + 0.052), -x, &[[0.0, 0.0], [0.0, 0.050], [0.044, 0.044], [0.050, 0.0]], 48), |m, i| { let (s, c) = (i as f32 / 5.0 * TAU).sin_cos(); m.with(&rod(rear + Vec3::new(CHAIN + 0.018, 0.034 * c, 0.034 * s), rear + Vec3::new(CHAIN + 0.006, 0.097 * c, 0.097 * s), 0.0085)) });
     b.inner("rear sprocket carrier", arms, Finish::Chrome, 0.8, "rear wheel");
     b.inner("chain", chain(&[[BASE, rear.y, pitch_r(48, PITCH)], [1.345, 0.336, pitch_r(24, PITCH)]], CHAIN, PITCH, 0.0110), Finish::Gold, 2.8, "rear wheel");
-    calliper(b, "rear calliper", rear + x * CHAIN + at(0.086, 0.0, 0.058), at(0.086, 0.0, 0.058), 0.042, 2, Finish::Chrome, "rear axle plates right");
+    calliper(b, "rear calliper", rear + x * CHAIN + at(0.086, 0.0, 0.058), at(0.086, 0.0, 0.058), 0.042, 2, Finish::Chrome, "frame upper stay right");
 }
 
 fn exhaust(b: &mut Bench) {
@@ -473,14 +472,14 @@ fn bodywork(b: &mut Bench, front: Vec3, rear: Vec3) {
     let lift = |o: f32| skin.clone().map(move |p| p + x * (o * p.x.signum()));
     b.rides("rear mudguard flames", lift(0.0018).keep(move |p| fly(p, 0.0).clamp(-0.01, 0.01)), Finish::Second, 0.05, "rear mudguard");
     b.rides("rear mudguard flame lines", lift(0.0023).keep(move |p| fly(p, 0.0022).max(-fly(p, 0.0)).clamp(-0.01, 0.01)), Finish::Gold, 0.02, "rear mudguard");
-    b.rides("rear mudguard struts ~", Mesh::sweep(&path(&[at(1.960, 0.196, 0.390), at(2.010, 0.186, 0.520), at(2.050, 0.176, 0.625)], 0.006), &ellipse(0.0050, 0.0130, 16), true, false, |_| x, |t| 1.2 - 0.3 * t), Finish::Chrome, 0.6, "frame upper stay ~");
+    b.rides("rear mudguard struts ~", Mesh::sweep(&path(&[at(1.960, 0.196, 0.390), at(2.010, 0.186, 0.520), at(2.050, 0.176, 0.625)], 0.006), &ellipse(0.0130, 0.0050, 16), true, false, |_| x, |t| 1.2 - 0.3 * t), Finish::Chrome, 0.6, "frame upper stay ~");
     // tail lamp let into the edge of the guard, plate on the left axle
     let (s, c) = 150.0f32.to_radians().sin_cos();
     let tail = rear + Vec3::new(0.0, 0.384 * s, 0.384 * c);
     let out = Vec3::new(0.0, s, c);
     b.rides("tail lamp", turned(tail, out, &[[-0.010, 0.0], [-0.010, 0.036], [0.008, 0.035], [0.014, 0.030], [0.014, 0.026]], 44), Finish::Chrome, 0.2, "rear mudguard");
     b.rides("tail lamp lens", turned(tail, out, &[[0.011, 0.028], [0.018, 0.022], [0.022, 0.012], [0.023, 0.0]], 40), Finish::RedLens, 0.05, "rear mudguard");
-    b.rides("number plate", boxed(at(2.190, 0.232, 0.330), [0.0020, 0.052, 0.088], 0.0015).with(&Mesh::sweep(&path(&[at(2.080, 0.214, 0.336), at(2.110, 0.228, 0.334), at(2.140, 0.229, 0.332)], 0.004), &ellipse(0.0040, 0.014, 14), true, false, |_| x, |_| 1.0)), Finish::Black, 0.5, "rear axle plates left");
+    b.rides("number plate", boxed(at(2.190, 0.232, 0.330), [0.0020, 0.052, 0.088], 0.0015).with(&Mesh::sweep(&path(&[at(2.080, 0.214, 0.336), at(2.110, 0.228, 0.334), at(2.140, 0.229, 0.332)], 0.004), &ellipse(0.0040, 0.014, 14), true, false, |_| x, |_| 1.0)), Finish::Black, 0.5, "frame upper stay left");
     let f = Guard { hub: front, from: 48.0, to: 196.0, rows: &[[48.0, 0.360, 0.052, 0.326], [70.0, 0.363, 0.067, 0.305], [110.0, 0.364, 0.070, 0.292], [150.0, 0.366, 0.070, 0.292], [180.0, 0.370, 0.066, 0.305], [196.0, 0.380, 0.052, 0.335]], crown: 0.032 };
     b.sheet("front mudguard", f.mesh().thick(0.0016), Finish::Paint, 1.6, 2.8, &steel);
     b.rides("front mudguard line", f.strip(0.0420, 0.0465, 0.0024), Finish::Gold, 0.02, "front mudguard");

@@ -120,7 +120,7 @@ fn leaf_fork(b: &mut Bench, front: Vec3) {
     for i in 0..9 {
         let end = 1.0 - 0.092 * i as f32;
         let line: Vec<Vec3> = (0..=24).map(|j| leaf(end * j as f32 / 24.0 - 0.10) - Vec3::Y * (0.0047 * i as f32)).collect();
-        let m = Mesh::sweep(&line, &ellipse(0.0210, 0.0024, 16), true, false, |_| x, |_| 1.0);
+        let m = Mesh::sweep(&line, &ellipse(0.0024, 0.0210, 16), true, false, |_| x, |_| 1.0);
         b.rides(&format!("fork leaf {i}"), m, if i == 0 { Finish::Chrome } else { Finish::Steel }, 0.35, "fork brace");
     }
     let clip = |k: f32, deep: f32| boxed(leaf(k) - Vec3::Y * deep, [0.0255, 0.004 + deep, 0.0075], 0.003);
@@ -134,7 +134,7 @@ fn leaf_fork(b: &mut Bench, front: Vec3) {
     b.rides("fork rod ~", turned(foot, d, &[[-0.014, 0.0], [-0.012, 0.012], [0.012, 0.012], [0.016, 0.0075], [0.10 * l, 0.0070], [0.5 * l, 0.0085], [0.9 * l, 0.0070], [l - 0.016, 0.0075], [l - 0.012, 0.013], [l + 0.012, 0.013], [l + 0.016, 0.0]], 24).with(&hex(head + x * 0.004, x, 0.0085)).with(&hex(foot + x * 0.008, x, 0.0085)), Finish::Chrome, 0.6, "fork leg ~");
     // the rocker, with the axle in its tail
     let back = front + x * 0.100;
-    let rock = Mesh::sweep(&path(&[pivot + at(-0.018, 0.0, 0.004), pivot, back.lerp(pivot, 0.5) - Vec3::Y * 0.004, back, back + at(0.022, 0.0, -0.004)], 0.006), &ellipse(0.0080, 0.0230, 22), true, false, |_| x, |t| 0.80 + 0.35 * t).with(&turned(pivot - x * 0.012, x, &[[0.0, 0.0], [0.0, 0.021], [0.024, 0.021], [0.026, 0.017], [0.026, 0.0]], 32)).with(&turned(back - x * 0.012, x, &[[0.0, 0.0], [0.0, 0.027], [0.022, 0.027], [0.024, 0.022], [0.024, 0.0]], 32));
+    let rock = Mesh::sweep(&path(&[pivot + at(-0.018, 0.0, 0.004), pivot, back.lerp(pivot, 0.5) - Vec3::Y * 0.004, back, back + at(0.022, 0.0, -0.004)], 0.006), &ellipse(0.0230, 0.0080, 22), true, false, |_| x, |t| 0.80 + 0.35 * t).with(&turned(pivot - x * 0.012, x, &[[0.0, 0.0], [0.0, 0.021], [0.024, 0.021], [0.026, 0.017], [0.026, 0.0]], 32)).with(&turned(back - x * 0.012, x, &[[0.0, 0.0], [0.0, 0.027], [0.022, 0.027], [0.024, 0.022], [0.024, 0.0]], 32));
     b.rides("fork rocker ~", rock.with(&hex(pivot + x * 0.014, x, 0.0095)), Finish::Black, 0.9, "fork leg ~");
     b.bolt("fork leg ~", "front wheel hub", front + x * 0.085 + at(-0.055, 0.0, 0.020), 55.0);
 }
@@ -175,7 +175,7 @@ fn controls(b: &mut Bench, front: Vec3) {
 
 /// A thin strip of hide.
 fn strap(keys: &[Vec3], half: f32, thick: f32) -> Mesh {
-    Mesh::sweep(&path(keys, 0.010), &ellipse(thick, half, 8), true, false, |_| Vec3::X, |_| 1.0)
+    Mesh::sweep(&path(keys, 0.010), &ellipse(half, thick, 8), true, false, |_| Vec3::X, |_| 1.0)
 }
 
 fn guards(b: &mut Bench, front: Vec3, rear: Vec3) {
