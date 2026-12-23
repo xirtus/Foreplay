@@ -4,6 +4,7 @@ use crate::coat::Skin;
 use crate::horse_coat::Paint;
 use crate::plan::{Flesh, Gait, Limb, Lock, Plan, bone, dice};
 use bevy_math::{Vec3, vec3};
+use foreplay_eyes::AnimalEye;
 
 /// A leg from the elbow or stifle down: x, y, z, radius, and how wide it is
 /// for its depth. The knee or hock is point 3 to 4, the fetlock point 8.
@@ -523,8 +524,12 @@ impl Plan {
             legs,
             hip: 1.215,
             mouth: vec3(0.0, 1.398, 1.395),
-            eyes: [vec3(0.0725, 1.742, 1.196), vec3(-0.0725, 1.742, 1.196)],
-            eye_radius: 0.0235,
+            eyes: [vec3(0.0670, 1.742, 1.194), vec3(-0.0670, 1.742, 1.194)],
+            eye_radius: 0.0215,
+            sight: AnimalEye::Horse,
+            gaze: vec3(0.90, 0.04, 0.43),
+            lean: 0.6,
+            ribs: 18,
             antlers: Vec::new(),
             locks,
             ear: 0.150,
@@ -586,6 +591,7 @@ impl Plan {
             ],
             skin: Skin::horse(seed, paint),
         };
+        plan.sockets();
         plan.scale(0.96 + 0.09 * dice(seed, 3));
         plan
     }

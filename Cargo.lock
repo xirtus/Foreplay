@@ -2046,6 +2046,7 @@ name = "foreplay-fauna"
 version = "1.1.0"
 dependencies = [
  "bevy_math",
+ "foreplay-eyes",
  "image",
 ]
 

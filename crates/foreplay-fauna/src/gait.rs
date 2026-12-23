@@ -66,6 +66,9 @@ struct Foot {
     roll: f32,
     /// How far the knee is folded, front legs.
     fold: f32,
+    /// How hard its leg pushes, and how hard it swings.
+    hold: f32,
+    swing: f32,
 }
 
 /// One moving animal.
@@ -101,6 +104,19 @@ pub struct Pose {
     pub joints: Vec<(Quat, Vec3)>,
     /// How far the end of a loose lock is blown from where it would hang.
     pub stream: Vec3,
+    /// How hard the muscles work.
+    pub effort: Effort,
+}
+
+/// How hard an animal works, 0 slack to 1 all it has.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Effort {
+    /// The muscles that carry it and push it on, by leg.
+    pub hold: [f32; 4],
+    /// The muscles that bring the leg forward, by leg.
+    pub swing: [f32; 4],
+    pub back: f32,
+    pub neck: f32,
 }
 
 fn ease(t: f32) -> f32 {
@@ -130,6 +146,8 @@ impl Walker {
                 air: None,
                 roll: 0.0,
                 fold: 0.0,
+                hold: 0.2,
+                swing: 0.0,
             }
         });
         let mut plan = plan.clone();
@@ -209,7 +227,7 @@ impl Walker {
         } as f32;
         let rate = self.speed / self.stride();
         self.gait += (gait - self.gait).clamp(-1.6 * rate * dt, 1.6 * rate * dt);
-        let moving = self.speed > 0.08;
+        let moving = self.speed > 0.094 * h;
         if moving {
             self.phase = (self.phase + rate * dt).fract();
         }
@@ -279,7 +297,7 @@ impl Walker {
                 let left = f.air.map_or(0.0, |s| (1.0 - s) * (1.0 - duty) / rate);
                 land = under(self.speed * (left + 0.5 * duty / rate));
             } else if let Some(s) = f.air {
-                f.air = Some(s + dt / 0.34).filter(|&s| s < 1.0);
+                f.air = Some(s + dt / (0.37 * h.sqrt())).filter(|&s| s < 1.0);
             } else if free && f.toe.distance(land) > 0.05 * h {
                 // Standing badly: put one foot right at a time.
                 f.air = Some(0.0);
@@ -321,6 +339,15 @@ impl Walker {
                     f.fold = toward(f.fold, 0.0, 30.0, dt);
                 }
             }
+            // Faster means more weight on each foot for less time.
+            let hard = 0.35 + 0.65 * (self.gait / 2.0).min(1.0);
+            let (hold, swing) = match f.air {
+                None if moving => ((PI * (part / duty).min(1.0)).sin() * hard + 0.1, 0.0),
+                None => (0.2, 0.0),
+                Some(s) => (0.0, (PI * s.min(1.0)).sin() * hard),
+            };
+            f.hold = toward(f.hold, hold, 22.0, dt);
+            f.swing = toward(f.swing, swing, 22.0, dt);
             self.feet[i] = f;
         }
     }
@@ -343,7 +370,7 @@ impl Walker {
                 for _ in 0..14 {
                     let r = 0.5 * (lo + hi);
                     let m = self.mouth(self.reach(r));
-                    if m.y > ground(vec2(m.x, m.z)) + 0.012 {
+                    if m.y > ground(vec2(m.x, m.z)) + 0.014 * self.plan.hip {
                         lo = r
                     } else {
                         hi = r
@@ -353,13 +380,13 @@ impl Walker {
             }
             Head::Look(p) => {
                 let d = Quat::from_rotation_y(-self.yaw) * (p - self.at)
-                    - vec3(0.0, self.plan.hip * 1.4, 0.4);
+                    - vec3(0.0, 1.4, 0.47) * self.plan.hip;
                 let side = d.x.atan2(d.z).clamp(-2.0, 2.0);
                 let up = (d.y / d.length().max(0.1)).asin().clamp(-0.7, 0.6);
                 [-0.06, -0.05, 0.06 - up, side]
             }
         };
-        let quick = 5.5 + 7.0 * want.alarm;
+        let quick = (5.5 + 7.0 * want.alarm) / (self.plan.hip / 0.85).sqrt();
         for ((x, v), to) in self.neck.iter_mut().zip(to) {
             // A spring that never swings past.
             let a = quick * quick * (to - *x) - 2.0 * quick * *v;
@@ -496,6 +523,12 @@ impl Walker {
         Pose {
             joints: pose,
             stream: self.stream.0,
+            effort: Effort {
+                hold: self.feet.map(|f| f.hold.min(1.0)),
+                swing: self.feet.map(|f| f.swing.min(1.0)),
+                back: 0.12 + 0.6 * self.between(|g| g.rush),
+                neck: 0.15 + 0.3 * self.between(|g| g.rush) + 0.3 * self.alarm,
+            },
         }
     }
 

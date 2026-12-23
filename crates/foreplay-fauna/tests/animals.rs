@@ -1,5 +1,5 @@
 use bevy_math::{Vec2, Vec3};
-use foreplay_fauna::{Body, Head, Intent, Plan, Walker, bone};
+use foreplay_fauna::{Body, Effort, Head, Intent, Plan, Pose, Walker, bone};
 use std::collections::HashMap;
 
 fn hills(p: Vec2) -> f32 {
@@ -143,4 +143,77 @@ fn closed(mut plan: Plan) {
         }
     }
     assert!(edges.values().all(|&n| n == 0), "the skin has a hole");
+}
+
+#[test]
+fn a_standing_animal_looks_the_way_it_was_grown() {
+    // Muscles at their resting length, with nothing to do, leave the skin alone.
+    let plan = Plan::horse(6);
+    let body = plan.grow(0.03);
+    let pose = Pose {
+        joints: body
+            .rest
+            .iter()
+            .map(|&p| (bevy_math::Quat::IDENTITY, p))
+            .collect(),
+        stream: Vec3::ZERO,
+        effort: Effort::default(),
+    };
+    for (v, p) in body.vertices.iter().zip(body.posed(&pose)) {
+        assert!(v.pos.distance(p.0) < 1e-3, "{} moved to {}", v.pos, p.0);
+    }
+}
+
+#[test]
+fn muscles_work_when_it_runs() {
+    for plan in [Plan::deer(7), Plan::horse(7)] {
+        let body = plan.grow(0.04);
+        assert!(body.muscles.len() >= 80);
+        let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
+        for _ in 0..2000 {
+            w.step(0.004, &Intent::go(9.0), |_| 0.0);
+        }
+        let (mut thin, mut thick) = (f32::MAX, 0.0f32);
+        for _ in 0..200 {
+            w.step(0.004, &Intent::go(9.0), |_| 0.0);
+            let pose = w.pose();
+            for m in &body.muscles {
+                let s = m.state(&body.rest, &pose);
+                assert!((0.0..=1.0).contains(&s.effort));
+                if m.name == "semitendinosus" {
+                    (thin, thick) = (thin.min(s.thickness), thick.max(s.thickness));
+                }
+            }
+        }
+        assert!(
+            thick > thin * 1.15,
+            "the {}'s thigh only went from {thin} to {thick}",
+            plan.name
+        );
+    }
+}
+
+#[test]
+fn the_skeleton_lies_inside_the_skin() {
+    for plan in [Plan::deer(8), Plan::horse(8)] {
+        let bones = plan.skeleton(0.012);
+        let far = |p: Vec3| {
+            let near = |f: &foreplay_fauna::Flesh| {
+                let ab = f.b - f.a;
+                let t = ((p - f.a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                p.distance(f.a + ab * t) - f.ra.max(f.rb) * f.wide.max(1.0)
+            };
+            plan.flesh.iter().map(near).fold(f32::MAX, f32::min)
+        };
+        for v in &bones.vertices {
+            let out = far(v.pos);
+            assert!(
+                out < 0.03 * plan.hip,
+                "bone {} of the {} sticks out {out} m at {}",
+                v.bones[0],
+                plan.name,
+                v.pos
+            );
+        }
+    }
 }

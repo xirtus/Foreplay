@@ -2,6 +2,7 @@
 
 use crate::coat::Skin;
 use bevy_math::{Vec3, vec3};
+use foreplay_eyes::AnimalEye;
 
 /// One bone, from joint to joint, standing at rest.
 #[derive(Clone, Copy, Debug)]
@@ -66,6 +67,15 @@ pub struct Plan {
     pub mouth: Vec3,
     pub eyes: [Vec3; 2],
     pub eye_radius: f32,
+    /// Whose eyes they are: iris, pupil and white.
+    pub sight: AnimalEye,
+    /// Which way the left eye looks.
+    pub gaze: Vec3,
+    /// How clearly the muscles show through at rest: 1 a fit thoroughbred, 0 a
+    /// round mouse.
+    pub lean: f32,
+    /// Pairs of ribs.
+    pub ribs: u8,
     /// Antlers, as branches: points and radii.
     pub antlers: Vec<Vec<(Vec3, f32)>>,
     /// Mane, tail and forelock.
@@ -223,6 +233,26 @@ impl Plan {
         self.mouth *= k;
         self.hip *= k;
         self.skin.size *= k;
+    }
+
+    /// Which way the eye on this side looks, 1 left, -1 right.
+    pub(crate) fn look_way(&self, side: f32) -> Vec3 {
+        vec3(self.gaze.x * side, self.gaze.y, self.gaze.z).normalize()
+    }
+
+    /// Flesh round the eyeballs, for the lids to lie on.
+    pub(crate) fn sockets(&mut self) {
+        for eye in self.eyes {
+            self.flesh.push(Flesh {
+                bone: bone::HEAD,
+                a: eye,
+                b: eye,
+                ra: self.eye_radius * 1.05,
+                rb: self.eye_radius * 1.05,
+                wide: 1.0,
+                soft: self.eye_radius * 0.7,
+            });
+        }
     }
 
     /// How high it stands at the shoulder.

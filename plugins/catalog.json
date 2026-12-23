@@ -791,7 +791,7 @@
     "id": "fauna",
     "name": "Fauna: animals grown from measurements",
     "category": "character",
-    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, looks about, and shows alarm with ears and tail. White-tailed deer, and riding horses in five colours that also canter, with mane and tail that stream.",
+    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, looks about, and shows alarm with ears and tail. Under the skin are a skeleton and 41 named muscles a side that thicken and tense as it moves, by Genny's rules, and it looks at you with our own eyes. White-tailed deer, and riding horses in five colours that also canter, with mane and tail that stream.",
     "status": "experimental",
     "crate": "foreplay-fauna",
     "paths": [
@@ -802,7 +802,9 @@
       "Body",
       "Walker",
       "Intent",
-      "Paint"
+      "Paint",
+      "Muscle",
+      "Eyeball"
     ],
     "used_by": [],
     "controls": {},

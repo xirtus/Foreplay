@@ -184,16 +184,9 @@ impl Skin {
             let velvet = smooth(0.44, 0.52, t + w * 0.012);
             blend(&mut c, BARE.lerp(paint.body * 0.5, 0.3), velvet * 0.85);
             hair *= 1.0 - 0.6 * velvet;
-            let eye = vec3(q.x.abs(), q.y, q.z) - vec3(0.0725, 1.742, 1.196);
+            let eye = vec3(q.x.abs(), q.y, q.z) - vec3(0.0640, 1.742, 1.193);
             let d = eye.length();
             blend(&mut c, BARE, smooth(0.040, 0.028, d + w * 0.004) * 0.85);
-            if d < 0.0262 {
-                return Spot {
-                    colour: BARE * 0.5,
-                    hair: 0.0,
-                    rough: 0.3,
-                };
-            }
             // Star, stripe or blaze.
             let [wide, long] = paint.blaze;
             if wide > 0.0 {
