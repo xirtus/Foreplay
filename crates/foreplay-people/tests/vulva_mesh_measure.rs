@@ -63,11 +63,13 @@ fn built_from(person: &mut Person) -> Built {
         .indices
         .chunks_exact(3)
         .filter(|t| t.iter().all(|&i| i as usize >= layer_base))
-        .map(|t| [
-            t[0] - layer_base as u32,
-            t[1] - layer_base as u32,
-            t[2] - layer_base as u32,
-        ])
+        .map(|t| {
+            [
+                t[0] - layer_base as u32,
+                t[1] - layer_base as u32,
+                t[2] - layer_base as u32,
+            ]
+        })
         .collect();
     let mesh_tri: Vec<[u32; 3]> = on
         .indices
@@ -1630,115 +1632,162 @@ fn pending_global_row_max_is_the_midline() {
     );
 }
 
-/// Front-view double-hit area + back-facing share in the clit window, on the
-/// height-field grid only (the throat/collar detail is excluded, as in vr14).
-fn overhang_metrics(g: &Built) -> (f32, f32, usize) {
-    let grid = &g.layer_pos[..NX * NY];
+/// World-space front-view overlap + absolute back-facing area in the clit
+/// window (grid triangles only, as in vr14).
+///
+/// vr14 reference (Vicky): 18.88 mm² front-ray double hits (second surface
+/// < 6 mm behind the first, 0.12 mm pitch) in the clit window, and 33.1 % of
+/// its Clitoris group back-facing. The old gate's ">= 20 % of the window's
+/// triangles" is impossible to satisfy for a small hood now that the dense
+/// bed + registered PCHIP make the same window 5748 grid tris instead of
+/// vr14's 1665. It is replaced with ABSOLUTE projected areas:
+///   * >= 8 mm² double-hit overlap (vr14 18.88; the accepted 8-10 band),
+///   * >= 1 mm² projected back-facing patch (a real underside, both sides of
+///     the fold; reference back fraction 33.1 %).
+/// Sampling is regular in world space at 0.12 mm pitch (the vr14 pitch); the
+/// old metric multiplied a cell count by the pre-remap dx*dy, which broke
+/// after the PCHIP remap compressed the rows.
+struct OverhangMetrics {
+    double_mm2: f32,
+    back_mm2: f32,
+    window_mm2: f32,
+    window_grid_tris: usize,
+    back_grid_tris: usize,
+    double_samples: usize,
+    pitch: f32,
+}
+
+fn overhang_metrics(g: &Built) -> OverhangMetrics {
     let tri_grid: Vec<[u32; 3]> = g
         .layer_tri
         .iter()
         .copied()
         .filter(|t| t.iter().all(|&v| (v as usize) < NX * NY))
         .collect();
-    let dx = (grid[1][0] - grid[0][0]).abs();
-    let dy = (grid[NX][1] - grid[0][1]).abs();
     let yc = g.y_pubis - 0.0007 * g.h;
-    let mut cells = 0usize;
-    // Sample at height-field CELL CENTRES: sampling on grid vertices lands on
-    // shared triangle edges and double-counts incident triangles (a false
-    // 880 mm2 double-hit). A cell centre is unambiguous for a height field.
-    for j in 4..NY - 5 {
-        let ym = 0.5 * (grid[j * NX + 60][1] + grid[(j + 1) * NX + 60][1]);
-        if (ym - yc).abs() > 0.012 * g.h {
-            continue;
-        }
-        for i in 4..NX - 5 {
-            // Off-centre weights too: the cell centre lies exactly on the
-            // quad diagonal and hits both triangles (a false double hit).
-            let wx = 0.31;
-            let wy = 0.37;
-            let q = [
-                grid[j * NX + i][0] + wx * (grid[j * NX + i + 1][0] - grid[j * NX + i][0]),
-                grid[j * NX + i][1] + wy * (grid[(j + 1) * NX + i][1] - grid[j * NX + i][1]),
-                0.0,
-            ];
-            if q[0].abs() > 0.007 * g.h {
-                continue;
-            }
-            let mut hits = 0usize;
-            for t in &tri_grid {
-                let a = g.layer_pos[t[0] as usize];
-                let b = g.layer_pos[t[1] as usize];
-                let c = g.layer_pos[t[2] as usize];
-                let d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
-                if d.abs() < 1e-18 {
-                    continue;
-                }
-                let u = ((b[1] - c[1]) * (q[0] - c[0]) + (c[0] - b[0]) * (q[1] - c[1])) / d;
-                let v = ((c[1] - a[1]) * (q[0] - c[0]) + (a[0] - c[0]) * (q[1] - c[1])) / d;
-                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
-                    hits += 1;
-                }
-            }
-            if hits >= 2 {
-                cells += 1;
-            }
-        }
-    }
-    let mut window_tris = 0usize;
-    let mut back = 0usize;
+    let xr = 0.007 * g.h;
+    let yr = 0.012 * g.h;
+    let mut window_grid_tris = 0usize;
+    let mut back_grid_tris = 0usize;
+    let mut window_area2 = 0f32; // twice the projected XY area
+    let mut back_area2 = 0f32;
     for t in &tri_grid {
         let a = g.layer_pos[t[0] as usize];
         let b = g.layer_pos[t[1] as usize];
         let c = g.layer_pos[t[2] as usize];
-        if a[0].abs() > 0.007 * g.h && b[0].abs() > 0.007 * g.h && c[0].abs() > 0.007 * g.h {
-            continue;
-        }
+        let cx = (a[0] + b[0] + c[0]) / 3.0;
         let cy = (a[1] + b[1] + c[1]) / 3.0;
-        if (cy - yc).abs() > 0.012 * g.h {
+        if cx.abs() > xr || (cy - yc).abs() > yr {
             continue;
         }
-        window_tris += 1;
+        window_grid_tris += 1;
         let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let nz = u[0] * v[1] - u[1] * v[0];
+        let nz = u[0] * v[1] - u[1] * v[0]; // 2 * signed projected XY area
+        window_area2 += nz.abs();
         if nz < 0.0 {
-            back += 1;
+            back_grid_tris += 1;
+            back_area2 += nz.abs();
         }
     }
-    (
-        cells as f32 * dx * dy * 1e6,
-        back as f32 / window_tris.max(1) as f32,
-        cells,
-    )
+    // Spatial bins of grid-triangle XY boxes, cell 0.5 mm.
+    const CELL: f32 = 0.0005;
+    let mut bins: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+    for (ti, t) in tri_grid.iter().enumerate() {
+        let (mut x0, mut x1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        for &v in t {
+            let q = g.layer_pos[v as usize];
+            x0 = x0.min(q[0]);
+            x1 = x1.max(q[0]);
+            y0 = y0.min(q[1]);
+            y1 = y1.max(q[1]);
+        }
+        if x1 < -xr || x0 > xr || y1 < yc - yr || y0 > yc + yr {
+            continue;
+        }
+        for cx in (x0 / CELL).floor() as i32..=(x1 / CELL).floor() as i32 {
+            for cy in (y0 / CELL).floor() as i32..=(y1 / CELL).floor() as i32 {
+                bins.entry((cx, cy)).or_default().push(ti as u32);
+            }
+        }
+    }
+    let pitch = 0.00012_f32; // vr14 definition
+    let nx = (2.0 * xr / pitch).ceil() as usize;
+    let ny = (2.0 * yr / pitch).ceil() as usize;
+    let mut double_samples = 0usize;
+    for iy in 0..ny {
+        let y = yc - yr + (iy as f32 + 0.5) * pitch;
+        for ix in 0..nx {
+            let x = -xr + (ix as f32 + 0.5) * pitch;
+            let key = ((x / CELL).floor() as i32, (y / CELL).floor() as i32);
+            let mut zs: Vec<f32> = Vec::new();
+            if let Some(list) = bins.get(&key) {
+                for &ti in list {
+                    let t = tri_grid[ti as usize];
+                    let a = g.layer_pos[t[0] as usize];
+                    let b = g.layer_pos[t[1] as usize];
+                    let c = g.layer_pos[t[2] as usize];
+                    let d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+                    if d.abs() < 1e-18 {
+                        continue;
+                    }
+                    let u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / d;
+                    let v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / d;
+                    if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
+                        zs.push(a[2] * (1.0 - u - v) + b[2] * u + c[2] * v);
+                    }
+                }
+            }
+            zs.sort_by(|a, b| b.partial_cmp(a).unwrap());
+            if zs.len() >= 2 {
+                let sep = zs[0] - zs[1];
+                // A separate, real second surface (not two triangles sharing
+                // an edge, which would give separation ~0).
+                if sep > 0.00005 && sep <= 0.006 {
+                    double_samples += 1;
+                }
+            }
+        }
+    }
+    OverhangMetrics {
+        double_mm2: double_samples as f32 * pitch * pitch * 1e6,
+        back_mm2: back_area2 * 0.5 * 1e6,
+        window_mm2: window_area2 * 0.5 * 1e6,
+        window_grid_tris,
+        back_grid_tris,
+        double_samples,
+        pitch,
+    }
 }
 
 #[test]
-#[ignore = "PENDING (vr14 overhang target): 0.43 mm2 double-hit (2 cells), 0.1% back-facing clit grid triangles (need >=8 mm2 and >=20%); 42 detail vertices coincident in xy with the grid seam"]
+#[ignore = "PENDING (vr14 overhang target, absolute areas): double-hit 0.03 mm2 at 0.12 mm pitch (2 samples), projected back-facing 0.04 mm2 (1 of 5602 grid tris) - need >=8 mm2 overlap and >=1 mm2 underside patch (vr14 18.88 mm2; 33.1% back-facing of its 1665-tri window). No hood undercut built yet"]
 fn pending_clitoral_hood_has_an_overhang_and_covers_the_glans() {
     let g = baseline();
-    let (area, frac, cells) = overhang_metrics(g);
-    let mut xy: HashMap<(i64, i64), usize> = HashMap::new();
-    let mut multivalued = 0usize;
-    for q in &g.layer_pos {
-        let n = xy
-            .entry(((q[0] * 1e6).round() as i64, (q[1] * 1e6).round() as i64))
-            .or_insert(0);
-        *n += 1;
-        if *n == 2 {
-            multivalued += 1;
-        }
-    }
+    let m = overhang_metrics(g);
     eprintln!(
-        "overhang: double-hit area {:.2} mm2 ({} cells), back-facing clit-window grid triangles {:.1}%, duplicate (x,y) layer vertices {}",
-        area,
-        cells,
-        frac * 100.0,
-        multivalued
+        "overhang (world-space {:.3} mm pitch, clit window |x|<={:.2} mm, |y-yc|<={:.2} mm): double-hit {:.2} mm2 ({} samples); projected back-facing {:.2} mm2 ({} of {} grid tris, {:.2}% of projected window area {:.2} mm2); target double-hit >=8 mm2 (vr14 18.88), back-facing patch >=1 mm2",
+        m.pitch * 1000.0,
+        0.007 * g.h * 1000.0,
+        0.012 * g.h * 1000.0,
+        m.double_mm2,
+        m.double_samples,
+        m.back_mm2,
+        m.back_grid_tris,
+        m.window_grid_tris,
+        m.back_mm2 / m.window_mm2.max(1e-9) * 100.0,
+        m.window_mm2
     );
-    assert!(area >= 8.0, "no hood overhang: double-hit area {area} mm2");
-    assert!(frac >= 0.20, "not enough back-facing surface: {frac}%");
-    assert!(multivalued > 0, "layer is a single-valued height field");
+    assert!(
+        m.double_mm2 >= 8.0,
+        "no hood overhang: front double-hit area {:.2} mm2 < 8 mm2 (vr14 18.88)",
+        m.double_mm2
+    );
+    assert!(
+        m.back_mm2 >= 1.0,
+        "no absolute back-facing underside patch: {:.2} mm2 < 1 mm2 (vr14 back fraction 33.1 %)",
+        m.back_mm2
+    );
 }
 
 fn detail_backface_count(g: &Built) -> usize {

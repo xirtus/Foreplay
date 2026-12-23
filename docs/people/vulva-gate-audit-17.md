@@ -1,5 +1,7 @@
 # Vulva gate audit 17 — geometry fix 6df5c02a: shape-coordinate probes
 
+**Registered candidate 63937166 + overhang gate definition fix: see `docs/people/vulva-gate-audit-18.md`.**
+
 **Mode:** ENGINE R&D. **Branch:** `codex/genny-gate-audit-4` from
 `codex/genny-master-merge` @ **6df5c02a** (flat-x recess, row-only z shift,
 aperture ry 0.00037, re-derived canal axis; merged 48afe778).
