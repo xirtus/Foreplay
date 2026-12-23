@@ -780,7 +780,7 @@ impl PelvicAnatomy {
         // so the aperture ellipse fits the sampled grid with a margin. Normal
         // bodies keep the exact pass-12 placement because the ellipse is
         // already inside; only wrapped/moved landmarks shift.
-        let ap_ry0 = 0.001995 * h;
+        let ap_ry0 = VULVA_APERTURE_RY_H * h;
         let ap_cy_now =
             y_pubis + foreplay_anatomy::pelvic_system::FEMALE_CANAL_INTRO_OFFSET_Y * h;
         let min_cy = y_bot + ap_ry0 + 0.0008 * h;

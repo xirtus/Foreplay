@@ -111,3 +111,73 @@ pub(crate) fn rest_height_of(pos: &[[f32; 3]]) -> f32 {
     }
     hi - lo
 }
+
+// ---- anterior recess (vulva-registration slice) ----------------------------
+//
+// With the PCHIP Y map the vulva landmarks sit at the right heights but the
+// anterior skin is too far forward for the height field to land the
+// reference depths: glans z .083 -> target .0704, introitus .0767 -> .0689,
+// fourchette .0754 -> .0648. The anterior skin block is only two vertex rows
+// tall (y_pubis - .00281 h and +.00963 h); a linear z shift between them is
+// the only profile the unchanged topology can carry. The two shift values
+// below are the minimax fit: glans +1.66 mm, introitus -1.77 mm,
+// fourchette +1.70 mm from the reference targets on woman 12 after
+// `rebuild_pelvic`. (A 3-point exact fit would need a third row; the global
+// Basis topology is shared, so no vertex may be added.)
+const FRONT_ROW_A_T: f32 = -0.00281;
+const FRONT_ROW_B_T: f32 = 0.00963;
+const FRONT_SHIFT_A_H: f32 = 0.00576;
+const FRONT_SHIFT_B_H: f32 = 0.00696;
+const FRONT_TAPER_LO_H: f32 = 0.00240;
+const FRONT_TAPER_HI_H: f32 = 0.00361;
+const FRONT_HALF_W_H: f32 = 0.01803;
+
+/// Recede the anterior vulva skin in z: a smooth cosine falloff in x, a
+/// linear (two-row) depth profile in y that is minimax-fitted to the three
+/// registered landmark depths, and smooth tapers to zero below/above the
+/// block. z and y only; topology, weights and the rest of the body stay.
+/// `sex` blends it (0 = woman, 1 = nothing).
+pub fn resurface_front(
+    pos: &mut [[f32; 3]],
+    y_pubis: f32,
+    z_pubis: f32,
+    height: f32,
+    sex: f32,
+) -> usize {
+    let strength = (1.0 - sex).clamp(0.0, 1.0);
+    if strength <= 0.0 {
+        return 0;
+    }
+    let ya = y_pubis + FRONT_ROW_A_T * height;
+    let yb = y_pubis + FRONT_ROW_B_T * height;
+    let da = FRONT_SHIFT_A_H * height;
+    let db = FRONT_SHIFT_B_H * height;
+    let taper_lo = FRONT_TAPER_LO_H * height;
+    let taper_hi = FRONT_TAPER_HI_H * height;
+    let xw = FRONT_HALF_W_H * height;
+    let z_min = z_pubis - 0.03 * height;
+    let mut moved = 0usize;
+    for v in pos.iter_mut() {
+        if v[2] < z_min || v[1] < ya - taper_lo || v[1] > yb + taper_hi {
+            continue;
+        }
+        let u = ((v[1] - ya) / (yb - ya)).clamp(0.0, 1.0);
+        let mut d = da + u * (db - da);
+        if v[1] < ya {
+            d *= ((v[1] - (ya - taper_lo)) / taper_lo).clamp(0.0, 1.0);
+        } else if v[1] > yb {
+            d *= (1.0 - (v[1] - yb) / taper_hi).clamp(0.0, 1.0);
+        }
+        let ax = v[0].abs();
+        if ax >= xw || d <= 0.0 {
+            continue;
+        }
+        let wx = 0.5 * (1.0 + (std::f32::consts::PI * ax / xw).cos());
+        let shift = d * wx * strength;
+        if shift > 1e-7 {
+            v[2] -= shift;
+            moved += 1;
+        }
+    }
+    moved
+}
