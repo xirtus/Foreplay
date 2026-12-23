@@ -48,6 +48,7 @@ const GENNY_ON_RIG: BodyNames<'static> = BodyNames {
     limbs: GENNY.limbs,
     leg: GENNY.leg,
     arm: GENNY.arm,
+    knuckle: GENNY.knuckle,
     sides: GENNY.sides,
 };
 

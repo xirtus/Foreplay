@@ -75,6 +75,9 @@ pub struct BodyNames<'a> {
     pub leg: [&'a str; 5],
     /// Upper arm, forearm, the forearm's second bone, hand: body stems.
     pub arm: [&'a str; 4],
+    /// The middle finger's first bone: a hand in line with its forearm points
+    /// there from the wrist. Empty = the hand rests in line already.
+    pub knuckle: &'a str,
     /// Side suffixes of the body: left, right.
     pub sides: [&'a str; 2],
 }
@@ -111,6 +114,7 @@ pub const GENNY: BodyNames<'static> = BodyNames {
     ],
     leg: ["femur", "tibia", "talus", "toe_phalanx_proximal_3", "calcaneus"],
     arm: ["humerus", "ulna", "radius", "carpal_proximal"],
+    knuckle: "finger_proximal_3",
     sides: [".L", ".R"],
 };
 
@@ -265,6 +269,12 @@ impl BodyDriver {
                     if let Some(l) = links[i].as_mut() {
                         l.align = Quat::from_rotation_arc(line, src.offsets[src_hand].normalize());
                     }
+                }
+                // Bodies are scanned with the hand cocked toward the thumb;
+                // in line with the forearm is where a wrist rests.
+                if let (Some(l), Some(k)) = (links[hand].as_mut(), part(names.knuckle)) {
+                    let palm = (bones[k].head - bones[hand].head).normalize_or(line);
+                    l.align = Quat::from_rotation_arc(palm, src.offsets[src_hand].normalize());
                 }
                 arms.push(BodyArm { upper, fore, twin: part(twin), hand, src_hand });
             }

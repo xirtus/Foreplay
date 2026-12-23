@@ -23,6 +23,7 @@ const CHANGE: f32 = 0.55;
 pub struct Swimming {
     swimmer: Swimmer,
     driver: BodyDriver,
+    adviser: Option<super::learned::Adviser>,
     scale: f32,
     /// Share of each stroke in the pose, and where it is in its loop.
     share: [f32; ALL.len()],
@@ -54,6 +55,7 @@ impl Swimming {
         let scale = super::learned::driver(&swimmer.sk, sk)?.leg_ratio;
         let driver = super::learned::driver(&swimmer.sk.scaled(scale), sk)?;
         Some(Self {
+            adviser: super::learned::Adviser::new(&swimmer.sk),
             swimmer,
             driver,
             scale,
@@ -147,6 +149,9 @@ impl Swimming {
         let m = &mut self.all;
         let rest = sk.bind[HIPS].y;
         self.swimmer.sk.fk(m.root, &m.rot, &mut m.globals);
+        if let Some(i) = &self.adviser {
+            i.advise(&self.swimmer.sk, &mut m.globals);
+        }
         let hips = m.globals.pos[0];
         for p in &mut m.globals.pos {
             *p = (*p - hips) * self.scale;
