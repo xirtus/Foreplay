@@ -319,7 +319,19 @@ impl Walker {
     fn walk(&mut self, dt: f32, rate: f32, moving: bool, ground: &impl Fn(Vec2) -> f32) {
         let h = self.plan.hip;
         let quick = (0.85 / h).max(1.0).sqrt();
-        let duty = self.between(|g| g.duty);
+        let mut duty = self.between(|g| g.duty);
+        if self.plan.paws.is_some() && moving {
+            // No stance is longer than the front legs reach ahead and back.
+            let b = &self.plan.bones;
+            let leg = self.plan.legs[0];
+            let all: f32 = [leg.upper, leg.lower, leg.cannon]
+                .iter()
+                .map(|&k| b[k].head.distance(b[k].tail))
+                .sum();
+            let high = 0.93 * (b[leg.upper].head.y - b[leg.foot].head.y);
+            let far = 0.85 * (all * all - high * high).max(0.0).sqrt();
+            duty = duty.min(2.0 * far * rate / self.speed).max(0.85 * duty);
+        }
         let lift = self.between(|g| g.lift) * h;
         // Faster, it pushes off further over the tip of the hoof.
         let push = 0.55 + 0.45 * self.gait.min(1.0);
@@ -481,7 +493,7 @@ impl Walker {
                 .iter()
                 .map(|&i| b[i].head.distance(b[i].tail))
                 .sum::<f32>()
-                * if leg.sole { 0.95 } else { 0.965 }
+                * if leg.sole { 0.93 } else { 0.965 }
                 + b[last].head.y;
             let out = p.distance(toe) * if leg.front { 0.72 } else { 0.9 };
             let can = f.toe.y + (reach * reach - out * out).max(0.0).sqrt();
@@ -659,8 +671,27 @@ impl Walker {
             cos.clamp(-1.0, 1.0).acos()
         };
         let soft = 0.05;
-        let far = left(to, ease).length() / reach;
+        let mut far = left(to, ease).length() / reach;
         let mut ease = ease;
+        if self.plan.paws.is_some() && !leg.sole {
+            // Above a paw the last bone is short. It bends this far, softly,
+            // and the upper bone folds the leg for the rest.
+            let cos = 0.9f32.cos();
+            let least = (lower.1 * lower.1 + cannon.1 * cannon.1 + 2.0 * lower.1 * cannon.1 * cos)
+                .sqrt()
+                / reach;
+            let give = 0.015;
+            far = least
+                + give
+                    * ((far - least) / give)
+                        .min(30.0)
+                        .exp()
+                        .ln_1p()
+                        .max((far - least) / give);
+            let wide = off(to, far * reach);
+            // Elbows stay behind the line to the paw, knees ahead of it.
+            ease = if leg.front { aim - wide } else { aim + wide };
+        }
         if far > 1.0 - soft {
             let far = 1.0 - soft * (-(far - 1.0 + soft) / soft).exp();
             let wide = off(to, far * reach);
@@ -683,9 +714,10 @@ impl Walker {
         } else if leg.front {
             // It breaks as the hoof leaves the ground and is straight again
             // before it lands, and an animal on its way down is on its knees.
+            let slow = if self.plan.paws.is_some() { 0.4 } else { 0.25 };
             let up = foot
                 .air
-                .map_or(0.0, |s| (s / 0.25).min((1.0 - s) / 0.25).min(1.0));
+                .map_or(0.0, |s| (s / slow).min((1.0 - s) / slow).min(1.0));
             let locked = (1.0 - up * up * (3.0 - 2.0 * up)) * (1.0 - self.down).powi(4);
             ease += (aim - off(to, reach) - ease) * locked;
         }
