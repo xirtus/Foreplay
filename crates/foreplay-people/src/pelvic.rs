@@ -419,6 +419,455 @@ fn cast_front(
     })
 }
 
+// ---------------------------------------------------------------------------
+// Layer occlusion: front-depth xy footprint lookup, whole-triangle mask and
+// exact boundary clipping for rest-space surfaces under the anterior sheet.
+
+/// Front-side depth window (metres): the sheet and anterior bed stay within
+/// ~9 mm of each other; posterior skin sits >20 mm behind.
+const OCCLUSION_DEPTH_WINDOW: f32 = 0.018;
+const OCCLUSION_XBINS: usize = 64;
+/// Subdivision leaf size for exact boundary clipping (metres).
+const CLIP_LEAF: f64 = 0.0025;
+
+/// A partly covered triangle clipped at the sheet footprint boundary.
+#[derive(Clone, Debug)]
+pub struct OcclusionClip {
+    /// Index of the original triangle in the surface's triangle list.
+    pub triangle: u32,
+    /// The visible remainder as barycentric subtriangles `[wa, wb, wc]` on
+    /// the original triangle: positions are `wa*a + wb*b + wc*c`.
+    pub parts: Vec<[[f32; 3]; 3]>,
+}
+
+/// Result of [`PelvicAnatomy::occlusion_mask`].
+#[derive(Clone, Debug, Default)]
+pub struct OcclusionMask {
+    /// Whole triangles hidden under the sheet (indices into `tris`).
+    pub hidden: Vec<u32>,
+    /// Boundary-straddling triangles, clipped to their uncovered remainder.
+    pub clips: Vec<OcclusionClip>,
+}
+
+type P2 = [f64; 2];
+
+/// x-binned front-most-z lookup over the female layer's height-field sheet
+/// (the first `PELVIC_SHEET_VERTS` positions and the triangles wholly
+/// inside them; collar/throat triangles are not coverage).
+struct SheetLookup<'a> {
+    sheet: &'a [[f32; 3]],
+    tris: &'a [[u32; 3]],
+    x0: f32,
+    x1: f32,
+    y0: f32,
+    y1: f32,
+    dx: f32,
+    bins: Vec<Vec<u32>>,
+}
+
+impl<'a> SheetLookup<'a> {
+    fn new(positions: &'a [[f32; 3]], tris: &'a [[u32; 3]]) -> Option<Self> {
+        let n = PELVIC_SHEET_VERTS;
+        if positions.len() < n {
+            return None;
+        }
+        let sheet = &positions[..n];
+        let (mut x0, mut x1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        for q in sheet {
+            x0 = x0.min(q[0]);
+            x1 = x1.max(q[0]);
+            y0 = y0.min(q[1]);
+            y1 = y1.max(q[1]);
+        }
+        if !(x1 > x0 + 1e-6) {
+            return None;
+        }
+        let dx = (x1 - x0) / OCCLUSION_XBINS as f32;
+        let mut bins: Vec<Vec<u32>> = vec![Vec::new(); OCCLUSION_XBINS];
+        for (ti, t) in tris.iter().enumerate() {
+            if t.iter().any(|&v| v as usize >= n) {
+                continue;
+            }
+            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+            for &v in t {
+                lo = lo.min(sheet[v as usize][0]);
+                hi = hi.max(sheet[v as usize][0]);
+            }
+            let i0 = (((lo - x0) / dx).floor() as isize).clamp(0, OCCLUSION_XBINS as isize - 1) as usize;
+            let i1 = (((hi - x0) / dx).floor() as isize).clamp(0, OCCLUSION_XBINS as isize - 1) as usize;
+            for b in i0..=i1 {
+                bins[b].push(ti as u32);
+            }
+        }
+        Some(SheetLookup {
+            sheet,
+            tris,
+            x0,
+            x1,
+            y0,
+            y1,
+            dx,
+            bins,
+        })
+    }
+
+    /// Front-most sheet z over (x, y), or None outside its projection.
+    /// (The hood fold can put two sheet triangles over one xy, so take the
+    /// front-most.)
+    fn z(&self, x: f32, y: f32) -> Option<f32> {
+        if x < self.x0 || x > self.x1 || y < self.y0 || y > self.y1 {
+            return None;
+        }
+        let bx = ((x - self.x0) / self.dx).floor();
+        if bx < 0.0 || bx >= OCCLUSION_XBINS as f32 {
+            return None;
+        }
+        let mut best: Option<f32> = None;
+        for &ti in &self.bins[bx as usize] {
+            let t = self.tris[ti as usize];
+            let a = self.sheet[t[0] as usize];
+            let b = self.sheet[t[1] as usize];
+            let c = self.sheet[t[2] as usize];
+            let den = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            if den.abs() < 1e-20 {
+                continue;
+            }
+            let w1 = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / den;
+            let w2 = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / den;
+            let w0 = 1.0 - w1 - w2;
+            if w0 >= -1e-6 && w1 >= -1e-6 && w2 >= -1e-6 {
+                let z = w0 * a[2] + w1 * b[2] + w2 * c[2];
+                best = Some(best.map_or(z, |bz: f32| bz.max(z)));
+            }
+        }
+        best
+    }
+
+    fn covered(&self, x: f32, y: f32, z: f32) -> bool {
+        match self.z(x, y) {
+            Some(lz) => (lz - z).abs() <= OCCLUSION_DEPTH_WINDOW,
+            None => false,
+        }
+    }
+
+    /// Does any sheet triangle's xy bounding box overlap this box?
+    fn bbox_overlaps(&self, minx: f64, maxx: f64, miny: f64, maxy: f64) -> bool {
+        if maxx < self.x0 as f64 || minx > self.x1 as f64 || maxy < self.y0 as f64 || miny > self.y1 as f64 {
+            return false;
+        }
+        let i0 = (((minx as f32 - self.x0) / self.dx).floor() as isize).clamp(0, OCCLUSION_XBINS as isize - 1) as usize;
+        let i1 = (((maxx as f32 - self.x0) / self.dx).floor() as isize).clamp(0, OCCLUSION_XBINS as isize - 1) as usize;
+        for b in i0..=i1 {
+            for &ti in &self.bins[b] {
+                let t = self.tris[ti as usize];
+                let (mut lo_x, mut hi_x, mut lo_y, mut hi_y) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+                for &v in &t {
+                    let q = self.sheet[v as usize];
+                    lo_x = lo_x.min(q[0] as f64);
+                    hi_x = hi_x.max(q[0] as f64);
+                    lo_y = lo_y.min(q[1] as f64);
+                    hi_y = hi_y.max(q[1] as f64);
+                }
+                if hi_x >= minx && lo_x <= maxx && hi_y >= miny && lo_y <= maxy {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Sheet triangles whose xy bounding box overlaps this box (deduplicated).
+    fn candidates(&self, minx: f64, maxx: f64, miny: f64, maxy: f64, out: &mut Vec<u32>) {
+        out.clear();
+        if maxx < self.x0 as f64 || minx > self.x1 as f64 || maxy < self.y0 as f64 || miny > self.y1 as f64 {
+            return;
+        }
+        let i0 = (((minx as f32 - self.x0) / self.dx).floor() as isize).clamp(0, OCCLUSION_XBINS as isize - 1) as usize;
+        let i1 = (((maxx as f32 - self.x0) / self.dx).floor() as isize).clamp(0, OCCLUSION_XBINS as isize - 1) as usize;
+        for b in i0..=i1 {
+            for &ti in &self.bins[b] {
+                let t = self.tris[ti as usize];
+                let (mut lo_x, mut hi_x, mut lo_y, mut hi_y) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+                for &v in &t {
+                    let q = self.sheet[v as usize];
+                    lo_x = lo_x.min(q[0] as f64);
+                    hi_x = hi_x.max(q[0] as f64);
+                    lo_y = lo_y.min(q[1] as f64);
+                    hi_y = hi_y.max(q[1] as f64);
+                }
+                if hi_x >= minx && lo_x <= maxx && hi_y >= miny && lo_y <= maxy {
+                    out.push(ti);
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+    }
+}
+
+/// z = gx*x + gy*y + g0 through three xy-non-degenerate points.
+fn sheet_plane(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> (f64, f64, f64) {
+    let (ax, ay, az) = (a[0] as f64, a[1] as f64, a[2] as f64);
+    let (bx, by, bz) = (b[0] as f64, b[1] as f64, b[2] as f64);
+    let (cx, cy, cz) = (c[0] as f64, c[1] as f64, c[2] as f64);
+    let den = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    let gx = ((bz - az) * (cy - ay) - (cz - az) * (by - ay)) / den;
+    let gy = ((bx - ax) * (cz - az) - (cx - ax) * (bz - az)) / den;
+    (gx, gy, az - gx * ax - gy * ay)
+}
+
+fn sheet_barycentric(a: [f32; 3], b: [f32; 3], c: [f32; 3], p: P2) -> [f32; 3] {
+    let (ax, ay) = (a[0] as f64, a[1] as f64);
+    let (bx, by) = (b[0] as f64, b[1] as f64);
+    let (cx, cy) = (c[0] as f64, c[1] as f64);
+    let den = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    let u = ((p[0] - ax) * (cy - ay) - (p[1] - ay) * (cx - ax)) / den;
+    let v = ((bx - ax) * (p[1] - ay) - (by - ay) * (p[0] - ax)) / den;
+    [(1.0 - u - v) as f32, u as f32, v as f32]
+}
+
+fn poly_area(p: &[P2]) -> f64 {
+    let mut s = 0.0;
+    for i in 0..p.len() {
+        let a = p[i];
+        let b = p[(i + 1) % p.len()];
+        s += a[0] * b[1] - b[0] * a[1];
+    }
+    s * 0.5
+}
+
+fn poly_clean(mut p: Vec<P2>) -> Vec<P2> {
+    let dedup = |x: P2, y: P2| -> bool { (x[0] - y[0]).abs() <= 1e-12 && (x[1] - y[1]).abs() <= 1e-12 };
+    let mut out: Vec<P2> = Vec::with_capacity(p.len());
+    for q in p.drain(..) {
+        if out.last().is_none_or(|r| !dedup(*r, q)) {
+            out.push(q);
+        }
+    }
+    if out.len() > 1 && dedup(out[0], *out.last().unwrap()) {
+        out.pop();
+    }
+    out
+}
+
+/// Sutherland-Hodgman clip of a polygon by the line a->b. `keep_left` keeps
+/// the left side (positive cross product), otherwise the right side.
+fn clip_halfplane(poly: &[P2], a: P2, b: P2, keep_left: bool) -> Vec<P2> {
+    let n = poly.len();
+    let mut out: Vec<P2> = Vec::with_capacity(n + 2);
+    if n == 0 {
+        return out;
+    }
+    let sign = if keep_left { 1.0 } else { -1.0 };
+    for i in 0..n {
+        let p = poly[i];
+        let q = poly[(i + 1) % n];
+        let sp = ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) * sign;
+        let sq = ((b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])) * sign;
+        let pin = sp >= 0.0;
+        let qin = sq >= 0.0;
+        if pin {
+            out.push(p);
+        }
+        if pin != qin {
+            let denom = sp - sq;
+            if denom.abs() > 1e-300 {
+                let t = sp / denom;
+                out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+            }
+        }
+    }
+    poly_clean(out)
+}
+
+/// Clip a polygon carrying a scalar value by `value <= limit` (keep_le) or
+/// `value >= limit`; interpolates the value linearly along cut edges.
+fn clip_scalar(poly: &[(P2, f64)], limit: f64, keep_le: bool) -> Vec<(P2, f64)> {
+    let n = poly.len();
+    let mut out: Vec<(P2, f64)> = Vec::with_capacity(n + 2);
+    if n == 0 {
+        return out;
+    }
+    for i in 0..n {
+        let p = poly[i];
+        let q = poly[(i + 1) % n];
+        let sp = if keep_le { limit - p.1 } else { p.1 - limit };
+        let sq = if keep_le { limit - q.1 } else { q.1 - limit };
+        let pin = sp >= 0.0;
+        let qin = sq >= 0.0;
+        if pin {
+            out.push(p);
+        }
+        if pin != qin {
+            let denom = sp - sq;
+            if denom.abs() > 1e-300 {
+                let t = sp / denom;
+                let xy = [p.0[0] + (q.0[0] - p.0[0]) * t, p.0[1] + (q.0[1] - p.0[1]) * t];
+                let d = p.1 + (q.1 - p.1) * t;
+                let dup = out.last().is_some_and(|r| {
+                    (r.0[0] - xy[0]).abs() <= 1e-12 && (r.0[1] - xy[1]).abs() <= 1e-12
+                });
+                if !dup {
+                    out.push((xy, d));
+                }
+            }
+        }
+    }
+    if out.len() > 1 {
+        let f = out[0].0;
+        let l = out.last().unwrap().0;
+        if (f[0] - l[0]).abs() <= 1e-12 && (f[1] - l[1]).abs() <= 1e-12 {
+            out.pop();
+        }
+    }
+    out
+}
+
+/// Subtract convex CCW polygon `c` from convex polygon `p`, pushing the
+/// (disjoint, convex) remainder pieces to `out`.
+fn subtract_convex(p: &[P2], c: &[P2], out: &mut Vec<Vec<P2>>) {
+    let mut rest: Vec<P2> = p.to_vec();
+    let n = c.len();
+    for i in 0..n {
+        if rest.len() < 3 {
+            break;
+        }
+        let a = c[i];
+        let b = c[(i + 1) % n];
+        let piece = clip_halfplane(&rest, a, b, false);
+        if piece.len() >= 3 && poly_area(&piece).abs() > 1e-14 {
+            out.push(piece);
+        }
+        rest = clip_halfplane(&rest, a, b, true);
+    }
+}
+
+/// xy polygon of one sheet triangle clipped to the front-side depth window
+/// around the surface plane (the region it covers), CCW, or None.
+fn coverage_polygon(lookup: &SheetLookup, ti: u32, plane: (f64, f64, f64)) -> Option<Vec<P2>> {
+    let t = lookup.tris[ti as usize];
+    let mut poly: Vec<(P2, f64)> = Vec::with_capacity(6);
+    for &v in &t {
+        let q = lookup.sheet[v as usize];
+        let x = q[0] as f64;
+        let y = q[1] as f64;
+        let d = q[2] as f64 - (plane.0 * x + plane.1 * y + plane.2);
+        poly.push(([x, y], d));
+    }
+    let w = OCCLUSION_DEPTH_WINDOW as f64;
+    let poly = clip_scalar(&poly, w, true);
+    let poly = clip_scalar(&poly, -w, false);
+    if poly.len() < 3 {
+        return None;
+    }
+    let mut xy: Vec<P2> = poly.iter().map(|p| p.0).collect();
+    let a = poly_area(&xy);
+    if a.abs() <= 1e-14 {
+        return None;
+    }
+    if a < 0.0 {
+        xy.reverse();
+    }
+    Some(xy)
+}
+
+fn clip_leaf(
+    lookup: &SheetLookup,
+    plane: (f64, f64, f64),
+    leaf: [P2; 3],
+    out: &mut Vec<[P2; 3]>,
+    clipped: &mut bool,
+) {
+    let mut cells: Vec<Vec<P2>> = vec![leaf.to_vec()];
+    let (minx, maxx, miny, maxy) = leaf_bbox(&leaf);
+    let mut cand: Vec<u32> = Vec::new();
+    lookup.candidates(minx, maxx, miny, maxy, &mut cand);
+    for &ti in &cand {
+        let Some(c) = coverage_polygon(lookup, ti, plane) else {
+            continue;
+        };
+        let (cminx, cmaxx, cminy, cmaxy) = bbox_of(&c);
+        let mut next: Vec<Vec<P2>> = Vec::with_capacity(cells.len() + 2);
+        for cell in &cells {
+            let (a0, a1, b0, b1) = bbox_of(cell);
+            if a1 < cminx || a0 > cmaxx || b1 < cminy || b0 > cmaxy {
+                next.push(cell.clone());
+                continue;
+            }
+            subtract_convex(cell, &c, &mut next);
+        }
+        cells = next;
+        if cells.is_empty() {
+            break;
+        }
+    }
+    let leaf_area = poly_area(&leaf).abs();
+    let mut kept_area = 0.0;
+    for cell in &cells {
+        kept_area += poly_area(cell).abs();
+    }
+    if (leaf_area - kept_area).abs() <= leaf_area * 1e-12 {
+        out.push(leaf);
+        return;
+    }
+    *clipped = true;
+    for cell in &cells {
+        if cell.len() < 3 {
+            continue;
+        }
+        let a = cell[0];
+        for i in 1..cell.len() - 1 {
+            out.push([a, cell[i], cell[i + 1]]);
+        }
+    }
+}
+
+fn leaf_bbox(t: &[P2; 3]) -> (f64, f64, f64, f64) {
+    let minx = t[0][0].min(t[1][0]).min(t[2][0]);
+    let maxx = t[0][0].max(t[1][0]).max(t[2][0]);
+    let miny = t[0][1].min(t[1][1]).min(t[2][1]);
+    let maxy = t[0][1].max(t[1][1]).max(t[2][1]);
+    (minx, maxx, miny, maxy)
+}
+
+fn bbox_of(p: &[P2]) -> (f64, f64, f64, f64) {
+    let mut b = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for q in p {
+        b.0 = b.0.min(q[0]);
+        b.1 = b.1.max(q[0]);
+        b.2 = b.2.min(q[1]);
+        b.3 = b.3.max(q[1]);
+    }
+    b
+}
+
+fn subdivide_clip(
+    lookup: &SheetLookup,
+    plane: (f64, f64, f64),
+    tri: [P2; 3],
+    depth: usize,
+    out: &mut Vec<[P2; 3]>,
+    clipped: &mut bool,
+) {
+    let (minx, maxx, miny, maxy) = leaf_bbox(&tri);
+    if !lookup.bbox_overlaps(minx, maxx, miny, maxy) {
+        out.push(tri);
+        return;
+    }
+    if depth == 0 {
+        clip_leaf(lookup, plane, tri, out, clipped);
+        return;
+    }
+    let [a, b, c] = tri;
+    let ab = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+    let bc = [(b[0] + c[0]) * 0.5, (b[1] + c[1]) * 0.5];
+    let ca = [(c[0] + a[0]) * 0.5, (c[1] + a[1]) * 0.5];
+    subdivide_clip(lookup, plane, [a, ab, ca], depth - 1, out, clipped);
+    subdivide_clip(lookup, plane, [ab, b, bc], depth - 1, out, clipped);
+    subdivide_clip(lookup, plane, [ca, bc, c], depth - 1, out, clipped);
+    subdivide_clip(lookup, plane, [ab, bc, ca], depth - 1, out, clipped);
+}
+
 impl PelvicAnatomy {
     /// Grow the layer for one body.
     ///
@@ -620,78 +1069,40 @@ impl PelvicAnatomy {
     /// coverage. The introitus cells are cut from the sheet, so they are not
     /// coverage here: the existing aperture lists keep that hole open.
     ///
+    /// Triangles that straddle the footprint boundary are not in this list;
+    /// [`Self::occlusion_mask`] reports the visible remainder of those as
+    /// exact boundary clips.
     /// `positions` / `tris` are in the same rest space as `rest_positions`
     /// (rest T-pose, metres). No geometry is modified; the caller adds the
     /// returned indices to its hidden-triangle list.
     #[must_use]
     pub fn occluded_triangles(&self, positions: &[[f32; 3]], tris: &[[u32; 3]]) -> Vec<u32> {
-        const N_GRID: usize = PELVIC_SHEET_VERTS;
-        /// Front-side depth window (metres): the sheet and anterior bed stay
-        /// within ~9 mm of each other; posterior skin sits >20 mm behind.
-        const DEPTH_WINDOW: f32 = 0.018;
-        const NB: usize = 64;
+        self.occlusion_mask(positions, tris).hidden
+    }
 
-        if self.form != PelvicForm::Female || self.rest_positions.len() < N_GRID {
-            return Vec::new();
+    /// Full occlusion split of another rest-space surface by this female
+    /// layer's anterior height-field sheet.
+    ///
+    /// `hidden` lists the whole triangles whose xy projection is covered by
+    /// the sheet (exactly the list [`Self::occluded_triangles`] returns).
+    /// `clips` lists the triangles that straddle the footprint boundary:
+    /// each keeps only the part of its xy projection that the sheet does not
+    /// cover (or is not within the front-side depth window), split exactly
+    /// along the sheet-triangle boundary and given as barycentric
+    /// subtriangles on the original triangle. A caller that draws a clipped
+    /// triangle must replace it with `parts` (which may be empty for a
+    /// wholly covered sliver). Only covered area is removed, so no hole can
+    /// open where the sheet has no coverage.
+    #[must_use]
+    pub fn occlusion_mask(&self, positions: &[[f32; 3]], tris: &[[u32; 3]]) -> OcclusionMask {
+        let mut mask = OcclusionMask::default();
+        if self.form != PelvicForm::Female || self.rest_positions.len() < PELVIC_SHEET_VERTS {
+            return mask;
         }
-        let sheet = &self.rest_positions[..N_GRID];
-        let (mut x0, mut x1) = (f32::MAX, f32::MIN);
-        for q in sheet {
-            x0 = x0.min(q[0]);
-            x1 = x1.max(q[0]);
-        }
-        if !(x1 > x0 + 1e-6) {
-            return Vec::new();
-        }
-        let dx = (x1 - x0) / NB as f32;
-        // x-bins over the sheet triangles only (the collar/throat is not
-        // height-field coverage).
-        let mut bins: Vec<Vec<u32>> = vec![Vec::new(); NB];
-        for (ti, t) in self.triangles.iter().enumerate() {
-            if t.iter().any(|&v| v as usize >= N_GRID) {
-                continue;
-            }
-            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-            for &v in t {
-                lo = lo.min(sheet[v as usize][0]);
-                hi = hi.max(sheet[v as usize][0]);
-            }
-            let i0 = (((lo - x0) / dx).floor() as isize).clamp(0, NB as isize - 1) as usize;
-            let i1 = (((hi - x0) / dx).floor() as isize).clamp(0, NB as isize - 1) as usize;
-            for b in i0..=i1 {
-                bins[b].push(ti as u32);
-            }
-        }
-        // Front-most sheet z over (x, y), or None outside its projection.
-        // (The hood fold can put two sheet triangles over one xy, so take
-        // the front-most.)
-        let sheet_z = |x: f32, y: f32| -> Option<f32> {
-            if x < x0 || x > x1 {
-                return None;
-            }
-            let bx = (((x - x0) / dx).floor() as isize).clamp(0, NB as isize - 1) as usize;
-            let mut best: Option<f32> = None;
-            for &ti in &bins[bx] {
-                let t = self.triangles[ti as usize];
-                let a = sheet[t[0] as usize];
-                let b = sheet[t[1] as usize];
-                let c = sheet[t[2] as usize];
-                let den = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-                if den.abs() < 1e-20 {
-                    continue;
-                }
-                let w1 = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / den;
-                let w2 = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / den;
-                let w0 = 1.0 - w1 - w2;
-                if w0 >= -1e-6 && w1 >= -1e-6 && w2 >= -1e-6 {
-                    let z = w0 * a[2] + w1 * b[2] + w2 * c[2];
-                    best = Some(best.map_or(z, |bz: f32| bz.max(z)));
-                }
-            }
-            best
+        let Some(lookup) = SheetLookup::new(&self.rest_positions, &self.triangles) else {
+            return mask;
         };
-
-        let mut out = Vec::new();
+        // Whole-triangle mask: the original 13-sample test.
         for (ti, t) in tris.iter().enumerate() {
             let a = positions[t[0] as usize];
             let b = positions[t[1] as usize];
@@ -731,23 +1142,75 @@ impl PelvicAnatomy {
             }
             let mut covered = true;
             for &(q, w) in &samples {
-                let Some(lz) = sheet_z(q[0], q[1]) else {
-                    covered = false;
-                    break;
-                };
                 let tz = z_at(w[0], w[1], w[2]);
-                if (lz - tz).abs() > DEPTH_WINDOW {
+                if !lookup.covered(q[0], q[1], tz) {
                     covered = false;
                     break;
                 }
             }
             if covered {
-                out.push(ti as u32);
+                mask.hidden.push(ti as u32);
             }
         }
-        out
+        // Exact boundary clipping of the remaining (footprint-straddling)
+        // triangles: subdivide to a small leaf size, then subtract the union
+        // of the sheet triangles' xy projection (with the depth window) from
+        // every leaf polygon.
+        let hidden: std::collections::HashSet<u32> = mask.hidden.iter().copied().collect();
+        for (ti, t) in tris.iter().enumerate() {
+            if hidden.contains(&(ti as u32)) {
+                continue;
+            }
+            let a = positions[t[0] as usize];
+            let b = positions[t[1] as usize];
+            let c = positions[t[2] as usize];
+            let den = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            if den.abs() < 1e-14 {
+                continue;
+            }
+            let minx = a[0].min(b[0]).min(c[0]);
+            let maxx = a[0].max(b[0]).max(c[0]);
+            let miny = a[1].min(b[1]).min(c[1]);
+            let maxy = a[1].max(b[1]).max(c[1]);
+            if maxx < lookup.x0 || minx > lookup.x1 || maxy < lookup.y0 || miny > lookup.y1 {
+                continue;
+            }
+            let plane = sheet_plane(a, b, c);
+            let dist2 = |p: [f32; 3], q: [f32; 3]| -> f64 {
+                (((p[0] - q[0]) as f64).powi(2) + ((p[1] - q[1]) as f64).powi(2)).sqrt()
+            };
+            let size = dist2(a, b).max(dist2(b, c)).max(dist2(c, a));
+            let depth = if size > CLIP_LEAF {
+                (size / CLIP_LEAF).log2().ceil().max(0.0) as usize
+            } else {
+                0
+            };
+            let tri = [
+                [a[0] as f64, a[1] as f64],
+                [b[0] as f64, b[1] as f64],
+                [c[0] as f64, c[1] as f64],
+            ];
+            let mut kept: Vec<[P2; 3]> = Vec::new();
+            let mut clipped = false;
+            subdivide_clip(&lookup, plane, tri, depth, &mut kept, &mut clipped);
+            if clipped {
+                mask.clips.push(OcclusionClip {
+                    triangle: ti as u32,
+                    parts: kept
+                        .iter()
+                        .map(|p| {
+                            [
+                                sheet_barycentric(a, b, c, p[0]),
+                                sheet_barycentric(a, b, c, p[1]),
+                                sheet_barycentric(a, b, c, p[2]),
+                            ]
+                        })
+                        .collect(),
+                });
+            }
+        }
+        mask
     }
-
     /// Host-vertex anchor whose colour and UV a generated vertex takes.
     #[must_use]
     pub fn anchor_vertex(&self, i: usize) -> u32 {

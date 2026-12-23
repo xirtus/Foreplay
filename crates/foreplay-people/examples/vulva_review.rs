@@ -416,30 +416,47 @@ fn build(p: &mut Person) -> Scene {
     }
     // Layer occlusion (same contract as Person::mesh): whole anterior-bed
     // and coarse-body triangles under the pelvic height-field sheet are
-    // hidden so the layer is the only surface that draws there.
-    cut.extend(
-        p.pelvic
-            .occluded_triangles(&p.rest_skin(), &base_tris),
-    );
-    let bed_occ: std::collections::HashSet<u32> = bed
-        .map(|b| {
-            p.pelvic
-                .occluded_triangles(&b.rest_positions, &b.triangles)
-        })
-        .unwrap_or_default()
-        .into_iter()
+    // hidden; triangles straddling the footprint boundary are clipped at the
+    // sheet boundary and their uncovered remainder emitted as render-only
+    // barycentric sub-triangles (same split `Person::mesh` applies).
+    let rest = p.rest_skin();
+    let base_mask = p.pelvic.occlusion_mask(&rest, &base_tris);
+    let base_clips: Vec<_> = base_mask
+        .clips
+        .iter()
+        .filter(|c| !cut.contains(&c.triangle))
         .collect();
+    let clipped_base: std::collections::HashSet<u32> =
+        base_clips.iter().map(|c| c.triangle).collect();
+    cut.extend(base_mask.hidden.iter().copied());
+    let bed_mask = bed.map(|b| p.pelvic.occlusion_mask(&b.rest_positions, &b.triangles));
+    let bed_occ: std::collections::HashSet<u32> = bed_mask
+        .as_ref()
+        .map(|m| m.hidden.iter().copied().collect())
+        .unwrap_or_default();
+    let bed_clips: Vec<_> = match (&bed_mask, &bed_placed) {
+        (Some(m), Some((_, bh))) => m
+            .clips
+            .iter()
+            .filter(|c| !bh[c.triangle as usize] && !bed_occ.contains(&c.triangle))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let clipped_bed: std::collections::HashSet<u32> =
+        bed_clips.iter().map(|c| c.triangle).collect();
     let base_visible: Vec<[u32; 3]> = base_tris
         .iter()
         .enumerate()
-        .filter(|(i, _)| !cut.contains(&(*i as u32)))
+        .filter(|(i, _)| {
+            !cut.contains(&(*i as u32)) && !clipped_base.contains(&(*i as u32))
+        })
         .map(|(_, t)| *t)
         .collect();
     let mut tris: Vec<[u32; 3]> = base_visible.clone();
     if let (Some(b), Some((_, bh))) = (bed, bed_placed.as_ref()) {
         let first = skin.len() as u32;
         for (ti, t) in b.triangles.iter().enumerate() {
-            if !bh[ti] && !bed_occ.contains(&(ti as u32)) {
+            if !bh[ti] && !bed_occ.contains(&(ti as u32)) && !clipped_bed.contains(&(ti as u32)) {
                 tris.push([t[0] + first, t[1] + first, t[2] + first]);
             }
         }
@@ -452,6 +469,53 @@ fn build(p: &mut Person) -> Scene {
     if !skip_layer {
         for t in &g.triangles {
             tris.push([t[0] + layer_first, t[1] + layer_first, t[2] + layer_first]);
+        }
+    }
+    // Render-only clipped remainders: new barycentric vertices appended after
+    // the layer block (the layer indices above are unchanged).
+    for c in &base_clips {
+        let t = base_tris[c.triangle as usize];
+        let (i0, i1, i2) = (t[0] as usize, t[1] as usize, t[2] as usize);
+        for part in &c.parts {
+            let mut idx = [0u32; 3];
+            for (k, w) in part.iter().enumerate() {
+                let mut q = [0.0f32; 3];
+                let mut col = [0.0f32; 3];
+                for d in 0..3 {
+                    q[d] = w[0] * skin[i0][d] + w[1] * skin[i1][d] + w[2] * skin[i2][d];
+                    col[d] = w[0] * base_colors[i0][d]
+                        + w[1] * base_colors[i1][d]
+                        + w[2] * base_colors[i2][d];
+                }
+                idx[k] = positions.len() as u32;
+                positions.push(q);
+                colors.push(col);
+            }
+            tris.push(idx);
+        }
+    }
+    if let (Some(b), Some((bp, _))) = (bed, bed_placed.as_ref()) {
+        for c in &bed_clips {
+            let t = b.triangles[c.triangle as usize];
+            for part in &c.parts {
+                let mut idx = [0u32; 3];
+                for (k, w) in part.iter().enumerate() {
+                    let mut q = [0.0f32; 3];
+                    let mut col = [0.0f32; 3];
+                    for j in 0..3 {
+                        let vi = t[j] as usize;
+                        let a = b.anchor_vertex(vi) as usize;
+                        for d in 0..3 {
+                            q[d] += w[j] * bp[vi][d];
+                            col[d] += w[j] * base_colors[a][d];
+                        }
+                    }
+                    idx[k] = positions.len() as u32;
+                    positions.push(q);
+                    colors.push(col);
+                }
+                tris.push(idx);
+            }
         }
     }
     let hgt = p.rest_height();
@@ -471,7 +535,11 @@ fn build(p: &mut Person) -> Scene {
         .iter()
         .filter(|t| clip_on(&positions, t))
         .filter(|t| !only_pbed || t.iter().all(|&i| i >= perineum_first && i < layer_first))
-        .filter(|t| !only_layer || t.iter().all(|&i| i >= layer_first))
+        .filter(|t| {
+            !only_layer
+                || t.iter()
+                    .all(|&i| i >= layer_first && i < layer_first + n_layer as u32)
+        })
         .copied()
         .collect();
 

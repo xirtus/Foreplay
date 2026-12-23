@@ -247,6 +247,16 @@ fn layer_core_has_no_duplicate_coverage() {
 /// triangles, anterior bed minus its aperture-hidden triangles, perineum bed.
 /// (This is exactly what `Person::mesh` drew before `occluded_triangles`.)
 fn before_lower_tris(f: &Fixture) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
+    lower_tris(f, false)
+}
+
+/// The same lower-surface list with the f4930bb9 whole-triangle occlusion
+/// mask applied (no clipping): the baseline this pass replaces.
+fn whole_mask_lower_tris(f: &Fixture) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
+    lower_tris(f, true)
+}
+
+fn lower_tris(f: &Fixture, whole_occlusion: bool) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
     let p = &f.p;
     let bed = p.skin_bed.as_ref().unwrap();
     let (cx, cy, rx, ry) = p.pelvic.aperture_ellipse(p.rest_height());
@@ -256,6 +266,17 @@ fn before_lower_tris(f: &Fixture) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
     if let Some(pb) = &p.perineum_bed {
         cut.extend(pb.hidden.iter().copied());
     }
+    if whole_occlusion {
+        cut.extend(p.pelvic.occluded_triangles(&f.rest, p.triangles()));
+    }
+    let bed_occluded: HashSet<u32> = if whole_occlusion {
+        p.pelvic
+            .occluded_triangles(&bed.rest_positions, &bed.triangles)
+            .into_iter()
+            .collect()
+    } else {
+        HashSet::new()
+    };
     let mut pos: Vec<[f32; 3]> = f.rest.clone();
     let mut tris: Vec<[u32; 3]> = Vec::new();
     for (ti, t) in p.triangles().iter().enumerate() {
@@ -266,7 +287,7 @@ fn before_lower_tris(f: &Fixture) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
     let bed_first = pos.len() as u32;
     pos.extend_from_slice(&bed.rest_positions);
     for (ti, t) in bed.triangles.iter().enumerate() {
-        if !bh[ti] {
+        if !bh[ti] && !bed_occluded.contains(&(ti as u32)) {
             tris.push([t[0] + bed_first, t[1] + bed_first, t[2] + bed_first]);
         }
     }
@@ -357,4 +378,99 @@ fn occlusion_is_conservative_outside_the_footprint_and_on_the_perineum() {
     // Full-visibility accounting: the composed mesh must be strictly smaller
     // than the pre-occlusion one, by only the whole hidden bed triangles.
     assert!(occ.len() < bed.triangles.len());
+}
+
+/// Boundary-band gate: points inside the sheet footprint but within
+/// `CORE_MARGIN` of its edge. Before clipping these are ray hits on
+/// footprint-straddling base/bed triangles that stay visible next to the
+/// layer and duplicate it within 1 mm.
+#[test]
+fn boundary_band_has_no_duplicate_coverage() {
+    let f = Fixture::new();
+    let sheet_bins = Bins::new(&f.sheet, &f.sheet_tris);
+    let m = f.p.mesh(&f.rest);
+    let layer_first = m.positions.len() - f.p.pelvic.vertex_count();
+    let mut layer_abs: Vec<[u32; 3]> = Vec::new();
+    let mut lower: Vec<[u32; 3]> = Vec::new();
+    for tri in m.indices.chunks_exact(3) {
+        if tri.iter().all(|&i| i as usize >= layer_first) {
+            layer_abs.push([tri[0], tri[1], tri[2]]);
+        } else {
+            lower.push([tri[0], tri[1], tri[2]]);
+        }
+    }
+    let after_layer = Bins::new(&m.positions, &layer_abs);
+    let after_lower = Bins::new(&m.positions, &lower);
+    let before_lower_t = before_lower_tris(&f);
+    let before_layer = Bins::new(&f.p.pelvic.rest_positions, &f.p.pelvic.triangles);
+    let before_lower = Bins::new(&before_lower_t.0, &before_lower_t.1);
+    let whole_t = whole_mask_lower_tris(&f);
+    let whole_lower = Bins::new(&whole_t.0, &whole_t.1);
+    let (x0, x1, y0, y1) = f.sheet_bounds();
+    let n = 360usize;
+    let (mut band, mut dup_before, mut dup_whole, mut dup_after, mut layer_only, mut clipped_out, mut holes) =
+        (0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+    for i in 0..n {
+        for j in 0..n {
+            // Half-step sampled: the sheet's straight boundary column lies
+            // exactly on the endpoint grid (measure zero, closed on both
+            // sides), so sample cell centres instead.
+            let x = x0 + (x1 - x0) * (i as f32 + 0.5) / n as f32;
+            let y = y0 + (y1 - y0) * (j as f32 + 0.5) / n as f32;
+            if sheet_bins.z(x, y).is_none() || f.in_core(&sheet_bins, x, y, CORE_MARGIN) {
+                continue;
+            }
+            band += 1;
+            let Some(c) = before_layer.z(x, y) else {
+                holes += 1;
+                continue;
+            };
+            if let Some(d) = before_lower.z(x, y) {
+                if (c - d).abs() < 0.001 {
+                    dup_before += 1;
+                }
+            }
+            if let Some(d) = whole_lower.z(x, y) {
+                if (c - d).abs() < 0.001 {
+                    dup_whole += 1;
+                }
+            }
+            match (after_layer.z(x, y), after_lower.z(x, y)) {
+                (Some(a), Some(b)) => {
+                    if (a - b).abs() < 0.001 {
+                        dup_after += 1;
+                    } else if a > b {
+                        layer_only += 1;
+                    }
+                }
+                // The covered part of a straddler was clipped away and the
+                // layer still covers the ray.
+                (Some(_), None) => clipped_out += 1,
+                // No surface at all: a real hole in the boundary band.
+                _ => holes += 1,
+            }
+        }
+    }
+    println!(
+        "occlusion boundary band: {band} rays, before-fix dup {dup_before}, whole-mask dup {dup_whole} ({:.2}%), after-clip dup {dup_after} ({:.3}%), layer-only {layer_only}, clipped-out {clipped_out}, holes {holes}",
+        dup_whole as f32 * 100.0 / band.max(1) as f32,
+        dup_after as f32 * 100.0 / band.max(1) as f32
+    );
+    assert!(band > 4000, "boundary band sample too small: {band}");
+    assert!(dup_before > 500, "band gate vacuous: {dup_before} dups before");
+    assert!(
+        dup_whole > 500,
+        "band gate vacuous: whole-triangle mask left no duplicates ({dup_whole})"
+    );
+    let frac = dup_after as f32 / band as f32;
+    assert!(
+        frac < 0.002,
+        "boundary band still has {dup_after}/{band} duplicate rays ({:.2}%)",
+        frac * 100.0
+    );
+    assert!(
+        layer_only > band * 9 / 10,
+        "clipping did not remove the boundary duplicates: layer-only {layer_only}/{band}"
+    );
+    assert_eq!(holes, 0, "boundary band has {holes} rays with no surface");
 }

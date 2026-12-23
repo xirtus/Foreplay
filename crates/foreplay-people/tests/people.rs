@@ -602,7 +602,30 @@ fn pelvic_layer_rides_pose_and_toggles_like_the_hand_layer() {
         // LOD toggle: off gives exactly the old mesh (hands etc. included).
         p.real_genitalia = false;
         let off = p.mesh(&skin);
-        assert_eq!(off.positions.len(), on.positions.len() - n - bed_n - pbed_n);
+        // Layer occlusion: whole-triangle mask plus exact boundary clips
+        // (render-only barycentric sub-triangles). The mesh appends the clip
+        // vertex block after the dense beds and before the layer.
+        let base_mask = p.pelvic.occlusion_mask(&p.rest_skin(), p.triangles());
+        let mut pre_base_hidden: std::collections::HashSet<u32> =
+            p.pelvic.aperture_triangles.iter().copied().collect();
+        if let Some(b) = &p.skin_bed {
+            pre_base_hidden.extend(b.hidden.iter().copied());
+        }
+        if let Some(b) = &p.perineum_bed {
+            pre_base_hidden.extend(b.hidden.iter().copied());
+        }
+        let base_clip_ids: std::collections::HashSet<u32> = base_mask
+            .clips
+            .iter()
+            .map(|c| c.triangle)
+            .filter(|t| !pre_base_hidden.contains(t))
+            .collect();
+        let base_clip_tris: usize = base_mask
+            .clips
+            .iter()
+            .filter(|c| !pre_base_hidden.contains(&c.triangle))
+            .map(|c| c.parts.len())
+            .sum();
         // On = off + dense skin-bed + layer triangles - the body triangles
         // hidden under the introitus aperture / replaced by the dense bed.
         let cut = p.pelvic.aperture_triangles.len();
@@ -611,27 +634,45 @@ fn pelvic_layer_rides_pose_and_toggles_like_the_hand_layer() {
         } else {
             assert_eq!(cut, 0);
         }
-        // Triangles hidden by the layer's occlusion contract: the anterior
-        // bed (and any coarse body triangles still in the footprint).
-        let bed_occ: std::collections::HashSet<u32> = if let Some(b) = &p.skin_bed {
-            p.pelvic
-                .occluded_triangles(&b.rest_positions, &b.triangles)
-                .into_iter()
-                .collect()
-        } else {
-            Default::default()
-        };
-        let bed_tris = if let Some(b) = &p.skin_bed {
+        // Triangles hidden by the layer's occlusion contract: whole triangles
+        // under the sheet, plus the clipped remainders of boundary straddlers.
+        let bed_mask = p
+            .skin_bed
+            .as_ref()
+            .map(|b| p.pelvic.occlusion_mask(&b.rest_positions, &b.triangles));
+        let bed_occ: std::collections::HashSet<u32> = bed_mask
+            .as_ref()
+            .map(|m| m.hidden.iter().copied().collect())
+            .unwrap_or_default();
+        let (bed_tris, bed_clip_tris) = if let Some(b) = &p.skin_bed {
             let (cx, cy, rx, ry) = p.pelvic.aperture_ellipse(p.rest_height());
-            b.aperture_hidden(cx, cy, rx, ry)
+            let ap = b.aperture_hidden(cx, cy, rx, ry);
+            let m = bed_mask.as_ref().unwrap();
+            let clip_ids: std::collections::HashSet<u32> = m
+                .clips
                 .iter()
-                .enumerate()
-                .filter(|(i, h)| !**h && !bed_occ.contains(&(*i as u32)))
-                .count()
+                .filter(|c| !ap[c.triangle as usize] && !bed_occ.contains(&c.triangle))
+                .map(|c| c.triangle)
+                .collect();
+            let clip_tris: usize = m
+                .clips
+                .iter()
+                .filter(|c| !ap[c.triangle as usize] && !bed_occ.contains(&c.triangle))
+                .map(|c| c.parts.len())
+                .sum();
+            let visible = (0..b.triangles.len())
+                .filter(|i| {
+                    !ap[*i]
+                        && !bed_occ.contains(&(*i as u32))
+                        && !clip_ids.contains(&(*i as u32))
+                })
+                .count();
+            (visible, clip_tris)
         } else {
-            0
+            (0, 0)
         };
         let pbed_tris = p.perineum_bed.as_ref().map_or(0, |b| b.triangles.len());
+        let clip_tris = base_clip_tris + bed_clip_tris;
         let mut cut_set: std::collections::HashSet<u32> =
             p.pelvic.aperture_triangles.iter().copied().collect();
         if let Some(b) = &p.skin_bed {
@@ -640,13 +681,10 @@ fn pelvic_layer_rides_pose_and_toggles_like_the_hand_layer() {
         if let Some(b) = &p.perineum_bed {
             cut_set.extend(b.hidden.iter().copied());
         }
-        cut_set.extend(
-            p.pelvic
-                .occluded_triangles(&p.rest_skin(), p.triangles()),
-        );
+        cut_set.extend(base_mask.hidden.iter().copied());
         assert_eq!(
-            off.indices.len() + (p.pelvic.triangle_count() + bed_tris + pbed_tris) * 3,
-            on.indices.len() + cut_set.len() * 3
+            off.positions.len() + bed_n + pbed_n + clip_tris * 3 + n,
+            on.positions.len()
         );
         assert_eq!(&on.positions[..off.positions.len()], &off.positions[..]);
         // Map each seam triangle back to its basis triangle (the seam order
@@ -666,15 +704,19 @@ fn pelvic_layer_rides_pose_and_toggles_like_the_hand_layer() {
                 off.source[tri[2] as usize],
             ];
             k.sort_unstable();
-            let hidden = lookup.get(&k).map_or(false, |i| cut_set.contains(i));
+            let hidden =
+                lookup.get(&k).map_or(false, |i| cut_set.contains(i) || base_clip_ids.contains(i));
             if !hidden {
                 expected.extend_from_slice(tri);
             }
         }
         assert_eq!(&on.indices[..expected.len()], expected.as_slice());
+        // Seam-split copies of a clipped basis triangle are all removed (a
+        // UV seam can split one basis triangle into several seam triangles),
+        // so count the appended blocks against the seam prefix itself.
         assert_eq!(
             on.indices.len() - expected.len(),
-            (p.pelvic.triangle_count() + bed_tris + pbed_tris) * 3
+            (p.pelvic.triangle_count() + bed_tris + bed_clip_tris + pbed_tris + base_clip_tris) * 3
         );
         p.real_genitalia = true;
 
@@ -693,7 +735,7 @@ fn pelvic_layer_rides_pose_and_toggles_like_the_hand_layer() {
         // The appended vertex block is the layer, with unit normals.
         let g = &p.pelvic;
         let (gp, gn) = g.place(&skin);
-        let base = off.positions.len() + bed_n + pbed_n;
+        let base = on.positions.len() - n;
         for i in 0..n {
             let d = (0..3)
                 .map(|k| (on.positions[base + i][k] - gp[i][k]).abs())

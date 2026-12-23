@@ -117,7 +117,7 @@ pub use muscles::{Bulge, Flex, Load, MUSCLE_GROUPS, MuscleRig, MuscleState};
 pub use inner_rig::{InnerRig, fit_stance};
 pub use mover::{MotionLibrary, Mover};
 pub use outfit::{Hair, Legs, Outfit, Region, Sleeves};
-pub use pelvic::{PelvicAnatomy, PelvicForm, PelvicState};
+pub use pelvic::{OcclusionClip, OcclusionMask, PelvicAnatomy, PelvicForm, PelvicState};
 pub use skin_bed::SkinBed;
 pub use person::{Person, PersonError, PersonMesh, PersonRecipe};
 pub use ready::{Ready, ReadyCloth};
