@@ -546,3 +546,27 @@ pub(crate) fn glide(k: &[[f32; 2]], x: f32) -> f32 {
     let (t2, t3) = (t * t, t * t * t);
     (2.0 * t3 - 3.0 * t2 + 1.0) * a[1] + (t3 - 2.0 * t2 + t) * h * slope(i - 1) + (3.0 * t2 - 2.0 * t3) * b[1] + (t3 - t2) * h * slope(i)
 }
+
+/// A badge: a star of seven points woven from seven bars, in a ring. It faces `z`, one point up.
+pub(crate) fn seven_star(radius: f32) -> Mesh {
+    let (bar, step) = (0.062 * radius, TAU / 7.0);
+    let ring: Vec<Vec3> = (0..84).map(|i| radius * Vec3::new((i as f32 / 84.0 * TAU).cos(), (i as f32 / 84.0 * TAU).sin(), 0.0)).collect();
+    let mut m = Mesh::sweep(&ring, &ellipse(1.15 * bar, 1.7 * bar, 14), true, true, |_| Vec3::Z, |_| 1.0);
+    // each bar joins a point to the third one on and crosses four others, over and under in turn
+    let (off, half) = (radius * (1.5 * step).cos(), radius * (1.5 * step).sin());
+    let (near, far) = (off * (0.5 * step).tan(), off * step.tan());
+    let weave = |s: f32| {
+        if s < near { (0.5 * PI * s / near).sin() } else if s < far { 1.0 - 2.0 * ease(near, far, s) } else { ease(far, half, s) - 1.0 }
+    };
+    for i in 0..7 {
+        let q = Quat::from_rotation_z(i as f32 * step);
+        let line: Vec<Vec3> = (0..=64)
+            .map(|k| {
+                let s = half * (k as f32 / 32.0 - 1.0);
+                q * Vec3::new(s, -off, 0.6 * bar * weave(s.abs()) * s.signum())
+            })
+            .collect();
+        m.add(&Mesh::sweep(&line, &ellipse(1.05 * bar, 0.95 * bar, 12), true, false, |_| Vec3::Z, |_| 1.0));
+    }
+    m
+}
