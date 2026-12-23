@@ -471,7 +471,7 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
     let y3 = pier + f3;
     let c = pr.outer(f3) + 0.3 * k;
     let t = 0.3 * k;
-    m.block(v3(-c, y3 - t, -c), v3(c, y3, c), 0.02, Stuff::Timber);
+    crate::city_street::bays(&mut m, v3(-c, y3 - t, -c), v3(c, y3, c), 0.02, Stuff::Timber, 6.0 * k);
     for lvl in 0..2 {
         let yb = y3 + lvl as f64 * 3.2 * k;
         let r = c - 1.2 * k * lvl as f64;
@@ -493,7 +493,7 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
                 m.bears = bb;
             }
         }
-        m.block(v3(-r - 0.2 * k, yb + 3.0 * k, -r - 0.2 * k), v3(r + 0.2 * k, yb + 3.2 * k, r + 0.2 * k), 0.02, st);
+        crate::city_street::bays(&mut m, v3(-r - 0.2 * k, yb + 3.0 * k, -r - 0.2 * k), v3(r + 0.2 * k, yb + 3.2 * k, r + 0.2 * k), 0.02, st, 6.0 * k);
     }
     // campanile: four arched ribs over the cabin to a lantern
     let yc = y3 + 6.4 * k;
@@ -530,9 +530,10 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
 
 /// The Eiffel Tower as the near version for breaking: every flange, lacing bar, chord angle,
 /// arch rib, deck plank and rail its own closed piece of puddled iron (about 40,000 pieces), with
-/// the rivet heads kept on the member they hold. [`eiffel_tower`] stays the light far version.
+/// the rivet heads kept on the member they hold. Flanges, chord angles and ribs carry the load;
+/// the lacing and the small struts hang on them. [`eiffel_tower`] stays the light far version.
 pub fn eiffel_tower_pieces(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
-    Ok(crate::take_apart::apart(&eiffel_tower(s)?))
+    Ok(crate::take_apart::apart_with(&eiffel_tower(s)?, |_| false, 0.6))
 }
 
 #[cfg(test)]

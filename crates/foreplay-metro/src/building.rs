@@ -5,12 +5,14 @@
 //!
 //! No real building is copied; the shops are our own.
 
+use crate::framing::{self, Shaft};
 use crate::goods::{self, SHOPS};
 use crate::letters::{cut, width};
 use crate::works::{Coat, Finish as F, Works, coat, luck, moved, pierced};
 use bevy_math::{DMat3, DVec2, DVec3, Vec3};
 use foreplay_polyamour::building_openings::{OpeningHead, WallFrame, opening_outline};
-use foreplay_polyamour::building_pieces::{BrickBond, PieceMesh, WallCover, WallCoverSpec, lay_wall};
+use foreplay_polyamour::building_pieces::{BrickBond, PieceMesh, WallCover, WallCoverSpec};
+use foreplay_polyamour::brickwork::{self, Hand};
 use foreplay_polyamour::building_trim::{TrimPart, cornice_profile, frame_ring, join, lathe, plate, sash_window, scroll_bracket, soft_box, sweep, tube, window_sill};
 use foreplay_polyamour::iron_glass::{Rolled, bar};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -106,6 +108,17 @@ impl BuildingSpec {
             out.push(y);
         }
         out
+    }
+
+    /// Where the shop ends and the back room begins.
+    fn shop_back(&self) -> f64 {
+        -(self.depth * 0.42).min(8.0)
+    }
+
+    /// The way of the stairs through all floors, along the left wall behind the shop.
+    fn stairs(&self) -> Shaft {
+        let z = self.shop_back() - 0.35;
+        [THICK + 0.02, THICK + 2.02, (z - 4.5).max(-self.depth + THICK + 0.05), z]
     }
 
     #[must_use]
@@ -217,7 +230,13 @@ fn iron_post(h: f64, r: f64, fluted: bool) -> PieceMesh {
 
 /// Cornice along the front from x = `a` to `b`, its foot at `y`, with a row of small blocks.
 fn cornice(w: &mut Works, a: f64, b: f64, y: f64, out: f64, high: f64, c: Coat) {
-    w.add(sweep(&cornice_profile(out, high), &[v(a, y, 0.0), v(b, y, 0.0)], DVec3::Y, false), c);
+    // cast or pressed in lengths a man could lift
+    let parts = ((b - a) / 2.4).ceil().max(1.0) as usize;
+    let long = (b - a) / parts as f64;
+    let length = w.shape(sweep(&cornice_profile(out, high), &[v(0.0, 0.0, 0.0), v(long, 0.0, 0.0)], DVec3::Y, false), c.finish);
+    for i in 0..parts {
+        w.stand(length, c, v(a + i as f64 * long, y, 0.0), 0.0);
+    }
     let pitch = (high * 0.30).clamp(0.09, 0.22);
     let n = ((b - a) / pitch).floor() as usize;
     let gap = (b - a) / n as f64;
@@ -230,7 +249,11 @@ fn cornice(w: &mut Works, a: f64, b: f64, y: f64, out: f64, high: f64, c: Coat) 
 /// The great cornice at the roof line on brackets; returns its top.
 fn crown(w: &mut Works, s: &BuildingSpec, wide: f64, y: f64, marks: &[f64], out: f64, high: f64) -> f64 {
     let c = of(F::IronFront, s.trim);
-    w.block(v(0.0, y - 0.02, -0.30), v(wide, y + high, 0.0), 0.004, c);
+    let parts = (wide / 2.4).ceil().max(1.0) as usize;
+    for i in 0..parts {
+        let x = |i: usize| wide * i as f64 / parts as f64;
+        w.block(v(x(i), y - 0.02, -0.30), v(x(i + 1), y + high, 0.0), 0.001, c);
+    }
     cornice(w, 0.0, wide, y, out, high, c);
     let b = w.shape(scroll_bracket(0.20, high * 0.66, out * 0.72), F::IronFront);
     for &x in marks {
@@ -299,7 +322,9 @@ fn iron_front(w: &mut Works, s: &BuildingSpec, wide: f64, main: bool) {
         for i in 0..=n {
             let x = i as f64 * b;
             let (x0, x1) = ((x - pier * 0.5).max(0.0), (x + pier * 0.5).min(wide));
-            w.block(v(x0, y0, -0.30), v(x1, y1 - belt, -0.02), 0.004, c);
+            w.model.bears = true;
+            w.block(v(x0, y0, -0.30), v(x1, y1 - belt, -0.02), 0.001, c);
+            w.model.bears = false;
             w.block(v(x0 + 0.02, y0, -0.05), v(x1 - 0.02, y0 + foot - 0.03, 0.10), 0.010, c);
             let at = v(x.clamp(0.20, wide - 0.20), y0 + foot - 0.03, 0.0);
             if let Some(p) = post {
@@ -323,7 +348,11 @@ fn iron_front(w: &mut Works, s: &BuildingSpec, wide: f64, main: bool) {
                 w.stand(key, c, v(mid, y0 + foot + high - 0.12, -0.03), 0.0);
             }
         }
-        w.block(v(0.0, y1 - belt, -0.30), v(wide, y1, 0.0), 0.004, c);
+        w.model.bears = true;
+        for i in 0..n {
+            w.block(v(i as f64 * b, y1 - belt, -0.30), v((i + 1) as f64 * b, y1, 0.0), 0.001, c);
+        }
+        w.model.bears = false;
         if k + 1 < s.storeys {
             cornice(w, 0.0, wide, y1 - belt, 0.30, belt + 0.04, c);
         }
@@ -335,8 +364,11 @@ fn iron_front(w: &mut Works, s: &BuildingSpec, wide: f64, main: bool) {
     }
 }
 
+/// Three layers of brick and the joints between them.
+const THICK: f64 = 3.0 * framing::LAYER;
+
 /// Brick front above the shop, real bricks one by one.
-fn brick_front(w: &mut Works, s: &BuildingSpec, wide: f64, main: bool) {
+fn brick_front(w: &mut Works, s: &BuildingSpec, wide: f64, main: bool, whole: bool) {
     let f = s.floors();
     let r = |k: u32| luck(s.seed, 480 + k);
     let loft = s.style == Style::Loft;
@@ -362,10 +394,21 @@ fn brick_front(w: &mut Works, s: &BuildingSpec, wide: f64, main: bool) {
     };
     let frame = WallFrame { origin: DVec2::ZERO, along: DVec2::X, inward: DVec2::Y };
     let outline = [p2(0.0, f[1]), p2(wide, f[1]), p2(wide, top), p2(0.0, top)];
-    if let Ok(set) = lay_wall(&frame, &outline, &holes, &cover, u64::from(s.seed)) {
-        w.laid(set, |_, _| of(F::Brick, s.wall), of(F::Mortar, s.wall * 0.4 + Vec3::new(0.16, 0.15, 0.13)));
+    // a street front of the 1890s, laid by hand
+    let hand = Hand::new(1.0, u64::from(s.seed));
+    if let Ok(mut wall) = brickwork::lay(&frame, &outline, &holes, &cover, &hand, 0.09, u64::from(s.seed)) {
+        if whole {
+            wall.bricks.backing = PieceMesh::default();
+        }
+        w.laid(wall.bricks, |_, _| of(F::Brick, s.wall), of(F::Mortar, s.wall * 0.4 + Vec3::new(0.16, 0.15, 0.13)));
     }
-    w.add(pierced(&outline, &holes, -0.34, -0.12), coat(F::Plaster, 0.55, 0.53, 0.47));
+    if whole {
+        let open: Vec<(DVec2, DVec2)> = holes.iter().map(|h| h.iter().fold((DVec2::MAX, DVec2::MIN), |a, q| (a.0.min(*q), a.1.max(*q)))).collect();
+        let inner = framing::panels(p2(THICK, f[1]), p2(wide - THICK, top), &open, THICK - 0.100, of(F::Brickwork, common_brick(s.seed)));
+        w.append(&inner, v(0.0, 0.0, -0.100), 0.0);
+    } else {
+        w.add(pierced(&outline, &holes, -0.34, -0.12), coat(F::Plaster, 0.55, 0.53, 0.47));
+    }
     let trim = of(if loft { F::Bluestone } else { F::IronFront }, s.trim);
     let slab = w.shape(window_sill(size.x + 0.22, 0.11, 0.07, 0.12), trim.finish);
     let hood = {
@@ -496,7 +539,7 @@ fn fire_escape(w: &mut Works, s: &BuildingSpec, x: f64, across: f64, levels: &[f
 }
 
 /// Shop front between the pavement and the first floor.
-fn shop(w: &mut Works, s: &BuildingSpec, wide: f64, high: f64, main: bool) {
+fn shop(w: &mut Works, s: &BuildingSpec, wide: f64, high: f64, main: bool, whole: bool) {
     let r = |k: u32| luck(s.seed, 500 + k);
     let paint = if s.style == Style::Iron { s.wall } else { [Vec3::new(0.035, 0.10, 0.075), Vec3::new(0.13, 0.03, 0.025), Vec3::new(0.02, 0.05, 0.11), Vec3::new(0.03, 0.03, 0.03), Vec3::new(0.40, 0.34, 0.22)][(r(0) * 4.99) as usize] };
     let c = of(F::IronFront, paint);
@@ -508,11 +551,21 @@ fn shop(w: &mut Works, s: &BuildingSpec, wide: f64, high: f64, main: bool) {
     let post = w.shape(iron_post(clear, 0.115, true), F::IronFront);
     let glass = coat(F::Glass, 0.97, 0.98, 0.97);
     // granite step along the whole front
-    w.block(v(0.0, -1.6, -0.40), v(wide, 0.13, 0.10), 0.012, coat(F::Granite, 0.42, 0.41, 0.40));
+    w.model.bears = true;
+    for i in 0..n {
+        let x = i as f64 * b;
+        w.block(v(x + 0.001, -0.17, -0.40), v(x + b - 0.001, 0.13, 0.10), 0.006, coat(F::Granite, 0.42, 0.41, 0.40));
+        for k in 0..3 {
+            let y = -1.6 + 0.476 * f64::from(k);
+            w.block(v(x + 0.002, y, -0.40), v(x + b - 0.002, y + 0.474, 0.08), 0.006, coat(F::Granite, 0.30, 0.29, 0.28));
+        }
+    }
     for i in 0..=n {
         let x = i as f64 * b;
+        w.model.bears = true;
         w.stand(post, c, v(x.clamp(0.19, wide - 0.19), 0.13, -0.06), 0.0);
         w.block(v((x - 0.13).max(0.0), 0.13, -0.42), v((x + 0.13).min(wide), clear + 0.13, -0.20), 0.004, c);
+        w.model.bears = false;
         if i == n {
             continue;
         }
@@ -559,7 +612,11 @@ fn shop(w: &mut Works, s: &BuildingSpec, wide: f64, high: f64, main: bool) {
     }
     // the sign board and its cornice
     let y = 0.13 + clear;
-    w.block(v(0.0, y, -0.42), v(wide, high, 0.0), 0.004, c);
+    w.model.bears = true;
+    for i in 0..n {
+        w.block(v(i as f64 * b, y, -0.42), v((i + 1) as f64 * b, high, 0.0), 0.001, c);
+    }
+    w.model.bears = false;
     cornice(w, 0.0, wide, high - 0.42, 0.34, 0.44, of(F::IronFront, if s.style == Style::Iron { paint } else { s.trim }));
     if main {
         let tall = 0.27f64.min(wide * 0.62 / width(s.shop.0, 1.0));
@@ -572,7 +629,9 @@ fn shop(w: &mut Works, s: &BuildingSpec, wide: f64, high: f64, main: bool) {
             awning(w, s, b * 0.1, wide - b * 0.1, y - 0.02);
         }
     }
-    interior(w, s, wide, high, main);
+    if main {
+        interior(w, s, wide, high, whole);
+    }
 }
 
 /// Striped canvas on an iron frame over the shop windows.
@@ -598,21 +657,22 @@ fn awning(w: &mut Works, s: &BuildingSpec, a: f64, b: f64, y: f64) {
 }
 
 /// The room behind a shop front: floor, shelves, a counter and lamps.
-fn interior(w: &mut Works, s: &BuildingSpec, wide: f64, high: f64, main: bool) {
-    let (back, y) = (-(s.depth * 0.42).min(if main { 8.0 } else { 3.6 }), 0.14);
-    if !main {
-        return;
-    }
+fn interior(w: &mut Works, s: &BuildingSpec, wide: f64, high: f64, whole: bool) {
+    let (back, y) = (s.shop_back(), 0.14);
     let r = |k: u32| luck(s.seed, 540 + k);
     let boards = coat(F::Wood, 0.34, 0.20, 0.10);
     let n = (wide / 0.14) as usize;
     let gap = (wide - 0.6) / n as f64;
     let board = w.shape(soft_box(v(0.0008, -0.03, back), v(gap - 0.0008, 0.0, -0.42), 0.002), F::Wood);
     for i in 0..n {
+        w.model.bears = true;
         w.stand(board, boards, v(0.3 + i as f64 * gap, y - 0.002 * luck(i as u32, s.seed), 0.0), 0.0);
     }
+    w.model.bears = false;
     let paint = [[0.55, 0.52, 0.42], [0.30, 0.38, 0.34], [0.62, 0.60, 0.55]][(r(0) * 2.99) as usize];
-    w.block(v(0.3, -0.2, back - 0.15), v(wide - 0.3, high, back), 0.004, of(F::Plaster, Vec3::from(paint)));
+    if !whole {
+        w.block(v(0.3, -0.2, back - 0.15), v(wide - 0.3, high, back), 0.004, of(F::Plaster, Vec3::from(paint)));
+    }
     goods::room(w, s.shop.1, wide, back, y, s.seed);
     let glow = Vec3::new(3.0, 2.15, 1.25);
     for i in 0..((wide / 1.9) as usize).max(2) {
@@ -627,12 +687,14 @@ fn interior(w: &mut Works, s: &BuildingSpec, wide: f64, high: f64, main: bool) {
 }
 
 /// Floors, partitions and a few lit lamps, so that windows look into rooms.
-fn rooms(w: &mut Works, s: &BuildingSpec) {
+fn rooms(w: &mut Works, s: &BuildingSpec, whole: bool) {
     let f = s.floors();
     let (x0, x1, z1) = (0.31, s.width - 0.31, -s.depth + 0.31);
     for k in 1..=s.storeys {
-        w.block(v(x0, f[k] - 0.34, z1), v(x1, f[k] - 0.02, -0.345), 0.004, if k == s.storeys { coat(F::Plaster, 0.6, 0.58, 0.52) } else { coat(F::Wood, 0.30, 0.18, 0.09) });
-        w.block(v(x0, f[k] - 0.36, z1), v(x1, f[k] - 0.341, -0.345), 0.001, coat(F::Plaster, 0.68, 0.66, 0.60));
+        if !whole {
+            w.block(v(x0, f[k] - 0.34, z1), v(x1, f[k] - 0.02, -0.345), 0.004, if k == s.storeys { coat(F::Plaster, 0.6, 0.58, 0.52) } else { coat(F::Wood, 0.30, 0.18, 0.09) });
+            w.block(v(x0, f[k] - 0.36, z1), v(x1, f[k] - 0.341, -0.345), 0.001, coat(F::Plaster, 0.68, 0.66, 0.60));
+        }
         if k == s.storeys {
             break;
         }
@@ -640,9 +702,11 @@ fn rooms(w: &mut Works, s: &BuildingSpec) {
         let c = [[0.62, 0.58, 0.47], [0.36, 0.44, 0.42], [0.60, 0.42, 0.30], [0.70, 0.69, 0.65], [0.40, 0.20, 0.16]][(r(0) * 4.99) as usize];
         let paint = of(F::Plaster, Vec3::from(c));
         let z = -(3.6 + 1.6 * r(1)).min(s.depth * 0.4);
-        w.block(v(x0, f[k], z - 0.12), v(x1, f[k + 1] - 0.36, z), 0.002, paint);
+        if !whole {
+            w.block(v(x0, f[k], z - 0.12), v(x1, f[k + 1] - 0.36, z), 0.002, paint);
+        }
         let parts = (s.width / 4.2).round().max(1.0) as u32;
-        for i in 1..parts {
+        for i in (1..parts).filter(|_| !whole) {
             let x = s.width * f64::from(i) / f64::from(parts);
             w.block(v(x - 0.06, f[k], z), v(x + 0.06, f[k + 1] - 0.36, -0.36), 0.002, paint);
         }
@@ -653,6 +717,7 @@ fn rooms(w: &mut Works, s: &BuildingSpec) {
             w.block(v(x + 0.75, f[k] + 1.3, z), v(x + 1.35, f[k] + 2.1, z + 0.03), 0.004, coat(F::Print, 0.25 + 0.4 * r(7 + i) as f32, 0.30, 0.28));
             if r(10 + i) > 0.55 {
                 let at = v(x, f[k + 1] - 0.95, z * 0.5);
+                w.block(at + v(-0.006, 0.09, -0.006), at + v(0.006, 0.60, 0.006), 0.001, coat(F::Polished, 0.45, 0.32, 0.12));
                 w.add(moved(lathe(&[p2(0.0, 0.10), p2(0.09, 0.09), p2(0.15, 0.0), p2(0.09, -0.09), p2(0.0, -0.10)], DVec3::ZERO, 20), DMat3::IDENTITY, at), coat(F::Lamp, 5.0, 3.6, 2.1));
                 w.lamps.push(crate::works::Lamp { center: at - DVec3::Y * 0.11, half_u: v(0.14, 0.0, 0.0), half_v: v(0.0, 0.0, 0.14), light: Vec3::new(16.0, 11.5, 6.7) });
             }
@@ -688,7 +753,7 @@ pub fn water_tank(seed: u32) -> Works {
         let q = luck(i as u32, seed) as f32 * 0.10;
         w.stand(stave, coat(F::Creosote, 0.21 + q, 0.155 + q * 0.8, 0.105 + q * 0.6), v(a.sin() * r, y - 0.02 * luck(i as u32, 9), a.cos() * r), a);
     }
-    w.add(lathe(&[p2(0.0, y + 0.02), p2(r - 0.05, y + 0.02), p2(r - 0.05, y + h - 0.1)], DVec3::ZERO, 32), coat(F::Creosote, 0.08, 0.06, 0.045));
+    w.add(lathe(&[p2(0.0, y + 0.02), p2(r - 0.05, y + 0.02), p2(r - 0.05, y + h - 0.1), p2(r - 0.07, y + h - 0.1), p2(r - 0.07, y + 0.07), p2(0.0, y + 0.07)], DVec3::ZERO, 32), coat(F::Creosote, 0.08, 0.06, 0.045));
     // hoops closer together where the water presses hardest
     let mut q = 0.12;
     while q < h - 0.15 {
@@ -696,7 +761,7 @@ pub fn water_tank(seed: u32) -> Works {
         w.add(tube(&ring, 0.010, 6), steel);
         q += 0.16 + 0.11 * q;
     }
-    w.add(lathe(&[p2(r + 0.16, y + h - 0.03), p2(r + 0.17, y + h + 0.01), p2(0.10, y + h + 0.98), p2(0.0, y + h + 1.02)], DVec3::ZERO, 12), coat(F::Asphalt, 0.10, 0.095, 0.09));
+    w.add(lathe(&[p2(0.0, y + h + 0.97), p2(0.10, y + h + 0.93), p2(r + 0.16, y + h - 0.03), p2(r + 0.17, y + h + 0.01), p2(0.10, y + h + 0.98), p2(0.0, y + h + 1.02)], DVec3::ZERO, 12), coat(F::Asphalt, 0.10, 0.095, 0.09));
     w.add(tube(&[v(0.2, y, 0.1), v(0.2, 0.0, 0.1)], 0.07, 12), steel);
     // ladder
     for x in [-0.2, 0.2] {
@@ -709,12 +774,70 @@ pub fn water_tank(seed: u32) -> Works {
     w
 }
 
-fn roof(w: &mut Works, s: &BuildingSpec) {
+/// The inside of a whole house: floors on their joists, partitions of lath and plaster, stairs.
+fn timbers(w: &mut Works, s: &BuildingSpec) {
+    let f = s.floors();
+    let (x0, x1, z0, z1) = (THICK, s.width - THICK, -s.depth + THICK, -0.43);
+    let shaft = s.stairs();
+    let oak = coat(F::Wood, 0.34, 0.20, 0.10);
+    framing::floor(w, [x0, x1, z0, s.shop_back()], 0.14, None, oak, -0.4, s.seed);
+    // the shop has its own boards
+    framing::floor(w, [x0, x1, s.shop_back(), z1], 0.108, None, oak, -0.4, s.seed + 50);
+    let shop = [[0.55, 0.52, 0.42], [0.30, 0.38, 0.34], [0.62, 0.60, 0.55]][(luck(s.seed, 540) * 2.99) as usize];
+    framing::partition(w, p2(x0, s.shop_back() - 0.08), p2(x1, s.shop_back() - 0.08), 0.14, f[1] - 0.14 - 0.33, Some(s.width * 0.6), of(F::Plaster, Vec3::from(shop)));
+    for k in 1..=s.storeys {
+        let below = if k == 1 { 0.14 } else { f[k - 1] };
+        framing::floor(w, [x0, x1, z0, if k == 1 { z1 } else { -THICK - 0.02 }], f[k] - if k == s.storeys { 0.02 } else { 0.0 }, Some(shaft), oak, below, s.seed + k as u32);
+        framing::stairs(w, shaft, below, f[k], s.seed + k as u32);
+        let r = |q: u32| luck(s.seed * 7 + k as u32, 560 + q);
+        let high = if k == s.storeys { continue } else { f[k + 1] - f[k] - 0.33 };
+        let c = [[0.62, 0.58, 0.47], [0.36, 0.44, 0.42], [0.60, 0.42, 0.30], [0.70, 0.69, 0.65], [0.40, 0.20, 0.16]][(r(0) * 4.99) as usize];
+        let paint = of(F::Plaster, Vec3::from(c));
+        let z = -(3.6 + 1.6 * r(1)).min(s.depth * 0.4);
+        framing::partition(w, p2(x0, z - 0.06), p2(x1, z - 0.06), f[k], high, Some(s.width * 0.55), paint);
+        let parts = (s.width / 4.2).round().max(1.0) as u32;
+        for i in 1..parts {
+            let x = s.width * f64::from(i) / f64::from(parts);
+            framing::partition(w, p2(x, -THICK - 0.03), p2(x, z), f[k], high, Some(0.5), paint);
+        }
+        // round the stairs, and rooms at the back
+        framing::partition(w, p2(shaft[1] + 0.09, shaft[3]), p2(shaft[1] + 0.09, shaft[2]), f[k], high, Some(0.4), paint);
+        let back = shaft[2] - 0.09;
+        if back - z0 > 2.5 {
+            framing::partition(w, p2(x0, back), p2(x1, back), f[k], high, Some(s.width * 0.5), paint);
+        }
+    }
+}
+
+fn roof(w: &mut Works, s: &BuildingSpec, whole: bool) {
     let y = s.height();
     let r = |k: u32| luck(s.seed, 580 + k);
     let brick = of(F::Brickwork, if s.style == Style::Iron { common_brick(s.seed) } else { s.wall });
     let (wd, d) = (s.width, s.depth);
-    w.block(v(0.3, y - 0.02, -d + 0.3), v(wd - 0.3, y + 0.10, -0.3), 0.004, coat(F::Asphalt, 0.13, 0.125, 0.12));
+    let shaft = s.stairs();
+    let (hx, hz) = (shaft[0].midpoint(shaft[1]) + 0.05, shaft[2].midpoint(shaft[3]));
+    let tar = coat(F::Asphalt, 0.13, 0.125, 0.12);
+    if whole {
+        // cinders under sheets of tarred felt, a metre wide, with the hole for the stairs left open
+        let n = (d - 0.62) as usize;
+        let (long, across) = ((d - 0.62) / n as f64, (wd - 2.0 * THICK) / 6.0);
+        for i in 0..n {
+            let (z0, z1) = (-0.31 - (i + 1) as f64 * long, -0.31 - i as f64 * long);
+            let hit = z0 < shaft[3] && z1 > shaft[2];
+            let from = if hit { shaft[1] } else { THICK };
+            for k in 0..6 {
+                let (a, b) = ((THICK + f64::from(k) * across).max(from), THICK + f64::from(k + 1) * across);
+                if b - a > 0.02 {
+                    w.model.bears = true;
+                    w.block(v(a, y - 0.02, z0), v(b, y + 0.085, z1), 0.001, coat(F::Concrete, 0.16, 0.15, 0.14));
+                }
+            }
+            w.model.bears = false;
+            w.block(v(from, y + 0.085, z0 - 0.03), v(wd - THICK, y + 0.10, z1), 0.001, tar);
+        }
+    } else {
+        w.block(v(0.3, y - 0.02, -d + 0.3), v(wd - 0.3, y + 0.10, -0.3), 0.004, tar);
+    }
     // tarred seams
     for i in 1..(d / 1.0) as usize {
         w.block(v(0.32, y + 0.099, -(i as f64) - 0.04), v(wd - 0.32, y + 0.108, -(i as f64) + 0.04), 0.003, coat(F::Asphalt, 0.045, 0.045, 0.048));
@@ -722,7 +845,9 @@ fn roof(w: &mut Works, s: &BuildingSpec) {
     let up = 0.95;
     let cope = coat(F::Bluestone, 0.40, 0.24, 0.16);
     for (a, b) in [(v(0.0, y, -d), v(0.3, y + up, -0.3)), (v(wd - 0.3, y, -d), v(wd, y + up, -0.3)), (v(0.3, y, -d), v(wd - 0.3, y + up, -d + 0.3))] {
-        w.block(a, b, 0.004, brick);
+        if !whole {
+            w.block(a, b, 0.004, brick);
+        }
         let long = if b.x - a.x > 0.4 { b.x - a.x } else { b.z - a.z };
         let n = (long / 0.62).round();
         for i in 0..n as usize {
@@ -732,13 +857,39 @@ fn roof(w: &mut Works, s: &BuildingSpec) {
         }
     }
     // stair house
-    let (hx, hz) = (wd * (0.25 + 0.4 * r(0)), -d * 0.55);
-    w.block(v(hx - 1.3, y, hz - 1.9), v(hx + 1.3, y + 2.55, hz + 1.9), 0.004, brick);
-    w.block(v(hx - 1.42, y + 2.55, hz - 2.02), v(hx + 1.42, y + 2.68, hz + 2.02), 0.01, coat(F::Asphalt, 0.09, 0.09, 0.09));
+    let single = of(F::Brick, brick.color);
+    let deep = (shaft[3] - shaft[2]) * 0.5 + 0.14;
+    if whole {
+        for (a, b) in [(p2(hx - 1.3, hz + deep), p2(hx + 1.3, hz + deep)), (p2(hx + 1.3, hz + deep - 0.1), p2(hx + 1.3, hz - deep + 0.1)), (p2(hx + 1.3, hz - deep), p2(hx - 1.3, hz - deep)), (p2(hx - 1.3, hz - deep + 0.1), p2(hx - 1.3, hz + deep - 0.1))] {
+            framing::plain_wall(w, a, b, y - 0.02, 2.47, 0.1, brick);
+        }
+        w.model.bears = true;
+        for i in 0..=8 {
+            let z = hz + (deep - 0.1) * (f64::from(i) / 4.0 - 1.0);
+            w.block(v(hx - 1.25, y + 2.45, z - 0.03), v(hx + 1.25, y + 2.60, z + 0.03), 0.002, coat(F::Wood, 0.33, 0.21, 0.11));
+        }
+        for i in 0..19 {
+            let x = hx - 1.42 + 0.1495 * f64::from(i);
+            w.block(v(x + 0.001, y + 2.60, hz - deep - 0.12), v(x + 0.1485, y + 2.625, hz + deep + 0.12), 0.001, coat(F::Wood, 0.33, 0.21, 0.11));
+        }
+        for i in 0..5 {
+            let z = hz - deep - 0.12 + (2.0 * deep + 0.24) / 5.0 * f64::from(i);
+            w.model.bears = false;
+            w.block(v(hx - 1.42, y + 2.625, z - 0.03), v(hx + 1.42, y + 2.68, z + (2.0 * deep + 0.24) / 5.0), 0.004, coat(F::Asphalt, 0.09, 0.09, 0.09));
+        }
+    } else {
+        w.block(v(hx - 1.3, y, hz - deep), v(hx + 1.3, y + 2.55, hz + deep), 0.004, brick);
+        w.block(v(hx - 1.42, y + 2.55, hz - deep - 0.12), v(hx + 1.42, y + 2.68, hz + deep + 0.12), 0.01, coat(F::Asphalt, 0.09, 0.09, 0.09));
+    }
+    let hz = hz + deep - 1.9;
     w.block(v(hx - 0.45, y + 0.15, hz + 1.88), v(hx + 0.45, y + 2.15, hz + 1.94), 0.006, coat(F::OldPaint, 0.16, 0.20, 0.19));
     // chimneys with pots, vent pipes, a skylight, machinery
     for (x, z) in [(0.15 + 0.28, -d * 0.28), (wd - 0.43, -d * 0.72)] {
-        w.block(v(x - 0.30, y, z - 0.75), v(x + 0.30, y + 2.2, z + 0.75), 0.004, brick);
+        if whole {
+            framing::stack(w, p2(x - 0.30, z - 0.75), p2(x + 0.30, z + 0.75), y + 0.10, 2.1, single, s.seed + 80);
+        } else {
+            w.block(v(x - 0.30, y, z - 0.75), v(x + 0.30, y + 2.2, z + 0.75), 0.004, brick);
+        }
         w.block(v(x - 0.36, y + 2.2, z - 0.81), v(x + 0.36, y + 2.34, z + 0.81), 0.012, cope);
         for k in -1..=1 {
             w.add(moved(lathe(&[p2(0.13, 0.0), p2(0.12, 0.35), p2(0.15, 0.42), p2(0.15, 0.47), p2(0.10, 0.47), p2(0.095, 0.0)], DVec3::ZERO, 16), DMat3::IDENTITY, v(x, y + 2.32, z + f64::from(k) * 0.48)), coat(F::Brick, 0.44, 0.20, 0.11));
@@ -762,16 +913,43 @@ fn roof(w: &mut Works, s: &BuildingSpec) {
     }
 }
 
-/// The whole building.
+/// The building as the street shows it: what nobody can see is left out or is one plain block.
 #[must_use]
 pub fn building(s: &BuildingSpec) -> Works {
+    make(s, false)
+}
+
+/// The same building with everything it is made of, each piece a closed solid of one material:
+/// three layers of brick, joists, boards, lath, plaster, iron, stairs. Looks the same from the
+/// street and has many times the pieces, so make it for a house that is about to be taken apart.
+#[must_use]
+pub fn whole(s: &BuildingSpec) -> Works {
+    let mut w = make(s, true);
+    crate::solid::close(&mut w);
+    crate::solid::shorten(&mut w, |f| match f {
+        // joists reach from wall to wall in one length
+        F::Wood => 8.0,
+        F::Creosote | F::Asphalt => 1.7,
+        _ => 3.05,
+    });
+    // which floor each piece is on, and a plan of every floor
+    let f = s.floors();
+    let (x0, x1, z0, z1) = (THICK, s.width - THICK, -s.depth + THICK, -THICK);
+    w.model.storeys = f.windows(2).map(|h| foreplay_polyamour::building_model::Storey { outline: vec![p2(x0, -z1), p2(x1, -z1), p2(x1, -z0), p2(x0, -z0)], holes: vec![], elevation: h[0], height: h[1] - h[0] }).collect();
+    let last = w.model.storeys.len().max(1) - 1;
+    let on: Vec<u16> = w.model.boxes().iter().map(|b| f.partition_point(|y| *y <= b.center.y + 0.05).saturating_sub(1).min(last) as u16).collect();
+    w.model.pieces.iter_mut().zip(on).for_each(|(p, k)| p.storey = k);
+    w
+}
+
+fn make(s: &BuildingSpec, whole: bool) -> Works {
     let mut w = Works::default();
     let f = s.floors();
     let dress = |w: &mut Works, wide: f64, main: bool| {
-        shop(w, s, wide, f[1], main);
+        shop(w, s, wide, f[1], main, whole);
         match s.style {
             Style::Iron => iron_front(w, s, wide, main),
-            Style::Loft | Style::Tenement => brick_front(w, s, wide, main),
+            Style::Loft | Style::Tenement => brick_front(w, s, wide, main, whole),
         }
     };
     dress(&mut w, s.width, true);
@@ -784,6 +962,12 @@ pub fn building(s: &BuildingSpec) -> Works {
             w.append(&o, v(x, 0.0, if yaw > 0.0 { 0.0 } else { -s.depth }), yaw);
         } else {
             let a = if yaw > 0.0 { x - 0.3 } else { x };
+            if whole {
+                let (from, to) = (p2(x, -0.11), p2(x, -s.depth));
+                let (from, to) = if yaw > 0.0 { (from, to) } else { (to, from) };
+                framing::plain_wall(&mut w, from, to, -1.6, top + 1.6 + 0.95, THICK, plain);
+                continue;
+            }
             w.block(v(a, -1.6, -s.depth), v(a + 0.3, top, -0.12), 0.002, plain);
         }
     }
@@ -803,10 +987,19 @@ pub fn building(s: &BuildingSpec) -> Works {
             win.put(&mut back, at, s.sash, s.seed * 411 + (k * 40 + i) as u32);
         }
     }
-    back.add(pierced(&[p2(0.0, -1.6), p2(s.width, -1.6), p2(s.width, top), p2(0.0, top)], &holes, -0.30, 0.0), plain);
+    if whole {
+        let (a, b, up) = (THICK, s.width - THICK, top + 0.95);
+        let open: Vec<(DVec2, DVec2)> = holes.iter().map(|h| h.iter().fold((DVec2::MAX, DVec2::MIN), |a, q| (a.0.min(*q), a.1.max(*q)))).collect();
+        back.append(&framing::panels(p2(a, -1.6), p2(b, up), &open, THICK, plain), DVec3::ZERO, 0.0);
+    } else {
+        back.add(pierced(&[p2(0.0, -1.6), p2(s.width, -1.6), p2(s.width, top), p2(0.0, top)], &holes, -0.30, 0.0), plain);
+    }
     w.append(&back, v(s.width, 0.0, -s.depth), PI);
-    rooms(&mut w, s);
-    roof(&mut w, s);
+    rooms(&mut w, s, whole);
+    if whole {
+        timbers(&mut w, s);
+    }
+    roof(&mut w, s, whole);
     w
 }
 
@@ -846,6 +1039,6 @@ pub fn far_building(s: &BuildingSpec) -> Works {
     for x in [0.0, s.width - 0.3] {
         w.block(v(x, -4.0, -s.depth), v(x + 0.3, top, -0.3), 0.0, side);
     }
-    roof(&mut w, s);
+    roof(&mut w, s, false);
     w
 }

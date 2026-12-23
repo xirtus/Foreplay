@@ -153,9 +153,10 @@ impl Alive {
             WeaponKind::Shotgun => 2,
             WeaponKind::Sniper => 3,
             WeaponKind::Coil => 4,
-            WeaponKind::Blade => 9,
+            WeaponKind::Blade | WeaponKind::Great => 9,
+            WeaponKind::Fists => 10,
         };
-        if w != 9 && ce.causal.iter().any(|(_, _, k)| matches!(k, super::causal::ImpulseKind::GunSmoke)) {
+        if weapon.is_gun() && ce.causal.iter().any(|(_, _, k)| matches!(k, super::causal::ImpulseKind::GunSmoke)) {
             self.bus.publish(GameplayEvent::WeaponFire { entity_id: 0, muzzle_pos: pos.to_array(), direction: [0.0, 0.0, 1.0], weapon_id: w, recoil_impulse: 1.0 });
         }
         if let Some((id, prog)) = ce.anim_action {
@@ -252,6 +253,10 @@ impl Alive {
                 }
                 _ => {}
             }
+        }
+
+        if let Some((tel, whistle)) = g.train.as_mut().and_then(|t| t.sound(a.eye)) {
+            a.audio.mix.set_train(tel, whistle);
         }
 
         // ---- cars: engines, tyres, crashes, ruts and skid marks
