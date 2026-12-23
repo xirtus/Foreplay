@@ -8,6 +8,7 @@
 
 use crate::look::Look;
 use bevy_math::{Quat, Vec2, Vec3};
+use foreplay_hometown::model::Id;
 use foreplay_hometown::parts::Owner;
 
 /// One solid thing.
@@ -19,6 +20,8 @@ pub struct Piece {
     pub seed: u32,
     /// Room, wall or item a click on it selects.
     pub owner: Owner,
+    /// Rubbed and chipped by use, 0 to 1.
+    pub wear: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,9 +70,38 @@ pub struct HouseMesh {
     pub pieces: Vec<Piece>,
     pub stains: Vec<Stain>,
     pub plants: Vec<PlantSpot>,
+    /// How worn the finishes are, 0 to 1.
+    pub age: f32,
 }
 
 impl HouseMesh {
+    /// Wears every piece by the age of the house: most where hands, shoes and weather reach,
+    /// hardly at all near a ceiling. `floors` are the heights of the storeys.
+    pub fn wear_down(&mut self, floors: &[f32]) {
+        let mut range = vec![(f32::MAX, f32::MIN); self.pieces.len()];
+        for (t, &p) in self.triangles.iter().zip(&self.piece_of) {
+            for i in t {
+                let z = self.positions[*i as usize].z;
+                let r = &mut range[p as usize];
+                *r = (r.0.min(z), r.1.max(z));
+            }
+        }
+        for (k, (p, (low, _))) in self.pieces.iter_mut().zip(range).enumerate() {
+            let floor = floors.get(p.owner.storey as usize).copied().unwrap_or(0.0);
+            let reach = if p.owner.item != Id::NONE {
+                // furniture is looked after
+                0.35
+            } else if p.owner.room == Id::NONE && p.owner.wall == Id::NONE {
+                0.55
+            } else {
+                1.0 - 0.95 * ((low - floor - 1.1) / 0.8).clamp(0.0, 1.0)
+            };
+            // no two pieces wear alike
+            let luck = (p.seed ^ k as u32).wrapping_mul(0x9e37_79b9) >> 16;
+            p.wear = self.age * reach * (0.25 + 0.55 * luck as f32 / 65535.0);
+        }
+    }
+
     /// Saws everything off on the side of the plane that `normal` points to, and closes the
     /// pieces that were cut. `keep` names pieces that stay whole.
     #[must_use]
@@ -78,6 +110,7 @@ impl HouseMesh {
             pieces: self.pieces.clone(),
             stains: self.stains.clone(),
             plants: self.plants.clone(),
+            age: self.age,
             ..Self::default()
         };
         let height = |p: Vec3| (p - point).dot(normal);
@@ -405,6 +438,7 @@ impl<'a> Pen<'a> {
             .wrapping_add(0x6d2b_79f5);
         let seed = self.seed ^ (self.seed >> 15);
         self.mesh.pieces.push(Piece {
+            wear: 0.0,
             look,
             color: Vec3::from(color),
             seed,
