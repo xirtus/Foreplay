@@ -315,7 +315,13 @@ fn ends(b: &mut Bench, bright: &Mesh) {
     b.rides("plate", boxed(p, [0.155, 0.077, 0.0015], 0.001).turned(bevy_math::Quat::from_rotation_x(0.0)), Finish::White, 0.3, "tail lamp panel");
 }
 
-fn chassis() -> Mid {
+/// Where the ends of the exhaust are: the silencer across the car, and each pipe out of it.
+pub(crate) struct Exhaust {
+    pub silencer: [f32; 2],
+    pub tip: [[f32; 3]; 3],
+}
+
+pub(crate) fn chassis() -> Mid {
     Mid {
         form: FORM, fore: 1.400, aft: 2.700, floor: 0.190, cowl: [1.470, 0.760], belt: 0.760, hoop: [2.860, 1.060],
         pillar: [[1.640, 0.75, 0.870], [1.840, 0.66, 0.970], [2.050, 0.53, 1.070]],
@@ -323,8 +329,7 @@ fn chassis() -> Mid {
     }
 }
 
-fn frame(b: &mut Bench) {
-    let m = chassis();
+pub(crate) fn frame(b: &mut Bench, m: &Mid) {
     m.build(b);
     let bone = hot();
     b.stage = 0;
@@ -342,7 +347,7 @@ fn frame(b: &mut Bench) {
     // what the doors hang from
     b.stage = 1;
     b.sheet("roof backbone", beam(&[c(2.070, 0.0, 1.085), c(2.45, 0.0, 1.106), c(2.870, 0.0, 1.080)], 0.170, 0.014), Finish::Under, 2.0, 9.0, &bone);
-    let end = FORM.tuck(c(2.050, 0.53, 1.070), 0.030);
+    let end = m.form.tuck(c(2.050, 0.53, 1.070), 0.030);
     b.sheet("screen header", beam(&[Vec3::new(-end.x, end.y, end.z), c(2.045, -0.25, 1.088), c(2.040, 0.0, 1.092), c(2.045, 0.25, 1.088), end], 0.018, 0.012), Finish::Under, 1.8, 3.0, &bone);
     b.weld("screen header", "screen pillar ~", 0.05, 0.015, 26.0);
     b.weld("screen header", "roof backbone", 0.06, 0.03, 26.0);
@@ -372,8 +377,7 @@ fn wheels(b: &mut Bench) {
     }
 }
 
-fn works(b: &mut Bench) {
-    let m = chassis();
+pub(crate) fn works(b: &mut Bench, m: &Mid, out: &Exhaust) {
     m.legs(b, [1.590, 1.588], [FRONT_TYRE.hub, REAR_TYRE.hub], [0.127, 0.1335]);
     wheels(b);
     b.stage = 4;
@@ -384,10 +388,11 @@ fn works(b: &mut Bench) {
     half_shafts(b, c(REAR, 0.150, 0.345), c(REAR, 0.690, REAR_TYRE.hub));
     b.bolt("engine block", "engine cradle rear", c(3.700, 0.10, 0.285), 40.0);
     b.bolt_once("gearbox", "engine cradle front", c(2.940, 0.0, 0.290), 40.0);
-    b.lump("silencer", silencer(c(4.085, -0.42, 0.365), c(4.085, 0.42, 0.365), 0.060, 0.058), Finish::Iron, 13.0, "exhaust");
+    let [x, z] = out.silencer;
+    b.lump("silencer", silencer(c(x, -0.42, z), c(x, 0.42, z), 0.060, 0.058), Finish::Iron, 13.0, "exhaust");
     b.bolt("silencer", "tail upright ~", c(4.040, 0.40, 0.380), 6.0);
-    b.lump("exhaust pipe ~", Mesh::tube(&path(&[c(3.560, 0.190, 0.350), c(3.70, 0.260, 0.290), c(3.90, 0.300, 0.280), c(4.06, 0.300, 0.345)], 0.012), 0.024, 18), Finish::Steel, 2.6, "exhaust");
-    b.lump("exhaust tip ~", tip(&[c(4.090, 0.425, 0.350), c(4.16, 0.440, 0.330), c(4.250, 0.440, 0.322)], 0.027), Finish::Chrome, 0.7, "exhaust");
+    b.lump("exhaust pipe ~", Mesh::tube(&path(&[c(3.560, 0.190, 0.350), c(3.70, 0.260, 0.290), c(3.90, 0.300, 0.280), c(x - 0.025, 0.300, z - 0.020)], 0.012), 0.024, 18), Finish::Steel, 2.6, "exhaust");
+    b.lump("exhaust tip ~", tip(&out.tip.map(|[x, y, z]| c(x, y, z)), 0.027), Finish::Chrome, 0.7, "exhaust");
     // tank in the crutch of the front fork, spare over it
     b.lump("fuel tank", boxed(c(1.180, 0.0, 0.330), [0.250, 0.110, 0.125], 0.03).with(&Mesh::tube(&path(&[c(1.10, 0.15, 0.42), c(1.0, 0.30, 0.62), c(0.92, 0.36, 0.72)], 0.012), 0.020, 14)), Finish::Black, 44.0, "fuel tank");
     b.bolt("fuel tank", "front bulkhead", c(1.330, 0.150, 0.400), 9.0);
@@ -417,9 +422,8 @@ fn works(b: &mut Bench) {
     b.bolt_once("battery", "floor tub", c(2.690, -0.420, 0.225), 6.0);
 }
 
-fn inside(b: &mut Bench) {
+pub(crate) fn inside(b: &mut Bench, m: &Mid) {
     b.stage = 5;
-    let m = chassis();
     bucket(b, &Bucket { front: c(1.945, 0.400, 0.288), wide: 0.250, tall: 0.545, lean: 0.235, sewn: Sewn::Across, rest: Rest::Whole, hug: 0.050, kg: 15.0 }, 0.192);
     for x in [2.03, 2.32] {
         b.bolt("seat shell ~", "floor tub", c(x, 0.24, 0.205), 8.0);
@@ -487,7 +491,11 @@ fn inside(b: &mut Bench) {
     b.rides("mirror", boxed(c(2.030, 0.0, 1.030), [0.105, 0.028, 0.010], 0.009).with(&rod(c(2.035, 0.0, 1.040), c(2.045, 0.0, 1.082), 0.006)), Finish::Black, 0.4, "screen header");
 }
 
-fn joints(b: &mut Bench) {
+/// Everything that is welded, bolted or hung; `soft` names the pairs of soft mouldings that meet edge to edge.
+pub(crate) fn joints(b: &mut Bench, form: &Form, soft: &[(&str, &str)]) {
+    for (x, y) in soft {
+        b.weld(x, y, 0.03, 0.05, 2.5);
+    }
     for (x, y, reach, kn) in [
         ("front wing ~", "nose panel", 0.03, 6.0), ("front wing ~", "scuttle panel", 0.05, 4.0), ("front wing ~", "hinge post ~", 0.14, 7.0), ("front wing ~", "front wheel tub ~", 0.05, 5.0), ("scuttle panel", "scuttle upper beam", 0.12, 5.0),
         ("quarter panel ~", "roof", 0.05, 6.0), ("quarter panel ~", "tail panel", 0.03, 6.0), ("quarter panel ~", "lock post ~", 0.14, 7.0), ("quarter panel ~", "rear wheel tub ~", 0.05, 5.0), ("quarter panel ~", "roof hoop panel", 0.09, 5.0),
@@ -495,7 +503,7 @@ fn joints(b: &mut Bench) {
         ("hood frame", "hood", 0.03, 2.5), ("tail panel", "tail lamp panel", 0.04, 3.0), ("nose panel", "lamp frame ~", 0.03, 3.0), ("nose panel", "grille", 0.05, 3.0),
         ("door casing ~", "door ~", 0.07, 4.0), ("door beam ~", "door ~", 0.09, 9.0),
         ("slat rail ~", "quarter panel ~", 0.07, 4.0), ("rear slats", "slat rail ~", 0.06, 3.0),
-        ("front bumper", "front bumper bar", 0.08, 5.0), ("rear bumper", "rear bumper bar", 0.08, 5.0), ("sill cover ~", "main rail ~", 0.10, 4.0), ("front valance", "front bumper", 0.03, 2.5), ("rear valance", "rear bumper", 0.03, 2.5), ("front valance", "front wing ~", 0.03, 2.5), ("rear valance", "quarter panel ~", 0.03, 2.5),
+        ("front bumper", "front bumper bar", 0.08, 5.0), ("rear bumper", "rear bumper bar", 0.08, 5.0), ("sill cover ~", "main rail ~", 0.10, 4.0), ("front valance", "front wing ~", 0.03, 2.5), ("rear valance", "quarter panel ~", 0.03, 2.5),
         ("front bumper", "nose panel", 0.03, 2.5), ("rear bumper", "tail panel", 0.03, 2.5), ("front bumper", "front wing ~", 0.07, 2.5), ("rear bumper", "quarter panel ~", 0.03, 2.5),
     ] {
         b.weld(x, y, reach, 0.05, kn);
@@ -519,18 +527,19 @@ fn joints(b: &mut Bench) {
     for x in [2.30, 2.70] {
         b.bolt("door ~", "roof backbone", c(x, 0.240, 1.118), 22.0);
     }
-    b.bolt("door ~", "hinge post ~", FORM.side(1.640, 0.500, -0.03), 9.0);
-    b.bolt("door ~", "lock post ~", FORM.side(2.620, 0.500, -0.03), 11.0);
+    b.bolt("door ~", "hinge post ~", form.side(1.640, 0.500, -0.03), 9.0);
+    b.bolt("door ~", "lock post ~", form.side(2.620, 0.500, -0.03), 11.0);
     b.bolt("tail lamp panel", "tail crossmember", c(4.090, 0.35, 0.640), 6.0);
     b.bolt("nose panel", "front upper crossmember", c(0.300, 0.30, 0.590), 6.0);
 }
 
 fn make() -> (Vec<Piece>, Vec<Fix>) {
     let mut b = Bench::default();
-    frame(&mut b);
-    works(&mut b);
-    inside(&mut b);
+    let m = chassis();
+    frame(&mut b, &m);
+    works(&mut b, &m, &Exhaust { silencer: [4.085, 0.365], tip: [[4.090, 0.425, 0.350], [4.16, 0.440, 0.330], [4.250, 0.440, 0.322]] });
+    inside(&mut b, &m);
     panels(&mut b);
-    joints(&mut b);
+    joints(&mut b, &FORM, &[("front valance", "front bumper"), ("rear valance", "rear bumper")]);
     b.done()
 }
