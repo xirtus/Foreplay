@@ -982,6 +982,8 @@ fn rib_section(s: DVec2) -> Vec<DVec2> {
 fn lay_rib(m: &mut BuildingModel, line: &dyn Fn(f64) -> DVec3, side: DVec3, section: &[DVec2], n: u32, stuff: Stuff) {
     let mut last: Option<u32> = None;
     let area = turn_area(section).abs() * 0.5;
+    let wide = section.iter().map(|p| p.x.abs()).fold(1e-6, f64::max);
+    let mut run = 0.0;
     for k in 0..n {
         let frames: Vec<Frame> = (0..=4)
             .map(|i| {
@@ -994,7 +996,22 @@ fn lay_rib(m: &mut BuildingModel, line: &dyn Fn(f64) -> DVec3, side: DVec3, sect
                 Frame { at: line(t), out: side, up }
             })
             .collect();
-        let Some(id) = m.once(outward(run_section(section, &frames)), stuff) else { continue };
+        let mut mesh = outward(run_section(section, &frames));
+        // a painter wants to know where on the rib he is
+        let mut starts = [run; 5];
+        for i in 1..5 {
+            starts[i] = starts[i - 1] + frames[i].at.distance(frames[i - 1].at);
+        }
+        run = starts[4];
+        for v in &mut mesh.vertices {
+            let p = DVec3::from(v.pos.map(f64::from));
+            let near = (0..5).min_by(|a, b| {
+                let off = |i: usize| (p - frames[i].at).dot(frames[i].out.cross(frames[i].up)).abs();
+                off(*a).total_cmp(&off(*b))
+            }).unwrap_or(0);
+            v.uv = [((p - frames[near].at).dot(side) / wide) as f32, starts[near] as f32];
+        }
+        let Some(id) = m.once(mesh, stuff) else { continue };
         if let Some(prev) = last {
             let f = frames[0];
             let d = (frames[1].at - f.at).normalize_or(DVec3::Y);
@@ -1004,6 +1021,9 @@ fn lay_rib(m: &mut BuildingModel, line: &dyn Fn(f64) -> DVec3, side: DVec3, sect
     }
 }
 
+/// Tint of the ribs of a vault; the `uv` of their vertices are the place across, -1 to 1, and
+/// the metres along from the support. The boss has this plus 1.
+pub const RIB_TINT: f32 = 90.0;
 /// Tint of the webs of a vault: this plus the number of the web.
 pub const WEB_TINT: f32 = 100.0;
 
@@ -1098,6 +1118,7 @@ impl VaultSpec {
 
 pub fn rib_vault(m: &mut BuildingModel, s: &VaultSpec) {
     let n = s.supports.len();
+    let was = std::mem::replace(&mut m.tint, RIB_TINT);
     let section = rib_section(s.rib);
     let flat = |v: DVec3| v3(v.x, 0.0, v.z);
     for i in 0..n {
@@ -1141,7 +1162,9 @@ pub fn rib_vault(m: &mut BuildingModel, s: &VaultSpec) {
     }
     let k = s.rib.x / 0.42;
     let b = m.shape(boss, s.stuff);
+    m.tint = RIB_TINT + 1.0;
     m.place(b, s.crown - DVec3::Y * (s.rib.y + 0.02), DMat3::IDENTITY, v3(k, 1.0, k));
+    m.tint = was;
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -164,10 +164,10 @@ fn main() -> Res<()> {
         let names = ["Amara", "Luca", "Yuki", "Kwame"];
         if wants("riad") {
             let mut s = load(&model, "Fes house", t);
-            let eye = [7.0, land.h(7.0, 19.0) + 1.65, 19.0];
+            let eye = [1.5, land.h(1.5, 15.5) + 1.65, 15.5];
             land.sheet(&mut s, [eye[0], eye[2]], 170.0, 0.25, 2.0);
-            ground::crowd(&mut s, &[(ground::v3(4.0, land.h(4.0, 10.2), 10.2), 2.8), (ground::v3(8.4, land.h(8.4, 11.5), 11.5), -1.9)], &names)?;
-            let v = View { name: "riad", cam: cam(eye.map(|x| x as f32), [-0.5, floor + 4.5, 0.0], 62.0, 0.0, 0.2, 1200.0), sun: ([0.0, 5.0, 0.0], 22.0), reach: 70.0, exposure: 0.45 };
+            ground::crowd(&mut s, &[(ground::v3(4.2, land.h(4.2, 10.4), 10.4), 2.8), (ground::v3(7.6, land.h(7.6, 11.2), 11.2), -1.9)], &names)?;
+            let v = View { name: "riad", cam: cam(eye.map(|x| x as f32), [5.2, floor + 3.6, 8.2], 64.0, 0.0, 0.2, 1200.0), sun: ([0.0, 5.0, 0.0], 22.0), reach: 70.0, exposure: 0.45 };
             paint(&s, &v, &Light { sun: [0.45, 0.62, 0.55], room: [0.0, 0.0012, 0.0, 0.0], spots: vec![] }, &opt)?;
         }
         if wants("riad_court") {

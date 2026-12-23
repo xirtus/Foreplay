@@ -35,6 +35,13 @@ impl Default for Survey {
     }
 }
 
+/// Work of bringing the line `up` metres above the land, or below it: a bank grows quickly until
+/// a viaduct is cheaper, a cutting always costs more the deeper it gets.
+#[must_use]
+pub fn toil(up: f32) -> f32 {
+    if up < 0.0 { up * up * 0.07 - up * 1.1 } else { (up + 0.05 * up * up).min(11.0 + 0.22 * (up - 8.0).max(0.0)) }
+}
+
 impl Alignment {
     /// Through points already at rail height, for trains running at `speed`.
     ///
@@ -70,16 +77,40 @@ impl Alignment {
         Self::through(&[v(0.0, 0.0, -back), v(0.0, 0.0, front)], 0.0)
     }
 
-    /// Over land: the plan is given, `(x, z)`, and the height follows `ground` as far as the
-    /// survey lets it.
+    /// Over land: the plan is given, `(x, z)`, and the height is the one that needs
+    /// the least digging, filling and bridging within the survey's grade.
     #[must_use]
     pub fn over(plan: &[[f32; 2]], ground: impl Fn(f32, f32) -> f32, s: &Survey) -> Self {
         let flat = Self::through(&plan.iter().map(|p| v(p[0], 0.0, p[1])).collect::<Vec<_>>(), s.speed);
         let n = flat.points.len();
-        let mut h: Vec<f32> = flat.points.iter().map(|p| ground(p.x, p.z) + s.above).collect();
-        // three passes of a running mean are near enough a bell curve
+        let want: Vec<f32> = flat.points.iter().map(|p| ground(p.x, p.z) + s.above).collect();
+        // cheapest level at every twentieth metre, found from one end to the other: a step up or
+        // down is a quarter of what the grade allows over that stretch
+        const REACH: usize = 20;
+        let m = (n - 1).div_ceil(REACH) + 1;
+        let step = s.grade * REACH as f32 * PACE * 0.25;
+        let (lo, hi) = want.iter().fold((f32::MAX, f32::MIN), |(l, h), &y| (l.min(y), h.max(y)));
+        let rows = (((hi - lo) / step).ceil() as usize + 1).min(20_000);
+        let near = |i: usize| want[(i * REACH).min(n - 1)];
+        let mut sum: Vec<f32> = (0..rows).map(|r| toil(lo + r as f32 * step - near(0))).collect();
+        let mut from = vec![0i8; rows * m];
+        for i in 1..m {
+            sum = (0..rows).map(|r| {
+                let (best, k) = (-4i32..=4).filter_map(|k| { let q = r as i32 + k; (q >= 0 && q < rows as i32).then(|| (sum[q as usize] + 0.002 * k.abs() as f32, k)) }).fold((f32::MAX, 0), |a, b| if b.0 < a.0 { b } else { a });
+                from[i * rows + r] = k as i8;
+                best + toil(lo + r as f32 * step - near(i))
+            }).collect();
+        }
+        let mut r = (0..rows).min_by(|&a, &b| sum[a].total_cmp(&sum[b])).unwrap_or(0);
+        let mut mark = vec![0.0f32; m];
+        for i in (0..m).rev() {
+            mark[i] = lo + r as f32 * step;
+            r = (r as i32 + i32::from(from[i * rows + r])) as usize;
+        }
+        let mut h: Vec<f32> = (0..n).map(|i| { let (a, f) = (i / REACH, (i % REACH) as f32 / REACH as f32); mark[a] + (mark[(a + 1).min(m - 1)] - mark[a]) * f }).collect();
+        // two passes of a running mean round off its corners and steepen nothing
         let r = (s.smooth_m * 0.5 / PACE) as usize;
-        for _ in 0..3 {
+        for _ in 0..2 {
             let mut sum = vec![0.0f64; n + 1];
             for i in 0..n {
                 sum[i + 1] = sum[i] + f64::from(h[i]);
@@ -89,18 +120,7 @@ impl Alignment {
                 ((sum[i + k + 1] - sum[i - k]) / (2 * k + 1) as f64) as f32
             }).collect();
         }
-        // nothing steeper than allowed: the mean of the highest and the lowest line that keep to it
-        let d = s.grade * PACE;
-        let (mut up, mut down) = (h.clone(), h);
-        for i in 1..n {
-            up[i] = up[i].max(up[i - 1] - d);
-            down[i] = down[i].min(down[i - 1] + d);
-        }
-        for i in (0..n - 1).rev() {
-            up[i] = up[i].max(up[i + 1] - d);
-            down[i] = down[i].min(down[i + 1] + d);
-        }
-        Self::of(flat.points.iter().zip(up.iter().zip(&down)).map(|(p, (a, b))| v(p.x, (a + b) * 0.5, p.z)).collect(), s.speed)
+        Self::of(flat.points.iter().zip(&h).map(|(p, y)| v(p.x, *y, p.z)).collect(), s.speed)
     }
 
     fn of(points: Vec<Vec3>, speed: f32) -> Self {

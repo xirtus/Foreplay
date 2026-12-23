@@ -16,6 +16,8 @@ pub fn look(f: F, trim: &Trim) -> Look {
         F::Steel | F::Tube => m([0.45, 0.45, 0.46], 1.0, 0.35),
         F::Iron => m([0.12; 3], 0.6, 0.6),
         F::Silver => m([0.46, 0.46, 0.47], 0.55, 0.42),
+        F::Brushed => Look { brush: 0.11, ..m([0.56, 0.555, 0.54], 1.0, 0.30) },
+        F::Copper => m([0.80, 0.42, 0.26], 1.0, 0.16),
         F::Alloy => m([0.75, 0.75, 0.76], 1.0, 0.25),
         F::Glass | F::Pane | F::LampGlass => Look { base: Vec3::new(0.93, 0.97, 0.95), rough: 0.02, clear: 1.0, ..Look::default() },
         F::RedLens => Look { base: Vec3::new(0.80, 0.035, 0.03), rough: 0.02, clear: 1.0, ..Look::default() },
