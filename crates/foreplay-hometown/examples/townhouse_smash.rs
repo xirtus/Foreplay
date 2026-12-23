@@ -372,9 +372,9 @@ fn main() -> Res<()> {
     let (_, at) = ball(0.0);
     wreck.add_limb(Limb { a: at, b: at + Vec3::Z * 0.02, radius: r });
 
-    // pictures to check with: every piece as its box
+    // the dust flies on the graphics card; the pictures to check with show every piece as its box
     let mut eyes = None;
-    if every > 0 {
+    {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
         let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: Painter::limits(rest.len()).using_resolution(adapter.limits()), ..Default::default() }))?;
@@ -386,6 +386,7 @@ fn main() -> Res<()> {
     let row = |m: [Vec3; 4]| -> [f32; 12] { [m[0].x, m[1].x, m[2].x, m[3].x, m[0].y, m[1].y, m[2].y, m[3].y, m[0].z, m[1].z, m[2].z, m[3].z] };
     let mut pieces = std::io::BufWriter::new(std::fs::File::create(out.join("pieces.bin"))?);
     let mut boxes = std::io::BufWriter::new(std::fs::File::create(out.join("inside.bin"))?);
+    let mut dust = std::io::BufWriter::new(std::fs::File::create(out.join("dust.bin"))?);
     let mut part_of = vec![None; s.instances.len()];
     for (k, &i) in shell.from.iter().enumerate() {
         part_of[i] = Some(inner + k);
@@ -424,12 +425,22 @@ fn main() -> Res<()> {
             let m = moved(i, [a.x_axis * p.half.x * 2.0, a.y_axis * p.half.y * 2.0, a.z_axis * p.half.z * 2.0, p.center]);
             boxes.write_all(bytemuck::cast_slice(&m))?;
         }
+        if let Some((dev, queue, _, debris)) = &eyes {
+            let puffs = debris.dust(dev, queue);
+            dust.write_all(&(puffs.len() as u32).to_le_bytes())?;
+            for p in puffs {
+                let (at, [r, g, b]) = (up(p.at), p.colour);
+                dust.write_all(&p.id.to_le_bytes())?;
+                dust.write_all(bytemuck::cast_slice(&[at.x, at.y, at.z, p.radius, p.density, r, g, b]))?;
+            }
+        }
         let (hook, at) = ball(done as f32 / 120.0);
         strikes.push([up(hook).to_array(), up(at).to_array()]);
         if n % 12 == 0 {
             println!("frame {n}: {:?}, {:.0} s", wreck.tally, clock.elapsed().as_secs_f32());
         }
         if let Some((dev, queue, painter, debris)) = &mut eyes
+            && every > 0
             && n % every == 0
         {
             let changed = wreck.take_changed();
@@ -448,6 +459,7 @@ fn main() -> Res<()> {
     let note = serde_json::json!({
         "frames": frames, "fps": fps, "pieces": s.instances.len(), "inside": inner,
         "layout": "for each frame, for each piece: 12 little-endian f32, rows of a 3x4 matrix, metres, Y up; all zero = shattered",
+        "dust": "dust.bin, for each frame: u32 count, then per puff u32 id and 8 f32: centre x y z (Y up), radius, density 0 to 1, linear r g b",
         "inside_box": "matrices of inside.bin place a cube from -0.5 to 0.5",
         "whole": shell.whole, "ball_radius": r, "hook_and_ball": strikes, "inside_parts": list,
     });
