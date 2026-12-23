@@ -176,12 +176,13 @@ function who(){
  const p=JSON.parse(town.who(follow)),bar=(n,v,bad)=>`<div class="need">${n}<i><b class="${bad?'bad':''}" style="width:${Math.min(100,Math.max(3,v*100))}%"></b></i></div>`;
  const n=p.name[0].toUpperCase()+p.name.slice(1);
  el.innerHTML=`<h2>${esc(n)}</h2>`+(p.age?`<div class="soft">${p.age}, ${esc(p.job)}. ${esc(p.is.join(', '))}</div>`:`<div class="soft">${{Nocturnal:'Out at night',Diurnal:'Out by day',Crepuscular:'Out at dawn and dusk'}[p.hours]||''}</div>`)
- +`<p>${esc(p.thinks[0].toUpperCase()+p.thinks.slice(1))}.</p><div id="needs">`+bar('Hungry',p.hunger,p.hunger>.8)+(p.age?bar('Lonely',p.lonely,p.lonely>.8):bar('Thirsty',p.thirst,p.thirst>.8))+bar('Tired',p.tired,p.tired>.9)+bar('Health',p.health,p.health<.5)+'</div>'
+ +`<p>${esc(p.thinks[0].toUpperCase()+p.thinks.slice(1))}.</p><div id="needs">`+bar('Hungry',p.hunger,p.hunger>.8)+(p.age?bar('Lonely',p.lonely,p.lonely>.8)+bar('Stress',p.stress,p.stress>.6):bar('Thirsty',p.thirst,p.thirst>.8))+bar('Tired',p.tired,p.tired>.9)+bar('Health',p.health,p.health<.5)+'</div>'
  +(p.age?`<div class="soft">$${p.money} in the pocket, ${esc(p.home=='no home'?'no home':'lives at '+p.home)}${p.rent?` for $${p.rent} a week`:''}${p.car?', has a car':''}${p.drunk>.3?', drunk':''}</div>`:'')
  +(p.owns&&p.owns.length?`<div class="soft">Owns ${p.owns.map(h=>`<a class="n" tabindex="0" data-h="${h[0]}">${esc(h[1])}</a>`).join(', ')}</div>`:'')
  +(p.love?`<div class="soft">${p.love[2]} ${link(p.love[0],p.love[1])}${p.love[3]?', but they are not talking':''}</div>`:'')
  +(p.kids&&p.kids.length?`<div class="soft">Children at home: ${p.kids.map(k=>`${esc(k[0])} (${k[1]})`).join(', ')}</div>`:'')
- +(p.ties&&p.ties.length?`<div class="soft">${p.ties.map(t=>(t[2]<0?'Can\u2019t stand ':'Likes ')+link(t[0],t[1])+(t[3]?` and owes them $${t[3]}`:'')).join('. ')}.</div>`:'');
+ +(p.ties&&p.ties.length?`<div class="soft">${p.ties.map(t=>(t[2]<0?'Can\u2019t stand ':'Likes ')+link(t[0],t[1])+(t[4]<.2&&t[2]>=0?' but doesn\u2019t trust them':t[4]>.7?' and trusts them':'')+(t[3]?` and owes them $${t[3]}`:'')).join('. ')}.</div>`:'')
+ +(p.marks&&p.marks.length?`<div class="soft">Never forgets: ${p.marks.map(esc).join('. ')}.</div>`:'');
 }
 let feedKey='';
 function feed(force){
