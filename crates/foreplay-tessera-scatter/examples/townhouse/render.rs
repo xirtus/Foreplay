@@ -134,6 +134,8 @@ struct AirPass {
 pub struct Renderer {
     q: Quality,
     thick: f32,
+    /// 0 draws the low evening sun's sky and air, 1 a clear day over a city.
+    pub day: f32,
     device: wgpu::Device,
     queue: wgpu::Queue,
     scatter: ScatterRenderer,
@@ -344,7 +346,7 @@ impl Renderer {
                 [r * a.cos(), y, r * a.sin()]
             })
             .collect();
-        Ok(Self { q, thick: 0.0018, device, queue, scatter: sc, sun_view, sky_layers, env_buf, env_bind, scene, normals, depth, out_tex, out_view, post_buf, post, post_bind, air: None, readback, dirs, dusty: 0.0 })
+        Ok(Self { q, thick: 0.0018, day: 0.0, device, queue, scatter: sc, sun_view, sky_layers, env_buf, env_bind, scene, normals, depth, out_tex, out_view, post_buf, post, post_bind, air: None, readback, dirs, dusty: 0.0 })
     }
 
     /// Replaces the instances from number `first` on.
@@ -508,7 +510,7 @@ impl Renderer {
         u.extend([v.cam.position[0], v.cam.position[1], v.cam.position[2], v.cam.proj_scale]);
         u.extend([w as f32, h as f32, q.samples as f32, v.exposure]);
         u.extend(glow);
-        u.extend([self.thick, 0.0, 0.0, 0.0]);
+        u.extend([self.thick, self.day, 0.0, 0.0]);
         queue.write_buffer(&self.post_buf, 0, bytemuck::cast_slice(&u));
 
         if let Some(a) = &self.air {

@@ -27,13 +27,15 @@ pub struct ScleraRecipe {
     pub redness: f32,
     /// Number of root vessels.
     pub vessels: u32,
+    /// Colour laid over it. White for people; many animals have a brown one.
+    pub tint: Vec3,
     /// Random seed.
     pub seed: u32,
 }
 
 impl Default for ScleraRecipe {
     fn default() -> Self {
-        Self { age: 30.0, redness: 0.6, vessels: 140, seed: 1 }
+        Self { age: 30.0, redness: 0.6, vessels: 140, tint: Vec3::ONE, seed: 1 }
     }
 }
 
@@ -177,7 +179,7 @@ impl ScleraMaps {
                 c = c.lerp(blood, v.min(1.0) * 0.9);
                 // The sclera greys a touch toward the limbus (thin, translucent).
                 c = c.lerp(c * Vec3::new(0.88, 0.9, 0.95), smoothstep(limbus_phi + 0.25, limbus_phi, phi));
-                albedo[k] = c;
+                albedo[k] = c * r.tint;
                 bump[k] = vessel[k] * 0.01;
             }
         }
