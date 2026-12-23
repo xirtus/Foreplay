@@ -1139,9 +1139,7 @@ pub fn notre_dame(s: &CathedralSpec) -> Result<BuildingModel, ClassicalError> {
         }
     }
     // transept arms
-    let arm = s.transept_length * 0.5 - r;
-    let k = (arm / s.aisle.min(s.bay * 1.05)).round().max(1.0);
-    let ab = arm / k;
+    let (k, ab) = arms(s);
     {
         let c = Cell::flat(line(-ab * 0.5, 0.0), line(ab * 0.5, 0.0));
         let sorts = [true, false].map(|arcade| Sort { arcade, outer: false });
@@ -1150,7 +1148,7 @@ pub fn notre_dame(s: &CathedralSpec) -> Result<BuildingModel, ClassicalError> {
         for e in [-1.0, 1.0] {
             for f in [-1.0, 1.0] {
                 let yaw = if f > 0.0 { 0.0 } else { PI };
-                for i in 0..k as u32 {
+                for i in 0..k {
                     let x = e * (r + ab * (f64::from(i) + 0.5));
                     let inside = usize::from(x.abs() > r + 2.0 * s.aisle);
                     parts[inside].put(m, line(x, zc + f * tw), yaw);
@@ -1177,7 +1175,9 @@ pub fn notre_dame(s: &CathedralSpec) -> Result<BuildingModel, ClassicalError> {
         let c = axis_cell(p, DVec3::Z);
         panels(m, |m| { stone(m, &c, &[v2(-0.8, l.ribs), v2(0.8, l.ribs), v2(0.8, l.wall + 0.65), v2(-0.8, l.wall + 0.65)], [-0.8, 0.8], 0.0, ROCK); });
     }
-    main_vaults(m, s, &l, k as u32, ab);
+    for v in high_vaults(s) {
+        rib_vault(m, &v);
+    }
     roofs(m, &kit, s, &l);
     fleche(m, v3(0.0, s.ridge - 3.6, zc), s.fleche);
     // copper apostles on the roofs round it
@@ -1232,7 +1232,19 @@ fn footprint(s: &CathedralSpec) -> Vec<DVec2> {
     p
 }
 
-fn main_vaults(m: &mut BuildingModel, s: &CathedralSpec, l: &Levels, arm_bays: u32, ab: f64) {
+/// Bays in each arm of the transept, and the length of one.
+fn arms(s: &CathedralSpec) -> (u32, f64) {
+    let arm = (s.transept_length - s.nave) * 0.5;
+    let k = (arm / s.aisle.min(s.bay * 1.05)).round().max(1.0);
+    (k as u32, arm / k)
+}
+
+/// The high vaults of a cathedral in the order they are built, for painters. Their pieces are the
+/// ones with a vault's tints above [`VaultSpec::supports`].
+pub fn high_vaults(s: &CathedralSpec) -> Vec<VaultSpec> {
+    let l = Levels::new(s);
+    let (arm_bays, ab) = arms(s);
+    let mut out = Vec::new();
     let r = s.nave * 0.5 - 0.6;
     let (zc, ze, tw) = (-s.crossing(), -s.choir_end(), s.transept * 0.5);
     let h = s.vault - l.ribs;
@@ -1253,7 +1265,7 @@ fn main_vaults(m: &mut BuildingModel, s: &CathedralSpec, l: &Levels, arm_bays: u
             } else {
                 (vec![p(-r, a), p(r, a), p(r, b), p(-r, b)], vec![across, wall, across, wall])
             };
-            rib_vault(m, &VaultSpec { supports, sides, crown: v3(0.0, s.vault, mid), ..base.clone() });
+            out.push(VaultSpec { supports, sides, crown: v3(0.0, s.vault, mid), ..base.clone() });
             i += k;
         }
     };
@@ -1264,16 +1276,17 @@ fn main_vaults(m: &mut BuildingModel, s: &CathedralSpec, l: &Levels, arm_bays: u
     // apse: ribs from every pier to one boss
     let n = s.apse_bays;
     let supports = (0..=n).map(|i| { let a = PI * f64::from(i) / f64::from(n); p(r * a.cos(), ze - r * a.sin()) }).collect();
-    rib_vault(m, &VaultSpec { supports, sides: vec![wall; n as usize], crown: v3(0.0, s.vault, ze), closed: false, ..base.clone() });
+    out.push(VaultSpec { supports, sides: vec![wall; n as usize], crown: v3(0.0, s.vault, ze), closed: false, ..base.clone() });
     // arms
     let q = tw - 0.6;
     for e in [-1.0, 1.0] {
         for i in 0..arm_bays {
             let x = [f64::from(i), f64::from(i + 1)].map(|i| s.nave * 0.5 + ab * i);
             let (a, b) = if e > 0.0 { (x[0], x[1]) } else { (-x[1], -x[0]) };
-            rib_vault(m, &VaultSpec { supports: vec![p(a, zc + q), p(b, zc + q), p(b, zc - q), p(a, zc - q)], sides: vec![wall, across, wall, across], crown: v3((a + b) * 0.5, s.vault, zc), ..base.clone() });
+            out.push(VaultSpec { supports: vec![p(a, zc + q), p(b, zc + q), p(b, zc - q), p(a, zc - q)], sides: vec![wall, across, wall, across], crown: v3((a + b) * 0.5, s.vault, zc), ..base.clone() });
         }
     }
+    out
 }
 
 fn roofs(m: &mut BuildingModel, kit: &Kit, s: &CathedralSpec, l: &Levels) {

@@ -5,6 +5,7 @@ use bevy_math::{Affine3A, Vec2, Vec3};
 use foreplay_crumple::trace::Bvh;
 use foreplay_rail::look::{self, Kind, Surface};
 use foreplay_rail::model::{Model, Shape, corner_normals};
+use foreplay_rail::train::Puff;
 use rayon::prelude::*;
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
@@ -91,6 +92,7 @@ struct Put {
     back: Affine3A,
 }
 
+#[derive(Clone)]
 struct Node {
     lo: Vec3,
     hi: Vec3,
@@ -99,7 +101,7 @@ struct Node {
 }
 
 /// Solids in their places.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Scene {
     pub solids: Vec<Arc<Solid>>,
     puts: Vec<Put>,
@@ -412,7 +414,92 @@ pub struct Smoke {
     pub lit: Vec<f32>,
 }
 
+/// Ragged edges: rough noise in three sizes, 0 to 1.
+fn wisps(p: Vec3, seed: u32) -> f32 {
+    let mut p = p;
+    let (mut sum, mut a) = (0.0, 0.5);
+    for k in 0..4 {
+        sum += a * look::noise(p, seed + k);
+        p = p * 2.07 + Vec3::new(3.1, 1.7, 5.3);
+        a *= 0.5;
+    }
+    sum / 0.9375
+}
+
 impl Smoke {
+    /// Fills cells of `cell` metres, or larger where the cloud would need more than `most`.
+    pub fn of(puffs: &[Puff], cell: f32, most: usize, sun: Vec3) -> Option<Self> {
+        let (lo, hi) = puffs.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(p.at - p.radius * 1.4), h.max(p.at + p.radius * 1.4)));
+        if puffs.is_empty() {
+            return None;
+        }
+        let size = hi - lo;
+        let cell = cell.max((size.x * size.y * size.z / most as f32).cbrt());
+        let n = (size / cell).ceil().to_array().map(|c| c as usize + 2);
+        let mut slabs: Vec<Vec<u32>> = vec![vec![]; n[2]];
+        for (i, p) in puffs.iter().enumerate() {
+            let r = p.radius * 1.35;
+            let (a, b) = (((p.at.z - r - lo.z) / cell).max(0.0) as usize, (((p.at.z + r - lo.z) / cell) as usize).min(n[2] - 1));
+            for s in &mut slabs[a..=b] {
+                s.push(i as u32);
+            }
+        }
+        let mut thick = vec![[0.0f32; 2]; n[0] * n[1] * n[2]];
+        thick.par_chunks_mut(n[0] * n[1]).enumerate().for_each(|(z, out)| {
+            let pz = lo.z + (z as f32 + 0.5) * cell;
+            for p in slabs[z].iter().map(|&i| &puffs[i as usize]) {
+                let r = (p.radius * 1.35).max(cell * 0.75);
+                // a ball smaller than a cell keeps its smoke, spread out
+                let k = p.thick * (p.radius * 1.35 / r).powi(3);
+                let span = |c: f32, l: f32, m: usize| (((c - r - l) / cell).max(0.0) as usize, (((c + r - l) / cell).max(0.0) as usize).min(m - 1));
+                let ((x0, x1), (y0, y1)) = (span(p.at.x, lo.x, n[0]), span(p.at.y, lo.y, n[1]));
+                for y in y0..=y1 {
+                    for x in x0..=x1 {
+                        let q = Vec3::new(lo.x + (x as f32 + 0.5) * cell, lo.y + (y as f32 + 0.5) * cell, pz) - p.at;
+                        let d = q.length() / r;
+                        if d >= 1.0 {
+                            continue;
+                        }
+                        let w = wisps(q / p.radius * 1.7 + p.seed as f32 % 97.0, p.seed);
+                        let e = ((1.0 - d) * 1.9 + (w - 0.5) * 3.6 - 0.32).clamp(0.0, 1.0);
+                        let add = k * e * e * (3.0 - 2.0 * e);
+                        let c = &mut out[y * n[0] + x];
+                        // white is kept as a sum until all are in
+                        c[0] += add;
+                        c[1] += add * p.white;
+                    }
+                }
+            }
+            for c in out {
+                if c[0] > 0.0 {
+                    c[1] /= c[0];
+                }
+            }
+        });
+        let mut s = Self { lo, cell, n, thick, lit: vec![] };
+        s.light(sun);
+        Some(s)
+    }
+
+    /// Light left on the way out through the cloud.
+    fn through(&self, o: Vec3, d: Vec3, r: &mut Rng) -> f32 {
+        let hi = self.lo + Vec3::new(self.n[0] as f32, self.n[1] as f32, self.n[2] as f32) * self.cell;
+        let (a, b) = ((self.lo - o) / d, (hi - o) / d);
+        let (t0, t1) = (a.min(b).max_element().max(0.0), a.max(b).min_element());
+        if t0 >= t1 {
+            return 1.0;
+        }
+        let step = self.cell * 2.0;
+        let (mut t, mut sum) = (t0 + step * r.f(), 0.0);
+        while t < t1 && sum < 6.0 {
+            let j = ((o + d * t - self.lo) / self.cell).max(Vec3::ZERO);
+            let (x, y, z) = ((j.x as usize).min(self.n[0] - 1), (j.y as usize).min(self.n[1] - 1), (j.z as usize).min(self.n[2] - 1));
+            sum += self.thick[(z * self.n[1] + y) * self.n[0] + x][0] * step;
+            t += step;
+        }
+        0.65 * (-sum).exp() + 0.35 * (-sum * 0.22).exp()
+    }
+
     fn read(&self, p: Vec3) -> ([f32; 2], f32) {
         let q = (p - self.lo) / self.cell - 0.5;
         let i = q.floor();
@@ -739,6 +826,7 @@ impl Studio<'_> {
                 if q > 0.0 {
                     let left = self.scene.open(from, l, 2e4);
                     if left != Vec3::ZERO {
+                        let left = match self.smoke { Some(m) if turns == 1 => left * m.through(from, l, r), _ => left };
                         let add = carry * f * self.sky.seen(l) * left / (q + p);
                         light += if turns > 1 { add.min(Vec3::splat(6.0)) } else { add };
                     }
