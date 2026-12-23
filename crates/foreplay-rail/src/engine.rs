@@ -233,7 +233,7 @@ impl EngineSpec {
         let bush = |z: f32, y: f32, r: f32, x0: f32, x1: f32| turned(v(x0 - 0.003, y, z), Vec3::X, &[[0.0, r * 0.62], [0.0, r], [x1 - x0 + 0.006, r], [x1 - x0 + 0.006, r * 0.62], [0.0, r * 0.62]], 28);
         let cup = |z: f32, y: f32, x: f32| turned(v(x, y, z), Vec3::Y, &[[0.0, 0.0], [0.0, 0.020], [0.012, 0.024], [0.040, 0.024], [0.046, 0.018], [0.050, 0.020], [0.058, 0.012], [0.060, 0.0]], 18);
         let [c, main] = [fluted(base, 0.105, 0.105, 0.050, 0.872, 0.932), fluted(g.main_rod, 0.130, 0.085, 0.056, 1.066, 1.134)];
-        one("coupling rod", vec![("coupling rod", c, of::STEEL), ("bush", bush(0.0, 0.0, 0.078, 0.872, 0.932).with(&bush(base, 0.0, 0.078, 0.872, 0.932)), of::BRASS), ("oil cup", cup(0.0, 0.100, 0.902).with(&cup(base, 0.100, 0.902)), of::BRASS)]);
+        one("coupling rod", vec![("coupling rod", c, of::STEEL), ("bush", bush(0.0, 0.0, 0.078, 0.872, 0.932).with(&bush(base, 0.0, 0.078, 0.872, 0.932)), of::BRASS), ("oil cup", cup(0.0, 0.082, 0.902).with(&cup(base, 0.082, 0.902)), of::BRASS)]);
         // big end with strap, cotter and brasses
         let mut big = boxed(v(1.056, -0.142, -0.115), v(1.144, 0.142, 0.150), 0.010).cut(|p| 0.076 - p.y.hypot(p.z)).1;
         big.add(&boxed(v(1.050, -0.040, 0.175), v(1.150, 0.040, 0.205), 0.004));
@@ -241,7 +241,7 @@ impl EngineSpec {
             big.add(&hex(v(1.144, y, 0.118), Vec3::X, 0.036, 0.018));
             big.add(&hex(v(1.144, y, -0.080), Vec3::X, 0.036, 0.018));
         }
-        one("main rod", vec![("main rod", main, of::STEEL), ("big end", big, of::STEEL), ("bush", bush(0.0, 0.0, 0.092, 1.060, 1.140).with(&bush(g.main_rod, 0.0, 0.060, 1.066, 1.134)), of::BRASS), ("oil cup", cup(0.02, 0.126, 1.10).with(&cup(g.main_rod, 0.080, 1.10)), of::BRASS)]);
+        one("main rod", vec![("main rod", main, of::STEEL), ("big end", big, of::STEEL), ("bush", bush(0.0, 0.0, 0.092, 1.060, 1.140).with(&bush(g.main_rod, 0.0, 0.060, 1.066, 1.134)), of::BRASS), ("oil cup", cup(g.main_rod, 0.080, 1.10), of::BRASS)]);
         // crosshead between two bars, with its piston rod
         let mut head = plate_x(&filleted(&[Vec2::new(-0.15, -0.150), Vec2::new(0.15, -0.150), Vec2::new(0.15, -0.085), Vec2::new(0.20, -0.055), Vec2::new(0.20, 0.055), Vec2::new(0.15, 0.085), Vec2::new(0.15, 0.150), Vec2::new(-0.15, 0.150)], 0.02), &[oval(Vec2::ZERO, 0.045, 0.045, 24)], 1.040, 1.062, 0.003);
         head.add(&head.clone().moved(v(0.098, 0.0, 0.0)));
@@ -687,8 +687,8 @@ mod tests {
     fn nothing_that_turns_hits_the_plate_or_the_ballast() {
         let e = EngineSpec::moire();
         let m = e.build();
-        for k in 0..16 {
-            let pose = e.pose(k as f32 * 0.4, 0.0);
+        for k in 0..48 {
+            let pose = e.pose(k as f32 / 48.0 * TAU * 1.02, 0.0);
             for p in m.placed.iter().filter(|p| p.bone != 0) {
                 let s = &m.shapes[p.shape as usize];
                 let at = pose[p.bone as usize] * p.at;
@@ -697,7 +697,7 @@ mod tests {
                     assert!(q.y > -0.04, "{} goes down to {}", s.name, q.y);
                     // the wheels rise under their splashers, everything else stays below the plate
                     if q.x.abs() > 0.88 {
-                        assert!(q.y < PLATE, "{} comes up through the running plate at {q}", s.name);
+                        assert!(q.y < PLATE - 0.001, "{} comes up through the running plate at {q}", s.name);
                     }
                 }
             }
