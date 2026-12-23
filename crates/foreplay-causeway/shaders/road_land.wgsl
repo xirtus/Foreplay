@@ -156,11 +156,10 @@ fn land_skin(p: vec2<f32>, px: f32) -> Lay {
         let pr = px * sqrt(1.0 + steep * steep);
         // the blocks themselves are a volume of their own (src/bank.rs); this is the
         // washed earth where that ends, else well behind it
-        // (it starts out a little lower, so that it never shows through)
-        let out = -(0.54 + (0.06 + 1.5 * px) * ss(0.02, 0.10, rock) / max(rock, 0.10)) * ss(70.0, 64.0, length(p - V.eye.xz)) + 0.050 * fb(q * 1.9) + 0.024 * fb(q * 7.0) * keep(0.06, pr) + 0.010 * fb(q * 31.0) * keep(0.015, pr) + 0.0012 * vn(q * 420.0) * keep(0.002, pr);
+        let out = -0.54 * ss(70.0, 64.0, length(p - V.eye.xz)) + 0.050 * fb(q * 1.9) + 0.024 * fb(q * 7.0) * keep(0.06, pr) + 0.010 * fb(q * 31.0) * keep(0.015, pr) + 0.0012 * vn(q * 420.0) * keep(0.002, pr);
         var c = mix(vec3<f32>(0.085, 0.066, 0.047), vec3<f32>(0.150, 0.112, 0.074), clamp(tone + 0.5 * fb(q * 1.1), 0.0, 1.0));
         c *= 1.0 + 0.30 * fb(q * 3.1 + 5.0) + 0.25 * fb(q * 21.0) * keep(0.03, pr) + 0.14 * vn(q * 380.0) * keep(0.002, pr);
-        o.h = mix(o.h, out * min(sqrt(1.0 + steep * steep), 9.0), rock);
+        o.h = mix(o.h, out * min(sqrt(1.0 + steep * steep), 3.0), rock);
         o.c = mix(o.c, c, rock);
         o.rough = mix(o.rough, 0.90, rock);
     }

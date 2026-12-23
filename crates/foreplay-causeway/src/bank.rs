@@ -256,7 +256,9 @@ fn cook(land: &Land, at: [f32; 2], size: f32) -> Option<ScatterPrototype> {
         let (y, tilt, bare) = cols[z.min(n - 1) * n + x.min(n - 1)];
         let land_off = (p.y - y) * tilt;
         // packed earth and rubble behind the blocks, and all there is where nothing is bare
-        let earth = land_off + lerp(0.16, 0.46, bare) + if land_off.abs() < 0.4 { 0.07 * fbm(p * 2.3, 3, 0.5) } else { 0.0 };
+        // (it closes over the rim of the ground, which the shader sinks behind it, or a dark gap shows)
+        let rim = lerp(0.05, -0.015, smooth(0.0, 0.06, bare));
+        let earth = land_off + rim + 0.475 * bare + if land_off.abs() < 0.4 { 0.07 * smooth(0.1, 0.5, bare) * fbm(p * 2.3, 3, 0.5) } else { 0.0 };
         if !(-0.75..0.75).contains(&land_off) {
             return (earth, 0.0);
         }
