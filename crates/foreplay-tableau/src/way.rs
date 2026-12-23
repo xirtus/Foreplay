@@ -16,34 +16,34 @@ const SIDES: [f32; 2] = [1.0, -1.0];
 
 /// Where someone stands, to turn places in the scene into their own.
 #[derive(Clone, Copy)]
-struct Spot {
-    at: Vec3,
-    turn: f32,
-    k: f32,
+pub(crate) struct Spot {
+    pub at: Vec3,
+    pub turn: f32,
+    pub k: f32,
 }
 
 impl Spot {
-    fn new(who: &Person, at: Vec3, turn: f32) -> Self {
+    pub(crate) fn new(who: &Person, at: Vec3, turn: f32) -> Self {
         Self { at, turn, k: who.height_m / 1.75 }
     }
     fn q(&self) -> Quat {
         Quat::from_rotation_y(self.turn.to_radians())
     }
-    fn to(&self, p: Vec3) -> Vec3 {
+    pub(crate) fn to(&self, p: Vec3) -> Vec3 {
         self.q().inverse() * (p - self.at) / self.k
     }
-    fn way(&self, d: Vec3) -> Vec3 {
+    pub(crate) fn way(&self, d: Vec3) -> Vec3 {
         self.q().inverse() * d
     }
     /// Forwards and to the left of them.
-    fn front(&self) -> Vec3 {
+    pub(crate) fn front(&self) -> Vec3 {
         self.q() * Vec3::Z
     }
-    fn left(&self) -> Vec3 {
+    pub(crate) fn left(&self) -> Vec3 {
         self.q() * Vec3::X
     }
     /// A hand at a place in the scene.
-    fn hand(&self, at: Vec3, elbow: Vec3, fingers: Vec3, palm: Vec3, curl: f32) -> Hand {
+    pub(crate) fn hand(&self, at: Vec3, elbow: Vec3, fingers: Vec3, palm: Vec3, curl: f32) -> Hand {
         Hand { at: self.to(at), elbow, fingers: self.way(fingers), palm: self.way(palm), curl }
     }
 }
@@ -52,7 +52,7 @@ fn easy(s: f32) -> Hand {
     Hand { at: vec3(0.27 * s, 0.84, 0.07), elbow: vec3(0.4 * s, 0.0, -1.0), fingers: vec3(0.0, -1.0, 0.2), palm: vec3(-s, 0.0, 0.1), curl: 0.35 }
 }
 
-fn standing() -> Stance {
+pub(crate) fn standing() -> Stance {
     Stance { hands: SIDES.map(easy), hips: vec3(0.02, 0.925, 0.0), ..Stance::default() }
 }
 
@@ -63,7 +63,7 @@ fn walking() -> Stance {
     s
 }
 
-fn kneeling() -> Stance {
+pub(crate) fn kneeling() -> Stance {
     Stance {
         hips: vec3(0.0, 0.50, -0.12),
         tilt: vec3(8.0, 0.0, 0.0),
@@ -73,7 +73,7 @@ fn kneeling() -> Stance {
     }
 }
 
-fn sitting() -> Stance {
+pub(crate) fn sitting() -> Stance {
     Stance { hips: vec3(0.0, 0.53, 0.0), feet: SIDES.map(|s| Foot { at: vec3(0.15 * s, 0.075, 0.44), toes: vec3(0.2 * s, 0.0, 1.0), knee: vec3(0.2 * s, 0.6, 0.6), up: Vec3::Y }), ..standing() }
 }
 
@@ -113,7 +113,7 @@ fn bare(stance: Stance, at: Vec3, turn: f32) -> Part<'static> {
     p
 }
 
-fn mary(stance: Stance, at: Vec3, turn: f32) -> Part<'static> {
+pub(crate) fn mary(stance: Stance, at: Vec3, turn: f32) -> Part<'static> {
     let who = woman(5, 1.68, 58.0);
     let m = measure(&who);
     Part {
@@ -220,9 +220,9 @@ fn lady(n: usize, stance: Stance, at: Vec3, turn: f32) -> Part<'static> {
     }
 }
 
-type Land = fn(f32, f32) -> f32;
+pub(crate) type Land = fn(f32, f32) -> f32;
 
-fn cast(parts: Vec<Part<'static>>, land: Land) -> Vec<Played> {
+pub(crate) fn cast(parts: Vec<Part<'static>>, land: Land) -> Vec<Played> {
     // as many at a time as there are hands
     let n = std::thread::available_parallelism().map_or(1, |n| n.get());
     let mut out = Vec::new();
@@ -232,19 +232,19 @@ fn cast(parts: Vec<Part<'static>>, land: Land) -> Vec<Played> {
     out
 }
 
-fn take(p: &mut [Played]) -> Vec<Thing> {
+pub(crate) fn take(p: &mut [Played]) -> Vec<Thing> {
     p.iter_mut().flat_map(|p| std::mem::take(&mut p.things)).collect()
 }
 
-fn path(x: f32, z: f32) -> f32 {
+pub(crate) fn path(x: f32, z: f32) -> f32 {
     ground(0.07)(x, z)
 }
 
-fn made(piece: u16, stuff: u8, t: Thing) -> Thing {
+pub(crate) fn made(piece: u16, stuff: u8, t: Thing) -> Thing {
     Thing { piece, stuff, ..t }
 }
 
-fn shaded(t: Thing, by: f32) -> Thing {
+pub(crate) fn shaded(t: Thing, by: f32) -> Thing {
     let n = t.at.len();
     Thing { tint: if t.tint.is_empty() { vec![Vec3::splat(by); n] } else { t.tint.iter().map(|c| *c * by).collect() }, ..t }
 }
@@ -275,7 +275,7 @@ fn outdoors(land: Land, seed: i32, storm: f32) -> Vec<Thing> {
 }
 
 /// A gnarled olive tree.
-fn tree(at: Vec3, high: f32, seed: i32) -> Vec<Thing> {
+pub(crate) fn tree(at: Vec3, high: f32, seed: i32) -> Vec<Thing> {
     let r = |i: i32, k: f32| noise(vec3(i as f32 * 5.3 + 0.5, k * 3.1, seed as f32 * 2.7)) * 2.0 - 1.0;
     let mut wood = Thing::default();
     let mut tips = Vec::new();
@@ -351,7 +351,7 @@ fn outdoor_scene(mut played: Vec<Played>, extra: Vec<Thing>, seed: i32, high: f3
     let mut things = take(&mut played);
     things.extend(extra);
     things.extend(outdoors(path, seed, 0.2));
-    Scene { things, at: vec3(0.0, high * 0.5 - 0.09, 0.0), high, lamp: vec3(-0.66, 0.66, 0.70) }
+    Scene { things, at: vec3(0.0, high * 0.5 - 0.09, 0.0), high, lamp: vec3(-0.66, 0.66, 0.70), glow: None }
 }
 
 /// A soldier who holds a spear upright in his right hand.
@@ -543,7 +543,7 @@ pub fn condemned() -> Scene {
     );
     things.push(made(ROSE, stuff::STONE, floor));
     things.push(sky(-6.0, 9.0, -1.0, 7.0, 0.0));
-    Scene { things, at: vec3(0.0, 1.27, 0.0), high: 2.74, lamp: vec3(-0.66, 0.66, 0.70) }
+    Scene { things, at: vec3(0.0, 1.27, 0.0), high: 2.74, lamp: vec3(-0.66, 0.66, 0.70), glow: None }
 }
 
 /// II. He takes the cross.
@@ -658,7 +658,7 @@ pub fn simon() -> Scene {
 }
 
 /// Cloth held by its two upper corners, or by one edge: `n` folds, `drop` long.
-fn held(a: Vec3, b: Vec3, drop: f32, n: f32, out: Vec3, tint: impl Fn(f32, f32) -> Vec3) -> Thing {
+pub(crate) fn held(a: Vec3, b: Vec3, drop: f32, n: f32, out: Vec3, tint: impl Fn(f32, f32) -> Vec3) -> Thing {
     let cloth = |u: f32, v: f32| {
         let sag = 4.0 * u * (1.0 - u);
         // folds wander, split and die out on the way down
@@ -688,7 +688,7 @@ fn likeness() -> impl Fn(f32, f32) -> Vec3 {
     let at = played.joints.crown - vec3(0.0, 0.16, 0.0);
     let things: Vec<Thing> = played.things.into_iter().filter(|t| t.stuff != stuff::CLOTH).collect();
     const N: usize = 420;
-    let v = look(&things, &Eye { at, from: Vec3::Z, far: 6.0, high: 0.40, size: [N, N] }, &Light { lamp: vec3(-0.5, 0.6, 0.8), key: 0.8, sky: 0.45 });
+    let v = look(&things, &Eye { at, from: Vec3::Z, far: 6.0, high: 0.40, size: [N, N] }, &Light { lamp: vec3(-0.5, 0.6, 0.8), key: 0.8, sky: 0.45, glow: None });
     let neck = 0.80;
     move |u, w| {
         let (x, y) = (((u * N as f32) as usize).min(N - 1), ((w * N as f32) as usize).min(N - 1));
@@ -946,7 +946,7 @@ pub fn nailed() -> Scene {
         ),
     ));
     things.extend(outdoors(path, 11, 0.45));
-    Scene { things, at: vec3(0.0, 1.38, 0.0), high: 2.90, lamp: vec3(-0.66, 0.66, 0.70) }
+    Scene { things, at: vec3(0.0, 1.38, 0.0), high: 2.90, lamp: vec3(-0.66, 0.66, 0.70), glow: None }
 }
 
 /// XIII. His mother holds him.
@@ -1036,7 +1036,7 @@ pub fn mourned() -> Scene {
     }));
     let land: Land = |x, z| ground(0.20)(x, z) - 0.02;
     things.extend(outdoors(land, 13, 0.5));
-    Scene { things, at: vec3(0.0, 1.40, 0.0), high: 2.98, lamp: vec3(-0.66, 0.66, 0.70) }
+    Scene { things, at: vec3(0.0, 1.40, 0.0), high: 2.98, lamp: vec3(-0.66, 0.66, 0.70), glow: None }
 }
 
 /// A cave with the light of evening in its mouth.
@@ -1172,7 +1172,7 @@ pub fn buried() -> Scene {
     things.extend(cave());
     things.push(soil(path));
     things.push(sky(-7.0, 11.0, -1.0, 7.0, 0.0));
-    Scene { things, at: vec3(0.0, 1.28, 0.0), high: 2.94, lamp: vec3(-0.50, 0.70, 0.80) }
+    Scene { things, at: vec3(0.0, 1.28, 0.0), high: 2.94, lamp: vec3(-0.50, 0.70, 0.80), glow: None }
 }
 
 /// XV. He is risen.
@@ -1299,5 +1299,5 @@ pub fn risen() -> Scene {
         let x = (i as f32 / 6.0 - 0.5) * 1.7;
         things.push(made(LEAF, stuff::LEAF, grass(vec3(x, path(x, 0.95), 0.95), 0.13, 40 + i)));
     }
-    Scene { things, at: vec3(0.0, 1.62, 0.0), high: 3.42, lamp: vec3(-0.78, 0.58, 0.60) }
+    Scene { things, at: vec3(0.0, 1.62, 0.0), high: 3.42, lamp: vec3(-0.78, 0.58, 0.60), glow: None }
 }

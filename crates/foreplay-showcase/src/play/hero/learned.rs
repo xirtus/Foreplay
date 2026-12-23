@@ -1,7 +1,8 @@
 //! Learned motion on the hero's rig (`foreplay-motion`, plugin
 //! `learned-motion`): standing, walking, running and sprinting picked frame
 //! by frame from our own motion, with planted feet, instead of a looping
-//! gait. The other modes (jump, climb, swim, boards) keep their own poses.
+//! gait. Swimming is in `swimming`; the other modes (jump,
+//! climb, boards) keep their own poses.
 
 use super::rig::{self, Globals, Pose, Skeleton, HIPS, NJ, PARENT, ROOT};
 use bevy_math::{Quat, Vec3};

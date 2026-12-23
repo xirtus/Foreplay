@@ -74,6 +74,8 @@ pub struct Light {
     pub key: f32,
     /// Strength of the light of the sky.
     pub sky: f32,
+    /// A small light among the things: where it is and how far it reaches, metres.
+    pub glow: Option<(Vec3, f32)>,
 }
 
 /// What lies under one dot of the picture.
@@ -322,6 +324,11 @@ pub fn look(things: &[Thing], eye: &Eye, light: &Light) -> View {
                     let key = if c > 0.0 { c * maps[SKY].lit(*p + *n * 0.003, 0.004, 1) } else { 0.0 };
                     d.open = open / f32::max(all, 1e-3);
                     d.light = light.key * key + light.sky * sky / f32::max(all, 1e-3);
+                    if let Some((at, reach)) = light.glow {
+                        let to = at - *p;
+                        let near = to.length() / reach;
+                        d.light += (0.25 + 0.75 * n.dot(to.normalize_or(Vec3::Y))).max(0.0) * d.open.sqrt() / (1.0 + 4.0 * near * near);
+                    }
                 }
             });
         }

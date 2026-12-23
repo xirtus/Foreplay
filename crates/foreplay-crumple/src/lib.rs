@@ -20,6 +20,7 @@ pub mod rig;
 pub(crate) mod saloon;
 pub mod shape;
 pub mod solver;
+pub mod plush;
 pub mod stitch;
 pub mod strip;
 pub(crate) mod running;
@@ -78,6 +79,7 @@ garage! {
     damask_v2
     denim
     gingham
+    gingham_v2
     paisley
     velvet
     charmeuse

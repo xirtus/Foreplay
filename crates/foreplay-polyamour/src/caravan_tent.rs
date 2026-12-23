@@ -565,8 +565,9 @@ pub fn camp_on(s: &CampSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
         let t = tent_on(spec, &local)?;
         camp.append(&t, at, yaw);
     }
-    // loads: bales in sacking and saddle bags with woven bands, round the middle
-    camp.bears = false;
+    // loads: bales in sacking and saddle bags with woven bands, round the middle; they and
+    // the fire stones lie on the sand and carry their own weight to it
+    camp.bears = true;
     for _ in 0..14 {
         let a = rng.next() * TAU;
         let d = rng.span(2.0, 5.0);
@@ -583,7 +584,8 @@ pub fn camp_on(s: &CampSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
     let (fx, fz) = (0.0, s.radius * 0.6 - 4.0);
     for i in 0..10 {
         let a = TAU * i as f64 / 10.0;
-        let st = camp.shape(stone(v3(0.24, 0.16, 0.2), 0.4, rng.seed()), Stuff::Sandstone);
+        // long enough that each stone of the ring touches the next
+        let st = camp.shape(stone(v3(0.3, 0.16, 0.2), 0.4, rng.seed()), Stuff::Sandstone);
         camp.place(st, v3(fx + a.cos() * 0.45, ground(fx, fz) + 0.05, fz + a.sin() * 0.45), DMat3::from_rotation_y(-a), DVec3::ONE);
     }
     Ok(camp)

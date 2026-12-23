@@ -587,7 +587,148 @@ pub fn suspension_bridge(s: &SuspensionSpec) -> Result<(BuildingModel, BridgeFac
     for side in [-1.0, 1.0] {
         anchorages(&mut m, s, side, &deck);
     }
-    Ok((m, facts))
+    Ok((erection_sections(&m, ERECTION), facts))
+}
+
+/// A convex outline cut to the box from `a` to `b` (Sutherland-Hodgman); stays convex.
+fn clip_to_box(o: &[DVec2], a: DVec2, b: DVec2) -> Vec<DVec2> {
+    let mut poly = o.to_vec();
+    for (axis, at, keep_below) in [(0, a.x, false), (0, b.x, true), (1, a.y, false), (1, b.y, true)] {
+        let inside = |p: DVec2| if keep_below { p[axis] <= at } else { p[axis] >= at };
+        let mut out = Vec::new();
+        for k in 0..poly.len() {
+            let (p, q) = (poly[k], poly[(k + 1) % poly.len()]);
+            if inside(p) {
+                out.push(p);
+            }
+            if inside(p) != inside(q) {
+                let t = (at - p[axis]) / (q[axis] - p[axis]);
+                out.push(p + (q - p) * t);
+            }
+        }
+        poly = out;
+        if poly.len() < 3 {
+            return Vec::new();
+        }
+    }
+    // drop points that are (nearly) the same
+    poly.dedup_by(|p, q| p.distance(*q) < 1e-6);
+    poly
+}
+
+/// Size of the sections the tower steel was raised in (m): legs, struts and portal frames went
+/// up in lifts a derrick could swing, each a stack of riveted cells.
+const ERECTION: f64 = 7.0;
+
+/// Cuts every bearing piece that is wider than 14 m in two directions into sections of about
+/// `cell` metres, closed where they were cut: steel in erection lifts, piers and anchorages in
+/// the blocks they were poured in. Contacts on a cut piece move to its section
+/// nearest the contact.
+fn erection_sections(m: &BuildingModel, cell: f64) -> BuildingModel {
+    let boxes = m.boxes();
+    let lump = |i: usize| {
+        let b = &boxes[i];
+        (b.half * 2.0).to_array().iter().filter(|d| **d > 14.0).count() >= 2
+    };
+    let mut out = BuildingModel {
+        shapes: m.shapes.clone(),
+        storeys: m.storeys.clone(),
+        ..BuildingModel::default()
+    };
+    // old piece -> its new pieces, with their boxes
+    let mut map: Vec<Vec<(u32, (DVec3, DVec3))>> = Vec::with_capacity(m.pieces.len());
+    for (i, p) in m.pieces.iter().enumerate() {
+        if !lump(i) {
+            out.pieces.push(*p);
+            map.push(vec![(out.pieces.len() as u32 - 1, (boxes[i].center, boxes[i].center))]);
+            continue;
+        }
+        let shape = &m.shapes[p.shape as usize];
+        let r = p.m.map(|row| row.map(f64::from));
+        let at = |v: [f32; 3]| {
+            let v = v.map(f64::from);
+            DVec3::new(
+                r[0][0] * v[0] + r[0][1] * v[1] + r[0][2] * v[2] + r[0][3],
+                r[1][0] * v[0] + r[1][1] * v[1] + r[1][2] * v[2] + r[1][3],
+                r[2][0] * v[0] + r[2][1] * v[1] + r[2][2] * v[2] + r[2][3],
+            )
+        };
+        let turn = |v: [f32; 3]| {
+            let v = v.map(f64::from);
+            DVec3::new(
+                r[0][0] * v[0] + r[0][1] * v[1] + r[0][2] * v[2],
+                r[1][0] * v[0] + r[1][1] * v[1] + r[1][2] * v[2],
+                r[2][0] * v[0] + r[2][1] * v[1] + r[2][2] * v[2],
+            )
+            .normalize_or(DVec3::Y)
+        };
+        let mut world = shape.lods[0].mesh.clone();
+        for v in &mut world.vertices {
+            v.normal = turn(v.normal).as_vec3().to_array();
+            v.pos = at(v.pos).as_vec3().to_array();
+        }
+        let mut parts = Vec::new();
+        (out.tint, out.bears, out.storey) = (p.tint, p.bears, p.storey);
+        // each bar of a laced member and each shell is cut by itself; where a cut lands on an
+        // edge of the shell and will not close, the sections are made a little longer or shorter,
+        // and failing that the piece is cut whole
+        let closed = |m: &PieceMesh| crate::take_apart::solid_fault(m).open_edges == 0;
+        let cut_part = |part: &PieceMesh| {
+            let mut best: Option<Vec<PieceMesh>> = None;
+            for k in [(1.0, 1.0, 1.0), (0.91, 0.94, 1.09), (1.09, 1.06, 0.91), (0.83, 0.89, 0.95), (0.95, 1.11, 0.83), (0.87, 0.97, 0.87)] {
+                let cut: Vec<PieceMesh> = crate::building_trim::cut_to_cells(part, cell * DVec3::new(k.0, k.1, k.2))
+                    .into_iter()
+                    .map(crate::take_apart::close)
+                    .collect();
+                let ok = cut.iter().all(closed);
+                if ok || best.is_none() {
+                    best = Some(cut);
+                }
+                if ok {
+                    break;
+                }
+            }
+            best.unwrap_or_default()
+        };
+        let by_part: Vec<PieceMesh> = crate::take_apart::lumps(&world).iter().flat_map(cut_part).collect();
+        let open = |v: &[PieceMesh]| v.iter().filter(|m| !closed(m)).count();
+        let sects = if open(&by_part) == 0 {
+            by_part
+        } else {
+            let whole = cut_part(&world);
+            if open(&whole) < open(&by_part) { whole } else { by_part }
+        };
+        for sect in sects {
+            let mid = {
+                let (mut lo, mut hi) = (DVec3::MAX, DVec3::MIN);
+                for v in &sect.vertices {
+                    let q = DVec3::from(v.pos.map(f64::from));
+                    (lo, hi) = (lo.min(q), hi.max(q));
+                }
+                (lo, hi)
+            };
+            if let Some(id) = out.once(sect, shape.stuff) {
+                parts.push((id, mid));
+            }
+        }
+        map.push(parts);
+    }
+    for c in &m.contacts {
+        let near = |old: u32| {
+            map[old as usize]
+                .iter()
+                .min_by(|x, y| {
+                    let gap = |b: &(DVec3, DVec3)| c.point.clamp(b.0, b.1).distance_squared(c.point);
+                    gap(&x.1).total_cmp(&gap(&y.1))
+                })
+                .map(|x| x.0)
+        };
+        if let (Some(a), Some(b)) = (near(c.a), near(c.b)) {
+            out.contacts.push(Contact { a, b, ..*c });
+        }
+    }
+    (out.tint, out.bears, out.storey) = (m.tint, m.bears, m.storey);
+    out
 }
 
 /// Pier, legs, struts, bracing and saddles of the tower at `x`. The legs stand on the cable
@@ -607,20 +748,41 @@ pub fn suspension_tower(m: &mut BuildingModel, s: &SuspensionSpec, x: f64) -> [O
         v2(x + px, pz),
         v2(x - px, pz),
     ];
-    let pier = once(
-        m,
-        prism(&pier_plan, -18.0, s.pier_top, 0.25),
-        Stuff::Concrete,
-        tint::PLAIN,
-        true,
-    );
+    // poured in lifts, each lift in blocks: the plan is convex, so each block is the plan cut
+    // to its square, stood up as a prism
+    let mut pier_top: Vec<(DVec2, DVec2, Option<u32>)> = Vec::new();
+    let (lo_x, hi_x) = (x - px - nose, x + px + nose);
+    let lifts = ((s.pier_top + 18.0) / ERECTION).ceil().max(1.0) as usize;
+    let (nx, nz) = (((hi_x - lo_x) / ERECTION).ceil() as usize, ((2.0 * pz) / ERECTION).ceil() as usize);
+    for l in 0..lifts {
+        let y0 = -18.0 + (s.pier_top + 18.0) * l as f64 / lifts as f64;
+        let y1 = -18.0 + (s.pier_top + 18.0) * (l + 1) as f64 / lifts as f64;
+        for i in 0..nx {
+            for j in 0..nz {
+                let a = v2(lo_x + (hi_x - lo_x) * i as f64 / nx as f64, -pz + 2.0 * pz * j as f64 / nz as f64);
+                let b = v2(lo_x + (hi_x - lo_x) * (i + 1) as f64 / nx as f64, -pz + 2.0 * pz * (j + 1) as f64 / nz as f64);
+                let cell_plan = clip_to_box(&pier_plan, a, b);
+                if cell_plan.len() < 3 {
+                    continue;
+                }
+                let id = once(m, prism(&cell_plan, y0, y1, 0.02), Stuff::Concrete, tint::PLAIN, true);
+                // the legs stand on the top lift's blocks under them
+                if l + 1 == lifts {
+                    pier_top.push((a, b, id));
+                }
+            }
+        }
+    }
     let mut saddles = [None, None];
     let road = s.road_at(x);
     // leg pieces per side, with the height each one ends at
     let mut legs: [Vec<(f64, f64, Option<u32>)>; 2] = [Vec::new(), Vec::new()];
     for (i, zs) in [-1.0, 1.0].into_iter().enumerate() {
         let zc = zs * half;
-        let mut below = pier;
+        let mut below = pier_top
+            .iter()
+            .find(|(a, b, _)| x >= a.x && x <= b.x && zc >= a.y && zc <= b.y)
+            .and_then(|p| p.2);
         let mut y0 = s.pier_top;
         for (k, st) in t.stages.iter().enumerate() {
             let plan: Vec<DVec2> = leg_plan(st.along, st.across, t.cell)
@@ -1586,6 +1748,13 @@ mod tests {
                 "cable under the road at {x:.0}"
             );
         }
+    }
+
+    #[test]
+    fn golden_gate_is_demolishable() {
+        // towers in erection lifts, piers and anchorages in poured blocks: no lumps, all closed
+        let l = crate::sf_fair_landmarks::SET.iter().find(|l| l.id == "golden_gate_bridge").unwrap();
+        crate::demolish::demolishable(&l.build_solid().unwrap()).unwrap();
     }
 
     #[test]

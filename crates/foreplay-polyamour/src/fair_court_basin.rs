@@ -29,9 +29,12 @@ use crate::building_trim::{join, plate, shifted, soft_box, tube};
 use crate::classical::*;
 use crate::classical_run::{BalustradeSpec, Run, balustrade};
 use crate::classical_wall::flight;
+use crate::fair_basin_frame::*;
 use crate::fair_court_kit::*;
+use crate::fair_frame::Works;
+use crate::fair_pieces::seal;
 use crate::roman_arch::outward;
-use bevy_math::{DMat3, DVec2, DVec3};
+use bevy_math::{DMat3, DVec3};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// Measures of the basin in metres.
@@ -151,24 +154,25 @@ fn stations(run: &Run, pitch: f64, inset: f64) -> Vec<f64> {
 }
 
 /// Quay wall along `pts` at the height of its top; the water is on the right of the way.
-fn quay(m: &mut BuildingModel, s: &BasinSpec, pts: &[DVec3], edge: Edge, pots: &[(u32, f64)]) {
+fn quay(m: &mut BuildingModel, s: &BasinSpec, pts: &[DVec3], edge: Edge, pots: &[(u32, f64)]) -> Bank {
     let top = pts[0].y;
     let h = s.water + top;
     let low = |y: f64| -> Vec<DVec3> { pts.iter().map(|p| *p + DVec3::Y * y).collect() };
-    let tint = m.tint;
-    m.bears = true;
+    let (tint, bears) = (m.tint, m.bears);
+    m.bears = false;
     m.tint = tone::QUAY;
     // rough coat over the piles, battered, down under the water
     let k = h * 0.40;
     let foot = [v2(0.36, 0.0), v2(0.34, 0.8), v2(0.20, 0.8 + k * 0.6), v2(0.12, 0.8 + k)];
-    rail(m, &low(-h - 0.8), false, &solid(&foot, 1.1), 5.5);
+    rail(m, &low(-h - 0.8), false, &solid(&foot, COAT), 3.6);
     m.tint = tone::WALL;
     // plain sheet with a drip under the coping
     let up = h - k;
-    let wall = [v2(0.0, 0.0), v2(0.0, up - 0.34), v2(0.05, up - 0.32), v2(0.05, up - 0.24), v2(0.13, up - 0.16), v2(0.16, up - 0.14), v2(0.16, up)];
-    rail(m, &low(-up), false, &solid(&wall, 0.9), 5.5);
+    let wall = [v2(0.0, 0.0), v2(0.0, up - 0.34), v2(0.05, up - 0.32), v2(0.05, up - 0.24), v2(0.13, up - 0.16)];
+    rail(m, &low(-up), false, &solid(&wall, COAT), 3.6);
+    let coping = [v2(0.13, -0.158), v2(0.16, -0.14), v2(0.16, 0.0)];
+    rail(m, pts, false, &solid(&coping, 0.45), 3.6);
     let run = Run::new(pts.to_vec(), false);
-    m.bears = false;
     match edge {
         Edge::High => {
             let posts = stations(&run, 5.4, 0.62);
@@ -215,13 +219,14 @@ fn quay(m: &mut BuildingModel, s: &BasinSpec, pts: &[DVec3], edge: Edge, pots: &
             rail(m, pts, false, &bar, 2.35);
         }
     }
-    m.tint = tint;
+    (m.tint, m.bears) = (tint, bears);
+    Bank { top: pts.to_vec(), high: h }
 }
 
 /// Ground between two lines of points with the same count, gently uneven, `n` cells across.
 fn ground(m: &mut BuildingModel, a: &[(f64, f64)], b: &[(f64, f64)], y: f64, n: usize, stuff: Stuff, tint: f32) {
     let wave = |x: f64, z: f64| 0.022 * ((x * 0.31).sin() * (z * 0.23 + 1.0).cos() + 0.6 * (x * 0.83 + z * 0.61).sin() + 0.5 * (z * 1.13 - x * 0.37).cos());
-    let mut rows: Vec<Vec<DVec3>> = (0..=n)
+    let rows: Vec<Vec<DVec3>> = (0..=n)
         .map(|i| {
             let t = i as f64 / n as f64;
             a.iter()
@@ -237,21 +242,9 @@ fn ground(m: &mut BuildingModel, a: &[(f64, f64)], b: &[(f64, f64)], y: f64, n: 
                 .collect()
         })
         .collect();
-    if y > 50.0 {
-        rows.clear();
-    }
-    let mut g = skin(&rows, false);
-    // it must face up, whichever way the lines run
-    let up: f32 = g.vertices.iter().map(|v| v.normal[1]).sum();
-    if up < 0.0 {
-        g.indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
-        for v in &mut g.vertices {
-            v.normal = v.normal.map(|n| -n);
-        }
-    }
     let t = m.tint;
     m.tint = tint;
-    m.once(g, stuff);
+    made_ground(m, &rows, 0.25 + y.max(0.0), 11.0, stuff);
     m.tint = t;
 }
 fn plain(m: &mut BuildingModel, x: [f64; 2], z: [f64; 2], y: f64, stuff: Stuff, tint: f32) {
@@ -293,7 +286,7 @@ fn slab_between(x: &[f64], lo: impl Fn(f64) -> f64, hi: impl Fn(f64) -> f64, z: 
 /// Bridge along X, `span` long and `wide` across, middle at the origin, the banks at Y = 0 and the
 /// water at `-water`. Three flat arches when it is long, one when it is short.
 fn bridge(span: f64, wide: f64, water: f64, hump: f64) -> BuildingModel {
-    let mut m = BuildingModel { bears: true, ..Default::default() };
+    let mut m = BuildingModel::default();
     let half = span * 0.5;
     let deck = |x: f64| hump * (1.0 - (x / half).powi(2)).max(0.0);
     let pier = 2.1;
@@ -349,10 +342,12 @@ fn bridge(span: f64, wide: f64, water: f64, hump: f64) -> BuildingModel {
         for (g, y0, y1) in [(0.75, -water - 1.0, -water + 0.55), (0.45, -water + 0.55, -water + 0.95)] {
             let hz = wide * 0.5 + g;
             let hx = pier * 0.5 + g * 0.8;
-            let mut o = vec![v2(-hx, -hz), v2(hx, -hz)];
-            o.extend((0..=8).map(|i| { let a = PI * f64::from(i) / 8.0; v2(hx * a.cos(), hz + hx * a.sin()) }));
-            let o: Vec<DVec2> = o[2..].iter().copied().chain((0..=8).map(|i| { let a = PI + PI * f64::from(i) / 8.0; v2(hx * a.cos(), -hz + hx * a.sin()) })).collect();
-            m.once(shifted(plan_solid(&o, &worn(y0, y1, 0.05)), v3(x, 0.0, 0.0)), STAFF);
+            // one half with its round nose for each end of the pier
+            for e in [-1.0, 1.0] {
+                let mut o = vec![v2(-e * hx, 0.0), v2(e * hx, 0.0)];
+                o.extend((0..=8).map(|i| { let a = PI * f64::from(i) / 8.0; v2(e * hx * a.cos(), e * (hz + hx * a.sin())) }));
+                m.once(shifted(plan_solid(&o, &worn(y0, y1, 0.05)), v3(x, 0.0, 0.0)), STAFF);
+            }
         }
         m.tint = tone::WALL;
         let mut y = -water + 0.95;
@@ -360,18 +355,21 @@ fn bridge(span: f64, wide: f64, water: f64, hump: f64) -> BuildingModel {
         let n = ((top - y) / 0.55).round().max(1.0);
         let h = (top - y) / n;
         for _ in 0..n as usize {
-            m.once(soft_box(v3(x - pier * 0.5, y + 0.005, -wide * 0.5 - 0.22), v3(x + pier * 0.5, y + h - 0.005, wide * 0.5 + 0.22), 0.03), STAFF);
+            shell_box(&mut m, v3(x - pier * 0.5, y + 0.004, -wide * 0.5 - 0.22), v3(x + pier * 0.5, y + h - 0.004, wide * 0.5 + 0.22), 0.12, STAFF);
             y += h;
         }
     }
-    // roadway, string course, balustrades with sunk pedestals over the piers
+    // roadway in planks under gravel, string course, balustrades with sunk pedestals over the piers
     let nx = 24;
     let x: Vec<f64> = (0..=nx).map(|i| -half + span * f64::from(i) / f64::from(nx)).collect();
     for k in 0..6 {
         let x = &x[k * 4..=k * 4 + 4];
-        m.once(slab_between(x, |x| deck(x) - 0.14, |x| deck(x) + 0.02, [-wide * 0.5 + 0.02, wide * 0.5 - 0.02]), Stuff::Paving);
+        let n = (wide / 3.8).round().max(1.0);
+        let z = |k: f64| (wide * 0.5 - 0.02) * (2.0 * k / n - 1.0);
+        for k in 0..n as usize {
+            m.once(slab_between(x, |x| deck(x) - 0.14, |x| deck(x) + 0.02, [z(k as f64), z(k as f64 + 1.0)]), Stuff::Paving);
+        }
     }
-    m.bears = false;
     for side in [-1.0, 1.0] {
         let mut p: Vec<DVec3> = x.iter().map(|&x| v3(x, deck(x), side * wide * 0.5)).collect();
         if side < 0.0 {
@@ -401,12 +399,13 @@ fn bridge(span: f64, wide: f64, water: f64, hump: f64) -> BuildingModel {
             m.stand(big, q, o.x.atan2(o.z));
         }
     }
+    bridge_frame(&mut m, half, wide, water, &ends, deck);
     m
 }
 
 /// Column with the prows of ships, `h` high to the top of its block.
 fn rostral(h: f64) -> BuildingModel {
-    let mut m = BuildingModel { bears: true, ..Default::default() };
+    let mut m = BuildingModel::default();
     let k = h / (42.0 * FT);
     let f = FT * k;
     let (ph, sh) = (9.3 * f, 28.0 * f);
@@ -416,7 +415,6 @@ fn rostral(h: f64) -> BuildingModel {
     block(&mut m, 11.0 * f, 0.0, 0.8 * f);
     block(&mut m, 9.8 * f, 0.8 * f, 1.5 * f);
     m.once(shifted(pedestal(7.9 * f, ph - 1.5 * f, 7.9 * f), DVec3::Y * 1.5 * f), STAFF);
-    m.bears = false;
     m.tint = tone::CARVED;
     let w = wreath(&mut m, 2.0 * f);
     let g = garland(&mut m, 5.6 * f, 1.0 * f);
@@ -427,7 +425,6 @@ fn rostral(h: f64) -> BuildingModel {
         m.stand(g, o * 3.95 * f + DVec3::Y * 7.2 * f, a);
     }
     m.tint = tone::WALL;
-    m.bears = true;
     // base and shaft
     let r0 = 2.35 * f;
     let r = |y: f64| r0 * (1.0 - 0.20 * (y / sh).powf(1.6));
@@ -451,7 +448,6 @@ fn rostral(h: f64) -> BuildingModel {
         DMat3::from_diagonal(v3(1.0, 0.28 * f, 1.0)),
         DVec3::ZERO,
     ), STAFF);
-    m.bears = false;
     for (i, y) in [6.0 * f, 13.2 * f, 20.4 * f].into_iter().enumerate() {
         for dy in [-1.6 * f, 2.3 * f] {
             m.place(tie, v3(0.0, ph + y + dy, 0.0), DMat3::IDENTITY, v3(r(y + dy), 1.0, r(y + dy)));
@@ -463,7 +459,6 @@ fn rostral(h: f64) -> BuildingModel {
         }
         m.tint = tone::WALL;
     }
-    m.bears = true;
     // capital, block and the empty pedestal of the figure
     let t = r(sh);
     let mut c = vec![v2(0.0, 0.0), v2(t, 0.0), v2(t * 1.08, 0.08 * f), v2(t * 1.08, 0.25 * f), v2(t, 0.33 * f), v2(t, 0.85 * f)];
@@ -478,6 +473,17 @@ fn rostral(h: f64) -> BuildingModel {
     let e = Entab { architrave: rest * 0.26, frieze: rest * 0.26, cornice: rest * 0.48, projection: 1.15 * f, d: 1.2 * f, back: half * 0.98, dentils: true, brackets: 0.0, crown: Crown::Plain, cast: 9.0 };
     entab(&mut m, &ring(y + 0.5 * f), true, &e);
     m.once(shifted(pedestal(3.1 * f, 2.6 * f, 3.1 * f), DVec3::Y * h), STAFF);
+    // a mast in the shaft, stayed in a crib in the pedestal
+    let mut w = Works::new(&mut m);
+    let c = 3.4 * f;
+    crib(&mut w, v3(-c, 0.0, -c), v3(c, ph - 0.2 * f, c), 0.24);
+    w.timber_post(DVec3::ZERO, h + 2.3 * f, 0.44);
+    for y in [0.35, 0.95] {
+        for d in [DVec3::X, DVec3::Z] {
+            let y = DVec3::Y * (ph - 0.2 * f) * y;
+            w.timber(d * -c + y, d * c + y, 0.2, 0.24);
+        }
+    }
     m
 }
 
@@ -569,6 +575,9 @@ fn bench(m: &mut BuildingModel) -> u32 {
 pub fn grand_basin(s: &BasinSpec) -> Result<BuildingModel, ClassicalError> {
     s.check()?;
     let mut m = BuildingModel { bears: true, ..Default::default() };
+    let mut banks: Vec<Bank> = Vec::new();
+    let mut steps: Vec<(DVec3, DVec3, f64, f64, f64)> = Vec::new();
+    let mut cribs: Vec<(DVec3, DVec3)> = Vec::new();
     let pots = agave_pot(&mut m, 0.60);
     let lamp = lamp_post(&mut m, 5.2);
     let seat = bench(&mut m);
@@ -584,7 +593,7 @@ pub fn grand_basin(s: &BasinSpec) -> Result<BuildingModel, ClassicalError> {
         // side is its mirror image and runs back
         let side = |p: Vec<(f64, f64)>, y: f64| -> Vec<DVec3> {
             let mut v: Vec<DVec3> = p.iter().map(|&(x, z)| v3(x, y, z * e)).collect();
-            if e > 0.0 {
+            if e < 0.0 {
                 v.reverse();
             }
             v
@@ -594,23 +603,23 @@ pub fn grand_basin(s: &BasinSpec) -> Result<BuildingModel, ClassicalError> {
         p.extend(arc(c, h, -FRAC_PI_2, -ga, 5.4));
         p.extend([(s.round + round, -s.gate), (-arch, -s.gate)]);
         p.dedup_by(|a, b| (a.0 - b.0).abs() + (a.1 - b.1).abs() < 0.05);
-        quay(&mut m, s, &side(p, 0.0), Edge::High, &pots);
+        banks.push(quay(&mut m, s, &side(p, 0.0), Edge::High, &pots));
         // behind the arch to the lake, then the shore
-        quay(&mut m, s, &side(vec![(arch, -s.gate), (s.lake, -s.gate), (s.lake, -s.reach)], 0.0), Edge::High, &pots);
+        banks.push(quay(&mut m, s, &side(vec![(arch, -s.gate), (s.lake, -s.gate), (s.lake, -s.reach)], 0.0), Edge::High, &pots));
         // planter terrace in the corner by the canal
         let r = 9.0;
         let mut p = vec![(w, -s.fountain - 3.2), (w, -tz[0])];
         p.extend(arc((terrace[1] - r, -tz[0] - r), r, FRAC_PI_2, 0.0, 1.6));
         p.push((terrace[1], -s.back));
         p.push((terrace[1], -s.reach));
-        quay(&mut m, s, &side(p, 0.0), Edge::High, &pots);
-        quay(&mut m, s, &side(vec![(s.canal[1], -s.reach), (s.canal[1], -s.back - 0.4)], 0.0), Edge::High, &pots);
+        banks.push(quay(&mut m, s, &side(p, 0.0), Edge::High, &pots));
+        banks.push(quay(&mut m, s, &side(vec![(s.canal[1], -s.reach), (s.canal[1], -s.back - 0.4)], 0.0), Edge::High, &pots));
         // lawn terrace: its walls stop at the water stairs in the middle
         let y = -s.lawn_drop;
         let mid = (s.lawn[0] + s.lawn[1]) * 0.5;
         let st = 7.5;
-        quay(&mut m, s, &side(vec![(s.lawn[0], -s.back), (s.lawn[0], -h), (mid - st - 1.5, -h)], y), Edge::Low, &[]);
-        quay(&mut m, s, &side(vec![(mid + st + 1.5, -h), (s.lawn[1], -h)], y), Edge::Low, &[]);
+        banks.push(quay(&mut m, s, &side(vec![(s.lawn[0], -s.back), (s.lawn[0], -h), (mid - st - 1.5, -h)], y), Edge::Low, &[]));
+        banks.push(quay(&mut m, s, &side(vec![(mid + st + 1.5, -h), (s.lawn[1], -h)], y), Edge::Low, &[]));
         // the stairs lie in a notch of the terrace
         let deep = 4.6;
         m.tint = tone::QUAY;
@@ -618,15 +627,23 @@ pub fn grand_basin(s: &BasinSpec) -> Result<BuildingModel, ClassicalError> {
         let mut f = BuildingModel { bears: true, tint: tone::QUAY, ..Default::default() };
         let n = ((s.water - s.lawn_drop) / 0.17).ceil().max(2.0);
         flight(&mut f, DVec3::ZERO, st * 2.0, s.water - s.lawn_drop + 0.35, n as u32 + 2, deep / n, STAFF);
-        repeat(&mut m, &f, &[(to, if e < 0.0 { 0.0 } else { PI })]);
+        repeat(&mut m, &f, &[(to, if e > 0.0 { 0.0 } else { PI })]);
+        steps.push((to, DVec3::Z * e, st * 2.0, s.water - s.lawn_drop + 0.35, deep));
         m.tint = tone::WALL;
+        m.bears = false;
         for x in [mid - st - 0.75, mid + st + 0.75] {
-            m.once(soft_box(v3(x - 0.75, -s.water - 1.0, (e * -(h + deep)).min(e * -(h - 0.15))), v3(x + 0.75, y, (e * -(h + deep)).max(e * -(h - 0.15))), 0.02), STAFF);
+            let z = [(e * -(h + deep)).min(e * -(h - 0.15)), (e * -(h + deep)).max(e * -(h - 0.15))];
+            let (lo, hi) = (v3(x - 0.75, -s.water - 1.0, z[0]), v3(x + 0.75, y, z[1]));
+            shell_box(&mut m, lo, hi, 0.12, STAFF);
+            cribs.push((lo + v3(0.14, 0.0, 0.14), hi - v3(0.14, 0.14, 0.14)));
             // pedestals of the bulls and horses, empty
-            m.once(shifted(pedestal(2.6, 1.7, 5.2), v3(x + if x < mid { -0.6 } else { 0.6 }, y, e * -(h + deep + 2.4))), STAFF);
+            let at = v3(x + if x < mid { -0.6 } else { 0.6 }, y, e * -(h + deep + 2.4));
+            m.once(shifted(pedestal(2.6, 1.7, 5.2), at), STAFF);
+            cribs.push((at - v3(1.1, 0.0, 2.4), at + v3(1.1, 1.5, 2.4)));
         }
+        m.bears = true;
         // back wall of the lawns with a flight in the middle and one at each end
-        let back = |a: f64, b: f64, m: &mut BuildingModel| {
+        let mut back = |a: f64, b: f64, m: &mut BuildingModel| {
             let t = BasinSpec { water: s.lawn_drop, ..*s };
             let mut p = vec![v3(a, 0.0, -s.back * -e * -1.0), v3(b, 0.0, -s.back * -e * -1.0)];
             for q in &mut p {
@@ -635,7 +652,7 @@ pub fn grand_basin(s: &BasinSpec) -> Result<BuildingModel, ClassicalError> {
             if e > 0.0 {
                 p.reverse();
             }
-            wall_back(m, &t, &p, &pots);
+            banks.push(wall_back(m, &t, &p, &pots));
         };
         let fw = 6.0;
         let xs = [s.lawn[0] + 9.0, mid, s.lawn[1] - 9.0];
@@ -650,6 +667,7 @@ pub fn grand_basin(s: &BasinSpec) -> Result<BuildingModel, ClassicalError> {
         flight(&mut f, DVec3::ZERO, fw * 2.0, s.lawn_drop, n, 0.36, STAFF);
         for x in xs {
             repeat(&mut m, &f, &[(v3(x, 0.0, e * s.back), if e < 0.0 { 0.0 } else { PI })]);
+            steps.push((v3(x, 0.0, e * s.back), DVec3::Z * -e, fw * 2.0, s.lawn_drop, f64::from(n - 1) * 0.36));
         }
         // the end wall towards the Peristyle
         let t = BasinSpec { water: s.lawn_drop, ..*s };
@@ -660,7 +678,7 @@ pub fn grand_basin(s: &BasinSpec) -> Result<BuildingModel, ClassicalError> {
         p.reverse();
         // the lawns are to the west: the wall runs from north to south
         p.sort_by(|a, b| a.z.total_cmp(&b.z));
-        wall_back(&mut m, &t, &p, &pots);
+        banks.push(wall_back(&mut m, &t, &p, &pots));
 
         // ---- ground ----
         let gravel = Stuff::Earth;
@@ -672,7 +690,7 @@ pub fn grand_basin(s: &BasinSpec) -> Result<BuildingModel, ClassicalError> {
         // landing stone at the walk: the last riser of the steps
         let q = z(s.back - 0.02, s.back + 0.42);
         for x in xs {
-            m.once(soft_box(v3(x - fw, -0.45, q[0]), v3(x + fw, 0.012, q[1]), 0.008), STAFF);
+            tiles(&mut m, v3(x - fw, -0.45, q[0]), v3(x + fw, 0.012, q[1]), v3(2.4, 1.0, 1.0), STAFF);
         }
         plain(&mut m, [s.lawn[1], s.lake - 0.5], z(s.back - 0.0, s.reach), 0.0, gravel, 0.0);
         let k = s.back - 0.0;
@@ -751,22 +769,30 @@ pub fn grand_basin(s: &BasinSpec) -> Result<BuildingModel, ClassicalError> {
     let fr = s.fountain;
     let fc = (w - 1.0, 0.0);
     let rim = -0.95;
-    let steps = 5;
-    for i in 0..steps {
+    let count = 5;
+    let mut rings = Vec::new();
+    m.bears = false;
+    for i in 0..count {
         let t = f64::from(i);
-        let (r, top) = (fr + 0.6 + 1.05 * t, rim - (s.water + rim) * t / f64::from(steps));
+        let (r, top) = (fr + 0.6 + 1.05 * t, rim - (s.water + rim) * t / f64::from(count));
         let mut p = arc(fc, r, FRAC_PI_2 * 1.04, -FRAC_PI_2 * 1.04, 2.6);
         p.dedup();
-        let h = if i + 1 == steps { 1.4 } else { (s.water + rim) / f64::from(steps) + 0.05 };
-        let q = [v2(0.0, -h), v2(0.0, -0.20), v2(0.05, -0.17), v2(0.13, -0.10), v2(0.13, -0.02), v2(0.10, 0.0)];
-        m.tint = if i + 2 >= steps { tone::QUAY } else { tone::WALL };
-        rail(&mut m, &line(&p, top), false, &solid(&q, 1.3), 2.6);
+        let h = if i + 1 == count { 1.4 } else { (s.water + rim) / f64::from(count) + 0.05 };
+        // a riser with its tread, open behind
+        let q = [
+            v2(-0.10, -h), v2(0.0, -h), v2(0.0, -0.20), v2(0.05, -0.17), v2(0.13, -0.10), v2(0.13, -0.02), v2(0.10, 0.0),
+            v2(-1.22, 0.0), v2(-1.22, -0.12), v2(-0.10, -0.12),
+        ];
+        rings.push([r - 0.32, top - 0.12]);
+        m.tint = if i + 2 >= count { tone::QUAY } else { tone::WALL };
+        rail(&mut m, &line(&p, top), false, &q, 2.6);
     }
     m.tint = tone::WALL;
     // balustrade round the plaza side, the pool's wall under it
-    let p: Vec<(f64, f64)> = arc(fc, fr, -FRAC_PI_2, -1.5 * PI, 2.7);
+    let p: Vec<(f64, f64)> = arc(fc, fr, -1.5 * PI, -FRAC_PI_2, 2.7);
     let q = line(&p, 0.0);
-    rail(&mut m, &q.iter().map(|p| *p - DVec3::Y * 1.9).collect::<Vec<_>>(), false, &solid(&[v2(0.25, 0.0), v2(0.25, 1.75), v2(0.32, 1.78), v2(0.32, 1.9)], 0.35), 2.7);
+    rail(&mut m, &q.iter().map(|p| *p - DVec3::Y * 1.9).collect::<Vec<_>>(), false, &solid(&[v2(0.25, 0.0), v2(0.25, 1.75), v2(0.32, 1.78), v2(0.32, 1.9)], COAT), 2.7);
+    banks.push(Bank { top: q.clone(), high: 1.9 });
     let run = Run::new(q, false);
     let posts = stations(&run, 5.4, 0.5);
     balustrade(&mut m, &run, &posts, &BalustradeSpec { height: 1.0, post: 0.7, thick: 0.36, pitch: 0.27, stuff: STAFF });
@@ -775,10 +801,13 @@ pub fn grand_basin(s: &BasinSpec) -> Result<BuildingModel, ClassicalError> {
             put(&mut m, &pots, run.at(p).0 + DVec3::Y, i as f64);
         }
     }
+    m.bears = true;
     let up = arc(fc, fr + 0.1, 0.0, -PI, 1.6);
     let dn: Vec<(f64, f64)> = up.iter().map(|p| (p.0, -p.1)).collect();
     ground(&mut m, &up, &dn, rim - 0.75, 24, Stuff::Paving, 1.0);
+    m.bears = false;
     ground(&mut m, &up, &dn, rim - 0.06, 10, Stuff::Water, 1.0);
+    m.bears = true;
     // ---- six rostral columns ----
     let col = rostral(s.rostral);
     let xw = (s.lawn[0] + 5.0, s.back - 4.5);
@@ -795,38 +824,50 @@ pub fn grand_basin(s: &BasinSpec) -> Result<BuildingModel, ClassicalError> {
     repeat(&mut m, &b, &[(v3(-arch - 9.0, 0.0, 0.0), FRAC_PI_2)]);
     // ---- pedestal of the Republic ----
     let [ph, pw] = s.republic;
-    let mut r = BuildingModel { bears: true, tint: tone::QUAY, ..Default::default() };
+    let mut r = BuildingModel { tint: tone::QUAY, ..Default::default() };
     let f = ph / 35.0;
     for (g, y0, y1) in [(1.55, -1.2, 1.2 * f), (1.35, 1.2 * f, 2.6 * f), (1.18, 2.6 * f, 4.2 * f)] {
-        r.once(soft_box(v3(-pw * g * 0.5, y0, -pw * g * 0.5), v3(pw * g * 0.5, y1, pw * g * 0.5), 0.05), STAFF);
+        shell_box(&mut r, v3(-pw * g * 0.5, y0, -pw * g * 0.5), v3(pw * g * 0.5, y1, pw * g * 0.5), 0.14, STAFF);
         r.tint = tone::WALL;
     }
     let n = 4;
     let (y0, y1) = (4.2 * f, 30.0 * f);
     for i in 0..n {
         let y = |i: i32| y0 + (y1 - y0) * f64::from(i) / f64::from(n);
-        for (a, b) in [(-0.5, 0.0), (0.0, 0.5)] {
-            r.once(soft_box(v3(pw * a + 0.002, y(i) + 0.002, -pw * 0.5), v3(pw * b - 0.002, y(i + 1) - 0.002, pw * 0.5), 0.008), STAFF);
-        }
+        shell_box(&mut r, v3(-pw * 0.5, y(i) + 0.001, -pw * 0.5), v3(pw * 0.5, y(i + 1) - 0.001, pw * 0.5), 0.12, STAFF);
     }
     let hw = pw * 0.5;
     let rest = ph - y1;
     let e = Entab { architrave: rest * 0.30, frieze: rest * 0.10, cornice: rest * 0.60, projection: pw * 0.095, d: 1.4, back: 0.9, dentils: true, brackets: 0.0, crown: Crown::Plain, cast: 3.2 };
     entab(&mut r, &[v3(-hw, y1, hw), v3(hw, y1, hw), v3(hw, y1, -hw), v3(-hw, y1, -hw)], true, &e);
-    r.once(soft_box(v3(-hw + 0.5, y1, -hw + 0.5), v3(hw - 0.5, ph, hw - 0.5), 0.0), STAFF);
+    tiles(&mut r, v3(-hw + 0.3, ph - 0.14, -hw + 0.3), v3(hw - 0.3, ph, hw - 0.3), v3(1.6, 1.0, 1.6), STAFF);
+    let c = hw - 0.16;
+    crib(&mut Works::new(&mut r), v3(-c, -1.2, -c), v3(c, ph - 0.15, c), 0.30);
     repeat(&mut m, &r, &[(v3(s.round + 5.5, -s.water, 0.0), 0.0)]);
+    // ---- timber behind the plaster ----
+    let mut w = Works::new(&mut m);
+    bank_frame(&mut w, &banks, 2.4 * (s.half / (155.0 * FT)).max(1.0));
+    for (top, dir, width, rise, run) in steps {
+        stringers(&mut w, top, dir, width, rise, run);
+    }
+    for (lo, hi) in cribs {
+        crib(&mut w, lo, hi, 0.24);
+    }
+    steps_frame(&mut w, v3(fc.0, 0.0, fc.1), &rings, FRAC_PI_2, -s.water - 1.6);
+    storeys(&mut m, &[-s.water, 0.0, 4.6, 9.2, 13.8]);
+    seal(&mut m);
     Ok(m)
 }
 
 /// Retaining wall over a terrace: like the quay, without the rough foot. `s.water` is the drop.
-fn wall_back(m: &mut BuildingModel, s: &BasinSpec, pts: &[DVec3], pots: &[(u32, f64)]) {
-    m.bears = true;
-    let h = s.water;
-    let p = [v2(0.10, 0.0), v2(0.10, 0.25), v2(0.0, 0.32), v2(0.0, h - 0.30), v2(0.05, h - 0.28), v2(0.05, h - 0.22), v2(0.12, h - 0.15), v2(0.14, h - 0.13), v2(0.14, h)];
-    let mut low: Vec<DVec3> = pts.iter().map(|p| *p - DVec3::Y * h).collect();
-    rail(m, &low, false, &solid(&p, 0.6), 4.5);
-    low.clear();
+fn wall_back(m: &mut BuildingModel, s: &BasinSpec, pts: &[DVec3], pots: &[(u32, f64)]) -> Bank {
     m.bears = false;
+    let h = s.water;
+    let p = [v2(0.10, 0.0), v2(0.10, 0.25), v2(0.0, 0.32), v2(0.0, h - 0.30), v2(0.05, h - 0.28), v2(0.05, h - 0.22), v2(0.12, h - 0.15)];
+    let mut low: Vec<DVec3> = pts.iter().map(|p| *p - DVec3::Y * h).collect();
+    rail(m, &low, false, &solid(&p, COAT), 3.4);
+    low.clear();
+    rail(m, pts, false, &solid(&[v2(0.12, -0.148), v2(0.14, -0.13), v2(0.14, 0.0)], 0.45), 3.4);
     let run = Run::new(pts.to_vec(), false);
     let posts = stations(&run, 5.4, 0.45);
     if posts.len() > 1 {
@@ -838,6 +879,26 @@ fn wall_back(m: &mut BuildingModel, s: &BasinSpec, pts: &[DVec3], pots: &[(u32, 
         }
     }
     m.bears = true;
+    Bank { top: pts.to_vec(), high: h }
+}
+
+/// Levels at `marks` over the whole plan; every piece goes to the one its middle lies in.
+fn storeys(m: &mut BuildingModel, marks: &[f64]) {
+    let (lo, hi) = m.bounds().unwrap_or_default();
+    m.storeys = marks
+        .iter()
+        .zip(marks[1..].iter().copied().chain([hi.y.max(marks[marks.len() - 1] + 1.0)]))
+        .map(|(&y, top)| crate::building_model::Storey {
+            outline: vec![v2(lo.x, lo.z), v2(hi.x, lo.z), v2(hi.x, hi.z), v2(lo.x, hi.z)],
+            holes: vec![],
+            elevation: y,
+            height: top - y,
+        })
+        .collect();
+    let at: Vec<usize> = m.boxes().iter().map(|b| marks.iter().rposition(|y| b.center.y >= *y).unwrap_or(0)).collect();
+    for (p, k) in m.pieces.iter_mut().zip(at) {
+        p.storey = k as u16;
+    }
 }
 
 #[cfg(test)]
@@ -853,6 +914,7 @@ mod tests {
         assert!((2.0 * s.half / FT / 310.0 - 1.0).abs() < 0.02);
         let (lo, hi) = rostral(s.rostral).bounds().unwrap();
         assert!(((hi.y - 2.6 * FT - lo.y) / FT / 42.0 - 1.0).abs() < 0.02, "{}", hi.y / FT);
+        crate::demolish::demolishable(&m).unwrap();
         assert_no_loose_pieces("basin", &m, 0.4);
         assert_eq!(m, grand_basin(&s).unwrap());
     }
@@ -877,7 +939,7 @@ mod tests {
                 republic: s.republic.map(|v| v * k),
                 lake: s.lake * k,
             };
-            assert!(grand_basin(&t).unwrap().pieces.len() < 40_000);
+            crate::demolish::demolishable(&grand_basin(&t).unwrap()).unwrap();
         }
         assert!(grand_basin(&BasinSpec { half: 1.0, ..s }).is_err());
     }

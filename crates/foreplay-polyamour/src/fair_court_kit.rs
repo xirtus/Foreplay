@@ -36,6 +36,9 @@ pub mod tone {
     pub const INNER: f32 = 3.0;
     /// Back walls of passages and porches, where little light comes.
     pub const DEEP: f32 = 4.0;
+    /// Slabs of a floor indoors, pale and dark.
+    pub const PALE: f32 = 6.0;
+    pub const DARK: f32 = 7.0;
 }
 
 /// A block cut into a grid of blocks no larger than `most` along each axis.

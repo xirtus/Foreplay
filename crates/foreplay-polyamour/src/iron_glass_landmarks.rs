@@ -521,6 +521,12 @@ fn portal(m: &mut BuildingModel, at: DVec3, yaw: f64) {
             Stuff::Limestone,
         );
     }
+    // the head of the cliff under it, down to the floor of the baths
+    b(
+        v3(-w * 0.5 - 1.8, -at.y, -d - 1.4),
+        v3(w * 0.5 + 1.8, -0.8, 2.4),
+        Stuff::Sandstone,
+    );
     let round = [
         v3(-w * 0.5, 0.0, -d),
         v3(-w * 0.5, 0.0, 0.62),
@@ -1047,6 +1053,13 @@ pub fn sutro_baths(s: &SutroSpec) -> Result<(BuildingModel, SutroFacts), IronErr
             DMat3::IDENTITY,
         );
         // hung from the ribs over them
+        let rib = hall.aisles[1].line.points(w1, 48);
+        let reach = zc - (za + zb) * 0.5;
+        let hold = rib
+            .windows(2)
+            .find(|p| p[0].x <= reach && reach <= p[1].x)
+            .map_or(4.5 + 9.5 * k, |p| p[0].y.max(p[1].y))
+            + hall.aisles[1].spring;
         let rods = (span / hall.bay) as usize;
         for i in 0..=rods {
             let x = ((main.x[0] + 8.0 + span * i as f64 / rods as f64 + h) / hall.bay).round()
@@ -1059,7 +1072,7 @@ pub fn sutro_baths(s: &SutroSpec) -> Result<(BuildingModel, SutroFacts), IronErr
                 tube(
                     &[
                         v3(x, rope_top + 0.18, zc),
-                        v3(x, 19.0 * (0.5 + 0.5 * k), zc),
+                        v3(x, hold, zc),
                     ],
                     0.02,
                     6,
@@ -1098,7 +1111,7 @@ pub fn sutro_baths(s: &SutroSpec) -> Result<(BuildingModel, SutroFacts), IronErr
         bunting(
             &mut m,
             v3(x, 14.2, (za + zb) * 0.5),
-            w1 * 0.5 - 0.6,
+            w1 * 0.5,
             i as u32,
         );
     }
