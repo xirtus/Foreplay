@@ -301,7 +301,7 @@ impl World {
     }
 
     /// Friends of `id` that are here with it.
-    pub(crate) fn pack(&self, id: Id, here: PlaceId) -> usize {
+    pub(crate) fn packmates(&self, id: Id, here: PlaceId) -> usize {
         self.land.places[here as usize]
             .here
             .iter()

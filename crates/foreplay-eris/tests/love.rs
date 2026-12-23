@@ -70,7 +70,7 @@ fn a_kiss_comes_after_a_yes_and_each_break_has_its_reason() {
         let o = e.other.unwrap();
         (e.who.min(o), e.who.max(o))
     };
-    let all = &w.book.events;
+    let all = &w.book.events[0..];
     for (i, e) in all.iter().enumerate() {
         match e.what {
             What::FirstKiss => assert!(

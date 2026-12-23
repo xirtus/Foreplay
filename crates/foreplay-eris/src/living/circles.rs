@@ -877,9 +877,10 @@ impl World {
             // Whoever took the money loses the uniform.
             let officer = was.other.unwrap_or(s.of);
             let e = self.note(What::Exposed, by, Some(officer), None, why, 0);
+            self.who_mut(officer).record += 1;
             let job = self.who(officer).job;
             if job.is_some_and(|j| self.jobs[j as usize].trade == Trade::Officer) {
-                self.lose_job(officer, What::Fired, e, 0);
+                self.lose_job(officer, What::Fired, e, 1);
             }
             return;
         }

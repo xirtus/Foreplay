@@ -181,18 +181,16 @@ impl World {
             return 0;
         };
         let from = self.now.saturating_sub(14 * DAY);
-        let events = &self.book.events;
-        let recent = events.iter().rposition(|e| e.when < from).unwrap_or(0) + 1;
-        (recent..events.len())
+        self.book
+            .events
+            .numbered()
             .rev()
-            .find(|&i| {
-                events[i].place == Some(farm)
-                    && matches!(
-                        events[i].what,
-                        What::Fired | What::LaidOff | What::MissedWork
-                    )
+            .take_while(|(_, e)| e.when >= from)
+            .find(|(_, e)| {
+                let short = matches!(e.what, What::Fired | What::LaidOff | What::MissedWork);
+                e.place == Some(farm) && short
             })
-            .map_or(0, |i| i as EventId)
+            .map_or(0, |(i, _)| i)
     }
 
     /// Once a week: posts that stay empty pay more, crowded trades pay less.
