@@ -35,6 +35,7 @@ pub fn look(f: F, trim: &Trim) -> Look {
         F::Rubber | F::Black => m([0.015; 3], 0.0, 0.6),
         F::Leather => Look { cover: Cover::Leather, ..m(trim.seats, 0.0, 0.45) },
         F::Carpet => Look { cover: Cover::Carpet, ..m(trim.carpet.map(|c| (c * 1.6).min(0.9)), 0.0, 1.0) },
+        F::Walnut => Look { coat: 0.6, coat_rough: 0.16, ..m([0.085, 0.038, 0.017], 0.0, 0.45) },
         F::Wood => Look { coat: 1.0, coat_rough: 0.05, ..m([0.28, 0.11, 0.03], 0.0, 0.4) },
         F::Cloth => Look { cover: Cover::Canvas, ..m([0.03, 0.03, 0.032], 0.0, 0.95) },
         F::Lining => m([0.42, 0.40, 0.36], 0.0, 0.95),

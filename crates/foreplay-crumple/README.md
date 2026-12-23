@@ -61,6 +61,9 @@ Second, closer drawings, fitted to photographs of the real shapes; the first one
 | Damask-time | Damask-v2 with a time machine in its cabin: caged light behind the seats, dates over the glove box, valves, lit tubes (our own design) |
 | Gingham-v2 | the whole outside, and its cabin: strip of speeds between two round clocks, pleated chairs, thin wheel with drilled spokes |
 | Paisley-v2 | the whole outside, and its cabin: long metal panel of clocks in a hood, pleated chairs, thick wheel |
+| Denim-v2 | the whole outside, and its cabin: black padded dash, walnut panel with two big clocks and four small, wheel with a half ring |
+| Velvet-v2 | the whole outside, and its cabin: two square hoods, sloping middle panel, pleated chairs with separate head rests |
+| Charmeuse-v2 | the whole outside and its wheels, and its cabin: five free copper clocks, squared wheel, quilted chairs |
 
 The weights of Chiffon and Lame are estimates: none was ever published for cars like them. So are
 those of Hopsack and Gauze, which depend on what their builders put on the frame.

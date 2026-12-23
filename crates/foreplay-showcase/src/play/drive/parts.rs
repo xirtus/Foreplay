@@ -302,6 +302,7 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
         Finish::Rubber | Finish::Black => m([0.016; 3], 0.0, 0.65, 0.8),
         Finish::Leather => m(trim.seats, 0.0, 0.55, 0.5),
         Finish::Carpet => m(trim.carpet, 0.0, 1.0, 0.35),
+        Finish::Walnut => Paint { mat: mat::GLOSS_PAINT, ..m([0.085, 0.038, 0.017], 0.0, 0.4, 0.5) },
         Finish::Wood => Paint { mat: mat::GLOSS_PAINT, ..m([0.24, 0.10, 0.03], 0.0, 0.4, 0.6) },
         Finish::Cloth => m([0.03, 0.03, 0.032], 0.0, 0.95, 0.5),
         Finish::Lining => m([0.40, 0.38, 0.34], 0.0, 0.95, 0.4),

@@ -54,6 +54,8 @@ pub enum Finish {
     Leather,
     Carpet,
     Wood,
+    /// Dark veneer under a dull varnish.
+    Walnut,
     Cloth,
     /// Pale cloth under the roof.
     Lining,
@@ -77,7 +79,7 @@ pub enum Finish {
 }
 
 impl Finish {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 45] = [
         Self::Paint,
         Self::Second,
         Self::Third,
@@ -109,6 +111,7 @@ impl Finish {
         Self::Leather,
         Self::Carpet,
         Self::Wood,
+        Self::Walnut,
         Self::Cloth,
         Self::Lining,
         Self::Black,

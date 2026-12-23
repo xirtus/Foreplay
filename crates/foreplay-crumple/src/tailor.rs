@@ -703,7 +703,7 @@ pub fn opened(car: &str, parts: &[Piece]) -> Vec<Option<(Vec3, Quat)>> {
             // on the backbone of the roof, up like wings
             "damask" | "damask-v2" | "damask-time" => (Vec3::new(0.215 * s, 1.118, 0.0), Quat::from_axis_angle(Vec3::NEG_Z, -s * 1.42)),
             // forward, up and out, on one strut
-            "charmeuse" => (Vec3::new(0.80 * s, 0.52, fore - 0.02), Quat::from_axis_angle(Vec3::new(0.93, -0.30 * s, -0.22 * s).normalize(), 1.18)),
+            "charmeuse" | "charmeuse-v2" => (Vec3::new(0.80 * s, 0.52, fore - 0.02), Quat::from_axis_angle(Vec3::new(0.93, -0.30 * s, -0.22 * s).normalize(), 1.18)),
             _ => (Vec3::new((wide - 0.045) * s, 0.0, fore - 0.012), Quat::from_rotation_y(-s * 1.10)),
         })
     }).collect()
