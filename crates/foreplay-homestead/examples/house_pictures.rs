@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Pictures of a house: `house_pictures OUT_DIR VIEW[,VIEW...] [--form ranch] [--seed N]
-//! [--size WxH] [--spp N] [--street] [--smash SECONDS] [--age 0..1]`. Views: street, corner, tower, veranda, bed, back, cut, plan, and rooms by name such as
-//! `living`, `kitchen`, `hall`, `dining`, `bedroom`, `bathroom`, `office`, `landing`.
+//! [--size WxH] [--spp N] [--street] [--smash SECONDS] [--age 0..1]`. Views: street, corner, tower,
+//! veranda, bed, back, cut, plan, `row` and `shopfront` for shops, and rooms by name such as
+//! `living`, `kitchen`, `hall`, `dining`, `bedroom`, `bathroom`, `office`, `landing`, `shop`.
 
 use bevy_math::{Vec3, Vec4};
 use foreplay_homestead::breakable::breakable;
@@ -139,6 +140,7 @@ fn main() {
     let form = match get("--form", "colonial").as_str() {
         "ranch" => HouseForm::Ranch,
         "victorian" => HouseForm::Victorian,
+        "shop" => HouseForm::Shop,
         _ => HouseForm::Colonial,
     };
     let mut brief = HouseBrief {
@@ -226,8 +228,150 @@ fn studio(m: &mut HouseMesh, y: f32) {
     );
 }
 
+/// More shops wall to wall on both sides, each with its own width, height, brick and trade.
+fn row(b: &Building, m: &mut HouseMesh) {
+    let (lo, hi, _) = b.extent();
+    party_walls(b, m, [true; 2], false);
+    // over the outer faces of two party walls
+    let gap = 0.325;
+    let mut ends = [lo[0], hi[0]];
+    for k in 1..=4u64 {
+        let right = k % 2 == 1;
+        let n = house(&HouseBrief {
+            seed: b.seed + k,
+            width: [7.4, 8.6, 7.0, 9.1][(b.seed + k) as usize % 4],
+            mirror: k % 3 == 0,
+            ..HouseBrief::new(HouseForm::Shop)
+        });
+        let (a, z, _) = n.extent();
+        let mut o = dress(
+            &n,
+            &DressOptions {
+                structure: false,
+                yard: false,
+                plants: false,
+                ..DressOptions::default()
+            },
+        );
+        let w = z[0] - a[0];
+        let x = if right {
+            ends[1] += gap + w;
+            ends[1] - w - a[0]
+        } else {
+            ends[0] -= gap + w;
+            ends[0] - a[0]
+        };
+        // the shops at both ends show their side walls
+        party_walls(&n, &mut o, [k != 4, k != 3], true);
+        let by = Vec3::X * x as f32;
+        for p in &mut o.positions {
+            *p += by;
+        }
+        for s in &mut o.stains {
+            s.a += by;
+            s.b += by;
+        }
+        m.append(&o);
+    }
+}
+
+/// Leaves out the bricks that the next shop hides on its `sides`, and with `front` also the back
+/// rooms, which nobody sees from the street.
+fn party_walls(b: &Building, m: &mut HouseMesh, sides: [bool; 2], front: bool) {
+    let (lo, hi, top) = b.extent();
+    let mut range = vec![(Vec3::MAX, Vec3::MIN); m.pieces.len()];
+    for (t, &p) in m.triangles.iter().zip(&m.piece_of) {
+        for &i in t {
+            let r = &mut range[p as usize];
+            *r = (
+                r.0.min(m.positions[i as usize]),
+                r.1.max(m.positions[i as usize]),
+            );
+        }
+    }
+    let hidden = |p: u32| {
+        let (a, z) = range[p as usize];
+        let brick = m.pieces[p as usize].look == Look::Brick;
+        let beside = sides[0] && z.x < lo[0] as f32 - 0.04 || sides[1] && a.x > hi[0] as f32 + 0.04;
+        let deep = if a.z > 3.3 { 4.5 } else { 10.0 };
+        a.y > lo[1] as f32 + 0.35
+            && z.z < top as f32 - 0.55
+            && (brick && (beside || a.y > hi[1] as f32)
+                || front && !brick && a.y > lo[1] as f32 + deep)
+    };
+    let keep: Vec<bool> = m.piece_of.iter().map(|&p| !hidden(p)).collect();
+    let mut k = keep.iter();
+    m.triangles.retain(|_| *k.next().expect("one each"));
+    let mut k = keep.iter();
+    m.piece_of.retain(|_| *k.next().expect("one each"));
+    // bricks down the side are far away: plain blocks do
+    let side = |p: u32| {
+        front
+            && m.pieces[p as usize].look == Look::Brick
+            && range[p as usize].0.y > lo[1] as f32 + 0.35
+    };
+    let plain: std::collections::BTreeSet<u32> =
+        m.piece_of.iter().copied().filter(|&p| side(p)).collect();
+    let keep: Vec<bool> = m.piece_of.iter().map(|p| !plain.contains(p)).collect();
+    let mut k = keep.iter();
+    m.triangles.retain(|_| *k.next().expect("one each"));
+    let mut k = keep.iter();
+    m.piece_of.retain(|_| *k.next().expect("one each"));
+    for p in plain {
+        let (a, z) = range[p as usize];
+        for axis in 0..3 {
+            for up in [false, true] {
+                let mut n = Vec3::ZERO;
+                n[axis] = if up { 1.0 } else { -1.0 };
+                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                let first = m.positions.len() as u32;
+                for (i, j) in [(0, 0), (1, 0), (1, 1), (0, 1)] {
+                    let mut c = if up { z } else { a };
+                    c[u] = [a[u], z[u]][i];
+                    c[v] = [a[v], z[v]][j];
+                    m.positions.push(c);
+                    m.normals.push(n);
+                    m.local.push(c - (a + z) / 2.0);
+                }
+                let t = if up {
+                    [[0, 1, 2], [0, 2, 3]]
+                } else {
+                    [[0, 2, 1], [0, 3, 2]]
+                };
+                m.triangles.extend(t.map(|t| t.map(|i| first + i)));
+                m.piece_of.extend([p; 2]);
+            }
+        }
+    }
+    // and the corners that nothing uses any more
+    let mut to = vec![u32::MAX; m.positions.len()];
+    let mut n = 0;
+    for i in m.triangles.iter_mut().flatten() {
+        let t = &mut to[*i as usize];
+        if *t == u32::MAX {
+            *t = n;
+            n += 1;
+        }
+        *i = *t;
+    }
+    let mut positions = vec![Vec3::ZERO; n as usize];
+    let mut normals = positions.clone();
+    let mut local = positions.clone();
+    for (i, &t) in to.iter().enumerate().filter(|(_, t)| **t != u32::MAX) {
+        positions[t as usize] = m.positions[i];
+        normals[t as usize] = m.normals[i];
+        local[t as usize] = m.local[i];
+    }
+    m.local = local;
+    m.positions = positions;
+    m.normals = normals;
+}
+
 /// Houses on both sides, drawn from the outside only.
 fn neighbours(b: &Building, m: &mut HouseMesh) {
+    if b.usage == Usage::Shop {
+        return row(b, m);
+    }
     let (lo, hi, _) = b.extent();
     for (side, seed, form) in [
         (-1.0f32, 3, HouseForm::Colonial),
@@ -300,6 +444,19 @@ fn view(b: &Building, name: &str) -> View {
             48.0,
             vec![],
         ),
+        "row" => open(
+            // from the other side of the road
+            Vec3::new(c.x - 9.5, lo[1] - 15.5, 1.75),
+            Vec3::new(c.x + 0.6, lo[1], 4.3),
+            62.0,
+            vec![],
+        ),
+        "shopfront" => open(
+            Vec3::new(c.x - 2.6, lo[1] - 6.2, 1.65),
+            Vec3::new(c.x + 0.7, lo[1], 2.35),
+            62.0,
+            vec![],
+        ),
         "corner" => open(
             Vec3::new(hi[0] + 7.5, lo[1] - 11.0, 2.4),
             Vec3::new(c.x + 1.0, lo[1] + 1.5, top * 0.55),
@@ -324,6 +481,13 @@ fn view(b: &Building, name: &str) -> View {
             Vec3::new(hi[0] - 0.2, lo[1] - 3.3, 1.05),
             Vec3::new(hi[0] - 2.3, lo[1] - 0.7, 0.15),
             54.0,
+            vec![],
+        ),
+        // the shop's street lamp stands where the house's picture is taken from
+        "hit" if b.usage == Usage::Shop => open(
+            Vec3::new(hi[0] - 0.2, lo[1] - 9.4, 2.0),
+            Vec3::new(hi[0] - 3.6, lo[1] + 0.5, top * 0.47),
+            62.0,
             vec![],
         ),
         "hit" => open(
@@ -396,9 +560,16 @@ fn view(b: &Building, name: &str) -> View {
                 "office" => (0, RoomKind::Office),
                 "garage" => (0, RoomKind::Garage),
                 "landing" => (1, RoomKind::Hall),
+                "shop" => (0, RoomKind::SalesFloor),
                 "bathroom" => (usize::from(b.storeys.len() > 1), RoomKind::Bathroom),
                 "bedroom" => (usize::from(b.storeys.len() > 1), RoomKind::Bedroom),
                 _ => panic!("no view called {name}"),
+            };
+            // above a shop the parlor is upstairs
+            let storey = if b.storeys[storey].rooms.iter().any(|r| r.kind == kind) {
+                storey
+            } else {
+                1
             };
             let st = &b.storeys[storey];
             let r = st
@@ -788,11 +959,12 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
             );
             let u = ((x as f32 + jx) / w as f32 * 2.0 - 1.0) * tan * w as f32 / h as f32;
             let t = (1.0 - (y as f32 + jy) / h as f32 * 2.0) * tan;
-            let d = (f + right * u + up * t).normalize();
+            let mut d = (f + right * u + up * t).normalize();
             let mut from = eye;
+            let mut gone = 0.0;
             let mut far = 1000.0;
             let (mut albedo, mut normal, mut through) = (Vec3::ONE, -d, 1.0);
-            for _ in 0..4 {
+            for _ in 0..6 {
                 let Some(hit) = bvh.ray_closest(from, d, 1e-3, 1e4) else {
                     let seen = clouds(d, to_sun);
                     g.sky += (seen - plain_sky(d)) / 6.0;
@@ -803,18 +975,27 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
                 };
                 let l = m.pieces[m.piece_of[kept[hit.triangle as usize] as usize] as usize].look;
                 if l == Look::Glass {
+                    gone += hit.position.distance(from);
                     from = hit.position + d * 1e-3;
                     through *= 0.9;
                     continue;
                 }
-                far = hit.position.distance(eye);
+                gone += hit.position.distance(from);
+                far = gone;
+                if l == Look::Mirror {
+                    // what the mirror shows is sharp too
+                    d -= hit.shading_normal * (2.0 * d.dot(hit.shading_normal));
+                    from = hit.position + d * 1e-3;
+                    through *= 0.95;
+                    continue;
+                }
                 let n = if hit.shading_normal.dot(d) > 0.0 {
                     -hit.shading_normal
                 } else {
                     hit.shading_normal
                 };
                 normal = n;
-                if !matches!(l, Look::Glow | Look::Mirror) {
+                if l != Look::Glow {
                     let s = look(hit.triangle as usize, hit.barycentric, hit.position, n);
                     albedo = s.0;
                     normal = s.2;

@@ -8,6 +8,7 @@
 use crate::craft::{curve, slab, sweep};
 use crate::dress::{plate, scheme};
 use crate::look::{Look, fbm};
+use crate::mainstreet;
 use crate::mesh::{HouseMesh, P, Pen, Stain};
 use bevy_math::{DVec2, Quat, Vec3};
 use foreplay_hometown::model::*;
@@ -64,6 +65,16 @@ pub const BUFF: Clay = Clay {
 };
 
 impl Clay {
+    /// Bricks sorted for a street front: each `k` of the way to the average of the load.
+    #[must_use]
+    pub fn even(mut self, k: f32) -> Self {
+        let mean: C = std::array::from_fn(|i| self.common.iter().map(|c| c[i]).sum::<f32>() / 4.0);
+        for c in self.common.iter_mut().chain([&mut self.burnt]) {
+            *c = std::array::from_fn(|i| c[i] + (mean[i] - c[i]) * k);
+        }
+        self
+    }
+
     pub(crate) fn pick(&self, r: f32, s: f32) -> C {
         let c = if r > 0.95 {
             self.burnt
@@ -183,7 +194,10 @@ fn lay(
         for h in holes.iter().filter(|h| mid > h[0][0] && mid < h[1][0]) {
             bands = bands
                 .into_iter()
-                .flat_map(|(a, b)| [(a, b.min(h[0][1])), (a.max(h[2][1]), b)])
+                .flat_map(|(a, b)| {
+                    let head = h.iter().map(|q| q[1]).fold(f32::MIN, f32::max);
+                    [(a, b.min(h[0][1])), (a.max(head), b)]
+                })
                 .filter(|(a, b)| b - a > 1e-3)
                 .collect();
         }
@@ -259,12 +273,14 @@ pub enum Cladding {
 
 #[must_use]
 pub fn is_brick(b: &Building, wall: &Wall) -> bool {
-    wall.is_exterior()
-        && match scheme(b).cladding {
-            Cladding::Siding => false,
-            Cladding::Brick => true,
-            Cladding::BrickFront => wall.b[0] - wall.a[0] > 0.9 * wall.length(),
-        }
+    wall.is_exterior() && wall.assembly == WallAssembly::OldBrick
+        || wall.is_exterior()
+            && b.usage != Usage::Shop
+            && match scheme(b).cladding {
+                Cladding::Siding => false,
+                Cladding::Brick => true,
+                Cladding::BrickFront => wall.b[0] - wall.a[0] > 0.9 * wall.length(),
+            }
 }
 
 /// How the cover of an outside wall meets the next one at the end `c` of the wall.
@@ -303,6 +319,23 @@ fn meets(b: &Building, st: &Storey, wall: &Wall, c: P2) -> Meets {
     Meets::On
 }
 
+/// Top of the brick parapet of a shop over its last wall.
+pub(crate) const PARAPET: f32 = 0.985;
+
+/// Points of a flat brick arch between two sides, from right to left, without its ends.
+pub(crate) fn arc(x: P, spring: f32) -> Vec<P> {
+    let (c, half) = ((x[0] + x[1]) / 2.0, (x[1] - x[0]) / 2.0);
+    let rise = half * 0.34;
+    let r = (half * half + rise * rise) / (2.0 * rise);
+    let wide = (half / r).asin();
+    (1..16)
+        .map(|k| {
+            let t = wide * (1.0 - k as f32 / 8.0);
+            [c + r * t.sin(), spring + rise - r + r * t.cos()]
+        })
+        .collect()
+}
+
 /// The bricks of one storey of an outside wall, stone sills, arches and the band above it.
 /// `pen` has X along the wall and Z = 0 at the floor.
 pub(crate) fn wall(b: &Building, s: usize, w: usize, half: f32, pen: &mut Pen) {
@@ -326,7 +359,16 @@ pub(crate) fn wall(b: &Building, s: usize, w: usize, half: f32, pen: &mut Pen) {
     } else {
         0.10
     };
-    let top = st.height as f32 + if above { -0.075 } else { 0.0 };
+    let shop = mainstreet::is_shop(b);
+    // brick runs on past the roof as a parapet
+    let top = st.height as f32
+        + if above {
+            -0.075
+        } else if shop {
+            PARAPET
+        } else {
+            0.0
+        };
     let holes: Vec<Vec<P>> = wall
         .openings
         .iter()
@@ -344,7 +386,12 @@ pub(crate) fn wall(b: &Building, s: usize, w: usize, half: f32, pen: &mut Pen) {
                 },
                 (o.sill + o.height) as f32 + 0.050,
             );
-            vec![[a, p], [z, p], [z, q], [a, q]]
+            let mut hole = vec![[a, p], [z, p], [z, q]];
+            if shop {
+                hole.extend(arc([a, z], q));
+            }
+            hole.push([a, q]);
+            hole
         })
         .collect();
     // courses run level around the whole house
@@ -384,7 +431,7 @@ pub(crate) fn wall(b: &Building, s: usize, w: usize, half: f32, pen: &mut Pen) {
                 long: 0.75,
             });
         }
-        if z - a < 2.2 {
+        if z - a < 2.2 && !shop {
             // keystone stands a little out of the arch
             let k = [
                 [mid - 0.058, q - 0.006],

@@ -6,7 +6,7 @@
 use crate::dress::{self, DressOptions};
 use crate::look::Look;
 use crate::mesh::{HouseMesh, Piece};
-use crate::{masonry, things, yard};
+use crate::{mainstreet, masonry, things, yard};
 use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_hometown::assembly::Material;
 use foreplay_hometown::frame::{self, Detail};
@@ -125,7 +125,9 @@ pub fn skin(b: &Building, options: &DressOptions) -> Skin {
                 continue;
             }
             dress::openings(b, s, w, &mut m);
-            if masonry::is_brick(b, wall) {
+            if mainstreet::is_shopfront(b, s, wall) {
+                mainstreet::front(b, s, w, &mut dress::wall_pen(b, s, w, &mut m));
+            } else if masonry::is_brick(b, wall) {
                 masonry::wall(b, s, w, dress::HALF, &mut dress::wall_pen(b, s, w, &mut m));
             } else {
                 dress::siding(b, s, w, &mut m);

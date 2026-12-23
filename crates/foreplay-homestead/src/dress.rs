@@ -5,7 +5,7 @@
 use crate::look::Look;
 use crate::masonry::{self, Cladding, Clay};
 use crate::mesh::{HouseMesh, P, Pen, Stain};
-use crate::{craft, roof, things, victorian, yard};
+use crate::{craft, mainstreet, roof, things, victorian, yard};
 use bevy_math::{Quat, Vec3};
 use foreplay_hometown::frame::{self, Detail};
 use foreplay_hometown::model::*;
@@ -59,7 +59,9 @@ pub fn dress(b: &Building, options: &DressOptions) -> HouseMesh {
         floors(b, s, &mut m);
         for w in 0..b.storeys[s].walls.len() {
             openings(b, s, w, &mut m);
-            if masonry::is_brick(b, &b.storeys[s].walls[w]) {
+            if mainstreet::is_shopfront(b, s, &b.storeys[s].walls[w]) {
+                mainstreet::front(b, s, w, &mut wall_pen(b, s, w, &mut m));
+            } else if masonry::is_brick(b, &b.storeys[s].walls[w]) {
                 masonry::wall(b, s, w, HALF, &mut wall_pen(b, s, w, &mut m));
             } else {
                 siding(b, s, w, &mut m);
@@ -90,7 +92,9 @@ pub fn dress(b: &Building, options: &DressOptions) -> HouseMesh {
 
 /// What the house wears outside besides its walls.
 pub(crate) fn outside(b: &Building, m: &mut HouseMesh) {
-    if b.era == Era::Victorian {
+    if mainstreet::is_shop(b) {
+        mainstreet::outside(b, m);
+    } else if b.era == Era::Victorian {
         victorian::outside(b, m);
     } else {
         corner_boards(b, m);
@@ -142,7 +146,10 @@ pub(crate) fn finish(p: &Part, structure: bool) -> Option<(Look, [f32; 3])> {
         PartKind::Sheathing | PartKind::Deck => (Look::Osb, pine),
         PartKind::RoofSheet if p.material == M::Osb => (Look::Osb, pine),
         PartKind::RoofSheet if p.material == M::Underlay => (Look::Paper, [0.05, 0.05, 0.055]),
+        PartKind::Masonry => (Look::Brick, [0.23, 0.085, 0.060]),
+        PartKind::RoofSheet if p.material == M::Membrane => (Look::Asphalt, [0.075, 0.074, 0.072]),
         _ if !structure => return None,
+        PartKind::RoofSheet => (Look::Insulation, [0.42, 0.33, 0.20]),
         PartKind::Stud
         | PartKind::Plate
         | PartKind::Header
@@ -457,10 +464,17 @@ pub(crate) fn trim(b: &Building, s: usize, r: usize, m: &mut HouseMesh) {
         return;
     }
     let ceiling = crate::plan::ceiling(b, s);
+    if room.kind == RoomKind::SalesFloor && mainstreet::is_shop(b) {
+        mainstreet::tin_ceiling(b, s, room, m);
+    }
     let (wood, stain) = joinery(b);
     let formal = matches!(
         room.kind,
-        RoomKind::Dining | RoomKind::Living | RoomKind::Hall | RoomKind::Office
+        RoomKind::Dining
+            | RoomKind::Living
+            | RoomKind::Hall
+            | RoomKind::Office
+            | RoomKind::SalesFloor
     );
     let panelled = room.kind == RoomKind::Dining || room.kind == RoomKind::Hall && s == 0;
     let foot = |st: &Storey, wall: usize, i: usize| st.walls[wall].openings[i].sill < 0.05;
@@ -593,6 +607,8 @@ pub struct Scheme {
     pub oak: [f32; 3],
     pub cladding: Cladding,
     pub clay: Clay,
+    /// Set for a shop.
+    pub trade: Option<mainstreet::Trade>,
 }
 
 /// Woodwork of the rooms: white enamel, or dark stained wood in an old house.
@@ -653,6 +669,7 @@ pub fn scheme(b: &Building) -> Scheme {
         oak,
         cladding: [Cladding::Siding, Cladding::Brick, Cladding::BrickFront][i % 3],
         clay: [masonry::BUFF, masonry::RED, masonry::PLUM][(i / 3 + i) % 3],
+        trade: None,
     }
 }
 
@@ -735,7 +752,9 @@ pub(crate) fn openings(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
                     z + 0.066,
                     [[0.0; 2]; 2],
                 );
-                if b.era == Era::Victorian {
+                if op.style == OpeningStyle::ShopWindow {
+                    // nothing hides the goods
+                } else if b.era == Era::Victorian {
                     victorian::drapes(&mut p, (id, kind(id)), [a, z], [z0, z1], op.id);
                 } else {
                     hangings(&mut p, kind(id), [a, z], [z0, z1], op.id);
@@ -743,8 +762,17 @@ pub(crate) fn openings(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
             }
         }
         if out {
-            if masonry::is_brick(b, wall) {
-                brick_mould(&mut pen, op, [x0, x1], [z0, z1], &sch, front && !garage);
+            if mainstreet::is_shopfront(b, s, wall) {
+                // the front has its own boards
+            } else if masonry::is_brick(b, wall) {
+                brick_mould(
+                    &mut pen,
+                    op,
+                    [x0, x1],
+                    [z0, z1],
+                    &sch,
+                    front && !garage && !old,
+                );
             } else {
                 outside_trim(
                     &mut pen,
@@ -778,6 +806,9 @@ pub(crate) fn openings(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
         }
         let (a, z) = (x0 + t, x1 - t);
         match op.style {
+            OpeningStyle::ShopWindow if old => {
+                mainstreet::show_window(&mut pen, [a, z], [z0, z1 - t], &sch);
+            }
             _ if window && old => victorian::sashes(&mut pen, [a, z], [z0, z1 - t], &sch),
             _ if window => sashes(&mut pen, [a, z], [z0, z1 - t], op.width < 2.0),
             OpeningStyle::GarageDoor => garage_door(&mut pen, [x0, x1], z1),
@@ -1640,8 +1671,13 @@ pub(crate) fn floors(b: &Building, s: usize, m: &mut HouseMesh) {
                         k += 1;
                         let len =
                             nailed(0.55 + 1.5 * f64::from(pen.chance((i * 131 + k * 17) as u32)));
-                        let (a, z) = (u.max(x0), (u + len).min(x1));
-                        u += len;
+                        // a floor layer runs the last board on rather than end on an offcut
+                        let end = if x1 - (u + len) < 0.10 { x1 } else { u + len };
+                        let (a, z) = (u.max(x0), end);
+                        u = end;
+                        if z - a < 0.02 {
+                            continue;
+                        }
                         if slant {
                             for q in &parts {
                                 let t = pitched::common(&rect(a, v0, z - 0.0003, v1 - 0.0003), q);
