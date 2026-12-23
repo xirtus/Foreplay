@@ -267,6 +267,26 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             }
             o.albedo = c; o.rough = 0.8;
         }
+        case 40u: {                                            // float glass: a = 0 windows, 1 silvered mirror, 2 clear panes
+            if (s.a > 0.5 && s.a < 1.5) {
+                // a mirror shows the bright dome over it more than the floor
+                let m = reflect(-v, n0);
+                o.albedo = vec3f(0.03); o.rough = 0.05; o.f0 = 0.6;
+                o.glow = sky(normalize(vec3f(m.x, abs(m.y) + 0.15, m.z))) * 0.55 * (0.9 + 0.1 * r);
+            } else {
+                // clear panes let most of what is behind through: every other fine grain of the
+                // pane is left out, so that the structure behind shows when samples are averaged
+                if (s.a > 1.5 && h3(vec3i(floor(w * 230.0))) < 0.62) { discard; }
+                o.albedo = vec3f(0.010, 0.012, 0.012); o.rough = 0.04; o.f0 = 0.05;
+                let d = -v;
+                o.glow = sky(normalize(vec3f(d.x, max(d.y, 0.0) + 0.10, d.z))) * vec3f(0.55, 0.60, 0.60) * (0.92 + 0.08 * r);
+                if (s.a < 0.5) { o.glow = room(s, v, n0) * 1.4; }
+            }
+        }
+        case 41u: {                                            // steel painted white-grey
+            var c = vec3f(0.62, 0.63, 0.62) * (0.95 + 0.06 * fbm3(w * 0.8));
+            o.albedo = c; o.rough = 0.42; o.f0 = 0.05;
+        }
         case 26u: {
             let g = fbm3(w * vec3f(9.0, 2.0, 9.0));
             o.albedo = mix(vec3f(0.075, 0.060, 0.045), vec3f(0.19, 0.16, 0.125), g); o.rough = 0.9;
@@ -356,7 +376,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     let env_spec = mix(mirror, amb * 0.9 + 0.03, blur) * F * mix(open, 1.0, 0.35 * (1.0 - blur));
     var c = k.albedo * (1.0 - k.metal) * (SUN_COL * ndl * sun + amb);
     c += SUN_COL * spec * sun + env_spec;
-    if (s.material == 6u) { c = c + k.glow * (1.0 - F.x); }
+    if (s.material == 6u || s.material == 40u) { c = c + k.glow * (1.0 - F.x); }
     if (s.material == 23u) { c = c * 0.6 + k.glow; }
     // sun through leaves and grass
     if (s.material == 17u || s.material == 18u || s.material == 27u) {
