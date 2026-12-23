@@ -20,21 +20,3 @@ fn carpet_dye(rug: u32, uv: vec2f) -> vec3f { return carpet_texel(rug, uv, 0.0).
 
 // 1 on wool, 0 between the threads of the fringe and past the edge.
 fn carpet_cover(rug: u32, uv: vec2f) -> f32 { return carpet_texel(rug, uv, 0.0).a; }
-
-// The carpet as a surface, until the fabric thread's pile draws it.
-fn carpet(s: ScatterSurface, o0: Look, n0: vec3f, dist: f32) -> Look {
-    var o = o0;
-    let w = s.world_pos;
-    let rug = u32(max(s.a - 99.5, 0.0));
-    let px = dist * 0.0009 / max(abs(dot(n0, normalize(frame.cam_pos_proj_scale.xyz - w))), 0.25);
-    let t = carpet_texel(rug, s.uv, px);
-    // between the fringe threads lies the floor, in shadow under the warp ends
-    let floor = vec3f(0.16, 0.13, 0.10);
-    o.albedo = mix(floor, t.rgb * (0.92 + 0.16 * vnoise(w * 180.0)), t.a);
-    o.rough = 0.96;
-    o.f0 = 0.02;
-    o.metal = 0.0;
-    // the cut pile: fine and soft, and lying the way it was brushed
-    o.n = bump(w, n0, 260.0, 0.10 * t.a * smoothstep(4.0, 0.5, dist));
-    return o;
-}

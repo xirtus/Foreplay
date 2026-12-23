@@ -5,8 +5,9 @@
 use crate::alignment::Alignment;
 use crate::engine::{self, EngineSpec};
 use crate::model::{Model, chance, v};
-use crate::{carriage, rooms, tender};
-use bevy_math::{Affine3A, Vec3};
+use crate::ride::{Plan, Running};
+use crate::{cab, carriage, rooms, tender};
+use bevy_math::{Affine3A, Vec2, Vec3};
 
 /// What a vehicle is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +38,36 @@ impl Stock {
             Self::Sleeping(n) => rooms::sleeping(n),
             Self::Dining => rooms::dining(),
             Self::Saloon => rooms::saloon(),
+        }
+    }
+
+    /// The vehicle for people on foot, from its own `model`; nothing to walk on in the tender.
+    #[must_use]
+    pub fn plan(self, model: &Model) -> Option<Plan> {
+        // cloth gives way
+        let hard = |n: &str| !["curtain", "drape", "lace", "tassel", "pelmet", "towel"].iter().any(|k| n.contains(k));
+        match self {
+            Self::Tender => None,
+            Self::Engine => {
+                let mut p = Plan::of(model, Vec2::new(-1.44, -engine::LENGTH - 0.05), Vec2::new(1.44, -8.94), cab::FLOOR, hard);
+                // the chain across the way up
+                for x in [-1.40f32, 1.40] {
+                    p.fill(Vec2::new(x - 0.04, -engine::LENGTH - 0.05), Vec2::new(x + 0.04, -8.94), true);
+                }
+                p.fill(Vec2::new(-1.44, -engine::LENGTH - 0.05), Vec2::new(1.44, -engine::LENGTH + 0.03), true);
+                Some(p)
+            }
+            _ => {
+                let mut p = Plan::of(model, Vec2::new(-carriage::OUT, -CAR_REACH - 0.03), Vec2::new(carriage::OUT, CAR_REACH + 0.03), carriage::FLOOR, hard);
+                p.roof = Some([4.028, 0.95]);
+                // beside the gangway there is only air
+                for (z0, z1) in [(-CAR_REACH - 0.03, -carriage::HALF), (carriage::HALF, CAR_REACH + 0.03)] {
+                    for s in [-1.0f32, 1.0] {
+                        p.fill(Vec2::new((s * 0.45).min(s * 1.5), z0), Vec2::new((s * 0.45).max(s * 1.5), z1), true);
+                    }
+                }
+                Some(p)
+            }
         }
     }
 }
@@ -112,6 +143,25 @@ impl Train {
             };
             Standing { stock, at, pose }
         }).collect()
+    }
+
+    /// The same with the bodies rocking on their springs; the wheels stay on the rails.
+    #[must_use]
+    pub fn running(&self, line: &Alignment, r: &Running) -> Vec<Standing> {
+        let mut out = self.at(line, r.s);
+        for ((i, c), u) in out.iter_mut().enumerate().zip(self.spacing()) {
+            // the engine's motion hangs in its frame: it stands stiff
+            if c.stock == Stock::Engine {
+                continue;
+            }
+            let lean = r.rock(i, u);
+            let back = lean.inverse();
+            c.at *= lean;
+            for b in &mut c.pose[1..] {
+                *b = back * *b;
+            }
+        }
+        out
     }
 }
 

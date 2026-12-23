@@ -17,7 +17,7 @@ A-pose or arms down.
 
 Writes three files to ~/Foreplay Bodies (or --out):
     NAME.fpbody          the preset: a dozen numbers, nothing of the model
-    NAME-compare.png     the model and our body, front and side, outlines on top
+    NAME-compare.png     the model and our body, front, side and back, outlines on top
     NAME-report.txt      tape measures, closeness, every slider (and .json)
 
 --wrap also lays our body onto the model's skin, so chest, stomach, face

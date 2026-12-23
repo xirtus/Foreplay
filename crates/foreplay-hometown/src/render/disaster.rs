@@ -45,6 +45,8 @@ pub struct Disaster {
     lo: Vec3,
     hi: Vec3,
     moved: Vec<u32>,
+    /// Pictures shown so far; the ground is dirtied every tenth.
+    shown: u32,
 }
 
 impl std::fmt::Debug for Disaster {
@@ -100,6 +102,7 @@ impl Disaster {
             lo: Vec3::new(lo[0] as f32, lo[1] as f32, 0.0),
             hi: Vec3::new(hi[0] as f32, hi[1] as f32, top as f32),
             moved: Vec::new(),
+            shown: 0,
         };
         match cause {
             Cause::Arm => {
@@ -203,6 +206,11 @@ impl Disaster {
         }
         changed.sort_unstable();
         changed.dedup();
+        if self.shown.is_multiple_of(10) {
+            let fallen = (0..self.wreck.parts.len()).filter(|&i| !self.wreck.gone[i] && !self.wreck.stands(i as u32));
+            painter.litter(dev, queue, fallen.map(|i| &self.wreck.parts[i]))?;
+        }
+        self.shown += 1;
         painter.update(queue, &self.wreck.parts, changed, |i| also(i, self.state(i)))
     }
 
