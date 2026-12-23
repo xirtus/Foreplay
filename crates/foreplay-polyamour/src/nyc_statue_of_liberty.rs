@@ -190,6 +190,26 @@ pub fn liberty_statue(s: &LibertySpec) -> Result<BuildingModel, String> {
             }
         }
     }
+    // ---- the armature: stainless bars (1986, in place of the old puddled iron) shaped to the
+    // copper about 15 cm inside it, every 15 degrees round and every 1.2 m up; each sheet is
+    // riveted to the bars by copper saddles ----
+    let bar = m.shape(soft_box(DVec3::new(-0.025, -0.6, -0.05), DVec3::new(0.025, 0.6, 0.05), 0.005), Stuff::Stainless);
+    let rows = (top / 1.2).floor() as usize;
+    m.bears = false;
+    for row in 0..rows {
+        let y = 0.6 + 1.2 * row as f64;
+        for j in 0..24 {
+            let a = TAU * f64::from(j) / 24.0;
+            let dir = DVec3::new(a.sin(), 0.0, a.cos());
+            let start = o + DVec3::Y * y;
+            let Some(reach) = (3..120).map(|i| f64::from(i) * 0.1).find(|&d| inside(start + dir * d)) else { continue };
+            if reach < half + 0.5 {
+                continue;
+            }
+            m.place(bar, start + dir * (reach - 0.15), DMat3::from_rotation_y(a), DVec3::ONE);
+        }
+    }
+    m.bears = true;
     // ---- the arm's truss from the pylon's head up to the torch, in 2.5 m lengths ----
     let from = o + DVec3::new(0.0, top + 0.1, 0.0);
     let n = (from.distance(base) / 2.5).ceil().max(1.0);

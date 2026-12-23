@@ -1945,6 +1945,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-drape"
+version = "0.1.0"
+dependencies = [
+ "bevy_math",
+]
+
+[[package]]
 name = "foreplay-editor"
 version = "1.1.0"
 dependencies = [
@@ -1983,6 +1990,15 @@ dependencies = [
  "sha2",
  "super-persona",
  "wgpu",
+]
+
+[[package]]
+name = "foreplay-eris"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-ai",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2272,6 +2288,7 @@ version = "0.1.0"
 dependencies = [
  "bevy_math",
  "foreplay-anatomy",
+ "foreplay-drape",
  "foreplay-motion",
  "foreplay-skin",
  "image",
@@ -2286,11 +2303,13 @@ dependencies = [
  "bytemuck",
  "foreplay-anatomy",
  "foreplay-core",
+ "foreplay-drape",
  "foreplay-eyes",
  "foreplay-people",
  "foreplay-skin",
  "gltf",
  "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=daf0bd23dbc0ae10b444f85f3fe440f231559944)",
  "naga",
  "pollster",
@@ -2459,6 +2478,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-rehearsal"
+version = "0.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-motion",
+ "gltf",
+ "rayon",
+]
+
+[[package]]
 name = "foreplay-render"
 version = "1.1.0"
 dependencies = [
@@ -2549,6 +2578,7 @@ dependencies = [
  "foreplay-persona",
  "foreplay-physics",
  "foreplay-quarry",
+ "foreplay-rail",
  "foreplay-render",
  "foreplay-rpg",
  "foreplay-skate",

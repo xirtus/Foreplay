@@ -18,6 +18,7 @@
 //! Both skeletons must rest in a T-pose, face +Z, with +Y up and +X the
 //! character's left.
 
+use crate::comfort::Body;
 use crate::joints::{Ankle, FOLDED, hold_arm, hold_foot, hold_leg, hold_toes};
 use crate::skeleton::{Globals, Leg, Rig, Skeleton};
 use bevy_math::{Quat, Vec3};
@@ -146,6 +147,9 @@ pub struct BodyDriver {
     arms: Vec<BodyArm>,
     /// The source's arms: what they hang on, then shoulder, elbow and wrist.
     src_arms: [Option<(usize, [usize; 3])>; 2],
+    /// The source's joints with what they do in comfort, and who helps whom.
+    comfort: Body,
+    helpers: Vec<Helper>,
     src: Rig,
     /// Source ankle to the ball of the foot, about which it rolls, at rest.
     src_ball: [Vec3; 2],
@@ -186,6 +190,45 @@ pub fn heel_up(hip: Vec3, ankle: Vec3, ball: Vec3, reach: f32) -> f32 {
         if far(mid) > 0.0 { low = mid } else { high = mid }
     }
     high
+}
+
+/// A limb and who shares its work.
+#[derive(Clone, Debug)]
+struct Helper {
+    /// The joints that may hurt, and all that turn for them, top first.
+    limb: Vec<usize>,
+    chain: Vec<usize>,
+    /// Hand or foot, which stays in its place.
+    tip: usize,
+    /// Joints that keep their own turn whatever carries them.
+    keep: Vec<usize>,
+    /// The joints of the back that level the chest again when the pelvis has
+    /// tilted for a leg.
+    back: Vec<usize>,
+}
+
+/// How much of a pelvis' tilt the back takes out again; with the rest the
+/// chest leans away from a high leg, as it does for balance.
+const UPRIGHT: f32 = 0.7;
+
+/// Arms are helped by the collar bone, the back and the pelvis over standing
+/// feet, legs by the pelvis.
+fn helpers(src: &Skeleton, comfort: &Body, rig: &Rig) -> Vec<Helper> {
+    let f = |n: &str| src.find(&[n]);
+    let head = f("Head");
+    let chest = f("LeftShoulder").and_then(|s| src.parents[s]);
+    let back: Vec<usize> = chest.map_or(vec![], |c| comfort.chain(rig.hips, c).into_iter().skip(1).chain([c]).collect());
+    let mut out = vec![];
+    for (w, leg) in ["Left", "Right"].into_iter().zip(&rig.legs) {
+        let j = |n: &str| f(&format!("{w}{n}"));
+        if let (Some(head), Some(arm), Some(fore), Some(hand)) = (head, j("Arm"), j("ForeArm"), j("Hand")) {
+            out.push(Helper { limb: vec![arm, fore], chain: comfort.chain(rig.hips, hand), tip: hand, keep: vec![head, hand, rig.legs[0].ankle, rig.legs[1].ankle], back: vec![] });
+        }
+        let Some(head) = head else { continue };
+        let keep = vec![head, leg.ankle];
+        out.push(Helper { limb: vec![leg.hip], chain: vec![rig.hips, leg.hip, leg.knee], tip: leg.ankle, keep, back: back.clone() });
+    }
+    out
 }
 
 impl BodyDriver {
@@ -266,6 +309,7 @@ impl BodyDriver {
             let end = src.parents.iter().position(|p| *p == Some(l.toe)).map_or(0.0, |e| src.offsets[e].y);
             -(src.offsets[l.toe].y + end)
         };
+        let comfort = Body::human(src);
         Some(Self {
             leg_ratio: body_leg(&legs[0]) / src_leg,
             src_ankle,
@@ -274,6 +318,8 @@ impl BodyDriver {
                 let [arm, fore, hand] = ["Arm", "ForeArm", "Hand"].map(|j| sf(&format!("{w}{j}")));
                 Some((src.parents[arm?]?, [arm?, fore?, hand?]))
             }),
+            helpers: helpers(src, &comfort, &rig),
+            comfort,
             arms,
             bones,
             links,
@@ -284,6 +330,14 @@ impl BodyDriver {
             heel_up: [0.0; 2],
             order,
         })
+    }
+
+    /// The same driver without the rest of the body helping a limb that
+    /// hurts, to compare with.
+    #[must_use]
+    pub fn alone(mut self) -> Self {
+        self.helpers.clear();
+        self
     }
 
     /// The driven body's legs, as bone indices.
@@ -304,9 +358,9 @@ impl BodyDriver {
     /// Follow the source pose `g`. `floor` is the source's floor height,
     /// `contact` which feet stand, `dt` the frame time.
     pub fn drive(&mut self, g: &Globals, contact: [bool; 2], floor: f32, dt: f32, pose: &mut BodyPose) {
-        self.copy_turns(g, pose);
+        let eased = self.copy_turns(g, pose);
         // Hips: the middle of the hip joints, height by leg length.
-        let mid = (g.pos[self.src.legs[0].hip] + g.pos[self.src.legs[1].hip]) * 0.5;
+        let mid = (eased.pos[self.src.legs[0].hip] + eased.pos[self.src.legs[1].hip]) * 0.5;
         let ankle_rest = self.bones[self.legs[0].foot].head.y;
         let want = Vec3::new(mid.x, ankle_rest + (mid.y - floor - self.src_ankle) * self.leg_ratio.min(1.0) , mid.z);
         pose.root = Vec3::ZERO;
@@ -372,13 +426,13 @@ impl BodyDriver {
     /// something), at 0 the arms only turn the same way. Legs should be as
     /// long as the source's (`leg_ratio` near 1).
     pub fn copy(&self, g: &Globals, hands: f32, pose: &mut BodyPose) {
-        self.copy_turns(g, pose);
-        let mid = (g.pos[self.src.legs[0].hip] + g.pos[self.src.legs[1].hip]) * 0.5;
+        let eased = self.copy_turns(g, pose);
+        let mid = (eased.pos[self.src.legs[0].hip] + eased.pos[self.src.legs[1].hip]) * 0.5;
         let lift = self.bones[self.legs[0].foot].head.y - self.src_ankle;
         pose.root = Vec3::ZERO;
         self.fk(pose);
         let have = (pose.pos[self.legs[0].thigh] + pose.pos[self.legs[1].thigh]) * 0.5;
-        pose.root = mid + g.rot[self.src.hips] * Vec3::Y * lift - have;
+        pose.root = mid + eased.rot[self.src.hips] * Vec3::Y * lift - have;
         self.fk(pose);
         for k in 0..2 {
             let leg = self.legs[k];
@@ -418,18 +472,40 @@ impl BodyDriver {
     }
 
     /// Turns every bone the way its source joints turned, as far as a
-    /// person's joints go.
-    fn copy_turns(&self, g: &Globals, pose: &mut BodyPose) {
+    /// person's joints go. Returns the source pose with the pain taken out:
+    /// what a shoulder or a hip cannot do in comfort, collar bone, back and
+    /// pelvis do with it, and the hand or foot stays where it was asked.
+    fn copy_turns(&self, g: &Globals, pose: &mut BodyPose) -> Globals {
         let n = self.bones.len();
         pose.local.resize(n, Quat::IDENTITY);
         pose.world.resize(n, Quat::IDENTITY);
         pose.pos.resize(n, Vec3::ZERO);
-        let mut rot = g.rot.clone();
+        let mut eased = g.clone();
+        for h in &self.helpers {
+            // A limb in comfort is left exactly as it is.
+            if h.limb.iter().any(|j| self.comfort.pain(g, *j) > 0.0) {
+                let was = eased.rot[self.src.hips];
+                self.comfort.reach(&mut eased, &h.chain, h.tip, g.pos[h.tip], &h.keep);
+                // The back bends over a tilted pelvis, a little in each joint,
+                // and the chest stays nearly upright.
+                let level = was * eased.rot[self.src.hips].inverse();
+                for j in &h.back {
+                    let part = Quat::IDENTITY.slerp(level, UPRIGHT / h.back.len() as f32);
+                    self.comfort.spin(&mut eased, *j, part);
+                }
+                // The eyes stay on what they looked at.
+                if let Some(head) = h.keep.first().filter(|_| !h.back.is_empty()) {
+                    let q = Quat::IDENTITY.slerp(g.rot[*head] * eased.rot[*head].inverse(), 0.8);
+                    self.comfort.spin(&mut eased, *head, q);
+                }
+            }
+        }
+        let rot = &mut eased.rot;
         for (k, left) in [(0, true), (1, false)] {
             if let Some((parent, arm)) = self.src_arms[k] {
-                hold_arm(&mut rot, parent, arm, left);
+                hold_arm(rot, parent, arm, left);
             }
-            hold_leg(&mut rot, self.src.hips, [self.src.legs[k].hip, self.src.legs[k].knee], left);
+            hold_leg(rot, self.src.hips, [self.src.legs[k].hip, self.src.legs[k].knee], left);
         }
         for &i in &self.order {
             pose.world[i] = match (self.links[i], self.bones[i].parent) {
@@ -439,6 +515,7 @@ impl BodyDriver {
                 (None, None) => rot[self.src.hips],
             };
         }
+        eased
     }
 
     /// Joint positions and local turns from the world turns.

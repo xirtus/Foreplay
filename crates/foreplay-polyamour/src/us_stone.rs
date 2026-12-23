@@ -696,9 +696,53 @@ fn hull_mesh(m: &PieceMesh) -> Option<PieceMesh> {
 /// at each of `levels[1..]` laid in bays of about `bay`, a square column of `col` under the middle
 /// of every bay on each storey, and footings from `ground` up to `levels[0]`. What carries the
 /// floors of a masonry building whose rooms are not drawn. With `roofed` false the last slab is
-/// left to the recipe; `stuff` is what the columns and slabs are made of.
+/// left to the recipe; `stuff` is what the columns and slabs are made of. A round `hole` (centre,
+/// radius) is left open above the first floor, for a rotunda whose own wall fills its edge.
 #[allow(clippy::too_many_arguments)]
-pub fn frame(m: &mut BuildingModel, a: DVec2, b: DVec2, levels: &[f64], thick: f64, bay: f64, col: f64, ground: f64, stuff: Stuff, roofed: bool) {
+fn hole_bays(a: DVec2, e: DVec2, n: DVec2, c: DVec2, r: f64) -> [usize; 4] {
+    let i0 = ((c.x - r - a.x) / e.x).floor().max(0.0) as usize;
+    let i1 = (((c.x + r - a.x) / e.x).ceil() as usize).min(n.x as usize);
+    let j0 = ((c.y - r - a.y) / e.y).floor().max(0.0) as usize;
+    let j1 = (((c.y + r - a.y) / e.y).ceil() as usize).min(n.y as usize);
+    [i0, i1, j0, j1]
+}
+
+/// Slabs over `a`..`b` in `n` bays, from `y[0]` to `y[1]`, with an optional round hole (centre,
+/// radius) whose edge is laid as cut slabs to the circle.
+pub fn slab_bays(m: &mut BuildingModel, a: DVec2, b: DVec2, n: DVec2, y: [f64; 2], stuff: Stuff, hole: Option<(DVec2, f64)>) {
+    let e = (b - a) / n;
+    let at = |i: usize, j: usize| a + e * DVec2::new(i as f64 + 0.5, j as f64 + 0.5);
+    let cut = hole.map(|(c, r)| (c, r, hole_bays(a, e, n, c, r)));
+    let skipped = |i: usize, j: usize| cut.is_some_and(|(_, _, q)| (q[0]..q[1]).contains(&i) && (q[2]..q[3]).contains(&j));
+    let half = v3(e.x * 0.5 - 0.0015, (y[1] - y[0]) * 0.5, e.y * 0.5 - 0.0015);
+    let sh = m.shape(crate::building_trim::soft_box(-half, half, 0.006), stuff);
+    for i in 0..n.x as usize {
+        for j in 0..n.y as usize {
+            if !skipped(i, j) {
+                let p = at(i, j);
+                m.stand(sh, v3(p.x, (y[0] + y[1]) * 0.5, p.y), 0.0);
+            }
+        }
+    }
+    // round the hole: the corners of the cut bays, laid to the circle
+    if let Some((c, r, q)) = cut {
+        let lo = a + e * DVec2::new(q[0] as f64, q[2] as f64);
+        let hi = a + e * DVec2::new(q[1] as f64, q[3] as f64);
+        for (sx, sz) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
+            let corner = DVec2::new(if sx > 0.0 { hi.x } else { lo.x }, if sz > 0.0 { hi.y } else { lo.y });
+            let mut poly: Vec<DVec2> = (0..=12)
+                .map(|t| {
+                    let ang = FRAC_PI_2 * f64::from(t) / 12.0;
+                    c + DVec2::new(sx * ang.cos(), sz * ang.sin()) * r
+                })
+                .collect();
+            poly.extend([DVec2::new(c.x, corner.y), corner, DVec2::new(corner.x, c.y)]);
+            fill_cells(m, &poly, y, e.max_element() * 1.0001, stuff);
+        }
+    }
+}
+
+pub fn frame(m: &mut BuildingModel, a: DVec2, b: DVec2, levels: &[f64], thick: f64, bay: f64, col: f64, ground: f64, stuff: Stuff, roofed: bool, hole: Option<(DVec2, f64)>) {
     let n = ((b - a) / bay).ceil().max(DVec2::ONE);
     let e = (b - a) / n;
     let at = |i: usize, j: usize| a + e * DVec2::new(i as f64 + 0.5, j as f64 + 0.5);
@@ -716,14 +760,19 @@ pub fn frame(m: &mut BuildingModel, a: DVec2, b: DVec2, levels: &[f64], thick: f
     for (l, w) in levels.windows(2).enumerate() {
         let slab = l < last || roofed;
         let top = if slab { w[1] - thick } else { w[1] };
+        let open = hole.filter(|_| l > 0);
+        let cut = open.map(|(c, r)| (c, r, hole_bays(a, e, n, c, r)));
         for i in 0..n.x as usize {
             for j in 0..n.y as usize {
                 let p = at(i, j);
+                if cut.is_some_and(|(c, r, _)| p.distance(c) < r + col) {
+                    continue;
+                }
                 m.block(v3(p.x - col * 0.5, w[0], p.y - col * 0.5), v3(p.x + col * 0.5, top, p.y + col * 0.5), 0.01, stuff);
             }
         }
         if slab {
-            slabs(m, a, b, [top, w[1]], e.max_element() * 1.0001, 0.006, stuff);
+            slab_bays(m, a, b, n, [top, w[1]], stuff, open);
         }
     }
     m.bears = bears;

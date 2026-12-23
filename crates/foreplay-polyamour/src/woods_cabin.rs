@@ -342,7 +342,8 @@ pub fn cabin_on(s: &CabinSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Build
 
     // ----- furniture and things
     furnish(&mut m, &mut rng, s, floor, hw);
-    woodpile(&mut m, &mut rng, ground, v3(hl + r + 0.9, 0.0, -hw * 0.3));
+    // stacked against the end wall under the eaves, where it keeps dry
+    woodpile(&mut m, &mut rng, ground, v3(hl + r + 0.55, 0.0, -hw * 0.3));
 
     m.storeys.push(Storey {
         outline: vec![
@@ -551,11 +552,12 @@ fn chimney(m: &mut BuildingModel, rng: &mut Rng, s: &CabinSpec, ground: &dyn Fn(
                 let sl = rng.span(0.2, 0.62);
                 let c = a + dir * (t + sl * 0.5).clamp(0.0, len);
                 let v = variants[rng.below(variants.len())];
-                let scale = v3(sl, h * rng.span(0.82, 1.05), rng.span(0.18, 0.3));
+                // a full course high, so each stone sits on the one below
+                let scale = v3(sl, h * rng.span(1.0, 1.06), rng.span(0.18, 0.3));
                 let yaw = dir.z.atan2(dir.x);
                 let at = c + out * (scale.z * 0.35) + DVec3::Y * (y + h * 0.5);
                 let wob = DMat3::from_rotation_z(rng.pm(0.06)) * DMat3::from_rotation_x(rng.pm(0.05));
-                m.place(v, at + DVec3::Y * rng.pm(0.02), DMat3::from_rotation_y(-yaw) * wob, scale);
+                m.place(v, at + DVec3::Y * rng.pm(0.004), DMat3::from_rotation_y(-yaw) * wob, scale);
                 t += sl + rng.span(0.01, 0.04);
             }
             off = 0.0;
@@ -761,8 +763,8 @@ fn woodpile(m: &mut BuildingModel, rng: &mut Rng, ground: &dyn Fn(f64, f64) -> f
     }
     // the chopping block with an axe in it
     let block = m.shape(log(0.45, 0.2, 0.2, 0.0, rng.seed()), Stuff::Bark);
-    m.place(block, v3(at.x + 1.0, g - 0.02, at.z + 0.6), DMat3::from_rotation_z(FRAC_PI_2), DVec3::ONE);
-    m.once(pole(v3(at.x + 1.0, g + 0.46, at.z + 0.6), v3(at.x + 1.45, g + 0.75, at.z + 0.75), 0.017, rng.seed()), Stuff::Timber);
+    m.place(block, v3(at.x + 0.45, g - 0.02, at.z + 0.6), DMat3::from_rotation_z(FRAC_PI_2), DVec3::ONE);
+    m.once(pole(v3(at.x + 0.45, g + 0.46, at.z + 0.6), v3(at.x + 0.9, g + 0.75, at.z + 0.75), 0.017, rng.seed()), Stuff::Timber);
 }
 
 pub const SET: &[Landmark] = &[Landmark {
