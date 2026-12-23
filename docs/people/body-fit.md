@@ -128,6 +128,9 @@ let preset = BodyPreset::load(Path::new("Coach.fpbody"))?;   // with Coach.fpwra
 let person = preset.person(seed)?;
 ```
 
+One such body is built in: `BodyPreset::athletic_man().person(seed)` is a lean, muscular man (from a CC0
+sculpt), with a different face for every seed.
+
 ## Rules
 - **Adults only.** The tool says so and asks before it runs; results stay inside our adult range.
 - Use models you made yourself, CC0 models, or models you have permission to use.
