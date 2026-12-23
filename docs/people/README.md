@@ -31,8 +31,10 @@ pelvis and rear): [reference-body-views.html](reference-body-views.html). Curren
 and silhouette IoUs: [body-baseline.md](body-baseline.md).
 `bash scripts/people/render_body_views.sh` rebuilds the 48 PNGs, the gallery and its Quick Look snapshot.
 
-**Current handoff (2026-12-23):** accepted state, remaining vulva defects, and the
-separate Claude body/face lane are in [genny-fidelity-handoff.md](genny-fidelity-handoff.md).
+**Current handoff (round 2, 2026-12-23):** integrated state, measured failures,
+and the exact shared blockers are in
+[genny-anatomy-round-2-handoff.md](genny-anatomy-round-2-handoff.md). The
+earlier [genny-fidelity-handoff.md](genny-fidelity-handoff.md) is the round-1 handoff.
 
 People in these pictures come with their own skin, eyes, brows and hair; `grid=1` draws a plain grey mannequin
 instead, for judging shape, and `hair=0` leaves the hair out.
