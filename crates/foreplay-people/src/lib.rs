@@ -73,6 +73,7 @@ pub mod jiggle;
 pub mod life;
 pub mod living;
 pub mod loose;
+pub mod choices;
 pub mod closet;
 pub mod fitted;
 pub mod wardrobe;
