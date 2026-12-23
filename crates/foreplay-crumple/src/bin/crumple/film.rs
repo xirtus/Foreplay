@@ -8,6 +8,7 @@ use foreplay_crumple::rig::{Item, Moment, Rig};
 use foreplay_crumple::kit::{Finish, Piece, Trim};
 use foreplay_crumple::shape::{Mesh, ease};
 use foreplay_crumple::solver::Wall;
+use foreplay_crumple::strip::Strip;
 use foreplay_crumple::trace::{Camera, Look, Scene};
 use std::error::Error;
 use std::path::Path;
@@ -106,6 +107,55 @@ fn assembly(pieces: &[Piece], trim: &Trim, beds: &[Bed], t: f32) -> Scene {
     scene
 }
 
+/// The car on its way apart: when each part starts to move, and where to.
+struct Apart<'a> {
+    strip: &'a Strip,
+    beds: &'a [Bed],
+    start: Vec<f32>,
+}
+
+impl<'a> Apart<'a> {
+    fn new(strip: &'a Strip, beds: &'a [Bed], long: f32) -> Self {
+        let mut start = vec![0.0; beds.len()];
+        // a slow first few, so that one can follow, then quicker
+        let n = strip.order.len() as f32;
+        for (k, &i) in strip.order.iter().enumerate() {
+            start[i as usize] = 1.0 + long * (k as f32 / n).powf(0.72);
+        }
+        Self { strip, beds, start }
+    }
+
+    /// Turn and shift of a part, from its place on the car.
+    fn pose(&self, i: usize, t: f32) -> (Quat, Vec3) {
+        let (c, b) = (&self.strip.cards[i], &self.beds[i]);
+        // what is welded to another part goes where that goes, and leaves it there
+        let from = |t: f32| c.bench.map_or((Quat::IDENTITY, Vec3::ZERO), |h| self.pose(h as usize, t));
+        let s = (t - self.start[i]) / FLIGHT;
+        if s <= 0.0 {
+            return from(t);
+        }
+        let (q, v) = from(self.start[i] + FLIGHT);
+        let k = ease(0.25, 1.0, s);
+        // straight out first, then over to its bed
+        let pull = q * c.out * 0.35 * ease(0.0, 0.35, s) * (1.0 - k);
+        let middle = q * b.home + v;
+        let up = (k * std::f32::consts::PI).sin() * (0.35 + 0.20 * b.lies.distance(middle));
+        let at = middle.lerp(b.lies, k) + pull + Vec3::Y * up;
+        let turn = q.slerp(b.turn, k);
+        (turn, at - turn * b.home)
+    }
+
+    fn scene(&self, pieces: &[Piece], trim: &Trim, t: f32) -> Scene {
+        let mut scene = Scene::default();
+        for (i, p) in pieces.iter().enumerate() {
+            let (q, v) = self.pose(i, t);
+            let points: Vec<Vec3> = p.mesh.points.iter().map(|p| q * *p + v).collect();
+            paint::part(&mut scene, &points, &p.mesh.tris, &[], p.finish, trim);
+        }
+        scene
+    }
+}
+
 /// A crash barrier on a sled: what hits the car from behind and from the side.
 fn sled(at: Vec3, normal: Vec3) -> Mesh {
     let face = Mesh::block(Vec3::new(0.84, 0.34, 0.12), 0.02).moved(Vec3::new(0.0, 0.0, -0.12));
@@ -191,6 +241,26 @@ pub fn film(a: &Args) -> Result<(), Box<dyn Error>> {
             picture(&assembly(&pieces, &car.trim, &beds, t), &sky, &c, size, samples, &to)?;
         }
         eprintln!("assembly {:.1} s of film, {:?}", long, clock.elapsed());
+    }
+    if want("apart") {
+        let (beds, strip) = (lay_out(&pieces), Strip::new(car.name, &pieces, &fixes));
+        let long = a.number("--long", 10.0)?;
+        let apart = Apart::new(&strip, &beds, long);
+        let wide = beds.iter().map(|b| b.lies.x.abs()).fold(0.0, f32::max);
+        let back = (wide / 6.8).max(1.0);
+        let all = long + FLIGHT + 2.0;
+        for n in (0..(all * FPS) as usize).step_by(every) {
+            let to = out.join(format!("5-apart-{n:04}.png"));
+            if to.exists() {
+                continue;
+            }
+            let t = n as f32 / FPS;
+            let k = ease(0.0, 0.9, t / all);
+            let turn = Quat::from_euler(EulerRot::YXZ, 0.75 - 0.45 * k, 0.0, 0.0);
+            let c = Camera { eye: turn * Vec3::new(0.0, 2.2 + 3.6 * k, 6.4 + 1.5 * k) * (tall + (back - tall) * k) + Vec3::new(0.0, 0.0, -0.9), look_at: Vec3::new(0.0, 0.45 - 0.35 * k, -1.2 + 0.2 * k), fov: 38.0 + 12.0 * k, lens: 0.0 };
+            picture(&apart.scene(&pieces, &car.trim, t), &sky, &c, size, samples, &to)?;
+        }
+        eprintln!("apart {all:.1} s of film, {:?}", clock.elapsed());
     }
     let last = shots().iter().rposition(|s| want(s.name));
     let Some(last) = last else { return Ok(()) };

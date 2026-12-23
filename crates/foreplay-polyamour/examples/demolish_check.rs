@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Which landmarks can be demolished, and what is wrong with the others:
-//! `cargo run --release -p foreplay-polyamour --example demolish_check -- [id ...]`
+//! `cargo run --release -p foreplay-polyamour --example demolish_check -- [--solid] [id ...]`
+//! `--solid` looks at them after [`Landmark::build_solid`], which mends what it can.
 
 use foreplay_polyamour::demolish::Findings;
 use foreplay_polyamour::landmark_set::{Landmark, SETS};
 
-fn check(l: &Landmark) -> (bool, String) {
+fn check(l: &Landmark, solid: bool) -> (bool, String) {
     let t = std::time::Instant::now();
-    match (l.build)() {
+    match if solid { l.build_solid() } else { (l.build)() } {
         Err(e) => (false, format!("{}: does not build: {e}", l.id)),
         Ok(m) => {
             let f = Findings::of(&m);
@@ -19,13 +20,14 @@ fn check(l: &Landmark) -> (bool, String) {
 }
 
 fn main() {
-    let want: Vec<String> = std::env::args().skip(1).collect();
+    let (flags, want): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|a| a.starts_with("--"));
+    let solid = flags.iter().any(|f| f == "--solid");
     let (mut ready, mut all) = (0, 0);
     for (set, list) in SETS {
         let list: Vec<&Landmark> = list.iter().filter(|l| want.is_empty() || want.iter().any(|w| w == l.id)).collect();
         // each landmark on its own core
         let found: Vec<(bool, String)> = std::thread::scope(|s| {
-            let run: Vec<_> = list.iter().map(|l| s.spawn(|| check(l))).collect();
+            let run: Vec<_> = list.iter().map(|l| s.spawn(move || check(l, solid))).collect();
             run.into_iter().zip(&list).map(|(r, l)| r.join().unwrap_or_else(|_| (false, format!("{}: stopped with an error", l.id)))).collect()
         });
         if !found.is_empty() {

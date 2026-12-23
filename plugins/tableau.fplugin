@@ -1,0 +1,35 @@
+{
+  "id": "tableau",
+  "name": "Tableau (posed people in draped cloth, painted as windows)",
+  "category": "materials",
+  "summary": "Living pictures. Pose our own people from where their hands and feet are, drop tunics, mantles and veils over them, grow long hair and beards, set props and light, and get for every dot the light, piece, direction and depth a painter needs. Matsynth then paints it as a leaded glass window. Comes with a full set of sixteen: the Mount of Olives, fourteen Stations of the Cross and the Resurrection, in a gothic frame with German captions, after the workshops of the nineteenth century.",
+  "status": "experimental",
+  "crate": "foreplay-tableau",
+  "paths": [
+    "crates/foreplay-tableau"
+  ],
+  "entry": [
+    "scene",
+    "cartoon",
+    "Stance",
+    "dress",
+    "tunic",
+    "Part",
+    "look"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "persona-people",
+    "matsynth"
+  ],
+  "tags": [
+    "materials",
+    "procedural",
+    "people"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "One window: cargo run --release -p foreplay-tableau --example station -- OUT.png 12 --per 1600 (about 3 minutes on four cores; --per 420 for a quick look, --near X Y HIGH to look closely at a part). Runs on the CPU while a level is made; the game reads finished texels."
+}

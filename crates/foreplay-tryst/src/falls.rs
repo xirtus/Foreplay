@@ -56,14 +56,23 @@ pub struct FallsLook {
     pub brightness: f32,
     /// 0 white water that keeps breaking into clumps, 1 sheets drawn out into long strands.
     pub strands: f32,
+    /// Smooth, clear water that holds together like a pour from a cup: silky, drawn in at its
+    /// sides, and torn only near the bottom. Drawn as one sheet, whatever `layers` says.
+    pub pour: bool,
     pub gravity: f32,
     /// Metres over which a sheet fades into what is behind it.
     pub soften: f32,
 }
 
+impl FallsLook {
+    fn sheets(&self) -> u32 {
+        if self.pour { 1 } else { self.layers.max(1) }
+    }
+}
+
 impl Default for FallsLook {
     fn default() -> Self {
-        Self { layers: 3, opacity: 0.95, breakup: 1.0, brightness: 1.0, strands: 0.0, gravity: 9.81, soften: 0.35 }
+        Self { layers: 3, opacity: 0.95, breakup: 1.0, brightness: 1.0, strands: 0.0, pour: false, gravity: 9.81, soften: 0.35 }
     }
 }
 
@@ -205,10 +214,10 @@ impl FallsRenderer {
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame.uniform()));
         let params = Params {
             shadow: sun.map_or(Mat4::IDENTITY, |s| s.matrix).to_cols_array_2d(),
-            grid: [k.layers.max(1), COLUMNS, ROWS, u32::from(sun.is_some())],
+            grid: [k.sheets(), COLUMNS, ROWS, u32::from(sun.is_some())],
             depth: [a, b, k.soften.max(1e-3), sun.map_or(0.0, |s| s.bias)],
             look: [k.opacity, k.gravity, k.breakup, k.brightness],
-            more: [if behind.is_some() { 1.0 } else { 0.0 }, k.strands.clamp(0.0, 1.0), 0.0, 0.0],
+            more: [if behind.is_some() { 1.0 } else { 0.0 }, k.strands.clamp(0.0, 1.0), if k.pour { 1.0 } else { 0.0 }, 0.0],
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
         let raw: Vec<[f32; 12]> = Self::far_to_near(&self.lips, frame.view.eye, k.gravity)
@@ -238,6 +247,6 @@ impl FallsRenderer {
         pass.set_pipeline(&self.foam);
         pass.draw(0..6, 0..self.lips.len() as u32);
         pass.set_pipeline(&self.pipeline);
-        pass.draw(0..COLUMNS * ROWS * 6, 0..self.lips.len() as u32 * self.look.layers.max(1));
+        pass.draw(0..COLUMNS * ROWS * 6, 0..self.lips.len() as u32 * self.look.sheets());
     }
 }
