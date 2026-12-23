@@ -1,8 +1,10 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod camel;
+mod hummingbird;
+mod hummingbird_inside;
 mod macaw;
 mod trace;
 
@@ -303,6 +305,9 @@ fn main() {
     if what.starts_with("camel") {
         return desert(&out, &what, (w, h), rays);
     }
+    if what.starts_with("hummingbird") {
+        return hover(&out, &what, (w, h), rays);
+    }
     if what.starts_with("macaw") {
         return parrot(&out, &what, (w, h), rays);
     }
@@ -330,6 +335,7 @@ fn main() {
                 rough,
                 gloss: 0.04,
                 n: c.n,
+                film: Vec2::ZERO,
             })
         };
         match kind {
@@ -340,6 +346,7 @@ fn main() {
                 rough: 0.55,
                 gloss: 0.018,
                 n: c.n,
+                film: Vec2::ZERO,
             }),
             CONE => plain(c.colour, Vec3::ZERO, 0.40),
             PETAL => {
@@ -365,6 +372,7 @@ fn main() {
                     rough: s.rough,
                     gloss: 0.045,
                     n: (face + lean).normalize(),
+                    film: Vec2::ZERO,
                 })
             }
         }
@@ -546,6 +554,68 @@ fn parrot(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         view,
         open,
         focus: (to - eye).length() - if what == "macaw" { 40.0 } else { 20.0 },
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.62);
+}
+
+fn hover(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let bird = hummingbird::Hummingbird::new(
+        &mut Rng(3),
+        match what {
+            "hummingbird-inside" => 0,
+            "hummingbird-muscles" => 1,
+            _ => 2,
+        },
+    );
+    println!("{} triangles", bird.tris.len());
+    let mm = hummingbird::MM;
+    let (from, to, view, open) = match what {
+        "hummingbird" => (
+            vec3(0.84, 0.10, 0.54) * 620.0,
+            vec3(4.0, -5.0, -13.0),
+            0.150,
+            3.2,
+        ),
+        "hummingbird-inside" | "hummingbird-muscles" => (
+            vec3(0.90, 0.06, 0.42) * 620.0,
+            vec3(2.0, -10.0, -15.0),
+            0.092,
+            0.8,
+        ),
+        "hummingbird-head" => (
+            vec3(0.82, 0.06, 0.57) * 420.0,
+            vec3(1.0, -4.0, -5.0),
+            0.078,
+            1.0,
+        ),
+        _ => (
+            vec3(0.84, 0.10, 0.54) * 460.0,
+            vec3(22.0, 9.0, -34.0),
+            0.115,
+            1.0,
+        ),
+    };
+    let (eye, to) = ((to + from) * mm, to * mm);
+    let backdrop = garden(21, (to - eye).normalize());
+    let sky = |d: Vec3| {
+        vec3(0.11, 0.14, 0.06).lerp(vec3(0.66, 0.80, 0.98), smooth(-0.25, 0.55, d.y)) * 0.95
+    };
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| bird.matter(k, c, fine);
+    let sun = (
+        vec3(0.80, 0.34, 0.62),
+        vec3(3.3, 3.0, 2.5) * PI * 0.72,
+        0.05,
+    );
+    let scene = Scene::new(bird.tris.clone(), &matter, &sky, &backdrop, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open: open * mm,
+        focus: (to - eye).length() - 5.0 * mm,
     };
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
