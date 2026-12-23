@@ -873,7 +873,7 @@ impl Combat {
                 g.mesh.clone()
             }
         };
-        Some(DynDraw { mesh, model: hand_xform })
+        Some(DynDraw { skin: None, mesh, model: hand_xform })
     }
 
     /// Textured draws (imported weapon models) produced by the last
@@ -893,8 +893,8 @@ impl Combat {
             }
         }
         for p in &self.range.plates {
-            out.push(DynDraw { mesh: self.post_mesh.clone(), model: Mat4::from_rotation_translation(Quat::from_rotation_y(p.yaw), p.base + p.offset(t)) });
-            out.push(DynDraw { mesh: self.plate_mesh.clone(), model: p.plate_xf(t) });
+            out.push(DynDraw { skin: None, mesh: self.post_mesh.clone(), model: Mat4::from_rotation_translation(Quat::from_rotation_y(p.yaw), p.base + p.offset(t)) });
+            out.push(DynDraw { skin: None, mesh: self.plate_mesh.clone(), model: p.plate_xf(t) });
         }
         if self.first_person && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
             let mut tex = Vec::new();
@@ -916,11 +916,11 @@ impl Combat {
                 WeaponKind::Blade => self.blade_mesh.clone(),
                 _ => self.current_gun().map(|g| g.mesh.clone()).unwrap_or_else(|| self.blade_mesh.clone()),
             };
-            out.push(DynDraw { mesh, model: h });
+            out.push(DynDraw { skin: None, mesh, model: h });
         }
         let batch = self.fx.batch(self.eye);
         if !batch.indices.is_empty() {
-            out.push(DynDraw { mesh: Arc::new(batch), model: Mat4::IDENTITY });
+            out.push(DynDraw { skin: None, mesh: Arc::new(batch), model: Mat4::IDENTITY });
         }
         out
     }
@@ -936,7 +936,7 @@ impl Combat {
                         p.emit(cam * local, out, tex);
                     }
                 }
-                None => out.push(DynDraw { mesh: g.mesh.clone(), model: cam * local }),
+                None => out.push(DynDraw { skin: None, mesh: g.mesh.clone(), model: cam * local }),
             }
             let pose = g.pose;
             // arms from the two-bone IK (camera space), drawn as sleeve + glove
@@ -948,11 +948,11 @@ impl Combat {
                     let len = d.length();
                     if len > 1e-3 {
                         let m = Mat4::from_scale_rotation_translation(Vec3::new(1.0, 1.0, len), Quat::from_rotation_arc(Vec3::Z, d / len), a);
-                        out.push(DynDraw { mesh: self.fp_forearm.clone(), model: cam * m });
+                        out.push(DynDraw { skin: None, mesh: self.fp_forearm.clone(), model: cam * m });
                     }
                 }
                 let rot = Quat::from_mat4(&local).normalize();
-                out.push(DynDraw { mesh: self.fp_glove.clone(), model: cam * Mat4::from_rotation_translation(rot, wrist - rot * Vec3::new(0.0, 0.0, 0.04)) });
+                out.push(DynDraw { skin: None, mesh: self.fp_glove.clone(), model: cam * Mat4::from_rotation_translation(rot, wrist - rot * Vec3::new(0.0, 0.0, 0.04)) });
             }
         } else {
             // blade in first person: held low right, swings across the view
@@ -975,8 +975,8 @@ impl Combat {
                 rot = Quat::from_rotation_y(-1.2 * a) * Quat::from_rotation_x(-0.2 - 0.9 * arc) * Quat::from_rotation_z(-1.4 * dir);
             }
             let m = lower * Mat4::from_rotation_translation(rot, pos);
-            out.push(DynDraw { mesh: self.blade_mesh.clone(), model: cam * m });
-            out.push(DynDraw { mesh: self.fp_glove.clone(), model: cam * m * Mat4::from_translation(Vec3::new(0.0, 0.0, -0.04)) });
+            out.push(DynDraw { skin: None, mesh: self.blade_mesh.clone(), model: cam * m });
+            out.push(DynDraw { skin: None, mesh: self.fp_glove.clone(), model: cam * m * Mat4::from_translation(Vec3::new(0.0, 0.0, -0.04)) });
         }
     }
 

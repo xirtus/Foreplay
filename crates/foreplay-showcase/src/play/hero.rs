@@ -51,6 +51,9 @@ pub struct Hero {
     pub ch: Arc<Character>,
     pub anim: Animator,
     body: Arc<Mesh>,
+    /// GPU skinning of the procedural body: bind mesh and skin source, made
+    /// on first use for the current `ch` (keyed by its vertex buffer).
+    gpu_body: Option<(usize, Arc<Mesh>, Arc<dyn crate::gpu_skin::SkinSource>)>,
     boards: [Arc<Mesh>; 3],
     canopy: Arc<Mesh>,
     skateboard: Arc<Mesh>,
@@ -109,6 +112,7 @@ impl Hero {
             ch,
             anim: Animator::new(walk),
             body: Arc::new(Mesh::new()),
+            gpu_body: None,
             boards: [Arc::new(props::surfboard(0)), Arc::new(props::surfboard(1)), Arc::new(props::surfboard(2))],
             canopy: Arc::new(props::parachute()),
             skateboard: Arc::new(props::skateboard()),
@@ -237,11 +241,21 @@ impl Hero {
             let dip = self.anim.landing_dip();
             b.proc_upper = upper;
             b.update(&self.ch.sk, &pose, anim, self.anim.held, model, t, self.talking, look_at, world, dip);
+        } else if crate::gpu_skin::enabled() {
+            let id = self.ch.mesh.verts.as_ptr() as usize ^ self.ch.mesh.verts.len();
+            if self.gpu_body.as_ref().is_none_or(|g| g.0 != id) {
+                let bind = Arc::new(Mesh { vertices: self.ch.mesh.verts.clone(), indices: self.ch.mesh.idx.clone(), ..Default::default() });
+                let src: Arc<dyn crate::gpu_skin::SkinSource> = Arc::new(ProcSkin { mesh: bind.clone(), infl: self.ch.mesh.infl.clone() });
+                self.gpu_body = Some((id, bind, src));
+            }
+            let (_, bind, src) = self.gpu_body.as_ref().expect("gpu body");
+            let mats = Arc::new(self.globals.skin_mats(&self.ch.sk).to_vec());
+            out.push(DynDraw { mesh: bind.clone(), model, skin: Some(crate::gpu_skin::SkinRef { source: src.clone(), mats }) });
         } else {
             Arc::make_mut(&mut self.body);
             let body = Arc::get_mut(&mut self.body).expect("unique after make_mut");
             self.ch.skin_into(&self.globals, body);
-            out.push(DynDraw { mesh: self.body.clone(), model });
+            out.push(DynDraw { skin: None, mesh: self.body.clone(), model });
         }
         self.props(anim, &mut out);
         out
@@ -254,18 +268,18 @@ impl Hero {
             None => (self.boards[self.board_tier as usize].clone(), Mat4::IDENTITY),
         };
         match a.mode {
-            AvatarMode::Surf => out.push(DynDraw { mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, 0.02, -0.05)) * board_xf }),
+            AvatarMode::Surf => out.push(DynDraw { skin: None, mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, 0.02, -0.05)) * board_xf }),
             AvatarMode::Paddle => {
                 let hips_y = match self.body_model.as_ref().and_then(|b| b.hips_char()) {
                     Some(h) => h.y - 0.13,
                     None => self.ch.sk.bind[rig::HIPS].y - 0.17,
                 };
-                out.push(DynDraw { mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, hips_y, 0.42)) * board_xf })
+                out.push(DynDraw { skin: None, mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, hips_y, 0.42)) * board_xf })
             }
             // the skateboard rides on the rig's own board pose (world space)
             AvatarMode::Skate | AvatarMode::Grind => {
                 if let Some(b) = a.board {
-                    out.push(DynDraw { mesh: self.skateboard.clone(), model: Mat4::from_rotation_translation(b.rot, b.pos) });
+                    out.push(DynDraw { skin: None, mesh: self.skateboard.clone(), model: Mat4::from_rotation_translation(b.rot, b.pos) });
                 }
             }
             AvatarMode::Wingsuit => {
@@ -273,12 +287,12 @@ impl Hero {
                 // joints when it is there, else the procedural rig's
                 let g = self.drawn_globals();
                 let m = props::wingsuit_membranes(&g, &self.ch.sk, 1.0);
-                out.push(DynDraw { mesh: Arc::new(m), model: self.model });
+                out.push(DynDraw { skin: None, mesh: Arc::new(m), model: self.model });
             }
             AvatarMode::Parachute => {
                 let open = (a.mode_time / 0.8).clamp(0.05, 1.0);
                 let s = Mat4::from_scale(Vec3::new(open, open.sqrt(), open));
-                out.push(DynDraw { mesh: self.canopy.clone(), model: self.model * s });
+                out.push(DynDraw { skin: None, mesh: self.canopy.clone(), model: self.model * s });
             }
             _ => {}
         }
@@ -298,7 +312,7 @@ impl Hero {
                     mr * Quat::from_rotation_x(-self.aim_pitch.clamp(-1.2, 1.2))
                 };
                 let grip = hp + hr * (rig::arm_dir(-1.0) * 0.045 * self.ch.sk.scale());
-                out.push(DynDraw { mesh: mesh.clone(), model: Mat4::from_rotation_translation(rot, grip) });
+                out.push(DynDraw { skin: None, mesh: mesh.clone(), model: Mat4::from_rotation_translation(rot, grip) });
             }
         }
     }
@@ -411,4 +425,19 @@ pub fn board_mesh() -> Option<Arc<Mesh>> {
             Some(Arc::new(mesh))
         })
         .clone()
+}
+
+/// The procedural body's bind pose as a GPU skin source.
+struct ProcSkin {
+    mesh: Arc<Mesh>,
+    infl: Vec<rig::Influence>,
+}
+
+impl crate::gpu_skin::SkinSource for ProcSkin {
+    fn vertices(&self) -> &[crate::mesh::Vertex] {
+        &self.mesh.vertices
+    }
+    fn influences(&self) -> Vec<([u32; 4], [f32; 4])> {
+        self.infl.iter().map(|i| (i.j.map(u32::from), i.w)).collect()
+    }
 }

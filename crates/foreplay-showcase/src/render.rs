@@ -409,6 +409,8 @@ pub struct PlayStats {
 enum DynSrc {
     Cached(usize),
     Stream { first: u32, count: u32, base: i32 },
+    /// Posed on the GPU: the bind mesh's index buffer over the skinner's vertices at `base`.
+    Skinned { key: usize, base: i32 },
 }
 
 struct DynItem {
@@ -443,6 +445,8 @@ struct DynCache {
     uploads: u32,
     /// Texture bind group of each textured item (by item order), this frame.
     tex_groups: Vec<Option<Arc<wgpu::BindGroup>>>,
+    /// The GPU skinner's posed vertices this frame.
+    skin_vb: Option<wgpu::Buffer>,
 }
 
 /// One imported texture on the GPU (keyed by `Arc` pointer).
@@ -534,6 +538,7 @@ pub struct Renderer {
     out_cache: Vec<(u32, u32, Arc<wgpu::Texture>)>,
     sea_cache: Option<([i32; 4], GpuMesh)>,
     dyn_cache: DynCache,
+    skinner: crate::gpu_skin::GpuSkinner,
     hud: Option<crate::play::hud::HudRenderer>,
     tex_bgl: wgpu::BindGroupLayout,
     tex_cache: TexCache,
@@ -1279,6 +1284,7 @@ impl Renderer {
             out_cache: Vec::new(),
             sea_cache: None,
             dyn_cache: DynCache::default(),
+            skinner: crate::gpu_skin::GpuSkinner::new(&device),
             hud: None,
             tex_bgl,
             tex_cache: TexCache::default(),
@@ -1529,6 +1535,9 @@ impl Renderer {
         self.trample.clone_from(&frame.trample);
         self.env = frame.env;
         self.ground_stamps.clone_from(&frame.ground_stamps);
+        let mut skin_enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("gpu skin") });
+        self.skinner.encode(&self.device, &self.queue, &mut skin_enc);
+        self.dyn_cache.skin_vb = self.skinner.out_buffer().cloned();
         let prep_ms = t0.elapsed().as_secs_f32() * 1000.0;
         let mut enc = self.encode_frame(&frame.view, iw, ih, true, &frame.draws, &frame.textured, overlays, target.view, target.format);
         let th = std::time::Instant::now();
@@ -1537,7 +1546,7 @@ impl Renderer {
         self.last_encode_ms.0[5] = prep_ms;
         self.last_encode_ms.0[6] = th.elapsed().as_secs_f32() * 1000.0;
         let ts = std::time::Instant::now();
-        self.queue.submit([enc.finish()]);
+        self.queue.submit([skin_enc.finish(), enc.finish()]);
         self.last_encode_ms.0[4] = ts.elapsed().as_secs_f32() * 1000.0;
         let stats = PlayStats { internal: (iw, ih), draws, streamed_vertices: self.dyn_cache.streamed_vertices, uploads: self.dyn_cache.uploads, cpu_ms: t0.elapsed().as_secs_f32() * 1000.0 };
         self.last_play_stats = stats;
@@ -1572,10 +1581,11 @@ impl Renderer {
         let (mut nv, mut ni) = (0usize, 0usize);
         let mut inst: Vec<InstanceRaw> = Vec::new();
         c.tex_groups.clear();
-        let all = draws.iter().map(|d| (&d.mesh, d.model, None)).chain(textured.iter().enumerate().map(|(k, d)| (&d.mesh, d.model, Some(k))));
+        self.skinner.begin();
+        let all = draws.iter().map(|d| (&d.mesh, d.model, None, d.skin.as_ref())).chain(textured.iter().enumerate().map(|(k, d)| (&d.mesh, d.model, Some(k), d.skin.as_ref())));
         // textured draws carry their wetness in the instance's spare `tint.w`
-        for (mesh, model, tex) in all {
-            let d = DynDraw { mesh: mesh.clone(), model };
+        for (mesh, model, tex, skin) in all {
+            let d = DynDraw { skin: None, mesh: mesh.clone(), model };
             if tex.is_some_and(|k| groups[k].is_none()) {
                 continue;
             }
@@ -1593,11 +1603,13 @@ impl Renderer {
                 e.streak = 1;
             }
             e.last = frame;
-            if e.gpu.is_none() && e.streak >= 2 {
+            if e.gpu.is_none() && (e.streak >= 2 || skin.is_some()) {
                 e.gpu = Some(upload_mesh(&self.device, &d.mesh, "dyn mesh"));
                 c.uploads += 1;
             }
-            let src = if e.gpu.is_some() {
+            let src = if let Some(sk) = skin {
+                DynSrc::Skinned { key, base: self.skinner.add(&self.device, sk) as i32 }
+            } else if e.gpu.is_some() {
                 DynSrc::Cached(key)
             } else {
                 let base = nv as i32;
@@ -1701,6 +1713,12 @@ impl Renderer {
                 rp.set_vertex_buffer(0, m.vb.slice(..));
                 rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
                 rp.draw_indexed(0..m.count, 0, k..k + 1);
+            }
+            DynSrc::Skinned { key, base } => {
+                let (Some(vb), Some(m)) = (&c.skin_vb, c.meshes.get(&key).and_then(|e| e.gpu.as_ref())) else { return };
+                rp.set_vertex_buffer(0, vb.slice(..));
+                rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(0..m.count, base, k..k + 1);
             }
             DynSrc::Stream { first, count, base } => {
                 let (Some((vb, _)), Some((ib, _))) = (&c.stream_vb, &c.stream_ib) else { return };

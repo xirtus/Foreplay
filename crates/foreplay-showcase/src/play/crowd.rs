@@ -271,7 +271,7 @@ impl Crowd {
                 let old = Mat4::from_rotation_translation(Quat::from_rotation_y(l.at.1), l.at.0);
                 let new = Mat4::from_rotation_translation(Quat::from_rotation_y(a.yaw), a.pos);
                 let dm = new * old.inverse();
-                out.extend(l.draws.iter().map(|dd| DynDraw { mesh: dd.mesh.clone(), model: dm * dd.model }));
+                out.extend(l.draws.iter().map(|dd| DynDraw { skin: None, mesh: dd.mesh.clone(), model: dm * dd.model }));
                 tex.extend(l.textured.iter().map(|td| TexturedDraw { model: dm * td.model, ..td.clone() }));
             }
         }

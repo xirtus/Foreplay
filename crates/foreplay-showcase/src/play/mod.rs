@@ -90,6 +90,8 @@ pub struct PlayInput {
 pub struct DynDraw {
     pub mesh: Arc<Mesh>,
     pub model: Mat4,
+    /// Skin `mesh` (a bind-pose mesh) on the GPU with these joints this frame.
+    pub skin: Option<crate::gpu_skin::SkinRef>,
 }
 
 /// Screen-space text (HUD, prompts, dialogue). Positions in 0..1 of the screen.
@@ -173,6 +175,8 @@ pub struct TexturedDraw {
     /// Surface wetness 0..1 (out of the sea, a ford, rain): darker porous
     /// albedo and a glossy water film. Fades as the thing dries.
     pub wet: f32,
+    /// Skin `mesh` (a bind-pose part) on the GPU with these joints this frame.
+    pub skin: Option<crate::gpu_skin::SkinRef>,
 }
 
 /// Root of the local SupraSurfer / j3games model folder (not in git: the

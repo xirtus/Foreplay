@@ -463,6 +463,7 @@ pub fn pick_surface_format(formats: &[wgpu::TextureFormat]) -> Option<(wgpu::Tex
 /// Open the play window and run `game` until the window closes or Esc is
 /// pressed twice (first Esc releases the cursor, a click re-captures it).
 pub fn run_window<G: Game + 'static>(scene: Arc<Scene>, game: G, cfg: WindowConfig) -> Result<(), String> {
+    crate::gpu_skin::enable_from_env();
     let el = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
     el.set_control_flow(ControlFlow::Poll);
     let dynres = DynRes::new(cfg.budget_ms.unwrap_or(16.7), cfg.min_scale, cfg.render_scale);
@@ -652,6 +653,7 @@ pub struct ShotReport {
 /// A shot at t = 0 renders the initial state.
 pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScript, dir: &Path, width: u32, height: u32, render_scale: f32) -> Result<Vec<ShotReport>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    crate::gpu_skin::enable_from_env();
     renderer.live_ocean = false;
     renderer.prepare_overlays(&mut game.overlays());
     let mut player = ScriptPlayer::new(script);
@@ -836,7 +838,7 @@ mod tests {
                 if self.fresh_every_frame {
                     // a "vehicle" whose mesh is rebuilt every frame
                     let m = crate::play::game::capsule_body();
-                    f.draws.push(DynDraw { mesh: Arc::new(m), model: Mat4::from_translation(f.view.target) });
+                    f.draws.push(DynDraw { skin: None, mesh: Arc::new(m), model: Mat4::from_translation(f.view.target) });
                 }
                 f
             }

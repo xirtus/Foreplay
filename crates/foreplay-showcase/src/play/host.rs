@@ -65,6 +65,7 @@ impl HostSession {
     /// `--fixed-res`, `--time`, `--weather` ...) plus `--project
     /// Game.fpproject`, whose launch block and plugin list apply first.
     pub fn new(args: &[String]) -> Result<Self, String> {
+        crate::gpu_skin::enable_from_env();
         let mut s = Self::new_inner(args)?;
         // weather flags from this list, not the host process's own arguments
         s.game.inner.alive.weather = super::weather::WeatherSystem::from_arg_list(args);
