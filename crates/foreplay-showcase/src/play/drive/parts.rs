@@ -92,6 +92,11 @@ const FIRST: usize = 8;
 const GROUP: usize = 4;
 const APART: usize = 14;
 
+/// What a bus or a truck needs beyond the room of a car, metres to each end.
+fn extra(car: usize) -> f32 {
+    if CARS[car].weighs > 3500.0 { 3.5 } else { 0.0 }
+}
+
 /// A thread beside the game that gets one car after another ready.
 fn order(spots: Vec<Spot>) -> std::io::Result<Coming> {
     let (ask, asked) = std::sync::mpsc::channel();
@@ -126,8 +131,10 @@ fn spots(lay: &Layout, world: &dyn WorldQuery, parked: &[Vehicle], which: &[usiz
         while k < n && out.len() < which.len() {
             let (p, yaw) = spot_on(&ring.pts, near + k, 5.0);
             k += 1;
-            let free = !world.blocked(Vec3::new(p.x, world.height(p.x, p.z), p.z), 1.6);
-            if free && parked.iter().map(|c| c.pos).chain(out.iter().map(|o| o.at)).all(|q| q.distance(p) > 9.0) {
+            let more = extra(which[out.len()]);
+            let along = Vec3::new(yaw.sin(), 0.0, yaw.cos()) * more;
+            let free = [p - along, p, p + along].iter().all(|q| !world.blocked(Vec3::new(q.x, world.height(q.x, q.z), q.z), 1.6));
+            if free && parked.iter().map(|c| (c.pos, 0.0)).chain(out.iter().map(|o| (o.at, extra(o.car)))).all(|(q, m)| q.distance(p) > 9.0 + more + m) {
                 out.push(Spot { at: p, yaw, car: which[out.len()], asked: false });
                 if out.len() >= FIRST && (out.len() - FIRST).is_multiple_of(GROUP) {
                     k += gap;

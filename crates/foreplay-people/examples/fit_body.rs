@@ -10,14 +10,21 @@
 //! ```text
 //! cargo run --release -p foreplay-people --example fit_body -- MODEL.obj|MODEL.fpm OUT_DIR
 //!     [--name NAME] [--sex woman|man|0..1] [--height METRES] [--fat 0.25]
+//!     [--wrap]
 //! ```
 //!
+//! `--wrap` also lays our body onto the model's skin
+//! ([`foreplay_people::body_wrap`]) and writes `OUT_DIR/NAME.fpwrap` and
+//! `OUT_DIR/NAME-wrap-compare.png`. A wrap is close to a copy of the
+//! model's shape: only wrap your own, CC0 or permitted adult models.
+//!
 //! Writes `OUT_DIR/NAME.fpbody` (the preset), `OUT_DIR/NAME-compare.png`
-//! (the model and our body side by side, front and side, and both outlines
+//! (the model and our body side by side, front, side and back, and both outlines
 //! on top of each other) and `OUT_DIR/NAME-report.txt`.
 
 use foreplay_people::BodyArea;
-use foreplay_people::body_fit::{BodyFit, FitMesh, FitOptions, fit, read_fpm, read_obj};
+use foreplay_people::body_fit::{BodyFit, FitMesh, FitOptions, Profile, fit, read_fpm, read_obj};
+use foreplay_people::body_wrap::{WrapOptions, wrap, write_wrap};
 use image::{Rgb, RgbImage};
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -35,6 +42,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut pos = Vec::new();
     let mut opt = FitOptions::default();
     let mut name = None;
+    let mut do_wrap = false;
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -51,6 +59,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "--height" => opt.height_m = Some(val()?.parse()?),
             "--fat" => opt.body_fat = val()?.parse()?,
             "--threads" => opt.threads = val()?.parse()?,
+            "--wrap" => {
+                do_wrap = true;
+                i += 1;
+                continue;
+            }
             _ => {
                 pos.push(a.clone());
                 i += 1;
@@ -87,6 +100,84 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     picture(&f).save(out.join(format!("{name}-compare.png")))?;
     print!("{report}");
     println!("wrote {}", out.join(format!("{name}.fpbody")).display());
+    if do_wrap {
+        println!(
+            "wrap: this copies the model's own shape; only wrap your own, CC0 or permitted adult models"
+        );
+        let t = Instant::now();
+        let w = wrap(&f, &WrapOptions::default())?;
+        let path = out.join(format!("{name}.fpwrap"));
+        std::fs::write(&path, write_wrap(&w.offsets))?;
+        let prof = Profile::measure(&w.wrapped.positions, &w.wrapped.triangles);
+        let r = prof.residuals(&f.source_profile);
+        let rms = (r.iter().map(|e| e * e).sum::<f32>() / r.len().max(1) as f32).sqrt();
+        let mut s = String::new();
+        let _ = writeln!(s, "Wrap ({:.1} s):", t.elapsed().as_secs_f32());
+        let _ = writeln!(
+            s,
+            "  our skin to the model's: {:.1} mm average before, {:.1} mm after",
+            w.before_mm, w.after_mm
+        );
+        let _ = writeln!(
+            s,
+            "  the model's skin to ours: {:.1} mm before, {:.1} mm after",
+            w.back_before_mm, w.back_after_mm
+        );
+        let _ = writeln!(s, "  tape rms: {:.2} cm before, {rms:.2} cm after", f.rms_cm);
+        let _ = writeln!(s, "  held smooth between the legs: {} vertices", w.held_smooth);
+        let _ = writeln!(s, "  tape            model  sliders  wrapped (cm)");
+        for (((n, a), (_, b)), (_, c)) in f
+            .source_profile
+            .tape
+            .iter()
+            .zip(&f.fitted_profile.tape)
+            .zip(&prof.tape)
+        {
+            let _ = writeln!(s, "    {n:<14}{a:>6.1}  {b:>6.1}  {c:>6.1}");
+        }
+        // Played back: the preset with its wrap, rebuilt and posed.
+        {
+            let mut p = f.preset.clone();
+            p.wrap = Some(std::sync::Arc::new(w.offsets.clone()));
+            let person = p.person(1)?;
+            let back = person.pose(&w.pose)?;
+            let mut worst = 0.0f32;
+            let mut sum = 0.0f32;
+            for (a, b) in back.iter().zip(&w.wrapped.positions) {
+                let d = ((0..3).map(|k| (a[k] + f.shift[k] - b[k]).powi(2)).sum::<f32>()).sqrt();
+                worst = worst.max(d);
+                sum += d;
+            }
+            let _ = writeln!(
+                s,
+                "  rebuilt from the preset: {:.2} mm average from the wrap, {:.1} mm at most",
+                1000.0 * sum / back.len() as f32,
+                1000.0 * worst
+            );
+            let mut big: Vec<f32> = w
+                .offsets
+                .iter()
+                .map(|o| 1000.0 * (o[0] * o[0] + o[1] * o[1] + o[2] * o[2]).sqrt())
+                .collect();
+            big.sort_by(f32::total_cmp);
+            let q = |t: f32| big[((big.len() - 1) as f32 * t) as usize];
+            let _ = writeln!(
+                s,
+                "  offsets (mm): median {:.1}, 95% {:.1}, 99% {:.1}, max {:.1}",
+                q(0.5),
+                q(0.95),
+                q(0.99),
+                q(1.0)
+            );
+        }
+        print!("{s}");
+        std::fs::write(out.join(format!("{name}-wrap-report.txt")), &s)?;
+        let mut g = f.clone();
+        g.fitted = w.wrapped;
+        g.fitted_profile = prof;
+        picture(&g).save(out.join(format!("{name}-wrap-compare.png")))?;
+        println!("wrote {}", path.display());
+    }
     Ok(())
 }
 
@@ -248,7 +339,7 @@ fn outline(img: &mut RgbImage, mask: &[bool], colour: [u8; 3]) {
     }
 }
 
-/// Model | ours | outlines, front row and side row.
+/// Model | ours | outlines: front, side and back rows.
 fn picture(f: &BodyFit) -> RgbImage {
     // One scale for all six views, set by height; panels widen for a
     // T-pose's arm span.
@@ -261,10 +352,17 @@ fn picture(f: &BodyFit) -> RgbImage {
     let h = f.source_profile.height_m.max(f.fitted_profile.height_m);
     let s = H as f32 * 0.92 / h;
     let w = ((2.0 * reach * s / 0.96).ceil() as u32).max(300);
-    let mut img = RgbImage::from_pixel(3 * w, 2 * H, Rgb([246, 246, 244]));
-    for (row, side) in [false, true].into_iter().enumerate() {
-        let (a, ma) = view(&f.source, side, s, w, [0.78, 0.78, 0.78]);
-        let (b, mb) = view(&f.fitted, side, s, w, [0.62, 0.74, 0.92]);
+    let mut img = RgbImage::from_pixel(3 * w, 3 * H, Rgb([246, 246, 244]));
+    // Turned round for the back row.
+    let back = |m: &FitMesh| FitMesh {
+        positions: m.positions.iter().map(|v| [-v[0], v[1], -v[2]]).collect(),
+        triangles: m.triangles.clone(),
+    };
+    let (src_back, fit_back) = (back(&f.source), back(&f.fitted));
+    for (row, side) in [false, true, false].into_iter().enumerate() {
+        let (src, fitted) = if row == 2 { (&src_back, &fit_back) } else { (&f.source, &f.fitted) };
+        let (a, ma) = view(src, side, s, w, [0.78, 0.78, 0.78]);
+        let (b, mb) = view(fitted, side, s, w, [0.62, 0.74, 0.92]);
         let mut both = RgbImage::from_pixel(w, H, Rgb([255, 255, 255]));
         outline(&mut both, &ma, [40, 40, 40]);
         outline(&mut both, &mb, [30, 110, 230]);

@@ -57,6 +57,7 @@ enum Scene {
 
 const VIEWS: &[View] = &[
     View { name: "car", scene: Scene::Car, eye: [13.5, 2.0, 6.5], at: [3.4, 1.9, 0.0], fov: 32.0, exposure: None },
+    View { name: "car-front", scene: Scene::Car, eye: [13.2, 2.35, 1.6], at: [9.0, 2.35, 0.15], fov: 42.0, exposure: None },
     View { name: "car-side", scene: Scene::Car, eye: [0.8, 2.3, 7.5], at: [-0.5, 2.2, 0.0], fov: 40.0, exposure: None },
     View { name: "car-inside", scene: Scene::Car, eye: [-7.2, 2.72, -0.42], at: [2.0, 2.25, 0.22], fov: 58.0, exposure: None },
     View { name: "car-seat", scene: Scene::Car, eye: [1.9, 2.4, -0.95], at: [-0.6, 2.05, 1.3], fov: 56.0, exposure: None },
@@ -150,6 +151,7 @@ fn build(scene: Scene) -> (Works, Option<Day>) {
         Scene::Dusk | Scene::Section => Day::dusk(Vec3::new(-0.9, 0.06, 0.25)),
         _ => Day::afternoon(Vec3::new(0.80, 0.62, 0.24)),
     };
+    w.tidy();
     (w, Some(day))
 }
 
@@ -176,7 +178,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let (works, day) = build(s);
         let made = t.elapsed().as_secs_f32();
         let stage = Stage::new(&works, day);
-        println!("{} pieces of {} shapes, {} triangles, {} lamps: built in {made:.1} s, ready in {:.1} s", works.model.pieces.len(), works.model.shapes.len(), works.model.triangles(0), works.lamps.len(), t.elapsed().as_secs_f32());
+        let own: usize = works.model.shapes.iter().map(|s| s.lods[0].mesh.indices.len() / 3).sum();
+        println!("{} pieces of {} shapes ({own} triangles), {} drawn, {} lamps: built in {made:.1} s, ready in {:.1} s", works.model.pieces.len(), works.model.shapes.len(), works.model.triangles(0), works.lamps.len(), t.elapsed().as_secs_f32());
         for v in views.iter().filter(|v| v.scene == s) {
             let t = Instant::now();
             let cam = Camera { eye: a.place("--eye")?.unwrap_or(Vec3::from(v.eye)), at: a.place("--at")?.unwrap_or(Vec3::from(v.at)), fov: a.text("--fov").map_or(Ok(v.fov), str::parse)?, cut: (s == Scene::Section).then_some(7.45) };

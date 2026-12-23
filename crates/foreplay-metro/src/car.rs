@@ -15,7 +15,7 @@ use crate::letters::{bead, cut, frame};
 use crate::works::{Coat, Finish as F, Works, coat, extrude, luck, moved, pierced, round_rect, sheet};
 use bevy_math::{DMat3, DVec2, DVec3, Vec3};
 use foreplay_polyamour::building_pieces::PieceMesh;
-use foreplay_polyamour::building_trim::{join, lathe, soft_box, tube};
+use foreplay_polyamour::building_trim::{lathe, soft_box, tube};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,8 +50,8 @@ impl Default for CarSpec {
             number: 3614,
             route: "M".into(),
             to: "BAY RIDGE".into(),
-            door_paint: Vec3::new(0.045, 0.16, 0.33),
-            seat: Vec3::new(0.30, 0.43, 0.46),
+            door_paint: Vec3::new(0.50, 0.50, 0.49),
+            seat: Vec3::new(0.040, 0.050, 0.058),
             lit: true,
         }
     }
@@ -101,6 +101,18 @@ fn flutes(z: f64, y0: f64, y1: f64, x0: f64, x1: f64) -> PieceMesh {
     extrude(&l, x0, x1)
 }
 
+/// Line with its corners rounded to `r`.
+fn bent(line: &[DVec3], r: f64) -> Vec<DVec3> {
+    let mut out = vec![line[0]];
+    for q in line.windows(3) {
+        let (a, b) = ((q[0] - q[1]).normalize(), (q[2] - q[1]).normalize());
+        let r = r.min(q[0].distance(q[1]) * 0.49).min(q[2].distance(q[1]) * 0.49);
+        out.extend((0..=8).map(|i| { let t = f64::from(i) / 8.0; (q[1] + a * r).lerp(q[1], t).lerp(q[1].lerp(q[1] + b * r, t), t) }));
+    }
+    out.push(line[line.len() - 1]);
+    out
+}
+
 fn door_centres(s: &CarSpec) -> Vec<f64> {
     let pitch = (s.length - 0.36) / s.doors as f64;
     (0..s.doors).map(|i| (i as f64 - (s.doors as f64 - 1.0) * 0.5) * pitch).collect()
@@ -124,12 +136,12 @@ pub fn car(s: &CarSpec) -> Works {
     let k = Kit {
         steel: coat(F::Stainless, 0.62, 0.62, 0.61),
         bright: coat(F::Polished, 0.70, 0.70, 0.69),
-        wall: coat(F::Moulded, 0.72, 0.70, 0.62),
-        ceiling: coat(F::Moulded, 0.82, 0.82, 0.78),
+        wall: coat(F::Moulded, 0.70, 0.62, 0.40),
+        ceiling: coat(F::Moulded, 0.66, 0.63, 0.53),
         rubber: coat(F::Rubber, 0.018, 0.018, 0.018),
         black: coat(F::Enamel, 0.012, 0.012, 0.013),
         glass: coat(F::Glass, 1.0, 1.0, 1.0),
-        paint: Coat { finish: F::Enamel, color: s.door_paint },
+        paint: Coat { finish: F::Stainless, color: s.door_paint },
         seat: Coat { finish: F::Moulded, color: s.seat },
         under: coat(F::CastIron, 0.05, 0.047, 0.043),
     };
@@ -148,7 +160,7 @@ pub fn car(s: &CarSpec) -> Works {
 /// Floor, roof, ceiling, poles in the middle.
 fn shell(w: &mut Works, s: &CarSpec, k: &Kit) {
     let (l, f) = (s.length * 0.5 - 0.18, s.floor);
-    w.block(v(-l + 0.03, f - 0.04, -s.width * 0.5 + 0.12), v(l - 0.03, f, s.width * 0.5 - 0.12), 0.002, coat(F::Speckled, 0.055, 0.052, 0.052));
+    w.block(v(-l + 0.03, f - 0.04, -s.width * 0.5 + 0.12), v(l - 0.03, f, s.width * 0.5 - 0.12), 0.002, coat(F::Speckled, 0.150, 0.132, 0.112));
     w.block(v(-l, f - 0.16, -s.width * 0.5 + 0.04), v(l, f - 0.045, s.width * 0.5 - 0.04), 0.004, k.under);
     let half = section(s);
     let roof: Vec<DVec2> = half.iter().copied().chain(half.iter().rev().skip(1).map(|p| p2(-p.x, p.y))).collect();
@@ -173,40 +185,54 @@ fn shell(w: &mut Works, s: &CarSpec, k: &Kit) {
     for z in [-1.0, 1.0] {
         let line = [p2(1.394, f + 1.66), p2(1.385, f + 1.70), p2(1.16, f + 1.985), p2(1.09, f + 2.03), p2(0.99, f + 2.05), p2(0.93, f + 2.055)].map(|p| p2(p.x * z, p.y));
         w.add(extrude(&line, -l + 0.06, l - 0.06), k.ceiling);
-        let line = [p2(0.67, f + 2.075), p2(0.5, f + 2.10), p2(0.3, c), p2(0.19, c + 0.004)].map(|p| p2(p.x * z, p.y));
+        let line = [p2(0.67, f + 2.075), p2(0.5, f + 2.10), p2(0.42, c - 0.003)].map(|p| p2(p.x * z, p.y));
         w.add(extrude(&line, -l + 0.06, l - 0.06), k.ceiling);
+        // a slot of bright strips on each side of the middle, dark behind: that is where the air comes in
+        for i in 0..4 {
+            let q = z * (0.3175 + f64::from(i) * 0.029);
+            w.add(extrude(&[p2(q - 0.004, c - 0.010), p2(q + 0.004, c + 0.016)], -l + 0.06, l - 0.06), k.bright);
+        }
+        w.block(v(-l + 0.06, c + 0.03, (z * 0.29).min(z * 0.44)), v(l - 0.06, c + 0.04, (z * 0.29).max(z * 0.44)), 0.001, k.black);
+        w.block(v(-l + 0.06, c - 0.006, z * 0.422 - 0.007), v(l - 0.06, c + 0.02, z * 0.422 + 0.007), 0.002, k.bright);
     }
-    for i in -7..=7 {
-        let z = f64::from(i) * 0.026;
-        w.add(extrude(&[p2(z - 0.007, c - 0.012), p2(z + 0.007, c + 0.014)], -l + 0.06, l - 0.06), k.bright);
+    // sheets of laminate between the slots, screwed up end to end, with round outlets
+    let n = (l * 2.0 / 1.24).round() as usize;
+    let long = (2.0 * l - 0.12) / n as f64;
+    let outlet = w.shape(lathe(&[p2(0.0, -0.018), p2(0.075, -0.016), p2(0.115, -0.004), p2(0.12, 0.004)], DVec3::ZERO, 32), F::Moulded);
+    for i in 0..n {
+        let x = -l + 0.06 + (i as f64 + 0.5) * long;
+        w.block(v(x - long * 0.5 + 0.0015, c, -0.302), v(x + long * 0.5 - 0.0015, c + 0.008, 0.302), 0.0015, k.ceiling);
+        if i % 2 == 1 {
+            w.stand(outlet, k.ceiling, v(x, c, 0.0), 0.0);
+        }
+        for z in [-0.28, 0.28] {
+            for e in [-0.45, 0.0, 0.45] {
+                w.block(v(x + e * long - 0.004, c - 0.002, z - 0.004), v(x + e * long + 0.004, c + 0.002, z + 0.004), 0.001, k.bright);
+            }
+        }
     }
-    w.block(v(-l + 0.06, c + 0.05, -0.22), v(l - 0.06, c + 0.06, 0.22), 0.001, k.black);
     let pole = w.shape(tube(&[v(0.0, f, 0.0), v(0.0, c, 0.0)], 0.019, 18), F::Polished);
     let foot = w.shape(lathe(&[p2(0.055, 0.0), p2(0.055, 0.008), p2(0.030, 0.022), p2(0.020, 0.05)], DVec3::ZERO, 18), F::Polished);
-    for x in door_centres(s) {
+    // poles at the doors and half way between them
+    let doors = door_centres(s);
+    let poles = doors.iter().copied().chain(doors.windows(2).map(|q| (q[0] + q[1]) * 0.5));
+    for x in poles {
         w.stand(pole, k.bright, v(x, 0.0, 0.0), 0.0);
         w.stand(foot, k.bright, v(x, f, 0.0), 0.0);
         w.put(foot, k.bright, v(x, c, 0.0), DMat3::from_rotation_x(PI));
     }
 }
 
-/// A loop to hold on to, hanging from a rail at the origin.
-fn grab() -> PieceMesh {
-    let mut m = soft_box(v(-0.017, -0.13, -0.006), v(0.017, 0.022, 0.006), 0.004);
-    let ring: Vec<DVec3> = (0..=28).map(|i| {
-        let a = f64::from(i) / 28.0 * 2.0 * PI;
-        // wide at the bottom, narrow where it hangs
-        let wide = 0.052 + 0.018 * (0.5 - 0.5 * a.cos());
-        v(wide * a.sin(), -0.185 + 0.060 * a.cos(), 0.0)
-    }).collect();
-    join(&mut m, &tube(&ring, 0.0085, 10));
-    join(&mut m, &bead(0.026, -0.021, 0.021));
-    m
+/// Black plate with white words, screwed on; `at` is the middle of its back, `turn` faces it.
+fn plate(w: &mut Works, words: &str, tall: f64, at: DVec3, turn: DMat3) {
+    let wide = crate::letters::width(words, tall) + tall * 1.6;
+    w.block_turned(at + turn * v(0.0, 0.0, 0.0012), v(wide, tall * 2.1, 0.0024), 0.0006, coat(F::Enamel, 0.012, 0.012, 0.013), turn);
+    w.add(moved(cut(words, tall, 0.0006), turn, at + turn * v(0.0, -tall * 0.5, 0.0026)), coat(F::Print, 0.86, 0.86, 0.83));
 }
 
 /// Moulded bench for `n` people between `x0` and `x1`, its back against `wall`.
 fn bench(n: usize, x0: f64, x1: f64, wall: f64, f: f64) -> PieceMesh {
-    let line = [(0.462, 0.355), (0.468, 0.42), (0.452, 0.446), (0.42, 0.455), (0.30, 0.442), (0.15, 0.425), (0.085, 0.445), (0.055, 0.52), (0.040, 0.66), (0.025, 0.85), (0.012, 0.885), (0.0, 0.888)];
+    let line = [(0.462, 0.375), (0.470, 0.41), (0.462, 0.438), (0.43, 0.450), (0.30, 0.440), (0.17, 0.425), (0.105, 0.440), (0.080, 0.50), (0.058, 0.66), (0.034, 0.835), (0.018, 0.868), (0.0, 0.872)];
     let at = move |t: f64| {
         let q = t * (line.len() - 1) as f64;
         let i = (q as usize).min(line.len() - 2);
@@ -220,9 +246,10 @@ fn bench(n: usize, x0: f64, x1: f64, wall: f64, f: f64) -> PieceMesh {
     sheet(n * 14, 44, move |u, t| {
         let p = at(t);
         let one = (u * n as f64).fract();
-        let ridge = (1.0 - (2.0 * one - 1.0).abs().powi(6)).max(0.0);
-        let sit = (-((t - 0.40) / 0.16).powi(2)).exp() * 0.026 * ridge;
-        let lean = (-((t - 0.76) / 0.12).powi(2)).exp() * 0.018 * ridge;
+        // places meet in a narrow groove
+        let ridge = (1.0 - (2.0 * one - 1.0).abs().powi(22)).max(0.0);
+        let sit = (-((t - 0.40) / 0.16).powi(2)).exp() * 0.012 * ridge - 0.004 * ridge;
+        let lean = (-((t - 0.76) / 0.12).powi(2)).exp() * 0.008 * ridge - 0.004 * ridge;
         v(x0 + (x1 - x0) * u, f + p.y - sit, wall - p.x + lean)
     })
 }
@@ -324,41 +351,69 @@ fn side(w: &mut Works, s: &CarSpec, k: &Kit, open: f64) {
             continue;
         }
         w.add(bench(people, b0, b1, wall - 0.001, f), k.seat);
+        // the moulding's ends, cut to its own section
+        let end: Vec<DVec2> = [(0.462, 0.372), (0.470, 0.41), (0.462, 0.440), (0.43, 0.452), (0.30, 0.444), (0.20, 0.450), (0.135, 0.490), (0.100, 0.58), (0.074, 0.72), (0.050, 0.845), (0.030, 0.872), (0.0, 0.874), (0.0, 0.372)].map(|q| p2(q.0, f + q.1)).to_vec();
         for (x, s) in [(b0, -1.0), (b1, 1.0)] {
-            // end of the moulding
-            w.block(v(x - 0.006 + s * 0.004, f + 0.30, wall - 0.455), v(x + 0.006 + s * 0.004, f + 0.445, wall - 0.01), 0.004, k.seat);
-            w.block(v(x - 0.006 + s * 0.004, f + 0.44, wall - 0.075), v(x + 0.006 + s * 0.004, f + 0.875, wall - 0.004), 0.004, k.seat);
+            // section drawn from the wall towards the aisle
+            w.add(moved(pierced(&end, &[], -0.005, 0.005), DMat3::from_cols(DVec3::NEG_Z, DVec3::Y, DVec3::X), v(x + s * 0.004, 0.0, wall)), k.seat);
         }
-        // heater under the seat behind a slotted steel front
-        w.block(v(b0 + 0.02, f, wall - 0.36), v(b1 - 0.02, f + 0.07, wall), 0.004, k.black);
-        w.block(v(b0 + 0.02, f + 0.32, wall - 0.37), v(b1 - 0.02, f + 0.352, wall), 0.004, k.bright);
-        for r in 0..9 {
-            let y = f + 0.075 + f64::from(r) * 0.0275;
-            w.add(extrude(&[p2(wall - 0.352, y), p2(wall - 0.366, y + 0.011), p2(wall - 0.352, y + 0.020)], b0 + 0.02, b1 - 0.02), k.bright);
+        // the heater's steel box under the seat, down to the floor, with punched grilles
+        let (front, b2, b3) = (wall - 0.395, b0 + 0.012, b1 - 0.012);
+        w.block(v(b2, f, front), v(b3, f + 0.375, wall), 0.005, coat(F::Stainless, 0.50, 0.50, 0.48));
+        w.block(v(b2 - 0.002, f, front - 0.006), v(b3 + 0.002, f + 0.030, front + 0.004), 0.002, k.bright);
+        let grille = {
+            let holes: Vec<Vec<DVec2>> = (0..22 * 8).map(|q| { let (i, j) = (q % 22, q / 22); let c = p2(-0.158 + 0.015 * f64::from(i) + 0.0075 * f64::from(j % 2) - 0.004, -0.053 + 0.015 * f64::from(j)); (0..6).map(|e| { let a = f64::from(e) / 6.0 * 2.0 * PI; c + p2(a.cos(), a.sin()) * 0.0048 }).collect() }).collect();
+            w.shape(pierced(&[p2(-0.18, -0.07), p2(0.18, -0.07), p2(0.18, 0.07), p2(-0.18, 0.07)], &holes, -0.0025, 0.0), F::Stainless)
+        };
+        let many = ((b3 - b2) / 0.62).floor().max(1.0);
+        for q in 0..many as usize {
+            let x = b2 + (b3 - b2) * (q as f64 + 0.5) / many;
+            w.block(v(x - 0.176, f + 0.134, front - 0.0012), v(x + 0.176, f + 0.266, front + 0.002), 0.0004, k.black);
+            w.put(grille, coat(F::Stainless, 0.42, 0.42, 0.40), v(x, f + 0.20, front - 0.0015), DMat3::from_rotation_y(PI));
         }
-        // pole and wind screen at each bench end that meets a door
+        // a low bent arm at each end that meets a door
         for (x, on) in [(b0, i > 0), (b1, true)] {
-            if !on {
-                continue;
+            if on {
+                let p = |y: f64, out: f64| v(x, f + y, wall - out);
+                w.add(tube(&bent(&[p(0.845, 0.0), p(0.845, 0.21), p(0.585, 0.490), p(0.395, 0.490)], 0.075), 0.0145, 16), k.bright);
+                w.block(v(x - 0.022, f + 0.375, wall - 0.512), v(x + 0.022, f + 0.40, wall - 0.44), 0.004, k.bright);
+                w.block(v(x - 0.032, f + 0.813, wall - 0.006), v(x + 0.032, f + 0.877, wall + 0.002), 0.003, k.bright);
             }
-            let (front, back) = (wall - 0.47, wall - 0.01);
-            w.add(tube(&[v(x, f, front), v(x, f + 1.86, front), v(x, f + 1.98, front - 0.02), v(x, f + 2.06, front - 0.03)], 0.016, 16), k.bright);
-            w.add(tube(&[v(x, f + 1.22, front), v(x, f + 1.22, back)], 0.013, 12), k.bright);
-            w.add(tube(&[v(x, f + 0.10, front), v(x, f + 0.10, back)], 0.013, 12), k.bright);
-            w.block(v(x - 0.004, f + 0.11, front + 0.02), v(x + 0.004, f + 1.21, back), 0.002, Coat { finish: F::Moulded, color: s.seat * 0.8 });
         }
-        // rail over the seats with its row of grab holds
-        let (y, rz) = (f + 1.87, wall - 0.42);
-        w.add(tube(&[v(b0, y, rz), v(b1, y, rz)], 0.016, 16), k.bright);
-        let hold = w.shape(grab(), F::Polished);
-        let many = ((b1 - b0) / 0.30) as usize;
-        for q in 0..many {
-            let x = b0 + (b1 - b0) * (q as f64 + 0.5) / many as f64;
-            let sway = (luck(q as u32 + 40 * i as u32, s.number) - 0.5) * 0.30;
-            w.put(hold, k.bright, v(x, y, rz), DMat3::from_rotation_x(sway));
+        // the rail over the seats, turned back to the wall at both ends, hung from bent arms
+        let (y, rz) = (f + 1.80, wall - 0.44);
+        w.add(tube(&bent(&[v(b0 + 0.02, y, wall), v(b0 + 0.02, y, rz), v(b1 - 0.02, y, rz), v(b1 - 0.02, y, wall)], 0.085), 0.0155, 16), k.bright);
+        for x in [b0 + 0.02, b1 - 0.02] {
+            w.block(v(x - 0.034, y - 0.034, wall - 0.006), v(x + 0.034, y + 0.034, wall + 0.002), 0.003, k.bright);
         }
-        for x in [b0 + 0.25, (b0 + b1) * 0.5, b1 - 0.25] {
-            w.add(tube(&[v(x, y, rz), v(x, f + 2.05, rz - 0.005)], 0.011, 10), k.bright);
+        let many = ((b1 - b0) / 0.80).round().max(1.0);
+        let foot = w.shape(lathe(&[p2(0.040, 0.0), p2(0.040, -0.008), p2(0.020, -0.020)], DVec3::ZERO, 18), F::Polished);
+        for q in 0..many as usize {
+            let x = b0 + (b1 - b0) * (q as f64 + 0.5) / many;
+            w.add(tube(&bent(&[v(x, y, rz), v(x, y + 0.055, rz - 0.095), v(x, f + 2.09, rz - 0.095)], 0.045), 0.0125, 12), k.bright);
+            w.stand(foot, k.bright, v(x, f + 2.088, rz - 0.095), 0.0);
+        }
+        // posters where the doors slide into the wall
+        let back = DMat3::from_rotation_y(PI);
+        for (x, on) in [(a + d * 0.5 + 0.045, i > 0), (b - d * 0.5 - 0.045, true)] {
+            if on {
+                card(w, v(x, f + 1.255, wall - 0.004), back, p2(0.40, 0.56), (luck(i as u32 * 57 + u32::from(x > 0.0), s.number) * 6999.0) as u32);
+                w.add(moved(frame(0.40, 0.56, 0.016, 0.008), back, v(x, f + 1.255, wall - 0.001)), k.bright);
+            }
+        }
+        // the train's signs on a steel plate, over the inside of one window
+        if i == 1 {
+            let (p, h) = (panes[1], 0.70);
+            let c = v((p.0 + p.1) * 0.5, f + 1.255, wall - 0.012);
+            w.block_turned(c, v(p.1 - p.0 + 0.10, h + 0.06, 0.010), 0.004, k.bright, back);
+            for (row, words) in [s.to.clone(), "LOCAL".into(), format!("{}  CITY LINE", s.route)].iter().enumerate() {
+                let y = 0.225 - 0.225 * row as f64;
+                let wide = p.1 - p.0 - 0.16;
+                w.add(moved(pierced(&round_rect(p2(-wide * 0.5, -0.068), p2(wide * 0.5, 0.068), 0.055), &[], 0.0045, 0.0062), back, c + v(0.03, y, 0.0)), k.black);
+                let tall = 0.075f64.min(wide * 0.86 / crate::letters::width(words, 1.0));
+                w.add(moved(cut(words, tall, 0.0006), back, c + v(0.03, y - tall * 0.5, -0.0066)), coat(F::Print, 0.90, 0.88, 0.80));
+                w.add(moved(moved(lathe(&[p2(0.0, 0.010), p2(0.016, 0.009), p2(0.019, 0.0)], DVec3::ZERO, 20), DMat3::from_rotation_x(FRAC_PI_2), v(wide * 0.5 + 0.045, 0.0, 0.005)), back, c + v(0.03, y - 0.05, 0.0)), k.bright);
+            }
         }
     }
 
@@ -386,7 +441,7 @@ fn side(w: &mut Works, s: &CarSpec, k: &Kit, open: f64) {
             let c = x + h * (d * 0.5 + open * (d - 0.035));
             let at = v(c, 0.0, z - 0.055);
             let hw = d * 0.5 - 0.004;
-            let pane = (p2(-0.165, f + 0.92), p2(0.165, f + 1.70));
+            let pane = (p2(-0.190, f + 0.90), p2(0.190, f + 1.70));
             w.add(moved(pierced(&[p2(-hw, lo), p2(hw, lo), p2(hw, hi), p2(-hw, hi)], &[round_rect(pane.0, pane.1, 0.06)], -0.015, 0.015), DMat3::IDENTITY, at), k.paint);
             for (z0, z1) in [(-0.019, -0.013), (0.013, 0.019)] {
                 w.add(moved(pierced(&round_rect(pane.0 - 0.018, pane.1 + 0.018, 0.078), &[round_rect(pane.0, pane.1, 0.06)], z0, z1), DMat3::IDENTITY, at), k.bright);
@@ -394,8 +449,9 @@ fn side(w: &mut Works, s: &CarSpec, k: &Kit, open: f64) {
             w.block(at + v(pane.0.x, pane.0.y, -0.003), at + v(pane.1.x, pane.1.y, 0.003), 0.001, k.glass);
             // soft edge where the leaves meet
             w.block(at + v(-h * (hw + 0.004) - 0.010, lo, -0.014), at + v(-h * (hw + 0.004) + 0.010, hi, 0.014), 0.006, k.rubber);
-            // bright kick plate
-            w.block(at + v(-hw + 0.02, lo + 0.02, -0.018), at + v(hw - 0.02, lo + 0.24, -0.0145), 0.001, k.bright);
+            let back = DMat3::from_rotation_y(PI);
+            plate(w, "DO NOT HOLD DOORS", 0.020, at + v(0.0, f + 1.815, -0.0150), back);
+            plate(w, "DO NOT LEAN ON DOOR", 0.018, at + v(0.0, f + 0.815, -0.0150), back);
         }
         for h in [-1.0, 1.0] {
             let q = x + h * (d + 0.012);
@@ -406,7 +462,7 @@ fn side(w: &mut Works, s: &CarSpec, k: &Kit, open: f64) {
         // machine box over the door, with its notice
         w.block(v(x - d - 0.03, f + 1.70, wall - 0.02), v(x + d + 0.03, f + 1.94, wall + 0.03), 0.008, k.wall);
         let slope = DMat3::from_rotation_y(PI);
-        w.add(moved(cut("KEEP HANDS OFF DOORS", 0.032, 0.0008), slope, v(*x, f + 1.80, wall - 0.021)), coat(F::Print, 0.55, 0.03, 0.03));
+        plate(w, &format!("{}", i * 2 + 1), 0.026, v(x + d - 0.05, f + 1.82, wall - 0.021), slope);
         // worn sill
         w.block(v(x - d, f - 0.004, wall - 0.03), v(x + d, f + 0.004, z + 0.03), 0.002, k.bright);
         for r in 0..6 {
@@ -495,55 +551,71 @@ fn end(w: &mut Works, s: &CarSpec, k: &Kit) {
     let (w0, w1) = (p2(0.58, f + 0.90), p2(1.22, f + 1.60));
     let flip = |a: DVec2, b: DVec2| (p2(-b.x, a.y), p2(-a.x, b.y));
     let other = flip(w0, w1);
-    let windows = [round_rect(w0, w1, 0.05), round_rect(other.0, other.1, 0.05)];
-    face(w, pierced(&rim, &[door.clone(), windows[0].clone(), windows[1].clone()], -0.03, 0.0), 0.0, k.steel);
-    face(w, pierced(&rim.iter().map(|p| p2(p.x * 0.90, p.y.clamp(f, f + 2.1))).collect::<Vec<_>>(), &[door, windows[0].clone(), windows[1].clone()], -0.055, -0.035), 0.0, k.wall);
+    // the driver looks out on one side; the other is closed sheet
+    let window = round_rect(other.0, other.1, 0.05);
+    face(w, pierced(&rim, &[door.clone(), window.clone()], -0.03, 0.0), 0.0, k.steel);
+    face(w, pierced(&rim.iter().map(|p| p2(p.x * 0.90, p.y.clamp(f, f + 2.1))).collect::<Vec<_>>(), &[door, window], -0.055, -0.035), 0.0, k.wall);
     let eye = (p2(-0.20, f + 0.98), p2(0.20, f + 1.68));
     face(w, pierced(&round_rect(p2(-dw + 0.005, f + 0.01), p2(dw - 0.005, f + dh - 0.005), 0.045), &[round_rect(eye.0, eye.1, 0.05)], -0.05, -0.015), 0.0, k.paint);
-    for (a, b, back) in [(eye.0, eye.1, -0.013), (w0, w1, 0.0), (other.0, other.1, 0.0)] {
+    for (a, b, back) in [(eye.0, eye.1, -0.013), (other.0, other.1, 0.0)] {
         face(w, pierced(&round_rect(a - 0.022, b + 0.022, 0.07), &[round_rect(a + 0.010, b - 0.010, 0.045)], back - 0.012, back + 0.010), 0.0, k.rubber);
         let mid = (a + b) * 0.5;
         face(w, moved(soft_box(((a - b) * 0.5).extend(-0.003), ((b - a) * 0.5).extend(0.003), 0.001), DMat3::IDENTITY, mid.extend(back - 0.004)), 0.0, k.glass);
     }
     // flutes on the end sheets below the windows
-    for (z0, z1) in [(0.42, 1.46), (-1.46, -0.42)] {
-        for i in 0..14 {
-            let y = f + 0.06 + f64::from(i) * 0.045;
-            if (0.16..0.46).contains(&(y - f)) {
-                continue;
-            }
-            face(w, moved(bead(0.008, z0, z1), DMat3::IDENTITY, v(0.0, y, 0.0)), 0.0, k.steel);
+    for side in [-1.0, 1.0] {
+        for i in 0..23 {
+            let y = f + 0.05 + f64::from(i) * 0.036;
+            // leaving room for the lamp
+            let from = if (y - f - 0.31).abs() < 0.15 { 0.76 } else { 0.42 };
+            let (a, b): (f64, f64) = (side * from, side * 1.46);
+            face(w, moved(bead(0.009, a.min(b), a.max(b)), DMat3::IDENTITY, v(0.0, y, 0.0)), 0.0, k.steel);
         }
     }
-    // head and tail lamps, two and two
+    // raised panels above: the route over the door, a blank one beside it
+    let hood = s.floor + dh + 0.05;
+    for (a, b) in [(p2(-0.46, hood), p2(0.46, hood + 0.34)), (p2(0.50, hood), p2(0.98, hood + 0.20)), (p2(-0.98, hood), p2(-0.50, hood + 0.20))] {
+        face(w, pierced(&round_rect(a, b, 0.055), &[round_rect(a + 0.022, b - 0.022, 0.040)], -0.002, 0.012), 0.0, k.steel);
+    }
+    face(w, pierced(&round_rect(p2(-0.17, hood + 0.055), p2(0.17, hood + 0.285), 0.05), &[], -0.002, 0.010), 0.0, k.black);
+    let tall = (0.17f64).min(0.26 / crate::letters::width(&s.route, 1.0));
+    face(w, moved(cut(&s.route, tall, 0.001), DMat3::IDENTITY, v(0.0, hood + 0.17 - tall * 0.5, 0.010)), 0.0, if s.lit { coat(F::Lamp, 2.0, 2.3, 1.5) } else { coat(F::Print, 0.9, 0.9, 0.85) });
+    // a painted roundel on the closed side
+    let disc = |m: PieceMesh, out: f64| moved(m, DMat3::from_rotation_x(FRAC_PI_2), v(0.90, f + 1.30, out));
+    face(w, disc(lathe(&[p2(0.215, 0.0), p2(0.213, 0.003), p2(0.0, 0.003)], DVec3::ZERO, 48), 0.0), 0.0, coat(F::Enamel, 0.16, 0.035, 0.045));
+    face(w, disc(lathe(&[p2(0.172, 0.0), p2(0.171, 0.003), p2(0.0, 0.003)], DVec3::ZERO, 48), 0.003), 0.0, coat(F::Enamel, 0.62, 0.62, 0.58));
+    face(w, moved(cut(&format!("{:02}", s.number % 100), 0.15, 0.001), DMat3::IDENTITY, v(0.90, f + 1.225, 0.006)), 0.0, coat(F::Enamel, 0.16, 0.035, 0.045));
     for z in [-1.0, 1.0] {
-        for (i, x) in [0.66, 0.90].into_iter().enumerate() {
-            let at = v(z * x, f + 0.31, 0.0);
-            let round = |m: PieceMesh| moved(m, DMat3::from_rotation_x(FRAC_PI_2), at);
-            face(w, round(lathe(&[p2(0.095, 0.0), p2(0.095, 0.022), p2(0.075, 0.034), p2(0.070, 0.022)], DVec3::ZERO, 28)), 0.0, k.bright);
-            let bulb = if s.lit && i == 0 { coat(F::Lamp, 15.0, 13.5, 10.0) } else { coat(F::Moulded, 0.75, 0.75, 0.72) };
-            face(w, round(lathe(&[p2(0.071, 0.016), p2(0.045, 0.027), p2(0.0, 0.031)], DVec3::ZERO, 24)), 0.0, bulb);
-        }
+        // one headlamp a side, low down in a deep ring
+        let round = |m: PieceMesh, at: DVec3| moved(m, DMat3::from_rotation_x(FRAC_PI_2), at);
+        let at = v(z * 0.59, f + 0.31, 0.0);
+        face(w, round(lathe(&[p2(0.112, 0.0), p2(0.110, 0.045), p2(0.092, 0.060), p2(0.084, 0.030)], DVec3::ZERO, 32), at), 0.0, k.bright);
+        let bulb = if s.lit { coat(F::Lamp, 15.0, 13.5, 10.0) } else { coat(F::Moulded, 0.75, 0.75, 0.72) };
+        face(w, round(lathe(&[p2(0.085, 0.026), p2(0.055, 0.040), p2(0.0, 0.046)], DVec3::ZERO, 28), at), 0.0, bulb);
         let red = if s.lit { coat(F::Lamp, 2.2, 0.05, 0.03) } else { coat(F::Enamel, 0.35, 0.01, 0.01) };
-        face(w, moved(lathe(&[p2(0.040, 0.0), p2(0.036, 0.02), p2(0.0, 0.028)], DVec3::ZERO, 20), DMat3::from_rotation_x(FRAC_PI_2), v(z * 1.18, f + 0.31, 0.0)), 0.0, red);
-        // route on one side, destination on the other, lit from behind
-        let (c, wide) = (z * 0.90, 0.62);
-        face(w, soft_box(v(c - wide * 0.5, f + 1.70, -0.01), v(c + wide * 0.5, f + 1.92, 0.012), 0.006), 0.0, k.black);
-        let words = if z < 0.0 { s.to.as_str() } else { s.route.as_str() };
-        let tall = (0.15f64).min(wide * 0.88 / crate::letters::width(words, 1.0));
-        face(w, moved(cut(words, tall, 0.001), DMat3::IDENTITY, v(c, f + 1.81 - tall * 0.5, 0.012)), 0.0, if s.lit { coat(F::Lamp, 2.4, 2.3, 1.9) } else { coat(F::Print, 0.9, 0.9, 0.85) });
+        face(w, round(lathe(&[p2(0.040, 0.0), p2(0.036, 0.02), p2(0.0, 0.028)], DVec3::ZERO, 20), v(z * 0.56, f + 1.83, 0.0)), 0.0, red);
+        // folding gate that closes the gap to the next car: two arms, a hooked post, braces
+        let (hinge, post) = (z * 0.84, z * 1.26);
+        for y in [f + 0.30, f + 0.98] {
+            face(w, tube(&[v(hinge, y, 0.03), v(hinge + z * 0.10, y, 0.13), v(post, y + 0.02, 0.13)], 0.016, 10), 0.0, k.under);
+            face(w, soft_box(v(hinge - 0.035, y - 0.05, 0.0), v(hinge + 0.035, y + 0.05, 0.045), 0.008), 0.0, k.under);
+        }
+        face(w, tube(&[v(post, f + 0.22, 0.13), v(post, f + 1.10, 0.13), v(post - z * 0.03, f + 1.16, 0.13), v(post - z * 0.08, f + 1.15, 0.13)], 0.020, 10), 0.0, k.under);
+        face(w, tube(&[v(post, f + 0.94, 0.13), v(post - z * 0.20, f + 0.99, 0.13)], 0.011, 8), 0.0, k.under);
+        // upright handhold at the corner
+        let rail = [v(z * 1.16, f + 1.26, 0.0), v(z * 1.16, f + 1.26, 0.05), v(z * 1.16, f + 1.80, 0.05), v(z * 1.16, f + 1.80, 0.0)];
+        face(w, tube(&rail, 0.012, 10), 0.0, k.bright);
         // rails to climb by
         let rail = [v(z * 0.45, f + 0.45, 0.0), v(z * 0.45, f + 0.45, 0.06), v(z * 0.45, f + 1.62, 0.06), v(z * 0.45, f + 1.62, 0.0)];
         face(w, tube(&rail, 0.012, 10), 0.0, k.bright);
-        // chains between the cars
-        for i in 0..3 {
-            let y = f + 0.25 + f64::from(i) * 0.36;
-            let sag: Vec<DVec3> = (0..=10).map(|q| {
-                let t = f64::from(q) / 10.0;
-                v(z * (0.50 + 0.10 * (PI * t).sin()), y - 0.10 * (PI * t).sin(), 0.02 + 0.13 * t)
-            }).collect();
-            face(w, tube(&sag, 0.006, 6), 0.0, k.under);
-        }
+    }
+    // chains across the door
+    for y in [f + 0.62, f + 1.02] {
+        let sag: Vec<DVec3> = (0..=20).map(|q| {
+            let t = f64::from(q) / 10.0 - 1.0;
+            v(t * 0.44, y - 0.16 * (1.0 - t * t), 0.03)
+        }).collect();
+        face(w, tube(&sag, 0.007, 6), 0.0, k.under);
     }
     face(w, moved(cut(&s.number.to_string(), 0.10, 0.003), DMat3::IDENTITY, v(0.0, f + 1.775, -0.015)), 0.0, coat(F::Enamel, 0.9, 0.9, 0.88));
     // step plate, buffer ribs and coupler

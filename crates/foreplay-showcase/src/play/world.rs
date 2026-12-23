@@ -904,7 +904,7 @@ impl<'a> IslandWorld<'a> {
         let q = v2(p);
         let st = &self.st;
         let lim = p.y + 0.05;
-        let mut g = self.lay.h(p.x, p.z);
+        let mut g = self.lay.ground(p.x, p.z);
         // the drawn road ribbon (a 0.2-0.35 m deck over the carved terrain)
         if let Some(r) = self.road_top(p.x, p.z) {
             if r <= lim + ROAD_STEP_UP {
@@ -1212,7 +1212,7 @@ fn build_props(sets: &[InstancedSet]) -> Props {
 
 impl WorldQuery for IslandWorld<'_> {
     fn height(&self, x: f32, z: f32) -> f32 {
-        let h = self.lay.h(x, z);
+        let h = self.lay.ground(x, z);
         self.road_top(x, z).map_or(h, |r| r.max(h))
     }
 
@@ -1292,6 +1292,9 @@ impl WorldQuery for IslandWorld<'_> {
             if d.floor(q).is_some_and(|f| f > self.lay.h(x, z) + 0.3) {
                 return d.surface;
             }
+        }
+        if self.lay.skatepark.as_ref().and_then(|g| g.lip(x, z)).is_some_and(|d| d < 4.0) {
+            return Surface::Asphalt;
         }
         let m = self.lay.masks(x, z);
         let h = self.lay.h(x, z);
@@ -1472,6 +1475,13 @@ fn build_skate_spot(lay: &Layout) -> SkateSpot {
     for (pts, r) in crate::town::plaza_grind_lines(lay) {
         names.push(if pts.len() > 2 { "fountain rim" } else { "plaza bench" });
         rails.push(GrindRail::polyline(pts, r, 0.45));
+    }
+
+    if let Some(park) = lay.skatepark.as_ref() {
+        for r in park.rails() {
+            rails.push(r);
+            names.push("skate park");
+        }
     }
 
     // ---- the spot: widest free plaza sector, between the fountain and the benches
