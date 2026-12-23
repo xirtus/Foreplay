@@ -8,8 +8,9 @@ use bevy_math::{Vec2, Vec3};
 use foreplay_quarry::grid::Grid;
 use foreplay_quarry::noise::{Rng, noise, smooth};
 
+use crate::shaft::{self, Job};
 use crate::space::{Space, join};
-use crate::spec::{CaveSpec, Walker};
+use crate::spec::{CaveKind, CaveSpec, Walker};
 use crate::{Formation, Growth, Piece};
 
 pub struct Dripstone {
@@ -17,6 +18,7 @@ pub struct Dripstone {
     pub coat: Vec<f32>,
     pub pieces: Vec<Vec<Piece>>,
     pub formations: Vec<Formation>,
+    jobs: Vec<Job>,
 }
 
 struct Creep {
@@ -77,7 +79,11 @@ pub fn grow(
         coat: vec![f32::INFINITY; g.v.len()],
         pieces: Vec::new(),
         formations: Vec::new(),
+        jobs: Vec::new(),
     };
+    if spec.kind == CaveKind::LavaTube {
+        lava_drips(spec, space, g, off, &mut out);
+    }
     if spec.drip <= 0.0 {
         return out;
     }
@@ -118,7 +124,63 @@ pub fn grow(
     curtains(spec, space, &lines, &mut r, &mut out);
     flowstone(spec, space, g, off, &mut r, &mut stem, &mut out);
     stems(spec, space, g, &mut r, stem, &mut out);
+    out.pieces.extend(shaft::all(&out.jobs, |j| {
+        // thin ones are drawn as a simple turned shape
+        if j.kind == Growth::Straw || (j.radius < 0.02 && j.kind != Growth::Stalagmite) {
+            crate::lathe::stem_levels(j.kind, j.at, j.len, j.radius, j.seed)
+        } else {
+            shaft::levels(j, spec.fine)
+        }
+    }));
     out
+}
+
+/// The roof of a lava tube melted again in the hot gas, and dripped as it froze: short teeth, in
+/// patches and in rows along the ribs of the lining.
+fn lava_drips(spec: &CaveSpec, space: &Space, g: &Grid, off: Vec3, out: &mut Dripstone) {
+    let mut r = Rng::new(spec.seed ^ 0x1A7A);
+    let [nx, ny, nz] = g.n;
+    for z in 2..nz - 2 {
+        for x in 2..nx - 2 {
+            for y in 2..ny - 2 {
+                if !(g.at(x, y, z) > 0.0 && g.at(x, y + 1, z) <= 0.0) {
+                    continue;
+                }
+                let p = g.point(x, y, z) + Vec3::new(r.f(), 0.0, r.f()) * g.h;
+                let q = p + off;
+                let patch = smooth(-0.05, 0.45, noise(q * 0.8) + 0.4 * noise(q * 2.9));
+                if r.f() > 42.0 * g.h * g.h * patch || space.at(p).floor < 1.8 {
+                    continue;
+                }
+                let e = g.gradient(p);
+                let n = e.normalize_or_zero();
+                if n.y > -0.30 {
+                    continue;
+                }
+                let at = p - e * (g.sample(p) / e.length_squared().max(0.2));
+                let len = 0.025 + 0.13 * r.f() * r.f() * patch;
+                let radius = (0.010 + 0.13 * len) * r.range(0.8, 1.3);
+                let mut p = crate::lathe::stem_levels(
+                    Growth::Stalactite,
+                    at + Vec3::Y * 0.02,
+                    len + 0.02,
+                    radius,
+                    r.next_u64(),
+                );
+                for v in p.iter_mut().flat_map(|p| &mut p.vertices) {
+                    v.calcite = 0.0;
+                    v.wet = 0.15;
+                }
+                out.pieces.push(p);
+                out.formations.push(Formation {
+                    kind: Growth::LavaDrip,
+                    at,
+                    length: len,
+                    radius,
+                });
+            }
+        }
+    }
 }
 
 /// Drops that fall close together feed one stalactite.
@@ -184,12 +246,16 @@ fn stems(
         let seed = r.next_u64();
         // the floor builds up when the drip is steady and lands on dry, still ground
         let wet = space.water(p.x, p.z).is_some_and(|y| y > foot.y);
-        let clear = route > half_width + 0.45;
+        let mut clear = route > half_width + 0.45;
         let mut tall = 0.0;
         if clear && !wet && !straw && (w > 1.7 || luck > 0.86) && r.f() < 0.8 {
             tall = (len * r.range(0.25, 1.0) + 0.05 * w).min(gap * 0.7);
         }
         let wide = (0.035 + 0.10 * tall) * (0.6 + 1.3 * r.f() * r.f());
+        clear &= route > half_width + 0.15 + 2.6 * wide;
+        if !clear {
+            tall = 0.0;
+        }
         if tall > 0.08 && len + tall > gap * 0.80 {
             let waist = radius.max(wide * 0.6).max(0.05);
             add(out, g, Growth::Column, foot, gap, waist, seed);
@@ -217,7 +283,7 @@ fn stems(
 fn add(out: &mut Dripstone, g: &Grid, kind: Growth, at: Vec3, len: f32, radius: f32, seed: u64) {
     let up = |y: f32| at + Vec3::Y * y;
     match kind {
-        Growth::Straw | Growth::Curtain => {}
+        Growth::Straw | Growth::Curtain | Growth::LavaDrip => {}
         Growth::Stalactite => {
             lay(
                 out,
@@ -248,8 +314,13 @@ fn add(out: &mut Dripstone, g: &Grid, kind: Growth, at: Vec3, len: f32, radius: 
             );
         }
     }
-    out.pieces
-        .push(crate::lathe::stem_levels(kind, at, len, radius, seed));
+    out.jobs.push(Job {
+        kind,
+        at,
+        len,
+        radius,
+        seed,
+    });
     out.formations.push(Formation {
         kind,
         at,

@@ -46,13 +46,18 @@
 #![forbid(unsafe_code)]
 
 pub mod basis;
+pub mod body_fit;
 pub mod body_shape;
 pub mod body_types;
 pub mod extremities;
 pub mod face;
 pub mod living;
+pub mod muscles;
 pub mod skin_veins;
 pub mod motion;
+pub mod inner_body;
+pub mod inner_rig;
+pub mod vessels;
 pub mod mover;
 pub mod outfit;
 pub mod person;
@@ -67,6 +72,10 @@ pub use face::{Expression, FaceMuscles};
 pub use foreplay_anatomy::pose::{PoseSpec, Side};
 pub use foreplay_motion::own::Style;
 pub use motion::Motion;
+pub use vessels::{Vessel, surface_veins, vessels as limb_vessels};
+pub use muscles::{Bulge, Flex, Load, MUSCLE_GROUPS, MuscleRig, MuscleState};
+pub use inner_rig::{InnerRig, fit_stance};
+pub use inner_body::{BodyScan, CREDIT as BODY_SCAN_CREDIT, Fibre, InnerBody, Part, Tissue, landmarks};
 pub use mover::{MotionLibrary, Mover};
 pub use outfit::{Hair, Legs, Outfit, Region, Sleeves};
 pub use person::{Person, PersonError, PersonMesh, PersonRecipe};

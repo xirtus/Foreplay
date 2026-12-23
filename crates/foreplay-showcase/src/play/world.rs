@@ -848,8 +848,25 @@ impl<'a> IslandWorld<'a> {
         self.st.roads.top(Vec2::new(x, z), h)
     }
 
+    /// `p` is in the air of the island's cave.
+    pub fn in_cave(&self, p: Vec3) -> bool {
+        self.cave(p).is_some()
+    }
+
+    /// Floor, clearance and way in when `p` is in the island's cave.
+    fn cave(&self, p: Vec3) -> Option<(f32, f32, Vec2)> {
+        // far from it, do not even cook it
+        if v2(p).distance_squared(self.lay.cave.at(24.0, 0.0)) > 45.0 * 45.0 {
+            return None;
+        }
+        crate::cave::IslandCave::get(self.lay).probe(self.lay, p)
+    }
+
     /// Floor of the dry room containing `p` (tunnel, hub, domes, ramp).
     fn room_floor(&self, p: Vec3) -> Option<f32> {
+        if let Some((f, _, _)) = self.cave(p) {
+            return Some(f);
+        }
         let mut best: Option<f32> = None;
         for &i in self.st.room_cells.at(v2(p)) {
             if let Some((f, clr, _)) = self.st.rooms[i as usize].probe(p) {
@@ -864,7 +881,7 @@ impl<'a> IslandWorld<'a> {
     /// Keep a body inside the rooms it is in: the room with the most
     /// clearance wins at junctions.
     fn room_push(&self, p: Vec3, r: f32) -> Option<Vec2> {
-        let mut best: Option<(f32, Vec2)> = None;
+        let mut best: Option<(f32, Vec2)> = self.cave(p).map(|(_, clear, inward)| (clear, inward));
         for &i in self.st.room_cells.at(v2(p)) {
             if let Some((_, clr, inward)) = self.st.rooms[i as usize].probe(p) {
                 if clr > -0.6 && best.is_none_or(|b| clr > b.0) {
@@ -1205,6 +1222,9 @@ impl WorldQuery for IslandWorld<'_> {
     }
 
     fn solid(&self, p: Vec3) -> bool {
+        if self.cave(p).is_some() {
+            return crate::cave::IslandCave::get(self.lay).grid.sample(p) < 0.05;
+        }
         if self.room_floor(p).is_some() {
             return self.push_out(p, 0.05) != Vec2::ZERO;
         }
@@ -1275,6 +1295,10 @@ impl WorldQuery for IslandWorld<'_> {
     }
 
     fn water_at(&self, p: Vec3, t: f32) -> Option<WaterSample> {
+        if self.cave(p).is_some() {
+            let level = crate::cave::IslandCave::get(self.lay).water(p)?;
+            return Some(WaterSample { height: level, normal: Vec3::Y, flow: Vec2::ZERO, breaking: 0.0 });
+        }
         if self.room_floor(p).is_some() {
             return None;
         }

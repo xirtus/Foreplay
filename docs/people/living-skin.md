@@ -49,14 +49,35 @@ Order each frame: pose, soft body (fat, muscle, breathing), then skin.
 `slide`, `wrinkles`, `flush`, `sweat`, `veins`, `goosebumps`: 1 is true to life, 0 is off, 2 is a
 stylised hero. `set_age` loosens the skin.
 
+## In the game
+The player of the island game (plugin `persona-people`) wears it: `Hero` builds a `GameSkin`
+(`foreplay-showcase/src/play/skin.rs`), feeds it what the avatar does (`skin::drive`) and the air, rain,
+night and water around them (`skin::outdoors`), and draws the result with material `mat::PERSON_SKIN`.
+
+![In the game](living-skin-game.jpg)
+![Face](living-skin-game-face.jpg)
+
+- `src/shaders/skin.wgsl` draws the same folds, goosebumps, beads and veins as `foreplay-skin`, per pixel, and
+  leaves out what is smaller than a pixel. The vertex format is full, so each vertex packs its skin into
+  nine 24-bit whole numbers (`Packed`). Folded triangles get corners of their own.
+- Sliding and folding run on a worker thread; a frame uses the newest finished skin.
+- `GameSkin::pace` (5) runs the body faster than the clock, because real people need minutes to sweat.
+- `GameSkin::controls` has the dials above. `GameSkin::in_step` waits for every frame, for films.
+- Everybody in town has the same skin and clean hems, but only the player's skin is alive.
+- Close stills: `cargo run --release -p foreplay-showcase --example skin_stills -- OUT knee:knee=100,at=tibia.L,yaw=90,tall=0.3`
+
 ## Costs
-About 10 ms a frame for one person on one CPU core of the build container (18,439 vertices), so use it
-for heroes, not crowds. `Vitals` alone costs almost nothing and suits everybody.
+Settling takes about 10 ms for one person on one CPU core of the build container (18,439 vertices), so use
+it for heroes, not crowds. `Vitals` alone costs almost nothing and suits everybody. In the game the main
+thread spends about 3 ms a frame on the player's skin mesh, half of it on normals as before. GPU time has
+not been measured on a real graphics card yet.
 
 ## Known gaps
-- The CPU studio (`persona_living_skin` example) draws all of it. The game's GPU skin shader takes only
-  pulse, sweat and blush so far (`PhysiologicalSkinState::from_vitals`).
 - Sweat beads stand still; they do not run down the skin yet.
-- `skin_veins` paths are drawn by hand; the anatomy work's vessels will replace them.
-- Breathing and shivering in the example films are simple stand-ins for the soft body.
+- Townspeople do not sweat or shiver yet.
+- The named veins come from `surface_veins`; the small branches between them are drawn by hand
+  (`skin_veins`).
+- Breathing and shivering in the example films are simple stand-ins for the soft body, and the game does
+  not move the chest yet.
 - Very deep bends cut the body mesh into itself (behind the knee), and skin cannot repair that.
+- A thin line shows where the real hands meet the wrists, and thumb nails are rough close up.

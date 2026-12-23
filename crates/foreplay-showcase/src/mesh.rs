@@ -74,6 +74,13 @@ pub mod mat {
     /// steps). uv: metres (u across, v along); colour = stone tint; aux = lime
     /// wash on the joints 0..1.
     pub const FLAG_WASHED: u32 = 29;
+    /// The cave (`cave.rs`, CaveForge look). uv = bed hardness, freshness;
+    /// colour = openness, calcite, wetness, dirt; aux = 0 rock, 1 dripstone,
+    /// 2 water; wind = baked lamp light; ao = share of the sky it sees.
+    pub const CAVE: u32 = 30;
+    /// People: living skin, clothes and scalp (`play/skin.rs`, skin.wgsl).
+    /// colour = skin or dye; every other field is packed, see `play::skin`.
+    pub const PERSON_SKIN: u32 = 31;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

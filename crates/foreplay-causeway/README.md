@@ -22,6 +22,11 @@ surface follows from how the road was built and what it went through.
 5. **Rain.** `Road::rain` fills the low places of the real heights; `Road::contact` tells a tyre
    height, slope, water depth, looseness and grip.
 
+A cut through a hill lays its rock open (`bank`): beds that run through the whole hill, split by
+joints, with the blocks that lost their hold fallen out. It is a volume meshed with RockForge's
+grid, so ledges, niches and overhangs are real shape. `Things::lay_open` cooks what is near the
+eye: about a minute for a stretch of road on 4 cores, some 3 million triangles, so bake it with the land, not in a frame.
+
 `lie::Lie` then lays the road into rolling land: climbs, dips, banked bends and hillsides. Nothing
 is ever flat; a test holds it to that.
 

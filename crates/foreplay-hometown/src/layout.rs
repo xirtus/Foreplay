@@ -272,7 +272,13 @@ fn plan_storey(b: &Brief, storey: u32, st: &mut Storey) {
         if c - a < 0.6 {
             continue;
         }
-        let part = if part.is_empty() { vec![(RoomKind::Storage, 1.0)] } else { part.to_vec() };
+        let mut part = if part.is_empty() { vec![(RoomKind::Storage, 1.0)] } else { part.to_vec() };
+        // nobody has a bathroom as large as a bedroom: it takes what it needs, another room the rest
+        const BATH: f64 = 2.3;
+        if b.usage == Usage::House && b.rooms.is_none() && part.len() == 1 && part[0].0 == RoomKind::Bathroom && c - a > BATH + 1.9 {
+            let spare = if storey > 0 && c - a > BATH + 2.5 { RoomKind::Bedroom } else { RoomKind::Laundry };
+            part = vec![(RoomKind::Bathroom, BATH), (spare, c - a - BATH)];
+        }
         for (k, xa, xb) in band(part, a, c) {
             add(k, n, xa, y1, xb, d);
             n += 1;

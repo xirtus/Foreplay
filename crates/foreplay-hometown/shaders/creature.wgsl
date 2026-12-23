@@ -16,7 +16,7 @@ struct Bone { a: vec4f, b: vec4f };     // w radius; b.w + 10 * hide
     return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
 }
 
-var<private> near_: array<u32, 24>;
+var<private> near_: array<u32, 64>;
 var<private> n_near: u32;
 
 fn radius_b(b: Bone) -> f32 { return b.b.w - 10.0 * floor(b.b.w * 0.1); }
@@ -35,9 +35,10 @@ fn field(p: vec3f) -> f32 {
         let d = cone(p, b);
         if (b.b.w >= 10.0) { hard = min(hard, d); }
         else {
-            // muscles run into each other
-            let h = max(0.55 - abs(hide - d), 0.0) / 0.55;
-            hide = min(hide, d) - h * h * 0.55 * 0.25;
+            // muscles run into each other, thin ones with a sharper crease
+            let soft = clamp(0.42 * max(b.a.w, radius_b(b)), 0.13, 0.5);
+            let h = max(soft - abs(hide - d), 0.0) / soft;
+            hide = min(hide, d) - h * h * soft * 0.25;
         }
     }
     return min(hide, hard);
@@ -95,7 +96,7 @@ fn walk(frag: vec2f) -> Hit {
     let end = -b + sqrt(q);
     // only bones this ray comes near
     n_near = 0u;
-    for (var i = 0u; i < u32(u.count.x) && n_near < 24u; i++) {
+    for (var i = 0u; i < u32(u.count.x) && n_near < 64u; i++) {
         let c = bones[i];
         let mid = (c.a.xyz + c.b.xyz) * 0.5;
         let r = length(c.b.xyz - c.a.xyz) * 0.5 + max(c.a.w, radius_b(c)) + 0.3;
