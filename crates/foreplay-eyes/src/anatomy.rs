@@ -33,6 +33,9 @@ pub struct EyeAnatomy {
     pub iris_bow: f32,
     /// Pupil radius (1.0 bright sun .. 4.0 dark).
     pub pupil_radius: f32,
+    /// Shape of the pupil: how far it reaches sideways and up, in pupil radii.
+    /// People have `[1, 1]`; a horse has a bar, a cat a slit.
+    pub pupil_shape: [f32; 2],
     /// Width of the soft limbal blend where the clear cornea meets the white.
     pub limbus_width: f32,
     /// Refractive index of the cornea.
@@ -51,6 +54,7 @@ impl Default for EyeAnatomy {
             iris_root_depth: 0.6,
             iris_bow: 0.35,
             pupil_radius: 1.65,
+            pupil_shape: [1.0, 1.0],
             limbus_width: 0.9,
             cornea_ior: 1.376,
             aqueous_ior: 1.336,
@@ -117,11 +121,24 @@ impl EyeAnatomy {
         self.limbus_radius * 0.985
     }
 
-    /// z of the iris surface (before the stroma relief) at radius `r`.
+    /// How far the pupil margin is from the middle in direction `th`.
     #[must_use]
-    pub fn iris_base_z(&self, r: f32) -> f32 {
+    pub fn pupil_edge(&self, th: f32) -> f32 {
+        let [x, y] = self.pupil_shape;
+        if x == y {
+            return self.pupil_radius * x;
+        }
+        // Rounder than a box, fuller than an ellipse.
+        let (c, s) = ((th.cos() / x).abs(), (th.sin() / y).abs());
+        self.pupil_radius / (c.powf(2.6) + s.powf(2.6)).powf(1.0 / 2.6)
+    }
+
+    /// z of the iris surface (before the stroma relief) at radius `r` in
+    /// direction `th`.
+    #[must_use]
+    pub fn iris_base_z(&self, r: f32, th: f32) -> f32 {
         let root = self.limbus_z() - self.iris_root_depth;
-        let s = ((r - self.pupil_radius) / (self.iris_radius() - self.pupil_radius)).clamp(0.0, 1.0);
+        let s = self.iris_rho(r, th).clamp(0.0, 1.0);
         root + self.iris_bow * (1.0 - s).powf(1.6)
     }
 
@@ -129,8 +146,9 @@ impl EyeAnatomy {
     /// Features are defined in this coordinate so dilation stretches the
     /// stroma radially instead of scaling it.
     #[must_use]
-    pub fn iris_rho(&self, r: f32) -> f32 {
-        (r - self.pupil_radius) / (self.iris_radius() - self.pupil_radius)
+    pub fn iris_rho(&self, r: f32, th: f32) -> f32 {
+        let edge = self.pupil_edge(th);
+        (r - edge) / (self.iris_radius() - edge)
     }
 
     /// Point on the outer shell in direction `dir` from the centre and its normal.
@@ -278,10 +296,11 @@ impl EyeAnatomy {
         let ri = self.iris_radius();
         for i in 0..=rings {
             let rho = i as f32 / rings as f32;
-            let r = self.pupil_radius + (ri - self.pupil_radius) * rho;
             for j in 0..=segments {
                 let th = j as f32 / segments as f32 * std::f32::consts::TAU;
-                let z = self.iris_base_z(r) + height(rho, th);
+                let edge = self.pupil_edge(th);
+                let r = edge + (ri - edge) * rho;
+                let z = self.iris_base_z(r, th) + height(rho, th);
                 m.positions.push(Vec3::new(r * th.cos(), r * th.sin(), z));
                 m.uvs.push([j as f32 / segments as f32, rho]);
             }
@@ -325,7 +344,7 @@ mod tests {
         let bulge = a.apex_z() - a.globe_radius;
         assert!((0.9..1.6).contains(&bulge), "{bulge}");
         // Anterior chamber: apex to pupil margin ~3 mm.
-        let acd = a.apex_z() - a.iris_base_z(a.pupil_radius);
+        let acd = a.apex_z() - a.iris_base_z(a.pupil_radius, 0.0);
         assert!((2.6..3.6).contains(&acd), "{acd}");
     }
 

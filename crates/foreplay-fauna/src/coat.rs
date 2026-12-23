@@ -170,7 +170,7 @@ impl Skin {
                 smooth(-0.55, -0.85, up + w * 5.0) * smooth(0.0, 0.06, t),
             );
             // A pale ring, open in front, and the dark rim of the lid.
-            let to = vec3(q.x.abs(), q.y, q.z) - vec3(0.0400, 1.291, 0.724);
+            let to = vec3(q.x.abs(), q.y, q.z) - vec3(0.0360, 1.291, 0.724);
             let d = to.length();
             let back = smooth(0.012, -0.004, to.z + to.y * 0.5);
             blend(
@@ -179,13 +179,6 @@ impl Skin {
                 smooth(0.031, 0.024, d + w * 0.4) * (0.25 + 0.55 * back),
             );
             blend(&mut c, dark, smooth(0.0235, 0.0205, d));
-            if d < 0.0205 {
-                return Spot {
-                    colour: dark,
-                    hair: 0.0,
-                    rough: 0.3,
-                };
-            }
             // The tear line that runs down from its corner.
             let line = (to.y + to.z * 0.75).abs();
             blend(

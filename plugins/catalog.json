@@ -800,7 +800,7 @@
     "id": "fauna",
     "name": "Fauna: animals grown from measurements",
     "category": "character",
-    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, looks about, and shows alarm with ears and tail. White-tailed deer, and riding horses in five colours that also canter, with mane and tail that stream.",
+    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, looks about, and shows alarm with ears and tail. Under the skin are a skeleton and 41 named muscles a side that thicken and tense as it moves, by Genny's rules, and it looks at you with our own eyes. White-tailed deer, and riding horses in five colours that also canter, with mane and tail that stream.",
     "status": "experimental",
     "crate": "foreplay-fauna",
     "paths": [
@@ -811,7 +811,9 @@
       "Body",
       "Walker",
       "Intent",
-      "Paint"
+      "Paint",
+      "Muscle",
+      "Eyeball"
     ],
     "used_by": [],
     "controls": {},
@@ -1569,6 +1571,39 @@
     "formerly": [
       "continuum"
     ]
+  },
+  {
+    "id": "isla",
+    "name": "Isla: the shared island with its valley city",
+    "category": "world",
+    "summary": "One tropical island for every game, about 7 km across, grown by TerrainForge: a cordillera, a green valley with nine districts, farms, forest, rivers and beaches, joined by a motorway, a shore road, a mountain road, rough dirt roads and thousands of bike, animal and climbing paths. Districts say which building sets belong in them and how many people live there.",
+    "status": "experimental",
+    "crate": "foreplay-isla",
+    "paths": [
+      "crates/foreplay-isla"
+    ],
+    "entry": [
+      "Isla::grow",
+      "IslaSpec",
+      "District",
+      "DISTRICTS",
+      "Quarter"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "terrain",
+      "city",
+      "world"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-isla/README.md"
+    ],
+    "repo": "",
+    "notes": "Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
   },
   {
     "id": "island-renderer",
