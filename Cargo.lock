@@ -2494,6 +2494,7 @@ dependencies = [
  "foreplay-terrain",
  "foreplay-tessera-scatter",
  "foreplay-tryst",
+ "foreplay-wetness",
  "gltf",
  "image",
  "pollster",

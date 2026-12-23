@@ -30,7 +30,7 @@ const STEP: f32 = 1.0 / 30.0;
 const DROPS: u32 = 24_576;
 const MIST: u32 = 12_288;
 const DROPS_OPACITY: f32 = 0.55;
-const MIST_OPACITY: f32 = 0.02;
+const MIST_OPACITY: f32 = 0.012;
 
 /// One kind of particle in the falls.
 struct Stream {

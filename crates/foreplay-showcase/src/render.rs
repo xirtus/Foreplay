@@ -619,7 +619,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
             return format!(
                 "{common}\n{cas}\n{}\n{}\n{}\n{gf}\n{motion}\n{}\n{}",
                 foreplay_quarry::ROCK_LOOK_WGSL,
-                foreplay_caves::CAVE_LOOK_WGSL,
+                foreplay_caves::CAVE_LOOK_WGSL.to_owned() + foreplay_wetness::WET_LOOK_WGSL,
                 src("scene.wgsl", concat!(include_str!("shaders/scene.wgsl"), "\n", include_str!("shaders/skin.wgsl"))),
                 src("grass.wgsl", include_str!("shaders/grass.wgsl")),
                 src("visbuf.wgsl", include_str!("shaders/visbuf.wgsl"))
@@ -1166,7 +1166,7 @@ impl Renderer {
             for i in 0..nx {
                 let (gi, gj) = (i * step, j * step);
                 let w = lay.height.world(gi, gj);
-                tv.push([w.x, lay.height.data[lay.height.idx(gi, gj)], w.y]);
+                tv.push([w.x, lay.cascade.drawn_ground(w.x, w.y, &|x, z| lay.h(x, z)), w.y]);
             }
         }
         let caves = crate::cave::IslandCave::all(lay);
@@ -2073,7 +2073,8 @@ impl Renderer {
 
         let t_cull = tp.elapsed();
         // live play skips the (per-view warmed) FluidFlux falls when they are far away
-        let falls_near = !live || Vec2::new(view.eye.x - this.pool_center.x, view.eye.z - this.pool_center.z).length() < FALLS_LIVE_RADIUS;
+        // FALLS_DRY leaves the water out, to look at the rock behind it
+        let falls_near = (!live || Vec2::new(view.eye.x - this.pool_center.x, view.eye.z - this.pool_center.z).length() < FALLS_LIVE_RADIUS) && std::env::var_os("FALLS_DRY").is_none();
         let new_falls = this.tryst_spray.as_ref().filter(|_| falls_near && this.graphics.falls != crate::settings::Falls::Gemini);
         let falls_frame = this.falls_fx.as_ref().filter(|_| falls_near && new_falls.is_none()).map(|fx| {
             let t0 = std::time::Instant::now();
