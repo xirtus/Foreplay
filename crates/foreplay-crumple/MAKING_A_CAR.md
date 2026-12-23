@@ -75,6 +75,23 @@ back) gets a line in `odd` in `src/live/doors.rs`. A frame under a panel is call
 - Clippy refuses 3.14, 0.318 and other near-constants in tables.
 - Chrome on everything looks like a toy. Paint, rubber and matte black do most of the work; tyres are matte.
 
+## How it comes apart
+
+`Strip::of(&CAR)` works out by itself how a car is taken apart: from the part names, what welds and
+bolts them, and what stands in the way. Help it like this:
+
+- Use the names a mechanic would, the thing last: `front bumper cover`, `lower arm ~`, `front door glass ~`.
+  Numbers go after the thing: `crossmember 2`.
+- Make each part one that is sold on its own: cover, foam, beam and bracket, not one `bumper`.
+- Say truthfully what holds it: `bolt` for real bolts and hinges, `weld` for spot welds, `rides` for what is
+  clipped or screwed onto another part.
+- Read the result with `crumple book --car NAME`. A part that comes off at a silly moment needs its words in
+  `USUAL` in `src/strip/rules.rs`, or a line in `its_own` when only this car does it so.
+- `cargo test --release -p foreplay-crumple --test strip` takes every car apart and puts it back.
+
+A second, closer drawing of a car goes beside the first: `NAME_v2.rs`, called `NAME-v2`. It uses the lines of
+the first in `strip/rules.rs` and `live/doors.rs` until it has its own.
+
 ## On two wheels
 
 - One file in `cycles/` and its name in `shed!`. `cycles/kit.rs` has tyres, laced wheels, chains, discs,

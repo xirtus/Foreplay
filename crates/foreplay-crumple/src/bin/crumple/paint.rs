@@ -35,6 +35,9 @@ pub fn look(f: F, trim: &Trim) -> Look {
         F::Cloth => Look { cover: Cover::Canvas, ..m([0.03, 0.03, 0.032], 0.0, 0.95) },
         F::Lining => m([0.42, 0.40, 0.36], 0.0, 0.95),
         F::Dial => m([0.02; 3], 0.0, 0.3),
+        F::Carbon => Look { coat: 1.0, coat_rough: 0.04, weave: 0.0022, ..m([0.020, 0.0205, 0.022], 0.25, 0.36) },
+        F::Gold => m([0.80, 0.52, 0.17], 1.0, 0.20),
+        F::Titanium => m([0.46, 0.40, 0.34], 1.0, 0.28),
     }
 }
 

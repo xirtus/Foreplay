@@ -120,6 +120,8 @@ fn plan(@builtin(global_invocation_id) id: vec3u) {
         want = atomicLoad(&bricks[brick_id(vec3u(o))].has) != 0u;
     }
     let was = bricks[i].on & 1u;
+    // the box has moved: nothing that was in it counts any more
+    if ((g.more.w & 4u) != 0u) { want = false; atomicStore(&bricks[i].has, 0u); }
     bricks[i].sources = mask;
     bricks[i].on = select(0u, 1u, want) | (was << 1u);
     let many = m.x * m.y * m.z;
@@ -298,7 +300,7 @@ fn sharpen(@builtin(workgroup_id) w: vec3u, @builtin(local_invocation_id) l: vec
     // heated gas takes more room, cooling gas less
     var swell = (m.x + T0 - before) / (max(dt, 1e-5) * (m.x + T0));
 
-    if (g.more.w > 1u) {
+    if ((g.more.w & 2u) != 0u) {
         let f = brought(c);
         m += vec4f(f.gas.y, f.gas.z, f.gas.w, f.gas.x);
         if (f.vel.w > 1e-7) {

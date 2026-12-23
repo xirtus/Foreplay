@@ -51,10 +51,16 @@ pub enum Finish {
     Lining,
     Black,
     Dial,
+    /// Woven carbon under clear lacquer.
+    Carbon,
+    /// The hard gold-coloured coat on racing fork tubes, chains and callipers.
+    Gold,
+    /// Bare exhaust metal, tanned by the heat.
+    Titanium,
 }
 
 impl Finish {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 34] = [
         Self::Paint,
         Self::Second,
         Self::Under,
@@ -86,6 +92,9 @@ impl Finish {
         Self::Lining,
         Self::Black,
         Self::Dial,
+        Self::Carbon,
+        Self::Gold,
+        Self::Titanium,
     ];
 }
 
@@ -337,7 +346,7 @@ impl Bench {
         let sides: &[bool] = if name.contains('~') { &[true, false] } else { &[true] };
         for &left in sides {
             let mesh = if left { mesh.clone() } else { mesh.mirrored() };
-            let cage = (finish == Finish::Tyre).then(|| ring_for(&mesh));
+            let cage = (finish == Finish::Tyre || name.ends_with(" tyre")).then(|| ring_for(&mesh));
             self.parts.push(Piece { name: sided(name, left), mesh, finish, sheet: mm * 1e-3, mass, stage: self.stage, role: role(left), cage });
         }
     }

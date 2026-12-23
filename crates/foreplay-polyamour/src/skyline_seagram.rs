@@ -112,6 +112,7 @@ pub fn curtain_wall(
         let w = fr.len / count as f64;
         for f in f0..f1 {
             let (y0, y1) = (levels[f], levels[f + 1]);
+            m.storey = f as u16;
             // Muntz-metal spandrel over the slab edge and the sill
             m.tint = 2.0;
             kit.slab_in(m, &fr, [0.0, fr.len], [y0 - 0.12, y0 + 0.72], [-0.12, -0.04], Stuff::Bronze);
@@ -122,19 +123,36 @@ pub fn curtain_wall(
                 panes += 1;
             }
         }
-        // the bronze I-beams, top to bottom
+        // the bronze I-beams, one length a storey, fixed at each slab edge
         m.tint = 1.0;
         for i in 0..count {
             let u = w * i as f64;
             let heavy = i % per_column == 0;
             let (web, depth) = if heavy { (0.05, 0.24) } else { (0.03, 0.15) };
-            kit.slab_in(m, &fr, [u - web * 0.5, u + web * 0.5], [y_bot - 0.12, y_top], [-0.04, depth - 0.04], Stuff::Bronze);
-            kit.slab_in(m, &fr, [u - 0.057, u + 0.057], [y_bot - 0.12, y_top], [depth - 0.06, depth - 0.04], Stuff::Bronze);
+            for f in f0..f1 {
+                m.storey = f as u16;
+                let ya = if f == f0 { y_bot } else { levels[f] } - 0.12;
+                let yb = if f + 1 == f1 { y_top } else { levels[f + 1] - 0.12 };
+                kit.slab_in(m, &fr, [u - web * 0.5, u + web * 0.5], [ya, yb], [-0.04, depth - 0.04], Stuff::Bronze);
+                kit.slab_in(m, &fr, [u - 0.057, u + 0.057], [ya, yb], [depth - 0.06, depth - 0.04], Stuff::Bronze);
+            }
             mullions += 1;
         }
     }
     m.tint = t0;
     (panes, mullions)
+}
+
+/// The granite ground storey of the low blocks: a wall round the outline on a plinth that
+/// meets the falling ground, both hung on the frame.
+fn granite_base(m: &mut BuildingModel, kit: &mut Kit, outline: &[DVec2], top: f64) {
+    let n = outline.len();
+    m.tint = 1.0;
+    for e in 0..n {
+        let fr = EdgeFrame::new(outline[e], outline[(e + 1) % n]);
+        kit.slab_in(m, &fr, [0.0, fr.len], [-3.2, top], [-0.4, 0.0], Stuff::Granite);
+    }
+    m.tint = 0.0;
 }
 
 pub fn seagram(s: &SeagramSpec) -> Result<(BuildingModel, SeagramFacts), SkylineError> {
@@ -156,11 +174,24 @@ pub fn seagram(s: &SeagramSpec) -> Result<(BuildingModel, SeagramFacts), Skyline
     if s.setback + s.slab_deep >= s.lot_deep || s.slab_long > s.lot_park {
         return Err(SkylineError::TooSmall("lot"));
     }
-    let mut m = BuildingModel {
-        bears: true,
-        ..Default::default()
-    };
+    // the frame bears; skin, plaza and ornament do not
+    let mut m = BuildingModel::default();
     let mut kit = Kit::default();
+    // steel frame on the published 27 ft 9 in column lines, concrete floors and a concrete core
+    // round the lifts (estimated: three bays by one in the middle of the slab)
+    let frame = Frame {
+        column: Stuff::Steel,
+        beam: Stuff::Steel,
+        slab: Stuff::Concrete,
+        core: Stuff::Concrete,
+        core_bears: true,
+        grid: DVec2::splat(s.column_bay),
+        origin: DVec2::new(s.setback, -s.slab_long * 0.5),
+        core_share: DVec2::new(0.35, 0.6),
+        column_min: 0.35,
+        column_max: 0.8,
+        slab_thick: 0.25,
+    };
     let module = s.column_bay / s.windows_per_bay as f64;
     // storeys: lobby, offices, then a triple-height mechanical storey
     let mech = 3.0 * 3.9;
@@ -341,30 +372,36 @@ pub fn seagram(s: &SeagramSpec) -> Result<(BuildingModel, SeagramFacts), Skyline
             kit.slab_in(&mut m, &fr, [u - 0.03, u + 0.03], [y0, y1], [-0.04, 0.11], Stuff::Bronze);
         }
     }
-    // floors and a dark core behind the glass, so nothing shows through
+    // the frame inside: columns, beams, floors one a bay, the core
     m.tint = 0.0;
-    let inner = grow(&slab, -0.25);
-    for f in 1..=top_office {
-        m.once(floor_plate(&inner, lv[f] - 0.12, lv[f] + 0.05, 0.0), Stuff::Concrete);
+    let tower = [Tier {
+        outline: slab.clone(),
+        floors: [0, lv.len() - 1],
+    }];
+    for f in 0..lv.len() - 1 {
+        note_storey(&mut m, f, &slab, lv[f], lv[f + 1] - lv[f]);
     }
-    m.once(floor_plate(&inner, s.height - 0.3, s.height, 0.0), Stuff::Concrete);
-    m.once(
-        floor_plate(&grow(&slab, -9.0), s.lobby, s.height - 0.3, 0.0),
-        Stuff::Dark,
-    );
+    lay_frame(&mut m, &mut kit, &frame, &tower, 0, &lv);
 
     // ---- the spine: serpentine marble between the mullions, full height, on the east end
     let spine = rect(
         DVec2::new(x1 + 1.6, 0.0),
         DVec2::new(1.6, s.column_bay * 0.5),
     );
-    m.tint = 3.0;
-    m.once(floor_plate(&spine, 0.0, s.height, 0.0), Stuff::Marble);
-    m.tint = 1.0;
+    // in slabs of marble a storey high, set on each floor
     let fr = EdgeFrame::new(spine[1], spine[2]);
-    for i in 0..=s.windows_per_bay {
-        let u = fr.len * i as f64 / s.windows_per_bay as f64;
-        kit.slab_in(&mut m, &fr, [u - 0.03, u + 0.03], [lv[1], s.height], [-0.04, 0.12], Stuff::Bronze);
+    for f in 0..lv.len() - 1 {
+        m.storey = f as u16;
+        m.tint = 3.0;
+        m.once(floor_plate(&spine, lv[f], lv[f + 1], 0.0), Stuff::Marble);
+        if f == 0 {
+            continue;
+        }
+        m.tint = 1.0;
+        for i in 0..=s.windows_per_bay {
+            let u = fr.len * i as f64 / s.windows_per_bay as f64;
+            kit.slab_in(&mut m, &fr, [u - 0.03, u + 0.03], [lv[f], lv[f + 1]], [-0.04, 0.12], Stuff::Bronze);
+        }
     }
 
     // ---- the bustle (ten storeys) and the low wings to the east, faced the same way
@@ -380,9 +417,21 @@ pub fn seagram(s: &SeagramSpec) -> Result<(BuildingModel, SeagramFacts), Skyline
         .collect();
     let (p2, m2) = curtain_wall(&mut m, &mut kit, &bustle, &lv_low, 1, 10, module, s.windows_per_bay, Stuff::Glass, 7.0);
     m.tint = 0.0;
-    m.once(floor_plate(&bustle, -3.2, lv_low[1], 0.0), Stuff::Granite);
-    m.once(floor_plate(&grow(&bustle, -0.3), lv_low[10] - 0.3, lv_low[10], 0.0), Stuff::Concrete);
-    m.once(floor_plate(&grow(&bustle, -6.0), lv_low[1], lv_low[10] - 0.3, 0.0), Stuff::Dark);
+    m.storey = 0;
+    granite_base(&mut m, &mut kit, &bustle, lv_low[1]);
+    let low = Frame {
+        core_share: DVec2::new(0.3, 0.3),
+        column_max: 0.5,
+        ..frame
+    };
+    let tb = [Tier {
+        outline: bustle.clone(),
+        floors: [0, 10],
+    }];
+    for f in 0..10 {
+        note_storey(&mut m, f, &bustle, lv_low[f], lv_low[f + 1] - lv_low[f]);
+    }
+    lay_frame(&mut m, &mut kit, &low, &tb, 0, &lv_low);
     let mut panes = panes + p2;
     let mut mullions = mullions + m2;
     for side in [-1.0, 1.0] {
@@ -397,10 +446,14 @@ pub fn seagram(s: &SeagramSpec) -> Result<(BuildingModel, SeagramFacts), Skyline
         panes += p3;
         mullions += m3;
         m.tint = 1.0;
-        m.once(floor_plate(&wing, -3.2, lv_low[1], 0.0), Stuff::Granite);
+        m.storey = 0;
+        granite_base(&mut m, &mut kit, &wing, lv_low[1]);
         m.tint = 0.0;
-        m.once(floor_plate(&grow(&wing, -0.3), lv_low[4] - 0.3, lv_low[4], 0.0), Stuff::Concrete);
-        m.once(floor_plate(&grow(&wing, -4.0), lv_low[1], lv_low[4] - 0.3, 0.0), Stuff::Dark);
+        let tw = [Tier {
+            outline: wing.clone(),
+            floors: [0, 4],
+        }];
+        lay_frame(&mut m, &mut kit, &low, &tw, 0, &lv_low);
     }
 
     let (lo, hi) = m.bounds().unwrap_or_default();
@@ -438,7 +491,12 @@ mod tests {
         for p in &f.pools {
             assert!((p.x / (70.0 * FT) - 1.0).abs() < 0.02 && (p.y / (46.0 * FT) - 1.0).abs() < 0.02);
         }
-        assert!(m.pieces.len() <= 40_000, "{} pieces", m.pieces.len());
+        // demolish-anything: up to 60,000 pieces, 20,000 bearing; the frame bears, the skin hangs
+        let bearing = m.pieces.iter().filter(|p| p.bears).count();
+        assert!(m.pieces.len() <= 60_000, "{} pieces", m.pieces.len());
+        assert!(bearing <= 20_000 && bearing > 3_000, "{bearing} bearing");
+        assert!(m.pieces.iter().all(|p| (p.storey as usize) < m.storeys.len()));
+        assert!(m.boxes().iter().all(|b| !b.bears || matches!(b.stuff, Stuff::Steel | Stuff::Concrete)));
         let (lo, hi) = m.bounds().unwrap();
         assert!(((hi.x - lo.x) / (295.0 * FT) - 1.0).abs() < 0.03, "{lo} {hi}");
         // five windows to every 27.75 ft bay
@@ -472,3 +530,4 @@ mod tests {
         );
     }
 }
+

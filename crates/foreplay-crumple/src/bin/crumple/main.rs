@@ -4,10 +4,11 @@
 //! ```text
 //! crumple still SKY.hdr OUT.png [--car NAME] [--without PART,PART] [--open 1] [--gear 0..1] [--expose TIMES] [--eye x,y,z --at x,y,z --fov DEG]
 //! crumple parts [--car NAME]
+//! crumple book [--car NAME]                             the parts book, in the order the car comes apart
 //! crumple crash [--speed M/S] [--deck FILE.key --weigh KG]      numbers only
 //! crumple live [SKY.hdr OUT.png] [--car NAME] [--velocity x,y,z --normal x,y,z]    the light version, for playing
 //! crumple live SKY.hdr OUT.png --open all|NAME,NAME [--far 0..1] [--until 0]        with its doors open
-//! crumple film SKY.hdr OUTDIR [--shots assembly,wall,rear,side,roll] [--every N]
+//! crumple film SKY.hdr OUTDIR [--shots assembly,wall,rear,side,roll,apart] [--every N]
 //! ```
 
 mod desk;
@@ -18,6 +19,7 @@ use bevy_math::{Quat, Vec3};
 use desk::{Args, car, picture, size, sky, stage};
 use foreplay_crumple::live::{Face, Pattern, STEP, Whose, Wreck};
 use foreplay_crumple::rig::Rig;
+use foreplay_crumple::strip::Strip;
 use foreplay_crumple::tailor::opened;
 use foreplay_crumple::trace::{Camera, Scene};
 use foreplay_crumple::{deck, lab};
@@ -152,6 +154,18 @@ fn live(a: &Args) -> Result<(), Box<dyn Error>> {
     picture(&scene, &sky(&sky_file, a.number("--turn", 0.0)?, a.number("--expose", 1.0)?)?, &cam, size(a)?, a.number("--samples", 24.0)? as u32, Path::new(a.word(1)?))
 }
 
+/// Every part in the order it comes off: number, name, what holds it and what it takes.
+fn book(a: &Args) -> Result<(), Box<dyn Error>> {
+    let s = Strip::of(&car(a)?);
+    for (n, &i) in s.order.iter().enumerate() {
+        let c = &s.cards[i as usize];
+        let held: Vec<String> = s.undo(i).into_iter().map(|(h, k)| format!("{k} x {}", h.tool())).collect();
+        println!("{:4}  {:10} {:42} {:6.1} kg  {:20} {}", n + 1, c.number, c.label, c.kg, Strip::page(c.page), held.join(", "));
+    }
+    println!("{} parts, {} bolts, clips and welds", s.cards.len(), s.fasteners.len());
+    Ok(())
+}
+
 /// What the car is made of, one line a part.
 fn parts(a: &Args) -> Result<(), Box<dyn Error>> {
     let (mut kg, mut n) = (0.0, 0);
@@ -169,16 +183,17 @@ fn parts(a: &Args) -> Result<(), Box<dyn Error>> {
 fn main() -> Result<(), Box<dyn Error>> {
     let mut a: Vec<String> = std::env::args().skip(1).collect();
     if a.is_empty() {
-        return Err("say still, parts, crash, live or film".into());
+        return Err("say still, parts, book, crash, live or film".into());
     }
     let what = a.remove(0);
     let a = Args(a);
     match what.as_str() {
         "still" => still(&a),
         "parts" => parts(&a),
+        "book" => book(&a),
         "crash" => crash(&a),
         "live" => live(&a),
         "film" => film::film(&a),
-        w => Err(format!("{w}? say still, parts, crash, live or film").into()),
+        w => Err(format!("{w}? say still, parts, book, crash, live or film").into()),
     }
 }

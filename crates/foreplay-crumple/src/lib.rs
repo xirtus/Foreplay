@@ -2,6 +2,7 @@
 //! Vehicles made of their real parts.
 
 #![allow(clippy::needless_range_loop)] // corners of triangles read best by number
+#![allow(clippy::approx_constant)] // a place 3.14 m behind the nose is not pi
 
 pub mod coarse;
 pub mod cycles;
@@ -19,6 +20,7 @@ pub(crate) mod saloon;
 pub mod shape;
 pub mod solver;
 pub mod stitch;
+pub mod strip;
 pub(crate) mod running;
 pub mod tailor;
 pub mod trace;
@@ -72,6 +74,7 @@ garage! {
     buckram
     gauze
     damask
+    damask_v2
     denim
     gingham
     paisley
