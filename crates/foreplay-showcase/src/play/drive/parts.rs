@@ -291,6 +291,7 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
         Finish::Glass | Finish::Pane => clear([0.02, 0.03, 0.028], 0.22),
         Finish::Smoked => clear([0.012, 0.014, 0.014], 0.72),
         Finish::LampGlass => clear([0.5, 0.52, 0.53], 0.10),
+        Finish::Fluted => clear([0.5, 0.52, 0.53], 0.22),
         Finish::RedLens => clear([0.42, 0.008, 0.006], 0.80),
         Finish::AmberLens => clear([0.60, 0.17, 0.01], 0.75),
         Finish::BlueLens => clear([0.03, 0.10, 0.62], 0.75),
@@ -320,7 +321,7 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
 }
 
 fn see_through(f: Finish) -> bool {
-    matches!(f, Finish::Glass | Finish::Pane | Finish::Smoked | Finish::LampGlass | Finish::RedLens | Finish::AmberLens | Finish::BlueLens)
+    matches!(f, Finish::Glass | Finish::Pane | Finish::Smoked | Finish::LampGlass | Finish::Fluted | Finish::RedLens | Finish::AmberLens | Finish::BlueLens)
 }
 
 /// What can be drawn in one go: everything solid, and everything one can see through.

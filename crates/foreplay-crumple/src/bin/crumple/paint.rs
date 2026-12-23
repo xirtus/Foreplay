@@ -23,9 +23,10 @@ pub fn look(f: F, trim: &Trim) -> Look {
         F::Copper => m([0.80, 0.42, 0.26], 1.0, 0.16),
         F::Alloy => m([0.75, 0.75, 0.76], 1.0, 0.25),
         F::Glass | F::Pane | F::LampGlass => Look { base: Vec3::new(0.93, 0.97, 0.95), rough: 0.02, clear: 1.0, ..Look::default() },
+        F::Fluted => Look { base: Vec3::new(0.93, 0.97, 0.95), rough: 0.02, clear: 1.0, cover: Cover::Flutes, ..Look::default() },
         F::Smoked => Look { base: Vec3::new(0.16, 0.17, 0.17), rough: 0.02, clear: 1.0, ..Look::default() },
-        F::RedLens => Look { base: Vec3::new(0.80, 0.035, 0.03), rough: 0.02, clear: 1.0, ..Look::default() },
-        F::AmberLens => Look { base: Vec3::new(0.92, 0.42, 0.05), rough: 0.02, clear: 1.0, ..Look::default() },
+        F::RedLens => Look { base: Vec3::new(0.80, 0.035, 0.03), rough: 0.02, clear: 1.0, cover: Cover::Pillows, ..Look::default() },
+        F::AmberLens => Look { base: Vec3::new(0.92, 0.42, 0.05), rough: 0.02, clear: 1.0, cover: Cover::Pillows, ..Look::default() },
         F::BlueLens => Look { base: Vec3::new(0.04, 0.14, 0.90), rough: 0.02, clear: 1.0, ..Look::default() },
         F::Tape => m([0.27, 0.010, 0.018], 0.0, 0.22),
         F::Red => m([0.5, 0.01, 0.01], 0.0, 0.05),
@@ -71,6 +72,14 @@ fn covering(name: &str, finish: F, k: Look) -> Look {
     }
     if finish == F::Carpet && ["dash", "door casing", "steering", "horn", "handle", "vinyl"].iter().any(|w| name.contains(w)) {
         return Look { cover: Cover::Leather, rough: 0.55, ..k };
+    }
+    // solid coloured lamps are clear plastic over moulded prisms
+    if matches!(finish, F::Red | F::Amber) && ["lamp", "marker", "reflector", "signal", "lens", "light"].iter().any(|w| name.contains(w)) {
+        let base = if finish == F::Red { Vec3::new(0.62, 0.018, 0.012) } else { Vec3::new(0.90, 0.33, 0.02) };
+        return Look { cover: Cover::Prisms, base, metal: 1.0, rough: 0.24, ..k };
+    }
+    if finish == F::White && ["reversing lamp", "turn lamp", "turn signal", "fog lamp ~"].iter().any(|w| name.contains(w)) {
+        return Look { cover: Cover::Prisms, base: Vec3::splat(0.86), metal: 1.0, rough: 0.24, dust: 0.0, ..k };
     }
     // dials are lit from behind
     if name.starts_with("dial ") && matches!(finish, F::White | F::Red | F::Amber) {

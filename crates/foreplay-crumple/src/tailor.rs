@@ -517,7 +517,7 @@ pub(crate) fn round_lamp(b: &mut Bench, name: &str, p: Vec3, d: Vec3, r: f32, ri
         let (s, c) = (t * TAU).sin_cos();
         let k = r * 0.97 * a;
         p + q * Vec3::new(0.012 * (1.0 - a * a) - 0.0012 * ((k * c * 420.0).sin() * 0.5 + 0.5) * ease(1.0, 0.9, a), k * c, k * s)
-    }), Finish::LampGlass, 0.5, on);
+    }), Finish::Fluted, 0.5, on);
     b.rides(&format!("{name} ring ~"), turned(p - d * 0.006, d, &[[0.0, r * 1.09], [0.008, r * 1.08], [0.012, r * 1.02], [0.009, r * 0.965], [0.0, r * 0.955]], 72), ring, 0.2, on);
 }
 

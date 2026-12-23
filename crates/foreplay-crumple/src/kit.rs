@@ -37,6 +37,8 @@ pub enum Finish {
     /// As dark as the panes behind the front doors of a family wagon.
     Smoked,
     LampGlass,
+    /// Lamp glass pressed with upright ribs, as on old headlamps.
+    Fluted,
     Mirror,
     Red,
     Amber,
@@ -79,7 +81,7 @@ pub enum Finish {
 }
 
 impl Finish {
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 46] = [
         Self::Paint,
         Self::Second,
         Self::Third,
@@ -98,6 +100,7 @@ impl Finish {
         Self::Pane,
         Self::Smoked,
         Self::LampGlass,
+        Self::Fluted,
         Self::Mirror,
         Self::Red,
         Self::Amber,

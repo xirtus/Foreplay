@@ -59,7 +59,7 @@ fn coat(f: K, car: &Car, paint: Option<Vec3>) -> Coat {
         K::Carbon => c(F::Lacquer, 0.022, 0.022, 0.024),
         K::BlueLens => c(F::Enamel, 0.015, 0.06, 0.42),
         K::Under => c(F::Grimy, 0.03, 0.03, 0.03),
-        K::Glass | K::Pane | K::LampGlass => c(F::Glass, 0.86, 0.91, 0.89),
+        K::Glass | K::Pane | K::LampGlass | K::Fluted => c(F::Glass, 0.86, 0.91, 0.89),
         K::Red | K::RedLens | K::Tape => c(F::Enamel, 0.36, 0.012, 0.010),
         K::Amber | K::AmberLens => c(F::Enamel, 0.62, 0.20, 0.015),
         K::White | K::Dial => c(F::Moulded, 0.72, 0.71, 0.68),

@@ -238,21 +238,38 @@ fn face(b: &mut Bench, k: &Cut, nose: &Mesh, all: &Mesh) {
     b.bolt("lamp motor ~", "front wing ~", FORM.top(0.350, 0.520, -0.02), 3.0);
 }
 
-fn back(b: &mut Bench, k: &Cut, tail: &Mesh, all: &Mesh) {
+fn back(b: &mut Bench, tail: &Mesh) {
     b.stage = 5;
     let lamp = |p: Vec3| { let q = r(p); square(q.y, q.z, [0.420, 0.580], [0.760, 0.698], 0.010).max(3.8 - q.x) };
     let mesh = |p: Vec3| { let q = r(p); square(q.y, q.z, [-0.280, 0.455], [0.280, 0.532], 0.012).max(3.7 - q.x) };
     b.sheet("tail panel", fold(tail.drop(lamp).drop(mesh), 0.002, 0.012).both(), Finish::Paint, 0.9, 7.0, &mild());
     b.stage = 8;
-    let pan = tail.keep(lamp);
+    let pan = tail.clone().refine(0.030).keep(lamp).refine(0.006);
     b.sheet("tail lamp housing ~", pan.clone().offset(-0.024).hem(0.002, 0.003, |_| true), Finish::Black, 1.5, 0.8, &plastic());
-    let lens = |y0: f32, y1: f32, z0: f32, z1: f32| pan.keep(|p| square(r(p).y, p.y, [y0, z0], [y1, z1], 0.006)).map(|p| p + Vec3::Z * 0.0014 * ((p.y * 480.0).sin() * 0.5 + 0.5)).offset(-0.004).hem(0.002, 0.014, |_| true);
+    let lens = |y0: f32, y1: f32, z0: f32, z1: f32| pan.keep(|p| square(r(p).y, p.y, [y0, z0], [y1, z1], 0.006)).offset(-0.004).hem(0.002, 0.014, |_| true);
     b.rides("tail lamp ~", lens(0.428, 0.752, 0.641, 0.690), Finish::Red, 0.4, "tail lamp housing ~");
     b.rides("tail turn lamp ~", lens(0.545, 0.752, 0.588, 0.637), Finish::Amber, 0.2, "tail lamp housing ~");
     b.rides("reversing lamp ~", lens(0.428, 0.540, 0.588, 0.637), Finish::White, 0.1, "tail lamp housing ~");
     b.rides("tail lamp frame ~", bead(&rim_of(&pan.offset(0.001), 240), 0.0040, 0.0040, true), Finish::Chrome, 0.2, "tail panel");
     b.rides("tail grille", tail.keep(mesh).offset(-0.020).both().with(&(0..8).fold(Mesh::default(), |m, i| m.with(&line(&(0..=40).map(|j| FORM.back(0.276 * (j as f32 / 20.0 - 1.0), 0.460 + 0.0096 * i as f32, -0.006)).collect::<Vec<_>>(), 0.0016, 0.0060)))), Finish::Black, 1.0, "tail panel");
-    b.sheet("rear bumper ~", k.bumper(all, [0.538, 0.568], |q| (0.330 - q.y).max(3.840 - q.x), 0.012, 0.016).keep(|p| 0.1 - p.x), Finish::Chrome, 2.0, 3.2, &hot());
+    // a slim blade each side of the plate, drawn along the tail and round the corner
+    let mut line: Vec<Vec3> = (0..=26).map(|i| FORM.back(0.330 + 0.0145 * i as f32, 0.553, 0.0)).collect();
+    let end = r(line[line.len() - 1]).x;
+    line.extend((1..=14).map(|i| FORM.side(end - 0.012 * i as f32, 0.553, 0.0)));
+    for _ in 0..3 {
+        let was = line.clone();
+        for i in 1..line.len() - 1 { line[i] = (was[i - 1] + was[i] * 2.0 + was[i + 1]) * 0.25; }
+    }
+    let n = line.len() - 1;
+    let out = |i: usize| { let d = (line[(i + 1).min(n)] - line[i.saturating_sub(1)]).normalize(); Vec3::new(d.z, 0.0, -d.x).normalize() };
+    let section = [[0.004f32, 0.017f32], [0.018, 0.0155], [0.026, 0.009], [0.029, 0.0], [0.026, -0.009], [0.018, -0.0155], [0.004, -0.017]];
+    let guard = Mesh::grid(n, section.len() - 1, |s, t| {
+        let i = (s * n as f32).round() as usize;
+        let slim = (1.0 - 0.55 * ease(0.75, 1.0, s)) * (0.60 + 0.40 * ease(0.0, 0.04, s));
+        let [o, h] = section[(t * 6.0).round() as usize];
+        line[i] + out(i) * (o * slim) + Vec3::Y * (h * slim)
+    }).flipped();
+    b.sheet("rear bumper ~", guard, Finish::Chrome, 2.0, 3.2, &hot());
     b.rides("rear plate", boxed(FORM.back(0.0, 0.640, 0.012), [0.152, 0.052, 0.0015], 0.001), Finish::White, 0.3, "tail panel");
     b.sheet("rear bumper bar", beam(&[c(3.895, -0.62, 0.548), c(3.955, -0.34, 0.548), c(3.965, 0.0, 0.548), c(3.955, 0.34, 0.548), c(3.895, 0.62, 0.548)], 0.018, 0.030), Finish::Under, 2.0, 8.0, &hot());
     b.sheet("rear bumper arm ~", beam(&[c(3.840, 0.400, 0.470), c(3.930, 0.390, 0.545)], 0.016, 0.024), Finish::Under, 2.0, 1.0, &hot());
@@ -527,7 +544,7 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     inside(&mut b);
     let s = k.dress(&mut b);
     face(&mut b, &k, &s.nose, &s.all);
-    back(&mut b, &k, &s.tail, &s.all);
+    back(&mut b, &s.tail);
     trim(&mut b, &k, &s.all);
     joints(&mut b);
     b.done()
