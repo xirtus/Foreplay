@@ -55,6 +55,7 @@ pub mod fair_court_of_honor;
 pub mod fair_court_peristyle;
 pub mod fair_ferris_wheel;
 pub mod fair_landmarks;
+pub mod fair_pieces;
 pub mod fair_palace_capital;
 pub mod fair_palace_colonnade;
 pub mod fair_palace_dome;
