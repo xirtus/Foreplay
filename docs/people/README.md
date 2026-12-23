@@ -31,11 +31,12 @@ pelvis and rear): [reference-body-views.html](reference-body-views.html). Curren
 and silhouette IoUs: [body-baseline.md](body-baseline.md).
 `bash scripts/people/render_body_views.sh` rebuilds the 48 PNGs, the gallery and its Quick Look snapshot.
 
-**Current handoff (round 4, 2026-12-23):** the reference-trained numeric
-preset + dense C1 skin bed combined candidate (all active gates green, visual
-still not accepted) is in
-[genny-anatomy-round-4-handoff.md](genny-anatomy-round-4-handoff.md). Earlier
-chapters: [round 3](genny-anatomy-round-3-handoff.md),
+**Current handoff (round 5, 2026-12-23):** the signed reference-trained vulva
+preset + dense C1 skin bed candidate, the winding cleanup, and the remaining
+collar/undercut/anus blockers are in
+[genny-anatomy-round-5-handoff.md](genny-anatomy-round-5-handoff.md). Earlier
+chapters: [round 4](genny-anatomy-round-4-handoff.md),
+[round 3](genny-anatomy-round-3-handoff.md),
 [round 2](genny-anatomy-round-2-handoff.md),
 [round 1](genny-fidelity-handoff.md).
 
