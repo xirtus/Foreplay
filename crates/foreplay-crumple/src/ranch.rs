@@ -33,9 +33,16 @@ pub(crate) struct Ladder {
     pub axle_kg: [f32; 2],
     /// The transfer case: behind the front axle, and above the road.
     pub transfer: [f32; 2],
+    /// How far the axles run above the middle of the wheels.
+    pub portal: f32,
 }
 
 impl Ladder {
+    /// The height of the axles.
+    pub fn high(&self) -> f32 {
+        self.tyre.hub + self.portal
+    }
+
     /// Out from the middle and height of the rail's line at `u`.
     pub fn line(&self, u: f32) -> [f32; 2] {
         let k = |i: usize| self.rail.iter().map(|p| [p[0], p[i]]).collect::<Vec<_>>();
@@ -73,28 +80,41 @@ impl Ladder {
         for i in 0..2 {
             let name = ["front", "rear"][i];
             let u = self.base * i as f32;
-            Live { name, u, hub: self.tyre.hub, track: self.track[i], gear: self.gear[i], drives: true, steers: i == 0, discs: self.discs[i], sprung: self.sprung[i], kg: self.axle_kg[i] }.fit(b);
+            if matches!(self.sprung[i], Sprung::Arms) {
+                // the wheels hang on arms of their own: only the bevel gears sit here
+                let g = at(u, self.gear[i], self.high());
+                let end = at(u, 0.5 * self.track[i] - 0.12, self.high());
+                b.lump(&format!("{name} axle"), crate::kit::blob(Vec3::new(0.115, 0.112, 0.100)).moved(g).with(&rod(g - Vec3::X * 0.170, g + Vec3::X * 0.170, 0.044)), Finish::Alloy, self.axle_kg[i], &format!("{name} axle"));
+                for (side, s) in [("left", 1.0f32), ("right", -1.0)] {
+                    let (p, q) = (g + Vec3::X * 0.180 * s, Vec3::new(end.x * s, end.y, end.z));
+                    let boot = |c: Vec3| turned(c, Vec3::X * s, &[[-0.045, 0.0], [-0.045, 0.034], [-0.025, 0.046], [-0.012, 0.038], [0.0, 0.048], [0.014, 0.034], [0.030, 0.036], [0.045, 0.020], [0.045, 0.0]], 28);
+                    b.inner(&format!("{name} half shaft {side}"), rod(p, q, 0.013).with(&boot(p)).with(&boot(q)), Finish::Black, 4.0, &format!("{name} axle"));
+                }
+                continue;
+            }
+            Live { name, u, hub: self.high(), track: self.track[i], gear: self.gear[i], drives: true, steers: i == 0, discs: self.discs[i], sprung: self.sprung[i], kg: self.axle_kg[i], portal: self.portal }.fit(b);
             let group = format!("{name} axle");
             match self.sprung[i] {
                 Sprung::Leaves { y, half, up, .. } => {
                     // each eye hangs on the rail, one of them by a shackle
-                    let eye = self.tyre.hub + up + 0.105 * (half / 0.62f32).powi(2);
+                    let eye = self.high() + up + 0.105 * (half / 0.62f32).powi(2);
                     for d in [-half, half] {
                         let [ry, rh] = self.line(u + d);
                         b.inner(&format!("{name} spring eye {} ~", if d < 0.0 { "ahead" } else { "behind" }), rod(at(u + d, y - 0.045, eye), at(u + d, y + 0.045, eye), 0.020).with(&boxed(at(u + d, 0.5 * (y + ry), 0.5 * (eye + rh - h)), [0.040, 0.5 * (rh - h - eye).abs() + 0.010, 0.016], 0.004)), Finish::Iron, 1.4, &group);
                         b.bolt(&format!("{name} leaf spring ~"), self.on(u + d), at(u + d, 0.5 * (y + ry), 0.5 * (eye + rh)), 60.0);
                     }
                 }
+                Sprung::Arms => {}
                 Sprung::Coils { y, top } => {
                     // a long arm each side leads the axle, a rod across it keeps it in the middle
                     let s = if i == 0 { 1.0f32 } else { -1.0 };
                     let far = u + s * 0.86;
                     let [ry, rh] = self.line(far);
                     let foot = rh - h - 0.030;
-                    let arm = Mesh::sweep(&path(&[at(u - s * 0.11, y - 0.10, self.tyre.hub + 0.010), at(u + s * 0.11, y - 0.10, self.tyre.hub - 0.010), at(u + s * 0.42, 0.5 * (y - 0.10 + ry), 0.5 * (self.tyre.hub + foot) - 0.03), at(far, ry, foot)], 0.02), &ellipse(0.017, 0.036, 16), true, false, |_| Vec3::Y, |_| 1.0);
+                    let arm = Mesh::sweep(&path(&[at(u - s * 0.11, y - 0.10, self.high() + 0.010), at(u + s * 0.11, y - 0.10, self.high() - 0.010), at(u + s * 0.42, 0.5 * (y - 0.10 + ry), 0.5 * (self.high() + foot) - 0.03), at(far, ry, foot)], 0.02), &ellipse(0.017, 0.036, 16), true, false, |_| Vec3::Y, |_| 1.0);
                     b.lump(&format!("{name} axle arm ~"), arm.with(&rod(at(far, ry - 0.05, foot), at(far, ry + 0.05, foot), 0.032)), Finish::Black, 7.5, &group);
                     b.bolt(&format!("{name} axle arm ~"), self.on(far), at(far, ry, foot + 0.03), 60.0);
-                    b.inner(&format!("{name} cross rod"), rod(at(u - s * 0.15, 0.46, self.tyre.hub + 0.13), at(u - s * 0.15, -0.44, self.tyre.hub + 0.07), 0.017), Finish::Black, 3.5, &group);
+                    b.inner(&format!("{name} cross rod"), rod(at(u - s * 0.15, 0.46, self.high() + 0.13), at(u - s * 0.15, -0.44, self.high() + 0.07), 0.017), Finish::Black, 3.5, &group);
                     // the cup the coil pushes up against
                     let [ry, rh] = self.line(u);
                     let cup = turned(at(u, y, top - 0.050), Vec3::Y, &[[0.0, 0.088], [0.048, 0.088], [0.054, 0.080], [0.054, 0.0]], 40).with(&boxed(at(u, 0.5 * (y + ry), top + 0.004), [0.5 * (y - ry).abs() + 0.02, 0.004, 0.075], 0.002));
@@ -104,7 +124,7 @@ impl Ladder {
             }
         }
         let [u, t] = self.transfer;
-        let hub = self.tyre.hub;
+        let hub = self.high();
         let out = |s: f32, y: f32| at(u + 0.13 * s, y, t);
         let ball = |p: Vec3| crate::kit::blob(Vec3::splat(0.046)).moved(p);
         let (f0, f1) = (out(-1.0, self.gear[0]), at(0.24, self.gear[0], hub + 0.010));
@@ -145,6 +165,8 @@ pub(crate) struct Hut {
     pub bulkhead: [f32; 4],
     /// The sill's middle: `[y, h]`.
     pub sill: [f32; 2],
+    /// Where it starts and ends, clear of the wheels.
+    pub sill_run: [f32; 2],
     /// Posts by name, foot first: `[u, h]`, with half their width along the car.
     pub posts: &'static [(&'static str, f32, &'static [[f32; 2]])],
     /// The rail over the doors: `[u, h]`.
@@ -189,7 +211,8 @@ impl Hut {
         let hump = self.hump;
         b.stage = 0;
         let last = self.posts.iter().map(|p| p.2[0][0]).fold(a, f32::max).min(z);
-        b.sheet("sill ~", beam(&[at(a + 0.04, sy, sh), at(0.5 * (a + last), sy, sh - 0.002), at(last + 0.02, sy, sh)], 0.040, 0.050), Finish::Under, 1.6, 7.5 * (last - a), &hot);
+        let [s0, s1] = self.sill_run;
+        b.sheet("sill ~", beam(&[at(s0, sy, sh), at(0.5 * (s0 + s1), sy, sh - 0.002), at(s1, sy, sh)], 0.040, 0.050), Finish::Under, 1.6, 7.5 * (s1 - s0), &hot);
         b.sheet("front floor", floor(a, z, half, h, move |_| hump), Finish::Under, 1.0, 17.0 * half * (z - a), &mild);
         b.weld("sill ~", "front floor", 0.09, 0.045, 9.0);
         let n = ((last - a) / 0.55) as usize;
@@ -198,7 +221,9 @@ impl Hut {
             let name = format!("floor crossmember {}", i + 1);
             b.sheet(&name, cross_rib(u, half - 0.01, 0.05, 0.040, move |y| h - 0.002 + hump * ease(0.22, 0.12, y.abs())), Finish::Under, 1.4, 4.0, &hot);
             b.weld(&name, "front floor", 0.02, 0.045, 7.0);
-            b.weld(&name, "sill ~", 0.09, 0.045, 9.0);
+            if s0 < u && u < s1 {
+                b.weld(&name, "sill ~", 0.09, 0.045, 9.0);
+            }
         }
         b.stage = 1;
         let [bu, by, b0, b1] = self.bulkhead;
@@ -282,8 +307,8 @@ pub(crate) fn belt(b: &mut Bench, name: &str, post: Vec3, seat: Vec3, foot: Vec3
 pub(crate) fn pane(b: &mut Bench, n: &str, glass: &Mesh, both: bool, laminated: bool, kg: f32, seal: [f32; 2], on: &str) {
     let m = if both { glass.both() } else { glass.clone() };
     // the way the seal's thickness lies: out of a pane in the side, or one in the back
-    let (lo, hi) = m.points.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.z), h.max(p.z)));
-    let up = if both { Vec3::Y } else if hi - lo < 0.10 { Vec3::Z } else { Vec3::X };
+    let (lo, hi) = m.points.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+    let up = if both { Vec3::Y } else if hi.z - lo.z < (hi.x - lo.x).max(0.10) { Vec3::Z } else { Vec3::X };
     let (of, look) = if laminated { (crate::kit::laminated(), Finish::Glass) } else { (crate::kit::toughened(), Finish::Pane) };
     // "front door glass ~" has its seal "front door glass seal ~"
     let ring = if let Some(k) = n.strip_suffix(" ~") { format!("{k} seal ~") } else { format!("{n} seal") };
@@ -384,7 +409,7 @@ pub(crate) fn button_lamp(b: &mut Bench, n: &str, mid: Vec3, axis: Vec3, r: f32,
 /// The steering box on the left rail, with its link to the front axle.
 pub(crate) fn steering_box(b: &mut Bench, on: &Ladder, u: f32) {
     let [y, h] = on.line(u);
-    let hub = on.tyre.hub;
+    let hub = on.high();
     let c = at(u, y - on.half[0] - 0.050, h + 0.02);
     let low = at(u + 0.02, c.x, hub + 0.05);
     b.lump("steering box", boxed(c, [0.044, 0.062, 0.080], 0.018).with(&rod(c, low, 0.017)).with(&rod(low, at(u + 0.17, c.x, hub + 0.03), 0.013)).with(&rod(at(u + 0.17, c.x, hub + 0.03), at(0.15, 0.17 - 0.5 * on.track[0], hub - 0.03), 0.012)), Finish::Black, 13.0, "steering box");
@@ -424,4 +449,35 @@ pub(crate) fn support(u: f32, half: f32, h: [f32; 2], hole: [f32; 3]) -> Mesh {
 pub(crate) fn lever(foot: Vec3, top: Vec3) -> Mesh {
     let mid = foot.lerp(top, 0.55) + Vec3::Z * 0.02;
     Mesh::tube(&path(&[foot, mid, top], 0.01), 0.0065, 12).with(&crate::kit::blob(Vec3::new(0.021, 0.025, 0.021)).moved(top)).with(&turned(foot, Vec3::Y, &[[0.0, 0.062], [0.012, 0.055], [0.022, 0.050], [0.034, 0.038], [0.044, 0.034], [0.060, 0.020], [0.085, 0.012], [0.087, 0.0]], 28))
+}
+
+/// A bent line walked in short steps, its corners rounded by `r`.
+pub(crate) fn bend(k: &[Vec2], r: f32) -> Vec<Vec2> {
+    let mut l = vec![k[0]];
+    for w in k.windows(3) {
+        let far = |a: Vec2| r.min(0.45 * a.length());
+        let (a, c) = (w[0] - w[1], w[2] - w[1]);
+        let (a, c) = (a.normalize() * far(a), c.normalize() * far(c));
+        for i in 0..=6 {
+            let t = i as f32 / 6.0;
+            l.push(w[1] + a * (1.0 - t) * (1.0 - t) + c * t * t);
+        }
+    }
+    l.push(k[k.len() - 1]);
+    l
+}
+
+/// A square lamp: ribbed lens, mirror behind it, dark rim. `out` faces away from the car.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn square_lamp(b: &mut Bench, n: &str, c: Vec3, half: [f32; 2], out: f32, lens: Finish, on: &str) {
+    b.rides(&format!("{n} ~"), Mesh::grid(30, 40, |s, t| {
+        let (p, r) = (2.0 * t - 1.0, 2.0 * s - 1.0);
+        c + Vec3::new(half[0] * p, half[1] * r, out * (0.012 * ((1.0 - p.powi(10)) * (1.0 - r.powi(10))).max(0.0).powf(0.4) + 0.0009 * (p * half[0] * 420.0).sin()))
+    }), lens, 0.35, on);
+    b.rides(&format!("{n} reflector ~"), Mesh::grid(20, 24, |s, t| {
+        let (p, r) = (2.0 * t - 1.0, 2.0 * s - 1.0);
+        c + Vec3::new(half[0] * p, half[1] * r, -out * (0.004 + 0.030 * (1.0 - p * p) * (1.0 - r * r)))
+    }), Finish::Mirror, 0.10, on);
+    let k = [[-1.0f32, -1.0f32], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|w| c + Vec3::new((half[0] + 0.003) * w[0], (half[1] + 0.003) * w[1], 0.0));
+    b.rides(&format!("{n} rim ~"), bead(&resample(&k, 120), 0.0050, 0.0080, true), Finish::Black, 0.1, on);
 }

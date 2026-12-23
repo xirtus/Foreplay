@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Burlap: a long four-wheel drive wagon of the middle eighties, skinned in aluminium over a
+//! Oilcloth: a long four-wheel drive wagon of the middle eighties, skinned in aluminium over a
 //! tall ladder frame. Round brows over its wheels, a flat black face, a white roof with little
 //! windows in its shoulders, stripes along the doors, and a bare spare wheel on the back.
 
 use crate::farm::light_alloy;
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, Tyre, at, blob, boxed, metal, resample, rod, turned};
 use crate::outfit::{Dials, Sprung, battery, casing, corners, exhaust, helm, pedals, radiator, round_lamp, servo, settle, skin_of, smooth_min, wheel_box, wheels};
-use crate::ranch::{Hut, Ladder, apron, belt, button_lamp, lever, pair_of_seats, pane, slats, steering_box, support};
+use crate::ranch::{Hut, Ladder, apron, belt, bend, button_lamp, lever, pair_of_seats, pane, slats, steering_box, support};
 use crate::rig::Fix;
 use crate::shape::{Mesh, ease, path};
 use crate::works::{bead, beam, bench_seat, glide, smooth_max, steel_wheel, vee_eight};
 use bevy_math::{Quat, Vec2, Vec3};
 
 pub const CAR: Car = Car {
-    name: "burlap",
+    name: "oilcloth",
     trim: Trim { paint: [0.052, 0.185, 0.158], second: [0.780, 0.770, 0.710], metal: 0.0, seats: [0.230, 0.215, 0.185], carpet: [0.050, 0.052, 0.052] },
     weighs: 1880.0,
     drives: Drives { low: false, top_speed: 37.0, to_sixty: 14.0, grip: 0.78, front_drive: 0.5, redline_rpm: 5200.0, drag_area: 1.70, spring: 44_000.0 },
@@ -44,6 +44,7 @@ const LADDER: Ladder = Ladder {
     sprung: [Sprung::Coils { y: 0.510, top: 0.840 }, Sprung::Coils { y: 0.510, top: 0.850 }],
     axle_kg: [92.0, 88.0],
     transfer: [1.080, 0.560],
+    portal: 0.0,
 };
 
 const HUT: Hut = Hut {
@@ -52,6 +53,7 @@ const HUT: Hut = Hut {
     hump: 0.140,
     bulkhead: [0.770, 0.765, 0.720, 1.400],
     sill: [0.785, 0.620],
+    sill_run: [0.830, 2.330],
     posts: &[
         ("hinge post", 0.042, &[[0.880, 0.620], [0.880, 1.250]]),
         ("screen post", 0.020, &[[0.890, 1.210], [0.905, 1.380], [0.985, 1.620], [1.060, 1.830]]),
@@ -268,7 +270,7 @@ fn panels(b: &mut Bench) {
     b.stage = 7;
     let lip = [[-0.050, -0.016], [-0.050, 0.026], [-0.040, 0.046], [-0.022, 0.056], [0.006, 0.056], [0.030, 0.046], [0.050, 0.020], [0.062, -0.016]].map(Vec2::from);
     let brow = |k: &[[f32; 2]]| {
-        let l = walk(&k.iter().map(|w| Vec2::from(*w)).collect::<Vec<_>>(), 0.100);
+        let l = bend(&k.iter().map(|w| Vec2::from(*w)).collect::<Vec<_>>(), 0.100);
         Mesh::sweep(&l.into_iter().map(|w| at(w.x, side(w.y), w.y)).collect::<Vec<_>>(), &lip, true, false, |_| Vec3::X, |_| 1.0)
     };
     b.rides("front wheel brow ~", brow(&[[-0.555, 0.600], [-0.535, 0.720], [-0.430, 0.905], [-0.250, 0.925], [0.190, 0.925], [0.390, 0.850], [0.490, 0.660], [0.505, 0.540]]), Finish::Paint, 1.8, "front wing ~");
@@ -308,20 +310,6 @@ fn panels(b: &mut Bench) {
     b.stage = 2;
     let drip: Vec<Vec3> = path(&[at(1.000, 0.62, 1.838), at(1.080, 0.71, 1.842), at(1.30, 0.71, 1.842), at(3.34, 0.71, 1.842), at(3.44, 0.66, 1.838)], 0.03).into_iter().map(|p| settle(&cabin, p, 0.004)).collect();
     b.rides("gutter ~", Mesh::sweep(&drip, &[[-0.004, -0.010], [0.012, -0.008], [0.014, 0.004], [0.008, 0.004], [0.006, -0.002], [-0.004, -0.002]].map(Vec2::from), true, false, |_| Vec3::Y, |_| 1.0).with(&bead(&drip, 0.006, 0.005, false)), Finish::Second, 0.8, "roof");
-}
-
-/// A bent line walked in short steps, its corners rounded by `r`.
-fn walk(k: &[Vec2], r: f32) -> Vec<Vec2> {
-    let mut l = vec![k[0]];
-    for w in k.windows(3) {
-        let (a, c) = ((w[0] - w[1]).normalize() * r, (w[2] - w[1]).normalize() * r);
-        for i in 0..=6 {
-            let t = i as f32 / 6.0;
-            l.push(w[1] + a * (1.0 - t) * (1.0 - t) + c * t * t);
-        }
-    }
-    l.push(k[k.len() - 1]);
-    l
 }
 
 fn face(b: &mut Bench) {

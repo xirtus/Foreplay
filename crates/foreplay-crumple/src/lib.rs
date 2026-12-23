@@ -58,8 +58,12 @@ garage! {
     crinoline
     serge
     loden
-    burlap
+    oilcloth
     ripstop
+    whipcord
+    baize
+    kersey
+    cashmere
     chiffon
     lame
     tulle

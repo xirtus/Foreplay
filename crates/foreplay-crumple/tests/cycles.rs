@@ -119,3 +119,12 @@ fn a_rider_fits() {
         assert!(head < 0.05, "{name}: the steering line misses the head by {head} m");
     });
 }
+
+/// Things are fetched by name, so a car and a motorcycle may not share one.
+#[test]
+fn every_name_is_used_once() {
+    let mut names: Vec<_> = foreplay_crumple::CARS.iter().map(|c| c.name).chain(CYCLES.iter().map(|c| c.car.name)).collect();
+    names.sort_unstable();
+    let twice: Vec<_> = names.windows(2).filter(|w| w[0] == w[1]).map(|w| w[0]).collect();
+    assert!(twice.is_empty(), "used twice: {twice:?}");
+}
