@@ -2,14 +2,23 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Small GPU probe for the optional pelvic tissue slice: builds the canonical
-//! asset with `with_pelvic_system`, runs it through the ordinary
-//! `GennyCharacter` VBD path, contracts the pelvic muscle groups and reports
-//! the lumen ring radius that follows. No new solver, no special path.
+//! GPU gate probe for the optional pelvic tissue slice: canonical asset →
+//! `with_pelvic_system` → `AnatomyBridge` → `GennyCharacter` (existing VBD
+//! path) → settle → activate the canal-wall group (+ perineal sleeve groups)
+//! → measure the lumen ring radii from the bound lumen-wall skin.
+//!
+//! The first version of this probe revealed: activation reached the groups
+//! and the sleeve tets moved, but the canal ring did not change because the
+//! wall and muscle sleeve were separate tet tubes with no shared vertices,
+//! and the default soft tether weight (0.01) held the wall. Activating the
+//! canal wall tube itself plus `GennyConfig::pelvic()` (tether 0.002) gives
+//! a >5 % lumen-radius contraction. Run:
+//!
+//! `cargo run --release -p foreplay-render --example genny_pelvic_probe`
 
 use foreplay_anatomy::pelvic_system::{PelvicSex, with_pelvic_system};
 use foreplay_anatomy::{AnatomyDna, generate_anatomy};
-use foreplay_render::anatomy::GennyCharacter;
+use foreplay_render::anatomy::{GennyCharacter, GennyConfig};
 
 fn create_device() -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), String> {
     let instance = wgpu::Instance::default();
@@ -59,21 +68,20 @@ fn main() {
     let (asset, summary) = with_pelvic_system(&base, PelvicSex::Female).unwrap();
     let group_count = asset.tissue_group_names().len();
     println!("pelvic slice: {summary:?}");
-    let mut genny = GennyCharacter::from_asset(&device, asset).unwrap();
+    let mut genny = GennyCharacter::with_config(&device, asset, &GennyConfig::pelvic()).unwrap();
     genny.settle(&device, &queue, 1.0).unwrap();
-    let cage0 = genny.read_cage(&device, &queue).unwrap();
     let skin = genny.read_skin(&device, &queue).unwrap();
     let ns = 8usize;
     let rest: Vec<f32> = (0..5)
         .map(|k| ring_radius(&skin, old_skin, k, ns))
         .collect();
-    println!("rest ring radii: {:?}", rest);
     let mut act = vec![0.0f32; group_count];
+    act[summary.group_base as usize] = 1.0; // canal wall (contractile smooth-muscle sleeve)
     for g in summary.group_base + 2..summary.group_base + 6 {
-        act[g as usize] = 1.0;
+        act[g as usize] = 1.0; // perineal / levator sleeve groups
     }
     let mut current = rest.clone();
-    for i in 0..120 {
+    for i in 0..60 {
         genny
             .step(
                 &device,
@@ -83,59 +91,19 @@ fn main() {
                 1.0 / 60.0,
             )
             .unwrap();
-        if i == 59 || i == 119 {
+        if i == 59 {
             let s = genny.read_skin(&device, &queue).unwrap();
             current = (0..5).map(|k| ring_radius(&s, old_skin, k, ns)).collect();
-            println!("after {} frames active: ring radii: {:?}", i + 1, current);
-            let cage = genny.read_cage(&device, &queue).unwrap();
-            let dvals: Vec<f32> = cage
-                .iter()
-                .zip(&cage0)
-                .map(|(a, b)| {
-                    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
-                })
-                .collect();
-            let md = dvals.iter().cloned().fold(0.0f32, f32::max);
-            let old_md = dvals[..599].iter().cloned().fold(0.0f32, f32::max);
-            let new_md = dvals[599..].iter().cloned().fold(0.0f32, f32::max);
-            println!("   old cage max move {old_md:.6}; new pelvic verts max {new_md:.6}");
-            let cage_ring = |k: usize| -> f32 {
-                let ids: Vec<usize> = (0..8).map(|j| 599 + (k * 8 + j) * 2).collect();
-                let n = 8.0f32;
-                let c = ids.iter().fold([0.0f32; 3], |a, &i| {
-                    [
-                        a[0] + cage[i][0] / n,
-                        a[1] + cage[i][1] / n,
-                        a[2] + cage[i][2] / n,
-                    ]
-                });
-                ids.iter()
-                    .map(|&i| {
-                        ((cage[i][0] - c[0]).powi(2)
-                            + (cage[i][1] - c[1]).powi(2)
-                            + (cage[i][2] - c[2]).powi(2))
-                        .sqrt()
-                    })
-                    .sum::<f32>()
-                    / n
-            };
-            println!(
-                "   cage ring radii: {:?}",
-                (0..5).map(cage_ring).collect::<Vec<f32>>()
-            );
-            let gs = genny.solver().read_groups(&device, &queue).unwrap();
-            println!("   max cage move {md:.6}; groups: ");
-            for (gi, g) in gs.iter().enumerate() {
-                if gi >= 17 {
-                    println!(
-                        "      g{gi} target {} strain {} flags {}",
-                        g.activation_target, g.active_strain, g.flags
-                    );
-                }
-            }
         }
     }
     let ratio: Vec<f32> = rest.iter().zip(&current).map(|(a, b)| b / a).collect();
-    println!("radius ratios active/rest: {:?}", ratio);
-    println!("finite: {}", current.iter().all(|v| v.is_finite()));
+    println!("ring radii rest:   {rest:.5?}");
+    println!("ring radii active: {current:.5?}");
+    println!("radius ratios:     {ratio:.5?}");
+    let best = ratio.iter().cloned().fold(f32::MAX, f32::min);
+    println!("max contraction: {:.2}%", (1.0 - best) * 100.0);
+    assert!(ratio.iter().all(|r| r.is_finite()), "non-finite radii");
+    assert!(best < 0.95, "lumen did not contract by 5%: {best}");
+    println!("PASS lumen contraction gate (>=5%)");
+    let _ = old_skin;
 }

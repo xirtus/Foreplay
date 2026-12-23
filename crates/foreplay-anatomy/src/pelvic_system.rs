@@ -357,7 +357,7 @@ pub fn with_pelvic_system(
             8,
             &|_k, _j| base,
             true,
-            false,
+            true,
         );
         // Perineal + levator sleeve around the middle and upper canal.
         b.tube(

@@ -77,8 +77,8 @@ stretching/erection or labial-spread/vestibule-open test state.
 - The optional pelvic soft-tissue slice (`foreplay_anatomy::pelvic_system::with_pelvic_system`) adds
   hollow canal/urethra tets, activation-group sleeves, fibre guides and a lumen-wall skin bound to
   those tets through the existing AnatomyAsset/bridge/solver path — first vertical slice only:
-  no distinct muscle-loft groups yet, no anal canal, and the GPU probe currently shows activation
-  reaches groups without measurably changing the lumen ring. See [pelvic-system.md](pelvic-system.md).
+  no distinct muscle-loft groups yet, no anal canal; the GPU gate now shows a 21 % lumen contraction
+  when the canal-wall group is activated under `GennyConfig::pelvic()`. See [pelvic-system.md](pelvic-system.md).
 - Pelvic anatomy is a resting external layer: no canal, hair, texture, state controls or secondary
   motion yet. Painted clothing passes its colour through (the default pelvis is painted `Bottom`), and
   there is no garment occlusion; see [pelvic-anatomy.md](pelvic-anatomy.md).

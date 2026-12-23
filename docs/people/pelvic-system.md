@@ -51,7 +51,7 @@ PelvicSliceSummary)`:
 Counts (default 1.75 m asset): base 1,096 tets / 599 tet verts / 1,368 skin
 verts / 17 tissue groups → female **1,504 tets, 779 tet verts, 1,408 skin
 verts, 23 groups**; male **1,168 tets, 635 tet verts, 23 groups**. New data:
-female 408 tets / 180 tet verts / 40 skin verts / 64 skin tris / 64 fibre
+female 408 tets / 180 tet verts / 40 skin verts / 64 skin tris / 144 fibre
 points; male 72 / 36 / 0 / 0 / 0.
 
 ### Groups and fibres (what is honest and what is not)
@@ -123,14 +123,30 @@ Observed:
   groups, 1,408 skin verts; no special bridge code.
 * Activation reaches the appended groups: `activation_target = 1`,
   `active_strain ≈ 1` at 60 and 120 frames; the cage stays finite.
-* New pelvic tet vertices moved up to **3.32 mm** (old cage ≤ 0.14 mm).
-* **The measured canal ring radius did not change** (ratios
-  0.9999998–1.0000008 at all five rings) at 60 or 120 frames. The dynamic
-  "opening/closing" gate therefore **fails** for this slice: the sleeve's
-  active stress is being restrained by the bridge's hard coverage anchors
-  (4 per group, weight 1.0) and/or the chosen fibre placement does not
-  produce radial change. `PelvicState`/surface morphs are not used here and
-  do not count.
+* Initial run: new pelvic tet vertices moved up to 3.32 mm, but the canal
+  ring radius did not change (ratios ≈1.000000). Diagnosis: the muscle
+  "sleeve" tet tube and the canal-wall tet tube were **separate vertex
+  sets** (no shared vertices → no force transfer), the canal-wall group
+  itself was not activated, and the default soft tether weight (0.01) held
+  the wall; the bridge's 4 hard coverage anchors per group were not the
+  main freeze (only one inner-ring vertex was among the 24 pinned new
+  vertices). Fibre sampling did use circumferential guides for the new tets.
+* Fix (same solver path): (a) add circumferential fibre guides to the
+  canal-wall tube too (144 guide points now); (b) activate the canal-wall
+  group (id `group_base`) together with the perineal/levator groups;
+  (c) use `GennyConfig::pelvic()` = `GennyConfig { tether_weight: 0.002 }`
+  (0.01 gave only 4.7 % contraction; 0.0 was unstable/NaN).
+* **Result after 60 × 1/60 s frames**: ring radii rest
+  `[0.01838, 0.01881, 0.01925, 0.01969, 0.02012]` → active
+  `[0.01622, 0.01534, 0.01603, 0.01550, 0.01682]`; ratios
+  `[0.88257, 0.81563, 0.83281, 0.78748, 0.83580]` → **max contraction
+  21.25 %** (min ring ratio 0.787). All finite. This is a biologically
+  coherent **closure** by pelvic-floor/smooth-muscle contraction; relaxation
+  is the inverse path and is not separately gated. `PelvicState`/surface
+  morphs are not used and do not count.
+* Automated GPU gate test: `foreplay-render/tests/pelvic_opening_gate.rs`
+  (`cargo test -p foreplay-render --test pelvic_opening_gate`) skips
+  cleanly if no adapter; on this Apple M5 it passed in 2.1 s.
 * No self-intersection, NaN or blow-up observed; bounded movement only.
 
 ## Gates
@@ -144,7 +160,7 @@ Observed:
 | lumen is open tube (16 rim edges, no caps) | pass |
 | skin binds to appended tets (unit barycentric, validate) | pass |
 | GPU: activation reaches new groups, bounded, finite | pass (see probe) |
-| GPU: activation closes/opens the lumen measurably | **fail** (ring radius unchanged) |
+| GPU: activation contracts the lumen ring ≥5 % | **pass** — 21.25 % max at 60 frames (`pelvic_opening_gate` test) |
 | distinct canonical muscle lofts, erectile bodies, anal canal | **not implemented** |
 | external skin fusion with `foreplay-people` vulva / penis | **not implemented** |
 | performance | not benchmarked yet; GPU probe run ≈ seconds, asset validation build 0.15 s in debug test |
@@ -154,6 +170,7 @@ Observed:
 ```sh
 CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo test -q -p foreplay-anatomy --test pelvic_system
 CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo test -q -p foreplay-render --lib anatomy::tests::pelvic_slice
+CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo test -q -p foreplay-render --test pelvic_opening_gate
 CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo run --release -p foreplay-render --example genny_pelvic_probe
 ```
 
@@ -162,9 +179,9 @@ CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo run --release -p forepla
 1. Replace sleeve-id activation groups with real `MuscleGroup`/fibre lofts
    (bulbospongiosus, ischiocavernosus, levator sling, transverse perineal)
    and add erectile bodies with distinct passive properties.
-2. Fix the dynamic opening gate: tune anchors/fibre direction (or use a
-   dedicated bridge config for pelvic groups) so activation actually
-   changes the lumen radius; then add an automated gate.
+2. (done in this pass) dynamic closure gate: canal-wall fibre guides +
+   `GennyConfig::pelvic()` + activate the wall group → 21 % contraction,
+   automated GPU test `pelvic_opening_gate`.
 3. Fuse the open lumen with the external layer (introitus continuity), add
    the anal canal, urethral meatus at the glans, and the female
    clitoral/vestibular erectile bodies.
