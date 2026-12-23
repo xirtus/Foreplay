@@ -57,7 +57,8 @@ fn built_from(person: &mut Person) -> Built {
     // (only drawn with real_genitalia) first, then the 121x161 pelvic layer.
     // This audit suite measures the layer, so skip the bed block.
     let bed_n = person.skin_bed.as_ref().map_or(0, |b| b.vertex_count());
-    let layer_base = base + bed_n;
+    let pbed_n = person.perineum_bed.as_ref().map_or(0, |b| b.vertex_count());
+    let layer_base = base + bed_n + pbed_n;
     let layer_pos = on.positions[layer_base..].to_vec();
     let layer_tri = on
         .indices

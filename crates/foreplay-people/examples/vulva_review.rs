@@ -377,6 +377,22 @@ fn build(p: &mut Person) -> Scene {
             });
         }
     }
+    // Posterior/underside perineum bed: external anus + raphe (same append
+    // convention as Person::mesh). Skin-toned: colour anchored on the host.
+    let pbed = p.perineum_bed.as_ref();
+    let pbed_placed = pbed.map(|b| b.place(&skin).0);
+    let perineum_first = positions.len() as u32;
+    if let (Some(b), Some(pp)) = (pbed, pbed_placed.as_ref()) {
+        positions.extend_from_slice(pp);
+        let red = std::env::var_os("VR_PBED_RED").is_some();
+        for i in 0..pp.len() {
+            colors.push(if red {
+                [0.15, 0.55, 0.85]
+            } else {
+                base_colors[b.anchor_vertex(i) as usize]
+            });
+        }
+    }
     let layer_first = positions.len() as u32;
     let skip_layer = std::env::var_os("VR_NO_LAYER").is_some();
     if !skip_layer {
@@ -386,6 +402,9 @@ fn build(p: &mut Person) -> Scene {
     let mut cut: std::collections::HashSet<u32> =
         p.pelvic.aperture_triangles.iter().copied().collect();
     if let Some(b) = bed {
+        cut.extend(b.hidden.iter().copied());
+    }
+    if let Some(b) = pbed {
         cut.extend(b.hidden.iter().copied());
     }
     let base_visible: Vec<[u32; 3]> = base_tris
@@ -401,6 +420,11 @@ fn build(p: &mut Person) -> Scene {
             if !bh[ti] {
                 tris.push([t[0] + first, t[1] + first, t[2] + first]);
             }
+        }
+    }
+    if let Some(b) = pbed {
+        for t in &b.triangles {
+            tris.push([t[0] + perineum_first, t[1] + perineum_first, t[2] + perineum_first]);
         }
     }
     if !skip_layer {
@@ -419,9 +443,11 @@ fn build(p: &mut Person) -> Scene {
         c[0].abs() < 0.10 && c[1] > 0.38 * hgt && c[1] < 0.62 * hgt
     };
     let all_normals = smooth_normals(&positions, &tris);
+    let only_pbed = std::env::var_os("VR_ONLY_PBED").is_some();
     let tris: Vec<[u32; 3]> = tris
         .iter()
         .filter(|t| clip_on(&positions, t))
+        .filter(|t| !only_pbed || t.iter().all(|&i| i >= perineum_first && i < layer_first))
         .copied()
         .collect();
 
@@ -762,12 +788,14 @@ fn main() {
     let nat = [0.0, 0.515 * h, 0.09]; // the reference pelvis-plate camera height
     // clitoral centre: t = -0.0108 relative to pubis.
     let clit = [0.0, neutral.y_pubis - 0.0108 * h, 0.09];
-    // perineum / anus anchor from the tet system: y_pubis - 0.055 h.
-    let perineum = [0.0, neutral.y_pubis - 0.055 * h, 0.09];
+    // External anus: corrected reference arc (addenda 2/3), NOT the old tet
+    // anchor y_pubis - 0.055 h. anus = y_pubis + 0.0076 h, z -0.006.
+    let anus = [0.0, neutral.y_pubis + 0.0076 * h, -0.006];
+    let perineum = [0.0, neutral.y_pubis + 0.0021 * h, 0.030];
 
     let close_span = 0.06 * h;
     let clit_span = 0.032 * h;
-    let per_span = 0.11 * h;
+    let per_span = 0.085 * h;
 
     // --- matched (reference-framing) neutral set ------------------------
     shot(
@@ -978,7 +1006,7 @@ fn main() {
         &neutral.colors,
         &neutral.normals,
         180.0,
-        0.0,
+        -35.0,
         perineum,
         per_span,
         1200,
@@ -992,12 +1020,103 @@ fn main() {
         &neutral.tris,
         &neutral.colors,
         &neutral.normals,
-        20.0,
-        -55.0,
+        160.0,
+        -52.0,
         perineum,
         per_span,
         1200,
         1200,
+        2,
+        4,
+    );
+    // --- posterior perineum bed: external anus at the corrected arc -------
+    shot(
+        &out.join("pb1-anus-rear.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        180.0,
+        -35.0,
+        anus,
+        0.05 * h,
+        1200,
+        1200,
+        2,
+        4,
+    );
+    shot(
+        &out.join("pb1-anus-under.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        0.0,
+        -80.0,
+        anus,
+        0.05 * h,
+        1200,
+        1200,
+        2,
+        4,
+    );
+    shot(
+        &out.join("pb1-anus-closeup.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        0.0,
+        -84.0,
+        anus,
+        0.03 * h,
+        1200,
+        1200,
+        2,
+        4,
+    );
+    shot(
+        &out.join("pb1-perineum-under.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        0.0,
+        -70.0,
+        perineum,
+        0.085 * h,
+        1200,
+        1200,
+        2,
+        4,
+    );
+    shot(
+        &out.join("pb1-natural-under.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        165.0,
+        -25.0,
+        nat,
+        0.56,
+        1000,
+        1000,
+        2,
+        4,
+    );
+    shot(
+        &out.join("pb1-natural-rear.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        180.0,
+        -15.0,
+        nat,
+        0.56,
+        1000,
+        1000,
         2,
         4,
     );

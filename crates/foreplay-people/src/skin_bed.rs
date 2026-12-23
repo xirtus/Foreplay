@@ -184,7 +184,7 @@ fn point_in_tri2(px: f32, py: f32, a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> boo
 /// samples: a C∞ analytic height field so the layer can sample the dense
 /// bed without a piecewise-linear kink at every dense triangle edge.
 #[derive(Clone, Debug, Default)]
-struct Tps {
+pub(crate) struct Tps {
     cx: f32,
     cy: f32,
     scale: f32,
@@ -199,7 +199,7 @@ const TPS_SMOOTH: f64 = 0.0;
 
 impl Tps {
     /// Fit a (regularised) thin-plate spline to `(x, y, z)` samples.
-    fn fit(pts: &[[f32; 3]]) -> Option<Self> {
+    pub(crate) fn fit(pts: &[[f32; 3]]) -> Option<Self> {
         let n = pts.len();
         if n < 4 {
             return None;
@@ -282,7 +282,7 @@ impl Tps {
         })
     }
 
-    fn eval(&self, x: f32, y: f32) -> f32 {
+    pub(crate) fn eval(&self, x: f32, y: f32) -> f32 {
         let u = (x as f64 - self.cx as f64) / self.scale as f64;
         let v = (y as f64 - self.cy as f64) / self.scale as f64;
         let mut z = self.a[0] + self.a[1] * u + self.a[2] * v;

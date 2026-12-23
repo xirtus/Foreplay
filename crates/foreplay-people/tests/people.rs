@@ -597,11 +597,12 @@ fn pelvic_layer_rides_pose_and_toggles_like_the_hand_layer() {
         let on = p.mesh(&skin);
         let n = p.pelvic.vertex_count();
         let bed_n = p.skin_bed.as_ref().map_or(0, |b| b.vertex_count());
+        let pbed_n = p.perineum_bed.as_ref().map_or(0, |b| b.vertex_count());
 
         // LOD toggle: off gives exactly the old mesh (hands etc. included).
         p.real_genitalia = false;
         let off = p.mesh(&skin);
-        assert_eq!(off.positions.len(), on.positions.len() - n - bed_n);
+        assert_eq!(off.positions.len(), on.positions.len() - n - bed_n - pbed_n);
         // On = off + dense skin-bed + layer triangles - the body triangles
         // hidden under the introitus aperture / replaced by the dense bed.
         let cut = p.pelvic.aperture_triangles.len();
@@ -616,26 +617,46 @@ fn pelvic_layer_rides_pose_and_toggles_like_the_hand_layer() {
         } else {
             0
         };
+        let pbed_tris = p.perineum_bed.as_ref().map_or(0, |b| b.triangles.len());
         let mut cut_set: std::collections::HashSet<u32> =
             p.pelvic.aperture_triangles.iter().copied().collect();
         if let Some(b) = &p.skin_bed {
             cut_set.extend(b.hidden.iter().copied());
         }
+        if let Some(b) = &p.perineum_bed {
+            cut_set.extend(b.hidden.iter().copied());
+        }
         assert_eq!(
-            off.indices.len() + (p.pelvic.triangle_count() + bed_tris) * 3,
+            off.indices.len() + (p.pelvic.triangle_count() + bed_tris + pbed_tris) * 3,
             on.indices.len() + cut_set.len() * 3
         );
         assert_eq!(&on.positions[..off.positions.len()], &off.positions[..]);
+        // Map each seam triangle back to its basis triangle (the seam order
+        // is not the basis order past the first re-ordered block).
+        let mut lookup: std::collections::HashMap<[u32; 3], u32> =
+            std::collections::HashMap::new();
+        for (i, t) in p.triangles().iter().enumerate() {
+            let mut k = *t;
+            k.sort_unstable();
+            lookup.insert(k, i as u32);
+        }
         let mut expected: Vec<u32> = Vec::new();
-        for (ti, tri) in off.indices.chunks_exact(3).enumerate() {
-            if !cut_set.contains(&(ti as u32)) {
+        for tri in off.indices.chunks_exact(3) {
+            let mut k = [
+                off.source[tri[0] as usize],
+                off.source[tri[1] as usize],
+                off.source[tri[2] as usize],
+            ];
+            k.sort_unstable();
+            let hidden = lookup.get(&k).map_or(false, |i| cut_set.contains(i));
+            if !hidden {
                 expected.extend_from_slice(tri);
             }
         }
         assert_eq!(&on.indices[..expected.len()], expected.as_slice());
         assert_eq!(
             on.indices.len() - expected.len(),
-            (p.pelvic.triangle_count() + bed_tris) * 3
+            (p.pelvic.triangle_count() + bed_tris + pbed_tris) * 3
         );
         p.real_genitalia = true;
 
@@ -654,7 +675,7 @@ fn pelvic_layer_rides_pose_and_toggles_like_the_hand_layer() {
         // The appended vertex block is the layer, with unit normals.
         let g = &p.pelvic;
         let (gp, gn) = g.place(&skin);
-        let base = off.positions.len() + bed_n;
+        let base = off.positions.len() + bed_n + pbed_n;
         for i in 0..n {
             let d = (0..3)
                 .map(|k| (on.positions[base + i][k] - gp[i][k]).abs())

@@ -17,6 +17,7 @@ use crate::measured;
 use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
 use crate::pelvic::{PelvicAnatomy, PelvicState};
+use crate::perineum_bed::PerineumBed;
 use crate::skin_bed::SkinBed;
 use crate::resting::RestingFace;
 use crate::scan_face::{FaceWarp, SCAN_EXPRESSIONS, ScanExpression, ScanFaces};
@@ -325,6 +326,10 @@ pub struct Person {
     /// the 121×161 pelvic layer: it only replaces the coarse body triangles
     /// under the bed so the recess can be continuous. `None` for men.
     pub skin_bed: Option<SkinBed>,
+    /// Dense, locally owned posterior/underside perineum patch: the welded
+    /// external anus and perineal raphe on the corrected arc (`perineum_bed.rs`).
+    /// Disjoint from `skin_bed`; `None` for men.
+    pub perineum_bed: Option<PerineumBed>,
     /// Their face when they do nothing in particular, which they start out
     /// with ([`Person::set_resting_face`]).
     pub resting: RestingFace,
@@ -819,6 +824,7 @@ impl Person {
             real_genitalia: true,
             pelvic,
             skin_bed: None,
+            perineum_bed: None,
             regions,
             body_coefficients: body_c,
             head_coefficients: head_c,
@@ -841,6 +847,7 @@ impl Person {
         if person.resurface_crotch_front() > 0 {
             person.rebuild_skin_bed();
             person.rebuild_pelvic();
+            person.rebuild_perineum_bed();
         }
         // The reference skin blend puts 30-80% femur on the mons and labia.
         // The already-built layer rides those host triangles by per-triangle
@@ -886,6 +893,32 @@ impl Person {
         );
     }
 
+    /// (Re)build the posterior/underside perineum patch (anus + raphe) from
+    /// the current rest skin. It excludes the anterior bed's hidden vertices
+    /// so the two dense patches never overlap.
+    fn rebuild_perineum_bed(&mut self) {
+        let [py, pz] = self.pelvic.pubic_landmark();
+        let h = self.rest_height();
+        let mut ah: std::collections::HashSet<u32> = std::collections::HashSet::new();
+        if let Some(b) = &self.skin_bed {
+            let tris = &self.body.triangles;
+            for &ti in &b.hidden {
+                for &v in &tris[ti as usize] {
+                    ah.insert(v);
+                }
+            }
+        }
+        self.perineum_bed = PerineumBed::build(
+            &self.body.rest_positions,
+            &self.body.triangles,
+            &ah,
+            py,
+            pz,
+            h,
+            self.recipe.sex,
+        );
+    }
+
     /// Rebuild the external pelvic layer after the rest skin moved (a body
     /// wrap, or any other rest-offset pass). The layer is anchored to host
     /// triangles, so leaving the old one behind would keep folds from the
@@ -896,6 +929,9 @@ impl Person {
         // A wrap moved the rest skin: re-evaluate the dense bed on it through
         // its host binds before the layer is grown from the dense surface.
         if let Some(b) = self.skin_bed.as_mut() {
+            b.reflow(&self.body.rest_positions);
+        }
+        if let Some(b) = self.perineum_bed.as_mut() {
             b.reflow(&self.body.rest_positions);
         }
         // A wrapped crotch can move out of the pubis-anchored grid; then the
@@ -1040,6 +1076,9 @@ impl Person {
         if let Some(b) = self.skin_bed.as_mut() {
             b.reflow(&self.body.rest_positions);
         }
+        if let Some(b) = self.perineum_bed.as_mut() {
+            b.reflow(&self.body.rest_positions);
+        }
         self.regions = self.outfit.regions(&self.body.rest_positions);
     }
 
@@ -1182,6 +1221,18 @@ impl Person {
                 }
             }
         }
+        let pbed = if self.real_genitalia {
+            self.perineum_bed.as_ref()
+        } else {
+            None
+        };
+        if let Some(b) = pbed {
+            for &t in &b.hidden {
+                if let Some(h) = hidden.get_mut(t as usize) {
+                    *h = true;
+                }
+            }
+        }
         if self.real_genitalia {
             for &t in &self.pelvic.aperture_triangles {
                 if let Some(h) = hidden.get_mut(t as usize) {
@@ -1240,6 +1291,31 @@ impl Person {
             }
             bed_placed = Some((bp, bn, bh));
         }
+        let mut perineum_placed: Option<(Vec<[f32; 3]>, Vec<[f32; 3]>)> = None;
+        if let Some(b) = pbed {
+            let (pp, _) = b.place(skin);
+            let mut pn = vec![[0.0f32; 3]; pp.len()];
+            for t in b.triangles.iter() {
+                let f = face_normal(pp[t[0] as usize], pp[t[1] as usize], pp[t[2] as usize]);
+                for &i in t {
+                    for k in 0..3 {
+                        pn[i as usize][k] += f[k];
+                    }
+                }
+            }
+            for t in b.triangles.iter() {
+                let f = face_normal(pp[t[0] as usize], pp[t[1] as usize], pp[t[2] as usize]);
+                for &i in t {
+                    if b.is_boundary(i as usize) {
+                        let a = b.anchor_vertex(i as usize) as usize;
+                        for k in 0..3 {
+                            wn[a][k] += f[k];
+                        }
+                    }
+                }
+            }
+            perineum_placed = Some((pp, pn));
+        }
         for v in &mut wn {
             let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-12);
             *v = [v[0] / l, v[1] / l, v[2] / l];
@@ -1247,12 +1323,41 @@ impl Person {
         for i in 0..source.len() {
             m.normals[i] = wn[source[i] as usize];
         }
+        // The seam-split triangle order is NOT always the basis triangle
+        // order (the `hidden` flag is indexed by basis triangle). Map each
+        // seam triangle back to its basis triangle through the source id
+        // triple, otherwise any hidden triangle past the first re-ordered
+        // block hides the wrong face (the perineum bed sits there).
+        let mut tri_lookup: std::collections::HashMap<[u32; 3], u32> =
+            std::collections::HashMap::with_capacity(tris.len());
+        for (i, t) in tris.iter().enumerate() {
+            let mut k = *t;
+            k.sort_unstable();
+            tri_lookup.insert(k, i as u32);
+        }
+        let seam_visible: Vec<bool> = self
+            .seam
+            .indices
+            .chunks_exact(3)
+            .map(|t| {
+                let mut k = [
+                    self.seam.source[t[0] as usize],
+                    self.seam.source[t[1] as usize],
+                    self.seam.source[t[2] as usize],
+                ];
+                k.sort_unstable();
+                match tri_lookup.get(&k) {
+                    Some(&i) => !hidden[i as usize],
+                    None => true,
+                }
+            })
+            .collect();
         m.indices = self
             .seam
             .indices
             .chunks_exact(3)
-            .zip(&hidden)
-            .filter(|(_, h)| !**h)
+            .zip(&seam_visible)
+            .filter(|(_, v)| **v)
             .flat_map(|(t, _)| t.iter().copied())
             .collect();
         for e in parts {
@@ -1295,6 +1400,30 @@ impl Person {
                 if bh[ti] {
                     continue;
                 }
+                m.indices.extend(t.iter().map(|&i| i + first));
+            }
+        }
+        // Dense posterior perineum patch (anus + raphe): same colour / UV /
+        // source anchor convention as the anterior bed.
+        if let (Some(b), Some((pp, pn))) = (pbed, perineum_placed.as_ref()) {
+            let first = m.positions.len() as u32;
+            for i in 0..pp.len() {
+                let a = b.anchor_vertex(i) as usize;
+                m.positions.push(pp[i]);
+                let nrm = if b.is_boundary(i) {
+                    wn[a]
+                } else {
+                    let l = (pn[i][0] * pn[i][0] + pn[i][1] * pn[i][1] + pn[i][2] * pn[i][2])
+                        .sqrt()
+                        .max(1e-12);
+                    [pn[i][0] / l, pn[i][1] / l, pn[i][2] / l]
+                };
+                m.normals.push(nrm);
+                m.uvs.push(self.seam.uv_of[a]);
+                m.colors.push(colors[a]);
+                m.source.push(a as u32);
+            }
+            for t in b.triangles.iter() {
                 m.indices.extend(t.iter().map(|&i| i + first));
             }
         }

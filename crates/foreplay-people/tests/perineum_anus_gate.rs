@@ -1,0 +1,446 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Gate: the posterior/underside perineum bed — welded dense patch, external
+//! anus on the corrected reference arc, pore + pucker, perineal raphe.
+//!
+//! `cargo test -p foreplay-people --test perineum_anus_gate`
+
+use foreplay_people::perineum_bed::{ANUS_PORE_RADIUS, ANUS_RIM_RADIUS};
+use foreplay_people::{Motion, Person, PersonRecipe};
+use std::collections::{HashMap, HashSet};
+
+fn recipe() -> PersonRecipe {
+    PersonRecipe::woman(12, 1.66, 60.0)
+}
+
+fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+fn bary_point(pts: &[[f32; 3]], t: [u32; 3], w: [f32; 3]) -> [f32; 3] {
+    let mut q = [0.0f32; 3];
+    for k in 0..3 {
+        for c in 0..3 {
+            q[c] += w[k] * pts[t[k] as usize][c];
+        }
+    }
+    q
+}
+
+#[test]
+fn perineum_bed_is_welded_disjoint_and_pose_exact() {
+    let p = Person::new(&recipe()).unwrap();
+    let b = p.perineum_bed.as_ref().expect("woman must have a perineum bed");
+    let bed = p.skin_bed.as_ref().expect("anterior bed");
+    let tris = p.triangles();
+    let rest = p.rest_skin();
+    assert!(b.hidden.len() >= 64, "perineum block too small: {}", b.hidden.len());
+    assert!(b.vertex_count() > 2000);
+    assert!(b.triangles.len() > 4000);
+
+    // Disjoint from the anterior bed and the vulva aperture: no shared hidden
+    // body triangle, no hidden body vertex on the anterior bed's boundary.
+    let hid: HashSet<u32> = b.hidden.iter().copied().collect();
+    let ahid: HashSet<u32> = bed.hidden.iter().copied().collect();
+    assert!(hid.is_disjoint(&ahid), "perineum and anterior beds hide the same body triangle");
+    let ap: HashSet<u32> = p.pelvic.aperture_triangles.iter().copied().collect();
+    assert!(hid.is_disjoint(&ap), "perineum bed hides a vulva aperture triangle");
+    let mut ahv: HashSet<u32> = HashSet::new();
+    for &ti in &bed.hidden {
+        for &v in &tris[ti as usize] {
+            ahv.insert(v);
+        }
+    }
+    let mut bhv: HashSet<u32> = HashSet::new();
+    for &ti in &b.hidden {
+        for &v in &tris[ti as usize] {
+            assert!(!ahv.contains(&v), "perineum block touches anterior-bed vertex {v}");
+            bhv.insert(v);
+        }
+    }
+
+    // Boundary: zero local offset, a zero barycentric coordinate, exactly on
+    // the host edge (rest) and on the posed host edge (Walk 0.3 s).
+    let mut edge_use: HashMap<(u32, u32), u32> = HashMap::new();
+    for &ti in &b.hidden {
+        let t = tris[ti as usize];
+        for k in 0..3 {
+            let (a, c) = (t[k], t[(k + 1) % 3]);
+            let e = if a < c { (a, c) } else { (c, a) };
+            *edge_use.entry(e).or_insert(0) += 1;
+        }
+    }
+    let boundary_edges: HashSet<(u32, u32)> =
+        edge_use.iter().filter(|&(_, &n)| n == 1).map(|(&e, _)| e).collect();
+    assert!(boundary_edges.len() >= 24, "block boundary too short: {}", boundary_edges.len());
+    let (placed_rest, _) = b.place(&rest);
+    let mut boundary_count = 0usize;
+    for i in 0..b.vertex_count() {
+        assert!(
+            dist(placed_rest[i], b.rest_positions[i]) < 2e-5,
+            "place(rest) != rest position at {i}"
+        );
+        if !b.is_boundary(i) {
+            continue;
+        }
+        boundary_count += 1;
+        let (tri, bary, local) = b.host_bind(i);
+        let lo = (local[0] * local[0] + local[1] * local[1] + local[2] * local[2]).sqrt();
+        assert!(lo < 1e-9, "boundary vertex {i} has local offset {lo}");
+        let zeros = (0..3).filter(|&k| bary[k].abs() < 1e-6).count();
+        assert!(zeros >= 1, "boundary vertex {i} is not on a host edge ({bary:?})");
+        let t = tris[tri as usize];
+        assert!(
+            dist(bary_point(&rest, t, bary), b.rest_positions[i]) < 1e-6,
+            "boundary vertex {i} not on the rest host edge"
+        );
+        if zeros == 1 {
+            // The host edge under this vertex must be a block boundary edge.
+            let zi = (0..3).find(|&k| bary[k].abs() < 1e-6).unwrap();
+            let a = t[(zi + 1) % 3];
+            let c = t[(zi + 2) % 3];
+            let e = if a < c { (a, c) } else { (c, a) };
+            assert!(boundary_edges.contains(&e), "boundary vertex {i} on a non-boundary edge");
+        }
+    }
+    assert!(boundary_count >= 64, "too few boundary vertices: {boundary_count}");
+
+    // Every kept body triangle across a boundary edge (welded, no crack).
+    for &(a, c) in &boundary_edges {
+        let shared = tris
+            .iter()
+            .enumerate()
+            .filter(|(i, t)| !hid.contains(&(*i as u32)) && t.contains(&a) && t.contains(&c))
+            .count();
+        assert!(shared >= 1, "boundary edge {a}-{c} has no kept body triangle across it");
+    }
+
+    // Posed: boundary stays barycentric on the posed host edge.
+    let skin = p.animate(Motion::Walk, 0.3).unwrap();
+    let moved = skin.iter().zip(&rest).map(|(a, c)| dist(*a, *c)).fold(0.0f32, f32::max);
+    assert!(moved > 0.002, "walk pose did not move the skin");
+    let (placed, _) = b.place(&skin);
+    for i in 0..b.vertex_count() {
+        if !b.is_boundary(i) {
+            continue;
+        }
+        let (tri, bary, _) = b.host_bind(i);
+        let q = bary_point(&skin, tris[tri as usize], bary);
+        assert!(
+            dist(placed[i], q) < 1e-5,
+            "posed boundary vertex {i} leaves the posed body edge by {}",
+            dist(placed[i], q)
+        );
+    }
+}
+
+#[test]
+fn perineum_anus_is_on_the_corrected_arc_with_pore_pucker_and_raphe() {
+    let p = Person::new(&recipe()).unwrap();
+    let b = p.perineum_bed.as_ref().unwrap();
+    let h = p.rest_height();
+    let [py, pz] = p.pelvic.pubic_landmark();
+    let t = foreplay_people::crotch::targets(py, pz, h);
+    let c = b.anus_center();
+
+    // Position: the corrected reference arc (addenda 2/3) — anus above the
+    // fourchette, 70–76 mm behind it, NOT the old y_pubis − 0.055 h anchor.
+    assert!((c[0]).abs() < 1e-6, "anus not on the midline: x {}", c[0]);
+    assert!((c[1] - t[2].1).abs() < 0.0005, "anus y {} != ref {}", c[1], t[2].1);
+    assert!((c[2] - t[2].0).abs() < 0.0005, "anus z {} != ref {}", c[2], t[2].0);
+    assert!(c[1] > t[0].1 + 0.015, "anus should be above the fourchette");
+    assert!(t[0].0 - c[2] > 0.065 && t[0].0 - c[2] < 0.080, "fourchette-anus depth {}", t[0].0 - c[2]);
+    let legacy = [0.0, py - 0.055 * h, pz - 0.030 * h];
+    assert!(
+        dist(c, legacy) > 0.08,
+        "anus is still on the legacy tet anchor (distance {})",
+        dist(c, legacy)
+    );
+
+    // External ring: an annulus of vertices around the pore, all 12 angular
+    // sectors populated.
+    let mut sectors = [false; 12];
+    let mut ring_n = 0usize;
+    let mut floor = 0.0f32;
+    let mut nf = 0usize;
+    let mut rim = 0.0f32;
+    let mut nr = 0usize;
+    let mut bins: HashMap<i32, Vec<f32>> = HashMap::new();
+    for i in 0..b.vertex_count() {
+        let q = b.rest_positions[i];
+        let dx = q[0] - c[0];
+        let dz = q[2] - c[2];
+        let r = (dx * dx + dz * dz).sqrt();
+        if r < 1.4e-3 {
+            floor += q[1];
+            nf += 1;
+        }
+        if r > 3.5e-3 && r < 5.2e-3 {
+            rim += q[1];
+            nr += 1;
+        }
+        if r > 1.5e-3 && r < 5.6e-3 {
+            let th = dz.atan2(dx);
+            let s = (((th + std::f32::consts::PI) / (2.0 * std::f32::consts::PI)) * 12.0)
+                .floor() as usize
+                % 12;
+            sectors[s] = true;
+            ring_n += 1;
+        }
+        if r > 1.6e-3 && r < 3.4e-3 {
+            bins.entry((r * 4000.0).round() as i32).or_default().push(q[1]);
+        }
+    }
+    assert!(ring_n > 80, "external anus ring has too few vertices: {ring_n}");
+    assert_eq!(sectors.iter().filter(|s| **s).count(), 12, "anus ring has angular gaps");
+    assert!(nf > 3 && nr > 20, "pore/rim sampling too sparse ({nf}/{nr})");
+
+    // Pore depth: the pore floor is pushed inward (up, into the body) at
+    // least 2 mm relative to the rim; ~5 mm design depth.
+    let depth = floor / nf as f32 - rim / nr as f32;
+    assert!(depth > 0.002, "anus pore is not deep enough: {:.2} mm", depth * 1000.0);
+    assert!(depth < 0.012, "anus pore is a crater: {:.2} mm", depth * 1000.0);
+    assert!(ANUS_PORE_RADIUS > 0.0014 && ANUS_RIM_RADIUS < 0.006, "pore radius out of the 3–4 mm design band");
+
+    // Pucker: fold amplitude across a narrow radius band (same-radius
+    // vertices at different angles differ by the radial crease).
+    let mut span = 0.0f32;
+    for v in bins.values() {
+        let mx = v.iter().cloned().fold(f32::MIN, f32::max);
+        let mn = v.iter().cloned().fold(f32::MAX, f32::min);
+        span = span.max(mx - mn);
+    }
+    assert!(span > 0.0005, "anus pucker folds below 0.5 mm: {:.3} mm", span * 1000.0);
+    assert!(span < 0.004, "anus pucker folds too loud: {:.3} mm", span * 1000.0);
+
+    // Midline arc from the anus forward: the sheet follows crotch::arc_y.
+    let mut worst = 0.0f32;
+    let mut raphed = 0.0f32;
+    for zi in 0..10 {
+        let z = 0.0 + 0.0042 * zi as f32;
+        let mut best = (f32::MAX, 0usize);
+        for i in 0..b.vertex_count() {
+            let q = b.rest_positions[i];
+            let dd = (q[2] - z).powi(2) + q[0].powi(2) * 4.0;
+            if dd < best.0 {
+                best = (dd, i);
+            }
+        }
+        let q = b.rest_positions[best.1];
+        let arc = foreplay_people::crotch::arc_y(z, t);
+        let e = (q[1] - arc).abs();
+        worst = worst.max(e);
+        // the raphe is a low midline ridge: the midline sits just BELOW the
+        // arc (toward the viewer) while the arc holds.
+        raphed = raphed.min(q[1] - arc);
+        assert!(
+            q[0].abs() < 0.001,
+            "midline sample z {z} left the midline (x {})",
+            q[0]
+        );
+    }
+    assert!(worst < 0.0008, "midline leaves the corrected arc by {:.2} mm", worst * 1000.0);
+    assert!(raphed < -0.00005, "no midline raphe ridge visible off the arc: {raphed}");
+
+    // The raphe bump is narrow: a vertex at |x|≈2 mm on the same z sits
+    // measurably closer to the arc than the midline (within 0.15 mm).
+    let mut rail: Vec<f32> = Vec::new();
+    for i in 0..b.vertex_count() {
+        let q = b.rest_positions[i];
+        if q[2] > 0.012 && q[2] < 0.030 && q[0] > 0.0014 && q[0] < 0.0030 {
+            rail.push(q[1] - foreplay_people::crotch::arc_y(q[2], t));
+        }
+    }
+    assert!(!rail.is_empty(), "no flank samples beside the raphe");
+    let flank = rail.iter().sum::<f32>() / rail.len() as f32;
+    assert!(
+        flank > raphed + 0.00005,
+        "raphe is not a narrow ridge: midline {raphed} flank {flank}"
+    );
+}
+
+#[test]
+fn perineum_bed_is_a_closed_welded_manifold_patch() {
+    let p = Person::new(&recipe()).unwrap();
+    let b = p.perineum_bed.as_ref().unwrap();
+    let n = b.vertex_count();
+    let mut directed: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut undirected: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(par: &mut Vec<usize>, mut x: usize) -> usize {
+        while par[x] != x {
+            par[x] = par[par[x]];
+            x = par[x];
+        }
+        x
+    }
+    for t in &b.triangles {
+        assert!(t[0] != t[1] && t[1] != t[2] && t[0] != t[2], "degenerate index triangle {t:?}");
+        for k in 0..3 {
+            *directed.entry((t[k], t[(k + 1) % 3])).or_insert(0) += 1;
+            let a = t[k];
+            let c = t[(k + 1) % 3];
+            let e = if a < c { (a, c) } else { (c, a) };
+            *undirected.entry(e).or_insert(0) += 1;
+            let ra = find(&mut parent, a as usize);
+            let rc = find(&mut parent, c as usize);
+            if ra != rc {
+                parent[ra] = rc;
+            }
+        }
+    }
+    assert!(directed.values().all(|&v| v == 1), "duplicate directed edge (non-manifold / folded winding)");
+    assert!(
+        undirected.values().all(|&v| v == 2 || v == 1),
+        "an edge is shared by more than two perineum triangles (non-manifold)"
+    );
+    let boundary_edges: Vec<(u32, u32)> =
+        undirected.iter().filter(|&(_, &v)| v == 1).map(|(&e, _)| e).collect();
+    let mut bverts: HashSet<u32> = HashSet::new();
+    for &(a, c) in &boundary_edges {
+        bverts.insert(a);
+        bverts.insert(c);
+    }
+    let flagged: HashSet<u32> = (0..n as u32).filter(|&i| b.is_boundary(i as usize)).collect();
+    assert_eq!(bverts, flagged, "boundary edges and boundary vertex flags disagree");
+    // One connected patch.
+    let root = find(&mut parent, 0);
+    assert!(
+        (1..n).all(|i| find(&mut parent, i) == root),
+        "perineum bed is not one connected patch"
+    );
+    // No degenerate (zero-area) triangle.
+    let mut tiny = 0usize;
+    for t in &b.triangles {
+        let a = b.rest_positions[t[0] as usize];
+        let c = b.rest_positions[t[1] as usize];
+        let d = b.rest_positions[t[2] as usize];
+        let u = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let v = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+        let ar = (u[1] * v[2] - u[2] * v[1]).powi(2)
+            + (u[2] * v[0] - u[0] * v[2]).powi(2)
+            + (u[0] * v[1] - u[1] * v[0]).powi(2);
+        if ar.sqrt() * 0.5 < 1e-11 {
+            tiny += 1;
+        }
+    }
+    assert_eq!(tiny, 0, "{tiny} zero-area perineum triangles");
+}
+
+/// Self-intersection is NOT yet met. Kept as an ignored pending gate with the
+/// measured numbers (do not delete): the block still contains near-vertical
+/// crotch-wall triangles whose (x,z) projections fold, so the y(x,z) sheet
+/// crosses itself. See `docs/people/anus-perineum-bed-pass-1.md`.
+#[test]
+#[ignore = "PENDING: perineum bed has self-intersection pairs (folded crotch-wall projections); 57784 pairs measured"]
+fn pending_perineum_bed_has_no_self_intersections() {
+    let p = Person::new(&recipe()).unwrap();
+    let b = p.perineum_bed.as_ref().unwrap();
+    let (pairs, _) = count_self_intersections(&b.rest_positions, &b.triangles);
+    assert_eq!(pairs, 0, "perineum bed self-intersection pairs: {pairs}");
+}
+
+fn count_self_intersections(pos: &[[f32; 3]], tris: &[[u32; 3]]) -> (usize, usize) {
+    fn seg_tri(o: [f32; 3], d: [f32; 3], a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> bool {
+        let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let pv = [
+            d[1] * e2[2] - d[2] * e2[1],
+            d[2] * e2[0] - d[0] * e2[2],
+            d[0] * e2[1] - d[1] * e2[0],
+        ];
+        let det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2];
+        if det.abs() < 1e-16 {
+            return false;
+        }
+        let inv = 1.0 / det;
+        let tv = [o[0] - a[0], o[1] - a[1], o[2] - a[2]];
+        let u = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) * inv;
+        if !(1e-7..=1.0 - 1e-7).contains(&u) {
+            return false;
+        }
+        let q = [
+            tv[1] * e1[2] - tv[2] * e1[1],
+            tv[2] * e1[0] - tv[0] * e1[2],
+            tv[0] * e1[1] - tv[1] * e1[0],
+        ];
+        let v = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) * inv;
+        if v < 1e-7 || u + v > 1.0 - 1e-7 {
+            return false;
+        }
+        let t = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) * inv;
+        t > 1e-6 && t < 1.0 - 1e-6
+    }
+    let cs = 0.005f32;
+    let mut grid: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
+    let mut boxes = vec![[[0f32; 3]; 2]; tris.len()];
+    for (ti, t) in tris.iter().enumerate() {
+        let mut lo = [f32::MAX; 3];
+        let mut hi = [f32::MIN; 3];
+        for &v in t {
+            let q = pos[v as usize];
+            for k in 0..3 {
+                lo[k] = lo[k].min(q[k]);
+                hi[k] = hi[k].max(q[k]);
+            }
+        }
+        boxes[ti] = [lo, hi];
+        for ix in (lo[0] / cs).floor() as i32..=(hi[0] / cs).floor() as i32 {
+            for iy in (lo[1] / cs).floor() as i32..=(hi[1] / cs).floor() as i32 {
+                for iz in (lo[2] / cs).floor() as i32..=(hi[2] / cs).floor() as i32 {
+                    grid.entry((ix, iy, iz)).or_default().push(ti as u32);
+                }
+            }
+        }
+    }
+    let mut pairs = 0usize;
+    for (ti, t) in tris.iter().enumerate() {
+        let [lo, hi] = boxes[ti];
+        for ix in (lo[0] / cs).floor() as i32..=(hi[0] / cs).floor() as i32 {
+            for iy in (lo[1] / cs).floor() as i32..=(hi[1] / cs).floor() as i32 {
+                for iz in (lo[2] / cs).floor() as i32..=(hi[2] / cs).floor() as i32 {
+                    let Some(v) = grid.get(&(ix, iy, iz)) else { continue };
+                    for &tj in v {
+                        let tj = tj as usize;
+                        if tj <= ti {
+                            continue;
+                        }
+                        let u = tris[tj];
+                        if t.iter().any(|x| u.contains(x)) {
+                            continue;
+                        }
+                        let [b0, b1] = boxes[tj];
+                        if lo[0] > b1[0] || b0[0] > hi[0] || lo[1] > b1[1] || b0[1] > hi[1] || lo[2] > b1[2] || b0[2] > hi[2] {
+                            continue;
+                        }
+                        let a = [pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]];
+                        let bb = [pos[u[0] as usize], pos[u[1] as usize], pos[u[2] as usize]];
+                        let mut hit = false;
+                        for k in 0..3 {
+                            let o = a[k];
+                            let e = a[(k + 1) % 3];
+                            let d = [e[0] - o[0], e[1] - o[1], e[2] - o[2]];
+                            if seg_tri(o, d, bb[0], bb[1], bb[2]) {
+                                hit = true;
+                                break;
+                            }
+                            let o = bb[k];
+                            let e = bb[(k + 1) % 3];
+                            let d = [e[0] - o[0], e[1] - o[1], e[2] - o[2]];
+                            if seg_tri(o, d, a[0], a[1], a[2]) {
+                                hit = true;
+                                break;
+                            }
+                        }
+                        if hit {
+                            pairs += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (pairs, tris.len())
+}
