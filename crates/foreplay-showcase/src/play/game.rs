@@ -887,9 +887,9 @@ impl IslandGame {
         let skate_edge = inp.skate && !self.prev_input.skate && !busy && self.driving.is_none();
         if skate_edge {
             if let Some(s) = self.skate.take() {
-                let f = s.feet();
-                let fwd = Vec3::new(s.rig.rider_yaw.sin(), 0.0, s.rig.rider_yaw.cos());
-                self.avatar.place(f, s.rig.rider_yaw);
+                let (f, yaw) = (s.feet(), s.yaw());
+                let fwd = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+                self.avatar.place(f, yaw);
                 self.avatar.vel = fwd * s.speed().min(4.0);
                 self.toast("Board picked up");
             } else if matches!(self.avatar.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) && self.avatar.grounded {
@@ -911,7 +911,7 @@ impl IslandGame {
                 mouse_stick: inp.aim,
                 look: input.look,
             };
-            let mut splash = false;
+            let (mut splash, mut on_foot) = (false, false);
             if let Some(s) = self.skate.as_mut() {
                 if let Some(scale) = self.hero.rider_scale() {
                     s.fit(scale);
@@ -925,11 +925,12 @@ impl IslandGame {
                         }
                         SkateEvent::Landed(_) => {}
                         SkateEvent::Splash => splash = true,
+                        SkateEvent::OnFoot => on_foot = true,
                         _ => {}
                     }
                 }
                 self.avatar.pos = s.feet();
-                self.avatar.yaw = s.rig.rider_yaw;
+                self.avatar.yaw = s.yaw();
                 self.avatar.set_external_mode(s.mode());
                 // the chase camera swings in behind the board unless the mouse is flicking or looking
                 if !inp.aim && input.look.length_squared() < 1e-8 && s.speed() > 1.5 && !s.is_bailed() {
@@ -941,6 +942,10 @@ impl IslandGame {
                 let s = self.skate.take().expect("skating");
                 self.avatar.exit_vehicle(s.feet(), s.rig.rider_yaw, s.rig.rider_vel);
                 self.toast("Splash: the board is gone");
+            } else if on_foot {
+                let s = self.skate.take().expect("skating");
+                self.avatar.place(s.feet(), s.yaw());
+                self.toast("Ran it out  (K: back on the board)");
             }
         }
 
