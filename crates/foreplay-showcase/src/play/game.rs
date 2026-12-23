@@ -41,7 +41,7 @@ pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "fall
 /// rolling into the plaza skate spot).
 pub const ACTIVITY_SPAWNS: [&str; 4] = ["car", "skydive", "surf", "skate"];
 /// Driving showcases: `props_smash` (a gauntlet of street props ahead of a
-/// car), `explode` (a car with a burning engine beside the crash lineup),
+/// car), `parts` and `parts_crash` (the same two with the cars made of all their parts), `explode` (a car with a burning engine beside the crash lineup),
 /// `beach` (an off-roader on the dry sand above the surf beach, facing the sea),
 /// `ford` (an off-roader on the track down to the river ford), `crawl` (an
 /// off-roader at the foot of the rock-crawl trail under the escarpment),
@@ -474,8 +474,10 @@ impl IslandGame {
 
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
         IslandWorld::register_props(&scene.content.instanced);
+        // `parts:denim,tweed` and `parts_crash:..` name the cars
+        let (spawn, names) = spawn.split_once(':').unwrap_or((spawn, ""));
         let base = match spawn {
-            "car" | "lineup" | "crash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
+            "car" | "lineup" | "crash" | "parts" | "parts_crash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
             "skydive" => "lookout",
             "surf" => "surf_beach",
             "skate" => "plaza",
@@ -485,7 +487,10 @@ impl IslandGame {
         let avatar = Avatar::new(pos, to_anim_yaw(yaw));
         let lay = &scene.layout;
         let world = IslandWorld::new(lay);
-        let mut garage = Garage::spawn_island(lay, &world);
+        let mut garage = if spawn.starts_with("parts") { Garage::parts_cars(lay, &world, names) } else { Garage::spawn_island(lay, &world) };
+        if garage.cars.iter().all(|c| c.shell().is_none()) && !cfg!(test) {
+            garage.order_parts_cars(lay, &world);
+        }
         let rpg = Rpg::new(lay);
         let combat = Combat::new(lay);
         let causal = CausalFields::new(lay);
@@ -506,7 +511,7 @@ impl IslandGame {
                 }
             }
             // every car side by side on the coast road, the hero facing them
-            "lineup" => {
+            "lineup" | "parts" => {
                 if let Some((p, face)) = garage.line_up(lay, &world) {
                     yaw = face.x.atan2(-face.z);
                     avatar.place(p, to_anim_yaw(yaw));
@@ -595,7 +600,7 @@ impl IslandGame {
                 }
             }
             // beside a car 30 m from the lineup, to ram it
-            "crash" => {
+            "crash" | "parts_crash" => {
                 if let Some(p) = garage.crash_course(lay, &world) {
                     avatar.place(p, 0.0);
                 }
@@ -810,6 +815,7 @@ impl IslandGame {
                 self.toast("Driving: W/S throttle and brake, A/D steer, Space handbrake, Shift boost, F get out");
             }
         }
+        self.garage.fetch_near(self.driving.map_or(self.anim.pos, |i| self.garage.cars[i].pos));
         if let Some(i) = self.driving {
             let vi = VehicleInput {
                 throttle: inp.mv.y.max(0.0),

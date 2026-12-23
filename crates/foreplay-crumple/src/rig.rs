@@ -55,9 +55,13 @@ pub struct Rig {
     pub crash: Crash,
     /// The two parts each tie of the solver joins.
     pub joints: Vec<(u32, u32)>,
+    /// Where each tie sits on the new car, and the newtons it holds.
+    pub spots: Vec<(Vec3, f32)>,
     /// Glass that has fallen out of its frame.
     pub crumbs: Vec<Crumb>,
     items: Vec<Item>,
+    /// Points spread evenly over each part; none for those that never touch anything.
+    pub(crate) nets: Vec<Vec<Vec3>>,
     ways: Vec<Way>,
     /// Glass triangles still whole at the last look: where they are in the solver.
     panes: Vec<u32>,
@@ -163,6 +167,7 @@ impl Rig {
                 }
             })
             .collect();
+        let nets = coarse.iter().map(|c| c.as_ref().map_or_else(Vec::new, |c| c.sheets.points.clone())).collect();
         let mut lumps: HashMap<&String, u32> = HashMap::new();
         let mut first: Vec<(u32, u32)> = vec![(0, 0); items.len()];
         for (i, (p, c)) in items.iter().zip(coarse).enumerate() {
@@ -292,6 +297,7 @@ impl Rig {
             std::iter::repeat_n((find(a) as u32, find(b) as u32), m.as_ref().map_or(0, Vec::len))
         }).collect();
         s.ties = made.into_iter().flatten().flatten().collect();
+        let spots = s.ties.iter().map(|t| (s.points[t.node as usize], t.strength)).collect();
         s.velocity = vec![speed; s.points.len()];
         let ways = ways.into_iter().map(|w| w.unwrap_or(Way::Lump(u32::MAX))).collect();
         let panes = (0..s.tris.len() as u32).filter(|t| {
@@ -299,14 +305,15 @@ impl Rig {
             k.solid.is_none() && k.matter.kind == MatterKind::Glass
         }).collect();
         let floor = s.walls.iter().filter(|w| w.normal.y > 0.9).map(|w| w.at.y).fold(f32::MIN, f32::max);
-        Self { crumbs: vec![], panes, floor, crash: Crash::new(s), joints, items, ways }
+        Self { crumbs: vec![], panes, floor, crash: Crash::new(s), joints, spots, nets, items, ways }
     }
 
     /// Run for `seconds`, breaking glass into crumbs and letting them fall.
     pub fn run(&mut self, seconds: f64) {
         const TICK: f64 = 2.5e-4;
         let end = self.crash.time + seconds;
-        while self.crash.time < end - 1e-6 {
+        // half a step of the solver short is there
+        while self.crash.time < end - 0.51 * f64::from(self.crash.dt) {
             let dt = TICK.min(end - self.crash.time);
             self.crash.run(dt);
             let dt = dt as f32;
@@ -359,6 +366,17 @@ impl Rig {
 }
 
 impl Moment {
+    /// Where most of the car is; what flew off doesn't count.
+    #[must_use]
+    pub fn middle(&self) -> Vec3 {
+        let half = |f: fn(&Vec3) -> f32| {
+            let mut v: Vec<f32> = self.points.iter().map(f).collect();
+            let k = v.len() / 2;
+            *v.select_nth_unstable_by(k, f32::total_cmp).1
+        };
+        Vec3::new(half(|p| p.x), half(|p| p.y), half(|p| p.z))
+    }
+
     /// The crumbs of glass as little cubes.
     #[must_use]
     pub fn crumb_mesh(&self) -> Mesh {
@@ -430,7 +448,7 @@ impl Rig {
                     };
                     let (tris, worn) = p.mesh.tris.iter().filter_map(|t| {
                         let c = t.map(of);
-                        (c.iter().filter(|c| !c.0).count() < 2).then(|| (*t, c.iter().map(|c| c.1).sum::<f32>() / 3.0))
+                        (c.iter().filter(|c| !c.0).count() < 2 && !pulled(fine, &points, *t)).then(|| (*t, c.iter().map(|c| c.1).sum::<f32>() / 3.0))
                     }).unzip();
                     Posed { points, tris, worn }
                 };
@@ -441,7 +459,9 @@ impl Rig {
                     Way::Rides { on, seats } => {
                         let Way::Sheet { points, coarse, .. } = &self.ways[*on] else { return Posed::default() };
                         let c = Coarse { sheets: coarse.sheets.clone(), seats: seats.clone(), near: vec![] };
-                        Posed { points: c.carry(&p.mesh.points, &now[points.clone()]), tris: p.mesh.tris.clone(), worn: vec![] }
+                        let points = c.carry(&p.mesh.points, &now[points.clone()]);
+                        let tris = p.mesh.tris.iter().copied().filter(|t| !pulled(&p.mesh.points, &points, *t)).collect();
+                        Posed { points, tris, worn: vec![] }
                     }
                     Way::Lump(_) => {
                         let (from, to, q) = *lump;
@@ -453,9 +473,29 @@ impl Rig {
     }
 }
 
+/// Whether a drawn triangle hangs on to something that has flown off without it.
+fn pulled(rest: &[Vec3], now: &[Vec3], t: [u32; 3]) -> bool {
+    [(0, 1), (1, 2), (2, 0)].iter().any(|(a, b)| {
+        let (a, b) = (t[*a] as usize, t[*b] as usize);
+        now[a].distance(now[b]) > 2.5 * rest[a].distance(rest[b]) + 0.03
+    })
+}
+
 fn area(s: &Sheets) -> f32 {
     s.tris.iter().map(|t| {
         let c = t.map(|i| s.points[i as usize]);
         (c[1] - c[0]).cross(c[2] - c[0]).length() * 0.5
     }).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_triangle_with_a_corner_that_flew_off_is_not_drawn() {
+        let rest = [Vec3::ZERO, Vec3::X * 0.02, Vec3::Y * 0.02];
+        assert!(!pulled(&rest, &rest.map(|p| p * 1.6), [0, 1, 2]), "stretched steel stays");
+        assert!(pulled(&rest, &[rest[0], rest[1], Vec3::Y * 0.4], [0, 1, 2]));
+    }
 }

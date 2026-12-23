@@ -3,6 +3,7 @@
 //! harbour, each built from published measurements.
 
 use crate::dc_lincoln_memorial::{LincolnSpec, lincoln_memorial};
+use crate::dc_supreme_court::{CourtSpec, supreme_court};
 use crate::dc_washington_monument::{MonumentSpec, washington_monument};
 use crate::landmark_set::{Landmark, built};
 use crate::nyc_brooklyn_bridge::{BrooklynSpec, brooklyn_bridge};
@@ -28,6 +29,14 @@ pub const WASHINGTON: &[Landmark] = &[
         year: 1922,
         style: "Greek Revival",
         build: || built(lincoln_memorial(&LincolnSpec::default())),
+    },
+    Landmark {
+        id: "supreme_court",
+        name: "Supreme Court Building",
+        place: "Washington",
+        year: 1935,
+        style: "Neoclassical",
+        build: || built(supreme_court(&CourtSpec::default())),
     },
 ];
 
@@ -132,6 +141,20 @@ mod tests {
         assert!(m.pieces.len() <= 40_000);
     }
 
+    /// AOC / Wikipedia: about 92 ft high, the west front 304 ft wide.
+    #[test]
+    fn supreme_court_matches_published() {
+        let m = supreme_court(&CourtSpec::default()).unwrap();
+        near("height", top(&m), 92.0 * FT);
+        let mut w: f64 = 0.0;
+        for b in m.boxes().iter().filter(|b| (b.center.y - 3.0).abs() < 0.4) {
+            let ext = b.axes[0].x.abs() * b.half.x + b.axes[1].x.abs() * b.half.y + b.axes[2].x.abs() * b.half.z;
+            w = w.max(b.center.x.abs() + ext);
+        }
+        near("width", 2.0 * w, 304.0 * FT);
+        assert!(m.pieces.len() <= 40_000, "{} pieces", m.pieces.len());
+    }
+
     #[test]
     fn sizes_forty_percent_off_still_build() {
         for k in [0.6, 1.4] {
@@ -179,6 +202,20 @@ mod tests {
                 ..d
             };
             statue_of_liberty(&lb).unwrap_or_else(|e| panic!("liberty x{k}: {e}"));
+
+            let d = CourtSpec::default();
+            let sc = CourtSpec {
+                length: d.length * k,
+                width: d.width * k,
+                height: d.height * k,
+                temple: d.temple * k,
+                column_height: d.column_height * k,
+                diameter: d.diameter * k,
+                podium: d.podium * k,
+                wing_height: d.wing_height * k,
+                ..d
+            };
+            supreme_court(&sc).unwrap_or_else(|e| panic!("court x{k}: {e}"));
         }
     }
 

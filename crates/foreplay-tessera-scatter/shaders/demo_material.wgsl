@@ -30,21 +30,24 @@ fn forest_material(s: ScatterSurface) -> vec4f {
     let area = vnoise3(w * 1.7 + 3.0);
     switch s.material {
         case 0u: {                                             // forest floor
-            let grain = fbm3(w * 55.0);
-            var c = mix(vec3f(0.020, 0.012, 0.007), vec3f(0.095, 0.058, 0.032), grain);
-            c = mix(c, vec3f(0.13, 0.085, 0.045), smoothstep(0.62, 0.75, vnoise3(w * vec3f(160.0, 20.0, 60.0))) * 0.6);
-            let far = smoothstep(1.5, 4.5, distance(w, frame.cam_pos_proj_scale.xyz));
-            // dug or heaped: black humus first, then brown topsoil, pale subsoil at the bottom
+            let cam = frame.cam_pos_proj_scale;
+            let away = distance(w, cam.xyz);
+            let far = smoothstep(1.5, 4.5, away);
+            // Matsynth's forest soil, told what the ground map says happened here
             let g = scatter_ground(w.xz);
-            let deep = -g.height + (vnoise3(w * 38.0) - 0.5) * 0.030;
-            var soil = mix(vec3f(0.022, 0.014, 0.009), vec3f(0.088, 0.050, 0.026), smoothstep(0.025, 0.060, deep));
-            soil = mix(soil, vec3f(0.200, 0.128, 0.068), smoothstep(0.095, 0.135, deep));
-            soil = mix(soil, mix(vec3f(0.036, 0.021, 0.012), vec3f(0.112, 0.067, 0.036), vnoise3(w * 48.0)), smoothstep(1.0, 8.0, g.loose));
-            soil *= 0.45 + 1.1 * grain;
-            c = mix(c, soil, max(smoothstep(0.3, 0.9, g.wear), smoothstep(1.0, 8.0, g.loose)));
-            let moss = clamp(s.aux + g.growth, 0.0, 1.0) * (1.0 - 0.8 * smoothstep(0.4, 1.0, g.wear));
-            c = mix(c, moss_colour(area, mix(0.42, 0.75, far) * (0.6 + 0.8 * vnoise3(w * 90.0)), 0.5), moss * 0.95);
-            return vec4f(c, mix(0.45, 0.8, far) * mix(1.0, 0.45, smoothstep(0.01, 0.14, -g.height)));
+            let grown = clamp(s.aux + g.growth, 0.0, 1.0) * (1.0 - 0.8 * smoothstep(0.4, 1.0, g.wear));
+            // the moss itself is real tufts: here is only the green between them, and where
+            // that is all there is, the soil is not worked out
+            let green = min(grown / 0.85, 1.0);
+            var c = moss_colour(area, mix(0.42, 0.75, far) * (0.6 + 0.8 * vnoise3(w * 90.0)), 0.5);
+            if (green < 1.0) {
+                let e = earth_look(EarthAt(w, -g.height, s.normal, away / cam.w, EARTH_FOREST, g.loose, max(g.sat, 0.35), g.film, g.wear, 0.0));
+                scatter_normal = normalize(mix(e.normal, s.normal, green));
+                c = mix(e.albedo, c, green);
+            }
+            // plants shade the floor between them, open soil sees the sky
+            let open = max(smoothstep(0.3, 0.9, g.wear), smoothstep(1.0, 8.0, g.loose));
+            return vec4f(c, mix(mix(0.45, 0.8, far), 0.85, open) * mix(1.0, 0.45, smoothstep(0.01, 0.14, -g.height)));
         }
         case 3u: {                                             // RockForge granite, long in the damp wood
             let cam = frame.cam_pos_proj_scale;

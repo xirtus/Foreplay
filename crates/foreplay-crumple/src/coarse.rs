@@ -126,7 +126,7 @@ impl Patch {
         r
     }
 
-    fn offer(&self, a: u32, b: u32, size: f32) -> Option<(f64, Vec3)> {
+    fn offer(&self, a: u32, b: u32, size: f32, most: f64) -> Option<(f64, Vec3)> {
         let (pa, pb) = (self.p[a as usize], self.p[b as usize]);
         let l = pa.distance(pb);
         if l > size {
@@ -140,14 +140,17 @@ impl Patch {
             _ => [pa, pb, (pa + pb) * 0.5],
         };
         let best = spots.into_iter().map(|p| (q.at(p).max(0.0), p)).min_by(|x, y| x.0.total_cmp(&y.0))?;
+        if best.0 > most {
+            return None;
+        }
         // shape first, but always favour the shortest edges a little
         Some((best.0 + f64::from(l * l * l * l) * 0.02, best.1))
     }
 
-    fn thin(&mut self, size: f32) {
+    fn thin(&mut self, size: f32, most: f64) {
         let mut heap = BinaryHeap::new();
         let push = |s: &Self, heap: &mut BinaryHeap<_>, a: u32, b: u32| {
-            if let Some((c, _)) = s.offer(a, b, size) {
+            if let Some((c, _)) = s.offer(a, b, size, most) {
                 heap.push(Reverse((Cost(c), a, b, s.stamp[a as usize], s.stamp[b as usize])));
             }
         };
@@ -162,7 +165,7 @@ impl Patch {
             if self.stamp[a as usize] != sa || self.stamp[b as usize] != sb {
                 continue;
             }
-            let Some((_, at)) = self.offer(a, b, size) else { continue };
+            let Some((_, at)) = self.offer(a, b, size, most) else { continue };
             let (ra, rb) = (self.ring(a), self.ring(b));
             let shared = ra.iter().filter(|x| rb.binary_search(x).is_ok()).count();
             let mut both = 0;
@@ -276,6 +279,17 @@ pub fn nearest(p: Vec3, t: [Vec3; 3]) -> Vec3 {
 /// Draw `fine` with edges of about `size` metres.
 #[must_use]
 pub fn coarsen(fine: &Sheets, size: impl Fn(u32) -> f32 + Sync) -> Coarse {
+    thinned(fine, size, f64::INFINITY)
+}
+
+/// The same for looking at: edges stay short where longer ones would show, that is where a
+/// centimetre of surface would end up more than `off` metres from its place.
+#[must_use]
+pub fn coarsen_for_show(fine: &Sheets, size: f32, off: f32) -> Coarse {
+    thinned(fine, |_| size, 1e-4 * f64::from(off).powi(2))
+}
+
+fn thinned(fine: &Sheets, size: impl Fn(u32) -> f32 + Sync, most: f64) -> Coarse {
     let parts = fine.part.iter().max().map_or(0, |m| *m as usize + 1);
     let mut lists: Vec<Vec<u32>> = vec![Vec::new(); parts];
     for (i, &p) in fine.part.iter().enumerate() {
@@ -293,7 +307,7 @@ pub fn coarsen(fine: &Sheets, size: impl Fn(u32) -> f32 + Sync) -> Coarse {
             let local = |i: u32| ids.binary_search(&i).unwrap_or(0) as u32;
             let tris: Vec<[u32; 3]> = l.iter().map(|&t| fine.tris[t as usize].map(local)).filter(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]).collect();
             let mut s = Patch::new(ids.iter().map(|&i| fine.points[i as usize]).collect(), tris);
-            s.thin(size(part as u32));
+            s.thin(size(part as u32), most);
             // number what is left
             let mut name = vec![u32::MAX; ids.len()];
             let mut points = Vec::new();

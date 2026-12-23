@@ -212,7 +212,10 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
         Stuff::Concrete,
     );
     m.bears = true;
+    // pink Tennessee marble underfoot
+    m.tint = 0.97;
     slabs(&mut m, v2(-hl + 1.2 * k, -hw + 1.2 * k), v2(hl - 1.2 * k, hw - 1.2 * k), [floor - 0.5 * k, floor], 1.9 * k, 0.006, st);
+    m.tint = 0.0;
 
     // ---- the great steps: plaza to terrace, landing between buttresses, terrace to the floor ----
     let tread = 0.40 * k;
@@ -372,7 +375,8 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
     m.bears = true;
     // flat roof with the skylight over the chambers
     let r = cella - wall.thick + 0.002;
-    slabs(&mut m, -r, r, [floor + s.chamber.y + 0.002, floor + s.chamber.y + 0.6 * k], 3.0 * k, 0.01, Stuff::Concrete);
+    // the ceiling: thin panels of Alabama marble between the bronze girders
+    slabs(&mut m, -r, r, [floor + s.chamber.y + 0.002, floor + s.chamber.y + 0.6 * k], 3.0 * k, 0.01, st);
     slabs(&mut m, -r, r, [attic_top - 0.5 * k, attic_top - 0.2 * k], 3.0 * k, 0.01, Stuff::Lead);
 
     // ---- inside: two rows of Ionic columns, marble beams and bronze girders of the ceiling ----
@@ -434,6 +438,7 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
     if let Ok(st) = seated_statue(&statue) {
         m.append(&st, v3(0.0, floor + 6.5 * 0.0254 * k + 10.0 * FT * k, pz), 0.0);
     }
+    inscriptions(&mut m, r, floor, k);
     Ok(m)
 }
 
@@ -462,5 +467,55 @@ fn tripod(m: &mut BuildingModel, at: DVec3, h: f64) {
         let d = v3(a.sin(), 0.0, a.cos());
         let leg = [at + d * 0.40 * h, at + d * 0.46 * h + DVec3::Y * 0.4 * h, at + d * 0.62 * h + DVec3::Y * 0.86 * h];
         m.once(tube(&leg, 0.045 * h, 10), Stuff::Marble);
+    }
+}
+
+/// The two addresses cut into the end walls of the side chambers and the epitaph over the statue.
+fn inscriptions(m: &mut BuildingModel, r: DVec2, floor: f64, k: f64) {
+    use crate::us_letters::{cut_line, text_width, wrap};
+    let gettysburg = include_str!("text/gettysburg.txt").trim();
+    let second = include_str!("text/second_inaugural.txt").trim();
+    // three columns between the pilasters of each end wall, the text filling them
+    let col = 4.3 * k;
+    let gap = 0.9 * k;
+    let (y0, y1) = (floor + 2.4 * k, floor + 8.6 * k);
+    for (side, text) in [(1.0, gettysburg), (-1.0, second)] {
+        let out = DVec3::new(-side, 0.0, 0.0);
+        let right = DVec3::new(0.0, 0.0, side);
+        // cap height so the text just fills three columns: lines * 1.7 cap = height
+        let total = text_width(text);
+        let cap = ((y1 - y0) * 3.0 * col / (total * 1.7 * 1.08)).sqrt();
+        let lines = wrap(text, col / cap);
+        let per = lines.len().div_ceil(3);
+        let face = side * (r.x - 0.002);
+        for (i, line) in lines.iter().enumerate() {
+            let c = (i / per) as f64 - 1.0;
+            let row = (i % per) as f64;
+            let at = DVec3::new(face, y1 - cap * (1.0 + 1.7 * row), c * (col + gap) * side);
+            // justified like the cut text: the line's own width scaled to the column
+            let w = text_width(line) * cap;
+            let mut mesh = cut_line(line, at, out, right, cap, cap * 0.05);
+            if i % per != per - 1 && i != lines.len() - 1 && w > col * 0.7 {
+                let s = col / w;
+                for v in &mut mesh.vertices {
+                    let z = f64::from(v.pos[2]) - at.z;
+                    v.pos[2] = (at.z + z * s) as f32;
+                }
+            }
+            m.once(mesh, Stuff::Lead);
+        }
+    }
+    // over the statue
+    let epitaph = [
+        "IN THIS TEMPLE",
+        "AS IN THE HEARTS OF THE PEOPLE",
+        "FOR WHOM HE SAVED THE UNION",
+        "THE MEMORY OF ABRAHAM LINCOLN",
+        "IS ENSHRINED FOREVER",
+    ];
+    let cap = 0.30 * k;
+    for (i, line) in epitaph.iter().enumerate() {
+        let at = DVec3::new(0.0, floor + 15.6 * k - cap * 1.7 * i as f64, -r.y + 0.002);
+        m.once(cut_line(line, at, DVec3::Z, DVec3::X, cap, cap * 0.05), Stuff::Lead);
     }
 }

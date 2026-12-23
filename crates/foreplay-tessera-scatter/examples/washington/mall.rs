@@ -36,6 +36,8 @@ pub mod mat {
     pub const FLAG: u32 = 28;
     pub const WHITE_MARBLE: u32 = 30;
     pub const VERDIGRIS: u32 = 31;
+    pub const ASPHALT: u32 = 32;
+    pub const GLAZED: u32 = 33;
 }
 
 fn v2(x: f64, y: f64) -> DVec2 {
@@ -683,5 +685,63 @@ pub fn island(s: &mut Scene, eye: [f64; 2], look: DVec2) {
         if (x - eye[0]).hypot(z - eye[1]) > 60.0 {
             p.tree(s, &r, v3(x, h(x, z) - 0.1, z), r.span(9.0, 15.0), r.span(8.0, 13.0), 0.0);
         }
+    }
+}
+
+/// First Street on Capitol Hill: the street in front of the Supreme Court, lawns and elms round
+/// the building, gently rolling ground.
+pub fn hill_street_height(x: f64, z: f64) -> f64 {
+    let near = smooth(0.0, 25.0, (x.abs() - 50.0).max(z - 106.0).max(-60.0 - z));
+    let swell = (fbm(x * 0.02 + 9.0, z * 0.02) - 0.5) * 0.8 * near;
+    let ripple = (fbm(x * 0.3, z * 0.3) - 0.5) * 0.04;
+    let street = z > 106.0 && z < 126.0;
+    // the hill falls away west, towards the Capitol
+    let fall = -0.012 * (z - 130.0).max(0.0);
+    if street { -0.05 + fall * 0.0 } else { swell + ripple + fall - 0.02 }
+}
+
+pub fn hill_street(s: &mut Scene, eye: [f64; 2], look: DVec2) {
+    let h = hill_street_height;
+    sheet(s, 900.0, [eye[0] * 0.7, eye[1] * 0.7], 0.3, 0.0, &h);
+    let p = Plants::new(s);
+    let r = Rng(Cell::new(31));
+    // the street: asphalt with kerbs of granite
+    let road = soft_box(v3(-1.5, -0.2, -1.0), v3(1.5, 0.0, 1.0), 0.004);
+    let rid = proto(s, vec![lod(&road, 0.0)], mat::ASPHALT, false);
+    let mut x = -400.0;
+    while x < 400.0 {
+        let mut z = 107.0;
+        while z < 126.0 {
+            put(s, rid, v3(x, -0.05, z), 0.0, DVec3::ONE, r.next(), 0.0);
+            z += 2.0;
+        }
+        x += 3.0;
+    }
+    let kerb = soft_box(v3(-0.9, -0.3, -0.15), v3(0.9, 0.12, 0.15), 0.02);
+    let kid = proto(s, vec![lod(&kerb, 0.0)], mat::PAVING, false);
+    let mut x = -400.0;
+    while x < 400.0 {
+        for z in [106.0, 126.0] {
+            put(s, kid, v3(x, -0.05, z), 0.0, DVec3::ONE, r.next(), 0.0);
+        }
+        x += 1.8;
+    }
+    grass(s, &p, &r, eye, look, 55.0, &h, &|x, z| !(z > 105.0 && z < 127.0) && !(x.abs() < 49.0 && z > -62.0 && z < 106.0));
+    // elms along the sides of the building and across the street
+    for side in [-1.0, 1.0] {
+        let mut z = -70.0;
+        while z < 100.0 {
+            let x = side * 60.0 + r.span(-1.5, 1.5);
+            p.tree(s, &r, v3(x, h(x, z) - 0.1, z), r.span(15.0, 20.0), r.span(12.0, 16.0), 0.0);
+            z += 13.0;
+        }
+    }
+    let mut x = -300.0;
+    while x < 300.0 {
+        let z = 134.0 + r.span(-1.5, 1.5);
+        if (x - eye[0]).abs() > 12.0 || (z - eye[1]).abs() > 12.0 {
+            p.tree(s, &r, v3(x, h(x, z) - 0.1, z), r.span(15.0, 21.0), r.span(12.0, 17.0), 0.0);
+        }
+        x += 14.0;
     }
 }

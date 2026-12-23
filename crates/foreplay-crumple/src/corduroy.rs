@@ -3,7 +3,7 @@
 //! in its metal: one shoulder rolls from lamp to tail, the sides swell and tuck under, and cab and
 //! bed ride apart on a ladder frame with an axle of iron at each end.
 
-use crate::kit::{Bench, Car, Finish, Piece, Trim, Tyre, at, blob, boxed, ellipse, laminated, metal, resample, rod, toughened, turned};
+use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, Tyre, at, blob, boxed, ellipse, laminated, metal, resample, rod, toughened, turned};
 use crate::rig::Fix;
 use crate::shape::{Curve, Mesh, ease, path, polygon};
 use crate::works::{Cab, beam, bench_seat, blade, canopy, inside_by, smooth_max, steering, vee_eight};
@@ -13,6 +13,8 @@ use std::f32::consts::{PI, TAU};
 pub const CAR: Car = Car {
     name: "corduroy",
     trim: Trim { paint: [0.30, 0.055, 0.014], second: [0.62, 0.52, 0.36], metal: 0.35, seats: [0.20, 0.085, 0.035], carpet: [0.05, 0.03, 0.02] },
+    weighs: 2170.0,
+    drives: Drives { low: false, top_speed: 44.0, to_sixty: 12.5, grip: 0.86, front_drive: 0.45, redline_rpm: 4400.0, drag_area: 1.45, spring: 44_000.0 },
     make,
 };
 
