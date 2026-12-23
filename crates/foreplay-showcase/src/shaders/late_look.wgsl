@@ -50,6 +50,8 @@ fn basis(yaw: f32, pitch: f32) -> mat3x3<f32> {
 
 @compute @workgroup_size(1)
 fn latch() {
+    // the finished picture, bound only so this waits for it (always true)
+    if (textureDimensions(color).x == 0u) { return; }
     var motion = p.base.zw;
     var seq = 0u;
     var tsc = vec2(0u);

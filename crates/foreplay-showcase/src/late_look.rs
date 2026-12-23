@@ -110,14 +110,15 @@ pub fn basis(yaw: f32, pitch: f32) -> Mat3 {
 /// The renderer's late-look state.
 #[derive(Debug)]
 pub struct LateLook {
-    /// The mapping of the buffer `latch_bg` holds.
+    /// The mapping of `page_buf`.
     page: NonNull<AtomicU32>,
     params: wgpu::Buffer,
     camera: wgpu::Buffer,
     sampler: wgpu::Sampler,
     module: wgpu::ShaderModule,
     latch: wgpu::ComputePipeline,
-    latch_bg: wgpu::BindGroup,
+    latch_bgl: wgpu::BindGroupLayout,
+    page_buf: wgpu::Buffer,
     warp_bgl: wgpu::BindGroupLayout,
     warps: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     /// The graded frame before the turn, by size and format.
@@ -152,15 +153,7 @@ impl LateLook {
             compilation_options: Default::default(),
             cache: None,
         });
-        let latch_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("late latch"),
-            layout: &latch.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: page_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: camera.as_entire_binding() },
-            ],
-        });
+        let latch_bgl = latch.get_bind_group_layout(0);
         let frag = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
         let tex = |sample_type| wgpu::BindingType::Texture { sample_type, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false };
         let whole = |ty| wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None };
@@ -175,7 +168,7 @@ impl LateLook {
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
-        Some(Self { page, params, camera, sampler, module, latch, latch_bg, warp_bgl, warps: HashMap::new(), color: None, frame: 0, view: None })
+        Some(Self { page, params, camera, sampler, module, latch, latch_bgl, page_buf, warp_bgl, warps: HashMap::new(), color: None, frame: 0, view: None })
     }
 
     /// The 4 KiB input page, for a host whose system or driver fills it. It stays
@@ -265,10 +258,22 @@ impl LateLook {
             slot: [self.frame % RECORDS, self.frame, 0, 0],
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+        // `color` is bound so the latch waits for the picture: without that nothing
+        // orders it after the scene, and a GPU may read the mouse early.
+        let latch_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("late latch"),
+            layout: &self.latch_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.params.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: self.page_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: self.camera.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(color) },
+            ],
+        });
         {
             let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("late latch"), timestamp_writes: None });
             cp.set_pipeline(&self.latch);
-            cp.set_bind_group(0, &self.latch_bg, &[]);
+            cp.set_bind_group(0, &latch_bg, &[]);
             cp.dispatch_workgroups(1, 1, 1);
         }
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {

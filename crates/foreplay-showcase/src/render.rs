@@ -546,6 +546,8 @@ pub struct Renderer {
     gpu_timer: Option<crate::gpu_timer::GpuTimer>,
     /// Turns the finished frame to the newest mouse sample; `None` until a host asks.
     pub late_look: Option<crate::late_look::LateLook>,
+    /// The picture handed out last had taken its mouse sample before the wait for it began.
+    pub late_early: bool,
     /// `name=ms` per GPU span of the last read frame.
     pub last_gpu_times: Option<String>,
     /// Triangles submitted last live frame: main view, shadow, near shadow
@@ -1310,6 +1312,7 @@ impl Renderer {
             skinner: crate::gpu_skin::GpuSkinner::new(&device),
             gpu_timer: crate::gpu_timer::GpuTimer::new(&device, &queue),
             late_look: None,
+            late_early: false,
             last_gpu_times: None,
             last_tris: [0; 3],
             shadow_cache: None,
@@ -1636,6 +1639,8 @@ impl Renderer {
         } else {
             started
         };
+        let behind = self.pipelined_readback as u32;
+        self.late_early = self.late_look.as_ref().is_some_and(|l| l.taken(l.frame().wrapping_sub(behind)).is_some());
         let img = self.readback_finish(ready);
         if let Some(gt) = &self.gpu_timer {
             if let Some(t) = gt.read(&self.device) {

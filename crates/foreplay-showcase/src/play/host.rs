@@ -165,8 +165,19 @@ impl HostSession {
 
     /// What the frame [`Self::frame`] returned last took from the page.
     pub fn late_taken(&self) -> Option<Taken> {
+        self.late_record(self.frames_behind())
+    }
+
+    /// The same for the frame encoded `behind` frames before the last one; `None`
+    /// while the GPU has not reached its late look yet.
+    pub fn late_record(&self, behind: u32) -> Option<Taken> {
         let l = self.renderer.late_look.as_ref()?;
-        l.taken(l.frame().wrapping_sub(self.frames_behind()))
+        l.taken(l.frame().wrapping_sub(behind))
+    }
+
+    /// Whether the picture's late look was over before we began to wait for the picture.
+    pub fn late_early(&self) -> bool {
+        self.renderer.late_early
     }
 
     /// The host's window changed size (pixels).
