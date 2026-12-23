@@ -2,7 +2,7 @@
 //! Joiner's and cabinet maker's shapes: swept curves, moulded tops, turned legs, scrolls, and
 //! the chairs, tables and stair parts made of them.
 
-use crate::dress::{WHITE, plate};
+use crate::dress::plate;
 use crate::look::Look;
 use crate::mesh::{P, Pen};
 use bevy_math::{Quat, Vec2, Vec3};
@@ -1057,12 +1057,12 @@ pub(crate) fn step_bracket(run: f32, rise: f32) -> Vec<P> {
 }
 
 /// White turned baluster; `kind` picks one of three patterns that take turns on each step.
-pub(crate) fn baluster(p: &mut Pen, at: [f32; 3], h: f32, kind: usize) {
+pub(crate) fn baluster(p: &mut Pen, at: [f32; 3], h: f32, kind: usize, wood: (Look, C)) {
     let w = 0.0155;
     let (a, b) = (0.13, h - 0.085);
     p.block(
-        Look::Paint,
-        WHITE,
+        wood.0,
+        wood.1,
         [at[0] - w, at[1] - w, at[2]],
         [at[0] + w, at[1] + w, at[2] + a],
         0.002,
@@ -1122,10 +1122,10 @@ pub(crate) fn baluster(p: &mut Pen, at: [f32; 3], h: f32, kind: usize) {
         [0.0085, l - 0.014],
         [0.0125, l],
     ]);
-    p.lathe(Look::Paint, WHITE, [at[0], at[1], at[2] + a], &prof, 12);
+    p.lathe(wood.0, wood.1, [at[0], at[1], at[2] + a], &prof, 12);
     p.lathe(
-        Look::Paint,
-        WHITE,
+        wood.0,
+        wood.1,
         [at[0], at[1], at[2] + b],
         &[[0.0125, 0.0], [0.0105, h - b]],
         12,

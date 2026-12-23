@@ -76,6 +76,12 @@ rest pose (`crates/foreplay-people/src/body_wrap.rs`):
    and `preset.person(seed)` adds it on top of the sliders, so the body poses, animates and dresses
    like any other person. `preset.without_wrap()` gives the slider body alone.
 
+To give a wrapped body a face made with our own face tools instead of the model's, build that person
+first (scan face, `sculpt_face`, eye shape) and call `body_wrap::wrap_person(&fit, &person,
+&WrapOptions { keep_head: true, .. })`. The head then keeps its own shape and only moves and grows as a
+whole to where the model's head is; the wrap fades in down the neck, so there is no seam under the jaw.
+Add the offsets to that same person.
+
 On a sculpted test model the average gap between the skins drops from about 9 mm to about 1 mm (chest,
 stomach, face and back 1 to 2 mm), and the preset rebuilds the wrapped body exactly.
 
