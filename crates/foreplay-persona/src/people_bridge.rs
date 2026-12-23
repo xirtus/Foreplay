@@ -1031,6 +1031,32 @@ mod tests {
     }
 
     #[test]
+    fn calf_relief_ends_before_the_ankle() {
+        for name in ["Statue", "Bodybuilder"] {
+            let mut r = foreplay_people::body_type(name).unwrap().recipe(1);
+            let bare = {
+                let mut r = r;
+                r.layers.tone = 0.0;
+                defined_person(&r, None).unwrap()
+            };
+            r.layers.tone = 1.4;
+            let p = defined_person(&r, None).unwrap();
+            let height = |n: &str| {
+                let i = foreplay_anatomy::pose::bone_index(&p.anatomy, n).unwrap();
+                p.anatomy.bones()[i].head[1]
+            };
+            let (knee, ankle) = (height("tibia.L"), height("talus.L"));
+            for (a, b) in p.body.rest_positions.iter().zip(&bare.body.rest_positions) {
+                let t = (knee - b[1]) / (knee - ankle);
+                if (0.68..0.95).contains(&t) {
+                    let moved = (Vec3::from(*a) - Vec3::from(*b)).length();
+                    assert!(moved < 0.0008, "{name}: {moved} at {t}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn shapely_people_move_toward_cc0_waist_to_hip() {
         let space = shape_space();
         for (sex, ideal) in [(0.0, CC0_WAIST_HIP_FEMALE), (1.0, CC0_WAIST_HIP_MALE)] {

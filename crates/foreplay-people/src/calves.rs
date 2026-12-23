@@ -20,7 +20,9 @@ pub(crate) fn strength(recipe: &PersonRecipe) -> [f32; 2] {
     let l: &BodyLayers = &recipe.layers;
     let covered = 1.0 - 0.5 * ease(0.28, 0.48, recipe.body_fat);
     l.muscle(Muscle::Calves).map(|m| {
-        let own = 1.0 + 0.2 * m + 0.2 * l.brawn + 0.4 * (recipe.muscle - 1.0);
+        // Strong bodies already have the girth; less muscle all over
+        // means a flatter calf.
+        let own = 1.0 + 0.2 * m + 0.2 * l.brawn.min(0.0) + 0.4 * (recipe.muscle - 1.0).min(0.0);
         own.clamp(0.3, 1.3) * covered
     })
 }
