@@ -7,6 +7,7 @@ use crate::masonry;
 use crate::mesh::{HouseMesh, Pen, PlantKind, PlantSpot};
 use crate::roof::gable;
 use crate::things::leaf;
+use crate::victorian;
 use bevy_math::{Quat, Vec3};
 use foreplay_hometown::model::*;
 use foreplay_hometown::parts::Owner;
@@ -60,6 +61,9 @@ impl Ground {
             .outlines
             .iter()
             .map(|o| {
+                if o.len() > 4 {
+                    return off(o, x, y);
+                }
                 let (lo, hi) = bounds(o);
                 let dx = (lo[0] as f32 - x).max(x - hi[0] as f32).max(0.0);
                 let dy = (lo[1] as f32 - y).max(y - hi[1] as f32).max(0.0);
@@ -83,6 +87,15 @@ impl Ground {
             + 0.10 * (1.0 - kerb)
     }
 
+    /// Ground along a path that was levelled by the people who laid it: no humps, only the rise.
+    fn graded(&self, x: f32, y: f32) -> f32 {
+        let n = 8;
+        (-n..=n)
+            .map(|k| self.natural(x, y + 0.32 * k as f32))
+            .sum::<f32>()
+            / (2 * n + 1) as f32
+    }
+
     #[must_use]
     pub fn height(&self, x: f32, y: f32) -> f32 {
         let mut z = self.natural(x, y);
@@ -92,11 +105,33 @@ impl Ground {
                 // level with the slab beside it, not with the hump it was dug into
                 let t = (d / 0.5).clamp(0.0, 1.0);
                 let k = 1.0 - t * t * (3.0 - 2.0 * t);
-                z += (self.natural(s[0], y) - 0.012 - z) * k;
+                z += (self.graded(s[0], y) - 0.012 - z) * k;
             }
         }
         z
     }
+}
+
+/// How far a point lies outside an outline with corners of any kind; 0 inside.
+fn off(o: &[P2], x: f32, y: f32) -> f32 {
+    if inside(o, [f64::from(x), f64::from(y)]) {
+        0.0
+    } else {
+        edge(o, x, y)
+    }
+}
+
+/// Distance to the nearest side of an outline.
+fn edge(o: &[P2], x: f32, y: f32) -> f32 {
+    let p = Vec3::new(x, y, 0.0);
+    let at = |q: P2| Vec3::new(q[0] as f32, q[1] as f32, 0.0);
+    (0..o.len())
+        .map(|i| {
+            let (a, b) = (at(o[i]), at(o[(i + 1) % o.len()]));
+            let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+            p.distance(a.lerp(b, t))
+        })
+        .fold(f32::MAX, f32::min)
 }
 
 /// Lawn as one sheet of soil and turf that follows the ground.
@@ -324,6 +359,34 @@ pub(crate) fn yard(b: &Building, grass: f32, m: &mut HouseMesh) {
         let s = out[1] as f32;
         let (half, deep) = if front { (1.45, 1.75) } else { (0.75, 1.1) };
         if out[1].abs() < 0.9 {
+            continue;
+        }
+        if let (true, Some((way, n))) = (front, victorian::way_down(b)) {
+            // the porch belongs to the house; only the path is laid here
+            clear.push((
+                way.x - victorian::STEPS / 2.0 - 0.3,
+                way.x + victorian::STEPS / 2.0 + 0.3,
+            ));
+            let from = way.y - victorian::GO * (n - 1) as f32 - 0.10;
+            path = Some((way.x, from, street as f32));
+            let mut q = pen.within(Vec3::new(way.x, 0.0, 0.0), Quat::IDENTITY);
+            let slabs = ((from - street as f32) / 1.05).floor().max(1.0);
+            let l = (from - street as f32) / slabs;
+            for k in 0..slabs as usize {
+                let v = from - l * k as f32;
+                let z = ground.graded(way.x, v - l / 2.0) + 0.030;
+                let fall = ((ground.graded(way.x, v) - ground.graded(way.x, v - l)) / l).atan();
+                let tilt = Quat::from_rotation_y((q.chance(k as u32 + 5) - 0.5) * 0.026)
+                    * Quat::from_rotation_x(fall + (q.chance(k as u32 + 45) - 0.5) * 0.022);
+                let tone = 0.80 + 0.22 * q.chance(k as u32 + 85);
+                q.within(Vec3::new(0.0, v - l / 2.0, z), tilt).block(
+                    Look::Stone,
+                    masonry::LIMESTONE.map(|c| c * tone),
+                    [-0.62, -l / 2.0 + 0.008, -0.2],
+                    [0.62, l / 2.0, 0.0],
+                    0.009,
+                );
+            }
             continue;
         }
         if front {
@@ -598,9 +661,10 @@ pub(crate) fn yard(b: &Building, grass: f32, m: &mut HouseMesh) {
             let l = (from - to) / slabs;
             for k in 0..slabs as usize {
                 let v = from - l * k as f32;
-                let z = ground.natural(x, y + v - l / 2.0) + 0.030;
+                let z = ground.graded(x, y + v - l / 2.0) + 0.030;
+                let fall = ((ground.graded(x, y + v) - ground.graded(x, y + v - l)) / l).atan();
                 let tilt = Quat::from_rotation_y((q.chance(k as u32 + 5) - 0.5) * 0.026)
-                    * Quat::from_rotation_x((q.chance(k as u32 + 45) - 0.5) * 0.022);
+                    * Quat::from_rotation_x(fall + (q.chance(k as u32 + 45) - 0.5) * 0.022);
                 q.within(Vec3::new(0.0, v - l / 2.0, z), tilt).block(
                     Look::Concrete,
                     [0.46, 0.45, 0.42],
@@ -728,6 +792,10 @@ pub(crate) fn yard(b: &Building, grass: f32, m: &mut HouseMesh) {
     }
     let sink = |x: f32, y: f32| -> f32 {
         let house = st.outlines.iter().any(|o| {
+            if o.len() > 4 {
+                let q = [f64::from(x), f64::from(y)];
+                return inside(o, q) && edge(o, x, y) > 0.1;
+            }
             let (a, z) = bounds(o);
             x > a[0] as f32 + 0.1
                 && x < z[0] as f32 - 0.1

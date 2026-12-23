@@ -214,7 +214,9 @@ fn vs_dust(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     o.color = p.color_size.rgb;
     o.seed = idx;
     o.light = sunlight(p.pos_age.xyz, p.color_size.w);
-    o.fade = smoothstep(0.0, 0.04, t) * pow(1.0 - t, 1.6);
+    // a puff the eye is inside of is a haze all round, not a wall in front of it
+    let away = distance(v.eye.xyz, p.pos_age.xyz) / max(p.color_size.w * (0.35 + 1.65 * sqrt(t)), 1e-4);
+    o.fade = smoothstep(0.0, 0.04, t) * pow(1.0 - t, 1.6) * smoothstep(0.6, 3.0, away);
     return o;
 }
 

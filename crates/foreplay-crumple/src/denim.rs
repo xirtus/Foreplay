@@ -142,7 +142,7 @@ fn cut() -> Cut {
             rails: 0.420, track: [1.516, 1.504], tyre: TYRE, kg: 1.08, brow: 0.735, bumpers: [[0.105, 0.420, 0.480], [5.230, 0.440, 0.610]],
         },
         cell: 0.0095, wide: 1.0, arch, low, nose: front, hood, scuttle, door, sill, roof, deck: shelf, boot, tail: stern, screen, rear, glass, quarter,
-        vent: Some([[2.095, 0.970], [2.165, 1.274]]), over: Finish::Second, cloth: (mild, 0.9), bright: true,
+        vent: Some([[2.095, 0.970], [2.165, 1.274]]), over: Finish::Second, cloth: (mild, 0.9), bright: true, behind: None, bed: None,
     }
 }
 
@@ -296,7 +296,7 @@ fn cabin_parts(b: &mut Bench, k: &Cut) {
     let axis = Vec3::new(0.0, 0.42, -0.90).normalize();
     let helm_at = c(2.045, 0.370, 0.835);
     k.furnish(b, &Cabin {
-        seat: [2.125, 0.370, 0.495],
+        seat: [2.125, 0.370, 0.435],
         bucket: Bucket { front: Vec3::ZERO, wide: 0.262, tall: 0.500, lean: 0.200, sewn: Sewn::Across, rest: Rest::OnPosts, hug: 0.026, kg: 17.0 },
         back: [2.960, 0.500],
         dash: &[[1.735, 0.915], [1.800, 0.938], [1.880, 0.945], [1.925, 0.936], [1.940, 0.915], [1.920, 0.895], [1.905, 0.870], [1.880, 0.770], [1.880, 0.740], [1.905, 0.720], [1.905, 0.690], [1.860, 0.640], [1.780, 0.600]],

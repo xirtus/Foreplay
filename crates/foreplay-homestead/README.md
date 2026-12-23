@@ -13,6 +13,11 @@ let mesh = dress(&building, &DressOptions::default());
   furniture as data. That is the model to click on, edit and smash.
 - `dress` draws any such building with finish carpentry, furniture, roofs, brick or boards and a
   garden. Metres, Z up, the ground outside at 0.
+- `HouseForm` is `Colonial`, `Ranch` or `Victorian`. `Victorian` is a Queen Anne house of about 1890
+  with a corner tower, wraparound porch, bay and eight fireplaces. `victorian` has its parts:
+  slates and patterned shingles, bargeboards, brackets, cresting, turned posts and spindles, tall
+  doors, coloured sashes, wallpaper, curtains, carved sofas, gas lights and a panelled stair. Any
+  building with `Era::Victorian` gets them.
 - `masonry` lays brick with Polymour's bonds and wedge-brick arches, and adds stone sills,
   chimneys, worn steps and iron railings. `craft` has the joiner's shapes: swept curves, moulded
   tops, turned legs, balusters, the scroll handrail, dining and Windsor chairs.
@@ -29,7 +34,7 @@ let mesh = dress(&building, &DressOptions::default());
   and draw the result at any moment with `Breakable::draw`.
 
 The seed picks the cladding (brick, brick front or boards), brick and paint colours, roof,
-cabinets, counters, oak and furniture.
+cabinets, counters, oak and furniture; for a Victorian the paint colours and wallpapers.
 
 ```sh
 cargo run --release -p foreplay-homestead --example house_pictures -- OUT corner,porch,living,cut --street --grass 400 --size 1200x750 --spp 24
