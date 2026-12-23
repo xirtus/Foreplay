@@ -399,7 +399,7 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 
 - `crates/foreplay-player/src/bin/rainline` (57232 lines)
 - `crates/foreplay-player/src/bin/fernbank_island` (41907 lines)
-- `crates/foreplay-player/src/oxide_mst_view.rs` (36774 lines)
+- `crates/foreplay-player/src/oxide_mst_view.rs` (37391 lines)
 - `crates/foreplay-render/src/rays_house` (25394 lines)
 - `crates/foreplay-render/src/unified_pipeline.rs` (11261 lines)
 - `crates/foreplay-player/src/oxide_mst` (10776 lines)
