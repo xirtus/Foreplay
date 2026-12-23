@@ -10,6 +10,8 @@ use bevy_math::Vec3;
 /// Outside air pressure, Pa.
 pub const AIR_PRESSURE: f32 = 101_325.0;
 const SOUND: f32 = 340.0;
+/// How much weaker the wave pulls back than it pushed.
+const SUCKS: f32 = 0.35;
 
 /// What to put into the gas during one step, without needing a graphics card to make it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,7 +67,7 @@ impl Hit {
     #[must_use]
     pub fn at(&self, t: f32) -> f32 {
         let s = (t - self.arrival) / self.lasts.max(1e-6);
-        if s < 0.0 { 0.0 } else { self.peak * (1.0 - s) * (-s).exp() }
+        if s < 0.0 { 0.0 } else { self.peak * (1.0 - s) * (-s).exp() * if s > 1.0 { SUCKS } else { 1.0 } }
     }
 
     /// Push on a square metre during the pressing part, Pa s.
@@ -73,6 +75,16 @@ impl Hit {
     pub fn impulse(&self) -> f32 {
         self.peak * self.lasts * (-1.0f32).exp()
     }
+}
+
+/// What a wall or a piece takes from the wave during one step.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Push {
+    /// N s, for the middle of the piece.
+    pub impulse: Vec3,
+    /// Highest pressure on it so far in this step, Pa: enough of it breaks glass (about 5,000) or
+    /// a brick wall (about 50,000).
+    pub peak: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -167,6 +179,30 @@ impl Blast {
             to < r
         });
         Hit { arrival: t, peak: self.front(r) * AIR_PRESSURE, lasts: self.radius / SOUND * 0.9 * (r / self.radius).max(0.3).powf(0.4) }
+    }
+
+    /// The push on a flat piece at `middle`, `area` square metres big, that faces `normal` (either
+    /// side will do), between two times in seconds after the explosion. It keeps nothing, so ask
+    /// from any thread and for steps of any length: no wave gets lost between two of them.
+    #[must_use]
+    pub fn push(&self, middle: Vec3, normal: Vec3, area: f32, from: f32, to: f32) -> Push {
+        let hit = self.hit(middle);
+        let part = |t: f32| ((t - hit.arrival) / hit.lasts.max(1e-6)).max(0.0);
+        let (a, b) = (part(from), part(to));
+        if b <= a {
+            return Push::default();
+        }
+        let n = normal.normalize_or_zero();
+        let c = (middle - self.at).normalize_or_zero().dot(n);
+        // a wall that faces the blast throws the wave back and feels it twice
+        let felt = c.abs() * (1.0 + c.abs());
+        let whole = |s: f32| {
+            let all = s * (-s).exp();
+            let top = (-1.0f32).exp();
+            if s > 1.0 { top + (all - top) * SUCKS } else { all }
+        };
+        let sum = whole(b) - whole(a);
+        Push { impulse: n * c.signum() * (hit.peak * hit.lasts * sum * felt * area), peak: hit.at(hit.arrival + a * hit.lasts).max(0.0) * felt }
     }
 
     /// Radius of the wave at `t` seconds.

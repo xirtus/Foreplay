@@ -151,10 +151,11 @@ fn turned(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 
     let own = textureLoad(depth, vec2i(pos.xy), 0);
     let top = vec2i(textureDimensions(depth)) - 1;
     var sum = vec4f(0.0); var all_ = 0.0;
-    for (var i = 0; i < 4; i++) {
-        let o = vec2f(f32(i & 1), f32(i >> 1));
+    // 4 x 4 pixels: over that many the grain of the ray starts evens out
+    for (var i = 0; i < 16; i++) {
+        let o = vec2f(f32(i & 3), f32(i >> 2)) - 1.0;
         let c = clamp(b + o, vec2f(0.0), n - 1.0);
-        let w = mix(1.0 - t, t, o);
+        let w = max(1.0 - abs(o - t) * 0.5, vec2f(0.0));
         // only from pixels that saw about as deep
         let there = textureLoad(depth, min(vec2i((c + 0.5) * shrink), top), 0);
         let k = w.x * w.y / (1e-3 + abs(there - own) / max(max(own, there), 1e-6));

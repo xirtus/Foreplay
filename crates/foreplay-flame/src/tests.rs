@@ -71,6 +71,19 @@ fn melting_takes_heat_and_gives_it_back() {
     assert!(m.melted == 0.0 && (m.temperature - (MELTS - 100.0)).abs() < 0.5);
 }
 
+#[test]
+fn a_push_adds_up_however_the_time_is_cut() {
+    let b = Blast::new(Vec3::Y * 2.0, 6.0, Some(0.0), 1);
+    let at = Vec3::new(20.0, 2.0, 0.0);
+    let all_ = b.push(at, Vec3::NEG_X, 4.0, 0.0, 1.0);
+    let cut: Vec3 = (0..60).map(|i| b.push(at, Vec3::NEG_X, 4.0, i as f32 / 60.0, (i + 1) as f32 / 60.0).impulse).sum();
+    assert!(all_.impulse.x > 0.0 && (all_.impulse - cut).length() < 0.01 * all_.impulse.length(), "{all_:?} {cut}");
+    assert!((all_.peak / b.hit(at).peak - 2.0).abs() < 0.01);
+    let edge_on = b.push(at, Vec3::Z, 4.0, 0.0, 1.0);
+    assert!(edge_on.impulse.length() < 1e-3 * all_.impulse.length());
+    assert_eq!(b.push(at, Vec3::X, 4.0, 0.0, b.hit(at).arrival * 0.9), crate::blast::Push::default());
+}
+
 /// One bar between two walls.
 fn bar(solid: f32) -> Frame {
     let mut f = Frame::default();
