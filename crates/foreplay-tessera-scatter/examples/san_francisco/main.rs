@@ -153,6 +153,11 @@ fn main() -> Res<()> {
         view("sf_mlk", at(m0x, m0z + 2.5, 1.5), at(m1x, m1z, 2.5), 60.0, [m1x, 40.0, m1z], 160.0, 0.0005),
     ];
     let wanted: Vec<View> = views.into_iter().filter(|v| opt.view == "all" || v.name.ends_with(&opt.view)).collect();
-    draw(&solid, &clear, include_str!("material.wgsl"), &wanted, &opt)?;
+    // the grove path is Causeway's gravel bed, which reads the soil crate's noise
+    let look = include_str!("../../../foreplay-soil/shaders/piece_look.wgsl");
+    let noise = &look[look.find("fn hu(").ok_or("piece_look noise")?..look.find("struct Surf").ok_or("piece_look noise end")?];
+    let stone = include_str!("../../../foreplay-causeway/shaders/road_stone.wgsl");
+    let material = format!("{noise}\n{stone}\n{}", include_str!("material.wgsl"));
+    draw(&solid, &clear, &material, &wanted, &opt)?;
     Ok(())
 }

@@ -155,6 +155,7 @@ fn portrait(person: &Person, body: &[[f32; 3]], job: &Job, out: &std::path::Path
         hair_strands: job.hair,
         // Straight ahead, wherever the camera is.
         look_at: Some(Vec3::new(0.0, person.height_m * 0.93, 6.0)),
+        look: None,
     };
     for (view, deg) in VIEWS {
         // The lights go with the camera, so every side gets the same light.

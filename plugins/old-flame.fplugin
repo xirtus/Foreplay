@@ -1,0 +1,39 @@
+{
+  "id": "old-flame",
+  "name": "Old Flame (fire, smoke, dust, explosions and hot steel)",
+  "category": "vfx",
+  "summary": "Moving gas on the graphics card: petrol explosions, pool fires, fire breath and the dust of falling buildings, all from one solver in which heat swells the air, fuel needs oxygen to burn and dust weighs. Blasts tell when and how hard their pressure wave hits a piece. Steel members heat by the European fire rules, and steel frames bend, buckle, tear and drip. It feels the shared wind and adds to it: gusts bend the flames, a tornado makes a fire whirl.",
+  "status": "experimental",
+  "crate": "foreplay-flame",
+  "paths": [
+    "crates/foreplay-flame"
+  ],
+  "entry": [
+    "Gas",
+    "Source",
+    "Puff",
+    "Blast",
+    "Breath",
+    "Member",
+    "Frame"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "veil",
+    "air"
+  ],
+  "tags": [
+    "fire",
+    "smoke",
+    "dust",
+    "explosions",
+    "destruction"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "crates/foreplay-flame/README.md"
+  ],
+  "repo": "",
+  "notes": "Films: cargo run --release -p foreplay-flame --features film --bin flame -- --scene breath --out DIR. Browser page: crates/foreplay-flame/web/build.sh. Without the gas feature: blast, breath, steel and frame as plain CPU code. Units: metres, Y up."
+}
