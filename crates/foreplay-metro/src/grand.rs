@@ -942,6 +942,17 @@ fn doorway(w: &mut Works, f: &Face, d: f64) {
         left -= long;
     }
     // bulbs in brass cups between the two rolls
+    bulbs(w, &stops, 0.064, 0.026, 0.168);
+    let (o, n) = (f.at)(p2(0.0, f.base + door_top(0.0, d) + 0.06));
+    let x = ((f.at)(p2(0.01, 0.0)).0 - (f.at)(p2(0.0, 0.0)).0).normalize();
+    let (u, t) = (x * d * 0.8, DVec3::Y * 0.10);
+    let u = if u.cross(t).dot(n) < 0.0 { -u } else { u };
+    w.lamps.push(crate::works::Lamp { center: o + n * 0.10, half_u: u, half_v: t, light: Vec3::new(9.0, 6.6, 3.9) });
+}
+
+/// Small bulbs in brass cups along a line, `every` so many metres: `side` along its second
+/// direction and `up` along its third.
+fn bulbs(w: &mut Works, stops: &[[DVec3; 3]], side: f64, up: f64, every: f64) {
     let cup = w.shape(lathe(&[p2(0.0, 0.0), p2(0.022, 0.0), p2(0.020, 0.010), p2(0.014, 0.016), p2(0.0, 0.016)], DVec3::ZERO, 14), F::Brass);
     let bulb = w.shape(lathe(&[p2(0.0, 0.014), p2(0.010, 0.016), p2(0.021, 0.030), p2(0.023, 0.042), p2(0.016, 0.056), p2(0.0, 0.062)], DVec3::ZERO, 14), F::Lamp);
     let mut left = 0.0;
@@ -951,17 +962,12 @@ fn doorway(w: &mut Works, f: &Face, d: f64) {
             let t = left / long;
             let (o, out, n) = (q[0][0].lerp(q[1][0], t), q[0][1].lerp(q[1][1], t).normalize(), q[0][2]);
             let turn = DMat3::from_cols(out, n, out.cross(n));
-            w.put(cup, k.brass, o + out * 0.064 + n * 0.026, turn);
-            w.put(bulb, SMALL, o + out * 0.064 + n * 0.026, turn);
-            left += 0.168;
+            w.put(cup, WARE.brass, o + out * side + n * up, turn);
+            w.put(bulb, SMALL, o + out * side + n * up, turn);
+            left += every;
         }
         left -= long;
     }
-    let (o, n) = (f.at)(p2(0.0, f.base + door_top(0.0, d) + 0.06));
-    let x = ((f.at)(p2(0.01, 0.0)).0 - (f.at)(p2(0.0, 0.0)).0).normalize();
-    let (u, t) = (x * d * 0.8, DVec3::Y * 0.10);
-    let u = if u.cross(t).dot(n) < 0.0 { -u } else { u };
-    w.lamps.push(crate::works::Lamp { center: o + n * 0.10, half_u: u, half_v: t, light: Vec3::new(9.0, 6.6, 3.9) });
 }
 pub(crate) const SMALL: Coat = ware(F::Lamp, 9.0, 6.6, 3.9);
 
@@ -1128,7 +1134,8 @@ pub(crate) fn key(x: f64, y: f64, ink: Coat, rose: Coat, bone: Coat) -> Coat {
 /// Wall at an end of the station, where the tracks go into the tunnel under a flat arch.
 fn portal(w: &mut Works, e: f64) {
     let k = &WARE;
-    let s = e * half_length();
+    // a hand's breadth into the station: the straight units of the tunnel end askew to the bend
+    let s = e * (half_length() - 0.14);
     let look = turned(s) * DVec3::NEG_X * e;
     let at = |p: DVec2| (bent(s, p.y, p.x), look);
     let gate = |z: f64| 2.90 + 0.90 * (1.0 - (z.abs() / PORTAL).powi(3)).max(0.0).sqrt();
@@ -1171,6 +1178,13 @@ fn portal(w: &mut Works, e: f64) {
         let on = |p: DVec2| { let q = stop(p.x); (q[0] + q[1] * p.y, look) };
         w.add(patch(&on, p2(a, 0.082), p2(c, 0.236), [0.010, 0.040], [3, 1]), if i == m / 2 { k.gilt } else if i % 2 == 0 { k.ivory } else { k.brown });
     }
+    // small bulbs round the inside of the ring
+    bulbs(w, &stops[2..stops.len() - 2], 0.066, 0.036, 0.21);
+    let (o, n) = (bent(s, 2.90 + 0.90 + 0.05, 0.0), look);
+    let x = (bent(s, 0.0, 0.01) - bent(s, 0.0, 0.0)).normalize();
+    let (u, t) = (x * PORTAL * 0.62, DVec3::Y * 0.10);
+    let u = if u.cross(t).dot(n) < 0.0 { -u } else { u };
+    w.lamps.push(crate::works::Lamp { center: o + n * 0.10, half_u: u, half_v: t, light: Vec3::new(9.0, 6.6, 3.9) });
     // masonry behind
     let mut cuts: Vec<f64> = (0..=16).map(|i| -PORTAL + PORTAL * f64::from(i) / 8.0).collect();
     cuts.insert(0, ACROSS - 0.40);
