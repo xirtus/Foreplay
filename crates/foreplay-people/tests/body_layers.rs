@@ -5,7 +5,8 @@
 //! Single fat pads and bones, hormones and life.
 
 use foreplay_people::{
-    BodyArea, Bone, FatPad, Hormones, Life, Motion, Person, PersonRecipe, PoseSpec,
+    BodyArea, Bone, FatPad, Hormones, Life, Motion, Muscle, Person, PersonRecipe, PoseSpec,
+    body_type,
 };
 
 fn woman() -> PersonRecipe {
@@ -242,4 +243,67 @@ fn raised_arms_leave_no_bag_under_the_arm() {
     let line: Vec<f32> = (0..8).map(|i| low(0.23 + 0.02 * i as f32)).collect();
     assert!(line.windows(2).all(|w| w[1] > w[0] - 0.006), "{line:?}");
     assert!(line[1] - line[0] < 0.06, "a step under the arm: {line:?}");
+}
+
+/// Everyone's calf swells high at the back and narrows to the heel tendon,
+/// and more muscle makes it swell more.
+#[test]
+fn calves_swell_high_and_taper_to_the_heel() {
+    // How far the back of the leg stands behind the knee-to-ankle line.
+    let back = |person: &Person, t: f32| {
+        let at = |name| {
+            let i = foreplay_anatomy::pose::bone_index(&person.anatomy, name).unwrap();
+            person.anatomy.bones()[i].head
+        };
+        let (k, a) = (at("tibia.L"), at("talus.L"));
+        let c = [
+            k[0] + (a[0] - k[0]) * t,
+            k[1] + (a[1] - k[1]) * t,
+            k[2] + (a[2] - k[2]) * t,
+        ];
+        person
+            .body
+            .rest_positions
+            .iter()
+            .filter(|p| p[0] > 0.0 && (p[0] - c[0]).abs() < 0.1 && (p[1] - c[1]).abs() < 0.012)
+            .fold(0.0_f32, |m, p| m.max(c[2] - p[2]))
+    };
+    for recipe in [
+        PersonRecipe::woman(3, 1.66, 64.0),
+        PersonRecipe::man(3, 1.78, 80.0),
+        body_type("Runway").unwrap().recipe(2),
+        body_type("Bodybuilder").unwrap().recipe(2),
+    ] {
+        let p = Person::new(&recipe).unwrap();
+        let line: Vec<f32> = (0..10).map(|i| back(&p, 0.05 + 0.09 * i as f32)).collect();
+        assert!(line[2].max(line[3]) > 1.12 * line[0], "no swell: {line:?}");
+        assert!(line[7] < 0.65 * line[3], "no taper: {line:?}");
+        // One smooth swell, no second one lower down.
+        assert!(line[4..].windows(2).all(|w| w[1] < w[0]), "{line:?}");
+    }
+    let mut strong = PersonRecipe::woman(3, 1.66, 64.0);
+    let plain = back(&Person::new(&strong).unwrap(), 0.28);
+    strong.layers.set_muscle(Muscle::Calves, 1.0);
+    assert!(back(&Person::new(&strong).unwrap(), 0.28) > plain + 0.001);
+}
+
+#[test]
+fn hips_come_forward_under_the_ribs() {
+    let mut r = PersonRecipe::woman(3, 1.70, 60.0);
+    let a = Person::new(&r).unwrap().body.rest_positions;
+    r.layers.set_bone(Bone::PelvisForward, 3.0);
+    let b = Person::new(&r).unwrap().body.rest_positions;
+    let mean = |lo: f32, hi: f32| {
+        let d: Vec<f32> = a
+            .iter()
+            .zip(&b)
+            .filter(|(p, _)| p[0].abs() < 0.12 && (lo..hi).contains(&p[1]))
+            .map(|(p, q)| q[2] - p[2])
+            .collect();
+        d.iter().sum::<f32>() / d.len() as f32
+    };
+    // Standing straight again, that reads as the ribs moving back.
+    let (feet, hips, ribs) = (mean(0.0, 0.1), mean(0.92, 1.0), mean(1.1, 1.2));
+    assert!((hips - feet).abs() < 0.005, "{feet} {hips}");
+    assert!(hips - ribs > 0.02, "{hips} {ribs}");
 }

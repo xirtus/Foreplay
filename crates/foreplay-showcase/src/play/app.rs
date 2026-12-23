@@ -126,6 +126,11 @@ impl InputState {
         self.mouse += Vec2::new(dx as f32, dy as f32);
     }
 
+    /// Look motion not taken by a tick yet (radians, as [`PlayInput::look`]).
+    pub fn pending_look(&self) -> Vec2 {
+        Vec2::new(self.mouse.x, -self.mouse.y) * self.sensitivity
+    }
+
     /// Release everything (focus lost, cursor released).
     pub fn clear(&mut self) {
         self.held.clear();
@@ -143,7 +148,7 @@ impl InputState {
         let choice = (1..=9u8).find(|&d| on(Key::Digit(d))).unwrap_or(0);
         let input = PlayInput {
             mv: mv.clamp_length_max(1.0),
-            look: Vec2::new(self.mouse.x, -self.mouse.y) * self.sensitivity,
+            look: self.pending_look(),
             jump: on(Key::Space),
             sprint: on(Key::Shift) || on(Key::ShiftRight),
             crouch: on(Key::Ctrl) || on(Key::CtrlRight) || on(Key::C),
@@ -542,6 +547,8 @@ pub struct ScriptEvent {
     pub graphics: Option<String>,
     /// Show or hide the graphics settings.
     pub panel: Option<bool>,
+    /// Show or hide the player's numbers and hints.
+    pub hud: Option<bool>,
     pub shot: Option<String>,
 }
 
@@ -684,9 +691,14 @@ pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScr
     let mut player = ScriptPlayer::new(script);
     let mut out = Vec::new();
     let mut panel = SettingsPanel::new(renderer.graphics(), None);
+    let numbers = |t: f32| script.events.iter().take_while(|e| tick_at(e.t) <= tick_at(t)).filter_map(|e| e.hud).last().unwrap_or(true);
     let mut shoot = |renderer: &mut Renderer, game: &mut dyn Game, panel: &SettingsPanel, name: &str, t: f32| -> Result<(), String> {
         let t0 = Instant::now();
         let mut frame = game.frame(0.0, t);
+        if !numbers(t) {
+            frame.hud.clear();
+            frame.rects.clear();
+        }
         panel.draw(&mut frame);
         renderer.set_graphics(panel.settings);
         let mut overlays = game.overlays();

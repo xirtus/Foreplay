@@ -241,6 +241,8 @@ impl HitSum {
     }
 }
 const ROLL_CENTER: f32 = 0.6;
+/// Push along the axle that tears the arms of one wheel off (N s).
+const ARMS_HOLD: f32 = 7000.0;
 
 #[derive(Clone, Debug)]
 pub struct Vehicle {
@@ -281,6 +283,9 @@ pub struct Vehicle {
     pub debris: Vec<VehicleDebris>,
     pub airborne_time: f32,
     pub trauma: f32,
+    /// How cars leave a hard crash with each other: 0 as the metal alone has it, 1 like in a film,
+    /// the corner that was hit thrown into the air.
+    pub drama: f32,
     pub time: f32,
     shift_timer: f32,
     target_gear: i8,
@@ -453,6 +458,7 @@ impl Vehicle {
             debris: Vec::new(),
             airborne_time: 0.0,
             trauma: 0.0,
+            drama: 0.6,
             time: 0.0,
             shift_timer: 0.0,
             target_gear: 1,
@@ -1350,12 +1356,24 @@ impl Vehicle {
             let roll = (resp.rolling * rubber.softness(&size).powf(0.4) + drags) * n_load * r;
             // loose ground gives way instead of letting go: little is lost past the peak
             let slide = lerp(0.96, rubber.compound.slide, road);
+            // Broadside and fast, a tyre no longer slides on its tread. Its sidewall folds under and
+            // the rim digs into the road, at once if it is flat; soft ground piles up in front of it.
+            // That grip is more than a car needs to stand up over its wheels.
+            let across = v_lat.abs();
+            let broad = smoothstep(0.8, 1.25, across.atan2(v_long.abs()));
+            let under = if flat { 1.0 } else { smoothstep(1.25, 2.0, n_load / static_n) };
+            let digs = broad
+                * lerp(1.7 * smoothstep(4.0, 10.0, across), 1.9 * under * smoothstep(3.0, 7.0, across), road);
+            if broad > 0.9 && road > 0.5 && across > 15.0 && under > 0.5 && !flat {
+                self.tyres[i].burst = true;
+                self.events.push(VehicleEvent::TyreBurst { wheel: i as u8, pos: cp });
+            }
             // static -> dynamic friction by slip speed, combined slip
             let limits = |slip_v: f32| {
                 let (mu_l, mu_y) = resp.mu_at(slip_v, v_lat);
                 (
                     (mu_l * grip * n_load).min(shear_lim(mu_l)).max(1.0),
-                    (mu_y * grip * n_load).max(1.0),
+                    (mu_y * grip * n_load).max(digs * n_load).max(1.0),
                 )
             };
             let pull = |omega: f32| {
@@ -1485,7 +1503,8 @@ impl Vehicle {
                 ft += fd.clamp_length_max(cap);
             }
             // tyre forces act at a raised roll centre (keeps the car planted)
-            let app = rcp + (self.pos - cp) * ROLL_CENTER;
+            // while it drives; one that slides broadside leans on the road itself
+            let app = rcp + (self.pos - cp) * (ROLL_CENTER * (1.0 - broad * smoothstep(2.0, 6.0, across)));
             force += ft;
             torque += app.cross(ft);
             // tyre buoyancy
@@ -1913,6 +1932,14 @@ impl Vehicle {
         }
         let side = if i % 2 == 0 { 1.0 } else { -1.0 };
         let mass = self.heft.unsprung[i];
+        // Broadside a wheel cannot roll over it: the edge holds the bottom of the car, the top goes
+        // on. As much as the arms bear, and they do not come out of it straight.
+        let broad = smoothstep(0.75, 0.95, rise.dot(self.rot * Vec3::X).abs()) * smoothstep(0.05, 0.11, high);
+        if broad > 0.0 && self.corners[i].ready() {
+            let holds = (along / self.lever(at, rise)).min(ARMS_HOLD) * broad;
+            self.knock(at, -rise * holds);
+            self.corners[i].bend(holds, side);
+        }
         let hit = self.corners[i].strike(size, self.tyres[i].pressure_bar(), high, along, mass, side);
         if hit.metal <= 0.0 {
             return;
@@ -2064,7 +2091,7 @@ impl Vehicle {
         let mut sum = HitSum::default();
         let probe = |car: &Self, lp: Vec3| {
             let p = car.pos + car.rot * lp;
-            let push = world.push_out(Vec3::new(p.x, p.y - 0.2, p.z), 0.12);
+            let push = world.push_out_span(Vec3::new(p.x, p.y - 0.02, p.z), 0.12, 0.04);
             (push != Vec2::ZERO).then(|| {
                 let depth = push.length();
                 (p, Vec3::new(push.x, 0.0, push.y) / depth, depth)

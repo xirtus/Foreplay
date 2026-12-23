@@ -191,3 +191,27 @@ cargo run --release -p foreplay-eris --example love -- 7 192    # seed, days
 ```sh
 cargo run --release -p foreplay-eris --example estate -- 7 240    # seed, days
 ```
+
+## The player is one more person
+
+`living::player`. `World::join` puts a person in town who has the same purse, landlord, bosses, police and hearts as everybody else. Only the deciding is left to the game:
+
+```rust
+let me = world.join(0, "Robin Vale", 27);
+world.player_enters(place);                 // the game's own body has walked in here
+for what in world.choices() {               // everything possible here and now
+    menu.add(world.choice_says(what), what);
+}
+world.choose(picked);
+if let Some(q) = world.asked { /* somebody waits for an answer: `Do::Answer` */ }
+```
+
+Rent a room, ask for work, buy a house or a shop with a loan, open a shop that went under, fish, steal, rob, break in, get caught. Talk to anybody; ask any grown person out who might say yes or no by the same rules as between two others, and they may ask first. Nobody is set aside for the player. Miss the date, the shift or the rent and it goes as it would for anybody.
+
+## Many spaces in one building
+
+`living::spaces`. `Land::house` stacks places at one address, floor by floor: each keeps its own use, rent, owner and people. The demo town has one with a hotel, an office, a lab, three studios and flats.
+
+- **Offices and labs** give work and live off customers all over the country.
+- **Hotels** take people on holiday, most in summer, people on business, most midweek, and couples for an evening. `World::guests(hotel)` says how many are there tonight.
+- **Studios** go to people with an idea that will not leave them alone, often after a broken heart or a lost job: a museum of lost buttons, songs for owls. They pay the rent, work on it after hours, and finish it or give up. Now and then people come from far away for it.

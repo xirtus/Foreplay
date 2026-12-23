@@ -79,6 +79,30 @@ impl World {
                 dollars(n),
                 the
             ),
+            Quit => format!("{who} quit {at}"),
+            NotYet => format!(
+                "{who} said not yet when {other} spoke of {}",
+                match n {
+                    2 => "moving in together",
+                    3 => "getting married",
+                    4 => "having a child",
+                    _ => "meeting again",
+                }
+            ),
+            TookStudio => format!("{who} rented {the} to make {}", idea(n)),
+            GaveUp if n >= 100 => format!(
+                "{who} could not pay for the studio any more and gave up on {}",
+                idea(n)
+            ),
+            GaveUp => format!("{who} lost heart and gave up on {}", idea(n)),
+            Finished => match n / 100 {
+                2 => format!(
+                    "{who} finished {}, and people came from far away for it",
+                    idea(n)
+                ),
+                1 => format!("{who} finished {}, and a few people liked it", idea(n)),
+                _ => format!("{who} finished {}, and nobody came", idea(n)),
+            },
             LeftTown => format!("{who} took the bus out of town to look for work"),
             CameToStudy => format!("{who} came to study {at}"),
             Graduated => format!("{who} finished {at} as a {}", Trade::ALL[n as usize].name()),
@@ -391,6 +415,12 @@ impl World {
                 format!("out with {}", self.name(o)),
             ),
             Act::Mourn(o) => ("say goodbye", format!("at the funeral of {}", self.name(o))),
+            Act::Make => {
+                let what = self
+                    .project(id)
+                    .map_or("something", |p| idea(i64::from(p.idea)));
+                ("work on their idea", format!("making {what}"))
+            }
             Act::Study => ("go to class", "in class".into()),
             Act::Park => ("sit outside", "sitting outside".into()),
             Act::Fish => ("fish", "fishing".into()),
@@ -456,6 +486,10 @@ impl World {
     }
 }
 
+fn idea(n: i64) -> &'static str {
+    crate::living::spaces::IDEAS[n as usize % 100 % crate::living::spaces::IDEAS.len()]
+}
+
 /// What a couple argues about.
 fn rows(n: i64) -> &'static str {
     match n {
@@ -465,6 +499,7 @@ fn rows(n: i64) -> &'static str {
         5 => "somebody else",
         6 => "trouble with the law",
         7 => "a date that one of them missed",
+        9 => "how it had become",
         8 => "who does the work at home",
         _ => "nothing much",
     }

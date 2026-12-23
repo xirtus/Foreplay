@@ -89,6 +89,10 @@ impl OxideAvatar {
         }
     }
 
+    pub(super) fn anim(&self) -> foreplay_gameplay::AnimState {
+        self.body.anim()
+    }
+
     pub(super) fn mode(&self) -> AvatarMode {
         self.body.mode
     }

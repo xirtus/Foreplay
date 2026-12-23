@@ -421,7 +421,21 @@ pub(crate) fn casting(outline: &[[f32; 2]], y0: f32, y1: f32, r: f32, dome: f32)
 /// A closed smooth body along the bike. Each row: u, y, h, half width, height above and below, and
 /// how square it is.
 pub(crate) fn pod(rows: &[[f32; 7]], nu: usize, nv: usize) -> Mesh {
-    let c = Curve::new(rows);
+    slices(&Curve::new(rows), nu, nv)
+}
+
+/// The same with its rows spaced only by where they are, not by how square they are: it does not
+/// swing out between two rows of different squareness.
+pub(crate) fn loft(rows: &[[f32; 7]], nu: usize, nv: usize) -> Mesh {
+    let mut knots = vec![0.0f32];
+    for w in rows.windows(2) {
+        let d = (0..6).map(|k| (w[1][k] - w[0][k]).powi(2)).sum::<f32>().sqrt();
+        knots.push(knots[knots.len() - 1] + d.max(1e-4));
+    }
+    slices(&Curve::at_knots(knots, rows.to_vec()), nu, nv)
+}
+
+fn slices(c: &Curve<7>, nu: usize, nv: usize) -> Mesh {
     // one row more at each end draws it shut
     outward(Mesh::grid(nu + 2, nv, |a, b| {
         let i = (a * (nu + 2) as f32).round() as usize;
@@ -801,4 +815,45 @@ pub(crate) fn bent(p: &[Vec3], r: f32) -> Vec<Vec3> {
     out.push(p[p.len() - 1]);
     // the long runs in between are cut up as well
     out.windows(2).flat_map(|w| { let n = (w[0].distance(w[1]) / 0.012).ceil().max(1.0) as usize; (0..n).map(move |k| w[0].lerp(w[1], k as f32 / n as f32)) }).chain([p[p.len() - 1]]).collect()
+}
+
+/// A closed body drawn in level slices, each a rounded oblong. Its rows run upwards: height, where
+/// the slice begins in front and ends behind, half its width, how square it is (2 is an ellipse),
+/// and which share of its width it loses towards the front.
+pub(crate) struct Hull<'a>(pub &'a [[f32; 6]]);
+
+impl Hull<'_> {
+    fn slice(&self, h: f32) -> [f32; 5] {
+        std::array::from_fn(|i| {
+            let col: Vec<[f32; 2]> = self.0.iter().map(|r| [r[0], r[i + 1]]).collect();
+            crate::works::glide(&col, h)
+        })
+    }
+
+    fn reach(s: [f32; 5], u: f32) -> f32 {
+        let [a, z, w, n, nip] = s;
+        let k = ((2.0 * u - a - z) / (z - a)).clamp(-1.0, 1.0);
+        w * (1.0 - nip * ease(0.35, -1.0, k)) * (1.0 - k.abs().powf(n)).max(0.0).powf(1.0 / n)
+    }
+
+    /// Half its width at a place seen from the side.
+    pub fn flank(&self, u: f32, h: f32) -> f32 {
+        Self::reach(self.slice(h), u)
+    }
+
+    pub fn mesh(&self, nh: usize, nt: usize) -> Mesh {
+        let (lo, hi) = (self.0[0][0], self.0[self.0.len() - 1][0]);
+        outward(Mesh::grid(nh + 2, nt, |a, b| {
+            let i = (a * (nh + 2) as f32).round() as usize;
+            let k = i.clamp(1, nh + 1) as f32 - 1.0;
+            let h = lo + (hi - lo) * k / nh as f32;
+            let s = self.slice(h);
+            let (sn, cs) = (b * TAU).sin_cos();
+            // more points where the ends turn
+            let c = cs.signum() * cs.abs().powf(2.0 / s[3]);
+            let u = 0.5 * (s[0] + s[1]) + 0.5 * (s[1] - s[0]) * c;
+            let y = s[2] * sn.signum() * sn.abs().powf(2.0 / s[3]) * (1.0 - s[4] * ease(0.35, -1.0, c));
+            if i == 0 || i == nh + 2 { at(0.5 * (s[0] + s[1]), 0.0, h) } else { at(u, y, h) }
+        }).weld(1e-6))
+    }
 }

@@ -12,7 +12,7 @@ fn main() {}
 mod live {
     use bevy_math::Vec2;
     use foreplay_eris::living::{
-        World, estate::Owner, land::PlaceKind, life::*, love::*, street::Street,
+        World, estate::Owner, land::PlaceKind, life::*, love::*, player::Do, street::Street,
     };
     use std::fmt::Write;
     use wasm_bindgen::prelude::*;
@@ -79,7 +79,9 @@ mod live {
                 let r = l.roads[p.road as usize];
                 let d = l.nodes[r.b as usize] - l.nodes[r.a as usize];
                 format!(
-                    "{{\"r\":{},\"n\":{},\"k\":\"{:?}\",\"x\":{:.1},\"y\":{:.1},\"a\":{:.3}}}",
+                    "{{\"h\":{},\"f\":{},\"r\":{},\"n\":{},\"k\":\"{:?}\",\"x\":{:.1},\"y\":{:.1},\"a\":{:.3}}}",
+                    p.house.map_or(-1, |h| h as i64),
+                    p.floor,
                     p.road,
                     q(&p.name),
                     p.kind,
@@ -88,6 +90,7 @@ mod live {
                     d.y.atan2(d.x)
                 )
             }));
+            let houses = list(l.houses.iter().map(|h| q(&h.name)));
             let lights = list(
                 l.joins
                     .iter()
@@ -104,7 +107,7 @@ mod live {
                     }),
             );
             format!(
-                "{{\"name\":{},\"roads\":{roads},\"places\":{places},\"lights\":{lights}}}",
+                "{{\"houses\":{houses},\"name\":{},\"roads\":{roads},\"places\":{places},\"lights\":{lights}}}",
                 q(&l.towns[0].name)
             )
         }
@@ -175,6 +178,50 @@ mod live {
                 .collect()
         }
 
+        /// Somebody new in town whom the visitor plays.
+        pub fn join(&mut self, name: &str) -> u32 {
+            self.w.join(0, name, 27)
+        }
+
+        /// What the visitor's person can do now, in words. `null` for a journey.
+        pub fn choices(&self) -> String {
+            let w = &self.w;
+            let away = w.player.is_none_or(|i| w.beings[i as usize].trip.is_some());
+            if away && w.asked.is_none() {
+                return "null".into();
+            }
+            list(w.choices().into_iter().map(|d| {
+                // The people one could ask fill a list of their own.
+                let kind = match d {
+                    Do::Answer(_) => 0,
+                    Do::Talk(_) | Do::Ask(..) | Do::BreakUp => 2,
+                    Do::Act(Act::Steal | Act::Mug | Act::Burgle, _) => 3,
+                    _ => 1,
+                };
+                format!("[{kind},{}]", q(&w.choice_says(d)))
+            }))
+        }
+
+        /// Does one of them, by its words: the list may have changed since.
+        pub fn choose(&mut self, says: &str) -> bool {
+            let all = self.w.choices();
+            let d = all.into_iter().find(|&d| self.w.choice_says(d) == says);
+            d.is_some_and(|d| self.w.choose(d))
+        }
+
+        pub fn go(&mut self, place: u32) -> bool {
+            self.w.choose(Do::Go(place))
+        }
+
+        /// Where the visitor's person is, as a place, or -1 on the way.
+        pub fn place(&self) -> i32 {
+            let w = &self.w;
+            w.player.map_or(-1, |i| {
+                let b = &w.beings[i as usize];
+                if b.trip.is_some() { -1 } else { b.at as i32 }
+            })
+        }
+
         /// A building: whose it is, what a week costs, and who lives or works there.
         pub fn building(&self, place: u32) -> String {
             let w = &self.w;
@@ -197,16 +244,24 @@ mod live {
                 Owner::Person(i) => i as i64,
                 _ => -1,
             };
+            let idea = w.projects.iter().find(|x| x.place == place);
+            let idea = idea.map_or("null".into(), |x| {
+                let done = (x.done / x.takes * 100.0) as u32;
+                let name = &w.beings[x.who as usize].name;
+                let what = foreplay_eris::living::spaces::IDEAS[x.idea as usize];
+                format!("[{},{},{},{done}]", x.who, q(name), q(what))
+            });
             let till = w.firm(place).map_or(-1, |f| f.cash / 100);
             format!(
-                "{{\"name\":{},\"home\":{home},\"owner\":[{owner},{}],\"rent\":{},\"rooms\":{},\"value\":{},\"loan\":{},\"owed\":{},\"till\":{till},\"people\":{people}}}",
+                "{{\"name\":{},\"home\":{home},\"owner\":[{owner},{}],\"rent\":{},\"rooms\":{},\"value\":{},\"loan\":{},\"owed\":{},\"till\":{till},\"idea\":{idea},\"guests\":{},\"people\":{people}}}",
                 q(&w.land.places[place as usize].name),
                 q(&w.owner_name(place)),
                 e.rent / 100,
                 e.rooms,
                 e.value() / 100,
                 e.loan / 100,
-                e.owed
+                e.owed,
+                e.guests
             )
         }
 

@@ -13,9 +13,11 @@
 //! `estrogen`, `testosterone`, `age`, `fitness`, `weight` and `life` (0 to 1). `build=Statue` starts
 //! from a named build (`foreplay_people::BODY_TYPES`).
 //! `who=Luca` gives them a cast member's face and grooming.
+//! `colour=chestnut` dyes their hair (black, dark, chestnut, auburn, copper, honey, blonde, silver).
+//! `cut=quiff` gives them any haircut (`foreplay_persona::haircut::Haircut`), `px` sizes head pictures.
 //! `motion=walk` or `run` with `t` (seconds) shows the person moving.
 //! `hair=0` leaves the hair out, to see neck and shoulders; other numbers are
-//! strands. `head=1` draws head and shoulders only, from the front and side,
+//! strands. `head=1` draws head and shoulders only, from the front, side and back,
 //! at three times the size. People are drawn as they are: their own skin, eyes, brows and
 //! hair, with their face at rest. `grid=1` instead shows a plain grey mannequin with the mesh lines over it, at twice
 //! the size, for judging shape.
@@ -30,7 +32,8 @@ use bevy_math::{Quat, Vec3};
 use foreplay_people::{BodyArea, Hormones, Life, LivingSkin, Motion, Person, PersonRecipe, body_type};
 use foreplay_persona::face_cast::{CastMember, cast_member};
 use foreplay_persona::face_space::FaceParams;
-use foreplay_persona::people_bridge::{persona_person, sculpt_face};
+use foreplay_persona::people_bridge::{people_params, persona_person, sculpt_face};
+use foreplay_persona::scalp_hair::HairStyle;
 use foreplay_skin::{Drive, Surroundings};
 use raster::write_ppm;
 
@@ -54,18 +57,25 @@ struct Job {
     hair: usize,
     head: bool,
     who: Option<&'static CastMember>,
+    cut: Option<HairStyle>,
+    colour: Option<[f32; 3]>,
+    px: usize,
 }
 
 impl Job {
     fn parse(keys: &str) -> Self {
         let recipe = PersonRecipe { variety: 0.0, face_variety: 0.4, ..PersonRecipe::default() };
-        let mut job = Self { recipe, motion: Motion::Idle, time: 0.0, grid: false, arms: None, hair: 120_000, head: false, who: None };
+        let mut job = Self { recipe, motion: Motion::Idle, time: 0.0, grid: false, arms: None, hair: 120_000, head: false, who: None, cut: None, colour: None, px: HEAD };
         for kv in keys.split(',').filter(|s| !s.is_empty()) {
             let (k, v) = kv.split_once('=').expect("key=value");
             if k == "build" {
                 job.recipe = job.recipe.with_build(body_type(v).unwrap_or_else(|| panic!("no build {v}")));
             } else if k == "who" {
                 job.who = Some(cast_member(v).unwrap_or_else(|| panic!("no cast member {v}")));
+            } else if k == "colour" {
+                job.colour = Some(natural(v));
+            } else if k == "cut" {
+                job.cut = Some(HairStyle::parse(v).unwrap_or_else(|| panic!("no haircut {v}")));
             } else if k == "motion" {
                 job.motion = match v {
                     "walk" => Motion::Walk,
@@ -86,6 +96,7 @@ impl Job {
             "arms" => self.arms = Some(v),
             "grid" => self.grid = v > 0.0,
             "hair" => self.hair = v as usize,
+            "px" => self.px = v as usize,
             "head" => self.head = v > 0.0,
             "sex" => r.sex = v,
             "h" => r.height_m = v,
@@ -117,6 +128,9 @@ fn main() {
         let job = Job::parse(keys);
         let t0 = std::time::Instant::now();
         let mut person = persona_person(&job.recipe).expect("person");
+        if let Some(c) = job.colour {
+            person.outfit.hair_color = c;
+        }
         if let Some(who) = job.who {
             sculpt_face(&mut person, &who.face().sculpt);
         }
@@ -170,12 +184,15 @@ fn portrait(person: &Person, body: &[[f32; 3]], job: &Job, out: &std::path::Path
         hair_strands: job.hair,
         // Straight ahead, wherever the camera is.
         look_at: Some(Vec3::new(0.0, person.height_m * 0.93, 6.0)),
-        // Their own hair colour, in the cast member's cut.
-        look: job.who.map(|w| FaceParams { hair_colour: Vec3::from(person.outfit.hair_color), ..w.params() }),
+        // Their own hair colour, in the cut asked for or the cast member's.
+        look: (job.who.is_some() || job.cut.is_some()).then(|| {
+            let look = job.who.map_or_else(|| people_params(person), CastMember::params);
+            FaceParams { hair_colour: Vec3::from(person.outfit.hair_color), hair: job.cut.unwrap_or(look.hair), ..look }
+        }),
     };
-    let (w, h, middle, tall) = if job.head { (HEAD, HEAD, Vec3::new(0.0, person.height_m * 0.905, 0.0), 0.5) } else { (W, H, MIDDLE, 2.0) };
+    let (w, h, middle, tall) = if job.head { (job.px, job.px, Vec3::new(0.0, person.height_m * 0.905, 0.0), 0.5) } else { (W, H, MIDDLE, 2.0) };
     for (view, deg) in VIEWS {
-        if job.head && !matches!(view, "front" | "side") {
+        if job.head && !matches!(view, "front" | "side" | "back") {
             continue;
         }
         // The lights go with the camera, so every side gets the same light.
@@ -206,5 +223,20 @@ fn mannequin(person: &Person, body: &[[f32; 3]], out: &std::path::Path, name: &s
         f.exposure = 0.55;
         f.add(&raster::Mesh { pos: &pos, idx: &idx, look: raster::Look::Mannequin(Vec3::splat(0.35)) });
         write_ppm(&out.join(format!("{name}_{view}.ppm")).to_string_lossy(), w, h, &f.resolve());
+    }
+}
+
+/// Natural hair colours, linear.
+fn natural(name: &str) -> [f32; 3] {
+    match name {
+        "black" => [0.012, 0.010, 0.009],
+        "dark" => [0.036, 0.022, 0.014],
+        "chestnut" => [0.085, 0.041, 0.021],
+        "auburn" => [0.15, 0.045, 0.018],
+        "copper" => [0.33, 0.105, 0.032],
+        "honey" => [0.33, 0.185, 0.080],
+        "blonde" => [0.56, 0.38, 0.19],
+        "silver" => [0.42, 0.41, 0.40],
+        _ => panic!("no hair colour {name}"),
     }
 }

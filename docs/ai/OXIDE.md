@@ -34,6 +34,12 @@ generic `oxide` facade.
   `vitals`, `abilities`, `multiplayer`, `replication`, `persistence`, `weather`.
   They are part of the pinned package at the revision above.
 
+- **Travelers:** Genny people moved by [Instinct](../LEARNED_ANIMATION.md), at this screen and over
+  the network: [genny.rs](../../crates/foreplay-player/src/oxide_mst_view/genny.rs). It hands the
+  shared avatar's `AnimState` and Oxide's combat timing to the play kit's `Hero`. Settings offer
+  Dorian, Alma and Andreas (his own scan on the older rig). To see every action without a graphics
+  card: `OXIDE_GENNY_STILLS=DIR cargo test --release -p foreplay-player --bin foreplay-player travelers_do`.
+
 Oxide owns:
 inventory/equipment/ammo, crafting, building, farming, fishing, harvesting,
 production, progression, survival vitals, owned-world saves and authoritative

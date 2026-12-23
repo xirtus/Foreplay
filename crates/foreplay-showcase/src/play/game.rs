@@ -51,7 +51,8 @@ pub const RAIL_SPAWNS: [&str; 5] = ["station", "train", "dining", "sleeping", "f
 /// the big park's run).
 pub const ACTIVITY_SPAWNS: [&str; 5] = ["car", "skydive", "surf", "skate", "skatepark"];
 /// Driving showcases: `props_smash` (a gauntlet of street props ahead of a
-/// car), `parts` and `parts_crash` (the same two with the cars made of all their parts), `explode` (a car with a burning engine beside the crash lineup),
+/// car), `parts` and `parts_crash` (the same two with the cars made of all their parts),
+/// `parts_clash` (one turns across in front of another at speed, seen from the roadside), `explode` (a car with a burning engine beside the crash lineup),
 /// `beach` (an off-roader on the dry sand above the surf beach, facing the sea),
 /// `ford` (an off-roader on the track down to the river ford), `crawl` (an
 /// off-roader at the foot of the rock-crawl trail under the escarpment),
@@ -129,6 +130,10 @@ pub fn spawn_point(lay: &Layout, name: &str) -> Option<(Vec3, f32)> {
     let yaw = if d.length_squared() > 1e-4 { d.x.atan2(-d.z) } else { 0.0 };
     Some((Vec3::new(p.x, lay.h(p.x, p.z), p.z), yaw))
 }
+
+/// How far down and up the player can look (radians).
+const PITCH_MIN: f32 = -1.25;
+const PITCH_MAX: f32 = 1.2;
 
 /// Horizontal forward / right for a yaw (0 = -Z, positive toward +X).
 pub fn yaw_axes(yaw: f32) -> (Vec3, Vec3) {
@@ -368,6 +373,9 @@ pub struct IslandGame {
     anim: AnimState,
     /// Camera yaw / pitch (rad, game convention); movement is camera relative.
     pub cam_yaw: f32,
+    /// The last frame's camera when the mouse turns it (`late_look`); `None` in
+    /// cars, dialogue and board aiming, where it does something else.
+    pub late_view: Option<crate::late_look::LateView>,
     pub cam_pitch: f32,
     pub view_mode: ViewMode,
     free_pos: Vec3,
@@ -498,7 +506,7 @@ impl IslandGame {
         // `parts:denim,tweed` and `parts_crash:..` name the cars
         let (spawn, names) = spawn.split_once(':').unwrap_or((spawn, ""));
         let base = match spawn {
-            "car" | "lineup" | "crash" | "parts" | "parts_crash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
+            "car" | "lineup" | "crash" | "parts" | "parts_crash" | "parts_clash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
             "skydive" => "lookout",
             "surf" => "surf_beach",
             "skate" | "skatepark" => "plaza",
@@ -626,6 +634,13 @@ impl IslandGame {
                     avatar.place(p, 0.0);
                 }
             }
+            // two cars about to touch at speed, seen from the roadside
+            "parts_clash" => {
+                if let Some((p, face)) = garage.clash_course(lay, &world, 100.0) {
+                    yaw = face.x.atan2(-face.z);
+                    avatar.place(p, to_anim_yaw(yaw));
+                }
+            }
             // 220 m above the escarpment lookout, falling: press G for the wingsuit
             "skydive" => {
                 let p = lay.lookout + Vec3::new(0.0, 220.0, 0.0);
@@ -741,6 +756,7 @@ impl IslandGame {
             causal,
             prev_anim: anim,
             anim,
+            late_view: None,
             cam_yaw: yaw,
             cam_pitch: -0.18,
             view_mode: ViewMode::Third,
@@ -1228,7 +1244,7 @@ impl IslandGame {
                 self.avatar.yaw = y;
             }
             self.cam_yaw = wrap_pi(self.cam_yaw + ce.look_kick.x);
-            self.cam_pitch = (self.cam_pitch + ce.look_kick.y).clamp(-1.25, 1.2);
+            self.cam_pitch = (self.cam_pitch + ce.look_kick.y).clamp(PITCH_MIN, PITCH_MAX);
             self.fov_scale = ce.fov_scale;
             self.shake = (self.shake + ce.camera_shake).min(1.0);
             self.shoulder_aim = ce.shoulder_aim;
@@ -1550,7 +1566,7 @@ impl Game for IslandGame {
         self.sim_t = t;
         if !(self.skate.is_some() && input.aim) {
             self.cam_yaw = wrap_pi(self.cam_yaw + input.look.x);
-            self.cam_pitch = (self.cam_pitch + input.look.y).clamp(-1.25, 1.2);
+            self.cam_pitch = (self.cam_pitch + input.look.y).clamp(PITCH_MIN, PITCH_MAX);
         }
         if input.toggle_view && !self.prev_input.toggle_view {
             self.view_mode = match self.view_mode {
@@ -1717,6 +1733,14 @@ impl Game for IslandGame {
         if self.view_mode != ViewMode::Free && eye.y < ground + 0.2 && self.rpg.camera_override().is_none() && self.driving.is_none() && !world.in_cave(eye) {
             eye.y = ground + 0.2;
         }
+        let mouse_turns = self.rpg.camera_override().is_none() && self.driving.is_none() && !(self.skate.is_some() && self.prev_input.aim);
+        self.late_view = mouse_turns.then(|| crate::late_look::LateView {
+            pivot: if self.view_mode == ViewMode::Third { self.pivot.unwrap_or(eye) } else { eye },
+            yaw: self.cam_yaw,
+            pitch: self.cam_pitch,
+            pitch_min: PITCH_MIN,
+            pitch_max: PITCH_MAX,
+        });
         let shadow_radius = (140.0 + (eye.y - ground.max(0.0)).max(0.0) * 1.5).min(760.0);
         let focus = if self.view_mode == ViewMode::Free { eye + look * 30.0 } else { feet };
         let goal = if self.view_mode == ViewMode::Free || self.driving.is_some() { 1.0 } else { self.train.as_ref().map_or(1.0, |t| t.dusk()) };

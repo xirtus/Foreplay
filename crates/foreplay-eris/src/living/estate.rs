@@ -46,6 +46,8 @@ pub struct Estate {
     pub behind: u8,
     /// Weeks the shop has not paid its rent.
     pub owed: u8,
+    /// Strangers in the hotel tonight.
+    pub guests: u16,
 }
 
 impl Estate {
@@ -118,6 +120,8 @@ impl World {
             }
             PlaceKind::Mill => 110_000.0 * city,
             PlaceKind::Farm => 45_000.0,
+            PlaceKind::Studio => 8_000.0 * city,
+            PlaceKind::Lab => 80_000.0 * city,
             PlaceKind::Garage => 55_000.0 * city * city,
             // Shops live off those who pass: 20,000 dollars a month and more
             // in the middle of a city.
@@ -146,10 +150,12 @@ impl World {
             let has = 12_000_000 + r.below(300) as i64 * 100_000;
             self.pay(Purse::Outside, Purse::Person(i), has);
         }
+        let mut roof = BTreeMap::new();
         for place in self.land.towns[town as usize].places.clone() {
             let kind = self.land.places[place as usize].kind;
             let shop = self.firm(place).filter(|f| !f.public).map(|f| f.boss);
-            if kind != PlaceKind::Home && shop.is_none() {
+            let studio = kind == PlaceKind::Studio;
+            if kind != PlaceKind::Home && !studio && shop.is_none() {
                 continue;
             }
             let rent = self.worth_a_week(place) * (92 + r.below(17) as i64) / 100;
@@ -176,6 +182,13 @@ impl World {
                     _ => Owner::Away(spread(&mut r)),
                 },
             };
+            // One roof, one owner, but for the flats people have bought.
+            let owner = match self.land.places[place as usize].house {
+                Some(h) if settled.is_none() || owner != Owner::Person(settled.unwrap_or(0)) => {
+                    *roof.entry(h).or_insert(owner)
+                }
+                _ => owner,
+            };
             let mut e = Estate {
                 owner,
                 rooms: if kind == PlaceKind::Home { 3 } else { 1 },
@@ -183,6 +196,7 @@ impl World {
                 loan: 0,
                 behind: 0,
                 owed: 0,
+                guests: 0,
             };
             if let Owner::Person(i) = owner {
                 // The young have paid off little of it.
@@ -275,12 +289,13 @@ impl World {
                 let lives = roofs.get(&place).copied().unwrap_or(0);
                 let let_out = lives.min(e.rooms as usize) as i64 * e.rent;
                 self.upkeep(place, let_out / 5);
-            } else {
+            } else if self.kind(place) != PlaceKind::Studio {
                 self.shop_rent(place);
             }
             self.bank_day(place);
             self.new_rent(place, town, &roofs);
         }
+        self.studio_week(people);
         for t in 0..self.land.towns.len() as u16 {
             self.sell_a_house(t, people);
             self.move_away(t, people);
@@ -378,14 +393,14 @@ impl World {
         let used = if home {
             roofs.get(&place).copied().unwrap_or(0)
         } else {
-            usize::from(self.firm(place).is_some_and(|f| f.boss.is_some()))
+            usize::from(self.is_let(place) || self.firm(place).is_some_and(|f| f.boss.is_some()))
         };
         if used == 0 {
             self.deed(place).rent = (e.rent * 95 / 100).max(worth / 3);
             return;
         }
         // Looked at every eight weeks.
-        if (self.now / DAY / 7 + Time::from(place)) % 8 != 0 {
+        if !(self.now / DAY / 7 + Time::from(place)).is_multiple_of(8) {
             return;
         }
         let (mut full, mut all) = (0, 0);
@@ -447,7 +462,12 @@ impl World {
         for &id in people {
             let b = &self.beings[id as usize];
             let p = self.who(id);
-            if !b.alive || b.town != town || p.jailed_until > self.now || p.student.is_some() {
+            if !b.alive
+                || self.is_player(id)
+                || b.town != town
+                || p.jailed_until > self.now
+                || p.student.is_some()
+            {
                 continue;
             }
             let has = owned.iter().filter(|&&o| o == id).count();
@@ -478,16 +498,24 @@ impl World {
         let Some((wish, id, place)) = best else {
             return;
         };
-        if !self.rng.chance((wish - 0.9).clamp(0.05, 0.5)) {
-            return;
+        if self.rng.chance((wish - 0.9).clamp(0.05, 0.5)) {
+            self.purchase(id, place);
+        }
+    }
+
+    /// `id` buys the place, with the bank. False without the money.
+    pub(crate) fn purchase(&mut self, id: Id, place: PlaceId) -> bool {
+        if self.price(id, place).is_none() {
+            return false;
         }
         let e = *self.deed(place);
-        let to_let = self.who(id).money > 6_000_000;
+        let shop = self.kind(place) != PlaceKind::Home;
+        let to_let = shop || self.who(id).money > 6_000_000 && self.who(id).home.is_some();
         let price = e.value();
         let down = self.pay(
             Purse::Person(id),
             e.owner.purse(),
-            price / if to_let { 4 } else { 20 },
+            price / if to_let && !self.is_player(id) { 4 } else { 20 },
         );
         // The bank pays the rest.
         self.pay(Purse::Outside, e.owner.purse(), price - down);
@@ -496,7 +524,7 @@ impl World {
         let why = self.beings[id as usize].threads.work;
         if to_let {
             self.note(What::BoughtToLet, id, None, Some(place), why, price);
-            return;
+            return true;
         }
         let event = self.note(What::BoughtHouse, id, None, Some(place), why, price);
         self.beings[id as usize].threads.home = event;
@@ -510,6 +538,7 @@ impl World {
                 self.who_mut(x).heart.guest = x != id;
             }
         }
+        true
     }
 
     /// Where there is no work for years, those with nothing to stay for take the bus.
@@ -533,7 +562,11 @@ impl World {
             let ties = p.heart.partner.is_some()
                 || self.kids.iter().any(|k| !k.gone && k.with == Some(i))
                 || self.owned_by(i).next().is_some();
-            b.trip.is_none() && b.act != Act::Heal && p.jailed_until < self.now && !ties
+            b.trip.is_none()
+                && !self.is_player(i)
+                && b.act != Act::Heal
+                && p.jailed_until < self.now
+                && !ties
         };
         let goes = idle
             .into_iter()
@@ -601,7 +634,14 @@ impl World {
             let place = self.land.in_town(town, PlaceKind::College).next();
             // What they leave with hangs on how much they did there.
             let learned = 0.25 + 0.4 * self.who(id).nature.diligent;
-            let taught = [Trade::Nurse, Trade::Mechanic, Trade::Officer, Trade::Clerk];
+            let taught = [
+                Trade::Desk,
+                Trade::Researcher,
+                Trade::Nurse,
+                Trade::Mechanic,
+                Trade::Officer,
+                Trade::Clerk,
+            ];
             let trade = taught[self.rng.below(taught.len())] as usize;
             let p = self.who_mut(id);
             p.student = None;

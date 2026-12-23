@@ -349,6 +349,20 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     if (s.material == 20u) { amb += vec3f(0.17, 0.135, 0.09) * (1.0 - open); }
     // white marble halls are lit by their own walls and the light through the ceiling panels
     if (s.material == 30u || s.material == 8u) { amb += vec3f(0.30, 0.285, 0.25) * (1.0 - open); }
+    // Lincoln's hall (indoor stone, tint 1): daylight through the open east front and lamps in
+    // the ceiling aimed at the statue, falling off with distance so the hall has depth
+    if (s.a > 0.995 && (s.material == 30u || s.material == 24u)) {
+        let hall = 1.0 - open;
+        let to_door = vec3f(0.0, 15.0, 17.0) - p;
+        let dd = dot(to_door, to_door);
+        let door = max(dot(n, normalize(to_door)), 0.0) * 260.0 / (dd + 120.0);
+        var lamp = 0.0;
+        if (s.material == 30u) {
+            let to_lamp = vec3f(0.0, 24.0, 3.0) - p;
+            lamp = pow(max(dot(n, normalize(to_lamp)), 0.0), 1.3) * 140.0 / (dot(to_lamp, to_lamp) + 40.0);
+        }
+        amb = amb * mix(1.0, 0.45, hall) + vec3f(1.0, 0.93, 0.82) * (door * 0.55 + lamp) * hall;
+    }
     amb *= k.occ;
 
     let ndv = max(dot(n, v), 1e-3);

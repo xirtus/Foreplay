@@ -755,6 +755,12 @@ impl Scene {
                 seed: self.params.seed,
             };
             self.hair_cover = scalp.cover();
+            if let HairStyle::Cut(cut) = hp.style {
+                let plan = cut.plan().varied(hp.seed);
+                for (c, q) in self.hair_cover.iter_mut().zip(rest) {
+                    *c = c.min(plan.shadow(*q));
+                }
+            }
             self.hair = scalp.grow(&self.pos, &self.nrm, &hp, height);
             for h in &mut self.hair {
                 h.strand.root_width *= shot.hair_width;
