@@ -273,8 +273,7 @@ impl EyeAnatomy {
             let ang = if s < 0.5 {
                 limbus_ang * 1.1 * (s / 0.5).powf(0.8)
             } else {
-                limbus_ang * 1.1
-                    + (std::f32::consts::PI - limbus_ang * 1.1) * ((s - 0.5) / 0.5).powf(1.3)
+                limbus_ang * 1.1 + (std::f32::consts::PI - limbus_ang * 1.1) * ((s - 0.5) / 0.5).powf(1.3)
             };
             for j in 0..=segments {
                 let az = j as f32 / segments as f32 * std::f32::consts::TAU;
@@ -292,12 +291,7 @@ impl EyeAnatomy {
     /// Inner shell: the iris annulus from the pupil margin to the root, with
     /// optional stroma relief (`height(rho, theta)` in mm).
     #[must_use]
-    pub fn iris_mesh(
-        &self,
-        rings: u32,
-        segments: u32,
-        height: &dyn Fn(f32, f32) -> f32,
-    ) -> EyeMesh {
+    pub fn iris_mesh(&self, rings: u32, segments: u32, height: &dyn Fn(f32, f32) -> f32) -> EyeMesh {
         let mut m = EyeMesh::default();
         let ri = self.iris_radius();
         for i in 0..=rings {

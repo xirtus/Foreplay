@@ -126,10 +126,7 @@ impl IrisMaps {
             r.collarette
                 + 0.025 * fbm(a * 7.0, 0.3, 0.0, 7, 3, seed ^ 0xc011)
                 + 0.03 * fbm(a * 31.0, 0.6, 0.0, 31, 2, seed ^ 0xc012)
-                + 0.03
-                    * (th * teeth + 1.7 * fbm(a * 5.0, 1.0, 0.0, 5, 2, seed))
-                        .sin()
-                        .abs()
+                + 0.03 * (th * teeth + 1.7 * fbm(a * 5.0, 1.0, 0.0, 5, 2, seed)).sin().abs()
         };
 
         // 1. Pigment fields.
@@ -184,16 +181,8 @@ impl IrisMaps {
                 (c0 + rng.range(-0.05, 0.08), rng.range(0.7, 1.0))
             };
             let wiggle = if pupillary { 0.012 } else { 0.03 };
-            let mut w = if pupillary {
-                rng.range(0.004, 0.008)
-            } else {
-                rng.range(0.006, 0.016)
-            };
-            let h0 = if pupillary {
-                rng.range(0.012, 0.028)
-            } else {
-                rng.range(0.03, 0.08)
-            };
+            let mut w = if pupillary { rng.range(0.004, 0.008) } else { rng.range(0.006, 0.016) };
+            let h0 = if pupillary { rng.range(0.012, 0.028) } else { rng.range(0.03, 0.08) };
             let sid = rng.next_u32();
             let mut rho = start;
             while rho < end {
@@ -202,14 +191,7 @@ impl IrisMaps {
                 // Angular width shrinks toward the pupil (same mm, smaller radius).
                 let th = th0 + wob / (0.35 + rho);
                 let taper = smoothstep(start, start + 0.05, rho) * smoothstep(end, end - 0.06, rho);
-                splat(
-                    &mut height,
-                    &mut fibre,
-                    rho,
-                    th,
-                    w,
-                    h0 * (0.4 + 0.6 * taper) * r.relief,
-                );
+                splat(&mut height, &mut fibre, rho, th, w, h0 * (0.4 + 0.6 * taper) * r.relief);
                 rho += drho;
                 w *= 1.0 - 0.3 * drho;
             }
@@ -312,16 +294,8 @@ impl IrisMaps {
         for s in 0..spots {
             let freckle = s < r.freckles;
             let th = rng.f() * tau;
-            let rc = if freckle {
-                rng.range(0.35, 0.9)
-            } else {
-                rng.range(0.78, 0.93)
-            };
-            let rad = if freckle {
-                rng.range(0.05, 0.1)
-            } else {
-                rng.range(0.012, 0.022)
-            };
+            let rc = if freckle { rng.range(0.35, 0.9) } else { rng.range(0.78, 0.93) };
+            let rad = if freckle { rng.range(0.05, 0.1) } else { rng.range(0.012, 0.022) };
             let ri = (rc / drho).round() as isize;
             let rr = (rad * 1.6 / drho).ceil() as isize;
             for dj in -rr..=rr {
@@ -372,22 +346,13 @@ impl IrisMaps {
             let base = stroma_albedo(p, f) * (0.5 + 0.34 * f.min(1.2));
             albedo[k] = base.lerp(POSTERIOR_EPITHELIUM, posterior[k].clamp(0.0, 1.0));
         }
-        Self {
-            n_theta,
-            n_rho,
-            height,
-            albedo,
-            cavity,
-            shade,
-        }
+        Self { n_theta, n_rho, height, albedo, cavity, shade }
     }
 
     /// Bilinear sample by (rho 0..1, theta radians).
     #[must_use]
     pub fn sample(&self, rho: f32, theta: f32) -> IrisSample {
-        let x = theta.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU
-            * self.n_theta as f32
-            - 0.5;
+        let x = theta.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * self.n_theta as f32 - 0.5;
         let y = rho.clamp(0.0, 1.0) * (self.n_rho - 1) as f32;
         let (x0, y0) = (x.floor(), y.floor());
         let (fx, fy) = (x - x0, y - y0);
@@ -403,19 +368,9 @@ impl IrisMaps {
         let albedo = (self.albedo[a] * (1.0 - fx) + self.albedo[b] * fx) * (1.0 - fy)
             + (self.albedo[c] * (1.0 - fx) + self.albedo[d] * fx) * fy;
         IrisSample {
-            height: mix(
-                self.height[a],
-                self.height[b],
-                self.height[c],
-                self.height[d],
-            ),
+            height: mix(self.height[a], self.height[b], self.height[c], self.height[d]),
             albedo,
-            cavity: mix(
-                self.cavity[a],
-                self.cavity[b],
-                self.cavity[c],
-                self.cavity[d],
-            ),
+            cavity: mix(self.cavity[a], self.cavity[b], self.cavity[c], self.cavity[d]),
             shade: mix(self.shade[a], self.shade[b], self.shade[c], self.shade[d]),
         }
     }

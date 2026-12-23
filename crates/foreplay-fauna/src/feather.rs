@@ -101,6 +101,8 @@ impl Feather {
                 let du = place((u + e).min(1.0), v) - place((u - e).max(-1.0), v);
                 let n = du.cross(dv).normalize_or(up);
                 let n = if n.dot(up) < 0.0 { -n } else { n };
+                // Small feathers take the light as the smooth coat they make.
+                let n = if big { n } else { n.lerp(up, 0.75).normalize() };
                 let (mut colour, rough) = (self.dye)(self, v, u);
                 let shaft = u.abs() < 0.1 && big;
                 if shaft {
@@ -116,7 +118,7 @@ impl Feather {
                 Vertex {
                     pos: place(u, v) - if under { up * 0.0006 } else { Vec3::ZERO },
                     normal: n,
-                    colour: colour * (0.90 + 0.20 * own),
+                    colour: colour * (0.95 + 0.10 * own),
                     rough,
                     hair: if shaft || under {
                         0.0

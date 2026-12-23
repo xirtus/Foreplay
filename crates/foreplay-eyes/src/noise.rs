@@ -34,18 +34,8 @@ fn fade(t: f32) -> f32 {
 #[must_use]
 pub fn value_noise(x: f32, y: f32, z: f32, period_x: i32, seed: u32) -> f32 {
     let (xi, yi, zi) = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
-    let (fx, fy, fz) = (
-        fade(x - xi as f32),
-        fade(y - yi as f32),
-        fade(z - zi as f32),
-    );
-    let wrap = |v: i32| {
-        if period_x > 0 {
-            v.rem_euclid(period_x)
-        } else {
-            v
-        }
-    };
+    let (fx, fy, fz) = (fade(x - xi as f32), fade(y - yi as f32), fade(z - zi as f32));
+    let wrap = |v: i32| if period_x > 0 { v.rem_euclid(period_x) } else { v };
     let c = |dx: i32, dy: i32, dz: i32| hash3(wrap(xi + dx), yi + dy, zi + dz, seed);
     let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
     let x00 = lerp(c(0, 0, 0), c(1, 0, 0), fx);
@@ -91,9 +81,7 @@ impl Rng {
     /// Next 32 random bits.
     pub fn next_u32(&mut self) -> u32 {
         let old = self.0;
-        self.0 = old
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
+        self.0 = old.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         let xs = (((old >> 18) ^ old) >> 27) as u32;
         let rot = (old >> 59) as u32;
         xs.rotate_right(rot)

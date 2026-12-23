@@ -6,6 +6,10 @@
 //! the walk, trot or gallop that fits its speed and size, and bends the legs
 //! the way the joints really bend. Nothing here is an animation clip.
 //!
+//! What does not stand on four legs is a [`Creature`]: birds with real feathers,
+//! sea animals, insects and a jelly. An [`Act`] and a time give its pose.
+//! Everything has bones or a shell, muscles and organs under its skin.
+//!
 //! Metres, seconds, y up, the animal faces +z.
 //!
 //! ```
@@ -17,6 +21,9 @@
 //! let pose = deer.pose();
 //! assert_eq!(pose.joints.len(), body.rest.len());
 //! ```
+
+#![allow(clippy::needless_range_loop)] // The index is the side or the joint.
+#![allow(clippy::too_many_arguments)]
 
 mod bear;
 mod bird;
@@ -36,6 +43,7 @@ mod jelly;
 mod lids;
 mod lynx;
 mod marine;
+mod monarch_wing;
 mod mouse;
 mod muscle;
 mod organs;
@@ -43,6 +51,7 @@ mod parts;
 mod paws;
 mod plan;
 mod raccoon;
+mod scales;
 mod skeleton;
 mod wild_coat;
 mod wolf;
@@ -58,4 +67,5 @@ pub use muscle::{Job, Muscle, State};
 pub use organs::{Innards, Organ, Tissue};
 pub use paws::Paw;
 pub use plan::{Bone, Flesh, Gait, Leg, Lock, Plan, bone};
+pub use scales::{Speck, WingSkin};
 pub use wild_coat::Wild;

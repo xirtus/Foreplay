@@ -2,7 +2,7 @@
   "id": "fauna",
   "name": "Fauna: animals grown from measurements",
   "category": "character",
-  "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, looks about, and shows alarm with ears and tail. Under the skin are a skeleton and 41 named muscles a side that thicken and tense as it moves, by Genny's rules, and it looks at you with our own eyes. White-tailed deer, and riding horses in five colours that also canter, with mane and tail that stream.",
+  "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every foot where the ground is, grazes, drinks, looks about, and shows alarm with ears and tail. White-tailed deer, riding horses in five colours, bear, raccoon, house mouse, wolf and lynx have a skeleton, 44 named muscles a side that tense as they move, and organs, vessels and nerves that weigh what they should. Creature adds fourteen that do not walk on four legs, each with its own anatomy: condor, flamingo, hummingbird, scarlet macaw and toucan with real feathers, sea lion, sea otter, garibaldi, leopard shark, bat ray, honey bee, monarch, blue morpho and moon jelly. They look at you with our own eyes.",
   "status": "experimental",
   "crate": "foreplay-fauna",
   "paths": [
@@ -10,11 +10,14 @@
   ],
   "entry": [
     "Plan",
+    "Creature",
+    "Act",
     "Body",
     "Walker",
     "Intent",
     "Paint",
     "Muscle",
+    "Innards",
     "Eyeball"
   ],
   "tags": [
@@ -27,5 +30,5 @@
   "docs": [
     "crates/foreplay-fauna/README.md"
   ],
-  "notes": "Eris decides what an animal does; Walker::step takes that as an Intent. Skin with Body::posed. Pictures without a GPU: cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck gallop 8. Units: metres and seconds, y up, facing +z."
+  "notes": "Eris decides what an animal does; Walker::step takes that as an Intent. A Creature has no walker yet: Creature::pose(act, time) is its movement and the game carries it along. Skin with Body::posed. Pictures without a GPU: cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck gallop 8. Units: metres and seconds, y up, facing +z."
 }

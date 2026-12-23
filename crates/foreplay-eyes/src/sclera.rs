@@ -35,13 +35,7 @@ pub struct ScleraRecipe {
 
 impl Default for ScleraRecipe {
     fn default() -> Self {
-        Self {
-            age: 30.0,
-            redness: 0.6,
-            vessels: 140,
-            tint: Vec3::ONE,
-            seed: 1,
-        }
+        Self { age: 30.0, redness: 0.6, vessels: 140, tint: Vec3::ONE, seed: 1 }
     }
 }
 
@@ -178,29 +172,18 @@ impl ScleraMaps {
                     * smoothstep(limbus_phi + 0.15, limbus_phi + 0.6, phi);
                 let mut c = base * (1.0 + 0.05 * mott);
                 c = c.lerp(Vec3::new(0.66, 0.50, 0.47), blush * (0.3 + 0.4 * r.redness));
-                c = c.lerp(
-                    Vec3::new(0.66, 0.42, 0.39),
-                    corner * (0.35 + 0.35 * r.redness),
-                );
+                c = c.lerp(Vec3::new(0.66, 0.42, 0.39), corner * (0.35 + 0.35 * r.redness));
                 let dv = (deep[k] / deep_max).min(1.0);
                 c = c.lerp(Vec3::new(0.62, 0.36, 0.33), dv * 0.25 * (0.4 + r.redness));
                 let v = vessel[k] * (0.6 + 0.8 * r.redness);
                 c = c.lerp(blood, v.min(1.0) * 0.9);
                 // The sclera greys a touch toward the limbus (thin, translucent).
-                c = c.lerp(
-                    c * Vec3::new(0.88, 0.9, 0.95),
-                    smoothstep(limbus_phi + 0.25, limbus_phi, phi),
-                );
+                c = c.lerp(c * Vec3::new(0.88, 0.9, 0.95), smoothstep(limbus_phi + 0.25, limbus_phi, phi));
                 albedo[k] = c * r.tint;
                 bump[k] = vessel[k] * 0.01;
             }
         }
-        Self {
-            n_az,
-            n_phi,
-            albedo,
-            bump,
-        }
+        Self { n_az, n_phi, albedo, bump }
     }
 
     /// Sample at an eye-local direction (unit, gaze = +Z).
@@ -224,8 +207,7 @@ impl ScleraMaps {
         let j0 = (y0 as usize).min(self.n_phi - 1);
         let j1 = (j0 + 1).min(self.n_phi - 1);
         let a = |i: usize, j: usize| self.albedo[j * self.n_az + i];
-        (a(i0, j0) * (1.0 - fx) + a(i1, j0) * fx) * (1.0 - fy)
-            + (a(i0, j1) * (1.0 - fx) + a(i1, j1) * fx) * fy
+        (a(i0, j0) * (1.0 - fx) + a(i1, j0) * fx) * (1.0 - fy) + (a(i0, j1) * (1.0 - fx) + a(i1, j1) * fx) * fy
     }
 }
 
@@ -245,8 +227,7 @@ fn blur(src: &[f32], nx: usize, ny: usize, rx: usize, ry: usize) -> Vec<f32> {
         for i in 0..nx {
             for j in 0..ny {
                 let (a, b) = (j.saturating_sub(ry), (j + ry).min(ny - 1));
-                out[j * nx + i] =
-                    (a..=b).map(|jj| tmp[jj * nx + i]).sum::<f32>() / (b - a + 1) as f32;
+                out[j * nx + i] = (a..=b).map(|jj| tmp[jj * nx + i]).sum::<f32>() / (b - a + 1) as f32;
             }
         }
     }

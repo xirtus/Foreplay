@@ -30,7 +30,6 @@ type P = [f32; 3];
 type Row = (usize, [f32; 2], [f32; 2], [f32; 2], f32);
 
 struct Blade {
-    name: &'static str,
     /// Its bones from the root out; for a pair, those of the left one.
     row: &'static [usize],
     front: &'static [P],
@@ -179,6 +178,7 @@ fn spawn(s: &'static Sheet, seed: u64) -> Creature {
         bulk: Vec::new(),
         guts: Vec::new(),
         moves: s.moves,
+        shut: Vec::new(),
     };
     (s.inside)(&mut it, &trunk);
     for b in s.blades {
@@ -1131,8 +1131,8 @@ static GARIBALDI: Sheet = Sheet {
         ),
     ],
     blades: &[
+        // The dorsal fin.
         Blade {
-            name: "dorsal",
             row: &[SPINE[1], SPINE[2]],
             front: &[[0.0, 0.176, 0.150], [0.0, 0.330, 0.060]],
             back: &[[0.0, 0.070, -0.285], [0.0, 0.245, -0.345]],
@@ -1146,8 +1146,8 @@ static GARIBALDI: Sheet = Sheet {
             rays: 26,
             pair: false,
         },
+        // The anal fin.
         Blade {
-            name: "anal",
             row: &[SPINE[3], SPINE[4]],
             front: &[[0.0, -0.165, -0.060], [0.0, -0.270, -0.160]],
             back: &[[0.0, -0.066, -0.290], [0.0, -0.230, -0.350]],
@@ -1157,8 +1157,8 @@ static GARIBALDI: Sheet = Sheet {
             rays: 15,
             pair: false,
         },
+        // The tail fin.
         Blade {
-            name: "tail",
             row: &[SPINE[5], SPINE[6]],
             front: &[
                 [0.0, 0.058, -0.375],
@@ -1179,8 +1179,8 @@ static GARIBALDI: Sheet = Sheet {
             rays: 17,
             pair: false,
         },
+        // The breast fin.
         Blade {
-            name: "breast",
             row: &[BREAST[0], BREAST[0] + 1],
             front: &[
                 [0.070, 0.010, 0.128],
@@ -1198,8 +1198,8 @@ static GARIBALDI: Sheet = Sheet {
             rays: 19,
             pair: true,
         },
+        // The belly fin.
         Blade {
-            name: "belly",
             row: &[BELLY[0]],
             front: &[[0.022, -0.168, 0.120], [0.052, -0.265, 0.010]],
             back: &[[0.018, -0.176, 0.070], [0.024, -0.225, -0.010]],
@@ -1780,8 +1780,8 @@ static SHARK: Sheet = Sheet {
         ),
     ],
     blades: &[
+        // The first dorsal fin.
         Blade {
-            name: "first dorsal",
             row: &[SPINE[1], SPINE[2]],
             front: &[
                 [0.0, 0.052, 0.190],
@@ -1799,8 +1799,8 @@ static SHARK: Sheet = Sheet {
             rays: 14,
             pair: false,
         },
+        // The second dorsal fin.
         Blade {
-            name: "second dorsal",
             row: &[SPINE[3], SPINE[4]],
             front: &[
                 [0.0, 0.034, -0.130],
@@ -1818,8 +1818,8 @@ static SHARK: Sheet = Sheet {
             rays: 12,
             pair: false,
         },
+        // The anal fin.
         Blade {
-            name: "anal",
             row: &[SPINE[4]],
             front: &[[0.0, -0.020, -0.215], [0.0, -0.072, -0.275]],
             back: &[[0.0, -0.016, -0.285], [0.0, -0.058, -0.294]],
@@ -1829,8 +1829,8 @@ static SHARK: Sheet = Sheet {
             rays: 8,
             pair: false,
         },
+        // The tail fin.
         Blade {
-            name: "tail",
             row: &[SPINE[5], SPINE[6]],
             front: &[
                 [0.0, 0.024, -0.400],
@@ -1851,8 +1851,8 @@ static SHARK: Sheet = Sheet {
             rays: 22,
             pair: false,
         },
+        // The breast fin.
         Blade {
-            name: "breast",
             row: &[BREAST[0], BREAST[0] + 1],
             front: &[
                 [0.044, -0.036, 0.335],
@@ -1870,8 +1870,8 @@ static SHARK: Sheet = Sheet {
             rays: 16,
             pair: true,
         },
+        // The belly fin.
         Blade {
-            name: "belly",
             row: &[BELLY[0]],
             front: &[[0.018, -0.042, -0.030], [0.074, -0.056, -0.085]],
             back: &[[0.014, -0.038, -0.105], [0.052, -0.054, -0.122]],
@@ -1977,7 +1977,7 @@ fn ray_fins(it: &Creature, body: &mut Body, fine: f32) {
     }
     Fin {
         front: &[vec3(0.0, 0.012, -0.262), vec3(0.0, 0.046, -0.296)],
-        back: &[vec3(0.0, 0.010, -0.310), vec3(0.0, 0.040, -0.318)],
+        back: &[vec3(0.0, 0.010, -0.310), vec3(0.0, 0.040, -0.317)],
         crown: &flat,
         thick: [0.010, 0.003],
         notch: [0.0, 1.0],
@@ -2233,6 +2233,7 @@ fn hatch_ray(seed: u64) -> Creature {
         bulk: Vec::new(),
         guts: Vec::new(),
         moves: ray_moves,
+        shut: Vec::new(),
     };
     // The wings as solid slabs, for the muscles in them.
     it.bulk = it.flesh.clone();

@@ -680,8 +680,8 @@ impl Plan {
             // The vein that crosses the cheek in front of the chewing muscle.
             let vein: Vec<Vec3> = [
                 (0.300, 0.020),
-                (0.318, -0.004),
-                (0.318, -0.030),
+                (0.317, -0.004),
+                (0.317, -0.030),
                 (0.300, -0.058),
                 (0.282, -0.088),
                 (0.274, -0.118),

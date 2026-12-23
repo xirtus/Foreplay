@@ -522,6 +522,7 @@ impl Creature {
             bulk,
             guts,
             moves,
+            shut: Vec::new(),
         }
     }
 }

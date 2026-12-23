@@ -186,6 +186,7 @@ fn build(s: &'static Sheet, seed: u64) -> Creature {
         bulk: Vec::new(),
         guts: Vec::new(),
         moves: s.moves,
+        shut: Vec::new(),
     };
     it.bony = skeleton(&it, s, &trunk);
     it.meat = muscles(&it, s, &trunk);

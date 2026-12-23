@@ -132,11 +132,7 @@ impl EyeRecipe {
             relief: 0.8,
             seed,
         };
-        Self {
-            anatomy,
-            iris,
-            sclera,
-        }
+        Self { anatomy, iris, sclera }
     }
 }
 
@@ -152,9 +148,6 @@ mod tests {
         assert!(horse.pupil_edge(0.0) < horse.iris_radius());
         let lynx = EyeRecipe::animal(AnimalEye::Lynx, 1).anatomy;
         assert!(lynx.pupil_edge(up) > 1.5 * lynx.pupil_edge(0.0));
-        assert!(
-            (EyeAnatomy::default().pupil_edge(0.7) - EyeAnatomy::default().pupil_radius).abs()
-                < 1e-6
-        );
+        assert!((EyeAnatomy::default().pupil_edge(0.7) - EyeAnatomy::default().pupil_radius).abs() < 1e-6);
     }
 }

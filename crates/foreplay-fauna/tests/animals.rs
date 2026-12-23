@@ -53,7 +53,7 @@ fn a_foot_on_the_ground_stays_there() {
                 air += u32::from(w.standing().iter().all(|s| !s));
             }
             // A walk always has a foot down; a trot and a gallop fly a little.
-            if hoofed || speed < 1.0 || speed > 9.0 {
+            if hoofed || !(1.0..=9.0).contains(&speed) {
                 assert_eq!(
                     air > 0,
                     speed > 2.0,

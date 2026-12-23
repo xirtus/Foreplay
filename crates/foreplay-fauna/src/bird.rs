@@ -9,10 +9,10 @@
 use crate::coat::{Spot, noise, smooth};
 use crate::creature::{Act, Creature, Look, Sight, cone, plain, raise};
 use crate::feather::{Feather, Tract};
-use crate::flesh::{Net, lie, slope};
+use crate::flesh::{Net, field, lie, slope};
 use crate::gait::{Effort, Pose};
 use crate::plan::{Bone, Flesh, bone, dice, mirror};
-use bevy_math::{Quat, Vec3, vec3};
+use bevy_math::{Mat3, Quat, Vec3, vec3};
 use foreplay_eyes::AnimalEye;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -98,6 +98,41 @@ const SPREAD: [f32; 3] = [0.30, -0.22, 0.12];
 /// And folded.
 const FOLDED: [f32; 3] = [1.72, -1.36, 1.62];
 
+/// A fair curve through all these points, in steps of about `step`.
+fn fair(line: &[[f32; 4]], step: f32) -> Vec<[f32; 4]> {
+    let mut out = Vec::new();
+    let last = line.len() - 1;
+    for i in 0..last {
+        let [a, b, c, d] = [i.saturating_sub(1), i, i + 1, (i + 2).min(last)].map(|i| line[i]);
+        let n = (((c[0] - b[0]).hypot(c[1] - b[1])) / step).ceil().max(1.0);
+        for j in 0..n as usize {
+            let t = j as f32 / n;
+            out.push([0, 1, 2, 3].map(|k| {
+                let (p, q) = ((c[k] - a[k]) * 0.5, (d[k] - b[k]) * 0.5);
+                let (t2, t3) = (t * t, t * t * t);
+                b[k] * (2.0 * t3 - 3.0 * t2 + 1.0)
+                    + p * (t3 - 2.0 * t2 + t)
+                    + c[k] * (3.0 * t2 - 2.0 * t3)
+                    + q * (t3 - t2)
+            }));
+        }
+    }
+    out.push(line[last]);
+    out
+}
+
+/// One smooth skin through an outline: along, up, half height, half width.
+fn loft(line: &[[f32; 4]], step: f32, owner: impl Fn(f32) -> usize) -> Vec<Flesh> {
+    fair(line, step)
+        .windows(2)
+        .map(|w| {
+            let at = |c: [f32; 4]| vec3(0.0, c[1], c[0]);
+            let wide = w[0][3] / w[0][2];
+            cone(owner(w[0][0]), at(w[0]), at(w[1]), [w[0][2], w[1][2]], wide, 0.002)
+        })
+        .collect()
+}
+
 struct Drawn<'a> {
     s: &'a Sheet,
     /// Drawn over real.
@@ -167,14 +202,14 @@ impl Drawn<'_> {
         let end = s.lower[s.lower.len() - 1][0] * k;
         self.add(JAW, Some(HEAD), hinge, hinge + Vec3::Z * (0.8 * r + end));
         self.add(EAR_R, Some(HEAD), poll, poll + Vec3::Y * 0.01);
-        for side in 0..2 {
+        for (side, &wing) in WINGS.iter().enumerate() {
             let x = |v: Vec3| if side == 0 { v } else { mirror(v) };
             let mut at = vec3(0.72 * g, 0.42 * g, SHOULDER - 0.04);
             let mut parent = CHEST;
             for j in 0..3 {
                 let to = at + wingward(SPREAD[j]) * s.arm[j] * k;
-                self.add(WINGS[side] + j, Some(parent), x(at), x(to));
-                (at, parent) = (to, WINGS[side] + j);
+                self.add(wing + j, Some(parent), x(at), x(to));
+                (at, parent) = (to, wing + j);
             }
             let mut at = vec3(0.48 * g, -0.15 * g, -0.06);
             let mut parent = PELVIS;
@@ -191,82 +226,53 @@ impl Drawn<'_> {
     fn flesh(&self) -> Vec<Flesh> {
         use crate::plan::bone::{CHEST, HEAD, LOIN, NECK, PELVIS, TAIL};
         let (s, k, g) = (self.s, self.k, self.girth);
-        let v = |y: f32, z: f32| vec3(0.0, y * g, z);
-        let mut all = vec![
-            cone(
-                CHEST,
-                v(-0.05, 0.19),
-                v(-0.02, 0.0),
-                [0.92 * g, 1.0 * g],
-                0.96,
-                0.02,
-            ),
-            // The keel and the breast on both sides of it.
-            cone(
-                CHEST,
-                v(-0.42, 0.18),
-                v(-0.40, -0.04),
-                [0.66 * g, 0.62 * g],
-                1.05,
-                0.06,
-            ),
-            cone(
-                LOIN,
-                v(-0.02, 0.0),
-                v(0.02, -0.15),
-                [1.0 * g, 0.84 * g],
-                0.98,
-                0.015,
-            ),
-            cone(
-                PELVIS,
-                v(0.02, -0.15),
-                v(0.10, STERN),
-                [0.84 * g, 0.36 * g],
-                1.02,
-                0.015,
-            ),
-            cone(
-                TAIL,
-                v(0.10, STERN),
-                v(0.12, STERN - 0.05),
-                [0.32 * g, 0.16 * g],
-                1.3,
-                0.02,
-            ),
-        ];
         let (_, count, [thick, thin]) = s.neck;
-        let at = |t: f32| (thick + (thin - thick) * t.powf(0.6)) * k;
-        for (i, &id) in self.chain.iter().enumerate() {
-            let b = self.bones[id];
-            let r = [i, i + 1].map(|i| at(i as f32 / count as f32));
-            all.push(cone(id, b.head, b.tail, r, 0.94, 0.1 * r[0]));
-        }
-        all.push(cone(
-            CHEST,
-            v(0.0, 0.17),
-            self.bones[NECK].head,
-            [0.6 * g, at(0.0)],
-            0.95,
-            0.07,
-        ));
         let poll = self.bones[HEAD].head;
         let r = s.skull * k;
-        let up = |y: f32, z: f32| poll + vec3(0.0, y * r, z * r);
-        all.push(cone(
-            HEAD,
-            up(0.10, 0.25),
-            up(0.0, 0.95),
-            [r, 0.80 * r],
-            0.90,
-            0.4 * r,
-        ));
+        let neck = self.bones[NECK].head;
+        // The outline of the living bird, plumage and all, from the tail to
+        // the brow: along, up, half its height and half its width.
+        let f = 1.16 * g;
+        let mut line: Vec<[f32; 4]> = [
+            [STERN - 0.07, 0.16, 0.12, 0.16],
+            [STERN, 0.12, 0.34, 0.38],
+            [-0.20, 0.04, 0.66, 0.66],
+            [-0.09, -0.05, 0.92, 0.88],
+            [0.03, -0.11, 1.05, 0.98],
+            [0.13, -0.09, 1.04, 0.98],
+        ]
+        .map(|[z, y, h, w]| [z, y * f, h * f, w * f])
+        .to_vec();
+        for i in 0..=count {
+            let t = i as f32 / count as f32;
+            let r = (thick + (thin - thick) * t.powf(0.6)) * k;
+            line.push([neck.z + 0.02 + (poll.z - neck.z - 0.02) * t, neck.y, r, r * 0.96]);
+        }
+        line.push([poll.z + 0.35 * r, poll.y + 0.10 * r, r, 0.92 * r]);
+        line.push([poll.z + 0.80 * r, poll.y + 0.04 * r, 0.92 * r, 0.86 * r]);
+        line.push([poll.z + 1.20 * r, poll.y, 0.70 * r, 0.68 * r]);
+        let owner = |z: f32| match z {
+            z if z < STERN - 0.01 => TAIL,
+            z if z < -0.13 => PELVIS,
+            z if z < 0.04 => LOIN,
+            z if z < neck.z => CHEST,
+            z if z >= poll.z => HEAD,
+            _ => self
+                .chain
+                .iter()
+                .copied()
+                .rfind(|&id| self.bones[id].head.z <= z)
+                .unwrap_or(NECK),
+        };
+        let mut all = loft(&line, 0.008, owner);
         for (id, slices) in [(HEAD, s.upper), (JAW, s.lower)] {
-            for w in slices.windows(2) {
-                let place = |c: Slice| poll + vec3(0.0, c[1] * k, 1.45 * r + c[0] * k);
-                let r = [w[0][2] * k, w[1][2] * k];
-                let soft = 0.25 * r[1].min(r[0]);
-                all.push(cone(id, place(w[0]), place(w[1]), r, w[0][3], soft));
+            let line: Vec<[f32; 4]> = slices
+                .iter()
+                .map(|c| [1.45 * r + c[0] * k, c[1] * k, c[2] * k, c[3]])
+                .collect();
+            for w in fair(&line, 0.004).windows(2) {
+                let place = |c: [f32; 4]| poll + vec3(0.0, c[1], c[0]);
+                all.push(cone(id, place(w[0]), place(w[1]), [w[0][2], w[1][2]], w[0][3], 0.0015));
             }
         }
         for side in 0..2 {
@@ -695,10 +701,12 @@ fn contour(bird: &Creature, s: &Sheet, k: f32, patches: &[usize]) -> Vec<Feather
             } else {
                 vec3(0.0, -0.12, -1.0)
             };
-            let along = lie(way + (vec3(dice(), dice(), dice()) - 0.5) * 0.22, n);
-            let long = long * (0.85 + 0.3 * dice());
-            // Lifted off the skin just enough to lie on the one behind.
-            let along = (along + n * if winged { 0.04 } else { 0.13 }).normalize();
+            let along = lie(way + (vec3(dice(), dice(), dice()) - 0.5) * 0.07, n);
+            let long = long * (0.92 + 0.16 * dice());
+            // Combed down: the tip follows the skin, a hair above the next.
+            let along = (along + n * 0.03).normalize();
+            let off = field(&bird.flesh, p + along * long) / long;
+            let sag = if winged { 0.02 } else { (off - 0.045).clamp(-0.25, 0.45) };
             let near = |&&id: &&usize| bird.bones[id].head.distance_squared(p);
             let quill = patches.iter().min_by(|a, b| near(a).total_cmp(&near(b)));
             let (bones, weights) = match quill.filter(|_| winged) {
@@ -720,8 +728,8 @@ fn contour(bird: &Creature, s: &Sheet, k: f32, patches: &[usize]) -> Vec<Feather
                 half: long * 0.27,
                 lead: 1.0,
                 front: 1.0,
-                bend: [0.16, 0.0],
-                tip: 0.55,
+                bend: [sag, 0.0],
+                tip: 0.60,
                 slot: 0.0,
                 both: false,
                 bones,
@@ -802,11 +810,74 @@ pub(crate) fn hatch(
         bulk: Vec::new(),
         guts: Vec::new(),
         moves,
+        shut: Vec::new(),
     };
+    bird.shut = shut(&bird.bones, s, k, girth);
     let body = contour(&bird, s, k, &patches);
     bird.feathers.extend(body);
     crate::bird_inside::fill(&mut bird, s, girth);
     bird
+}
+
+/// Where every wing feather lies when the wing is shut, against the trunk: a
+/// smooth shell over the bird's side, that narrows to the wing tip.
+fn shut(bones: &[Bone], s: &Sheet, k: f32, girth: f32) -> Vec<Option<(Quat, Vec3)>> {
+    let mut all = vec![None; bones.len()];
+    let g = 1.16 * girth;
+    let ([hands, arms], [far, _]) = s.quills;
+    let arm = s.arm[1] * k;
+    let front = SHOULDER - 0.01;
+    let end = 0.16 * arm + far * k;
+    // `a` from the wrist back, `h` from the lower edge -1 to the upper 1.
+    let shell = |a: f32, h: f32| {
+        let t = (a / end).clamp(0.0, 1.0);
+        let wide = g * (1.10 - 0.10 * smooth(0.12, 0.0, t) - 0.90 * smooth(0.28, 1.0, t));
+        let high = g * (0.84 * (0.60 + 0.40 * smooth(0.0, 0.20, t)) - 0.68 * smooth(0.25, 1.0, t));
+        let mid = g * (0.06 + 0.10 * t);
+        let turn = h * 1.22;
+        vec3(wide * turn.cos().powf(0.8), mid + high * turn.sin(), front - a)
+    };
+    for side in 0..2 {
+        let base = WINGS[side];
+        let mut i = 0;
+        for id in MORE..bones.len() {
+            let b = bones[id];
+            let long = b.tail.distance(b.head);
+            if !b.parent.is_some_and(|p| (base..base + 3).contains(&p)) || long < PATCH * 1.5 {
+                continue;
+            }
+            let (h, a) = if i < hands {
+                let t = (i as f32 + 0.5) / hands as f32;
+                (-0.42 - 0.50 * t, 0.10 + 0.70 * t)
+            } else {
+                let t = ((i - hands) as f32 + 0.5) / arms as f32;
+                (-0.36 + 1.28 * t, 0.12 + 0.75 * t)
+            };
+            // The lowest feather is the innermost.
+            let deep = if i < hands { hands - i } else { hands + i - hands };
+            let deep = if i < hands { -(i as f32) } else { deep as f32 - hands as f32 };
+            let (root, tip) = (shell(a * arm, h), shell(a * arm + long, h));
+            let half = shell(a * arm + 0.5 * long, h);
+            let e = 0.02;
+            let up = (shell(a * arm + 0.5 * long, h + e) - shell(a * arm + 0.5 * long, h - e))
+                .cross(half - root)
+                .normalize();
+            let up = if up.x < 0.0 { -up } else { up };
+            // Straight to the tip, plus what the shaft bends down on the way.
+            let way = lie(tip + up * 0.05 * long - root, up);
+            let way = (way + up * 0.05).normalize();
+            let up = lie(up, way);
+            let at = root + up * 0.0007 * deep;
+            let x = |v: Vec3| if side == 0 { v } else { mirror(v) };
+            let (way, up, at) = (x(way), x(up), x(at));
+            let from = (b.tail - b.head).normalize();
+            let frame = |w: Vec3, u: Vec3| Quat::from_mat3(&Mat3::from_cols(w.cross(u), u, w));
+            let turn = frame(way, up) * frame(from, lie(Vec3::Y, from)).inverse();
+            all[id] = Some((turn, at));
+            i += 1;
+        }
+    }
+    all
 }
 
 /// What a wing is doing: closed 0..1, up, wrist up, and twisted nose up.
@@ -954,6 +1025,11 @@ pub(crate) fn pose(bird: &Creature, s: &Sheet, act: Act, time: f32) -> Pose {
         for j in 0..3 {
             let a = (FOLDED[j] - SPREAD[j]) * part[j] - w.sweep;
             out[base + j] = (plane[j] * turn_y(x * a), follow(&out, base + j));
+            if j == 0 {
+                // Shut, the arm lies in under the plumage.
+                let tuck = 0.030 * smooth(0.55, 1.0, f);
+                out[base].1 -= trunk * Vec3::X * x * tuck;
+            }
         }
         let mut row = 0.0;
         for id in 0..b.len() {
@@ -983,7 +1059,15 @@ pub(crate) fn pose(bird: &Creature, s: &Sheet, act: Act, time: f32) -> Pose {
             let deep =
                 plane[j] * Vec3::Y * f * (0.0011 * order + if hand { -0.004 } else { 0.004 });
             row = if hand && row > 30.0 { 0.0 } else { row + 1.0 };
-            out[id] = (plane[j] * turn_y(x * (a - rest)), follow(&out, id) + deep);
+            let open = (plane[j] * turn_y(x * (a - rest)), follow(&out, id) + deep);
+            out[id] = match bird.shut.get(id).copied().flatten() {
+                Some((turn, at)) => {
+                    let t = smooth(0.55, 1.0, f);
+                    let (turn, at) = (trunk * turn, middle + trunk * at);
+                    (open.0.slerp(turn, t), open.1.lerp(at, t))
+                }
+                None => open,
+            };
         }
 
         // Legs.

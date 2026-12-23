@@ -64,6 +64,17 @@ impl Bones<'_> {
         }
     }
 
+    /// The nearest place in the middle of the tail's flesh.
+    fn tail(&self, p: Vec3) -> Vec3 {
+        let flesh = self.plan.flesh.iter().filter(|f| f.bone == bone::TAIL);
+        let near = flesh.map(|f| {
+            let ab = f.b - f.a;
+            f.a + ab * ((p - f.a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0)
+        });
+        near.min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+            .unwrap_or(p)
+    }
+
     fn spine(&mut self) {
         use bone::*;
         let h = self.plan.hip;
@@ -82,6 +93,12 @@ impl Bones<'_> {
             for i in 0..count {
                 let a = head + step * (i as f32 + 0.12);
                 let b = head + step * (i as f32 + 0.88);
+                // A long tail bends more than one bone can say.
+                let (a, b) = if id == TAIL {
+                    (self.tail(a), self.tail(b))
+                } else {
+                    (a, b)
+                };
                 let thin = if id == TAIL {
                     1.0 - 0.7 * i as f32 / count as f32
                 } else {

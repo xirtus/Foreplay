@@ -401,7 +401,7 @@ impl Skin {
                 (c, vec3(0.045, 0.038, 0.034), 0.013)
             }
             Wild::Lynx => {
-                let back = up > 0.62 || up < 0.25;
+                let back = !(0.25..=0.62).contains(&up);
                 let c = match (inside, back) {
                     (true, _) => vec3(0.52, 0.44, 0.34),
                     (_, true) => vec3(0.024, 0.019, 0.017),

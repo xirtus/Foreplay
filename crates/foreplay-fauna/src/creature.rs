@@ -106,6 +106,19 @@ pub struct Creature {
     pub(crate) bulk: Vec<Flesh>,
     pub(crate) guts: Vec<Gut>,
     pub(crate) moves: fn(&Self, Act, f32) -> Pose,
+    /// Where the feathers of a shut wing lie, against the trunk.
+    pub(crate) shut: Vec<Option<(bevy_math::Quat, Vec3)>>,
+}
+
+impl std::fmt::Debug for Creature {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Creature")
+            .field("name", &self.name)
+            .field("seed", &self.seed)
+            .field("size", &self.size)
+            .field("mass", &self.mass)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Creature {
@@ -418,15 +431,6 @@ impl Creature {
             o.litres *= self.size.powi(3);
         }
         all
-    }
-
-    /// The flesh of one bone.
-    pub(crate) fn on(&self, bone: usize) -> Vec<Flesh> {
-        self.flesh
-            .iter()
-            .filter(|f| f.bone == bone)
-            .copied()
-            .collect()
     }
 }
 

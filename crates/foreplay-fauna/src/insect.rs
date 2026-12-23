@@ -28,11 +28,14 @@ const COUNT: usize = 35;
 
 type P = [f32; 3];
 
+/// Bone, from (z, y), to (z, y), radii, width.
+type Row = (usize, [f32; 2], [f32; 2], [f32; 2], f32);
+
 struct Sheet {
     name: &'static str,
     size: f32,
     mass: f32,
-    flesh: &'static [(usize, [f32; 2], [f32; 2], [f32; 2], f32)],
+    flesh: &'static [Row],
     /// Joints of the three left legs: hip, knee, ankle, claw; and thickness.
     legs: [[P; 4]; 3],
     thick: [f32; 3],
@@ -88,10 +91,10 @@ fn build(s: &'static Sheet, seed: u64) -> Creature {
     set(HEAD, Some(CHEST), a - Vec3::Z * 0.06, b);
     set(TONGUE, Some(HEAD), a - Vec3::Y * 0.08, a - Vec3::Y * 0.16);
     set(7, Some(HEAD), a, b);
-    for side in 0..2 {
+    for (side, &feeler) in FEELERS.iter().enumerate() {
         let x = |p: P| if side == 1 { mirror(v(p)) } else { v(p) };
         set(
-            FEELERS[side],
+            feeler,
             Some(HEAD),
             x(s.feeler[0]),
             x(s.feeler[s.feeler.len() - 1]),
@@ -163,6 +166,7 @@ fn build(s: &'static Sheet, seed: u64) -> Creature {
         bulk: Vec::new(),
         guts: Vec::new(),
         moves: s.moves,
+        shut: Vec::new(),
     };
     it.bony = shell(&it, s, &trunk);
     it.meat = muscles(&it, s, &trunk);
@@ -1446,7 +1450,7 @@ fn morpho_moves(it: &Creature, act: Act, time: f32) -> Pose {
     insect_moves(it, &MORPHO, act, time)
 }
 
-const BODY: &[(usize, [f32; 2], [f32; 2], [f32; 2], f32)] = &[
+const BODY: &[Row] = &[
     (CHEST, [0.285, 0.020], [0.115, 0.015], [0.082, 0.092], 0.95),
     (1, [0.060, -0.005], [-0.060, -0.010], [0.046, 0.066], 0.95),
     (0, [-0.060, -0.010], [-0.260, -0.025], [0.066, 0.062], 0.95),

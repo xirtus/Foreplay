@@ -239,16 +239,18 @@ impl Walker {
             ground(p)
         };
         let (fore, hind) = (0.30 * h / 0.85, -0.50 * h / 0.85);
+        // A small body answers sooner, as its stride does.
+        let quick = (0.85 / h).max(1.0).sqrt();
         let slope = ((high(fore) - high(hind)) / (fore - hind)).atan();
-        self.pitch = toward(self.pitch, -slope * 0.85, 7.0, dt);
-        self.at.y = toward(self.at.y, (high(fore) + high(hind)) * 0.5, 9.0, dt);
+        self.pitch = toward(self.pitch, -slope * 0.85, 7.0 * quick, dt);
+        self.at.y = toward(self.at.y, (high(fore) + high(hind)) * 0.5, 9.0 * quick, dt);
         self.lean = toward(
             self.lean,
             (-want.turn * self.speed / 9.81).clamp(-0.3, 0.3),
-            5.0,
+            5.0 * quick,
             dt,
         );
-        self.drop = toward(self.drop, self.short(), 24.0, dt);
+        self.drop = toward(self.drop, self.short(), 24.0 * quick, dt);
         let bow = if want.head == Head::Ground {
             self.plan.bow
         } else {
@@ -272,6 +274,7 @@ impl Walker {
 
     fn walk(&mut self, dt: f32, rate: f32, moving: bool, ground: &impl Fn(Vec2) -> f32) {
         let h = self.plan.hip;
+        let quick = (0.85 / h).max(1.0).sqrt();
         let duty = self.between(|g| g.duty);
         let lift = self.between(|g| g.lift) * h;
         // Faster, it pushes off further over the tip of the hoof.
@@ -335,8 +338,8 @@ impl Walker {
                     } else {
                         0.0
                     };
-                    f.roll = toward(f.roll, push * off * off - load, 40.0, dt);
-                    f.fold = toward(f.fold, 0.0, 30.0, dt);
+                    f.roll = toward(f.roll, push * off * off - load, 40.0 * quick, dt);
+                    f.fold = toward(f.fold, 0.0, 30.0 * quick, dt);
                 }
             }
             // Faster means more weight on each foot for less time.
@@ -346,8 +349,8 @@ impl Walker {
                 None => (0.2, 0.0),
                 Some(s) => (0.0, (PI * s.min(1.0)).sin() * hard),
             };
-            f.hold = toward(f.hold, hold, 22.0, dt);
-            f.swing = toward(f.swing, swing, 22.0, dt);
+            f.hold = toward(f.hold, hold, 22.0 * quick, dt);
+            f.swing = toward(f.swing, swing, 22.0 * quick, dt);
             self.feet[i] = f;
         }
     }

@@ -182,7 +182,7 @@ fn draw(
         side,
         up: side.cross(sun),
         sun,
-        middle: middle,
+        middle,
         fine,
         map: vec![f32::MAX; MAP * MAP],
     };
@@ -275,7 +275,7 @@ fn draw(
     }
     // The eyes: each pixel looks into the ball.
     for ball in &body.eyes {
-        let (at, turn) = ball.posed(&body.rest, &pose);
+        let (at, turn) = ball.posed(&body.rest, pose);
         let mm = eye.anatomy.globe_radius / ball.radius;
         let back = turn.inverse();
         let lit = shade.lit(at + turn * Vec3::Z * ball.radius * 1.35, 0.004 * fine);
