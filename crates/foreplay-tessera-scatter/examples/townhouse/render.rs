@@ -350,6 +350,12 @@ impl Renderer {
         Ok(self.scatter.move_instances(&self.queue, first as u32, instances)?)
     }
 
+    /// Bends a shape: new vertices for its finest form.
+    #[allow(dead_code)]
+    pub fn reshape(&self, proto: u32, vertices: &[foreplay_tessera_scatter::ScatterVertex]) -> Res<()> {
+        Ok(self.scatter.reshape(&self.queue, proto, 0, vertices)?)
+    }
+
     /// How fast far things fade into the light of the sky, per metre. 0.0018 suits a street; far
     /// views over a city want about 0.0004.
     #[allow(dead_code)]

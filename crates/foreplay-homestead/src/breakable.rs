@@ -46,6 +46,13 @@ pub struct Breakable {
 }
 
 impl Breakable {
+    /// The standing house as it is drawn, and for each piece of that mesh the part of the frame
+    /// that carries it. The garden has none: `usize::MAX`.
+    #[must_use]
+    pub fn standing(&self) -> (&HouseMesh, &[usize]) {
+        (&self.drawn, &self.mover)
+    }
+
     /// Draws the house with its parts where they are now, such as in a
     /// `Wreck` of Hometown.
     #[must_use]
