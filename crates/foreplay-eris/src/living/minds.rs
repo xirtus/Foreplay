@@ -28,7 +28,7 @@ table! {
     /// What a person can do.
     Tasks of TaskId:
     idle, sleep, eat, eat_out, stock_up, shop, soup, work, seek_work, ask, sell_car, buy_car, find_home,
-    toilet, wash, cards, party, bar, visit, date, promise, mourn, study, make, park, fish, steal, mug, burgle, heal, jail,
+    gather, picket, toilet, wash, cards, party, bar, visit, date, promise, mourn, study, make, park, fish, steal, mug, burgle, heal, jail,
 }
 
 /// Fact and task handles, and the mind they belong to.
@@ -197,6 +197,14 @@ pub fn town() -> &'static Town {
                     .setback(HOUR)
                     .tiring(0.12, 0, 36.0 * HOUR),
             ),
+            gather: m.task(
+                Task::new("meet the others")
+                    .base(0.42)
+                    .pull(0.3, f.liking, line())
+                    .pull(0.2, f.lonely, line())
+                    .gate(f.low, Curve::Line { at0: 1.0, at1: 0.6 }),
+            ),
+            picket: m.task(Task::new("strike").base(0.62).pull(0.2, f.bold, line())),
             toilet: m.task(Task::new("go to the toilet").pull(
                 1.3,
                 f.urge,

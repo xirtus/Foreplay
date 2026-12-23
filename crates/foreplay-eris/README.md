@@ -215,6 +215,26 @@ rely on.
 - **Company.** A friend comes along with the player for a few hours
   (`Do::Along`, `World::with_player`) if they like and trust them.
 
+### What people hold dear, and what they belong to
+
+`living::circles`.
+
+- **Values.** Everybody cares more or less for family, money, the law, faith, work
+  and freedom. Children take after their parents, friends grow alike, and what
+  happens to people moves it. Too far apart, they quarrel over it.
+- **Clubs and faiths.** Friends start clubs that meet once a week. Two faiths,
+  both made up, meet on Sundays, ease people's minds and give to the poorest.
+- **Guilds.** Unhappy workers join up, ask for a raise, and strike if they get none.
+- **Gangs.** Dishonest friends make shops pay to be left alone. Whoever will not
+  pay loses the windows.
+- **Secrets.** Culprits confide in somebody they trust, who may keep it, tell it,
+  sell it, or go to the police. Some officers take bribes.
+- **The town.** One feast in every season, and once a year a vote for mayor.
+  What the mayor cares for changes how strict the police are and where the
+  town's money goes.
+
+The player can join (`Do::Join`), vote (`Do::Vote`) and stand (`Do::Run`).
+
 The player has the same: `Do::PayBack`, `Do::Sorry`, `Do::Listen`, `Do::Invite`, and
 `Act::Meet` when somebody waits.
 

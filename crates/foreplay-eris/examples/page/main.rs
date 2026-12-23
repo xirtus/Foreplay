@@ -482,6 +482,17 @@ mod live {
                     };
                     format!("{how}: {}", i.part.name())
                 }));
+                let most = p.values.dearest();
+                if p.values.of(most) > 0.3 {
+                    has.push(format!("Cares most for {}", most.name()));
+                }
+                has.extend(w.circles_of(id).map(|(_, c)| match c.leader == Some(id) {
+                    true => format!("Leads {}", c.name),
+                    false => format!("Belongs to {}", c.name),
+                }));
+                if w.mayors.iter().flatten().any(|m| m.who == id) {
+                    has.push("Mayor".into());
+                }
                 let has = list(has.iter().map(|x| q(x)));
                 write!(s, ",\"dirty\":{:.2},\"has\":{has}", p.grime).unwrap();
                 let marks = list(p.memories.marks.iter().map(|m| q(&w.say(m.event))));

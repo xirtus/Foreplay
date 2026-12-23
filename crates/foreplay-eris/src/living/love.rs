@@ -734,7 +734,8 @@ impl World {
             let can = can_glance(b.act) || b.act == Act::Sleep && b.tired < 0.8;
             let met = self.expected(id).is_some_and(|(v, _)| near(v.by));
             let party = self.party_for(id).is_some_and(|p| near(p.at));
-            if (date || last || met || party) && can {
+            let circle = self.gathering(id).is_some_and(|g| near(g.2));
+            if (date || last || met || party || circle) && can {
                 self.alarm(id, self.now);
             }
         }
@@ -832,6 +833,8 @@ impl World {
             self.who(kid.parents[0]).nature,
             self.who(kid.parents[1]).nature,
         );
+        let of = |i: usize| self.who(kid.parents[i]).values.0;
+        let raised_with: Vec<(f32, f32)> = of(0).into_iter().zip(of(1)).collect();
         let mut r = Rng::new(k as u64 * 31 + 5);
         // Something of each, and something of their own.
         let mut mix = |a: f32, b: f32| {
@@ -847,6 +850,9 @@ impl World {
             social: mix(x.social, y.social),
         };
         (p.age, p.car, p.pension) = (18, None, false);
+        for (v, (a, b)) in p.values.0.iter_mut().zip(raised_with) {
+            *v = *v * 0.4 + (a + b) * 0.3;
+        }
         p.parents = Some(kid.parents);
         for o in kid.parents.into_iter().chain(kid.with) {
             if self.beings[o as usize].alive {

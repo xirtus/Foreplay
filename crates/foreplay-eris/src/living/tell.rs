@@ -1,5 +1,6 @@
 //! Puts what happened, and what somebody is thinking, into plain words.
 
+use crate::living::circles::Value;
 use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::story::*;
@@ -40,7 +41,7 @@ impl World {
         }
     }
 
-    fn place_name(&self, p: Option<PlaceId>) -> String {
+    pub(crate) fn place_name(&self, p: Option<PlaceId>) -> String {
         p.map_or(String::new(), |p| self.land.places[p as usize].name.clone())
     }
 
@@ -59,6 +60,10 @@ impl World {
             _ => format!("{name}s"),
         };
         let kind = &self.beings[e.who as usize].name;
+        let circle = |i: i64| {
+            let c = self.circles.get(i as usize);
+            c.map_or("it", |c| c.name.as_str())
+        };
         let s = match e.what {
             Nothing => String::new(),
             CameToTown => format!(
@@ -153,6 +158,53 @@ impl World {
                 3 => format!("{who} will never see well with that eye again"),
                 _ => format!("{who} will always have the scar"),
             },
+            FoundFaith => format!("{who} found faith"),
+            LostFaith => format!("{who} lost faith"),
+            Founded => format!("{who} started {} with {other}", circle(n)),
+            Joined => match e.other {
+                Some(_) => format!("{who} joined {}, brought by {other}", circle(n)),
+                None => format!("{who} joined {}", circle(n)),
+            },
+            LeftCircle => format!("{who} left {}", circle(n)),
+            Disbanded => format!("{} broke up", circle(n)),
+            Alms => format!("{who} brought {other} {} from the box", dollars(n)),
+            RaiseWon => format!("{who} got {} a better wage", circle(n)),
+            Strike => format!("{who} called a strike of {}", circle(n)),
+            StrikeLost => format!("{who} had to give up the strike of {}", circle(n)),
+            Extorted => format!(
+                "{who} made {other} pay {} to be left alone {at}",
+                dollars(n)
+            ),
+            Smashed => format!(
+                "{who} and {} smashed the windows {at}: {other} would not pay",
+                circle(n)
+            ),
+            Bribed => format!("{who} paid {other} {} to look the other way", dollars(n)),
+            Confided => format!("{who} told {other} a secret {at}"),
+            Betrayed => format!("{who} told {} the secret of {other}", self.name(n as Id)),
+            Blackmailed => format!("{who} took {} from {other} to keep quiet", dollars(n)),
+            WouldNotPay => format!("{who} would not pay {other} {} to keep quiet", dollars(n)),
+            Exposed if n == 0 => format!("{who} brought out that {other} takes bribes"),
+            Exposed => format!("{who} told the police what {other} had done"),
+            Runs => format!(
+                "{who} wants to be mayor, for {}",
+                Value::ALL[n as usize].name()
+            ),
+            Elected => {
+                format!(
+                    "{who} was elected mayor with {} of {} votes",
+                    n / 10_000,
+                    n % 10_000
+                )
+            }
+            Feast => {
+                let name = ["the Thaw", "the Long Day", "the Harvest", "Lantern Night"];
+                format!(
+                    "{} people were out {at} for {}",
+                    n / 4,
+                    name[n as usize % 4]
+                )
+            }
             Invited => format!("{who} asked {n} people to a party"),
             Partied => format!("{who} gave a party {at}, and {n} came"),
             NobodyCame => format!("{who} gave a party {at}, and nobody came"),
@@ -284,6 +336,7 @@ impl World {
                     6 => format!(" over an insult from {other}"),
                     7 => format!(" because {who} would not stop talking"),
                     8 => format!(" because {other} would not stop talking"),
+                    20.. => format!(" over {}", Value::ALL[(n - 20) as usize].name()),
                     _ => String::new(),
                 };
                 format!("{who} and {other} fell out {at}{about}")
@@ -475,6 +528,11 @@ impl World {
             Act::Soup => ("get soup", "having soup".into()),
             Act::Bar => ("have a drink", "having a drink".into()),
             Act::Visit(f) => ("visit a friend", format!("visiting {}", self.name(f))),
+            Act::Circle(i) => {
+                let c = &self.circles[i as usize].name;
+                ("meet the others", format!("with {c}"))
+            }
+            Act::Picket => ("strike", "on strike".into()),
             Act::Wash => ("wash", "washing".into()),
             Act::Toilet => ("find a toilet", "in the bathroom".into()),
             Act::Cards => ("play cards", "playing cards for money".into()),
