@@ -1896,6 +1896,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-colossus"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "console_error_panic_hook",
+ "foreplay-flame",
+ "foreplay-polyamour",
+ "foreplay-tessera-scatter",
+ "foreplay-veil",
+ "image",
+ "pollster",
+ "rapier3d",
+ "rayon",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-core"
 version = "1.1.0"
 dependencies = [
