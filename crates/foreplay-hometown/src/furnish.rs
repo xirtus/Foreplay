@@ -11,7 +11,7 @@ use crate::model::*;
 #[must_use]
 pub fn finishes(kind: RoomKind, usage: Usage, seed: u64) -> Finishes {
     use FloorFinish as F;
-    let home = matches!(usage, Usage::House | Usage::Apartments);
+    let home = usage.is_house() || usage == Usage::Apartments;
     let floor = match kind {
         RoomKind::Bathroom | RoomKind::Toilets | RoomKind::Laundry => F::Tile,
         RoomKind::Kitchen | RoomKind::BreakRoom | RoomKind::Classroom | RoomKind::Reception => {
@@ -426,6 +426,8 @@ impl Decorator<'_> {
                 let unit = self.wall(I::MediaUnit, [1.6, 0.42, 0.5], 1.4, false);
                 self.on(unit, I::Television, 0.0, 0.05, [1.23, 0.22, 0.75], 0.0);
                 let sofa = self.wall(I::Sofa, [2.1, 0.92, 0.82], 0.9, false);
+                // a small room takes a sofa for two
+                let sofa = sofa.or_else(|| self.wall(I::Sofa, [1.45, 0.85, 0.82], 0.5, false));
                 self.facing(sofa, I::CoffeeTable, 0.0, 0.4, [1.1, 0.55, 0.42]);
                 let table = self.items.iter().rev().find(|i| i.kind == I::CoffeeTable).map(|i| i.id);
                 self.on(table, I::Books, 0.2, 0.0, [0.26, 0.2, 0.09], 0.3);
@@ -529,7 +531,7 @@ impl Decorator<'_> {
                 self.lights(3.5, [1.2, 0.15, 0.08]);
             }
             RoomKind::Hall => {
-                if usage == Usage::House {
+                if usage.is_house() {
                     self.wall(I::Dresser, [0.8, 0.3, 0.8], 0.6, false);
                     self.pictures(2);
                 } else if usage != Usage::School {
