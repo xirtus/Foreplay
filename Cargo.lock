@@ -2683,7 +2683,7 @@ dependencies = [
  "foreplay-people",
  "foreplay-persona",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=8582ab0)",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=910d241)",
 ]
 
 [[package]]
@@ -3737,7 +3737,7 @@ dependencies = [
 [[package]]
 name = "matsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=8582ab0#8582ab052a1de4f8f972ba2d635aefe83e709a4f"
+source = "git+https://github.com/xirtus/Matsynth?rev=910d241#910d241f09a1e1876f23e8c14463eb0b35b42606"
 dependencies = [
  "image",
 ]
