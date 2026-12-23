@@ -69,6 +69,7 @@ pub mod portrait;
 pub mod provider_jobs;
 pub mod rea_ingest;
 pub mod rig_eval;
+pub mod robe;
 pub mod runtime_look;
 pub mod secondary_motion;
 pub mod skin_microdetail;

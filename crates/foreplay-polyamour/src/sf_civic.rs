@@ -2160,7 +2160,8 @@ pub fn un_plaza() -> Result<BuildingModel, String> {
                 if lo == LEAVENWORTH_ARM[0] && c.y > FULTON_ARM[0].y {
                     continue;
                 }
-                tinted(&mut m, PLAIN, false, |m| {
+                // paving lies on the ground and carries what stands on it
+                tinted(&mut m, PLAIN, true, |m| {
                     m.stand(piece, v3(c.x, -0.075, c.y), 0.0)
                 });
             }
@@ -2381,6 +2382,15 @@ pub fn un_plaza() -> Result<BuildingModel, String> {
             0.002,
         );
         m.once(shifted(point, v3(ob.x, 0.0, ob.y)), Stuff::Granite);
+    });
+    // one storey: the open plaza, from the ground up past the fountain's piers
+    let lo = FULTON_ARM[0].min(LEAVENWORTH_ARM[0]);
+    let hi = FULTON_ARM[1].max(LEAVENWORTH_ARM[1]);
+    m.storeys.push(Storey {
+        outline: vec![v2(lo.x, -hi.y), v2(hi.x, -hi.y), v2(hi.x, -lo.y), v2(lo.x, -lo.y)],
+        holes: Vec::new(),
+        elevation: 0.0,
+        height: 12.0,
     });
     Ok(m)
 }
@@ -2624,6 +2634,11 @@ mod tests {
     }
 
     /// Wikipedia: 2.6 acres; basin 100 ft wide; 673 granite blocks over 165 ft.
+    #[test]
+    fn civic_center_is_demolishable() {
+        crate::demolish::demolishable(&un_plaza().unwrap()).unwrap();
+    }
+
     #[test]
     fn un_plaza_matches_published_sizes() {
         let m = un_plaza().unwrap();

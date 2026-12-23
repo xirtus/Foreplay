@@ -17,6 +17,8 @@ the line map are our own; no operator's or maker's name or mark is used.
 | Goods for a shop | `goods::window`, `goods::room` | sixteen trades, each with its own stock |
 | One house | `building::building(&BuildingSpec::pick(seed, width, depth))` | front, rooms, shop, fire escape, roof, water tank |
 | House far off | `building::far_building` | the same house in a few hundred pieces |
+| The line | `line::Line::new(&LineSpec)`, `line::works` | two stations, a curving, rising tunnel between them, and two tails alike, so that a train can go round for ever |
+| To knock down | `building::whole`, `station::station_whole`, `tunnel::tunnel_whole` | the same things in every piece they are built of, see below |
 | Parked car | `parked::car_at_kerb(number, paint)` | a car from `foreplay-crumple` |
 
 Everything is a `works::Works`: a `BuildingModel` (shapes and where they stand), a `Coat` (finish and
@@ -25,6 +27,43 @@ shapes once.
 
 Axes: `x` along the track, `y` up from the top of the rail, `z` across, metres. `z = 0` is the row of
 columns between the two tracks.
+
+## Play
+
+```sh
+cargo run --release -p foreplay-metro --features play --bin metro
+```
+
+Walk down from the street, through the turnstiles, onto a train, along the line and up into another
+street. Click to look round; W A S D walk, Shift runs, Space jumps and climbs, C ducks, F11 fills the
+screen, + and - set the detail, Esc lets go. `--check` plays it through without a picture, `--film DIR`
+films that walk with its sound (`--from`, `--to` seconds, `--rate`, `--size`), and `--shots DIR` takes
+still pictures (`--at x,y,z --to x,y,z` for one of your own).
+
+The first start builds the level and measures its light, which takes from ten minutes to half an hour;
+after that it is read from the cache folder in about a second (1.3 GB). `--quick` measures the light
+roughly in a few minutes, with blotches.
+
+- `level::Level` two neighbourhoods, line and car as one place; `bake` measures the light by path tracing
+  into grids of points and mirror pictures; `cook` cuts shapes into runs with five levels of detail;
+  `pack` keeps the tables.
+- `draw::Renderer` lets the card choose what to draw. `paint.wgsl` is `paint.rs` once more: change both.
+- `ride::Trains` runs one train on each track with `foreplay_rail::ride`; `walk` makes the ground for feet
+  out of the pieces that are drawn; `play::Game` puts the shared `Avatar` into it; `sound` makes every
+  sound from formulas.
+
+Not there yet: people, moving road traffic, turnstile arms that turn, houses to go into. Lamplight is
+measured beforehand and does not change when something is moved; light from passing trains casts no
+shadows. The frame rate on a real graphics card has not been measured.
+
+## Whole houses
+
+`building::building` is the light house of the street. `building::whole` is the same house with all that
+is behind the plaster: brickwork in blocks behind a face of single bricks, joists, girders, posts, two
+layers of boards, partitions, stairs, chimneys. It follows the project's rules for things that can be
+demolished: every piece is a closed solid of one material, those that bear touch each other down to the
+ground, `storey` and `storeys` are filled in. Make it when a house is about to be hit, and use the light
+one for the rest. 22,000 to 58,000 pieces, 6,000 to 11,500 of them bearing. `solid` closes, cuts and checks.
 
 ## The ground
 
@@ -39,8 +78,7 @@ cargo run --release -p foreplay-metro --features render --bin metroshot -- OUT_D
 ```
 
 `metroshot OUT_DIR all` takes every view. `--eye x,y,z --at x,y,z --fov 50` looks from anywhere. They are
-path traced on the processor, not a game frame; nothing here is in a level yet, and its speed on a
-graphics card has not been measured.
+path traced on the processor, not a game frame.
 
 On Linux the `render` feature needs `libudev-dev` and `libasound2-dev`, because Flora's trees bring them in.
 
