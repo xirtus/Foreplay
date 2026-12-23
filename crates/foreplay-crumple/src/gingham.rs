@@ -114,7 +114,7 @@ fn door(p: Vec3) -> f32 {
     if q.y < 0.42 { return 1.0; }
     // its upper edge is the roof's own circle, a hand lower
     let over = q.z - (arc(q.x) - 0.092 - 0.010 * ((q.x - 2.1) / 0.6).powi(2));
-    smooth_max(square(Vec2::new(q.x, q.z), [1.305, 0.318], [2.462, 1.60], 0.030), over * 0.86, 0.020)
+    smooth_max(square(Vec2::new(q.x, q.z), [1.305, 0.3185], [2.462, 1.60], 0.030), over * 0.86, 0.020)
 }
 
 fn arch_of_glass(q: Vec3) -> f32 {
@@ -298,10 +298,10 @@ fn ends_of_it(b: &mut Bench, skin: &Mesh, front: &Mesh) {
     let on = "front bumper cover";
     b.rides("mouth backing", front.keep(|p| mouth(p) - 0.004).map(|p| p - Vec3::Z * 0.045).both(), Finish::Black, 0.4, on);
     let run = |z: f32, w: f32, out: f32| (0..=40).map(|i| o.nose(w * (i as f32 / 20.0 - 1.0), z, out)).collect::<Vec<_>>();
-    b.rides("mouth bar", Mesh::sweep(&run(0.318, 0.505, -0.018), &ellipse(0.012, 0.0085, 14), true, false, |_| Vec3::Y, |_| 1.0), Finish::Paint, 0.5, on);
+    b.rides("mouth bar", Mesh::sweep(&run(0.3185, 0.505, -0.018), &ellipse(0.012, 0.0085, 14), true, false, |_| Vec3::Y, |_| 1.0), Finish::Paint, 0.5, on);
     let mesh = (0..4).fold(Mesh::default(), |g, i| g.with(&Mesh::tube(&run([0.278, 0.296, 0.340, 0.358][i], 0.500, -0.032), 0.0022, 6))).with(&(-19..=19).fold(Mesh::default(), |g, i| { let y = 0.026 * i as f32; g.with(&Mesh::tube(&[o.nose(y, 0.266, -0.033), o.nose(y, 0.371, -0.033)], 0.0020, 6)) }));
     b.rides("mouth mesh", mesh, Finish::Black, 0.4, on);
-    let ring = o.nose(0.430, 0.318, -0.022);
+    let ring = o.nose(0.430, 0.3185, -0.022);
     b.rides("mouth ring ~", turned(ring, Vec3::Z, &[[-0.020, 0.040], [0.016, 0.044], [0.026, 0.041], [0.028, 0.036], [0.022, 0.033], [-0.020, 0.032]], 44), Finish::Paint, 0.2, on);
     b.rides("fog lamp ~", turned(ring, Vec3::Z, &[[-0.022, 0.0], [-0.016, 0.018], [-0.002, 0.031], [0.004, 0.032]], 36).flipped(), Finish::Mirror, 0.2, on);
     b.rides("fog lamp glass ~", turned(ring, Vec3::Z, &[[0.004, 0.033], [0.010, 0.026], [0.013, 0.0]], 36), Finish::LampGlass, 0.1, on);
@@ -330,7 +330,7 @@ fn ends_of_it(b: &mut Bench, skin: &Mesh, front: &Mesh) {
     b.stage = 10;
     b.rides("rear plate", boxed(o.tail(0.0, 0.482, -0.010), [0.152, 0.055, 0.0012], 0.001), Finish::White, 0.2, on);
     b.rides("plate lamps", boxed(o.tail(0.215, 0.500, -0.014), [0.012, 0.022, 0.005], 0.004).with(&boxed(o.tail(-0.215, 0.500, -0.014), [0.012, 0.022, 0.005], 0.004)), Finish::LampGlass, 0.1, on);
-    let spot = |y: f32| turned(o.tail(y, 0.318, -0.006), Vec3::new(y.signum() * 0.35, 0.0, -0.94), &[[0.0, 0.037], [0.010, 0.036], [0.015, 0.026], [0.017, 0.0]], 36);
+    let spot = |y: f32| turned(o.tail(y, 0.3185, -0.006), Vec3::new(y.signum() * 0.35, 0.0, -0.94), &[[0.0, 0.037], [0.010, 0.036], [0.015, 0.026], [0.017, 0.0]], 36);
     b.rides("rear fog lamp", spot(0.590), Finish::RedLens, 0.1, on);
     b.rides("reversing lamp", spot(-0.590), Finish::LampGlass, 0.1, on);
     b.stage = 9;
@@ -414,7 +414,7 @@ fn inside(b: &mut Bench) {
         let y = 0.690 * (t * 2.0 - 1.0);
         let h = (1.0 - ((y - 0.345) / 0.135).powi(2)).max(0.0).sqrt();
         let k = ease(1.42, 1.60, x) * ease(0.90, 0.97, z);
-        c(x + 0.045 * (y / 0.69).powi(4) * -1.0 + 0.030 * h * k, y, z + 0.052 * h * k - 0.012 * (y / 0.69).powi(4))
+        c(x - 0.045 * (y / 0.69).powi(4) + 0.030 * h * k, y, z + 0.052 * h * k - 0.012 * (y / 0.69).powi(4))
     }), Finish::Carpet, 3.0, 13.0, &soft);
     b.weld("dash", "scuttle box", 0.13, 0.14, 4.0);
     b.bolt("dash", "hinge post ~", c(1.400, 0.690, 0.860), 8.0);

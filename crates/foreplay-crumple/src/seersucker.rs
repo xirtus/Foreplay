@@ -246,7 +246,7 @@ fn panels(b: &mut Bench) {
 
     b.stage = 5;
     fam::glaze(b, "windscreen", skin.keep(screen).both(), "screen frame", 6.0, 13.0, 0.0085, true);
-    b.sheet("cowl louvre", skin.keep(|p| cowl(p).max(-hood(p) + GAP).max(-screen(p)).max(hoop(p) * -1.0)).offset(-0.003).both(), Finish::Black, 2.5, 1.0, &soft);
+    b.sheet("cowl louvre", skin.keep(|p| cowl(p).max(-hood(p) + GAP).max(-screen(p)).max(-hoop(p))).offset(-0.003).both(), Finish::Black, 2.5, 1.0, &soft);
 
     // doors, their glass wound down but for a hand's width at the seal
     let leaf = skin.keep(|p| door(p) + GAP).keep(|p| p.y - belt(r(p).x));
@@ -296,7 +296,7 @@ fn cloth_top(b: &mut Bench) {
     let bow = |x: f32, z: f32, w: f32| Mesh::tube(&path(&[c(x + 0.10, -w, z - 0.05), c(x, -w * 0.85, z), c(x, 0.0, z + 0.006), c(x, w * 0.85, z), c(x + 0.10, w, z - 0.05)], 0.02), 0.010, 10);
     b.inner("top bows", bow(3.120, 0.995, 0.680).with(&bow(3.220, 1.000, 0.680)).with(&bow(3.320, 0.995, 0.670)).with(&bow(3.180, 1.060, 0.665)), Finish::Steel, 5.0, "cloth top");
     b.inner("top glass", Mesh::grid(12, 40, |s, t| c(3.120 + 0.220 * s, 0.420 * (t * 2.0 - 1.0), 0.992)).thick(0.004), Finish::Pane, 4.0, "cloth top");
-    b.inner("top links ~", beam(&[c(2.930, 0.735, 0.900), c(3.060, 0.725, 0.965), c(3.260, 0.715, 0.985)], 0.008, 0.016).with(&beam(&[c(2.960, 0.722, 0.870), c(3.140, 0.712, 0.940)], 0.007, 0.012)).with(&turned(c(2.940, 0.745, 0.895), -Vec3::X, &[[0.0, 0.020], [0.030, 0.020], [0.032, 0.0]], 24)), Finish::Black, 2.6, "cloth top");
+    b.inner("top links ~", beam(&[c(2.930, 0.735, 0.900), c(3.060, 0.725, 0.965), c(3.260, 0.715, 0.985)], 0.008, 0.016).with(&beam(&[c(2.960, 0.722, 0.870), c(3.1405, 0.712, 0.940)], 0.007, 0.012)).with(&turned(c(2.940, 0.745, 0.895), -Vec3::X, &[[0.0, 0.020], [0.030, 0.020], [0.032, 0.0]], 24)), Finish::Black, 2.6, "cloth top");
     b.inner("top rams ~", rod(c(2.960, 0.690, 0.700), c(3.080, 0.700, 0.900), 0.014).with(&rod(c(3.080, 0.700, 0.900), c(3.120, 0.705, 0.960), 0.007)), Finish::Steel, 1.8, "cloth top");
     b.bolt("cloth top lower fold", "top well", c(3.200, 0.520, 0.920), 9.0);
     b.bolt("cloth top lower fold", "top well", c(3.350, 0.200, 0.900), 6.0);

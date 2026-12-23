@@ -122,7 +122,7 @@ fn face(p: Vec3) -> f32 {
 
 fn stern(p: Vec3) -> f32 {
     let q = r(p);
-    if q.x < 4.9 { 1.0 } else { square(Vec2::new(q.z, (q.x - 5.120).max(0.0) * -1.0 + if q.y > 0.725 { 0.0 } else { 0.725 - q.y }), [0.575, -0.3], [0.850, 0.0], 0.010).max(5.120 - q.x) }
+    if q.x < 4.9 { 1.0 } else { square(Vec2::new(q.z, -(q.x - 5.120).max(0.0) + if q.y > 0.725 { 0.0 } else { 0.725 - q.y }), [0.575, -0.3], [0.850, 0.0], 0.010).max(5.120 - q.x) }
 }
 
 fn ends_of_it(b: &mut Bench, skin: &Mesh) {

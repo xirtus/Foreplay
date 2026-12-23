@@ -277,6 +277,7 @@ fn flap(b: &mut Bench, o: &Body, n: &str, x: f32, z: f32, finish: Finish) {
 /// A bumper that stands off the body: `line` is half its plan from the middle outward (x, y), and
 /// `cut` its cross section (ahead, up), open at the back. `strips` ride along it: name, section,
 /// where on it (ahead, up) and finish.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn bar(b: &mut Bench, o: &Body, end: &str, line: &[[f32; 2]], z: f32, cut: &[[f32; 2]], finish: Finish, mm: f32, kg: f32, strips: &[(&str, [f32; 2], [f32; 2], Finish)]) {
     let k = line.iter().rev().map(|p| [p[0], -p[1]]).chain(line.iter().skip(1).copied()).collect::<Vec<_>>();
     let l = path(&k.iter().map(|p| o.c(p[0], p[1], z)).collect::<Vec<_>>(), 0.020);

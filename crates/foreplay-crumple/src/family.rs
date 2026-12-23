@@ -295,6 +295,7 @@ fn close(a: &Mesh, b: &Mesh, reach: f32) -> bool {
 
 /// A bumper: a steel beam bolted to both rails (or the tail wall) with foam on its face. `k` is
 /// the right half of its line, from the middle outward; `ahead` is how far the foam stands off it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn bumper(b: &mut Bench, o: &Body, end: &str, k: [[f32; 2]; 3], z: f32, half: [f32; 2], mm: f32, ahead: f32, on: &str, bolts: [f32; 2]) {
     let line = |d: f32, w: f32| [(2usize, -1.0f32), (1, -1.0), (0, 0.0), (1, 1.0), (2, 1.0)].iter().map(|(i, s)| o.c(k[*i][0] + d, k[*i][1] * s * w, z)).collect::<Vec<_>>();
     let n = format!("{end} bumper beam");
@@ -329,10 +330,8 @@ pub(crate) fn seams(b: &mut Bench) {
     ];
     for (x, y, reach, kn) in list {
         let find = |n: &str| { let n = n.replace('~', "left"); b.parts.iter().find(|p| p.name == n) };
-        if let (Some(p), Some(q)) = (find(x), find(y)) {
-            if close(&p.mesh, &q.mesh, 0.75 * reach) {
-                b.weld(x, y, reach, 0.045, kn * 1.8);
-            }
+        if let (Some(p), Some(q)) = (find(x), find(y)) && close(&p.mesh, &q.mesh, 0.75 * reach) {
+            b.weld(x, y, reach, 0.045, kn * 1.8);
         }
     }
 }
@@ -837,6 +836,7 @@ pub(crate) fn wipers(b: &mut Bench, on: &str, arms: &[[Vec3; 4]]) {
 
 /// A round lamp: domed glass, bright bowl, bulb, and a ring. `r` outer radius, `dome` how far the
 /// glass stands out.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn round_lamp(b: &mut Bench, n: &str, on: &str, mid: Vec3, axis: Vec3, r: f32, dome: f32, ring: Finish) {
     let axis = axis.normalize();
     let q = Quat::from_rotation_arc(Vec3::X, axis);

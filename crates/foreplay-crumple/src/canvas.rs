@@ -283,7 +283,7 @@ fn panels(b: &mut Bench) {
     let edge = |m: Mesh, f: fn(Vec3) -> f32| m.keep(move |p| -(f(p) + 0.036));
     b.rides("windscreen black band", edge(skin.keep(screen), screen).offset(-0.0065).both(), Finish::Black, 0.1, "windscreen");
     b.rides("quarter glass black band ~", edge(skin.keep(quarter), quarter).offset(-0.0065), Finish::Black, 0.1, "quarter glass ~");
-    b.sheet("cowl louvre", skin.keep(|p| { let q = r(p); (hood(p) * -1.0 + GAP).max(q.x - 1.32).max(1.02 - q.x).max(q.y - 0.74).max(screen(p) * -1.0) }).offset(0.001).both(), Finish::Black, 2.5, 1.2, &soft);
+    b.sheet("cowl louvre", skin.keep(|p| { let q = r(p); (-hood(p) + GAP).max(q.x - 1.32).max(1.02 - q.x).max(q.y - 0.74).max(-screen(p)) }).offset(0.001).both(), Finish::Black, 2.5, 1.2, &soft);
     doors(b, &skin);
     rear(b, &skin, &walls);
 }
