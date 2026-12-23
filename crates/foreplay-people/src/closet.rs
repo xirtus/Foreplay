@@ -115,20 +115,20 @@ const fn made(name: &'static str, design: Design, fabric: Fabric, cloth: &'stati
 const VEE: Top = Top::Neck { line: Line::Vee, wide: 0.085, front: 0.165, back: 0.016 };
 const SHIRT_NECK: Top = Top::Neck { line: Line::Round, wide: 0.076, front: 0.075, back: 0.012 };
 
-pub const CLOSET: [Garment; 42] = [
+pub const CLOSET: [Garment; 57] = [
     // tops
     made("t-shirt", top(round(0.090, 0.092), sleeve(0.35, 0.06), 0.25, 0.12, hem(0.52, 0.0)), Fabric::JERSEY, "jersey", same(WHITE), &[Trim::Neckband(0.018)], 0.1),
     made("black t-shirt", top(round(0.090, 0.092), sleeve(0.35, 0.05), 0.4, 0.10, hem(0.52, 0.0)), Fabric::JERSEY, "jersey", same([0.022, 0.022, 0.024]), &[Trim::Neckband(0.018)], 0.2),
     made("boxy t-shirt", top(round(0.092, 0.080), sleeve(0.45, 0.13), 0.0, 0.26, hem(0.57, 0.0)), Fabric::JERSEY, "jersey", same([0.16, 0.115, 0.075]), &[Trim::Neckband(0.024)], 0.3),
-    made("baby tee", top(round(0.095, 0.085), sleeve(0.24, 0.02), 0.7, 0.05, hem(0.16, 0.0)), Fabric::JERSEY, "jersey", same([0.60, 0.22, 0.27]), &[Trim::Neckband(0.012)], 0.4),
-    made("tank top", top(round(0.100, 0.150), Arms::Strap(0.035), 0.8, -0.03, hem(0.37, 0.0)), Fabric::JERSEY, "rib knit", same(WHITE), &[], 0.2),
-    made("tube top", top(Top::Tube { high: 0.055 }, Arms::Strap(0.0), 1.0, -0.08, hem(0.05, 0.0)), Fabric::STRETCH, "velour", [[0.24, 0.012, 0.055], [0.12, 0.006, 0.028]], &[], 0.6),
-    made("camisole", top(Top::Neck { line: Line::Heart, wide: 0.105, front: 0.165, back: 0.13 }, Arms::Strap(0.012), 0.7, 0.05, hem(0.37, 0.08)), Fabric::SATIN, "silk satin", same([0.58, 0.44, 0.34]), &[], 0.7),
+    made("baby tee", top(round(0.095, 0.085), sleeve(0.24, 0.02), 0.7, 0.05, hem(-0.12, 0.0)), Fabric::JERSEY, "jersey", same([0.60, 0.22, 0.27]), &[Trim::Neckband(0.012)], 0.4),
+    made("tank top", top(round(0.100, 0.150), Arms::Strap(0.035), 0.8, -0.03, hem(0.05, 0.0)), Fabric::JERSEY, "rib knit", same(WHITE), &[], 0.2),
+    made("tube top", top(Top::Tube { high: 0.055 }, Arms::Strap(0.0), 1.0, -0.08, hem(-0.22, 0.0)), Fabric::STRETCH, "velour", [[0.24, 0.012, 0.055], [0.12, 0.006, 0.028]], &[], 0.6),
+    made("camisole", top(Top::Neck { line: Line::Heart, wide: 0.105, front: 0.165, back: 0.13 }, Arms::Strap(0.012), 0.7, 0.05, hem(0.02, 0.05)), Fabric::SATIN, "silk satin", same([0.58, 0.44, 0.34]), &[], 0.7),
     made("blouse", Design { elastic: CUFFED, ..top(VEE, sleeve(1.0, 0.16), 0.35, 0.18, hem(0.47, 0.05)) }, Fabric { ..Fabric::SATIN }, "silk", [[0.50, 0.42, 0.33], [0.56, 0.48, 0.38]], &[Trim::Collar(0.022, 0.040, 0.012), Trim::Buttons(0.075)], 0.6),
     made("dress shirt", Design { elastic: CUFFED, ..top(SHIRT_NECK, sleeve(1.0, 0.06), 0.45, 0.14, hem(0.62, 0.0)) }, Fabric::POPLIN, "poplin", [[0.68, 0.70, 0.74], [0.68, 0.70, 0.74]], &[Trim::Collar(0.030, 0.044, 0.030), Trim::Buttons(0.085), Trim::ChestPocket(0.11, 0.20)], 0.6),
     made("shirt and tie", Design { elastic: CUFFED, ..top(SHIRT_NECK, sleeve(1.0, 0.05), 0.5, 0.12, hem(0.62, 0.0)) }, Fabric::POPLIN, "poplin", same([0.70, 0.70, 0.70]), &[Trim::Tie([0.16, 0.010, 0.016]), Trim::Collar(0.030, 0.044, 0.026), Trim::Buttons(0.085)], 0.9),
     Garment { print: Print::Aloha([[0.022, 0.085, 0.120], [0.62, 0.075, 0.060], [0.10, 0.26, 0.10]]), ..made("hawaiian shirt", top(Top::Neck { line: Line::Vee, wide: 0.084, front: 0.135, back: 0.014 }, sleeve(0.50, 0.12), 0.0, 0.22, hem(0.57, 0.02)), Fabric::RAYON, "rayon", same([0.022, 0.085, 0.120]), &[Trim::Collar(0.012, 0.058, 0.026), Trim::Buttons(0.090), Trim::ChestPocket(0.12, 0.19)], 0.4) },
-    Garment { print: Print::Stripes(0.011, NAVY, 2.4), ..made("sailor top", top(Top::Neck { line: Line::Round, wide: 0.125, front: 0.055, back: 0.030 }, sleeve(0.80, 0.05), 0.5, 0.05, hem(0.42, 0.0)), Fabric::JERSEY, "jersey", same(WHITE), &[], 0.4) },
+    Garment { print: Print::Stripes(0.011, NAVY, 2.4), ..made("sailor top", top(Top::Neck { line: Line::Round, wide: 0.125, front: 0.055, back: 0.030 }, sleeve(0.45, 0.04), 0.5, 0.05, hem(0.02, 0.0)), Fabric::JERSEY, "jersey", same(WHITE), &[], 0.4) },
     made("sweatshirt", Design { elastic: RIBBED, ..top(round(0.092, 0.085), sleeve(0.98, 0.13), 0.0, 0.24, hem(0.42, 0.0)) }, Fabric::FLEECE, "jersey", same([0.24, 0.245, 0.25]), &[Trim::Neckband(0.026)], 0.1),
     made("fisherman sweater", Design { elastic: RIBBED, ..top(round(0.090, 0.075), sleeve(0.98, 0.12), 0.1, 0.20, hem(0.47, 0.0)) }, Fabric::KNIT, "cable knit", same([0.60, 0.52, 0.38]), &[Trim::Neckband(0.030)], 0.4),
     made("nordic sweater", Design { elastic: RIBBED, ..top(round(0.090, 0.075), sleeve(0.98, 0.12), 0.1, 0.18, hem(0.47, 0.0)) }, Fabric::KNIT, "fair isle", [[0.050, 0.070, 0.105], [0.62, 0.55, 0.42]], &[Trim::Neckband(0.030)], 0.4),
@@ -149,19 +149,36 @@ pub const CLOSET: [Garment; 42] = [
     made("dress pants", bottom(-0.025, 0.7, 0.05, legs(2.98, 0.50, 0.08, 0.0)), Fabric::SUITING, "wool twill", [NAVY, [0.015, 0.020, 0.036]], &[Trim::Dress, Trim::Belt([0.045, 0.018, 0.009])], 0.8),
     made("capris", bottom(0.02, 0.85, 0.03, legs(2.55, 0.75, 0.05, 0.0)), Fabric::TWILL, "canvas", same([0.52, 0.44, 0.31]), &[Trim::Dress], 0.4),
     made("sweatpants", Design { elastic: Elastic { waist: 0.86, hem: 0.62, deep: 0.05, ..NONE }, ..bottom(-0.030, 0.2, 0.10, legs(2.98, 0.35, 0.14, 0.02)) }, Fabric::FLEECE, "jersey", same([0.24, 0.245, 0.25]), &[], 0.0),
-    made("shorts", bottom(-0.035, 0.5, 0.05, legs(1.75, 0.1, 0.13, 0.03)), Fabric::TWILL, "canvas", same([0.36, 0.28, 0.17]), &[Trim::Dress], 0.2),
-    made("denim shorts", bottom(0.0, 0.85, 0.02, legs(1.32, 0.3, 0.07, 0.02)), Fabric::DENIM, "denim", INDIGO, &[Trim::Jeans], 0.4),
-    made("board shorts", bottom(-0.02, 0.5, 0.05, legs(1.75, 0.1, 0.14, 0.04)), Fabric::POPLIN, "rayon", same([0.020, 0.16, 0.19]), &[], 0.2),
-    made("mini skirt", bottom(0.02, 0.9, 0.02, hem(1.35, 0.10)), Fabric::DENIM, "denim", INDIGO, &[Trim::Jeans], 0.5),
-    made("skater skirt", bottom(0.03, 0.9, 0.02, hem(1.55, 1.30)), Fabric::WOOL, "wool twill", [[0.17, 0.018, 0.022], [0.13, 0.014, 0.018]], &[], 0.5),
+    made("shorts", bottom(-0.035, 0.5, 0.05, legs(1.42, 0.1, 0.11, 0.03)), Fabric::TWILL, "canvas", same([0.36, 0.28, 0.17]), &[Trim::Dress], 0.2),
+    made("denim shorts", bottom(0.0, 0.85, 0.02, legs(1.13, 0.4, 0.045, 0.02)), Fabric::DENIM, "denim", INDIGO, &[Trim::Jeans], 0.4),
+    made("board shorts", bottom(-0.02, 0.5, 0.05, legs(1.26, 0.1, 0.12, 0.04)), Fabric::POPLIN, "rayon", same([0.020, 0.16, 0.19]), &[], 0.2),
+    made("mini skirt", bottom(0.02, 0.9, 0.02, hem(1.20, 0.10)), Fabric::DENIM, "denim", INDIGO, &[Trim::Jeans], 0.5),
+    made("skater skirt", bottom(0.03, 0.9, 0.02, hem(1.26, 1.10)), Fabric::WOOL, "wool twill", [[0.17, 0.018, 0.022], [0.13, 0.014, 0.018]], &[], 0.5),
     made("long skirt", bottom(0.03, 0.8, 0.03, hem(2.85, 1.10)), Fabric::RAYON, "rayon", same([0.13, 0.055, 0.020]), &[], 0.5),
     // whole pieces
-    made("slip dress", top(Top::Neck { line: Line::Vee, wide: 0.100, front: 0.185, back: 0.17 }, Arms::Strap(0.010), 0.75, 0.05, hem(2.45, 0.42)), Fabric::SATIN, "silk satin", same([0.012, 0.10, 0.075]), &[], 0.9),
-    made("sun dress", top(Top::Neck { line: Line::Square, wide: 0.105, front: 0.140, back: 0.11 }, Arms::Strap(0.030), 0.85, 0.03, hem(1.65, 1.10)), Fabric::LINEN, "linen", same([0.62, 0.34, 0.055]), &[], 0.5),
-    made("assuit dress", top(Top::Neck { line: Line::Round, wide: 0.105, front: 0.150, back: 0.16 }, Arms::Strap(0.020), 0.85, 0.02, hem(1.42, 0.10)), Fabric::ASSUIT, "assuit club", same(BLACK), &[], 1.0),
-    made("sweater dress", Design { elastic: Elastic { cuff: 0.8, deep: 0.05, ..NONE }, ..top(round(0.088, 0.060), sleeve(1.0, 0.04), 0.75, 0.05, hem(1.60, 0.0)) }, Fabric::KNIT, "wool knit", same([0.18, 0.055, 0.050]), &[Trim::Neckband(0.050)], 0.6),
-    Garment { print: Print::Aloha([[0.60, 0.50, 0.36], [0.55, 0.10, 0.085], [0.15, 0.24, 0.12]]), ..made("romper", Design { elastic: Elastic { waist: 0.80, ..NONE }, ..top(Top::Neck { line: Line::Vee, wide: 0.105, front: 0.165, back: 0.10 }, Arms::Strap(0.026), 0.6, 0.08, legs(1.36, 0.1, 0.12, 0.10)) }, Fabric::RAYON, "rayon", same([0.60, 0.50, 0.36]), &[], 0.5) },
+    made("slip dress", top(Top::Neck { line: Line::Vee, wide: 0.100, front: 0.185, back: 0.17 }, Arms::Strap(0.010), 0.75, 0.05, hem(1.28, 0.22)), Fabric::SATIN, "silk satin", same([0.012, 0.10, 0.075]), &[], 0.9),
+    made("sun dress", top(Top::Neck { line: Line::Square, wide: 0.105, front: 0.140, back: 0.11 }, Arms::Strap(0.030), 0.85, 0.03, hem(1.28, 0.90)), Fabric::LINEN, "linen", same([0.62, 0.34, 0.055]), &[], 0.5),
+    made("assuit dress", top(Top::Neck { line: Line::Round, wide: 0.105, front: 0.150, back: 0.16 }, Arms::Strap(0.020), 0.85, 0.02, hem(1.22, 0.10)), Fabric::ASSUIT, "assuit club", same(BLACK), &[], 1.0),
+    made("sweater dress", Design { elastic: Elastic { cuff: 0.8, deep: 0.05, ..NONE }, ..top(round(0.088, 0.060), sleeve(1.0, 0.04), 0.75, 0.05, hem(1.24, 0.0)) }, Fabric::KNIT, "wool knit", same([0.18, 0.055, 0.050]), &[Trim::Neckband(0.050)], 0.6),
+    Garment { print: Print::Aloha([[0.60, 0.50, 0.36], [0.55, 0.10, 0.085], [0.15, 0.24, 0.12]]), ..made("romper", Design { elastic: Elastic { waist: 0.80, ..NONE }, ..top(Top::Neck { line: Line::Vee, wide: 0.105, front: 0.165, back: 0.10 }, Arms::Strap(0.026), 0.6, 0.08, legs(1.18, 0.1, 0.12, 0.10)) }, Fabric::RAYON, "rayon", same([0.60, 0.50, 0.36]), &[], 0.5) },
     made("overalls", top(Top::Bib { wide: 0.125, high: 0.215, back: 0.13 }, Arms::Strap(0.0), 0.35, 0.10, legs(3.0, 0.2, 0.12, 0.03)), Fabric::DENIM, "denim", INDIGO, &[Trim::Braces(0.034), Trim::ChestPocket(0.15, 0.17), Trim::Jeans], 0.3),
+    // less of everything: crops, minis and open shirts
+    made("evening gown", top(Top::Neck { line: Line::Vee, wide: 0.100, front: 0.185, back: 0.17 }, Arms::Strap(0.010), 0.75, 0.05, hem(2.45, 0.42)), Fabric::SATIN, "silk satin", same([0.012, 0.10, 0.075]), &[], 0.9),
+    made("velvet mini dress", top(Top::Neck { line: Line::Heart, wide: 0.105, front: 0.150, back: 0.15 }, Arms::Strap(0.014), 0.95, 0.01, hem(1.20, 0.04)), Fabric::VELVET, "velvet", [[0.10, 0.012, 0.16], [0.05, 0.006, 0.08]], &[], 1.0),
+    made("crop sweater", Design { elastic: Elastic { cuff: 0.72, deep: 0.05, ..NONE }, ..top(round(0.105, 0.080), sleeve(0.98, 0.12), 0.1, 0.17, hem(-0.05, 0.0)) }, Fabric::KNIT, "cable knit", same([0.60, 0.52, 0.38]), &[Trim::Neckband(0.026)], 0.5),
+    // its stitches are open: always over another top
+    made("open knit top", top(Top::Neck { line: Line::Round, wide: 0.140, front: 0.090, back: 0.05 }, sleeve(0.90, 0.14), 0.0, 0.22, hem(0.10, 0.0)), Fabric::KNIT, "loose knit", same(NEON[4].1), &[], 0.6),
+    made("velour crop hoodie", Design { elastic: Elastic { cuff: 0.72, deep: 0.05, ..NONE }, ..top(round(0.096, 0.110), sleeve(1.0, 0.09), 0.3, 0.13, hem(0.02, 0.0)) }, Fabric::FLEECE, "velour", [NEON[0].1, [0.004, 0.22, 0.24]], &[Trim::Hood(0.19), Trim::Zip], 0.4),
+    made("velour shorts", Design { elastic: Elastic { waist: 0.86, deep: 0.04, ..NONE }, ..bottom(-0.020, 0.5, 0.05, legs(1.16, 0.1, 0.07, 0.03)) }, Fabric::FLEECE, "velour", [NEON[0].1, [0.004, 0.22, 0.24]], &[], 0.3),
+    made("corduroy mini", bottom(0.02, 0.9, 0.02, hem(1.20, 0.14)), Fabric::CORDUROY, "corduroy", [[0.42, 0.13, 0.020], [0.20, 0.060, 0.010]], &[Trim::Jeans], 0.5),
+    made("leather mini", bottom(0.02, 0.9, 0.02, hem(1.18, 0.06)), Fabric::LEATHER, "hide", same([0.016, 0.014, 0.013]), &[], 0.8),
+    made("shredded silk mini", bottom(0.01, 0.9, 0.02, hem(1.24, 0.45)), Fabric::RAYON, "recycled silk", same([0.45, 0.06, 0.12]), &[], 0.7),
+    made("neon mini", bottom(0.02, 1.0, -0.04, hem(1.16, 0.0)), Fabric::STRETCH, "lycra", same(NEON[2].1), &[], 0.8),
+    made("muscle tank", top(round(0.098, 0.135), Arms::Strap(0.042), 0.75, -0.02, hem(0.42, 0.0)), Fabric::JERSEY, "rib knit", same(WHITE), &[], 0.3),
+    made("open silk shirt", Design { open: 0.05, ..top(VEE, sleeve(0.45, 0.10), 0.1, 0.18, hem(0.45, 0.0)) }, Fabric::SATIN, "silk", [NEON[1].1, NEON[1].1], &[Trim::Collar(0.016, 0.050, 0.020)], 0.7),
+    made("open linen shirt", Design { open: 0.05, ..top(VEE, sleeve(0.45, 0.10), 0.1, 0.18, hem(0.45, 0.0)) }, Fabric::LINEN, "linen", same([0.66, 0.60, 0.48]), &[Trim::Collar(0.016, 0.050, 0.020)], 0.4),
+    made("hemp shorts", bottom(-0.030, 0.6, 0.05, legs(1.26, 0.1, 0.09, 0.03)), Fabric::LINEN, "hemp", same([0.34, 0.26, 0.15]), &[Trim::Dress], 0.3),
+    made("corduroy shorts", bottom(-0.030, 0.6, 0.04, legs(1.24, 0.1, 0.08, 0.03)), Fabric::CORDUROY, "corduroy", [[0.025, 0.115, 0.075], [0.012, 0.055, 0.036]], &[Trim::Jeans], 0.4),
 ];
 
 /// A number from 0 to 1 out of three whole ones.
@@ -306,14 +323,16 @@ const fn close(name: &'static str, fit: &'static str, cloth: &'static str, dye: 
     Close { name, fit, cloth, dye, print: Print::Plain, band: None }
 }
 
-pub const CLOSE: [Close; 23] = [
+pub const CLOSE: [Close; 26] = [
     // the beach
     close("red one-piece", "one-piece", "lycra", [0.42, 0.018, 0.022]),
     Close { band: Some([0.66, 0.62, 0.55]), ..close("navy racing suit", "racing suit", "lycra", [0.010, 0.018, 0.050]) },
     close("emerald plunge suit", "plunge one-piece", "lycra", [0.008, 0.120, 0.075]),
     close("black strapless suit", "strapless one-piece", "lycra", BLACK),
     Close { print: Print::Aloha([[0.020, 0.055, 0.110], [0.62, 0.10, 0.12], [0.06, 0.24, 0.16]]), ..close("tropical one-piece", "one-piece", "lycra", [0.020, 0.055, 0.110]) },
-    close("coral bikini", "bikini", "lycra", [0.62, 0.105, 0.065]),
+    close("coral bikini", "bikini", "lycra", NEON[6].1),
+    close("turquoise tie bikini", "tie bikini", "lycra", NEON[0].1),
+    close("hot pink bikini", "bikini", "lycra", NEON[2].1),
     Close { print: Print::Stripes(0.010, [0.68, 0.66, 0.60], 2.2), ..close("striped bikini", "bandeau bikini", "lycra", [0.015, 0.045, 0.120]) },
     Close { band: Some([0.70, 0.68, 0.62]), ..close("surf bikini", "sporty bikini", "lycra", [0.010, 0.170, 0.200]) },
     Close { print: Print::Check(0.012, [0.60, 0.020, 0.030]), ..close("gingham bikini", "high-waist bikini", "lycra", [0.70, 0.67, 0.62]) },
@@ -332,6 +351,8 @@ pub const CLOSE: [Close; 23] = [
     close("hot pink leggings", "leggings", "lycra", NEON[2].1),
     close("turquoise top", "sports top", "lycra", NEON[0].1),
     close("violet rash guard", "rash guard", "lycra", NEON[1].1),
+    // worn under shorts or a skirt
+    close("fishnets", "leggings", "fishnet", BLACK),
     close("cycling shorts", "cycling shorts", "lycra", BLACK),
 ];
 
@@ -400,7 +421,7 @@ pub fn footwear(name: &str) -> Option<&'static Footwear> {
 }
 
 /// Things that go together, inner first, and the shoes to them.
-pub const OUTFITS: [(&str, &[&str], &str); 19] = [
+pub const OUTFITS: [(&str, &[&str], &str); 30] = [
     ("guard", &["cargo pants", "black t-shirt", "body armour"], "combat boots"),
     ("everyday", &["jeans", "t-shirt"], "court sneakers"),
     ("hawaii", &["shorts", "hawaiian shirt"], "canvas high tops"),
@@ -414,12 +435,23 @@ pub const OUTFITS: [(&str, &[&str], &str); 19] = [
     ("denim", &["cords", "black t-shirt", "denim jacket"], "combat boots"),
     ("skater", &["skater skirt", "baby tee"], "skate shoes"),
     ("summer", &["sun dress"], "ballet flats"),
-    ("evening", &["slip dress"], "red flats"),
+    ("evening", &["evening gown"], "red flats"),
     ("club", &["assuit dress"], "patent slippers"),
     ("garden", &["t-shirt", "overalls"], "work boots"),
     ("holiday", &["romper"], "court sneakers"),
-    ("sailor", &["capris", "sailor top"], "loafers"),
+    ("sailor", &["denim shorts", "sailor top"], "canvas high tops"),
     ("night out", &["mini skirt", "tube top"], "red flats"),
+    ("velvet", &["velvet mini dress"], "patent slippers"),
+    ("silk", &["slip dress"], "red flats"),
+    ("cosy", &["corduroy mini", "crop sweater"], "chelsea boots"),
+    ("leather", &["leather mini", "camisole"], "combat boots"),
+    ("neon", &["neon mini", "tube top"], "designer sneakers"),
+    ("lounge", &["velour shorts", "velour crop hoodie"], "runners"),
+    ("market", &["shredded silk mini", "tank top"], "ballet flats"),
+    ("festival", &["denim shorts", "tube top", "open knit top"], "combat boots"),
+    ("marina", &["hemp shorts", "open linen shirt"], "canvas high tops"),
+    ("cocktail", &["corduroy shorts", "open silk shirt"], "loafers"),
+    ("beach bar", &["board shorts", "muscle tank"], "skate shoes"),
 ];
 
 /// A row of stitching on the front or the back of the pattern.

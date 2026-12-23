@@ -143,6 +143,11 @@ impl Bolt {
                 rough = rough.max(0.50 * (1.0 - k) + 0.24 * k);
             }
         }
+        // a dress of silver net is sewn over a black slip
+        let lined = c.silver > 0.0;
+        if lined {
+            albedo = albedo.lerp(Vec3::splat(0.010), 1.0 - here.cover);
+        }
         Woven {
             albedo,
             slope: Vec2::new(slope(Vec2::X), slope(Vec2::Y)) + tilt * here.metal,
@@ -151,7 +156,7 @@ impl Bolt {
             through: c.through,
             open: here.open,
             shine: c.gloss * (1.0 - here.metal),
-            air: 1.0 - here.cover,
+            air: if lined { 0.0 } else { 1.0 - here.cover },
             metal: here.metal,
             pile: self.pile.map(|p| (p, self.seed)),
         }
