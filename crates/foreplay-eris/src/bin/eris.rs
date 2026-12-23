@@ -48,7 +48,7 @@ fn main() {
                 d + 1,
                 folk.len(),
                 folk.iter()
-                    .filter(|p| p.job.is_none() && !p.pension)
+                    .filter(|p| p.job.is_none() && p.can_work())
                     .count(),
                 folk.iter().filter(|p| p.home.is_none()).count(),
                 folk.iter().filter(|p| p.money < 1000).count(),

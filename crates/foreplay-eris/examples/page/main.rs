@@ -11,7 +11,9 @@ fn main() {}
 #[cfg(target_arch = "wasm32")]
 mod live {
     use bevy_math::Vec2;
-    use foreplay_eris::living::{World, life::*, street::Street};
+    use foreplay_eris::living::{
+        World, estate::Owner, land::PlaceKind, life::*, love::*, player::Do, street::Street,
+    };
     use std::fmt::Write;
     use wasm_bindgen::prelude::*;
 
@@ -152,6 +154,106 @@ mod live {
             out
         }
 
+        /// Couples who are close now, three numbers each: how, and where.
+        /// 0 tender, 1 kissing, 2 dancing, 3 arguing, 4 asleep side by side.
+        pub fn close(&self) -> Vec<f32> {
+            let w = &self.w;
+            w.couples()
+                .into_iter()
+                .filter_map(|(a, b)| {
+                    let how = match w.closeness(a)?.0 {
+                        Close::HoldHands | Close::Cuddle | Close::Comfort => 0.0,
+                        Close::Kiss => 1.0,
+                        Close::Dance => 2.0,
+                        Close::Argue => 3.0,
+                        Close::Asleep => 4.0,
+                    };
+                    let at = (w.position(a) + w.position(b)) * 0.5;
+                    Some([how, at.x, at.y])
+                })
+                .flatten()
+                .collect()
+        }
+
+        /// Somebody new in town whom the visitor plays.
+        pub fn join(&mut self, name: &str) -> u32 {
+            self.w.join(0, name, 27)
+        }
+
+        /// What the visitor's person can do now, in words. `null` for a journey.
+        pub fn choices(&self) -> String {
+            let w = &self.w;
+            let away = w.player.is_none_or(|i| w.beings[i as usize].trip.is_some());
+            if away && w.asked.is_none() {
+                return "null".into();
+            }
+            list(w.choices().into_iter().map(|d| {
+                // The people one could ask fill a list of their own.
+                let kind = match d {
+                    Do::Answer(_) => 0,
+                    Do::Talk(_) | Do::Ask(..) | Do::BreakUp => 2,
+                    Do::Act(Act::Steal | Act::Mug | Act::Burgle, _) => 3,
+                    _ => 1,
+                };
+                format!("[{kind},{}]", q(&w.choice_says(d)))
+            }))
+        }
+
+        /// Does one of them, by its words: the list may have changed since.
+        pub fn choose(&mut self, says: &str) -> bool {
+            let all = self.w.choices();
+            let d = all.into_iter().find(|&d| self.w.choice_says(d) == says);
+            d.is_some_and(|d| self.w.choose(d))
+        }
+
+        pub fn go(&mut self, place: u32) -> bool {
+            self.w.choose(Do::Go(place))
+        }
+
+        /// Where the visitor's person is, as a place, or -1 on the way.
+        pub fn place(&self) -> i32 {
+            let w = &self.w;
+            w.player.map_or(-1, |i| {
+                let b = &w.beings[i as usize];
+                if b.trip.is_some() { -1 } else { b.at as i32 }
+            })
+        }
+
+        /// A building: whose it is, what a week costs, and who lives or works there.
+        pub fn building(&self, place: u32) -> String {
+            let w = &self.w;
+            let Some(e) = w.estate(place) else {
+                return "null".into();
+            };
+            let home = w.kind(place) == PlaceKind::Home;
+            let people = (0..w.beings.len() as Id)
+                .filter(|&i| w.is_person(i) && w.beings[i as usize].alive)
+                .filter(|&i| {
+                    let p = w.who(i);
+                    if home {
+                        p.home == Some(place)
+                    } else {
+                        p.job.is_some_and(|j| w.jobs[j as usize].place == place)
+                    }
+                });
+            let people = list(people.map(|i| format!("[{i},{}]", q(&w.beings[i as usize].name))));
+            let owner = match e.owner {
+                Owner::Person(i) => i as i64,
+                _ => -1,
+            };
+            let till = w.firm(place).map_or(-1, |f| f.cash / 100);
+            format!(
+                "{{\"name\":{},\"home\":{home},\"owner\":[{owner},{}],\"rent\":{},\"rooms\":{},\"value\":{},\"loan\":{},\"owed\":{},\"till\":{till},\"people\":{people}}}",
+                q(&w.land.places[place as usize].name),
+                q(&w.owner_name(place)),
+                e.rent / 100,
+                e.rooms,
+                e.value() / 100,
+                e.loan / 100,
+                e.owed
+            )
+        }
+
         /// Where the cars stand that nobody drives now: place and colour number.
         pub fn parked(&self) -> Vec<u32> {
             let w = &self.w;
@@ -282,7 +384,11 @@ mod live {
                         w.land.places[j.place as usize].name
                     )
                 });
-                let job = if p.pension { "retired".into() } else { job };
+                let job = match () {
+                    () if p.pension => "retired".into(),
+                    () if p.student.is_some() => "studies at the college".into(),
+                    () => job,
+                };
                 let home = p.home.map_or("no home".to_string(), |h| {
                     w.land.places[h as usize].name.clone()
                 });
@@ -319,7 +425,30 @@ mod live {
                         t.owes / 100
                     )
                 }));
-                write!(s, ",\"age\":{},\"money\":{},\"job\":{},\"home\":{},\"lonely\":{:.2},\"drunk\":{:.2},\"car\":{},\"is\":{is},\"ties\":{ties}", p.age, p.money / 100, q(&job), q(&home), p.lonely, p.drunk, p.car.is_some() && !p.car_broken).unwrap();
+                let love = p.heart.partner.map_or("null".into(), |o| {
+                    let how = match () {
+                        () if p.heart.married => "Married to",
+                        () if p.home.is_some() && p.home == w.who(o).home => "Lives with",
+                        () => "Going out with",
+                    };
+                    let name = &w.beings[o as usize].name;
+                    format!("[{o},{},{},{}]", q(name), q(how), p.heart.cross)
+                });
+                let family = |k: &&Kid| {
+                    !k.gone
+                        && k.with
+                            .is_some_and(|x| x == id || p.heart.partner == Some(x))
+                };
+                let kids = list(w.kids.iter().filter(family).map(|k| {
+                    let first = k.name.split(' ').next().unwrap_or_default();
+                    format!("[{},{}]", q(first), k.age(w.now))
+                }));
+                let owns = list(
+                    w.owned_by(id)
+                        .map(|h| format!("[{h},{}]", q(&w.land.places[h as usize].name))),
+                );
+                write!(s, ",\"rent\":{},\"owns\":{owns}", w.rent_of(id) / 100).unwrap();
+                write!(s, ",\"age\":{},\"money\":{},\"job\":{},\"home\":{},\"lonely\":{:.2},\"drunk\":{:.2},\"car\":{},\"love\":{},\"kids\":{},\"is\":{is},\"ties\":{ties}", p.age, p.money / 100, q(&job), q(&home), p.lonely, p.drunk, p.car.is_some() && !p.car_broken, love, kids).unwrap();
             } else if let Soul::Animal(k) = b.soul {
                 write!(s, ",\"hours\":\"{:?}\"", k.nature().hours).unwrap();
             }
@@ -336,7 +465,7 @@ mod live {
                 if let Soul::Person(i) = b.soul {
                     let p = &w.folk[i as usize];
                     n[0] += 1;
-                    n[1] += u32::from(p.job.is_none() && !p.pension);
+                    n[1] += u32::from(p.job.is_none() && p.can_work());
                     n[2] += u32::from(p.home.is_none());
                     n[3] += u32::from(p.jailed_until > w.now);
                 } else {
