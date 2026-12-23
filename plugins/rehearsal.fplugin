@@ -1,6 +1,6 @@
 {
   "id": "rehearsal",
-  "name": "Rehearsal (learn from a folder of animations)",
+  "name": "Rehearsal (trains Instinct from a folder of animations)",
   "category": "character",
   "summary": "One command on a folder of GLB or BVH animations: puts every move on our skeleton whatever its bones are called, measures timing, speed, balance and strain, reports which moves our own code still lacks, and trains the network (foreplay_motion::instinct) that fills in spine, shoulders, elbows and knees between hands, feet and head. Keeps what packs allow apart (rights.txt).",
   "status": "experimental",
