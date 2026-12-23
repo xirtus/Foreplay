@@ -344,7 +344,8 @@ impl World {
                 };
                 let total: f32 = t.legs.iter().map(|l| l.length()).sum();
                 let mut go = total
-                    * ((self.now.saturating_sub(t.left)) as f32 / (t.arrive - t.left).max(1) as f32)
+                    * ((self.now.saturating_sub(t.left)) as f32
+                        / (t.arrive - t.left).max(1) as f32)
                         .clamp(0.0, 0.999);
                 let mut leg = 0;
                 while leg + 1 < t.legs.len() && go > t.legs[leg].length() {
