@@ -26,6 +26,8 @@ pub struct LaunchOptions {
     pub script: Option<PathBuf>,
     pub capture: Option<PathBuf>,
     pub views: Vec<String>,
+    /// One of [`LEVELS`].
+    pub level: String,
     pub spawn: String,
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -45,6 +47,7 @@ impl Default for LaunchOptions {
             script: None,
             capture: None,
             views: Vec::new(),
+            level: LEVELS[0].into(),
             spawn: "plaza".into(),
             width: None,
             height: None,
@@ -73,6 +76,7 @@ impl LaunchOptions {
                 "--play" => self.play = true,
                 "--still" => self.play = false,
                 "--play-script" => { self.script = Some(PathBuf::from(val(i))); i += 1; }
+                "--level" => { self.level = val(i); i += 1; }
                 "--spawn" => { self.spawn = val(i); i += 1; }
                 "--scale" => { self.render_scale = val(i).parse().expect("--scale"); i += 1; }
                 "--budget-ms" => { self.budget_ms = Some(val(i).parse().expect("--budget-ms")); i += 1; }
@@ -114,7 +118,14 @@ struct ProjectFile {
 }
 
 /// Levels this runtime can host today. New levels register here.
-pub const LEVELS: &[&str] = &["fernbank-island"];
+/// `trail-island` is where new games start: TerrainForge land with dirt roads, bike trails and
+/// climbing ledges around the town and the harbour (`wild.rs`).
+pub const LEVELS: &[&str] = &["fernbank-island", "trail-island"];
+
+/// The ground, roads and landmarks of a level. Unknown names give Fernbank Island.
+pub fn level_layout(level: &str) -> crate::layout::Layout {
+    if level == "trail-island" { crate::wild::layout(1) } else { crate::layout::Layout::new() }
+}
 
 /// Read `Game.fpproject`, apply command-line flags, and run. Plays in a window
 /// unless the flags ask for a scripted run or still captures.
@@ -139,6 +150,7 @@ pub fn project_options(project: &Path, args: &[String]) -> Result<(String, Strin
         }
     }
     let mut o = LaunchOptions { play: true, ..Default::default() };
+    if let Some(level) = l.level { o.level = level; }
     if let Some(s) = l.spawn { o.spawn = s; }
     o.width = l.width;
     o.height = l.height;
@@ -146,23 +158,27 @@ pub fn project_options(project: &Path, args: &[String]) -> Result<(String, Strin
     if let Some(b) = l.frame_budget_ms { o.budget_ms = Some(b); }
     if l.fixed_resolution == Some(true) { o.budget_ms = None; }
     o.plugins = file.plugins.clone();
-    Ok((file.name, l.level.unwrap_or_else(|| LEVELS[0].to_string()), o.with_args(args)))
+    let o = o.with_args(args);
+    Ok((file.name, o.level.clone(), o))
 }
 
 /// The island scene for playing: plants pulled out as interactive flora.
-pub(crate) fn play_scene() -> Scene {
-    let mut scene = Scene::build();
+pub(crate) fn play_scene(level: &str) -> Scene {
+    let mut scene = Scene::build_level(level);
     crate::play::flora::extract(&mut scene);
     scene
 }
 
 /// Run with explicit options.
 pub fn run(o: &LaunchOptions) -> Result<(), String> {
+    if !LEVELS.contains(&o.level.as_str()) {
+        return Err(format!("level \"{}\" is not one of {LEVELS:?}", o.level));
+    }
     if let Some(path) = &o.script {
         let script = PlayScript::load(path)?;
         let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures/play"));
         let (w, h) = (o.width.unwrap_or(960), o.height.unwrap_or(540));
-        let scene = Arc::new(play_scene());
+        let scene = Arc::new(play_scene(&o.level));
         let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
         let mut game = island_game(scene.clone(), o);
         let t = std::time::Instant::now();
@@ -190,7 +206,7 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     }
     #[cfg(not(target_os = "hermit"))]
     if o.play {
-        let scene = Arc::new(play_scene());
+        let scene = Arc::new(play_scene(&o.level));
         let game = island_game(scene.clone(), o);
         let cfg = WindowConfig { width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
         return run_window(scene, game, cfg);
@@ -199,7 +215,7 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     let (w, h) = (o.width.unwrap_or(1920), o.height.unwrap_or(1080));
     let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures"));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let scene = Scene::build();
+    let scene = Scene::build_level(&o.level);
     let t = std::time::Instant::now();
     let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
     eprintln!("[launch] renderer ready {:?}", t.elapsed());

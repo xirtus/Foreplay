@@ -17,7 +17,7 @@ cargo run -p foreplay-kit --bin fpkit -- new "My Game"
 cd games/my-game && cargo run --release
 ```
 
-This gives a game on Fernbank Island with every system tagged `sandbox`
+This gives a game on Trail Island (Fernbank Island with TerrainForge land) with every system tagged `sandbox`
 switched on (movement, swimming, surf, wingsuit, jetpack, skate, cars, combat,
 first person, town life, Neptune water, Oxide survival, Flora, Genny, Iguazu,
 RockForge, terrain) and an `AGENTS.md` that lists them. See
@@ -70,7 +70,7 @@ resolver needs to connect the template, Studio, player, and packager.
 | Effects | **Iguazu** (formerly Continuum; `continuum_vfx`), `gpu_particles_advanced`, `fluid_particles_gpu`, and `volumetric_fog`. | Place distinct ember, dust, mist and spray emitters with depth interaction and bounded budgets. Compare in motion as well as in stills. |
 | Water | **Neptune**, with Poseidon-derived spectral IFFT and FluidFlux-style shallow water, river, and waterfall work. Oxide currently uses its bounded Neptune basin optics. | Test clear depth gradients and stable reflections at the shore. Verify whitewater and vapor originate at real contacts. A waterfall needs an authored bed, spillway, and operating water domain. |
 | Lighting and materials | **Lumen Zero**, `pbr_gi`, `screen_space_gi`, atmosphere, and the engine's BVH/path-tracing tools. | Compare exposure, contact shadows, stable light and material response with and without each pass. Separate features actually active in Oxide from those demonstrated elsewhere. |
-| Terrain and dressing | `foreplay-terrain` for erosion and hydrology, `foreplay_core::sdf_caves` for volumes and surface extraction, and PCG assembly and foliage passes. | Derive materials and scatter from slope, bedrock, moisture and deposits. Use authored travel clearance to constrain terrain and decoration. |
+| Terrain and dressing | Start every map from `foreplay_terrain::landform::MapConfig` (dirt roads, bike trails, ledges). `foreplay-terrain` also for erosion and hydrology, `foreplay_core::sdf_caves` for volumes and surface extraction, and PCG assembly and foliage passes. | Derive materials and scatter from slope, bedrock, moisture and deposits. Use authored travel clearance to constrain terrain and decoration. |
 
 ## Build order for a shareable AAA sandbox
 

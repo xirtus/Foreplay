@@ -16,6 +16,7 @@ foreplay-core = { path = "../foreplay-core" }
 foreplay-audio = { path = "../foreplay-audio" }
 foreplay-gameplay = { path = "../foreplay-gameplay", features = ["neptune", "oxide"] }
 foreplay-physics = { path = "../foreplay-physics" }
+foreplay-terrain = { path = "../foreplay-terrain" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 foreplay-rpg = { path = "../foreplay-rpg" }

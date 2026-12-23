@@ -100,7 +100,7 @@ Tessera (`tessera`), Matsynth (`matsynth`), Skate v2 (`skate`), Voyager
 | Weather, snowfall, contact trails, ice | [SNOW_WEATHER.md](SNOW_WEATHER.md) | The scene's existing pack/schedule/contact owner; [`foreplay-snow`](../../crates/foreplay-snow/README.md) for snow that is dug, packed, thrown or built with |
 | Particles and effects (embers, sparks, smoke, ribbons) | `fpkit show iguazu` | `IguazuRecipe` JSON on an `IguazuEffect3D` node; `foreplay_player::iguazu::IguazuParticleProducer` (the older `Continuum*` names still work) |
 | Film-density meshes, virtual geometry | `fpkit show tessera` | `foreplay_render::tessera`, `nanite_compressed_visbuf`; opt-in, see the trap below |
-| Terrain, erosion, rivers, roads | `fpkit show terrain` | `foreplay-terrain` (`TerrainGraph`, `HeightField`, `route_road_anisotropic`) |
+| Terrain, erosion, rivers, roads. **Every new map starts from `MapConfig`** | `fpkit show terrain` | `foreplay-terrain` (`landform::MapConfig::new(MapPlace::Highland).grow()`, `TerrainGraph`, `HeightField`, `route_road_anisotropic`) |
 | Rocks, cliffs, caves | `fpkit show rockforge` | `RockRecipe` -> `foreplay_core::rock_forge::cook_rock_recipe`; `foreplay_terrain::rockforge` on terrain |
 | Trees, forests, ground cover | `fpkit show flora` | `foreplay-flora` (`Forest`, `FloraRenderer`) |
 | Natural materials (bark, rock, soil) | `fpkit show matsynth` | Matsynth presets fitted to CC0 scans, baked at any resolution |
