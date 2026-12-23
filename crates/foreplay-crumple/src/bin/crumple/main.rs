@@ -37,8 +37,20 @@ fn still(a: &Args) -> Result<(), Box<dyn Error>> {
     let parts = foreplay_crumple::GEAR.iter().find(|g| g.0 == car.name).map_or_else(car.make, |g| (g.1)(gear)).0;
     // doors stand open when asked
     let turn = if a.text("--open").is_some() { opened(car.name, &parts) } else { vec![None; parts.len()] };
+    // any other thing that moves, by name, one after the other
+    let moves = a.text("--swing").map(|names| {
+        let p = Pattern::new(&car);
+        names.split(',').map(|n| {
+            let d = p.doors.iter().find(|d| d.name == n).unwrap_or_else(|| panic!("no {n} among {:?}", p.doors.iter().map(|d| d.name.as_str()).collect::<Vec<_>>()));
+            let with: Vec<String> = p.parts.iter().filter(|x| d.bodies.contains(&x.body)).map(|x| x.name.clone()).collect();
+            (with, d.pose(1.0))
+        }).collect::<Vec<_>>()
+    }).unwrap_or_default();
     for (mut p, turn) in parts.into_iter().zip(turn) {
         let made = p.mesh.points.clone();
+        for (_, (q, m)) in moves.iter().filter(|x| x.0.contains(&p.name)) {
+            p.mesh = p.mesh.map(|v| *q * v + *m);
+        }
         if let Some((o, q)) = turn {
             p.mesh = p.mesh.map(|v| o + q * (v - o));
         }

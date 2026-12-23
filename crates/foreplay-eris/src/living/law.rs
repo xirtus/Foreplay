@@ -35,6 +35,8 @@ impl World {
         b.threads.body = cause;
         if b.health <= 0.02 {
             self.die(id, from, cause);
+        } else {
+            self.injure(id, by, from, cause);
         }
     }
 
@@ -551,7 +553,7 @@ impl World {
             + tired
             + 0.8 * dark(self.now)
             + 0.8 * p.nature.hot
-            + 1.4 * (0.6 - p.wheel).max(0.0);
+            + 1.4 * (0.6 - p.at_the_wheel()).max(0.0);
         // Speed, and a mind that is elsewhere.
         let d = self.driver(id);
         let calm = 0.004 + 0.012 * (1.0 - p.nature.diligent);

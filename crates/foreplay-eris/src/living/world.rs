@@ -14,6 +14,7 @@ use crate::living::rng::Rng;
 use crate::living::spaces::Project;
 use crate::living::story::{Chronicle, Event, EventId, What};
 use crate::living::street::Street;
+use crate::living::ways::{Part, Party};
 use bevy_math::Vec2;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -70,6 +71,9 @@ pub struct World {
     /// Children at home, and those who have grown up.
     pub kids: Vec<Kid>,
     pub funerals: Vec<Funeral>,
+    pub parties: Vec<Party>,
+    /// Who comes along with the player, and until when.
+    pub(crate) along: Option<(Id, Time)>,
     pub projects: Vec<Project>,
     /// The one person whose mind is the player's.
     pub player: Option<Id>,
@@ -176,6 +180,8 @@ impl World {
             cases: Vec::new(),
             kids: Vec::new(),
             funerals: Vec::new(),
+            parties: Vec::new(),
+            along: None,
             projects: Vec::new(),
             player: None,
             asked: None,
@@ -412,6 +418,16 @@ impl World {
             memories: Memories::default(),
             hearsay: Hearsay::default(),
             strain: Strain::default(),
+            vows: Vec::new(),
+            broke: 0,
+            eased: 0,
+            grime: r.unit() * 0.5,
+            urge: r.unit() * 0.5,
+            prone: 0.0,
+            cravings: Default::default(),
+            injuries: Vec::new(),
+            hosted: 0,
+            shut_in: 0,
             habits: Habits::default(),
             heart: Heart::default(),
             parents: None,
@@ -423,6 +439,7 @@ impl World {
             .or_else(|| self.land.in_town(town, PlaceKind::Chapel).next())
             .unwrap_or(0);
         let id = self.being(name, soul, town, at);
+        self.who_mut(id).prone = Rng::new(self.seed ^ (u64::from(id) << 24)).bell();
         self.who_mut(id).heart = Heart::grown(self.seed ^ (u64::from(id) << 20));
         id
     }
@@ -728,7 +745,13 @@ impl World {
                 p.bored =
                     (p.bored + h / if b.act == Act::Work { 60.0 } else { 80.0 }).clamp(0.0, 1.0);
                 p.drunk = (p.drunk - h / 7.0).max(0.0);
-                let load = (b.hunger - 0.6).max(0.0) + (b.tired - 0.8).max(0.0) + 0.35 * p.poor()
+                let dirty = if b.act == Act::Work { 30.0 } else { 48.0 };
+                p.grime = (p.grime + h / dirty).min(1.0);
+                p.urge = (p.urge + h / if asleep { 13.0 } else { 6.5 }).min(1.0);
+                let load = (b.hunger - 0.6).max(0.0)
+                    + (b.tired - 0.8).max(0.0)
+                    + 0.35 * p.poor()
+                    + if p.heart.cross { 0.12 } else { 0.0 }
                     - 0.5 * p.memories.mood(f64::from(now)).min(0.2);
                 p.strain.live(load.clamp(0.0, 1.0), p.nature.bold, h);
                 // The town has taps. Only the wild has thirst.
@@ -799,6 +822,7 @@ impl World {
             let metres: f32 = legs.iter().map(|l| l.length()).sum();
             let walk = metres / 1.4;
             let p = self.who(id);
+            let walk = walk / (1.0 - 0.45 * p.hampered(Part::Leg));
             let sober = p.drunk < 0.25 || p.nature.honest + p.nature.diligent * 0.5 < 0.62;
             let can = p.car == Some(from)
                 && !p.car_broken
@@ -1003,6 +1027,8 @@ impl World {
         }
         self.small_life();
         self.love_hour(h, today);
+        self.inner_hour();
+        self.ways_hour(h);
         self.player_hour();
         if h == 18 {
             self.guests_come();

@@ -303,6 +303,86 @@ pub fn skin(c: Coat, s: &Spot) -> Skin {
             k.base *= 0.5 + 0.9 * mid;
             k.rough = 0.95;
         }
+        F::Faience => {
+            // the glaze lies thinner on the arrises and pooled a little unevenly in the kiln
+            k.base *= 0.86 + 0.20 * own;
+            k.base = k.base.lerp(k.base * Vec3::new(1.0, 0.93, 0.78), other * 0.55);
+            k.base *= 0.95 + 0.10 * mid;
+            k.rough = 0.42;
+            k.coat = 1.0;
+            k.coat_rough = 0.045 + 0.05 * mid;
+            k.normal = bumpy(s.normal, s.world + drift, 0.05, 0.030, s.px);
+        }
+        F::Marble => {
+            let warp = Vec3::new(fbm(s.world * 3.1 + drift), fbm(s.world * 3.1 + 17.0), fbm(s.world * 3.1 + 5.0)) * 1.5;
+            let vein = (fbm(s.world * 2.3 + warp + drift) - 0.5).abs();
+            let hair = (fbm(s.world * 7.0 + warp * 2.0 + drift) - 0.5).abs();
+            k.base *= 0.90 + 0.16 * broad;
+            k.base = k.base.lerp(k.base * k.base * 0.55, 0.75 * ramp(0.035, 0.0, vein) + 0.40 * ramp(0.03, 0.0, hair) * far(0.01));
+            k.rough = 0.5;
+            k.coat = 0.85;
+            k.coat_rough = 0.10 + 0.06 * mid;
+        }
+        F::Brass => {
+            // rubbed bright where the cloth reaches, brown in the hollows
+            k.metal = 1.0;
+            let dull = ramp(0.42, 0.85, mid * 0.7 + broad * 0.4);
+            k.base = k.base.lerp(k.base * Vec3::new(0.62, 0.50, 0.40), dull * 0.6);
+            k.rough = 0.20 + 0.16 * dull;
+        }
+        F::Gilt => {
+            k.metal = 1.0;
+            k.base *= 0.80 + 0.28 * (noise(s.world * 47.0) * far(0.02) + 0.5 * (1.0 - far(0.02)));
+            k.rough = 0.30;
+            k.coat = 0.5;
+            k.coat_rough = 0.10;
+            k.normal = bumpy(s.normal, s.world, 0.011, 0.16, s.px);
+        }
+        F::Varnish | F::VarnishUp => {
+            let q = if c.finish == F::Varnish { s.own } else { Vec3::new(s.own.y, s.own.x, s.own.z) } + drift * 3.0;
+            // figure across the board, pores along it
+            let flame = fbm(Vec3::new(q.x * 0.9, q.y * 9.0, q.z * 9.0) + fbm(q * Vec3::new(1.4, 5.0, 5.0)) * 1.6);
+            let pore = noise(Vec3::new(q.x * 34.0, q.y * 760.0, q.z * 760.0)) * far(0.003) + 0.5 * (1.0 - far(0.003));
+            let ribbon = noise(Vec3::new(q.x * 6.0, q.y * 48.0, q.z * 48.0));
+            k.base *= (0.52 + 0.72 * flame + 0.22 * ribbon) * (0.84 + 0.30 * pore) * (0.88 + 0.24 * own);
+            k.rough = 0.42;
+            k.coat = 0.95;
+            k.coat_rough = 0.055 + 0.05 * broad;
+            k.normal = bumpy(s.normal, s.world, 0.03, 0.022, s.px);
+        }
+        F::Cane => {
+            // strips over two, under one, in both directions
+            let a = s.normal.abs();
+            let (u, w) = if a.y > a.x.max(a.z) { (s.own.x, s.own.z) } else if a.x > a.z { (s.own.y, s.own.z) } else { (s.own.x, s.own.y) };
+            let (p, q) = (u / 0.0068, w / 0.0068);
+            let (i, j) = (p.floor(), q.floor());
+            let over = (i + j).rem_euclid(3.0) < 1.5;
+            let (across, along, id) = if over { (q - j, p - i, j) } else { (p - i, q - j, i + 91.0) };
+            let f = far(0.0068);
+            let round = 1.0 - (across * 2.0 - 1.0).powi(2);
+            let dip = 1.0 - (along * 2.0 - 1.0).powi(4) * 0.5;
+            k.base *= (0.35 + 0.80 * round.max(0.0).sqrt() * dip) * f + 0.93 * (1.0 - f);
+            k.base *= 0.84 + 0.30 * noise(Vec3::new(id * 7.31, (if over { p } else { q }) * 0.13, 2.0)) + 0.06 * mid;
+            let lean = (across * 2.0 - 1.0) * 0.55 * f;
+            let (tu, tw) = if a.y > a.x.max(a.z) { (Vec3::X, Vec3::Z) } else if a.x > a.z { (Vec3::Y, Vec3::Z) } else { (Vec3::X, Vec3::Y) };
+            k.normal = (s.normal + if over { tw } else { tu } * lean).normalize_or(s.normal);
+            k.rough = 0.45;
+            k.coat = 0.6;
+            k.coat_rough = 0.16;
+        }
+        F::Leather => {
+            k.base *= 0.75 + 0.4 * mid;
+            k.rough = 0.5;
+            k.coat = 0.35;
+            k.coat_rough = 0.28;
+            k.normal = bumpy(s.normal, s.world, 0.0022, 0.25, s.px);
+        }
+        F::Jewel => {
+            // drapery and streaks in the pot metal; the light comes from behind
+            let q = s.world + drift;
+            let streak = fbm(q * Vec3::new(9.0, 9.0, 26.0) + fbm(q * 5.0) * 2.5);
+            k.glow = c.color * (0.42 + 1.15 * streak) * (0.72 + 0.56 * own);
+        }
     }
     k.base = k.base.clamp(Vec3::ZERO, Vec3::splat(0.96));
     k

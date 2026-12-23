@@ -13,6 +13,7 @@ mod live {
     use bevy_math::Vec2;
     use foreplay_eris::living::{
         World, estate::Owner, land::PlaceKind, life::*, love::*, player::Do, street::Street,
+        ways::Vice,
     };
     use std::fmt::Write;
     use wasm_bindgen::prelude::*;
@@ -194,7 +195,13 @@ mod live {
                 // The people one could ask fill a list of their own.
                 let kind = match d {
                     Do::Answer(_) => 0,
-                    Do::Talk(_) | Do::Ask(..) | Do::BreakUp => 2,
+                    Do::Talk(_)
+                    | Do::Ask(..)
+                    | Do::BreakUp
+                    | Do::Along(_)
+                    | Do::Sorry(_)
+                    | Do::Listen(_)
+                    | Do::PayBack(_) => 2,
                     Do::Act(Act::Steal | Act::Mug | Act::Burgle, _) => 3,
                     _ => 1,
                 };
@@ -429,11 +436,12 @@ mod live {
                 ties.sort_by(|a, b| b.like.abs().total_cmp(&a.like.abs()));
                 let ties = list(ties.iter().take(8).map(|t| {
                     format!(
-                        "[{},{},{:.2},{}]",
+                        "[{},{},{:.2},{},{:.2}]",
                         t.who,
                         q(&w.beings[t.who as usize].name),
                         t.like,
-                        t.owes / 100
+                        t.owes / 100,
+                        t.trust
                     )
                 }));
                 let love = p.heart.partner.map_or("null".into(), |o| {
@@ -458,6 +466,26 @@ mod live {
                     w.owned_by(id)
                         .map(|h| format!("[{h},{}]", q(&w.land.places[h as usize].name))),
                 );
+                let mut has: Vec<String> = Vice::ALL
+                    .iter()
+                    .filter(|&&v| p.craving(v).known)
+                    .map(|&v| match p.craving(v).quit {
+                        0 => format!("Cannot stop {}", v.name()),
+                        _ => format!("Swore to stop {}", v.name()),
+                    })
+                    .collect();
+                has.extend(p.injuries.iter().map(|i| {
+                    let how = if i.bad > i.stays {
+                        "Hurt"
+                    } else {
+                        "Lasting injury"
+                    };
+                    format!("{how}: {}", i.part.name())
+                }));
+                let has = list(has.iter().map(|x| q(x)));
+                write!(s, ",\"dirty\":{:.2},\"has\":{has}", p.grime).unwrap();
+                let marks = list(p.memories.marks.iter().map(|m| q(&w.say(m.event))));
+                write!(s, ",\"stress\":{:.2},\"marks\":{marks}", p.strain.0).unwrap();
                 write!(s, ",\"rent\":{},\"owns\":{owns}", w.rent_of(id) / 100).unwrap();
                 write!(s, ",\"age\":{},\"money\":{},\"job\":{},\"home\":{},\"lonely\":{:.2},\"drunk\":{:.2},\"car\":{},\"love\":{},\"kids\":{},\"is\":{is},\"ties\":{ties}", p.age, p.money / 100, q(&job), q(&home), p.lonely, p.drunk, p.car.is_some() && !p.car_broken, love, kids).unwrap();
             } else if let Soul::Animal(k) = b.soul {

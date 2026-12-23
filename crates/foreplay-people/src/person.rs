@@ -452,7 +452,7 @@ impl Person {
     }
 
     /// As [`Person::from_body_coefficients`] for a body measured off a model:
-    /// its calves are already the model's own.
+    /// its limbs already have the model's own shape.
     pub(crate) fn from_measured(
         recipe: &PersonRecipe,
         body: [f32; BODY_COMPONENTS],
@@ -495,7 +495,7 @@ impl Person {
         match_mass: Option<f32>,
         face: Option<&[f32]>,
         finish: Option<&dyn Fn(&mut [[f32; 3]], &[[f32; 3]])>,
-        calves: bool,
+        own_limbs: bool,
     ) -> Result<Self, PersonError> {
         let basis = Basis::builtin();
         let (_, mut head_c) = recipe.coefficients();
@@ -569,6 +569,9 @@ impl Person {
             // strong one.
             let weaker = thinner * (0.3 + 0.2 * recipe.sex.clamp(0.0, 1.0)) * sculpt;
             crate::body_build::apply(pos, joints, recipe.sex, l.brawn - weaker, l.flesh - thinner);
+            if own_limbs {
+                crate::limb_form::centre_arms(pos, joints, sculpt);
+            }
             hollow(pos, thinner.max(0.0) * (0.3 + 0.7 * recipe.sex.clamp(0.0, 1.0)), scale);
             if !real.is_scan() {
                 real.apply(pos, joints);
@@ -631,9 +634,9 @@ impl Person {
                 vol = settle(&mut pos, &mut joints, 0.0);
             }
         }
-        let shape_calves = |pos: &mut [[f32; 3]], joints: &[[f32; 3]]| {
-            let size = crate::calves::strength(recipe).map(|c| c * sculpt);
-            crate::calves::apply(pos, joints, size);
+        let shape_limbs = |pos: &mut [[f32; 3]], joints: &[[f32; 3]]| {
+            let size = crate::limb_form::calf_strength(recipe).map(|c| c * sculpt);
+            crate::limb_form::shape_calves(pos, joints, size);
         };
         let plain = recipe.body.is_scan() && recipe.layers.is_none();
         if !plain || match_mass.is_some() || finish.is_some() {
@@ -659,8 +662,8 @@ impl Person {
                 soft_nape(&mut pos);
                 free_breasts(&mut pos, breasts, bigger, higher);
             }
-            if calves {
-                shape_calves(&mut pos, &joints);
+            if own_limbs {
+                shape_limbs(&mut pos, &joints);
             }
             if let Some(f) = finish {
                 f(&mut pos, &joints);
@@ -669,8 +672,8 @@ impl Person {
         } else {
             // Every body gets its navel, even with nothing else changed.
             recipe.body.apply(&mut pos, &mut joints);
-            if calves {
-                shape_calves(&mut pos, &joints);
+            if own_limbs {
+                shape_limbs(&mut pos, &joints);
             }
         }
         let tape = BodyTape::measure(&pos, &joints);

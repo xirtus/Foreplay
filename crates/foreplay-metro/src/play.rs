@@ -3,6 +3,7 @@
 //! they see.
 
 use crate::draw::{Eye, Mover};
+use crate::level::Which;
 use crate::line::{Line, LineSpec};
 use crate::pack::Pack;
 use crate::ride::{Trains, lean};
@@ -21,8 +22,12 @@ const STEP: f32 = 0.45;
 /// Everything solid.
 #[derive(Debug)]
 pub struct Town<'a> {
-    floors: [Floor<'a>; 2],
-    stations: [StationSpec; 2],
+    pub which: Which,
+    floors: Vec<Floor<'a>>,
+    /// Empty in the grand station, which has its own plan.
+    stations: Vec<StationSpec>,
+    /// Middles of the stations along the line, and half their lengths.
+    stops: Vec<[f32; 2]>,
     pub trains: Trains,
     /// The middle of the line, two metres apart: place, and level direction to the right.
     marks: Vec<(Vec3, Vec2)>,
@@ -41,18 +46,22 @@ pub enum Spot {
 }
 
 impl<'a> Town<'a> {
-    fn new(p: &'a Pack, s: &LineSpec, l: &Line) -> Self {
+    fn new(p: &'a Pack, which: Which) -> Self {
+        let l: &Line = &which.line();
         let marks = (0..=(l.len() / 2.0) as usize).map(|i| {
             let (at, turn) = l.at(i as f64 * 2.0);
             (at.as_vec3(), Vec2::new(turn.z_axis.x as f32, turn.z_axis.z as f32).normalize())
         }).collect();
-        Self { floors: [Floor::new(p, 0), Floor::new(p, 1)], stations: [s.first.clone(), s.second.clone()], trains: Trains::new(l, p), marks, feet: Vec3::ZERO }
+        let s = LineSpec::default();
+        let stations = if which == Which::City { vec![s.first, s.second] } else { Vec::new() };
+        let stops = l.stops.iter().zip(&l.halves).map(|(s, h)| [*s as f32, *h as f32]).collect();
+        Self { which, floors: (0..l.stops.len()).map(|k| Floor::new(p, k)).collect(), stations, stops, trains: Trains::new(l, p, which), marks, feet: Vec3::ZERO }
     }
 
     /// The neighbourhood somebody is in, and where in its own axes.
     #[must_use]
     pub fn hood(&self, p: Vec3) -> Option<(usize, Vec3)> {
-        (0..2).map(|k| (k, self.floors[k].inside(p))).find(|(k, q)| self.floors[*k].holds(*q))
+        (0..self.floors.len()).map(|k| (k, self.floors[k].inside(p))).find(|(k, q)| self.floors[*k].holds(*q))
     }
 
     /// A place given in the axes of neighbourhood `k`.
@@ -69,9 +78,13 @@ impl<'a> Town<'a> {
     /// Height of the rails and way to the right of the middle, in a tunnel.
     fn bore(&self, p: Vec3) -> Option<(f32, f32, Vec2)> {
         let flat = |q: Vec3| Vec2::new(q.x - p.x, q.z - p.z);
-        let (m, right) = self.marks.iter().min_by(|a, b| flat(a.0).length_squared().total_cmp(&flat(b.0).length_squared()))?;
+        let (i, (m, right)) = self.marks.iter().enumerate().min_by(|a, b| flat(a.1.0).length_squared().total_cmp(&flat(b.1.0).length_squared()))?;
         let off = -flat(*m).dot(*right);
-        let in_station = self.hood(p).is_some_and(|(k, q)| q.x.abs() < self.stations[k].half_length() as f32 + 0.05);
+        let in_station = self.hood(p).is_some_and(|(k, _)| {
+            // right, turned back a quarter, is ahead
+            let s = i as f32 * 2.0 - flat(*m).dot(Vec2::new(right.y, -right.x));
+            (s - self.stops[k][0]).abs() < self.stops[k][1] + 0.05
+        });
         (off.abs() < TUNNEL_WALL as f32 + 0.6 && flat(*m).length() < TUNNEL_WALL as f32 + 1.6 && p.y < m.y + COVER as f32 - 0.8 && p.y > m.y + INVERT as f32 - 1.0 && !in_station).then_some((m.y, off, *right))
     }
 
@@ -84,7 +97,7 @@ impl<'a> Town<'a> {
             return Spot::Tunnel;
         }
         match self.hood(feet) {
-            Some((k, q)) if q.y < COVER as f32 - 1.4 => Spot::Station(k),
+            Some((k, q)) if q.y < COVER as f32 - 1.4 || self.which == Which::Loop => Spot::Station(k),
             _ => Spot::Street,
         }
     }
@@ -93,6 +106,9 @@ impl<'a> Town<'a> {
     #[must_use]
     pub fn sights(&self, eye: Vec3) -> (bool, bool) {
         let Some((k, q)) = self.hood(eye) else { return (false, true) };
+        if self.which == Which::Loop {
+            return (false, true);
+        }
         let s = &self.stations[k];
         let st = s.stairs();
         // the stairway on this side; the other is the same turned half round
@@ -195,13 +211,13 @@ pub struct Game<'a> {
 
 impl<'a> Game<'a> {
     #[must_use]
-    pub fn new(pack: &'a Pack) -> Self {
+    pub fn new(pack: &'a Pack, which: Which) -> Self {
         let spec = LineSpec::default();
-        let line = Line::new(&spec);
-        let mut town = Town::new(pack, &spec, &line);
+        let mut town = Town::new(pack, which);
         // on the pavement, a few steps from the way down
         let st = spec.first.stairs();
-        let from = Vec3::new(st.top() as f32 + 9.0, spec.first.street as f32 + 3.0, st.near as f32 + 0.6);
+        // or by the gates of the grand station's hall
+        let from = if which == Which::Loop { Vec3::new(0.9, crate::mezzanine::HALL as f32 + 0.5, (crate::mezzanine::MIDDLE + crate::mezzanine::SIDE) as f32 - 1.3) } else { Vec3::new(st.top() as f32 + 9.0, spec.first.street as f32 + 3.0, st.near as f32 + 0.6) };
         town.feet = from;
         let y = town.ground_below(from);
         let mut who = Avatar::new(from.with_y(y), 0.0);
@@ -211,7 +227,8 @@ impl<'a> Game<'a> {
         who.tuning.accel = 14.0;
         who.tuning.jump_speed = 4.6;
         who.tuning.gravity = 9.81;
-        Self { town, who, yaw: std::f32::consts::PI, pitch: 0.0, time: 0.0, spot: Spot::Street, footfall: None, lag: 0.0, up: Vec3::Y, low: 0.0, stride: 0.0 }
+        let yaw = if which == Which::Loop { std::f32::consts::FRAC_PI_2 } else { std::f32::consts::PI };
+        Self { town, who, yaw, pitch: 0.0, time: 0.0, spot: Spot::Street, footfall: None, lag: 0.0, up: Vec3::Y, low: 0.0, stride: 0.0 }
     }
 
     pub fn put(&mut self, at: Vec3, yaw: f32) {

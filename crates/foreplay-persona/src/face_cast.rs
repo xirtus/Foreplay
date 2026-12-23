@@ -4,7 +4,8 @@
 
 //! The house cast: ready people with fixed faces, hair and colours, in named
 //! sets ([`CAST_SETS`]): "cavepeople" (soft, light-hearted), "first real"
-//! and "real" (the first true-to-life generations), "eighth wave", and
+//! and "real" (the first true-to-life generations), "v3" (the women of those
+//! two with softer faces), "eighth wave", and
 //! "lifelike" (scanned heads, the closest to real people).
 //!
 //! Each [`CastMember`] is a set of [`FaceSculpt`] sliders over the shared base
@@ -434,8 +435,12 @@ const HERS_LIGHT: Groom = Groom {
 };
 
 /// Members of the older sets whose faces were corrected with [`WOMAN`] or
-/// [`MAN`]. The rest of those sets stays as it was made.
+/// [`MAN`]. The rest of those sets stays as it was made; [`V3`] has the
+/// corrected versions of the other women.
 const REDONE: &[&str] = &["Alma", "Theo"];
+
+/// Ending of the names in [`V3`].
+const V3_NAME: &str = " v3";
 
 /// What sets a woman's face apart, on top of the shared forms: those have a
 /// wide, square lower face and a low brow, which reads as a man's.
@@ -1095,11 +1100,61 @@ pub const REAL: [CastMember; 9] = [
     },
 ];
 
+/// `c` under a new name, for [`V3`].
+const fn v3(name: &'static str, c: CastMember) -> CastMember {
+    CastMember { name, ..c }
+}
+
+/// [`v3`] with the lighter brows of [`HERS_LIGHT`]; the "real" women have
+/// brows of their own.
+const fn v3_light(name: &'static str, c: CastMember) -> CastMember {
+    let groom = Groom {
+        brows: HERS_LIGHT.brows,
+        lashes: HERS_LIGHT.lashes,
+        brow_shape: HERS_LIGHT.brow_shape,
+        ..c.groom
+    };
+    CastMember { name, groom, ..c }
+}
+
+/// Sky's sliders with a straight nose: an even ridge and a slim tip.
+const SKY_V3: &[(&str, f32)] = &[
+    ("face_length", 0.4),
+    ("cheek_line", -0.5),
+    ("nose_bridge", 0.35),
+    ("nose_bridge_width", 0.8),
+    ("nose_tip_width", -0.6),
+    ("nose_tip_ball", -0.6),
+    ("nose_tip_up", 0.3),
+    ("nose_wing", -0.3),
+    ("lip_fullness", -0.4),
+    ("jaw_width", -0.4),
+];
+
+/// The women of [`FIRST_REAL`] and [`REAL`] again, with the softer jaw, higher
+/// brow and larger eyes of [`WOMAN`]. The originals stay as they were made.
+pub const V3: [CastMember; 10] = [
+    v3_light("Iris v3", FIRST_REAL[0]),
+    v3_light("Freya v3", FIRST_REAL[1]),
+    v3_light("Naomi v3", FIRST_REAL[2]),
+    v3_light("Mei v3", FIRST_REAL[3]),
+    v3_light("Wren v3", FIRST_REAL[9]),
+    v3("Nova v3", REAL[0]),
+    CastMember {
+        own: SKY_V3,
+        ..v3("Sky v3", REAL[1])
+    },
+    v3("Amara v3", REAL[2]),
+    v3("Yuki v3", REAL[3]),
+    v3("Juno v3", REAL[4]),
+];
+
 /// The named sets of ready people.
-pub static CAST_SETS: [(&str, &[CastMember]); 5] = [
+pub static CAST_SETS: [(&str, &[CastMember]); 6] = [
     ("cavepeople", &CAVEPEOPLE),
     ("first real", &FIRST_REAL),
     ("real", &REAL),
+    ("v3", &V3),
     ("eighth wave", &EIGHTH_WAVE),
     ("lifelike", &LIFELIKE),
 ];
@@ -1159,7 +1214,7 @@ impl CastMember {
                     *a -= m;
                 }
                 mix.add_face(&apart, &ready.sculpt, heritage);
-                if REDONE.contains(&self.name) {
+                if REDONE.contains(&self.name) || self.name.ends_with(V3_NAME) {
                     for &(name, v) in if self.man { MAN } else { WOMAN } {
                         mix.add(name, v);
                     }
@@ -1180,7 +1235,8 @@ impl CastMember {
     /// Their own face when they do nothing in particular.
     #[must_use]
     pub fn resting_face(&self) -> RestingFace {
-        RestingFace::of(self.name.bytes().fold(17, |h: u64, b| h.wrapping_mul(31).wrapping_add(b.into())))
+        let name = self.name.strip_suffix(V3_NAME).unwrap_or(self.name);
+        RestingFace::of(name.bytes().fold(17, |h: u64, b| h.wrapping_mul(31).wrapping_add(b.into())))
     }
 
     /// Settings for Persona's face rig, skin shader and portrait renderer. A
@@ -1286,6 +1342,16 @@ mod tests {
             let p = cast_person(c).unwrap();
             let skin = p.animate(foreplay_people::Motion::Idle, 0.0).unwrap();
             assert!(skin.iter().flatten().all(|v| v.is_finite()), "{}", c.name);
+        }
+    }
+
+    #[test]
+    fn v3_women_are_the_same_people_with_softer_faces() {
+        for c in &V3 {
+            let old = cast_member(c.name.strip_suffix(V3_NAME).unwrap()).unwrap();
+            assert!(!c.man && !old.man, "{}", c.name);
+            assert_eq!((old.base, old.shape), (c.base, c.shape));
+            assert_ne!(old.face().sculpt, c.face().sculpt, "{}", c.name);
         }
     }
 }

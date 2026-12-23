@@ -143,6 +143,24 @@ pub fn shoot(name: &str, sky_path: &str, out: &str, args: &Args, w: usize, h: us
                 _ => Camera { eye: v(5.0, 5.8, -6.0), at: v(0.0, 4.4, 1.6), fov: 50.0, lens: 0.003, focus: 8.0 },
             };
         }
+        "tender-apart" | "dining-apart" | "sleeping-apart" | "saloon-apart" => {
+            let mut yard = Model::default();
+            yard.put("yard", boxed(v(-60.0, -0.3, -60.0), v(60.0, 0.0, 60.0), 0.0), finish(Kind::Masonry, 0.42, 0.38, 0.32));
+            s.stand(&Solid::of(&yard, ALL), Affine3A::IDENTITY, &[]);
+            let (car, pose) = match name {
+                "tender-apart" => (tender::build("DAMASK"), tender::pose(0.4, [0.0; 2])),
+                "dining-apart" => (rooms::dining(), carriage::pose(0.4, [0.0; 2])),
+                "saloon-apart" => (rooms::saloon(), carriage::pose(0.4, [0.0; 2])),
+                _ => (rooms::sleeping("1896"), carriage::pose(0.4, [0.0; 2])),
+            };
+            let a = Apart::new("damask", &car, &pose);
+            println!("{} pieces", a.pieces.len());
+            let far = a.places(|_| args.num("--open", 1.0));
+            let low = far.iter().map(|p| p.y).fold(0.0, f32::min);
+            let short = name == "tender-apart";
+            s.stand(&Solid::of(&a.drawn(&car, &far), ALL), shift(0.0, -low, if short { 3.65 } else { 0.0 }), &[Affine3A::IDENTITY]);
+            cam = if short { Camera { eye: v(11.0, 5.2, -15.5), at: v(0.0, 3.0, 0.0), fov: 36.0, lens: 0.003, focus: 18.0 } } else { Camera { eye: v(21.0, 7.0, 18.0), at: v(-0.4, 6.2, 0.3), fov: 38.0, lens: 0.003, focus: 26.0 } };
+        }
         "car" | "car-end" => {
             let line = Alignment::straight(40.0, 90.0);
             lay(&mut s, &TrackSpec::express(), &line, 0.0, 90.0, 34.0..60.0);

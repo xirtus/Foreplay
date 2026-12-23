@@ -4,7 +4,7 @@ Every garment is numbers. There are three kinds, and an outfit mixes them.
 
 | Kind | Where | Moves by | Use it for |
 |---|---|---|---|
-| Sewn: shirts, trousers, dresses, jackets | `foreplay_people::closet::CLOSET` | cloth solver (slow, for pictures and films) | anything that hangs and folds |
+| Sewn: shirts, trousers, dresses, jackets | `foreplay_people::closet::CLOSET` | cloth solver once, then `Ready` in a game | anything that hangs and folds |
 | Close: swimwear, underwear, leggings, sports tops | `closet::CLOSE`, `foreplay_people::fitted` | the skin itself, no solver | anything that sits on the skin, also in games |
 | Shoes | `closet::SHOES`, `foreplay_drape::shoe` | made on the posed foot | feet |
 
@@ -28,6 +28,26 @@ laid on the cloth after it has fallen, so they follow every fold. `dressy` runs 
 
 `closet::dress_up(dressy, seed)` picks an outfit and varies its dyes and cut; `Garment::vary` does one garment.
 
+Cloths with holes (`loose knit`, `fishnet`) always go over another garment; silver net is lined with a slip.
+
+`closet::neon(&outfit, seed)` dyes an outfit in the bright colours of `NEON`; `Garment::dyed(rgb)` does one piece.
+
+## Sewn clothes in a game
+
+Hanging an outfit takes a minute or two on a processor. Do it once, keep the result, and wear it:
+
+```rust
+let mut clothes = Ready::new(&person, &pose_when_settled, &dressed)?;
+clothes.sew_on(0, &garment.finish(&dressed, 0));   // collar, buttons, pockets
+std::fs::write("suit.wear", clothes.to_bytes())?;  // 3 to 7 MB; Ready::from_bytes in the game
+clothes.step(&bone_matrices, &skin, dt);           // every frame
+let (points, normals) = clothes.cloths[0].mesh();  // or moves() and holds for the graphics card
+```
+
+A step costs about 0.5 ms for a dress and under 2 ms for a three-piece suit on one processor core.
+Shoes and other stiff things ride on the bones with `Rider`. In the example: `walk=SECONDS motion=run|idle`,
+and `exact=1` to compare with the slow solver.
+
 ## Something close to the skin
 
 ```rust
@@ -40,13 +60,32 @@ suit.tuck(&mut posed_skin, 0.0045);                           // skin never show
 
 A new cut is one line in `FITS`: neck depth in front and behind, its shape, strap, sleeve, how far
 under the chest it ends, rise at the waist, how high the leg is cut, how much of the leg is covered.
-These are ordinary, well cut beach, sport and underwear shapes for adults.
+`cups` makes separate triangles held by thin cords, `ties` a bottom tied at the sides.
+These are ordinary, well cut beach, sport and underwear shapes. People here are adults only, and these cuts
+are for them alone. `every_top_covers_the_breast` checks every top on several figures: keep it passing.
 
 ## A shoe
 
 `Shoe` has a toe (room, shape, height), a sole (cup, taped rubber, foam, welted leather), a way to close
 (laces, slip, elastic), the collar, padding and the panels laid over it. It is built on a last after
 the wearer's own foot, so it fits every body.
+
+## Who wears what
+
+`foreplay_people::choices` dresses the people of a game. `Wearing` holds one person's clothes by slot
+(a dress takes the place of top and skirt, a jacket goes over both, `always` keeps a signature piece on).
+`Choices` remembers what everybody chose for home, day, work, sport, beach, cold and night, picks to their
+own taste where they chose nothing, and saves as plain text.
+
+```rust
+let mut choices = Choices::from_text(&saved);
+let mut out = choices.wears("naomi", false, Occasion::Night);
+out.put_on("leather jacket")?;
+choices.choose("naomi", Occasion::Night, out);
+```
+
+Draw what `Wearing::layers` returns: it adds a plain layer under open knits and nets and wherever a piece
+is missing. In the example: `who=Naomi to=night`, and `id=NAME` for somebody else's taste.
 
 ## Order
 

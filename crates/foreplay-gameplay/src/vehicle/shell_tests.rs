@@ -196,6 +196,34 @@ fn cars_in_a_crash_touch_in_every_tick() {
 }
 
 #[test]
+fn between_two_others_a_car_folds_no_faster() {
+    let w = TestWorld::flat();
+    let mut cars: Vec<Vehicle> = [0.0, 5.3, 10.6].map(|z| Vehicle::from_parts(saloon(), Vec3::new(0.0, 0.0, z), 0.0, &w)).into();
+    cars[0].vel = Vec3::Z * 25.0;
+    cars[2].vel = Vec3::Z * -25.0;
+    let (mut may, mut all) = ([0.0f32; 3], 0);
+    for _ in 0..120 {
+        let before = [0, 1, 2].map(|i| cars[i].crashing());
+        cars.iter_mut().for_each(|c| c.step_120hz(&VehicleInput::default(), &w));
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            let (a, b) = cars.split_at_mut(j);
+            collide_cars(&mut a[i], &mut b[0]);
+        }
+        all += usize::from(cars.iter().all(Vehicle::crashing));
+        // (a tick missed may be made up for later, but none is had twice)
+        for (i, c) in cars.iter().enumerate() {
+            may[i] += if before[i] || c.crashing() { SIM_DT } else { 0.0 };
+            let time = c.shell().expect("parts").wreck().time;
+            assert!(time < may[i] + 1e-3, "car {i}: {time} s of folding in {} s", may[i]);
+        }
+    }
+    assert!(all > 5, "all three fold at once: {all}");
+    // the first is hit on the nose, the last (all face the same way) on the tail
+    let deep = [0, 2].map(|i| cars[i].damage.zones.iter().fold(0.0f32, |m, z| m.max(*z)));
+    assert!(deep.iter().all(|d| *d > 0.3), "both outer cars are stove in: {deep:?}");
+}
+
+#[test]
 fn a_car_of_the_old_kind_is_hit_as_hard() {
     let w = TestWorld::flat();
     let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
