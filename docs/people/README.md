@@ -176,6 +176,11 @@ stretching/erection or labial-spread/vestibule-open test state.
   7 hidden body tris) but close-up showed long vertical sliver funnel.
   Reverted fully; anus effort stopped per lead. Record in
   [vulva-shape-pass-7.md](vulva-shape-pass-7.md).
+- Vulva surface pass 13 (base 2602736d): final review only — lateral band
+  taper trial (.55 sides + rx .00295) did NOT change the winged silhouette
+  (support extent); reverted, no code change. Accepted-state summary/gallery
+  in [vulva-shape-pass-13.md](vulva-shape-pass-13.md). Stop structural changes
+  here per lead; remaining issues listed there.
 - Vulva surface pass 12 (base c1955a54): new independent built-mesh gate
   (11×11 box-mean residual component) measures clit relief 0.0032×0.0127 h
   (aspect 4.0); top hood amplitude ×top_soft (1−0.5 smoothstep) — wings only
