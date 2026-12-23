@@ -21,10 +21,11 @@ struct Frame {
     planes: array<vec4<f32>, 6>,
     screen: vec4<f32>,       // w, h, 1/w, 1/h
     terrain: vec4<f32>,      // size, samples per side, cell, litter
-    shadow_dir: vec4<f32>,   // direction a shadow / bake view looks from (toward viewer)
+    shadow_dir: vec4<f32>,   // direction a shadow / bake view looks from (toward viewer); w = no ferns nearer than this (m)
     causal: vec4<f32>,       // moisture, temperature_c, burn_severity, char_severity
     relief: vec4<f32>,       // parallax depth in uv units: ground, bark, rock, litter (0 = flat)
     gusts: vec4<f32>,        // xy = how far the air has moved (m), z = gustiness 0..1
+    haze: vec4<f32>,         // under the trees: per metre at the ground, that height, 1/m thinning, reach (m)
 };
 
 struct Arch {
@@ -214,9 +215,45 @@ fn sky_ambient(n: vec3<f32>) -> vec3<f32> {
     return mix(ground, mix(frame.horizon_col.rgb, frame.sky_col.rgb, 0.6), up);
 }
 
-fn apply_fog(c: vec3<f32>, wp: vec3<f32>) -> vec3<f32> {
+// What leaves do to the light they let through, by season: green in summer, gold in autumn, and
+// hardly anything once they have fallen.
+fn leaf_light() -> vec3<f32> {
+    let leaves = mix(vec3<f32>(0.080, 0.110, 0.030), vec3<f32>(0.130, 0.090, 0.024), frame.season.z);
+    return mix(vec3<f32>(0.085, 0.088, 0.086), leaves, frame.season.y);
+}
+
+// Light in the open at `n`, and under leaves (`cover` 0..1): the canopy keeps most of the sky out
+// and lets the sun through as green light, and the sunlit floor sends some of it back up.
+fn forest_ambient(n: vec3<f32>, cover: f32) -> vec3<f32> {
+    let up = n.y * 0.5 + 0.5;
+    let sun = frame.sun_col.rgb * frame.sun_dir.w;
+    let through = sun * leaf_light() * mix(0.55, 1.0, up);
+    let back = sun * vec3<f32>(0.060, 0.045, 0.020) * (1.0 - up);
+    return sky_ambient(n) * (1.0 - 0.62 * cover * mix(0.4, 1.0, frame.season.y)) + through * cover + back;
+}
+
+// What the hazy air under the trees looks like toward `v`: green in the shade, gold toward the sun.
+fn haze_colour(v: vec3<f32>) -> vec3<f32> {
+    let s = max(dot(v, frame.sun_dir.xyz), 0.0);
+    let sun = frame.sun_col.rgb * frame.sun_dir.w;
+    let shade = (leaf_light() * 0.55 + 0.012) * mix(1.0, 2.1, smoothstep(-0.05, 0.5, v.y));
+    return frame.horizon_col.rgb * 0.16 + sun * shade + sun * vec3<f32>(1.0, 0.84, 0.50) * (0.13 * pow(s, 3.0) + 0.30 * pow(s, 16.0));
+}
+
+// Share of the light from `d` metres away along `v` that the haze under the trees takes.
+fn haze_share(v: vec3<f32>, d: f32) -> f32 {
+    let reach = min(d, frame.haze.w);
+    let k = frame.haze.z;
+    let dy = v.y * reach * k;
+    let start = exp(-max(frame.cam_pos.y - frame.haze.y, 0.0) * k);
+    let mean = select((1.0 - exp(-dy)) / dy, 1.0, abs(dy) < 1e-3);
+    return 1.0 - exp(-frame.haze.x * start * mean * reach);
+}
+
+fn apply_fog(c_in: vec3<f32>, wp: vec3<f32>) -> vec3<f32> {
     let d = distance(wp, frame.cam_pos.xyz);
     let v = normalize(wp - frame.cam_pos.xyz);
+    let c = mix(c_in, haze_colour(v), haze_share(v, d));
     // height fog: thicker in valleys
     let hf = exp(-max(wp.y + 40.0, 0.0) * 0.006);
     let f = 1.0 - exp(-d * frame.fog.w * (0.35 + hf));

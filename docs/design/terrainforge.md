@@ -87,6 +87,23 @@ Use `protected_pad` and `protected_corridor` for surveyed supports, road and riv
 
 The output has one `RouteStation` per metre (centre, grade, bank, width, cut or fill, and the area that drains onto each side), the water crossings, and the masks `road_footprint`, `road_compaction`, `road_fill_m` and `road_washed`. Causeway draws the road surface from these. A BMX profile adds rollers and berms to the ground, so do not add them again on a surface that starts from this terrain. `RouteCarveOutput::erosion_change` keeps later erosion off the travelled surface.
 
+`LandRoute::rough` goes from `0`, a kept road, to `1`, one that is hard to drive: wandering ruts, potholes, slanted rain channels, stone windrows and a lean that changes side. `LandRoute::jumps` builds dirt jumps on the straight parts of a BMX trail. The gap and the landing follow from the lip angle and the rider's speed, and `FormedRoute::jumps` lists them.
+
+`CarveConfig::soil_m` lays soil on the slopes, so ledges show only in uneven, broken stretches.
+
+### Paths the land finds itself
+
+Set `RouteCarveConfig::paths` to wear a network of paths into the land. Places worth reaching are joined to their neighbours, and each kind takes the way that is cheapest for it. Trodden ground is cheaper, so paths join and branch.
+
+| Kind | Shape |
+|---|---|
+| `Track` | Two deep ruts, 2.7 m wide, on gentle ground |
+| `Bike` | Winding BMX trail with rollers, berms and small jumps |
+| `Animal` | Narrow and faint, across steep slopes and between trees |
+| `Climb` | Narrow ledges up a wall, a hop apart, listed in `LandPath::ledges` |
+
+Pass trees and boulders that are already placed as `obstacles`, and spots that must be reached, such as cave mouths, as `places`. `paint_ground` keeps trees off every path. `RouteCarveOutput::paths` has the stations of each path, whose `wear` runs from `0`, a line of bent grass, to `1`, bare packed ground. The mask is `path_trodden`. A grid cell wider than a path draws it wider and fainter, so ledges need cells of about 0.25 m or less.
+
 Fill higher than `bridge_height_m` is marked as a bridge and the valley stays open; no bridge is built. A pin across a cliff forces deep cuts, so check `cut_m` on the stations.
 
 `carve_bedrock` works well before `erode_layered`: feed `1 - hardness` as the erodability mask and set `strata_hardness` to zero, so the beds are counted once.
@@ -98,7 +115,7 @@ cargo run --release -p foreplay-terrain --example terrainshot -- canyon old /tmp
 cargo run --release -p foreplay-terrain --example terrainshot -- canyon new /tmp/new.png 1024 1280
 ```
 
-The scenes are `canyon`, `alpine`, `badlands`, `highland` and `trail`. Use `roads` in place of `new` for the routes in `canyon`, `highland` and `trail`. These nodes run on the CPU; a strict GPU graph reports an error for them.
+The scenes are `canyon`, `alpine`, `badlands`, `highland`, `trail` and `crag`. Use `roads` in place of `new` for the routes and paths. These nodes run on the CPU; a strict GPU graph reports an error for them.
 
 ## Benchmarks still needed
 

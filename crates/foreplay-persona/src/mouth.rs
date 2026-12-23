@@ -552,8 +552,94 @@ impl MouthRig {
             .zip(&self.jaw)
             .map(|(p, &w)| up.apply(*p).lerp(low.apply(*p), w))
             .collect();
+        let lift = self.gums_behind_lips(mean_cm, posed_m, &m.positions, up.scale.y);
+        for (p, &w) in m.positions.iter_mut().zip(&self.jaw) {
+            p.y += lift[0] * (1.0 - w) + lift[1] * w;
+        }
+        let back = self.behind_lip(mean_cm, posed_m, &m.positions, up.scale.z);
+        for p in &mut m.positions {
+            p.z += back;
+        }
         m.normals = crate::face_space::vertex_normals(&m.positions, &m.indices);
         m
+    }
+
+    /// How far to raise the upper arch (>= 0) and lower the lower one (<= 0),
+    /// in posed units, so that a smile shows teeth and only a trace of gum.
+    /// Lips sit at other heights over the teeth from person to person.
+    fn gums_behind_lips(
+        &self,
+        mean_cm: &[Vec3],
+        posed: &[Vec3],
+        mouth: &[Vec3],
+        cm: f32,
+    ) -> [f32; 2] {
+        /// Gum that may show, and the furthest an arch may move (cm).
+        const SHOWN: f32 = 0.04;
+        const FURTHEST: f32 = 0.4;
+        let lip_edge = |rest: Vec3| {
+            mean_cm
+                .iter()
+                .zip(posed)
+                .min_by(|(a, _), (b, _)| {
+                    a.distance_squared(rest).total_cmp(&b.distance_squared(rest))
+                })
+                .map(|(_, p)| p.y)
+        };
+        let upper = lip_edge(STOMION_CM + Vec3::new(0.0, 0.07, 0.45));
+        let lower = lip_edge(STOMION_CM + Vec3::new(0.0, -0.07, 0.29));
+        let (Some(upper), Some(lower)) = (upper, lower) else {
+            return [0.0; 2];
+        };
+        // Gum lines of the front teeth.
+        let mut gum = [f32::MIN, f32::MAX];
+        for (t, k) in self.rest.indices.iter().zip(&self.rest.material) {
+            if *k != MouthMaterial::Enamel {
+                continue;
+            }
+            for i in t.map(|i| i as usize) {
+                if self.rest.rest_cm[i].x.abs() > 0.6 {
+                    continue;
+                }
+                if self.jaw[i] < 0.5 {
+                    gum[0] = gum[0].max(mouth[i].y);
+                } else {
+                    gum[1] = gum[1].min(mouth[i].y);
+                }
+            }
+        }
+        [
+            (upper - SHOWN * cm - gum[0]).clamp(0.0, FURTHEST * cm),
+            (lower + SHOWN * cm - gum[1]).clamp(-FURTHEST * cm, 0.0),
+        ]
+    }
+
+    /// How far the mouth must move back (<= 0, in posed units) so that no part
+    /// of the upper arch comes through the skin above the lip: faces with a
+    /// short or flat upper lip leave less room than the mean one.
+    fn behind_lip(&self, mean_cm: &[Vec3], posed: &[Vec3], mouth: &[Vec3], cm: f32) -> f32 {
+        let skin: Vec<Vec3> = mean_cm
+            .iter()
+            .zip(posed)
+            .filter(|(m, _)| m.x.abs() < 3.4 && m.y > 156.0 && m.y < 159.4 && m.z > 10.5)
+            .map(|(_, p)| *p)
+            .collect();
+        let reach = (0.3 * cm).powi(2);
+        let mut back = 0.0_f32;
+        for ((p, rest), jaw) in mouth.iter().zip(&self.rest.rest_cm).zip(&self.jaw) {
+            if *jaw > 0.5 || rest.z < 10.0 || rest.y < 156.0 {
+                continue;
+            }
+            let over = skin
+                .iter()
+                .filter(|s| (s.x - p.x).powi(2) + (s.y - p.y).powi(2) < reach)
+                .map(|s| s.z)
+                .fold(f32::MIN, f32::max);
+            if over > f32::MIN {
+                back = back.min(over - 0.25 * cm - p.z);
+            }
+        }
+        back.max(-1.6 * cm)
     }
 
     /// The rest mesh (cm), for tests and tools.

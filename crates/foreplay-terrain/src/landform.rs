@@ -11,7 +11,9 @@
 //!   to the angle each bed can hold, then scree in metres.
 //! - [`masks`]: openness, concavity, facing, and a combined feature mask.
 //! - [`shape`]: terraces and fold-free distortion that keep layers registered.
+//! - [`jump`]: dirt jumps shaped to a rider's speed.
 //! - [`route`]: roads and trails cut into the land, and the water they turn.
+//! - [`paths`]: tracks, bike trails, animal trails and climbs worn into it.
 //! - [`ground`]: colour and roughness from those layers.
 //!
 //! Every length is in metres and every angle in degrees, so a recipe gives the
@@ -20,14 +22,19 @@
 pub mod bedrock;
 pub mod carve;
 pub mod ground;
+pub mod jump;
 pub mod masks;
+pub mod paths;
 pub mod route;
 pub mod shape;
+mod wear;
 
 pub use bedrock::{Bed, Bedrock, BedrockConfig};
 pub use carve::{CarveConfig, CarveOutput, carve_bedrock};
 pub use ground::{GroundConfig, GroundLayers, GroundLook, GroundOutput, paint_ground};
+pub use jump::{JumpLine, PlacedJump};
 pub use masks::{FeatureMaskConfig, concavity_mask, facing_mask, feature_mask, openness_mask};
+pub use paths::{LandPath, Ledge, PathKind, PathNetwork};
 pub use route::{
     FormedRoute, LandRoute, RouteCarveConfig, RouteCarveOutput, RouteShaping, RouteStation,
     WaterCrossing, carve_with_routes,
@@ -51,6 +58,7 @@ pub(crate) fn apply_node(
             out.heightfield = carved.height;
             for mask in [
                 carved.scree_m,
+                carved.soil_m,
                 carved.hardness,
                 carved.bed_tone,
                 carved.channel,
@@ -65,6 +73,7 @@ pub(crate) fn apply_node(
             out.heightfield = land.height;
             for mask in [
                 land.scree_m,
+                land.soil_m,
                 land.hardness,
                 land.bed_tone,
                 land.channel,
@@ -73,6 +82,7 @@ pub(crate) fn apply_node(
                 formed.compaction,
                 formed.fill_m,
                 formed.washed,
+                formed.trodden,
             ] {
                 out.insert_mask(mask)?;
             }
@@ -103,6 +113,7 @@ pub(crate) fn apply_node(
                 road: out.masks.get("road_footprint"),
                 compaction: out.masks.get("road_compaction"),
                 washed: out.masks.get("road_washed"),
+                trodden: out.masks.get("path_trodden"),
             };
             let paint = paint_ground(&out.heightfield, layers, config)?;
             for (axis, name) in ["ground_r", "ground_g", "ground_b"].into_iter().enumerate() {
