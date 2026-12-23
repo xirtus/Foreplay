@@ -772,7 +772,7 @@ pub struct IslandWorld<'a> {
     /// Knockable palms / lamps collide (off for cars: [`crate::play::flora`]
     /// handles their strikes).
     flora: bool,
-    /// The game's one cave, rocks and trees belong to this layout.
+    /// The game's rocks and trees belong to this layout.
     shared: bool,
 }
 
@@ -872,18 +872,14 @@ impl<'a> IslandWorld<'a> {
         self.st.roads.top(Vec2::new(x, z), h)
     }
 
-    /// `p` is in the air of the island's cave.
+    /// `p` is in the air of one of the island's caves.
     pub fn in_cave(&self, p: Vec3) -> bool {
         self.cave(p).is_some()
     }
 
-    /// Floor, clearance and way in when `p` is in the island's cave.
+    /// Floor, clearance and way in when `p` is in one of the island's caves.
     fn cave(&self, p: Vec3) -> Option<(f32, f32, Vec2)> {
-        // far from it, do not even cook it
-        if !self.shared || v2(p).distance_squared(self.lay.cave.at(24.0, 0.0)) > 45.0 * 45.0 {
-            return None;
-        }
-        crate::cave::IslandCave::get(self.lay).probe(self.lay, p)
+        crate::cave::IslandCave::around(self.lay, p)?.probe(self.lay, p)
     }
 
     /// The highest ledge or rock of the escarpment to stand on under `p`.
@@ -1280,7 +1276,7 @@ impl WorldQuery for IslandWorld<'_> {
 
     fn solid(&self, p: Vec3) -> bool {
         if self.cave(p).is_some() {
-            return crate::cave::IslandCave::get(self.lay).grid.sample(p) < 0.05;
+            return crate::cave::IslandCave::around(self.lay, p).is_some_and(|c| c.solid(p));
         }
         if self.room_floor(p).is_some() {
             return self.push_out(p, 0.05) != Vec2::ZERO;
@@ -1354,7 +1350,7 @@ impl WorldQuery for IslandWorld<'_> {
 
     fn water_at(&self, p: Vec3, t: f32) -> Option<WaterSample> {
         if self.cave(p).is_some() {
-            let level = crate::cave::IslandCave::get(self.lay).water(p)?;
+            let level = crate::cave::IslandCave::around(self.lay, p)?.water(p)?;
             return Some(WaterSample { height: level, normal: Vec3::Y, flow: Vec2::ZERO, breaking: 0.0 });
         }
         if self.room_floor(p).is_some() {

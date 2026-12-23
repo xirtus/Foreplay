@@ -172,7 +172,7 @@ pub enum Detail {
 }
 
 /// A broken stone about one across: a block with its corners knocked off by flat breaks.
-fn broken_stone(seed: u32) -> Mesh {
+pub(crate) fn broken_stone(seed: u32) -> Mesh {
     let r = |k| chance(seed, k);
     let half = v(0.42 + 0.20 * r(90), 0.26 + 0.14 * r(91), 0.34 + 0.14 * r(92));
     // six sides, none square to the next, then seven breaks

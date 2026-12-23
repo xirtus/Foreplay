@@ -31,7 +31,8 @@ From a saved recipe: `foreplay_core::rock_forge::cook_cave_volume(&recipe, groun
 | `dripstone` | stalactites, stalagmites, columns, straws, curtains and lava drips, each with levels of detail |
 | `formations` | where each one is, how thick, and its tip: use the tips for drips and sound |
 | `water` | the pools' surface |
-| `works` | what the miners left, each with levels of detail: `Part::Timber` and `Part::Iron`. Not in `grid`: add posts to your collision |
+| `works` | what the miners left, each with levels of detail: `Part::Timber` and `Part::Iron`. Not in `grid`: a body meets `sets` |
+| `sets` | the posts and cap of each timber set as lines with a radius: for collision, and to hang lanterns from |
 | `kit`, `stones` | a few cooked stones and where they lie. Draw them as instances |
 | `hole` | cut the terrain where `hole.at(x, z)` is true. The mouth already meets the ground |
 | `walk` | narrowest, lowest and steepest place on the routes, measured in the finished cave |
@@ -56,7 +57,8 @@ fits between the posts. Draw works with `CaveAt.growth` 2 for timber and 3 for i
 
 **Light.** `light::Light::bake(&cave.grid, &lamps, albedo)` finds how much sky and how much lamp
 light, with shadows and bounces, reaches a place: `light.at(position, normal)`. Store it per
-vertex. `foreplay-showcase`'s `cave.rs` does this for the cave on Fernbank Island.
+vertex. `foreplay-showcase`'s `cave.rs` does this for the cave on Fernbank Island and for the mine that
+goes through a hill on Trail Island (`cave/mine.rs`, spawn `mine`): copy those for a game.
 
 **Openings.** Pass the height of the land and any route or shaft that comes out of it is cut open.
 

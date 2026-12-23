@@ -366,6 +366,17 @@ impl Rig {
 }
 
 impl Moment {
+    /// Where most of the car is; what flew off doesn't count.
+    #[must_use]
+    pub fn middle(&self) -> Vec3 {
+        let half = |f: fn(&Vec3) -> f32| {
+            let mut v: Vec<f32> = self.points.iter().map(f).collect();
+            let k = v.len() / 2;
+            *v.select_nth_unstable_by(k, f32::total_cmp).1
+        };
+        Vec3::new(half(|p| p.x), half(|p| p.y), half(|p| p.z))
+    }
+
     /// The crumbs of glass as little cubes.
     #[must_use]
     pub fn crumb_mesh(&self) -> Mesh {
@@ -437,7 +448,7 @@ impl Rig {
                     };
                     let (tris, worn) = p.mesh.tris.iter().filter_map(|t| {
                         let c = t.map(of);
-                        (c.iter().filter(|c| !c.0).count() < 2).then(|| (*t, c.iter().map(|c| c.1).sum::<f32>() / 3.0))
+                        (c.iter().filter(|c| !c.0).count() < 2 && !pulled(fine, &points, *t)).then(|| (*t, c.iter().map(|c| c.1).sum::<f32>() / 3.0))
                     }).unzip();
                     Posed { points, tris, worn }
                 };
@@ -448,7 +459,9 @@ impl Rig {
                     Way::Rides { on, seats } => {
                         let Way::Sheet { points, coarse, .. } = &self.ways[*on] else { return Posed::default() };
                         let c = Coarse { sheets: coarse.sheets.clone(), seats: seats.clone(), near: vec![] };
-                        Posed { points: c.carry(&p.mesh.points, &now[points.clone()]), tris: p.mesh.tris.clone(), worn: vec![] }
+                        let points = c.carry(&p.mesh.points, &now[points.clone()]);
+                        let tris = p.mesh.tris.iter().copied().filter(|t| !pulled(&p.mesh.points, &points, *t)).collect();
+                        Posed { points, tris, worn: vec![] }
                     }
                     Way::Lump(_) => {
                         let (from, to, q) = *lump;
@@ -460,9 +473,29 @@ impl Rig {
     }
 }
 
+/// Whether a drawn triangle hangs on to something that has flown off without it.
+fn pulled(rest: &[Vec3], now: &[Vec3], t: [u32; 3]) -> bool {
+    [(0, 1), (1, 2), (2, 0)].iter().any(|(a, b)| {
+        let (a, b) = (t[*a] as usize, t[*b] as usize);
+        now[a].distance(now[b]) > 2.5 * rest[a].distance(rest[b]) + 0.03
+    })
+}
+
 fn area(s: &Sheets) -> f32 {
     s.tris.iter().map(|t| {
         let c = t.map(|i| s.points[i as usize]);
         (c[1] - c[0]).cross(c[2] - c[0]).length() * 0.5
     }).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_triangle_with_a_corner_that_flew_off_is_not_drawn() {
+        let rest = [Vec3::ZERO, Vec3::X * 0.02, Vec3::Y * 0.02];
+        assert!(!pulled(&rest, &rest.map(|p| p * 1.6), [0, 1, 2]), "stretched steel stays");
+        assert!(pulled(&rest, &[rest[0], rest[1], Vec3::Y * 0.4], [0, 1, 2]));
+    }
 }

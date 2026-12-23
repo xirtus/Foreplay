@@ -116,6 +116,16 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c = mix(c, vec3f(0.16, 0.14, 0.09), smoothstep(0.5, 0.75, fbm3(w * 1.3 + 4.0)) * 0.5);
             o.albedo = c; o.rough = 0.85;
         }
+        case 32u: {                                            // asphalt, worn grey with lighter aggregate
+            var c = mix(vec3f(0.060, 0.060, 0.062), vec3f(0.10, 0.098, 0.095), fbm3(w * 0.8));
+            c *= 0.85 + 0.3 * vnoise(w * 90.0) * near;
+            o.albedo = c; o.rough = 0.9;
+        }
+        case 33u: {                                            // white glazed roof tile
+            var c = mix(vec3f(0.74, 0.73, 0.70), vec3f(0.80, 0.79, 0.76), r);
+            c = mix(c, vec3f(0.42, 0.41, 0.38), smoothstep(0.55, 0.85, fbm3(w * 1.1)) * 0.35);
+            o.albedo = c; o.rough = 0.25; o.f0 = 0.05;
+        }
         case 11u: {                                            // light paving
             var c = mix(vec3f(0.40, 0.375, 0.325), vec3f(0.52, 0.49, 0.43), r);
             c *= 0.80 + 0.36 * fbm3(w * 2.2);
@@ -221,7 +231,15 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c *= 1.0 - 0.22 * s.aux * smoothstep(60.0, 8.0, dist);
             let pit = smoothstep(0.72, 0.80, vnoise(w * 27.0)) * smoothstep(0.4, 0.7, vnoise(w * 2.3));
             c *= 1.0 - 0.25 * pit * smoothstep(50.0, 10.0, dist);
-            o.albedo = c; o.rough = 0.55;
+            // pink Tennessee marble for floors (a between 0.9 and 0.99)
+            if (s.a > 0.9 && s.a < 0.99) {
+                var p = mix(vec3f(0.60, 0.47, 0.42), vec3f(0.70, 0.57, 0.50), r);
+                p *= 0.88 + 0.2 * fbm3(w * 2.5 + r * 7.0);
+                let fossil = smoothstep(0.80, 0.86, vnoise(w * 55.0 + r * 3.0));
+                p = mix(p, vec3f(0.78, 0.70, 0.64), fossil * 0.3);
+                c = p;
+            }
+            o.albedo = c; o.rough = select(0.55, 0.32, s.a > 0.9 && s.a < 0.99);
             o.n = bump(w, n0, 12.0, 0.04 * smoothstep(80.0, 10.0, dist));
         }
         case 21u, 24u: {                                       // loose rock and limestone; a = 1 clean
@@ -317,6 +335,8 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     // white walls light each other in the shade
     if (s.material == 3u || s.material == 4u) { amb += vec3f(0.24, 0.225, 0.195) * (1.0 - open); }
     if (s.material == 20u) { amb += vec3f(0.17, 0.135, 0.09) * (1.0 - open); }
+    // white marble halls are lit by their own walls and the light through the ceiling panels
+    if (s.material == 30u || s.material == 8u) { amb += vec3f(0.30, 0.285, 0.25) * (1.0 - open); }
     amb *= k.occ;
 
     let ndv = max(dot(n, v), 1e-3);

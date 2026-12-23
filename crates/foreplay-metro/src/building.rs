@@ -608,7 +608,7 @@ fn display(w: &mut Works, s: &BuildingSpec, x0: f64, x1: f64, y: f64, seed: u32)
         let c = [[0.55, 0.12, 0.06], [0.08, 0.22, 0.30], [0.62, 0.45, 0.12], [0.70, 0.68, 0.60], [0.12, 0.25, 0.12], [0.30, 0.16, 0.08]][(r(k) * 5.99) as usize];
         let z = -0.60 - 0.35 * r(k + 1);
         let tall = 0.14 + 0.45 * r(k + 2);
-        if (s.seed + k) % 3 == 0 {
+        if (s.seed + k).is_multiple_of(3) {
             // a turned vase or lamp foot
             let q = 0.05 + 0.07 * r(k + 3);
             w.add(moved(lathe(&[p2(0.0, 0.0), p2(q * 0.7, 0.0), p2(q, tall * 0.35), p2(q * 0.5, tall * 0.72), p2(q * 0.42, tall * 0.88), p2(q * 0.62, tall), p2(q * 0.5, tall * 0.98)], DVec3::ZERO, 24), DMat3::IDENTITY, v(x, y, z)), of(F::Enamel, Vec3::from(c)));
