@@ -206,7 +206,7 @@ cv.onkeydown=e=>{const s=60/view.z,k={ArrowLeft:[-s,0],ArrowRight:[s,0],ArrowUp:
 const size=()=>{const r=cv.parentElement.getBoundingClientRect();cv.width=r.width*devicePixelRatio;cv.height=r.height*devicePixelRatio};
 
 function step(dt){const s=SPEED[speed][1];if(s)town.run(s*dt,s<3000);
- draw();panel-=dt;if(panel<=0){panel=.5;$('clock').textContent=town.clock();const n=town.count();$('nums').textContent=`${n[0]} people, ${n[1]} out of work, ${n[2]} without a home, ${n[3]} in jail, ${n[4]} wild animals`;who();feed()}}
+ draw();panel-=dt;if(panel<=0){panel=.5;$('clock').textContent=town.clock();const n=town.count();$('nums').textContent=`${n[0]} people, ${n[1]} out of work, ${n[2]} without a home, ${n[3]} in jail, ${n[4]} wild animals, a meal costs $${(n[5]/100).toFixed(2)}`;who();feed()}}
 function loop(t){const dt=Math.min(.1,(t-last)/1000);last=t;step(dt);requestAnimationFrame(loop)}
 await init();
 town=new Town(Number(new URLSearchParams(location.search).get('seed'))||7,70);town.skip(21*86400+7*3600);

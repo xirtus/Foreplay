@@ -9,6 +9,8 @@
 //!   ask friends, stand in line for soup, sell the car, or steal.
 //! - **Animals** keep their own hours. Prey and hunters need the same water,
 //!   remember where it was dangerous, and move their visits.
+//! - **The market** ([`market`]): food is grown, caught and eaten, and prices and wages
+//!   move with how much of it and how many hands there are.
 //! - **Small life** ([`nature`]) is counted by place: mice live on the grass and fish
 //!   in the water, salmon come up in autumn, and all of it can be used up.
 //! - **Drivers** ([`street`]) see, get distracted, get tired and drunk, and so crash.
@@ -33,6 +35,7 @@ pub mod driving;
 pub mod land;
 pub mod law;
 pub mod life;
+pub mod market;
 pub mod mind;
 pub mod minds;
 pub mod nature;

@@ -100,6 +100,18 @@ At `pace` 24 a game minute is 2.5 seconds of play, so spread the step over frame
 
 **The chronicle** (`story.rs`): every event names the event that caused it. A story is a chain walked back from its end, picked by weight, variety and how many people it touched.
 
+## The market
+
+`living::market` keeps a store of food for each town:
+
+- Farm hands fill it, most in spring and summer. Anglers sell what the kitchen does not need. Homes, diners and the soup line eat from it.
+- The price follows how many days of food are left, against what the season should have. So food is dear at the end of winter and cheap in summer.
+- When it is dear enough, traders bring some. `Market::open_road = false` cuts a town off, and it goes hungry.
+- Posts nobody takes pay more each week; crowded trades pay less.
+- When food gets dear it is an event. Whoever goes hungry then has it as a cause.
+
+`cargo run --release -p foreplay-eris --example market` prints a few years of it.
+
 ## Nature as an economy
 
 `living::nature` counts small life by place and lets everybody else live on it:
@@ -118,7 +130,8 @@ A year is 48 days (`nature::YEAR`). `cargo run --release -p foreplay-eris --exam
 - Mice and fish are numbers of a place, not beings. A game that shows them draws as many as `Place::small` says.
 - Seasons change growth, salmon and bears. Snow, floods, storms and fires are not in yet.
 
-- Food prices are fixed, and townspeople are told what food is. Drives, learning and moving prices come to the town next.
+- Townspeople are told what food is. Drives and learning come to the town next.
+- Only food has a store. Rent, cars, drinks and the mill's orders keep fixed prices.
 - `cast` has no bodies, animation or damage: the game keeps those. The sandbox game's enemies do not use it yet.
 - The town is a small economy tuned by hand. How it goes depends on the seed: some towns do well, some have a hard year.
 - Families, children, ageing and sleeping in cars are not in yet. People gossip, but nothing of what they say is written out.

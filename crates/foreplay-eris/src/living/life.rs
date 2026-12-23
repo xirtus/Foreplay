@@ -487,6 +487,16 @@ pub enum Trade {
 
 impl Trade {
     pub const COUNT: usize = 8;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Cook,
+        Self::Clerk,
+        Self::Mechanic,
+        Self::Hand,
+        Self::Mill,
+        Self::Barkeep,
+        Self::Nurse,
+        Self::Officer,
+    ];
 
     pub fn name(self) -> &'static str {
         [

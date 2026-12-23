@@ -22,6 +22,8 @@
 //!   moved and turned by the game, cross-faded, like how our people move today.
 //! * [`joints`]: how far human ankles, toes and knees go; [`body`] keeps every
 //!   driven person inside that, whatever asked for the pose.
+//! * [`riding`]: astride a motorcycle or bicycle, from where its seat, grips
+//!   and pedals are.
 //! * [`comfort`]: which poses are easy and which hurt, per joint, as data for
 //!   any skeleton; the rest of the body helps a hand or foot pulled too far.
 //! * [`instinct`]: a small network that fills in the body between hands, feet
@@ -45,6 +47,7 @@ pub mod instinct;
 pub mod joints;
 pub mod metrics;
 pub mod own;
+pub mod riding;
 pub mod runout;
 pub mod runtime;
 pub mod skeleton;

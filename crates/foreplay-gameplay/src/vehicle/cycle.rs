@@ -13,9 +13,10 @@
 use super::{SIM_DT, Vehicle, VehicleEvent, VehicleInput, shell};
 use crate::math::{G, approach, smoothstep};
 use crate::{ContactPatch, WorldQuery};
-use bevy_math::{Quat, Vec2, Vec3};
-use foreplay_crumple::cycles::{Cycle, Fit, Stand};
+use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use foreplay_crumple::cycles::{Cycle, Fit, Goes, Stand};
 use foreplay_crumple::live::Pattern;
+use foreplay_motion::riding::Perch;
 use foreplay_physics::bmx::{BmxInput, BmxRig, BmxSurface, BmxWorld, TwoWheelFrame};
 
 /// The one in the saddle, kg.
@@ -36,6 +37,8 @@ pub struct Ride {
     rig: BmxRig,
     /// Place and speed the solver last gave the car: what differs now was done by others.
     gave: (Vec3, Vec3),
+    /// Which way the left grip points outwards on the drawing.
+    outward: Vec3,
     /// The rig's origin above the road, and its place along the bike, on the drawing.
     origin: Vec3,
     /// No longer on its wheels.
@@ -77,12 +80,39 @@ pub struct Saddle {
     pub out_of_saddle: f32,
     /// 0 easy to 1 folded up, to soak up a bump or load a jump.
     pub crouch: f32,
+    /// Chest down behind low bars at speed, 0..1.
+    pub tuck: f32,
+    /// How far the eyes go into the bend beside straight ahead (rad, right positive).
+    pub look: f32,
     /// How much each foot has left its peg for the ground.
     pub on_ground: [f32; 2],
     /// Lean and steering (rad, right positive), and speed (m/s).
     pub lean: f32,
     pub steer: f32,
     pub speed: f32,
+}
+
+impl Saddle {
+    /// For the riding pose: with the ground beside the bike ([`Vehicle::footholds`]) and the
+    /// thickness of the soles worn (m).
+    #[must_use]
+    pub fn perch(&self, ground: [Vec3; 2], sole: f32) -> Perch {
+        Perch {
+            seat: self.seat,
+            grips: self.grips,
+            outward: self.outward,
+            feet: self.feet,
+            toes_down: self.toes_down,
+            ground,
+            on_ground: self.on_ground,
+            standing: self.out_of_saddle,
+            crouch: self.crouch,
+            tuck: self.tuck,
+            lean: self.lean,
+            look: self.look,
+            sole,
+        }
+    }
 }
 
 /// The world as two narrow tyres meet it.
@@ -361,6 +391,19 @@ impl Ride {
     }
 }
 
+/// Which way the left grip points outwards. Bars without rubber grips are drop bars, held where
+/// they run back.
+fn outward(p: &Pattern) -> Vec3 {
+    let Some(grip) = p.parts.iter().find(|x| x.name.starts_with("bar grip left")) else { return Vec3::new(0.12, -0.25, -1.0).normalize() };
+    let all = &p.skin.points[grip.points.start as usize..grip.points.end as usize];
+    let (lo, hi) = all.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v.x), hi.max(v.x)));
+    let end = |inside: &dyn Fn(f32) -> bool| {
+        let near: Vec<Vec3> = all.iter().copied().filter(|v| inside((v.x - lo) / (hi - lo))).collect();
+        near.iter().sum::<Vec3>() / near.len().max(1) as f32
+    };
+    (end(&|t| t > 0.8) - end(&|t| t < 0.2)).normalize_or(Vec3::X)
+}
+
 impl Vehicle {
     /// Put this two-wheeler on its own solver.
     pub(super) fn make_cycle(&mut self, bike: &'static Cycle, p: &Pattern, world: &dyn WorldQuery) {
@@ -375,6 +418,7 @@ impl Vehicle {
             bike,
             rig: self.stood_up(frame, world),
             gave: (self.pos, self.vel),
+            outward: outward(p),
             origin,
             down: false,
             pull: 0.0,
@@ -590,6 +634,9 @@ impl Vehicle {
             // whoever gets on picks it up first
             r.rig = self.stood_up(r.rig.frame, world);
             (r.down, r.pull, r.loose, r.still, r.parked) = (false, 0.0, 0.0, 0.0, 1.0);
+            // nothing from before the fall counts as a knock
+            (self.vel, self.ang) = (Vec3::ZERO, Vec3::ZERO);
+            r.gave = (self.pos, self.vel);
         }
         // pushes and knocks from other cars and blasts
         r.rig.position += self.pos - r.gave.0;
@@ -731,6 +778,56 @@ impl Vehicle {
         }
     }
 
+    /// Where the parts that go with `what` are, from where they are drawn: both in the frame of the
+    /// vehicle. Everything stays put on four wheels.
+    #[must_use]
+    pub fn part_place(&self, what: Goes) -> Mat4 {
+        /// From the hinge of a swinging arm to the axle, m.
+        const ARM: f32 = 0.52;
+        let Some(r) = self.ride.as_deref() else { return Mat4::IDENTITY };
+        let f = &r.bike.fit;
+        let about = |at: Vec3, q: Quat| Mat4::from_translation(at) * Mat4::from_quat(q) * Mat4::from_translation(-at);
+        let (head, steer) = r.fork();
+        let stroke = r.stroke();
+        let up = Mat4::from_translation(f.up.normalize() * stroke[0]);
+        let round = |k: usize| about(self.wheels[k].hub_rest.with_x(0.0), Quat::from_rotation_x(self.wheels[k].spin));
+        let axle = self.wheels[2].hub_rest;
+        let arm = about(axle.with_x(0.0) + Vec3::Z * ARM, Quat::from_rotation_x((stroke[1] / ARM).clamp(-0.5, 0.5).asin()));
+        let crank = |level: Option<f32>| {
+            f.cranks.map_or(Mat4::IDENTITY, |(axle, long)| {
+                let (axle, q) = (axle - r.origin, Quat::from_rotation_x(r.crank));
+                level.map_or_else(|| about(axle, q), |way| {
+                    let out = Vec3::Z * (way * long);
+                    Mat4::from_translation(q * out - out)
+                })
+            })
+        };
+        match what {
+            Goes::Frame => Mat4::IDENTITY,
+            Goes::Bars => about(head, steer),
+            Goes::FrontWheel => about(head, steer) * up,
+            Goes::FrontSpin => about(head, steer) * up * round(0),
+            Goes::RearWheel => arm,
+            Goes::RearSpin => arm * round(2),
+            Goes::Cranks => crank(None),
+            Goes::PedalLeft => crank(Some(1.0)),
+            Goes::PedalRight => crank(Some(-1.0)),
+        }
+    }
+
+    /// Where a foot put down beside the bike finds the ground, left and right, in the frame of the
+    /// vehicle.
+    #[must_use]
+    pub fn footholds(&self, world: &dyn WorldQuery) -> Option<[Vec3; 2]> {
+        let r = self.ride.as_deref()?;
+        let seat = r.bike.fit.seat - r.origin;
+        Some([1.0, -1.0].map(|way| {
+            let mut at = self.pos + self.rot * Vec3::new(way * 0.30, seat.y, seat.z + 0.16);
+            at.y = world.ground_below(at);
+            self.rot.inverse() * (at - self.pos)
+        }))
+    }
+
     /// Where the rider sits, holds on and puts the feet; none on four wheels or when it is down.
     #[must_use]
     pub fn saddle(&self) -> Option<Saddle> {
@@ -739,7 +836,7 @@ impl Vehicle {
         let (head, turn) = r.fork();
         let both = |p: Vec3| [p, Vec3::new(-p.x, p.y, p.z)];
         let grips = both(f.grip - r.origin).map(|p| head + turn * (p - head));
-        let outward = [turn * Vec3::X, turn * Vec3::NEG_X];
+        let outward = both(r.outward).map(|way| turn * way);
         let mut feet = both(f.peg - r.origin);
         let mut toes_down = [0.0; 2];
         if let Some((axle, long)) = f.cranks {
@@ -754,8 +851,12 @@ impl Vehicle {
         // the left foot goes down first; with a low seat both reach
         let both_reach = f.seat.y < 0.82;
         let on_ground = [smoothstep(0.0, 1.0, r.foot_down), if both_reach { smoothstep(0.2, 1.0, r.foot_down) } else { 0.0 }];
+        // bars near the height of the seat are there to lie down behind
+        let low = smoothstep(0.20, 0.05, f.grip.y - f.seat.y);
         Some(Saddle {
             seat: f.seat - r.origin,
+            tuck: low * smoothstep(0.25, 0.75, r.rig.speed() / self.spec.top_speed_mps.max(1.0)),
+            look: 0.45 * r.lean() + 0.5 * r.rig.steer,
             grips,
             outward,
             feet,
