@@ -99,7 +99,7 @@ impl Cut {
         }
         // under the roof: one lining from screen to rear window, down over the pillars
         let lining = roof.keep(|p| { let q = r(p); (c.belt + 0.02 - q.z).max(q.x - c.quarter[2][0] - 0.05) });
-        b.rides("headlining", lining.map(|p| f.tuck(p, 0.072)).both().flipped(), Finish::Lining, 3.0, "roof");
+        b.rides("headlining", lining.map(|p| f.tuck(p, 0.045)).both().flipped(), Finish::Lining, 3.0, "roof");
         b.stage = 9;
         let (lid, boot) = (zone(self.hood), zone(self.boot));
         for (n, m, z, kg, cross) in [("hood", lid, self.hood, 20.0, 0.62f32), ("boot lid", boot, self.boot, 11.0, 0.5)] {

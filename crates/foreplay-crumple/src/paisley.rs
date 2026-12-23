@@ -284,7 +284,7 @@ fn wheels(b: &mut Bench) {
 fn cabin_parts(b: &mut Bench, k: &Cut) {
     let axis = Vec3::new(0.0, 0.36, -0.93).normalize();
     k.furnish(b, &Cabin {
-        seat: [2.220, 0.365, 0.430],
+        seat: [2.220, 0.365, 0.378],
         bucket: Bucket { front: Vec3::ZERO, wide: 0.258, tall: 0.500, lean: 0.215, sewn: Sewn::Across, rest: Rest::Whole, hug: 0.034, kg: 15.0 },
         back: [2.960, 0.440],
         dash: &[[1.700, 0.880], [1.800, 0.905], [1.900, 0.912], [1.955, 0.902], [1.972, 0.882], [1.955, 0.862], [1.925, 0.850], [1.905, 0.750], [1.905, 0.730], [1.935, 0.705], [1.930, 0.660], [1.870, 0.610], [1.780, 0.580]],

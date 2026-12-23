@@ -85,7 +85,7 @@ fn bow(y: f32) -> f32 { 0.150 * (y / 0.86).abs().powf(1.4) + 0.055 * ease(0.58, 
 fn front(q: Vec3) -> f32 {
     if q.x > 0.6 { return 1.0; }
     // lamp surrounds and mouth, up to the hood's lip; the valance under the bumper goes further back
-    let up = (q.x - 0.200 - bow(q.y) * 0.8).max(q.z - 0.772 - 0.10 * ease(0.655, 0.680, q.y));
+    let up = (q.x - 0.200 - bow(q.y) * 0.8).max(q.z - 0.872).max(-lid(q));
     up.max(0.520 - q.z).min((q.x - 0.300 - bow(q.y)).max(q.z - 0.520))
 }
 fn stern(q: Vec3) -> f32 {
@@ -94,8 +94,10 @@ fn stern(q: Vec3) -> f32 {
 }
 fn hood(q: Vec3) -> f32 {
     if q.z < 0.70 || q.x > 1.8 { return 1.0; }
-    (q.x - 1.415 - 0.105 * (q.y / 0.70).powi(2)).max(q.y - 0.655 - 0.020 * q.x).max(0.7735 - q.z)
+    (q.x - 1.415 - 0.105 * (q.y / 0.70).powi(2)).max(lid(q))
 }
+/// Between the hood's sides and above its lip.
+fn lid(q: Vec3) -> f32 { (q.y - 0.655 - 0.020 * q.x).max(0.7735 - q.z) }
 fn scuttle(q: Vec3) -> f32 {
     if q.z < 0.60 || q.x > 2.0 { return 1.0; }
     (1.415 + 0.105 * (q.y / 0.70).powi(2) - q.x).max(q.y - 0.686).max(q.x - 1.72)
@@ -152,7 +154,7 @@ fn cut() -> Cut {
 
 const LAMP: [f32; 2] = [0.686, 0.655];
 
-fn face(b: &mut Bench, k: &Cut, nose: &Mesh, all: &Mesh) {
+fn face(b: &mut Bench, nose: &Mesh) {
     let steel = mild();
     let mouth = |p: Vec3| { let q = r(p); poly(q.y, q.z + 0.020 * ease(0.44, 0.0, q.y) * ease(0.70, 0.58, q.z), &[[-0.1, 0.574], [0.430, 0.574], [0.492, 0.738], [-0.1, 0.738]], 0.026) };
     let eye = |p: Vec3| { let q = r(p); Vec2::new(q.y - LAMP[0], q.z - LAMP[1]).length() - 0.094 };
@@ -322,7 +324,7 @@ fn wheels(b: &mut Bench) {
 fn cabin_parts(b: &mut Bench, k: &Cut) {
     let axis = Vec3::new(0.0, 0.40, -0.92).normalize();
     k.furnish(b, &Cabin {
-        seat: [2.060, 0.345, 0.470],
+        seat: [2.060, 0.345, 0.415],
         bucket: Bucket { front: Vec3::ZERO, wide: 0.250, tall: 0.500, lean: 0.170, sewn: Sewn::Along, rest: Rest::None, hug: 0.022, kg: 14.0 },
         back: [2.760, 0.480],
         dash: &[[1.600, 0.890], [1.680, 0.912], [1.780, 0.918], [1.835, 0.910], [1.852, 0.892], [1.838, 0.874], [1.808, 0.862], [1.800, 0.790], [1.805, 0.758], [1.835, 0.742], [1.838, 0.715], [1.790, 0.670], [1.700, 0.640]],
@@ -370,7 +372,7 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     k.coupe.works(&mut b, 0.060, 0.88, |n, f| match n { "engine block" | "cylinder head left" | "cylinder head right" | "inlet manifold" => Finish::Black, "rocker cover left" | "rocker cover right" | "air cleaner" => Finish::Second, _ => f }, false);
     wheels(&mut b);
     let s = k.dress(&mut b);
-    face(&mut b, &k, &s.nose, &s.all);
+    face(&mut b, &s.nose);
     stern_parts(&mut b, &k, &s.tail, &s.all);
     trim(&mut b, &k);
     cabin_parts(&mut b, &k);

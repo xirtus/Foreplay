@@ -14,7 +14,7 @@ use crate::mesh::{mat, Mesh, Paint};
 use crate::noise::smoothstep;
 use crate::render::View;
 use crate::scene::Scene;
-use bevy_math::{Mat4, Vec2, Vec3};
+use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use super::causal::{CausalFields, ImpulseKind};
 use super::combat::weapons::WeaponKind;
 use super::combat::Combat;
@@ -780,7 +780,7 @@ impl IslandGame {
     fn seat(&self, i: usize) -> (Vec3, f32) {
         let car = &self.garage.cars[i];
         let fwd = car.rot * Vec3::Z;
-        let hip = car.seat_eye() - car.rot * Vec3::new(0.0, 0.72, 0.0);
+        let hip = car.cockpit().map_or_else(|| car.seat_eye() - car.rot * Vec3::new(0.0, 0.72, 0.0), |c| car.pos + car.rot * c.hip);
         (hip, fwd.x.atan2(fwd.z))
     }
 
@@ -1030,6 +1030,10 @@ impl IslandGame {
             anim.yaw = yaw;
             anim.velocity = self.garage.cars[i].vel;
         }
+        self.hero.set_seat(self.driving.and_then(|i| {
+            let car = &self.garage.cars[i];
+            car.cockpit().map(|c| (*c, Quat::from_rotation_y(-self.seat(i).1) * car.rot))
+        }));
         self.wake_timer -= DT;
         if matches!(anim.mode, AvatarMode::Wingsuit) && self.wake_timer <= 0.0 {
             self.wake_timer = 0.08;

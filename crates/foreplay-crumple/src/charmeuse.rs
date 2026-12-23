@@ -405,16 +405,16 @@ fn inside(b: &mut Bench) {
     b.stage = 5;
     let m = chassis();
     let tan = Finish::Leather;
-    bucket(b, &Bucket { front: c(1.830, 0.345, 0.300), wide: 0.240, tall: 0.500, lean: 0.235, sewn: Sewn::Quilt, rest: Rest::Whole, hug: 0.060, kg: 9.0 }, 0.140);
+    bucket(b, &Bucket { front: c(1.830, 0.345, 0.250), wide: 0.240, tall: 0.500, lean: 0.235, sewn: Sewn::Quilt, rest: Rest::Whole, hug: 0.060, kg: 9.0 }, 0.140);
     for x in [1.92, 2.18] {
         for y in [0.22, 0.48] { b.bolt("seat shell ~", "floor tub", c(x, y, 0.155), 8.0); }
     }
     // four belts to one buckle over each quilted seat
-    let lap = c(2.110, 0.345, 0.345);
+    let lap = c(2.110, 0.345, 0.295);
     let mut strap = Mesh::default();
     let mut belt = |l: &[Vec3]| strap.add(&Mesh::sweep(&path(l, 0.012), &crate::kit::ellipse(0.024, 0.0016, 16), true, false, |_| Vec3::X, |_| 1.0)).points.len();
     for s in [-1.0f32, 1.0] {
-        belt(&[lap + Vec3::new(0.012 * s, 0.022, 0.0), c(2.235, 0.345 + 0.070 * s, 0.500), c(2.345, 0.345 + 0.085 * s, 0.720), c(2.440, 0.345 + 0.080 * s, 0.790)]);
+        belt(&[lap + Vec3::new(0.012 * s, 0.022, 0.0), c(2.235, 0.345 + 0.070 * s, 0.450), c(2.345, 0.345 + 0.085 * s, 0.670), c(2.440, 0.345 + 0.080 * s, 0.740)]);
     }
     b.rides("harness ~", strap, Finish::Black, 0.8, "seat ~");
     b.rides("harness buckle ~", turned(lap + Vec3::Y * 0.020, Vec3::new(0.0, 0.9, 0.44), &[[0.0, 0.030], [0.012, 0.028], [0.014, 0.0]], 40), Finish::Copper, 0.2, "seat ~");
