@@ -25,7 +25,7 @@ pub struct Decor {
 
 pub const DINING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.300, 0.020, 0.022), carpet: finish(Kind::Carpet, 0.170, 0.016, 0.014), sky: finish(Kind::Fresco, 0.52, 0.62, 0.72) };
 pub const SLEEPING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.032, 0.120, 0.068), carpet: finish(Kind::Carpet, 0.034, 0.100, 0.060), sky: finish(Kind::Fresco, 0.76, 0.69, 0.55) };
-pub const SALOON: Decor = Decor { wood: of::ROSEWOOD, upper: finish(Kind::Damask, 0.055, 0.100, 0.220), lower: of::MARQUETRY, drapes: finish(Kind::Velvet, 0.034, 0.068, 0.200), carpet: finish(Kind::Carpet, 0.036, 0.060, 0.160), sky: finish(Kind::Fresco, 0.50, 0.62, 0.74) };
+pub const SALOON: Decor = Decor { wood: of::ROSEWOOD, upper: finish(Kind::Damask, 0.095, 0.180, 0.340), lower: of::MARQUETRY, drapes: finish(Kind::Velvet, 0.065, 0.135, 0.330), carpet: finish(Kind::Carpet, 0.036, 0.060, 0.160), sky: finish(Kind::Fresco, 0.50, 0.62, 0.74) };
 pub const SMOKING: Decor = Decor { wood: of::MAHOGANY, upper: CORDOVAN, lower: of::BURR, drapes: CRIMSON, carpet: finish(Kind::Carpet, 0.190, 0.030, 0.018), sky: finish(Kind::Fresco, 0.66, 0.57, 0.42) };
 
 /// Top of the wall panelling, where the cove begins.
