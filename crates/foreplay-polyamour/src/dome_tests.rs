@@ -5,6 +5,7 @@ use crate::building_model::{BuildingModel, Stuff};
 use crate::classical::Order;
 use crate::classical_column::ColumnSpec;
 use crate::dome_kit::*;
+use crate::dome_landmarks::*;
 use crate::roman_arch::{Coffer, volume6};
 use bevy_math::DVec3;
 
@@ -53,7 +54,7 @@ fn dome_shells_stand_in_every_cover_and_shape() {
     let ribs = RibSpec { count: 8, width: [0.8, 0.4], height: 0.3, rolled: false, stuff: Stuff::Marble };
     let luc = Lucarne { t: 0.3, count: 8, shift: 0.5, width: 0.9, height: 1.4, head: Opening::Arched, stuff: Stuff::Marble };
     for r in [1.2, 6.0, 26.0] {
-        for p in [DomeProfile::Round { rise: 1.0 }, DomeProfile::Pointed { arc: 0.8 }, DomeProfile::Bulb { swell: 0.15, rise: 1.7 }] {
+        for p in [DomeProfile::Round { rise: 1.0 }, DomeProfile::Pointed { arc: 0.8 }, DomeProfile::Bulb { swell: 0.15, rise: 1.7 }, DomeProfile::Cone { rise: 1.2 }] {
             for c in [Cover::Lead, Cover::Copper, Cover::Tiles, Cover::CastIron, Cover::Stone(Stuff::Limestone)] {
                 for form in [DomeForm::round(r, p), DomeForm::octagon(r, p)] {
                     let s = ShellSpec { ribs: Some(ribs), lucarnes: vec![luc], ..ShellSpec::new(form.with_eye(r * 0.15), c) };
@@ -115,4 +116,78 @@ fn dome_drum_ring_and_lantern_stack_up() {
     }
     assert_eq!(again, once);
     println!("drum, ring, lantern: {} pieces", m.pieces.len());
+}
+
+#[test]
+fn st_pauls_has_the_published_size() {
+    let t = std::time::Instant::now();
+    let s = StPaulsSpec::default();
+    let m = st_pauls(&s).unwrap();
+    println!("st_pauls: {} pieces, {} shapes, {} triangles, {:.2} s", m.pieces.len(), m.shapes.len(), m.triangles(0), t.elapsed().as_secs_f64());
+    sound(&m, "st_pauls");
+    assert!(m.pieces.len() < 50_000);
+    let (lo, hi) = m.bounds().unwrap();
+    // 365 ft to the top of the cross (Wikipedia, St Paul's Cathedral)
+    assert!(near(hi.y, 111.25, 0.02), "{}", hi.y);
+    assert!(lo.y > -0.1, "{}", lo.y);
+    // west towers 221 ft ("London and its Environs", 1927): highest gilt or stone piece over a tower
+    let over = |f: &dyn Fn(DVec3) -> bool| m.boxes().iter().filter(|b| f(b.center)).map(|b| b.center.y + b.half.y).fold(0.0, f64::max);
+    let tower = over(&|c| c.x.abs() > 15.0 && c.z > s.west() - 14.0);
+    assert!(near(tower, 67.36, 0.02), "{tower}");
+    // lead dome 112 ft across (Thornbury): widest lead over the attic
+    let lead = m.boxes().iter().filter(|b| b.stuff == Stuff::Lead && b.center.y > s.stone_gallery + 5.0 && b.center.y < s.golden_gallery && b.center.z < 40.0).map(|b| b.center.x + b.axes.iter().zip(b.half.to_array()).map(|(a, h)| a.x.abs() * h).sum::<f64>()).fold(0.0, f64::max);
+    assert!(near(lead * 2.0, 34.14, 0.03), "{}", lead * 2.0);
+    // walls: 246 ft across the transepts, 180 ft along the west front, 518 ft long, to the wall faces
+    let pave = |f: &dyn Fn(&DVec3) -> f64, on: &dyn Fn(DVec3) -> bool| m.boxes().iter().filter(|b| b.stuff == Stuff::Limestone && b.half.y < 0.7 && on(b.center)).map(|b| f(&b.center) + b.axes.iter().zip(b.half.to_array()).map(|(a, h)| f(a).abs() * h).sum::<f64>()).fold(0.0, f64::max);
+    let high = |c: DVec3| c.y > 21.0 && c.y < 27.0;
+    let x = pave(&|v| v.x, &|c| high(c) && c.z.abs() < 10.0);
+    assert!(near(x * 2.0, 74.98, 0.03), "{}", x * 2.0);
+    let x = pave(&|v| v.x, &|c| high(c) && c.z > s.west() - 10.0);
+    assert!(near(x * 2.0, 54.86, 0.03), "{}", x * 2.0);
+    let z = pave(&|v| v.z, &|c| high(c) && c.x.abs() > 16.0) + pave(&|v| -v.z, &|c| high(c) && c.x.abs() < 6.0);
+    assert!(near(z, 158.0, 0.02), "{z}");
+}
+
+#[test]
+fn berlin_and_florence_have_the_published_height() {
+    let t = std::time::Instant::now();
+    let m = berlin_cathedral(&BerlinSpec::default()).unwrap();
+    println!("berlin: {} pieces, {} shapes, {} triangles, {:.2} s", m.pieces.len(), m.shapes.len(), m.triangles(0), t.elapsed().as_secs_f64());
+    sound(&m, "berlin");
+    // 98 m since the rebuilding (de.wikipedia.org, Berliner Dom)
+    let (_, hi) = m.bounds().unwrap();
+    assert!(near(hi.y, 98.0, 0.02), "{}", hi.y);
+    let t = std::time::Instant::now();
+    let m = florence_dome(&FlorenceSpec::default()).unwrap();
+    println!("florence: {} pieces, {} shapes, {} triangles, {:.2} s", m.pieces.len(), m.shapes.len(), m.triangles(0), t.elapsed().as_secs_f64());
+    sound(&m, "florence");
+    // 114.5 m high, 153 m long (Wikipedia, Florence Cathedral)
+    let (lo, hi) = m.bounds().unwrap();
+    assert!(near(hi.y, 114.5, 0.02), "{}", hi.y);
+    assert!(near(hi.z - lo.z, 153.0, 0.04), "{}", hi.z - lo.z);
+}
+
+#[test]
+fn great_domes_can_change_size() {
+    for k in [0.6, 1.4] {
+        let d = StPaulsSpec::default();
+        let s = StPaulsSpec { length: d.length * k, nave: d.nave * k, transepts: d.transepts * k, west_front: d.west_front * k, towers: d.towers * k, parapet: d.parapet * k, dome_diameter: d.dome_diameter * k, stone_gallery: d.stone_gallery * k, golden_gallery: d.golden_gallery * k, height: d.height * k, ..d };
+        let m = st_pauls(&s).unwrap();
+        sound(&m, "st_pauls resized");
+        assert!(near(m.bounds().unwrap().1.y, s.height, 0.02));
+        let b = BerlinSpec::default();
+        let b = BerlinSpec { length: b.length * k, width: b.width * k, height: b.height * k, dome_diameter: b.dome_diameter * k, cross: b.cross * k, cornice: b.cornice * k, bay: b.bay };
+        sound(&berlin_cathedral(&b).unwrap(), "berlin resized");
+        let f = FlorenceSpec::default();
+        let f = FlorenceSpec { length: f.length * k, nave: f.nave * k, crossing: f.crossing * k, height: f.height * k, dome_width: f.dome_width * k, springing: f.springing * k, lantern: f.lantern * k };
+        sound(&florence_dome(&f).unwrap(), "florence resized");
+    }
+    for length in [60.0, 95.0, 210.0] {
+        let _ = st_pauls(&StPaulsSpec { length, ..Default::default() }).map(|m| sound(&m, "length"));
+    }
+    assert!(st_pauls(&StPaulsSpec { height: f64::NAN, ..Default::default() }).is_err());
+    assert!(berlin_cathedral(&BerlinSpec { dome_diameter: 90.0, ..Default::default() }).is_err());
+    assert!(florence_dome(&FlorenceSpec { lantern: 80.0, ..Default::default() }).is_err());
+    assert_eq!(florence_dome(&FlorenceSpec::default()).unwrap(), florence_dome(&FlorenceSpec::default()).unwrap());
+    assert_eq!(berlin_cathedral(&BerlinSpec::default()).unwrap(), berlin_cathedral(&BerlinSpec::default()).unwrap());
 }

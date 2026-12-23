@@ -46,6 +46,8 @@ pub enum DomeProfile {
     Pointed { arc: f64 },
     /// Onion: `swell` is how far the belly stands out over the springing, `rise` the height.
     Bulb { swell: f64, rise: f64 },
+    /// Straight sides.
+    Cone { rise: f64 },
 }
 
 impl DomeProfile {
@@ -62,6 +64,7 @@ impl DomeProfile {
                 let (s, c) = (full * t).sin_cos();
                 v2((r * c - (r - 1.0)).max(0.0), r * s)
             }
+            Self::Cone { rise } => v2(1.0 - t, rise * t),
             Self::Bulb { swell, rise } => {
                 let k = [
                     (1.0, 0.0),
@@ -128,7 +131,7 @@ impl DomeForm {
         Self { eye, ..self }
     }
     fn cut(&self) -> f64 {
-        let (mut a, mut b) = (0.35, 1.0);
+        let (mut a, mut b) = (0.25, 1.0);
         let e = self.eye / self.radius.max(1e-6);
         if e <= 0.0 || self.profile.at(a).x < e {
             return 1.0;
@@ -550,7 +553,7 @@ pub fn shell(m: &mut BuildingModel, mid: DVec3, s: &ShellSpec) -> f64 {
                 let rows = (len / 0.42).round().max(1.0);
                 for i in 0..rows as usize {
                     let a = t0 + dt * i as f64 / rows;
-                    p.extend([v2(a, 0.0), v2(a, 0.055), v2(a + dt / rows, 0.0)]);
+                    p.extend([v2(a, 0.0), v2(a, 0.035), v2(a + dt / rows, 0.0)]);
                 }
             }
             Cover::CastIron => {
@@ -1206,6 +1209,7 @@ pub fn lantern(m: &mut BuildingModel, at: DVec3, s: &LanternSpec) -> f64 {
     let form = DomeForm::round(attic * 1.02, match s.cap {
         DomeProfile::Round { .. } => DomeProfile::Round { rise: cap / (attic * 1.02) },
         DomeProfile::Bulb { swell, .. } => DomeProfile::Bulb { swell, rise: cap / (attic * 1.02) },
+        DomeProfile::Cone { .. } => DomeProfile::Cone { rise: cap / (attic * 1.02) },
         p => p,
     });
     let form = form.with_eye(attic * 0.10);
