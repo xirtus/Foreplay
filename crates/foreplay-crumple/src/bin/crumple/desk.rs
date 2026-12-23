@@ -35,10 +35,10 @@ impl Args {
     }
 }
 
-pub fn sky(file: &str, turn: f32) -> Result<Sky, Box<dyn Error>> {
+pub fn sky(file: &str, turn: f32, gain: f32) -> Result<Sky, Box<dyn Error>> {
     let img = image::open(file)?.into_rgb32f();
     let (w, h) = (img.width() as usize, img.height() as usize);
-    Ok(Sky::new(w, h, img.pixels().map(|p| Vec3::from(p.0)).collect(), turn, 1.0))
+    Ok(Sky::new(w, h, img.pixels().map(|p| Vec3::from(p.0)).collect(), turn, gain))
 }
 
 pub fn picture(scene: &Scene, sky: &Sky, cam: &Camera, size: (usize, usize), samples: u32, out: &Path) -> Result<(), Box<dyn Error>> {

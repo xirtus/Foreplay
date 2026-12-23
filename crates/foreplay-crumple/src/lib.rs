@@ -5,6 +5,7 @@
 
 pub mod coarse;
 pub mod deck;
+pub mod heavy;
 pub mod kit;
 pub mod lab;
 pub mod live;
@@ -43,4 +44,15 @@ garage! {
     lame
     tulle
     moire
+    worsted
+    nankeen
+    hopsack
+    flannel
+    muslin
 }
+
+/// One vehicle with its gear part way out: `k` = 0 stowed, 1 at work.
+pub type Pose = fn(f32) -> (Vec<kit::Piece>, Vec<rig::Fix>);
+
+/// Vehicles with gear that moves, by name.
+pub const GEAR: &[(&str, Pose)] = &[("nankeen", nankeen::build), ("hopsack", hopsack::build), ("flannel", flannel::build), ("muslin", muslin::build)];

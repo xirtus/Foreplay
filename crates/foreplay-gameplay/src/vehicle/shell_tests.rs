@@ -193,3 +193,27 @@ fn a_heavy_car_at_town_speed_wrecks_a_light_one_but_leaves_it_a_car() {
     let loose: usize = [&a, &b].iter().filter_map(|v| v.shell()).map(|s| s.scraps.len()).sum();
     assert!(loose < 8, "{loose} pieces on the road");
 }
+
+#[test]
+fn a_fire_engine_wrecks_a_light_car_and_shoves_it_along() {
+    let w = TestWorld::flat();
+    let of = |n: &str| Arc::new(Pattern::new(CARS.iter().find(|c| c.name == n).expect("built")));
+    let mut a = Vehicle::from_parts(of("flannel"), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
+    let reach = a.spec.half_extents[2] + 1.2;
+    let mut b = Vehicle::from_parts(of("sateen"), Vec3::new(reach, 0.0, 0.0), 0.0, &w);
+    a.vel = a.forward() * 10.0;
+    let (mut most, mut before) = (0.0f32, 0.0);
+    for n in 0..120 {
+        a.step_120hz(&VehicleInput::default(), &w);
+        b.step_120hz(&VehicleInput::default(), &w);
+        collide_cars(&mut a, &mut b);
+        most = most.max(b.vel.length());
+        before = if n == 119 { a.vel.x } else { before };
+    }
+    say(&a, "a");
+    say(&b, "b");
+    assert!(before > 5.0, "eleven tonnes hardly slow: {before:.1} m/s");
+    assert!((5.0..15.0).contains(&most), "the light one is pushed, not shot away: {most:.1} m/s");
+    assert!(b.pos.x > a.pos.x + 2.0, "and is ahead, not driven through");
+    assert!(b.damage.zones[3].max(b.damage.zones[7]) > 0.2, "{:?}", b.damage.zones);
+}
