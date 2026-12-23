@@ -816,6 +816,13 @@ impl Person {
             scan_expression: [0.0; SCAN_EXPRESSIONS],
             seam: seam_split(basis),
         };
+        // The reference vulva sits in a slightly recessed anterior crotch
+        // block. Recess the skin, then regrow the registered external layer
+        // from that skin so the default Person path lands the reference Y and
+        // Z anchors (docs/people/crotch-resurfacing-pass-2.md).
+        if person.resurface_crotch_front() > 0 {
+            person.rebuild_pelvic();
+        }
         // The reference skin blend puts 30-80% femur on the mons and labia.
         // The already-built layer rides those host triangles by per-triangle
         // frames, so a hip pose shears it apart. Pin the host vertices the
