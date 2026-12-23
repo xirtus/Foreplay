@@ -9,7 +9,8 @@
     "crates/foreplay-tryst",
     "crates/foreplay-showcase/src/tryst.rs",
     "crates/foreplay-showcase/src/tryst_floor.rs",
-    "crates/foreplay-showcase/src/settings.rs"
+    "crates/foreplay-showcase/src/settings.rs",
+    "crates/foreplay-showcase/src/cascade/wall.rs"
   ],
   "entry": [
     "Frame",
@@ -22,6 +23,7 @@
     "fernbank-island"
   ],
   "controls": {
+    "FALLS_DRY": "1 leaves the water out of Fernbank's falls, to look at the rock behind it",
     "P": "Fernbank's graphics settings: waterfall (Gemini's, clumps, long strands), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time",
     "--set": "the same from the command line, for example --set falls=clumps,spray=heavy,floor=full,bright-woods=on,corner-shade=off,fine-shadows=off",
     "FP_TRYST": "older switch, a list of iguazu (falls=clumps), tessera (floor=full, bright-woods=on), or all"

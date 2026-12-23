@@ -36,6 +36,9 @@ use crate::classical_column::stand_column;
 use crate::classical_run::{BalustradeSpec, PedimentSpec, Run, balustrade, pediment};
 use crate::fair_court_agriculture::drum;
 use crate::fair_court_kit::*;
+use crate::fair_frame::{Works, hang_staff};
+use crate::fair_manufactures_frame::inside;
+use crate::fair_pieces::seal;
 use crate::roman_arch::{Coffer, outward, vault_web};
 use bevy_math::{DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -116,8 +119,6 @@ fn arcade(s: &ManufacturesSpec, bay: f64, n: u32) -> BuildingModel {
     m.bears = true;
     let y0 = low + 2.3 * f;
     sash(m, v3(mid, y0, -0.45), 2.0 * r, spring + r - y0, [6, 7], 0.08, true);
-    m.block(v3(mid - r - 0.05, y0 - 0.4, -0.95), v3(mid + r + 0.05, spring + r + 0.02, -0.51), 0.0, Stuff::Dark);
-    m.block(v3(0.0, 0.0, -5.2), v3(bay, low + 0.2, -5.0), 0.0, Stuff::Dark);
     m.tint = tone::DEEP;
     m.block(v3(0.0, low - 0.35, -5.2), v3(bay, low + 0.05, -0.65), 0.0, STAFF);
     m.tint = tone::WALL;
@@ -181,7 +182,6 @@ fn great_gate(s: &ManufacturesSpec) -> BuildingModel {
         m.stand(c, v3(x, s2 + r2 + 1.6 * f, z + 0.1), 0.0);
         m.tint = tone::WALL;
         m.bears = true;
-        m.block(v3(x - r2 - 0.4, 0.0, z - 3.4), v3(x + r2 + 0.4, s2 + r2 + 0.4, z - 3.2), 0.0, Stuff::Dark);
         m.tint = tone::DEEP;
         for t in [-1.0f64, 1.0] {
             let a = x + t * r2;
@@ -209,7 +209,6 @@ fn great_gate(s: &ManufacturesSpec) -> BuildingModel {
     m.tint = tone::DEEP;
     arch_wall(m, [-r, r], [0.0, s.arch[1] + 0.3], zb, 0.4, 0.0, 34.0 * f, 11.0 * f, 1.4 * f, 15);
     sash(m, v3(0.0, 0.0, zb - 0.2), 22.0 * f, 45.0 * f, [6, 11], 0.10, true);
-    m.block(v3(-r, 0.0, zb - 1.0), v3(r, 46.0 * f, zb - 0.38), 0.0, Stuff::Dark);
     m.tint = tone::WALL;
     // columns on pedestals, entablature breaking out over each
     let col = staff_column(m, &Shaft { order: Order::Corinthian, d, height: beam - ped, filled: 0.0, flutes: 24 });
@@ -299,7 +298,6 @@ fn gate_corner(s: &ManufacturesSpec) -> BuildingModel {
     // inner ceiling and dark core seen through the arches
     m.tint = tone::DEEP;
     m.once(soft_box(v3(-z + 0.6, spring + r, -z + 0.6), v3(z - 0.6, spring + r + 0.4, z - 0.6), 0.0), STAFF);
-    m.once(soft_box(v3(-h * 0.40, 0.0, -h * 0.40), v3(h * 0.40, spring + r + 0.1, h * 0.40), 0.05), STAFF);
     m.tint = tone::WALL;
     for (x, zz) in [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
         let q = v3(x * (za - 3.4 * f), att - 0.06, zz * (za - 3.4 * f));
@@ -310,7 +308,7 @@ fn gate_corner(s: &ManufacturesSpec) -> BuildingModel {
 }
 
 /// Closed sheet between two rows of points with the same count, `t` thick downwards.
-fn sheet(a: &[DVec3], b: &[DVec3], t: f64) -> PieceMesh {
+pub(crate) fn sheet(a: &[DVec3], b: &[DVec3], t: f64) -> PieceMesh {
     let ring = |p: &DVec3, q: &DVec3| vec![*p, *q, *q - DVec3::Y * t, *p - DVec3::Y * t];
     let rows: Vec<Vec<DVec3>> = a.iter().zip(b).map(|(p, q)| ring(p, q)).collect();
     let mut m = skin(&rows, true);
@@ -356,21 +354,6 @@ pub fn manufactures_building(s: &ManufacturesSpec) -> Result<BuildingModel, Clas
     // half widths of the rings, measured from the front
     let g = s.width / 787.0;
     let ring = |d: f64, y: f64| [v3(-hx + d, y, hz - d), v3(hx - d, y, hz - d), v3(hx - d, y, -hz + d), v3(-hx + d, y, -hz + d)];
-    let slope = |m: &mut BuildingModel, a: (f64, f64), b: (f64, f64), size: f64, stuff: Stuff, tint: f32| {
-        let (p, q) = (ring(a.0, a.1), ring(b.0, b.1));
-        let t = m.tint;
-        m.tint = tint;
-        for i in 0..4 {
-            let j = (i + 1) % 4;
-            let l = p[i].distance(p[j]);
-            let n = (l / size).round().max(1.0) as usize;
-            for k in 0..n {
-                let (u0, u1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
-                m.once(sheet(&[p[i].lerp(p[j], u0), p[i].lerp(p[j], u1)], &[q[i].lerp(q[j], u0), q[i].lerp(q[j], u1)], 0.25), stuff);
-            }
-        }
-        m.tint = t;
-    };
     let wall = |m: &mut BuildingModel, d: f64, y0: f64, y1: f64, band: [f64; 2]| {
         // upright wall with a band of windows
         let p = ring(d, y0);
@@ -386,10 +369,9 @@ pub fn manufactures_building(s: &ManufacturesSpec) -> Result<BuildingModel, Clas
             let b = m.shape(soft_box(v3(-w * 0.5, band[1] - y0, -0.3), v3(w * 0.5, y1 - y0, 0.06), 0.01), STAFF);
             let c = m.shape(soft_box(v3(-0.9 * f, band[0] - y0, -0.3), v3(0.9 * f, band[1] - y0, 0.05), 0.01), STAFF);
             let v = m.shape(soft_box(v3(-w * 0.5, band[0] - y0, -0.16), v3(w * 0.5, band[1] - y0, -0.13), 0.0), Stuff::Glass);
-            let k = m.shape(soft_box(v3(-w * 0.5, band[0] - y0, -0.9), v3(w * 0.5, band[1] - y0, -0.7), 0.0), Stuff::Dark);
             for e in 0..n as usize {
                 let q = p[i] + u * w * (e as f64 + 0.5);
-                for s in [a, b, v, k] {
+                for s in [a, b, v] {
                     m.stand(s, q, yaw);
                 }
                 m.stand(c, q + u * w * 0.5, yaw);
@@ -399,50 +381,31 @@ pub fn manufactures_building(s: &ManufacturesSpec) -> Result<BuildingModel, Clas
     m.bears = true;
     let ft = |v: f64| v * g;
     let yy = |v: f64| v * f;
-    slope(&mut m, (ft(3.4), yy(51.0)), (ft(47.0), yy(56.0)), 15.0, Stuff::Slate, 0.0);
     wall(&mut m, ft(46.0), yy(54.0), yy(76.0), [yy(64.0), yy(72.0)]);
-    slope(&mut m, (ft(43.0), yy(75.0)), (ft(72.0), yy(90.0)), 15.0, Stuff::Slate, 1.0);
-    slope(&mut m, (ft(72.0), yy(90.0)), (ft(100.0), yy(98.0)), 15.0, Stuff::Slate, 0.0);
-    slope(&mut m, (ft(153.0), yy(80.0)), (ft(100.0), yy(98.0)), 15.0, Stuff::Slate, 0.0);
-    slope(&mut m, (ft(150.0), yy(80.0)), (ft(204.0), yy(84.0)), 15.0, Stuff::Slate, 0.0);
-    wall(&mut m, ft(203.0), yy(80.0), yy(108.0), [yy(92.0), yy(104.0)]);
-    // the great roof: an arch across, hipped at both ends
-    let (a, crown) = (ft(393.5 - 202.4), s.roof);
-    let base = yy(107.0);
-    let steps = 9;
-    let prof = |i: i32| {
-        let t = FRAC_PI_2 * 0.90 * f64::from(i) / f64::from(steps);
-        (ft(202.4) + a * (1.0 - t.cos()), base + (crown - base) * t.sin().powf(1.08) / (FRAC_PI_2 * 0.90).sin())
-    };
-    for i in 0..steps {
-        slope(&mut m, prof(i), prof(i + 1), 15.2, Stuff::Slate, if (5..7).contains(&i) { 1.0 } else { 0.0 });
+    wall(&mut m, ft(203.0), yy(80.0), yy(108.0), [yy(84.5), yy(104.0)]);
+    // ---- all that was plaster on a frame: here are the frame and the hall ----
+    hang_staff(&mut m);
+    inside(&mut m, s);
+    let mut w = Works::new(&mut m);
+    let hw = s.centre * 0.5;
+    let (z, g) = (7.0 * s.attic / 115.0, s.attic / 115.0);
+    for &(at, yaw) in &gates {
+        let (x, q) = (hw - 1.0, 25.4 * g);
+        w.cage(at, yaw, &[-x, -q, q, x], &[-10.7, z - 1.15], &[0.0, 44.0 * g, 80.0 * g, 98.0 * g, s.attic - 0.55], 0.36);
     }
-    // walk along the ridge with its lantern
-    let (de, ye) = prof(steps);
-    let (lx, lz) = ((hx - de + 1.0).max(3.0), hz - de + 1.0);
-    let n = (2.0 * lz / 7.6).round().max(2.0);
-    let w = 2.0 * lz / n;
-    let post = m.shape(soft_box(v3(-0.35, -0.6, -0.25), v3(0.35, 3.4 * f, 0.25), 0.01), STAFF);
-    let cap = m.shape(soft_box(v3(-lx - 0.6, 3.4 * f, -w * 0.5), v3(lx + 0.6, 4.6 * f, w * 0.5), 0.02), Stuff::Lead);
-    let pane = m.shape(soft_box(v3(-0.03, 0.2, -w * 0.5), v3(0.03, 3.4 * f, w * 0.5), 0.0), Stuff::Glass);
-    let core = m.shape(soft_box(v3(-lx * 0.7, -0.6, -w * 0.5), v3(lx * 0.7, 3.4 * f, w * 0.5), 0.0), Stuff::Dark);
-    for i in 0..n as usize {
-        let c = v3(0.0, ye, -lz + w * (i as f64 + 0.5));
-        m.stand(cap, c, 0.0);
-        m.stand(core, c, 0.0);
-        for e in [-1.0, 1.0] {
-            m.stand(pane, c + DVec3::X * e * lx, 0.0);
-            m.stand(post, c + v3(e * lx, 0.0, -w * 0.5), 0.0);
-        }
+    let q = 26.0 * s.corner / 60.0 - 0.95;
+    for (x, zz) in [(cx, cz), (-cx, cz), (cx, -cz), (-cx, -cz)] {
+        let e = s.corner / 60.0;
+        w.cage(v3(x, 0.0, zz), 0.0, &[-q, -14.4 * e, 14.4 * e, q], &[-q, -14.4 * e, 14.4 * e, q], &[0.0, 26.0 * e, 53.4 * e, 67.0 * e, 81.2 * e], 0.30);
     }
-    // floor and inner screen so that no arch looks through the house
-    m.tint = tone::QUAY;
-    let k = 12;
-    for i in 0..k {
-        let z = |i: i32| -hz - 1.6 + (2.0 * hz + 3.2) * f64::from(i) / f64::from(k);
-        m.once(soft_box(v3(-hx - 1.6, -0.4, z(i)), v3(hx + 1.6, 0.03, z(i + 1)), 0.0), STAFF);
+    m.bears = false;
+    let gallery = m.storeys.get(1).map_or(0.0, |s| s.elevation);
+    let high: Vec<bool> = m.boxes().iter().map(|b| b.center.y > gallery).collect();
+    for (p, h) in m.pieces.iter_mut().zip(high) {
+        p.storey = u16::from(h);
     }
     m.tint = tone::WALL;
+    seal(&mut m);
     Ok(m)
 }
 
@@ -891,7 +854,8 @@ mod tests {
         let s = ManufacturesSpec::default();
         let m = manufactures_building(&s).unwrap();
         println!("{} pieces, {} shapes, {} triangles", m.pieces.len(), m.shapes.len(), m.triangles(0));
-        assert!(m.pieces.len() <= 40_000);
+        assert!(m.pieces.len() <= crate::demolish::MOST);
+        crate::demolish::demolishable(&m).unwrap();
         let near = |a: f64, b: f64| (a / b - 1.0).abs() < 0.03;
         let (lo, hi) = m.bounds().unwrap();
         assert!(near((hi.x - lo.x) / FT, 787.0 + 30.0), "{}", (hi.x - lo.x) / FT);

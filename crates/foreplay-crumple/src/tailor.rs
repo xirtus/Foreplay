@@ -77,6 +77,16 @@ impl Form {
         self.meet(self.c(self.tail + 0.25, y, z), Vec3::Z, off)
     }
 
+    /// The skin seen from inside, looking out along `d`.
+    pub fn from(&self, o: Vec3, d: Vec3) -> Vec3 {
+        let (mut a, mut b) = (0.0, 3.0);
+        for _ in 0..24 {
+            let m = (a + b) * 0.5;
+            if self.far(o + d * m) < 0.0 { a = m } else { b = m }
+        }
+        o + d * a
+    }
+
     /// The nearest place at least `deep` under the skin.
     pub fn tuck(&self, mut p: Vec3, deep: f32) -> Vec3 {
         for _ in 0..60 {

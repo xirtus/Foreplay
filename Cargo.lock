@@ -1001,6 +1001,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "console_error_panic_hook"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a06aeb73f470f66dcdbf7223caeebb85984942f22f1adb2a088cf9668146bbbc"
+dependencies = [
+ "cfg-if",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "constant_time_eq"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1994,6 +2004,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-flame"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "console_error_panic_hook",
+ "foreplay-ground",
+ "foreplay-veil",
+ "image",
+ "pollster",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-flora"
 version = "1.1.0"
 dependencies = [
@@ -2383,6 +2410,7 @@ dependencies = [
  "foreplay-flora",
  "foreplay-terrain",
  "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=4de6153)",
  "rayon",
 ]
 
@@ -2494,6 +2522,7 @@ dependencies = [
  "foreplay-terrain",
  "foreplay-tessera-scatter",
  "foreplay-tryst",
+ "foreplay-wetness",
  "gltf",
  "image",
  "pollster",
@@ -2617,7 +2646,7 @@ dependencies = [
  "foreplay-quarry",
  "foreplay-terrain",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=2b7daa9)",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=4de6153)",
  "pollster",
  "serde_json",
  "wgpu",
@@ -2649,6 +2678,15 @@ dependencies = [
  "foreplay-iguazu",
  "foreplay-tessera-scatter",
  "naga",
+ "wgpu",
+]
+
+[[package]]
+name = "foreplay-veil"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
  "wgpu",
 ]
 
@@ -3615,7 +3653,7 @@ dependencies = [
 [[package]]
 name = "matsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=2b7daa9#2b7daa917df71b2879a85fb02d1967024017034f"
+source = "git+https://github.com/xirtus/Matsynth?rev=316e1f7cba4b2082f26c083a7bdd2e7c7ca0548f#316e1f7cba4b2082f26c083a7bdd2e7c7ca0548f"
 dependencies = [
  "image",
 ]
@@ -3623,7 +3661,7 @@ dependencies = [
 [[package]]
 name = "matsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=316e1f7cba4b2082f26c083a7bdd2e7c7ca0548f#316e1f7cba4b2082f26c083a7bdd2e7c7ca0548f"
+source = "git+https://github.com/xirtus/Matsynth?rev=4de6153#4de615390cd1531ae87eb8783b5807f636b2a44e"
 dependencies = [
  "image",
 ]
