@@ -2271,6 +2271,8 @@ dependencies = [
  "foreplay-ir",
  "foreplay-terrain",
  "image",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

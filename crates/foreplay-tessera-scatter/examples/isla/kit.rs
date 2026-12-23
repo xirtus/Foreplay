@@ -120,6 +120,7 @@ pub struct Kit {
     parts: Vec<(u32, f32)>,
     pub width: f64,
     pub depth: f64,
+    pub floors: u8,
     pub triangles: usize,
 }
 
@@ -129,9 +130,14 @@ pub struct Loose {
     parts: Vec<(u32, f32, Vec<ScatterLod>)>,
     width: f64,
     depth: f64,
+    pub floors: u8,
 }
 
 impl Loose {
+    pub fn floors(self, floors: usize) -> Self {
+        Self { floors: floors.clamp(1, 200) as u8, ..self }
+    }
+
     pub fn add_to(self, s: &mut Scene) -> Kit {
         let triangles = self.parts.iter().map(|p| p.2[0].indices.len() / 3).sum();
         let parts = self
@@ -142,7 +148,7 @@ impl Loose {
                 (s.protos.len() as u32 - 1, a)
             })
             .collect();
-        Kit { parts, width: self.width, depth: self.depth, triangles }
+        Kit { parts, width: self.width, depth: self.depth, floors: self.floors, triangles }
     }
 }
 
@@ -288,7 +294,7 @@ impl Pile {
                 (material, f32::from_bits(a), lods)
             })
             .collect();
-        Loose { parts: ids, width, depth }
+        Loose { parts: ids, width, depth, floors: 1 }
     }
 }
 
@@ -326,7 +332,8 @@ impl Loose {
         }
         let (lo, hi) = m.bounds().unwrap_or_default();
         let at = DVec3::new((lo.x + hi.x) * 0.5, 0.0, hi.z);
-        pile.kit(most, at.as_vec3(), hi.x - lo.x, hi.z - lo.z)
+        let floors = if m.storeys.is_empty() { ((hi.y - lo.y) / 3.6) as usize } else { m.storeys.len() };
+        Self { floors: floors.clamp(1, 200) as u8, ..pile.kit(most, at.as_vec3(), hi.x - lo.x, hi.z - lo.z) }
     }
 
     /// From pieces laid straight into a scene of their own; the house stands from `x0` on and is

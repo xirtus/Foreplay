@@ -307,10 +307,20 @@ pub struct Town<'a> {
     pub limit: &'a dyn Fn(f64, f64) -> f64,
 }
 
+/// A building that [`towers`] put up.
+#[allow(dead_code)]
+pub struct Stands {
+    pub centre: DVec2,
+    pub half: DVec2,
+    pub floors: usize,
+    pub kind: TowerKind,
+}
+
 /// Fills the blocks the way a city grew: tall buildings on the avenues, rows of brownstones,
 /// tenements and lofts in the side streets, here and there a whole block end cleared for a tower
 /// on a plaza.
-pub fn towers(g: &Grid, town: &Town) -> BuildingModel {
+pub fn towers(g: &Grid, town: &Town) -> (BuildingModel, Vec<Stands>) {
+    let mut list = Vec::new();
     let mut city = BuildingModel::default();
     let mut kits = [Kit::default(), Kit::default()];
     kits[1].tiles.coarse = true;
@@ -415,6 +425,7 @@ pub fn towers(g: &Grid, town: &Town) -> BuildingModel {
         let floors = floors.min(most).min(slender.max(5));
         let kind = kind.unwrap_or_else(|| TowerKind::pick(seed, h, floors));
         let floors = if kind == TowerKind::Pencil && lim > 1e6 { floors + 24 } else { floors };
+        list.push(Stands { centre: c, half: h, floors, kind });
         let detail = if c.distance(town.whole.0) < town.whole.1 {
             Detail::Whole
         } else {
@@ -438,7 +449,7 @@ pub fn towers(g: &Grid, town: &Town) -> BuildingModel {
     let tris: usize = far.shapes.iter().flat_map(|s| &s.lods).map(|l| l.mesh.indices.len() / 3).sum();
     println!("town: {} shapes of {} triangles in all grades", far.shapes.len(), tris);
     city.append(&far, DVec3::ZERO, 0.0);
-    city
+    (city, list)
 }
 
 /// Grass and earth of a park over a rectangle, rolling with the ground, and a low stone wall

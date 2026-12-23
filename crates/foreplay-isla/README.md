@@ -46,4 +46,27 @@ the piece-by-piece model for a building that is to be entered or broken; swappin
 next step, as are rooms, cars and people. The numbers of people are what each district is planned
 for.
 
+## Who lives where
+
+`town::town()` is the same island as plain data, for whoever puts people, traffic or rents on it
+(no graphics needed): every building with a lasting number, address, use, footprint, floors, front
+door and place along its street; the streets as junctions and the roads between them, with width,
+speed limit and whether one can walk there; woods, meadows, ridges, fresh water and beaches as
+outlines.
+
+```rust
+let t = town::town();
+let lot = &t.lots[0];              // address, what, size, floors ...
+let road = &t.roads[lot.road as usize];
+let from = t.junctions[road.ends[0] as usize];
+```
+
+What a building is used for is a guess from its form and place. Where steep ground breaks a street
+off, a lane or path called "Senda" goes on to the next one; it is only in the data, not drawn. The
+list is `data/town.json`; after changing the layout write it again and run the crate's tests:
+
+```sh
+cargo run --release -p foreplay-tessera-scatter --example isla -- --view lots
+```
+
 Map picture: `cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024`.
