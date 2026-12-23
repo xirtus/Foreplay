@@ -47,7 +47,7 @@ see [face-controls.md](face-controls.md).
 - **Real measurements** (`PersonRecipe::measured`, 1 by default): sliders that bring an average body to what 1,986
   women and 4,082 men of the ANSUR II survey measure at that height and weight. Under a body mass index of about 19
   weight comes off flesh and muscle, not off the ribs. Very thin bodies are set by eye: the survey has none.
-- **Named builds** (`BODY_TYPES`, 32): women Petite, Wisp, Reed, Runway, Runway first cut, Willow, Runner, Classic, Classic slim,
+- **Named builds** (`BODY_TYPES`, 33): women Petite, Wisp, Reed, Runway, Runway second cut, Runway first cut, Willow, Runner, Classic, Classic slim,
   Hourglass, Straight, Pear, Lifter, Curvy, Full, Grand, and the earlier "Classic, first cut"; men Rail, Wiry, Slack,
   Compact, Lean, Everyman, Swimmer, Statue, Bodybuilder, Titan, Stocky, Dad, Giant, Tower, Colossus. From 43 to
   195 kg and 1.50 to 2.08 m. `recipe.with_first_build(b)` gives a build as it was before the sculpted form.
