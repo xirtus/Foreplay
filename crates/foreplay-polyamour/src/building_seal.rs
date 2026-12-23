@@ -15,6 +15,9 @@ use crate::building_pieces::{PieceMesh, PieceVertex};
 use bevy_math::{DVec2, DVec3};
 use std::collections::HashMap;
 
+/// Thickness given to single sheets, metres.
+const SHEET: f64 = 0.01;
+
 /// Loops of edges that lack a partner, in the direction of the faces that would close them.
 fn holes(m: &PieceMesh) -> Vec<Vec<DVec3>> {
     let mut ids: HashMap<[i64; 3], u32> = HashMap::new();
@@ -131,10 +134,46 @@ fn turn_out(m: &mut PieceMesh) {
     }
 }
 
+/// Gives flat sheets that all look the same way, such as the panes of a sash, a back `thick`
+/// metres behind them and a rim. False, and no change, for any other mesh.
+fn thicken(m: &mut PieceMesh, thick: f64) -> bool {
+    let corner = |m: &PieceMesh, i: u32| DVec3::from(m.vertices[i as usize].pos.map(f64::from));
+    let faces: Vec<DVec3> = m.indices.chunks_exact(3).map(|t| { let q = [0, 1, 2].map(|k| corner(m, t[k])); (q[1] - q[0]).cross(q[2] - q[0]) }).collect();
+    let n = faces.iter().sum::<DVec3>().normalize_or_zero();
+    if n == DVec3::ZERO || faces.iter().any(|f| f.dot(n) < 0.9999 * f.length()) {
+        return false;
+    }
+    let (front, count) = (m.indices.clone(), m.vertices.len() as u32);
+    let rims = holes(m);
+    let behind = |p: DVec3| (p - n * thick).as_vec3().to_array();
+    let back: Vec<PieceVertex> = m.vertices.iter().map(|v| PieceVertex { pos: behind(DVec3::from(v.pos.map(f64::from))), normal: (-n).as_vec3().to_array(), ..*v }).collect();
+    m.vertices.extend(back);
+    m.indices.extend(front.chunks_exact(3).flat_map(|t| [t[0], t[2], t[1]]).map(|i| i + count));
+    for r in &rims {
+        for i in 0..r.len() {
+            // runs the way of the missing face, against the sheet
+            let (a, b) = (r[i], r[(i + 1) % r.len()]);
+            let normal = (b - a).cross(-n).normalize_or(n).as_vec3().to_array();
+            let k = m.vertices.len() as u32;
+            for (p, uv) in [(a.as_vec3().to_array(), [0.0, 0.0]), (b.as_vec3().to_array(), [1.0, 0.0]), (behind(b), [1.0, 1.0]), (behind(a), [0.0, 1.0])] {
+                m.vertices.push(PieceVertex { pos: p, normal, uv, edge: 0.0 });
+            }
+            m.indices.extend([0, 1, 2, 0, 2, 3].map(|i| i + k));
+        }
+    }
+    true
+}
+
 /// Closes the finest level; false, and no change, if that gives no volume.
 fn close(s: &mut ModelShape) -> bool {
     let Some(l) = s.lods.first_mut() else { return true };
     let (points, faces) = (l.mesh.vertices.len(), l.mesh.indices.len());
+    if thicken(&mut l.mesh, SHEET) {
+        if let Some((lo, hi)) = l.mesh.vertices.iter().map(|v| DVec3::from(v.pos.map(f64::from))).map(|p| (p, p)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))) {
+            (s.lo, s.hi) = (lo, hi);
+        }
+        return volume(s) > 1e-9;
+    }
     seal(&mut l.mesh);
     if volume(s) > 1e-9 {
         return true;
@@ -151,7 +190,7 @@ fn close(s: &mut ModelShape) -> bool {
 
 impl BuildingModel {
     /// Closes the finest level of every shape that can be closed. Those that are inside out
-    /// are turned round. Shapes that would have no volume, such as single sheets, and rooms seen from inside stay as they are; their numbers come back.
+    /// are turned round. Flat sheets become 1 cm thick. Shapes that would have no volume and rooms seen from inside stay as they are; their numbers come back.
     pub fn seal(&mut self) -> Vec<u32> {
         let threads = std::thread::available_parallelism().map_or(1, usize::from).min(16);
         let next = std::sync::Mutex::new(self.shapes.iter_mut().enumerate());
@@ -185,6 +224,21 @@ mod tests {
     use crate::building_trim::soft_box;
 
     #[test]
+    fn sheets_get_a_back_and_a_rim() {
+        let v = |x: f32, y: f32| PieceVertex { pos: [x, y, 0.0], normal: [0.0, 0.0, 1.0], uv: [x, y], edge: 0.0 };
+        let mut m = PieceMesh { vertices: vec![v(0.0, 0.0), v(2.0, 0.0), v(2.0, 1.0), v(0.0, 1.0)], indices: vec![0, 1, 2, 0, 2, 3] };
+        assert!(thicken(&mut m, 0.01));
+        assert!(holes(&m).is_empty());
+        let mut six = 0.0;
+        for t in m.indices.chunks_exact(3) {
+            let q = [0, 1, 2].map(|k| DVec3::from(m.vertices[t[k] as usize].pos.map(f64::from)));
+            six += q[0].dot(q[1].cross(q[2]));
+        }
+        assert!((six / 6.0 - 0.02).abs() < 1e-6, "{six}");
+        assert!(!thicken(&mut m, 0.01));
+    }
+
+    #[test]
     fn seal_closes_backs_and_keeps_openings() {
         let v = DVec3::new;
         let mut m = BuildingModel::default();
@@ -207,9 +261,10 @@ mod tests {
             }
         }
         m.shape(f.clone(), Stuff::Timber);
-        // a sheet
+        // a sheet, which becomes a plate
         m.shape(PieceMesh { vertices: f.vertices[..4].to_vec(), indices: vec![0, 1, 2, 0, 2, 3] }, Stuff::Cloth);
-        assert_eq!(m.seal(), [2]);
+        assert!(m.seal().is_empty());
+        assert!(open_edges(&m.shapes[2]) == 0 && (volume(&m.shapes[2]) - 2.0 * 0.2 * SHEET).abs() < 1e-6, "{}", volume(&m.shapes[2]));
         assert!(open_edges(&m.shapes[0]) == 0 && (volume(&m.shapes[0]) - 1.0).abs() < 0.01, "{}", volume(&m.shapes[0]));
         assert!(open_edges(&m.shapes[1]) == 0 && (volume(&m.shapes[1]) - (4.0 - 1.96) * 0.2).abs() < 1e-5, "{}", volume(&m.shapes[1]));
         // nothing lies across the opening

@@ -9,8 +9,8 @@
 //! same neighbour make one [`Contact`] with their shared area. Copies of a shape share one search
 //! tree, so a cathedral takes seconds.
 
-use crate::building_model::{BuildingModel, Contact, ModelBox, ModelShape};
-use bevy_math::{DMat3, DVec3};
+use crate::building_model::{BuildingModel, Contact, ModelBox, ModelShape, Storey};
+use bevy_math::{DMat3, DVec2, DVec3};
 use std::collections::HashMap;
 
 /// How far one piece may be sunk into another and still show the two faces to each other.
@@ -293,6 +293,7 @@ impl BuildingModel {
     /// by the real ones. Returns the pieces that still hang in the air.
     pub fn make_solid(&mut self, reach: f64) -> Vec<u32> {
         self.seal();
+        self.number_storeys();
         let ground = self.bounds().map_or(0.0, |b| b.0.y).max(0.0);
         for round in 0..6 {
             self.contacts = contacts(self, JOINT);
@@ -329,6 +330,23 @@ impl BuildingModel {
             let left = self.pin(groups, &held, reach);
             if n == 0 || left.len() == held.iter().filter(|h| !**h).count() {
                 return left;
+            }
+        }
+    }
+
+    /// Gives pieces without a storey the one at their height. A model without any becomes a single
+    /// storey over its whole ground.
+    fn number_storeys(&mut self) {
+        let Some((lo, hi)) = self.bounds() else { return };
+        if self.storeys.is_empty() {
+            let outline = vec![DVec2::new(lo.x, -hi.z), DVec2::new(hi.x, -hi.z), DVec2::new(hi.x, -lo.z), DVec2::new(lo.x, -lo.z)];
+            self.storeys.push(Storey { outline, holes: vec![], elevation: lo.y, height: hi.y - lo.y });
+        }
+        let boxes = self.boxes();
+        for (p, b) in self.pieces.iter_mut().zip(&boxes) {
+            if usize::from(p.storey) >= self.storeys.len() {
+                let below = self.storeys.iter().enumerate().filter(|(_, s)| s.elevation <= b.center.y);
+                p.storey = below.max_by(|a, b| a.1.elevation.total_cmp(&b.1.elevation)).map_or(0, |s| s.0 as u16);
             }
         }
     }
@@ -483,6 +501,7 @@ mod tests {
         for id in ["roman_temple", "arch_of_titus"] {
             let m = landmarks().find(|l| l.id == id).unwrap().build_solid().unwrap();
             assert!(m.shapes.iter().all(|s| volume(s) > 0.0), "{id}");
+            assert!(m.pieces.iter().all(|p| usize::from(p.storey) < m.storeys.len()), "{id}");
             let ground = m.bounds().unwrap().0.y.max(0.0);
             assert!(grounded(&m, &m.contacts, ground, 0.10).iter().all(|h| *h), "{id}");
         }
