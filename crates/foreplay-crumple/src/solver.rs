@@ -187,6 +187,8 @@ pub struct Crash {
     /// Where everything was when neighbours were last looked for, and how far the furthest had gone at the last check.
     seen: Vec<DVec3>,
     travel: f64,
+    /// How often neighbours have been looked for.
+    pub looks: u64,
     crushed: f64,
     rubbed: f64,
     tick: u64,
@@ -400,6 +402,7 @@ impl Crash {
             whole: vec![true; n],
             seen: vec![],
             travel: 0.0,
+            looks: 0,
             crushed: 0.0,
             rubbed: 0.0,
             tick: 0,
@@ -640,8 +643,9 @@ impl Crash {
         if self.tick.is_multiple_of(CHECK) {
             // only motion of one part against another brings new neighbours, not the drive itself
             let (x, was, whole) = (&self.x, &self.seen, &self.whole);
-            let all = x.len().max(1) as f64;
-            let mean = x.par_iter().zip(was).with_min_len(4096).map(|(x, w)| *x - *w).reduce(|| DVec3::ZERO, |a, b| a + b) / all;
+            // crumbs that have flown off must not drag the mean along
+            let all = whole.iter().filter(|u| **u).count().max(1) as f64;
+            let mean = x.par_iter().zip(was).zip(whole).with_min_len(4096).map(|((x, w), u)| if *u { *x - *w } else { DVec3::ZERO }).reduce(|| DVec3::ZERO, |a, b| a + b) / all;
             let far = x.par_iter().zip(was).zip(whole).with_min_len(4096).map(|((x, w), u)| if *u { (*x - *w - mean).length_squared() } else { 0.0 }).reduce(|| 0.0, f64::max).sqrt();
             // room for what may still happen before the next check
             if far + (far - self.travel).max(0.0) > f64::from(REACH) * 0.45 {
@@ -701,6 +705,7 @@ impl Crash {
 
     /// Find what lies near what.
     fn look_around(&mut self) {
+        self.looks += 1;
         self.travel = 0.0;
         self.seen.clone_from(&self.x);
         // crumbs whose every triangle is gone fly on, but push on nothing

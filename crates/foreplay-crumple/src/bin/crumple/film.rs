@@ -190,6 +190,10 @@ pub fn film(a: &Args) -> Result<(), Box<dyn Error>> {
         for _ in 0..frames {
             kept.push(r.moment());
             r.run(f64::from(s.real) / frames as f64);
+            if kept.len().is_multiple_of(10) {
+                let fast = r.crash.v.iter().map(|v| v.length()).fold(0.0, f32::max);
+                eprintln!("  {} {} of {frames}, {:.0?}, looked for neighbours {} times, fastest {fast:.0} m/s", s.name, kept.len(), clock.elapsed(), r.crash.looks);
+            }
         }
         eprintln!("{} worked out, {:?}; {} joints broken", s.name, clock.elapsed(), r.crash.broken_ties());
         if !want(s.name) {

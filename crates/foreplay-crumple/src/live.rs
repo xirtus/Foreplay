@@ -20,6 +20,8 @@ use bevy_math::{Mat3, Quat, Vec3};
 use rayon::prelude::*;
 use std::collections::HashMap;
 
+/// Speed at which things that have got into each other are eased apart, m/s.
+pub const EASE: f32 = 1.0;
 /// Seconds in one step of the solver.
 pub const STEP: f32 = 5.0e-4;
 /// Share of the squash load at which folding metal really gives, over what thin-wall theory says.
@@ -96,6 +98,8 @@ pub struct Part {
     /// Its share of the points and triangles of [`Pattern::skin`].
     pub points: std::ops::Range<u32>,
     pub tris: std::ops::Range<u32>,
+    /// Which wheel it turns with: front left, front right, rear left, rear right.
+    pub wheel: Option<u8>,
 }
 
 /// Everything there is to draw.
@@ -458,7 +462,7 @@ impl Pattern {
             skin.normals.extend(normals);
             skin.hang.extend(hang);
             skin.tris.extend(tris.iter().map(|t| t.map(|i| i + a)));
-            parts.push(Part { name: p.name.clone(), finish: finish[i], mass: p.mass, body: body[i], points: a..skin.points.len() as u32, tris: t..skin.tris.len() as u32 });
+            parts.push(Part { name: p.name.clone(), finish: finish[i], mass: p.mass, body: body[i], points: a..skin.points.len() as u32, tris: t..skin.tris.len() as u32, wheel: turns(&p.name, body[i], &wheel_body) });
         }
         let bounds = nodes.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
         let mass = bodies.iter().map(|b| b.mass).sum();
@@ -466,11 +470,35 @@ impl Pattern {
         Self { name: car.name, trim: car.trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body }
     }
 
+    /// The body of the first part with one of these names.
+    #[must_use]
+    pub fn body(&self, names: &[&str]) -> Option<u32> {
+        names.iter().find_map(|n| self.parts.iter().find(|p| p.name == *n)).map(|p| p.body)
+    }
+
+    /// How many nodes there are.
+    #[must_use]
+    pub fn nodes(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Does this node belong to a wheel?
+    #[must_use]
+    pub fn rolls(&self, node: usize) -> bool {
+        self.bodies[self.body_of[node] as usize].rolls
+    }
+
     /// Nodes, struts, joints and pairs that may touch.
     #[must_use]
     pub fn size(&self) -> [usize; 4] {
         [self.nodes.len(), self.struts.len(), self.joints.len(), self.apart.len()]
     }
+}
+
+/// Wheels turn; what they are bolted to does not.
+fn turns(name: &str, body: u32, wheels: &[u32; 4]) -> Option<u8> {
+    let k = usize::from(name.contains("rear")) * 2 + usize::from(name.contains("right"));
+    (wheels[k] == body && ["tyre", "wheel", "hub cap", "spinner", "disc"].iter().any(|w| name.contains(w))).then_some(k as u8)
 }
 
 /// Would `j`, going through its own neighbours, have picked `i` as well?
@@ -529,9 +557,21 @@ fn turn(a: &Mat3, mut q: Quat, rounds: usize) -> Quat {
     q
 }
 
+/// Who a car is leaning on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Whose {
+    /// The ground, walls.
+    #[default]
+    World,
+    /// Another thing that gets pushed back.
+    Other,
+}
+
 /// Something solid next to a node: everything behind `at` is inside.
 #[derive(Clone, Copy, Debug)]
 pub struct Face {
+    /// Whose it is; pushes are counted apart for each.
+    pub whose: Whose,
     pub at: Vec3,
     pub normal: Vec3,
     pub velocity: Vec3,
@@ -555,13 +595,18 @@ pub struct Wreck {
     gone: Vec<bool>,
     /// Bodies nothing holds to the cabin any more.
     loose: Vec<bool>,
+    /// Bodies still joined to each other share a number.
+    group: Vec<u32>,
     was: Vec<Vec3>,
     /// Seconds spent crashing.
     pub time: f32,
     /// Joules eaten by bent metal and torn joints so far.
     pub eaten: f32,
-    /// Push of everything outside since last asked, newton seconds.
-    pub pushed: Vec3,
+    /// Push of the ground and walls, and of the other thing, since last asked: newton seconds, and
+    /// the place times its share of the push.
+    pub pushed: [(Vec3, Vec3, f32); 2],
+    /// Bodies that have flown off and are somebody else's now.
+    taken: Vec<bool>,
     pub broken: u32,
 }
 
@@ -579,10 +624,12 @@ impl Wreck {
             turned: vec![Quat::IDENTITY; p.bodies.len()],
             gone: vec![false; p.bodies.len()],
             loose: vec![false; p.bodies.len()],
+            group: vec![p.core_body; p.bodies.len()],
             was: p.nodes.clone(),
             time: 0.0,
             eaten: 0.0,
-            pushed: Vec3::ZERO,
+            pushed: Default::default(),
+            taken: vec![false; p.bodies.len()],
             broken: 0,
             pattern,
         }
@@ -607,9 +654,11 @@ impl Wreck {
         let (w, dt) = (&p.weight, STEP);
         self.time += dt;
         self.was.copy_from_slice(&self.at);
-        for (x, v) in self.at.iter_mut().zip(&mut self.speed) {
-            v.y -= 9.81 * dt;
-            *x += *v * dt;
+        for ((x, v), b) in self.at.iter_mut().zip(&mut self.speed).zip(&p.body_of) {
+            if !self.taken[*b as usize] {
+                v.y -= 9.81 * dt;
+                *x += *v * dt;
+            }
         }
         let x = &mut self.at;
         let mut eaten = 0.0;
@@ -708,10 +757,15 @@ impl Wreck {
         let forth = self.turned[p.core_body as usize] * Vec3::Z;
         for (i, f) in faces {
             let i = *i as usize;
+            if self.taken[p.body_of[i] as usize] {
+                continue;
+            }
             let deep = (x[i] - f.at - f.velocity * dt).dot(f.normal);
             if deep >= 0.0 {
                 continue;
             }
+            // stop it, and ease it out; never fling it
+            let deep = deep.max(((x[i] - self.was[i]) / dt - f.velocity).dot(f.normal).min(0.0) * dt - EASE * dt);
             let mut fix = f.normal * -deep;
             // rub, up to the push
             let s = x[i] - self.was[i] - f.velocity * dt;
@@ -725,7 +779,9 @@ impl Wreck {
                 fix -= s * ((f.friction * -deep).min(l) / l);
             }
             x[i] += fix;
-            self.pushed += fix / (w[i] * dt);
+            let push = fix / (w[i] * dt);
+            let sum = &mut self.pushed[f.whose as usize];
+            *sum = (sum.0 + push, sum.1 + x[i] * push.length(), sum.2 + push.length());
         }
         for ((v, x), was) in self.speed.iter_mut().zip(&self.at).zip(&self.was) {
             *v = (*x - *was) / dt;
@@ -759,7 +815,9 @@ impl Wreck {
         }
         let home = find(&mut root, p.core_body);
         for k in 0..p.bodies.len() as u32 {
-            self.loose[k as usize] = find(&mut root, k) != home;
+            let r = find(&mut root, k);
+            self.group[k as usize] = r;
+            self.loose[k as usize] = r != home;
         }
     }
 
@@ -799,7 +857,7 @@ impl Wreck {
     #[must_use]
     pub fn holds(&self, part: usize) -> bool {
         let b = self.pattern.parts[part].body as usize;
-        !self.gone[b] && !self.loose[b]
+        !self.gone[b] && !self.loose[b] && !self.taken[b]
     }
 
     /// Has this pane shattered?
@@ -885,4 +943,246 @@ impl Wreck {
         }).collect();
         (points, normals)
     }
+
+    /// Is this node still part of the car?
+    #[must_use]
+    pub fn there(&self, node: usize) -> bool {
+        let b = self.pattern.body_of[node] as usize;
+        !self.gone[b] && !self.taken[b]
+    }
+
+    /// One over the kilograms a node stands for.
+    #[must_use]
+    pub fn lightness(&self, node: usize) -> f32 {
+        self.pattern.weight[node]
+    }
+
+    /// Move a node in the middle of a step.
+    pub fn shove(&mut self, node: usize, by: Vec3) {
+        self.at[node] += by;
+        self.speed[node] += by / STEP;
+    }
+
+    /// The bit of surface at a node: three nodes, and the way out of the car.
+    #[must_use]
+    pub fn patch(&self, node: usize) -> Option<([u32; 3], Vec3)> {
+        let p = &self.pattern;
+        let k = p.body_of[node] as usize;
+        let b = &p.bodies[k];
+        if p.ring[node].is_empty() {
+            // castings push away from their middle
+            let c = self.at[b.from as usize..b.to as usize].iter().sum::<Vec3>() / (b.to - b.from) as f32;
+            let n = (self.at[node] - c).normalize_or(Vec3::Y);
+            return Some(([node as u32; 3], n));
+        }
+        let turn = self.turned[p.core_body as usize];
+        let e: Vec<Vec3> = p.ring[node].iter().take(6).map(|j| self.at[*j as usize] - self.at[node]).collect();
+        let n = facing(&e, turn * p.out[node]);
+        Some(([node as u32, p.ring[node][0], p.ring[node][1]], n))
+    }
+
+    /// Is this part to be drawn with the car?
+    #[must_use]
+    pub fn drawn(&self, part: usize) -> bool {
+        let b = self.pattern.parts[part].body as usize;
+        !self.gone[b] && !self.taken[b]
+    }
+
+    /// How a body stands: whole, bent or partly let go, or off.
+    #[must_use]
+    pub fn hold(&self, body: u32) -> Hold {
+        if self.gone[body as usize] || self.taken[body as usize] {
+            return Hold::Off;
+        }
+        let mut all = self.pattern.joints.iter().filter(|j| j.a == body || j.b == body);
+        if all.any(|j| self.long[j.from as usize] < 0.0) { Hold::Hanging } else { Hold::Fast }
+    }
+
+    /// How far, on average, the metal round a place on the unharmed car has moved, in metres.
+    /// Only while the car stands where it was drawn.
+    #[must_use]
+    pub fn moved(&self, near: Vec3, reach: f32) -> f32 {
+        let p = &self.pattern;
+        let (mut sum, mut n) = (0.0, 0.0f32);
+        for (i, x) in p.nodes.iter().enumerate() {
+            if x.distance(near) < reach && !self.taken[p.body_of[i] as usize] {
+                sum += (self.at[i] - *x).length().min(1.0);
+                n += 1.0;
+            }
+        }
+        sum / n.max(1.0)
+    }
+
+    /// Middle of a wheel and how it stands.
+    #[must_use]
+    pub fn wheel(&self, k: usize) -> (Vec3, Quat) {
+        let p = &self.pattern;
+        let b = &p.bodies[p.wheel_body[k] as usize];
+        let r = b.from as usize..b.to as usize;
+        let c = self.at[r.clone()].iter().sum::<Vec3>() / r.len() as f32;
+        let q = self.turned[p.wheel_body[k] as usize];
+        (c + q * (p.hubs[k] - b.middle), q)
+    }
+
+    /// Box round what is left of the car, in its own frame.
+    #[must_use]
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        let p = &self.pattern;
+        let mut own: Vec<Vec3> = self.at.iter().zip(&p.body_of).filter(|(_, b)| !self.taken[**b as usize] && !self.loose[**b as usize]).map(|x| *x.0).collect();
+        // a strip of trim that sticks out does not make the car wider
+        let few = own.len() / 80;
+        let (mut lo, mut hi) = (Vec3::ZERO, Vec3::ZERO);
+        for k in 0..3 {
+            own.sort_by(|a, b| a[k].total_cmp(&b[k]));
+            (lo[k], hi[k]) = own.get(few).zip(own.get(own.len() - 1 - few)).map_or((0.0, 0.0), |(a, b)| (a[k], b[k]));
+        }
+        (lo, hi)
+    }
+
+    /// Rip a body off whatever holds it.
+    pub fn tear(&mut self, body: u32) {
+        let p = std::sync::Arc::clone(&self.pattern);
+        // a hood takes its frame along, a door its glass
+        let near = p.bodies[body as usize].middle;
+        let along = |k: u32| k == body || (k != p.core_body && !self.loose[k as usize] && p.bodies[k as usize].mass < 15.0 && p.bodies[k as usize].middle.distance(near) < 0.25);
+        let cut: Vec<_> = p.joints.iter().filter(|j| along(j.a) != along(j.b)).map(|j| j.from as usize..j.to as usize).collect();
+        for r in cut {
+            if self.long[r.start] >= 0.0 {
+                self.long[r].fill(-1.0);
+                self.broken += 1;
+            }
+        }
+        self.sort_out();
+    }
+
+    /// The crash is over: bring the car back into its own frame, and hand out what has flown off.
+    /// With `all`, also what lies loose inside.
+    pub fn settle(&mut self, all: bool) -> Settled {
+        self.sort_out();
+        let p = std::sync::Arc::clone(&self.pattern);
+        let (at, turn) = self.pose();
+        // momentum of what still belongs together
+        let (mut mass, mut push, mut mid) = (0.0, Vec3::ZERO, Vec3::ZERO);
+        for i in 0..self.at.len() {
+            if !self.loose[p.body_of[i] as usize] {
+                let m = 1.0 / p.weight[i];
+                mass += m;
+                push += m * self.speed[i];
+                mid += m * self.at[i];
+            }
+        }
+        let (speed, mid) = (push / mass, mid / mass);
+        let (mut whirl, mut about) = (Vec3::ZERO, Mat3::ZERO);
+        for i in 0..self.at.len() {
+            if !self.loose[p.body_of[i] as usize] {
+                let (m, r) = (1.0 / p.weight[i], self.at[i] - mid);
+                whirl += m * r.cross(self.speed[i] - speed);
+                about += m * (Mat3::from_diagonal(Vec3::splat(r.length_squared())) - Mat3::from_cols(r * r.x, r * r.y, r * r.z));
+            }
+        }
+        let spin = about.inverse() * whirl;
+        let mut off: Vec<Scrap> = vec![];
+        let back = turn.inverse();
+        let (lo, hi) = {
+            let own = |i: usize| back * (self.at[i] - at);
+            (0..self.at.len()).filter(|i| !self.loose[p.body_of[*i] as usize]).map(own).fold((Vec3::MAX, Vec3::MIN), |(l, h), x| (l.min(x), h.max(x)))
+        };
+        let mut groups: Vec<u32> = (0..p.bodies.len()).filter(|k| self.loose[*k] && !self.taken[*k] && !self.gone[*k]).map(|k| self.group[k]).collect();
+        groups.sort_unstable();
+        groups.dedup();
+        let skin = if groups.is_empty() { None } else { Some(self.skin()) };
+        for g in groups {
+            let of: Vec<u32> = (0..p.bodies.len() as u32).filter(|k| self.group[*k as usize] == g && !self.taken[*k as usize] && !self.gone[*k as usize]).collect();
+            let (mut m, mut c, mut v) = (0.0, Vec3::ZERO, Vec3::ZERO);
+            for i in of.iter().flat_map(|k| p.bodies[*k as usize].from..p.bodies[*k as usize].to) {
+                let w = 1.0 / p.weight[i as usize];
+                m += w;
+                c += w * self.at[i as usize];
+                v += w * self.speed[i as usize];
+            }
+            let (c, v) = (c / m, v / m);
+            let own = back * (c - at);
+            let inside = (own - lo).min_element() > 0.05 && (hi - own).min_element() > 0.05;
+            if !all && inside && (v - speed - spin.cross(c - mid)).length() < 4.0 {
+                continue; // shaken loose, but it has nowhere to go
+            }
+            let (mut whirl, mut about) = (Vec3::ZERO, Mat3::from_diagonal(Vec3::splat(1e-3 * m)));
+            for i in of.iter().flat_map(|k| p.bodies[*k as usize].from..p.bodies[*k as usize].to) {
+                let (w, r) = (1.0 / p.weight[i as usize], self.at[i as usize] - c);
+                whirl += w * r.cross(self.speed[i as usize] - v);
+                about += w * (Mat3::from_diagonal(Vec3::splat(r.length_squared())) - Mat3::from_cols(r * r.x, r * r.y, r * r.z));
+            }
+            let mut mesh = Skin::default();
+            let mut parts = vec![];
+            let (points, normals) = skin.as_ref().expect("drawn for the first group");
+            let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
+            for (n, part) in p.parts.iter().enumerate().filter(|x| of.contains(&x.1.body)) {
+                let r = part.points.start as usize..part.points.end as usize;
+                let (a, t) = (mesh.points.len() as u32, mesh.tris.len() as u32);
+                for (x, nn) in points[r.clone()].iter().zip(&normals[r]) {
+                    let q = back * (*x - c);
+                    (low, high) = (low.min(q), high.max(q));
+                    mesh.points.push(q);
+                    mesh.normals.push(back * *nn);
+                }
+                mesh.tris.extend(p.skin.tris[part.tris.start as usize..part.tris.end as usize].iter().map(|t| t.map(|i| i - part.points.start + a)));
+                parts.push((n as u32, a..mesh.points.len() as u32, t..mesh.tris.len() as u32));
+            }
+            for k in &of {
+                self.taken[*k as usize] = true;
+            }
+            off.push(Scrap { parts, bodies: of, mesh, at: c, turn, speed: v, spin: (about.inverse() * whirl).clamp_length_max(30.0), mass: m, low, high });
+        }
+        for (near, pair) in self.near.iter_mut().zip(&p.apart) {
+            if self.taken[p.body_of[pair.0 as usize] as usize] || self.taken[p.body_of[pair.1 as usize] as usize] {
+                *near = 0.0;
+            }
+        }
+        for x in &mut self.at {
+            *x = back * (*x - at);
+        }
+        for q in &mut self.turned {
+            *q = (back * *q).normalize();
+        }
+        self.speed.fill(Vec3::ZERO);
+        Settled { at, turn, speed, spin, middle: mid, off }
+    }
+}
+
+/// How a body hangs on the car.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    Fast,
+    Hanging,
+    Off,
+}
+
+/// Something that has come off, with its own mesh round its middle.
+#[derive(Clone, Debug)]
+pub struct Scrap {
+    /// Number of each part in [`Pattern::parts`], with its points and triangles in `mesh`.
+    pub parts: Vec<(u32, std::ops::Range<u32>, std::ops::Range<u32>)>,
+    pub bodies: Vec<u32>,
+    pub mesh: Skin,
+    pub at: Vec3,
+    pub turn: Quat,
+    pub speed: Vec3,
+    pub spin: Vec3,
+    pub mass: f32,
+    /// Corners of the box round the mesh.
+    pub low: Vec3,
+    pub high: Vec3,
+}
+
+/// How the car stands after a crash.
+#[derive(Clone, Debug)]
+pub struct Settled {
+    /// Where the origin of the drawing is, and how it is turned.
+    pub at: Vec3,
+    pub turn: Quat,
+    /// Speed of the centre of mass, and where that is.
+    pub speed: Vec3,
+    pub spin: Vec3,
+    pub middle: Vec3,
+    pub off: Vec<Scrap>,
 }

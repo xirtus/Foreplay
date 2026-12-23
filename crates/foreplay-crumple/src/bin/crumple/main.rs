@@ -13,7 +13,7 @@ mod film;
 mod paint;
 
 use bevy_math::{Quat, Vec3};
-use foreplay_crumple::live::{Face, Pattern, STEP, Wreck};
+use foreplay_crumple::live::{Face, Pattern, STEP, Whose, Wreck};
 use foreplay_crumple::rig::Rig;
 use foreplay_crumple::solver::Wall;
 use foreplay_crumple::trace::{Bvh, Camera, Scene, Sky, Studio, develop};
@@ -136,12 +136,14 @@ fn live(a: &Args) -> Result<(), Box<dyn Error>> {
     let p = Arc::new(Pattern::new(&car));
     let (lo, hi) = p.bounds;
     println!("{}: {:.0} kg, {:?} nodes, struts, joints, near pairs, {} triangles, {:.1?} to work out", p.name, p.mass, p.size(), p.skin.tris.len(), from.elapsed());
+    let turning: Vec<&str> = p.parts.iter().filter(|p| p.wheel == Some(0)).map(|p| p.name.as_str()).collect();
+    println!("tyre {:.3?}, wheels at {:.2?}, turning: {}", p.tyre, p.hubs, turning.join(", "));
     let mut w = Wreck::new(p.clone());
     w.place(Vec3::ZERO, Quat::IDENTITY, a.place("--velocity", Vec3::Z * 15.65)?, Vec3::ZERO);
     let normal = a.place("--normal", Vec3::NEG_Z)?.normalize();
     let far = w.at.iter().map(|x| x.dot(normal)).fold(f32::MAX, f32::min);
-    let road = Face { at: Vec3::Y * (lo.y - 0.002), normal: Vec3::Y, velocity: Vec3::ZERO, friction: 0.7 };
-    let wall = Face { at: normal * (far - 0.005), normal, velocity: Vec3::ZERO, friction: 0.4 };
+    let road = Face { whose: Whose::World, at: Vec3::Y * (lo.y - 0.002), normal: Vec3::Y, velocity: Vec3::ZERO, friction: 0.7 };
+    let wall = Face { whose: Whose::World, at: normal * (far - 0.005), normal, velocity: Vec3::ZERO, friction: 0.4 };
     let faces: Vec<_> = (0..w.at.len() as u32).flat_map(|i| [(i, road), (i, wall)]).collect();
     let e0 = w.moving();
     let (mut was, mut spent) = (w.cabin(), std::time::Duration::ZERO);
