@@ -923,6 +923,24 @@ impl Person {
             .collect()
     }
 
+    /// Apply the crotch resurfacing pass to the rest skin (docs/people/
+    /// crotch-resurfacing-pass-1.md): lift the fixed midline underside strip
+    /// onto the reference fourchette / perineal body / anus arc. Rest
+    /// positions only; topology, weights and the closed manifold stay.
+    ///
+    /// This is opt-in rather than part of [`Person::new`]: the external pelvic
+    /// layer is a height field grown from the anterior skin, and moving the
+    /// skin under it without re-growing the layer violates
+    /// `pelvic.rest_positions == pelvic.place(rest_skin)` and the layer's
+    /// measured shape gates. The vulva re-registration agent calls this and
+    /// then rebuilds its layer on the resurfaced skin. Returns the moved
+    /// vertex count.
+    pub fn resurface_crotch(&mut self) -> usize {
+        let [py, pz] = self.pelvic.pubic_landmark();
+        let h = self.rest_height();
+        crate::crotch::resurface(&mut self.body.rest_positions, py, pz, h, self.recipe.sex)
+    }
+
     /// Moves the rest skin (Genny T-pose space, welded vertex order) by
     /// `offsets`; for sculpting tools such as Persona's face sculpt. The
     /// painted outfit regions are recomputed.
