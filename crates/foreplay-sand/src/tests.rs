@@ -559,6 +559,7 @@ fn a_sand_ball_rolls_grows_and_stacks() {
     assert!(drift.abs() < 0.05, "{drift}");
 }
 
+#[cfg(feature = "play")]
 #[test]
 fn the_shared_shovel_digs_heaves_and_lays_sand() {
     use bevy_math::Vec3;
@@ -637,6 +638,7 @@ fn the_shared_shovel_digs_heaves_and_lays_sand() {
     assert!(drift.abs() < 0.05, "{drift}");
 }
 
+#[cfg(feature = "play")]
 #[test]
 fn the_shared_igloo_rises_as_a_sand_fort() {
     use bevy_math::Vec3;

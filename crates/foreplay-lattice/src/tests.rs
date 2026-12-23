@@ -116,3 +116,36 @@ fn a_bubble_drops_a_block_onto_the_ground_and_keeps_its_mass() {
     // a jelly still wobbles: under 0.1 m/s on average
     assert!(b.energy() < 0.5 * m0 * 0.01, "{}", b.energy());
 }
+
+/// A bubble that has just handed back its last grain still gets the frame's remaining steps.
+#[test]
+fn an_empty_bubble_steps_without_harm() {
+    use crate::mpm::*;
+    #[derive(Debug)]
+    struct Loose;
+    impl Material for Loose {
+        type State = ();
+        const FRICTION: f32 = 0.5;
+        const STIFF: f32 = 1.0;
+        fn fresh(&self, _init: f32) {}
+        fn stress(&self, _p: &Particle<()>, _sound: f32) -> (f32, M3) {
+            (0.0, I3)
+        }
+        fn plastic(&self, _p: &mut Particle<()>, _t: &M3, _dt: f32) {}
+    }
+    for parallel in [false, true] {
+        let mut b = Bubble::new([16; 3], 8, 1.0, parallel, Loose);
+        b.wake(v3(0.0, 0.0, 0.0), 0.05);
+        let step =
+            |b: &mut Bubble<Loose>| b.step(0.001, &[], |_| 1.0, |_| v3(0.0, 1.0, 0.0), false);
+        step(&mut b);
+        assert!(b.add(v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0), 0.1, 300.0, 0.0));
+        step(&mut b);
+        b.p.clear();
+        step(&mut b);
+        assert!((b.age - 0.003).abs() < 1e-6);
+        assert!(b.add(v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0), 0.1, 300.0, 0.0));
+        step(&mut b);
+        assert!(b.p[0].v.y < 0.0 && b.p[0].x.len() < 0.01);
+    }
+}
