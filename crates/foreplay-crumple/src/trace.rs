@@ -588,7 +588,7 @@ impl Studio<'_> {
                 let k = at(q);
                 s.look.base *= k.tone;
                 s.look.rough = k.rough;
-                bump(s, &|q| at(q).height);
+                bump(s, &|q| at(q).height + crate::plush::creases(q, facing, px));
             }
             Cover::Hopsack | Cover::Canvas => {
                 let kind = cloth::CLOTHS[if s.look.cover == Cover::Hopsack { 8 } else { 4 }].1;

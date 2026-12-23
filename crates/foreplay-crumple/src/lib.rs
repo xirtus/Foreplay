@@ -19,6 +19,7 @@ pub mod rig;
 pub(crate) mod saloon;
 pub mod shape;
 pub mod solver;
+pub mod plush;
 pub mod stitch;
 pub mod strip;
 pub(crate) mod running;

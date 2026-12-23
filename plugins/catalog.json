@@ -3036,7 +3036,7 @@
     "id": "tryst",
     "name": "Tryst: one frame for all graphics",
     "category": "rendering",
-    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (its graphics settings, P in the game, choose the waterfall and the forest floor). Also draws waterfalls: white water that breaks into clumps, long strands, or a smooth clear pour, with lacy foam where they land, and loose drops that are little lenses (falls::FallsRenderer). A skyline test finds what stands hidden behind hills before it is drawn (skyline::Skyline).",
+    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (its graphics settings, P in the game, choose the waterfall and the forest floor). Also draws waterfalls: white water that breaks into clumps, long strands, a smooth clear pour, or clear water simulated once as it tears into threads (film::Film) and played back, with lacy foam where they land, and loose drops that are little lenses (falls::FallsRenderer). A skyline test finds what stands hidden behind hills before it is drawn (skyline::Skyline).",
     "status": "experimental",
     "crate": "foreplay-tryst",
     "paths": [
@@ -3052,6 +3052,7 @@
       "FrameUniform",
       "FRAME_WGSL",
       "falls::FallsRenderer",
+      "film::Film",
       "skyline::Skyline"
     ],
     "used_by": [
@@ -3062,7 +3063,7 @@
       "FALLS_DRY": "1 leaves the water out of Fernbank's falls, to look at the rock behind it",
       "FP_SKYLINE": "1 skips plants, trees and props that hills hide from the eye (off until timed on a real graphics card; FP_TRYST_LOG=1 prints what it hid)",
       "FP_TRYST": "older switch, a list of iguazu (falls=clumps), tessera (floor=full, bright-woods=on), or all",
-      "P": "Fernbank's graphics settings: waterfall (glassy, clear, clumps, long strands, pouring), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time"
+      "P": "Fernbank's graphics settings: waterfall (glassy, clear, clear threads, clumps, long strands, pouring), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time"
     },
     "depends": [
       "iguazu",

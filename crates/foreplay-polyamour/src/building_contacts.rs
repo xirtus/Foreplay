@@ -10,7 +10,7 @@
 //! tree, so a cathedral takes seconds.
 
 use crate::demolish::FOOT;
-use crate::building_model::{BuildingModel, Contact, ModelBox, ModelShape, Storey};
+use crate::building_model::{BuildingModel, Contact, ModelBox, ModelPiece, ModelShape, Storey, Stuff};
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::collections::HashMap;
 
@@ -288,13 +288,94 @@ pub fn floating(held: &[bool], joints: &[Contact]) -> Vec<Vec<u32>> {
     sets
 }
 
+/// What is laid from parts a crane can lift. Beams, rails and ropes of other stuff are long by
+/// nature.
+fn laid_in_parts(s: Stuff, middle: f64) -> bool {
+    use Stuff::*;
+    match s {
+        Marble | Limestone | Travertine | Sandstone | Granite | Brick | Adobe | Concrete | Mortar | GlazedTile | Terracotta | Plaster | Stucco | Slate | Lead | Zinc | Verdigris | Paving => true,
+        Timber | PaintedWood => middle > 2.5,
+        _ => false,
+    }
+}
+
 impl BuildingModel {
+    /// Cuts walls, floors, roofs and paving longer than `limit` metres into the blocks, panels and
+    /// sheets they are laid from, see [`crate::take_apart::cut`]; all else stays as it is.
+    /// Contacts of the cut pieces are dropped, so [`BuildingModel::make_solid`] comes after.
+    pub fn cut_large(&mut self, limit: f64) -> usize {
+        let large: Vec<bool> = self
+            .boxes()
+            .iter()
+            .map(|b| {
+                let mut h = (b.half * 2.0).to_array();
+                h.sort_by(f64::total_cmp);
+                h[2] > limit && h[0] > 1e-3 && laid_in_parts(b.stuff, h[1])
+            })
+            .collect();
+        let n = large.iter().filter(|l| **l).count();
+        if n == 0 {
+            return 0;
+        }
+        let mut whole = Self::default();
+        for (p, _) in self.pieces.iter().zip(&large).filter(|x| *x.1) {
+            // drawn where it stands, so that stretched shapes are cut too
+            let col = |k: usize| DVec3::from([0, 1, 2].map(|r| f64::from(p.m[r][k])));
+            let (t, at) = (DMat3::from_cols(col(0), col(1), col(2)), col(3));
+            let turn = t.inverse().transpose();
+            let s = &self.shapes[p.shape as usize];
+            let Some(l) = s.lods.first() else { continue };
+            let mut mesh = l.mesh.clone();
+            for v in &mut mesh.vertices {
+                v.pos = (t * DVec3::from(v.pos.map(f64::from)) + at).as_vec3().to_array();
+                v.normal = (turn * DVec3::from(v.normal.map(f64::from))).normalize_or(DVec3::Y).as_vec3().to_array();
+            }
+            if t.determinant() < 0.0 {
+                mesh.indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
+            }
+            (whole.tint, whole.bears, whole.storey) = (p.tint, p.bears, p.storey);
+            whole.once(mesh, s.stuff);
+        }
+        let parts = crate::take_apart::cut(&whole, &crate::take_apart::Blocks::coarse());
+        let mut i = 0;
+        self.drop_pieces(|_, _| {
+            i += 1;
+            large[i - 1]
+        });
+        // `append` would count the storeys twice
+        let shapes = self.shapes.len() as u32;
+        self.shapes.extend(parts.shapes);
+        self.pieces.extend(parts.pieces.into_iter().map(|p| ModelPiece { shape: p.shape + shapes, ..p }));
+        n
+    }
+
+    /// Leaves out the pieces that `out` picks; the others keep their order and joints.
+    fn drop_pieces(&mut self, mut out: impl FnMut(&ModelPiece, Stuff) -> bool) {
+        let mut kept = 0u32;
+        let mut to = Vec::with_capacity(self.pieces.len());
+        let shapes = &self.shapes;
+        self.pieces.retain(|p| {
+            let keep = !out(p, shapes[p.shape as usize].stuff);
+            to.push(keep.then_some(kept));
+            kept += u32::from(keep);
+            keep
+        });
+        if to.len() > self.pieces.len() {
+            self.contacts = self.contacts.iter().filter_map(|c| Some(Contact { a: to[c.a as usize]?, b: to[c.b as usize]?, ..*c })).collect();
+        }
+    }
+
     /// Makes the model fit to be taken apart: closes open pieces, moves groups that hang up to
     /// `reach` metres from what should carry them until they touch it, and replaces the contacts
-    /// by the real ones. Returns the pieces that still hang in the air.
+    /// by the real ones. [`Stuff::Dark`] is left out and water carries nothing. Returns the pieces that still hang in the air.
     pub fn make_solid(&mut self, reach: f64) -> Vec<u32> {
+        // painted darkness behind windows is nothing one could break
+        self.drop_pieces(|_, s| s == Stuff::Dark);
         self.seal();
         self.number_storeys();
+        for p in &mut self.pieces {
+            p.bears &= self.shapes[p.shape as usize].stuff != Stuff::Water;
+        }
         let foot = |b: &ModelBox| b.center.y - (0..3).map(|k| b.axes[k].y.abs() * b.half[k]).sum::<f64>();
         let lowest = |any: bool| self.boxes().iter().filter(|b| any || b.bears).map(foot).fold(f64::INFINITY, f64::min);
         // as `demolish::Structure` has it
@@ -361,6 +442,9 @@ impl BuildingModel {
         }
         while let Some(i) = todo.pop_front() {
             for &j in &to[i as usize] {
+                if self.shapes[self.pieces[j as usize].shape as usize].stuff == Stuff::Water {
+                    continue;
+                }
                 let step = u32::from(!self.pieces[j as usize].bears);
                 if cost[i as usize] + step < cost[j as usize] {
                     cost[j as usize] = cost[i as usize] + step;
@@ -545,6 +629,24 @@ mod tests {
     }
 
     #[test]
+    fn long_walls_become_blocks_and_stand() {
+        let mut m = BuildingModel { bears: true, ..Default::default() };
+        m.storeys.push(Storey { outline: vec![], holes: vec![], elevation: 0.0, height: 4.0 });
+        m.block(DVec3::ZERO, DVec3::new(2.0, 0.5, 0.6), 0.0, Stuff::Limestone);
+        m.block(DVec3::new(0.0, 0.5, 0.0), DVec3::new(16.0, 4.5, 0.6), 0.0, Stuff::Limestone);
+        // a beam is long by nature
+        m.block(DVec3::new(0.0, 4.5, 0.2), DVec3::new(16.0, 4.8, 0.5), 0.0, Stuff::Steel);
+        let all = |m: &BuildingModel| m.pieces.iter().map(|p| volume(&m.shapes[p.shape as usize])).sum::<f64>();
+        let before = all(&m);
+        assert_eq!(m.cut_large(7.0), 1);
+        assert!(m.pieces.len() > 20, "{} pieces", m.pieces.len());
+        assert!((all(&m) - before).abs() < 0.02 * before, "{} of {before}", all(&m));
+        assert!(m.boxes().iter().filter(|b| b.stuff == Stuff::Limestone).all(|b| b.half.max_element() < 3.0));
+        assert!(m.make_solid(0.5).is_empty());
+        assert_eq!(m.storeys.len(), 1);
+    }
+
+    #[test]
     fn landmarks_can_be_made_solid() {
         for id in ["roman_temple", "arch_of_titus"] {
             let m = landmarks().find(|l| l.id == id).unwrap().build_solid().unwrap();
@@ -564,6 +666,8 @@ mod tests {
             let Ok(mut m) = (l.build)() else { continue };
             let t = std::time::Instant::now();
             let open = m.shapes.iter().filter(|s| open_edges(s) > 0).count();
+            let cut = m.cut_large(7.0);
+            println!("{}: {cut} large pieces cut", l.id);
             let was = m.pieces.clone();
             m.make_solid(0.5);
             let moved = was.iter().zip(&m.pieces).filter(|(a, b)| a.m != b.m).count();
