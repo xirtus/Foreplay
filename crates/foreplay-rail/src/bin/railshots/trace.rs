@@ -5,6 +5,7 @@ use bevy_math::{Affine3A, Vec2, Vec3};
 use foreplay_crumple::trace::Bvh;
 use foreplay_rail::look::{self, Kind, Surface};
 use foreplay_rail::model::{Model, Shape, corner_normals};
+use foreplay_rail::train::Puff;
 use rayon::prelude::*;
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
@@ -40,6 +41,8 @@ pub struct Solid {
     hi: Vec3,
     /// Middle, radius and light of what glows.
     pub lamps: Vec<(Vec3, f32, Vec3)>,
+    /// No light gets through any part of it.
+    dense: bool,
 }
 
 impl Solid {
@@ -81,7 +84,11 @@ impl Solid {
     fn build(tris: Vec<[Vec3; 3]>, normals: Vec<[Vec3; 3]>, paint: Paint, lamps: Vec<(Vec3, f32, Vec3)>) -> Self {
         let (lo, hi) = tris.par_iter().fold(|| (Vec3::MAX, Vec3::MIN), |(l, h), t| (l.min(t[0]).min(t[1]).min(t[2]), h.max(t[0]).max(t[1]).max(t[2])))
             .reduce(|| (Vec3::MAX, Vec3::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
-        Self { bvh: Bvh::new(&tris), normals, paint, lo, hi, lamps }
+        let dense = match &paint {
+            Paint::Own(_) => true,
+            Paint::Model { shapes, pieces, .. } => !pieces.iter().any(|p| matches!(shapes[p.0 as usize].finish.kind, Kind::Glow | Kind::Glass | Kind::Crystal | Kind::Etched | Kind::Lace | Kind::Wine)),
+        };
+        Self { bvh: Bvh::new(&tris), normals, paint, lo, hi, lamps, dense }
     }
 }
 
@@ -91,6 +98,7 @@ struct Put {
     back: Affine3A,
 }
 
+#[derive(Clone)]
 struct Node {
     lo: Vec3,
     hi: Vec3,
@@ -99,7 +107,7 @@ struct Node {
 }
 
 /// Solids in their places.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Scene {
     pub solids: Vec<Arc<Solid>>,
     puts: Vec<Put>,
@@ -124,6 +132,13 @@ struct Raw {
     tri: u32,
     u: f32,
     v: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Seek {
+    Nearest,
+    Dense,
+    Clear,
 }
 
 impl Scene {
@@ -173,15 +188,58 @@ impl Scene {
         let (cl, ch) = id.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), &i| (l.min(mid(i)), h.max(mid(i))));
         let d = ch - cl;
         let ax = if d.x >= d.y && d.x >= d.z { 0 } else if d.y >= d.z { 1 } else { 2 };
-        let k = id.len() / 2;
-        id.select_nth_unstable_by(k, |&i, &j| mid(i)[ax].total_cmp(&mid(j)[ax]));
+        // where a cut leaves the least surface times number on both sides
+        const BINS: usize = 16;
+        let area = |b: (Vec3, Vec3)| { let d = (b.1 - b.0).max(Vec3::ZERO); d.x * d.y + d.y * d.z + d.z * d.x };
+        let (mut best, mut cut) = (f32::MAX, None);
+        for ax in 0..3 {
+            if d[ax] < 1e-6 {
+                continue;
+            }
+            let f = BINS as f32 * 0.9999 / d[ax];
+            let mut bin = [(Vec3::MAX, Vec3::MIN, 0u32); BINS];
+            for &i in id.iter() {
+                let q = &mut bin[((mid(i)[ax] - cl[ax]) * f) as usize];
+                *q = (q.0.min(b[i as usize].0), q.1.max(b[i as usize].1), q.2 + 1);
+            }
+            let mut left = [(0.0f32, 0u32); BINS];
+            let mut all = (Vec3::MAX, Vec3::MIN, 0);
+            for k in 0..BINS {
+                all = (all.0.min(bin[k].0), all.1.max(bin[k].1), all.2 + bin[k].2);
+                left[k] = (area((all.0, all.1)), all.2);
+            }
+            let mut all = (Vec3::MAX, Vec3::MIN, 0);
+            for k in (1..BINS).rev() {
+                all = (all.0.min(bin[k].0), all.1.max(bin[k].1), all.2 + bin[k].2);
+                let c = left[k - 1].0 * left[k - 1].1 as f32 + area((all.0, all.1)) * all.2 as f32;
+                if left[k - 1].1 > 0 && all.2 > 0 && c < best {
+                    (best, cut) = (c, Some((ax, k, f)));
+                }
+            }
+        }
+        let k = if let Some((ax, at, f)) = cut {
+            let mut k = 0;
+            for i in 0..id.len() {
+                if (((mid(id[i])[ax] - cl[ax]) * f) as usize) < at {
+                    id.swap(i, k);
+                    k += 1;
+                }
+            }
+            k
+        } else {
+            let k = id.len() / 2;
+            id.select_nth_unstable_by(k, |&i, &j| mid(i)[ax].total_cmp(&mid(j)[ax]));
+            k
+        };
         let (l, r) = id.split_at_mut(k);
         Self::split(b, l, out);
         out[me].at = out.len() as u32;
         Self::split(b, r, out);
     }
 
-    fn hit(&self, o: Vec3, d: Vec3, near: f32, far: f32) -> Option<Raw> {
+    /// The nearest hit; for [`Seek::Dense`] any hit on what stops all light, for [`Seek::Clear`]
+    /// the nearest on the rest.
+    fn hit(&self, o: Vec3, d: Vec3, near: f32, far: f32, seek: Seek) -> Option<Raw> {
         if self.nodes.is_empty() {
             return None;
         }
@@ -205,10 +263,17 @@ impl Scene {
             if n.at >> 31 == 1 {
                 let k = n.at & 0x7fff_ffff;
                 let p = &self.puts[k as usize];
+                let dense = self.solids[p.solid as usize].dense;
+                if seek == Seek::Dense && !dense || seek == Seek::Clear && dense {
+                    continue;
+                }
                 let (ol, dl) = (p.back.transform_point3(o), p.back.transform_vector3(d));
                 // distances stay the same: the direction is not made unit again
-                if let Some(h) = self.solids[p.solid as usize].bvh.hit(ol, dl, near, best.t, false) {
+                if let Some(h) = self.solids[p.solid as usize].bvh.hit(ol, dl, near, best.t, seek == Seek::Dense) {
                     best = Raw { t: h.t, put: k, tri: h.tri, u: h.u, v: h.v };
+                    if seek == Seek::Dense {
+                        return Some(best);
+                    }
                 }
                 continue;
             }
@@ -231,7 +296,7 @@ impl Scene {
 
     /// First thing a ray meets, painted. `pixel` is the width of a pixel per metre of distance.
     pub fn meet(&self, o: Vec3, d: Vec3, far: f32, pixel: f32) -> Option<Spot> {
-        let h = self.hit(o, d, 1e-4, far)?;
+        let h = self.hit(o, d, 1e-4, far, Seek::Nearest)?;
         let put = &self.puts[h.put as usize];
         let s = &self.solids[put.solid as usize];
         let i = h.tri as usize;
@@ -278,17 +343,16 @@ impl Scene {
 
     /// Light left after the glass and lace between two points; glowing shades do not block.
     fn open(&self, mut p: Vec3, d: Vec3, mut far: f32) -> Vec3 {
+        if self.hit(p, d, 3e-4, far, Seek::Dense).is_some() {
+            return Vec3::ZERO;
+        }
         let mut left = Vec3::ONE;
         for _ in 0..14 {
-            let Some(h) = self.hit(p, d, 3e-4, far) else { return left };
+            let Some(h) = self.hit(p, d, 3e-4, far, Seek::Clear) else { return left };
             let put = &self.puts[h.put as usize];
             let s = &self.solids[put.solid as usize];
             match &s.paint {
-                Paint::Own(_) => {
-                    let q = self.meet(p, d, far, 1e-4).map_or(0.0, |s| s.s.clear);
-                    if q < 0.05 { return Vec3::ZERO; }
-                    left *= q;
-                }
+                Paint::Own(_) => return Vec3::ZERO,
                 Paint::Model { shapes, pieces, piece } => {
                     let k = shapes[pieces[piece[h.tri as usize] as usize].0 as usize].finish.kind;
                     match k {
@@ -410,9 +474,129 @@ pub struct Smoke {
     pub thick: Vec<[f32; 2]>,
     /// Sunlight left at each cell.
     pub lit: Vec<f32>,
+    /// Blocks of eight cells a side with smoke in or next to them; rays jump over the others.
+    full: Vec<bool>,
 }
 
+/// Ragged edges: rough noise in three sizes, 0 to 1.
+fn wisps(p: Vec3, seed: u32) -> f32 {
+    let mut p = p;
+    let (mut sum, mut a) = (0.0, 0.5);
+    for k in 0..4 {
+        sum += a * look::noise(p, seed + k);
+        p = p * 2.07 + Vec3::new(3.1, 1.7, 5.3);
+        a *= 0.5;
+    }
+    sum / 0.9375
+}
+
+/// Cells along the side of a block.
+const BLOCK: usize = 8;
+
 impl Smoke {
+    /// Fills cells of `cell` metres, or larger where the cloud would need more than `most`.
+    pub fn of(puffs: &[Puff], cell: f32, most: usize, sun: Vec3) -> Option<Self> {
+        let (lo, hi) = puffs.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(p.at - p.radius * 1.4), h.max(p.at + p.radius * 1.4)));
+        if puffs.is_empty() {
+            return None;
+        }
+        let size = hi - lo;
+        let cell = cell.max((size.x * size.y * size.z / most as f32).cbrt());
+        let n = (size / cell).ceil().to_array().map(|c| c as usize + 2);
+        let mut slabs: Vec<Vec<u32>> = vec![vec![]; n[2]];
+        for (i, p) in puffs.iter().enumerate() {
+            let r = p.radius * 1.35;
+            let (a, b) = (((p.at.z - r - lo.z) / cell).max(0.0) as usize, (((p.at.z + r - lo.z) / cell) as usize).min(n[2] - 1));
+            for s in &mut slabs[a..=b] {
+                s.push(i as u32);
+            }
+        }
+        let mut thick = vec![[0.0f32; 2]; n[0] * n[1] * n[2]];
+        thick.par_chunks_mut(n[0] * n[1]).enumerate().for_each(|(z, out)| {
+            let pz = lo.z + (z as f32 + 0.5) * cell;
+            for p in slabs[z].iter().map(|&i| &puffs[i as usize]) {
+                let r = (p.radius * 1.35).max(cell * 0.75);
+                // a ball smaller than a cell keeps its smoke, spread out
+                let k = p.thick * (p.radius * 1.35 / r).powi(3);
+                let span = |c: f32, l: f32, m: usize| (((c - r - l) / cell).max(0.0) as usize, (((c + r - l) / cell).max(0.0) as usize).min(m - 1));
+                let ((x0, x1), (y0, y1)) = (span(p.at.x, lo.x, n[0]), span(p.at.y, lo.y, n[1]));
+                for y in y0..=y1 {
+                    for x in x0..=x1 {
+                        let q = Vec3::new(lo.x + (x as f32 + 0.5) * cell, lo.y + (y as f32 + 0.5) * cell, pz) - p.at;
+                        let d = q.length() / r;
+                        if d >= 1.0 {
+                            continue;
+                        }
+                        let w = wisps(q / p.radius * 1.7 + p.seed as f32 % 97.0, p.seed);
+                        let e = ((1.0 - d) * 1.9 + (w - 0.5) * 3.6 - 0.32).clamp(0.0, 1.0);
+                        let add = k * e * e * (3.0 - 2.0 * e);
+                        let c = &mut out[y * n[0] + x];
+                        // white is kept as a sum until all are in
+                        c[0] += add;
+                        c[1] += add * p.white;
+                    }
+                }
+            }
+            for c in out {
+                if c[0] > 0.0 {
+                    c[1] /= c[0];
+                }
+            }
+        });
+        let mut s = Self { lo, cell, n, thick, lit: vec![], full: vec![] };
+        s.mark();
+        s.light(sun);
+        Some(s)
+    }
+
+    fn blocks(&self) -> [usize; 3] {
+        self.n.map(|n| n.div_ceil(BLOCK))
+    }
+
+    fn mark(&mut self) {
+        let b = self.blocks();
+        let own: Vec<bool> = (0..b[0] * b[1] * b[2]).into_par_iter().map(|k| {
+            let c = [k % b[0], k / b[0] % b[1], k / b[0] / b[1]].map(|c| c * BLOCK);
+            let end = |i: usize| (c[i] + BLOCK).min(self.n[i]);
+            (c[2]..end(2)).any(|z| (c[1]..end(1)).any(|y| { let r = (z * self.n[1] + y) * self.n[0]; self.thick[r + c[0]..r + end(0)].iter().any(|t| t[0] > 1e-3) }))
+        }).collect();
+        self.full = (0..own.len()).into_par_iter().map(|k| {
+            let c = [k % b[0], k / b[0] % b[1], k / b[0] / b[1]];
+            let near = |i: usize| c[i].saturating_sub(1)..(c[i] + 2).min(b[i]);
+            near(2).any(|z| near(1).any(|y| near(0).any(|x| own[(z * b[1] + y) * b[0] + x])))
+        }).collect();
+    }
+
+    /// Whether there may be smoke within a block's width of `p`.
+    fn thereabouts(&self, p: Vec3) -> bool {
+        let b = self.blocks();
+        let j = ((p - self.lo) / (self.cell * BLOCK as f32)).max(Vec3::ZERO);
+        self.full[((j.z as usize).min(b[2] - 1) * b[1] + (j.y as usize).min(b[1] - 1)) * b[0] + (j.x as usize).min(b[0] - 1)]
+    }
+
+    /// Light left on the way out through the cloud.
+    fn through(&self, o: Vec3, d: Vec3, r: &mut Rng) -> f32 {
+        let hi = self.lo + Vec3::new(self.n[0] as f32, self.n[1] as f32, self.n[2] as f32) * self.cell;
+        let (a, b) = ((self.lo - o) / d, (hi - o) / d);
+        let (t0, t1) = (a.min(b).max_element().max(0.0), a.max(b).min_element());
+        if t0 >= t1 {
+            return 1.0;
+        }
+        let step = self.cell * 2.0;
+        let (mut t, mut sum) = (t0 + step * r.f(), 0.0);
+        while t < t1 && sum < 6.0 {
+            if !self.thereabouts(o + d * t) {
+                t += self.cell * BLOCK as f32;
+                continue;
+            }
+            let j = ((o + d * t - self.lo) / self.cell).max(Vec3::ZERO);
+            let (x, y, z) = ((j.x as usize).min(self.n[0] - 1), (j.y as usize).min(self.n[1] - 1), (j.z as usize).min(self.n[2] - 1));
+            sum += self.thick[(z * self.n[1] + y) * self.n[0] + x][0] * step;
+            t += step;
+        }
+        0.65 * (-sum).exp() + 0.35 * (-sum * 0.22).exp()
+    }
+
     fn read(&self, p: Vec3) -> ([f32; 2], f32) {
         let q = (p - self.lo) / self.cell - 0.5;
         let i = q.floor();
@@ -439,6 +623,9 @@ impl Smoke {
         let lit: Vec<f32> = (0..self.thick.len()).into_par_iter().map(|k| {
             let (x, y, z) = (k % me.n[0], k / me.n[0] % me.n[1], k / me.n[0] / me.n[1]);
             let p = me.lo + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * me.cell;
+            if me.thick[k][0] < 1e-3 && !me.thereabouts(p) {
+                return 1.0;
+            }
             let mut sum = 0.0;
             for i in 1..40 {
                 let q = p + sun * (me.cell * 1.3 * i as f32);
@@ -471,6 +658,10 @@ impl Smoke {
         let (mut out, mut left) = (Vec3::ZERO, 1.0f32);
         let mut t = t0 + step * r.f();
         while t < t1 && left > 0.01 {
+            if !self.thereabouts(o + d * t) {
+                t += self.cell * BLOCK as f32;
+                continue;
+            }
             let ([k, white], lit) = self.read(o + d * t);
             if k > 1e-3 {
                 let s = (-k * step).exp();
@@ -739,6 +930,7 @@ impl Studio<'_> {
                 if q > 0.0 {
                     let left = self.scene.open(from, l, 2e4);
                     if left != Vec3::ZERO {
+                        let left = match self.smoke { Some(m) if turns == 1 => left * m.through(from, l, r), _ => left };
                         let add = carry * f * self.sky.seen(l) * left / (q + p);
                         light += if turns > 1 { add.min(Vec3::splat(6.0)) } else { add };
                     }

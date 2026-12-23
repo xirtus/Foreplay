@@ -30,11 +30,14 @@ pub const BOILER_R: f32 = 0.765;
 /// Top of the running plate.
 pub const PLATE: f32 = 1.50;
 /// Front bogie's middle and trailing axle, behind the beam.
-const BOGIE: f32 = 2.30;
-const TRAILER: f32 = 9.75;
+pub const BOGIE: f32 = 2.30;
+pub const TRAILER: f32 = 9.75;
 /// Middle of the outside cylinders, behind the beam and from the middle of the track.
-const CYLINDER: f32 = 4.12;
-const CYL_X: f32 = 1.10;
+pub const CYLINDER: f32 = 4.12;
+pub const CYL_X: f32 = 1.10;
+/// Middle of the chimney and of the safety valves.
+pub const CHIMNEY: f32 = 1.46;
+pub const VALVES: f32 = 8.12;
 /// End of the frames.
 pub const LENGTH: f32 = 11.15;
 
@@ -402,7 +405,7 @@ fn boiler(m: &mut Model) {
 /// Chimney, dome, valves, whistle, lamp, rails for the hands.
 fn mountings(m: &mut Model) {
     let y = BOILER_Y;
-    let u = 1.46;
+    let u = CHIMNEY;
     // the foot is cut to the smokebox's round
     let foot = Mesh::grid(14, 72, |a, b| {
         let t = b * TAU;
@@ -413,7 +416,7 @@ fn mountings(m: &mut Model) {
     });
     m.put("chimney foot", foot, BROWN);
     m.put("chimney", turned_smooth(at(0.0, 3.58, u), Vec3::Y, &[[0.0, 0.254], [0.10, 0.246], [0.40, 0.258], [0.58, 0.276]], 24, 72), BROWN);
-    m.put("chimney cap", turned(at(0.0, 4.14, u), Vec3::Y, &[[0.0, 0.272], [0.004, 0.296], [0.018, 0.304], [0.032, 0.298], [0.046, 0.312], [0.075, 0.345], [0.090, 0.350], [0.098, 0.342], [0.098, 0.318], [0.060, 0.262], [-0.35, 0.235], [-0.35, 0.225]], 72), of::COPPER);
+    m.put("chimney cap", turned(at(0.0, 4.14, u), Vec3::Y, &[[0.0, 0.272], [0.004, 0.296], [0.018, 0.304], [0.032, 0.298], [0.046, 0.312], [0.075, 0.345], [0.090, 0.350], [0.098, 0.342], [0.098, 0.3175], [0.060, 0.262], [-0.35, 0.235], [-0.35, 0.225]], 72), of::COPPER);
     m.many("rivet", rivet(0.013), BROWN, (0..16).map(|k| { let t = k as f32 / 16.0 * TAU; let (x, z) = (0.385 * t.sin(), 0.385 * t.cos()); let h = (0.803f32.powi(2) - x * x).sqrt() + 0.012; onto(v(x, y + h, -u + z), v(x, h, 0.0)) }));
     // dome
     let u = 4.20;
@@ -434,7 +437,7 @@ fn mountings(m: &mut Model) {
     let top = y + section(8.1, 0.0).y;
     m.put("valve seat", turned(at(0.0, top - 0.01, 8.12), Vec3::Y, &[[0.0, 0.0], [0.0, 0.21], [0.03, 0.21], [0.045, 0.19], [0.10, 0.18], [0.11, 0.0]], 40), of::BRASS);
     for z in [-0.10f32, 0.10] {
-        m.put("safety valve", turned(at(0.0, top + 0.09, 8.12 + z), Vec3::Y, &[[0.0, 0.0], [0.0, 0.062], [0.02, 0.062], [0.03, 0.050], [0.17, 0.046], [0.19, 0.060], [0.215, 0.060], [0.225, 0.040], [0.225, 0.0]], 32), of::BRASS);
+        m.put("safety valve", turned(at(0.0, top + 0.09, VALVES + z), Vec3::Y, &[[0.0, 0.0], [0.0, 0.062], [0.02, 0.062], [0.03, 0.050], [0.17, 0.046], [0.19, 0.060], [0.215, 0.060], [0.225, 0.040], [0.225, 0.0]], 32), of::BRASS);
         m.put("valve spring", coil_like(at(0.0, top + 0.315, 8.12 + z), 0.12, 0.030, 0.006), of::STEEL);
         m.put("valve top", turned(at(0.0, top + 0.43, 8.12 + z), Vec3::Y, &[[0.0, 0.0], [0.0, 0.040], [0.014, 0.040], [0.018, 0.012], [0.05, 0.012], [0.05, 0.0]], 20), of::BRASS);
     }

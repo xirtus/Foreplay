@@ -2380,6 +2380,8 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "foreplay-crumple",
+ "foreplay-flora",
+ "foreplay-terrain",
  "image",
  "rayon",
 ]
@@ -2487,6 +2489,7 @@ dependencies = [
  "foreplay-quarry",
  "foreplay-render",
  "foreplay-rpg",
+ "foreplay-skate",
  "foreplay-skin",
  "foreplay-terrain",
  "foreplay-tessera-scatter",
@@ -2614,7 +2617,7 @@ dependencies = [
  "foreplay-quarry",
  "foreplay-terrain",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=9ba7376)",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=c9cfb8a)",
  "pollster",
  "serde_json",
  "wgpu",
@@ -3628,7 +3631,7 @@ dependencies = [
 [[package]]
 name = "matsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=9ba7376#9ba73763588ab87dd609663152da60fe73260eb0"
+source = "git+https://github.com/xirtus/Matsynth?rev=b2a2a9a#b2a2a9aa176b3aae912707e0d222b3fd107bd945"
 dependencies = [
  "image",
 ]
@@ -3636,7 +3639,7 @@ dependencies = [
 [[package]]
 name = "matsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=b2a2a9a#b2a2a9aa176b3aae912707e0d222b3fd107bd945"
+source = "git+https://github.com/xirtus/Matsynth?rev=c9cfb8a#c9cfb8ae225d6242afd475799e9294a5cfe45d9d"
 dependencies = [
  "image",
 ]

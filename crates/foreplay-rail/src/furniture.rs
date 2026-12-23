@@ -11,7 +11,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub const CRIMSON: Finish = finish(Kind::Velvet, 0.340, 0.022, 0.024);
 pub const BOTTLE: Finish = finish(Kind::Velvet, 0.030, 0.125, 0.070);
-pub const MIDNIGHT: Finish = finish(Kind::Velvet, 0.030, 0.066, 0.200);
+pub const MIDNIGHT: Finish = finish(Kind::Velvet, 0.060, 0.130, 0.330);
 /// Stamped and gilded leather.
 pub const CORDOVAN: Finish = finish(Kind::GiltLeather, 0.150, 0.048, 0.022);
 const ROSE_SHADE: Finish = finish(Kind::Glow, 2.7, 1.05, 0.46);

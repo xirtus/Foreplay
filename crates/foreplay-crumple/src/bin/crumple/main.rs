@@ -2,7 +2,7 @@
 //! Build a car, look at it, wreck it, film it.
 //!
 //! ```text
-//! crumple still SKY.hdr OUT.png [--car NAME] [--without PART,PART] [--eye x,y,z --at x,y,z --fov DEG]
+//! crumple still SKY.hdr OUT.png [--car NAME] [--without PART,PART] [--open 1] [--gear 0..1] [--expose TIMES] [--eye x,y,z --at x,y,z --fov DEG]
 //! crumple parts [--car NAME]
 //! crumple crash [--speed M/S] [--deck FILE.key --weigh KG]      numbers only
 //! crumple live [SKY.hdr OUT.png] [--car NAME] [--velocity x,y,z --normal x,y,z]    the light version, for playing
@@ -18,6 +18,7 @@ use bevy_math::{Quat, Vec3};
 use desk::{Args, car, picture, size, sky, stage};
 use foreplay_crumple::live::{Face, Pattern, STEP, Whose, Wreck};
 use foreplay_crumple::rig::Rig;
+use foreplay_crumple::tailor::opened;
 use foreplay_crumple::trace::{Camera, Scene};
 use foreplay_crumple::{deck, lab};
 use std::error::Error;
@@ -27,14 +28,22 @@ use std::sync::Arc;
 fn still(a: &Args) -> Result<(), Box<dyn Error>> {
     let mut scene = Scene::default();
     let car = car(a)?;
-    for p in (car.make)().0 {
+    // gear that moves: 0 stowed, 1 at work
+    let gear = a.number("--gear", 0.0)?;
+    let parts = foreplay_crumple::GEAR.iter().find(|g| g.0 == car.name).map_or_else(car.make, |g| (g.1)(gear)).0;
+    // doors stand open when asked
+    let turn = if a.text("--open").is_some() { opened(car.name, &parts) } else { vec![None; parts.len()] };
+    for (mut p, turn) in parts.into_iter().zip(turn) {
+        if let Some((o, q)) = turn {
+            p.mesh = p.mesh.map(|v| o + q * (v - o));
+        }
         if a.text("--without").is_some_and(|w| w.split(',').any(|w| p.name.contains(w))) {
             continue;
         }
         paint::part(&mut scene, &p.mesh.points, &p.mesh.tris, &[], p.finish, &car.trim);
     }
     let cam = Camera { eye: a.place("--eye", Vec3::new(3.3, 1.5, 4.2))?, look_at: a.place("--at", Vec3::new(0.0, 0.45, -0.7))?, fov: a.number("--fov", 32.0)?, lens: 0.0 };
-    picture(&scene, &sky(a.word(0)?, a.number("--turn", 0.0)?)?, &cam, size(a)?, a.number("--samples", 24.0)? as u32, Path::new(a.word(1)?))
+    picture(&scene, &sky(a.word(0)?, a.number("--turn", 0.0)?, a.number("--expose", 1.0)?)?, &cam, size(a)?, a.number("--samples", 24.0)? as u32, Path::new(a.word(1)?))
 }
 
 fn crash(a: &Args) -> Result<(), Box<dyn Error>> {
@@ -139,7 +148,7 @@ fn live(a: &Args) -> Result<(), Box<dyn Error>> {
         paint::part(&mut scene, &points[r], &tris, &[], part.finish, &p.trim);
     }
     let cam = Camera { eye: a.place("--eye", Vec3::new(3.3, 1.5, 4.2))?, look_at: a.place("--at", Vec3::new(0.0, 0.45, -0.7))?, fov: a.number("--fov", 32.0)?, lens: 0.0 };
-    picture(&scene, &sky(&sky_file, a.number("--turn", 0.0)?)?, &cam, size(a)?, a.number("--samples", 24.0)? as u32, Path::new(a.word(1)?))
+    picture(&scene, &sky(&sky_file, a.number("--turn", 0.0)?, a.number("--expose", 1.0)?)?, &cam, size(a)?, a.number("--samples", 24.0)? as u32, Path::new(a.word(1)?))
 }
 
 /// What the car is made of, one line a part.

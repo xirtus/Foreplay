@@ -3,10 +3,16 @@
 //! harbour, each built from published measurements.
 
 use crate::dc_lincoln_memorial::{LincolnSpec, lincoln_memorial};
+use crate::dc_capitol::{CapitolSpec, capitol};
 use crate::dc_jefferson_memorial::{JeffersonSpec, jefferson_memorial};
 use crate::dc_supreme_court::{CourtSpec, supreme_court};
 use crate::dc_washington_monument::{MonumentSpec, washington_monument};
 use crate::landmark_set::{Landmark, built};
+use crate::nyc_brooklyn_bridge::{BrooklynSpec, brooklyn_bridge};
+use crate::nyc_city_hall::{CityHallSpec, city_hall};
+use crate::nyc_federal_hall::{FederalHallSpec, federal_hall};
+use crate::nyc_grand_central::{GrandCentralSpec, grand_central};
+use crate::nyc_library::{LibrarySpec, public_library};
 use crate::nyc_statue_of_liberty::{LibertySpec, statue_of_liberty};
 
 /// Washington, D.C. (the White House is in the Classical set).
@@ -43,21 +49,72 @@ pub const WASHINGTON: &[Landmark] = &[
         style: "Neoclassical",
         build: || built(jefferson_memorial(&JeffersonSpec::default())),
     },
+    Landmark {
+        id: "capitol",
+        name: "United States Capitol",
+        place: "Washington",
+        year: 1868,
+        style: "Neoclassical",
+        build: || built(capitol(&CapitolSpec::default())),
+    },
 ];
 
 /// New York.
-pub const NEW_YORK: &[Landmark] = &[Landmark {
-    id: "statue_of_liberty",
-    name: "Statue of Liberty",
-    place: "New York",
-    year: 1886,
-    style: "Neoclassical colossus",
-    build: || statue_of_liberty(&LibertySpec::default()),
-}];
+pub const NEW_YORK: &[Landmark] = &[
+    Landmark {
+        id: "statue_of_liberty",
+        name: "Statue of Liberty",
+        place: "New York",
+        year: 1886,
+        style: "Neoclassical colossus",
+        build: || statue_of_liberty(&LibertySpec::default()),
+    },
+    Landmark {
+        id: "brooklyn_bridge",
+        name: "Brooklyn Bridge",
+        place: "New York",
+        year: 1883,
+        style: "Gothic Revival suspension bridge",
+        build: || built(brooklyn_bridge(&BrooklynSpec::default()).map(|r| r.0)),
+    },
+    Landmark {
+        id: "federal_hall",
+        name: "Federal Hall",
+        place: "New York",
+        year: 1842,
+        style: "Greek Revival",
+        build: || built(federal_hall(&FederalHallSpec::default())),
+    },
+    Landmark {
+        id: "new_york_city_hall",
+        name: "New York City Hall",
+        place: "New York",
+        year: 1812,
+        style: "French Renaissance and Federal",
+        build: || city_hall(&CityHallSpec::default()),
+    },
+    Landmark {
+        id: "new_york_public_library",
+        name: "New York Public Library",
+        place: "New York",
+        year: 1911,
+        style: "Beaux-Arts",
+        build: || public_library(&LibrarySpec::default()),
+    },
+    Landmark {
+        id: "grand_central_terminal",
+        name: "Grand Central Terminal",
+        place: "New York",
+        year: 1913,
+        style: "Beaux-Arts",
+        build: || grand_central(&GrandCentralSpec::default()),
+    },
+];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::building_model::Stuff;
     use crate::building_model::BuildingModel;
     use crate::nyc_liberty_figure::FigureSpec;
     use bevy_math::DVec3;
@@ -142,6 +199,25 @@ mod tests {
         assert!(m.pieces.len() <= 40_000, "{} pieces", m.pieces.len());
     }
 
+    /// Architect of the Capitol: 751 ft 4 in long; 288 ft from the East Front Plaza to the top of
+    /// Freedom; the dome 135 ft across outside.
+    #[test]
+    fn capitol_matches_aoc() {
+        let s = CapitolSpec::default();
+        let m = capitol(&s).unwrap();
+        near("height", top(&m), 288.0 * FT);
+        let (lo, hi) = m.bounds().unwrap();
+        near("length", hi.x - lo.x, 751.33 * FT);
+        // the peristyle's pedestal ring, just over its foot
+        let mut r: f64 = 0.0;
+        for b in m.boxes().iter().filter(|b| b.stuff == Stuff::CastIron && b.center.y > 24.3 && b.center.y < 25.7) {
+            let ext = b.axes[0].abs() * b.half.x + b.axes[1].abs() * b.half.y + b.axes[2].abs() * b.half.z;
+            r = r.max((b.center.x.abs() + ext.x).max(b.center.z.abs() + ext.z));
+        }
+        near("dome", 2.0 * r, 135.0 * FT);
+        assert!(m.pieces.len() <= 40_000, "{} pieces", m.pieces.len());
+    }
+
     #[test]
     fn sizes_forty_percent_off_still_build() {
         for k in [0.6, 1.4] {
@@ -216,6 +292,18 @@ mod tests {
                 ..d
             };
             jefferson_memorial(&jf).unwrap_or_else(|e| panic!("jefferson x{k}: {e}"));
+
+            let c = CapitolSpec::default();
+            let cs = CapitolSpec {
+                length: c.length * k,
+                height: c.height * k,
+                dome_diameter: c.dome_diameter * k,
+                basement: c.basement * k,
+                column_height: c.column_height * k,
+                diameter: c.diameter * k,
+                ..c
+            };
+            capitol(&cs).unwrap_or_else(|e| panic!("capitol x{k}: {e}"));
         }
     }
 

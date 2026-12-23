@@ -213,6 +213,37 @@ impl Kit {
     }
 
     /// A block in a turned frame: `along`, up and `out` span it from `at`.
+    /// Like [`Kit::slab_in`] on a face that leans in by `lean` radians as it rises from y = 0
+    /// (a pyramid's sides): `d` is measured from the leaning face, `y` is height.
+    #[allow(clippy::too_many_arguments)]
+    pub fn leaning(
+        &mut self,
+        m: &mut BuildingModel,
+        f: &EdgeFrame,
+        u: [f64; 2],
+        y: [f64; 2],
+        d: [f64; 2],
+        lean: f64,
+        stuff: Stuff,
+    ) -> u32 {
+        let s = *self.boxes.entry(stuff).or_insert_with(|| {
+            m.shape(
+                soft_box(DVec3::splat(-0.5), DVec3::splat(0.5), UNIT_BEVEL),
+                stuff,
+            )
+        });
+        let yc = (y[0] + y[1]) * 0.5;
+        let dc = (d[0] + d[1]) * 0.5 - yc * lean.tan();
+        let at = f.at((u[0] + u[1]) * 0.5, yc, dc);
+        let turn = f.window_turn() * DMat3::from_rotation_x(-lean);
+        let scale = DVec3::new(
+            (u[1] - u[0]).abs().max(1e-3),
+            ((y[1] - y[0]) / lean.cos()).abs().max(1e-3),
+            (d[1] - d[0]).abs().max(1e-3),
+        );
+        m.place(s, at, turn, scale)
+    }
+
     pub fn slab_in(
         &mut self,
         m: &mut BuildingModel,
@@ -885,6 +916,7 @@ pub fn street_tower(m: &mut BuildingModel, kit: &mut Kit, t: &StreetTower) -> To
             1 => Stuff::Limestone,
             _ => Stuff::Glass,
         };
+        dress_street_tower(m, kit, t, &tiers, &lv, style);
         return lay_tiers_far(
             m,
             kit,
@@ -899,6 +931,7 @@ pub fn street_tower(m: &mut BuildingModel, kit: &mut Kit, t: &StreetTower) -> To
             },
         );
     }
+    dress_street_tower(m, kit, t, &tiers, &lv, style);
     let style_fn =
         move |fl: usize, _e: usize, _t: &Tier| Floor::Bays(if fl == 0 { base } else { bays });
     lay_tiers(
@@ -913,6 +946,118 @@ pub fn street_tower(m: &mut BuildingModel, kit: &mut Kit, t: &StreetTower) -> To
             Stuff::Limestone
         },
     )
+}
+
+/// What makes a street tower read as built rather than extruded, near or far: a podium band and
+/// a cornice or parapet at every tier top that throw shadows, mullion fins on glass towers,
+/// and roof plant: a penthouse, a water tank on legs for the older ones, cooling boxes.
+fn dress_street_tower(
+    m: &mut BuildingModel,
+    kit: &mut Kit,
+    t: &StreetTower,
+    tiers: &[Tier],
+    lv: &[f64],
+    style: u32,
+) {
+    let r = |k| unit(t.seed, k);
+    let old = m.tint;
+    let (trim, trim_tint) = match style {
+        0 => (Stuff::Limestone, 1.0),
+        1 => (Stuff::Limestone, 0.0),
+        _ => (Stuff::Aluminium, 0.0),
+    };
+    m.tint = trim_tint;
+    for (ti, tier) in tiers.iter().enumerate() {
+        let n = tier.outline.len();
+        let top = lv[tier.floors[1]];
+        for e in 0..n {
+            let fr = EdgeFrame::new(tier.outline[e], tier.outline[(e + 1) % n]);
+            if style == 2 {
+                // a thin parapet and, near, deep mullion fins every bay
+                kit.slab_in(m, &fr, [-0.1, fr.len + 0.1], [top - 0.2, top + 1.1], [-0.2, 0.12], trim);
+                if !t.far {
+                    let fins = (fr.len / 3.0).round().max(1.0) as usize;
+                    for k in 1..fins {
+                        let u = fr.len * k as f64 / fins as f64;
+                        kit.slab_in(m, &fr, [u - 0.08, u + 0.08], [lv[tier.floors[0]].max(4.6), top - 0.2], [0.0, 0.32], trim);
+                    }
+                }
+            } else {
+                // cornice: frieze, corona standing out, a cap; deeper on the main tier
+                let out = if ti + 1 == tiers.len() { 0.75 } else { 0.45 };
+                kit.slab_in(m, &fr, [-0.05, fr.len + 0.05], [top - 1.3, top - 0.6], [-0.1, 0.12], trim);
+                kit.slab_in(m, &fr, [-out, fr.len + out], [top - 0.6, top - 0.2], [-0.1, out], trim);
+                kit.slab_in(m, &fr, [-out + 0.1, fr.len + out - 0.1], [top - 0.2, top + 0.15], [-0.1, out - 0.1], trim);
+                // a belt course over the shop floors
+                if ti == 0 {
+                    kit.slab_in(m, &fr, [-0.1, fr.len + 0.1], [lv[1] - 0.5, lv[1]], [-0.1, 0.3], trim);
+                }
+            }
+        }
+    }
+    // roof plant on the top tier
+    if let Some(last) = tiers.last() {
+        let top = lv[last.floors[1]];
+        let (mut lo, mut hi) = (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN));
+        for p in &last.outline {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+        let c = (lo + hi) * 0.5;
+        let h = (hi - lo) * 0.5;
+        // a penthouse for the lifts, set back
+        let ph = DVec2::new(h.x * (0.3 + r(40) * 0.25), h.y * (0.3 + r(41) * 0.25));
+        let off = DVec2::new((r(42) - 0.5) * (h.x - ph.x), (r(43) - 0.5) * (h.y - ph.y));
+        let pc = c + off;
+        m.tint = trim_tint;
+        let pen = if style == 2 { Stuff::Concrete } else { trim };
+        m.block(
+            DVec3::new(pc.x - ph.x, top, pc.y - ph.y),
+            DVec3::new(pc.x + ph.x, top + 4.2 + r(44) * 2.0, pc.y + ph.y),
+            0.05,
+            pen,
+        );
+        if style == 0 && h.x > 6.0 && h.y > 6.0 {
+            // a timber water tank on a steel stand
+            let tc = DVec3::new(c.x - off.x.signum() * h.x * 0.45, top, c.y - off.y.signum() * h.y * 0.45);
+            for (dx, dz) in [(-1.1, -1.1), (1.1, -1.1), (1.1, 1.1), (-1.1, 1.1)] {
+                m.once(
+                    crate::building_trim::tube(&[tc + DVec3::new(dx, 0.0, dz), tc + DVec3::new(dx, 3.2, dz)], 0.09, 6),
+                    Stuff::PaintedSteel,
+                );
+            }
+            m.once(
+                crate::building_trim::lathe(
+                    &[
+                        DVec2::new(0.0, 3.2),
+                        DVec2::new(1.9, 3.2),
+                        DVec2::new(1.75, 6.8),
+                        DVec2::new(1.9, 6.9),
+                        DVec2::new(0.0, 8.4),
+                    ],
+                    tc,
+                    14,
+                ),
+                Stuff::Timber,
+            );
+        } else {
+            // cooling boxes
+            let k = 1 + (r(45) * 3.0) as usize;
+            for i in 0..k {
+                let bc = c - off * 0.8 + DVec2::new((i as f64 - 1.0) * 3.2, 0.0);
+                if (bc - c).abs().cmpgt(h - DVec2::splat(2.0)).any() {
+                    continue;
+                }
+                m.block(
+                    DVec3::new(bc.x - 1.3, top, bc.y - 1.3),
+                    DVec3::new(bc.x + 1.3, top + 2.4, bc.y + 1.3),
+                    0.03,
+                    Stuff::Aluminium,
+                );
+            }
+        }
+    }
+    m.tint = old;
 }
 
 /// The skyline set: skyscrapers, Art Deco and modern museums.
@@ -948,6 +1093,30 @@ pub const SET: &[crate::landmark_set::Landmark] = &[
         year: 1958,
         style: "International Style",
         build: || crate::landmark_set::built(crate::skyline_seagram::seagram_building()),
+    },
+    crate::landmark_set::Landmark {
+        id: "transamerica_pyramid",
+        name: "Transamerica Pyramid",
+        place: "San Francisco",
+        year: 1972,
+        style: "Modern",
+        build: || crate::landmark_set::built(crate::skyline_transamerica::transamerica_pyramid()),
+    },
+    crate::landmark_set::Landmark {
+        id: "sfmoma",
+        name: "San Francisco Museum of Modern Art",
+        place: "San Francisco",
+        year: 1995,
+        style: "Postmodern",
+        build: || crate::landmark_set::built(crate::skyline_sfmoma::sfmoma_museum()),
+    },
+    crate::landmark_set::Landmark {
+        id: "30_rockefeller_plaza",
+        name: "30 Rockefeller Plaza",
+        place: "New York",
+        year: 1933,
+        style: "Art Deco",
+        build: || crate::landmark_set::built(crate::skyline_rockefeller::rockefeller_plaza()),
     },
 ];
 

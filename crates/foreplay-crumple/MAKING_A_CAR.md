@@ -14,7 +14,11 @@ commits or pictures, and no reference pictures or measured drawings in the repos
 | a low car with crisp folds, a rail cage, an engine of one or two rows, reclined seats | `lame.rs`, `chiffon.rs`, `tulle.rs`, `organdy.rs` (`wedge::Drape` through a few lines along the car, `wedge::Cage`, `Legs`, `Mill`) |
 | a low car with the engine in the middle and a tube frame | `taffeta.rs`; `georgette.rs` is a new skin over the same frame, engine and cabin |
 | a big car on a frame with a vee-eight in front, a pickup | `brocade.rs`, `corduroy.rs` (`works` has the vee-eight) |
+| a two-door with the engine in front, hardtops and coupes | `denim.rs`, `gingham.rs`, `paisley.rs` (`tailor` for the skin, `chassis::Coupe` for the shell, `hardtop::Cut` for the cabin and doors) |
+| a two-seater with the engine behind the seats | `velvet.rs`, `charmeuse.rs` (`tailor`, `chassis::Mid`, `chassis::Coupe::outline`) |
+| doors that swing up | `damask.rs`, `charmeuse.rs` |
 | an open two-seater with a long nose | `roadster.rs` |
+| a bus or a truck on a ladder frame, dual rear wheels, gear that moves | `hopsack.rs`, `gauze.rs` (truck cab), `nankeen.rs`, `worsted.rs` (bus), `buckram.rs` (cab over the engine); `heavy::Gang` is both axles with springs, brakes and tyres |
 | a modern car, front-wheel drive, welded shell, plastic bumper covers | `poplin.rs` |
 
 `works.rs` has what cars share: seats, steering, bumper blades, box beams, cast and pressed wheels, bright lines
@@ -53,6 +57,11 @@ back) gets a line in `odd` in `src/live/doors.rs`. A frame under a panel is call
 - A headlining needs to clear the roof bows.
 - A rigid shaft from engine to axle props the car up in a crash: make it `inner`.
 - Straight frame rails don't buckle: give them a kink ahead of the cabin.
+- Heavy ones need big bolts: 140 kN and up at axles, engine and cab, or a wall strips the frame bare.
+- `Finish::Tyre` is for the four road wheels only: the driving rig takes whatever has it for one. Inner
+  duals, dollies and spares are `Rubber`.
+- Whatever stands foremost must be a `sheet`, or the wall meets nothing that folds.
+- Dark inside? `--expose 2.5` opens the camera; it adds no light.
 - Clippy refuses 3.14, 0.318 and other near-constants in tables.
 - Chrome on everything looks like a toy. Paint, rubber and matte black do most of the work; tyres are matte.
 
@@ -81,4 +90,4 @@ cargo clippy -p foreplay-crumple --all-targets --features render
 `x` is left, `y` up, `z` forward, metres, the front axle at `z = 0`. SKY is any equirectangular `.hdr`,
 for example `kloofendal_48d_partly_cloudy_puresky_4k` from Poly Haven (CC0). Look from the front corner,
 square from the side, the rear corner, the driver's seat and from under the hood
-(`--without hood`). A picture to show: 36 to 40 samples at 1500x860.
+(`--without hood`), and with the doors open (`--open 1`). A picture to show: 36 to 40 samples at 1500x860.

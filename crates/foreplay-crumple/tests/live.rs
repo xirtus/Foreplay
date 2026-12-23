@@ -84,3 +84,25 @@ fn every_car_opens_and_shuts() {
         }
     });
 }
+
+/// Two front wheels on one axle of iron do not make a motorcycle: the cabin is the floor and the
+/// sills, not the engine, and after a wall the body still counts as the car.
+#[test]
+fn a_solid_front_axle_leaves_the_cabin_where_it_is() {
+    for car in [foreplay_crumple::corduroy::CAR, foreplay_crumple::loden::CAR] {
+        let p = Pattern::new(&car);
+        let front = p.bounds.1.z;
+        let mut w = Wreck::new(Arc::new(p));
+        w.place(Vec3::ZERO, Quat::IDENTITY, Vec3::Z * 14.0, Vec3::ZERO);
+        let wall = Face { whose: Whose::World, at: Vec3::Z * front, normal: Vec3::NEG_Z, velocity: Vec3::ZERO, friction: 0.5 };
+        let faces: Vec<_> = (0..w.at.len() as u32).map(|i| (i, wall)).collect();
+        for _ in 0..(0.10 / STEP) as usize {
+            w.step(&faces);
+        }
+        w.sort_out();
+        for name in ["roof", "bulkhead", "hinge post left", "hinge post right", "roof rail left"] {
+            let i = w.pattern.parts.iter().position(|p| p.name == name).expect(name);
+            assert!(w.holds(i), "{}: {name} counts as come off", car.name);
+        }
+    }
+}

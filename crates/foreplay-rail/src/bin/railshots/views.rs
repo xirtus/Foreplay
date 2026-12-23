@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! What to build and where to stand for each picture.
 
-use crate::trace::{Camera, Film, Scene, Solid, Studio};
+use crate::trace::{Camera, Film, Scene, Smoke, Solid, Studio};
 use crate::{Args, sky};
 use bevy_math::{Affine3A, Vec3};
 use foreplay_rail::alignment::Alignment;
@@ -11,6 +11,7 @@ use foreplay_rail::engine::{EngineSpec, LENGTH};
 use foreplay_rail::model::{Model, boxed, shift, stand, v};
 use foreplay_rail::{rooms, tender};
 use foreplay_rail::track::{Detail, TrackSpec, bay, bays, rails};
+use foreplay_rail::train::{Train, Working, puffs};
 
 const ALL: &(dyn Fn(&str) -> bool + Sync) = &|_| true;
 
@@ -29,10 +30,12 @@ pub fn lay(s: &mut Scene, t: &TrackSpec, line: &Alignment, from: f32, to: f32, n
     s.stand(&r, Affine3A::IDENTITY, &[]);
 }
 
-pub fn shoot(name: &str, sky_path: &str, args: &Args, w: usize, h: usize, spp: u32) -> Film {
+pub fn shoot(name: &str, sky_path: &str, out: &str, args: &Args, w: usize, h: usize, spp: u32) -> Film {
     let sky = sky(sky_path, args.num("--turn", 0.0), args.num("--gain", 1.0));
     let mut s = Scene::default();
     let cam;
+    let mut smoke = None;
+    let mut haze = 0.0;
     match name {
         "bogie" | "subway-track" => {
             let t = if name == "bogie" { TrackSpec::express() } else { TrackSpec::subway() };
@@ -102,9 +105,87 @@ pub fn shoot(name: &str, sky_path: &str, args: &Args, w: usize, h: usize, spp: u
             s.stand(&Solid::of(&car, ALL), Affine3A::IDENTITY, &carriage::pose(0.4, [0.0; 2]));
             cam = if name == "car" { Camera { eye: v(9.5, 2.6, 15.5), at: v(0.2, 2.0, 2.4), fov: 38.0, lens: 0.008, focus: 14.0 } } else { Camera { eye: v(4.2, 2.6, 13.2), at: v(0.9, 2.2, 7.8), fov: 46.0, lens: 0.005, focus: 5.4 } };
         }
+        "train" => {
+            let r = 420.0f32;
+            let keys: Vec<Vec3> = (0..30).map(|i| { let a = i as f32 * 0.05; v(r * (1.0 - a.cos()), 0.0, r * a.sin()) }).collect();
+            let line = Alignment::through(&keys, 22.0);
+            lay(&mut s, &TrackSpec::express(), &line, 100.0, 560.0, 300.0..345.0);
+            let head = args.num("--head", 330.0);
+            let t = Train::grand_express();
+            for c in t.at(&line, head) {
+                s.stand(&Solid::of(&c.stock.build(), ALL), c.at, &c.pose);
+            }
+            let w = Working { speed: 20.0, effort: args.num("--effort", 0.75), coal: args.num("--coal", 0.35), cocks: false, wind: v(-1.5, 0.0, 0.6) };
+            smoke = Smoke::of(&puffs(&line, head, &w), 0.22, 40_000_000, sky.sun.0);
+            let f = line.at(head);
+            cam = Camera { eye: f.transform_point3(v(-9.0, 1.9, 17.0)), at: f.transform_point3(v(1.6, 3.6, -8.0)), fov: 44.0, lens: 0.006, focus: 18.0 };
+        }
+        #[cfg(feature = "country")]
+        "map" | "viaduct" | "run" => {
+            let c = std::sync::Arc::new(crate::land::Country::new(args.num("--seed", 1.0) as u64, args.num("--land", 2400.0), args.num("--cells", 1200.0) as u32));
+            let line = &c.line;
+            let arches = c.works.viaducts.iter().copied().max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0]))).unwrap_or([line.len() * 0.5; 2]);
+            let mid = (arches[0] + arches[1]) * 0.5;
+            let t = Train::grand_express();
+            let head = args.num("--head", mid + 45.0);
+            // where to stand: metres ahead of the head, to its left, above the ground there
+            let stand_by = |along: f32, off: f32, up: f32| { let p = line.at(head + along).transform_point3(v(off, 0.0, 0.0)); v(p.x, c.height(p.x, p.z).max(-1e9) + up, p.z) };
+            let f = line.at(head);
+            let (eye, at, fov) = match name {
+                "map" => { let m = line.point(line.len() * 0.5); (m + v(-1500.0, 1300.0, -900.0), m, 60.0) }
+                "viaduct" => (stand_by(args.num("--along", 70.0), args.num("--off", -95.0), args.num("--up", 4.0)), f.transform_point3(v(0.0, args.num("--aim", 1.0), -25.0)), args.num("--fov", 48.0)),
+                _ => (stand_by(args.num("--along", 22.0), args.num("--off", -8.0), args.num("--up", 1.6)), f.transform_point3(v(0.0, args.num("--aim", 3.4), -10.0)), args.num("--fov", 46.0)),
+            };
+            println!("sun {:?} on {:?} around {:?}", sky.sun.0, sky.sun.1, sky.around);
+            println!("eye {eye}, at {at}, head {head:.0} of {:.0}", line.len());
+            c.ground(&mut s, eye);
+            c.viaducts(&mut s);
+            c.woods(&mut s, eye, at, args.num("--spacing", 5.5));
+            if name != "map" {
+                c.grass(&mut s, eye, at, args.num("--grass", 120.0));
+            }
+            let (a, b) = ((head - 420.0).max(0.0), (head + 420.0).min(line.len()));
+            let by = head + if name == "run" { args.num("--along", 22.0) } else { 0.0 };
+            lay(&mut s, &TrackSpec::express(), line, a, b, if name == "run" { by - 30.0..by + 12.0 } else { by..by });
+            let parts: Vec<_> = t.stock.iter().map(|c| Solid::of(&c.build(), ALL)).collect();
+            let wind = v(args.num("--windx", 1.5), 0.0, args.num("--windz", 1.0));
+            let work = Working { speed: args.num("--speed", 17.0), effort: args.num("--effort", 0.8), coal: args.num("--coal", 0.25), cocks: false, wind };
+            haze = args.num("--haze", 0.000_22);
+            let shot = |s: &mut Scene, head: f32, cell: f32| {
+                for (c, p) in t.at(line, head).iter().zip(&parts) {
+                    s.stand(p, c.at, &c.pose);
+                }
+                Smoke::of(&puffs(line, head, &work), cell, 50_000_000, sky.sun.0)
+            };
+            // a film: the camera stays and turns after the engine; frames that exist are skipped
+            let frames = args.num("--frames", 0.0) as u32;
+            for k in 0..frames {
+                let file = format!("{out}/{k:04}");
+                if std::path::Path::new(&format!("{file}.raw")).exists() || std::path::Path::new(&format!("{file}.png")).exists() {
+                    continue;
+                }
+                let go = head + work.speed * k as f32 / args.num("--fps", 24.0);
+                let begun = std::time::Instant::now();
+                let mut now = s.clone();
+                let cloud = shot(&mut now, go, 0.32);
+                now.finish();
+                let built = begun.elapsed().as_secs_f32();
+                let pan = args.num("--pan", 1.0);
+                let to = at.lerp(line.at(go).transform_point3(v(0.0, args.num("--aim", 3.4), -10.0)), pan);
+                let cam = Camera { eye, at: to, fov, lens: 0.0, focus: 0.0 };
+                let film = Studio { scene: &now, sky: &sky, smoke: cloud.as_ref(), haze, haze_high: 350.0, lamps: 1.0, bounces: args.num("--bounces", 3.0) as u32 }.shoot(&cam, w, h, spp, 1 + u64::from(k));
+                crate::raw(&film, &file);
+                println!("frame {k}: built in {built:.1} s, all {:.1} s", begun.elapsed().as_secs_f32());
+            }
+            if frames > 0 {
+                std::process::exit(0);
+            }
+            smoke = shot(&mut s, head, 0.25);
+            cam = Camera { eye, at, fov, lens: 0.004, focus: 0.0 };
+        }
         _ => panic!("no view called {name}"),
     }
     s.finish();
-    let _: Vec3 = sky.around;
-    Studio { scene: &s, sky: &sky, smoke: None, haze: 0.0, haze_high: 100.0, lamps: args.num("--lamps", 1.0), bounces: 7 }.shoot(&cam, w, h, spp, 1)
+    let _ = out;
+    Studio { scene: &s, sky: &sky, smoke: smoke.as_ref(), haze, haze_high: 350.0, lamps: args.num("--lamps", 1.0), bounces: args.num("--bounces", 7.0) as u32 }.shoot(&cam, w, h, spp, 1)
 }

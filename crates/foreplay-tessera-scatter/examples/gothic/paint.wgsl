@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Paint and gold leaf on the webs, ribs and bosses of the high vaults.
+// Paint and gold leaf on the webs, ribs and bosses of the vaults.
 @group(3) @binding(6) var pages: texture_2d_array<f32>;
 @group(3) @binding(7) var smooth_page: sampler;
 
@@ -22,17 +22,20 @@ fn painted(s: ScatterSurface, o0: Look, n0: vec3f, dist: f32) -> Look {
     // seen from below only
     if (s.a >= 99.5) {
         if (n0.y > 0.2) { return o; }
-        let uv = s.uv / PAGE;
+        let layer = i32(s.a - 99.5);
+        var pages_known = LOW_PAGES;
+        let low = (pages_known[layer / 32] >> u32(layer % 32)) & 1u;
+        let step = select(PAGE_STEP.x, PAGE_STEP.y, low == 1u);
         // the page is found by its place in metres, so its scale on screen is known
         let px = dist * 0.00085 / max(abs(dot(n0, normalize(frame.cam_pos_proj_scale.xyz - w))), 0.25);
-        let level = log2(max(px / (PAGE.x / f32(textureDimensions(pages).x)), 1.0)) - 0.5;
-        let t = textureSampleLevel(pages, smooth_page, uv, i32(s.a - 99.5), max(level, 0.0));
+        let t = textureSampleLevel(pages, smooth_page, s.uv / (step * PAGE_TEXELS), layer, max(log2(max(px / step, 1.0)) - 0.5, 0.0));
         o.albedo = t.rgb * (0.90 + 0.20 * fbm3(w * 1.7));
         o.rough = 0.86;
         o.n = normalize(mix(n0, o.n, 0.4));
         return gild(o, w, t.a);
     }
-    if (s.a > 90.5) {
+    let low = s.a > 91.5;
+    if (s.a > 92.5 || (s.a > 90.5 && !low)) {
         // the boss: gilded leaves on red
         return gild(o, w, 1.0);
     }
@@ -41,6 +44,18 @@ fn painted(s: ScatterSurface, o0: Look, n0: vec3f, dist: f32) -> Look {
     let run = (s.uv.y + 0.13 * x) / 0.62;
     let f = fract(run);
     let px = 0.0009 * dist;
+    if (low) {
+        // lighter: cream and rose stones drawn on plaster, a red line along each edge
+        let g = fract((s.uv.y + 0.02 * x) / 0.70);
+        let rose = smoothstep(0.5 - px, 0.5 + px, g) * smoothstep(1.0, 1.0 - 2.0 * px, g);
+        var c = mix(vec3f(0.62, 0.53, 0.38), vec3f(0.50, 0.23, 0.13), rose) * (0.84 + 0.30 * fbm3(w * 2.3));
+        let joint = min(min(g, 1.0 - g), abs(g - 0.5)) * 0.70;
+        let line = max(smoothstep(0.016 + px, 0.008, joint), smoothstep(0.80, 0.84, x) * smoothstep(0.96, 0.92, x));
+        c = mix(c, vec3f(0.27, 0.050, 0.030), 0.85 * line);
+        o.albedo = mix(c, o.albedo, 0.55 * smoothstep(0.62, 0.80, fbm3(w * 5.3 + 9.0)));
+        o.rough = 0.88;
+        return o;
+    }
     let blue = smoothstep(0.5 - px, 0.5 + px, f) * smoothstep(1.0, 1.0 - 2.0 * px, f);
     var c = mix(vec3f(0.36, 0.045, 0.022), vec3f(0.022, 0.070, 0.27), blue);
     c *= 0.82 + 0.34 * fbm3(w * 2.3);

@@ -173,6 +173,28 @@ Try it: `persona_face_portrait ... --cast Elowen --act Smile=0.8 --tissue 5`.
 
 ![One smile, different people and different muscles](face-muscles-smiles.jpg)
 
+## At rest
+
+![Four faces with every muscle off, and at rest](face-resting.jpg)
+
+A face with every muscle off is a mask. So everyone starts with a resting face of their own
+(`foreplay_people::RestingFace`, the same every time for a person): a trace of a smile, awake eyes, one side a
+little ahead of the other. Only muscles move; saved faces and presets keep their shape.
+
+```rust
+let mut p = Person::random(7)?;                  // already wears p.resting
+let m = p.live_face(&FaceMuscles::default(), t); // blinks, small eye movements, breath at the nose
+let m = p.live_face(&Expression::Smile.muscles(), t); // the same under an expression
+p.set_face(&FaceMuscles::default());             // every muscle off
+```
+
+`live_face` moves the skin. Turn the eyeballs by the `look_side` and `look_up` it returns; `GamePerson::live` in the
+island showcase does that, and moves lashes and brows along. `liveliness` turns the movement down to 0. The stronger an
+expression, the less of the resting tone stays, and an expression that looks somewhere keeps its own gaze.
+
+In Face Studio, **Natural at rest** switches it off and **Blink and look around** sets it going. The examples
+take `persona_face_portrait --rest off` and `persona_face_sweep --idle 0.033 --frames 300`.
+
 ## Playing face animation made elsewhere
 
 `face_curves::muscles` turns named animation curves into `FaceMuscles`: the 52

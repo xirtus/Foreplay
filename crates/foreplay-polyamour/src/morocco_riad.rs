@@ -23,7 +23,7 @@
 use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::building_trim::soft_box;
 use crate::classical::turned;
-use crate::handmade_kit::{Rng, cord, cushion, noise2, rug, slab, v2, v3, vessel};
+use crate::handmade_kit::{carpet_tint, Rng, cord, cushion, noise2, rug, slab, v2, v3, vessel};
 use crate::landmark_set::{Landmark, built};
 use crate::moorish_arch::{MoorishHead, arch_band, merlon, muqarnas_cornice, opening, pierced};
 use bevy_math::{DMat3, DVec2, DVec3};
@@ -327,19 +327,7 @@ fn court(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
             m.place(variants[rng.below(4)], v3(x, lv.court + dish + rng.pm(0.0015), z), tilt, DVec3::ONE);
         }
     }
-    // the fountain: an eight-sided basin with a tiled skirt, a marble pedestal and bowl
-    let skirt: Vec<DVec2> = vec![v2(0.0, -0.05), v2(fr + 0.3, -0.05), v2(fr + 0.3, 0.02), v2(fr + 0.06, 0.04), v2(0.0, 0.04)];
-    m.once(at(turned(&skirt, 8), v3(0.0, lv.court - 0.03, 0.0)), Stuff::GlazedTile);
-    let rim = vessel(&[v2(fr, 0.0), v2(fr, 0.36), v2(fr - 0.02, 0.40)], 0.12, 8);
-    m.tint = 0.0;
-    m.once(at(rim, v3(0.0, lv.court, 0.0)), Stuff::Marble);
-    m.once(at(turned(&[v2(0.0, 0.0), v2(fr - 0.13, 0.0), v2(fr - 0.13, 0.27), v2(0.0, 0.27)], 24), v3(0.0, lv.court, 0.0)), Stuff::Water);
-    let ped = [v2(0.0, 0.0), v2(0.16, 0.0), v2(0.16, 0.05), v2(0.10, 0.12), v2(0.07, 0.5), v2(0.09, 0.62), v2(0.0, 0.62)];
-    m.once(at(turned(&ped, 16), v3(0.0, lv.court + 0.25, 0.0)), Stuff::Marble);
-    let bowl = vessel(&[v2(0.06, 0.0), v2(0.3, 0.08), v2(0.42, 0.16), v2(0.44, 0.19)], 0.03, 24);
-    m.once(at(bowl, v3(0.0, lv.court + 0.86, 0.0)), Stuff::Marble);
-    m.once(at(turned(&[v2(0.0, 0.0), v2(0.4, 0.0), v2(0.4, 0.13), v2(0.0, 0.13)], 24), v3(0.0, lv.court + 0.89, 0.0)), Stuff::Water);
-    m.once(at(turned(&[v2(0.0, 0.0), v2(0.035, 0.0), v2(0.03, 0.12), v2(0.012, 0.2), v2(0.0, 0.2)], 10), v3(0.0, lv.court + 0.98, 0.0)), Stuff::Bronze);
+    fountain(m, rng, fr, v3(0.0, lv.court, 0.0));
 
     let pier = 0.42;
     for k in 0..4 {
@@ -414,6 +402,127 @@ fn court(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
         awning(m, rng, s, lv, sd);
     }
     m.tint = 0.0;
+}
+
+/// The court fountain, as in the courts of Fes: a basin with a lobed rim, clad outside in zellij
+/// and capped with marble, a tiled floor under the water; a turned marble shaft carrying a
+/// fluted bowl and a smaller bowl above it; a bronze spout throwing a jet, and the water falling
+/// from bowl to bowl in threads. `fr` is the basin's radius, `c` the middle of its foot.
+fn fountain(m: &mut BuildingModel, rng: &mut Rng, fr: f64, c: DVec3) {
+    let flat = DMat3::from_cols(DVec3::X, DVec3::NEG_Z, DVec3::Y); // a plate in XY lies flat, z up
+    let lobed = |r: f64, lobes: f64, depth: f64, n: usize| -> Vec<DVec2> {
+        (0..n)
+            .map(|q| {
+                let a = TAU * q as f64 / n as f64;
+                // round lobes with sharp cusps between them, like the carved rims
+                let k = (a * lobes * 0.5).sin().abs().powf(0.6);
+                let rr = r * (1.0 - depth + depth * k);
+                v2(rr * a.cos(), rr * a.sin())
+            })
+            .collect()
+    };
+    let n = 160;
+    let lobes = 16.0;
+    let mut hole = lobed(fr - 0.14, lobes, 0.05, n);
+    hole.reverse();
+    // the wall of the basin, plastered brick inside
+    let wall = pierced(&lobed(fr, lobes, 0.05, n), &[hole.clone()], 0.38);
+    m.tint = 0.0;
+    let id = m.shape(wall, Stuff::Plaster);
+    m.place(id, c + DVec3::Y * 0.19, flat, DVec3::ONE);
+    // zellij cladding on the outside, with a blue band at the top
+    let mut clad_in = lobed(fr - 0.005, lobes, 0.05, n);
+    clad_in.reverse();
+    let clad = pierced(&lobed(fr + 0.025, lobes, 0.05, n), &[clad_in.clone()], 0.30);
+    let id = m.shape(clad, Stuff::GlazedTile);
+    m.place(id, c + DVec3::Y * 0.15, flat, DVec3::ONE);
+    m.tint = 1.0;
+    let band = pierced(&lobed(fr + 0.03, lobes, 0.05, n), &[clad_in], 0.06);
+    let id = m.shape(band, Stuff::GlazedTile);
+    m.place(id, c + DVec3::Y * 0.33, flat, DVec3::ONE);
+    // marble coping, overhanging a little both ways, with a rounded edge
+    m.tint = 0.0;
+    let mut cin = lobed(fr - 0.17, lobes, 0.05, n);
+    cin.reverse();
+    let coping = pierced(&lobed(fr + 0.06, lobes, 0.05, n), &[cin], 0.07);
+    let id = m.shape(coping, Stuff::Marble);
+    m.place(id, c + DVec3::Y * 0.405, flat, DVec3::ONE);
+    // the tiled floor of the basin and the water over it
+    m.tint = 1.0;
+    let floor = pierced(&lobed(fr - 0.13, lobes, 0.05, n), &[], 0.03);
+    let id = m.shape(floor, Stuff::GlazedTile);
+    m.place(id, c + DVec3::Y * 0.03, flat, DVec3::ONE);
+    m.tint = 0.0;
+    let water = pierced(&lobed(fr - 0.142, lobes, 0.05, n), &[], 0.27);
+    let id = m.shape(water, Stuff::Water);
+    m.place(id, c + DVec3::Y * 0.18, flat, DVec3::ONE);
+    // the shaft: a moulded base, a baluster, rings, and a cushion under the bowl
+    let shaft = [
+        v2(0.0, 0.0), v2(0.22, 0.0), v2(0.22, 0.06), v2(0.19, 0.08), v2(0.19, 0.12), v2(0.14, 0.16), v2(0.10, 0.22),
+        v2(0.09, 0.30), v2(0.12, 0.40), v2(0.13, 0.46), v2(0.11, 0.52), v2(0.075, 0.58), v2(0.07, 0.66), v2(0.095, 0.68),
+        v2(0.095, 0.71), v2(0.07, 0.73), v2(0.075, 0.80), v2(0.12, 0.86), v2(0.0, 0.86),
+    ];
+    let mut sm = turned(&shaft, 24);
+    // fluting on the baluster
+    for v in &mut sm.vertices {
+        let (x, z) = (v.pos[0] as f64, v.pos[2] as f64);
+        let y = v.pos[1] as f64;
+        if y > 0.26 && y < 0.54 {
+            let a = z.atan2(x);
+            let k = 1.0 - 0.06 * (a * 12.0).cos().abs();
+            v.pos[0] = (x * k) as f32;
+            v.pos[2] = (z * k) as f32;
+        }
+    }
+    m.once(at(sm, c + DVec3::Y * 0.03), Stuff::Marble);
+    // the big bowl, its lip cut into scallops
+    let big = scalloped(vessel(&[v2(0.08, 0.0), v2(0.30, 0.06), v2(0.50, 0.15), v2(0.56, 0.20), v2(0.58, 0.215)], 0.035, 96), 12.0, 0.06, 0.12);
+    m.once(at(big, c + DVec3::Y * 0.88), Stuff::Marble);
+    m.once(at(turned(&[v2(0.0, 0.0), v2(0.53, 0.0), v2(0.53, 0.15), v2(0.0, 0.15)], 48), c + DVec3::Y * 0.92), Stuff::Water);
+    // the upper shaft and the small bowl
+    let up = [v2(0.0, 0.0), v2(0.07, 0.0), v2(0.05, 0.08), v2(0.045, 0.22), v2(0.065, 0.25), v2(0.04, 0.28), v2(0.05, 0.34), v2(0.0, 0.34)];
+    m.once(at(turned(&up, 16), c + DVec3::Y * 1.05), Stuff::Marble);
+    let small = scalloped(vessel(&[v2(0.05, 0.0), v2(0.16, 0.04), v2(0.25, 0.10), v2(0.27, 0.12)], 0.025, 72), 8.0, 0.07, 0.06);
+    m.once(at(small, c + DVec3::Y * 1.37), Stuff::Marble);
+    m.once(at(turned(&[v2(0.0, 0.0), v2(0.24, 0.0), v2(0.24, 0.09), v2(0.0, 0.09)], 32), c + DVec3::Y * 1.39), Stuff::Water);
+    // a bronze spout and its jet, falling back into the small bowl
+    m.once(at(turned(&[v2(0.0, 0.0), v2(0.03, 0.0), v2(0.026, 0.06), v2(0.012, 0.12), v2(0.016, 0.14), v2(0.0, 0.15)], 12), c + DVec3::Y * 1.47), Stuff::Bronze);
+    let jet: Vec<DVec3> = (0..=6).map(|q| c + DVec3::Y * (1.6 + 0.16 * (q as f64 / 6.0))).collect();
+    m.tint = 1.0;
+    m.once(cord(&jet, 0.006), Stuff::Water);
+    // threads of water from the lips of both bowls
+    for (r0, y0, y1, count) in [(0.27, 1.49, 1.07, 8), (0.58, 1.09, 0.45, 12)] {
+        for q in 0..count {
+            let a = TAU * (q as f64 + 0.5) / count as f64 + rng.pm(0.04);
+            let d = v3(a.cos(), 0.0, a.sin());
+            let path: Vec<DVec3> = (0..=8)
+                .map(|t| {
+                    let t = t as f64 / 8.0;
+                    c + d * (r0 + 0.02 + 0.09 * t) + DVec3::Y * (y0 + (y1 - y0) * t * t)
+                })
+                .collect();
+            m.once(cord(&path, 0.0045), Stuff::Water);
+        }
+    }
+    m.tint = 0.0;
+}
+
+/// Cuts a turned bowl's lip into `n` round scallops `depth` deep (share of the radius), on the
+/// part of the bowl above `from`.
+fn scalloped(mut mesh: crate::building_pieces::PieceMesh, n: f64, depth: f64, from: f64) -> crate::building_pieces::PieceMesh {
+    let top = mesh.vertices.iter().map(|v| v.pos[1] as f64).fold(f64::MIN, f64::max);
+    for v in &mut mesh.vertices {
+        let y = v.pos[1] as f64;
+        if y > from {
+            let (x, z) = (v.pos[0] as f64, v.pos[2] as f64);
+            let a = z.atan2(x);
+            let t = ((y - from) / (top - from)).clamp(0.0, 1.0);
+            let k = 1.0 + depth * t * ((a * n * 0.5).sin().abs().powf(0.5) - 0.5);
+            v.pos[0] = (x * k) as f32;
+            v.pos[2] = (z * k) as f32;
+        }
+    }
+    mesh
 }
 
 /// Moves a mesh by `by`.
@@ -687,6 +796,40 @@ fn doors_and_windows(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Le
     m.tint = 0.0;
     let band = pierced(&arch_band(1.25, 2.35, MoorishHead::ROUND, 0.28), &[], 0.06);
     m.once(at_side(band, sd, v3(mid_room, lv.floor, o + 0.03)), Stuff::Sandstone);
+    // a frame of zellij round the door, with a blue border, standing out of the plaster
+    let frame = pierced(&rect(-1.25, 1.25, -0.02, 3.55), &[opening(1.25 + 0.56, 2.35, MoorishHead::ROUND)], 0.05);
+    m.tint = 0.0;
+    m.once(at_side(frame, sd, v3(mid_room, lv.floor, o + 0.025)), Stuff::GlazedTile);
+    m.tint = 1.0;
+    for (a0, a1, b0, b1) in [(-1.35, -1.25, -0.02, 3.65), (1.25, 1.35, -0.02, 3.65), (-1.35, 1.35, 3.55, 3.65)] {
+        m.once(at_side(soft_box(v3(a0, b0, 0.0), v3(a1, b1, 0.07), 0.006), sd, v3(mid_room, lv.floor, o)), Stuff::GlazedTile);
+    }
+    // a little roof of green tiles over the door on two carved cedar brackets
+    m.tint = 1.0;
+    let brk = m.shape(soft_box(v3(-0.07, -0.45, 0.0), v3(0.07, 0.0, 0.62), 0.015), Stuff::PaintedWood);
+    for u in [-1.15, 1.15] {
+        m.place(brk, sd.p(mid_room + u, lv.floor + 4.15, o), sd.turn(), DVec3::ONE);
+    }
+    m.once(at_side(soft_box(v3(-1.35, 0.0, 0.0), v3(1.35, 0.06, 0.68), 0.01), sd, v3(mid_room, lv.floor + 4.15, o)), Stuff::PaintedWood);
+    let pan = m.shape(barrel(0.5, 0.085, 0.012, false), Stuff::GlazedTile);
+    let cover = m.shape(barrel(0.5, 0.07, 0.012, true), Stuff::GlazedTile);
+    let slope = 0.42f64;
+    let along_slope = (sd.n * slope.cos() - DVec3::Y * slope.sin()).normalize();
+    let up = sd.a.cross(along_slope).normalize();
+    let up = if up.y < 0.0 { -up } else { up };
+    let turn = DMat3::from_cols(along_slope, up, along_slope.cross(up));
+    m.tint = 2.0;
+    let n = 15;
+    for i in 0..n {
+        let u = -1.3 + 2.6 * (i as f64 + 0.5) / n as f64;
+        let start = sd.p(mid_room + u, lv.floor + 4.42, o - 0.02);
+        let wob = DMat3::from_rotation_x(rng.pm(0.03));
+        m.place(pan, start, turn * wob, DVec3::ONE);
+        if i + 1 < n {
+            m.place(cover, start + sd.a * (1.3 / n as f64) + up * 0.045, turn * wob, DVec3::ONE);
+        }
+    }
+    m.tint = 0.0;
     // steps down to the street, following the ground
     let g = ground(mid_room, o + 0.6);
     let mut y = lv.floor;
@@ -820,10 +963,14 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels, sd: 
     m.once(at_side(soft_box(v3(-ends, 1.2, -0.025), v3(ends, 1.29, 0.0), 0.005), sd, v3(0.0, f, back)), Stuff::GlazedTile);
     m.tint = 3.0;
     m.once(at_side(soft_box(v3(-ends, 1.29, -0.018), v3(ends, 1.6, 0.0), 0.004), sd, v3(0.0, f, back)), Stuff::Plaster);
+    // fresh limewash over the rest of the back wall inside
+    m.tint = 0.0;
+    m.once(at_side(soft_box(v3(-ends, 1.6, -0.012), v3(ends, s.ground_storey - 0.25, 0.0), 0.003), sd, v3(0.0, f, back)), Stuff::Plaster);
     // rug, a low round table, brass tray, tea pot and glasses
     let mid_w = c + s.wall + s.room * 0.5;
     let centre = sd.p(0.0, f, mid_w);
-    m.tint = 5.0;
+    // a Persian carpet: a medallion in one salon, blossoms in the next
+    m.tint = carpet_tint(if sd.n.x.abs() > 0.5 { 1 } else { 0 }, rng.seed());
     let flat = |_x: f64, _z: f64| f;
     let (rw, rd) = if sd.n.x.abs() > 0.5 { (s.room * 0.6, s.court * 0.55) } else { (s.court * 0.55, s.room * 0.6) };
     m.once(rug(centre, rw, rd, rng.pm(0.04), &flat, rng.seed()), Stuff::Cloth);

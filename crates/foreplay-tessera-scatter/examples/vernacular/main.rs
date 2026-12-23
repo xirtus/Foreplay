@@ -4,6 +4,7 @@
 //! `cargo run --release -p foreplay-tessera-scatter --example vernacular -- [--view cabin|cabin_inside|tent|tent_inside|camp|riad|riad_court|riad_room|koutoubia|koutoubia_hall|koutoubia_court|kasbah|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
 
+mod carpet;
 mod ground;
 #[allow(dead_code)]
 #[path = "../townhouse/house.rs"]
@@ -51,6 +52,7 @@ fn load(m: &BuildingModel, name: &str, t: Instant) -> Scene {
     println!("{name}: {} pieces, {} shapes, {} triangles at full detail, built in {:.2} s", m.pieces.len(), m.shapes.len(), m.triangles(0), t.elapsed().as_secs_f32());
     let mut s = Scene::default();
     s.model(m, material);
+    carpet::mark(&mut s, m, 0);
     s
 }
 
@@ -66,7 +68,13 @@ fn paint(s: &Scene, v: &View, l: &Light, opt: &Options) -> Res<()> {
     let sun = Sun { dir: l.sun.map(|x| x / n), ..Default::default() };
     let mut lights = vec![l.room];
     lights.extend_from_slice(&l.spots);
-    let mut r = Renderer::new(&s.protos, &s.instances, &[], include_str!("material.wgsl"), Quality::still(opt.size, opt.samples))?;
+    let t = Instant::now();
+    let (sizes, pages) = carpet::pages();
+    if pages.layers.len() > 1 || pages.size[0] > 4 {
+        println!("{}: {} carpet pages woven in {:.1} s", v.name, pages.layers.len(), t.elapsed().as_secs_f32());
+    }
+    let look = format!("{sizes}{}\n{}", include_str!("carpet.wgsl"), include_str!("material.wgsl"));
+    let mut r = Renderer::with_pages(&s.protos, &s.instances, &[], &look, Quality::still(opt.size, opt.samples), &[&pages])?;
     let (img, [shadow, ms]) = r.frame(v, &sun, &lights, &s.instances, |_| true)?;
     img.save(opt.out.join(format!("{}.png", v.name)))?;
     println!("{}: {} pieces in the scene; shadow maps {shadow:.0} ms, picture {ms:.0} ms", v.name, s.instances.len());
@@ -164,10 +172,10 @@ fn main() -> Res<()> {
         let names = ["Amara", "Luca", "Yuki", "Kwame"];
         if wants("riad") {
             let mut s = load(&model, "Fes house", t);
-            let eye = [7.0, land.h(7.0, 19.0) + 1.65, 19.0];
+            let eye = [1.5, land.h(1.5, 15.5) + 1.65, 15.5];
             land.sheet(&mut s, [eye[0], eye[2]], 170.0, 0.25, 2.0);
-            ground::crowd(&mut s, &[(ground::v3(4.0, land.h(4.0, 10.2), 10.2), 2.8), (ground::v3(8.4, land.h(8.4, 11.5), 11.5), -1.9)], &names)?;
-            let v = View { name: "riad", cam: cam(eye.map(|x| x as f32), [-0.5, floor + 4.5, 0.0], 62.0, 0.0, 0.2, 1200.0), sun: ([0.0, 5.0, 0.0], 22.0), reach: 70.0, exposure: 0.45 };
+            ground::crowd(&mut s, &[(ground::v3(4.2, land.h(4.2, 10.4), 10.4), 2.8), (ground::v3(7.6, land.h(7.6, 11.2), 11.2), -1.9)], &names)?;
+            let v = View { name: "riad", cam: cam(eye.map(|x| x as f32), [5.2, floor + 3.6, 8.2], 64.0, 0.0, 0.2, 1200.0), sun: ([0.0, 5.0, 0.0], 22.0), reach: 70.0, exposure: 0.45 };
             paint(&s, &v, &Light { sun: [0.45, 0.62, 0.55], room: [0.0, 0.0012, 0.0, 0.0], spots: vec![] }, &opt)?;
         }
         if wants("riad_court") {
