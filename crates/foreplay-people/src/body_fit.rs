@@ -48,6 +48,8 @@ pub enum FitError {
     UnknownUnits(f32),
     /// Building one of our bodies failed.
     Person(PersonError),
+    /// A file that should hold a mesh or a wrap doesn't.
+    BadMesh(String),
 }
 
 impl std::fmt::Display for FitError {
@@ -59,6 +61,7 @@ impl std::fmt::Display for FitError {
                 "the model is {h} units tall and that does not read as metres, centimetres, millimetres or inches of a standing adult; give its height in metres"
             ),
             Self::Person(e) => write!(f, "could not build our body: {e:?}"),
+            Self::BadMesh(e) => write!(f, "{e}"),
         }
     }
 }
@@ -940,6 +943,10 @@ pub struct BodyPreset {
     pub shape: BodyShape,
     /// [`PersonRecipe::head_size`] (1 = the usual head).
     pub head_size: f32,
+    /// A wrap ([`crate::body_wrap`]): one rest offset per skin vertex,
+    /// added after the sliders. Kept in its own `.fpwrap` file beside the
+    /// preset, never in the `.fpbody` text.
+    pub wrap: Option<std::sync::Arc<Vec<[f32; 3]>>>,
 }
 
 impl BodyPreset {
@@ -969,10 +976,37 @@ impl BodyPreset {
     /// # Errors
     /// If the anatomy fit fails.
     pub fn person(&self, seed: u64) -> Result<Person, PersonError> {
-        match self.scan {
-            Some(c) => Person::from_body_coefficients(&self.recipe(seed), c),
-            None => Person::new(&self.recipe(seed)),
+        let mut p = match self.scan {
+            Some(c) => Person::from_body_coefficients(&self.recipe(seed), c)?,
+            None => Person::new(&self.recipe(seed))?,
+        };
+        if let Some(w) = &self.wrap {
+            if w.len() == p.body.rest_positions.len() {
+                p.add_rest_offsets(w);
+            }
         }
+        Ok(p)
+    }
+
+    /// Reads `NAME.fpbody` and, when there is one beside it, `NAME.fpwrap`.
+    ///
+    /// # Errors
+    /// If the preset can't be read, or the wrap file is broken.
+    pub fn load(path: &std::path::Path) -> Result<Self, FitError> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| FitError::BadMesh(format!("{}: {e}", path.display())))?;
+        let mut p = Self::from_text(&text);
+        let w = path.with_extension("fpwrap");
+        if let Ok(bytes) = std::fs::read(&w) {
+            p.wrap = Some(std::sync::Arc::new(crate::body_wrap::read_wrap(&bytes)?));
+        }
+        Ok(p)
+    }
+
+    /// The same body without its wrap: sliders only.
+    #[must_use]
+    pub fn without_wrap(&self) -> Self {
+        Self { wrap: None, ..self.clone() }
     }
 
     /// The preset as a small text file (`.fpbody`).
@@ -1019,6 +1053,7 @@ impl BodyPreset {
             scan: None,
             shape: BodyShape::SCAN,
             head_size: 1.0,
+            wrap: None,
         };
         for line in text.lines() {
             let line = line.trim();
@@ -1086,6 +1121,10 @@ pub struct BodyFit {
     pub at_limit: Vec<String>,
     /// How many of our bodies were built.
     pub builds: usize,
+    /// The pose our body was fitted in, and the move from that pose's
+    /// skin to `fitted` (for [`crate::body_wrap::wrap`]).
+    pub pose: PoseSpec,
+    pub shift: [f32; 3],
 }
 
 /// Parameters: sex, the scan components, then the sliders.
@@ -1163,6 +1202,7 @@ fn preset_of(x: &[f32; P], height: f32, body_fat: f32) -> BodyPreset {
         scan: Some(scan),
         shape,
         head_size: 1.0 + x[HEAD],
+        wrap: None,
     }
 }
 
@@ -1201,15 +1241,25 @@ fn pose_of(arm: f32, legs: f32, st: Stance) -> PoseSpec {
 }
 
 fn posed(person: &Person, arm: f32, legs: f32, st: Stance) -> Result<FitMesh, PersonError> {
+    Ok(posed_shift(person, arm, legs, st)?.0)
+}
+
+fn posed_shift(
+    person: &Person,
+    arm: f32,
+    legs: f32,
+    st: Stance,
+) -> Result<(FitMesh, f32), PersonError> {
     let positions = person.pose(&pose_of(arm, legs, st))?;
     let (lo, _) = bounds(&positions);
-    Ok(FitMesh {
+    let floor = lo[1];
+    Ok((FitMesh {
         positions: positions
             .into_iter()
-            .map(|v| [v[0], v[1] - lo[1], v[2]])
+            .map(|v| [v[0], v[1] - floor, v[2]])
             .collect(),
         triangles: person.triangles().to_vec(),
-    })
+    }, floor))
 }
 
 fn run_parallel<T: Send, F: Fn(usize) -> T + Sync>(n: usize, threads: usize, f: F) -> Vec<T> {
@@ -1410,7 +1460,7 @@ pub fn fit(mesh: &FitMesh, opt: &FitOptions) -> Result<BodyFit, FitError> {
     let (_, fitted_profile, person) = eval(&x)?;
     builds += 1;
     preset.mass_kg = (person.mass_kg * 10.0).round() / 10.0;
-    let mut fitted = posed(&person, arm, legs, Stance::of(&x))?;
+    let (mut fitted, floor) = posed_shift(&person, arm, legs, Stance::of(&x))?;
     let rms_cm = rms(&fitted_profile.residuals(&target));
     let gaps = fitted_profile.region_gaps(&target);
     let mut at_limit = Vec::new();
@@ -1429,6 +1479,7 @@ pub fn fit(mesh: &FitMesh, opt: &FitOptions) -> Result<BodyFit, FitError> {
         }
     }
     // Both stand on the same middle line for pictures.
+    let mid_z = fitted_profile.mid_z;
     let mut source = source;
     for v in &mut fitted.positions {
         v[2] -= fitted_profile.mid_z;
@@ -1448,6 +1499,8 @@ pub fn fit(mesh: &FitMesh, opt: &FitOptions) -> Result<BodyFit, FitError> {
         gaps,
         at_limit,
         builds,
+        pose: pose_of(arm, legs, Stance::of(&x)),
+        shift: [0.0, -floor, -mid_z],
     })
 }
 
@@ -1582,6 +1635,7 @@ mod tests {
                 .with_detail(BodyDetail::ThighGap, 1.5)
                 .with_detail(BodyDetail::Navel, 0.25),
             head_size: 1.1,
+            wrap: None,
         };
         assert_eq!(BodyPreset::from_text(&p.to_text()), p);
     }

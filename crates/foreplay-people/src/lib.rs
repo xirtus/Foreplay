@@ -48,6 +48,7 @@
 pub mod basis;
 pub mod body_fit;
 pub mod body_shape;
+pub mod body_wrap;
 pub mod body_types;
 pub mod extremities;
 pub mod face;
