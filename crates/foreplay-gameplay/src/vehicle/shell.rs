@@ -14,7 +14,7 @@ use super::{SIM_DT, Vehicle, VehicleEvent};
 use crate::WorldQuery;
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_crumple::kit::Drives;
-use foreplay_crumple::live::{Door, EASE, Face, Hold, Pattern, STEP, Scrap, Whose, Wreck};
+use foreplay_crumple::live::{Balance, Corner, Door, Face, Hold, Pattern, STEP, Scrap, Whose, Wreck};
 use std::sync::Arc;
 
 /// Closing speed (m/s) at which metal starts to give.
@@ -50,6 +50,14 @@ pub struct Shell {
     owed: f32,
     /// Stepped together with another car.
     linked: bool,
+    /// Pushes of the other car: this tick, all together; the fastest they closed, and whether the
+    /// metal has sprung back.
+    blow: Blow,
+    total: Vec3,
+    closing: f32,
+    sprung: bool,
+    /// The wall it ran into: where, and which way it pushes.
+    wall: Option<(Vec3, Vec3)>,
     /// How far the wheels stood below the ground when the crash began: springs do not count here.
     sunk: f32,
     faces: Vec<(u32, Face)>,
@@ -59,6 +67,9 @@ pub struct Shell {
     last: Quat,
     pub scraps: Vec<ShellScrap>,
     hull: (Vec3, Vec3),
+    /// Weight, and how often it has changed.
+    balance: Balance,
+    weighed: u32,
     revision: u32,
     lost: Vec<(PartKind, Vec3)>,
     /// How far each door is meant to stand open, and where it is on its way, both 0 to 1.
@@ -144,8 +155,12 @@ impl Shell {
         let hull = (p.bounds.0 - origin, p.bounds.1 - origin);
         let doors = p.doors.len();
         let cockpit = Cockpit::of(p, origin);
+        let mut balance = p.balance();
+        balance.middle -= origin;
         Self {
             cockpit,
+            balance,
+            weighed: 0,
             wreck: Wreck::new(pattern),
             origin,
             crashing: false,
@@ -154,6 +169,11 @@ impl Shell {
             eaten: 0.0,
             owed: 0.0,
             linked: false,
+            blow: Blow::default(),
+            total: Vec3::ZERO,
+            closing: 0.0,
+            sprung: false,
+            wall: None,
             sunk: 0.0,
             faces: vec![],
             later: vec![],
@@ -194,6 +214,32 @@ impl Shell {
     #[must_use]
     pub fn revision(&self) -> u32 {
         self.revision
+    }
+
+    /// What the car weighs as it stands, where its centre of gravity is and its inertia about that,
+    /// in the frame of the car. New numbers when a part has come off, metal has bent or a door has
+    /// swung, once that is over: see [`Shell::weighed`].
+    #[must_use]
+    pub fn balance(&self) -> &Balance {
+        &self.balance
+    }
+
+    /// Changes whenever [`Shell::balance`] does; 0 is as new.
+    #[must_use]
+    pub fn weighed(&self) -> u32 {
+        self.weighed
+    }
+
+    /// The tyres as drawn, in the frame of the car: front left, front right, rear left, rear right.
+    #[must_use]
+    pub fn corners(&self) -> [Corner; 4] {
+        self.wreck.pattern.corners.map(|c| Corner { hub: c.hub - self.origin, ..c })
+    }
+
+    fn weigh(&mut self) {
+        self.balance = self.wreck.balance();
+        self.balance.middle -= self.origin;
+        self.weighed = self.weighed.wrapping_add(1);
     }
 
     /// Box round the bent car, in its own frame.
@@ -241,6 +287,9 @@ impl Shell {
                 (self.wanted[k], self.on_way[k]) = (0.0, 0.0);
             }
             self.revision = self.revision.wrapping_add(1);
+            if self.on_way[k] == self.wanted[k] {
+                self.weigh();
+            }
         }
     }
 
@@ -260,14 +309,6 @@ impl Shell {
     }
 }
 
-/// How another car's metal meets this one: a node of the first against a patch of the second.
-#[derive(Clone, Copy, Debug)]
-struct Meet {
-    node: u32,
-    patch: [u32; 3],
-    normal: Vec3,
-}
-
 impl Vehicle {
     /// A parked car made of its real parts.
     #[must_use]
@@ -281,7 +322,23 @@ impl Vehicle {
             car.make_cycle(b, &pattern, world);
         }
         car.shell = Some(Box::new(Shell::new(pattern)));
+        if car.ride.is_none() {
+            car.take_weight();
+        }
         car
+    }
+
+    /// Weight, centre of gravity and inertia as the parts have them now.
+    pub(super) fn take_weight(&mut self) {
+        let Some(s) = &self.shell else { return };
+        let b = s.balance();
+        let (f, r) = (self.wheels[0].hub_rest.z, self.wheels[2].hub_rest.z);
+        self.spec.mass_kg = b.mass;
+        self.heft = super::Heft {
+            center: b.middle.with_x(0.0),
+            turns: b.inertia.inverse(),
+            front: ((b.middle.z - r) / (f - r).max(0.5)).clamp(0.2, 0.8),
+        };
     }
 
     /// The real parts, for cars that have them.
@@ -351,6 +408,8 @@ impl Vehicle {
         s.wreck.place(to, rot, vel + ang.cross(to - pos), ang);
         s.crashing = true;
         (s.since, s.calm, s.owed) = (0.0, 0.0, 0.0);
+        (s.blow, s.total, s.closing, s.sprung) = (Blow::default(), Vec3::ZERO, 0.0, false);
+        s.wall = None;
         s.eaten = s.wreck.eaten;
         s.last = rot;
         let pat = s.wreck.pattern.clone();
@@ -361,6 +420,13 @@ impl Vehicle {
         self.trauma = (self.trauma + (closing / 14.0).clamp(0.18, 1.0)).min(1.0);
         self.damage.impacts += 1;
         self.damage.last_impulse = self.spec.mass_kg * closing;
+    }
+
+    /// What it hit does not move: it is thrown back from there once the metal stops folding.
+    pub(super) fn crash_into_wall(&mut self, p: Vec3, n: Vec3) {
+        if let Some(s) = &mut self.shell {
+            s.wall = Some((p, n));
+        }
     }
 
     /// One tick of a crash: find what every node may touch, then step (unless another car does).
@@ -404,6 +470,15 @@ impl Vehicle {
         let (at, q) = s.wreck.pose();
         self.rot = q.normalize();
         self.pos = at + self.rot * s.origin;
+        if let (Some((p, n)), false) = (s.wall, s.sprung) {
+            let (v, m) = s.wreck.at_point(p);
+            s.closing = s.closing.max(-v.dot(n));
+            if v.dot(n) > -0.4 {
+                s.sprung = true;
+                let j = bounce(s.closing) * s.closing / (1.0 / m + n.dot(s.wreck.swayed(p, n)));
+                s.wreck.strike(n * j, p);
+            }
+        }
         self.vel = s.wreck.cabin();
         let mut d = self.rot * s.last.inverse();
         if d.w < 0.0 {
@@ -414,11 +489,12 @@ impl Vehicle {
         // nothing folds any more: the crash is over
         let lively = (s.wreck.eaten - s.eaten) / (self.spec.mass_kg * SIM_DT);
         s.eaten = s.wreck.eaten;
-        let pressed = s.wreck.pushed.iter().map(|p| p.2).sum::<f32>() / (self.spec.mass_kg * SIM_DT);
+        let pressed = s.wreck.pushed.iter().map(|p| p.0).sum::<Vec3>().length() / (self.spec.mass_kg * SIM_DT);
         let (g, o) = (&mut s.given, s.wreck.pushed[Whose::Other as usize]);
         *g = (g.0 + o.0, g.1 + o.1, g.2 + o.2);
         s.wreck.pushed = Default::default();
-        s.calm = if lively < 60.0 && pressed < 40.0 { s.calm + SIM_DT } else { 0.0 };
+        // (once it has sprung back, what still grinds inside is no longer worth following)
+        s.calm = if (lively < 60.0 || s.sprung) && pressed < 40.0 { s.calm + SIM_DT } else { 0.0 };
         if (s.since > 0.05 && s.calm > 0.02) || s.since > LONGEST {
             self.end_crash();
         }
@@ -472,6 +548,7 @@ impl Vehicle {
         let (lo, hi) = s.wreck.bounds();
         let lost = std::mem::take(&mut s.lost);
         s.hull = (lo - s.origin, hi - s.origin);
+        s.weigh();
         let (lo, hi) = pat.bounds;
         let mid = 0.5 * (lo + hi);
         let y = pat.hubs[0].y + 0.25;
@@ -509,6 +586,10 @@ impl Vehicle {
             let off = s.wreck.wheel(k).0 - pat.hubs[k];
             self.wheels[k].hub_rest = rest[k] + off.clamp_length_max(0.4);
         }
+        if self.ride.is_none() {
+            self.take_weight();
+        }
+        let Some(s) = &mut self.shell else { return };
         // folded wings do not hurt an engine; being driven into the cabin does
         let engine = pat.body(&["engine block", "engine", "gearbox"]).map_or(Vec3::new(mid.x, y, pat.hubs[0].z), |b| pat.middle_of(b));
         self.damage.front_peak = self.damage.front_peak.max((s.wreck.moved(engine, 0.35) - 0.05).max(0.0) / 0.95).min(1.0);
@@ -555,15 +636,14 @@ impl Vehicle {
 }
 
 /// Step a car by what it is owed, with another next to it if they touch.
-fn run(s: &mut Shell, mut with: Option<(&mut Shell, &[Meet], &[Meet])>) {
+fn run(s: &mut Shell, mut with: Option<(&mut Shell, &mut [Pair])>) {
     let owed = with.as_ref().map_or(s.owed, |w| s.owed.max(w.0.owed));
     let steps = (owed / STEP + 1e-3) as usize;
     for _ in 0..steps {
         s.wreck.step(&s.faces);
-        if let Some((o, ours, theirs)) = &mut with {
+        if let Some((o, pairs)) = &mut with {
             o.wreck.step(&o.faces);
-            meet(&mut s.wreck, &mut o.wreck, ours);
-            meet(&mut o.wreck, &mut s.wreck, theirs);
+            meet(&mut s.wreck, &mut o.wreck, pairs, &mut s.blow);
         }
     }
     s.owed -= steps as f32 * STEP;
@@ -574,67 +654,96 @@ fn run(s: &mut Shell, mut with: Option<(&mut Shell, &[Meet], &[Meet])>) {
     }
 }
 
-/// Keep nodes of `a` out of patches of `b`.
-fn meet(a: &mut Wreck, b: &mut Wreck, list: &[Meet]) {
+/// A node of each car, how near they may come, and the force at which what is between them gives.
+struct Pair {
+    a: u32,
+    b: u32,
+    near: f32,
+    most: f32,
+}
+
+/// Metal of one car stays this far from metal of the other (m).
+const SKIN: f32 = 0.11;
+/// Newtons at which a fold between two sheets is flattened, and a casting digs into its opposite.
+const FLATTEN: f32 = 6.0e4;
+const DIG: f32 = 2.0e5;
+
+/// Keep the nodes of two cars apart. What one gets the other gives, and nothing is ever flung.
+fn meet(a: &mut Wreck, b: &mut Wreck, list: &mut [Pair], blow: &mut Blow) {
     for m in list {
-        let (i, j) = (m.node as usize, m.patch.map(|j| j as usize));
-        let mid = (b.at[j[0]] + b.at[j[1]] + b.at[j[2]]) / 3.0;
-        let deep = (a.at[i] - mid).dot(m.normal);
-        if !(-0.3..0.0).contains(&deep) {
+        let (i, j) = (m.a as usize, m.b as usize);
+        let d = b.at[j] - a.at[i];
+        let l = d.length();
+        if l >= m.near || l < 1e-4 {
             continue;
         }
-        // stop them, and ease them apart; never fling them
-        let vb = (b.speed[j[0]] + b.speed[j[1]] + b.speed[j[2]]) / 3.0;
-        let v = a.speed[i] - vb;
-        let deep = deep.max(((v.dot(m.normal) - EASE) * STEP).min(0.0));
-        let (wa, wb) = (a.lightness(i), (b.lightness(j[0]) + b.lightness(j[1]) + b.lightness(j[2])) / 9.0);
-        let fix = m.normal * (-deep / (wa + wb));
-        a.shove(i, fix * wa);
-        for k in j {
-            b.shove(k, fix * (-b.lightness(k) / 3.0));
-        }
+        let n = d / l;
+        let (wa, wb) = (a.lightness(i), b.lightness(j));
+        // no more than stops them, and no harder than the metal bears; the rest stays squeezed
+        let stop = ((a.speed[i] - b.speed[j]).dot(n) * STEP).max(0.0);
+        let fix = (m.near - l).min(stop).min(m.most * STEP * STEP * (wa + wb));
+        m.near = l + fix;
+        let push = n * (fix / (wa + wb));
         // rubbing
-        let slip = v - m.normal * v.dot(m.normal);
-        let most = 0.4 * -deep / STEP;
-        let rub = slip.clamp_length_max(most) / (wa + wb);
-        a.speed[i] -= rub * wa;
-        for k in j {
-            let w = b.lightness(k);
-            b.speed[k] += rub * (w / 3.0);
-        }
+        let slip = a.speed[i] - b.speed[j];
+        let slip = slip - n * slip.dot(n);
+        let rub = (slip / (wa + wb)).clamp_length_max(0.35 * fix / (wa + wb) / STEP) * STEP;
+        a.shove(i, -(push + rub) * wa);
+        b.shove(j, (push + rub) * wb);
+        let hard = push.length() / STEP;
+        blow.push -= (push + rub) / STEP;
+        blow.at += a.at[i] * hard;
+        blow.much += hard;
     }
 }
 
-/// Which nodes of `a` are about to touch which patches of `b`.
-fn meets(a: &Wreck, b: &Wreck) -> Vec<Meet> {
+/// Which nodes of the two are about to touch.
+fn pairs(a: &Wreck, b: &Wreck) -> Vec<Pair> {
+    /// What two cars can close in one tick at the worst, and then some.
+    const AHEAD: f32 = 0.45;
+    const CELL: f32 = SKIN + AHEAD;
     let (lo, hi) = b.at.iter().enumerate().filter(|(i, _)| b.there(*i)).fold((Vec3::MAX, Vec3::MIN), |(l, h), (_, x)| (l.min(*x), h.max(*x)));
-    let near: Vec<usize> = (0..a.at.len()).filter(|&i| a.there(i) && a.at[i].cmpge(lo - 0.3).all() && a.at[i].cmple(hi + 0.3).all()).collect();
-    if near.is_empty() {
+    let mut cells: std::collections::HashMap<[i32; 3], Vec<u32>> = std::collections::HashMap::new();
+    let near = |x: Vec3, lo: Vec3, hi: Vec3| x.cmpge(lo - CELL).all() && x.cmple(hi + CELL).all();
+    let ours: Vec<usize> = (0..a.at.len()).filter(|&i| a.there(i) && near(a.at[i], lo, hi)).collect();
+    if ours.is_empty() {
         return vec![];
     }
-    let mut cells: std::collections::HashMap<[i32; 3], Vec<u32>> = std::collections::HashMap::new();
-    const CELL: f32 = 0.3;
-    for (j, x) in b.at.iter().enumerate().filter(|(j, _)| b.there(*j)) {
+    let (la, ha) = ours.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), &i| (l.min(a.at[i]), h.max(a.at[i])));
+    for (j, x) in b.at.iter().enumerate().filter(|(j, x)| b.there(*j) && near(**x, la, ha)) {
         cells.entry((*x / CELL).floor().as_ivec3().to_array()).or_default().push(j as u32);
     }
     let mut out = vec![];
-    for i in near {
-        let x = a.at[i];
+    for i in ours {
+        let (x, v) = (a.at[i], a.speed[i]);
         let k = (x / CELL).floor().as_ivec3();
-        let mut best = (CELL * CELL, None);
         for n in 0..27 {
             for &j in cells.get(&[k.x + n % 3 - 1, k.y + n / 3 % 3 - 1, k.z + n / 9 - 1]).into_iter().flatten() {
-                let d = b.at[j as usize].distance_squared(x);
-                if d < best.0 {
-                    best = (d, Some(j));
+                let (d, u) = (b.at[j as usize] - x, v - b.speed[j as usize]);
+                // where they are nearest in this tick
+                let t = (d.dot(u) / u.length_squared().max(1e-6)).clamp(0.0, SIM_DT);
+                if (d - u * t).length() < SKIN + 0.05 {
+                    let most = if a.solid(i) && b.solid(j as usize) { DIG } else { FLATTEN };
+                    out.push(Pair { a: i as u32, b: j, near: d.length().min(SKIN), most });
                 }
             }
         }
-        if let Some((patch, normal)) = best.1.and_then(|j| b.patch(j as usize)) {
-            out.push(Meet { node: i as u32, patch, normal });
-        }
     }
     out
+}
+
+/// What two cars have given each other in this tick, or a wall has given one.
+#[derive(Clone, Copy, Debug, Default)]
+struct Blow {
+    push: Vec3,
+    at: Vec3,
+    much: f32,
+}
+
+/// Share of the closing speed bent metal gives back: a parked car knocked at walking pace bounces
+/// well, one driven into a wall at 56 km/h leaves it at some seven.
+fn bounce(closing: f32) -> f32 {
+    0.08 + 0.42 * (-closing / 6.5).exp()
 }
 
 /// Contact between two cars of which at least one is made of parts. False when it is no crash and
@@ -645,9 +754,10 @@ pub(super) fn collide(a: &mut Vehicle, b: &mut Vehicle) -> bool {
     }
     match (&mut a.shell, &mut b.shell) {
         (Some(s), Some(o)) if s.crashing && o.crashing => {
-            let (ours, theirs) = (meets(&s.wreck, &o.wreck), meets(&o.wreck, &s.wreck));
             if s.owed.max(o.owed) >= STEP {
-                run(s, Some((o, &ours, &theirs)));
+                let mut list = pairs(&s.wreck, &o.wreck);
+                run(s, Some((o, &mut list)));
+                spring_back(s, o);
             }
             (s.linked, o.linked) = (true, true);
             true
@@ -661,6 +771,31 @@ pub(super) fn collide(a: &mut Vehicle, b: &mut Vehicle) -> bool {
             true
         }
     }
+}
+
+/// Two cars have stopped closing: what bent without staying bent pushes them apart.
+fn spring_back(s: &mut Shell, o: &mut Shell) {
+    let now = std::mem::take(&mut s.blow);
+    if now.much <= 0.0 {
+        return;
+    }
+    s.total += now.push;
+    // (they push each other along; the odd edge that rides up is in the metal already)
+    let (n, p) = (s.total.with_y(0.0).normalize_or_zero(), now.at / now.much);
+    if s.sprung || n == Vec3::ZERO {
+        return;
+    }
+    let ((va, ma), (vb, mb)) = (s.wreck.at_point(p), o.wreck.at_point(p));
+    let opening = (va - vb).dot(n);
+    s.closing = s.closing.max(-opening);
+    if opening < -0.4 {
+        return;
+    }
+    (s.sprung, o.sprung) = (true, true);
+    let lever = |w: &Wreck, m: f32| 1.0 / m + n.dot(w.swayed(p, n));
+    let j = n * (bounce(0.5 * s.closing) * s.closing / (lever(&s.wreck, ma) + lever(&o.wreck, mb)));
+    s.wreck.strike(j, p);
+    o.wreck.strike(-j, p);
 }
 
 /// A crashing car against one that stays rigid.
@@ -684,9 +819,8 @@ fn against(a: &mut Vehicle, b: &mut Vehicle) {
     let (push, at, much) = std::mem::take(&mut s.given);
     if much > 1.0 {
         let at = at / much;
-        b.vel -= push / b.spec.mass_kg;
         let r = at - b.pos;
-        b.ang -= super::inv_inertia(b.rot, &b.spec, r.cross(push));
+        b.knock(at, -push);
         let n = -push.normalize_or(Vec3::Y);
         let (local, local_in) = (back * r, back * n);
         b.structural_hit(at, n, local, local_in, push.length());
