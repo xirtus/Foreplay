@@ -3,6 +3,7 @@
 
 use crate::works::{Finish, Works, vert};
 use bevy_math::{DVec2, DVec3};
+use foreplay_polyamour::building_model::Stuff;
 use foreplay_polyamour::building_pieces::PieceMesh;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -157,6 +158,8 @@ pub fn close(w: &mut Works) {
                 Finish::Cloth => 0.0015,
                 Finish::Print => 0.0008,
                 Finish::Glass | Finish::OldGlass => 0.004,
+                // vaults drawn by their underside
+                Finish::Concrete | Finish::Brickwork => 0.14,
                 _ => 0.003,
             };
             let lid = lidded(&l.mesh);
@@ -164,8 +167,164 @@ pub fn close(w: &mut Works) {
                 let [a, b, c] = [t[0], t[1], t[2]].map(|i| DVec3::from(l.mesh.vertices[i as usize].pos.map(f64::from)));
                 (b - a).cross(c - a).length() * 0.5
             }).sum();
+            let thick = if f == Finish::Plaster && area > 2.0 { 0.12 } else { thick };
             // a lid on a sheet would enclose next to nothing
-            l.mesh = if f != Finish::Cloth && volume(&lid) > area * 0.002 { lid } else { thickened(&l.mesh, thick) };
+            l.mesh = if !matches!(f, Finish::Cloth | Finish::Concrete | Finish::Plaster) && volume(&lid) > area * 0.002 { lid } else { thickened(&l.mesh, thick) };
         }
+        let at = |v: &foreplay_polyamour::building_pieces::PieceVertex| DVec3::from(v.pos.map(f64::from));
+        s.lo = s.lods[0].mesh.vertices.iter().map(at).fold(DVec3::MAX, DVec3::min);
+        s.hi = s.lods[0].mesh.vertices.iter().map(at).fold(DVec3::MIN, DVec3::max);
     });
+}
+
+/// Cuts a closed shape by the plane where axis `k` is `at`; gives what lies below and above.
+#[must_use]
+pub fn cut(m: &PieceMesh, k: usize, at: f64) -> [PieceMesh; 2] {
+    let mut out = [PieceMesh::default(), PieceMesh::default()];
+    // which corner of the old mesh became which of the new
+    let mut kept: [HashMap<u32, u32>; 2] = Default::default();
+    let mut made: [HashMap<(u32, u32), u32>; 2] = Default::default();
+    let off = |i: u32| f64::from(m.vertices[i as usize].pos[k]) - at;
+    let side = |i: u32| { let d = off(i); if d.abs() < 1e-6 { 0 } else if d > 0.0 { 1 } else { -1 } };
+    for t in m.indices.chunks_exact(3) {
+        for (s, sign) in [(0, -1), (1, 1)] {
+            if t.iter().all(|i| side(*i) * sign <= 0) {
+                // a face lying in the plane goes with the part it closes, which is on the far side of its normal
+                let flat = t.iter().all(|i| side(*i) == 0);
+                if !flat || (m.vertices[t[0] as usize].normal[k] > 0.0) == (sign > 0) {
+                    continue;
+                }
+            }
+            let mut ring = Vec::with_capacity(4);
+            for j in 0..3 {
+                let (a, b) = (t[j], t[(j + 1) % 3]);
+                if side(a) * sign >= 0 {
+                    ring.push(*kept[s].entry(a).or_insert_with(|| { out[s].vertices.push(m.vertices[a as usize]); out[s].vertices.len() as u32 - 1 }));
+                }
+                if side(a) * side(b) < 0 {
+                    // from the same end always, so that neighbours agree
+                    let key = (a.min(b), a.max(b));
+                    ring.push(*made[s].entry(key).or_insert_with(|| {
+                        let (p, q) = (m.vertices[key.0 as usize], m.vertices[key.1 as usize]);
+                        let (p, q) = if p.pos.partial_cmp(&q.pos) == Some(std::cmp::Ordering::Greater) { (q, p) } else { (p, q) };
+                        let f = ((at - f64::from(p.pos[k])) / (f64::from(q.pos[k]) - f64::from(p.pos[k]))) as f32;
+                        let mix = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * f);
+                        let mut v = p;
+                        v.pos = mix(p.pos, q.pos);
+                        v.pos[k] = at as f32;
+                        v.normal = bevy_math::Vec3::from(mix(p.normal, q.normal)).normalize_or(bevy_math::Vec3::Y).to_array();
+                        v.uv = [0, 1].map(|i| p.uv[i] + (q.uv[i] - p.uv[i]) * f);
+                        out[s].vertices.push(v);
+                        out[s].vertices.len() as u32 - 1
+                    }));
+                }
+            }
+            (2..ring.len()).for_each(|j| out[s].indices.extend([ring[0], ring[j - 1], ring[j]]));
+        }
+    }
+    out.map(|m| if m.indices.is_empty() || closed(&m) { m } else { lidded(&m) })
+}
+
+/// Cuts everything longer than `most` allows into equal lengths along its own axes.
+pub fn shorten(w: &mut Works, most: impl Fn(Finish) -> f64 + Sync) {
+    let mut finish = vec![Finish::Concrete; w.model.shapes.len()];
+    for (p, c) in w.model.pieces.iter().zip(&w.coats) {
+        finish[p.shape as usize] = c.finish;
+    }
+    let shapes = std::mem::take(&mut w.model.shapes);
+    let parts: Vec<Vec<_>> = shapes.into_par_iter().zip(finish).map(|(s, f)| {
+        let most = most(f);
+        let long = s.hi - s.lo;
+        if long.max_element() <= most * 1.02 {
+            return vec![s];
+        }
+        let mut now = vec![s.lods[0].mesh.clone()];
+        for k in 0..3 {
+            let n = (long[k] / most - 0.02).ceil().max(1.0) as usize;
+            for i in 1..n {
+                let at = s.lo[k] + long[k] * i as f64 / n as f64;
+                for m in std::mem::take(&mut now) {
+                    now.extend(cut(&m, k, at).into_iter().filter(|m| !m.indices.is_empty()));
+                }
+            }
+        }
+        let mut one = foreplay_polyamour::building_model::BuildingModel::default();
+        now.into_iter().for_each(|m| { one.shape(m, s.stuff); });
+        one.shapes
+    }).collect();
+    let mut first = Vec::with_capacity(parts.len());
+    for p in parts {
+        first.push((w.model.shapes.len() as u32, p.len() as u32));
+        w.model.shapes.extend(p);
+    }
+    let old = std::mem::take(&mut w.model.pieces);
+    let coats = std::mem::take(&mut w.coats);
+    for (p, c) in old.into_iter().zip(coats) {
+        let (from, n) = first[p.shape as usize];
+        for i in 0..n {
+            w.model.pieces.push(foreplay_polyamour::building_model::ModelPiece { shape: from + i, seed: p.seed.wrapping_add(i), ..p });
+            w.coats.push(c);
+        }
+    }
+}
+
+/// How many pieces bear, and which of them do not reach the lowest through others they touch.
+#[must_use]
+pub fn standing(w: &Works, gap: f64) -> (usize, Vec<usize>) {
+    let boxes = w.model.boxes();
+    let ends: Vec<(DVec3, DVec3)> = boxes.iter().map(|b| {
+        let r = (0..3).map(|k| b.axes[k].abs() * [b.half.x, b.half.y, b.half.z][k]).sum::<DVec3>();
+        (b.center - r - gap * 0.5, b.center + r + gap * 0.5)
+    }).collect();
+    let bears: Vec<usize> = (0..boxes.len()).filter(|i| boxes[*i].bears).collect();
+    let foot = bears.iter().map(|i| ends[*i].0.y).fold(f64::MAX, f64::min) + 0.05;
+    let mut grid: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
+    let cells = |i: usize| {
+        let (a, b) = (ends[i].0.floor().as_ivec3(), ends[i].1.floor().as_ivec3());
+        (a.x..=b.x).flat_map(move |x| (a.y..=b.y).flat_map(move |y| (a.z..=b.z).map(move |z| [x, y, z])))
+    };
+    for i in &bears {
+        cells(*i).for_each(|c| grid.entry(c).or_default().push(*i));
+    }
+    let mut seen = vec![false; boxes.len()];
+    let mut next: Vec<usize> = bears.iter().copied().filter(|i| ends[*i].0.y < foot).collect();
+    next.iter().for_each(|i| seen[*i] = true);
+    while let Some(i) = next.pop() {
+        for c in cells(i) {
+            for k in &grid[&c] {
+                if !seen[*k] && ends[i].0.cmple(ends[*k].1).all() && ends[*k].0.cmple(ends[i].1).all() {
+                    seen[*k] = true;
+                    next.push(*k);
+                }
+            }
+        }
+    }
+    let adrift = bears.iter().copied().filter(|i| !seen[*i]).collect();
+    (bears.len(), adrift)
+}
+
+/// Makes underground works into pieces that can be knocked down one by one: closed solids no
+/// longer than what is put in at one go, those that carry the street marked as such.
+pub fn dismantle(w: &mut Works, outline: Vec<DVec2>, elevation: f64, height: f64) {
+    close(w);
+    for s in w.model.shapes.iter_mut().filter(|s| s.stuff == Stuff::Plaster && (s.hi - s.lo).max_element() > 1.0) {
+        // under the whitewash
+        s.stuff = Stuff::Brick;
+    }
+    shorten(w, |f| match f {
+        // girders reach from column to column
+        Finish::OldPaint | Finish::Rust => 4.8,
+        _ => 3.05,
+    });
+    let heavy: Vec<bool> = w.model.boxes().iter().zip(&w.coats).map(|(b, c)| {
+        let v = b.half.x * b.half.y * b.half.z * 8.0;
+        // whitewashed vaults between the beams
+        (c.finish == Finish::Plaster && v > 0.1) || matches!(c.finish, Finish::Concrete | Finish::Grout | Finish::Platform | Finish::Rust | Finish::OldPaint | Finish::Granite) && v > 0.012
+    }).collect();
+    w.model.pieces.iter_mut().zip(heavy).for_each(|(p, h)| p.bears = h);
+    // signs and brackets of steel hang from the others
+    for i in standing(w, 0.004).1 {
+        w.model.pieces[i].bears = false;
+    }
+    w.model.storeys = vec![foreplay_polyamour::building_model::Storey { outline, holes: vec![], elevation, height }];
 }

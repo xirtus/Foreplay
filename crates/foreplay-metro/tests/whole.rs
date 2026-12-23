@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A house made whole has to come apart into real things: closed solids of one material.
 
-use bevy_math::DVec3;
 use foreplay_metro::building::{BuildingSpec, building, whole};
-use foreplay_metro::solid::closed;
+use foreplay_metro::solid::{closed, standing};
+use foreplay_metro::station::{StationSpec, station, station_whole};
+use foreplay_metro::tunnel::tunnel_whole;
 use foreplay_metro::works::{Finish, Works};
 use std::collections::HashMap;
 
@@ -21,40 +22,6 @@ fn open_ones(w: &Works) -> HashMap<Finish, (usize, usize)> {
         }
     }
     out
-}
-
-/// How many pieces bear, and which of them do not reach the lowest through others they touch.
-fn standing(w: &Works, gap: f64) -> (usize, Vec<usize>) {
-    let boxes = w.model.boxes();
-    let ends: Vec<(DVec3, DVec3)> = boxes.iter().map(|b| {
-        let r = (0..3).map(|k| b.axes[k].abs() * [b.half.x, b.half.y, b.half.z][k]).sum::<DVec3>();
-        (b.center - r - gap * 0.5, b.center + r + gap * 0.5)
-    }).collect();
-    let bears: Vec<usize> = (0..boxes.len()).filter(|i| boxes[*i].bears).collect();
-    let foot = bears.iter().map(|i| ends[*i].0.y).fold(f64::MAX, f64::min) + 0.05;
-    let mut grid: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
-    let cells = |i: usize| {
-        let (a, b) = (ends[i].0.floor().as_ivec3(), ends[i].1.floor().as_ivec3());
-        (a.x..=b.x).flat_map(move |x| (a.y..=b.y).flat_map(move |y| (a.z..=b.z).map(move |z| [x, y, z])))
-    };
-    for i in &bears {
-        cells(*i).for_each(|c| grid.entry(c).or_default().push(*i));
-    }
-    let mut seen = vec![false; boxes.len()];
-    let mut next: Vec<usize> = bears.iter().copied().filter(|i| ends[*i].0.y < foot).collect();
-    next.iter().for_each(|i| seen[*i] = true);
-    while let Some(i) = next.pop() {
-        for c in cells(i) {
-            for k in &grid[&c] {
-                if !seen[*k] && ends[i].0.cmple(ends[*k].1).all() && ends[*k].0.cmple(ends[i].1).all() {
-                    seen[*k] = true;
-                    next.push(*k);
-                }
-            }
-        }
-    }
-    let adrift = bears.iter().copied().filter(|i| !seen[*i]).collect();
-    (bears.len(), adrift)
 }
 
 #[test]
@@ -84,5 +51,34 @@ fn a_whole_house_is_made_of_closed_solids_that_stand() {
         assert!(full.model.pieces.len() < 60_000 && bears < 20_000);
         assert!(adrift.is_empty());
         assert!(open_ones(&full).is_empty());
+    }
+}
+
+#[test]
+fn station_and_tunnel_come_apart_too() {
+    let spec = StationSpec::default();
+    let light = station(&spec);
+    let sum = |w: &Works, f: Finish| w.model.boxes().iter().zip(&w.coats).filter(|b| b.1.finish == f).map(|b| b.0.half.x * b.0.half.y * b.0.half.z * 8.0).sum::<f64>();
+    for (name, full) in [("station", station_whole(&spec)), ("tunnel", tunnel_whole(16))] {
+        let (bears, adrift) = standing(&full, 0.004);
+        let boxes = full.model.boxes();
+        let long = boxes.iter().map(|b| b.half.max_element() * 2.0).fold(0.0, f64::max);
+        let mut count: HashMap<Finish, (usize, usize)> = HashMap::new();
+        for (p, c) in full.model.pieces.iter().zip(&full.coats) {
+            let e = count.entry(c.finish).or_default();
+            *e = (e.0 + 1, e.1 + usize::from(p.bears));
+        }
+        println!("{name}: {} pieces, {bears} bear, longest {long:.2} m, open {:?}\n  {count:?}", full.model.pieces.len(), open_ones(&full));
+        assert!(adrift.is_empty() && bears > 100 && bears < 20_000);
+        assert!(open_ones(&full).is_empty());
+        assert!(long < 4.95);
+        // the roof must stand on the columns, not hang in the air
+        let roof = boxes.iter().filter(|b| b.center.y > 4.0 && b.half.x * b.half.z > 0.8);
+        assert!(roof.clone().count() > 4 && roof.clone().all(|b| b.bears), "{:?}", roof.filter(|b| !b.bears).map(|b| (b.stuff, b.center)).take(5).collect::<Vec<_>>());
+        if name == "station" {
+            // cutting loses nothing
+            let (a, b) = (sum(&light, Finish::Grout), sum(&full, Finish::Grout));
+            assert!((a - b).abs() < a * 0.01, "{a} {b}");
+        }
     }
 }

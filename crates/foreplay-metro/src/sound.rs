@@ -228,7 +228,7 @@ impl Sound {
         }
         // fans in the ceiling of the car, and the hum of the lamps on the platform
         let n = [self.noise(), self.noise(), self.noise()];
-        let fan = self.f[0].run(n[0], 420.0 * dt, 0.7)[0] * 0.040 * self.aboard;
+        let fan = self.f[0].run(n[0], 420.0 * dt, 0.7)[0] * 0.075 * self.aboard;
         let still = self.under * (1.0 - self.aboard);
         let hum = ((self.clock * 120.0 * TAU).sin() * 0.6 + (self.clock * 240.0 * TAU).sin() * 0.4) * 0.0035 * still;
         let draught = self.f[1].run(n[1], 130.0 * dt, 0.8)[0] * 0.05 * still;
@@ -263,7 +263,7 @@ impl Sound {
         }
         let amount = 0.30 * self.under * (1.0 - 0.7 * self.aboard) + 0.05 * open;
         dry += Vec2::new(ends[0] + ends[2] - ends[5] + ends[6], ends[1] + ends[3] - ends[4] + ends[7]) * amount;
-        dry * 1.6
+        dry * 3.0
     }
 }
 

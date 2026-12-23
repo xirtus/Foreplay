@@ -415,6 +415,15 @@ pub fn station(s: &StationSpec) -> Works {
     w
 }
 
+/// The station in the pieces it is built of, for when it is about to be broken: see [`crate::solid`].
+#[must_use]
+pub fn station_whole(s: &StationSpec) -> Works {
+    let mut w = station(s);
+    let (l, z) = (s.half_length(), s.wall());
+    crate::solid::dismantle(&mut w, vec![p2(-l, -z), p2(l, -z), p2(l, z), p2(-l, z)], INVERT, ROOF - INVERT);
+    w
+}
+
 fn platform(w: &mut Works, s: &StationSpec) {
     let (l, p, e, z1) = (s.half_length(), s.platform, s.edge(), s.wall());
     let grey = |k: u32| {

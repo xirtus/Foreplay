@@ -93,6 +93,15 @@ pub fn unit(kind: usize) -> Works {
     w
 }
 
+/// [`tunnel`] in the pieces it is built of, for when it is about to be broken.
+#[must_use]
+pub fn tunnel_whole(bents: usize) -> Works {
+    let mut w = tunnel(bents);
+    let (l, z) = (bents as f64 * BENT, TUNNEL_WALL);
+    crate::solid::dismantle(&mut w, vec![p2(0.0, -z), p2(l, -z), p2(l, z), p2(0.0, z)], INVERT, ROOF - INVERT);
+    w
+}
+
 /// Signal with three lights on a post, facing -X, showing `on` (0 green, 1 yellow, 2 red).
 #[must_use]
 pub fn signal(on: usize) -> Works {

@@ -749,7 +749,7 @@ pub fn water_tank(seed: u32) -> Works {
         let q = luck(i as u32, seed) as f32 * 0.10;
         w.stand(stave, coat(F::Creosote, 0.21 + q, 0.155 + q * 0.8, 0.105 + q * 0.6), v(a.sin() * r, y - 0.02 * luck(i as u32, 9), a.cos() * r), a);
     }
-    w.add(lathe(&[p2(0.0, y + 0.02), p2(r - 0.05, y + 0.02), p2(r - 0.05, y + h - 0.1)], DVec3::ZERO, 32), coat(F::Creosote, 0.08, 0.06, 0.045));
+    w.add(lathe(&[p2(0.0, y + 0.02), p2(r - 0.05, y + 0.02), p2(r - 0.05, y + h - 0.1), p2(r - 0.07, y + h - 0.1), p2(r - 0.07, y + 0.07), p2(0.0, y + 0.07)], DVec3::ZERO, 32), coat(F::Creosote, 0.08, 0.06, 0.045));
     // hoops closer together where the water presses hardest
     let mut q = 0.12;
     while q < h - 0.15 {
@@ -757,7 +757,7 @@ pub fn water_tank(seed: u32) -> Works {
         w.add(tube(&ring, 0.010, 6), steel);
         q += 0.16 + 0.11 * q;
     }
-    w.add(lathe(&[p2(r + 0.16, y + h - 0.03), p2(r + 0.17, y + h + 0.01), p2(0.10, y + h + 0.98), p2(0.0, y + h + 1.02)], DVec3::ZERO, 12), coat(F::Asphalt, 0.10, 0.095, 0.09));
+    w.add(lathe(&[p2(0.0, y + h + 0.97), p2(0.10, y + h + 0.93), p2(r + 0.16, y + h - 0.03), p2(r + 0.17, y + h + 0.01), p2(0.10, y + h + 0.98), p2(0.0, y + h + 1.02)], DVec3::ZERO, 12), coat(F::Asphalt, 0.10, 0.095, 0.09));
     w.add(tube(&[v(0.2, y, 0.1), v(0.2, 0.0, 0.1)], 0.07, 12), steel);
     // ladder
     for x in [-0.2, 0.2] {
@@ -922,6 +922,19 @@ pub fn building(s: &BuildingSpec) -> Works {
 pub fn whole(s: &BuildingSpec) -> Works {
     let mut w = make(s, true);
     crate::solid::close(&mut w);
+    crate::solid::shorten(&mut w, |f| match f {
+        // joists reach from wall to wall in one length
+        F::Wood => 8.0,
+        F::Creosote | F::Asphalt => 1.7,
+        _ => 3.05,
+    });
+    // which floor each piece is on, and a plan of every floor
+    let f = s.floors();
+    let (x0, x1, z0, z1) = (THICK, s.width - THICK, -s.depth + THICK, -THICK);
+    w.model.storeys = f.windows(2).map(|h| foreplay_polyamour::building_model::Storey { outline: vec![p2(x0, -z1), p2(x1, -z1), p2(x1, -z0), p2(x0, -z0)], holes: vec![], elevation: h[0], height: h[1] - h[0] }).collect();
+    let last = w.model.storeys.len().max(1) - 1;
+    let on: Vec<u16> = w.model.boxes().iter().map(|b| f.partition_point(|y| *y <= b.center.y + 0.05).saturating_sub(1).min(last) as u16).collect();
+    w.model.pieces.iter_mut().zip(on).for_each(|(p, k)| p.storey = k);
     w
 }
 
