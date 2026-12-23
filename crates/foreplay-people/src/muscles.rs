@@ -392,12 +392,12 @@ impl MuscleRig {
                 }
             }
             // The thigh's front pulls on the shin through the kneecap.
-            if part.name.contains("vastus") || part.name.contains("rectus femoris") {
-                if let Some(&(knob, ride)) = shins.get(usize::from(part.name.contains("right"))) {
-                    line[last].1 = [((stance.len() + usize::from(part.name.contains("right"))) as u16, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)];
-                    wraps = true;
-                    line.push((knob, ride));
-                }
+            if (part.name.contains("vastus") || part.name.contains("rectus femoris"))
+                && let Some(&(knob, ride)) = shins.get(usize::from(part.name.contains("right")))
+            {
+                line[last].1 = [((stance.len() + usize::from(part.name.contains("right"))) as u16, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)];
+                wraps = true;
+                line.push((knob, ride));
             }
             // The scan keeps the Achilles tendon apart from its muscles.
             if let Some(&(heel, ride)) = heels.get(usize::from(part.name.contains("right"))).filter(|_| ["gastrocnemius", "soleus", "plantaris"].iter().any(|n| part.name.contains(n))) {
