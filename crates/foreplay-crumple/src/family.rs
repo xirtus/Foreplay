@@ -803,7 +803,10 @@ pub(crate) fn door(b: &mut Bench, o: &Body, d: Leaf) {
     let glass = format!("{n} glass ~");
     pane(b, &glass, d.glass, &on, 4.0, d.kg[1], 0.0070, d.pane, &toughened());
     b.weld(&glass, &on, 0.035, 0.05, 2.0);
-    b.rides(&format!("{n} window lift ~"), rod(place(0.25, 0.80, 0.045), place(0.75, 0.25, 0.045), 0.007).with(&rod(place(0.75, 0.80, 0.047), place(0.25, 0.25, 0.047), 0.007)).with(&rod(place(0.2, 0.80, 0.044), place(0.8, 0.80, 0.044), 0.009)), Finish::Steel, 1.8, &format!("{n} inner panel ~"));
+    // its arms follow the bulge of the door, or they would show through the casing
+    let arm = |[s0, t0]: [f32; 2], [s1, t1]: [f32; 2], deep: f32, thick: f32| Mesh::tube(&(0..=8).map(|i| { let k = i as f32 / 8.0; place(s0 + (s1 - s0) * k, t0 + (t1 - t0) * k, deep) }).collect::<Vec<_>>(), thick, 10);
+    let lift = arm([0.25, 0.80], [0.75, 0.25], 0.043, 0.005).with(&arm([0.75, 0.80], [0.25, 0.25], 0.044, 0.005)).with(&arm([0.2, 0.80], [0.8, 0.80], 0.042, 0.006));
+    b.rides(&format!("{n} window lift ~"), lift, Finish::Steel, 1.8, &format!("{n} inner panel ~"));
     // casing: a soft roll at the belt, an armrest, a pocket
     let casing = Mesh::grid(56, 40, |s, t| {
         let rest = 0.040 * ease(0.52, 0.58, t) * ease(0.72, 0.66, t) * ease(0.08, 0.18, s) * ease(0.97, 0.86, s);
