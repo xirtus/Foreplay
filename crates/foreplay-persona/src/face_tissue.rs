@@ -22,7 +22,7 @@
 use bevy_math::Vec3;
 use foreplay_people::basis::{Basis, SparseBlock};
 use foreplay_people::person::Rng;
-use foreplay_people::face::MHR_EXPRESSIONS;
+use foreplay_people::face::FACE_SHAPES;
 use foreplay_people::{FaceMuscles, Person, ScanExpression, ScanFaces};
 
 use crate::face_build::FaceBuild;
@@ -74,19 +74,13 @@ pub struct SoftDepth {
 
 /// Places in the expression shapes, `[left, right]`, for smiles taken from
 /// scans of people smiling ([`foreplay_people::ScanExpression`]): the closed
-/// smile, what parts the lips, and what widens it. MHR's own shapes there are
-/// ones no muscle uses.
+/// smile in place of MHR's own, which reads as a grimace; then, after MHR's
+/// shapes, what parts the lips and what widens it.
 const SMILE: [usize; 2] = [32, 33];
-const SMILE_OPEN: [usize; 2] = [44, 45];
-const SMILE_WIDE: [usize; 2] = [46, 47];
-/// All of the places above: MHR's own shapes there mean something else.
-pub const SCANNED: [usize; 6] = [32, 33, 44, 45, 46, 47];
-
-/// Every shape a muscle uses; the rest stay as scanned.
-const USED: [usize; 38] = [
-    0, 1, 8, 10, 11, 12, 13, 14, 15, 20, 21, 22, 23, 24, 28, 29, 30, 31, 32, 33, 34, 36, 40, 41, 42,
-    43, 44, 45, 46, 47, 50, 52, 60, 61, 66, 67, 70, 71,
-];
+const SMILE_OPEN: [usize; 2] = [72, 73];
+const SMILE_WIDE: [usize; 2] = [74, 75];
+/// All of the places above: not what MHR's own shapes hold.
+pub const SCANNED: [usize; 6] = [32, 33, 72, 73, 74, 75];
 
 /// How someone smiles: which other muscles join in.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -193,6 +187,9 @@ impl FaceTissue {
             out.depressor_labii[k] *= mouth;
             out.risorius[k] *= mouth;
             out.orbicularis_oris[k] *= mouth;
+            out.funnel[k] *= mouth;
+            out.zygomaticus_minor[k] *= mouth;
+            out.cheek_raiser[k] *= eyes;
         }
         out
     }
@@ -200,7 +197,7 @@ impl FaceTissue {
     /// Weights of [`FaceTissue::shapes`] when this person means `m`, habits
     /// included. The eyes rest as this face's own do.
     #[must_use]
-    pub fn weights(&self, m: &FaceMuscles) -> [f32; MHR_EXPRESSIONS] {
+    pub fn weights(&self, m: &FaceMuscles) -> [f32; FACE_SHAPES] {
         let m = self.act(m);
         let h = &self.smile;
         let mut calm = m;
@@ -287,9 +284,9 @@ impl FaceTissue {
         };
         let same = k0.iter().zip(&k1).all(|(a, b)| (a - b).abs() < 1e-5);
         let mut out = SparseBlock { index: sheet.vertex.clone(), shapes: Vec::new() };
-        for (k, shape) in sheet.shapes.iter().enumerate() {
+        let own = |shape: &Vec<Vec3>| -> Vec<[f32; 3]> {
             let mut u = shape.clone();
-            if !same && USED.contains(&k) {
+            if !same {
                 // K1 (u + d) = K0 u, so d answers only for the difference.
                 let pull: Vec<Vec3> = (0..n).map(|i| u[i] * (k0[i] - k1[i])).collect();
                 let d = sheet.solve(&k1, &pull);
@@ -306,8 +303,17 @@ impl FaceTissue {
                     u[i] += normals[i] * push.clamp(-0.004, 0.004);
                 }
             }
-            out.shapes.push(u.iter().map(|u| u.to_array()).collect());
-        }
+            u.iter().map(|u| u.to_array()).collect()
+        };
+        let threads = std::thread::available_parallelism().map_or(1, usize::from);
+        out.shapes = std::thread::scope(|scope| {
+            let parts: Vec<_> = sheet
+                .shapes
+                .chunks(sheet.shapes.len().div_ceil(threads))
+                .map(|part| scope.spawn(|| part.iter().map(&own).collect::<Vec<_>>()))
+                .collect();
+            parts.into_iter().flat_map(|p| p.join().expect("a face shape")).collect()
+        });
         self.neck(sheet, &k1, &mut out);
         close_lids(rest, scale, sheet, &mut out);
         out
@@ -512,6 +518,7 @@ impl Sheet {
         let mut shapes: Vec<Vec<Vec3>> =
             b.expressions.shapes.iter().map(|s| spread(&b.expressions.index, s)).collect();
         let scan = |e: ScanExpression| spread(&scans.index, &scans.shapes[e as usize]);
+        shapes.resize(FACE_SHAPES, vec![Vec3::ZERO; vertex.len()]);
         let closed = scan(ScanExpression::Smile);
         let half = |to: &[Vec3], from: Option<&[Vec3]>, side: f32| -> Vec<Vec3> {
             (0..to.len())
@@ -658,20 +665,12 @@ mod tests {
     }
 
     #[test]
-    fn every_shape_a_muscle_moves_is_solved() {
-        for e in Expression::ALL {
-            let w = FaceTissue::of(3, FaceBuild::typical(1.0)).weights(&e.muscles());
-            assert!((0..72).all(|k| w[k] == 0.0 || USED.contains(&k)), "{e:?}");
-        }
-    }
-
-    #[test]
     #[ignore = "timing"]
     fn cost() {
         let t = FaceTissue::of(3, FaceBuild::typical(1.0));
-        t.shapes(base(), 1.0);
+        let _ = t.shapes(base(), 1.0);
         let now = std::time::Instant::now();
-        t.shapes(base(), 1.0);
+        let _ = t.shapes(base(), 1.0);
         println!("{:?} per person", now.elapsed());
     }
 

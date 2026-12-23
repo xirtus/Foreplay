@@ -360,6 +360,9 @@ pub struct FaceRig {
     pub skin_faces: Vec<[u32; 3]>,
     /// The welded lip seam.
     seam: Vec<SeamTriangle>,
+    /// Skin beside the seam near the lip corners, with its rest edges (cm).
+    /// Where the seam's end is ragged, some of it still joins both lips.
+    beside_seam: Vec<([u32; 3], [f32; 3])>,
     /// Two skull vertices (temples) for the posed scale, and their rest
     /// distance in cm.
     scale_ref: [u32; 2],
@@ -405,6 +408,39 @@ pub fn vertex_normals(p: &[Vec3], faces: &[[u32; 3]]) -> Vec<Vec3> {
         n[c] += fnrm;
     }
     n.into_iter().map(|x| x.normalize_or(Vec3::Y)).collect()
+}
+
+/// Leaves out patches of under a dozen triangles that share no edge with the
+/// rest: pinholes beside an opening, not part of it.
+fn drop_specks(open: &mut std::collections::HashSet<[u32; 3]>) {
+    const LEAST: usize = 12;
+    let edges = |t: &[u32; 3]| [0, 1, 2].map(|k| edge_key(t[k], t[(k + 1) % 3]));
+    let mut beside: std::collections::HashMap<(u32, u32), Vec<[u32; 3]>> =
+        std::collections::HashMap::new();
+    for t in open.iter() {
+        for e in edges(t) {
+            beside.entry(e).or_default().push(*t);
+        }
+    }
+    let mut left = open.clone();
+    while let Some(first) = left.iter().next().copied() {
+        left.remove(&first);
+        let mut patch = vec![first];
+        let mut at = 0;
+        while at < patch.len() {
+            for t in edges(&patch[at]).iter().flat_map(|e| &beside[e]) {
+                if left.remove(t) {
+                    patch.push(*t);
+                }
+            }
+            at += 1;
+        }
+        if patch.len() < LEAST {
+            patch.iter().for_each(|t| {
+                open.remove(t);
+            });
+        }
+    }
 }
 
 fn edge_key(a: u32, b: u32) -> (u32, u32) {
@@ -808,7 +844,28 @@ impl FaceRig {
         let right = find_opening(&rest_cm, &space.faces, -1.0).ok_or(FaceRigError::NoEyes)?;
         let hidden: std::collections::HashSet<[u32; 3]> =
             left.faces.iter().chain(&right.faces).copied().collect();
-        let seam = mouth_seam(space, &rest_cm)
+        let seam = mouth_seam(space, &rest_cm);
+        let in_seam: std::collections::HashSet<[u32; 3]> = seam.iter().copied().collect();
+        let beside_seam = space
+            .faces
+            .iter()
+            .filter(|t| !in_seam.contains(*t))
+            .filter_map(|&t| {
+                let p = t.map(|i| rest_cm[i as usize]);
+                let c = (p[0] + p[1] + p[2]) / 3.0;
+                let near = (1.0..3.0).contains(&c.x.abs())
+                    && (154.9..156.2).contains(&c.y)
+                    && c.z > 11.0;
+                // From one lip to the other, or it is skin that may stretch.
+                let above = p.map(|p| {
+                    let u = (p.x / 2.45).clamp(-1.0, 1.0);
+                    p.y > 155.77 - 0.29 * u * u
+                });
+                let joins = above[0] != above[1] || above[1] != above[2];
+                (near && joins).then(|| (t, std::array::from_fn(|k| p[k].distance(p[(k + 1) % 3]))))
+            })
+            .collect();
+        let seam = seam
             .into_iter()
             .map(|corners| {
                 let p = corners.map(|i| rest_cm[i as usize]);
@@ -862,6 +919,7 @@ impl FaceRig {
             regions,
             skin_faces,
             seam,
+            beside_seam,
             scale_ref,
             scale_span,
             brow_roots: plain,
@@ -966,12 +1024,43 @@ impl FaceRig {
             let side = &mut reach[usize::from(t.x < 0.0)];
             *side = side.max(t.x.abs());
         }
-        let open: std::collections::HashSet<[u32; 3]> = self
+        let mut open: std::collections::HashSet<[u32; 3]> = self
             .seam
             .iter()
             .filter(|t| t.x.abs() <= reach[usize::from(t.x < 0.0)])
             .map(|t| t.corners)
             .collect();
+        if reach.iter().any(|r| *r > 0.0) {
+            // Real lip skin never triples in length; threads between the lips do.
+            let thread = |t: &[u32; 3], rest: &[f32; 3]| {
+                (0..3).any(|k| {
+                    let a = positions[t[k] as usize];
+                    let now = a.distance(positions[t[(k + 1) % 3] as usize]) / s;
+                    now > 0.12 && now > 3.0 * rest[k]
+                })
+            };
+            // From the opening outward, so no holes appear apart from it.
+            let edges = |t: &[u32; 3]| [0, 1, 2].map(|k| edge_key(t[k], t[(k + 1) % 3]));
+            let mut rim: std::collections::HashSet<(u32, u32)> =
+                open.iter().flat_map(&edges).collect();
+            let mut threads: Vec<[u32; 3]> =
+                self.beside_seam.iter().filter(|(t, r)| thread(t, r)).map(|(t, _)| *t).collect();
+            loop {
+                let before = threads.len();
+                threads.retain(|t| {
+                    let apart = !edges(t).iter().any(|e| rim.contains(e));
+                    if !apart {
+                        rim.extend(edges(t));
+                        open.insert(*t);
+                    }
+                    apart
+                });
+                if threads.len() == before {
+                    break;
+                }
+            }
+        }
+        drop_specks(&mut open);
         self.skin_faces
             .iter()
             .copied()

@@ -46,6 +46,24 @@ pub fn melanin_from_complexion(c: f32) -> f32 {
     0.08 + 1.2 * c.clamp(0.0, 1.0).powf(1.2)
 }
 
+/// Widest filter with its weights at hand.
+const KERNEL_MOST: i32 = 24;
+
+/// Weights of a PCF filter, row by row, and their sum.
+fn pcf_kernel(taps: usize) -> &'static (Vec<f32>, f32) {
+    static KERNELS: std::sync::LazyLock<Vec<(Vec<f32>, f32)>> = std::sync::LazyLock::new(|| {
+        (0..=KERNEL_MOST)
+            .map(|t| {
+                let at = |dx: i32, dy: i32| 1.0 / (1.0 + (dx * dx + dy * dy) as f32 / (t * t).max(1) as f32);
+                let w: Vec<f32> = (-t..=t).flat_map(|dy| (-t..=t).map(move |dx| at(dx, dy))).collect();
+                let total = w.iter().sum();
+                (w, total)
+            })
+            .collect()
+    });
+    &KERNELS[taps]
+}
+
 /// An orthographic depth map looking along a direction (for shadows and AO).
 #[derive(Debug, Clone)]
 pub struct DepthMap {
@@ -136,6 +154,30 @@ impl DepthMap {
     pub fn visibility(&self, p: Vec3, bias: f32, taps: i32) -> f32 {
         let (x, y, z) = self.to_map(p);
         let (xi, yi) = (x as i32, y as i32);
+        let z = z - bias;
+        let side = (2 * taps + 1) as usize;
+        let n = self.n as i32;
+        if xi >= taps && yi >= taps && xi + taps < n && yi + taps < n && taps <= KERNEL_MOST {
+            // All inside the map: whole rows, eight texels at a time.
+            let (weights, total) = pcf_kernel(taps as usize);
+            let left = (xi - taps) as usize;
+            let mut lanes = [0.0_f32; 8];
+            let mut lit = 0.0;
+            for (row, w) in weights.chunks_exact(side).enumerate() {
+                let at = (yi - taps) as usize + row;
+                let d = &self.depth[at * self.n + left..][..side];
+                let (d8, w8) = (d.chunks_exact(8), w.chunks_exact(8));
+                for (d, w) in d8.remainder().iter().zip(w8.remainder()) {
+                    lit += if z <= *d { *w } else { 0.0 };
+                }
+                for (d, w) in d8.zip(w8) {
+                    for k in 0..8 {
+                        lanes[k] += if z <= d[k] { w[k] } else { 0.0 };
+                    }
+                }
+            }
+            return ((lit + lanes.iter().sum::<f32>()) / total).min(1.0);
+        }
         let mut lit = 0.0;
         let mut tot = 0.0;
         for dy in -taps..=taps {
@@ -143,11 +185,7 @@ impl DepthMap {
                 let (sx, sy) = (xi + dx, yi + dy);
                 let w = 1.0 / (1.0 + (dx * dx + dy * dy) as f32 / (taps * taps).max(1) as f32);
                 tot += w;
-                if sx < 0 || sy < 0 || sx >= self.n as i32 || sy >= self.n as i32 {
-                    lit += w;
-                    continue;
-                }
-                if z - bias <= self.depth[sy as usize * self.n + sx as usize] {
+                if sx < 0 || sy < 0 || sx >= n || sy >= n || z <= self.depth[sy as usize * self.n + sx as usize] {
                     lit += w;
                 }
             }

@@ -1,0 +1,322 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Plays face curves on a cast member, one picture per frame, to check every
+//! muscle ([`foreplay_persona::face_curves`]).
+//!
+//! `cargo run --release -p foreplay-persona --example persona_face_sweep -- \
+//!     OUT_FOLDER --pssp mhr_lod0_face.pssp [--cast Elowen] [--clip clip.json] \
+//!     [--dna face.dna] [--from N] [--to N] [--step N] [--size W H] [--clay] [--quick]`
+//!
+//! Without `--clip` it goes through the 52 face shapes phones record. A clip
+//! is `{"frames": [{"name": "Smile", "curves": {"mouthCornerPullL": 1.0}}]}`,
+//! or `{"sequence": {"0": {"CTRL_L_brow_down.ty": 0.2}}}`, which needs
+//! `--dna`, the rig those controls belong to. With `--dna` that rig's own head
+//! is drawn beside ours in plain clay, as something to compare with. Clips and
+//! rigs are the reader's own files; none come with this repository.
+
+use std::collections::BTreeMap;
+use std::io::Write as _;
+
+use bevy_math::Vec3;
+use foreplay_people::basis::head_size_offset;
+use foreplay_persona::dna_v28::DnaV28Document;
+use foreplay_persona::dna_v28_runtime::DnaV28Character;
+use foreplay_persona::dna_v28_skin::to_preview_meters;
+use foreplay_persona::face_build::FaceBuild;
+use foreplay_persona::face_cast::cast_member;
+use foreplay_persona::face_control::FaceControls;
+use foreplay_persona::face_curves::{PHONE_SHAPES, muscles};
+use foreplay_persona::face_space::{FaceRig, vertex_normals};
+use foreplay_persona::face_tissue::FaceTissue;
+use foreplay_persona::mouth::MouthRig;
+use foreplay_persona::people_bridge::{HeadActor, cc0_head_offsets, scan_face_offsets};
+use foreplay_persona::portrait::{Camera, Sample, Scene, Shadows, Shot, View, raster_gbuf};
+use foreplay_persona::{PersonaBodyPreset, PersonaShapeSpace, preset_coefficients};
+
+type Curves = BTreeMap<String, f32>;
+
+/// The rig's own head, for comparison.
+struct Other {
+    rig: DnaV28Character,
+    centre: Vec3,
+    triangles: Vec<(u16, Vec<[u32; 3]>)>,
+}
+
+impl Other {
+    fn open(path: &str) -> Self {
+        let document = DnaV28Document::parse(&std::fs::read(path).expect("read dna")).expect("dna");
+        let rig = DnaV28Character::from_document(document);
+        let doc = &rig.document;
+        let still = rig.skin_neutral(0).expect("the neutral head");
+        let geometry = doc.geometry.as_ref().expect("geometry");
+        let shown = |name: &str| {
+            ["head_", "teeth", "eyeLeft", "eyeRight"].iter().any(|s| name.starts_with(s))
+        };
+        let mut triangles = Vec::new();
+        let mut face = (Vec3::MAX, Vec3::MIN);
+        for m in &still.meshes {
+            if !shown(&doc.definition.mesh_names[m.mesh_index as usize]) {
+                continue;
+            }
+            let mesh = &geometry.meshes[m.mesh_index as usize];
+            let mut out = Vec::new();
+            for f in mesh.faces.iter().map(|f| &f.layout_indices) {
+                let at = |k: usize| mesh.vertex_layouts[f[k] as usize].position_index;
+                for k in 2..f.len() {
+                    out.push([at(0), at(k - 1), at(k)]);
+                }
+            }
+            triangles.push((m.mesh_index, out));
+            if doc.definition.mesh_names[m.mesh_index as usize].starts_with("eye") {
+                for p in to_preview_meters(doc, &m.positions) {
+                    face = (face.0.min(Vec3::from(p)), face.1.max(Vec3::from(p)));
+                }
+            }
+        }
+        Self { centre: 0.5 * (face.0 + face.1) * Vec3::new(-1.0, 1.0, 1.0), triangles, rig }
+    }
+
+    /// Curves of the rig's sliders as values of its shapes.
+    fn shapes(&self, sliders: &Curves) -> Curves {
+        let doc = &self.rig.document;
+        let t = &doc.behavior.as_ref().expect("behaviour").controls.conditionals;
+        let mut out = Curves::new();
+        for r in 0..t.input_indices.len() {
+            let input = &doc.definition.gui_control_names[t.input_indices[r] as usize];
+            let v = sliders.get(input).copied().unwrap_or(0.0);
+            let (from, to) = (t.from_values[r], t.to_values[r]);
+            if v > from && v <= to || (v == from && from == 0.0) {
+                let name = &doc.definition.raw_control_names[t.output_indices[r] as usize];
+                *out.entry(plain(name)).or_default() += t.slope_values[r] * v + t.cut_values[r];
+            }
+        }
+        out
+    }
+
+    fn clay(&self, curves: &Curves, w: usize, h: usize) -> Vec<u8> {
+        let doc = &self.rig.document;
+        let raw: Vec<f32> = doc
+            .definition
+            .raw_control_names
+            .iter()
+            .map(|n| {
+                let rest = f32::from(u8::from(n.ends_with(".w") || n.ends_with(".qw")));
+                curves.get(&plain(n)).copied().unwrap_or(rest)
+            })
+            .collect();
+        let posed = self.rig.skin(&raw, 0).expect("the posed head");
+        let parts: Vec<(Vec<Vec3>, &[[u32; 3]], Vec3)> = self
+            .triangles
+            .iter()
+            .map(|(k, t)| {
+                let m = posed.meshes.iter().find(|m| m.mesh_index == *k).expect("mesh");
+                // These heads come out with their left at -X; ours is at +X.
+                let flip = Vec3::new(-1.0, 1.0, 1.0);
+                let p = to_preview_meters(doc, &m.positions);
+                let p = p.into_iter().map(|p| Vec3::from(p) * flip).collect();
+                let name = &doc.definition.mesh_names[*k as usize];
+                let colour = if name.starts_with("head") {
+                    Vec3::new(0.62, 0.6, 0.58)
+                } else {
+                    Vec3::splat(0.85)
+                };
+                (p, &t[..], colour)
+            })
+            .collect();
+        clay(&parts, self.centre, w, h)
+    }
+}
+
+/// Plain grey picture of meshes, 0.3 m high about a point.
+fn clay(parts: &[(Vec<Vec3>, &[[u32; 3]], Vec3)], eyes: Vec3, w: usize, h: usize) -> Vec<u8> {
+    let target = eyes + Vec3::new(0.0, -0.022, -0.05);
+    let cam = Camera::look(target + Vec3::new(0.0, 0.0, 1.0), target, 3.3);
+    let mut g = vec![Sample { depth: f32::INFINITY, ..Sample::default() }; w * h * 4];
+    for (k, (p, t, _)) in parts.iter().enumerate() {
+        raster_gbuf(&mut g, w * 2, h * 2, &cam, p, t, k as u8 + 1);
+    }
+    let normals: Vec<Vec<Vec3>> = parts.iter().map(|(p, t, _)| vertex_normals(p, t)).collect();
+    let (key, fill) = (Vec3::new(-0.6, 0.6, 0.6).normalize(), Vec3::new(0.8, 0.0, 0.5).normalize());
+    let lit: Vec<Vec3> = g
+        .iter()
+        .map(|s| {
+            if s.kind == 0 {
+                return Vec3::splat(0.012);
+            }
+            let (_, t, colour) = &parts[s.kind as usize - 1];
+            let t = t[s.tri as usize];
+            let n: Vec3 = (0..3).map(|k| normals[s.kind as usize - 1][t[k] as usize] * s.b[k]).sum();
+            let n = n.normalize_or(Vec3::Z);
+            *colour * (0.12 + 0.75 * n.dot(key).max(0.0) + 0.16 * n.dot(fill).max(0.0))
+        })
+        .collect();
+    let mut out = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        for x in 0..w {
+            let at = |dx, dy| lit[(y * 2 + dy) * w * 2 + x * 2 + dx];
+            let c = (at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) * 0.25;
+            out.extend(c.to_array().map(|v| (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8));
+        }
+    }
+    out
+}
+
+fn plain(name: &str) -> String {
+    name.trim_start_matches("CTRL_expressions").trim_start_matches(['.', '_']).to_string()
+}
+
+fn curves(v: &serde_json::Value) -> Curves {
+    let map = v.as_object().expect("curves");
+    map.iter().map(|(k, v)| (plain(k), v.as_f64().unwrap_or(0.0) as f32)).collect()
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
+    let number = |name: &str, or: usize| value(name).map_or(or, |v| v.parse().expect(name));
+    let has = |name: &str| args.iter().any(|a| a == name);
+    let out = &args[0];
+    std::fs::create_dir_all(out).expect("the folder");
+    let other = value("--dna").map(|p| Other::open(p));
+    let frames: Vec<(String, Curves)> = match value("--clip") {
+        None => std::iter::once("neutral")
+            .chain(PHONE_SHAPES)
+            .map(|n| (n.to_string(), Curves::from([(n.to_string(), 1.0)])))
+            .collect(),
+        Some(path) => {
+            let text = std::fs::read_to_string(path).expect("read the clip");
+            let clip: serde_json::Value = serde_json::from_str(&text).expect("json");
+            if let Some(all) = clip["sequence"].as_object() {
+                let rig = other.as_ref().expect("--dna for this kind of clip");
+                (0..all.len())
+                    .map(|i| (String::new(), rig.shapes(&curves(&all[&i.to_string()]))))
+                    .collect()
+            } else {
+                let all = clip["frames"].as_array().expect("frames");
+                let name = |f: &serde_json::Value| f["name"].as_str().unwrap_or("").to_string();
+                all.iter().map(|f| (name(f), curves(&f["curves"]))).collect()
+            }
+        }
+    };
+
+    let space = PersonaShapeSpace::from_bytes(
+        &std::fs::read(value("--pssp").expect("--pssp FILE")).expect("read pssp"),
+    )
+    .expect("pssp");
+    let who = cast_member(value("--cast").map_or("Elowen", String::as_str)).expect("cast name");
+    let mut params = who.params();
+    let face = who.face();
+    let sex = params.sex_spectrum;
+    let preset = if sex < 0.5 {
+        PersonaBodyPreset::FemaleAthleticToned
+    } else {
+        PersonaBodyPreset::MaleAthleticMuscular
+    };
+    let height = preset.measurements().height_cm * 0.01;
+    let k = height * 100.0 / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM;
+    let rig = FaceRig::new(&space, params.seed).expect("face rig");
+    let share = if face.scan.is_some() { 1.0 } else { face.sculpted_head };
+    if face.scan.is_some() {
+        params.head = Default::default();
+    }
+    let mut head = rig.evaluate(&space, &preset_coefficients(preset), &params, height);
+    let shape = match &face.scan {
+        Some(s) => scan_face_offsets(&space.mean, &space.faces, &s[..]),
+        None => cc0_head_offsets(&space.mean, &space.faces, sex),
+    };
+    for ((p, o), m) in head.iter_mut().zip(shape).zip(&space.mean) {
+        *p += (o * share + Vec3::from(head_size_offset(m.to_array(), sex))) * k;
+    }
+    let mut build = FaceBuild::typical(sex);
+    build.age_years = params.age_years;
+    let actor = HeadActor::new(&space, FaceTissue::of(u64::from(params.seed), build), &head, height);
+    let mean_cm: Vec<Vec3> = space.mean.iter().map(|p| *p * 100.0).collect();
+    let mouth = MouthRig::new(&mean_cm);
+    let eyes_at = {
+        let e = rig.eyes(&head, Vec3::new(0.0, 1.6, 2.0));
+        0.5 * (e[0].centre + e[1].centre)
+    };
+
+    let (w, h) = value("--size").map_or((480, 560), |w| {
+        let at = args.iter().position(|a| a == "--size").expect("size") + 2;
+        (w.parse().expect("width"), args[at].parse().expect("height"))
+    });
+    let shot = Shot {
+        view: View::Long,
+        width: w,
+        height: h,
+        low_key: true,
+        shadows: if has("--quick") { Shadows::Quick } else { Shadows::Fine },
+        ao_rays: if has("--quick") { 24 } else { 48 },
+        strands: number("--strands", 40_000),
+        zoom: 1.02,
+        ..Shot::default()
+    };
+    let last = number("--to", frames.len() - 1).min(frames.len() - 1);
+    for i in (number("--from", 0)..=last).step_by(number("--step", 1)) {
+        let (name, c) = &frames[i];
+        let m = muscles(|n| c.get(n).copied().unwrap_or(0.0));
+        let head = actor.pose(&m);
+        let mouth = mouth.pose_tongue(&mean_cm, &head, m.tongue_out);
+        let tris = rig.visible_faces(&head);
+        let ours = if has("--clay") {
+            let teeth = mouth.indices.clone();
+            let eyes = rig.eyes(&head, Vec3::new(0.0, 1.6, 2.0));
+            let ball = |k: usize| -> Vec<[u32; 3]> {
+                eyes[k].indices.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
+            };
+            let (l, r) = (ball(0), ball(1));
+            let white = Vec3::splat(0.85);
+            clay(
+                &[
+                    (head, &tris, Vec3::new(0.62, 0.6, 0.58)),
+                    (mouth.positions, &teeth, white),
+                    (eyes[0].positions.clone(), &l, white),
+                    (eyes[1].positions.clone(), &r, white),
+                ],
+                eyes_at,
+                w,
+                h,
+            )
+        } else {
+            let acted = actor.tissue().act(&m);
+            let both = |v: [f32; 2]| 0.5 * (v[0] + v[1]).min(2.0);
+            let mut params = params.clone();
+            // The wrinkles follow the muscles.
+            params.smile = both(acted.zygomaticus_major);
+            params.brow_raise = both(acted.frontalis_inner);
+            params.frown = both(acted.corrugator);
+            params.squint = both(acted.orbicularis_oculi);
+            let nrm = vertex_normals(&head, &tris);
+            let mut scene = Scene {
+                ao: vec![1.0; head.len()],
+                rest_cm: mean_cm.clone(),
+                face_n: head.len(),
+                pos: head,
+                nrm,
+                regions: Some(rig.regions.clone()),
+                params,
+                top: Some(Vec3::from(who.top)),
+                mouth,
+                ambient: 1.0,
+                tris,
+                look: [0, 1].map(|k| [m.look_side[k], m.look_up[k]]),
+                ..Scene::default()
+            };
+            scene.draw(Some(&rig), &FaceControls::default(), height, &shot)
+        };
+        let save = |tag: &str, bytes: &[u8]| {
+            let path = format!("{out}/{i:04}{tag}.ppm");
+            let mut f = std::fs::File::create(&path).expect("create a picture");
+            write!(f, "P6\n{w} {h}\n255\n").expect("write");
+            f.write_all(bytes).expect("write");
+        };
+        save("", &ours);
+        if let Some(o) = &other {
+            save("-rig", &o.clay(c, w, h));
+        }
+        println!("{i} {name}");
+    }
+}

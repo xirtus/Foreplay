@@ -462,6 +462,19 @@ impl Carry {
     }
 }
 
+/// A point of the resting tongue (cm) with the tongue put out, 0..1.
+fn tongue_put_out(p: Vec3, out: f32) -> Vec3 {
+    // Longer toward the tip, and no thicker than fits between the teeth.
+    let along = smoothstep(7.7, 12.2, p.z);
+    let z = p.z + 3.3 * out * along;
+    let over = smoothstep(10.0, 12.4, z);
+    let past = (z - 13.6).max(0.0);
+    let thin = 1.0 - 0.35 * out * over;
+    let y = 155.0 + (p.y - 155.0) * thin + out * (0.95 * over - 0.32 * past * past);
+    // The stretched tip would come to a point.
+    Vec3::new(p.x * (1.0 + 0.5 * out * smoothstep(12.0, 15.0, z)), y, z)
+}
+
 impl MouthRig {
     /// Builds the rest mouth for the MHR mean (positions in cm).
     #[must_use]
@@ -531,6 +544,14 @@ impl MouthRig {
     /// same vertex order, before any yaw or placement).
     #[must_use]
     pub fn pose(&self, mean_cm: &[Vec3], posed_m: &[Vec3]) -> MouthMesh {
+        self.pose_tongue(mean_cm, posed_m, 0.0)
+    }
+
+    /// [`MouthRig::pose`] with the tongue put out, 0..1. It lies over the lower
+    /// teeth and hangs past the lip, so the mouth has to be open
+    /// ([`foreplay_people::FaceMuscles::tongue_out`] opens it).
+    #[must_use]
+    pub fn pose_tongue(&self, mean_cm: &[Vec3], posed_m: &[Vec3], out: f32) -> MouthMesh {
         let gather =
             |ids: &[u32], src: &[Vec3]| ids.iter().map(|&i| src[i as usize]).collect::<Vec<_>>();
         let up = Carry::fit(
@@ -546,12 +567,30 @@ impl MouthRig {
             true,
         );
         let mut m = self.rest.clone();
-        m.positions = m
-            .rest_cm
+        let mut at = m.rest_cm.clone();
+        if out > 0.0 {
+            let mut tongue = vec![false; at.len()];
+            for (t, k) in m.indices.iter().zip(&m.material) {
+                if *k == MouthMaterial::Tongue {
+                    t.iter().for_each(|&i| tongue[i as usize] = true);
+                }
+            }
+            for (p, _) in at.iter_mut().zip(tongue).filter(|(_, tongue)| *tongue) {
+                *p = tongue_put_out(*p, out.min(1.0));
+            }
+        }
+        m.positions = at
             .iter()
             .zip(&self.jaw)
             .map(|(p, &w)| up.apply(*p).lerp(low.apply(*p), w))
             .collect();
+        // The jaw is carried by the skin of the chin, which a smile pulls up
+        // over the bone. Teeth that already meet cannot close further.
+        let front = STOMION_CM + Vec3::new(0.0, -0.6, 0.0);
+        let through = (low.apply(front).y - up.apply(front).y).max(0.0);
+        for (p, &w) in m.positions.iter_mut().zip(&self.jaw) {
+            p.y -= through * w;
+        }
         let lift = self.gums_behind_lips(mean_cm, posed_m, &m.positions, up.scale.y);
         for (p, &w) in m.positions.iter_mut().zip(&self.jaw) {
             p.y += lift[0] * (1.0 - w) + lift[1] * w;
@@ -701,6 +740,17 @@ mod tests {
             assert!((fit.apply(*r) - *p).length() < 1e-5);
         }
         assert!((fit.angle + 0.2).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_tongue_put_out_hangs_over_the_lower_teeth() {
+        let tip = tongue_put_out(Vec3::new(0.0, 155.0, 12.2), 1.0);
+        assert!(tip.z > 15.0 && tip.y < 155.8, "{tip}");
+        // Past the biting edge, near z 13, it lies above the lower teeth.
+        let over = tongue_put_out(Vec3::new(0.0, 154.6, 10.9), 1.0);
+        assert!(over.y > 155.3, "{over}");
+        let root = Vec3::new(0.5, 155.0, 7.7);
+        assert!(tongue_put_out(root, 1.0).distance(root) < 1e-3);
     }
 }
 
