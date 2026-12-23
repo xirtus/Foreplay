@@ -94,6 +94,7 @@ impl Body {
     }
 }
 
+#[derive(Clone, Debug)]
 struct Cloth {
     p: Vec<Vec3>,
     old: Vec<Vec3>,
@@ -319,6 +320,7 @@ pub fn dress(points: &[Vec3], normals: &[Vec3], cut: &Dress) -> Dressed {
 }
 
 /// Clothes that stay on a body from one moment to the next, for anything that moves.
+#[derive(Clone, Debug)]
 pub struct Worn {
     cloak: Cloth,
     head: Cloth,

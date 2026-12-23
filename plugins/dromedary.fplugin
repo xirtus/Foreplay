@@ -16,7 +16,7 @@
   "used_by": [],
   "controls": {},
   "depends": [
-    "foreplay-polyamour"
+    "polyamour"
   ],
   "tags": [
     "sandbox",

@@ -527,7 +527,7 @@
     "used_by": [],
     "controls": {},
     "depends": [
-      "foreplay-polyamour"
+      "polyamour"
     ],
     "tags": [
       "sandbox",
@@ -2341,7 +2341,7 @@
     "used_by": [],
     "controls": {},
     "depends": [
-      "foreplay-persona"
+      "persona-people"
     ],
     "tags": [
       "sandbox",
