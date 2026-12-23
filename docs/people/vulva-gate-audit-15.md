@@ -1,5 +1,7 @@
 # Vulva gate audit 15 — re-baselined on the integrated pass-19 tree
 
+**Re-registered anchors (8ce9eeb7): see `docs/people/vulva-gate-audit-16.md`.**
+
 **Mode:** ENGINE R&D. **Branch:** `codex/genny-gate-audit-2`, from
 `codex/genny-master-merge` @ **8e37b86d** (pass 19 merged with the gate audit
 and master). **No core anatomy changed.** Only
