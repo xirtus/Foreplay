@@ -135,6 +135,7 @@ stretching/erection or labial-spread/vestibule-open test state.
   but no erectile bodies, no mesh-level introitus cut and no full `Person::mesh` coupling yet. Latest GPU gates: canal
   19.17 %, anal 18.71 %, foreskin best ring 4.74 %, scrotum 4.57 %, anus quadrants 1.74 %; external-layer skin coupling
   max 9.39 mm, introitus −11.10 %. See [pelvic-system.md](pelvic-system.md) or the [illustrated check](pelvic-system.html).
+- Read-only study of the local penis/vulva `.blend` references and the Rosebud attachment/wrap, weighting and opening-detection pipeline (measurements and next fixes only — no data imported): [anatomy-reference-audit-2.md](anatomy-reference-audit-2.md).
 - Pelvic anatomy is a resting external layer: no canal, hair, texture, state controls or secondary
   motion yet. Painted clothing passes its colour through (the default pelvis is painted `Bottom`), and
   there is no garment occlusion; see [pelvic-anatomy.md](pelvic-anatomy.md).
