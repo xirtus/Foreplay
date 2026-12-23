@@ -35,6 +35,8 @@ pub mod mat {
     pub const CEDAR: u32 = 49;
     pub const IRON: u32 = 50;
     pub const LAND: u32 = 51;
+    pub const WATER: u32 = 52;
+    pub const MARBLE: u32 = 53;
 }
 
 pub fn v3(x: f64, y: f64, z: f64) -> DVec3 {

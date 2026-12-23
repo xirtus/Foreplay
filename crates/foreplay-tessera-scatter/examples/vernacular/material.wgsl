@@ -221,34 +221,104 @@ fn textile(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Look 
 }
 
 // glazed tiles cut in a star and grid pattern; a picks the palette (0 green and white, 1 blue, 2 roof green)
+fn star8(f: vec2f) -> f32 {
+    let a = abs(f);
+    return max(max(a.x, a.y), (a.x + a.y) * 0.7071);
+}
+
+// zellij: cut glazed pieces set in plaster. a: 0 dado (green, black, white, ochre, blue stars),
+// 1 blue border, 2 green roof tiles, 3 court floor (small black and white squares with green)
 fn zellige(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Look {
     var o = o0;
     let side = normalize(vec3f(n0.z, 0.0, -n0.x) + vec3f(1e-4, 0.0, 0.0));
     var q = vec2f(dot(w, side), w.y);
     if (abs(n0.y) > 0.7) { q = w.xz; }
-    let size = 0.10;
+    let white = vec3f(0.78, 0.76, 0.70);
+    let black = vec3f(0.035, 0.035, 0.04);
+    let green = vec3f(0.03, 0.30, 0.17);
+    let blue = vec3f(0.03, 0.12, 0.38);
+    let ochre = vec3f(0.62, 0.40, 0.08);
+    let grout = vec3f(0.50, 0.47, 0.42);
+    var c = white;
+    var edge = 1.0;
+    var id = vec3i(0);
+    if (s.a > 1.5 && s.a < 2.5) {
+        // roof tiles: one green, glossy, darker in the laps
+        c = vec3f(0.04, 0.20, 0.10) * (0.8 + 0.4 * fbm3(w * 3.0));
+        o.albedo = c; o.rough = 0.15; o.f0 = 0.05;
+        o.n = bump(w, n0, 20.0, 0.03);
+        return o;
+    }
+    if (s.a > 2.5) {
+        // floor: squares 6 cm set on the diagonal, white with black, a green star every so often
+        let r = vec2f(q.x + q.y, q.x - q.y) * 0.7071 / 0.06;
+        let cell = floor(r);
+        let f = fract(r) - 0.5;
+        let chk = (i32(cell.x) + i32(cell.y)) & 1;
+        c = select(white, black, chk == 1);
+        let big = floor(q / 0.48);
+        let fb = fract(q / 0.48) - 0.5;
+        if (star8(fb) < 0.16) { c = green; }
+        edge = max(abs(f.x), abs(f.y));
+        id = vec3i(vec2i(cell), 3);
+        let joint = smoothstep(0.42, 0.5, edge) + smoothstep(0.012, 0.0, abs(star8(fb) - 0.16)) * 0.8;
+        c *= 0.86 + 0.22 * h3(id);
+        c = mix(c, grout, clamp(joint, 0.0, 1.0) * 0.85 * smoothstep(14.0, 2.0, dist));
+        o.albedo = c; o.rough = 0.12; o.f0 = 0.05;
+        o.n = bump(w, n0, 40.0, 0.015);
+        return o;
+    }
+    let size = select(0.20, 0.045, s.a > 0.5);
     let g = q / size;
     let cell = floor(g);
     let f = fract(g) - 0.5;
-    // an eight-point star in each cell, crosses between
-    let a = abs(f);
-    let star = max(max(a.x, a.y), (a.x + a.y) * 0.72);
-    let inside = step(star, 0.36);
-    let joint = smoothstep(0.47, 0.50, max(a.x, a.y)) + smoothstep(0.015, 0.0, abs(star - 0.36));
-    let pick = h3(vec3i(vec2i(cell), 9));
-    var c0 = vec3f(0.62, 0.60, 0.55);
-    var c1 = vec3f(0.05, 0.22, 0.14);
-    var c2 = vec3f(0.02, 0.06, 0.16);
-    if (s.a > 0.5) { c1 = vec3f(0.03, 0.10, 0.30); c2 = vec3f(0.45, 0.28, 0.05); }
-    if (s.a > 1.5) {
-        // roof tiles: one green, glossy, darker in the laps
-        c0 = vec3f(0.04, 0.17, 0.09); c1 = c0 * 1.2; c2 = c0 * 0.8;
+    if (s.a > 0.5) {
+        // border: a run of blue and white chevrons
+        let k = fract(g.x + abs(f.y));
+        c = select(white, blue, k < 0.5);
+        let joint = smoothstep(0.03, 0.0, abs(k - 0.5)) + smoothstep(0.03, 0.0, k);
+        c *= 0.86 + 0.22 * h3(vec3i(vec2i(cell), 5));
+        c = mix(c, grout, clamp(joint, 0.0, 1.0) * 0.8 * smoothstep(10.0, 2.0, dist));
+        o.albedo = c; o.rough = 0.12; o.f0 = 0.05;
+        o.n = bump(w, n0, 40.0, 0.015);
+        return o;
     }
-    var c = mix(c0, mix(c1, c2, step(0.65, pick)), inside);
-    c *= 0.88 + 0.24 * h3(vec3i(vec2i(cell), 4));
-    c = mix(c, vec3f(0.42, 0.40, 0.36), clamp(joint, 0.0, 1.0) * 0.8 * smoothstep(20.0, 3.0, dist));
-    o.albedo = c; o.rough = 0.18; o.f0 = 0.05;
-    o.n = bump(w, n0, 30.0, 0.02);
+    // the eight-pointed star in each cell, a white strap round it, small stars at the corners,
+    // black filler between; every star cut into eight petals
+    let d = star8(f);
+    let fc = f - sign(f) * 0.5;
+    let dc = star8(fc);
+    let ang = atan2(f.y, f.x);
+    let petal = abs(fract(ang / 0.7854 + 0.5) - 0.5);
+    let pick = h3(vec3i(vec2i(cell), 9));
+    var starc = green;
+    if (pick > 0.55) { starc = blue; }
+    if (pick > 0.85) { starc = ochre; }
+    var joint = 0.0;
+    if (d < 0.27) {
+        c = starc;
+        joint = smoothstep(0.03, 0.0, petal * d * 2.0) + smoothstep(0.012, 0.0, abs(d - 0.12));
+        if (d < 0.12) { c = select(white, ochre, pick > 0.5); }
+        id = vec3i(vec2i(cell), i32(floor(ang / 0.7854)) + 20);
+    } else if (d < 0.30) {
+        c = black;
+        joint = smoothstep(0.012, 0.0, abs(d - 0.27)) + smoothstep(0.012, 0.0, abs(d - 0.30));
+        id = vec3i(vec2i(cell), 40);
+    } else if (dc < 0.13) {
+        c = select(ochre, blue, pick > 0.4);
+        joint = smoothstep(0.012, 0.0, abs(dc - 0.13));
+        id = vec3i(vec2i(cell), 50);
+    } else {
+        c = white;
+        joint = smoothstep(0.012, 0.0, abs(dc - 0.13)) + smoothstep(0.012, 0.0, abs(d - 0.30));
+        id = vec3i(vec2i(cell), 60);
+    }
+    c *= 0.85 + 0.25 * h3(id);
+    c = mix(c, grout, clamp(joint, 0.0, 1.0) * 0.8 * smoothstep(14.0, 1.5, dist));
+    o.albedo = c; o.rough = 0.12; o.f0 = 0.05;
+    // each cut piece sits a little off the plane of its neighbours
+    let tilt = (vec3f(h3(id + vec3i(1, 0, 0)), h3(id + vec3i(0, 1, 0)), h3(id + vec3i(0, 0, 1))) - 0.5) * 0.06;
+    o.n = normalize(n0 + tilt);
     return o;
 }
 
@@ -445,8 +515,9 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
         }
         case 48u: {                                            // lime plaster; a: 0 white, 1 cream, 2 Marrakech pink, 3 carved
             var c = vec3f(0.74, 0.72, 0.67);
-            if (s.a > 0.5) { c = vec3f(0.70, 0.62, 0.48); }
-            if (s.a > 1.5) { c = vec3f(0.62, 0.36, 0.26); }
+            if (s.a > 0.5 && s.a < 1.5) { c = vec3f(0.70, 0.62, 0.48); }
+            if (s.a > 1.5 && s.a < 2.5) { c = vec3f(0.62, 0.36, 0.26); }
+            if (s.a > 2.5) { c = vec3f(0.80, 0.76, 0.66); }
             c *= 0.90 + 0.12 * fbm3(w * 1.3 + 7.0);
             c = mix(c, c * vec3f(0.78, 0.74, 0.68), smoothstep(1.2, 0.0, w.y - s.world_pos.y + 0.0) * 0.0);
             if (s.a > 2.5) {
@@ -454,7 +525,10 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 let q = vec2f(dot(w, normalize(vec3f(n0.z, 0.0, -n0.x) + vec3f(1e-4, 0.0, 0.0))), w.y) / 0.11;
                 let g = abs(fract(q + vec2f(q.y, -q.x) * 0.5) - 0.5);
                 let cut = smoothstep(0.08, 0.02, min(g.x, g.y)) + smoothstep(0.06, 0.0, abs(length(fract(q) - 0.5) - 0.32));
-                c *= 1.0 - 0.45 * clamp(cut, 0.0, 1.0) * smoothstep(15.0, 2.0, dist);
+                c *= 1.0 - 0.55 * clamp(cut, 0.0, 1.0) * smoothstep(15.0, 2.0, dist);
+                o.n = bump(w, n0, 60.0, 0.25 * smoothstep(8.0, 1.0, dist));
+                o.albedo = c; o.rough = 0.8;
+                return o;
             }
             let run = vnoise(vec3f(w.x * 5.0, w.y * 0.4, w.z * 5.0));
             c *= 1.0 - 0.18 * smoothstep(0.6, 0.85, run) * (1.0 - abs(n0.y));
@@ -464,16 +538,31 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
         case 49u: {                                            // carved and painted cedar
             var c = mix(vec3f(0.22, 0.12, 0.06), vec3f(0.33, 0.19, 0.10), vnoise(vec3f(s.uv.y * 2.0, s.uv.x * 40.0, 0.5) + r * 20.0));
             if (s.a > 0.5) {
-                let cell = floor(w * 8.0);
-                let pick = h3(vec3i(cell));
-                let paint = mix(vec3f(0.06, 0.20, 0.13), vec3f(0.42, 0.09, 0.05), step(0.5, pick));
-                c = mix(c, paint, 0.5 * smoothstep(0.3, 0.5, vnoise(w * 16.0)));
+                // painted cedar: bands along the grain and small rosettes, faded and worn
+                let q = vec2f(s.uv.x, s.uv.y) * 9.0;
+                let band = abs(fract(q.x * 0.5) - 0.5);
+                let ros = length(fract(q) - 0.5);
+                var paint = vec3f(0.34, 0.08, 0.04);
+                if (band < 0.12) { paint = vec3f(0.05, 0.17, 0.11); }
+                if (abs(ros - 0.28) < 0.025) { paint = vec3f(0.45, 0.32, 0.10); }
+                let worn = smoothstep(0.35, 0.65, vnoise(w * 7.0));
+                c = mix(c, paint, 0.32 * (1.0 - worn) * smoothstep(0.0, 0.2, band + 0.1));
             }
             o.albedo = c * (0.85 + 0.3 * r); o.rough = 0.6;
             o.n = bump(w, n0, 40.0, 0.12 * smoothstep(12.0, 2.0, dist));
         }
         case 50u: { o.albedo = vec3f(0.035, 0.032, 0.03) * (0.8 + 0.5 * fbm3(w * 8.0)); o.rough = 0.55; o.f0 = 0.2; }
         case 51u: { o = land(s, o, w, n0, dist); }
+        case 52u: {                                            // still water in a basin: dark, clear, mirror-like
+            o.n = bump(w, n0, 6.0, 0.01);
+            o.albedo = vec3f(0.010, 0.028, 0.030); o.rough = 0.02; o.f0 = 0.02;
+        }
+        case 53u: {                                            // white marble with grey veins, polished and worn
+            let v = abs(sin(dot(w, vec3f(3.1, 1.7, 2.3)) * 2.0 + 6.0 * fbm3(w * 1.3)));
+            var c = mix(vec3f(0.70, 0.69, 0.66), vec3f(0.80, 0.79, 0.76), fbm3(w * 4.0));
+            c = mix(c * 0.72, c, smoothstep(0.0, 0.08, v));
+            o.albedo = c; o.rough = 0.22; o.f0 = 0.04;
+        }
         case 21u, 24u: {                                       // loose rock and limestone; a = 1 clean
             var c = mix(vec3f(0.38, 0.345, 0.285), vec3f(0.56, 0.51, 0.42), r) * select(1.0, 0.66, s.material == 21u);
             c *= 0.74 + 0.5 * fbm3(w * 3.0 + r * 9.0);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Draws the hand-built set on TerrainForge land: the log cabin in the woods, inside and out.
 //!
-//! `cargo run --release -p foreplay-tessera-scatter --example vernacular -- [--view cabin|cabin_inside|tent|tent_inside|camp|all]
+//! `cargo run --release -p foreplay-tessera-scatter --example vernacular -- [--view cabin|cabin_inside|tent|tent_inside|camp|riad|riad_court|riad_room|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
 
 mod ground;
@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::caravan_tent::{CampSpec, TentSpec, camp_on, tent_on};
+use foreplay_polyamour::morocco_riad::{RiadSpec, riad_on};
 use foreplay_polyamour::woods_cabin::{CabinSpec, cabin_on};
 use foreplay_terrain::landform::MapPlace;
 use ground::{Land, mat};
@@ -25,7 +26,10 @@ use render::{Options, Quality, Renderer, Res, Sun, View, look};
 fn material(s: Stuff) -> u32 {
     match s {
         Stuff::Bark => mat::LOGS,
-        Stuff::Timber | Stuff::PaintedWood => mat::BOARDS,
+        Stuff::Timber => mat::BOARDS,
+        Stuff::PaintedWood => mat::CEDAR,
+        Stuff::Water => mat::WATER,
+        Stuff::Marble => mat::MARBLE,
         Stuff::Mortar => mat::DAUB,
         Stuff::Granite | Stuff::Sandstone | Stuff::Limestone => mat::FIELDSTONE,
         Stuff::Glass => mat::GLASS,
@@ -146,41 +150,42 @@ fn main() -> Res<()> {
             paint(&s, &v, &Light { sun: [-0.5, 0.35, 0.75], room: [0.0, 0.0010, 0.0, 0.0], spots: vec![] }, &opt)?;
         }
     }
-    if wants("tent") || wants("tent_inside") || wants("camp") {
+    if wants("riad") || wants("riad_court") || wants("riad_room") {
         let t = Instant::now();
-        let land = Land::grow(MapPlace::Canyon, 5, 400.0, 1600, 34.0)?;
+        let land = Land::grow(MapPlace::Canyon, 9, 400.0, 1600, 20.0)?;
         println!("land grown in {:.1} s", t.elapsed().as_secs_f32());
-        let names = ["Nova", "Kwame", "Yuki", "Amara"];
-        if wants("tent") || wants("tent_inside") {
-            let spec = TentSpec::default();
-            let t = Instant::now();
-            let model = tent_on(&spec, &|x, z| land.h(x, z))?;
-            if wants("tent") {
-                let mut s = load(&model, "black tent", t);
-                let eye = [-5.5, land.h(-5.5, 11.0) + 1.6, 11.0];
-                land.sheet(&mut s, [eye[0], eye[2]], 170.0, 0.25, 1.0);
-                ground::crowd(&mut s, &[(ground::v3(1.6, land.h(1.6, 3.6), 3.6), 2.6), (ground::v3(2.6, land.h(2.6, 4.2), 4.2), -2.3)], &names)?;
-                let v = View { name: "tent", cam: cam(eye.map(|x| x as f32), [0.6, 1.2, -0.3], 50.0, 0.0, 0.2, 1200.0), sun: ([0.0, 1.5, 0.0], 14.0), reach: 60.0, exposure: 0.42 };
-                paint(&s, &v, &Light { sun: [-0.45, 0.55, 0.62], room: [0.0, 0.0012, 0.0, 0.0], spots: vec![] }, &opt)?;
-            }
-            if wants("tent_inside") {
-                let mut s = load(&model, "black tent", t);
-                land.sheet(&mut s, [0.0, 0.0], 170.0, 0.25, 1.0);
-                let eye = [-0.2f32, land.h(-0.2, 2.2) as f32 + 1.25, 2.2];
-                let v = View { name: "tent_inside", cam: cam(eye, [3.5, 0.55, -1.0], 66.0, 0.0, 0.05, 600.0), sun: ([2.0, 1.0, 0.0], 9.0), reach: 30.0, exposure: 0.5 };
-                paint(&s, &v, &Light { sun: [-0.45, 0.55, 0.62], room: [0.0, 0.0012, 0.0, 0.0], spots: vec![[3.2, 0.3, 1.0, 6.0]] }, &opt)?;
-            }
+        let spec = RiadSpec::default();
+        let t = Instant::now();
+        let model = riad_on(&spec, &|x, z| land.h(x, z))?;
+        let floor = model.storeys[0].elevation as f32;
+        let names = ["Amara", "Luca", "Yuki", "Kwame"];
+        if wants("riad") {
+            let mut s = load(&model, "Fes house", t);
+            let eye = [7.0, land.h(7.0, 19.0) + 1.65, 19.0];
+            land.sheet(&mut s, [eye[0], eye[2]], 170.0, 0.25, 2.0);
+            ground::crowd(&mut s, &[(ground::v3(4.0, land.h(4.0, 10.2), 10.2), 2.8), (ground::v3(8.4, land.h(8.4, 11.5), 11.5), -1.9)], &names)?;
+            let v = View { name: "riad", cam: cam(eye.map(|x| x as f32), [-0.5, floor + 4.5, 0.0], 62.0, 0.0, 0.2, 1200.0), sun: ([0.0, 5.0, 0.0], 22.0), reach: 70.0, exposure: 0.45 };
+            paint(&s, &v, &Light { sun: [0.45, 0.62, 0.55], room: [0.0, 0.0012, 0.0, 0.0], spots: vec![] }, &opt)?;
         }
-        if wants("camp") {
-            let t = Instant::now();
-            let model = camp_on(&CampSpec::default(), &|x, z| land.h(x, z))?;
-            let mut s = load(&model, "caravan camp", t);
-            let eye = [-9.0, land.h(-9.0, 27.0) + 2.4, 27.0];
-            land.sheet(&mut s, [eye[0], eye[2]], 170.0, 0.3, 1.0);
-            let spots: Vec<(bevy_math::DVec3, f64)> = [(-1.5, 11.0, 0.8), (1.0, 12.5, 2.6), (2.2, 10.4, -2.0), (-3.0, 13.0, 1.2), (4.0, 6.0, 0.3)].iter().map(|&(x, z, a)| (ground::v3(x, land.h(x, z), z), a)).collect();
-            ground::crowd(&mut s, &spots, &names)?;
-            let v = View { name: "camp", cam: cam(eye.map(|x| x as f32), [1.5, land.h(1.5, 0.0) as f32 + 1.0, 0.0], 60.0, 0.0, 0.3, 1200.0), sun: ([0.0, 1.5, 0.0], 30.0), reach: 90.0, exposure: 0.42 };
-            paint(&s, &v, &Light { sun: [-0.5, 0.35, 0.75], room: [0.0, 0.0010, 0.0, 0.0], spots: vec![] }, &opt)?;
+        if wants("riad_court") {
+            let mut s = load(&model, "Fes house", t);
+            land.sheet(&mut s, [0.0, 0.0], 170.0, 0.5, 2.0);
+            let c = (spec.court * 0.5) as f32;
+            let court = floor - 0.14;
+            ground::crowd(&mut s, &[(ground::v3(-1.6, court as f64, -1.2), 0.6), (ground::v3(-0.6, court as f64, -2.4), -2.4)], &names)?;
+            let eye = [c - 1.5, court + 1.6, c - 1.0];
+            let v = View { name: "riad_court", cam: cam(eye, [-1.2, floor + 3.4, -c], 72.0, 0.0, 0.05, 400.0), sun: ([0.0, 5.0, 0.0], 14.0), reach: 40.0, exposure: 0.55 };
+            paint(&s, &v, &Light { sun: [0.35, 0.85, 0.25], room: [0.025, 0.0, 0.0, 0.0], spots: vec![] }, &opt)?;
+        }
+        if wants("riad_room") {
+            let mut s = load(&model, "Fes house", t);
+            land.sheet(&mut s, [0.0, 0.0], 170.0, 0.5, 2.0);
+            let c = (spec.court * 0.5) as f32;
+            let back = c + (spec.wall + spec.room) as f32;
+            // inside the salon on the far side of the court, looking along it to one end
+            let eye = [3.4f32, floor + 1.5, -(c + spec.wall as f32 + 0.9)];
+            let v = View { name: "riad_room", cam: cam(eye, [-3.6, floor + 1.7, -(back - 1.1)], 76.0, 0.0, 0.05, 200.0), sun: ([0.0, 5.0, 0.0], 12.0), reach: 30.0, exposure: 0.6 };
+            paint(&s, &v, &Light { sun: [0.35, 0.85, 0.25], room: [0.05, 0.0, 1.0, 0.0], spots: vec![[0.0, floor + 2.3, -(c + spec.wall as f32 + spec.room as f32 * 0.5), 5.0], [0.0, floor + 2.5, -c + 0.5, 10.0]] }, &opt)?;
         }
     }
     Ok(())

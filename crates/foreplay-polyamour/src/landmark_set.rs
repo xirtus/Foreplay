@@ -36,6 +36,7 @@ pub const SETS: &[(&str, &[Landmark])] = &[
     ("Iron and glass", IRON_GLASS),
     ("Woods", crate::woods_cabin::SET),
     ("Desert tents", crate::caravan_tent::SET),
+    ("Morocco", crate::morocco_riad::SET),
 ];
 
 /// All landmarks of all sets.
