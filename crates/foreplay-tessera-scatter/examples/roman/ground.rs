@@ -302,8 +302,7 @@ fn cypress(s: &mut Scene, p: &Plants, r: &Rng, at: DVec3, h: f64) {
         put(s, p.clump[i as usize % 3], at + v3(a.cos() * w * 0.35, t * h, a.sin() * w * 0.35), a, v3(w, h * 0.075, w), r.next(), 1.0);
     }
 }
-fn clear(s: &mut Scene, eye: [f64; 2], at: DVec2, d: f64) -> bool {
-    let _ = s;
+fn clear(eye: [f64; 2], at: DVec2, d: f64) -> bool {
     v2(eye[0], eye[1]).distance(at) > d
 }
 
@@ -328,7 +327,7 @@ pub fn valley_of_the_games(s: &mut Scene, half: [f64; 2], arena: [f64; 2], deep:
     for _ in 0..2600 {
         let (x, z) = (r.span(-190.0, 170.0), r.span(-150.0, 150.0));
         let far = (oval(x, z, half[0], half[1]) - 1.0) * half[1];
-        if far < 2.5 || far > 70.0 || !clear(s, eye, v2(x, z), 6.0) || fbm(x * 0.06 + 3.0, z * 0.06) < 0.5 {
+        if far < 2.5 || far > 70.0 || !clear(eye, v2(x, z), 6.0) || fbm(x * 0.06 + 3.0, z * 0.06) < 0.5 {
             continue;
         }
         let k = 0.12 + 1.0 * r.next().powi(5);
@@ -339,7 +338,7 @@ pub fn valley_of_the_games(s: &mut Scene, half: [f64; 2], arena: [f64; 2], deep:
         let a = r.span(0.0, TAU);
         let q = 1.0 + r.span(4.0, 26.0) / half[1];
         let (x, z) = (half[0] * q * a.sin(), half[1] * q * a.cos());
-        if clear(s, eye, v2(x, z), 9.0) {
+        if clear(eye, v2(x, z), 9.0) {
             put(s, drum, v3(x, h(x, z) - 0.1, z), r.span(0.0, TAU), v3(r.span(0.7, 2.2), r.span(0.4, 0.9), r.span(0.6, 1.2)), r.next(), 0.0);
         }
     }
@@ -350,14 +349,14 @@ pub fn valley_of_the_games(s: &mut Scene, half: [f64; 2], arena: [f64; 2], deep:
         let a = TAU * f64::from(i) / 90.0 + r.span(-0.05, 0.05);
         let q = r.span(190.0, 300.0);
         let (x, z) = (q * 1.15 * a.sin(), q * a.cos());
-        if clear(s, eye, v2(x, z), 60.0) {
+        if clear(eye, v2(x, z), 60.0) {
             p.tree(s, &r, v3(x, h(x, z) - 0.2, z), r.span(10.0, 17.0), r.span(9.0, 14.0), 1.0);
         }
     }
     for _ in 0..1500 {
         let (x, z) = (r.span(-200.0, 180.0), r.span(-170.0, 170.0));
         let far = (oval(x, z, half[0], half[1]) - 1.0) * half[1];
-        if out(x, z) && far > 12.0 && clear(s, eye, v2(x, z), 9.0) && fbm(x * 0.05 + 3.0, z * 0.05) > 0.54 {
+        if out(x, z) && far > 12.0 && clear(eye, v2(x, z), 9.0) && fbm(x * 0.05 + 3.0, z * 0.05) > 0.54 {
             p.bush(s, &r, v3(x, h(x, z), z), r.span(0.3, 0.9), 3.0);
         }
     }
@@ -372,7 +371,6 @@ pub fn valley_of_the_games(s: &mut Scene, half: [f64; 2], arena: [f64; 2], deep:
         let (x, z) = ((arena[0] * q) * a.sin(), (arena[1] * q) * a.cos());
         p.bush(s, &r, v3(x, -deep + 0.05, z), r.span(0.12, 0.4), 3.0);
     }
-    let _ = cypress;
 }
 
 /// People standing about, for scale: `at` are places on the ground with a heading.
@@ -494,4 +492,138 @@ pub fn piazza(s: &mut Scene, eye: [f64; 2]) {
             z += l;
         }
     }
+}
+
+/// Bend of the river: how far the valley line lies to the side at `z`.
+fn bend(z: f64) -> f64 {
+    16.0 * (z * 0.016).sin() + 0.0014 * z * z * if z < 0.0 { -0.5 } else { 0.35 }
+}
+
+/// Valley of white rock with a river, seen from downstream. `line` is the ground under the bridge.
+pub fn gorge(s: &mut Scene, line: &dyn Fn(f64) -> f64, eye: [f64; 2]) {
+    let h = |x: f64, z: f64| -> f64 {
+        let away = smooth(5.0, 26.0, z.abs());
+        let u = x - bend(z) * away;
+        let base = line(u);
+        let dry = smooth(-0.6, 1.6, base);
+        // beds of rock step up the sides
+        let q = base / 3.1 + (fbm(x * 0.045, z * 0.045 + 5.0) - 0.5) * 2.0;
+        let step = (q.floor() + smooth(0.45, 0.85, q - q.floor())) * 3.1 - (q * 3.1 - base);
+        let k = smooth(3.0, 9.0, base) * (0.35 + 0.65 * smooth(4.0, 14.0, z.abs()));
+        let slope = base + (step - base) * k;
+        let swell = (fbm(x * 0.022 + 9.0, z * 0.022) - 0.5) * 16.0 * smooth(20.0, 90.0, z.abs()) * smooth(6.0, 24.0, base);
+        slope + swell + dry * ((fbm(x * 0.35, z * 0.35) - 0.5) * 1.3 + (fbm(x * 1.4, z * 1.4) - 0.5) * 0.35)
+    };
+    sheet(s, 700.0, [eye[0] + 12.0, eye[1] - 30.0], 0.18, 1.0, &h);
+    let water = proto(s, vec![ScatterLod {
+        vertices: [[-1.0f32, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|p| ScatterVertex { pos: [p[0], 0.0, p[1]], normal: [0.0, 1.0, 0.0], uv: p, aux: 0.0 }).to_vec(),
+        indices: vec![0, 2, 1, 0, 3, 2],
+        min_px: 0.0,
+    }], mat::WATER, true);
+    put(s, water, v3(0.0, 0.0, 0.0), 0.0, v3(420.0, 1.0, 420.0), 0.5, 0.0);
+    let r = Rng(Cell::new(44));
+    let p = Plants::new(s);
+    let stones = boulders(s, &r);
+    for i in 0..9000 {
+        let near = i % 2 == 0;
+        let (x, z) = if near { (eye[0] + r.span(-40.0, 60.0), eye[1] + r.span(-75.0, 6.0)) } else { (r.span(-130.0, 170.0), r.span(-60.0, 130.0)) };
+        let y = h(x, z);
+        if !(-0.7..45.0).contains(&y) || v2(x - eye[0], z - eye[1]).length() < 3.5 || z.abs() < 4.5 {
+            continue;
+        }
+        let k = 0.05 + 0.22 * r.next() + 1.9 * r.next().powi(12) + if y < 0.5 { 0.15 } else { 0.0 };
+        put(s, stones[(r.next() * 5.99) as usize], v3(x, y + k * 0.10, z), r.span(0.0, TAU), v3(k * r.span(0.9, 1.6), k * r.span(0.5, 0.9), k), r.next(), 1.0);
+    }
+    for _ in 0..9000 {
+        let (x, z) = (r.span(-190.0, 220.0), r.span(-190.0, 130.0));
+        let y = h(x, z);
+        if y < 2.2 || z.abs() < 5.5 || v2(x - eye[0], z - eye[1]).length() < 9.0 || fbm(x * 0.05 + 20.0, z * 0.05) < 0.36 + 0.12 * r.next() {
+            continue;
+        }
+        let far = smooth(20.0, 90.0, z.abs());
+        p.bush(s, &r, v3(x, y - 0.1, z), r.span(0.3, 1.1) + 1.3 * far * r.next(), if r.next() > 0.45 { 1.0 } else { 3.0 });
+    }
+    let mut n = 0;
+    while n < 330 {
+        let (x, z) = (r.span(-230.0, 270.0), r.span(-260.0, 120.0));
+        let y = h(x, z);
+        n += 1;
+        if y < 3.0 || z.abs() < 11.0 || (z > 0.0 && x.abs() < 62.0) || v2(x - eye[0], z - eye[1]).length() < 24.0 {
+            continue;
+        }
+        let hh = r.span(5.0, 10.5);
+        p.tree(s, &r, v3(x, y - 0.2, z), hh, hh * r.span(0.75, 1.0), if r.next() > 0.6 { 3.0 } else { 1.0 });
+    }
+    grass(s, &p, &r, eye, v2(0.2, -0.98), 40.0, &h, &|x, z| h(x, z) > 1.3 && fbm(x * 0.16 + 3.0, z * 0.16) > 0.45);
+}
+
+/// Road through a gate at the origin, with verges, pines and cypresses.
+pub fn via(s: &mut Scene, eye: [f64; 2]) {
+    let h = |x: f64, z: f64| -> f64 {
+        let side = smooth(9.0, 26.0, x.abs());
+        -0.04 + side * 1.1 + 4.5 * smooth(30.0, 90.0, x.abs()) + (fbm(x * 0.07, z * 0.07) - 0.5) * 1.2 * side + (fbm(x * 0.5, z * 0.5) - 0.5) * 0.10 - 0.02 * z.max(0.0)
+    };
+    sheet(s, 500.0, [eye[0] + 6.0, eye[1] - 16.0], 0.14, 0.0, &h);
+    let r = Rng(Cell::new(8));
+    let p = Plants::new(s);
+    // worn basalt slabs of the road, kerbs of travertine
+    let slabs: Vec<u32> = (0..7)
+        .map(|k| {
+            let n = 5 + k % 3;
+            let o: Vec<DVec2> = (0..n).map(|i| { let a = TAU * (f64::from(i) + r.span(-0.22, 0.22)) / f64::from(n); v2(a.cos(), a.sin()) * r.span(0.46, 0.60) }).collect();
+            let rows: Vec<Vec<DVec3>> = [(1.0, -0.2), (1.0, -0.035), (0.95, -0.008), (0.80, 0.0)].iter().map(|(q, y)| o.iter().map(|p| v3(p.x * q, *y, -p.y * q)).collect()).collect();
+            let mut m = foreplay_polyamour::classical::skin(&rows, true);
+            join(&mut m, &foreplay_polyamour::classical::lid(&rows[3], DVec3::Y));
+            proto(s, vec![lod(&m, 0.0)], mat::SLATE, false)
+        })
+        .collect();
+    let mut z = -40.0;
+    let mut row = 0;
+    while z < 60.0 {
+        let mut x = -8.2 + 0.4 * f64::from(row % 2);
+        while x < 8.4 {
+            let q = v3(x + r.span(-0.06, 0.06), h(x, z) + r.span(0.015, 0.045), z + r.span(-0.06, 0.06));
+            put(s, slabs[(r.next() * 6.99) as usize], q, r.span(0.0, TAU), v3(1.0, 1.0, 1.0), r.next(), 0.0);
+            x += 0.86;
+        }
+        z += 0.76;
+        row += 1;
+    }
+    let kerb = proto(s, vec![lod(&soft_box(v3(-0.5, 0.0, -0.5), v3(0.5, 1.0, 0.5), 0.04), 0.0)], mat::TRAVERTINE, false);
+    for e in [-1.0, 1.0] {
+        let mut z: f64 = -40.0;
+        while z < 60.0 {
+            let l = r.span(0.9, 1.7);
+            if z.abs() > 5.0 {
+                put(s, kerb, v3(e * 14.4, h(14.4, z) - 0.25, z + l * 0.5), 0.0, v3(0.5, 0.5, l - 0.02), r.next(), 1.0);
+            }
+            z += l;
+        }
+    }
+    let stones = boulders(s, &r);
+    for _ in 0..500 {
+        let (x, z) = (r.span(9.5, 40.0) * if r.next() > 0.5 { 1.0 } else { -1.0 }, r.span(-40.0, 50.0));
+        if v2(x - eye[0], z - eye[1]).length() > 4.0 && (x.abs() > 14.0 || z.abs() > 6.0) {
+            let k = 0.04 + 0.5 * r.next().powi(6);
+            put(s, stones[(r.next() * 5.99) as usize], v3(x, h(x, z) + k * 0.1, z), r.span(0.0, TAU), v3(k * 1.3, k, k), r.next(), 1.0);
+        }
+    }
+    for (x, z, hh, w) in [(-27.0, -14.0, 15.0, 13.0), (-36.0, -30.0, 17.0, 15.0), (29.0, -20.0, 16.0, 14.0), (40.0, -36.0, 17.0, 16.0), (-50.0, -8.0, 16.0, 14.0), (22.0, -46.0, 15.0, 13.0), (52.0, -10.0, 17.0, 15.0), (-20.0, -60.0, 16.0, 14.0)] {
+        pine(s, &p, &r, v3(x, h(x, z), z), hh, w);
+    }
+    for (x, z, hh) in [(-20.5, -9.0, 9.0), (-23.0, -5.0, 10.5), (21.0, -8.0, 10.0), (24.0, -12.0, 11.5), (19.5, -20.0, 9.5), (-19.0, -22.0, 10.0)] {
+        cypress(s, &p, &r, v3(x, h(x, z) - 0.2, z), hh);
+    }
+    for i in 0..60 {
+        let x = -150.0 + 5.0 * f64::from(i) + r.span(-3.0, 3.0);
+        let z = r.span(-150.0, -80.0);
+        p.tree(s, &r, v3(x, h(x, z) - 0.2, z), r.span(9.0, 15.0), r.span(8.0, 12.0), 1.0);
+    }
+    for _ in 0..700 {
+        let (x, z) = (r.span(15.5, 60.0) * if r.next() > 0.5 { 1.0 } else { -1.0 }, r.span(-60.0, 40.0));
+        if fbm(x * 0.11, z * 0.11) > 0.46 && v2(x - eye[0], z - eye[1]).length() > 6.0 {
+            p.bush(s, &r, v3(x, h(x, z), z), r.span(0.25, 0.8), 3.0);
+        }
+    }
+    grass(s, &p, &r, eye, v2(0.25, -0.97), 44.0, &h, &|x, _| x.abs() > 14.9);
 }

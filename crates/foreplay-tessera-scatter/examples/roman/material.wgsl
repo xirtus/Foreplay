@@ -79,14 +79,14 @@ fn marble(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Look {
     var o = o0;
     let r = h1(s.seed);
     let q = w + 3.0 * vec3f(vnoise(w * 0.7 + r * 9.0), vnoise(w * 0.7 + 5.0 + r * 9.0), vnoise(w * 0.7 + 9.0));
-    let vein = smoothstep(0.10, 0.0, abs(vnoise(q * vec3f(0.9, 1.5, 0.9) + r * 40.0) - 0.5));
+    let vein = smoothstep(0.045, 0.0, abs(vnoise(q * vec3f(1.6, 2.6, 1.6) + r * 40.0) - 0.5)) * smoothstep(0.35, 0.6, vnoise(w * 0.9 + 7.0));
     let fine = fbm3(w * 2.4 + r * 11.0);
     var c = vec3f(0.60, 0.565, 0.49) * (0.86 + 0.24 * fine) * (1.0 - 0.20 * vein);
     o.rough = 0.28;
-    if (s.a > 0.5) { c = mix(vec3f(0.60, 0.375, 0.13), vec3f(0.68, 0.50, 0.24), fine) * (1.0 - 0.35 * vein); }
+    if (s.a > 0.5) { c = mix(vec3f(0.53, 0.36, 0.155), vec3f(0.62, 0.48, 0.265), fine) * (1.0 - 0.35 * vein); }
     if (s.a > 1.5) { c = mix(vec3f(0.165, 0.045, 0.045), vec3f(0.24, 0.085, 0.075), fine); c = mix(c, vec3f(0.42, 0.30, 0.27), smoothstep(0.76, 0.82, vnoise(w * 55.0)) * smoothstep(20.0, 4.0, dist)); }
     if (s.a > 2.5) { c = mix(vec3f(0.24, 0.25, 0.255), vec3f(0.36, 0.365, 0.36), fine); c *= 0.8 + 0.4 * vnoise(w * 40.0); }
-    if (s.a > 3.5) { c = mix(vec3f(0.60, 0.55, 0.47), vec3f(0.34, 0.19, 0.20), smoothstep(0.45, 0.72, fbm3(q * 1.6)) * 0.75); }
+    if (s.a > 3.5) { c = mix(vec3f(0.60, 0.55, 0.47), vec3f(0.34, 0.19, 0.20), smoothstep(0.45, 0.72, fbm3(q * 3.1)) * 0.60); }
     if (s.a > 4.5) {
         c = mix(vec3f(0.50, 0.44, 0.345), vec3f(0.66, 0.605, 0.51), r) * (0.78 + 0.42 * fine);
         let run = vnoise(vec3f(w.x * 4.0, w.y * 0.35, w.z * 4.0));
@@ -204,7 +204,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
         case 19u: { o = earth(s, o, w, n0, dist); }
         case 20u: { o = travertine(s, o, w, n0, dist); }
         case 30u: {                                            // Roman brick: thin, wide joints, patched
-            var c = mix(vec3f(0.30, 0.150, 0.085), vec3f(0.36, 0.195, 0.115), r);
+            var c = mix(vec3f(0.275, 0.150, 0.092), vec3f(0.315, 0.185, 0.118), r);
             c = mix(c, vec3f(0.36, 0.265, 0.17), smoothstep(0.42, 0.72, fbm3(w * 0.5 + 17.0)) * 0.7);
             c *= 0.72 + 0.5 * fbm3(w * 2.3 + r * 5.0);
             let row = w.y / 0.062;
@@ -221,7 +221,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.n = bump(w, n0, 7.0, 0.22 * smoothstep(120.0, 10.0, dist));
         }
         case 31u: {                                            // concrete and rubble core
-            var c = mix(vec3f(0.33, 0.265, 0.19), vec3f(0.47, 0.39, 0.285), fbm3(w * 0.7 + r * 3.0));
+            var c = mix(vec3f(0.225, 0.170, 0.115), vec3f(0.35, 0.275, 0.190), fbm3(w * 0.7 + r * 3.0));
             c *= 0.62 + 0.75 * fbm3(w * 3.1);
             c = mix(c, vec3f(0.42, 0.21, 0.12), smoothstep(0.62, 0.70, vnoise(w * vec3f(5.0, 9.0, 5.0))) * 0.45);
             c = mix(c, vec3f(0.25, 0.24, 0.14), smoothstep(0.7, 1.0, n0.y) * smoothstep(0.35, 0.6, fbm3(w * 0.8 + 9.0)) * 0.7);
@@ -231,7 +231,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
         }
         case 32u: {
             let g = fbm3(w * vec3f(14.0, 2.0, 1.2));
-            o.albedo = mix(vec3f(0.24, 0.17, 0.11), vec3f(0.42, 0.33, 0.23), g) * (0.85 + 0.3 * r); o.rough = 0.8;
+            o.albedo = mix(vec3f(0.15, 0.105, 0.07), vec3f(0.27, 0.205, 0.14), g) * (0.85 + 0.3 * r); o.rough = 0.8;
         }
         case 33u: { o = marble(s, o, w, n0, dist); }
         case 35u: {                                            // Roman house plaster; a picks the colour
@@ -252,19 +252,14 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.albedo = c; o.rough = 0.88;
             o.n = bump(w, n0, select(24.0, 5.0, s.material == 21u), select(0.05, 0.40, s.material == 21u));
         }
-        case 22u: {                                            // water
-            o.n = normalize(vec3f(0.10 * (vnoise(w * vec3f(7.0, 1.0, 7.0)) - 0.5) + 0.05 * (vnoise(w * vec3f(23.0, 1.0, 23.0)) - 0.5), 1.0, 0.10 * (vnoise(w * vec3f(7.0, 1.0, 7.0) + 9.0) - 0.5) + 0.05 * (vnoise(w * vec3f(23.0, 1.0, 23.0) + 9.0) - 0.5)));
-            o.albedo = vec3f(0.035, 0.060, 0.058); o.rough = 0.06; o.f0 = 0.03;
-        }
-        case 23u: { o.albedo = vec3f(0.85, 0.88, 0.90); o.rough = 0.3; o.glow = vec3f(0.55, 0.58, 0.62); }
-        case 28u: {                                            // flag
-            var c = select(vec3f(0.62, 0.61, 0.58), vec3f(0.42, 0.022, 0.030), fract(s.uv.y * 6.5) < 0.5);
-            if (s.uv.x < 0.40 && s.uv.y > 0.4615) {
-                let q = vec2f(s.uv.x / 0.40 * 6.0, (s.uv.y - 0.4615) / 0.5385 * 5.0);
-                let star = min(length(fract(q) - 0.5), length(fract(q + 0.5) - 0.5));
-                c = mix(vec3f(0.62), vec3f(0.018, 0.028, 0.095), smoothstep(0.14, 0.20, star));
-            }
-            o.albedo = c; o.rough = 0.8;
+        case 22u: {                                            // river
+            let q = w * vec3f(1.0, 0.0, 1.0);
+            let e = 0.08; let k0 = 1.0 / (1.0 + dist * 0.02);
+            let f = vec3f(1.4, 1.0, 0.8);
+            let h0 = fbm3(q * f); let hx = fbm3((q + vec3f(e, 0.0, 0.0)) * f); let hz = fbm3((q + vec3f(0.0, 0.0, e)) * f);
+            o.n = normalize(vec3f(-(hx - h0) / e * 0.045 * k0, 1.0, -(hz - h0) / e * 0.045 * k0));
+            let calm = smoothstep(0.35, 0.65, fbm3(q * 0.12));
+            o.albedo = mix(vec3f(0.030, 0.055, 0.045), vec3f(0.050, 0.085, 0.062), calm); o.rough = 0.05; o.f0 = 0.04; o.mirror = 1.0;
         }
         case 26u: {
             let g = fbm3(w * vec3f(9.0, 2.0, 9.0));
@@ -332,14 +327,14 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     // soot where the rain does not reach
     if (s.material == 20u || (s.material == 33u && s.a > 4.5) || s.material == 30u) {
         let soot = smoothstep(0.75, 0.25, open) * smoothstep(0.30, 0.62, fbm3(p * vec3f(0.8, 0.45, 0.8) + 50.0));
-        k.albedo *= mix(vec3f(1.0), vec3f(0.42, 0.40, 0.385), soot * (1.0 - mode.z));
+        k.albedo *= mix(vec3f(1.0), vec3f(0.33, 0.31, 0.295), soot * (1.0 - mode.z));
     }
     // light off the sunny ground, dimmer the deeper a place is
     let down = clamp(0.5 - 0.5 * n.y, 0.0, 1.0);
     amb += vec3f(0.50, 0.41, 0.28) * down * mix(0.30, 1.0, open) * (1.0 - mode.z);
     amb += vec3f(0.150, 0.122, 0.085) * (1.0 - open) * (1.0 - mode.z);
     // inside: what the walls and the bright spots give back
-    amb += vec3f(1.0, 0.86, 0.66) * mode.x * (0.75 + 0.25 * n.y);
+    amb += vec3f(1.0, 0.86, 0.66) * mode.x * (0.85 - 0.25 * n.y) * (0.55 + 0.45 * open);
     for (var i = 1u; i < u32(env.misc.x); i = i + 1u) {
         let to = env.streaks[i].xyz - p;
         let d2 = dot(to, to);
@@ -361,6 +356,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     let F = f0 + (max(vec3f(gloss), f0) - f0) * pow(1.0 - ndv, 5.0);
     let r = reflect(-v, n);
     var mirror = outside(r);
+    if (s.material == 22u) { mirror = sky(vec3f(r.x, abs(r.y) + 0.001, r.z)); }
     let blur = smoothstep(0.12, 0.6, k.rough);
     if (mode.z > 0.5) { mirror = amb * 0.9; }
     let env_spec = mix(mirror, amb * 0.9 + 0.03, blur) * F * mix(open, 1.0, 0.35 * (1.0 - blur));
@@ -383,7 +379,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
             // only below the opening
             let top = (42.8 - cam.y) / d1.y;
             if (d1.y > 0.0) { t1 = min(t1, top); }
-            c += SUN_COL * 0.0065 * max(t1 - t0, 0.0);
+            c += SUN_COL * 0.0030 * max(t1 - t0, 0.0);
         }
     }
     // the finishing pass hazes for a street; undo most of it for a big view

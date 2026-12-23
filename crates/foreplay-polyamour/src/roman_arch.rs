@@ -11,7 +11,7 @@
 use crate::building_mesh::triangulate_region;
 use crate::building_model::{BuildingModel, Contact, Stuff};
 use crate::building_openings::inset_outline;
-use crate::building_pieces::{PieceMesh, PieceVertex};
+use crate::building_pieces::{PieceLod, PieceMesh, PieceVertex};
 use crate::building_trim::join;
 use crate::classical::{lid, skin, v2, v3};
 use bevy_math::{DVec2, DVec3};
@@ -172,6 +172,41 @@ pub fn prism(p: &[DVec2], z0: f64, z1: f64, wear: f64) -> PieceMesh {
     m
 }
 
+/// Adds a stone once, with a plainer mesh for the distance, about its own middle.
+fn stone_lods(m: &mut BuildingModel, near: PieceMesh, far: PieceMesh, stuff: Stuff) -> Option<u32> {
+    let id = m.once(near, stuff)?;
+    let p = m.pieces[id as usize];
+    let mid = [p.m[0][3], p.m[1][3], p.m[2][3]];
+    let mut far = far;
+    far.vertices
+        .iter_mut()
+        .for_each(|v| (0..3).for_each(|k| v.pos[k] -= mid[k]));
+    let s = &mut m.shapes[p.shape as usize];
+    s.lods[0].min_px = 45.0;
+    s.lods.push(PieceLod {
+        mesh: far,
+        min_px: 0.0,
+    });
+    Some(id)
+}
+
+/// Lays a flat stone with worn edges in a cell.
+pub fn stone(
+    m: &mut BuildingModel,
+    cell: &Cell,
+    p: &[DVec2],
+    z: [f64; 2],
+    wear: f64,
+    stuff: Stuff,
+) -> Option<u32> {
+    let near = cell.bend(prism(p, z[0], z[1], wear));
+    if wear > 0.0 {
+        stone_lods(m, near, cell.bend(prism(p, z[0], z[1], 0.0)), stuff)
+    } else {
+        m.once(near, stuff)
+    }
+}
+
 /// How high an arch rises over its springing line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Rise {
@@ -281,13 +316,19 @@ pub fn arch_ring(
         };
         let w = s.wear / r;
         let parts = ((step * 180.0 / PI / 5.0).ceil() as usize).clamp(1, 6);
-        let mut rows: Vec<Vec<DVec3>> = Vec::new();
         let ring = |q: &[DVec2], a: f64| -> Vec<DVec3> {
             q.iter()
                 .map(|q| v3(u + a.cos() * q.x, y - low + a.sin() * q.x, q.y))
                 .collect()
         };
-        rows.push(ring(&small, a0));
+        let side = |a: f64| v3(-a.sin(), a.cos(), 0.0);
+        let close = |rows: Vec<Vec<DVec3>>| {
+            let mut mesh = skin(&rows, true);
+            join(&mut mesh, &lid(&rows[0], -side(a0)));
+            join(&mut mesh, &lid(&rows[rows.len() - 1], side(a1)));
+            outward(cell.bend(mesh))
+        };
+        let mut rows = vec![ring(&small, a0)];
         for k in 0..=parts {
             rows.push(ring(
                 &p,
@@ -295,11 +336,11 @@ pub fn arch_ring(
             ));
         }
         rows.push(ring(&small, a1));
-        let mut mesh = skin(&rows, true);
-        let side = |a: f64| v3(-a.sin(), a.cos(), 0.0);
-        join(&mut mesh, &lid(&rows[0], -side(a0)));
-        join(&mut mesh, &lid(&rows[rows.len() - 1], side(a1)));
-        let Some(id) = m.once(outward(cell.bend(mesh)), stuff) else {
+        let few = parts.div_ceil(2);
+        let plain = (0..=few)
+            .map(|k| ring(&p, a0 + step * k as f64 / few as f64))
+            .collect();
+        let Some(id) = stone_lods(m, close(rows), close(plain), stuff) else {
             continue;
         };
         if let Some(&prev) = ids.last() {
@@ -468,7 +509,7 @@ pub fn wall_bay(
                         v2(x[1], r[1]),
                         v2(x[0], r[1]),
                     ];
-                    m.once(cell.bend(prism(&p, -thick, 0.0, wear)), stuff);
+                    stone(m, cell, &p, [-thick, 0.0], wear, stuff);
                 }
             }
         }
@@ -489,6 +530,8 @@ pub struct ArcadeSpec {
     pub wear: f64,
     /// Height of the impost moulding under the springing; 0 for none.
     pub impost: f64,
+    /// Rings of wedge stones side by side through the thickness.
+    pub rings: u32,
     pub stuff: Stuff,
 }
 
@@ -524,7 +567,7 @@ pub fn arcade_bay(
                 p.to_vec()
             };
             if keep(if right { v2(w - mid.x, mid.y) } else { mid }) {
-                m.once(cell.bend(prism(&q, back, 0.0, wear)), s.stuff);
+                stone(m, cell, &q, [back, 0.0], wear, s.stuff);
             }
         }
     };
@@ -597,7 +640,11 @@ pub fn arcade_bay(
         }
     }
     if keep(v2(w * 0.5, top)) {
-        arch_ring(m, cell, w * 0.5, s.spring, [back, 0.0], &s.ring, s.stuff);
+        let k = s.rings.max(1);
+        for i in 0..k {
+            let z = [i, i + 1].map(|i| back * (1.0 - f64::from(i) / f64::from(k)));
+            arch_ring(m, cell, w * 0.5, s.spring, z, &s.ring, s.stuff);
+        }
     }
 }
 

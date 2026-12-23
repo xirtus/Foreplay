@@ -80,7 +80,7 @@ fn roman_arch_stones_close_the_ring() {
 fn roman_arcade_bay_fills_its_wall() {
     let mut m = BuildingModel::default();
     let cell = Cell::flat(DVec3::ZERO, v3(7.0, 0.0, 0.0));
-    let s = ArcadeSpec { height: 9.0, spring: 4.5, ring: ArchRing { wear: 0.0, ..ArchRing::new(4.0, 0.7, 11) }, thick: 2.0, course: 0.9, length: 1.5, wear: 0.0, impost: 0.0, stuff: Stuff::Travertine };
+    let s = ArcadeSpec { height: 9.0, spring: 4.5, ring: ArchRing { wear: 0.0, ..ArchRing::new(4.0, 0.7, 11) }, thick: 2.0, course: 0.9, length: 1.5, wear: 0.0, impost: 0.0, rings: 1, stuff: Stuff::Travertine };
     arcade_bay(&mut m, &cell, &s, &|_| true);
     solid(&m);
     let v: f64 = m.shapes.iter().map(|s| volume6(&s.lods[0].mesh) / 6.0).sum();
@@ -161,4 +161,51 @@ fn roman_pantheon_measures() {
     }
     assert!(pantheon(&PantheonSpec { front: 7, ..s }).is_err());
     assert!(pantheon(&PantheonSpec { diameter: f64::INFINITY, ..s }).is_err());
+}
+
+#[test]
+fn roman_aqueduct_measures() {
+    // tiers of 22, 20 and 7 m, 11 arches on 242 m, 35 small arches, 48.8 m high: en.wikipedia.org/wiki/Pont_du_Gard
+    let s = AqueductSpec::default();
+    let t = std::time::Instant::now();
+    let m = aqueduct(&s).unwrap();
+    println!("aqueduct: {} pieces, {} shapes, {} triangles, {} contacts, {:.2} s", m.pieces.len(), m.shapes.len(), m.triangles(0), m.contacts.len(), t.elapsed().as_secs_f64());
+    sound("aqueduct", &m);
+    touch("aqueduct", &m);
+    let b = s.bays();
+    assert_eq!(b.len(), 11);
+    near("middle tier", b[10].1 - b[0].0, 242.0);
+    assert_eq!(s.small[0] + 10 * s.small[1], 34); // one of the 35 stands beyond the big bays
+    near("height", m.bounds().unwrap().1.y, 48.8);
+    // piers stand on the slope: their feet lie at different heights
+    let low = |x: f64| m.boxes().iter().filter(|q| (q.center.x - x).abs() < 1.5 && q.center.y < 22.0).map(|q| q.center.y - q.half.y).fold(f64::MAX, f64::min);
+    assert!(low(-34.0) > low(14.0) + 4.0, "{} {}", low(-34.0), low(14.0));
+    assert_eq!(m, aqueduct(&s).unwrap());
+    for k in [0.6, 1.4] {
+        let q = AqueductSpec { spans: s.spans.map(|x| x * k), pier: s.pier * k, tiers: s.tiers.map(|x| x * k), small: [4, 3].map(|n| (f64::from(n) * k).round() as u32), ground: s.ground.iter().map(|p| *p * k).collect(), ..s.clone() };
+        sound("aqueduct", &aqueduct(&q).unwrap());
+    }
+    assert!(aqueduct(&AqueductSpec { ground: vec![], ..s.clone() }).is_err());
+    assert!(aqueduct(&AqueductSpec { pier: f64::NAN, ..s }).is_err());
+}
+
+#[test]
+fn roman_triumphal_arch_measures() {
+    // Constantine 21 x 25.9 x 7.4 m, Titus 15.4 x 13.5 x 4.75 m: en.wikipedia.org
+    for (s, w, h) in [(TriumphSpec::default(), 25.9, 21.0), (TriumphSpec::titus(), 13.5, 15.4)] {
+        let m = triumphal_arch(&s).unwrap();
+        println!("arch: {} pieces, {} shapes, {} triangles, {} contacts", m.pieces.len(), m.shapes.len(), m.triangles(0), m.contacts.len());
+        sound("arch", &m);
+        touch("arch", &m);
+        let (_, hi) = m.bounds().unwrap();
+        near("height", hi.y, h);
+        // cornices stand out a little over the published width of the body
+        assert!(hi.x * 2.0 > w * 0.97 && hi.x * 2.0 < w * 1.09, "{}", hi.x * 2.0);
+        assert_eq!(m, triumphal_arch(&s).unwrap());
+        for k in [0.6, 1.4] {
+            let q = TriumphSpec { width: s.width * k, height: s.height * k, depth: s.depth * k, middle: s.middle * k, side: s.side.map(|x| x * k), column: s.column * k, pedestal: s.pedestal * k, ..s.clone() };
+            sound("arch", &triumphal_arch(&q).unwrap());
+        }
+    }
+    assert!(triumphal_arch(&TriumphSpec { height: 9.0, ..Default::default() }).is_err());
 }

@@ -252,6 +252,7 @@ pub fn colosseum(s: &ColosseumSpec) -> Result<BuildingModel, ClassicalError> {
                 length: 1.7,
                 wear: 0.025,
                 impost: 0.36,
+                rings: 1,
                 stuff: if k == 1 && hash(i as i64 / 3, 5, 5) > 0.55 { Stuff::Brick } else { Stuff::Travertine },
             };
             m.storey = k as u16;
@@ -296,6 +297,7 @@ pub fn colosseum(s: &ColosseumSpec) -> Result<BuildingModel, ClassicalError> {
                     length: 2.2,
                     wear: 0.03,
                     impost: 0.0,
+                rings: 1,
                     stuff: Stuff::Brick,
                 };
                 arcade_bay(&mut m, &c, &spec, &|_| true);
@@ -323,7 +325,7 @@ fn outer_ring(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &
         let k = n as f64 / 80.0;
         let [a, b] = s.ends(y);
         let h = y / s.height();
-        ruin && (at <= a && at > (23.0 + 2.0 * h) * k || at >= b && at < (59.6 - 4.4 * h) * k)
+        ruin && (at <= a && at > (23.0 + 2.0 * h) * k || at >= b && at < (59.9 - 6.1 * h) * k)
     };
     for k in 0..4 {
         m.storey = k as u16;
@@ -386,6 +388,7 @@ fn outer_ring(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &
                     length: 1.5,
                     wear: 0.022,
                     impost: 0.40,
+                rings: 1,
                     stuff: stone,
                 };
                 if foot > 0.0 {
@@ -427,7 +430,25 @@ fn outer_ring(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &
                 }
             }
             if ruin {
-                wall_bay(m, &c, [0.0, h], thick, v2(1.5, 0.55), None, 0.012, Stuff::Brick, &patch);
+                // arches of brick where a whole bay was put back
+                let bay = k < 3 && [0.02, 0.5, 0.98].iter().all(|t| patch(v2(w * t, h * 0.94)) && patch(v2(w * t, 0.5)));
+                if bay {
+                    let a = ArcadeSpec {
+                        height: h,
+                        spring: foot + s.arches[k] - s.span * 0.5,
+                        ring: ArchRing { wear: 0.012, ..ArchRing::new(s.span, 0.6, 21) },
+                        thick,
+                        course: 1.1,
+                        length: 3.4,
+                        wear: 0.01,
+                        impost: 0.3,
+                        rings: 1,
+                        stuff: Stuff::Brick,
+                    };
+                    arcade_bay(m, &c, &a, &patch);
+                } else {
+                    wall_bay(m, &c, [0.0, h], thick, v2(1.7, 0.75), None, 0.01, Stuff::Brick, &patch);
+                }
             }
             // order at the joint to the right
             if kept(i as f64 + 1.02, y0 + h * 0.95) && kept(i as f64 + 0.9, y0 + h * 0.95) && kept(i as f64 + 1.02, y0) && kept(i as f64 + 1.1, y0 + h * 0.5) && kept(i as f64 + 0.9, y0 + h * 0.5) {
@@ -499,7 +520,7 @@ fn cavea(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &[f64;
             let north = ((x / cells.len() as f64 - 0.5).abs() * 5.0).min(1.0);
             let far = ((d1 - d) / (d1 - top)).clamp(0.0, 1.0);
             // more is lost higher up and on the south side
-            (far * (0.5 + 0.9 * north) * (0.25 + 1.0 * wave(x * 0.6 + d * 0.08, 21)) - 0.16).max(0.0)
+            (far * (0.42 + 0.5 * north) * (0.35 + 1.0 * wave(x * 0.45 + (d * 0.10).floor() * 0.7, 21)) - 0.13).max(0.0)
         };
         for j in 0..steps as usize {
             let (a, b) = (
@@ -514,7 +535,7 @@ fn cavea(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &[f64;
                 let q = q.moved(b, 0.0);
                 m.once(wedge(&q, [b - a, 0.0], [0.0; 2], [ya, yb]), if hash(k, j as i64, 1) > 0.7 { Stuff::Travertine } else { Stuff::Brick });
             }
-            if lost < 2.4 {
+            if lost < 1.7 {
                 // sloping vault that carries the seats
                 let q = c0.part(0.0, 1.0).moved(b, 0.0);
                 let l = lost * 0.3;
@@ -533,7 +554,9 @@ fn cavea(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &[f64;
                     continue;
                 }
                 let lost = gone(d);
-                if lost > 0.04 + 0.30 * hash(k, r as i64 / 2, 9) {
+                // whole patches are gone, and most of what lies high up
+                let worn = wave(i as f64 * 0.35, 50 + r as i64 / 5) * 0.8 + 0.35 * hash(k, r as i64, 9);
+                if ruin && (lost > 0.10 || worn > 0.42 + 0.5 * (-(r as f64) / 5.0).exp()) {
                     continue;
                 }
                 let sag = if ruin { 0.22 * hash(k, r as i64, 2) + lost * 0.6 } else { 0.0 };
@@ -563,6 +586,7 @@ fn cavea(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &[f64;
                 length: 1.6,
                 wear: 0.02,
                 impost: 0.0,
+                rings: 1,
                 stuff: Stuff::Brick,
             };
             arcade_bay(m, &c, &spec, &|q| q.y < h * (1.35 - 1.7 * lost - 0.5 * hash((k * 3) + (q.x / w * 3.0) as i64, 1, 8)) || !ruin);
@@ -598,6 +622,7 @@ fn hypogeum(m: &mut BuildingModel, s: &ColosseumSpec) {
                 length: 1.3,
                 wear: 0.02,
                 impost: 0.0,
+                rings: 1,
                 stuff,
             };
             arcade_bay(m, c, &spec, &|q| !ruin || q.y < y - 0.9 * hash(k, (q.x * 1.2) as i64, 6));
@@ -880,6 +905,7 @@ fn hall(m: &mut BuildingModel, s: &PantheonSpec) {
             length: 2.4,
             wear: 0.004,
             impost: 0.0,
+            rings: 1,
             stuff: marble_,
         };
         arcade_bay(m, &c, &spec, &all);
@@ -1138,6 +1164,7 @@ fn drum(m: &mut BuildingModel, s: &PantheonSpec) {
                 length: 2.4,
                 wear: 0.004,
                 impost: 0.0,
+                rings: 1,
                 stuff: brick,
             };
             arcade_bay(m, &c, &spec, &all);
@@ -1306,6 +1333,9 @@ fn porch(m: &mut BuildingModel, s: &PantheonSpec) {
     bearings.extend([1.03, 2.06].map(|k| side + 2.0 * hx + s.pitch * k));
     let e = EntablatureSpec { order, diameter: d, tall: 1.0, face: neck, back: neck, stone: 2.2, bearings, triglyphs: vec![], crown: false, stuff: marble_ };
     entablature(m, &run, &e);
+    let line = Cell::flat(v3(-hx, h, zf + neck), v3(hx, h, zf + neck));
+    let tall = c.frieze * d * 0.66;
+    letters(m, &line, "M.AGRIPPA.L.F.COS.TERTIVM.FECIT", hx, c.architrave * d + (c.frieze * d - tall) * 0.5, tall, Stuff::Bronze);
     for i in [mid - 2, mid + 1] {
         for k in 0..3 {
             let z1 = zf - neck - f64::from(k) * (side - neck) / 3.0;
@@ -1349,4 +1379,712 @@ fn porch(m: &mut BuildingModel, s: &PantheonSpec) {
         p.insert(0, v2(-0.05, 0.0));
         moulding(m, &run, &p, 2.4, marble_);
     });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Aqueduct
+
+/// Bridge of an aqueduct over a valley: tall arches in two tiers, small ones above that carry the
+/// covered channel. It runs along X; the widest arch stands over X = 0, the water level is Y = 0.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AqueductSpec {
+    /// Clear width of the widest arch, and of the others in the two lower tiers.
+    pub spans: [f64; 2],
+    /// Width of a pier in those tiers.
+    pub pier: f64,
+    /// Arches of the middle tier to the left and right of the widest one.
+    pub sides: [u32; 2],
+    /// Heights of the three tiers and their thickness across.
+    pub tiers: [f64; 3],
+    pub thick: [f64; 3],
+    /// Small arches over the widest arch and over each of the others.
+    pub small: [u32; 2],
+    /// Height of the ground along the bridge as `(x, y)`, from left to right.
+    pub ground: Vec<DVec2>,
+}
+
+impl Default for AqueductSpec {
+    /// Pont du Gard: tiers 22, 20 and 7 m high, 6, 11 and 35 arches, middle tier 242 m long, height
+    /// 48.8 m over the river (en.wikipedia.org/wiki/Pont_du_Gard); widest arch 24.5 m. Widths of
+    /// the other arches, the thickness of the tiers and the valley are estimates.
+    fn default() -> Self {
+        Self {
+            spans: [24.5, 16.9],
+            pier: 4.4,
+            sides: [4, 6],
+            tiers: [22.0, 20.0, 7.0],
+            thick: [6.4, 4.6, 3.1],
+            small: [4, 3],
+            ground: [
+                (-190.0, 62.0),
+                (-122.0, 47.5),
+                (-100.0, 40.0),
+                (-57.0, 20.0),
+                (-32.0, 7.0),
+                (-15.0, 1.0),
+                (-11.0, -1.6),
+                (11.0, -1.6),
+                (15.0, 0.9),
+                (34.0, 2.6),
+                (56.0, 7.0),
+                (78.5, 20.0),
+                (142.0, 40.0),
+                (164.0, 47.5),
+                (230.0, 60.0),
+            ]
+            .map(|(x, y)| v2(x, y))
+            .to_vec(),
+        }
+    }
+}
+
+impl AqueductSpec {
+    fn check(&self) -> Result<(), ClassicalError> {
+        check_size("width of the widest arch", self.spans[0], 5.0, 60.0)?;
+        check_size("width of the other arches", self.spans[1], 4.0, 60.0)?;
+        check_size("pier", self.pier, 1.0, 20.0)?;
+        check_count("arches to the left", self.sides[0], 1, 30)?;
+        check_count("arches to the right", self.sides[1], 1, 30)?;
+        let wide = self.spans[0].max(self.spans[1]);
+        check_size("height of the lowest tier", self.tiers[0], wide * 0.5 + 3.0, 60.0)?;
+        check_size("height of the middle tier", self.tiers[1], wide * 0.5 + 3.0, 60.0)?;
+        for t in self.thick {
+            check_size("thickness", t, 1.5, 15.0)?;
+        }
+        for (k, w) in self.small.iter().zip(self.spans) {
+            check_count("small arches over a big one", *k, 1, 12)?;
+            let p = (w + self.pier) / f64::from(*k);
+            check_size("height of the top tier", self.tiers[2], p * 0.36 + 2.8, 30.0)?;
+            check_size("width of a small bay", p, 2.5, 30.0)?;
+        }
+        check_count("points of the ground", self.ground.len() as u32, 2, 1000)?;
+        for w in self.ground.windows(2) {
+            check_size("step between points of the ground", w[1].x - w[0].x, 0.01, 1e4)?;
+            check_size("height of the ground", w[1].y.max(w[0].y), -50.0, 500.0)?;
+        }
+        Ok(())
+    }
+    /// Height of the ground at `x`.
+    pub fn ground_at(&self, x: f64) -> f64 {
+        let g = &self.ground;
+        let i = g.partition_point(|p| p.x < x);
+        if i == 0 {
+            return g.first().map_or(0.0, |p| p.y);
+        }
+        let Some(b) = g.get(i) else {
+            return g[i - 1].y;
+        };
+        let a = g[i - 1];
+        a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x)
+    }
+    /// Left and right end of each big bay with its clear width.
+    pub fn bays(&self) -> Vec<(f64, f64, f64)> {
+        let (wide, other) = (self.spans[0] + self.pier, self.spans[1] + self.pier);
+        let mut x = -wide * 0.5 - other * f64::from(self.sides[0]);
+        (0..self.sides[0] + 1 + self.sides[1])
+            .map(|i| {
+                let w = if i == self.sides[0] { wide } else { other };
+                x += w;
+                (x - w, x, w - self.pier)
+            })
+            .collect()
+    }
+}
+
+pub fn aqueduct(s: &AqueductSpec) -> Result<BuildingModel, ClassicalError> {
+    s.check()?;
+    let mut m = BuildingModel { bears: true, ..Default::default() };
+    let stone_ = Stuff::Limestone;
+    let bays = s.bays();
+    let levels = [0.0, s.tiers[0], s.tiers[0] + s.tiers[1], s.tiers.iter().sum::<f64>()];
+    let (x0, x1) = (bays[0].0, bays[bays.len() - 1].1);
+    for t in 0..3 {
+        let z = s.thick[t] * 0.5;
+        m.storeys.push(Storey {
+            outline: vec![v2(x0, -z), v2(x1, -z), v2(x1, z), v2(x0, z)],
+            holes: vec![],
+            elevation: levels[t],
+            height: s.tiers[t],
+        });
+    }
+    for t in 0..2 {
+        m.storey = t as u16;
+        let z = s.thick[t] * 0.5;
+        let top = levels[t + 1] - 0.55;
+        for &(a, b, span) in &bays {
+            // nothing where the hill has come up to the next tier
+            let low = (0..=8).map(|i| s.ground_at(a + (b - a) * f64::from(i) / 8.0)).fold(f64::MAX, f64::min);
+            if low > top - 1.5 {
+                continue;
+            }
+            let foot = if t == 0 { low.min(levels[0]) - 1.5 } else { levels[1] };
+            let depth = 1.55;
+            let crown = top - depth - 0.35;
+            let buried = |x: f64, y: f64| y + 0.6 < s.ground_at(x) - 0.8;
+            let c = Cell::flat(v3(a, foot, z), v3(b, foot, z));
+            let spec = ArcadeSpec {
+                height: top - foot,
+                spring: crown - span * 0.5 - foot,
+                ring: ArchRing { wear: 0.03, ..ArchRing::new(span, depth, if span > 20.0 { 41 } else { 31 }) },
+                thick: 2.0 * z,
+                course: 1.05,
+                length: 2.1,
+                wear: 0.035,
+                impost: 0.62,
+                rings: [4, 3][t],
+                stuff: stone_,
+            };
+            arcade_bay(&mut m, &c, &spec, &|q| !buried(a + q.x, foot + q.y));
+            // stones left standing out to carry the scaffold
+            let boss = m.shape(crate::building_trim::soft_box(v3(-0.26, 0.0, -0.05), v3(0.26, 0.42, 0.34), 0.05), stone_);
+            m.bears = false;
+            let mut y = 2.6;
+            while foot + y < top - 0.8 {
+                let r = span * 0.5 + depth;
+                let up = foot + y - (foot + spec.spring);
+                let clear = if up > 0.0 { if up < r { (r * r - up * up).sqrt() } else { 0.0 } } else { span * 0.5 };
+                for e in [-1.0, 1.0] {
+                    let x = (a + b) * 0.5 + e * ((b - a) * 0.5 - 1.1);
+                    if ((b - a) * 0.5 - 1.5) > clear && !buried(x, foot + y - 1.0) {
+                        for side in [1.0, -1.0] {
+                            m.stand(boss, v3(x, foot + y, side * z), if side > 0.0 { 0.0 } else { PI });
+                        }
+                    }
+                }
+                y += 3.15;
+            }
+            m.bears = true;
+            // ledge on top of the tier
+            let n = ((b - a) / 2.4).round().max(1.0);
+            for i in 0..n as usize {
+                let q = |i: usize| a + (b - a) * i as f64 / n;
+                for (y0, y1, e) in [(top, top + 0.25, 0.16), (top + 0.25, top + 0.55, 0.38)] {
+                    m.block(v3(q(i), y0, -z - e), v3(q(i + 1), y1, z + e), 0.03, stone_);
+                }
+            }
+        }
+    }
+    // small arches and the channel
+    m.storey = 2;
+    let z = s.thick[2] * 0.5;
+    let y = levels[2];
+    let hall = 2.35;
+    let top = s.tiers[2] - hall;
+    let mut ends = Vec::new();
+    for (i, &(a, b, _)) in bays.iter().enumerate() {
+        let k = s.small[usize::from(i != s.sides[0] as usize)];
+        for j in 0..k {
+            let q = |j: u32| a + (b - a) * f64::from(j) / f64::from(k);
+            ends.push((q(j), q(j + 1), true));
+        }
+    }
+    // the channel runs on at both ends until it meets the hill
+    for (from, dir) in [(x0, -1.0), (x1, 1.0)] {
+        let mut x: f64 = from;
+        let mut n = 0;
+        while s.ground_at(x) < levels[3] - 1.0 && n < 12 {
+            let q = x + dir * 3.9;
+            ends.push((x.min(q), x.max(q), false));
+            x = q;
+            n += 1;
+        }
+    }
+    for (a, b, open) in ends {
+        let w = b - a;
+        let foot = s.ground_at((a + b) * 0.5).min(y) - if open { 0.0 } else { 1.5 };
+        let foot = if open { y } else { foot };
+        let c = Cell::flat(v3(a, foot, z), v3(b, foot, z));
+        if open {
+            let span = w * 0.62;
+            let spec = ArcadeSpec {
+                height: top,
+                spring: top - 0.35 - 0.62 - span * 0.5,
+                ring: ArchRing { wear: 0.025, ..ArchRing::new(span, 0.62, 13) },
+                thick: 2.0 * z,
+                course: 0.72,
+                length: 1.7,
+                wear: 0.03,
+                impost: 0.34,
+                rings: 1,
+                stuff: stone_,
+            };
+            arcade_bay(&mut m, &c, &spec, &all);
+        } else {
+            wall_bay(&mut m, &c, [0.0, y + top - foot], 2.0 * z, v2(1.9, 0.72), None, 0.03, stone_, &all);
+        }
+        // channel: floor, two walls, cover stones, some of them gone
+        let base = y + top;
+        let n = (w / 1.9).round().max(1.0);
+        for i in 0..n as usize {
+            let (p, q) = (a + w * i as f64 / n, a + w * (i + 1) as f64 / n);
+            m.block(v3(p, base, -z - 0.14), v3(q, base + 0.22, z + 0.14), 0.02, stone_);
+            for e in [-1.0, 1.0] {
+                let (i0, i1) = (e * 0.62, e * (z - 0.08));
+                for (h0, h1) in [(0.22, 1.10), (1.10, 1.98)] {
+                    m.block(v3(p, base + h0, i0.min(i1)), v3(q, base + h1, i0.max(i1)), 0.03, stone_);
+                }
+            }
+            if hash((p * 3.0) as i64, 3, 3) > 0.16 {
+                m.block(v3(p, base + 1.98, -z - 0.22), v3(q, base + hall, z + 0.22), 0.04, stone_);
+            }
+        }
+    }
+    m.storey = 0;
+    Ok(m)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Letters and figures
+
+/// Strokes of a capital letter on a grid 4 wide and 6 high.
+fn strokes(c: char) -> (&'static [&'static [(i8, i8)]], f64) {
+    const O: &[(i8, i8)] = &[(1, 0), (0, 1), (0, 5), (1, 6), (3, 6), (4, 5), (4, 1), (3, 0), (1, 0)];
+    match c {
+        'A' => (&[&[(0, 0), (2, 6), (4, 0)], &[(1, 2), (3, 2)]], 4.0),
+        'B' => (&[&[(0, 0), (0, 6), (2, 6), (3, 5), (2, 3), (3, 1), (2, 0), (0, 0)], &[(0, 3), (2, 3)]], 3.0),
+        'C' => (&[&[(4, 1), (3, 0), (1, 0), (0, 1), (0, 5), (1, 6), (3, 6), (4, 5)]], 4.0),
+        'D' => (&[&[(0, 0), (0, 6), (2, 6), (4, 4), (4, 2), (2, 0), (0, 0)]], 4.0),
+        'E' => (&[&[(3, 0), (0, 0), (0, 6), (3, 6)], &[(0, 3), (2, 3)]], 3.0),
+        'F' => (&[&[(0, 0), (0, 6), (3, 6)], &[(0, 3), (2, 3)]], 3.0),
+        'G' => (&[&[(3, 3), (4, 3), (4, 0), (1, 0), (0, 1), (0, 5), (1, 6), (3, 6), (4, 5)]], 4.0),
+        'I' => (&[&[(0, 0), (0, 6)]], 0.4),
+        'L' => (&[&[(0, 6), (0, 0), (3, 0)]], 3.0),
+        'M' => (&[&[(0, 0), (0, 6), (2, 1), (4, 6), (4, 0)]], 4.0),
+        'N' => (&[&[(0, 0), (0, 6), (4, 0), (4, 6)]], 4.0),
+        'O' | 'Q' => (&[O], 4.0),
+        'P' => (&[&[(0, 0), (0, 6), (3, 6), (3, 3), (0, 3)]], 3.0),
+        'R' => (&[&[(0, 0), (0, 6), (3, 6), (3, 3), (0, 3)], &[(1, 3), (3, 0)]], 3.0),
+        'S' => (&[&[(0, 1), (1, 0), (2, 0), (3, 1), (0, 5), (1, 6), (2, 6), (3, 5)]], 3.0),
+        'T' => (&[&[(0, 6), (4, 6)], &[(2, 0), (2, 6)]], 4.0),
+        'V' => (&[&[(0, 6), (2, 0), (4, 6)]], 4.0),
+        'X' => (&[&[(0, 0), (4, 6)], &[(0, 6), (4, 0)]], 4.0),
+        '.' => (&[&[(0, 3), (1, 3)]], 1.0),
+        _ => (&[], 2.0),
+    }
+}
+
+/// Writes a line of raised letters `h` high on the face of a cell, its middle at `(u, y)`.
+fn letters(m: &mut BuildingModel, c: &Cell, text: &str, u: f64, y: f64, h: f64, stuff: Stuff) {
+    let g = h / 6.0;
+    let gap = 1.7;
+    let total: f64 = text.chars().map(|k| strokes(k).1 + gap).sum::<f64>() - gap;
+    let mut x = u - total * g * 0.5;
+    m.bears = false;
+    for ch in text.chars() {
+        let (lines, w) = strokes(ch);
+        let mut mesh = PieceMesh::default();
+        for l in lines {
+            for s in l.windows(2) {
+                let p = [s[0], s[1]].map(|(a, b)| v2(x + f64::from(a) * g, y + f64::from(b) * g));
+                let d = (p[1] - p[0]).normalize_or(DVec2::X);
+                let (n, e) = (d.perp() * g * 0.42, d * g * 0.30);
+                let q = [p[0] - e - n, p[1] + e - n, p[1] + e + n, p[0] - e + n];
+                crate::building_trim::join(&mut mesh, &prism(&q, -0.01, h * 0.07, h * 0.012));
+            }
+        }
+        m.once(c.bend(mesh), stuff);
+        x += (w + gap) * g;
+    }
+    m.bears = true;
+}
+
+/// Standing man in a cloak, 1 high, facing +Z. `flat` presses him into a relief.
+fn figure(flat: f64) -> PieceMesh {
+    use crate::building_trim::{join, shifted};
+    let body = [
+        (0.0, 0.0), (0.12, 0.0), (0.125, 0.02), (0.115, 0.05), (0.13, 0.20), (0.125, 0.38), (0.14, 0.50), (0.125, 0.58), (0.145, 0.70), (0.15, 0.77), (0.12, 0.82), (0.05, 0.85), (0.045, 0.875), (0.0, 0.875),
+    ]
+    .map(|(x, y)| v2(x, y));
+    let sides = 22;
+    let mut m = crate::classical::turned(&body, sides);
+    // folds of the cloak run down
+    for v in &mut m.vertices {
+        let a = f64::from(v.pos[2]).atan2(f64::from(v.pos[0]));
+        let k = (1.0 + 0.09 * (a * 9.0 + 5.0 * f64::from(v.pos[1])).sin()) as f32;
+        v.pos[0] *= k * 1.1;
+        v.pos[2] *= k * 0.72;
+    }
+    let ball = |r: DVec3, n: usize| {
+        let p: Vec<DVec2> = (0..=n).map(|i| { let a = PI * (i as f64 / n as f64 - 0.5); v2(a.cos(), a.sin()) }).collect();
+        let mut b = crate::classical::turned(&p, 12);
+        for v in &mut b.vertices {
+            (0..3).for_each(|k| v.pos[k] *= r[k] as f32);
+        }
+        b
+    };
+    join(&mut m, &shifted(ball(v3(0.058, 0.078, 0.066), 8), v3(0.0, 0.925, 0.01)));
+    for e in [-1.0, 1.0] {
+        join(&mut m, &shifted(ball(v3(0.042, 0.15, 0.05), 6), v3(e * 0.165, 0.66, 0.02)));
+        join(&mut m, &shifted(ball(v3(0.038, 0.10, 0.09), 6), v3(e * 0.12, 0.53, 0.07)));
+    }
+    if flat < 1.0 {
+        m.vertices.iter_mut().for_each(|v| v.pos[2] = (v.pos[2] * flat as f32).max(-0.02));
+    }
+    m
+}
+
+// ---------------------------------------------------------------------------------------------
+// Triumphal arch
+
+/// Gateway with one or three openings, columns in front, and a high attic. Its middle is the
+/// origin; the two fronts look along +Z and -Z.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TriumphSpec {
+    pub width: f64,
+    pub height: f64,
+    /// Depth over the pedestals of the columns.
+    pub depth: f64,
+    /// Middle opening, and the side ones if there are any, as width and height.
+    pub middle: DVec2,
+    pub side: Option<DVec2>,
+    pub column: f64,
+    pub pedestal: f64,
+    /// Columns stand free in front of the wall, or are half sunk in it.
+    pub free: bool,
+    pub order: Order,
+    pub text: Vec<String>,
+}
+
+impl Default for TriumphSpec {
+    /// Arch of Constantine: 21 m high, 25.9 m wide, 7.4 m deep, openings 6.5 by 11.5 m and 3.4 by
+    /// 7.4 m (en.wikipedia.org/wiki/Arch_of_Constantine). Column and pedestal sizes are estimates.
+    fn default() -> Self {
+        Self {
+            width: 25.9,
+            height: 21.0,
+            depth: 7.4,
+            middle: v2(6.5, 11.5),
+            side: Some(v2(3.4, 7.4)),
+            column: 0.88,
+            pedestal: 3.6,
+            free: true,
+            order: Order::Corinthian,
+            text: ["IMP.CAES.FL.CONSTANTINO.MAXIMO", "P.F.AVGVSTO.S.P.Q.R", "ARCVM.TRIVMPHIS.INSIGNEM.DICAVIT"].map(String::from).to_vec(),
+        }
+    }
+}
+
+impl TriumphSpec {
+    /// Arch of Titus: 15.4 m high, 13.5 m wide, 4.75 m deep, opening 5.36 by 8.3 m
+    /// (en.wikipedia.org/wiki/Arch_of_Titus).
+    pub fn titus() -> Self {
+        Self {
+            width: 13.5,
+            height: 15.4,
+            depth: 4.75,
+            middle: v2(5.36, 8.3),
+            side: None,
+            column: 0.63,
+            pedestal: 2.6,
+            free: false,
+            order: Order::Composite,
+            text: ["SENATVS", "POPVLVSQVE.ROMANVS"].map(String::from).to_vec(),
+        }
+    }
+    fn stand(&self) -> f64 {
+        if self.free { self.column * 1.45 } else { self.column * 0.8 }
+    }
+    /// Top of the columns.
+    fn shoulder(&self) -> f64 {
+        self.middle.y + self.height * 0.045
+    }
+    fn check(&self) -> Result<(), ClassicalError> {
+        let used = self.middle.x + self.side.map_or(0.0, |s| 2.0 * s.x);
+        let piers = if self.side.is_some() { 4.0 } else { 2.0 };
+        check_size("column diameter", self.column, 0.2, 2.5)?;
+        check_size("width of the middle opening", self.middle.x, 1.5, 20.0)?;
+        check_size("width", self.width, used + piers * self.column * 2.2, 90.0)?;
+        check_size("height of the middle opening", self.middle.y, self.middle.x * 0.5 + 1.0, 40.0)?;
+        check_size("height", self.height, self.middle.y * 1.045 + self.column * 2.5 + 3.0, 80.0)?;
+        check_size("depth", self.depth, 2.0 * self.stand() + 2.4, 30.0)?;
+        check_size("pedestal", self.pedestal, 0.3, self.shoulder() - self.column * 6.0)?;
+        if let Some(s) = self.side {
+            check_size("width of the side openings", s.x, 1.0, 12.0)?;
+            check_size("height of the side openings", s.y, s.x * 0.5 + 1.0, self.middle.y)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn triumphal_arch(s: &TriumphSpec) -> Result<BuildingModel, ClassicalError> {
+    s.check()?;
+    let mut m = BuildingModel { bears: true, tint: marble::AGED, ..Default::default() };
+    let marble_ = Stuff::Marble;
+    let d = s.column;
+    let entab = s.order.canon().entablature() * d;
+    let (hw, hz) = (s.width * 0.5 - d * 0.3, s.depth * 0.5 - s.stand());
+    let shoulder = s.shoulder();
+    let floor = shoulder + entab;
+    // lines through the middles of the piers
+    let pier = match s.side {
+        Some(q) => (2.0 * hw - s.middle.x - 2.0 * q.x) / 4.0,
+        None => (2.0 * hw - s.middle.x) / 2.0,
+    };
+    let near = s.middle.x * 0.5 + pier * 0.5;
+    let axes: Vec<f64> = match s.side {
+        Some(q) => vec![-near - pier - q.x, -near, near, near + pier + q.x],
+        None => vec![-hw + d * 0.75, -s.middle.x * 0.5 - d * 0.75, s.middle.x * 0.5 + d * 0.75, hw - d * 0.75],
+    };
+    let ring_of = |x: f64| [v2(-x, -hz), v2(x, -hz), v2(x, hz), v2(-x, hz)];
+    m.storeys.push(Storey { outline: ring_of(hw).to_vec(), holes: vec![], elevation: 0.0, height: floor });
+    m.storeys.push(Storey { outline: ring_of(hw).to_vec(), holes: vec![], elevation: floor, height: s.height - floor });
+
+    // openings: a front of stones on both faces, a coffered vault between
+    let skin_ = (hz * 0.42).min(1.1);
+    let mut gates = vec![(0.0, if s.side.is_some() { near } else { hw }, s.middle)];
+    if let Some(q) = s.side {
+        let far = near + pier + q.x;
+        gates.push(((near + far) * 0.5, (far - near) * 0.5, q));
+        gates.push((-(near + far) * 0.5, (far - near) * 0.5, q));
+    }
+    for &(x, half, q) in &gates {
+        let depth = if q == s.middle { 0.78 } else { 0.50 };
+        for back in [false, true] {
+            let (a, b) = (v3(x - half, 0.0, hz), v3(x + half, 0.0, hz));
+            let c = if back { Cell::flat(v3(x + half, 0.0, -hz), v3(x - half, 0.0, -hz)) } else { Cell::flat(a, b) };
+            let spec = ArcadeSpec {
+                height: shoulder,
+                spring: q.y - q.x * 0.5,
+                ring: ArchRing { moulded: true, key: 0.22, wear: 0.006, ..ArchRing::new(q.x, depth, if q == s.middle { 21 } else { 15 }) },
+                thick: skin_,
+                course: 0.92,
+                length: 1.9,
+                wear: 0.010,
+                impost: 0.42,
+                rings: 1,
+                stuff: marble_,
+            };
+            arcade_bay(&mut m, &c, &spec, &all);
+        }
+        let c = Cell::flat(v3(x - q.x * 0.5, 0.0, hz), v3(x + q.x * 0.5, 0.0, hz));
+        let long = 2.0 * (hz - skin_);
+        let around = if q == s.middle { 9 } else { 5 };
+        let n = (long / (PI * q.x * 0.5 / f64::from(around))).round().max(1.0) as u32;
+        let v = BarrelSpec {
+            along: false,
+            thick: 0.45,
+            panels: [around, n],
+            coffer: Some(Coffer { steps: 2, rib: 0.13, deep: 0.16, lean: 0.0 }),
+            stuff: marble_,
+        };
+        barrel_vault(&mut m, &c, [0.0, q.x], [-hz * 2.0 + skin_, -skin_], q.y - q.x * 0.5, &v);
+        // walls of the passage
+        for e in [-1.0, 1.0] {
+            let xx = x + e * q.x * 0.5;
+            let (p, r) = (v3(xx, 0.0, hz - skin_), v3(xx, 0.0, -hz + skin_));
+            let c = if e < 0.0 { Cell::flat(p, r) } else { Cell::flat(r, p) };
+            wall_bay(&mut m, &c, [0.0, q.y - q.x * 0.5], pier.min(1.4) * 0.45, v2(1.9, 0.92), None, 0.010, marble_, &all);
+        }
+    }
+    // the ends, and strips beside the outer columns
+    let outer = gates.iter().map(|g| g.0 + g.1).fold(0.0, f64::max);
+    for e in [-1.0, 1.0] {
+        let (p, q) = (v3(e * hw, 0.0, hz), v3(e * hw, 0.0, -hz));
+        let c = if e > 0.0 { Cell::flat(p, q) } else { Cell::flat(q, p) };
+        let t = (hw - outer).clamp(0.0, 0.9).max(0.05);
+        wall_bay(&mut m, &c.moved(0.0, 0.0), [0.0, shoulder], t, v2(2.2, 0.92), None, 0.010, marble_, &all);
+    }
+    if hw - outer > 0.1 {
+        for (x0, x1) in [(-hw, -outer), (outer, hw)] {
+            let (x0, x1) = if x0 < 0.0 { (x0 + (hw - outer).min(0.9), x1) } else { (x0, x1 - (hw - outer).min(0.9)) };
+            if x1 - x0 > 0.05 {
+                for (a, b) in [((x0, hz), (x1, hz)), ((x1, -hz), (x0, -hz))] {
+                    let c = Cell::flat(v3(a.0, 0.0, a.1), v3(b.0, 0.0, b.1));
+                    wall_bay(&mut m, &c, [0.0, shoulder], skin_, v2(1.6, 0.92), None, 0.010, marble_, &all);
+                }
+            }
+        }
+    }
+
+    // pedestals, columns, statues
+    let half_ped = d * 0.78;
+    let stand = s.stand();
+    let zc = if s.free { hz + d * 0.78 } else { hz + 0.02 };
+    let ped = {
+        let r = [v2(-half_ped, -stand), v2(half_ped, -stand), v2(half_ped, 0.0), v2(-half_ped, 0.0)];
+        let h = s.pedestal;
+        let p: Vec<DVec2> = [(0.0, 0.0), (0.0, 0.07), (-0.02, 0.10), (-0.05, 0.13), (-0.10, 0.17), (-0.10, 0.84), (-0.07, 0.87), (-0.03, 0.90), (0.02, 0.93), (0.02, 0.985), (0.0, 1.0)].iter().map(|(x, y)| v2(x * d.max(0.5), y * h)).collect();
+        m.shape(outward(plan_solid(&r, &p)), marble_)
+    };
+    let spec = ColumnSpec { height: Some(shoulder - s.pedestal), fluted: true, ..ColumnSpec::new(s.order, d, marble_) };
+    let first = m.shapes.len();
+    let col = column_shapes(&mut m, &spec);
+    if !s.free {
+        for sh in &mut m.shapes[first..] {
+            sh.lods.iter_mut().for_each(|l| l.mesh = engaged(std::mem::take(&mut l.mesh), 0.0));
+            sh.lo.z = 0.0;
+        }
+    }
+    let pil = pilaster_shapes(&mut m, &spec, d * 0.9, 0.14);
+    let relief = m.shape(figure(0.45), marble_);
+    let statue = m.shape(figure(1.0), marble_);
+    m.bears = false;
+    for back in [false, true] {
+        let yaw = if back { PI } else { 0.0 };
+        let turn = DMat3::from_rotation_y(yaw);
+        for &x in &axes {
+            let p = turn * v3(x, 0.0, hz);
+            let mut ids = vec![m.stand(ped, p, yaw)];
+            if s.free {
+                let q = stand_column(&mut m, &pil, p + DVec3::Y * s.pedestal, yaw, DVec3::ONE);
+                stack(&mut m, &q);
+            }
+            let c = turn * v3(x, s.pedestal, zc);
+            ids.extend(if s.free { two_tone(&mut m, &col, c, yaw, marble::YELLOW, marble::AGED) } else { stand_column(&mut m, &col, c, yaw, DVec3::ONE) });
+            if s.free {
+                // two men carved on the pedestal
+                for e in [-1.0, 1.0] {
+                    m.place(relief, turn * v3(x + e * d * 0.30, s.pedestal * 0.18, hz + stand - 0.09 * d.max(0.5)), turn, DVec3::splat(s.pedestal * 0.62));
+                }
+            }
+        }
+    }
+    m.bears = true;
+
+    // entablature stepping out over every column
+    let out = if s.free { zc - hz + d * 0.42 } else { d * 0.42 };
+    let w = d * 0.62;
+    let mut front = Vec::new();
+    for &x in &axes {
+        front.extend([v3(x - w, shoulder, hz), v3(x - w, shoulder, hz + out), v3(x + w, shoulder, hz + out), v3(x + w, shoulder, hz)]);
+    }
+    let mut pts = vec![v3(-hw, shoulder, hz)];
+    pts.extend(front.iter().copied());
+    pts.push(v3(hw, shoulder, hz));
+    let turned: Vec<DVec3> = pts.iter().map(|p| v3(-p.x, p.y, -p.z)).collect();
+    pts.extend(turned);
+    pts.dedup_by(|a, b| a.distance(*b) < 0.02);
+    let run = Run::new(pts, true);
+    let e = EntablatureSpec { order: s.order, diameter: d, tall: 1.0, face: 0.03, back: 0.22 * d, stone: 2.0, bearings: vec![], triglyphs: vec![], crown: true, stuff: marble_ };
+    entablature(&mut m, &run, &e);
+    // body behind it, with the backs of the steps filled
+    let n = (2.0 * hw / 2.6).round();
+    for i in 0..n as usize {
+        let q = |i: usize| -hw + 0.22 * d + (2.0 * hw - 0.44 * d) * i as f64 / n;
+        m.block(v3(q(i), shoulder, -hz + 0.22 * d), v3(q(i + 1), floor, hz - 0.22 * d), 0.004, marble_);
+    }
+    for back in [1.0, -1.0] {
+        for &x in &axes {
+            let (z0, z1) = (back * (hz - 0.22 * d), back * (hz + out - 0.22 * d));
+            m.block(v3(x - w + 0.22 * d, shoulder, z0.min(z1)), v3(x + w - 0.22 * d, floor, z0.max(z1)), 0.004, marble_);
+        }
+    }
+
+    // attic: base, wall, cap
+    let ha = s.height - floor;
+    let (ax, az) = (hw - 0.10, hz - 0.05);
+    let body = |x: f64, z: f64| [v3(-x, 0.0, z), v3(x, 0.0, z), v3(x, 0.0, -z), v3(-x, 0.0, -z)];
+    let foot = ha * 0.13;
+    let cap = ha * 0.15;
+    for (i, c) in ring_cells(&body(ax, az)).into_iter().enumerate() {
+        let c = c.moved(0.0, floor);
+        wall_bay(&mut m, &Cell { a: c.a, b: c.b, ..c }, [0.0, ha - cap], 0.9, v2(2.4, (ha - cap) / 5.0), None, 0.010, marble_, &all);
+        let _ = i;
+    }
+    let lift = |y: f64| body(ax, az).map(|p| p + DVec3::Y * y).to_vec();
+    moulding(&mut m, &Run::new(lift(floor), true), &[v2(-0.05, 0.0), v2(0.24, 0.0), v2(0.24, foot * 0.55), v2(0.16, foot * 0.7), v2(0.08, foot * 0.85), v2(0.05, foot), v2(-0.05, foot)], 2.2, marble_);
+    let mut p = crate::building_trim::cornice_profile(0.62, cap);
+    p.push(v2(-0.5, cap));
+    p.insert(0, v2(-0.5, 0.0));
+    moulding(&mut m, &Run::new(lift(s.height - cap), true), &p, 2.2, marble_);
+    m.block(v3(-ax + 0.4, s.height - cap, -az + 0.4), v3(ax - 0.4, s.height - 0.04, az - 0.4), 0.02, marble_);
+
+    for back in [false, true] {
+        let flip = if back { -1.0 } else { 1.0 };
+        let c = |y: f64, z: f64| Cell::flat(v3(-hw * flip, y, z * flip), v3(hw * flip, y, z * flip));
+        let face = c(floor, az);
+        let inner = if s.side.is_some() { near } else { hw - 1.4 };
+        let (y0, y1) = (foot + ha * 0.05, ha - cap - ha * 0.05);
+        // field with the inscription in a raised frame
+        let framed = |m: &mut BuildingModel, x: [f64; 2], y: [f64; 2], t: f64| {
+            m.bears = false;
+            for q in [[x[0] - t, y[0] - t, x[1] + t, y[0]], [x[0] - t, y[1], x[1] + t, y[1] + t], [x[0] - t, y[0], x[0], y[1]], [x[1], y[0], x[1] + t, y[1]]] {
+                let p = [v2(q[0] + hw, q[1]), v2(q[2] + hw, q[1]), v2(q[2] + hw, q[3]), v2(q[0] + hw, q[3])];
+                m.once(face.bend(prism(&p, 0.0, 0.13, 0.03)), marble_);
+            }
+            m.bears = true;
+        };
+        let wide = inner - d * 0.9;
+        framed(&mut m, [-wide, wide], [y0, y1], 0.16);
+        let most = s.text.iter().map(|t| t.chars().map(|k| strokes(k).1 + 1.7).sum::<f64>()).fold(1.0, f64::max);
+        let lines = s.text.len().max(1) as f64;
+        let h = (2.0 * wide * 0.93 / most * 6.0).min((y1 - y0) / lines * 0.62);
+        for (i, t) in s.text.iter().enumerate() {
+            let y = y1 - (y1 - y0) * (i as f64 + 0.5) / lines - h * 0.5;
+            letters(&mut m, &face, t, hw, y, h, Stuff::Bronze);
+        }
+        let turn = DMat3::from_rotation_y(if back { PI } else { 0.0 });
+        let put = |m: &mut BuildingModel, sh: u32, x: f64, y: f64, z: f64, k: f64| {
+            m.place(sh, turn * v3(x, y, z), turn, DVec3::splat(k));
+        };
+        m.bears = false;
+        if let Some(q) = s.side {
+            // pairs of reliefs in the attic, statues over the columns
+            let far = near + pier + q.x;
+            for e in [-1.0, 1.0] {
+                for j in [0.0, 1.0] {
+                    let (a, b) = (near + d * 0.85, far - d * 0.85);
+                    let mid = (a + b) * 0.5;
+                    let (a, b) = if j == 0.0 { (a, mid - 0.22) } else { (mid + 0.22, b) };
+                    let x = if e > 0.0 { [a, b] } else { [-b, -a] };
+                    framed(&mut m, x, [y0, y1], 0.12);
+                    m.bears = false;
+                    for f in 0..4 {
+                        let t = (f64::from(f) + 0.5) / 4.0;
+                        let tall = (y1 - y0) * (0.66 + 0.12 * hash(f.into(), (e * 3.0 + j) as i64, 5));
+                        put(&mut m, relief, x[0] + (x[1] - x[0]) * t, floor + y0, az + 0.02, tall);
+                    }
+                }
+                // round reliefs over the side openings and the long frieze below them
+                let x0 = e * (near + far) * 0.5;
+                let y = q.y + (shoulder - q.y) * 0.66;
+                let rad = ((far - near) * 0.5 - d * 0.6).min((shoulder - q.y) * 0.60) * 0.48;
+                let fc = c(0.0, hz);
+                for j in [-1.0, 1.0] {
+                    let x = x0 + j * rad * 1.13;
+                    let ring: Vec<DVec2> = (0..40).map(|i| { let a = TAU * f64::from(i) / 40.0; v2(x * flip * flip + hw, y) + v2(a.cos(), a.sin()) * rad }).collect();
+                    let rim: Vec<DVec3> = ring.iter().map(|p| fc.at(p.x, p.y, 0.0)).collect();
+                    let mid = fc.at(x + hw, y, 0.0);
+                    let o = fc.out();
+                    let prof = [(-0.02, 0.0), (-0.02, 0.12), (0.03, 0.15), (0.08, 0.12), (0.13, 0.03), (0.13, 0.0)];
+                    let rows: Vec<Vec<DVec3>> = prof.iter().map(|(i, z)| rim.iter().map(|p| *p + (mid - *p).normalize_or(DVec3::Y) * *i + o * *z).collect()).collect();
+                    m.once(outward(skin(&rows, true)), marble_);
+                    for (dx, k) in [(-0.45, 1.05), (0.0, 1.25), (0.45, 1.0)] {
+                        put(&mut m, relief, x + dx * rad, y - rad * 0.72, hz + 0.02, rad * k);
+                    }
+                }
+                let (fy, fh) = (q.y + 0.55 + 0.12, (y - rad - q.y - 0.80).clamp(0.4, 1.1));
+                let (l, r) = (x0 - (far - near) * 0.5 + d * 0.65, x0 + (far - near) * 0.5 - d * 0.65);
+                for (a, b) in [(fy - 0.10, fy), (fy + fh, fy + fh + 0.10)] {
+                    let p = [v2(l + hw, a), v2(r + hw, a), v2(r + hw, b), v2(l + hw, b)];
+                    m.once(fc.bend(prism(&p, 0.0, 0.11, 0.02)), marble_);
+                }
+                let k = ((r - l) / (fh * 0.36)).round();
+                for i in 0..k as usize {
+                    put(&mut m, relief, l + (r - l) * (i as f64 + 0.5) / k, fy, hz + 0.01, fh * (0.86 + 0.12 * hash(i as i64, 4, 1)));
+                }
+            }
+        }
+        for &x in &axes {
+            if s.free {
+                let y = floor;
+                let z = hz + out * 0.45;
+                let b = [v3(x - 0.55 * d, y, z - 0.5 * d), v3(x + 0.55 * d, y + ha * 0.16, z + 0.5 * d)];
+                m.block(turn * b[0], turn * b[1], 0.02, marble_);
+                m.tint = marble::VEINED;
+                put(&mut m, statue, x, y + ha * 0.16, z, ha * 0.62);
+                m.tint = marble::AGED;
+            }
+        }
+        // winged victories in the corners over the middle arch
+        for e in [-1.0, 1.0] {
+            let r = s.middle.x * 0.5;
+            let k = (shoulder - s.middle.y + r) * 0.46;
+            let at = v3(e * r * 0.96, s.middle.y - r * 0.30, hz + 0.02);
+            let lean = DMat3::from_rotation_z(e * 0.62);
+            m.place(relief, turn * at, turn * lean, DVec3::splat(k));
+        }
+        m.bears = true;
+    }
+    Ok(m)
 }
