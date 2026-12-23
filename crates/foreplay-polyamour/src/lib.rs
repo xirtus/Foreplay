@@ -32,7 +32,6 @@ pub mod geo_detail;
 mod geo_fingerprint;
 pub mod glue_spread;
 pub mod instance_attrs;
-pub mod fair_ferris_wheel;
 pub mod iron_glass;
 pub mod iron_glass_landmarks;
 pub mod sf_fair_landmarks;

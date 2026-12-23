@@ -5,7 +5,7 @@
 //!
 //! [`suspension_bridge`] turns a [`SuspensionSpec`] into a standing [`BuildingModel`]: piers,
 //! stepped steel towers with portal struts and bracing under the deck, two main cables over
-//! saddles, cable bands with pairs of suspender ropes, a stiffening truss under the roadway with
+//! saddles, cable bands with pairs of looped suspender ropes (four falls each), a stiffening truss under the roadway with
 //! floor beams, wind bracing, deck slabs, kerbs, a median, railings and lamps, side-span pylons
 //! and concrete anchorages. Every member is a piece of its own and the places where pieces press
 //! on each other are listed as contacts, so the bridge can come apart.
@@ -15,9 +15,9 @@
 //! the side spans get the sag that gives them the same pull as the main span.
 
 use crate::building_model::{BuildingModel, Contact, Stuff};
-use crate::building_pieces::{PieceLod, PieceMesh};
+use crate::building_pieces::{PieceLod, PieceMesh, PieceVertex};
 use crate::building_trim::{join, plate, soft_box, tube};
-use crate::iron_glass::{Part, part, part_one, put, within};
+use crate::iron_glass::{part, part_one, put, within, Part};
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::f64::consts::PI;
 
@@ -65,12 +65,11 @@ pub struct Strut {
 pub struct TowerSpec {
     /// Stages from the pier up; the last one ends at the top of the tower.
     pub stages: Vec<LegStage>,
-    /// Half the clear width between the inner faces of the legs.
-    pub inner: f64,
     /// Portal struts above the deck, lowest first.
     pub struts: Vec<Strut>,
-    /// Vertical recesses on each face of a leg that looks along the bridge.
-    pub flutes: u32,
+    /// Side of the riveted cells the legs are built of. The legs stand on the cable lines and
+    /// each corner steps back a cell at a time.
+    pub cell: f64,
     /// Crossed bracing between the legs from the pier to the deck.
     pub braced_below: bool,
 }
@@ -117,34 +116,29 @@ pub struct SuspensionSpec {
 /// suspenders 2 11/16 in every 50 ft, roadway 62 ft between kerbs, footways 10 ft, clearance
 /// 220 ft. Estimated from drawings and photographs: the sag (one ninth of the span, the usual
 /// ratio of its time), the 25 ft truss, the heights of the stages and struts, the anchorages.
+/// The legs are built of riveted cells 3.5 ft square, 90 ft apart centre to centre on the cable
+/// lines; each stage steps back by whole cells. Strut heights are read off photographs.
 pub fn golden_gate() -> SuspensionSpec {
     let road = 746.0 * FT - 500.0 * FT; // 246 ft
+                                        // (top, across, along) in feet; the first stage ends under the deck
     let stages = [
-        (road - 4.0, 33.0, 54.0),
-        (296.0 * FT + 92.0, 30.0, 48.0),
-        (0.0, 26.5, 41.0),
-        (0.0, 23.0, 35.0),
-        (0.0, 20.0, 29.0),
+        (216.0, 33.0, 54.0),
+        (0.0, 27.5, 47.0),
+        (0.0, 24.5, 40.0),
+        (0.0, 21.0, 33.0),
+        (0.0, 17.5, 26.0),
     ];
     let struts = [
-        Strut {
-            bottom: road + 59.0,
-            top: road + 70.0,
-        },
-        Strut {
-            bottom: road + 104.0,
-            top: road + 113.0,
-        },
-        Strut {
-            bottom: road + 133.0,
-            top: road + 140.0,
-        },
-        Strut {
-            bottom: 746.0 * FT - 6.5,
-            top: 746.0 * FT,
-        },
-    ];
-    let mut tops = vec![stages[0].0];
+        (400.0, 425.0),
+        (525.0, 547.0),
+        (625.0, 645.0),
+        (710.0, 746.0),
+    ]
+    .map(|(b, t)| Strut {
+        bottom: b * FT,
+        top: t * FT,
+    });
+    let mut tops = vec![stages[0].0 * FT];
     tops.extend(struts.iter().map(|s| s.top));
     let stages = stages
         .iter()
@@ -160,7 +154,7 @@ pub fn golden_gate() -> SuspensionSpec {
         side_span: 1125.0 * FT,
         cable_spacing: 90.0 * FT,
         cable_diameter: 36.375 * INCH,
-        sag: 4200.0 * FT / 9.0,
+        sag: 470.0 * FT,
         tower_top: 746.0 * FT,
         pier_top: 12.0,
         roadway_at_tower: road,
@@ -173,9 +167,8 @@ pub fn golden_gate() -> SuspensionSpec {
         footway: 10.0 * FT,
         tower: TowerSpec {
             stages,
-            inner: 34.0 * FT,
             struts: struts.to_vec(),
-            flutes: 3,
+            cell: 3.5 * FT,
             braced_below: true,
         },
         anchorage: [62.0, 40.0, 14.0],
@@ -226,23 +219,43 @@ impl SuspensionSpec {
             self.roadway_at_tower + self.crown + 0.5,
             self.tower_top,
         )?;
+        if self.tower.stages.is_empty() {
+            return Err(BridgeError::EmptyHall);
+        }
         let road = self.roadway * 0.5 + self.footway;
         within(
-            "tower inner half width",
-            self.tower.inner,
-            self.roadway * 0.5,
+            "legs' inner faces at the roadway",
+            self.leg_inner(self.roadway_at_tower),
+            self.roadway * 0.5 - 1e-6,
             self.cable_spacing * 0.5,
         )?;
         within(
             "deck half width",
             road,
-            self.tower.inner,
+            self.roadway * 0.5,
             self.cable_spacing * 0.5 + 0.01,
         )?;
-        if self.tower.stages.is_empty() {
-            return Err(BridgeError::EmptyHall);
-        }
+        within("cell", self.tower.cell, 0.05, 5.0)?;
         Ok(())
+    }
+
+    /// The stage of a tower leg that a height falls in.
+    pub fn stage_at(&self, y: f64) -> LegStage {
+        let st = &self.tower.stages;
+        st.iter()
+            .find(|s| s.top >= y)
+            .or(st.last())
+            .copied()
+            .unwrap_or(LegStage {
+                top: self.tower_top,
+                across: 1.0,
+                along: 1.0,
+            })
+    }
+
+    /// Distance from the bridge's centre line to the inner face of a leg at height `y`.
+    pub fn leg_inner(&self, y: f64) -> f64 {
+        self.cable_spacing * 0.5 - self.stage_at(y).across * 0.5
     }
 
     /// Half the length of the bridge to the pylons.
@@ -296,7 +309,7 @@ impl SuspensionSpec {
     pub fn bands(&self) -> Vec<f64> {
         let t = self.main_span * 0.5;
         let p = self.hanger_pitch;
-        let tower_gap = self.tower.stages[0].along * 0.5 + p * 0.5;
+        let tower_gap = self.stage_at(self.roadway_at_tower).along * 0.5 + p * 0.5;
         let mut out = Vec::new();
         let mut x = p * 0.5 * (((t / p).fract() > 0.25) as u8 as f64);
         while x < t - tower_gap {
@@ -353,44 +366,92 @@ pub fn prism(o: &[DVec2], y0: f64, y1: f64, bevel: f64) -> PieceMesh {
     )
 }
 
+/// Upright column with flat faces and sharp edges, its plan an outline in (x, z) that is
+/// star-shaped round its mean point, from `y0` to `y1`.
+pub(crate) fn column(o: &[DVec2], y0: f64, y1: f64) -> PieceMesh {
+    let mut m = PieceMesh::default();
+    let n = o.len();
+    if n < 3 {
+        return m;
+    }
+    let area: f64 = (0..n).map(|i| o[i].perp_dot(o[(i + 1) % n])).sum();
+    let out = if area > 0.0 { 1.0 } else { -1.0 };
+    let mut vert = |m: &mut PieceMesh, p: DVec3, nrm: DVec3, uv: DVec2| {
+        m.vertices.push(PieceVertex {
+            pos: p.as_vec3().to_array(),
+            normal: nrm.as_vec3().to_array(),
+            uv: uv.as_vec2().to_array(),
+            edge: 0.5,
+        });
+        (m.vertices.len() - 1) as u32
+    };
+    let face = |m: &mut PieceMesh, t: [u32; 3], nrm: DVec3| {
+        let p = t.map(|i| DVec3::from(m.vertices[i as usize].pos.map(f64::from)));
+        let c = (p[1] - p[0]).cross(p[2] - p[0]);
+        if c.length_squared() < 1e-18 {
+            return;
+        }
+        m.indices.extend(if c.dot(nrm) >= 0.0 {
+            t
+        } else {
+            [t[0], t[2], t[1]]
+        });
+    };
+    let mut u = 0.0;
+    for i in 0..n {
+        let (a, b) = (o[i], o[(i + 1) % n]);
+        let d = b - a;
+        let nrm = DVec3::new(d.y, 0.0, -d.x).normalize_or(DVec3::X) * out;
+        let len = d.length();
+        let q = [
+            vert(&mut m, DVec3::new(a.x, y0, a.y), nrm, v2(u, y0)),
+            vert(&mut m, DVec3::new(b.x, y0, b.y), nrm, v2(u + len, y0)),
+            vert(&mut m, DVec3::new(b.x, y1, b.y), nrm, v2(u + len, y1)),
+            vert(&mut m, DVec3::new(a.x, y1, a.y), nrm, v2(u, y1)),
+        ];
+        face(&mut m, [q[0], q[1], q[2]], nrm);
+        face(&mut m, [q[0], q[2], q[3]], nrm);
+        u += len;
+    }
+    let mid = o.iter().copied().sum::<DVec2>() / n as f64;
+    for (y, nrm) in [(y0, -DVec3::Y), (y1, DVec3::Y)] {
+        let c = vert(&mut m, DVec3::new(mid.x, y, mid.y), nrm, mid);
+        let ring: Vec<u32> = o
+            .iter()
+            .map(|p| vert(&mut m, DVec3::new(p.x, y, p.y), nrm, *p))
+            .collect();
+        for i in 0..n {
+            face(&mut m, [c, ring[i], ring[(i + 1) % n]], nrm);
+        }
+    }
+    m
+}
+
 /// Rectangle in plan round a centre.
 pub(crate) fn rect(c: DVec2, a: f64, b: f64) -> Vec<DVec2> {
     vec![c + v2(-a, -b), c + v2(a, -b), c + v2(a, b), c + v2(-a, b)]
 }
 
-/// Plan of a tower leg: `along` by `across`, flat plated faces with a recessed vertical reveal
-/// set in from each corner (`flutes` reveals per face, from the corners inwards), and
-/// chamfered corners.
-fn leg_plan(along: f64, across: f64, flutes: u32) -> Vec<DVec2> {
+/// Plan of a tower leg, `along` by `across`: flat plated faces, each corner stepping back one
+/// riveted cell at a time, twice, as the cells of the real legs do.
+pub(crate) fn leg_plan(along: f64, across: f64, cell: f64) -> Vec<DVec2> {
     let (hx, hz) = (along * 0.5, across * 0.5);
-    let c = (across.min(along) * 0.035).max(0.12);
-    let deep = (along.min(across) * 0.035).clamp(0.15, 0.45);
-    let wide = (across.min(along) * 0.07).clamp(0.3, 0.9);
-    // points along one face from its start to its end, `len` long, as (along the face, inwards)
-    let face = |len: f64| {
-        let h = len * 0.5;
-        let mut p = vec![v2(-h + c, 0.0)];
-        let mut cuts = Vec::new();
-        for k in 0..flutes {
-            let a = -h + c + wide * (0.8 + 1.9 * k as f64);
-            cuts.push(a);
-            cuts.push(h - c - wide * (1.8 + 1.9 * k as f64));
-        }
-        cuts.sort_by(f64::total_cmp);
-        for a in cuts {
-            if a > -h + c && a + wide < h - c {
-                p.extend([v2(a, 0.0), v2(a + 0.04, deep), v2(a + wide - 0.04, deep), v2(a + wide, 0.0)]);
-            }
-        }
-        p.push(v2(h - c, 0.0));
-        p
-    };
-    // walk round anticlockwise in (x, z): +x face (z rising), +z face (x falling), -x face, -z face
+    let c = cell.min(along / 6.0).min(across / 6.0);
+    let corner = [
+        v2(hx, hz - 2.0 * c),
+        v2(hx - c, hz - 2.0 * c),
+        v2(hx - c, hz - c),
+        v2(hx - 2.0 * c, hz - c),
+        v2(hx - 2.0 * c, hz),
+    ];
     let mut o = Vec::new();
-    o.extend(face(across).iter().map(|p| v2(hx - p.y, p.x)));
-    o.extend(face(along).iter().map(|p| v2(-p.x, hz - p.y)));
-    o.extend(face(across).iter().map(|p| v2(-hx + p.y, -p.x)));
-    o.extend(face(along).iter().map(|p| v2(p.x, -hz + p.y)));
+    for (sx, sz) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
+        let mut q: Vec<DVec2> = corner.iter().map(|p| v2(p.x * sx, p.y * sz)).collect();
+        if sx * sz < 0.0 {
+            q.reverse();
+        }
+        o.extend(q);
+    }
     o
 }
 
@@ -470,7 +531,14 @@ pub(crate) fn once(
     id
 }
 
-pub(crate) fn place(m: &mut BuildingModel, p: Part, at: DVec3, turn: DMat3, tint: f32, bears: bool) -> u32 {
+pub(crate) fn place(
+    m: &mut BuildingModel,
+    p: Part,
+    at: DVec3,
+    turn: DMat3,
+    tint: f32,
+    bears: bool,
+) -> u32 {
     let (t, b) = (m.tint, m.bears);
     (m.tint, m.bears) = (tint, bears);
     let id = put(m, p, at, turn);
@@ -522,13 +590,14 @@ pub fn suspension_bridge(s: &SuspensionSpec) -> Result<(BuildingModel, BridgeFac
     Ok((m, facts))
 }
 
-/// Pier, legs, struts, bracing and saddles of the tower at `x`. Returns the saddle pieces, one
-/// per cable, -z first.
+/// Pier, legs, struts, bracing and saddles of the tower at `x`. The legs stand on the cable
+/// lines. Returns the saddle pieces, one per cable, -z first.
 pub fn suspension_tower(m: &mut BuildingModel, s: &SuspensionSpec, x: f64) -> [Option<u32>; 2] {
     let t = &s.tower;
     let base = t.stages[0];
+    let half = s.cable_spacing * 0.5;
     // pier with pointed ends against the current
-    let (px, pz) = (base.along * 0.5 + 6.0, t.inner + base.across + 6.0);
+    let (px, pz) = (base.along * 0.5 + 6.0, half + base.across * 0.5 + 6.0);
     let nose = 9.0;
     let pier_plan = vec![
         v2(x - px - nose, 0.0),
@@ -547,19 +616,20 @@ pub fn suspension_tower(m: &mut BuildingModel, s: &SuspensionSpec, x: f64) -> [O
     );
     let mut saddles = [None, None];
     let road = s.road_at(x);
+    // leg pieces per side, with the height each one ends at
+    let mut legs: [Vec<(f64, f64, Option<u32>)>; 2] = [Vec::new(), Vec::new()];
     for (i, zs) in [-1.0, 1.0].into_iter().enumerate() {
+        let zc = zs * half;
         let mut below = pier;
         let mut y0 = s.pier_top;
         for (k, st) in t.stages.iter().enumerate() {
-            // inner face stays put, the leg steps back on its outer face
-            let zc = zs * (t.inner + st.across * 0.5);
-            let plan: Vec<DVec2> = leg_plan(st.along, st.across, t.flutes)
+            let plan: Vec<DVec2> = leg_plan(st.along, st.across, t.cell)
                 .iter()
                 .map(|p| *p + v2(x, zc))
                 .collect();
             let leg = once(
                 m,
-                prism(&plan, y0, st.top, 0.04),
+                column(&plan, y0, st.top),
                 Stuff::PaintedSteel,
                 tint::TOWER,
                 true,
@@ -572,25 +642,39 @@ pub fn suspension_tower(m: &mut BuildingModel, s: &SuspensionSpec, x: f64) -> [O
                 DVec3::Y,
                 st.along * st.across * 0.6,
             );
-            // a cap where the next stage steps back
+            legs[i].push((y0, st.top, leg));
+            // a sloped ledge where the next stage steps back
             if k + 1 < t.stages.len() {
-                let cap_plan = rect(
-                    v2(x, zs * (t.inner + st.across * 0.5)),
-                    st.along * 0.5 + 0.15,
-                    st.across * 0.5 + 0.15,
+                let mut cap = column(
+                    &leg_plan(st.along + 0.2, st.across + 0.2, t.cell)
+                        .iter()
+                        .map(|p| *p + v2(x, zc))
+                        .collect::<Vec<_>>(),
+                    st.top - 0.5,
+                    st.top - 0.2,
                 );
-                let cap = once(
-                    m,
-                    prism(&cap_plan, st.top - 0.7, st.top, 0.12),
-                    Stuff::PaintedSteel,
-                    tint::PAINT,
-                    true,
+                let next = t.stages[k + 1];
+                join(
+                    &mut cap,
+                    &column(
+                        &leg_plan(
+                            (st.along + next.along) * 0.5,
+                            (st.across + next.across) * 0.5,
+                            t.cell,
+                        )
+                        .iter()
+                        .map(|p| *p + v2(x, zc))
+                        .collect::<Vec<_>>(),
+                        st.top - 0.2,
+                        st.top,
+                    ),
                 );
+                let cap = once(m, cap, Stuff::PaintedSteel, tint::TOWER, true);
                 touch(
                     m,
                     leg,
                     cap,
-                    v3(x, st.top - 0.7, zc),
+                    v3(x, st.top - 0.5, zc),
                     DVec3::Y,
                     st.along * st.across,
                 );
@@ -602,7 +686,6 @@ pub fn suspension_tower(m: &mut BuildingModel, s: &SuspensionSpec, x: f64) -> [O
         }
         // saddle housing on top of the leg
         let top = t.stages.last().copied().unwrap_or(base);
-        let zc = zs * s.cable_spacing * 0.5;
         let mut hood = prism(
             &rect(v2(x, zc), top.along * 0.32, top.across * 0.42),
             y0,
@@ -629,108 +712,157 @@ pub fn suspension_tower(m: &mut BuildingModel, s: &SuspensionSpec, x: f64) -> [O
         );
         saddles[i] = saddle;
     }
-    // the stage a height falls in, for the inner faces
-    let stage_at = |y: f64| {
-        t.stages
+    // the leg piece a height falls in, per side
+    let leg_at = |y: f64, i: usize| {
+        legs[i]
             .iter()
-            .find(|st| st.top >= y)
-            .copied()
-            .unwrap_or(base)
+            .find(|l| l.1 >= y)
+            .or(legs[i].last())
+            .and_then(|l| l.2)
     };
-    // portal struts above the deck: a deep plated beam, its faces set back from the legs' faces
-    // and divided by upright ribs
+    // ties a piece that spans between the legs to both legs at height `y`
+    let tie = |m: &mut BuildingModel, id: Option<u32>, at: f64, y: f64, area: f64| {
+        let inner = s.leg_inner(y);
+        for (i, zs) in [-1.0, 1.0].into_iter().enumerate() {
+            touch(
+                m,
+                leg_at(y, i),
+                id,
+                v3(at, y, zs * inner),
+                DVec3::Z * zs,
+                area,
+            );
+        }
+    };
+    // portal struts above the deck: a deep plated beam between the inner faces, its faces set
+    // back from the legs' faces and divided by upright ribs
     for (k, st) in t.struts.iter().enumerate() {
-        let leg = stage_at(st.bottom);
-        let along = leg.along * 0.62;
         let (y0, y1) = (st.bottom, st.top);
-        let mut beam = soft_box(v3(x - along * 0.5, y0, -t.inner - 0.3), v3(x + along * 0.5, y1, t.inner + 0.3), 0.06);
+        let leg = s.stage_at(y0 + 0.1);
+        let along = leg.along * 0.8;
+        let w = s.leg_inner(y0 + 0.1) + 0.3;
+        let mut beam = soft_box(
+            v3(x - along * 0.5, y0, -w),
+            v3(x + along * 0.5, y1, w),
+            0.06,
+        );
         let ribs = 9 + 2 * k as i32;
         for f in [-1.0, 1.0] {
             let face = x + f * along * 0.5;
             for (ya, yb) in [(y0, y0 + 0.45), (y1 - 0.6, y1)] {
-                join(&mut beam, &soft_box(v3(face - 0.15, ya, -t.inner - 0.3), v3(face + 0.15, yb, t.inner + 0.3), 0.03));
+                join(
+                    &mut beam,
+                    &soft_box(v3(face - 0.15, ya, -w), v3(face + 0.15, yb, w), 0.03),
+                );
             }
             for r in 0..ribs {
-                let z = -t.inner + 2.0 * t.inner * (r as f64 + 0.5) / ribs as f64;
-                join(&mut beam, &soft_box(v3(face - 0.1, y0 + 0.45, z - 0.16), v3(face + 0.1, y1 - 0.6, z + 0.16), 0.02));
+                let z = -w + 2.0 * w * (r as f64 + 0.5) / ribs as f64;
+                join(
+                    &mut beam,
+                    &soft_box(
+                        v3(face - 0.1, y0 + 0.45, z - 0.16),
+                        v3(face + 0.1, y1 - 0.6, z + 0.16),
+                        0.02,
+                    ),
+                );
             }
         }
-        once(m, beam, Stuff::PaintedSteel, tint::TOWER, true);
+        let id = once(m, beam, Stuff::PaintedSteel, tint::TOWER, true);
+        tie(m, id, x, (y0 + y1) * 0.5, along * (y1 - y0));
     }
     // every portal is framed by stepped frames, each set further back and further into the
     // opening than the one before: the towers' Art Deco outline
-    let mut openings = vec![(road + 0.3, t.struts.first().map_or(s.tower_top, |q| q.bottom), false)];
+    let mut openings = vec![(
+        road + 0.3,
+        t.struts.first().map_or(s.tower_top, |q| q.bottom),
+        false,
+    )];
     for w in t.struts.windows(2) {
         openings.push((w[0].top, w[1].bottom, true));
     }
     for (b, top, sill) in openings {
-        let leg = stage_at(top - 0.1);
-        let inner = t.inner;
+        let leg = s.stage_at(top - 0.1);
+        let inner = s.leg_inner(top - 0.1);
+        // the opening's sides follow the narrowest stage it passes
+        let side = s.leg_inner(b + 0.1).max(inner);
         for j in 0..4 {
             let hx = leg.along * 0.5 - 0.12 - j as f64 * 0.55;
             if hx < 0.8 {
                 break;
             }
             let p = 0.45 + j as f64 * 0.5;
-            let mut frame = soft_box(v3(x - hx, top - p, -inner), v3(x + hx, top, inner), 0.03);
+            let mut frame = soft_box(v3(x - hx, top - p, -side), v3(x + hx, top, side), 0.03);
             for zs in [-1.0, 1.0] {
-                let (za, zb) = (zs * inner, zs * (inner - p));
-                join(&mut frame, &soft_box(v3(x - hx, b, za.min(zb)), v3(x + hx, top - p, za.max(zb)), 0.03));
+                let (za, zb) = (zs * side, zs * (side - p));
+                join(
+                    &mut frame,
+                    &soft_box(
+                        v3(x - hx, b, za.min(zb)),
+                        v3(x + hx, top - p, za.max(zb)),
+                        0.03,
+                    ),
+                );
             }
             if sill {
-                join(&mut frame, &soft_box(v3(x - hx, b, -inner + p), v3(x + hx, b + p * 0.6, inner - p), 0.03));
+                join(
+                    &mut frame,
+                    &soft_box(
+                        v3(x - hx, b, -side + p),
+                        v3(x + hx, b + p * 0.6, side - p),
+                        0.03,
+                    ),
+                );
             }
-            once(m, frame, Stuff::PaintedSteel, tint::TOWER, true);
+            let id = once(m, frame, Stuff::PaintedSteel, tint::TOWER, true);
+            tie(m, id, x, (b + top) * 0.5, hx * 2.0 * p);
         }
     }
     // deck girder and crossed bracing under the deck
     if t.braced_below {
         let girder_top = road - s.truss_depth - 0.2;
-        let leg = stage_at(girder_top);
+        let leg = s.stage_at(girder_top);
         let along = leg.along * 0.6;
-        once(
+        let w = s.leg_inner(girder_top) + 0.3;
+        let girder = once(
             m,
             soft_box(
-                v3(x - along * 0.5, girder_top - 5.0, -t.inner - 0.3),
-                v3(x + along * 0.5, girder_top, t.inner + 0.3),
+                v3(x - along * 0.5, girder_top - 5.0, -w),
+                v3(x + along * 0.5, girder_top, w),
                 0.08,
             ),
             Stuff::PaintedSteel,
-            tint::PAINT,
+            tint::TOWER,
             true,
         );
+        tie(m, girder, x, girder_top - 2.5, along * 5.0);
         let (lo, hi) = (s.pier_top + 4.0, girder_top - 5.0);
         let bays = 2;
         for b in 0..bays {
             let y0 = lo + (hi - lo) * b as f64 / bays as f64;
             let y1 = lo + (hi - lo) * (b + 1) as f64 / bays as f64;
+            let (w0, w1) = (s.leg_inner(y0), s.leg_inner(y1));
             for f in [-1.0, 1.0] {
                 let fx = x + f * along * 0.35;
                 for d in [-1.0, 1.0] {
-                    let a = v3(fx, y0, -t.inner * d);
-                    let c = v3(fx, y1, t.inner * d);
-                    once(
+                    let a = v3(fx, y0, -w0 * d);
+                    let c = v3(fx, y1, w1 * d);
+                    let id = once(
                         m,
                         laced(a, c, 1.1, 2.4, DVec3::X.cross(c - a).normalize(), 0),
                         Stuff::PaintedSteel,
                         tint::PAINT,
                         true,
                     );
+                    touch(m, leg_at(y0, (d < 0.0) as usize), id, a, DVec3::Y, 1.0);
                 }
-                once(
+                let id = once(
                     m,
-                    laced(
-                        v3(fx, y1, -t.inner),
-                        v3(fx, y1, t.inner),
-                        1.1,
-                        2.2,
-                        DVec3::Y,
-                        0,
-                    ),
+                    laced(v3(fx, y1, -w1), v3(fx, y1, w1), 1.1, 2.2, DVec3::Y, 0),
                     Stuff::PaintedSteel,
                     tint::PAINT,
                     true,
                 );
+                tie(m, id, fx, y1, 1.5);
             }
         }
     }
@@ -751,7 +883,7 @@ pub struct Deck {
 pub fn stiffened_deck(m: &mut BuildingModel, s: &SuspensionSpec, facts: &mut BridgeFacts) -> Deck {
     let t = s.main_span * 0.5;
     let half_w = s.cable_spacing * 0.5;
-    let leg_along = s.tower.stages[0].along;
+    let leg_along = s.stage_at(s.roadway_at_tower).along;
     let panel = s.hanger_pitch * 0.5;
     let d = s.truss_depth;
     // panels from the middle out, main span then side span, each ending short of the tower legs
@@ -1040,6 +1172,100 @@ pub fn stiffened_deck(m: &mut BuildingModel, s: &SuspensionSpec, facts: &mut Bri
             _ => {}
         }
     }
+    // through each tower: the roadway on a plated girder between the legs with outriggers at
+    // its ends, and the footways carried round the outside of the legs
+    let road_half = s.roadway * 0.5;
+    let fw = s.footway;
+    for tx in [-t, t] {
+        let y = s.road_at(tx);
+        let w = s.leg_inner(y) - 0.05;
+        let out_z = half_w + s.stage_at(y).across * 0.5 + 0.3;
+        let (x0, x1) = (tx - gap, tx + gap);
+        let mut g = soft_box(v3(x0, y - d + 0.5, -w), v3(x1, y - 0.25, w), 0.05);
+        for ox in [x0 - fw * 0.5, x1 + fw * 0.5] {
+            join(
+                &mut g,
+                &soft_box(
+                    v3(ox - 0.4, y - 1.4, -(out_z + fw)),
+                    v3(ox + 0.4, y - 0.25, out_z + fw),
+                    0.04,
+                ),
+            );
+        }
+        let girder = once(m, g, Stuff::PaintedSteel, tint::PAINT, true);
+        let slab = once(
+            m,
+            soft_box(v3(x0, y - 0.25, -road_half), v3(x1, y, road_half), 0.02),
+            Stuff::Paving,
+            tint::ROAD,
+            false,
+        );
+        touch(
+            m,
+            girder,
+            slab,
+            v3(tx, y - 0.25, 0.0),
+            DVec3::Y,
+            (x1 - x0) * road_half,
+        );
+        for zs in [-1.0, 1.0] {
+            let zb = |a: f64, b: f64| (zs * a).min(zs * b)..=(zs * a).max(zs * b);
+            let boxed = |xa: f64, xb: f64, za: f64, zc: f64, y0: f64, y1: f64| {
+                let (r0, r1) = (zb(za, zc), zb(za, zc));
+                soft_box(v3(xa, y0, *r0.start()), v3(xb, y1, *r1.end()), 0.03)
+            };
+            let mut walk = boxed(x0 - fw, x1 + fw, out_z, out_z + fw, y - 0.25, y + 0.2);
+            for (xa, xb) in [(x0 - fw, x0 - 0.3), (x1 + 0.3, x1 + fw)] {
+                join(
+                    &mut walk,
+                    &boxed(xa, xb, road_half + fw - 0.3, out_z, y - 0.25, y + 0.2),
+                );
+            }
+            let wk = once(m, walk, Stuff::Concrete, tint::PLAIN, false);
+            touch(
+                m,
+                girder,
+                wk,
+                v3(x0 - fw * 0.5, y - 0.25, zs * (out_z + fw * 0.5)),
+                DVec3::Y,
+                0.8,
+            );
+            // railing on the outer edge: top and bottom rails, flat balusters 0.2 m apart
+            let rz = zs * (out_z + fw - 0.15);
+            let (ra, rb) = (x0 - fw + 0.1, x1 + fw - 0.1);
+            let mut rail = member(
+                v3(ra, y + 1.39, rz),
+                v3(rb, y + 1.39, rz),
+                0.16,
+                0.12,
+                DVec3::Y,
+            );
+            join(
+                &mut rail,
+                &member(
+                    v3(ra, y + 0.32, rz),
+                    v3(rb, y + 0.32, rz),
+                    0.12,
+                    0.1,
+                    DVec3::Y,
+                ),
+            );
+            let n = ((rb - ra) / 0.2).floor() as usize;
+            for k in 0..=n {
+                let bx = ra + (rb - ra) * k as f64 / n as f64;
+                join(
+                    &mut rail,
+                    &soft_box(
+                        v3(bx - 0.0032, y + 0.37, rz - 0.05),
+                        v3(bx + 0.0032, y + 1.33, rz + 0.05),
+                        0.0,
+                    ),
+                );
+            }
+            let rl = once(m, rail, Stuff::PaintedSteel, tint::PAINT, false);
+            touch(m, wk, rl, v3(tx, y + 0.2, rz), DVec3::Y, 0.3);
+        }
+    }
     out.nodes = nodes;
     out
 }
@@ -1102,7 +1328,13 @@ pub fn main_cables(
             let path: Vec<DVec3> = (0..=n)
                 .map(|i| at(a + (b - a) * i as f64 / n as f64))
                 .collect();
-            let piece = once(m, tube(&path, r, 18), Stuff::PaintedSteel, tint::CABLE, true);
+            let piece = once(
+                m,
+                tube(&path, r, 18),
+                Stuff::PaintedSteel,
+                tint::CABLE,
+                true,
+            );
             facts.cable_length += path.windows(2).map(|p| p[0].distance(p[1])).sum::<f64>();
             touch(
                 m,
@@ -1134,7 +1366,8 @@ pub fn main_cables(
             let turn = DMat3::from_rotation_z(slope);
             let bd = place(m, band, c, turn, tint::PAINT, false);
             let road = s.road_at(x) + 0.2;
-            for dx in [-0.2, 0.2] {
+            // each band carries two ropes looped over the cable: four falls round it
+            for (dx, dz) in [(-0.2, -0.16), (0.2, -0.16), (-0.2, 0.16), (0.2, 0.16)] {
                 let top = c.y - r - 0.3 + dx * slope.tan();
                 let len = top - road;
                 if len < 0.3 {
@@ -1145,7 +1378,7 @@ pub fn main_cables(
                     (m.tint, m.bears) = (tint::ROPE, true);
                     let id = m.place(
                         rope.shape,
-                        v3(x + dx, road, z) + rope.mid * v3(1.0, len, 1.0),
+                        v3(x + dx, road, z + dz) + rope.mid * v3(1.0, len, 1.0),
                         DMat3::IDENTITY,
                         v3(1.0, len, 1.0),
                     );
@@ -1153,8 +1386,22 @@ pub fn main_cables(
                     id
                 };
                 facts.ropes += 1;
-                touch(m, Some(bd), Some(id), v3(x + dx, top, z), DVec3::Y, 0.004);
-                touch(m, nodes[k], Some(id), v3(x + dx, road, z), DVec3::Y, 0.004);
+                touch(
+                    m,
+                    Some(bd),
+                    Some(id),
+                    v3(x + dx, top, z + dz),
+                    DVec3::Y,
+                    0.004,
+                );
+                touch(
+                    m,
+                    nodes[k],
+                    Some(id),
+                    v3(x + dx, road, z + dz),
+                    DVec3::Y,
+                    0.004,
+                );
             }
         }
     }
@@ -1285,20 +1532,17 @@ mod tests {
         for s in &m.shapes {
             for l in &s.lods {
                 assert!(l.mesh.indices.len() % 3 == 0);
-                assert!(
-                    l.mesh.vertices.iter().all(|v| v
-                        .pos
-                        .iter()
-                        .chain(&v.normal)
-                        .all(|x| x.is_finite()))
-                );
+                assert!(l.mesh.vertices.iter().all(|v| v
+                    .pos
+                    .iter()
+                    .chain(&v.normal)
+                    .all(|x| x.is_finite())));
             }
         }
-        assert!(
-            m.pieces
-                .iter()
-                .all(|p| p.m.iter().flatten().all(|x| x.is_finite()))
-        );
+        assert!(m
+            .pieces
+            .iter()
+            .all(|p| p.m.iter().flatten().all(|x| x.is_finite())));
         let loose = loose_contacts(&m, 0.6);
         for c in loose.iter().step_by(97).take(8) {
             println!(
@@ -1320,7 +1564,7 @@ mod tests {
         near("suspended length", f.suspended_length, 6450.0 * FT, 0.001);
         near("tower above road", f.towers_above_road, 500.0 * FT, 0.001);
         near("clearance", f.clearance, 220.0 * FT, 0.04);
-        near("suspender pairs", f.ropes as f64 / 2.0, 250.0, 0.04);
+        near("suspender pairs", f.ropes as f64 / 4.0, 250.0, 0.04);
         near("cable length", f.cable_length / 2.0, 7650.0 * FT, 0.05);
         let (lo, hi) = m.bounds().unwrap();
         near("top", hi.y, 746.0 * FT, 0.002);
@@ -1361,7 +1605,7 @@ mod prism_tests {
 
     #[test]
     fn prism_stays_in_its_box() {
-        for o in [rect(v2(1000.0, 0.0), 30.0, 20.0), leg_plan(16.0, 10.0, 3)] {
+        for o in [rect(v2(1000.0, 0.0), 30.0, 20.0), leg_plan(16.0, 10.0, 1.0)] {
             let m = prism(&o, -12.0, 60.0, 0.3);
             for v in &m.vertices {
                 let p = DVec3::from(v.pos.map(f64::from));
@@ -1406,7 +1650,7 @@ mod size_tests {
             &mut t.roadway,
             &mut t.footway,
             &mut t.anchor_back,
-            &mut t.tower.inner,
+            &mut t.tower.cell,
         ] {
             *v *= k;
         }

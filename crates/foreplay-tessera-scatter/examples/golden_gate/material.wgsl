@@ -202,15 +202,81 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.albedo = c; o.rough = mix(0.92, 0.5, wet);
         }
         case 31u: {                                            // painted bridge steel: International Orange
-            var c = vec3f(0.56, 0.072, 0.034);
+            // the paint chip (CMYK 0/69/100/6, about #F04A00), a little dulled by fog and salt
+            var c = vec3f(0.62, 0.062, 0.020);
             if (tone == 1.0) { c = vec3f(0.80, 0.78, 0.62); }   // lamp glass
             c *= 0.90 + 0.16 * fbm3(w * vec3f(1.5, 0.6, 1.5));
+            var n = n0;
+            if (tone == 7.0) {
+                // tower plate: flat plates on 3.5 ft cells, butt seams with double rows of rivets
+                // every 4 in, the courses staggered up the leg
+                let a = abs(n0);
+                var u = w.x;
+                var vv = w.y;
+                var tu = vec3f(1.0, 0.0, 0.0);
+                var tv = vec3f(0.0, 1.0, 0.0);
+                if (a.x > a.z && a.x > a.y) { u = w.z; tu = vec3f(0.0, 0.0, 1.0); }
+                if (a.y > a.x && a.y > a.z) { vv = w.z; tv = vec3f(0.0, 0.0, 1.0); }
+                let cw = 1.0668;
+                let ch = 3.2004;
+                let row = floor(vv / ch);
+                let uu = u / cw + 0.5 * (row - 2.0 * floor(row * 0.5));
+                let su = abs(fract(uu + 0.5) - 0.5) * cw;           // to the nearest upright seam
+                let sv = abs(fract(vv / ch + 0.5) - 0.5) * ch;       // to the nearest course seam
+                let seam_fade = smoothstep(260.0, 40.0, dist);
+                let seam = (1.0 - smoothstep(0.004, 0.012, min(su, sv))) * seam_fade;
+                c *= 1.0 - 0.45 * seam;
+                // rivets: two rows 2.5 in either side of every seam, 4 in apart
+                let rv_fade = smoothstep(45.0, 8.0, dist);
+                if (rv_fade > 0.0) {
+                    let pitch = 0.1016;
+                    var best = 1.0;
+                    var off = vec2f(0.0);
+                    // upright seams
+                    let du = (fract(uu + 0.5) - 0.5) * cw;
+                    for (var k = -1; k <= 1; k = k + 2) {
+                        let ru = du - f32(k) * 0.0635;
+                        let rvv = (fract(vv / pitch) - 0.5) * pitch;
+                        let d = length(vec2f(ru, rvv));
+                        if (d < best) { best = d; off = vec2f(ru, rvv); }
+                    }
+                    // course seams
+                    let dv = (fract(vv / ch + 0.5) - 0.5) * ch;
+                    for (var k = -1; k <= 1; k = k + 2) {
+                        let rvv = dv - f32(k) * 0.0635;
+                        let ru = (fract(u / pitch) - 0.5) * pitch;
+                        let d = length(vec2f(ru, rvv));
+                        if (d < best) { best = d; off = vec2f(ru, rvv); }
+                    }
+                    let head = 0.019;
+                    if (best < head) {
+                        let tilt = off / head * 0.8 * rv_fade;
+                        n = normalize(n0 + tu * tilt.x + tv * tilt.y);
+                        c *= 1.0 + 0.10 * rv_fade;
+                    }
+                    if (best < head * 1.25 && best >= head) { c *= 1.0 - 0.35 * rv_fade; }
+                }
+                // each plate is a touch out of flat, and paint runs dark from the seams
+                c *= 1.0 - 0.06 * vnoise(vec3f(floor(uu) * 3.1, row * 1.7, 4.0));
+                c *= 1.0 - 0.10 * smoothstep(0.08, 0.0, sv) * step(fract(vv / ch), 0.5) * seam_fade;
+            }
+            if (tone == 8.0) {
+                // suspender rope: six strands laid round a core, paint filling the valleys
+                let th = atan2(n0.z, n0.x);
+                let lay = 0.44;
+                let sp = fract(w.y / lay * 6.0 + th * 6.0 / 6.2831853);
+                let valley = smoothstep(0.30, 0.0, abs(sp - 0.5) - 0.2);
+                let rope_fade = smoothstep(60.0, 6.0, dist);
+                c *= 1.0 - 0.40 * valley * rope_fade;
+                let side = normalize(cross(vec3f(0.0, 1.0, 0.0), n0) + vec3f(1e-4, 0.0, 0.0));
+                n = normalize(n0 + side * (sp - 0.5) * 0.9 * rope_fade);
+            }
             // paint chalks where the sun and fog work on it, grime gathers under ledges
             let chalk = smoothstep(0.45, 0.85, fbm3(w * vec3f(0.9, 0.25, 0.9) + r * 5.0));
             c = mix(c, c * vec3f(1.12, 1.25, 1.30), chalk * 0.30);
             c *= 1.0 - 0.22 * smoothstep(0.0, -0.8, n0.y) - 0.15 * smoothstep(0.55, 0.85, vnoise(vec3f(w.x * 2.0, w.y * 0.15, w.z * 2.0)));
             o.albedo = c; o.rough = 0.48 + 0.18 * chalk; o.f0 = 0.045;
-            o.n = bump(w, n0, 18.0, 0.05 * near);
+            o.n = bump(w, n, 18.0, 0.05 * near);
         }
         case 32u: {                                            // road: asphalt, lane lines, wheel tracks
             var c = vec3f(0.050, 0.048, 0.046) * (0.85 + 0.3 * fbm3(w * vec3f(0.4, 1.0, 1.6)));

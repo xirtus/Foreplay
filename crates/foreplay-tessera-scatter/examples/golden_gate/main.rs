@@ -103,7 +103,18 @@ fn main() -> Res<()> {
         // on the footway by the city tower, looking up its legs
         View {
             name: "golden_gate_tower",
-            cam: look(size, [tower - 70.0, road + 1.9, -11.6], [tower, road + 95.0, -6.0], 62.0, 0.0, 0.2, 6000.0),
+            cam: look(size, [tower - 62.0, road + 1.9, -11.6], [tower, road + 95.0, -6.0], 62.0, 0.0, 0.2, 6000.0),
+            sun: ([tower, road + 60.0, 0.0], 140.0),
+            reach: 400.0,
+            exposure: 0.52,
+            mirror: 0.0,
+            hall: away,
+            haze: 0.00012,
+        },
+        // close under a leg from the footway, past the suspender ropes, as in a visitor's photo
+        View {
+            name: "golden_gate_leg",
+            cam: look(size, [tower - 26.0, road + 1.7, -11.2], [tower - 3.0, road + 140.0, -15.5], 58.0, 0.0, 0.1, 6000.0),
             sun: ([tower, road + 60.0, 0.0], 140.0),
             reach: 400.0,
             exposure: 0.52,
