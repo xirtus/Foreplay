@@ -1036,7 +1036,7 @@ fn joints(b: &mut Bench) {
     ] {
         b.weld(x, y, reach, pitch, kn);
     }
-    b.weld("tail lamp ~", "tail panel", 0.05, 0.10, 1.5);
+    b.weld("tail lamp ~", "tail panel", 0.07, 0.10, 1.5);
     b.bolt("headlamp ~", "radiator support", c(0.440, 0.560, 0.715), 1.5);
     b.weld("grille", "radiator support", 0.45, 0.30, 1.0);
     b.bolt("front wing ~", "hinge post ~", c(1.420, 0.870, 0.75), 7.0);
