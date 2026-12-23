@@ -339,7 +339,7 @@
     "id": "crumple",
     "name": "Cars made of real parts that crumple",
     "category": "physics",
-    "summary": "Five whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon), each a couple of hundred real parts with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
+    "summary": "Seven whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier), each a couple of hundred real parts with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
     "status": "experimental",
     "crate": "foreplay-crumple",
     "paths": [
@@ -351,7 +351,9 @@
       "Rig",
       "Crash",
       "Mesh",
-      "Scene"
+      "Scene",
+      "Pattern",
+      "Wreck"
     ],
     "used_by": [],
     "controls": {},
@@ -368,7 +370,7 @@
       "crates/foreplay-crumple/README.md"
     ],
     "repo": "",
-    "notes": "Not real time: it is the reference that the drivable cars in `vehicles` are to be fitted to. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
+    "notes": "Two solvers over the same parts: the slow one (`crash`, `film`) is the reference; `live` wrecks any of the cars in real time and is what `vehicles` drives. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
   },
   {
     "id": "destruction",
@@ -1937,6 +1939,42 @@
     "notes": ""
   },
   {
+    "id": "rail",
+    "name": "Railways made of their real parts",
+    "category": "world",
+    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. All drawn by code, with procedural finishes and a path-traced picture tool.",
+    "status": "experimental",
+    "crate": "foreplay-rail",
+    "paths": [
+      "crates/foreplay-rail"
+    ],
+    "entry": [
+      "Alignment",
+      "TrackSpec",
+      "bay",
+      "rails",
+      "BogieSpec",
+      "WheelSpec",
+      "Model"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "crumple"
+    ],
+    "tags": [
+      "sandbox",
+      "vehicles",
+      "trains"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-rail/README.md"
+    ],
+    "repo": "",
+    "notes": "The steam train and the subway are built on this. Not in the game yet. Tests: cargo test -p foreplay-rail."
+  },
+  {
     "id": "raindrops",
     "name": "Raindrops",
     "category": "weather",
@@ -2470,7 +2508,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "Bring your own LODs for thin cards (leaves, moss): edge-collapse simplification erodes them. Instances are 64 bytes (3x4 matrix rows, proto, seed, a, sat), vertices 36 bytes. Draw into your own colour + depth pass after encode_cull; ScatterRenderer::with_sun_shadows adds a shadow map that others can draw into; with_options writes a G-buffer. A material may tilt `scatter_normal` for detail finer than the mesh. The demo's rocks are RockForge's (foreplay-quarry). Plants must keep off rocks: demo_scene::Footprint is a signed distance to where rocks break the ground, checked by a test. Try: cargo run --release -p foreplay-tessera-scatter --features demo --bin scatter_demo (one million objects). GPU selection equals the CPU reference (test gpu_selection_equals_cpu_reference). Standalone public copy: https://github.com/xirtus/tessera (same files; keep the two in step)."
+    "notes": "Bring your own LODs for thin cards (leaves, moss): edge-collapse simplification erodes them. Instances are 64 bytes (3x4 matrix rows, proto, seed, a, sat), vertices 36 bytes. Draw into your own colour + depth pass after encode_cull; ScatterRenderer::with_sun_shadows adds a shadow map that others can draw into; with_options writes a G-buffer. A material may tilt `scatter_normal` for detail finer than the mesh. The demo's rocks are RockForge's (foreplay-quarry), its soil Matsynth's (matsynth::earth). Plants must keep off rocks: demo_scene::Footprint is a signed distance to where rocks break the ground, checked by a test. Try: cargo run --release -p foreplay-tessera-scatter --features demo --bin scatter_demo (one million objects). GPU selection equals the CPU reference (test gpu_selection_equals_cpu_reference). Standalone public copy: https://github.com/xirtus/tessera (same files; keep the two in step)."
   },
   {
     "id": "tessera",
@@ -2529,7 +2567,7 @@
     "id": "tryst",
     "name": "Tryst: one frame for all graphics",
     "category": "rendering",
-    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (FP_TRYST=iguazu draws the falls' spray with Iguazu in Fernbank's own pass).",
+    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (FP_TRYST=iguazu draws its waterfall in the shared frame). Also draws waterfalls: white sheets that tear into strands in free fall, with lacy foam where they land (falls::FallsRenderer).",
     "status": "experimental",
     "crate": "foreplay-tryst",
     "paths": [
@@ -2540,13 +2578,14 @@
       "Frame",
       "View",
       "FrameUniform",
-      "FRAME_WGSL"
+      "FRAME_WGSL",
+      "falls::FallsRenderer"
     ],
     "used_by": [
       "fernbank-island"
     ],
     "controls": {
-      "FP_TRYST": "iguazu or all: Fernbank's falls spray drawn by Iguazu in the shared frame (off by default)"
+      "FP_TRYST": "iguazu or all: Fernbank's waterfall drawn by Tryst's sheets and Iguazu's spray in the shared frame (off by default)"
     },
     "depends": [
       "iguazu",
@@ -2595,19 +2634,22 @@
     "id": "vehicles",
     "name": "Cars (crush, damage, xtricky surfaces)",
     "category": "gameplay",
-    "summary": "Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris; 13 car models in the showcase garage.",
+    "summary": "Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris. Seven are made of all their real parts (`crumple`) and fold, tear and shed them in real time; 13 more models in the showcase garage.",
     "status": "shipping",
     "crate": "foreplay-gameplay",
     "paths": [
       "crates/foreplay-gameplay/src/vehicle",
       "crates/foreplay-showcase/src/play/drive.rs",
-      "crates/foreplay-showcase/src/play/drive"
+      "crates/foreplay-showcase/src/play/drive",
+      "crates/foreplay-crumple/src/live.rs"
     ],
     "entry": [
       "Vehicle",
       "VehicleArchetype",
       "VehicleInput",
-      "Garage"
+      "Garage",
+      "from_parts",
+      "order_parts_cars"
     ],
     "used_by": [
       "crates/foreplay-showcase/src/play/drive.rs"
@@ -2620,7 +2662,8 @@
     },
     "depends": [
       "avatar-locomotion",
-      "surfaces"
+      "surfaces",
+      "crumple"
     ],
     "tags": [
       "sandbox",
@@ -2629,7 +2672,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
+    "notes": "The seven cars park on the coast road near the harbour once worked out (kept in the cache folder afterwards). `--spawn parts` lines them up, `--spawn parts_crash` sets up a ram. Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
   },
   {
     "id": "verifier",

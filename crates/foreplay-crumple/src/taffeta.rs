@@ -3,7 +3,7 @@
 //! skin of two soft bowls meeting at a black waist line, over a cage of thin tubes, with plastic
 //! tubs for a floor and a roof panel that lifts off.
 
-use crate::kit::{Bench, Car, Finish, Piece, Trim, Tyre, at, blob, boxed, bullet, coil, ellipse, laminated, metal, resample, rod, toughened, turned};
+use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, Tyre, at, blob, boxed, bullet, coil, ellipse, laminated, metal, resample, rod, toughened, turned};
 use crate::rig::Fix;
 use crate::shape::{Curve, Mesh, ease, path, polygon};
 use crate::vehicle::{Matter, MatterKind};
@@ -15,6 +15,8 @@ use std::sync::LazyLock;
 pub const CAR: Car = Car {
     name: "taffeta",
     trim: Trim { paint: [0.46, 0.006, 0.006], second: [0.02; 3], metal: 0.0, seats: [0.42, 0.22, 0.10], carpet: [0.16, 0.08, 0.04] },
+    weighs: 1230.0,
+    drives: Drives { low: true, top_speed: 69.0, to_sixty: 6.6, grip: 1.1, front_drive: 0.0, redline_rpm: 7700.0, drag_area: 0.64, spring: 40_000.0 },
     make,
 };
 

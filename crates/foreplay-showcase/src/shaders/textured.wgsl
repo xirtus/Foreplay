@@ -139,6 +139,23 @@ fn textured_color(i: TOut, ff: bool) -> vec4f {
     }
     let sh = shadow_at(p, n) * cloud_shadow(p);
     var col = shade(s, p, v, sh);
+    var a = alb.a;
+    let up = smoothstep(-0.2, 0.3, reflect(-v, n).y);
+    let fr = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+    if (i.mat == 15u) {
+        // clear lacquer over the paint: the sky, and a sharp sun
+        let h = normalize(sun_dir() + v);
+        let sharp = d_ggx(max(dot(n, h), 0.0), 0.004) * 0.25 * (0.04 + 0.96 * pow(1.0 - max(dot(h, v), 0.0), 5.0));
+        col = col * (1.0 - fr) + (sky_reflect(reflect(-v, n)) * fr * mix(0.12, 1.0, up) + sun_radiance() * sh * min(sharp, 40.0) * max(dot(n, sun_dir()), 0.0)) * s.ao;
+    }
+    if (i.mat == 19u) {
+        // clear glass: its own tint thinly, but the whole reflection
+        var bare = s;
+        bare.albedo = vec3f(0.0);
+        let shine = shade(bare, p, v, sh);
+        a = max(alb.a, fr);
+        col = ((col - shine) * alb.a + shine) / a;
+    }
     if (p.y < 0.0) {
         let c = caustic(p.xz, g.cam_pos.w);
         col += s.albedo * sun_radiance() * sh * c * 0.3 * max(s.n.y, 0.0) * smoothstep(0.1, 1.0, -p.y);
@@ -146,7 +163,7 @@ fn textured_color(i: TOut, ff: bool) -> vec4f {
     if (g.cam_pos.y > 0.0 || p.y > 0.0) {
         col = apply_fog(col, p);
     }
-    return vec4f(col, alb.a);
+    return vec4f(col, a);
 }
 
 @fragment
