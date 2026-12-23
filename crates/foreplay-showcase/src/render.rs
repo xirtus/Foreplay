@@ -94,6 +94,9 @@ pub struct Env {
     /// Transient point lights (muzzle flashes): `[x, y, z, intensity]`,
     /// intensity 0 = off. Lit through the lamp slots, by day too.
     pub point_lights: [[f32; 4]; 2],
+    /// How far a wide view is bent like a panorama (0 = straight lines everywhere): the sides
+    /// are not stretched, upright lines stay upright.
+    pub bend: f32,
 }
 
 impl Default for Env {
@@ -118,6 +121,7 @@ impl Default for Env {
             wind: Vec2::new(GRASS_WIND.x, GRASS_WIND.z),
             flash: 0.0,
             point_lights: [[0.0; 4]; 2],
+            bend: 0.0,
         }
     }
 }
@@ -2044,7 +2048,7 @@ impl Renderer {
             dome0: this.domes[0],
             dome1: this.domes[1],
             extent: [EXT_X, EXT_Z, CELL, if this.grass.is_some() { 1.0 } else { 0.0 }],
-            grade: [1.2, 1.1, 0.5, 0.0],
+            grade: [1.2, 1.1, 0.5, env.bend],
             shadow_near: shadow_near.to_cols_array_2d(),
             // depth bias in NDC: ~2.5 texels of the near map, wide map as before
             cascade: [near_texel, near_texel * 2.5 / (near_back + near_r * 3.0), 0.0004, if near_on { 1.0 } else { 0.0 }],

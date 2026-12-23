@@ -160,6 +160,43 @@ impl EngineSpec {
         m
     }
 
+    /// The engine with what only shows when it is opened: tubes, firebox, pistons and valves.
+    /// Bones as in [`Self::build`].
+    #[must_use]
+    pub fn opened(&self) -> Model {
+        let mut m = self.build();
+        steam_raising(&mut m);
+        // where the pistons stand on their rods: in the middle of the stroke halfway round
+        let rest = [0.0, PI * self.gear.driver_radius].map(|r| self.pose(r, 0.0));
+        let middle = |k: u16| (rest[0][k as usize].translation.z + rest[1][k as usize].translation.z) * 0.5;
+        let ring = |r: f32, z: f32| turned(v(0.0, 0.0, z), Vec3::Z, &[[0.0, r - 0.014], [0.0, r + 0.003], [0.012, r + 0.003], [0.012, r - 0.014]], 56);
+        for side in ["left", "right"] {
+            let s = if side == "left" { 1.0 } else { -1.0 };
+            for (bone, name, r, u, x) in [("crosshead", "piston", 0.194f32, CYLINDER, CYL_X), ("inner crosshead", "inner piston", 0.255, INNER, 0.0)] {
+                let Some(b) = m.bone_of(&format!("{bone} {side}")) else { continue };
+                m.bone = b;
+                let from = rest[0][b as usize].translation;
+                // the inside pair sit where their own rods are
+                let x = if x > 0.0 { s * x - from.x } else { m.rod_of(b) };
+                let z = -u - middle(b);
+                let disc = turned(v(x, 0.0, z - 0.055), Vec3::Z, &[[0.0, 0.0], [0.0, r * 0.45], [0.022, r - 0.012], [0.022, r], [0.088, r], [0.088, r - 0.012], [0.110, r * 0.45], [0.110, 0.0]], 64);
+                m.put(&format!("{name} {side}"), disc, of::STEEL);
+                for k in 0..3 {
+                    m.put(&format!("{name} ring {side}"), ring(r, z - 0.031 + 0.022 * k as f32).moved(v(x, 0.0, 0.0)), of::BRASS);
+                }
+            }
+            if let Some(b) = m.bone_of(&format!("valve spindle {side}")) {
+                m.bone = b;
+                let (x, z, r) = (m.rod_of(b), -CYLINDER - middle(b), 0.092);
+                m.put(&format!("piston valve {side}"), turned(v(x, 0.0, z - 0.25), Vec3::Z, &[
+                    [0.0, 0.0], [0.0, r], [0.022, r], [0.022, r - 0.008], [0.030, r - 0.008], [0.030, r], [0.095, r], [0.105, 0.040], [0.250, 0.034], [0.395, 0.040], [0.405, r], [0.470, r], [0.470, r - 0.008], [0.478, r - 0.008], [0.478, r], [0.500, r], [0.500, 0.0],
+                ], 48), of::STEEL);
+            }
+        }
+        m.bone = 0;
+        m
+    }
+
     /// Bones for an engine that has rolled this far, its bogie turned by `swivel`.
     #[must_use]
     pub fn pose(&self, rolled: f32, swivel: f32) -> Vec<Affine3A> {
@@ -634,6 +671,52 @@ fn cylinders(m: &mut Model) {
     // reversing shaft across the engine and the long rod from the cab
     m.put("reversing shaft", rod(at(-1.27, PLATE + 0.10, 5.98), at(1.27, PLATE + 0.10, 5.98), 0.030), of::STEEL);
     m.pair("reversing bearing", block([1.00, 1.06], [PLATE, PLATE + 0.16], [5.92, 6.04], 0.01), of::IRON);
+}
+
+/// Middle of the inside cylinders.
+const INNER: f32 = 1.46;
+
+/// Firebox, tubes and what is in the smokebox: only seen when the boiler is off.
+fn steam_raising(m: &mut Model) {
+    let y = BOILER_Y;
+    let (front, back) = (2.36, 6.72);
+    // tubes on a slanting lattice, steam room left free above them
+    let pitch = 0.074f32;
+    let spots: Vec<Vec2> = (-9i32..=9)
+        .flat_map(|j| (-9i32..=9).map(move |i| Vec2::new((i as f32 + 0.5 * (j.rem_euclid(2)) as f32) * pitch, j as f32 * pitch * 0.866 - 0.05)))
+        .filter(|p| p.length() < 0.63 && p.y < 0.26)
+        .collect();
+    let mut tubes = Mesh::default();
+    let mut ends = turned(at(0.0, y, front + 0.012), Vec3::Z, &[[0.0, 0.0], [0.0, 0.725], [0.020, 0.725], [0.024, 0.715], [0.024, 0.0]], 96);
+    for p in &spots {
+        tubes.add(&Mesh::tube(&[at(p.x, y + p.y, back), at(p.x, y + p.y, front + 0.012)], 0.0255, 12));
+        ends.add(&turned(at(p.x, y + p.y, front - 0.012), Vec3::Z, &[[0.0, 0.030], [0.012, 0.028], [0.012, 0.020], [0.0, 0.019], [0.0, 0.030]], 14));
+    }
+    m.put("boiler tubes", tubes, of::COPPER);
+    m.put("tube plate", ends, of::STEEL);
+    // copper box, stayed all over, with its grate and the arch of fire brick
+    m.put("firebox", block([-0.56, 0.56], [1.66, 2.90], [back, 8.90], 0.11), of::COPPER);
+    let mut stays: Vec<Affine3A> = vec![];
+    for i in 0..19 {
+        let u = back + 0.17 + i as f32 * 0.102;
+        for j in 0..11 {
+            let h = 1.76 + j as f32 * 0.102;
+            stays.extend([-1.0f32, 1.0].map(|s| onto(at(s * 0.56, h, u), Vec3::X * s)));
+        }
+        stays.extend((-4..=4).map(|k| onto(at(k as f32 * 0.102, 2.90, u), Vec3::Y)));
+    }
+    m.many("rivet", rivet(0.012), of::COPPER, stays);
+    let mut grate = Mesh::default();
+    for k in 0..22 {
+        let x = -0.525 + k as f32 * 0.050;
+        grate.add(&block([x - 0.008, x + 0.008], [1.560, 1.635], [back + 0.06, 8.84], 0.0));
+    }
+    m.put("fire grate", grate, of::IRON);
+    // steam from the dome, dry, down to the front
+    m.put("main steam pipe", pipe(&[at(0.0, y + 0.62, 4.55), at(0.0, y + 0.46, 4.55), at(0.0, y + 0.46, 2.42)], 0.10, 0.072), of::COPPER);
+    m.put("regulator valve", turned(at(0.0, y + 0.60, 4.55), Vec3::Y, &[[0.0, 0.0], [0.0, 0.105], [0.03, 0.105], [0.04, 0.080], [0.20, 0.072], [0.21, 0.100], [0.24, 0.100], [0.26, 0.050], [0.26, 0.0]], 32), of::BRASS);
+    // used steam blows up the chimney and draws the fire
+    m.put("blast pipe", turned(at(0.0, 1.80, CHIMNEY), Vec3::Y, &[[0.0, 0.0], [0.0, 0.19], [0.03, 0.19], [0.04, 0.125], [0.55, 0.095], [0.80, 0.075], [0.80, 0.060], [0.74, 0.062], [0.74, 0.0]], 40), of::IRON);
 }
 
 /// Steam pipes, air pump, reservoirs, injector feed, all that runs along the outside.
