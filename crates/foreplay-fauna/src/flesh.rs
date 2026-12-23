@@ -380,13 +380,15 @@ impl Plan {
         let open = lie(vec3(side * 0.55, 0.0, 1.0), up);
         let across = up.cross(open);
         let k = self.skin.size;
+        // A horse's is a tube for its first part.
+        let shut = 0.40 * (self.ear[1] - 2.35);
         let place = |v: f32, u: f32, thick: f32| {
             let leaf = (std::f32::consts::PI * (0.13 + 0.87 * u.powf(0.85)))
                 .sin()
                 .max(0.0)
                 .powf(0.62);
             let r = self.ear[0] * tall * leaf + 0.0012 * k;
-            let a = v * (self.ear[1] + (1.15 - self.ear[1]) * u);
+            let a = v * (self.ear[1] + (1.15 - self.ear[1]) * ((u - shut) / (1.0 - shut)).max(0.0));
             let bend = open * (-0.012 * k * u * u);
             let round = -open * a.cos() + across * a.sin();
             b.head + up * tall * (u - 0.06) + bend + open * r * 0.6 + round * (r + thick * leaf)

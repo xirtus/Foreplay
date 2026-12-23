@@ -300,10 +300,14 @@ impl Bones<'_> {
                 let from = joint.lerp(corner, i as f32 / 8.0);
                 self.put(HEAD, from, front, r * 0.85, r * 1.0, 0.5);
             }
+            // Deep at the back, where the long teeth stand in it.
             let mut p = corner;
-            for t in [0.35, 0.55, 0.75, 0.92] {
-                let q = low(self, t) + vec3(s * 0.055 * long * (1.0 - 0.6 * t), 0.0, 0.0);
-                self.put(HEAD, p, q, r * 1.25, r, 0.6);
+            for (t, tall) in [(0.35, 0.062), (0.55, 0.050), (0.75, 0.022), (0.93, 0.012)] {
+                let q = low(self, t) + vec3(s * 0.055 * long * (1.0 - 0.75 * t), 0.0, 0.0);
+                for k in [0.0, 0.5, 1.0] {
+                    let lift = up * tall * long * k;
+                    self.put(HEAD, p + lift, q + lift, r * 1.1, r, 0.6);
+                }
                 p = q;
             }
             // The cheekbone, and the ring round the eye.
@@ -328,12 +332,38 @@ impl Bones<'_> {
                 })
                 .collect();
             self.chain(HEAD, &round, r * 0.42, r * 0.42);
-            // Cheek teeth.
+            // The upper jaw, from the side of the nose down to the gums.
+            for i in 0..=8 {
+                let t = 0.36 + 0.045 * i as f32;
+                let (b, a) = (low(self, t), top(self, t));
+                let wide = out(self, t, 0.62).x;
+                let from = b.lerp(a, 0.74) + Vec3::X * wide;
+                let gum = b.lerp(a, 0.53) + Vec3::X * s * 0.070 * long;
+                self.put(HEAD, from, gum, 0.030 * long, 0.028 * long, 0.7);
+            }
+            // Six cheek teeth above and six below, in one close row.
             for i in 0..6 {
-                let t = 0.42 + 0.075 * i as f32;
-                let at = low(self, t).lerp(top(self, t), 0.30);
-                let at = at + Vec3::X * s * 0.055 * long;
-                self.put(HEAD, at, at + up * 0.06 * long, r * 0.55, r * 0.6, 0.8);
+                let t = 0.40 + 0.052 * i as f32;
+                let (b, a) = (low(self, t), top(self, t));
+                let x = Vec3::X * s * (0.080 - 0.05 * (t - 0.40)) * long;
+                let (gum, crown) = (b.lerp(a, 0.52) + x, b.lerp(a, 0.355) + x);
+                self.put(HEAD, gum, crown, 0.028 * long, 0.025 * long, 0.7);
+                let (gum, crown) = (b.lerp(a, 0.20) + x * 0.9, b.lerp(a, 0.33) + x * 0.9);
+                self.put(HEAD, gum, crown, 0.027 * long, 0.024 * long, 0.65);
+            }
+            // Incisors. A deer has none above: it bites against a pad.
+            for i in 0..3 {
+                let a = (i as f32 + 0.5) * 0.42;
+                let way = Vec3::X * s * a.sin() + along * a.cos();
+                let bite = line(0.93) - up * 0.045 * long;
+                let out = bite + way * 0.050 * long;
+                if self.plan.sight != foreplay_eyes::AnimalEye::Deer {
+                    let root = out + (up * 0.055 - way * 0.022) * long;
+                    self.put(HEAD, root, out, 0.013 * long, 0.012 * long, 1.0);
+                }
+                let root = out - (up * 0.045 + way * 0.028) * long;
+                let edge = out - up * 0.008 * long;
+                self.put(HEAD, root, edge, 0.012 * long, 0.011 * long, 1.0);
             }
         }
     }

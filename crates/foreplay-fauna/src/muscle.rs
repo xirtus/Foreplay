@@ -108,7 +108,7 @@ const MUSCLES: &[Line] = &[
     // Neck, head and trunk.
     ("splenius", Neck, true, 0.040, 2.2, &[(Trunk(CHEST), 0.75, [0.6, 1.0, 0.0]), (Trunk(NECK), 0.60, [1.0, 0.8, 0.0]), (Trunk(NAPE), 0.95, [1.0, 0.9, 0.0])]),
     ("sternocephalicus", Neck, true, 0.025, 1.1, &[(Trunk(CHEST), 1.0, [0.35, -1.0, 0.6]), (Trunk(NECK), 0.60, [0.6, -1.0, 0.4]), (Trunk(NAPE), 0.90, [0.8, -0.8, 0.4])]),
-    ("masseter", Neck, true, 0.030, 2.0, &[(Trunk(HEAD), 0.12, [1.0, -0.8, 0.0]), (Trunk(HEAD), 0.42, [1.0, -0.1, 0.0])]),
+    ("masseter", Neck, true, 0.034, 1.7, &[(Trunk(HEAD), 0.18, [0.75, -1.0, 0.0]), (Trunk(HEAD), 0.40, [1.0, -0.2, 0.0])]),
     ("temporalis", Neck, true, 0.018, 1.5, &[(Trunk(HEAD), 0.0, [0.6, 1.0, 0.0]), (Trunk(HEAD), 0.16, [1.0, 0.35, 0.0])]),
     ("levator of the upper lip", Neck, true, 0.011, 1.3, &[(Trunk(HEAD), 0.48, [1.0, 0.7, 0.0]), (Trunk(HEAD), 0.90, [0.5, 1.0, 0.0])]),
     ("buccinator", Neck, true, 0.014, 1.8, &[(Trunk(HEAD), 0.50, [1.0, -0.4, 0.0]), (Trunk(HEAD), 0.86, [1.0, -0.2, 0.0])]),
@@ -230,6 +230,9 @@ impl Plan {
         let s = if leg.is_multiple_of(2) { 1.0 } else { -1.0 };
         let l = self.legs[leg];
         let skull = self.on(HEAD);
+        // On the head the neck behind the jaw is in nobody's way.
+        let own = holds.iter().all(|h| matches!(h.0, Trunk(HEAD)));
+        let flesh = if own { &skull } else { &self.flesh };
         let ends: Vec<(usize, Vec3)> = holds
             .iter()
             .map(|&(on, t, way)| {
@@ -242,7 +245,14 @@ impl Plan {
                     Foot => l.foot,
                 };
                 let Bone { head, tail, .. } = self.bones[id];
-                let way = vec3(way[0] * s, way[1], way[2]).normalize();
+                // On the head, up is out of the face, however low it hangs.
+                let (up, ahead) = if id == HEAD {
+                    let along = (tail - head).normalize();
+                    (vec3(0.0, along.z, -along.y), along)
+                } else {
+                    (Vec3::Y, Vec3::Z)
+                };
+                let way = (Vec3::X * way[0] * s + up * way[1] + ahead * way[2]).normalize();
                 let from = head.lerp(tail, t);
                 let skin = if matches!(on, Trunk(HEAD)) {
                     surface(&skull, from, way)
@@ -273,12 +283,12 @@ impl Plan {
                     * t
                     * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)));
                 // Its belly lies just under the skin, its ends go deeper.
-                let mut out = slope(&self.flesh, at).normalize_or(Vec3::X * s);
+                let mut out = slope(flesh, at).normalize_or(Vec3::X * s);
                 let deep = radius * (0.35 + 0.40 * swell(u));
                 for _ in 0..2 {
-                    let gap = field(&self.flesh, at) + deep;
+                    let gap = field(flesh, at) + deep;
                     at -= out * gap.clamp(-0.05 * self.hip, 0.05 * self.hip);
-                    out = slope(&self.flesh, at).normalize_or(out);
+                    out = slope(flesh, at).normalize_or(out);
                 }
                 Node {
                     at,
@@ -314,8 +324,8 @@ impl Plan {
                 let mut p = c + axes[2] * x * half;
                 let deep = 0.004 * self.hip + thick * 0.5 * (1.0 - y);
                 for _ in 0..3 {
-                    let n = slope(&self.flesh, p);
-                    p -= n * (field(&self.flesh, p) + deep) / n.length_squared().max(0.25);
+                    let n = slope(flesh, p);
+                    p -= n * (field(flesh, p) + deep) / n.length_squared().max(0.25);
                 }
                 let d = p - c;
                 let d = d.clamp_length_max(half + thick);
