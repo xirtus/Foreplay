@@ -42,7 +42,7 @@ and scripts leave that file out, so their pictures are the same everywhere.
 
 | Setting | `--set` | Choices (default first) |
 |---|---|---|
-| Waterfall | `falls` | `gemini` (Neptune's), `clumps`, `strands` |
+| Waterfall | `falls` | `gemini` (Neptune's), `clumps`, `strands`, `pour` |
 | Spray and mist | `spray` | `normal`, `light`, `heavy` |
 | Forest floor | `floor` | `simple`, `full` (Tessera) |
 | Brighter woods | `bright-woods` | `off`, `on` |

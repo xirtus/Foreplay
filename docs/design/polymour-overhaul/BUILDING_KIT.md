@@ -33,6 +33,7 @@ All landmark recipes live in `crates/foreplay-polyamour` (MPL-2.0) and are liste
 - One piece per part that a mason, carpenter or smith would set. At most 40,000 pieces for a building (a great cathedral may take 70,000); use panels for small bricks and for what nobody sees up close.
 - One `Stuff` per piece. `bears` is true for what carries load. One closed floor outline per `Storey`.
 - Pieces that touch really touch (joints under 3 mm). List a `Contact` where boxes cannot show it, as between the wedge stones of an arch.
+- For breaking, call `Landmark::build_solid()` (or `BuildingModel::make_solid(0.5)` on a model of your own). It closes open backs, lets pieces that hang up to half a metre from their support down onto it, pins what is left with iron, and lists every real joint with its area in `contacts`. It returns the pieces that still hang in the air: fix those in the recipe. It takes from a second to a minute, so keep the result. To see what your recipe lacks: `AUDIT=your_id cargo test --release -p foreplay-polyamour --lib -- --ignored --nocapture audit_landmarks`.
 - Reuse shapes by placing them many times, and give heavy ones detail levels.
 - The ground is never flat or empty.
 - Look at the pictures next to photographs: outline and proportions first, then the rhythm of openings, then the depth of mouldings, then stone colour and weather.

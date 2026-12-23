@@ -206,6 +206,7 @@ pub mod wrangle_math;
 pub mod wall_relief;
 pub mod carved_wall;
 pub mod building_contacts;
+pub mod building_seal;
 pub mod stained_glass;
 pub mod wrangle_vm;
 

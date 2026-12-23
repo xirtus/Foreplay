@@ -247,13 +247,16 @@ impl TrystSpray {
     /// How the sheets fall and how thick the spray hangs.
     pub fn choose(&mut self, falls: Falls, spray: Spray) {
         self.sheets.look.strands = if falls == Falls::Strands { 1.0 } else { 0.0 };
+        self.sheets.look.pour = falls == Falls::Pour;
+        // water that holds together throws little spray
+        let calm = if falls == Falls::Pour { 0.3 } else { 1.0 };
         let (thick, size) = match spray {
             Spray::Light => (0.4, 0.85),
             Spray::Normal => (1.0, 1.0),
             Spray::Heavy => (1.8, 1.35),
         };
-        self.drops.settings.opacity = (DROPS_OPACITY * thick).min(1.0);
-        self.mist.settings.opacity = MIST_OPACITY * thick;
+        self.drops.settings.opacity = (DROPS_OPACITY * thick * calm).min(1.0);
+        self.mist.settings.opacity = MIST_OPACITY * thick * calm;
         self.mist.settings.size_scale = size;
     }
 
