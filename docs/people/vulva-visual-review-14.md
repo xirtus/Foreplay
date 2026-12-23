@@ -421,11 +421,21 @@ reverted before any commit; no anatomy source is changed in this branch.
 
 **Tests run (this HEAD):**
 
-- `cargo test --release -p foreplay-people --test people` → **25 passed**
-- `cargo test --release -p foreplay-anatomy --test pelvic_system`
-- `cargo test --release -p foreplay-render --test pelvic_opening_gate`
-- `cargo test --release -p foreplay-render --test pelvic_skin_coupling_gate`
-  (see commit message / transcript; the same gates p12 reported green)
+- `cargo test --release -p foreplay-people --test people` → **25 passed**, 0 failed
+  (12.37 s) — includes the constant envelope gate, the built-mesh clit gate,
+  the meatus test and the introitus cut test.
+- `cargo test --release -p foreplay-anatomy --test pelvic_system` → **4 passed**
+- `cargo build --release -p foreplay-people --example vulva_review` → clean;
+  `cargo run` prints the metric table and writes the 15 `vr14-*.png`.
+- `cargo run --release -p foreplay-people --example pelvic_study` → p12
+  reproducibility check (four files byte-identical).
+- The `pelvic_opening_gate` / `pelvic_skin_coupling_gate` runs were started
+  but were still waiting on the shared cargo target lock at the review
+  timebox; they are not claimed as re-run here. (Pass-12 reported coupling
+  .8641 and opening 5/5; the tet code was not changed by this review.)
+
+**Commit:** `a1a952fe` — review renderer, report, numbers, 15 renders,
+contact sheet, gap map. The pass-17 addendum below is a following commit.
 
 ## Files added
 
@@ -434,3 +444,87 @@ reverted before any commit; no anatomy source is changed in this branch.
 - `docs/people/figures/vulva/vr14-*.png` (15 current renders), `vr14-contact-sheet.png`
 - `docs/people/figures/vulva/vr14-gap-map.svg` (our render, annotated)
 - `docs/people/figures/vulva/vr14-measurements.json`
+
+
+---
+
+## Addendum — pass-17 candidate `a308479e` (`codex/genny-hood-shell`) go/no-go
+
+Reviewed the four p17 images (`p17-neutral-closeup.png`,
+`p17-neutral-under.png`, `p17-open-closeup.png`, `p17-open_three_quarter.png`
+in `.worktrees/genny-vulva-perfection/docs/people/figures/vulva/`), the pass-17
+diff in `pelvic.rs` / `tests/people.rs`, and the pass-17 doc. The candidate
+replaces the hood band, minora crest and glans plug with one longitudinal
+central mound + ±4 mm groove and a low glans bump.
+
+**Verdict: CONDITIONAL GO as the new scalar base — not a final vulva
+acceptance.** The direction is right and the specific defect of this report's
+G1 (twin raised ridges, wrong sign) is fixed. Accept it for the next pass and
+do not revert to p12. Do not close the vulva.
+
+What is verified:
+
+- the tall horseshoe twin-ridge and the two minora lobes are **gone** from the
+  p17 close-up; a single central mound reads on the midline; the depth sign
+  now matches the reference (midline max, ±4 mm grooves).
+- p17's new gate (`single_mound_depth_profile_matches_reference`) measures
+  actual built heights mid−side at z = 0 / +4 / +8 / −4 mm against the
+  reference values I derived (6.7 / 4.4 / 1.7 / 8.0 mm) and its printed
+  measurements 6.69 / 4.42 / 1.71 / 8.01 mm are within ±0.35 mm. This is the
+  first gate in this series that measures a shape quantity rather than a
+  constant or a bbox. It is a real improvement.
+- the old envelope shape is not silently endorsed by the depth gate (it
+  replaced the old built-relief test); the old constant envelope test is
+  still present, however — see below.
+
+What still blocks acceptance (ordered):
+
+1. **Global row max (own honest exception in p17).** At z = +4 and +8 mm the
+   global row max is the majora shoulder at x ≈ −7 mm, 0.7–1.3 mm above the
+   midline. My reference BVH depth map says the midline is the global max at
+   all four rows (there is no such shoulder: at z+4 the ±4 groove is −2.53,
+   midline +1.78; x≈−7 is about −0.1). So a residual outside shoulder still
+   dominates. The p17 test computes `imax` and then throws it away
+   (`let _ = imax;`) — the comment says “midline must be the row max” but
+   nothing asserts it. Make the assertion real (or narrow the window and
+   separately cap the majora shoulder), e.g. for t ∈ [−10.8, −1]‰ the global
+   row max must be within |x| < 2.5 mm and ≥ 0.7 mm above the x≈±7 mm
+   shoulder.
+2. **Plateau artifacts.** The new `interp` profile is piecewise linear with
+   knees at z = +8, +12, +16 mm and the groove uses `.max(0.0)` — the
+   p17 neutral close-up shows two light rectangular flat tops at z +8…+16 and
+   a flat-topped slab; the top seam is visible at most zoom levels. Use C1
+   interpolation (smooth cubic / smoothstep / Gaussian) and avoid the
+   hard-clipped flat base; then check max curvature jump and that no ≥2 mm
+   straight plateau exists at z > +6 mm.
+3. **Undercut / shells still absent.** p17 is still a height field: no
+   back-facing triangles, no front-view double-hit, no cavity in the
+   `p17-neutral-under` image (it shows the same convex mound and collar
+   skirt). No minora free edge either: p17 removed the two lobes but did not
+   put the reference **9.0–9.6‰ × 1.1–1.7‰ thin lip** in their place. Next
+   pass: thin hood shell over the mound (go/no-go ≥ 8 mm² front double-hit,
+   ≥ 20 % back-facing in the clit window, median separation 0.8–2.5 mm) and
+   thin minora lips. Do **not** revert to a full ellipse band.
+4. **Introitus/collar unchanged.** `ap_rx`, `ap_ry`, `inside_ap` are still
+   constants (p17 diff touches nothing there), so my earlier state audit
+   stands: neutral and open boundary loop are the same `[58, 560]`; cut
+   6.30 × 3.99‰; deepest ring 10.46 × 5.91‰ (17.39 × 9.84 mm = 1.66× the cut
+   width); bright flat cap/disc and jagged petals remain exactly as in the
+   p17 images. Note the p17 doc itself says the open-state audit was not run.
+5. **Anus/perineum absent** — unchanged; and the anchor check from gap 6
+   still applies (our tet anal anchor is ~66 mm too low relative to the
+   clitoris vs the reference's visible anus at z≈0.505 H, ~7 mm below the clit
+   centre).
+6. **Gate hygiene.** The old `clitoral_complex_and_labia_envelopes…` test is
+   still green and still named “measured reference” while its 6.8×13.66‰
+   describes the retired whole-complex silhouette; it should be deleted or
+   renamed to a legacy constant note (do not let it mask the new depth gate).
+   The new gate: add absolute midline protrusion (not only mid−side), probe
+   more z rows (e.g. −8…+12), turn the dead row-max check live, and add the
+   overhang and state-aperture gates from the Gate audit above.
+
+**Bottom line for acceptance:** p17 is a clear directional win over p12 —
+wings are gone, the mound/groove profile matches the reference at four
+stations — so take it as the base. It is not done: global-max shoulder,
+plateau seams, no undercut/minora lips, unchanged 6.3×4.0‰ hole + bright
+collar/17.4 mm disc, no anus, and two dead/incomplete gates.
