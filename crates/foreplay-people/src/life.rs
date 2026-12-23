@@ -199,26 +199,30 @@ impl Life {
         }
     }
 
-    /// Bends a standing or walking pose the way age does: a rounder upper
-    /// back, the head forward, hips and knees not quite straight.
+    /// Gives a standing or walking pose the posture of age: the upper back
+    /// rounds, the lower back leans against it so the head stays over the
+    /// feet, and the knees are not quite straight.
     pub fn stoop(&self, pose: &mut PoseSpec) {
         const X: [f32; 3] = [1.0, 0.0, 0.0];
-        let s = ramp(50.0, 95.0, self.age_years) * (1.25 - 0.5 * self.fitness);
+        let s = ramp(55.0, 95.0, self.age_years) * (1.25 - 0.5 * self.fitness);
         if s <= 0.0 {
             return;
         }
         for (bone, deg) in [
-            ("thoracic_10", 4.0),
-            ("thoracic_7", 6.0),
+            ("lumbar_3", -4.0),
+            ("thoracic_10", -1.0),
+            ("thoracic_7", 5.0),
             ("thoracic_4", 7.0),
             ("cervical_7", 5.0),
-            ("cervical_2", -15.0),
+            ("cervical_2", -12.0),
         ] {
             pose.rotate(bone, X, deg * s);
         }
-        pose.rotate_sym("femur", X, -7.0 * s);
-        pose.rotate_sym("tibia", X, 12.0 * s);
-        pose.rotate_sym("talus", X, -5.0 * s);
+        pose.rotate_sym("femur", X, -3.0 * s);
+        pose.rotate_sym("tibia", X, 5.0 * s);
+        pose.rotate_sym("talus", X, -2.0 * s);
+        // The arms keep hanging straight down from the rounded back.
+        pose.rotate_sym("humerus", X, -4.0 * s);
     }
 }
 

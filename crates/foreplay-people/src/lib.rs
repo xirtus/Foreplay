@@ -51,6 +51,9 @@
 #![forbid(unsafe_code)]
 
 pub mod basis;
+mod breast;
+mod body_build;
+mod body_frame;
 pub mod body_layers;
 pub mod body_shape;
 pub mod body_types;

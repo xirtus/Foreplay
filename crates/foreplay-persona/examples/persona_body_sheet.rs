@@ -13,6 +13,8 @@
 //! `estrogen`, `testosterone`, `age`, `fitness`, `weight` and `life` (0 to 1). `build=Statue` starts
 //! from a named build (`foreplay_people::BODY_TYPES`).
 //! `motion=walk` or `run` with `t` (seconds) shows the person moving.
+//! `grid=1` shows a plain grey mannequin with the mesh lines over it, at twice
+//! the size, for judging shape.
 //! Views: front, three-quarter, side and back. Writes PPM images.
 
 #[path = "common/closeup_raster.rs"]
@@ -65,6 +67,7 @@ fn main() {
                         ..PersonRecipe::default()
                     };
                     let (mut motion, mut time) = (Motion::Idle, 0.0);
+                    let mut grid = false;
                     for kv in keys.split(',').filter(|s| !s.is_empty()) {
                         let (k, v) = kv.split_once('=').expect("key=value");
                         if k == "build" {
@@ -83,6 +86,7 @@ fn main() {
                         let v: f32 = v.parse().expect("number");
                         match k {
                             "t" => time = v,
+                            "grid" => grid = v > 0.0,
                             "sex" => r.sex = v,
                             "h" => r.height_m = v,
                             "kg" => r.mass_kg = Some(v),
@@ -123,6 +127,7 @@ fn main() {
                     let cover = sportswear(&person);
                     let idx: Vec<u32> = person.triangles().iter().flatten().copied().collect();
                     let c = Vec3::new(0.0, 0.92, 0.0);
+                    let (w, h) = if grid { (2 * W, 2 * H) } else { (W, H) };
                     for (view, deg) in [
                         ("front", 0.0_f32),
                         ("three", 40.0),
@@ -133,17 +138,21 @@ fn main() {
                         let turn = Quat::from_rotation_y(-deg.to_radians());
                         let pos: Vec<Vec3> = skin.iter().map(|&p| turn * Vec3::from(p)).collect();
                         let eye = c + Vec3::new(0.0, 0.1, 6.0);
-                        let mut f = Frame::new(W, H, Camera::look(eye, c, 20.0), c, 1.1);
+                        let mut f = Frame::new(w, h, Camera::look(eye, c, 20.0), c, 1.1);
                         f.exposure = 0.55;
                         f.add(&Mesh {
                             pos: &pos,
                             idx: &idx,
-                            look: Look::Sportswear(&cover, Vec3::new(0.05, 0.07, 0.10)),
+                            look: if grid {
+                                Look::Mannequin(Vec3::splat(0.35))
+                            } else {
+                                Look::Sportswear(&cover, Vec3::new(0.05, 0.07, 0.10))
+                            },
                         });
                         write_ppm(
                             &out.join(format!("{name}_{view}.ppm")).to_string_lossy(),
-                            W,
-                            H,
+                            w,
+                            h,
                             &f.resolve(),
                         );
                     }

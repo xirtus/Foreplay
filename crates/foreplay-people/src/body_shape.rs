@@ -293,7 +293,7 @@ impl BodyTape {
 }
 
 /// Height of the mean body the areas are drawn on, metres.
-const MEAN_HEIGHT: f32 = 1.727;
+pub(crate) const MEAN_HEIGHT: f32 = 1.727;
 
 pub(crate) fn scale_of(v: &[[f32; 3]]) -> f32 {
     let (lo, hi) = v
@@ -425,7 +425,7 @@ const FOREARM_AT: f32 = 0.22;
 const THIGH_AT: f32 = 0.38;
 const CALF_AT: f32 = 0.30;
 
-const BUST: [f32; 2] = [0.082, 1.250];
+const BUST: [f32; 2] = crate::breast::CENTER;
 const BUTTOCK: [f32; 2] = [0.078, 0.875];
 
 impl Guide {
@@ -536,7 +536,16 @@ impl Guide {
                 a < 0.3 && (0.085..0.115).contains(&p[0].abs()) && p[1] > 1.435 && p[2] < 0.02
             }),
             chest: patch([0.075, 1.325], 0.03, true),
-            bust: patch(BUST, 0.035, true),
+            bust: crate::breast::places()
+                .iter()
+                .enumerate()
+                .filter(|(i, p)| {
+                    (p[0].abs() - BUST[0]).hypot(p[1] - BUST[1]) < 0.03
+                        && b_normal(*i)[2] > 0.0
+                        && p[2] > 0.0
+                })
+                .map(|(i, _)| i as u32)
+                .collect(),
             belly: patch([0.0, 1.03], 0.035, true),
             buttocks: patch(BUTTOCK, 0.035, false),
             arm,
@@ -709,13 +718,13 @@ impl Guide {
             );
             put(
                 A::Waist,
-                plateau(1.01, 1.12, 1.15, 1.27, y) * body,
+                plateau(0.92, 1.09, 1.10, 1.33, y) * body,
                 // From the sides and back: the front runs straight down, so the
                 // stomach has no shelf under a small waist.
                 [
                     p[0],
                     0.0,
-                    0.7 * (p[2] - waist_z).min(0.0) + 0.15 * (p[2] - waist_z).max(0.0),
+                    0.45 * (p[2] - waist_z).min(0.0) + 0.15 * (p[2] - waist_z).max(0.0),
                 ],
             );
             put(
@@ -734,21 +743,13 @@ impl Guide {
             // Upper chest: a flat fan from the breastbone to the armpit.
             let q = ((ax - 0.078) / 0.098).powi(2) + ((y - 1.315) / 0.082).powi(2);
             put(A::Chest, mound(q) * front, [0.0, 0.0, 1.0]);
-            // Bust: long soft upper slope, tight round lower edge.
-            let dy = y - BUST[1];
-            let ry = if dy > 0.0 { 0.122 } else { 0.076 };
-            let rx = if ax > BUST[0] { 0.095 } else { 0.110 };
-            let q = ((ax - BUST[0]) / rx).powi(2) + (dy / ry).powi(2);
-            let w = mound(q) * front * (0.55 + 0.45 * ease(0.0, 0.07, ax));
-            let lower = ease(0.6, -0.9, dy / ry);
-            put(
-                A::Bust,
-                w * (0.85 + 0.25 * lower),
-                [0.2 * normal[0], -0.10 - 0.15 * lower, 0.2 * normal[2] + 0.8],
-            );
-            let hang = w * (0.5 + 0.5 * lower) * 3.0 / k;
-            let q = ((ax - BUST[0]) / 0.10).powi(2) + (dy / 0.10).powi(2);
-            put(A::BustLift, mound(q) * front, [0.0, 1.0, 0.0]);
+            // Bust: each breast grows on its own base (see `breast`).
+            let at = crate::breast::places()[i];
+            let (w, _) = crate::breast::mound(at, 1.0, 0.0);
+            put(A::Bust, w, [0.18 * s, -0.06, 1.0]);
+            let hang = w * 1.4 / k;
+            let q = ((at[0].abs() - BUST[0]) / 0.10).powi(2) + ((at[1] - BUST[1]) / 0.10).powi(2);
+            put(A::BustLift, mound(q) * ease(-0.1, 0.35, normal[2]), [0.0, 1.0, 0.0]);
             // Belly: one mound, deepest just under the navel.
             let ry = if y > 1.03 { 0.20 } else { 0.15 };
             let q = (x / 0.19).powi(2) + ((y - 1.03) / ry).powi(2);

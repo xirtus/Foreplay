@@ -6,6 +6,7 @@
 //! face: height, mass, fat, muscle and [`BodyShape`] sliders.
 //! The values are ours, set by eye and tape on our own bodies.
 
+use crate::body_layers::{BodyLayers, FatPad as F, Muscle as M};
 use crate::body_shape::{BodyArea as A, BodyShape};
 use crate::person::PersonRecipe;
 
@@ -21,6 +22,8 @@ pub struct BodyType {
     pub body_fat: f32,
     pub muscle: f32,
     pub shape: BodyShape,
+    /// Single muscles and fat pads, and how firmly the muscles show.
+    pub layers: BodyLayers,
 }
 
 const fn build(
@@ -37,12 +40,28 @@ const fn build(
         body_fat,
         muscle,
         shape: BodyShape::of(shape),
+        layers: BodyLayers::NONE,
+    }
+}
+
+/// More or less muscle and flesh all over (see [`BodyLayers::brawn`]).
+const fn bulk(b: BodyType, brawn: f32, flesh: f32) -> BodyType {
+    let mut layers = b.layers;
+    layers.brawn = brawn;
+    layers.flesh = flesh;
+    BodyType { layers, ..b }
+}
+
+const fn flesh(b: BodyType, muscles: &[(M, f32)], fat: &[(F, f32)], tone: f32) -> BodyType {
+    BodyType {
+        layers: BodyLayers::of(muscles, fat, tone),
+        ..b
     }
 }
 
 /// Women first, then men; roughly slim to heavy. For old and young adults put
 /// any of them through [`PersonRecipe::set_life`](crate::PersonRecipe::set_life).
-pub const BODY_TYPES: [BodyType; 27] = [
+pub const BODY_TYPES: [BodyType; 31] = [
     build(
         "Petite",
         0.0,
@@ -100,6 +119,32 @@ pub const BODY_TYPES: [BodyType; 27] = [
             (A::Bust, -0.3),
         ],
     ),
+    bulk(
+        build(
+            "Runway",
+            0.0,
+            [1.75, 43.0, 0.13, 0.9],
+            &[
+                (A::Waist, 0.0),
+                (A::Belly, -1.2),
+                (A::Ribcage, 0.6),
+                (A::Hips, -0.7),
+                (A::Thighs, 0.1),
+                (A::Bust, -0.6),
+                (A::LegLength, 1.4),
+                (A::ShoulderWidth, -1.1),
+                (A::ShoulderSlope, -1.6),
+                (A::Neck, -0.8),
+                (A::UpperArms, 0.6),
+                (A::Forearms, -0.8),
+                (A::Calves, 0.5),
+                (A::Buttocks, 0.4),
+                (A::BustLift, 0.7),
+            ],
+        ),
+        -0.4,
+        -0.8,
+    ),
     build(
         "Willow",
         0.0,
@@ -152,12 +197,12 @@ pub const BODY_TYPES: [BodyType; 27] = [
         &[
             (A::Waist, -1.7),
             (A::Belly, -1.3),
-            (A::Bust, 2.0),
+            (A::Bust, 1.6),
             (A::BustLift, 0.7),
             (A::Hips, 0.8),
             (A::Thighs, 1.0),
-            (A::Buttocks, 1.4),
-            (A::Ribcage, 0.1),
+            (A::Buttocks, 2.1),
+            (A::Ribcage, 0.6),
             (A::Calves, 1.2),
             (A::LegLength, 1.2),
             (A::ShoulderWidth, -1.1),
@@ -165,7 +210,8 @@ pub const BODY_TYPES: [BodyType; 27] = [
             (A::Neck, -1.0),
             (A::UpperArms, -1.2),
             (A::Forearms, -0.9),
-        ],
+                    (A::Back, 0.4),
+],
     ),
     build(
         "Classic slim",
@@ -301,12 +347,12 @@ pub const BODY_TYPES: [BodyType; 27] = [
         0.0,
         [1.67, 80.0, 0.36, 1.0],
         &[
-            (A::Waist, -2.5),
+            (A::Waist, -1.9),
             (A::Belly, -1.2),
-            (A::Bust, 2.1),
+            (A::Bust, 1.5),
             (A::BustLift, -0.4),
             (A::Hips, 0.9),
-            (A::Buttocks, 1.4),
+            (A::Buttocks, 1.6),
             (A::ShoulderWidth, -1.0),
             (A::ShoulderSlope, -1.4),
             (A::Neck, -1.0),
@@ -346,11 +392,66 @@ pub const BODY_TYPES: [BodyType; 27] = [
             (A::Forearms, -0.4),
         ],
     ),
-    build(
-        "Rail",
-        1.0,
-        [1.80, 51.0, 0.06, 0.65],
-        &[(A::Waist, 1.2), (A::Ribcage, 1.2), (A::Chest, -0.4)],
+    // Thin three ways: bones, small muscles and nothing else...
+    flesh(
+        build(
+            "Rail",
+            1.0,
+            [1.80, 58.0, 0.08, 0.7],
+            &[(A::Neck, -0.4), (A::Waist, 0.4)],
+        ),
+        &[(M::Pecs, -1.0), (M::Delts, -0.6), (M::Glutes, -0.8)],
+        &[],
+        0.8,
+    ),
+    // ... thin with worked muscles...
+    flesh(
+        build(
+            "Wiry",
+            1.0,
+            [1.77, 63.0, 0.07, 1.1],
+            &[(A::ShoulderWidth, 0.4), (A::Back, 0.7), (A::Neck, -0.2)],
+        ),
+        &[
+            (M::Delts, 1.4),
+            (M::Pecs, 0.5),
+            (M::Biceps, 1.5),
+            (M::Triceps, 1.4),
+            (M::Forearms, 0.4),
+            (M::Lats, 0.8),
+            (M::Quads, 0.8),
+            (M::Calves, 0.8),
+        ],
+        &[],
+        1.3,
+    ),
+    // ... and thin arms with a soft middle.
+    flesh(
+        build(
+            "Slack",
+            1.0,
+            [1.78, 66.0, 0.25, 0.7],
+            &[
+                (A::ShoulderWidth, -0.5),
+                (A::ShoulderSlope, -0.6),
+                (A::Neck, -0.5),
+            ],
+        ),
+        &[
+            (M::Delts, -1.4),
+            (M::Pecs, -1.5),
+            (M::Biceps, -1.0),
+            (M::Triceps, -1.0),
+            (M::Quads, -0.8),
+            (M::Glutes, -1.2),
+        ],
+        &[
+            (F::Chest, 0.8),
+            (F::LowerBelly, 1.8),
+            (F::UpperBelly, 0.9),
+            (F::Flanks, 1.2),
+        ],
+        0.3,
     ),
     build(
         "Compact",
@@ -364,94 +465,199 @@ pub const BODY_TYPES: [BodyType; 27] = [
             (A::Back, 0.5),
         ],
     ),
-    build(
-        "Lean",
-        1.0,
-        [1.82, 66.0, 0.10, 0.9],
-        &[
-            (A::Waist, 0.3),
-            (A::Belly, -1.2),
-            (A::ShoulderSlope, -1.4),
-            (A::ShoulderWidth, 0.2),
-            (A::LegLength, 0.4),
-            (A::Chest, 0.4),
-            (A::UpperArms, -0.6),
-            (A::Forearms, -0.6),
-            (A::Neck, -0.6),
-            (A::Hips, 0.2),
-            (A::Ribcage, 0.6),
-            (A::Back, 0.2),
-        ],
+    bulk(
+        flesh(
+            build(
+                "Lean",
+                1.0,
+                [1.82, 66.0, 0.10, 0.9],
+                &[
+                    (A::Waist, 0.3),
+                    (A::Belly, -0.4),
+                    (A::ShoulderSlope, -1.4),
+                    (A::ShoulderWidth, 0.2),
+                    (A::LegLength, 0.4),
+                    (A::Chest, 0.1),
+                    (A::UpperArms, -0.6),
+                    (A::Forearms, -0.6),
+                    (A::Neck, -0.6),
+                    (A::Hips, 0.2),
+                    (A::Ribcage, 0.6),
+                    (A::Back, 0.2),
+                ],
+            ),
+            &[
+                (M::Delts, 0.7),
+                (M::Biceps, 0.6),
+                (M::Triceps, 0.7),
+                (M::Forearms, 0.5),
+                (M::Pecs, 0.2),
+                (M::Quads, 0.4),
+                (M::Calves, 0.4),
+            ],
+            &[],
+            1.25,
+        ),
+        0.3,
+        0.0,
     ),
-    build(
-        "Everyman",
-        1.0,
-        [1.77, 76.0, 0.19, 1.0],
+    flesh(
+        build(
+            "Everyman",
+            1.0,
+            [1.77, 76.0, 0.19, 1.0],
+            &[
+                (A::Waist, -1.0),
+                (A::Belly, -0.6),
+                (A::ShoulderSlope, -1.2),
+                (A::ShoulderWidth, 0.8),
+                (A::Chest, 0.4),
+                (A::Forearms, -0.6),
+                (A::UpperArms, -0.4),
+                (A::Neck, -0.5),
+                (A::Hips, -0.4),
+                (A::Back, 0.5),
+                (A::Ribcage, -0.39028248587570624),
+            ],
+        ),
         &[
-            (A::Waist, -1.5),
-            (A::Belly, -1.2),
-            (A::ShoulderSlope, -1.2),
-            (A::ShoulderWidth, 0.8),
-            (A::Chest, 1.2),
-            (A::Forearms, -0.6),
-            (A::UpperArms, -0.4),
-            (A::Neck, -0.5),
-            (A::Hips, -0.4),
-            (A::Back, 0.8),
-            (A::Ribcage, -0.39028248587570624),
+            (M::Delts, 0.6),
+            (M::Biceps, 0.5),
+            (M::Triceps, 0.6),
+            (M::Forearms, 0.5),
+            (M::Pecs, 0.1),
+            (M::Quads, 0.3),
+            (M::Calves, 0.3),
         ],
+        &[],
+        1.2,
     ),
-    build(
-        "Swimmer",
-        1.0,
-        [1.86, 80.0, 0.10, 1.15],
-        &[
-            (A::Waist, -0.7),
-            (A::Belly, -1.8),
-            (A::ShoulderSlope, -0.7),
-            (A::ShoulderWidth, 1.3),
-            (A::Back, 1.6),
-            (A::Chest, 1.5),
-            (A::ArmLength, 0.6),
-            (A::Forearms, -0.5),
-            (A::Neck, -0.3),
-            (A::Hips, 0.2),
-            (A::Ribcage, 1.2),
-        ],
+    bulk(
+        flesh(
+            build(
+                "Swimmer",
+                1.0,
+                [1.86, 80.0, 0.10, 1.15],
+                &[
+                    (A::Waist, -0.7),
+                    (A::Belly, -1.0),
+                    (A::ShoulderSlope, -0.7),
+                    (A::ShoulderWidth, 1.3),
+                    (A::Back, 1.6),
+                    (A::Chest, 0.6),
+                    (A::ArmLength, 0.6),
+                    (A::Forearms, -0.5),
+                    (A::Neck, -0.3),
+                    (A::Hips, 0.2),
+                    (A::Ribcage, 0.6),
+                ],
+            ),
+            &[
+                (M::Delts, 1.0),
+                (M::Biceps, 0.8),
+                (M::Triceps, 1.0),
+                (M::Forearms, 0.7),
+                (M::Pecs, 0.2),
+                (M::Quads, 0.6),
+                (M::Calves, 0.6),
+            ],
+            &[],
+            1.3,
+        ),
+        0.5,
+        0.0,
     ),
-    build(
-        "Statue",
-        1.0,
-        [1.83, 84.0, 0.09, 1.3],
-        &[
-            (A::Waist, -1.1),
-            (A::Belly, -2.0),
-            (A::ShoulderWidth, 1.3),
-            (A::ShoulderSlope, -0.4),
-            (A::Back, 1.9),
-            (A::Chest, 2.4),
-            (A::UpperArms, 0.6),
-            (A::Forearms, -0.3),
-            (A::Thighs, 0.9),
-            (A::Calves, 0.9),
-            (A::Buttocks, 0.6),
-            (A::ButtockLift, 0.6),
-            (A::Hips, 0.2),
-            (A::Ribcage, 1.0),
-        ],
+    bulk(
+        flesh(
+            build(
+                "Statue",
+                1.0,
+                [1.83, 84.0, 0.09, 1.3],
+                &[
+                    (A::Waist, -1.4),
+                    (A::Belly, -0.4),
+                    (A::ShoulderWidth, 1.3),
+                    (A::ShoulderSlope, -0.4),
+                    (A::Back, 0.7),
+                    (A::Chest, 0.2),
+                    (A::UpperArms, 0.6),
+                    (A::Forearms, -0.3),
+                    (A::Thighs, 0.9),
+                    (A::Calves, 0.9),
+                    (A::Buttocks, 0.6),
+                    (A::ButtockLift, 0.6),
+                    (A::Hips, 0.2),
+                    (A::Ribcage, 0.1),
+                ],
+            ),
+            &[
+                (M::Delts, 1.2),
+                (M::Biceps, 1.0),
+                (M::Triceps, 1.2),
+                (M::Forearms, 0.5),
+                (M::Pecs, 0.2),
+                (M::Quads, 0.8),
+                (M::Calves, 0.8),
+            ],
+            &[],
+            1.4,
+        ),
+        0.8,
+        0.0,
+    ),
+    bulk(
+        flesh(
+            build(
+                "Bodybuilder",
+                1.0,
+                [1.76, 81.0, 0.07, 1.6],
+                &[
+                    (A::Waist, -1.8),
+                    (A::Belly, -0.4),
+                    (A::ShoulderWidth, 1.6),
+                    (A::ShoulderSlope, 0.6),
+                    (A::Neck, 0.5),
+                    (A::Back, 0.9),
+                    (A::Chest, 0.2),
+                    (A::UpperArms, 1.0),
+                    (A::Forearms, 0.4),
+                    (A::Thighs, 1.2),
+                    (A::Calves, 1.0),
+                    (A::Buttocks, 0.8),
+                    (A::ButtockLift, 0.6),
+                    (A::Hips, 0.2),
+                    (A::Ribcage, 0.1),
+                ],
+            ),
+            &[
+                (M::Delts, 1.3),
+                (M::Biceps, 1.2),
+                (M::Triceps, 1.3),
+                (M::Forearms, 0.5),
+                (M::Pecs, 0.8),
+                (M::Lats, 1.0),
+                (M::Abs, 1.0),
+                (M::Quads, 1.4),
+                (M::Calves, 1.5),
+            ],
+            &[],
+            1.6,
+        ),
+        1.2,
+        0.0,
     ),
     build(
         "Titan",
         1.0,
         [1.84, 104.0, 0.09, 1.6],
         &[
-            (A::Waist, -2.1),
-            (A::Belly, -2.5),
-            (A::ShoulderWidth, 2.0),
+            (A::Waist, -0.9),
+            (A::Belly, -0.4),
+            (A::ShoulderWidth, 1.6),
             (A::ShoulderSlope, 0.6),
             (A::Neck, 0.5),
-            (A::Back, 2.6),
-            (A::Chest, 2.8),
+            (A::Back, 0.9),
+            (A::Chest, 0.3),
             (A::UpperArms, 1.8),
             (A::Forearms, 0.4),
             (A::Thighs, 1.2),
@@ -459,7 +665,7 @@ pub const BODY_TYPES: [BodyType; 27] = [
             (A::Buttocks, 0.8),
             (A::ButtockLift, 0.6),
             (A::Hips, 0.2),
-            (A::Ribcage, 1.0),
+            (A::Ribcage, 0.0),
         ],
     ),
     build(
@@ -554,6 +760,7 @@ impl PersonRecipe {
             body_fat: b.body_fat,
             muscle: b.muscle,
             body: b.shape,
+            layers: b.layers,
             ..self
         }
     }

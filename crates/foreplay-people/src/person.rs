@@ -5,8 +5,10 @@
 //! [`PersonRecipe`] -> [`Person`]: a realistic, rigged, posable human.
 
 use crate::basis::Basis;
+use crate::breast::free_breasts;
+use crate::body_frame::{keep_frame, straight_front};
 use crate::body_layers::BodyLayers;
-use crate::body_shape::{BodyShape, BodyTape};
+use crate::body_shape::{BodyArea, BodyShape, BodyTape};
 use crate::extremities::{self, LimbEnd};
 use crate::face::{FaceMuscles, MHR_EXPRESSIONS};
 use crate::motion::Motion;
@@ -495,8 +497,7 @@ impl Person {
             (v, j, vol)
         };
         // Component 0 is overall mass: bisect it to the requested mass.
-        if let Some(m) = match_mass {
-            let want = m / recipe.density();
+        let mut fit = |want: f32| {
             let (mut lo, mut hi) = (-3.0f32, 3.5f32);
             for _ in 0..22 {
                 let mid = 0.5 * (lo + hi);
@@ -508,11 +509,64 @@ impl Person {
                 }
             }
             body_c[0] = 0.5 * (lo + hi);
+            shape(&body_c)
+        };
+        let l = &recipe.layers;
+        let settle = |pos: &mut [[f32; 3]], joints: &mut [[f32; 3]], thinner: f32| {
+            keep_frame(pos, joints, recipe.height_m, recipe.sex);
+            crate::body_build::apply(pos, joints, recipe.sex, l.brawn, l.flesh - thinner);
+            mesh_volume(pos, &basis.triangles)
+        };
+        let (mut pos, mut joints, mut vol);
+        if let Some(m) = match_mass {
+            // Below a light but healthy weight the scans' mass component
+            // folds the ribs in. From there on only flesh comes off.
+            // GUESS: the body mass index where that starts.
+            let lightest = (19.0 + 1.5 * recipe.sex.clamp(0.0, 1.0)) * recipe.height_m.powi(2);
+            let want = m / recipe.density();
+            let mut scan = want.max(lightest / recipe.density());
+            (pos, joints, _) = fit(scan);
+            let bare = (pos.clone(), joints.clone());
+            vol = settle(&mut pos, &mut joints, 0.0);
+            let mut thinner = 0.0;
+            if vol > want && scan > want {
+                let (mut lo, mut hi) = (0.0, (1.5 + l.flesh).max(0.0));
+                for _ in 0..12 {
+                    thinner = 0.5 * (lo + hi);
+                    (pos, joints) = bare.clone();
+                    vol = settle(&mut pos, &mut joints, thinner);
+                    if vol > want { lo = thinner } else { hi = thinner }
+                }
+            }
+            // The bones a thin body keeps weigh something too: fit the
+            // flesh again to what is left.
+            for _ in 0..3 {
+                if (vol - want).abs() < 0.004 * want {
+                    break;
+                }
+                scan += want - vol;
+                (pos, joints, _) = fit(scan);
+                vol = settle(&mut pos, &mut joints, thinner);
+            }
+        } else {
+            (pos, joints, vol) = shape(&body_c);
         }
-        let (mut pos, mut joints, mut vol) = shape(&body_c);
-        if !recipe.body.is_scan() || !recipe.layers.is_none() || finish.is_some() {
-            recipe.body.apply(&mut pos, &mut joints);
+        let plain = recipe.body.is_scan() && recipe.layers.is_none();
+        if !plain || match_mass.is_some() || finish.is_some() {
+            // The bust goes on last: its chest wall is its own surface.
+            let mut trunk = recipe.body;
+            let scale = recipe.height_m / crate::body_shape::MEAN_HEIGHT;
+            let [bigger, higher] = [BodyArea::Bust, BodyArea::BustLift].map(|a| {
+                trunk.set(a, 0.0);
+                0.01 * a.step_cm() * recipe.body.get(a) * scale
+            });
+            // Men get breasts only as far as the slider asks for them.
+            let breasts = (1.0 - recipe.sex).max(bigger / (0.02 * scale)).min(1.0);
+            trunk.apply(&mut pos, &mut joints);
+            // Muscle and a small waist hollow the front under the chest.
+            straight_front(&mut pos, recipe.sex);
             recipe.layers.apply(&mut pos, &mut joints);
+            free_breasts(&mut pos, breasts, bigger, higher);
             if let Some(f) = finish {
                 f(&mut pos, &joints);
             }

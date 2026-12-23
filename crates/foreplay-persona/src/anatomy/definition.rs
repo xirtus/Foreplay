@@ -284,7 +284,8 @@ pub fn definition_muscles(rig: &PersonaRig, joints: &[Vec3], body: &[Vec3], face
         }
         // --- Back --------------------------------------------------------------
         let (h, d) = back(0.05, neck.y - 0.005 * s, 0.25);
-        add("trapezius (upper)", t, h, d, lat + up * 0.35, 0.12, 0.05, 0.016);
+        // From the neck down and out to the tip of the shoulder.
+        add("trapezius (upper)", t, h, d, lat - up * 0.35, 0.09, 0.05, 0.007);
         let (h, d) = back(0.055, sp3.y - 0.03 * s, 0.05);
         add("trapezius (middle)", t, h, d, lat * 0.4 + up, 0.13, 0.08, 0.010);
         let (h, d) = back(0.095, sp3.y - 0.045 * s, 0.5);
@@ -328,11 +329,11 @@ pub fn definition_muscles(rig: &PersonaRig, joints: &[Vec3], body: &[Vec3], face
         let (h, d, ax) = limb(sh, el, 0.62, 80.0);
         add("brachialis", ua, h, d, ax, 0.08, 0.03, 0.008);
         let (h, d, ax) = limb(el, wr, 0.22, 40.0);
-        add("brachioradialis", la, h, d, ax, 0.12, 0.035, 0.012);
+        add("brachioradialis", la, h, d, ax, 0.17, 0.035, 0.012);
         let (h, d, ax) = limb(el, wr, 0.25, 120.0);
-        add("forearm extensors", la, h, d, ax, 0.13, 0.04, 0.010);
+        add("forearm extensors", la, h, d, ax, 0.18, 0.04, 0.010);
         let (h, d, ax) = limb(el, wr, 0.25, -60.0);
-        add("forearm flexors", la, h, d, ax, 0.13, 0.05, 0.011);
+        add("forearm flexors", la, h, d, ax, 0.18, 0.05, 0.011);
         // Thigh.
         let (h, d, ax) = limb(hip, kn, 0.45, 5.0);
         add("rectus femoris", th, h, d, ax, 0.24, 0.06, 0.016);

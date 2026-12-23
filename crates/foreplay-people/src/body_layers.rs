@@ -162,6 +162,11 @@ pub struct BodyLayers {
     /// How firmly muscles show through the skin at rest: 0 = smooth,
     /// 1 = natural for the body fat, 2 = carved.
     pub tone: f32,
+    /// Muscle all over, apart from weight: -1 = hardly any, 1 = a
+    /// bodybuilder's. The body keeps the mass asked for.
+    pub brawn: f32,
+    /// Flesh all over, on bones that stay: -1 = skin and bone, 1 = heavy.
+    pub flesh: f32,
 }
 
 impl Default for BodyLayers {
@@ -181,6 +186,8 @@ impl BodyLayers {
         fat: [0.0; FAT_PADS],
         bones: [0.0; BONES],
         tone: 1.0,
+        brawn: 0.0,
+        flesh: 0.0,
     };
 
     /// Nothing is changed.
@@ -228,10 +235,14 @@ impl BodyLayers {
         self.bones[b as usize] = held(sd, -4.0, 4.0);
     }
 
-    /// Sets any part by its name, or `tone`. `false` if there is none.
+    /// Sets any part by its name, or `tone`, `brawn` or `flesh`. `false` if there is none.
     pub fn set(&mut self, name: &str, value: f32) -> bool {
         if name == "tone" {
             self.tone = held(value, 0.0, 3.0);
+        } else if name == "brawn" {
+            self.brawn = held(value, -1.2, 1.5);
+        } else if name == "flesh" {
+            self.flesh = held(value, -1.2, 1.5);
         } else if let Some(m) = Muscle::from_name(name) {
             self.set_muscle(m, value);
         } else if let Some(p) = FatPad::from_name(name) {
@@ -260,7 +271,26 @@ impl BodyLayers {
             self.set_bone(b, self.bone(b) + t * other.bone(b));
         }
         self.tone = held(self.tone + t * (other.tone - 1.0), 0.0, 3.0);
+        self.brawn = held(self.brawn + t * other.brawn, -1.2, 1.5);
+        self.flesh = held(self.flesh + t * other.flesh, -1.2, 1.5);
         self
+    }
+
+    /// Layers for a named build: muscle sizes (both sides), then fat pads.
+    pub(crate) const fn of(muscles: &[(Muscle, f32)], fat: &[(FatPad, f32)], tone: f32) -> Self {
+        let mut l = Self::NONE;
+        let mut i = 0;
+        while i < muscles.len() {
+            l.muscles[muscles[i].0 as usize] = [muscles[i].1; 2];
+            i += 1;
+        }
+        i = 0;
+        while i < fat.len() {
+            l.fat[fat[i].0 as usize] = fat[i].1;
+            i += 1;
+        }
+        l.tone = tone;
+        l
     }
 
     /// Changes the bones, then the fat, of a body in the basis rest pose.
