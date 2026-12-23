@@ -50,6 +50,11 @@ fn v3(x: f64, y: f64, z: f64) -> DVec3 {
 /// Small repeatable random numbers.
 pub struct Rng(Cell<u32>);
 impl Rng {
+    /// Same seed, same numbers.
+    #[allow(dead_code)]
+    pub fn new(seed: u32) -> Self {
+        Self(Cell::new(seed))
+    }
     fn next(&self) -> f64 {
         let x = self.0.get().wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
         self.0.set(x);

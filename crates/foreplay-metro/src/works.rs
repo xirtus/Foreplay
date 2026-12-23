@@ -6,10 +6,11 @@
 
 use bevy_math::{DMat3, DVec2, DVec3, Vec3};
 use foreplay_polyamour::building_mesh::triangulate_region;
-use foreplay_polyamour::building_model::{BuildingModel, Stuff};
+use foreplay_polyamour::building_model::{BuildingModel, ModelShape, Stuff};
 use foreplay_polyamour::building_pieces::{PieceMesh, PieceSet, PieceTag, PieceVertex};
 use foreplay_polyamour::building_trim::soft_box;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 /// How the outside of a piece was finished. [`Stuff`] says what it is made of; this says what
 /// one sees.
@@ -19,6 +20,8 @@ pub enum Finish {
     Tile,
     /// Unglazed or matt mosaic stones.
     Mosaic,
+    /// Single stones whose colour is their own.
+    Glazed,
     Grout,
     Concrete,
     /// Trodden concrete with gum and scuffs.
@@ -77,7 +80,7 @@ impl Finish {
     #[must_use]
     pub fn stuff(self) -> Stuff {
         match self {
-            Self::Tile | Self::Mosaic => Stuff::GlazedTile,
+            Self::Tile | Self::Mosaic | Self::Glazed => Stuff::GlazedTile,
             Self::Grout | Self::Mortar => Stuff::Mortar,
             Self::Concrete | Self::Platform => Stuff::Concrete,
             Self::Enamel | Self::OldPaint | Self::Lacquer => Stuff::PaintedSteel,
@@ -196,10 +199,14 @@ impl Works {
 
     /// Stands the same work in many places; its shapes are kept once.
     pub fn many(&mut self, other: &Self, places: impl IntoIterator<Item = (DVec3, f64)>) {
+        self.set(other, places.into_iter().map(|(at, yaw)| (at, DMat3::from_rotation_y(yaw))));
+    }
+
+    /// The same for places that slope or lean.
+    pub fn set(&mut self, other: &Self, places: impl IntoIterator<Item = (DVec3, DMat3)>) {
         let first = self.model.shapes.len() as u32;
         self.model.shapes.extend_from_slice(&other.model.shapes);
-        for (at, yaw) in places {
-            let turn = DMat3::from_rotation_y(yaw);
+        for (at, turn) in places {
             for p in &other.model.pieces {
                 let c = [0, 1, 2, 3].map(|k| turn * DVec3::new(f64::from(p.m[0][k]), f64::from(p.m[1][k]), f64::from(p.m[2][k])));
                 self.model.place(first + p.shape, c[3] + at, DMat3::from_cols(c[0], c[1], c[2]), DVec3::ONE);
@@ -207,6 +214,33 @@ impl Works {
             self.coats.extend_from_slice(&other.coats);
             self.light(other, turn, at);
         }
+    }
+
+    /// Keeps equal shapes once, wherever they came from.
+    pub fn tidy(&mut self) {
+        let mut seen: HashMap<u64, Vec<u32>> = HashMap::new();
+        let old = std::mem::take(&mut self.model.shapes);
+        let mut kept: Vec<ModelShape> = Vec::new();
+        let mut now = Vec::with_capacity(old.len());
+        for s in old {
+            let m = &s.lods[0].mesh;
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            m.indices.hash(&mut h);
+            m.vertices.iter().for_each(|v| v.pos.map(f32::to_bits).hash(&mut h));
+            let same = seen.entry(h.finish()).or_default();
+            let twin = same.iter().copied().find(|&k| {
+                let o = &kept[k as usize].lods[0].mesh;
+                o.indices == m.indices && o.vertices.len() == m.vertices.len() && o.vertices.iter().zip(&m.vertices).all(|(a, b)| a.pos == b.pos && a.normal == b.normal)
+            });
+            now.push(twin.unwrap_or_else(|| {
+                kept.push(s);
+                same.push(kept.len() as u32 - 1);
+                kept.len() as u32 - 1
+            }));
+        }
+        self.model.shapes = kept;
+        self.model.pieces.iter_mut().for_each(|p| p.shape = now[p.shape as usize]);
+        self.blocks.values_mut().for_each(|k| *k = now[*k as usize]);
     }
 
     fn light(&mut self, other: &Self, turn: DMat3, at: DVec3) {

@@ -20,7 +20,7 @@ use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::building_pieces::PieceMesh;
 use crate::building_trim::soft_box;
 use crate::classical::turned;
-use crate::handmade_kit::{Rng, noise2, rug, slab, v2, v3};
+use crate::handmade_kit::{carpet_tint, Rng, noise2, rug, slab, v2, v3};
 use crate::landmark_set::{Landmark, built};
 use crate::moorish_arch::{MoorishHead, arch_band, merlon, muqarnas_vault, opening, pierced};
 use bevy_math::{DMat3, DVec2, DVec3};
@@ -265,8 +265,8 @@ fn hall(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, p: &Plan) {
             m.tint = 0.0;
             m.block(v3(x0, f - 0.25 + rng.pm(0.004), z0), v3(x1, f + rng.pm(0.004), z1), 0.01, Stuff::Terracotta);
             if j < 6 && (i + j) % 3 != 0 {
-                // prayer carpets: red wool near the qibla, reed mats further back
-                m.tint = if j < 3 { 5.0 } else { 7.0 };
+                // prayer carpets with the niche towards the qibla near the front, reed mats further back
+                m.tint = if j < 3 { carpet_tint(3, (i + j) as u64) } else { 7.0 };
                 let flat = |_x: f64, _z: f64| f;
                 m.once(rug(v3(cx, f, cz), nw * 0.7, len * 0.8, rng.pm(0.03), &flat, rng.seed()), Stuff::Cloth);
             }

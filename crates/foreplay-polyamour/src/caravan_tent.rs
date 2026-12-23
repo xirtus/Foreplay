@@ -17,7 +17,7 @@
 //! the tent, the open front faces +Z, Y is up.
 
 use crate::building_model::{BuildingModel, Storey, Stuff};
-use crate::handmade_kit::{Rng, cord, cushion, hang, log, noise2, pole, rug, slab, stone, v2, v3, vessel};
+use crate::handmade_kit::{carpet_tint, Rng, cord, cushion, hang, log, noise2, pole, rug, slab, stone, v2, v3, vessel};
 use crate::landmark_set::{Landmark, built};
 use bevy_math::{DMat3, DVec3};
 use std::f64::consts::{PI, TAU};
@@ -389,7 +389,9 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &TentSpec, roof: &Roof, mid_
     let mut k = 0;
     while x < hl - 0.6 {
         let w = rng.span(1.4, 2.2).min(hl - 0.3 - x);
-        m.tint = if x + w * 0.5 > cx { if k % 2 == 0 { 5.0 } else { 4.0 } } else { 0.0 };
+        // on the guest side Turkish knotted carpets, bought in the towns, alternate with the
+        // tribe's own flat-woven sadu; the family side keeps the plain ones
+        m.tint = if x + w * 0.5 > cx { if k % 2 == 0 { carpet_tint(2, k as u64 / 2) } else { 4.0 } } else { 0.0 };
         m.once(rug(v3(x + w * 0.5, 0.0, -hd * 0.2 + rng.pm(0.1)), w, s.depth * 0.62, rng.pm(0.05), &|a, b| lay(a, b) + 0.002 * k as f64, rng.seed()), Stuff::Cloth);
         x += w + rng.span(-0.1, 0.05);
         k += 1;
