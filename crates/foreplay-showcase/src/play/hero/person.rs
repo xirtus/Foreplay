@@ -48,6 +48,7 @@ const GENNY_ON_RIG: BodyNames<'static> = BodyNames {
     limbs: GENNY.limbs,
     leg: GENNY.leg,
     arm: GENNY.arm,
+    knuckle: GENNY.knuckle,
     sides: GENNY.sides,
 };
 
@@ -215,7 +216,9 @@ impl PersonBody {
                 if let Some(s) = self.body.skin.as_mut() {
                     s.lay(&mut skin, t);
                 }
-                self.body.draws(&skin, self.pose.pos[self.skull], self.pose.world[self.skull], model).into()
+                let mut all: Vec<DynDraw> = self.body.draws(&skin, self.pose.pos[self.skull], self.pose.world[self.skull], model).into();
+                all.extend(self.body.clothes(&skin, dt, model));
+                all
             }
             Err(_) => Vec::new(),
         }

@@ -390,7 +390,7 @@ fn front(b: &mut Bench, clean: &Mesh, chin: &Mesh) {
             // moulded prisms, finer in the middle block
             let pitch = if u.abs() < 0.42 && v.abs() < 0.45 { 0.0050 } else { 0.0100 };
             o + Vec3::new(w * u, h * v, 0.006 + 0.009 * (1.0 - u * u) * (1.0 - v * v) + 0.0007 * (w * u * TAU / pitch).sin())
-        }), Finish::LampGlass, 0.7, "lamp frame ~");
+        }), Finish::Fluted, 0.7, "lamp frame ~");
         b.rides(&format!("{n} lamp bowl ~"), Mesh::grid(20, 40, |a, t| {
             let p = slab(t, w * a.max(0.02), h * a.max(0.02), 0.008 * a.max(0.02));
             o + Vec3::new(p.x, p.y, 0.003 - 0.060 * (1.0 - a * a))

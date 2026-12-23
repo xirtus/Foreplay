@@ -5,7 +5,7 @@
 //! is, and the leg above it bends to reach it. In the air it swings to where
 //! the body will need it next.
 
-use crate::plan::{Gait, Plan, bone, dice};
+use crate::plan::{Gait, Leg, Plan, bone, dice};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -64,8 +64,6 @@ struct Foot {
     air: Option<f32>,
     /// How far the hoof is rolled over its tip.
     roll: f32,
-    /// How far the knee is folded, front legs.
-    fold: f32,
     /// How hard its leg pushes, and how hard it swings.
     hold: f32,
     swing: f32,
@@ -92,6 +90,11 @@ pub struct Walker {
     /// How far the shoulders are let down to reach the ground.
     bow: f32,
     alarm: f32,
+    /// Whether it wants to lie, how far it is down, and how high its breastbone
+    /// is when it stands.
+    rests: bool,
+    down: f32,
+    keel: f32,
     /// Where long hair blows, with its speed.
     stream: (Vec3, Vec3),
     time: f32,
@@ -145,11 +148,16 @@ impl Walker {
                 from: toe,
                 air: None,
                 roll: 0.0,
-                fold: 0.0,
                 hold: 0.2,
                 swing: 0.0,
             }
         });
+        let keel = plan
+            .flesh
+            .iter()
+            .filter(|f| f.bone == bone::CHEST)
+            .map(|f| (f.a.y - f.ra).min(f.b.y - f.rb))
+            .fold(0.7 * plan.hip, f32::min);
         let mut plan = plan.clone();
         plan.flesh.clear();
         plan.antlers.clear();
@@ -167,6 +175,9 @@ impl Walker {
             lean: 0.0,
             bow: 0.0,
             alarm: 0.0,
+            rests: false,
+            down: 0.0,
+            keel,
             stream: (Vec3::ZERO, Vec3::ZERO),
             time: 0.0,
         }
@@ -184,6 +195,30 @@ impl Walker {
         let h = self.plan.hip;
         let froude = self.speed * self.speed / (9.81 * h);
         (2.4 * h * froude.powf(0.34)).max(0.55 * h)
+    }
+
+    /// Let it lie down, or get up again. It gets up by itself before it goes
+    /// anywhere, and stands still until it is up.
+    pub fn rest(&mut self, rests: bool) {
+        self.rests = rests;
+    }
+
+    /// 0 on its feet, 1 lying on its breastbone with its legs under it.
+    pub fn down(&self) -> f32 {
+        self.down
+    }
+
+    /// Put it down where it has been lying for a while.
+    pub fn settle(&mut self) {
+        self.rests = true;
+        self.down = 1.0;
+    }
+
+    /// How far the front and the back are let down: down on its knees first,
+    /// and up again with the hind legs first.
+    fn sunk(&self) -> [f32; 2] {
+        let part = |a: f32, b: f32| ease(((self.down - a) / (b - a)).clamp(0.0, 1.0));
+        [part(0.0, 0.62), part(0.34, 1.0)]
     }
 
     /// Which feet carry weight: left front, right front, left hind, right hind.
@@ -207,6 +242,15 @@ impl Walker {
         }
         self.time += dt;
         let h = self.plan.hip;
+        // Down takes its time; up goes as fast as it has to.
+        let lie = self.rests && self.speed < 0.05 * h;
+        let pace = if lie { 0.42 } else { 0.55 + 1.3 * want.alarm } / (h / 0.85).sqrt();
+        self.down = (self.down + if lie { pace } else { -pace } * dt).clamp(0.0, 1.0);
+        let mut want = *want;
+        if self.rests || self.down > 0.0 {
+            (want.speed, want.turn) = (0.0, 0.0);
+        }
+        let want = &want;
         let hurry = 2.5 + 5.0 * want.alarm;
         self.speed += (want.speed - self.speed).clamp(-hurry * 1.4 * dt, hurry * dt);
         self.yaw += want.turn * dt;
@@ -250,7 +294,7 @@ impl Walker {
             5.0 * quick,
             dt,
         );
-        self.drop = toward(self.drop, self.short(), 24.0 * quick, dt);
+        self.drop = toward(self.drop, self.short(), 32.0 * quick, dt);
         let bow = if want.head == Head::Ground {
             self.plan.bow
         } else {
@@ -283,7 +327,6 @@ impl Walker {
         let mut free = !any_up;
         for i in 0..4 {
             let home = self.plan.bones[self.plan.legs[i].foot].tail;
-            let front = i < 2;
             let lands = self.between(|g| g.lands[i]);
             let part = (self.phase - lands).rem_euclid(1.0);
             let mut f = self.feet[i];
@@ -319,9 +362,14 @@ impl Walker {
                     let k = flying / (0.22 * h);
                     // The hoof folds back as it leaves, and opens to land.
                     let bow = (PI * s.powf(0.7)).sin().max(0.0);
-                    f.roll = push * (1.0 - s).powi(3) + (0.7 + 0.8 * k) * bow * (1.0 - 0.6 * s)
+                    let roll = push * (1.0 - s).powi(3) + (1.1 + 0.9 * k) * bow * (1.0 - 0.6 * s)
                         - 0.12 * s;
-                    f.fold = if front { (0.55 + 1.15 * k) * bow } else { 0.0 };
+                    // A paw is soft: it hangs from the wrist and folds half as far.
+                    let (roll, rate) = match self.plan.paws.is_some() {
+                        true => (0.5 * roll, 30.0),
+                        false => (roll, 60.0),
+                    };
+                    f.roll = toward(f.roll, roll, rate * quick, dt);
                 }
                 None => {
                     if was.is_some() {
@@ -338,8 +386,7 @@ impl Walker {
                     } else {
                         0.0
                     };
-                    f.roll = toward(f.roll, push * off * off - load, 40.0 * quick, dt);
-                    f.fold = toward(f.fold, 0.0, 30.0 * quick, dt);
+                    f.roll = toward(f.roll, push * off * off - load, 60.0 * quick, dt);
                 }
             }
             // Faster means more weight on each foot for less time.
@@ -434,7 +481,7 @@ impl Walker {
                 .iter()
                 .map(|&i| b[i].head.distance(b[i].tail))
                 .sum::<f32>()
-                * 0.965
+                * if leg.sole { 0.95 } else { 0.965 }
                 + b[last].head.y;
             let out = p.distance(toe) * if leg.front { 0.72 } else { 0.9 };
             let can = f.toe.y + (reach * reach - out * out).max(0.0).sqrt();
@@ -462,12 +509,15 @@ impl Walker {
         let arch = 0.02 + go * self.between(|g| g.arch[0] * (wave(1.0, g.arch[1]) + 0.12));
         let breath = 0.004 * (self.time * (1.6 + 2.0 * self.gait)).sin();
 
+        let [fore, hind] = self.sunk();
+        let kneel = ((fore - hind) * self.keel / (0.95 * h)).atan();
         let turn = Quat::from_rotation_y(self.yaw)
-            * Quat::from_rotation_x(self.pitch + rock + 0.13 * self.bow)
+            * Quat::from_rotation_x(self.pitch + rock + 0.13 * self.bow + kneel)
             * Quat::from_rotation_z(self.lean + sway * 0.8);
         let pivot = vec3(0.0, 0.0, 0.0);
         let mid = vec3(0.0, 0.85 * h, -0.05 * h);
-        let lift = vec3(0.0, (bob - 0.045 * self.bow) * h - self.drop, 0.0);
+        let lift = vec3(0.0, (bob - 0.045 * self.bow) * h - self.drop, 0.0)
+            - Vec3::Y * (0.5 * (fore + hind) * (self.keel - 0.012 * h));
         let still = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch);
         let place = |p: Vec3| self.at + lift + still * (mid - pivot) + turn * (p - mid);
         let b = &self.plan.bones;
@@ -558,72 +608,173 @@ impl Walker {
             knuckle
         };
 
+        // Seen from the top of the leg: how far it leans from where it stands,
+        // and how much shorter it is.
+        let of = if leg.front { bone::CHEST } else { bone::PELVIS };
+        let base = pose[of];
+        let top = leg.blade.unwrap_or(leg.upper);
+        let high = base.1 + base.0 * (b[top].head - b[of].head);
+        let to = base.0.inverse() * (ankle - high);
+        let last = if leg.sole { leg.cannon } else { leg.foot };
+        let rest = b[last].head - b[top].head;
+        let turned = to.z.atan2(-to.y) - rest.z.atan2(-rest.y);
+        let short = 1.0 - to.length() / rest.length();
+        // Learned from real horses, and the same in every gait to two degrees:
+        // the bones inside the body take half of the swing, and come up with
+        // the folding leg. Those below only have to meet the hoof.
+        let [half, up] = if leg.front {
+            [0.54, 0.70]
+        } else {
+            [0.46, 0.43]
+        };
+        let ease = (half * turned + up * short).clamp(-0.75, 0.95);
         if let Some(blade) = leg.blade {
-            // The shoulder blade swings with the leg, which is half the stride.
-            let (turn, start) = pose[bone::CHEST];
-            let top = start + turn * (b[blade].head - b[bone::CHEST].head);
-            let to = turn.inverse() * (ankle - top);
-            let last = if leg.sole { leg.cannon } else { leg.foot };
-            let rest = b[last].head - b[blade].head;
-            let swing = to.z.atan2(-to.y) - rest.z.atan2(-rest.y);
-            self.joint(
-                pose,
-                blade,
-                Quat::from_rotation_x(-0.42 * swing.clamp(-0.8, 0.8)),
-            );
+            self.joint(pose, blade, Quat::from_rotation_x(-ease));
         }
         self.joint(pose, leg.upper, Quat::IDENTITY);
         let start = pose[leg.upper].1;
-        let base = pose[if leg.front { bone::CHEST } else { bone::PELVIS }].0;
+        let base = base.0;
         let to = base.inverse() * (ankle - start);
 
-        // The joints fold together, as the tendons make them do.
+        // Bones only bend in the plane of the leg, which leans out to the side.
         let chain = [leg.upper, leg.lower, leg.cannon];
-        let chain = &chain[..if leg.sole { 2 } else { 3 }];
-        let folds = |u: f32| {
-            if leg.front {
-                [0.0, -u, -u + foot.fold + 0.10 * u.max(0.0)]
-            } else {
-                [0.0, u, u - 0.92 * u]
-            }
+        let bones = chain.map(|k| b[k].tail - b[k].head);
+        let used = if leg.sole { 2 } else { 3 };
+        let wide: f32 = bones[..used].iter().map(|v| v.x).sum();
+        let deep = -(to.x * to.x + to.y * to.y - wide * wide).max(1e-6).sqrt();
+        let side = to.y.atan2(to.x) - deep.atan2(wide);
+        let mut to = vec2(to.z, -deep);
+        // Lean ahead from straight down, and length, in that plane.
+        let [upper, lower, cannon] = bones.map(|v| (v.z.atan2(-v.y), vec2(v.z, v.y).length()));
+        let along = |(lean, long): (f32, f32)| vec2(lean.sin(), lean.cos()) * long;
+        let left = |to: Vec2, t: f32| to - along((upper.0 + t, upper.1));
+        // The two bones below straighten softly, never with a snap, and the upper
+        // bone goes further along for the rest. Under weight the knee of a front
+        // leg locks, so there the upper bone alone gives, like a spring.
+        let reach = (lower.1 + cannon.1) * 0.9995;
+        let aim = to.x.atan2(to.y) - upper.0;
+        let off = |to: Vec2, t: f32| {
+            let far = to.length();
+            let cos = (upper.1 * upper.1 + far * far - t * t) / (2.0 * upper.1 * far);
+            cos.clamp(-1.0, 1.0).acos()
         };
-        let end = |u: f32| -> Vec3 {
+        let soft = 0.05;
+        let far = left(to, ease).length() / reach;
+        let mut ease = ease;
+        if far > 1.0 - soft {
+            let far = 1.0 - soft * (-(far - 1.0 + soft) / soft).exp();
+            let wide = off(to, far * reach);
+            ease = if ease < aim { aim - wide } else { aim + wide };
+        }
+        if leg.sole {
+            // On its soles, two bones are all there is to meet the heel.
+            // Nearly straight, they give a little and do not snap.
+            let all = upper.1 + lower.1;
+            let far = to.length() / all;
+            let over = far - 1.0 + soft;
+            let far = if over > 0.0 {
+                1.0 - soft * (-over / soft).exp()
+            } else {
+                far
+            };
+            to *= far * all / to.length();
+            let wide = off(to, lower.1);
+            ease = if leg.front { aim - wide } else { aim + wide };
+        } else if leg.front {
+            // It breaks as the hoof leaves the ground and is straight again
+            // before it lands, and an animal on its way down is on its knees.
+            let up = foot
+                .air
+                .map_or(0.0, |s| (s / 0.25).min((1.0 - s) / 0.25).min(1.0));
+            let locked = (1.0 - up * up * (3.0 - 2.0 * up)) * (1.0 - self.down).powi(4);
+            ease += (aim - off(to, reach) - ease) * locked;
+        }
+        let rest = left(to, ease);
+        let far = rest
+            .length()
+            .clamp((lower.1 - cannon.1).abs() * 1.001 + 1e-5, reach);
+        // The knee goes ahead of the line to the hoof, the hock behind it.
+        let ahead = if leg.front { 1.0 } else { -1.0 };
+        let cos = (lower.1 * lower.1 + far * far - cannon.1 * cannon.1) / (2.0 * lower.1 * far);
+        let bend = if leg.sole { 0.0 } else { cos.clamp(-1.0, 1.0).acos() };
+        let one = rest.x.atan2(rest.y) + ahead * bend;
+        let knee = along((one, lower.1));
+        let down = rest * (far / rest.length().max(1e-6)) - knee;
+        let two = down.x.atan2(down.y);
+        let whole = base * Quat::from_rotation_z(side);
+        let mut at = start;
+        for (k, (v, lean)) in
             chain
                 .iter()
-                .zip(folds(u))
-                .map(|(&k, a)| Quat::from_rotation_x(a) * (b[k].tail - b[k].head))
-                .sum()
-        };
-        let far = to.length();
-        let (mut lo, mut hi) = (if leg.front { -0.75 } else { -0.55 }, 1.9);
-        for _ in 0..22 {
-            let u = 0.5 * (lo + hi);
-            if end(u).length() > far {
-                lo = u
-            } else {
-                hi = u
-            }
-        }
-        let u = 0.5 * (lo + hi);
-        let w = end(u);
-        let to = to * (w.length() / far.max(1e-4));
-        // Swing the whole leg fore and aft, then out to the side.
-        let depth = vec2(w.y, w.z).length();
-        let z = to.z.clamp(-depth * 0.999, depth * 0.999);
-        let y = -(depth * depth - z * z).sqrt();
-        let swing = z.atan2(y) - w.z.atan2(w.y);
-        let side = to.y.atan2(to.x) - y.atan2(w.x);
-        let whole = base * Quat::from_rotation_z(side) * Quat::from_rotation_x(swing);
-        let mut at = start;
-        for (&k, a) in chain.iter().zip(folds(u)) {
-            let turn = whole * Quat::from_rotation_x(a);
-            pose[k] = (turn, at);
-            at += turn * (b[k].tail - b[k].head);
+                .zip(bones.iter().zip([ease, one - lower.0, two - cannon.0]))
+                .take(used)
+        {
+            let turn = whole * Quat::from_rotation_x(-lean);
+            pose[*k] = (turn, at);
+            at += turn * *v;
         }
         if leg.sole {
             pose[leg.cannon] = (heel, at);
             at += heel * (b[leg.cannon].tail - b[leg.cannon].head);
         }
         pose[leg.foot] = (hoof, at);
+        let sunk = self.sunk()[usize::from(!leg.front)];
+        if sunk > 0.0 {
+            self.fold(pose, leg, sunk);
+        }
+    }
+
+    /// The leg on its way under the body: the front one folds back at the
+    /// knee, the hind one lies forward along the belly.
+    fn fold(&self, pose: &mut [Joint], leg: Leg, part: f32) {
+        let b = &self.plan.bones;
+        let h = self.plan.hip;
+        let body = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch);
+        let out = b[leg.upper].head.x.signum();
+        let up =
+            |p: Vec3| p.y - (self.at.y - self.pitch.tan() * (body.inverse() * (p - self.at)).z);
+        // Which way each bone points, across and along the body, and how high
+        // its far end lies.
+        let lies = if leg.front {
+            [
+                (0.10, -0.62, 0.150),
+                (0.10, 1.0, 0.052),
+                (0.16, -1.0, 0.042),
+                (0.10, -1.0, 0.022),
+            ]
+        } else {
+            [
+                (0.42, 0.80, 0.190),
+                (0.10, -1.0, 0.060),
+                (0.20, 1.0, 0.040),
+                (0.05, 1.0, 0.020),
+            ]
+        };
+        let mut at = pose[leg.upper].1;
+        for (k, (x, z, high)) in [leg.upper, leg.lower, leg.cannon, leg.foot]
+            .into_iter()
+            .zip(lies)
+        {
+            let bone = b[k].tail - b[k].head;
+            let long = bone.length();
+            let fall = ((high * h - up(at)) / long).clamp(-0.98, 0.98);
+            let along = vec2(x * out, z).normalize() * (1.0 - fall * fall).sqrt();
+            // Bend it as a joint does, about the axis across the body.
+            let own = bone.z.atan2(-bone.y);
+            let to = along.y.atan2(-fall);
+            let bend = Quat::from_rotation_x(own - to);
+            let bent = bend * bone / long;
+            let turn = Quat::from_rotation_arc(bent, vec3(along.x, fall, along.y)) * bend;
+            let mut turn = pose[k].0.slerp(body * turn, part);
+            // On the way down no part of it goes through the ground.
+            let tip = turn * bone;
+            let deep = 0.9 * high * h - up(at + tip);
+            if deep > 0.0 {
+                turn =
+                    Quat::from_rotation_arc(tip / long, (tip + Vec3::Y * deep).normalize()) * turn;
+            }
+            pose[k] = (turn, at);
+            at += turn * bone;
+        }
     }
 }

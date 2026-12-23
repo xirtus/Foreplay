@@ -254,6 +254,7 @@ fn body_driver_puts_feet_where_the_motion_puts_them() {
         limbs: &[("Leg", "Leg", "Shin"), ("Shin", "Shin", "Foot"), ("Foot", "Foot", ""), ("ToeBase", "ToeBase", "")],
         leg: ["Leg", "Shin", "Foot", "ToeBase", "Heel"],
         arm: ["Arm", "ForeArm", "", "Hand"],
+        knuckle: "",
         sides: [".l", ".r"],
     };
     let mut d = BodyDriver::new(&sk, &names, bones).expect("all legs found");

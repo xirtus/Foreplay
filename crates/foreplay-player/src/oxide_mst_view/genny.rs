@@ -194,7 +194,7 @@ impl People {
             .spawn(move || {
                 let moves =
                     moves.unwrap_or_else(|| Arc::new(own::database(&own::Style::confident())));
-                let hero = GamePerson::named(name, FAR_HAIR)
+                let hero = GamePerson::named_in_clothes(name, FAR_HAIR)
                     .and_then(|b| Hero::of_person(b, moves.clone()))
                     .map(Box::new);
                 send.send(((who, look, hero), moves)).ok();
@@ -372,6 +372,7 @@ fn stage_mesh(vertices: &[Vertex], indices: &[u32], model: Mat4, out: &mut Vec<D
             let (rough, metal) = match v.mat {
                 mat::GLOSS_PAINT => (0.18, 0.0),
                 mat::PERSON_SKIN => (0.62, 0.0),
+                mat::FABRIC => (0.92, 0.0),
                 _ => (0.55, 0.0),
             };
             DynColorVertex {
@@ -521,7 +522,7 @@ mod tests {
                     let tri: Vec<_> = (0..at.len() as u32 / 3)
                         .map(|t| [t * 3, t * 3 + 1, t * 3 + 2])
                         .collect();
-                    let (w, h) = (300, 360);
+                    let (w, h) = (600, 720);
                     let mut rgb = vec![0; w * h * 3];
                     let target = pos + Vec3::Y * if wet { 0.9 } else { 0.92 };
                     let view = stage::View {

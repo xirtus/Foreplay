@@ -303,6 +303,45 @@ pub fn standing(w: &Works, gap: f64) -> (usize, Vec<usize>) {
     (bears.len(), adrift)
 }
 
+/// Joins small neighbours of the same coat into panels about `cell` across, as they come away from
+/// a wall together with their mortar.
+#[must_use]
+pub fn gathered(w: &Works, cell: f64) -> Works {
+    let mut out = Works::default();
+    out.lamps.clone_from(&w.lamps);
+    let boxes = w.model.boxes();
+    let mut at: HashMap<([i32; 3], [u32; 4]), usize> = HashMap::new();
+    let mut lumps: Vec<(PieceMesh, crate::works::Coat, Vec<PieceMesh>)> = Vec::new();
+    for ((p, c), b) in w.model.pieces.iter().zip(&w.coats).zip(&boxes) {
+        let shape = &w.model.shapes[p.shape as usize];
+        let turn = bevy_math::DMat3::from_cols_array_2d(&[0, 1, 2].map(|k| [0, 1, 2].map(|r| f64::from(p.m[r][k]))));
+        let mesh = crate::works::moved(shape.lods[0].mesh.clone(), turn, DVec3::new(f64::from(p.m[0][3]), f64::from(p.m[1][3]), f64::from(p.m[2][3])));
+        if b.half.max_element() * 2.0 > cell {
+            out.add(mesh, *c);
+            continue;
+        }
+        let q = (b.center / cell).floor().as_ivec3().to_array();
+        let key = (q, [c.color.x.to_bits(), c.color.y.to_bits(), c.color.z.to_bits(), c.finish as u32]);
+        let i = *at.entry(key).or_insert_with(|| {
+            lumps.push((PieceMesh::default(), *c, Vec::new()));
+            lumps.len() - 1
+        });
+        foreplay_polyamour::building_trim::join(&mut lumps[i].0, &mesh);
+        lumps[i].2.push(mesh);
+    }
+    for (m, c, parts) in lumps {
+        // rods and leads that share an edge do not make one solid
+        if c.finish != Finish::Brass || closed(&m) {
+            out.add(m, c);
+        } else {
+            for p in parts {
+                out.add(p, c);
+            }
+        }
+    }
+    out
+}
+
 /// Makes underground works into pieces that can be knocked down one by one: closed solids no
 /// longer than what is put in at one go, those that carry the street marked as such.
 pub fn dismantle(w: &mut Works, outline: Vec<DVec2>, elevation: f64, height: f64) {

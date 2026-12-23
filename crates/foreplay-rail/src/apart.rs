@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! An engine taken apart piece by piece, with the same parts book and the same job as the cars
+//! Engine, tender and carriages taken apart piece by piece, with the same parts book and the same job as the cars
 //! (`foreplay_crumple::strip`).
 //!
 //! `Apart::new` turns the placements of a [`Model`] into whole pieces: rivets, nuts, lines and
@@ -18,10 +18,10 @@ use std::collections::HashMap;
 
 /// Too small or too thin to be pieces of their own; also flames and water.
 const TRIM: &[&str] = &[
-    "rivet", "line", "bolt", "nut", "letters", "bead", "marks", "screw", "oil cup", "flame", "fire", "water", "edge", "beam line",
+    "ball row", "button", "nail", "fringe", "fringe braid", "coat hook", "cock", "rivet", "line", "bolt", "nut", "letters", "bead", "marks", "screw", "oil cup", "flame", "fire", "water", "edge", "beam line",
 ];
 /// Hollow, though drawn solid.
-const HOLLOW: &[&str] = &["boiler", "smokebox", "dome", "chimney", "tank", "sandbox", "saddle", "ashpan", "pump", "chest", "cylinder", "firebox", "case", "cylinders", "floor", "box", "stand", "stretcher", "vent"];
+const HOLLOW: &[&str] = &["boiler", "smokebox", "dome", "chimney", "tank", "sandbox", "saddle", "ashpan", "pump", "chest", "cylinder", "firebox", "case", "cylinders", "floor", "box", "stand", "stretcher", "vent", "deck", "bolster"];
 
 /// Pieces that belong to another than the one they touch most.
 const BELONG: &[(&str, &str)] = &[
@@ -30,12 +30,112 @@ const BELONG: &[(&str, &str)] = &[
     ("running plate right", "main frame right"), ("boiler", "firebox"), ("inner cylinders", "main frame left"),
 ];
 
+/// In a tender or a carriage: small parts, the part they are counted with, and what the whole is
+/// called.
+const FOLD: &[(&[&str], &[&str], &str)] = &[
+    (&["coal"], &["coal mound"], "coal heap"),
+    (&["chest hasp"], &["tool chest"], "tool chest"),
+    (&["chair back", "chair back rail", "chair crest", "chair finial", "chair leg", "chair leg block", "chair post", "chair shell", "chair side rail", "chair stretcher"], &["chair seat"], "dining chair"),
+    (&["armchair arm", "armchair back", "armchair braid", "armchair leg", "armchair seat", "armchair shell", "arm rosette"], &["armchair base"], "armchair"),
+    (&["sofa back", "sofa bead", "sofa seat", "sofa top rail", "loose cushion", "bolster roll"], &["sofa base"], "sofa"),
+    (&["sheet", "turned sheet", "pillow", "bed cover"], &["mattress"], "bedding"),
+    (&["berth bead", "berth edge", "berth strap"], &["berth"], "berth"),
+    (&["table foot", "table gallery", "table marble", "coaster"], &["table column"], "side table"),
+    (&["table leg"], &["table top"], "table"),
+    (&["window table edge", "table strut"], &["window table"], "window table"),
+    (&["plate", "plate rim", "fork", "knife", "knife blade", "spoon", "spoon bowl", "napkin", "glass", "wine", "cruet", "menu", "menu line"], &["tablecloth"], "tablecloth"),
+    (&["bottle cap", "bottle label"], &["bottle"], "bottle"),
+    (&["rose", "leaf"], &["vase"], "vase"),
+    (&["silk shade", "shade braid", "shade fringe"], &["lamp column"], "table lamp"),
+    (&["sconce arm", "sconce curl"], &["sconce plate"], "sconce"),
+    (&["lamp arm", "lamp drop", "ceiling rose"], &["lamp stem"], "chandelier"),
+    (&["lamp cup", "lamp flame", "tulip glass"], &["lamp stem", "sconce plate"], ""),
+    (&["coffee", "cup", "cup ear"], &["saucer"], "coffee service"),
+    (&["piano candle arm", "piano cheek", "piano fall", "piano key", "piano key bed", "piano leg", "piano lid", "piano low panel", "piano panel", "piano pedal", "piano sharp", "music desk", "sheet music", "candle", "candle flame", "candle pan"], &["piano case"], "piano"),
+    (&["stool column", "stool foot"], &["stool seat"], "stool"),
+    (&["bookcase cornice", "bookcase cupboard", "bookcase shelf", "bookcase side", "book", "book tooling"], &["bookcase back"], "bookcase"),
+    (&["wash bowl", "wash door", "wash knob", "wash marble", "wash splash", "tap"], &["wash cabinet"], "washstand"),
+    (&["mirror crest", "mirror frame"], &["mirror"], "mirror"),
+    (&["towel"], &["towel rail"], "towel rail"),
+    (&["commode lid"], &["commode"], "commode"),
+    (&["rack bracket", "rack rail", "rack rosette"], &["rack net"], "luggage net"),
+    (&["valise buckle", "valise corner", "valise handle", "valise strap"], &["valise"], "valise"),
+    (&["dresser top", "cupboard knob", "cupboard panel"], &["dresser"], "dresser"),
+    (&["range door", "range fire", "range flue", "range handle", "range rail", "range top"], &["range"], "range"),
+    (&["copper pan", "copper pot"], &["pan rail"], "pan rail"),
+    (&["curtain braid", "tie-back", "tassel"], &["curtain"], "curtain"),
+    (&["pelmet bead", "valance", "valance braid", "valance fringe"], &["pelmet"], "pelmet"),
+    (&["carpet fringe"], &["carpet"], "carpet"),
+    (&["panel bead", "panel field", "panel moulding", "panel bar", "panel carving", "panel corner", "panel silk"], &["panel back"], "panel"),
+    (&["cornice bead", "frieze", "frieze rail"], &["cornice"], "cornice"),
+    (&["skirting bead"], &["skirting"], "skirting"),
+    (&["chair rail bead"], &["chair rail"], "chair rail"),
+    (&["cove roses", "cove vine"], &["cove"], "cove"),
+    (&["deck roses"], &["ceiling panel"], "ceiling panel"),
+    (&["rail bracket"], &["corridor rail"], "corridor rail"),
+    (&["door crest", "tympanum"], &["door head"], "door head"),
+    (&["sash bar", "sash lift", "ventilator glass", "window glass"], &["sash"], "sash"),
+    (&["window sill"], &["window moulding"], "window moulding"),
+    (&["door board", "door frame", "door glass", "door kick plate", "door hinge"], &["door leaf"], "vestibule door"),
+    (&["door bead", "door carving", "door field", "door light", "door moulding", "door panel"], &["room door"], "room door"),
+    (&["door plate", "door handle"], &["door leaf", "room door"], ""),
+    (&["end panel frame", "end lamp iron", "end door head"], &["end wall"], "end wall"),
+    (&["match board"], &["side backing"], "side backing"),
+    (&["wreath leaf"], &["wreath plate"], "wreath plate"),
+    (&["side panel frame", "side pilaster"], &["side panel"], "side panel"),
+    (&["grab foot"], &["grab iron"], "grab iron"),
+    (&["roof post"], &["roof rail"], "roof rail"),
+    (&["walkway bearer"], &["walkway"], "walkway"),
+    (&["battery latch"], &["battery box"], "battery box"),
+    (&["wheel wood"], &["wheel"], "wheel"),
+];
+
+/// What parts of a tender or carriage sit on, by their names without side and number; the nearest
+/// of that name is taken.
+const SITS: &[(&[&str], &[&str])] = &[
+    (&["roof"], &["end wall"]),
+    (&["ceiling panel"], &["roof"]),
+    (&["ceiling rib", "ceiling step", "cove", "chandelier"], &["ceiling panel"]),
+    (&["lobby ceiling", "gutter", "roof cornice"], &["roof"]),
+    (&["sash", "window moulding", "window casing", "pelmet", "curtain rod", "lace curtain"], &["window lining"]),
+    (&["curtain"], &["pelmet"]),
+    (&["window lining", "window shelf"], &["side panel"]),
+    (&["side panel", "head rail", "waist rail", "waist bead", "side foot", "title plate", "wreath plate", "door post"], &["side backing"]),
+    (&["side backing"], &["sole bar"]),
+    (&["letter board"], &["head rail"]),
+    (&["panel"], &["side backing", "side panel", "partition", "corridor wall", "end wall"]),
+    (&["cornice", "chair rail", "skirting"], &["panel", "partition"]),
+    (&["vestibule door"], &["door post"]),
+    (&["room door", "door casing", "door head"], &["partition", "corridor wall", "end wall"]),
+    (&["end wall"], &["under floor"]),
+    (&["end ladder", "bellows"], &["end wall"]),
+    (&["dining chair", "armchair", "sofa", "stool", "table", "side table", "window table", "piano", "bookcase", "berth"], &["carpet", "floor board"]),
+    (&["tablecloth"], &["table"]),
+    (&["table lamp", "bottle"], &["tablecloth", "table", "side table"]),
+    (&["tank side", "tank back", "tank front", "hopper wall"], &["tender deck"]),
+    (&["coal heap"], &["hopper wall"]),
+    (&["fire iron"], &["tank wing top"]),
+    (&["draw hook"], &["hook plate"]),
+    (&["lamp case"], &["lamp foot"]),
+    (&["lamp mirror", "lamp glass"], &["lamp case"]),
+    (&["gas tank", "bogie bolster", "bogie frame"], &["body bolster", "tender bolster"]),
+    (&["carpet"], &["floor board"]),
+    (&["partition", "corridor wall", "dresser", "range", "washstand", "commode"], &["floor board", "lobby floor", "tiles"]),
+    (&["floor board", "lobby floor", "van floor", "tiles"], &["under floor"]),
+    (&["bogie frame"], &["bogie frame", "bogie bolster"]),
+    (&["bogie brake beam"], &["bogie frame"]),
+];
+/// Pieces the drawing lays out from another place than what they sit on.
+const FROM: &[(&str, &[&str])] = &[("roof", &["under floor"])];
+
 /// Which way out in the drawing.
 #[derive(Clone, Copy)]
 enum Out {
     /// Away from the middle of the engine, or towards it.
     Side,
     In,
+    /// Towards the nearer end of the vehicle.
+    End,
     To(Vec3),
 }
 
@@ -65,6 +165,30 @@ const WAYS: &[(&[&str], Out, f32)] = &[
     (&["wheel", "tyre", "rod", "crank pin", "crank boss", "bush", "main frame", "bogie frame", "valance"], Out::Side, 0.0),
 ];
 
+/// The same for tenders and carriages.
+const STOCK_WAYS: &[(&[&str], Out, f32)] = &[
+    (&["roof"], Out::To(Vec3::Y), 5.6),
+    (&["ceiling panel", "lobby ceiling"], Out::To(Vec3::NEG_Y), 0.7),
+    (&["ceiling rib", "ceiling step", "cove", "chandelier"], Out::To(Vec3::NEG_Y), 0.0),
+    // the floor goes up with the rooms on it, over the sides
+    (&["floor board", "lobby floor", "van floor", "tiles"], Out::To(Vec3::Y), 1.7),
+    (&["bogie frame"], Out::To(Vec3::NEG_Y), 1.2),
+    (&["bogie bolster"], Out::To(Vec3::NEG_Y), 0.4),
+    (&["side backing"], Out::Side, 1.6),
+    (&["side panel"], Out::To(Vec3::Y), 0.0),
+    (&["letter board", "head rail", "waist rail", "waist bead"], Out::To(Vec3::Y), 0.0),
+    (&["window moulding", "title plate", "wreath plate", "grab iron", "step board", "step iron", "side foot"], Out::Side, 0.0),
+    (&["window lining", "sash", "panel", "chair rail", "skirting", "cornice", "window casing", "window shelf", "sconce", "pelmet", "curtain", "lace curtain", "curtain rod", "luggage net", "mirror"], Out::In, 0.0),
+    (&["buffer base", "buffer case", "buffer head", "hook plate", "draw hook", "screw coupling", "hose", "bellows", "bellows frame", "gangway plate", "buffer beam", "tank back", "end ladder", "tender ladder"], Out::End, 0.0),
+    (&["end wall"], Out::End, 0.9),
+    (&["vestibule door", "door post", "seam strip"], Out::Side, 0.0),
+    (&["tank side"], Out::Side, 0.6),
+    (&["hopper wall"], Out::To(Vec3::Y), 0.3),
+    (&["coal heap", "tank top", "tank wing top", "hopper back", "tank coping"], Out::To(Vec3::Y), 0.4),
+    (&["dining chair", "armchair", "sofa", "table", "side table", "window table", "tablecloth", "table lamp", "piano", "bookcase", "stool", "washstand", "commode", "bedding", "berth", "partition", "corridor wall", "carpet", "dresser", "range"], Out::To(Vec3::Y), 0.0),
+    (&["battery box", "gas tank", "tank strap", "brake cylinder", "brake pull rod", "train pipe", "truss rod", "truss post", "turnbuckle", "brake beam", "brake rod", "brake block"], Out::To(Vec3::NEG_Y), 0.0),
+];
+
 /// Edge of the boxes that show what touches what.
 const TOUCH: f32 = 0.03;
 
@@ -78,6 +202,8 @@ pub struct Apart {
     pub of: Vec<u32>,
     /// What each piece sits on.
     pub host: Vec<Option<u32>>,
+    /// What the drawing lays each piece out from: its host, but for a few.
+    pub from: Vec<Option<u32>>,
     /// How far each piece moves from its host in the exploded drawing.
     pub away: Vec<Vec3>,
     /// Every placement as it stood, bones applied.
@@ -103,6 +229,10 @@ const fn metal(k: Kind) -> (Metal, f32) {
         Kind::Wood | Kind::Boards | Kind::Burr | Kind::Marquetry | Kind::Sleeper => (Metal::Wood, 700.0),
         Kind::Glass | Kind::Crystal | Kind::Etched | Kind::Mirror | Kind::Glow => (Metal::Glass, 2500.0),
         Kind::Leather | Kind::GiltLeather | Kind::Canvas => (Metal::Leather, 900.0),
+        Kind::Velvet | Kind::Genoa | Kind::Damask | Kind::Carpet | Kind::Persian(_) | Kind::Turkey(_) | Kind::Linen | Kind::Lace | Kind::Cord => (Metal::Leather, 150.0),
+        Kind::Fresco | Kind::Mural(_) | Kind::Paper => (Metal::Wood, 600.0),
+        Kind::China | Kind::Marble | Kind::Stone | Kind::Masonry => (Metal::Iron, 2600.0),
+        Kind::Coal | Kind::Earth => (Metal::Iron, 1300.0),
         _ => (Metal::Steel, 7850.0),
     }
 }
@@ -153,19 +283,54 @@ impl Apart {
     /// the vehicle by.
     #[must_use]
     pub fn new(book: &str, model: &Model, pose: &[Affine3A]) -> Self {
+        let stock = book == "damask";
+        let small = |i: usize| -> Option<&'static [&'static str]> {
+            let name = bare(&model.shapes[model.placed[i].shape as usize].name);
+            FOLD.iter().filter(|_| stock).find(|f| f.0.contains(&name.as_str())).map(|f| f.1)
+        };
         let stood: Vec<Placed> = model.placed.iter().map(|p| Placed { at: pose.get(p.bone as usize).copied().unwrap_or(Affine3A::IDENTITY) * p.at, bone: 0, ..*p }).collect();
         let meshes: Vec<Mesh> = stood.iter().map(|p| model.shapes[p.shape as usize].mesh.clone().map(|q| p.at.transform_point3(q))).collect();
         let cells: Vec<Vec<IVec3>> = meshes.iter().map(boxes).collect();
-        let whole: Vec<usize> = (0..stood.len()).filter(|&i| !trim(&model.shapes[stood[i].shape as usize].name)).collect();
+        let whole: Vec<usize> = (0..stood.len()).filter(|&i| small(i).is_none() && !trim(&model.shapes[stood[i].shape as usize].name)).collect();
         let mut of = vec![u32::MAX; stood.len()];
         whole.iter().enumerate().for_each(|(k, &i)| of[i] = k as u32);
         let middle: Vec<Vec3> = meshes.iter().map(|m| { let (a, b) = size(m); (a + b) * 0.5 }).collect();
-        let names = names(model, &whole, &middle);
+        let called = |i: usize| {
+            let own = &model.shapes[model.placed[i].shape as usize].name;
+            FOLD.iter().filter(|f| stock && !f.2.is_empty()).find(|f| f.1.contains(&bare(own).as_str())).map_or_else(|| own.clone(), |f| format!("{}{}", f.2, if own.ends_with(" left") { " left" } else if own.ends_with(" right") { " right" } else { "" }))
+        };
+        let names = names(model, &whole, &middle, &called);
+        // small parts go to the nearest part they are counted with, on the same bone
+        let bounds: Vec<(Vec3, Vec3)> = meshes.iter().map(size).collect();
+        let mut heads: HashMap<(u16, String), Vec<u32>> = HashMap::new();
+        for (k, &i) in whole.iter().enumerate() {
+            heads.entry((model.placed[i].bone, bare(&model.shapes[model.placed[i].shape as usize].name))).or_default().push(k as u32);
+        }
+        for i in 0..stood.len() {
+            let Some(with) = small(i) else { continue };
+            let p = middle[i];
+            let d = |k: u32| { let (a, b) = bounds[whole[k as usize]]; p.distance_squared(p.clamp(a, b)) + 1e-3 * p.distance_squared(middle[whole[k as usize]]) };
+            let near = with.iter().filter_map(|w| heads.get(&(model.placed[i].bone, (*w).to_string()))).flatten().copied().min_by(|a, b| d(*a).total_cmp(&d(*b)));
+            of[i] = near.unwrap_or(u32::MAX);
+        }
+        // every box a piece fills, its small parts included
+        let cells_of = |of: &[u32]| {
+            let mut all: Vec<Vec<IVec3>> = vec![vec![]; whole.len()];
+            for (i, c) in cells.iter().enumerate().filter(|(i, _)| of[*i] != u32::MAX) {
+                all[of[i] as usize].extend(c);
+            }
+            for c in &mut all {
+                c.sort_unstable_by_key(|b| b.to_array());
+                c.dedup();
+            }
+            all
+        };
+        let filled = if stock { cells_of(&of) } else { whole.iter().map(|&i| cells[i].clone()).collect() };
 
         // which whole pieces are in each box
         let mut full: HashMap<IVec3, Vec<u32>> = HashMap::new();
-        for (k, &i) in whole.iter().enumerate() {
-            cells[i].iter().for_each(|b| full.entry(*b).or_default().push(k as u32));
+        for k in 0..whole.len() {
+            filled[k].iter().for_each(|b| full.entry(*b).or_default().push(k as u32));
         }
         let touches = |cells: &[IVec3], own: u32, reach: i32| {
             let mut n: HashMap<u32, u32> = HashMap::new();
@@ -200,15 +365,22 @@ impl Apart {
             let mut kg = vec![0.0; whole.len()];
             for (i, p) in stood.iter().enumerate() {
                 let s = &model.shapes[p.shape as usize];
-                kg[of[i] as usize] += weight(&s.name, &s.mesh, &s.finish);
+                kg[of[i] as usize] += weight(&s.name, &s.mesh, &s.finish) * p.at.matrix3.determinant().abs();
             }
             kg
         };
         let after = |a: usize, b: usize| (turn[b], b) > (turn[a], a);
+        let plain: Vec<String> = names.iter().map(|n| bare(n)).collect();
+        // the nearest piece of these names which comes off later
+        let beside = |on: &[&str], k: usize| {
+            let p = middle[whole[k]];
+            let d = |j: usize| { let (a, b) = bounds[whole[j]]; p.distance_squared(p.clamp(a, b)) };
+            (0..whole.len()).filter(|&j| on.contains(&plain[j].as_str()) && after(k, j)).min_by(|&a, &b| d(a).total_cmp(&d(b))).map(|j| j as u32)
+        };
         let mut fixes = vec![];
         let mut host = vec![None; whole.len()];
         for (k, &i) in whole.iter().enumerate() {
-            let on: Vec<(u32, u32)> = touches(&cells[i], k as u32, 1).into_iter().filter(|t| after(k, t.0 as usize)).collect();
+            let on: Vec<(u32, u32)> = touches(&filled[k], k as u32, 1).into_iter().filter(|t| after(k, t.0 as usize)).collect();
             // what turns keeps together, and what stands still never hangs on what turns
             let bone = |k: u32| model.placed[whole[k as usize]].bone;
             let own = bone(k as u32);
@@ -216,6 +388,7 @@ impl Apart {
             let mates = (0..whole.len()).any(|j| after(k, j) && bone(j as u32) == own);
             let mate = |j: u32| after(k, j as usize) && if mates { bone(j) == own } else { bone(j) == 0 };
             let set = BELONG.iter().find(|b| b.0 == names[k]).and_then(|b| names.iter().position(|n| n == b.1)).filter(|&j| after(k, j)).map(|j| j as u32);
+            let set = set.or_else(|| SITS.iter().filter(|_| stock).find(|b| b.0.contains(&plain[k].as_str())).and_then(|b| beside(b.1, k)));
             host[k] = set.or_else(|| on.iter().find(|t| mates && bone(t.0) == own).or_else(|| on.first().filter(|_| !mates)).map(|t| t.0)).or_else(|| nearest(middle[i], &mate));
             // what it holds on to besides
             for (j, c) in on.iter().filter(|t| Some(t.0) != host[k]).take(3) {
@@ -239,8 +412,11 @@ impl Apart {
         for (i, m) in meshes.iter().enumerate() {
             pieces[of[i] as usize].mesh.add(m);
         }
-        let away = (0..whole.len()).map(|k| host[k].map_or(Vec3::ZERO, |h| clear(&names[k], &size(&pieces[k].mesh), &size(&pieces[h as usize].mesh)))).collect();
-        Self { pieces, fixes, of, host, away, stood }
+        let from: Vec<Option<u32>> = (0..whole.len()).map(|k| FROM.iter().filter(|_| stock).find(|f| f.0 == plain[k]).and_then(|f| beside(f.1, k)).or(host[k])).collect();
+        let (lo, hi) = bounds.iter().fold((f32::MAX, f32::MIN), |(a, b), s| (a.min(s.0.z), b.max(s.1.z)));
+        let along = (lo + hi) * 0.5;
+        let away = (0..whole.len()).map(|k| from[k].map_or(Vec3::ZERO, |h| clear(stock, along, &names[k], &size(&pieces[k].mesh), &size(&pieces[h as usize].mesh)))).collect();
+        Self { pieces, fixes, of, host, from, away, stood }
     }
 
     /// Where each piece stands when it and those it sits on have gone this far of their way.
@@ -251,7 +427,7 @@ impl Apart {
                 let (mut p, mut at) = (Vec3::ZERO, Some(k as u32));
                 while let Some(j) = at {
                     p += self.away[j as usize] * gone(j as usize);
-                    at = self.host[j as usize];
+                    at = self.from[j as usize];
                 }
                 p
             })
@@ -287,15 +463,15 @@ fn near(a: &Mesh, b: &Mesh) -> Vec3 {
 }
 
 /// Names no two pieces share: the bone where it tells more, the side, then a number from the front.
-fn names(model: &Model, whole: &[usize], middle: &[Vec3]) -> Vec<String> {
+fn names(model: &Model, whole: &[usize], middle: &[Vec3], called: &dyn Fn(usize) -> String) -> Vec<String> {
     let first: Vec<(String, i8)> = whole
         .iter()
         .map(|&i| {
             let p = model.placed[i];
-            let (own, bone) = (&model.shapes[p.shape as usize].name, &model.bones[p.bone as usize]);
+            let (own, bone) = (&called(i), &model.bones[p.bone as usize]);
             let side = i8::from(own.ends_with(" left")) - i8::from(own.ends_with(" right"));
             let (own, on) = (bare(own), bare(bone));
-            (if p.bone == 0 || own.starts_with(&on) { own } else if on.ends_with(&own) { on } else { format!("{on} {own}") }, side)
+            (if p.bone == 0 || own.starts_with(&on) || own.ends_with(&format!(" {on}")) { own } else if on.ends_with(&own) { on } else { format!("{on} {own}") }, side)
         })
         .collect();
     let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
@@ -322,15 +498,16 @@ fn names(model: &Model, whole: &[usize], middle: &[Vec3]) -> Vec<String> {
 }
 
 /// The way out of its host's box, the shortest that suits it.
-fn clear(name: &str, own: &(Vec3, Vec3), on: &(Vec3, Vec3)) -> Vec3 {
+fn clear(stock: bool, middle: f32, name: &str, own: &(Vec3, Vec3), on: &(Vec3, Vec3)) -> Vec3 {
     let (c, h) = ((own.0 + own.1) * 0.5, (own.1 - own.0) * 0.5);
     let (oc, oh) = ((on.0 + on.1) * 0.5, (on.1 - on.0) * 0.5);
     let d = c - oc;
     let plain = bare(name);
     let side = Vec3::X * if c.x < 0.0 { -1.0 } else { 1.0 };
-    let set = WAYS.iter().find(|w| w.0.iter().any(|w| name == *w || plain == *w || plain.ends_with(&format!(" {w}"))));
+    let set = STOCK_WAYS.iter().filter(|_| stock).chain(WAYS).find(|w| w.0.iter().any(|w| name == *w || plain == *w || plain.ends_with(&format!(" {w}"))));
     let (axis, more) = match set.map(|w| (w.1, w.2)) {
         Some((Out::To(a), more)) => (a, more),
+        Some((Out::End, more)) => (Vec3::Z * if c.z < middle { -1.0 } else { 1.0 }, more),
         Some((Out::Side, more)) if c.x.abs() > 0.05 => (side, more),
         Some((Out::In, more)) => (-side, more),
         // through the nearest face, and never under the rails
@@ -390,5 +567,25 @@ mod tests {
         assert!(job.place.iter().all(|p| *p == Place::Car));
         // put back, nothing has moved
         assert!(a.places(|_| 0.0).iter().all(|p| *p == Vec3::ZERO));
+    }
+
+    #[test]
+    fn tender_and_van_come_apart_and_go_back_together() {
+        for (m, pose, tons) in [(crate::tender::build("DAMASK"), crate::tender::pose(0.0, [0.0; 2]), 14.0..34.0), (crate::rooms::van("1"), crate::carriage::pose(0.0, [0.0; 2]), 18.0..50.0)] {
+            // half a minute optimised, many without
+            if cfg!(debug_assertions) && tons.start > 14.0 {
+                continue;
+            }
+            let a = Apart::new("damask", &m, &pose);
+            let unknown: Vec<&str> = a.pieces.iter().filter(|p| Strip::known("damask", &p.name).is_none()).map(|p| p.name.as_str()).collect();
+            assert!(unknown.is_empty(), "not in the parts book: {unknown:?}");
+            assert_eq!(a.host.iter().filter(|h| h.is_none()).count(), 1, "all hangs on one frame");
+            let t = a.pieces.iter().map(|p| p.mass).sum::<f32>() / 1000.0;
+            assert!(tons.contains(&t), "{t} t");
+            let s = Strip::new("damask", &a.pieces, &a.fixes);
+            let mut job = Job::new(&s);
+            assert!(s.order.iter().all(|&i| job.take(i).is_ok()), "all comes off in order");
+            assert!(s.order.iter().rev().all(|&i| job.refit(i).is_ok()), "and goes back on");
+        }
     }
 }

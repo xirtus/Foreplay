@@ -97,6 +97,42 @@ fn legs_reach_their_feet() {
 }
 
 #[test]
+fn legs_move_smoothly_and_stand_straight() {
+    for plan in all(4) {
+        let k = pace(&plan);
+        for speed in [1.2, 3.0, 5.5, 12.0] {
+            let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
+            for _ in 0..2500 {
+                w.step(0.004 * k, &Intent::go(speed * k), |_| 0.0);
+            }
+            let (mut fast, mut bent) = (0.0f32, 0.0f32);
+            let mut was = w.pose().joints;
+            for _ in 0..500 {
+                w.step(0.002 * k, &Intent::go(speed * k), |_| 0.0);
+                let now = w.pose().joints;
+                for (i, leg) in plan.legs.iter().enumerate() {
+                    for k in [leg.upper, leg.lower, leg.cannon] {
+                        fast = fast.max(now[k].0.angle_between(was[k].0) / (0.002 * pace(&plan)));
+                    }
+                    // An animal on its soles has a bent elbow and a flat wrist.
+                    if leg.front && !leg.sole && w.standing()[i] {
+                        let along = |k: usize| now[k].0 * (plan.bones[k].tail - plan.bones[k].head);
+                        bent = bent.max(along(leg.lower).angle_between(along(leg.cannon)));
+                    }
+                }
+                was = now;
+            }
+            println!(
+                "{} at {speed} m/s: bones turn up to {fast:.0} rad/s, the standing knee bends {bent:.2}",
+                plan.name
+            );
+            assert!(fast * k < 25.0 + 14.0 * speed, "a leg bone jumps: {fast} rad/s");
+            assert!(bent < 0.12, "a standing knee buckles: {bent}");
+        }
+    }
+}
+
+#[test]
 fn a_grazing_animal_reaches_the_grass() {
     for plan in all(5) {
         let mut w = Walker::new(&plan, Vec3::ZERO, 1.0);
@@ -338,4 +374,38 @@ fn a_horse_breathes_through_its_nose() {
             .fold(f32::MAX, f32::min)
     };
     assert!(deepest(&plan) < 0.035);
+}
+
+#[test]
+fn a_deer_lies_down_and_gets_up_again() {
+    let plan = Plan::deer(3);
+    let body = plan.grow(0.03);
+    let mut deer = Walker::new(&plan, Vec3::ZERO, 0.4);
+    let lowest = |deer: &Walker| {
+        let skin = body.posed(&deer.pose());
+        let low = skin.iter().map(|v| v.0.y).fold(f32::MAX, f32::min);
+        let high = skin.iter().map(|v| v.0.y).fold(f32::MIN, f32::max);
+        (low, high)
+    };
+    for _ in 0..60 {
+        deer.step(0.02, &Intent::STAND, |_| 0.0);
+    }
+    let stood = lowest(&deer).1;
+    deer.rest(true);
+    for _ in 0..200 {
+        deer.step(0.02, &Intent::STAND, |_| 0.0);
+        assert!(lowest(&deer).0 > -0.09, "{:?}", lowest(&deer));
+    }
+    assert_eq!(deer.down(), 1.0);
+    let (low, high) = lowest(&deer);
+    assert!(low < 0.02 && high < stood - 0.35, "{low} {high} {stood}");
+    // It is asked to run: first it gets up, then it goes.
+    deer.rest(false);
+    let at = deer.at;
+    deer.step(0.02, &Intent::go(8.0), |_| 0.0);
+    assert!(deer.at.distance(at) < 0.01);
+    for _ in 0..200 {
+        deer.step(0.02, &Intent::go(8.0), |_| 0.0);
+    }
+    assert!(deer.down() == 0.0 && deer.at.distance(at) > 4.0);
 }

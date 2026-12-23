@@ -9,7 +9,7 @@ use super::{
     ride::{self, RideSession},
 };
 use foreplay_audio::{CpalAudioDriver, SAMPLE_RATE};
-use foreplay_render::{SurfaceSwapchainPresenter, WgpuRenderDevice};
+use foreplay_render::{SurfaceSwapchainPresenter, WgpuRenderDevice, presentation};
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -30,8 +30,6 @@ mod controls;
 mod foley;
 #[path = "play/hud.rs"]
 mod hud;
-#[path = "../../presentation.rs"]
-mod presentation;
 
 pub const HELP: &str = "threadline_film play --bike BIKE.glb --rider ANDREAS.glb
     [--view chase|pov] [--smoke] [--oxide] [--oxide-load FILE] [--oxide-save FILE]
@@ -166,7 +164,7 @@ impl Player {
                 return self
                     .retry
                     .miss(Instant::now(), error, self.smoke_frames.is_some())
-                    .map_err(|_| format!("Threadline presentation failed ({error})"));
+                    .map_err(|why| format!("Threadline could not show a frame: {why}"));
             }
         };
         let queue = self.backend.queue().ok_or("missing GPU queue")?;

@@ -44,6 +44,7 @@ mod snow_tools;
 mod snowman_play;
 mod walk;
 mod water;
+mod wildlife;
 
 use bevy_math::{Vec2, Vec3, Vec3Swizzles};
 use bytemuck::{Pod, Zeroable};
@@ -134,7 +135,7 @@ impl Mesh {
             return Err("mesh index exceeds vertex count".into());
         }
         if self.vertices.iter().any(|v| {
-            (v.surface > interchange::SURFACE_MAX && !matches!(v.surface, 38..=39 | 60..=76))
+            (v.surface > interchange::SURFACE_MAX && !matches!(v.surface, 38..=39 | 60..=78))
                 || v.position
                     .iter()
                     .chain(&v.normal)
@@ -635,6 +636,79 @@ fn capture(output: &Path, world: &World) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The deer at what they do, each picture once one of them does it.
+fn capture_wildlife(output: &Path) -> Result<(), Box<dyn Error>> {
+    use wildlife::Doing;
+    std::fs::create_dir_all(output)?;
+    let world = World::build()?;
+    let mut wild = wildlife::Wildlife::new(&world)?;
+    let mut graphics = graphics::Graphics::offscreen(&world, 960, 600)?;
+    graphics.set_wildlife(&wild.meshes, wild.bones());
+    let mut time = 0.0;
+    let mut shoot = |wild: &wildlife::Wildlife, i: usize, far: f32, name: &str, time: f32| {
+        let (at, yaw, doing) = wild.herd().nth(i).ok_or("no such deer")?;
+        let side = Vec3::new((yaw + 1.1).sin(), 0.0, (yaw + 1.1).cos());
+        let eye = at + side * far;
+        let eye = eye.with_y((road::ground_height(eye.x, eye.z) + 1.3).max(at.y + 0.7));
+        graphics.pose_wildlife(&wild.poses());
+        let target = at + Vec3::Y * if far < 3.0 { 0.2 } else { 0.6 };
+        println!("{name}: deer {i} {doing:?} at {at:.1} after {time:.0} s");
+        let image = graphics.capture(View { eye, target, fov: 40.0 }, time)?;
+        image.save(output.join(format!("{name}.png")))?;
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let mut wanted = vec![
+        (Doing::Grazing, "graze"),
+        (Doing::Drinking, "drink"),
+        (Doing::Resting, "rest"),
+        (Doing::Going, "walk"),
+    ];
+    while !wanted.is_empty() && time < 3600.0 {
+        for _ in 0..90 {
+            wild.frame(0.05, None);
+        }
+        time += 4.5;
+        let next = wild.herd().enumerate().find_map(|(i, d)| {
+            let k = wanted.iter().position(|w| w.0 == d.2)?;
+            Some((i, k))
+        });
+        if let Some((i, k)) = next {
+            // Long enough at it for the head, or the body, to be down.
+            for _ in 0..80 {
+                wild.frame(0.05, None);
+            }
+            time += 4.0;
+            if wild.herd().nth(i).is_some_and(|d| d.2 == wanted[k].0) {
+                let name = wanted.remove(k).1;
+                shoot(&wild, i, 4.6, name, time)?;
+                shoot(&wild, i, 2.4, &format!("{name}-hooves"), time)?;
+            }
+        }
+    }
+    // Somebody walks up to them.
+    let at = wild.herd().next().ok_or("no deer")?.0;
+    let from = at + Vec3::new(17.0, 1.6, 6.0);
+    let mut k = 0;
+    while !wild.herd().any(|d| d.2 == Doing::Fleeing) && k < 400 {
+        wild.frame(0.05, Some(from.lerp(at, k as f32 / 400.0)));
+        k += 1;
+        if k == 40 {
+            shoot(&wild, 0, 5.5, "watch", time)?;
+        }
+    }
+    for n in 0..4 {
+        for _ in 0..10 {
+            wild.frame(0.05, Some(from));
+        }
+        let i = wild
+            .herd()
+            .position(|d| d.2 == Doing::Fleeing)
+            .unwrap_or(0);
+        shoot(&wild, i, 5.0, &format!("run-{n}"), time + n as f32)?;
+    }
+    Ok(())
+}
+
 fn capture_bank_film(output: &Path) -> Result<(), Box<dyn Error>> {
     use water::bank_film::{BankFilm, CELL_M, ORIGIN_XZ, SIDE};
 
@@ -879,6 +953,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             let review = foot_play_review::Review::new(phase, Path::new(output))?;
             graphics::windowed_foot_review(World::build()?, Path::new(directory), review)?;
         }
+        [flag, output] if flag == "--capture-wildlife" => capture_wildlife(Path::new(output))?,
         [flag] if flag == "--live-authoring" => {
             let address = foreplay_polyamour::RAINLINE_AUTHORING_DEFAULT_ADDR.parse()?;
             graphics::windowed(World::live()?, false, Some(address))?;

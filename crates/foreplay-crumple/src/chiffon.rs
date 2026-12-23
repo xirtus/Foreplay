@@ -236,7 +236,7 @@ fn ends(b: &mut Bench, skin: &Mesh) {
     b.rides("headlamp bowls ~", bowls, Finish::Mirror, 0.6, "headlamp housing ~");
     b.rides("front turn lamp ~", glass.keep(|p| 0.668 - r(p).y).offset(-0.012), Finish::Amber, 0.2, "headlamp housing ~");
     let flute = |p: Vec3| 0.0008 * (p.x * 420.0).sin();
-    b.sheet("headlamp ~", crate::wedge::pressed(glass.clone(), flute), Finish::LampGlass, 3.0, 1.4, &plastic());
+    b.sheet("headlamp ~", crate::wedge::pressed(glass.clone(), flute), Finish::Fluted, 3.0, 1.4, &plastic());
     b.rides("headlamp rim ~", bead(&crate::works::rim_of(&glass, 220), 0.0030, 0.0030, true), Finish::Chrome, 0.2, "headlamp housing ~");
     b.sheet("front bumper bar", beam(&[c(0.190, -0.58, 0.390), c(0.105, -0.35, 0.390), c(0.085, 0.0, 0.390), c(0.105, 0.35, 0.390), c(0.190, 0.58, 0.390)], 0.020, 0.040), Finish::Under, 2.0, 6.5, &hot());
     b.rides("tow eye", turned(c(0.030, 0.0, 0.300), Vec3::Z, &[[0.0, 0.0], [0.0, 0.011], [0.010, 0.011], [0.012, 0.0]], 24), Finish::Black, 0.1, "front bumper cover");

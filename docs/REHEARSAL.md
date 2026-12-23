@@ -64,6 +64,17 @@ learned from and says on its first line whether it may be published.
 5. Run it again. `measure::Ours` lists the poses we own; add the new move there, and the gap closes
    in the table.
 
+## Four-legged animals
+
+`cargo run --release -p foreplay-rehearsal -- FOLDER --animals` reads every four-legged move in the folder and
+prints how the animal goes, in the terms of `foreplay-fauna`'s `Gait`: when each foot lands, how long it stands, how
+high it lifts, and how body, back, neck and head ride. Then it learns one small rule: how much of a leg's lean and
+shortening the bone inside the body takes. The folder needs one idle to measure from. It writes no file.
+
+From a horse's walk, trot, canter and gallop: the upper bone takes 0.54 of the lean and 0.70 of the shortening in
+front, 0.46 and 0.43 behind, and that explains all four gaits to 2 to 3 degrees. `Walker` in `foreplay-fauna` moves
+every animal by it. It knows Auto-Rig Pro joint names; add another skeleton in `Beast::of`.
+
 ## How well it works
 
 3,972 moves on 26 kinds of skeleton, read and fitted in about 10 seconds, joints within 5.0 cm on
@@ -77,5 +88,5 @@ head are:
 | knees | 6.3 cm | 4.3 cm | 3.3 cm |
 | shoulders | 14.8 cm | 5.4 cm | 3.6 cm |
 
-Not there yet: fingers, two people in one move, tools in the hand, animals, and timing (the network
+Not there yet: fingers, two people in one move, tools in the hand, and timing (the network
 knows poses, not when they happen).

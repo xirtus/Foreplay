@@ -8,6 +8,8 @@ use bevy_math::{DMat3, DVec3, Vec3};
 use foreplay_crumple::CARS;
 use foreplay_crumple::kit::{Car, Finish as K};
 use rayon::prelude::*;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// One of the garage's cars standing on y = 0, its nose along +X, its middle at the origin.
 #[must_use]
@@ -20,7 +22,11 @@ pub fn car_at_kerb(number: usize, paint: Option<Vec3>) -> Works {
 pub fn bicycle(number: u32) -> Works {
     // the ones that are pedalled
     let all: Vec<_> = foreplay_crumple::cycles::CYCLES.iter().filter(|c| c.car.weighs < 40.0).collect();
-    stood(&all[number as usize % all.len()].car, None, 0.0008)
+    // many shops show the same few
+    static MADE: Mutex<BTreeMap<usize, Arc<OnceLock<Works>>>> = Mutex::new(BTreeMap::new());
+    let n = number as usize % all.len();
+    let one = MADE.lock().unwrap_or_else(PoisonError::into_inner).entry(n).or_default().clone();
+    one.get_or_init(|| stood(&all[n].car, None, 0.0008)).clone()
 }
 
 /// `far`: how far its surfaces may be from the garage's own, metres.
@@ -59,7 +65,7 @@ fn coat(f: K, car: &Car, paint: Option<Vec3>) -> Coat {
         K::Carbon => c(F::Lacquer, 0.022, 0.022, 0.024),
         K::BlueLens => c(F::Enamel, 0.015, 0.06, 0.42),
         K::Under => c(F::Grimy, 0.03, 0.03, 0.03),
-        K::Glass | K::Pane | K::LampGlass => c(F::Glass, 0.86, 0.91, 0.89),
+        K::Glass | K::Pane | K::LampGlass | K::Fluted => c(F::Glass, 0.86, 0.91, 0.89),
         K::Red | K::RedLens | K::Tape => c(F::Enamel, 0.36, 0.012, 0.010),
         K::Amber | K::AmberLens => c(F::Enamel, 0.62, 0.20, 0.015),
         K::White | K::Dial => c(F::Moulded, 0.72, 0.71, 0.68),
@@ -72,7 +78,21 @@ fn coat(f: K, car: &Car, paint: Option<Vec3>) -> Coat {
         K::Smoked => c(F::Glass, 0.30, 0.31, 0.31),
         K::Fascia => Coat { finish: F::Moulded, color: Vec3::from(car.trim.seats) * 0.8 },
         K::FasciaDark => Coat { finish: F::Moulded, color: Vec3::from(car.trim.seats) * 0.4 },
+        K::Weave => Coat { finish: F::Cloth, color: Vec3::from(car.trim.seats) },
+        K::Third => Coat { finish: F::Lacquer, color: Vec3::from(car.trim.carpet) },
+        K::Walnut => c(F::Wood, 0.085, 0.038, 0.017),
+        K::GlowBlue => c(F::Enamel, 0.10, 0.30, 0.62),
+        K::GlowAmber => c(F::Enamel, 0.62, 0.24, 0.02),
+        K::GlowRed => c(F::Enamel, 0.42, 0.02, 0.015),
+        K::GlowGreen => c(F::Enamel, 0.04, 0.42, 0.10),
         K::Wood => c(F::Wood, 0.30, 0.16, 0.07),
+        K::Third => Coat { finish: F::Lacquer, color: Vec3::from(car.trim.carpet) },
+        K::Weave => Coat { finish: F::Cloth, color: Vec3::from(car.trim.seats) },
+        // parked, so its lights are off
+        K::GlowBlue => c(F::Enamel, 0.05, 0.12, 0.30),
+        K::GlowAmber => c(F::Enamel, 0.40, 0.18, 0.03),
+        K::GlowRed => c(F::Enamel, 0.30, 0.03, 0.02),
+        K::GlowGreen => c(F::Enamel, 0.04, 0.24, 0.08),
         K::Cloth | K::Lining => c(F::Cloth, 0.42, 0.40, 0.36),
     }
 }

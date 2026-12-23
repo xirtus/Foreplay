@@ -357,12 +357,12 @@ fn face(b: &mut Bench) {
         let e = ((1.0 - p.powi(n)) * (1.0 - r.powi(n))).max(0.0).powf(0.4);
         front(c[0] + half[0] * p, c[1] + half[1] * r, 0.0) + Vec3::Z * (d + dome * e + rib[0] * (p * rib[1]).sin())
     });
-    b.rides("headlamp ~", lens(LAMP, [0.103, 0.072], 10, -0.008, 0.012, [0.0006, 34.0]), Finish::LampGlass, 0.5, "nose panel");
+    b.rides("headlamp ~", lens(LAMP, [0.103, 0.072], 10, -0.008, 0.012, [0.0006, 34.0]), Finish::Fluted, 0.5, "nose panel");
     b.rides("headlamp reflector ~", Mesh::grid(24, 30, |s, t| {
         let (p, r) = (2.0 * t - 1.0, 2.0 * s - 1.0);
         front(LAMP[0] + 0.103 * p, LAMP[1] + 0.072 * r, -0.010 - 0.040 * (1.0 - p * p) * (1.0 - r * r))
     }), Finish::Mirror, 0.10, "nose panel");
-    b.rides("parking lamp ~", lens(park, [0.126, 0.031], 16, 0.004, 0.006, [0.0011, 90.0]), Finish::LampGlass, 0.2, "nose panel");
+    b.rides("parking lamp ~", lens(park, [0.126, 0.031], 16, 0.004, 0.006, [0.0011, 90.0]), Finish::Fluted, 0.2, "nose panel");
     b.rides("parking lamp reflector ~", Mesh::grid(4, 12, |s, t| front(park[0] + 0.124 * (2.0 * t - 1.0), park[1] + 0.030 * (2.0 * s - 1.0), -0.006)), Finish::Mirror, 0.05, "nose panel");
     // the side lamp fills the corner
     b.stage = 7;

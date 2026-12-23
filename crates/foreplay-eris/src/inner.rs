@@ -3,7 +3,8 @@
 //! These parts know nothing of a town or a map, so any character of any game
 //! can have them. Numbers for events and places are the game's own.
 //!
-//! - [`Memories`] keep what was felt strongly and let the rest go.
+//! - [`Memories`] keep what was felt strongly and let the rest go, but for a
+//!   few [`Mark`]s that stay for life.
 //! - [`Hearsay`] is what somebody knows of what others did: seen, or told by
 //!   somebody, and sometimes told wrong. What truly happened stays in the
 //!   game's own record, so a whole town can believe something false.
@@ -35,13 +36,26 @@ impl Memory {
     }
 }
 
+/// One of the few memories that never go away.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    pub event: u32,
+    pub feel: f32,
+    pub when: f64,
+    /// When it last came back.
+    pub back: f64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Memories {
     pub list: Vec<Memory>,
+    pub marks: Vec<Mark>,
 }
 
 impl Memories {
-    pub const MOST: usize = 16;
+    pub const MOST: usize = 12;
+    /// A life has room for so many that never fade.
+    pub const MARKS: usize = 6;
 
     /// Strong feelings are remembered longer. When full, the faintest goes.
     pub fn keep(&mut self, event: u32, feel: f32, now: f64) {
@@ -64,13 +78,40 @@ impl Memories {
         }
     }
 
+    /// Keeps something for good. A stronger one takes the place of the
+    /// weakest. Says whether it stayed.
+    pub fn mark(&mut self, event: u32, feel: f32, now: f64) -> bool {
+        let new = Mark {
+            event,
+            feel: feel.clamp(-1.0, 1.0),
+            when: now,
+            back: now,
+        };
+        if self.marks.len() < Self::MARKS {
+            self.marks.push(new);
+            return true;
+        }
+        let weakest = self
+            .marks
+            .iter_mut()
+            .min_by(|a, b| a.feel.abs().total_cmp(&b.feel.abs()));
+        match weakest {
+            Some(m) if m.feel.abs() < new.feel.abs() => {
+                *m = new;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// How life has felt lately, from -1 to 1. One vivid memory outweighs many
-    /// faint ones.
+    /// faint ones, and what is never forgotten always weighs a little.
     pub fn mood(&self, now: f64) -> f32 {
-        let (sum, all) = self.list.iter().fold((0.0, 0.0), |(s, a), m| {
-            let w = m.now(now);
-            (s + m.feel * w, a + w)
-        });
+        let marks = self.marks.iter().map(|m| (m.feel, 0.1));
+        let list = self.list.iter().map(|m| (m.feel, m.now(now)));
+        let (sum, all) = list
+            .chain(marks)
+            .fold((0.0, 0.0), |(s, a), (feel, w)| (s + feel * w, a + w));
         // Half a memory is not yet a mood.
         sum / (all + 0.5)
     }
@@ -114,7 +155,7 @@ pub struct Hearsay {
 }
 
 impl Hearsay {
-    pub const MOST: usize = 10;
+    pub const MOST: usize = 9;
 
     pub fn knows(&self, event: u32) -> Option<&Word> {
         self.list.iter().find(|w| w.event == event)
@@ -231,7 +272,7 @@ pub struct Habits {
 }
 
 impl Habits {
-    pub const MOST: usize = 24;
+    pub const MOST: usize = 18;
 
     /// Three hours of the day are one part.
     pub fn part(hour: f32) -> u8 {

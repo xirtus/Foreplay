@@ -572,7 +572,7 @@ pub(crate) fn square_lamp(b: &mut Bench, o: &Body, n: &str, on: &str, y: [f32; 2
     b.rides(&format!("{n} glass ~"), Mesh::grid(16, 90, |s, t| {
         let y = y[0] + k + (y[1] - y[0] - 2.0 * k) * t;
         o.nose(y, z[0] + k + (z[1] - z[0] - 2.0 * k) * s, 0.0008 * (y * 480.0).sin() * ease(0.0, 0.1, t) * ease(1.0, 0.9, t))
-    }).flipped().hem(0.002, 0.012, |_| true), Finish::LampGlass, 0.6, on);
+    }).flipped().hem(0.002, 0.012, |_| true), Finish::Fluted, 0.6, on);
     let l = [[y[0], z[0]], [y[1], z[0]], [y[1], z[1]], [y[0], z[1]]];
     let ring: Vec<Vec3> = (0..80).map(|i| { let q = i as f32 / 20.0; let (a, e) = (l[q as usize % 4], l[(q as usize + 1) % 4]); let f = q.fract(); o.nose(a[0] + (e[0] - a[0]) * f, a[1] + (e[1] - a[1]) * f, 0.001) }).collect();
     b.rides(&format!("{n} ring ~"), bead(&ring, 0.0035, 0.0040, true), Finish::Chrome, 0.2, on);
@@ -594,7 +594,7 @@ pub(crate) fn block_lamp(b: &mut Bench, o: &Body, n: &str, on: &str, l: [[f32; 2
         let mid = ease(0.30, 0.22, (t - 0.5).abs()) * ease(0.62, 0.52, s);
         let x = t * wide;
         at(s, t, 0.002 * (1.0 - (2.0 * t - 1.0).powi(8)) + inside * (0.0012 * mid * (x * 700.0).sin() + 0.0007 * (1.0 - mid) * (x * 1150.0).sin()))
-    }).flipped().hem(0.003, 0.012, |_| true), Finish::LampGlass, 0.6, on);
+    }).flipped().hem(0.003, 0.012, |_| true), Finish::Fluted, 0.6, on);
     let line = |a: [f32; 2], e: [f32; 2]| bead(&(0..=6).map(|i| { let k = i as f32 / 6.0; at(a[0] + (e[0] - a[0]) * k, a[1] + (e[1] - a[1]) * k, -0.002) }).collect::<Vec<_>>(), 0.0005, 0.0004, false);
     let flutes = (1..30).fold(line([0.80, 0.03], [0.80, 0.97]).with(&line([0.24, 0.03], [0.24, 0.97])), |g, i| { let t = i as f32 / 30.0; g.with(&line([0.04, t], [if (0.28..0.72).contains(&t) { 0.62 } else { 0.80 }, t])) });
     b.rides(&format!("{n} flutes ~"), flutes, Finish::Steel, 0.02, on);

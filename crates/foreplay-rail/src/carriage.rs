@@ -333,7 +333,7 @@ fn top(m: &mut Model) {
     m.put("roof", skin.thick(0.018), ROOF);
     // drip rail along the eaves
     for s in [-1.0f32, 1.0] {
-        m.put("cornice", boxed(v(s * 1.505 - 0.055, EAVES - 0.030, -HALF - 0.09), v(s * 1.505 + 0.050, EAVES + 0.010, HALF + 0.09), 0.012), TEAK);
+        m.put("roof cornice", boxed(v(s * 1.505 - 0.055, EAVES - 0.030, -HALF - 0.09), v(s * 1.505 + 0.050, EAVES + 0.010, HALF + 0.09), 0.012), TEAK);
         m.put("gutter", rod(v(s * 1.556, EAVES + 0.004, -HALF - 0.10), v(s * 1.556, EAVES + 0.004, HALF + 0.10), 0.013), of::GILT);
         // rope rails on turned posts
         let x = s * 0.72;
