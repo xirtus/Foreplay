@@ -1332,50 +1332,104 @@ impl PelvicAnatomy {
             push_tri_toward(&mut layer, loop_ids[k], q_ids[i], q_ids[k], hole_front);
         }
 
-        // The first ring circle of the solver-visible canal wall (same circle
-        // as the tet tube; sampled at every rim angle so the collar is a
-        // clean quad strip rather than a toothed fan).
+        // Station 0 (the collar) follows the actual cut boundary: the very
+        // oval the height field was cut around, pushed straight back into a
+        // short skirt. The canal's first ring is a circle in the x–z plane
+        // around a nearly +y axis; sampled here directly, its front half
+        // rose ~6 mm above the 1.27 mm tall seam and crossed the front sheet
+        // as the two "rabbit-ear" spikes. The seam oval already scales with
+        // state_stretch (open 3.61× neutral), so the skirt follows the open
+        // aperture as well. The deepest ring (station 1) still carries the
+        // canal alignment contract.
         let mut prev_ids = q_ids.clone();
-        let mut tint_shade = 0.40f32;
-        // Pass 19: the old station-1 ring was 1.66x the cut (bright 17.4mm
-        // disc).  Sample it but contract radially to 1.08x the cut, and scale
-        // both rings with the state stretch so the throat follows the opening.
-        for st in 0..2usize {
-            let mut raw: Vec<[f32; 3]> = Vec::with_capacity(nloop);
-            let mut c = [0.0f32; 3];
+        let mut c0 = [0.0f32; 3];
+        for i in 0..nloop {
+            let sp = layer.rest_positions[loop_ids[i] as usize];
+            for k in 0..3 { c0[k] += sp[k] / nloop as f32; }
+        }
+        let skirt = 0.0038f32 * h;
+        let mut ids0: Vec<u32> = Vec::with_capacity(nloop);
+        for i in 0..nloop {
+            let sp = layer.rest_positions[loop_ids[i] as usize];
+            let p = [sp[0], sp[1], sp[2] - skirt];
+            let like = prev_ids[i];
+            let bd = layer.bind[like as usize];
+            let an = layer.anchor[like as usize];
+            let bind = bind_at(verts, tris, &bd, p);
+            ids0.push(layer.vertex(p, bind, an, [0.40, 0.40 * 0.74, 0.40 * 0.72]));
+        }
+        for i in 0..nloop {
+            let k = (i + 1) % nloop;
+            push_tri_toward(&mut layer, prev_ids[i], prev_ids[k], ids0[k], c0);
+            push_tri_toward(&mut layer, prev_ids[i], ids0[k], ids0[i], c0);
+        }
+        prev_ids = ids0;
+        // Lift the flat seam oval into the canal's x–z circle through one
+        // intermediate ellipse at a constant y: stage A keeps x = seam x
+        // while flattening the y amplitude and growing z, stage B then
+        // changes the section only inside successive parallel y planes. A
+        // direct ruled strip from the x–y oval to the x–z circle twists onto
+        // itself near the rim.
+        let mid_amp = 0.5 * VULVA_APERTURE_RX_H * h * state_stretch;
+        let mid_y = c0[1] + 0.0024 * h;
+        let z0 = c0[2] - skirt;
+        {
+            let yy = mid_y;
+            let mut ids_mid: Vec<u32> = Vec::with_capacity(nloop);
             for i in 0..nloop {
-                let p = foreplay_anatomy::pelvic_system::female_canal_inner_at(
-                    h, y_pubis, z_pubis, st, -thetas[i],
-                )
-                .expect("female canal ring sample");
-                for k in 0..3 { c[k] += p[k] / nloop as f32; }
-                raw.push(p);
-            }
-            let kscale = if st == 0 { state_stretch } else { 0.649 * state_stretch };
-            let mut ids: Vec<u32> = Vec::with_capacity(nloop);
-            for i in 0..nloop {
-                let r = raw[i];
-                let p = [
-                    c[0] + (r[0] - c[0]) * kscale,
-                    c[1] + (r[1] - c[1]) * kscale,
-                    c[2] + (r[2] - c[2]) * kscale,
-                ];
+                let sp = layer.rest_positions[loop_ids[i] as usize];
+                let p = [sp[0], yy, z0 + mid_amp * thetas[i].sin()];
                 let like = prev_ids[i];
                 let bd = layer.bind[like as usize];
                 let an = layer.anchor[like as usize];
                 let bind = bind_at(verts, tris, &bd, p);
-                ids.push(layer.vertex(
-                    p, bind, an,
-                    [tint_shade, tint_shade * 0.74, tint_shade * 0.72],
-                ));
+                ids_mid.push(layer.vertex(p, bind, an, [0.40, 0.40 * 0.74, 0.40 * 0.72]));
+            }
+            let mut c1 = [0.0f32; 3];
+            for i in 0..nloop {
+                c1[0] += layer.rest_positions[loop_ids[i] as usize][0] / nloop as f32;
+                c1[1] += yy / nloop as f32;
+                c1[2] += (z0 + mid_amp * thetas[i].sin()) / nloop as f32;
             }
             for i in 0..nloop {
                 let k = (i + 1) % nloop;
-                push_tri_toward(&mut layer, prev_ids[i], prev_ids[k], ids[k], c);
-                push_tri_toward(&mut layer, prev_ids[i], ids[k], ids[i], c);
+                push_tri_toward(&mut layer, prev_ids[i], prev_ids[k], ids_mid[k], c1);
+                push_tri_toward(&mut layer, prev_ids[i], ids_mid[k], ids_mid[i], c1);
             }
-            prev_ids = ids;
-            tint_shade *= 0.80;
+            prev_ids = ids_mid;
+        }
+        // Station 1: the deepest (open) ring, contracted radially to 1.08×
+        // the cut width and sampled on the solver-visible canal ring so its
+        // centre stays on the canal axis (alignment gate).
+        let mut raw: Vec<[f32; 3]> = Vec::with_capacity(nloop);
+        let mut c = [0.0f32; 3];
+        for i in 0..nloop {
+            let p = foreplay_anatomy::pelvic_system::female_canal_inner_at(
+                h, y_pubis, z_pubis, 1, -thetas[i],
+            )
+            .expect("female canal ring sample");
+            for k in 0..3 { c[k] += p[k] / nloop as f32; }
+            raw.push(p);
+        }
+        let kscale = 0.649 * state_stretch;
+        let mut ids: Vec<u32> = Vec::with_capacity(nloop);
+        for i in 0..nloop {
+            let r = raw[i];
+            let p = [
+                c[0] + (r[0] - c[0]) * kscale,
+                c[1] + (r[1] - c[1]) * kscale,
+                c[2] + (r[2] - c[2]) * kscale,
+            ];
+            let like = prev_ids[i];
+            let bd = layer.bind[like as usize];
+            let an = layer.anchor[like as usize];
+            let bind = bind_at(verts, tris, &bd, p);
+            ids.push(layer.vertex(p, bind, an, [0.32, 0.32 * 0.74, 0.32 * 0.72]));
+        }
+        for i in 0..nloop {
+            let k = (i + 1) % nloop;
+            push_tri_toward(&mut layer, prev_ids[i], prev_ids[k], ids[k], c);
+            push_tri_toward(&mut layer, prev_ids[i], ids[k], ids[i], c);
         }
 
         // Per-quad "face toward" winding is only local; glue the collar and
