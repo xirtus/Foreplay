@@ -1738,6 +1738,185 @@ impl PelvicAnatomy {
         // throat rings to the height field's established +z orientation so
         // shared edges never disagree. (The throat's own back-facing is a
         // geometry issue: its canal-axis rings cross the front sheet.)
+        // ---- separate clitoral hood shell (pass 5) ------------------------
+        // See docs/people/vulva-hood-shell-pass-5.md. A small closed "pillow"
+        // leaf: root row on the upper mound (grid row JROOT), draping
+        // forward and down over the glans (rows ~15..22) with a rounded hem
+        // below the glans anchor, and a real underside (thickness T0, normal
+        // offset). The root row and the two lateral column edges have zero
+        // thickness and share top/bottom vertices, so the shell is a closed
+        // genus-0 manifold welded to the mound along its root line. It is a
+        // SEPARATE component from the 121x161 sheet (the sheet's loop count
+        // and chi are unchanged; the manifold-annulus gate is extended in
+        // vulva_mesh_measure.rs to admit exactly one such closed shell).
+        {
+            const NU: usize = 24;
+            const NV: usize = 16;
+            const JROOT: usize = 30;
+            // Final values after the pass-5 probe sweep (see the doc).
+            let w_half: f32 = 0.0050;
+            let eps: f32 = 0.00005;
+            let t0: f32 = 0.0004;
+            let hs_drop: f32 = 0.0003;
+            let hs_bulge: f32 = 0.0015;
+            let hs_efloor: f32 = 0.30;
+            let hs_lift: f32 = 0.0007;
+            let rootrow: Vec<[f32; 3]> =
+                layer.rest_positions[JROOT * NX..JROOT * NX + NX].to_vec();
+            let y_root = rootrow[60][1];
+            let y_glans = layer.rest_positions[17 * NX + 60][1];
+            let y_hem = y_glans - hs_drop;
+            let drop = y_root - y_hem;
+            // Local upper envelope of the sheet z along the root row: the
+            // minora crests sit ~1 mm above the valley two columns medial of
+            // them, so a root line following the raw row would immediately
+            // dip under the sheet. Taking the max within |dx|<=1.6 mm keeps
+            // the root seated on the mound right where the hood spans it.
+            let zenv = |x: f32| -> f32 {
+                let mut m = f32::MIN;
+                for i in 0..NX {
+                    if (rootrow[i][0] - x).abs() <= 0.0016 {
+                        m = m.max(rootrow[i][2]);
+                    }
+                }
+                m
+            };
+            // Piecewise-linear sheet z along the root row JROOT.
+            let zrow = |x: f32| -> f32 {
+                let _ = zenv(x);
+                let mut k = 0usize;
+                for i in 0..NX - 1 {
+                    let xa = rootrow[i][0];
+                    let xb = rootrow[i + 1][0];
+                    if x >= xa && x <= xb {
+                        k = i;
+                        break;
+                    }
+                }
+                let xa = rootrow[k][0];
+                let xb = rootrow[k + 1][0];
+                let t = ((x - xa) / (xb - xa).max(1e-9)).clamp(0.0, 1.0);
+                let raw = rootrow[k][2] * (1.0 - t) + rootrow[k + 1][2] * t;
+                raw.max(zenv(x))
+            };
+            // Mid surface: v=0 root on the mound, v=1 rolled hem.
+            let mid = |x: f32, v: f32| -> [f32; 3] {
+                let u = (x / w_half).clamp(-1.0, 1.0);
+                let e = hs_efloor + (1.0 - hs_efloor) * (1.0 - u * u).max(0.0).sqrt();
+                let zr = zrow(x) + eps;
+                let yy = y_root - drop * e * v;
+                let zz = zr
+                    + 0.0004 * e * v
+                    + hs_bulge * e * (std::f32::consts::PI * v).sin()
+                    + hs_lift * smoothstep(0.0, 0.16, v);
+                [x, yy, zz]
+            };
+            let thick = |x: f32, v: f32| -> f32 {
+                let u = (x / w_half).clamp(-1.0, 1.0);
+                let lat = (std::f32::consts::FRAC_PI_2 * u.abs())
+                    .cos()
+                    .max(0.0)
+                    .powf(0.7);
+                let rootfade = smoothstep(0.0, 0.18, v);
+                t0 * lat * rootfade
+            };
+            let normal_at = |x: f32, v: f32| -> [f32; 3] {
+                let hx = w_half * 0.02;
+                let hv = 0.01;
+                let du = sub(mid(x + hx, v), mid(x - hx, v));
+                let dv = sub(mid(x, (v + hv).min(1.0)), mid(x, (v - hv).max(0.0)));
+                unit(cross(dv, du))
+            };
+            let mut top = vec![vec![0u32; NU + 1]; NV + 1];
+            let mut bot = vec![vec![0u32; NU + 1]; NV + 1];
+            let mut hem = vec![0u32; NU + 1];
+            let mut mk = |layer: &mut Layer, p: [f32; 3], x: f32| -> u32 {
+                let col = (60.0 + x / 0.000596).round().clamp(1.0, (NX - 2) as f32) as usize;
+                let base = JROOT * NX + col.min(NX - 1).min(80).max(40);
+                let bd = layer.bind[base];
+                let an = layer.anchor[base];
+                let tint = layer.tint[base];
+                let bind = bind_at(verts, tris, &bd, p);
+                layer.vertex(p, bind, an, tint)
+            };
+            for j in 0..=NV {
+                let v = j as f32 / NV as f32;
+                for i in 0..=NU {
+                    let x = -w_half + 2.0 * w_half * (i as f32 / NU as f32);
+                    let pm = mid(x, v);
+                    if j == 0 {
+                        let id = mk(&mut layer, pm, x);
+                        top[j][i] = id;
+                        bot[j][i] = id;
+                    } else {
+                        let t = thick(x, v);
+                        // Vertical (not normal) thickness: both layers stay
+                        // graphs over the same (x,y) domain, so they cannot
+                        // cross each other.
+                        let tp = [pm[0], pm[1], pm[2] + 0.5 * t];
+                        let bt = [pm[0], pm[1], pm[2] - 0.5 * t];
+                        if i == 0 || i == NU {
+                            let id = mk(&mut layer, pm, x);
+                            top[j][i] = id;
+                            bot[j][i] = id;
+                        } else {
+                            top[j][i] = mk(&mut layer, tp, x);
+                            bot[j][i] = mk(&mut layer, bt, x);
+                        }
+                    }
+                }
+            }
+            for i in 0..=NU {
+                let x = -w_half + 2.0 * w_half * (i as f32 / NU as f32);
+                if i == 0 || i == NU {
+                    hem[i] = top[NV][i];
+                } else {
+                    let pm = mid(x, 1.0);
+                    let n = normal_at(x, 1.0);
+                    let t = thick(x, 1.0);
+                    let tang = unit(sub(pm, mid(x, 1.0 - 1.0 / NV as f32)));
+                    let ph = add(pm, mul(tang, 0.5 * t));
+                    let _ = n;
+                    hem[i] = mk(&mut layer, ph, x);
+                }
+            }
+            for j in 0..NV {
+                for i in 0..NU {
+                    layer.tri(top[j][i], top[j + 1][i], top[j][i + 1]);
+                    layer.tri(top[j][i + 1], top[j + 1][i], top[j + 1][i + 1]);
+                    if (j == 0 || j == NV - 1) && (i == 0 || i == NU - 1) {
+                        // Only the four corner quads: the root row and the
+                        // lateral columns share vertices, so the top quad's
+                        // diagonal would be used four times. Flip just this
+                        // corner (thickness there is exactly zero).
+                        layer.tri(bot[j][i], bot[j][i + 1], bot[j + 1][i + 1]);
+                        layer.tri(bot[j][i], bot[j + 1][i + 1], bot[j + 1][i]);
+                    } else {
+                        // Same diagonal as the top quad: top and bottom are
+                        // then interpolated by the same piecewise-linear map
+                        // with a non-negative gap, so they cannot cross.
+                        layer.tri(bot[j][i], bot[j][i + 1], bot[j + 1][i]);
+                        layer.tri(bot[j][i + 1], bot[j + 1][i + 1], bot[j + 1][i]);
+                    }
+                }
+            }
+            for i in 0..NU {
+                // The lateral columns share top/bottom vertices (zero
+                // thickness), so the two corner quads of the hem band collapse
+                // to one triangle each: drop the zero-area duplicates.
+                for (a, b, c) in [
+                    (top[NV][i + 1], top[NV][i], hem[i]),
+                    (top[NV][i + 1], hem[i], hem[i + 1]),
+                    (hem[i + 1], hem[i], bot[NV][i]),
+                    (hem[i + 1], bot[NV][i], bot[NV][i + 1]),
+                ] {
+                    if a != b && b != c && c != a {
+                        layer.tri(a, b, c);
+                    }
+                }
+            }
+        }
+
         orient_layer_consistently(&mut layer.triangles, NX * NY);
 
         // Body-skin triangles beneath the aperture (hidden by Person::mesh).
