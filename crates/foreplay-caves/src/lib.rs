@@ -837,3 +837,24 @@ fn walk(spec: &CaveSpec, g: &Grid) -> Walk {
 
 #[cfg(test)]
 mod tests;
+
+/// A number that changes with the code that cooks a cave. A game that keeps a cooked result in a
+/// file names the file after it, so that a newer cook replaces it by itself.
+#[must_use]
+pub fn cook_id() -> u64 {
+    let code: &[&[u8]] = &[
+        include_bytes!("drip.rs"),
+        include_bytes!("lathe.rs"),
+        include_bytes!("lib.rs"),
+        include_bytes!("light.rs"),
+        include_bytes!("rock.rs"),
+        include_bytes!("shaft.rs"),
+        include_bytes!("space.rs"),
+        include_bytes!("spec.rs"),
+    ];
+    code.iter()
+        .flat_map(|f| f.iter())
+        .fold(foreplay_quarry::cook_id(), |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+        })
+}

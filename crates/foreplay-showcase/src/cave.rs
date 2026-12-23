@@ -8,8 +8,11 @@ use crate::layout::Layout;
 use crate::mesh::{mat, Mesh, Vertex};
 use bevy_math::{Mat3, Vec2, Vec3};
 use foreplay_caves::light::{Lamp, Light};
-use foreplay_caves::{carve, Cave, CaveKind, CaveSpec, Growth, Pool, Room, Shaft, Stop};
-use std::sync::{Arc, OnceLock};
+use foreplay_caves::{carve, Cave, Hole, CaveKind, CaveSpec, Growth, Pool, Room, Shaft, Stop};
+use foreplay_quarry::grid::Grid;
+use std::sync::{Arc, Mutex, OnceLock};
+
+mod file;
 
 /// What a cave vertex is (`Vertex::aux`, material [`mat::CAVE`]).
 const WALL: f32 = 0.0;
@@ -17,7 +20,9 @@ const GROWTH: f32 = 1.0;
 const WATER: f32 = 2.0;
 
 pub struct IslandCave {
-    pub cave: Cave,
+    /// Distance to the rock, positive in the air.
+    pub grid: Grid,
+    hole: Hole,
     pub lamps: Vec<Lamp>,
     pub spec: CaveSpec,
     pub lo: Vec3,
@@ -25,6 +30,8 @@ pub struct IslandCave {
     sky_src: String,
     /// Height of the pool over each column of the grid; NaN where there is none.
     pools: Vec<f32>,
+    /// What to draw, until the renderer takes it.
+    drawn: Mutex<Option<Mesh>>,
 }
 
 /// Where the cave opens: a point at the foot of the slope and the way in.
@@ -90,36 +97,80 @@ fn spec(lay: &Layout) -> (CaveSpec, Vec<Lamp>) {
 }
 
 impl IslandCave {
-    /// The one cave of the island, cooked on the first call.
+    /// The one cave of the island. The first start cooks it and keeps it in a file; later starts
+    /// read the file until the cook, the settings or the hill change.
     pub fn get(lay: &Layout) -> &'static Arc<Self> {
         static CAVE: OnceLock<Arc<IslandCave>> = OnceLock::new();
-        CAVE.get_or_init(|| {
-            let t = std::time::Instant::now();
-            let (spec, lamps) = spec(lay);
-            let ground = |x: f32, z: f32| crate::cliff::h_render(lay, x, z);
-            let cave = carve(&spec, Some(&ground)).expect("the island's cave");
-            let g = &cave.grid;
-            let hi = g.point(g.n[0] - 1, g.n[1] - 1, g.n[2] - 1);
-            eprintln!("[cave] {} growths, {} stones, {:?} in {:?}", cave.formations.len(), cave.stones.len(), cave.walk, t.elapsed());
-            let mut pools = vec![f32::NAN; g.n[0] * g.n[2]];
-            for v in &cave.water.vertices {
-                let i = ((Vec3::from(v.pos) - g.origin) / g.h).round();
-                pools[i.x as usize + g.n[0] * i.z as usize] = v.pos[1];
+        CAVE.get_or_init(|| Arc::new(Self::load_or_cook(lay)))
+    }
+
+    pub(crate) fn load_or_cook(lay: &Layout) -> Self {
+        let t = std::time::Instant::now();
+        let (spec, lamps) = spec(lay);
+        // tests always cook
+        let path = if cfg!(test) { None } else { file::path(lay, &spec, &lamps) };
+        if let Some(path) = &path {
+            if let Some(c) = file::load(path, &spec, &lamps) {
+                eprintln!("[cave] read from {} in {:?}", path.display(), t.elapsed());
+                return c;
             }
-            let mut c = Self { lo: g.origin, hi, cave, lamps, spec, sky_src: String::new(), pools };
-            c.sky_src = c.write_sky();
-            Arc::new(c)
-        })
+            eprintln!("[cave] cooking the island's cave; later starts read it from a file");
+        }
+        let c = Self::cook(lay, spec, lamps);
+        if let Some(path) = &path {
+            if let Err(e) = file::save(path, &c) {
+                eprintln!("[cave] not kept in {}: {e}", path.display());
+            }
+        }
+        c
+    }
+
+    fn cook(lay: &Layout, spec: CaveSpec, lamps: Vec<Lamp>) -> Self {
+        let t = std::time::Instant::now();
+        let ground = |x: f32, z: f32| crate::cliff::h_render(lay, x, z);
+        let cave = carve(&spec, Some(&ground)).expect("the island's cave");
+        eprintln!("[cave] {} growths, {} stones, {:?} in {:?}", cave.formations.len(), cave.stones.len(), cave.walk, t.elapsed());
+        let g = &cave.grid;
+        let hi = g.point(g.n[0] - 1, g.n[1] - 1, g.n[2] - 1);
+        let mut pools = vec![f32::NAN; g.n[0] * g.n[2]];
+        for v in &cave.water.vertices {
+            let i = ((Vec3::from(v.pos) - g.origin) / g.h).round();
+            pools[i.x as usize + g.n[0] * i.z as usize] = v.pos[1];
+        }
+        let drawn = draw(&cave, &lamps);
+        let mut c = Self { lo: g.origin, hi, hole: cave.hole, grid: cave.grid, lamps, spec, sky_src: String::new(), pools, drawn: Mutex::new(Some(drawn)) };
+        c.sky_src = c.write_sky();
+        c
+    }
+
+    #[cfg(test)]
+    pub fn file_round_trip(&self, lay: &Layout, path: &std::path::Path) -> Self {
+        file::save(path, self).expect("saved");
+        let (spec, lamps) = spec(lay);
+        file::load(path, &spec, &lamps).expect("read back")
+    }
+
+    #[cfg(test)]
+    pub fn file_is_whole(lay: &Layout, path: &std::path::Path) -> bool {
+        let (spec, lamps) = spec(lay);
+        file::load(path, &spec, &lamps).is_some()
+    }
+
+    /// Everything to draw, with the lamps' light baked in. It is large, so it is handed over
+    /// once; asking again reads or cooks it anew.
+    pub fn mesh(&self, lay: &Layout) -> Mesh {
+        let kept = self.drawn.lock().ok().and_then(|mut d| d.take());
+        kept.or_else(|| Self::load_or_cook(lay).drawn.into_inner().ok().flatten()).unwrap_or_default()
     }
 
     /// The terrain is cut away over this place.
     pub fn hole(&self, x: f32, z: f32) -> bool {
-        self.cave.hole.at(x, z)
+        self.hole.at(x, z)
     }
 
     /// `p` is under the hill, in the cave's air.
     pub fn inside(&self, p: Vec3) -> bool {
-        self.near(p) && !self.hole(p.x, p.z) && self.cave.grid.sample(p) > 0.0
+        self.near(p) && !self.hole(p.x, p.z) && self.grid.sample(p) > 0.0
     }
 
     /// Level of the pool at `p`.
@@ -127,10 +178,10 @@ impl IslandCave {
         if !self.near(p) {
             return None;
         }
-        let g = &self.cave.grid;
+        let g = &self.grid;
         let i = ((p - g.origin) / g.h).round();
         let y = self.pools[(i.x as usize).min(g.n[0] - 1) + g.n[0] * (i.z as usize).min(g.n[2] - 1)];
-        (y > self.cave.grid.origin.y).then_some(y)
+        (y > self.grid.origin.y).then_some(y)
     }
 
     /// How far a camera of `radius` can go from `o` towards `d` before rock or ground stops it.
@@ -138,7 +189,7 @@ impl IslandCave {
         let mut t = 0.0;
         while t < max {
             let p = o + d * t;
-            let room = if self.near(p) { self.cave.grid.sample(p) } else { p.y - lay.h(p.x, p.z) } - radius;
+            let room = if self.near(p) { self.grid.sample(p) } else { p.y - lay.h(p.x, p.z) } - radius;
             if room <= 0.0 {
                 return Some(t);
             }
@@ -191,7 +242,7 @@ impl IslandCave {
 
     fn write_sky(&self) -> String {
         use std::fmt::Write;
-        let light = Light::bake(&self.cave.grid, &[], 0.30);
+        let light = Light::bake(&self.grid, &[], 0.30);
         let mut lamps = String::new();
         for l in &self.lamps {
             let _ = write!(lamps, "vec4f({:.3}, {:.3}, {:.3}, {:.3}), ", l.at.x, l.at.y, l.at.z, l.power);
@@ -259,7 +310,7 @@ fn cave_sky(p: vec3f) -> f32 {{
         if !self.near(p) || !(self.hole(p.x, p.z) || p.y < lay.h(p.x, p.z) - 0.6) {
             return None;
         }
-        let g = &self.cave.grid;
+        let g = &self.grid;
         // start at knee height, or the first air above the feet
         let mut y = p.y + 0.55;
         let mut tries = 0;
@@ -291,95 +342,95 @@ fn cave_sky(p: vec3f) -> f32 {{
         Some((y, clear, inward))
     }
 
-    /// Everything to draw, with the lamps' light baked in.
-    pub fn mesh(&self) -> Mesh {
-        let t = std::time::Instant::now();
-        let light = Light::bake(&self.cave.grid, &self.lamps, 0.30);
-        let mut m = Mesh::new();
-        let mut add = |vs: Vec<Vertex>, is: &[u32]| {
-            let base = m.vertices.len() as u32;
-            m.vertices.extend(vs);
-            m.indices.extend(is.iter().map(|i| i + base));
-        };
-        let turn = |v: &foreplay_caves::Vertex, what: f32| Vertex {
-            pos: v.pos,
-            normal: v.normal,
-            uv: [v.bed, v.fresh],
-            color: [v.open, v.calcite, v.wet, v.dirt],
-            mat: mat::CAVE,
-            aux: what,
-            ..Vertex::default()
-        };
-        for t in &self.cave.tiles {
-            let p = &t.levels[0];
-            add(p.vertices.iter().map(|v| turn(v, WALL)).collect(), &p.indices);
-        }
-        for (p, f) in self.cave.dripstone.iter().zip(&self.cave.formations) {
-            let p = &p[usize::from(f.length < 0.6 && f.kind != Growth::Stalagmite).min(p.len() - 1)];
-            add(p.vertices.iter().map(|v| turn(v, GROWTH)).collect(), &p.indices);
-        }
-        for s in &self.cave.stones {
-            let r = Mat3::from_rotation_y(s.yaw);
-            let rock = &self.cave.kit[s.kit];
-            if s.scale < 0.05 {
-                continue; // grit is in the shader
-            }
-            let last = rock.lods.len() - 1;
-            let l = &rock.lods[if s.scale > 0.7 { last.min(2) } else { last }];
-            let vs = l.vertices.iter().map(|v| {
-                let n = r * Vec3::from(v.normal);
-                Vertex {
-                    pos: (r * Vec3::from(v.pos) * s.scale + s.at).to_array(),
-                    normal: n.to_array(),
-                    uv: [v.uv[0], v.uv[1]],
-                    color: [v.aux * 0.8, 0.0, 0.25, ((n.y - 0.35) / 0.6).clamp(0.0, 1.0) * 0.45],
-                    mat: mat::CAVE,
-                    aux: WALL,
-                    ..Vertex::default()
-                }
-            });
-            add(vs.collect(), &l.indices);
-        }
-        // the pool, with its depth in the first colour channel
-        let g = &self.cave.grid;
-        let deep = |p: Vec3| {
-            let mut d = 0.0;
-            while d < 3.0 && g.sample(p - Vec3::Y * d) > 0.0 {
-                d += 0.06;
-            }
-            d
-        };
-        let water = self.cave.water.vertices.iter().map(|v| {
-            let mut w = turn(v, WATER);
-            w.color[0] = deep(Vec3::from(v.pos) - Vec3::Y * 0.02);
-            w
-        });
-        add(water.collect(), &self.cave.water.indices);
-        // light every vertex, on all cores
-        let per = m.vertices.len().div_ceil(std::thread::available_parallelism().map_or(1, usize::from)).max(1);
-        std::thread::scope(|s| {
-            for part in m.vertices.chunks_mut(per) {
-                let light = &light;
-                s.spawn(move || {
-                    for v in part {
-                        let l = light.at(Vec3::from(v.pos), Vec3::from(v.normal));
-                        v.wind = l.lamp;
-                        v.ao = l.sky;
-                    }
-                });
-            }
-        });
-        eprintln!(
-            "[cave] {} triangles (stones of {:?}), lit in {:?}",
-            m.triangle_count(),
-            self.cave.kit[0].lods.iter().map(|l| l.indices.len() / 3).collect::<Vec<_>>(),
-            t.elapsed()
-        );
-        m
-    }
-
     /// Lamps for moving things: place and power.
     pub fn lamp_lights(&self) -> Vec<[f32; 4]> {
         self.lamps.iter().map(|l| [l.at.x, l.at.y, l.at.z, l.power * std::f32::consts::PI / 9.0]).collect()
     }
+}
+
+/// The cave's surfaces as one mesh, lit.
+fn draw(cave: &Cave, lamps: &[Lamp]) -> Mesh {
+    let t = std::time::Instant::now();
+    let light = Light::bake(&cave.grid, lamps, 0.30);
+    let mut m = Mesh::new();
+    let mut add = |vs: Vec<Vertex>, is: &[u32]| {
+        let base = m.vertices.len() as u32;
+        m.vertices.extend(vs);
+        m.indices.extend(is.iter().map(|i| i + base));
+    };
+    let turn = |v: &foreplay_caves::Vertex, what: f32| Vertex {
+        pos: v.pos,
+        normal: v.normal,
+        uv: [v.bed, v.fresh],
+        color: [v.open, v.calcite, v.wet, v.dirt],
+        mat: mat::CAVE,
+        aux: what,
+        ..Vertex::default()
+    };
+    for t in &cave.tiles {
+        let p = &t.levels[0];
+        add(p.vertices.iter().map(|v| turn(v, WALL)).collect(), &p.indices);
+    }
+    for (p, f) in cave.dripstone.iter().zip(&cave.formations) {
+        let p = &p[usize::from(f.length < 0.6 && f.kind != Growth::Stalagmite).min(p.len() - 1)];
+        add(p.vertices.iter().map(|v| turn(v, GROWTH)).collect(), &p.indices);
+    }
+    for s in &cave.stones {
+        let r = Mat3::from_rotation_y(s.yaw);
+        let rock = &cave.kit[s.kit];
+        if s.scale < 0.05 {
+            continue; // grit is in the shader
+        }
+        let last = rock.lods.len() - 1;
+        let l = &rock.lods[if s.scale > 0.7 { last.min(2) } else { last }];
+        let vs = l.vertices.iter().map(|v| {
+            let n = r * Vec3::from(v.normal);
+            Vertex {
+                pos: (r * Vec3::from(v.pos) * s.scale + s.at).to_array(),
+                normal: n.to_array(),
+                uv: [v.uv[0], v.uv[1]],
+                color: [v.aux * 0.8, 0.0, 0.25, ((n.y - 0.35) / 0.6).clamp(0.0, 1.0) * 0.45],
+                mat: mat::CAVE,
+                aux: WALL,
+                ..Vertex::default()
+            }
+        });
+        add(vs.collect(), &l.indices);
+    }
+    // the pool, with its depth in the first colour channel
+    let g = &cave.grid;
+    let deep = |p: Vec3| {
+        let mut d = 0.0;
+        while d < 3.0 && g.sample(p - Vec3::Y * d) > 0.0 {
+            d += 0.06;
+        }
+        d
+    };
+    let water = cave.water.vertices.iter().map(|v| {
+        let mut w = turn(v, WATER);
+        w.color[0] = deep(Vec3::from(v.pos) - Vec3::Y * 0.02);
+        w
+    });
+    add(water.collect(), &cave.water.indices);
+    // light every vertex, on all cores
+    let per = m.vertices.len().div_ceil(std::thread::available_parallelism().map_or(1, usize::from)).max(1);
+    std::thread::scope(|s| {
+        for part in m.vertices.chunks_mut(per) {
+            let light = &light;
+            s.spawn(move || {
+                for v in part {
+                    let l = light.at(Vec3::from(v.pos), Vec3::from(v.normal));
+                    v.wind = l.lamp;
+                    v.ao = l.sky;
+                }
+            });
+        }
+    });
+    eprintln!(
+        "[cave] {} triangles (stones of {:?}), lit in {:?}",
+        m.triangle_count(),
+        cave.kit[0].lods.iter().map(|l| l.indices.len() / 3).collect::<Vec<_>>(),
+        t.elapsed()
+    );
+    m
 }
