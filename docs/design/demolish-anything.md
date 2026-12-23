@@ -63,7 +63,8 @@ columns. The rules held, and these made it work:
 ## Taking finished models apart
 
 Don't write your own step. `foreplay_polyamour::take_apart` separates parts that were put into one
-mesh (cutting solid walls and domes into blocks is on its way there); `BuildingModel::make_solid` closes open pieces and
+mesh (`apart`) and cuts solid walls, piers, domes and mouldings into blocks (`cut`, with
+`Blocks::default()` as a mason lays them and `Blocks::coarse()` for breaking); `BuildingModel::make_solid` closes open pieces and
 fills in the contacts. Take apart first, because that empties the contacts.
 
 ## The check
