@@ -50,8 +50,10 @@ long hair count as body. Hands, feet, head and face are not fitted (faces have t
    as wide as it is tall still reads right), feet are the wider end, units are whichever of m/cm/mm/in
    gives an adult height, the torso's wide axis is left-right, and the toes say which way is front
    (the hips when there are no feet).
-2. **Tape measure** (`Profile`): 48 horizontal slices from ankles to chin. In each: the girth (convex
-   hull, as a tape reads) of every piece, the front and back on the middle line, the side reach.
+2. **Tape measure** (`Profile`): 48 horizontal slices from ankles to chin. In each: the summed girth
+   (convex hull, as a tape reads) of every piece for the named tapes, the **torso girth** (the pieces
+   that cross the middle line, so arms hanging beside the body cannot stand in for the chest or waist),
+   the front and back on the middle line, and the side reach. The fit compares torso girth.
 3. **Match the pose**: arm and leg angles are read off the model, and our body is posed the same.
 4. **Fit**: sex and mass per height squared from a small grid, then Gauss-Newton with Levenberg
    damping over sex, mass and the 19 sliders (bodies built in parallel), Huber loss at 3 cm so one bad
@@ -60,6 +62,10 @@ long hair count as body. Hands, feet, head and face are not fitted (faces have t
 
 Checks: `cargo test --release -p foreplay-people body_fit -- --include-ignored` (Z-up centimetre
 model facing X stands up right; known sliders found again from a scrambled A-pose triangle soup).
+The report also gives the mean absolute difference in six height bands (`REGION_BANDS`), not only
+one overall closeness number. A worked local check is in [vicky-fit-check.md](vicky-fit-check.md).
 
 Gaps: muscle/flesh layers (`PersonRecipe.layers`) are fitted once they are on master; no head or
-face fit yet; a sitting or strongly posed model needs a standing one.
+face fit yet; a sitting or strongly posed model needs a standing one. The tape is a convex-hull
+profile only (it cannot see breast spacing/projection or other concavity), and a slice where the
+arms join the torso, or the thighs join, is a topology step rather than a smooth shape error.

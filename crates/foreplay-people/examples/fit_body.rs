@@ -120,6 +120,14 @@ fn report(f: &BodyFit, secs: f32) -> String {
         "  sex {:.2} (0 woman .. 1 man), height {:.3} m, mass asked {:.1} kg",
         p.sex, p.height_m, p.mass_kg
     );
+    let region = f.fitted_profile.region_errors_cm(&f.source_profile);
+    let _ = writeln!(
+        s,
+        "  by region (mean absolute tape difference, cm; >1 cm means the sliders cannot follow):"
+    );
+    for (e, (name, _, _)) in region.iter().zip(foreplay_people::body_fit::REGION_BANDS) {
+        let _ = writeln!(s, "    {name:<16}{e:>5.2}");
+    }
     let _ = writeln!(s, "  tape            model    ours   (cm)");
     for ((n, a), (_, b)) in f.source_profile.tape.iter().zip(&f.fitted_profile.tape) {
         if *a <= 0.0 {

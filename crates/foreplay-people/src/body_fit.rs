@@ -440,6 +440,17 @@ fn hull_perimeter(pts: &[[f32; 2]]) -> f32 {
 /// Slice heights, as fractions of standing height: ankles to chin.
 pub const SLICES: usize = 48;
 
+/// Bands of standing height for reporting fit error by body region:
+/// (name, from, to) with `from` inclusive and `to` exclusive.
+pub const REGION_BANDS: [(&str, f32, f32); 6] = [
+    ("lower legs", 0.0, 0.29),
+    ("thighs", 0.29, 0.47),
+    ("hips/buttocks", 0.47, 0.56),
+    ("waist/belly", 0.56, 0.66),
+    ("chest/breasts", 0.66, 0.76),
+    ("shoulders/neck", 0.76, 1.0),
+];
+
 fn slice_height(i: usize) -> f32 {
     0.04 + 0.82 * i as f32 / (SLICES - 1) as f32
 }
@@ -455,6 +466,14 @@ pub struct Profile {
     pub leg_spread_deg: f32,
     /// Per slice: sum of the girths of every piece, metres.
     pub girth: [f32; SLICES],
+    /// Per slice: girth of the cut pieces that contain the middle line,
+    /// metres.  Where the cut has no such piece (the two legs below the
+    /// crotch) this is the sum of every piece, like `girth`.  Above the
+    /// crotch it is the torso piece only: arms and hands hanging beside the
+    /// torso do not stand in for the chest and waist.  When an arm is still
+    /// joined to the torso in the cut, they are one piece and its girth is
+    /// used.
+    pub core_girth: [f32; SLICES],
     /// Per slice: front of the body on the middle line, metres (+Z).
     pub front: [f32; SLICES],
     /// Per slice: back of the body on the middle line, metres (-Z).
@@ -474,6 +493,7 @@ impl Profile {
         let (lo, hi) = bounds(p);
         let h = hi[1] - lo[1];
         let mut girth = [0.0; SLICES];
+        let mut core_girth = [0.0; SLICES];
         let mut front = [0.0; SLICES];
         let mut back = [0.0; SLICES];
         let mut reach = [0.0; SLICES];
@@ -485,6 +505,15 @@ impl Profile {
             let y = lo[1] + slice_height(i) * h;
             let pieces = slice(p, tris, y);
             girth[i] = pieces.iter().map(|g| hull_perimeter(g)).sum();
+            let centre: f32 = pieces
+                .iter()
+                .filter(|g| {
+                    let b = box2(g);
+                    b[0] <= 0.0 && b[2] >= 0.0
+                })
+                .map(|g| hull_perimeter(g))
+                .sum();
+            core_girth[i] = if centre > 0.0 { centre } else { girth[i] };
             let mid: Vec<f32> = pieces
                 .iter()
                 .flatten()
@@ -628,6 +657,7 @@ impl Profile {
             arm_drop_deg,
             leg_spread_deg,
             girth,
+            core_girth,
             front,
             back,
             reach,
@@ -636,13 +666,47 @@ impl Profile {
         }
     }
 
+    /// Mean absolute tape difference per [`REGION_BANDS`] region,
+    /// centimetres.  The four readings are the ones [`Profile::residuals`]
+    /// uses: half the girth difference, the front and back differences, and
+    /// half the side-reach difference, averaged over the slices in the band.
+    #[must_use]
+    pub fn region_errors_cm(&self, target: &Profile) -> [f32; 6] {
+        let mut sum = [0.0f64; 6];
+        let mut count = [0usize; 6];
+        for i in 0..SLICES {
+            let h = slice_height(i);
+            let r = {
+                let g = 100.0 * (self.core_girth[i] - target.core_girth[i]) * 0.5;
+                let f = 100.0 * (self.front[i] - target.front[i]);
+                let b = 100.0 * (self.back[i] - target.back[i]);
+                let s = 100.0 * (self.reach[i] - target.reach[i]) * 0.5;
+                (g.abs() + f.abs() + b.abs() + s.abs()) as f64
+            };
+            if let Some(k) = REGION_BANDS
+                .iter()
+                .position(|&(_, from, to)| h >= from && h < to)
+            {
+                sum[k] += r;
+                count[k] += 1;
+            }
+        }
+        std::array::from_fn(|k| {
+            if count[k] == 0 {
+                0.0
+            } else {
+                (sum[k] / (4 * count[k]) as f64) as f32
+            }
+        })
+    }
+
     /// Differences from `target`, centimetres, one number per measurement
     /// (girths, fronts, backs, side reach).
     #[must_use]
     pub fn residuals(&self, target: &Profile) -> Vec<f32> {
         let mut r = Vec::with_capacity(4 * SLICES);
         for i in 0..SLICES {
-            r.push(100.0 * (self.girth[i] - target.girth[i]) * 0.5);
+            r.push(100.0 * (self.core_girth[i] - target.core_girth[i]) * 0.5);
             r.push(100.0 * (self.front[i] - target.front[i]));
             r.push(100.0 * (self.back[i] - target.back[i]));
             r.push(100.0 * (self.reach[i] - target.reach[i]) * 0.5);
@@ -1254,5 +1318,68 @@ mod tests {
             assert!((got - want).abs() < 0.3, "{a:?}: {got} vs {want}");
         }
         assert!(f.preset.sex < 0.2);
+    }
+
+    fn box_mesh(x0: f32, x1: f32, z0: f32, z1: f32, y0: f32, y1: f32) -> FitMesh {
+        let positions = vec![
+            [x0, y0, z0],
+            [x1, y0, z0],
+            [x1, y0, z1],
+            [x0, y0, z1],
+            [x0, y1, z0],
+            [x1, y1, z0],
+            [x1, y1, z1],
+            [x0, y1, z1],
+        ];
+        let triangles = vec![
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [1, 2, 6],
+            [1, 6, 5],
+            [2, 3, 7],
+            [2, 7, 6],
+            [3, 0, 4],
+            [3, 4, 7],
+        ];
+        FitMesh {
+            positions,
+            triangles,
+        }
+    }
+
+    #[test]
+    fn core_girth_leaves_out_an_arm_beside_the_torso() {
+        let mut m = box_mesh(-0.05, 0.05, -0.05, 0.05, 0.0, 1.6);
+        let arm = box_mesh(0.20, 0.25, -0.02, 0.02, 0.0, 1.6);
+        let off = m.positions.len() as u32;
+        m.positions.extend(arm.positions);
+        m.triangles
+            .extend(arm.triangles.iter().map(|t| t.map(|i| i + off)));
+        let p = Profile::measure(&m.positions, &m.triangles);
+        let i = 20;
+        assert!((p.girth[i] - 0.58).abs() < 0.01, "girth {}", p.girth[i]);
+        assert!(
+            (p.core_girth[i] - 0.40).abs() < 0.01,
+            "core {}",
+            p.core_girth[i]
+        );
+        assert!(p.core_girth[i] < p.girth[i]);
+    }
+
+    #[test]
+    fn region_bands_cover_every_slice() {
+        let mut n = [0usize; REGION_BANDS.len()];
+        for i in 0..SLICES {
+            let h = slice_height(i);
+            n[REGION_BANDS
+                .iter()
+                .position(|&(_, from, to)| h >= from && h < to)
+                .unwrap()] += 1;
+        }
+        assert_eq!(n, [15, 10, 5, 6, 6, 6]);
     }
 }
