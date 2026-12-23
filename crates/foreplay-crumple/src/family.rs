@@ -913,7 +913,7 @@ pub(crate) fn round_lamp(b: &mut Bench, n: &str, on: &str, mid: Vec3, axis: Vec3
         let z = r * a * s;
         mid + q * Vec3::new(dome * (1.0 - a * a) + 0.0008 * (z * 520.0).sin() * ease(0.86, 0.74, a), y, z)
     });
-    b.rides(&format!("{n} glass ~"), lens, Finish::LampGlass, 0.5, on);
+    b.rides(&format!("{n} glass ~"), lens, Finish::Fluted, 0.5, on);
     b.rides(&format!("{n} bowl ~"), turned(mid, axis, &[[-0.070, 0.010], [-0.066, 0.030], [-0.050, r * 0.62], [-0.028, r * 0.85], [-0.004, r * 0.985]], 72).flipped(), Finish::Mirror, 0.4, on);
     b.rides(&format!("{n} bulb ~"), turned(mid - axis * 0.066, axis, &[[0.0, 0.012], [0.020, 0.011], [0.036, 0.008], [0.040, 0.0]], 24), Finish::Chrome, 0.05, on);
     b.rides(&format!("{n} ring ~"), turned(mid - axis * 0.006, axis, &[[-0.010, r + 0.004], [0.000, r + 0.009], [0.007, r + 0.007], [0.010, r + 0.001], [0.006, r - 0.003]], 90), ring, 0.2, on);
@@ -932,7 +932,7 @@ pub(crate) fn sealed_beam(b: &mut Bench, n: &str, on: &str, mid: Vec3, axis: Vec
         let block = if (up * 3.2).floor() as i32 & 1 == 0 { 1.0 } else { 0.55 };
         mid + axis * (dome * (1.0 - a * a) + 0.0011 * block * (across * 900.0).sin() * ease(0.97, 0.86, a) * ease(0.10, 0.16, a)) + v
     });
-    b.rides(&format!("{n} glass ~"), lens, Finish::LampGlass, 0.5, on);
+    b.rides(&format!("{n} glass ~"), lens, Finish::Fluted, 0.5, on);
     b.rides(&format!("{n} bowl ~"), turned(mid, axis, &[[-0.013, 0.0], [-0.012, r * 0.40], [-0.009, r * 0.78], [-0.004, r * 0.985]], 72).flipped(), Finish::White, 0.4, on);
     // the pressed flutes show as fine upright lines, crossed where the blocks meet, round a clear boss
     let line = |a: [f32; 2], e: [f32; 2]| bead(&(0..=8).map(|i| {

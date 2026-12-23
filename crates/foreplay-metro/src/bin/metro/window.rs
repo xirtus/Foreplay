@@ -4,6 +4,7 @@
 use bevy_math::Vec2;
 use foreplay_metro::bake::dusk;
 use foreplay_metro::draw::{Frame, Renderer, open};
+use foreplay_metro::level::Which;
 use foreplay_metro::pack::Pack;
 use foreplay_metro::play::{Game, TICK, Wish};
 use foreplay_metro::sound::{Scene, Sound};
@@ -47,9 +48,9 @@ struct App<'a> {
 }
 
 /// Opens the window and plays until it is closed.
-pub fn play(pack: &Pack) -> Result<(), Failure> {
+pub fn play(pack: &Pack, which: Which) -> Result<(), Failure> {
     let el = EventLoop::new()?;
-    let mut app = App { pack, game: Game::new(pack), screen: None, failed: None, keys: HashSet::new(), held: false, look: Vec2::ZERO, last: Instant::now(), behind: 0.0, pace: 0.016, shown: Instant::now(), scale: 1.0, ears: ears(), steps: 0.0 };
+    let mut app = App { pack, game: Game::new(pack, which), screen: None, failed: None, keys: HashSet::new(), held: false, look: Vec2::ZERO, last: Instant::now(), behind: 0.0, pace: 0.016, shown: Instant::now(), scale: 1.0, ears: ears(), steps: 0.0 };
     println!("click to look around; W A S D walk, Shift runs, Space jumps and climbs, C ducks, F11 fills the screen, + and - set the detail, Esc lets go");
     el.run_app(&mut app)?;
     app.failed.map_or(Ok(()), Err)

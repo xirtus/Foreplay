@@ -37,6 +37,8 @@ pub enum Finish {
     /// As dark as the panes behind the front doors of a family wagon.
     Smoked,
     LampGlass,
+    /// Lamp glass pressed with upright ribs, as on old headlamps.
+    Fluted,
     Mirror,
     Red,
     Amber,
@@ -54,6 +56,8 @@ pub enum Finish {
     Leather,
     Carpet,
     Wood,
+    /// Dark veneer under a dull varnish.
+    Walnut,
     Cloth,
     /// Pale cloth under the roof.
     Lining,
@@ -79,7 +83,7 @@ pub enum Finish {
 }
 
 impl Finish {
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 47] = [
         Self::Paint,
         Self::Second,
         Self::Third,
@@ -98,6 +102,7 @@ impl Finish {
         Self::Pane,
         Self::Smoked,
         Self::LampGlass,
+        Self::Fluted,
         Self::Mirror,
         Self::Red,
         Self::Amber,
@@ -111,6 +116,7 @@ impl Finish {
         Self::Leather,
         Self::Carpet,
         Self::Wood,
+        Self::Walnut,
         Self::Cloth,
         Self::Lining,
         Self::Black,

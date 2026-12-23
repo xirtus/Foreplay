@@ -92,12 +92,15 @@ garage! {
     damask_v2
     damask_time
     denim
+    denim_v2
     gingham
     gingham_v2
     paisley
     paisley_v2
     velvet
+    velvet_v2
     charmeuse
+    charmeuse_v2
     houndstooth
     houndstooth_v2
     melton
@@ -107,6 +110,7 @@ garage! {
     sharkskin
     jacquard
     tartan
+    chintz
     cretonne
     whipcord
     pashmina

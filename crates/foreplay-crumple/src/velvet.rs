@@ -297,7 +297,7 @@ fn wheels(b: &mut Bench) {
     }
 }
 
-fn works(b: &mut Bench) {
+pub(crate) fn works(b: &mut Bench) {
     let m = chassis();
     m.legs(b, [1.448, 1.473], [FRONT_TYRE.hub, REAR_TYRE.hub], [0.1395, 0.1485]);
     wheels(b);

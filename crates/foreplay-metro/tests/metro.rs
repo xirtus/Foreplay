@@ -248,3 +248,52 @@ fn the_line_joins_the_stations() {
     let w = foreplay_metro::line::works(&l);
     sound(&w, "line");
 }
+
+/// The loop of the grand station closes on itself, runs level, and carries on over its own ends.
+#[test]
+fn the_ring_closes() {
+    use foreplay_metro::level::Which;
+    let l = Which::Loop.line();
+    let turn = l.round[1] - l.round[0];
+    let (at, t) = l.at(l.stops[0]);
+    assert!(at.length() < 0.02 && (t.x_axis - DVec3::X).length() < 0.002, "{at} {t}");
+    for d in (0..=80).step_by(5).map(f64::from) {
+        let (a, b) = (l.at(l.round[0] + d), l.at(l.round[0] + d + turn));
+        assert!(a.0.distance(b.0) < 0.03 && (a.1.x_axis - b.1.x_axis).length() < 0.004, "{d}: {} and {}", a.0, b.0);
+    }
+    // whole sets of tunnel units from one end of the station round to the other
+    let units = l.units();
+    assert_eq!(units.len() % (2 * foreplay_metro::tunnel::UNITS), 0);
+    // the station follows the same bend
+    let h = l.halves[0];
+    for s in [-h, -h * 0.5, h * 0.5, h] {
+        let p = foreplay_metro::grand::bent(s, 0.0, 0.0);
+        assert!(l.at(l.stops[0] + s).0.distance(p) < 0.03, "{s}: {p}");
+    }
+}
+
+/// The wooden car keeps the measures of the elevated cars of its day and clears the platform.
+#[test]
+fn the_coach_fits_its_station() {
+    use foreplay_metro::{coach, grand};
+    let w = coach::coach([0.0, 0.0]);
+    sound(&w, "coach");
+    let (lo, hi) = reach(&w, |a, _| a.y > 1.2);
+    near(hi.z - lo.z, 2.80, 0.06, "width");
+    near(hi.y, 3.66, 0.06, "height over the rail");
+    near(coach::LENGTH, 15.0, 0.06, "length");
+    assert!((coach::FLOOR - grand::PLATFORM).abs() < 0.03);
+    let gap = grand::EDGE - TRACK - hi.z;
+    assert!((0.08..0.42).contains(&gap), "{gap} m between car and platform");
+}
+
+#[test]
+fn the_grand_station_is_sound() {
+    use foreplay_metro::{grand, mezzanine};
+    let w = grand::grand(grand::NAME);
+    sound(&w, "grand station");
+    let (lo, hi) = reach(&w, |_, _| true);
+    println!("{} pieces of {} shapes, {lo:.1} to {hi:.1}", w.model.pieces.len(), w.model.shapes.len());
+    assert!(hi.x - lo.x > 73.0 && hi.z > mezzanine::MIDDLE + mezzanine::SIDE);
+    assert!(hi.y < 11.0);
+}

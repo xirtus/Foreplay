@@ -111,7 +111,7 @@ impl DriveReact {
                                 (self.hit_ready, self.hit) = (t + 0.3, point);
                                 causal.crash_burst(point, car.vel * 0.6, impulse / 30_000.0);
                                 let seen = driving.map_or(player, |d| garage.cars[d].pos).distance(point);
-                                out.stop = out.stop.max(0.07 * (impulse / 25_000.0).min(1.0) * (1.0 - seen / 60.0).max(0.0));
+                                out.stop = out.stop.max(0.03 * (impulse / 25_000.0).min(1.0) * (1.0 - seen / 60.0).max(0.0));
                                 out.shake += (impulse / 60_000.0).min(0.5) / (1.0 + seen / 8.0);
                             }
                         }

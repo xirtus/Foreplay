@@ -523,7 +523,7 @@
     "id": "drape",
     "name": "Wardrobe",
     "category": "character",
-    "summary": "A whole wardrobe from numbers: one pattern grammar cuts shirts, dresses, trousers, hoodies, jackets, overalls and armour vests to each person, with collars, pockets, buttons, zips, belts and ties; swimwear, underwear and leggings cut from the skin that follow any pose with no solver; and shoes built on a last of the wearer's foot. 57 garments, 26 close pieces, 14 shoes and 30 outfits, from the sofa to a night out. Sewn clothes are hung once by a slow solver, with real folds that never pass through each other; Ready then wears them live in a game for 0.5 to 2 ms a step on a processor. Crowds take LooseGarment.",
+    "summary": "A whole wardrobe from numbers: one pattern grammar cuts shirts, dresses, trousers, hoodies, jackets, overalls and armour vests to each person, with collars, pockets, buttons, zips, belts and ties; swimwear, underwear and leggings cut from the skin that follow any pose with no solver; and shoes built on a last of the wearer's foot. 58 garments, 26 close pieces, 14 shoes and 31 outfits, from the sofa to a night out. Sewn clothes are hung once by a slow solver, with real folds that never pass through each other; Ready then wears them live in a game for 0.5 to 2 ms a step on a processor. Choices remembers what everybody wears for work, sport, the beach or a night out, and saves it. Crowds take LooseGarment.",
     "status": "experimental",
     "crate": "foreplay-drape",
     "paths": [
@@ -532,7 +532,8 @@
       "crates/foreplay-persona/examples/dressed.rs",
       "crates/foreplay-people/src/closet.rs",
       "crates/foreplay-people/src/fitted.rs",
-      "crates/foreplay-people/src/ready.rs"
+      "crates/foreplay-people/src/ready.rs",
+      "crates/foreplay-people/src/choices.rs"
     ],
     "entry": [
       "Cloth",
@@ -547,7 +548,9 @@
       "CLOSET",
       "OUTFITS",
       "Ready",
-      "NEON"
+      "NEON",
+      "Choices",
+      "Wearing"
     ],
     "used_by": [
       "crates/foreplay-people"
@@ -692,7 +695,7 @@
     "id": "eris",
     "name": "Eris: the AI of every character, animal, enemy and driver",
     "category": "ai",
-    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, love, family, crime, police, wild animals and traffic, where every event knows its cause.",
+    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, trust and promises, love, jealousy, family, parties, clubs, faiths, guilds, gangs, elections, secrets, drink and cards, injuries that stay, stress and memories that change people for good, crime, police, wild animals and traffic, where every event knows its cause.",
     "status": "experimental",
     "crate": "foreplay-eris",
     "paths": [
@@ -706,10 +709,14 @@
       "drives::Drives",
       "drives::Lore",
       "cradle::Cradle",
+      "hunt::hunt",
       "living::World",
       "living::street::Driver",
       "living::love::Close",
       "living::estate::Estate",
+      "living::trust::Vow",
+      "living::ways::Party",
+      "living::circles::Circle",
       "living::player::Do"
     ],
     "used_by": [
@@ -803,7 +810,7 @@
     "id": "fauna",
     "name": "Fauna: animals grown from measurements",
     "category": "character",
-    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, looks about, and shows alarm with ears and tail. Under the skin are a skeleton and 41 named muscles a side that thicken and tense as it moves, by Genny's rules, and it looks at you with our own eyes. White-tailed deer, and riding horses in five colours that also canter, with mane and tail that stream.",
+    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, lies down, looks about, and shows alarm with ears and tail. Under the skin are a skeleton and 41 named muscles a side that thicken and tense as it moves, by Genny's rules, and it looks at you with our own eyes. White-tailed deer, and riding horses in five colours that also canter, with mane and tail that stream.",
     "status": "experimental",
     "crate": "foreplay-fauna",
     "paths": [
@@ -1861,7 +1868,7 @@
     "id": "metro",
     "name": "New York subway and city",
     "category": "world",
-    "summary": "Walk a dusk street, go down through the turnstiles, ride a stainless subway train to another station and come up in another street. Car with its whole interior and trucks, tiled mosaic stations, curving tunnel, and a seeded city of granite setts, iron fronts, brick lofts and tenements with stocked shops, going on to the horizon. Whole houses, station and tunnel in every real piece for demolition. Path-traced picture tool.",
+    "summary": "Walk a dusk street, go down through the turnstiles, ride a stainless subway train to another station and come up in another street. Car with its whole interior and trucks, tiled mosaic stations, curving tunnel, and a seeded city of granite setts, iron fronts, brick lofts and tenements with stocked shops, going on to the horizon. Whole houses, station and tunnel in every real piece for demolition. Also a grand mosaic station of about 1904 in its prime, with a domed ticket hall and a train of ornate wooden cars on a loop to ride. Path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-metro",
     "paths": [
@@ -1886,7 +1893,12 @@
       "building",
       "whole",
       "station_whole",
-      "tunnel_whole"
+      "tunnel_whole",
+      "Which",
+      "grand",
+      "grand_whole",
+      "coach",
+      "Bed"
     ],
     "used_by": [],
     "controls": {
@@ -1915,7 +1927,7 @@
       "crates/foreplay-metro/README.md"
     ],
     "repo": "",
-    "notes": "Play: cargo run --release -p foreplay-metro --features play --bin metro (first start builds the level and measures its light, 10 to 30 minutes; --quick for a rough one). Tests: cargo test --release -p foreplay-metro --features play. The street follows any land through Grade::over."
+    "notes": "Play: cargo run --release -p foreplay-metro --features play --bin metro (first start builds the level and measures its light, 10 to 30 minutes; --quick for a rough one; --grand for the old mosaic station and its wooden train). Tests: cargo test --release -p foreplay-metro --features play. The street follows any land through Grade::over."
   },
   {
     "id": "motion-library",
@@ -2236,7 +2248,7 @@
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",
-    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, a natural resting face of their own that blinks, looks around and breathes (Person::live_face), random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 32 named adult builds from bony to very heavy with muscle definition and real calves, average bodies that measure what real adults of that height and weight do (ANSUR II), estrogen, testosterone, age, fitness and weight sliders, muscle and flesh, single muscles, tone, fat pads and bones, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, face animation from phones (ARKit names) and MetaHuman curve names, faces that follow estrogen, testosterone, age, body fat and muscle, painted everyday clothes, and loose ones that swing and fold (LooseGarment: T-shirt, baggy trousers, shoes). Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py, including fine body details (thigh gap, buttock cleft and fold, armpit, waist pinch, breast spacing and roundness, navel) and the model's stance. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. MuscleRig makes the muscles shorten, thicken and tense in any pose, works out each one's effort from body weight and what the hands carry, and bulges the skin. Jiggle makes fat, breasts and slack muscle lag, swing, settle and breathe on every body, by each person's own fat. body_wrap::wrap lays a fitted body onto a model's skin (your own, CC0 or permitted models) and saves the surface as a .fpwrap beside the preset, so the preset rebuilds that body itself; BodyPreset::athletic_man is a ready-made lean, muscular man; body_wrap::wrap_person with keep_head keeps a face made with our own face tools on top, and our own hands (with nails) are posed, turned and sized onto the model's. face_fit::fit_face reads a model's face into our 170 face numbers (your own face, or with permission), and face_mix::mix_people makes new people by a line such as \"Freya nose=Marisol eyes=Yuna*0.6\". Hands close round any handle, finger by finger (grip::Hands). In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, a natural resting face of their own that blinks, looks around and breathes (Person::live_face), random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 33 named adult builds from bony to very heavy with muscle definition and real calves, average bodies that measure what real adults of that height and weight do (ANSUR II), estrogen, testosterone, age, fitness and weight sliders, muscle and flesh, single muscles, tone, fat pads and bones, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, face animation from phones (ARKit names) and MetaHuman curve names, faces that follow estrogen, testosterone, age, body fat and muscle, painted everyday clothes, and loose ones that swing and fold (LooseGarment: T-shirt, baggy trousers, shoes). Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py, including fine body details (thigh gap, buttock cleft and fold, armpit, waist pinch, breast spacing and roundness, navel) and the model's stance. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. MuscleRig makes the muscles shorten, thicken and tense in any pose, works out each one's effort from body weight and what the hands carry, and bulges the skin. Jiggle makes fat, breasts and slack muscle lag, swing, settle and breathe on every body, by each person's own fat. body_wrap::wrap lays a fitted body onto a model's skin (your own, CC0 or permitted models) and saves the surface as a .fpwrap beside the preset, so the preset rebuilds that body itself; BodyPreset::athletic_man is a ready-made lean, muscular man; body_wrap::wrap_person with keep_head keeps a face made with our own face tools on top, and our own hands (with nails) are posed, turned and sized onto the model's. face_fit::fit_face reads a model's face into our 170 face numbers (your own face, or with permission), and face_mix::mix_people makes new people by a line such as \"Freya nose=Marisol eyes=Yuna*0.6\". Hands close round any handle, finger by finger (grip::Hands). In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
     "status": "experimental",
     "crate": "foreplay-people",
     "paths": [
@@ -2461,7 +2473,7 @@
     "id": "rail",
     "name": "Railways made of their real parts",
     "category": "world",
-    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. Trail Island has a line round its shore with two halts and three viaducts: wait for the express, step in, walk through, or take the regulator. The locomotive also comes apart piece by piece in the order a fitter would take it, down to boiler tubes, firebox, pistons and valves, and goes back together. All drawn by code, with procedural finishes and a path-traced picture tool.",
+    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. Trail Island has a line round its shore with two halts and three viaducts: wait for the express, step in, walk through, or take the regulator. The locomotive also comes apart piece by piece in the order a fitter would take it, down to boiler tubes, firebox, pistons and valves, and goes back together; so do the tender and every carriage, with all their panels and furniture. All drawn by code, with procedural finishes and a path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-rail",
     "paths": [
@@ -3616,6 +3628,32 @@
     "docs": [],
     "repo": "",
     "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse; RAIN_WET_LOOK holds the camera, RAIN_WET_CLIP films it, RAIN_WET_LENS=focus m,aperture mm looks through a macro lens, RAIN_WET_TIP=x,y,z,seconds,mm hangs a dripping leaf tip). A level draws RECEIVER_FORMAT (foreplay-raindrops world.rs) so water knows each pixel's normal and material."
+  },
+  {
+    "id": "window-frames",
+    "name": "Window frames",
+    "category": "render",
+    "summary": "Puts finished frames in a game's window. A covered window skips frames and the game carries on; timed test runs wait two minutes for the window to come back.",
+    "status": "shipping",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-render/src/zero_copy_viewport.rs",
+      "crates/foreplay-render/src/presentation.rs"
+    ],
+    "entry": [
+      "SurfaceSwapchainPresenter",
+      "Retry"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "core"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Call Retry::miss when acquire_frame fails, Retry::presented after each shown frame, and Retry::wake on WindowEvent::Occluded(false)."
   },
   {
     "id": "wingsuit",

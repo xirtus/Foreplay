@@ -25,6 +25,12 @@ pub enum Cover {
     Canvas,
     /// Cut pile on the floor.
     Carpet,
+    /// Pressed glass: upright ribs on its inner face, each a small lens that spreads the beam.
+    Flutes,
+    /// Rows of small round cushions on the inner face of a coloured lamp cover.
+    Pillows,
+    /// Clear coloured plastic with corners of cubes moulded in its back, which throw light home.
+    Prisms,
 }
 
 /// How a surface looks.
@@ -470,6 +476,8 @@ struct Surface {
     n: Vec3,
     face: Vec3,
     look: Look,
+    /// The far side of a clear cover, where it is ribbed or moulded.
+    inner: Vec3,
     /// Standing fibres and the way they point.
     pile: Option<(Pile, Vec3)>,
 }
@@ -556,7 +564,7 @@ impl Studio<'_> {
             look.rough += (0.95 - look.rough) * d;
             look.coat *= 1.0 - d;
         }
-        Surface { p, n, face, look, pile: None }
+        Surface { p, n, face, look, inner: n, pile: None }
     }
 
     /// Lay the cover of a part over it. `now` is the triangle as it is, `made` as it was made, `q` the
@@ -581,8 +589,27 @@ impl Studio<'_> {
             let g = t * (high(q + back(t) * e) - c) + u * (high(q + back(u) * e) - c);
             s.n = (s.n - g / e).normalize_or(s.n);
         };
+        // a slope given on the part as it was made, laid on the part as it is
+        let tip = |s: &Surface, x: f32, y: f32| {
+            let g = if f.y >= f.x && f.y >= f.z { Vec3::new(x, 0.0, y) } else if f.z >= f.x { Vec3::new(x, y, 0.0) } else { Vec3::new(0.0, y, x) };
+            (s.n - t * g.dot(back(t)) - u * g.dot(back(u))).normalize_or(s.n)
+        };
+        let cell = |x: f32, pitch: f32| (x / pitch).rem_euclid(1.0) * 2.0 - 1.0;
         match s.look.cover {
             Cover::Bare => {}
+            Cover::Flutes => s.inner = tip(s, 0.62 * cell(flat(q)[0], 0.0085), 0.0),
+            Cover::Pillows => {
+                let [x, y] = flat(q);
+                s.inner = tip(s, 0.50 * cell(x, 0.0055), 0.50 * cell(y, 0.0055));
+            }
+            Cover::Prisms => {
+                // three faces to a corner, corners in staggered rows
+                let [x, y] = flat(q);
+                let row = (y / 0.0024).floor();
+                let (x, y) = (cell(x + 0.0014 * (row.rem_euclid(2.0)), 0.0028), cell(y, 0.0024));
+                let (gx, gy) = if y < -0.5 * x.abs() { (0.0, -0.70) } else { (0.61 * x.signum(), 0.35) };
+                s.inner = tip(s, gx, gy);
+            }
             Cover::Leather => {
                 let at = |q: Vec3| hide::skin(&HIDES[0].1, q.to_array(), 3, px, 0.15);
                 let k = at(q);
@@ -670,18 +697,18 @@ impl Studio<'_> {
     }
 
     /// Light left after passing the thin glass between a point and the sky.
-    fn open(&self, mut p: Vec3, d: Vec3) -> f32 {
-        let mut left = 1.0;
+    fn open(&self, mut p: Vec3, d: Vec3) -> Vec3 {
+        let mut left = Vec3::ONE;
         for _ in 0..12 {
             let Some(h) = self.bvh.hit(p, d, 2e-4, 1e4, false) else { return left };
             let k = &self.scene.looks[self.scene.look[h.tri as usize] as usize];
             if k.clear < 0.05 {
-                return 0.0;
+                return Vec3::ZERO;
             }
-            left *= k.clear * k.base.element_sum() / 3.0;
+            left *= k.clear * k.base;
             p += d * h.t;
         }
-        0.0
+        Vec3::ZERO
     }
 
     fn ray(&self, mut o: Vec3, mut d: Vec3, r: &mut Rng) -> Vec3 {
@@ -717,9 +744,30 @@ impl Studio<'_> {
                 if x < f + (1.0 - f) * s.look.clear {
                     carry *= s.look.base;
                     o = s.p;
+                    if s.inner != s.n {
+                        // a thin prism tips the ray by half its own slope
+                        let bent = (d + (s.n - s.inner) * 0.5).normalize_or(d);
+                        if bent.dot(s.face) < 0.0 {
+                            d = bent;
+                            chance = f32::INFINITY;
+                        }
+                    }
                     continue;
                 }
                 s.look.clear = 0.0;
+            } else if s.look.cover == Cover::Prisms {
+                // the smooth front throws back a little; the rest meets the facets behind, in colour
+                let f = 0.04 + 0.96 * (1.0 - s.n.dot(v).abs()).powi(5);
+                if r.f() < f {
+                    o = s.p + s.face * 2e-4;
+                    d = (d - s.n * (2.0 * d.dot(s.n))).normalize();
+                    if d.dot(s.face) <= 0.0 {
+                        d = (d - s.face * (2.0 * d.dot(s.face))).normalize();
+                    }
+                    chance = f32::INFINITY;
+                    continue;
+                }
+                s.n = if s.inner.dot(v) > 0.05 { s.inner } else { s.n };
             }
             if s.look.flake > 0.0 {
                 let q = (s.p / 0.0009).floor();
@@ -736,8 +784,8 @@ impl Studio<'_> {
             let (f, p) = Self::shade(&s, v, l);
             if f != Vec3::ZERO {
                 let q = self.sky.chance(l);
-                let left = if q > 0.0 { self.open(s.p + s.face * 2e-4, l) } else { 0.0 };
-                if left > 0.0 {
+                let left = if q > 0.0 { self.open(s.p + s.face * 2e-4, l) } else { Vec3::ZERO };
+                if left != Vec3::ZERO {
                     let add = carry * f * self.sky.seen(l) * (left / (q + p));
                     light += if turns > 1 { add.min(Vec3::splat(8.0)) } else { add };
                 }
@@ -928,4 +976,35 @@ pub fn smooth(points: &[Vec3], tris: &[[u32; 3]], part: &[u32], crease: f32) -> 
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sheet of `look` a metre across at height 1, over nothing.
+    fn sheet(look: Look) -> Scene {
+        let c = [Vec3::new(-0.5, 1.0, -0.5), Vec3::new(0.5, 1.0, -0.5), Vec3::new(0.5, 1.0, 0.5), Vec3::new(-0.5, 1.0, 0.5)];
+        let tris = vec![[c[0], c[2], c[1]], [c[0], c[3], c[2]]];
+        Scene { normals: vec![[Vec3::Y; 3]; 2], look: vec![0; 2], looks: vec![look], rest: tris.clone(), tris }
+    }
+
+    #[test]
+    fn light_through_a_red_cover_is_red() {
+        let scene = sheet(Look { base: Vec3::new(0.8, 0.03, 0.03), clear: 1.0, ..Look::default() });
+        let (bvh, sky) = (Bvh::new(&scene.tris), Sky::new(2, 2, vec![Vec3::ONE; 4], 0.0, 1.0));
+        let s = Studio { scene: &scene, bvh: &bvh, sky: &sky, ground: None, exposure: 1.0 };
+        let l = s.open(Vec3::new(0.1, 0.5, 0.2), Vec3::Y);
+        assert!(l.x > 0.7 && l.y < 0.05 && l.z < 0.05, "{l}");
+    }
+
+    #[test]
+    fn ribs_lean_both_ways_across_and_never_along() {
+        let scene = sheet(Look { clear: 1.0, cover: Cover::Flutes, ..Look::default() });
+        let (bvh, sky) = (Bvh::new(&scene.tris), Sky::new(2, 2, vec![Vec3::ONE; 4], 0.0, 1.0));
+        let s = Studio { scene: &scene, bvh: &bvh, sky: &sky, ground: None, exposure: 1.0 };
+        let lean: Vec<Vec3> = (0..60).map(|i| s.meet(Vec3::new(0.0005 * i as f32, 2.0, 0.2), Vec3::NEG_Y).expect("over the sheet").inner).collect();
+        assert!(lean.iter().any(|n| n.x > 0.4) && lean.iter().any(|n| n.x < -0.4));
+        assert!(lean.iter().all(|n| n.z.abs() < 1e-3 && n.y > 0.8));
+    }
 }

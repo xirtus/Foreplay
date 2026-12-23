@@ -22,8 +22,8 @@ pub const CAR: Car = Car {
 };
 
 const FORM: Form = Form { skin: body, axle: 1.100, rear: 3.810, tail: 4.590 };
-const FRONT_TYRE: Tyre = Tyre { r: 0.342, wide: 0.248, bead: 0.2580, hub: 0.336, blocks: false };
-const REAR_TYRE: Tyre = Tyre { r: 0.360, wide: 0.320, bead: 0.2710, hub: 0.353, blocks: false };
+pub(crate) const FRONT_TYRE: Tyre = Tyre { r: 0.342, wide: 0.248, bead: 0.2580, hub: 0.336, blocks: false };
+pub(crate) const REAR_TYRE: Tyre = Tyre { r: 0.360, wide: 0.320, bead: 0.2710, hub: 0.353, blocks: false };
 
 fn c(x: f32, y: f32, z: f32) -> Vec3 { FORM.c(x, y, z) }
 fn r(p: Vec3) -> Vec3 { FORM.r(p) }
@@ -173,7 +173,7 @@ fn frame(b: &mut Bench) {
 }
 
 /// A net of little hexagons over a patch given by `on(across, up)`.
-fn net(lo: [f32; 2], hi: [f32; 2], cell: f32, inside: impl Fn(f32, f32) -> bool, on: impl Fn(f32, f32) -> Vec3) -> Mesh {
+pub(crate) fn net(lo: [f32; 2], hi: [f32; 2], cell: f32, inside: impl Fn(f32, f32) -> bool, on: impl Fn(f32, f32) -> Vec3) -> Mesh {
     let mut m = Mesh::default();
     let (nx, ny) = (((hi[0] - lo[0]) / (cell * 1.732)) as usize + 1, ((hi[1] - lo[1]) / (cell * 1.5)) as usize + 1);
     for i in 0..=nx {
@@ -348,7 +348,7 @@ fn wheels(b: &mut Bench) {
     }
 }
 
-fn works(b: &mut Bench) {
+pub(crate) fn works(b: &mut Bench, wheels: fn(&mut Bench)) {
     let m = chassis();
     m.legs(b, [1.655, 1.640], [FRONT_TYRE.hub, REAR_TYRE.hub], [0.190, 0.180]);
     wheels(b);
@@ -515,7 +515,7 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     let mut b = Bench::default();
     let k = cut();
     frame(&mut b);
-    works(&mut b);
+    works(&mut b, wheels);
     inside(&mut b);
     let s = k.dress(&mut b);
     face(&mut b, &s.nose, &s.all);

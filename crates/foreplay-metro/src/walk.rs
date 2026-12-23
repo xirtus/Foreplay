@@ -95,12 +95,18 @@ impl Ground {
             g.yaw = (-h.at.turn.x_axis.z).atan2(h.at.turn.x_axis.x) as f32;
             g
         }).collect();
+        if l.which == crate::level::Which::Loop {
+            use crate::grand::{ACROSS, WALL, bent, half_length};
+            use crate::mezzanine::{HALL, MIDDLE, SIDE};
+            let end = bent(half_length() + 1.0, 0.0, ACROSS - 0.5);
+            out.push(Self::from_works(&l.blocks[0].works, |_, _| true, Vec2::new(-end.x as f32 - 2.0, end.z as f32), Vec2::new(end.x as f32 + 2.0, (MIDDLE + SIDE) as f32 + 4.4), INVERT as f32 - 0.6, |p| if p.y > WALL as f32 { HALL as f32 + 4.6 } else { 5.2 }));
+        }
         let c = &l.car;
-        let (x, z) = (c.spec.length as f32 * 0.5 + 0.2, c.spec.width as f32 * 0.5 + 0.2);
-        let (lo, hi) = (c.spec.floor as f32 - 0.4, c.spec.floor as f32 + 2.05);
+        let (x, z) = (c.stock.length as f32 * 0.5 + 0.2, c.stock.width as f32 * 0.5 + 0.2);
+        let (lo, hi) = (c.stock.floor as f32 - 0.4, c.stock.floor as f32 + 2.05);
         let mut g = Self::from_works(&c.body, |_, _| true, Vec2::new(-x, -z), Vec2::new(x, z), lo, |_| hi);
         // hand rails hang above most heads
-        g.edit(|_, spans| spans.retain(|s| s[0] < c.spec.floor as f32 + 1.70));
+        g.edit(|_, spans| spans.retain(|s| s[0] < c.stock.floor as f32 + 1.70));
         out.push(g);
         out
     }

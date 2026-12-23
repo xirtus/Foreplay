@@ -291,6 +291,7 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
         Finish::Glass | Finish::Pane => clear([0.02, 0.03, 0.028], 0.22),
         Finish::Smoked => clear([0.012, 0.014, 0.014], 0.72),
         Finish::LampGlass => clear([0.5, 0.52, 0.53], 0.10),
+        Finish::Fluted => clear([0.5, 0.52, 0.53], 0.22),
         Finish::RedLens => clear([0.42, 0.008, 0.006], 0.80),
         Finish::AmberLens => clear([0.60, 0.17, 0.01], 0.75),
         Finish::BlueLens => clear([0.03, 0.10, 0.62], 0.75),
@@ -302,6 +303,7 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
         Finish::Rubber | Finish::Black => m([0.016; 3], 0.0, 0.65, 0.8),
         Finish::Leather => m(trim.seats, 0.0, 0.55, 0.5),
         Finish::Carpet => m(trim.carpet, 0.0, 1.0, 0.35),
+        Finish::Walnut => Paint { mat: mat::GLOSS_PAINT, ..m([0.085, 0.038, 0.017], 0.0, 0.4, 0.5) },
         Finish::Wood => Paint { mat: mat::GLOSS_PAINT, ..m([0.24, 0.10, 0.03], 0.0, 0.4, 0.6) },
         Finish::Cloth => m([0.03, 0.03, 0.032], 0.0, 0.95, 0.5),
         Finish::Lining => m([0.40, 0.38, 0.34], 0.0, 0.95, 0.4),
@@ -320,7 +322,7 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
 }
 
 fn see_through(f: Finish) -> bool {
-    matches!(f, Finish::Glass | Finish::Pane | Finish::Smoked | Finish::LampGlass | Finish::RedLens | Finish::AmberLens | Finish::BlueLens)
+    matches!(f, Finish::Glass | Finish::Pane | Finish::Smoked | Finish::LampGlass | Finish::Fluted | Finish::RedLens | Finish::AmberLens | Finish::BlueLens)
 }
 
 /// What can be drawn in one go: everything solid, and everything one can see through.
@@ -381,6 +383,8 @@ pub struct PartsSkin {
     body: Vec<(Goes, Pair)>,
     /// With their tyres, and without.
     wheels: [[Pair; 2]; 4],
+    /// Panels that hang and swing, in the order of [`Shell::dangling`].
+    dangling: Vec<Pair>,
     scraps: Vec<(Arc<Scrap>, Pair)>,
     under: Option<Arc<Mesh>>,
 }
@@ -408,8 +412,15 @@ fn shade() -> Mesh {
 }
 
 impl PartsSkin {
-    /// Add what is to be drawn of `car`.
-    pub fn draws(&mut self, car: &Vehicle, shell: &Shell, out: &mut Vec<TexturedDraw>) {
+    /// How many ticks of folding the mesh is behind; none if it cannot wait.
+    #[must_use]
+    pub fn behind(&self, shell: &Shell) -> Option<u32> {
+        self.revision.filter(|_| shell.crashing()).map(|r| shell.revision().wrapping_sub(r)).filter(|n| *n < 12)
+    }
+
+    /// Add what is to be drawn of `car`. While its metal folds, bending the mesh may wait for a
+    /// frame or two (`waits`): it still flies on with the car.
+    pub fn draws(&mut self, car: &Vehicle, shell: &Shell, waits: bool, out: &mut Vec<TexturedDraw>) {
         let pat = shell.pattern();
         let (pos, rot) = (car.pos, car.rot);
         let share = |k: usize| (k as u32, pat.parts[k].points.clone(), pat.parts[k].tris.clone());
@@ -424,10 +435,12 @@ impl PartsSkin {
             });
         }
         // while metal folds the mesh is in the frame of this very moment
-        if self.revision != Some(shell.revision()) || shell.crashing() {
+        if self.revision != Some(shell.revision()) && !waits {
             self.revision = Some(shell.revision());
             let (points, normals) = shell.skin(pos, rot);
-            let own = |k: &usize| pat.parts[*k].wheel.is_none() && shell.wreck().drawn(*k);
+            let hangs = |k: &usize| shell.dangling().iter().any(|d| d.bodies.contains(&pat.parts[*k].body));
+            let own = |k: &usize| pat.parts[*k].wheel.is_none() && shell.wreck().drawn(*k) && !hangs(k);
+            self.dangling = shell.dangling().iter().map(|d| Pair::new(pat, d.parts.iter().map(|k| *k as usize).filter(|k| shell.wreck().drawn(*k)).map(share), None, &points, &normals, &pat.skin.tris, Vec3::ZERO)).collect();
             let some = |goes: Goes| {
                 let left = match goes {
                     Goes::PedalLeft => Some(true),
@@ -479,6 +492,11 @@ impl PartsSkin {
             if let Some((_, pair)) = self.scraps.iter().find(|(s, _)| Arc::ptr_eq(s, &x.scrap)) {
                 pair.draw(Mat4::from_rotation_translation(x.body.rot, x.body.pos), out);
             }
+        }
+        for (d, pair) in shell.dangling().iter().zip(&self.dangling) {
+            let ((q, m), o) = (d.place(), shell.origin());
+            // it turns in the frame of the drawing, the mesh is in that of the car
+            pair.draw(frame * Mat4::from_rotation_translation(q, q * o + m - o), out);
         }
         for (goes, pair) in &self.body {
             pair.draw(frame * car.part_place(*goes), out);
