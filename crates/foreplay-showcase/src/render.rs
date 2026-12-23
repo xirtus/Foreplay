@@ -548,6 +548,8 @@ pub struct Renderer {
     pub late_look: Option<crate::late_look::LateLook>,
     /// The picture handed out last had taken its mouse sample before the wait for it began.
     pub late_early: bool,
+    /// That picture was already complete when the wait for it would have begun.
+    pub readback_early: bool,
     /// `name=ms` per GPU span of the last read frame.
     pub last_gpu_times: Option<String>,
     /// Triangles submitted last live frame: main view, shadow, near shadow
@@ -1313,6 +1315,7 @@ impl Renderer {
             gpu_timer: crate::gpu_timer::GpuTimer::new(&device, &queue),
             late_look: None,
             late_early: false,
+            readback_early: false,
             last_gpu_times: None,
             last_tris: [0; 3],
             shadow_cache: None,
@@ -2657,8 +2660,14 @@ impl Renderer {
     fn readback_finish(&mut self, p: PendingRead) -> image::RgbaImage {
         let PendingRead { buf, rx, index, w, h, bpr } = p;
         let t_wait = std::time::Instant::now();
-        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None });
-        let _ = rx.into_inner().map(|rx| rx.recv());
+        let rx = rx.into_inner().expect("readback");
+        // look before waiting: the picture may be long done
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        self.readback_early = rx.try_recv().is_ok();
+        if !self.readback_early {
+            let _ = self.device.poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None });
+            let _ = rx.recv();
+        }
         let t_copy = std::time::Instant::now();
         let slice = buf.slice(..);
         let data = slice.get_mapped_range().expect("map");

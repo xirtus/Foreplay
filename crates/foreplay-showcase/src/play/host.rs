@@ -180,6 +180,11 @@ impl HostSession {
         self.renderer.late_early
     }
 
+    /// Whether the whole picture was complete by then.
+    pub fn picture_early(&self) -> bool {
+        self.renderer.readback_early
+    }
+
     /// The host's window changed size (pixels).
     pub fn resize(&mut self, width: u32, height: u32) {
         self.width = width.max(1);
