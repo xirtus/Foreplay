@@ -46,4 +46,4 @@ Measured on a 4-core cloud machine without a graphics card: a 12,909-part house 
 real time yet, so the studio shows disasters slower than life there and says how much. The fire's gas
 adds about 150 ms a step on that machine; none of this has been timed on a graphics card. The brick
 town house has about 34,000 parts, 24,500 of them bricks, slates and trim. While it falls, 5,000 to 7,000
-loose pieces cost 100 to 170 ms a step on that machine.
+moving pieces cost 110 to 170 ms a step on that machine.
