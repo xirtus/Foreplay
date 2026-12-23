@@ -1754,7 +1754,7 @@
     "id": "old-flame",
     "name": "Old Flame (fire, smoke, dust, explosions and hot steel)",
     "category": "vfx",
-    "summary": "Moving gas on the graphics card: petrol explosions, pool fires, fire breath and the dust of falling buildings, all from one solver in which heat swells the air, fuel needs oxygen to burn and dust weighs. Blasts tell when and how hard their pressure wave hits a piece. Steel members heat by the European fire rules, and steel frames bend, buckle, tear and drip.",
+    "summary": "Moving gas on the graphics card: petrol explosions, pool fires, fire breath and the dust of falling buildings, all from one solver in which heat swells the air, fuel needs oxygen to burn and dust weighs. Blasts tell when and how hard their pressure wave hits a piece. Steel members heat by the European fire rules, and steel frames bend, buckle, tear and drip. It feels the shared wind and adds to it: gusts bend the flames, a tornado makes a fire whirl.",
     "status": "experimental",
     "crate": "foreplay-flame",
     "paths": [
@@ -1772,7 +1772,8 @@
     "used_by": [],
     "controls": {},
     "depends": [
-      "veil"
+      "veil",
+      "air"
     ],
     "tags": [
       "fire",
@@ -2103,7 +2104,7 @@
     "id": "rail",
     "name": "Railways made of their real parts",
     "category": "world",
-    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. All drawn by code, with procedural finishes and a path-traced picture tool.",
+    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. All drawn by code, with procedural finishes and a path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-rail",
     "paths": [
@@ -2750,7 +2751,8 @@
       "crates/foreplay-tryst",
       "crates/foreplay-showcase/src/tryst.rs",
       "crates/foreplay-showcase/src/tryst_floor.rs",
-      "crates/foreplay-showcase/src/settings.rs"
+      "crates/foreplay-showcase/src/settings.rs",
+      "crates/foreplay-showcase/src/cascade/wall.rs"
     ],
     "entry": [
       "Frame",
@@ -2764,6 +2766,7 @@
     ],
     "controls": {
       "--set": "the same from the command line, for example --set falls=clumps,spray=heavy,floor=full,bright-woods=on,corner-shade=off,fine-shadows=off",
+      "FALLS_DRY": "1 leaves the water out of Fernbank's falls, to look at the rock behind it",
       "FP_TRYST": "older switch, a list of iguazu (falls=clumps), tessera (floor=full, bright-woods=on), or all",
       "P": "Fernbank's graphics settings: waterfall (Gemini's, clumps, long strands), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time"
     },

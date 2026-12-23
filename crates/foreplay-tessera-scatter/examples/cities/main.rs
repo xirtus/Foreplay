@@ -234,6 +234,26 @@ fn main() -> Res<()> {
         land::square(&mut s);
         draw_clear(&s, shader, &views, &opt)?;
     }
+    // the near version for breaking, with one leg pulled apart member by member
+    let views = [View { name: "eiffel_apart", cam: cam([-12.0, 1.7, 112.0], [42.0, 22.0, 40.0], 60.0, 0.05, 0.5, 2000.0), sun: ([40.0, 25.0, 40.0], 60.0), reach: 140.0, exposure: 0.50 }];
+    if views.iter().any(wants) {
+        let t = Instant::now();
+        let mut m = foreplay_polyamour::city_eiffel::eiffel_tower_pieces(&EiffelSpec::default())?;
+        let centre = DVec3::new(42.0, 24.0, 42.0);
+        for p in &mut m.pieces {
+            let at = DVec3::new(f64::from(p.m[0][3]), f64::from(p.m[1][3]), f64::from(p.m[2][3]));
+            if at.x > 8.0 && at.z > 8.0 && at.y < 62.0 {
+                let to = at + (at - centre) * 0.22;
+                for r in 0..3 {
+                    p.m[r][3] = to[r] as f32;
+                }
+            }
+        }
+        println!("eiffel_apart: {} pieces", m.pieces.len());
+        let mut s = load(&m, "eiffel tower taken apart", t);
+        land::square(&mut s);
+        draw_clear(&s, shader, &views, &opt)?;
+    }
     let views = [
         View { name: "bigben", cam: cam([-38.0, 1.7, 70.0], [0.0, 50.0, 0.0], 62.0, 0.0, 0.5, 900.0), sun: ([0.0, 48.0, 0.0], 60.0), reach: 150.0, exposure: 0.50 },
         View { name: "bigben_clock", cam: cam([-12.0, 44.0, 30.0], [0.0, 58.0, 6.0], 42.0, 0.0, 0.5, 400.0), sun: ([0.0, 60.0, 0.0], 18.0), reach: 60.0, exposure: 0.50 },

@@ -81,6 +81,9 @@ pub mod mat {
     /// People: living skin, clothes and scalp (`play/skin.rs`, skin.wgsl).
     /// colour = skin or dye; every other field is packed, see `play::skin`.
     pub const PERSON_SKIN: u32 = 31;
+    /// RockForge granite (`foreplay-quarry`), wet or dry. uv = bed hardness, freshness;
+    /// aux = openness; colour alpha = dryness.
+    pub const STONE: u32 = 32;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

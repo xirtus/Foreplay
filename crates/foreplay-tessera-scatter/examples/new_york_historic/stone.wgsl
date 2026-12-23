@@ -33,12 +33,14 @@
             c = mix(c, c * 0.6, smoothstep(0.0, -0.8, n0.y) * 0.4);
             o.albedo = c; o.rough = 0.50; o.f0 = 0.045;
         }
-        case 42u: {                                            // dressed limestone and marble; a: 0 pale limestone, 1 Bedford limestone with soot, 2 grey Tuckahoe marble, 3 Vermont marble
+        case 42u: {                                            // dressed limestone and marble; a: 0 pale limestone, 1 Bedford limestone with soot, 2 grey Tuckahoe marble, 3 Vermont marble, 4 marble kept clean inside, 5 the same in grey
             var c = mix(vec3f(0.62, 0.605, 0.565), vec3f(0.71, 0.695, 0.655), r);
             var soot = 0.35;
             if (s.a > 0.5) { c = mix(vec3f(0.375, 0.340, 0.285), vec3f(0.455, 0.42, 0.36), r); soot = 0.75; }
             if (s.a > 1.5) { c = mix(vec3f(0.44, 0.415, 0.365), vec3f(0.60, 0.565, 0.495), r); c = mix(c, vec3f(0.40, 0.395, 0.385), step(0.72, r2) * 0.6); soot = 0.85; }
             if (s.a > 2.5) { c = mix(vec3f(0.555, 0.560, 0.555), vec3f(0.67, 0.672, 0.665), r); c = mix(c, vec3f(0.53, 0.525, 0.52), step(0.78, r2) * 0.55); soot = 0.55; }
+            if (s.a > 3.5) { c = mix(vec3f(0.60, 0.59, 0.56), vec3f(0.72, 0.71, 0.68), r); soot = 0.0; }
+            if (s.a > 4.5) { c = mix(vec3f(0.225, 0.235, 0.245), vec3f(0.31, 0.32, 0.33), r); }
             let vein = abs(vnoise(w * vec3f(0.8, 2.4, 0.8) + r * 20.0) - 0.5);
             if (s.a > 1.5) { c *= 0.90 + 0.12 * smoothstep(0.0, 0.09, vein); }
             c *= 0.88 + 0.22 * fbm3(w * 1.5 + r * 5.0);
