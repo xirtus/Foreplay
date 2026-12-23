@@ -32,7 +32,9 @@ pub mod vehicle;
 pub(crate) mod wedge;
 pub(crate) mod chassis;
 pub(crate) mod damask_cabin;
+pub(crate) mod muscle;
 pub(crate) mod hardtop;
+pub(crate) mod spider;
 pub(crate) mod works;
 
 macro_rules! garage {
@@ -58,6 +60,7 @@ garage! {
     chenille
     canvas
     canvas_v2
+    challis
     dimity
     dimity_v2
     seersucker
@@ -85,6 +88,7 @@ garage! {
     gauze
     damask
     damask_v2
+    damask_time
     denim
     gingham
     gingham_v2
@@ -98,7 +102,10 @@ garage! {
     madras
     batik
     moleskin
+    sharkskin
+    jacquard
     cretonne
+    whipcord
 }
 
 /// One vehicle with its gear part way out: `k` = 0 stowed, 1 at work.

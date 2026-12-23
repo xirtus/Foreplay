@@ -11,6 +11,7 @@ pub fn look(f: F, trim: &Trim) -> Look {
     match f {
         F::Paint => Look { base: Vec3::from(trim.paint), metal: trim.metal, rough: 0.38, coat: 1.0, coat_rough: 0.02, flake: 0.12 * trim.metal, ..Look::default() },
         F::Second => Look { base: Vec3::from(trim.second), rough: 0.38, coat: 1.0, coat_rough: 0.02, ..Look::default() },
+        F::Third => Look { base: Vec3::from(trim.carpet), rough: 0.38, coat: 1.0, coat_rough: 0.02, ..Look::default() },
         F::Moulded => Look { bump: 0.05, bump_size: 0.0012, ..m(trim.second, 0.0, 0.62) },
         F::Cladding => Look { bump: 0.05, bump_size: 0.0012, ..m([0.072, 0.071, 0.075], 0.0, 0.62) },
         F::Under => m([0.03; 3], 0.0, 0.6),
@@ -33,6 +34,7 @@ pub fn look(f: F, trim: &Trim) -> Look {
         F::White => Look { dust: 0.15, ..m([0.62, 0.61, 0.58], 0.0, 0.7) },
         F::Rubber | F::Black => m([0.015; 3], 0.0, 0.6),
         F::Leather => Look { cover: Cover::Leather, ..m(trim.seats, 0.0, 0.45) },
+        F::Weave => Look { cover: Cover::Hopsack, ..m(trim.seats, 0.0, 0.95) },
         F::Carpet => Look { cover: Cover::Carpet, ..m(trim.carpet.map(|c| (c * 1.6).min(0.9)), 0.0, 1.0) },
         F::Wood => Look { coat: 1.0, coat_rough: 0.05, ..m([0.28, 0.11, 0.03], 0.0, 0.4) },
         F::Cloth => Look { cover: Cover::Canvas, ..m([0.03, 0.03, 0.032], 0.0, 0.95) },
@@ -43,6 +45,10 @@ pub fn look(f: F, trim: &Trim) -> Look {
         F::Fascia => Look { bump: 0.05, bump_size: 0.0007, ..m(trim.seats, 0.0, 0.52) },
         F::FasciaDark => Look { bump: 0.05, bump_size: 0.0007, ..m(trim.carpet.map(|c| c * 0.55), 0.0, 0.50) },
         F::Titanium => m([0.46, 0.40, 0.34], 1.0, 0.28),
+        F::GlowBlue => Look { glow: Vec3::new(0.45, 1.6, 4.2), ..m([0.10, 0.20, 0.30], 0.0, 0.3) },
+        F::GlowAmber => Look { glow: Vec3::new(3.4, 1.15, 0.10), ..m([0.30, 0.12, 0.02], 0.0, 0.3) },
+        F::GlowRed => Look { glow: Vec3::new(3.2, 0.10, 0.06), ..m([0.30, 0.02, 0.02], 0.0, 0.3) },
+        F::GlowGreen => Look { glow: Vec3::new(0.25, 2.6, 0.55), ..m([0.03, 0.25, 0.06], 0.0, 0.3) },
     }
 }
 

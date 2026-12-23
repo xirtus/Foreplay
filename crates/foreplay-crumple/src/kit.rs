@@ -13,6 +13,8 @@ pub enum Finish {
     Paint,
     /// The car's second colour.
     Second,
+    /// A third paint, in the colour the trim gives its carpet: for what has no carpet.
+    Third,
     /// Grained plastic, bare, in the car's second colour.
     Moulded,
     /// The same in the dark grey of sills and arches.
@@ -63,16 +65,24 @@ pub enum Finish {
     Gold,
     /// Bare exhaust metal, tanned by the heat.
     Titanium,
+    /// Woven cloth in the colour of the seats.
+    Weave,
     /// Moulded trim in the colour of the seats: dash, door casings, steering column.
     Fascia,
     /// The darker moulding that goes with it.
     FasciaDark,
+    /// Lit tubes, figures and lamps that shine by themselves, by colour.
+    GlowBlue,
+    GlowAmber,
+    GlowRed,
+    GlowGreen,
 }
 
 impl Finish {
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 45] = [
         Self::Paint,
         Self::Second,
+        Self::Third,
         Self::Moulded,
         Self::Cladding,
         Self::Under,
@@ -108,8 +118,13 @@ impl Finish {
         Self::Carbon,
         Self::Gold,
         Self::Titanium,
+        Self::Weave,
         Self::Fascia,
         Self::FasciaDark,
+        Self::GlowBlue,
+        Self::GlowAmber,
+        Self::GlowRed,
+        Self::GlowGreen,
     ];
 }
 
@@ -388,6 +403,19 @@ impl Bench {
     /// Part of a solid lump that others can run into.
     pub fn lump(&mut self, name: &str, mesh: Mesh, finish: Finish, mass: f32, of: &str) {
         self.add(name, mesh, finish, 0.0, mass, |l| Role::Lump(sided(of, l), true));
+    }
+
+    /// How many parts there are so far.
+    pub(crate) fn count(&self) -> usize {
+        self.parts.len()
+    }
+
+    /// Move every part made since there were `from` of them.
+    pub(crate) fn shift(&mut self, from: usize, f: impl Fn(Vec3) -> Vec3) {
+        for p in &mut self.parts[from..] {
+            p.mesh = std::mem::take(&mut p.mesh).map(&f);
+            p.cage = p.cage.take().map(|m| m.map(&f));
+        }
     }
 
     /// Part of a lump that never touches anything itself.

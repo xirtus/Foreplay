@@ -33,6 +33,9 @@ use std::sync::Arc;
 
 pub const DT: f32 = 1.0 / 120.0;
 
+/// Lens in a railway carriage, degrees from top to bottom.
+const ROOM_FOV: f32 = 86.0;
+
 /// Named spawn points: `plaza` (town plaza), `surf_beach`, `harbor`,
 /// `lookout`, `falls` (plunge-pool shore), `lake`, `cave` (before its mouth).
 pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake", "cave"];
@@ -48,7 +51,8 @@ pub const RAIL_SPAWNS: [&str; 5] = ["station", "train", "dining", "sleeping", "f
 /// the big park's run).
 pub const ACTIVITY_SPAWNS: [&str; 5] = ["car", "skydive", "surf", "skate", "skatepark"];
 /// Driving showcases: `props_smash` (a gauntlet of street props ahead of a
-/// car), `parts` and `parts_crash` (the same two with the cars made of all their parts), `explode` (a car with a burning engine beside the crash lineup),
+/// car), `parts` and `parts_crash` (the same two with the cars made of all their parts),
+/// `parts_clash` (one turns across in front of another at speed, seen from the roadside), `explode` (a car with a burning engine beside the crash lineup),
 /// `beach` (an off-roader on the dry sand above the surf beach, facing the sea),
 /// `ford` (an off-roader on the track down to the river ford), `crawl` (an
 /// off-roader at the foot of the rock-crawl trail under the escarpment),
@@ -502,7 +506,7 @@ impl IslandGame {
         // `parts:denim,tweed` and `parts_crash:..` name the cars
         let (spawn, names) = spawn.split_once(':').unwrap_or((spawn, ""));
         let base = match spawn {
-            "car" | "lineup" | "crash" | "parts" | "parts_crash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
+            "car" | "lineup" | "crash" | "parts" | "parts_crash" | "parts_clash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
             "skydive" => "lookout",
             "surf" => "surf_beach",
             "skate" | "skatepark" => "plaza",
@@ -628,6 +632,13 @@ impl IslandGame {
             "crash" | "parts_crash" => {
                 if let Some(p) = garage.crash_course(lay, &world) {
                     avatar.place(p, 0.0);
+                }
+            }
+            // two cars about to touch at speed, seen from the roadside
+            "parts_clash" => {
+                if let Some((p, face)) = garage.clash_course(lay, &world, 100.0) {
+                    yaw = face.x.atan2(-face.z);
+                    avatar.place(p, to_anim_yaw(yaw));
                 }
             }
             // 220 m above the escarpment lookout, falling: press G for the wingsuit
@@ -998,6 +1009,7 @@ impl IslandGame {
         }
         let ro = self.react.step(&mut self.garage, &mut self.causal, &world, self.driving, self.anim.pos);
         self.shake = (self.shake + ro.shake).min(1.0);
+        self.garage.hold(ro.stop);
         if ro.player_damage > 0.0 && self.driving.is_none() {
             self.combat.damage_player(ro.player_damage);
         }
@@ -1663,7 +1675,8 @@ impl Game for IslandGame {
                 }
                 (ViewMode::First, None) => {
                     let e = self.hero.head_pos() + look * 0.1;
-                    (e, e + look, 74.0)
+                    // a carriage is narrow: a wider lens, bent so that its sides are not stretched
+                    (e, e + look, if self.in_train() { ROOM_FOV } else { 74.0 })
                 }
                 (ViewMode::Third, None) => {
                     self.chase = None;
@@ -1767,6 +1780,9 @@ impl Game for IslandGame {
         let (hud, rects) = self.hud(t);
         let mut frame = PlayFrame { view, draws, hud, rects, textured, trample: crate::grassfield::trample_spheres(self.driving.is_none().then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))), env: Default::default(), ground_stamps: Vec::new(), veins: self.hero.veins() };
         super::weather_fx::Alive::frame(self, &mut frame, dt, t);
+        if self.in_train() && self.view_mode == ViewMode::First {
+            frame.env.bend = 0.35 * ((self.fov - 74.0) / (ROOM_FOV - 74.0)).clamp(0.0, 1.0);
+        }
         // muzzle flashes light the scene for a frame or two
         for (slot, l) in frame.env.point_lights.iter_mut().zip(self.combat.fx.lights()) {
             *slot = l;

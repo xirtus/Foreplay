@@ -157,9 +157,9 @@ impl TravelerPose {
         if self.andreas {
             TravelerLook::Andreas
         } else if self.athletic {
-            TravelerLook::Athletic
+            TravelerLook::Dorian
         } else {
-            TravelerLook::Casual
+            TravelerLook::Alma
         }
     }
 
@@ -1199,7 +1199,7 @@ impl Client {
 
     pub(super) fn set_look(&mut self, traveler: TravelerLook) {
         self.pose.andreas = traveler == TravelerLook::Andreas;
-        self.pose.athletic = traveler != TravelerLook::Casual;
+        self.pose.athletic = traveler != TravelerLook::Alma;
     }
 
     fn act(&mut self, action: Action) -> Result<String, String> {
