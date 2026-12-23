@@ -89,6 +89,9 @@ fn within(loops: &[Vec<DVec2>], p: DVec2) -> bool {
     }).count() % 2 == 1
 }
 
+/// `edge` of the corners of letters: they must stay readable however few triangles they get.
+pub const READ: f32 = 0.9;
+
 /// Flat letters in the XY plane facing +Z, `thick` deep, centred on x = 0 with their feet on y = 0.
 #[must_use]
 pub fn cut(text: &str, tall: f64, thick: f64) -> PieceMesh {
@@ -115,6 +118,7 @@ pub fn cut(text: &str, tall: f64, thick: f64) -> PieceMesh {
             }
         }
     }
+    m.vertices.iter_mut().for_each(|v| v.edge = READ);
     m
 }
 

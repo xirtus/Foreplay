@@ -52,6 +52,21 @@ pub(crate) fn tiles(m: &mut BuildingModel, lo: DVec3, hi: DVec3, most: DVec3, st
     }
 }
 
+/// A hollow block of plates `t` thick: top and four sides, open below.
+pub(crate) fn shell_box(m: &mut BuildingModel, lo: DVec3, hi: DVec3, t: f64, stuff: Stuff) {
+    let most = v3(2.6, 1.6, 2.6);
+    tiles(m, v3(lo.x, hi.y - t.min((hi.y - lo.y) * 0.4), lo.z), hi, most, stuff);
+    let y = hi.y - t.min((hi.y - lo.y) * 0.4);
+    for (a, b) in [
+        (v3(lo.x, lo.y, hi.z - t), v3(hi.x, y, hi.z)),
+        (v3(lo.x, lo.y, lo.z), v3(hi.x, y, lo.z + t)),
+        (v3(lo.x, lo.y, lo.z + t), v3(lo.x + t, y, hi.z - t)),
+        (v3(hi.x - t, lo.y, lo.z + t), v3(hi.x, y, hi.z - t)),
+    ] {
+        tiles(m, a, b, most, stuff);
+    }
+}
+
 /// Bends or moves every point of a mesh; normals follow the turn `t`.
 pub(crate) fn moved(mut m: PieceMesh, t: DMat3, at: DVec3) -> PieceMesh {
     for v in &mut m.vertices {

@@ -361,16 +361,18 @@ pub fn empire(s: &EmpireSpec) -> Result<(BuildingModel, EmpireFacts), SkylineErr
             for k in 0..count {
                 let u = -(w - 0.8) + pitch * (k as f64 + 0.5);
                 let (g0, g1) = (u - pitch * 0.32, u + pitch * 0.32);
-                panes.flat(
-                    &[
-                        on(g0, y0 + 0.9, 0.02),
-                        on(g1, y0 + 0.9, 0.02),
-                        on(g1, y0 + stage - 0.7, 0.02),
-                        on(g0, y0 + stage - 0.7, 0.02),
-                    ],
-                    d,
-                    0.0,
-                );
+                // a pane 20 mm thick
+                let mut q = vec![
+                    on(g0, y0 + 0.9, 0.02),
+                    on(g1, y0 + 0.9, 0.02),
+                    on(g1, y0 + 0.9, 0.0),
+                    on(g0, y0 + 0.9, 0.0),
+                ];
+                let up = DVec3::Y * (stage - 1.6);
+                if (q[1] - q[0]).cross(q[2] - q[1]).dot(up) < 0.0 {
+                    q.reverse();
+                }
+                panes.prism(&q, up);
             }
             for k in 0..=count {
                 let u = -(w - 0.8) + pitch * k as f64;

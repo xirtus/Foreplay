@@ -65,6 +65,7 @@ pub mod kinematics;
 pub mod landmarks;
 pub mod pose;
 pub mod rigged;
+pub mod skinning;
 pub mod soa;
 mod skeleton;
 mod skin;

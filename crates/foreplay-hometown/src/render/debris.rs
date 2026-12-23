@@ -204,7 +204,7 @@ impl Debris {
                         self.sparks(p.center, 5, [9.0, 3.0, 0.5]);
                     }
                 }
-                Event::Impact { at, material, force } => {
+                Event::Impact { at, material, force, .. } => {
                     let (c, dusty) = powder(material);
                     let hard = (force / 30_000.0).min(1.0);
                     if self.rnd() < (0.1 + hard) * (0.15 + dusty) {

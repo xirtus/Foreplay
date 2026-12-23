@@ -5,6 +5,7 @@ members = [
     "crates/foreplay-colossus",
     "crates/foreplay-flame",
     "crates/foreplay-veil",
+    "crates/foreplay-tableau",
     "crates/foreplay-ir",
     "crates/foreplay-assets",
     "crates/foreplay-core",
@@ -83,8 +84,8 @@ bevy_reflect = { version = "0.20.1", default-features = false, features = ["std"
 bevy_math = { version = "0.20.1", default-features = false, features = ["std", "alloc"] }
 
 # Our standalone engines (pin the same tag/rev everywhere; bump together, see issue #6)
-# neptune main 33c80a9 = v0.4.2 (ray-traced ocean) + Monahan whitecaps (PR 2); move to a tag once one exists
-neptune = { git = "https://github.com/xirtus/neptune", rev = "33c80a93", default-features = false }
+# neptune main 4f86433 = v0.4.2 (ray-traced ocean) + Monahan whitecaps (PR 2), spilling foam (PR 6), clear nappe (PR 7); move to a tag once one exists
+neptune = { git = "https://github.com/xirtus/neptune", rev = "4f86433e", default-features = false }
 oxide-mst = { git = "https://github.com/xirtus/oxide", tag = "v0.1.0" }
 
 # Serialization & Errors
