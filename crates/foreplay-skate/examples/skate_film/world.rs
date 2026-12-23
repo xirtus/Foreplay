@@ -13,13 +13,24 @@ use foreplay_skate::SkateMesh;
 use foreplay_skate::park::{ObstacleKind, Park};
 use matsynth::solid::{At, Matter, look};
 
-pub const THREADS: usize = 4;
+/// Every core, or as many as `FILM_CORES` says.
+pub fn threads() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        std::env::var("FILM_CORES")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .or_else(|| std::thread::available_parallelism().ok().map(usize::from))
+            .unwrap_or(4)
+            .max(1)
+    })
+}
 
 /// Runs `f` over `0..n` on every core.
 pub fn spread<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut out: Vec<(usize, T)> = std::thread::scope(|s| {
-        let work: Vec<_> = (0..THREADS)
+        let work: Vec<_> = (0..threads())
             .map(|_| {
                 s.spawn(|| {
                     let mut mine = Vec::new();
