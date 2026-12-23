@@ -128,6 +128,9 @@ pub enum What {
     Graduated,
     /// Gave up on finding work here.
     LeftTown,
+    MovedHouse,
+    MovedAway,
+    MovedHere,
     Quit,
     /// Rents a studio for an idea.
     TookStudio,
@@ -232,7 +235,7 @@ pub enum What {
 }
 
 impl What {
-    pub const ALL: [Self; 169] = {
+    pub const ALL: [Self; 172] = {
         use What::*;
         [
             Nothing,
@@ -337,6 +340,9 @@ impl What {
             CameToStudy,
             Graduated,
             LeftTown,
+            MovedHouse,
+            MovedAway,
+            MovedHere,
             Quit,
             TookStudio,
             Finished,
@@ -548,7 +554,8 @@ impl What {
             | Starved | StoleLetGo | DroveOff => 2.0,
             FirstKiss | Inherited | GrewUp | Expecting | MadeUp | Argued | StoodUp => 2.0,
             FellInLove | TurnedDown | Dating | MovedIn | Buried => 3.0,
-            RentRaised | BoughtToLet | CameToStudy | Graduated | LeftTown | Quit | NotYet => 2.0,
+            RentRaised | BoughtToLet | CameToStudy | Graduated | LeftTown | MovedHouse
+            | MovedAway | MovedHere | Quit | NotYet => 2.0,
             TookStudio | GaveUp => 3.0,
             Promised | Invited | NoCompany => 0.5,
             CameAlong | Joined | LeftCircle => 1.0,
@@ -643,6 +650,14 @@ impl Events {
 
     pub fn is_empty(&self) -> bool {
         self.next <= 1
+    }
+
+    /// After reading a book back: the last ones may have been forgotten.
+    pub(crate) fn next_is(&mut self, next: EventId) {
+        if self.ids.is_empty() && next as usize != self.list.len() {
+            self.ids = (0..self.list.len() as EventId).collect();
+        }
+        self.next = next;
     }
 
     /// How many are still known.

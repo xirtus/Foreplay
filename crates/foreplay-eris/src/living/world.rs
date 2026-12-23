@@ -3,6 +3,7 @@
 use crate::brain::{Brain, End};
 use crate::inner::Habits;
 use crate::living::circles::{Circle, Mayor, Race, Values};
+use crate::living::city::{Household, View};
 use crate::living::danger;
 use crate::living::estate::Estate;
 use crate::living::land::{Land, PlaceId, PlaceKind};
@@ -19,6 +20,7 @@ use crate::living::street::Street;
 use crate::living::stuff::{Pile, Spot};
 use crate::living::ways::{Part, Party};
 use bevy_math::Vec2;
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 use std::sync::Arc;
@@ -34,7 +36,7 @@ pub enum Purse {
 }
 
 /// What a game may tune.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Rules {
     /// Game seconds that pass in one second of real movement. 1 is real life; a
     /// game with a one-hour day uses 24, so a walk takes a fitting part of the day.
@@ -58,7 +60,7 @@ impl Default for Rules {
 }
 
 /// Counters for tests and tuning.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Tally {
     pub decisions: u64,
     pub meals: u64,
@@ -94,7 +96,7 @@ pub struct World {
     pub asked: Option<Asked>,
     /// For each place, the building and who owns it.
     pub estates: Vec<Option<Estate>>,
-    seed: u64,
+    pub(crate) seed: u64,
     pub carcasses: Vec<Carcass>,
     /// What the streets have seen lately, by road.
     pub streets: BTreeMap<u32, danger::Street>,
@@ -102,6 +104,9 @@ pub struct World {
     pub(crate) lurking: Vec<Id>,
     /// Who has been walking whom home, and since when.
     pub(crate) escorts: BTreeMap<(Id, Id), Time>,
+    /// The other quarters, when this is one of a city, and who leaves for them.
+    pub city: Option<View>,
+    pub(crate) leaving: Vec<Household>,
     /// What lies on the ground, by where.
     pub lying: BTreeMap<Spot, Vec<Pile>>,
     pub book: Chronicle,
@@ -117,8 +122,8 @@ pub struct World {
     /// Animals alive, by town and kind.
     pub(crate) wild: Vec<[u32; Species::ALL.len()]>,
     pub(crate) rng: Rng,
-    alarms: BinaryHeap<Reverse<(Time, u32, Id)>>,
-    next_hour: Time,
+    pub(crate) alarms: BinaryHeap<Reverse<(Time, u32, Id)>>,
+    pub(crate) next_hour: Time,
     /// Part of a second not yet lived through.
     rest: f32,
 }
@@ -215,6 +220,8 @@ impl World {
             streets: BTreeMap::new(),
             lurking: Vec::new(),
             escorts: BTreeMap::new(),
+            city: None,
+            leaving: Vec::new(),
             lying: BTreeMap::new(),
             book: Chronicle::default(),
             town_cash: vec![6_000_000; towns],
@@ -310,10 +317,14 @@ impl World {
                 }
             }
         }
+        let worth = self.land.towns[town as usize].worth;
         for i in 0..people {
             let id = self.person(town, Some(homes[i % homes.len()]));
             let p = self.who_mut(id);
-            p.money = p.money.max(2_000);
+            // Where homes are dear live those who can pay for them.
+            let had = p.money;
+            p.money = ((had as f32 * worth * worth) as i64).max(2_000);
+            self.outside -= self.who(id).money - had;
         }
         // Most posts start filled, by whoever fits best. The rest must look for work.
         let first = self.beings.len() - people;
@@ -465,7 +476,7 @@ impl World {
         id
     }
 
-    fn being(&mut self, name: String, soul: Soul, town: u16, at: PlaceId) -> Id {
+    pub(crate) fn being(&mut self, name: String, soul: Soul, town: u16, at: PlaceId) -> Id {
         let id = self.beings.len() as Id;
         let r = &mut self.rng;
         self.beings.push(Being {
