@@ -222,6 +222,8 @@ pub struct Layout {
     pub crawl_rocks: Vec<CrawlRock>,
     /// Where the cave opens in the hillside (`cave.rs`).
     pub cave: crate::cave::Site,
+    /// Bike trails of the TerrainForge land, on the ground (`wild.rs`); empty on Fernbank Island.
+    pub trails: Vec<Vec<Vec3>>,
 }
 
 /// A shallow river crossing: one reach where the bed rises to a gravel bar
@@ -316,13 +318,13 @@ pub fn coast_s(x: f32, z: f32) -> f32 {
 }
 
 /// Escarpment centre line (z of the cliff) at a given x.
-fn cliff_z(x: f32) -> f32 {
+pub(crate) fn cliff_z(x: f32) -> f32 {
     -20.0 + 25.0 * (x * 0.006 + 0.5).sin() + fbm(Vec2::new(x * 0.004, 3.0), 3, 5) * 10.0
 }
 
 /// Half width of the escarpment band: a sheer cliff in the middle, a long
 /// slope in the east (switchbacks) and a gentle ramp in the west.
-fn cliff_halfwidth(x: f32) -> f32 {
+pub(crate) fn cliff_halfwidth(x: f32) -> f32 {
     3.5 + 46.0 * smoothstep(250.0, 370.0, x) + 30.0 * smoothstep(-330.0, -460.0, x)
 }
 
@@ -512,6 +514,7 @@ impl Layout {
             crawl_trail: Vec::new(),
             crawl_rocks: Vec::new(),
             cave: crate::cave::SITE,
+            trails: Vec::new(),
         };
         lay.carve_lake_falls_river();
         lay.build_town();
@@ -1614,7 +1617,7 @@ impl Layout {
         }
     }
 
-    fn paint_forest(&mut self) {
+    pub(crate) fn paint_forest(&mut self) {
         let lc = Vec2::new(self.lake_center.x, self.lake_center.z);
         let nx = self.masks.nx;
         for j in 0..self.masks.nz {

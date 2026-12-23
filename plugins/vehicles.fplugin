@@ -2,7 +2,7 @@
   "id": "vehicles",
   "name": "Cars (crush, damage, xtricky surfaces)",
   "category": "gameplay",
-  "summary": "Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris. Five are made of all their real parts (`crumple`) and fold, tear and shed them in real time; 13 more models in the showcase garage.",
+  "summary": "Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris. Seven are made of all their real parts (`crumple`) and fold, tear and shed them in real time; 13 more models in the showcase garage.",
   "status": "shipping",
   "crate": "foreplay-gameplay",
   "paths": [
@@ -40,5 +40,5 @@
   "license": "MPL-2.0",
   "docs": [],
   "repo": "",
-  "notes": "The five cars park on the coast road near the harbour once worked out (kept in the cache folder afterwards). `--spawn parts` lines them up, `--spawn parts_crash` sets up a ram. Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
+  "notes": "The seven cars park on the coast road near the harbour once worked out (kept in the cache folder afterwards). `--spawn parts` lines them up, `--spawn parts_crash` sets up a ram. Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
 }

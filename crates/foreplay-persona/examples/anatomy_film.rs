@@ -1198,8 +1198,8 @@ fn raster(it: &Item, id: u16, q: &[Vec3], g: &mut [Sample], w: usize, y0: usize,
     // Where neighbours touch, the outer layer wins; skin veins ride on the fat.
     let bias = match it.look {
         Look::Part(Tissue::Vein) if it.key == 2.0 => -0.0045,
-        // The shorts cover the veins for as long as they are there.
-        Look::Cloth(..) if it.key == 1.0 => -0.0075,
+        // The shorts cover the veins, but stay under the clothes.
+        Look::Cloth(..) if it.key == 1.0 && depth > 0.6 => -0.0075,
         Look::Part(Tissue::Muscle | Tissue::Fascia) if it.key == 4.0 => 0.0025,
         Look::Part(Tissue::Artery | Tissue::Vein | Tissue::Nerve) if depth < 4.0 => 0.004,
         // Thin sheets and straps lie over the bone they are fixed to.

@@ -10,13 +10,15 @@ not because somebody drew a dented version.
 | Corduroy | short-bed four-wheel-drive pickup, early eighties, ladder frame, two solid axles | about 220 | 2.2 t |
 | Taffeta | low red two-seater, late seventies, tube frame, engine behind the seats, lift-out roof | about 230 | 1.2 t |
 | Poplin | big front-wheel-drive saloon, about 2000, welded shell, plastic bumper covers over steel beams | about 235 | 1.55 t |
+| Calico | small bus of the early sixties, split windscreen, flat four in the tail, three rows of benches | about 240 | 1.15 t |
+| Twill | wedge-nosed people carrier, late eighties, engine under the front seats, sliding door, armchairs | about 250 | 1.4 t |
 
 They are our own designs in the manner of their time. No badges, no names, no maker's drawings.
 
 ## How a car is made
 
 A car is a Rust file (`roadster.rs`, `brocade.rs`, `corduroy.rs`, `taffeta.rs`,
-`poplin.rs`). It draws a skin from a table of
+`poplin.rs`, `calico.rs`, `twill.rs`). It draws a skin from a table of
 rows, cuts the shut lines, folds the edges, and puts everything else inside. A `kit::Bench` keeps
 each part with its finish, its sheet thickness, its weight and its role in a crash:
 
