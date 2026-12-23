@@ -133,6 +133,7 @@ pub mod skyline_chrysler;
 pub mod skyline_empire;
 pub mod skyline_guggenheim;
 pub mod skyline_kit;
+pub mod skyline_rockefeller;
 pub mod skyline_seagram;
 pub mod skyline_sfmoma;
 pub mod skyline_transamerica;
