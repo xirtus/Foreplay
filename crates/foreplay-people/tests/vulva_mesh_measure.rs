@@ -53,12 +53,13 @@ fn built_from(person: &mut Person) -> Built {
     let off = person.mesh(&skin);
     person.real_genitalia = true;
     let base = off.positions.len();
-    // The appended block is now two stacked pieces: the dense skin-bed patch
-    // (only drawn with real_genitalia) first, then the 121x161 pelvic layer.
-    // This audit suite measures the layer, so skip the bed block.
+    // The appended blocks are: dense skin-bed, perineum bed, render-only
+    // boundary-clip vertices, then the 121x161 pelvic layer. The layer is
+    // still the tail block (`pelvic.vertex_count()` vertices).
     let bed_n = person.skin_bed.as_ref().map_or(0, |b| b.vertex_count());
     let pbed_n = person.perineum_bed.as_ref().map_or(0, |b| b.vertex_count());
-    let layer_base = base + bed_n + pbed_n;
+    let _ = (base, bed_n, pbed_n);
+    let layer_base = on.positions.len() - person.pelvic.vertex_count();
     let layer_pos = on.positions[layer_base..].to_vec();
     let layer_tri = on
         .indices

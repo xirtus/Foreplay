@@ -16,7 +16,7 @@ use crate::life::{Hormones, Life};
 use crate::measured;
 use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
-use crate::pelvic::{PelvicAnatomy, PelvicState};
+use crate::pelvic::{OcclusionClip, PelvicAnatomy, PelvicState};
 use crate::perineum_bed::PerineumBed;
 use crate::skin_bed::SkinBed;
 use crate::resting::RestingFace;
@@ -1271,27 +1271,40 @@ impl Person {
             }
         }
         // Duplicate-surface fix: across the pelvic layer's height-field
-        // footprint the layer is the only surface that may draw. Hide whole
-        // anterior-bed triangles and (where the bed has not already replaced
-        // them) coarse body triangles whose entire xy projection is under
-        // the sheet and inside its front-side depth window.
-        // `occluded_triangles` only accepts wholly covered triangles, so no
-        // hole can open where the layer has no coverage; the sheet's
-        // introitus cells are not coverage, and `aperture_triangles` above
-        // keeps that cut open. No geometry or topology is changed.
+        // footprint the layer is the only surface that may draw. Whole
+        // anterior-bed / coarse-body triangles under the sheet are hidden by
+        // the mask; triangles straddling the footprint boundary are clipped
+        // exactly at the sheet boundary (see `occlusion_mask`) so the covered
+        // part disappears without opening a hole where the sheet has no
+        // coverage. Clipped remainders are emitted as render-only barycentric
+        // sub-triangles further down; the sheet's introitus cells are not
+        // coverage, and `aperture_triangles` above keeps that cut open.
         let mut layer_bed_occluded: Vec<u32> = Vec::new();
+        let mut base_clips: Vec<OcclusionClip> = Vec::new();
+        let mut bed_clips: Vec<OcclusionClip> = Vec::new();
         if self.real_genitalia {
             let rest = self.rest_skin();
-            for t in self.pelvic.occluded_triangles(&rest, tris) {
+            let base_mask = self.pelvic.occlusion_mask(&rest, tris);
+            for t in base_mask.hidden {
                 if let Some(h) = hidden.get_mut(t as usize) {
                     *h = true;
                 }
             }
+            base_clips = base_mask
+                .clips
+                .into_iter()
+                .filter(|c| !hidden[c.triangle as usize])
+                .collect();
             if let Some(b) = bed {
-                layer_bed_occluded =
-                    self.pelvic.occluded_triangles(&b.rest_positions, &b.triangles);
+                let bed_mask = self.pelvic.occlusion_mask(&b.rest_positions, &b.triangles);
+                layer_bed_occluded = bed_mask.hidden;
+                bed_clips = bed_mask.clips;
             }
         }
+        let clipped_base: std::collections::HashSet<u32> =
+            base_clips.iter().map(|c| c.triangle).collect();
+        let clipped_bed: std::collections::HashSet<u32> =
+            bed_clips.iter().map(|c| c.triangle).collect();
         // Smooth welded normals from the *visible* body triangles only (the
         // hidden bed block would otherwise keep its coarse normal on the
         // boundary ring).
@@ -1320,7 +1333,7 @@ impl Person {
             // The patch's own smooth normals …
             let mut bn = vec![[0.0f32; 3]; bp.len()];
             for (ti, t) in b.triangles.iter().enumerate() {
-                if bh[ti] {
+                if bh[ti] || clipped_bed.contains(&(ti as u32)) {
                     continue;
                 }
                 let f = face_normal(bp[t[0] as usize], bp[t[1] as usize], bp[t[2] as usize]);
@@ -1333,7 +1346,7 @@ impl Person {
             // … plus their faces on the seam hosts, so the untessellated
             // boundary body vertices get the same welded smooth normal.
             for (ti, t) in b.triangles.iter().enumerate() {
-                if bh[ti] {
+                if bh[ti] || clipped_bed.contains(&(ti as u32)) {
                     continue;
                 }
                 let f = face_normal(bp[t[0] as usize], bp[t[1] as usize], bp[t[2] as usize]);
@@ -1404,7 +1417,7 @@ impl Person {
                 ];
                 k.sort_unstable();
                 match tri_lookup.get(&k) {
-                    Some(&i) => !hidden[i as usize],
+                    Some(&i) => !hidden[i as usize] && !clipped_base.contains(&i),
                     None => true,
                 }
             })
@@ -1454,7 +1467,7 @@ impl Person {
                 m.source.push(a as u32);
             }
             for (ti, t) in b.triangles.iter().enumerate() {
-                if bh[ti] {
+                if bh[ti] || clipped_bed.contains(&(ti as u32)) {
                     continue;
                 }
                 m.indices.extend(t.iter().map(|&i| i + first));
@@ -1482,6 +1495,104 @@ impl Person {
             }
             for t in b.triangles.iter() {
                 m.indices.extend(t.iter().map(|&i| i + first));
+            }
+        }
+        // Render-only boundary clips: the footprint-straddling coarse-body
+        // and anterior-bed triangles were split exactly at the sheet boundary
+        // in `occlusion_mask`. The original triangle is no longer drawn; its
+        // uncovered remainder is emitted here with new barycentric vertices
+        // (position/normal/uv/colour interpolated on the original triangle).
+        // `skin`, the bones, weights and the layer data are unchanged.
+        for c in &base_clips {
+            let t = tris[c.triangle as usize];
+            let (i0, i1, i2) = (t[0] as usize, t[1] as usize, t[2] as usize);
+            for part in &c.parts {
+                let mut idx = [0u32; 3];
+                for (k, w) in part.iter().enumerate() {
+                    let mut p = [0.0f32; 3];
+                    let mut n = [0.0f32; 3];
+                    let mut uv = [0.0f32; 2];
+                    let mut col = [0.0f32; 3];
+                    for d in 0..3 {
+                        p[d] = w[0] * skin[i0][d] + w[1] * skin[i1][d] + w[2] * skin[i2][d];
+                        n[d] = w[0] * wn[i0][d] + w[1] * wn[i1][d] + w[2] * wn[i2][d];
+                        col[d] = w[0] * colors[i0][d] + w[1] * colors[i1][d] + w[2] * colors[i2][d];
+                    }
+                    for d in 0..2 {
+                        uv[d] = w[0] * self.seam.uv_of[i0][d]
+                            + w[1] * self.seam.uv_of[i1][d]
+                            + w[2] * self.seam.uv_of[i2][d];
+                    }
+                    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-20);
+                    let src = if w[0] >= w[1] && w[0] >= w[2] {
+                        t[0]
+                    } else if w[1] >= w[2] {
+                        t[1]
+                    } else {
+                        t[2]
+                    };
+                    idx[k] = m.positions.len() as u32;
+                    m.positions.push(p);
+                    m.normals.push([n[0] / l, n[1] / l, n[2] / l]);
+                    m.uvs.push(uv);
+                    m.colors.push(col);
+                    m.source.push(src);
+                }
+                m.indices.extend_from_slice(&idx);
+            }
+        }
+        if let (Some(b), Some((bp, bn, bh))) = (bed, bed_placed.as_ref()) {
+            for c in &bed_clips {
+                if bh[c.triangle as usize] {
+                    continue;
+                }
+                let t = b.triangles[c.triangle as usize];
+                for part in &c.parts {
+                    let mut idx = [0u32; 3];
+                    for (k, w) in part.iter().enumerate() {
+                        let mut p = [0.0f32; 3];
+                        let mut n = [0.0f32; 3];
+                        let mut uv = [0.0f32; 2];
+                        let mut col = [0.0f32; 3];
+                        for j in 0..3 {
+                            let vi = t[j] as usize;
+                            let a = b.anchor_vertex(vi) as usize;
+                            let nv = if b.is_boundary(vi) {
+                                wn[a]
+                            } else {
+                                let l = (bn[vi][0] * bn[vi][0]
+                                    + bn[vi][1] * bn[vi][1]
+                                    + bn[vi][2] * bn[vi][2])
+                                    .sqrt()
+                                    .max(1e-20);
+                                [bn[vi][0] / l, bn[vi][1] / l, bn[vi][2] / l]
+                            };
+                            for d in 0..3 {
+                                p[d] += w[j] * bp[vi][d];
+                                n[d] += w[j] * nv[d];
+                                col[d] += w[j] * colors[a][d];
+                            }
+                            for d in 0..2 {
+                                uv[d] += w[j] * self.seam.uv_of[a][d];
+                            }
+                        }
+                        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-20);
+                        let src = if w[0] >= w[1] && w[0] >= w[2] {
+                            b.anchor_vertex(t[0] as usize)
+                        } else if w[1] >= w[2] {
+                            b.anchor_vertex(t[1] as usize)
+                        } else {
+                            b.anchor_vertex(t[2] as usize)
+                        };
+                        idx[k] = m.positions.len() as u32;
+                        m.positions.push(p);
+                        m.normals.push([n[0] / l, n[1] / l, n[2] / l]);
+                        m.uvs.push(uv);
+                        m.colors.push(col);
+                        m.source.push(src);
+                    }
+                    m.indices.extend_from_slice(&idx);
+                }
             }
         }
         if self.real_genitalia {
