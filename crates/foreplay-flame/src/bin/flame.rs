@@ -81,8 +81,76 @@ struct Scene {
     blast: Option<(f32, Blast)>,
     breath: Option<Breath>,
     fire: Vec<Source>,
-    /// Falling pieces: place, speed, dust in a kilogram a second.
-    falling: Vec<(Vec3, Vec3, f32)>,
+    tower: Option<Tower>,
+}
+
+/// A stand-in for a tower that is brought down: a block that goes into its own dust. The real thing
+/// is `foreplay-hometown`'s business; this only shows what the dust does.
+struct Tower {
+    half: Vec3,
+    fallen: f32,
+    speed: f32,
+    dice: u32,
+}
+
+impl Tower {
+    fn dice(&mut self) -> f32 {
+        self.dice = self.dice.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (self.dice >> 8) as f32 / 16_777_216.0
+    }
+
+    /// A place on the outline, `k` = 0..1 around, and the way out of it.
+    fn edge(&self, k: f32) -> (Vec3, Vec3) {
+        let (x, z) = (self.half.x, self.half.z);
+        let long = k * 4.0 * (x + z);
+        match long {
+            l if l < 2.0 * x => (Vec3::new(l - x, 0.0, z), Vec3::Z),
+            l if l < 2.0 * (x + z) => (Vec3::new(x, 0.0, z - (l - 2.0 * x)), Vec3::X),
+            l if l < 2.0 * (2.0 * x + z) => (Vec3::new(x - (l - 2.0 * (x + z)), 0.0, -z), Vec3::NEG_Z),
+            l => (Vec3::new(-x, 0.0, l - 2.0 * (2.0 * x + z) - z), Vec3::NEG_X),
+        }
+    }
+
+    fn step(&mut self, t: f32, dt: f32, puffs: &mut Vec<Puff>) {
+        let tall = self.half.y * 2.0;
+        // charges on three floors, from the middle outwards
+        for (floor, at) in [(4.0, 0.25), (30.0, 0.5), (62.0, 0.7)] {
+            for i in 0..36 {
+                let k = i as f32 / 36.0;
+                let late = at + (k * std::f32::consts::TAU).sin().abs() * 0.18;
+                if t >= late && t < late + 0.12 {
+                    let (p, out) = self.edge(k);
+                    puffs.push(Puff { at: p + Vec3::Y * floor + out * 2.0, radius: 3.0, velocity: out * 26.0, drags: 60.0, dust: 14.0 * dt / 0.12, ..Puff::default() });
+                }
+            }
+        }
+        if t < 1.0 || self.fallen >= tall {
+            return;
+        }
+        self.speed += 6.4 * dt;
+        self.fallen += self.speed * dt;
+        let top = (tall - self.fallen).max(0.0);
+        // each floor that comes down squeezes the air below it out at the foot, dust and all
+        let around = 4.0 * (self.half.x + self.half.z);
+        let out_speed = self.speed * 4.0 * self.half.x * self.half.z / (around * 9.0);
+        for _ in 0..160 {
+            let k = self.dice();
+            let (p, out) = self.edge(k);
+            // gusts come out here and there, not all along the wall
+            let ray = 0.35 + 1.5 * (0.5 + 0.5 * (k * 57.0 + (t * 1.7).sin() * 2.0).sin()) * (0.5 + 0.5 * (k * 23.0 + 1.3 + t * 0.9).sin());
+            let up = self.dice();
+            let aside = Vec3::new(self.dice() - 0.5, 0.0, self.dice() - 0.5);
+            let v = (out + aside * 0.8) * out_speed * ray * 1.5 + Vec3::Y * out_speed * 0.9 * up * ray;
+            puffs.push(Puff { at: p + out * 3.0 + Vec3::Y * (1.0 + 11.0 * up), radius: 5.5, velocity: v, drags: 130.0, dust: 1.15 * self.speed * ray * dt, ..Puff::default() });
+        }
+        // broken walls trail dust on the way down
+        for _ in 0..60 {
+            let k = self.dice();
+            let (p, out) = self.edge(k);
+            let y = self.dice().powi(2) * top;
+            puffs.push(Puff { at: p + out * 1.5 + Vec3::Y * y, radius: 4.0, velocity: out * 5.0 - Vec3::Y * self.speed * 0.6, drags: 25.0, dust: 0.18 * self.speed * dt, ..Puff::default() });
+        }
+    }
 }
 
 impl Scene {
@@ -135,15 +203,10 @@ impl Scene {
                 // storeys coming down inside their own plan, floor after floor
                 s.gas.wind = Vec3::new(2.0, 0.0, 0.5);
                 s.look.dust = Vec3::new(0.90, 0.86, 0.80);
-                let mut seed = 1u32;
-                let mut dice = || {
-                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    (seed >> 8) as f32 / 16_777_216.0
-                };
-                for i in 0..2600 {
-                    let y = 100.0 * i as f32 / 2600.0;
-                    s.falling.push((Vec3::new((dice() - 0.5) * 42.0, y, (dice() - 0.5) * 26.0), Vec3::ZERO, 0.4 + dice()));
-                }
+                s.gas.nature = Nature { stir: 26.0, stir_cells: 3.0, swirl: 0.8, ..Nature::sized(30.0) };
+                s.gas.cycles = 2;
+                s.tower = Some(Tower { half: Vec3::new(21.0, 50.0, 13.0), fallen: 0.0, speed: 0.0, dice: 1 });
+                s.blocks.push(([0.0, 50.0, 0.0], [21.0, 50.0, 13.0], [0.52, 0.45, 0.37]));
                 for (x, z, h, w) in [(-85.0, -30.0, 34.0, 18.0), (88.0, -20.0, 46.0, 20.0), (-20.0, -95.0, 60.0, 24.0), (62.0, -100.0, 38.0, 22.0), (-95.0, 45.0, 20.0, 16.0)] {
                     s.blocks.push(([x, h * 0.5, z], [w, h * 0.5, w * 0.8], [0.40, 0.35, 0.30]));
                 }
@@ -155,7 +218,7 @@ impl Scene {
     }
 
     fn plain(gas: Gas, eye: Vec3, target: Vec3, angle: f32, sun: Vec3) -> Self {
-        Self { gas, look: Look::default(), eye, target, angle, sun: sun.normalize(), ground: 0.0, blocks: Vec::new(), bars: Vec::new(), blast: None, breath: None, fire: Vec::new(), falling: Vec::new() }
+        Self { gas, look: Look::default(), eye, target, angle, sun: sun.normalize(), ground: 0.0, blocks: Vec::new(), bars: Vec::new(), blast: None, breath: None, fire: Vec::new(), tower: None }
     }
 
     fn step(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, dt: f32) {
@@ -181,27 +244,9 @@ impl Scene {
                 });
             }
         }
-        for (at, v, much) in &mut self.falling {
-            // the lowest storeys go first
-            if t < 0.4 + at.y * 0.018 && v.y == 0.0 || at.y < -5.0 {
-                continue;
-            }
-            let first = v.y == 0.0;
-            v.y -= 7.0 * dt;
-            *at += *v * dt;
-            let mut dust = *much * 9.0 * dt;
-            if first {
-                dust += 6.0 * *much;
-            }
-            if at.y <= 1.0 {
-                // what hits the ground gives off its dust sideways
-                dust += *much * 1.6 * -v.y;
-                let out = Vec3::new(at.x, 0.0, at.z * 1.5).normalize_or(Vec3::X) * -v.y * 0.7;
-                puffs.push(Puff { at: Vec3::new(at.x, 3.0, at.z), radius: 6.0, velocity: out + Vec3::Y * 2.0, dust, ..Puff::default() });
-                at.y = -10.0;
-            } else {
-                puffs.push(Puff { at: *at, radius: 5.0, velocity: *v * 0.7, dust, ..Puff::default() });
-            }
+        if let Some(t_) = &mut self.tower {
+            t_.step(t, dt, &mut puffs);
+            self.blocks[0].0[1] = t_.half.y - t_.fallen;
         }
         self.gas.step(dev, queue, dt, &sources, &puffs);
     }

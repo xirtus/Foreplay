@@ -12,7 +12,7 @@ struct Shot {
     ground: vec4f,          // radiance from below; w = size of that detail in metres
     soot: vec4f,            // share of light scattered; w = m²/g
     dust: vec4f,            // the same; w = m²/kg
-    fire: vec4f,            // brightness, contrast, warmth of white, forward scattering
+    fire: vec4f,            // brightness, contrast, seconds a layer of detail lasts, forward scattering
     wind: vec4f,            // y = height; w = screen pixels a pixel here stands for
 };
 struct Lamp { at: vec4f, colour: vec4f };   // w = size; colour = watts per steradian, red green blue

@@ -300,6 +300,9 @@ impl Veil {
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(&self, dev: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, v: &Volume<'_>, look: &Look, shot: &Shot, to: &mut Drawn) {
         assert_eq!(v.cells, to.cells, "this Drawn was made for another box");
+        // hot gas in a box this high moves at about this speed
+        let pace = (3.0 * v.cells.y as f32 * v.cell).sqrt();
+        let layer = (2.0 * look.detail_cells * v.cell / pace).clamp(0.05, 3.0);
         let raw = RawShot {
             inv_view_proj: shot.view_proj.inverse().to_cols_array_2d(),
             eye: shot.eye.extend(v.time).to_array(),
@@ -311,7 +314,7 @@ impl Veil {
             ground: shot.ground.extend(look.detail_cells * v.cell).to_array(),
             soot: look.soot.extend(look.soot_stops).to_array(),
             dust: look.dust.extend(look.dust_stops).to_array(),
-            fire: [look.fire, look.fire_contrast, 0.0, look.forward],
+            fire: [look.fire, look.fire_contrast, layer, look.forward],
             wind: [v.wind.x, v.wind_height, v.wind.z, self.shrink.max(1) as f32],
         };
         let size = v.cells.as_vec3() * v.cell;

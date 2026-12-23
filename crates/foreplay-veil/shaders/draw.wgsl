@@ -22,16 +22,34 @@ fn dither(q: vec2f) -> f32 {
     return fract(52.9829189 * fract(dot(q + 5.588238 * f32(s.n.w % 64u), vec2f(0.06711056, 0.00583715))));
 }
 /// Detail finer than the grid that travels with the gas: two layers take turns and are renewed.
+/// Both keep one clock for the whole box. A clock that ran faster where the gas is faster would
+/// draw lines around equal speeds.
 fn carried(q: vec3f, v: vec3f, size: f32) -> vec4f {
-    // how long a layer may be carried before it is pulled out of shape
-    let span = clamp(size * 1.5 / (length(v) + 0.3), 0.12, 2.5);
+    let span = s.fire.z;
     let beat = s.eye.w / span;
     let a = fract(beat); let b = fract(beat + 0.5);
-    let na = textureSampleLevel(rough, tile, (q - v * (a - 0.5) * span) / (size * 4.0) + floor(beat) * vec3f(0.37, 0.11, 0.73), 0.0);
-    let nb = textureSampleLevel(rough, tile, (q - v * (b - 0.5) * span) / (size * 4.0) + floor(beat + 0.5) * vec3f(0.53, 0.29, 0.17) + 0.5, 0.0);
+    // carried further than this, a layer would be pulled out of shape
+    let way = v * span; let far = length(way);
+    let go = way / (1.0 + far / (3.0 * size));
+    let na = textureSampleLevel(rough, tile, (q - go * (a - 0.5)) / (size * 4.0) + floor(beat) * vec3f(0.37, 0.11, 0.73), 0.0);
+    let nb = textureSampleLevel(rough, tile, (q - go * (b - 0.5)) / (size * 4.0) + floor(beat + 0.5) * vec3f(0.53, 0.29, 0.17) + 0.5, 0.0);
     let w = abs(2.0 * a - 1.0);
     // mixing flattens both, so stretch it back
     return clamp((mix(na, nb, w) - 0.5) / sqrt(w * w + (1.0 - w) * (1.0 - w)) + 0.5, vec4f(0.0), vec4f(1.0));
+}
+/// Smoke on the first few cells of the way to the sun: the shadows of single billows, which the
+/// coarse light grid cannot hold. Ends where that grid takes over.
+fn near_sun(q: vec3f, first: f32, size: vec3f) -> f32 {
+    var sum = 0.0;
+    var t = first; var from_ = 0.0;
+    for (var i = 0; i < 3; i++) {
+        let u = (q + s.sun.xyz * t - s.origin.xyz) / size;
+        let m = thick(textureSampleLevel(gas, lin, u, 0.0), s.soot.w, s.dust.w);
+        let to = t * 1.5;
+        sum += (m.x + m.y) * (to - from_);
+        from_ = to; t *= 2.0;
+    }
+    return sum;
 }
 fn wind_at(y: f32) -> vec3f {
     return vec3f(s.wind.x, 0.0, s.wind.z) * clamp(pow(max(y, 0.0) / max(s.wind.y, 0.1), 0.2), 0.0, 1.4);
@@ -101,13 +119,17 @@ fn turned(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 
         let glowing_soot = young(m) * eat;
         let all_ = k.x + k.y + glowing_soot;
         if (all_ > 1e-5) {
-            let sun = textureSampleLevel(sun_tex, lin, u, 0.0).xy;
+            // three looks reach six cells: from there on the coarse grid knows
+            let close = near_sun(q, h, size) * (0.55 + 0.45 * eat);
+            let sun = textureSampleLevel(sun_tex, lin, u + s.sun.xyz * h * 6.0 / size, 0.0);
+            let above = textureSampleLevel(sun_tex, lin, u, 0.0).y;
             let near_fire = textureSampleLevel(fire_tex, lin, u, 0.0).rgb;
             // light that has been scattered again and again reaches deeper and goes everywhere
-            let once = exp(-sun.x) * p1 * 0.25;
-            let often = exp(-sun.x * 0.32) * p2 * 0.17 + exp(-sun.x * 0.09) * 0.09;
+            let once = sun.x * exp(-close) * p1 * 0.25;
+            let often = sun.z * exp(-close * 0.32) * p2 * 0.20 + sun.w * exp(-close * 0.09) * 0.16;
             let white = (s.soot.rgb * k.x + s.dust.rgb * k.y) / max(k.x + k.y, 1e-5);
-            let around = mix(s.ground.rgb, s.sky.rgb, 0.68) * sun.y;
+            // the sky from above, and what the lit ground throws back up under the billows
+            let around = s.sky.rgb * 0.68 * above + s.ground.rgb * (0.32 + 0.35 * s.sun.y * s.sun_colour.rgb) * (0.35 + 0.65 * above);
             let lit = s.sun_colour.rgb * (once + often * white * white) + around * 0.62 * (0.35 + 0.65 * white) + near_fire * 0.0796 * 2.0;
             let body = white * lit * (k.x + k.y);
             let e = glowing(m.x + T0, s.fire.y) * s.fire.x * (k.x * (1.0 - s.soot.x) + glowing_soot);

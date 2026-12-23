@@ -80,10 +80,11 @@ fn lights(@builtin(global_invocation_id) id: vec3u) {
     let here = s.origin.xyz + u * vec3f(s.n.xyz) * h;
     let sun = way_out(u, s.sun.xyz, h * 2.0);
     // light from above comes in slanting, too
-    var up = exp(-0.5 * way_out(u, vec3f(0.0, 1.0, 0.0), h * 4.0));
-    up += exp(-0.5 * way_out(u, vec3f(0.8, 0.6, 0.0), h * 4.0)) + exp(-0.5 * way_out(u, vec3f(-0.8, 0.6, 0.0), h * 4.0));
-    up += exp(-0.5 * way_out(u, vec3f(0.0, 0.6, 0.8), h * 4.0)) + exp(-0.5 * way_out(u, vec3f(0.0, 0.6, -0.8), h * 4.0));
-    textureStore(sun_out, id, vec4f(sun, up / 5.0, 0.0, 0.0));
+    var up = exp(-0.3 * way_out(u, vec3f(0.0, 1.0, 0.0), h * 4.0));
+    up += exp(-0.3 * way_out(u, vec3f(0.8, 0.6, 0.0), h * 4.0)) + exp(-0.3 * way_out(u, vec3f(-0.8, 0.6, 0.0), h * 4.0));
+    up += exp(-0.3 * way_out(u, vec3f(0.0, 0.6, 0.8), h * 4.0)) + exp(-0.3 * way_out(u, vec3f(0.0, 0.6, -0.8), h * 4.0));
+    // what gets through, not what is in the way: only that may be blended between cells
+    textureStore(sun_out, id, vec4f(exp(-sun), up / 5.0, exp(-sun * 0.32), exp(-sun * 0.09)));
 
     var light = vec3f(0.0);
     let many = min(atomicLoad(&lamp_count), MOST_LAMPS);

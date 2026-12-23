@@ -262,6 +262,6 @@ impl From<Burst> for crate::gas::Source {
 #[cfg(feature = "gas")]
 impl From<Trail> for crate::gas::Puff {
     fn from(t: Trail) -> Self {
-        Self { at: t.at, radius: t.radius, velocity: t.velocity, dust: t.dust, heat: t.heat, soot: t.soot, fuel: 0.0 }
+        Self { at: t.at, radius: t.radius, velocity: t.velocity, drags: 40.0 * t.dust + 0.0008 * t.heat + 0.8 * t.soot, dust: t.dust, heat: t.heat, soot: t.soot, fuel: 0.0 }
     }
 }

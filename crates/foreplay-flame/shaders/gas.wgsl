@@ -278,8 +278,7 @@ fn sharpen(@builtin(workgroup_id) w: vec3u, @builtin(local_invocation_id) l: vec
         let f = brought(c);
         m += vec4f(f.gas.y, f.gas.z, f.gas.w, f.gas.x);
         if (f.vel.w > 1e-7) {
-            // a falling piece drags along more air than its dust weighs
-            let pull = 1.0 - exp(-f.vel.w * 40.0);
+                        let pull = 1.0 - exp(-f.vel.w * 40.0); // see puffs.wgsl
             v = vec4f(mix(v.xyz, f.vel.xyz / f.vel.w - wind_at(q.y), pull), v.w);
         }
     }

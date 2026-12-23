@@ -9,7 +9,7 @@ struct Put {
 struct Puff {
     at: vec4f,          // w = radius
     vel: vec4f,         // w = dust, kg
-    more: vec4f,        // heat in 1000 K times kg of air, soot in g, fuel in kg of air it can use up
+    more: vec4f,        // heat in 1000 K times kg of air, soot in g, fuel in kg of air it can use up, kg of air it drags along
 };
 struct Brick { has: atomic<u32>, on: u32, sources: vec2u };
 @group(0) @binding(0) var<uniform> g: Put;
@@ -41,7 +41,8 @@ fn put(@builtin(global_invocation_id) id: vec3u) {
         let w = max(1.0 - d * d, 0.0) / (sum * air) * FINE;
         if (w <= 0.0) { continue; }
         let i = (c.x + g.n.x * (c.y + g.n.y * c.z)) * 8u;
-        let load = (f.vel.w + 0.02 * f.more.x + 0.02 * f.more.y) * w;
+        // a fortieth, so that thousands of pieces in one cell still fit the whole numbers
+        let load = f.more.w * 0.025 * w;
         atomicAdd(&sums[i], i32(f.vel.w * w));
         atomicAdd(&sums[i + 1u], i32(f.more.x * w * 0.1));
         atomicAdd(&sums[i + 2u], i32(f.more.y * w * 0.1));

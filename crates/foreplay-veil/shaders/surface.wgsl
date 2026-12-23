@@ -18,7 +18,7 @@ fn veil_sun(q: vec3f) -> f32 {
     let near = max(max(lo.x, max(lo.y, lo.z)), 0.0);
     if (min(hi.x, min(hi.y, hi.z)) <= near) { return 1.0; }
     let u = (q + d * near - veil_box.origin.xyz) / veil_box.size.xyz;
-    return exp(-textureSampleLevel(veil_sun_tex, veil_lin, u, 0.0).x);
+    return textureSampleLevel(veil_sun_tex, veil_lin, u, 0.0).x;
 }
 /// Share of the sky light that gets through.
 fn veil_sky(q: vec3f) -> f32 {

@@ -121,8 +121,10 @@ pub struct Puff {
     pub at: Vec3,
     /// Metres; between two and six cells after rounding.
     pub radius: f32,
-    /// How fast it goes. It drags the air along.
+    /// How fast it goes, and how much air it drags along, kg. That is a good deal: a falling wall
+    /// takes many times the weight of its dust with it, and a floor squeezes out all the air below.
     pub velocity: Vec3,
+    pub drags: f32,
     /// Dust, kg.
     pub dust: f32,
     /// Hot air, K times kg of air.
@@ -502,7 +504,7 @@ impl Gas {
         let small: Vec<RawPuff> = puffs
             .iter()
             .take(MOST_PUFFS)
-            .map(|s| RawPuff { at: s.at.extend(s.radius).to_array(), vel: s.velocity.extend(s.dust).to_array(), more: [s.heat * 1e-3, s.soot, s.fuel, 0.0] })
+            .map(|s| RawPuff { at: s.at.extend(s.radius).to_array(), vel: s.velocity.extend(s.dust).to_array(), more: [s.heat * 1e-3, s.soot, s.fuel, s.drags] })
             .collect();
         if !small.is_empty() {
             queue.write_buffer(&self.puffs, 0, bytemuck::cast_slice(&small));
