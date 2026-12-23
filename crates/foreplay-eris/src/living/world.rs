@@ -47,6 +47,9 @@ pub struct Rules {
     /// somebody still remembers, stays in the book: see [`World::forget`]. `None`
     /// keeps everything, for tests and for reading whole stories.
     pub keeps: Option<Time>,
+    /// No animals wander in from beyond the hills and none are born: the game brings
+    /// in newcomers itself, for a place where every animal has a body to be seen.
+    pub closed: bool,
 }
 
 impl Default for Rules {
@@ -55,6 +58,7 @@ impl Default for Rules {
             pace: 1.0,
             mishaps: 1.0,
             keeps: None,
+            closed: false,
         }
     }
 }
@@ -1133,7 +1137,9 @@ impl World {
         }
         if h == 4 {
             for t in 0..self.land.towns.len() as u16 {
-                self.wander_in(t);
+                if !self.rules.closed {
+                    self.wander_in(t);
+                }
                 self.market_day(t);
                 self.hens[t as usize] =
                     (self.hens[t as usize] + u32::from(today.is_multiple_of(3))).min(24);

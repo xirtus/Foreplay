@@ -109,3 +109,26 @@ fn a_solid_front_axle_leaves_the_cabin_where_it_is() {
         }
     }
 }
+
+/// Hoods fold, and ride up the windscreen; what gets into the cabin in the blow does not stay there.
+/// `CAR=NAME` tries another car, `CAR=all` every one.
+#[test]
+fn no_hood_stays_in_the_cabin() {
+    let which = std::env::var("CAR").unwrap_or_else(|_| "poplin challis twill madras".into());
+    let one = |n: &str| which == "all" || which.split(' ').any(|w| w == n);
+    let deep: Vec<(&str, f32, f32)> = foreplay_crumple::CARS.par_iter().with_max_len(1).filter(|c| one(c.name)).map(|car| {
+        let p = Pattern::new(car);
+        let front = p.bounds.1.z;
+        let mut w = Wreck::new(Arc::new(p));
+        w.place(Vec3::ZERO, Quat::IDENTITY, Vec3::Z * 17.9, Vec3::ZERO);
+        let wall = Face { whose: Whose::World, at: Vec3::Z * front, normal: Vec3::NEG_Z, velocity: Vec3::ZERO, friction: 0.5 };
+        let faces: Vec<_> = (0..w.at.len() as u32).map(|i| (i, wall)).collect();
+        for _ in 0..(0.25 / STEP) as usize {
+            w.step(&faces);
+        }
+        let deep = w.hood_in_cabin();
+        (car.name, deep, w.pose().0.z)
+    }).collect();
+    println!("{deep:.3?}");
+    assert!(deep.iter().all(|d| d.1 < 0.05), "{deep:.3?}");
+}

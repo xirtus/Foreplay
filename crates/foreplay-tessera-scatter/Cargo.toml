@@ -38,7 +38,9 @@ foreplay-homestead = { path = "../foreplay-homestead" }
 # The Golden Gate example (the strait) and the vernacular set stand on TerrainForge land.
 foreplay-terrain = { path = "../foreplay-terrain" }
 foreplay-ir = { path = "../foreplay-ir" }
-# The island example.
+# The island example: its land, and the block with a car and a house that breaks.
+foreplay-gameplay = { path = "../foreplay-gameplay" }
+foreplay-hometown = { path = "../foreplay-hometown", features = ["block"] }
 foreplay-isla = { path = "../foreplay-isla" }
 winit = { workspace = true }
 # Paintings on the high vaults of the Gothic example.
