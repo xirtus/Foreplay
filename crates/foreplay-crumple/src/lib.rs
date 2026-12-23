@@ -103,6 +103,8 @@ garage! {
     batik
     moleskin
     sharkskin
+    jacquard
+    tartan
     cretonne
     whipcord
     pashmina

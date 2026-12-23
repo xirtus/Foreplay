@@ -33,6 +33,9 @@ use std::sync::Arc;
 
 pub const DT: f32 = 1.0 / 120.0;
 
+/// Lens in a railway carriage, degrees from top to bottom.
+const ROOM_FOV: f32 = 86.0;
+
 /// Named spawn points: `plaza` (town plaza), `surf_beach`, `harbor`,
 /// `lookout`, `falls` (plunge-pool shore), `lake`, `cave` (before its mouth).
 pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake", "cave"];
@@ -1672,7 +1675,8 @@ impl Game for IslandGame {
                 }
                 (ViewMode::First, None) => {
                     let e = self.hero.head_pos() + look * 0.1;
-                    (e, e + look, 74.0)
+                    // a carriage is narrow: a wider lens, bent so that its sides are not stretched
+                    (e, e + look, if self.in_train() { ROOM_FOV } else { 74.0 })
                 }
                 (ViewMode::Third, None) => {
                     self.chase = None;
@@ -1776,6 +1780,9 @@ impl Game for IslandGame {
         let (hud, rects) = self.hud(t);
         let mut frame = PlayFrame { view, draws, hud, rects, textured, trample: crate::grassfield::trample_spheres(self.driving.is_none().then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))), env: Default::default(), ground_stamps: Vec::new(), veins: self.hero.veins() };
         super::weather_fx::Alive::frame(self, &mut frame, dt, t);
+        if self.in_train() && self.view_mode == ViewMode::First {
+            frame.env.bend = 0.35 * ((self.fov - 74.0) / (ROOM_FOV - 74.0)).clamp(0.0, 1.0);
+        }
         // muzzle flashes light the scene for a frame or two
         for (slot, l) in frame.env.point_lights.iter_mut().zip(self.combat.fx.lights()) {
             *slot = l;
