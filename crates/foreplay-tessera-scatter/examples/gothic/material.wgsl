@@ -450,6 +450,22 @@ let p = mosaic(w, dist);
             let calm = smoothstep(0.35, 0.65, fbm3(q * 0.12));
             o.albedo = mix(vec3f(0.030, 0.055, 0.045), vec3f(0.050, 0.085, 0.062), calm); o.rough = 0.05; o.f0 = 0.04; o.mirror = 1.0;
         }
+        case 43u: {                                            // ivy; uv lies in the leaf, stalk at 0; aux its shade
+            let q = s.uv; let own = s.aux;
+            var c = mix(vec3f(0.022, 0.058, 0.014), vec3f(0.060, 0.112, 0.022), own);
+            c = mix(c, vec3f(0.125, 0.165, 0.040), smoothstep(0.90, 1.0, own));
+            // five pale veins from the stalk
+            var vein = 1.0;
+            for (var i = 0; i < 5; i = i + 1) {
+                let a = (f32(i) - 2.0) * 0.62; let d = vec2f(sin(a), cos(a));
+                let p = q - vec2f(0.0, 0.10); let t = max(dot(p, d), 0.0);
+                vein = min(vein, length(p - d * t) + t * 0.004);
+            }
+            let close = smoothstep(9.0, 3.0, dist);
+            c = mix(c, vec3f(0.150, 0.190, 0.085), smoothstep(0.022, 0.006, vein) * 0.75 * close);
+            c *= 0.80 + 0.4 * vnoise(w * 60.0 + own * 40.0);
+            o.albedo = c; o.rough = mix(0.34, 0.55, fract(own * 7.0)); o.f0 = 0.04;
+        }
         case 26u: {
             let g = fbm3(w * vec3f(9.0, 2.0, 9.0));
             o.albedo = mix(vec3f(0.075, 0.060, 0.045), vec3f(0.19, 0.16, 0.125), g); o.rough = 0.9;
@@ -569,7 +585,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     var c = k.albedo * (1.0 - k.metal) * (SUN_COL * tint * ndl * sun + amb) + k.glow;
     c += SUN_COL * tint * spec * sun + env_spec;
     // sun through leaves and grass
-    if (s.material == 17u || s.material == 18u) {
+    if (s.material == 17u || s.material == 18u || s.material == 43u) {
         let back = max(dot(-n0, l), 0.0) * 0.55 + 0.10;
         c += k.albedo * vec3f(1.15, 1.25, 0.55) * SUN_COL * back * sun_at(p, l, turn) * k.occ;
     }
