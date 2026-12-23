@@ -74,28 +74,46 @@ pub enum Finish {
     Leaf,
     Bark,
     Earth,
+    /// Glazed ware in a station that is washed every night.
+    Faience,
+    /// Polished marble with veins.
+    Marble,
+    /// Rubbed brass, bronze or nickel, by its colour.
+    Brass,
+    /// Gold leaf under glass, as in mosaic, and on carvings.
+    Gilt,
+    /// Rubbed and varnished cabinet wood, grain along the piece's X.
+    Varnish,
+    /// The same with the grain upright.
+    VarnishUp,
+    /// Woven cane under lacquer.
+    Cane,
+    Leather,
+    /// Coloured glass with light behind it.
+    Jewel,
 }
 
 impl Finish {
     #[must_use]
     pub fn stuff(self) -> Stuff {
         match self {
-            Self::Tile | Self::Mosaic | Self::Glazed => Stuff::GlazedTile,
+            Self::Tile | Self::Mosaic | Self::Glazed | Self::Faience | Self::Gilt => Stuff::GlazedTile,
             Self::Grout | Self::Mortar => Stuff::Mortar,
             Self::Concrete | Self::Platform => Stuff::Concrete,
             Self::Enamel | Self::OldPaint | Self::Lacquer => Stuff::PaintedSteel,
+            Self::Brass => Stuff::Stainless,
             Self::Stainless | Self::Polished => Stuff::Stainless,
             Self::RailHead | Self::Rust | Self::Rail | Self::Grimy => Stuff::Steel,
             Self::CastIron | Self::IronFront => Stuff::CastIron,
-            Self::Glass | Self::OldGlass | Self::Lamp => Stuff::Glass,
-            Self::Wood | Self::Creosote => Stuff::Timber,
-            Self::Granite | Self::Bluestone | Self::Ballast => Stuff::Granite,
+            Self::Glass | Self::OldGlass | Self::Lamp | Self::Jewel => Stuff::Glass,
+            Self::Wood | Self::Creosote | Self::Varnish | Self::VarnishUp => Stuff::Timber,
+            Self::Granite | Self::Bluestone | Self::Ballast | Self::Marble => Stuff::Granite,
             Self::Brick | Self::Brickwork => Stuff::Brick,
             Self::Asphalt => Stuff::Paving,
             Self::Plaster => Stuff::Plaster,
             Self::Earth => Stuff::Earth,
             Self::Leaf | Self::Bark => Stuff::Bark,
-            Self::Rubber | Self::Moulded | Self::Speckled | Self::Print | Self::Cloth => Stuff::Cloth,
+            Self::Rubber | Self::Moulded | Self::Speckled | Self::Print | Self::Cloth | Self::Cane | Self::Leather => Stuff::Cloth,
         }
     }
 }

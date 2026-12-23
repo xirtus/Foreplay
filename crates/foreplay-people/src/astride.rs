@@ -33,7 +33,9 @@ fn fist(person: &Person, bones: &[BodyBone]) -> Option<Vec3> {
             (lo, hi) = (lo.min(p), hi.max(p));
         }
     }
-    (lo.x < hi.x).then(|| Vec3::new(knuckle.x - wrist.x + 0.004, wrist.y - lo.y + TUBE - 0.004, 0.5 * (lo.z + hi.z) - wrist.z))
+    // The driver lays the hand in line with the forearm, along X.
+    let laid = Quat::from_rotation_arc((knuckle - wrist).normalize_or(Vec3::X), Vec3::X);
+    (lo.x < hi.x).then(|| laid * Vec3::new(knuckle.x - wrist.x + 0.004, wrist.y - lo.y + TUBE - 0.004, 0.5 * (lo.z + hi.z) - wrist.z))
 }
 
 /// One person's bones on two wheels.

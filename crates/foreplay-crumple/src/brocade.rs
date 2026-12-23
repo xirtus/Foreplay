@@ -407,7 +407,7 @@ fn face(b: &mut Bench) {
             let (s, k) = (t * TAU).sin_cos();
             let flute = 0.0011 * ((r * k * 460.0).sin() * 0.5 + 0.5) * ease(0.0, 0.008, 0.070 - r);
             c + Vec3::new(r * k, r * s, 0.006 + 0.017 * (1.0 - a * a) + flute)
-        }), Finish::LampGlass, 0.45, "grille");
+        }), Finish::Fluted, 0.45, "grille");
     }
     // lamp that wraps the corner of the wing, ribbed
     let turn = |v: &[[f32; 2]], lo: f32, hi: f32, n: f32, deep: f32, back: bool| {

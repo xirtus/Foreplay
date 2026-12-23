@@ -114,6 +114,8 @@ pub struct GlassShard {
     pub look: (u32, [f32; 4]),
 }
 
+/// Metres from the player within which a crash is followed as finely as can be.
+const CLOSE: f32 = 50.0;
 const SHARD_LIFE: f32 = 9.0;
 const MAX_SHARDS: usize = 900;
 const GLASS: (u32, [f32; 4]) = (mat::GLASS_DARK, [0.55, 0.62, 0.66, 0.6]);
@@ -463,6 +465,11 @@ impl Garage {
         Some((Vec3::new(stand.x, world.height(stand.x, stand.z), stand.z), look))
     }
 
+    /// Where the player is: metal that folds further away than [`CLOSE`] is followed in coarser steps.
+    pub fn seen_from(&mut self, player: Vec3) {
+        self.cars.iter_mut().for_each(|c| c.far = c.pos.distance_squared(player) > CLOSE * CLOSE);
+    }
+
     /// Slow every car to a third for this long (s): the instant of a hard hit.
     pub fn hold(&mut self, seconds: f32) {
         self.held = self.held.max((seconds / foreplay_gameplay::SIM_DT) as u32);
@@ -665,13 +672,17 @@ impl Garage {
         let mut out = Vec::new();
         let mut tex = Vec::new();
         let mut parts = self.parts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // of the cars that fold in this moment the one furthest behind is bent anew, the others wait
+        let behind = |parts: &HashMap<usize, parts::PartsSkin>, i: usize| parts.get(&i)?.behind(self.cars[i].shell()?);
+        let turn = (0..self.cars.len()).filter_map(|i| behind(&parts, i).map(|n| (n, i))).max_by_key(|x| x.0).map(|x| x.1);
         for (i, (car, livery)) in self.cars.iter().zip(&self.liveries).enumerate() {
             if let Some(Some(skin)) = skins.get_mut(i) {
                 skin.draws(car, &mut out, &mut tex);
                 continue;
             }
             if let Some(shell) = car.shell() {
-                parts.entry(i).or_default().draws(car, shell, &mut tex);
+                let waits = turn != Some(i) && behind(&parts, i).is_some();
+                parts.entry(i).or_default().draws(car, shell, waits, &mut tex);
                 continue;
             }
             for part in car.render_parts() {

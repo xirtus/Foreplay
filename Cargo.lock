@@ -2240,6 +2240,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-isla"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-ir",
+ "foreplay-terrain",
+ "image",
+]
+
+[[package]]
 name = "foreplay-kit"
 version = "1.1.0"
 dependencies = [
@@ -2381,7 +2391,9 @@ dependencies = [
  "foreplay-audio",
  "foreplay-causeway",
  "foreplay-core",
+ "foreplay-eris",
  "foreplay-eyes",
+ "foreplay-fauna",
  "foreplay-flora",
  "foreplay-fps",
  "foreplay-gameplay",

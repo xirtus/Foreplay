@@ -350,7 +350,7 @@ fn trim(b: &mut Bench) {
         let (y, x) = (t * TAU).sin_cos();
         Vec3::new(0.090 * s * x, 0.090 * s * y, bulge * (1.0 - s * s) + flute * ((0.090 * s * x * 420.0).sin() * 0.5 + 0.5) * ease(1.0, 0.9, s))
     }).turned(Quat::from_rotation_arc(Vec3::Z, face)).moved(m + face * 0.018);
-    b.rides("headlamp ~", lens(0.026, 0.0012), Finish::LampGlass, 0.7, "front panel");
+    b.rides("headlamp ~", lens(0.026, 0.0012), Finish::Fluted, 0.7, "front panel");
     b.rides("lamp reflector ~", lens(-0.062, 0.0), Finish::Mirror, 0.3, "front panel");
     b.rides("lamp bulb ~", blob(Vec3::new(0.012, 0.012, 0.016)).moved(m - face * 0.012), Finish::Chrome, 0.05, "front panel");
     let k = on_nose(0.690, 1.045, 0.0);

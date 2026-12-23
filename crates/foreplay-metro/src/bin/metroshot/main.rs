@@ -2,14 +2,18 @@
 //! Pictures of the railway: `metroshot DIR [VIEW[,VIEW...]] [--size WxH] [--samples N]
 //! [--eye x,y,z --at x,y,z --fov DEGREES]`.
 
-use bevy_math::{DVec3, Vec3};
+use bevy_math::{DMat3, DVec3, Vec3};
 use foreplay_crumple::CARS;
 use foreplay_metro::building::{BuildingSpec, Side, Style, building};
 use foreplay_metro::car::{CarSpec, car};
+use foreplay_metro::coach::{LENGTH, TRUCKS, coach};
+use foreplay_metro::grand;
 use foreplay_metro::level::land;
+use foreplay_metro::line::ours;
 use foreplay_metro::parked::car_at_kerb;
 use foreplay_metro::render::{Camera, Day, Stage};
-use foreplay_metro::rails::both_tracks;
+use foreplay_metro::rails::{both_tracks, third_rail_unit, track_along};
+use foreplay_rail::alignment::Alignment;
 use foreplay_metro::station::{BENT, StationSpec, TRACK, station};
 use foreplay_metro::street::{CitySpec, city, earth};
 use foreplay_metro::tunnel::tunnel;
@@ -51,6 +55,10 @@ enum Scene {
     /// The city at nightfall with trains below, open along a line through the stairs.
     Section,
     Dusk,
+    /// The grand station at the end of the line.
+    Grand,
+    /// The wooden car on its own.
+    Coach,
 }
 
 const VIEWS: &[View] = &[
@@ -74,6 +82,25 @@ const VIEWS: &[View] = &[
     View { name: "tracks", scene: Scene::Station, eye: [-26.0, 2.8, -4.4], at: [0.0, 1.6, 2.6], fov: 50.0, exposure: None },
     View { name: "gates", scene: Scene::Station, eye: [8.0, 2.75, 5.9], at: [18.0, 2.5, 7.5], fov: 55.0, exposure: None },
     View { name: "stairs-up", scene: Scene::Station, eye: [14.6, 2.6, 7.5], at: [21.0, 4.7, 7.5], fov: 58.0, exposure: None },
+    View { name: "grand", scene: Scene::Grand, eye: [-22.0, 2.85, 4.6], at: [2.0, 3.20, 3.2], fov: 62.0, exposure: None },
+    View { name: "grand-vault", scene: Scene::Grand, eye: [-3.0, 2.75, 6.8], at: [-13.0, 5.9, 0.6], fov: 66.0, exposure: None },
+    View { name: "grand-wall", scene: Scene::Grand, eye: [-13.2, 2.75, 4.4], at: [-19.0, 2.75, 7.9], fov: 58.0, exposure: None },
+    View { name: "grand-lamp", scene: Scene::Grand, eye: [-3.4, 3.9, 4.6], at: [0.0, 4.9, 2.2], fov: 42.0, exposure: None },
+    View { name: "grand-floor", scene: Scene::Grand, eye: [-8.0, 2.7, 4.6], at: [-4.0, 1.1, 6.6], fov: 60.0, exposure: None },
+    View { name: "grand-train", scene: Scene::Grand, eye: [-13.5, 2.75, 7.2], at: [-2.0, 2.7, 2.0], fov: 60.0, exposure: None },
+    View { name: "ride", scene: Scene::Grand, eye: [-10.0, 2.78, 1.85], at: [-2.0, 2.45, 1.75], fov: 66.0, exposure: None },
+    View { name: "stair", scene: Scene::Grand, eye: [-1.6, 2.75, 5.2], at: [0.1, 3.3, 10.5], fov: 62.0, exposure: None },
+    View { name: "hall", scene: Scene::Grand, eye: [2.3, 5.35, 14.9], at: [-0.9, 5.65, 19.0], fov: 78.0, exposure: None },
+    View { name: "booth", scene: Scene::Grand, eye: [0.75, 5.2, 16.7], at: [-2.6, 5.05, 18.35], fov: 58.0, exposure: None },
+    View { name: "dome", scene: Scene::Grand, eye: [0.6, 5.0, 15.4], at: [0.0, 9.0, 18.9], fov: 85.0, exposure: None },
+    View { name: "bronze", scene: Scene::Grand, eye: [0.9, 5.3, 18.2], at: [0.0, 5.2, 22.0], fov: 62.0, exposure: None },
+    View { name: "clock", scene: Scene::Grand, eye: [-7.0, 2.9, 5.0], at: [-3.2, 3.35, 5.95], fov: 50.0, exposure: None },
+    View { name: "bench", scene: Scene::Grand, eye: [4.6, 2.5, 5.6], at: [6.8, 1.75, 8.4], fov: 55.0, exposure: None },
+    View { name: "coach", scene: Scene::Coach, eye: [11.5, 2.1, 6.0], at: [2.6, 2.1, 0.0], fov: 36.0, exposure: None },
+    View { name: "coach-side", scene: Scene::Coach, eye: [4.6, 2.3, 4.8], at: [4.4, 2.2, 0.0], fov: 46.0, exposure: None },
+    View { name: "coach-inside", scene: Scene::Coach, eye: [-6.0, 2.78, 0.05], at: [2.0, 2.45, 0.0], fov: 66.0, exposure: None },
+    View { name: "coach-seat", scene: Scene::Coach, eye: [-1.7, 2.55, -0.25], at: [0.1, 2.15, 1.1], fov: 62.0, exposure: None },
+    View { name: "coach-window", scene: Scene::Coach, eye: [2.8, 2.6, -0.15], at: [2.9, 2.62, 1.3], fov: 56.0, exposure: None },
 ];
 
 /// Station, tunnels, track and a train at the far platform.
@@ -128,12 +155,38 @@ fn build(scene: Scene) -> (Works, Option<Day>) {
                 w.many(car, town.parking.iter().skip(k).step_by(CARS.len()).map(|p| (p.at, p.yaw)));
             }
         }
+        Scene::Coach => {
+            w.append(&coach([0.0, 0.0]), DVec3::ZERO, 0.0);
+            w.block(DVec3::new(-60.0, -0.4, -60.0), DVec3::new(60.0, -0.2, 60.0), 0.01, coat(Finish::Concrete, 0.4, 0.4, 0.39));
+        }
+        Scene::Grand => {
+            w.append(&grand::grand("CROWN SQUARE"), DVec3::ZERO, 0.0);
+            // the old train stands at the platform
+            let car = coach([1.0, 0.0]);
+            let long = LENGTH + 0.42;
+            w.set(&car, (0..3).map(|i| {
+                let (t, r) = ((f64::from(i) - 0.35) * long, grand::BEND + TRACK);
+                let a = t / r;
+                let sink = r - (r * r - TRUCKS * TRUCKS * 0.25).sqrt();
+                (DVec3::new((r - sink) * a.sin(), 0.0, (r - sink) * a.cos() - grand::BEND), DMat3::from_rotation_y(a))
+            }));
+            // both tracks round the bend and on into the dark
+            for (i, z) in [TRACK, -TRACK].into_iter().enumerate() {
+                let keys: Vec<Vec3> = (-30..=30).map(|k| { let p = grand::bent(f64::from(k) * 2.0, 0.0, z); Vec3::new(-p.z as f32, p.y as f32, p.x as f32) }).collect();
+                let t = Alignment::through(&keys, 9.0);
+                w.append(&track_along(&t, 0.0, t.len()), DVec3::ZERO, 0.0);
+                let n = (t.len() / 3.048) as usize;
+                w.set(&third_rail_unit(3.048, if i == 0 { -1.0 } else { 1.0 }), (0..n).map(|k| ours(t.chord((k as f32 + 0.5) * 3.048, 1.524))));
+            }
+        }
         Scene::Station => {
             line(&mut w, &StationSpec::default());
         }
     }
     let day = match scene {
         Scene::Dusk | Scene::Section => Day::dusk(Vec3::new(-0.9, 0.06, 0.25)),
+        // under ground there is no day
+        Scene::Grand => return { w.tidy(); (w, None) },
         _ => Day::afternoon(Vec3::new(0.80, 0.62, 0.24)),
     };
     w.tidy();
