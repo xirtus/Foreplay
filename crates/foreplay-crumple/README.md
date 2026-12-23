@@ -82,6 +82,7 @@ And on two wheels, in `cycles/`:
 | Jacquard | small open two-seater of 1963, aluminium over two round tubes, oval egg-crate mouth, wire wheels, wooden wheel, far too much vee-eight | about 235 | 1.0 t |
 | Tartan | open two-seater of 1963 with a moulded body, brows swept back from the wheels, fluted lip over a wide mouth, lamp towers on its fins, small vee-eight | about 250 | 1.05 t |
 | Chintz | broad-shouldered open car of 1963 in two colours, pointed oval of upright bars, scoop on the hood, winding windows, folded roof, straight six | about 260 | 1.2 t |
+| Velour | long-nosed open car of 1963, lamps under clear covers, wide mouth of fine squares, slim lamps on its fins, wire wheels, black dash with two pods, small vee-twelve | 276 | 1.16 t |
 | Drill | four-stroke motocross racer of 2026, twin alloy spars, bronze fork tubes, plastic in layers | about 150 | 113 kg |
 | Dupioni | red vee-twin sports machine of the nineties, trellis frame, silencers under the seat | about 165 | 200 kg |
 | Habotai | the same machine gone over again panel by panel, its frame rail in plain view | about 175 | 202 kg |
