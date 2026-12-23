@@ -1258,7 +1258,9 @@ fn animal_contact(p: vec3<f32>, n: vec3<f32>) -> f32 {
     let first = u32(frame.wind.y);
     for (var i=0u;i<u32(frame.wind.z);i++) {
         let body = hornbeam_poses[first+i*3u];
-        let d = p-body.rotation.xyz;
+        // Its size against a deer's.
+        let size = body.translation.z;
+        let d = (p-body.rotation.xyz)/size;
         if dot(d,d) > 2.6 { continue; }
         let way = body.translation.xy;
         let along = dot(d.xz,way);
@@ -1268,8 +1270,8 @@ fn animal_contact(p: vec3<f32>, n: vec3<f32>) -> f32 {
         dark = max(dark,under*mix(0.24,0.72,down)*max(n.y,0.0));
         for (var k=1u;k<3u;k++) {
             let pair = hornbeam_poses[first+i*3u+k];
-            let a = p-pair.rotation.xyz;
-            let b = p-pair.translation.xyz;
+            let a = (p-pair.rotation.xyz)/size;
+            let b = (p-pair.translation.xyz)/size;
             dark = max(dark,0.66*exp(-dot(a,a)*230.0)*(1.0-down));
             dark = max(dark,0.66*exp(-dot(b,b)*230.0)*(1.0-down));
         }
