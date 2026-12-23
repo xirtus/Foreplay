@@ -170,7 +170,7 @@ impl Skin {
             let knee = if q.z > -0.1 {
                 vec3(0.149, 0.570, 0.478)
             } else {
-                vec3(0.170, 1.040, -0.318)
+                vec3(0.170, 1.040, -0.319)
             };
             let pad = smooth(
                 0.062,

@@ -615,11 +615,9 @@ fn main() {
         "lynx" => Plan::lynx(seed),
         _ => Plan::deer(3),
     };
-    let body = plan.grow(
-        get(7, if frames > 1 { "0.009" } else { "0.0055" })
-            .parse()
-            .unwrap_or(0.009),
-    );
+    // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
+    let cell = if frames > 1 { 0.009 } else { 0.0055 } * (plan.hip / 0.5).min(1.0);
+    let body = plan.grow(get(7, "").parse().unwrap_or(cell));
     println!(
         "{}: {} vertices, {} triangles",
         plan.name,

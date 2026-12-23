@@ -336,7 +336,12 @@ pub fn coat(
                 gap = 0.50 * wide / run.y;
                 let next = 0.26 * size.vane.long / run.x;
                 step = step.min(next);
-                let at = r + if row % 2 == 0 { 0.0 } else { 0.5 * gap } + j(1) * 0.35 * gap;
+                let at =
+                    r + if row.is_multiple_of(2) {
+                        0.0
+                    } else {
+                        0.5 * gap
+                    } + j(1) * 0.35 * gap;
                 if let Some(mut one) = make(a + j(2) * 0.4 * next, at, own) {
                     one.aim += j(3) * 0.14;
                     let grow = 1.0 + 0.14 * j(4);
