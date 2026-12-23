@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Whole-body physiology & muscle-rig tension bridge for Super Persona Studio.
+//!
+//! Routes [`foreplay_physiology::skin::LivingBody`] (dermal flush, sweat,
+//! surface veins, core temperature) and [`foreplay_physiology::people::FlexingBody`]
+//! (`MuscleRig` + `Jiggle` tension from `#434`/`#455`) into Super Persona's live
+//! preview and controls, with an optional `&mut [&mut dyn RegionalPlugin]` slice
+//! (empty `&mut []` by default; populated only when an external `GPL-3.0-only`
+//! plugin such as `genny-pelvis` is enabled).
+
+use foreplay_people::{Flex, Load, MuscleRig, Person, PersonError, PoseSpec};
+use foreplay_persona::SkinComplexionParams;
+use foreplay_physiology::people::FlexingBody;
+use foreplay_physiology::skin::LivingBody;
+use foreplay_physiology::{Activity, PelvicTissueDrive, RegionalPlugin, Subject};
+use foreplay_skin::vitals::DRIP_G_M2;
+use foreplay_skin::{SkinRegion, Surroundings};
+
+/// Read-only snapshot of Super Persona's live physiological & muscle-tension state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SuperPersonaPhysiologySummary {
+    pub heart_bpm: f32,
+    pub ventilation_l_min: f32,
+    pub core_c: f32,
+    pub sweat_g: f32,
+    pub cheek_flush: f32,
+    pub forearm_veins: f32,
+    pub mean_jiggle_tension: f32,
+    pub pelvic_drive: Option<PelvicTissueDrive>,
+}
+
+/// Studio-side driver keeping [`LivingBody`] and [`FlexingBody`] in sync for
+/// Super Persona's live preview and controls.
+#[derive(Clone, Debug)]
+pub struct SuperPersonaPhysiologyDriver {
+    pub subject: Subject,
+    pub activity: Activity,
+    pub surroundings: Surroundings,
+    pub living_body: LivingBody,
+    pub flexing_body: FlexingBody,
+    pub last_pelvic_drive: Option<PelvicTissueDrive>,
+    pub last_tension: Vec<f32>,
+}
+
+impl Default for SuperPersonaPhysiologyDriver {
+    fn default() -> Self {
+        Self::new(Subject::default())
+    }
+}
+
+impl SuperPersonaPhysiologyDriver {
+    /// Creates a new physiology driver for `subject` at rest in comfortable air.
+    #[must_use]
+    pub fn new(subject: Subject) -> Self {
+        Self {
+            subject,
+            activity: Activity::rest(),
+            surroundings: Surroundings::at(22.0),
+            living_body: LivingBody::new(subject),
+            flexing_body: FlexingBody::new(subject),
+            last_pelvic_drive: None,
+            last_tension: Vec::new(),
+        }
+    }
+
+    /// Advances whole-body skin/organ physiology by `dt` seconds.
+    ///
+    /// Pass `plugins = &mut []` by default; pass `[&mut pelvis_plugin]` only
+    /// when `genny-pelvis` or another `RegionalPlugin` is enabled.
+    pub fn step(
+        &mut self,
+        dt: f32,
+        plugins: &mut [&mut dyn RegionalPlugin],
+    ) -> Option<PelvicTissueDrive> {
+        let drive =
+            self.living_body
+                .step_with_plugins(dt, &self.activity, &self.surroundings, plugins);
+        self.last_pelvic_drive = drive;
+        drive
+    }
+
+    /// Advances both [`LivingBody`] and [`FlexingBody`] (from a posed `Person`
+    /// and `MuscleRig`) by `dt` seconds, capturing per-vertex `Jiggle` tension.
+    pub fn step_with_muscle_rig(
+        &mut self,
+        dt: f32,
+        person: &Person,
+        rig: &MuscleRig,
+        pose: &PoseSpec,
+        flex: &Flex,
+        load: Option<&Load>,
+        plugins: &mut [&mut dyn RegionalPlugin],
+    ) -> Result<Option<PelvicTissueDrive>, PersonError> {
+        let skin_drive =
+            self.living_body
+                .step_with_plugins(dt, &self.activity, &self.surroundings, plugins);
+        let (bulge, muscle_drive) = self.flexing_body.step_with_plugins(
+            dt,
+            person,
+            rig,
+            pose,
+            flex,
+            load,
+            &self.activity,
+            plugins,
+        )?;
+        self.last_tension = bulge.tension;
+        let drive = muscle_drive.or(skin_drive);
+        self.last_pelvic_drive = drive;
+        Ok(drive)
+    }
+
+    /// Maps `LivingBody` skin vitals (flush, sweat, surface veins, core temp)
+    /// onto Persona's [`SkinComplexionParams`] for live preview rendering.
+    #[must_use]
+    pub fn apply_to_skin_complexion(&self, base: &SkinComplexionParams) -> SkinComplexionParams {
+        let s = &self.living_body.skin.skin;
+        let face_flush = s.flush[SkinRegion::Face].clamp(-1.0, 1.0);
+        let forehead_water = s.water[SkinRegion::Forehead].max(0.0);
+        let chest_water = s.water[SkinRegion::Chest].max(0.0);
+        let wetness = ((0.5 * (forehead_water + chest_water)) / DRIP_G_M2).clamp(0.0, 1.0);
+        let veins = s.veins[SkinRegion::Forearms].clamp(0.0, 1.0);
+        let temp_delta = (self.living_body.skin.core_c - 37.0).clamp(-3.0, 4.0);
+
+        SkinComplexionParams {
+            melanin: base.melanin,
+            hemoglobin_flush: (base.hemoglobin_flush + 0.45 * face_flush + 0.08 * veins)
+                .clamp(0.0, 1.0),
+            scatter_radius_mm: (base.scatter_radius_mm + 0.10 * temp_delta.max(0.0))
+                .clamp(0.5, 4.0),
+            pore_scale: base.pore_scale,
+            oil_sheen: (base.oil_sheen + 0.15 * wetness).clamp(0.0, 1.0),
+            sweat_amount: (base.sweat_amount + wetness * (1.0 - base.sweat_amount))
+                .clamp(0.0, 1.0),
+            freckle_density: base.freckle_density,
+            ior: base.ior,
+            ..*base
+        }
+    }
+
+    /// Returns a compact summary of the current physiological & tension state.
+    #[must_use]
+    pub fn summary(&self) -> SuperPersonaPhysiologySummary {
+        let mean_jiggle_tension = if self.last_tension.is_empty() {
+            0.0
+        } else {
+            self.last_tension.iter().sum::<f32>() / self.last_tension.len() as f32
+        };
+        let v = &self.living_body.skin;
+        SuperPersonaPhysiologySummary {
+            heart_bpm: v.heart_bpm,
+            ventilation_l_min: v.ventilation,
+            core_c: v.core_c,
+            sweat_g: v.sweat_g,
+            cheek_flush: v.skin.flush[SkinRegion::Face],
+            forearm_veins: v.skin.veins[SkinRegion::Forearms],
+            mean_jiggle_tension,
+            pelvic_drive: self.last_pelvic_drive,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foreplay_people::{BodyScan, InnerRig, MuscleRig};
+    use foreplay_physiology::OrganCoupling;
+    use foreplay_physiology::plugin::PhysiologySnapshot;
+
+    struct MockPelvisPlugin {
+        engorgement: f32,
+    }
+
+    impl RegionalPlugin for MockPelvisPlugin {
+        fn id(&self) -> &'static str {
+            "mock-genny-pelvis"
+        }
+
+        fn step(&mut self, _dt: f32, _snap: &PhysiologySnapshot) -> OrganCoupling {
+            OrganCoupling {
+                extra_flow_l_min: 0.35,
+                pooled_blood_l: 0.08 * self.engorgement,
+                extra_vo2_l_min: 0.05,
+                sympathetic_delta: 0.15,
+                vagal_delta: 0.10,
+                ventilation_drive: 0.12,
+                pelvic_floor_effort: 0.25,
+            }
+        }
+
+        fn tissue_drive(&self) -> Option<PelvicTissueDrive> {
+            Some(PelvicTissueDrive {
+                perfusion: 0.8,
+                engorgement: self.engorgement,
+                compliance_scale: 0.72,
+                moisture: 0.65,
+                temp_delta_c: 0.9,
+                color_shift: 0.55,
+                pelvic_floor_tone: 0.4,
+            })
+        }
+    }
+
+    #[test]
+    fn living_body_steps_without_plugins_and_modulates_persona_skin() {
+        let mut driver = SuperPersonaPhysiologyDriver::default();
+        let base = SkinComplexionParams::default();
+        driver.activity = Activity::run(3.2);
+        driver.surroundings = Surroundings::at(28.0);
+
+        for _ in 0..120 {
+            let drive = driver.step(1.0, &mut []);
+            assert!(drive.is_none());
+        }
+
+        let summary = driver.summary();
+        assert!(summary.heart_bpm > 110.0);
+        assert!(summary.sweat_g > 0.0);
+        let modulated = driver.apply_to_skin_complexion(&base);
+        assert!(modulated.hemoglobin_flush > base.hemoglobin_flush);
+        assert!(modulated.sweat_amount > base.sweat_amount);
+    }
+
+    #[test]
+    fn regional_plugin_slot_couples_pelvic_drive_and_flexing_body() {
+        let mut driver = SuperPersonaPhysiologyDriver::default();
+        let mut pelvis = MockPelvisPlugin { engorgement: 0.75 };
+        let drive = driver.step(1.0, &mut [&mut pelvis]).expect("plugin drive");
+        assert!((drive.engorgement - 0.75).abs() < 1e-6);
+        assert!(driver.living_body.inside.pooled_blood_l() > 0.04);
+
+        let person = Person::random(1).expect("random person");
+        let inner = InnerRig::new(&person, BodyScan::builtin()).expect("inner rig");
+        let rig = MuscleRig::new(&person, inner).expect("muscle rig");
+        let pose = PoseSpec::default();
+        let mut flex = Flex::default();
+        flex[0] = [0.6, 0.6];
+        let muscle_drive = driver
+            .step_with_muscle_rig(
+                1.0 / 60.0,
+                &person,
+                &rig,
+                &pose,
+                &flex,
+                None,
+                &mut [&mut pelvis],
+            )
+            .expect("flexing body step");
+        assert!(muscle_drive.is_some());
+        assert!(!driver.last_tension.is_empty());
+    }
+}
