@@ -1754,7 +1754,7 @@ impl PelvicAnatomy {
                 // keep their calibrated z at the midline while the wings
                 // return to the bed without a rectangular apron.
                 let shift_w = smoothstep(0.0, 4.0, j as f32)
-                    * (1.0 - smoothstep(0.0025, 0.008, ax));
+                    * (1.0 - smoothstep(0.007, 0.012, ax));
                 // Dense skin-bed patch: the layer is grown from the dense
                 // rest surface, not the coarse host facets. `height_at` gives
                 // the patch's rest z at this (x, y); the delta against the
