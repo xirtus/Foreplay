@@ -23,6 +23,7 @@ use crate::classical::turned;
 use crate::handmade_kit::{carpet_tint, Rng, noise2, rug, slab, v2, v3};
 use crate::landmark_set::{Landmark, built};
 use crate::moorish_arch::{MoorishHead, arch_band, merlon, muqarnas_vault, opening, pierced};
+use crate::wall_layup::{Core, Layup, Skin, Wall, whole};
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_4, PI, TAU};
 
@@ -49,6 +50,11 @@ pub struct MosqueSpec {
     pub shaft: f64,
     pub lantern: f64,
     pub minaret_top: f64,
+    /// Build the near version, as a demolition would find it: walls and arcades laid in brick
+    /// panels under plaster panels, the minaret in rubble lifts, floors on earth beds, roofs on
+    /// cedar tie beams, ornament hung on what carries it. The far version keeps each wall a
+    /// single piece.
+    pub near: bool,
 }
 
 impl Default for MosqueSpec {
@@ -68,6 +74,7 @@ impl Default for MosqueSpec {
             shaft: 55.7,
             lantern: 6.88,
             minaret_top: 77.0,
+            near: false,
         }
     }
 }
@@ -108,6 +115,48 @@ fn at(mut mesh: PieceMesh, by: DVec3) -> PieceMesh {
 }
 
 /// A wall frame: `along` level, the panel's z out of the wall to the right of `along`.
+/// A wall as `pierced` makes it, laid up in courses in the near version, one piece in the far.
+#[allow(clippy::too_many_arguments)]
+fn wall(m: &mut BuildingModel, layup: &mut Layup, rng: &mut Rng, near: bool, outer: &[DVec2], holes: &[Vec<DVec2>], thick: f64, at: DVec3, turn: DMat3, core: Core, skins: [Option<Skin>; 2], far: Stuff) {
+    let w = Wall { outer, holes, thick, at, turn, core, skins };
+    if near {
+        layup.lay(m, rng, &w);
+    } else {
+        whole(m, &w, far);
+    }
+}
+
+/// Brickwork of the hall in panels up to 1.8 m by 1.4 m: the mosque is 90 m by 61 m, and with
+/// the 1 m panels of a house it would need about 40,000 bearing pieces, twice what the
+/// demolition guide allows a near version.
+fn hall_brick() -> Core {
+    Core { length: 1.8, course: 1.4, ..Core::brickwork() }
+}
+
+/// Sets what `f` adds as hung (not bearing): ornament, finishes, roof covering.
+fn hung<R>(m: &mut BuildingModel, f: impl FnOnce(&mut BuildingModel) -> R) -> R {
+    let bears = m.bears;
+    m.bears = false;
+    let r = f(m);
+    m.bears = bears;
+    r
+}
+
+/// Bearing blocks filling the box `lo`..`hi`, cut into pieces no more than `most` on a side.
+fn blocks(m: &mut BuildingModel, lo: DVec3, hi: DVec3, most: f64, bevel: f64, stuff: Stuff) {
+    let n = |d: f64| ((d / most).ceil() as usize).max(1);
+    let (nx, ny, nz) = (n(hi.x - lo.x), n(hi.y - lo.y), n(hi.z - lo.z));
+    let d = (hi - lo) / DVec3::new(nx as f64, ny as f64, nz as f64);
+    for i in 0..nx {
+        for j in 0..ny {
+            for k in 0..nz {
+                let a = lo + d * DVec3::new(i as f64, j as f64, k as f64);
+                m.block(a, a + d, bevel, stuff);
+            }
+        }
+    }
+}
+
 fn wall_turn(along: DVec3) -> DMat3 {
     let along = along.normalize();
     DMat3::from_cols(along, DVec3::Y, along.cross(DVec3::Y))
@@ -188,6 +237,7 @@ pub fn koutoubia_on(s: &MosqueSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<
 
 /// Piers and arches, ceilings, cupolas and roofs of the prayer hall.
 fn hall(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, p: &Plan) {
+    let mut layup = Layup::default();
     let n = s.naves as usize;
     let b = s.bays as usize;
     let pier = 0.95;
@@ -207,18 +257,20 @@ fn hall(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, p: &Plan) {
             }
             let len = z1 - z0;
             let head = if j == 0 { MoorishHead::LOBED } else { MoorishHead::ALMOHAD };
-            let hole = opening(len - pier, s.spring, head);
-            let mesh = pierced(&rect(-len * 0.5, len * 0.5, 0.0, s.arcade + f - p.foot), &[moved(hole, v2(0.0, f - p.foot))], pier * 0.85);
+            let hole = crate::wall_layup::below(&opening(len - pier, s.spring, head), s.arcade - 0.25);
+            // brick piers and arches under lime plaster (Wikipedia, "Koutoubia Mosque": the
+            // arcades are of brick, plastered and whitewashed)
             m.tint = 0.0;
-            let id = m.shape(mesh, Stuff::Plaster);
-            m.place(id, v3(x, p.foot, (z0 + z1) * 0.5), wall_turn(DVec3::Z), DVec3::ONE);
+            wall(m, &mut layup, rng, s.near, &rect(-len * 0.5, len * 0.5, 0.0, s.arcade + f - p.foot), &[moved(hole, v2(0.0, f - p.foot))], pier * 0.85, v3(x, p.foot, (z0 + z1) * 0.5), wall_turn(DVec3::Z), hall_brick(), [Some(Skin::lime(0.0)), Some(Skin::lime(0.0))], Stuff::Plaster);
             // a plaster band picking out the arch on both faces
-            let band = pierced(&moved(arch_band(len - pier, s.spring, head, 0.22), v2(0.0, 0.0)), &[], 0.03);
+            let band = crate::moorish_arch::arch_band_solid(len - pier, s.spring, head, 0.22, 0.03);
             m.tint = 3.0;
-            for side in [-1.0, 1.0] {
-                let sid = m.shape(band.clone(), Stuff::Plaster);
-                m.place(sid, v3(x + side * (pier * 0.425 + 0.015), f, (z0 + z1) * 0.5), wall_turn(DVec3::Z), DVec3::ONE);
-            }
+            hung(m, |m| {
+                for side in [-1.0, 1.0] {
+                    let sid = m.shape(band.clone(), Stuff::Plaster);
+                    m.place(sid, v3(x + side * (pier * 0.425 + 0.015), f, (z0 + z1) * 0.5), wall_turn(DVec3::Z), DVec3::ONE);
+                }
+            });
         }
     }
     // ----- the transverse arcade that marks off the qibla aisle, with lobed arches, and the
@@ -235,17 +287,18 @@ fn hall(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, p: &Plan) {
                 continue;
             }
             let len = x1 - x0;
-            let hole = opening(len - pier, s.spring + 0.4, head);
-            let mesh = pierced(&rect(-len * 0.5, len * 0.5, 0.0, s.arcade + f - p.foot), &[moved(hole, v2(0.0, f - p.foot))], pier * 0.85);
+            // the taller arches of the qibla aisle reach the beams: cut flat under them
+            let hole = crate::wall_layup::below(&opening(len - pier, s.spring + 0.4, head), s.arcade - 0.25);
             m.tint = 0.0;
-            let id = m.shape(mesh, Stuff::Plaster);
-            m.place(id, v3((x0 + x1) * 0.5, p.foot, z), wall_turn(DVec3::X), DVec3::ONE);
-            let band = pierced(&arch_band(len - pier, s.spring + 0.4, head, 0.3), &[], 0.03);
+            wall(m, &mut layup, rng, s.near, &rect(-len * 0.5, len * 0.5, 0.0, s.arcade + f - p.foot), &[moved(hole, v2(0.0, f - p.foot))], pier * 0.85, v3((x0 + x1) * 0.5, p.foot, z), wall_turn(DVec3::X), hall_brick(), [Some(Skin::lime(0.0)), Some(Skin::lime(0.0))], Stuff::Plaster);
+            let band = crate::moorish_arch::arch_band_solid(len - pier, s.spring + 0.4, head, 0.3, 0.03);
             m.tint = 3.0;
-            for side in [-1.0, 1.0] {
-                let sid = m.shape(band.clone(), Stuff::Plaster);
-                m.place(sid, v3((x0 + x1) * 0.5, f, z + side * (pier * 0.425 + 0.015)), wall_turn(DVec3::X), DVec3::ONE);
-            }
+            hung(m, |m| {
+                for side in [-1.0, 1.0] {
+                    let sid = m.shape(band.clone(), Stuff::Plaster);
+                    m.place(sid, v3((x0 + x1) * 0.5, f, z + side * (pier * 0.425 + 0.015)), wall_turn(DVec3::X), DVec3::ONE);
+                }
+            });
         }
     }
     // ----- floor of each bay: brick paving under reed mats; painted cedar ceilings; roofs
@@ -263,18 +316,26 @@ fn hall(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, p: &Plan) {
                 continue;
             }
             m.tint = 0.0;
-            m.block(v3(x0, f - 0.25 + rng.pm(0.004), z0), v3(x1, f + rng.pm(0.004), z1), 0.01, Stuff::Terracotta);
+            // brick paving on a bed of rammed earth down to the footing
+            let pave = f - 0.25 + rng.pm(0.004);
+            hung(m, |m| m.block(v3(x0, pave, z0), v3(x1, f + rng.pm(0.004), z1), 0.01, Stuff::Terracotta));
+            blocks(m, v3(x0, p.foot, z0), v3(x1, pave + 0.002, z1), 9.0, 0.02, Stuff::Earth);
             if j < 6 && (i + j) % 3 != 0 {
                 // prayer carpets with the niche towards the qibla near the front, reed mats further back
                 m.tint = if j < 3 { carpet_tint(3, (i + j) as u64) } else { 7.0 };
                 let flat = |_x: f64, _z: f64| f;
-                m.once(rug(v3(cx, f, cz), nw * 0.7, len * 0.8, rng.pm(0.03), &flat, rng.seed()), Stuff::Cloth);
+                let r = rug(v3(cx, f, cz), nw * 0.7, len * 0.8, rng.pm(0.03), &flat, rng.seed());
+                hung(m, |m| {
+                    m.once(r, Stuff::Cloth);
+                });
             }
             if j == 0 && domes.contains(&i) {
                 // a muqarnas cupola on a drum, under a little tiled pyramid
                 let r = (nw.min(len) - pier) * 0.5;
                 m.tint = 0.0;
-                muqarnas_vault(m, v3(cx, top, cz), r, r * 1.3, 6, 20, Stuff::Plaster);
+                hung(m, |m| {
+                    muqarnas_vault(m, v3(cx, top, cz), r, r * 1.3, 6, 20, Stuff::Plaster);
+                });
                 // carved plaster closing the square round the ring of the cupola
                 let ring: Vec<DVec2> = (0..32).map(|q| { let a = TAU * q as f64 / 32.0; v2(a.cos() * r, a.sin() * r) }).collect();
                 let deck = pierced(&rect(-nw * 0.5, nw * 0.5, -len * 0.5, len * 0.5), &[ring], 0.22);
@@ -285,21 +346,25 @@ fn hall(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, p: &Plan) {
                 for (a, w) in [(DVec3::X, len), (DVec3::Z, nw)] {
                     for side in [-1.0, 1.0] {
                         let off = if a == DVec3::X { v3(0.0, 0.0, side * len * 0.5) } else { v3(side * nw * 0.5, 0.0, 0.0) };
-                        let mesh = pierced(&rect(-w * 0.5, w * 0.5, 0.0, drum_h), &[], 0.6);
                         m.tint = 2.0;
-                        let id = m.shape(mesh, Stuff::Plaster);
-                        m.place(id, v3(cx, top, cz) + off, wall_turn(a), DVec3::ONE);
+                        wall(m, &mut layup, rng, s.near, &rect(-w * 0.5, w * 0.5, 0.0, drum_h), &[], 0.6, v3(cx, top, cz) + off, wall_turn(a), hall_brick(), [Some(Skin::lime(2.0)), Some(Skin::lime(0.0))], Stuff::Plaster);
                     }
                 }
                 m.tint = 2.0;
                 let pyr = turned(&[v2(0.0, 0.0), v2(nw.max(len) * 0.74, 0.0), v2(0.0, nw * 0.42)], 4);
-                let pid = m.shape(pyr, Stuff::GlazedTile);
-                m.place(pid, v3(cx, top + drum_h, cz), DMat3::from_rotation_y(FRAC_PI_4), DVec3::ONE);
+                hung(m, |m| {
+                    let pid = m.shape(pyr, Stuff::GlazedTile);
+                    m.place(pid, v3(cx, top + drum_h, cz), DMat3::from_rotation_y(FRAC_PI_4), DVec3::ONE);
+                });
                 continue;
             }
-            // painted cedar ceiling
+            // cedar tie beams from arcade to arcade carry the roof; the painted ceiling hangs
+            // under them
             m.tint = 1.0;
-            m.block(v3(x0 + 0.3, top - 0.18, z0 + 0.3), v3(x1 - 0.3, top, z1 - 0.3), 0.01, Stuff::PaintedWood);
+            for zb in [z0 + 0.45, (z0 + z1) * 0.5, z1 - 0.45] {
+                m.block(v3(x0 - 0.3, top - 0.32, zb - 0.12), v3(x1 + 0.3, top, zb + 0.12), 0.01, Stuff::Timber);
+            }
+            hung(m, |m| m.block(v3(x0 + 0.3, top - 0.5, z0 + 0.3), v3(x1 - 0.3, top - 0.32, z1 - 0.3), 0.01, Stuff::PaintedWood));
             // two slopes of green glazed barrel tiles
             m.tint = 2.0;
             for side in [-1.0, 1.0] {
@@ -317,10 +382,14 @@ fn hall(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, p: &Plan) {
                             .collect()
                     })
                     .collect();
-                m.once(slab(&rows, 0.03), Stuff::GlazedTile);
+                hung(m, |m| {
+                    m.once(slab(&rows, 0.03), Stuff::GlazedTile);
+                });
             }
             // ridge tiles
-            m.once(crate::building_trim::tube(&[v3(cx, top + 0.24 + rise, z0), v3(cx, top + 0.24 + rise, z1)], 0.08, 8), Stuff::GlazedTile);
+            hung(m, |m| {
+                m.once(crate::building_trim::tube(&[v3(cx, top + 0.24 + rise, z0), v3(cx, top + 0.24 + rise, z1)], 0.08, 8), Stuff::GlazedTile);
+            });
         }
     }
     // ----- the mihrab: a lobed arch in the qibla wall opening into an eight-sided chamber with a
@@ -336,15 +405,20 @@ fn hall(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, p: &Plan) {
         }
         let w = 2.0 * r * (PI / 8.0).tan();
         let dir = v3(a.cos(), 0.0, a.sin());
-        let mesh = pierced(&rect(-w * 0.5 - 0.1, w * 0.5 + 0.1, f - p.foot - 0.0, f - p.foot + 5.2), &[], 0.5);
         m.tint = 3.0;
-        let id = m.shape(mesh, Stuff::Plaster);
-        m.place(id, v3(c.x, p.foot, c.z) + dir * (r + 0.25), wall_turn(dir.cross(DVec3::Y) * -1.0), DVec3::ONE);
+        wall(m, &mut layup, rng, s.near, &rect(-w * 0.5 - 0.1, w * 0.5 + 0.1, 0.0, f - p.foot + 5.2), &[], 0.5, v3(c.x, p.foot, c.z) + dir * (r + 0.25), wall_turn(dir.cross(DVec3::Y) * -1.0), hall_brick(), [Some(Skin::lime(3.0)), Some(Skin::lime(3.0))], Stuff::Plaster);
     }
     m.tint = 0.0;
-    muqarnas_vault(m, c + DVec3::Y * 5.2, r + 0.1, 1.9, 5, 16, Stuff::Plaster);
+    hung(m, |m| {
+        muqarnas_vault(m, c + DVec3::Y * 5.2, r + 0.1, 1.9, 5, 16, Stuff::Plaster);
+    });
+    // a brick ring over the chamber walls carries the vault and its tiled cap
+    m.tint = 3.0;
+    blocks(m, c + v3(-r - 0.5, 5.2, -r - 0.5), c + v3(r + 0.5, 5.6, r + 0.5), 3.0, 0.01, Stuff::Brick);
     m.tint = 2.0;
-    m.once(at(turned(&[v2(0.0, 0.0), v2(r + 0.9, 0.0), v2(0.0, 1.4)], 8), c + DVec3::Y * 7.2), Stuff::GlazedTile);
+    hung(m, |m| {
+        m.once(at(turned(&[v2(0.0, 0.0), v2(r + 0.9, 0.0), v2(0.0, 1.4)], 8), c + DVec3::Y * 5.6), Stuff::GlazedTile);
+    });
     m.tint = 0.0;
 }
 
@@ -371,6 +445,7 @@ fn outer_walls(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, p: &Plan, g
     sides.push((v3(-hw + s.wall * 0.5, 0.0, -hd), DVec3::Z, zs_full.clone(), true));
     sides.push((v3(hw - s.wall * 0.5, 0.0, -hd), DVec3::Z, zs_full, true));
     let mer = m.shape(merlon(0.62, 0.8, 2, s.wall * 0.6), Stuff::Plaster);
+    let mut layup = Layup::default();
     for (k, (start, along, cuts, gates)) in sides.iter().enumerate() {
         for w in cuts.windows(2) {
             let (u0, u1) = (w[0], w[1]);
@@ -388,12 +463,14 @@ fn outer_walls(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, p: &Plan, g
             if k == 0 && (mid.x - cx).abs() < 1.0 {
                 holes.push(moved(opening(1.9, 2.8, MoorishHead::ROUND), v2(cx - mid.x, f - p.foot)));
             }
-            let mesh = pierced(&rect(-len * 0.5, len * 0.5, 0.0, h + f - p.foot), &holes, s.wall);
             m.tint = 2.0;
-            let id = m.shape(mesh, Stuff::Plaster);
-            m.place(id, v3(mid.x, p.foot, mid.z), wall_turn(*along), DVec3::ONE);
+            // brick under ochre-pink plaster outside and white inside; which face of the
+            // panel is outside depends on the side
+            let out_plus = k == 1 || k == 3;
+            let skins = if out_plus { [Some(Skin::lime(0.0)), Some(Skin::lime(2.0))] } else { [Some(Skin::lime(2.0)), Some(Skin::lime(0.0))] };
+            wall(m, &mut layup, rng, s.near, &rect(-len * 0.5, len * 0.5, 0.0, h + f - p.foot), &holes, s.wall, v3(mid.x, p.foot, mid.z), wall_turn(*along), hall_brick(), skins, Stuff::Plaster);
             // the plaster skin inside is white
-            if holes.is_empty() {
+            if holes.is_empty() && !s.near {
                 m.tint = 0.0;
                 let inward = [DVec3::Z, -DVec3::Z, DVec3::X, -DVec3::X][k];
                 let skin = soft_box(v3(-len * 0.5, 0.0, -0.01), v3(len * 0.5, s.arcade, 0.01), 0.004);
@@ -404,25 +481,28 @@ fn outer_walls(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, p: &Plan, g
                 // a frame of brick round the gate arch and cedar leaves standing open
                 let band = pierced(&arch_band(2.6, 3.6, MoorishHead::ROUND, 0.45), &[], 0.12);
                 m.tint = 0.0;
-                let bid = m.shape(band, Stuff::Brick);
                 let out = if k == 1 || k == 3 { 1.0 } else { -1.0 };
                 let normal = if k < 2 { DVec3::Z } else { DVec3::X };
-                m.place(bid, v3(mid.x, f, mid.z) + normal * out * (s.wall * 0.5 + 0.05), wall_turn(*along), DVec3::ONE);
-                m.tint = 1.0;
-                let leaf = soft_box(v3(0.0, 0.0, -0.05), v3(1.3, 3.6, 0.05), 0.01);
-                let lid = m.shape(leaf, Stuff::PaintedWood);
-                for sg in [-1.0, 1.0] {
-                    let hinge = v3(mid.x, f, mid.z) + *along * (sg * 1.3) - normal * out * (s.wall * 0.5);
-                    let d = (-normal * out * 0.9 + *along * sg * 0.3).normalize();
-                    m.place(lid, hinge, wall_turn(d), DVec3::ONE);
-                }
+                hung(m, |m| {
+                    let bid = m.shape(band, Stuff::Brick);
+                    m.place(bid, v3(mid.x, f, mid.z) + normal * out * (s.wall * 0.5 + 0.05), wall_turn(*along), DVec3::ONE);
+                    m.tint = 1.0;
+                    let leaf = soft_box(v3(0.0, 0.0, -0.05), v3(1.3, 3.6, 0.05), 0.01);
+                    let lid = m.shape(leaf, Stuff::PaintedWood);
+                    for sg in [-1.0, 1.0] {
+                        let hinge = v3(mid.x, f, mid.z) + *along * (sg * 1.3) - normal * out * (s.wall * 0.5);
+                        let d = (-normal * out * 0.9 + *along * sg * 0.3).normalize();
+                        m.place(lid, hinge, wall_turn(d), DVec3::ONE);
+                    }
+                });
                 // steps down to the ground outside
                 let g = ground(mid.x + normal.x * out * 1.5, mid.z + normal.z * out * 1.5);
                 let mut y = f;
                 let mut d = s.wall * 0.5 + 0.2;
                 while y > g + 0.05 {
                     let rise = ((y - g) / ((y - g) / 0.17).ceil()).max(0.05);
-                    let st = soft_box(v3(-1.7, -rise - 0.1, -0.2), v3(1.7, 0.0, 0.2), 0.03);
+                    // each step a stone on its own footing down to the ground
+                    let st = soft_box(v3(-1.7, -(y - rise + 0.02 - p.foot), -0.2), v3(1.7, 0.0, 0.2), 0.03);
                     let sid = m.shape(st, Stuff::Sandstone);
                     m.place(sid, v3(mid.x, y - rise + 0.02, mid.z) + normal * out * d, wall_turn(*along), DVec3::ONE);
                     y -= rise;
@@ -434,7 +514,7 @@ fn outer_walls(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, p: &Plan, g
             m.tint = 2.0;
             for q in 0..nm {
                 let u = -len * 0.5 + len * (q as f64 + 0.5) / nm as f64;
-                m.place(mer, v3(mid.x, f + h + rng.pm(0.01), mid.z) + *along * u, wall_turn(*along), DVec3::ONE);
+                m.place(mer, v3(mid.x, f + h - 0.002 - rng.next() * 0.01, mid.z) + *along * u, wall_turn(*along), DVec3::ONE);
             }
         }
     }
@@ -445,7 +525,13 @@ fn outer_walls(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, p: &Plan, g
                 continue;
             }
             m.tint = 2.0;
-            m.block(v3(x - 0.75, p.foot, z - if out < 0.0 { 1.0 } else { 0.0 }), v3(x + 0.75, f + h - 0.6, z + if out > 0.0 { 1.0 } else { 0.0 }), 0.04, Stuff::Plaster);
+            let (lo, hi) = (v3(x - 0.75, p.foot, z - if out < 0.0 { 1.0 } else { 0.0 }), v3(x + 0.75, f + h - 0.6, z + if out > 0.0 { 1.0 } else { 0.0 }));
+            if s.near {
+                // brick in lifts no higher than a storey
+                blocks(m, lo, hi, 3.0, 0.01, Stuff::Brick);
+            } else {
+                m.block(lo, hi, 0.04, Stuff::Plaster);
+            }
         }
     }
     m.tint = 0.0;
@@ -473,26 +559,40 @@ fn court(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, p: &Plan) {
         for j in 0..nz {
             let (x, z) = (x0 + sx * (i as f64 + 0.5), z0 + sz * (j as f64 + 0.5));
             if pit(x, z) {
-                m.block(v3(x - sx * 0.5, f - 0.5, z - sz * 0.5), v3(x + sx * 0.5, f - 0.08 + rng.pm(0.02), z + sz * 0.5), 0.05, Stuff::Earth);
+                m.block(v3(x - sx * 0.5, p.foot, z - sz * 0.5), v3(x + sx * 0.5, f - 0.08 + rng.pm(0.02), z + sz * 0.5), 0.05, Stuff::Earth);
                 continue;
             }
             // the court falls a little towards its middle
             let fall = -0.06 * (1.0 - ((x - (x0 + x1) * 0.5).abs() / ((x1 - x0) * 0.5)).min(1.0));
-            m.place(shapes[rng.below(3)], v3(x, f + fall + rng.pm(0.003), z), DMat3::from_rotation_y(rng.pm(0.01)), DVec3::ONE);
+            let at = v3(x, f + fall + rng.pm(0.003), z);
+            hung(m, |m| {
+                m.place(shapes[rng.below(3)], at, DMat3::from_rotation_y(rng.pm(0.01)), DVec3::ONE);
+            });
+        }
+    }
+    // the paving lies on rammed earth over the whole court
+    let nb = |d: f64| ((d / 9.0).ceil() as usize).max(1);
+    let (bx, bz) = (nb(x1 - x0), nb(z1 - z0));
+    for i in 0..bx {
+        for j in 0..bz {
+            let (a0, a1) = (x0 + (x1 - x0) * i as f64 / bx as f64, x0 + (x1 - x0) * (i + 1) as f64 / bx as f64);
+            let (b0, b1) = (z0 + (z1 - z0) * j as f64 / bz as f64, z0 + (z1 - z0) * (j + 1) as f64 / bz as f64);
+            m.block(v3(a0, p.foot, b0), v3(a1, f - 0.18, b1), 0.02, Stuff::Earth);
         }
     }
     // the basin
     let c = v3((x0 + x1) * 0.5, f, (z0 + z1) * 0.5);
     let (bw, bd) = (4.2, 2.6);
     for (a, b) in [(v3(-bw * 0.5, 0.0, -bd * 0.5), v3(bw * 0.5, 0.55, -bd * 0.5 + 0.2)), (v3(-bw * 0.5, 0.0, bd * 0.5 - 0.2), v3(bw * 0.5, 0.55, bd * 0.5)), (v3(-bw * 0.5, 0.0, -bd * 0.5 + 0.2), v3(-bw * 0.5 + 0.2, 0.55, bd * 0.5 - 0.2)), (v3(bw * 0.5 - 0.2, 0.0, -bd * 0.5 + 0.2), v3(bw * 0.5, 0.55, bd * 0.5 - 0.2))] {
-        m.block(c + a, c + b, 0.03, Stuff::Marble);
+        m.block(c + a - DVec3::Y * 0.19, c + b, 0.03, Stuff::Marble);
     }
-    m.block(c + v3(-bw * 0.5 + 0.2, -0.1, -bd * 0.5 + 0.2), c + v3(bw * 0.5 - 0.2, 0.42, bd * 0.5 - 0.2), 0.01, Stuff::Water);
+    hung(m, |m| m.block(c + v3(-bw * 0.5 + 0.2, -0.1, -bd * 0.5 + 0.2), c + v3(bw * 0.5 - 0.2, 0.42, bd * 0.5 - 0.2), 0.01, Stuff::Water));
 }
 
 /// The minaret: a hollow shaft of rubble lifts with windows, relief panels, a tile band and
 /// merlons; the lantern; the ribbed cupola and the gilt balls.
 fn minaret(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, c: DVec3, foot: f64) {
+    let mut layup = Layup::default();
     let b = s.minaret_base;
     let wall = 2.3;
     let band_top = s.shaft - 1.1; // merlons stand above the tile band
@@ -514,14 +614,14 @@ fn minaret(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, c: DVec3, foot:
                 windows.push((u, head));
             }
             let len = b - if k % 2 == 1 { 2.0 * wall } else { 0.0 };
-            let mesh = pierced(&rect(-len * 0.5, len * 0.5, 0.0, lh), &holes, wall);
             m.tint = 0.0;
-            let id = m.shape(mesh, Stuff::Sandstone);
             let at_face = v3(c.x, ya, c.z) + *out * (b * 0.5 - wall * 0.5);
-            m.place(id, at_face, wall_turn(*along), DVec3::ONE);
+            self::wall(m, &mut layup, rng, s.near, &rect(-len * 0.5, len * 0.5, 0.0, lh), &holes, wall, at_face, wall_turn(*along), Core { length: 2.0, course: 1.3, ..Core::rubble() }, [None, None], Stuff::Sandstone);
             // a frame of cut stone round each window
+            let bears = m.bears;
+            m.bears = false;
             for (u, head) in windows {
-                let band = pierced(&arch_band(0.75, 1.9, head, 0.22), &[], 0.12);
+                let band = crate::moorish_arch::arch_band_solid(0.75, 1.9, head, 0.22, 0.12);
                 let bid = m.shape(band, Stuff::Sandstone);
                 m.place(bid, at_face + *out * (wall * 0.5 + 0.03) + *along * u + DVec3::Y * 0.9, wall_turn(*along), DVec3::ONE);
                 let mut frame = PieceMesh::default();
@@ -531,7 +631,11 @@ fn minaret(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, c: DVec3, foot:
                 let fid = m.shape(frame, Stuff::Sandstone);
                 m.place(fid, at_face + *out * (wall * 0.5 + 0.08) + *along * u, wall_turn(*along), DVec3::ONE);
             }
+            m.bears = bears;
         }
+        // carving and tile on the face of the top: hung on the shaft
+        let bears = m.bears;
+        m.bears = false;
         // the decorated top of each face: a blind arcade of lobed arches with a net of lozenges
         let face = v3(c.x, c.y, c.z) + *out * (b * 0.5);
         let panel_w = b - 2.2;
@@ -539,7 +643,7 @@ fn minaret(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, c: DVec3, foot:
         let net_h = band_top - 1.3 - arc_y - 4.2;
         let arches = if k % 2 == 0 { 3 } else { 5 };
         let aw = panel_w / arches as f64;
-        let holes: Vec<Vec<DVec2>> = (0..arches).map(|a| moved(opening(aw * 0.72, 2.4, MoorishHead::LOBED), v2(-panel_w * 0.5 + aw * (a as f64 + 0.5), 0.35))).collect();
+        let holes: Vec<Vec<DVec2>> = (0..arches).map(|a| moved(crate::wall_layup::below(&opening(aw * 0.72, 2.4, MoorishHead::LOBED), 3.45), v2(-panel_w * 0.5 + aw * (a as f64 + 0.5), 0.35))).collect();
         let arcade = pierced(&rect(-panel_w * 0.5, panel_w * 0.5, 0.0, 4.0), &holes, 0.18);
         let aid = m.shape(arcade, Stuff::Sandstone);
         m.place(aid, face + *out * 0.09 + DVec3::Y * arc_y, wall_turn(*along), DVec3::ONE);
@@ -549,6 +653,7 @@ fn minaret(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, c: DVec3, foot:
         // tile band of glazed turquoise and white
         m.tint = 4.0;
         m.once(at(rotate_panel(soft_box(v3(-b * 0.5 - 0.06, 0.0, -0.04), v3(b * 0.5 + 0.06, 1.25, 0.06), 0.01), *along), face + DVec3::Y * (band_top - 1.3)), Stuff::GlazedTile);
+        m.bears = bears;
         // merlons above it
         m.tint = 0.0;
         let mer = m.shape(merlon(1.0, 1.15, 2, 0.6), Stuff::Sandstone);
@@ -558,7 +663,7 @@ fn minaret(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, c: DVec3, foot:
         }
     }
     // the platform at the top of the shaft
-    m.block(v3(c.x - b * 0.5 + 0.2, c.y + band_top - 0.4, c.z - b * 0.5 + 0.2), v3(c.x + b * 0.5 - 0.2, c.y + band_top, c.z + b * 0.5 - 0.2), 0.02, Stuff::Sandstone);
+    blocks(m, v3(c.x - b * 0.5 + 0.2, c.y + band_top - 0.4, c.z - b * 0.5 + 0.2), v3(c.x + b * 0.5 - 0.2, c.y + band_top, c.z + b * 0.5 - 0.2), 4.5, 0.02, Stuff::Sandstone);
     // ----- the lantern
     let lb = s.lantern;
     let lw = 0.85;
@@ -568,15 +673,15 @@ fn minaret(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, c: DVec3, foot:
     for (k, (out, along)) in faces.iter().enumerate() {
         let len = lb - if k % 2 == 1 { 2.0 * lw } else { 0.0 };
         let holes = vec![moved(opening(0.9, 2.0, MoorishHead::ROUND), v2(0.0, 1.0))];
-        let mesh = pierced(&rect(-len * 0.5, len * 0.5, 0.0, l_top - l_base), &holes, lw);
         m.tint = 0.0;
-        let id = m.shape(mesh, Stuff::Sandstone);
         let at_face = v3(c.x, l_base, c.z) + *out * (lb * 0.5 - lw * 0.5);
-        m.place(id, at_face, wall_turn(*along), DVec3::ONE);
+        self::wall(m, &mut layup, rng, s.near, &rect(-len * 0.5, len * 0.5, 0.0, l_top - l_base), &holes, lw, at_face, wall_turn(*along), Core { length: 2.0, course: 1.3, ..Core::rubble() }, [None, None], Stuff::Sandstone);
         let face = v3(c.x, l_base, c.z) + *out * (lb * 0.5);
-        sebka(m, face + *out * 0.06 + DVec3::Y * 4.0, *along, lb - 1.0, l_band - l_base - 4.4, 0.8, 0.12, 0.12);
-        m.tint = 4.0;
-        m.once(at(rotate_panel(soft_box(v3(-lb * 0.5 - 0.04, 0.0, -0.03), v3(lb * 0.5 + 0.04, 0.9, 0.05), 0.01), *along), face + DVec3::Y * (l_band - l_base)), Stuff::GlazedTile);
+        hung(m, |m| {
+            sebka(m, face + *out * 0.06 + DVec3::Y * 4.0, *along, lb - 1.0, l_band - l_base - 4.4, 0.8, 0.12, 0.12);
+            m.tint = 4.0;
+            m.once(at(rotate_panel(soft_box(v3(-lb * 0.5 - 0.04, 0.0, -0.03), v3(lb * 0.5 + 0.04, 0.9, 0.05), 0.01), *along), face + DVec3::Y * (l_band - l_base)), Stuff::GlazedTile);
+        });
         m.tint = 0.0;
         let mer = m.shape(merlon(0.7, 0.8, 2, 0.45), Stuff::Sandstone);
         for q in 0..4 {
@@ -585,7 +690,7 @@ fn minaret(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, c: DVec3, foot:
         }
     }
     // the ribbed cupola on the lantern
-    let dome_r = lb * 0.5 - 0.9;
+    let dome_r = lb * 0.5 - 0.8; // resting on the lantern walls
     let base_y = l_top;
     let profile: Vec<DVec2> = (0..=10).map(|i| {
         let a = FRAC_PI_4 * 2.0 * i as f64 / 10.0;
@@ -601,10 +706,15 @@ fn minaret(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, c: DVec3, foot:
             let t = FRAC_PI_4 * 2.0 * i as f64 / 8.0;
             v3(c.x + a.cos() * (dome_r + 0.05) * t.cos(), base_y + (dome_r * 1.05 + 0.05) * t.sin(), c.z + a.sin() * (dome_r + 0.05) * t.cos())
         }).collect();
-        m.once(crate::building_trim::tube(&path, 0.07, 6), Stuff::Plaster);
+        hung(m, |m| {
+            m.once(crate::building_trim::tube(&path, 0.07, 6), Stuff::Plaster);
+        });
     }
     m.tint = 0.0;
-    // the finial: a gilt spire through three balls, largest at the foot, and a little crescent
+    // the finial: a gilt spire through three balls, largest at the foot, and a little crescent,
+    // hung on the cupola
+    let bears = m.bears;
+    m.bears = false;
     let spire_base = base_y + dome_r * 1.05;
     let top = c.y + s.minaret_top;
     m.once(crate::building_trim::tube(&[v3(c.x, spire_base - 0.3, c.z), v3(c.x, top - 0.4, c.z)], 0.09, 8), Stuff::Gilt);
@@ -620,6 +730,7 @@ fn minaret(m: &mut BuildingModel, rng: &mut Rng, s: &MosqueSpec, c: DVec3, foot:
     }
     let _ = rng;
     m.once(at(turned(&[v2(0.0, 0.0), v2(0.18, 0.0), v2(0.22, 0.25), v2(0.0, 0.4)], 12), v3(c.x, top - 0.4, c.z)), Stuff::Gilt);
+    m.bears = bears;
 }
 
 /// Turns a panel drawn along +X to run along `along`.
@@ -681,12 +792,18 @@ pub const SET: &[Landmark] = &[Landmark {
     place: "Marrakesh, Morocco",
     year: 1158,
     style: "Almohad",
-    build: || built(koutoubia(&MosqueSpec::default())),
+    build: || built(koutoubia(&MosqueSpec { near: true, ..MosqueSpec::default() })),
 }];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn near_koutoubia_can_be_demolished() {
+        let m = koutoubia(&MosqueSpec { near: true, ..MosqueSpec::default() }).unwrap();
+        crate::demolish::demolishable(&m).unwrap();
+    }
 
     #[test]
     fn koutoubia_has_published_measures() {
