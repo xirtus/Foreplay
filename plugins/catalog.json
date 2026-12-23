@@ -337,9 +337,9 @@
   },
   {
     "id": "crumple",
-    "name": "Cars made of real parts that crumple",
+    "name": "Cars, motorcycles and bicycles made of real parts that crumple",
     "category": "physics",
-    "summary": "Twelve whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier, open six-seater with fins, and four show cars: a glass pyramid, a copper wedge, a white saucer, a silver car with glass doors), each a couple of hundred real parts with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
+    "summary": "Twelve whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier, open six-seater with fins, and four show cars: a glass pyramid, a copper wedge, a white saucer, a silver car with glass doors), each a couple of hundred real parts, and eight two-wheelers (trick bicycle, road racer, town bicycle, motocrosser, sports twin, chopper, forties cruiser, scooter) down to chain links and spokes, with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
     "status": "experimental",
     "crate": "foreplay-crumple",
     "paths": [
@@ -347,6 +347,7 @@
     ],
     "entry": [
       "CARS",
+      "CYCLES",
       "Car",
       "Rig",
       "Crash",
@@ -370,7 +371,7 @@
       "crates/foreplay-crumple/README.md"
     ],
     "repo": "",
-    "notes": "Two solvers over the same parts: the slow one (`crash`, `film`) is the reference; `live` wrecks any of the cars in real time and is what `vehicles` drives. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
+    "notes": "`cycles::CYCLES` say where a rider sits, holds on and puts their feet (`Fit`); nothing drives them yet. Two solvers over the same parts: the slow one (`crash`, `film`) is the reference; `live` wrecks any of the cars in real time and is what `vehicles` drives. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
   },
   {
     "id": "destruction",
@@ -1315,7 +1316,7 @@
     "id": "learned-motion",
     "name": "Learned motion (motion matching locomotion)",
     "category": "character",
-    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps ankles, toes and knees inside human limits, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
@@ -1330,6 +1331,7 @@
       "Wish",
       "grow::Gait",
       "body::BodyDriver",
+      "joints::limit",
       "own::database",
       "foreplay_people::Mover"
     ],

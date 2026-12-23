@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Motorcycles, a scooter and bicycles, made of their real parts like the cars.
+//!
+//! The front axle is at `z = 0` and the bike stands upright on `y = 0`. Every one of them says
+//! where its rider goes ([`Fit`]), and which of its parts turn with the bars.
+
+use crate::kit::Car;
+
+mod kit;
+mod moto;
+mod pedal;
+pub use kit::Fit;
+
+/// One of the two-wheelers.
+#[derive(Clone, Copy, Debug)]
+pub struct Cycle {
+    /// Its parts, finish, weight and how it goes. `drives` counts the rider's weight nowhere.
+    pub car: Car,
+    pub fit: Fit,
+}
+
+impl Cycle {
+    /// Does this part turn with the bars?
+    #[must_use]
+    pub fn steers(name: &str) -> bool {
+        ["front ", "fork", "bar ", "handlebar", "headlamp", "stem"].iter().any(|w| name.starts_with(w))
+    }
+}
+
+macro_rules! shed {
+    ($($bike:ident)*) => {
+        $(pub mod $bike;)*
+        /// Every two-wheeler that can be built.
+        pub const CYCLES: &[Cycle] = &[$($bike::CYCLE),*];
+        /// The files they come from.
+        pub(crate) const SOURCES: &[&str] = &[include_str!("kit.rs"), include_str!("moto.rs"), include_str!("pedal.rs"), $(include_str!(concat!(stringify!($bike), ".rs"))),*];
+    };
+}
+
+// A new one is a file of its own and its name here.
+shed! {
+    jersey burlap dupioni fringe cheviot percale voile cambric
+}

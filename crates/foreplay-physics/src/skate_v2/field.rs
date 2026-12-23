@@ -472,7 +472,7 @@ impl SkateRigV2 {
         }
         let next = from + self.rider_vel * dt;
         let mut there = field.contact(next);
-        if there.gap < -0.06 {
+        if there.gap < -self.config.step_up {
             // An upright face: a curb, the side of a ledge, a wall.
             self.rider_vel = -self.rider_vel * 0.15;
             if speed.abs() > 3.0 {

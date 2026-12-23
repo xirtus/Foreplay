@@ -9,6 +9,8 @@
 //! how far each source joint turned from its T-pose, places the hips by leg
 //! length, and solves each leg so that the ankle stands exactly where the
 //! motion's (already locked) foot stands and no sole goes under the floor.
+//! Last come the limits of [`crate::joints`]: an ankle that would bend too far
+//! tips the foot over its ball instead.
 //!
 //! This is the live, per-frame path. Whole-clip retargeting with a report
 //! lives in Polymour (`foreplay-polyamour::kinefx_retarget`).
@@ -16,6 +18,7 @@
 //! Both skeletons must rest in a T-pose, face +Z, with +Y up and +X the
 //! character's left.
 
+use crate::joints::{Ankle, FOLDED, hold_foot, hold_toes};
 use crate::skeleton::{Globals, Leg, Rig, Skeleton};
 use bevy_math::{Quat, Vec3};
 
@@ -387,6 +390,27 @@ impl BodyDriver {
         self.finish(pose);
     }
 
+    /// `pose` seen from a frame that stands at `at`, turned by `turn`.
+    pub fn seen_from(&self, at: Vec3, turn: Quat, pose: &mut BodyPose) {
+        let back = turn.inverse();
+        for &i in &self.order {
+            pose.world[i] = (back * pose.world[i]).normalize();
+            if self.bones[i].parent.is_none() {
+                pose.root = back * (pose.pos[i] - at) - self.bones[i].head;
+            }
+        }
+        self.finish(pose);
+    }
+
+    /// Part of the way (`0..1`) from `pose` to another pose of the same body.
+    pub fn mix(&self, to: &BodyPose, share: f32, pose: &mut BodyPose) {
+        pose.root = pose.root.lerp(to.root, share);
+        for (a, b) in pose.world.iter_mut().zip(&to.world) {
+            *a = a.slerp(*b, share);
+        }
+        self.finish(pose);
+    }
+
     /// Turns every bone the way its source joints turned.
     fn copy_turns(&self, g: &Globals, pose: &mut BodyPose) {
         let n = self.bones.len();
@@ -423,8 +447,35 @@ impl BodyDriver {
     /// motion bends it.
     fn solve_leg(&self, l: BodyLeg, target: Vec3, pose: &mut BodyPose) {
         let at = |i: usize| self.bones[i].head;
-        self.solve_limb([l.thigh, l.shin], [at(l.shin) - at(l.thigh), at(l.foot) - at(l.shin)], Vec3::Z, target, pose);
+        let rest = [at(l.shin) - at(l.thigh), at(l.foot) - at(l.shin)];
+        let aim = |to: Vec3, pose: &mut BodyPose| {
+            self.solve_limb([l.thigh, l.shin], rest, Vec3::Z, to, FOLDED, pose);
+            self.upright(l, pose)
+        };
+        let shin = aim(target, pose);
+        let asked = pose.world[l.foot];
+        if let Some(foot) = hold_foot(target, asked, l.sole[1] - at(l.foot), shin, |to| aim(to, pose)) {
+            pose.world[l.foot] = foot;
+            // The toes stay where they stood.
+            if let Some(toes) = l.toes {
+                pose.world[toes] = hold_toes(foot, pose.world[toes]);
+            }
+        }
         self.carry(pose);
+    }
+
+    /// The shin's turn from upright: bodies rest with their shins a little
+    /// aslant.
+    fn upright(&self, l: BodyLeg, pose: &BodyPose) -> Quat {
+        let slant = self.links[l.shin].map_or(Quat::IDENTITY, |link| link.align);
+        pose.world[l.shin] * slant.inverse()
+    }
+
+    /// How far both ankles of a pose are bent, in the order of
+    /// [`Self::legs`].
+    #[must_use]
+    pub fn ankles(&self, pose: &BodyPose) -> [Ankle; 2] {
+        self.legs.map(|l| Ankle::of(self.upright(l, pose).inverse() * pose.world[l.foot]))
     }
 
     /// Upper arm and forearm reach `target`, elbow where the motion has it.
@@ -435,7 +486,7 @@ impl BodyDriver {
         // again at what is left.
         let mut aim = target;
         for _ in 0..4 {
-            let turn = self.solve_limb([a.upper, a.fore], [first, second], Vec3::NEG_Z, aim, pose);
+            let turn = self.solve_limb([a.upper, a.fore], [first, second], Vec3::NEG_Z, aim, 0.0, pose);
             if let Some(twin) = a.twin {
                 pose.world[twin] = (turn * pose.world[twin]).normalize();
             }
@@ -446,13 +497,14 @@ impl BodyDriver {
     }
 
     /// Two bones reach `target`, bending to the side the motion bends them;
-    /// `front` is that side at rest, `first` and `second` the bones at rest.
+    /// `front` is that side at rest, `first` and `second` the bones at rest,
+    /// `folded` the angle left between them at the most.
     /// Returns the lower bone's extra turn.
-    fn solve_limb(&self, [upper, lower]: [usize; 2], [first, second]: [Vec3; 2], front: Vec3, target: Vec3, pose: &mut BodyPose) -> Quat {
+    fn solve_limb(&self, [upper, lower]: [usize; 2], [first, second]: [Vec3; 2], front: Vec3, target: Vec3, folded: f32, pose: &mut BodyPose) -> Quat {
         let (l1, l2) = (first.length(), second.length());
         let hip = pose.pos[upper];
         let d = target - hip;
-        let dist = d.length().clamp((l1 - l2).abs() + 1e-3, (l1 + l2) * 0.9995);
+        let dist = d.length().clamp((l1 * l1 + l2 * l2 - 2.0 * l1 * l2 * folded.cos()).sqrt().max(1e-3), (l1 + l2) * 0.9995);
         let dir = d.normalize_or(Vec3::NEG_Y);
         // Bend side: where the motion's knee is, plus the bone's own front so
         // that a straight limb still has a side.

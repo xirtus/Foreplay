@@ -20,7 +20,9 @@ use bevy_math::{Mat3, Quat, Vec3};
 use rayon::prelude::*;
 use std::collections::HashMap;
 
+mod doors;
 mod keep;
+pub use doors::Door;
 pub use keep::key;
 
 /// Speed at which things that have got into each other are eased apart, m/s.
@@ -148,6 +150,8 @@ pub struct Pattern {
     /// The cabin floor and what surrounds it: where the car is, is where this is.
     core: Vec<u32>,
     core_body: u32,
+    /// What opens.
+    pub doors: Vec<Door>,
 }
 
 /// Spread nodes over `points`, `apart` metres from each other, at least `least` of them.
@@ -217,7 +221,7 @@ fn creased(points: &[Vec3], tris: &[[u32; 3]]) -> (Vec<Vec3>, Vec<Vec3>, Vec<[u3
 fn drawn(f: Finish, solid: bool) -> (f32, f32) {
     match f {
         Finish::Paint | Finish::Second => (0.032, 5e-4),
-        Finish::Chrome | Finish::LampGlass | Finish::RedLens | Finish::AmberLens | Finish::Red | Finish::Amber | Finish::Mirror | Finish::Dial => (0.03, 5e-4),
+        Finish::Chrome | Finish::LampGlass | Finish::RedLens | Finish::AmberLens | Finish::BlueLens | Finish::Red | Finish::Amber | Finish::Mirror | Finish::Dial => (0.03, 5e-4),
         Finish::Tyre | Finish::White => (0.04, 3e-3),
         Finish::Silver => (0.04, 1.0e-3),
         Finish::Glass | Finish::Pane => (0.05, 5e-4),
@@ -432,18 +436,44 @@ impl Pattern {
             wheel_body[k] = body[i];
             bodies[body[i] as usize].rolls = true;
         }
+        // on two wheels, left and right are the same one, and the front one can be driven back
+        // as far as the engine, which stops it
+        if wheel_body[0] != u32::MAX && wheel_body[1] == u32::MAX {
+            let behind = hubs[0].z - tyre.0 - 0.03;
+            let b = &bodies[wheel_body[0] as usize];
+            for i in b.from..b.to {
+                for j in (0..nodes.len() as u32).filter(|j| nodes[*j as usize].z < behind && nodes[*j as usize].x.abs() < 0.25) {
+                    apart.push((i.min(j), i.max(j), 0.13));
+                }
+            }
+            apart.sort_by(|x, y| (x.0, x.1).cmp(&(y.0, y.1)).then(x.2.total_cmp(&y.2)));
+            apart.dedup_by_key(|x| (x.0, x.1));
+        }
+        for k in [0, 2] {
+            if wheel_body[k + 1] == u32::MAX {
+                (hubs[k + 1], wheel_body[k + 1]) = (hubs[k], wheel_body[k]);
+            }
+        }
         let base = hubs[0].z - hubs[2].z;
         // floor and sills between the wheels
         let core: Vec<u32> = (0..nodes.len() as u32).filter(|i| {
             let (p, b) = (nodes[*i as usize], &bodies[body_of[*i as usize] as usize]);
             let u = (hubs[0].z - p.z) / base;
-            b.frame == Frame::Sheet && (0.36..0.86).contains(&u) && p.y < hubs[0].y + 0.25
+            b.frame == Frame::Sheet && !b.rolls && (0.36..0.86).contains(&u) && p.y < hubs[0].y + 0.25
         }).collect();
         let mut votes: HashMap<u32, u32> = HashMap::new();
         for i in &core {
             *votes.entry(body_of[*i as usize]).or_default() += 1;
         }
-        let core_body = votes.into_iter().max_by_key(|v| (v.1, v.0)).map_or(0, |v| v.0);
+        let mut core_body = votes.into_iter().max_by_key(|v| (v.1, v.0)).map_or(0, |v| v.0);
+        // a motorcycle has no cabin: it is where its engine is, whatever fairing it loses
+        let mut core = core;
+        if wheel_body[0] == wheel_body[1] {
+            let engine = bodies.iter().enumerate().filter(|(_, b)| b.frame == Frame::Solid && !b.rolls && b.mass > 12.0);
+            if let Some((k, b)) = engine.max_by(|x, y| x.1.mass.total_cmp(&y.1.mass)) {
+                (core_body, core) = (k as u32, (b.from..b.to).collect());
+            }
+        }
         // what is drawn
         let done: Vec<_> = items.par_iter().enumerate().with_max_len(1).map(|(i, p)| {
             let b = &bodies[body[i] as usize];
@@ -470,7 +500,9 @@ impl Pattern {
         let bounds = nodes.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
         let mass = bodies.iter().map(|b| b.mass).sum();
         let middle = nodes.iter().zip(&weight).map(|(p, w)| *p / *w).sum::<Vec3>() / weight.iter().map(|w| 1.0 / w).sum::<f32>();
-        Self { name: car.name, trim: car.trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body }
+        let mut p = Self { name: car.name, trim: car.trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body, doors: vec![] };
+        p.doors = doors::find(&p);
+        p
     }
 
     /// The body of the first part with one of these names.
@@ -507,7 +539,8 @@ impl Pattern {
 /// Wheels turn; what they are bolted to does not.
 fn turns(name: &str, body: u32, wheels: &[u32; 4]) -> Option<u8> {
     let k = usize::from(name.contains("rear")) * 2 + usize::from(name.contains("right"));
-    (wheels[k] == body && ["tyre", "wheel", "hub cap", "spinner", "disc"].iter().any(|w| name.contains(w))).then_some(k as u8)
+    // a laced wheel turns on spokes, with its hub a body of its own
+    ((wheels[k] == body || name.contains("wheel hub")) && ["tyre", "wheel", "hub cap", "spinner", "disc"].iter().any(|w| name.contains(w))).then_some(k as u8)
 }
 
 /// Would `j`, going through its own neighbours, have picked `i` as well?
@@ -596,6 +629,9 @@ pub struct Wreck {
     pub speed: Vec<Vec3>,
     /// Length of each strut now; below zero once it is gone.
     long: Vec<f32>,
+    /// Length of each strut at ease; only that of a hinge ever changes.
+    rest: Vec<f32>,
+    ajar: doors::Ajar,
     high: Vec<f32>,
     /// How near each pair may come; less once it has been squeezed.
     near: Vec<f32>,
@@ -628,6 +664,8 @@ impl Wreck {
             at: p.nodes.clone(),
             speed: vec![Vec3::ZERO; p.nodes.len()],
             long: p.struts.iter().map(|s| s.long).collect(),
+            rest: p.struts.iter().map(|s| s.long).collect(),
+            ajar: doors::Ajar::new(p),
             high: p.bends.iter().map(|b| b.high).collect(),
             near: p.apart.iter().map(|a| a.2).collect(),
             turned: vec![Quat::IDENTITY; p.bodies.len()],
@@ -821,7 +859,7 @@ impl Wreck {
             if self.long[r.start] < 0.0 {
                 continue;
             }
-            let worst = r.clone().map(|k| self.long[k] - p.struts[k].long).fold(f32::MIN, f32::max);
+            let worst = r.clone().map(|k| self.long[k] - self.rest[k]).fold(f32::MIN, f32::max);
             if worst > GIVE || self.gone[j.a as usize] || self.gone[j.b as usize] {
                 self.long[r].fill(-1.0);
                 self.broken += 1;
@@ -841,7 +879,12 @@ impl Wreck {
     /// Where the cabin is and how it is turned, against the car as drawn.
     #[must_use]
     pub fn pose(&self) -> (Vec3, Quat) {
-        self.fit(&self.pattern.core, &vec![1.0; self.pattern.core.len()])
+        let p = &self.pattern;
+        if self.ajar.open.iter().all(|o| *o == 0.0) {
+            return self.fit(&p.core, &vec![1.0; p.core.len()]);
+        }
+        let of: Vec<u32> = p.core.iter().copied().filter(|i| !self.is_ajar(p.body_of[*i as usize])).collect();
+        self.fit(&of, &vec![1.0; of.len()])
     }
 
     /// The same by what has not been bent: a floor stove in from one side is still where its other
@@ -851,7 +894,7 @@ impl Wreck {
         let of: Vec<u32> = (0..self.at.len() as u32)
             .filter(|&i| {
                 let b = p.body_of[i as usize] as usize;
-                p.bodies[b].frame == Frame::Sheet && !self.loose[b]
+                p.bodies[b].frame == Frame::Sheet && !self.loose[b] && !self.is_ajar(b as u32)
             })
             .collect();
         let (mut at, mut q) = self.pose();
@@ -924,7 +967,7 @@ impl Wreck {
             }
             let (now, was) = (&now[..n], &was[..n]);
             // first the turn, with the old normal as a hint, then the stretch
-            let q = turn(&squares(now, was, Vec3::ZERO, Vec3::ZERO), self.turned[p.core_body as usize], 12);
+            let q = turn(&squares(now, was, Vec3::ZERO, Vec3::ZERO), self.turned[p.body_of[i] as usize], 12);
             let up = q * p.out[i];
             let f = squares(now, was, up, p.out[i]) * p.square[i];
             // which way it has been pressed together most
@@ -1015,7 +1058,7 @@ impl Wreck {
             let n = (self.at[node] - c).normalize_or(Vec3::Y);
             return Some(([node as u32; 3], n));
         }
-        let turn = self.turned[p.core_body as usize];
+        let turn = self.turned[k];
         let e: Vec<Vec3> = p.ring[node].iter().take(6).map(|j| self.at[*j as usize] - self.at[node]).collect();
         let n = facing(&e, turn * p.out[node]);
         Some(([node as u32, p.ring[node][0], p.ring[node][1]], n))
@@ -1034,8 +1077,8 @@ impl Wreck {
         if self.gone[body as usize] || self.taken[body as usize] {
             return Hold::Off;
         }
-        let mut all = self.pattern.joints.iter().filter(|j| j.a == body || j.b == body);
-        if all.any(|j| self.long[j.from as usize] < 0.0) { Hold::Hanging } else { Hold::Fast }
+        let mut all = self.pattern.joints.iter().enumerate().filter(|(_, j)| j.a == body || j.b == body);
+        if all.any(|(n, j)| self.long[j.from as usize] < 0.0 && !self.ajar.undone(n)) { Hold::Hanging } else { Hold::Fast }
     }
 
     /// How far, on average, the metal round a place on the unharmed car has moved, in metres.
@@ -1045,7 +1088,7 @@ impl Wreck {
         let p = &self.pattern;
         let (mut sum, mut n) = (0.0, 0.0f32);
         for (i, x) in p.nodes.iter().enumerate() {
-            if x.distance(near) < reach && !self.taken[p.body_of[i] as usize] {
+            if x.distance(near) < reach && !self.taken[p.body_of[i] as usize] && !self.is_ajar(p.body_of[i]) {
                 sum += (self.at[i] - *x).length().min(1.0);
                 n += 1.0;
             }

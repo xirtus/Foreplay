@@ -21,6 +21,7 @@ mod world;
 
 use bevy_math::{Quat, Vec2, Vec3};
 use camera::{Eye, Lens};
+use foreplay_people::{Person, PersonRecipe};
 use foreplay_skate::board::{BoardPart, board_mesh, wheel_mesh};
 use foreplay_skate::park::{Park, ParkSpec};
 use foreplay_skate::{Rider, SkaterBody};
@@ -513,12 +514,17 @@ fn main() {
         }
         "plan" => {
             let parks = [shots::spec(), shots::big()].map(|s| Park::grow(&s));
+            let mut fell = false;
+            let person = Person::new(&PersonRecipe::woman(3, 1.70, 62.0)).expect("a person");
+            let mut body = SkaterBody::new(&person).expect("a whole skeleton");
             for s in shots::all(&parks) {
-                let take = Take::new(&parks[usize::from(s.big)], &s, 1.0);
-                println!("{}\n{}", take.report(&s), take.jerks());
+                let take = Take::new(&parks[usize::from(s.big)], &s, body.scale);
+                println!("{}\n{}", take.report(&s), take.jerks(&mut body));
+                fell |= take.fell();
             }
+            assert!(!fell, "somebody falls: move the shot");
         }
-        "sheet" | "film" | "still" => {
+        "sheet" | "film" | "still" | "feet" => {
             let parks = [shots::spec(), shots::big()].map(|s| Park::grow(&s));
             let list = shots::all(&parks);
             let quick = what == "sheet" && number(5, 0.0) > 0.0;
@@ -530,7 +536,7 @@ fn main() {
             let picked = |i: usize, s: &Shot| {
                 let from = if what == "sheet" {
                     args.get(2..3)
-                } else if what == "still" {
+                } else if what == "still" || what == "feet" {
                     args.get(3..4)
                 } else {
                     args.get(3..)
@@ -555,7 +561,10 @@ fn main() {
             for (i, s) in list.iter().enumerate().filter(|(i, s)| picked(*i, s)) {
                 let (w, still) = parks[usize::from(s.big)].as_ref().expect("a park");
                 let actor = &mut cast[s.who];
-                let take = Take::new(&w.park, s, actor.body.scale);
+                let mut take = Take::new(&w.park, s, actor.body.scale);
+                if what == "feet" {
+                    take.view = shots::View::Feet;
+                }
                 eprintln!("{}", take.report(s));
                 if what == "film" {
                     let wide = number(2, 1280.0) as usize;
@@ -594,7 +603,7 @@ fn main() {
                             }
                         },
                     );
-                } else if what == "still" {
+                } else if what == "still" || what == "feet" {
                     let wide = number(2, 1280.0) as usize;
                     let f = Frame {
                         wide,
@@ -611,7 +620,7 @@ fn main() {
                         |_, t| when.iter().any(|s| (s - t).abs() < 0.5 / FPS),
                         &f,
                         |k, p| {
-                            p.save(dir.join(format!("{}_{k:04}.png", s.name)))
+                            p.save(dir.join(format!("{}-{what}_{k:04}.png", s.name)))
                                 .expect("a picture")
                         },
                     );

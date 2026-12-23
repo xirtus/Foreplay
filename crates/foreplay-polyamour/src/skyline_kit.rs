@@ -926,12 +926,28 @@ pub const SET: &[crate::landmark_set::Landmark] = &[
         build: || crate::landmark_set::built(crate::skyline_chrysler::chrysler_building()),
     },
     crate::landmark_set::Landmark {
+        id: "empire_state_building",
+        name: "Empire State Building",
+        place: "New York",
+        year: 1931,
+        style: "Art Deco",
+        build: || crate::landmark_set::built(crate::skyline_empire::empire_state_building()),
+    },
+    crate::landmark_set::Landmark {
         id: "guggenheim_new_york",
         name: "Solomon R. Guggenheim Museum",
         place: "New York",
         year: 1959,
         style: "Modern",
         build: || crate::landmark_set::built(crate::skyline_guggenheim::guggenheim_museum()),
+    },
+    crate::landmark_set::Landmark {
+        id: "seagram_building",
+        name: "Seagram Building",
+        place: "New York",
+        year: 1958,
+        style: "International Style",
+        build: || crate::landmark_set::built(crate::skyline_seagram::seagram_building()),
     },
 ];
 
