@@ -30,6 +30,9 @@ pub fn layout(seed: u64) -> Layout {
     lay.open_mine();
     // last, so the land and its ledges don't depend on it
     lay.build_skatepark();
+    let railway = crate::railway::Railway::survey(&lay);
+    railway.form(&mut lay);
+    lay.railway = Some(std::sync::Arc::new(railway));
     lay
 }
 
