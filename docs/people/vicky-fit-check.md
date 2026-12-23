@@ -5,6 +5,8 @@
 > (`a2d1dc9b`); these exact numbers have not been recomputed on that newer fitter.
 >
 > Illustrated summary: [reference-body-measurements.html](reference-body-measurements.html#fits).
+>
+> Current scan-bearing baseline (64-slice probe, 20 scan components, clean body): [body-baseline.md](body-baseline.md). The preset files were replaced there; these tables remain historical.
 
 A measured test of `scripts/people/fit_body.py` on the local Vicky reference, on
 branch `codex/genny-body-shape` (from `origin/master` at `d320549f`).  Only

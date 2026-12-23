@@ -1,0 +1,27 @@
+# Foreplay body preset: our own procedural body, fitted by tape measure.
+# Load with foreplay_people::body_fit::BodyPreset::from_text, build with .person(seed).
+name = "james"
+sex = 1.000
+height_m = 1.742
+mass_kg = 67.2
+body_fat = 0.250
+scan = -1.068, -0.631, -0.043, 0.370, -0.150, -0.274, 2.316, 1.915, 2.143, -0.247, -2.078, -1.340, -0.290, -0.184, 2.174, -1.817, 6.000, -1.317, -0.520, 1.940
+shoulder_width = -2.06
+shoulder_slope = 0.46
+neck = -2.03
+ribcage = 0.04
+back = -0.35
+chest = -2.46
+bust = -0.73
+bust_lift = 0.31
+waist = -0.50
+belly = -0.85
+hips = -0.67
+buttocks = -0.29
+buttock_lift = 2.12
+thighs = -0.39
+calves = 0.04
+upper_arms = 0.03
+forearms = 0.74
+leg_length = -0.32
+arm_length = 0.12
