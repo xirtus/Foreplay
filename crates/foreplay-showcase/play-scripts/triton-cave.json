@@ -1,0 +1,9 @@
+[
+  {"t": 0, "mv": [0, 1], "shot": "cave-approach"},
+  {"t": 3.5, "shot": "cave-mouth"},
+  {"t": 5, "shot": "cave-passage"},
+  {"t": 6.7, "shot": "cave-exit"},
+  {"t": 7, "mv": [0, -1]},
+  {"t": 7.75, "mv": [0, 0], "vehicle": true, "shot": "dismounted"},
+  {"t": 8.2, "vehicle": true, "shot": "remounted"}
+]

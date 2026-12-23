@@ -218,8 +218,17 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
 
 /// The island game with the project's plugin choices applied.
 pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGame> {
-    let mut g = IslandGame::new(scene, &o.spawn);
     let gate = PluginGate::new((), o.plugins.as_deref());
+    let spawn = if !(gate.enabled("triton-ride") && gate.enabled("vehicles")) {
+        match o.spawn.as_str() {
+            "triton" | "triton-river" => "falls",
+            "triton-cave" => "harbor",
+            other => other,
+        }
+    } else {
+        &o.spawn
+    };
+    let mut g = IslandGame::new(scene, spawn);
     g.combat_enabled = gate.enabled("combat");
     // Oxide survival vitals: on unless the project's plugin list leaves Oxide out
     if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "oxide-mst" || p == "hyper-survival")) {
@@ -230,7 +239,7 @@ pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGam
 
 /// Gameplay plugins whose player actions can be switched off per project.
 /// Each maps to the buttons that start that activity.
-pub const GATED_PLUGINS: &[&str] = &["wingsuit", "jetpack", "surf", "skate", "vehicles", "combat", "rpg-town", "first-person"];
+pub const GATED_PLUGINS: &[&str] = &["wingsuit", "jetpack", "surf", "skate", "vehicles", "combat", "rpg-town", "first-person", "triton-ride"];
 
 /// Wraps a game and drops the buttons of plugins the project left out, so a
 /// project with `"plugins": [...]` only offers the activities it lists.
@@ -238,13 +247,13 @@ pub const GATED_PLUGINS: &[&str] = &["wingsuit", "jetpack", "surf", "skate", "ve
 /// and right cars): [`island_game`] switches it off inside the game instead.
 pub struct PluginGate<G> {
     pub inner: G,
-    on: [bool; 8],
+    on: [bool; GATED_PLUGINS.len()],
 }
 
 impl<G> PluginGate<G> {
     /// `plugins = None` keeps everything on.
     pub fn new(inner: G, plugins: Option<&[String]>) -> Self {
-        let mut on = [true; 8];
+        let mut on = [true; GATED_PLUGINS.len()];
         if let Some(list) = plugins {
             for (i, id) in GATED_PLUGINS.iter().enumerate() {
                 on[i] = list.iter().any(|p| p == id);
@@ -264,7 +273,7 @@ impl<G> PluginGate<G> {
 impl<G: Game> PluginGate<G> {
     fn filter(&self, i: &PlayInput) -> PlayInput {
         let mut i = *i;
-        let [wing, jet, surf, skate, cars, _combat, rpg, fp] = self.on;
+        let [wing, jet, surf, skate, cars, _combat, rpg, fp, _triton] = self.on;
         i.wingsuit &= wing;
         i.jetpack &= jet;
         i.surf &= surf;

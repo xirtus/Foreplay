@@ -28,4 +28,5 @@ pub mod rooftile;
 pub mod greek;
 pub mod scene;
 pub mod views;
+pub mod water_route;
 pub mod water_rt;

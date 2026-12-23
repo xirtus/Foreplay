@@ -511,6 +511,31 @@ impl CausalFields {
         }
     }
 
+    /// Prop wash and the two spreading shoulders of a watercraft wake.
+    pub(super) fn watercraft_wake(&mut self, stern: Vec3, forward: Vec3, right: Vec3, speed: f32, pressure: f32) {
+        let thrust = (speed.abs() / 12.0).clamp(0.0, 1.0);
+        let aft = -forward * speed.signum();
+        self.tyre_contact(stern, aft * (1.5 + thrust * 5.0), right, 0.0, 0.0, thrust * (1.0 + 0.6 * pressure), [0.0; 3]);
+        for side in [-1.0, 1.0] {
+            let outward = right * side;
+            self.spawn(
+                Group::Fx,
+                stern + outward * 0.36 + Vec3::Y * 0.03,
+                aft * 0.48 + outward * (0.34 + 1.1 * thrust),
+                0.16 + thrust * 0.11,
+                [0.82, 0.92, 0.93],
+                0.12 + thrust * 0.22,
+                CausalMaterialKind::WaterMist,
+                0.45,
+                0.32,
+                1.5,
+                3.1,
+                0.0,
+                0.22,
+            );
+        }
+    }
+
     /// White tyre smoke from a sliding tyre on a hard surface.
     pub fn tyre_smoke(&mut self, pos: Vec3, vel: Vec3, amount: f32) {
         let n = (amount * 2.0).ceil() as usize;

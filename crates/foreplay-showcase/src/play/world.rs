@@ -19,6 +19,7 @@
 use crate::layout::{Layout, EXT_X, EXT_Z, LAKE_LEVEL, POOL_LEVEL};
 use crate::mesh::{mat, InstancedSet};
 use crate::noise::{lerp, smoothstep};
+use crate::water_route;
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_gameplay::waves::WaveSample;
 use foreplay_gameplay::{ContactPatch, FieldState, Material, MaterialMix, Surface, SurfSet, SurfWaveParams, SurfaceResponse, WaterSample, WorldQuery};
@@ -276,6 +277,7 @@ const BRIDGE_HW: f32 = 4.0;
 struct River {
     /// (a, b, level a, level b, half width a, half width b)
     segs: Vec<(Vec2, Vec2, f32, f32, f32, f32)>,
+    station_currents: Vec<(Vec2, f32)>,
     cells: Cells,
 }
 
@@ -652,6 +654,10 @@ fn build_statics(lay: &Layout) -> Statics {
         }
     }
     mat_marks.push((solids.len(), SolidMat::Stone));
+    // --- passable sea cave shell, sharing its profile with the draw mesh
+    for (pts, bottom, top) in water_route::cave(lay).colliders() {
+        solids.push(solid(Shape::Poly { pts: pts.into() }, bottom, top, false));
+    }
     // --- sea stacks
     for &(base, top, rad) in &lay.sea_stacks {
         solids.push(solid(Shape::Circle { c: v2(base), r: rad }, base.y - 30.0, top, true));
@@ -726,7 +732,8 @@ fn build_statics(lay: &Layout) -> Statics {
     }
 
     // --- river: polyline with level and width, flowing with increasing index
-    let mut river = River { segs: Vec::new(), cells: Cells::new() };
+    let station_currents = (0..lay.river.len()).map(|i| water_route::river_station(lay, i)).collect();
+    let mut river = River { segs: Vec::new(), station_currents, cells: Cells::new() };
     for i in 1..lay.river.len() {
         let (a, b) = (lay.river[i - 1], lay.river[i]);
         let (wa, wb) = (lay.river_width[i - 1] * 0.5, lay.river_width[i] * 0.5);
@@ -888,28 +895,15 @@ impl<'a> IslandWorld<'a> {
             }
             let ratio = d / hw;
             if best.is_none_or(|bb| ratio < bb.0) {
-                let len = a.distance(b).max(1e-3);
-                let grade = ((la - lb) / len).max(0.0);
-                // a mountain stream near the falls, a lazy river near the mouth;
-                // slower at the banks
-                let speed = (0.9 + 140.0 * grade).min(3.2) * (1.0 - ratio * ratio * 0.7);
-                best = Some((ratio, lerp(la, lb, t), (b - a) / len * speed));
+                let (dir_a, speed_a) = self.st.river.station_currents[i as usize];
+                let (dir_b, speed_b) = self.st.river.station_currents[i as usize + 1];
+                let dir = dir_a.lerp(dir_b, t).normalize_or_zero();
+                let speed = lerp(speed_a, speed_b, t);
+                let flow = water_route::river_velocity(self.lay, q, dir, speed, ratio);
+                best = Some((ratio, lerp(la, lb, t), flow));
             }
         }
-        best.map(|(_, l, f)| (l, self.ford_flow(q, f)))
-    }
-
-    /// The ford's riffle spreads the river over the bar: a gentler current
-    /// (at most ~1.3 m/s) across the crossing reach.
-    fn ford_flow(&self, q: Vec2, flow: Vec2) -> Vec2 {
-        let Some(f) = &self.lay.ford else { return flow };
-        let l = f.local(q);
-        let k = 1.0 - smoothstep(f.reach, f.reach + 8.0, l.y.abs());
-        if k <= 0.0 || l.x.abs() > f.river_half + 2.0 {
-            return flow;
-        }
-        let v = flow.length();
-        flow * lerp(1.0, (1.3 / v.max(1e-3)).min(1.0), k)
+        best.map(|(_, level, flow)| (level, flow))
     }
 
     /// River segment near `q` within `widen` x its half width:

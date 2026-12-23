@@ -1,0 +1,28 @@
+{
+  "id": "triton-ride",
+  "name": "Triton watercraft",
+  "category": "gameplay",
+  "summary": "Personal watercraft with current, hull clearance, chase camera and wake in Fernbank's plunge pool, river and sea cave.",
+  "status": "experimental",
+  "crate": "foreplay-showcase",
+  "paths": [
+    "crates/foreplay-showcase/src/play/watercraft.rs",
+    "crates/foreplay-showcase/src/water_route.rs"
+  ],
+  "entry": [
+    "ride_start_at"
+  ],
+  "used_by": ["crates/foreplay-showcase/src/play/game.rs"],
+  "controls": {
+    "W/S": "throttle / brake and reverse",
+    "A/D": "steer",
+    "F": "mount / dismount",
+    "V": "change view"
+  },
+  "depends": ["neptune-water", "vehicles"],
+  "tags": ["water", "vehicles"],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": "Start with suprasurfer_island --play --spawn triton, triton-river, or triton-cave."
+}

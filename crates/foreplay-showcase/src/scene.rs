@@ -3,6 +3,7 @@
 
 use crate::layout::{Layout, RoadKind, LAKE_LEVEL, POOL_LEVEL};
 use crate::mesh::{mat, Content, Mesh, Paint, Vertex};
+use crate::water_route;
 use bevy_math::{Vec2, Vec3};
 
 /// Water surface kinds (stored in `Vertex::mat` of the water mesh).
@@ -40,6 +41,7 @@ impl Scene {
         content.opaque.append(&layout.cliff.mesh(&layout), bevy_math::Mat4::IDENTITY);
         // tiered boulder cascade under the falls
         content.opaque.append(&layout.cascade.mesh, bevy_math::Mat4::IDENTITY);
+        content.opaque.append(&water_route::cave(&layout).mesh(), bevy_math::Mat4::IDENTITY);
         let atlas = crate::vegetation::foliage_atlas();
         let roads = build_roads(&layout);
         let inland_water = build_inland_water(&layout);
@@ -196,27 +198,24 @@ fn build_inland_water(lay: &Layout) -> Mesh {
         }
         prev = cur;
     }
-    // River ribbon.
-    let n = lay.river.len();
-    let mut prev_row: Option<(u32, u32, u32)> = None;
-    for i in 0..n {
-        let c = lay.river[i];
-        let p0 = lay.river[i.saturating_sub(1)];
-        let p1 = lay.river[(i + 1).min(n - 1)];
-        let dir = Vec2::new(p1.x - p0.x, p1.z - p0.z).normalize_or_zero();
+    // River ribbon. Sample the same velocity field as swimmers and boats.
+    let mut previous: Option<[u32; 7]> = None;
+    for (i, &centre) in lay.river.iter().enumerate() {
+        let (dir, speed) = water_route::river_station(lay, i);
         let side = Vec3::new(-dir.y, 0.0, dir.x);
-        let half = lay.river_width[i] * 0.5 + 3.0;
-        let speed = 0.8 + 0.6 * ((i as f32) * 0.37).sin().abs();
-        let flow = dir * speed;
-        let y = c.y;
-        let l = water_vertex(&mut m, Vec3::new(c.x, y, c.z) - side * half, water::RIVER, flow * 0.6, 0.0);
-        let mid = water_vertex(&mut m, Vec3::new(c.x, y, c.z), water::RIVER, flow, 0.0);
-        let r = water_vertex(&mut m, Vec3::new(c.x, y, c.z) + side * half, water::RIVER, flow * 0.6, 0.0);
-        if let Some((pl, pm, pr)) = prev_row {
-            m.quad_idx(pl, l, mid, pm);
-            m.quad_idx(pm, mid, r, pr);
+        let half = lay.river_width[i] * 0.5;
+        let offsets = [-half - 3.0, -half, -half * 0.66, 0.0, half * 0.66, half, half + 3.0];
+        let row = offsets.map(|offset| {
+            let p = centre + side * offset;
+            let flow = water_route::river_velocity(lay, water_route::xz(p), dir, speed, offset.abs() / half);
+            water_vertex(&mut m, p, water::RIVER, flow, 0.0)
+        });
+        if let Some(prev) = previous {
+            for j in 0..row.len() - 1 {
+                m.quad_idx(prev[j], row[j], row[j + 1], prev[j + 1]);
+            }
         }
-        prev_row = Some((l, mid, r));
+        previous = Some(row);
     }
     m
 }
