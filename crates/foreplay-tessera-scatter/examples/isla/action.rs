@@ -212,7 +212,7 @@ fn car_vertices(m: &PartMesh, skin: Skin) -> Vec<ScatterVertex> {
     m.positions.iter().zip(&m.normals).map(|(&p, &n)| vertex(p.into(), n.into(), skin).0).collect()
 }
 
-fn instance(m: Mat4, proto: u32, seed: u32, a: f32) -> ScatterInstance {
+pub fn instance(m: Mat4, proto: u32, seed: u32, a: f32) -> ScatterInstance {
     let r = m.transpose().to_cols_array_2d();
     ScatterInstance { m: [r[0], r[1], r[2]], proto, seed, a, sat: 0.0 }
 }
