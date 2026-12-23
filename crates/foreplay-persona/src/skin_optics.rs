@@ -189,6 +189,23 @@ impl Default for PhysiologicalSkinState {
 }
 
 impl PhysiologicalSkinState {
+    /// What a living body ([`foreplay_skin::Vitals`]) looks like to this
+    /// shader, which has one number for the whole skin. Eyes and jaw stay at
+    /// their defaults, except that hard panting parts the lips.
+    #[must_use]
+    pub fn from_vitals(v: &foreplay_skin::Vitals) -> Self {
+        use foreplay_skin::{SkinRegion, vitals::DRIP_G_M2};
+        let motion = v.motion();
+        Self {
+            heart_rate_bpm: v.heart_bpm,
+            exertion_sweat: v.skin.water[SkinRegion::Forehead] / DRIP_G_M2,
+            blush_intensity: v.skin.flush[SkinRegion::Face],
+            oral_jaw_open: 0.25 * motion.pant,
+            ..Self::default()
+        }
+        .clamped()
+    }
+
     /// Returns a sanitized copy with all normalized channels clamped to `[0.0, 1.0]`
     /// and `heart_rate_bpm` clamped to `[0.0, 260.0]`.
     #[must_use]
@@ -864,6 +881,18 @@ fn eval_srmf_pixel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_reaches_the_shader() {
+        use foreplay_skin::{Drive, Physique, Surroundings, Vitals};
+        let mut v = Vitals::new(Physique::default());
+        let calm = PhysiologicalSkinState::from_vitals(&v);
+        v.advance(900.0, &Drive::run(3.4), &Surroundings::at(27.0));
+        let run = PhysiologicalSkinState::from_vitals(&v);
+        assert!(run.heart_rate_bpm > calm.heart_rate_bpm + 60.0);
+        assert!(calm.exertion_sweat < 0.05 && run.exertion_sweat > 0.4);
+        assert!(calm.blush_intensity < 0.05 && run.blush_intensity > 0.6);
+    }
 
     #[test]
     fn skin_optics_sizes_and_alignment() {

@@ -1230,6 +1230,49 @@
     "notes": "Moves the player on foot in any direction (side steps, backing up, turning on the spot, jumps and landings included), and the persona-people passers-by. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
   },
   {
+    "id": "living-skin",
+    "name": "Living skin (sliding, folds, sweat, flush, veins, cold)",
+    "category": "character",
+    "summary": "Skin that glides over the body and folds where it is squeezed, on a body that reacts: run and the heart and breath climb, the face flushes, sweat beads, veins stand out, then it all recovers; cold brings pale skin, goosebumps and shivering; fear and embarrassment show too. A separate dial for every reaction.",
+    "status": "experimental",
+    "crate": "foreplay-skin",
+    "paths": [
+      "crates/foreplay-skin",
+      "crates/foreplay-people/src/living.rs",
+      "crates/foreplay-people/src/skin_veins.rs"
+    ],
+    "entry": [
+      "LivingSkin",
+      "SkinControls",
+      "Vitals",
+      "Drive",
+      "Surroundings",
+      "SkinSlide",
+      "Wrinkles",
+      "look::beads",
+      "VeinMap",
+      "PhysiologicalSkinState::from_vitals"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "persona-people"
+    ],
+    "tags": [
+      "sandbox",
+      "character",
+      "persona",
+      "people",
+      "skin"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/people/living-skin.md"
+    ],
+    "repo": "",
+    "notes": "Body numbers alone: cargo run --release -p foreplay-skin --example vitals_log. Pictures and film frames: cargo run --release -p foreplay-persona --example persona_living_skin -- OUT a:build=Statue,run=15,speed=3.8,at=thoracic_4,tall=0.7. The CPU studio draws every reaction; the game's GPU skin shader so far takes only pulse, sweat and blush through PhysiologicalSkinState::from_vitals."
+  },
+  {
     "id": "mass-city",
     "name": "City crowds and traffic",
     "category": "world",

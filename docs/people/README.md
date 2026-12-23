@@ -76,6 +76,9 @@ see [face-controls.md](face-controls.md).
 - **Motion**: idle/walk curves written from gait references (hand-tuned, not capture); run is Genny's
   protocol run cycle.
 
+- **Living skin** (`LivingSkin`): skin that slides, folds, sweats, flushes and shivers, with a dial for
+  each: [living-skin.md](living-skin.md).
+
 ## Costs (this container, one CPU core, release)
 - Build a person: ~120 ms (shape + Genny skeleton fit + rig), 150 to 250 ms with body sliders and muscles. Do it at load time.
 - `shapely_person`: about 0.65 s more (tape-measure fit); build on a worker thread.

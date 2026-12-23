@@ -2162,6 +2162,7 @@ dependencies = [
  "bevy_math",
  "foreplay-anatomy",
  "foreplay-motion",
+ "foreplay-skin",
  "image",
 ]
 
@@ -2172,9 +2173,11 @@ dependencies = [
  "bevy_ecs",
  "bevy_math",
  "bytemuck",
+ "foreplay-anatomy",
  "foreplay-core",
  "foreplay-eyes",
  "foreplay-people",
+ "foreplay-skin",
  "gltf",
  "image",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=daf0bd23dbc0ae10b444f85f3fe440f231559944)",
@@ -2441,6 +2444,10 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "foreplay-skin"
+version = "0.1.0"
 
 [[package]]
 name = "foreplay-snow"
