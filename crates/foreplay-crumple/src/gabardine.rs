@@ -74,7 +74,7 @@ fn r(p: Vec3) -> Vec3 {
 
 const BONES: Frame = Frame {
     rail: [0.170, 0.520, 0.480],
-    box_: [0.042, 0.064, 2.2],
+    box_: [0.050, 0.078, 3.4],
     fire: 1.690,
     cowl: [1.830, 0.950],
     floor: 0.255,

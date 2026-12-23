@@ -28,7 +28,7 @@ fn drive(car: &Car) {
     let e = r.crash.energy();
     let kept = (e.moving + e.crushed + e.rubbed) / before;
     assert!((0.93..1.01).contains(&kept), "{name} has {kept:.3} of its energy after 4 ms");
-    assert!(e.crushed > 200.0, "{name} has not begun to fold");
+    assert!(e.crushed > 200.0, "{name} has not begun to fold: {:.0} J", e.crushed);
     assert!(r.crash.drift().z < 15.6, "{name} has not felt the wall");
 }
 

@@ -7,7 +7,7 @@ use bevy_math::{Mat3, Vec3};
 use std::ops::Range;
 
 /// All that a pattern depends on, besides the car's own file.
-const CODE: [&str; 11] = [
+const CODE: [&str; 12] = [
     include_str!("../live.rs"),
     include_str!("keep.rs"),
     include_str!("../rig.rs"),
@@ -15,6 +15,7 @@ const CODE: [&str; 11] = [
     include_str!("../kit.rs"),
     include_str!("../shape.rs"),
     include_str!("../works.rs"),
+    include_str!("../wedge.rs"),
     include_str!("../outfit.rs"),
     include_str!("../vehicle.rs"),
     include_str!("../solver.rs"),
@@ -31,7 +32,7 @@ fn hash(seed: u64, bytes: &[u8]) -> u64 {
 /// Changes with any code that has a say in what a pattern looks like: put it in the name of a file.
 #[must_use]
 pub fn key() -> u64 {
-    CODE.iter().chain(crate::SOURCES).fold(1, |h, c| hash(h, c.as_bytes()))
+    CODE.iter().chain(crate::SOURCES).chain(crate::cycles::SOURCES).fold(1, |h, c| hash(h, c.as_bytes()))
 }
 
 trait Kept: Sized {

@@ -11,7 +11,8 @@ commits or pictures, and no reference pictures or measured drawings in the repos
 | Like | Copy from |
 |---|---|
 | a body that is one smooth shape: vans, wedges, hatchbacks, round cars | `twill.rs`, `calico.rs` (`works::Hull` over a signed distance function) |
-| a low car with the engine in the middle and a tube frame | `taffeta.rs` |
+| a low car with crisp folds, a rail cage, an engine of one or two rows, reclined seats | `lame.rs`, `chiffon.rs`, `tulle.rs`, `moire.rs` (`wedge::Drape` through a few lines along the car, `wedge::Cage`, `Legs`, `Mill`) |
+| a low car with the engine in the middle and a tube frame | `taffeta.rs`; `georgette.rs` is a new skin over the same frame, engine and cabin |
 | a big car on a frame with a vee-eight in front, a pickup | `brocade.rs`, `corduroy.rs` (`works` has the vee-eight) |
 | an open two-seater with a long nose | `roadster.rs` |
 | a modern car, front-wheel drive, welded shell, plastic bumper covers | `poplin.rs` |
@@ -47,6 +48,17 @@ groups `front ~ corner` and `rear axle`.
 - Straight frame rails don't buckle: give them a kink ahead of the cabin.
 - Clippy refuses 3.14, 0.318 and other near-constants in tables.
 - Chrome on everything looks like a toy. Paint, rubber and matte black do most of the work; tyres are matte.
+
+## On two wheels
+
+- One file in `cycles/` and its name in `shed!`. `cycles/kit.rs` has tyres, laced wheels, chains, discs,
+  finned barrels and cables; `moto.rs` forks, bars, callipers and cast wheels; `pedal.rs` bicycle parts.
+- A laced wheel folds: its tyre is a sheet, the rim and spokes ride on it, and `lace` ties it to
+  a hub of its own. A cast wheel is a lump; bolt to its casting, not to the group `front wheel`.
+- Start the name of what turns with the bars with `front `, `fork`, `bar `, `handlebar`, `headlamp` or `stem`.
+- Measure `Fit` on the grips, pegs and seat as drawn; `tests/cycles.rs` checks that a rider reaches them.
+- A mudguard needs real sides: rows squeezed to nothing tear themselves apart in the solver.
+- One at a time: `BIKE=NAME cargo test --release -p foreplay-crumple --test cycles`.
 
 ## Look and check
 

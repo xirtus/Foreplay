@@ -4,6 +4,7 @@
 #![allow(clippy::needless_range_loop)] // corners of triangles read best by number
 
 pub mod coarse;
+pub mod cycles;
 pub mod deck;
 pub(crate) mod family;
 pub mod kit;
@@ -16,6 +17,7 @@ pub mod shape;
 pub mod solver;
 pub mod trace;
 pub mod vehicle;
+pub(crate) mod wedge;
 pub(crate) mod works;
 
 macro_rules! garage {
@@ -37,6 +39,7 @@ garage! {
     poplin
     calico
     twill
+    georgette
     chenille
     canvas
     gingham
@@ -46,4 +49,9 @@ garage! {
     flannel
     muslin
     chambray
+    crinoline
+    chiffon
+    lame
+    tulle
+    moire
 }

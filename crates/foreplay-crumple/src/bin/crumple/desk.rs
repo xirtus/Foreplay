@@ -5,7 +5,7 @@ use crate::paint;
 use bevy_math::Vec3;
 use foreplay_crumple::solver::Wall;
 use foreplay_crumple::trace::{Bvh, Camera, Scene, Sky, Studio, develop};
-use foreplay_crumple::{CARS, kit};
+use foreplay_crumple::{CARS, cycles::CYCLES, kit};
 use std::error::Error;
 use std::path::Path;
 
@@ -62,7 +62,8 @@ pub fn size(a: &Args) -> Result<(usize, usize), Box<dyn Error>> {
 /// `--car NAME`; the first of them when nothing is said.
 pub fn car(a: &Args) -> Result<kit::Car, Box<dyn Error>> {
     let want = a.text("--car").unwrap_or(CARS[0].name);
-    CARS.iter().copied().find(|c| c.name == want).ok_or_else(|| format!("no car {want}; there are {}", CARS.iter().map(|c| c.name).collect::<Vec<_>>().join(", ")).into())
+    let all = || CARS.iter().copied().chain(CYCLES.iter().map(|c| c.car));
+    all().find(|c| c.name == want).ok_or_else(|| format!("no car {want}; there are {}", all().map(|c| c.name).collect::<Vec<_>>().join(", ")).into())
 }
 
 /// A road and a wall just ahead of the car.
