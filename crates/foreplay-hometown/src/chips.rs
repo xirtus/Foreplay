@@ -272,6 +272,12 @@ impl Chip {
             let s = &a.grid.solids[i as usize];
             let back = s.axes.transpose();
             let mid = back * (to - s.center);
+            // boxes that a side of either keeps apart do not touch
+            let across = back * axes;
+            let wide = Mat3::from_cols(across.x_axis.abs(), across.y_axis.abs(), across.z_axis.abs());
+            if mid.abs().cmpgt(s.half + wide * half).any() || (across.transpose() * mid).abs().cmpgt(half + wide.transpose() * s.half).any() {
+                continue;
+            }
             // where its long edges run through the solid
             let (edges, along) = long_edges(half);
             for e in edges {

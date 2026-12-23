@@ -48,6 +48,8 @@ pub struct FaceStudioPanel {
     look: Look,
     expression: Expression,
     amount: f32,
+    /// When the face began to blink and look around by itself.
+    living: Option<Instant>,
     /// Both sides of the face move together.
     mirror: bool,
     show_points: bool,
@@ -57,6 +59,8 @@ pub struct FaceStudioPanel {
     worker: Option<StudioWorker>,
     asked: Option<(FaceDraft, Look)>,
     changed: Instant,
+    /// When the newest picture came back.
+    answered: Instant,
     /// Size of a picture on the move, against the finished one.
     draft_size: f32,
     picture: Option<Picture>,
@@ -83,6 +87,7 @@ impl Default for FaceStudioPanel {
             look: Look::default(),
             expression: Expression::Neutral,
             amount: 1.0,
+            living: None,
             mirror: true,
             show_points: true,
             search: String::new(),
@@ -91,6 +96,7 @@ impl Default for FaceStudioPanel {
             worker: None,
             asked: None,
             changed: Instant::now(),
+            answered: Instant::now(),
             draft_size: 0.5,
             picture: None,
             texture: None,
@@ -273,6 +279,16 @@ impl FaceStudioPanel {
             if self.expression != Expression::Neutral {
                 ui.add(egui::Slider::new(&mut self.amount, 0.0..=1.0).text("Strength"));
             }
+            ui.separator();
+            let mut natural = self.look.alive.is_some();
+            ui.checkbox(&mut natural, "Natural at rest")
+                .on_hover_text("Their own relaxed face. Off shows the plain shape.");
+            let mut living = natural && self.living.is_some();
+            ui.add_enabled(natural, egui::Checkbox::new(&mut living, "Blink and look around"));
+            if living != self.living.is_some() {
+                self.living = living.then(Instant::now);
+            }
+            self.look.alive = natural.then(|| self.living.map_or(0.0, |t| t.elapsed().as_secs_f32()));
         });
     }
 
@@ -493,7 +509,11 @@ impl FaceStudioPanel {
                     ..a.1.clone()
                 } == want.1
         };
-        if !self.asked.as_ref().is_some_and(same) {
+        // A living face is drawn as fast as the pictures come back.
+        let busy = self.living.is_some() && self.asked.is_some() && self.answered < self.changed;
+        if busy {
+            ctx.request_repaint_after(Duration::from_millis(15));
+        } else if !self.asked.as_ref().is_some_and(same) {
             let part = |v: usize| (v as f32 * self.draft_size) as usize;
             let quick = Look {
                 width: part(want.1.width),
@@ -520,6 +540,7 @@ impl FaceStudioPanel {
         }
         match worker.newest() {
             Some(Ok(p)) => {
+                self.answered = Instant::now();
                 if !p.fine {
                     // As sharp as this computer can draw while the mouse moves.
                     let step = (SMOOTH.as_secs_f32() / p.took.as_secs_f32().max(1e-3)).sqrt();
@@ -531,7 +552,10 @@ impl FaceStudioPanel {
                 self.picture = Some(p);
                 ctx.request_repaint();
             }
-            Some(Err(e)) => self.message = e,
+            Some(Err(e)) => {
+                self.answered = Instant::now();
+                self.message = e;
+            }
             None => {}
         }
     }
