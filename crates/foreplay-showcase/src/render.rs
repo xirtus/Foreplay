@@ -2055,7 +2055,7 @@ impl Renderer {
             if let Some(mut ts) = this.tryst_spray.as_ref().map(std::cell::RefCell::borrow_mut) {
                 let frame = ts.frame(viewm, proj, view.eye, view.fov_deg, iw, ih, near, &env, view.time);
                 let sun = foreplay_tryst::falls::SunMap { depth: &this.shadow_layers[0], sampler: &this.sampler_shadow, matrix: shadow_mat, bias: 0.0015 };
-                ts.prepare(&this.device, &this.queue, &frame, &t.v_depth, sun);
+                ts.prepare(&this.device, &this.queue, &frame, &t.v_depth, sun, &t.v_hdr);
                 ts.simulate(&this.device, &this.queue, &mut enc, &frame, live);
                 if !live && std::env::var_os("FP_TRYST_LOG").is_some() {
                     this.queue.submit(Some(std::mem::replace(&mut enc, this.device.create_command_encoder(&Default::default())).finish()));

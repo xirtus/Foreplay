@@ -77,4 +77,6 @@ ever longer threads. As in Neptune's falls, the pattern now keeps its length: a 
 takes over as the water speeds up. Each clump is a comet with a dense head and a thin tail.
 Film any view with `--film FRAMES` (24 a second), for example
 `--capture DIR --views 03e_falls_profile --film 48`. Judge falls in motion and close up.
-Open: clear refracting water at the lip, straight cuts where ledges cross a sheet.
+Water that is still whole (at the lip, before air is in it) is clear: it bends the scene behind it,
+which the host passes to `FallsRenderer::prepare`. The lip itself heaps and dips over the rock.
+Open: the foot is too evenly white up close.
