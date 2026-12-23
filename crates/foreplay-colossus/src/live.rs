@@ -83,7 +83,7 @@ impl Air {
         fire.nature = Nature { soot: 0.9, ..Nature::sized(9.0) };
         fire.wind = dust.wind;
         fire.cycles = 2;
-        let look = Look { fire: 5.5, ..Look::default() };
+        let look = Look { fire: 1.5, fire_contrast: 0.85, ..Look::default() };
         Self {
             dust_drawn: veil.drawn(dev, dust.room().cells),
             fire_drawn: veil.drawn(dev, fire.room().cells),

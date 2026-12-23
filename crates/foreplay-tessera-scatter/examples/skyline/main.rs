@@ -2,7 +2,7 @@
 //! Draws the skyline set: the Chrysler Building in its Manhattan blocks and the Guggenheim on
 //! Fifth Avenue, built piece by piece.
 //!
-//! `cargo run --release -p foreplay-tessera-scatter --example skyline -- [--view chrysler|chrysler_crown|chrysler_street|empire|empire_top|empire_street|seagram|seagram_plaza|transamerica|transamerica_street|sfmoma|sfmoma_drum|sfmoma_screen|rockefeller|rockefeller_side|rockefeller_entrance|guggenheim|guggenheim_inside|all]
+//! `cargo run --release -p foreplay-tessera-scatter --example skyline -- [--view chrysler|chrysler_crown|chrysler_street|empire|empire_top|empire_street|seagram|seagram_plaza|transamerica|transamerica_street|sfmoma|sfmoma_drum|sfmoma_screen|rockefeller|rockefeller_side|rockefeller_entrance|rockefeller_frame|rockefeller_frame_close|guggenheim|guggenheim_inside|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
 
 mod city;
@@ -329,6 +329,28 @@ fn main() -> Res<()> {
         }
         if wants("rockefeller_entrance") {
             views.push((View { name: "rockefeller_entrance", cam: cam([80.0, 1.7, 10.0], [50.0, 14.0, 0.0], 62.0, 0.3, 0.3, 3000.0), sun: ([50.0, 20.0, 0.0], 80.0), reach: 300.0, exposure: 0.48 }, [0.55, 0.60, 0.58]));
+        }
+        paint(&s, &views, &opt)?;
+    }
+    if wants("rockefeller_frame") || wants("rockefeller_frame_close") {
+        // cut-away: the skin taken off the 50th Street side above the base, to show the frame
+        let t = Instant::now();
+        let (m, _) = rockefeller(&RockefellerSpec::default())?;
+        let boxes = m.boxes();
+        let mut cut = BuildingModel { shapes: m.shapes.clone(), storeys: m.storeys.clone(), ..Default::default() };
+        cut.pieces = m.pieces.iter().zip(&boxes).filter(|(p, b)| p.bears || b.stuff == foreplay_polyamour::building_model::Stuff::Terracotta || b.center.z > 0.0 || b.center.y < 40.0).map(|(p, _)| *p).collect();
+        let bearing = m.pieces.iter().filter(|p| p.bears).count();
+        println!("rockefeller frame: {} pieces, {bearing} bearing, {} storeys", m.pieces.len(), m.storeys.len());
+        let mut s = Scene::default();
+        load(&mut s, &cut, "30 rockefeller plaza, cut away", t);
+        let g = rockefeller_center();
+        city::streets(&mut s, &g, DVec2::new(0.0, -40.0), 260.0, &[[58.0, 190.0, -14.0, 14.0]]);
+        let mut views = Vec::new();
+        if wants("rockefeller_frame") {
+            views.push((View { name: "rockefeller_frame", cam: cam([-110.0, 150.0, -150.0], [-10.0, 165.0, 0.0], 50.0, 0.0, 0.5, 3000.0), sun: ([0.0, 150.0, 0.0], 200.0), reach: 400.0, exposure: 0.5 }, [0.45, 0.6, -0.66]));
+        }
+        if wants("rockefeller_frame_close") {
+            views.push((View { name: "rockefeller_frame_close", cam: cam([-35.0, 200.0, -38.0], [-5.0, 196.0, -5.0], 55.0, 0.0, 0.3, 3000.0), sun: ([-10.0, 200.0, -5.0], 60.0), reach: 300.0, exposure: 0.5 }, [0.45, 0.6, -0.66]));
         }
         paint(&s, &views, &opt)?;
     }

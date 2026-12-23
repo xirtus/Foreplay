@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Undertow on the quay</title>
-<meta name="claude:search" content="A live 3D scene: a deep-sea giant about 200 metres long walks along a harbour quay and shoves stacks of shipping containers aside. Drag to look round, pick a camera, make it roar or slow time down. Drawn on the viewer's own graphics card with WebGPU, a real-time game engine demo with a giant monster and physics.">
+<meta name="claude:search" content="A live 3D scene: a deep-sea giant about 200 metres long walks along a harbour quay and shoves stacks of shipping containers aside in clouds of dust. Drag to look round, pick a camera, make it roar or breathe fire, or slow time down. Drawn on the viewer's own graphics card with WebGPU, a real-time game engine demo with a giant monster and physics.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800&family=Barlow:wght@400;500;600&display=swap">
 <style>
@@ -41,7 +41,8 @@ body.on #wait,body:not(.on) nav,body:not(.on) #facts{display:none}
 <span id="cams" style="display:contents"></span><span class="gap"></span>
 <button id="slow" aria-pressed="false">Slow motion</button>
 <button id="again">Stack again</button>
-<button id="roar" class="act">Roar</button>
+<button id="roar">Roar</button>
+<button id="fire" class="act">Breathe fire</button>
 </nav>
 <script type="module">
 import init, { Page } from './colossus_page.js';
@@ -58,7 +59,7 @@ const cams = {
   Feet: { from: [82, 11, 56], to: [36, 9, 2], fov: 50, go: 1 },
   Above: { from: [-70, 105, 120], to: [45, 5, 0], fov: 45, go: 1 },
 };
-let cam = 'Ground', home = 0, yaw = 0, pitch = 0, zoom = 1, slow = false, roarAt = -99, clock = 0;
+let cam = 'Ground', home = 0, yaw = 0, pitch = 0, zoom = 1, slow = false, roarAt = -99, fireAt = -99, clock = 0;
 let page, last = 0, scale = 1, ms = 16, simMs = 0, busy = 0, lift = 0, tick = 0, slowFrames = 0;
 
 const pick = name => {
@@ -68,7 +69,8 @@ const pick = name => {
 $('cams').append(...Object.keys(cams).map(n => { const b = document.createElement('button'); b.textContent = n; b.id = 'cam-' + n; b.onclick = () => pick(n); return b; }));
 $('slow').onclick = e => { slow = !slow; e.target.setAttribute('aria-pressed', slow); };
 $('again').onclick = () => { page.restart(); pick(cam); };
-$('roar').onclick = () => { if (clock - roarAt > 5) roarAt = clock; };
+$('roar').onclick = () => { if (clock - roarAt > 5 && clock - fireAt > 7) roarAt = clock; };
+$('fire').onclick = () => { if (clock - fireAt > 8 && clock - roarAt > 5) fireAt = clock; };
 
 const fingers = new Map(); let spread = 0;
 view.onpointerdown = e => { fingers.set(e.pointerId, [e.clientX, e.clientY]); view.setPointerCapture(e.pointerId); spread = 0; };
@@ -104,7 +106,10 @@ function frame(now) {
   const gap = Math.min(250, Math.max(0, now - last)); last = now; ms += (gap - ms) * .06;
   const dt = Math.min(.05, gap / 1000) * (slow ? .2 : 1); clock += dt;
   const t = clock - roarAt, roar = ease(0, .9, t) * (1 - ease(3.4, 4.8, t));
-  page.mood(.12 + .88 * roar, .34 * roar, .12 * Math.sin(clock * .23) * (1 - roar), .12 + .08 * Math.sin(clock * .8) + .8 * roar);
+  // the gills light up first, then the jaw opens, then the fire comes and sweeps across the yard
+  const f = clock - fireAt, glow = ease(0, 1.1, f) * (1 - ease(5.4, 7, f)), jaw = ease(.8, 1.5, f) * (1 - ease(5.4, 6.4, f)), jet = ease(1.4, 1.8, f) * (1 - ease(5.0, 5.5, f));
+  const sweep = jaw * .55 * Math.sin((f - 1.5) * 1.5), idle = 1 - Math.max(roar, jaw);
+  page.mood(.12 * idle + roar + .8 * jaw, .34 * roar - .14 * jaw, .12 * Math.sin(clock * .23) * idle + sweep, Math.min(1, .12 + .08 * Math.sin(clock * .8) + .8 * roar + .9 * glow), jet);
   const s = performance.now(); busy = page.step(dt); simMs += (performance.now() - s - simMs) * .06;
   // fewer pixels when the card cannot keep up, more again when it can
   if (++tick % 40 === 0) { if (ms > 24 && scale > .45) scale *= .85; else if (ms < 17.5 && scale < 1) scale = Math.min(1, scale * 1.06); }

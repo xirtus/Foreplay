@@ -61,12 +61,14 @@ impl Page {
         self.live.as_ref().map_or(0, |l| l.giant.parts.iter().map(|p| p.indices.len() / 3).sum())
     }
 
-    pub fn mood(&mut self, roar: f32, rear: f32, glance: f32, gills: f32) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn mood(&mut self, roar: f32, rear: f32, glance: f32, gills: f32, breath: f32) {
         if let Some(l) = &mut self.live {
             l.mood.roar = roar;
             l.mood.rear = rear;
             l.mood.glance = glance;
             l.gills = gills;
+            l.breath = breath;
         }
     }
 

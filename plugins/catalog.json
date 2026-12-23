@@ -79,6 +79,43 @@
     "notes": ""
   },
   {
+    "id": "air",
+    "name": "One wind that pushes everything",
+    "category": "physics",
+    "summary": "The wind of the whole engine: a steady wind with travelling gusts, plus Puffs, soft moving blobs of air (gusts, whirls, blast shells, breath, wakes) that add up. They carry momentum, ride on each other, widen and fade, are heard no faster than sound, go round Blocks, push bodies and lose what they give away. Tornado is a chain of them. The same sum in Rust and WGSL.",
+    "status": "experimental",
+    "crate": "foreplay-ground",
+    "paths": [
+      "crates/foreplay-ground/src/blow.rs",
+      "crates/foreplay-ground/shaders/blow.wgsl",
+      "crates/foreplay-ground/src/wind.rs"
+    ],
+    "entry": [
+      "Air",
+      "Puff",
+      "Block",
+      "Tornado",
+      "BLOW_WGSL"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "ground"
+    ],
+    "tags": [
+      "sandbox",
+      "physics",
+      "wind",
+      "weather"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/air.md"
+    ],
+    "repo": "",
+    "notes": "Air::at(place) gives m/s; Air::on_body(body, dt) gives N s and takes it from the gust; Air::stir leaves the wake of a moving body; Air::near(box) picks puffs for a shader or a gas solver. Blast fronts (front = 1) push gas and cloth only: give bodies the impulse. Tests: cargo test -p foreplay-ground."
+  },
+  {
     "id": "athenaion-level",
     "name": "Athenaion open world",
     "category": "world",
@@ -1753,7 +1790,7 @@
     "id": "old-flame",
     "name": "Old Flame (fire, smoke, dust, explosions and hot steel)",
     "category": "vfx",
-    "summary": "Moving gas on the graphics card: petrol explosions, pool fires, fire breath and the dust of falling buildings, all from one solver in which heat swells the air, fuel needs oxygen to burn and dust weighs. Blasts tell when and how hard their pressure wave hits a piece. Steel members heat by the European fire rules, and steel frames bend, buckle, tear and drip.",
+    "summary": "Moving gas on the graphics card: petrol explosions, pool fires, fire breath and the dust of falling buildings, all from one solver in which heat swells the air, fuel needs oxygen to burn and dust weighs. Blasts tell when and how hard their pressure wave hits a piece. Steel members heat by the European fire rules, and steel frames bend, buckle, tear and drip. It feels the shared wind and adds to it: gusts bend the flames, a tornado makes a fire whirl.",
     "status": "experimental",
     "crate": "foreplay-flame",
     "paths": [
@@ -1771,7 +1808,8 @@
     "used_by": [],
     "controls": {},
     "depends": [
-      "veil"
+      "veil",
+      "air"
     ],
     "tags": [
       "fire",
