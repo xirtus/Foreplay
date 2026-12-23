@@ -103,6 +103,7 @@ pub mod mosque_persian;
 pub mod mesh_slicer;
 pub mod modifiers;
 mod nearest_tree;
+pub mod never_flat;
 pub mod offset_events;
 pub mod ops;
 pub mod pathtracer;
