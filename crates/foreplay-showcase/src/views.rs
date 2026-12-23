@@ -453,6 +453,9 @@ fn grass_views(lay: &Layout, out: &mut Vec<View>) {
         let e = ground(p - dir * 7.0) + Vec3::new(0.0, 1.6, 0.0);
         let t = ground(p + dir * 9.0) + Vec3::new(0.0, 1.2, 0.0);
         out.push(v("23_grass_forest_edge", e, t, 66.0, ground(p + dir * 2.0), 60.0));
+        // further in, looking down at what lies on the ground
+        let q = p + dir * 9.0;
+        out.push(v("23b_forest_floor", ground(q) + Vec3::new(0.0, 1.5, 0.0), ground(q + dir * 3.2), 62.0, ground(q + dir * 2.0), 40.0));
     }
     if let Some((_, p, up)) = best[3] {
         let e = ground(p - up * 45.0) + Vec3::new(0.0, 22.0, 0.0);

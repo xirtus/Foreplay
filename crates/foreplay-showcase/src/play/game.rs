@@ -483,6 +483,8 @@ impl IslandGame {
 
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
         IslandWorld::register_props(&scene.content.instanced);
+        // `parts:denim,tweed` and `parts_crash:..` name the cars
+        let (spawn, names) = spawn.split_once(':').unwrap_or((spawn, ""));
         let base = match spawn {
             "car" | "lineup" | "crash" | "parts" | "parts_crash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
             "skydive" => "lookout",
@@ -494,7 +496,7 @@ impl IslandGame {
         let avatar = Avatar::new(pos, to_anim_yaw(yaw));
         let lay = &scene.layout;
         let world = IslandWorld::new(lay);
-        let mut garage = if spawn.starts_with("parts") { Garage::parts_cars(lay, &world) } else { Garage::spawn_island(lay, &world) };
+        let mut garage = if spawn.starts_with("parts") { Garage::parts_cars(lay, &world, names) } else { Garage::spawn_island(lay, &world) };
         if garage.cars.iter().all(|c| c.shell().is_none()) && !cfg!(test) {
             garage.order_parts_cars(lay, &world);
         }
@@ -822,6 +824,7 @@ impl IslandGame {
                 self.toast("Driving: W/S throttle and brake, A/D steer, Space handbrake, Shift boost, F get out");
             }
         }
+        self.garage.fetch_near(self.driving.map_or(self.anim.pos, |i| self.garage.cars[i].pos));
         if let Some(i) = self.driving {
             let vi = VehicleInput {
                 throttle: inp.mv.y.max(0.0),
