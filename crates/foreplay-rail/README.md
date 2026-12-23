@@ -15,6 +15,7 @@ Railways made of their real parts, drawn by code. Nothing here comes from anybod
 | Rooms | `rooms::{dining, sleeping, saloon, van}` | whole cars fitted out: 42 laid places; six rooms by day or made up for the night with washrooms and a corridor; a drawing room with a piano; a smoking room with books |
 | Furniture | `furniture` | buttoned sofas and armchairs, dining chairs, laid tables, curtains with braid and tassels, lamps, piano, washstand, beds |
 | Train | `train::Train::grand_express()` | engine, tender and six cars on a line: `at(line, s)` stands every vehicle on its bogies; `train::puffs` gives the smoke and steam of a train that has come this far |
+| Riding | `ride::Running`, `ride::Plan`, `ride::Cars` | a train that runs from stop to stop or by hand; a floor plan with doors, read off any car's model; the moving cars as a floor and walls for people on foot |
 | Works | `works` | `seek` finds a way over land that needs little digging, `Works` shapes cuttings, banks and drains, `viaduct` builds stone arches where a bank would be too high |
 | Lettering | `letters::raised` | raised roman capitals |
 | Looks | `look::shade` | about forty finishes (rusty rail, varnished teak, brass, velvet) worked out from a formula at any point |
@@ -58,3 +59,15 @@ Not real time and not yet in the game.
 - Carriages: 19.37 m long, bogies 12.5 m apart, room plans of the long sleeping and dining cars of the 1880s and 90s. The decoration is our own.
 - Locomotive: published leading dimensions of the French four-cylinder compound Atlantics of 1900 (2.04 m drivers,
   340 and 560 by 640 mm cylinders, 16 kg/cm2), and photographs. The name, number, lettering and details are our own.
+
+## Riding
+
+`Running::step(line, driver, dt)` moves the train; `Driver::Itself` goes from stop to stop, `Driver::Hand` takes a regulator and a
+brake. Pull, brake and how fast they change come from `Pace` (`express()`, `metro()`). A line may be round (`Alignment::around`,
+`round_over`), and `s` may be set at any time.
+
+Each tick: keep the old frame of every car, step the train, stand the cars (`Train::running` rocks them on their springs), take
+along whoever is on board (`Cars::carry`), work the doors (`Cars::work_doors`), then let people take their own step against
+`Cars::floor_below` and `Cars::push_out`. `Cars::on` says in which car someone stands. Another train needs only a `Plan`:
+`Plan::of(model, lo, hi, floor, keep)` reads it off the model, or start from `Plan::new` and `fill` it. Doors come with the model
+(`Model::hang`), and `Door::moved` turns or slides their bones. The same steps always give the same ride.
