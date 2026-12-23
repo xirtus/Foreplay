@@ -11,6 +11,7 @@ pub fn look(f: F, trim: &Trim) -> Look {
     match f {
         F::Paint => Look { base: Vec3::from(trim.paint), metal: trim.metal, rough: 0.38, coat: 1.0, coat_rough: 0.02, flake: 0.12 * trim.metal, ..Look::default() },
         F::Second => Look { base: Vec3::from(trim.second), rough: 0.38, coat: 1.0, coat_rough: 0.02, ..Look::default() },
+        F::Third => Look { base: Vec3::from(trim.carpet), rough: 0.38, coat: 1.0, coat_rough: 0.02, ..Look::default() },
         F::Moulded => Look { bump: 0.05, bump_size: 0.0012, ..m(trim.second, 0.0, 0.62) },
         F::Cladding => Look { bump: 0.05, bump_size: 0.0012, ..m([0.072, 0.071, 0.075], 0.0, 0.62) },
         F::Under => m([0.03; 3], 0.0, 0.6),

@@ -277,6 +277,7 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
     match f {
         Finish::Paint => lacquer(trim.paint, trim.metal * 0.6),
         Finish::Second => lacquer(trim.second, 0.0),
+        Finish::Third => lacquer(trim.carpet, 0.0),
         Finish::Moulded => m(trim.second, 0.0, 0.68, 1.0),
         Finish::Cladding => m([0.072, 0.071, 0.075], 0.0, 0.68, 1.0),
         Finish::Under => m([0.03; 3], 0.0, 0.7, 0.4),
