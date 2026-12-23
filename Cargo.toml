@@ -1,10 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/foreplay-tryst",
     "crates/foreplay-ir",
     "crates/foreplay-assets",
     "crates/foreplay-core",
     "crates/foreplay-persona",
+    "crates/foreplay-face-studio",
     "crates/super-persona",
     "crates/foreplay-abilities",
     "crates/foreplay-ai",
@@ -17,6 +19,7 @@ members = [
     "crates/foreplay-render",
     "crates/foreplay-anatomy",
     "crates/foreplay-people",
+    "crates/foreplay-skate",
     "crates/foreplay-skin",
     "crates/foreplay-gnm",
     "crates/foreplay-eyes",
@@ -29,6 +32,8 @@ members = [
     "crates/foreplay-ground",
     "crates/foreplay-quarry",
     "crates/foreplay-crumple",
+    "crates/foreplay-metro",
+    "crates/foreplay-rail",
     "crates/foreplay-snow",
     "crates/foreplay-sand",
     "crates/foreplay-raindrops",

@@ -5,7 +5,7 @@
 //! The skin is one lofted shape. Its lines are read off as a small table of stations; every
 //! panel is then cut from that skin, so neighbours always agree.
 
-use crate::kit::{Car, Finish, Piece, Shop, Trim, Tyre, at, blob, boxed, bullet, coil, ellipse, laminated, metal, resample, ring_for, rod, toughened, turned};
+use crate::kit::{Car, Drives, Finish, Piece, Shop, Trim, Tyre, at, blob, boxed, bullet, coil, ellipse, laminated, metal, resample, ring_for, rod, toughened, turned};
 use crate::rig::{Fix, Role};
 use crate::shape::{Curve, Mesh, ease, path, polygon};
 use bevy_math::{Quat, Vec2, Vec3};
@@ -14,6 +14,8 @@ use std::f32::consts::{PI, TAU};
 pub const CAR: Car = Car {
     name: "sateen",
     trim: Trim { paint: [0.30, 0.38, 0.45], second: [1.0; 3], metal: 0.85, seats: [0.32, 0.17, 0.08], carpet: [0.12, 0.06, 0.035] },
+    weighs: 1100.0,
+    drives: Drives { low: true, top_speed: 66.0, to_sixty: 7.0, grip: 1.0, front_drive: 0.0, redline_rpm: 5500.0, drag_area: 0.62, spring: 30_000.0 },
     make,
 };
 

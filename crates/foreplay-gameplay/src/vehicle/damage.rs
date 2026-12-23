@@ -40,6 +40,8 @@ pub enum PartKind {
     HubcapFR = 13,
     HubcapRL = 14,
     HubcapRR = 15,
+    /// Any other piece of a car made of its real parts.
+    Scrap = 16,
 }
 
 impl PartKind {
@@ -102,7 +104,7 @@ impl PartKind {
     #[must_use]
     pub const fn primary_zone(self) -> usize {
         match self {
-            Self::Hood | Self::BumperFront => 1,
+            Self::Hood | Self::BumperFront | Self::Scrap => 1,
             Self::Trunk | Self::BumperRear => 5,
             Self::DoorLeft | Self::SideMirrorLeft => 7,
             Self::DoorRight | Self::SideMirrorRight => 3,

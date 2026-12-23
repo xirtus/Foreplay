@@ -233,7 +233,7 @@ fn hillside() -> crate::Land {
             crate::Way { x: 12.0 * a.cos() - 12.0, z: 12.0 * a.sin(), half: 1.0 }
         })
         .collect();
-    let masks = crate::land::Masks { hard: &none, tone: &none, bare: &none, washed: &none, fill_m: &none };
+    let masks = crate::land::Masks { hard: &none, tone: &none, bare: &none, washed: &none, fill_m: &none, trodden: &none, packed: &none };
     crate::Land::new(n, [-8.0; 2], cell, &h, &masks, way, 1.0)
 }
 
@@ -244,7 +244,7 @@ fn a_bank_has_overhangs_and_leaves_the_road_free() {
     let (n, cell) = (120usize, 0.1f32);
     let h: Vec<f32> = (0..n * n).map(|k| 3.0 * foreplay_lattice::util::smooth(1.6, 3.4, (k % n) as f32 * cell - 6.0)).collect();
     let (none, hard) = (vec![0.0f32; n * n], vec![0.8f32; n * n]);
-    let masks = crate::land::Masks { hard: &hard, tone: &none, bare: &none, washed: &none, fill_m: &none };
+    let masks = crate::land::Masks { hard: &hard, tone: &none, bare: &none, washed: &none, fill_m: &none, trodden: &none, packed: &none };
     let way = (0..12).map(|k| crate::Way { x: 0.0, z: k as f32 - 5.5, half: 1.0 }).collect();
     let land = crate::Land::new(n, [-6.0; 2], cell, &h, &masks, way, 1.0);
     assert!(land.bare(0.0, 0.0) == 0.0 && land.bare(2.5, 0.0) > 0.5, "{}", land.bare(2.5, 0.0));
@@ -288,4 +288,37 @@ fn rain_stands_level_in_a_hollow_and_nowhere_else() {
         assert!(p.water - p.h < 0.0501, "deeper than the shower");
         assert!((x - 1.0).hypot(z) < 1.5, "water on the open slope at {x} {z}");
     }
+}
+
+/// A bike trail that crosses an animal path on a slope.
+#[test]
+fn small_paths_wear_the_grass_off_and_know_their_way() {
+    use crate::land::{Trail, Tread};
+    let (n, cell) = (200usize, 0.08f32);
+    let at = |k: usize| ((k % n) as f32 * cell - 8.0, (k / n) as f32 * cell - 8.0);
+    let h: Vec<f32> = (0..n * n).map(|k| 0.2 * at(k).0).collect();
+    let none = vec![0.0f32; n * n];
+    let wear: Vec<f32> = (0..n * n)
+        .map(|k| {
+            let (x, z) = at(k);
+            (0.95 * f32::from(u8::from(x.abs() < 0.5))).max(0.4 * f32::from(u8::from((z - 4.0).abs() < 0.2)))
+        })
+        .collect();
+    let masks = crate::land::Masks { hard: &none, tone: &none, bare: &none, washed: &none, fill_m: &none, trodden: &wear, packed: &wear };
+    let line = |a: [f32; 2], b: [f32; 2], half: f32| (0..=16).map(|k| k as f32 / 16.0).map(|t| crate::Way { x: a[0] + (b[0] - a[0]) * t, z: a[1] + (b[1] - a[1]) * t, half }).collect::<Vec<_>>();
+    let mut land = crate::Land::new(n, [-8.0; 2], cell, &h, &masks, line([-7.0, -7.5], [7.0, -7.5], 0.5), 0.6);
+    land.lay_trails(vec![
+        Trail { tread: Tread::Bike, way: line([0.0, -6.0], [0.0, 7.0], 0.55) },
+        Trail { tread: Tread::Animal, way: line([-7.0, 4.0], [7.0, 4.0], 0.2) },
+    ]);
+    let ride = land.plot(0.2, 0.0);
+    assert!(ride.tread == Tread::Bike && (ride.across.abs() - 0.2).abs() < 0.06 && (ride.on - 6.0).abs() < 0.1, "{ride:?}");
+    let walk = land.plot(4.0, 4.0);
+    assert!(walk.tread == Tread::Animal && walk.on > 10.0, "{walk:?}");
+    let green = |x: f32, z: f32| (0..20).map(|k| land.plot(x, z + 0.08 * k as f32).green).sum::<f32>() / 20.0;
+    let along = |z: f32| (0..20).map(|k| land.plot(3.0 + 0.08 * k as f32, z).green).sum::<f32>() / 20.0;
+    assert!(green(0.0, 0.0) < 0.05 && green(3.0, 0.0) > 0.7, "{} on the trail, {} beside it", green(0.0, 0.0), green(3.0, 0.0));
+    assert!(along(4.0) < along(2.5) - 0.2, "an animal path of {} in grass of {}", along(4.0), along(2.5));
+    // it runs along z here, one way or the other
+    assert!(land.heading(0.1, 0.0).sin().abs() > 0.99, "{}", land.heading(0.1, 0.0));
 }

@@ -259,7 +259,7 @@
     "id": "causeway-roads",
     "name": "Causeway road surfaces: asphalt, pavement and dirt, stone by stone",
     "category": "terrain",
-    "summary": "Roads grown from how they are built and worn. Traffic load polishes, ruts and tires the road; a spring-net solver runs cold cracks, alligator cracks and mud plates; loose pieces leave potholes; wheels sweep loose stone into berms; rain fills the low places. road_skin (WGSL) gives height, colour and roughness of single stones, bitumen, worn paint, sealed cracks, broomed concrete and tyre prints with no repeating tile. Tessera draws the loose stones, grass and leaves; an Iguazu wheel digs, throws the road's own stones and raises dust with a closed count. Road::contact gives a tyre height, slope, water, looseness and grip. Land lays a gravel road or a BMX trail on hills and routes that TerrainForge formed, with puddles where the land holds them; bank cuts the rock of a road cut as one volume in the hill, with beds, joints, ledges and overhangs.",
+    "summary": "Roads grown from how they are built and worn. Traffic load polishes, ruts and tires the road; a spring-net solver runs cold cracks, alligator cracks and mud plates; loose pieces leave potholes; wheels sweep loose stone into berms; rain fills the low places. road_skin (WGSL) gives height, colour and roughness of single stones, bitumen, worn paint, sealed cracks, broomed concrete and tyre prints with no repeating tile. Tessera draws the loose stones, grass and leaves; an Iguazu wheel digs, throws the road's own stones and raises dust with a closed count. Road::contact gives a tyre height, slope, water, looseness and grip. Land lays a gravel road or a BMX trail on hills and routes that TerrainForge formed, with puddles where the land holds them; bank cuts the rock of a road cut as one volume in the hill, with beds, joints, ledges and overhangs. lay_trails draws TerrainForge's small paths: bike trails with a ridden line and tyre prints, animal paths with hoof prints and flattened grass, two-rut tracks and climbs.",
     "status": "experimental",
     "crate": "foreplay-causeway",
     "paths": [
@@ -337,9 +337,9 @@
   },
   {
     "id": "crumple",
-    "name": "Cars made of real parts that crumple",
+    "name": "Cars, motorcycles and bicycles made of real parts that crumple",
     "category": "physics",
-    "summary": "Five whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon), each a couple of hundred real parts with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
+    "summary": "Twelve whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier, open six-seater with fins, and four show cars: a glass pyramid, a copper wedge, a white saucer, a silver car with glass doors), each a couple of hundred real parts, and eight two-wheelers (trick bicycle, road racer, town bicycle, motocrosser, sports twin, chopper, forties cruiser, scooter) down to chain links and spokes, with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Doors, hoods, lids, tailgates and canopies open on command. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
     "status": "experimental",
     "crate": "foreplay-crumple",
     "paths": [
@@ -347,14 +347,20 @@
     ],
     "entry": [
       "CARS",
+      "CYCLES",
       "Car",
       "Rig",
       "Crash",
       "Mesh",
-      "Scene"
+      "Scene",
+      "Pattern",
+      "Door",
+      "Wreck"
     ],
     "used_by": [],
-    "controls": {},
+    "controls": {
+      "O": "open or shut the car door, hood or lid at hand"
+    },
     "depends": [
       "vehicles"
     ],
@@ -368,7 +374,7 @@
       "crates/foreplay-crumple/README.md"
     ],
     "repo": "",
-    "notes": "Not real time: it is the reference that the drivable cars in `vehicles` are to be fitted to. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
+    "notes": "`cycles::CYCLES` say where a rider sits, holds on and puts their feet (`Fit`); nothing drives them yet. Two solvers over the same parts: the slow one (`crash`, `film`) is the reference; `live` wrecks any of the cars in real time and is what `vehicles` drives. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
   },
   {
     "id": "destruction",
@@ -473,6 +479,42 @@
     "notes": ""
   },
   {
+    "id": "face-studio",
+    "name": "Face Studio",
+    "category": "character",
+    "summary": "A window to shape a Persona face with the mouse: drag, pull out or pin 48 face points, both sides together or one alone, estrogen, testosterone, age, body fat and muscle sliders, every face slider with search, expressions played by the face's own muscles, undo, and saving as a small text file. Also in Persona Studio's Face tab. FaceStudio and StudioWorker in foreplay-persona draw it without a window.",
+    "status": "experimental",
+    "crate": "foreplay-face-studio",
+    "paths": [
+      "crates/foreplay-face-studio",
+      "crates/foreplay-persona/src/face_studio.rs"
+    ],
+    "entry": [
+      "FaceStudioPanel",
+      "FaceStudio",
+      "StudioWorker",
+      "FaceDraft"
+    ],
+    "used_by": [
+      "foreplay-editor"
+    ],
+    "controls": {},
+    "depends": [
+      "persona-people"
+    ],
+    "tags": [
+      "character",
+      "persona",
+      "tool"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [
+      "docs/people/face-controls.md"
+    ],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-face-studio. The panel is GPL-3.0-only, the drawing behind it MPL-2.0. Best with assets/persona/mhr_lod0_face.pssp (scripts/persona/fetch_mhr.sh lod0); without it the game mesh is drawn."
+  },
+  {
     "id": "fernbank-island",
     "name": "Fernbank Island level",
     "category": "world",
@@ -494,6 +536,7 @@
       "crates/foreplay-showcase/src/rocktex.rs",
       "crates/foreplay-showcase/src/views.rs",
       "crates/foreplay-showcase/src/wild.rs",
+      "crates/foreplay-showcase/src/ledge.rs",
       "crates/foreplay-showcase/src/mapview.rs",
       "crates/foreplay-showcase/src/noise.rs",
       "crates/foreplay-showcase/src/mesh.rs",
@@ -1068,7 +1111,7 @@
     "id": "hometown",
     "name": "Hometown (smashable buildings made of real parts)",
     "category": "world",
-    "summary": "Procedural houses, flats, offices, shops, hotels and schools with planned rooms and full furniture, built from their real parts (studs, wires, insulation, sheetrock, glass, roof layers) with a fastener at every joint. The structure carries its own weight; push it hard and nails bend, boards splinter, walls sag and storeys come down, under a giant, a quake, a fire or a wrecking ball. Click any room, wall, item or building to change it, in a ready studio window. Drawn with Tessera, Matsynth solid materials and Iguazu dust.",
+    "summary": "Procedural houses, flats, offices, shops, hotels, schools and brick town houses with planned rooms and full furniture, built from their real parts (studs, wires, insulation, sheetrock, glass, roof layers) with a fastener at every joint. The structure carries its own weight; push it hard and nails bend, boards splinter, walls sag and storeys come down, under a giant, a quake, a fire or a wrecking ball. Click any room, wall, item or building to change it, in a ready studio window. Drawn with Tessera, Matsynth solid materials and Iguazu dust.",
     "status": "experimental",
     "crate": "foreplay-hometown",
     "paths": [
@@ -1084,14 +1127,16 @@
       "render::debris::Debris",
       "render::gas::Gas",
       "render::disaster::Disaster",
-      "studio::Studio"
+      "studio::Studio",
+      "render::brickwork::build"
     ],
     "used_by": [],
     "controls": {},
     "depends": [
       "tessera-scatter",
       "iguazu",
-      "matsynth"
+      "matsynth",
+      "polyamour"
     ],
     "tags": [
       "buildings",
@@ -1274,7 +1319,7 @@
     "id": "learned-motion",
     "name": "Learned motion (motion matching locomotion)",
     "category": "character",
-    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps ankles, toes and knees inside human limits, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
@@ -1289,6 +1334,7 @@
       "Wish",
       "grow::Gait",
       "body::BodyDriver",
+      "joints::limit",
       "own::database",
       "foreplay_people::Mover"
     ],
@@ -1414,6 +1460,50 @@
     "docs": [],
     "repo": "https://github.com/xirtus/Matsynth",
     "notes": "Add as a pinned git dependency: matsynth = { git = \"https://github.com/xirtus/Matsynth\", rev = \"54b17dc...\" } (Flora pins it under the name foreplay-matsynth). CLI: cargo run --release --bin matsynth -- preset NAME --out DIR grows a preset as Poly Haven-named maps; matsynth fit fits a new preset to a scan. Flora switch: FLORA_MATERIALS=matsynth."
+  },
+  {
+    "id": "metro",
+    "name": "New York subway and city",
+    "category": "world",
+    "summary": "A stainless subway car with its whole interior and trucks, a tiled mosaic station with stairs to the street, tunnel, track and covered third rail, and a seeded city over it: granite setts, pavements, iron fronts, brick lofts and tenements with fire escapes, shops, rooms, roofs and water tanks, going on to the horizon in light far houses. Path-traced picture tool.",
+    "status": "experimental",
+    "crate": "foreplay-metro",
+    "paths": [
+      "crates/foreplay-metro"
+    ],
+    "entry": [
+      "CarSpec",
+      "car",
+      "StationSpec",
+      "station",
+      "both_tracks",
+      "tunnel",
+      "CitySpec",
+      "Grade",
+      "city",
+      "BuildingSpec",
+      "building"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "rail",
+      "crumple",
+      "polyamour",
+      "flora",
+      "terrain"
+    ],
+    "tags": [
+      "sandbox",
+      "city",
+      "trains"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-metro/README.md"
+    ],
+    "repo": "",
+    "notes": "Not in a level yet. Tests: cargo test --release -p foreplay-metro. The street follows any land through Grade::over, for example a TerrainForge map."
   },
   {
     "id": "motion-library",
@@ -1692,7 +1782,7 @@
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",
-    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, face animation from phones (ARKit names) and MetaHuman curve names, faces that follow estrogen, testosterone, age, body fat and muscle, and painted everyday clothes. Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py, including fine body details (thigh gap, buttock cleft and fold, armpit, waist pinch, breast spacing and roundness, navel) and the model's stance. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. MuscleRig makes the muscles shorten, thicken and tense in any pose, works out each one's effort from body weight and what the hands carry, and bulges the skin. body_wrap::wrap lays a fitted body onto a model's skin (your own, CC0 or permitted models) and saves the surface as a .fpwrap beside the preset, so the preset rebuilds that body itself. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 31 named adult builds from bony to very heavy with muscle definition, average bodies that measure what real adults of that height and weight do (ANSUR II), estrogen, testosterone, age, fitness and weight sliders, muscle and flesh, single muscles, tone, fat pads and bones, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, face animation from phones (ARKit names) and MetaHuman curve names, faces that follow estrogen, testosterone, age, body fat and muscle, painted everyday clothes, and loose ones that swing and fold (LooseGarment: T-shirt, baggy trousers, shoes). Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py, including fine body details (thigh gap, buttock cleft and fold, armpit, waist pinch, breast spacing and roundness, navel) and the model's stance. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. MuscleRig makes the muscles shorten, thicken and tense in any pose, works out each one's effort from body weight and what the hands carry, and bulges the skin. body_wrap::wrap lays a fitted body onto a model's skin (your own, CC0 or permitted models) and saves the surface as a .fpwrap beside the preset, so the preset rebuilds that body itself. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
     "status": "experimental",
     "crate": "foreplay-people",
     "paths": [
@@ -1701,6 +1791,7 @@
       "crates/foreplay-persona/src/face_build.rs",
       "crates/foreplay-persona/src/face_tissue.rs",
       "crates/foreplay-persona/src/face_curves.rs",
+      "crates/foreplay-persona/src/lip_seal.rs",
       "crates/foreplay-persona/src/portrait.rs",
       "crates/foreplay-showcase/src/play/people.rs",
       "crates/foreplay-showcase/src/play/hero/person.rs",
@@ -1718,6 +1809,7 @@
       "Motion",
       "Outfit",
       "BodyDetail",
+      "LooseGarment",
       "ScanFaces",
       "ScanFeature",
       "SCAN_CAST",
@@ -1898,6 +1990,46 @@
     "notes": ""
   },
   {
+    "id": "rail",
+    "name": "Railways made of their real parts",
+    "category": "world",
+    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet, laid tables, lamps, painted ceilings, beds, a piano. All drawn by code, with procedural finishes and a path-traced picture tool.",
+    "status": "experimental",
+    "crate": "foreplay-rail",
+    "paths": [
+      "crates/foreplay-rail"
+    ],
+    "entry": [
+      "Alignment",
+      "TrackSpec",
+      "bay",
+      "rails",
+      "BogieSpec",
+      "EngineSpec",
+      "Shell",
+      "rooms",
+      "furniture",
+      "WheelSpec",
+      "Model"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "crumple"
+    ],
+    "tags": [
+      "sandbox",
+      "vehicles",
+      "trains"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-rail/README.md"
+    ],
+    "repo": "",
+    "notes": "The steam train and the subway are built on this. Not in the game yet. Tests: cargo test -p foreplay-rail."
+  },
+  {
     "id": "raindrops",
     "name": "Raindrops",
     "category": "weather",
@@ -1970,7 +2102,7 @@
     "id": "rockforge",
     "name": "RockForge geology",
     "category": "world",
-    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail.",
+    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`; Trail Island also has a lantern-lit mine that goes through a hill, spawn `mine`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels (cut with picks, blasted, or changing between the two, with timber sets, roof boards and rails) with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail.",
     "status": "shipping",
     "crate": "foreplay-core",
     "paths": [
@@ -2135,20 +2267,28 @@
     "id": "skate",
     "name": "Skateboarding (Skate v2)",
     "category": "gameplay",
-    "summary": "The skate_v2 rig: push, ollie, flip tricks, manuals, grinds on rails and ledges, powerslides, bails with ragdoll hand-off, trick lines and scoring. Andreas: the best skate setup we have.",
+    "summary": "The skate_v2 rig: push, ollie, flip tricks, manuals, grinds on rails and ledges, powerslides, bails with ragdoll hand-off, trick lines and scoring. Rides any curved ground (bowls, banks, coping) with airs that land back on the wall, spins and grabs; foreplay-skate adds a park grown from a seed, a procedural rider body with no motion clips, and a pilot that skates a planned line. Andreas: the best skate setup we have.",
     "status": "shipping",
     "crate": "foreplay-physics",
     "paths": [
       "crates/foreplay-physics/src/skate_v2.rs",
+      "crates/foreplay-physics/src/skate_v2/field.rs",
+      "crates/foreplay-skate",
       "crates/foreplay-showcase/src/play/skate.rs"
     ],
     "entry": [
       "SkateRigV2",
       "SkateInput",
       "SkateTrick",
-      "SkateSession"
+      "SkateSession",
+      "SkateField",
+      "Park",
+      "Rider",
+      "Pilot",
+      "SkaterBody"
     ],
     "used_by": [
+      "crates/foreplay-skate/examples/skate_film",
       "crates/foreplay-showcase/src/play/skate.rs"
     ],
     "controls": {
@@ -2164,10 +2304,11 @@
     ],
     "license": "MPL-2.0",
     "docs": [
+      "crates/foreplay-skate/README.md",
       "templates/skate-sandbox/README.md"
     ],
     "repo": "",
-    "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset."
+    "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset. Film: cargo run --release -p foreplay-skate --example skate_film -- film OUT 1280. The island player does not use Rider yet."
   },
   {
     "id": "smash-props",
@@ -2422,7 +2563,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "Bring your own LODs for thin cards (leaves, moss): edge-collapse simplification erodes them. Instances are 64 bytes (3x4 matrix rows, proto, seed, a, sat), vertices 36 bytes. Draw into your own colour + depth pass after encode_cull; ScatterRenderer::with_sun_shadows adds a shadow map that others can draw into; with_options writes a G-buffer. A material may tilt `scatter_normal` for detail finer than the mesh. The demo's rocks are RockForge's (foreplay-quarry). Plants must keep off rocks: demo_scene::Footprint is a signed distance to where rocks break the ground, checked by a test. Try: cargo run --release -p foreplay-tessera-scatter --features demo --bin scatter_demo (one million objects). GPU selection equals the CPU reference (test gpu_selection_equals_cpu_reference). Standalone public copy: https://github.com/xirtus/tessera (same files; keep the two in step)."
+    "notes": "Bring your own LODs for thin cards (leaves, moss): edge-collapse simplification erodes them. Instances are 64 bytes (3x4 matrix rows, proto, seed, a, sat), vertices 36 bytes. Draw into your own colour + depth pass after encode_cull; ScatterRenderer::with_sun_shadows adds a shadow map that others can draw into; with_options writes a G-buffer. A material may tilt `scatter_normal` for detail finer than the mesh. The demo's rocks are RockForge's (foreplay-quarry), its soil Matsynth's (matsynth::earth). Plants must keep off rocks: demo_scene::Footprint is a signed distance to where rocks break the ground, checked by a test. Try: cargo run --release -p foreplay-tessera-scatter --features demo --bin scatter_demo (one million objects). GPU selection equals the CPU reference (test gpu_selection_equals_cpu_reference). Standalone public copy: https://github.com/xirtus/tessera (same files; keep the two in step)."
   },
   {
     "id": "tessera",
@@ -2478,6 +2619,48 @@
     "notes": ""
   },
   {
+    "id": "tryst",
+    "name": "Tryst: one frame for all graphics",
+    "category": "rendering",
+    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (FP_TRYST=iguazu draws its waterfall in the shared frame). Also draws waterfalls: white sheets that tear into strands in free fall, with lacy foam where they land (falls::FallsRenderer).",
+    "status": "experimental",
+    "crate": "foreplay-tryst",
+    "paths": [
+      "crates/foreplay-tryst",
+      "crates/foreplay-showcase/src/tryst.rs",
+      "crates/foreplay-showcase/src/tryst_floor.rs"
+    ],
+    "entry": [
+      "Frame",
+      "View",
+      "FrameUniform",
+      "FRAME_WGSL",
+      "falls::FallsRenderer"
+    ],
+    "used_by": [
+      "fernbank-island"
+    ],
+    "controls": {
+      "FP_TRYST": "a list of iguazu, tessera, or all. tessera: the forest floor and ferns drawn by Tessera. iguazu: Fernbank's waterfall drawn by Tryst's sheets and Iguazu's spray in the shared frame (off by default)"
+    },
+    "depends": [
+      "iguazu",
+      "tessera-scatter",
+      "ground"
+    ],
+    "tags": [
+      "sandbox",
+      "rendering",
+      "frame"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/tryst.md"
+    ],
+    "repo": "",
+    "notes": "Steps 1 and 2 of 7 (docs/design/tryst.md). Build a Frame once per frame from the renderer's own view and light, then call frame.scatter_camera()/scatter_light() for Tessera and frame.iguazu_camera()/iguazu_draw()/iguazu_depth() for Iguazu (IguazuRenderer::with_depth draws into a reversed-depth pass). A/B in Fernbank: suprasurfer_island --capture DIR --views 03_falls_hero,03d_falls_foot with and without FP_TRYST=iguazu; FP_TRYST_LOG=1 prints live particle counts."
+  },
+  {
     "id": "unified-sandbox",
     "name": "Unified 3P / 1P / heroic flight session",
     "category": "gameplay",
@@ -2507,19 +2690,22 @@
     "id": "vehicles",
     "name": "Cars (crush, damage, xtricky surfaces)",
     "category": "gameplay",
-    "summary": "Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris; 13 car models in the showcase garage.",
+    "summary": "Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris. Seven are made of all their real parts (`crumple`) and fold, tear and shed them in real time; 13 more models in the showcase garage.",
     "status": "shipping",
     "crate": "foreplay-gameplay",
     "paths": [
       "crates/foreplay-gameplay/src/vehicle",
       "crates/foreplay-showcase/src/play/drive.rs",
-      "crates/foreplay-showcase/src/play/drive"
+      "crates/foreplay-showcase/src/play/drive",
+      "crates/foreplay-crumple/src/live.rs"
     ],
     "entry": [
       "Vehicle",
       "VehicleArchetype",
       "VehicleInput",
-      "Garage"
+      "Garage",
+      "from_parts",
+      "order_parts_cars"
     ],
     "used_by": [
       "crates/foreplay-showcase/src/play/drive.rs"
@@ -2532,7 +2718,8 @@
     },
     "depends": [
       "avatar-locomotion",
-      "surfaces"
+      "surfaces",
+      "crumple"
     ],
     "tags": [
       "sandbox",
@@ -2541,7 +2728,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
+    "notes": "The cars made of parts wait in groups along the coast road, the first near the harbour, and are fetched when the player comes near (worked out once, then kept in the cache folder). `--spawn parts` lines the first seven up, `--spawn parts:denim,twill` the ones named, `--spawn parts_crash` sets up a ram. Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
   },
   {
     "id": "verifier",

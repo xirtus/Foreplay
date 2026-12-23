@@ -15,6 +15,7 @@ pub type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 const SKY: &str = include_str!("sky.wgsl");
 const POST: &str = include_str!("post.wgsl");
+const AIR: &str = include_str!("air.wgsl");
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub const SUN_DIR: [f32; 3] = [-0.690, 0.485, 0.537];
@@ -106,9 +107,33 @@ impl Default for Sun {
     }
 }
 
+/// Dust in a box of air for one picture: three volumes of 4 bytes a cell, one after the other.
+#[allow(dead_code)]
+pub struct Haze<'a> {
+    pub cells: [u32; 3],
+    pub lo: [f32; 3],
+    pub cell: f32,
+    pub bytes: &'a [u8],
+    /// Extinction for each metre of a full texel, and weight of the second set of noise coordinates.
+    pub full: f32,
+    pub second: f32,
+}
+
+struct AirPass {
+    pipeline: wgpu::RenderPipeline,
+    volumes: [wgpu::Texture; 3],
+    bind: wgpu::BindGroup,
+    uniform: wgpu::Buffer,
+    view: wgpu::TextureView,
+    size: (u32, u32),
+    /// Corner and size of the box, with the two numbers of the haze.
+    place: [f32; 8],
+}
+
 /// Everything that stays from picture to picture.
 pub struct Renderer {
     q: Quality,
+    thick: f32,
     device: wgpu::Device,
     queue: wgpu::Queue,
     scatter: ScatterRenderer,
@@ -124,14 +149,32 @@ pub struct Renderer {
     post_buf: wgpu::Buffer,
     post: wgpu::RenderPipeline,
     post_bind: wgpu::BindGroup,
+    air: Option<AirPass>,
     readback: wgpu::Buffer,
     dirs: Vec<[f32; 3]>,
+    /// How much dust lies on the ground, 0 to 1, for materials that ask.
+    pub dusty: f32,
+}
+
+/// Pictures for a material: layers of one size, 8 bits a channel, colour in sRGB. The material
+/// finds them at `@group(3)`, a `texture_2d_array<f32>` at binding 4 and its sampler at 5.
+#[allow(dead_code)]
+pub struct Pages {
+    pub size: [u32; 2],
+    /// For each layer its halvings, the full size first.
+    pub layers: Vec<Vec<Vec<u8>>>,
 }
 
 impl Renderer {
+    /// As [`Self::with_pages`], for materials that need no pictures.
+    #[allow(dead_code)]
+    pub fn new(protos: &[ScatterPrototype], instances: &[ScatterInstance], room: &[u32], material: &str, q: Quality) -> Res<Self> {
+        Self::with_pages(protos, instances, room, material, q, None)
+    }
+
     /// `material` is WGSL like `material.wgsl`. `room[p]` is the most copies of shape `p` that
     /// [`Self::instances`] will ever ask for, if that is more than `instances` holds.
-    pub fn new(protos: &[ScatterPrototype], instances: &[ScatterInstance], room: &[u32], material: &str, q: Quality) -> Res<Self> {
+    pub fn with_pages(protos: &[ScatterPrototype], instances: &[ScatterInstance], room: &[u32], material: &str, q: Quality, pages: Option<&Pages>) -> Res<Self> {
         let (w, h) = q.size;
         let samples = q.samples;
         let (sw, sh) = (w * samples, h * samples);
@@ -167,33 +210,66 @@ impl Renderer {
             .collect();
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
         let map = |view_dimension| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension, multisampled: false };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("env"),
-            entries: &[
-                entry(0, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
-                entry(1, map(wgpu::TextureViewDimension::D2)),
-                entry(2, map(wgpu::TextureViewDimension::D2Array)),
-                entry(3, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
-            ],
+        let mut slots = vec![
+            entry(0, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
+            entry(1, map(wgpu::TextureViewDimension::D2)),
+            entry(2, map(wgpu::TextureViewDimension::D2Array)),
+            entry(3, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+        ];
+        let paper = pages.map(|p| {
+            let size = wgpu::Extent3d { width: p.size[0], height: p.size[1], depth_or_array_layers: p.layers.len() as u32 };
+            let t = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("pages"),
+                size,
+                mip_level_count: p.layers[0].len() as u32,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            for (z, layer) in p.layers.iter().enumerate() {
+                for (level, bytes) in layer.iter().enumerate() {
+                    let [w, h] = p.size.map(|n| (n >> level).max(1));
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo { texture: &t, mip_level: level as u32, origin: wgpu::Origin3d { x: 0, y: 0, z: z as u32 }, aspect: wgpu::TextureAspect::All },
+                        bytes,
+                        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+                        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    );
+                }
+            }
+            slots.push(entry(4, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false }));
+            slots.push(entry(5, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)));
+            let smooth = device.create_sampler(&wgpu::SamplerDescriptor {
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                anisotropy_clamp: 8,
+                ..Default::default()
+            });
+            (t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }), smooth)
         });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("env"), entries: &slots });
         let uniform = |size: u64| device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let env_buf = uniform(64 + u64::from(q.sky_views) * 80 + 64 * 16 + 48);
+        let env_buf = uniform(64 + u64::from(q.sky_views) * 80 + 64 * 16 + 64);
         let cmp = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             compare: Some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
-        let env_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("env"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: env_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&sun_view) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&sky_array) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&cmp) },
-            ],
-        });
+        let mut bound_env = vec![
+            wgpu::BindGroupEntry { binding: 0, resource: env_buf.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&sun_view) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&sky_array) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&cmp) },
+        ];
+        if let Some((view, smooth)) = &paper {
+            bound_env.push(wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(view) });
+            bound_env.push(wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(smooth) });
+        }
+        let env_bind = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("env"), layout: &layout, entries: &bound_env });
         let (n, sky_size) = (q.sky_views, q.sky_size);
         let shader = format!("const SKY_VIEWS = {n}; const SKY_VIEWS_U = {n}u; const SKY_SIZE = {sky_size}.0;\n{SKY}\n{material}");
         let mut sc = ScatterRenderer::with_options(&device, protos, &shader, &ScatterOptions {
@@ -223,7 +299,7 @@ impl Renderer {
         let depth = tex(sw, sh, wgpu::TextureFormat::Depth32Float, bound).create_view(&Default::default());
         let out_tex = tex(w, h, OUT, wgpu::TextureUsages::COPY_SRC);
         let out_view = out_tex.create_view(&Default::default());
-        let post_buf = uniform(192);
+        let post_buf = uniform(208);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(format!("{SKY}\n{POST}").into()) });
         let post = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("post"),
@@ -241,6 +317,7 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+        let clear = tex(1, 1, HDR, bound).create_view(&Default::default());
         let post_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("post"),
             layout: &post.get_bind_group_layout(0),
@@ -249,6 +326,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&scene) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&normals) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&depth) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&clear) },
             ],
         });
         let bpr = (w * 4).div_ceil(256) * 256;
@@ -262,7 +340,7 @@ impl Renderer {
                 [r * a.cos(), y, r * a.sin()]
             })
             .collect();
-        Ok(Self { q, device, queue, scatter: sc, sun_view, sky_layers, env_buf, env_bind, scene, normals, depth, out_tex, out_view, post_buf, post, post_bind, readback, dirs })
+        Ok(Self { q, thick: 0.0018, device, queue, scatter: sc, sun_view, sky_layers, env_buf, env_bind, scene, normals, depth, out_tex, out_view, post_buf, post, post_bind, air: None, readback, dirs, dusty: 0.0 })
     }
 
     /// Replaces the instances from number `first` on.
@@ -271,10 +349,128 @@ impl Renderer {
         Ok(self.scatter.move_instances(&self.queue, first as u32, instances)?)
     }
 
+    /// How fast far things fade into the light of the sky, per metre. 0.0018 suits a street; far
+    /// views over a city want about 0.0004.
+    #[allow(dead_code)]
+    pub fn distance_haze(&mut self, per_metre: f32) {
+        self.thick = per_metre;
+    }
+
     #[allow(dead_code)]
     pub fn wind(&mut self, wind: Wind, sway: &[Sway]) -> Res<()> {
         self.scatter.set_wind(wind);
         Ok(self.scatter.set_sway(&self.queue, sway)?)
+    }
+
+    fn air_pass(&self, cells: [u32; 3]) -> AirPass {
+        let d = &self.device;
+        let volume = |n: [u32; 3], format, bytes: &[u8]| {
+            let size = wgpu::Extent3d { width: n[0], height: n[1], depth_or_array_layers: n[2] };
+            let t = d.create_texture(&wgpu::TextureDescriptor {
+                label: Some("dust"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D3,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            if !bytes.is_empty() {
+                self.queue.write_texture(t.as_image_copy(), bytes, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n[0]), rows_per_image: Some(n[1]) }, size);
+            }
+            t
+        };
+        let volumes = [wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Rgba8Snorm, wgpu::TextureFormat::Rgba8Snorm].map(|f| volume(cells, f, &[]));
+        let noise = volume([64; 3], wgpu::TextureFormat::R8Unorm, &billows(64));
+        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("air"), source: wgpu::ShaderSource::Wgsl(format!("{SKY}\n{AIR}").into()) });
+        let pipeline = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("air"),
+            layout: None,
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_air"), compilation_options: Default::default(), buffers: &[] },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_dust"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: HDR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let uniform = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: 208, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let sampler = |address, compare| {
+            d.create_sampler(&wgpu::SamplerDescriptor {
+                address_mode_u: address,
+                address_mode_v: address,
+                address_mode_w: address,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                compare,
+                ..Default::default()
+            })
+        };
+        let edge = wgpu::AddressMode::ClampToEdge;
+        let (clamped, tiled, cmp) = (sampler(edge, None), sampler(wgpu::AddressMode::Repeat, None), sampler(edge, Some(wgpu::CompareFunction::LessEqual)));
+        let views: Vec<_> = volumes.iter().chain([&noise]).map(|t| t.create_view(&Default::default())).collect();
+        let size = (self.q.size.0.div_ceil(2), self.q.size.1.div_ceil(2));
+        let view = d
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("air"),
+                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: HDR,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let mut entries = vec![
+            wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.depth) },
+        ];
+        entries.extend((2..).zip(&views).map(|(binding, v)| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) }));
+        entries.extend([
+            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&clamped) },
+            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(&tiled) },
+            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&self.sun_view) },
+            wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&cmp) },
+        ]);
+        let bind = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("air"), layout: &pipeline.get_bind_group_layout(0), entries: &entries });
+        AirPass { pipeline, volumes, bind, uniform, view, size, place: [0.0; 8] }
+    }
+
+    /// The dust of the pictures from now on.
+    #[allow(dead_code)]
+    pub fn haze(&mut self, h: &Haze) {
+        if self.air.is_none() {
+            let pass = self.air_pass(h.cells);
+            self.post_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("post"),
+                layout: &self.post.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.post_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.scene) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.normals) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.depth) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&pass.view) },
+                ],
+            });
+            self.air = Some(pass);
+        }
+        let [x, y, z] = h.cells;
+        let one = (x * y * z * 4) as usize;
+        if let Some(a) = &mut self.air {
+            for (t, bytes) in a.volumes.iter().zip(h.bytes.chunks_exact(one)) {
+                let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(x * 4), rows_per_image: Some(y) };
+                self.queue.write_texture(t.as_image_copy(), bytes, layout, wgpu::Extent3d { width: x, height: y, depth_or_array_layers: z });
+            }
+            let s = h.cells.map(|n| n as f32 * h.cell);
+            a.place = [h.lo[0], h.lo[1], h.lo[2], h.full, s[0], s[1], s[2], h.second];
+        }
     }
 
     /// Draws one picture. `sky` says which sky directions get a new shadow map; the others keep
@@ -301,13 +497,24 @@ impl Renderer {
         u.extend([count as f32, 0.013 / (2.0 * radius), 0.0025 + radius / q.sun_size as f32 * 1.5, (w * q.samples * 4096 + h * q.samples) as f32]);
         let glow = [sun_now.dir[0], sun_now.dir[1], sun_now.dir[2], sun_now.drift, sun_now.color[0], sun_now.color[1], sun_now.color[2], radius * 2.24 / q.sky_size as f32];
         u.extend(glow);
+        u.extend([self.dusty, 0.0, 0.0, 0.0]);
         queue.write_buffer(&self.env_buf, 0, bytemuck::cast_slice(&u));
         let mut u: Vec<f32> = invert(&v.cam.view_proj).concat();
         u.extend(v.cam.view_proj.concat());
         u.extend([v.cam.position[0], v.cam.position[1], v.cam.position[2], v.cam.proj_scale]);
         u.extend([w as f32, h as f32, q.samples as f32, v.exposure]);
         u.extend(glow);
+        u.extend([self.thick, 0.0, 0.0, 0.0]);
         queue.write_buffer(&self.post_buf, 0, bytemuck::cast_slice(&u));
+
+        if let Some(a) = &self.air {
+            let mut u: Vec<f32> = invert(&v.cam.view_proj).concat();
+            u.extend(sun_vp.concat());
+            u.extend([v.cam.position[0], v.cam.position[1], v.cam.position[2], a.size.0 as f32]);
+            u.extend(a.place);
+            u.extend(glow);
+            queue.write_buffer(&a.uniform, 0, bytemuck::cast_slice(&u));
+        }
 
         self.scatter.skip_unused(0, instances, &v.cam, 0.0);
         for (k, vp) in std::iter::once(&sun_vp).chain(&sky_vp).enumerate() {
@@ -364,6 +571,12 @@ impl Renderer {
             p.set_bind_group(3, &self.env_bind, &[]);
             sc.draw(&mut p);
         }
+        if let Some(a) = &self.air {
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("air"), color_attachments: &[target(&a.view)], ..Default::default() });
+            p.set_pipeline(&a.pipeline);
+            p.set_bind_group(0, &a.bind, &[]);
+            p.draw(0..3, 0..1);
+        }
         {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("post"), color_attachments: &[target(&self.out_view)], ..Default::default() });
             p.set_pipeline(&self.post);
@@ -388,6 +601,35 @@ impl Renderer {
         self.readback.unmap();
         Ok((img, [shadow_ms, ms]))
     }
+}
+
+/// Noise in round heaps that repeats after `n` cells: 1 in the middle of a heap.
+fn billows(n: usize) -> Vec<u8> {
+    let own = |x: i32, y: i32, z: i32, s: u32| {
+        let h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f) ^ s.wrapping_mul(0x9e37_79b9);
+        let h = (h ^ (h >> 13)).wrapping_mul(0x5bd1_e995);
+        ((h ^ (h >> 15)) & 0xffff) as f32 / 65535.0
+    };
+    let heaps = |p: [f32; 3], m: i32, s: u32| {
+        let q = p.map(|x| x * m as f32);
+        let c = q.map(|x| x.floor() as i32);
+        let mut best = 9.0f32;
+        for k in 0..27 {
+            let o = [k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1];
+            let g = [0, 1, 2].map(|a| (c[a] + o[a]).rem_euclid(m));
+            let d = [0, 1, 2].map(|a| (c[a] + o[a]) as f32 + own(g[0], g[1], g[2], s + a as u32) - q[a]);
+            best = best.min(d.iter().map(|x| x * x).sum());
+        }
+        (1.0 - best.sqrt()).max(0.0)
+    };
+    let raw: Vec<f32> = (0..n * n * n)
+        .map(|i| {
+            let p = [i % n, i / n % n, i / n / n].map(|x| (x as f32 + 0.5) / n as f32);
+            0.55 * heaps(p, 4, 1) + 0.28 * heaps(p, 9, 11) + 0.17 * heaps(p, 19, 23)
+        })
+        .collect();
+    let (lo, hi) = raw.iter().fold((9.0f32, 0.0f32), |(a, b), x| (a.min(*x), b.max(*x)));
+    raw.iter().map(|x| ((x - lo) / (hi - lo) * 255.0) as u8).collect()
 }
 
 /// Draws the views that `opt` asks for. `material` is WGSL like `material.wgsl`.

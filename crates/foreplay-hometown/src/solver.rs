@@ -314,6 +314,6 @@ impl Solver {
         let along = if k.n.dot(f) < 0.0 && j.compression > 2.0 * j.tension { Vec3::ZERO } else { along };
         j.bent.t += (along / k.kn + (f - k.n * k.n.dot(f)) / k.ks) * too_much;
         j.bent.r += m / k.kr.max(1.0e-6) * too_much;
-        j.bent.t.length() > j.ductile || j.bent.r.length() > j.ductile * 14.0
+        j.bent.t.length() > j.ductile || j.bent.r.length() > j.ductile * 6.0
     }
 }

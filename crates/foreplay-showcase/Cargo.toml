@@ -16,6 +16,8 @@ foreplay-core = { path = "../foreplay-core" }
 foreplay-audio = { path = "../foreplay-audio" }
 foreplay-gameplay = { path = "../foreplay-gameplay", features = ["neptune", "oxide"] }
 foreplay-physics = { path = "../foreplay-physics" }
+foreplay-crumple = { path = "../foreplay-crumple" }
+rayon = "1.11"
 foreplay-terrain = { path = "../foreplay-terrain" }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -30,6 +32,9 @@ foreplay-skin = { path = "../foreplay-skin" }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-ai = { path = "../foreplay-ai" }
 foreplay-assets = { path = "../foreplay-assets" }
+foreplay-tryst = { path = "../foreplay-tryst" }
+tessera_scatter = { package = "foreplay-tessera-scatter", path = "../foreplay-tessera-scatter" }
+iguazu = { package = "foreplay-iguazu", path = "../foreplay-iguazu" }
 gltf = { workspace = true }
 
 [lints]

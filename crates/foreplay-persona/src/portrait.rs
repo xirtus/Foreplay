@@ -112,9 +112,18 @@ pub struct Scene {
     pub tris: Vec<[u32; 3]>,
     /// Shade in the folds of the mouth, per mouth vertex.
     pub mouth_ao: Vec<f32>,
+    /// Set from another thread to give the picture up half way.
+    pub stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Scene {
+    /// True once the picture is given up ([`Scene::stop`]): what is drawn from
+    /// then on is not worth looking at.
+    #[must_use]
+    pub fn stopped(&self) -> bool {
+        self.stop.as_ref().is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
     fn region_at(&self, t: [u32; 3], b: [f32; 3]) -> RegionSample {
         let Some(r) = &self.regions else {
             return RegionSample::default();
@@ -389,6 +398,9 @@ pub fn draw_hair(
         }
     }
     let shade = |&(si, k): &(usize, usize)| -> Option<Seg> {
+        if k == 0 && s.stopped() {
+            return None;
+        }
         let st = &s.hair[si];
         let pts = &st.strand.points;
         let n = pts.len();
@@ -452,7 +464,10 @@ pub fn draw_hair(
             sc.spawn(move || {
                 let y0 = bi * band;
                 let y1 = (y0 + part.len() / w).min(h);
-                for sg in segs {
+                for (i, sg) in segs.iter().enumerate() {
+                    if i % 1024 == 0 && s.stopped() {
+                        return;
+                    }
                     let (a, b) = (sg.a, sg.b);
                     let r = sg.wa.max(sg.wb) * 0.5 + 1.5;
                     let miny = (a.1.min(b.1) - r).max(y0 as f32) as usize;
@@ -548,6 +563,8 @@ pub struct Shot {
     pub flat: bool,
     /// Hairs on the scalp; 0 keeps the hair the scene has.
     pub strands: usize,
+    /// How much thicker than real the hairs are, to cover with fewer.
+    pub hair_width: f32,
     /// Samples per pixel, along each side.
     pub samples: usize,
     pub shadows: Shadows,
@@ -568,6 +585,7 @@ impl Default for Shot {
             low_key: false,
             flat: false,
             strands: 100_000,
+            hair_width: 1.0,
             samples: 2,
             shadows: Shadows::Fine,
             ao_rays: 48,
@@ -738,6 +756,10 @@ impl Scene {
             };
             self.hair_cover = scalp.cover();
             self.hair = scalp.grow(&self.pos, &self.nrm, &hp, height);
+            for h in &mut self.hair {
+                h.strand.root_width *= shot.hair_width;
+                h.strand.tip_width *= shot.hair_width;
+            }
         }
     }
 
@@ -843,7 +865,7 @@ impl Scene {
                 dens * 2.0,
             ));
         }
-        if !self.before && shot.ao_rays > 0 {
+        if !self.before && shot.ao_rays > 0 && !self.stopped() {
             let mut nrm = self.nrm.clone();
             nrm.extend_from_slice(&self.mouth.normals);
             nrm.resize(all_pos.len(), Vec3::Z);
@@ -914,6 +936,9 @@ impl Scene {
                     for (j, px) in chunk.iter_mut().enumerate() {
                         let idx = ci * rows_per * gw + j;
                         let (x, y) = (idx % gw, idx / gw);
+                        if x == 0 && scene.stopped() {
+                            return;
+                        }
                         let sm = g[idx];
                         *px = match sm.kind {
                             0 => {
@@ -985,6 +1010,18 @@ impl Scene {
     /// Draws the picture: `width` x `height` pixels of 8-bit RGB.
     #[must_use]
     pub fn draw(&mut self, rig: Option<&FaceRig>, controls: &FaceControls, height: f32, shot: &Shot) -> Vec<u8> {
+        self.draw_staged(rig, controls, height, shot).0
+    }
+
+    /// [`Scene::draw`], and where the head stood.
+    #[must_use]
+    pub fn draw_staged(
+        &mut self,
+        rig: Option<&FaceRig>,
+        controls: &FaceControls,
+        height: f32,
+        shot: &Shot,
+    ) -> (Vec<u8>, Stage) {
         let mut stage = self.stage(shot);
         if let Some(r) = rig {
             self.groom(r, controls, &mut stage, shot);
@@ -1008,7 +1045,7 @@ impl Scene {
             draw_hair(&mut img, &g, gw, gh, cam, lights, self);
             draw_strands(&mut img, &g, gw, gh, cam, lights, self);
         }
-        develop(&img, shot)
+        (develop(&img, shot), stage)
     }
 }
 

@@ -10,6 +10,7 @@ struct Env {
     misc: vec4f,            // streak count, sun penumbra (uv), sun offset (m)
     sun: vec4f,             // towards the sun, w = how far the clouds have moved
     sun_col: vec4f,
+    lying: vec4f,           // dust on the ground around the main house, 0 to 1
 };
 @group(3) @binding(0) var<uniform> env: Env;
 @group(3) @binding(1) var sun_map: texture_depth_2d;
@@ -95,13 +96,27 @@ fn room(s: ScatterSurface, v: vec3f) -> vec3f {
     return col;
 }
 
+// size of a part inside in metres, and its paint
+fn size_of(s: ScatterSurface) -> vec3f {
+    return vec3f(f32(s.seed & 1023u), f32((s.seed >> 10u) & 1023u), f32((s.seed >> 20u) & 1023u)) / 500.0;
+}
+fn paint_of(s: ScatterSurface) -> vec3f {
+    let c = u32(max(s.a, 0.0));
+    return vec3f(f32(c >> 16u), f32((c >> 8u) & 255u), f32(c & 255u)) / 255.0;
+}
+
 fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
-    let w = s.world_pos;
+    var w = s.world_pos;
+    if (SMASH && s.material < 17u && s.material != 6u && s.material != 11u && s.material != 12u && floor(s.a + 0.01) == 0.0 && w.x > -6.0 && w.x < 14.0) {
+        // pieces that fly keep their stains
+        w = s.local_pos + vec3f(f32(s.seed & 255u), 0.0, f32((s.seed >> 8u) & 255u)) * 0.37;
+        w.y += 3.0;
+    }
     let r = h1(s.seed); let r2 = h1(s.seed + 3u); let r3 = h1(s.seed + 7u);
     let near = smoothstep(14.0, 4.0, dist);
     let house = floor(s.a + 0.01);
     var o = Look(vec3f(0.4), 0.8, 0.04, 0.0, 1.0, n0, vec3f(0.0), 0.0);
-    let grime = dirt(w);
+    let grime = dirt(s.world_pos);
     let area = fbm3(w * 0.55 + 7.0);
     switch s.material {
         case 0u, 16u: {                                             // brick
@@ -245,6 +260,71 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 o.albedo *= 1.0 - 0.75 * smoothstep(0.47, 0.495, gap); o.rough = 0.75;
             }
         }
+        case 30u: {                                            // plaster on boards or bricks, papered on some walls
+            let e = size_of(s); let q = s.local_pos * e; let k = h1(s.seed ^ u32(max(s.a, 0.0)));
+            let thin = min(e.x, min(e.y, e.z));
+            // the broad sides are finished, edges show the raw plaster
+            let face = select(select(abs(s.local_pos.z), abs(s.local_pos.y), e.y == thin), abs(s.local_pos.x), e.x == thin) > 0.49;
+            var c = vec3f(0.60, 0.565, 0.50) * (0.8 + 0.3 * fbm3(q * 9.0 + k * 40.0));
+            if (face) {
+                c = paint_of(s);
+                if (s.sat > 0.95) {
+                    let u = select(q.x + q.z, q.y, e.y > max(e.x, e.z) * 9.0);
+                    c *= 0.86 + 0.28 * step(0.5, fract(u * 9.0));
+                }
+                c *= 0.72 + 0.45 * fbm3(q * 4.0 + k * 30.0);
+                let bare = smoothstep(0.56, 0.62, fbm3(q * 5.0 + k * 11.0) + 0.12 * smoothstep(0.4, 0.5, max(max(abs(s.local_pos.x), abs(s.local_pos.y)) * step(thin, min(e.x, e.y) - 1e-4), 0.0)));
+                c = mix(c, vec3f(0.55, 0.52, 0.46), bare);
+            }
+            o.albedo = c; o.rough = 0.9;
+        }
+        case 31u: {                                            // joists, floor boards, old wood
+            let e = size_of(s); let q = s.local_pos * e; let k = h1(s.seed + u32(s.sat * 9999.0));
+            var g = q.yxz;
+            if (e.y > e.x && e.y > e.z) { g = q.xyz; } else if (e.z > e.x) { g = q.xzy; }
+            // g.y runs along the grain
+            let ring = fbm3(vec3f(g.x * 38.0, g.y * 1.6, g.z * 38.0) + k * 50.0);
+            var c = paint_of(s) * (0.35 + 1.05 * ring) * (0.65 + 0.6 * k);
+            c = mix(c, vec3f(0.36, 0.31, 0.26), 0.45 * smoothstep(0.35, 0.65, fbm3(q * 4.5 + k * 13.0)));   // dust and old dirt
+            c = mix(c, vec3f(0.10, 0.075, 0.05), smoothstep(0.55, 0.8, fbm3(q * 3.0 + k * 20.0)) * 0.6);
+            if (max(abs(s.local_pos.x) * step(e.y, e.x) * step(e.z, e.x), max(abs(s.local_pos.y) * step(e.x, e.y) * step(e.z, e.y), abs(s.local_pos.z) * step(e.x, e.z) * step(e.y, e.z))) > 0.4995) {
+                c = vec3f(0.42, 0.30, 0.17) * (0.7 + 0.5 * vnoise(q * 90.0));       // fresh break across the grain
+            }
+            o.albedo = c; o.rough = 0.8;
+        }
+        case 32u: {                                            // concrete, tiles
+            let q = s.local_pos * size_of(s);
+            o.albedo = paint_of(s) * (0.65 + 0.6 * fbm3(q * 8.0 + h1(s.seed) * 30.0)); o.rough = 0.9;
+        }
+        case 33u: {                                            // painted and scraped steel; a < 0: ball and cable
+            if (s.a < 0.0) {
+                let q = s.local_pos;
+                let worn = smoothstep(0.50, 0.66, fbm3(q * vec3f(5.0, 3.0, 5.0)) + 0.25 * smoothstep(0.2, -0.7, q.y));
+                var c = mix(vec3f(0.045, 0.042, 0.040), vec3f(0.13, 0.062, 0.030), smoothstep(0.40, 0.70, fbm3(q * 9.0 + 4.0)));
+                c = mix(c, vec3f(0.24, 0.225, 0.21), worn * 0.55);
+                c *= 0.75 + 0.5 * vnoise(q * 60.0);
+                o.albedo = c; o.rough = 0.52; o.f0 = 0.16;
+                o.n = bump(q, n0, 7.0, 0.10);
+            } else { o.albedo = paint_of(s) * 0.8; o.rough = 0.5; o.f0 = 0.06; }
+        }
+        case 34u: {                                            // the inner leaf of the walls: common bricks and old plaster
+            let e = size_of(s); let q = s.local_pos * e + vec3f(h1(s.seed) * 7.0, 0.0, h1(s.seed + 1u) * 5.0);
+            // each part is a few courses high; the matrix of the physics has its own z up
+            let row = floor(q.z / 0.075);
+            let u = select(q.x, q.y, e.y > e.x) / 0.235 + 0.5 * (row - 2.0 * floor(row * 0.5));
+            let cell = vec2f(fract(u), fract(q.z / 0.075));
+            let id = u32(i32(floor(u)) * 71 + i32(row) * 131 + 90000);
+            var c = mix(vec3f(0.150, 0.062, 0.045), vec3f(0.235, 0.115, 0.080), h1(id + s.seed));
+            c *= 0.75 + 0.5 * fbm3(q * 30.0);
+            let joint = max(smoothstep(0.075, 0.03, min(cell.y, 1.0 - cell.y)), smoothstep(0.028, 0.012, min(cell.x, 1.0 - cell.x)));
+            c = mix(c, vec3f(0.36, 0.33, 0.28), joint * 0.9);
+            c = mix(c, vec3f(0.48, 0.45, 0.40), smoothstep(0.50, 0.60, fbm3(q * 2.2 + 9.0)) * 0.75);
+            o.albedo = c; o.rough = 0.95; o.n = bump(q, n0, 60.0, 0.25);
+        }
+        case 35u: {                                            // boards of the barriers
+            let k = step(0.5, fract((s.local_pos.x + s.local_pos.y * 0.8) / 0.62));
+            o.albedo = mix(vec3f(0.72, 0.70, 0.66), vec3f(0.55, 0.030, 0.020), k) * (0.85 + 0.2 * fbm3(s.local_pos * 6.0)); o.rough = 0.4;
+        }
         case 20u: {                                            // earth, grown over with grass
             let g0 = fbm3(w * vec3f(1.1, 1.0, 1.1)); let g1 = fbm3(w * 7.0); let g2 = vnoise(w * vec3f(60.0, 20.0, 60.0));
             var c = mix(vec3f(0.17, 0.115, 0.070), vec3f(0.30, 0.225, 0.150), g1);
@@ -307,6 +387,16 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.albedo = c * (0.55 + 0.8 * s.aux) * (0.7 + 0.5 * s.uv.x); o.rough = 0.38; o.f0 = 0.05;
         }
         default: { o.albedo = vec3f(0.02); o.rough = 0.9; }
+    }
+    if (SMASH && env.lying.x > 0.0 && s.material != 6u && s.material < 36u) {
+        // dust comes down on everything that looks up, thickest at the foot of the house
+        let q = s.world_pos;
+        let off = length(max(max(vec2f(0.0, -6.0) - q.xz, q.xz - vec2f(7.3, 2.5)), vec2f(0.0)));
+        let far = exp(-off * 0.17) * smoothstep(24.0, 10.0, off);
+        let thick = env.lying.x * far * smoothstep(0.15, 0.85, n0.y) * (0.55 + 0.9 * fbm3(vec3f(q.x, 2.0, q.z) * 2.1));
+        let on = clamp(thick * 1.25, 0.0, 0.88);
+        o.albedo = mix(o.albedo, vec3f(0.42, 0.355, 0.295), on);
+        o.rough = mix(o.rough, 0.95, on); o.mirror *= 1.0 - on; o.f0 = mix(o.f0, 0.03, on);
     }
     return o;
 }

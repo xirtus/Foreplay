@@ -660,6 +660,7 @@ pub struct PersonaStudioPanel {
     pub super_persona_dna_v28_preview: bool,
     super_persona_dna_v28_preview_ui: DnaV28PreviewUi,
     portrait: FacePreview,
+    face_studio: foreplay_face_studio::FaceStudioPanel,
     source_intake: SourceIntake,
 }
 
@@ -1559,6 +1560,7 @@ impl PersonaStudioPanel {
             super_persona_dna_v28_preview: false,
             super_persona_dna_v28_preview_ui: DnaV28PreviewUi::default(),
             portrait: FacePreview::default(),
+            face_studio: foreplay_face_studio::FaceStudioPanel::default(),
             source_intake: SourceIntake::default(),
         }
     }
@@ -3581,6 +3583,10 @@ impl PersonaStudioPanel {
     }
 
     fn draw_face_tab(&mut self, ui: &mut Ui) {
+        ui.collapsing("Face Studio: shape a face with the mouse", |ui| {
+            let size = egui::Vec2::new(ui.available_width(), 720.0);
+            ui.allocate_ui(size, |ui| self.face_studio.ui(ui));
+        });
         ui.horizontal_wrapped(|ui| {
             for identity in PersonaFaceId::ALL {
                 let selected = self.session.archetype.face_identity == Some(identity);
