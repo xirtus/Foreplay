@@ -27,6 +27,8 @@ pub enum Crown {
     Umbrella,
     /// Narrow and tall (birch).
     Ovoid,
+    /// Many stems spreading upward from one foot (hazel).
+    Vase,
 }
 
 /// Leaf outline, drawn exactly by a signed-distance formula in the shader.
@@ -361,27 +363,27 @@ pub const FERN: Species = Species {
 pub const HAZEL: Species = Species {
     name: "hazel",
     form: Form::Shrub,
-    crown: Crown::Ellipsoid,
-    height: (3.0, 5.0),
-    crown_base: 0.25,
+    crown: Crown::Vase,
+    height: (2.2, 3.8),
+    crown_base: 0.22,
     crown_radius: 0.42,
-    points: 1800,
+    points: 1100,
     step: 0.16,
     tropism: 0.15,
     droop: 0.1,
     pipe: 2.2,
     twig: 0.004,
     leaf: LeafShape::Hazel,
-    leaf_len: 0.11,
+    leaf_len: 0.10,
     leaf_aspect: 0.85,
-    leaf_density: 40.0,
+    leaf_density: 22.0,
     evergreen: false,
     bark: [0.24, 0.18, 0.13],
     leaf_spring: [0.24, 0.44, 0.08],
     leaf_summer: [0.08, 0.19, 0.04],
     leaf_autumn: [0.45, 0.36, 0.06],
     bark_pattern: 1,
-    girth: 1.0,
+    girth: 0.6,
     leader: 0.0,
 };
 

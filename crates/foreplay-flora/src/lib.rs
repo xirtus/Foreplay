@@ -5,6 +5,7 @@
 //! - [`species`], [`grow`]: growth recipes and the tree grower.
 pub mod dynamics;
 pub mod env;
+pub mod floor;
 pub mod flowers;
 pub mod grass;
 pub mod grow;
@@ -17,6 +18,7 @@ pub mod render;
 pub mod rng;
 pub mod rocks;
 pub mod species;
+pub mod stones;
 pub mod splat;
 pub mod understory;
 pub mod viewer;

@@ -383,7 +383,7 @@ impl Forest {
                 let m = self.terrain.moisture(x, z);
                 let r = hash2(gx, gz, seed ^ 0xB3);
                 let fern = d * (0.3 + m) * 0.9;
-                let hazel = (d * (1.0 - d) * 4.0) * 0.25;
+                let hazel = (d * (1.0 - d) * 4.0) * 0.07;
                 let sp = if r < fern {
                     species::FIRST_UNDERSTORY
                 } else if r < fern + hazel {

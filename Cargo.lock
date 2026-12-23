@@ -1982,6 +1982,8 @@ dependencies = [
  "foreplay-core",
  "foreplay-ground",
  "foreplay-ir",
+ "foreplay-quarry",
+ "foreplay-tessera-scatter",
  "gilrs",
  "image",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=daf0bd23dbc0ae10b444f85f3fe440f231559944)",

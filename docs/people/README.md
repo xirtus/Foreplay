@@ -96,8 +96,6 @@ Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook
 - No real hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.
 - Face muscles are a linear control layer on learned shapes; a physical face-muscle simulation is next.
 
-- Scanned expressions that part the lips a little (`Happy`, `SmileWide`) leave a ragged edge where Persona cuts
-  the welded lip seam; use `Smile`, or open the mouth further.
 
 ## In games
 - `fpkit new` projects get plugin `persona-people` (tag `sandbox`); the island showcase then turns its
@@ -129,7 +127,7 @@ Start there. Older sets stay as they are, so a game keeps its faces.
 
 `people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else. A `FaceRange` places each person
 between women and men, young and old, lean and heavy, over scanned head shapes; the features lean toward groups that
-the skin tone is common in, and most people run fair to tan. All 115 `FaceSculpt` controls plus `ear_free` work on
+the skin tone is common in, and most people run fair to tan. All 116 `FaceSculpt` controls work on
 top of any face. `EyeShape` is `Almond` (women), `Level` (men) or `Round` (the older sets). No outside mesh, texture
 or morph data beyond the notices in `crates/foreplay-people` is in them.
 
