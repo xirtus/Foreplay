@@ -301,7 +301,7 @@ fn a_crawler_in_low_range_walks_out_over_the_exit_slab() {
 fn the_cave_can_be_walked() {
     let lay = test_layout();
     let w = IslandWorld::new(lay);
-    let cave = crate::cave::IslandCave::get(lay);
+    let cave = crate::cave::IslandCave::get(lay, crate::cave::Which::Hall);
     let route = &cave.spec.routes[0];
     let mut p = route[0].at;
     p.y = w.ground_below(p + Vec3::Y);
@@ -340,32 +340,107 @@ fn the_cave_can_be_walked() {
     assert!(level - w.ground_below(q) > 1.0, "{level} over {}", w.ground_below(q));
 }
 
-/// The cave read back from its file is the one that was cooked, and a damaged file is refused.
+/// Trail Island, with the mine.
+fn trail_layout() -> &'static Layout {
+    static L: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
+    L.get_or_init(|| crate::launch::level_layout("trail-island"))
+}
+
+/// Someone walks into the hill at one end of the mine and out at the other, and into the chamber.
+/// A post and the rock beside it stop them. Fernbank Island has no mine.
 #[test]
-fn the_cave_survives_its_file() {
-    let lay = test_layout();
-    let cave = crate::cave::IslandCave::load_or_cook(lay);
-    let dir = std::env::temp_dir().join(format!("foreplay-cave-{}", std::process::id()));
-    let path = dir.join("island-cave-test.bin");
-    let back = cave.file_round_trip(lay, &path);
+fn the_mine_goes_through_the_hill() {
+    use crate::cave::{IslandCave, Which};
+    assert!(test_layout().mine.is_none());
+    let lay = trail_layout();
+    let w = IslandWorld::apart(lay);
+    let mine = IslandCave::get(lay, Which::Mine);
+    let walk = |route: &[foreplay_caves::Stop]| {
+        let mut p = route[0].at;
+        p.y = w.ground_below(p + Vec3::Y);
+        let (mut inside, mut steepest) = (0.0, 0.0f32);
+        for leg in route.windows(2) {
+            let n = (leg[0].at.distance(leg[1].at) / 0.1).ceil();
+            for k in 1..=n as i32 {
+                let q = leg[0].at.lerp(leg[1].at, k as f32 / n);
+                let mut n = Vec3::new(q.x, p.y, q.z);
+                let push = w.push_out(n, 0.30);
+                n += Vec3::new(push.x, 0.0, push.y);
+                assert!(push.length() < 0.5, "pushed {push:?} at {n:?}");
+                n.y = w.ground_below(n + Vec3::Y * 0.4);
+                steepest = steepest.max((n.y - p.y).abs());
+                if w.in_cave(n + Vec3::Y * 0.1) && !mine.hole(n.x, n.z) {
+                    inside += 0.1;
+                    assert!(!w.solid(n + Vec3::Y * 1.75), "no headroom at {n:?}");
+                }
+                p = n;
+            }
+        }
+        assert!(steepest < 0.4, "{steepest}");
+        (p, inside)
+    };
+    let (end, inside) = walk(&mine.spec.routes[0]);
+    let [a, b] = lay.mine.unwrap();
+    assert!(inside > 70.0, "{inside} m under the hill");
+    assert!(Vec2::new(end.x, end.z).distance(b.foot) < 6.0 && !w.in_cave(end), "still in the hill at {end:?}");
+    let (end, _) = walk(&mine.spec.routes[1]);
+    assert!(w.in_cave(end) && end.distance(mine.spec.rooms[0].at) < 4.0, "{end:?}");
+    // the posts
+    assert!(mine.sets.len() > 30, "{} sets", mine.sets.len());
+    for s in &mine.sets {
+        for [foot, _] in s.posts {
+            let to = Vec3::new(s.cap[0].x + s.cap[1].x, 0.0, s.cap[0].z + s.cap[1].z) * 0.5;
+            let away = Vec2::new(to.x - foot.x, to.z - foot.z).normalize();
+            let mut n = Vec3::new(foot.x + away.x * 0.15, foot.y + 0.1, foot.z + away.y * 0.15);
+            for _ in 0..6 {
+                let push = w.push_out(n, 0.30);
+                n += Vec3::new(push.x, 0.0, push.y);
+            }
+            let d = Vec2::new(n.x - foot.x, n.z - foot.z).length();
+            assert!(d > s.post_radius + 0.15, "in a post at {n:?}");
+        }
+    }
+    // lanterns hang in the air, and a ray does not go through the hill
+    assert!(mine.lamps.len() > 8 && mine.lamps.iter().all(|l| mine.grid.sample(l.at) > 0.08));
+    let eye = mine.spec.routes[0][3].at + Vec3::Y * 1.5;
+    let side = Vec3::new(a.into.y, 0.0, -a.into.x);
+    assert!(mine.ray(lay, eye, side, 8.0, 0.2).is_some_and(|t| t < 2.5));
+}
+
+/// The caves read back from their files are the ones that were cooked, and a damaged file is
+/// refused.
+#[test]
+fn the_caves_survive_their_files() {
+    use crate::cave::Which;
+    survives(test_layout(), Which::Hall, test_layout().cave);
+    survives(trail_layout(), Which::Mine, trail_layout().mine.unwrap()[0]);
+}
+
+fn survives(lay: &Layout, which: crate::cave::Which, site: crate::cave::Site) {
+    let cave = crate::cave::IslandCave::load_or_cook(lay, which);
+    let dir = std::env::temp_dir().join(format!("foreplay-cave-{}-{which:?}", std::process::id()));
+    let path = dir.join("test.bin");
+    let back = cave.file_round_trip(lay, which, &path);
     let mut bytes = std::fs::read(&path).unwrap();
     let middle = bytes.len() / 2;
     bytes[middle] ^= 1;
     std::fs::write(&path, &bytes).unwrap();
-    let damaged = crate::cave::IslandCave::file_is_whole(lay, &path);
+    let damaged = cave.file_is_whole(&path);
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(!damaged);
     assert_eq!(back.grid.v, cave.grid.v);
-    assert_eq!(back.sky_wgsl(), cave.sky_wgsl());
+    assert_eq!(format!("{:?} {:?}", back.lamps, back.sets), format!("{:?} {:?}", cave.lamps, cave.sets));
     let mut open = 0;
     for i in 0..60 * 40 {
-        let q = lay.cave.at((i % 60) as f32 * 0.25 - 8.0, (i / 60) as f32 * 0.25 - 5.0);
+        let q = site.at((i % 60) as f32 * 0.25 - 8.0, (i / 60) as f32 * 0.25 - 5.0);
         assert_eq!(back.hole(q.x, q.y), cave.hole(q.x, q.y));
         open += i32::from(cave.hole(q.x, q.y));
     }
     assert!(open > 50, "{open}");
-    let (a, b) = (cave.mesh(lay), back.mesh(lay));
+    let (a, b) = (cave.mesh(lay, which), back.mesh(lay, which));
     assert_eq!(a.indices, b.indices);
+    let text = |c| crate::cave::IslandCave::wgsl(&[std::sync::Arc::new(c)]);
+    assert_eq!(text(back), text(cave));
     for (a, b) in a.vertices.iter().zip(&b.vertices) {
         assert_eq!((a.pos, a.mat, a.aux, a.wind), (b.pos, b.mat, b.aux, b.wind));
         let near = |x: f32, y: f32| (x - y).abs() < 1.0e-3;
