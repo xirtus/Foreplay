@@ -395,6 +395,13 @@ fn build(p: &mut Person) -> Scene {
     }
     let layer_first = positions.len() as u32;
     let skip_layer = std::env::var_os("VR_NO_LAYER").is_some();
+    // Diagnostic switches (bind-continuity pass 1, docs/people/
+    // vulva-bind-continuity-pass-1.md): VR_MONO_COLOR paints every layer
+    // vertex one colour, VR_LAYER_ONLY keeps only the layer's triangles
+    // (removes the coarse base body and both beds).
+    if std::env::var_os("VR_MONO_COLOR").is_some() {
+        layer_colors.fill([0.86, 0.72, 0.62]);
+    }
     if !skip_layer {
         positions.extend_from_slice(&gp);
         colors.extend_from_slice(&layer_colors);
@@ -459,10 +466,12 @@ fn build(p: &mut Person) -> Scene {
     };
     let all_normals = smooth_normals(&positions, &tris);
     let only_pbed = std::env::var_os("VR_ONLY_PBED").is_some();
+    let only_layer = std::env::var_os("VR_LAYER_ONLY").is_some();
     let tris: Vec<[u32; 3]> = tris
         .iter()
         .filter(|t| clip_on(&positions, t))
         .filter(|t| !only_pbed || t.iter().all(|&i| i >= perineum_first && i < layer_first))
+        .filter(|t| !only_layer || t.iter().all(|&i| i >= layer_first))
         .copied()
         .collect();
 
