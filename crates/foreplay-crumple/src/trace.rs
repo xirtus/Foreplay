@@ -31,6 +31,8 @@ pub struct Look {
     pub craze: f32,
     /// Road dust: 0 clean, 1 caked near the ground.
     pub dust: f32,
+    /// Woven cloth under the lacquer: width of a tow in metres, 0 for none.
+    pub weave: f32,
 }
 
 impl Default for Look {
@@ -49,6 +51,7 @@ impl Default for Look {
             brush: 0.0,
             craze: 0.0,
             dust: 0.0,
+            weave: 0.0,
         }
     }
 }
@@ -470,7 +473,7 @@ impl Studio<'_> {
                 n = -n;
             }
             let p = o + d * h.t;
-            return Some(self.dress(p, n, face, self.scene.looks[self.scene.look[i] as usize]));
+            return Some(self.dress(p, d, n, face, self.scene.looks[self.scene.look[i] as usize]));
         }
         floor.map(|g| {
             let p = o + d * far;
@@ -481,17 +484,27 @@ impl Studio<'_> {
             let broad = noise(q * 0.7) * 0.6 + noise(q * 3.1) * 0.4;
             look.base *= (0.45 + speck * 1.1) * (0.8 + broad * 0.4);
             look.rough = (look.rough + (broad - 0.5) * 0.2).clamp(0.2, 1.0);
-            self.dress(p, Vec3::Y, Vec3::Y, look)
+            self.dress(p, d, Vec3::Y, Vec3::Y, look)
         })
     }
 
-    fn dress(&self, p: Vec3, mut n: Vec3, face: Vec3, mut look: Look) -> Surface {
+    fn dress(&self, p: Vec3, d: Vec3, mut n: Vec3, face: Vec3, mut look: Look) -> Surface {
         if look.bump > 0.0 {
             let q = p / look.bump_size;
             let e = 0.35;
             let c = noise(q);
             let g = Vec3::new(noise(q + Vec3::X * e) - c, noise(q + Vec3::Y * e) - c, noise(q + Vec3::Z * e) - c) / e;
             n = (n - (g - n * g.dot(n)) * look.bump).normalize_or(n);
+        }
+        if look.weave > 0.0 {
+            // two over, two under: each tow shines along its own way
+            let a = n.abs();
+            let q = if a.x >= a.y && a.x >= a.z { Vec2::new(p.z, p.y) } else if a.y >= a.z { Vec2::new(p.x, p.z) } else { Vec2::new(p.x, p.y) } / look.weave;
+            let over = (q.x.floor() + q.y.floor()).rem_euclid(4.0) < 2.0;
+            let along = if a.x >= a.y && a.x >= a.z { [Vec3::Z, Vec3::Y] } else if a.y >= a.z { [Vec3::X, Vec3::Z] } else { [Vec3::X, Vec3::Y] };
+            let (t, side) = if over { (along[1], q.x.rem_euclid(1.0) - 0.5) } else { (along[0], q.y.rem_euclid(1.0) - 0.5) };
+            let lit = n.cross(t).normalize_or_zero().dot(d).abs();
+            look.base *= (0.45 + 2.6 * (1.0 - lit).powi(3)) * (1.0 - 1.6 * side * side);
         }
         if look.brush > 0.0 {
             // scratches run along the car, on its ends across it

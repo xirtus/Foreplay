@@ -20,7 +20,7 @@ use crate::gothic_landmarks::gable as steep_gable;
 use crate::landmark_set::{Landmark, built};
 use crate::roman_arch::Cell;
 use crate::wall_relief::{CofferSpec, bracket_gallery, coffers};
-use bevy_math::{DVec2, DVec3};
+use bevy_math::{DMat3, DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 pub const SET: &[Landmark] = &[
@@ -610,6 +610,22 @@ pub fn st_pauls(s: &StPaulsSpec) -> Result<BuildingModel, ClassicalError> {
     m.storey = last;
     for e in [-1.0, 1.0] {
         let c = v3(e * (hw - tower * 0.5), high.top, west - tower * 0.5);
+        // inner wall behind the cornice, up to the foot of the tower
+        let (out, deep, foot) = (tower * 0.5 - 0.10, tower * 0.045 + 1.4, high.neck() - 0.05);
+        for i in 0..4 {
+            let turn = DMat3::from_rotation_y(FRAC_PI_2 * f64::from(i));
+            let n = (2.0 * out / 1.6).ceil().max(2.0);
+            let long = (2.0 * out - deep) / n;
+            let courses = ((high.top - foot) / 0.8).ceil().max(1.0);
+            let tall = (high.top - foot) / courses;
+            let stone = m.shape(soft_box(v3(-long * 0.5, 0.0, -deep), v3(long * 0.5, tall, 0.0), 0.01), st);
+            for j in 0..courses as u32 {
+                for q in 0..n as u32 {
+                    let at = turn * v3(-out + long * (f64::from(q) + 0.5), tall * f64::from(j), out);
+                    m.stand(stone, v3(c.x, foot, c.z) + at, FRAC_PI_2 * f64::from(i));
+                }
+            }
+        }
         west_tower(&mut m, c, tower, s.towers - high.top, e > 0.0, st);
     }
 
@@ -736,7 +752,7 @@ fn west_tower(m: &mut BuildingModel, at: DVec3, w: f64, h: f64, with_clock: bool
     let l = run.length();
     let axes = (0..4).flat_map(|i| [-1.35, -0.45, 0.45, 1.35].map(|e| l * (0.125 + 0.25 * f64::from(i)) + e * d * 1.55)).collect();
     let top = colonnade(m, &run, &ColonnadeSpec { column: ColumnSpec::new(Order::Corinthian, d, st), axes, triglyphs_between: 0, tall: 1.0, back: d * 1.1, stone: 1.4, crown: true });
-    ring_slab(m, v3(at.x, 0.0, at.z), [0.2, r * 1.2], [0.0, TAU], [top - 0.3, top - 0.02], 12, 0.01, st);
+    ring_slab(m, v3(at.x, 0.0, at.z), [0.2, r * 1.2], [0.0, TAU], [top - 0.3, top + 0.005], 12, 0.01, st);
     let vase = m.shape(urn(h * 0.058), st);
     for i in 0..8 {
         let a = PI * 0.125 + PI * 0.25 * f64::from(i);

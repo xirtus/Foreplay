@@ -114,6 +114,8 @@ pub struct Part {
     pub center: Vec3,
     pub rotation: Quat,
     pub half: Vec3,
+    /// Share of the box that is solid, for parts with a shape of their own; 0 goes by the kind.
+    pub fill: f32,
     pub board: Board,
     /// Linear RGB of paint or dye; negative red leaves the bare material.
     pub paint: [f32; 3],
@@ -131,6 +133,9 @@ impl Part {
 
     #[must_use]
     pub fn mass(&self) -> f32 {
+        if self.fill > 0.0 {
+            return (self.volume() * self.material.properties().density * self.fill).max(0.02);
+        }
         // furniture boxes are mostly air
         let fill = if self.kind == PartKind::Item { 0.55 } else { 1.0 };
         let hollow = match (self.kind, self.shape) {
@@ -146,6 +151,9 @@ impl Part {
     /// Solid share of the box's cross section, for strength.
     #[must_use]
     pub fn solidity(&self) -> f32 {
+        if self.fill > 0.0 {
+            return self.fill;
+        }
         match (self.kind, self.shape) {
             (_, Shape::IBeam) => 0.10,
             (PartKind::Column, _) if self.material == Material::Steel => 0.16,
@@ -153,6 +161,35 @@ impl Part {
             (PartKind::Mullion | PartKind::WindowFrame, _) => 0.12,
             (PartKind::Item, _) => 0.3,
             _ => 1.0,
+        }
+    }
+
+    /// How this piece of the outside, part `i`, is fixed to part `b` at a place.
+    pub(crate) fn fixing(&self, i: u32, b: u32, at: Vec3) -> Joint {
+        let mut h = self.half.to_array();
+        h.sort_by(f32::total_cmp);
+        let area = 4.0 * h[1] * h[2];
+        // some beds of mortar are good, some have been dust for years
+        let luck = (mix(u64::from(self.board.seed) ^ u64::from(i)) >> 40) as f32 / (1u64 << 24) as f32;
+        let luck = 0.12 + 1.3 * luck * luck;
+        let (kind, tension, shear) = match self.material {
+            Material::Glass => (JointKind::Gasket, 700.0, 900.0),
+            Material::Timber | Material::Oak | Material::Steel => (JointKind::Screw, 2.5e3 * luck, 3.5e3 * luck),
+            _ => (JointKind::Mortar, (0.25e6 * area).min(9.0e3) * luck, (0.4e6 * area).min(14.0e3) * luck),
+        };
+        let weight = self.mass() * 9.81;
+        let (tension, shear) = (tension.max(2.5 * weight), shear.max(3.0 * weight));
+        Joint {
+            a: i,
+            b,
+            kind,
+            at,
+            normal: (at - self.center).normalize_or(Vec3::NEG_Z),
+            patch: [h[2], h[1]],
+            tension,
+            shear,
+            compression: 1.0e6,
+            moment: tension * h[1],
         }
     }
 
@@ -287,32 +324,8 @@ impl Frame {
         let bonds = self.joints.len();
         for (p, held) in pieces.iter().zip(held) {
             let i = self.parts.len() as u32;
-            let mut h = p.half.to_array();
-            h.sort_by(f32::total_cmp);
-            let area = 4.0 * h[1] * h[2];
-            // some beds of mortar are good, some have been dust for years
-            let luck = (mix(u64::from(p.board.seed) ^ u64::from(i)) >> 40) as f32 / (1u64 << 24) as f32;
-            let luck = 0.12 + 1.3 * luck * luck;
-            let (kind, tension, shear) = match p.material {
-                Material::Glass => (JointKind::Gasket, 700.0, 900.0),
-                Material::Timber | Material::Oak | Material::Steel => (JointKind::Screw, 2.5e3 * luck, 3.5e3 * luck),
-                _ => (JointKind::Mortar, (0.25e6 * area).min(9.0e3) * luck, (0.4e6 * area).min(14.0e3) * luck),
-            };
-            let weight = p.mass() * 9.81;
-            let (tension, shear) = (tension.max(2.5 * weight), shear.max(3.0 * weight));
             let (b, at) = held.unwrap_or((GROUND, p.center - Vec3::Z * p.reach().z));
-            self.joints.push(Joint {
-                a: i,
-                b,
-                kind,
-                at,
-                normal: (at - p.center).normalize_or(Vec3::NEG_Z),
-                patch: [h[2], h[1]],
-                tension,
-                shear,
-                compression: 1.0e6,
-                moment: tension * h[1],
-            });
+            self.joints.push(p.fixing(i, b, at));
             self.parts.push(*p);
         }
         // a brick belongs to the wall that it hangs on
@@ -483,7 +496,7 @@ fn touch(parts: &[Part], ia: u32, ib: u32) -> Option<Joint> {
 }
 
 /// Fastener schedules and material strengths for a contact.
-fn strength(parts: &[Part], ia: u32, ib: u32, at: Vec3, n: Vec3, patch: [f32; 2]) -> Joint {
+pub(crate) fn strength(parts: &[Part], ia: u32, ib: u32, at: Vec3, n: Vec3, patch: [f32; 2]) -> Joint {
     use JointKind as J;
     use PartKind as K;
     let (a, b) = (&parts[ia as usize], &parts[ib as usize]);
