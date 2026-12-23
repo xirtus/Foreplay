@@ -48,6 +48,10 @@ pub(crate) const LINES: Lines = Lines {
     panes: [[0.650, 0.560], [0.620, 0.545]],
     arch: [[0.322, 0.0], [0.3185, 0.05]],
     hub: 0.286,
+    flare: 0.0,
+    crease: [0.80, 0.80, 0.80, 0.0],
+    ridge: [0.40, 0.40, 0.0],
+    skirt: 0.28028,
     gutter: 0.555,
     belt: 0.900,
 };
@@ -113,6 +117,7 @@ pub(crate) const TRIM: Trim = Trim {
     mirror: Some([1.480, 0.985]),
     mirror_: Finish::Chrome,
     winder: true,
+    bars: &[],
     kg: 0.80,
     face: [0.728, 0.150],
     stern: [3.840, 0.700],
