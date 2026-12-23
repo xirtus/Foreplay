@@ -13,6 +13,7 @@
 //! [`crate::face_space::FaceRig::evaluate`].
 
 use bevy_math::{Vec2, Vec3};
+use foreplay_people::FaceMuscles;
 
 /// Surface kind of a mouth triangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -478,7 +479,7 @@ impl Carry {
 }
 
 /// A point of the resting tongue (cm) with the tongue put out, 0..1.
-fn tongue_put_out(p: Vec3, out: f32) -> Vec3 {
+fn tongue_put_out(p: Vec3, out: f32, side: f32, up: f32, open: f32) -> Vec3 {
     // Longer toward the tip, and no thicker than fits between the teeth.
     let along = smoothstep(7.7, 12.2, p.z);
     let z = p.z + 3.3 * out * along;
@@ -487,7 +488,20 @@ fn tongue_put_out(p: Vec3, out: f32) -> Vec3 {
     let thin = 1.0 - 0.35 * out * over;
     let y = 155.0 + (p.y - 155.0) * thin + out * (1.55 * over - 0.3 * past * past);
     // The stretched tip would come to a point.
-    Vec3::new(p.x * (1.0 + 0.5 * out * smoothstep(12.0, 15.0, z)), y, z)
+    let x = p.x * (1.0 + 0.5 * out * smoothstep(12.0, 15.0, z));
+    // It bends from the root on, most at the tip. Outside the mouth it curls
+    // toward the lip it points to.
+    let bend = smoothstep(8.6, 12.4 + 3.0 * out, z);
+    let past = (z - 13.0).max(0.0);
+    let lift = if up > 0.0 {
+        let inside = (1.0 + 1.2 * open) * (1.0 - out) + 0.15 * out;
+        up * (inside * bend + 0.42 * out * past)
+    } else {
+        up * (0.3 * bend + 0.5 * out * past)
+    };
+    // Beside the mouth's floor it has to lift to clear the teeth.
+    let lift = lift + 1.6 * side.abs() * open * (1.0 - out) * bend;
+    Vec3::new(x + side * bend * (0.8 + 1.2 * out), y + lift, z)
 }
 
 impl MouthRig {
@@ -604,18 +618,22 @@ impl MouthRig {
     /// same vertex order, before any yaw or placement).
     #[must_use]
     pub fn pose(&self, mean_cm: &[Vec3], posed_m: &[Vec3]) -> MouthMesh {
-        self.pose_tongue(mean_cm, posed_m, 0.0)
+        self.pose_tongue(mean_cm, posed_m, &FaceMuscles::default())
     }
 
-    /// [`MouthRig::pose`] with the tongue put out, 0..1. It lies over the lower
-    /// teeth and hangs past the lip, so the mouth has to be open
-    /// ([`foreplay_people::FaceMuscles::tongue_out`] opens it).
+    /// [`MouthRig::pose`] with the tongue where `m` has it: out over the lower
+    /// teeth, to the side, up or down. To come out it needs the mouth open
+    /// ([`FaceMuscles::tongue_out`] opens it).
     #[must_use]
-    pub fn pose_tongue(&self, mean_cm: &[Vec3], posed_m: &[Vec3], out: f32) -> MouthMesh {
+    pub fn pose_tongue(&self, mean_cm: &[Vec3], posed_m: &[Vec3], m: &FaceMuscles) -> MouthMesh {
+        let out = m.tongue_out.clamp(0.0, 1.0);
+        let open = m.jaw_open.clamp(0.0, 1.0);
+        let [side, lift] = [m.tongue_side, m.tongue_up].map(|v| v.clamp(-1.0, 1.0));
+        let moved = out > 0.0 || side != 0.0 || lift != 0.0;
         let (up, low) = self.arches(mean_cm, posed_m);
         let mut m = self.rest.clone();
         let mut at = m.rest_cm.clone();
-        if out > 0.0 {
+        if moved {
             let mut tongue = vec![false; at.len()];
             for (t, k) in m.indices.iter().zip(&m.material) {
                 if *k == MouthMaterial::Tongue {
@@ -623,7 +641,7 @@ impl MouthRig {
                 }
             }
             for (p, _) in at.iter_mut().zip(tongue).filter(|(_, tongue)| *tongue) {
-                *p = tongue_put_out(*p, out.min(1.0));
+                *p = tongue_put_out(*p, out, side, lift, open);
             }
         }
         m.positions = at
@@ -645,6 +663,13 @@ impl MouthRig {
         let back = self.behind_lip(mean_cm, posed_m, &m.positions, up.scale.z);
         for p in &mut m.positions {
             p.z += back;
+        }
+        // Light finds the tongue where it is now, not where it rests.
+        if moved {
+            for (rest, at) in m.rest_cm.iter_mut().zip(&at) {
+                let raised = (at.y - rest.y).max(0.0);
+                rest.z = rest.z.max(at.z) + 1.2 * raised;
+            }
         }
         m.normals = crate::face_space::vertex_normals(&m.positions, &m.indices);
         m
@@ -791,13 +816,19 @@ mod tests {
 
     #[test]
     fn a_tongue_put_out_hangs_over_the_lower_teeth() {
-        let tip = tongue_put_out(Vec3::new(0.0, 155.0, 12.2), 1.0);
+        let tip = tongue_put_out(Vec3::new(0.0, 155.0, 12.2), 1.0, 0.0, 0.0, 0.0);
         assert!(tip.z > 15.0 && tip.y < 155.8, "{tip}");
         // Past the biting edge, near z 13, it lies above the lower teeth.
-        let over = tongue_put_out(Vec3::new(0.0, 154.6, 10.9), 1.0);
+        let over = tongue_put_out(Vec3::new(0.0, 154.6, 10.9), 1.0, 0.0, 0.0, 0.0);
         assert!(over.y > 155.3, "{over}");
         let root = Vec3::new(0.5, 155.0, 7.7);
-        assert!(tongue_put_out(root, 1.0).distance(root) < 1e-3);
+        assert!(tongue_put_out(root, 1.0, 0.0, 0.0, 0.0).distance(root) < 1e-3);
+        // It points where it is told, from the root on.
+        let tip = Vec3::new(0.0, 155.0, 12.2);
+        let to = |side, up| tongue_put_out(tip, 1.0, side, up, 0.4);
+        assert!(to(1.0, 0.0).x > 1.0 && to(-1.0, 0.0).x < -1.0);
+        assert!(to(0.0, 1.0).y > to(0.0, 0.0).y + 1.0 && to(0.0, -1.0).y < to(0.0, 0.0).y - 0.5);
+        assert!(tongue_put_out(root, 1.0, 1.0, 1.0, 0.4).distance(root) < 0.1);
     }
 
     #[test]
