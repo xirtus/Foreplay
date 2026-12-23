@@ -74,112 +74,37 @@ pub(crate) fn reading_room(w: &mut Works, r: &Room) {
     let half = (r.hi - r.lo) * 0.5;
     let ceiling_y = r.top - 0.22 * k - 0.50 * k;
     let faces = [
-        (
-            Face::Flat {
-                origin: v3(c.x, 0.0, r.lo.y + 0.12 * k),
-                out: DVec3::Z,
-            },
-            half.x,
-            &r.west,
-            1.0,
-        ),
-        (
-            Face::Flat {
-                origin: v3(c.x, 0.0, r.hi.y - 0.12 * k),
-                out: DVec3::NEG_Z,
-            },
-            half.x,
-            &r.east,
-            -1.0,
-        ),
-        (
-            Face::Flat {
-                origin: v3(r.lo.x + 0.12 * k, 0.0, c.y),
-                out: DVec3::X,
-            },
-            half.y,
-            &Vec::new(),
-            1.0,
-        ),
-        (
-            Face::Flat {
-                origin: v3(r.hi.x - 0.12 * k, 0.0, c.y),
-                out: DVec3::NEG_X,
-            },
-            half.y,
-            &Vec::new(),
-            1.0,
-        ),
+        (Face::Flat { origin: v3(c.x, 0.0, r.lo.y + 0.12 * k), out: DVec3::Z }, half.x, &r.west, 1.0),
+        (Face::Flat { origin: v3(c.x, 0.0, r.hi.y - 0.12 * k), out: DVec3::NEG_Z }, half.x, &r.east, -1.0),
+        (Face::Flat { origin: v3(r.lo.x + 0.12 * k, 0.0, c.y), out: DVec3::X }, half.y, &Vec::new(), 1.0),
+        (Face::Flat { origin: v3(r.hi.x - 0.12 * k, 0.0, c.y), out: DVec3::NEG_X }, half.y, &Vec::new(), 1.0),
     ];
-    let ashlar = AshlarSpec {
-        thick: 0.10 * k,
-        course: 0.92 * k,
-        length: 2.2 * k,
-        edge: 0.006,
-        stuff: Stuff::Travertine,
-    };
+    let ashlar = AshlarSpec { thick: 0.10 * k, course: 0.92 * k, length: 2.2 * k, edge: 0.006, stuff: Stuff::Travertine };
     let door = [1.6 * k, 4.2 * k];
     let shapes = Shapes::new(w, k);
     for (i, (f, hu, windows, sign)) in faces.iter().enumerate() {
         let long = i < 2;
         let at: Vec<f64> = windows.iter().map(|x| (x - c.x) * sign).collect();
-        let mut holes: Vec<Opening> = at
-            .iter()
-            .map(|u| Opening::round(*u, r.floor + SILL * k, 4.6 * k, 6.2 * k, Fill::Open))
-            .collect();
+        let mut holes: Vec<Opening> = at.iter().map(|u| Opening::round(*u, r.floor + SILL * k, 4.6 * k, 6.2 * k, Fill::Open)).collect();
         if i == 1 {
-            holes.push(Opening::flat(
-                0.0,
-                r.floor,
-                2.0 * door[0],
-                door[1],
-                Fill::Open,
-            ));
+            holes.push(Opening::flat(0.0, r.floor, 2.0 * door[0], door[1], Fill::Open));
         }
         let end = if long { *hu } else { hu - 0.12 * k };
         dyed(w, CAEN, |w| {
-            w.wall(
-                f,
-                [-end, end],
-                [r.floor, ceiling_y - 0.02],
-                &holes,
-                0.55 * k,
-                &ashlar,
-            );
+            w.wall(f, [-end, end], [r.floor, ceiling_y - 0.02], &holes, 0.55 * k, &ashlar);
             // pilasters between the bays, with a base, a neck and a cap
             let n = (2.0 * hu / r.pitch).round().max(2.0);
             let step = 2.0 * hu / n;
             for j in 0..=n as usize {
                 let u = (-hu + step * j as f64).clamp(-hu + 0.75 * k, hu - 0.75 * k);
-                let y = [
-                    r.floor + GALLERY * k,
-                    r.floor + 7.2 * k,
-                    r.floor + 9.6 * k,
-                    ceiling_y - 1.9 * k,
-                ];
+                let y = [r.floor + GALLERY * k, r.floor + 7.2 * k, r.floor + 9.6 * k, ceiling_y - 1.9 * k];
                 for p in y.windows(2) {
                     let (q, o) = f.at(u, p[0], 0.13 * k);
-                    w.cube(
-                        q,
-                        v3(1.30 * k, p[1] - p[0] - 0.002, 0.26 * k),
-                        o.x.atan2(o.z),
-                        0.01,
-                        Stuff::Travertine,
-                    );
+                    w.cube(q, v3(1.30 * k, p[1] - p[0] - 0.002, 0.26 * k), o.x.atan2(o.z), 0.01, Stuff::Travertine);
                 }
-                for (y, wide, high, deep) in [
-                    (r.floor + SILL * k, 1.44, 0.22, 0.32),
-                    (ceiling_y - 1.9 * k, 1.42, 0.12, 0.32),
-                    (ceiling_y - 1.78 * k, 1.56, 0.16, 0.42),
-                ] {
+                for (y, wide, high, deep) in [(r.floor + SILL * k, 1.44, 0.22, 0.32), (ceiling_y - 1.9 * k, 1.42, 0.12, 0.32), (ceiling_y - 1.78 * k, 1.56, 0.16, 0.42)] {
                     let (q, o) = f.at(u, y, deep * 0.5 * k);
-                    w.cube(
-                        q,
-                        v3(wide * k, high * k - 0.002, deep * k),
-                        o.x.atan2(o.z),
-                        0.03 * k,
-                        Stuff::Travertine,
-                    );
+                    w.cube(q, v3(wide * k, high * k - 0.002, deep * k), o.x.atan2(o.z), 0.03 * k, Stuff::Travertine);
                 }
             }
             // sides and soffit of the windows, in stones too
@@ -191,33 +116,15 @@ pub(crate) fn reading_room(w: &mut Works, r: &Room) {
                 for n in 0..11 {
                     let a = [n, n + 1].map(|n| PI * f64::from(n) / 11.0);
                     let (m, g) = ((a[0] + a[1]) * 0.5, 0.001);
-                    let p = [
-                        ring(a[0] + g, r - 0.09 * k),
-                        ring(a[0] + g, r - 0.002),
-                        ring(m, r - 0.002),
-                        ring(a[1] - g, r - 0.002),
-                        ring(a[1] - g, r - 0.09 * k),
-                        ring(m, r - 0.09 * k),
-                    ];
-                    let id =
-                        w.m.shape(plate(&p, -deep, -0.002, 0.004), Stuff::Travertine);
+                    let p = [ring(a[0] + g, r - 0.09 * k), ring(a[0] + g, r - 0.002), ring(m, r - 0.002), ring(a[1] - g, r - 0.002), ring(a[1] - g, r - 0.09 * k), ring(m, r - 0.09 * k)];
+                    let id = w.m.shape(plate(&p, -deep, -0.002, 0.004), Stuff::Travertine);
                     f.put(&mut w.m, id, *u, spring, 0.0);
                 }
                 for e in [-1.0, 1.0] {
                     for n in 0..4 {
                         let h = 3.9 * k / 4.0;
-                        let (q, o) = f.at(
-                            *u + e * (r - 0.046 * k),
-                            sill + h * f64::from(n),
-                            -deep * 0.5 - 0.001,
-                        );
-                        w.cube(
-                            q,
-                            v3(0.088 * k, h - 0.002, deep - 0.002),
-                            o.x.atan2(o.z),
-                            0.004,
-                            Stuff::Travertine,
-                        );
+                        let (q, o) = f.at(*u + e * (r - 0.046 * k), sill + h * f64::from(n), -deep * 0.5 - 0.001);
+                        w.cube(q, v3(0.088 * k, h - 0.002, deep - 0.002), o.x.atan2(o.z), 0.004, Stuff::Travertine);
                     }
                 }
             }
@@ -248,81 +155,25 @@ pub(crate) fn reading_room(w: &mut Works, r: &Room) {
                 let turn = bevy_math::DMat3::from_rotation_y(o.x.atan2(o.z));
                 let size = v3(stretch, if y > 1.0 { 0.90 } else { 1.0 }, 1.0);
                 dyed(w, OAK, |w| w.m.place(shapes.case, p, turn, size));
-                dyed(w, SPINES, |w| {
-                    w.m.place(
-                        shapes.books
-                            [(j * 7 + i * 3 + usize::from(y > 1.0) * 2) % shapes.books.len()],
-                        p,
-                        turn,
-                        size,
-                    )
-                });
+                dyed(w, SPINES, |w| w.m.place(shapes.books[(j * 7 + i * 3 + usize::from(y > 1.0) * 2) % shapes.books.len()], p, turn, size));
             }
             let (p, o) = f.at(u, r.floor, 0.0);
             let turn = bevy_math::DMat3::from_rotation_y(o.x.atan2(o.z));
-            dyed(w, 4.0, |w| {
-                w.m.place(shapes.step, p, turn, v3(stretch, 1.0, 1.0))
-            });
-            dyed(w, OAK, |w| {
-                w.m.place(shapes.gallery, p, turn, v3(stretch, 1.0, 1.0))
-            });
-            dyed(w, 0.0, |w| {
-                w.m.place(shapes.rail, p, turn, v3(stretch, 1.0, 1.0))
-            });
+            dyed(w, 4.0, |w| w.m.place(shapes.step, p, turn, v3(stretch, 1.0, 1.0)));
+            dyed(w, OAK, |w| w.m.place(shapes.gallery, p, turn, v3(stretch, 1.0, 1.0)));
+            dyed(w, 0.0, |w| w.m.place(shapes.rail, p, turn, v3(stretch, 1.0, 1.0)));
         }
     }
     // cornice and frieze under the ceiling
-    let ring = |y: f64, i: f64| {
-        Run::new(
-            vec![
-                v3(r.lo.x + i, y, r.lo.y + i),
-                v3(r.hi.x - i, y, r.lo.y + i),
-                v3(r.hi.x - i, y, r.hi.y - i),
-                v3(r.lo.x + i, y, r.hi.y - i),
-            ],
-            true,
-        )
-    };
+    let ring = |y: f64, i: f64| Run::new(vec![v3(r.lo.x + i, y, r.lo.y + i), v3(r.hi.x - i, y, r.lo.y + i), v3(r.hi.x - i, y, r.hi.y - i), v3(r.lo.x + i, y, r.hi.y - i)], true);
     let i = 0.12 * k;
     dyed(w, WOODY, |w| {
-        w.moulding(
-            &ring(ceiling_y - 1.60 * k, i),
-            &cap_profile(0.16 * k, 0.24 * k, 0.02 * k),
-            2.6 * k,
-            Stuff::Plaster,
-        );
-        let flat =
-            [[0.0, 0.0], [0.045, 0.0], [0.045, 0.578], [0.0, 0.578]].map(|p| v2(p[0], p[1]) * k);
-        w.moulding(
-            &ring(ceiling_y - 1.359 * k, i),
-            &flat,
-            2.6 * k,
-            Stuff::Plaster,
-        );
-        w.moulding(
-            &ring(ceiling_y - 0.78 * k, i),
-            &cornice_profile(0.62 * k, 0.76 * k, 0.02 * k),
-            2.6 * k,
-            Stuff::Plaster,
-        );
-        w.row(
-            &ring(ceiling_y - 0.62 * k, i),
-            0.62 * k,
-            0.24 * k,
-            0.0,
-            v3(0.20, 0.20, 0.36) * k,
-            0.02 * k,
-            Stuff::Gilt,
-        );
-        w.row(
-            &ring(ceiling_y - 1.22 * k, i),
-            1.24 * k,
-            0.02 * k,
-            0.0,
-            v3(0.62, 0.30, 0.14) * k,
-            0.03 * k,
-            Stuff::Gilt,
-        );
+        w.moulding(&ring(ceiling_y - 1.60 * k, i), &cap_profile(0.16 * k, 0.24 * k, 0.02 * k), 2.6 * k, Stuff::Plaster);
+        let flat = [[0.0, 0.0], [0.045, 0.0], [0.045, 0.578], [0.0, 0.578]].map(|p| v2(p[0], p[1]) * k);
+        w.moulding(&ring(ceiling_y - 1.359 * k, i), &flat, 2.6 * k, Stuff::Plaster);
+        w.moulding(&ring(ceiling_y - 0.78 * k, i), &cornice_profile(0.62 * k, 0.76 * k, 0.02 * k), 2.6 * k, Stuff::Plaster);
+        w.row(&ring(ceiling_y - 0.62 * k, i), 0.62 * k, 0.24 * k, 0.0, v3(0.20, 0.20, 0.36) * k, 0.02 * k, Stuff::Gilt);
+        w.row(&ring(ceiling_y - 1.22 * k, i), 1.24 * k, 0.02 * k, 0.0, v3(0.62, 0.30, 0.14) * k, 0.03 * k, Stuff::Gilt);
     });
 
     ceiling(w, r, ceiling_y, &shapes);
@@ -330,27 +181,18 @@ pub(crate) fn reading_room(w: &mut Works, r: &Room) {
     // the frames of the doors: oak and marble
     let f = faces[1].0;
     dyed(w, 4.0, |w| {
-        let id =
-            w.m.shape(surround(2.0 * door[0], door[1], 0.42 * k), Stuff::Marble);
+        let id = w.m.shape(surround(2.0 * door[0], door[1], 0.42 * k), Stuff::Marble);
         f.put(&mut w.m, id, 0.0, r.floor, 0.0);
     });
     for f in [faces[2].0, faces[3].0] {
         dyed(w, OAK, |w| {
             for e in [-1.0, 1.0] {
-                f.put(
-                    &mut w.m,
-                    shapes.leaf,
-                    e * 0.76 * k,
-                    r.floor + 0.02,
-                    0.62 * k,
-                );
+                f.put(&mut w.m, shapes.leaf, e * 0.76 * k, r.floor + 0.02, 0.62 * k);
             }
         });
     }
     let over = w.m.shape(hood(2.3 * k, Hood::Triangular), Stuff::Timber);
-    dyed(w, OAK, |w| {
-        f.put(&mut w.m, over, 0.0, r.floor + door[1] + 0.46 * k, 0.0)
-    });
+    dyed(w, OAK, |w| f.put(&mut w.m, over, 0.0, r.floor + door[1] + 0.46 * k, 0.0));
 }
 
 struct Shapes {
@@ -373,21 +215,9 @@ impl Shapes {
         cube(&mut case, [-hw, 0.0, -0.17], [hw, 0.16, 0.20], k, 0.01);
         cube(&mut case, [-hw, 0.162, -0.17], [hw, 2.52, -0.145], k, 0.0);
         for x in [-hw, -0.02, hw - 0.04] {
-            cube(
-                &mut case,
-                [x, 0.162, -0.143],
-                [x + 0.04, 2.52, 0.17],
-                k,
-                0.004,
-            );
+            cube(&mut case, [x, 0.162, -0.143], [x + 0.04, 2.52, 0.17], k, 0.004);
             // a flat pilaster on the edge of each upright
-            cube(
-                &mut case,
-                [x - 0.02, 0.162, 0.172],
-                [x + 0.06, 2.52, 0.20],
-                k,
-                0.008,
-            );
+            cube(&mut case, [x - 0.02, 0.162, 0.172], [x + 0.06, 2.52, 0.20], k, 0.008);
         }
         for j in 1..7 {
             let y = 0.16 + 0.337 * f64::from(j);
@@ -407,11 +237,7 @@ impl Shapes {
                     f64::from(h >> 16) / 65536.0
                 };
                 for j in 0..7 {
-                    let y = if j == 0 {
-                        0.164
-                    } else {
-                        0.162 + 0.337 * f64::from(j)
-                    };
+                    let y = if j == 0 { 0.164 } else { 0.162 + 0.337 * f64::from(j) };
                     if y > 2.3 {
                         continue;
                     }
@@ -422,13 +248,7 @@ impl Shapes {
                             let wide = 0.032 + 0.034 * next();
                             let tall = 0.20 + 0.10 * next();
                             let deep = 0.08 + 0.045 * next();
-                            cube(
-                                &mut m,
-                                [x, y, -0.13],
-                                [x + wide - 0.001, y + tall, deep],
-                                k,
-                                0.0,
-                            );
+                            cube(&mut m, [x, y, -0.13], [x + wide - 0.001, y + tall, deep], k, 0.0);
                             x += wide;
                         }
                     }
@@ -439,33 +259,10 @@ impl Shapes {
         let step = soft_box(v3(-hw, 0.0, 0.0) * k, v3(hw, 0.118, 0.95) * k, 0.012);
         // floor of the gallery on brackets
         let mut gallery = PieceMesh::default();
-        cube(
-            &mut gallery,
-            [-hw, GALLERY - 0.12, 0.0],
-            [hw, GALLERY, 1.12],
-            k,
-            0.01,
-        );
-        cube(
-            &mut gallery,
-            [-hw, GALLERY - 0.24, 0.98],
-            [hw, GALLERY - 0.122, 1.10],
-            k,
-            0.02,
-        );
+        cube(&mut gallery, [-hw, GALLERY - 0.12, 0.0], [hw, GALLERY, 1.12], k, 0.01);
+        cube(&mut gallery, [-hw, GALLERY - 0.24, 0.98], [hw, GALLERY - 0.122, 1.10], k, 0.02);
         for x in [-0.62, 0.62] {
-            let p: Vec<DVec2> = [
-                [0.58, -0.125],
-                [0.58, -0.62],
-                [0.66, -0.60],
-                [0.78, -0.46],
-                [0.86, -0.30],
-                [0.96, -0.24],
-                [0.96, -0.125],
-            ]
-            .iter()
-            .map(|p| v2(p[0], GALLERY + p[1]) * k)
-            .collect();
+            let p: Vec<DVec2> = [[0.58, -0.125], [0.58, -0.62], [0.66, -0.60], [0.78, -0.46], [0.86, -0.30], [0.96, -0.24], [0.96, -0.125]].iter().map(|p| v2(p[0], GALLERY + p[1]) * k).collect();
             let mut b = plate(&p, -0.05 * k, 0.05 * k, 0.008);
             for v in &mut b.vertices {
                 let turn = |p: [f32; 3]| [-p[2], p[1], p[0]];
@@ -479,114 +276,47 @@ impl Shapes {
         let mut rail = PieceMesh::default();
         let z = 1.02;
         let g = GALLERY;
-        for (y, t) in [
-            (g + 0.05, 0.014),
-            (g + 0.30, 0.010),
-            (g + 0.72, 0.010),
-            (g + 0.95, 0.022),
-        ] {
+        for (y, t) in [(g + 0.05, 0.014), (g + 0.30, 0.010), (g + 0.72, 0.010), (g + 0.95, 0.022)] {
             cube(&mut rail, [-hw, y - t, z - t], [hw, y + t, z + t], k, 0.0);
         }
         for i in 0..=14 {
             let x = -hw + 0.012 + (2.0 * hw - 0.024) * f64::from(i) / 14.0;
-            cube(
-                &mut rail,
-                [x - 0.007, g, z - 0.007],
-                [x + 0.007, g + 0.935, z + 0.007],
-                k,
-                0.0,
-            );
+            cube(&mut rail, [x - 0.007, g, z - 0.007], [x + 0.007, g + 0.935, z + 0.007], k, 0.0);
         }
         for i in 0..7 {
             let x = -hw + 2.0 * hw * (f64::from(i) + 0.5) / 7.0;
-            for (a, b) in [
-                ([-0.13, 0.36], [0.13, 0.385]),
-                ([0.105, 0.385], [0.13, 0.64]),
-                ([-0.07, 0.615], [0.105, 0.64]),
-                ([-0.07, 0.44], [-0.045, 0.615]),
-                ([-0.045, 0.44], [0.05, 0.465]),
-                ([0.025, 0.465], [0.05, 0.56]),
-            ] {
-                cube(
-                    &mut rail,
-                    [x + a[0], g + a[1], z - 0.009],
-                    [x + b[0], g + b[1], z + 0.009],
-                    k,
-                    0.0,
-                );
+            for (a, b) in [([-0.13, 0.36], [0.13, 0.385]), ([0.105, 0.385], [0.13, 0.64]), ([-0.07, 0.615], [0.105, 0.64]), ([-0.07, 0.44], [-0.045, 0.615]), ([-0.045, 0.44], [0.05, 0.465]), ([0.025, 0.465], [0.05, 0.56])] {
+                cube(&mut rail, [x + a[0], g + a[1], z - 0.009], [x + b[0], g + b[1], z + 0.009], k, 0.0);
             }
         }
         // sunk panel for the blind bays: a round-headed frame
         let arch = |r: f64, h: f64| -> Vec<DVec2> {
             let mut p = vec![v2(-r, 0.0), v2(r, 0.0)];
-            p.extend((0..=24).map(|i| {
-                let a = PI * f64::from(i) / 24.0;
-                v2(r * a.cos(), h - r + r * a.sin())
-            }));
+            p.extend((0..=24).map(|i| { let a = PI * f64::from(i) / 24.0; v2(r * a.cos(), h - r + r * a.sin()) }));
             p.iter().map(|p| *p * k).collect()
         };
         let mut panel = PieceMesh::default();
         let path: Vec<DVec3> = arch(2.55, 6.2).iter().map(|p| p.extend(0.03 * k)).collect();
         join(&mut panel, &tube(&path, 0.14 * k, 8));
-        let inner: Vec<DVec3> = arch(2.18, 5.8)
-            .iter()
-            .map(|p| (*p + v2(0.0, 0.12 * k)).extend(0.02 * k))
-            .collect();
+        let inner: Vec<DVec3> = arch(2.18, 5.8).iter().map(|p| (*p + v2(0.0, 0.12 * k)).extend(0.02 * k)).collect();
         join(&mut panel, &tube(&inner, 0.05 * k, 6));
         let mut leaf = PieceMesh::default();
         cube(&mut leaf, [-0.74, 0.0, -0.03], [0.74, 3.0, 0.03], k, 0.004);
         for (y0, y1) in [(0.20, 1.0), (1.15, 2.80)] {
             for x in [-0.36, 0.36] {
-                cube(
-                    &mut leaf,
-                    [x - 0.27, y0, 0.031],
-                    [x + 0.27, y1, 0.055],
-                    k,
-                    0.012,
-                );
+                cube(&mut leaf, [x - 0.27, y0, 0.031], [x + 0.27, y1, 0.055], k, 0.012);
             }
         }
         // rosette of two rings of petals, face down
-        let mut rose = lathe(
-            &[
-                [0.0, -0.20],
-                [0.10, -0.19],
-                [0.15, -0.12],
-                [0.17, -0.02],
-                [0.0, 0.0],
-            ]
-            .map(|p| v2(p[0], p[1]) * k),
-            DVec3::ZERO,
-            16,
-        );
+        let mut rose = lathe(&[[0.0, -0.20], [0.10, -0.19], [0.15, -0.12], [0.17, -0.02], [0.0, 0.0]].map(|p| v2(p[0], p[1]) * k), DVec3::ZERO, 16);
         for (n, r, s) in [(8, 0.30, 0.17), (12, 0.52, 0.16)] {
             for i in 0..n {
                 let a = TAU * f64::from(i) / f64::from(n);
                 let c = v3(a.sin() * r, -0.05, a.cos() * r) * k;
-                join(
-                    &mut rose,
-                    &lathe(
-                        &[[0.0, -0.10], [0.55, -0.07], [1.0, 0.0], [0.0, 0.06]]
-                            .map(|p| v2(p[0] * s, p[1]) * k),
-                        c,
-                        8,
-                    ),
-                );
+                join(&mut rose, &lathe(&[[0.0, -0.10], [0.55, -0.07], [1.0, 0.0], [0.0, 0.06]].map(|p| v2(p[0] * s, p[1]) * k), c, 8));
             }
         }
-        let knob = lathe(
-            &[
-                [0.0, -0.16],
-                [0.09, -0.13],
-                [0.11, -0.06],
-                [0.20, -0.03],
-                [0.22, 0.0],
-                [0.0, 0.0],
-            ]
-            .map(|p| v2(p[0], p[1]) * k),
-            DVec3::ZERO,
-            12,
-        );
+        let knob = lathe(&[[0.0, -0.16], [0.09, -0.13], [0.11, -0.06], [0.20, -0.03], [0.22, 0.0], [0.0, 0.0]].map(|p| v2(p[0], p[1]) * k), DVec3::ZERO, 12);
         Self {
             case: w.m.shape(case, Stuff::Timber),
             books,
@@ -616,13 +346,7 @@ fn ceiling(w: &mut Works, r: &Room, y: f64, s: &Shapes) {
         for j in 0..=10 {
             for i in 0..n[0] {
                 let j = (f64::from(j) * 0.5).clamp(0.04, 4.96);
-                steel(
-                    w,
-                    at(f64::from(i), j, r.top),
-                    at(f64::from(i + 1), j, r.top),
-                    0.09 * k,
-                    0.21 * k,
-                );
+                steel(w, at(f64::from(i), j, r.top), at(f64::from(i + 1), j, r.top), 0.09 * k, 0.21 * k);
             }
         }
     });
@@ -634,46 +358,18 @@ fn ceiling(w: &mut Works, r: &Room, y: f64, s: &Shapes) {
             if painting(i, j) {
                 dyed(w, CLOUDS, |w| {
                     let flat = |u: f64, v: f64, d: f64| soffit(u, v, d + deep - 0.03 * k);
-                    w.m.once(
-                        vault_panel(&flat, share(i, n[0]), v, 0.08 * k, None, 2, 0.0002),
-                        Stuff::Plaster,
-                    );
+                    w.m.once(vault_panel(&flat, share(i, n[0]), v, 0.08 * k, None, 2, 0.0002), Stuff::Plaster);
                 });
                 continue;
             }
-            let c = Coffer {
-                steps: 3,
-                rib: 0.15,
-                deep: deep - 0.02 * k,
-                lean: 0.0,
-            };
+            let c = Coffer { steps: 3, rib: 0.15, deep: deep - 0.02 * k, lean: 0.0 };
             dyed(w, WOODY, |w| {
-                w.m.once(
-                    vault_panel(
-                        &soffit,
-                        share(i, n[0]),
-                        v,
-                        deep + 0.05 * k,
-                        Some(c),
-                        4,
-                        0.0006,
-                    ),
-                    Stuff::Plaster,
-                );
-                w.m.stand(
-                    s.rose,
-                    at(f64::from(i) + 0.5, f64::from(j) + 0.5, y + deep - 0.02 * k),
-                    0.0,
-                );
+                w.m.once(vault_panel(&soffit, share(i, n[0]), v, deep + 0.05 * k, Some(c), 4, 0.0006), Stuff::Plaster);
+                w.m.stand(s.rose, at(f64::from(i) + 0.5, f64::from(j) + 0.5, y + deep - 0.02 * k), 0.0);
                 // a bead of gold round the panel
                 let q = |a: f64, b: f64| at(f64::from(i) + a, f64::from(j) + b, y + 0.10 * k);
                 let m = 0.19;
-                for (a, b) in [
-                    (q(m, m), q(1.0 - m, m)),
-                    (q(1.0 - m, m), q(1.0 - m, 1.0 - m)),
-                    (q(1.0 - m, 1.0 - m), q(m, 1.0 - m)),
-                    (q(m, 1.0 - m), q(m, m)),
-                ] {
+                for (a, b) in [(q(m, m), q(1.0 - m, m)), (q(1.0 - m, m), q(1.0 - m, 1.0 - m)), (q(1.0 - m, 1.0 - m), q(m, 1.0 - m)), (q(m, 1.0 - m), q(m, m))] {
                     let c = (a + b) * 0.5;
                     let l = (b - a).abs() * 0.5 + DVec3::splat(0.045 * k);
                     w.cube(c - DVec3::Y * l.y, l * 2.0, 0.0, 0.02 * k, Stuff::Gilt);
@@ -685,60 +381,21 @@ fn ceiling(w: &mut Works, r: &Room, y: f64, s: &Shapes) {
         for i in 0..=n[0] {
             for j in 0..=n[1] {
                 let inside = |i: u32, j: u32| i < n[0] && j < n[1] && painting(i, j);
-                let all = i > 0
-                    && j > 0
-                    && inside(i, j)
-                    && inside(i - 1, j)
-                    && inside(i, j - 1)
-                    && inside(i - 1, j - 1);
+                let all = i > 0 && j > 0 && inside(i, j) && inside(i - 1, j) && inside(i, j - 1) && inside(i - 1, j - 1);
                 let p = at(f64::from(i), f64::from(j), y + 0.004);
-                if !all
-                    && p.x > r.lo.x + 1.0
-                    && p.x < r.hi.x - 1.0
-                    && p.z > r.lo.y + 1.0
-                    && p.z < r.hi.y - 1.0
-                {
+                if !all && p.x > r.lo.x + 1.0 && p.x < r.hi.x - 1.0 && p.z > r.lo.y + 1.0 && p.z < r.hi.y - 1.0 {
                     w.m.stand(s.knob, p, 0.0);
                 }
             }
         }
         // deep frames round the paintings
         for t in 0..3 {
-            let (a, b) = (
-                at(f64::from(t) * 6.0 + 1.0, 1.0, y),
-                at(f64::from(t) * 6.0 + 5.0, 4.0, y),
-            );
+            let (a, b) = (at(f64::from(t) * 6.0 + 1.0, 1.0, y), at(f64::from(t) * 6.0 + 5.0, 4.0, y));
             let g = 0.02 * k;
-            let run = Run::new(
-                vec![
-                    v3(a.x + g, y, a.z + g),
-                    v3(b.x - g, y, a.z + g),
-                    v3(b.x - g, y, b.z - g),
-                    v3(a.x + g, y, b.z - g),
-                ],
-                true,
-            );
-            let p = [
-                [0.0, 0.0],
-                [0.10, 0.02],
-                [0.14, 0.10],
-                [0.30, 0.14],
-                [0.34, 0.24],
-                [0.44, 0.27],
-                [0.46, 0.40],
-                [0.0, 0.40],
-            ]
-            .map(|p| v2(p[0], p[1]) * k);
+            let run = Run::new(vec![v3(a.x + g, y, a.z + g), v3(b.x - g, y, a.z + g), v3(b.x - g, y, b.z - g), v3(a.x + g, y, b.z - g)], true);
+            let p = [[0.0, 0.0], [0.10, 0.02], [0.14, 0.10], [0.30, 0.14], [0.34, 0.24], [0.44, 0.27], [0.46, 0.40], [0.0, 0.40]].map(|p| v2(p[0], p[1]) * k);
             w.moulding(&run, &p, 2.4 * k, Stuff::Plaster);
-            w.row(
-                &run,
-                0.40 * k,
-                0.17 * k,
-                0.03 * k,
-                v3(0.22, 0.10, 0.10) * k,
-                0.02 * k,
-                Stuff::Gilt,
-            );
+            w.row(&run, 0.40 * k, 0.17 * k, 0.03 * k, v3(0.22, 0.10, 0.10) * k, 0.02 * k, Stuff::Gilt);
         }
     });
 }
@@ -752,134 +409,35 @@ fn furniture(w: &mut Works, r: &Room, ceiling: f64, s: &Shapes) {
     cube(&mut table, [-0.61, 0.70, -3.5], [0.61, 0.77, 3.5], k, 0.015);
     cube(&mut table, [-0.50, 0.60, -3.3], [0.50, 0.698, 3.3], k, 0.01);
     for z in [-2.7, 0.0, 2.7] {
-        cube(
-            &mut table,
-            [-0.46, 0.0, z - 0.14],
-            [0.46, 0.12, z + 0.14],
-            k,
-            0.02,
-        );
-        cube(
-            &mut table,
-            [-0.32, 0.122, z - 0.07],
-            [0.32, 0.598, z + 0.07],
-            k,
-            0.015,
-        );
+        cube(&mut table, [-0.46, 0.0, z - 0.14], [0.46, 0.12, z + 0.14], k, 0.02);
+        cube(&mut table, [-0.32, 0.122, z - 0.07], [0.32, 0.598, z + 0.07], k, 0.015);
         for e in [-0.36, 0.36] {
-            join(
-                &mut table,
-                &lathe(
-                    &[
-                        [0.0, 0.122],
-                        [0.05, 0.122],
-                        [0.075, 0.22],
-                        [0.04, 0.34],
-                        [0.07, 0.46],
-                        [0.05, 0.598],
-                        [0.0, 0.598],
-                    ]
-                    .map(|p| v2(p[0], p[1]) * k),
-                    v3(e, 0.0, z) * k,
-                    10,
-                ),
-            );
+            join(&mut table, &lathe(&[[0.0, 0.122], [0.05, 0.122], [0.075, 0.22], [0.04, 0.34], [0.07, 0.46], [0.05, 0.598], [0.0, 0.598]].map(|p| v2(p[0], p[1]) * k), v3(e, 0.0, z) * k, 10));
         }
     }
-    cube(
-        &mut table,
-        [-0.05, 0.20, -2.62],
-        [0.05, 0.32, -0.08],
-        k,
-        0.01,
-    );
+    cube(&mut table, [-0.05, 0.20, -2.62], [0.05, 0.32, -0.08], k, 0.01);
     cube(&mut table, [-0.05, 0.20, 0.08], [0.05, 0.32, 2.62], k, 0.01);
     let mut chair = PieceMesh::default();
-    cube(
-        &mut chair,
-        [-0.21, 0.42, -0.21],
-        [0.21, 0.46, 0.21],
-        k,
-        0.012,
-    );
+    cube(&mut chair, [-0.21, 0.42, -0.21], [0.21, 0.46, 0.21], k, 0.012);
     for (x, z) in [(-0.18, -0.18), (0.18, -0.18), (-0.18, 0.18), (0.18, 0.18)] {
         let high = if x > 0.0 { 0.92 } else { 0.418 };
-        cube(
-            &mut chair,
-            [x - 0.02, 0.0, z - 0.02],
-            [x + 0.02, high, z + 0.02],
-            k,
-            0.004,
-        );
+        cube(&mut chair, [x - 0.02, 0.0, z - 0.02], [x + 0.02, high, z + 0.02], k, 0.004);
     }
     for y in [0.60, 0.72, 0.86] {
-        cube(
-            &mut chair,
-            [0.165, y - 0.03, -0.158],
-            [0.19, y + 0.035, 0.158],
-            k,
-            0.006,
-        );
+        cube(&mut chair, [0.165, y - 0.03, -0.158], [0.19, y + 0.035, 0.158], k, 0.006);
     }
-    let lamp = lathe(
-        &[
-            [0.0, 0.0],
-            [0.13, 0.0],
-            [0.13, 0.02],
-            [0.05, 0.05],
-            [0.025, 0.09],
-            [0.045, 0.16],
-            [0.02, 0.24],
-            [0.018, 0.42],
-            [0.0, 0.42],
-        ]
-        .map(|p| v2(p[0], p[1]) * k),
-        DVec3::ZERO,
-        14,
-    );
+    let lamp = lathe(&[[0.0, 0.0], [0.13, 0.0], [0.13, 0.02], [0.05, 0.05], [0.025, 0.09], [0.045, 0.16], [0.02, 0.24], [0.018, 0.42], [0.0, 0.42]].map(|p| v2(p[0], p[1]) * k), DVec3::ZERO, 14);
     let mut lamp = lamp;
     // shade of sheet bronze, open below
-    join(
-        &mut lamp,
-        &lathe(
-            &[
-                [0.02, 0.50],
-                [0.06, 0.51],
-                [0.17, 0.43],
-                [0.215, 0.33],
-                [0.209, 0.33],
-                [0.164, 0.424],
-                [0.056, 0.503],
-                [0.02, 0.494],
-                [0.02, 0.50],
-            ]
-            .map(|p| v2(p[0], p[1]) * k),
-            DVec3::ZERO,
-            20,
-        ),
-    );
-    let glow = lathe(
-        &[[0.0, 0.36], [0.05, 0.37], [0.06, 0.41], [0.0, 0.46]].map(|p| v2(p[0], p[1]) * k),
-        DVec3::ZERO,
-        10,
-    );
-    let (table, chair) = (
-        w.m.shape(table, Stuff::Timber),
-        w.m.shape(chair, Stuff::Timber),
-    );
-    let (lamp, glow) = (
-        w.m.shape(lamp, Stuff::Bronze),
-        w.m.shape(glow, Stuff::StainedGlass),
-    );
+    join(&mut lamp, &lathe(&[[0.02, 0.50], [0.06, 0.51], [0.17, 0.43], [0.215, 0.33], [0.209, 0.33], [0.164, 0.424], [0.056, 0.503], [0.02, 0.494], [0.02, 0.50]].map(|p| v2(p[0], p[1]) * k), DVec3::ZERO, 20));
+    let glow = lathe(&[[0.0, 0.36], [0.05, 0.37], [0.06, 0.41], [0.0, 0.46]].map(|p| v2(p[0], p[1]) * k), DVec3::ZERO, 10);
+    let (table, chair) = (w.m.shape(table, Stuff::Timber), w.m.shape(chair, Stuff::Timber));
+    let (lamp, glow) = (w.m.shape(lamp, Stuff::Bronze), w.m.shape(glow, Stuff::StainedGlass));
     let half = (r.hi.x - r.lo.x) * 0.5 - 2.6 * k;
     let from = 5.2 * k;
     for i in 0..21 {
         // eleven to the north, ten to the south of the desk
-        let (e, j, n) = if i < 11 {
-            (-1.0, i, 11)
-        } else {
-            (1.0, i - 11, 10)
-        };
+        let (e, j, n) = if i < 11 { (-1.0, i, 11) } else { (1.0, i - 11, 10) };
         let x = c.x + e * (from + (half - from) * (f64::from(j) + 0.5) / f64::from(n));
         for a in [-1.0, 1.0] {
             let p = v3(x, r.floor, c.y + a * (1.55 + 3.5) * k);
@@ -904,82 +462,22 @@ fn furniture(w: &mut Works, r: &Room, ceiling: f64, s: &Shapes) {
     // chandeliers: four rings of bulbs round a stem
     let (mut gold, mut bulbs) = (PieceMesh::default(), PieceMesh::default());
     let hang = ceiling - (r.floor + 7.0 * k);
-    let circle = |r: f64, y: f64| {
-        (0..=36)
-            .map(|i| {
-                let a = TAU * f64::from(i) / 36.0;
-                v3(a.cos() * r, y, a.sin() * r) * k
-            })
-            .collect::<Vec<_>>()
-    };
-    for (r, y, n) in [
-        (1.15, 0.0, 28),
-        (0.86, 0.62, 22),
-        (0.58, 1.18, 16),
-        (0.32, 1.66, 10),
-    ] {
+    let circle = |r: f64, y: f64| (0..=36).map(|i| { let a = TAU * f64::from(i) / 36.0; v3(a.cos() * r, y, a.sin() * r) * k }).collect::<Vec<_>>();
+    for (r, y, n) in [(1.15, 0.0, 28), (0.86, 0.62, 22), (0.58, 1.18, 16), (0.32, 1.66, 10)] {
         join(&mut gold, &tube(&circle(r, y), 0.045 * k, 8));
         join(&mut gold, &tube(&circle(r * 0.93, y + 0.13), 0.022 * k, 6));
         for i in 0..6 {
             let a = TAU * f64::from(i) / 6.0;
-            join(
-                &mut gold,
-                &tube(
-                    &[
-                        v3(a.cos() * r, y, a.sin() * r) * k,
-                        v3(a.cos() * 0.05, y + 0.42, a.sin() * 0.05) * k,
-                    ],
-                    0.014 * k,
-                    6,
-                ),
-            );
+            join(&mut gold, &tube(&[v3(a.cos() * r, y, a.sin() * r) * k, v3(a.cos() * 0.05, y + 0.42, a.sin() * 0.05) * k], 0.014 * k, 6));
         }
         for i in 0..n {
             let a = TAU * f64::from(i) / f64::from(n);
             let c = v3(a.cos() * r, y - 0.105, a.sin() * r) * k;
-            join(
-                &mut bulbs,
-                &lathe(
-                    &[
-                        [0.0, -0.055],
-                        [0.04, -0.04],
-                        [0.055, 0.0],
-                        [0.04, 0.04],
-                        [0.0, 0.06],
-                    ]
-                    .map(|p| v2(p[0], p[1]) * k),
-                    c,
-                    8,
-                ),
-            );
+            join(&mut bulbs, &lathe(&[[0.0, -0.055], [0.04, -0.04], [0.055, 0.0], [0.04, 0.04], [0.0, 0.06]].map(|p| v2(p[0], p[1]) * k), c, 8));
         }
     }
-    join(
-        &mut gold,
-        &lathe(
-            &[
-                [0.0, -0.32],
-                [0.07, -0.25],
-                [0.12, -0.12],
-                [0.06, 0.0],
-                [0.05, 0.6],
-                [0.09, 0.8],
-                [0.05, 1.0],
-                [0.05, 1.9],
-                [0.12, 2.0],
-                [0.03, 2.2],
-                [0.02, hang / k + 0.40],
-                [0.0, hang / k + 0.40],
-            ]
-            .map(|p| v2(p[0], p[1]) * k),
-            DVec3::ZERO,
-            14,
-        ),
-    );
-    let (gold, bulbs) = (
-        w.m.shape(gold, Stuff::Bronze),
-        w.m.shape(bulbs, Stuff::StainedGlass),
-    );
+    join(&mut gold, &lathe(&[[0.0, -0.32], [0.07, -0.25], [0.12, -0.12], [0.06, 0.0], [0.05, 0.6], [0.09, 0.8], [0.05, 1.0], [0.05, 1.9], [0.12, 2.0], [0.03, 2.2], [0.02, hang / k + 0.40], [0.0, hang / k + 0.40]].map(|p| v2(p[0], p[1]) * k), DVec3::ZERO, 14));
+    let (gold, bulbs) = (w.m.shape(gold, Stuff::Bronze), w.m.shape(bulbs, Stuff::StainedGlass));
     for x in &r.west {
         for e in [-1.0, 1.0] {
             let at = v3(*x, r.floor + 7.0 * k, c.y + e * 5.05 * k);
@@ -994,43 +492,16 @@ fn furniture(w: &mut Works, r: &Room, ceiling: f64, s: &Shapes) {
     let bay = 2.0 * hz / f64::from(n);
     let (b, open) = (bay / k, bay / k * 0.5 - 0.20);
     let mut bay_of = PieceMesh::default();
-    cube(
-        &mut bay_of,
-        [-0.36, 0.0, -b * 0.5],
-        [0.36, 0.14, b * 0.5],
-        k,
-        0.01,
-    );
-    cube(
-        &mut bay_of,
-        [-0.30, 0.142, -b * 0.5],
-        [0.30, 1.02, b * 0.5],
-        k,
-        0.01,
-    );
+    cube(&mut bay_of, [-0.36, 0.0, -b * 0.5], [0.36, 0.14, b * 0.5], k, 0.01);
+    cube(&mut bay_of, [-0.30, 0.142, -b * 0.5], [0.30, 1.02, b * 0.5], k, 0.01);
     for e in [-1.0, 1.0] {
         let x: [f64; 2] = [e * 0.301, e * 0.33];
-        cube(
-            &mut bay_of,
-            [x[0].min(x[1]), 0.28, -b * 0.5 + 0.22],
-            [x[0].max(x[1]), 0.90, b * 0.5 - 0.22],
-            k,
-            0.012,
-        );
+        cube(&mut bay_of, [x[0].min(x[1]), 0.28, -b * 0.5 + 0.22], [x[0].max(x[1]), 0.90, b * 0.5 - 0.22], k, 0.012);
     }
-    cube(
-        &mut bay_of,
-        [-0.48, 1.022, -b * 0.5],
-        [0.48, 1.09, b * 0.5],
-        k,
-        0.015,
-    );
+    cube(&mut bay_of, [-0.48, 1.022, -b * 0.5], [0.48, 1.09, b * 0.5], k, 0.015);
     // the arch and what is over it
     let mut p = vec![v2(-b * 0.5, 3.25), v2(-b * 0.5, 2.0), v2(-open, 2.0)];
-    p.extend((1..16).map(|i| {
-        let a = PI * (1.0 - f64::from(i) / 16.0);
-        v2(open * a.cos(), 2.0 + open.min(0.95) * a.sin())
-    }));
+    p.extend((1..16).map(|i| { let a = PI * (1.0 - f64::from(i) / 16.0); v2(open * a.cos(), 2.0 + open.min(0.95) * a.sin()) }));
     p.extend([v2(open, 2.0), v2(b * 0.5, 2.0), v2(b * 0.5, 3.25)]);
     let p: Vec<DVec2> = p.iter().map(|q| *q * k).collect();
     let mut arch = plate(&p, -0.10 * k, 0.10 * k, 0.01);
@@ -1040,57 +511,22 @@ fn furniture(w: &mut Works, r: &Room, ceiling: f64, s: &Shapes) {
         v.normal = turn(v.normal);
     }
     join(&mut bay_of, &arch);
-    for (h, y0, y1) in [
-        (0.18, 3.252, 3.40),
-        (0.27, 3.402, 3.50),
-        (0.36, 3.502, 3.58),
-    ] {
+    for (h, y0, y1) in [(0.18, 3.252, 3.40), (0.27, 3.402, 3.50), (0.36, 3.502, 3.58)] {
         cube(&mut bay_of, [-h, y0, -b * 0.5], [h, y1, b * 0.5], k, 0.02);
     }
-    let column = lathe(
-        &[
-            [0.0, 1.09],
-            [0.13, 1.09],
-            [0.13, 1.16],
-            [0.095, 1.20],
-            [0.095, 1.5],
-            [0.082, 1.88],
-            [0.125, 1.93],
-            [0.125, 2.0],
-            [0.0, 2.0],
-        ]
-        .map(|p| v2(p[0], p[1]) * k),
-        DVec3::ZERO,
-        18,
-    );
-    let (bay_of, column) = (
-        w.m.shape(bay_of, Stuff::Timber),
-        w.m.shape(column, Stuff::Timber),
-    );
+    let column = lathe(&[[0.0, 1.09], [0.13, 1.09], [0.13, 1.16], [0.095, 1.20], [0.095, 1.5], [0.082, 1.88], [0.125, 1.93], [0.125, 2.0], [0.0, 2.0]].map(|p| v2(p[0], p[1]) * k), DVec3::ZERO, 18);
+    let (bay_of, column) = (w.m.shape(bay_of, Stuff::Timber), w.m.shape(column, Stuff::Timber));
     dyed(w, OAK, |w| {
         for i in 0..n {
-            w.m.stand(
-                bay_of,
-                v3(c.x, r.floor, c.y - hz + bay * (f64::from(i) + 0.5)),
-                0.0,
-            );
+            w.m.stand(bay_of, v3(c.x, r.floor, c.y - hz + bay * (f64::from(i) + 0.5)), 0.0);
         }
         for i in 0..=n {
             for e in [-0.1, 0.1] {
-                let z = (c.y - hz + bay * f64::from(i) + e * k)
-                    .clamp(c.y - hz + 0.1 * k, c.y + hz - 0.1 * k);
+                let z = (c.y - hz + bay * f64::from(i) + e * k).clamp(c.y - hz + 0.1 * k, c.y + hz - 0.1 * k);
                 w.m.stand(column, v3(c.x, r.floor, z), 0.0);
             }
         }
-        w.m.stand(
-            s.leaf,
-            v3(c.x, r.floor, r.lo.y + 0.75 * k + 0.12 * k),
-            PI * 0.5,
-        );
-        w.m.stand(
-            s.leaf,
-            v3(c.x, r.floor, r.hi.y - 0.75 * k - 0.12 * k),
-            PI * 0.5,
-        );
+        w.m.stand(s.leaf, v3(c.x, r.floor, r.lo.y + 0.75 * k + 0.12 * k), PI * 0.5);
+        w.m.stand(s.leaf, v3(c.x, r.floor, r.hi.y - 0.75 * k - 0.12 * k), PI * 0.5);
     });
 }

@@ -50,11 +50,7 @@ pub fn solid_fault(mesh: &PieceMesh) -> SolidFault {
         a
     }
     for t in mesh.indices.chunks_exact(3) {
-        let w = [
-            weld[t[0] as usize],
-            weld[t[1] as usize],
-            weld[t[2] as usize],
-        ];
+        let w = [weld[t[0] as usize], weld[t[1] as usize], weld[t[2] as usize]];
         if w[0] == w[1] || w[1] == w[2] || w[0] == w[2] {
             continue;
         }
@@ -76,10 +72,7 @@ pub fn solid_fault(mesh: &PieceMesh) -> SolidFault {
             roots.insert(root(&mut parent, v));
         }
     }
-    SolidFault {
-        open_edges,
-        lumps: roots.len(),
-    }
+    SolidFault { open_edges, lumps: roots.len() }
 }
 
 /// Splits a mesh into its lumps: sets of triangles that share points (welded at 0.1 mm).
@@ -105,10 +98,7 @@ pub fn lumps(mesh: &PieceMesh) -> Vec<PieceMesh> {
     }
     for t in mesh.indices.chunks_exact(3) {
         for k in 0..3 {
-            let (a, b) = (
-                root(&mut parent, weld[t[k] as usize]),
-                root(&mut parent, weld[t[(k + 1) % 3] as usize]),
-            );
+            let (a, b) = (root(&mut parent, weld[t[k] as usize]), root(&mut parent, weld[t[(k + 1) % 3] as usize]));
             parent[a as usize] = b;
         }
     }
@@ -161,11 +151,7 @@ pub fn close(mesh: PieceMesh) -> PieceMesh {
             directed.insert((weld[t[k] as usize], weld[t[(k + 1) % 3] as usize]));
         }
     }
-    let mut rim: Vec<(u32, u32)> = directed
-        .iter()
-        .copied()
-        .filter(|&(a, b)| a != b && !directed.contains(&(b, a)))
-        .collect();
+    let mut rim: Vec<(u32, u32)> = directed.iter().copied().filter(|&(a, b)| a != b && !directed.contains(&(b, a))).collect();
     // a set gives its members in another order each time; the same mesh must close the same way
     rim.sort_unstable();
     if rim.is_empty() {
@@ -174,12 +160,7 @@ pub fn close(mesh: PieceMesh) -> PieceMesh {
     let pos = |w: u32| DVec3::from(mesh.vertices[at[w as usize] as usize].pos.map(f64::from));
     let mut out = mesh.clone();
     let push = |m: &mut PieceMesh, p: DVec3, n: DVec3| {
-        m.vertices.push(crate::building_pieces::PieceVertex {
-            pos: p.as_vec3().to_array(),
-            normal: n.as_vec3().to_array(),
-            uv: [0.0, 0.0],
-            edge: 1.0,
-        });
+        m.vertices.push(crate::building_pieces::PieceVertex { pos: p.as_vec3().to_array(), normal: n.as_vec3().to_array(), uv: [0.0, 0.0], edge: 1.0 });
         (m.vertices.len() - 1) as u32
     };
     let sheet = rim.len() * 2 >= directed.len();
@@ -196,21 +177,10 @@ pub fn close(mesh: PieceMesh) -> PieceMesh {
         }
         for &(a, b) in &rim {
             let (ia, ib) = (at[a as usize], at[b as usize]);
-            let side = (pos(b) - pos(a))
-                .cross(DVec3::from(
-                    mesh.vertices[ia as usize].normal.map(f64::from),
-                ))
-                .normalize_or(DVec3::X);
-            let back = |m: &PieceMesh, i: u32| {
-                DVec3::from(m.vertices[(i + n0) as usize].pos.map(f64::from))
-            };
+            let side = (pos(b) - pos(a)).cross(DVec3::from(mesh.vertices[ia as usize].normal.map(f64::from))).normalize_or(DVec3::X);
+            let back = |m: &PieceMesh, i: u32| DVec3::from(m.vertices[(i + n0) as usize].pos.map(f64::from));
             let (ba, bb) = (back(&out, ia), back(&out, ib));
-            let q = [
-                push(&mut out, pos(a), side),
-                push(&mut out, pos(b), side),
-                push(&mut out, bb, side),
-                push(&mut out, ba, side),
-            ];
+            let q = [push(&mut out, pos(a), side), push(&mut out, pos(b), side), push(&mut out, bb, side), push(&mut out, ba, side)];
             // front a->b is used by the face; the strip runs b->a on the front, a'->b' on the back
             out.indices.extend([q[1], q[0], q[3], q[1], q[3], q[2]]);
         }
@@ -252,8 +222,7 @@ pub fn close(mesh: PieceMesh) -> PieceMesh {
         }
         let k = ring.len() as u32;
         for i in 0..k {
-            out.indices
-                .extend([cm, base + 1 + i, base + 1 + (i + 1) % k]);
+            out.indices.extend([cm, base + 1 + i, base + 1 + (i + 1) % k]);
         }
     }
     out
@@ -274,9 +243,7 @@ fn keep_small_on_big(mut parts: Vec<PieceMesh>) -> Vec<PieceMesh> {
         return parts;
     }
     let sizes: Vec<f64> = parts.iter().map(size).collect();
-    let big = (0..parts.len())
-        .max_by(|&a, &b| sizes[a].total_cmp(&sizes[b]))
-        .unwrap_or(0);
+    let big = (0..parts.len()).max_by(|&a, &b| sizes[a].total_cmp(&sizes[b])).unwrap_or(0);
     if sizes[big] < 0.08 {
         return parts;
     }
@@ -318,11 +285,7 @@ pub fn apart_but(m: &BuildingModel, glued: impl Fn(Stuff) -> bool) -> BuildingMo
 /// Cross-section of a closed part: its volume over its longest extent, in square metres.
 fn section(m: &PieceMesh) -> f64 {
     let p = |i: u32| DVec3::from(m.vertices[i as usize].pos.map(f64::from));
-    let v: f64 = m
-        .indices
-        .chunks_exact(3)
-        .map(|t| p(t[0]).dot(p(t[1]).cross(p(t[2]))) / 6.0)
-        .sum();
+    let v: f64 = m.indices.chunks_exact(3).map(|t| p(t[0]).dot(p(t[1]).cross(p(t[2]))) / 6.0).sum();
     let (mut lo, mut hi) = (DVec3::MAX, DVec3::MIN);
     for q in &m.vertices {
         let q = DVec3::from(q.pos.map(f64::from));
@@ -337,10 +300,7 @@ fn section(m: &PieceMesh) -> f64 {
 /// `bracing` 0 keeps every part's load flag as it was.
 pub fn apart_with(m: &BuildingModel, glued: impl Fn(Stuff) -> bool, bracing: f64) -> BuildingModel {
     use std::collections::HashMap;
-    let mut out = BuildingModel {
-        storeys: m.storeys.clone(),
-        ..Default::default()
-    };
+    let mut out = BuildingModel { storeys: m.storeys.clone(), ..Default::default() };
     // per source shape: its parts, each as (shape in `out`, offset of the part from the shape's frame)
     let mut parts: Vec<Option<Vec<(u32, DVec3, bool)>>> = vec![None; m.shapes.len()];
     let mut same: HashMap<(u8, Vec<[i32; 3]>), u32> = HashMap::new();
@@ -363,57 +323,30 @@ pub fn apart_with(m: &BuildingModel, glued: impl Fn(Stuff) -> bool, bracing: f64
             let main = sections.iter().copied().fold(0.0, f64::max);
             for (mut part, a) in split.into_iter().zip(sections) {
                 let carries = a >= bracing * main;
-                let at = part
-                    .vertices
-                    .first()
-                    .map_or(DVec3::ZERO, |v| DVec3::from(v.pos.map(f64::from)));
+                let at = part.vertices.first().map_or(DVec3::ZERO, |v| DVec3::from(v.pos.map(f64::from)));
                 let key: Vec<[i32; 3]> = part
                     .vertices
                     .iter()
                     .map(|v| {
                         let d = DVec3::from(v.pos.map(f64::from)) - at;
-                        [
-                            (d.x * 2e3).round() as i32,
-                            (d.y * 2e3).round() as i32,
-                            (d.z * 2e3).round() as i32,
-                        ]
+                        [(d.x * 2e3).round() as i32, (d.y * 2e3).round() as i32, (d.z * 2e3).round() as i32]
                     })
                     .collect();
                 for v in &mut part.vertices {
-                    v.pos = (DVec3::from(v.pos.map(f64::from)) - at)
-                        .as_vec3()
-                        .to_array();
+                    v.pos = (DVec3::from(v.pos.map(f64::from)) - at).as_vec3().to_array();
                 }
                 let stuff = shape.stuff as u8;
-                let id = *same
-                    .entry((stuff, key))
-                    .or_insert_with(|| out.shape(part, shape.stuff));
+                let id = *same.entry((stuff, key)).or_insert_with(|| out.shape(part, shape.stuff));
                 list.push((id, at, carries));
             }
             parts[si] = Some(list);
         }
         let turn = DMat3::from_cols(
-            DVec3::new(
-                f64::from(p.m[0][0]),
-                f64::from(p.m[1][0]),
-                f64::from(p.m[2][0]),
-            ),
-            DVec3::new(
-                f64::from(p.m[0][1]),
-                f64::from(p.m[1][1]),
-                f64::from(p.m[2][1]),
-            ),
-            DVec3::new(
-                f64::from(p.m[0][2]),
-                f64::from(p.m[1][2]),
-                f64::from(p.m[2][2]),
-            ),
+            DVec3::new(f64::from(p.m[0][0]), f64::from(p.m[1][0]), f64::from(p.m[2][0])),
+            DVec3::new(f64::from(p.m[0][1]), f64::from(p.m[1][1]), f64::from(p.m[2][1])),
+            DVec3::new(f64::from(p.m[0][2]), f64::from(p.m[1][2]), f64::from(p.m[2][2])),
         );
-        let base = DVec3::new(
-            f64::from(p.m[0][3]),
-            f64::from(p.m[1][3]),
-            f64::from(p.m[2][3]),
-        );
+        let base = DVec3::new(f64::from(p.m[0][3]), f64::from(p.m[1][3]), f64::from(p.m[2][3]));
         for &(id, at, carries) in parts[si].as_ref().into_iter().flatten() {
             (out.tint, out.bears, out.storey) = (p.tint, p.bears && carries, p.storey);
             let k = out.place(id, base + turn * at, turn, DVec3::ONE);
@@ -432,32 +365,17 @@ mod solid_audit {
     #[test]
     #[ignore = "report: cargo test --release -p foreplay-polyamour solid_audit -- --ignored --nocapture"]
     fn report() {
-        for (set, list) in SETS
-            .iter()
-            .filter(|s| matches!(s.0, "London" | "Paris" | "Berlin"))
-        {
+        for (set, list) in SETS.iter().filter(|s| matches!(s.0, "London" | "Paris" | "Berlin")) {
             for l in *list {
                 let light = (l.build)().expect(l.id);
                 let m = apart(&light);
                 let bearing = m.pieces.iter().filter(|p| p.bears).count();
-                println!(
-                    "{set} / {}: light {} pieces, apart {} pieces ({bearing} bearing), {} shapes",
-                    l.id,
-                    light.pieces.len(),
-                    m.pieces.len(),
-                    m.shapes.len()
-                );
-                let faults: Vec<SolidFault> = m
-                    .shapes
-                    .iter()
-                    .map(|s| solid_fault(&s.lods[0].mesh))
-                    .collect();
+                println!("{set} / {}: light {} pieces, apart {} pieces ({bearing} bearing), {} shapes", l.id, light.pieces.len(), m.pieces.len(), m.shapes.len());
+                let faults: Vec<SolidFault> = m.shapes.iter().map(|s| solid_fault(&s.lods[0].mesh)).collect();
                 let mut open = std::collections::BTreeMap::<String, (usize, usize, usize)>::new();
                 for p in &m.pieces {
                     let f = faults[p.shape as usize];
-                    let e = open
-                        .entry(format!("{:?}", m.shapes[p.shape as usize].stuff))
-                        .or_default();
+                    let e = open.entry(format!("{:?}", m.shapes[p.shape as usize].stuff)).or_default();
                     e.0 += 1;
                     e.1 += usize::from(f.open_edges > 0);
                     e.2 += usize::from(f.lumps > 1);
@@ -478,24 +396,14 @@ mod open_report {
     #[test]
     #[ignore = "diagnostic"]
     fn which_are_open() {
-        for l in crate::landmark_set::SETS
-            .iter()
-            .filter(|s| matches!(s.0, "London" | "Paris" | "Berlin"))
-            .flat_map(|s| s.1.iter())
-        {
+        for l in crate::landmark_set::SETS.iter().filter(|s| matches!(s.0, "London" | "Paris" | "Berlin")).flat_map(|s| s.1.iter()) {
             let m = apart(&(l.build)().unwrap());
             let mut seen = std::collections::BTreeMap::<(String, usize, usize), usize>::new();
             for p in &m.pieces {
                 let s = &m.shapes[p.shape as usize];
                 let f = solid_fault(&s.lods[0].mesh);
                 if f.open_edges > 0 {
-                    *seen
-                        .entry((
-                            format!("{:?}", s.stuff),
-                            s.lods[0].mesh.vertices.len(),
-                            f.open_edges,
-                        ))
-                        .or_default() += 1;
+                    *seen.entry((format!("{:?}", s.stuff), s.lods[0].mesh.vertices.len(), f.open_edges)).or_default() += 1;
                 }
             }
             let mut v: Vec<_> = seen.into_iter().collect();

@@ -60,24 +60,12 @@ pub struct Strap {
 
 impl Knot {
     pub fn plait(wide: usize, high: usize, round: bool) -> Self {
-        Self {
-            wide: wide.max(1),
-            high: high.max(1),
-            round,
-            breaks: Vec::new(),
-        }
+        Self { wide: wide.max(1), high: high.max(1), round, breaks: Vec::new() }
     }
 
     /// A figure that repeats every `period` grid cells and mirrors itself left to right and top to
     /// bottom. `share` of the crossings are broken; each `seed` gives another figure.
-    pub fn figure(
-        wide: usize,
-        high: usize,
-        round: bool,
-        period: usize,
-        share: f64,
-        seed: u32,
-    ) -> Self {
+    pub fn figure(wide: usize, high: usize, round: bool, period: usize, share: f64, seed: u32) -> Self {
         let mut k = Self::plait(wide, high, round);
         let p = 2 * period.max(1);
         for j in 1..2 * k.high {
@@ -90,11 +78,7 @@ impl Knot {
                 let (x, y) = (x.min(p - x), j.min(2 * k.high - j));
                 let r = noise(seed, x as u32, y as u32);
                 if r < share {
-                    let b = if noise(seed ^ 0x5bd1, x as u32, y as u32) < 0.5 {
-                        Break::Level
-                    } else {
-                        Break::Upright
-                    };
+                    let b = if noise(seed ^ 0x5bd1, x as u32, y as u32) < 0.5 { Break::Level } else { Break::Upright };
                     k.breaks.push((i, j, b));
                 }
             }
@@ -110,10 +94,7 @@ impl Knot {
             return Some(Break::Upright);
         }
         let i = if self.round { i % (2 * self.wide) } else { i };
-        self.breaks
-            .iter()
-            .find(|b| (b.0, b.1) == (i, j))
-            .map(|b| b.2)
+        self.breaks.iter().find(|b| (b.0, b.1) == (i, j)).map(|b| b.2)
     }
 
     /// Every cord as a closed run of steps, in grid units. Round a column `x` runs on past the
@@ -139,35 +120,15 @@ impl Knot {
                     }
                     seen[square] = true;
                     let node = v2(x + dx, y + dy);
-                    let (i, j) = (
-                        (node.x.round() as i64).rem_euclid(if self.round { w } else { w + 1 }),
-                        node.y.round() as i64,
-                    );
+                    let (i, j) = ((node.x.round() as i64).rem_euclid(if self.round { w } else { w + 1 }), node.y.round() as i64);
                     let from = v2(x, y);
                     let over = match self.wall(i as usize, j as usize) {
-                        Some(Break::Level) => {
-                            dy = -dy;
-                            0.0
-                        }
-                        Some(Break::Upright) => {
-                            dx = -dx;
-                            0.0
-                        }
-                        None => {
-                            if (i % 2 == 0) == (dx * dy > 0.0) {
-                                1.0
-                            } else {
-                                -1.0
-                            }
-                        }
+                        Some(Break::Level) => { dy = -dy; 0.0 }
+                        Some(Break::Upright) => { dx = -dx; 0.0 }
+                        None => if (i % 2 == 0) == (dx * dy > 0.0) { 1.0 } else { -1.0 },
                     };
                     (x, y) = (node.x + dx, node.y + dy);
-                    cord.push(Step {
-                        from,
-                        node,
-                        to: v2(x, y),
-                        over,
-                    });
+                    cord.push(Step { from, node, to: v2(x, y), over });
                 }
                 out.push(cord);
             }
@@ -185,17 +146,8 @@ impl Knot {
     pub fn carve(&self, s: &Strap, at: &dyn Fn(DVec2, f64) -> DVec3) -> PieceMesh {
         // across the strap: a pair of rolls with a groove between, and a foot sunk in the stone
         const SECTION: [[f64; 2]; 11] = [
-            [-0.90, -0.15],
-            [-1.0, 0.25],
-            [-0.90, 0.72],
-            [-0.62, 0.98],
-            [-0.26, 0.90],
-            [0.0, 0.62],
-            [0.26, 0.90],
-            [0.62, 0.98],
-            [0.90, 0.72],
-            [1.0, 0.25],
-            [0.90, -0.15],
+            [-0.90, -0.15], [-1.0, 0.25], [-0.90, 0.72], [-0.62, 0.98], [-0.26, 0.90], [0.0, 0.62],
+            [0.26, 0.90], [0.62, 0.98], [0.90, 0.72], [1.0, 0.25], [0.90, -0.15],
         ];
         const N: usize = SECTION.len();
         let half = s.unit * 0.5f64.sqrt() * s.width.clamp(0.1, 0.98);
@@ -207,14 +159,11 @@ impl Knot {
             for q in &cord {
                 for k in 0..fine {
                     let t = k as f64 / fine as f64;
-                    let p =
-                        q.from * (1.0 - t).powi(2) + q.node * 2.0 * t * (1.0 - t) + q.to * t * t;
-                    let d = ((q.node - q.from) * (1.0 - t) + (q.to - q.node) * t)
-                        .normalize_or(DVec2::X);
+                    let p = q.from * (1.0 - t).powi(2) + q.node * 2.0 * t * (1.0 - t) + q.to * t * t;
+                    let d = ((q.node - q.from) * (1.0 - t) + (q.to - q.node) * t).normalize_or(DVec2::X);
                     let side = v2(-d.y, d.x) * half;
                     let bow = (PI * t).sin().powi(2);
-                    let top = s.relief
-                        * (0.74 + 0.26 * q.over.max(0.0) * bow - 0.34 * (-q.over).max(0.0) * bow);
+                    let top = s.relief * (0.74 + 0.26 * q.over.max(0.0) * bow - 0.34 * (-q.over).max(0.0) * bow);
                     rows.push(SECTION.map(|[u, z]| at(p * s.unit + side * u, z * top)));
                     tops.push(top / s.relief);
                 }
@@ -247,9 +196,7 @@ impl Knot {
         // on a surface that mirrors the plane the straps come out inside out
         if volume6(&m) < 0.0 {
             m.indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
-            m.vertices
-                .iter_mut()
-                .for_each(|v| v.normal = v.normal.map(|x| -x));
+            m.vertices.iter_mut().for_each(|v| v.normal = v.normal.map(|x| -x));
         }
         m
     }
@@ -273,8 +220,7 @@ pub fn on_ring(r: f64, turn: f64) -> impl Fn(DVec2, f64) -> DVec3 {
 }
 
 fn noise(seed: u32, x: u32, y: u32) -> f64 {
-    let mut h =
-        seed.wrapping_mul(0x9e37_79b1) ^ x.wrapping_mul(0x85eb_ca6b) ^ y.wrapping_mul(0xc2b2_ae35);
+    let mut h = seed.wrapping_mul(0x9e37_79b1) ^ x.wrapping_mul(0x85eb_ca6b) ^ y.wrapping_mul(0xc2b2_ae35);
     h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
     h = (h ^ (h >> 12)).wrapping_mul(0x297a_2d39);
     f64::from(h ^ (h >> 15)) / f64::from(u32::MAX)
@@ -296,57 +242,28 @@ mod tests {
                     for (i, s) in c.iter().enumerate() {
                         let n = c[(i + 1) % c.len()];
                         let gap = s.to - n.from;
-                        assert!(
-                            gap.y.abs() < 1e-9
-                                && (gap.x.rem_euclid(24.0) < 1e-9 || !round && gap.x == 0.0),
-                            "{gap}"
-                        );
+                        assert!(gap.y.abs() < 1e-9 && (gap.x.rem_euclid(24.0) < 1e-9 || !round && gap.x == 0.0), "{gap}");
                     }
                     let turns: Vec<f64> = c.iter().map(|s| s.over).filter(|o| *o != 0.0).collect();
-                    assert!(
-                        (0..turns.len())
-                            .all(|i| turns.len() < 2 || turns[i] != turns[(i + 1) % turns.len()]),
-                        "over and under must alternate"
-                    );
+                    assert!((0..turns.len()).all(|i| turns.len() < 2 || turns[i] != turns[(i + 1) % turns.len()]), "over and under must alternate");
                     for s in c.iter().filter(|s| s.over != 0.0) {
-                        at.entry((
-                            (s.node.x.round() as i64).rem_euclid(24),
-                            s.node.y.round() as i64,
-                        ))
-                        .or_default()
-                        .push(s.over);
+                        at.entry(((s.node.x.round() as i64).rem_euclid(24), s.node.y.round() as i64)).or_default().push(s.over);
                     }
                 }
-                assert!(
-                    at.values().all(|v| v.len() == 2 && v[0] + v[1] == 0.0),
-                    "one cord over, one under"
-                );
+                assert!(at.values().all(|v| v.len() == 2 && v[0] + v[1] == 0.0), "one cord over, one under");
             }
         }
     }
 
     #[test]
     fn knotwork_straps_are_solid() {
-        let s = Strap {
-            unit: 0.1,
-            width: 0.7,
-            relief: 0.03,
-            fine: 4,
-        };
+        let s = Strap { unit: 0.1, width: 0.7, relief: 0.03, fine: 4 };
         let k = Knot::figure(16, 4, true, 8, 0.25, 3);
         let turn = k.size(s.unit).x;
         let flat = Knot::plait(6, 2, false);
-        for (n, m) in [
-            ("shaft", k.carve(&s, &on_shaft(turn / TAU, 0.0, turn))),
-            ("ring", k.carve(&s, &on_ring(0.4, turn))),
-            ("wall", flat.carve(&s, &|p, h| DVec3::new(p.x, p.y, h))),
-        ] {
+        for (n, m) in [("shaft", k.carve(&s, &on_shaft(turn / TAU, 0.0, turn))), ("ring", k.carve(&s, &on_ring(0.4, turn))), ("wall", flat.carve(&s, &|p, h| DVec3::new(p.x, p.y, h)))] {
             assert!(volume6(&m) > 0.0, "{n} is inside out");
-            assert!(
-                m.vertices
-                    .iter()
-                    .all(|v| v.normal.iter().all(|x| x.is_finite()))
-            );
+            assert!(m.vertices.iter().all(|v| v.normal.iter().all(|x| x.is_finite())));
         }
     }
 }

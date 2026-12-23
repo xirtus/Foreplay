@@ -69,24 +69,12 @@ pub struct CrystalPalaceSpec {
 
 impl Default for CrystalPalaceSpec {
     fn default() -> Self {
-        Self {
-            module: 24.0 * FT,
-            bays: 9,
-            tiers: [23.0 * FT, 43.0 * FT, 66.0 * FT],
-            transept: 108.0 * FT,
-            projection: 936.0 * FT,
-        }
+        Self { module: 24.0 * FT, bays: 9, tiers: [23.0 * FT, 43.0 * FT, 66.0 * FT], transept: 108.0 * FT, projection: 936.0 * FT }
     }
 }
 
 /// Avenues from the nave outwards: width in modules, tiers, gallery.
-const AVENUES: [(f64, usize, bool); 5] = [
-    (1.0, 3, true),
-    (2.0, 2, false),
-    (1.0, 2, true),
-    (2.0, 1, false),
-    (1.0, 1, false),
-];
+const AVENUES: [(f64, usize, bool); 5] = [(1.0, 3, true), (2.0, 2, false), (1.0, 2, true), (2.0, 1, false), (1.0, 1, false)];
 
 /// Where things stand, worked out once from the spec.
 struct Grid {
@@ -113,11 +101,7 @@ impl Grid {
     fn new(s: &CrystalPalaceSpec) -> Self {
         let g = s.module;
         let k = g / (24.0 * FT);
-        let (col, conn, deep) = (
-            [19.0 * FT * k, 17.0 * FT * k, 17.0 * FT * k],
-            3.0 * FT * k,
-            3.0 * FT * k,
-        );
+        let (col, conn, deep) = ([19.0 * FT * k, 17.0 * FT * k, 17.0 * FT * k], 3.0 * FT * k, 3.0 * FT * k);
         let l1 = col[0] + conn;
         let l2 = l1 + col[1] + conn;
         let l3 = l2 + col[2] + conn;
@@ -131,15 +115,7 @@ impl Grid {
             lines.push((z, t));
         }
         // the tier of a line is the higher of its two avenues
-        let tiers: Vec<usize> = (0..lines.len())
-            .map(|i| {
-                if i == 0 {
-                    3
-                } else {
-                    AVENUES[i - 1].1.max(AVENUES.get(i).map_or(0, |a| a.1))
-                }
-            })
-            .collect();
+        let tiers: Vec<usize> = (0..lines.len()).map(|i| if i == 0 { 3 } else { AVENUES[i - 1].1.max(AVENUES.get(i).map_or(0, |a| a.1)) }).collect();
         for (l, t) in lines.iter_mut().zip(tiers) {
             l.1 = t;
         }
@@ -162,11 +138,7 @@ impl Grid {
     /// Roof (girder top) level of an avenue: 0 the nave, 1.. outwards.
     fn roof(&self, a: usize) -> f64 {
         let t = if a == 0 { 3 } else { AVENUES[a - 1].1 };
-        if t == 3 {
-            self.levels[3]
-        } else {
-            self.levels[t - 1]
-        }
+        if t == 3 { self.levels[3] } else { self.levels[t - 1] }
     }
     /// Floor and girder levels of a tier: column foot, connecting piece foot, girder top.
     fn tier(&self, t: usize) -> [f64; 3] {
@@ -194,22 +166,14 @@ impl Grid {
 fn column(h: f64, level: u32) -> PieceMesh {
     let r = 4.0 * 0.0254;
     let sides = [16, 10, 6][level.min(2) as usize];
-    let mut m = soft_box(
-        v3(-r * 2.4, 0.0, -r * 2.4),
-        v3(r * 2.4, 0.05, r * 2.4),
-        0.01,
-    );
+    let mut m = soft_box(v3(-r * 2.4, 0.0, -r * 2.4), v3(r * 2.4, 0.05, r * 2.4), 0.01);
     let mut p = vec![v2(r * 1.6, 0.05), v2(r * 1.6, 0.12)];
     if level < 2 {
         p.extend([v2(r * 1.25, 0.2), v2(r * 1.15, 0.34)]);
     }
     p.extend([v2(r, 0.4), v2(r, h - 0.3)]);
     if level < 2 {
-        p.extend([
-            v2(r * 1.15, h - 0.24),
-            v2(r * 1.15, h - 0.18),
-            v2(r * 1.4, h - 0.1),
-        ]);
+        p.extend([v2(r * 1.15, h - 0.24), v2(r * 1.15, h - 0.18), v2(r * 1.4, h - 0.1)]);
     }
     p.extend([v2(r * 1.6, h - 0.04), v2(r * 1.6, h), v2(0.0, h)]);
     join(&mut m, &lathe(&p, DVec3::ZERO, sides));
@@ -222,14 +186,7 @@ fn connector(h: f64) -> PieceMesh {
     let r = 0.16;
     let mut m = soft_box(v3(-r, 0.0, -r), v3(r, h, r), 0.01);
     for y in [0.0, h - 0.05] {
-        join(
-            &mut m,
-            &soft_box(
-                v3(-r - 0.03, y, -r - 0.03),
-                v3(r + 0.03, y + 0.05, r + 0.03),
-                0.008,
-            ),
-        );
+        join(&mut m, &soft_box(v3(-r - 0.03, y, -r - 0.03), v3(r + 0.03, y + 0.05, r + 0.03), 0.008));
     }
     m
 }
@@ -238,21 +195,8 @@ fn connector(h: f64) -> PieceMesh {
 /// panel point and diagonals between them, as cast (short) or riveted from bars (long).
 fn trellis(len: f64, d: f64, level: u32) -> PieceMesh {
     let w = 0.11;
-    let mut m = bar(
-        Rolled::Tee(w * 1.6, w, 0.018),
-        v3(0.0, 0.0, 0.0),
-        v3(len, 0.0, 0.0),
-        DVec3::Y,
-    );
-    join(
-        &mut m,
-        &bar(
-            Rolled::Tee(w * 1.6, w, 0.018),
-            v3(0.0, -d, 0.0),
-            v3(len, -d, 0.0),
-            DVec3::NEG_Y,
-        ),
-    );
+    let mut m = bar(Rolled::Tee(w * 1.6, w, 0.018), v3(0.0, 0.0, 0.0), v3(len, 0.0, 0.0), DVec3::Y);
+    join(&mut m, &bar(Rolled::Tee(w * 1.6, w, 0.018), v3(0.0, -d, 0.0), v3(len, -d, 0.0), DVec3::NEG_Y));
     let n = ((len / d).round() as usize).max(2);
     let step = len / n as f64;
     for i in 0..=n {
@@ -260,24 +204,12 @@ fn trellis(len: f64, d: f64, level: u32) -> PieceMesh {
             continue;
         }
         let x = step * i as f64;
-        join(
-            &mut m,
-            &bar(
-                Rolled::Flat(0.06, 0.03),
-                v3(x, -d + w, 0.0),
-                v3(x, -w, 0.0),
-                DVec3::Z,
-            ),
-        );
+        join(&mut m, &bar(Rolled::Flat(0.06, 0.03), v3(x, -d + w, 0.0), v3(x, -w, 0.0), DVec3::Z));
     }
     if level < 2 {
         for i in 0..n {
             let (a, b) = (step * i as f64, step * (i + 1) as f64);
-            let (p, q) = if i % 2 == 0 {
-                (v3(a, -d + w, 0.0), v3(b, -w, 0.0))
-            } else {
-                (v3(a, -w, 0.0), v3(b, -d + w, 0.0))
-            };
+            let (p, q) = if i % 2 == 0 { (v3(a, -d + w, 0.0), v3(b, -w, 0.0)) } else { (v3(a, -w, 0.0), v3(b, -d + w, 0.0)) };
             join(&mut m, &bar(Rolled::Flat(0.05, 0.025), p, q, DVec3::Z));
         }
     }
@@ -287,40 +219,12 @@ fn trellis(len: f64, d: f64, level: u32) -> PieceMesh {
 /// Paxton gutter: a timber trough along X from 0 to `len`, its top at `y = 0`, trussed under by
 /// an iron rod over a strut.
 fn gutter(len: f64, level: u32) -> PieceMesh {
-    let p = [
-        v2(-0.09, -0.16),
-        v2(0.09, -0.16),
-        v2(0.11, 0.0),
-        v2(0.07, 0.0),
-        v2(0.05, -0.05),
-        v2(-0.05, -0.05),
-        v2(-0.07, 0.0),
-        v2(-0.11, 0.0),
-        v2(-0.09, -0.16),
-    ];
+    let p = [v2(-0.09, -0.16), v2(0.09, -0.16), v2(0.11, 0.0), v2(0.07, 0.0), v2(0.05, -0.05), v2(-0.05, -0.05), v2(-0.07, 0.0), v2(-0.11, 0.0), v2(-0.09, -0.16)];
     let mut m = sweep(&p, &[v3(0.0, 0.0, 0.0), v3(len, 0.0, 0.0)], DVec3::Y, false);
     if level < 2 {
         let sag = -0.16 - len * 0.03;
-        join(
-            &mut m,
-            &tube(
-                &[
-                    v3(0.05, -0.14, 0.0),
-                    v3(len * 0.5, sag, 0.0),
-                    v3(len - 0.05, -0.14, 0.0),
-                ],
-                0.009,
-                5,
-            ),
-        );
-        join(
-            &mut m,
-            &tube(
-                &[v3(len * 0.5, -0.16, 0.0), v3(len * 0.5, sag, 0.0)],
-                0.014,
-                5,
-            ),
-        );
+        join(&mut m, &tube(&[v3(0.05, -0.14, 0.0), v3(len * 0.5, sag, 0.0), v3(len - 0.05, -0.14, 0.0)], 0.009, 5));
+        join(&mut m, &tube(&[v3(len * 0.5, -0.16, 0.0), v3(len * 0.5, sag, 0.0)], 0.014, 5));
     }
     m
 }
@@ -330,31 +234,14 @@ fn gutter(len: f64, level: u32) -> PieceMesh {
 fn slope(len: f64, run: f64, rise: f64) -> (PieceMesh, Vec<PieceMesh>) {
     let up = v3(0.0, rise, run).normalize();
     let l = run.hypot(rise);
-    let glass = obox(
-        DVec3::ZERO,
-        DVec3::X,
-        up,
-        v3(0.0, 0.0, 0.0),
-        v3(len, l, 0.004),
-        0.001,
-    );
+    let glass = obox(DVec3::ZERO, DVec3::X, up, v3(0.0, 0.0, 0.0), v3(len, l, 0.004), 0.001);
     let pane = 10.0 * 0.0254;
     let bars = |every: usize| {
         let mut b = PieceMesh::default();
         let n = (len / pane).round() as usize;
         for i in (0..=n).step_by(every) {
             let x = len * i as f64 / n as f64;
-            join(
-                &mut b,
-                &obox(
-                    v3(x, 0.0, 0.0),
-                    DVec3::X,
-                    up,
-                    v3(-0.012, 0.0, -0.03),
-                    v3(0.012, l, 0.006),
-                    0.003,
-                ),
-            );
+            join(&mut b, &obox(v3(x, 0.0, 0.0), DVec3::X, up, v3(-0.012, 0.0, -0.03), v3(0.012, l, 0.006), 0.003));
         }
         b
     };
@@ -364,10 +251,7 @@ fn slope(len: f64, run: f64, rise: f64) -> (PieceMesh, Vec<PieceMesh>) {
 /// Louvre panel `w` wide and `h` high along X from 0, in the plane `z = 0`: frame and slats.
 fn louvre(w: f64, h: f64, level: u32) -> PieceMesh {
     let mut m = soft_box(v3(0.0, 0.0, -0.04), v3(w, 0.06, 0.04), 0.005);
-    join(
-        &mut m,
-        &soft_box(v3(0.0, h - 0.06, -0.04), v3(w, h, 0.04), 0.005),
-    );
+    join(&mut m, &soft_box(v3(0.0, h - 0.06, -0.04), v3(w, h, 0.04), 0.005));
     if level < 2 {
         let n = (h / 0.15).round().max(2.0) as usize;
         for i in 0..n {
@@ -376,10 +260,7 @@ fn louvre(w: f64, h: f64, level: u32) -> PieceMesh {
             join(&mut m, &xf(b, DMat3::from_rotation_x(0.6), v3(0.0, y, 0.0)));
         }
     } else {
-        join(
-            &mut m,
-            &soft_box(v3(0.0, 0.06, -0.02), v3(w, h - 0.06, 0.02), 0.002),
-        );
+        join(&mut m, &soft_box(v3(0.0, 0.06, -0.02), v3(w, h - 0.06, 0.02), 0.002));
     }
     m
 }
@@ -392,12 +273,7 @@ fn sheet(q: [DVec3; 4]) -> PieceMesh {
     for (s, face) in [(1.0, [0u32, 1, 2, 0, 2, 3]), (-1.0, [0, 2, 1, 0, 3, 2])] {
         let b = m.vertices.len() as u32;
         for (i, p) in q.iter().enumerate() {
-            m.vertices.push(PieceVertex {
-                pos: p.as_vec3().to_array(),
-                normal: (n * s).as_vec3().to_array(),
-                uv: [(i % 2) as f32, (i / 2) as f32],
-                edge: 0.0,
-            });
+            m.vertices.push(PieceVertex { pos: p.as_vec3().to_array(), normal: (n * s).as_vec3().to_array(), uv: [(i % 2) as f32, (i / 2) as f32], edge: 0.0 });
         }
         m.indices.extend(face.map(|i| b + i));
     }
@@ -427,58 +303,31 @@ impl Kit {
         let half = mo / 6.0;
         let (glass, bars) = slope(mo, half, g.ridge);
         let near_g = part_one(m, glass, Stuff::Glass);
-        let near_b = part(
-            m,
-            levels(|l| bars[l as usize].clone(), [260.0, 80.0]),
-            Stuff::PaintedWood,
-        );
+        let near_b = part(m, levels(|l| bars[l as usize].clone(), [260.0, 80.0]), Stuff::PaintedWood);
         // the far slope: the near one turned half round
         let (glass, bars) = slope(mo, half, g.ridge);
         let turn = DMat3::from_rotation_y(PI);
         let at = v3(mo, 0.0, 2.0 * half);
         let far_g = part_one(m, xf(glass, turn, at), Stuff::Glass);
-        let far_b = part(
-            m,
-            levels(|l| xf(bars[l as usize].clone(), turn, at), [260.0, 80.0]),
-            Stuff::PaintedWood,
-        );
+        let far_b = part(m, levels(|l| xf(bars[l as usize].clone(), turn, at), [260.0, 80.0]), Stuff::PaintedWood);
         // floor of one module: deal boards 8.7 in wide with a finger's gap
         let mut boards = PieceMesh::default();
         let n = (mo / 0.23).round().max(1.0) as usize;
         let pitch = mo / n as f64;
         for i in 0..n {
             let z = pitch * i as f64;
-            join(
-                &mut boards,
-                &soft_box(
-                    v3(0.003, -0.032, z + 0.005),
-                    v3(mo - 0.003, 0.0, z + pitch - 0.005),
-                    0.003,
-                ),
-            );
+            join(&mut boards, &soft_box(v3(0.003, -0.032, z + 0.005), v3(mo - 0.003, 0.0, z + pitch - 0.005), 0.003));
         }
         let sec = mo / 3.0;
         Self {
             cols: vec![],
             conn: part_one(m, connector(g.conn), Stuff::CastIron),
             girders: vec![],
-            gutter: part(
-                m,
-                levels(|l| gutter(mo, l), [140.0, 40.0]),
-                Stuff::PaintedWood,
-            ),
-            ridge: part_one(
-                m,
-                soft_box(v3(0.0, -0.05, -0.035), v3(mo, 0.03, 0.035), 0.01),
-                Stuff::PaintedWood,
-            ),
+            gutter: part(m, levels(|l| gutter(mo, l), [140.0, 40.0]), Stuff::PaintedWood),
+            ridge: part_one(m, soft_box(v3(0.0, -0.05, -0.035), v3(mo, 0.03, 0.035), 0.01), Stuff::PaintedWood),
             slopes: [(near_g, near_b), (far_g, far_b)],
             floor: part_one(m, boards, Stuff::Timber),
-            louvre: part(
-                m,
-                levels(|l| louvre(sec - 0.1, 3.0 * FT, l), [120.0, 30.0]),
-                Stuff::PaintedWood,
-            ),
+            louvre: part(m, levels(|l| louvre(sec - 0.1, 3.0 * FT, l), [120.0, 30.0]), Stuff::PaintedWood),
             sec,
             lights: vec![],
             plinth: part_one(
@@ -488,14 +337,7 @@ impl Kit {
                     let n = 6;
                     for i in 0..n {
                         let y = 4.0 * FT * i as f64 / n as f64;
-                        join(
-                            &mut b,
-                            &soft_box(
-                                v3(0.0, y + 0.004, -0.03),
-                                v3(sec - 0.1, y + 4.0 * FT / n as f64, 0.0),
-                                0.004,
-                            ),
-                        );
+                        join(&mut b, &soft_box(v3(0.0, y + 0.004, -0.03), v3(sec - 0.1, y + 4.0 * FT / n as f64, 0.0), 0.004));
                     }
                     b
                 },
@@ -519,11 +361,7 @@ impl Kit {
         if let Some(c) = self.girders.iter().find(|c| c.0 == key) {
             return c.1;
         }
-        let stuff = if len > 8.0 {
-            Stuff::WroughtIron
-        } else {
-            Stuff::CastIron
-        };
+        let stuff = if len > 8.0 { Stuff::WroughtIron } else { Stuff::CastIron };
         let p = part(m, levels(|l| trellis(len, deep, l), [220.0, 60.0]), stuff);
         self.girders.push((key, p));
         p
@@ -535,11 +373,7 @@ impl Kit {
             return (c.1, c.2);
         }
         let w = self.sec - 0.1;
-        let gl = part_one(
-            m,
-            soft_box(v3(0.0, 0.0, -0.004), v3(w, h, 0.0), 0.001),
-            Stuff::Glass,
-        );
+        let gl = part_one(m, soft_box(v3(0.0, 0.0, -0.004), v3(w, h, 0.0), 0.001), Stuff::Glass);
         let bars = part(
             m,
             levels(
@@ -549,18 +383,12 @@ impl Kit {
                         let rows = (h / (49.0 * 0.0254)).round().max(1.0) as usize;
                         for r in 1..rows {
                             let y = h * r as f64 / rows as f64;
-                            join(
-                                &mut bm,
-                                &soft_box(v3(0.0, y - 0.012, -0.02), v3(w, y + 0.012, 0.02), 0.003),
-                            );
+                            join(&mut bm, &soft_box(v3(0.0, y - 0.012, -0.02), v3(w, y + 0.012, 0.02), 0.003));
                         }
                         let n = (w / (10.0 * 0.0254)).round() as usize;
                         for k in (1..n).step_by(if l == 0 { 1 } else { 3 }) {
                             let x = w * k as f64 / n as f64;
-                            join(
-                                &mut bm,
-                                &soft_box(v3(x - 0.01, 0.0, -0.02), v3(x + 0.01, h, 0.02), 0.003),
-                            );
+                            join(&mut bm, &soft_box(v3(x - 0.01, 0.0, -0.02), v3(x + 0.01, h, 0.02), 0.003));
                         }
                     }
                     bm
@@ -577,16 +405,7 @@ impl Kit {
         if let Some(c) = self.mullion.iter().find(|c| c.0 == key) {
             return c.1;
         }
-        let p = part_one(
-            m,
-            bar(
-                Rolled::Joist(0.09, 0.12, 0.012),
-                DVec3::ZERO,
-                v3(0.0, h, 0.0),
-                DVec3::Z,
-            ),
-            Stuff::CastIron,
-        );
+        let p = part_one(m, bar(Rolled::Joist(0.09, 0.12, 0.012), DVec3::ZERO, v3(0.0, h, 0.0), DVec3::Z), Stuff::CastIron);
         self.mullion.push((key, p));
         p
     }
@@ -637,59 +456,26 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
     check_size("module", s.module, 4.0, 11.0)?;
     let k = s.module / (24.0 * FT);
     check_size("first tier", s.tiers[0], 21.5 * FT * k, 26.0 * FT * k)?;
-    check_size(
-        "second tier",
-        s.tiers[1],
-        s.tiers[0] + 17.0 * FT * k,
-        s.tiers[0] + 24.0 * FT * k,
-    )?;
-    check_size(
-        "third tier",
-        s.tiers[2],
-        s.tiers[1] + 20.0 * FT * k,
-        s.tiers[1] + 28.0 * FT * k,
-    )?;
-    check_size(
-        "transept",
-        s.transept,
-        s.tiers[2] + 1.2 * s.module,
-        s.tiers[2] + 3.0 * s.module,
-    )?;
+    check_size("second tier", s.tiers[1], s.tiers[0] + 17.0 * FT * k, s.tiers[0] + 24.0 * FT * k)?;
+    check_size("third tier", s.tiers[2], s.tiers[1] + 20.0 * FT * k, s.tiers[1] + 28.0 * FT * k)?;
+    check_size("transept", s.transept, s.tiers[2] + 1.2 * s.module, s.tiers[2] + 3.0 * s.module)?;
     if s.bays < 2 || s.bays > 37 {
-        return Err(ClassicalError::Count {
-            what: "bays on each side of the transept",
-            value: s.bays as u32,
-            min: 2,
-            max: 37,
-        });
+        return Err(ClassicalError::Count { what: "bays on each side of the transept", value: s.bays as u32, min: 2, max: 37 });
     }
     let g = Grid::new(s);
-    let mut m = BuildingModel {
-        bears: true,
-        ..Default::default()
-    };
+    let mut m = BuildingModel { bears: true, ..Default::default() };
     let mut kit = Kit::new(&mut m, &g);
     let mo = g.g;
     let hl = g.half_len;
     // x of the column rows: outside the transept, every module
-    let xs: Vec<f64> = (0..=s.bays)
-        .flat_map(|i| [-(g.tx + mo * i as f64), g.tx + mo * i as f64])
-        .collect();
+    let xs: Vec<f64> = (0..=s.bays).flat_map(|i| [-(g.tx + mo * i as f64), g.tx + mo * i as f64]).collect();
     let mut xs_sorted = xs.clone();
     xs_sorted.sort_by(f64::total_cmp);
-    let proj = if s.projection > 0.0 {
-        (s.projection * 0.5).min(hl)
-    } else {
-        0.0
-    };
+    let proj = if s.projection > 0.0 { (s.projection * 0.5).min(hl) } else { 0.0 };
     let outer = g.lines[g.lines.len() - 1].0;
     let north = outer + mo * 2.0;
     // column lines, signed, with tiers; the projection's line on the north
-    let mut zl: Vec<(f64, usize)> = g
-        .lines
-        .iter()
-        .flat_map(|&(z, t)| [(-z, t), (z, t)])
-        .collect();
+    let mut zl: Vec<(f64, usize)> = g.lines.iter().flat_map(|&(z, t)| [(-z, t), (z, t)]).collect();
     if proj > 0.0 {
         zl.push((-north, 1));
     }
@@ -712,13 +498,7 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
             }
             // a short storey more: on the transept sides up to the springing, over the nave for
             // the roof trusses
-            let extra = if transept_side {
-                Some(g.spring)
-            } else if tiers >= 3 && z.abs() <= g.lines[1].0 + 1e-6 {
-                Some(g.levels[3])
-            } else {
-                None
-            };
+            let extra = if transept_side { Some(g.spring) } else if tiers >= 3 && z.abs() <= g.lines[1].0 + 1e-6 { Some(g.levels[3]) } else { None };
             if let Some(top) = extra {
                 let foot = g.levels[2];
                 if top - g.conn - foot > 0.2 {
@@ -789,11 +569,7 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
     }
 
     // ---- ridge-and-furrow roofs ----
-    let mut roofs: Vec<(f64, f64, f64, [f64; 2])> = g
-        .avenues()
-        .into_iter()
-        .map(|(a, b, ai)| (a, b, g.roof(ai), [-hl, hl]))
-        .collect();
+    let mut roofs: Vec<(f64, f64, f64, [f64; 2])> = g.avenues().into_iter().map(|(a, b, ai)| (a, b, g.roof(ai), [-hl, hl])).collect();
     if proj > 0.0 {
         roofs.push((-north, -outer, g.levels[0], [-proj, proj]));
     }
@@ -801,11 +577,7 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
     for (za, zb, y, ex) in roofs {
         let yg = y + g.over;
         let n = ((zb - za) / sub).round() as usize;
-        let bays: Vec<f64> = xs_sorted
-            .iter()
-            .copied()
-            .filter(|x| *x >= ex[0] - 0.01 && *x <= ex[1] + 0.01)
-            .collect();
+        let bays: Vec<f64> = xs_sorted.iter().copied().filter(|x| *x >= ex[0] - 0.01 && *x <= ex[1] + 0.01).collect();
         for w in bays.windows(2) {
             if w[0] < 0.0 && w[1] > 0.0 {
                 continue;
@@ -818,12 +590,7 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
                     put(&mut m, gl, v3(w[0], yg, z), DMat3::IDENTITY);
                     put(&mut m, bars, v3(w[0], yg, z), DMat3::IDENTITY);
                 }
-                put(
-                    &mut m,
-                    kit.ridge,
-                    v3(w[0], yg + g.ridge, z + sub * 0.5),
-                    DMat3::IDENTITY,
-                );
+                put(&mut m, kit.ridge, v3(w[0], yg + g.ridge, z + sub * 0.5), DMat3::IDENTITY);
                 m.bears = true;
                 put(&mut m, kit.gutter, v3(w[0], yg, z), DMat3::IDENTITY);
             }
@@ -850,26 +617,11 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
                 if i == 1 && (x0 + mo * (a as f64 + 0.5)).abs() < g.tx {
                     continue;
                 }
-                put(
-                    &mut m,
-                    kit.floor,
-                    v3(x0 + mo * a as f64, 0.0, za + mo * b as f64),
-                    DMat3::IDENTITY,
-                );
+                put(&mut m, kit.floor, v3(x0 + mo * a as f64, 0.0, za + mo * b as f64), DMat3::IDENTITY);
             }
         }
     }
-    m.storeys.push(Storey {
-        outline: vec![
-            v2(-hl, -outer),
-            v2(hl, -outer),
-            v2(hl, outer),
-            v2(-hl, outer),
-        ],
-        holes: vec![],
-        elevation: 0.0,
-        height: g.levels[0],
-    });
+    m.storeys.push(Storey { outline: vec![v2(-hl, -outer), v2(hl, -outer), v2(hl, outer), v2(-hl, outer)], holes: vec![], elevation: 0.0, height: g.levels[0] });
     for &(za, zb, ai) in &g.avenues() {
         if ai == 0 || !AVENUES[ai - 1].2 {
             continue;
@@ -890,29 +642,14 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
                 for side in [-1.0, 1.0] {
                     let (a, b) = (side * (g.tx + 0.1), side * (hl - 0.1));
                     let zr = edge + (other - edge).signum() * 0.12;
-                    railing(
-                        &mut m,
-                        v3(a.min(b), y + 0.035, zr),
-                        v3(a.max(b), y + 0.035, zr),
-                        1.05,
-                    );
+                    railing(&mut m, v3(a.min(b), y + 0.035, zr), v3(a.max(b), y + 0.035, zr), 1.05);
                 }
             }
         }
         for side in [-1.0f64, 1.0] {
             let (xa, xb) = (side * g.tx, side * hl);
             let (zlo, zhi) = (-zb.max(za), -zb.min(za));
-            m.storeys.push(Storey {
-                outline: vec![
-                    v2(xa.min(xb), zlo),
-                    v2(xa.max(xb), zlo),
-                    v2(xa.max(xb), zhi),
-                    v2(xa.min(xb), zhi),
-                ],
-                holes: vec![],
-                elevation: y,
-                height: g.levels[1] - y,
-            });
+            m.storeys.push(Storey { outline: vec![v2(xa.min(xb), zlo), v2(xa.max(xb), zlo), v2(xa.max(xb), zhi), v2(xa.min(xb), zhi)], holes: vec![], elevation: y, height: g.levels[1] - y });
         }
     }
 
@@ -924,58 +661,18 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
             if t == 0 && side < 0.0 && proj > 0.0 {
                 // the projection's wall instead, and the main wall beyond it
                 for e in [-1.0, 1.0] {
-                    wall(
-                        &mut m,
-                        &mut kit,
-                        v3(e * g.tx, 0.0, -north),
-                        v3(e * proj, 0.0, -north),
-                        0.0,
-                        g.levels[0] - g.deep,
-                        true,
-                    );
-                    wall(
-                        &mut m,
-                        &mut kit,
-                        v3(e * g.tx, 0.0, -north),
-                        v3(e * g.tx, 0.0, -outer),
-                        0.0,
-                        g.levels[0] - g.deep,
-                        true,
-                    );
+                    wall(&mut m, &mut kit, v3(e * g.tx, 0.0, -north), v3(e * proj, 0.0, -north), 0.0, g.levels[0] - g.deep, true);
+                    wall(&mut m, &mut kit, v3(e * g.tx, 0.0, -north), v3(e * g.tx, 0.0, -outer), 0.0, g.levels[0] - g.deep, true);
                     if proj < hl - 0.01 {
-                        wall(
-                            &mut m,
-                            &mut kit,
-                            v3(e * proj, 0.0, -outer),
-                            v3(e * hl, 0.0, -outer),
-                            0.0,
-                            g.levels[0] - g.deep,
-                            true,
-                        );
+                        wall(&mut m, &mut kit, v3(e * proj, 0.0, -outer), v3(e * hl, 0.0, -outer), 0.0, g.levels[0] - g.deep, true);
                     }
                 }
                 continue;
             }
-            let y0 = if t == 0 {
-                0.0
-            } else {
-                g.tier(t - 1)[2] + g.over + g.ridge
-            };
-            let y1 = if t == 2 {
-                g.levels[3] - g.deep
-            } else {
-                g.tier(t)[2] - g.deep
-            };
+            let y0 = if t == 0 { 0.0 } else { g.tier(t - 1)[2] + g.over + g.ridge };
+            let y1 = if t == 2 { g.levels[3] - g.deep } else { g.tier(t)[2] - g.deep };
             for e in [-1.0, 1.0] {
-                wall(
-                    &mut m,
-                    &mut kit,
-                    v3(e * g.tx, 0.0, zz),
-                    v3(e * hl, 0.0, zz),
-                    y0,
-                    y1,
-                    t == 0,
-                );
+                wall(&mut m, &mut kit, v3(e * g.tx, 0.0, zz), v3(e * hl, 0.0, zz), y0, y1, t == 0);
             }
         }
         // ends: each avenue closes with a wall of its own height, tier by tier
@@ -985,57 +682,21 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
             for tt in 0..tiers {
                 let [foot, _, top] = g.tier(tt);
                 let y0 = if tt == 0 { 0.0 } else { foot };
-                let y1 = if tt == 2 {
-                    g.levels[3] - g.deep
-                } else {
-                    top - g.deep
-                };
-                wall(
-                    &mut m,
-                    &mut kit,
-                    v3(x, 0.0, za),
-                    v3(x, 0.0, zb),
-                    y0 + if tt == 0 { 0.0 } else { 0.05 },
-                    y1,
-                    tt == 0,
-                );
+                let y1 = if tt == 2 { g.levels[3] - g.deep } else { top - g.deep };
+                wall(&mut m, &mut kit, v3(x, 0.0, za), v3(x, 0.0, zb), y0 + if tt == 0 { 0.0 } else { 0.05 }, y1, tt == 0);
             }
         }
         if proj > 0.0 && (proj - hl).abs() < 0.01 {
-            wall(
-                &mut m,
-                &mut kit,
-                v3(x, 0.0, -north),
-                v3(x, 0.0, -outer),
-                0.0,
-                g.levels[0] - g.deep,
-                true,
-            );
+            wall(&mut m, &mut kit, v3(x, 0.0, -north), v3(x, 0.0, -outer), 0.0, g.levels[0] - g.deep, true);
         }
         // clerestory of the transept over each avenue's roof
         let xt = side * g.tx;
         for &(za, zb, ai) in &g.avenues() {
             let y0 = g.roof(ai) + g.over + g.ridge;
-            wall(
-                &mut m,
-                &mut kit,
-                v3(xt, 0.0, za),
-                v3(xt, 0.0, zb),
-                y0,
-                g.spring - g.deep,
-                false,
-            );
+            wall(&mut m, &mut kit, v3(xt, 0.0, za), v3(xt, 0.0, zb), y0, g.spring - g.deep, false);
         }
         // the transept's end, under the fan
-        wall(
-            &mut m,
-            &mut kit,
-            v3(-g.tx, 0.0, side * outer),
-            v3(g.tx, 0.0, side * outer),
-            0.0,
-            g.spring - g.deep,
-            true,
-        );
+        wall(&mut m, &mut kit, v3(-g.tx, 0.0, side * outer), v3(g.tx, 0.0, side * outer), 0.0, g.spring - g.deep, true);
     }
     // girders along the transept sides at the springing, and across its ends
     m.tint = RED;
@@ -1052,20 +713,10 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
         }
         for tt in 0..3 {
             let gp = kit.girder(&mut m, 2.0 * g.tx - 2.0 * cw, g.deep);
-            put(
-                &mut m,
-                gp,
-                v3(-g.tx + cw, g.tier(tt)[2], side * outer),
-                DMat3::IDENTITY,
-            );
+            put(&mut m, gp, v3(-g.tx + cw, g.tier(tt)[2], side * outer), DMat3::IDENTITY);
         }
         let gp = kit.girder(&mut m, 2.0 * g.tx - 2.0 * cw, g.deep);
-        put(
-            &mut m,
-            gp,
-            v3(-g.tx + cw, g.spring, side * outer),
-            DMat3::IDENTITY,
-        );
+        put(&mut m, gp, v3(-g.tx + cw, g.spring, side * outer), DMat3::IDENTITY);
     }
 
     // ---- the transept vault: timber ribs, ridge-and-furrow glass over the curve, fan ends ----
@@ -1078,16 +729,8 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
     let rib_main = part_one(
         &mut m,
         {
-            let path: Vec<DVec3> = (0..=segs * 2)
-                .map(|i| arc(i as f64 / (segs * 2) as f64, r).extend(0.0))
-                .collect();
-            let p = [
-                v2(-0.1, -0.5),
-                v2(0.1, -0.5),
-                v2(0.1, 0.0),
-                v2(-0.1, 0.0),
-                v2(-0.1, -0.5),
-            ];
+            let path: Vec<DVec3> = (0..=segs * 2).map(|i| arc(i as f64 / (segs * 2) as f64, r).extend(0.0)).collect();
+            let p = [v2(-0.1, -0.5), v2(0.1, -0.5), v2(0.1, 0.0), v2(-0.1, 0.0), v2(-0.1, -0.5)];
             sweep(&p, &path, DVec3::Z, false)
         },
         Stuff::PaintedWood,
@@ -1095,16 +738,8 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
     let rib_minor = part_one(
         &mut m,
         {
-            let path: Vec<DVec3> = (0..=segs * 2)
-                .map(|i| arc(i as f64 / (segs * 2) as f64, r).extend(0.0))
-                .collect();
-            let p = [
-                v2(-0.06, -0.28),
-                v2(0.06, -0.28),
-                v2(0.06, 0.0),
-                v2(-0.06, 0.0),
-                v2(-0.06, -0.28),
-            ];
+            let path: Vec<DVec3> = (0..=segs * 2).map(|i| arc(i as f64 / (segs * 2) as f64, r).extend(0.0)).collect();
+            let p = [v2(-0.06, -0.28), v2(0.06, -0.28), v2(0.06, 0.0), v2(-0.06, 0.0), v2(-0.06, -0.28)];
             sweep(&p, &path, DVec3::Z, false)
         },
         Stuff::PaintedWood,
@@ -1115,34 +750,15 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
     let strip_glass = |half: f64, sign: f64| {
         let mut mesh = PieceMesh::default();
         for i in 0..segs * 2 {
-            let (t0, t1) = (
-                i as f64 / (segs * 2) as f64,
-                (i + 1) as f64 / (segs * 2) as f64,
-            );
+            let (t0, t1) = (i as f64 / (segs * 2) as f64, (i + 1) as f64 / (segs * 2) as f64);
             let (a, b) = (arc(t0, r), arc(t1, r));
             let (ar, br) = (arc(t0, r + ridge_lift), arc(t1, r + ridge_lift));
-            let q = [
-                a.extend(0.0),
-                b.extend(0.0),
-                br.extend(sign * half),
-                ar.extend(sign * half),
-            ];
+            let q = [a.extend(0.0), b.extend(0.0), br.extend(sign * half), ar.extend(sign * half)];
             join(&mut mesh, &sheet(q));
         }
         mesh
     };
-    let sg = [
-        part_one(&mut m, strip_glass(strip * 0.5, 1.0), Stuff::Glass),
-        part_one(
-            &mut m,
-            xf(
-                strip_glass(strip * 0.5, 1.0),
-                DMat3::from_rotation_y(PI),
-                v3(0.0, 0.0, strip),
-            ),
-            Stuff::Glass,
-        ),
-    ];
+    let sg = [part_one(&mut m, strip_glass(strip * 0.5, 1.0), Stuff::Glass), part_one(&mut m, xf(strip_glass(strip * 0.5, 1.0), DMat3::from_rotation_y(PI), v3(0.0, 0.0, strip)), Stuff::Glass)];
     let sbars = part(
         &mut m,
         levels(
@@ -1152,14 +768,7 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
                 for i in 0..=n {
                     let t = i as f64 / n as f64;
                     let (a, ar) = (arc(t, r), arc(t, r + ridge_lift));
-                    join(
-                        &mut mesh,
-                        &tube(
-                            &[a.extend(0.0), ar.extend(strip * 0.5), a.extend(strip)],
-                            0.012,
-                            3,
-                        ),
-                    );
+                    join(&mut mesh, &tube(&[a.extend(0.0), ar.extend(strip * 0.5), a.extend(strip)], 0.012, 3));
                 }
                 mesh
             },
@@ -1170,9 +779,7 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
     let rridge = part_one(
         &mut m,
         {
-            let path: Vec<DVec3> = (0..=segs * 2)
-                .map(|i| arc(i as f64 / (segs * 2) as f64, r + ridge_lift).extend(0.0))
-                .collect();
+            let path: Vec<DVec3> = (0..=segs * 2).map(|i| arc(i as f64 / (segs * 2) as f64, r + ridge_lift).extend(0.0)).collect();
             tube(&path, 0.04, 5)
         },
         Stuff::PaintedWood,
@@ -1192,49 +799,25 @@ pub fn crystal_palace(s: &CrystalPalaceSpec) -> Result<BuildingModel, ClassicalE
             put(&mut m, p, v3(0.0, g.spring, z), DMat3::IDENTITY);
         }
         put(&mut m, sbars, v3(0.0, g.spring, z), DMat3::IDENTITY);
-        put(
-            &mut m,
-            rridge,
-            v3(0.0, g.spring, z + strip * 0.5),
-            DMat3::IDENTITY,
-        );
+        put(&mut m, rridge, v3(0.0, g.spring, z + strip * 0.5), DMat3::IDENTITY);
     }
     // fan screens closing both ends
     let line: Vec<DVec2> = (0..=24).map(|i| arc(i as f64 / 24.0, r - 0.3)).collect();
     m.bears = false;
     m.tint = CREAM;
     for side in [-1.0, 1.0] {
-        end_screen(
-            &mut m,
-            &line,
-            v3(0.0, g.spring, side * (outer - 0.1)),
-            DMat3::IDENTITY,
-            16,
-        );
+        end_screen(&mut m, &line, v3(0.0, g.spring, side * (outer - 0.1)), DMat3::IDENTITY, 16);
     }
 
     // ---- Osler's crystal fountain at the crossing, 27 ft high ----
     let fh = 27.0 * FT * k;
-    let basin = [
-        v2(0.0, 0.0),
-        v2(2.6, 0.0),
-        v2(2.7, 0.45),
-        v2(2.55, 0.5),
-        v2(2.45, 0.12),
-        v2(0.0, 0.12),
-    ];
+    let basin = [v2(0.0, 0.0), v2(2.6, 0.0), v2(2.7, 0.45), v2(2.55, 0.5), v2(2.45, 0.12), v2(0.0, 0.12)];
     let bid = m.shape(lathe(&basin, DVec3::ZERO, 32), Stuff::Glass);
     m.stand(bid, DVec3::ZERO, 0.0);
     let mut prof = vec![v2(0.0, 0.1), v2(0.35, 0.1), v2(0.2, fh * 0.12)];
     for (i, (r0, y)) in [(1.6, 0.22), (1.05, 0.48), (0.62, 0.7)].iter().enumerate() {
         let yy = fh * y;
-        prof.extend([
-            v2(0.14 + 0.03 * i as f64, yy - 0.2),
-            v2(*r0, yy - 0.05),
-            v2(r0 + 0.05, yy),
-            v2(0.14, yy + 0.15),
-            v2(0.12, yy + fh * 0.1),
-        ]);
+        prof.extend([v2(0.14 + 0.03 * i as f64, yy - 0.2), v2(*r0, yy - 0.05), v2(r0 + 0.05, yy), v2(0.14, yy + 0.15), v2(0.12, yy + fh * 0.1)]);
     }
     prof.extend([v2(0.08, fh * 0.95), v2(0.0, fh)]);
     let fid = m.shape(lathe(&prof, DVec3::ZERO, 24), Stuff::Glass);
@@ -1255,30 +838,14 @@ mod tests {
         let (lo, hi) = m.bounds().unwrap();
         // Berlyn and Fowler (1851): transept 108 ft high, nave 66 ft, 408 ft plus the 48 ft
         // projection across, a 24 ft grid
-        assert!(
-            (hi.y - 108.0 * FT).abs() < 108.0 * FT * 0.02,
-            "transept {}",
-            hi.y / FT
-        );
-        assert!(
-            (hi.z - lo.z - 456.0 * FT).abs() < 456.0 * FT * 0.02,
-            "width {}",
-            (hi.z - lo.z) / FT
-        );
+        assert!((hi.y - 108.0 * FT).abs() < 108.0 * FT * 0.02, "transept {}", hi.y / FT);
+        assert!((hi.z - lo.z - 456.0 * FT).abs() < 456.0 * FT * 0.02, "width {}", (hi.z - lo.z) / FT);
         let len = hi.x - lo.x;
-        assert!(
-            (len - 21.0 * 24.0 * FT).abs() < 21.0 * 24.0 * FT * 0.02,
-            "length {}",
-            len / FT
-        );
+        assert!((len - 21.0 * 24.0 * FT).abs() < 21.0 * 24.0 * FT * 0.02, "length {}", len / FT);
         let g = Grid::new(&s);
         for (t, h) in [(0, 23.0), (1, 43.0)] {
             let top = g.tier(t)[2] + g.over + g.ridge;
-            assert!(
-                (top - h * FT).abs() < h * FT * 0.02,
-                "tier {t}: {}",
-                top / FT
-            );
+            assert!((top - h * FT).abs() < h * FT * 0.02, "tier {t}: {}", top / FT);
         }
         assert!((g.levels[3] + g.over + g.ridge - 66.0 * FT).abs() < 66.0 * FT * 0.02);
         assert!((g.lines[g.lines.len() - 1].0 * 2.0 - 408.0 * FT).abs() < 0.01);
@@ -1289,25 +856,13 @@ mod tests {
     fn crystal_palace_other_sizes_build_and_repeat() {
         for f in [0.6, 1.4] {
             let d = CrystalPalaceSpec::default();
-            let s = CrystalPalaceSpec {
-                module: d.module * f,
-                tiers: d.tiers.map(|t| t * f),
-                transept: d.transept * f,
-                projection: d.projection * f,
-                bays: 4,
-            };
+            let s = CrystalPalaceSpec { module: d.module * f, tiers: d.tiers.map(|t| t * f), transept: d.transept * f, projection: d.projection * f, bays: 4 };
             crystal_palace(&s).unwrap();
         }
         let a = crystal_palace(&CrystalPalaceSpec::default()).unwrap();
         let b = crystal_palace(&CrystalPalaceSpec::default()).unwrap();
         assert_eq!(a, b);
         // the whole building is too many pieces
-        assert!(
-            crystal_palace(&CrystalPalaceSpec {
-                bays: 38,
-                ..Default::default()
-            })
-            .is_err()
-        );
+        assert!(crystal_palace(&CrystalPalaceSpec { bays: 38, ..Default::default() }).is_err());
     }
 }

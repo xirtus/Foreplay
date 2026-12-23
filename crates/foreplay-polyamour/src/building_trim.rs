@@ -257,11 +257,7 @@ pub fn stone_paths(path: &[DVec3], length: f64, joint: f64) -> Vec<Vec<DVec3>> {
         let (a, b) = (path[w], path[w + 1]);
         let (len, d) = (a.distance(b), (b - a).normalize_or_zero());
         let turned = |arm: bool| {
-            if arm {
-                (length * 0.5).min(len / 3.0)
-            } else {
-                0.0
-            }
+            if arm { (length * 0.5).min(len / 3.0) } else { 0.0 }
         };
         let (from, to) = (turned(w > 0), len - turned(w + 1 < legs));
         if let Some(start) = corner.take() {
@@ -320,9 +316,7 @@ pub fn cut_to_cells(m: &PieceMesh, cell: DVec3) -> Vec<PieceMesh> {
 /// Splits a convex polygon at every multiple of `cell` above `low` along one axis.
 fn cut_across(poly: Vec<PieceVertex>, ax: usize, low: f64, cell: f64) -> Vec<Vec<PieceVertex>> {
     let at = |v: &PieceVertex| f64::from(v.pos[ax]);
-    let (lo, hi) = poly.iter().fold((f64::MAX, f64::MIN), |(a, b), v| {
-        (a.min(at(v)), b.max(at(v)))
-    });
+    let (lo, hi) = poly.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(at(v)), b.max(at(v))));
     let (from, to) = ((lo - low + 1e-6) / cell, (hi - low - 1e-6) / cell);
     let mut rest = poly;
     let mut out = Vec::new();
@@ -489,8 +483,7 @@ pub fn plate(p: &[DVec2], z0: f64, z1: f64, bevel: f64) -> PieceMesh {
     }
     let back = ring(&mut m, p, z0, -DVec2::Y);
     for t in triangulate_region(&[p.to_vec()]) {
-        m.indices
-            .extend([t[0], t[2], t[1]].map(|i| back[i as usize]));
+        m.indices.extend([t[0], t[2], t[1]].map(|i| back[i as usize]));
     }
     m
 }
@@ -1018,11 +1011,7 @@ mod tests {
     fn closed(m: &PieceMesh) -> bool {
         let mut edges = std::collections::HashMap::<_, i32>::new();
         for t in m.indices.chunks_exact(3) {
-            let k = [0, 1, 2].map(|i| {
-                m.vertices[t[i] as usize]
-                    .pos
-                    .map(|v| (v * 5000.0).round() as i64)
-            });
+            let k = [0, 1, 2].map(|i| m.vertices[t[i] as usize].pos.map(|v| (v * 5000.0).round() as i64));
             for (a, b) in [(k[0], k[1]), (k[1], k[2]), (k[2], k[0])] {
                 if a < b {
                     *edges.entry((a, b)).or_default() += 1;
@@ -1052,16 +1041,8 @@ mod tests {
         for (part, m) in &panel_door(1.25, 3.0, OpeningHead::Round, 2.1, -0.1) {
             assert!(volume(m) > 0.0, "{part:?}");
         }
-        let nose = [
-            DVec2::ZERO,
-            DVec2::new(0.1, 0.0),
-            DVec2::new(0.1, 0.1),
-            DVec2::new(0.0, 0.1),
-        ];
-        for path in [
-            &[DVec3::ZERO, DVec3::X][..],
-            &[DVec3::ZERO, DVec3::X, DVec3::new(1.0, 0.0, -1.0)],
-        ] {
+        let nose = [DVec2::ZERO, DVec2::new(0.1, 0.0), DVec2::new(0.1, 0.1), DVec2::new(0.0, 0.1)];
+        for path in [&[DVec3::ZERO, DVec3::X][..], &[DVec3::ZERO, DVec3::X, DVec3::new(1.0, 0.0, -1.0)]] {
             assert!(closed(&sweep(&nose, path, DVec3::Y, false)));
         }
         let glass = &sash_window(1.0, 2.0, OpeningHead::Flat, [1, 1], 0.0)[1].1;

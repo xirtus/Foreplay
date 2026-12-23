@@ -15,13 +15,7 @@ use foreplay_polyamour::city_paris::{RowSpec, haussmann_row};
 use std::collections::HashMap;
 
 /// `level` is the detail level, triangles smaller than `least` m² are left out, `mark` gives the fourth number of a vertex.
-fn bake(
-    m: &BuildingModel,
-    level: usize,
-    least: f32,
-    mark: impl Fn(usize, Stuff) -> u16,
-    file: &mut Vec<u8>,
-) {
+fn bake(m: &BuildingModel, level: usize, least: f32, mark: impl Fn(usize, Stuff) -> u16, file: &mut Vec<u8>) {
     let (mut all, mut corners) = (Vec::new(), Vec::new());
     for (i, p) in m.pieces.iter().enumerate() {
         let shape = &m.shapes[p.shape as usize];
@@ -54,32 +48,16 @@ fn bake(
     let before = file.len();
     file.extend((all.len() as u32).to_le_bytes());
     file.extend((indices.len() as u32).to_le_bytes());
-    file.extend(
-        low.to_array()
-            .iter()
-            .chain(&size.to_array())
-            .flat_map(|f| f.to_le_bytes()),
-    );
+    file.extend(low.to_array().iter().chain(&size.to_array()).flat_map(|f| f.to_le_bytes()));
     file.extend(all.iter().flatten().flat_map(|v| v.to_le_bytes()));
     file.extend(indices.iter().flat_map(|i| i.to_le_bytes()));
-    println!(
-        "{} vertices, {} triangles, {} bytes, from {low} over {size}",
-        all.len(),
-        indices.len() / 3,
-        file.len() - before
-    );
+    println!("{} vertices, {} triangles, {} bytes, from {low} over {size}", all.len(), indices.len() / 3, file.len() - before);
 }
 
 fn main() {
     let out = std::env::args().nth(1).expect("OUT.bin");
     let mut file = Vec::new();
-    bake(
-        &eiffel_tower(&EiffelSpec::default()).expect("the tower as it stands"),
-        1,
-        5e-7,
-        |i, _| i as u16,
-        &mut file,
-    );
+    bake(&eiffel_tower(&EiffelSpec::default()).expect("the tower as it stands"), 1, 5e-7, |i, _| i as u16, &mut file);
     let kind = |stuff| match stuff {
         Stuff::Zinc | Stuff::Slate | Stuff::Lead => 1,
         Stuff::Glass | Stuff::Dark => 2,
@@ -88,15 +66,7 @@ fn main() {
         _ => 0,
     };
     // seen from a hundred metres and more: bevels, bars and brackets are thinner than a pixel
-    let least = std::env::args()
-        .nth(2)
-        .map_or(0.1, |a| a.parse().expect("m²"));
-    bake(
-        &haussmann_row(&RowSpec::default()).expect("a row of houses"),
-        2,
-        least,
-        |i, stuff| (i % 8192) as u16 * 8 + kind(stuff),
-        &mut file,
-    );
+    let least = std::env::args().nth(2).map_or(0.1, |a| a.parse().expect("m²"));
+    bake(&haussmann_row(&RowSpec::default()).expect("a row of houses"), 2, least, |i, stuff| (i % 8192) as u16 * 8 + kind(stuff), &mut file);
     std::fs::write(out, file).expect("OUT.bin");
 }

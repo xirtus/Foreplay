@@ -36,13 +36,8 @@ fn noise(p: DVec3, seed: u32) -> f64 {
     let mut sum = 0.0;
     for i in 0..8 {
         let o = [i & 1, i >> 1 & 1, i >> 2 & 1];
-        let w = (0..3)
-            .map(|k| if o[k] == 1 { f[k] } else { 1.0 - f[k] })
-            .product::<f64>();
-        sum += w * hash(
-            [c[0] + o[0] as i64, c[1] + o[1] as i64, c[2] + o[2] as i64],
-            seed,
-        );
+        let w = (0..3).map(|k| if o[k] == 1 { f[k] } else { 1.0 - f[k] }).product::<f64>();
+        sum += w * hash([c[0] + o[0] as i64, c[1] + o[1] as i64, c[2] + o[2] as i64], seed);
     }
     sum
 }
@@ -66,19 +61,13 @@ impl Skin {
             .iter()
             .map(|v| {
                 let q = DVec3::from(v.pos.map(f64::from));
-                *ids.entry((q * 1e5).round().to_array().map(|x| x as i64))
-                    .or_insert_with(|| {
-                        p.push(q * scale);
-                        p.len() as u32 - 1
-                    })
+                *ids.entry((q * 1e5).round().to_array().map(|x| x as i64)).or_insert_with(|| {
+                    p.push(q * scale);
+                    p.len() as u32 - 1
+                })
             })
             .collect();
-        let t = m
-            .indices
-            .chunks_exact(3)
-            .map(|t| [at[t[0] as usize], at[t[1] as usize], at[t[2] as usize]])
-            .filter(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2])
-            .collect();
+        let t = m.indices.chunks_exact(3).map(|t| [at[t[0] as usize], at[t[1] as usize], at[t[2] as usize]]).filter(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]).collect();
         Self { p, t }
     }
 
@@ -91,13 +80,7 @@ impl Skin {
             for t in &self.t {
                 let e = [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
                 let len = e.map(|(a, b)| self.p[a as usize].distance_squared(self.p[b as usize]));
-                let k = if len[0] >= len[1] && len[0] >= len[2] {
-                    0
-                } else if len[1] >= len[2] {
-                    1
-                } else {
-                    2
-                };
+                let k = if len[0] >= len[1] && len[0] >= len[2] { 0 } else if len[1] >= len[2] { 1 } else { 2 };
                 let (a, b) = (e[k].0.min(e[k].1), e[k].0.max(e[k].1));
                 if long(self.p[a as usize], self.p[b as usize]) {
                     mid.entry((a, b)).or_insert(u32::MAX);
@@ -109,25 +92,18 @@ impl Skin {
             let mut keys: Vec<_> = mid.keys().copied().collect();
             keys.sort_unstable();
             for k in keys {
-                self.p
-                    .push((self.p[k.0 as usize] + self.p[k.1 as usize]) * 0.5);
+                self.p.push((self.p[k.0 as usize] + self.p[k.1 as usize]) * 0.5);
                 mid.insert(k, self.p.len() as u32 - 1);
             }
             let old = std::mem::take(&mut self.t);
             for t in old {
-                let m = [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]
-                    .map(|(a, b)| mid.get(&(a.min(b), a.max(b))).copied());
+                let m = [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])].map(|(a, b)| mid.get(&(a.min(b), a.max(b))).copied());
                 match m {
                     [None, None, None] => self.t.push(t),
-                    [Some(a), Some(b), Some(c)] => {
-                        self.t
-                            .extend([[t[0], a, c], [a, t[1], b], [c, b, t[2]], [a, b, c]])
-                    }
+                    [Some(a), Some(b), Some(c)] => self.t.extend([[t[0], a, c], [a, t[1], b], [c, b, t[2]], [a, b, c]]),
                     _ => {
                         // turn it so that the first edge is split and the last is not
-                        let r = (0..3)
-                            .find(|&r| m[r].is_some() && m[(r + 2) % 3].is_none())
-                            .unwrap_or(0);
+                        let r = (0..3).find(|&r| m[r].is_some() && m[(r + 2) % 3].is_none()).unwrap_or(0);
                         let v = [t[r], t[(r + 1) % 3], t[(r + 2) % 3]];
                         let a = m[r].unwrap_or(v[1]);
                         match m[(r + 1) % 3] {
@@ -142,14 +118,7 @@ impl Skin {
 
     /// Shaded mesh: smooth where faces meet at less than about 40 degrees.
     fn mesh(&self, edge: &dyn Fn(usize) -> f64) -> PieceMesh {
-        let n: Vec<DVec3> = self
-            .t
-            .iter()
-            .map(|t| {
-                (self.p[t[1] as usize] - self.p[t[0] as usize])
-                    .cross(self.p[t[2] as usize] - self.p[t[0] as usize])
-            })
-            .collect();
+        let n: Vec<DVec3> = self.t.iter().map(|t| (self.p[t[1] as usize] - self.p[t[0] as usize]).cross(self.p[t[2] as usize] - self.p[t[0] as usize])).collect();
         let mut round: Vec<Vec<u32>> = vec![Vec::new(); self.p.len()];
         for (i, t) in self.t.iter().enumerate() {
             for v in t {
@@ -164,24 +133,13 @@ impl Skin {
                 continue;
             }
             for &v in t {
-                let sum: DVec3 = round[v as usize]
-                    .iter()
-                    .map(|&k| n[k as usize])
-                    .filter(|k| k.normalize_or_zero().dot(own) > 0.76)
-                    .sum();
+                let sum: DVec3 = round[v as usize].iter().map(|&k| n[k as usize]).filter(|k| k.normalize_or_zero().dot(own) > 0.76).sum();
                 let s = sum.normalize_or(own);
-                let id = *made
-                    .entry((v, (s * 200.0).round().as_ivec3().to_array()))
-                    .or_insert_with(|| {
-                        let p = self.p[v as usize];
-                        m.vertices.push(PieceVertex {
-                            pos: p.as_vec3().to_array(),
-                            normal: s.as_vec3().to_array(),
-                            uv: [p.x as f32, p.y as f32],
-                            edge: 7.0 + edge(v as usize).clamp(0.0, 0.89) as f32,
-                        });
-                        m.vertices.len() as u32 - 1
-                    });
+                let id = *made.entry((v, (s * 200.0).round().as_ivec3().to_array())).or_insert_with(|| {
+                    let p = self.p[v as usize];
+                    m.vertices.push(PieceVertex { pos: p.as_vec3().to_array(), normal: s.as_vec3().to_array(), uv: [p.x as f32, p.y as f32], edge: 7.0 + edge(v as usize).clamp(0.0, 0.89) as f32 });
+                    m.vertices.len() as u32 - 1
+                });
                 m.indices.push(id);
             }
         }
@@ -189,9 +147,7 @@ impl Skin {
     }
 
     fn bounds(&self) -> (DVec3, DVec3) {
-        self.p
-            .iter()
-            .fold((DVec3::MAX, DVec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)))
+        self.p.iter().fold((DVec3::MAX, DVec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)))
     }
 }
 
@@ -207,29 +163,13 @@ pub fn melted(m: &PieceMesh, scale: DVec3, heat: f64, seed: u32, fine: f64) -> P
     let (lo, hi) = s.bounds();
     let size = hi - lo;
     let (mid, long) = ((lo + hi) * 0.5, size.max_element());
-    let ax = if size.x >= long {
-        0
-    } else if size.y >= long {
-        1
-    } else {
-        2
-    };
+    let ax = if size.x >= long { 0 } else if size.y >= long { 1 } else { 2 };
     let (b1, b2) = ((ax + 1) % 3, (ax + 2) % 3);
     let wide = size[b1].max(size[b2]).max(0.02);
     let step = fine.max(long / 90.0);
     let most = if fine > 2.0 { 160 } else { 5000 };
     let hot = step * 0.5;
-    s.split(
-        &|a, b| {
-            a.distance(b)
-                > if (hi[ax] - a[ax].max(b[ax])) < wide * 2.5 {
-                    hot
-                } else {
-                    step
-                }
-        },
-        most,
-    );
+    s.split(&|a, b| a.distance(b) > if (hi[ax] - a[ax].max(b[ax])) < wide * 2.5 { hot } else { step }, most);
     let r = |k: i64| hash([k, 7, 1], seed);
     // the hot end is eaten back unevenly, each strip to its own length
     let melt = ((heat - 0.25) / 0.75).clamp(0.0, 1.0);
@@ -244,8 +184,7 @@ pub fn melted(m: &PieceMesh, scale: DVec3, heat: f64, seed: u32, fine: f64) -> P
     for p in &mut s.p {
         let q = *p - mid;
         let (u, v, w) = (q[ax], q[b1], q[b2]);
-        let end = long * 0.5
-            - back * (0.25 + 1.5 * rough(DVec3::new(v, w, 3.7) * (3.2 / wide.max(0.08)), seed));
+        let end = long * 0.5 - back * (0.25 + 1.5 * rough(DVec3::new(v, w, 3.7) * (3.2 / wide.max(0.08)), seed));
         let over = (u - end).max(0.0);
         let to_end = ((end - u) / (wide * 1.6 + 0.2)).clamp(0.0, 1.0);
         let x = u.min(end) + over * 0.08;
@@ -258,24 +197,16 @@ pub fn melted(m: &PieceMesh, scale: DVec3, heat: f64, seed: u32, fine: f64) -> P
         let (mut a, mut b) = (v * thin + n(10, 5.0) * rag, w * thin + n(20, 5.0) * rag);
         // flanges curl
         let curl = heat * 0.35 * n(30, 1.1);
-        (a, b) = (
-            a - curl * b * (b / wide).abs(),
-            b + curl * a * (a / wide).abs(),
-        );
+        (a, b) = (a - curl * b * (b / wide).abs(), b + curl * a * (a / wide).abs());
         let (ts, tc) = (twist * f + 0.5 * melt * soft).sin_cos();
         (a, b) = (a * tc - b * ts, a * ts + b * tc);
-        let off =
-            slump * 4.0 * f * (1.0 - f) + (f - kink).max(0.0) * long * bend + soft * wide * 0.55;
+        let off = slump * 4.0 * f * (1.0 - f) + (f - kink).max(0.0) * long * bend + soft * wide * 0.55;
         let mut o = DVec3::ZERO;
         o[ax] = x - bend.abs() * (f - kink).max(0.0) * long * 0.25 + n(40, 5.0) * rag;
         o[b1] = a + off * cs + side * f;
         o[b2] = b + off * sn;
         // holes: thickest near the hot end; both faces of a sheet lie close enough to agree
-        let hole = noise(
-            DVec3::new(x, v, w) * (1.15 / wide.max(0.12)) + DVec3::splat(9.0),
-            seed + 50,
-        ) * 0.7
-            + 0.3 * noise(DVec3::new(x, v, w) * (3.4 / wide.max(0.12)), seed + 51);
+        let hole = noise(DVec3::new(x, v, w) * (1.15 / wide.max(0.12)) + DVec3::splat(9.0), seed + 50) * 0.7 + 0.3 * noise(DVec3::new(x, v, w) * (3.4 / wide.max(0.12)), seed + 51);
         gone.push(hole + 0.36 * melt * (1.0 - to_end) + 0.06 * melt > 0.80 && over <= 0.0);
         near.push((1.0 - to_end) * (0.35 + 0.65 * melt));
         *p = mid + o;
@@ -284,12 +215,7 @@ pub fn melted(m: &PieceMesh, scale: DVec3, heat: f64, seed: u32, fine: f64) -> P
     let mut out = s.mesh(&|v| near[v]);
     // drops that ran down and set, along the hot end
     if melt > 0.15 && fine < 0.5 {
-        let tip: Vec<DVec3> =
-            s.p.iter()
-                .zip(&near)
-                .filter(|(p, n)| **n > 0.3 && p[ax] - mid[ax] > long * 0.5 - back * 1.9 - 0.05)
-                .map(|(p, _)| *p)
-                .collect();
+        let tip: Vec<DVec3> = s.p.iter().zip(&near).filter(|(p, n)| **n > 0.3 && p[ax] - mid[ax] > long * 0.5 - back * 1.9 - 0.05).map(|(p, _)| *p).collect();
         for k in 0..(2.0 + 7.0 * melt * (wide / 0.35).min(1.5)) as i64 {
             if tip.is_empty() {
                 break;
@@ -303,20 +229,10 @@ pub fn melted(m: &PieceMesh, scale: DVec3, heat: f64, seed: u32, fine: f64) -> P
             let way = way.normalize();
             let w = 0.010 + 0.016 * r(200 + k);
             for (a, b, rad) in [(-0.15, 0.55, w * 1.35), (0.45, 1.0, w * 0.7)] {
-                join(
-                    &mut out,
-                    &hot_tube(at + way * len * a, at + way * len * b, rad),
-                );
+                join(&mut out, &hot_tube(at + way * len * a, at + way * len * b, rad));
             }
             // the bead at its tip
-            join(
-                &mut out,
-                &hot_tube(
-                    at + way * len * 0.97,
-                    at + way * (len * 0.97 + w * 1.5),
-                    w * 1.25,
-                ),
-            );
+            join(&mut out, &hot_tube(at + way * len * 0.97, at + way * (len * 0.97 + w * 1.5), w * 1.25));
         }
     }
     out
@@ -333,14 +249,7 @@ fn hot_tube(a: DVec3, b: DVec3, r: f64) -> PieceMesh {
 /// A block of concrete, stone or brickwork, `scale` times `m`, after the fall: corners sheared
 /// off, edges chipped, faces spalled. The second list is its reinforcement, for concrete.
 #[must_use]
-pub fn broken(
-    m: &PieceMesh,
-    scale: DVec3,
-    harm: f64,
-    seed: u32,
-    fine: f64,
-    bars: bool,
-) -> (PieceMesh, PieceMesh) {
+pub fn broken(m: &PieceMesh, scale: DVec3, harm: f64, seed: u32, fine: f64, bars: bool) -> (PieceMesh, PieceMesh) {
     let mut s = Skin::of(m, scale);
     let mut steel = PieceMesh::default();
     if s.t.is_empty() {
@@ -362,10 +271,7 @@ pub fn broken(
         }
         let n = n.normalize_or(DVec3::X);
         let reach = half.dot(n.abs());
-        cuts.push((
-            n,
-            reach * (1.0 - harm * (if k == 0 { 0.2 } else { 0.10 } + 0.42 * r(50 + k))),
-        ));
+        cuts.push((n, reach * (1.0 - harm * (if k == 0 { 0.2 } else { 0.10 } + 0.42 * r(50 + k)))));
     }
     let deep: Vec<f64> = s
         .p
@@ -374,11 +280,7 @@ pub fn broken(
             let q0 = *p - mid;
             let mut q = q0;
             for (n, d) in &cuts {
-                let ragged = d
-                    - (rough(q0 * (0.9 / thin.max(0.1)).min(6.0), seed + 7) - 0.3)
-                        * thin.min(0.35)
-                        * 0.9
-                        * harm;
+                let ragged = d - (rough(q0 * (0.9 / thin.max(0.1)).min(6.0), seed + 7) - 0.3) * thin.min(0.35) * 0.9 * harm;
                 let over = q.dot(*n) - ragged;
                 if over > 0.0 {
                     q -= *n * over;
@@ -389,8 +291,7 @@ pub fn broken(
             gap.sort_by(f64::total_cmp);
             let edge = (1.0 - gap[1] / (0.06 + 0.10 * harm)).clamp(0.0, 1.0);
             let bite = edge * (rough(q0 * 7.0, seed + 11) - 0.25).max(0.0) * (0.05 + 0.13 * harm);
-            let spall =
-                (rough(q0 * 2.1, seed + 13) - 0.56).max(0.0) * 0.30 * harm * thin.min(0.3) / 0.3;
+            let spall = (rough(q0 * 2.1, seed + 13) - 0.56).max(0.0) * 0.30 * harm * thin.min(0.3) / 0.3;
             let grit = (rough(q0 * 13.0, seed + 17) - 0.5) * 0.02 * harm;
             q -= q.normalize_or_zero() * (bite + spall + grit).min(thin * 0.7);
             *p = mid + q;
@@ -402,11 +303,7 @@ pub fn broken(
         // bars run the long way and end where the block broke, bent any way
         let (n, d) = cuts[0];
         let (b1, b2) = ((ax + 1) % 3, (ax + 2) % 3);
-        let (wide, flat) = if half[b1] > half[b2] {
-            (b1, b2)
-        } else {
-            (b2, b1)
-        };
+        let (wide, flat) = if half[b1] > half[b2] { (b1, b2) } else { (b2, b1) };
         let count = (half[wide] * 2.0 / 0.22).clamp(2.0, 14.0) as i64;
         for k in 0..count {
             let mut a = DVec3::ZERO;
@@ -414,9 +311,7 @@ pub fn broken(
             a[flat] = half[flat] * 0.45 * if k % 2 == 0 { 1.0 } else { -1.0 };
             let along = n[ax].signum();
             // where this bar leaves the broken face
-            a[ax] = along
-                * ((d - n[wide] * a[wide] - n[flat] * a[flat]) / n[ax].abs().max(0.3))
-                    .clamp(-half[ax], half[ax]);
+            a[ax] = along * ((d - n[wide] * a[wide] - n[flat] * a[flat]) / n[ax].abs().max(0.3)).clamp(-half[ax], half[ax]);
             let len = 0.25 + 1.1 * r(70 + k) * harm;
             let mut way = DVec3::ZERO;
             way[ax] = along;
@@ -443,16 +338,7 @@ pub fn broken(
 /// Whether [`melted`] or [`broken`] suits a stuff.
 #[must_use]
 pub fn melts(s: Stuff) -> bool {
-    matches!(
-        s,
-        Stuff::Steel
-            | Stuff::PaintedSteel
-            | Stuff::Stainless
-            | Stuff::CastIron
-            | Stuff::WroughtIron
-            | Stuff::Aluminium
-            | Stuff::Bronze
-    )
+    matches!(s, Stuff::Steel | Stuff::PaintedSteel | Stuff::Stainless | Stuff::CastIron | Stuff::WroughtIron | Stuff::Aluminium | Stuff::Bronze)
 }
 
 #[cfg(test)]
@@ -481,40 +367,16 @@ mod tests {
     }
 
     fn end(m: &PieceMesh) -> (f32, f32) {
-        m.vertices.iter().fold((f32::MAX, f32::MIN), |a, v| {
-            (a.0.min(v.pos[0]), a.1.max(v.pos[0]))
-        })
+        m.vertices.iter().fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.pos[0]), a.1.max(v.pos[0])))
     }
 
     #[test]
     fn a_hot_beam_bends_and_loses_its_end_and_a_cool_one_does_not() {
-        let (cool, hot) = (
-            melted(&beam(), DVec3::new(7.0, 1.0, 1.0), 0.05, 3, 0.2),
-            melted(&beam(), DVec3::new(7.0, 1.0, 1.0), 1.0, 3, 0.2),
-        );
-        let high = |m: &PieceMesh| {
-            m.vertices
-                .iter()
-                .map(|v| v.pos[1].hypot(v.pos[2]))
-                .fold(0.0, f32::max)
-        };
-        assert!(
-            high(&cool) < 0.45 && high(&hot) > 0.6,
-            "{} {}",
-            high(&cool),
-            high(&hot)
-        );
-        assert!(
-            end(&cool).1 > 3.4 && end(&hot).1 < end(&cool).1,
-            "{:?} {:?}",
-            end(&cool),
-            end(&hot)
-        );
-        assert!(
-            hot.vertices
-                .iter()
-                .all(|v| v.edge >= 7.0 && v.edge < 8.0 && v.pos.iter().all(|x| x.is_finite()))
-        );
+        let (cool, hot) = (melted(&beam(), DVec3::new(7.0, 1.0, 1.0), 0.05, 3, 0.2), melted(&beam(), DVec3::new(7.0, 1.0, 1.0), 1.0, 3, 0.2));
+        let high = |m: &PieceMesh| m.vertices.iter().map(|v| v.pos[1].hypot(v.pos[2])).fold(0.0, f32::max);
+        assert!(high(&cool) < 0.45 && high(&hot) > 0.6, "{} {}", high(&cool), high(&hot));
+        assert!(end(&cool).1 > 3.4 && end(&hot).1 < end(&cool).1, "{:?} {:?}", end(&cool), end(&hot));
+        assert!(hot.vertices.iter().all(|v| v.edge >= 7.0 && v.edge < 8.0 && v.pos.iter().all(|x| x.is_finite())));
         // eaten through somewhere
         assert!(open(&hot) > 0);
     }
@@ -535,9 +397,7 @@ mod tests {
             let (a, b) = end(&m);
             assert!(b - a < 5.95 && b - a > 2.0, "{}", b - a);
             assert!(!bars.indices.is_empty());
-            assert!(
-                m.vertices.iter().any(|v| v.edge > 7.5) && m.vertices.iter().any(|v| v.edge < 7.3)
-            );
+            assert!(m.vertices.iter().any(|v| v.edge > 7.5) && m.vertices.iter().any(|v| v.edge < 7.3));
         }
     }
 }

@@ -96,14 +96,14 @@ fn vert(m: &mut PieceMesh, p: DVec3, n: DVec3, uv: DVec2, edge: f64) -> u32 {
 fn tri(m: &mut PieceMesh, t: [u32; 3]) {
     let v = t.map(|i| m.vertices[i as usize]);
     let p = v.map(|v| DVec3::from(v.pos.map(f64::from)));
-    let n: DVec3 = v.iter().map(|v| DVec3::from(v.normal.map(f64::from))).sum();
+    let n: DVec3 = v
+        .iter()
+        .map(|v| DVec3::from(v.normal.map(f64::from)))
+        .sum();
     let c = (p[1] - p[0]).cross(p[2] - p[0]);
     if c.length_squared() > 1e-18 {
-        m.indices.extend(if c.dot(n) >= 0.0 {
-            t
-        } else {
-            [t[0], t[2], t[1]]
-        });
+        m.indices
+            .extend(if c.dot(n) >= 0.0 { t } else { [t[0], t[2], t[1]] });
     }
 }
 fn quad(m: &mut PieceMesh, q: [u32; 4]) {
@@ -273,7 +273,13 @@ fn area(p: &[DVec2]) -> f64 {
 }
 
 /// A slab on a face with openings cut through, from `z0` to `z1`. `uv` is measured from `mid`.
-pub fn pierced(outer: &[DVec2], holes: &[Vec<DVec2>], z0: f64, z1: f64, mid: DVec2) -> PieceMesh {
+pub fn pierced(
+    outer: &[DVec2],
+    holes: &[Vec<DVec2>],
+    z0: f64,
+    z1: f64,
+    mid: DVec2,
+) -> PieceMesh {
     let mut m = PieceMesh::default();
     let mut loops = vec![outer.to_vec()];
     if area(outer) < 0.0 {
@@ -307,13 +313,7 @@ pub fn pierced(outer: &[DVec2], holes: &[Vec<DVec2>], z0: f64, z1: f64, mid: DVe
             let (p, q) = (l[i], l[(i + 1) % n]);
             let o = side(i);
             // round reveals stay smooth, corners stay sharp
-            let soft = |a: DVec2| {
-                if a.dot(o) > 0.8 {
-                    (a + o).normalize()
-                } else {
-                    o
-                }
-            };
+            let soft = |a: DVec2| if a.dot(o) > 0.8 { (a + o).normalize() } else { o };
             let (na, nb) = (soft(side(i + n - 1)), soft(side(i + 1)));
             let len = p.distance(q);
             let ids = [
@@ -380,11 +380,7 @@ pub fn moulding(path: &[DVec2], profile: &[DVec2], closed: bool) -> PieceMesh {
     let dir = |i: usize| (path[(i + 1) % n] - path[i % n]).normalize_or(DVec2::X);
     let right = |d: DVec2| v2(d.y, -d.x);
     let miter = |i: usize| {
-        let a = if i > 0 || closed {
-            dir(i + n - 1)
-        } else {
-            dir(0)
-        };
+        let a = if i > 0 || closed { dir(i + n - 1) } else { dir(0) };
         let b = if i < n - 1 || closed { dir(i) } else { a };
         let (p, q) = (right(a), right(b));
         (p + q) / (1.0 + p.dot(q)).max(0.25)
@@ -407,14 +403,7 @@ pub fn moulding(path: &[DVec2], profile: &[DVec2], closed: bool) -> PieceMesh {
         };
         let (ni, nj) = (
             lean(i, if i > 0 || closed { dir(i + n - 1) } else { d }),
-            lean(
-                j,
-                if i + 1 < segs || closed {
-                    dir(i + 1)
-                } else {
-                    d
-                },
-            ),
+            lean(j, if i + 1 < segs || closed { dir(i + 1) } else { d }),
         );
         for (k, w) in profile.windows(2).enumerate() {
             let seg = |k: usize| {
@@ -422,19 +411,9 @@ pub fn moulding(path: &[DVec2], profile: &[DVec2], closed: bool) -> PieceMesh {
                 v2(-e.y, e.x)
             };
             let own = seg(k);
-            let soft = |o: DVec2| {
-                if o.dot(own) > 0.75 {
-                    (o + own).normalize()
-                } else {
-                    own
-                }
-            };
+            let soft = |o: DVec2| if o.dot(own) > 0.75 { (o + own).normalize() } else { own };
             let n0 = if k > 0 { soft(seg(k - 1)) } else { own };
-            let n1 = if k + 2 < profile.len() {
-                soft(seg(k + 1))
-            } else {
-                own
-            };
+            let n1 = if k + 2 < profile.len() { soft(seg(k + 1)) } else { own };
             let mut c = |at: usize, side: DVec2, q: DVec2, nn: DVec2, run: f64| {
                 let p = path[at] + miter(at) * q.x;
                 let nor = (side * nn.x).extend(nn.y);
@@ -456,14 +435,7 @@ pub fn moulding(path: &[DVec2], profile: &[DVec2], closed: bool) -> PieceMesh {
 /// Flat raised border `w` wide standing `d` out of the face, on the right of the line.
 pub fn band(w: f64, d: f64) -> Vec<DVec2> {
     let b = (d * 0.35).min(w * 0.1);
-    vec![
-        v2(0.0, 0.0),
-        v2(0.0, d - b),
-        v2(b, d),
-        v2(w - b, d),
-        v2(w, d - b),
-        v2(w, 0.0),
-    ]
+    vec![v2(0.0, 0.0), v2(0.0, d - b), v2(b, d), v2(w - b, d), v2(w, d - b), v2(w, 0.0)]
 }
 
 /// Twisted rope moulding along a line in space: three strands of the radius `r`, one turn every
@@ -525,13 +497,7 @@ pub fn turned(profile: &[DVec2], sides: usize) -> PieceMesh {
     let mut run = 0.0;
     for k in 0..n.saturating_sub(1) {
         let (a, b, own) = (profile[k], profile[k + 1], seg(k));
-        let soft = |o: DVec2| {
-            if o.dot(own) > 0.7 {
-                (o + own).normalize()
-            } else {
-                own
-            }
-        };
+        let soft = |o: DVec2| if o.dot(own) > 0.7 { (o + own).normalize() } else { own };
         let n0 = if k > 0 { soft(seg(k - 1)) } else { own };
         let n1 = if k + 2 < n { soft(seg(k + 1)) } else { own };
         let len = a.distance(b);
@@ -562,10 +528,7 @@ pub fn turned_shape(m: &mut BuildingModel, p: &[DVec2], sides: usize, stuff: Stu
                 mesh: turned(p, sides),
                 min_px: 90.0,
             },
-            PieceLod {
-                mesh: far,
-                min_px: 0.0,
-            },
+            PieceLod { mesh: far, min_px: 0.0 },
         ],
         stuff,
     )
@@ -595,11 +558,7 @@ pub fn muqarnas_cell(fine: usize) -> PieceMesh {
         let q = (s - 0.5) * PI;
         // the back leans forward as it goes up, so that the hollow closes under the point
         let back = (y / crown).powf(2.2);
-        v3(
-            a * q.sin(),
-            y,
-            1.0 - (1.0 - back) * q.cos().max(0.0).powf(0.8),
-        )
+        v3(a * q.sin(), y, 1.0 - (1.0 - back) * q.cos().max(0.0).powf(0.8))
     };
     for j in 0..=nt {
         for i in 0..=ns {
@@ -627,46 +586,15 @@ pub fn muqarnas_cell(fine: usize) -> PieceMesh {
         for j in 0..nt {
             let (y0, y1) = (row(j), row(j + 1));
             let ids = [
-                vert(
-                    &mut m,
-                    v3(side * open(y0), y0, 1.0),
-                    DVec3::Z,
-                    v2(side * open(y0), y0),
-                    1.0,
-                ),
-                vert(
-                    &mut m,
-                    v3(side * 0.5, y0, 1.0),
-                    DVec3::Z,
-                    v2(side * 0.5, y0),
-                    0.6,
-                ),
-                vert(
-                    &mut m,
-                    v3(side * 0.5, y1, 1.0),
-                    DVec3::Z,
-                    v2(side * 0.5, y1),
-                    0.6,
-                ),
-                vert(
-                    &mut m,
-                    v3(side * open(y1), y1, 1.0),
-                    DVec3::Z,
-                    v2(side * open(y1), y1),
-                    1.0,
-                ),
+                vert(&mut m, v3(side * open(y0), y0, 1.0), DVec3::Z, v2(side * open(y0), y0), 1.0),
+                vert(&mut m, v3(side * 0.5, y0, 1.0), DVec3::Z, v2(side * 0.5, y0), 0.6),
+                vert(&mut m, v3(side * 0.5, y1, 1.0), DVec3::Z, v2(side * 0.5, y1), 0.6),
+                vert(&mut m, v3(side * open(y1), y1, 1.0), DVec3::Z, v2(side * open(y1), y1), 1.0),
             ];
             quad(&mut m, ids);
         }
-        let foot = [(half, 1.0), (0.5, 1.0), (0.5, 0.0), (0.02, 0.0)].map(|(x, z)| {
-            vert(
-                &mut m,
-                v3(side * x, 0.0, z),
-                -DVec3::Y,
-                v2(side * x, z),
-                0.8,
-            )
-        });
+        let foot = [(half, 1.0), (0.5, 1.0), (0.5, 0.0), (0.02, 0.0)]
+            .map(|(x, z)| vert(&mut m, v3(side * x, 0.0, z), -DVec3::Y, v2(side * x, z), 0.8));
         // a little triangle under the leg and the back of the hollow
         tri(&mut m, [foot[0], foot[1], foot[2]]);
     }
@@ -699,12 +627,7 @@ fn set_cell(m: &mut BuildingModel, shape: u32, a: DVec3, b: DVec3, h: f64, deep:
     let x = along / len;
     let out = x.cross(DVec3::Y);
     let at = (a + b) * 0.5 - out * deep;
-    m.place(
-        shape,
-        at,
-        DMat3::from_cols(x, DVec3::Y, out),
-        v3(len, h, deep),
-    );
+    m.place(shape, at, DMat3::from_cols(x, DVec3::Y, out), v3(len, h, deep));
 }
 
 /// Muqarnas half vault behind an arch: fills an iwan or a niche.
@@ -802,27 +725,14 @@ pub fn corbel(m: &mut BuildingModel, at: DVec3, c: &Corbel, stuff: Stuff) {
         }
     }
     // the core that the cells lean on
-    let core = [
-        v2(c.r0, 0.0),
-        v2(c.r0 + (c.r1 - c.r0) * 0.55, c.h * 0.8),
-        v2(c.r1 * 0.98, c.h * 0.99),
-        v2(0.0, c.h * 0.995),
-    ];
+    let core = [v2(c.r0, 0.0), v2(c.r0 + (c.r1 - c.r0) * 0.55, c.h * 0.8), v2(c.r1 * 0.98, c.h * 0.99), v2(0.0, c.h * 0.995)];
     let s = turned_shape(m, &core, c.n as usize, stuff);
     m.stand(s, at, 0.0);
 }
 
 /// Straight muqarnas cornice under an eave: on a face, from `x0` to `x1`, `h` high, stepping out
 /// by `out`.
-pub fn cornice(
-    m: &mut BuildingModel,
-    f: &Face,
-    x: [f64; 2],
-    h: f64,
-    out: f64,
-    tiers: u32,
-    stuff: Stuff,
-) {
+pub fn cornice(m: &mut BuildingModel, f: &Face, x: [f64; 2], h: f64, out: f64, tiers: u32, stuff: Stuff) {
     let shape = cell_shape(m, stuff);
     let step = h / f64::from(tiers.max(1));
     let n = ((x[1] - x[0]) / (step * 0.95)).round().max(1.0);
@@ -894,34 +804,14 @@ impl DomeLine {
 pub(crate) fn unload_skins(m: &mut BuildingModel) {
     use Stuff::*;
     for p in &mut m.pieces {
-        p.bears &= !matches!(
-            m.shapes[p.shape as usize].stuff,
-            Lead | Plaster
-                | GlazedTile
-                | Gilt
-                | Bronze
-                | WroughtIron
-                | StainedGlass
-                | Glass
-                | Cloth
-                | Paving
-                | Water
-                | Dark
-        );
+        p.bears &= !matches!(m.shapes[p.shape as usize].stuff, Lead | Plaster | GlazedTile | Gilt | Bronze | WroughtIron | StainedGlass | Glass | Cloth | Paving | Water | Dark);
     }
 }
 
 /// Part of a dome shell between two angles (radians from +Z towards +X), `d` metres outside the
 /// line. With `gores` the ornament is measured in widths of a gore, so that it shrinks towards
 /// the top without being pulled out of shape; otherwise in metres.
-pub fn shell(
-    line: &DomeLine,
-    a: [f64; 2],
-    d: f64,
-    gores: u32,
-    inside: bool,
-    fine: [usize; 2],
-) -> PieceMesh {
+pub fn shell(line: &DomeLine, a: [f64; 2], d: f64, gores: u32, inside: bool, fine: [usize; 2]) -> PieceMesh {
     let p = |v: f64| {
         let q = line.at(v);
         let e = 1e-3;
@@ -934,11 +824,7 @@ pub fn shell(
     let mut run = vec![0.0; steps + 1];
     for i in 0..steps {
         let (q, w) = (p(i as f64 / steps as f64), p((i + 1) as f64 / steps as f64));
-        let k = if gores > 0 {
-            width((q.x + w.x) * 0.5)
-        } else {
-            1.0
-        };
+        let k = if gores > 0 { width((q.x + w.x) * 0.5) } else { 1.0 };
         run[i + 1] = run[i] + q.distance(w) / k;
     }
     let wide = p(0.0).x;
@@ -984,11 +870,7 @@ pub fn lead_dome(m: &mut BuildingModel, at: DVec3, line: &DomeLine, a: [f64; 2],
         let s = m.shape(crate::building_trim::tube(&path, r, 6), Stuff::Lead);
         let n = (f64::from(seams) * (a[1] - a[0]) / TAU).round() as u32 / every;
         for k in 0..n {
-            m.stand(
-                s,
-                at,
-                a[0] + (a[1] - a[0]) * (f64::from(k) + 0.5) / f64::from(n.max(1)),
-            );
+            m.stand(s, at, a[0] + (a[1] - a[0]) * (f64::from(k) + 0.5) / f64::from(n.max(1)));
         }
     }
 }
@@ -1008,10 +890,7 @@ pub fn finial(m: &mut BuildingModel, at: DVec3, h: f64, yaw: f64) {
     p.extend(bulb(0.42, 0.095, 0.15));
     p.extend(bulb(0.58, 0.065, 0.11));
     p.push(v2(0.02, 0.72));
-    let p: Vec<DVec2> = p
-        .iter()
-        .map(|q| v2((q.x * 0.7).max(0.012), q.y) * h)
-        .collect();
+    let p: Vec<DVec2> = p.iter().map(|q| v2((q.x * 0.7).max(0.012), q.y) * h).collect();
     let s = turned_shape(m, &p, 18, Stuff::Gilt);
     m.stand(s, at, 0.0);
     // the crescent opens upwards
@@ -1117,11 +996,7 @@ pub fn column(m: &mut BuildingModel, s: &ColumnSpec) {
             set_cell(m, shape, p + y, q + y, rows / f64::from(tiers), back + 0.05);
         }
     }
-    let core = [
-        v2(r * 0.87, top),
-        v2(s.block * 0.78, top + rows * 0.95),
-        v2(0.0, top + rows),
-    ];
+    let core = [v2(r * 0.87, top), v2(s.block * 0.78, top + rows * 0.95), v2(0.0, top + rows)];
     let q = turned_shape(m, &core, 16, Stuff::Marble);
     m.stand(q, DVec3::ZERO, 0.0);
     let k = s.block;
@@ -1201,12 +1076,7 @@ pub fn lattice(w: f64, h: f64, cell: f64, rim: f64, thick: f64) -> PieceMesh {
     // a raised frame on both sides
     let path = rect(v2(-w * 0.5, 0.0), v2(w * 0.5, h));
     let back: Vec<DVec2> = path.iter().rev().copied().collect();
-    let prof = [
-        v2(0.0, 0.0),
-        v2(0.0, 0.02),
-        v2(-rim * 0.55, 0.02),
-        v2(-rim * 0.75, 0.0),
-    ];
+    let prof = [v2(0.0, 0.0), v2(0.0, 0.02), v2(-rim * 0.55, 0.02), v2(-rim * 0.75, 0.0)];
     let mut front = moulding(&path, &prof, true);
     let flip: Vec<DVec2> = back;
     let mut rear = moulding(&flip, &prof, true);
@@ -1249,8 +1119,7 @@ pub fn voussoirs(
         let i = run.partition_point(|r| *r < s).clamp(1, line.len() - 1);
         let t = (s - run[i - 1]) / (run[i] - run[i - 1]).max(1e-9);
         let p = line[i - 1].lerp(line[i], t);
-        let d =
-            (line[(i + 2).min(line.len() - 1)] - line[i.saturating_sub(3)]).normalize_or(DVec2::X);
+        let d = (line[(i + 2).min(line.len() - 1)] - line[i.saturating_sub(3)]).normalize_or(DVec2::X);
         (p, v2(d.y, -d.x))
     };
     let tint = m.tint;
@@ -1276,23 +1145,12 @@ pub fn voussoirs(
 
 /// Stalk, glass bowl and flame of the small oil lamps that hang from chandeliers.
 pub fn lamp(m: &mut BuildingModel) {
-    let bowl = [
-        v2(0.0, 0.0),
-        v2(0.03, 0.005),
-        v2(0.055, 0.05),
-        v2(0.075, 0.12),
-        v2(0.085, 0.17),
-    ];
+    let bowl = [v2(0.0, 0.0), v2(0.03, 0.005), v2(0.055, 0.05), v2(0.075, 0.12), v2(0.085, 0.17)];
     let s = turned_shape(m, &bowl, 12, Stuff::StainedGlass);
     let tint = std::mem::replace(&mut m.tint, 9.0);
     m.stand(s, DVec3::ZERO, 0.0);
     m.tint = tint;
-    let ring = [
-        v2(0.082, 0.165),
-        v2(0.092, 0.17),
-        v2(0.088, 0.185),
-        v2(0.080, 0.18),
-    ];
+    let ring = [v2(0.082, 0.165), v2(0.092, 0.17), v2(0.088, 0.185), v2(0.080, 0.18)];
     let s = turned_shape(m, &ring, 12, Stuff::Bronze);
     m.stand(s, DVec3::ZERO, 0.0);
 }
@@ -1303,12 +1161,7 @@ mod tests {
 
     #[test]
     fn mosque_arches_meet_their_rise() {
-        for head in [
-            Head::OTTOMAN,
-            Head::SAFAVID,
-            Head::Pointed(1.0),
-            Head::Persian(1.3),
-        ] {
+        for head in [Head::OTTOMAN, Head::SAFAVID, Head::Pointed(1.0), Head::Persian(1.3)] {
             let l = head.line(6.0, 4.0, 40);
             let top = l.iter().map(|p| p.y).fold(0.0, f64::max);
             assert!((top - 4.0 - head.rise(6.0)).abs() < 1e-6, "{head:?} {top}");
@@ -1321,24 +1174,13 @@ mod tests {
     #[test]
     fn mosque_dome_lines_rise_steadily() {
         for d in [
-            DomeLine::Round {
-                r: 13.0,
-                rise: 12.5,
-            },
-            DomeLine::Bulb {
-                r: 14.0,
-                foot: 13.0,
-                rise: 24.0,
-            },
+            DomeLine::Round { r: 13.0, rise: 12.5 },
+            DomeLine::Bulb { r: 14.0, foot: 13.0, rise: 24.0 },
         ] {
             let p: Vec<_> = (0..=100).map(|i| d.at(f64::from(i) / 100.0)).collect();
             assert!(p.windows(2).all(|w| w[1].y > w[0].y), "{d:?}");
             assert!(p.windows(2).all(|w| w[0].distance(w[1]) < 1.4), "{d:?}");
-            assert!(
-                p[100].x < 0.05 && (p[100].y - d.height()).abs() < 1e-6,
-                "{d:?} {}",
-                p[100]
-            );
+            assert!(p[100].x < 0.05 && (p[100].y - d.height()).abs() < 1e-6, "{d:?} {}", p[100]);
         }
     }
 
@@ -1348,27 +1190,15 @@ mod tests {
         for (inside, sign) in [(false, 1.0), (true, -1.0)] {
             let s = shell(&l, [0.0, 1.0], 0.0, 8, inside, [6, 12]);
             for v in &s.vertices {
-                let (p, n) = (
-                    DVec3::from(v.pos.map(f64::from)),
-                    DVec3::from(v.normal.map(f64::from)),
-                );
+                let (p, n) = (DVec3::from(v.pos.map(f64::from)), DVec3::from(v.normal.map(f64::from)));
                 assert!(p.normalize().dot(n) * sign > 0.9, "{p} {n}");
             }
         }
         let f = Face::wall(v3(1.0, 2.0, 3.0), DVec3::X);
         assert!(f.out().distance(DVec3::X) < 1e-9);
-        assert!(
-            Face::floor(DVec3::ZERO, DVec3::NEG_Z)
-                .out()
-                .distance(DVec3::Y)
-                < 1e-9
-        );
+        assert!(Face::floor(DVec3::ZERO, DVec3::NEG_Z).out().distance(DVec3::Y) < 1e-9);
         let b = moulding(&[v2(0.0, 0.0), v2(4.0, 0.0)], &band(0.5, 0.1), false);
-        let top = b
-            .vertices
-            .iter()
-            .filter(|v| v.pos[2] > 0.099)
-            .collect::<Vec<_>>();
+        let top = b.vertices.iter().filter(|v| v.pos[2] > 0.099).collect::<Vec<_>>();
         assert!(!top.is_empty() && top.iter().any(|v| v.normal[2] > 0.9));
     }
 
@@ -1387,9 +1217,6 @@ mod tests {
         half_vault(&mut m, &Face::wall(DVec3::ZERO, DVec3::Z), &s);
         assert!(m.pieces.len() > 50, "{}", m.pieces.len());
         let (lo, hi) = m.bounds().unwrap();
-        assert!(
-            lo.y > -1e-3 && hi.y < 3.6 && lo.z > -3.6 && hi.z < 0.25,
-            "{lo} {hi}"
-        );
+        assert!(lo.y > -1e-3 && hi.y < 3.6 && lo.z > -3.6 && hi.z < 0.25, "{lo} {hi}");
     }
 }

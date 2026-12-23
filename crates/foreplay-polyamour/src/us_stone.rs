@@ -46,8 +46,7 @@ pub fn loft_stone(bottom: &[DVec2], top: &[DVec2], y0: f64, y1: f64, edge: f64) 
         let t = (y - y0) / h;
         bottom.iter().zip(top).map(|(a, b)| a.lerp(*b, t)).collect()
     };
-    let ring =
-        |p: Vec<DVec2>, y: f64| -> Vec<DVec3> { p.iter().map(|q| v3(q.x, y, -q.y)).collect() };
+    let ring = |p: Vec<DVec2>, y: f64| -> Vec<DVec3> { p.iter().map(|q| v3(q.x, y, -q.y)).collect() };
     let rows = if e > 1e-5 {
         vec![
             ring(inset_outline(&chamfer(&at(y0), e * 2.0), e), y0),
@@ -154,13 +153,7 @@ impl Tower<'_> {
                 };
                 vec![
                     ([0.0, fc], [0.0, fc], fe, self.stuff, self.stone),
-                    (
-                        [fc, o0 - i0],
-                        [fc, o1 - i1],
-                        be,
-                        self.backing,
-                        self.stone * 0.8,
-                    ),
+                    ([fc, o0 - i0], [fc, o1 - i1], be, self.backing, self.stone * 0.8),
                 ]
             } else {
                 let e = if long { [o0, o1] } else { [i0, i1] };
@@ -199,10 +192,7 @@ impl Tower<'_> {
                     cut.retain(|c| {
                         *c == a
                             || *c == b
-                            || !cuts[f]
-                                .whole
-                                .iter()
-                                .any(|w| *c > w[0] + 0.01 && *c < w[1] - 0.01)
+                            || !cuts[f].whole.iter().any(|w| *c > w[0] + 0.01 && *c < w[1] - 0.01)
                     });
                     for w in cut.windows(2) {
                         let (u0, u1) = (w[0] + j, w[1] - j);
@@ -217,15 +207,7 @@ impl Tower<'_> {
                         };
                         let bottom = plan(o0, d0, end0);
                         let top = plan(o1, d1, end1);
-                        shapes.put(
-                            m,
-                            &bottom,
-                            &top,
-                            [y[0], y[1] - self.joint],
-                            self.edge,
-                            yaw,
-                            stuff,
-                        );
+                        shapes.put(m, &bottom, &top, [y[0], y[1] - self.joint], self.edge, yaw, stuff);
                     }
                 }
             }
@@ -237,34 +219,10 @@ impl Tower<'_> {
 pub fn rect_faces(hx: f64, hz: f64) -> [(crate::classical_wall::Face, f64); 4] {
     use crate::classical_wall::Face;
     [
-        (
-            Face::Flat {
-                origin: v3(0.0, 0.0, hz),
-                out: DVec3::Z,
-            },
-            hx,
-        ),
-        (
-            Face::Flat {
-                origin: v3(hx, 0.0, 0.0),
-                out: DVec3::X,
-            },
-            hz,
-        ),
-        (
-            Face::Flat {
-                origin: v3(0.0, 0.0, -hz),
-                out: DVec3::NEG_Z,
-            },
-            hx,
-        ),
-        (
-            Face::Flat {
-                origin: v3(-hx, 0.0, 0.0),
-                out: DVec3::NEG_X,
-            },
-            hz,
-        ),
+        (Face::Flat { origin: v3(0.0, 0.0, hz), out: DVec3::Z }, hx),
+        (Face::Flat { origin: v3(hx, 0.0, 0.0), out: DVec3::X }, hz),
+        (Face::Flat { origin: v3(0.0, 0.0, -hz), out: DVec3::NEG_Z }, hx),
+        (Face::Flat { origin: v3(-hx, 0.0, 0.0), out: DVec3::NEG_X }, hz),
     ]
 }
 
@@ -285,15 +243,7 @@ pub fn rect_walls(
 }
 
 /// Level slabs over a rectangle, laid in a grid near `size`.
-pub fn slabs(
-    m: &mut BuildingModel,
-    lo: DVec2,
-    hi: DVec2,
-    y: [f64; 2],
-    size: f64,
-    edge: f64,
-    stuff: Stuff,
-) {
+pub fn slabs(m: &mut BuildingModel, lo: DVec2, hi: DVec2, y: [f64; 2], size: f64, edge: f64, stuff: Stuff) {
     let n = ((hi - lo) / size).round().max(DVec2::ONE);
     let e = (hi - lo) / n;
     let s = m.shape(
@@ -308,11 +258,7 @@ pub fn slabs(
         for j in 0..n.y as usize {
             m.stand(
                 s,
-                v3(
-                    lo.x + e.x * (i as f64 + 0.5),
-                    (y[0] + y[1]) * 0.5,
-                    lo.y + e.y * (j as f64 + 0.5),
-                ),
+                v3(lo.x + e.x * (i as f64 + 0.5), (y[0] + y[1]) * 0.5, lo.y + e.y * (j as f64 + 0.5)),
                 0.0,
             );
         }
@@ -324,12 +270,7 @@ pub fn slabs(
 pub fn rect_axes(hx: f64, hz: f64, front: u32, flank: u32, contraction: f64) -> Vec<f64> {
     let mut axes = Vec::new();
     let mut from = 0.0;
-    for (n, l) in [
-        (front, 2.0 * hx),
-        (flank, 2.0 * hz),
-        (front, 2.0 * hx),
-        (flank, 2.0 * hz),
-    ] {
+    for (n, l) in [(front, 2.0 * hx), (flank, 2.0 * hz), (front, 2.0 * hx), (flank, 2.0 * hz)] {
         let a = crate::classical_run::column_axes(n, l, contraction);
         axes.extend(a[..a.len() - 1].iter().map(|x| x + from));
         from += l;
@@ -339,12 +280,7 @@ pub fn rect_axes(hx: f64, hz: f64, front: u32, flank: u32, contraction: f64) -> 
 
 /// Corners of a closed run round a rectangle at height `y`, as [`rect_axes`] counts it.
 pub fn rect_run(hx: f64, hz: f64, y: f64) -> Vec<DVec3> {
-    vec![
-        v3(-hx, y, hz),
-        v3(hx, y, hz),
-        v3(hx, y, -hz),
-        v3(-hx, y, -hz),
-    ]
+    vec![v3(-hx, y, hz), v3(hx, y, hz), v3(hx, y, -hz), v3(-hx, y, -hz)]
 }
 
 /// Columns on the run through `pts` (on the floor) and a plain entablature over them, with a
@@ -373,8 +309,7 @@ pub fn columns_with_plain_frieze(
         let ids = stand_column(m, &shapes, p, yaw_of(o), DVec3::ONE);
         press_stack(m, &ids);
     }
-    let up =
-        crate::classical_run::Run::new(pts.iter().map(|p| *p + DVec3::Y * h).collect(), closed);
+    let up = crate::classical_run::Run::new(pts.iter().map(|p| *p + DVec3::Y * h).collect(), closed);
     let st = up.stretches();
     let e = EntablatureSpec {
         order: column.order,
@@ -386,10 +321,7 @@ pub fn columns_with_plain_frieze(
         bearings: axes
             .iter()
             .copied()
-            .filter(|a| {
-                !st.iter()
-                    .any(|s| (s.from - a).abs() < 0.01 || (s.to - a).abs() < 0.01)
-            })
+            .filter(|a| !st.iter().any(|s| (s.from - a).abs() < 0.01 || (s.to - a).abs() < 0.01))
             .collect(),
         triglyphs: Vec::new(),
         crown: true,
@@ -405,11 +337,7 @@ pub fn columns_with_plain_frieze(
 type Key = [i64; 3];
 
 fn key(p: [f32; 3]) -> Key {
-    [
-        (p[0] as f64 * 1e4).round() as i64,
-        (p[1] as f64 * 1e4).round() as i64,
-        (p[2] as f64 * 1e4).round() as i64,
-    ]
+    [(p[0] as f64 * 1e4).round() as i64, (p[1] as f64 * 1e4).round() as i64, (p[2] as f64 * 1e4).round() as i64]
 }
 
 /// Edges of `m` used by one triangle only, as (from, to) in the triangle's own order, with
@@ -421,9 +349,7 @@ fn open_edges(m: &PieceMesh) -> Vec<(u32, u32)> {
         for e in 0..3 {
             let (a, b) = (k(t[e]), k(t[(e + 1) % 3]));
             if a != b {
-                *count
-                    .entry(if a < b { (a, b) } else { (b, a) })
-                    .or_default() += 1;
+                *count.entry(if a < b { (a, b) } else { (b, a) }).or_default() += 1;
             }
         }
     }
@@ -449,9 +375,7 @@ pub fn is_closed(m: &PieceMesh) -> bool {
         for e in 0..3 {
             let (a, b) = (k(t[e]), k(t[(e + 1) % 3]));
             if a != b {
-                *count
-                    .entry(if a < b { (a, b) } else { (b, a) })
-                    .or_default() += if a < b { 1 } else { -1 };
+                *count.entry(if a < b { (a, b) } else { (b, a) }).or_default() += if a < b { 1 } else { -1 };
             }
         }
     }
@@ -492,11 +416,7 @@ pub fn seal(m: &mut PieceMesh) {
         if ring.len() < 3 {
             continue;
         }
-        let c = ring
-            .iter()
-            .map(|&i| DVec3::from(m.vertices[i as usize].pos.map(f64::from)))
-            .sum::<DVec3>()
-            / ring.len() as f64;
+        let c = ring.iter().map(|&i| DVec3::from(m.vertices[i as usize].pos.map(f64::from))).sum::<DVec3>() / ring.len() as f64;
         let ci = m.vertices.len() as u32;
         let mut v = m.vertices[ring[0] as usize];
         v.pos = c.as_vec3().to_array();
@@ -514,20 +434,12 @@ pub fn seal(m: &mut PieceMesh) {
 /// the sheet is split there, and each part is closed by itself.
 pub fn solidify(m: &PieceMesh, thick: f64) -> PieceMesh {
     let k = |i: u32| key(m.vertices[i as usize].pos);
-    let tris: Vec<[u32; 3]> = m
-        .indices
-        .chunks_exact(3)
-        .map(|t| [t[0], t[1], t[2]])
-        .filter(|t| k(t[0]) != k(t[1]) && k(t[1]) != k(t[2]) && k(t[0]) != k(t[2]))
-        .collect();
+    let tris: Vec<[u32; 3]> = m.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).filter(|t| k(t[0]) != k(t[1]) && k(t[1]) != k(t[2]) && k(t[0]) != k(t[2])).collect();
     let mut users: HashMap<(Key, Key), Vec<usize>> = HashMap::new();
     for (n, t) in tris.iter().enumerate() {
         for e in 0..3 {
             let (a, b) = (k(t[e]), k(t[(e + 1) % 3]));
-            users
-                .entry(if a < b { (a, b) } else { (b, a) })
-                .or_default()
-                .push(n);
+            users.entry(if a < b { (a, b) } else { (b, a) }).or_default().push(n);
         }
     }
     // parts: triangles joined across edges that exactly two of them share
@@ -579,15 +491,9 @@ pub fn solidify(m: &PieceMesh, thick: f64) -> PieceMesh {
         let nv = verts.len() as u32;
         out.vertices.extend(verts.iter().copied());
         for v in &verts {
-            let n = nrm
-                .get(&key(v.pos))
-                .copied()
-                .unwrap_or(DVec3::Y)
-                .normalize_or_zero();
+            let n = nrm.get(&key(v.pos)).copied().unwrap_or(DVec3::Y).normalize_or_zero();
             let mut w = *v;
-            w.pos = (DVec3::from(v.pos.map(f64::from)) - n * thick)
-                .as_vec3()
-                .to_array();
+            w.pos = (DVec3::from(v.pos.map(f64::from)) - n * thick).as_vec3().to_array();
             w.normal = (-n).as_vec3().to_array();
             out.vertices.push(w);
         }
@@ -600,8 +506,7 @@ pub fn solidify(m: &PieceMesh, thick: f64) -> PieceMesh {
         }
         for t in &sub {
             out.indices.extend([base + t[0], base + t[1], base + t[2]]);
-            out.indices
-                .extend([base + nv + t[0], base + nv + t[2], base + nv + t[1]]);
+            out.indices.extend([base + nv + t[0], base + nv + t[2], base + nv + t[1]]);
             for e in 0..3 {
                 let (a, b) = (t[e], t[(e + 1) % 3]);
                 if count[&(a.min(b), a.max(b))] == 1 {
@@ -622,22 +527,14 @@ pub fn orient(m: &mut PieceMesh) {
     let mut users: HashMap<(Key, Key), Vec<usize>> = HashMap::new();
     for t in 0..n {
         for e in 0..3 {
-            let (a, b) = (
-                k(m, m.indices[3 * t + e]),
-                k(m, m.indices[3 * t + (e + 1) % 3]),
-            );
+            let (a, b) = (k(m, m.indices[3 * t + e]), k(m, m.indices[3 * t + (e + 1) % 3]));
             if a != b {
-                users
-                    .entry(if a < b { (a, b) } else { (b, a) })
-                    .or_default()
-                    .push(t);
+                users.entry(if a < b { (a, b) } else { (b, a) }).or_default().push(t);
             }
         }
     }
     // does triangle t run from a to b?
-    let runs = |m: &PieceMesh, t: usize, a: Key, b: Key| {
-        (0..3).any(|e| k(m, m.indices[3 * t + e]) == a && k(m, m.indices[3 * t + (e + 1) % 3]) == b)
-    };
+    let runs = |m: &PieceMesh, t: usize, a: Key, b: Key| (0..3).any(|e| k(m, m.indices[3 * t + e]) == a && k(m, m.indices[3 * t + (e + 1) % 3]) == b);
     let mut done = vec![false; n];
     for start in 0..n {
         if done[start] {
@@ -648,13 +545,8 @@ pub fn orient(m: &mut PieceMesh) {
         let mut queue = vec![start];
         while let Some(t) = queue.pop() {
             for e in 0..3 {
-                let (a, b) = (
-                    k(m, m.indices[3 * t + e]),
-                    k(m, m.indices[3 * t + (e + 1) % 3]),
-                );
-                let Some(u) = users.get(&if a < b { (a, b) } else { (b, a) }) else {
-                    continue;
-                };
+                let (a, b) = (k(m, m.indices[3 * t + e]), k(m, m.indices[3 * t + (e + 1) % 3]));
+                let Some(u) = users.get(&if a < b { (a, b) } else { (b, a) }) else { continue };
                 if u.len() != 2 {
                     continue;
                 }
@@ -671,13 +563,7 @@ pub fn orient(m: &mut PieceMesh) {
             }
         }
         let p = |m: &PieceMesh, i: u32| DVec3::from(m.vertices[i as usize].pos.map(f64::from));
-        let vol: f64 = part
-            .iter()
-            .map(|&t| {
-                p(m, m.indices[3 * t])
-                    .dot(p(m, m.indices[3 * t + 1]).cross(p(m, m.indices[3 * t + 2])))
-            })
-            .sum();
+        let vol: f64 = part.iter().map(|&t| p(m, m.indices[3 * t]).dot(p(m, m.indices[3 * t + 1]).cross(p(m, m.indices[3 * t + 2])))).sum();
         if vol < 0.0 {
             for &t in &part {
                 m.indices.swap(3 * t + 1, 3 * t + 2);
@@ -729,20 +615,9 @@ pub fn blocks(m: &mut BuildingModel, lo: DVec3, hi: DVec3, size: DVec3, bevel: f
 /// The part of the polygon `poly` (plan x, z) inside the box `lo`..`hi`.
 fn clip_rect(poly: &[DVec2], lo: DVec2, hi: DVec2) -> Vec<DVec2> {
     let mut out = poly.to_vec();
-    let edges: [(usize, f64, bool); 4] = [
-        (0, lo.x, true),
-        (0, hi.x, false),
-        (1, lo.y, true),
-        (1, hi.y, false),
-    ];
+    let edges: [(usize, f64, bool); 4] = [(0, lo.x, true), (0, hi.x, false), (1, lo.y, true), (1, hi.y, false)];
     for (axis, at, keep_above) in edges {
-        let inside = |p: DVec2| {
-            if keep_above {
-                p[axis] >= at
-            } else {
-                p[axis] <= at
-            }
-        };
+        let inside = |p: DVec2| if keep_above { p[axis] >= at } else { p[axis] <= at };
         let input = std::mem::take(&mut out);
         for i in 0..input.len() {
             let (a, b) = (input[i], input[(i + 1) % input.len()]);
@@ -779,12 +654,7 @@ pub fn fill_cells(m: &mut BuildingModel, poly: &[DVec2], y: [f64; 2], size: f64,
             if c.len() < 3 {
                 continue;
             }
-            let area: f64 = (0..c.len())
-                .map(|k| {
-                    let (p, q) = (c[k], c[(k + 1) % c.len()]);
-                    p.x * q.y - q.x * p.y
-                })
-                .sum();
+            let area: f64 = (0..c.len()).map(|k| { let (p, q) = (c[k], c[(k + 1) % c.len()]); p.x * q.y - q.x * p.y }).sum();
             if area.abs() < 1e-3 {
                 continue;
             }
@@ -792,8 +662,7 @@ pub fn fill_cells(m: &mut BuildingModel, poly: &[DVec2], y: [f64; 2], size: f64,
             if area > 0.0 {
                 c.reverse();
             }
-            let ring =
-                |h: f64| -> Vec<DVec3> { c.iter().map(|p| DVec3::new(p.x, h, p.y)).collect() };
+            let ring = |h: f64| -> Vec<DVec3> { c.iter().map(|p| DVec3::new(p.x, h, p.y)).collect() };
             let (r0, r1) = (ring(y[0]), ring(y[1]));
             let mut mesh = skin(&[r0.clone(), r1.clone()], true);
             join(&mut mesh, &lid(&r1, DVec3::Y));
@@ -808,11 +677,7 @@ pub fn fill_cells(m: &mut BuildingModel, poly: &[DVec2], y: [f64; 2], size: f64,
 
 /// The convex hull of a mesh as a closed piece, faceted.
 fn hull_mesh(m: &PieceMesh) -> Option<PieceMesh> {
-    let pts: Vec<DVec3> = m
-        .vertices
-        .iter()
-        .map(|v| DVec3::from(v.pos.map(f64::from)))
-        .collect();
+    let pts: Vec<DVec3> = m.vertices.iter().map(|v| DVec3::from(v.pos.map(f64::from))).collect();
     let h = crate::convex_hull::ConvexHull::build(&pts, 1e-4)?;
     let mut out = PieceMesh::default();
     for t in &h.tris {
@@ -820,12 +685,7 @@ fn hull_mesh(m: &PieceMesh) -> Option<PieceMesh> {
         let n = (b - a).cross(c - a).normalize_or_zero();
         let base = out.vertices.len() as u32;
         for p in [a, b, c] {
-            out.vertices.push(crate::building_pieces::PieceVertex {
-                pos: p.as_vec3().to_array(),
-                normal: n.as_vec3().to_array(),
-                uv: [p.x as f32, p.y as f32],
-                edge: 0.0,
-            });
+            out.vertices.push(crate::building_pieces::PieceVertex { pos: p.as_vec3().to_array(), normal: n.as_vec3().to_array(), uv: [p.x as f32, p.y as f32], edge: 0.0 });
         }
         out.indices.extend([base, base + 1, base + 2]);
     }
@@ -849,21 +709,11 @@ fn hole_bays(a: DVec2, e: DVec2, n: DVec2, c: DVec2, r: f64) -> [usize; 4] {
 
 /// Slabs over `a`..`b` in `n` bays, from `y[0]` to `y[1]`, with an optional round hole (centre,
 /// radius) whose edge is laid as cut slabs to the circle.
-pub fn slab_bays(
-    m: &mut BuildingModel,
-    a: DVec2,
-    b: DVec2,
-    n: DVec2,
-    y: [f64; 2],
-    stuff: Stuff,
-    hole: Option<(DVec2, f64)>,
-) {
+pub fn slab_bays(m: &mut BuildingModel, a: DVec2, b: DVec2, n: DVec2, y: [f64; 2], stuff: Stuff, hole: Option<(DVec2, f64)>) {
     let e = (b - a) / n;
     let at = |i: usize, j: usize| a + e * DVec2::new(i as f64 + 0.5, j as f64 + 0.5);
     let cut = hole.map(|(c, r)| (c, r, hole_bays(a, e, n, c, r)));
-    let skipped = |i: usize, j: usize| {
-        cut.is_some_and(|(_, _, q)| (q[0]..q[1]).contains(&i) && (q[2]..q[3]).contains(&j))
-    };
+    let skipped = |i: usize, j: usize| cut.is_some_and(|(_, _, q)| (q[0]..q[1]).contains(&i) && (q[2]..q[3]).contains(&j));
     let half = v3(e.x * 0.5 - 0.0015, (y[1] - y[0]) * 0.5, e.y * 0.5 - 0.0015);
     let sh = m.shape(crate::building_trim::soft_box(-half, half, 0.006), stuff);
     for i in 0..n.x as usize {
@@ -879,10 +729,7 @@ pub fn slab_bays(
         let lo = a + e * DVec2::new(q[0] as f64, q[2] as f64);
         let hi = a + e * DVec2::new(q[1] as f64, q[3] as f64);
         for (sx, sz) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
-            let corner = DVec2::new(
-                if sx > 0.0 { hi.x } else { lo.x },
-                if sz > 0.0 { hi.y } else { lo.y },
-            );
+            let corner = DVec2::new(if sx > 0.0 { hi.x } else { lo.x }, if sz > 0.0 { hi.y } else { lo.y });
             let mut poly: Vec<DVec2> = (0..=12)
                 .map(|t| {
                     let ang = FRAC_PI_2 * f64::from(t) / 12.0;
@@ -895,19 +742,7 @@ pub fn slab_bays(
     }
 }
 
-pub fn frame(
-    m: &mut BuildingModel,
-    a: DVec2,
-    b: DVec2,
-    levels: &[f64],
-    thick: f64,
-    bay: f64,
-    col: f64,
-    ground: f64,
-    stuff: Stuff,
-    roofed: bool,
-    hole: Option<(DVec2, f64)>,
-) {
+pub fn frame(m: &mut BuildingModel, a: DVec2, b: DVec2, levels: &[f64], thick: f64, bay: f64, col: f64, ground: f64, stuff: Stuff, roofed: bool, hole: Option<(DVec2, f64)>) {
     let n = ((b - a) / bay).ceil().max(DVec2::ONE);
     let e = (b - a) / n;
     let at = |i: usize, j: usize| a + e * DVec2::new(i as f64 + 0.5, j as f64 + 0.5);
@@ -917,12 +752,7 @@ pub fn frame(
         for i in 0..n.x as usize {
             for j in 0..n.y as usize {
                 let p = at(i, j);
-                m.block(
-                    v3(p.x - col, ground, p.y - col),
-                    v3(p.x + col, levels[0], p.y + col),
-                    0.01,
-                    stuff,
-                );
+                m.block(v3(p.x - col, ground, p.y - col), v3(p.x + col, levels[0], p.y + col), 0.01, stuff);
             }
         }
     }
@@ -938,12 +768,7 @@ pub fn frame(
                 if cut.is_some_and(|(c, r, _)| p.distance(c) < r + col) {
                     continue;
                 }
-                m.block(
-                    v3(p.x - col * 0.5, w[0], p.y - col * 0.5),
-                    v3(p.x + col * 0.5, top, p.y + col * 0.5),
-                    0.01,
-                    stuff,
-                );
+                m.block(v3(p.x - col * 0.5, w[0], p.y - col * 0.5), v3(p.x + col * 0.5, top, p.y + col * 0.5), 0.01, stuff);
             }
         }
         if slab {
@@ -961,12 +786,7 @@ pub fn storeys(m: &mut BuildingModel, inner: &[f64]) {
     levels.extend(inner.iter().copied().filter(|&l| l > lo.y && l < hi.y));
     levels.push(hi.y);
     // (x, -z) anticlockwise
-    let outline = vec![
-        DVec2::new(lo.x, -hi.z),
-        DVec2::new(hi.x, -hi.z),
-        DVec2::new(hi.x, -lo.z),
-        DVec2::new(lo.x, -lo.z),
-    ];
+    let outline = vec![DVec2::new(lo.x, -hi.z), DVec2::new(hi.x, -hi.z), DVec2::new(hi.x, -lo.z), DVec2::new(lo.x, -lo.z)];
     // a storey the recipe drew itself at that level keeps its own plan
     let drawn = std::mem::take(&mut m.storeys);
     for w in levels.windows(2) {
@@ -980,9 +800,6 @@ pub fn storeys(m: &mut BuildingModel, inner: &[f64]) {
     }
     let boxes = m.boxes();
     for (p, b) in m.pieces.iter_mut().zip(&boxes) {
-        p.storey = levels[1..levels.len() - 1]
-            .iter()
-            .filter(|&&l| b.center.y >= l)
-            .count() as u16;
+        p.storey = levels[1..levels.len() - 1].iter().filter(|&&l| b.center.y >= l).count() as u16;
     }
 }

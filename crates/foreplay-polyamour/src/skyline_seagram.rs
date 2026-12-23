@@ -115,25 +115,11 @@ pub fn curtain_wall(
             m.storey = f as u16;
             // Muntz-metal spandrel over the slab edge and the sill
             m.tint = 2.0;
-            kit.slab_in(
-                m,
-                &fr,
-                [0.0, fr.len],
-                [y0 - 0.12, y0 + 0.72],
-                [-0.12, -0.04],
-                Stuff::Bronze,
-            );
+            kit.slab_in(m, &fr, [0.0, fr.len], [y0 - 0.12, y0 + 0.72], [-0.12, -0.04], Stuff::Bronze);
             m.tint = glass_tint;
             for i in 0..count {
                 let u = w * i as f64;
-                kit.slab_in(
-                    m,
-                    &fr,
-                    [u + 0.02, u + w - 0.02],
-                    [y0 + 0.72, y1 - 0.12],
-                    [-0.08, -0.06],
-                    glass,
-                );
+                kit.slab_in(m, &fr, [u + 0.02, u + w - 0.02], [y0 + 0.72, y1 - 0.12], [-0.08, -0.06], glass);
                 panes += 1;
             }
         }
@@ -146,27 +132,9 @@ pub fn curtain_wall(
             for f in f0..f1 {
                 m.storey = f as u16;
                 let ya = if f == f0 { y_bot } else { levels[f] } - 0.12;
-                let yb = if f + 1 == f1 {
-                    y_top
-                } else {
-                    levels[f + 1] - 0.12
-                };
-                kit.slab_in(
-                    m,
-                    &fr,
-                    [u - web * 0.5, u + web * 0.5],
-                    [ya, yb],
-                    [-0.04, depth - 0.04],
-                    Stuff::Bronze,
-                );
-                kit.slab_in(
-                    m,
-                    &fr,
-                    [u - 0.057, u + 0.057],
-                    [ya, yb],
-                    [depth - 0.06, depth - 0.04],
-                    Stuff::Bronze,
-                );
+                let yb = if f + 1 == f1 { y_top } else { levels[f + 1] - 0.12 };
+                kit.slab_in(m, &fr, [u - web * 0.5, u + web * 0.5], [ya, yb], [-0.04, depth - 0.04], Stuff::Bronze);
+                kit.slab_in(m, &fr, [u - 0.057, u + 0.057], [ya, yb], [depth - 0.06, depth - 0.04], Stuff::Bronze);
             }
             mullions += 1;
         }
@@ -182,14 +150,7 @@ fn granite_base(m: &mut BuildingModel, kit: &mut Kit, outline: &[DVec2], top: f6
     m.tint = 1.0;
     for e in 0..n {
         let fr = EdgeFrame::new(outline[e], outline[(e + 1) % n]);
-        kit.slab_in(
-            m,
-            &fr,
-            [0.0, fr.len],
-            [-3.2, top],
-            [-0.4, 0.0],
-            Stuff::Granite,
-        );
+        kit.slab_in(m, &fr, [0.0, fr.len], [-3.2, top], [-0.4, 0.0], Stuff::Granite);
     }
     m.tint = 0.0;
 }
@@ -312,22 +273,10 @@ pub fn seagram(s: &SeagramSpec) -> Result<(BuildingModel, SeagramFacts), Skyline
         m.tint = 4.0;
         let b = 0.6;
         for (lo, hi) in [
-            (
-                DVec3::new(xc - pl * 0.5 - b, -0.4, zc - pw * 0.5 - b),
-                DVec3::new(xc + pl * 0.5 + b, 0.45, zc - pw * 0.5),
-            ),
-            (
-                DVec3::new(xc - pl * 0.5 - b, -0.4, zc + pw * 0.5),
-                DVec3::new(xc + pl * 0.5 + b, 0.45, zc + pw * 0.5 + b),
-            ),
-            (
-                DVec3::new(xc - pl * 0.5 - b, -0.4, zc - pw * 0.5),
-                DVec3::new(xc - pl * 0.5, 0.45, zc + pw * 0.5),
-            ),
-            (
-                DVec3::new(xc + pl * 0.5, -0.4, zc - pw * 0.5),
-                DVec3::new(xc + pl * 0.5 + b, 0.45, zc + pw * 0.5),
-            ),
+            (DVec3::new(xc - pl * 0.5 - b, -0.4, zc - pw * 0.5 - b), DVec3::new(xc + pl * 0.5 + b, 0.45, zc - pw * 0.5)),
+            (DVec3::new(xc - pl * 0.5 - b, -0.4, zc + pw * 0.5), DVec3::new(xc + pl * 0.5 + b, 0.45, zc + pw * 0.5 + b)),
+            (DVec3::new(xc - pl * 0.5 - b, -0.4, zc - pw * 0.5), DVec3::new(xc - pl * 0.5, 0.45, zc + pw * 0.5)),
+            (DVec3::new(xc + pl * 0.5, -0.4, zc - pw * 0.5), DVec3::new(xc + pl * 0.5 + b, 0.45, zc + pw * 0.5)),
         ] {
             m.block(lo, hi, 0.03, Stuff::Marble);
         }
@@ -366,18 +315,7 @@ pub fn seagram(s: &SeagramSpec) -> Result<(BuildingModel, SeagramFacts), Skyline
         DVec2::new((x0 + inset + x1) * 0.5, 0.0),
         DVec2::new((s.slab_deep - inset) * 0.5, hz - inset),
     );
-    curtain_wall(
-        &mut m,
-        &mut kit,
-        &lobby,
-        &lv,
-        0,
-        1,
-        module * 2.0,
-        1,
-        Stuff::Glass,
-        5.0,
-    );
+    curtain_wall(&mut m, &mut kit, &lobby, &lv, 0, 1, module * 2.0, 1, Stuff::Glass, 5.0);
     m.tint = 1.0;
     let cols_z = (s.slab_long / s.column_bay).round() as usize;
     let cols_x = (s.slab_deep / s.column_bay).round() as usize;
@@ -416,18 +354,7 @@ pub fn seagram(s: &SeagramSpec) -> Result<(BuildingModel, SeagramFacts), Skyline
     );
 
     // ---- the slab: curtain wall up to the mechanical storey, then the louvred screen
-    let (panes, mullions) = curtain_wall(
-        &mut m,
-        &mut kit,
-        &slab,
-        &lv,
-        1,
-        top_office,
-        module,
-        s.windows_per_bay,
-        Stuff::Glass,
-        7.0,
-    );
+    let (panes, mullions) = curtain_wall(&mut m, &mut kit, &slab, &lv, 1, top_office, module, s.windows_per_bay, Stuff::Glass, 7.0);
     let ns = slab.len();
     m.tint = 1.0;
     for e in 0..ns {
@@ -436,27 +363,13 @@ pub fn seagram(s: &SeagramSpec) -> Result<(BuildingModel, SeagramFacts), Skyline
         let slats = ((y1 - y0 - 0.6) / 0.32) as usize;
         for k in 0..slats {
             let y = y0 + 0.3 + 0.32 * k as f64;
-            kit.slab_in(
-                &mut m,
-                &fr,
-                [0.0, fr.len],
-                [y, y + 0.12],
-                [-0.3, 0.02],
-                Stuff::Bronze,
-            );
+            kit.slab_in(&mut m, &fr, [0.0, fr.len], [y, y + 0.12], [-0.3, 0.02], Stuff::Bronze);
         }
         // mullions carry on over the screen
         let count = (fr.len / module).round().max(1.0) as usize;
         for i in 0..=count {
             let u = fr.len * i as f64 / count as f64;
-            kit.slab_in(
-                &mut m,
-                &fr,
-                [u - 0.03, u + 0.03],
-                [y0, y1],
-                [-0.04, 0.11],
-                Stuff::Bronze,
-            );
+            kit.slab_in(&mut m, &fr, [u - 0.03, u + 0.03], [y0, y1], [-0.04, 0.11], Stuff::Bronze);
         }
     }
     // the frame inside: columns, beams, floors one a bay, the core
@@ -487,14 +400,7 @@ pub fn seagram(s: &SeagramSpec) -> Result<(BuildingModel, SeagramFacts), Skyline
         m.tint = 1.0;
         for i in 0..=s.windows_per_bay {
             let u = fr.len * i as f64 / s.windows_per_bay as f64;
-            kit.slab_in(
-                &mut m,
-                &fr,
-                [u - 0.03, u + 0.03],
-                [lv[f], lv[f + 1]],
-                [-0.04, 0.12],
-                Stuff::Bronze,
-            );
+            kit.slab_in(&mut m, &fr, [u - 0.03, u + 0.03], [lv[f], lv[f + 1]], [-0.04, 0.12], Stuff::Bronze);
         }
     }
 
@@ -507,26 +413,9 @@ pub fn seagram(s: &SeagramSpec) -> Result<(BuildingModel, SeagramFacts), Skyline
         DVec2::new(bustle_deep * 0.5, bustle_hz),
     );
     let lv_low: Vec<f64> = (0..=10)
-        .map(|i| {
-            if i == 0 {
-                0.0
-            } else {
-                5.4 + 3.9 * (i - 1) as f64
-            }
-        })
+        .map(|i| if i == 0 { 0.0 } else { 5.4 + 3.9 * (i - 1) as f64 })
         .collect();
-    let (p2, m2) = curtain_wall(
-        &mut m,
-        &mut kit,
-        &bustle,
-        &lv_low,
-        1,
-        10,
-        module,
-        s.windows_per_bay,
-        Stuff::Glass,
-        7.0,
-    );
+    let (p2, m2) = curtain_wall(&mut m, &mut kit, &bustle, &lv_low, 1, 10, module, s.windows_per_bay, Stuff::Glass, 7.0);
     m.tint = 0.0;
     m.storey = 0;
     granite_base(&mut m, &mut kit, &bustle, lv_low[1]);
@@ -553,18 +442,7 @@ pub fn seagram(s: &SeagramSpec) -> Result<(BuildingModel, SeagramFacts), Skyline
             DVec2::new((x1 + 3.2 + lot_x1) * 0.5, (za + zb) * 0.5),
             DVec2::new((lot_x1 - x1 - 3.2) * 0.5, (zb - za) * 0.5),
         );
-        let (p3, m3) = curtain_wall(
-            &mut m,
-            &mut kit,
-            &wing,
-            &lv_low,
-            1,
-            4,
-            module,
-            s.windows_per_bay,
-            Stuff::Glass,
-            7.0,
-        );
+        let (p3, m3) = curtain_wall(&mut m, &mut kit, &wing, &lv_low, 1, 4, module, s.windows_per_bay, Stuff::Glass, 7.0);
         panes += p3;
         mullions += m3;
         m.tint = 1.0;
@@ -611,29 +489,16 @@ mod tests {
         assert_eq!(f.floors, 38);
         assert!((f.setback / (90.0 * FT) - 1.0).abs() < 0.02);
         for p in &f.pools {
-            assert!(
-                (p.x / (70.0 * FT) - 1.0).abs() < 0.02 && (p.y / (46.0 * FT) - 1.0).abs() < 0.02
-            );
+            assert!((p.x / (70.0 * FT) - 1.0).abs() < 0.02 && (p.y / (46.0 * FT) - 1.0).abs() < 0.02);
         }
         // demolish-anything: up to 60,000 pieces, 20,000 bearing; the frame bears, the skin hangs
         let bearing = m.pieces.iter().filter(|p| p.bears).count();
         assert!(m.pieces.len() <= 60_000, "{} pieces", m.pieces.len());
         assert!(bearing <= 20_000 && bearing > 3_000, "{bearing} bearing");
-        assert!(
-            m.pieces
-                .iter()
-                .all(|p| (p.storey as usize) < m.storeys.len())
-        );
-        assert!(
-            m.boxes()
-                .iter()
-                .all(|b| !b.bears || matches!(b.stuff, Stuff::Steel | Stuff::Concrete))
-        );
+        assert!(m.pieces.iter().all(|p| (p.storey as usize) < m.storeys.len()));
+        assert!(m.boxes().iter().all(|b| !b.bears || matches!(b.stuff, Stuff::Steel | Stuff::Concrete)));
         let (lo, hi) = m.bounds().unwrap();
-        assert!(
-            ((hi.x - lo.x) / (295.0 * FT) - 1.0).abs() < 0.03,
-            "{lo} {hi}"
-        );
+        assert!(((hi.x - lo.x) / (295.0 * FT) - 1.0).abs() < 0.03, "{lo} {hi}");
         // five windows to every 27.75 ft bay
         assert!(f.panes > 3_500, "{}", f.panes);
     }
@@ -665,3 +530,4 @@ mod tests {
         );
     }
 }
+

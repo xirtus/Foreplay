@@ -8,7 +8,7 @@
 //! Sutro Baths and the Chicago exposition hall live in [`crate::iron_glass_landmarks`] and are
 //! listed in the iron-and-glass set.
 
-use crate::landmark_set::{Landmark, built};
+use crate::landmark_set::{built, Landmark};
 use crate::suspension_bridge::{golden_gate, suspension_bridge};
 
 pub const SET: &[Landmark] = &[Landmark {

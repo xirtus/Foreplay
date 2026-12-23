@@ -17,7 +17,7 @@
 use crate::building_mesh::triangulate_region;
 use crate::building_model::{BuildingModel, Stuff};
 use crate::building_pieces::PieceMesh;
-use crate::handmade_kit::{Mb, slab, v2, v3};
+use crate::handmade_kit::{slab, v2, v3, Mb};
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::f64::consts::{PI, TAU};
 

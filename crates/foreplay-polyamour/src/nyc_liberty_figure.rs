@@ -249,11 +249,7 @@ pub fn robed_figure(s: &FigureSpec, pose: &PoseSpec) -> Result<Figure, String> {
             cn += 1.0;
         }
     }
-    let crown_r = if cn > 0.0 {
-        cr / cn
-    } else {
-        (hhi - hlo).x * 0.5
-    };
+    let crown_r = if cn > 0.0 { cr / cn } else { (hhi - hlo).x * 0.5 };
 
     // ---- the gown: a sheet round the torso and legs, hung from the bust and hips ----
     let mut ax = DVec2::ZERO;
@@ -341,32 +337,17 @@ pub fn robed_figure(s: &FigureSpec, pose: &PoseSpec) -> Result<Figure, String> {
             // the cloak: a second layer from the left shoulder across to the right hip
             let side = (ang - face_a).sin();
             let band = y - (h * 0.50 + h * 0.11 * side);
-            let cloak = if band > 0.0 {
-                0.010 * h * (band / (h * 0.02)).min(1.0)
-            } else {
-                0.0
-            };
-            let cf = if cloak > 0.0 {
-                0.004 * h * ((band * 9.0 / h + ang * 3.0) * TAU).sin()
-            } else {
-                0.0
-            };
+            let cloak = if band > 0.0 { 0.010 * h * (band / (h * 0.02)).min(1.0) } else { 0.0 };
+            let cf = if cloak > 0.0 { 0.004 * h * ((band * 9.0 / h + ang * 3.0) * TAU).sin() } else { 0.0 };
             let rad = r[i][a] * flare + fold(ang, y) + cloak + cf;
-            ring.push(DVec3::new(
-                ax.x + ang.sin() * rad,
-                y,
-                ax.y + ang.cos() * rad,
-            ));
+            ring.push(DVec3::new(ax.x + ang.sin() * rad, y, ax.y + ang.cos() * rad));
         }
         rows.push(ring);
     }
     // the yoke: from the shoulder line in to the neckline round the base of the neck
     let neck = DVec2::new(head_c.x, head_c.z);
     let last = rows[nr - 1].clone();
-    for (j, (lift, keep)) in [(0.004, 0.55), (0.007, 0.25), (0.008, 0.0)]
-        .iter()
-        .enumerate()
-    {
+    for (j, (lift, keep)) in [(0.004, 0.55), (0.007, 0.25), (0.008, 0.0)].iter().enumerate() {
         let collar = 0.036 * h + 0.002 * h * j as f64;
         let ring = last
             .iter()
@@ -394,18 +375,10 @@ pub fn robed_figure(s: &FigureSpec, pose: &PoseSpec) -> Result<Figure, String> {
 }
 
 /// Cuts a mesh into plates of about `size` and adds each as a piece.
-pub fn plates(
-    m: &mut BuildingModel,
-    mesh: &PieceMesh,
-    size: f64,
-    thick: f64,
-    stuff: Stuff,
-) -> usize {
+pub fn plates(m: &mut BuildingModel, mesh: &PieceMesh, size: f64, thick: f64, stuff: Stuff) -> usize {
     let mut groups: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
     for t in mesh.indices.chunks_exact(3) {
-        let c = t.iter().fold(DVec3::ZERO, |s, &i| {
-            s + DVec3::from(mesh.vertices[i as usize].pos.map(f64::from))
-        }) / 3.0;
+        let c = t.iter().fold(DVec3::ZERO, |s, &i| s + DVec3::from(mesh.vertices[i as usize].pos.map(f64::from))) / 3.0;
         let key = (c / size).floor().as_i64vec3().to_array();
         groups.entry(key).or_default().extend_from_slice(t);
     }
@@ -433,44 +406,18 @@ mod probe {
     #[test]
     #[ignore]
     fn where_things_are() {
-        let person =
-            foreplay_people::Person::new(&foreplay_people::PersonRecipe::woman(1886, 1.70, 62.0))
-                .unwrap();
+        let person = foreplay_people::Person::new(&foreplay_people::PersonRecipe::woman(1886, 1.70, 62.0)).unwrap();
         let rest = person.rest_skin();
         let posed = person.pose(&super::liberty_pose()).unwrap();
-        let top = rest
-            .iter()
-            .cloned()
-            .fold([0.0f32; 3], |a, b| if b[1] > a[1] { b } else { a });
-        let nose = rest
-            .iter()
-            .filter(|v| v[1] > 1.5)
-            .cloned()
-            .fold([0.0f32, 0.0, -9.0], |a, b| if b[2] > a[2] { b } else { a });
-        let back = rest
-            .iter()
-            .filter(|v| v[1] > 1.5)
-            .cloned()
-            .fold([0.0f32, 0.0, 9.0], |a, b| if b[2] < a[2] { b } else { a });
-        let lx = rest
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1[0].total_cmp(&b.1[0]))
-            .unwrap();
-        let rx = rest
-            .iter()
-            .enumerate()
-            .min_by(|a, b| a.1[0].total_cmp(&b.1[0]))
-            .unwrap();
+        let top = rest.iter().cloned().fold([0.0f32; 3], |a, b| if b[1] > a[1] { b } else { a });
+        let nose = rest.iter().filter(|v| v[1] > 1.5).cloned().fold([0.0f32, 0.0, -9.0], |a, b| if b[2] > a[2] { b } else { a });
+        let back = rest.iter().filter(|v| v[1] > 1.5).cloned().fold([0.0f32, 0.0, 9.0], |a, b| if b[2] < a[2] { b } else { a });
+        let lx = rest.iter().enumerate().max_by(|a, b| a.1[0].total_cmp(&b.1[0])).unwrap();
+        let rx = rest.iter().enumerate().min_by(|a, b| a.1[0].total_cmp(&b.1[0])).unwrap();
         println!("top {top:?} nose {nose:?} back {back:?}");
         println!("rest +x tip {:?} posed {:?}", lx.1, posed[lx.0]);
         println!("rest -x tip {:?} posed {:?}", rx.1, posed[rx.0]);
-        let toe = rest
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| v[1] < 0.1)
-            .max_by(|a, b| a.1[2].total_cmp(&b.1[2]))
-            .unwrap();
+        let toe = rest.iter().enumerate().filter(|(_, v)| v[1] < 0.1).max_by(|a, b| a.1[2].total_cmp(&b.1[2])).unwrap();
         println!("toe {:?} posed {:?}", toe.1, posed[toe.0]);
     }
 }

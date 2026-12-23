@@ -55,14 +55,7 @@ impl Default for IvySpec {
             leaves: 26.0,
             leaf: 0.075,
             most: 40_000,
-            avoid: vec![
-                Stuff::Glass,
-                Stuff::StainedGlass,
-                Stuff::PaintedWood,
-                Stuff::Water,
-                Stuff::Dark,
-                Stuff::Leaf,
-            ],
+            avoid: vec![Stuff::Glass, Stuff::StainedGlass, Stuff::PaintedWood, Stuff::Water, Stuff::Dark, Stuff::Leaf],
         }
     }
 }
@@ -111,44 +104,24 @@ const SKIN: f64 = 0.006;
 
 /// Whether something not to be grown on lies just over the surface, such as a pane on a wall.
 fn covered(s: &TouchIndex, spec: &IvySpec, g: &Grip) -> bool {
-    g.free == 0.0
-        && s.ray(g.at, g.normal, 0.05)
-            .is_some_and(|t| spec.avoid.contains(&t.stuff))
+    g.free == 0.0 && s.ray(g.at, g.normal, 0.05).is_some_and(|t| spec.avoid.contains(&t.stuff))
 }
 
 /// One step from `p` along `dir` over the surface with the normal `n`. A `loose` shoot
 /// does not follow the edge of a ledge but hangs over it.
-fn feel(
-    s: &TouchIndex,
-    spec: &IvySpec,
-    p: DVec3,
-    n: DVec3,
-    dir: DVec3,
-    free: f64,
-    loose: bool,
-) -> Option<Grip> {
+fn feel(s: &TouchIndex, spec: &IvySpec, p: DVec3, n: DVec3, dir: DVec3, free: f64, loose: bool) -> Option<Grip> {
     let d = spec.step;
     let lift = p + n * 0.02;
     let good = |stuff: Stuff| !spec.avoid.contains(&stuff);
     let flat = |v: DVec3, n: DVec3| (v - n * v.dot(n)).normalize_or(n.any_orthonormal_vector());
     // a corner that closes: climb the new face
     if let Some(t) = s.ray(lift, dir, d + 0.01) {
-        return good(t.stuff).then(|| Grip {
-            at: t.at + t.normal * SKIN,
-            normal: t.normal,
-            dir: flat(n + dir * 0.2, t.normal),
-            free: 0.0,
-        });
+        return good(t.stuff).then(|| Grip { at: t.at + t.normal * SKIN, normal: t.normal, dir: flat(n + dir * 0.2, t.normal), free: 0.0 });
     }
     let q = lift + dir * d;
     let hold = if free > 0.0 { 0.16 } else { 0.055 };
     if let Some(t) = s.ray(q, -n, hold) {
-        return good(t.stuff).then(|| Grip {
-            at: t.at + t.normal * SKIN,
-            normal: t.normal,
-            dir: flat(dir, t.normal),
-            free: 0.0,
-        });
+        return good(t.stuff).then(|| Grip { at: t.at + t.normal * SKIN, normal: t.normal, dir: flat(dir, t.normal), free: 0.0 });
     }
     // an edge that opens: reach back round it, but never along the underside
     if free == 0.0
@@ -156,12 +129,7 @@ fn feel(
         && let Some(t) = s.ray(q - n * 0.055, -dir, d + 0.03)
         && t.normal.y > -0.5
     {
-        return good(t.stuff).then(|| Grip {
-            at: t.at + t.normal * SKIN,
-            normal: t.normal,
-            dir: flat(-n + dir * 0.2, t.normal),
-            free: 0.0,
-        });
+        return good(t.stuff).then(|| Grip { at: t.at + t.normal * SKIN, normal: t.normal, dir: flat(-n + dir * 0.2, t.normal), free: 0.0 });
     }
     // nothing to hold: the end bows down under its weight
     let free = free + d;
@@ -169,12 +137,7 @@ fn feel(
         return None;
     }
     let bow = (dir - DVec3::Y * (free / 0.35).min(1.0) * 0.55).normalize_or(-DVec3::Y);
-    Some(Grip {
-        at: p + bow * d,
-        normal: (n * 0.9 + DVec3::Y * 0.1).normalize_or(n),
-        dir: bow,
-        free,
-    })
+    Some(Grip { at: p + bow * d, normal: (n * 0.9 + DVec3::Y * 0.1).normalize_or(n), dir: bow, free })
 }
 
 impl Ivy {
@@ -193,43 +156,17 @@ impl Ivy {
             // the nearest surface in 26 directions
             let found = (0..27)
                 .filter(|i| *i != 13)
-                .filter_map(|i| {
-                    s.ray(
-                        *r,
-                        DVec3::new(
-                            f64::from(i % 3) - 1.0,
-                            f64::from(i / 3 % 3) - 1.0,
-                            f64::from(i / 9) - 1.0,
-                        )
-                        .normalize(),
-                        0.6,
-                    )
-                })
+                .filter_map(|i| s.ray(*r, DVec3::new(f64::from(i % 3) - 1.0, f64::from(i / 3 % 3) - 1.0, f64::from(i / 9) - 1.0).normalize(), 0.6))
                 .filter(|t| !spec.avoid.contains(&t.stuff))
                 .min_by(|a, b| a.t.total_cmp(&b.t));
             let Some(t) = found else { continue };
             for k in 0..3 {
                 let a = (f64::from(k) - 1.0) * 0.7 + rng.pm(0.3);
-                let up = (DVec3::Y - t.normal * t.normal.y)
-                    .normalize_or(t.normal.any_orthonormal_vector());
-                nodes.push(IvyNode {
-                    at: t.at + t.normal * SKIN,
-                    normal: t.normal,
-                    parent: None,
-                    born: 0.0,
-                    free: 0.0,
-                    radius: 0.0,
-                });
+                let up = (DVec3::Y - t.normal * t.normal.y).normalize_or(t.normal.any_orthonormal_vector());
+                nodes.push(IvyNode { at: t.at + t.normal * SKIN, normal: t.normal, parent: None, born: 0.0, free: 0.0, radius: 0.0 });
                 let node = nodes.len() as u32 - 1;
                 queue.push(Reverse((0, tips.len() as u32)));
-                tips.push(Tip {
-                    node,
-                    dir: DQuat::from_axis_angle(t.normal, a) * up,
-                    stem: stems,
-                    left: spec.reach * rng.span(0.75, 1.0),
-                    start: 0.0,
-                    mother: u32::MAX,
-                });
+                tips.push(Tip { node, dir: DQuat::from_axis_angle(t.normal, a) * up, stem: stems, left: spec.reach * rng.span(0.75, 1.0), start: 0.0, mother: u32::MAX });
                 stems += 1;
             }
         }
@@ -237,14 +174,7 @@ impl Ivy {
             if nodes.len() >= spec.most {
                 break;
             }
-            let Tip {
-                node,
-                dir,
-                stem,
-                left,
-                start,
-                mother,
-            } = tips[id as usize];
+            let Tip { node, dir, stem, left, start, mother } = tips[id as usize];
             let from = nodes[node as usize];
             if left <= 0.0 {
                 continue;
@@ -252,80 +182,35 @@ impl Ivy {
             // wander: slow noise along the stem, and a pull upwards on walls
             let sway = noise2(from.born * 2.2, f64::from(stem) * 7.3, spec.seed) - 0.5;
             let up = DVec3::Y - from.normal * from.normal.y;
-            let want = if from.free > 0.0 {
-                dir
-            } else {
-                DQuat::from_axis_angle(from.normal, sway * 1.1) * dir + up * spec.climb * 0.22
-            };
-            let want = if from.free > 0.0 {
-                want.normalize_or(dir)
-            } else {
-                (want - from.normal * want.dot(from.normal)).normalize_or(dir)
-            };
+            let want = if from.free > 0.0 { dir } else { DQuat::from_axis_angle(from.normal, sway * 1.1) * dir + up * spec.climb * 0.22 };
+            let want = if from.free > 0.0 { want.normalize_or(dir) } else { (want - from.normal * want.dot(from.normal)).normalize_or(dir) };
             let crowd = |p: DVec3| {
                 let c = cell(p);
                 // the first stems push through between the others
                 let r2 = (spec.space * if start == 0.0 { 0.45 } else { 1.0 }).powi(2);
-                (0..27).any(|i| {
-                    near.get(&(c + IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1)))
-                        .is_some_and(|l| {
-                            l.iter().any(|(n, st)| {
-                                let n = &nodes[*n as usize];
-                                // not its own last stretch, and not the shoot it is just leaving
-                                let kin = (*st == stem && from.born - n.born < 0.25)
-                                    || (*st == mother && from.born - start < 0.22)
-                                    || (start == 0.0 && from.born < 0.4);
-                                !kin && n.at.distance_squared(p) < r2
-                            })
-                        })
-                })
+                (0..27).any(|i| near.get(&(c + IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1))).is_some_and(|l| l.iter().any(|(n, st)| {
+                    let n = &nodes[*n as usize];
+                    // not its own last stretch, and not the shoot it is just leaving
+                    let kin = (*st == stem && from.born - n.born < 0.25) || (*st == mother && from.born - start < 0.22) || (start == 0.0 && from.born < 0.4);
+                    !kin && n.at.distance_squared(p) < r2
+                })))
             };
             let side = if rng.next() < 0.5 { 1.0 } else { -1.0 };
             let next = [0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6].iter().find_map(|a| {
                 let d = DQuat::from_axis_angle(from.normal, a * side) * want;
-                feel(
-                    s,
-                    spec,
-                    from.at,
-                    from.normal,
-                    d,
-                    from.free,
-                    stem.is_multiple_of(2),
-                )
-                .filter(|g| !crowd(g.at) && !covered(s, spec, g))
+                feel(s, spec, from.at, from.normal, d, from.free, stem.is_multiple_of(2)).filter(|g| !crowd(g.at) && !covered(s, spec, g))
             });
             let Some(g) = next else { continue };
             let born = from.born + spec.step;
-            nodes.push(IvyNode {
-                at: g.at,
-                normal: g.normal,
-                parent: Some(node),
-                born,
-                free: g.free,
-                radius: 0.0,
-            });
+            nodes.push(IvyNode { at: g.at, normal: g.normal, parent: Some(node), born, free: g.free, radius: 0.0 });
             let new = nodes.len() as u32 - 1;
             near.entry(cell(g.at)).or_default().push((new, stem));
-            tips[id as usize] = Tip {
-                node: new,
-                dir: g.dir,
-                stem,
-                left: left - spec.step,
-                start,
-                mother,
-            };
+            tips[id as usize] = Tip { node: new, dir: g.dir, stem, left: left - spec.step, start, mother };
             queue.push(Reverse((key(born), id)));
             if g.free == 0.0 && rng.next() < spec.branch * spec.step {
                 let a = side * rng.span(0.5, 1.05);
                 queue.push(Reverse((key(born), tips.len() as u32)));
-                tips.push(Tip {
-                    node: new,
-                    dir: DQuat::from_axis_angle(g.normal, a) * g.dir,
-                    stem: stems,
-                    left: (left - spec.step) * rng.span(0.55, 0.95),
-                    start: born,
-                    mother: stem,
-                });
+                tips.push(Tip { node: new, dir: DQuat::from_axis_angle(g.normal, a) * g.dir, stem: stems, left: (left - spec.step) * rng.span(0.55, 0.95), start: born, mother: stem });
                 stems += 1;
             }
         }
@@ -378,17 +263,10 @@ impl Ivy {
         let mut green: BTreeMap<[i32; 3], [PieceMesh; 2]> = BTreeMap::new();
         let cell = |p: DVec3, s: f64| (p / s).floor().as_ivec3().to_array();
         for c in self.chains() {
-            let mut alive: Vec<u32> = c
-                .iter()
-                .copied()
-                .filter(|i| self.nodes[*i as usize].born <= t)
-                .collect();
+            let mut alive: Vec<u32> = c.iter().copied().filter(|i| self.nodes[*i as usize].born <= t).collect();
             alive.dedup();
             // one tube for each stretch of much the same thickness
-            for run in alive.windows(9).step_by(8).chain(
-                (!(alive.len().saturating_sub(1)).is_multiple_of(8))
-                    .then(|| &alive[(alive.len() - 1) / 8 * 8..]),
-            ) {
+            for run in alive.windows(9).step_by(8).chain((!(alive.len().saturating_sub(1)).is_multiple_of(8)).then(|| &alive[(alive.len() - 1) / 8 * 8..])) {
                 let path: Vec<DVec3> = run.iter().map(|i| self.nodes[*i as usize].at).collect();
                 if path.len() < 2 {
                     continue;
@@ -396,10 +274,7 @@ impl Ivy {
                 let own = &self.nodes[run[1] as usize];
                 let old = ((t - own.born) / 3.0).clamp(0.25, 1.0);
                 let r = (own.radius * old).max(0.0015);
-                crate::building_trim::join(
-                    wood.entry(cell(path[0], 1.5)).or_default(),
-                    &tube(&path, r, if r > 0.006 { 6 } else { 4 }),
-                );
+                crate::building_trim::join(wood.entry(cell(path[0], 1.5)).or_default(), &tube(&path, r, if r > 0.006 { 6 } else { 4 }));
             }
         }
         for (i, n) in self.nodes.iter().enumerate() {
@@ -415,14 +290,11 @@ impl Ivy {
                 // stalks lift the blade off the wall and turn it to the light
                 let around = rng.span(0.0, TAU);
                 let x = n.normal.any_orthonormal_vector();
-                let off =
-                    (x * around.cos() + n.normal.cross(x) * around.sin()) * rng.span(0.01, 0.055);
+                let off = (x * around.cos() + n.normal.cross(x) * around.sin()) * rng.span(0.01, 0.055);
                 let at = n.at + off + n.normal * rng.span(0.025, 0.075);
-                let face =
-                    (n.normal + DVec3::Y * rng.span(0.15, 0.65) + off * 5.0).normalize_or(DVec3::Y);
+                let face = (n.normal + DVec3::Y * rng.span(0.15, 0.65) + off * 5.0).normalize_or(DVec3::Y);
                 let down = (-DVec3::Y + off * 6.0 + x * rng.pm(0.35)).normalize_or(-DVec3::Y);
-                let down =
-                    (down - face * down.dot(face)).normalize_or(face.any_orthonormal_vector());
+                let down = (down - face * down.dot(face)).normalize_or(face.any_orthonormal_vector());
                 let g = green.entry(cell(at, 0.5)).or_default();
                 leaf(&mut g[0], at, face, down, size, rng.next(), true);
                 leaf(&mut g[1], at, face, down, size * 1.1, rng.next(), false);
@@ -434,26 +306,10 @@ impl Ivy {
         for (k, [fine, far]) in green {
             let mid = (DVec3::from(k.map(f64::from)) + 0.5) * 0.5;
             let own = |mut q: PieceMesh| {
-                q.vertices.iter_mut().for_each(|v| {
-                    v.pos = (DVec3::from(v.pos.map(f64::from)) - mid)
-                        .as_vec3()
-                        .to_array()
-                });
+                q.vertices.iter_mut().for_each(|v| v.pos = (DVec3::from(v.pos.map(f64::from)) - mid).as_vec3().to_array());
                 q
             };
-            let shape = m.shape_lods(
-                vec![
-                    PieceLod {
-                        mesh: own(fine),
-                        min_px: 90.0,
-                    },
-                    PieceLod {
-                        mesh: own(far),
-                        min_px: 0.0,
-                    },
-                ],
-                Stuff::Leaf,
-            );
+            let shape = m.shape_lods(vec![PieceLod { mesh: own(fine), min_px: 90.0 }, PieceLod { mesh: own(far), min_px: 0.0 }], Stuff::Leaf);
             m.place(shape, mid, bevy_math::DMat3::IDENTITY, DVec3::ONE);
         }
         (m.bears, m.tint) = was;
@@ -461,16 +317,7 @@ impl Ivy {
 }
 
 /// Half of an ivy leaf from the stalk to its tip, as (across, along) for a leaf 1 wide.
-const HALF: [[f64; 2]; 8] = [
-    [0.0, 0.10],
-    [0.20, -0.06],
-    [0.33, 0.02],
-    [0.30, 0.20],
-    [0.50, 0.34],
-    [0.27, 0.52],
-    [0.13, 0.66],
-    [0.0, 1.02],
-];
+const HALF: [[f64; 2]; 8] = [[0.0, 0.10], [0.20, -0.06], [0.33, 0.02], [0.30, 0.20], [0.50, 0.34], [0.27, 0.52], [0.13, 0.66], [0.0, 1.02]];
 
 /// One leaf: five lobes folded along the middle, seen from both sides. `uv` lies in the leaf with
 /// the stalk at 0; `edge` carries its shade.
@@ -480,15 +327,8 @@ fn leaf(m: &mut PieceMesh, at: DVec3, face: DVec3, down: DVec3, size: f64, shade
     let put = |m: &mut PieceMesh, x: f64, y: f64| {
         let fold = 0.16 * x.abs() - 0.22 * (y - 0.35).max(0.0).powi(2);
         let p = at + (side * x + down * y + face * fold) * size;
-        let n = (face - side * x.signum() * 0.16 * f64::from(u8::from(x != 0.0))
-            + down * 0.35 * (y - 0.35).max(0.0))
-        .normalize();
-        m.vertices.push(PieceVertex {
-            pos: p.as_vec3().to_array(),
-            normal: n.as_vec3().to_array(),
-            uv: DVec2::new(x, y).as_vec2().to_array(),
-            edge: shade as f32,
-        });
+        let n = (face - side * x.signum() * 0.16 * f64::from(u8::from(x != 0.0)) + down * 0.35 * (y - 0.35).max(0.0)).normalize();
+        m.vertices.push(PieceVertex { pos: p.as_vec3().to_array(), normal: n.as_vec3().to_array(), uv: DVec2::new(x, y).as_vec2().to_array(), edge: shade as f32 });
     };
     if fine {
         put(m, 0.0, 0.34);
@@ -527,20 +367,10 @@ mod tests {
         for j in 0..10 {
             for i in 0..8 {
                 let (x, y) = (-4.0 + f64::from(i), 0.4 * f64::from(j));
-                m.block(
-                    v(x, y, -0.6),
-                    v(x + 0.995, y + 0.395, 0.0),
-                    0.01,
-                    Stuff::Limestone,
-                );
+                m.block(v(x, y, -0.6), v(x + 0.995, y + 0.395, 0.0), 0.01, Stuff::Limestone);
             }
         }
-        m.block(
-            v(-4.0, 2.4, 0.0),
-            v(4.0, 2.55, 0.25),
-            0.01,
-            Stuff::Limestone,
-        );
+        m.block(v(-4.0, 2.4, 0.0), v(4.0, 2.55, 0.25), 0.01, Stuff::Limestone);
         m.block(v(1.0, 0.0, 0.0), v(1.6, 3.4, 0.6), 0.01, Stuff::Limestone);
         m.block(v(-2.0, 0.9, -0.02), v(-1.0, 2.1, 0.02), 0.0, Stuff::Glass);
         let s = TouchIndex::new(&m, v(-5.0, -1.0, -2.0), v(5.0, 6.0, 4.0), 0.15);
@@ -560,69 +390,33 @@ mod tests {
         for (i, n) in p.nodes.iter().enumerate() {
             assert!(n.at.is_finite() && n.normal.is_normalized());
             if n.free == 0.0 {
-                assert!(
-                    s.ray(n.at + n.normal * 0.02, -n.normal, 0.05).is_some(),
-                    "holds on"
-                );
-                let on = n.at.x > -1.98
-                    && n.at.x < -1.02
-                    && n.at.y > 0.92
-                    && n.at.y < 2.08
-                    && n.at.z > 0.0;
+                assert!(s.ray(n.at + n.normal * 0.02, -n.normal, 0.05).is_some(), "holds on");
+                let on = n.at.x > -1.98 && n.at.x < -1.02 && n.at.y > 0.92 && n.at.y < 2.08 && n.at.z > 0.0;
                 assert!(!on, "on the window at {}", n.at);
             }
             assert!(n.free <= spec.free);
             if let Some(q) = n.parent {
                 let q = &p.nodes[q as usize];
-                assert!(
-                    (q.born - n.born).abs() < spec.step * 1.01
-                        && q.radius >= n.radius
-                        && n.parent.is_some_and(|q| (q as usize) < i)
-                );
-                assert!(
-                    q.at.distance(n.at) < spec.step * 2.0 + 0.1,
-                    "jump of {}",
-                    q.at.distance(n.at)
-                );
+                assert!((q.born - n.born).abs() < spec.step * 1.01 && q.radius >= n.radius && n.parent.is_some_and(|q| (q as usize) < i));
+                assert!(q.at.distance(n.at) < spec.step * 2.0 + 0.1, "jump of {}", q.at.distance(n.at));
             }
         }
         // on the ledge, round the buttress
         assert!(p.nodes.iter().any(|n| n.normal.y > 0.9 && n.at.y > 2.0));
-        assert!(
-            p.nodes
-                .iter()
-                .any(|n| n.normal.x.abs() > 0.9 && n.at.z > 0.1)
-        );
+        assert!(p.nodes.iter().any(|n| n.normal.x.abs() > 0.9 && n.at.z > 0.1));
         // and some ends hang over the ledge
         assert!(p.nodes.iter().any(|n| n.free > 0.2));
         let before = m.pieces.len();
         p.put(&mut m, &spec, p.age());
-        println!(
-            "{} nodes, {} chains, {} pieces, {} triangles, top {top:.2}",
-            p.nodes.len(),
-            p.chains().len(),
-            m.pieces.len() - before,
-            m.shapes[before..]
-                .iter()
-                .map(|s| s.lods[0].mesh.indices.len() / 3)
-                .sum::<usize>()
-        );
+        println!("{} nodes, {} chains, {} pieces, {} triangles, top {top:.2}", p.nodes.len(), p.chains().len(), m.pieces.len() - before, m.shapes[before..].iter().map(|s| s.lods[0].mesh.indices.len() / 3).sum::<usize>());
     }
 
     #[test]
     fn ivy_survives_bad_input() {
         let (mut m, s) = corner();
         let spec = IvySpec::default();
-        assert!(
-            Ivy::grow(&s, &[DVec3::splat(f64::NAN), DVec3::splat(40.0)], &spec)
-                .nodes
-                .is_empty()
-        );
-        assert!(
-            Ivy::grow(&TouchIndex::default(), &[DVec3::ZERO], &spec)
-                .nodes
-                .is_empty()
-        );
+        assert!(Ivy::grow(&s, &[DVec3::splat(f64::NAN), DVec3::splat(40.0)], &spec).nodes.is_empty());
+        assert!(Ivy::grow(&TouchIndex::default(), &[DVec3::ZERO], &spec).nodes.is_empty());
         Ivy::default().put(&mut m, &spec, 1.0);
     }
 }

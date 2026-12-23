@@ -43,14 +43,7 @@ fn slack(stuff: Stuff, bears: bool, thin: f64) -> f64 {
         // one skin that was poured or spread, not set by hand piece by piece
         Stuff::Stucco | Stuff::Plaster | Stuff::Concrete | Stuff::Mortar => 0.0,
         _ if bears => 0.0012,
-        Stuff::Glass
-        | Stuff::StainedGlass
-        | Stuff::Steel
-        | Stuff::PaintedSteel
-        | Stuff::Stainless
-        | Stuff::Aluminium
-        | Stuff::Titanium
-        | Stuff::Gilt => 0.0015,
+        Stuff::Glass | Stuff::StainedGlass | Stuff::Steel | Stuff::PaintedSteel | Stuff::Stainless | Stuff::Aluminium | Stuff::Titanium | Stuff::Gilt => 0.0015,
         _ => 0.003,
     };
     most.min(thin * 0.15)
@@ -59,21 +52,11 @@ fn slack(stuff: Stuff, bears: bool, thin: f64) -> f64 {
 /// A piece's mesh where it stands in the building.
 fn standing(mesh: &PieceMesh, (t, at): (DMat3, DVec3)) -> Mesh {
     let turn = t.inverse().transpose();
-    let of = |f: fn(&PieceVertex) -> [f32; 3]| {
-        mesh.vertices
-            .iter()
-            .map(move |v| DVec3::from(f(v).map(f64::from)))
-    };
+    let of = |f: fn(&PieceVertex) -> [f32; 3]| mesh.vertices.iter().map(move |v| DVec3::from(f(v).map(f64::from)));
     Mesh {
         at: of(|v| v.pos).map(|p| t * p + at).collect(),
-        normal: of(|v| v.normal)
-            .map(|n| (turn * n).normalize_or(DVec3::Y))
-            .collect(),
-        uv: mesh
-            .vertices
-            .iter()
-            .map(|v| DVec2::from(v.uv.map(f64::from)))
-            .collect(),
+        normal: of(|v| v.normal).map(|n| (turn * n).normalize_or(DVec3::Y)).collect(),
+        uv: mesh.vertices.iter().map(|v| DVec2::from(v.uv.map(f64::from))).collect(),
         more: mesh.vertices.iter().map(|v| f64::from(v.edge)).collect(),
         tris: mesh.indices.as_chunks::<3>().0.to_vec(),
     }
@@ -86,10 +69,7 @@ fn packed(m: &Mesh, (t, at): (DMat3, DVec3)) -> PieceMesh {
         vertices: (0..m.at.len())
             .map(|i| PieceVertex {
                 pos: (back * (m.at[i] - at)).as_vec3().to_array(),
-                normal: (turn * m.normal[i])
-                    .normalize_or(DVec3::Y)
-                    .as_vec3()
-                    .to_array(),
+                normal: (turn * m.normal[i]).normalize_or(DVec3::Y).as_vec3().to_array(),
                 uv: m.uv[i].as_vec2().to_array(),
                 edge: m.more[i] as f32,
             })
@@ -108,27 +88,15 @@ impl BuildingModel {
     /// The same with a seed and a strength of your own: 0.35 for a new steel tower, 1 for a
     /// medieval church. Returns how many pieces were bent.
     pub fn rumple(&mut self, seed: u64, strength: f64) -> usize {
-        let Some((lo, hi)) = self.bounds() else {
-            return 0;
-        };
-        self.set_in(
-            &Rumple::new(seed, (hi - lo).max_element(), strength).ground(0.0),
-            seed,
-            strength,
-            None,
-        )
+        let Some((lo, hi)) = self.bounds() else { return 0 };
+        self.set_in(&Rumple::new(seed, (hi - lo).max_element(), strength).ground(0.0), seed, strength, None)
     }
 
     /// [`BuildingModel::rumple`] for one of many buildings in a game: the meshes that pieces get of
     /// their own hold no more than `room` triangles together, the largest faces first. Two models
     /// of the same house, near and far or whole, bend alike when `size` (its longest side) is the same.
     pub fn rumple_within(&mut self, seed: u64, size: f64, strength: f64, room: usize) -> usize {
-        self.set_in(
-            &Rumple::new(seed, size, strength).ground(0.0),
-            seed,
-            strength,
-            Some(room as f64),
-        )
+        self.set_in(&Rumple::new(seed, size, strength).ground(0.0), seed, strength, Some(room as f64))
     }
 
     /// The model as a world shows it: as it is when it was bent before, otherwise set in one field
@@ -162,33 +130,20 @@ impl BuildingModel {
                 let c = b.center;
                 // the move, turn and stretch that fits the field best at 27 points of the piece
                 let steps: [(DVec3, DVec3); 27] = std::array::from_fn(|i| {
-                    let k = DVec3::new(
-                        (i % 3) as f64 - 1.0,
-                        (i / 3 % 3) as f64 - 1.0,
-                        (i / 9) as f64 - 1.0,
-                    );
+                    let k = DVec3::new((i % 3) as f64 - 1.0, (i / 3 % 3) as f64 - 1.0, (i / 9) as f64 - 1.0);
                     let r = k * b.half;
-                    (
-                        k,
-                        field.shift(c + b.axes[0] * r.x + b.axes[1] * r.y + b.axes[2] * r.z),
-                    )
+                    (k, field.shift(c + b.axes[0] * r.x + b.axes[1] * r.y + b.axes[2] * r.z))
                 });
                 let step = steps.iter().map(|s| s.1).sum::<DVec3>() / 27.0;
                 let mut j = DMat3::ZERO;
                 for (n, axis) in b.axes.iter().enumerate() {
-                    let per = steps.iter().map(|(k, d)| *d * k[n]).sum::<DVec3>()
-                        / (18.0 * b.half[n].max(1.0e-3));
+                    let per = steps.iter().map(|(k, d)| *d * k[n]).sum::<DVec3>() / (18.0 * b.half[n].max(1.0e-3));
                     j += DMat3::from_cols(per * axis.x, per * axis.y, per * axis.z);
                 }
-                let miss = steps
-                    .iter()
-                    .map(|(k, d)| {
-                        let r = b.axes[0] * (k.x * b.half.x)
-                            + b.axes[1] * (k.y * b.half.y)
-                            + b.axes[2] * (k.z * b.half.z);
-                        (*d - step - j * r).length()
-                    })
-                    .fold(0.0, f64::max);
+                let miss = steps.iter().map(|(k, d)| {
+                    let r = b.axes[0] * (k.x * b.half.x) + b.axes[1] * (k.y * b.half.y) + b.axes[2] * (k.z * b.half.z);
+                    (*d - step - j * r).length()
+                }).fold(0.0, f64::max);
                 // a hair larger by what it misses, so that no light shows through a joint
                 for (axis, half) in b.axes.iter().zip(b.half.to_array()) {
                     let more = *axis * (miss.min(0.0005) / half.max(0.01));
@@ -209,45 +164,22 @@ impl BuildingModel {
         let mut bend: Vec<(usize, f64, f64, f64)> = (0..moved.len())
             .into_par_iter()
             // a large face shows its flatness sooner than a small one
-            .filter(|i| {
-                moved[*i].2
-                    > if boxes[*i].half.length() > 2.2 {
-                        MISS * 0.1
-                    } else {
-                        MISS
-                    }
-                    && frame(&self.pieces[*i].m).0.determinant().abs() > 1.0e-12
-            })
+            .filter(|i| moved[*i].2 > if boxes[*i].half.length() > 2.2 { MISS * 0.1 } else { MISS } && frame(&self.pieces[*i].m).0.determinant().abs() > 1.0e-12)
             .filter_map(|i| {
                 let p = &self.pieces[i];
                 let s = &self.shapes[p.shape as usize];
                 let h = boxes[i].half;
                 let side = (h.x * h.y).max(h.y * h.z).max(h.z * h.x).sqrt() * 2.0;
                 let longest = fine.max((side / 3.0).min(2.5)).max(side / 20.0);
-                let has: f64 = s
-                    .lods
-                    .iter()
-                    .map(|l| l.mesh.indices.len() as f64 / 3.0)
-                    .sum();
+                let has: f64 = s.lods.iter().map(|l| l.mesh.indices.len() as f64 / 3.0).sum();
                 let will = standing(&s.lods.first()?.mesh, frame(&p.m)).count_at(longest);
-                let cost = if uses[p.shape as usize] == 1 {
-                    (will - has).max(1.0)
-                } else {
-                    will.max(has)
-                };
+                let cost = if uses[p.shape as usize] == 1 { (will - has).max(1.0) } else { will.max(has) };
                 Some((i, longest, cost, moved[i].2 * side * side / cost))
             })
             .collect();
         bend.sort_by(|a, b| b.3.total_cmp(&a.3).then(a.0.cmp(&b.0)));
-        let surface: f64 = boxes
-            .iter()
-            .map(|b| (b.half.x * b.half.y + b.half.y * b.half.z + b.half.z * b.half.x) * 8.0)
-            .sum();
-        let mut left = room.unwrap_or_else(|| {
-            ROOM.max(self.triangles(0) as f64 * 0.08)
-                .max(surface * 3.0)
-                .min(ROOM * 3.0)
-        });
+        let surface: f64 = boxes.iter().map(|b| (b.half.x * b.half.y + b.half.y * b.half.z + b.half.z * b.half.x) * 8.0).sum();
+        let mut left = room.unwrap_or_else(|| ROOM.max(self.triangles(0) as f64 * 0.08).max(surface * 3.0).min(ROOM * 3.0));
         bend.retain(|b| {
             let fits = b.2 <= left;
             left -= if fits { b.2 } else { 0.0 };
@@ -265,9 +197,7 @@ impl BuildingModel {
                     let (t, at) = frame(&p.m);
                     let turn = t.inverse().transpose();
                     m.at.iter_mut().for_each(|q| *q = t * *q + at);
-                    m.normal
-                        .iter_mut()
-                        .for_each(|n| *n = (turn * *n).normalize_or(DVec3::Y));
+                    m.normal.iter_mut().for_each(|n| *n = (turn * *n).normalize_or(DVec3::Y));
                     m.bend(field, *longest, 200_000);
                     l.mesh = packed(&m, (moved[*i].0, moved[*i].1));
                     for v in l.mesh.vertices.iter().filter(|_| k == 0) {
@@ -287,25 +217,12 @@ impl BuildingModel {
             self.shapes.push(s);
         }
         for (i, (m, b)) in moved.iter_mut().zip(&boxes).enumerate() {
-            let (turn, push) = hand(
-                seed ^ u64::from(self.pieces[i].seed),
-                b.half,
-                slack(b.stuff, b.bears, 2.0 * b.half.min_element()) * strength.min(1.0),
-            );
+            let (turn, push) = hand(seed ^ u64::from(self.pieces[i].seed), b.half, slack(b.stuff, b.bears, 2.0 * b.half.min_element()) * strength.min(1.0));
             // about the middle of the piece, and never up or down on the ground
             let c = field.at(b.center);
-            let low = b
-                .axes
-                .iter()
-                .zip(b.half.to_array())
-                .map(|(a, h)| a.y.abs() * h)
-                .sum::<f64>();
+            let low = b.axes.iter().zip(b.half.to_array()).map(|(a, h)| a.y.abs() * h).sum::<f64>();
             let feet = b.center.y - low < 0.05;
-            let (turn, push) = if feet {
-                (DMat3::IDENTITY, DVec3::new(push.x, 0.0, push.z))
-            } else {
-                (turn, push)
-            };
+            let (turn, push) = if feet { (DMat3::IDENTITY, DVec3::new(push.x, 0.0, push.z)) } else { (turn, push) };
             self.pieces[i].m = rows(turn * m.0, c + turn * (m.1 - c) + push);
         }
         for c in &mut self.contacts {
@@ -323,14 +240,7 @@ impl BuildingModel {
             used[p.shape as usize] = true;
         }
         let mut next = 0;
-        let to: Vec<u32> = used
-            .iter()
-            .map(|u| {
-                let k = next;
-                next += u32::from(*u);
-                k
-            })
-            .collect();
+        let to: Vec<u32> = used.iter().map(|u| { let k = next; next += u32::from(*u); k }).collect();
         for p in &mut self.pieces {
             p.shape = to[p.shape as usize];
         }
@@ -349,12 +259,7 @@ impl BuildingModel {
             }
             let Some(l) = s.lods.first() else { continue };
             let (t, at) = frame(&p.m);
-            let v: Vec<DVec3> = l
-                .mesh
-                .vertices
-                .iter()
-                .map(|v| t * DVec3::from(v.pos.map(f64::from)) + at)
-                .collect();
+            let v: Vec<DVec3> = l.mesh.vertices.iter().map(|v| t * DVec3::from(v.pos.map(f64::from)) + at).collect();
             for i in l.mesh.indices.as_chunks::<3>().0 {
                 let t = i.map(|i| v[i as usize]);
                 // nobody sees the side a building stands on
@@ -368,13 +273,8 @@ impl BuildingModel {
 
     /// What is still too straight, in plain words; empty when nothing is.
     pub fn flat_faults(&self) -> Vec<String> {
-        let names: std::collections::HashMap<u32, String> = self
-            .shapes
-            .iter()
-            .map(|s| (s.stuff as u32, format!("{:?}", s.stuff)))
-            .collect();
-        self.flatness()
-            .faults(|k| names.get(&k).cloned().unwrap_or_default())
+        let names: std::collections::HashMap<u32, String> = self.shapes.iter().map(|s| (s.stuff as u32, format!("{:?}", s.stuff))).collect();
+        self.flatness().faults(|k| names.get(&k).cloned().unwrap_or_default())
     }
 }
 
@@ -397,21 +297,9 @@ mod tests {
         let faults = bent.flat_faults();
         assert!(faults.is_empty(), "{faults:?}");
         crate::demolish::demolishable(&bent).unwrap();
-        assert!(
-            bent.shapes
-                .iter()
-                .zip(0..)
-                .filter(|(s, _)| open_edges(s) > 0)
-                .count()
-                == 0
-        );
+        assert!(bent.shapes.iter().zip(0..).filter(|(s, _)| open_edges(s) > 0).count() == 0);
         for (a, b) in flat.boxes().iter().zip(bent.boxes()) {
-            assert!(
-                a.center.distance(b.center) < 0.12,
-                "{} to {}",
-                a.center,
-                b.center
-            );
+            assert!(a.center.distance(b.center) < 0.12, "{} to {}", a.center, b.center);
         }
         let (a, b) = (flat.bounds().unwrap(), bent.bounds().unwrap());
         assert!((a.0.y - b.0.y).abs() < 0.06, "{} {}", a.0.y, b.0.y);

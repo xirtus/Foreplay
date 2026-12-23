@@ -108,23 +108,13 @@ impl MonumentSpec {
         check("base", self.base, 3.0, 60.0)?;
         check("top", self.top, self.base * 0.3, self.base)?;
         check("shaft", self.shaft, self.base * 3.0, self.base * 15.0)?;
-        check(
-            "pyramidion",
-            self.pyramidion,
-            self.top * 0.5,
-            self.top * 3.0,
-        )?;
+        check("pyramidion", self.pyramidion, self.top * 0.5, self.top * 3.0)?;
         check("course", self.course, 0.2, 1.5)?;
         check("slab_course", self.slab_course, 0.4, 3.0)?;
         check("stone", self.stone, 0.4, 5.0)?;
         check("wall_top", self.wall_top, 0.15, self.top * 0.3)?;
         check("wall_foot", self.wall_foot, self.wall_top, self.base * 0.4)?;
-        check(
-            "hollow_foot",
-            self.hollow_foot,
-            1.0,
-            self.base - 2.0 * self.wall_top,
-        )?;
+        check("hollow_foot", self.hollow_foot, 1.0, self.base - 2.0 * self.wall_top)?;
         check("hollow_upper", self.hollow_upper, 1.0, self.top)?;
         check("first_stage", self.first_stage, 0.0, self.shaft)
     }
@@ -172,22 +162,8 @@ pub fn washington_monument(s: &MonumentSpec) -> Result<BuildingModel, ClassicalE
 
     // ---- foundation, hidden under the knoll: the old gneiss block and the 1880 slab round it
     let f = s.base * 0.5;
-    blocks(
-        &mut m,
-        v3(-f * 1.45, -7.1 * k, -f * 1.45),
-        v3(f * 1.45, -0.002, f * 1.45),
-        DVec3::new(4.5, 3.6, 4.5),
-        0.05,
-        Stuff::Granite,
-    );
-    blocks(
-        &mut m,
-        v3(-f * 2.3, -11.2 * k, -f * 2.3),
-        v3(f * 2.3, -7.1 * k - 0.002, f * 2.3),
-        DVec3::new(9.0, 4.0, 9.0),
-        0.05,
-        Stuff::Concrete,
-    );
+    blocks(&mut m, v3(-f * 1.45, -7.1 * k, -f * 1.45), v3(f * 1.45, -0.002, f * 1.45), DVec3::new(4.5, 3.6, 4.5), 0.05, Stuff::Granite);
+    blocks(&mut m, v3(-f * 2.3, -11.2 * k, -f * 2.3), v3(f * 2.3, -7.1 * k - 0.002, f * 2.3), DVec3::new(9.0, 4.0, 9.0), 0.05, Stuff::Concrete);
 
     // ---- shaft ----
     let courses = (s.shaft / s.course).round().max(1.0) as usize;
@@ -219,16 +195,8 @@ pub fn washington_monument(s: &MonumentSpec) -> Result<BuildingModel, ClassicalE
     let fd = s.half(0.0);
     for e in [-1.0, 1.0] {
         m.block(
-            v3(
-                e * door[0] - if e > 0.0 { 0.08 } else { 0.0 },
-                0.0,
-                fd - 1.4,
-            ),
-            v3(
-                e * door[0] + if e < 0.0 { 0.08 } else { 0.0 },
-                c * door_courses as f64 - 0.05,
-                fd - 0.2,
-            ),
+            v3(e * door[0] - if e > 0.0 { 0.08 } else { 0.0 }, 0.0, fd - 1.4),
+            v3(e * door[0] + if e < 0.0 { 0.08 } else { 0.0 }, c * door_courses as f64 - 0.05, fd - 0.2),
             0.01,
             Stuff::Bronze,
         );
@@ -259,10 +227,7 @@ pub fn washington_monument(s: &MonumentSpec) -> Result<BuildingModel, ClassicalE
     let (w0, w1) = (2.0 * FT * k, 2.0 * FT * k + 3.0 * FT * k);
     let mut rows = vec![
         ([y0, win_low], every(vec![], vec![])),
-        (
-            [win_low, win_high],
-            every(vec![[-w1, -w0], [w0, w1]], vec![]),
-        ),
+        ([win_low, win_high], every(vec![[-w1, -w0], [w0, w1]], vec![])),
         (
             [win_high, win_low + s.slab_course],
             every(vec![], vec![[-w1 - 0.3, -w0 + 0.3], [w0 - 0.3, w1 + 0.3]]),
@@ -284,16 +249,10 @@ pub fn washington_monument(s: &MonumentSpec) -> Result<BuildingModel, ClassicalE
     };
     let apex = 8.9 * 0.0254 * k;
     let cap_top = tip - 0.06 * k;
-    m.once(
-        loft_stone(&sq(half(y)), &sq(half(cap_top)), y, cap_top, 0.01),
-        s.stuff,
-    );
+    m.once(loft_stone(&sq(half(y)), &sq(half(cap_top)), y, cap_top, 0.01), s.stuff);
     m.bears = false;
     let base = half(cap_top) + 0.004;
-    m.once(
-        loft_stone(&sq(base), &sq(0.002), cap_top, cap_top + apex, 0.0),
-        Stuff::Aluminium,
-    );
+    m.once(loft_stone(&sq(base), &sq(0.002), cap_top, cap_top + apex, 0.0), Stuff::Aluminium);
     m.bears = true;
 
     // ---- inside: iron frame for the lift, landings and flights against the walls ----
@@ -322,15 +281,7 @@ pub fn washington_monument(s: &MonumentSpec) -> Result<BuildingModel, ClassicalE
         bears: false,
         ..Default::default()
     };
-    flight(
-        &mut stair,
-        v3(0.0, rise, 0.0),
-        wide,
-        rise,
-        per,
-        tread,
-        Stuff::CastIron,
-    );
+    flight(&mut stair, v3(0.0, rise, 0.0), wide, rise, per, tread, Stuff::CastIron);
     let run = tread * f64::from(per - 1);
     for i in 0..n as usize {
         let top = rise * (i + 1) as f64;
@@ -363,12 +314,7 @@ pub fn washington_monument(s: &MonumentSpec) -> Result<BuildingModel, ClassicalE
         (v2(-fh, -lift - col), v2(-lift - col - 0.02, lift + col)),
         (v2(lift + col + 0.02, -lift - col), v2(fh, lift + col)),
     ] {
-        m.block(
-            v3(a.x, y0 - 0.25, a.y),
-            v3(b.x, y0, b.y),
-            0.01,
-            Stuff::Concrete,
-        );
+        m.block(v3(a.x, y0 - 0.25, a.y), v3(b.x, y0, b.y), 0.01, Stuff::Concrete);
     }
     m.storeys.push(Storey {
         outline: square(pin(y0 + 0.5)),

@@ -43,30 +43,15 @@ impl Dice {
 
 /// Straight moulding along X from `x0` to `x1` at height `y`, standing on the facade plane `z`,
 /// cut into stones about `stone` long. The profile is `(out, up)`.
-pub fn moulding(
-    m: &mut BuildingModel,
-    profile: &[DVec2],
-    x: [f64; 2],
-    y: f64,
-    z: f64,
-    stone: f64,
-    stuff: Stuff,
-) {
+pub fn moulding(m: &mut BuildingModel, profile: &[DVec2], x: [f64; 2], y: f64, z: f64, stone: f64, stuff: Stuff) {
     let len = x[1] - x[0];
     if len < 0.02 {
         return;
     }
     let n = (len / stone).round().max(1.0);
     let l = len / n;
-    let f = |x: f64| Frame {
-        at: v3(x, 0.0, 0.0),
-        out: DVec3::Z,
-        up: DVec3::Y,
-    };
-    let shape = m.shape(
-        run_profile(profile, &[f(0.0005), f(l - 0.0005)], false),
-        stuff,
-    );
+    let f = |x: f64| Frame { at: v3(x, 0.0, 0.0), out: DVec3::Z, up: DVec3::Y };
+    let shape = m.shape(run_profile(profile, &[f(0.0005), f(l - 0.0005)], false), stuff);
     for i in 0..n as usize {
         m.stand(shape, v3(x[0] + l * i as f64, y, z), 0.0);
     }
@@ -80,107 +65,39 @@ pub fn casement(w: f64, h: f64, rows: u32, back: f64) -> Vec<(Stuff, PieceMesh)>
     let (fr, z0, z1) = (0.06, back - 0.07, back);
     let bx = |a: DVec3, b: DVec3| soft_box(a, b, 0.004);
     // frame
-    join(
-        &mut wood,
-        &bx(v3(-w * 0.5, 0.0, z0), v3(-w * 0.5 + fr, h, z1)),
-    );
-    join(
-        &mut wood,
-        &bx(v3(w * 0.5 - fr, 0.0, z0), v3(w * 0.5, h, z1)),
-    );
-    join(
-        &mut wood,
-        &bx(v3(-w * 0.5 + fr, h - fr, z0), v3(w * 0.5 - fr, h, z1)),
-    );
-    join(
-        &mut wood,
-        &bx(
-            v3(-w * 0.5 + fr, 0.0, z0 - 0.01),
-            v3(w * 0.5 - fr, 0.05, z1 + 0.01),
-        ),
-    );
-    let transom = if h > 2.2 {
-        (h * 0.18).clamp(0.4, 0.7)
-    } else {
-        0.0
-    };
+    join(&mut wood, &bx(v3(-w * 0.5, 0.0, z0), v3(-w * 0.5 + fr, h, z1)));
+    join(&mut wood, &bx(v3(w * 0.5 - fr, 0.0, z0), v3(w * 0.5, h, z1)));
+    join(&mut wood, &bx(v3(-w * 0.5 + fr, h - fr, z0), v3(w * 0.5 - fr, h, z1)));
+    join(&mut wood, &bx(v3(-w * 0.5 + fr, 0.0, z0 - 0.01), v3(w * 0.5 - fr, 0.05, z1 + 0.01)));
+    let transom = if h > 2.2 { (h * 0.18).clamp(0.4, 0.7) } else { 0.0 };
     let top = h - fr - transom;
     if transom > 0.0 {
-        join(
-            &mut wood,
-            &bx(
-                v3(-w * 0.5 + fr, top - 0.03, z0 - 0.01),
-                v3(w * 0.5 - fr, top + 0.04, z1 + 0.01),
-            ),
-        );
-        join(
-            &mut glass,
-            &bx(
-                v3(-w * 0.5 + fr, top + 0.04, z0 + 0.03),
-                v3(w * 0.5 - fr, h - fr, z0 + 0.036),
-            ),
-        );
-        join(
-            &mut wood,
-            &bx(
-                v3(-0.016, top + 0.04, z0 + 0.02),
-                v3(0.016, h - fr, z0 + 0.05),
-            ),
-        );
+        join(&mut wood, &bx(v3(-w * 0.5 + fr, top - 0.03, z0 - 0.01), v3(w * 0.5 - fr, top + 0.04, z1 + 0.01)));
+        join(&mut glass, &bx(v3(-w * 0.5 + fr, top + 0.04, z0 + 0.03), v3(w * 0.5 - fr, h - fr, z0 + 0.036)));
+        join(&mut wood, &bx(v3(-0.016, top + 0.04, z0 + 0.02), v3(0.016, h - fr, z0 + 0.05)));
     }
     // two leaves, slightly proud of the frame, meeting on a moulded central post
     let (lw, st, rail) = ((w - 2.0 * fr) * 0.5, 0.055, 0.075);
     for side in [-1.0, 1.0] {
-        let (xa, xb) = if side < 0.0 {
-            (-w * 0.5 + fr, 0.0)
-        } else {
-            (0.0, w * 0.5 - fr)
-        };
+        let (xa, xb) = if side < 0.0 { (-w * 0.5 + fr, 0.0) } else { (0.0, w * 0.5 - fr) };
         let (ya, yb) = (0.05, top - 0.03);
         let zl = [z0 + 0.01, z0 + 0.055];
         join(&mut wood, &bx(v3(xa, ya, zl[0]), v3(xa + st, yb, zl[1])));
         join(&mut wood, &bx(v3(xb - st, ya, zl[0]), v3(xb, yb, zl[1])));
         // bottom rail with a small panel, top rail
         let panel = if h > 1.8 { 0.32 } else { 0.0 };
-        join(
-            &mut wood,
-            &bx(
-                v3(xa + st, ya, zl[0]),
-                v3(xb - st, ya + rail + panel, zl[1] - 0.012),
-            ),
-        );
-        join(
-            &mut wood,
-            &bx(v3(xa + st, yb - rail * 0.8, zl[0]), v3(xb - st, yb, zl[1])),
-        );
+        join(&mut wood, &bx(v3(xa + st, ya, zl[0]), v3(xb - st, ya + rail + panel, zl[1] - 0.012)));
+        join(&mut wood, &bx(v3(xa + st, yb - rail * 0.8, zl[0]), v3(xb - st, yb, zl[1])));
         let (gy0, gy1) = (ya + rail + panel, yb - rail * 0.8);
         let n = rows.max(1);
         for k in 1..n {
             let y = gy0 + (gy1 - gy0) * f64::from(k) / f64::from(n);
-            join(
-                &mut wood,
-                &bx(
-                    v3(xa + st, y - 0.014, zl[0] + 0.008),
-                    v3(xb - st, y + 0.014, zl[1] - 0.008),
-                ),
-            );
+            join(&mut wood, &bx(v3(xa + st, y - 0.014, zl[0] + 0.008), v3(xb - st, y + 0.014, zl[1] - 0.008)));
         }
-        join(
-            &mut glass,
-            &bx(
-                v3(xa + st, gy0, zl[0] + 0.02),
-                v3(xb - st, gy1, zl[0] + 0.026),
-            ),
-        );
+        join(&mut glass, &bx(v3(xa + st, gy0, zl[0] + 0.02), v3(xb - st, gy1, zl[0] + 0.026)));
         let _ = lw;
     }
-    join(
-        &mut wood,
-        &bx(
-            v3(-0.022, 0.05, z0 + 0.05),
-            v3(0.022, top - 0.03, z0 + 0.075),
-        ),
-    );
+    join(&mut wood, &bx(v3(-0.022, 0.05, z0 + 0.05), v3(0.022, top - 0.03, z0 + 0.075)));
     vec![(Stuff::PaintedWood, wood), (Stuff::Glass, glass)]
 }
 
@@ -227,17 +144,11 @@ pub fn chimney_pot(h: f64, r: f64) -> PieceMesh {
 /// `x = 0` to `len`.
 pub fn bar_railing(len: f64, h: f64, pitch: f64) -> PieceMesh {
     let mut m = soft_box(v3(0.0, h - 0.035, -0.022), v3(len, h, 0.022), 0.006);
-    join(
-        &mut m,
-        &soft_box(v3(0.0, 0.04, -0.012), v3(len, 0.07, 0.012), 0.003),
-    );
+    join(&mut m, &soft_box(v3(0.0, 0.04, -0.012), v3(len, 0.07, 0.012), 0.003));
     let n = (len / pitch).round().max(1.0) as usize;
     for i in 0..=n {
         let x = len * i as f64 / n as f64;
-        join(
-            &mut m,
-            &tube(&[v3(x, 0.0, 0.0), v3(x, h - 0.035, 0.0)], 0.008, 6),
-        );
+        join(&mut m, &tube(&[v3(x, 0.0, 0.0), v3(x, h - 0.035, 0.0)], 0.008, 6));
     }
     m
 }
@@ -248,40 +159,13 @@ pub fn shop_front(w: f64, h: f64, back: f64) -> Vec<(Stuff, PieceMesh)> {
     let (mut wood, mut glass) = (PieceMesh::default(), PieceMesh::default());
     let z = back;
     let bx = |a: DVec3, b: DVec3| soft_box(a, b, 0.006);
-    join(
-        &mut wood,
-        &bx(v3(-w * 0.5, 0.0, z - 0.12), v3(w * 0.5, 0.55, z)),
-    );
-    join(
-        &mut wood,
-        &bx(v3(-w * 0.5, h - 0.5, z - 0.12), v3(w * 0.5, h, z + 0.02)),
-    );
-    join(
-        &mut wood,
-        &bx(v3(-w * 0.5, 0.55, z - 0.1), v3(-w * 0.5 + 0.09, h - 0.5, z)),
-    );
-    join(
-        &mut wood,
-        &bx(v3(w * 0.5 - 0.09, 0.55, z - 0.1), v3(w * 0.5, h - 0.5, z)),
-    );
-    join(
-        &mut wood,
-        &bx(v3(-0.04, 0.55, z - 0.1), v3(0.04, h - 0.5, z)),
-    );
-    join(
-        &mut wood,
-        &bx(
-            v3(-w * 0.5 + 0.09, h - 0.95, z - 0.1),
-            v3(w * 0.5 - 0.09, h - 0.9, z),
-        ),
-    );
-    join(
-        &mut glass,
-        &bx(
-            v3(-w * 0.5 + 0.09, 0.55, z - 0.07),
-            v3(w * 0.5 - 0.09, h - 0.5, z - 0.064),
-        ),
-    );
+    join(&mut wood, &bx(v3(-w * 0.5, 0.0, z - 0.12), v3(w * 0.5, 0.55, z)));
+    join(&mut wood, &bx(v3(-w * 0.5, h - 0.5, z - 0.12), v3(w * 0.5, h, z + 0.02)));
+    join(&mut wood, &bx(v3(-w * 0.5, 0.55, z - 0.1), v3(-w * 0.5 + 0.09, h - 0.5, z)));
+    join(&mut wood, &bx(v3(w * 0.5 - 0.09, 0.55, z - 0.1), v3(w * 0.5, h - 0.5, z)));
+    join(&mut wood, &bx(v3(-0.04, 0.55, z - 0.1), v3(0.04, h - 0.5, z)));
+    join(&mut wood, &bx(v3(-w * 0.5 + 0.09, h - 0.95, z - 0.1), v3(w * 0.5 - 0.09, h - 0.9, z)));
+    join(&mut glass, &bx(v3(-w * 0.5 + 0.09, 0.55, z - 0.07), v3(w * 0.5 - 0.09, h - 0.5, z - 0.064)));
     vec![(Stuff::Timber, wood), (Stuff::Glass, glass)]
 }
 
@@ -303,44 +187,15 @@ pub struct Cover {
 }
 
 /// Zinc in long sheets with standing seams, as on Paris roofs.
-pub const ZINC: Cover = Cover {
-    width: 0.55,
-    length: 0.0,
-    gauge: 0.0,
-    thick: 0.008,
-    seam: true,
-    stuff: Stuff::Zinc,
-};
+pub const ZINC: Cover = Cover { width: 0.55, length: 0.0, gauge: 0.0, thick: 0.008, seam: true, stuff: Stuff::Zinc };
 /// Natural slates in courses.
-pub const SLATES: Cover = Cover {
-    width: 0.30,
-    length: 0.50,
-    gauge: 0.21,
-    thick: 0.008,
-    seam: false,
-    stuff: Stuff::Slate,
-};
+pub const SLATES: Cover = Cover { width: 0.30, length: 0.50, gauge: 0.21, thick: 0.008, seam: false, stuff: Stuff::Slate };
 /// Plain clay tiles in courses.
-pub const TILES: Cover = Cover {
-    width: 0.18,
-    length: 0.38,
-    gauge: 0.15,
-    thick: 0.014,
-    seam: false,
-    stuff: Stuff::Terracotta,
-};
+pub const TILES: Cover = Cover { width: 0.18, length: 0.38, gauge: 0.15, thick: 0.014, seam: false, stuff: Stuff::Terracotta };
 
 /// Covers a plane slope from `a` to `b` (z, y in section; up the slope) between `x[0]` and `x[1]`,
 /// leaving out the stretches `gaps` (x from, x to, up to y) for dormers. `back` slopes face -Z.
-pub fn sheets(
-    m: &mut BuildingModel,
-    x: [f64; 2],
-    a: DVec2,
-    b: DVec2,
-    gaps: &[(f64, f64, f64)],
-    back: bool,
-    c: &Cover,
-) {
+pub fn sheets(m: &mut BuildingModel, x: [f64; 2], a: DVec2, b: DVec2, gaps: &[(f64, f64, f64)], back: bool, c: &Cover) {
     let n = ((x[1] - x[0]) / c.width).round().max(1.0);
     let w = (x[1] - x[0]) / n;
     let d = b - a;
@@ -356,16 +211,9 @@ pub fn sheets(
         if let Some(s) = cache.iter().find(|s| s.0 == k) {
             return s.1;
         }
-        let mut mesh = soft_box(
-            v3(0.002, 0.0, -c.thick),
-            v3(w - 0.002, l, 0.0),
-            (c.thick * 0.3).min(0.003),
-        );
+        let mut mesh = soft_box(v3(0.002, 0.0, -c.thick), v3(w - 0.002, l, 0.0), (c.thick * 0.3).min(0.003));
         if c.seam {
-            join(
-                &mut mesh,
-                &soft_box(v3(w - 0.012, 0.0, 0.0), v3(w + 0.002, l, 0.03), 0.004),
-            );
+            join(&mut mesh, &soft_box(v3(w - 0.012, 0.0, 0.0), v3(w + 0.002, l, 0.03), 0.004));
         }
         let id = m.shape(mesh, c.stuff);
         cache.push((k, id));
@@ -380,10 +228,7 @@ pub fn sheets(
     m.bears = false;
     for i in 0..n as usize {
         let x0 = x[0] + w * i as f64;
-        let top = gaps
-            .iter()
-            .find(|g| x0 + w > g.0 + 0.01 && x0 < g.1 - 0.01)
-            .map(|g| g.2);
+        let top = gaps.iter().find(|g| x0 + w > g.0 + 0.01 && x0 < g.1 - 0.01).map(|g| g.2);
         // stretches of the slope to cover: below the dormer and above it
         let spans: Vec<(f64, f64)> = match top {
             None => vec![(0.0, 1.0)],
@@ -438,68 +283,23 @@ pub fn bays(m: &mut BuildingModel, lo: DVec3, hi: DVec3, bevel: f64, stuff: Stuf
 /// part its own closed piece (`crate::take_apart`). Glazing bars of one roof slope stay one sash and
 /// a course of slates one strip, which keeps the biggest under 60,000 pieces.
 pub const PIECES: &[(&str, fn() -> Result<BuildingModel, String>)] = &[
-    ("elizabeth_tower", || {
-        near(
-            crate::city_london::elizabeth_tower(&Default::default()),
-            |_| false,
-        )
-    }),
-    ("tower_bridge", || {
-        near_braced(
-            crate::city_tower_bridge::tower_bridge(&Default::default()),
-            |s| s == Stuff::Slate,
-        )
-    }),
-    ("crystal_palace", || {
-        near_braced(
-            crate::city_crystal_palace::crystal_palace(&Default::default()),
-            |s| s == Stuff::PaintedWood,
-        )
-    }),
-    ("haussmann_row", || {
-        near(
-            crate::city_paris::haussmann_row(&Default::default()),
-            |_| false,
-        )
-    }),
-    ("eiffel_tower", || {
-        crate::city_eiffel::eiffel_tower_pieces(&Default::default()).map_err(|e| e.to_string())
-    }),
-    ("arc_de_triomphe", || {
-        near(
-            crate::city_arc::arc_de_triomphe(&Default::default()),
-            |_| false,
-        )
-    }),
-    ("brandenburg_gate", || {
-        near(
-            crate::city_berlin::brandenburg_gate(&Default::default()),
-            |_| false,
-        )
-    }),
-    ("reichstag", || {
-        near(
-            crate::city_reichstag::reichstag(&Default::default()),
-            |_| false,
-        )
-    }),
+    ("elizabeth_tower", || near(crate::city_london::elizabeth_tower(&Default::default()), |_| false)),
+    ("tower_bridge", || near_braced(crate::city_tower_bridge::tower_bridge(&Default::default()), |s| s == Stuff::Slate)),
+    ("crystal_palace", || near_braced(crate::city_crystal_palace::crystal_palace(&Default::default()), |s| s == Stuff::PaintedWood)),
+    ("haussmann_row", || near(crate::city_paris::haussmann_row(&Default::default()), |_| false)),
+    ("eiffel_tower", || crate::city_eiffel::eiffel_tower_pieces(&Default::default()).map_err(|e| e.to_string())),
+    ("arc_de_triomphe", || near(crate::city_arc::arc_de_triomphe(&Default::default()), |_| false)),
+    ("brandenburg_gate", || near(crate::city_berlin::brandenburg_gate(&Default::default()), |_| false)),
+    ("reichstag", || near(crate::city_reichstag::reichstag(&Default::default()), |_| false)),
 ];
 
 /// For iron lattices: the lacing hangs on the main members (`take_apart::apart_with`).
-fn near_braced(
-    m: Result<BuildingModel, crate::classical::ClassicalError>,
-    glued: fn(Stuff) -> bool,
-) -> Result<BuildingModel, String> {
-    m.map(|m| crate::take_apart::apart_with(&m, glued, 0.6))
-        .map_err(|e| e.to_string())
+fn near_braced(m: Result<BuildingModel, crate::classical::ClassicalError>, glued: fn(Stuff) -> bool) -> Result<BuildingModel, String> {
+    m.map(|m| crate::take_apart::apart_with(&m, glued, 0.6)).map_err(|e| e.to_string())
 }
 
-fn near(
-    m: Result<BuildingModel, crate::classical::ClassicalError>,
-    glued: fn(Stuff) -> bool,
-) -> Result<BuildingModel, String> {
-    m.map(|m| crate::take_apart::apart_but(&m, glued))
-        .map_err(|e| e.to_string())
+fn near(m: Result<BuildingModel, crate::classical::ClassicalError>, glued: fn(Stuff) -> bool) -> Result<BuildingModel, String> {
+    m.map(|m| crate::take_apart::apart_but(&m, glued)).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -511,16 +311,8 @@ mod near_versions {
         for (id, build) in PIECES {
             let m = build().unwrap();
             assert!(m.pieces.len() <= 60_000, "{id}: {} pieces", m.pieces.len());
-            let open = m
-                .shapes
-                .iter()
-                .filter(|s| crate::take_apart::solid_fault(&s.lods[0].mesh).open_edges > 0)
-                .count();
-            assert!(
-                open * 50 <= m.shapes.len(),
-                "{id}: {open} of {} shapes open",
-                m.shapes.len()
-            );
+            let open = m.shapes.iter().filter(|s| crate::take_apart::solid_fault(&s.lods[0].mesh).open_edges > 0).count();
+            assert!(open * 50 <= m.shapes.len(), "{id}: {open} of {} shapes open", m.shapes.len());
         }
     }
 
@@ -537,12 +329,7 @@ mod near_versions {
             for i in crate::demolish::Findings::of(&m).lumps {
                 let p = &m.pieces[i as usize];
                 let s = &m.shapes[p.shape as usize];
-                println!(
-                    "    lump {i}: {:?} {:?} at {:?}",
-                    s.stuff,
-                    s.hi - s.lo,
-                    [p.m[0][3], p.m[1][3], p.m[2][3]]
-                );
+                println!("    lump {i}: {:?} {:?} at {:?}", s.stuff, s.hi - s.lo, [p.m[0][3], p.m[1][3], p.m[2][3]]);
             }
         }
     }

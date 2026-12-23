@@ -348,7 +348,11 @@ pub fn arch_ring(
             m.contacts.push(Contact {
                 a: prev,
                 b: id,
-                point: cell.at(u + a0.cos() * q, y - low + a0.sin() * q, (z0 + z1) * 0.5),
+                point: cell.at(
+                    u + a0.cos() * q,
+                    y - low + a0.sin() * q,
+                    (z0 + z1) * 0.5,
+                ),
                 normal: cell.dir(side(a0)),
                 area: d * (z1 - z0),
             });
@@ -374,8 +378,8 @@ pub fn volume6(m: &PieceMesh) -> f64 {
     m.indices
         .chunks_exact(3)
         .map(|t| {
-            let p =
-                [0, 1, 2].map(|k| DVec3::from(m.vertices[t[k] as usize].pos.map(f64::from)) - o);
+            let p = [0, 1, 2]
+                .map(|k| DVec3::from(m.vertices[t[k] as usize].pos.map(f64::from)) - o);
             p[0].dot(p[1].cross(p[2]))
         })
         .sum()
@@ -578,12 +582,7 @@ pub fn arcade_bay(
             for x in cuts.windows(2) {
                 lay(
                     m,
-                    &[
-                        v2(x[0], y[0]),
-                        v2(x[1], y[0]),
-                        v2(x[1], y[1]),
-                        v2(x[0], y[1]),
-                    ],
+                    &[v2(x[0], y[0]), v2(x[1], y[0]), v2(x[1], y[1]), v2(x[0], y[1])],
                 );
             }
             continue;
@@ -614,11 +613,7 @@ pub fn arcade_bay(
             // the moulding goes round the front, the reveal and the back
             let side = |q: DVec2| {
                 let e = q.x;
-                let (l, r) = if right {
-                    (u[0] - e, u[1])
-                } else {
-                    (u[0], u[1] + e)
-                };
+                let (l, r) = if right { (u[0] - e, u[1]) } else { (u[0], u[1] + e) };
                 vec![
                     v3(l, foot + q.y, back - e),
                     v3(l, foot + q.y, e),
@@ -724,11 +719,7 @@ pub fn vault_panel(
         skin(&rows, false)
     };
     let whole = rect(0.0, 0.0);
-    let mut rows = vec![
-        ring(whole, thick),
-        ring(whole, wear),
-        ring(rect(wear, 0.0), 0.0),
-    ];
+    let mut rows = vec![ring(whole, thick), ring(whole, wear), ring(rect(wear, 0.0), 0.0)];
     let mut last = (rect(wear, 0.0), 0.0);
     if let Some(c) = coffer {
         let k = c.steps.max(1);
@@ -750,24 +741,22 @@ pub fn vault_panel(
     let mut inner = patch(last.0, last.1);
     let mut outer = patch(whole, thick);
     // the skin tells which way round it goes: the patch over its last ring follows it
-    let mid =
-        |q: ([f64; 2], [f64; 2]), d: f64| at((q.0[0] + q.0[1]) * 0.5, (q.1[0] + q.1[1]) * 0.5, d);
+    let mid = |q: ([f64; 2], [f64; 2]), d: f64| {
+        at((q.0[0] + q.0[1]) * 0.5, (q.1[0] + q.1[1]) * 0.5, d)
+    };
     let away = mid(last.0, last.1) - mid(whole, thick);
     let towards = |p: &mut PieceMesh, d: DVec3| {
         let s: DVec3 = p
             .indices
             .chunks_exact(3)
             .map(|t| {
-                let q =
-                    [0, 1, 2].map(|k| DVec3::from(p.vertices[t[k] as usize].pos.map(f64::from)));
+                let q = [0, 1, 2].map(|k| DVec3::from(p.vertices[t[k] as usize].pos.map(f64::from)));
                 (q[1] - q[0]).cross(q[2] - q[0])
             })
             .sum();
         if s.dot(d) < 0.0 {
             p.indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
-            p.vertices
-                .iter_mut()
-                .for_each(|v| v.normal = v.normal.map(|x| -x));
+            p.vertices.iter_mut().for_each(|v| v.normal = v.normal.map(|x| -x));
         }
     };
     towards(&mut inner, away);
@@ -780,16 +769,12 @@ pub fn vault_panel(
         .chunks_exact(3)
         .map(|t| {
             let q = [0, 1, 2].map(|k| DVec3::from(m.vertices[t[k] as usize].pos.map(f64::from)));
-            (q[1] - q[0])
-                .cross(q[2] - q[0])
-                .dot((q[0] + q[1] + q[2]) / 3.0 - middle)
+            (q[1] - q[0]).cross(q[2] - q[0]).dot((q[0] + q[1] + q[2]) / 3.0 - middle)
         })
         .sum();
     if side < 0.0 {
         m.indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
-        m.vertices
-            .iter_mut()
-            .for_each(|v| v.normal = v.normal.map(|x| -x));
+        m.vertices.iter_mut().for_each(|v| v.normal = v.normal.map(|x| -x));
     }
     join(&mut m, &inner);
     join(&mut m, &outer);
@@ -837,10 +822,7 @@ pub fn vault_web(
                 );
                 let (um, vm) = ((u0 + u1) * 0.5, (v0 + v1) * 0.5);
                 let mut press = |a: u32, b: u32, p: [f64; 2], q: [f64; 2], from: [f64; 2]| {
-                    let (p0, p1) = (
-                        corner_of(at, p[0], p[1], thick),
-                        corner_of(at, q[0], q[1], thick),
-                    );
+                    let (p0, p1) = (corner_of(at, p[0], p[1], thick), corner_of(at, q[0], q[1], thick));
                     let mid = (p0 + p1) * 0.5;
                     let deep = at((p[0] + q[0]) * 0.5, (p[1] + q[1]) * 0.5, thick)
                         - at((p[0] + q[0]) * 0.5, (p[1] + q[1]) * 0.5, 0.0);

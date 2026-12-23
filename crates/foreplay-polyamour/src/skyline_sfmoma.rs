@@ -168,59 +168,24 @@ pub fn sfmoma(s: &SfmomaSpec) -> Result<(BuildingModel, SfmomaFacts), SkylineErr
     // a brick frame round a panel sunk 0.8 m, both banded like the walls
     let (ly0, ly1) = (oy1 + 1.0, s.centre_height - 0.6);
     let (lz0, lz1) = (-ow - 1.2, ow + 1.2);
-    m.block(
-        DVec3::new(0.8, ly0, lz0),
-        DVec3::new(3.6, ly1, lz1),
-        0.0,
-        Stuff::Brick,
-    );
+    m.block(DVec3::new(0.8, ly0, lz0), DVec3::new(3.6, ly1, lz1), 0.0, Stuff::Brick);
     for (z0, z1) in [(lz0, lz0 + 1.6), (lz1 - 1.6, lz1)] {
-        m.block(
-            DVec3::new(0.0, ly0, z0),
-            DVec3::new(0.8, ly1, z1),
-            0.0,
-            Stuff::Brick,
-        );
+        m.block(DVec3::new(0.0, ly0, z0), DVec3::new(0.8, ly1, z1), 0.0, Stuff::Brick);
     }
-    m.block(
-        DVec3::new(0.0, ly1 - 1.4, lz0),
-        DVec3::new(0.8, ly1, lz1),
-        0.0,
-        Stuff::Brick,
-    );
-    m.block(
-        DVec3::new(0.0, ly0, lz0),
-        DVec3::new(0.8, ly0 + 0.9, lz1),
-        0.0,
-        Stuff::Brick,
-    );
+    m.block(DVec3::new(0.0, ly1 - 1.4, lz0), DVec3::new(0.8, ly1, lz1), 0.0, Stuff::Brick);
+    m.block(DVec3::new(0.0, ly0, lz0), DVec3::new(0.8, ly0 + 0.9, lz1), 0.0, Stuff::Brick);
     let mut y = ly0 + 1.4;
     while y < ly1 - 1.6 {
         // bands in the sunk panel, and short ones on the frame
-        m.block(
-            DVec3::new(0.62, y, lz0 + 1.6),
-            DVec3::new(0.8, y + 0.3, lz1 - 1.6),
-            0.0,
-            Stuff::Brick,
-        );
+        m.block(DVec3::new(0.62, y, lz0 + 1.6), DVec3::new(0.8, y + 0.3, lz1 - 1.6), 0.0, Stuff::Brick);
         for (z0, z1) in [(lz0, lz0 + 1.6), (lz1 - 1.6, lz1)] {
-            m.block(
-                DVec3::new(-0.06, y, z0),
-                DVec3::new(0.0, y + 0.3, z1),
-                0.0,
-                Stuff::Brick,
-            );
+            m.block(DVec3::new(-0.06, y, z0), DVec3::new(0.0, y + 0.3, z1), 0.0, Stuff::Brick);
         }
         y += 1.5;
     }
     // a stone string course under the frame
     m.tint = 4.0;
-    m.block(
-        DVec3::new(-0.25, ly0 - 0.2, lz0),
-        DVec3::new(0.8, ly0, lz1),
-        0.02,
-        Stuff::Granite,
-    );
+    m.block(DVec3::new(-0.25, ly0 - 0.2, lz0), DVec3::new(0.8, ly0, lz1), 0.02, Stuff::Granite);
     m.tint = 3.0;
 
     // ---- the entrance: a deep square opening in the central block, framed in black and white
@@ -379,13 +344,7 @@ pub fn sfmoma(s: &SfmomaSpec) -> Result<(BuildingModel, SfmomaFacts), SkylineErr
     plan.extend(east.iter().copied());
     // its frame: steel on 30 ft bays round a concrete core, floors one a bay
     let alv: Vec<f64> = (0..=s.addition_floors)
-        .map(|f| {
-            if f == s.addition_floors {
-                s.addition - 0.5
-            } else {
-                storey * f as f64
-            }
-        })
+        .map(|f| if f == s.addition_floors { s.addition - 0.5 } else { storey * f as f64 })
         .collect();
     for f in 0..s.addition_floors {
         note_storey(&mut m, f, &plan, alv[f], alv[f + 1] - alv[f]);
@@ -555,13 +514,7 @@ pub fn sfmoma(s: &SfmomaSpec) -> Result<(BuildingModel, SfmomaFacts), SkylineErr
 /// One brick block of the 1995 building: a steel frame with gallery storeys of about 5.5 m,
 /// faced in brick panels a storey high and at most 9 m long, with proud bands every 1.5 m, and a
 /// dark stone coping.
-fn brick_block(
-    m: &mut BuildingModel,
-    kit: &mut Kit,
-    frame: &Frame,
-    [x0, x1, z0, z1]: [f64; 4],
-    top: f64,
-) {
+fn brick_block(m: &mut BuildingModel, kit: &mut Kit, frame: &Frame, [x0, x1, z0, z1]: [f64; 4], top: f64) {
     let outline = rect(
         DVec2::new((x0 + x1) * 0.5, (z0 + z1) * 0.5),
         DVec2::new((x1 - x0) * 0.5, (z1 - z0) * 0.5),
@@ -585,45 +538,21 @@ fn brick_block(
         for f in 0..n {
             m.storey = f as u16;
             for i in 0..k {
-                let (u0, u1) = (
-                    fr.len * i as f64 / k as f64,
-                    fr.len * (i + 1) as f64 / k as f64,
-                );
-                kit.slab_in(
-                    m,
-                    &fr,
-                    [u0, u1],
-                    [lv[f], lv[f + 1]],
-                    [-0.4, 0.0],
-                    Stuff::Brick,
-                );
+                let (u0, u1) = (fr.len * i as f64 / k as f64, fr.len * (i + 1) as f64 / k as f64);
+                kit.slab_in(m, &fr, [u0, u1], [lv[f], lv[f + 1]], [-0.4, 0.0], Stuff::Brick);
             }
         }
         // the striations: a proud band of brick on edge every 1.5 m
         let mut y = 1.2;
         while y < top - 1.4 {
             m.storey = lv.iter().rposition(|&l| l <= y).unwrap_or(0).min(n - 1) as u16;
-            kit.slab_in(
-                m,
-                &fr,
-                [0.0, fr.len],
-                [y, y + 0.3],
-                [-0.1, 0.035],
-                Stuff::Brick,
-            );
+            kit.slab_in(m, &fr, [0.0, fr.len], [y, y + 0.3], [-0.1, 0.035], Stuff::Brick);
             y += 1.5;
         }
         // coping: black stone along the top of each wall
         m.tint = 1.0;
         m.storey = (n - 1) as u16;
-        kit.slab_in(
-            m,
-            &fr,
-            [-0.15, fr.len + 0.15],
-            [body, top],
-            [-0.55, 0.15],
-            Stuff::Granite,
-        );
+        kit.slab_in(m, &fr, [-0.15, fr.len + 0.15], [body, top], [-0.55, 0.15], Stuff::Granite);
         m.tint = 3.0;
     }
     m.storey = 0;
@@ -650,8 +579,7 @@ fn ripple_panel(
         // waves run along the screen and drift up and down, so neighbouring panels line up
         let wave = (TAU * (y / 2.3 + 0.55 * (t / 19.0 + row as f64 * 0.37).sin())).sin();
         // the swell: ripples grow and fade across the screen
-        let swell =
-            0.25 + 0.5 * (0.5 + 0.5 * (t / 23.0 + y / 31.0).sin() * (t / 57.0 - y / 19.0).cos());
+        let swell = 0.25 + 0.5 * (0.5 + 0.5 * (t / 23.0 + y / 31.0).sin() * (t / 57.0 - y / 19.0).cos());
         let edge = 1.0;
         let d = if depth > 0.0 {
             -depth
@@ -696,8 +624,7 @@ fn ripple_panel(
         for i in 0..nu {
             let (_, out) = face(ta + (tb - ta) * (i as f64 + 0.5) / nu as f64);
             let n = -DVec3::new(out.x, 0.0, out.y);
-            let q = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]
-                .map(|k| mm.v(back[k], n, DVec2::ZERO, 0.0));
+            let q = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)].map(|k| mm.v(back[k], n, DVec2::ZERO, 0.0));
             mm.quad(q);
         }
     }
@@ -712,40 +639,12 @@ fn ripple_panel(
         mm.quad(q);
     };
     for i in 0..nu {
-        side(
-            &mut mm,
-            front_p(i, 0),
-            front_p(i + 1, 0),
-            back[at(i, 0)],
-            back[at(i + 1, 0)],
-            -DVec3::Y,
-        );
-        side(
-            &mut mm,
-            front_p(i, nv),
-            front_p(i + 1, nv),
-            back[at(i, nv)],
-            back[at(i + 1, nv)],
-            DVec3::Y,
-        );
+        side(&mut mm, front_p(i, 0), front_p(i + 1, 0), back[at(i, 0)], back[at(i + 1, 0)], -DVec3::Y);
+        side(&mut mm, front_p(i, nv), front_p(i + 1, nv), back[at(i, nv)], back[at(i + 1, nv)], DVec3::Y);
     }
     for j in 0..nv {
-        side(
-            &mut mm,
-            front_p(0, j),
-            front_p(0, j + 1),
-            back[at(0, j)],
-            back[at(0, j + 1)],
-            -along,
-        );
-        side(
-            &mut mm,
-            front_p(nu, j),
-            front_p(nu, j + 1),
-            back[at(nu, j)],
-            back[at(nu, j + 1)],
-            along,
-        );
+        side(&mut mm, front_p(0, j), front_p(0, j + 1), back[at(0, j)], back[at(0, j + 1)], -along);
+        side(&mut mm, front_p(nu, j), front_p(nu, j + 1), back[at(nu, j)], back[at(nu, j + 1)], along);
     }
     mm.done()
 }
@@ -779,16 +678,8 @@ mod tests {
         let bearing = m.pieces.iter().filter(|p| p.bears).count();
         assert!(m.pieces.len() <= 60_000, "{} pieces", m.pieces.len());
         assert!(bearing <= 20_000 && bearing > 1_000, "{bearing} bearing");
-        assert!(
-            m.pieces
-                .iter()
-                .all(|p| (p.storey as usize) < m.storeys.len())
-        );
-        assert!(
-            m.boxes()
-                .iter()
-                .all(|b| !b.bears || matches!(b.stuff, Stuff::Steel | Stuff::Concrete))
-        );
+        assert!(m.pieces.iter().all(|p| (p.storey as usize) < m.storeys.len()));
+        assert!(m.boxes().iter().all(|b| !b.bears || matches!(b.stuff, Stuff::Steel | Stuff::Concrete)));
     }
 
     #[test]
@@ -819,3 +710,5 @@ mod tests {
         );
     }
 }
+
+

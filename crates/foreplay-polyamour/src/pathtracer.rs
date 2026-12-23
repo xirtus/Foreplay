@@ -1951,8 +1951,8 @@ fn trace_path_reference(
             if !scene.portals.is_empty() {
                 let u = rng.next_f32();
                 let (r1, r2) = (rng.next_f32() * 2.0 - 1.0, rng.next_f32() * 2.0 - 1.0);
-                let chosen =
-                    pick_portal(scene.portals.iter(), shadow_origin, u).expect("there are portals");
+                let chosen = pick_portal(scene.portals.iter(), shadow_origin, u)
+                    .expect("there are portals");
                 let at = chosen.center + chosen.half_u * r1 + chosen.half_v * r2;
                 let dir = (at - shadow_origin).normalize_or_zero();
                 if n.dot(dir) > 1e-4 && gn.dot(dir) > 0.0 {
@@ -2653,68 +2653,20 @@ mod tests {
             mesh.material_slots.extend([0, 0]);
         };
         let v = Vec3::new;
-        quad([
-            v(-2.0, 0.0, 2.0),
-            v(2.0, 0.0, 2.0),
-            v(2.0, 0.0, -2.0),
-            v(-2.0, 0.0, -2.0),
-        ]);
-        quad([
-            v(-2.0, 2.5, -2.0),
-            v(2.0, 2.5, -2.0),
-            v(2.0, 2.5, 2.0),
-            v(-2.0, 2.5, 2.0),
-        ]);
-        quad([
-            v(-2.0, 0.0, -2.0),
-            v(2.0, 0.0, -2.0),
-            v(2.0, 2.5, -2.0),
-            v(-2.0, 2.5, -2.0),
-        ]);
-        quad([
-            v(-2.0, 0.0, 2.0),
-            v(-2.0, 0.0, -2.0),
-            v(-2.0, 2.5, -2.0),
-            v(-2.0, 2.5, 2.0),
-        ]);
-        quad([
-            v(-2.0, 0.0, 2.0),
-            v(-2.0, 2.5, 2.0),
-            v(2.0, 2.5, 2.0),
-            v(2.0, 0.0, 2.0),
-        ]);
+        quad([v(-2.0, 0.0, 2.0), v(2.0, 0.0, 2.0), v(2.0, 0.0, -2.0), v(-2.0, 0.0, -2.0)]);
+        quad([v(-2.0, 2.5, -2.0), v(2.0, 2.5, -2.0), v(2.0, 2.5, 2.0), v(-2.0, 2.5, 2.0)]);
+        quad([v(-2.0, 0.0, -2.0), v(2.0, 0.0, -2.0), v(2.0, 2.5, -2.0), v(-2.0, 2.5, -2.0)]);
+        quad([v(-2.0, 0.0, 2.0), v(-2.0, 0.0, -2.0), v(-2.0, 2.5, -2.0), v(-2.0, 2.5, 2.0)]);
+        quad([v(-2.0, 0.0, 2.0), v(-2.0, 2.5, 2.0), v(2.0, 2.5, 2.0), v(2.0, 0.0, 2.0)]);
         // the wall at x = 2 with a window of 1 m
-        quad([
-            v(2.0, 0.0, -2.0),
-            v(2.0, 0.0, 2.0),
-            v(2.0, 1.0, 2.0),
-            v(2.0, 1.0, -2.0),
-        ]);
-        quad([
-            v(2.0, 2.0, -2.0),
-            v(2.0, 2.0, 2.0),
-            v(2.0, 2.5, 2.0),
-            v(2.0, 2.5, -2.0),
-        ]);
-        quad([
-            v(2.0, 1.0, -2.0),
-            v(2.0, 1.0, -0.5),
-            v(2.0, 2.0, -0.5),
-            v(2.0, 2.0, -2.0),
-        ]);
-        quad([
-            v(2.0, 1.0, 0.5),
-            v(2.0, 1.0, 2.0),
-            v(2.0, 2.0, 2.0),
-            v(2.0, 2.0, 0.5),
-        ]);
+        quad([v(2.0, 0.0, -2.0), v(2.0, 0.0, 2.0), v(2.0, 1.0, 2.0), v(2.0, 1.0, -2.0)]);
+        quad([v(2.0, 2.0, -2.0), v(2.0, 2.0, 2.0), v(2.0, 2.5, 2.0), v(2.0, 2.5, -2.0)]);
+        quad([v(2.0, 1.0, -2.0), v(2.0, 1.0, -0.5), v(2.0, 2.0, -0.5), v(2.0, 2.0, -2.0)]);
+        quad([v(2.0, 1.0, 0.5), v(2.0, 1.0, 2.0), v(2.0, 2.0, 2.0), v(2.0, 2.0, 0.5)]);
         let bvh = SahBvh::build(&mesh);
         let shot = |portals: Vec<PathTracerPortal>| {
             let scene = PathTracerSceneSettings {
-                sun_light: PathTracerDirectionalLight {
-                    enabled: false,
-                    ..Default::default()
-                },
+                sun_light: PathTracerDirectionalLight { enabled: false, ..Default::default() },
                 portals,
                 ..Default::default()
             };
@@ -2726,36 +2678,19 @@ mod tests {
                 // long paths: aiming sees one bounce further than chance does
                 max_bounces: 14,
                 enable_denoiser: false,
-                camera: PathTracerCamera {
-                    eye: v(-1.8, 1.4, 0.0),
-                    target: v(0.0, 0.6, 0.0),
-                    up: Vec3::Y,
-                    fov_degrees: 40.0,
-                },
+                camera: PathTracerCamera { eye: v(-1.8, 1.4, 0.0), target: v(0.0, 0.6, 0.0), up: Vec3::Y, fov_degrees: 40.0 },
                 ..Default::default()
             };
             // two pictures with other dice differ only in their noise
             let p = bake_pathtraced_scene_hdr_f32(&bvh, &scene, &config(1));
             let q = bake_pathtraced_scene_hdr_f32(&bvh, &scene, &config(2));
             let mean = p.iter().chain(&q).map(|c| c[1]).sum::<f32>() / (2 * p.len()) as f32;
-            let rough = p
-                .iter()
-                .zip(&q)
-                .map(|(a, b)| (a[1] - b[1]).abs())
-                .sum::<f32>()
-                / p.len() as f32;
+            let rough = p.iter().zip(&q).map(|(a, b)| (a[1] - b[1]).abs()).sum::<f32>() / p.len() as f32;
             (mean, rough / mean)
         };
         let (plain, noisy) = shot(Vec::new());
-        let (aimed, clean) = shot(vec![PathTracerPortal {
-            center: v(2.0, 1.5, 0.0),
-            half_u: v(0.0, 0.5, 0.0),
-            half_v: v(0.0, 0.0, 0.5),
-        }]);
-        assert!(
-            (plain / aimed - 1.0).abs() < 0.04,
-            "same light: {plain} and {aimed}"
-        );
+        let (aimed, clean) = shot(vec![PathTracerPortal { center: v(2.0, 1.5, 0.0), half_u: v(0.0, 0.5, 0.0), half_v: v(0.0, 0.0, 0.5) }]);
+        assert!((plain / aimed - 1.0).abs() < 0.04, "same light: {plain} and {aimed}");
         assert!(clean < noisy * 0.9, "less noise: {noisy} to {clean}");
     }
 }

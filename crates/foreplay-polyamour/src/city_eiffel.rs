@@ -65,28 +65,18 @@ fn pchip(p: &[DVec2], x: f64) -> f64 {
     if x >= p[n - 1].x {
         return p[n - 1].y;
     }
-    let d: Vec<f64> = p
-        .windows(2)
-        .map(|w| (w[1].y - w[0].y) / (w[1].x - w[0].x))
-        .collect();
+    let d: Vec<f64> = p.windows(2).map(|w| (w[1].y - w[0].y) / (w[1].x - w[0].x)).collect();
     let mut m = vec![0.0; n];
     m[0] = d[0];
     m[n - 1] = d[n - 2];
     for i in 1..n - 1 {
-        m[i] = if d[i - 1] * d[i] <= 0.0 {
-            0.0
-        } else {
-            2.0 / (1.0 / d[i - 1] + 1.0 / d[i])
-        };
+        m[i] = if d[i - 1] * d[i] <= 0.0 { 0.0 } else { 2.0 / (1.0 / d[i - 1] + 1.0 / d[i]) };
     }
     let i = p.windows(2).position(|w| x <= w[1].x).unwrap_or(n - 2);
     let h = p[i + 1].x - p[i].x;
     let t = (x - p[i].x) / h;
     let (t2, t3) = (t * t, t * t * t);
-    (2.0 * t3 - 3.0 * t2 + 1.0) * p[i].y
-        + (t3 - 2.0 * t2 + t) * h * m[i]
-        + (-2.0 * t3 + 3.0 * t2) * p[i + 1].y
-        + (t3 - t2) * h * m[i + 1]
+    (2.0 * t3 - 3.0 * t2 + 1.0) * p[i].y + (t3 - 2.0 * t2 + t) * h * m[i] + (-2.0 * t3 + 3.0 * t2) * p[i + 1].y + (t3 - t2) * h * m[i + 1]
 }
 
 /// The two profiles of a spec: half width of the outer edges and of the inner edges of the legs.
@@ -102,20 +92,8 @@ impl Profile {
         let [w1, w2, w3] = s.waist;
         let half = s.base * 0.5;
         Self {
-            outer: vec![
-                v2(0.0, half),
-                v2(f1, w1),
-                v2(f2, w2),
-                v2(s.merge, w2 * 0.66),
-                v2(f3, w3),
-                v2(s.top - 6.0, w3 * 0.55),
-            ],
-            inner: vec![
-                v2(0.0, half * 0.592),
-                v2(f1, w1 * 0.60),
-                v2(f2, w2 * 0.48),
-                v2(s.merge, 0.0),
-            ],
+            outer: vec![v2(0.0, half), v2(f1, w1), v2(f2, w2), v2(s.merge, w2 * 0.66), v2(f3, w3), v2(s.top - 6.0, w3 * 0.55)],
+            inner: vec![v2(0.0, half * 0.592), v2(f1, w1 * 0.60), v2(f2, w2 * 0.48), v2(s.merge, 0.0)],
         }
     }
     pub fn outer(&self, h: f64) -> f64 {
@@ -147,11 +125,7 @@ fn girder(m: &mut PieceMesh, a: DVec3, b: DVec3, u: DVec3, n: DVec3, depth: f64,
     for i in 0..k {
         let t0 = i as f64 / k as f64;
         let t1 = (i as f64 + 1.0) / k as f64;
-        let (p, q) = if i % 2 == 0 {
-            (a.lerp(b, t0) - off, a.lerp(b, t1) + off)
-        } else {
-            (a.lerp(b, t0) + off, a.lerp(b, t1) - off)
-        };
+        let (p, q) = if i % 2 == 0 { (a.lerp(b, t0) - off, a.lerp(b, t1) + off) } else { (a.lerp(b, t0) + off, a.lerp(b, t1) - off) };
         join(m, &bar(lace, p, q, n));
     }
 }
@@ -198,10 +172,7 @@ fn chord(a: DVec3, b: DVec3, w: f64, level: u32) -> PieceMesh {
     let h = w * 0.5;
     for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
         let o = x * sx * h + z * sz * h;
-        join(
-            &mut m,
-            &bar(Rolled::Flat(w * 0.22, w * 0.22), a + o, b + o, z),
-        );
+        join(&mut m, &bar(Rolled::Flat(w * 0.22, w * 0.22), a + o, b + o, z));
     }
     if level == 0 {
         for (u, v) in [(x, z), (z, x)] {
@@ -223,18 +194,9 @@ fn chord(a: DVec3, b: DVec3, w: f64, level: u32) -> PieceMesh {
 
 fn add(m: &mut BuildingModel, make: impl Fn(u32) -> PieceMesh, px: [f32; 2], stuff: Stuff) {
     let lods = vec![
-        PieceLod {
-            mesh: make(0),
-            min_px: px[0],
-        },
-        PieceLod {
-            mesh: make(1),
-            min_px: px[1],
-        },
-        PieceLod {
-            mesh: make(2),
-            min_px: 0.0,
-        },
+        PieceLod { mesh: make(0), min_px: px[0] },
+        PieceLod { mesh: make(1), min_px: px[1] },
+        PieceLod { mesh: make(2), min_px: 0.0 },
     ];
     let s = m.shape_lods(lods, stuff);
     m.place(s, DVec3::ZERO, bevy_math::DMat3::IDENTITY, DVec3::ONE);
@@ -243,11 +205,7 @@ fn add(m: &mut BuildingModel, make: impl Fn(u32) -> PieceMesh, px: [f32; 2], stu
 /// Heights of the panel lines from `from` to `to`, about `step(h)` apart, passing through `keep`.
 fn lines(from: f64, to: f64, keep: &[f64], step: impl Fn(f64) -> f64) -> Vec<f64> {
     let mut stops: Vec<f64> = vec![from];
-    stops.extend(
-        keep.iter()
-            .copied()
-            .filter(|k| *k > from + 1.0 && *k < to - 1.0),
-    );
+    stops.extend(keep.iter().copied().filter(|k| *k > from + 1.0 && *k < to - 1.0));
     stops.push(to);
     let mut out = vec![from];
     for w in stops.windows(2) {
@@ -266,20 +224,12 @@ fn lines(from: f64, to: f64, keep: &[f64], step: impl Fn(f64) -> f64) -> Vec<f64
 pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
     check_size("base", s.base, 40.0, 250.0)?;
     check_size("top", s.top, s.floors[2] + 10.0, s.floors[2] * 1.3)?;
-    check_size(
-        "second floor",
-        s.floors[1],
-        s.floors[0] + 10.0,
-        s.merge - 10.0,
-    )?;
+    check_size("second floor", s.floors[1], s.floors[0] + 10.0, s.merge - 10.0)?;
     check_size("merge", s.merge, s.floors[1] + 10.0, s.floors[2] - 10.0)?;
     let pr = Profile::new(s);
     let st = s.stuff;
     let k = s.base / 125.0;
-    let mut m = BuildingModel {
-        bears: true,
-        ..Default::default()
-    };
+    let mut m = BuildingModel { bears: true, ..Default::default() };
     let pier = 2.2 * k;
     let corner = |sx: f64, sz: f64, a: bool, b: bool, h: f64| {
         let f = |o: bool| if o { pr.outer(h) } else { pr.inner(h) };
@@ -292,25 +242,13 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
         for (a, b) in [(false, false), (true, false), (true, true), (false, true)] {
             let c = corner(sx, sz, a, b, 0.0);
             let r = 3.0 * k;
-            m.block(
-                v3(c.x - r, -0.5, c.z - r),
-                v3(c.x + r, pier, c.z + r),
-                0.04,
-                Stuff::Limestone,
-            );
-            m.block(
-                v3(c.x - r - 0.3, pier - 0.35, c.z - r - 0.3),
-                v3(c.x + r + 0.3, pier, c.z + r + 0.3),
-                0.03,
-                Stuff::Limestone,
-            );
+            m.block(v3(c.x - r, -0.5, c.z - r), v3(c.x + r, pier, c.z + r), 0.04, Stuff::Limestone);
+            m.block(v3(c.x - r - 0.3, pier - 0.35, c.z - r - 0.3), v3(c.x + r + 0.3, pier, c.z + r + 0.3), 0.03, Stuff::Limestone);
         }
     }
 
     // ---- the four legs ----
-    let leg_lines = lines(0.0, s.merge, &[f1, f2], |h| {
-        ((pr.outer(h) - pr.inner(h)) * 0.62).clamp(4.0 * k, 13.0 * k)
-    });
+    let leg_lines = lines(0.0, s.merge, &[f1, f2], |h| ((pr.outer(h) - pr.inner(h)) * 0.62).clamp(4.0 * k, 13.0 * k));
     let chord_w = |h: f64| (1.6 - h / s.top) * k;
     for (sx, sz) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
         for w in leg_lines.windows(2) {
@@ -330,29 +268,17 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
             ];
             let depth = (0.9 + 0.06 * (pr.outer(h0) - pr.inner(h0))) * k;
             for ((a0, b0), (a1, b1), out) in faces {
-                let c = [
-                    corner(sx, sz, a0, b0, h0),
-                    corner(sx, sz, a1, b1, h0),
-                    corner(sx, sz, a1, b1, h1),
-                    corner(sx, sz, a0, b0, h1),
-                ];
+                let c = [corner(sx, sz, a0, b0, h0), corner(sx, sz, a1, b1, h0), corner(sx, sz, a1, b1, h1), corner(sx, sz, a0, b0, h1)];
                 if c[0].distance(c[1]) < 0.5 {
                     continue;
                 }
-                add(
-                    &mut m,
-                    |l| panel(c, out, depth.min(2.2 * k), l),
-                    [120.0, 25.0],
-                    st,
-                );
+                add(&mut m, |l| panel(c, out, depth.min(2.2 * k), l), [120.0, 25.0], st);
             }
         }
     }
 
     // ---- the shaft above the merge: four outer edges, four faces ----
-    let shaft_lines = lines(s.merge, f3, &[], |h| {
-        (pr.outer(h) * 1.1).clamp(3.0 * k, 11.0 * k)
-    });
+    let shaft_lines = lines(s.merge, f3, &[], |h| (pr.outer(h) * 1.1).clamp(3.0 * k, 11.0 * k));
     let edge = |sx: f64, sz: f64, h: f64| v3(sx * pr.outer(h), pier + h, sz * pr.outer(h));
     let quads = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)];
     for w in shaft_lines.windows(2) {
@@ -363,12 +289,7 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
             add(&mut m, |l| chord(p, q, cw, l), [140.0, 30.0], st);
             let (tx, tz) = quads[(i + 1) % 4];
             let out = v3(sx + tx, 0.0, sz + tz).normalize();
-            let c = [
-                edge(sx, sz, h0),
-                edge(tx, tz, h0),
-                edge(tx, tz, h1),
-                edge(sx, sz, h1),
-            ];
+            let c = [edge(sx, sz, h0), edge(tx, tz, h0), edge(tx, tz, h1), edge(sx, sz, h1)];
             let depth = (0.6 + 0.05 * pr.outer(h0)) * k;
             add(&mut m, |l| panel(c, out, depth, l), [120.0, 25.0], st);
         }
@@ -387,25 +308,17 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
         let deep = 2.3 * k;
         let segs = 12;
         for g in 0..segs {
-            let (t0, t1) = (
-                PI * f64::from(g) / f64::from(segs),
-                PI * f64::from(g + 1) / f64::from(segs),
-            );
+            let (t0, t1) = (PI * f64::from(g) / f64::from(segs), PI * f64::from(g + 1) / f64::from(segs));
             let make = |l: u32| {
                 let mut mesh = PieceMesh::default();
                 let pt = |t: f64, e: f64| {
-                    let (x, y) = (
-                        (a + e) * t.cos(),
-                        (b + e).min(crown - spring + e * 0.25) * t.sin(),
-                    );
+                    let (x, y) = ((a + e) * t.cos(), (b + e).min(crown - spring + e * 0.25) * t.sin());
                     rot(v3(x, pier + spring + y, z))
                 };
                 let n = rot(DVec3::Z);
                 let k8 = 6;
                 for (e, w) in [(0.0, 0.34 * k), (deep, 0.26 * k)] {
-                    let arc: Vec<DVec3> = (0..=k8)
-                        .map(|i| pt(t0 + (t1 - t0) * f64::from(i) / f64::from(k8), e))
-                        .collect();
+                    let arc: Vec<DVec3> = (0..=k8).map(|i| pt(t0 + (t1 - t0) * f64::from(i) / f64::from(k8), e)).collect();
                     for q in arc.windows(2) {
                         join(&mut mesh, &bar(Rolled::Flat(w, w * 0.35), q[0], q[1], n));
                     }
@@ -420,12 +333,10 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
                         join(&mut mesh, &bar(lace, pt(ta, 0.0), pt(tb, deep), n));
                         if l == 0 {
                             let c = (pt(ta, 0.0) + pt(tb, deep)) * 0.5;
-                            let ring: Vec<DVec3> = (0..=10)
-                                .map(|j| {
-                                    let q = 2.0 * PI * f64::from(j) / 10.0;
-                                    c + rot(v3(q.cos(), q.sin(), 0.0)) * 0.32 * k
-                                })
-                                .collect();
+                            let ring: Vec<DVec3> = (0..=10).map(|j| {
+                                let q = 2.0 * PI * f64::from(j) / 10.0;
+                                c + rot(v3(q.cos(), q.sin(), 0.0)) * 0.32 * k
+                            }).collect();
                             join(&mut mesh, &tube(&ring, 0.04 * k, 4));
                         }
                     }
@@ -449,12 +360,7 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
                 if cx.abs() < hole && cz.abs() < hole {
                     continue;
                 }
-                m.block(
-                    v3(x0 + 0.002, y - t, z0 + 0.002),
-                    v3(x0 + size - 0.002, y, z0 + size - 0.002),
-                    0.01,
-                    Stuff::Timber,
-                );
+                m.block(v3(x0 + 0.002, y - t, z0 + 0.002), v3(x0 + size - 0.002, y, z0 + size - 0.002), 0.01, Stuff::Timber);
             }
         }
         // the girder belt round the outside, in panels with arched openings
@@ -479,32 +385,21 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
                         // round arch in the panel and a ring in each spandrel
                         let r = bw * 0.38;
                         let cy = yb + (yt - yb) * 0.42;
-                        let arc: Vec<DVec3> = (0..=16)
-                            .map(|i| {
-                                let a = PI * f64::from(i) / 16.0;
-                                p(x0 + bw * 0.5 + r * a.cos(), cy + r * a.sin())
-                            })
-                            .collect();
+                        let arc: Vec<DVec3> = (0..=16).map(|i| {
+                            let a = PI * f64::from(i) / 16.0;
+                            p(x0 + bw * 0.5 + r * a.cos(), cy + r * a.sin())
+                        }).collect();
                         join(&mut g, &tube(&arc, 0.07 * k, 5));
                         for e in [-1.0, 1.0] {
-                            join(
-                                &mut g,
-                                &tube(
-                                    &[p(x0 + bw * 0.5 + e * r, yb), p(x0 + bw * 0.5 + e * r, cy)],
-                                    0.07 * k,
-                                    5,
-                                ),
-                            );
+                            join(&mut g, &tube(&[p(x0 + bw * 0.5 + e * r, yb), p(x0 + bw * 0.5 + e * r, cy)], 0.07 * k, 5));
                         }
                         if l == 0 {
                             for e in [0.1, 0.9] {
                                 let c = v2(x0 + bw * e, yt - (yt - cy - r) * 0.5 - 0.1 * k);
-                                let ring: Vec<DVec3> = (0..=12)
-                                    .map(|i| {
-                                        let a = 2.0 * PI * f64::from(i) / 12.0;
-                                        p(c.x + 0.28 * k * a.cos(), c.y + 0.28 * k * a.sin())
-                                    })
-                                    .collect();
+                                let ring: Vec<DVec3> = (0..=12).map(|i| {
+                                    let a = 2.0 * PI * f64::from(i) / 12.0;
+                                    p(c.x + 0.28 * k * a.cos(), c.y + 0.28 * k * a.sin())
+                                }).collect();
                                 join(&mut g, &tube(&ring, 0.05 * k, 4));
                             }
                         }
@@ -518,22 +413,8 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
                 let mut g = PieceMesh::default();
                 let z = outer + 0.2 * k;
                 let p = |x: f64, yy: f64| rot(v3(x, yy, z));
-                join(
-                    &mut g,
-                    &tube(
-                        &[p(-outer, y + 1.1 * k), p(outer, y + 1.1 * k)],
-                        0.035 * k,
-                        6,
-                    ),
-                );
-                join(
-                    &mut g,
-                    &tube(
-                        &[p(-outer, y + 0.15 * k), p(outer, y + 0.15 * k)],
-                        0.025 * k,
-                        5,
-                    ),
-                );
+                join(&mut g, &tube(&[p(-outer, y + 1.1 * k), p(outer, y + 1.1 * k)], 0.035 * k, 6));
+                join(&mut g, &tube(&[p(-outer, y + 0.15 * k), p(outer, y + 0.15 * k)], 0.025 * k, 5));
                 if l < 2 {
                     let n = (outer * 2.0 / (0.6 * k)).round() as usize;
                     for i in 0..=n {
@@ -549,36 +430,14 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
             m.bears = b;
         }
         m.storeys.push(Storey {
-            outline: vec![
-                v2(-outer, -outer),
-                v2(outer, -outer),
-                v2(outer, outer),
-                v2(-outer, outer),
-            ],
-            holes: vec![vec![
-                v2(-hole, -hole),
-                v2(-hole, hole),
-                v2(hole, hole),
-                v2(hole, -hole),
-            ]],
+            outline: vec![v2(-outer, -outer), v2(outer, -outer), v2(outer, outer), v2(-outer, outer)],
+            holes: vec![vec![v2(-hole, -hole), v2(-hole, hole), v2(hole, hole), v2(hole, -hole)]],
             elevation: y,
             height: 4.0 * k,
         });
     };
-    deck(
-        &mut m,
-        f1,
-        pr.outer(f1) + 0.6 * k,
-        pr.inner(f1) * 0.62,
-        6.5 * k,
-    );
-    deck(
-        &mut m,
-        f2,
-        pr.outer(f2) + 0.4 * k,
-        pr.inner(f2) * 0.5,
-        3.4 * k,
-    );
+    deck(&mut m, f1, pr.outer(f1) + 0.6 * k, pr.inner(f1) * 0.62, 6.5 * k);
+    deck(&mut m, f2, pr.outer(f2) + 0.4 * k, pr.inner(f2) * 0.5, 3.4 * k);
 
     // pavilions on the first floor: glass halls along each side, between the legs
     for side in 0..4 {
@@ -594,26 +453,13 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
             let x1 = x0 + 2.0 * len / bays as f64;
             let p = |x: f64, yy: f64, z: f64| rot(v3(x, yy, z));
             let mut g = PieceMesh::default();
-            join(
-                &mut g,
-                &bar(
-                    Rolled::Flat(0.25 * k, 0.25 * k),
-                    p(x0, y, z0 + deep),
-                    p(x0, y + 4.2 * k, z0 + deep),
-                    rot(DVec3::Z),
-                ),
-            );
+            join(&mut g, &bar(Rolled::Flat(0.25 * k, 0.25 * k), p(x0, y, z0 + deep), p(x0, y + 4.2 * k, z0 + deep), rot(DVec3::Z)));
             m.once(g, st);
             let glass = soft_box(DVec3::ZERO, v3(x1 - x0 - 0.26 * k, 3.4 * k, 0.03), 0.002);
             let gid = m.shape(glass, Stuff::Glass);
             let b_ = m.bears;
             m.bears = false;
-            m.place(
-                gid,
-                p(x0 + 0.13 * k, y + 0.5 * k, z0 + deep - 0.05),
-                bevy_math::DMat3::from_rotation_y(yaw),
-                DVec3::ONE,
-            );
+            m.place(gid, p(x0 + 0.13 * k, y + 0.5 * k, z0 + deep - 0.05), bevy_math::DMat3::from_rotation_y(yaw), DVec3::ONE);
             m.bears = b_;
         }
         let a = rot(v3(-len, y + 4.2 * k, z0));
@@ -625,14 +471,7 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
     let y3 = pier + f3;
     let c = pr.outer(f3) + 0.3 * k;
     let t = 0.3 * k;
-    crate::city_street::bays(
-        &mut m,
-        v3(-c, y3 - t, -c),
-        v3(c, y3, c),
-        0.02,
-        Stuff::Timber,
-        6.0 * k,
-    );
+    crate::city_street::bays(&mut m, v3(-c, y3 - t, -c), v3(c, y3, c), 0.02, Stuff::Timber, 6.0 * k);
     for lvl in 0..2 {
         let yb = y3 + lvl as f64 * 3.2 * k;
         let r = c - 1.2 * k * lvl as f64;
@@ -646,31 +485,15 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
                 let a = rot(v3(x0, yb, r - 0.1));
                 let b = rot(v3(x0 + 0.14 * k, yb + 3.0 * k, r + 0.06));
                 m.block(a.min(b), a.max(b), 0.01, st);
-                let g = soft_box(
-                    DVec3::ZERO,
-                    v3(2.0 * r / n as f64 - 0.15 * k, 2.2 * k, 0.02),
-                    0.002,
-                );
+                let g = soft_box(DVec3::ZERO, v3(2.0 * r / n as f64 - 0.15 * k, 2.2 * k, 0.02), 0.002);
                 let gid = m.shape(g, Stuff::Glass);
                 let bb = m.bears;
                 m.bears = false;
-                m.place(
-                    gid,
-                    rot(v3(x0 + 0.14 * k, yb + 0.7 * k, r - 0.02)),
-                    bevy_math::DMat3::from_rotation_y(yaw),
-                    DVec3::ONE,
-                );
+                m.place(gid, rot(v3(x0 + 0.14 * k, yb + 0.7 * k, r - 0.02)), bevy_math::DMat3::from_rotation_y(yaw), DVec3::ONE);
                 m.bears = bb;
             }
         }
-        crate::city_street::bays(
-            &mut m,
-            v3(-r - 0.2 * k, yb + 3.0 * k, -r - 0.2 * k),
-            v3(r + 0.2 * k, yb + 3.2 * k, r + 0.2 * k),
-            0.02,
-            st,
-            6.0 * k,
-        );
+        crate::city_street::bays(&mut m, v3(-r - 0.2 * k, yb + 3.0 * k, -r - 0.2 * k), v3(r + 0.2 * k, yb + 3.2 * k, r + 0.2 * k), 0.02, st, 6.0 * k);
     }
     // campanile: four arched ribs over the cabin to a lantern
     let yc = y3 + 6.4 * k;
@@ -689,29 +512,15 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
             .collect();
         m.once(tube(&pts, 0.35 * k, 6), st);
     }
-    let lantern = [
-        v2(2.0 * k, 0.0),
-        v2(2.0 * k, 3.0 * k),
-        v2(1.6 * k, 3.4 * k),
-        v2(1.2 * k, 5.0 * k),
-        v2(0.4 * k, 6.0 * k),
-        v2(0.0, 6.2 * k),
-    ];
+    let lantern = [v2(2.0 * k, 0.0), v2(2.0 * k, 3.0 * k), v2(1.6 * k, 3.4 * k), v2(1.2 * k, 5.0 * k), v2(0.4 * k, 6.0 * k), v2(0.0, 6.2 * k)];
     let lid = m.shape(lathe(&lantern, DVec3::ZERO, 16), st);
     m.stand(lid, v3(0.0, top - 6.0 * k, 0.0), 0.0);
-    let mast = [
-        (s.antenna - s.top) * 0.45,
-        (s.antenna - s.top) * 0.35,
-        (s.antenna - s.top) * 0.2,
-    ];
+    let mast = [(s.antenna - s.top) * 0.45, (s.antenna - s.top) * 0.35, (s.antenna - s.top) * 0.2];
     let mut y = top;
     let mut rr = 0.55 * k;
     m.bears = false;
     for l in mast {
-        m.once(
-            tube(&[v3(0.0, y, 0.0), v3(0.0, y + l, 0.0)], rr, 8),
-            Stuff::Steel,
-        );
+        m.once(tube(&[v3(0.0, y, 0.0), v3(0.0, y + l, 0.0)], rr, 8), Stuff::Steel);
         y += l;
         rr *= 0.6;
     }
@@ -724,11 +533,7 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
 /// the rivet heads kept on the member they hold. Flanges, chord angles and ribs carry the load;
 /// the lacing and the small struts hang on them. [`eiffel_tower`] stays the light far version.
 pub fn eiffel_tower_pieces(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
-    Ok(crate::take_apart::apart_with(
-        &eiffel_tower(s)?,
-        |_| false,
-        0.6,
-    ))
+    Ok(crate::take_apart::apart_with(&eiffel_tower(s)?, |_| false, 0.6))
 }
 
 #[cfg(test)]
@@ -759,26 +564,14 @@ mod tests {
 
     #[test]
     fn smaller_tower_builds() {
-        let s = EiffelSpec {
-            base: 75.0,
-            floors: [35.0, 70.0, 165.0],
-            top: 180.0,
-            antenna: 195.0,
-            waist: [21.0, 12.3, 5.0],
-            merge: 104.0,
-            ..Default::default()
-        };
+        let s = EiffelSpec { base: 75.0, floors: [35.0, 70.0, 165.0], top: 180.0, antenna: 195.0, waist: [21.0, 12.3, 5.0], merge: 104.0, ..Default::default() };
         eiffel_tower(&s).unwrap();
     }
 
     #[test]
     fn every_member_is_its_own_closed_piece() {
         let m = eiffel_tower_pieces(&EiffelSpec::default()).unwrap();
-        assert!(
-            m.pieces.len() > 20_000 && m.pieces.len() <= 60_000,
-            "{} pieces",
-            m.pieces.len()
-        );
+        assert!(m.pieces.len() > 20_000 && m.pieces.len() <= 60_000, "{} pieces", m.pieces.len());
         let mut open = 0;
         for s in &m.shapes {
             let f = crate::take_apart::solid_fault(&s.lods[0].mesh);
@@ -788,9 +581,6 @@ mod tests {
         assert!(open <= 1, "{open} open shapes");
         let light = eiffel_tower(&EiffelSpec::default()).unwrap();
         let (a, b) = (light.bounds().unwrap(), m.bounds().unwrap());
-        assert!(
-            a.0.distance(b.0) < 0.01 && a.1.distance(b.1) < 0.01,
-            "taking apart moved the tower"
-        );
+        assert!(a.0.distance(b.0) < 0.01 && a.1.distance(b.1) < 0.01, "taking apart moved the tower");
     }
 }

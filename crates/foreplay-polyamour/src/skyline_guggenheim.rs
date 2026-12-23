@@ -297,13 +297,7 @@ pub fn guggenheim(s: &GuggenheimSpec) -> Result<(BuildingModel, GuggenheimFacts)
                 DVec2::new(sp.outer(a) * t.cos(), sp.outer(a) * t.sin())
             })
             .collect();
-        note_storey(
-            &mut m,
-            k,
-            &circle,
-            if k == 0 { 0.0 } else { sp.floor(a) },
-            storey,
-        );
+        note_storey(&mut m, k, &circle, if k == 0 { 0.0 } else { sp.floor(a) }, storey);
     }
     let on_turn = |a: f64| ((a / TAU).floor() as usize).min(turns) as u16;
     let at = DVec3::ZERO;
@@ -311,9 +305,7 @@ pub fn guggenheim(s: &GuggenheimSpec) -> Result<(BuildingModel, GuggenheimFacts)
     let top_full = |a: f64| a > turn - TAU;
     // ---- the ramp in its sections: slab, outer band, slot glass, atrium parapet
     // pours of the ramp no longer than 8 m at the outer wall; the band and parapet in 3 m panels
-    let n_pours = (turn * sp.outer(turn).max(sp.outer(0.0)) / 8.0)
-        .ceil()
-        .max(s.sections as f64) as usize;
+    let n_pours = (turn * sp.outer(turn).max(sp.outer(0.0)) / 8.0).ceil().max(s.sections as f64) as usize;
     let per = turn / n_pours as f64;
     let steps = ((per / 0.05).ceil() as usize).max(4);
     for i in 0..n_pours {
@@ -348,16 +340,7 @@ pub fn guggenheim(s: &GuggenheimSpec) -> Result<(BuildingModel, GuggenheimFacts)
                 DVec2::new(ro - 0.35, top),
             ]
         };
-        pours(
-            &mut m,
-            at,
-            a0,
-            a1,
-            sp.outer(a1),
-            3.0,
-            &band_sec,
-            Stuff::Concrete,
-        );
+        pours(&mut m, at, a0, a1, sp.outer(a1), 3.0, &band_sec, Stuff::Concrete);
         m.bears = false;
         // the slot of glass between this band and the slab of the turn above
         if !top_full(a0) {
@@ -397,16 +380,7 @@ pub fn guggenheim(s: &GuggenheimSpec) -> Result<(BuildingModel, GuggenheimFacts)
                 DVec2::new(ri - 0.05 - s.parapet * lean, y + s.parapet),
             ]
         };
-        pours(
-            &mut m,
-            at,
-            a0,
-            a1,
-            sp.inner(a1),
-            3.0,
-            &par_sec,
-            Stuff::Concrete,
-        );
+        pours(&mut m, at, a0, a1, sp.inner(a1), 3.0, &par_sec, Stuff::Concrete);
     }
     // ---- the ribs: radial webs from the outer wall in, between each floor and the one above
     let mut ribs = 0;
@@ -451,16 +425,7 @@ pub fn guggenheim(s: &GuggenheimSpec) -> Result<(BuildingModel, GuggenheimFacts)
     };
     m.storey = turns as u16;
     m.bears = true;
-    pours(
-        &mut m,
-        at,
-        0.0,
-        TAU,
-        ro_top,
-        8.0,
-        &roof_sec,
-        Stuff::Concrete,
-    );
+    pours(&mut m, at, 0.0, TAU, ro_top, 8.0, &roof_sec, Stuff::Concrete);
     // the last bit of floor that closes the top turn
     let (dome_r, dome_base) = (ri_top + 0.4, roof - 0.25);
     let curb = |_: f64| {
@@ -471,16 +436,7 @@ pub fn guggenheim(s: &GuggenheimSpec) -> Result<(BuildingModel, GuggenheimFacts)
             DVec2::new(dome_r - 0.1, dome_base + 1.0),
         ]
     };
-    pours(
-        &mut m,
-        at,
-        0.0,
-        TAU,
-        dome_r + 0.6,
-        3.0,
-        &curb,
-        Stuff::Concrete,
-    );
+    pours(&mut m, at, 0.0, TAU, dome_r + 0.6, 3.0, &curb, Stuff::Concrete);
     m.bears = false;
     let apex = s.dome_top.max(dome_base + 2.0);
     let cap = |r: f64| {
@@ -552,16 +508,7 @@ pub fn guggenheim(s: &GuggenheimSpec) -> Result<(BuildingModel, GuggenheimFacts)
         ]
     };
     m.tint = 1.0;
-    pours(
-        &mut m,
-        at,
-        0.6,
-        TAU,
-        sp.inner(0.0),
-        3.0,
-        &under,
-        Stuff::Concrete,
-    );
+    pours(&mut m, at, 0.6, TAU, sp.inner(0.0), 3.0, &under, Stuff::Concrete);
     m.bears = false;
 
     if s.monitor {
@@ -628,10 +575,7 @@ fn monitor(m: &mut BuildingModel, s: &GuggenheimSpec) {
     for i in 0..posts {
         let a = TAU * (i as f64 + 0.5) / posts as f64;
         let c = DVec2::new(c.x + (r - 1.0) * a.cos(), c.y + (r - 1.0) * a.sin());
-        m.once(
-            sector(c, 0.25, 0.0, TAU, 0.9, storey * 2.0 - 0.9),
-            Stuff::Concrete,
-        );
+        m.once(sector(c, 0.25, 0.0, TAU, 0.9, storey * 2.0 - 0.9), Stuff::Concrete);
     }
     m.bears = false;
     m.tint = 5.0; // plain dark glass: curved panes alias with rooms drawn behind
@@ -660,15 +604,7 @@ fn monitor(m: &mut BuildingModel, s: &GuggenheimSpec) {
     // its floors, poured in sectors
     for k in 1..4 {
         m.storey = k as u16;
-        round_slab(
-            m,
-            c,
-            if k == 1 { r - 0.4 } else { r + 1.2 },
-            storey * (1.0 + k as f64) + 0.6,
-            storey * (1.0 + k as f64) + 0.9,
-            8.0,
-            Stuff::Concrete,
-        );
+        round_slab(m, c, if k == 1 { r - 0.4 } else { r + 1.2 }, storey * (1.0 + k as f64) + 0.6, storey * (1.0 + k as f64) + 0.9, 8.0, Stuff::Concrete);
     }
     m.bears = false;
     // the cantilevered storeys: aluminium windows with half-round heads, a band between
@@ -739,10 +675,7 @@ fn monitor(m: &mut BuildingModel, s: &GuggenheimSpec) {
     let (zl, zh) = (z0.min(z1) - 7.0, z0.max(z1));
     let k = ((zh - zl) / 8.0).ceil().max(1.0) as usize;
     for i in 0..k {
-        let (za, zb) = (
-            zl + (zh - zl) * i as f64 / k as f64,
-            zl + (zh - zl) * (i + 1) as f64 / k as f64,
-        );
+        let (za, zb) = (zl + (zh - zl) * i as f64 / k as f64, zl + (zh - zl) * (i + 1) as f64 / k as f64);
         for (xa, xb) in [(x0 - 1.0, x0 + 7.0), (x0 + 7.0, x0 + 15.0)] {
             let piece = clip_box(&outline, DVec2::new(xa, za), DVec2::new(xb, zb));
             if piece.len() >= 3 {
@@ -751,12 +684,7 @@ fn monitor(m: &mut BuildingModel, s: &GuggenheimSpec) {
         }
         let zc = (za + zb) * 0.5;
         if zc < z1 && zc > z0 + 2.0 {
-            m.block(
-                DVec3::new(x0 + 2.4, 0.0, zc - 0.2),
-                DVec3::new(x0 + 2.8, y0, zc + 0.2),
-                0.0,
-                Stuff::Concrete,
-            );
+            m.block(DVec3::new(x0 + 2.4, 0.0, zc - 0.2), DVec3::new(x0 + 2.8, y0, zc + 0.2), 0.0, Stuff::Concrete);
         }
     }
     m.bears = false;
@@ -862,19 +790,9 @@ mod tests {
         let bearing = m.pieces.iter().filter(|p| p.bears).count();
         assert!(m.pieces.len() < 60_000);
         assert!(bearing > 500 && bearing <= 20_000, "{bearing} bearing");
-        assert!(
-            m.pieces
-                .iter()
-                .all(|p| (p.storey as usize) < m.storeys.len())
-        );
+        assert!(m.pieces.iter().all(|p| (p.storey as usize) < m.storeys.len()));
         for b in m.boxes().iter().filter(|b| b.bears) {
-            assert!(
-                b.half.max_element() * 2.0 < 14.0,
-                "{:?} {} m at {}",
-                b.stuff,
-                b.half.max_element() * 2.0,
-                b.center
-            );
+            assert!(b.half.max_element() * 2.0 < 14.0, "{:?} {} m at {}", b.stuff, b.half.max_element() * 2.0, b.center);
         }
         // the ramp rises to the sixth level: five and a bit turns
         assert!(f.turns > 4.8 && f.turns < 5.8, "{}", f.turns);
@@ -905,3 +823,4 @@ mod tests {
         );
     }
 }
+

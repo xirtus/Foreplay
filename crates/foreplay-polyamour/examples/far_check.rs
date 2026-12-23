@@ -7,18 +7,12 @@ use foreplay_polyamour::landmark_set::SETS;
 fn main() {
     let want: Vec<String> = std::env::args().skip(1).collect();
     for (set, list) in SETS {
-        for l in list
-            .iter()
-            .filter(|l| want.is_empty() || want.iter().any(|w| w == l.id))
-        {
+        for l in list.iter().filter(|l| want.is_empty() || want.iter().any(|w| w == l.id)) {
             let t = std::time::Instant::now();
             match ((l.build)(), l.build_far()) {
                 (Ok(near), Ok(far)) => {
                     let tris = |m: &foreplay_polyamour::building_model::BuildingModel| -> usize {
-                        m.pieces
-                            .iter()
-                            .map(|p| m.shapes[p.shape as usize].lods[0].mesh.indices.len() / 3)
-                            .sum()
+                        m.pieces.iter().map(|p| m.shapes[p.shape as usize].lods[0].mesh.indices.len() / 3).sum()
                     };
                     println!(
                         "{set} {}: {} pieces near, {} far ({:.0}%); triangles {} -> {}; storeys {} {}; {:.1} s",

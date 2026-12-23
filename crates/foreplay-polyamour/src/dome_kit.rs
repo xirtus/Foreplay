@@ -99,16 +99,7 @@ impl DomeProfile {
                 through(&k, rise, t)
             }
             Self::Bell { rise } => {
-                let k = [
-                    (1.0, 0.0),
-                    (0.86, 0.07),
-                    (0.77, 0.20),
-                    (0.72, 0.36),
-                    (0.645, 0.53),
-                    (0.50, 0.70),
-                    (0.29, 0.86),
-                    (0.0, 1.0),
-                ];
+                let k = [(1.0, 0.0), (0.86, 0.07), (0.77, 0.20), (0.72, 0.36), (0.645, 0.53), (0.50, 0.70), (0.29, 0.86), (0.0, 1.0)];
                 through(&k, rise, t)
             }
         }
@@ -288,16 +279,7 @@ fn around_far(
     let c = (lo + hi) * 0.5;
     mesh = shifted(mesh, -c);
     let s = match far {
-        Some((plain, px)) => m.shape_lods(
-            vec![
-                PieceLod { mesh, min_px: px },
-                PieceLod {
-                    mesh: shifted(plain, -c),
-                    min_px: 0.0,
-                },
-            ],
-            stuff,
-        ),
+        Some((plain, px)) => m.shape_lods(vec![PieceLod { mesh, min_px: px }, PieceLod { mesh: shifted(plain, -c), min_px: 0.0 }], stuff),
         None => m.shape(mesh, stuff),
     };
     angles
@@ -317,7 +299,9 @@ fn turns(n: u32) -> impl Iterator<Item = f64> {
 /// outside and down the inside.
 fn patch(form: &DomeForm, a: [f64; 2], section: &[DVec2], fine: usize) -> PieceMesh {
     let n = fine.max(1);
-    let at = |i: usize, q: &DVec2| form.point(a[0] + (a[1] - a[0]) * i as f64 / n as f64, q.x, q.y);
+    let at = |i: usize, q: &DVec2| {
+        form.point(a[0] + (a[1] - a[0]) * i as f64 / n as f64, q.x, q.y)
+    };
     let rows: Vec<Vec<DVec3>> = section
         .iter()
         .chain(section.first())
@@ -376,42 +360,16 @@ pub fn glazing(m: &mut BuildingModel, w: f64, h: f64, kind: Opening) -> [u32; 2]
     let nx = (w / 0.62).round().clamp(2.0, 6.0) as i32;
     for i in 1..nx {
         let x = w * (f64::from(i) / f64::from(nx) - 0.5);
-        let foot = if kind == Opening::Round {
-            h - top(x)
-        } else {
-            0.0
-        };
-        join(
-            &mut f,
-            &soft_box(
-                v3(x - b * 0.4, foot, -0.09),
-                v3(x + b * 0.4, top(x), -0.02),
-                0.004,
-            ),
-        );
+        let foot = if kind == Opening::Round { h - top(x) } else { 0.0 };
+        join(&mut f, &soft_box(v3(x - b * 0.4, foot, -0.09), v3(x + b * 0.4, top(x), -0.02), 0.004));
     }
     let ny = (h / 0.85).round().clamp(2.0, 14.0) as i32;
     for i in 1..ny {
         let y = h * f64::from(i) / f64::from(ny);
         let r = w * 0.5;
-        let up = (y - (h - r)).max(if kind == Opening::Round {
-            (r - y).max(0.0)
-        } else {
-            0.0
-        });
-        let x = if kind == Opening::Flat {
-            r
-        } else {
-            (r * r - up * up).max(0.0).sqrt()
-        };
-        join(
-            &mut f,
-            &soft_box(
-                v3(-x, y - b * 0.35, -0.085),
-                v3(x, y + b * 0.35, -0.025),
-                0.004,
-            ),
-        );
+        let up = (y - (h - r)).max(if kind == Opening::Round { (r - y).max(0.0) } else { 0.0 });
+        let x = if kind == Opening::Flat { r } else { (r * r - up * up).max(0.0).sqrt() };
+        join(&mut f, &soft_box(v3(-x, y - b * 0.35, -0.085), v3(x, y + b * 0.35, -0.025), 0.004));
     }
     [
         m.shape(f, Stuff::CastIron),
@@ -443,9 +401,7 @@ pub fn statue(h: f64, kind: u32) -> PieceMesh {
             (0..32)
                 .map(|i| {
                     let a = TAU * f64::from(i) / 32.0;
-                    let fold = 0.075
-                        * (1.25 - y).clamp(0.12, 1.0)
-                        * ((a * 9.0 + y * 2.2 * side).sin() + 0.5 * (a * 5.0 - y * 3.0).sin());
+                    let fold = 0.075 * (1.25 - y).clamp(0.12, 1.0) * ((a * 9.0 + y * 2.2 * side).sin() + 0.5 * (a * 5.0 - y * 3.0).sin());
                     let q = 1.0 + fold;
                     let lean = 0.035 * side * (y * 2.1).sin();
                     v3(a.sin() * x * q + lean, y, a.cos() * z * q + f) * k
@@ -454,98 +410,25 @@ pub fn statue(h: f64, kind: u32) -> PieceMesh {
         })
         .collect();
     let mut m = skin(&g, true);
-    join(
-        &mut m,
-        &ball(v3(0.0, 1.83, 0.025) * k, v3(0.098, 0.135, 0.118) * k, 9),
-    );
-    join(
-        &mut m,
-        &ball(v3(0.0, 1.75, 0.085) * k, v3(0.07, 0.10, 0.07) * k, 6),
-    );
+    join(&mut m, &ball(v3(0.0, 1.83, 0.025) * k, v3(0.098, 0.135, 0.118) * k, 9));
+    join(&mut m, &ball(v3(0.0, 1.75, 0.085) * k, v3(0.07, 0.10, 0.07) * k, 6));
     let arm = |p: [DVec3; 3], r: f64| tube(&p.map(|q| q * k), r * k, 8);
     let s = side;
-    join(
-        &mut m,
-        &arm(
-            [
-                v3(-0.25 * s, 1.50, 0.0),
-                v3(-0.33 * s, 1.20, 0.03),
-                v3(-0.14 * s, 1.14, 0.22),
-            ],
-            0.072,
-        ),
-    );
+    join(&mut m, &arm([v3(-0.25 * s, 1.50, 0.0), v3(-0.33 * s, 1.20, 0.03), v3(-0.14 * s, 1.14, 0.22)], 0.072));
     match kind % 3 {
-        2 => join(
-            &mut m,
-            &arm(
-                [
-                    v3(0.24 * s, 1.50, 0.0),
-                    v3(0.42 * s, 1.66, 0.08),
-                    v3(0.47 * s, 1.98, 0.14),
-                ],
-                0.066,
-            ),
-        ),
+        2 => join(&mut m, &arm([v3(0.24 * s, 1.50, 0.0), v3(0.42 * s, 1.66, 0.08), v3(0.47 * s, 1.98, 0.14)], 0.066)),
         1 => {
-            join(
-                &mut m,
-                &arm(
-                    [
-                        v3(0.25 * s, 1.50, 0.0),
-                        v3(0.37 * s, 1.26, 0.06),
-                        v3(0.42 * s, 1.36, 0.24),
-                    ],
-                    0.070,
-                ),
-            );
-            join(
-                &mut m,
-                &tube(
-                    &[v3(0.42 * s, 0.05, 0.24) * k, v3(0.42 * s, 2.05, 0.24) * k],
-                    0.024 * k,
-                    6,
-                ),
-            );
+            join(&mut m, &arm([v3(0.25 * s, 1.50, 0.0), v3(0.37 * s, 1.26, 0.06), v3(0.42 * s, 1.36, 0.24)], 0.070));
+            join(&mut m, &tube(&[v3(0.42 * s, 0.05, 0.24) * k, v3(0.42 * s, 2.05, 0.24) * k], 0.024 * k, 6));
         }
         _ => {
-            join(
-                &mut m,
-                &arm(
-                    [
-                        v3(0.25 * s, 1.50, 0.0),
-                        v3(0.35 * s, 1.22, 0.03),
-                        v3(0.17 * s, 1.20, 0.23),
-                    ],
-                    0.072,
-                ),
-            );
-            join(
-                &mut m,
-                &shifted(
-                    soft_box(v3(-0.12, 0.0, -0.03) * k, v3(0.12, 0.30, 0.04) * k, 0.01),
-                    v3(0.10 * s, 1.14, 0.24) * k,
-                ),
-            );
+            join(&mut m, &arm([v3(0.25 * s, 1.50, 0.0), v3(0.35 * s, 1.22, 0.03), v3(0.17 * s, 1.20, 0.23)], 0.072));
+            join(&mut m, &shifted(soft_box(v3(-0.12, 0.0, -0.03) * k, v3(0.12, 0.30, 0.04) * k, 0.01), v3(0.10 * s, 1.14, 0.24) * k));
         }
     }
     // cloak over one shoulder
-    join(
-        &mut m,
-        &tube(
-            &[
-                v3(0.20 * s, 1.55, 0.07) * k,
-                v3(0.02, 1.30, 0.19) * k,
-                v3(-0.22 * s, 1.02, 0.12) * k,
-            ],
-            0.06 * k,
-            7,
-        ),
-    );
-    join(
-        &mut m,
-        &plan_solid(&rect(0.36 * k, 0.33 * k), &worn(0.0, 0.12 * k, 0.012)),
-    );
+    join(&mut m, &tube(&[v3(0.20 * s, 1.55, 0.07) * k, v3(0.02, 1.30, 0.19) * k, v3(-0.22 * s, 1.02, 0.12) * k], 0.06 * k, 7));
+    join(&mut m, &plan_solid(&rect(0.36 * k, 0.33 * k), &worn(0.0, 0.12 * k, 0.012)));
     m
 }
 
@@ -560,33 +443,12 @@ pub fn swag(w: f64) -> PieceMesh {
         for q in 0..3 {
             let a = f64::from(i * 5 + q * 7);
             let d = v3(a.sin() * 0.35, a.cos() * 0.55, 0.25 + 0.3 * (a * 1.7).sin()) * r;
-            join(
-                &mut m,
-                &ball(v3(t * w * 0.42, y, r * 0.35) + d, DVec3::splat(r * 0.66), 5),
-            );
+            join(&mut m, &ball(v3(t * w * 0.42, y, r * 0.35) + d, DVec3::splat(r * 0.66), 5));
         }
     }
     for e in [-1.0, 1.0] {
-        join(
-            &mut m,
-            &ball(
-                v3(e * w * 0.45, 0.0, w * 0.02),
-                v3(w * 0.055, w * 0.055, w * 0.04),
-                6,
-            ),
-        );
-        join(
-            &mut m,
-            &tube(
-                &[
-                    v3(e * w * 0.45, 0.0, 0.02),
-                    v3(e * w * 0.48, -w * 0.13, w * 0.03),
-                    v3(e * w * 0.46, -w * 0.26, 0.01),
-                ],
-                w * 0.028,
-                6,
-            ),
-        );
+        join(&mut m, &ball(v3(e * w * 0.45, 0.0, w * 0.02), v3(w * 0.055, w * 0.055, w * 0.04), 6));
+        join(&mut m, &tube(&[v3(e * w * 0.45, 0.0, 0.02), v3(e * w * 0.48, -w * 0.13, w * 0.03), v3(e * w * 0.46, -w * 0.26, 0.01)], w * 0.028, 6));
     }
     m
 }
@@ -699,17 +561,10 @@ pub fn shell(m: &mut BuildingModel, mid: DVec3, s: &ShellSpec) -> f64 {
     };
     let (na, nt) = (s.sheets[0].max(1), s.sheets[1].max(1));
     let w = TAU / f64::from(bays);
-    let fine = if f.sides > 2 {
-        1
-    } else {
-        ((w / f64::from(na)) / 0.05).ceil().clamp(1.0, 8.0) as usize
-    };
+    let fine = if f.sides > 2 { 1 } else { ((w / f64::from(na)) / 0.05).ceil().clamp(1.0, 8.0) as usize };
     let len = f.height() * 1.2 / f64::from(nt);
     for j in 0..nt {
-        let (t0, t1) = (
-            f64::from(j) / f64::from(nt),
-            f64::from(j + 1) / f64::from(nt),
-        );
+        let (t0, t1) = (f64::from(j) / f64::from(nt), f64::from(j + 1) / f64::from(nt));
         let dt = t1 - t0;
         let mut p: Vec<DVec2> = Vec::new();
         let mm = |x: f64| x / len * dt;
@@ -718,12 +573,7 @@ pub fn shell(m: &mut BuildingModel, mid: DVec3, s: &ShellSpec) -> f64 {
                 // the foot laps over the sheet below
                 p.push(v2(t0 - mm(0.05), 0.020));
                 p.push(v2(t0 - mm(0.05), 0.045));
-                p.extend((1..=6).map(|i| {
-                    v2(
-                        t0 + dt * f64::from(i) / 6.0,
-                        0.012 * (1.0 - f64::from(i) / 6.0),
-                    )
-                }));
+                p.extend((1..=6).map(|i| v2(t0 + dt * f64::from(i) / 6.0, 0.012 * (1.0 - f64::from(i) / 6.0))));
             }
             Cover::Tiles => {
                 let rows = (len / 0.42).round().max(1.0);
@@ -735,9 +585,7 @@ pub fn shell(m: &mut BuildingModel, mid: DVec3, s: &ShellSpec) -> f64 {
             Cover::CastIron => {
                 let e = mm((len * 0.10).min(0.14));
                 p.extend([v2(t0, 0.05), v2(t0 + e, 0.055), v2(t0 + e * 1.3, 0.0)]);
-                p.extend(
-                    (1..5).map(|i| v2(t0 + e * 1.3 + (dt - 2.6 * e) * f64::from(i) / 5.0, 0.0)),
-                );
+                p.extend((1..5).map(|i| v2(t0 + e * 1.3 + (dt - 2.6 * e) * f64::from(i) / 5.0, 0.0)));
                 p.extend([v2(t1 - e * 1.3, 0.0), v2(t1 - e, 0.055), v2(t1, 0.05)]);
             }
             Cover::Stone(_) => {
@@ -748,23 +596,12 @@ pub fn shell(m: &mut BuildingModel, mid: DVec3, s: &ShellSpec) -> f64 {
                 p.extend([v2(t1 - e, 0.0), v2(t1, -0.012)]);
             }
         }
-        p.extend(
-            (0..=3)
-                .rev()
-                .map(|i| v2(t0 + dt * f64::from(i) / 3.0, -s.thick)),
-        );
+        p.extend((0..=3).rev().map(|i| v2(t0 + dt * f64::from(i) / 3.0, -s.thick)));
         for k in 0..na {
             let a = [k, k + 1].map(|k| f.turn + w * f64::from(k) / f64::from(na));
             // from afar the rows of tiles are left to the colour
             let far = (s.cover == Cover::Tiles).then(|| {
-                let q: Vec<DVec2> = (0..=4)
-                    .map(|i| v2(t0 + dt * f64::from(i) / 4.0, 0.017))
-                    .chain(
-                        (0..=3)
-                            .rev()
-                            .map(|i| v2(t0 + dt * f64::from(i) / 3.0, -s.thick)),
-                    )
-                    .collect();
+                let q: Vec<DVec2> = (0..=4).map(|i| v2(t0 + dt * f64::from(i) / 4.0, 0.017)).chain((0..=3).rev().map(|i| v2(t0 + dt * f64::from(i) / 3.0, -s.thick))).collect();
                 (patch(f, a, &q, fine), 260.0)
             });
             around_far(m, mid, patch(f, a, &p, fine), far, stuff, turns(bays));
@@ -773,11 +610,7 @@ pub fn shell(m: &mut BuildingModel, mid: DVec3, s: &ShellSpec) -> f64 {
     let bears = m.bears;
     m.bears = false;
     let up = (nt * 3).clamp(12, 48) as usize;
-    let meridian = |a: f64, d: f64| -> Vec<DVec3> {
-        (0..=up)
-            .map(|i| f.point(a, i as f64 / up as f64, d))
-            .collect()
-    };
+    let meridian = |a: f64, d: f64| -> Vec<DVec3> { (0..=up).map(|i| f.point(a, i as f64 / up as f64, d)).collect() };
     // joints that run up the dome; fewer of them where they come close together
     let roll = match s.cover {
         Cover::Lead => 0.050,
@@ -792,40 +625,16 @@ pub fn shell(m: &mut BuildingModel, mid: DVec3, s: &ShellSpec) -> f64 {
             }
             let a = f.turn + w * f64::from(k) / f64::from(na);
             let r = roll * (f.radius / 12.0).clamp(0.35, 1.3);
-            around(
-                m,
-                mid,
-                tube(&meridian(a, r * 0.4), r, 6),
-                stuff,
-                turns(bays),
-            );
+            around(m, mid, tube(&meridian(a, r * 0.4), r, 6), stuff, turns(bays));
         }
     }
     if let Some(r) = s.ribs {
         let h = r.height;
         // half section, (out, across) as shares
         let sec: Vec<DVec2> = if r.rolled {
-            (0..=10)
-                .map(|i| {
-                    let a = PI * f64::from(i) / 10.0;
-                    v2(a.sin(), -a.cos())
-                })
-                .collect()
+            (0..=10).map(|i| { let a = PI * f64::from(i) / 10.0; v2(a.sin(), -a.cos()) }).collect()
         } else {
-            vec![
-                v2(0.0, -1.0),
-                v2(0.55, -0.96),
-                v2(0.60, -0.90),
-                v2(0.60, -0.62),
-                v2(0.95, -0.55),
-                v2(1.0, -0.48),
-                v2(1.0, 0.48),
-                v2(0.95, 0.55),
-                v2(0.60, 0.62),
-                v2(0.60, 0.90),
-                v2(0.55, 0.96),
-                v2(0.0, 1.0),
-            ]
+            vec![v2(0.0, -1.0), v2(0.55, -0.96), v2(0.60, -0.90), v2(0.60, -0.62), v2(0.95, -0.55), v2(1.0, -0.48), v2(1.0, 0.48), v2(0.95, 0.55), v2(0.60, 0.62), v2(0.60, 0.90), v2(0.55, 0.96), v2(0.0, 1.0)]
         };
         let corner = f.sides > 2;
         for j in 0..nt {
@@ -834,21 +643,11 @@ pub fn shell(m: &mut BuildingModel, mid: DVec3, s: &ShellSpec) -> f64 {
                 let t = (f64::from(j) + f64::from(i) / f64::from(n)) / f64::from(nt);
                 let wide = (r.width[0] + (r.width[1] - r.width[0]) * t) * 0.5;
                 let (q, nn) = f.moved(t, 0.0);
-                let (o, side) = (
-                    v3(f.turn.sin(), 0.0, f.turn.cos()),
-                    v3(f.turn.cos(), 0.0, -f.turn.sin()),
-                );
+                let (o, side) = (v3(f.turn.sin(), 0.0, f.turn.cos()), v3(f.turn.cos(), 0.0, -f.turn.sin()));
                 let at = o * q.x + DVec3::Y * q.y;
                 let out = o * nn.x + DVec3::Y * nn.y;
-                let bend = if corner {
-                    wide * (PI / f64::from(f.sides)).sin()
-                } else {
-                    0.0
-                };
-                let mut ring: Vec<DVec3> = sec
-                    .iter()
-                    .map(|p| at + out * (p.x * h - bend * p.y.abs()) + side * p.y * wide)
-                    .collect();
+                let bend = if corner { wide * (PI / f64::from(f.sides)).sin() } else { 0.0 };
+                let mut ring: Vec<DVec3> = sec.iter().map(|p| at + out * (p.x * h - bend * p.y.abs()) + side * p.y * wide).collect();
                 ring.push(at - out * 0.25 + side * wide * 0.9);
                 ring.push(at - out * 0.25 - side * wide * 0.9);
                 (ring, out)
@@ -857,67 +656,32 @@ pub fn shell(m: &mut BuildingModel, mid: DVec3, s: &ShellSpec) -> f64 {
             let rows: Vec<Vec<DVec3>> = cut.iter().map(|c| c.0.clone()).collect();
             let mut mesh = skin(&rows, true);
             for (e, k) in [(0usize, 1usize), (n as usize, n as usize - 1)] {
-                join(
-                    &mut mesh,
-                    &lid(&rows[e], (rows[e][0] - rows[k][0]).normalize_or(DVec3::Y)),
-                );
+                join(&mut mesh, &lid(&rows[e], (rows[e][0] - rows[k][0]).normalize_or(DVec3::Y)));
             }
-            around(
-                m,
-                mid,
-                outward(mesh),
-                r.stuff,
-                turns(if corner { f.sides } else { r.count }),
-            );
+            around(m, mid, outward(mesh), r.stuff, turns(if corner { f.sides } else { r.count }));
         }
     }
     for l in &s.lucarnes {
         let gap = TAU / f64::from(l.count.max(1));
         let p = opening(l.width, l.height, l.head);
-        let tall = if l.head == Opening::Round {
-            l.width
-        } else {
-            l.height
-        };
+        let tall = if l.head == Opening::Round { l.width } else { l.height };
         // the front stands where its foot leaves the shell; the back goes in until the shell covers it
         let half = tall / f.height().max(0.1) * 0.5;
         let (lo, hi) = (f.line((l.t - half).max(0.0)), f.line((l.t + half).min(1.0)));
-        let front =
-            lo.x * DomeForm::flat(f.sides, 0.0, PI / f64::from(f.sides.max(3))) + 0.10 * l.width;
+        let front = lo.x * DomeForm::flat(f.sides, 0.0, PI / f64::from(f.sides.max(3)))  + 0.10 * l.width;
         let deep = (lo.x - hi.x).abs() + 0.5 * l.width;
         let b = l.width * 0.17;
-        let big: Vec<DVec2> = opening(
-            l.width + 2.0 * b,
-            tall + if l.head == Opening::Round { 2.0 * b } else { b },
-            l.head,
-        );
-        let big: Vec<DVec2> = if l.head == Opening::Round {
-            big.iter().map(|q| *q - v2(0.0, b)).collect()
-        } else {
-            big
-        };
+        let big: Vec<DVec2> = opening(l.width + 2.0 * b, tall + if l.head == Opening::Round { 2.0 * b } else { b }, l.head);
+        let big: Vec<DVec2> = if l.head == Opening::Round { big.iter().map(|q| *q - v2(0.0, b)).collect() } else { big };
         let mut body = plate(&big, -deep, -0.02, 0.01);
         join(&mut body, &frame_ring(&big, b, -0.03, b * 0.6, b * 0.35));
         let hw = l.width * 0.5 + b * 1.7;
-        join(
-            &mut body,
-            &soft_box(
-                v3(-hw, -b * 1.3, -deep * 0.4),
-                v3(hw, -b * 0.7 + 0.02, b * 0.9),
-                0.01,
-            ),
-        );
+        join(&mut body, &soft_box(v3(-hw, -b * 1.3, -deep * 0.4), v3(hw, -b * 0.7 + 0.02, b * 0.9), 0.01));
         let at = v3(0.0, lo.y, front);
         let a0 = f.turn + gap * l.shift;
         let angles: Vec<f64> = (0..l.count).map(|i| a0 + gap * f64::from(i)).collect();
         around(m, mid, shifted(body, at), l.stuff, angles.iter().copied());
-        around(
-            m,
-            mid,
-            shifted(plate(&p, -0.02, 0.012, 0.0), at),
-            Stuff::Dark,
-            angles,
-        );
+        around(m, mid, shifted(plate(&p, -0.02, 0.012, 0.0), at), Stuff::Dark, angles);
     }
     m.bears = bears;
     f.height()
@@ -946,14 +710,7 @@ pub fn inner_shell(m: &mut BuildingModel, mid: DVec3, s: &InnerSpec) -> Vec<u32>
 /// Four curved triangles from a square of the half side `half` up to the circle that touches its
 /// sides. `mid` is the middle at the springing of the arches; the circle lies `half` above it, which
 /// is returned. `n` stones along and up each.
-pub fn pendentives(
-    m: &mut BuildingModel,
-    mid: DVec3,
-    half: f64,
-    thick: f64,
-    n: [u32; 2],
-    stuff: Stuff,
-) -> f64 {
+pub fn pendentives(m: &mut BuildingModel, mid: DVec3, half: f64, thick: f64, n: [u32; 2], stuff: Stuff) -> f64 {
     let e = 0.012;
     for q in 0..4 {
         let at = |u: f64, v: f64, d: f64| {
@@ -1050,42 +807,21 @@ impl DrumSpec {
         if self.sides > 2 {
             let k = (n / self.sides).max(1);
             let pts: Vec<DVec3> = (0..self.sides)
-                .map(|i| {
-                    let a = self.turn + TAU * f64::from(i) / f64::from(self.sides);
-                    foot + v3(a.sin(), 0.0, a.cos()) * self.radius
-                })
+                .map(|i| { let a = self.turn + TAU * f64::from(i) / f64::from(self.sides); foot + v3(a.sin(), 0.0, a.cos()) * self.radius })
                 .collect();
             ring_cells(&pts)
                 .into_iter()
-                .flat_map(|c| {
-                    (0..k).map(move |i| {
-                        c.part(f64::from(i) / f64::from(k), f64::from(i + 1) / f64::from(k))
-                    })
-                })
+                .flat_map(|c| (0..k).map(move |i| c.part(f64::from(i) / f64::from(k), f64::from(i + 1) / f64::from(k))))
                 .collect()
         } else {
-            let pts: Vec<DVec3> = (0..n)
-                .map(|i| {
-                    let a = self.turn + w * f64::from(i);
-                    foot + v3(a.sin(), 0.0, a.cos()) * self.radius
-                })
-                .collect();
+            let pts: Vec<DVec3> = (0..n).map(|i| { let a = self.turn + w * f64::from(i); foot + v3(a.sin(), 0.0, a.cos()) * self.radius }).collect();
             ring_cells(&pts)
         }
     }
 }
 
 /// Wall of one bay with a window in the middle, from the foot of the cell up to `height`.
-pub fn window_bay(
-    m: &mut BuildingModel,
-    cell: &Cell,
-    height: f64,
-    thick: f64,
-    course: f64,
-    w: &DrumWindow,
-    glass: [u32; 2],
-    stuff: Stuff,
-) {
+pub fn window_bay(m: &mut BuildingModel, cell: &Cell, height: f64, thick: f64, course: f64, w: &DrumWindow, glass: [u32; 2], stuff: Stuff) {
     let wide = cell.width();
     let all = |_: DVec2| true;
     let size = v2((course * 2.2).min(wide * 0.5), course);
@@ -1093,31 +829,15 @@ pub fn window_bay(
     let wear = 0.012;
     match w.head {
         Opening::Flat => {
-            let hole = [
-                v2(wide * 0.5 - r, w.sill),
-                v2(wide * 0.5 + r, w.sill + w.height),
-            ];
-            wall_bay(
-                m,
-                cell,
-                [0.0, height],
-                thick,
-                size,
-                Some(hole),
-                wear,
-                stuff,
-                &all,
-            );
+            let hole = [v2(wide * 0.5 - r, w.sill), v2(wide * 0.5 + r, w.sill + w.height)];
+            wall_bay(m, cell, [0.0, height], thick, size, Some(hole), wear, stuff, &all);
         }
         Opening::Arched => {
             if w.sill > 0.02 {
                 wall_bay(m, cell, [0.0, w.sill], thick, size, None, wear, stuff, &all);
             }
             let depth = (r * 0.38).min((wide * 0.5 - r) * 0.85).max(0.05);
-            let ring = ArchRing {
-                wear,
-                ..ArchRing::new(w.width, depth, 11)
-            };
+            let ring = ArchRing { wear, ..ArchRing::new(w.width, depth, 11) };
             let bay = ArcadeSpec {
                 height: height - w.sill,
                 spring: w.height - r,
@@ -1146,40 +866,19 @@ pub fn window_bay(
             for (a, b) in [(0.0, c.x - k), (c.x + k, wide)] {
                 if b - a > 0.05 {
                     let p = cell.part(a / wide, b / wide);
-                    wall_bay(
-                        m,
-                        &p,
-                        [y0.max(0.0), y1.min(height)],
-                        thick,
-                        size,
-                        None,
-                        wear,
-                        stuff,
-                        &all,
-                    );
+                    wall_bay(m, &p, [y0.max(0.0), y1.min(height)], thick, size, None, wear, stuff, &all);
                 }
             }
             for i in 0..8 {
                 let a0 = PI * 0.25 * f64::from(i);
-                let sq = |a: f64| {
-                    let d = v2(a.cos(), a.sin());
-                    c + d * k / d.x.abs().max(d.y.abs())
-                };
+                let sq = |a: f64| { let d = v2(a.cos(), a.sin()); c + d * k / d.x.abs().max(d.y.abs()) };
                 let mut p = vec![sq(a0), sq(a0 + PI * 0.25)];
-                p.extend((0..=4).rev().map(|j| {
-                    c + v2(
-                        (a0 + PI * 0.0625 * f64::from(j)).cos(),
-                        (a0 + PI * 0.0625 * f64::from(j)).sin(),
-                    ) * r
-                }));
+                p.extend((0..=4).rev().map(|j| c + v2((a0 + PI * 0.0625 * f64::from(j)).cos(), (a0 + PI * 0.0625 * f64::from(j)).sin()) * r));
                 stone(m, cell, &p, [-thick, 0.0], wear, stuff);
             }
             let bears = m.bears;
             m.bears = false;
-            let out: Vec<DVec2> = opening(w.width + r * 0.5, 0.0, Opening::Round)
-                .iter()
-                .map(|q| *q - v2(0.0, r * 0.25))
-                .collect();
+            let out: Vec<DVec2> = opening(w.width + r * 0.5, 0.0, Opening::Round).iter().map(|q| *q - v2(0.0, r * 0.25)).collect();
             let s = m.shape(frame_ring(&out, r * 0.25, -0.05, r * 0.10, r * 0.12), stuff);
             m.stand(s, cell.at(c.x, w.sill, 0.0), cell.yaw());
             m.bears = bears;
@@ -1203,17 +902,7 @@ pub fn drum(m: &mut BuildingModel, foot: DVec3, s: &DrumSpec) -> f64 {
             (Some(w), Some(g)) if i as u32 % w.every.max(1) == 0 => {
                 window_bay(m, cell, wall, s.thick, s.course, &w, g, s.stuff);
             }
-            _ => wall_bay(
-                m,
-                cell,
-                [0.0, wall],
-                s.thick,
-                v2((s.course * 2.2).min(cell.width() * 0.5), s.course),
-                None,
-                0.012,
-                s.stuff,
-                &all,
-            ),
+            _ => wall_bay(m, cell, [0.0, wall], s.thick, v2((s.course * 2.2).min(cell.width() * 0.5), s.course), None, 0.012, s.stuff, &all),
         }
     }
     if let (Some(w), 0..3) = (s.window.filter(|w| w.head == Opening::Flat), s.sides) {
@@ -1226,19 +915,12 @@ pub fn drum(m: &mut BuildingModel, foot: DVec3, s: &DrumSpec) -> f64 {
     }
     let out = s.pilaster.map_or(0.0, |p| p.1 * 0.22);
     if let Some((order, w)) = s.pilaster {
-        let spec = ColumnSpec {
-            height: Some(wall - s.plinth),
-            fluted: false,
-            ..ColumnSpec::new(order, w / 0.88, s.stuff)
-        };
+        let spec = ColumnSpec { height: Some(wall - s.plinth), fluted: false, ..ColumnSpec::new(order, w / 0.88, s.stuff) };
         let p = pilaster_shapes(m, &spec, w, out);
         for c in s.cells(foot) {
             // round drums carry one at every joint, flat ones keep clear of the corners
             let places: Vec<(DVec3, f64)> = if s.sides > 2 {
-                vec![
-                    (c.at(w * 0.62, s.plinth, 0.0), c.yaw()),
-                    (c.at(c.width() - w * 0.62, s.plinth, 0.0), c.yaw()),
-                ]
+                vec![(c.at(w * 0.62, s.plinth, 0.0), c.yaw()), (c.at(c.width() - w * 0.62, s.plinth, 0.0), c.yaw())]
             } else {
                 vec![(c.a + DVec3::Y * s.plinth, c.na.x.atan2(c.na.z))]
             };
@@ -1252,37 +934,12 @@ pub fn drum(m: &mut BuildingModel, foot: DVec3, s: &DrumSpec) -> f64 {
     if s.plinth > 0.0 {
         let o = out + 0.05;
         let b = (s.plinth * 0.12).min(0.05);
-        ring_moulding(
-            m,
-            foot,
-            s.radius,
-            s.sides,
-            s.turn,
-            &[
-                v2(-0.05, 0.0),
-                v2(o, 0.0),
-                v2(o, s.plinth - b * 2.0),
-                v2(o - b, s.plinth - b * 0.5),
-                v2(o - b * 2.0, s.plinth),
-                v2(-0.05, s.plinth),
-            ],
-            2.2,
-            s.stuff,
-        );
+        ring_moulding(m, foot, s.radius, s.sides, s.turn, &[v2(-0.05, 0.0), v2(o, 0.0), v2(o, s.plinth - b * 2.0), v2(o - b, s.plinth - b * 0.5), v2(o - b * 2.0, s.plinth), v2(-0.05, s.plinth)], 2.2, s.stuff);
     }
     m.bears = bears;
     if s.cornice > 0.0 {
         let p = ring_cornice(out + s.cornice * 0.75, s.cornice, s.thick);
-        ring_moulding(
-            m,
-            foot + DVec3::Y * wall,
-            s.radius,
-            s.sides,
-            s.turn,
-            &p,
-            1.8,
-            s.stuff,
-        );
+        ring_moulding(m, foot + DVec3::Y * wall, s.radius, s.sides, s.turn, &p, 1.8, s.stuff);
     }
     s.height
 }
@@ -1307,18 +964,11 @@ pub struct PeristyleSpec {
 impl PeristyleSpec {
     /// Height of the top of the cornice over the foot.
     pub fn height(&self) -> f64 {
-        self.pedestal
-            + self.column.full_height()
-            + self.column.order.canon().entablature() * self.column.diameter
+        self.pedestal + self.column.full_height() + self.column.order.canon().entablature() * self.column.diameter
     }
     pub fn check(&self) -> Result<(), ClassicalError> {
         check_size("peristyle radius", self.radius, 0.3, 90.0)?;
-        check_size(
-            "wall behind the peristyle",
-            self.wall,
-            0.1,
-            self.radius - self.column.diameter * 0.5,
-        )?;
+        check_size("wall behind the peristyle", self.wall, 0.1, self.radius - self.column.diameter * 0.5)?;
         check_count("peristyle columns", self.count, 4, 128)?;
         let gap = TAU * self.radius / f64::from(self.count);
         check_size("column diameter", self.column.diameter, 0.03, gap * 0.8)
@@ -1333,57 +983,16 @@ pub fn peristyle(m: &mut BuildingModel, foot: DVec3, s: &PeristyleSpec) -> f64 {
     let h = s.column.full_height();
     let run = ring_run(foot + DVec3::Y * s.pedestal, s.radius, 0, 0.0);
     let l = run.length();
-    let axes: Vec<f64> = (0..n)
-        .map(|i| (f64::from(i) + 0.5) / f64::from(n) * l)
-        .collect();
+    let axes: Vec<f64> = (0..n).map(|i| (f64::from(i) + 0.5) / f64::from(n) * l).collect();
     if s.pedestal > 0.0 {
-        ring_slab(
-            m,
-            foot,
-            [s.wall, s.radius + d * 0.78],
-            [0.0, TAU],
-            [0.0, s.pedestal],
-            n as usize,
-            0.02,
-            st,
-        );
+        ring_slab(m, foot, [s.wall, s.radius + d * 0.78], [0.0, TAU], [0.0, s.pedestal], n as usize, 0.02, st);
     }
-    colonnade(
-        m,
-        &run,
-        &ColonnadeSpec {
-            column: s.column,
-            axes: axes.clone(),
-            triglyphs_between: 2,
-            tall: 1.0,
-            back: d * 0.42,
-            stone: 2.0,
-            crown: true,
-        },
-    );
+    colonnade(m, &run, &ColonnadeSpec { column: s.column, axes: axes.clone(), triglyphs_between: 2, tall: 1.0, back: d * 0.42, stone: 2.0, crown: true });
     let top = s.height();
     let over = s.pedestal + h;
-    ring_slab(
-        m,
-        foot,
-        [s.wall - 0.05, s.radius - d * 0.40],
-        [0.0, TAU],
-        [over + 0.02, over + d * 0.5],
-        n as usize,
-        0.006,
-        st,
-    );
+    ring_slab(m, foot, [s.wall - 0.05, s.radius - d * 0.40], [0.0, TAU], [over + 0.02, over + d * 0.5], n as usize, 0.006, st);
     // floor of the gallery on top
-    ring_slab(
-        m,
-        foot,
-        [s.wall - 0.4, s.radius - d * 0.35],
-        [0.0, TAU],
-        [top - d * 0.3, top - 0.02],
-        n as usize,
-        0.01,
-        st,
-    );
+    ring_slab(m, foot, [s.wall - 0.4, s.radius - d * 0.35], [0.0, TAU], [top - d * 0.3, top - 0.02], n as usize, 0.01, st);
     if s.solid_every > 0 {
         let e = s.solid_every;
         let clear = gap - d * 0.62 / s.radius * 2.0;
@@ -1398,69 +1007,29 @@ pub fn peristyle(m: &mut BuildingModel, foot: DVec3, s: &PeristyleSpec) -> f64 {
             let w = cell_w * 0.58;
             let sill = h * 0.10;
             let deep = (w * 0.42).min((r1 - r0) * 0.6);
-            let niche = DrumWindow {
-                width: w,
-                height: h * 0.62,
-                sill,
-                head: Opening::Arched,
-                every: 1,
-            };
+            let niche = DrumWindow { width: w, height: h * 0.62, sill, head: Opening::Arched, every: 1 };
             // the arch without glass, then a rounded back
             let c2 = (h * 0.075).clamp(0.2, 0.9);
-            wall_bay(
-                m,
-                &cell,
-                [0.0, sill],
-                deep,
-                v2(cell_w * 0.5, c2),
-                None,
-                0.01,
-                st,
-                &all,
-            );
-            arcade_bay(
-                m,
-                &cell.moved(0.0, sill),
-                &ArcadeSpec {
-                    height: h - sill,
-                    spring: niche.height - w * 0.5,
-                    ring: ArchRing::new(w, (cell_w - w) * 0.36, 9),
-                    thick: deep,
-                    course: c2,
-                    length: cell_w,
-                    wear: 0.01,
-                    impost: 0.0,
-                    rings: 1,
-                    stuff: st,
-                },
-                &all,
-            );
-            around(
-                m,
-                base,
-                plan_solid(
-                    &sector(r0, r1 - deep, -clear * 0.5, clear * 0.5, 4),
-                    &worn(0.0, h, 0.0),
-                ),
-                st,
-                [a],
-            );
+            wall_bay(m, &cell, [0.0, sill], deep, v2(cell_w * 0.5, c2), None, 0.01, st, &all);
+            arcade_bay(m, &cell.moved(0.0, sill), &ArcadeSpec {
+                height: h - sill,
+                spring: niche.height - w * 0.5,
+                ring: ArchRing::new(w, (cell_w - w) * 0.36, 9),
+                thick: deep,
+                course: c2,
+                length: cell_w,
+                wear: 0.01,
+                impost: 0.0,
+                rings: 1,
+                stuff: st,
+            }, &all);
+            around(m, base, plan_solid(&sector(r0, r1 - deep, -clear * 0.5, clear * 0.5, 4), &worn(0.0, h, 0.0)), st, [a]);
         }
     }
     if s.balustrade > 0.0 {
         let b = ring_run(foot + DVec3::Y * top, s.radius + d * 0.30, 0, 0.0);
-        let posts: Vec<f64> = (0..n)
-            .map(|i| (f64::from(i) + 0.5) / f64::from(n) * b.length())
-            .collect();
-        balustrade(
-            m,
-            &b,
-            &posts,
-            &BalustradeSpec {
-                post: d * 1.0,
-                ..BalustradeSpec::new(s.balustrade, st)
-            },
-        );
+        let posts: Vec<f64> = (0..n).map(|i| (f64::from(i) + 0.5) / f64::from(n) * b.length()).collect();
+        balustrade(m, &b, &posts, &BalustradeSpec { post: d * 1.0, ..BalustradeSpec::new(s.balustrade, st) });
     }
     top
 }
@@ -1485,72 +1054,31 @@ pub enum Finial {
 pub fn finial(m: &mut BuildingModel, at: DVec3, h: f64, kind: Finial, stuff: Stuff) {
     let bears = m.bears;
     m.bears = false;
-    let foot = |r: f64, y: f64| {
-        vec![
-            v2(r, 0.0),
-            v2(r * 0.95, y * 0.25),
-            v2(r * 0.45, y * 0.45),
-            v2(r * 0.38, y * 0.8),
-            v2(r * 0.6, y),
-        ]
-    };
+    let foot = |r: f64, y: f64| vec![v2(r, 0.0), v2(r * 0.95, y * 0.25), v2(r * 0.45, y * 0.45), v2(r * 0.38, y * 0.8), v2(r * 0.6, y)];
     let cross = |y0: f64, y1: f64| {
         let (l, t) = (y1 - y0, (y1 - y0) * 0.055);
         let y = y0 + l * 0.64;
         let mut c = soft_box(v3(-t, y0, -t * 0.8), v3(t, y1, t * 0.8), t * 0.3);
-        join(
-            &mut c,
-            &soft_box(
-                v3(-l * 0.30, y - t, -t * 0.75),
-                v3(l * 0.30, y + t, t * 0.75),
-                t * 0.3,
-            ),
-        );
+        join(&mut c, &soft_box(v3(-l * 0.30, y - t, -t * 0.75), v3(l * 0.30, y + t, t * 0.75), t * 0.3));
         // wider ends
-        for (x, yy, a, b) in [
-            (-l * 0.30, y, t * 0.6, t * 1.9),
-            (l * 0.30, y, t * 0.6, t * 1.9),
-            (0.0, y1, t * 1.9, t * 0.6),
-        ] {
-            join(
-                &mut c,
-                &soft_box(v3(x - a, yy - b, -t), v3(x + a, yy + b, t), t * 0.3),
-            );
+        for (x, yy, a, b) in [(-l * 0.30, y, t * 0.6, t * 1.9), (l * 0.30, y, t * 0.6, t * 1.9), (0.0, y1, t * 1.9, t * 0.6)] {
+            join(&mut c, &soft_box(v3(x - a, yy - b, -t), v3(x + a, yy + b, t), t * 0.3));
         }
-        join(
-            &mut c,
-            &ball(v3(0.0, y, 0.0), v3(t * 1.7, t * 1.7, t * 1.2), 7),
-        );
+        join(&mut c, &ball(v3(0.0, y, 0.0), v3(t * 1.7, t * 1.7, t * 1.2), 7));
         c
     };
     let mesh = match kind {
         Finial::None => PieceMesh::default(),
         Finial::Ball => {
             let mut a = turned(&foot(h * 0.35, h * 0.3), 20);
-            join(
-                &mut a,
-                &ball(v3(0.0, h * 0.64, 0.0), DVec3::splat(h * 0.36), 14),
-            );
+            join(&mut a, &ball(v3(0.0, h * 0.64, 0.0), DVec3::splat(h * 0.36), 14));
             a
         }
         Finial::BallCross => {
             let r = h * 0.135;
             let mut a = turned(&foot(r * 0.9, h * 0.16), 24);
-            join(
-                &mut a,
-                &ball(v3(0.0, h * 0.15 + r, 0.0), DVec3::splat(r), 18),
-            );
-            join(
-                &mut a,
-                &turned(
-                    &[
-                        v2(r * 0.42, h * 0.40),
-                        v2(r * 0.30, h * 0.43),
-                        v2(r * 0.22, h * 0.47),
-                    ],
-                    14,
-                ),
-            );
+            join(&mut a, &ball(v3(0.0, h * 0.15 + r, 0.0), DVec3::splat(r), 18));
+            join(&mut a, &turned(&[v2(r * 0.42, h * 0.40), v2(r * 0.30, h * 0.43), v2(r * 0.22, h * 0.47)], 14));
             join(&mut a, &cross(h * 0.44, h));
             a
         }
@@ -1561,17 +1089,8 @@ pub fn finial(m: &mut BuildingModel, at: DVec3, h: f64, kind: Finial, stuff: Stu
         }
         Finial::Spike => {
             let mut a = turned(&foot(h * 0.12, h * 0.2), 16);
-            join(
-                &mut a,
-                &ball(v3(0.0, h * 0.26, 0.0), DVec3::splat(h * 0.09), 10),
-            );
-            join(
-                &mut a,
-                &turned(
-                    &[v2(h * 0.035, h * 0.33), v2(h * 0.02, h * 0.7), v2(0.0, h)],
-                    10,
-                ),
-            );
+            join(&mut a, &ball(v3(0.0, h * 0.26, 0.0), DVec3::splat(h * 0.09), 10));
+            join(&mut a, &turned(&[v2(h * 0.035, h * 0.33), v2(h * 0.02, h * 0.7), v2(0.0, h)], 10));
             a
         }
         Finial::Crescent => {
@@ -1579,12 +1098,7 @@ pub fn finial(m: &mut BuildingModel, at: DVec3, h: f64, kind: Finial, stuff: Stu
             for (y, r) in [(0.20, 0.10), (0.37, 0.075), (0.50, 0.055)] {
                 join(&mut a, &ball(v3(0.0, h * y, 0.0), DVec3::splat(h * r), 10));
             }
-            let p: Vec<DVec3> = (0..=20)
-                .map(|i| {
-                    let t = -2.5 + 5.0 * f64::from(i) / 20.0 - FRAC_PI_2;
-                    v3(t.cos(), t.sin(), 0.0) * h * 0.17 + v3(0.0, h * 0.78, 0.0)
-                })
-                .collect();
+            let p: Vec<DVec3> = (0..=20).map(|i| { let t = -2.5 + 5.0 * f64::from(i) / 20.0 - FRAC_PI_2; v3(t.cos(), t.sin(), 0.0) * h * 0.17 + v3(0.0, h * 0.78, 0.0) }).collect();
             for (i, w) in p.windows(2).enumerate() {
                 let k = 1.0 - ((i as f64 + 0.5) / 10.0 - 1.0).abs();
                 join(&mut a, &tube(w, h * (0.006 + 0.030 * k), 8));
@@ -1594,31 +1108,18 @@ pub fn finial(m: &mut BuildingModel, at: DVec3, h: f64, kind: Finial, stuff: Stu
         Finial::Pineapple => {
             let r = h * 0.27;
             let mut a = turned(&foot(r * 0.9, h * 0.24), 20);
-            join(
-                &mut a,
-                &ball(v3(0.0, h * 0.56, 0.0), v3(r, h * 0.33, r), 14),
-            );
+            join(&mut a, &ball(v3(0.0, h * 0.56, 0.0), v3(r, h * 0.33, r), 14));
             // scales in spirals
             for j in 0..9 {
                 let e = -1.15 + 2.4 * f64::from(j) / 9.0;
                 let k = ((e.cos() * 13.0) as i32).max(3);
                 for i in 0..k {
                     let q = TAU * (f64::from(i) + 0.5 * f64::from(j % 2)) / f64::from(k);
-                    let c = v3(
-                        q.sin() * e.cos() * r,
-                        h * 0.56 + e.sin() * h * 0.33,
-                        q.cos() * e.cos() * r,
-                    );
+                    let c = v3(q.sin() * e.cos() * r, h * 0.56 + e.sin() * h * 0.33, q.cos() * e.cos() * r);
                     join(&mut a, &ball(c, DVec3::splat(r * 0.17), 4));
                 }
             }
-            join(
-                &mut a,
-                &turned(
-                    &[v2(r * 0.30, h * 0.86), v2(r * 0.42, h * 0.93), v2(0.0, h)],
-                    10,
-                ),
-            );
+            join(&mut a, &turned(&[v2(r * 0.30, h * 0.86), v2(r * 0.42, h * 0.93), v2(0.0, h)], 10));
             a
         }
     };
@@ -1670,69 +1171,33 @@ impl LanternSpec {
     }
     pub fn check(&self) -> Result<(), ClassicalError> {
         check_size("lantern radius", self.radius, 0.15, 20.0)?;
-        check_size(
-            "lantern height",
-            self.height,
-            self.radius,
-            self.radius * 14.0,
-        )?;
+        check_size("lantern height", self.height, self.radius, self.radius * 14.0)?;
         check_count("lantern bays", self.bays, 4, 32)?;
-        check_size(
-            "sum of the lantern's parts",
-            self.parts.iter().sum(),
-            0.2,
-            0.95,
-        )
+        check_size("sum of the lantern's parts", self.parts.iter().sum(), 0.2, 0.95)
     }
 }
 
 /// Builds a lantern on `at`. Returns the height of its finial's top.
 pub fn lantern(m: &mut BuildingModel, at: DVec3, s: &LanternSpec) -> f64 {
-    let [y0, y1, y2] = {
-        let p = s.parts.map(|p| p * s.height);
-        [p[0], p[0] + p[1], p[0] + p[1] + p[2]]
-    };
+    let [y0, y1, y2] = { let p = s.parts.map(|p| p * s.height); [p[0], p[0] + p[1], p[0] + p[1] + p[2]] };
     let (r, n, st) = (s.radius, s.bays, s.stuff);
     let k = s.order.canon();
     let d = (y1 - y0) / (k.height + k.entablature());
     // gallery floor
-    ring_moulding(
-        m,
-        at,
-        r * 1.18,
-        0,
-        0.0,
-        &ring_cornice(r * 0.10, y0, r * 0.9),
-        1.2,
-        st,
-    );
+    ring_moulding(m, at, r * 1.18, 0, 0.0, &ring_cornice(r * 0.10, y0, r * 0.9), 1.2, st);
     let core = if s.columns > 0 { r - d * 0.95 } else { r };
     let gap = TAU / f64::from(n);
     let wide = core * gap;
     let order_h = d * k.height;
-    let window = DrumWindow {
-        width: wide * if s.columns > 0 { 0.52 } else { 0.62 },
-        height: order_h * 0.80,
-        sill: order_h * 0.06,
-        head: Opening::Arched,
-        every: 1,
-    };
-    drum(
-        m,
-        at + DVec3::Y * y0,
-        &DrumSpec {
-            thick: core * 0.22,
-            cornice: if s.columns > 0 {
-                0.0
-            } else {
-                y1 - y0 - order_h
-            },
-            plinth: 0.0,
-            course: order_h * 0.11,
-            window: Some(window),
-            ..DrumSpec::new(core, if s.columns > 0 { order_h } else { y1 - y0 }, n, st)
-        },
-    );
+    let window = DrumWindow { width: wide * if s.columns > 0 { 0.52 } else { 0.62 }, height: order_h * 0.80, sill: order_h * 0.06, head: Opening::Arched, every: 1 };
+    drum(m, at + DVec3::Y * y0, &DrumSpec {
+        thick: core * 0.22,
+        cornice: if s.columns > 0 { 0.0 } else { y1 - y0 - order_h },
+        plinth: 0.0,
+        course: order_h * 0.11,
+        window: Some(window),
+        ..DrumSpec::new(core, if s.columns > 0 { order_h } else { y1 - y0 }, n, st)
+    });
     if s.columns > 0 {
         let run = ring_run(at + DVec3::Y * y0, r, 0, 0.0);
         let l = run.length();
@@ -1746,97 +1211,41 @@ pub fn lantern(m: &mut BuildingModel, at: DVec3, s: &LanternSpec) -> f64 {
                 axes.extend([a - e, a + e]);
             }
         }
-        colonnade(
-            m,
-            &run,
-            &ColonnadeSpec {
-                column: ColumnSpec {
-                    fluted: false,
-                    ..ColumnSpec::new(s.order, d, st)
-                },
-                axes,
-                triglyphs_between: 1,
-                tall: 1.0,
-                back: d * 1.4,
-                stone: 1.0,
-                crown: true,
-            },
-        );
+        colonnade(m, &run, &ColonnadeSpec {
+            column: ColumnSpec { fluted: false, ..ColumnSpec::new(s.order, d, st) },
+            axes,
+            triglyphs_between: 1,
+            tall: 1.0,
+            back: d * 1.4,
+            stone: 1.0,
+            crown: true,
+        });
     }
     let attic = core * 0.90;
-    drum(
-        m,
-        at + DVec3::Y * y1,
-        &DrumSpec {
-            thick: attic * 0.25,
-            cornice: (y2 - y1) * 0.22,
-            plinth: (y2 - y1) * 0.14,
-            course: (y2 - y1) * 0.2,
-            ..DrumSpec::new(attic, y2 - y1, n.max(12), st)
-        },
-    );
+    drum(m, at + DVec3::Y * y1, &DrumSpec { thick: attic * 0.25, cornice: (y2 - y1) * 0.22, plinth: (y2 - y1) * 0.14, course: (y2 - y1) * 0.2, ..DrumSpec::new(attic, y2 - y1, n.max(12), st) });
     if s.scrolls {
         let h = (y2 - y1) * 0.95;
         let w = (d * 0.62).min(wide * 0.3);
         let p: Vec<DVec2> = (0..=12)
-            .map(|i| {
-                let t = f64::from(i) / 12.0;
-                v2(
-                    attic + (r + d * 0.3 - attic) * (1.0 - t).powf(1.8) + 0.05 * w,
-                    h * t,
-                )
-            })
+            .map(|i| { let t = f64::from(i) / 12.0; v2(attic + (r + d * 0.3 - attic) * (1.0 - t).powf(1.8) + 0.05 * w, h * t) })
             .chain([v2(attic - 0.05, h), v2(attic - 0.05, 0.0)])
             .collect();
         let ring = |x: f64| -> Vec<DVec3> { p.iter().map(|q| v3(x, q.y, q.x)).collect() };
         let mut c = skin(&[ring(w * 0.5), ring(-w * 0.5)], true);
         join(&mut c, &lid(&ring(w * 0.5), DVec3::X));
         join(&mut c, &lid(&ring(-w * 0.5), DVec3::NEG_X));
-        around(
-            m,
-            at + DVec3::Y * y1,
-            outward(c),
-            st,
-            turns(n).map(|a| a + gap * 0.5),
-        );
+        around(m, at + DVec3::Y * y1, outward(c), st, turns(n).map(|a| a + gap * 0.5));
     }
     let cap = s.height - y2;
-    let form = DomeForm::round(
-        attic * 1.02,
-        match s.cap {
-            DomeProfile::Round { .. } => DomeProfile::Round {
-                rise: cap / (attic * 1.02),
-            },
-            DomeProfile::Bulb { swell, .. } => DomeProfile::Bulb {
-                swell,
-                rise: cap / (attic * 1.02),
-            },
-            DomeProfile::Cone { .. } => DomeProfile::Cone {
-                rise: cap / (attic * 1.02),
-            },
-            DomeProfile::Bell { .. } => DomeProfile::Bell {
-                rise: cap / (attic * 1.02),
-            },
-            p => p,
-        },
-    );
+    let form = DomeForm::round(attic * 1.02, match s.cap {
+        DomeProfile::Round { .. } => DomeProfile::Round { rise: cap / (attic * 1.02) },
+        DomeProfile::Bulb { swell, .. } => DomeProfile::Bulb { swell, rise: cap / (attic * 1.02) },
+        DomeProfile::Cone { .. } => DomeProfile::Cone { rise: cap / (attic * 1.02) },
+        DomeProfile::Bell { .. } => DomeProfile::Bell { rise: cap / (attic * 1.02) },
+        p => p,
+    });
     let form = form.with_eye(attic * 0.10);
-    let top = shell(
-        m,
-        at + DVec3::Y * y2,
-        &ShellSpec {
-            bays: n,
-            sheets: [2, 5],
-            thick: 0.05,
-            ..ShellSpec::new(form, s.cover)
-        },
-    );
-    finial(
-        m,
-        at + DVec3::Y * (y2 + top - 0.02),
-        s.finial_height,
-        s.finial,
-        s.finial_stuff,
-    );
+    let top = shell(m, at + DVec3::Y * y2, &ShellSpec { bays: n, sheets: [2, 5], thick: 0.05, ..ShellSpec::new(form, s.cover) });
+    finial(m, at + DVec3::Y * (y2 + top - 0.02), s.finial_height, s.finial, s.finial_stuff);
     y2 + top - 0.02 + s.finial_height
 }

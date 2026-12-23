@@ -11,11 +11,11 @@
 //! stage, organ and seats of the Music Hall, the restaurant of the Casino, partitions, stairs.
 
 use crate::building_model::BuildingModel;
-use crate::building_model::Stuff;
 use crate::classical::*;
 use crate::fair_court_halls::sheet;
 use crate::fair_court_peristyle::PeristyleSpec;
 use crate::fair_frame::Works;
+use crate::building_model::Stuff;
 use crate::iron_glass::railing;
 use bevy_math::{DVec2, DVec3};
 use std::f64::consts::PI;
@@ -30,15 +30,7 @@ pub(crate) fn walk_frame(s: &PeristyleSpec) -> BuildingModel {
     let (y0, top) = (s.beam_height(), s.height - 0.14);
     let k = s.diameter * 0.26;
     let xs: Vec<f64> = (0..=s.bays).map(|i| bay * f64::from(i)).collect();
-    let end = |i: usize| {
-        if i == 0 {
-            -1.45
-        } else if i == s.bays as usize {
-            s.walk + 0.3
-        } else {
-            xs[i]
-        }
-    };
+    let end = |i: usize| if i == 0 { -1.45 } else if i == s.bays as usize { s.walk + 0.3 } else { xs[i] };
     let levels = [y0 + k * 0.7, top - k * 0.55];
     for z in rows {
         for &x in &xs[1..s.bays as usize] {
@@ -50,12 +42,7 @@ pub(crate) fn walk_frame(s: &PeristyleSpec) -> BuildingModel {
             }
             // braces that keep the row from leaning
             if i > 0 && i + 1 < s.bays as usize {
-                w.timber(
-                    v3(xs[i], levels[0], z),
-                    v3(xs[i + 1], levels[1], z),
-                    k * 0.4,
-                    k * 0.5,
-                );
+                w.timber(v3(xs[i], levels[0], z), v3(xs[i + 1], levels[1], z), k * 0.4, k * 0.5);
             }
         }
     }
@@ -74,12 +61,7 @@ pub(crate) fn walk_frame(s: &PeristyleSpec) -> BuildingModel {
         for t in [0.33, 0.67] {
             let x = xs[i] + bay * t;
             for r in rows.windows(2) {
-                w.timber(
-                    v3(x, top - k * 0.25, r[0]),
-                    v3(x, top - k * 0.25, r[1]),
-                    k * 0.35,
-                    k * 0.5,
-                );
+                w.timber(v3(x, top - k * 0.25, r[0]), v3(x, top - k * 0.25, r[1]), k * 0.35, k * 0.5);
             }
         }
     }
@@ -87,13 +69,7 @@ pub(crate) fn walk_frame(s: &PeristyleSpec) -> BuildingModel {
 }
 
 /// Trestles, floors and arched ribs of the Columbian Arch.
-pub(crate) fn arch_frame(
-    m: &mut BuildingModel,
-    s: &PeristyleSpec,
-    fwd: f64,
-    axes: [f64; 2],
-    y3: f64,
-) {
+pub(crate) fn arch_frame(m: &mut BuildingModel, s: &PeristyleSpec, fwd: f64, axes: [f64; 2], y3: f64) {
     let mut w = Works::new(m);
     let (r, hw) = (s.opening * 0.5, s.arch_width * 0.5);
     let axis = s.width * 0.5 - s.diameter * 5.0 / 12.0;
@@ -102,36 +78,21 @@ pub(crate) fn arch_frame(
     let (a, b) = (r + 0.85, hw - 1.42);
     let x = [a, (a + b) * 0.5, b];
     let z = [-q, -axis / 3.0, axis / 3.0, q];
-    let up =
-        |a: f64, b: f64, n: i32| (1..=n).map(move |i| a + (b - a) * f64::from(i) / f64::from(n));
+    let up = |a: f64, b: f64, n: i32| (1..=n).map(move |i| a + (b - a) * f64::from(i) / f64::from(n));
     let mut y = vec![0.0, s.arch_pedestal];
     y.extend(up(s.arch_pedestal, y2, 3));
     y.push(y3 - 0.32);
     y.extend(up(y3 - 0.32, s.attic_top - 0.40, 2));
     for e in [-1.0, 1.0] {
-        let x = if e > 0.0 {
-            x.to_vec()
-        } else {
-            x.iter().rev().map(|x| -x).collect()
-        };
+        let x = if e > 0.0 { x.to_vec() } else { x.iter().rev().map(|x| -x).collect() };
         w.cage(DVec3::ZERO, 0.0, &x, &z, &y, 0.36);
         // a post in every free column, tied back to the trestle
         for c in axes {
             for g in [-1.0, 1.0] {
                 let p = v3(e * c, 0.0, g * (s.arch_half() + fwd));
                 w.timber_post(p, y2 + 0.5, 0.36);
-                w.timber(
-                    p + DVec3::Y * (y2 + 0.32),
-                    v3(p.x, y2 + 0.32, g * q),
-                    0.26,
-                    0.34,
-                );
-                w.timber(
-                    v3(e * a, y2 + 0.32, g * q),
-                    v3(e * b, y2 + 0.32, g * q),
-                    0.26,
-                    0.34,
-                );
+                w.timber(p + DVec3::Y * (y2 + 0.32), v3(p.x, y2 + 0.32, g * q), 0.26, 0.34);
+                w.timber(v3(e * a, y2 + 0.32, g * q), v3(e * b, y2 + 0.32, g * q), 0.26, 0.34);
             }
         }
     }
@@ -171,14 +132,7 @@ pub(crate) fn arch_frame(
     // trestle under the stepped base of the quadriga
     let (bx, bz) = (s.arch_width * 0.30 * 0.70, s.arch_half() * 0.70 * 0.70);
     let h = s.steps_top - s.attic_top;
-    w.cage(
-        DVec3::Y * (top + 0.26),
-        0.0,
-        &[-bx, 0.0, bx],
-        &[-bz, 0.0, bz],
-        &[0.0, h * 0.5, h * 0.98 - 0.0],
-        0.28,
-    );
+    w.cage(DVec3::Y * (top + 0.26), 0.0, &[-bx, 0.0, bx], &[-bz, 0.0, bz], &[0.0, h * 0.5, h * 0.98 - 0.0], 0.28);
 }
 
 /// Measures the hall hands to its frame.
@@ -220,14 +174,7 @@ pub(crate) fn hall_skin(m: &mut BuildingModel, h: &Hall) {
         for j in 0..2 * n {
             let z = [-e.y + c * f64::from(j), -e.y + c * f64::from(j + 1)];
             let p = |x: f64, z: f64| v3(x, roof_at(h, x, z), z);
-            m.once(
-                sheet(
-                    &[p(x[0], z[0]), p(x[1], z[0])],
-                    &[p(x[0], z[1]), p(x[1], z[1])],
-                    0.05,
-                ),
-                Stuff::Slate,
-            );
+            m.once(sheet(&[p(x[0], z[0]), p(x[1], z[0])], &[p(x[0], z[1]), p(x[1], z[1])], 0.05), Stuff::Slate);
         }
     }
 }
@@ -267,11 +214,7 @@ pub(crate) fn hall_frame(m: &mut BuildingModel, h: &Hall) {
         for j in 0..zs.len() {
             let Some(p) = at(i, j) else { continue };
             let high = p.x.abs() < rx + 0.1 && p.y.abs() < rz + 0.1;
-            w.post(
-                v3(p.x, 0.0, p.y),
-                if high { h.head - 0.25 } else { roof },
-                if high { 0.40 } else { 0.34 },
-            );
+            w.post(v3(p.x, 0.0, p.y), if high { h.head - 0.25 } else { roof }, if high { 0.40 } else { 0.34 });
         }
     }
     for y in levels {
@@ -322,14 +265,7 @@ pub(crate) fn hall_frame(m: &mut BuildingModel, h: &Hall) {
     let head = h.head - 0.25;
     let n = 4;
     let under = |x: f64, z: f64| (roof_at(h, x, z) - 0.42).max(head);
-    let line = |x: f64| -> Vec<DVec2> {
-        (0..=n)
-            .map(|k| {
-                let t = rz * f64::from(k) / f64::from(n);
-                v2(t, under(x, rz - t))
-            })
-            .collect()
-    };
+    let line = |x: f64| -> Vec<DVec2> { (0..=n).map(|k| { let t = rz * f64::from(k) / f64::from(n); v2(t, under(x, rz - t)) }).collect() };
     let room: Vec<f64> = xs[2..=last - 2].to_vec();
     for &x in &room {
         let outer = line(x);
@@ -339,18 +275,9 @@ pub(crate) fn hall_frame(m: &mut BuildingModel, h: &Hall) {
             }
             continue;
         }
-        let low: Vec<DVec2> = outer
-            .iter()
-            .map(|q| v2(q.x, head - 1.5 + 0.12 * q.x))
-            .collect();
+        let low: Vec<DVec2> = outer.iter().map(|q| v2(q.x, head - 1.5 + 0.12 * q.x)).collect();
         for e in [-1.0, 1.0] {
-            w.rib(
-                v3(x, 0.0, e * rz),
-                DVec3::Z * -e,
-                [&outer, &low],
-                0.26,
-                1.0e3,
-            );
+            w.rib(v3(x, 0.0, e * rz), DVec3::Z * -e, [&outer, &low], 0.26, 1.0e3);
         }
     }
     for x in room.windows(2) {
@@ -360,29 +287,14 @@ pub(crate) fn hall_frame(m: &mut BuildingModel, h: &Hall) {
                 if k == n as usize && e > 0.0 {
                     continue;
                 }
-                w.girder(
-                    v3(x[0], a[k].y, e * (rz - a[k].x)),
-                    v3(x[1], b[k].y, e * (rz - b[k].x)),
-                    0.35,
-                    0.16,
-                );
+                w.girder(v3(x[0], a[k].y, e * (rz - a[k].x)), v3(x[1], b[k].y, e * (rz - b[k].x)), 0.35, 0.16);
             }
         }
     }
     // rail of the upper floor towards the room
     w.m.bears = false;
     for e in [-1.0, 1.0] {
-        railing(
-            w.m,
-            v3(-rx, h.floor, e * (rz + 0.3)),
-            v3(rx, h.floor, e * (rz + 0.3)),
-            1.1,
-        );
-        railing(
-            w.m,
-            v3(e * (rx + 0.3), h.floor, -rz),
-            v3(e * (rx + 0.3), h.floor, rz),
-            1.1,
-        );
+        railing(w.m, v3(-rx, h.floor, e * (rz + 0.3)), v3(rx, h.floor, e * (rz + 0.3)), 1.1);
+        railing(w.m, v3(e * (rx + 0.3), h.floor, -rz), v3(e * (rx + 0.3), h.floor, rz), 1.1);
     }
 }

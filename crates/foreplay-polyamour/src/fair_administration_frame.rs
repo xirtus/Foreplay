@@ -48,9 +48,7 @@ fn vault_line(t: f64) -> DVec2 {
 }
 
 fn eighths() -> Vec<(DVec3, f64)> {
-    (0..8)
-        .map(|i| (DVec3::ZERO, FRAC_PI_4 * f64::from(i)))
-        .collect()
+    (0..8).map(|i| (DVec3::ZERO, FRAC_PI_4 * f64::from(i))).collect()
 }
 
 /// Plaster of the rotunda and of the four vestibules.
@@ -61,23 +59,9 @@ pub(crate) fn rotunda(m: &mut BuildingModel, s: &AdministrationSpec) {
     let [r, spring] = ARCH.map(|v| v * f);
     // one side, looking to the middle; the plain ones lie on the corners of the building
     let side = |open: bool| {
-        let mut m = BuildingModel {
-            bears: false,
-            ..Default::default()
-        };
+        let mut m = BuildingModel { bears: false, ..Default::default() };
         m.tint = tone::INNER;
-        arch_wall(
-            &mut m,
-            [-w, w],
-            [0.0, 57.2 * f],
-            z,
-            0.35,
-            0.0,
-            spring,
-            r,
-            1.6 * f,
-            21,
-        );
+        arch_wall(&mut m, [-w, w], [0.0, 57.2 * f], z, 0.35, 0.0, spring, r, 1.6 * f, 21);
         let q = m.shape(field(3.2 * f, 17.0 * f, 0.14), STAFF);
         for e in [-1.0, 1.0] {
             m.stand(q, v3(e * (w - 2.3 * f), 20.0 * f, z), 0.0);
@@ -86,21 +70,11 @@ pub(crate) fn rotunda(m: &mut BuildingModel, s: &AdministrationSpec) {
         let deep = if open { 2.0 * f } else { 8.0 * f };
         let at = |u: f64, v: f64, d: f64| {
             let a = PI * (1.0 - u);
-            v3(
-                (r + d) * a.cos(),
-                spring + (r + d) * a.sin(),
-                z - 0.35 - deep * (1.0 - v),
-            )
+            v3((r + d) * a.cos(), spring + (r + d) * a.sin(), z - 0.35 - deep * (1.0 - v))
         };
         crate::roman_arch::vault_web(&mut m, &at, [13, 1], 0.12, None, 3, false, STAFF);
         for e in [-1.0f64, 1.0] {
-            tiles(
-                &mut m,
-                v3((e * r).min(e * (r + 0.12)), 0.0, z - 0.35 - deep),
-                v3((e * r).max(e * (r + 0.12)), spring, z - 0.35),
-                v3(1.0, 2.0, 2.6),
-                STAFF,
-            );
+            tiles(&mut m, v3((e * r).min(e * (r + 0.12)), 0.0, z - 0.35 - deep), v3((e * r).max(e * (r + 0.12)), spring, z - 0.35), v3(1.0, 2.0, 2.6), STAFF);
         }
         m.tint = tone::CARVED;
         let c = cartouche(&mut m, 4.6 * f, 5.4 * f);
@@ -113,27 +87,8 @@ pub(crate) fn rotunda(m: &mut BuildingModel, s: &AdministrationSpec) {
         m.tint = tone::INNER;
         let (y0, y1) = (66.0 * f, 116.4 * f);
         if open {
-            arch_wall(
-                &mut m,
-                [-w, w],
-                [y0, y1],
-                z,
-                0.3,
-                0.0,
-                93.0 * f,
-                9.0 * f,
-                1.5 * f,
-                15,
-            );
-            sash(
-                &mut m,
-                v3(0.0, y0 + 0.3, z - 0.25),
-                18.0 * f,
-                36.0 * f - 0.3,
-                [6, 9],
-                0.08,
-                true,
-            );
+            arch_wall(&mut m, [-w, w], [y0, y1], z, 0.3, 0.0, 93.0 * f, 9.0 * f, 1.5 * f, 15);
+            sash(&mut m, v3(0.0, y0 + 0.3, z - 0.25), 18.0 * f, 36.0 * f - 0.3, [6, 9], 0.08, true);
         } else {
             sheets(&mut m, [-w, w], [y0, y1], z, 0.3, &[], v2(2.6, 1.5), 0.003);
             let q = m.shape(field(17.0 * f, 24.0 * f, 0.30), STAFF);
@@ -158,14 +113,7 @@ pub(crate) fn rotunda(m: &mut BuildingModel, s: &AdministrationSpec) {
             let a = |k: i32| -HALF + HALF * 0.5 * f64::from(k);
             let to = |k: i32, q: f64| v3(a(k).sin() * q, (DOME + 0.05) * f, -a(k).cos() * q);
             let far = |k: i32| (FACE * f + 0.3) / a(k).cos();
-            m.once(
-                sheet(
-                    &[to(i, (FACE - 1.6) * f), to(i + 1, (FACE - 1.6) * f)],
-                    &[to(i, far(i)), to(i + 1, far(i + 1))],
-                    0.05,
-                ),
-                STAFF,
-            );
+            m.once(sheet(&[to(i, (FACE - 1.6) * f), to(i + 1, (FACE - 1.6) * f)], &[to(i, far(i)), to(i + 1, far(i + 1))], 0.05), STAFF);
         }
         m
     };
@@ -177,13 +125,7 @@ pub(crate) fn rotunda(m: &mut BuildingModel, s: &AdministrationSpec) {
     m.tint = tone::INNER;
     let ring = |y: f64| -> Vec<DVec3> { octagon(FACE * f, y).into_iter().rev().collect() };
     for (y, h) in [(57.0, 9.0), (116.2, 7.8)] {
-        let e = Entab {
-            back: 0.35,
-            projection: h * 0.34 * f,
-            brackets: 0.0,
-            cast: 3.4,
-            ..Entab::corinthian(h * f, 4.0 * f)
-        };
+        let e = Entab { back: 0.35, projection: h * 0.34 * f, brackets: 0.0, cast: 3.4, ..Entab::corinthian(h * f, 4.0 * f) };
         entab(m, &ring(y * f), true, &e);
     }
     m.bears = false;
@@ -192,9 +134,7 @@ pub(crate) fn rotunda(m: &mut BuildingModel, s: &AdministrationSpec) {
     let quarter = |m: &mut BuildingModel, c: DVec3, q: &[DVec2]| drum(m, c, q, 2.9, STAFF);
     for i in 0..rows {
         let t = |k: f64| (f64::from(i) + k) / f64::from(rows);
-        let mut q: Vec<DVec2> = (0..=3)
-            .map(|k| vault_line(t(f64::from(k) / 3.0)) * f)
-            .collect();
+        let mut q: Vec<DVec2> = (0..=3).map(|k| vault_line(t(f64::from(k) / 3.0)) * f).collect();
         let mut o: Vec<DVec2> = q.iter().map(|q| *q + v2(0.05, 0.06)).collect();
         o.reverse();
         q.extend(o);
@@ -202,10 +142,7 @@ pub(crate) fn rotunda(m: &mut BuildingModel, s: &AdministrationSpec) {
         quarter(m, DVec3::ZERO, &q);
     }
     for i in 0..5 {
-        let (a, b) = (
-            vault_line(f64::from(i) / 10.0) * f,
-            vault_line(f64::from(i + 1) / 10.0) * f,
-        );
+        let (a, b) = (vault_line(f64::from(i) / 10.0) * f, vault_line(f64::from(i + 1) / 10.0) * f);
         let mid = (a + b) * 0.5;
         let lean = (a.x - b.x).atan2(b.y - a.y);
         let n = 32;
@@ -214,204 +151,75 @@ pub(crate) fn rotunda(m: &mut BuildingModel, s: &AdministrationSpec) {
         for k in 0..n {
             let g = std::f64::consts::TAU * (f64::from(k) + 0.5) / f64::from(n);
             // stands on the shell, facing in and down
-            let turn =
-                bevy_math::DMat3::from_rotation_y(g + PI) * bevy_math::DMat3::from_rotation_x(lean);
+            let turn = bevy_math::DMat3::from_rotation_y(g + PI) * bevy_math::DMat3::from_rotation_x(lean);
             let sag = 0.5 * mid.x * (1.0 - (PI / f64::from(n)).cos());
-            m.place(
-                q,
-                v3(g.sin() * (mid.x - sag), mid.y, g.cos() * (mid.x - sag)),
-                turn,
-                DVec3::ONE,
-            );
+            m.place(q, v3(g.sin() * (mid.x - sag), mid.y, g.cos() * (mid.x - sag)), turn, DVec3::ONE);
         }
     }
     // mouldings at the foot of the painting and round the eye
     let bead = |m: &mut BuildingModel, p: DVec2, k: f64| {
-        drum(
-            m,
-            DVec3::ZERO,
-            &[
-                p + v2(0.05, -0.30 * k),
-                p + v2(-0.16 * k, -0.22 * k),
-                p + v2(-0.24 * k, 0.0),
-                p + v2(-0.16 * k, 0.22 * k),
-                p + v2(0.05, 0.30 * k),
-            ],
-            2.6,
-            STAFF,
-        );
+        drum(m, DVec3::ZERO, &[p + v2(0.05, -0.30 * k), p + v2(-0.16 * k, -0.22 * k), p + v2(-0.24 * k, 0.0), p + v2(-0.16 * k, 0.22 * k), p + v2(0.05, 0.30 * k)], 2.6, STAFF);
     };
     bead(m, vault_line(0.5) * f, 1.0);
     let eye = vault_line(1.0) * f;
-    drum(
-        m,
-        DVec3::ZERO,
-        &[
-            eye + v2(0.35, -0.02),
-            eye + v2(0.1, -0.22),
-            eye + v2(-0.28, -0.20),
-            eye + v2(-0.34, 0.0),
-            eye + v2(-0.20, 0.55),
-            eye + v2(0.35, 0.55),
-        ],
-        2.4,
-        STAFF,
-    );
+    drum(m, DVec3::ZERO, &[eye + v2(0.35, -0.02), eye + v2(0.1, -0.22), eye + v2(-0.28, -0.20), eye + v2(-0.34, 0.0), eye + v2(-0.20, 0.55), eye + v2(0.35, 0.55)], 2.4, STAFF);
 
     // ---- vestibules: coffered barrels from the doors to the rotunda ----
-    let mut v = BuildingModel {
-        bears: false,
-        ..Default::default()
-    };
+    let mut v = BuildingModel { bears: false, ..Default::default() };
     v.tint = tone::INNER;
     let (z0, z1) = ((FACE + 2.0) * f + 0.35, 122.0 * f - 3.75);
     let at = |u: f64, t: f64, d: f64| {
         let a = PI * (1.0 - u);
-        v3(
-            (r + d) * a.cos(),
-            spring + (r + d) * a.sin(),
-            z0 + (z1 - z0) * t,
-        )
+        v3((r + d) * a.cos(), spring + (r + d) * a.sin(), z0 + (z1 - z0) * t)
     };
-    let coffer = crate::roman_arch::Coffer {
-        steps: 2,
-        rib: 0.16,
-        deep: 0.16,
-        lean: 0.0,
-    };
+    let coffer = crate::roman_arch::Coffer { steps: 2, rib: 0.16, deep: 0.16, lean: 0.0 };
     crate::roman_arch::vault_web(&mut v, &at, [13, 6], 0.24, Some(coffer), 3, false, STAFF);
-    let imp = [
-        v2(0.0, 0.0),
-        v2(0.06, 0.04),
-        v2(0.06, 0.35),
-        v2(0.17, 0.46),
-        v2(0.20, 0.60),
-        v2(0.24, 0.62),
-        v2(0.24, 0.70),
-    ];
+    let imp = [v2(0.0, 0.0), v2(0.06, 0.04), v2(0.06, 0.35), v2(0.17, 0.46), v2(0.20, 0.60), v2(0.24, 0.62), v2(0.24, 0.70)];
     for e in [-1.0f64, 1.0] {
         let x = e * r;
-        tiles(
-            &mut v,
-            v3(x.min(x + e * 0.2), 0.0, z0),
-            v3(x.max(x + e * 0.2), spring, z1),
-            v3(1.0, 1.9, 2.4),
-            STAFF,
-        );
+        tiles(&mut v, v3(x.min(x + e * 0.2), 0.0, z0), v3(x.max(x + e * 0.2), spring, z1), v3(1.0, 1.9, 2.4), STAFF);
         // `rail` faces to the right of its way
         let ends = if e > 0.0 { [z0, z1] } else { [z1, z0] };
-        rail(
-            &mut v,
-            &ends.map(|z| v3(x, spring - 0.7, z)),
-            false,
-            &solid(&imp, 0.02),
-            3.0,
-        );
+        rail(&mut v, &ends.map(|z| v3(x, spring - 0.7, z)), false, &solid(&imp, 0.02), 3.0);
         let n = 4;
         let len = (z1 - z0) / f64::from(n);
         let q = v.shape(field(len - 2.6 * f, 19.0 * f, 0.2), STAFF);
         for i in 0..n {
-            v.stand(
-                q,
-                v3(x, 15.5 * f, z0 + len * (f64::from(i) + 0.5)),
-                -e * FRAC_PI_2,
-            );
+            v.stand(q, v3(x, 15.5 * f, z0 + len * (f64::from(i) + 0.5)), -e * FRAC_PI_2);
         }
     }
     let quarters: Vec<_> = pick(0);
     repeat(m, &v, &quarters);
 
     // ---- halls behind the diagonal arches: galleries of the offices look into them ----
-    let mut l = BuildingModel {
-        bears: false,
-        ..Default::default()
-    };
+    let mut l = BuildingModel { bears: false, ..Default::default() };
     l.tint = tone::INNER;
     // the hall is a square cut off by the arch: its sides start behind the reveal
     let (a, edge, b) = (34.6 * f, 47.6 * f, 69.9 * f);
-    tiles(
-        &mut l,
-        v3(a - 0.12, 0.0, 60.0 * f),
-        v3(a, 53.4 * f, b),
-        v3(1.0, 1.9, 2.6),
-        STAFF,
-    );
-    tiles(
-        &mut l,
-        v3(60.0 * f, 0.0, a - 0.12),
-        v3(b, 53.4 * f, a),
-        v3(2.6, 1.9, 1.0),
-        STAFF,
-    );
+    tiles(&mut l, v3(a - 0.12, 0.0, 60.0 * f), v3(a, 53.4 * f, b), v3(1.0, 1.9, 2.6), STAFF);
+    tiles(&mut l, v3(60.0 * f, 0.0, a - 0.12), v3(b, 53.4 * f, a), v3(2.6, 1.9, 1.0), STAFF);
     let half = (b - edge) * 0.5;
     let marks = [0.0, FLOORS[0], FLOORS[1], FLOORS[2], 53.4].map(|y| y * f);
     // a wall with an arch on every floor, facing +Z; the plain part lies on the side `e`
     let wall = |e: f64| {
-        let mut wall = BuildingModel {
-            bears: false,
-            ..Default::default()
-        };
+        let mut wall = BuildingModel { bears: false, ..Default::default() };
         wall.tint = tone::INNER;
-        let blank = [
-            (e * half).min(e * (half + edge - a)),
-            (e * half).max(e * (half + edge - a)),
-        ];
+        let blank = [(e * half).min(e * (half + edge - a)), (e * half).max(e * (half + edge - a))];
         let line = [blank[0].min(-half), blank[1].max(half)];
         for i in 0..4 {
             let (y0, y1) = (marks[i], marks[i + 1]);
             let r = 5.4 * f;
-            arch_wall(
-                &mut wall,
-                [-half, half],
-                [y0, y1],
-                0.0,
-                0.14,
-                0.0,
-                y0 + (y1 - y0) * 0.88 - 1.0 * f - r,
-                r,
-                1.0 * f,
-                13,
-            );
-            sheets(
-                &mut wall,
-                blank,
-                [y0, y1],
-                0.0,
-                0.14,
-                &[],
-                v2(2.2, 1.5),
-                0.003,
-            );
+            arch_wall(&mut wall, [-half, half], [y0, y1], 0.0, 0.14, 0.0, y0 + (y1 - y0) * 0.88 - 1.0 * f - r, r, 1.0 * f, 13);
+            sheets(&mut wall, blank, [y0, y1], 0.0, 0.14, &[], v2(2.2, 1.5), 0.003);
             for x in [-half + 2.4 * f, half - 2.4 * f] {
                 let q = field(2.8 * f, (y1 - y0) * 0.60, 0.10);
-                wall.once(
-                    crate::building_trim::shifted(q, v3(x, (y0 + y1) * 0.5, 0.0)),
-                    STAFF,
-                );
+                wall.once(crate::building_trim::shifted(q, v3(x, (y0 + y1) * 0.5, 0.0)), STAFF);
             }
             let q = field(8.6 * f, (y1 - y0) * 0.66, 0.16);
-            wall.once(
-                crate::building_trim::shifted(
-                    q,
-                    v3((blank[0] + blank[1]) * 0.5, (y0 + y1) * 0.5, 0.0),
-                ),
-                STAFF,
-            );
+            wall.once(crate::building_trim::shifted(q, v3((blank[0] + blank[1]) * 0.5, (y0 + y1) * 0.5, 0.0)), STAFF);
             if i > 0 {
-                let belt = [
-                    v2(0.0, 0.0),
-                    v2(0.06, 0.03),
-                    v2(0.06, 0.18),
-                    v2(0.18, 0.28),
-                    v2(0.18, 0.38),
-                ];
-                rail(
-                    &mut wall,
-                    &[v3(line[0], y0 - 0.38, 0.0), v3(line[1], y0 - 0.38, 0.0)],
-                    false,
-                    &solid(&belt, 0.02),
-                    3.4,
-                );
+                let belt = [v2(0.0, 0.0), v2(0.06, 0.03), v2(0.06, 0.18), v2(0.18, 0.28), v2(0.18, 0.38)];
+                rail(&mut wall, &[v3(line[0], y0 - 0.38, 0.0), v3(line[1], y0 - 0.38, 0.0)], false, &solid(&belt, 0.02), 3.4);
             }
         }
         wall
@@ -421,14 +229,7 @@ pub(crate) fn rotunda(m: &mut BuildingModel, s: &AdministrationSpec) {
     repeat(&mut l, &wall(-1.0), &[(v3(b, 0.0, mid), -FRAC_PI_2)]);
     let n = 16;
     let d = (b - a) / f64::from(n);
-    let plate = l.shape(
-        crate::building_trim::soft_box(
-            v3(-d * 0.5, 0.0, -d * 0.5),
-            v3(d * 0.5, 0.06, d * 0.5),
-            0.0,
-        ),
-        STAFF,
-    );
+    let plate = l.shape(crate::building_trim::soft_box(v3(-d * 0.5, 0.0, -d * 0.5), v3(d * 0.5, 0.06, d * 0.5), 0.0), STAFF);
     for i in 0..n {
         for k in 0..n {
             let at = |i: i32| a + d * (f64::from(i) + 0.5);
@@ -469,14 +270,7 @@ pub(crate) fn frame(m: &mut BuildingModel, s: &AdministrationSpec) {
             w.post(at(*u, over), base * f, 0.40);
         }
         for q in ups.windows(2) {
-            for (y, d) in [
-                (roof, 0.7),
-                (walk, 0.6),
-                (DOME - 1.2, 0.7),
-                (top, 0.8),
-                (150.0, 0.5),
-                (base, 0.8),
-            ] {
+            for (y, d) in [(roof, 0.7), (walk, 0.6), (DOME - 1.2, 0.7), (top, 0.8), (150.0, 0.5), (base, 0.8)] {
                 w.girder(at(q[0], y), at(q[1], y), d, 0.26);
             }
         }
@@ -500,57 +294,31 @@ pub(crate) fn frame(m: &mut BuildingModel, s: &AdministrationSpec) {
         for q in &shell {
             let r = q[0].x.min(RING * f + 0.05);
             for u in ups.windows(2) {
-                w.girder(
-                    v3(r * t * u[0], q[0].y, r),
-                    v3(r * t * u[1], q[0].y, r),
-                    0.32,
-                    0.16,
-                );
+                w.girder(v3(r * t * u[0], q[0].y, r), v3(r * t * u[1], q[0].y, r), 0.32, 0.16);
             }
         }
         // light ribs of the inner dome on a ring of their own
         let c = |k: i32| f64::from(k) * HALF / 1.5 - HALF;
         let foot = 61.7 * f;
         let round = |a: f64, r: f64, y: f64| v3(a.sin() * r, y, a.cos() * r);
-        let line: Vec<DVec2> = (0..=6)
-            .map(|i| vault_line(f64::from(i) / 6.0) * f)
-            .collect();
+        let line: Vec<DVec2> = (0..=6).map(|i| vault_line(f64::from(i) / 6.0) * f).collect();
         let normal = |i: usize| {
             let (a, b) = (line[i.max(1) - 1], line[(i + 1).min(6)]);
             v2(b.y - a.y, a.x - b.x).normalize()
         };
-        let outer: Vec<DVec2> = (0..7)
-            .map(|i| {
-                let q = line[i] + normal(i) * 0.85;
-                v2(foot - q.x, q.y)
-            })
-            .collect();
-        let inner: Vec<DVec2> = (0..7)
-            .map(|i| {
-                let q = line[i] + normal(i) * 0.22;
-                v2(foot - q.x, q.y)
-            })
-            .collect();
+        let outer: Vec<DVec2> = (0..7).map(|i| { let q = line[i] + normal(i) * 0.85; v2(foot - q.x, q.y) }).collect();
+        let inner: Vec<DVec2> = (0..7).map(|i| { let q = line[i] + normal(i) * 0.22; v2(foot - q.x, q.y) }).collect();
         for k in 0..3 {
             let a = c(k);
             let dir = v3(a.sin(), 0.0, a.cos());
             w.rib(dir * foot, -dir, [&outer, &inner], 0.26, 1.0e3);
             for q in &outer {
-                w.girder(
-                    round(a, foot - q.x, q.y),
-                    round(c(k + 1), foot - q.x, q.y),
-                    0.3,
-                    0.14,
-                );
+                w.girder(round(a, foot - q.x, q.y), round(c(k + 1), foot - q.x, q.y), 0.3, 0.14);
             }
             // brackets from the great posts
             let u = ups[k as usize];
             for y in [outer[0].y, outer[1].y] {
-                let r = if y > outer[0].y {
-                    foot - outer[1].x
-                } else {
-                    foot - outer[0].x
-                };
+                let r = if y > outer[0].y { foot - outer[1].x } else { foot - outer[0].x };
                 w.girder(round(a, r, y), v3(RING * t * u * f, y, RING * f), 0.4, 0.2);
             }
         }
@@ -590,18 +358,8 @@ pub(crate) fn frame(m: &mut BuildingModel, s: &AdministrationSpec) {
                     if hall {
                         continue;
                     }
-                    w.girder(
-                        g(ROWS[i], y, ROWS[j]),
-                        g(ROWS[i + 1], y, ROWS[j]),
-                        0.6,
-                        0.22,
-                    );
-                    w.girder(
-                        g(ROWS[j], y, ROWS[i]),
-                        g(ROWS[j], y, ROWS[i + 1]),
-                        0.6,
-                        0.22,
-                    );
+                    w.girder(g(ROWS[i], y, ROWS[j]), g(ROWS[i + 1], y, ROWS[j]), 0.6, 0.22);
+                    w.girder(g(ROWS[j], y, ROWS[i]), g(ROWS[j], y, ROWS[i + 1]), 0.6, 0.22);
                 }
             }
             if n >= 3 {
@@ -616,8 +374,7 @@ pub(crate) fn frame(m: &mut BuildingModel, s: &AdministrationSpec) {
                             w.girder(a, b, 0.6, 0.26);
                             // ends of that girder on the posts beside the arch
                             let low = 21.0;
-                            let p =
-                                |u: f64| g((RING + u) / 2f64.sqrt(), y, (RING - u) / 2f64.sqrt());
+                            let p = |u: f64| g((RING + u) / 2f64.sqrt(), y, (RING - u) / 2f64.sqrt());
                             w.girder(a, p(-low), 0.6, 0.26);
                             w.girder(b, p(low), 0.6, 0.26);
                         }
@@ -651,11 +408,7 @@ pub(crate) fn frame(m: &mut BuildingModel, s: &AdministrationSpec) {
         for &x in &xs {
             w.post(g(x, y0, z), top * f, 0.34);
             // to the ring round the rotunda
-            let end = if x.abs() <= RING * t {
-                RING
-            } else {
-                RING * 2f64.sqrt() - x.abs()
-            };
+            let end = if x.abs() <= RING * t { RING } else { RING * 2f64.sqrt() - x.abs() };
             for (y, d) in [(walk, 0.5), (top, 0.7)] {
                 w.girder(g(x, y, z), g(x, y, end), d, 0.2);
             }
@@ -666,13 +419,7 @@ pub(crate) fn frame(m: &mut BuildingModel, s: &AdministrationSpec) {
             }
         }
         // the open corner with its small dome
-        for (x, z) in [
-            (48.7, 64.0),
-            (64.0, 48.7),
-            (58.7, 71.0),
-            (71.0, 58.7),
-            (71.0, 71.0),
-        ] {
+        for (x, z) in [(48.7, 64.0), (64.0, 48.7), (58.7, 71.0), (71.0, 58.7), (71.0, 71.0)] {
             w.post(g(x, y0, z), top * f, 0.32);
         }
         for (y, d) in [(walk, 0.5), (top, 0.7)] {
@@ -683,14 +430,7 @@ pub(crate) fn frame(m: &mut BuildingModel, s: &AdministrationSpec) {
         }
         let c = 60.55;
         let y2 = s.second_top;
-        w.cage(
-            v3(c * f, 0.0, c * f),
-            0.0,
-            &[-11.85 * f, 0.0, 10.45 * f],
-            &[-11.85 * f, 0.0, 10.45 * f],
-            &[y2 - 0.12, y2 + 12.3 * f],
-            0.26,
-        );
+        w.cage(v3(c * f, 0.0, c * f), 0.0, &[-11.85 * f, 0.0, 10.45 * f], &[-11.85 * f, 0.0, 10.45 * f], &[y2 - 0.12, y2 + 12.3 * f], 0.26);
 
         // joists and boards of the offices
         for (n, &y) in floors.iter().enumerate() {
@@ -699,55 +439,25 @@ pub(crate) fn frame(m: &mut BuildingModel, s: &AdministrationSpec) {
                     if n < 3 && i == 0 && j == 0 {
                         continue;
                     }
-                    w.boards(
-                        [ROWS[i], ROWS[i + 1]].map(|v| v * f),
-                        [ROWS[j], ROWS[j + 1]].map(|v| v * f),
-                        y * f,
-                        0.30,
-                    );
+                    w.boards([ROWS[i], ROWS[i + 1]].map(|v| v * f), [ROWS[j], ROWS[j + 1]].map(|v| v * f), y * f, 0.30);
                 }
             }
         }
         w.m.bears = false;
         for &y in &floors[..3] {
             let k = 0.3 / f;
-            railing(
-                w.m,
-                g(ROWS[0], y, ROWS[1] + k),
-                g(ROWS[1], y, ROWS[1] + k),
-                1.1,
-            );
-            railing(
-                w.m,
-                g(ROWS[1] + k, y, ROWS[0]),
-                g(ROWS[1] + k, y, ROWS[1]),
-                1.1,
-            );
+            railing(w.m, g(ROWS[0], y, ROWS[1] + k), g(ROWS[1], y, ROWS[1] + k), 1.1);
+            railing(w.m, g(ROWS[1] + k, y, ROWS[0]), g(ROWS[1] + k, y, ROWS[1]), 1.1);
         }
     }
-    let quarters: Vec<(DVec3, f64)> = (0..4)
-        .map(|i| (DVec3::ZERO, FRAC_PI_2 * f64::from(i)))
-        .collect();
+    let quarters: Vec<(DVec3, f64)> = (0..4).map(|i| (DVec3::ZERO, FRAC_PI_2 * f64::from(i))).collect();
     repeat(m, &q, &quarters);
 
     let h = s.side * 0.5;
     let (a, b) = (h, s.second * 0.5);
     let plan = |h: f64| vec![v2(-h, -h), v2(h, -h), v2(h, h), v2(-h, h)];
-    let hall: Vec<DVec2> = octagon(FACE * f, 0.0)
-        .iter()
-        .map(|p| v2(p.x, p.z))
-        .collect();
-    let marks = [
-        0.0,
-        floors[0] * f,
-        floors[1] * f,
-        floors[2] * f,
-        floors[3] * f,
-        s.parapet,
-        s.second_top,
-        s.drum_top,
-        s.top,
-    ];
+    let hall: Vec<DVec2> = octagon(FACE * f, 0.0).iter().map(|p| v2(p.x, p.z)).collect();
+    let marks = [0.0, floors[0] * f, floors[1] * f, floors[2] * f, floors[3] * f, s.parapet, s.second_top, s.drum_top, s.top];
     m.storeys = (0..8)
         .map(|i| Storey {
             outline: plan(if i < 5 { a } else { b }),
