@@ -19,13 +19,102 @@ pub const BMX_WHEELBASE: f32 = 1.357;
 pub const BMX_RADII: [f32; 2] = [0.371, 0.3525];
 pub const BMX_TRAVEL: [f32; 2] = [0.2, 0.2];
 const SAG: [f32; 2] = [0.056, 0.060];
-const HALF: f32 = BMX_WHEELBASE / 2.;
-const AXLE: [f32; 2] = [HALF, -HALF];
-const MID_RADIUS: f32 = (BMX_RADII[0] + BMX_RADII[1]) / 2.;
 const MASS: f32 = 92.; // rider + downhill bike
+#[cfg(test)]
 const STATIC_LOAD: f32 = MASS * G / 2.;
 const TYRE_RATE: f32 = 78_000.; // N/m
 const MAX_SQUASH: f32 = 0.038;
+
+/// What one two-wheeler and its rider are like. The default is the downhill
+/// bike of the forest trail; anything from a town bicycle to a big motorcycle
+/// rides on the same solver with its own numbers. Pairs are [front, rear].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TwoWheelFrame {
+    pub wheelbase: f32,
+    pub radii: [f32; 2],
+    /// Suspension stroke, and how much of it the static load takes, metres.
+    /// A frame without springs still has the rider's arms and legs.
+    pub travel: [f32; 2],
+    pub sag: [f32; 2],
+    /// Bike and rider, kg.
+    pub mass: f32,
+    /// Vertical stiffness of a tyre, N/m, and how far it can squash.
+    pub tyre_rate: f32,
+    pub max_squash: f32,
+    /// Damping against that of the downhill bike.
+    pub damping: f32,
+    /// Pull at the rear tyre, N. From `knee` m/s on it falls as at constant
+    /// power, and it is gone at `top_speed`.
+    pub drive: f32,
+    pub knee: f32,
+    pub top_speed: f32,
+    /// Air drag, N per (m/s) squared.
+    pub drag: f32,
+    /// Braking of one wheel, m/s2 of the whole mass.
+    pub brake: f32,
+    /// Height of the mass above the axles' line of action, and its resistance
+    /// to pitching, kg m2.
+    pub center: f32,
+    pub pitch_inertia: f32,
+    /// Rolling mass of a wheel, kg, and the fastest its tread can go, m/s.
+    pub rim: f32,
+    pub fastest: f32,
+    /// Where it meets walls, from the axles' midpoint: the nose, then the bar
+    /// ends ahead, up and out, then the helmet's height.
+    pub nose: f32,
+    pub bar: [f32; 3],
+    pub helmet: f32,
+}
+
+impl Default for TwoWheelFrame {
+    fn default() -> Self {
+        Self {
+            wheelbase: BMX_WHEELBASE,
+            radii: BMX_RADII,
+            travel: BMX_TRAVEL,
+            sag: SAG,
+            mass: MASS,
+            tyre_rate: TYRE_RATE,
+            max_squash: MAX_SQUASH,
+            damping: 1.,
+            drive: 315.,
+            knee: f32::INFINITY,
+            top_speed: 7.,
+            drag: 0.42,
+            brake: 5.5,
+            center: 0.61,
+            pitch_inertia: 40.,
+            rim: 1.65,
+            fastest: 40.,
+            nose: 0.95,
+            bar: [0.43, 0.63, 0.36],
+            helmet: 1.1,
+        }
+    }
+}
+
+impl TwoWheelFrame {
+    /// Load on each tyre at rest, N.
+    #[must_use]
+    pub fn static_load(&self) -> f32 {
+        self.mass * G / 2.
+    }
+
+    fn mid_radius(&self) -> f32 {
+        (self.radii[0] + self.radii[1]) / 2.
+    }
+
+    fn axle(&self, i: usize) -> f32 {
+        [self.wheelbase / 2., -(self.wheelbase / 2.)][i]
+    }
+
+    /// Pull for a demand of 0..1 at this speed, N.
+    #[must_use]
+    pub fn pull(&self, demand: f32, along: f32) -> f32 {
+        let gear = if along > self.knee { self.knee / along } else { 1. };
+        demand * self.drive * gear * (1. - (along / self.top_speed).powi(2)).clamp(0., 1.)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BmxInput {
@@ -87,6 +176,7 @@ pub struct BmxWheel {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BmxRig {
+    pub frame: TwoWheelFrame,
     /// Sprung frame reference at the nominal, sagged axle midpoint.
     pub position: Vec3,
     pub velocity: Vec3,
@@ -110,30 +200,43 @@ impl BmxRig {
     /// Speed is horizontal, the initial vertical rate follows the grade.
     #[must_use]
     pub fn new(position: Vec3, forward: Vec3, speed: f32, world: &impl BmxWorld) -> Self {
+        Self::with_frame(TwoWheelFrame::default(), position, forward, speed, world)
+    }
+
+    /// The same for any two-wheeler.
+    #[must_use]
+    pub fn with_frame(
+        frame: TwoWheelFrame,
+        position: Vec3,
+        forward: Vec3,
+        speed: f32,
+        world: &impl BmxWorld,
+    ) -> Self {
         let yaw = -yaw_from_xz(forward);
         let dir = forward_from_yaw(-yaw);
         let wheels = [0, 1].map(|i| {
             let (mut center, point, surface) =
-                support(position + dir * AXLE[i], dir, BMX_RADII[i], world);
-            let deflection = STATIC_LOAD / TYRE_RATE;
+                support(position + dir * frame.axle(i), dir, frame.radii[i], world);
+            let deflection = frame.static_load() / frame.tyre_rate;
             center.y -= deflection;
             BmxWheel {
                 center,
                 point,
                 surface,
                 contact: true,
-                travel: SAG[i],
+                travel: frame.sag[i],
                 travel_rate: 0.,
                 deflection,
-                load: STATIC_LOAD,
+                load: frame.static_load(),
                 slip: 0.,
                 spin: 0.,
-                omega: speed / BMX_RADII[i],
+                omega: speed / frame.radii[i],
             }
         });
-        let rise = wheels[0].center.y - wheels[1].center.y - (BMX_RADII[0] - BMX_RADII[1]);
-        let pitch = rise.atan2(BMX_WHEELBASE);
+        let rise = wheels[0].center.y - wheels[1].center.y - (frame.radii[0] - frame.radii[1]);
+        let pitch = rise.atan2(frame.wheelbase);
         Self {
+            frame,
             position: (wheels[0].center + wheels[1].center) * 0.5,
             velocity: (dir + Vec3::Y * pitch.tan()) * speed,
             yaw,
@@ -163,13 +266,15 @@ impl BmxRig {
     /// Advance exactly one 120 Hz tick. Call once per input sample, independently
     /// of presentation rate. Wheel telemetry and the pose describe the same tick.
     pub fn step(&mut self, input: BmxInput, world: &impl BmxWorld) {
+        let frame = self.frame;
+        let half = frame.wheelbase / 2.;
         let speed = self.speed();
         let target = input.steer.clamp(-1., 1.) * 0.68 / (1. + 0.018 * speed * speed);
         self.steer += (target - self.steer) * (BMX_DT / 0.075);
         let was_supported = self.wheels.iter().any(|w| w.contact);
         if input.hop && !self.hop_held && was_supported {
             let lift = 1.65 + 1.35 * self.preload;
-            self.rider_work += 0.5 * MASS * lift * lift;
+            self.rider_work += 0.5 * frame.mass * lift * lift;
             self.velocity.y += lift;
             self.pitch_rate += 0.45;
             self.preload = 0.;
@@ -185,7 +290,7 @@ impl BmxRig {
 
         let forward = self.forward();
         let right = forward.cross(Vec3::Y);
-        let mut force = -Vec3::Y * (MASS * G) - self.velocity * (speed * 0.42);
+        let mut force = -Vec3::Y * (frame.mass * G) - self.velocity * (speed * frame.drag);
         let mut pitch_moment = 0.;
         let mut yaw_moment = 0.;
         let mut bottom = 0_f32;
@@ -196,12 +301,12 @@ impl BmxRig {
         for i in 0..2 {
             let fork = if i == 0 { self.steer } else { 0. };
             let wheel_dir = forward * fork.cos() + right * fork.sin();
-            let arm = AXLE[i] * self.pitch.cos();
+            let arm = frame.axle(i) * self.pitch.cos();
             let axle = self.position
                 + forward * arm
-                + Vec3::Y * (AXLE[i] * self.pitch.sin() + BMX_RADII[i] - MID_RADIUS);
+                + Vec3::Y * (frame.axle(i) * self.pitch.sin() + frame.radii[i] - frame.mid_radius());
             let w = &mut self.wheels[i];
-            bottom = bottom.max(w.suspension(i, axle, wheel_dir, world));
+            bottom = bottom.max(w.suspension(&frame, i, axle, wheel_dir, world));
 
             // Resolve the normal reaction as vertical support plus grade/bank.
             let normal = w.surface.normal;
@@ -214,18 +319,18 @@ impl BmxRig {
             } else {
                 0.
             };
-            let traction = w.traction(i, wheel_dir, patch_v, pedal, brake, self.lean);
+            let traction = w.traction(&frame, i, wheel_dir, patch_v, pedal, brake, self.lean);
             let reaction = support + traction;
             force += reaction;
             yaw_moment += arm * reaction.dot(right);
             // Rider shifts back and down under braking. The remaining lever
             // transfers load into the fork without forcing the rear to stay down.
-            pitch_moment += arm * vertical + (0.61 - 0.14 * pump) * reaction.dot(forward);
+            pitch_moment += arm * vertical + (frame.center - 0.14 * pump) * reaction.dot(forward);
 
             if w.contact {
                 // Compressing the legs loads each spring. Returning weight
                 // as it extends converts a fraction of the rider's work to drive.
-                let effort = STATIC_LOAD * 0.42 * self.preload;
+                let effort = frame.static_load() * 0.42 * self.preload;
                 force.y -= effort;
                 let work = effort * w.travel_rate.max(0.) * BMX_DT;
                 let extension = release * (-w.travel_rate).clamp(0., 1.8);
@@ -235,9 +340,9 @@ impl BmxRig {
             }
         }
 
-        self.velocity += force * (BMX_DT / MASS);
-        self.pitch_rate += (pitch_moment / 40. - self.pitch_rate * 1.8) * BMX_DT;
-        self.yaw_rate += yaw_moment * (BMX_DT / (MASS * HALF * HALF));
+        self.velocity += force * (BMX_DT / frame.mass);
+        self.pitch_rate += (pitch_moment / frame.pitch_inertia - self.pitch_rate * 1.8) * BMX_DT;
+        self.yaw_rate += yaw_moment * (BMX_DT / (frame.mass * half * half));
         if bottom > 0. {
             // A mechanical stop can remove closing momentum but never return
             // an unbounded penalty impulse on a tall step or a hard landing.
@@ -254,7 +359,9 @@ impl BmxRig {
 fn support(axle: Vec3, dir: Vec3, radius: f32, world: &impl BmxWorld) -> (Vec3, Vec3, BmxSurface) {
     let mut point = axle.with_y(world.height(axle.x, axle.z));
     let mut height = point.y + radius;
-    for offset in [-0.24, -0.16, -0.08, 0.08, 0.16, 0.24] {
+    // small wheels have shorter chords
+    let k = (radius / 0.3).min(1.);
+    for offset in [-0.24, -0.16, -0.08, 0.08, 0.16, 0.24].map(|o| o * k) {
         let q = axle + dir * offset;
         let h = world.height(q.x, q.z);
         let y = h + (radius * radius - offset * offset).sqrt();
@@ -267,21 +374,28 @@ fn support(axle: Vec3, dir: Vec3, radius: f32, world: &impl BmxWorld) -> (Vec3, 
 }
 
 impl BmxWheel {
-    fn suspension(&mut self, i: usize, axle: Vec3, dir: Vec3, world: &impl BmxWorld) -> f32 {
-        let (hub, point, surface) = support(axle, dir, BMX_RADII[i], world);
+    fn suspension(
+        &mut self,
+        f: &TwoWheelFrame,
+        i: usize,
+        axle: Vec3,
+        dir: Vec3,
+        world: &impl BmxWorld,
+    ) -> f32 {
+        let (hub, point, surface) = support(axle, dir, f.radii[i], world);
         self.point = point;
         self.surface = surface;
-        let squeeze = SAG[i] + hub.y - axle.y;
+        let squeeze = f.sag[i] + hub.y - axle.y;
         // Implicit series spring. Solve for stroke x so the tyre and shock
         // carry equal force. Even in flight the shock must rebound at a
         // finite rate before full extension or renewed contact.
         let old = self.travel;
         let mut low = 0.;
-        let mut high = BMX_TRAVEL[i];
+        let mut high = f.travel[i];
         for _ in 0..16 {
             let x = (low + high) * 0.5;
-            let tyre = (squeeze - x).max(0.) * TYRE_RATE;
-            if shock(i, x, (x - old) / BMX_DT) < tyre {
+            let tyre = (squeeze - x).max(0.) * f.tyre_rate;
+            if shock(f, i, x, (x - old) / BMX_DT) < tyre {
                 low = x;
             } else {
                 high = x;
@@ -289,15 +403,17 @@ impl BmxWheel {
         }
         self.travel = (low + high) * 0.5;
         self.travel_rate = (self.travel - old) / BMX_DT;
-        self.deflection = (squeeze - self.travel).clamp(0., MAX_SQUASH);
+        self.deflection = (squeeze - self.travel).clamp(0., f.max_squash);
         self.contact = self.deflection > 0.;
-        self.center = hub.with_y((hub.y - self.deflection).max(axle.y - SAG[i] + self.travel));
-        self.load = self.deflection * TYRE_RATE / surface.normal.y.max(0.55);
-        (squeeze - self.travel - MAX_SQUASH).max(0.)
+        self.center = hub.with_y((hub.y - self.deflection).max(axle.y - f.sag[i] + self.travel));
+        self.load = self.deflection * f.tyre_rate / surface.normal.y.max(0.55);
+        (squeeze - self.travel - f.max_squash).max(0.)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn traction(
         &mut self,
+        f: &TwoWheelFrame,
         i: usize,
         dir: Vec3,
         velocity: Vec3,
@@ -310,23 +426,23 @@ impl BmxWheel {
         let across = velocity.dot(side);
         let normal = self.surface.normal;
         let grade = normal * self.load;
-        let radius = BMX_RADII[i];
+        let radius = f.radii[i];
 
         // Express brake/drive torques at tread radius. A brake may hold a
         // stationary wheel on a grade but cannot drive it backwards.
-        let drive = pedal * 315. * (1. - (along / 7.).powi(2)).clamp(0., 1.);
-        let stop = along * (MASS * 0.5 / BMX_DT) + grade.dot(dir) + drive;
-        let brake_limit = brake * MASS * 5.5;
+        let drive = f.pull(pedal, along);
+        let stop = along * (f.mass * 0.5 / BMX_DT) + grade.dot(dir) + drive;
+        let brake_limit = brake * f.mass * f.brake;
         let rolling = self.load * 0.031;
         let demand = drive - stop.clamp(-brake_limit - rolling, brake_limit + rolling);
-        let lateral = -across * (MASS * 0.5 / 0.032) - grade.dot(side);
+        let lateral = -across * (f.mass * 0.5 / 0.032) - grade.dot(side);
         let requested = dir * demand + side * lateral;
 
         // Combined slip circle. Effective friction falls with heavy loading
         // and camber relative to the substrate. Relax back to rolling speed
         // when the brake is released or the airborne wheel lands.
         let camber = lean - normal.dot(side).atan2(normal.y);
-        let sensitivity = (1. - 0.08 * (self.load / STATIC_LOAD - 1.)).clamp(0.75, 1.08);
+        let sensitivity = (1. - 0.08 * (self.load / f.static_load() - 1.)).clamp(0.75, 1.08);
         let grip = self.load
             * self.surface.friction.max(0.)
             * sensitivity
@@ -337,12 +453,12 @@ impl BmxWheel {
         if self.contact {
             rim += (along - rim) * 0.32;
         }
-        // 1.65 kg equivalent rotating mass, freehub disengages above cadence.
-        rim += excess * (BMX_DT / 1.65);
+        // Equivalent rotating mass, freehub disengages above cadence.
+        rim += excess * (BMX_DT / f.rim);
         if brake > 0. && rim * along <= 0. {
             rim = 0.;
         }
-        self.omega = rim.clamp(-40., 40.) / radius;
+        self.omega = rim.clamp(-f.fastest, f.fastest) / radius;
         self.spin += self.omega * BMX_DT;
         self.slip = if self.contact {
             let scrub = (rim - along).hypot(across) / along.abs().max(1.);
@@ -358,18 +474,18 @@ impl BmxWheel {
 /// Distinct fork and linkage wheel rates, calibrated to the same static load.
 /// Compression has a low-speed platform and digressive high-speed damping.
 /// Last 20% of travel adds a quadratic elastomer stop.
-fn shock(i: usize, stroke: f32, rate: f32) -> f32 {
-    let ratio = stroke / BMX_TRAVEL[i];
+fn shock(f: &TwoWheelFrame, i: usize, stroke: f32, rate: f32) -> f32 {
+    let ratio = stroke / f.travel[i];
     let ramp = [0.32, 0.58][i];
-    let relative = SAG[i] / BMX_TRAVEL[i];
-    let spring = STATIC_LOAD * (stroke / SAG[i]) * (1. + ramp * ratio * ratio)
+    let relative = f.sag[i] / f.travel[i];
+    let spring = f.static_load() * (stroke / f.sag[i]) * (1. + ramp * ratio * ratio)
         / (1. + ramp * relative * relative);
     let damper = if rate > 0. {
         rate.min(0.42) * [620., 710.][i] + (rate - 0.42).max(0.) * [205., 230.][i]
     } else {
         rate * [850., 920.][i]
     };
-    spring + damper + 1350. * ((ratio - 0.80).max(0.) * 5.).powi(2)
+    spring + damper * f.damping + 1350. * f.damping * ((ratio - 0.80).max(0.) * 5.).powi(2)
 }
 
 impl BmxRig {
@@ -380,16 +496,17 @@ impl BmxRig {
         let side = dir.cross(Vec3::Y);
         let along = dir * self.pitch.cos() + Vec3::Y * self.pitch.sin();
         let up = Vec3::Y * self.lean.cos() + side * self.lean.sin();
-        let bar = self.position + along * 0.43 + up * 0.63;
-        let reach = (side * self.steer.cos() - dir * self.steer.sin()) * 0.36;
+        let f = &self.frame;
+        let bar = self.position + along * f.bar[0] + up * f.bar[1];
+        let reach = (side * self.steer.cos() - dir * self.steer.sin()) * f.bar[2];
         [
-            (self.position + along * 0.95, 0.085),
-            (self.position - along * 0.95, 0.085),
+            (self.position + along * f.nose, 0.085),
+            (self.position - along * f.nose, 0.085),
             (self.position + side * 0.15, 0.07),
             (self.position - side * 0.15, 0.07),
             (bar + reach, 0.03),
             (bar - reach, 0.03),
-            (self.position + along * 0.18 + up * 1.1, 0.13),
+            (self.position + along * 0.18 + up * f.helmet, 0.13),
         ]
     }
 
