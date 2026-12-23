@@ -17,7 +17,8 @@ use crate::face_tissue::{FaceTissue, SCANNED};
 use crate::lid_shape::EyeShape;
 use crate::lip_seal::{LipSeal, held_shut};
 use crate::face_sculpt::{FaceSculpt, MEAN_HEIGHT_CM, SCULPT_CONTROLS};
-use crate::scalp_hair::{GrownStrand, HairParams, HairStyle, ScalpHair};
+use crate::haircut::Haircut;
+use crate::scalp_hair::{GrownStrand, HairParams, HairStyle, ScalpHair, scalp_weight};
 use crate::face_space::{BrowShape, EyeGlobe, FaceParams, FaceRig, FaceRigError, HairStrand, IrisColour, vertex_normals, whole_mouth_seam};
 use crate::shape_space::ShapeTargets;
 use crate::shape_space::{
@@ -730,14 +731,27 @@ pub fn hair_style(person: &Person) -> HairStyle {
     use foreplay_people::Hair;
     let pick = (person.recipe.seed.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) % 4;
     let female = person.recipe.sex < 0.5;
+    let of = |cuts: &[Haircut]| HairStyle::Cut(cuts[(person.recipe.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 33) as usize % cuts.len()]);
     match person.outfit.hair {
-        Hair::Shaved => HairStyle::Buzz,
-        Hair::Short if female => HairStyle::Bob,
-        Hair::Short => HairStyle::Short,
+        Hair::Shaved if female => HairStyle::Buzz,
+        Hair::Shaved => HairStyle::Cut(Haircut::BuzzFade),
+        Hair::Short if female => of(&[Haircut::Pixie, Haircut::FringeBob]),
+        Hair::Short => of(&Haircut::MENS),
         Hair::Long if person.recipe.skin_tone > 0.7 && pick == 0 => HairStyle::Coily,
+        Hair::Long if female => of(&[Haircut::WavyLob, Haircut::CurtainLayers, Haircut::LongCurls, Haircut::Ponytail]),
         Hair::Long if pick == 1 => HairStyle::LongWavy,
         Hair::Long => HairStyle::Long,
     }
+}
+
+/// How dark hair makes a person's skin at a mean-mesh point (cm), 0 .. 1, for
+/// tinting the scalp below [`people_hair`]: a fade shows skin.
+pub fn hair_shadow(person: &Person) -> impl Fn(Vec3) -> f32 + use<> {
+    let plan = match hair_style(person) {
+        HairStyle::Cut(c) => Some(c.plan().varied(person.recipe.seed as u32)),
+        _ => None,
+    };
+    move |q| plan.as_ref().map_or_else(|| scalp_weight(q), |p| p.shadow(q))
 }
 
 /// Real strand hair (Persona's groom) for one posed person, in the cut and
@@ -822,8 +836,8 @@ pub fn scan_person_params(who: &foreplay_people::ScanPerson, person: &Person) ->
         "Imani" => ([1.10, 0.46, 0.22, 0.56, 0.8], 0.75, 0.6, HairStyle::Coily),
         "Mina" => ([1.08, 0.16, 0.10, 0.52, 0.65], 0.6, 0.6, HairStyle::Long),
         "Yuna" => ([1.12, 0.30, 0.34, 0.42, 0.45], 0.3, 0.35, HairStyle::Bob),
-        "Kenji" => ([0.90, 0.24, 0.26, 0.80, 0.8], 0.1, 0.1, HairStyle::Short),
-        "Ren" => ([1.02, 0.12, 0.06, 0.62, 0.65], 0.2, 0.2, HairStyle::Short),
+        "Kenji" => ([0.90, 0.24, 0.26, 0.80, 0.8], 0.1, 0.1, HairStyle::Cut(Haircut::SidePart)),
+        "Ren" => ([1.02, 0.12, 0.06, 0.62, 0.65], 0.2, 0.2, HairStyle::Cut(Haircut::TexturedCrop)),
         // Paloma, and anyone new: as generated.
         _ => return p,
     };
