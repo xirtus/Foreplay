@@ -75,6 +75,18 @@ const CORE: u8 = 0;
 const FINE: u8 = 1;
 /// Siding boards, shingles and roof strips over a core that shows the same colour.
 const SKIN: u8 = 2;
+/// Studs, plates, joists, subfloor and rafters: inside the walls, floors and roof, kept for
+/// breaking the house open and left out of the city levels.
+const FRAME: u8 = 3;
+/// Board sheathing behind the siding; the studs stand behind it.
+const SHEATH: f64 = 0.022;
+/// A redwood 2x4 stud as milled in the 1880s, dressed to 1 5/8 by 3 5/8 inches.
+const STUD: (f64, f64) = (0.041, 0.092);
+/// Studs, joists and rafters every 16 inches.
+const SPACING: f64 = 0.406;
+/// Floor joists 2x10, subfloor boards 7/8 inch.
+const JOIST: f64 = 0.235;
+const SUBFLOOR: f64 = 0.022;
 
 /// Wall boarding thickness.
 const T: f64 = 0.14;
@@ -1338,7 +1350,7 @@ impl Build<'_> {
             for c in cells(&w.outline, &holes, &levels, 3.6) {
                 let pts: Vec<DVec3> = c.iter().map(|p| w.face.at(p.x, p.y, 0.0)).collect();
                 self.add(
-                    extrude(&pts, -w.face.n * T),
+                    extrude(&pts, -w.face.n * SHEATH),
                     Stuff::PaintedWood,
                     w.role,
                     true,
@@ -1818,6 +1830,218 @@ impl Build<'_> {
             b - 0.22,
         );
         self.wood(cap, role::TRIM);
+    }
+
+    /// Brick foundation walls under the four walls, from `drop` below the footing up to the
+    /// sole plates (the stoop's foot is on the ground by itself).
+    fn foundation(&mut self, drop: f64) {
+        let l = self.l.clone();
+        let (w, y0) = (0.3, -0.9 - drop);
+        let (x0, x1, zf, zb) = (l.x0 + SHEATH, l.x1 - SHEATH, l.zf - SHEATH, l.zb + SHEATH);
+        for (lo, hi) in [
+            (v3(x0, y0, zf - w), v3(x1, 0.0, zf)),
+            (v3(x0, y0, zb), v3(x1, 0.0, zb + w)),
+            (v3(x0, y0, zb + w), v3(x0 + w, 0.0, zf - w)),
+            (v3(x1 - w, y0, zb + w), v3(x1, 0.0, zf - w)),
+        ] {
+            self.add(block(lo, hi), Stuff::Brick, role::BASE, true, FRAME);
+        }
+    }
+
+    /// Brick piers under the porch posts and a footing under the stoop's foot, down as far as
+    /// the foundation walls go.
+    fn porch_footings(&mut self, drop: f64) {
+        let l = self.l.clone();
+        let (y0, zt) = (-0.9 - drop, l.zf + l.p);
+        let zbot = zt + f64::from(l.risers - 1) * l.run + 0.03;
+        let zq = (zt + (l.b - 0.55) * l.run / l.rise).min(zbot - 0.05);
+        for x in [l.lx0, l.lx1 - 0.14] {
+            self.add(block(v3(x - 0.04, y0, zt - 0.18), v3(x + 0.18, 0.0, zt + 0.04)), Stuff::Brick, role::BASE, true, FRAME);
+        }
+        self.add(block(v3(l.sx0 - 0.1, y0, zq), v3(l.sx1 + 0.1, 0.0, zbot + 0.05)), Stuff::Brick, role::BASE, true, FRAME);
+    }
+
+    fn stick(&mut self, mesh: PieceMesh) -> Option<u32> {
+        self.add(mesh, Stuff::Timber, role::BASE, true, FRAME)
+    }
+
+    /// The frame behind every wall: studs every 16 inches on a sole plate, a doubled top plate
+    /// under the floor joists, headers over the openings with short studs above and below them;
+    /// floor joists side wall to side wall with board subfloor on them; ceiling joists and
+    /// rafters under the roof deck.
+    fn frame(&mut self) {
+        let l = self.l.clone();
+        let (sw, sd) = STUD;
+        let (o0, o1) = (-SHEATH - sd, -SHEATH);
+        // storeys: from each floor to the underside of the joists of the next
+        let mut floors = vec![0.0];
+        floors.extend(l.levels.iter().copied());
+        let tops: Vec<f64> = floors.iter().skip(1).map(|y| y - JOIST - SUBFLOOR).collect();
+        for w in &l.walls {
+            let f = &w.face;
+            let (umin, umax) = (
+                w.outline.iter().map(|p| p.x).fold(f64::MAX, f64::min),
+                w.outline.iter().map(|p| p.x).fold(f64::MIN, f64::max),
+            );
+            if umax - umin < 0.25 {
+                continue;
+            }
+            let opens: Vec<[f64; 4]> = w.opens.iter().map(Open::rect).collect();
+            // the wall's height at a point along it
+            let vspan = |u: f64| -> Option<(f64, f64)> {
+                let mut ys = Vec::new();
+                let n = w.outline.len();
+                for i in 0..n {
+                    let (a, b) = (w.outline[i], w.outline[(i + 1) % n]);
+                    if (a.x - u) * (b.x - u) <= 0.0 && (a.x - b.x).abs() > 1e-9 {
+                        ys.push(a.y + (b.y - a.y) * (u - a.x) / (b.x - a.x));
+                    } else if (a.x - u).abs() < 1e-9 {
+                        ys.push(a.y);
+                    }
+                }
+                let lo = ys.iter().copied().fold(f64::MAX, f64::min);
+                let hi = ys.iter().copied().fold(f64::MIN, f64::max);
+                (hi - lo > 0.2).then_some((lo.max(0.0), hi))
+            };
+            // storey bands this wall covers, and the attic above the last floor (gables)
+            let (wy0, wy1) = (
+                w.outline.iter().map(|p| p.y).fold(f64::MAX, f64::min).max(0.0),
+                w.outline.iter().map(|p| p.y).fold(f64::MIN, f64::max),
+            );
+            let mut bands: Vec<(f64, f64)> = floors
+                .iter()
+                .zip(&tops)
+                .map(|(a, b)| (*a, *b))
+                .collect();
+            bands.push((l.e, l.e + 30.0));
+            for &(y0, y1) in &bands {
+                let (a, b) = (y0.max(wy0), y1.min(wy1));
+                if b - a < 0.3 {
+                    continue;
+                }
+                let attic = y0 >= l.e - 1e-6;
+                // plates along the full run
+                let (u0, u1) = (umin + 0.02, umax - 0.02);
+                if !attic {
+                    self.stick(f.panel(u0, a, u1, a + sw, o0, o1));
+                    if b >= y1 - 1e-6 {
+                        self.stick(f.panel(u0, b - 2.0 * sw, u1, b - sw, o0, o1));
+                        self.stick(f.panel(u0, b - sw, u1, b, o0, o1));
+                    }
+                }
+                let foot = if attic { a } else { a + sw };
+                let head = if !attic && b >= y1 - 1e-6 { b - 2.0 * sw } else { b };
+                // studs, and at each opening a header with cripples
+                let n = ((u1 - u0 - sw) / SPACING).floor().max(0.0) as usize;
+                let mut at: Vec<f64> = (0..=n).map(|k| u0 + sw * 0.5 + SPACING * k as f64).collect();
+                at.push(u1 - sw * 0.5);
+                for o in &opens {
+                    if o[3] > foot && o[1] < head {
+                        at.push(o[0] - sw * 0.5);
+                        at.push(o[2] + sw * 0.5);
+                    }
+                }
+                at.sort_by(f64::total_cmp);
+                at.dedup_by(|x, y| (*x - *y).abs() < sw * 1.2);
+                for &u in &at {
+                    let Some((lo, hi)) = vspan(u) else { continue };
+                    let (s0, s1) = (foot.max(lo), head.min(hi - 0.02));
+                    if s1 - s0 < 0.1 {
+                        continue;
+                    }
+                    let mut runs = vec![(s0, s1)];
+                    for o in &opens {
+                        if u + sw * 0.5 > o[0] && u - sw * 0.5 < o[2] {
+                            let hd = o[3] + JOIST;
+                            runs = runs
+                                .into_iter()
+                                .flat_map(|(r0, r1)| {
+                                    [(r0, r1.min(o[1] - sw)), (r0.max(hd), r1)]
+                                })
+                                .filter(|(r0, r1)| r1 - r0 > 0.08)
+                                .collect();
+                        }
+                    }
+                    for (r0, r1) in runs {
+                        self.stick(f.panel(u - sw * 0.5, r0, u + sw * 0.5, r1, o0, o1));
+                    }
+                }
+                for o in &opens {
+                    if o[3] > foot && o[1] < head && o[3] + JOIST <= head + 1e-6 {
+                        self.stick(f.panel(o[0] - sw, o[3], o[2] + sw, o[3] + JOIST, o0, o1));
+                    }
+                    if o[1] - sw > foot + 0.1 && o[1] < head {
+                        self.stick(f.panel(o[0], o[1] - sw, o[2], o[1], o0, o1));
+                    }
+                }
+            }
+        }
+        // floor joists side to side across the house, 16 inches apart front to back, and
+        // board subfloor laid on them in strips a sheet wide
+        let (jx0, jx1) = (l.x0 + SHEATH, l.x1 - SHEATH);
+        let (zf, zb) = (l.zf - SHEATH - sd, l.zb + SHEATH + sd);
+        for (k, &y) in floors.iter().enumerate().skip(1) {
+            let y0 = y - JOIST - SUBFLOOR;
+            let n = ((zf - zb) / SPACING).floor() as usize;
+            for j in 0..=n {
+                let z = (zb + sw * 0.5 + SPACING * j as f64).min(zf - sw * 0.5);
+                self.stick(block(v3(jx0, y0, z - sw * 0.5), v3(jx1, y0 + JOIST, z + sw * 0.5)));
+            }
+            // rim joists along the front and back
+            for z in [zf - sw * 0.5, zb + sw * 0.5] {
+                self.stick(block(v3(jx0, y0, z - sw * 0.5), v3(jx1, y0 + JOIST, z + sw * 0.5)));
+            }
+            let mut z = zb;
+            while z < zf - 0.05 {
+                let z1 = (z + 1.22).min(zf);
+                self.add(
+                    block(v3(jx0 + sd, y - SUBFLOOR, z), v3(jx1 - sd, y, z1)),
+                    Stuff::Timber,
+                    role::BASE,
+                    true,
+                    FRAME,
+                );
+                z = z1;
+            }
+            let _ = k;
+        }
+        // rafters from the side wall plates up to the ridge (or a hip), under the roof deck
+        let p = l.pitch.to_radians();
+        let t = p.tan();
+        let half = l.half();
+        let xm = l.xm();
+        let r = 0.14;
+        let (zf2, zb2) = (l.zf.min(if l.gable { l.zg } else { l.zf }), l.zb);
+        let span = zf2 - zb2;
+        let hip = |z: f64| -> f64 {
+            // height of the ridge over the plate at this point, lower towards hipped ends
+            let back = (z - zb2) * t;
+            let front = if l.gable || l.parapet.is_some() { f64::MAX } else { (zf2 - z) * t };
+            (half * t).min(back).min(front)
+        };
+        let n = (span / SPACING).floor() as usize;
+        for j in 0..=n {
+            let z = (zb2 + sw * 0.5 + SPACING * j as f64).min(zf2 - sw * 0.5);
+            let h = hip(z);
+            if h < 0.15 {
+                continue;
+            }
+            let reach = h / t;
+            for (x_eave, dir) in [(l.x0, 1.0), (l.x1, -1.0)] {
+                let a = v3(x_eave, l.e, z);
+                let b = v3(x_eave + dir * reach, l.e + h, z);
+                let along = (b - a).normalize();
+                let down = DVec3::new(-along.y * dir, along.x * dir, 0.0).normalize();
+                let down = if down.y > 0.0 { -down } else { down };
+                let top = [a - down * 0.03, b - down * 0.03];
+                let quad = vec![top[0] + down * 0.0, top[1], top[1] + down * r, top[0] + down * r];
+                let quad: Vec<DVec3> = quad.iter().map(|q| *q + down * 0.03 + DVec3::Z * (-sw * 0.5)).collect();
+                self.stick(extrude(&quad, DVec3::Z * sw));
+            }
+            // ceiling joist tying the feet of the pair
+            self.stick(block(v3(l.x0 + SHEATH, l.e, z - sw * 0.5), v3(l.x1 - SHEATH, l.e + 0.14, z + sw * 0.5)));
+            let _ = xm;
+        }
     }
 
     /// Corner boards, belts at the floors, water table, stickwork.
@@ -2920,7 +3144,8 @@ impl Build<'_> {
         let levels = l.levels.clone();
         let boxes = self.m.boxes();
         for (p, b) in self.m.pieces.iter_mut().zip(&boxes) {
-            p.storey = levels.iter().filter(|y| b.center.y >= **y).count() as u16;
+            // the roof and attic belong to the top floor
+            p.storey = (levels.iter().filter(|y| b.center.y >= **y).count() as u16).min(l.n as u16);
         }
         if self.s.mirror {
             mirror_model(&mut self.m, self.s.lot_width);
@@ -2970,6 +3195,10 @@ fn mirror_model(m: &mut BuildingModel, w: f64) {
 }
 
 fn build(s: &RowHouseSpec) -> Result<(BuildingModel, Vec<u8>), String> {
+    build_on(s, 0.0)
+}
+
+fn build_on(s: &RowHouseSpec, drop: f64) -> Result<(BuildingModel, Vec<u8>), String> {
     s.check()?;
     let mut b = Build {
         s,
@@ -2979,10 +3208,13 @@ fn build(s: &RowHouseSpec) -> Result<(BuildingModel, Vec<u8>), String> {
         seed: s.seed ^ 0x5f_3759_df,
     };
     b.walls();
+    b.foundation(drop.max(0.0));
+    b.frame();
     b.trim();
     b.bay();
     if !s.shop {
         b.porch();
+        b.porch_footings(drop.max(0.0));
     }
     b.gable();
     b.parapet();
@@ -2995,6 +3227,12 @@ fn build(s: &RowHouseSpec) -> Result<(BuildingModel, Vec<u8>), String> {
 /// One row house, piece by piece.
 pub fn row_house(s: &RowHouseSpec) -> Result<BuildingModel, String> {
     build(s).map(|r| r.0)
+}
+
+/// One row house whose foundation walls reach `drop` metres further down, for a lot above its
+/// neighbours on a slope.
+pub fn row_house_on(s: &RowHouseSpec, drop: f64) -> Result<BuildingModel, String> {
+    build_on(s, drop).map(|r| r.0)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3062,8 +3300,11 @@ pub fn painted_ladies() -> Result<BuildingModel, String> {
 /// [`painted_ladies`] on another grade.
 pub fn painted_ladies_on(grade: f64) -> Result<BuildingModel, String> {
     let mut row = BuildingModel::default();
-    for lot in painted_ladies_lots(grade) {
-        let mut h = row_house(&lot.spec)?;
+    let lots = painted_ladies_lots(grade);
+    let low = lots.iter().map(|l| l.y).fold(f64::MAX, f64::min);
+    for lot in lots {
+        // up the slope a house's foundation walls go down to the foot of the row
+        let mut h = row_house_on(&lot.spec, lot.y - low)?;
         for p in &mut h.pieces {
             p.tint += 8.0 * lot.scheme as f32;
         }
@@ -3381,6 +3622,11 @@ pub fn row_house_city(s: &RowHouseSpec) -> Vec<CityPart> {
     let key = |st: Stuff, r: f32| (st, r.round() as i32);
     let mut lods: BTreeMap<(Stuff, i32), [PieceMesh; 3]> = BTreeMap::new();
     for i in 0..m.pieces.len() {
+        if detail[i] == FRAME {
+            // studs, joists, rafters and footings are hidden behind the skin: only the
+            // demolition model needs them
+            continue;
+        }
         let st = m.shapes[m.pieces[i].shape as usize].stuff;
         // boards and roof strips: their own middle level is plenty for a whole house on screen
         let mesh = piece_mesh(&m, i, usize::from(detail[i] == SKIN));
@@ -3565,6 +3811,23 @@ mod tests {
         let s = RowHouseSpec::queen_anne(5);
         assert_eq!(row_house(&s).unwrap(), row_house(&s).unwrap());
         assert_eq!(row_house_city(&s), row_house_city(&s));
+    }
+
+    #[test]
+    fn sf_victorian_demolishable() {
+        // every style, a shop, and the whole row on its slope: closed solids that stand
+        for spec in [
+            RowHouseSpec::queen_anne(1),
+            RowHouseSpec::queen_anne_tower(2),
+            RowHouseSpec::italianate(3),
+            RowHouseSpec::over_shop(RowStyle::Stick, 4),
+        ] {
+            let m = row_house(&spec).unwrap();
+            crate::demolish::demolishable(&m).unwrap();
+            assert!(m.pieces.iter().any(|p| m.shapes[p.shape as usize].stuff == Stuff::Timber), "no framing");
+        }
+        let f = crate::demolish::demolishable(&painted_ladies().unwrap()).unwrap();
+        assert!(f.pieces < 61_000 && f.bearing < 20_000, "{} pieces, {} bearing", f.pieces, f.bearing);
     }
 
     #[test]
