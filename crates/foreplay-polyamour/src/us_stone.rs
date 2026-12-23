@@ -330,3 +330,427 @@ pub fn columns_with_plain_frieze(
     entablature(m, &up, &e);
     y0 + h + e.height()
 }
+
+// ---------------------------------------------------------------------------------------------
+// Closed solids, so a building can be taken apart piece by piece
+
+type Key = [i64; 3];
+
+fn key(p: [f32; 3]) -> Key {
+    [(p[0] as f64 * 1e4).round() as i64, (p[1] as f64 * 1e4).round() as i64, (p[2] as f64 * 1e4).round() as i64]
+}
+
+/// Edges of `m` used by one triangle only, as (from, to) in the triangle's own order, with
+/// vertices that share a place counted as one.
+fn open_edges(m: &PieceMesh) -> Vec<(u32, u32)> {
+    let k = |i: u32| key(m.vertices[i as usize].pos);
+    let mut count: HashMap<(Key, Key), i32> = HashMap::new();
+    for t in m.indices.chunks_exact(3) {
+        for e in 0..3 {
+            let (a, b) = (k(t[e]), k(t[(e + 1) % 3]));
+            if a != b {
+                *count.entry(if a < b { (a, b) } else { (b, a) }).or_default() += 1;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for t in m.indices.chunks_exact(3) {
+        for e in 0..3 {
+            let (a, b) = (t[e], t[(e + 1) % 3]);
+            let (ka, kb) = (k(a), k(b));
+            if ka != kb && count[&if ka < kb { (ka, kb) } else { (kb, ka) }] == 1 {
+                out.push((a, b));
+            }
+        }
+    }
+    out
+}
+
+/// True when `m` encloses its volume: every edge is crossed as often one way as the other, so
+/// each part of it is a closed surface (two shells may touch along an edge).
+pub fn is_closed(m: &PieceMesh) -> bool {
+    let k = |i: u32| key(m.vertices[i as usize].pos);
+    let mut count: HashMap<(Key, Key), i32> = HashMap::new();
+    for t in m.indices.chunks_exact(3) {
+        for e in 0..3 {
+            let (a, b) = (k(t[e]), k(t[(e + 1) % 3]));
+            if a != b {
+                *count.entry(if a < b { (a, b) } else { (b, a) }).or_default() += if a < b { 1 } else { -1 };
+            }
+        }
+    }
+    count.values().all(|&c| c == 0)
+}
+
+/// Closes every open loop of `m` with a fan from its middle: the open ends of tubes and lathed
+/// shapes, the seams where a hand meets a sleeve.
+pub fn seal(m: &mut PieceMesh) {
+    let open = open_edges(m);
+    if open.is_empty() {
+        return;
+    }
+    let k = |m: &PieceMesh, i: u32| key(m.vertices[i as usize].pos);
+    // walk each loop backwards (to, from) so the lid faces the way the missing triangles would
+    let mut next: HashMap<Key, u32> = HashMap::new();
+    for &(a, b) in &open {
+        next.insert(k(m, b), a);
+    }
+    let mut starts: Vec<(Key, u32)> = open.iter().map(|&(_, b)| (k(m, b), b)).collect();
+    starts.sort_unstable();
+    let mut seen = std::collections::HashSet::new();
+    for (sk, s) in starts {
+        if seen.contains(&sk) {
+            continue;
+        }
+        let mut ring = vec![s];
+        seen.insert(sk);
+        let mut at = sk;
+        while let Some(&n) = next.get(&at) {
+            let nk = k(m, n);
+            if nk == sk || !seen.insert(nk) || ring.len() > 100_000 {
+                break;
+            }
+            ring.push(n);
+            at = nk;
+        }
+        if ring.len() < 3 {
+            continue;
+        }
+        let c = ring.iter().map(|&i| DVec3::from(m.vertices[i as usize].pos.map(f64::from))).sum::<DVec3>() / ring.len() as f64;
+        let ci = m.vertices.len() as u32;
+        let mut v = m.vertices[ring[0] as usize];
+        v.pos = c.as_vec3().to_array();
+        v.edge = 0.0;
+        m.vertices.push(v);
+        for w in 0..ring.len() {
+            m.indices.extend([ring[w], ring[(w + 1) % ring.len()], ci]);
+        }
+    }
+}
+
+/// A sheet given its thickness: the surface `m`, the same moved `thick` inwards against its
+/// normals, and walls round its edges. Turns cast or beaten metal skins and carved grooves into
+/// closed solids with the weight of the real sheet. Where more than two triangles meet on an edge
+/// the sheet is split there, and each part is closed by itself.
+pub fn solidify(m: &PieceMesh, thick: f64) -> PieceMesh {
+    let k = |i: u32| key(m.vertices[i as usize].pos);
+    let tris: Vec<[u32; 3]> = m.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).filter(|t| k(t[0]) != k(t[1]) && k(t[1]) != k(t[2]) && k(t[0]) != k(t[2])).collect();
+    let mut users: HashMap<(Key, Key), Vec<usize>> = HashMap::new();
+    for (n, t) in tris.iter().enumerate() {
+        for e in 0..3 {
+            let (a, b) = (k(t[e]), k(t[(e + 1) % 3]));
+            users.entry(if a < b { (a, b) } else { (b, a) }).or_default().push(n);
+        }
+    }
+    // parts: triangles joined across edges that exactly two of them share
+    let mut root: Vec<usize> = (0..tris.len()).collect();
+    fn find(r: &mut Vec<usize>, mut x: usize) -> usize {
+        while r[x] != x {
+            r[x] = r[r[x]];
+            x = r[x];
+        }
+        x
+    }
+    let mut pairs: Vec<&Vec<usize>> = users.values().filter(|u| u.len() == 2).collect();
+    pairs.sort_unstable();
+    for u in pairs {
+        let (a, b) = (find(&mut root, u[0]), find(&mut root, u[1]));
+        if a != b {
+            root[a.max(b)] = a.min(b);
+        }
+    }
+    let mut parts: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+    for n in 0..tris.len() {
+        let r = find(&mut root, n);
+        parts.entry(r).or_default().push(n);
+    }
+    // one normal per place, so neighbouring sheets cut from one surface meet inside too
+    let mut nrm: HashMap<Key, DVec3> = HashMap::new();
+    let p = |i: u32| DVec3::from(m.vertices[i as usize].pos.map(f64::from));
+    for t in &tris {
+        let n = (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0]));
+        for &i in t {
+            *nrm.entry(k(i)).or_default() += n;
+        }
+    }
+    let mut out = PieceMesh::default();
+    for part in parts.values() {
+        let mut map: HashMap<Key, u32> = HashMap::new();
+        let base = out.vertices.len() as u32;
+        let mut sub: Vec<[u32; 3]> = Vec::new();
+        let mut verts = Vec::new();
+        for &n in part {
+            let t = tris[n];
+            sub.push(t.map(|i| {
+                *map.entry(k(i)).or_insert_with(|| {
+                    verts.push(m.vertices[i as usize]);
+                    (verts.len() - 1) as u32
+                })
+            }));
+        }
+        let nv = verts.len() as u32;
+        out.vertices.extend(verts.iter().copied());
+        for v in &verts {
+            let n = nrm.get(&key(v.pos)).copied().unwrap_or(DVec3::Y).normalize_or_zero();
+            let mut w = *v;
+            w.pos = (DVec3::from(v.pos.map(f64::from)) - n * thick).as_vec3().to_array();
+            w.normal = (-n).as_vec3().to_array();
+            out.vertices.push(w);
+        }
+        let mut count: HashMap<(u32, u32), i32> = HashMap::new();
+        for t in &sub {
+            for e in 0..3 {
+                let (a, b) = (t[e], t[(e + 1) % 3]);
+                *count.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        for t in &sub {
+            out.indices.extend([base + t[0], base + t[1], base + t[2]]);
+            out.indices.extend([base + nv + t[0], base + nv + t[2], base + nv + t[1]]);
+            for e in 0..3 {
+                let (a, b) = (t[e], t[(e + 1) % 3]);
+                if count[&(a.min(b), a.max(b))] == 1 {
+                    let (a, b, ai, bi) = (base + a, base + b, base + nv + a, base + nv + b);
+                    out.indices.extend([a, ai, b, b, ai, bi]);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Turns the triangles of a closed but badly wound mesh so each edge is crossed once each way and
+/// the surface faces out.
+pub fn orient(m: &mut PieceMesh) {
+    let k = |m: &PieceMesh, i: u32| key(m.vertices[i as usize].pos);
+    let n = m.indices.len() / 3;
+    let mut users: HashMap<(Key, Key), Vec<usize>> = HashMap::new();
+    for t in 0..n {
+        for e in 0..3 {
+            let (a, b) = (k(m, m.indices[3 * t + e]), k(m, m.indices[3 * t + (e + 1) % 3]));
+            if a != b {
+                users.entry(if a < b { (a, b) } else { (b, a) }).or_default().push(t);
+            }
+        }
+    }
+    // does triangle t run from a to b?
+    let runs = |m: &PieceMesh, t: usize, a: Key, b: Key| (0..3).any(|e| k(m, m.indices[3 * t + e]) == a && k(m, m.indices[3 * t + (e + 1) % 3]) == b);
+    let mut done = vec![false; n];
+    for start in 0..n {
+        if done[start] {
+            continue;
+        }
+        done[start] = true;
+        let mut part = vec![start];
+        let mut queue = vec![start];
+        while let Some(t) = queue.pop() {
+            for e in 0..3 {
+                let (a, b) = (k(m, m.indices[3 * t + e]), k(m, m.indices[3 * t + (e + 1) % 3]));
+                let Some(u) = users.get(&if a < b { (a, b) } else { (b, a) }) else { continue };
+                if u.len() != 2 {
+                    continue;
+                }
+                let o = if u[0] == t { u[1] } else { u[0] };
+                if done[o] {
+                    continue;
+                }
+                if runs(m, o, a, b) {
+                    m.indices.swap(3 * o + 1, 3 * o + 2);
+                }
+                done[o] = true;
+                part.push(o);
+                queue.push(o);
+            }
+        }
+        let p = |m: &PieceMesh, i: u32| DVec3::from(m.vertices[i as usize].pos.map(f64::from));
+        let vol: f64 = part.iter().map(|&t| p(m, m.indices[3 * t]).dot(p(m, m.indices[3 * t + 1]).cross(p(m, m.indices[3 * t + 2])))).sum();
+        if vol < 0.0 {
+            for &t in &part {
+                m.indices.swap(3 * t + 1, 3 * t + 2);
+            }
+        }
+    }
+}
+
+/// Seals every shape of `m` that is still open, finest level and the rest.
+pub fn seal_model(m: &mut BuildingModel) {
+    for s in &mut m.shapes {
+        for l in &mut s.lods {
+            if !is_closed(&l.mesh) {
+                seal(&mut l.mesh);
+            }
+            if !is_closed(&l.mesh) {
+                orient(&mut l.mesh);
+            }
+            if !is_closed(&l.mesh) {
+                // tangled kit surfaces: keep the look, make it a thin cast shell
+                let span = (s.hi - s.lo).min_element().max(0.01);
+                l.mesh = solidify(&l.mesh, (span * 0.08).clamp(0.003, 0.02));
+            }
+            if !is_closed(&l.mesh) {
+                // still knotted (several sheets through one edge): its convex hull
+                if let Some(h) = hull_mesh(&l.mesh) {
+                    l.mesh = h;
+                }
+            }
+        }
+    }
+}
+
+/// A box laid as a grid of blocks no larger than `size` each way: fill, footings, platforms.
+pub fn blocks(m: &mut BuildingModel, lo: DVec3, hi: DVec3, size: DVec3, bevel: f64, stuff: Stuff) {
+    let n = ((hi - lo) / size).ceil().max(DVec3::ONE);
+    let e = (hi - lo) / n;
+    let (nx, ny, nz) = (n.x as usize, n.y as usize, n.z as usize);
+    for i in 0..nx {
+        for j in 0..ny {
+            for k in 0..nz {
+                let a = lo + e * DVec3::new(i as f64, j as f64, k as f64);
+                m.block(a, a + e, bevel, stuff);
+            }
+        }
+    }
+}
+
+/// The part of the polygon `poly` (plan x, z) inside the box `lo`..`hi`.
+fn clip_rect(poly: &[DVec2], lo: DVec2, hi: DVec2) -> Vec<DVec2> {
+    let mut out = poly.to_vec();
+    let edges: [(usize, f64, bool); 4] = [(0, lo.x, true), (0, hi.x, false), (1, lo.y, true), (1, hi.y, false)];
+    for (axis, at, keep_above) in edges {
+        let inside = |p: DVec2| if keep_above { p[axis] >= at } else { p[axis] <= at };
+        let input = std::mem::take(&mut out);
+        for i in 0..input.len() {
+            let (a, b) = (input[i], input[(i + 1) % input.len()]);
+            let (ia, ib) = (inside(a), inside(b));
+            if ia {
+                out.push(a);
+            }
+            if ia != ib {
+                let t = (at - a[axis]) / (b[axis] - a[axis]);
+                out.push(a + (b - a) * t);
+            }
+        }
+        if out.len() < 3 {
+            return Vec::new();
+        }
+    }
+    out
+}
+
+/// A body of fill or concrete with the plan `poly` (x, z, either winding) from `y[0]` to `y[1]`,
+/// laid as upright blocks of a grid of `size`.
+pub fn fill_cells(m: &mut BuildingModel, poly: &[DVec2], y: [f64; 2], size: f64, stuff: Stuff) {
+    let (mut lo, mut hi) = (DVec2::MAX, DVec2::MIN);
+    for p in poly {
+        lo = lo.min(*p);
+        hi = hi.max(*p);
+    }
+    let n = ((hi - lo) / size).ceil().max(DVec2::ONE);
+    let e = (hi - lo) / n;
+    for i in 0..n.x as usize {
+        for j in 0..n.y as usize {
+            let a = lo + e * DVec2::new(i as f64, j as f64);
+            let mut c = clip_rect(poly, a, a + e);
+            if c.len() < 3 {
+                continue;
+            }
+            let area: f64 = (0..c.len()).map(|k| { let (p, q) = (c[k], c[(k + 1) % c.len()]); p.x * q.y - q.x * p.y }).sum();
+            if area.abs() < 1e-3 {
+                continue;
+            }
+            // counter-clockwise seen from above (x, -z)
+            if area > 0.0 {
+                c.reverse();
+            }
+            let ring = |h: f64| -> Vec<DVec3> { c.iter().map(|p| DVec3::new(p.x, h, p.y)).collect() };
+            let (r0, r1) = (ring(y[0]), ring(y[1]));
+            let mut mesh = skin(&[r0.clone(), r1.clone()], true);
+            join(&mut mesh, &lid(&r1, DVec3::Y));
+            join(&mut mesh, &lid(&r0, -DVec3::Y));
+            if !is_closed(&mesh) {
+                orient(&mut mesh);
+            }
+            m.once(mesh, stuff);
+        }
+    }
+}
+
+/// The convex hull of a mesh as a closed piece, faceted.
+fn hull_mesh(m: &PieceMesh) -> Option<PieceMesh> {
+    let pts: Vec<DVec3> = m.vertices.iter().map(|v| DVec3::from(v.pos.map(f64::from))).collect();
+    let h = crate::convex_hull::ConvexHull::build(&pts, 1e-4)?;
+    let mut out = PieceMesh::default();
+    for t in &h.tris {
+        let [a, b, c] = t.map(|i| h.points[i as usize]);
+        let n = (b - a).cross(c - a).normalize_or_zero();
+        let base = out.vertices.len() as u32;
+        for p in [a, b, c] {
+            out.vertices.push(crate::building_pieces::PieceVertex { pos: p.as_vec3().to_array(), normal: n.as_vec3().to_array(), uv: [p.x as f32, p.y as f32], edge: 0.0 });
+        }
+        out.indices.extend([base, base + 1, base + 2]);
+    }
+    Some(out)
+}
+
+/// The floors and columns inside a block of building: over the plan `a`..`b`, a slab of `thick`
+/// at each of `levels[1..]` laid in bays of about `bay`, a square column of `col` under the middle
+/// of every bay on each storey, and footings from `ground` up to `levels[0]`. What carries the
+/// floors of a masonry building whose rooms are not drawn. With `roofed` false the last slab is
+/// left to the recipe; `stuff` is what the columns and slabs are made of.
+#[allow(clippy::too_many_arguments)]
+pub fn frame(m: &mut BuildingModel, a: DVec2, b: DVec2, levels: &[f64], thick: f64, bay: f64, col: f64, ground: f64, stuff: Stuff, roofed: bool) {
+    let n = ((b - a) / bay).ceil().max(DVec2::ONE);
+    let e = (b - a) / n;
+    let at = |i: usize, j: usize| a + e * DVec2::new(i as f64 + 0.5, j as f64 + 0.5);
+    let bears = m.bears;
+    m.bears = true;
+    if levels[0] > ground + 0.01 {
+        for i in 0..n.x as usize {
+            for j in 0..n.y as usize {
+                let p = at(i, j);
+                m.block(v3(p.x - col, ground, p.y - col), v3(p.x + col, levels[0], p.y + col), 0.01, stuff);
+            }
+        }
+    }
+    let last = levels.len() - 2;
+    for (l, w) in levels.windows(2).enumerate() {
+        let slab = l < last || roofed;
+        let top = if slab { w[1] - thick } else { w[1] };
+        for i in 0..n.x as usize {
+            for j in 0..n.y as usize {
+                let p = at(i, j);
+                m.block(v3(p.x - col * 0.5, w[0], p.y - col * 0.5), v3(p.x + col * 0.5, top, p.y + col * 0.5), 0.01, stuff);
+            }
+        }
+        if slab {
+            slabs(m, a, b, [top, w[1]], e.max_element() * 1.0001, 0.006, stuff);
+        }
+    }
+    m.bears = bears;
+}
+
+/// One storey between each two of `inner` floor levels (the lowest and highest piece close the
+/// list), on the model's whole plan, and every piece given the storey its middle stands in.
+pub fn storeys(m: &mut BuildingModel, inner: &[f64]) {
+    let Some((lo, hi)) = m.bounds() else { return };
+    let mut levels = vec![lo.y];
+    levels.extend(inner.iter().copied().filter(|&l| l > lo.y && l < hi.y));
+    levels.push(hi.y);
+    // (x, -z) anticlockwise
+    let outline = vec![DVec2::new(lo.x, -hi.z), DVec2::new(hi.x, -hi.z), DVec2::new(hi.x, -lo.z), DVec2::new(lo.x, -lo.z)];
+    // a storey the recipe drew itself at that level keeps its own plan
+    let drawn = std::mem::take(&mut m.storeys);
+    for w in levels.windows(2) {
+        let own = drawn.iter().find(|s| (s.elevation - w[0]).abs() < 0.05);
+        m.storeys.push(crate::building_model::Storey {
+            outline: own.map_or_else(|| outline.clone(), |s| s.outline.clone()),
+            holes: own.map_or_else(Vec::new, |s| s.holes.clone()),
+            elevation: w[0],
+            height: w[1] - w[0],
+        });
+    }
+    let boxes = m.boxes();
+    for (p, b) in m.pieces.iter_mut().zip(&boxes) {
+        p.storey = levels[1..levels.len() - 1].iter().filter(|&&l| b.center.y >= l).count() as u16;
+    }
+}

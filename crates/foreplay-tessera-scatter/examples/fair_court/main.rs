@@ -201,6 +201,15 @@ fn main() -> Res<()> {
     ] {
         views.push(View { hall, ..v(name, eye, to, fov, 0.0, ([-1926.0, 50.0, 597.0], 520.0), 1.5) });
     }
+    // inside the Agricultural Building
+    let hall = ([f(-1194.0), h - 1.0, f(348.0)], [f(-398.0), h + f(140.0), f(842.0)]);
+    for (name, eye, to, fov) in [
+        ("rotunda", [-790.0, 12.2, 373.0], [-798.0, 58.0, 430.0], 84.0),
+        ("nave", [-1150.0, 40.0, 604.0], [-500.0, 38.0, 594.0], 62.0),
+        ("aisles", [-900.0, 41.0, 528.0], [-1060.0, 44.0, 640.0], 66.0),
+    ] {
+        views.push(View { hall, ..v(name, eye, to, fov, 0.0, ([-796.0, 60.0, 560.0], 480.0), 1.2) });
+    }
     let wanted: Vec<View> = views.into_iter().filter(|v| opt.view == "all" || opt.view.split(',').any(|w| w == v.name)).collect();
     draw(&solid, &clear, include_str!("material.wgsl"), &wanted, &opt)?;
     Ok(())
