@@ -62,6 +62,8 @@ pub enum Stuff {
     Thatch,
     /// Round wood with its bark on.
     Bark,
+    /// Living leaves; the piece's `tint` is their age from 0 to 1.
+    Leaf,
 }
 
 #[derive(Clone, Debug, PartialEq)]

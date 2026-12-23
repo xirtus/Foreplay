@@ -53,6 +53,16 @@ impl Core {
             tint: 0.0,
         }
     }
+    /// Rubble of the local sandstone laid in lime in lifts, as in the Koutoubia minaret
+    /// (Wikipedia, "Koutoubia Mosque": "constructed of rubble stone"): pieces about 1.4 m by 0.9 m.
+    pub fn rubble() -> Self {
+        Self {
+            stuff: Stuff::Sandstone,
+            length: 1.4,
+            course: 0.9,
+            tint: 0.0,
+        }
+    }
     /// Sun-dried mud brick (`adobe`) of the upper storeys and towers of a kasbah.
     pub fn mud_brick() -> Self {
         Self {
@@ -211,10 +221,21 @@ impl Layup {
             lines.push(y);
             k += 1;
         }
+        // across an opening, a course every 0.22 m (more for bigger units) and at its corners,
+        // so the units follow its curve; corners closer than 60 % of that are taken once
+        let step = 0.22 * (w.core.length / 1.05).max(1.0);
         for h in w.holes {
-            for p in h {
-                if p.y > lo.y + 0.05 && p.y < hi.y - 0.05 {
-                    lines.push(p.y.clamp(lo.y, hi.y));
+            let mut ys: Vec<f64> = h
+                .iter()
+                .map(|p| p.y)
+                .filter(|y| *y > lo.y + 0.05 && *y < hi.y - 0.05)
+                .collect();
+            ys.sort_by(f64::total_cmp);
+            let mut last = f64::MIN;
+            for y in ys {
+                if y - last >= step * 0.6 {
+                    lines.push(y);
+                    last = y;
                 }
             }
             let (b, t) = h
@@ -223,8 +244,9 @@ impl Layup {
             let mut y = b;
             while y < t {
                 lines.push(y.clamp(lo.y, hi.y));
-                y += 0.22;
+                y += step;
             }
+            lines.push(t.clamp(lo.y, hi.y));
         }
         lines.sort_by(f64::total_cmp);
         lines.dedup_by(|a, b| (*a - *b).abs() < 0.04);
@@ -356,13 +378,38 @@ impl Layup {
                     .iter()
                     .map(|h| h.iter().map(|p| *p - mid).collect())
                     .collect();
-                let id = m.shape(pierced(&local, &holes, skin.thick), skin.stuff);
-                m.place(
-                    id,
-                    w.at + w.turn * DVec3::new(mid.x, mid.y, wz),
-                    w.turn,
-                    DVec3::ONE,
-                );
+                let whole = pierced(&local, &holes, skin.thick);
+                // the triangulation of a slab with holes can leave a seam open on some
+                // curves; then the panel is set as pieces cut through the middle of each opening,
+                // each a plain outline with half an opening notched into its side
+                let parts = if closed(&whole) {
+                    vec![whole]
+                } else {
+                    notched(&local, &holes)
+                        .iter()
+                        .map(|p| prism(p, skin.thick))
+                        .collect()
+                };
+                for part in parts {
+                    let id = m.shape(part, skin.stuff);
+                    m.place(
+                        id,
+                        w.at + w.turn * DVec3::new(mid.x, mid.y, wz),
+                        w.turn,
+                        DVec3::ONE,
+                    );
+                }
+            }
+        }
+        // ----- the reveals: the plaster carried round into each opening (jambs and the soffit
+        // of the arch), in short strips through the whole depth of the wall
+        if let Some(skin) = w.skins.iter().flatten().next() {
+            m.tint = skin.tint;
+            for h in w.holes {
+                for strip in reveal(h, skin.thick) {
+                    let id = m.shape(prism(&strip, w.thick), skin.stuff);
+                    m.place(id, w.at, w.turn, DVec3::ONE);
+                }
             }
         }
         m.bears = bears;
@@ -407,8 +454,168 @@ pub fn round_doorway(outer: &[DVec2], way: &[DVec2]) -> Vec<DVec2> {
     out
 }
 
+/// The box of `outer` less `holes`, as plain outlines: cut through the middle of each hole, so
+/// each piece has at most half a hole notched into its left and right sides. Holes must not
+/// overlap in `u`.
+fn notched(outer: &[DVec2], holes: &[Vec<DVec2>]) -> Vec<Vec<DVec2>> {
+    let (mut lo, mut hi) = (DVec2::MAX, DVec2::MIN);
+    for p in outer {
+        (lo, hi) = (lo.min(*p), hi.max(*p));
+    }
+    let mut hs: Vec<(f64, Vec<DVec2>)> = holes
+        .iter()
+        .map(|h| {
+            let mut h = h.clone();
+            if signed_area(&h) < 0.0 {
+                h.reverse();
+            }
+            let (a, b) = h
+                .iter()
+                .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.x), b.max(p.x)));
+            // cut where the line crosses the outline just twice (a lobed head may have a cusp on
+            // its middle) and through no corner
+            let crossings = |c: f64| {
+                let n = h.len();
+                (0..n)
+                    .filter(|&i| (h[i].x - c) * (h[(i + 1) % n].x - c) < 0.0)
+                    .count()
+                    + h.iter().filter(|p| (p.x - c).abs() < 1e-6).count()
+            };
+            let mid = (a + b) * 0.5;
+            let c = (0..40)
+                .map(|k| {
+                    mid + (b - a) * 0.013 * (k as f64 + 0.37) * if k % 2 == 0 { 1.0 } else { -1.0 }
+                })
+                .find(|&c| crossings(c) == 2)
+                .unwrap_or(mid);
+            (c, h)
+        })
+        .collect();
+    hs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // where the hole crosses x = c, lowest and highest, and the points on one side of it in
+    // counter-clockwise order
+    let half = |h: &[DVec2], c: f64, left: bool| -> (f64, f64, Vec<DVec2>) {
+        let n = h.len();
+        let (mut ylo, mut yhi) = (f64::MAX, f64::MIN);
+        for i in 0..n {
+            let (a, b) = (h[i], h[(i + 1) % n]);
+            if (a.x - c) * (b.x - c) <= 0.0 && (a.x - b.x).abs() > 1e-12 {
+                let y = a.y + (b.y - a.y) * (c - a.x) / (b.x - a.x);
+                ylo = ylo.min(y);
+                yhi = yhi.max(y);
+            }
+        }
+        let side = |p: DVec2| if left { p.x < c - 1e-9 } else { p.x > c + 1e-9 };
+        let first = (0..n)
+            .find(|&i| side(h[i]) && !side(h[(i + n - 1) % n]))
+            .unwrap_or(0);
+        let pts = (0..n)
+            .map(|k| h[(first + k) % n])
+            .take_while(|p| side(*p))
+            .collect();
+        (ylo, yhi, pts)
+    };
+    let mut cuts = vec![lo.x];
+    cuts.extend(hs.iter().map(|h| h.0));
+    cuts.push(hi.x);
+    let mut out = Vec::new();
+    for k in 0..cuts.len() - 1 {
+        let (u0, u1) = (cuts[k], cuts[k + 1]);
+        let mut p = vec![DVec2::new(u0, lo.y), DVec2::new(u1, lo.y)];
+        if k < hs.len() {
+            // the left half of hole k notched into the right side, from its foot up
+            let (ylo, yhi, pts) = half(&hs[k].1, u1, true);
+            p.push(DVec2::new(u1, ylo));
+            p.extend(pts.iter().rev());
+            p.push(DVec2::new(u1, yhi));
+        }
+        p.push(DVec2::new(u1, hi.y));
+        p.push(DVec2::new(u0, hi.y));
+        if k > 0 {
+            // the right half of hole k - 1 into the left side, from its top down
+            let (ylo, yhi, pts) = half(&hs[k - 1].1, u0, false);
+            p.push(DVec2::new(u0, yhi));
+            p.extend(pts.iter().rev());
+            p.push(DVec2::new(u0, ylo));
+        }
+        p.dedup_by(|a, b| a.distance(*b) < 1e-6);
+        out.push(p);
+    }
+    out
+}
+
+/// Strips `t` thick lining the opening `h` inside its edge, all round but its floor (a level
+/// bottom edge), each a plain outline of at most ten steps of the edge.
+fn reveal(h: &[DVec2], t: f64) -> Vec<Vec<DVec2>> {
+    let mut h: Vec<DVec2> = h.to_vec();
+    h.dedup_by(|a, b| a.distance(*b) < 1e-6);
+    if h.len() > 1 && h[0].distance(h[h.len() - 1]) < 1e-6 {
+        h.pop();
+    }
+    let n = h.len();
+    if n < 3 {
+        return Vec::new();
+    }
+    if signed_area(&h) < 0.0 {
+        h.reverse();
+    }
+    let ymin = h.iter().map(|p| p.y).fold(f64::MAX, f64::min);
+    // start the chain after the floor edge, if there is one, else at the lowest corner
+    let floor =
+        (0..n).find(|&i| (h[i].y - ymin).abs() < 1e-6 && (h[(i + 1) % n].y - ymin).abs() < 1e-6);
+    let (first, len) = match floor {
+        Some(i) => ((i + 1) % n, n),
+        None => {
+            let i = (0..n)
+                .min_by(|&a, &b| h[a].y.total_cmp(&h[b].y))
+                .unwrap_or(0);
+            (i, n + 1)
+        }
+    };
+    let chain: Vec<DVec2> = (0..len).map(|k| h[(first + k) % n]).collect();
+    // into the opening: left of each edge of a counter-clockwise outline
+    let normal = |a: DVec2, b: DVec2| {
+        let d = (b - a).normalize_or(DVec2::X);
+        DVec2::new(-d.y, d.x)
+    };
+    let m = chain.len();
+    let inner: Vec<DVec2> = (0..m)
+        .map(|k| {
+            let before = if k > 0 {
+                Some(normal(chain[k - 1], chain[k]))
+            } else {
+                None
+            };
+            let after = if k + 1 < m {
+                Some(normal(chain[k], chain[k + 1]))
+            } else {
+                None
+            };
+            let nv = match (before, after) {
+                (Some(a), Some(b)) => {
+                    let s = (a + b).normalize_or(a);
+                    s / s.dot(a).max(0.5)
+                }
+                (Some(a), None) | (None, Some(a)) => a,
+                _ => DVec2::ZERO,
+            };
+            chain[k] + nv * t
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k + 1 < m {
+        let e = (k + 10).min(m - 1);
+        let mut p: Vec<DVec2> = chain[k..=e].to_vec();
+        p.extend(inner[k..=e].iter().rev());
+        out.push(p);
+        k = e;
+    }
+    out
+}
+
 /// The polygon `p` cut off at `y = cap` (the part below).
-fn below(p: &[DVec2], cap: f64) -> Vec<DVec2> {
+pub fn below(p: &[DVec2], cap: f64) -> Vec<DVec2> {
     let n = p.len();
     let mut out = Vec::new();
     for i in 0..n {

@@ -12,6 +12,7 @@
 )]
 
 pub mod debris;
+pub mod dunes;
 pub mod field;
 pub mod mpm;
 pub mod shore;

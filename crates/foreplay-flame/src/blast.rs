@@ -132,7 +132,8 @@ impl Blast {
             }
             d.normalize()
         };
-        let lobes = (0..18).map(|_| (up(way(&mut s)), 0.5 + 0.45 * next(&mut s), 0.6 + 0.8 * next(&mut s))).collect();
+        // a few far, fast fingers and many small, slow ones: never a ball
+        let lobes = (0..30).map(|_| (up(way(&mut s)), 0.35 + 0.95 * next(&mut s).powi(2), 0.35 + 0.95 * next(&mut s).powi(2))).collect();
         let speed = 14.0 * (radius / 3.0).sqrt();
         let brands = (0..12)
             .map(|_| {
@@ -240,11 +241,13 @@ impl Blast {
         if t < 0.10 {
             let grow = (t / 0.10).sqrt();
             // each lobe is a gulp of vapour shot outwards; it burns where it meets the air
-            for (d, far, big) in &self.lobes {
-                let from = self.at + *d * r * (0.08 + 0.34 * far * grow);
-                bursts.push(Burst { from, radius: r * 0.21 * big * (0.6 + 0.6 * grow), velocity: *d * speed * far * (1.0 - 0.5 * grow), outward: speed * 0.25, heat: 1500.0, fuel: 6.0 * self.fuel, soot: 0.3, swell: 9.0 / pace });
+            for (i, (d, far, big)) in self.lobes.iter().enumerate() {
+                let from = self.at + *d * r * (0.06 + 0.40 * far * grow);
+                // some gulps are too rich to burn at once: they are the dark folds between the bright ones
+                let (heat, soot) = if i % 2 == 0 { (600.0, 6.0) } else { (1050.0, 1.6) };
+                bursts.push(Burst { from, radius: r * 0.21 * big * (0.5 + 0.7 * grow), velocity: *d * speed * far * (1.0 - 0.5 * grow), outward: speed * 0.3, heat, fuel: 6.0 * self.fuel, soot, swell: 7.0 / pace });
             }
-            bursts.push(Burst { from: self.at, radius: r * 0.2, velocity: Vec3::ZERO, outward: speed * 0.5, heat: 1600.0, fuel: 3.0 * self.fuel, soot: 0.2, swell: 14.0 / pace });
+            bursts.push(Burst { from: self.at, radius: r * 0.16, velocity: Vec3::ZERO, outward: speed * 0.5, heat: 1300.0, fuel: 3.0 * self.fuel, soot: 0.6, swell: 12.0 / pace });
         }
         if let Some(g) = self.ground.filter(|_| self.dust > 0.0 && t < 0.45) {
             // the wave lifts dust off the ground in a ring that runs out and slows
@@ -291,7 +294,7 @@ impl Blast {
 #[cfg(feature = "gas")]
 impl From<Burst> for crate::gas::Source {
     fn from(b: Burst) -> Self {
-        Self { velocity: b.velocity, outward: b.outward, grip: 40.0, heat: b.heat, fuel: b.fuel, soot: b.soot, swell: b.swell, rate: 60.0, ragged: 0.7, rag_size: b.radius * 0.6, soft: 0.5, ..Self::ball(b.from, b.radius) }
+        Self { velocity: b.velocity, outward: b.outward, grip: 40.0, heat: b.heat, fuel: b.fuel, soot: b.soot, swell: b.swell, rate: 60.0, ragged: 1.3, rag_size: b.radius * 0.45, soft: 0.5, ..Self::ball(b.from, b.radius) }
     }
 }
 
