@@ -576,7 +576,11 @@ fn built_mesh_topology_is_a_single_manifold_annulus_with_a_throat_ring() {
         t.components,
         t.chi
     );
-    assert_eq!(t.components, 1, "the layer is one connected surface");
+    assert!(
+        t.components == 1 || t.components == 2,
+        "the layer is the annulus plus at most one closed hood shell (components {})",
+        t.components
+    );
     assert_eq!(
         t.nonmanifold_edges, 0,
         "no edge used by more than two triangles"
@@ -615,11 +619,75 @@ fn built_mesh_topology_is_a_single_manifold_annulus_with_a_throat_ring() {
             true
         );
     }
-    // Used-vertex Euler characteristic of one annulus: 0.
-    assert_eq!(
-        t.chi, 0,
-        "used-vertex Euler characteristic (genus 0, two boundaries)"
-    );
+    // ---- pass 5: the one allowed extra component is the hood shell -------
+    // `vulva-hood-shell-pass-5.md`: the hood is a small closed "pillow" leaf
+    // (two layers + rounded hem). Its root row is seated on the upper mound
+    // with a 0.05 mm gap, so it is its own component. The sheet is
+    // untouched: 2 boundary loops (560 outer, 42 throat), nonmanifold 0 and
+    // inconsistent winding 0 all hold above. Here we verify the extra
+    // component is exactly a closed 2-manifold genus-0 shell and nothing
+    // else (chi = 0 annulus + 2 sphere = 2 when it is present).
+    if t.components == 1 {
+        assert_eq!(
+            t.chi, 0,
+            "used-vertex Euler characteristic (genus 0, two boundaries)"
+        );
+    } else {
+        assert_eq!(
+            t.chi, 2,
+            "annulus chi 0 + closed genus-0 hood shell chi 2"
+        );
+        // split the triangles into edge-connected components and require the
+        // non-sheet one to be a closed genus-0 2-manifold (no boundary edge).
+        let em = edge_uses(&g.layer_tri);
+        let mut par: Vec<usize> = (0..g.layer_tri.len()).collect();
+        fn find(p: &mut Vec<usize>, x: usize) -> usize {
+            if p[x] == x { x } else { let r = find(p, p[x]); p[x] = r; r }
+        }
+        for uses in em.values() {
+            if uses.len() == 2 {
+                let a = find(&mut par, uses[0].0);
+                let b = find(&mut par, uses[1].0);
+                par[a] = b;
+            }
+        }
+        let root: Vec<usize> = (0..g.layer_tri.len()).map(|i| find(&mut par, i)).collect();
+        let mut uniq: Vec<usize> = root.clone();
+        uniq.sort();
+        uniq.dedup();
+        let mut closed_shells = 0usize;
+        for c in uniq {
+            let tris_c: Vec<usize> = (0..g.layer_tri.len()).filter(|&i| root[i] == c).collect();
+            let mut vs: HashSet<u32> = HashSet::new();
+            let mut es: HashSet<(u32, u32)> = HashSet::new();
+            let mut bnd = 0usize;
+            for &ti in &tris_c {
+                let tt = g.layer_tri[ti];
+                for k in 0..3 {
+                    vs.insert(tt[k]);
+                    let (a, b) = (tt[k], tt[(k + 1) % 3]);
+                    es.insert(if a < b { (a, b) } else { (b, a) });
+                }
+            }
+            for &(a, b) in &es {
+                if em[&(a.min(b), a.max(b))].len() == 1 { bnd += 1; }
+            }
+            if bnd == 0 {
+                closed_shells += 1;
+                let chi_c = vs.len() as i64 - es.len() as i64 + tris_c.len() as i64;
+                assert_eq!(chi_c, 2, "the closed hood shell is genus 0 (chi 2)");
+                assert!(
+                    vs.iter().all(|&v| v as usize >= NX * NY),
+                    "the hood shell is appended geometry, not the sheet"
+                );
+                eprintln!(
+                    "  hood shell component: {} tris, {} verts, euler {}, boundary 0",
+                    tris_c.len(), vs.len(), chi_c
+                );
+            }
+        }
+        assert_eq!(closed_shells, 1, "exactly one closed hood shell component");
+    }
     // Known cleanliness defects, reported but not silently accepted as green:
     // they are separate pending gates below.
     eprintln!(
@@ -1790,6 +1858,125 @@ fn built_mesh_clitoral_hood_has_an_overhang() {
         m.back_mm2 >= 1.0,
         "no absolute back-facing underside patch: {:.2} mm2 < 1 mm2 (vr14 back fraction 33.1 %)",
         m.back_mm2
+    );
+}
+
+/// Triangles of the closed hood-shell component (pass 5): the one
+/// edge-connected component with no boundary edge.
+fn hood_shell_triangles(g: &Built) -> Vec<usize> {
+    let em = edge_uses(&g.layer_tri);
+    let mut par: Vec<usize> = (0..g.layer_tri.len()).collect();
+    fn find(p: &mut Vec<usize>, x: usize) -> usize {
+        if p[x] == x { x } else { let r = find(p, p[x]); p[x] = r; r }
+    }
+    for uses in em.values() {
+        if uses.len() == 2 {
+            let a = find(&mut par, uses[0].0);
+            let b = find(&mut par, uses[1].0);
+            par[a] = b;
+        }
+    }
+    let root: Vec<usize> = (0..g.layer_tri.len()).map(|i| find(&mut par, i)).collect();
+    let mut uniq: Vec<usize> = root.clone();
+    uniq.sort();
+    uniq.dedup();
+    for c in uniq {
+        let tris_c: Vec<usize> = (0..g.layer_tri.len()).filter(|&i| root[i] == c).collect();
+        let mut es: HashSet<(u32, u32)> = HashSet::new();
+        let mut vs: HashSet<u32> = HashSet::new();
+        for &ti in &tris_c {
+            let tt = g.layer_tri[ti];
+            for k in 0..3 {
+                vs.insert(tt[k]);
+                let (a, b) = (tt[k], tt[(k + 1) % 3]);
+                es.insert(if a < b { (a, b) } else { (b, a) });
+            }
+        }
+        let bnd = es.iter().filter(|&&(a, b)| em[&(a, b)].len() == 1).count();
+        if bnd == 0 && vs.iter().all(|&v| v as usize >= NX * NY) && tris_c.len() > 100 {
+            return tris_c;
+        }
+    }
+    Vec::new()
+}
+
+/// Pass 5: the separate clitoral hood shell must be a SMALL closed leaf that
+/// actually drapes over the glans (hem below the glans anchor) and carries a
+/// genuine back-facing underside. These are geometric checks on the built
+/// mesh, independent of the sheet's own overhang gate.
+#[test]
+fn built_mesh_hood_shell_is_a_thin_draped_leaf_with_a_real_underside() {
+    let g = baseline();
+    let tris = hood_shell_triangles(g);
+    assert!(!tris.is_empty(), "no closed hood-shell component");
+    let (mut x0, mut x1, mut y0, mut y1, mut z0, mut z1) =
+        (f32::MAX, f32::MIN, f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+    let mut back_mm2 = 0.0f64;
+    let mut back_n = 0usize;
+    let mut front_mm2 = 0.0f64;
+    for &ti in &tris {
+        let t = g.layer_tri[ti];
+        let a = g.layer_pos[t[0] as usize];
+        let b = g.layer_pos[t[1] as usize];
+        let c = g.layer_pos[t[2] as usize];
+        for q in [a, b, c] {
+            x0 = x0.min(q[0]); x1 = x1.max(q[0]);
+            y0 = y0.min(q[1]); y1 = y1.max(q[1]);
+            z0 = z0.min(q[2]); z1 = z1.max(q[2]);
+        }
+        let n = [
+            (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]),
+            (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+            (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
+        ];
+        let area_xy = 0.5 * n[2].abs() as f64;
+        if n[2] < 0.0 {
+            back_mm2 += area_xy * 1e6;
+            back_n += 1;
+        } else {
+            front_mm2 += area_xy * 1e6;
+        }
+    }
+    // Nearest grid vertex to any shell vertex: the root row is seated on the
+    // mound (within a fraction of a millimetre).
+    let mut seat = f32::MAX;
+    for &ti in &tris {
+        for &v in g.layer_tri[ti].iter() {
+            let p = g.layer_pos[v as usize];
+            for j in (0..(NX * NY)).step_by(7) {
+                let q = g.layer_pos[j];
+                let d = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2))
+                    .sqrt();
+                seat = seat.min(d);
+            }
+        }
+    }
+    let yc = g.y_pubis - 0.0007 * g.h;
+    eprintln!(
+        "hood shell: {} tris, bbox x {:.2}..{:.2} y {:.2}..{:.2} z {:.2}..{:.2} mm (glans anchor y {:.3} mm); back-facing {:.2} mm2 ({} tris), front-facing {:.2} mm2; nearest sheet vertex {:.3} mm",
+        tris.len(),
+        x0 * 1000.0, x1 * 1000.0, y0 * 1000.0, y1 * 1000.0, z0 * 1000.0, z1 * 1000.0,
+        yc * 1000.0, back_mm2, back_n, front_mm2, seat * 1000.0
+    );
+    assert!(
+        (x1 - x0) <= 0.007 * g.h,
+        "hood shell is wider than the clit window ({} mm)",
+        (x1 - x0) * 1000.0
+    );
+    assert!(y0 <= yc, "hood hem does not reach the glans anchor y");
+    assert!(
+        back_mm2 >= 1.0,
+        "hood shell has no genuine back-facing underside ({:.2} mm2)",
+        back_mm2
+    );
+    assert!(
+        front_mm2 >= back_mm2,
+        "hood shell should be a draped leaf, not a closed capsule"
+    );
+    assert!(
+        seat <= 0.0005,
+        "hood root is not seated on the mound (nearest grid vertex {:.3} mm)",
+        seat * 1000.0
     );
 }
 
