@@ -158,3 +158,23 @@ impl Grid3<'_> {
 
 #[cfg(test)]
 mod tests;
+
+/// A number that changes with the code that cooks a rock. A game that keeps a cooked result in a
+/// file names the file after it, so that a newer cook replaces it by itself.
+#[must_use]
+pub fn cook_id() -> u64 {
+    let code: &[&[u8]] = &[
+        include_bytes!("face.rs"),
+        include_bytes!("grid.rs"),
+        include_bytes!("lib.rs"),
+        include_bytes!("mesh.rs"),
+        include_bytes!("noise.rs"),
+        include_bytes!("seat.rs"),
+        include_bytes!("stone.rs"),
+    ];
+    code.iter()
+        .flat_map(|f| f.iter())
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+        })
+}
