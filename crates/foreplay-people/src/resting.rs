@@ -59,7 +59,7 @@ impl RestingFace {
             frontalis_outer: pair(0.04, 0.20, 0.10),
             corrugator: pair(0.0, 0.04, 0.02),
             // Awake; one lid always hangs a touch lower.
-            levator_palpebrae: pair(0.06, 0.16, 0.05),
+            levator_palpebrae: pair(0.02, 0.09, 0.04),
             blink: pair(0.0, 0.02, 0.03),
             ..FaceMuscles::default()
         };
