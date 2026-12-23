@@ -35,7 +35,7 @@ pub struct Style {
     pub edge: f32,
 }
 
-fn curve(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Vec<Vec2> {
+pub(crate) fn curve(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Vec<Vec2> {
     (0..12)
         .map(|i| {
             let t = i as f32 / 12.0;
@@ -105,12 +105,25 @@ impl Measures {
         self.round(along.truncate(), |p| (*p - at).dot(along).abs() < 0.012 && p.distance(at) < 0.11)
     }
 
+    /// Round the left leg at height `y`, below the crotch.
+    #[must_use]
+    pub fn leg(&self, y: f32) -> f32 {
+        self.round(Vec2::Y, |p| (p.y - y).abs() < 0.012 && p.x > 0.0)
+    }
+
+    /// Middle of the left leg at height `y`, from the crotch down.
+    #[must_use]
+    pub fn shank(&self, y: f32) -> f32 {
+        let (lo, hi) = self.skin.iter().filter(|p| (p.y - y).abs() < 0.012 && p.x > 0.0).fold((1.0f32, 0.0f32), |a, p| (a.0.min(p.x), a.1.max(p.x)));
+        (lo + hi) * 0.5
+    }
+
     /// Top of the shoulder line, `x` out from the middle.
-    fn top(&self, x: f32) -> f32 {
+    pub(crate) fn top(&self, x: f32) -> f32 {
         self.skin.iter().filter(|p| (p.x - x).abs() < 0.010 && p.y < self.neck).map(|p| p.y).fold(self.joints[0].y - 0.1, f32::max)
     }
 
-    fn middle(&self, p: Vec2) -> f32 {
+    pub(crate) fn middle(&self, p: Vec2) -> f32 {
         let (mut sum, mut all) = (0.0, 1e-9);
         for (q, z) in &self.middle {
             let w = (-p.distance_squared(*q) / (0.05 * 0.05)).exp();
@@ -127,7 +140,7 @@ impl Measures {
 
 /// Turns the left half, from the middle of the top round to the middle of the
 /// bottom, into a whole piece.
-fn whole(left: &[(bool, Vec<Vec2>)]) -> Panel {
+pub(crate) fn whole(left: &[(bool, Vec<Vec2>)]) -> Panel {
     let mut p = Panel::default();
     for (open, points) in left {
         p.go(*open, points);

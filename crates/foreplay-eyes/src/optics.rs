@@ -162,9 +162,9 @@ impl Eye {
     /// Iris surface height (mm, eye-local z) at a point's radius/angle.
     fn iris_z(&self, r: f32, th: f32) -> (f32, f32) {
         let a = &self.anatomy;
-        let rho = a.iris_rho(r);
+        let rho = a.iris_rho(r, th);
         let s = self.iris.sample(rho, th);
-        (a.iris_base_z(r) + s.height, rho)
+        (a.iris_base_z(r, th) + s.height, rho)
     }
 
     /// Iris normal from the relief (finite differences in mm).
@@ -194,10 +194,10 @@ impl Eye {
                 return Vec3::new(0.012, 0.009, 0.008) * env.irradiance(q, Vec3::Z) * 2.0;
             }
             // The pupil margin is never a perfect circle.
-            let pr = a.pupil_radius * (1.0 + 0.02 * (5.0 * th + 1.3).sin() + 0.012 * (11.0 * th + 0.4).sin());
+            let pr = a.pupil_edge(th) * (1.0 + 0.02 * (5.0 * th + 1.3).sin() + 0.012 * (11.0 * th + 0.4).sin());
             let (zs, _) = if r < pr {
                 // The pupil is an opening in a thin sheet, not a well.
-                (self.iris_z(a.pupil_radius, th).0 - 0.03, 0.0)
+                (self.iris_z(a.pupil_edge(th), th).0 - 0.03, 0.0)
             } else {
                 self.iris_z(r, th)
             };
@@ -208,7 +208,7 @@ impl Eye {
                 let h = prev.lerp(q, t);
                 let r = h.x.hypot(h.y);
                 let th = h.y.atan2(h.x);
-                let pr = a.pupil_radius * (1.0 + 0.02 * (5.0 * th + 1.3).sin() + 0.012 * (11.0 * th + 0.4).sin());
+                let pr = a.pupil_edge(th) * (1.0 + 0.02 * (5.0 * th + 1.3).sin() + 0.012 * (11.0 * th + 0.4).sin());
                 if r < pr {
                     // The pupil: light into the eye rarely comes back out.
                     return Vec3::new(0.006, 0.0035, 0.003) * env.irradiance(h, Vec3::Z);
@@ -231,7 +231,7 @@ impl Eye {
         lights: &[EyeLight],
     ) -> Vec3 {
         let a = &self.anatomy;
-        let s = self.iris.sample(a.iris_rho(r), th);
+        let s = self.iris.sample(a.iris_rho(r, th), th);
         // Lighting uses a softened relief normal: the full fibre normals
         // alias into glitter once the iris is only tens of pixels wide.
         let n = Vec3::Z.lerp(self.iris_normal(r, th), 0.35).normalize();
