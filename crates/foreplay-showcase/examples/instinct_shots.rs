@@ -2,6 +2,7 @@
 //! code as in the game. Drawn on the CPU.
 //!
 //!   cargo run --release -p foreplay-showcase --example instinct_shots -- OUT_DIR group [WIDTH]
+//!   cargo run --release -p foreplay-showcase --example instinct_shots -- OUT_DIR cuts|sword [WIDTH] [near]
 //!   cargo run --release -p foreplay-showcase --example instinct_shots -- OUT_DIR run|jump [WIDTH] [FRAMES] [FPS]
 use bevy_math::{Mat4, Vec2, Vec3};
 use foreplay_gameplay::{AnimState, AvatarMode, Surface, WaterSample, WorldQuery};
@@ -132,6 +133,35 @@ fn fighter(name: &str, moves: &Arc<Database>, held: Held, arms: Arms, blow: Blow
     draws
 }
 
+/// `name` at `when` seconds into the last of `chain`, whose cuts flow into each
+/// other.
+fn chained(name: &str, moves: &Arc<Database>, held: Held, arms: Arms, chain: &[(Blow, f32)], when: f32) -> (Vec<DynDraw>, Vec3) {
+    let mut hero = Runner::new(name, moves).hero;
+    hero.set_held(held);
+    let (mut pos, mut alive, mut draws) = (Vec3::ZERO, 0.0, vec![]);
+    let mut play: Option<Arc<Move>> = None;
+    for (i, (blow, height)) in chain.iter().enumerate() {
+        let to = Target::at(reach(*blow, arms) + 0.3, *height);
+        let next = Arc::new(match &play {
+            Some(m) => Move::after(m, m.through, *blow, to, 0.0, None),
+            None => Move::new(*blow, arms, to, true, None),
+        });
+        let until = if i + 1 == chain.len() { when } else { next.through };
+        let mut t = 0.0;
+        while t < until {
+            t = (t + DT).min(until);
+            alive += DT;
+            let cue = Cue { play: next.clone(), time: t, pos, yaw: 0.0, serial: i as u32 + 1, alive, guard: false };
+            hero.set_fight(Some(&cue));
+            let a = AnimState { pos: pos + next.place(t), grounded: true, action: -1.0, mode_time: alive, ..Default::default() };
+            draws = hero.pose(&a, &Floor, alive);
+        }
+        pos += next.place(until);
+        play = Some(next);
+    }
+    (draws, pos)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let dir = std::path::PathBuf::from(args.get(1).cloned().unwrap_or("/tmp/instinct".into()));
@@ -160,6 +190,39 @@ fn main() {
         stand(&fighter("Alma", &moves, Held::Great, Arms::Great, Blow::Cut { angle: 180.0 }, 1.2, 0.0), 1.45, -0.2, Vec3::ZERO);
         let view = View { eye: Vec3::new(-8.7, 1.5, 0.8), target: Vec3::new(0.0, 0.86, 0.3), fov_y: 0.455 };
         all.save(&view, w, w * 9 / 16, dir.join("group.ppm"));
+        return;
+    }
+
+    if what == "cuts" || what == "sword" {
+        // Two rows: a chain of three cuts, and the jump.
+        let (held, arms) = if what == "cuts" { (Held::Great, Arms::Great) } else { (Held::Machete, Arms::Blade) };
+        let w = num(3, 2000);
+        let cut = |angle| (Blow::Cut { angle }, 1.25);
+        let chain = [cut(-35.0), cut(180.0), (Blow::Spin { left: false }, 1.2)];
+        let leap = [(Blow::Leap, 1.3)];
+        let of = |blow| Move::new(blow, arms, Target::at(reach(blow, arms), 1.2), true, None);
+        let (c, s, l) = (of(chain[0].0), of(chain[2].0), of(Blow::Leap));
+        let rows: [Vec<(&[(Blow, f32)], f32)>; 2] = [
+            vec![(&chain[..1], 0.5 * c.hit), (&chain[..1], c.hit), (&chain[..1], c.through), (&chain[..2], 0.5 * c.hit), (&chain[..2], c.hit), (&chain[..2], c.through)],
+            vec![(&chain, 0.45 * s.hit), (&chain, 0.7 * s.hit), (&chain, s.hit), (&leap, 0.35 * l.hit), (&leap, 0.72 * l.hit), (&leap, l.hit)],
+        ];
+        for (i, row) in rows.iter().enumerate() {
+            let mut all = Picture::default();
+            for (k, (chain, when)) in row.iter().enumerate() {
+                let name = if k < 3 { "Alma" } else { PLAYER };
+                let (draws, pos) = chained(name, &moves, held, arms, chain, *when);
+                all.add(&draws, Mat4::from_translation(Vec3::Z * (k as f32 - 2.5) * 2.0 - pos));
+            }
+            let view = View { eye: Vec3::new(-16.0, 2.4, 3.0), target: Vec3::new(0.0, 1.05, 0.0), fov_y: 0.17 };
+            all.save(&view, w, w * 7 / 32, dir.join(format!("{what}{i}.ppm")));
+            // Arms and hands, close.
+            for k in 0..args.get(4).map_or(0, |_| 6) {
+                let z = (k as f32 - 2.5) * 2.0;
+                let y = if i == 1 && k == 4 { 1.75 } else { 1.25 };
+                let view = View { eye: Vec3::new(-3.2, y + 0.35, z + 1.9), target: Vec3::new(0.0, y, z + 0.1), fov_y: 0.36 };
+                all.save(&view, 640, 640, dir.join(format!("{what}-near{}.ppm", i * 6 + k)));
+            }
+        }
         return;
     }
 

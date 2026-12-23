@@ -7,9 +7,11 @@ license = "MPL-2.0"
 description = "One tropical island for every game: mountains, a valley city of many districts, farms, forest and beaches, with highways, streets, dirt roads and bike trails"
 
 [dependencies]
-bevy_math = { workspace = true }
+bevy_math = { workspace = true, features = ["serialize"] }
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-terrain = { path = "../foreplay-terrain" }
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 image = { workspace = true }

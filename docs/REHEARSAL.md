@@ -68,6 +68,10 @@ learned from and says on its first line whether it may be published.
 
 ## Four-legged animals
 
+`cargo run --release -p foreplay-rehearsal -- FOLDER OUT --swings` measures how weapons are swung: speed of
+tip and hand, wind-up, turn of hips and chest, steps, elbow and the time to the next blow, for each kind of
+weapon it finds in the file names, with our own cuts below. `EACH_SWING=1` lists every single blow.
+
 `cargo run --release -p foreplay-rehearsal -- FOLDER --animals` reads every four-legged move in the folder and
 prints how the animal goes, in the terms of `foreplay-fauna`'s `Gait`: when each foot lands, how long it stands, how
 high it lifts, and how body, back, neck and head ride. Then it learns one small rule: how much of a leg's lean and

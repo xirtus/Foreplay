@@ -359,6 +359,8 @@ pub struct Wreck {
     bit: (f32, f32),
     world: r3d::PhysicsWorld,
     limbs: Vec<(Limb, r3d::RigidBodyHandle)>,
+    /// Limbs that push loose pieces about and leave what stands to others.
+    gentle: Vec<bool>,
     /// Solid things that are not part of the building: middle and half size.
     blocks: Vec<(Vec3, Vec3)>,
     grid: Grid,
@@ -516,6 +518,7 @@ impl Wreck {
             blocks: Vec::new(),
             grid: Grid::default(),
             limbs: Vec::new(),
+            gentle: Vec::new(),
             settled_by: Vec::new(),
             gravity_load: Vec::new(),
             contact: vec![Vec3::ZERO; n],
@@ -1207,7 +1210,59 @@ impl Wreck {
         let shape = r3d::ColliderBuilder::capsule_from_endpoints(l.a - mid, l.b - mid, l.radius).friction(0.6);
         self.world.insert_collider(shape, Some(handle));
         self.limbs.push((l, handle));
+        self.gentle.push(false);
         self.limbs.len() - 1
+    }
+
+    /// A limb that only loose pieces feel, for something whose blows on standing parts are worked
+    /// out elsewhere and given to [`Self::knock`], such as a car.
+    pub fn add_mover(&mut self, l: Limb) -> usize {
+        let n = self.add_limb(l);
+        self.gentle[n] = true;
+        n
+    }
+
+    /// Weight of a part, kg.
+    #[must_use]
+    pub fn weight(&self, part: u32) -> f32 {
+        self.mass[part as usize]
+    }
+
+    /// The sideways force that tears a standing part from its neighbours, newtons.
+    #[must_use]
+    pub fn strength(&self, part: u32) -> f32 {
+        self.links_of(part).filter(|&k| !self.joint_dead[k as usize]).map(|k| self.joints[k as usize].shear).sum()
+    }
+
+    /// Breaks standing parts out of the building and sends them off at a speed.
+    pub fn knock(&mut self, hit: &[(u32, Vec3)]) {
+        let mut cut = false;
+        for &(i, _) in hit {
+            if !self.stands(i) {
+                continue;
+            }
+            if self.node[i as usize] == NONE {
+                self.tear(i);
+            } else {
+                let links: Vec<u32> = self.links_of(i).filter(|&k| self.joint_spring[k as usize] != NONE).collect();
+                links.into_iter().for_each(|k| self.kill_joint(k));
+                cut = true;
+            }
+        }
+        if cut {
+            self.split(0);
+        }
+        self.quiet = 0;
+        for &(i, speed) in hit {
+            if let Some(Some(b)) = self.bodies.get_mut(self.body_of[i as usize] as usize)
+                && b.parts.first() == Some(&i)
+            {
+                match &mut b.chip {
+                    Some(c) => c.v = speed,
+                    None => self.world.bodies[b.handle].set_linvel(speed, true),
+                }
+            }
+        }
     }
 
     /// Where the limb goes by the end of the next step. Its length and thickness stay.
@@ -1259,6 +1314,9 @@ impl Wreck {
             let (lo, hi) = (l.a.min(l.b) - Vec3::splat(l.radius), l.a.max(l.b) + Vec3::splat(l.radius));
             if velocity.length_squared() > 1.0e-4 {
                 self.stir(lo - Vec3::splat(1.0), hi + Vec3::splat(1.0));
+            }
+            if self.gentle[n] {
+                continue;
             }
             for i in 0..self.rest.len() {
                 if self.body_of[i] != 0 || self.gone[i] {
