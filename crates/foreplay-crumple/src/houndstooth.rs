@@ -348,7 +348,7 @@ fn net_wheel(half: f32) -> (Mesh, Mesh) {
     (m, nuts)
 }
 
-fn wheels(b: &mut Bench) {
+pub(crate) fn wheels(b: &mut Bench) {
     let (net, nuts) = net_wheel(0.089);
     b.stage = 10;
     for (axle, x, track) in [("front", FORM.axle, 1.412f32), ("rear", FORM.rear, 1.434)] {

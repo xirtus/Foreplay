@@ -2402,6 +2402,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "ttf-parser",
  "wgpu",
 ]
 
@@ -2558,6 +2559,7 @@ dependencies = [
  "foreplay-persona",
  "foreplay-physics",
  "foreplay-quarry",
+ "foreplay-rail",
  "foreplay-render",
  "foreplay-rpg",
  "foreplay-skate",

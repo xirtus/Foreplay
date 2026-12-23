@@ -230,6 +230,8 @@ pub struct Layout {
     pub shelves: Vec<crate::ledge::Shelf>,
     /// The skate park in the meadow (`skatepark.rs`).
     pub skatepark: Option<std::sync::Arc<crate::skatepark::Ground>>,
+    /// The line round the coast (`railway.rs`); only Trail Island has one.
+    pub railway: Option<std::sync::Arc<crate::railway::Railway>>,
 }
 
 /// A shallow river crossing: one reach where the bed rises to a gravel bar
@@ -531,6 +533,7 @@ impl Layout {
             trails: Vec::new(),
             shelves: Vec::new(),
             skatepark: None,
+            railway: None,
         };
         lay.carve_lake_falls_river();
         lay.build_town();

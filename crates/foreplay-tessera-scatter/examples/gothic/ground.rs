@@ -28,6 +28,7 @@ pub mod mat {
     pub const PANE: u32 = 40;
     pub const IRON: u32 = 41;
     pub const VERDIGRIS: u32 = 42;
+    pub const IVY: u32 = 43;
 }
 
 fn v2(x: f64, y: f64) -> DVec2 {

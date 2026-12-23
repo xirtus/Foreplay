@@ -85,7 +85,12 @@ pub(crate) fn scheme(b: &Building) -> dress::Scheme {
         cabinet: [[0.46, 0.49, 0.40], [0.70, 0.66, 0.55]][i % 2],
         oak: [[0.36, 0.185, 0.080], [0.42, 0.235, 0.105]][i % 2],
         cladding: Cladding::Siding,
-        clay: [masonry::RED, masonry::PLUM][i % 2],
+        clay: if b.usage == Usage::Shop {
+            [masonry::RED, masonry::BUFF, masonry::PLUM][i % 3].even(0.55)
+        } else {
+            [masonry::RED, masonry::PLUM][i % 2]
+        },
+        trade: crate::mainstreet::trade(b),
     }
 }
 
@@ -429,7 +434,7 @@ pub(crate) fn hood(p: &mut Pen, x: [f32; 2], z: f32, sch: &dress::Scheme) {
 }
 
 /// Side of a scrolled bracket under a ledge at `z`: `out` deep at the top, `tall` high.
-fn corbel(y: f32, z: f32, out: f32, tall: f32) -> Vec<P> {
+pub(crate) fn corbel(y: f32, z: f32, out: f32, tall: f32) -> Vec<P> {
     let mut v = vec![[y + 0.004, z], [y - out, z], [y - out, z - tall * 0.16]];
     for k in 0..=12 {
         let t = k as f32 / 12.0;

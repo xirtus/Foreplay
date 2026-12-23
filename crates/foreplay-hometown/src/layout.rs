@@ -593,11 +593,22 @@ fn doors(u: Usage, st: &Storey, walls: &mut [Wall]) {
     }
 }
 
-/// Rooms that no door leads to.
+/// Rooms that no door leads to, from the first room or from a door of their own to the street.
 #[must_use]
 pub fn unreachable(st: &Storey) -> Vec<Id> {
     let Some(first) = st.rooms.first() else { return Vec::new() };
     let mut seen = vec![first.id];
+    for w in st.walls.iter().filter(|w| {
+        w.is_exterior()
+            && w.openings
+                .iter()
+                .any(|o| o.style == OpeningStyle::ExteriorDoor)
+    }) {
+        let id = w.sides[usize::from(!w.sides[0].is_some())];
+        if !seen.contains(&id) {
+            seen.push(id);
+        }
+    }
     let mut i = 0;
     while i < seen.len() {
         for w in st.walls.iter().filter(|w| w.openings.iter().any(|o| !o.style.is_window())) {
