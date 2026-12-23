@@ -6,6 +6,7 @@ use foreplay_metro::solid::{closed, standing};
 use foreplay_metro::station::{StationSpec, station, station_whole};
 use foreplay_metro::tunnel::tunnel_whole;
 use foreplay_metro::works::{Finish, Works};
+use foreplay_polyamour::demolish::demolishable;
 use std::collections::HashMap;
 
 /// Kinds of finish whose shapes are open, with how many shapes and pieces.
@@ -51,6 +52,7 @@ fn a_whole_house_is_made_of_closed_solids_that_stand() {
         assert!(full.model.pieces.len() < 60_000 && bears < 20_000);
         assert!(adrift.is_empty());
         assert!(open_ones(&full).is_empty());
+        demolishable(&full.model).unwrap();
     }
 }
 
@@ -71,6 +73,7 @@ fn station_and_tunnel_come_apart_too() {
         println!("{name}: {} pieces, {bears} bear, longest {long:.2} m, open {:?}\n  {count:?}", full.model.pieces.len(), open_ones(&full));
         assert!(adrift.is_empty() && bears > 100 && bears < 20_000);
         assert!(open_ones(&full).is_empty());
+        demolishable(&full.model).unwrap();
         assert!(long < 4.95);
         // the roof must stand on the columns, not hang in the air
         let roof = boxes.iter().filter(|b| b.center.y > 4.0 && b.half.x * b.half.z > 0.8);
