@@ -387,10 +387,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn forty_cars_find_places_apart_from_each_other_round_the_island() {
+    fn every_car_finds_a_place_apart_from_the_others_round_the_island() {
         let lay = crate::play::world::test_layout();
         let world = crate::play::world::IslandWorld::new(lay);
-        let which: Vec<usize> = (0..40).collect();
+        let which: Vec<usize> = (0..CARS.len()).collect();
         let s = spots(lay, &world, &[], &which);
         assert_eq!(s.iter().map(|s| s.car).collect::<Vec<_>>(), which);
         for (i, a) in s.iter().enumerate() {
