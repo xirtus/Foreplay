@@ -1141,6 +1141,7 @@ const SKY_V3: &[(&str, f32)] = &[
     ("nose_tip_ball", -0.2),
     ("nose_tip_up", 0.15),
     ("nose_wing", -0.3),
+    ("nose_base", -0.4),
     ("lip_fullness", -0.4),
 ];
 
