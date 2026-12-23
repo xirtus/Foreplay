@@ -30,7 +30,7 @@ use super::{
     jump::place_jumps,
     paths::wear_paths,
     smoothstep,
-    wear::{WearAt, wear},
+    wear::{WearAt, from_wheel, wear},
 };
 use crate::{
     HeightField, MaskField, Result, TerrainError,
@@ -158,6 +158,25 @@ pub struct FormedRoute {
     pub crossings: Vec<WaterCrossing>,
     pub jumps: Vec<PlacedJump>,
     pub rough: f32,
+}
+
+impl FormedRoute {
+    /// Distance from the middle of the nearer wheel rut, outward positive (m), so that tyre
+    /// prints can lie in the rut that was carved. `None` for a kept road and for a trail.
+    #[must_use]
+    pub fn from_wheel(&self, along_m: f32, lateral_m: f32) -> Option<f32> {
+        (self.rough > 0.0 && self.spec.bmx.is_none()).then(|| {
+            from_wheel(&WearAt {
+                along_m,
+                lateral_m,
+                half_width_m: self.spec.half_width_m,
+                grade: 0.0,
+                rough: self.rough,
+                seed: fold_seed_u64(self.spec.seed),
+                cell_m: 0.0,
+            })
+        })
+    }
 }
 
 /// Land formed together with its routes.

@@ -2,7 +2,7 @@
   "id": "persona-people",
   "name": "Persona people (realistic crowds and heroes)",
   "category": "character",
-  "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, a natural resting face of their own that blinks, looks around and breathes (Person::live_face), random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 31 named adult builds from bony to very heavy with muscle definition, average bodies that measure what real adults of that height and weight do (ANSUR II), estrogen, testosterone, age, fitness and weight sliders, muscle and flesh, single muscles, tone, fat pads and bones, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, face animation from phones (ARKit names) and MetaHuman curve names, faces that follow estrogen, testosterone, age, body fat and muscle, painted everyday clothes, and loose ones that swing and fold (LooseGarment: T-shirt, baggy trousers, shoes). Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py, including fine body details (thigh gap, buttock cleft and fold, armpit, waist pinch, breast spacing and roundness, navel) and the model's stance. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. MuscleRig makes the muscles shorten, thicken and tense in any pose, works out each one's effort from body weight and what the hands carry, and bulges the skin. body_wrap::wrap lays a fitted body onto a model's skin (your own, CC0 or permitted models) and saves the surface as a .fpwrap beside the preset, so the preset rebuilds that body itself. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
+  "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, a natural resting face of their own that blinks, looks around and breathes (Person::live_face), random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 31 named adult builds from bony to very heavy with muscle definition, average bodies that measure what real adults of that height and weight do (ANSUR II), estrogen, testosterone, age, fitness and weight sliders, muscle and flesh, single muscles, tone, fat pads and bones, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, face animation from phones (ARKit names) and MetaHuman curve names, faces that follow estrogen, testosterone, age, body fat and muscle, painted everyday clothes, and loose ones that swing and fold (LooseGarment: T-shirt, baggy trousers, shoes). Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py, including fine body details (thigh gap, buttock cleft and fold, armpit, waist pinch, breast spacing and roundness, navel) and the model's stance. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. MuscleRig makes the muscles shorten, thicken and tense in any pose, works out each one's effort from body weight and what the hands carry, and bulges the skin. Jiggle makes fat, breasts and slack muscle lag, swing, settle and breathe on every body, by each person's own fat. body_wrap::wrap lays a fitted body onto a model's skin (your own, CC0 or permitted models) and saves the surface as a .fpwrap beside the preset, so the preset rebuilds that body itself. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
   "status": "experimental",
   "crate": "foreplay-people",
   "paths": [
@@ -36,7 +36,7 @@
     "FaceControls", "FaceBuild", "FaceTissue", "face_curves::muscles", "portrait::Scene",
     "BodyShape", "BodyArea", "BODY_TYPES", "body_type",
     "body_fit::fit", "BodyPreset", "body_wrap::wrap",
-    "BodyScan", "InnerRig", "MuscleRig"
+    "BodyScan", "InnerRig", "MuscleRig", "Jiggle"
   ],
   "used_by": [
     "foreplay-showcase"
@@ -57,7 +57,8 @@
     "docs/people/gnm.md",
     "docs/people/inner-body.md",
     "docs/people/face-controls.md",
-    "docs/people/body-fit.md"
+    "docs/people/body-fit.md",
+    "docs/people/jiggle.md"
   ],
   "repo": "https://github.com/xirtus/genny",
   "notes": "Proof sheet: cargo run --release -p foreplay-people --example people_showcase -- OUT 10 7. Build a person ~120 ms (do it at load), pose+skin 0.13 ms, render mesh 0.25 ms. Gaps: flat eyes on the scan mesh, painted hair/clothes, expressions without a FaceTissue mix learned shapes. Standalone GPL-3 copy with the tissue solver: github.com/xirtus/genny."
