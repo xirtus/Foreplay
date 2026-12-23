@@ -11,6 +11,7 @@ foreplay-ir = { path = "../foreplay-ir" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-anatomy = { path = "../foreplay-anatomy" }
 foreplay-persona = { path = "../foreplay-persona" }
+foreplay-people = { path = "../foreplay-people" }
 foreplay-platform = { path = "../foreplay-platform" }
 bevy_math = { workspace = true }
 wgpu = { workspace = true }
@@ -25,7 +26,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-foreplay-people = { path = "../foreplay-people" }
 # `counters` turns on wgpu-hal's live resource counters. The `tessera_work_item_cap`
 # example reads `device.get_internal_counters()` around steady-state `render()` frames
 # to measure that no GPU resources are allocated per frame.

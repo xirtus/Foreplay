@@ -453,7 +453,7 @@ pub fn with_pelvic_system(
             st,
             (0.0065 * h, 0.0060 * h),
             (0.0095 * h, 0.0090 * h),
-            6,
+            7,
             8,
             &|k, _j| if k < 5 { gb + k as u32 } else { gb + 5 },
             false,
@@ -601,4 +601,219 @@ pub fn with_pelvic_system(
     };
     let _ = (total, ms, MuscleGroup::default());
     Ok((out, summary))
+}
+
+// ---------------------------------------------------------------------------
+// Male shaft control driver: one pose control -> progressive distributed bend
+// ---------------------------------------------------------------------------
+
+/// Maximum total bend of the distal shaft at `control = ±1` (radians).
+/// Roughly 57 degrees; the driver is a geometric control pose on solved cage
+/// positions, not a simulated erection and not a shape-key stack.
+pub const SHAFT_MAX_BEND_RADIANS: f32 = 1.0;
+
+/// Rest-space chain data for the male shaft control (the five
+/// `pelvic_shaft_01..05` groups plus `pelvic_glans`). Built once from the
+/// appended asset; applied to cage/skin positions after the solver has run.
+#[derive(Clone, Debug)]
+pub struct ShaftControl {
+    /// Root pivot (centre of the first ring); stays fixed under `bend`.
+    pub pivot: [f32; 3],
+    /// Unit rest axis root -> glans.
+    pub axis: [f32; 3],
+    /// Rest length root ring -> distal ring (metres).
+    pub length: f32,
+    /// Rotation axis for the bend (perpendicular to `axis`).
+    pub bend_axis: [f32; 3],
+    /// (cage vertex id, normalised distance along the shaft 0..1)
+    pub vertices: Vec<(u32, f32)>,
+}
+
+fn centroid(asset: &AnatomyAsset, tet_range: impl Iterator<Item = usize>) -> [f32; 3] {
+    let tets = asset.tetrahedra();
+    let pos = asset.tet_positions();
+    let mut c = [0.0f64; 3];
+    let mut n = 0u64;
+    for ti in tet_range {
+        for &v in &tets[ti] {
+            let p = pos[v as usize];
+            c[0] += p[0] as f64;
+            c[1] += p[1] as f64;
+            c[2] += p[2] as f64;
+            n += 1;
+        }
+    }
+    let n = n.max(1) as f64;
+    [(c[0] / n) as f32, (c[1] / n) as f32, (c[2] / n) as f32]
+}
+
+/// Return the group id for an appended tissue group name suffix
+/// (for example `"pelvic_shaft_01"`), if the asset carries it.
+pub fn pelvic_group_named(asset: &AnatomyAsset, name: &str) -> Option<u32> {
+    asset
+        .tissue_group_names()
+        .iter()
+        .enumerate()
+        .find_map(|(i, n)| (crate::soa::fixed_name_str(n) == Some(name)).then_some(i as u32))
+}
+
+/// Build the male shaft control chain from a pelvic-sliced asset. Returns
+/// `None` for an asset without the male shaft groups/tets.
+pub fn shaft_control(asset: &AnatomyAsset) -> Option<ShaftControl> {
+    let names = [
+        "pelvic_shaft_01",
+        "pelvic_shaft_02",
+        "pelvic_shaft_03",
+        "pelvic_shaft_04",
+        "pelvic_shaft_05",
+        "pelvic_glans",
+    ];
+    let gids: Vec<u32> = names
+        .iter()
+        .map(|n| pelvic_group_named(asset, n))
+        .collect::<Option<Vec<_>>>()?;
+    let tets = asset.tetrahedra();
+    let groups = asset.tet_groups();
+    let pos = asset.tet_positions();
+    let in_shaft = |ti: usize| gids.contains(&groups[ti]);
+    let first: Vec<usize> = (0..tets.len())
+        .filter(|&ti| groups[ti] == gids[0])
+        .collect();
+    let last: Vec<usize> = (0..tets.len())
+        .filter(|&ti| groups[ti] == gids[5])
+        .collect();
+    if first.is_empty() || last.is_empty() {
+        return None;
+    }
+    let c0 = centroid(asset, first.iter().copied());
+    let c1 = centroid(asset, last.iter().copied());
+    let dv = sub(c1, c0);
+    let length = dot(dv, dv).sqrt();
+    if !(length > 1e-6) {
+        return None;
+    }
+    let axis = unit(dv);
+
+    // All cage vertices that belong to shaft tets, and their rest projection.
+    let mut vids: Vec<u32> = (0..tets.len())
+        .filter(|&ti| in_shaft(ti))
+        .flat_map(|ti| tets[ti].iter().copied())
+        .collect();
+    vids.sort_unstable();
+    vids.dedup();
+    let proj = |v: u32| -> f32 {
+        let p = pos[v as usize];
+        let d = sub([p[0], p[1], p[2]], c0);
+        dot(d, axis)
+    };
+    let tmin = vids.iter().map(|&v| proj(v)).fold(f32::INFINITY, f32::min);
+    let tmax = vids
+        .iter()
+        .map(|&v| proj(v))
+        .fold(f32::NEG_INFINITY, f32::max);
+    let span = tmax - tmin;
+    if !(span > 1e-6) {
+        return None;
+    }
+    // Root pivot = mean of the first-ring vertices (projection within 10%
+    // of the span from the root); this ring is the anchored root.
+    let mut pivot = [0.0f32; 3];
+    let mut np = 0u32;
+    for &v in &vids {
+        if proj(v) <= tmin + 0.1 * span {
+            let p = pos[v as usize];
+            pivot[0] += p[0];
+            pivot[1] += p[1];
+            pivot[2] += p[2];
+            np += 1;
+        }
+    }
+    pivot = [
+        pivot[0] / np as f32,
+        pivot[1] / np as f32,
+        pivot[2] / np as f32,
+    ];
+    // A bend axis perpendicular to the shaft: world X when the shaft lies
+    // (mostly) in the sagittal plane, else a derived perpendicular.
+    let mut bend_axis = cross(axis, [1.0, 0.0, 0.0]);
+    if dot(bend_axis, bend_axis) < 1e-6 {
+        bend_axis = cross(axis, [0.0, 1.0, 0.0]);
+    }
+    let bend_axis = unit(bend_axis);
+    let vertices = vids
+        .into_iter()
+        .map(|v| {
+            let t = ((proj(v) - tmin) / span).clamp(0.0, 1.0);
+            (v, t)
+        })
+        .collect();
+    Some(ShaftControl {
+        pivot,
+        axis,
+        length: span,
+        bend_axis,
+        vertices,
+    })
+}
+
+impl ShaftControl {
+    /// Apply a progressive bend to `positions` (solved cage positions in the
+    /// same rest-space ordering). `control` is one normalised pose value in
+    /// `-1..=1`: 0 is identity, ±1 bends to ±[`SHAFT_MAX_BEND_RADIANS`].
+    /// The angular contribution grows with distance along the shaft
+    /// (`smoothstep(t)`), so the root ring stays anchored and the glans
+    /// rotates rigidly with the distal angle — no independent glans twist.
+    pub fn bend(&self, positions: &mut [[f32; 3]], control: f32) {
+        let control = if control.is_finite() {
+            control.clamp(-1.0, 1.0)
+        } else {
+            return;
+        };
+        let total = control * SHAFT_MAX_BEND_RADIANS;
+        if total == 0.0 {
+            return;
+        }
+        let k = self.bend_axis;
+        for &(v, t) in &self.vertices {
+            let theta = total * (t * t * (3.0 - 2.0 * t)); // smoothstep: anchored at root
+            if theta == 0.0 {
+                continue;
+            }
+            let p = &mut positions[v as usize];
+            let q = [
+                p[0] - self.pivot[0],
+                p[1] - self.pivot[1],
+                p[2] - self.pivot[2],
+            ];
+            let (s, c) = theta.sin_cos();
+            let kxv = cross(k, q);
+            let kd = dot(k, q) * (1.0 - c);
+            let r = [
+                q[0] * c + kxv[0] * s + k[0] * kd,
+                q[1] * c + kxv[1] * s + k[1] * kd,
+                q[2] * c + kxv[2] * s + k[2] * kd,
+            ];
+            *p = [
+                r[0] + self.pivot[0],
+                r[1] + self.pivot[1],
+                r[2] + self.pivot[2],
+            ];
+        }
+    }
+
+    /// Centre of the glans group in the supplied positions (helper for gates:
+    /// shows the distal end stayed attached and did not invert).
+    pub fn glans_center(&self, positions: &[[f32; 3]]) -> Option<[f32; 3]> {
+        let mut c = [0.0f32; 3];
+        let mut n = 0u32;
+        for &(v, t) in &self.vertices {
+            if t >= 0.999 {
+                c[0] += positions[v as usize][0];
+                c[1] += positions[v as usize][1];
+                c[2] += positions[v as usize][2];
+                n += 1;
+            }
+        }
+        (n > 0).then(|| [c[0] / n as f32, c[1] / n as f32, c[2] / n as f32])
+    }
 }

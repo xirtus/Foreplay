@@ -8,9 +8,9 @@
 //! the canal-wall group must move those external vertices and contract the
 //! introitus aperture. Skips when no wgpu adapter exists.
 
-use foreplay_anatomy::pelvic_system::{with_pelvic_system, PelvicSex};
+use foreplay_anatomy::pelvic_system::{PelvicSex, with_pelvic_system};
 use foreplay_people::{Person, PersonRecipe};
-use foreplay_render::anatomy::{GennyCharacter, GennyConfig};
+use foreplay_render::anatomy::{GennyCharacter, GennyConfig, PelvicSkinCoupling};
 
 fn main_device() -> Option<(wgpu::Device, wgpu::Queue)> {
     let instance = wgpu::Instance::default();
@@ -53,7 +53,8 @@ fn activation_moves_the_foreplay_people_external_pelvic_layer() {
     genny.settle(&device, &queue, 1.0).unwrap();
 
     let layer = person.pelvic.place(&person.rest_skin()).0;
-    let emb = genny.embed_mesh(&layer, 0.05);
+    let coupling = PelvicSkinCoupling::embed(&genny, &layer, 0.05);
+    let emb = coupling.embedding();
     let new_bound = emb
         .cage_vertices
         .iter()
@@ -65,12 +66,7 @@ fn activation_moves_the_foreplay_people_external_pelvic_layer() {
         new_bound
     );
     let cage = genny.read_cage(&device, &queue).unwrap();
-    let corr0 = genny.correction_for(&genny.cage_correction(&cage), &emb);
-    let base: Vec<[f32; 3]> = layer
-        .iter()
-        .zip(&corr0)
-        .map(|(p, c)| [p[0] + c[0], p[1] + c[1], p[2] + c[2]])
-        .collect();
+    let base = coupling.corrected_layer(&genny, &cage, &layer);
 
     let mut act = vec![0.0f32; group_count];
     act[summary.group_base as usize] = 1.0; // canal wall (contractile)
@@ -89,12 +85,28 @@ fn activation_moves_the_foreplay_people_external_pelvic_layer() {
             .unwrap();
     }
     let cage = genny.read_cage(&device, &queue).unwrap();
-    let corr = genny.correction_for(&genny.cage_correction(&cage), &emb);
-    let after: Vec<[f32; 3]> = layer
-        .iter()
-        .zip(&corr)
-        .map(|(p, c)| [p[0] + c[0], p[1] + c[1], p[2] + c[2]])
-        .collect();
+    let after = coupling.corrected_layer(&genny, &cage, &layer);
+    // End-to-end through the product API: the normal Person render mesh with
+    // its external pelvic layer corrected and normals recomputed.
+    let visible = coupling.corrected_mesh(&genny, &cage, &person, &person.rest_skin());
+    let start = visible.positions.len() - layer.len();
+    for i in 0..layer.len() {
+        let (a, b) = (visible.positions[start + i], after[i]);
+        assert!(
+            (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs() < 1e-6,
+            "corrected_mesh / corrected_layer drift at {i}"
+        );
+    }
+    assert!(visible.normals[start..].iter().all(|n| {
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        n.iter().all(|v| v.is_finite()) && (l - 1.0).abs() < 1e-3
+    }));
+    assert!(
+        visible
+            .indices
+            .iter()
+            .all(|i| (*i as usize) < visible.positions.len())
+    );
 
     let disp: Vec<f32> = after.iter().zip(&base).map(|(a, b)| dist(*a, *b)).collect();
     let max = disp.iter().cloned().fold(0.0f32, f32::max);
@@ -138,7 +150,20 @@ fn activation_moves_the_foreplay_people_external_pelvic_layer() {
     let a1 = mean_abs(&after);
     let mut bdisp: Vec<f32> = band_idx.iter().map(|&i| disp[i]).collect();
     bdisp.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    eprintln!("band verts {}; |x| mean rest {:.5} -> active {:.5}; band disp median {:.5} max {:.5}; band new-tet emb {}", band_idx.len(), a0, a1, bdisp[bdisp.len()/2], bdisp.last().copied().unwrap_or(0.0), band_idx.iter().filter(|&&i| emb.cage_vertices[i].iter().any(|v| *v as usize >= old_tet_verts)).count());
+    eprintln!(
+        "band verts {}; |x| mean rest {:.5} -> active {:.5}; band disp median {:.5} max {:.5}; band new-tet emb {}",
+        band_idx.len(),
+        a0,
+        a1,
+        bdisp[bdisp.len() / 2],
+        bdisp.last().copied().unwrap_or(0.0),
+        band_idx
+            .iter()
+            .filter(|&&i| emb.cage_vertices[i]
+                .iter()
+                .any(|v| *v as usize >= old_tet_verts))
+            .count()
+    );
     eprintln!("introitus raw x-span: rest {s0:.5} -> active {s1:.5} (outlier-sensitive)");
     eprintln!(
         "introitus mean |x| aperture: rest {a0:.5} -> active {a1:.5} (ratio {:.4})",

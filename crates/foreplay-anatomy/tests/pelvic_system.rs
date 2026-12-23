@@ -13,7 +13,7 @@ fn pelvic_slice_appends_validated_tissue_and_is_deterministic() {
             112usize,
             7usize,
         ),
-        (PelvicSex::Male, 456, 196, 32, 48, 13),
+        (PelvicSex::Male, 504, 212, 32, 48, 13),
     ] {
         let (p, s) = with_pelvic_system(&a, sex).expect("pelvic slice validates");
         assert_eq!(s.group_base as usize, a.tissue_group_names().len());
@@ -74,5 +74,99 @@ fn pelvic_slice_appends_validated_tissue_and_is_deterministic() {
         } else {
             assert_eq!(p.rest_positions().len(), a.rest_positions().len() + 32);
         }
+    }
+}
+
+fn tet_svol(p: [[f32; 3]; 4]) -> f32 {
+    let e = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let (a, b, c) = (e(p[1], p[0]), e(p[2], p[0]), e(p[3], p[0]));
+    (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+        + a[2] * (b[0] * c[1] - b[1] * c[0]))
+        / 6.0
+}
+
+#[test]
+fn male_shaft_distributed_bend_is_anchored_finite_and_moves() {
+    use foreplay_anatomy::pelvic_system::{SHAFT_MAX_BEND_RADIANS, shaft_control};
+    let a = generate_anatomy(&AnatomyDna::default()).unwrap();
+    let (p, _) = with_pelvic_system(&a, PelvicSex::Male).unwrap();
+    let ctrl = shaft_control(&p).expect("male shaft control");
+    assert!(ctrl.vertices.len() > 100);
+    assert!(ctrl.length > 0.05);
+    let rest: Vec<[f32; 3]> = p
+        .tet_positions()
+        .iter()
+        .map(|v| [v[0], v[1], v[2]])
+        .collect();
+
+    let mut id = rest.clone();
+    ctrl.bend(&mut id, 0.0);
+    assert_eq!(id, rest, "control 0 must be identity");
+
+    for c in [-1.0f32, 0.5, 1.0] {
+        let mut pos = rest.clone();
+        ctrl.bend(&mut pos, c);
+        assert!(pos.iter().all(|q| q.iter().all(|v| v.is_finite())));
+        // Anchored root: vertices at t=0 do not move.
+        let root_move = ctrl
+            .vertices
+            .iter()
+            .filter(|(_, t)| *t < 1e-6)
+            .map(|&(v, _)| {
+                let a = rest[v as usize];
+                let b = pos[v as usize];
+                ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+            })
+            .fold(0.0f32, f32::max);
+        assert!(
+            root_move < 1e-6,
+            "root ring moved {root_move} at control {c}"
+        );
+        // Distal end definitely moves.
+        let g0 = ctrl.glans_center(&rest).unwrap();
+        let g1 = ctrl.glans_center(&pos).unwrap();
+        let gd =
+            ((g0[0] - g1[0]).powi(2) + (g0[1] - g1[1]).powi(2) + (g0[2] - g1[2]).powi(2)).sqrt();
+        assert!(gd > 0.01, "glans moved only {gd} at control {c}");
+        // Progressive: mean displacement grows with distance along the shaft.
+        let mut bins = [0.0f32; 5];
+        let mut bn = [0u32; 5];
+        for &(v, t) in &ctrl.vertices {
+            let b = ((t * 5.0) as usize).min(4);
+            let a = rest[v as usize];
+            let q = pos[v as usize];
+            bins[b] +=
+                ((a[0] - q[0]).powi(2) + (a[1] - q[1]).powi(2) + (a[2] - q[2]).powi(2)).sqrt();
+            bn[b] += 1;
+        }
+        for b in 0..5 {
+            if bn[b] > 0 {
+                bins[b] /= bn[b] as f32;
+            }
+        }
+        for b in 1..5 {
+            assert!(
+                bins[b] >= bins[b - 1] - 1e-6,
+                "bend not progressive: bins {bins:?} at control {c}"
+            );
+        }
+        // No glans flip: positive signed tet volumes everywhere, and the glans
+        // direction from the pivot rotated by at most the max bend angle.
+        for t in p.tetrahedra() {
+            let q = t.map(|i| pos[i as usize]);
+            assert!(tet_svol(q) > 0.0, "tet inverted after bend {c}");
+        }
+        let d = [
+            g1[0] - ctrl.pivot[0],
+            g1[1] - ctrl.pivot[1],
+            g1[2] - ctrl.pivot[2],
+        ];
+        let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let cosang = (d[0] * ctrl.axis[0] + d[1] * ctrl.axis[1] + d[2] * ctrl.axis[2]) / l;
+        let angle = cosang.clamp(-1.0, 1.0).acos();
+        assert!(
+            angle <= SHAFT_MAX_BEND_RADIANS.abs() * 1.05,
+            "glans direction flipped or over-bent: angle {angle} at {c}"
+        );
     }
 }

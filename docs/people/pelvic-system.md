@@ -46,16 +46,23 @@ PelvicSliceSummary)`:
 | hollow tet tube, 6 sectors, 3 stations | urethra (bladder neck → perineum, 3.7–4.2 mm radius) | same |
 | hollow tet tube, 8 sectors, 4 stations | posterior anal canal (inner radius 0.0065–0.0075 h, open perineal rim) | same |
 | hollow tet "sleeve", 8 sectors, 4 stations | perineal + levator activation groups (4) | — |
-| lumen-wall skin (new skin verts, open tube) | 40 v / 64 tris | 0 |
-| tissue groups appended | 7 | 7 |
+| lumen-wall skin (canal + anal, open tubes) | 72 v / 112 tris | 32 v / 48 tris |
+| male shaft tet chain, 8 sectors, 7 stations → 5 shaft segments + glans | — | 6 control groups (288 tets / 112 verts) |
+| tissue groups appended | 7 | 13 |
+
+Additional control-topology groups after the six common groups: `pelvic_anal_canal_wall` (+6, both sexes) and male-only `pelvic_shaft_01..05` + `pelvic_glans` (+7..+12).
 
 Counts (default 1.75 m asset): base 1,096 tets / 599 tet verts / 1,368 skin
 verts / 17 tissue groups → female **1,648 tets, 843 tet verts, 1,440 skin
-verts, 24 groups**; male **1,552 tets, 795 tet verts, 1,400 skin verts, 29
+verts, 24 groups**; male **1,600 tets, 811 tet verts, 1,400 skin verts, 29
 groups** (incl. the male shaft control topology). New data: female 552 tets / 244 tet verts / 72 skin verts / 112
-skin tris / 144 fibre points; male 216 / 100 / 32 / 48 / 0. (After the gate
-fix, the canal-wall tube got fibre guides; the anal canal tube adds 144
-tets and its own open inner wall.)
+skin tris / 144 fibre points; male 504 / 212 / 32 / 48 / 0.
+
+Group table additions (after the six common groups below):
+`pelvic_anal_canal_wall` (+6, both sexes); male-only `pelvic_shaft_01..05`
+(+7..+11, the five station segments) and `pelvic_glans` (+12, last
+segment). The shaft tube is 8 sectors × 7 stations (6 segment layers, 288
+tets / 112 tet verts) so the glans group now has real tets.
 
 ### Groups and fibres (what is honest and what is not)
 
@@ -67,6 +74,9 @@ Appended `tissue_group_names` (ids = old group count + index):
 | +1 | pelvic_urethra_wall | urethral tube tets |
 | +2/+3 | pelvic_bulbospongiosus_l/_r | lower sleeve sectors (female) |
 | +4/+5 | pelvic_levator_l/_r | upper sleeve sectors (female) |
+| +6 | pelvic_anal_canal_wall | posterior anal canal hollow tube (both sexes) |
+| +7..+11 | pelvic_shaft_01..05 | male only: five shaft-segment tet volumes (8-sector × 7-station tube) |
+| +12 | pelvic_glans | male only: distal segment tet volume |
 
 These are **solver activation groups** (per-tet group ids), not yet canonical
 `MuscleGroup` lofts: no distinct muscle-vertex triangles, `Attachment`s,
@@ -186,6 +196,59 @@ character solves, the external layer follows the pelvic tissue.
   new tets. (Raw max−min x-span is outlier-sensitive and was not used.)
 * raw x-span is printed for transparency: 0.03218 → 0.03319 m.
 
+### Product API — `PelvicSkinCoupling`
+
+The once-per-character recipe above is now a real API in
+`foreplay_render::anatomy::pelvic_coupling` (re-exported as
+`foreplay_render::anatomy::PelvicSkinCoupling`):
+
+```rust,ignore
+let coupling = PelvicSkinCoupling::embed(&genny, &layer_rest, 0.05);
+// per frame, after genny.step(...) / genny.read_cage(...):
+let visible: PersonMesh = coupling.corrected_mesh(&genny, &cage, &person, &skin);
+// or only the layer positions:
+let layer_now = coupling.corrected_layer(&genny, &cage, &layer_skinned);
+let corr = coupling.correction(&genny, &cage);
+```
+
+`corrected_mesh` calls the normal `person.mesh(skin)` and then moves only
+the appended external pelvic layer tail by the solved tet correction and
+recomputes that layer's normals from its corrected triangles; the rest of
+the `PersonMesh` is exactly the normal mesh. `embedding()` exposes the
+underlying `SkinEmbedding` for diagnostics. This is opt-in: it requires a
+`with_pelvic_system` asset and `GennyConfig::pelvic()`; default `Person` /
+`GennyCharacter` paths are untouched. `foreplay-people` is a normal
+dependency of `foreplay-render` (it was already in the graph via
+foreplay-persona). The gate test now goes through this API end-to-end
+(`corrected_mesh` positions match `corrected_layer`, normals finite/unit,
+indices in range).
+
+### Male shaft distributed bend driver
+
+`foreplay_anatomy::pelvic_system`:
+
+```rust,ignore
+let ctrl = shaft_control(&asset).expect("male shaft groups");
+ctrl.bend(&mut cage_positions, 0.8);       // one pose value, -1..=1
+let glans = ctrl.glans_center(&cage_positions);
+```
+
+* `shaft_control(asset)` derives the chain from the six shaft/glans groups:
+  pivot = root-ring centre, axis = root→glans, length, bend axis, and each
+  shaft cage vertex's normalised distance `t` along the shaft.
+* `bend` is a distributed rotation field: θ(t) = control ·
+  `SHAFT_MAX_BEND_RADIANS` (1 rad) · smoothstep(t). The root ring (t = 0)
+  stays exactly anchored; angular contribution grows with t; the glans
+  rotates rigidly with the distal angle (no independent glans twist/flip).
+  `control=0` is exact identity; ±1 gives ±57° total bend.
+* CPU gate `male_shaft_distributed_bend_is_anchored_finite_and_moves`:
+  all finite; root-ring movement < 1e-6; glans moves > 1 cm at ±1; mean
+  displacement increases monotonically along the shaft; **all 1,600 tet
+  signed volumes stay positive**; glans direction rotates ≤ the max angle.
+* This is a geometric control pose on the solved cage (not a simulated
+  erection, not a shape-key stack, not a solver activation); it composes
+  after the solver before skin embedding. No new named muscles.
+
 ## Gates
 
 | gate | result |
@@ -200,6 +263,8 @@ character solves, the external layer follows the pelvic tissue.
 | GPU: activation contracts the lumen ring ≥5 % | **pass** — 21.25 % max at 60 frames (`pelvic_opening_gate` test) |
 | GPU: foreplay-people external pelvic layer follows solved tets | **pass** — 19,481 verts; 11,507 in new tets; max 8.04 mm, mean 1.955 mm; introitus mean |x| −8.1 % (`pelvic_skin_coupling_gate` test) |
 | default behavior unchanged (opt-in coupling) | pass — no default asset/API changes; `person.anatomy` replaced only when the caller does it |
+| product API: `PelvicSkinCoupling::corrected_mesh` end-to-end | pass (same gate test; equals corrected_layer, normals unit) |
+| shaft driver: root anchored, finite, positive volumes, no glans flip | pass (CPU test; max bend 1 rad) |
 | distinct canonical muscle lofts, erectile bodies | **not implemented** (control-group names + male shaft tet chain exist; no canonical MuscleGroup lofts / attachments) |
 | external skin fusion with the fixed foreplay-people vulva/penis (mesh-level topology cut, introitus continuity) | **not implemented** — coupling is by per-vertex tet correction only (this pass) |
 | performance | not benchmarked yet; GPU probe run ≈ seconds, asset validation build 0.15 s in debug test |
@@ -210,6 +275,7 @@ character solves, the external layer follows the pelvic tissue.
 CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo test -q -p foreplay-anatomy --test pelvic_system
 CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo test -q -p foreplay-render --lib anatomy::tests::pelvic_slice
 CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo test -q -p foreplay-render --test pelvic_opening_gate
+CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo test -q -p foreplay-render --test pelvic_skin_coupling_gate
 CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo run --release -p foreplay-render --example genny_pelvic_probe
 ```
 
@@ -224,6 +290,9 @@ CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo run --release -p forepla
 3. Fuse the open lumen with the external layer (introitus continuity), add
    the external anus ring, urethral meatus at the glans, and the female
    clitoral/vestibular erectile bodies.
+3b. (this pass) `PelvicSkinCoupling` product API and the male shaft
+   distributed bend driver (control -1..1 -> progressive bend, root anchored,
+   no glans flip, positive volumes).
 4. (done this pass) embed the foreplay-people external `PelvicAnatomy`
    layer through `GennyCharacter::embed_mesh` and gate the displacement /
    introitus aperture (`pelvic_skin_coupling_gate`). Still not done:
