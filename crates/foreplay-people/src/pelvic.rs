@@ -2266,40 +2266,48 @@ impl PelvicAnatomy {
         // throat rings to the height field's established +z orientation so
         // shared edges never disagree. (The throat's own back-facing is a
         // geometry issue: its canal-axis rings cross the front sheet.)
-        // ---- separate clitoral hood shell (pass 5) ------------------------
-        // See docs/people/vulva-hood-shell-pass-5.md. A small closed "pillow"
-        // leaf: root row on the upper mound (grid row JROOT), draping
-        // forward and down over the glans (rows ~15..22) with a rounded hem
-        // below the glans anchor, and a real underside (thickness T0, normal
-        // offset). The root row and the two lateral column edges have zero
-        // thickness and share top/bottom vertices, so the shell is a closed
-        // genus-0 manifold welded to the mound along its root line. It is a
-        // SEPARATE component from the 121x161 sheet (the sheet's loop count
-        // and chi are unchanged; the manifold-annulus gate is extended in
-        // vulva_mesh_measure.rs to admit exactly one such closed shell).
+        // ---- separate clitoral hood shell (pass 6: asymmetric fan leaf) ---
+        // See docs/people/vulva-hood-leaf-pass-6.md. A closed thin "pillow"
+        // leaf rooted on the upper mound (grid row JROOT) that fans from a
+        // narrow 4 mm root to a 10.4 mm lower edge, with an asymmetric
+        // slanted hem: the +x side hangs to y=839.86 mm (below the glans
+        // anchor 840.618) while an arch at u=-0.25 lifts the hem clear of
+        // the glans' upper half so part of the glans shows. z carries a
+        // forward ridge on the low side, a trough on the raised side and a
+        // twist (left/right folds). The root row and the two lateral
+        // columns have zero thickness and share top/bottom vertices, so
+        // the shell is a closed genus-0 2-manifold (1628 tris) appended
+        // after the 121x161 sheet (separate component, chi 2).
         {
             const NU: usize = 24;
             const NV: usize = 16;
             const JROOT: usize = 30;
-            // Final values after the pass-5 probe sweep (see the doc).
-            let w_half: f32 = 0.0050;
-            let eps: f32 = 0.00005;
-            let t0: f32 = 0.0004;
-            let hs_drop: f32 = 0.0003;
-            let hs_bulge: f32 = 0.0015;
-            let hs_efloor: f32 = 0.30;
-            let hs_lift: f32 = 0.0007;
+            // metres; pass-6 sweep winner (variant 6, see the doc).
+            const W_ROOT: f32 = 0.0020;
+            const W_HEM: f32 = 0.0052;
+            const E_FLOOR: f32 = 0.30;
+            const DROP: f32 = 0.00505;
+            const SLANT: f32 = 0.30;
+            const ARCH_U: f32 = -0.25;
+            const ARCH_W: f32 = 0.30;
+            const ARCH_AMP: f32 = 0.22;
+            const BULGE: f32 = 0.0013;
+            const LIFT: f32 = 0.00065;
+            const RIDGE_U: f32 = 0.35;
+            const RIDGE_W: f32 = 0.28;
+            const RIDGE_AMP: f32 = 0.0009;
+            const TROUGH_U: f32 = -0.45;
+            const TROUGH_W: f32 = 0.22;
+            const TROUGH_AMP: f32 = 0.00035;
+            const TWIST: f32 = 0.0008;
+            const T0: f32 = 0.0004;
+            const EPS: f32 = 0.00005;
             let rootrow: Vec<[f32; 3]> =
                 layer.rest_positions[JROOT * NX..JROOT * NX + NX].to_vec();
             let y_root = rootrow[60][1];
-            let y_glans = layer.rest_positions[17 * NX + 60][1];
-            let y_hem = y_glans - hs_drop;
-            let drop = y_root - y_hem;
             // Local upper envelope of the sheet z along the root row: the
             // minora crests sit ~1 mm above the valley two columns medial of
-            // them, so a root line following the raw row would immediately
-            // dip under the sheet. Taking the max within |dx|<=1.6 mm keeps
-            // the root seated on the mound right where the hood spans it.
+            // them, so a raw-row root line would dip under the sheet.
             let zenv = |x: f32| -> f32 {
                 let mut m = f32::MIN;
                 for i in 0..NX {
@@ -2311,7 +2319,6 @@ impl PelvicAnatomy {
             };
             // Piecewise-linear sheet z along the root row JROOT.
             let zrow = |x: f32| -> f32 {
-                let _ = zenv(x);
                 let mut k = 0usize;
                 for i in 0..NX - 1 {
                     let xa = rootrow[i][0];
@@ -2327,42 +2334,56 @@ impl PelvicAnatomy {
                 let raw = rootrow[k][2] * (1.0 - t) + rootrow[k + 1][2] * t;
                 raw.max(zenv(x))
             };
-            // Mid surface: v=0 root on the mound, v=1 rolled hem.
-            let mid = |x: f32, v: f32| -> [f32; 3] {
-                let u = (x / w_half).clamp(-1.0, 1.0);
-                let e = hs_efloor + (1.0 - hs_efloor) * (1.0 - u * u).max(0.0).sqrt();
-                let zr = zrow(x) + eps;
-                let yy = y_root - drop * e * v;
+            // Mid surface: u across (-1..1), v root (0) -> hem (1). The
+            // strip fans with v (x = u * w(v)); the hem line y_root - D(u)*v
+            // is slanted by SLANT and locally lifted by the ARCH gaussian.
+            let mid = |u: f32, v: f32| -> [f32; 3] {
+                let wv = W_ROOT + (W_HEM - W_ROOT) * v;
+                let x = u * wv;
+                let e = E_FLOOR + (1.0 - E_FLOOR) * (1.0 - u * u).max(0.0).sqrt();
+                let d = DROP * e * (1.0 + SLANT * u)
+                    - DROP * ARCH_AMP
+                        * (-((u - ARCH_U) / ARCH_W).powi(2)).exp();
+                let yy = y_root - d * v;
+                let zr = zrow(x) + EPS;
+                let s = (std::f32::consts::PI * v).sin();
                 let zz = zr
                     + 0.0004 * e * v
-                    + hs_bulge * e * (std::f32::consts::PI * v).sin()
-                    + hs_lift * smoothstep(0.0, 0.16, v);
+                    + BULGE * e * s
+                    + LIFT * smoothstep(0.0, 0.16, v)
+                    + TWIST * u * v
+                    + RIDGE_AMP
+                        * (-((u - RIDGE_U) / RIDGE_W).powi(2)).exp()
+                        * s
+                    - TROUGH_AMP
+                        * (-((u - TROUGH_U) / TROUGH_W).powi(2)).exp()
+                        * s;
                 [x, yy, zz]
             };
-            let thick = |x: f32, v: f32| -> f32 {
-                let u = (x / w_half).clamp(-1.0, 1.0);
+            let thick = |u: f32, v: f32| -> f32 {
                 let lat = (std::f32::consts::FRAC_PI_2 * u.abs())
                     .cos()
                     .max(0.0)
                     .powf(0.7);
                 let rootfade = smoothstep(0.0, 0.18, v);
-                t0 * lat * rootfade
-            };
-            let normal_at = |x: f32, v: f32| -> [f32; 3] {
-                let hx = w_half * 0.02;
-                let hv = 0.01;
-                let du = sub(mid(x + hx, v), mid(x - hx, v));
-                let dv = sub(mid(x, (v + hv).min(1.0)), mid(x, (v - hv).max(0.0)));
-                unit(cross(dv, du))
+                T0 * lat * rootfade
             };
             let mut top = vec![vec![0u32; NU + 1]; NV + 1];
             let mut bot = vec![vec![0u32; NU + 1]; NV + 1];
             let mut hem = vec![0u32; NU + 1];
-            let mut mk = |layer: &mut Layer, p: [f32; 3], x: f32| -> u32 {
+            let mut mk = |layer: &mut Layer, p: [f32; 3], x: f32, u: f32| -> u32 {
                 let col = (60.0 + x / 0.000596).round().clamp(1.0, (NX - 2) as f32) as usize;
                 let base = JROOT * NX + col.min(NX - 1).min(80).max(40);
+                // Anchor columns stay the pass-5 uniform u columns: the wrapped
+                // landmark shift is the mean offset over this anchor list, so
+                // a fan-shaped anchor distribution would move it by a hair
+                // (0.004 mm) and perturb the rebuilt height field.
+                let acol = (60.0 + u * 0.0050 / 0.000596)
+                    .round()
+                    .clamp(1.0, (NX - 2) as f32) as usize;
+                let abase = JROOT * NX + acol.min(NX - 1).min(80).max(40);
                 let bd = layer.bind[base];
-                let an = layer.anchor[base];
+                let an = layer.anchor[abase];
                 let tint = layer.tint[base];
                 let bind = bind_at(verts, tris, &bd, p);
                 layer.vertex(p, bind, an, tint)
@@ -2370,42 +2391,42 @@ impl PelvicAnatomy {
             for j in 0..=NV {
                 let v = j as f32 / NV as f32;
                 for i in 0..=NU {
-                    let x = -w_half + 2.0 * w_half * (i as f32 / NU as f32);
-                    let pm = mid(x, v);
+                    let u = -1.0 + 2.0 * (i as f32) / NU as f32;
+                    let wv = W_ROOT + (W_HEM - W_ROOT) * v;
+                    let x = u * wv;
+                    let pm = mid(u, v);
                     if j == 0 {
-                        let id = mk(&mut layer, pm, x);
+                        let id = mk(&mut layer, pm, x, u);
                         top[j][i] = id;
                         bot[j][i] = id;
                     } else {
-                        let t = thick(x, v);
-                        // Vertical (not normal) thickness: both layers stay
-                        // graphs over the same (x,y) domain, so they cannot
-                        // cross each other.
+                        let t = thick(u, v);
+                        // Vertical (not normal) thickness keeps both layers
+                        // graphs over the same (x,y) domain.
                         let tp = [pm[0], pm[1], pm[2] + 0.5 * t];
                         let bt = [pm[0], pm[1], pm[2] - 0.5 * t];
                         if i == 0 || i == NU {
-                            let id = mk(&mut layer, pm, x);
+                            let id = mk(&mut layer, pm, x, u);
                             top[j][i] = id;
                             bot[j][i] = id;
                         } else {
-                            top[j][i] = mk(&mut layer, tp, x);
-                            bot[j][i] = mk(&mut layer, bt, x);
+                            top[j][i] = mk(&mut layer, tp, x, u);
+                            bot[j][i] = mk(&mut layer, bt, x, u);
                         }
                     }
                 }
             }
             for i in 0..=NU {
-                let x = -w_half + 2.0 * w_half * (i as f32 / NU as f32);
+                let u = -1.0 + 2.0 * (i as f32) / NU as f32;
+                let x = u * W_HEM;
                 if i == 0 || i == NU {
                     hem[i] = top[NV][i];
                 } else {
-                    let pm = mid(x, 1.0);
-                    let n = normal_at(x, 1.0);
-                    let t = thick(x, 1.0);
-                    let tang = unit(sub(pm, mid(x, 1.0 - 1.0 / NV as f32)));
+                    let pm = mid(u, 1.0);
+                    let t = thick(u, 1.0);
+                    let tang = unit(sub(pm, mid(u, 1.0 - 1.0 / NV as f32)));
                     let ph = add(pm, mul(tang, 0.5 * t));
-                    let _ = n;
-                    hem[i] = mk(&mut layer, ph, x);
+                    hem[i] = mk(&mut layer, ph, x, u);
                 }
             }
             for j in 0..NV {
@@ -2413,25 +2434,19 @@ impl PelvicAnatomy {
                     layer.tri(top[j][i], top[j + 1][i], top[j][i + 1]);
                     layer.tri(top[j][i + 1], top[j + 1][i], top[j + 1][i + 1]);
                     if (j == 0 || j == NV - 1) && (i == 0 || i == NU - 1) {
-                        // Only the four corner quads: the root row and the
-                        // lateral columns share vertices, so the top quad's
-                        // diagonal would be used four times. Flip just this
-                        // corner (thickness there is exactly zero).
+                        // The four corner quads: root row and lateral columns
+                        // share vertices, so flip just this diagonal.
                         layer.tri(bot[j][i], bot[j][i + 1], bot[j + 1][i + 1]);
                         layer.tri(bot[j][i], bot[j + 1][i + 1], bot[j + 1][i]);
                     } else {
-                        // Same diagonal as the top quad: top and bottom are
-                        // then interpolated by the same piecewise-linear map
-                        // with a non-negative gap, so they cannot cross.
                         layer.tri(bot[j][i], bot[j][i + 1], bot[j + 1][i]);
                         layer.tri(bot[j][i + 1], bot[j + 1][i + 1], bot[j + 1][i]);
                     }
                 }
             }
             for i in 0..NU {
-                // The lateral columns share top/bottom vertices (zero
-                // thickness), so the two corner quads of the hem band collapse
-                // to one triangle each: drop the zero-area duplicates.
+                // Lateral columns share top/bottom vertices; the two corner
+                // quads of the hem band collapse to one triangle each.
                 for (a, b, c) in [
                     (top[NV][i + 1], top[NV][i], hem[i]),
                     (top[NV][i + 1], hem[i], hem[i + 1]),
