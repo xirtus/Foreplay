@@ -39,7 +39,7 @@ fn clothes(set: &str, edge: f32) -> Vec<Piece> {
             (Cut::Trousers, s(0.14, 1.0, 0.0, 0.02), Fabric::TWILL, "wool twill", [[0.030, 0.045, 0.085], [0.20, 0.21, 0.23]]),
             (Cut::Shirt, s(0.14, 0.5, 0.35, 0.0), Fabric::JERSEY, "linen", [[0.62, 0.60, 0.56], [0.62, 0.60, 0.56]]),
         ],
-        "satin" => vec![(Cut::Dress, s(0.07, 0.78, 0.0, 2.4), Fabric::SATIN, "sateen", [[0.012, 0.10, 0.075], [0.010, 0.085, 0.065]])],
+        "satin" => vec![(Cut::Dress, s(0.07, 0.78, 0.0, 1.7), Fabric::SATIN, "sateen", [[0.012, 0.10, 0.075], [0.010, 0.085, 0.065]])],
         "wool" => vec![(Cut::Dress, s(0.10, 0.60, 0.0, 0.9), Fabric::WOOL, "wool twill", [[0.24, 0.035, 0.030], [0.20, 0.03, 0.028]])],
         _ => vec![
             (Cut::Trousers, s(0.20, 1.0, 0.0, 0.08), Fabric::LINEN, "linen", [[0.30, 0.235, 0.15], [0.33, 0.26, 0.17]]),
