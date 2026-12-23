@@ -943,6 +943,18 @@ impl Person {
         crate::crotch::resurface(&mut self.body.rest_positions, py, pz, h, self.recipe.sex)
     }
 
+    /// Anterior recess for the registered vulva (docs/people/
+    /// crotch-resurfacing-pass-2.md): recede the anterior skin block in z so
+    /// the height field lands the reference glans / introitus / fourchette
+    /// depths after the PCHIP Y registration. Shifts z only, smooth in x and
+    /// tapered in y; topology and weights stay. Call `rebuild_pelvic` after it
+    /// so the layer is grown from the receded skin. Returns moved vertices.
+    pub fn resurface_crotch_front(&mut self) -> usize {
+        let [py, pz] = self.pelvic.pubic_landmark();
+        let h = self.rest_height();
+        crate::crotch::resurface_front(&mut self.body.rest_positions, py, pz, h, self.recipe.sex)
+    }
+
     /// Moves the rest skin (Genny T-pose space, welded vertex order) by
     /// `offsets`; for sculpting tools such as Persona's face sculpt. The
     /// painted outfit regions are recomputed.

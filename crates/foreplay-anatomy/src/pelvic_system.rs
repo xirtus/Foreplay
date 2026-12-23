@@ -105,8 +105,8 @@ pub const FEMALE_CANAL_SECTORS: usize = 8;
 /// Introitus centre offsets from the pubic-symphysis point (`y_pubis`,
 /// `z_pubis`) in units of standing height. These match the most forward
 /// skin point the external pelvic layer ray-casts at the mid-introitus row.
-pub const FEMALE_CANAL_INTRO_OFFSET_Y: f32 = -0.0205;
-pub const FEMALE_CANAL_INTRO_OFFSET_Z: f32 = -0.0105;
+pub const FEMALE_CANAL_INTRO_OFFSET_Y: f32 = -0.0019;
+pub const FEMALE_CANAL_INTRO_OFFSET_Z: f32 = 0.00313;
 /// Apex offsets (unchanged from the original canal).
 pub const FEMALE_CANAL_APEX_OFFSET_Y: f32 = 0.008;
 pub const FEMALE_CANAL_APEX_OFFSET_Z: f32 = -0.030;

@@ -59,6 +59,84 @@ pub const LABIA_MINORA_HALF_W_H: f32 = 0.0020;
 pub const LABIA_MAJORA_CENTRE_H: f32 = 0.0090;
 pub const LABIA_MAJORA_HALF_W_H: f32 = 0.0078;
 
+
+// ---- corrected 3D registration (docs/people/vulva-registration-pass-2.md) ----
+// Reference Vicky (H 1.7727, addendum 3), normalized to our height and pubis:
+// glans y_pubis - 0.0007 h, introitus - 0.0019 h, fourchette - 0.0034 h.
+// The pass-18 shape field is defined in the old longitudinal parameter `s`
+// (glans -0.0108, introitus -0.0205, fourchette -0.0292). `vulva_shape_t`
+// maps a geometric row offset `t` to the shape parameter `s` with a monotone
+// C1 Hermite (PCHIP) curve, so all the local pass-18 features keep their
+// shape while the vulva is compressed into the corrected 3D window. Above
+// the glans the map is the identity shift s = t - 0.0101 (slope 1): the 16 mm
+// mound above the glans then ends at t = +0.0089, matching the reference
+// clitoral-group top 914.5 mm (t +0.0099).
+pub const VULVA_REG_T: [f32; 6] = [-0.0044, -0.0034, -0.0019, -0.0007, 0.0199, 0.0300];
+pub const VULVA_REG_S: [f32; 6] = [-0.0350, -0.0292, -0.0205, -0.0108, 0.0098, 0.0199];
+/// Grid bottom of the registered female layer (the old -0.028 bottom is the
+/// pass-19 lower perineal edge and no longer has anterior skin after the
+/// crotch resurface).
+pub const VULVA_GRID_BOTTOM_T: f32 = -0.0044;
+/// Registered aperture: the old vertical semi-axis 0.001995 h (6.6 mm) spans
+/// the whole compressed glans->fourchette window and would cut the glans and
+/// the meatus away. 0.00110 h keeps the cut between the two anchors (top just
+/// below the glans, bottom above the fourchette).
+pub const VULVA_APERTURE_RX_H: f32 = 0.00315;
+pub const VULVA_APERTURE_RY_H: f32 = 0.00110;
+
+/// Monotone C1 map from the registered row offset `t` to the pass-18 shape
+/// parameter `s`. See [`VULVA_REG_T`] / [`VULVA_REG_S`].
+pub fn vulva_shape_t(t: f32) -> f32 {
+    const N: usize = VULVA_REG_T.len();
+    if t <= VULVA_REG_T[0] {
+        let d = (VULVA_REG_S[1] - VULVA_REG_S[0]) / (VULVA_REG_T[1] - VULVA_REG_T[0]);
+        return VULVA_REG_S[0] + (t - VULVA_REG_T[0]) * d;
+    }
+    if t >= VULVA_REG_T[N - 1] {
+        let d = (VULVA_REG_S[N - 1] - VULVA_REG_S[N - 2]) / (VULVA_REG_T[N - 1] - VULVA_REG_T[N - 2]);
+        return VULVA_REG_S[N - 1] + (t - VULVA_REG_T[N - 1]) * d;
+    }
+    let mut h = [0.0f32; N - 1];
+    let mut d = [0.0f32; N - 1];
+    for i in 0..N - 1 {
+        h[i] = VULVA_REG_T[i + 1] - VULVA_REG_T[i];
+        d[i] = (VULVA_REG_S[i + 1] - VULVA_REG_S[i]) / h[i];
+    }
+    let mut m = [0.0f32; N];
+    for i in 1..N - 1 {
+        if d[i - 1] * d[i] <= 0.0 {
+            m[i] = 0.0;
+        } else {
+            let w1 = 2.0 * h[i] + h[i - 1];
+            let w2 = h[i] + 2.0 * h[i - 1];
+            m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
+        }
+    }
+    let edge = |h0: f32, hp: f32, d0: f32, dp: f32| -> f32 {
+        let mut v = ((2.0 * h0 + hp) * d0 - h0 * dp) / (h0 + hp);
+        if v * d0 <= 0.0 {
+            v = 0.0;
+        } else if d0 * dp <= 0.0 && v.abs() > 3.0 * d0.abs() {
+            v = 3.0 * d0;
+        }
+        v
+    };
+    m[0] = edge(h[0], h[1], d[0], d[1]);
+    m[N - 1] = edge(h[N - 2], h[N - 3], d[N - 2], d[N - 3]);
+    let mut i = 0usize;
+    while i < N - 2 && t > VULVA_REG_T[i + 1] {
+        i += 1;
+    }
+    let hh = h[i];
+    let u = (t - VULVA_REG_T[i]) / hh;
+    let u2 = u * u;
+    let u3 = u2 * u;
+    (2.0 * u3 - 3.0 * u2 + 1.0) * VULVA_REG_S[i]
+        + (u3 - 2.0 * u2 + u) * hh * m[i]
+        + (-2.0 * u3 + 3.0 * u2) * VULVA_REG_S[i + 1]
+        + (u3 - u2) * hh * m[i + 1]
+}
+
 /// Procedural deformation state of the external layer, all in `0..=1`.
 ///
 /// The defaults are the neutral, resting adult shape. The controls exist so
@@ -659,7 +737,7 @@ impl PelvicAnatomy {
         // perineal edge and lift the bottom edge if a crotch gap misses.
         const NX: usize = 121;
         const NY: usize = 161;
-        let mut y_bot = y_pubis - 0.028 * h;
+        let mut y_bot = y_pubis + VULVA_GRID_BOTTOM_T * h;
         let mut hits: Vec<Option<Hit>> = Vec::new();
         for attempt in 0..20 {
             if attempt > 0 {
@@ -702,7 +780,7 @@ impl PelvicAnatomy {
         // so the aperture ellipse fits the sampled grid with a margin. Normal
         // bodies keep the exact pass-12 placement because the ellipse is
         // already inside; only wrapped/moved landmarks shift.
-        let ap_ry0 = 0.001995 * h;
+        let ap_ry0 = VULVA_APERTURE_RY_H * h;
         let ap_cy_now =
             y_pubis + foreplay_anatomy::pelvic_system::FEMALE_CANAL_INTRO_OFFSET_Y * h;
         let min_cy = y_bot + ap_ry0 + 0.0008 * h;
@@ -718,7 +796,9 @@ impl PelvicAnatomy {
         for j in 0..NY {
             let v = j as f32 / (NY - 1) as f32;
             let y = y_bot + (y_top - y_bot) * v;
-            let t = (y - y_pubis) / h; // height fraction relative to pubis
+            let t_row = (y - y_pubis) / h; // registered row offset
+            // pass-18 shape parameter: the whole field below is drawn in it
+            let t = vulva_shape_t(t_row);
             for i in 0..NX {
                 let u = i as f32 / (NX - 1) as f32;
                 let x = -half_w + 2.0 * half_w * u;
@@ -967,8 +1047,8 @@ impl PelvicAnatomy {
         // Pass 19: state now drives the real cut (was scalar-only). Area ratio
         // at open=spread=1 is (1+0.9)^2 = 3.61x.
         let state_stretch = 1.0 + 0.90 * open.max(spread);
-        let ap_rx = 0.00315 * h * state_stretch;
-        let ap_ry = 0.001995 * h * state_stretch;
+        let ap_rx = VULVA_APERTURE_RX_H * h * state_stretch;
+        let ap_ry = VULVA_APERTURE_RY_H * h * state_stretch;
         let inside_ap = |x: f32, y: f32| -> bool {
             let u = (x - ap_cx) / ap_rx;
             let v = (y - ap_cy) / ap_ry;
