@@ -624,7 +624,8 @@ fn built_mesh_topology_is_a_single_manifold_annulus_with_a_throat_ring() {
     // `vulva-hood-shell-pass-5.md`: the hood is a small closed "pillow" leaf
     // (two layers + rounded hem). Its root row is seated on the upper mound
     // with a 0.05 mm gap, so it is its own component. The sheet is
-    // untouched: 2 boundary loops (560 outer, 42 throat), nonmanifold 0 and
+    // untouched: 2 boundary loops (560 outer, 10-vertex throat for the neutral
+    // closed slit), nonmanifold 0 and
     // inconsistent winding 0 all hold above. Here we verify the extra
     // component is exactly a closed 2-manifold genus-0 shell and nothing
     // else (chi = 0 annulus + 2 sphere = 2 when it is present).
@@ -718,10 +719,10 @@ fn built_mesh_introitus_is_a_real_open_tube_aligned_to_the_canal() {
         inner.len()
     );
     // The visible rim seam is the oval the height field was cut around. The
-    // re-registration (glans -0.0007, introitus -0.0019, fourchette -0.0034 h)
-    // shrinks the vertical semi-axis to VULVA_APERTURE_RY_H = 0.00110 h so the
-    // cut stays between glans and fourchette; horizontal stays 0.00315 h.
-    // Compare the built seam with those registered semi-axes.
+    // neutral cut is the registered closed slit (VULVA_APERTURE_RX_H = 0.00044 h
+    // half-width, VULVA_APERTURE_RY_H = 0.00037 h half-height) and stays
+    // between the glans and fourchette anchors (see introitus_state_...).
+    // Compare the built seam with those neutral semi-axes.
     use foreplay_people::pelvic::{VULVA_APERTURE_RX_H, VULVA_APERTURE_RY_H};
     assert!(
         (seam_w - 2.0 * VULVA_APERTURE_RX_H).abs() < 0.0005,
@@ -1650,13 +1651,20 @@ fn built_mesh_open_state_midline_depth_holds() {
 }
 
 #[test]
-#[ignore = "PENDING (vr14): neutral aperture seam is 6.3 x 0.74 permille (10.47 x 1.23 mm), not the reference closed slit <= 1.5 mm"]
-fn pending_neutral_aperture_is_a_closed_slit() {
+fn neutral_aperture_is_a_closed_slit() {
+    // vr14 closed slit: the neutral (state 0) cut seam must be <= 1.5 mm wide.
+    // The cut is the registered neutral ellipse (VULVA_APERTURE_RX_H =
+    // 0.00044 h half-width, 0.00037 h half-height); set_pelvic_state(1) eases
+    // it to the old wide 20 x 2.4 mm open seam (see the state gate below).
     let g = baseline();
     let seam = rim_seam_vertices(g);
-    let (x0, x1, _, _, _) = loop_extent(&g.layer_pos, &seam);
+    let (x0, x1, y0, y1, _) = loop_extent(&g.layer_pos, &seam);
     let w = (x1 - x0) * 1000.0;
-    eprintln!("neutral aperture seam width {w:.2} mm (vr14 closed-slit target <= 1.5 mm)");
+    let h = (y1 - y0) * 1000.0;
+    eprintln!(
+        "neutral aperture seam {w:.2} x {h:.2} mm, {} verts (vr14 closed-slit target <= 1.5 mm)",
+        seam.len()
+    );
     assert!(
         w <= 1.5,
         "neutral aperture is {w:.2} mm wide, not a closed slit"

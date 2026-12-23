@@ -86,12 +86,50 @@ pub const VULVA_REG_S: [f32; 6] = [-0.0350, -0.0292, -0.0205, -0.0108, 0.0098, 0
 /// pass-19 lower perineal edge and no longer has anterior skin after the
 /// crotch resurface).
 pub const VULVA_GRID_BOTTOM_T: f32 = -0.004328;
-/// Registered aperture: the old vertical semi-axis 0.001995 h (6.6 mm) spans
-/// the whole compressed glans->fourchette window and would cut the glans and
-/// the meatus away. 0.00110 h keeps the cut between the two anchors (top just
-/// below the glans, bottom above the fourchette).
-pub const VULVA_APERTURE_RX_H: f32 = 0.00315;
+/// Neutral introitus aperture: a CLOSED slit (vr14 target <= 1.5 mm wide).
+/// The old 0.00315 h half-width was a 10.4 mm wide neutral hole; it is now the
+/// *open* half-width. The vertical semi-axis stays inside the registered
+/// glans->fourchette window (glans -0.0007 h, fourchette -0.0034 h).
+pub const VULVA_APERTURE_RX_H: f32 = 0.00044;
 pub const VULVA_APERTURE_RY_H: f32 = 0.00037;
+/// Fully opened (state = 1) half-axes: the previous neutral rx 0.00315 h and
+/// its 1.9x state stretch (0.00315 * 1.9 = 0.005985 h) and the 0.00037 h
+/// ry stretched the same way (0.00037 * 1.9 = 0.000703 h). Keeping the open
+/// endpoint at the old values preserves the 20 x 2.4 mm open seam while the
+/// neutral endpoint is a closed slit.
+pub const VULVA_APERTURE_OPEN_RX_H: f32 = 0.005985;
+pub const VULVA_APERTURE_OPEN_RY_H: f32 = 0.000703;
+
+/// Eased parting of the introitus between the neutral closed slit (0) and
+/// the wide open state (1). The old linear `1 + 0.9 s` opened by 10 % at any
+/// tiny spread; `s^2 (3 - 2 s)` keeps the vestibule closed until the labia
+/// actually part and still reaches the same full-open endpoint.
+#[must_use]
+pub fn vulva_aperture_state_factor(state: f32) -> f32 {
+    let s = state.clamp(0.0, 1.0);
+    s * s * (3.0 - 2.0 * s)
+}
+
+/// Half-axes (in standing-height units) of the introitus cut ellipse at a
+/// female pelvic state `s = max(vestibule_open, labial_spread)`.
+#[must_use]
+pub fn vulva_aperture_radii_h(state: f32) -> (f32, f32) {
+    let f = vulva_aperture_state_factor(state);
+    (
+        VULVA_APERTURE_RX_H + (VULVA_APERTURE_OPEN_RX_H - VULVA_APERTURE_RX_H) * f,
+        VULVA_APERTURE_RY_H + (VULVA_APERTURE_OPEN_RY_H - VULVA_APERTURE_RY_H) * f,
+    )
+}
+
+/// Scale of the deepest throat ring against the solver's station-1 canal
+/// ring. 0.649 was chosen for the old 0.00315 h cut so the ring is 1.079x the
+/// seam width; making the scale follow the live cut radius keeps that ratio
+/// at every state (neutral slit AND full open).
+#[must_use]
+pub fn vulva_aperture_throat_scale(state: f32) -> f32 {
+    const OLD_NEUTRAL_RX_H: f32 = 0.00315;
+    0.649 * (vulva_aperture_radii_h(state).0 / OLD_NEUTRAL_RX_H)
+}
 
 /// Monotone C1 map from the registered row offset `t` to the pass-18 shape
 /// parameter `s`. See [`VULVA_REG_T`] / [`VULVA_REG_S`].
@@ -1075,12 +1113,13 @@ impl PelvicAnatomy {
     #[must_use]
     pub fn aperture_ellipse(&self, height: f32) -> (f32, f32, f32, f32) {
         let h = height.max(0.5);
-        let stretch = 1.0 + 0.90 * self.state.vestibule_open.max(self.state.labial_spread);
+        let s = self.state.vestibule_open.max(self.state.labial_spread);
+        let (rx_h, ry_h) = vulva_aperture_radii_h(s);
         (
             0.0,
             self.y_pubis + foreplay_anatomy::pelvic_system::FEMALE_CANAL_INTRO_OFFSET_Y * h,
-            VULVA_APERTURE_RX_H * h * stretch,
-            VULVA_APERTURE_RY_H * h * stretch,
+            rx_h * h,
+            ry_h * h,
         )
     }
 
@@ -1808,11 +1847,12 @@ impl PelvicAnatomy {
         // which are hidden from Person::mesh (aperture_triangles).
         let ap_cx = 0.0f32;
         let ap_cy = y_pubis + foreplay_anatomy::pelvic_system::FEMALE_CANAL_INTRO_OFFSET_Y * h;
-        // Pass 19: state now drives the real cut (was scalar-only). Area ratio
-        // at open=spread=1 is (1+0.9)^2 = 3.61x.
-        let state_stretch = 1.0 + 0.90 * open.max(spread);
-        let ap_rx = VULVA_APERTURE_RX_H * h * state_stretch;
-        let ap_ry = VULVA_APERTURE_RY_H * h * state_stretch;
+        // The neutral cut is the registered closed slit; the state eases it
+        // out to the previous full-open ellipse (20 x 2.4 mm seam).
+        let aperture_state = open.max(spread);
+        let (ap_rx_h, ap_ry_h) = vulva_aperture_radii_h(aperture_state);
+        let ap_rx = ap_rx_h * h;
+        let ap_ry = ap_ry_h * h;
         let inside_ap = |x: f32, y: f32| -> bool {
             let u = (x - ap_cx) / ap_rx;
             let v = (y - ap_cy) / ap_ry;
@@ -2193,7 +2233,7 @@ impl PelvicAnatomy {
         // changes the section only inside successive parallel y planes. A
         // direct ruled strip from the x–y oval to the x–z circle twists onto
         // itself near the rim.
-        let mid_amp = 0.5 * VULVA_APERTURE_RX_H * h * state_stretch;
+        let mid_amp = 0.5 * ap_rx;
         let mid_y = c0[1] + 0.0024 * h;
         let z0 = c0[2] - skirt;
         {
@@ -2252,7 +2292,7 @@ impl PelvicAnatomy {
             for k in 0..3 { c[k] += p[k] / nloop as f32; }
             raw.push(p);
         }
-        let kscale = 0.649 * state_stretch;
+        let kscale = vulva_aperture_throat_scale(aperture_state);
         let mut ids: Vec<u32> = Vec::with_capacity(nloop);
         for i in 0..nloop {
             let r = raw[i];

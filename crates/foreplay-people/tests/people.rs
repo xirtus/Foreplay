@@ -1176,16 +1176,42 @@ fn vulva_introitus_is_a_real_cut_aligned_to_the_canal_ring() {
         })
         .map(|&v| p.pelvic.rest_positions[v as usize])
         .collect();
-    assert_eq!(inner_ring.len(), 42, "the deepest ring is the 42-vertex seam-scale station-1 circle");
+    // The deepest ring must carry one vertex per cut-seam vertex, whatever
+    // the neutral slit's grid-cut loop length is (it was 42 for the old wide
+    // 0.00315 h ellipse, now 10 for the closed 0.00044 h slit).
+    let mut seam_verts: Vec<u32> = Vec::new();
+    for t in &p.pelvic.triangles {
+        if t.iter().any(|&v| v as usize >= 121 * 161) {
+            for &v in t {
+                if (v as usize) < 121 * 161 {
+                    seam_verts.push(v);
+                }
+            }
+        }
+    }
+    seam_verts.sort_unstable();
+    seam_verts.dedup();
+    assert!(seam_verts.len() >= 8);
+    assert_eq!(
+        inner_ring.len(),
+        seam_verts.len(),
+        "the deepest ring must have one vertex per seam vertex ({})",
+        seam_verts.len()
+    );
+    // The throat ring scale follows the live cut radius: 1.079x the seam
+    // width. For the old 0.00315 h cut that is the historical 0.649x of the
+    // solver's station-1 ring; with the narrow slit it is proportionally
+    // smaller instead of flaring 7x past the seam.
+    let throat_scale = foreplay_people::pelvic::vulva_aperture_throat_scale(0.0);
     for q in &inner_ring {
         let d = [q[0] - c1[0], q[1] - c1[1], q[2] - c1[2]];
         let axial = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2];
         let radial = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - axial * axial).max(0.0).sqrt();
         assert!(axial.abs() < 1e-5, "deepest ring vertex off the canal axis plane by {axial}");
         assert!(
-            (radial - 0.649 * r1).abs() < 1e-5,
-            "deepest ring radius {radial} is not the 0.649x station-1 canal ring radius {}",
-            0.649 * r1
+            (radial - throat_scale * r1).abs() < 1e-5,
+            "deepest ring radius {radial} is not the {throat_scale}x station-1 canal ring radius {}",
+            throat_scale * r1
         );
     }
     let (asset, _s) = with_pelvic_system(&p.anatomy, PelvicSex::Female).unwrap();
@@ -1461,12 +1487,18 @@ fn introitus_state_scales_real_aperture_and_throat_contracts() {
             ww,
             hh
         );
-        // Registered geometry: the aperture is re-derived below the glans
-        // (VULVA_APERTURE_RY_H = 0.00036 h) so it no longer cuts the meatus;
-        // measured neutral boundary 602 / open 642, and the seam grows 1.9x
-        // in both axes with the same state_stretch.
+        // The neutral aperture is the closed slit (grid-cut loop 10 + the
+        // 560 outer rim = 570 boundary vertices); the fully open endpoint
+        // reaches the previous wide 20 x 2.4 mm seam. The exact loop count
+        // is a property of the slit cut, so assert its structure here.
+        let outer_rim = 2 * (121 + 161) - 4;
+        let inner_ring_n = b.len() - outer_rim;
+        assert!(
+            inner_ring_n >= 8,
+            "only the deepest throat ring may be boundary besides the outer rim: {inner_ring_n}"
+        );
         if st == 0.0 {
-            assert_eq!(b.len(), 602);
+            assert_eq!(b.len(), 570);
             assert_eq!(w.pelvic.aperture_triangles.len(), 2);
             neutral = (ww, hh);
         } else {
