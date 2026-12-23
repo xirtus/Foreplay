@@ -1566,8 +1566,10 @@ impl Renderer {
         c.items.clear();
         c.streamed_vertices = 0;
         c.uploads = 0;
-        let mut sv: Vec<Vertex> = Vec::new();
-        let mut si: Vec<u32> = Vec::new();
+        // streamed meshes are copied once, straight into the staging memory of
+        // the stream buffers (no intermediate Vec)
+        let mut streamed: Vec<Arc<Mesh>> = Vec::new();
+        let (mut nv, mut ni) = (0usize, 0usize);
         let mut inst: Vec<InstanceRaw> = Vec::new();
         c.tex_groups.clear();
         let all = draws.iter().map(|d| (&d.mesh, d.model, None)).chain(textured.iter().enumerate().map(|(k, d)| (&d.mesh, d.model, Some(k))));
@@ -1598,10 +1600,11 @@ impl Renderer {
             let src = if e.gpu.is_some() {
                 DynSrc::Cached(key)
             } else {
-                let base = sv.len() as i32;
-                let first = si.len() as u32;
-                sv.extend_from_slice(&d.mesh.vertices);
-                si.extend_from_slice(&d.mesh.indices);
+                let base = nv as i32;
+                let first = ni as u32;
+                nv += d.mesh.vertices.len();
+                ni += d.mesh.indices.len();
+                streamed.push(d.mesh.clone());
                 c.streamed_vertices += d.mesh.vertices.len() as u32;
                 DynSrc::Stream { first, count: d.mesh.indices.len() as u32, base }
             };
@@ -1625,8 +1628,33 @@ impl Renderer {
             }
             q.write_buffer(&slot.as_ref().expect("dyn buffer").0, 0, bytes);
         };
-        grow(&mut c.stream_vb, bytemuck::cast_slice(&sv), wgpu::BufferUsages::VERTEX, "dyn stream vb");
-        grow(&mut c.stream_ib, bytemuck::cast_slice(&si), wgpu::BufferUsages::INDEX, "dyn stream ib");
+        let stream = |slot: &mut Option<(wgpu::Buffer, u64)>, need: u64, usage: wgpu::BufferUsages, label: &str, fill: &dyn Fn(&mut wgpu::QueueWriteBufferView)| {
+            let Some(size) = wgpu::BufferSize::new(need) else { return };
+            if slot.as_ref().is_none_or(|(_, cap)| *cap < need) {
+                let cap = need.next_power_of_two().max(65536);
+                *slot = Some((dev.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: cap, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), cap));
+            }
+            if let Some(mut view) = q.write_buffer_with(&slot.as_ref().expect("dyn buffer").0, 0, size) {
+                fill(&mut view);
+            }
+        };
+        let vsz = std::mem::size_of::<Vertex>();
+        stream(&mut c.stream_vb, (nv * vsz) as u64, wgpu::BufferUsages::VERTEX, "dyn stream vb", &|out: &mut wgpu::QueueWriteBufferView| {
+            let mut at = 0;
+            for m in &streamed {
+                let b: &[u8] = bytemuck::cast_slice(&m.vertices);
+                out.slice(at..at + b.len()).copy_from_slice(b);
+                at += b.len();
+            }
+        });
+        stream(&mut c.stream_ib, (ni * 4) as u64, wgpu::BufferUsages::INDEX, "dyn stream ib", &|out: &mut wgpu::QueueWriteBufferView| {
+            let mut at = 0;
+            for m in &streamed {
+                let b: &[u8] = bytemuck::cast_slice(&m.indices);
+                out.slice(at..at + b.len()).copy_from_slice(b);
+                at += b.len();
+            }
+        });
         grow(&mut c.inst, bytemuck::cast_slice(&inst), wgpu::BufferUsages::VERTEX, "dyn instances");
         c.items.len() as u32
     }

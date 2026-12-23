@@ -182,10 +182,8 @@ impl HostSession {
     }
 
     /// Sample rate of [`Self::audio`] (Hz).
-    /// One line on the GPU for a host's log: the features the
-    /// device was made with, e.g. `ray_query=1` when the water is ray traced.
     /// Where the last [`Self::frame`] spent its render time, one line:
-    /// `internal=WxH draws= encode_ms= (prep= ocean= cull= falls= rest= hud= submit=) wait_ms= copy_ms=`
+    /// `encode_ms= wait_ms= copy_ms= (submit= prep= cull= falls= ocean= rest= hud=) rt= sv= up= draws= internal=WxH`
     /// (encode = CPU encode and submit, split by stage, wait = until the GPU finished the frame and the readback, copy =
     /// reading the mapped pixels).
     pub fn timing(&self) -> String {
@@ -193,17 +191,15 @@ impl HostSession {
         let (wait, copy) = self.renderer.last_readback_ms;
         let ([ocean, cull, falls, rest, submit, prep, hud], falls_on) = self.renderer.last_encode_ms;
         format!(
-            "internal={}x{} draws={} rt={} streamed_verts={} uploads={} encode_ms={:.1} (prep={prep:.1} ocean={ocean:.1} cull={cull:.1} falls={falls:.1}{} rest={rest:.1} hud={hud:.1} submit={submit:.1}) wait_ms={:.1} copy_ms={:.1}",
-            s.internal.0,
-            s.internal.1,
-            s.draws,
+            "encode_ms={:.1} wait_ms={wait:.1} copy_ms={copy:.1} (submit={submit:.1} prep={prep:.1} cull={cull:.1} falls={falls:.1}{} ocean={ocean:.1} rest={rest:.1} hud={hud:.1}) rt={} sv={} up={} draws={} internal={}x{}",
+            s.cpu_ms,
+            if falls_on { "" } else { ",off" },
             self.renderer.water_rt_on() as u8,
             s.streamed_vertices,
             s.uploads,
-            s.cpu_ms,
-            if falls_on { "" } else { ",off" },
-            wait,
-            copy
+            s.draws,
+            s.internal.0,
+            s.internal.1,
         )
     }
 
@@ -213,6 +209,8 @@ impl HostSession {
         self.renderer.skip_readback_copy = skip;
     }
 
+    /// One line on the GPU for a host's log: the features the
+    /// device was made with, e.g. `ray_query=1` when the water is ray traced.
     pub fn gpu_summary(&self) -> String {
         let f = self.renderer.device.features();
         format!(
