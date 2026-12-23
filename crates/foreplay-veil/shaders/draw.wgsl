@@ -90,6 +90,7 @@ fn turned(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 
     var sum = vec3f(0.0);
     let blocks = vec3f(s.n.xyz) / 8.0;
     let side = 8.0 * h;
+    var fine_ = 1.0;
     for (var i = 0; i < 700 && t < end && through > 0.01; i++) {
         let q = eye + ray * t;
         let u = (q - s.origin.xyz) / size;
@@ -103,7 +104,7 @@ fn turned(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 
             continue;
         }
         // the further away, the longer the steps
-        let step = base * (1.0 + 0.0015 * t / h);
+        let step = base * (1.0 + 0.0015 * t / h) * fine_;
         var m = textureSampleLevel(gas, lin, u, 0.0);
         if (m.y + m.w * 30.0 + m.x < 0.004) { t += step; continue; }
         let v = textureSampleLevel(vel, lin, u, 0.0).xyz + wind_at(q.y);
@@ -118,6 +119,10 @@ fn turned(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 
         let k = thick(m, s.soot.w, s.dust.w) * eat;
         let glowing_soot = young(m) * eat;
         let all_ = k.x + k.y + glowing_soot;
+        // where a ray enters something thick, go back and take smaller steps: with long ones the
+        // skin would show where each ray happened to begin
+        if (all_ * step > 0.7 && fine_ > 0.3 && through > 0.2) { t -= step * 0.5; fine_ *= 0.5; continue; }
+        fine_ = min(fine_ * 1.25, 1.0);
         if (all_ > 1e-5) {
             // three looks reach six cells: from there on the coarse grid knows
             let close = near_sun(q, h, size) * (0.55 + 0.45 * eat);
@@ -156,10 +161,11 @@ fn turned(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 
         let o = vec2f(f32(i & 3), f32(i >> 2)) - 1.0;
         let c = clamp(b + o, vec2f(0.0), n - 1.0);
         let w = max(1.0 - abs(o - t) * 0.5, vec2f(0.0));
-        // only from pixels that saw about as deep
+        // only from pixels that saw about as deep, unless the smoke hides what is there anyway
         let there = textureLoad(depth, min(vec2i((c + 0.5) * shrink), top), 0);
-        let k = w.x * w.y / (1e-3 + abs(there - own) / max(max(own, there), 1e-6));
-        sum += textureLoad(small, vec2i(c), 0) * k; all_ += k;
+        let seen = textureLoad(small, vec2i(c), 0);
+        let k = w.x * w.y / (1e-3 + max(0.985 - seen.a, 0.0) * abs(there - own) / max(max(own, there), 1e-6));
+        sum += seen * k; all_ += k;
     }
     return sum / max(all_, 1e-6);
 }

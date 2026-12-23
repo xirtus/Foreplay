@@ -26,4 +26,8 @@ pub mod steel;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "show")]
+pub mod eiffel;
+#[cfg(feature = "show")]
+pub mod iron;
+#[cfg(feature = "show")]
 pub mod show;

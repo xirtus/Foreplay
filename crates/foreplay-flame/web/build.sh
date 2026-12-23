@@ -13,3 +13,5 @@ cargo build --release -p foreplay-flame --features web --bin flame-web --target 
 mkdir -p "$out"
 wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name flame "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/flame-web.wasm"
 cp "$here/index.html" "$out/"
+# the Eiffel Tower and the houses round it
+cargo run --release -p foreplay-polyamour --example eiffel_bake -- "$out/eiffel.bin"

@@ -42,8 +42,21 @@ cargo run --release -p foreplay-flame --features film --bin flame -- --scene pet
 crates/foreplay-flame/web/build.sh          # the same scenes live in a browser
 ```
 
-Scenes: `petrol`, `fire`, `breath`, `collapse`. The tower in `collapse` is a plain block that sinks
+Scenes: `petrol`, `fire`, `breath`, `collapse`, `eiffel`. The tower in `collapse` is a plain block that sinks
 into its own dust; real buildings are `foreplay-hometown`'s work.
+
+`eiffel` brings a fire whirl down out of a storm cloud onto the Eiffel Tower. Polymour's model of
+the tower is baked into a small file first; without it the scene shows the frame alone.
+
+```sh
+cargo run --release -p foreplay-polyamour --example eiffel_bake -- eiffel.bin
+cargo run --release -p foreplay-flame --features film --bin flame -- --scene eiffel --iron eiffel.bin --seconds 18 --out eiffel
+```
+
+The tower gives way as a `Frame` of 34 levels with four joints each, loaded and stressed about like
+the real one (10,000 t, some 55 MPa in the chords). `iron.rs` hangs the 121,000 triangles of the
+lattice in the cells of that frame. The iron heats `eiffel::HURRY` (180) times faster than it would,
+and the whirl's heat on the iron follows its shape, not the gas on the card.
 
 ## Wind
 

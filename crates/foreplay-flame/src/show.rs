@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Four small scenes and a stage to show them on, for the film program and the browser page.
+//! Five scenes and a stage to show them on, for the film program and the browser page.
 
 use crate::blast::Blast;
 use crate::breath::Breath;
 use crate::gas::{Gas, Nature, Puff, Room, Solid, Source};
+use crate::eiffel::{CLOUD, Eiffel};
 use crate::frame::Frame;
+use crate::iron::Iron;
 use bevy_math::{Mat4, Vec3};
 use foreplay_ground::{Air, Body, Tornado, Wind};
 use foreplay_veil::{Drawn, Look, SURFACE_WGSL, Shot, Veil};
@@ -21,6 +23,7 @@ struct Numbers {
     sun_colour: [f32; 4],
     sky: [f32; 4],
     size: [f32; 4],
+    storm: [f32; 4],
 }
 
 /// What happens in a film.
@@ -47,6 +50,7 @@ pub struct Scene {
     pub aim: Option<Vec3>,
     fire: Vec<Source>,
     tower: Option<Tower>,
+    eiffel: Option<Eiffel>,
     seed: u32,
 }
 
@@ -76,6 +80,10 @@ pub fn mast() -> Frame {
     f
 }
 
+/// Seconds the tower has burned when the scene opens, and when the charges go off.
+const TOWER_BURNED: f32 = 7.0;
+const TOWER_STANDS: f32 = 8.6;
+
 /// A stand-in for a tower that is brought down: a block that goes into its own dust. The real thing
 /// is `foreplay-hometown`'s business; this only shows what the dust does.
 #[derive(Debug)]
@@ -101,6 +109,45 @@ impl Tower {
             l if l < 2.0 * (x + z) => (Vec3::new(x, 0.0, z - (l - 2.0 * x)), Vec3::X),
             l if l < 2.0 * (2.0 * x + z) => (Vec3::new(x - (l - 2.0 * (x + z)), 0.0, -z), Vec3::NEG_Z),
             l => (Vec3::new(-x, 0.0, l - 2.0 * (2.0 * x + z) - z), Vec3::NEG_X),
+        }
+    }
+
+    /// It has been burning on some floors. The fires go down with it and burn on in the rubble.
+    fn burn(&self, t: f32, sources: &mut Vec<Source>) {
+        let tall = self.half.y * 2.0;
+        let up = (t / 1.5).min(1.0);
+        // place round the outline, height, size
+        for (i, (k, high, big)) in [
+            (0.10, 0.62, 1.0),
+            (0.24, 0.74, 0.8),
+            (0.33, 0.50, 0.9),
+            (0.60, 0.68, 1.0),
+            (0.86, 0.80, 0.9),
+            (0.04, 0.86, 0.7),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (p, out) = self.edge(k);
+            let y = high * tall - self.fallen;
+            let buried = y < 6.0;
+            let at = if buried {
+                p * (0.5 + 0.12 * i as f32) + Vec3::Y * 9.0
+            } else {
+                p + out * 2.0 + Vec3::Y * y
+            };
+            let radius = 4.6 * big * (0.4 + 0.6 * up);
+            sources.push(Source {
+                velocity: out * 4.0 + Vec3::Y * 9.0,
+                heat: 1050.0,
+                fuel: 1.8 * up,
+                soot: 5.0 * up,
+                rate: 9.0,
+                grip: 3.0,
+                ragged: 1.0,
+                rag_size: 2.6,
+                ..Source::fire(at, radius, 1.0)
+            });
         }
     }
 
@@ -152,7 +199,7 @@ impl Tower {
 }
 
 impl Scene {
-    /// `petrol`, `fire`, `breath` or `collapse`, with `cells` cells along the longest side.
+    /// `petrol`, `fire`, `breath`, `collapse` or `eiffel`, with `cells` cells along the longest side.
     #[must_use]
     pub fn new(dev: &wgpu::Device, queue: &wgpu::Queue, name: &str, cells: u32) -> Self {
         let sun = Vec3::new(-0.55, 0.62, 0.45);
@@ -161,7 +208,8 @@ impl Scene {
             "petrol" => Self::plain(gas(Vec3::new(44.0, 52.0, 44.0), cells), Vec3::new(6.0, 2.2, 62.0), Vec3::new(0.0, 11.0, 0.0), 40.0, sun),
             "fire" => Self::plain(gas(Vec3::new(7.0, 11.0, 7.0), cells), Vec3::new(2.0, 1.7, 12.5), Vec3::new(0.0, 3.0, 0.0), 40.0, sun),
             "breath" => Self::plain(gas(Vec3::new(64.0, 32.0, 28.0), cells), Vec3::new(-2.0, 4.0, 44.0), Vec3::new(-3.0, 9.5, 0.0), 37.0, sun),
-            "collapse" => Self::plain(gas(Vec3::new(300.0, 130.0, 300.0), cells), Vec3::new(60.0, 22.0, 260.0), Vec3::new(0.0, 42.0, 0.0), 40.0, sun),
+            "collapse" => Self::plain(gas(Vec3::new(300.0, 190.0, 300.0), cells), Vec3::new(60.0, 22.0, 260.0), Vec3::new(0.0, 42.0, 0.0), 40.0, sun),
+            "eiffel" => Self::plain(gas(Vec3::new(230.0, 420.0, 230.0), cells), Vec3::new(31.0, 4.0, 455.0), Vec3::new(-4.0, 196.0, 0.0), 57.0, sun),
             _ => panic!("no scene {name}"),
         };
         match name {
@@ -187,9 +235,19 @@ impl Scene {
                 // a lattice pylon in the way
                 s.mast = mast();
             }
+            "eiffel" => {
+                s.gas.nature = Nature { soot: 0.5, soot_burns: 3.0, burn: 4.5, ..Nature::sized(24.0) };
+                s.gas.wind = Vec3::new(-3.0, 0.0, 1.0);
+                s.gas.cycles = 2;
+                s.ground = 2.0;
+                s.look.fire = 2.6;
+                s.eiffel = Some(Eiffel::new());
+            }
             _ => {
                 // storeys coming down inside their own plan, floor after floor
-                s.gas.wind = Vec3::new(2.0, 0.0, 0.5);
+                s.gas.wind = Vec3::new(5.0, 0.0, 1.0);
+                // burning furniture, carpets and cables: nearly black
+                s.look.soot = Vec3::new(0.10, 0.095, 0.09);
                 s.look.dust = Vec3::new(0.90, 0.86, 0.80);
                 s.gas.nature = Nature { stir: 26.0, stir_cells: 3.0, swirl: 0.8, ..Nature::sized(30.0) };
                 s.gas.cycles = 2;
@@ -203,11 +261,16 @@ impl Scene {
         s.air.wind = Wind { velocity: [s.gas.wind.x, s.gas.wind.z], gusts: 0.5, ..Wind::default() };
         let solids: Vec<Solid> = s.blocks.iter().map(|b| Solid { centre: b.0.into(), half: b.1.into(), turn: Default::default() }).collect();
         s.gas.set_solids(queue, &solids);
+        if s.tower.is_some() {
+            for _ in 0..(TOWER_BURNED * 20.0) as u32 {
+                s.step(dev, queue, 1.0 / 20.0);
+            }
+        }
         s
     }
 
     fn plain(gas: Gas, eye: Vec3, target: Vec3, angle: f32, sun: Vec3) -> Self {
-        Self { gas, air: Air::default(), whirl: None, look: Look::default(), eye, target, angle, sun: sun.normalize(), ground: 0.0, blocks: Vec::new(), mast: Frame::default(), blasts: Vec::new(), breath: None, aim: None, fire: Vec::new(), tower: None, seed: 5 }
+        Self { gas, air: Air::default(), whirl: None, look: Look::default(), eye, target, angle, sun: sun.normalize(), ground: 0.0, blocks: Vec::new(), mast: Frame::default(), blasts: Vec::new(), breath: None, aim: None, fire: Vec::new(), tower: None, eiffel: None, seed: 5 }
     }
 
     /// Sets something off at a place on the ground.
@@ -218,6 +281,8 @@ impl Scene {
 
     /// A whirlwind over the middle of the scene, or none.
     pub fn whirl(&mut self, on: bool) {
+        // the storm brings its own
+        let on = on && self.eiffel.is_none();
         let r = self.gas.room();
         let tall = r.cells.y as f32 * r.cell;
         self.whirl = on.then(|| Tornado { foot: [0.0; 3], tall: tall * 1.3, core: tall * 0.055, speed: 3.2 * tall.sqrt(), walk: [0.0; 2], time: self.gas.time() });
@@ -277,6 +342,14 @@ impl Scene {
     pub fn step(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, dt: f32) {
         let t = self.gas.time();
         let mut sources = self.fire.clone();
+        for s in &mut sources {
+            // lit at one end; the flames run along the fuel
+            let k = (t / 1.3).min(1.0);
+            let k = k * k * (3.0 - 2.0 * k);
+            s.to = s.from.lerp(s.to, k);
+            s.radius = s.radius.map(|r| r * (0.3 + 0.7 * k));
+            s.rag_size *= 0.4 + 0.6 * k;
+        }
         let mut puffs = Vec::new();
         self.blasts.retain(|(_, b)| !b.spent());
         for (_, b) in self.blasts.iter_mut().filter(|(at, _)| t >= *at) {
@@ -289,7 +362,10 @@ impl Scene {
             puffs.extend(trails.into_iter().map(Puff::from));
         }
         if let Some(b) = &mut self.breath {
-            b.open = ((t - 0.2) * 4.0).clamp(0.0, 1.0) * if self.aim.is_some() { 1.0 } else { ((6.0 - t) * 2.0).clamp(0.0, 1.0) };
+            // it coughs before it roars
+            let start = ((t - 0.1) * 1.6).clamp(0.0, 1.0);
+            let coughs = 1.0 - 0.45 * (1.0 - start) * (1.0 + (t * 41.0).sin());
+            b.open = start * coughs * if self.aim.is_some() { 1.0 } else { ((6.0 - t) * 2.0).clamp(0.0, 1.0) };
             // the head sways, unless someone steers it
             b.towards = self.aim.map_or(Vec3::new(1.0, -0.10 + 0.06 * (t * 0.9).sin(), 0.05 * (t * 1.3).sin()), |a| a - b.mouth);
             sources.extend(b.source());
@@ -301,11 +377,17 @@ impl Scene {
             });
         }
         if let Some(t_) = &mut self.tower {
-            t_.step(t, dt, &mut puffs);
+            t_.burn(t, &mut sources);
+            t_.step(t - TOWER_STANDS, dt, &mut puffs);
             self.blocks[0].0[1] = t_.half.y - t_.fallen;
         }
         self.air.step(dt);
         let many = self.air.puffs.len();
+        if let Some(e) = &mut self.eiffel {
+            sources.extend(e.whirl(t, dt));
+            e.step(t, dt);
+            self.air.puffs.extend(e.fire.puffs(9));
+        }
         if let Some(w) = &mut self.whirl {
             w.step(dt);
             self.air.puffs.extend(w.puffs(8));
@@ -331,6 +413,7 @@ pub struct Stage {
     develop_group: wgpu::BindGroup,
     hdr: wgpu::TextureView,
     depth: wgpu::TextureView,
+    iron: Option<Iron>,
 }
 
 const MOST_RODS: usize = 4096;
@@ -405,7 +488,14 @@ impl Stage {
         };
         let scene_group = bind(&scene_layout, &[(0, numbers.as_entire_binding()), (1, blocks.as_entire_binding()), (2, rods.as_entire_binding()), (5, balls.as_entire_binding())]);
         let develop_group = bind(&develop_layout, &[(3, wgpu::BindingResource::TextureView(&hdr)), (4, wgpu::BindingResource::Sampler(&lin))]);
-        Self { size, numbers, blocks, rods, balls, scene, develop, scene_group, develop_group, hdr, depth }
+        Self { size, numbers, blocks, rods, balls, scene, develop, scene_group, develop_group, hdr, depth, iron: None }
+    }
+
+    /// Hands over the mesh of the Eiffel Tower, see [`Iron::new`]. Without it the scene shows the
+    /// frame that carries it.
+    pub fn iron(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, veil: &Veil, file: &[u8]) -> bool {
+        self.iron = Iron::new(dev, queue, veil, &self.numbers, self.size, file);
+        self.iron.is_some()
     }
 
     /// Draws one picture into `out`.
@@ -414,17 +504,23 @@ impl Stage {
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         let view_proj = s.view(w / h);
         let angle = 2.0 * ((s.angle.to_radians() * 0.5).tan() / (w / h).min(1.0)).atan();
-        let sun_colour = Vec3::new(3.6, 3.1, 2.5) * (0.35 + s.sun.y);
+        let stormy = s.eiffel.is_some();
+        let sun_colour = if stormy { Vec3::splat(0.004) } else { Vec3::new(3.6, 3.1, 2.5) * (0.35 + s.sun.y) };
         let sky = Vec3::new(0.55, 0.72, 1.0) * 0.55;
+        let sky = if stormy { Vec3::new(0.80, 0.88, 1.0) * 0.42 } else { sky };
         // the same film as the flames: less contrast than the eye sees
         let film = |t: f32| crate::steel::glow(t).max(Vec3::ZERO).powf(s.look.fire_contrast * 0.75);
         let mut rods: Vec<[f32; 12]> = Vec::new();
-        for r in s.mast.struts.iter().filter(|r| !r.parted) {
-            let ([a, b], g) = (r.ends.map(|e| s.mast.joints[e].at), film(r.heat.temperature));
+        let frame = s.eiffel.as_ref().map_or(&s.mast, |e| &e.frame);
+        let bare = s.eiffel.is_none() || self.iron.is_none();
+        for r in frame.struts.iter().filter(|r| bare && !r.parted) {
+            let ([a, b], g) = (r.ends.map(|e| frame.joints[e].at), film(r.heat.temperature));
             rods.push([a.x, a.y, a.z, r.radius, b.x, b.y, b.z, 0.16, g.x, g.y, g.z, 0.0]);
         }
-        for d in &s.mast.drops {
-            let (e, g) = (d.at - d.velocity * 0.012, film(d.temperature));
+        for d in &frame.drops {
+            let (e, g) = (d.at - d.velocity * if s.eiffel.is_some() { 0.05 } else { 0.012 }, film(d.temperature));
+            // far off a drop is thinner than a pixel: it shows by its light alone
+            let g = if s.eiffel.is_some() { g * 9.0 } else { g };
             rods.push([d.at.x, d.at.y, d.at.z, d.radius, e.x, e.y, e.z, 0.16, g.x, g.y, g.z, 0.0]);
         }
         rods.truncate(MOST_RODS);
@@ -439,7 +535,11 @@ impl Stage {
             sun: s.sun.extend(rods.len() as f32).to_array(),
             sun_colour: sun_colour.extend(s.ground).to_array(),
             sky: sky.extend(s.look.fire * 0.35).to_array(),
-            size: [w, h, 2.0 * (angle * 0.5).tan() / h, 0.0],
+            size: [w, h, 2.0 * (angle * 0.5).tan() / h, s.gas.time()],
+            storm: s.eiffel.as_ref().map_or([0.0; 4], |e| {
+                let at = e.fire.spine(CLOUD);
+                [at[0], at[2], Eiffel::cloud_glow(s.gas.time()), CLOUD]
+            }),
         };
         queue.write_buffer(&self.numbers, 0, bytemuck::bytes_of(&numbers));
         if !blocks.is_empty() {
@@ -449,7 +549,7 @@ impl Stage {
             queue.write_buffer(&self.rods, 0, bytemuck::cast_slice(&rods));
             queue.write_buffer(&self.balls, 0, bytemuck::cast_slice(&balls));
         }
-        let shot = Shot { view_proj, eye: s.eye, reversed_depth: true, sun: s.sun, sun_colour, sky, ground: Vec3::new(0.28, 0.23, 0.18), picture };
+        let shot = Shot { view_proj, eye: s.eye, reversed_depth: true, sun: s.sun, sun_colour, sky, ground: Vec3::new(0.28, 0.23, 0.18) * if stormy { 0.3 } else { 1.0 }, picture };
         let mut enc = dev.create_command_encoder(&Default::default());
         veil.prepare(dev, queue, &mut enc, &s.gas.volume(), &s.look, &shot, drawn);
         let attachment = |view| Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } });
@@ -464,6 +564,10 @@ impl Stage {
             pass.set_bind_group(0, &self.scene_group, &[]);
             pass.set_bind_group(1, drawn.surface(), &[]);
             pass.draw(0..3, 0..1);
+        }
+        if let (Some(e), Some(iron)) = (&s.eiffel, &self.iron) {
+            let (joints, levels) = e.skeleton();
+            iron.paint(queue, &mut enc, drawn.surface(), &joints, &levels, &self.hdr, &self.depth);
         }
         veil.draw(dev, &mut enc, &[drawn], &self.depth, &self.hdr);
         {

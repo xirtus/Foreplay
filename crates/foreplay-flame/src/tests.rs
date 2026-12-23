@@ -302,3 +302,33 @@ mod on_the_card {
         assert!((last - first).abs() < 0.12 && low < high - 0.1);
     }
 }
+
+#[cfg(feature = "show")]
+#[test]
+fn the_eiffel_tower_stands_until_the_whirl_reaches_it() {
+    let mut e = crate::eiffel::Eiffel::new();
+    let dt = 1.0 / 60.0;
+    let tip = e.rest.len() - 1;
+    let mut say = String::new();
+    for i in 0..60 * 20 {
+        let t = i as f32 * dt;
+        e.whirl(t, dt);
+        e.step(t, dt);
+        let moved = e.frame.joints[tip].at - e.rest[tip];
+        if t < 3.0 {
+            // the wind alone moves the real one by a few centimetres
+            assert!(moved.length() < 0.3 && e.frame.struts.iter().all(|s| !s.parted), "it gives way cold: {moved} at {t} s");
+        }
+        if i % 60 == 0 {
+            let hot = e.frame.struts.iter().map(|s| s.heat.temperature).fold(0.0, f32::max);
+            say += &format!("{t:.0} s: tip {moved:.1}, hottest {hot:.0} K, parted {}, drops {}\n", e.frame.struts.iter().filter(|s| s.parted).count(), e.frame.drops.len());
+        }
+    }
+    println!("{say}");
+    let down = e.rest[tip].y - e.frame.joints[tip].at.y;
+    assert!(down > 20.0, "it should have come down: {down} m");
+    let aside = (e.frame.joints[tip].at - e.rest[tip]).with_y(0.0).length();
+    assert!(aside > 20.0, "it should bend over, not sink: {aside} m");
+    // the legs under the second floor are out of the fire
+    assert!(e.frame.joints[4 * 6..4 * 7].iter().zip(&e.rest[4 * 6..]).all(|(j, r)| j.at.distance(*r) < 3.0));
+}
