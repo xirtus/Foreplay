@@ -301,13 +301,14 @@ impl Renderer {
         Ok(self.scatter.move_instances(&self.queue, first as u32, instances)?)
     }
 
-    #[allow(dead_code)]
     /// How fast far things fade into the light of the sky, per metre. 0.0018 suits a street; far
     /// views over a city want about 0.0004.
+    #[allow(dead_code)]
     pub fn distance_haze(&mut self, per_metre: f32) {
         self.thick = per_metre;
     }
 
+    #[allow(dead_code)]
     pub fn wind(&mut self, wind: Wind, sway: &[Sway]) -> Res<()> {
         self.scatter.set_wind(wind);
         Ok(self.scatter.set_sway(&self.queue, sway)?)

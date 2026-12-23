@@ -329,11 +329,10 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
         let back = max(dot(-n0, l), 0.0) * 0.55 + 0.10;
         c += k.albedo * vec3f(1.15, 1.25, 0.55) * SUN_COL * back * sun_at(p, l, turn) * k.occ;
     }
-    // the finishing pass hazes for a street; undo most of it for a big view
-    let was = exp(-max(dist - 6.0, 0.0) * 0.0018);
+    // this scene hazes itself: the finishing pass is told to add none
     let now = exp(-max(dist - 6.0, 0.0) * mode.y);
     let haze = vec3f(0.95, 0.80, 0.66);
-    c = (mix(haze * vec3f(0.80, 0.95, 1.20), c, now) - haze * (1.0 - was)) / was;
+    c = mix(haze * vec3f(0.80, 0.95, 1.20), c, now);
     var o: GBufferOut;
     o.color = vec4f(c, 1.0);
     // mirror weight for wet ground, resolved on screen afterwards

@@ -50,7 +50,7 @@ fn paint(s: &Scene, v: &View, sun: [f32; 3], haze: f32, opt: &Options) -> Res<()
     let n = sun.iter().map(|x| x * x).sum::<f32>().sqrt();
     let sun = Sun { dir: sun.map(|x| x / n), color: [5.7, 4.75, 3.65], ..Default::default() };
     let mut r = Renderer::new(&s.protos, &s.instances, &[], include_str!("material.wgsl"), Quality::still(opt.size, opt.samples))?;
-    r.distance_haze(4.0 * haze.min(0.0002));
+    r.distance_haze(0.0);
     let (img, [shadow, ms]) = r.frame(v, &sun, &[[0.0, haze, 0.0, 0.0]], &s.instances, |_| true)?;
     img.save(opt.out.join(format!("{}.png", v.name)))?;
     println!("{}: {} pieces in the scene; shadow maps {shadow:.0} ms, picture {ms:.0} ms", v.name, s.instances.len());
