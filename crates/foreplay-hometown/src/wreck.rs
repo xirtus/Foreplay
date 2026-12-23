@@ -60,8 +60,9 @@ pub enum Event {
     Crumble { part: u32, velocity: Vec3 },
     /// A part burnt away.
     Ash { part: u32 },
-    /// Loose pieces struck something.
-    Impact { at: Vec3, material: Material, force: f32 },
+    /// Loose pieces struck something: with this force, coming at this speed, and with the weight
+    /// (kg) that was stopped there. What only lies on something has a `speed` near 0.
+    Impact { at: Vec3, material: Material, force: f32, velocity: Vec3, mass: f32 },
 }
 
 /// Numbers of things sorted by the cells their boxes reach into, in one flat list.
@@ -995,10 +996,13 @@ impl Wreck {
         }
         for &(i, kick) in charges {
             if let Some(Some(b)) = self.bodies.get_mut(self.body_of[i as usize] as usize)
-                && b.chip.is_none()
                 && b.parts.first() == Some(&i)
             {
-                self.world.bodies[b.handle].set_linvel(kick, true);
+                if let Some(c) = &mut b.chip {
+                    c.v = kick;
+                } else {
+                    self.world.bodies[b.handle].set_linvel(kick, true);
+                }
                 b.before = kick;
             }
         }
@@ -1290,7 +1294,10 @@ impl Wreck {
             // both are 0 when a piece on the ground was taken away in this very step
             if hard > 3000.0 && a + b > 0 && self.events.len() < 4000 {
                 let i = if a > 0 { a - 1 } else { b - 1 } as usize;
-                self.events.push(Event::Impact { at: self.parts[i].center, material: self.rest[i].material, force: hard });
+                let fast = |i: u32| if i > 0 { self.bodies[self.body_of[i as usize - 1] as usize].as_ref().map_or(Vec3::ZERO, |b| b.prior) } else { Vec3::ZERO };
+                let velocity = if a > 0 { fast(a) - fast(b) } else { fast(b) };
+                let speed = velocity.dot(f).abs() / hard;
+                self.events.push(Event::Impact { at: self.parts[i].center, material: self.rest[i].material, force: hard, velocity, mass: hard * dt / BLUNT / speed.max(0.5) });
             }
         }
     }
@@ -1518,10 +1525,10 @@ impl Wreck {
                 if limbs.is_empty() {
                     c.v.z = c.v.z.min(before.z.max(before.length() * BOUNCE).max(HOP));
                 }
-                (id, i, c, knock)
+                (id, i, c, before, knock)
             })
             .collect();
-        for (id, i, c, knock) in done {
+        for (id, i, c, before, knock) in done {
             let k = i as usize;
             (self.parts[k].center, self.parts[k].rotation) = (c.center, c.rotation);
             self.changed[k] = true;
@@ -1545,7 +1552,7 @@ impl Wreck {
                 self.push(knock.on, push);
             }
             if hard > 3000.0 && self.events.len() < 4000 {
-                self.events.push(Event::Impact { at: c.center, material: self.rest[k].material, force: hard });
+                self.events.push(Event::Impact { at: c.center, material: self.rest[k].material, force: hard, velocity: before, mass: self.mass[k] });
             }
             if self.shatters(i) && hard > 350.0 || self.crumbles(i, hard) {
                 self.shatter(i);

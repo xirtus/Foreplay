@@ -2,23 +2,25 @@
 //! Brings a tower down with timed charges and says how fast that runs.
 //!
 //! `cargo run --release -p foreplay-hometown --features landmark,collapse --example demolition --
-//!  [--id LANDMARK | --storeys N] [--seconds S] [--stand S] [--out DIR] [--fps N]`
+//!  [--id LANDMARK | --storeys N] [--seconds S] [--stand S] [--levels M,M,...] [--spread S] [--out DIR] [--fps N]`
 //!
-//! `--out` writes where every piece is in each frame, see `foreplay_hometown::record`; the view
+//! `--levels` are the heights of the cuts in metres, `--spread` the seconds from the middle of the
+//! house to its corners. `--out` writes where every piece is in each frame, see `foreplay_hometown::record`; the view
 //! `rockefeller_fall` of Tessera's `skyline` example draws that.
 //!
 //! Without a landmark it is a plain steel frame, 98 x 31 m, with a stone skin.
 
-use bevy_math::{Vec2, Vec3};
+use bevy_math::Vec3;
+use foreplay_hometown::charges::Plan;
 use foreplay_hometown::ground::Ground;
 use foreplay_hometown::landmark::{Landmark, steel_frame};
-use foreplay_hometown::parts::PartKind;
 use foreplay_hometown::record::Recorder;
 use foreplay_hometown::wreck::Wreck;
 use foreplay_polyamour::demolish::Findings;
 
 fn main() {
     let (mut id, mut storeys, mut seconds, mut stand) = (None, 66usize, 6.0f32, 1.0f32);
+    let (mut levels, mut spread) = (None, None);
     let (mut out, mut fps) = (None::<std::path::PathBuf>, 24u32);
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
@@ -28,6 +30,8 @@ fn main() {
             "--storeys" => storeys = v.parse().expect("number"),
             "--seconds" => seconds = v.parse().expect("number"),
             "--stand" => stand = v.parse().expect("number"),
+            "--levels" => levels = Some(v.split(',').map(|z| z.parse().expect("metres")).collect()),
+            "--spread" => spread = Some(v.parse().expect("number")),
             "--out" => out = Some(v.into()),
             "--fps" => fps = v.parse().expect("number"),
             _ => panic!("unknown option {k}"),
@@ -46,13 +50,13 @@ fn main() {
     println!("{} parts, {} bear, {} left out, {} joints, {:.0} t, {:.1} s", l.frame.parts.len(), l.bearing, l.left_out.len(), l.frame.joints.len(), mass / 1000.0, t.elapsed().as_secs_f32());
     let (lo, hi) = l.frame.parts.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p.center - p.reach()), b.max(p.center + p.reach())));
     let ground = Ground { lo: lo.truncate(), hi: hi.truncate(), seed: 1, shape: Some(|_, _| 0.0) };
-    // the lowest columns, the middle rows first
-    let mid = (lo + hi) * 0.5;
-    let low: Vec<u32> = (0..l.bearing).filter(|&i| l.frame.parts[i].kind == PartKind::Column && l.frame.parts[i].center.z - l.frame.parts[i].reach().z < lo.z.max(0.0) + 0.05 * (hi.z - lo.z)).map(|i| i as u32).collect();
-    let when = |p: Vec3| 0.6 * (Vec2::new(p.x - mid.x, p.y - mid.y).length() / (hi - lo).truncate().length()) * 2.0;
-    let mut charges: Vec<(f32, u32)> = low.iter().map(|&i| (stand + when(l.frame.parts[i as usize].center), i)).collect();
-    charges.sort_by(|a, b| a.0.total_cmp(&b.0));
-    println!("{} charges", charges.len());
+    let mut plan = Plan::for_height(hi.z);
+    if let Some(l) = levels {
+        plan.levels = l;
+    }
+    plan.spread = spread.unwrap_or(plan.spread);
+    let mut charges = plan.charges(&l.frame);
+    println!("{} charges at {:.0?} m, the last after {:.1} s", charges.len(), plan.levels, charges.last().map_or(0.0, |c| c.second));
     const RATE: f32 = 60.0;
     let mut film = out.map(|o| Recorder::new(&o, l.frame.parts.clone(), l.from.clone(), m.pieces.len()).expect("a folder to write to"));
     let t = std::time::Instant::now();
@@ -62,15 +66,10 @@ fn main() {
     let (mut took, mut worst) = (0.0f32, 0.0f32);
     for n in 0..steps {
         let now = n as f32 / RATE;
-        let fire: Vec<(u32, Vec3)> = charges
-            .iter()
-            .take_while(|c| c.0 <= now)
-            // out of the way, towards the middle of the house
-            .map(|c| (c.1, (mid - w.parts[c.1 as usize].center).with_z(0.0).normalize_or(Vec3::X) * 9.0))
-            .collect();
+        let fire: Vec<(u32, Vec3)> = charges.iter().take_while(|c| stand + c.second <= now).map(|c| (c.part, c.kick)).collect();
         charges.drain(..fire.len());
         if !fire.is_empty() {
-            w.blow(&fire, 1.2);
+            w.blow(&fire, plan.gap);
         }
         if let Some(f) = &mut film
             && f.frames as f32 <= now * fps as f32

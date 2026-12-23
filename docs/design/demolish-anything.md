@@ -48,7 +48,9 @@ part of it is the near one.
 ## What the first tower showed
 
 30 Rockefeller Plaza (51,925 pieces, 16,979 of them bearing) was the first landmark to come down,
-with its lowest columns cut. The rules held, and these made it work:
+with a charge plan of four levels (`foreplay_hometown::charges::Plan`). Federal Hall, a stone
+building, followed: such a house stands on its walls, so the plan cuts bearing walls as well as
+columns. The rules held, and these made it work:
 
 - Columns two storeys long, passing through the slab between, are fine.
 - Slabs one a bay matter most: the falling block punches through them one by one. One slab a floor

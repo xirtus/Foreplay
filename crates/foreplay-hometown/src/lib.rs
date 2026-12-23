@@ -2,6 +2,7 @@
 //! Hometown: whole buildings as data, with everything that is really inside them.
 
 pub mod assembly;
+pub mod charges;
 #[cfg(feature = "collapse")]
 mod chips;
 #[cfg(feature = "collapse")]

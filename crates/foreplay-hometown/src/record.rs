@@ -6,8 +6,8 @@
 //!   matrix that brings the piece from where it stood to where it is, squeezed ones included. All
 //!   zero: the piece is gone.
 //! - `events.bin`: 10 values each: second, kind (0 joint gone, 1 pane shattered, 2 crushed,
-//!   3 blow), place, speed, how much (m2, m3, m3, N), stuff (1 brick, 2 plaster, concrete and
-//!   stone, 3 wood, 4 glass, 0 others).
+//!   3 something landed), place, velocity (of a landing: just before it), how much (m2, m3, m3,
+//!   kg stopped), stuff (1 brick, 2 plaster, concrete and stone, 3 wood, 4 glass, 0 others).
 
 use crate::assembly::Material;
 use crate::parts::Part;
@@ -59,7 +59,9 @@ impl Recorder {
                 Event::Shatter { part, velocity } => (1.0, of(part).center, velocity, of(part).volume(), Material::Glass),
                 Event::Crumble { part, velocity } => (2.0, of(part).center, velocity, of(part).volume(), of(part).material),
                 Event::Ash { .. } => continue,
-                Event::Impact { at, material, force } => (3.0, at, Vec3::ZERO, force, material),
+                // what only lies there is no news
+                Event::Impact { velocity, mass, .. } if velocity.length_squared() < 1.0 || mass < 5.0 => continue,
+                Event::Impact { at, material, velocity, mass, .. } => (3.0, at, velocity, mass, material),
             };
             let stuff = match material {
                 Material::Brick => 1.0,
