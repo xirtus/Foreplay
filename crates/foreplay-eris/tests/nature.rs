@@ -1,7 +1,13 @@
 //! Nature is an economy: what one eats, another misses.
 
+use bevy_math::Vec2;
 use foreplay_eris::living::nature::{Season, YEAR};
-use foreplay_eris::living::{World, land::PlaceKind, life::*, story::What};
+use foreplay_eris::living::{
+    World,
+    land::{Land, PlaceKind, Spot},
+    life::*,
+    story::What,
+};
 
 fn count(w: &World, what: What) -> usize {
     w.book.events.iter().filter(|e| e.what == what).count()
@@ -125,4 +131,55 @@ fn the_one_that_lost_remembers_who_won() {
         })
         .expect("nobody stood their ground");
     assert!(w.regard(e.other.unwrap(), e.who) < 0.0);
+}
+
+fn ravine() -> World {
+    let spot = |kind, name, x, y| Spot {
+        kind,
+        name,
+        pos: Vec2::new(x, y),
+        size: 12.0,
+    };
+    World::country(
+        Land::country(
+            "the ravine",
+            &[
+                spot(PlaceKind::Waterhole, "the plunge pool", 0.0, -20.0),
+                spot(PlaceKind::Woods, "the beeches", 60.0, 10.0),
+                spot(PlaceKind::Woods, "the hornbeams", -70.0, 0.0),
+                spot(PlaceKind::Meadow, "the clearing", 40.0, 120.0),
+                spot(PlaceKind::Ridge, "the crag", -20.0, -160.0),
+            ],
+        ),
+        5,
+    )
+}
+
+#[test]
+fn a_game_brings_its_own_country() {
+    let mut w = ravine();
+    w.advance(YEAR * DAY);
+    assert!(w.folk.is_empty());
+    for s in [Species::Deer, Species::Rabbit, Species::Owl] {
+        assert!(w.count(0, s) > 0, "no {s:?} left");
+    }
+    assert!(count(&w, What::Killed) > 0);
+}
+
+#[test]
+fn animals_run_from_the_player_and_remember_the_place() {
+    let mut w = ravine();
+    let ran = loop {
+        w.advance(10 * MINUTE);
+        assert!(w.now < 5 * DAY, "nobody was ever at the pool");
+        let ran = w.startle(Vec2::new(0.0, -20.0), 14.0);
+        if !ran.is_empty() {
+            break ran;
+        }
+    };
+    for i in ran {
+        let b = &w.beings[i as usize];
+        assert!(b.trip.is_some() || b.at != 0);
+        assert!(b.fear.iter().any(|f| f.0 == 0));
+    }
 }
