@@ -240,6 +240,15 @@ eight people and styles (`cargo test -p foreplay-people --test people -- --nocap
 | before | 86° | 78° | 105° | 108° | 2.1 to 3.2 cm/s |
 | with the limits | 45° | 50° | 33° | 38° | 2.2 to 3.3 cm/s |
 
+### Running it out (`runout.rs`)
+
+When whatever carried a person stops (a board at a curb, a jump off a cart, a shove), hand the
+pose and the speed to `runout::Runout::new(&skeleton, &globals, velocity)`, call `step(dt, &ground)`
+and draw `pose()`. The body turns to where it is going, puts one foot after the other under
+itself, steps up over edges, brakes, and ends standing with both feet down. No clips; any
+floor height function works. Skateboarders use it when the board hits something
+(`skate_film still OUT 1280 pad-hit SECONDS..`).
+
 ### Measured on a Genny person
 
 Same 19 s wish script, same 28 recorded clips (with mirrors), slide measured

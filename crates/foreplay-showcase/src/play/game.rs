@@ -14,7 +14,7 @@ use crate::mesh::{mat, Mesh, Paint};
 use crate::noise::smoothstep;
 use crate::render::View;
 use crate::scene::Scene;
-use bevy_math::{Mat4, Vec2, Vec3};
+use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use super::causal::{CausalFields, ImpulseKind};
 use super::combat::weapons::WeaponKind;
 use super::combat::Combat;
@@ -41,8 +41,9 @@ pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "fall
 pub const TRAIL_SPAWNS: [&str; 2] = ["trail", "mine"];
 /// Spawns that start an activity: `car` (beside a car), `skydive` (falling
 /// above the lookout), `surf` (paddling past the break), `skate` (board out,
-/// rolling into the plaza skate spot).
-pub const ACTIVITY_SPAWNS: [&str; 4] = ["car", "skydive", "surf", "skate"];
+/// rolling into the plaza skate spot), `skatepark` (board out on the deck above
+/// the big park's run).
+pub const ACTIVITY_SPAWNS: [&str; 5] = ["car", "skydive", "surf", "skate", "skatepark"];
 /// Driving showcases: `props_smash` (a gauntlet of street props ahead of a
 /// car), `parts` and `parts_crash` (the same two with the cars made of all their parts), `explode` (a car with a burning engine beside the crash lineup),
 /// `beach` (an off-roader on the dry sand above the surf beach, facing the sea),
@@ -490,7 +491,7 @@ impl IslandGame {
             "car" | "lineup" | "crash" | "parts" | "parts_crash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
             "skydive" => "lookout",
             "surf" => "surf_beach",
-            "skate" => "plaza",
+            "skate" | "skatepark" => "plaza",
             s => s,
         };
         let (pos, mut yaw) = spawn_point(&scene.layout, base).or_else(|| spawn_point(&scene.layout, "plaza")).unwrap_or((Vec3::new(0.0, 30.0, 0.0), 0.0));
@@ -644,6 +645,14 @@ impl IslandGame {
                 avatar.place(p, ayaw);
                 yaw = to_anim_yaw(ayaw);
             }
+            "skatepark" => {
+                if let Some(park) = lay.skatepark.as_ref() {
+                    let (p, run) = park.start();
+                    let ayaw = run.x.atan2(run.y);
+                    avatar.place(p, ayaw);
+                    yaw = to_anim_yaw(ayaw);
+                }
+            }
             _ => {}
         }
         let mut react = DriveReact::new(smash);
@@ -686,10 +695,10 @@ impl IslandGame {
                 yaw = y;
             }
         }
-        let skate = (spawn == "skate").then(|| {
+        let skate = matches!(spawn, "skate" | "skatepark").then(|| {
             avatar.enter_skate();
             let fwd = Vec3::new(avatar.yaw.sin(), 0.0, avatar.yaw.cos());
-            SkateSession::new(avatar.pos, avatar.yaw, fwd * 3.5, &skate_spot(lay))
+            SkateSession::new(avatar.pos, avatar.yaw, fwd * 3.5, &skate_spot(lay), floors(&scene))
         });
         let mut anim = avatar.anim();
         if let Some(s) = &skate {
@@ -781,7 +790,7 @@ impl IslandGame {
     fn seat(&self, i: usize) -> (Vec3, f32) {
         let car = &self.garage.cars[i];
         let fwd = car.rot * Vec3::Z;
-        let hip = car.seat_eye() - car.rot * Vec3::new(0.0, 0.72, 0.0);
+        let hip = car.cockpit().map_or_else(|| car.seat_eye() - car.rot * Vec3::new(0.0, 0.72, 0.0), |c| car.pos + car.rot * c.hip);
         (hip, fwd.x.atan2(fwd.z))
     }
 
@@ -879,16 +888,16 @@ impl IslandGame {
         let skate_edge = inp.skate && !self.prev_input.skate && !busy && self.driving.is_none();
         if skate_edge {
             if let Some(s) = self.skate.take() {
-                let f = s.feet();
-                let fwd = Vec3::new(s.rig.rider_yaw.sin(), 0.0, s.rig.rider_yaw.cos());
-                self.avatar.place(f, s.rig.rider_yaw);
+                let (f, yaw) = (s.feet(), s.yaw());
+                let fwd = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+                self.avatar.place(f, yaw);
                 self.avatar.vel = fwd * s.speed().min(4.0);
                 self.toast("Board picked up");
             } else if matches!(self.avatar.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) && self.avatar.grounded {
                 let spot = skate_spot(&scene.layout);
                 self.avatar.enter_skate();
-                self.skate = Some(SkateSession::new(self.avatar.pos, self.avatar.yaw, self.avatar.vel, &spot));
-                self.toast("Skating: W push  S brake  A/D carve  Space pop (+A kickflip, +D heelflip, +S shove-it)  Shift slide  Ctrl manual  RMB flick  K pick up");
+                self.skate = Some(SkateSession::new(self.avatar.pos, self.avatar.yaw, self.avatar.vel, &spot, floors(&scene)));
+                self.toast("Skating: W push  S brake  A/D carve  Space pop (+A kickflip, +D heelflip, +S shove-it)  in the air A/D spin, Space or E grab  Shift slide  Ctrl manual  RMB flick  K pick up");
             }
         }
         if self.skate.is_some() && self.driving.is_none() {
@@ -899,11 +908,15 @@ impl IslandGame {
                 powerslide: inp.sprint,
                 manual: inp.crouch,
                 revert: inp.melee,
+                grab: inp.interact,
                 mouse_stick: inp.aim,
                 look: input.look,
             };
-            let mut splash = false;
+            let (mut splash, mut on_foot) = (false, false);
             if let Some(s) = self.skate.as_mut() {
+                if let Some(scale) = self.hero.rider_scale() {
+                    s.fit(scale);
+                }
                 s.step(&c, &world, &spot, t);
                 for e in s.events.clone() {
                     match e {
@@ -913,11 +926,12 @@ impl IslandGame {
                         }
                         SkateEvent::Landed(_) => {}
                         SkateEvent::Splash => splash = true,
+                        SkateEvent::OnFoot => on_foot = true,
                         _ => {}
                     }
                 }
                 self.avatar.pos = s.feet();
-                self.avatar.yaw = s.rig.rider_yaw;
+                self.avatar.yaw = s.yaw();
                 self.avatar.set_external_mode(s.mode());
                 // the chase camera swings in behind the board unless the mouse is flicking or looking
                 if !inp.aim && input.look.length_squared() < 1e-8 && s.speed() > 1.5 && !s.is_bailed() {
@@ -929,6 +943,10 @@ impl IslandGame {
                 let s = self.skate.take().expect("skating");
                 self.avatar.exit_vehicle(s.feet(), s.rig.rider_yaw, s.rig.rider_vel);
                 self.toast("Splash: the board is gone");
+            } else if on_foot {
+                let s = self.skate.take().expect("skating");
+                self.avatar.place(s.feet(), s.yaw());
+                self.toast("Ran it out  (K: back on the board)");
             }
         }
 
@@ -1031,6 +1049,10 @@ impl IslandGame {
             anim.yaw = yaw;
             anim.velocity = self.garage.cars[i].vel;
         }
+        self.hero.set_seat(self.driving.and_then(|i| {
+            let car = &self.garage.cars[i];
+            car.cockpit().map(|c| (*c, Quat::from_rotation_y(-self.seat(i).1) * car.rot))
+        }));
         self.wake_timer -= DT;
         if matches!(anim.mode, AvatarMode::Wingsuit) && self.wake_timer <= 0.0 {
             self.wake_timer = 0.08;
@@ -1365,7 +1387,7 @@ impl IslandGame {
                 pos: Vec2::new(0.22, 0.935),
                 size_px: 13.0,
                 rgba: dim,
-                text: "W push  S brake  A/D carve  Space pop (+A kickflip  +D heelflip  +S shove-it)  Shift powerslide  Ctrl manual  Q revert  RMB flick  K board".into(),
+                text: "W push  S brake  A/D carve  Space pop (+A kickflip  +D heelflip  +S shove-it)  Air: A/D spin, Space/E grab  Shift slide  Ctrl manual  Q revert  RMB flick  K board".into(),
             });
         }
         if self.view_mode != ViewMode::Free {
@@ -1379,6 +1401,12 @@ impl IslandGame {
         }
         (texts, rects)
     }
+}
+
+/// The island's floors for a skate session.
+fn floors(scene: &Arc<Scene>) -> super::skate::Floors {
+    let scene = scene.clone();
+    Arc::new(move |p| IslandWorld::new(&scene.layout).ground_below(p))
 }
 
 impl Game for IslandGame {
@@ -1438,6 +1466,7 @@ impl Game for IslandGame {
             let depth = world.water_at(a.pos + Vec3::Y * 0.3, t).map_or(0.0, |w| w.height - a.pos.y);
             self.hero.around = super::skin::outdoors(e.rain, e.night, e.wind.length(), (depth / 1.6).clamp(0.0, 1.0));
         }
+        self.hero.rider = self.skate.as_ref().filter(|_| self.driving.is_none()).and_then(|s| s.rider(a));
         let body = if self.phys.active() && self.driving.is_none() { self.hero.pose_with(&anim, &feet_ground, t, Some(&mut self.phys)) } else { self.hero.pose(&anim, &feet_ground, t) };
         let first = self.view_mode == ViewMode::First && self.driving.is_none();
         // always hand combat the hero's grip so it never draws its stand-in weapon
@@ -1540,7 +1569,7 @@ impl Game for IslandGame {
             eye += j;
             target += j * 0.5;
         }
-        let ground = lay.h(eye.x, eye.z);
+        let ground = lay.ground(eye.x, eye.z);
         if self.view_mode != ViewMode::Free && eye.y < ground + 0.2 && self.rpg.camera_override().is_none() && self.driving.is_none() && !world.in_cave(eye) {
             eye.y = ground + 0.2;
         }

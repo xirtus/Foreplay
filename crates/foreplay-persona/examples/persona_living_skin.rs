@@ -21,10 +21,10 @@ mod studio;
 
 use bevy_math::Vec3;
 use foreplay_anatomy::pose::{PoseSpec, Side, affine_point, bone_index};
-use foreplay_people::{LivingSkin, Motion, Person, PersonRecipe, body_type};
+use foreplay_people::{LivingSkin, Motion, PersonRecipe, body_type, breath_field, breathe};
 use foreplay_persona::people_bridge::persona_person;
-use foreplay_skin::{BodyMotion, Drive, Surroundings};
-use std::f32::consts::{PI, TAU};
+use foreplay_skin::{Drive, Surroundings};
+use std::f32::consts::TAU;
 use studio::{Camera, Paint, Shot, Subject, shoot, sportswear, write_png};
 
 const X: [f32; 3] = [1.0, 0.0, 0.0];
@@ -100,7 +100,7 @@ fn run(out: &std::path::Path, name: &str, keys: &[(&str, &str)]) {
     v.advance(60.0 * num("cold", 0.0), &Drive::REST, &chill);
     let now = if text("cold").is_some() { chill } else { room };
     let cloth = sportswear(&person);
-    let chest = chest(&person);
+    let chest = breath_field(&person);
     let (frames, fps) = (num("frames", 1.0) as usize, num("fps", 24.0));
     for frame in 0..frames {
         let t = frame as f32 / frames as f32;
@@ -154,6 +154,7 @@ fn run(out: &std::path::Path, name: &str, keys: &[(&str, &str)]) {
             samples: num("samples", 2.0) as usize,
             split: num("split", 4.0) as u32,
             exposure: num("exposure", 0.8),
+            light_yaw: 0.0,
         };
         let t1 = std::time::Instant::now();
         let rgb = shoot(
@@ -171,6 +172,8 @@ fn run(out: &std::path::Path, name: &str, keys: &[(&str, &str)]) {
                 cloth: &cloth,
                 cloth_colour: Vec3::new(0.02, 0.35, 0.55),
                 hair_strands: num("hair", 0.0) as usize,
+                look_at: None,
+                look: None,
             },
             &shot,
         );
@@ -205,38 +208,4 @@ fn bend(p: &mut PoseSpec, num: &dyn Fn(&str) -> f32) {
         p.rotate(b, X, num("bow") / 8.0);
         p.rotate(b, Y, num("turn") / 8.0);
     }
-}
-
-/// Simple breathing and shivering for these films, from what [`BodyMotion`]
-/// says. In games the soft-body system does this.
-fn breathe(p: &mut PoseSpec, m: &BodyMotion, time: f32) {
-    p.rotate("thoracic_8", X, -2.6 * m.breath);
-    p.rotate("cervical_5", X, 1.8 * m.breath);
-    let shake = |k: f32| m.tremor * (TAU * m.tremor_hz * time * (1.0 + 0.07 * k) + 2.0 * k).sin();
-    for (i, s) in [Side::Left, Side::Right].into_iter().enumerate() {
-        let i = i as f32;
-        let up = if i == 0.0 { 1.0 } else { -1.0 };
-        p.rotate_side("humerus", s, Z, up * (1.6 * m.breath + 1.3 * shake(1.0 + i)));
-        p.rotate_side("humerus", s, X, 1.0 * shake(3.0 + i));
-        p.rotate_side("ulna", s, Y, 1.6 * shake(5.0 + i));
-        p.rotate_side("radius", s, Y, 1.6 * shake(5.0 + i));
-    }
-    p.rotate("thoracic_4", Y, 0.5 * shake(7.0));
-    p.rotate("cervical_5", Y, 0.7 * shake(8.0));
-}
-
-/// How far a full breath pushes each vertex out, metres.
-fn chest(person: &Person) -> Vec<f32> {
-    let k = person.rest_height() / 1.7;
-    person
-        .rest_skin()
-        .iter()
-        .map(|q| {
-            let (x, y) = (q[0].abs() / k, q[1] / k);
-            let hump = |c: f32, w: f32| ((y - c) / w).abs().min(1.0).mul_add(PI, 0.0).cos() * 0.5 + 0.5;
-            let trunk = ((0.19 - x) / 0.05).clamp(0.0, 1.0);
-            let front = (0.55 + q[2] / k * 5.0).clamp(0.15, 1.0);
-            trunk * front * (0.013 * hump(1.24, 0.22) + 0.009 * hump(1.06, 0.16))
-        })
-        .collect()
 }

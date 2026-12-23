@@ -2,7 +2,7 @@
 //! Draws the skyline set: the Chrysler Building in its Manhattan blocks and the Guggenheim on
 //! Fifth Avenue, built piece by piece.
 //!
-//! `cargo run --release -p foreplay-tessera-scatter --example skyline -- [--view chrysler|chrysler_crown|chrysler_street|empire|empire_top|empire_street|seagram|seagram_plaza|transamerica|transamerica_street|sfmoma|sfmoma_drum|sfmoma_screen|guggenheim|guggenheim_inside|all]
+//! `cargo run --release -p foreplay-tessera-scatter --example skyline -- [--view chrysler|chrysler_crown|chrysler_street|empire|empire_top|empire_street|seagram|seagram_plaza|transamerica|transamerica_street|sfmoma|sfmoma_drum|sfmoma_screen|rockefeller|rockefeller_side|rockefeller_entrance|rockefeller_frame|rockefeller_frame_close|guggenheim|guggenheim_inside|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
 
 mod city;
@@ -20,6 +20,7 @@ use foreplay_polyamour::building_model::BuildingModel;
 use foreplay_polyamour::skyline_chrysler::{ChryslerSpec, chrysler};
 use foreplay_polyamour::skyline_empire::{EmpireSpec, empire};
 use foreplay_polyamour::skyline_guggenheim::{GuggenheimSpec, guggenheim};
+use foreplay_polyamour::skyline_rockefeller::{RockefellerSpec, rockefeller};
 use foreplay_polyamour::skyline_seagram::{SeagramSpec, seagram};
 use foreplay_polyamour::skyline_sfmoma::{SfmomaSpec, sfmoma};
 use foreplay_polyamour::skyline_transamerica::{TransamericaSpec, transamerica};
@@ -295,7 +296,78 @@ fn main() -> Res<()> {
         }
         paint(&s, &views, &opt)?;
     }
+    if ["rockefeller", "rockefeller_side", "rockefeller_entrance"].iter().any(|v| wants(v)) {
+        let t = Instant::now();
+        let (m, f) = rockefeller(&RockefellerSpec::default())?;
+        println!("rockefeller: roof {:.1} m, {} floors, {} windows", f.roof, f.tower.floors, f.tower.windows);
+        let mut s = Scene::default();
+        load(&mut s, &m, "30 rockefeller plaza", t);
+        let g = rockefeller_center();
+        let near = DVec2::new(60.0, 0.0);
+        let open = [[58.0, 190.0, -14.0, 14.0]];
+        city::streets(&mut s, &g, near, 260.0, &open);
+        let t = Instant::now();
+        let eyes = [DVec3::new(203.0, 1.7, 2.0), DVec3::new(-330.0, 190.0, -480.0)];
+        let foot = DVec3::new(30.0, 20.0, 0.0);
+        let limit = move |x: f64, z: f64| {
+            eyes.iter().fold(f64::MAX, |lim, e| {
+                let d = DVec2::new(e.x - foot.x, e.z - foot.z);
+                let p = DVec2::new(x - foot.x, z - foot.z);
+                let t = (p.dot(d) / d.length_squared()).clamp(0.0, 1.2);
+                let side = (p - d * t).length();
+                if side > 70.0 || t <= 0.0 { lim } else { lim.min((foot.y + (e.y - foot.y) * t - 6.0).max(if side > 20.0 { 24.0 } else { 0.0 })) }
+            })
+        };
+        let towns = city::towers(&g, &[[-118.0, 56.0, -31.0, 31.0], open[0]], near, 120.0, 40, 61, &limit);
+        load(&mut s, &towns, "rockefeller center", t);
+        let mut views = Vec::new();
+        if wants("rockefeller") {
+            views.push((View { name: "rockefeller", cam: cam([203.0, 1.7, 2.0], [40.0, 95.0, 0.0], 72.0, 0.5, 0.3, 3000.0), sun: ([40.0, 120.0, 0.0], 300.0), reach: 500.0, exposure: 0.48 }, [0.35, 0.62, 0.70]));
+        }
+        if wants("rockefeller_side") {
+            views.push((View { name: "rockefeller_side", cam: cam([-330.0, 190.0, -480.0], [0.0, 140.0, 0.0], 44.0, 0.0, 1.0, 3000.0), sun: ([0.0, 130.0, 0.0], 320.0), reach: 600.0, exposure: 0.48 }, [0.35, 0.62, -0.70]));
+        }
+        if wants("rockefeller_entrance") {
+            views.push((View { name: "rockefeller_entrance", cam: cam([80.0, 1.7, 10.0], [50.0, 14.0, 0.0], 62.0, 0.3, 0.3, 3000.0), sun: ([50.0, 20.0, 0.0], 80.0), reach: 300.0, exposure: 0.48 }, [0.55, 0.60, 0.58]));
+        }
+        paint(&s, &views, &opt)?;
+    }
+    if wants("rockefeller_frame") || wants("rockefeller_frame_close") {
+        // cut-away: the skin taken off the 50th Street side above the base, to show the frame
+        let t = Instant::now();
+        let (m, _) = rockefeller(&RockefellerSpec::default())?;
+        let boxes = m.boxes();
+        let mut cut = BuildingModel { shapes: m.shapes.clone(), storeys: m.storeys.clone(), ..Default::default() };
+        cut.pieces = m.pieces.iter().zip(&boxes).filter(|(p, b)| p.bears || b.stuff == foreplay_polyamour::building_model::Stuff::Terracotta || b.center.z > 0.0 || b.center.y < 40.0).map(|(p, _)| *p).collect();
+        let bearing = m.pieces.iter().filter(|p| p.bears).count();
+        println!("rockefeller frame: {} pieces, {bearing} bearing, {} storeys", m.pieces.len(), m.storeys.len());
+        let mut s = Scene::default();
+        load(&mut s, &cut, "30 rockefeller plaza, cut away", t);
+        let g = rockefeller_center();
+        city::streets(&mut s, &g, DVec2::new(0.0, -40.0), 260.0, &[[58.0, 190.0, -14.0, 14.0]]);
+        let mut views = Vec::new();
+        if wants("rockefeller_frame") {
+            views.push((View { name: "rockefeller_frame", cam: cam([-110.0, 150.0, -150.0], [-10.0, 165.0, 0.0], 50.0, 0.0, 0.5, 3000.0), sun: ([0.0, 150.0, 0.0], 200.0), reach: 400.0, exposure: 0.5 }, [0.45, 0.6, -0.66]));
+        }
+        if wants("rockefeller_frame_close") {
+            views.push((View { name: "rockefeller_frame_close", cam: cam([-35.0, 200.0, -38.0], [-5.0, 196.0, -5.0], 55.0, 0.0, 0.3, 3000.0), sun: ([-10.0, 200.0, -5.0], 60.0), reach: 300.0, exposure: 0.5 }, [0.45, 0.6, -0.66]));
+        }
+        paint(&s, &views, &opt)?;
+    }
     Ok(())
+}
+
+/// Rockefeller Center round the slab at the origin: Rockefeller Plaza east (+x), Sixth Avenue
+/// west, 50th Street north (-z), 49th Street south, Fifth Avenue past the Channel Gardens.
+fn rockefeller_center() -> city::Grid {
+    let av = |mid: f64, half: f64| city::Road { along_x: false, mid, half };
+    let st = |mid: f64, half: f64| city::Road { along_x: true, mid, half };
+    city::Grid {
+        avenues: vec![av(-445.0, 15.0), av(-290.0, 15.0), av(-128.0, 15.0), av(57.5, 6.5), av(196.0, 15.0), av(350.0, 12.0), av(505.0, 12.0)],
+        streets: vec![st(-282.0, 9.0), st(-200.0, 9.0), st(-120.0, 9.0), st(-40.0, 9.0), st(40.0, 9.0), st(120.0, 9.0), st(200.0, 9.0), st(282.0, 9.0)],
+        extent: 760.0,
+        west: -760.0,
+    }
 }
 
 /// South of Market round the museum: Third Street west (-x) with Yerba Buena Gardens beyond it,

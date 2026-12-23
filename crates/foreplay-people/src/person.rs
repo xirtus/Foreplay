@@ -16,6 +16,7 @@ use crate::life::{Hormones, Life};
 use crate::measured;
 use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
+use crate::resting::RestingFace;
 use crate::scan_face::{SCAN_EXPRESSIONS, ScanExpression, ScanFaces};
 use foreplay_anatomy::pose::{Affine, PoseSpec, skinning_matrices};
 use foreplay_anatomy::rigged::{GennyBody, RigJoint, RiggedMesh, fit_dna, mhr_landmarks};
@@ -307,6 +308,9 @@ pub struct Person {
     /// Hands with knuckles, tendons and nails in [`Person::mesh`] (on by
     /// default); off gives the scan's smooth gloves, for far-away crowds.
     pub real_hands: bool,
+    /// Their face when they do nothing in particular, which they start out
+    /// with ([`Person::set_resting_face`]).
+    pub resting: RestingFace,
     regions: Vec<Region>,
     /// Rest skin -> Genny space scale (head uses it for expressions).
     head_scale: f32,
@@ -691,7 +695,8 @@ impl Person {
             tape,
             head_scale,
             face_shapes: None,
-            face: face_weights(&FaceMuscles::default(), recipe.scan_face),
+            face: face_weights(&RestingFace::of(recipe.seed).still(), recipe.scan_face),
+            resting: RestingFace::of(recipe.seed),
             scan_expression: [0.0; SCAN_EXPRESSIONS],
             seam: seam_split(basis),
         })
@@ -750,7 +755,23 @@ impl Person {
         hi - lo
     }
 
-    /// Set the face from muscle activations.
+    /// Gives them this face at rest and shows it.
+    pub fn set_resting_face(&mut self, face: RestingFace) {
+        self.resting = face;
+        self.set_face(&face.still());
+    }
+
+    /// The face `t` seconds in: `meant` over their [`Person::resting`] face,
+    /// with blinks, glances and breath. The eyeballs are the drawer's to turn
+    /// ([`FaceMuscles::look_side`] of the muscles this returns).
+    pub fn live_face(&mut self, meant: &FaceMuscles, t: f32) -> FaceMuscles {
+        let m = self.resting.under(meant, t);
+        self.set_face(&m);
+        m
+    }
+
+    /// Set the face from muscle activations. All off
+    /// (`FaceMuscles::default()`) is a mask without any tone.
     pub fn set_face(&mut self, m: &FaceMuscles) {
         self.face = face_weights(m, self.recipe.scan_face);
     }

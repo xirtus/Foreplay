@@ -79,6 +79,43 @@
     "notes": ""
   },
   {
+    "id": "air",
+    "name": "One wind that pushes everything",
+    "category": "physics",
+    "summary": "The wind of the whole engine: a steady wind with travelling gusts, plus Puffs, soft moving blobs of air (gusts, whirls, blast shells, breath, wakes) that add up. They carry momentum, ride on each other, widen and fade, are heard no faster than sound, go round Blocks, push bodies and lose what they give away. Tornado is a chain of them. The same sum in Rust and WGSL.",
+    "status": "experimental",
+    "crate": "foreplay-ground",
+    "paths": [
+      "crates/foreplay-ground/src/blow.rs",
+      "crates/foreplay-ground/shaders/blow.wgsl",
+      "crates/foreplay-ground/src/wind.rs"
+    ],
+    "entry": [
+      "Air",
+      "Puff",
+      "Block",
+      "Tornado",
+      "BLOW_WGSL"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "ground"
+    ],
+    "tags": [
+      "sandbox",
+      "physics",
+      "wind",
+      "weather"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/air.md"
+    ],
+    "repo": "",
+    "notes": "Air::at(place) gives m/s; Air::on_body(body, dt) gives N s and takes it from the gust; Air::stir leaves the wake of a moving body; Air::near(box) picks puffs for a shader or a gas solver. Blast fronts (front = 1) push gas and cloth only: give bodies the impulse. Tests: cargo test -p foreplay-ground."
+  },
+  {
     "id": "athenaion-level",
     "name": "Athenaion open world",
     "category": "world",
@@ -297,6 +334,36 @@
     "notes": "Pictures: cargo run --release -p foreplay-causeway --features iguazu --bin roadshots -- DIR (--only NAME, --size WxH, --samples N, --ground N). Tests: cargo test --release -p foreplay-causeway --features iguazu. On TerrainForge's hills: --features terrain --bin landshots."
   },
   {
+    "id": "cloth-hang",
+    "name": "Hanging cloth",
+    "category": "buildings",
+    "summary": "Cloth pinned along a line falls, folds and settles on the ground: tent walls, curtains, blankets over a rail. Give a line, how much wider the cloth is than the line and how deep it hangs; get back the resting shape as a grid for handmade_kit::slab. The threads, seams, felt, pile and loose hairs that go on it are Matsynth's cloth and strand modules; the vernacular example (views tent_inside, tent_cloth, tent_felt) shows them together.",
+    "status": "experimental",
+    "crate": "foreplay-polyamour",
+    "paths": [
+      "crates/foreplay-polyamour/src/cloth_hang.rs",
+      "crates/foreplay-tessera-scatter/examples/vernacular/fabric.rs"
+    ],
+    "entry": [
+      "drape",
+      "Hang",
+      "dress"
+    ],
+    "used_by": [
+      "crates/foreplay-polyamour/src/caravan_tent.rs"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "cloth",
+      "procedural"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
     "id": "combat",
     "name": "Combat: guns, swords, fists, enemies",
     "category": "gameplay",
@@ -344,7 +411,7 @@
     "id": "crumple",
     "name": "Cars, motorcycles and bicycles made of real parts that crumple",
     "category": "physics",
-    "summary": "Twenty-one whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier, open six-seater with fins, and four show cars: a glass pyramid, a copper wedge, a white saucer, a silver car with glass doors, and six sports and muscle cars, one in bare steel with doors that swing up), each a couple of hundred real parts, and eight two-wheelers (trick bicycle, road racer, town bicycle, motocrosser, sports twin, chopper, forties cruiser, scooter) down to chain links and spokes, with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Doors, hoods, lids, tailgates and canopies open on command. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
+    "summary": "More than thirty whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier, open six-seater with fins, four show cars: a glass pyramid, a copper wedge, a white saucer, a silver car with glass doors, six sports and muscle cars, one in bare steel with doors that swing up, a square sports saloon of the eighties, a long four-door of the seventies, two coupes of 1970 with pickup beds, and eight everyday cars: a boxy utility with clamshell doors, a round hatchback and its open sister, five square four-doors from 1970 to 1992), each a couple of hundred real parts, five heavy vehicles (touring coach, school bus, tow truck, fire engine, ambulance) with gear that works, and eight two-wheelers (trick bicycle, road racer, town bicycle, motocrosser, sports twin, chopper, forties cruiser, scooter) down to chain links and spokes, with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Doors, hoods, lids, tailgates and canopies open on command. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
     "status": "experimental",
     "crate": "foreplay-crumple",
     "paths": [
@@ -487,7 +554,7 @@
     "id": "face-studio",
     "name": "Face Studio",
     "category": "character",
-    "summary": "A window to shape a Persona face with the mouse: drag, pull out or pin 48 face points, both sides together or one alone, estrogen, testosterone, age, body fat and muscle sliders, every face slider with search, expressions played by the face's own muscles, undo, and saving as a small text file. Also in Persona Studio's Face tab. FaceStudio and StudioWorker in foreplay-persona draw it without a window.",
+    "summary": "A window to shape a Persona face with the mouse: drag, pull out or pin 48 face points, both sides together or one alone, estrogen, testosterone, age, body fat and muscle sliders, every face slider with search, expressions played by the face's own muscles, a natural resting face that can blink and look around, undo, and saving as a small text file. Also in Persona Studio's Face tab. FaceStudio and StudioWorker in foreplay-persona draw it without a window.",
     "status": "experimental",
     "crate": "foreplay-face-studio",
     "paths": [
@@ -1078,7 +1145,7 @@
     "id": "homestead",
     "name": "Homestead (whole suburban houses, inside and out)",
     "category": "world",
-    "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, furnished rooms, turned stairs with a scroll handrail, kitchens, brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
+    "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, or a Queen Anne Victorian with corner tower, wraparound porch, patterned slates and fireplaces; furnished rooms, turned stairs with a scroll handrail, kitchens, brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
     "status": "experimental",
     "crate": "foreplay-homestead",
     "paths": [
@@ -1324,7 +1391,7 @@
     "id": "learned-motion",
     "name": "Learned motion (motion matching locomotion)",
     "category": "character",
-    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps ankles, toes and knees inside human limits, fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), running out a stumble with procedural steps, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
@@ -1342,6 +1409,7 @@
       "body::BodyDriver",
       "joints::limit",
       "combat::Move",
+      "runout::Runout",
       "own::database",
       "foreplay_people::Mover"
     ],
@@ -1690,6 +1758,45 @@
     "notes": ""
   },
   {
+    "id": "old-flame",
+    "name": "Old Flame (fire, smoke, dust, explosions and hot steel)",
+    "category": "vfx",
+    "summary": "Moving gas on the graphics card: petrol explosions, pool fires, fire breath and the dust of falling buildings, all from one solver in which heat swells the air, fuel needs oxygen to burn and dust weighs. Blasts tell when and how hard their pressure wave hits a piece. Steel members heat by the European fire rules, and steel frames bend, buckle, tear and drip. It feels the shared wind and adds to it: gusts bend the flames, a tornado makes a fire whirl.",
+    "status": "experimental",
+    "crate": "foreplay-flame",
+    "paths": [
+      "crates/foreplay-flame"
+    ],
+    "entry": [
+      "Gas",
+      "Source",
+      "Puff",
+      "Blast",
+      "Breath",
+      "Member",
+      "Frame"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "veil",
+      "air"
+    ],
+    "tags": [
+      "fire",
+      "smoke",
+      "dust",
+      "explosions",
+      "destruction"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-flame/README.md"
+    ],
+    "repo": "",
+    "notes": "Films: cargo run --release -p foreplay-flame --features film --bin flame -- --scene breath --out DIR. Browser page: crates/foreplay-flame/web/build.sh. Without the gas feature: blast, breath, steel and frame as plain CPU code. Units: metres, Y up."
+  },
+  {
     "id": "oxide-mst",
     "name": "Oxide (standalone Hyper MST)",
     "category": "gameplay",
@@ -1789,7 +1896,7 @@
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",
-    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 31 named adult builds from bony to very heavy with muscle definition, average bodies that measure what real adults of that height and weight do (ANSUR II), estrogen, testosterone, age, fitness and weight sliders, muscle and flesh, single muscles, tone, fat pads and bones, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, face animation from phones (ARKit names) and MetaHuman curve names, faces that follow estrogen, testosterone, age, body fat and muscle, painted everyday clothes, and loose ones that swing and fold (LooseGarment: T-shirt, baggy trousers, shoes). Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py, including fine body details (thigh gap, buttock cleft and fold, armpit, waist pinch, breast spacing and roundness, navel) and the model's stance. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. MuscleRig makes the muscles shorten, thicken and tense in any pose, works out each one's effort from body weight and what the hands carry, and bulges the skin. body_wrap::wrap lays a fitted body onto a model's skin (your own, CC0 or permitted models) and saves the surface as a .fpwrap beside the preset, so the preset rebuilds that body itself. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, a natural resting face of their own that blinks, looks around and breathes (Person::live_face), random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 31 named adult builds from bony to very heavy with muscle definition, average bodies that measure what real adults of that height and weight do (ANSUR II), estrogen, testosterone, age, fitness and weight sliders, muscle and flesh, single muscles, tone, fat pads and bones, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, face animation from phones (ARKit names) and MetaHuman curve names, faces that follow estrogen, testosterone, age, body fat and muscle, painted everyday clothes, and loose ones that swing and fold (LooseGarment: T-shirt, baggy trousers, shoes). Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py, including fine body details (thigh gap, buttock cleft and fold, armpit, waist pinch, breast spacing and roundness, navel) and the model's stance. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. MuscleRig makes the muscles shorten, thicken and tense in any pose, works out each one's effort from body weight and what the hands carry, and bulges the skin. Jiggle makes fat, breasts and slack muscle lag, swing, settle and breathe on every body, by each person's own fat. body_wrap::wrap lays a fitted body onto a model's skin (your own, CC0 or permitted models) and saves the surface as a .fpwrap beside the preset, so the preset rebuilds that body itself; body_wrap::wrap_person with keep_head keeps a face made with our own face tools on top, and our own hands (with nails) are posed, turned and sized onto the model's. Hands close round any handle, finger by finger (grip::Hands). In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
     "status": "experimental",
     "crate": "foreplay-people",
     "paths": [
@@ -1813,10 +1920,12 @@
       "Person::mesh",
       "FaceMuscles",
       "Expression",
+      "RestingFace",
       "Motion",
       "Outfit",
       "BodyDetail",
       "LooseGarment",
+      "grip::Hands",
       "ScanFaces",
       "ScanFeature",
       "SCAN_CAST",
@@ -1833,9 +1942,11 @@
       "body_fit::fit",
       "BodyPreset",
       "body_wrap::wrap",
+      "body_wrap::wrap_person",
       "BodyScan",
       "InnerRig",
-      "MuscleRig"
+      "MuscleRig",
+      "Jiggle"
     ],
     "used_by": [
       "foreplay-showcase"
@@ -1856,7 +1967,8 @@
       "docs/people/gnm.md",
       "docs/people/inner-body.md",
       "docs/people/face-controls.md",
-      "docs/people/body-fit.md"
+      "docs/people/body-fit.md",
+      "docs/people/jiggle.md"
     ],
     "repo": "https://github.com/xirtus/genny",
     "notes": "Proof sheet: cargo run --release -p foreplay-people --example people_showcase -- OUT 10 7. Build a person ~120 ms (do it at load), pose+skin 0.13 ms, render mesh 0.25 ms. Gaps: flat eyes on the scan mesh, painted hair/clothes, expressions without a FaceTissue mix learned shapes. Standalone GPL-3 copy with the tissue solver: github.com/xirtus/genny."
@@ -2000,7 +2112,7 @@
     "id": "rail",
     "name": "Railways made of their real parts",
     "category": "world",
-    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. All drawn by code, with procedural finishes and a path-traced picture tool.",
+    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. All drawn by code, with procedural finishes and a path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-rail",
     "paths": [
@@ -2014,6 +2126,9 @@
       "BogieSpec",
       "EngineSpec",
       "Train",
+      "Running",
+      "Plan",
+      "Cars",
       "Works",
       "seek",
       "viaduct",
@@ -2285,7 +2400,8 @@
       "crates/foreplay-physics/src/skate_v2.rs",
       "crates/foreplay-physics/src/skate_v2/field.rs",
       "crates/foreplay-skate",
-      "crates/foreplay-showcase/src/play/skate.rs"
+      "crates/foreplay-showcase/src/play/skate.rs",
+      "crates/foreplay-showcase/src/skatepark.rs"
     ],
     "entry": [
       "SkateRigV2",
@@ -2303,8 +2419,11 @@
       "crates/foreplay-showcase/src/play/skate.rs"
     ],
     "controls": {
+      "A / D (in the air)": "spin",
+      "Ctrl (up a wall)": "go over the lip",
       "K": "drop the board and ride / pick it up",
-      "Space (skate)": "ollie"
+      "Space (skate)": "ollie; with A, D or S a kickflip, heelflip or shove-it",
+      "Space or E (in the air)": "grab"
     },
     "depends": [
       "avatar-locomotion"
@@ -2319,7 +2438,7 @@
       "templates/skate-sandbox/README.md"
     ],
     "repo": "",
-    "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset. Film: cargo run --release -p foreplay-skate --example skate_film -- film OUT 1280. The island player does not use Rider yet."
+    "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset. Film: cargo run --release -p foreplay-skate --example skate_film -- film OUT 1280. The island player rides with the same body: --play --spawn skatepark starts in the park, K drops the board anywhere."
   },
   {
     "id": "smash-props",
@@ -2633,13 +2752,15 @@
     "id": "tryst",
     "name": "Tryst: one frame for all graphics",
     "category": "rendering",
-    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (FP_TRYST=iguazu draws its waterfall in the shared frame). Also draws waterfalls: white sheets that tear into strands in free fall, with lacy foam where they land (falls::FallsRenderer).",
+    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (its graphics settings, P in the game, choose the waterfall and the forest floor). Also draws waterfalls: white water that breaks into clumps, or long strands, clear at the lip, with lacy foam where they land (falls::FallsRenderer).",
     "status": "experimental",
     "crate": "foreplay-tryst",
     "paths": [
       "crates/foreplay-tryst",
       "crates/foreplay-showcase/src/tryst.rs",
-      "crates/foreplay-showcase/src/tryst_floor.rs"
+      "crates/foreplay-showcase/src/tryst_floor.rs",
+      "crates/foreplay-showcase/src/settings.rs",
+      "crates/foreplay-showcase/src/cascade/wall.rs"
     ],
     "entry": [
       "Frame",
@@ -2652,7 +2773,10 @@
       "fernbank-island"
     ],
     "controls": {
-      "FP_TRYST": "a list of iguazu, tessera, or all. tessera: the forest floor and ferns drawn by Tessera. iguazu: Fernbank's waterfall drawn by Tryst's sheets and Iguazu's spray in the shared frame (off by default)"
+      "--set": "the same from the command line, for example --set falls=clumps,spray=heavy,floor=full,bright-woods=on,corner-shade=off,fine-shadows=off",
+      "FALLS_DRY": "1 leaves the water out of Fernbank's falls, to look at the rock behind it",
+      "FP_TRYST": "older switch, a list of iguazu (falls=clumps), tessera (floor=full, bright-woods=on), or all",
+      "P": "Fernbank's graphics settings: waterfall (Gemini's, clumps, long strands), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time"
     },
     "depends": [
       "iguazu",
@@ -2669,7 +2793,7 @@
       "docs/design/tryst.md"
     ],
     "repo": "",
-    "notes": "Steps 1 and 2 of 7 (docs/design/tryst.md). Build a Frame once per frame from the renderer's own view and light, then call frame.scatter_camera()/scatter_light() for Tessera and frame.iguazu_camera()/iguazu_draw()/iguazu_depth() for Iguazu (IguazuRenderer::with_depth draws into a reversed-depth pass). A/B in Fernbank: suprasurfer_island --capture DIR --views 03_falls_hero,03d_falls_foot with and without FP_TRYST=iguazu; FP_TRYST_LOG=1 prints live particle counts."
+    "notes": "Steps 1 and 2 of 7 (docs/design/tryst.md). Build a Frame once per frame from the renderer's own view and light, then call frame.scatter_camera()/scatter_light() for Tessera and frame.iguazu_camera()/iguazu_draw()/iguazu_depth() for Iguazu (IguazuRenderer::with_depth draws into a reversed-depth pass). A/B in Fernbank: suprasurfer_island --capture DIR --views 03_falls_hero,03d_falls_foot with --set falls=gemini and falls=clumps; FP_TRYST_LOG=1 prints live particle counts."
   },
   {
     "id": "unified-sandbox",
@@ -2740,6 +2864,39 @@
     "docs": [],
     "repo": "",
     "notes": "The cars made of parts wait in groups along the coast road, the first near the harbour, and are fetched when the player comes near (worked out once, then kept in the cache folder). `--spawn parts` lines the first seven up, `--spawn parts:denim,twill` the ones named, `--spawn parts_crash` sets up a ram. Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
+  },
+  {
+    "id": "veil",
+    "name": "Veil (one renderer for fire, smoke and dust)",
+    "category": "vfx",
+    "summary": "Draws any box of 3D texture that holds heat, soot and dust: soot glows by its temperature, sun and sky light the billows, fire lights the smoke and everything near it, and smoke casts shadows on the scene. Reads the depth buffer, works at full or reduced size, and runs in a browser with WebGPU.",
+    "status": "experimental",
+    "crate": "foreplay-veil",
+    "paths": [
+      "crates/foreplay-veil"
+    ],
+    "entry": [
+      "Veil",
+      "Volume",
+      "Look",
+      "Shot"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "fire",
+      "smoke",
+      "dust",
+      "volumes",
+      "rendering"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-veil/README.md"
+    ],
+    "repo": "",
+    "notes": "Fill a Volume yourself or take one from Old Flame's Gas::volume(). Surfaces take the light with SURFACE_WGSL."
   },
   {
     "id": "verifier",

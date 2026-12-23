@@ -879,7 +879,7 @@ fn west_front(m: &mut BuildingModel, kit: &Kit, s: &CathedralSpec) {
             wall_round(m, &c, [u0, u1], [y0, y1], [-1.4, 0.0], v2(1.1, 0.6), &[Gap::Round { u, y: yc, r: r + 0.95 }], 0.008, ROCK);
             round_ring(m, &c, u, yc, r, &order_section(0.5, [-1.3, -0.45]), 32, ROCK);
             round_ring(m, &c, u, yc, r + 0.48, &order_section(0.5, [-1.3, 0.06]), 32, ROCK);
-            rose(m, &c, u, yc, &RoseSpec { radius: r, petals: 12, rings: 2, z: [-1.15, -0.65], bar: 0.26, stuff: ROCK });
+            rose(m, &c, u, yc, &RoseSpec { radius: r, petals: 12, rings: 2, z: [-1.15, -0.65], bar: 0.17, stuff: ROCK });
             // the Virgin between two angels
             for (x, h) in [(0.0, 3.3), (-2.3, 2.8), (2.3, 2.8)] {
                 kit.block(m, c.at(u + x, y0, 1.0), v3(0.95, 1.5, 0.9), DMat3::IDENTITY);
@@ -977,7 +977,7 @@ fn transept_front(s: &CathedralSpec, l: &Levels) -> BuildingModel {
     }
     wall_round(m, &c, [-half, half], [belt, l.wall], [-0.8, 0.0], v2(1.2, 0.6), &[Gap::Round { u: 0.0, y: yc, r: r + 0.42 }], 0.006, ROCK);
     round_ring(m, &c, 0.0, yc, r, &order_section(0.44, [-0.75, 0.16]), 40, ROCK);
-    rose(m, &c, 0.0, yc, &RoseSpec { radius: r, petals: 12, rings: if r > 5.5 { 3 } else { 2 }, z: [-0.55, -0.10], bar: 0.22, stuff: ROCK });
+    rose(m, &c, 0.0, yc, &RoseSpec { radius: r, petals: 12, rings: 2, z: [-0.55, -0.10], bar: 0.16, stuff: ROCK });
     for (y, o) in [(low - 0.15, 0.55), (belt - 0.1, 0.25), (l.wall - 0.05, 0.6)] {
         string_course(m, &c, [-half - 0.3, half + 0.3], y, 0.02, &cornice(o, 0.6), 1.4, ROCK);
     }

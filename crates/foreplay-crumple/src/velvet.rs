@@ -121,8 +121,9 @@ fn rear(q: Vec3) -> f32 {
     square(q.x, q.y, [2.812, -0.6], [2.864, 0.430], 0.008)
 }
 fn glass(q: Vec3) -> f32 {
+    // seen from the side the windscreen lies in the same place
     if q.y < 0.40 || q.z < 0.7 { return 1.0; }
-    poly(q.x, q.z, &[[1.480, 0.792], [1.880, 1.022], [1.940, 1.040], [2.470, 1.046], [2.425, 0.792]], 0.014)
+    poly(q.x, q.z, &[[1.480, 0.792], [1.880, 1.022], [1.940, 1.040], [2.470, 1.046], [2.425, 0.792]], 0.014).max(0.030 - screen(q))
 }
 fn quarter(q: Vec3) -> f32 {
     if q.y < 0.40 || q.z < 0.7 { return 1.0; }
@@ -136,7 +137,7 @@ fn cut() -> Cut {
     Cut {
         coupe: Coupe::outline(FORM, [1.260, 2.440], [0.178, 0.770], PILLAR, 2.72, 0.90),
         cell: 0.0088, wide: 0.96, arch, low, nose: front, hood, scuttle, door, sill, roof, deck: none, boot, tail: stern, screen, rear, glass, quarter,
-        vent: Some([[1.735, 0.796], [1.905, 1.034]]), over: Finish::Paint, cloth: (mild, 0.9), bright: true,
+        vent: Some([[1.735, 0.796], [1.905, 1.034]]), over: Finish::Paint, cloth: (mild, 0.9), bright: true, behind: None, bed: None,
     }
 }
 
@@ -341,7 +342,7 @@ fn works(b: &mut Bench) {
 fn inside(b: &mut Bench) {
     b.stage = 5;
     let m = chassis();
-    bucket(b, &Bucket { front: c(1.660, 0.375, 0.325), wide: 0.245, tall: 0.515, lean: 0.225, sewn: Sewn::Across, rest: Rest::Whole, hug: 0.045, kg: 14.0 }, 0.182);
+    bucket(b, &Bucket { front: c(1.660, 0.375, 0.268), wide: 0.245, tall: 0.515, lean: 0.225, sewn: Sewn::Across, rest: Rest::Whole, hug: 0.045, kg: 14.0 }, 0.182);
     for x in [1.76, 2.04] {
         for y in [0.24, 0.52] { b.bolt("seat shell ~", "floor tub", c(x, y, 0.195), 8.0); }
     }
@@ -405,7 +406,7 @@ fn inside(b: &mut Bench) {
     for y in [0.10, -0.14] { b.bolt_once("heater box", "front bulkhead", c(1.290, y, 0.560), 6.0); }
     b.rides("mirror", boxed(c(1.850, 0.0, 0.975), [0.100, 0.026, 0.010], 0.009).with(&rod(c(1.855, 0.0, 0.985), c(1.872, 0.0, 1.025), 0.006)), Finish::Chrome, 0.4, "screen header");
     b.rides("mirror face", boxed(c(1.861, 0.0, 0.975), [0.094, 0.021, 0.001], 0.001), Finish::Mirror, 0.05, "screen header");
-    b.rides("sun visor ~", Mesh::grid(12, 36, |s, t| FORM.top(1.905 + 0.130 * s, 0.09 + 0.36 * t, -0.080 - 0.006 * s)).thick(0.010), Finish::Lining, 0.4, "screen header");
+    b.rides("sun visor ~", Mesh::grid(12, 36, |s, t| FORM.top(1.905 + 0.130 * s, 0.09 + 0.36 * t, -0.055 - 0.006 * s)).thick(0.010), Finish::Lining, 0.4, "screen header");
 }
 
 fn joints(b: &mut Bench) {

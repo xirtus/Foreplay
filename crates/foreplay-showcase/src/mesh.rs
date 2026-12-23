@@ -81,6 +81,9 @@ pub mod mat {
     /// People: living skin, clothes and scalp (`play/skin.rs`, skin.wgsl).
     /// colour = skin or dye; every other field is packed, see `play::skin`.
     pub const PERSON_SKIN: u32 = 31;
+    /// RockForge granite (`foreplay-quarry`), wet or dry. uv = bed hardness, freshness;
+    /// aux = openness; colour alpha = dryness.
+    pub const STONE: u32 = 32;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the
@@ -281,6 +284,22 @@ impl Mesh {
             self.vertices.push(v);
         }
         self.indices.extend(other.indices.iter().map(|i| i + base));
+    }
+
+    /// A skate part or park piece moved by `at`; uvs are metres seen from above.
+    pub fn append_skate(&mut self, m: &foreplay_skate::SkateMesh, at: Vec3, paint: &Paint) {
+        let mut ids = vec![u32::MAX; m.positions.len()];
+        for t in &m.triangles {
+            let [a, b, c] = t.map(|i| {
+                let i = i as usize;
+                if ids[i] == u32::MAX {
+                    let p = m.positions[i] + at;
+                    ids[i] = self.vertex(p, m.normals[i], Vec2::new(p.x, p.z), paint);
+                }
+                ids[i]
+            });
+            self.tri(a, b, c);
+        }
     }
 
     /// Recompute smooth normals from triangles (area weighted).

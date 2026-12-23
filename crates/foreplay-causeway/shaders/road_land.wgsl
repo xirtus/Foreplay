@@ -8,7 +8,7 @@
 // Goes with road_light.wgsl, whose `V` holds the grid: V.lie = low corner x, z, cell (m), -;
 // V.right.w = points a side, 0 where there is no land.
 
-struct Plot { h: f32, u: f32, s: f32, water: f32, share: u32, bare: f32, path: u32, worn: u32 }  // share: hard, tone, green, loose; path: across, along; worn: half width, wear, pressed, who
+struct Plot { h: f32, u: f32, s: f32, water: f32, share: u32, bare: u32, path: u32, worn: u32 }  // share: hard, tone, green, loose; path: across, along; worn: half width, wear, pressed, who; bare: bare rock, and how far from the middle of a wheel rut, in 2 m
 @group(0) @binding(7) var<storage, read> plots: array<Plot>;
 
 // A small path at `q` (across, along): what bikes, animals and climbers leave in the earth.
@@ -103,6 +103,7 @@ fn land_skin(p: vec2<f32>, px: f32) -> Lay {
     var wet = vec2<f32>(0.0);
     var way = vec2<f32>(0.0);
     var bare = 0.0;
+    var wheel = 0.0;
     var path = vec2<f32>(0.0);
     var worn = vec4<f32>(0.0);
     var close = 1e9;
@@ -115,7 +116,8 @@ fn land_skin(p: vec2<f32>, px: f32) -> Lay {
             let q = plots[(i32(m.y) + j - 1) * n + i32(m.x) + i - 1];
             let w = wx[i] * wz[j];
             land += q.h * w;
-            bare += q.bare * w;
+            bare += unpack2x16unorm(q.bare).x * w;
+            wheel += unpack2x16snorm(q.bare).y * 2.0 * w;
             fall += q.h * vec2<f32>(dx[i] * wz[j], wx[i] * dz[j]);
             share += unpack4x8unorm(q.share) * w;
             if (q.water > -50.0) { wet += vec2<f32>(q.water, 1.0) * w; }
@@ -184,6 +186,7 @@ fn land_skin(p: vec2<f32>, px: f32) -> Lay {
     let half = R.build.x;
     let on = ss(half + 0.40, half - 0.10, abs(way.x) + 0.30 * fb(vec3<f32>(p * 1.9, 12.0)) + 0.10 * fb(vec3<f32>(p * 9.0, 13.0)));
     if (on > 0.0) {
+        ROAD_WHEEL = select(wheel, 9.0, wheel > 1.9);
         var r = road_skin(way, px);
         // a road is made of the ground it runs over
         r.c *= mix(vec3<f32>(1.0), earth / vec3<f32>(0.190, 0.146, 0.100), 0.7);

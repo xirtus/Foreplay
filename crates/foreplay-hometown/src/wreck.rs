@@ -19,10 +19,12 @@ const NONE: u32 = u32::MAX;
 /// Buildings are built for this many times their own weight at least.
 const SAFETY: f32 = 2.2;
 const G: f32 = 9.81;
-/// No piece of a building flies faster than this, m/s.
+/// No piece of a building flies faster than this, m/s, or than a fall from the top makes it.
 const FASTEST: f32 = 30.0;
 /// Share of a contact's push in one step that a joint feels at once.
 const BLUNT: f32 = 0.35;
+/// Share of its height that a buckled column loses.
+const FOLDS: f32 = 0.6;
 /// Share of its bond that is left to a brick or slate once the board behind it flaps about.
 const PEELED: f32 = 0.05;
 /// Bricks and slates that may drop off falling pieces in one step, and loose bodies in motion
@@ -36,7 +38,7 @@ const STRAY: f32 = 0.35;
 const LIFT: f32 = 0.012;
 /// Metres that a piece may move in so many seconds and still count as lying still. Scraps jammed
 /// inside tonnes of wall keep nudging it, so heavy pieces may move more: twice as far from 1.6 t,
-/// five times from 25 t.
+/// five times from 25 t and never more.
 const CREEP: f32 = 0.025;
 const HEAVY: f32 = 200.0;
 const REST: f32 = 0.5;
@@ -87,7 +89,7 @@ impl Body {
     /// Counts the steps in which the piece stayed where it is, trembling or creeping aside. True
     /// when it has lain still long enough.
     fn lies(&mut self, at: Vec3, turned: Quat, mass: f32, dt: f32) -> bool {
-        let creep = CREEP * (mass / HEAVY).cbrt().max(1.0);
+        let creep = CREEP * (mass / HEAVY).cbrt().clamp(1.0, 5.0);
         if at.distance_squared(self.anchor.0) > creep * creep || turned.dot(self.anchor.1).abs() < 0.9985 {
             (self.anchor, self.still) = ((at, turned), 0);
         }
@@ -110,7 +112,8 @@ struct Body {
     settled: bool,
     /// How it moved a step ago, and whether bricks or slates hang on it.
     was: (Vec3, Vec3),
-    /// Its speed and place after the last step.
+    /// Its speed after the step before the last, and its speed and place after the last.
+    prior: Vec3,
     before: Vec3,
     place: (Quat, Vec3),
     faced: bool,
@@ -146,6 +149,9 @@ pub struct Wreck {
     bodies: Vec<Option<Body>>,
     collider: Vec<Option<r3d::ColliderHandle>>,
     ground: Ground,
+    /// Height of the building, and how fast its pieces may get.
+    top: f32,
+    fastest: f32,
     world: r3d::PhysicsWorld,
     limbs: Vec<(Limb, r3d::RigidBodyHandle)>,
     /// Solid things that are not part of the building: middle and half size.
@@ -156,6 +162,8 @@ pub struct Wreck {
     settled_by: Vec<Pair6>,
     gravity_load: Vec<Pair6>,
     contact: Vec<Vec3>,
+    /// The same with pushes from below and above added up instead of cancelling out.
+    pressed: Vec<Vec3>,
     touched: Vec<u32>,
     /// Bricks and slates shaken off a falling piece, about to leave it.
     shaken: std::collections::VecDeque<u32>,
@@ -197,6 +205,12 @@ fn near(l: &Limb, at: Vec3) -> bool {
 /// thinner solid keeps pieces apart.
 fn core_of(half: Vec3) -> Vec3 {
     (half - Vec3::splat(0.004)).max(half * 0.6).max(Vec3::splat(0.002))
+}
+
+/// The axis of a part that stands up most.
+fn upright(turn: Quat) -> usize {
+    let z = [Vec3::X, Vec3::Y, Vec3::Z].map(|a| (turn * a).z.abs());
+    (0..3).fold(0, |m, a| if z[a] > z[m] { a } else { m })
 }
 
 /// Whether a part on its own is small enough to fly as a [`Chip`].
@@ -267,6 +281,7 @@ impl Wreck {
             }
         }
         let mass: Vec<f32> = parts.iter().map(Part::mass).collect();
+        let top = parts.iter().map(|p| p.center.z + p.reach().z).fold(0.0, f32::max);
         let mut node = vec![NONE; n];
         let mut node_part = Vec::new();
         for (i, p) in parts.iter().enumerate() {
@@ -287,6 +302,8 @@ impl Wreck {
             bodies: Vec::new(),
             collider: vec![None; n],
             ground,
+            top,
+            fastest: (2.0 * G * top).sqrt().max(FASTEST),
             world: r3d::PhysicsWorld::new(),
             blocks: Vec::new(),
             grid: Grid::default(),
@@ -294,6 +311,7 @@ impl Wreck {
             settled_by: Vec::new(),
             gravity_load: Vec::new(),
             contact: vec![Vec3::ZERO; n],
+            pressed: vec![Vec3::ZERO; n],
             touched: Vec::new(),
             shaken: Default::default(),
             leaving: vec![false; n],
@@ -484,7 +502,8 @@ impl Wreck {
         w.integration_parameters.max_ccd_substeps = 0;
         // the ground: rapier's height fields are Y up
         // land laid out by hand has kerbs and pits, and is small
-        let (n, step) = if self.ground.shape.is_some() { (501usize, 0.16f32) } else { (321, 0.5) };
+        let wide = (self.ground.hi - self.ground.lo).max_element() + 60.0;
+        let (n, step) = if self.ground.shape.is_some() { (501usize, (wide / 500.0).max(0.16)) } else { (321, (wide / 320.0).max(0.5)) };
         let (from, z) = self.ground.grid(n, step);
         let side = (n - 1) as f32 * step;
         let heights = r3d::Array2::from_fn(n, n, |i, j| z[(n - 1 - i) * n + j]);
@@ -586,7 +605,7 @@ impl Wreck {
             self.changed[k] = true;
             self.leave(from);
             let chip = Chip { center: q * self.rest[k].center + t, rotation: (q * self.rest[k].rotation).normalize(), v, w };
-            self.bodies.push(Some(Body { handle: r3d::RigidBodyHandle::invalid(), chip: Some(chip), parts, proved: 0.0, still: 0, anchor: (Vec3::MAX, Quat::IDENTITY), settled: false, was: (v, w), before: v, place: (q, t), faced: false }));
+            self.bodies.push(Some(Body { handle: r3d::RigidBodyHandle::invalid(), chip: Some(chip), parts, proved: 0.0, still: 0, anchor: (Vec3::MAX, Quat::IDENTITY), settled: false, was: (v, w), prior: v, before: v, place: (q, t), faced: false }));
             return;
         }
         let body = r3d::RigidBodyBuilder::dynamic()
@@ -614,7 +633,7 @@ impl Wreck {
         }
         self.leave(from);
         let faced = parts.len() > 1 && parts.iter().any(|&i| self.rest[i as usize].kind == PartKind::Facing);
-        self.bodies.push(Some(Body { handle, chip: None, parts, proved: 0.0, still: 0, anchor: (Vec3::MAX, Quat::IDENTITY), settled: false, was: (v, w), before: v, place: (q, t), faced }));
+        self.bodies.push(Some(Body { handle, chip: None, parts, proved: 0.0, still: 0, anchor: (Vec3::MAX, Quat::IDENTITY), settled: false, was: (v, w), prior: v, before: v, place: (q, t), faced }));
     }
 
     /// A part moves with one piece only, or the two would tug it to and fro.
@@ -793,6 +812,144 @@ impl Wreck {
         }
     }
 
+    /// Sets off charges on bearing parts: each is cut loose from everything, a piece of `gap` metres
+    /// is gone from its upper end, and the rest is kicked away at `kick`, m/s.
+    pub fn blow(&mut self, charges: &[(u32, Vec3)], gap: f32) {
+        for &(i, _) in charges {
+            let k = i as usize;
+            if self.gone[k] {
+                continue;
+            }
+            let cut: Vec<u32> = self.links_of(i).filter(|&k| self.joint_spring[k as usize] != NONE).collect();
+            for k in cut {
+                self.kill_joint(k);
+            }
+            self.shorten(k, gap);
+        }
+        let from: std::collections::BTreeSet<u32> = charges.iter().map(|c| self.body_of[c.0 as usize]).collect();
+        for body in from {
+            self.quiet = 0;
+            self.split(body);
+        }
+        for &(i, kick) in charges {
+            if let Some(Some(b)) = self.bodies.get_mut(self.body_of[i as usize] as usize)
+                && b.chip.is_none()
+                && b.parts.first() == Some(&i)
+            {
+                self.world.bodies[b.handle].set_linvel(kick, true);
+                b.before = kick;
+            }
+        }
+    }
+
+    /// Gives a loose part that is a piece of its own a solid of its new size.
+    fn remake(&mut self, i: u32) {
+        let id = self.body_of[i as usize] as usize;
+        let k = i as usize;
+        if let Some(Some(b)) = self.bodies.get(id)
+            && b.chip.is_none()
+            && b.parts.len() == 1
+        {
+            let handle = b.handle;
+            if let Some(c) = self.collider[k].take() {
+                self.world.remove_collider(c);
+            }
+            self.collider[k] = Some(self.world.insert_collider(soft_collider(&self.rest[k], self.mass[k], i, false), Some(handle)));
+        }
+    }
+
+    /// Takes `less` metres off the upper end of a part that stands up.
+    fn shorten(&mut self, k: usize, less: f32) {
+        let (p, now) = (&mut self.rest[k], self.parts[k].rotation);
+        // as it lies today, not as it was built
+        let up = upright(now);
+        let less = (less * 0.5).min(p.half[up] * 0.8);
+        let axis = [Vec3::X, Vec3::Y, Vec3::Z][up] * (now * [Vec3::X, Vec3::Y, Vec3::Z][up]).z.signum();
+        p.half[up] -= less;
+        p.center -= p.rotation * axis * less;
+        self.parts[k].half = p.half;
+        self.parts[k].center -= now * axis * less;
+        self.changed[k] = true;
+    }
+
+    /// Newtons that a part of a heavy frame bears from a push, given as the part lies today, before
+    /// it buckles or is punched through. None for all that breaks by its joints alone.
+    fn bears(&self, i: u32, push: Vec3) -> Option<f32> {
+        let k = i as usize;
+        let p = &self.rest[k];
+        if !matches!(p.material, Material::Steel | Material::Concrete) || !matches!(p.kind, PartKind::Column | PartKind::CoreWall | PartKind::Slab | PartKind::Beam) {
+            return None;
+        }
+        let springs = || {
+            self.links[self.start[k] as usize..self.start[k + 1] as usize].iter().filter_map(|&k| Some((&self.joints[k as usize], self.solver.springs.get(self.joint_spring[k as usize] as usize)?)))
+        };
+        // what lies on the ground cannot give
+        if springs().any(|(j, s)| j.b == GROUND && !s.broken) {
+            return None;
+        }
+        let local = self.parts[k].rotation.inverse() * push.normalize_or_zero();
+        let up = upright(p.rotation);
+        if matches!(p.kind, PartKind::Column | PartKind::CoreWall) && local[up].abs() > 0.7 {
+            let along = p.rotation * [Vec3::X, Vec3::Y, Vec3::Z][up];
+            // it was built to carry what stood on it, with some to spare
+            return springs().filter(|(j, _)| j.normal.dot(along).abs() > 0.7).map(|(_, s)| s.compression).filter(|c| c.is_finite()).max_by(f32::total_cmp);
+        }
+        let hold: f32 = springs().map(|(_, s)| s.shear).filter(|c| c.is_finite()).sum();
+        if p.material == Material::Steel {
+            return Some(hold);
+        }
+        // concrete is punched through where half a square metre presses on it
+        let thick = 2.0 * p.half.min_element();
+        Some(hold.min(4.0 * (0.5 + thick) * thick * 2.0e6))
+    }
+
+    /// Columns that a landing presses harder than they bear fold up, floors are punched through, and
+    /// what they carried goes on falling, slowed only by what they held.
+    fn buckle(&mut self, hits: &[(u32, Vec3, Vec3)]) {
+        // of each piece: the force of the landing, what of it could be held, and who failed
+        let mut by_body: std::collections::BTreeMap<u32, (f32, f32, Vec<(u32, bool)>)> = std::collections::BTreeMap::new();
+        for &(i, net, both) in hits {
+            // pressed from two sides it feels the stronger push, though its own way hardly changes
+            let force = (net.length() + both.length()) * 0.5 / BLUNT;
+            let e = by_body.entry(self.body_of[i as usize]).or_default();
+            e.0 += net.length() / BLUNT;
+            match self.bears(i, both) {
+                Some(most) if force > most => {
+                    e.1 += most.min(net.length() / BLUNT);
+                    let along = both.normalize_or_zero().dot(self.parts[i as usize].rotation * [Vec3::X, Vec3::Y, Vec3::Z][upright(self.parts[i as usize].rotation)]).abs() > 0.7;
+                    e.2.push((i, along && matches!(self.rest[i as usize].kind, PartKind::Column | PartKind::CoreWall)));
+                }
+                _ => e.1 += net.length() / BLUNT,
+            }
+        }
+        for (body, (force, held, failed)) in by_body {
+            if failed.is_empty() {
+                continue;
+            }
+            for &(i, folds) in &failed {
+                let cut: Vec<u32> = self.links_of(i).filter(|&k| self.joint_spring[k as usize] != NONE).collect();
+                for k in cut {
+                    self.kill_joint(k);
+                }
+                let k = i as usize;
+                let tall = self.rest[k].half[upright(self.parts[k].rotation)] * 2.0;
+                if folds && tall > 1.0 {
+                    self.shorten(k, tall * FOLDS);
+                    self.remake(i);
+                }
+            }
+            let kept = 1.0 - (held / force.max(1.0)).min(1.0);
+            let going = self.bodies[body as usize].as_ref().filter(|b| b.chip.is_none()).map(|b| b.before + (b.prior - b.before) * kept);
+            self.quiet = 0;
+            self.split(body);
+            if let (Some(v), Some(Some(b))) = (going, self.bodies.get_mut(body as usize)) {
+                self.world.bodies[b.handle].set_linvel(v, true);
+                b.before = v;
+                b.proved = 0.0;
+            }
+        }
+    }
+
     /// Takes a part out of the world: it has burnt away.
     pub fn burn_away(&mut self, part: u32) {
         let i = part as usize;
@@ -857,6 +1014,7 @@ impl Wreck {
             self.touched.push(part);
         }
         self.contact[part as usize] += f;
+        self.pressed[part as usize] += f * if f.z < 0.0 { -1.0 } else { 1.0 };
     }
 
     /// Lets settled pieces inside a box move again, for when what they lie on is about to go.
@@ -984,6 +1142,8 @@ impl Wreck {
         self.limbs_push();
         // glass and boards that are hit, and what passes through them to the structure
         let mut load: Vec<(u32, Vec3, Vec3)> = Vec::new();
+        let hits: Vec<(u32, Vec3, Vec3)> = self.touched.iter().filter(|&&i| !self.gone[i as usize]).map(|&i| (i, self.contact[i as usize], std::mem::take(&mut self.pressed[i as usize]))).collect();
+        self.buckle(&hits);
         for i in std::mem::take(&mut self.touched) {
             let f = std::mem::take(&mut self.contact[i as usize]);
             if self.gone[i as usize] {
@@ -1039,9 +1199,9 @@ impl Wreck {
                 rb.set_linvel(Vec3::ZERO, true);
                 continue;
             }
-            if rb.linvel().length_squared() > FASTEST * FASTEST {
+            if rb.linvel().length_squared() > self.fastest * self.fastest {
                 // squeezed out from between two big things, like a wet bar of soap
-                let v = rb.linvel().clamp_length_max(FASTEST * 0.6);
+                let v = rb.linvel().clamp_length_max(self.fastest * 0.6);
                 self.world.bodies[b.handle].set_linvel(v, true);
             }
             let struck = shake != Vec3::ZERO || self.limbs.iter().any(|(l, _)| near(l, c));
@@ -1088,8 +1248,8 @@ impl Wreck {
                 }
             }
             let spin = self.world.bodies[b.handle].angvel();
-            if spin.length() * arm > FASTEST * 0.6 {
-                self.world.bodies[b.handle].set_angvel(spin.clamp_length_max(FASTEST * 0.6 / arm), true);
+            if spin.length() * arm > self.fastest * 0.6 {
+                self.world.bodies[b.handle].set_angvel(spin.clamp_length_max(self.fastest * 0.6 / arm), true);
             }
             if sunk > 0.4 {
                 // one end of something long, such as a run of wire, was pressed into the lawn: it
@@ -1101,7 +1261,7 @@ impl Wreck {
             }
             if let Some(b) = &mut self.bodies[id] {
                 let rb = &self.world.bodies[b.handle];
-                b.before = rb.linvel();
+                b.prior = std::mem::replace(&mut b.before, rb.linvel());
                 b.place = (rb.position().rotation, rb.position().translation);
                 if b.lies(q * mid + t, q, rb.mass(), dt) && shake == Vec3::ZERO {
                     b.settled = true;
@@ -1160,10 +1320,10 @@ impl Wreck {
             })
             .collect();
         solids.extend(self.blocks.iter().map(|&(center, half)| Solid { center, axes: bevy_math::Mat3::IDENTITY, half, v: Vec3::ZERO, w: Vec3::ZERO, mid: center, part: NONE }));
-        let (lo, hi) = (self.ground.lo.extend(-3.0), self.ground.hi.extend(26.0));
+        let (lo, hi) = (self.ground.lo.extend(-3.0), self.ground.hi.extend(self.top.max(26.0)));
         self.grid.fill(lo - Vec3::new(20.0, 20.0, 0.0), hi + Vec3::new(20.0, 20.0, 0.0), solids);
         let limbs: Vec<(Limb, Vec3)> = self.limbs.iter().map(|(l, h)| (*l, self.world.bodies[*h].linvel())).collect();
-        let around = Around { grid: &self.grid, ground: &self.ground, limbs: &limbs, pull: Vec3::NEG_Z * G - shake, dt: self.solver.dt, fastest: FASTEST };
+        let around = Around { grid: &self.grid, ground: &self.ground, limbs: &limbs, pull: Vec3::NEG_Z * G - shake, dt: self.solver.dt, fastest: self.fastest };
         let done: Vec<_> = flying
             .par_iter()
             .with_min_len(64)
@@ -1379,8 +1539,10 @@ impl Wreck {
 
     /// Wakes pieces that came to rest on something that has left since, or beside their balance.
     fn drop_floating(&mut self) {
-        const CELL: f32 = 0.4;
-        let key = |v: Vec3| (v / CELL).floor().as_ivec3();
+        // slabs and beams would fill hundreds of cells made for bricks
+        let across: f32 = self.rest.iter().map(|p| p.half.max_element()).sum();
+        let cell = (across / self.rest.len().max(1) as f32).clamp(0.4, 4.0);
+        let key = |v: Vec3| (v / cell).floor().as_ivec3();
         let mut grid: std::collections::HashMap<bevy_math::IVec3, Vec<u32>> = std::collections::HashMap::new();
         let mut solid = grid.clone();
         let resting = |s: &Self, id: u32| s.rests(id);

@@ -24,7 +24,7 @@ use crate::lid_shape::EyeShape;
 use crate::people_bridge::{FACE_LOOKS, FaceLook, sculpt_face, shape_eyes};
 use crate::scalp_hair::HairStyle;
 use bevy_math::Vec3;
-use foreplay_people::{Hair, Person, PersonError, PersonRecipe};
+use foreplay_people::{Hair, Person, PersonError, PersonRecipe, RestingFace};
 
 /// One ready person.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1130,6 +1130,12 @@ impl CastMember {
         mix.sculpted_head *= self.sculpted_head;
     }
 
+    /// Their own face when they do nothing in particular.
+    #[must_use]
+    pub fn resting_face(&self) -> RestingFace {
+        RestingFace::of(self.name.bytes().fold(17, |h: u64, b| h.wrapping_mul(31).wrapping_add(b.into())))
+    }
+
     /// Settings for Persona's face rig, skin shader and portrait renderer. A
     /// scanned face also needs [`FormMix::scan`] on the mesh
     /// ([`crate::people_bridge::scan_face_offsets`]).
@@ -1192,6 +1198,7 @@ pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
     if c.groom.eyes != EyeShape::Round {
         shape_eyes(&mut p, c.groom.eyes);
     }
+    p.set_resting_face(c.resting_face());
     p.outfit.top = c.top;
     p.outfit.hair_color = c.hair_colour;
     p.outfit.hair = match c.hair {

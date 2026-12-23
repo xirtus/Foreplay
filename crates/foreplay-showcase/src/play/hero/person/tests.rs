@@ -200,3 +200,24 @@ fn nothing_floats_outside_the_hands() {
         }
     }
 }
+
+#[test]
+fn the_face_blinks_and_looks_around_and_the_lashes_go_along() {
+    let mut p = GamePerson::named(PLAYER, 200).unwrap();
+    let skin = p.person.pose(&foreplay_people::PoseSpec::rest()).unwrap();
+    let rest = p.person.resting;
+    let mut face = |t: f32| {
+        p.live(&foreplay_people::FaceMuscles::default(), t);
+        p.draws(&skin, Vec3::ZERO, Quat::IDENTITY, Mat4::IDENTITY)[1].mesh.clone()
+    };
+    let open = face(0.0);
+    let times = || (0..1200).map(|i| i as f32 * 0.02);
+    let shut = times().find(|&t| rest.at(t).blink[0] > 0.98).expect("a blink in 24 s");
+    let aside = times().find(|&t| rest.at(t).look_side[0].abs() > 0.1).expect("a glance in 24 s");
+    let most = |m: &crate::mesh::Mesh, f: &dyn Fn(&crate::mesh::Vertex, &crate::mesh::Vertex) -> f32| m.vertices.iter().zip(&open.vertices).map(|(a, b)| f(a, b)).fold(0.0, f32::max);
+    let moved = most(&face(shut), &|a, b| Vec3::from(a.pos).distance(b.pos.into()));
+    assert!((0.004..0.02).contains(&moved), "the lashes move {:.1} mm in a blink", moved * 1000.0);
+    let changed = most(&face(aside), &|a, b| (a.color[1] - b.color[1]).abs());
+    assert!(changed > 0.1, "the iris stays where it was: {changed}");
+    assert_eq!(face(0.0).vertices.iter().map(|v| v.pos).collect::<Vec<_>>(), open.vertices.iter().map(|v| v.pos).collect::<Vec<_>>());
+}

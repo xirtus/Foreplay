@@ -33,12 +33,14 @@
             c = mix(c, c * 0.6, smoothstep(0.0, -0.8, n0.y) * 0.4);
             o.albedo = c; o.rough = 0.50; o.f0 = 0.045;
         }
-        case 42u: {                                            // dressed limestone and marble; a: 0 pale limestone, 1 Bedford limestone with soot, 2 grey Tuckahoe marble, 3 Vermont marble
+        case 42u: {                                            // dressed limestone and marble; a: 0 pale limestone, 1 Bedford limestone with soot, 2 grey Tuckahoe marble, 3 Vermont marble, 4 marble kept clean inside, 5 the same in grey
             var c = mix(vec3f(0.62, 0.605, 0.565), vec3f(0.71, 0.695, 0.655), r);
             var soot = 0.35;
             if (s.a > 0.5) { c = mix(vec3f(0.375, 0.340, 0.285), vec3f(0.455, 0.42, 0.36), r); soot = 0.75; }
             if (s.a > 1.5) { c = mix(vec3f(0.44, 0.415, 0.365), vec3f(0.60, 0.565, 0.495), r); c = mix(c, vec3f(0.40, 0.395, 0.385), step(0.72, r2) * 0.6); soot = 0.85; }
             if (s.a > 2.5) { c = mix(vec3f(0.555, 0.560, 0.555), vec3f(0.67, 0.672, 0.665), r); c = mix(c, vec3f(0.53, 0.525, 0.52), step(0.78, r2) * 0.55); soot = 0.55; }
+            if (s.a > 3.5) { c = mix(vec3f(0.60, 0.59, 0.56), vec3f(0.72, 0.71, 0.68), r); soot = 0.0; }
+            if (s.a > 4.5) { c = mix(vec3f(0.225, 0.235, 0.245), vec3f(0.31, 0.32, 0.33), r); }
             let vein = abs(vnoise(w * vec3f(0.8, 2.4, 0.8) + r * 20.0) - 0.5);
             if (s.a > 1.5) { c *= 0.90 + 0.12 * smoothstep(0.0, 0.09, vein); }
             c *= 0.88 + 0.22 * fbm3(w * 1.5 + r * 5.0);
@@ -148,12 +150,32 @@
             var c = vec3f(0.70, 0.62, 0.465) * (0.94 + 0.10 * fbm3(w * 1.2));
             o.rough = 0.8;
             if (s.a < 0.5) {
-                // tiles under the paint, fine and uneven
-                c = mix(vec3f(0.050, 0.225, 0.190), vec3f(0.072, 0.300, 0.255), fbm3(w * 0.35 + 3.0));
-                let arc = atan2(w.z / 18.29, max(w.y - 22.09, 0.0) / 11.81) * 15.0;
-                let g = min(abs(fract(w.x / 0.62) - 0.5), abs(fract(arc / 0.31) - 0.5));
-                c *= 1.0 - 0.13 * smoothstep(0.045, 0.0, g) * smoothstep(60.0, 18.0, dist);
-                c *= 0.93 + 0.12 * vnoise(vec3f(floor(w.x / 0.62), floor(arc / 0.31), 1.0) * 1.7);
+                // paint on tiles laid in broken courses, faded and patched over a century
+                let t = atan2(w.z / 18.29, max(w.y - 22.09, 0.0) / 11.81);
+                let arc = 18.29 * t - 1.23 * t * t * t;
+                let row = floor(arc / 0.31);
+                let col = w.x / 0.62 + 0.5 * fract(row * 0.5) * 2.0;
+                let age = fbm3(w * 0.22 + 3.0);
+                c = mix(vec3f(0.034, 0.128, 0.120), vec3f(0.062, 0.205, 0.184), smoothstep(0.25, 0.75, age));
+                c = mix(c, vec3f(0.098, 0.165, 0.135), 0.55 * smoothstep(0.55, 0.80, fbm3(w * 0.55 + 21.0)));
+                c *= 0.88 + 0.22 * vnoise(vec3f(floor(col), row, 1.0) * 1.7);
+                let g = min(abs(fract(col + 0.5) - 0.5) * 0.62, abs(fract(arc / 0.31 + 0.5) - 0.5) * 0.31);
+                c *= 1.0 - 0.42 * smoothstep(0.020 + 0.0006 * dist, 0.004, g) * smoothstep(75.0, 18.0, dist);
+                // the Milky Way, a broad band of stippled dust; its line as in `nyc_star_chart::milky_way`
+                let q = vec2f(w.x + 7.0, arc - 19.0);
+                let along = dot(q, vec2f(0.8023, -0.5970));
+                let off = (dot(q, vec2f(0.5970, 0.8023)) - 2.2 * sin(along * 0.11)) / 4.6;
+                let cloud = exp(-off * off) * smoothstep(0.30, 0.68, fbm3(vec3f(w.x, arc, 4.0) * 0.42 + 0.8 * fbm3(w * 0.9)));
+                var dust = 0.0;
+                for (var i = 0; i < 3; i = i + 1) {
+                    // three sizes of grain, each on its own turned lattice so that no rows show
+                    let turn = 0.5 + 1.1 * f32(i);
+                    let at = vec2f(w.x * cos(turn) - arc * sin(turn), w.x * sin(turn) + arc * cos(turn)) / (0.13 + 0.06 * f32(i));
+                    let id = vec2i(floor(at));
+                    let h = vec3f(h3(vec3i(id, i)), h3(vec3i(id, i + 10)), h3(vec3i(id, i + 20)));
+                    dust += smoothstep(0.24, 0.10, length(fract(at) - 0.2 - 0.6 * h.xy)) * step(1.0 - 0.75 * cloud, h.z);
+                }
+                c += vec3f(0.30, 0.275, 0.20) * (0.10 * cloud + 0.80 * min(dust, 1.0));
                 o.rough = 0.62;
             }
             if (s.a > 1.5 && s.a < 2.5) { c = vec3f(0.62, 0.585, 0.53) * (0.90 + 0.16 * fbm3(w * 2.0)); }

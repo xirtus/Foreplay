@@ -36,8 +36,9 @@ impl Trunk {
         let up = self.neck - self.hips;
         let s = ((p - self.hips).dot(up) / up.length_squared()).clamp(0.0, 1.0);
         let d = self.turn.inverse() * (p - (self.hips + up * s));
-        // Half as deep as wide, narrow at the neck.
-        let (wide, deep) = if s > 0.85 { (0.06, 0.06) } else { (0.15, 0.105) };
+        // Half as deep as wide, narrowing over the shoulders to the neck.
+        let thin = smooth((s - 0.86) / 0.08);
+        let (wide, deep) = (0.15 - 0.09 * thin, 0.105 - 0.045 * thin);
         let r = Vec3::new(d.x / wide, d.y / 0.06, d.z / deep).length();
         ((1.0 - r) * deep).max(0.095 - p.distance(self.skull))
     }
@@ -142,7 +143,7 @@ fn elbow(a: &Ask, lengths: (f32, f32), s: f32, way: f32) -> Elbow {
     let at = a.from + u * upper;
     let wrung = turn.angle_between(limit(Joint::Shoulder, s > 0.0, turn));
     let deep = a.trunk.forearm(at, a.hand) / 0.03;
-    let cost = 140.0 * wrung * wrung + 30.0 * wrung + 20.0 * deep * deep + 0.30 * (1.0 - out.dot(a.ease));
+    let cost = 140.0 * wrung * wrung + 30.0 * wrung + 26.0 * deep * deep + 0.30 * (1.0 - out.dot(a.ease));
     Elbow { at, fore: f, upper: qa, straight, turn, cost }
 }
 
@@ -246,7 +247,7 @@ pub(super) fn ease(asks: &[(f32, Ask)], lengths: (f32, f32), s: f32, rolls: &[f3
             let total = |a: &Arm, w: [f32; 2]| {
                 // Even in its own terms too, not only where the elbow is.
                 let bend = [0, 1].map(|c| w[c] - 0.5 * (left[c] + right[c]));
-                a.cost * before + apart(&arms[k - 1], a) / before + apart(a, &arms[k + 1]) / after + 60.0 * bend[0] * bend[0] + 3.0 * bend[1] * bend[1]
+                a.cost * before + apart(&arms[k - 1], a) / before + apart(a, &arms[k + 1]) / after + 300.0 * bend[0] * bend[0] + 3.0 * bend[1] * bend[1]
             };
             let mut best = (total(&arms[k], way.0[k].1), way.0[k].1, arms[k]);
             for (x, y) in [(dw, 0.0), (-dw, 0.0), (0.0, dr), (0.0, -dr)] {

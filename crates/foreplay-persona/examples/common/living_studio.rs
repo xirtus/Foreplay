@@ -11,8 +11,8 @@ use bevy_math::{Mat3, Vec3};
 use foreplay_people::{LivingSkin, Person, basis::Basis, living::SkinVertex};
 use foreplay_persona::face_detail::{RegionSample, SkinLook, fbm, skin_albedo, worley2};
 use foreplay_persona::face_space::{EyeGlobe, vertex_normals};
-use foreplay_persona::people_bridge::{PeopleFace, face_rig, people_face, people_hair, people_params};
-use foreplay_persona::scalp_hair::{GrownStrand, brow_colour, shade_hair};
+use foreplay_persona::people_bridge::{PeopleFace, face_rig, people_face, people_face_styled, people_hair, people_params};
+use foreplay_persona::scalp_hair::{GrownStrand, HairOpacityMap, brow_colour, shade_hair};
 use foreplay_persona::skin_shading::{
     DepthMap, SkinLight, SkinPoint, aces, ambient_occlusion, encode_srgb, ggx, shade_eye, shade_skin,
 };
@@ -69,6 +69,11 @@ pub struct Subject<'a> {
     pub cloth: &'a [f32],
     pub cloth_colour: Vec3,
     pub hair_strands: usize,
+    /// What the eyes look at; `None` is the camera.
+    pub look_at: Option<Vec3>,
+    /// A groomed look (brows, iris, lips, flush, hair colour), such as a
+    /// cast member's; `None` is the person's natural one.
+    pub look: Option<foreplay_persona::face_space::FaceParams>,
 }
 
 impl Subject<'_> {
@@ -220,6 +225,9 @@ pub struct Shot {
     pub split: u32,
     /// Picture brightness.
     pub exposure: f32,
+    /// Turns the lights about the person, radians, so that they can go with
+    /// the camera.
+    pub light_yaw: f32,
 }
 
 struct Mats<'a> {
@@ -262,7 +270,12 @@ pub fn shoot(s: &Subject, shot: &Shot) -> Vec<u8> {
     let (w, h) = (shot.width * shot.samples, shot.height * shot.samples);
     let cam = shot.camera;
     let skin: Vec<[f32; 3]> = s.skin.iter().map(|p| p.to_array()).collect();
-    let face: PeopleFace = people_face(s.person, &skin, cam.eye.to_array()).expect("face");
+    let look_at = s.look_at.unwrap_or(cam.eye).to_array();
+    let face: PeopleFace = match &s.look {
+        Some(p) => people_face_styled(s.person, &skin, look_at, p),
+        None => people_face(s.person, &skin, look_at),
+    }
+    .expect("face");
     let tris = &face.skin_triangles;
     let nrm = vertex_normals(&s.skin, &s.living.mesh.triangles);
     let mesh = &s.living.mesh;
@@ -280,6 +293,7 @@ pub fn shoot(s: &Subject, shot: &Shot) -> Vec<u8> {
     let (mid, half) = ((lo + hi) * 0.5, (hi - lo).max_element() * 0.56);
     let mut lights = studio_lights();
     for l in &mut lights {
+        l.dir = bevy_math::Quat::from_rotation_y(shot.light_yaw) * l.dir;
         l.shadow = Some(DepthMap::build(&s.skin, tris, l.dir, mid, half, 3072));
     }
     let ao = ambient_occlusion(&s.skin, &nrm, tris, mid, half, &vec![true; s.skin.len()], 40, 1024);
@@ -288,7 +302,14 @@ pub fn shoot(s: &Subject, shot: &Shot) -> Vec<u8> {
     } else {
         Vec::new()
     };
-    let params = people_params(s.person);
+    // How much light the hair lets through, from the main light and from above.
+    let hair_shade = (!hair.is_empty()).then(|| {
+        let crown = (face.eyes[0].centre + face.eyes[1].centre) * 0.5 - Vec3::new(0.0, 0.1, 0.06);
+        let (half, k) = (0.4, 100_000.0 / hair.len() as f32);
+        let dense = |res: usize| 0.000_07 * 1.5 * k * res as f32 / (2.0 * half);
+        [(lights[0].dir, 1024), (Vec3::new(0.15, 1.0, 0.35).normalize(), 512)].map(|(d, res)| HairOpacityMap::build(&hair, d, crown, half, res, dense(res)))
+    });
+    let params = s.look.clone().unwrap_or_else(|| people_params(s.person));
     let mats = Mats {
         s,
         look: s.living.look(),
@@ -347,7 +368,12 @@ pub fn shoot(s: &Subject, shot: &Shot) -> Vec<u8> {
                         let (x, y) = (i % w, y0 + i / w);
                         *c = match hit.kind {
                             0 => backdrop(x as f32 / w as f32, y as f32 / h as f32),
-                            1 => skin_pixel(&mats, &fine, tris, hit, &cam, &lights, &ao, hit.z / (cam.focal * h as f32)),
+                            1 => {
+                                let c = skin_pixel(&mats, &fine, tris, hit, &cam, &lights, &ao, hit.z / (cam.focal * h as f32));
+                                let p = (0..3).map(|k| fine.pos[fine.tris[hit.tri as usize][k] as usize] * hit.b[k]).sum::<Vec3>();
+                                let [key, sky] = under_hair(hair_shade.as_ref(), p);
+                                c * (0.25 + 0.5 * key + 0.25 * sky)
+                            }
                             k => eye_pixel(&face.eyes[k as usize - 2], &eyes[k as usize - 2].1, hit, &cam, &lights, &params),
                         };
                     }
@@ -355,14 +381,33 @@ pub fn shoot(s: &Subject, shot: &Shot) -> Vec<u8> {
             });
         }
     });
-    let key = &lights[0];
     let hairs = face.hairs.iter().enumerate().map(|(i, st)| {
         let c = if i < face.lash_count { Vec3::splat(0.012) } else { brow_colour(params.hair_colour) };
         (&st.points[..], st.root_width, st.tip_width, c)
     });
-    let scalp = hair.iter().map(|g| (&g.strand.points[..], g.strand.root_width, g.strand.tip_width, g.colour_at(0.03)));
-    for (pts, wide, thin, c) in scalp.chain(hairs) {
-        strand(&mut img, &hits, (w, h), &cam, key, pts, wide, thin, c);
+    // The hair furthest away first; brows and lashes lie over it.
+    let mut order: Vec<(f32, u32, u32)> = Vec::new();
+    for (i, g) in hair.iter().enumerate() {
+        for (k, p) in g.strand.points.windows(2).enumerate() {
+            order.push(((p[0] + p[1]).distance_squared(cam.eye * 2.0), i as u32, k as u32));
+        }
+    }
+    order.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let scene = (&hits[..], (w, h), &cam, &lights[..]);
+    for (_, i, k) in order {
+        let g = &hair[i as usize];
+        let (pts, k) = (&g.strand.points, k as usize);
+        // Real dye is never as pure as a light bulb.
+        let c = g.colour_at(pts[k].distance(pts[0]));
+        let c = c.lerp(Vec3::splat(c.element_sum() / 3.0), 0.12) * 0.5;
+        // No two hairs lie quite alike, which breaks up the shine.
+        let twist = (Vec3::new(rand(i * 3), rand(i * 3 + 1), rand(i * 3 + 2)) - 0.5) * 0.22;
+        hair_piece(&mut img, scene, hair_shade.as_ref(), pts, k, [g.strand.root_width, g.strand.tip_width], c, twist);
+    }
+    for (pts, wide, thin, c) in hairs {
+        for k in 0..pts.len().saturating_sub(1) {
+            hair_piece(&mut img, scene, None, pts, k, [wide, thin], c, Vec3::ZERO);
+        }
     }
     let n = shot.samples;
     let mut out = Vec::with_capacity(shot.width * shot.height * 3);
@@ -571,42 +616,68 @@ fn grid(p: Vec3, px: f32) -> Vec3 {
         .lerp(Vec3::new(0.85, 0.02, 0.12), line(along, 0.05, 1.0))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn strand(img: &mut [Vec3], hits: &[Hit], (w, h): (usize, usize), cam: &Camera, key: &SkinLight, pts: &[Vec3], wide: f32, thin: f32, colour: Vec3) {
+/// 0..1, the same every time for a number.
+fn rand(x: u32) -> f32 {
+    let mut x = x.wrapping_mul(0x9e37_79b9) ^ 0x85eb_ca6b;
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2c1b_3c6d);
+    (x ^ (x >> 12)) as f32 / u32::MAX as f32
+}
+
+/// Light left at `p` under the hair, from the main light and from above.
+fn under_hair(shade: Option<&[HairOpacityMap; 2]>, p: Vec3) -> [f32; 2] {
+    shade.map_or([1.0; 2], |m| [m[0].transmittance(p), m[1].transmittance(p)])
+}
+
+/// Piece `k` of a hair, over what is already drawn.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn hair_piece(
+    img: &mut [Vec3],
+    (hits, (w, h), cam, lights): (&[Hit], (usize, usize), &Camera, &[SkinLight]),
+    shade: Option<&[HairOpacityMap; 2]>,
+    pts: &[Vec3],
+    k: usize,
+    [wide, thin]: [f32; 2],
+    colour: Vec3,
+    twist: Vec3,
+) {
     let pxs = cam.focal * h as f32;
     let n = pts.len();
-    for k in 0..n.saturating_sub(1) {
-        let (Some(a), Some(b)) = (cam.project(pts[k], w, h), cam.project(pts[k + 1], w, h)) else {
-            continue;
-        };
-        if a.x.max(b.x) < 0.0 || a.y.max(b.y) < 0.0 || a.x.min(b.x) > w as f32 || a.y.min(b.y) > h as f32 {
-            continue;
-        }
-        let pm = (pts[k] + pts[k + 1]) * 0.5;
-        let tang = (pts[k + 1] - pts[k]).normalize_or(Vec3::Y);
-        let v = (cam.eye - pm).normalize();
-        let lit = key.shadow.as_ref().map_or(1.0, |m| m.visibility(pm, 0.002, 1));
-        let c = shade_hair(tang, v, key.dir, key.colour, lit, colour) + colour * 0.22;
-        let wd = |k: usize| (wide + (thin - wide) * k as f32 / (n - 1) as f32) * pxs / a.z;
-        let (wa, wb) = (wd(k), wd(k + 1));
-        let r = wa.max(wb) + 1.5;
-        let x0 = (a.x.min(b.x) - r).max(0.0) as usize;
-        let x1 = ((a.x.max(b.x) + r).max(0.0) as usize).min(w - 1);
-        let y0 = (a.y.min(b.y) - r).max(0.0) as usize;
-        let y1 = ((a.y.max(b.y) + r).max(0.0) as usize).min(h - 1);
-        let d = b - a;
-        let l2 = (d.x * d.x + d.y * d.y).max(1e-6);
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let (px, py) = (x as f32 + 0.5 - a.x, y as f32 + 0.5 - a.y);
-                let t = ((px * d.x + py * d.y) / l2).clamp(0.0, 1.0);
-                let dist = ((px - d.x * t).powi(2) + (py - d.y * t).powi(2)).sqrt();
-                let hw = (wa + (wb - wa) * t) * 0.5;
-                let cov = if hw < 0.5 { 2.0 * hw * (1.0 - dist.min(1.0)) } else { (hw + 0.5 - dist).clamp(0.0, 1.0) };
-                let i = y * w + x;
-                if cov > 0.0 && (a.z + d.z * t) < hits[i].z + 0.0012 {
-                    img[i] = img[i].lerp(c, (cov * 0.9).min(0.95));
-                }
+    let (Some(a), Some(b)) = (cam.project(pts[k], w, h), cam.project(pts[k + 1], w, h)) else {
+        return;
+    };
+    if a.x.max(b.x) < 0.0 || a.y.max(b.y) < 0.0 || a.x.min(b.x) > w as f32 || a.y.min(b.y) > h as f32 {
+        return;
+    }
+    let pm = (pts[k] + pts[k + 1]) * 0.5;
+    let tang = ((pts[k + 1] - pts[k]).normalize_or(Vec3::Y) + twist).normalize_or(Vec3::Y);
+    let v = (cam.eye - pm).normalize();
+    let [key, sky] = under_hair(shade, pm);
+    let mut c = colour.powf(0.8) * room_soft(Vec3::Y) * (0.25 + 0.75 * sky) * 0.6;
+    for (i, l) in lights.iter().enumerate() {
+        let head = l.shadow.as_ref().map_or(1.0, |m| m.visibility(pm, 0.002, 1));
+        let through = if i == 0 { key } else { 0.35 + 0.65 * sky };
+        c += shade_hair(tang, v, l.dir, l.colour, head * through, colour);
+    }
+    let wd = |k: usize| (wide + (thin - wide) * k as f32 / (n - 1) as f32) * pxs / a.z;
+    let (wa, wb) = (wd(k), wd(k + 1));
+    let r = wa.max(wb) + 1.5;
+    let x0 = (a.x.min(b.x) - r).max(0.0) as usize;
+    let x1 = ((a.x.max(b.x) + r).max(0.0) as usize).min(w - 1);
+    let y0 = (a.y.min(b.y) - r).max(0.0) as usize;
+    let y1 = ((a.y.max(b.y) + r).max(0.0) as usize).min(h - 1);
+    let d = b - a;
+    let l2 = (d.x * d.x + d.y * d.y).max(1e-6);
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let (px, py) = (x as f32 + 0.5 - a.x, y as f32 + 0.5 - a.y);
+            let t = ((px * d.x + py * d.y) / l2).clamp(0.0, 1.0);
+            let dist = ((px - d.x * t).powi(2) + (py - d.y * t).powi(2)).sqrt();
+            let hw = (wa + (wb - wa) * t) * 0.5;
+            let cov = if hw < 0.5 { 2.0 * hw * (1.0 - dist.min(1.0)) } else { (hw + 0.5 - dist).clamp(0.0, 1.0) };
+            let i = y * w + x;
+            if cov > 0.0 && (a.z + d.z * t) < hits[i].z + 0.0012 {
+                img[i] = img[i].lerp(c, (cov * 0.9).min(0.95));
             }
         }
     }
@@ -616,7 +687,8 @@ fn strand(img: &mut [Vec3], hits: &[Hit], (w, h): (usize, usize), cam: &Camera, 
 /// sports top for women.
 pub fn sportswear(p: &Person) -> Vec<f32> {
     let k = p.rest_height() / 1.7;
-    let woman = p.recipe.sex < 0.5;
+    // Anyone with breast tissue gets the top too.
+    let woman = p.recipe.sex < 0.5 || p.recipe.hormones().estrogen > 0.4;
     p.body
         .rest_positions
         .iter()

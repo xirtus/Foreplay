@@ -46,6 +46,7 @@ impl Scene {
         content.opaque.append(&layout.cliff.mesh(&layout), bevy_math::Mat4::IDENTITY);
         content.opaque.append(&crate::ledge::mesh(&layout.shelves), bevy_math::Mat4::IDENTITY);
         // tiered boulder cascade under the falls
+        content.opaque.append(&crate::skatepark::mesh(&layout), bevy_math::Mat4::IDENTITY);
         content.opaque.append(&layout.cascade.mesh, bevy_math::Mat4::IDENTITY);
         // the limestone cave in the hillside, and the mine
         for &which in crate::cave::Which::all(&layout) {

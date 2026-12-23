@@ -13,9 +13,12 @@ pub mod fire;
 pub mod furnish;
 pub mod ground;
 pub mod items;
+#[cfg(feature = "landmark")]
+pub mod landmark;
 pub mod layout;
 pub mod model;
 pub mod parts;
+pub mod pitched;
 pub mod solver;
 pub mod townhouse;
 #[cfg(feature = "collapse")]

@@ -17,7 +17,8 @@
 //! the tent, the open front faces +Z, Y is up.
 
 use crate::building_model::{BuildingModel, Storey, Stuff};
-use crate::handmade_kit::{Rng, cord, cushion, hang, log, noise2, pole, rug, slab, stone, v2, v3, vessel};
+use crate::cloth_hang::{Hang, drape};
+use crate::handmade_kit::{carpet_tint, Rng, cord, cushion, hang, log, noise2, pole, rug, slab, stone, v2, v3, vessel};
 use crate::landmark_set::{Landmark, built};
 use bevy_math::{DMat3, DVec3};
 use std::f64::consts::{PI, TAU};
@@ -248,16 +249,20 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
     let cloth = 0.006;
     m.tint = 3.0;
     let strips = (s.depth / s.strip).ceil() as usize;
+    // the seams pull open in places: long thin slits that let the sun through
+    let slit = |x: f64, seam: usize| 0.0045 * ((noise2(x * 2.6, seam as f64 * 7.3, s0) - 0.60) / 0.16).clamp(0.0, 1.0);
+    let sewn: Vec<f64> = (0..=len as usize * 16).map(|j| -hl + len * j as f64 / (len as usize * 16) as f64).collect();
     for k in 0..strips {
         let (z0, z1) = (-hd + s.strip * k as f64, (-hd + s.strip * (k + 1) as f64).min(hd));
         // rows run along the warp (x) and columns across the strip (z), so the
         // slab's UV is metres with u across the strip and v along the warp
-        let rows: Vec<Vec<DVec3>> = (0..=nx)
-            .map(|j| {
-                let x = roof.xs[j];
+        let rows: Vec<Vec<DVec3>> = sewn
+            .iter()
+            .map(|&x| {
+                let (a0, a1) = (if k > 0 { slit(x, k) } else { 0.0 }, if k + 1 < strips { slit(x, k + 1) } else { 0.0 });
                 (0..=3)
                     .map(|a| {
-                        let z = z0 + (z1 - z0) * a as f64 / 3.0;
+                        let z = z0 + a0 + (z1 - a1 - z0 - a0) * a as f64 / 3.0;
                         v3(x, roof.at(x, z) + cloth * 0.5, z)
                     })
                     .collect()
@@ -270,7 +275,7 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
         let rows: Vec<Vec<DVec3>> = (0..=1)
             .map(|a| {
                 let xx = x - 0.09 + 0.18 * a as f64;
-                (0..=nz).map(|i| v3(xx, roof.at(xx, roof.zs[i]) + cloth * 1.6, roof.zs[i])).collect()
+                (0..=nz).map(|i| v3(xx, roof.at(xx, roof.zs[i]) + cloth * 3.5, roof.zs[i])).collect()
             })
             .collect();
         m.once(slab(&rows, 0.004), Stuff::Cloth);
@@ -310,30 +315,16 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
     // ----- the wall cloth round the back and the ends, falling in folds to the ground
     m.tint = 3.0;
     let wall = |m: &mut BuildingModel, rng: &mut Rng, line: &[DVec3]| {
-        let s1 = rng.seed();
-        let n = line.len();
-        let rows: Vec<Vec<DVec3>> = (0..=8)
-            .map(|k| {
-                let t = k as f64 / 8.0;
-                (0..n)
-                    .map(|j| {
-                        let p = line[j];
-                        let top = roof.at(p.x, p.z) - 0.04;
-                        let bottom = gy(p.x, p.z) - 0.02;
-                        let fold = 0.05 * (j as f64 * 1.7 + noise2(j as f64 * 0.3, 0.0, s1) * 6.0).sin() * t;
-                        // the hem lies out on the sand a little
-                        let out = (p - v3(0.0, p.y, 0.0)).with_y(0.0).normalize_or(DVec3::Z);
-                        v3(p.x, top + (bottom - top) * t, p.z) + out * (fold + 0.12 * t * t)
-                    })
-                    .collect()
-            })
-            .collect();
+        let h = Hang { cloth: Hang::tent_cloth(), gather: 0.14, pins: 0.42, cell: 0.06, room: 0.13, settle: 2.0, seed: (rng.next() * 1000.0) as u32 };
+        // pinned under the roof cloth, long enough for the hem to lie on the sand
+        let line: Vec<DVec3> = line.iter().map(|p| v3(p.x, roof.at(p.x, p.z) - 0.008, p.z)).collect();
+        let rows = drape(&h, &line, &|x, z| roof.at(x, z) - gy(x, z) + 0.07, &gy);
         m.once(slab(&warp(rows), 0.005), Stuff::Cloth);
     };
-    let back: Vec<DVec3> = (0..=nx).map(|j| v3(roof.xs[j], 0.0, -hd + 0.03)).collect();
+    let back: Vec<DVec3> = (0..=nx).map(|j| v3(roof.xs[j], 0.0, -hd + 0.06)).collect();
     wall(&mut m, &mut rng, &back);
     for sx in [-1.0, 1.0] {
-        let end: Vec<DVec3> = (0..=nz * 2 / 3).map(|i| v3(sx * (hl - 0.03), 0.0, roof.zs[i])).collect();
+        let end: Vec<DVec3> = (0..=nz * 2 / 3).map(|i| v3(sx * (hl - 0.06), 0.0, roof.zs[i])).collect();
         wall(&mut m, &mut rng, &end);
     }
     m.tint = 0.0;
@@ -368,20 +359,15 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &TentSpec, roof: &Roof, mid_
     let cx = mid_x[mid_x.len() / 2] + if mid_x.len() % 2 == 0 { 0.0 } else { s.spacing * 0.0 };
     let cx = cx - s.spacing * 0.5;
     m.tint = 4.0;
-    let rows: Vec<Vec<DVec3>> = (0..=8)
-        .map(|k| {
-            let t = k as f64 / 8.0;
-            (0..=20)
-                .map(|i| {
-                    let z = -hd + 0.05 + (s.depth * 0.82) * i as f64 / 20.0;
-                    let top = roof.at(cx, z) - 0.05;
-                    let bottom = ground(cx, z) + 0.01;
-                    v3(cx + 0.035 * (i as f64 * 2.1).sin(), top + (bottom - top) * t, z)
-                })
-                .collect()
+    let line: Vec<DVec3> = (0..=20)
+        .map(|i| {
+            let z = -hd + 0.08 + (s.depth * 0.82) * i as f64 / 20.0;
+            v3(cx, roof.at(cx, z) - 0.03, z)
         })
         .collect();
-    m.once(slab(&warp(rows), 0.005), Stuff::Cloth);
+    let h = Hang { cloth: Hang::tent_cloth(), gather: 0.12, pins: 0.48, cell: 0.06, room: 0.12, settle: 2.0, seed: 11 };
+    let rows = drape(&h, &line, &|x, z| roof.at(x, z) - ground(x, z) - 0.01, ground);
+    m.once(slab(&warp(rows), 0.004), Stuff::Cloth);
 
     // rugs over the sand, the best on the guest side
     let lay = |x: f64, z: f64| ground(x, z);
@@ -389,8 +375,12 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &TentSpec, roof: &Roof, mid_
     let mut k = 0;
     while x < hl - 0.6 {
         let w = rng.span(1.4, 2.2).min(hl - 0.3 - x);
-        m.tint = if x + w * 0.5 > cx { if k % 2 == 0 { 5.0 } else { 4.0 } } else { 0.0 };
-        m.once(rug(v3(x + w * 0.5, 0.0, -hd * 0.2 + rng.pm(0.1)), w, s.depth * 0.62, rng.pm(0.05), &|a, b| lay(a, b) + 0.002 * k as f64, rng.seed()), Stuff::Cloth);
+        // on the guest side Turkish knotted carpets, bought in the towns, alternate with the
+        // tribe's own flat-woven sadu; the family side keeps the plain ones
+        m.tint = if x + w * 0.5 > cx { if k % 2 == 0 { carpet_tint(2, k as u64 / 2) } else { 4.0 } } else { 0.0 };
+        // knotted carpets lie over the edges of the thin band weaves
+        let thick = if m.tint > 99.0 { 0.014 } else { 0.0 };
+        m.once(rug(v3(x + w * 0.5, 0.0, -hd * 0.2 + rng.pm(0.1)), w, s.depth * 0.62, rng.pm(0.05), &|a, b| lay(a, b) + 0.002 * k as f64 + thick, rng.seed()), Stuff::Cloth);
         x += w + rng.span(-0.1, 0.05);
         k += 1;
     }
@@ -399,7 +389,7 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &TentSpec, roof: &Roof, mid_
     let mut x = cx + 0.25;
     while x < hl - 0.5 {
         let c = m.shape(cushion(v3(0.75, 0.22, 0.42), rng.seed()), Stuff::Cloth);
-        let z = -hd + 0.35;
+        let z = -hd + 0.62;
         m.place(c, v3(x + 0.38, ground(x, z) + 0.11, z), DMat3::from_rotation_y(rng.pm(0.08)), DVec3::ONE);
         let b = m.shape(cushion(v3(0.7, 0.3, 0.26), rng.seed()), Stuff::Cloth);
         m.place(b, v3(x + 0.38, ground(x, z) + 0.36, z - 0.2), DMat3::from_rotation_x(-0.25), DVec3::ONE);
@@ -410,7 +400,9 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &TentSpec, roof: &Roof, mid_
     let sx = cx + s.spacing * 0.55;
     let sz = -hd + 0.6;
     let sg = ground(sx, sz);
-    m.tint = 3.0;
+    m.tint = 8.0;
+    // a felt mat to sit on, over the best carpet
+    m.once(rug(v3(cx + s.spacing * 1.2, 0.0, hd * 0.12), 0.7, 1.1, 0.3, &|a, b| lay(a, b) + 0.036, rng.seed()), Stuff::Cloth);
     let pad = m.shape(cushion(v3(0.5, 0.1, 0.7), rng.seed()), Stuff::Cloth);
     m.place(pad, v3(sx, sg + 0.05, sz), DMat3::IDENTITY, DVec3::ONE);
     m.tint = 0.0;

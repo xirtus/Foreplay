@@ -25,7 +25,9 @@
 
 use bytemuck::{Pod, Zeroable};
 
+mod blow;
 mod wind;
+pub use blow::{Air, Block, Body, Puff, Tornado, AIR, BLOW_WGSL};
 pub use wind::{gust, Wind, WIND_WGSL};
 
 /// Cells along the side of a tile, the unit of change. Matsynth's re-bake uses the same.

@@ -54,6 +54,8 @@ pub struct FallsLook {
     /// 0 keeps thin water whole, 1 tears it into strands on the way down.
     pub breakup: f32,
     pub brightness: f32,
+    /// 0 white water that keeps breaking into clumps, 1 sheets drawn out into long strands.
+    pub strands: f32,
     pub gravity: f32,
     /// Metres over which a sheet fades into what is behind it.
     pub soften: f32,
@@ -61,7 +63,7 @@ pub struct FallsLook {
 
 impl Default for FallsLook {
     fn default() -> Self {
-        Self { layers: 3, opacity: 0.95, breakup: 1.0, brightness: 1.0, gravity: 9.81, soften: 0.35 }
+        Self { layers: 3, opacity: 0.95, breakup: 1.0, brightness: 1.0, strands: 0.0, gravity: 9.81, soften: 0.35 }
     }
 }
 
@@ -206,7 +208,7 @@ impl FallsRenderer {
             grid: [k.layers.max(1), COLUMNS, ROWS, u32::from(sun.is_some())],
             depth: [a, b, k.soften.max(1e-3), sun.map_or(0.0, |s| s.bias)],
             look: [k.opacity, k.gravity, k.breakup, k.brightness],
-            more: [if behind.is_some() { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            more: [if behind.is_some() { 1.0 } else { 0.0 }, k.strands.clamp(0.0, 1.0), 0.0, 0.0],
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
         let raw: Vec<[f32; 12]> = Self::far_to_near(&self.lips, frame.view.eye, k.gravity)
