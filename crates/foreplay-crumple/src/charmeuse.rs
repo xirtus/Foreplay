@@ -148,7 +148,7 @@ fn cut() -> Cut {
     Cut {
         coupe: Coupe::outline(FORM, [1.420, 2.640], [0.135, 0.820], PILLAR, 2.72, 0.76),
         cell: 0.0095, wide: 1.04, arch, low, nose: front, hood, scuttle, door, sill, roof, deck: none, boot, tail: stern, screen, rear, glass, quarter: holes,
-        vent: None, over: Finish::Second, cloth: (carbon, 1.4), bright: false,
+        vent: None, over: Finish::Second, cloth: (carbon, 1.4), bright: false, behind: None,
     }
 }
 

@@ -57,4 +57,5 @@ garage! {
     velvet
     charmeuse
     houndstooth
+    loden
 }

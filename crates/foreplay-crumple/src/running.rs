@@ -4,7 +4,7 @@
 
 use crate::chassis::Coupe;
 use crate::kit::{Bench, Finish, blob, boxed, coil, ellipse, rod, turned};
-use crate::shape::{Mesh, path};
+use crate::shape::{Mesh, ease, path};
 use crate::tailor::{Form, hot, silencer, tip};
 use crate::works::beam;
 use bevy_math::{Quat, Vec2, Vec3};
@@ -146,17 +146,18 @@ impl Coupe {
         let run = |k: &[Vec3], r: f32| Mesh::tube(&path(k, 0.012), r, 18);
         b.lump("exhaust pipe", run(&[from, from + Vec3::new(0.0, -0.10, -0.12), c(self.wall + 0.10, y * 0.9, z), c(self.wall + 0.45, y, z - 0.012), c(self.post - 0.42, y, z)], r), Finish::Steel, 5.5, "exhaust");
         b.lump("middle silencer", silencer(c(self.post - 0.45, y, z), c(self.post + 0.05, y, z), 0.095, 0.040), Finish::Steel, 7.0, "exhaust");
-        let end = [self.back - 0.300, 0.36 * s, self.boot - 0.125];
+        let end = [(self.back - 0.300).min(rx + 0.48), 0.36 * s, self.boot - 0.125];
+        let stop = (self.back - 0.02).min(end[0] + 0.42);
         b.lump("tail pipe", run(&[c(self.post + 0.04, y, z), c(rx - 0.42, y * 1.2, fl + 0.02), c(rx - 0.16, 0.240 * s, hub - 0.130), c(rx + 0.16, 0.300 * s, hub - 0.100), c(end[0] - 0.02, end[1], end[2])], r), Finish::Steel, 4.0, "exhaust");
-        b.lump("rear silencer", silencer(c(end[0] - 0.02, end[1], end[2]), c(self.back - 0.02, end[1], end[2]), 0.120, 0.072), Finish::Steel, 10.0, "exhaust");
+        b.lump("rear silencer", silencer(c(end[0] - 0.02, end[1], end[2]), c(stop, end[1], end[2]), 0.120, 0.072), Finish::Steel, 10.0, "exhaust");
         for (i, dy) in [-0.032f32, 0.032].iter().enumerate() {
             let y = end[1] + 0.050 * s + dy;
-            b.lump(&format!("exhaust tip {}", i + 1), tip(&[c(self.back - 0.04, y, end[2] - 0.030), c(self.back + 0.02, y, end[2] - 0.032), c(f.tail + 0.010, y, end[2] - 0.038)], 0.024), Finish::Steel, 0.5, "exhaust");
+            b.lump(&format!("exhaust tip {}", i + 1), tip(&[c(stop - 0.02, y, end[2] - 0.030), c(self.back + 0.02, y, end[2] - 0.032), c(f.tail + 0.010, y, end[2] - 0.038)], 0.024), Finish::Steel, 0.5, "exhaust");
         }
         b.bolt_once("middle silencer", "front floor", c(self.post - 0.30, y, fl + 0.03), 3.0);
         b.bolt_once("middle silencer", "rear floor", c(self.post + 0.05, y, fl + 0.03), 3.0);
         b.bolt_once("rear silencer", "rear crossmember", c(rx + 0.52, end[1], self.boot - 0.08), 3.0);
-        b.bolt_once("rear silencer", "boot floor", c(self.back - 0.12, end[1], self.boot - 0.02), 3.0);
+        b.bolt_once("rear silencer", "boot floor", c(stop - 0.10, end[1], self.boot - 0.02), 3.0);
     }
 }
 
@@ -273,4 +274,53 @@ impl Coupe {
         }
         b.lump("gearbox", m, Finish::Alloy, kg, "engine");
     }
+}
+
+/// A bar bent round one end of the car: it follows the skin at height `z` from the middle out
+/// to `reach` behind the nose, starting `gap` from the middle. `section` is its outer face from
+/// foot to top as (how far it stands off the skin, height); along the sides it hugs the car to
+/// the share `hug` of that. Without a gap both sides are one piece.
+pub(crate) fn wrap(form: &Form, z: f32, reach: f32, gap: f32, section: &[[f32; 2]], hug: f32) -> Mesh {
+    let behind = reach > 0.5 * form.tail;
+    let deep = if behind { form.tail - reach } else { reach };
+    // seen from a point on the middle line, level with where the bar ends
+    let edge = |a: f32| {
+        let (s, k) = a.sin_cos();
+        let (mut lo, mut hi) = (0.2f32, 2.0f32);
+        for _ in 0..26 {
+            let m = 0.5 * (lo + hi);
+            let q = Vec3::new(if behind { reach + m * k } else { reach - m * k }, m * s, z);
+            if (form.skin)(q) < 0.0 { lo = m } else { hi = m }
+        }
+        Vec2::new(lo * s, lo * k)
+    };
+    let l: Vec<Vec2> = (0..=2400).map(|i| edge(i as f32 / 2400.0 * PI * 0.5)).skip_while(|p| p.x < gap).collect();
+    let mut s = vec![0.0f32];
+    for w in l.windows(2) { s.push(s[s.len() - 1] + w[0].distance(w[1])); }
+    let long = s[s.len() - 1];
+    let at = |u: f32| { let u = u.clamp(0.0, long); let i = s.partition_point(|x| *x < u).clamp(1, s.len() - 1); l[i - 1].lerp(l[i], ((u - s[i - 1]) / (s[i] - s[i - 1]).max(1e-6)).clamp(0.0, 1.0)) };
+    let rows = section.len() - 1;
+    let half = Mesh::grid(rows, (long / 0.007) as usize, |a, t| {
+        let u = long * t;
+        let (p, d) = (at(u), (at(u + 0.035) - at(u - 0.035)).normalize_or_zero());
+        let n = Vec2::new(d.y, d.x).abs();
+        let [o, h] = section[(a * rows as f32).round() as usize];
+        let o = o * (hug + (1.0 - hug) * ease(0.25, 0.80, n.y));
+        let q = p + n * o;
+        let q = if gap == 0.0 && t == 0.0 { Vec2::new(0.0, q.y) } else { q };
+        form.c(if behind { form.tail - deep + q.y } else { reach - q.y }, q.x, h)
+    });
+    if gap > 0.0 { half } else { half.both() }
+}
+
+/// A half round face for [`wrap`]: from `z0` to `z1`, `out` at its edges and `swell` more in the middle.
+pub(crate) fn round_face(z0: f32, z1: f32, out: f32, swell: f32) -> Vec<[f32; 2]> {
+    let (mid, half) = (0.5 * (z0 + z1), 0.5 * (z1 - z0));
+    let mut l = vec![[out - 0.028, z0 + 0.003]];
+    l.extend((0..=30).map(|i| {
+        let (s, k) = (i as f32 / 30.0 * PI).sin_cos();
+        [out + swell * s.max(0.0).powf(0.70), mid - half * k.signum() * k.abs().powf(0.70)]
+    }));
+    l.push([out - 0.028, z1 - 0.003]);
+    l
 }
