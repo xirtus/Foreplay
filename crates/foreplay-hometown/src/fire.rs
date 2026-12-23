@@ -62,7 +62,8 @@ pub struct Fire {
     pub ms: f32,
 }
 
-fn is_sheet(k: PartKind) -> bool {
+/// Boards, panes and slabs: what stops air.
+pub(crate) fn is_sheet(k: PartKind) -> bool {
     matches!(
         k,
         PartKind::Drywall | PartKind::Ceiling | PartKind::Sheathing | PartKind::Glass | PartKind::DoorLeaf | PartKind::Deck | PartKind::Slab | PartKind::RoofSheet | PartKind::Masonry | PartKind::CoreWall | PartKind::FloorFinish
@@ -226,12 +227,17 @@ impl Fire {
     /// How black a part looks, 0 to 1: the outside chars long before the inside.
     #[must_use]
     pub fn char(&self, i: usize) -> f32 {
-        if self.lit[i] { (0.35 + self.burn[i] * 5.0).min(1.0) } else { (self.burn[i] * 5.0).min(1.0) }
+        if self.lit[i] {
+            (0.35 + self.burn[i] * 5.0).min(1.0)
+        } else {
+            // what cannot burn is blackened by the smoke
+            (self.burn[i] * 5.0).min(1.0).max(((self.heat[i] - 90.0) / 350.0).clamp(0.0, 0.5))
+        }
     }
 
     /// Parts whose look has changed since they were whole.
     pub fn touched(&self) -> impl Iterator<Item = u32> + '_ {
-        (0..self.burn.len()).filter(|&i| self.lit[i] || self.burn[i] > 0.0 || self.heat[i] > 400.0).map(|i| i as u32)
+        (0..self.burn.len()).filter(|&i| self.lit[i] || self.burn[i] > 0.0 || self.heat[i] > 90.0).map(|i| i as u32)
     }
 
     /// Air temperature at a place, C.
