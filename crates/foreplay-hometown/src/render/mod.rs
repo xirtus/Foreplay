@@ -4,6 +4,8 @@
 //!
 //! Tessera is Y up and the building is Z up: (x, y, z) becomes (x, z, -y).
 
+#[cfg(feature = "brickwork")]
+pub mod brickwork;
 pub mod debris;
 #[cfg(feature = "collapse")]
 pub mod disaster;
@@ -241,6 +243,20 @@ impl std::fmt::Debug for Painter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Painter").field("solid", &self.solid).field("glass", &self.glass).finish_non_exhaustive()
     }
+}
+
+/// A building's parts, and the shapes some of them have of their own, for
+/// [`Painter::set_shapes`]. A town house comes with its brickwork; should that fail, the house
+/// behind it is what you get.
+#[must_use]
+pub fn dressed(b: &crate::model::Building) -> (crate::parts::Frame, Vec<ScatterPrototype>) {
+    #[cfg(feature = "brickwork")]
+    if b.usage == crate::model::Usage::Townhouse
+        && let Ok(t) = brickwork::build(b, &mut brickwork::recipe::Scene::default())
+    {
+        return (t.frame, t.shapes);
+    }
+    (crate::frame::build(b, crate::frame::Detail::for_building(b)), Vec::new())
 }
 
 /// Which broken shape stands in for a part, and how the shape is turned to fit it: the

@@ -267,6 +267,7 @@ impl Frame {
             });
             grid = next;
         }
+        let bonds = self.joints.len();
         for (p, held) in pieces.iter().zip(held) {
             let i = self.parts.len() as u32;
             let mut h = p.half.to_array();
@@ -296,6 +297,14 @@ impl Frame {
                 moment: tension * h[1],
             });
             self.parts.push(*p);
+        }
+        // a brick belongs to the wall that it hangs on
+        for i in first..self.parts.len() {
+            let mut at = i;
+            while at >= first && self.parts[at].owner == Owner::default() && self.joints[at - first + bonds].b != GROUND {
+                at = self.joints[at - first + bonds].b as usize;
+            }
+            self.parts[i].owner = self.parts[at].owner;
         }
         first
     }

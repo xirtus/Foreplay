@@ -440,3 +440,54 @@ mod studio {
         assert_eq!(s.message, "");
     }
 }
+
+/// The brickwork of a town house belongs to its walls, whatever its width, and survives edits.
+#[cfg(feature = "brickwork")]
+#[test]
+fn a_town_house_is_laid_brick_by_brick() {
+    use crate::edit::{Edit, Project, Target};
+    use crate::parts::{GROUND, PartKind};
+    use crate::render::brickwork::{build, recipe::Scene};
+    for (width, windows) in [(5.0, 2), (7.1, 3), (11.8, 5)] {
+        let mut p = Project::new(Brief { width, ..Brief::new(Usage::Townhouse) });
+        assert_eq!(p.brief.storeys, 3);
+        assert!(p.apply(&Edit::Storeys(4)).is_err(), "it is always three floors");
+        p.apply(&Edit::Empty(Target::Storey(1))).unwrap();
+        let b = &p.building;
+        assert_eq!(b.problems(), Vec::<String>::new());
+        let front: usize = b.storeys[1].walls.iter().filter(|w| w.a[1].max(w.b[1]) < 0.01).map(|w| w.openings.len()).sum();
+        assert_eq!(front, windows, "{width} m wide");
+        let t = build(b, &mut Scene::default()).unwrap();
+        let bricks = t.frame.parts[t.inner..].iter().filter(|p| p.material == crate::assembly::Material::Brick).count();
+        assert!(bricks > 8000, "{bricks} bricks");
+        assert!(t.frame.parts[t.inner..].iter().all(|p| p.kind == PartKind::Facing && p.own as usize <= t.shapes.len()));
+        let adrift = t.frame.joints.iter().filter(|j| j.b == GROUND && j.a as usize >= t.inner && j.at.z > 0.6).count();
+        assert!(adrift < 40, "{width} m: {adrift} pieces hang on nothing");
+        let of_wall = t.frame.parts[t.inner..].iter().filter(|p| b.wall(p.owner.wall).is_some()).count();
+        assert!(of_wall * 10 > bricks * 8, "{of_wall} of {bricks} bricks know their wall");
+    }
+}
+
+/// Bricks leave a panel that lands, and the house stands until it is hit.
+#[cfg(all(feature = "brickwork", feature = "collapse"))]
+#[test]
+fn bricks_drop_off_what_falls() {
+    use crate::render::brickwork::{build, recipe::Scene};
+    use crate::wreck::{Limb, Wreck};
+    use bevy_math::Vec3;
+    let b = plan(&Brief { width: 5.0, ..Brief::new(Usage::Townhouse) });
+    let t = build(&b, &mut Scene::default()).unwrap();
+    let mut w = Wreck::new(t.frame, crate::ground::Ground::around(&b), 1.0 / 120.0);
+    for _ in 0..20 {
+        w.step(Vec3::ZERO);
+    }
+    assert!(w.tally.loose_bodies < 5, "{} pieces fell off by themselves", w.tally.loose_bodies);
+    let arm = w.add_limb(Limb { a: Vec3::new(1.5, -3.0, 5.0), b: Vec3::new(2.5, -3.0, 5.0), radius: 0.8 });
+    for k in 0..60 {
+        let y = -3.0 + 0.08 * k as f32;
+        w.move_limb(arm, Vec3::new(1.5, y, 5.0), Vec3::new(2.5, y, 5.0));
+        w.step(Vec3::ZERO);
+    }
+    let loose = (t.inner..w.parts.len()).filter(|&i| !w.gone[i] && !w.stands(i as u32)).count();
+    assert!(loose > 200, "{loose} bricks came off");
+}
