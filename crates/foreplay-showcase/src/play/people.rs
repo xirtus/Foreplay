@@ -2,17 +2,18 @@
 //! the island: skin and clothes posed every frame, and a head with real eyes,
 //! lashes, brows and hair strands that rides on the skull.
 
+use super::skin::{GameSkin, SkinCoat};
 use super::DynDraw;
 use crate::mesh::{mat, Mesh, Vertex};
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_people::basis::Basis;
 use foreplay_people::{Outfit, Person, PoseSpec, Region};
 use foreplay_persona::face_cast::{cast_member, cast_person};
-use foreplay_persona::face_detail::iris_colour;
+use foreplay_persona::face_detail::{iris_colour, skin_albedo, RegionSample, SkinLook};
 use foreplay_persona::face_space::{vertex_normals, EyeGlobe, FaceParams};
 use foreplay_persona::people_bridge::{face_rig, people_face, people_hair, people_params};
 use foreplay_persona::scalp_hair::{brow_colour, scalp_weight};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Who the player is, by name in Persona's cast.
@@ -34,6 +35,9 @@ pub struct GamePerson {
     head: Arc<Mesh>,
     /// Colour of each skin vertex.
     colors: Vec<[f32; 3]>,
+    /// The living skin; without one it lies still.
+    pub skin: Option<GameSkin>,
+    coat: SkinCoat,
     /// Skin triangles, without the ones that close the eyes.
     indices: Vec<u32>,
     /// The skull's joint at rest.
@@ -70,27 +74,32 @@ impl GamePerson {
         let face = people_face(&person, &skin, [0.0, person.height_m * 0.93, 6.0]).ok()?;
         let rest = person.mesh(&skin);
 
-        // Skin shows under the hair, tinted by the roots.
+        // Lips, lids, cheeks and moles; skin shows under the hair, tinted by
+        // the roots.
         let mut colors = rest.colors;
-        let bits = |p: &[f32; 3]| p.map(f32::to_bits);
+        let f = &face_rig().ok()?.regions;
+        let tone = SkinLook { age_years: looks.age_years, sex_spectrum: looks.sex_spectrum, melanin: looks.melanin, seed: looks.seed, lip_colour: looks.lip_colour, bare: looks.bare, eye_shade: looks.eye_shade, ..SkinLook::default() };
         let base = &Basis::builtin().base;
-        let albedo = person.skin_albedo();
-        let scalp: HashMap<[u32; 3], [f32; 3]> = skin
-            .iter()
-            .zip(person.regions())
-            .zip(base)
-            .filter(|((_, r), _)| **r == Region::Hair)
-            .map(|((p, _), b)| {
-                let w = 0.85 * scalp_weight(Vec3::from(*b) * 100.0);
-                (bits(p), [0, 1, 2].map(|k| albedo[k] * (1.0 - w) + person.outfit.hair_color[k] * w))
-            })
-            .collect();
-        for (c, p) in colors.iter_mut().zip(&rest.positions) {
-            if let Some(s) = scalp.get(&bits(p)) {
-                *c = *s;
+        let plain = person.skin_albedo();
+        for (c, &v) in colors.iter_mut().zip(&rest.source) {
+            let v = v as usize;
+            let part = person.regions()[v];
+            if !matches!(part, Region::Skin | Region::Hair) {
+                continue;
             }
+            let at = Vec3::from(base[v]) * 100.0;
+            let r = RegionSample { lips: f.lips[v], lids: f.lids[v], nose: f.nose[v], cheeks: f.cheeks[v], forehead: f.forehead[v], beard: f.beard[v], ears: f.ears[v], face: f.face[v] };
+            let a = skin_albedo(at, &r, &tone).to_array();
+            *c = if part == Region::Hair {
+                let w = 0.85 * scalp_weight(at);
+                [0, 1, 2].map(|k| a[k] * (1.0 - w) + person.outfit.hair_color[k] * w)
+            } else {
+                // Nails keep their tint.
+                [0, 1, 2].map(|k| c[k] / plain[k] * a[k])
+            };
         }
 
+        let bits = |p: &[f32; 3]| p.map(f32::to_bits);
         // The scan's flat triangles across the eye openings go.
         let place = |t: [usize; 3]| t.map(|i| bits(&skin[i]));
         let shown: HashSet<_> = face.skin_triangles.iter().map(|t| place(t.map(|i| i as usize))).collect();
@@ -126,18 +135,17 @@ impl GamePerson {
         for s in people_hair(&person, &skin, strands) {
             ribbon(&mut head, &s.strand.points, 0.0024 * wide, 0.0009 * wide, s.colour, centre);
         }
-        Some(Self { head: Arc::new(head), colors, indices, skull: Vec3::new(h[0], h[1], h[2]), eyes: (face.eyes[0].centre + face.eyes[1].centre) * 0.5, person })
+        let coat = SkinCoat::new(&person, looks.melanin);
+        Some(Self { skin: None, coat, head: Arc::new(head), colors, indices, skull: Vec3::new(h[0], h[1], h[2]), eyes: (face.eyes[0].centre + face.eyes[1].centre) * 0.5, person })
     }
 
     /// Draws the person with `skin` from [`Person::pose`], the skull's joint at
     /// `skull` turned by `turn` from rest; everything placed by `model`.
     pub fn draws(&self, skin: &[[f32; 3]], skull: Vec3, turn: Quat, model: Mat4) -> [DynDraw; 2] {
         let m = self.person.mesh(skin);
-        let vertices = (0..m.positions.len())
-            .map(|i| Vertex { uv: m.uvs[i], ..vertex(m.positions[i].into(), m.normals[i].into(), self.colors[i].into(), mat::FABRIC) })
-            .collect();
+        let (vertices, indices) = self.coat.dress(&m, &self.colors, &self.indices, self.skin.as_ref());
         let head = Mat4::from_rotation_translation(turn, skull) * Mat4::from_translation(-self.skull);
-        [DynDraw { mesh: Arc::new(Mesh { vertices, indices: self.indices.clone() }), model }, DynDraw { mesh: self.head.clone(), model: model * head }]
+        [DynDraw { mesh: Arc::new(Mesh { vertices, indices }), model }, DynDraw { mesh: self.head.clone(), model: model * head }]
     }
 
     /// Between the eyes, for a skull as in [`Self::draws`].

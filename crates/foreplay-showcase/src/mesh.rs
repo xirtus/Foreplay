@@ -74,6 +74,9 @@ pub mod mat {
     /// steps). uv: metres (u across, v along); colour = stone tint; aux = lime
     /// wash on the joints 0..1.
     pub const FLAG_WASHED: u32 = 29;
+    /// People: living skin, clothes and scalp (`play/skin.rs`, skin.wgsl).
+    /// colour = skin or dye; every other field is packed, see `play::skin`.
+    pub const PERSON_SKIN: u32 = 30;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

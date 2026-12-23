@@ -637,6 +637,11 @@ struct VOut {
     @location(5) aux: f32,
     @location(6) ao: f32,
     @location(7) local: vec3f,
+    // people only (skin.wgsl)
+    @location(8) rest: vec3f,
+    @location(9) fold: vec4f, // phases of the triangle's corners, height
+    @location(10) bary: vec4f, // two weights, fold width, cloth
+    @location(11) life: vec4f, // flush, water, goosebumps, veins
 }
 
 fn animate(i: VIn) -> vec3f {
@@ -787,7 +792,7 @@ fn transform(i: VIn) -> VOut {
     let nmat = mat3x3f(i.n0.xyz, i.n1.xyz, i.n2.xyz);
     var wp = (model * vec4f(animate(i), 1.0)).xyz;
     let t = g.cam_pos.w;
-    if (i.wind > 0.0 && i.mat != 14u) {
+    if (i.wind > 0.0 && i.mat != 14u && i.mat != 30u) {
         let phase = i.tint.w * 6.28 + wp.x * 0.05 + wp.z * 0.04;
         let gust = 0.6 + 0.4 * sin(t * 0.7 + wp.x * 0.01);
         if (wp.y < -0.5) {
@@ -810,6 +815,17 @@ fn transform(i: VIn) -> VOut {
     o.aux = i.aux;
     o.ao = i.ao;
     o.local = i.pos;
+    if (i.mat == 30u) {
+        let c = skin_carried(i);
+        o.uv = vec2f(0.0);
+        o.color.a = 1.0;
+        o.aux = 0.0;
+        o.ao = 1.0;
+        o.rest = c.rest;
+        o.fold = vec4f(c.phase, c.height);
+        o.bary = vec4f(c.bary, c.wide, c.cloth);
+        o.life = c.life;
+    }
     return o;
 }
 
@@ -1069,7 +1085,27 @@ fn dressed_stone(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux: f32, ca: f32, 
 
 @fragment
 fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
-    return object_shade(i, ff, dpdx(i.world), dpdy(i.world), dpdx(i.uv), dpdy(i.uv));
+    let gx = dpdx(i.world);
+    let gy = dpdy(i.world);
+    let duvx = dpdx(i.uv);
+    let duvy = dpdy(i.uv);
+    var a: SkinAt;
+    a.rx = dpdx(i.rest);
+    a.ry = dpdy(i.rest);
+    a.ax = dpdx(i.fold.xyz);
+    a.ay = dpdy(i.fold.xyz);
+    let bx = dpdx(i.bary.xy);
+    let by = dpdy(i.bary.xy);
+    if (i.mat == 30u) {
+        a.life = i.life;
+        a.rest = i.rest;
+        a.phase = i.fold.xyz;
+        a.bary = vec3f(i.bary.xy, 1.0 - i.bary.x - i.bary.y);
+        a.bx = vec3f(bx, -bx.x - bx.y);
+        a.by = vec3f(by, -by.x - by.y);
+        return skin_shade(i, ff, gx, gy, a);
+    }
+    return object_shade(i, ff, gx, gy, duvx, duvy);
 }
 
 // The objects' material switch with explicit screen-space derivatives of the
