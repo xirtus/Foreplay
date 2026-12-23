@@ -1919,6 +1919,7 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
  "rayon",
 ]
 
@@ -2410,7 +2411,7 @@ dependencies = [
  "foreplay-flora",
  "foreplay-terrain",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=4de6153)",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
  "rayon",
 ]
 
@@ -2646,7 +2647,7 @@ dependencies = [
  "foreplay-quarry",
  "foreplay-terrain",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=4de6153)",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
  "pollster",
  "serde_json",
  "wgpu",
@@ -3661,14 +3662,6 @@ dependencies = [
 [[package]]
 name = "matsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=4de6153#4de615390cd1531ae87eb8783b5807f636b2a44e"
-dependencies = [
- "image",
-]
-
-[[package]]
-name = "matsynth"
-version = "0.1.0"
 source = "git+https://github.com/xirtus/Matsynth?rev=944192b#944192bc5daa64f547e42cdb1b13f0c58b45bd69"
 dependencies = [
  "image",
@@ -3678,6 +3671,14 @@ dependencies = [
 name = "matsynth"
 version = "0.1.0"
 source = "git+https://github.com/xirtus/Matsynth?rev=b2a2a9a#b2a2a9aa176b3aae912707e0d222b3fd107bd945"
+dependencies = [
+ "image",
+]
+
+[[package]]
+name = "matsynth"
+version = "0.1.0"
+source = "git+https://github.com/xirtus/Matsynth?rev=cf93263#cf93263e8f9423701ff7804c2eaa4b4dab589a84"
 dependencies = [
  "image",
 ]

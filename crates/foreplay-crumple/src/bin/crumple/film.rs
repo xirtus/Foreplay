@@ -101,7 +101,7 @@ fn assembly(pieces: &[Piece], trim: &Trim, beds: &[Bed], t: f32) -> Scene {
         let turn = b.turn.slerp(Quat::IDENTITY, k);
         let at = b.lies.lerp(b.home, k) + Vec3::Y * up;
         let points: Vec<Vec3> = if k >= 1.0 { p.mesh.points.clone() } else { p.mesh.points.iter().map(|q| at + turn * (*q - b.home)).collect() };
-        paint::part(&mut scene, &points, &p.mesh.tris, &[], p.finish, trim);
+        paint::part(&mut scene, &p.name, &points, &p.mesh.points, &p.mesh.tris, &[], p.finish, trim);
     }
     scene
 }
@@ -228,7 +228,7 @@ pub fn film(a: &Args) -> Result<(), Box<dyn Error>> {
             }
             let mut scene = Scene::default();
             for (p, q) in pieces.iter().zip(r.pose_at(m)) {
-                paint::part(&mut scene, &q.points, &q.tris, &q.worn, p.finish, &car.trim);
+                paint::part(&mut scene, &p.name, &q.points, &p.mesh.points, &q.tris, &q.worn, p.finish, &car.trim);
             }
             paint::solid(&mut scene, &m.crumb_mesh(), paint::look(Finish::Glass, &car.trim));
             if matches!(s.name, "wall" | "rear") {

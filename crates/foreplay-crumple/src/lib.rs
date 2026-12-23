@@ -18,6 +18,7 @@ pub mod rig;
 pub(crate) mod saloon;
 pub mod shape;
 pub mod solver;
+pub mod stitch;
 pub(crate) mod running;
 pub mod tailor;
 pub mod trace;
