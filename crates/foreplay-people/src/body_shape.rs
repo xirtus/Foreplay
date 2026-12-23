@@ -696,7 +696,7 @@ impl Guide {
                 put(A::ArmLength, arm, along(&a, c));
             }
             // Neck and shoulders.
-            let top = 1.545 - 0.5 * z.max(0.0);
+            let top = 1.565 - 0.6 * z.max(0.0);
             let neck = plateau(1.425, 1.47, top - 0.035, top, y) * (1.0 - ease(0.07, 0.12, ax));
             put(A::Neck, neck, [p[0], 0.0, p[2] - neck_z]);
             let trap = plateau(0.02, 0.09, 0.11, 0.18, ax)

@@ -155,22 +155,22 @@ impl Life {
         let w = self.weight;
         let fit = 2.0 * self.fitness - 1.0;
         let mid = ramp(30.0, 60.0, self.age_years);
-        let old = ramp(55.0, 90.0, self.age_years);
+        let old = ramp(50.0, 85.0, self.age_years);
         let mut body = BodyShape::SCAN;
         for (a, v) in [
             (A::Waist, 0.7 * mid + 0.3 * old - 0.7 * fit),
-            (A::Belly, 0.8 * mid + 0.4 * old - 0.9 * fit),
+            (A::Belly, 0.8 * mid + 0.7 * old - 0.9 * fit),
             (
                 A::BustLift,
-                woman * (-0.9 * mid - 0.9 * old - 0.4 * w.max(0.0)),
+                woman * (-0.9 * mid - 1.8 * old - 0.4 * w.max(0.0)),
             ),
             (A::Chest, man * (0.7 * fit - 0.7 * old)),
             (A::Back, 0.6 * fit - 0.4 * old),
-            (A::ShoulderWidth, 0.3 * fit - 0.5 * old),
-            (A::Buttocks, 0.4 * fit - 0.8 * old),
-            (A::ButtockLift, 0.6 * fit - 0.6 * mid - 0.8 * old),
-            (A::Thighs, 0.2 * fit - 0.9 * old),
-            (A::Calves, 0.2 * fit - 0.6 * old),
+            (A::ShoulderWidth, 0.3 * fit - 0.8 * old),
+            (A::Buttocks, 0.4 * fit - 1.3 * old),
+            (A::ButtockLift, 0.6 * fit - 0.6 * mid - 1.4 * old),
+            (A::Thighs, 0.2 * fit - 1.1 * old),
+            (A::Calves, 0.2 * fit - 0.9 * old),
             (A::UpperArms, 0.4 * fit - 0.5 * old),
             (A::Neck, 0.3 * man * mid - 0.5 * old),
         ] {
@@ -180,6 +180,11 @@ impl Life {
         layers.set_fat(FatPad::Chin, 0.5 * mid + 0.7 * w.max(0.0));
         layers.set_fat(FatPad::UpperArm, woman * (0.3 * mid + 0.3 * old));
         layers.set_fat(FatPad::Flanks, 0.5 * mid * (1.0 - 0.6 * self.fitness));
+        // Skin and fat hang lower: under the navel, and off the seat.
+        layers.set_fat(FatPad::LowerBelly, 0.9 * old);
+        layers.set_fat(FatPad::Buttocks, -0.6 * old);
+        // Muscle goes from the whole body, and most from the limbs.
+        layers.brawn = -0.7 * old;
         for (m, v) in [
             (Muscle::Glutes, 0.5 * fit - 0.5 * old),
             (Muscle::Quads, 0.5 * fit - 0.7 * old),
@@ -204,7 +209,7 @@ impl Life {
     /// feet, and the knees are not quite straight.
     pub fn stoop(&self, pose: &mut PoseSpec) {
         const X: [f32; 3] = [1.0, 0.0, 0.0];
-        let s = ramp(55.0, 95.0, self.age_years) * (1.25 - 0.5 * self.fitness);
+        let s = 1.5 * ramp(50.0, 90.0, self.age_years) * (1.25 - 0.5 * self.fitness);
         if s <= 0.0 {
             return;
         }
