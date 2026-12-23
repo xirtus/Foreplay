@@ -51,8 +51,9 @@ fn vault(x: f32) -> f32 {
     TOP + 0.40 * (1.0 - t.powf(2.2)).max(0.0).powf(1.0 / 2.2)
 }
 
-/// A sheet over the points `at(i, j)` of a grid, only where `stands` says something stands there.
-fn relief(n: [usize; 2], at: impl Fn(usize, usize) -> Vec3, stands: impl Fn(usize, usize) -> bool) -> Mesh {
+/// A sheet over the points `at(i, j)` of a grid, only where `stands` says something stands there,
+/// true to `fine` metres.
+fn relief(n: [usize; 2], fine: f64, at: impl Fn(usize, usize) -> Vec3, stands: impl Fn(usize, usize) -> bool) -> Mesh {
     let mut index = vec![u32::MAX; (n[0] + 1) * (n[1] + 1)];
     let mut m = Mesh::default();
     for i in 0..n[0] {
@@ -73,13 +74,13 @@ fn relief(n: [usize; 2], at: impl Fn(usize, usize) -> Vec3, stands: impl Fn(usiz
         }
     }
     // carving is most of a car's corners: no more of them than the eye finds from a chair
-    thinned(&m, 0.0022)
+    thinned(&m, fine)
 }
 
 /// Scrolling vines carved to fill `size`, standing up to `high` out of the plane z = 0, from the
 /// lower left corner at the origin.
-fn vines(size: Vec2, seed: u32, high: f32) -> Mesh {
-    const STEP: f32 = 0.0065;
+fn vines(size: Vec2, seed: u32, high: f32, fine: f64) -> Mesh {
+    const STEP: f32 = 0.0055;
     let edge = vec![[0.0, 0.0], [size.x, 0.0], [size.x, size.y], [0.0, size.y]];
     let r = Field { edge, seed }.cut(Ornament::Vine, STEP * 0.6);
     let most = r.cuts.iter().map(|c| c.height).fold(1e-4, f32::max);
@@ -87,7 +88,7 @@ fn vines(size: Vec2, seed: u32, high: f32) -> Mesh {
     let p = |i: usize, j: usize| [size.x * i as f32 / n[0] as f32, size.y * j as f32 / n[1] as f32];
     // carving is cut steep at its edge, then flattens out
     let h = |i, j| (r.height(p(i, j)) / most).max(0.0).powf(0.70);
-    relief(n, |i, j| { let q = p(i, j); v(q[0], q[1], high * h(i, j) - 0.0015) }, |i, j| h(i, j) > 0.09)
+    relief(n, fine, |i, j| { let q = p(i, j); v(q[0], q[1], high * h(i, j) - 0.0015) }, |i, j| h(i, j) > 0.09)
 }
 
 /// A field that rises from a sunk edge over a bevel to a flat middle.
@@ -144,7 +145,7 @@ fn panel(m: &mut Model, x: [f32; 2], y: [f32; 2], field: Finish, wood: Finish, b
         let inset = 0.016 + bevel + 0.006;
         let size = Vec2::new(w - 2.0 * inset, h - 2.0 * inset);
         if size.min_element() > 0.08 {
-            m.put("panel carving", vines(size, 7 + (size.x * 100.0) as u32, 0.017).moved(v(a[0] + inset, b[0] + inset, 0.024)), CARVED);
+            m.put("panel carving", vines(size, 7 + (size.x * 100.0) as u32, 0.017, 0.0020).moved(v(a[0] + inset, b[0] + inset, 0.024)), CARVED);
         }
     }
 }
@@ -295,7 +296,7 @@ pub(crate) fn leaf(m: &mut Model, w: f32, wood: Finish) {
     let size = Vec2::new(a[1] - a[0] - 0.062, b[1] - b[0] - 0.062);
     let sides = [Affine3A::IDENTITY, Affine3A::from_rotation_y(PI)];
     m.many("door field", raised([a[0] + 0.010, a[1] - 0.010], [b[0] + 0.010, b[1] - 0.010], [0.003, 0.012], 0.018), of::BURR, sides);
-    m.many("door carving", vines(size, 23, 0.015).moved(v(a[0] + 0.031, b[0] + 0.031, 0.012)), of::GILT, sides);
+    m.many("door carving", vines(size, 23, 0.015, 0.0010).moved(v(a[0] + 0.031, b[0] + 0.031, 0.012)), of::GILT, sides);
     for s in [-1.0f32, 1.0] {
         for h in &holes {
             let ring: Vec<Vec3> = h.iter().map(|q| v(q.x, q.y, s * 0.0125)).collect();
@@ -310,8 +311,8 @@ pub(crate) fn leaf(m: &mut Model, w: f32, wood: Finish) {
 
 /// Height of a carved moulding on a grid: `n` steps along `long` and across `wide`, up to 1.
 fn moulding(what: Band, wide: f32, long: f32) -> ([usize; 2], impl Fn(usize, usize) -> f32) {
-    const STEP: f32 = 0.0065;
-    let n = [(long / STEP).ceil() as usize, (wide / STEP).ceil() as usize];
+    let step = if what == Band::Vine { 0.0048 } else { 0.0065 };
+    let n = [(long / step).ceil() as usize, (wide / step).ceil() as usize];
     let pitch = long / (long / what.pitch(wide)).round().max(1.0);
     let h = move |i: usize, j: usize| what.height((j as f32 / n[1] as f32 - 0.5) * wide, i as f32 / n[0] as f32 * long, wide * 0.98, pitch);
     let most = (0..=n[0].min(200)).flat_map(|i| (0..=n[1]).map(move |j| (i, j))).map(|(i, j)| h(i, j)).fold(1e-4, f32::max);
@@ -321,7 +322,7 @@ fn moulding(what: Band, wide: f32, long: f32) -> ([usize; 2], impl Fn(usize, usi
 /// A carved moulding that hangs from the plane y = 0, `long` along z.
 fn strip(what: Band, wide: f32, long: f32, high: f32) -> Mesh {
     let (n, h) = moulding(what, wide, long);
-    relief(n, |i, j| v((j as f32 / n[1] as f32 - 0.5) * wide, 0.001 - high * h(i, j), (i as f32 / n[0] as f32 - 0.5) * long), |i, j| h(i, j) > 0.03).flipped()
+    relief(n, 0.0030, |i, j| v((j as f32 / n[1] as f32 - 0.5) * wide, 0.001 - high * h(i, j), (i as f32 / n[0] as f32 - 0.5) * long), |i, j| h(i, j) > 0.03).flipped()
 }
 
 /// The same on the left cove, its middle `up` metres from the foot along the bend.
@@ -336,7 +337,7 @@ fn along_cove(what: Band, up: f32, wide: f32, half: f32, high: f32) -> Mesh {
         (line[k] + way * (s - from), Vec2::new(-way.y, way.x))
     };
     let (n, h) = moulding(what, wide, 2.0 * half);
-    let m = relief(n, |i, j| {
+    let m = relief(n, if what == Band::Vine { 0.0009 } else { 0.0030 }, |i, j| {
         // `way` climbs inwards, so its left is out of the room
         let (q, out) = at(up + (j as f32 / n[1] as f32 - 0.5) * wide);
         let q = q + out * (high * h(i, j) - 0.001);
