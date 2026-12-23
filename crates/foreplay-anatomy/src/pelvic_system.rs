@@ -49,6 +49,19 @@ pub const GROUP_SUFFIXES: &[&str] = &[
     "pelvic_anal_canal_wall",
 ];
 
+/// Male-only control groups appended after [`GROUP_SUFFIXES`]: five shaft
+/// segments (root → distal) and the glans cap. They are tet-volume groups
+/// for a male corpus spongiosum/cavernosum-style shaft tube (original
+/// procedural placement), not yet canonical `MuscleGroup` lofts.
+pub const MALE_SHAFT_SUFFIXES: &[&str] = &[
+    "pelvic_shaft_01",
+    "pelvic_shaft_02",
+    "pelvic_shaft_03",
+    "pelvic_shaft_04",
+    "pelvic_shaft_05",
+    "pelvic_glans",
+];
+
 /// Counts of what an optional pelvic slice added.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PelvicSliceSummary {
@@ -425,6 +438,29 @@ pub fn with_pelvic_system(
         false,
     );
 
+    // Male shaft control chain: one 8-sector hollow tube with 6 stations,
+    // split into five shaft-segment groups (root -> distal) + a glans group.
+    // This is the first "control topology" structure; it is not yet a
+    // rotation chain (no bone controls) and is not part of an activation gate.
+    let mut male_shaft_group_base = None;
+    if sex == PelvicSex::Male {
+        let gb = base + GROUP_SUFFIXES.len() as u32;
+        male_shaft_group_base = Some(gb);
+        let sr = [0.0, y0 - 0.010 * h, z0 + 0.020 * h];
+        let st = [0.0, y0 - 0.050 * h, z0 + 0.055 * h];
+        b.tube(
+            sr,
+            st,
+            (0.0065 * h, 0.0060 * h),
+            (0.0095 * h, 0.0090 * h),
+            6,
+            8,
+            &|k, _j| if k < 5 { gb + k as u32 } else { gb + 5 },
+            false,
+            false,
+        );
+    }
+
     // Append tets / groups.
     let t0 = arrays.tetrahedra.len();
     let v0 = arrays.tet_positions.len() as u32;
@@ -455,6 +491,11 @@ pub fn with_pelvic_system(
     arrays.tet_groups.extend(b.groups.iter().map(|g| *g));
     for suffix in GROUP_SUFFIXES {
         arrays.tissue_group_names.push(pack_fixed_name(suffix));
+    }
+    if male_shaft_group_base.is_some() {
+        for suffix in MALE_SHAFT_SUFFIXES {
+            arrays.tissue_group_names.push(pack_fixed_name(suffix));
+        }
     }
     let _ = t0;
 

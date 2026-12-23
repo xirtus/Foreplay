@@ -51,8 +51,8 @@ PelvicSliceSummary)`:
 
 Counts (default 1.75 m asset): base 1,096 tets / 599 tet verts / 1,368 skin
 verts / 17 tissue groups → female **1,648 tets, 843 tet verts, 1,440 skin
-verts, 24 groups**; male **1,312 tets, 699 tet verts, 1,400 skin verts, 24
-groups**. New data: female 552 tets / 244 tet verts / 72 skin verts / 112
+verts, 24 groups**; male **1,552 tets, 795 tet verts, 1,400 skin verts, 29
+groups** (incl. the male shaft control topology). New data: female 552 tets / 244 tet verts / 72 skin verts / 112
 skin tris / 144 fibre points; male 216 / 100 / 32 / 48 / 0. (After the gate
 fix, the canal-wall tube got fibre guides; the anal canal tube adds 144
 tets and its own open inner wall.)
@@ -166,7 +166,7 @@ Observed:
 | skin binds to appended tets (unit barycentric, validate) | pass |
 | GPU: activation reaches new groups, bounded, finite | pass (see probe) |
 | GPU: activation contracts the lumen ring ≥5 % | **pass** — 21.25 % max at 60 frames (`pelvic_opening_gate` test) |
-| distinct canonical muscle lofts, erectile bodies | **not implemented** |
+| distinct canonical muscle lofts, erectile bodies | **not implemented** (control-group names + male shaft tet chain exist; no canonical MuscleGroup lofts / attachments) |
 | external skin fusion with `foreplay-people` vulva / penis | **not implemented** |
 | performance | not benchmarked yet; GPU probe run ≈ seconds, asset validation build 0.15 s in debug test |
 

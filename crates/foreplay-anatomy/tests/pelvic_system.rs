@@ -4,9 +4,16 @@ use foreplay_anatomy::{AnatomyDna, generate_anatomy};
 #[test]
 fn pelvic_slice_appends_validated_tissue_and_is_deterministic() {
     let a = generate_anatomy(&AnatomyDna::default()).unwrap();
-    for (sex, tets, verts, skin, tris) in [
-        (PelvicSex::Female, 552usize, 244usize, 72usize, 112usize),
-        (PelvicSex::Male, 216, 100, 32, 48),
+    for (sex, tets, verts, skin, tris, n_groups) in [
+        (
+            PelvicSex::Female,
+            552usize,
+            244usize,
+            72usize,
+            112usize,
+            7usize,
+        ),
+        (PelvicSex::Male, 456, 196, 32, 48, 13),
     ] {
         let (p, s) = with_pelvic_system(&a, sex).expect("pelvic slice validates");
         assert_eq!(s.group_base as usize, a.tissue_group_names().len());
@@ -19,15 +26,15 @@ fn pelvic_slice_appends_validated_tissue_and_is_deterministic() {
         assert_eq!(p.rest_positions().len(), a.rest_positions().len() + skin);
         assert_eq!(
             p.tissue_group_names().len(),
-            a.tissue_group_names().len() + 7
+            a.tissue_group_names().len() + n_groups
         );
-        assert_eq!(p.tissue_group_names().len(), 24);
-        // New tets use only the six appended group ids.
+        assert_eq!(p.tissue_group_names().len(), 17 + n_groups);
+        // New tets use only the appended group ids.
         let n0 = a.tetrahedra().len();
         assert!(
             p.tet_groups()[n0..]
                 .iter()
-                .all(|g| *g >= s.group_base && *g < 24)
+                .all(|g| *g >= s.group_base && *g < (17 + n_groups) as u32)
         );
         assert!(p.tet_groups()[..n0].iter().all(|g| *g < s.group_base));
         // Determinism: the second build is canonically identical.
