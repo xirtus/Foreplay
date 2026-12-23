@@ -273,7 +273,8 @@ pub fn vessels(person: &Person, skin: &[[f32; 3]]) -> Result<Vec<Vessel>, Person
                 let r = skin_at(o, d, &pos, tris)?;
                 // Near the trunk a ray can leave the limb and cross the chest.
                 let r = r.min(match at {
-                    Arm => 0.062,
+                    // The deltoid is thicker than the arm below it.
+                    Arm => 0.062 + 0.16 * (0.25 - t).max(0.0),
                     Thigh => 0.125,
                     _ => 0.2,
                 });

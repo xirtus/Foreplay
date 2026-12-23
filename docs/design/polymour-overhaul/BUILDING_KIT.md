@@ -13,7 +13,7 @@ All landmark recipes live in `crates/foreplay-polyamour` (MPL-2.0) and are liste
 | Classical | `classical*.rs` | the five orders, entablatures, pediments, colonnades, balustrades, ashlar walls, windows with hoods, stairs |
 | Roman | `roman_arch.rs` | arch rings of wedge stones, arcades (straight, round, oval), barrel and groin vaults, coffered domes with an oculus |
 | Iron and glass | `iron_glass.rs` | rolled bars, rivets, lattice and plate girders, arched ribs, glazing, whole halls |
-| Depth for walls | `wall_relief.rs`, `knotwork.rs` | sunk inlaid panels, bracket galleries, carved interlace on walls, shafts, arches |
+| Depth for walls | `wall_relief.rs`, `knotwork.rs`, `carved_wall.rs` | sunk inlaid panels, bracket galleries, carved interlace, Spanish Gothic arcades and nets |
 | Brick and roofs | `building_pieces.rs`, `building_roof.rs`, `building_openings.rs` | brick bonds, slates and tiles on any roof, openings |
 
 4. An example to copy: `crates/foreplay-tessera-scatter/examples/classical/` for a building in a landscape, `examples/roman/` for people, trees and light inside, `examples/iron_glass/` for see-through glass and water. All of them draw with `examples/townhouse/render.rs`.

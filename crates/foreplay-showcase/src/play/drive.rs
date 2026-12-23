@@ -428,6 +428,14 @@ impl Garage {
             .map(|(i, _, _)| i)
     }
 
+    /// The door, hood or lid at hand for somebody at `pos`, or in car `own`: which car, which door.
+    #[must_use]
+    pub fn door_at(&self, pos: Vec3, own: Option<usize>) -> Option<(usize, usize)> {
+        const HAND: f32 = 1.1;
+        let near = |i: &usize| own.map_or_else(|| self.cars[*i].pos.distance(pos) < 6.0, |o| o == *i);
+        (0..self.cars.len()).filter(near).find_map(|i| Some((i, self.cars[i].door_near(pos, HAND)?)))
+    }
+
     /// Step every car one 120 Hz tick. `driven` is the car the player sits
     /// in and its input; the others stay parked (brake + handbrake).
     pub fn step_120hz(&mut self, driven: Option<(usize, &VehicleInput)>, world: &dyn WorldQuery) {

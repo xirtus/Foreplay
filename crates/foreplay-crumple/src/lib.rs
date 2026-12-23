@@ -10,6 +10,7 @@ pub(crate) mod family;
 pub mod kit;
 pub mod lab;
 pub mod live;
+pub(crate) mod farm;
 pub(crate) mod outfit;
 pub mod rig;
 pub(crate) mod saloon;
@@ -50,8 +51,9 @@ garage! {
     muslin
     chambray
     crinoline
+    serge
     chiffon
     lame
     tulle
-    moire
+    organdy
 }
