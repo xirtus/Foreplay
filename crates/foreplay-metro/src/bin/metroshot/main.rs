@@ -57,6 +57,7 @@ enum Scene {
 
 const VIEWS: &[View] = &[
     View { name: "car", scene: Scene::Car, eye: [13.5, 2.0, 6.5], at: [3.4, 1.9, 0.0], fov: 32.0, exposure: None },
+    View { name: "car-front", scene: Scene::Car, eye: [13.2, 2.35, 1.6], at: [9.0, 2.35, 0.15], fov: 42.0, exposure: None },
     View { name: "car-side", scene: Scene::Car, eye: [0.8, 2.3, 7.5], at: [-0.5, 2.2, 0.0], fov: 40.0, exposure: None },
     View { name: "car-inside", scene: Scene::Car, eye: [-7.2, 2.72, -0.42], at: [2.0, 2.25, 0.22], fov: 58.0, exposure: None },
     View { name: "car-seat", scene: Scene::Car, eye: [1.9, 2.4, -0.95], at: [-0.6, 2.05, 1.3], fov: 56.0, exposure: None },

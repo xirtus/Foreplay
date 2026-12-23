@@ -19,6 +19,8 @@ pub enum Finish {
     Tile,
     /// Unglazed or matt mosaic stones.
     Mosaic,
+    /// Single stones whose colour is their own.
+    Glazed,
     Grout,
     Concrete,
     /// Trodden concrete with gum and scuffs.
@@ -77,7 +79,7 @@ impl Finish {
     #[must_use]
     pub fn stuff(self) -> Stuff {
         match self {
-            Self::Tile | Self::Mosaic => Stuff::GlazedTile,
+            Self::Tile | Self::Mosaic | Self::Glazed => Stuff::GlazedTile,
             Self::Grout | Self::Mortar => Stuff::Mortar,
             Self::Concrete | Self::Platform => Stuff::Concrete,
             Self::Enamel | Self::OldPaint | Self::Lacquer => Stuff::PaintedSteel,

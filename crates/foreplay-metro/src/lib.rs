@@ -5,6 +5,7 @@
 
 pub mod building;
 pub mod car;
+pub mod goods;
 pub mod letters;
 pub mod parked;
 pub mod rails;

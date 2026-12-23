@@ -10,7 +10,18 @@ use foreplay_crumple::kit::{Car, Finish as K};
 /// One of the garage's cars standing on y = 0, its nose along +X, its middle at the origin.
 #[must_use]
 pub fn car_at_kerb(number: usize, paint: Option<Vec3>) -> Works {
-    let car: &Car = &CARS[number % CARS.len()];
+    stood(&CARS[number % CARS.len()], paint)
+}
+
+/// One of the garage's bicycles, standing the same way.
+#[must_use]
+pub fn bicycle(number: u32) -> Works {
+    // the ones that are pedalled
+    let all: Vec<_> = foreplay_crumple::cycles::CYCLES.iter().filter(|c| c.car.weighs < 40.0).collect();
+    stood(&all[number as usize % all.len()].car, None)
+}
+
+fn stood(car: &Car, paint: Option<Vec3>) -> Works {
     let (parts, _) = (car.make)();
     let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
     for q in parts.iter().flat_map(|p| &p.mesh.points) {
