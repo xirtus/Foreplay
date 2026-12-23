@@ -4,6 +4,8 @@
 //!
 //! Tessera is Y up and the building is Z up: (x, y, z) becomes (x, z, -y).
 
+#[cfg(feature = "brickwork")]
+pub mod brickwork;
 pub mod debris;
 #[cfg(feature = "collapse")]
 pub mod disaster;
@@ -21,11 +23,13 @@ use crate::parts::{Part, PartKind};
 use bevy_math::{Mat3, Vec3};
 use bytemuck::{Pod, Zeroable};
 use foreplay_tessera_scatter::{
-    ScatterCamera, ScatterError, ScatterInstance, ScatterLight, ScatterOptions, ScatterOutput, ScatterRenderer,
+    ScatterCamera, ScatterError, ScatterInstance, ScatterLight, ScatterOptions, ScatterOutput, ScatterPrototype, ScatterRenderer,
     SunShadow, camera,
 };
 use wgpu::util::DeviceExt;
 
+/// The material number that tells the shader a part has a shape of its own.
+const OWN: u32 = 7;
 const PARTS_WGSL: &str = include_str!("../../shaders/parts.wgsl");
 const LIGHT_WGSL: &str = include_str!("../../shaders/light.wgsl");
 const TONE_WGSL: &str = include_str!("../../shaders/tone.wgsl");
@@ -203,6 +207,8 @@ struct Lamps {
 pub struct Painter {
     solid: ScatterRenderer,
     glass: ScatterRenderer,
+    /// How many shapes of their own the parts have.
+    own: usize,
     /// The ground and what grows on it, for the footprint it was made for.
     land: Option<(Ground, ScatterRenderer)>,
     #[cfg(feature = "collapse")]
@@ -239,13 +245,28 @@ impl std::fmt::Debug for Painter {
     }
 }
 
+/// A building's parts, and the shapes some of them have of their own, for
+/// [`Painter::set_shapes`]. A town house comes with its brickwork; should that fail, the house
+/// behind it is what you get.
+#[must_use]
+pub fn dressed(b: &crate::model::Building) -> (crate::parts::Frame, Vec<ScatterPrototype>) {
+    #[cfg(feature = "brickwork")]
+    if b.usage == crate::model::Usage::Townhouse
+        && let Ok(t) = brickwork::build(b, &mut brickwork::recipe::Scene::default())
+    {
+        return (t.frame, t.shapes);
+    }
+    (crate::frame::build(b, crate::frame::Detail::for_building(b)), Vec::new())
+}
+
 /// Which broken shape stands in for a part, and how the shape is turned to fit it: the
 /// building-space axes of the part that the shape's X, Y and Z lie along.
 fn shape_of(p: &Part, s: &State) -> (u32, [Vec3; 3]) {
     let plain = [Vec3::X, Vec3::Y, Vec3::Z];
     let burnt = s.burn > 0.55;
+    let whole = if p.own > 0 { shapes::COUNT + p.own - 1 } else { p.shape as u32 };
     if s.broken == 0 && s.wear < 0.25 && !burnt || !matches!(p.shape, crate::parts::Shape::Box) {
-        return (p.shape as u32, plain);
+        return (whole, plain);
     }
     let pick = p.board.seed ^ (p.center.x * 64.0) as i32 as u32;
     let h = p.half;
@@ -268,7 +289,7 @@ fn shape_of(p: &Part, s: &State) -> (u32, [Vec3; 3]) {
                 return (shapes::SHEET + 2 * n as u32 + pick % 2, [x, y, x.cross(y)]);
             }
         }
-        return (p.shape as u32, plain);
+        return (whole, plain);
     }
     if burnt && h[long] > 1.6 * h[mid] && p.material.burns() {
         let x = plain[long];
@@ -279,7 +300,7 @@ fn shape_of(p: &Part, s: &State) -> (u32, [Vec3; 3]) {
         let both = u32::from(at(long, 0) && at(long, 1));
         return (shapes::STICK + 2 * both + pick % 2, [x, plain[mid], x.cross(plain[mid])]);
     }
-    if matches!(p.material, Material::Concrete | Material::Brick) { (shapes::CHUNK + pick % 3, plain) } else { (p.shape as u32, plain) }
+    if matches!(p.material, Material::Concrete | Material::Brick | Material::Slate) { (shapes::CHUNK + pick % 3, plain) } else { (whole, plain) }
 }
 
 fn instance(p: &Part, seed: u32, s: &State) -> ScatterInstance {
@@ -354,7 +375,51 @@ fn look(p: &Part, s: &State, home: &Home) -> Look {
     }
 }
 
+/// The two that draw parts: everything solid, and panes.
+fn renderers(dev: &wgpu::Device, protos: &[ScatterPrototype]) -> Result<(ScatterRenderer, ScatterRenderer), ScatterError> {
+    let options = ScatterOptions {
+        output: ScatterOutput::GBuffer(&[IDS, HDR]),
+        depth_format: DEPTH,
+        depth_view_format: DEPTH,
+        depth_views: 1 + SKY_VIEWS,
+        extra_layout: None,
+    };
+    let solid = ScatterRenderer::with_options(dev, protos, IDS_WGSL, &options)?;
+    let options = ScatterOptions { output: ScatterOutput::GBuffer(&[HDR]), depth_views: 0, ..options };
+    Ok((solid, ScatterRenderer::with_options(dev, protos, GLASS_WGSL, &options)?))
+}
+
+/// A mesh made to fill the cube from -1 to 1, as a part's own shape has to; the part's `half` and
+/// `center` bring it back to size. Also returns the middle and half size it had.
+#[must_use]
+pub fn fitted(p: &ScatterPrototype) -> (ScatterPrototype, Vec3, Vec3) {
+    let points = || p.lods.iter().take(1).flat_map(|l| &l.vertices).map(|v| Vec3::from(v.pos));
+    let (lo, hi) = points().fold((Vec3::MAX, Vec3::MIN), |(l, h), v| (l.min(v), h.max(v)));
+    let (mid, half) = ((lo + hi) * 0.5, ((hi - lo) * 0.5).max(Vec3::splat(5e-4)));
+    let mut out = ScatterPrototype { lods: p.lods.clone(), material: OWN, two_sided: p.two_sided };
+    for v in out.lods.iter_mut().flat_map(|l| &mut l.vertices) {
+        v.pos = ((Vec3::from(v.pos) - mid) / half).into();
+        v.normal = (Vec3::from(v.normal) * half).normalize_or(Vec3::Z).into();
+        // no face of it is a broken one
+        v.aux = 1.0;
+    }
+    (out, mid, half)
+}
+
 impl Painter {
+    /// Gives parts shapes of their own, see [`Part::own`]; each must fill the cube from -1 to 1,
+    /// see [`fitted`]. Takes the place of those given before; call [`Self::set`] afterwards.
+    ///
+    /// # Errors
+    /// When the graphics card has no room for them.
+    pub fn set_shapes(&mut self, dev: &wgpu::Device, own: &[ScatterPrototype]) -> Result<(), ScatterError> {
+        let protos: Vec<_> = shapes::prototypes().into_iter().chain(own.iter().cloned()).collect();
+        (self.solid, self.glass) = renderers(dev, &protos)?;
+        self.own = own.len();
+        self.targets = None;
+        Ok(())
+    }
+
     /// Device limits a site of `parts` parts needs.
     #[must_use]
     pub fn limits(parts: usize) -> wgpu::Limits {
@@ -369,20 +434,7 @@ impl Painter {
 
     pub fn new(dev: &wgpu::Device) -> Result<Self, ScatterError> {
         let protos = shapes::prototypes();
-        let options = ScatterOptions {
-            output: ScatterOutput::GBuffer(&[IDS, HDR]),
-            depth_format: DEPTH,
-            depth_view_format: DEPTH,
-            depth_views: 1 + SKY_VIEWS,
-            extra_layout: None,
-        };
-        let solid = ScatterRenderer::with_options(dev, &protos, IDS_WGSL, &options)?;
-        let options = ScatterOptions {
-            output: ScatterOutput::GBuffer(&[HDR]),
-            depth_views: 0,
-            ..options
-        };
-        let glass = ScatterRenderer::with_options(dev, &protos, GLASS_WGSL, &options)?;
+        let (solid, glass) = renderers(dev, &protos)?;
         let light = full_screen(dev, "hometown light", &format!("{SCENE_WGSL}\n{LIGHT_WGSL}"), &[HDR]);
         let skin = format!("{SCENE_WGSL}\n{}\n{PARTS_WGSL}", matsynth::solid::SOLID_WGSL);
         let skin = full_screen(dev, "hometown materials", &skin, &[HDR, HDR]);
@@ -448,6 +500,7 @@ impl Painter {
             targets: None,
             solid,
             glass,
+            own: 0,
             land: None,
             #[cfg(feature = "collapse")]
             giant: None,
@@ -510,6 +563,7 @@ impl Painter {
         // any board may break into any broken shape
         let mut room = vec![0; shapes::STICK as usize];
         room.resize(shapes::COUNT as usize, solid.len() as u32);
+        room.resize(room.len() + self.own, 0);
         self.solid.set_instances_with_room(dev, &solid, &room)?;
         self.glass.set_instances(dev, &glass)?;
         self.looks = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {

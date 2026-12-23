@@ -10,13 +10,17 @@ not because somebody drew a dented version.
 | Corduroy | short-bed four-wheel-drive pickup, early eighties, ladder frame, two solid axles | about 220 | 2.2 t |
 | Taffeta | low red two-seater, late seventies, tube frame, engine behind the seats, lift-out roof | about 230 | 1.2 t |
 | Poplin | big front-wheel-drive saloon, about 2000, welded shell, plastic bumper covers over steel beams | about 235 | 1.55 t |
+| Calico | small bus of the early sixties, split windscreen, flat four in the tail, three rows of benches | about 240 | 1.15 t |
+| Twill | wedge-nosed people carrier, late eighties, engine under the front seats, sliding door, armchairs | about 250 | 1.4 t |
+| Chenille | open six-seater of 1959, fins the length of the rear wings, jewelled grille, X-shaped frame, coils all round | about 270 | 2.2 t |
 
 They are our own designs in the manner of their time. No badges, no names, no maker's drawings.
 
 ## How a car is made
 
 A car is a Rust file (`roadster.rs`, `brocade.rs`, `corduroy.rs`, `taffeta.rs`,
-`poplin.rs`). It draws a skin from a table of
+`poplin.rs`, `calico.rs`, `twill.rs`,
+`chenille.rs`). It draws a skin from a table of
 rows, cuts the shut lines, folds the edges, and puts everything else inside. A `kit::Bench` keeps
 each part with its finish, its sheet thickness, its weight and its role in a crash:
 
@@ -24,6 +28,8 @@ each part with its finish, its sheet thickness, its weight and its role in a cra
 - `lump`: solid, such as an engine. `inner`: part of a lump that touches nothing.
 - `rides`: goes wherever another part goes.
 - `weld` and `bolt`: what holds two parts, and how many newtons that takes to break.
+
+How to add one: [MAKING_A_CAR.md](MAKING_A_CAR.md).
 
 A `~` in a name makes the part twice, left and right. `works.rs` holds what cars share: a vee-eight,
 bench seats, steering, bumper blades, box beams, cast wheels, the shape of a cabin, and `Loft`, a body
@@ -60,5 +66,24 @@ cargo run --release -p foreplay-crumple --features render -- crash --car brocade
 cargo run --release -p foreplay-crumple --features render -- film SKY frames --shots assembly,wall,rear,side,roll
 ```
 
+`scripts/films/render.sh car` (or `bus`, or `van`) draws a whole film on your own computer; see
+`scripts/films/README.md`.
+
 `crash --deck FILE` reads a crash-laboratory keyword deck you have downloaded yourself (`deck.rs`,
 `lab.rs`). None is included here.
+
+## Wrecking them while somebody drives
+
+`live` holds the light version: every part keeps its place, weight, welds and bolts, but a pressing
+hangs on a handful of nodes. A whole crash costs some 20 ms of processor time.
+
+```rust
+let pattern = Arc::new(Pattern::new(&poplin::CAR)); // ten seconds; `to_bytes` keeps it
+let mut wreck = Wreck::new(pattern);
+wreck.place(at, turn, speed, spin);
+wreck.step(&faces);                                 // half a millisecond, against what it touches
+let (points, normals) = wreck.skin();
+```
+
+`Vehicle::from_parts` in `foreplay-gameplay` does all of this for a car on its suspension. A
+picture of a light crash: `crumple live SKY out.png --car sateen --until 0.12`.

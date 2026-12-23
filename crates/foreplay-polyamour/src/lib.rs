@@ -34,6 +34,8 @@ pub mod glue_spread;
 pub mod instance_attrs;
 pub mod iron_glass;
 pub mod iron_glass_landmarks;
+pub mod sf_fair_landmarks;
+pub mod suspension_bridge;
 #[cfg(test)]
 mod iron_glass_tests;
 pub mod io;
@@ -112,6 +114,9 @@ pub mod roman_arch;
 pub mod roman_landmarks;
 #[cfg(test)]
 mod roman_tests;
+pub mod skyline_chrysler;
+pub mod skyline_guggenheim;
+pub mod skyline_kit;
 pub mod temple;
 pub mod white_house;
 pub mod us_stone;

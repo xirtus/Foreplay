@@ -349,3 +349,159 @@ impl Loft {
         })
     }
 }
+
+/// A body with everything under one roof, as one signed distance and the box it is cast from:
+/// where its nose and tail stand (behind the front axle), half its width, and its lowest and
+/// highest line.
+#[derive(Clone, Copy)]
+pub(crate) struct Hull {
+    pub skin: fn(Vec3) -> f32,
+    pub nose: f32,
+    pub tail: f32,
+    pub wide: f32,
+    pub low: f32,
+    pub high: f32,
+}
+
+impl Hull {
+    /// From the heart of the body toward `aim`, to the skin.
+    fn hit(&self, aim: Vec3) -> Vec3 {
+        let o = at((-aim.z).clamp(self.nose + self.wide, self.tail - 0.75 * self.wide), 0.0, aim.y.min(self.high - 0.62));
+        let d = aim - o;
+        let (mut a, mut b) = (0.1, 1.8);
+        for _ in 0..30 {
+            let m = (a + b) * 0.5;
+            if (self.skin)(o + d * m) < 0.0 { a = m } else { b = m }
+        }
+        o + d * a
+    }
+
+    /// The left half, walked round from nose to tail in steps of `cell`, each strip running from
+    /// the middle of the roof down to the lower edge. `press` stands the metal off its plain shape.
+    pub fn half(&self, cell: f32, press: impl Fn(Vec3) -> f32) -> Mesh {
+        let round: Vec<Vec2> = {
+            let k = [Vec2::new(self.nose, 0.0), Vec2::new(self.nose, self.wide), Vec2::new(self.tail, self.wide), Vec2::new(self.tail, 0.0)];
+            let mut v = vec![];
+            for w in k.windows(2) {
+                let n = (w[0].distance(w[1]) / cell) as usize;
+                v.extend((0..n).map(|i| w[0].lerp(w[1], i as f32 / n as f32)));
+            }
+            v.push(k[3]);
+            v
+        };
+        let (over, down) = ((self.wide / (cell * 1.4)) as usize, ((self.high - self.low) / cell) as usize);
+        let n = round.len() - 1;
+        Mesh::grid(n, over + down, |a, b| {
+            let q = round[(a * n as f32).round() as usize];
+            let j = (b * (over + down) as f32).round() as usize;
+            let aim = if j < over {
+                let ridge = Vec2::new(q.x.clamp(self.nose + self.wide, self.tail - 0.75 * self.wide), 0.0);
+                let p = ridge.lerp(q, j as f32 / over as f32);
+                at(p.x, p.y, self.high)
+            } else {
+                at(q.x, q.y, self.high - (self.high - self.low) * (j - over) as f32 / down as f32)
+            };
+            let mut p = self.hit(aim);
+            if q.y == 0.0 {
+                p.x = 0.0;
+            }
+            let o = press(p);
+            if o != 0.0 {
+                let e = 1e-3;
+                let g = Vec3::from([Vec3::X, Vec3::Y, Vec3::Z].map(|a| (self.skin)(p + a * e) - (self.skin)(p - a * e)));
+                p += g.normalize_or_zero() * o * if q.y == 0.0 { Vec3::new(0.0, 1.0, 1.0) } else { Vec3::ONE };
+            }
+            p
+        })
+    }
+
+    /// The skin straight ahead of (or, with `tail`, behind) a place given by its height and
+    /// distance from the middle.
+    pub fn end(&self, y: f32, h: f32, tail: bool) -> Vec3 {
+        let (mut a, mut b) = if tail { (self.tail - 0.6, self.tail + 0.4) } else { (self.nose + 0.9, self.nose - 0.4) };
+        for _ in 0..34 {
+            let m = (a + b) * 0.5;
+            if (self.skin)(at(m, y, h)) < 0.0 { a = m } else { b = m }
+        }
+        at(a, y, h)
+    }
+
+    /// The skin beside a place `u` behind the front axle and `h` high.
+    pub fn side(&self, u: f32, h: f32) -> Vec3 {
+        let (mut a, mut b) = (0.0, self.wide + 0.4);
+        for _ in 0..34 {
+            let m = (a + b) * 0.5;
+            if (self.skin)(at(u, m, h)) < 0.0 { a = m } else { b = m }
+        }
+        at(u, a, h)
+    }
+
+    /// Which way the skin faces.
+    pub fn out(&self, p: Vec3) -> Vec3 {
+        let e = 2e-3;
+        Vec3::from([Vec3::X, Vec3::Y, Vec3::Z].map(|a| (self.skin)(p + a * e) - (self.skin)(p - a * e))).normalize_or(Vec3::Y)
+    }
+}
+
+/// The longest open edge of a sheet, in `n` even steps.
+pub(crate) fn rim_of(m: &Mesh, n: usize) -> Vec<Vec3> {
+    let l = m.loops().into_iter().max_by_key(|l| l.0.len()).map(|l| l.0.iter().map(|&i| m.points[i as usize]).collect::<Vec<_>>()).unwrap_or_default();
+    resample(&l, n)
+}
+
+/// A round bead along a line, `a` across and `b` tall.
+pub(crate) fn bead(l: &[Vec3], a: f32, b: f32, shut: bool) -> Mesh {
+    Mesh::sweep(l, &ellipse(a, b, 10), true, shut, |_| Vec3::Y, |_| 1.0)
+}
+
+/// A pressed steel wheel: the rim and dished disc with `slots` near its edge, and a domed cap.
+/// `r` is where the tyre's bead sits, `half` half the width between the flanges.
+pub(crate) fn steel_wheel(r: f32, half: f32, slots: usize, slot: [f32; 2], bolts: usize) -> (Mesh, Mesh) {
+    let v = |p: &[[f32; 2]]| p.iter().map(|p| Vec2::new(p[0] * half, r + p[1])).collect::<Vec<_>>();
+    let barrel = Mesh::lathe(&v(&[
+        [1.00, 0.0095], [1.04, 0.0125], [1.03, 0.0155], [0.98, 0.0165], [0.93, 0.0130], [0.90, 0.0050], [0.85, -0.0020], [0.58, -0.0045], [0.48, -0.0110], [0.40, -0.0260], [0.28, -0.0300],
+        [-0.36, -0.0300], [-0.50, -0.0130], [-0.64, -0.0045], [-0.90, -0.0020], [-0.93, 0.0060], [-0.96, 0.0140], [-1.00, 0.0165], [-1.04, 0.0145], [-1.03, 0.0105],
+        [-0.92, -0.0050], [-0.66, -0.0075], [-0.52, -0.0160], [-0.38, -0.0330], [0.28, -0.0330], [0.44, -0.0290], [0.52, -0.0150], [0.62, -0.0080], [0.90, -0.0050], [1.00, 0.0095],
+    ]), 110);
+    let k = r / 0.190;
+    let face = Curve::new(&[[0.010, 0.1605 * k], [0.022, 0.1540 * k], [0.034, 0.1380 * k], [0.038, 0.1200 * k], [0.032, 0.1040 * k], [0.018, 0.0940 * k], [0.014, 0.0800 * k], [0.014, 0.0300]]);
+    let disc = Mesh::grid(56, 300, |a, t| {
+        let [x, q] = face.at(face.len() * a);
+        let (s, c) = (t * TAU).sin_cos();
+        Vec3::new(x, q * c, q * s)
+    }).weld(1e-6).drop(|p| {
+        let a = ((p.z.atan2(p.y) / (TAU / slots as f32)).rem_euclid(1.0) - 0.5) * TAU / slots as f32;
+        let q = p.y.hypot(p.z);
+        crate::shape::rounded(Vec2::new(a * q, q - 0.1400 * k), Vec2::new(slot[0], slot[1]), slot[1].min(slot[0]) * 0.95)
+    }).hem(0.0025, 0.004, |p| (0.10 * k..0.1595 * k).contains(&p.y.hypot(p.z)));
+    let mut nuts = Mesh::default();
+    for i in 0..bolts {
+        let (s, c) = (i as f32 / bolts as f32 * TAU).sin_cos();
+        nuts.add(&turned(Vec3::new(0.012, 0.084 * k * c, 0.084 * k * s), Vec3::X, &[[0.0, 0.0115], [0.012, 0.0105], [0.016, 0.005], [0.0165, 0.0]], 6));
+    }
+    let dome = Mesh::lathe(&[[0.0300, 0.1080 * k], [0.0345, 0.1085 * k], [0.0385, 0.1055 * k], [0.0400, 0.1000 * k], [0.0405, 0.0900 * k], [0.0460, 0.0830 * k], [0.0580, 0.0700 * k], [0.0680, 0.0500 * k], [0.0740, 0.0250 * k], [0.0755, 0.0]].map(Vec2::from), 80);
+    (barrel.with(&disc).with(&nuts), dome)
+}
+
+/// A smooth line through a short table, quick enough to ask for millions of times.
+pub(crate) fn glide(k: &[[f32; 2]], x: f32) -> f32 {
+    let n = k.len();
+    if x <= k[0][0] {
+        return k[0][1];
+    }
+    if x >= k[n - 1][0] {
+        return k[n - 1][1];
+    }
+    let i = (1..n - 1).find(|&i| k[i][0] > x).unwrap_or(n - 1);
+    let (a, b) = (k[i - 1], k[i]);
+    let h = b[0] - a[0];
+    let slope = |j: usize| if j == 0 || j == n - 1 {
+        let j = j.clamp(1, n - 1);
+        (k[j][1] - k[j - 1][1]) / (k[j][0] - k[j - 1][0])
+    } else {
+        (k[j + 1][1] - k[j - 1][1]) / (k[j + 1][0] - k[j - 1][0])
+    };
+    let t = (x - a[0]) / h;
+    let (t2, t3) = (t * t, t * t * t);
+    (2.0 * t3 - 3.0 * t2 + 1.0) * a[1] + (t3 - 2.0 * t2 + t) * h * slope(i - 1) + (3.0 * t2 - 2.0 * t3) * b[1] + (t3 - t2) * h * slope(i)
+}
