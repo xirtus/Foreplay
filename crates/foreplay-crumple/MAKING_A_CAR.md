@@ -1,0 +1,65 @@
+# Making a car
+
+A car is one file, `src/<name>.rs`, and one word in the `garage!` list in `src/lib.rs`. The island,
+the driving system, the tests and the films find it from there.
+
+Give it a cloth name of our own. No maker's names, model names, badges or logos in code, file names,
+commits or pictures, and no reference pictures or measured drawings in the repository.
+
+## Start from the nearest one
+
+| Like | Copy from |
+|---|---|
+| a body that is one smooth shape: vans, wedges, hatchbacks, round cars | `twill.rs`, `calico.rs` (`works::Hull` over a signed distance function) |
+| a low car with the engine in the middle and a tube frame | `taffeta.rs` |
+| a big car on a frame with a vee-eight in front, a pickup | `brocade.rs`, `corduroy.rs` (`works` has the vee-eight) |
+| an open two-seater with a long nose | `roadster.rs` |
+| a modern car, front-wheel drive, welded shell, plastic bumper covers | `poplin.rs` |
+
+`works.rs` has what cars share: seats, steering, bumper blades, box beams, cast and pressed wheels, bright lines
+(`bead`, `rim_of`). `kit::Tyre` cuts the tread. Add to them rather than copying a second time.
+
+## Order of work
+
+1. **Measure.** From a square side photo: scale by the wheelbase, note `x` behind the front bumper
+   and `z` above the road for the outline, arches, shut lines and windows. Then front, rear and
+   interior from other photos. A table of numbers first, code second.
+2. **Skin.** `nose`, `tail`, `flank`, `crown` as tables, joined with `smooth_max`. Look at it from the
+   side beside the photo before going on: a wrong outline can't be saved by parts.
+3. **Cut** hood, doors, lids, windows, lamps and arches out of that one skin, so that every gap is even.
+   `hem` folds the edges. `rides` puts on stripes, two-tone paint, seals and bright trim.
+4. **Inside**: rails, floors, posts, crossmembers, engine, gearbox, axles, tank, exhaust, seats, dash,
+   dials, wheel, pedals, casings. About 200 to 250 parts.
+5. **Joints**: `weld` for sheets, `bolt` for what comes off (hinges, latches, engine mounts, axles).
+6. `weighs` and `drives` in `CAR`, from published figures.
+
+These names mean something to the driving system: `hood`, `bonnet` or `front lid`; `boot lid`, `tailgate` or
+`engine lid`; `front door ~` or `door ~`; `front bumper cover`, `rear bumper cover` (or without `cover`);
+`front tyre ~`, `rear tyre ~`; `windscreen`, `rear window`, `front door glass ~` (or `door glass ~`);
+groups `front ~ corner` and `rear axle`.
+
+## What went wrong before
+
+- Only `sheet`, `caged` and `lump` parts can be welded or bolted, not `rides` or `inner`.
+- A post or rail closer than about 4 cm to the skin pokes out where the skin curves.
+- A headlining needs to clear the roof bows.
+- A rigid shaft from engine to axle props the car up in a crash: make it `inner`.
+- Straight frame rails don't buckle: give them a kink ahead of the cabin.
+- Clippy refuses 3.14, 0.318 and other near-constants in tables.
+- Chrome on everything looks like a toy. Paint, rubber and matte black do most of the work; tyres are matte.
+
+## Look and check
+
+```sh
+cargo build --release -p foreplay-crumple --features render
+target/release/crumple still SKY.hdr car.png --car NAME --samples 12 --size 960x540 --eye 2.9,1.35,4.0 --at 0,0.84,-0.95 --fov 37
+CAR=NAME cargo test --release -p foreplay-crumple --test cars one
+target/release/crumple live SKY.hdr wreck.png --car NAME --velocity 0,0,14
+cargo test --release -p foreplay-crumple
+cargo clippy -p foreplay-crumple --all-targets --features render
+```
+
+`x` is left, `y` up, `z` forward, metres, the front axle at `z = 0`. SKY is any equirectangular `.hdr`,
+for example `kloofendal_48d_partly_cloudy_puresky_4k` from Poly Haven (CC0). Look from the front corner,
+square from the side, the rear corner, the driver's seat and from under the hood
+(`--without hood`). A picture to show: 36 to 40 samples at 1500x860.

@@ -21,5 +21,8 @@ bevy_math = { workspace = true }
 rayon = "1.11"
 image = { workspace = true, optional = true }
 
+[dev-dependencies]
+image = { workspace = true }
+
 [lints]
 workspace = true
