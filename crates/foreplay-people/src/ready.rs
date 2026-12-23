@@ -776,3 +776,37 @@ impl Ready {
         Some(Self { cloths, skin, ..Self::default() })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Motion, PersonRecipe};
+    use crate::wardrobe::Cut;
+    use foreplay_drape::{Fabric, Style};
+
+    #[test]
+    fn a_shirt_walks_along_and_comes_back_from_a_file() {
+        let p = Person::new(&PersonRecipe::man(1, 1.79, 77.0)).unwrap();
+        let mut d = Dressed::new(&p).unwrap();
+        d.put_on(Cut::Shirt, &Style { ease: 0.16, length: 0.5, sleeve: 0.4, flare: 0.0, edge: 0.04 }, &Fabric::JERSEY);
+        let stood = Motion::Idle.pose(&p.anatomy, 0.0);
+        for k in 0..30 {
+            d.step(&p.pose(&Dressed::towards(&stood, (k + 1) as f32 / 30.0)).unwrap(), 1.0 / 60.0);
+        }
+        let mut worn = Ready::new(&p, &stood, &d).unwrap();
+        let mut again = Ready::from_bytes(&worn.to_bytes()).expect("kept");
+        assert!(Ready::from_bytes(&worn.to_bytes()[..900]).is_none(), "half a file is no shirt");
+        for k in 0..90 {
+            let mats = p.bone_matrices(&Motion::Walk.pose(&p.anatomy, k as f32 / 60.0)).unwrap();
+            let skin = p.skin(&mats);
+            worn.step(&mats, &skin, 1.0 / 60.0);
+            again.step(&mats, &skin, 1.0 / 60.0);
+            let body: Vec<Vec3> = skin.iter().map(|p| Vec3::from(*p)).collect();
+            let far = worn.cloths[0].at.iter().map(|q| nearest(&body, *q, |_| true).map_or(1.0, |n| n.0)).fold(0.0, f32::max);
+            assert!(far < 0.20, "step {k}: {far} m from the skin");
+        }
+        let (a, n) = worn.cloths[0].mesh();
+        assert!(a.iter().chain(&n).all(|p| p.is_finite()));
+        assert_eq!(a, again.cloths[0].mesh().0);
+    }
+}
