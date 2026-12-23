@@ -395,7 +395,7 @@ fn mitre(e: [f32; 2]) -> [P; 2] {
 }
 
 /// Baseboards, crown, chair rail and panels of one room, and what hangs at its windows.
-fn trim(b: &Building, s: usize, r: usize, m: &mut HouseMesh) {
+pub(crate) fn trim(b: &Building, s: usize, r: usize, m: &mut HouseMesh) {
     let st = &b.storeys[s];
     let room = &st.rooms[r];
     let own = Owner {
@@ -1463,7 +1463,7 @@ fn around(a: f64, b: f64, v0: f64, v1: f64, holes: &[(P2, P2)]) -> Vec<(f64, f64
 }
 
 /// Boards, tiles and carpet, laid room by room.
-fn floors(b: &Building, s: usize, m: &mut HouseMesh) {
+pub(crate) fn floors(b: &Building, s: usize, m: &mut HouseMesh) {
     let st = &b.storeys[s];
     let sch = scheme(b);
     let mut holes: Vec<(P2, P2)> = Vec::new();
@@ -1628,8 +1628,8 @@ pub(crate) fn siding(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
         // back leans on the sheathing, the butt stands on the board below
         let depth = |z: f32, face: bool| {
             let t = (z - z0) / (z1 - z0);
-            let lean = 0.0075 * (1.0 - t);
-            -HALF - lean - if face { 0.0075 } else { 0.0 }
+            let lean = 0.011 * (1.0 - t);
+            -HALF - lean - if face { 0.011 } else { 0.0 }
         };
         let mut u = u0;
         let mut k = 0;
@@ -1879,7 +1879,7 @@ pub(crate) fn corner_boards(b: &Building, m: &mut HouseMesh) {
                 let yaw = dout[1].atan2(dout[0]) as f32;
                 let mut pen = Pen::new(m, at(c, 0.0), yaw, own, i as u32 + 77);
                 // X along the outgoing wall, Y into the house; the corner is at the origin
-                let (h, t, w) = (HALF, 0.024, 0.115);
+                let (h, t, w) = (HALF, 0.032, 0.115);
                 // a brick front covers one of the two boards
                 let brick = |d: P2| clad == Cladding::BrickFront && d[0] > 0.9;
                 if !brick(dout) {
@@ -1914,7 +1914,7 @@ pub fn plate(p: &mut Pen, look: Look, color: [f32; 3], outline: &[P], y0: f32, y
 
 /// Oak treads with nosings, white risers, skirt boards, turned balusters, newels and rails.
 #[allow(clippy::too_many_lines)]
-fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
+pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
     let st = &b.storeys[s];
     let stair = &st.stairs[i];
     let sch = scheme(b);
