@@ -13,7 +13,7 @@ struct FallsParams {
     depth: vec4f,
     // x opacity, y gravity, z breakup, w brightness
     look: vec4f,
-    // x 1 if `behind_color` holds the scene without the water
+    // x 1 if `behind_color` holds the scene without the water; y 0 clumps .. 1 long strands
     more: vec4f,
 };
 struct Lip {
@@ -139,6 +139,13 @@ fn clumps(at: vec2f, speed: f32, wide: f32, long: f32, w: vec2f) -> f32 {
 
 // How much water passes here, about 0..1.
 fn water(l0: f32, born: f32, tau: f32, seed: f32, w: vec2f) -> f32 {
+    if (p.more.y > 0.5) {
+        // sheets drawn out by free fall into threads, as a slow shutter sees them
+        let wander = (noise(vec2f(l0 * 0.9 + seed, born * 1.9)) - 0.5) * 0.7 * smoothstep(0.0, 1.2, tau);
+        let s = vec2f(l0 + wander + seed * 17.0, born);
+        return octave(s, vec2f(0.38, 0.8), w) * 0.27 + octave(s, vec2f(1.5, 2.4), w) * 0.27
+            + octave(s, vec2f(4.7, 7.0), w) * 0.23 + octave(s, vec2f(13.0, 19.0), w) * 0.15 + octave(s, vec2f(34.0, 60.0), w) * 0.08;
+    }
     let speed = p.look.y * tau + 2.0;
     // the sheet wanders sideways as it falls, more the longer it has been in the air
     let air = smoothstep(0.0, 1.0, tau);
@@ -190,7 +197,7 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
     let flow = clamp(i.lip.y * 0.6, 0.0, 1.0);
     let broken = p.look.z * smoothstep(0.05, 1.1, air) * (1.0 - 0.45 * flow);
     let gate = mix(0.31, 0.49, broken) + layer * 0.11;
-    var a = smoothstep(gate, gate + 0.27, d);
+    var a = smoothstep(gate, gate + mix(0.27, 0.20, p.more.y), d);
     // ragged sides, so neighbouring lips run into one another
     let ragged = abs(i.flow.z) + (d - 0.5) * 1.3;
     a *= 1.0 - smoothstep(0.62, 1.0, ragged);
@@ -215,7 +222,7 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
     // aerated water: sunlight wanders inside it, so it is lit nearly all round, with the
     // strands shading one another
     let wrap = clamp(dot(i.normal, s) * 0.55 + 0.45, 0.0, 1.0);
-    let relief = clamp(0.62 + (d - toward) * 2.2, 0.2, 1.15);
+    let relief = clamp(0.62 + (d - toward) * mix(2.2, 4.0, p.more.y), 0.2, 1.15);
     let hollow = mix(0.34, 1.0, smoothstep(gate, gate + 0.36, d));
     let view = normalize(f.eye.xyz - i.world);
     let glow = pow(clamp(dot(-view, s), 0.0, 1.0), 6.0) * (1.0 - a) * 0.8;

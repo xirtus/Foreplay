@@ -258,18 +258,32 @@ pub fn people_face(
     skin: &[[f32; 3]],
     look_at: [f32; 3],
 ) -> Result<PeopleFace, FaceRigError> {
-    let rig = face_rig()?;
-    let pos: Vec<Vec3> = skin.iter().map(|&p| v3(p)).collect();
-    let eyes = rig.eyes(&pos, v3(look_at));
-    let normals = vertex_normals(&pos, &rig.skin_faces);
     let params = FaceParams {
         sex_spectrum: person.recipe.sex,
         ..FaceParams::default()
     };
+    people_face_styled(person, skin, look_at, &params)
+}
+
+/// As [`people_face`], with brows (shape, fullness) from `params`, for
+/// example a [`crate::face_cast::CastMember::params`] look.
+///
+/// # Errors
+/// If the face rig can't be built.
+pub fn people_face_styled(
+    person: &Person,
+    skin: &[[f32; 3]],
+    look_at: [f32; 3],
+    params: &FaceParams,
+) -> Result<PeopleFace, FaceRigError> {
+    let rig = face_rig()?;
+    let pos: Vec<Vec3> = skin.iter().map(|&p| v3(p)).collect();
+    let eyes = rig.eyes(&pos, v3(look_at));
+    let normals = vertex_normals(&pos, &rig.skin_faces);
     let mut hairs: Vec<HairStrand> = rig
         .natural_lashes(&normals, &eyes, person.recipe.sex, person.recipe.seed as u32);
     let lash_count = hairs.len();
-    hairs.extend(rig.brows(&pos, &normals, &params, &eyes));
+    hairs.extend(rig.brows(&pos, &normals, params, &eyes));
     Ok(PeopleFace {
         eyes,
         hairs,

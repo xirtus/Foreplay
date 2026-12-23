@@ -126,6 +126,17 @@ impl Runout {
         self.velocity
     }
 
+    /// Way the hips face (`rad`, 0 = +Z, positive towards +X).
+    #[must_use]
+    pub fn facing(&self) -> f32 {
+        self.facing
+    }
+
+    /// Something in front that `ground` doesn't show: no further that way.
+    pub fn halt(&mut self) {
+        self.velocity = Vec3::ZERO.with_y(self.velocity.y);
+    }
+
     /// Seconds since it began.
     #[must_use]
     pub fn seconds(&self) -> f32 {

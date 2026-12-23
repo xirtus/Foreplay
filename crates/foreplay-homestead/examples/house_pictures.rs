@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Pictures of a house: `house_pictures OUT_DIR VIEW[,VIEW...] [--form ranch] [--seed N]
-//! [--size WxH] [--spp N] [--street] [--smash SECONDS] [--age 0..1]`. Views: street, corner, bed, back, cut, plan, and rooms by name such as
+//! [--size WxH] [--spp N] [--street] [--smash SECONDS] [--age 0..1]`. Views: street, corner, tower, veranda, bed, back, cut, plan, and rooms by name such as
 //! `living`, `kitchen`, `hall`, `dining`, `bedroom`, `bathroom`, `office`, `landing`.
 
 use bevy_math::{Vec3, Vec4};
@@ -52,6 +52,8 @@ struct View {
     windows: Vec<[Vec3; 3]>,
     /// Indoors: the part of the house that can be seen or throws light here.
     near: Option<(Vec3, Vec3)>,
+    /// The stair well shows other floors.
+    stairs: bool,
     /// Space of a door that stands open, daylight comes through.
     ajar: Option<(Vec3, Vec3)>,
     /// Other places to stand, if this one looks into a door or a cupboard.
@@ -82,15 +84,27 @@ fn smash(b: &Building, seconds: f32, grass: f32, age: f32) -> HouseMesh {
     let (lo, hi, top) = b.extent();
     // every swing goes in through the front and out through the side, the next one higher
     let swing = 0.9;
-    let blows = [0.20f32, 0.42, 0.66].map(|k| top as f32 * k);
+    let old = b.era == Era::Victorian;
+    let blows = if old {
+        [0.30f32, 0.52, 0.74]
+    } else {
+        [0.20, 0.42, 0.66]
+    }
+    .map(|k| top as f32 * k);
     let limb = |t: f32| {
         let k = ((t / swing) as usize).min(blows.len() - 1);
         let u = (t / swing - k as f32).min(1.0) * 2.0 - 1.0;
-        let at = Vec3::new(
-            hi[0] as f32 - 1.6 + 5.0 * u,
-            lo[1] as f32 + 1.2 + 4.2 * u,
-            blows[k] + 1.6 * u * u,
-        );
+        let z = blows[k] + 1.6 * u * u;
+        let at = if old {
+            // through the corner tower
+            Vec3::new(0.5 - 5.0 * u, 0.5 + 4.2 * u, z)
+        } else {
+            Vec3::new(
+                hi[0] as f32 - 1.6 + 5.0 * u,
+                lo[1] as f32 + 1.2 + 4.2 * u,
+                z,
+            )
+        };
         (at, at + Vec3::Z * 0.02)
     };
     let (a, z) = limb(0.0);
@@ -122,10 +136,10 @@ fn main() {
     };
     let dir = args.first().expect("first the folder to write to").clone();
     let views = args.get(1).expect("then the views").clone();
-    let form = if get("--form", "colonial") == "ranch" {
-        HouseForm::Ranch
-    } else {
-        HouseForm::Colonial
+    let form = match get("--form", "colonial").as_str() {
+        "ranch" => HouseForm::Ranch,
+        "victorian" => HouseForm::Victorian,
+        _ => HouseForm::Colonial,
     };
     let mut brief = HouseBrief {
         seed: get("--seed", "1").parse().unwrap(),
@@ -276,6 +290,7 @@ fn view(b: &Building, name: &str) -> View {
         windows: vec![],
         near: None,
         ajar: None,
+        stairs: false,
         others: vec![],
     };
     match name {
@@ -289,6 +304,19 @@ fn view(b: &Building, name: &str) -> View {
             Vec3::new(hi[0] + 7.5, lo[1] - 11.0, 2.4),
             Vec3::new(c.x + 1.0, lo[1] + 1.5, top * 0.55),
             52.0,
+            vec![],
+        ),
+        "tower" => open(
+            // from the pavement, on the side of the corner tower
+            Vec3::new(lo[0] - 5.2, lo[1] - 11.5, 1.75),
+            Vec3::new(c.x - 1.2, lo[1] + 1.0, top * 0.62),
+            62.0,
+            vec![],
+        ),
+        "veranda" => open(
+            Vec3::new(lo[0] + 0.8, lo[1] - 5.6, 1.7),
+            Vec3::new(lo[0] + 4.6, lo[1] + 2.0, 2.15),
+            58.0,
             vec![],
         ),
         "bed" => open(
@@ -368,8 +396,8 @@ fn view(b: &Building, name: &str) -> View {
                 "office" => (0, RoomKind::Office),
                 "garage" => (0, RoomKind::Garage),
                 "landing" => (1, RoomKind::Hall),
-                "bathroom" => (b.storeys.len() - 1, RoomKind::Bathroom),
-                "bedroom" => (b.storeys.len() - 1, RoomKind::Bedroom),
+                "bathroom" => (usize::from(b.storeys.len() > 1), RoomKind::Bathroom),
+                "bedroom" => (usize::from(b.storeys.len() > 1), RoomKind::Bedroom),
                 _ => panic!("no view called {name}"),
             };
             let st = &b.storeys[storey];
@@ -417,6 +445,7 @@ fn view(b: &Building, name: &str) -> View {
             }
             let mut openings = windows(b, storey);
             // the hall is seen from its front door, left open behind the camera
+            let stairs = matches!(name, "hall" | "landing");
             let ajar = (name == "hall").then(|| front_door(b)).flatten();
             if let Some((a, b)) = ajar {
                 let (c, h) = ((a + b) / 2.0, (b - a) / 2.0);
@@ -445,6 +474,7 @@ fn view(b: &Building, name: &str) -> View {
                 },
                 windows: openings,
                 ajar,
+                stairs,
                 near: Some((
                     Vec3::new(l[0] as f32 - 0.3, l[1] as f32 - 0.3, z),
                     Vec3::new(h[0] as f32 + 0.3, h[1] as f32 + 0.3, z + st.height as f32),
@@ -540,7 +570,8 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
             .is_some_and(|(a, b)| p.cmpge(a).all() && p.cmple(b).all());
         !hidden
             && !open
-            && (p.z > lo.z - 0.4 && p.z < hi.z + 0.2
+            && (v.stairs
+                || p.z > lo.z - 0.4 && p.z < hi.z + 0.2
                 || p.x < lo.x - 14.0
                 || p.y > hi.y + 2.0
                 || p.y < lo.y - 12.0
@@ -915,7 +946,14 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
     } else {
         lum[lum.len() * 45 / 100]
     };
-    let gain = (if v.inside { 0.24 } else { 0.20 }) / mid.max(1e-4);
+    // a room with dark walls should look like one
+    let mut dark: Vec<f32> = guides
+        .iter()
+        .map(|g| g.albedo.element_sum() / 3.0)
+        .collect();
+    dark.sort_by(f32::total_cmp);
+    let dim = (dark[dark.len() / 2] / 0.45).clamp(0.15, 1.0).sqrt();
+    let gain = (if v.inside { 0.24 * dim } else { 0.20 }) / mid.max(1e-4);
     let film = |x: f32| ((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)).clamp(0.0, 1.0);
     let srgb = |x: f32| {
         if x < 0.003_130_8 {

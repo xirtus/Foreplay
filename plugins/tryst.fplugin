@@ -2,13 +2,14 @@
   "id": "tryst",
   "name": "Tryst: one frame for all graphics",
   "category": "rendering",
-  "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (FP_TRYST=iguazu draws its waterfall in the shared frame). Also draws waterfalls: white sheets that tear into strands in free fall, with lacy foam where they land (falls::FallsRenderer).",
+  "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (its graphics settings, P in the game, choose the waterfall and the forest floor). Also draws waterfalls: white water that breaks into clumps, or long strands, clear at the lip, with lacy foam where they land (falls::FallsRenderer).",
   "status": "experimental",
   "crate": "foreplay-tryst",
   "paths": [
     "crates/foreplay-tryst",
     "crates/foreplay-showcase/src/tryst.rs",
-    "crates/foreplay-showcase/src/tryst_floor.rs"
+    "crates/foreplay-showcase/src/tryst_floor.rs",
+    "crates/foreplay-showcase/src/settings.rs"
   ],
   "entry": [
     "Frame",
@@ -21,7 +22,9 @@
     "fernbank-island"
   ],
   "controls": {
-    "FP_TRYST": "a list of iguazu, tessera, or all. tessera: the forest floor and ferns drawn by Tessera. iguazu: Fernbank's waterfall drawn by Tryst's sheets and Iguazu's spray in the shared frame (off by default)"
+    "P": "Fernbank's graphics settings: waterfall (Gemini's, clumps, long strands), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time",
+    "--set": "the same from the command line, for example --set falls=clumps,spray=heavy,floor=full,bright-woods=on,corner-shade=off,fine-shadows=off",
+    "FP_TRYST": "older switch, a list of iguazu (falls=clumps), tessera (floor=full, bright-woods=on), or all"
   },
   "depends": [
     "iguazu",
@@ -38,5 +41,5 @@
     "docs/design/tryst.md"
   ],
   "repo": "",
-  "notes": "Steps 1 and 2 of 7 (docs/design/tryst.md). Build a Frame once per frame from the renderer's own view and light, then call frame.scatter_camera()/scatter_light() for Tessera and frame.iguazu_camera()/iguazu_draw()/iguazu_depth() for Iguazu (IguazuRenderer::with_depth draws into a reversed-depth pass). A/B in Fernbank: suprasurfer_island --capture DIR --views 03_falls_hero,03d_falls_foot with and without FP_TRYST=iguazu; FP_TRYST_LOG=1 prints live particle counts."
+  "notes": "Steps 1 and 2 of 7 (docs/design/tryst.md). Build a Frame once per frame from the renderer's own view and light, then call frame.scatter_camera()/scatter_light() for Tessera and frame.iguazu_camera()/iguazu_draw()/iguazu_depth() for Iguazu (IguazuRenderer::with_depth draws into a reversed-depth pass). A/B in Fernbank: suprasurfer_island --capture DIR --views 03_falls_hero,03d_falls_foot with --set falls=gemini and falls=clumps; FP_TRYST_LOG=1 prints live particle counts."
 }
