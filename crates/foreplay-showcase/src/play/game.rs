@@ -1006,6 +1006,7 @@ impl IslandGame {
         }
         let ro = self.react.step(&mut self.garage, &mut self.causal, &world, self.driving, self.anim.pos);
         self.shake = (self.shake + ro.shake).min(1.0);
+        self.garage.hold(ro.stop);
         if ro.player_damage > 0.0 && self.driving.is_none() {
             self.combat.damage_player(ro.player_damage);
         }

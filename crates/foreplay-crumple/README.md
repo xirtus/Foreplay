@@ -48,6 +48,7 @@ not because somebody drew a dented version.
 | Madras | half coupe, half pickup, 1970, split black grille, grained roof, long ribbed bed | about 315 | 1.68 t |
 | Batik | long pickup coupe of 1970, pointed nose with four lamps deep in one mouth, scooped hood | about 310 | 1.68 t |
 | Cashmere | electric saloon of 2025, 5.3 m long: battery for a floor, a motor on each axle, air springs with a pump at every wheel, steering by wire | about 390 | 2.7 t |
+| Challis | family van of the early 2000s, 5.1 m long: seven seats in three rows, a door that slides on each side, a vee-six across the nose | 424 | 2.0 t |
 
 Second, closer drawings, fitted to photographs of the real shapes; the first ones stay as they are:
 

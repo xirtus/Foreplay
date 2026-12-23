@@ -60,6 +60,7 @@ garage! {
     chenille
     canvas
     canvas_v2
+    challis
     dimity
     dimity_v2
     seersucker
@@ -102,8 +103,9 @@ garage! {
     batik
     moleskin
     sharkskin
-    cretonne
     jacquard
+    cretonne
+    whipcord
 }
 
 /// One vehicle with its gear part way out: `k` = 0 stowed, 1 at work.
