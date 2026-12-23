@@ -170,6 +170,12 @@ stretching/erection or labial-spread/vestibule-open test state.
   code was reverted. Record + measured failure causes + next-shape suggestion
   in [vulva-shape-pass-5.md](vulva-shape-pass-5.md). Documents the introitus
   opening-size evaluation (12.5×7.9 mm may be slightly too open).
+- Vulva surface pass 7 (base 1c7cdb6c): last anus attempt — actual connected
+  body-triangle disk (BFS), 6-vertex boundary loop, two inward rings + tet
+  first ring + throat. Geometry gates/loop counts worked ([6,6,58,560],
+  7 hidden body tris) but close-up showed long vertical sliver funnel.
+  Reverted fully; anus effort stopped per lead. Record in
+  [vulva-shape-pass-7.md](vulva-shape-pass-7.md).
 - Vulva surface pass 6 (base 76c22f69): neutral introitus tuned down 16 %
   (inner .00375→.00315 h, aperture .00315×.001995 h = ≈10.5×6.6 mm), minora
   centre 0.0035→0.0032 h; coupling ratio .8678 (<.95), opening gate pass,
