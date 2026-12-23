@@ -233,6 +233,17 @@ impl Bundle {
             } else {
                 out
             };
+            // the blunt head of a stalagmite, as a true distance so that its top comes out round
+            let neck = 0.86 * self.len;
+            let e = if k == 0 && self.kind == Growth::Stalagmite && s > neck {
+                let size = Vec2::new(self.trunk(neck), self.len - neck);
+                let at = Vec2::new(q.distance(c), s - neck);
+                let k0 = (at / size).length();
+                let k1 = (at / (size * size)).length().max(1.0e-6);
+                k0 * (k0 - 1.0) / k1
+            } else {
+                e
+            };
             if k == 0 {
                 d = e;
                 thick = r;
