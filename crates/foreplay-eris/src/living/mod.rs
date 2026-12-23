@@ -43,6 +43,7 @@ pub mod minds;
 pub mod nature;
 pub mod player;
 pub mod rng;
+pub mod spaces;
 pub mod story;
 pub mod street;
 pub mod tell;

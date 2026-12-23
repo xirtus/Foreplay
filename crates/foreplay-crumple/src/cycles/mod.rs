@@ -53,6 +53,9 @@ pub enum Goes {
     FrontWheel,
     /// Turns round with the front wheel as well.
     FrontSpin,
+    /// Goes up and down with the front wheel and does not turn with the bars: the arm of a bike
+    /// that is steered in the hub.
+    FrontArm,
     /// Goes up and down with the rear wheel.
     RearWheel,
     RearSpin,
@@ -64,7 +67,7 @@ pub enum Goes {
 }
 
 impl Goes {
-    pub const ALL: [Self; 9] = [Self::Frame, Self::Bars, Self::FrontWheel, Self::FrontSpin, Self::RearWheel, Self::RearSpin, Self::Cranks, Self::PedalLeft, Self::PedalRight];
+    pub const ALL: [Self; 10] = [Self::Frame, Self::Bars, Self::FrontWheel, Self::FrontSpin, Self::FrontArm, Self::RearWheel, Self::RearSpin, Self::Cranks, Self::PedalLeft, Self::PedalRight];
 
     /// Which of them the part `name` goes with, seen at `x` (left positive).
     #[must_use]
@@ -78,6 +81,9 @@ impl Goes {
             return Self::Cranks;
         }
         let spins = has(&["wheel", "tyre", "white wall", "beads", "hub ring", "disc"]) && !has(&["cover plates", "disc cover"]);
+        if starts(&["front swing arm", "front rod"]) {
+            return Self::FrontArm;
+        }
         if starts(&["front "]) {
             return match () {
                 () if has(&["derailleur"]) => Self::Frame,
@@ -114,6 +120,18 @@ impl Cycle {
     pub fn pedalled(&self) -> bool {
         self.fit.cranks.is_some()
     }
+
+    /// Cylinders that fire: none where legs or a battery do the work.
+    #[must_use]
+    pub fn cylinders(&self) -> u8 {
+        match self.car.name {
+            _ if self.pedalled() => 0,
+            "zibeline" | "grosgrain" => 0,
+            "barathea" | "shantung" | "sarcenet" | "ottoman" => 4,
+            "drill" | "percale" | "tricot" => 1,
+            _ => 2,
+        }
+    }
 }
 
 macro_rules! shed {
@@ -128,5 +146,5 @@ macro_rules! shed {
 
 // A new one is a file of its own and its name here.
 shed! {
-    jersey drill dupioni fringe cheviot percale voile cambric shantung barathea bullion batiste tricot habotai moire
+    jersey drill dupioni fringe cheviot percale voile cambric shantung barathea bullion batiste tricot habotai moire bengaline marquisette sarcenet ottoman zibeline grosgrain
 }

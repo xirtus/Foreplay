@@ -47,7 +47,7 @@ see [face-controls.md](face-controls.md).
 - **Real measurements** (`PersonRecipe::measured`, 1 by default): sliders that bring an average body to what 1,986
   women and 4,082 men of the ANSUR II survey measure at that height and weight. Under a body mass index of about 19
   weight comes off flesh and muscle, not off the ribs. Very thin bodies are set by eye: the survey has none.
-- **Named builds** (`BODY_TYPES`, 31): women Petite, Wisp, Reed, Runway, Willow, Runner, Classic, Classic slim,
+- **Named builds** (`BODY_TYPES`, 32): women Petite, Wisp, Reed, Runway, Runway first cut, Willow, Runner, Classic, Classic slim,
   Hourglass, Straight, Pear, Lifter, Curvy, Full, Grand, and the earlier "Classic, first cut"; men Rail, Wiry, Slack,
   Compact, Lean, Everyman, Swimmer, Statue, Bodybuilder, Titan, Stocky, Dad, Giant, Tower, Colossus. From 43 to
   195 kg and 1.50 to 2.08 m. `recipe.with_first_build(b)` gives a build as it was before the sculpted form.
@@ -60,13 +60,15 @@ see [face-controls.md](face-controls.md).
   rounds the upper back. Both kinds write into the recipe's own fields and can be moved
   back without a trace.
 - **Layers** (`PersonRecipe::layers`, a `BodyLayers`): 17 muscle groups (left and right apart), `tone` (how sharply
-  muscles show), 13 fat pads in centimetres and 14 bones in standard deviations, each on its own. Muscles and tone
+  muscles show), 13 fat pads in centimetres and 15 bones in standard deviations, each on its own. Muscles and tone
   need Persona (`persona_person` or `defined_person`).
   How strongly hormones, life and layers act is our estimate, set by eye.
 
 ![Hormones](body-hormones.jpg)
 ![Range](body-range.jpg)
 
+- Every person has real calves: the two heads of the muscle swell high at the back, fuller in people with more
+  muscle (`calf_muscles`), and narrow to the heel tendon. `pelvis_forward` carries the hips further under the ribs.
 - **Muscle definition**: `people_bridge::defined_person(&recipe, None)` adds Persona's surface muscles from the
   recipe's `body_fat` and `muscle`. `persona_person` does so for every recipe that uses the sliders.
 - **Head shape**: the scan average face is soft (wide, pudgy noses and jaws). Every person's head

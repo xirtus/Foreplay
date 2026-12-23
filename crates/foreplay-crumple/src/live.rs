@@ -228,7 +228,7 @@ fn creased(points: &[Vec3], tris: &[[u32; 3]]) -> (Vec<Vec3>, Vec<Vec3>, Vec<[u3
 /// How long the edges of a part may be drawn, and how far off its true shape.
 fn drawn(f: Finish, solid: bool) -> (f32, f32) {
     match f {
-        Finish::Paint | Finish::Second | Finish::Moulded | Finish::Cladding | Finish::Carbon => (0.032, 5e-4),
+        Finish::Paint | Finish::Second | Finish::Third | Finish::Moulded | Finish::Cladding | Finish::Carbon => (0.032, 5e-4),
         Finish::Chrome | Finish::LampGlass | Finish::RedLens | Finish::AmberLens | Finish::BlueLens | Finish::Red | Finish::Amber | Finish::Mirror | Finish::Dial | Finish::Gold => (0.03, 5e-4),
         Finish::Tyre | Finish::White => (0.04, 3e-3),
         Finish::Silver => (0.04, 1.0e-3),
@@ -238,10 +238,25 @@ fn drawn(f: Finish, solid: bool) -> (f32, f32) {
     }
 }
 
+/// How hard a car is to fold, against what the thickness of its sheets alone says. Muscle cars
+/// and the big iron of their day take a lot and go on; small light ones give at once. Not
+/// measured: these numbers set the order in which cars give up.
+#[must_use]
+pub fn stout(name: &str) -> f32 {
+    match name.trim_end_matches("-v2") {
+        "denim" | "batik" | "madras" | "paisley" => 1.9,
+        "gingham" => 1.6,
+        "brocade" | "chenille" | "crinoline" | "corduroy" | "melton" | "ripstop" => 1.4,
+        "lame" | "tulle" | "chiffon" | "muslin" | "chambray" => 0.8,
+        _ => 1.0,
+    }
+}
+
 impl Pattern {
     /// Work out the light version of a car. Takes a second or so.
     #[must_use]
     pub fn new(car: &Car) -> Self {
+        let stout = stout(car.name);
         let (pieces, fixes) = (car.make)();
         let finish: Vec<Finish> = pieces.iter().map(|p| p.finish).collect();
         let loads: Vec<_> = pieces.par_iter().map(balance::load).collect();
@@ -339,7 +354,7 @@ impl Pattern {
                     let high = (0.5 * (nodes[a as usize] + nodes[c as usize])).distance(p);
                     // pressed panels are some twenty times stiffer than flat sheet
                     let force = 20.0 * m.yields * m.thick * m.thick;
-                    bends.push(Bend { a, b: c, mid: i, high, force });
+                    bends.push(Bend { a, b: c, mid: i, high, force: stout * force });
                 }
                 ring[i as usize] = r;
             }
@@ -348,7 +363,7 @@ impl Pattern {
             // mean folding load of a thin-walled box over its squash load
             let folds = (FOLDING * 3.27 * (m.thick / m.wide).powf(2.0 / 3.0)).min(1.0);
             for s in &mut struts[from..] {
-                (s.pull, s.push) = (squash, squash * folds);
+                (s.pull, s.push) = (stout * squash, stout * squash * folds);
             }
         }
         // welds and bolts, gathered
@@ -373,7 +388,7 @@ impl Pattern {
             };
             let from = struts.len() as u32;
             let (na, nb) = (near(a, 2), near(b, 3));
-            let each = f * 2.0 / (na.len() * nb.len()) as f32;
+            let each = stout * f * 2.0 / (na.len() * nb.len()) as f32;
             for (_, i) in &na {
                 for (_, j) in &nb {
                     struts.push(Strut { a: *i, b: *j, long: nodes[*i as usize].distance(nodes[*j as usize]), pull: each, push: each.max(2.0e4) });
@@ -1134,6 +1149,14 @@ impl Wreck {
             }
         }
         sum / n.max(1.0)
+    }
+
+    /// Which wheel a node belongs to, if it is still where that wheel is.
+    #[must_use]
+    pub fn tread(&self, node: usize) -> Option<usize> {
+        let p = &self.pattern;
+        let near = |k: usize| (self.at[node] - self.wheel(k).0).length() < 1.15 * p.tyre.0;
+        (0..4).find(|&k| p.wheel_body[k] == p.body_of[node] && near(k))
     }
 
     /// Middle of a wheel and how it stands.
