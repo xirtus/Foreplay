@@ -214,10 +214,29 @@ fn main() -> Res<()> {
         View { name: "zwinger_crown", cam: cam([-14.0, 1.7, -20.0], [0.0, 16.0, -62.0], 58.0, 0.0, 0.5, 900.0), sun: ([0.0, 15.0, -60.0], 30.0), reach: 120.0, exposure: 0.50 },
         View { name: "zwinger_wall", cam: cam([60.0, 1.7, 8.0], [104.0, 11.0, -8.0], 60.0, 0.0, 0.5, 900.0), sun: ([95.0, 10.0, 20.0], 40.0), reach: 120.0, exposure: 0.50 },
         View { name: "zwinger_moat", cam: cam([-70.0, 3.0, -125.0], [0.0, 12.0, -62.0], 56.0, 0.1, 0.5, 1500.0), sun: ([0.0, 12.0, -62.0], 90.0), reach: 200.0, exposure: 0.50 },
+        View { name: "zwinger_garden", cam: cam([-62.0, 2.2, -40.0], [10.0, 6.0, 10.0], 62.0, 0.1, 0.5, 1500.0), sun: ([0.0, 10.0, 0.0], 120.0), reach: 220.0, exposure: 0.50 },
+    ];
+    // eye and target on the ground of each view, for the grass near it
+    let spots = [("zwinger", [-40.0, -30.0], [80.0, 20.0]), ("zwinger_crown", [-14.0, -20.0], [0.0, -62.0]), ("zwinger_wall", [60.0, 8.0], [104.0, -8.0]), ("zwinger_moat", [-70.0, -125.0], [0.0, -62.0]), ("zwinger_garden", [-62.0, -40.0], [10.0, 10.0])];
+    for v in views.iter().filter(|v| wants(v)) {
+        let t = Instant::now();
+        // the Zwinger with the opera house across the Theaterplatz, its curved front to the south-east
+        let mut m = foreplay_polyamour::city_dresden::zwinger(&Default::default())?;
+        m.append(&foreplay_polyamour::city_dresden::semperoper(&Default::default())?, bevy_math::DVec3::new(-40.0, 0.0, 178.0), -std::f64::consts::FRAC_PI_2);
+        let mut s = load_with(&m, "zwinger", t, copper);
+        let (eye, to) = spots.iter().find(|q| q.0 == v.name).map_or(([0.0, 0.0], [0.0, 1.0]), |q| (q.1, q.2));
+        let look = bevy_math::DVec2::new(to[0] - eye[0], to[1] - eye[1]).normalize();
+        land::zwinger_garden(&mut s, eye, look);
+        draw_clear(&s, shader, std::slice::from_ref(v), &opt)?;
+    }
+    let views = [
+        View { name: "semperoper", cam: cam([-62.0, 1.7, -118.0], [0.0, 17.0, -10.0], 56.0, 0.12, 0.5, 1500.0), sun: ([0.0, 15.0, 0.0], 110.0), reach: 200.0, exposure: 0.50 },
+        View { name: "semperoper_exedra", cam: cam([-10.0, 1.7, -66.0], [0.0, 19.0, -36.0], 60.0, 0.0, 0.5, 900.0), sun: ([0.0, 18.0, -34.0], 30.0), reach: 100.0, exposure: 0.50 },
+        View { name: "semperoper_back", cam: cam([95.0, 1.7, 120.0], [0.0, 20.0, 30.0], 56.0, 0.12, 0.5, 1500.0), sun: ([0.0, 20.0, 20.0], 110.0), reach: 200.0, exposure: 0.50 },
     ];
     if views.iter().any(wants) {
         let t = Instant::now();
-        let mut s = load_with(&foreplay_polyamour::city_dresden::zwinger(&Default::default())?, "zwinger", t, copper);
+        let mut s = load_with(&foreplay_polyamour::city_dresden::semperoper(&Default::default())?, "semperoper", t, copper);
         land::plain(&mut s, 500.0);
         draw_clear(&s, shader, &views, &opt)?;
     }

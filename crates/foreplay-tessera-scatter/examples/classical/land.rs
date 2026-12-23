@@ -508,3 +508,77 @@ pub fn square(s: &mut Scene) {
 pub fn plain(s: &mut Scene, size: f64) {
     sheet(s, size, [0.0, 0.0], 0.3, 1.0, &|x, z| -0.05 + (fbm(x * 0.05, z * 0.05) - 0.5) * 0.12);
 }
+
+/// Lawn of the Zwinger's court in the 1920s: four panels between a gravel cross and a gravel walk
+/// along the galleries, a gravel ring round each basin. The court is 204 × 116 m round the origin;
+/// the shader draws the same line (`zwinger_path` in cities/material.wgsl).
+#[allow(dead_code)]
+pub fn zwinger_lawn(x: f64, z: f64) -> bool {
+    let (ax, az) = (x.abs(), z.abs());
+    if ax > 102.0 || az > 58.0 {
+        // outside: lawn and trees to the south-west and west, paving to the north-east and east
+        return z < 58.0 && x < 110.0 && !(z > -90.0 && ax < 125.0);
+    }
+    let basin = (ax - 32.6).abs() < 11.0 && (az - 22.0).abs() < 7.5;
+    ax > 8.0 && az > 7.0 && az < 49.0 && ax < 80.0 - (az - 29.0).max(0.0) * 0.8 && !basin
+}
+
+/// The Zwinger's gardens and surroundings: the court's lawn panels edged with clipped box, orange
+/// trees in tubs along the galleries (the Zwinger was built as the court's orangery), the planted
+/// rampart beyond the moat and trees round the pond to the west. `eye` and `look` place the grass.
+#[allow(dead_code)]
+pub fn zwinger_garden(s: &mut Scene, eye: [f64; 2], look: DVec2) {
+    let h = |x: f64, z: f64| -> f64 {
+        let rampart = 3.2 * smooth(-92.0, -104.0, z) * smooth(130.0, 110.0, x.abs());
+        -0.05 + (fbm(x * 0.05, z * 0.05) - 0.5) * 0.12 + rampart
+    };
+    sheet(s, 520.0, [eye[0], eye[1]], 0.3, 0.7, &h);
+    let p = Plants::new(s);
+    let r = Rng(Cell::new(1729));
+    grass(s, &p, &r, eye, look, 44.0, &h, &|x, z| zwinger_lawn(x, z) && (x.abs() < 102.0 || z < -92.0));
+    // clipped box along the edges of each lawn panel
+    let mut x = -100.0;
+    while x < 100.0 {
+        let mut z = -56.0;
+        while z < 56.0 {
+            let here = zwinger_lawn(x, z);
+            let edge = [(0.45, 0.0), (-0.45, 0.0), (0.0, 0.45), (0.0, -0.45)].iter().any(|(dx, dz)| zwinger_lawn(x + dx, z + dz) != here);
+            if here && edge {
+                p.bush(s, &r, v3(x, -0.05, z), 0.3, 2.0);
+            }
+            z += 0.45;
+        }
+        x += 0.45;
+    }
+    // orange trees in green tubs along the long galleries and round the bows
+    let tub = proto(s, vec![lod(&soft_box(v3(-0.45, 0.0, -0.45), v3(0.45, 0.8, 0.45), 0.04), 0.0)], mat::PAINTED, false);
+    let stem = proto(s, vec![lod(&tube(&[v3(0.0, 0.7, 0.0), v3(0.0, 2.0, 0.0)], 0.06, 7), 0.0)], mat::BARK, false);
+    let mut place_orange = |s: &mut Scene, x: f64, z: f64| {
+        put(s, tub, v3(x, 0.0, z), 0.0, DVec3::ONE, r.next(), 0.0);
+        put(s, stem, v3(x, 0.0, z), 0.0, DVec3::ONE, r.next(), 0.0);
+        let k = r.span(0.75, 0.95);
+        put(s, p.box_, v3(x, 2.35, z), r.span(0.0, TAU), v3(k, k * 0.95, k), r.next(), 1.0);
+    };
+    let mut x: f64 = -70.0;
+    while x <= 70.0 {
+        if x.abs() > 9.0 {
+            for z in [-52.5, 52.5] {
+                place_orange(s, x, z);
+            }
+        }
+        x += 7.0;
+    }
+    // the rampart garden beyond the moat, and trees round the pond to the west
+    for i in 0..30 {
+        let x = -140.0 + 9.6 * f64::from(i) + r.span(-2.5, 2.5);
+        let z = r.span(-118.0, -100.0);
+        p.tree(s, &r, v3(x, h(x, z) - 0.1, z), r.span(13.0, 18.0), r.span(11.0, 15.0), 0.0);
+    }
+    for i in 0..18 {
+        let a = TAU * f64::from(i) / 18.0;
+        let (x, z) = (-160.0 + 34.0 * a.cos() + r.span(-4.0, 4.0), -40.0 + 40.0 * a.sin() + r.span(-4.0, 4.0));
+        p.tree(s, &r, v3(x, h(x, z) - 0.1, z), r.span(14.0, 20.0), r.span(12.0, 16.0), if r.next() > 0.6 { 1.0 } else { 0.0 });
+    }
+    let pond = proto(s, vec![lod(&lathe(&[v2(26.0, 0.0), v2(0.0, 0.0)], DVec3::ZERO, 64), 0.0)], mat::WATER, true);
+    put(s, pond, v3(-160.0, -0.02, -40.0), 0.0, v3(1.0, 1.0, 1.25), 0.3, 0.0);
+}

@@ -71,6 +71,21 @@ fn drive(w: vec3f) -> f32 {
     return smoothstep(0.70 - e, 0.70 + e, q) * smoothstep(1.12 + e, 1.12 - e, q);
 }
 
+// 1 on gravel or paving round the Zwinger, 0 on its lawns. The same line as zwinger_lawn() in land.rs.
+fn zwinger_path(w: vec3f) -> f32 {
+    let ax = abs(w.x); let az = abs(w.z);
+    if (ax > 102.0 || az > 58.0) {
+        let lawn = w.z < 58.0 && w.x < 110.0 && !(w.z > -90.0 && ax < 125.0);
+        return select(1.0, 0.0, lawn);
+    }
+    let e = 0.05;
+    var lawn = smoothstep(8.0 - e, 8.0 + e, ax) * smoothstep(7.0 - e, 7.0 + e, az) * smoothstep(49.0 + e, 49.0 - e, az);
+    let end = 80.0 - max(az - 29.0, 0.0) * 0.8;
+    lawn *= smoothstep(end + e, end - e, ax);
+    let basin = smoothstep(11.0 + e, 11.0 - e, abs(ax - 32.6)) * smoothstep(7.5 + e, 7.5 - e, abs(az - 22.0));
+    return 1.0 - lawn * (1.0 - basin);
+}
+
 fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
     let w = s.world_pos;
     let r = h1(s.seed); let r2 = h1(s.seed + 3u); let r3 = h1(s.seed + 7u);
@@ -195,7 +210,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             } else if (s.a < 0.9) {
                 c *= mix(1.0, 0.55 + 0.9 * vnoise(w * vec3f(38.0, 1.0, 38.0)), smoothstep(60.0, 10.0, dist)) * 0.92;
                 var road = drive(w);
-                if (s.a > 0.4) { road = smoothstep(28.6, 28.2, w.z) * smoothstep(9.0, 12.0, w.z + 0.0 * w.x) * smoothstep(60.0, 26.0, abs(w.x)); }
+                if (s.a > 0.65) { road = zwinger_path(w); } else if (s.a > 0.4) { road = smoothstep(28.6, 28.2, w.z) * smoothstep(9.0, 12.0, w.z + 0.0 * w.x) * smoothstep(60.0, 26.0, abs(w.x)); }
                 var g = vec3f(0.36, 0.33, 0.28) * (0.82 + 0.3 * fbm3(w * 1.2));
                 g *= 0.75 + 0.5 * vnoise(w * vec3f(55.0, 1.0, 55.0));
                 c = mix(c, g, road);

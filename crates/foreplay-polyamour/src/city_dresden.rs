@@ -28,7 +28,7 @@ use crate::classical::{ClassicalError, check_size, lid, skin, v2, v3};
 use crate::classical_run::{BalustradeSpec, Run, balustrade};
 use crate::roman_arch::{ArcadeSpec, ArchRing, Cell, DomeSpec, arcade_bay, dome, outward, stone, wall_bay};
 use bevy_math::{DVec2, DVec3};
-use std::f64::consts::{FRAC_PI_2, PI};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// Sizes of the Zwinger.
 #[derive(Clone, Debug, PartialEq)]
@@ -360,10 +360,54 @@ pub fn zwinger(s: &ZwingerSpec) -> Result<BuildingModel, ClassicalError> {
     let drum: Vec<DVec2> = [(0.0, 0.0), (4.6, 0.0), (4.6, 1.6), (4.2, 1.8), (0.0, 1.8)].map(|(r, y)| v2(r, y)).to_vec();
     m.once(lathe(&drum, v3(0.0, top, kz), 24), st);
     m.bears = false;
-    let onion: Vec<DVec2> = [(0.0, 0.0), (4.3, 0.0), (4.9, 1.4), (4.6, 3.0), (3.2, 4.6), (1.4, 5.8), (0.9, 6.6), (0.0, 6.8)].map(|(r, y)| v2(r, y)).to_vec();
-    m.once(lathe(&onion, v3(0.0, top + 1.8, kz), 32), Stuff::Verdigris);
-    let crown: Vec<DVec2> = [(0.0, 0.0), (1.1, 0.0), (1.5, 0.9), (1.2, 1.5), (0.5, 1.9), (0.3, 2.6), (0.45, 2.9), (0.0, 3.2)].map(|(r, y)| v2(r, y)).to_vec();
-    m.once(lathe(&crown, v3(0.0, top + 8.4, kz), 16), Stuff::Gilt);
+    // the onion, a smooth bulb of copper with eight gilt ribs and a gilt band at its foot
+    let bulb = crate::dome_kit::DomeProfile::Bulb { swell: 0.14, rise: 6.8 / 4.3 };
+    let onion: Vec<DVec2> = (0..=28).map(|i| bulb.at(f64::from(i) / 28.0) * 4.3).chain([v2(0.0, 6.8)]).collect();
+    let mut onion = onion;
+    onion.insert(0, v2(0.0, 0.0));
+    onion.dedup_by(|a, b| a.distance(*b) < 1e-4);
+    let foot = v3(0.0, top + 1.8, kz);
+    m.once(lathe(&onion, foot, 64), Stuff::Verdigris);
+    m.once(lathe(&[v2(0.0, 0.0), v2(4.45, 0.0), v2(4.5, 0.12), v2(4.42, 0.3), v2(0.0, 0.3)], foot, 64), Stuff::Gilt);
+    for k in 0..8 {
+        let a = PI * f64::from(k) / 4.0 + PI / 8.0;
+        let path: Vec<DVec3> = (2..=24).map(|i| { let q = bulb.at(f64::from(i) / 28.0) * 4.3; foot + v3((q.x + 0.04) * a.cos(), q.y, (q.x + 0.04) * a.sin()) }).collect();
+        m.once(crate::building_trim::tube(&path, 0.1, 8), Stuff::Gilt);
+    }
+    // four gilt eagles on the top of the onion carry the crown on their spread wings
+    let cy = top + 1.8 + 6.4;
+    for k in 0..4 {
+        let a = PI * f64::from(k) / 2.0 + PI / 4.0;
+        let (d, sd) = (v3(a.cos(), 0.0, a.sin()), v3(-a.sin(), 0.0, a.cos()));
+        let at = v3(0.0, cy, kz) + d * 0.9;
+        let mut bird = lathe(&[v2(0.0, 0.0), v2(0.22, 0.1), v2(0.3, 0.5), v2(0.24, 0.9), v2(0.14, 1.05), v2(0.17, 1.2), v2(0.12, 1.34), v2(0.0, 1.4)], at, 10);
+        // the wings, raised and spread to the sides of the eagle
+        for side in [-1.0, 1.0] {
+            let root = at + DVec3::Y * 0.85;
+            let tip = root + sd * side * 1.05 + DVec3::Y * 0.75 - d * 0.1;
+            let q = [root - DVec3::Y * 0.35, root + sd * side * 0.5 - DVec3::Y * 0.2, tip, root + DVec3::Y * 0.15];
+            let n = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or(d);
+            join(&mut bird, &sheet4(q, n, 0.06));
+        }
+        m.once(bird, Stuff::Gilt);
+    }
+    // the crown: a band with eight points, four arches over it, an orb and a cross
+    let cb = v3(0.0, cy + 1.6, kz);
+    m.once(lathe(&[v2(0.0, -0.1), v2(1.35, -0.1), v2(1.5, 0.0), v2(1.4, 0.55), v2(1.5, 0.65), v2(0.0, 0.65)], cb, 40), Stuff::Gilt);
+    for k in 0..8 {
+        let a = PI * f64::from(k) / 4.0;
+        let p = cb + v3(1.38 * a.cos(), 0.65, 1.38 * a.sin());
+        m.once(lathe(&[v2(0.0, 0.0), v2(0.16, 0.0), v2(0.1, 0.32), v2(0.12, 0.42), v2(0.0, 0.55)], p, 8), Stuff::Gilt);
+    }
+    for k in 0..4 {
+        let a = PI * f64::from(k) / 4.0;
+        let path: Vec<DVec3> = (0..=12).map(|i| { let t = PI * f64::from(i) / 12.0; cb + v3(1.3 * t.cos() * a.cos(), 0.6 + 1.5 * t.sin(), 1.3 * t.cos() * a.sin()) }).collect();
+        m.once(crate::building_trim::tube(&path, 0.08, 8), Stuff::Gilt);
+    }
+    let orb: Vec<DVec2> = (0..=10).map(|i| { let a = PI * f64::from(i) / 10.0 - FRAC_PI_2; v2(0.32 * a.cos(), 0.32 * a.sin() + 0.32) }).collect();
+    m.once(lathe(&orb, cb + DVec3::Y * 2.05, 16), Stuff::Gilt);
+    m.block(cb + v3(-0.05, 2.65, -0.05), cb + v3(0.05, 3.35, 0.05), 0.01, Stuff::Gilt);
+    m.block(cb + v3(-0.22, 3.0, -0.05), cb + v3(0.22, 3.1, 0.05), 0.01, Stuff::Gilt);
     m.bears = b;
     // the moat outside, with its stone edge, and the bridge to the gate
     let moat = [-hw - depth - 2.0, -hw - depth - 22.0];
@@ -448,6 +492,448 @@ pub fn zwinger(s: &ZwingerSpec) -> Result<BuildingModel, ClassicalError> {
     Ok(m)
 }
 
+// ---------------------------------------------------------------------------------------------
+// The Semperoper
+
+/// Sizes of the opera house. No measures of the building are published; all are estimated from
+/// photographs and the town plan (see the module notes).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SemperoperSpec {
+    /// Radius of the curved front round the auditorium.
+    pub radius: f64,
+    /// Top of the ground storey, of the upper storey and of the attic.
+    pub levels: [f64; 3],
+    /// Stage house: half width, front and back (along +Z from the middle of the curve), wall height
+    /// and the rise of its gable.
+    pub stage: [f64; 5],
+    /// The back front, along +Z.
+    pub back: f64,
+    /// Rise of the auditorium roof over the attic: the steep part and the flat part.
+    pub roof: [f64; 2],
+    pub stuff: Stuff,
+}
+
+impl Default for SemperoperSpec {
+    fn default() -> Self {
+        Self { radius: 33.0, levels: [10.5, 21.0, 23.9], stage: [22.0, 18.0, 58.0, 34.0, 8.0], back: 70.0, roof: [6.0, 2.4], stuff: Stuff::Sandstone }
+    }
+}
+
+/// A closed block between four corners and four more behind them, matched one to one.
+fn block8(front: [DVec3; 4], back: [DVec3; 4]) -> PieceMesh {
+    let n = (front[1] - front[0]).cross(front[3] - front[0]).normalize_or(DVec3::Y);
+    let mut m = skin(&[back.to_vec(), front.to_vec()], true);
+    join(&mut m, &lid(&front, n));
+    join(&mut m, &lid(&back.iter().rev().copied().collect::<Vec<_>>(), -n));
+    outward(m)
+}
+
+/// A round column with base, two drums with a little taper and a bell capital: four pieces, not
+/// bearing (it stands in front of a pier).
+fn column(m: &mut BuildingModel, foot: DVec3, r: f64, h: f64, stuff: Stuff) {
+    let b = m.bears;
+    m.bears = false;
+    let (base, cap) = (r * 0.9, r * 2.4);
+    let shaft = (h - base - cap) * 0.5;
+    let p = |q: &[(f64, f64)]| q.iter().map(|&(x, y)| v2(x * r, y * r)).collect::<Vec<_>>();
+    m.once(lathe(&p(&[(0.0, 0.0), (1.42, 0.0), (1.42, 0.28), (1.22, 0.5), (1.08, 0.72), (1.02, 0.9), (0.0, 0.9)]), foot, 20), stuff);
+    let y1 = foot.y + base;
+    m.once(lathe(&[v2(0.0, 0.0), v2(r, 0.0), v2(r * 0.97, shaft), v2(0.0, shaft)], foot.with_y(y1), 20), stuff);
+    m.once(lathe(&[v2(0.0, 0.0), v2(r * 0.97, 0.0), v2(r * 0.86, shaft), v2(0.0, shaft)], foot.with_y(y1 + shaft), 20), stuff);
+    let bell = p(&[(0.0, 0.0), (0.92, 0.0), (0.98, 0.14), (1.12, 0.8), (1.32, 1.5), (1.5, 1.85), (1.5, 2.05), (1.62, 2.1), (1.62, 2.4), (0.0, 2.4)]);
+    m.once(lathe(&bell, foot.with_y(y1 + shaft * 2.0), 16), stuff);
+    m.bears = b;
+}
+
+/// A plain attic over a run of cells, `y` from its foot to its top, with a coping that stands out.
+fn attic(m: &mut BuildingModel, cells: &[Cell], y: [f64; 2], stuff: Stuff) {
+    for c in cells {
+        wall_bay(m, c, [y[0], y[1] - 0.5], 0.9, v2(1.8, 0.82), None, 0.012, stuff, &|_| true);
+        let w = c.width();
+        stone(m, c, &[v2(0.0, y[1] - 0.5), v2(w, y[1] - 0.5), v2(w, y[1]), v2(0.0, y[1])], [-1.1, 0.35], 0.015, stuff);
+    }
+}
+
+/// A big cat walking along +Z, `l` long, feet at Y = 0: body, head, legs and tail, joined.
+fn panther(l: f64, step: f64) -> PieceMesh {
+    // round body turned from Y onto Z, then narrowed
+    let prof = [(0.0, -0.52), (0.08, -0.50), (0.15, -0.38), (0.17, -0.12), (0.16, 0.10), (0.19, 0.26), (0.14, 0.38), (0.0, 0.42)];
+    let mut body = lathe(&prof.map(|(r, y)| v2(r * l, y * l)), DVec3::ZERO, 14);
+    for v in &mut body.vertices {
+        let [x, y, z] = v.pos.map(f64::from);
+        // Y onto Z (a quarter turn about X), narrower than high, lifted to the back's height
+        v.pos = v3(x * 0.82, -z + 0.62 * l + 0.03 * l * (y / l * 3.0).sin(), y).as_vec3().to_array();
+        let [nx, ny, nz] = v.normal.map(f64::from);
+        v.normal = v3(nx, -nz, ny).normalize_or(DVec3::Y).as_vec3().to_array();
+    }
+    let mut m = outward(body);
+    let ball = |c: DVec3, r: f64| lathe(&(0..=8).map(|i| { let a = PI * f64::from(i) / 8.0 - FRAC_PI_2; v2(r * a.cos(), r * a.sin()) }).collect::<Vec<_>>(), c, 12);
+    join(&mut m, &ball(v3(0.0, 0.86, 0.46) * l, 0.10 * l));
+    join(&mut m, &ball(v3(0.0, 0.83, 0.55) * l, 0.055 * l));
+    for (sx, z, s) in [(1.0, 0.27, step), (-1.0, 0.27, -step), (1.0, -0.34, -step), (-1.0, -0.34, step)] {
+        let hip = v3(sx * 0.09, 0.6, z);
+        let knee = v3(sx * 0.10, 0.32, z + if z > 0.0 { 0.02 } else { -0.06 } + s * 0.06);
+        let paw = v3(sx * 0.10, 0.03, z + s * 0.14);
+        join(&mut m, &crate::building_trim::tube(&[hip * l, knee * l, paw * l], 0.045 * l, 8));
+    }
+    join(&mut m, &crate::building_trim::tube(&[v3(0.0, 0.62, -0.48) * l, v3(0.0, 0.45, -0.66) * l, v3(0.02, 0.30, -0.70) * l, v3(0.05, 0.36, -0.80) * l], 0.022 * l, 6));
+    m
+}
+
+/// The bronze group on the exedra: four panthers abreast, the chariot, and the two figures of the
+/// god and his bride standing in it, the whole facing -Z with its back at `at`.
+fn quadriga(m: &mut BuildingModel, at: DVec3) {
+    let b = m.bears;
+    m.bears = false;
+    let l = 2.5;
+    for (i, x) in [-1.5, -0.5, 0.5, 1.5].iter().enumerate() {
+        let mut p = panther(l, if i % 2 == 0 { 1.0 } else { -1.0 });
+        for v in &mut p.vertices {
+            let q = DVec3::from(v.pos.map(f64::from));
+            v.pos = (at + v3(-q.x + x * 0.62, q.y, -q.z - 3.2)).as_vec3().to_array();
+            let n = DVec3::from(v.normal.map(f64::from));
+            v.normal = v3(-n.x, n.y, -n.z).as_vec3().to_array();
+        }
+        m.once(p, Stuff::Bronze);
+    }
+    // the chariot: a car on two wheels, the pole forward to the yoke
+    let car = [(0.0, 0.0), (1.0, 0.0), (1.05, 0.4), (1.2, 1.25), (1.1, 1.3), (0.0, 1.3)].map(|(r, y)| v2(r, y)).to_vec();
+    m.once(lathe(&car, at + v3(0.0, 0.5, -0.6), 16), Stuff::Bronze);
+    for sx in [-1.3, 1.3] {
+        let rim: Vec<DVec3> = (0..=24).map(|i| { let a = TAU * f64::from(i) / 24.0; at + v3(sx, 0.75 + 0.72 * a.sin(), -0.6 + 0.72 * a.cos()) }).collect();
+        m.once(crate::building_trim::tube(&rim, 0.07, 8), Stuff::Bronze);
+    }
+    m.once(crate::building_trim::tube(&[at + v3(0.0, 0.7, -1.5), at + v3(0.0, 1.2, -3.0)], 0.07, 8), Stuff::Bronze);
+    // the god and his bride
+    let god = m.shape(crate::dome_kit::statue(3.0, 2), Stuff::Bronze);
+    let bride = m.shape(crate::dome_kit::statue(2.8, 0), Stuff::Bronze);
+    m.stand(god, at + v3(0.45, 1.8, -0.6), PI);
+    m.stand(bride, at + v3(-0.55, 1.8, -0.3), PI);
+    m.bears = b;
+}
+
+/// Copper roof over the auditorium and its wings: the half circle of the curved front and the
+/// straight sides back to `zs`, in standing-seam strips on iron rafters.
+fn auditorium_roof(m: &mut BuildingModel, r: f64, zs: f64, y0: f64, rise: [f64; 2]) {
+    // edge points with the way in, at most 0.65 m apart
+    let mut edge: Vec<(DVec3, DVec3)> = Vec::new();
+    let n_side = (zs / 0.65).ceil().max(1.0) as usize;
+    for i in 0..n_side {
+        edge.push((v3(r, y0, zs * (1.0 - i as f64 / n_side as f64)), -DVec3::X));
+    }
+    let n_arc = (PI * r / 0.65).ceil() as usize;
+    for i in 0..=n_arc {
+        let a = PI * i as f64 / n_arc as f64;
+        let o = v3(a.cos(), 0.0, -a.sin());
+        edge.push((o * r + DVec3::Y * y0, -o));
+    }
+    for i in 1..=n_side {
+        edge.push((v3(-r, y0, zs * i as f64 / n_side as f64), DVec3::X));
+    }
+    let d = [0.4, r * 0.45, r * 0.8];
+    let y = [y0, y0 + rise[0], y0 + rise[0] + rise[1]];
+    let at = |k: usize, j: usize| edge[k].0 + edge[k].1 * d[j] + DVec3::Y * (y[j] - y0);
+    let b = m.bears;
+    for k in 0..edge.len() - 1 {
+        for j in 0..2 {
+            m.bears = false;
+            let q = [at(k, j), at(k, j).lerp(at(k + 1, j), 0.994), at(k, j + 1).lerp(at(k + 1, j + 1), 0.994), at(k, j + 1)];
+            let n = (q[1] - q[0]).cross(q[3] - q[0]);
+            let q = if n.y < 0.0 { [q[1], q[0], q[3], q[2]] } else { q };
+            let n = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or(DVec3::Y);
+            m.once(sheet4(q, n, 0.012), Stuff::Verdigris);
+            // an iron rafter under every seventh seam
+            if k % 7 == 0 {
+                m.bears = true;
+                let (a0, a1) = (at(k, j) - DVec3::Y * 0.02, at(k, j + 1) - DVec3::Y * 0.02);
+                let s = edge[k].1.cross(DVec3::Y).normalize_or(DVec3::X) * 0.09;
+                let q = [a0 - s, a0 + s, a1 + s, a1 - s];
+                let n = (q[1] - q[0]).cross(q[3] - q[0]);
+                let q = if n.y < 0.0 { [q[1], q[0], q[3], q[2]] } else { q };
+                let n = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or(DVec3::Y);
+                m.once(sheet4(q, n, 0.28), Stuff::WroughtIron);
+            }
+        }
+    }
+    // the flat top: a lead-thin copper disc over the half circle and a deck back to the stage
+    m.bears = false;
+    let top = y[2];
+    let rt = r - d[2] + 0.3;
+    m.once(lathe(&[v2(0.0, -0.02), v2(rt, -0.02), v2(rt, 0.06), v2(0.0, 0.22)], v3(0.0, top - 0.04, 0.0), 32), Stuff::Verdigris);
+    crate::city_street::bays(m, v3(-rt, top - 0.06, 0.0), v3(rt, top + 0.04, zs), 0.0, Stuff::Verdigris, 2.4);
+    m.bears = true;
+    crate::city_street::bays(m, v3(-rt + 0.2, top - 0.36, -rt * 0.7), v3(rt - 0.2, top - 0.06, zs), 0.0, Stuff::WroughtIron, 6.0);
+    m.bears = b;
+}
+
+/// Stone wall bands with a window in each bay above `glaze_from`; cells face out.
+fn stage_walls(m: &mut BuildingModel, cells: &[Cell], bands: &[[f64; 2]], glaze_from: f64, stuff: Stuff) {
+    for c in cells {
+        let w = c.width();
+        for band in bands {
+            let h = band[1] - band[0];
+            let hole = (band[0] >= glaze_from && w > 3.0).then(|| [v2(w * 0.5 - 0.85, band[0] + h * 0.22), v2(w * 0.5 + 0.85, band[0] + h * 0.78)]);
+            wall_bay(m, c, *band, 1.2, v2(1.8, 0.82), hole, 0.012, stuff, &|_| true);
+            if let Some([lo, hi]) = hole {
+                let b = m.bears;
+                m.bears = false;
+                stone(m, c, &[lo, v2(hi.x, lo.y), hi, v2(lo.x, hi.y)], [-0.62, -0.6], 0.0, Stuff::Glass);
+                // stone surround and sill
+                stone(m, c, &[v2(lo.x - 0.3, lo.y - 0.3), v2(hi.x + 0.3, lo.y - 0.3), v2(hi.x + 0.3, lo.y), v2(lo.x - 0.3, lo.y)], [0.0, 0.2], 0.01, stuff);
+                stone(m, c, &[v2(lo.x - 0.3, hi.y), v2(hi.x + 0.3, hi.y), v2(hi.x + 0.3, hi.y + 0.45), v2(lo.x - 0.3, hi.y + 0.45)], [0.0, 0.25], 0.01, stuff);
+                m.bears = b;
+            }
+        }
+        // the cornice on top
+        let top = bands.last().map_or(0.0, |b| b[1]);
+        stone(m, c, &[v2(0.0, top - 0.8), v2(w, top - 0.8), v2(w, top), v2(0.0, top)], [-1.2, 0.45], 0.015, stuff);
+    }
+}
+
+/// Builds Semper's second opera house (1871–1878) as it stood until 1945: the curved front round
+/// the auditorium with its two storeys of arches, the exedra with the panther quadriga, the side and
+/// back fronts, the stage house with its gables, and the copper roofs. The curve faces -Z; its middle
+/// is the origin.
+pub fn semperoper(s: &SemperoperSpec) -> Result<BuildingModel, ClassicalError> {
+    check_size("radius of the front", s.radius, 15.0, 60.0)?;
+    check_size("ground storey", s.levels[0], 5.0, 16.0)?;
+    check_size("upper storey", s.levels[1] - s.levels[0], 5.0, 16.0)?;
+    let st = s.stuff;
+    let r = s.radius;
+    let [l0, l1, l2] = s.levels;
+    let [sw, zs, ze, sh, ridge] = s.stage;
+    let zb = s.back;
+    let mut m = BuildingModel { bears: true, ..Default::default() };
+    let outline = vec![v2(-r - 6.0, zb + 6.0), v2(-r - 6.0, -r - 8.0), v2(r + 6.0, -r - 8.0), v2(r + 6.0, zb + 6.0)];
+    for (e, h) in [(0.0, l0), (l0, l1 - l0), (l1, sh + ridge - l1)] {
+        m.storeys.push(Storey { outline: outline.clone(), holes: vec![], elevation: e, height: h });
+    }
+    let depth = 5.5;
+
+    // the curved front, an even number of bays so that the exedra takes the middle four
+    let mut n = (PI * r / 4.2).round() as usize;
+    n += n % 2;
+    let arc = |k: usize| {
+        let a = PI * k as f64 / n as f64;
+        v3(r * a.cos(), 0.0, -r * a.sin())
+    };
+    let runs: Vec<Vec<DVec3>> = vec![(0..=n / 2 - 2).map(arc).collect(), (n / 2 + 2..=n).map(arc).collect()];
+    // the side fronts and the back, as one run each side, walked so that they face out
+    let side = |sx: f64| -> Vec<DVec3> {
+        let k = (zb / 4.4).round().max(2.0) as usize;
+        let pts: Vec<DVec3> = (0..=k).map(|i| v3(sx * r, 0.0, zb * i as f64 / k as f64)).collect();
+        facing(pts, v3(sx * r * 3.0, 0.0, zb * 0.5))
+    };
+    let kb = (2.0 * r / 4.4).round().max(2.0) as usize;
+    let back: Vec<DVec3> = facing((0..=kb).map(|i| v3(-r + 2.0 * r * i as f64 / kb as f64, 0.0, zb)).collect(), v3(0.0, 0.0, zb * 3.0));
+    let mut fronts = vec![facing(runs[0].clone(), v3(r * 3.0, 0.0, -1.0)), facing(runs[1].clone(), v3(-r * 3.0, 0.0, -1.0)), side(1.0), side(-1.0), back];
+    // the curve runs must face out of the curve, not toward a far point
+    for f in fronts.iter_mut().take(2) {
+        let mid = (f[0] + f[1]) * 0.5;
+        if (f[1] - f[0]).cross(DVec3::Y).dot(mid.with_y(0.0)) < 0.0 {
+            f.reverse();
+        }
+    }
+    for (i, pts) in fronts.iter().enumerate() {
+        let cells = path_cells(pts);
+        m.storey = 0;
+        arcade_storey(&mut m, &cells, 0.0, l0, depth, true, st);
+        m.storey = 1;
+        arcade_storey(&mut m, &cells, l0, l1, depth, true, st);
+        // columns between the upper windows of the curve
+        if i < 2 {
+            let h = l1 - l0 - 1.4;
+            for (j, c) in cells.iter().enumerate() {
+                if j > 0 {
+                    column(&mut m, c.a + c.na.normalize_or(DVec3::Z) * 0.52 + DVec3::Y * l0, 0.36, h, st);
+                }
+            }
+        }
+        m.storey = 2;
+        attic(&mut m, &cells, [l1, l2], st);
+    }
+
+    // the exedra in the middle of the curve: two piers, a deep niche with a half dome, the
+    // entablature, a pedestal and the quadriga
+    let ex = r * (2.0 * PI / n as f64).sin();
+    let nr = ex * 0.62;
+    let zf = -r - 3.0;
+    let zc = zf + 1.0;
+    let spring = l1 * 0.78;
+    let top_e = spring + nr;
+    m.storey = 0;
+    for sx in [-1.0, 1.0] {
+        let (x0, x1) = (sx * nr, sx * (ex + 0.7));
+        let (xa, xb) = (x0.min(x1), x0.max(x1));
+        let mut y = 0.0;
+        let mut row = 0;
+        while y < top_e - 0.01 {
+            let y1 = (y + 0.9).min(top_e);
+            m.storey = if y < l0 { 0 } else if y < l1 { 1 } else { 2 };
+            let off = if row % 2 == 0 { 0.0 } else { 0.6 };
+            crate::city_street::bays(&mut m, v3(xa, y, zf), v3(xb, y1, zf + 2.4 + off), 0.02, st, 1.9);
+            crate::city_street::bays(&mut m, v3(xa, y, zf + 2.4 + off), v3(xb, y1, -r * (2.0 * PI / n as f64).cos() + 0.5), 0.02, st, 2.4);
+            y = y1;
+            row += 1;
+        }
+        // a band at each floor and two columns a storey on the face
+        for yb in [l0 - 0.5, l1 - 0.5] {
+            m.block(v3(xa - 0.1, yb, zf - 0.95), v3(xb + 0.1, yb + 0.5, zf), 0.02, st);
+        }
+        for x in [sx * (nr + 0.9), sx * (ex - 0.1)] {
+            m.storey = 0;
+            column(&mut m, v3(x, 0.0, zf - 0.45), 0.42, l0 - 0.5, st);
+            m.storey = 1;
+            column(&mut m, v3(x, l0, zf - 0.45), 0.4, l1 - l0 - 0.5, st);
+        }
+    }
+    // the niche: a half ring of wall with three doors and three windows over them
+    let k = 7;
+    let c0 = v3(0.0, 0.0, zc);
+    let niche: Vec<DVec3> = facing((0..=k).map(|i| { let t = PI * f64::from(i) / f64::from(k); c0 + v3(nr * t.cos(), 0.0, nr * t.sin()) }).collect(), c0);
+    for (i, c) in path_cells(&niche).iter().enumerate() {
+        let w = c.width();
+        let door = (2..=4).contains(&i);
+        for (band, sto) in [([0.0, l0], 0), ([l0, spring], 1)] {
+            m.storey = sto;
+            let hole = door.then(|| if sto == 0 { [v2(w * 0.5 - 0.8, 0.0), v2(w * 0.5 + 0.8, 4.6)] } else { [v2(w * 0.5 - 0.7, l0 + 1.0), v2(w * 0.5 + 0.7, spring - 1.2)] });
+            wall_bay(&mut m, c, band, 1.2, v2(1.8, 0.82), hole, 0.012, st, &|_| true);
+            if let Some([lo, hi]) = hole {
+                let b = m.bears;
+                m.bears = false;
+                let (stuff, z) = if sto == 0 { (Stuff::PaintedWood, [-0.75, -0.6]) } else { (Stuff::Glass, [-0.62, -0.6]) };
+                stone(&mut m, c, &[lo, v2(hi.x, lo.y), hi, v2(lo.x, hi.y)], z, 0.0, stuff);
+                m.bears = b;
+            }
+        }
+    }
+    // the half dome: rings of wedge stones, fewer to a ring as it closes
+    m.storey = 1;
+    let mid = v3(0.0, spring, zc);
+    let rings = 5;
+    let thick = 0.8;
+    for i in 0..rings {
+        let (b0, b1) = (0.44 * PI * f64::from(i) / f64::from(rings), 0.44 * PI * f64::from(i + 1) / f64::from(rings));
+        let segs = ((9.0 * ((b0 + b1) * 0.5).cos()).round() as u32).max(3);
+        for j in 0..segs {
+            let (t0, t1) = (PI * f64::from(j) / f64::from(segs), PI * f64::from(j + 1) / f64::from(segs));
+            let p = |t: f64, b: f64, rr: f64| mid + v3(rr * b.cos() * t.cos(), rr * b.sin(), rr * b.cos() * t.sin());
+            let rr = nr + thick;
+            let mut f = [p(t0, b0, rr), p(t1, b0, rr), p(t1, b1, rr), p(t0, b1, rr)];
+            let mut bk = [p(t0, b0, nr), p(t1, b0, nr), p(t1, b1, nr), p(t0, b1, nr)];
+            if (f[1] - f[0]).cross(f[3] - f[0]).dot(f[0] - mid) < 0.0 {
+                f.reverse();
+                bk.reverse();
+            }
+            m.once(block8(f, bk), st);
+        }
+    }
+    let gap = nr * (0.44 * PI).cos() + 0.1;
+    m.block(v3(-gap, spring + nr * (0.44 * PI).sin() - 0.3, zc), v3(gap, top_e, zc + gap), 0.0, st);
+    // entablature, cornice, pedestal
+    m.storey = 2;
+    let (xe, zx) = (ex + 0.9, -r * (2.0 * PI / n as f64).cos() + 0.5);
+    for (y0, y1, z0, most) in [(top_e, top_e + 1.2, zf - 0.2, 2.6), (top_e + 1.2, top_e + 2.4, zf - 0.2, 2.6), (top_e + 2.4, top_e + 2.9, zf - 0.8, 2.0)] {
+        crate::city_street::bays(&mut m, v3(-xe, y0, z0), v3(xe, y1, zx), 0.02, st, most);
+    }
+    let yq = top_e + 2.9;
+    let ped = 2.8;
+    for y in [yq, yq + ped * 0.5] {
+        crate::city_street::bays(&mut m, v3(-4.4, y, zf + 0.4), v3(4.4, y + ped * 0.5, zf + 6.4), 0.03, st, 2.2);
+    }
+    quadriga(&mut m, v3(0.0, yq + ped, zf + 4.8));
+
+    // floors under the roofs: over the auditorium, the wings beside the stage and the back
+    m.storey = 2;
+    let grid = |x0: f64, x1: f64, z0: f64, z1: f64, keep: &dyn Fn(f64, f64) -> bool, m: &mut BuildingModel, y: f64| {
+        let (nx, nz) = (((x1 - x0) / 8.0).ceil() as usize, ((z1 - z0) / 8.0).ceil() as usize);
+        for i in 0..nx {
+            for j in 0..nz {
+                let (a0, a1) = (x0 + (x1 - x0) * i as f64 / nx as f64, x0 + (x1 - x0) * (i + 1) as f64 / nx as f64);
+                let (c0, c1) = (z0 + (z1 - z0) * j as f64 / nz as f64, z0 + (z1 - z0) * (j + 1) as f64 / nz as f64);
+                if keep((a0 + a1) * 0.5, (c0 + c1) * 0.5) {
+                    m.block(v3(a0 + 0.003, y - 0.35, c0 + 0.003), v3(a1 - 0.003, y, c1 - 0.003), 0.01, Stuff::Concrete);
+                }
+            }
+        }
+    };
+    let ri = r - depth + 0.3;
+    grid(-ri, ri, -ri, zs, &|x, z| z > 0.0 || x * x + z * z < (ri - 2.0) * (ri - 2.0), &mut m, l1);
+    for sx in [-1.0, 1.0] {
+        let (a, b) = (sx * (sw + 1.2), sx * ri);
+        grid(a.min(b), a.max(b), zs, zb - depth + 0.3, &|_, _| true, &mut m, l1);
+    }
+    grid(-sw - 1.2, sw + 1.2, ze, zb - depth + 0.3, &|_, _| true, &mut m, l1);
+    // roofs over the side wings and the back, zinc on the deck
+    m.bears = false;
+    for sx in [-1.0, 1.0] {
+        let (a, b) = (sx * (sw + 1.2), sx * (r - 0.9));
+        crate::city_street::bays(&mut m, v3(a.min(b), l1, zs), v3(a.max(b), l1 + 0.05, zb - 0.9), 0.0, Stuff::Zinc, 2.4);
+    }
+    crate::city_street::bays(&mut m, v3(-sw - 1.2, l1, ze), v3(sw + 1.2, l1 + 0.05, zb - 0.9), 0.0, Stuff::Zinc, 2.4);
+    m.bears = true;
+    auditorium_roof(&mut m, r - 0.6, zs, l2 - 0.2, s.roof);
+
+    // the stage house
+    let corners = [v3(-sw, 0.0, zs), v3(sw, 0.0, zs), v3(sw, 0.0, ze), v3(-sw, 0.0, ze)];
+    let bands = [[0.0, l0], [l0, l1], [l1, sh]];
+    for i in 0..4 {
+        let (a, b) = (corners[i], corners[(i + 1) % 4]);
+        let len = a.distance(b);
+        let kk = (len / 4.4).round().max(1.0) as usize;
+        let pts = facing((0..=kk).map(|j| a.lerp(b, j as f64 / kk as f64)).collect(), (a + b) * 0.5 * 2.0 - v3(0.0, 0.0, (zs + ze) * 0.5));
+        m.storey = 0;
+        stage_walls(&mut m, &path_cells(&pts), &bands, l2 + 1.0, st);
+    }
+    // gables front and back, in courses, no stone over 2.6 m
+    m.storey = 2;
+    for (z, toward) in [(zs, -1.0), (ze, 1.0)] {
+        let cell = if toward > 0.0 { Cell::flat(v3(-sw, 0.0, z), v3(sw, 0.0, z)) } else { Cell::flat(v3(sw, 0.0, z), v3(-sw, 0.0, z)) };
+        let mut y = sh;
+        while y < sh + ridge - 0.05 {
+            let y1 = (y + 1.0).min(sh + ridge);
+            let half = |yy: f64| sw * (1.0 - (yy - sh) / ridge);
+            let (w0, w1) = (half(y), half(y1));
+            let nn = ((2.0 * w0) / 2.6).ceil().max(1.0) as usize;
+            for q in 0..nn {
+                let (t0, t1) = (q as f64 / nn as f64, (q + 1) as f64 / nn as f64);
+                let lo = |t: f64| sw - w0 + 2.0 * w0 * t;
+                let hi = |t: f64| sw - w1 + 2.0 * w1 * t;
+                let p = [v2(lo(t0), y), v2(lo(t1), y), v2(hi(t1), y1), v2(hi(t0), y1)];
+                stone(&mut m, &cell, &p, [-1.0, 0.0], 0.012, st);
+            }
+            y = y1;
+        }
+    }
+    // the stage roof: copper strips down both slopes on iron rafters, and the ridge
+    let strips = ((ze - zs) / 0.65).round() as usize;
+    for sx in [-1.0, 1.0] {
+        for i in 0..strips {
+            let (z0, z1) = (zs - 0.4 + (ze - zs + 0.8) * i as f64 / strips as f64, zs - 0.4 + (ze - zs + 0.8) * (i as f64 + 0.994) / strips as f64);
+            let q = [v3(sx * (sw + 0.5), sh - 0.1, z0), v3(sx * (sw + 0.5), sh - 0.1, z1), v3(0.0, sh + ridge + 0.1, z1), v3(0.0, sh + ridge + 0.1, z0)];
+            let nq = (q[1] - q[0]).cross(q[3] - q[0]);
+            let q = if nq.y < 0.0 { [q[1], q[0], q[3], q[2]] } else { q };
+            let nq = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or(DVec3::Y);
+            m.bears = false;
+            m.once(sheet4(q, nq, 0.012), Stuff::Verdigris);
+            if i % 7 == 3 {
+                m.bears = true;
+                let zm = (z0 + z1) * 0.5;
+                let r4 = [v3(sx * sw, sh - 0.12, zm - 0.09), v3(sx * sw, sh - 0.12, zm + 0.09), v3(0.0, sh + ridge - 0.02, zm + 0.09), v3(0.0, sh + ridge - 0.02, zm - 0.09)];
+                let nr4 = (r4[1] - r4[0]).cross(r4[3] - r4[0]);
+                let r4 = if nr4.y < 0.0 { [r4[1], r4[0], r4[3], r4[2]] } else { r4 };
+                let nr4 = (r4[1] - r4[0]).cross(r4[3] - r4[0]).normalize_or(DVec3::Y);
+                m.once(sheet4(r4, nr4, 0.3), Stuff::WroughtIron);
+            }
+        }
+    }
+    m.bears = false;
+    crate::city_street::bays(&mut m, v3(-0.25, sh + ridge - 0.05, zs - 0.4), v3(0.25, sh + ridge + 0.3, ze + 0.4), 0.05, Stuff::Verdigris, 2.4);
+    m.bears = true;
+    m.storey = 0;
+    Ok(m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,5 +963,24 @@ mod tests {
         let a = zwinger(&ZwingerSpec::default()).unwrap();
         let b = zwinger(&ZwingerSpec::default()).unwrap();
         assert_eq!(a.pieces.len(), b.pieces.len());
+    }
+
+    #[test]
+    fn semperoper_stands_on_its_plan() {
+        let s = SemperoperSpec::default();
+        let m = semperoper(&s).unwrap();
+        let (lo, hi) = m.bounds().unwrap();
+        // curve and exedra in front, the back front behind; the stage gable is the highest
+        assert!(lo.z < -s.radius - 3.0 && hi.z > s.back - 0.5, "{lo} {hi}");
+        assert!((hi.x - lo.x - 2.0 * s.radius).abs() < 3.0, "width {}", hi.x - lo.x);
+        assert!(hi.y > s.stage[3] + s.stage[4] && hi.y < s.stage[3] + s.stage[4] + 1.0, "top {}", hi.y);
+        // the quadriga stands on the exedra over the attic
+        let bronze: Vec<_> = m.boxes().into_iter().filter(|b| b.stuff == Stuff::Bronze).collect();
+        assert!(bronze.iter().all(|b| b.center.y > s.levels[2] && b.center.z < -s.radius + 4.0), "quadriga");
+        let mut by = std::collections::BTreeMap::<String, usize>::new();
+        for p in &m.pieces { *by.entry(format!("{:?} {}", m.shapes[p.shape as usize].stuff, p.bears)).or_default() += 1; }
+        println!("{} pieces {by:?}", m.pieces.len());
+        assert!(m.pieces.len() < 45_000, "{} pieces", m.pieces.len());
+        assert!(m.pieces.iter().all(|p| (p.storey as usize) < m.storeys.len()));
     }
 }
