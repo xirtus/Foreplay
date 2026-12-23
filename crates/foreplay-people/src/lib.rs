@@ -50,6 +50,8 @@ pub mod body_shape;
 pub mod body_types;
 pub mod extremities;
 pub mod face;
+pub mod living;
+pub mod skin_veins;
 pub mod motion;
 pub mod mover;
 pub mod outfit;
@@ -59,6 +61,7 @@ pub mod scan_face;
 pub mod scan_feature;
 
 pub use body_shape::{BodyArea, BodyShape, BodyTape};
+pub use living::{LivingSkin, SkinControls};
 pub use body_types::{BODY_TYPES, BodyType, body_type};
 pub use face::{Expression, FaceMuscles};
 pub use foreplay_anatomy::pose::{PoseSpec, Side};

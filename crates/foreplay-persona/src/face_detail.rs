@@ -610,8 +610,10 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
         c *= Vec3::ONE.lerp(eye_shade_map(p), look.eye_shade);
     }
     if look.flush > 0.0 && r.face > 0.0 {
-        c *= Vec3::ONE.lerp(face_colour_map(p, look.seed, look.bare), look.flush * r.face)
-            * Vec3::ONE.lerp(Vec3::new(1.0, 0.92, 1.0), look.flush * r.face);
+        // Hard effort asks for more than 1; the map itself stops there.
+        let flush = look.flush.min(1.0) * r.face;
+        c *= Vec3::ONE.lerp(face_colour_map(p, look.seed, look.bare), flush)
+            * Vec3::ONE.lerp(Vec3::new(1.0, 0.92, 1.0), flush);
     }
     // Beard shadow (men), stubble under the skin.
     let stubble = r.beard * smoothstep(0.55, 1.0, look.sex_spectrum);
