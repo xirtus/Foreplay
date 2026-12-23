@@ -171,6 +171,9 @@ pub struct Look {
     pub pitch: f32,
     pub zoom: f32,
     pub muscles: FaceMuscles,
+    /// Seconds into their own resting face, under `muscles`
+    /// ([`foreplay_people::RestingFace`]); `None` leaves the plain shape.
+    pub alive: Option<f32>,
     pub hair: bool,
     /// Finished light and shade, or quick for a face on the move.
     pub fine: bool,
@@ -185,6 +188,7 @@ impl Default for Look {
             pitch: 0.0,
             zoom: 1.0,
             muscles: FaceMuscles::default(),
+            alive: Some(0.0),
             hair: true,
             fine: false,
         }
@@ -279,6 +283,8 @@ pub struct FaceStudio {
     mouth: MouthRig,
     sitter: Option<Sitter>,
     calm: Option<Calm>,
+    /// The last expression drawn on this sitter and how far it moved the head.
+    worn: Option<(FaceMuscles, Vec<Vec3>)>,
     /// Gives up a finished picture that is no longer wanted.
     stop: Arc<AtomicBool>,
 }
@@ -308,6 +314,7 @@ impl FaceStudio {
             mean_cm,
             sitter: None,
             calm: None,
+            worn: None,
             stop: Arc::default(),
         }
     }
@@ -323,26 +330,37 @@ impl FaceStudio {
         let (Some(sitter), Some(calm)) = (&self.sitter, &mut self.calm) else {
             return Err(FaceRigError::NoEyes);
         };
-        let m = &look.muscles;
+        let m = &match look.alive {
+            Some(t) => sitter.who.resting_face().under(&look.muscles, t),
+            None => look.muscles,
+        };
         let mut params = calm.params.clone();
         let mut mouth_rig = self.mouth.clone();
         let head = if *m == FaceMuscles::default() {
             calm.head.clone()
         } else {
-            let seed = u64::from(params.seed);
-            let actor = calm.actor.get_or_insert_with(|| {
-                let tissue = FaceTissue::of(seed, draft.build);
-                HeadActor::new(self.space, tissue, &calm.head, sitter.height)
-            });
+            let tissue = FaceTissue::of(u64::from(params.seed), draft.build);
             mouth_rig = mouth_rig.seated(&self.mean_cm, &calm.head);
-            let own = actor.tissue().act(m);
+            let own = tissue.act(m);
             let both = |v: [f32; 2]| 0.5 * (v[0] + v[1]).min(2.0);
             // The wrinkles follow the muscles.
             params.smile = both(own.zygomaticus_major);
             params.brow_raise = both(own.frontalis_inner);
             params.frown = both(own.corrugator);
             params.squint = both(own.orbicularis_oculi);
-            actor.pose(m)
+            match &self.worn {
+                // While a face is being shaped, the same expression sits on it
+                // as it did a moment ago; the finished picture works it out.
+                Some((worn, moved)) if worn == m && !look.fine && calm.actor.is_none() => {
+                    calm.head.iter().zip(moved).map(|(p, d)| *p + *d).collect()
+                }
+                _ => {
+                    let actor = calm.actor.get_or_insert_with(|| HeadActor::new(self.space, tissue, &calm.head, sitter.height));
+                    let head = actor.pose(m);
+                    self.worn = Some((*m, head.iter().zip(&calm.head).map(|(p, q)| *p - *q).collect()));
+                    head
+                }
+            }
         };
         let tris = sitter.rig.visible_faces(&head);
         let nrm = vertex_normals(&head, &tris);
@@ -461,6 +479,7 @@ impl FaceStudio {
             head,
         });
         self.calm = None;
+        self.worn = None;
         Ok(())
     }
 

@@ -11,7 +11,7 @@
 //!
 //! Coordinates are `(x, y, up)` like the rest of the building code; [`PieceSet::y_up`] turns the
 //! result over for a Y-up renderer. A piece mesh lies in its own XY plane with +Z out of the
-//! wall or roof and is open at the back, where nothing can see it.
+//! wall or roof and is a closed solid, so that it has a weight and can fall.
 
 use crate::building_mesh::triangulate_region;
 use crate::building_openings::WallFrame;
@@ -631,6 +631,21 @@ fn slab(poly: &[DVec2], thick: f64, w: &Wear, seed: u64, level: u32) -> PieceMes
             }
         }
     }
+    // the back, turned the other way round
+    let under: Vec<DVec2> = pts.iter().map(|p| p.0).collect();
+    let back: Vec<u32> = under
+        .iter()
+        .map(|p| m.vert(p.extend(0.0), -DVec3::Z, 0.0))
+        .collect();
+    if level > 0 && is_convex(&under) {
+        for i in 1..k - 1 {
+            m.indices.extend([back[0], back[i + 1], back[i]]);
+        }
+    } else {
+        for t in triangulate_region(&[under]) {
+            m.indices.extend([t[0], t[2], t[1]].map(|i| back[i as usize]));
+        }
+    }
     m
 }
 
@@ -682,6 +697,10 @@ fn cap_shape(wing: f64, drop: f64, thick: f64, length: f64, tag: PieceTag) -> Pi
                 .rev()
                 .map(|(q, n)| (DVec2::new(-q.x, q.y), DVec2::new(-n.x, n.y))),
         );
+        // the underside, back over the ridge
+        p.push((-DVec2::X * c * wing - DVec2::Y * s * wing, DVec2::new(s, -c)));
+        p.push((DVec2::ZERO, -DVec2::Y));
+        p.push((dir * wing, -nor));
         p
     };
     let mesh = |steps: usize| {
@@ -704,18 +723,17 @@ fn cap_shape(wing: f64, drop: f64, thick: f64, length: f64, tag: PieceTag) -> Pi
                 m.quad(w[0][i], w[1][i], w[1][i + 1], w[0][i + 1]);
             }
         }
-        // close the lower end
-        let c = m.vert(
-            DVec3::new(0.0, 0.0, -wing * drop.sin() * 0.5),
-            -DVec3::Y,
-            0.2,
-        );
-        let end: Vec<u32> = p
-            .iter()
-            .map(|(q, _)| m.vert(DVec3::new(q.x * 0.96, 0.0, q.y * 0.96), -DVec3::Y, 0.8))
-            .collect();
-        for i in 0..end.len() - 1 {
-            m.indices.extend([end[i], end[i + 1], c]);
+        // close both ends
+        let ring: Vec<DVec2> = p[..p.len() - 1].iter().map(|q| q.0).collect();
+        for (y, k, face) in [(0.0, 0.96, -DVec3::Y), (length, 1.0, DVec3::Y)] {
+            let end: Vec<u32> = ring
+                .iter()
+                .map(|q| m.vert(DVec3::new(q.x * k, y, q.y * k), face, 0.6))
+                .collect();
+            for t in triangulate_region(std::slice::from_ref(&ring)) {
+                let t = t.map(|i| end[i as usize]);
+                m.indices.extend(if y > 0.0 { [t[0], t[2], t[1]] } else { t });
+            }
         }
         m
     };

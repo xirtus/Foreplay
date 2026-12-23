@@ -162,7 +162,7 @@ fn arrange(r: &mut Rig, shot: &str) {
 }
 
 pub fn film(a: &Args) -> Result<(), Box<dyn Error>> {
-    let (sky, out) = (sky(a.word(0)?, a.number("--turn", 0.0)?)?, Path::new(a.word(1)?));
+    let (sky, out) = (sky(a.word(0)?, a.number("--turn", 0.0)?, a.number("--expose", 1.0)?)?, Path::new(a.word(1)?));
     std::fs::create_dir_all(out)?;
     let want = a.text("--shots").unwrap_or("assembly,wall,rear,side,roll");
     let want = |n: &str| want.split(',').any(|w| w == n);
