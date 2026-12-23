@@ -4,6 +4,7 @@ use crate::brain::{Brain, End};
 use crate::inner::{Habits, Hearsay, Memories, Strain};
 use crate::living::land::{Land, PlaceId, PlaceKind};
 use crate::living::life::*;
+use crate::living::market::Market;
 use crate::living::minds::{self, GLANCE, can_glance};
 use crate::living::nature::Season;
 use crate::living::rng::Rng;
@@ -71,6 +72,7 @@ pub struct World {
     pub tally: Tally,
     /// Drivers on the road now, by town.
     pub(crate) driving: Vec<Vec<Id>>,
+    pub markets: Vec<Market>,
     pub(crate) hens: Vec<u32>,
     /// Animals alive, by town and kind.
     pub(crate) wild: Vec<[u32; Species::ALL.len()]>,
@@ -164,6 +166,7 @@ impl World {
             street: Street::default(),
             tally: Tally::default(),
             driving: vec![Vec::new(); towns],
+            markets: vec![Market::new(1); towns],
             hens: vec![24; towns],
             wild: vec![[0; Species::ALL.len()]; towns],
             rng: Rng::new(seed),
@@ -264,6 +267,7 @@ impl World {
                 self.firms[firm].boss.get_or_insert(id);
             }
         }
+        self.markets[town as usize] = Market::new(people);
         self.stock(town);
         // Everybody has known a few others for years.
         for i in first..first + people {
@@ -957,6 +961,7 @@ impl World {
         if h == 4 {
             for t in 0..self.land.towns.len() as u16 {
                 self.wander_in(t);
+                self.market_day(t);
                 self.hens[t as usize] =
                     (self.hens[t as usize] + u32::from(today.is_multiple_of(3))).min(24);
                 // The state keeps the clinic and the police going.
