@@ -47,8 +47,22 @@ into its own dust; real buildings are `foreplay-hometown`'s work.
 
 ## Speed
 
-Only measured on a 4-core cloud processor that plays graphics card (llvmpipe), where a step of
-96 x 112 x 96 cells takes 0.03 to 0.15 s. The browser page has a button that measures a real card.
+Milliseconds a frame at 1280x720, averaged over 90 frames, on the Apple graphics card of a GitHub
+Mac runner (`Apple Paravirtual device`, Metal; a shared, virtual card, so slower than the same chip
+in a Mac of your own). Gas and fire are drawn at half width and height, then enlarged.
+
+| Scene | Cells across | Gas | Picture with its light | Together |
+|---|---|---|---|---|
+| petrol explosion | 64 | 6.0 | 10.3 | 16.3 |
+| petrol explosion | 96 | 11.1 | 14.4 | 25.5 |
+| petrol explosion | 128 | 16.9 | 22.1 | 39.0 |
+| fire breath | 64 | 6.8 | 29.0 | 35.9 |
+| fire breath | 128 | 8.1 | 31.7 | 39.8 |
+| falling tower | 64 | 7.1 | 12.5 | 19.6 |
+| falling tower | 128 | 7.6 | 11.9 | 19.5 |
+
+60 frames a second needs 16.7. Drawing the fire breath is the slowest part. Not measured on any
+other card. The workflow `flame-bench` repeats these on every change.
 
 ## Not there yet
 
