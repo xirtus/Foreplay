@@ -224,6 +224,12 @@ impl Fire {
         if self.lit[i] { 0.10 + 0.25 * char } else { ((self.heat[i] - 560.0) / 600.0).clamp(0.0, 1.0) * 0.5 }
     }
 
+    /// Whether a part is in flames.
+    #[must_use]
+    pub fn burning(&self, i: usize) -> bool {
+        self.lit[i]
+    }
+
     /// How black a part looks, 0 to 1: the outside chars long before the inside.
     #[must_use]
     pub fn char(&self, i: usize) -> f32 {

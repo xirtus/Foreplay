@@ -10,6 +10,8 @@ description = "Whole buildings as data: rooms, walls, furniture and the real lay
 default = []
 # Buildings that bend, break and fall: rapier3d moves the pieces.
 collapse = ["dep:rapier3d", "rapier3d/parallel", "dep:rayon"]
+# A building, a car, fire and the giant in one place, each feeling the others.
+block = ["collapse", "dep:foreplay-gameplay"]
 # Draws buildings through Tessera scatter, with dust and sparks by Iguazu.
 render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:foreplay-tessera-scatter", "dep:foreplay-iguazu", "dep:matsynth"]
 # The town house with every brick, slate and sash, laid by Polymour's building tools.
@@ -47,6 +49,8 @@ egui-winit = { version = "0.36", optional = true }
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter", optional = true }
 matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "b2a2a9a", optional = true }
 foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
+# Drives the cars.
+foreplay-gameplay = { path = "../foreplay-gameplay", optional = true }
 # Lays the bricks, slates and sashes of the town house.
 foreplay-polyamour = { path = "../foreplay-polyamour", optional = true }
 

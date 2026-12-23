@@ -301,6 +301,7 @@ pub struct Vehicle {
     /// speed of the car a tick ago.
     lurch: Vec3,
     lurch_speed: Vec3,
+    bags: Option<f32>,
     was_going: Vec3,
     tick: u32,
     smoke_sent: bool,
@@ -478,6 +479,7 @@ impl Vehicle {
             cam_eye: pos - fwd * 7.0 + Vec3::Y * 2.5,
             lurch: Vec3::ZERO,
             lurch_speed: Vec3::ZERO,
+            bags: None,
             was_going: Vec3::ZERO,
             tick: 0,
             smoke_sent: false,
@@ -582,6 +584,16 @@ impl Vehicle {
     #[must_use]
     pub fn cockpit(&self) -> Option<&seat::Cockpit> {
         self.shell().and_then(shell::Shell::cockpit)
+    }
+    /// How far the steering wheel is turned to the right (rad).
+    #[must_use]
+    pub fn helm(&self) -> f32 {
+        self.steering / self.spec.max_steer_rad.max(0.01) * seat::LOCK
+    }
+    /// Seconds since the airbags went off.
+    #[must_use]
+    pub fn airbags(&self) -> Option<f32> {
+        self.bags
     }
     /// Driver eye point for a first-person camera.
     #[must_use]
@@ -2317,6 +2329,7 @@ impl Vehicle {
         const LOOSE: f32 = 14.0;
         const TAUT: f32 = 0.15;
         const DAMPED: f32 = 0.55;
+        const BANG: f32 = 5.6;
         let lost = self.was_going - self.vel;
         self.was_going = self.vel;
         // set down elsewhere, or set going by somebody: nobody feels that
@@ -2324,6 +2337,12 @@ impl Vehicle {
             return;
         }
         self.lurch_speed += lost;
+        // airbags: somebody is about to go forward at more than 20 km/h
+        if let Some(t) = &mut self.bags {
+            *t += dt;
+        } else if self.lurch_speed.dot(self.rot * Vec3::Z) > BANG && self.shell().is_some_and(|s| s.has_airbags()) {
+            self.bags = Some(0.0);
+        }
         let tight = 1.0 + self.lurch.length_squared() / (TAUT * TAUT);
         self.lurch_speed -= self.lurch * (LOOSE * LOOSE * tight * dt);
         self.lurch_speed *= 1.0 / (1.0 + 2.0 * DAMPED * LOOSE * tight.sqrt() * dt);

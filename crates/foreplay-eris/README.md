@@ -331,6 +331,21 @@ whoever was ill nearby, or the winter.
 cargo run --release -p foreplay-eris --example city -- 16 60 60
 ```
 
+### On a map of your own
+
+`living::plan`. A game with its own map lists its junctions, roads, buildings and
+wild places in a `Plan`. `Plan::cut(150)` makes neighborhoods of about 150 homes of
+it, and `City::on(seed, &cuts)` lets people live there.
+
+- Each neighborhood keeps to one district and takes that district's prices. Hamlets
+  join the nearest one. Houses with flats get a home on every floor.
+- Every neighborhood needs food, work, a clinic, the police and somewhere to sit in the
+  evening. Where the map has none, a house in the middle becomes one, or a house on the
+  edge for a workshop. `Cut::places` says which building each place is in, so the game
+  can hang out the right sign.
+- Roads keep their bends and every place keeps its position. Buildings on a path or on
+  a road that leads nowhere go by the nearest real road.
+
 ## A million people
 
 `living::pack`.

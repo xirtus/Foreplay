@@ -380,7 +380,10 @@ impl Hero {
             b.stands = self.anim.learned.as_ref().map(|l| l.stands()).unwrap_or_default();
             b.update(&self.ch.sk, &pose, anim, self.anim.held, model, t, self.talking, look_at, world, dip);
         } else if self.person.is_some() {
-            let thing = self.shows(anim.mode).then(|| (props::handles(self.anim.held, self.both_hands(anim)), self.held_place()));
+            let thing = match self.anim.seat.as_ref().filter(|_| anim.mode == AvatarMode::Driving) {
+                Some((k, _)) => Some((props::at_the_wheel(k), Place::At(Vec3::ZERO, Quat::IDENTITY))),
+                None => self.shows(anim.mode).then(|| (props::handles(self.anim.held, self.both_hands(anim)), self.held_place())),
+            };
             let p = self.person.as_mut().expect("just seen");
             if let Some(s) = p.body.skin.as_mut() {
                 (s.drive, s.around) = (crate::play::skin::drive(anim), self.around);
@@ -525,6 +528,24 @@ impl Hero {
         let (_, r, _) = self.model.to_scale_rotation_translation();
         let pos = self.person.as_ref().and_then(|p| p.joint(j)).unwrap_or(self.globals.pos[j]);
         (self.model.transform_point3(pos), r * self.globals.rot[j])
+    }
+
+    /// What [`Self::pose`] gave, without the head: for eyes that look out of it.
+    #[must_use]
+    pub fn headless(&self, mut body: Vec<DynDraw>) -> Vec<DynDraw> {
+        const HEAD: f32 = 0.24;
+        let (at, _) = self.joint_world(rig::HEAD);
+        let up = (self.head_pos() - at).normalize_or(Vec3::Y);
+        for d in &mut body {
+            let (to, turn) = (d.model.inverse().transform_point3(at), d.model.inverse().transform_vector3(up));
+            let gone: Vec<bool> = d.mesh.vertices.iter().map(|v| Vec3::from(v.pos) - to).map(|p| p.length_squared() < HEAD * HEAD && p.dot(turn) > -0.03).collect();
+            if gone.contains(&true) {
+                let m = Arc::make_mut(&mut d.mesh);
+                m.indices = m.indices.chunks_exact(3).filter(|t| !t.iter().any(|i| gone[*i as usize])).flatten().copied().collect();
+            }
+        }
+        body.retain(|d| !d.mesh.indices.is_empty());
+        body
     }
 
     /// Eye point (between the eyes) in world space, for the first-person camera.

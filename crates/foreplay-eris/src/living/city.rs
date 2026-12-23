@@ -17,6 +17,7 @@ use crate::living::land::{Land, quarter_name};
 use crate::living::life::*;
 use crate::living::love::Kid;
 use crate::living::moving::Push;
+use crate::living::plan::Cut;
 use crate::living::rng::Rng;
 use crate::living::story::What;
 use crate::living::world::{Purse, World};
@@ -265,6 +266,24 @@ pub struct Quarter {
     arrives: Vec<Household>,
 }
 
+/// Where the quarters stand.
+#[derive(Clone, Debug)]
+enum Ground {
+    /// Grown from the seed, with so many homes each.
+    Grown { seed: u64, of: usize, homes: usize },
+    /// Cut from a game's own map.
+    Given(Arc<Vec<Land>>),
+}
+
+impl Ground {
+    fn land(&self, i: usize) -> Land {
+        match self {
+            Self::Grown { seed, of, homes } => land(*seed, i, *of, *homes),
+            Self::Given(all) => all[i].clone(),
+        }
+    }
+}
+
 /// The hour of the night at which people come and go between quarters.
 const NIGHT: Time = 4 * HOUR + 30 * MINUTE;
 
@@ -273,7 +292,7 @@ const NIGHT: Time = 4 * HOUR + 30 * MINUTE;
 pub struct City {
     pub seed: u64,
     pub now: Time,
-    homes: usize,
+    ground: Ground,
     pub quarters: Vec<Quarter>,
     /// Where the player is, and how far round it everything is open.
     near: Option<(Vec2, f32)>,
@@ -343,21 +362,48 @@ impl City {
     /// `quarters` quarters with `homes` homes each. One of 150 homes has some 250
     /// people.
     pub fn new(seed: u64, quarters: usize, homes: usize) -> Self {
+        let span = Land::span(homes);
+        let ground = Ground::Grown {
+            seed,
+            of: quarters,
+            homes,
+        };
+        Self::found(seed, quarters, ground, |i| {
+            let (x, y) = spiral(i);
+            let centre = Vec2::new(x as f32 * span.x, y as f32 * span.y);
+            (quarter_name(i), centre, span.max_element() * 0.5)
+        })
+    }
+
+    /// A city on a game's own map: see [`crate::living::plan::Plan::cut`].
+    pub fn on(seed: u64, cuts: &[Cut]) -> Self {
+        let lands: Vec<Land> = cuts.iter().map(|c| c.land.clone()).collect();
+        Self::found(seed, cuts.len(), Ground::Given(Arc::new(lands)), |i| {
+            let c = &cuts[i];
+            (c.land.towns[0].name.clone(), c.centre, c.size)
+        })
+    }
+
+    fn found(
+        seed: u64,
+        quarters: usize,
+        ground: Ground,
+        about: impl Fn(usize) -> (String, Vec2, f32) + Sync,
+    ) -> Self {
         let rules = crate::living::world::Rules {
             keeps: Some(5),
             ..Default::default()
         };
-        let span = Land::span(homes);
         let mut all: Vec<(usize, Option<Quarter>)> = (0..quarters).map(|i| (i, None)).collect();
         side_by_side(&mut all, 0, |(i, q)| {
-            let mut w = World::empty(land(seed, *i, quarters, homes), seed ^ (*i as u64) << 32);
+            let mut w = World::empty(ground.land(*i), seed ^ (*i as u64) << 32);
             w.rules = rules;
             w.found(0);
-            let (x, y) = spiral(*i);
+            let (name, centre, size) = about(*i);
             *q = Some(Quarter {
-                name: quarter_name(*i),
-                centre: Vec2::new(x as f32 * span.x, y as f32 * span.y),
-                size: span.max_element() * 0.5,
+                name,
+                centre,
+                size,
                 report: w.quarter_report(),
                 now: 0,
                 state: State::Folded(w.fold().into()),
@@ -369,7 +415,7 @@ impl City {
         Self {
             seed,
             now: 0,
-            homes,
+            ground,
             quarters,
             near: None,
             rules,
@@ -428,12 +474,8 @@ impl City {
     pub fn read(&self, quarter: usize) -> World {
         match &self.quarters[quarter].state {
             State::Open(w) => World::clone(w),
-            State::Folded(b) => World::unfold(self.ground(quarter), b),
+            State::Folded(b) => World::unfold(self.ground.land(quarter), b),
         }
-    }
-
-    fn ground(&self, quarter: usize) -> Land {
-        land(self.seed, quarter, self.quarters.len(), self.homes)
     }
 
     /// Lives on for some seconds. Far quarters take turns: each lives a whole day at
@@ -469,7 +511,7 @@ impl City {
     /// Brings some quarters to a time, all at once, then lets people through.
     fn live(&mut self, batch: &[usize], until: impl Fn(usize) -> Time) {
         let view = Arc::clone(&self.view);
-        let (seed, of, homes) = (self.seed, self.quarters.len(), self.homes);
+        let (of, ground) = (self.quarters.len(), self.ground.clone());
         let rules = self.rules;
         let near: Vec<bool> = self.quarters.iter().map(|q| self.is_near(q)).collect();
         let mut wanted = vec![None; of];
@@ -486,7 +528,7 @@ impl City {
             let blank = State::Folded(Box::default());
             let mut w = match std::mem::replace(&mut q.state, blank) {
                 State::Open(w) => w,
-                State::Folded(b) => Box::new(World::unfold(land(seed, *i, of, homes), &b)),
+                State::Folded(b) => Box::new(World::unfold(ground.land(*i), &b)),
             };
             w.rules = rules;
             w.city = Some(View {

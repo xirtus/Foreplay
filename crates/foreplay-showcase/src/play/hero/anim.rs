@@ -797,9 +797,9 @@ pub fn driving(c: &Ctx) -> Pose {
     pose.rot[HEAD] = rx(back - 0.17) * ry(c.steer * 0.25);
     // hands at ten-to-two, rotated with the steering wheel
     let tilt = rx(-tilt);
-    let ang = c.steer * 1.6;
+    let ang = -c.steer * 0.9;
     for l in [LEFT, RIGHT] {
-        let a0 = l.side * 0.95 + ang;
+        let a0 = c.seat.map_or(l.side * 0.95 + ang, |(k, _)| k.held_at(l.side));
         let local = Vec3::new(a0.sin() * wheel_r * l.side.signum() * l.side, a0.cos() * wheel_r, 0.0);
         let hand = wheel_c + tilt * local;
         two_bone_ik(sk, &mut pose, l.uarm, l.farm, l.hand, hand - Vec3::new(0.0, 0.0, 0.03), Vec3::new(l.side * 0.8, -1.0, -0.3));
