@@ -257,7 +257,8 @@ fn main() -> Res<()> {
     let insts = &forest.instances;
     println!("grew {} objects in {:.1} s", insts.len(), t.elapsed().as_secs_f32());
 
-    let material = format!("const VIEW: u32 = {}u;\n{}\n{MATERIAL}", a.view, foreplay_quarry::ROCK_LOOK_WGSL);
+    let (rock, plants) = (foreplay_quarry::ROCK_LOOK_WGSL, foreplay_tessera_scatter::undergrowth::UNDERGROWTH_WGSL);
+    let material = format!("const VIEW: u32 = {}u;\n{rock}\n{plants}\n{MATERIAL}", a.view);
     let mut sc = ScatterRenderer::with_sun_shadows(&device, &protos, &material, HDR, DEPTH, 4096)?;
     sc.set_instances(&device, insts)?;
     let (mut map, how) = (demo_scene::clearing_map(), demo_scene::responses());
@@ -366,6 +367,7 @@ fn main() -> Res<()> {
         mapped_at_creation: false,
     });
 
+    let mut wind = Wind { velocity: [0.8 * a.wind, -0.6 * a.wind], gusts: 0.9, ..Wind::default() };
     let mut report = Vec::new();
     for f in 0..a.frames {
         let t = if a.frames == 1 { a.at } else { f as f32 / (a.frames - 1) as f32 };
@@ -395,7 +397,8 @@ fn main() -> Res<()> {
         };
         demo_scene::visit(&mut map, steps, hole, heap);
         let sent = sc.update_ground(&queue, &map);
-        sc.set_wind(Wind { velocity: [0.8 * a.wind, -0.6 * a.wind], time, gusts: 0.9 });
+        sc.set_wind(wind);
+        wind.advance(1.0 / 15.0);
 
         let start = Instant::now();
         let mut enc = device.create_command_encoder(&Default::default());

@@ -16,12 +16,16 @@ pub enum Look<'a> {
     Skin,
     /// Skin with a per-vertex nail mask (0 skin .. 1 nail plate).
     SkinNails(&'a [f32]),
+    /// Skin in fitted sportswear: cloth of this colour where the per-vertex
+    /// value is above 0 (the edge is cut per pixel).
+    Sportswear(&'a [f32], Vec3),
     /// Opaque tissue with a base colour (x-ray inner layers).
     Tissue(Vec3),
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mat {
+    Cloth(Vec3),
     Skin(f32),
     Tissue(Vec3),
     Floor,
@@ -51,7 +55,11 @@ impl Camera {
             return None;
         }
         let s = self.focal * h as f32;
-        Some((w as f32 * 0.5 + v.x / z * s, h as f32 * 0.5 - v.y / z * s, z))
+        Some((
+            w as f32 * 0.5 + v.x / z * s,
+            h as f32 * 0.5 - v.y / z * s,
+            z,
+        ))
     }
 }
 
@@ -184,6 +192,8 @@ pub struct Frame {
     skin: Vec<Option<Frag>>,
     pub xray: bool,
     pub floor_y: f32,
+    /// Multiplies the light before the tone curve.
+    pub exposure: f32,
 }
 
 impl Frame {
@@ -201,6 +211,7 @@ impl Frame {
             skin: vec![None; w * h * ss * ss],
             xray: false,
             floor_y: f32::NAN,
+            exposure: 1.0,
         }
     }
 
@@ -211,10 +222,16 @@ impl Frame {
         let pr: Vec<Option<(f32, f32, f32)>> =
             m.pos.iter().map(|&p| self.cam.project(p, w, h)).collect();
         let is_skin = !matches!(m.look, Look::Tissue(_));
-        let target = if self.xray && is_skin { &mut self.skin } else { &mut self.solid };
+        let target = if self.xray && is_skin {
+            &mut self.skin
+        } else {
+            &mut self.solid
+        };
         for t in m.idx.chunks_exact(3) {
             let (ia, ib, ic) = (t[0] as usize, t[1] as usize, t[2] as usize);
-            let (Some(a), Some(b), Some(c)) = (pr[ia], pr[ib], pr[ic]) else { continue };
+            let (Some(a), Some(b), Some(c)) = (pr[ia], pr[ib], pr[ic]) else {
+                continue;
+            };
             raster(a, b, c, w, h, |x, y, w0, w1, w2| {
                 let z = w0 * a.2 + w1 * b.2 + w2 * c.2;
                 let i = y * w + x;
@@ -226,6 +243,13 @@ impl Frame {
                 let look = match m.look {
                     Look::Skin => Mat::Skin(0.0),
                     Look::SkinNails(nm) => Mat::Skin(nm[ia] * w0 + nm[ib] * w1 + nm[ic] * w2),
+                    Look::Sportswear(cover, c) => {
+                        if cover[ia] * w0 + cover[ib] * w1 + cover[ic] * w2 > 0.0 {
+                            Mat::Cloth(c)
+                        } else {
+                            Mat::Skin(0.0)
+                        }
+                    }
                     Look::Tissue(c) => Mat::Tissue(c),
                 };
                 target[i] = Some(Frag { z, p, n, look });
@@ -269,7 +293,9 @@ impl Frame {
             pos.iter().map(|&q| self.cam.project(q, w, h)).collect();
         for t in idx.chunks_exact(3) {
             let (ia, ib, ic) = (t[0] as usize, t[1] as usize, t[2] as usize);
-            let (Some(a), Some(b), Some(cc)) = (pr[ia], pr[ib], pr[ic]) else { continue };
+            let (Some(a), Some(b), Some(cc)) = (pr[ia], pr[ib], pr[ic]) else {
+                continue;
+            };
             raster(a, b, cc, w, h, |x, y, w0, w1, w2| {
                 let z = w0 * a.2 + w1 * b.2 + w2 * cc.2;
                 let i = y * w + x;
@@ -277,7 +303,12 @@ impl Frame {
                     return;
                 }
                 let p = pos[ia] * w0 + pos[ib] * w1 + pos[ic] * w2;
-                self.solid[i] = Some(Frag { z, p, n: Vec3::Y, look: Mat::Floor });
+                self.solid[i] = Some(Frag {
+                    z,
+                    p,
+                    n: Vec3::Y,
+                    look: Mat::Floor,
+                });
             });
         }
         self.xray = save;
@@ -312,8 +343,19 @@ impl Frame {
                 let h = (self.key + v).normalize();
                 let ndh = n.dot(h).max(0.0);
                 let fres = 0.028 + 0.972 * (1.0 - v.dot(h).max(0.0)).powi(5);
-                let spec = (ndh.powf(28.0) * 0.10 + ndh.powf(180.0) * (0.30 + nail * 0.7)) * fres * 6.0 * lit;
+                let spec = (ndh.powf(28.0) * 0.10 + ndh.powf(180.0) * (0.30 + nail * 0.7))
+                    * fres
+                    * 6.0
+                    * lit;
                 diffuse + fl + sky + Vec3::splat(r * 0.5 + spec)
+            }
+            Mat::Cloth(c) => {
+                let nk = n.dot(self.key);
+                let wrap = ((nk + 0.25) / 1.25).max(0.0);
+                let fl = ((n.dot(fill) + 0.25) / 1.25).max(0.0) * 0.28;
+                let sheen = (1.0 - n.dot(v).max(0.0)).powi(3) * 0.06;
+                c * (wrap * (0.25 + 0.75 * lit) * 1.15 + fl + 0.10 * (1.0 + n.y))
+                    + Vec3::splat(sheen)
             }
             Mat::Tissue(c) => {
                 let nk = n.dot(self.key);
@@ -351,7 +393,7 @@ impl Frame {
                         acc += c;
                     }
                 }
-                let c = acc / (ss * ss) as f32;
+                let c = acc * self.exposure / (ss * ss) as f32;
                 let c = c / (c + Vec3::splat(0.9)) * 1.6;
                 for ch in [c.x, c.y, c.z] {
                     out.push((ch.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5) as u8);

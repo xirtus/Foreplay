@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! What has happened to the ground, in one map that every system shares.
+//! What has happened to the ground, in one map that every system shares, and the [`Wind`] over it.
 //!
 //! The simulations (soil, rain, feet) write it. The renderers (Matsynth's materials, Tessera's
 //! ground cover, Iguazu's particles) read it. A cell says how the ground differs from its
@@ -24,6 +24,9 @@
 //! ```
 
 use bytemuck::{Pod, Zeroable};
+
+mod wind;
+pub use wind::{gust, Wind, WIND_WGSL};
 
 /// Cells along the side of a tile, the unit of change. Matsynth's re-bake uses the same.
 pub const TILE: usize = 32;

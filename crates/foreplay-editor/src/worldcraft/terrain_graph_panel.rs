@@ -15,8 +15,8 @@ use egui::{
 };
 use foreplay_terrain::graph::{ColorizePreset, default_ridged_noise};
 use foreplay_terrain::landform::{
-    CarveConfig, DistortConfig, FeatureMaskConfig, GroundConfig, GroundLook, LandRoute,
-    RouteCarveConfig, TerraceConfig,
+    CarveConfig, DistortConfig, FeatureMaskConfig, GroundConfig, GroundLook, JumpLine, LandRoute,
+    PathNetwork, RouteCarveConfig, TerraceConfig,
 };
 use foreplay_terrain::roads::corridor::{RoadCorridorStyle, RoadEdge, RoadMaterial};
 use foreplay_terrain::{
@@ -613,21 +613,36 @@ fn draw_node_list_section(ui: &mut Ui, state: &mut TerrainGraphPanelState) {
                             "Rock Layers",
                         );
                     }
-                    for (label, trail) in [("+ Road", false), ("+ BMX Trail", true)] {
+                    for (label, trail, rough) in [
+                        ("+ Road", false, 0.2),
+                        ("+ Rough Road", false, 0.9),
+                        ("+ BMX Trail", true, 0.0),
+                    ] {
                         if quick_mini_pill(ui, label, CHROMA_AMBER_AUDIO).clicked() {
-                            let route = route_across(
+                            let mut route = route_across(
                                 state.graph.bounds_min,
                                 state.graph.world_size_m,
                                 trail,
                             );
+                            route.rough = rough;
                             let _ = state.insert_node_before_output(
                                 TerrainNodeKind::CarveWithRoutes(RouteCarveConfig {
                                     routes: vec![route],
+                                    paths: Some(PathNetwork::default()),
                                     ..Default::default()
                                 }),
                                 &label[2..],
                             );
                         }
+                    }
+                    if quick_mini_pill(ui, "+ Paths", CHROMA_AMBER_AUDIO).clicked() {
+                        let _ = state.insert_node_before_output(
+                            TerrainNodeKind::CarveWithRoutes(RouteCarveConfig {
+                                paths: Some(PathNetwork::default()),
+                                ..Default::default()
+                            }),
+                            "Paths",
+                        );
                     }
                     if quick_mini_pill(ui, "+ Cliff 2.7D", CHROMA_CORAL_3D).clicked() {
                         let _ = state.insert_node_before_output(
@@ -1560,6 +1575,7 @@ fn route_across(origin: BevyVec2, size_m: f32, trail: bool) -> LandRoute {
         route.spec.material = foreplay_ir::road::RoadMaterial::Dirt;
         route.spec.half_width_m = 0.9;
         route.spec.bmx = Some(foreplay_ir::road::BmxTrailProfile::default());
+        route.jumps = Some(JumpLine::default());
     }
     route
 }
@@ -1588,6 +1604,19 @@ fn draw_route_params(ui: &mut Ui, cfg: &mut RouteCarveConfig) {
                 CHROMA_AMBER_AUDIO,
             );
             ui.checkbox(&mut route.follow_land, "Follow the land between pins");
+            if route.spec.bmx.is_some() {
+                draw_jump_params(ui, &mut route.jumps);
+            } else {
+                scrub_f32(
+                    ui,
+                    "Roughness",
+                    &mut route.rough,
+                    0.0..=1.0,
+                    f64::from(normal.rough),
+                    "",
+                    CHROMA_AMBER_AUDIO,
+                );
+            }
             for (k, pin) in route.spec.points_m.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(format!("Pin {}", k + 1));
@@ -1596,6 +1625,14 @@ fn draw_route_params(ui: &mut Ui, cfg: &mut RouteCarveConfig) {
                 });
             }
         });
+    }
+    let mut on = cfg.paths.is_some();
+    if ui.checkbox(&mut on, "Trails and animal paths").changed() {
+        cfg.paths = on.then(PathNetwork::default);
+    }
+    if let Some(paths) = &mut cfg.paths {
+        let normal = PathNetwork::default();
+        ui.push_id("paths", |ui| draw_path_params(ui, paths, &normal));
     }
     let shaping = foreplay_terrain::landform::RouteShaping::default();
     scrub_f32(
@@ -1628,8 +1665,116 @@ fn draw_route_params(ui: &mut Ui, cfg: &mut RouteCarveConfig) {
     draw_carve_params(ui, &mut cfg.carve);
 }
 
+fn draw_jump_params(ui: &mut Ui, jumps: &mut Option<JumpLine>) {
+    let mut on = jumps.is_some();
+    if ui.checkbox(&mut on, "Dirt jumps").changed() {
+        *jumps = on.then(JumpLine::default);
+    }
+    let Some(line) = jumps else { return };
+    let normal = JumpLine::default();
+    ui.horizontal(|ui| {
+        ui.label("Jumps");
+        ui.add(DragValue::new(&mut line.count).range(1..=40));
+        ui.checkbox(&mut line.gaps, "Gaps");
+    });
+    for (label, value, range, normal, unit) in [
+        (
+            "Lip Height",
+            &mut line.lip_height_m,
+            0.3..=5.0,
+            normal.lip_height_m,
+            " m",
+        ),
+        (
+            "Takeoff",
+            &mut line.takeoff_deg,
+            12.0..=60.0,
+            normal.takeoff_deg,
+            "°",
+        ),
+        (
+            "Rider Speed",
+            &mut line.speed_mps,
+            3.0..=20.0,
+            normal.speed_mps,
+            " m/s",
+        ),
+    ] {
+        scrub_f32(
+            ui,
+            label,
+            value,
+            range,
+            f64::from(normal),
+            unit,
+            CHROMA_CORAL_3D,
+        );
+    }
+}
+
+fn draw_path_params(ui: &mut Ui, paths: &mut PathNetwork, normal: &PathNetwork) {
+    for (label, value, range, normal, unit) in [
+        (
+            "Spacing",
+            &mut paths.spacing_m,
+            20.0..=400.0,
+            normal.spacing_m,
+            " m",
+        ),
+        (
+            "Rough Tracks",
+            &mut paths.tracks,
+            0.0..=4.0,
+            normal.tracks,
+            "",
+        ),
+        ("Bike Trails", &mut paths.bikes, 0.0..=4.0, normal.bikes, ""),
+        (
+            "Animal Trails",
+            &mut paths.animals,
+            0.0..=4.0,
+            normal.animals,
+            "",
+        ),
+        (
+            "Goat Climbs",
+            &mut paths.climbs,
+            0.0..=4.0,
+            normal.climbs,
+            "",
+        ),
+        (
+            "Wall Shelves",
+            &mut paths.shelves,
+            0.0..=1.0,
+            normal.shelves,
+            "",
+        ),
+        ("Path Width", &mut paths.width, 0.3..=4.0, normal.width, ""),
+    ] {
+        scrub_f32(
+            ui,
+            label,
+            value,
+            range,
+            f64::from(normal),
+            unit,
+            CHROMA_AMBER_AUDIO,
+        );
+    }
+}
+
 fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
     let normal = CarveConfig::default();
+    scrub_f32(
+        ui,
+        "Soil",
+        &mut cfg.soil_m,
+        0.0..=8.0,
+        f64::from(normal.soil_m),
+        " m",
+        CHROMA_AMBER_AUDIO,
+    );
     scrub_f32(
         ui,
         "Outlet Drop",

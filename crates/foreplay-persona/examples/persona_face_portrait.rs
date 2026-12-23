@@ -18,6 +18,8 @@
 //! `--scan-cast NAME` draws one of [`foreplay_people::SCAN_CAST`],
 //! `--scan-expr Happy=0.8` adds a scanned expression, `--tone 0..1` sets the
 //! skin of a `--person`.
+//! `--control TEXT` changes any part of the face, for example
+//! `brow_up=0.5,eye_apart:l=0.3,@nose_tip=0/0.2/0` ([`FaceControls::parse`]).
 //! `--before LOD1.pssp` renders the same framing the way Persona drew faces
 //! before the faces work (lod1 mesh, flat albedo, no eyes or detail).
 
@@ -27,8 +29,10 @@ use bevy_math::{Mat3, Vec3};
 use foreplay_people::ScanExpression;
 use foreplay_people::basis::head_size_offset;
 use foreplay_people::{Expression, Motion, Person, PersonRecipe};
+use foreplay_persona::face_build::{FaceBuild, FaceShift};
+use foreplay_persona::face_control::{FaceControls, FaceMesh};
 use foreplay_persona::face_cast::{CastMember, cast_member};
-use foreplay_persona::people_bridge::{FACE_LOOKS, lash_length, look_sculpt, people_params, persona_person, shape_space};
+use foreplay_persona::people_bridge::{FACE_LOOKS, HeadCarry, lash_length, look_sculpt, people_params, persona_person, scan_person_params, shape_space};
 use foreplay_persona::detail_mesh::PersonaDetailMesh;
 use foreplay_persona::face_detail::{
     FaceLandmarks, RegionSample, SkinLook, detail_normal, skin_albedo, skin_cavity, skin_roughness,
@@ -219,7 +223,7 @@ fn shade_skin_px(
         roughness: if s.top.is_some() && on_face && knit(rest) > 0.0 {
             0.95
         } else {
-            skin_roughness(&r)
+            skin_roughness(&r, look)
         },
         ao,
         cavity: skin_cavity(rest, &r, look),
@@ -508,6 +512,10 @@ fn knit(p: Vec3) -> f32 {
 
 /// A scanned face: a seed, or a file with its numbers.
 fn scan_numbers(s: &str, sex: f32) -> Vec<f32> {
+    // `cast:NAME`, someone from the house cast.
+    if let Some(c) = s.strip_prefix("cast:").and_then(cast_member) {
+        return c.face().scan.expect("a scanned cast member").to_vec();
+    }
     if let Ok(seed) = s.parse() {
         return foreplay_people::ScanFaces::builtin().random(seed, sex, 0.85);
     }
@@ -533,7 +541,12 @@ fn main() {
     let mut named: Option<&foreplay_people::ScanPerson> = None;
     let mut scan_expression: Option<(ScanExpression, f32)> = None;
     let mut expression = Expression::Neutral;
+    let mut controls = FaceControls::default();
+    let mut build: Vec<(String, f32)> = Vec::new();
     let mut yaw = 0.0_f32;
+    let mut pitch = 0.0_f32;
+    let mut camera_rise: Option<f32> = None;
+    let mut zoom = 1.0_f32;
     let (mut w, mut h) = (900usize, 1100usize);
     let mut view = "portrait";
     let mut over: Vec<(String, String)> = Vec::new();
@@ -582,7 +595,22 @@ fn main() {
                     .expect("scanned expression name");
                 scan_expression = Some((e, amount.parse().expect("amount")));
             }
+            // Another build for the same face: see `face_build`.
+            "--build" => {
+                for part in v.split(',') {
+                    let (name, value) = part.split_once('=').expect("name=value");
+                    build.push((name.to_string(), value.parse().expect("number")));
+                }
+            }
+            // Any face control, dragged point or pin: see `face_control`.
+            "--control" => {
+                let more = FaceControls::parse(&v).expect("face controls");
+                controls.add_from(&more, 1.0);
+            }
             "--face" => face = v.parse().unwrap_or(0),
+            "--pitch" => pitch = v.parse().unwrap_or(0.0),
+            "--zoom" => zoom = v.parse().unwrap_or(1.0),
+            "--rise" => camera_rise = v.parse().ok(),
             "--yaw" => yaw = v.parse().unwrap_or(0.0),
             "--size" => {
                 w = v.parse().unwrap_or(900);
@@ -612,8 +640,13 @@ fn main() {
         i += 2;
     }
     let mut params = face_preset(face);
+    let mut cast_scan = false;
     if let Some(c) = cast {
         params = c.params();
+        if scan.is_none() && c.face().scan.is_some() {
+            scan = Some(format!("cast:{}", c.name));
+            cast_scan = true;
+        }
     }
     // A generated game person (seed) instead of a hand-made face preset.
     let mut person: Option<Person> = recipe.map(|mut r| {
@@ -639,6 +672,9 @@ fn main() {
     if let Some(p) = &person {
         params = people_params(p);
         space = Some(shape_space().clone());
+    }
+    if let (Some(who), Some(p)) = (named, &person) {
+        params = scan_person_params(who, p);
     }
     if let Some(hs) = hair_override {
         params.hair = hs;
@@ -684,6 +720,9 @@ fn main() {
                     _ => foreplay_persona::IrisColour::Brown,
                 }
             }
+            "eyes" => {
+                params.eye_shape = foreplay_persona::lid_shape::EyeShape::parse(v).expect("almond, level or round");
+            }
             "age" => params.age_years = v.parse().unwrap_or(params.age_years),
             "smile" => params.smile = v.parse().unwrap_or(params.smile),
             "lids" => params.lid_rest = v.parse().unwrap_or(params.lid_rest),
@@ -694,9 +733,22 @@ fn main() {
             "squint" => params.squint = v.parse().unwrap_or(0.0),
             "freckles" => params.freckles = v.parse().unwrap_or(0.0),
             "brows" => params.brow_fullness = v.parse().unwrap_or(0.0),
+            "brow_shape" => {
+                let c: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                if let [height, arch, drop, thickness, density] = c[..] {
+                    params.brow_shape = Some(foreplay_persona::face_space::BrowShape {
+                        height,
+                        arch,
+                        drop,
+                        thickness,
+                        density,
+                    });
+                }
+            }
             "lashes" => params.lash_fullness = v.parse().unwrap_or(0.0),
             "flush" => params.flush = v.parse().unwrap_or(0.0),
             "lip_colour" => params.lip_colour = v.parse().unwrap_or(0.0),
+            "eye_shade" => params.eye_shade = v.parse().unwrap_or(0.0),
             "bare" => params.bare = v.parse().unwrap_or(0.0),
             "dark_roots" => params.dark_roots = v.parse().unwrap_or(0.0),
             "stubble" => params.stubble = v.parse().unwrap_or(0.0),
@@ -732,11 +784,34 @@ fn main() {
         // The scanned face stands alone: no other head shape on top.
         cc0 = 1.0;
         params.head = Default::default();
-        if !over.iter().any(|(k, _)| k == "sculpt") {
+        if !cast_scan && !over.iter().any(|(k, _)| k == "sculpt") {
             params.sculpt = Default::default();
         }
     }
-    let preset = if params.sex_spectrum < 0.5 {
+    let shift = {
+        let mut from = FaceBuild::typical(params.sex_spectrum);
+        from.age_years = params.age_years;
+        let mut to = from;
+        for (name, v) in &build {
+            match name.as_str() {
+                "estrogen" => to.estrogen = *v,
+                "testosterone" => to.testosterone = *v,
+                "age" => to.age_years = *v,
+                "body_fat" => to.body_fat = *v,
+                "muscle" => to.muscle = *v,
+                _ => panic!("no such build value: {name}"),
+            }
+        }
+        from.shift_to(&to)
+    };
+    // The bones stay those of the face as it was made.
+    let born = params.sex_spectrum;
+    let mut settings = shift.controls.clone();
+    settings.add_from(&controls, 1.0);
+    let controls = settings;
+    controls.apply_params(&mut params);
+    FaceShift { controls: FaceControls::default(), ..shift.clone() }.apply_params(&mut params);
+    let preset = if born < 0.5 {
         PersonaBodyPreset::FemaleAthleticToned
     } else {
         PersonaBodyPreset::MaleAthleticMuscular
@@ -790,16 +865,16 @@ fn main() {
                 Some(s) => foreplay_persona::people_bridge::scan_face_offsets(
                     &sp.mean,
                     &sp.faces,
-                    &scan_numbers(s, params.sex_spectrum),
+                    &scan_numbers(s, born),
                 ),
                 None => foreplay_persona::people_bridge::cc0_head_offsets(
                     &sp.mean,
                     &sp.faces,
-                    params.sex_spectrum,
+                    born,
                 ),
             };
             for ((p, o), m) in head.iter_mut().zip(off).zip(&sp.mean) {
-                let size = head_size_offset(m.to_array(), params.sex_spectrum);
+                let size = head_size_offset(m.to_array(), born);
                 *p += (o * cc0 + Vec3::from(size)) * k;
             }
             if let Some((e, amount)) = scan_expression {
@@ -813,6 +888,22 @@ fn main() {
         }
         let face_n = head.len();
         let mean_cm: Vec<Vec3> = sp.mean.iter().map(|p| *p * 100.0).collect();
+        if !shift.is_none() {
+            let moved = HeadCarry::new(&sp.mean, &sp.faces).apply(&shift.head_offsets());
+            for (p, d) in head.iter_mut().zip(moved) {
+                *p += d * height * 100.0 / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM;
+            }
+        }
+        let moves = controls.offsets(&FaceMesh {
+            mean_cm: &mean_cm,
+            positions: &head,
+            triangles: &sp.faces,
+            eyes: &r.eyes,
+            scale: height / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM,
+        });
+        for (p, d) in head.iter_mut().zip(moves) {
+            *p += d;
+        }
         let mouth = MouthRig::new(&mean_cm).pose(&mean_cm, &head);
         let faces = r.visible_faces(&head);
         let (pos, t) = match (&detail, &lod1) {
@@ -870,7 +961,7 @@ fn main() {
         Vec3::new(c.x, top - 0.115, c.z)
     };
     // Yaw the body about the head centre (camera stays put).
-    let rot = Mat3::from_rotation_y(yaw.to_radians());
+    let rot = Mat3::from_rotation_y(yaw.to_radians()) * Mat3::from_rotation_x(pitch.to_radians());
     for p in &mut scene.pos {
         *p = rot * (*p - head_c) + head_c;
     }
@@ -907,8 +998,8 @@ fn main() {
     };
     // The long lens looks down a little: a relaxed head sits a few degrees lower
     // than the rest pose.
-    let rise = if view == "long" { 0.075 } else { 0.01 };
-    let mut cam = Camera::look(target + Vec3::new(0.0, rise, dist), target, focal);
+    let rise = camera_rise.unwrap_or(if view == "long" { 0.075 } else { 0.01 });
+    let mut cam = Camera::look(target + Vec3::new(0.0, rise, dist), target, focal * zoom);
 
     if let Some(r) = &rig {
         let mut eyes = r.eyes(&scene.pos, cam.eye);
@@ -918,10 +1009,11 @@ fn main() {
             cam = Camera::look(e + Vec3::new(0.0, 0.004, dist), e, 15.0);
             eyes = r.eyes(&scene.pos, cam.eye);
         }
+        controls.apply_eyes(&mut eyes);
         let mut strands: Vec<(HairStrand, Vec3)> = Vec::new();
         if params.natural_lashes {
             for l in r.natural_lashes(&scene.nrm, &eyes, params.sex_spectrum, params.seed) {
-                strands.push((l, Vec3::new(0.02, 0.012, 0.009)));
+                strands.push((l, Vec3::new(0.032, 0.018, 0.012)));
             }
         }
         for l in r.lashes(&scene.pos, &scene.nrm, &eyes, params.seed) {
@@ -1001,7 +1093,7 @@ fn main() {
         let key = at(-45.0, 0.61);
         let (kx, ky) = (Vec3::Y.cross(key).normalize(), key.cross(Vec3::Y.cross(key)).normalize());
         let n = 9;
-        let fill = SkinLight { dir: at(60.0, 0.11), colour: Vec3::splat(0.12), soft: 6, shadow: None };
+        let fill = SkinLight { dir: at(60.0, 0.11), colour: Vec3::splat(0.24), soft: 6, shadow: None };
         let rim = SkinLight { dir: at(165.0, 0.55), colour: Vec3::splat(0.3), soft: 3, shadow: None };
         scene.ambient = 0.4;
         lights = (0..n)
@@ -1104,6 +1196,7 @@ fn main() {
         flush: params.flush,
         lip_colour: params.lip_colour,
         bare: params.bare,
+        eye_shade: params.eye_shade,
         wrinkles: foreplay_persona::face_detail::Wrinkles {
             smile: params.smile,
             brow_raise: params.brow_raise,

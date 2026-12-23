@@ -21,11 +21,18 @@ pub struct Env {
     /// Wind direction (radians) and base strength.
     pub wind_dir: f32,
     pub wind: f32,
+    /// How far the wind has carried the air (m, world x and z). Gusts move with it.
+    pub drift: [f32; 2],
+    /// Haze between the trees, 0 (clear air) to 1 (thick morning mist). Low sun and rain add to it.
+    pub haze: f32,
     /// Seconds since start (animation clock).
     pub time: f32,
     /// Latitude in degrees (sun path).
     pub latitude: f32,
 }
+
+/// Metres per second of wind strength 1.
+const MPS: f32 = 3.0;
 
 impl Default for Env {
     fn default() -> Self {
@@ -38,6 +45,8 @@ impl Default for Env {
             snow_pack: 0.0,
             wind_dir: 0.6,
             wind: 1.0,
+            drift: [0.0; 2],
+            haze: 0.35,
             time: 0.0,
             latitude: 49.0,
         }
@@ -55,8 +64,12 @@ pub struct Light {
     pub cloudiness: f32,
     pub fog_col: Vec3,
     pub fog_density: f32,
+    /// How much light the air under the trees scatters, per metre.
+    pub haze: f32,
     pub exposure: f32,
     pub wind: [f32; 4],
+    /// The travelling gusts: how far the air has moved (m, x and z), and how gusty it is, 0..1.
+    pub gusts: [f32; 4],
     /// phase, deciduous leaf share, autumn colour, snow cover
     pub season: [f32; 4],
     /// rain, wetness, puddles, snowfall
@@ -99,6 +112,8 @@ impl Env {
     pub fn step(&mut self, dt: f32) {
         self.time += dt;
         let light = self.light();
+        let blown = light.wind[2] * MPS * dt;
+        self.drift = [self.drift[0] + light.wind[0] * blown, self.drift[1] + light.wind[1] * blown];
         let precip = self.rain;
         if self.cold() {
             self.snow_pack = (self.snow_pack + precip * dt * 0.01).min(1.0);
@@ -194,8 +209,10 @@ impl Env {
             cloudiness: cloud,
             fog_col: horizon * 0.9,
             fog_density,
+            haze: 0.045 * (self.haze * (1.0 + 0.5 * mist) + 0.25 * self.rain).min(1.5),
             exposure,
             wind: [self.wind_dir.cos(), self.wind_dir.sin(), wind_s, gust],
+            gusts: [self.drift[0], self.drift[1], 1.0, 0.0],
             season: [ph, leaf, autumn, snow],
             weather: [rainfall, self.wetness, puddles, snowfall],
             litter,
