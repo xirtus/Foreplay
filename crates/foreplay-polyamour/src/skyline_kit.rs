@@ -1040,7 +1040,27 @@ pub fn lay_frame(
                 if piece.len() < 3 || signed_area(&piece).abs() < 0.3 {
                     continue;
                 }
-                m.once(floor_plate(&piece, slab_bot, slab_top, 0.0), fr.slab);
+                // square panels share one box shape; others get their own
+                let (mut plo, mut phi) = (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN));
+                for q in &piece {
+                    plo = plo.min(*q);
+                    phi = phi.max(*q);
+                }
+                let square = piece.len() == 4
+                    && piece.iter().all(|q| {
+                        ((q.x - plo.x).abs() < 1e-6 || (q.x - phi.x).abs() < 1e-6)
+                            && ((q.y - plo.y).abs() < 1e-6 || (q.y - phi.y).abs() < 1e-6)
+                    });
+                if square {
+                    kit.slab(
+                        m,
+                        DVec3::new(plo.x, slab_bot, plo.y),
+                        DVec3::new(phi.x, slab_top, phi.y),
+                        fr.slab,
+                    );
+                } else {
+                    m.once(floor_plate(&piece, slab_bot, slab_top, 0.0), fr.slab);
+                }
             }
         }
         if fl == 0 {
@@ -1452,7 +1472,20 @@ pub fn street_tower(m: &mut BuildingModel, kit: &mut Kit, t: &StreetTower) -> To
     dress_street_tower(m, kit, t, &tiers, &lv, style);
     let style_fn =
         move |fl: usize, _e: usize, _t: &Tier| Floor::Bays(if fl == 0 { base } else { bays });
-    lay_tiers(
+    // near towers are built of their real pieces so they can come down: a steel frame, tile
+    // walls round the lifts of the older ones, a concrete core in the glass ones
+    let given = kit.frame;
+    if given.is_none() {
+        kit.frame = Some(Frame {
+            core: if style == 2 { Stuff::Concrete } else { Stuff::Terracotta },
+            core_bears: style == 2,
+            grid: DVec2::splat(7.0 + r(7) * 2.0),
+            origin: t.centre,
+            column_max: 0.35 + 0.015 * t.floors as f64,
+            ..Frame::default()
+        });
+    }
+    let facts = lay_tiers(
         m,
         kit,
         &tiers,
@@ -1463,7 +1496,9 @@ pub fn street_tower(m: &mut BuildingModel, kit: &mut Kit, t: &StreetTower) -> To
         } else {
             Stuff::Limestone
         },
-    )
+    );
+    kit.frame = given;
+    facts
 }
 
 /// What makes a street tower read as built rather than extruded, near or far: a podium band and
@@ -1719,6 +1754,26 @@ mod tests {
         assert!(signed_area(&g).abs() < signed_area(&p).abs());
         let t = f.turn();
         assert!((t.x_axis.cross(t.y_axis) - t.z_axis).length() < 1e-9);
+    }
+
+    #[test]
+    fn near_street_towers_can_be_demolished() {
+        for seed in 0..6 {
+            let mut m = BuildingModel::default();
+            let mut kit = Kit::default();
+            let t = StreetTower {
+                centre: DVec2::new(10.0, -5.0),
+                half: DVec2::new(14.0 + seed as f64, 11.0),
+                floors: 8 + seed as usize * 5,
+                seed,
+                far: false,
+            };
+            street_tower(&mut m, &mut kit, &t);
+            let f = crate::demolish::Findings::of(&m);
+            assert!(f.faults().is_empty(), "seed {seed}: {:?}", f.faults());
+            assert!(m.pieces.iter().all(|p| (p.storey as usize) < m.storeys.len()));
+            assert!(kit.frame.is_none());
+        }
     }
 
     #[test]
