@@ -185,9 +185,44 @@ impl Log {
     }
 }
 
+/// Cars running into a stopped queue on the motorway: what a 60 Hz frame costs, and what is left.
+fn pile(w: &TestWorld, list: &[Arc<Pattern>], many: usize) {
+    let mut cars: Vec<Vehicle> = (0..many)
+        .map(|i| {
+            let (z, kmh) = if i < 2 { (i as f32 * -7.0, 0.0) } else { (-7.0 - (i - 1) as f32 * 14.0, 100.0) };
+            car(&list[i % list.len()], Vec3::new(0.7 * [0.0, 1.0, -1.0][i % 3], 0.0, z), 0.0, kmh, w)
+        })
+        .collect();
+    let (mut worst, mut busy, mut all, mut most) = (0.0f64, 0, 0.0f64, 0);
+    for _ in 0..300 {
+        let t = std::time::Instant::now();
+        for _ in 0..2 {
+            for c in &mut cars {
+                c.step_120hz(&VehicleInput::default(), w);
+            }
+            for i in 0..many {
+                for j in i + 1..many {
+                    let (a, b) = cars.split_at_mut(j);
+                    collide_cars(&mut a[i], &mut b[0]);
+                }
+            }
+        }
+        let ms = t.elapsed().as_secs_f64() * 1e3;
+        let folding = cars.iter().filter(|c| c.crashing()).count();
+        most = most.max(folding);
+        if folding > 0 {
+            (busy, all) = (busy + 1, all + ms);
+        }
+        worst = worst.max(ms);
+    }
+    let over = cars.iter().filter(|c| c.up().y < 0.5).count();
+    println!("pile of {many}: a frame costs {:.1} ms while metal folds, {worst:.1} at worst; {busy} such frames, {most} cars folding at once, {over} not on their wheels", all / f64::from(busy.max(1)));
+}
+
 fn car(p: &Arc<Pattern>, at: Vec3, yaw: f32, kmh: f32, w: &TestWorld) -> Vehicle {
     let mut c = Vehicle::from_parts(p.clone(), at, yaw, w);
     c.occupied = true;
+    c.far = std::env::var_os("FAR").is_some();
     if let Some(d) = std::env::var("DRAMA").ok().and_then(|d| d.parse().ok()) {
         c.drama = d;
     }
@@ -285,6 +320,11 @@ fn main() {
         }
         if on("rear") {
             follow(&flat, car(p, Vec3::ZERO, 0.0, 80.0, &flat), Some(car(o, Vec3::new(0.3, 0.0, apart), 0.0, 10.0, &flat)), "into its tail");
+        }
+    }
+    if on("pile") {
+        for many in [3, 6, 12] {
+            pile(&flat, &list, many);
         }
     }
 }

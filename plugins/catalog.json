@@ -452,7 +452,7 @@
     "id": "crumple",
     "name": "Cars, motorcycles and bicycles made of real parts that crumple",
     "category": "physics",
-    "summary": "More than thirty whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier, open six-seater with fins, four show cars: a glass pyramid, a copper wedge, a white saucer, a silver car with glass doors, six sports and muscle cars, one in bare steel with doors that swing up, a square sports saloon of the eighties, a long four-door of the seventies, two coupes of 1970 with pickup beds, and nine everyday cars: a boxy utility with clamshell doors, a round hatchback and its open sister, five square four-doors from 1970 to 1992, a long electric saloon of 2025 with motors, battery floor and pumped air springs, and a seven-seat family van with sliding doors), each a couple of hundred real parts, five heavy vehicles (touring coach, school bus, tow truck, fire engine, ambulance) with gear that works, and twenty-one two-wheelers (trick bicycle, road racer, town bicycle, tall bicycle, motocrosser, racing prototype, two sports twins, two choppers, forties cruiser, four-cylinder tourer, two scooters, a long road ship with covered wheels, a black low rider, a hub-steered sports bike, a silver four of 1981, an endurance racer for the road, two electric ones) down to chain links and spokes, with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Doors, hoods, lids, tailgates and canopies open on command. Every one of them can be taken apart part by part in a workable order, with the bolts, clips and welds of each part, and put back together. Second, closer drawings of a car stand beside the first (`canvas-v2`, `dimity-v2`, `tweed-v2`, `flannel-v2`). Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
+    "summary": "More than thirty whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier, open six-seater with fins, four show cars: a glass pyramid, a copper wedge, a white saucer, a silver car with glass doors, six sports and muscle cars, one in bare steel with doors that swing up, a square sports saloon of the eighties, a long four-door of the seventies, two coupes of 1970 with pickup beds, and eleven everyday cars: a boxy utility with clamshell doors, a round hatchback and its open sister, five square four-doors from 1970 to 1992, a long electric saloon of 2025 with motors, battery floor and pumped air springs, a seven-seat family van with sliding doors, an electric people carrier of the mid 2020s, and a low hybrid hatchback of 2023), each a couple of hundred real parts, five heavy vehicles (touring coach, school bus, tow truck, fire engine, ambulance) with gear that works, and twenty-one two-wheelers (trick bicycle, road racer, town bicycle, tall bicycle, motocrosser, racing prototype, two sports twins, two choppers, forties cruiser, four-cylinder tourer, two scooters, a long road ship with covered wheels, a black low rider, a hub-steered sports bike, a silver four of 1981, an endurance racer for the road, two electric ones) down to chain links and spokes, with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Doors, hoods, lids, tailgates and canopies open on command. Every one of them can be taken apart part by part in a workable order, with the bolts, clips and welds of each part, and put back together. Second, closer drawings of a car stand beside the first (`canvas-v2`, `dimity-v2`, `tweed-v2`, `flannel-v2`). Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
     "status": "experimental",
     "crate": "foreplay-crumple",
     "paths": [
@@ -523,7 +523,7 @@
     "id": "drape",
     "name": "Wardrobe",
     "category": "character",
-    "summary": "A whole wardrobe from numbers: one pattern grammar cuts shirts, dresses, trousers, hoodies, jackets, overalls and armour vests to each person, with collars, pockets, buttons, zips, belts and ties; swimwear, underwear and leggings cut from the skin that follow any pose with no solver; and shoes built on a last of the wearer's foot. 42 garments, 20 close pieces, 14 shoes and 19 outfits, from the sofa to a night out. The sewn clothes have real folds that never pass through each other but are slow (about a third of a second a frame on a processor), so they are for pictures and films; crowds take LooseGarment.",
+    "summary": "A whole wardrobe from numbers: one pattern grammar cuts shirts, dresses, trousers, hoodies, jackets, overalls and armour vests to each person, with collars, pockets, buttons, zips, belts and ties; swimwear, underwear and leggings cut from the skin that follow any pose with no solver; and shoes built on a last of the wearer's foot. 57 garments, 26 close pieces, 14 shoes and 30 outfits, from the sofa to a night out. Sewn clothes are hung once by a slow solver, with real folds that never pass through each other; Ready then wears them live in a game for 0.5 to 2 ms a step on a processor. Crowds take LooseGarment.",
     "status": "experimental",
     "crate": "foreplay-drape",
     "paths": [
@@ -531,7 +531,8 @@
       "crates/foreplay-people/src/wardrobe.rs",
       "crates/foreplay-persona/examples/dressed.rs",
       "crates/foreplay-people/src/closet.rs",
-      "crates/foreplay-people/src/fitted.rs"
+      "crates/foreplay-people/src/fitted.rs",
+      "crates/foreplay-people/src/ready.rs"
     ],
     "entry": [
       "Cloth",
@@ -544,7 +545,9 @@
       "Fitted",
       "Shoe",
       "CLOSET",
-      "OUTFITS"
+      "OUTFITS",
+      "Ready",
+      "NEON"
     ],
     "used_by": [
       "crates/foreplay-people"
@@ -800,7 +803,7 @@
     "id": "fauna",
     "name": "Fauna: animals grown from measurements",
     "category": "character",
-    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, looks about, and shows alarm with ears and tail. Under the skin are a skeleton and 41 named muscles a side that thicken and tense as it moves, by Genny's rules, and it looks at you with our own eyes. White-tailed deer, and riding horses in five colours that also canter, with mane and tail that stream.",
+    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, lies down, looks about, and shows alarm with ears and tail. Under the skin are a skeleton and 41 named muscles a side that thicken and tense as it moves, by Genny's rules, and it looks at you with our own eyes. White-tailed deer, and riding horses in five colours that also canter, with mane and tail that stream.",
     "status": "experimental",
     "crate": "foreplay-fauna",
     "paths": [
@@ -2458,7 +2461,7 @@
     "id": "rail",
     "name": "Railways made of their real parts",
     "category": "world",
-    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. Trail Island has a line round its shore with two halts and three viaducts: wait for the express, step in, walk through, or take the regulator. The locomotive also comes apart piece by piece in the order a fitter would take it, down to boiler tubes, firebox, pistons and valves, and goes back together. All drawn by code, with procedural finishes and a path-traced picture tool.",
+    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. Trail Island has a line round its shore with two halts and three viaducts: wait for the express, step in, walk through, or take the regulator. The locomotive also comes apart piece by piece in the order a fitter would take it, down to boiler tubes, firebox, pistons and valves, and goes back together; so do the tender and every carriage, with all their panels and furniture. All drawn by code, with procedural finishes and a path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-rail",
     "paths": [

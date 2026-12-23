@@ -168,7 +168,7 @@ fn screen() -> Screen<'static> {
         [[1.600, 0.0], [1.612, 0.20], [1.652, 0.40], [1.728, 0.565], [1.800, 0.662]].map(|[x, y]| { let p = FORM.top(x, y, 0.0); Vec3::new(p.x, p.y + 0.008, p.z) }).to_vec(),
         [[2.170, 0.0, 1.222], [2.178, 0.18, 1.221], [2.204, 0.34, 1.218], [2.252, 0.460, 1.213], [2.312, 0.532, 1.207]].map(|[x, y, z]| c(x, y, z)).to_vec(),
     ]);
-    Screen { foot: &LINES[0], head: &LINES[1], swell: 0.014, bars: [0.0085, 0.0150, 0.0120], frame: Finish::Chrome }
+    Screen { foot: &LINES[0], head: &LINES[1], swell: 0.014, bars: [0.0085, 0.0150, 0.0120], frame: Finish::Chrome, leg: None }
 }
 
 fn face(b: &mut Bench, k: &Coat, all: &Mesh, nose: &Mesh) {

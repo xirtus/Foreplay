@@ -408,8 +408,15 @@ fn shade() -> Mesh {
 }
 
 impl PartsSkin {
-    /// Add what is to be drawn of `car`.
-    pub fn draws(&mut self, car: &Vehicle, shell: &Shell, out: &mut Vec<TexturedDraw>) {
+    /// How many ticks of folding the mesh is behind; none if it cannot wait.
+    #[must_use]
+    pub fn behind(&self, shell: &Shell) -> Option<u32> {
+        self.revision.filter(|_| shell.crashing()).map(|r| shell.revision().wrapping_sub(r)).filter(|n| *n < 12)
+    }
+
+    /// Add what is to be drawn of `car`. While its metal folds, bending the mesh may wait for a
+    /// frame or two (`waits`): it still flies on with the car.
+    pub fn draws(&mut self, car: &Vehicle, shell: &Shell, waits: bool, out: &mut Vec<TexturedDraw>) {
         let pat = shell.pattern();
         let (pos, rot) = (car.pos, car.rot);
         let share = |k: usize| (k as u32, pat.parts[k].points.clone(), pat.parts[k].tris.clone());
@@ -424,7 +431,7 @@ impl PartsSkin {
             });
         }
         // while metal folds the mesh is in the frame of this very moment
-        if self.revision != Some(shell.revision()) || shell.crashing() {
+        if self.revision != Some(shell.revision()) && !waits {
             self.revision = Some(shell.revision());
             let (points, normals) = shell.skin(pos, rot);
             let own = |k: &usize| pat.parts[*k].wheel.is_none() && shell.wreck().drawn(*k);
