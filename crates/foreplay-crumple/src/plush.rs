@@ -71,7 +71,7 @@ pub fn creases(p: Vec3, facing: Vec3, px: f32) -> f32 {
         ease(0.16, 0.0, v)
     };
     let here = ease(-0.15, 0.45, noise(Vec2::new(p.x / 0.09 + 2.0, along / 0.07)));
-    -sat * clear * here * (0.00042 * folds(0.011, 0.060, 0.0) + 0.00018 * folds(0.0045, 0.022, 9.0))
+    -sat * clear * here * (0.00032 * folds(0.011, 0.060, 0.0) + 0.00014 * folds(0.0045, 0.022, 9.0))
 }
 
 #[cfg(test)]
