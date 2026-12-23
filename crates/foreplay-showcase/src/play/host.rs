@@ -193,10 +193,13 @@ impl HostSession {
         let (wait, copy) = self.renderer.last_readback_ms;
         let ([ocean, cull, falls, rest, submit, prep, hud], falls_on) = self.renderer.last_encode_ms;
         format!(
-            "internal={}x{} draws={} encode_ms={:.1} (prep={prep:.1} ocean={ocean:.1} cull={cull:.1} falls={falls:.1}{} rest={rest:.1} hud={hud:.1} submit={submit:.1}) wait_ms={:.1} copy_ms={:.1}",
+            "internal={}x{} draws={} rt={} streamed_verts={} uploads={} encode_ms={:.1} (prep={prep:.1} ocean={ocean:.1} cull={cull:.1} falls={falls:.1}{} rest={rest:.1} hud={hud:.1} submit={submit:.1}) wait_ms={:.1} copy_ms={:.1}",
             s.internal.0,
             s.internal.1,
             s.draws,
+            self.renderer.water_rt_on() as u8,
+            s.streamed_vertices,
+            s.uploads,
             s.cpu_ms,
             if falls_on { "" } else { ",off" },
             wait,

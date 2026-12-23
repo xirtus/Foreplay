@@ -1499,6 +1499,11 @@ impl Renderer {
         self.ocean.step(&self.device, &self.queue, dt);
     }
 
+    /// Whether the water is drawn with ray-query reflections (the BVH was built).
+    pub fn water_rt_on(&self) -> bool {
+        self.water_rt.is_some()
+    }
+
     /// Prepare a game's overlay passes once (call when play mode starts).
     pub fn prepare_overlays(&self, overlays: &mut [&mut dyn OverlayPass]) {
         for o in overlays.iter_mut() {
