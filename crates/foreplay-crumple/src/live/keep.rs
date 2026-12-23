@@ -35,7 +35,7 @@ fn hash(seed: u64, bytes: &[u8]) -> u64 {
 /// Changes with any code that has a say in what a pattern looks like: put it in the name of a file.
 #[must_use]
 pub fn key() -> u64 {
-    CODE.iter().chain(crate::SOURCES).fold(1, |h, c| hash(h, c.as_bytes()))
+    CODE.iter().chain(crate::SOURCES).chain(crate::cycles::SOURCES).fold(1, |h, c| hash(h, c.as_bytes()))
 }
 
 trait Kept: Sized {

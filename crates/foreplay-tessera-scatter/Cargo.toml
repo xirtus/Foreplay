@@ -34,7 +34,7 @@ foreplay-polyamour = { path = "../foreplay-polyamour" }
 foreplay-people = { path = "../foreplay-people" }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-flora = { path = "../foreplay-flora" }
-# The Golden Gate example: the strait is grown by TerrainForge.
+# The Golden Gate example (the strait) and the vernacular set stand on TerrainForge land.
 foreplay-terrain = { path = "../foreplay-terrain" }
 foreplay-ir = { path = "../foreplay-ir" }
 bevy_math = { workspace = true }

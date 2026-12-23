@@ -1,0 +1,31 @@
+[package]
+name = "foreplay-metro"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "An underground railway and the city over it: stainless steel cars with their interiors, tiled stations, tunnels, stairs to the street and blocks of cast-iron and brick buildings"
+
+[features]
+default = []
+# Path-traced pictures on the processor: the `metroshot` program.
+render = ["foreplay-crumple/render", "dep:foreplay-flora", "dep:foreplay-terrain", "dep:image", "dep:rayon"]
+
+[[bin]]
+name = "metroshot"
+path = "src/bin/metroshot/main.rs"
+required-features = ["render"]
+
+[dependencies]
+bevy_math = { workspace = true }
+foreplay-rail = { path = "../foreplay-rail" }
+foreplay-polyamour = { path = "../foreplay-polyamour" }
+ttf-parser = "0.25"
+foreplay-crumple = { path = "../foreplay-crumple" }
+foreplay-flora = { path = "../foreplay-flora", optional = true }
+foreplay-terrain = { path = "../foreplay-terrain", optional = true }
+image = { workspace = true, optional = true }
+rayon = { version = "1.11", optional = true }
+
+[lints]
+workspace = true
