@@ -15,6 +15,7 @@ use foreplay_motion::skeleton::{Globals as MotionGlobals, Skeleton as MotionSkel
 use foreplay_people::motion::curl_hand;
 use foreplay_people::mover::{body_bones, pose_spec};
 use foreplay_people::Person;
+use foreplay_skate::rider::{Rider, SkaterBody};
 
 /// Motion names of the rig's joints from the hips on.
 const NAMES: [&str; NJ - 1] = [
@@ -106,6 +107,12 @@ pub struct PersonBody {
     skull: usize,
     /// Hands on the rig's, 0..1, moving over a few frames.
     grip: f32,
+    /// The same person's bones on a skateboard, seen from the character.
+    skater: Option<SkaterBody>,
+    riding: BodyPose,
+    /// How much of the pose is the skater's, 0..1, and how closed their hands are.
+    on_board: f32,
+    curl: f32,
     src: MotionGlobals,
     pose: BodyPose,
 }
@@ -136,22 +143,44 @@ impl PersonBody {
             }
         }
         let skull = bone("skull")?;
-        Some((Self { body, driver, joints, skull, grip: 0.0, src: MotionGlobals::default(), pose: BodyPose::default() }, sk))
+        let skater = SkaterBody::new(&body.person);
+        Some((Self { body, driver, joints, skull, grip: 0.0, skater, riding: BodyPose::default(), on_board: 0.0, curl: 0.3, src: MotionGlobals::default(), pose: BodyPose::default() }, sk))
+    }
+
+    /// Leg length over the motion skeleton's, for [`Rider::new`].
+    pub fn rider_scale(&self) -> Option<f32> {
+        self.skater.as_ref().map(|s| s.scale)
     }
 
     /// Takes over the rig's pose and draws it. `grip`: the hands hold on to
-    /// something, so they must be where the rig's are. `t`: game time.
-    pub fn draw(&mut self, g: &Globals, pose: &Pose, grip: bool, model: Mat4, t: f32) -> Vec<DynDraw> {
+    /// something, so they must be where the rig's are. `rider`: they skate, and
+    /// the whole body follows the board. `t`: game time, `dt` since the last call.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&mut self, g: &Globals, pose: &Pose, grip: bool, rider: Option<&Rider>, model: Mat4, t: f32, dt: f32) -> Vec<DynDraw> {
         self.src.pos.clear();
         self.src.pos.extend_from_slice(&g.pos[HIPS..]);
         self.src.rot.clear();
         self.src.rot.extend((HIPS..NJ).map(|j| g.rot[j] * arm_rest(j)));
         self.grip += (f32::from(grip) - self.grip).clamp(-0.1, 0.1);
         self.driver.copy(&self.src, self.grip, &mut self.pose);
+        // Onto the board and off it in a quarter of a second.
+        let step = if dt > 0.0 { dt / 0.25 } else { 1.0 };
+        self.on_board = (self.on_board + if rider.is_some() { step } else { -step }).clamp(0.0, 1.0);
+        if let (Some(r), Some(s)) = (rider, self.skater.as_mut()) {
+            let (_, turn, at) = model.to_scale_rotation_translation();
+            self.riding.clone_from(s.bones(r));
+            self.driver.seen_from(at, turn, &mut self.riding);
+            self.curl = r.curl();
+        }
+        let share = self.on_board * self.on_board * (3.0 - 2.0 * self.on_board);
+        if share > 0.0 && self.riding.world.len() == self.pose.world.len() {
+            self.driver.mix(&self.riding, share, &mut self.pose);
+        }
         let mut spec = pose_spec(&self.driver, &self.pose, 0.0);
         for (side, finger) in [(Side::Left, rig::L_FING1), (Side::Right, rig::R_FING1)] {
             // The rig's first finger joint bends 1.35 rad in a fist.
-            curl_hand(&mut spec, side, (pose.rot[finger].angle_between(Quat::IDENTITY) / 1.35).clamp(0.0, 1.0));
+            let fist = (pose.rot[finger].angle_between(Quat::IDENTITY) / 1.35).clamp(0.0, 1.0);
+            curl_hand(&mut spec, side, fist + (self.curl - fist) * share);
         }
         self.body.live(&FaceMuscles::default(), t);
         match self.body.person.pose(&spec) {
