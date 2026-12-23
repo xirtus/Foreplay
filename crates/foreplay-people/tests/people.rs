@@ -1194,3 +1194,19 @@ fn single_mound_depth_profile_matches_reference() {
         assert!(imax == 60, "midline is not row max at z {zmm}: imax {imax}");
     }
 }
+
+#[test]
+fn introitus_state_scales_real_aperture_and_throat_contracts() {
+    let mut w=Person::new(&PersonRecipe::woman(12,1.66,60.0)).unwrap();
+    for &(lab,st) in &[(0f32,0f32),(1f32,1f32)] {
+        w.set_pelvic_state(foreplay_people::PelvicState{vestibule_open:st,labial_spread:lab,..Default::default()});
+        let b=boundary_vertices(&w.pelvic.triangles);
+        let mut xs=vec![]; let mut ys=vec![];
+        for &v in &b { let q=w.pelvic.rest_positions[v as usize]; if (v as usize) >= 121 * 161 { xs.push(q[0]); ys.push(q[1]); } }
+        let ww=(xs.iter().cloned().fold(f32::MIN,f32::max)-xs.iter().cloned().fold(f32::MAX,f32::min))*1000.0;
+        let hh=(ys.iter().cloned().fold(f32::MIN,f32::max)-ys.iter().cloned().fold(f32::MAX,f32::min))*1000.0;
+        println!("STATE open {st} spread {lab}: nboundary {} ap_tris {} bbox {:.2}x{:.2}mm", b.len(), w.pelvic.aperture_triangles.len(), ww, hh);
+        if st == 0.0 { assert_eq!(b.len(), 618); assert_eq!(w.pelvic.aperture_triangles.len(), 3); }
+        else { assert_eq!(b.len(), 670); assert_eq!(w.pelvic.aperture_triangles.len(), 8); assert!(ww > 20.0 && hh > 12.0, "open aperture did not grow: {ww}x{hh}"); }
+    }
+}

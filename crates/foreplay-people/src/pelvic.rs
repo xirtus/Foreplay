@@ -849,8 +849,11 @@ impl PelvicAnatomy {
         // which are hidden from Person::mesh (aperture_triangles).
         let ap_cx = 0.0f32;
         let ap_cy = y_pubis + foreplay_anatomy::pelvic_system::FEMALE_CANAL_INTRO_OFFSET_Y * h;
-        let ap_rx = 0.00315 * h;
-        let ap_ry = 0.001995 * h;
+        // Pass 19: state now drives the real cut (was scalar-only). Area ratio
+        // at open=spread=1 is (1+0.9)^2 = 3.61x.
+        let state_stretch = 1.0 + 0.90 * open.max(spread);
+        let ap_rx = 0.00315 * h * state_stretch;
+        let ap_ry = 0.001995 * h * state_stretch;
         let inside_ap = |x: f32, y: f32| -> bool {
             let u = (x - ap_cx) / ap_rx;
             let v = (y - ap_cy) / ap_ry;
@@ -1013,28 +1016,36 @@ impl PelvicAnatomy {
             .map(|i| theta0 + dir * std::f32::consts::TAU * i as f32 / nloop as f32)
             .collect();
         let mut prev_ids = q_ids.clone();
-        let mut tint_shade = 0.55f32;
-        // Two rings only: a 13 mm deep throat still reads as a hole, while
-        // the whole 5-station funnel filled the aperture with a bright disc.
+        let mut tint_shade = 0.40f32;
+        // Pass 19: the old station-1 ring was 1.66x the cut (bright 17.4mm
+        // disc).  Sample it but contract radially to 1.08x the cut, and scale
+        // both rings with the state stretch so the throat follows the opening.
         for st in 0..2usize {
-            let mut ids: Vec<u32> = Vec::with_capacity(nloop);
+            let mut raw: Vec<[f32; 3]> = Vec::with_capacity(nloop);
             let mut c = [0.0f32; 3];
             for i in 0..nloop {
                 let p = foreplay_anatomy::pelvic_system::female_canal_inner_at(
                     h, y_pubis, z_pubis, st, -thetas[i],
                 )
                 .expect("female canal ring sample");
-                for k in 0..3 {
-                    c[k] += p[k] / nloop as f32;
-                }
+                for k in 0..3 { c[k] += p[k] / nloop as f32; }
+                raw.push(p);
+            }
+            let kscale = if st == 0 { state_stretch } else { 0.649 * state_stretch };
+            let mut ids: Vec<u32> = Vec::with_capacity(nloop);
+            for i in 0..nloop {
+                let r = raw[i];
+                let p = [
+                    c[0] + (r[0] - c[0]) * kscale,
+                    c[1] + (r[1] - c[1]) * kscale,
+                    r[2],
+                ];
                 let like = prev_ids[i];
                 let bd = layer.bind[like as usize];
                 let an = layer.anchor[like as usize];
                 let bind = bind_at(verts, tris, &bd, p);
                 ids.push(layer.vertex(
-                    p,
-                    bind,
-                    an,
+                    p, bind, an,
                     [tint_shade, tint_shade * 0.74, tint_shade * 0.72],
                 ));
             }
@@ -1044,7 +1055,7 @@ impl PelvicAnatomy {
                 push_tri_toward(&mut layer, prev_ids[i], ids[k], ids[i], c);
             }
             prev_ids = ids;
-            tint_shade *= 0.85;
+            tint_shade *= 0.80;
         }
 
         // Body-skin triangles beneath the aperture (hidden by Person::mesh).
