@@ -51,6 +51,12 @@ enum Way {
     /// One of a pair in the tail, hung at its outer edge.
     Tail,
     Slide { clear: Vec3, along: Vec3 },
+    /// A seat back on its hinge, leaning to the rear until it lies flat.
+    Recline,
+    /// A seat that swings up against the wall beside it, the bottom of its cushion showing.
+    Aside,
+    /// A leg that folds up under its seat, its foot to the front (1) or to the rear (-1).
+    Tuck(f32),
 }
 
 /// Panels that open, by the names every car uses. A second name is a frame that is part of it.
@@ -80,9 +86,23 @@ fn its_own(car: &str) -> &'static [(&'static [&'static str], Way, f32)] {
         "brocade" => const { &[(&["rear door ~"], Way::Rear, 1.15), (&["hood", "hood frame"], Way::Nose, 0.8)] },
         "corduroy" => const { &[(&["tailgate"], Way::Drop, 1.5)] },
         "canvas" => const { &[(&["rear door ~"], Way::Rear, 1.35), (&["drop gate", "drop gate frame"], Way::Drop, 1.5)] },
+        // The backs lie down first; then the front chairs slide until they meet the rear ones and
+        // make a bed, or the rear ones go up against the walls.
+        "canvas-v2" => const {
+            &[
+                (&["rear door ~"], Way::Rear, 1.35),
+                (&["drop gate", "drop gate frame"], Way::Drop, 1.5),
+                (&["front seat back ~"], Way::Recline, 1.16),
+                (&["rear seat back ~"], Way::Recline, 1.16),
+                (&["front seat cushion ~"], Way::Slide { clear: Vec3::ZERO, along: Vec3::new(0.0, 0.0, 0.22) }, 0.0),
+                (&["rear seat front leg ~"], Way::Tuck(-1.0), 1.45),
+                (&["rear seat back leg ~"], Way::Tuck(1.0), 1.45),
+                (&["rear seat cushion ~", "rear seat front leg ~", "rear seat back leg ~"], Way::Aside, 1.48),
+            ]
+        }
         "calico" => const { &[(&["side door front"], Way::Front, 1.5), (&["side door rear"], Way::Rear, 1.5)] },
         "twill" => const { &[(&["sliding door"], Way::Slide { clear: Vec3::new(-0.09, 0.0, 0.0), along: Vec3::new(0.0, 0.0, -1.05) }, 0.0)] },
-        "challis" => const {
+        "challis" | "pashmina" => const {
             &[
                 (&["sliding door left"], Way::Slide { clear: Vec3::new(0.09, 0.0, 0.0), along: Vec3::new(0.0, 0.0, -1.05) }, 0.0),
                 (&["sliding door right"], Way::Slide { clear: Vec3::new(-0.09, 0.0, 0.0), along: Vec3::new(0.0, 0.0, -1.05) }, 0.0),
@@ -179,6 +199,9 @@ pub(super) fn find(p: &Pattern) -> Vec<Door> {
                 Way::Blade => (Vec3::new(wide(hi.z), lo.y + 0.35 * (hi.y - lo.y), hi.z - 0.05), Vec3::new(1.0, -0.22 * s, 0.0).normalize()),
                 Way::Back(s) => (Vec3::new(if *s > 0.0 { hi.x } else { lo.x }, mid.y, lo.z + 0.03), Vec3::NEG_Y * *s),
                 Way::Slide { .. } => (mid, Vec3::ZERO),
+                Way::Recline => (Vec3::new(0.0, lo.y + 0.050, hi.z - 0.045), Vec3::NEG_X),
+                Way::Tuck(s) => (Vec3::new(0.0, hi.y - 0.012, if *s > 0.0 { hi.z } else { lo.z }), Vec3::NEG_X * *s),
+                Way::Aside => (Vec3::new(if s > 0.0 { hi.x } else { lo.x }, hi.y - 0.02, mid.z), Vec3::NEG_Z * s),
             };
             let (clear, along) = if let Way::Slide { clear, along } = way { (*clear, *along) } else { (Vec3::ZERO, Vec3::ZERO) };
             out.push(Door { name, bodies, pivot, swing: axis * *angle, clear, along });
