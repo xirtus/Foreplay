@@ -4,6 +4,7 @@
 use bevy_math::{DVec2, DVec3, Vec3};
 use foreplay_flora::hornbeam::{HornbeamLod, HornbeamSurface, grow_hornbeam};
 use foreplay_ir::flora_recipe::FloraRecipe;
+use foreplay_polyamour::building_model::Stuff;
 use foreplay_polyamour::building_trim::soft_box;
 use foreplay_terrain::landform::{MapConfig, MapPlace};
 use foreplay_tessera_scatter::{ScatterLod, ScatterPrototype, ScatterVertex};
@@ -18,6 +19,29 @@ const LEAF: u32 = 17;
 const BARK: u32 = 26;
 const SEA: u32 = 46;
 const SKY: u32 = 47;
+
+/// Numbers used in `material.wgsl`.
+pub fn material(s: Stuff) -> u32 {
+    match s {
+        Stuff::Limestone | Stuff::Sandstone | Stuff::Travertine => 20,
+        Stuff::Marble => 33,
+        Stuff::Granite => 40,
+        Stuff::Plaster | Stuff::Stucco => 35,
+        Stuff::GlazedTile => 41,
+        Stuff::Gilt => 42,
+        Stuff::StainedGlass | Stuff::Glass => GLASS,
+        Stuff::Cloth => 44,
+        Stuff::Brick => 45,
+        Stuff::Lead => 8,
+        Stuff::Bronze => 9,
+        Stuff::WroughtIron | Stuff::CastIron => 7,
+        Stuff::Paving => PAVING,
+        Stuff::Water => 22,
+        Stuff::Timber => 32,
+        _ => 13,
+    }
+}
+pub const GLASS: u32 = 43;
 
 /// Level of the Golden Horn under the floor of the Süleymaniye.
 const WATER: f64 = -46.0;

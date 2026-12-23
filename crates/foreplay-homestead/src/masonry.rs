@@ -8,12 +8,14 @@
 use crate::craft::{curve, slab, sweep};
 use crate::dress::{plate, scheme};
 use crate::look::{Look, fbm};
-use crate::mesh::{HouseMesh, P, Pen, Stain};
-use bevy_math::{DVec2, Quat, Vec3};
+use crate::mainstreet;
+use crate::mesh::{P, Pen, Stain};
+use bevy_math::{DVec2, EulerRot, Quat, Vec3};
 use foreplay_hometown::model::*;
+use foreplay_polyamour::brickwork::{self, Hand};
 use foreplay_polyamour::building_openings::WallFrame;
 use foreplay_polyamour::building_pieces::{
-    BrickBond, HeadCourse, PieceTag, WallCover, WallCoverSpec, WallEnd, lay_wall,
+    BrickBond, HeadCourse, PieceTag, WallCover, WallCoverSpec, WallEnd,
 };
 
 type C = [f32; 3];
@@ -54,16 +56,26 @@ pub const PLUM: Clay = Clay {
 };
 pub const BUFF: Clay = Clay {
     common: [
-        [0.46, 0.335, 0.195],
-        [0.52, 0.395, 0.245],
-        [0.40, 0.275, 0.155],
-        [0.43, 0.245, 0.140],
+        [0.420, 0.318, 0.220],
+        [0.470, 0.368, 0.262],
+        [0.385, 0.282, 0.188],
+        [0.405, 0.285, 0.195],
     ],
-    burnt: [0.185, 0.130, 0.095],
-    mortar: [0.47, 0.44, 0.385],
+    burnt: [0.245, 0.172, 0.125],
+    mortar: [0.43, 0.40, 0.35],
 };
 
 impl Clay {
+    /// Bricks sorted for a street front: each `k` of the way to the average of the load.
+    #[must_use]
+    pub fn even(mut self, k: f32) -> Self {
+        let mean: C = std::array::from_fn(|i| self.common.iter().map(|c| c[i]).sum::<f32>() / 4.0);
+        for c in self.common.iter_mut().chain([&mut self.burnt]) {
+            *c = std::array::from_fn(|i| c[i] + (mean[i] - c[i]) * k);
+        }
+        self
+    }
+
     pub(crate) fn pick(&self, r: f32, s: f32) -> C {
         let c = if r > 0.95 {
             self.burnt
@@ -117,9 +129,25 @@ fn lay(
     s.course_origin = zero;
     let out: Vec<DVec2> = outline.iter().map(v).collect();
     let cut: Vec<Vec<DVec2>> = holes.iter().map(|h| h.iter().map(v).collect()).collect();
-    let Ok(set) = lay_wall(&frame, &out, &cut, &s, seed) else {
+    // one field over the whole house, so courses meet round the corners and between storeys
+    let hand = Hand {
+        amount: f64::from(p.mesh.by_hand),
+        origin: p.origin.as_dvec3(),
+        yaw: f64::from(p.turn.to_euler(EulerRot::ZYX).0),
+        seed: 1890,
+    };
+    let Ok(work) = brickwork::lay(
+        &frame,
+        &out,
+        &cut,
+        &s,
+        &hand,
+        f64::from(back - y - 0.002),
+        seed,
+    ) else {
         return;
     };
+    let set = work.bricks;
     let (lo, hi) = outline
         .iter()
         .fold((f32::MAX, f32::MIN), |a, q| (a.0.min(q[0]), a.1.max(q[0])));
@@ -161,91 +189,25 @@ fn lay(
             p.vertex(q, turn(Vec3::from(w.normal)), l);
         }
         for t in mesh.indices.chunks_exact(3) {
-            p.tri(piece, [first + t[0], first + t[1], first + t[2]]);
+            p.tri_of_solid(piece, [first + t[0], first + t[1], first + t[2]]);
         }
-        close(p, piece, first, &mesh.indices);
     }
-    // mortar between and behind the bricks, in slabs around the openings and their arches
-    let (z0, z1) = outline
-        .iter()
-        .fold((f32::MAX, f32::MIN), |a, q| (a.0.min(q[1]), a.1.max(q[1])));
-    let mut cuts = vec![lo, hi];
-    cuts.extend(
-        holes
-            .iter()
-            .flat_map(|h| [h[0][0], h[1][0]])
-            .filter(|x| *x > lo && *x < hi),
-    );
-    cuts.sort_by(f32::total_cmp);
-    for c in cuts.windows(2).filter(|c| c[1] - c[0] > 1e-3) {
-        let mid = (c[0] + c[1]) / 2.0;
-        let mut bands = vec![(z0, z1)];
-        for h in holes.iter().filter(|h| mid > h[0][0] && mid < h[1][0]) {
-            bands = bands
-                .into_iter()
-                .flat_map(|(a, b)| [(a, b.min(h[0][1])), (a.max(h[2][1]), b)])
-                .filter(|(a, b)| b - a > 1e-3)
-                .collect();
+    for bed in &work.mortar {
+        let piece = p.begin(Look::Concrete, clay.mortar);
+        let first = p.mesh.positions.len() as u32;
+        for v in &bed.vertices {
+            let q = Vec3::from(v.pos);
+            p.vertex(q, Vec3::from(v.normal), q);
         }
-        for (a, b) in bands {
-            p.block(
-                Look::Concrete,
-                clay.mortar,
-                [c[0], y + 0.0065, a],
-                [c[1], back - 0.002, b],
-                0.0,
-            );
+        for t in bed.indices.chunks_exact(3) {
+            p.tri_of_solid(piece, [first + t[0], first + t[1], first + t[2]]);
         }
     }
 }
 
-/// Puts a lid on the open back of a piece whose triangles use vertices from `first` on.
-fn close(p: &mut Pen, piece: u32, first: u32, indices: &[u32]) {
-    use std::collections::HashMap;
-    let key = |m: &HouseMesh, i: u32| {
-        let v = m.local[(first + i) as usize];
-        [
-            (v.x * 2e5).round() as i32,
-            (v.y * 2e5).round() as i32,
-            (v.z * 2e5).round() as i32,
-        ]
-    };
-    let mut edges: HashMap<([i32; 3], [i32; 3]), Vec<(u32, u32)>> = HashMap::new();
-    for t in indices.chunks_exact(3) {
-        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-            let (ka, kb) = (key(p.mesh, a), key(p.mesh, b));
-            if ka != kb && edges.get_mut(&(kb, ka)).is_none_or(|v| v.pop().is_none()) {
-                edges.entry((ka, kb)).or_default().push((a, b));
-            }
-        }
-    }
-    let mut open: Vec<(u32, u32)> = edges.into_values().flatten().collect();
-    if open.is_empty() {
-        return;
-    }
-    open.sort_unstable();
-    let world = |p: &Pen, i: u32| p.mesh.positions[(first + i) as usize];
-    let local = |p: &Pen, i: u32| p.mesh.local[(first + i) as usize];
-    let n = open.len() as f32;
-    let mid = open.iter().map(|e| world(p, e.0)).sum::<Vec3>() / n;
-    let ml = open.iter().map(|e| local(p, e.0)).sum::<Vec3>() / n;
-    let normal = open
-        .iter()
-        .map(|e| (world(p, e.1) - mid).cross(world(p, e.0) - mid))
-        .sum::<Vec3>()
-        .normalize_or(Vec3::Y);
-    let put = |p: &mut Pen, q: Vec3, l: Vec3| {
-        p.mesh.positions.push(q);
-        p.mesh.normals.push(normal);
-        p.mesh.local.push(l);
-        p.mesh.positions.len() as u32 - 1
-    };
-    let c = put(p, mid, ml);
-    for (a, b) in open {
-        let (qa, la, qb, lb) = (world(p, a), local(p, a), world(p, b), local(p, b));
-        let (i, j) = (put(p, qa, la), put(p, qb, lb));
-        p.tri(piece, [c, j, i]);
-    }
+/// How uneven the brickwork of a building is: hand-moulded bricks for the old ones.
+pub(crate) fn by_hand(b: &Building) -> f32 {
+    if b.era == Era::Victorian { 1.0 } else { 0.6 }
 }
 
 /// What covers a wall of the house.
@@ -259,12 +221,14 @@ pub enum Cladding {
 
 #[must_use]
 pub fn is_brick(b: &Building, wall: &Wall) -> bool {
-    wall.is_exterior()
-        && match scheme(b).cladding {
-            Cladding::Siding => false,
-            Cladding::Brick => true,
-            Cladding::BrickFront => wall.b[0] - wall.a[0] > 0.9 * wall.length(),
-        }
+    wall.is_exterior() && wall.assembly == WallAssembly::OldBrick
+        || wall.is_exterior()
+            && b.usage != Usage::Shop
+            && match scheme(b).cladding {
+                Cladding::Siding => false,
+                Cladding::Brick => true,
+                Cladding::BrickFront => wall.b[0] - wall.a[0] > 0.9 * wall.length(),
+            }
 }
 
 /// How the cover of an outside wall meets the next one at the end `c` of the wall.
@@ -303,6 +267,23 @@ fn meets(b: &Building, st: &Storey, wall: &Wall, c: P2) -> Meets {
     Meets::On
 }
 
+/// Top of the brick parapet of a shop over its last wall.
+pub(crate) const PARAPET: f32 = 0.985;
+
+/// Points of a flat brick arch between two sides, from right to left, without its ends.
+pub(crate) fn arc(x: P, spring: f32) -> Vec<P> {
+    let (c, half) = ((x[0] + x[1]) / 2.0, (x[1] - x[0]) / 2.0);
+    let rise = half * 0.34;
+    let r = (half * half + rise * rise) / (2.0 * rise);
+    let wide = (half / r).asin();
+    (1..16)
+        .map(|k| {
+            let t = wide * (1.0 - k as f32 / 8.0);
+            [c + r * t.sin(), spring + rise - r + r * t.cos()]
+        })
+        .collect()
+}
+
 /// The bricks of one storey of an outside wall, stone sills, arches and the band above it.
 /// `pen` has X along the wall and Z = 0 at the floor.
 pub(crate) fn wall(b: &Building, s: usize, w: usize, half: f32, pen: &mut Pen) {
@@ -326,7 +307,16 @@ pub(crate) fn wall(b: &Building, s: usize, w: usize, half: f32, pen: &mut Pen) {
     } else {
         0.10
     };
-    let top = st.height as f32 + if above { -0.075 } else { 0.0 };
+    let shop = mainstreet::is_shop(b);
+    // brick runs on past the roof as a parapet
+    let top = st.height as f32
+        + if above {
+            -0.075
+        } else if shop {
+            PARAPET
+        } else {
+            0.0
+        };
     let holes: Vec<Vec<P>> = wall
         .openings
         .iter()
@@ -344,7 +334,12 @@ pub(crate) fn wall(b: &Building, s: usize, w: usize, half: f32, pen: &mut Pen) {
                 },
                 (o.sill + o.height) as f32 + 0.050,
             );
-            vec![[a, p], [z, p], [z, q], [a, q]]
+            let mut hole = vec![[a, p], [z, p], [z, q]];
+            if shop {
+                hole.extend(arc([a, z], q));
+            }
+            hole.push([a, q]);
+            hole
         })
         .collect();
     // courses run level around the whole house
@@ -367,8 +362,21 @@ pub(crate) fn wall(b: &Building, s: usize, w: usize, half: f32, pen: &mut Pen) {
         [e0.1, e1.1],
         heads,
         zero,
-        wall.id.0 * 31 + s as u64,
+        wall.id.0.wrapping_mul(31).wrapping_add(s as u64),
     );
+
+    if shop && !above && wall.b[0] - wall.a[0] > 0.9 * wall.length() {
+        relief(
+            pen,
+            &clay,
+            [x0, x1],
+            y,
+            [foot, st.height as f32],
+            zero as f32,
+            &all,
+            b.seed,
+        );
+    }
 
     // stone: sills with worn drips, keystones, and a band at the floor above
     for (o, h) in wall.openings.iter().zip(&holes) {
@@ -384,7 +392,7 @@ pub(crate) fn wall(b: &Building, s: usize, w: usize, half: f32, pen: &mut Pen) {
                 long: 0.75,
             });
         }
-        if z - a < 2.2 {
+        if z - a < 2.2 && !shop {
             // keystone stands a little out of the arch
             let k = [
                 [mid - 0.058, q - 0.006],
@@ -455,6 +463,63 @@ pub(crate) fn wall(b: &Building, s: usize, w: usize, half: f32, pen: &mut Pen) {
     }
 }
 
+/// Brickwork that stands out of a street front: piers up its ends, a row of dentils and courses
+/// that step out to carry the cornice.
+#[allow(clippy::too_many_arguments)]
+fn relief(p: &mut Pen, clay: &Clay, x: P, y: f32, z: P, zero: f32, holes: &[Vec<P>], seed: u64) {
+    let c = COURSE as f32;
+    let brick = 0.0572;
+    // underside of course `k`, counted down from the cornice
+    let top = ((z[1] - 0.03 - zero) / c).floor();
+    let at = |k: usize| zero + (top - k as f32) * c;
+    let steps = 3 + (seed % 2) as usize;
+    let course = |p: &mut Pen, x: P, k: usize, tall: usize, proud: f32, s: u64| {
+        let z = [at(k), at(k) + c * (tall as f32 - 1.0) + brick];
+        strip(p, clay, x, y - proud, z, proud, [None; 2], seed * 71 + s);
+    };
+    for k in 0..steps {
+        let proud = 0.016 * (steps - k) as f32 + 0.030;
+        course(p, x, k + 1, 1, proud, 100 + k as u64);
+    }
+    // dentils: headers with a gap of the same width, two courses high
+    let n = ((x[1] - x[0]) / 0.195).round() as usize;
+    for i in 0..n {
+        let u = x[0] + (x[1] - x[0]) * (i as f32 + 0.5) / n as f32;
+        course(
+            p,
+            [u - 0.047, u + 0.047],
+            steps + 2,
+            2,
+            0.040,
+            200 + i as u64,
+        );
+    }
+    // piers at the ends, and between the windows on every other house
+    let low = at(steps + 2) - (c - brick);
+    let wide = 0.300;
+    let mut piers = vec![[x[0], x[0] + wide], [x[1] - wide, x[1]]];
+    if seed % 2 == 0 {
+        let mut u: Vec<P> = holes.iter().map(|h| [h[0][0], h[1][0]]).collect();
+        u.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        piers.extend(u.windows(2).filter(|w| w[1][0] - w[0][1] > 0.75).map(|w| {
+            let m = (w[0][1] + w[1][0]) / 2.0;
+            [m - 0.148, m + 0.148]
+        }));
+    }
+    for (i, u) in piers.into_iter().enumerate() {
+        strip(
+            p,
+            clay,
+            u,
+            y - 0.045,
+            [z[0], low],
+            0.045,
+            [None; 2],
+            seed * 71 + 300 + i as u64,
+        );
+    }
+}
+
 /// Stone window sill: slopes to the weather, rounded front, a groove under it.
 fn sill(p: &mut Pen, x: [f32; 2], y: f32, z: f32, back: f32) {
     let prof: [P; 9] = [
@@ -481,6 +546,21 @@ pub(crate) fn panel(
     corners: [Option<bool>; 2],
     seed: u64,
 ) {
+    strip(p, clay, x, y, z, 0.05, corners, seed);
+}
+
+/// The same with bricks cut off `deep` behind their face, to stand them on another wall.
+#[allow(clippy::too_many_arguments)]
+fn strip(
+    p: &mut Pen,
+    clay: &Clay,
+    x: [f32; 2],
+    y: f32,
+    z: [f32; 2],
+    deep: f32,
+    corners: [Option<bool>; 2],
+    seed: u64,
+) {
     let e = |c: Option<bool>| c.map_or(WallEnd::Stop, |own_even| WallEnd::Corner { own_even });
     lay(
         p,
@@ -488,7 +568,7 @@ pub(crate) fn panel(
         &[[x[0], z[0]], [x[1], z[0]], [x[1], z[1]], [x[0], z[1]]],
         &[],
         y,
-        y + 0.05,
+        y + deep,
         [e(corners[0]), e(corners[1])],
         HeadCourse::None,
         f64::from(z[1]) + 0.0095,

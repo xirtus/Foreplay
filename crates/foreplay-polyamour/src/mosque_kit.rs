@@ -50,19 +50,29 @@ pub mod glaze {
     pub const SCROLL_LIGHT: f32 = 13.0;
     /// Narrow border of squares and beads.
     pub const BEADS: f32 = 14.0;
+    /// Round panel, `uv` in its radii.
+    pub const ROUND: f32 = 15.0;
+    /// Turquoise bricks in zigzags, for shafts.
+    pub const ZIGZAG: f32 = 16.0;
 }
 
 /// Ornament of [`Stuff::Plaster`].
 pub mod paint {
     pub const WHITE: f32 = 0.0;
-    /// Stencilled scrolls in red and blue on white.
+    /// Dense scrolls in brown and blue.
     pub const STENCIL: f32 = 1.0;
-    /// Inside of a dome, measured like [`super::glaze::DOME`].
+    /// Inside of a small dome, measured like [`super::glaze::DOME`].
     pub const DOME: f32 = 2.0;
     /// Painted border along a line.
     pub const BORDER: f32 = 3.0;
     /// Rim of muqarnas, gilt and blue.
     pub const CELL: f32 = 4.0;
+    /// Great dome of 32 gores, buff with palmettes.
+    pub const GREAT: f32 = 5.0;
+    /// Half dome of 32 gores, lime wash with half a rose.
+    pub const HALF: f32 = 6.0;
+    /// Lime wash with single roses.
+    pub const ROSES: f32 = 7.0;
 }
 
 pub(crate) fn v2(x: f64, y: f64) -> DVec2 {
@@ -786,6 +796,15 @@ impl DomeLine {
         match *self {
             Self::Round { rise, .. } | Self::Bulb { rise, .. } => rise,
         }
+    }
+}
+
+/// Lead, tiles, plaster, glass and the like carry nothing: only stone, brick and timber keep their
+/// mark as bearing.
+pub(crate) fn unload_skins(m: &mut BuildingModel) {
+    use Stuff::*;
+    for p in &mut m.pieces {
+        p.bears &= !matches!(m.shapes[p.shape as usize].stuff, Lead | Plaster | GlazedTile | Gilt | Bronze | WroughtIron | StainedGlass | Glass | Cloth | Paving | Water | Dark);
     }
 }
 

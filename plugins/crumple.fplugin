@@ -2,7 +2,7 @@
   "id": "crumple",
   "name": "Cars, motorcycles and bicycles made of real parts that crumple",
   "category": "physics",
-  "summary": "Close to thirty whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier, open six-seater with fins, four show cars: a glass pyramid, a copper wedge, a white saucer, a silver car with glass doors, six sports and muscle cars, one in bare steel with doors that swing up, and eight everyday cars: a boxy utility with clamshell doors, a round hatchback and its open sister, five square four-doors from 1970 to 1992), each a couple of hundred real parts, five heavy vehicles (touring coach, school bus, tow truck, fire engine, ambulance) with gear that works, and eight two-wheelers (trick bicycle, road racer, town bicycle, motocrosser, sports twin, chopper, forties cruiser, scooter) down to chain links and spokes, with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Doors, hoods, lids, tailgates and canopies open on command. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
+  "summary": "More than thirty whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier, open six-seater with fins, four show cars: a glass pyramid, a copper wedge, a white saucer, a silver car with glass doors, six sports and muscle cars, one in bare steel with doors that swing up, a square sports saloon of the eighties, a long four-door of the seventies, two coupes of 1970 with pickup beds, and eight everyday cars: a boxy utility with clamshell doors, a round hatchback and its open sister, five square four-doors from 1970 to 1992, and a long electric saloon of 2025 with motors, battery floor and pumped air springs), each a couple of hundred real parts, five heavy vehicles (touring coach, school bus, tow truck, fire engine, ambulance) with gear that works, and fifteen two-wheelers (trick bicycle, road racer, town bicycle, tall bicycle, motocrosser, racing prototype, two sports twins, two choppers, forties cruiser, four-cylinder tourer, two scooters, a long road ship with covered wheels) down to chain links and spokes, with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Doors, hoods, lids, tailgates and canopies open on command. Every one of them can be taken apart part by part in a workable order, with the bolts, clips and welds of each part, and put back together. Second, closer drawings of a car stand beside the first (`canvas-v2`, `dimity-v2`, `tweed-v2`, `flannel-v2`). Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
   "status": "experimental",
   "crate": "foreplay-crumple",
   "paths": [
@@ -18,7 +18,9 @@
     "Scene",
     "Pattern",
     "Door",
-    "Wreck"
+    "Wreck",
+    "Strip",
+    "Job"
   ],
   "used_by": [],
   "controls": {
@@ -37,5 +39,5 @@
     "crates/foreplay-crumple/README.md"
   ],
   "repo": "",
-  "notes": "`cycles::CYCLES` say where a rider sits, holds on and puts their feet (`Fit`); nothing drives them yet. Two solvers over the same parts: the slow one (`crash`, `film`) is the reference; `live` wrecks any of the cars in real time and is what `vehicles` drives. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
+  "notes": "`cycles::CYCLES` say where a rider sits, holds on and puts their feet (`Fit`); `vehicles` rides them. Two solvers over the same parts: the slow one (`crash`, `film`) is the reference; `live` wrecks any of the cars in real time and is what `vehicles` drives. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
 }

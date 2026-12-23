@@ -239,7 +239,13 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 p = mix(p, vec3f(0.78, 0.70, 0.64), fossil * 0.3);
                 c = p;
             }
-            o.albedo = c; o.rough = select(0.55, 0.32, s.a > 0.9 && s.a < 0.99);
+            // statuary marble indoors (a = 1): clean, brighter and finer, no weather
+            if (s.a > 0.995) {
+                var q = mix(vec3f(0.84, 0.83, 0.80), vec3f(0.90, 0.89, 0.86), r);
+                q *= 0.96 + 0.06 * fbm3(w * 2.2 + r * 5.0);
+                c = q;
+            }
+            o.albedo = c; o.rough = select(select(0.55, 0.32, s.a > 0.9 && s.a < 0.99), 0.42, s.a > 0.995);
             o.n = bump(w, n0, 12.0, 0.04 * smoothstep(80.0, 10.0, dist));
         }
         case 21u, 24u: {                                       // loose rock and limestone; a = 1 clean
@@ -250,6 +256,12 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             let run = vnoise(vec3f(w.x * 7.0, w.y * 0.6, w.z * 7.0));
             c *= 1.0 - 0.22 * smoothstep(0.6, 0.85, run) * (1.0 - abs(n0.y));
             o.albedo = c; o.rough = 0.88;
+            // Indiana limestone indoors (limestone with a = 1): warm buff, matte, clean
+            if (s.material == 24u && s.a > 0.995) {
+                var q = mix(vec3f(0.86, 0.81, 0.71), vec3f(0.92, 0.87, 0.77), r);
+                q *= 0.94 + 0.10 * fbm3(w * 1.3 + r * 4.0);
+                o.albedo = q; o.rough = 0.8;
+            }
             o.n = bump(w, n0, select(24.0, 5.0, s.material == 21u), select(0.05, 0.40, s.material == 21u));
         }
         case 22u: {                                            // water

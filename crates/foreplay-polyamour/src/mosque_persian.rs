@@ -104,8 +104,12 @@ pub fn shah_mosque(s: &ShahMosqueSpec) -> Result<BuildingModel, String> {
         elevation: 0.0,
         height: b.roof,
     });
+    crate::mosque_kit::unload_skins(&mut b.m);
     Ok(b.m)
 }
+
+/// Honey-coloured alabaster at the foot of the walls.
+const HONEY: f32 = 2.0;
 
 /// Flat field of tiles, `d` proud of the face.
 fn field(m: &mut BuildingModel, f: &Face, line: &[DVec2], tint: f32, d: f64, mid: DVec2) {
@@ -157,10 +161,10 @@ fn gate(m: &mut BuildingModel, f: &Face, g: &Gate) {
         return;
     }
     // marble at the foot
-    let foot = (g.spring * 0.16).min(1.7);
+    let foot = (g.spring * 0.19).min(2.3);
     for sx in [-1.0, 1.0] {
         let x = sx * (g.w + g.span) * 0.25;
-        f.put(m, moved_slab(x, side * 1.01, foot, side * 0.05), Stuff::Marble);
+        with_tint(m, HONEY, |m| f.put(m, moved_slab(x, side * 1.01, foot, side * 0.05), Stuff::Marble));
     }
 }
 fn moved_slab(x: f64, w: f64, h: f64, d: f64) -> PieceMesh {
@@ -206,8 +210,8 @@ fn hollow(m: &mut BuildingModel, f: &Face, span: f64, spring: f64, deep: f64, ti
         with_tint(m, tint, |m| m.once(facing(g, to), stuff));
     };
     let s = (spring / 9.0).clamp(0.30, 1.3);
-    let dado = (spring * 0.16).min(1.7);
-    layer(0.0, dado, Stuff::Marble, 0.0, false, 0.04);
+    let dado = (spring * 0.19).min(2.3);
+    layer(0.0, dado, Stuff::Marble, HONEY, false, 0.04);
     layer(dado, dado + 0.5 * s, TILE, glaze::VINE, true, 0.02);
     let top = spring - 1.9 * s;
     layer(dado + 0.5 * s, top, TILE, if spring > 7.0 { glaze::TWELVE } else { glaze::STARS }, false, 0.0);
@@ -287,10 +291,10 @@ fn minaret(m: &mut BuildingModel, at: DVec3, h: f64, r: f64) {
         });
     };
     let b = r * 0.62;
-    tile(m, r, 0.0, g - ch - 3.0 * b, glaze::BRICKS, false);
+    tile(m, r, 0.0, g - ch - 3.0 * b, glaze::ZIGZAG, false);
     tile(m, r * 1.03, g - ch - 3.0 * b, g - ch - b, glaze::KUFIC, true);
     tile(m, r * 1.05, g - ch - b, g - ch - 0.6 * b, glaze::BEADS, true);
-    tile(m, r, g - ch - 0.6 * b, g - ch + 0.1, glaze::BRICKS, false);
+    tile(m, r, g - ch - 0.6 * b, g - ch + 0.1, glaze::ZIGZAG, false);
     let wide = r * 1.75;
     with_tint(m, glaze::CELL, |m| corbel(m, at + DVec3::Y * (g - ch), &Corbel { r0: r * 1.02, r1: wide, h: ch, tiers: 5, n: 18 }, TILE));
     // floor, posts, rail and a flat roof of wood
@@ -315,7 +319,7 @@ fn minaret(m: &mut BuildingModel, at: DVec3, h: f64, r: f64) {
     Face::floor(at + DVec3::Y * (y + 0.3 * r), DVec3::NEG_Z).put(m, pierced(&plan_ring(DVec3::ZERO, wide * 1.16, 24, 0.0), &[], 0.0, 0.08, DVec2::ZERO), Stuff::Brick);
     // thinner shaft and its cap
     let (r2, top) = (r * 0.62, h * 0.955);
-    tile(m, r2, g, top, glaze::BRICKS, false);
+    tile(m, r2, g, top, glaze::ZIGZAG, false);
     tile(m, r2 * 1.07, top - r2 * 0.9, top, glaze::KUFIC, true);
     let line = DomeLine::Bulb { r: r2 * 1.12, foot: r2 * 1.02, rise: (h - top) * 0.80 };
     with_tint(m, glaze::PLAIN, |m| {
@@ -323,6 +327,11 @@ fn minaret(m: &mut BuildingModel, at: DVec3, h: f64, r: f64) {
         m.stand(id, at + DVec3::Y * top, 0.0);
     });
     finial(m, at + DVec3::Y * (top + line.height() - 0.05), (h - top) * 0.20 + 0.05, 0.0);
+}
+
+/// The mosque in under 60,000 closed pieces, for a building that is going to be hit.
+pub fn shah_mosque_pieces(s: &ShahMosqueSpec) -> Result<BuildingModel, String> {
+    Ok(crate::take_apart::cut(&shah_mosque(s)?, &crate::take_apart::Blocks::coarse()))
 }
 
 impl Build {
@@ -356,7 +365,7 @@ impl Build {
             for sx in [-1.0, 1.0] {
                 let mid = sx * (w + e) * 0.5;
                 let g = f.moved(mid, 0.0, 0.0);
-                self.m.once(pierced_on(&g, &rect(v2(-e * 0.5, 0.0), v2(e * 0.5, 1.9 * k)), -0.05, 0.06), Stuff::Marble);
+                with_tint(&mut self.m, HONEY, |m| m.once(pierced_on(&g, &rect(v2(-e * 0.5, 0.0), v2(e * 0.5, 1.9 * k)), -0.05, 0.06), Stuff::Marble));
                 let n = (e / (2.6 * u)).round().max(1.0);
                 let pw = e / n;
                 for j in 0..n as i32 {
@@ -557,7 +566,7 @@ impl Build {
             let s = f.moved(0.0, 0.0, -deep);
             for sx in [-1.0, 1.0] {
                 let g = Face::wall(f.point(sx * span * 0.5, 0.0, -deep * 0.5), f.along * -sx);
-                self.m.once(pierced_on(&g, &rect(v2(-deep * 0.5, 0.0), v2(deep * 0.5, 2.0 * k)), -0.05, 0.06), Stuff::Marble);
+                with_tint(&mut self.m, HONEY, |m| m.once(pierced_on(&g, &rect(v2(-deep * 0.5, 0.0), v2(deep * 0.5, 2.0 * k)), -0.05, 0.06), Stuff::Marble));
                 for j in 0..3 {
                     let pw = deep / 3.0;
                     let g = g.moved((f64::from(j) - 1.0) * pw, 0.0, 0.0);
@@ -581,7 +590,7 @@ impl Build {
                 turquoise(&mut self.m, &g, &arch_line(2.0 * u, 2.0 * k, 0.0), 0.08 * u);
             }
         } else {
-            hollow(&mut self.m, f, span, spring, deep, 11, 27);
+            hollow(&mut self.m, f, span, spring, deep, 8, 17);
             let floor = Face::floor(f.at, f.out());
             self.m.once(pierced_on(&floor, &rect(v2(-span * 0.5 - 0.1, -deep - 0.1), v2(span * 0.5 + 0.1, 0.05)), -0.3, 0.06), Stuff::Marble);
             door(&mut self.m, &f.moved(0.0, 0.0, -deep + 0.10), 2.6 * u, 4.4 * k);
@@ -591,7 +600,7 @@ impl Build {
         let hw = span * 0.5 + 1.6 * u;
         let top = (crown + 1.6 * k).min(h - 0.8 * k);
         for sx in [-1.0, 1.0] {
-            let g = Face::wall(f.point(sx * hw, 0.0, -deep * 0.5 - 0.6 * u), f.along * sx);
+            let g = Face::wall(f.point(sx * hw, 0.0, -deep * 0.5 - 0.9 * u), f.along * sx);
             let d = deep * 0.5 + 0.7 * u;
             self.m.once(pierced_on(&g, &rect(v2(-d, if way.is_some() { 0.0 } else { y0 }), v2(d, top)), -0.7 * u, 0.0), Stuff::Brick);
         }
@@ -624,15 +633,21 @@ impl Build {
             border(m, &f, &frame_line(w, half, 0.03), 0.10 * u, 0.06, glaze::BEADS, false);
             border(m, &f, &frame_line(w, half, 0.03 + 0.10 * u), 0.36 * u, 0.04, glaze::VINE, false);
             turquoise(m, &f, &arch_line(span + 0.08, spring, 0.0), 0.085 * u);
-            hollow(m, &f, span, spring, 2.3 * u, 5, 9);
+            if y == 0.0 {
+                hollow(m, &f, span, spring, 2.3 * u, 4, 7);
+            }
             let b = f.moved(0.0, 0.0, -2.3 * u + 0.12);
             if y == 0.0 {
                 door(m, &b, 1.25 * u, 2.6 * k);
                 for sx in [-1.0, 1.0] {
-                    f.put(m, moved_slab(sx * (w + span) * 0.25, (w - span) * 0.5, 1.1 * k, 0.0), Stuff::Marble);
+                    with_tint(m, HONEY, |m| f.put(m, moved_slab(sx * (w + span) * 0.25, (w - span) * 0.5, 1.3 * k, 0.0), Stuff::Marble));
                 }
             } else {
-                door(m, &b, 1.1 * u, 2.4 * k);
+                // open niche with a flat tiled back
+                lining(m, &f, &arch_line(span, spring, 0.0), 2.3 * u, glaze::SCROLL_LIGHT);
+                field(m, &b, &HEAD.opening(span + 0.1, spring, 24), glaze::SCROLL, 0.0, v2(0.0, spring));
+                border(m, &b, &[v2(-span * 0.5, spring - 0.3 * k), v2(span * 0.5, spring - 0.3 * k)], 0.5 * k, 0.05, glaze::KUFIC, false);
+                panel(m, &b, v2(-span * 0.30, 0.2), v2(span * 0.30, spring - 0.75 * k), glaze::TWELVE, glaze::VINE, 0.22 * u);
                 let id = m.shape(lattice(span, rail * 1.5, 0.22 * u, 0.06, 0.07), Stuff::Timber);
                 f.moved(0.0, 0.0, -0.2).set(m, id);
             }
@@ -652,6 +667,27 @@ impl Build {
         for sx in [1.0, -1.0] {
             self.iwan(&Face::wall(v3(sx * cx, 0.0, mid), v3(-sx, 0.0, 0.0)), 19.0 * u, 23.0 * k, 12.6 * u, 11.0 * k, 8.5 * u, None);
         }
+        // wooden pavilion for the call to prayer on the western iwan
+        let c = v3(cx + 4.2 * u, 0.0, mid);
+        let (y, e, tall) = (22.6 * k, 2.1 * u, 2.9 * k);
+        self.m.block(c + v3(-e, y - 3.6 * k, -e), c + v3(e, y, e), 0.03, Stuff::Brick);
+        for i in 0..8 {
+            let p = c + around(TAU * (f64::from(i) + 0.5) / 8.0) * e * 0.98 + DVec3::Y * y;
+            self.m.once(tube(&[p, p + DVec3::Y * tall], 0.09 * u, 8), Stuff::Timber);
+        }
+        let step = TAU / 8.0;
+        let rail = self.m.shape(lattice(2.0 * e * 0.9 * (step * 0.5).tan(), 0.9 * k, 0.2 * u, 0.05, 0.05), Stuff::Timber);
+        for i in 0..8 {
+            let o = around(step * f64::from(i));
+            Face::wall(c + o * e * 0.90 + DVec3::Y * y, o).set(&mut self.m, rail);
+        }
+        let hat = [v2(0.0, 0.0), v2(1.42 * e, -0.10 * k), v2(1.42 * e, 0.10 * k), v2(0.62 * e, 1.05 * k), v2(0.10 * e, 2.5 * k), v2(0.0, 2.55 * k)];
+        with_tint(&mut self.m, glaze::PLAIN, |m| {
+            let id = turned_shape(m, &hat, 8, TILE);
+            m.stand(id, c + DVec3::Y * (y + tall), 0.0);
+        });
+        finial(&mut self.m, c + DVec3::Y * (y + tall + 2.45 * k), 1.0 * k, 0.0);
+
         let h = self.roof;
         // ranges between them: middle, looking direction, width
         let mut runs = Vec::new();
@@ -863,7 +899,7 @@ impl Build {
                 m.stand(id, c, 0.0);
             });
         };
-        put(ring_band(r, [y - 0.2, y + high * 0.45], false, false, full), glaze::BRICKS);
+        put(ring_band(r, [y - 0.2, y + high * 0.45], false, false, full), glaze::ZIGZAG);
         put(ring_band(r * 1.01, [y + high * 0.45, y + high * 0.80], false, true, full), glaze::KUFIC);
         put(ring_band(r * 1.02, [y + high * 0.80, y + high], false, true, full), glaze::VINE);
         let line = DomeLine::Bulb { r: r * 1.03, foot: r, rise: r * 1.28 };
@@ -885,7 +921,7 @@ impl Build {
         let (w, span, deep) = (20.5 * u, 12.6 * u, 7.4 * u);
         let spring = h - HEAD.rise(span) - 4.6 * k;
         gate(&mut self.m, &f, &Gate { w, h, span, spring, thick: 1.4 * u, field: glaze::SCROLL });
-        hollow(&mut self.m, &f, span, spring, deep, 15, 33);
+        hollow(&mut self.m, &f, span, spring, deep, 9, 21);
         door(&mut self.m, &f.moved(0.0, 0.0, -deep + 0.1), 3.6 * u, 6.0 * k);
         // vases of carved marble at the feet of the ropes
         let p = [(0.0, 0.0), (0.55, 0.0), (0.58, 0.25), (0.30, 0.45), (0.62, 0.95), (0.66, 1.25), (0.40, 1.6), (0.30, 1.72), (0.0, 1.73)].map(|(x, y)| v2(x * u, y * k));

@@ -11,7 +11,7 @@
 //!
 //! Coordinates are `(x, y, up)` like the rest of the building code; [`PieceSet::y_up`] turns the
 //! result over for a Y-up renderer. A piece mesh lies in its own XY plane with +Z out of the
-//! wall or roof and is open at the back, where nothing can see it.
+//! wall or roof and is a closed solid, so that it has a weight and can fall.
 
 use crate::building_mesh::triangulate_region;
 use crate::building_openings::WallFrame;
@@ -466,6 +466,8 @@ struct Wear {
     rough: f64,
     chips: u32,
     chip_size: f64,
+    /// How far the middle of the face may stand out or lie back, as clay slumps in its mould.
+    dish: f64,
 }
 
 impl PieceMesh {
@@ -562,6 +564,7 @@ fn slab(poly: &[DVec2], thick: f64, w: &Wear, seed: u64, level: u32) -> PieceMes
             m.quad(rows[1][i], rows[1][j], rows[2][j], rows[2][i]);
         }
         if is_convex(poly) {
+            let dish = (r.s() * w.dish).min(bevel * 0.5);
             // an even ring inside the worn one keeps the face flat and free of folds
             let deep = drop.iter().fold(0.0f64, |a, b| a.max(*b));
             let deep = (2.2 * deep + w.rough + 2.0 * bevel).min(room * 0.6);
@@ -574,13 +577,17 @@ fn slab(poly: &[DVec2], thick: f64, w: &Wear, seed: u64, level: u32) -> PieceMes
                             let inn = (b - a).normalize_or_zero().perp();
                             q += inn * (deep - (q - a).dot(inn)).max(0.0);
                         }
-                        m.vert(q.extend(thick), DVec3::Z, 0.0)
+                        // clay is never quite flat: every corner sits and leans its own way
+                        let lift = dish * 0.4 + r.s() * w.dish * 0.35;
+                        let lean = pts[i].1 * (dish * 0.6 / deep.max(0.004));
+                        m.vert(q.extend(thick + lift), lean.extend(1.0), 0.0)
                     })
                     .collect()
             } else {
                 rows[2].clone()
             };
-            let c = m.vert(mid.extend(thick), DVec3::Z, 0.0);
+            let rise = if level == 0 { dish } else { 0.0 };
+            let c = m.vert(mid.extend(thick + rise), DVec3::Z, 0.0);
             for i in 0..k {
                 let j = (i + 1) % k;
                 if level == 0 {
@@ -629,6 +636,21 @@ fn slab(poly: &[DVec2], thick: f64, w: &Wear, seed: u64, level: u32) -> PieceMes
             for t in triangulate_region(&[poly.to_vec()]) {
                 m.indices.extend(t.map(|i| top[i as usize]));
             }
+        }
+    }
+    // the back, turned the other way round
+    let under: Vec<DVec2> = pts.iter().map(|p| p.0).collect();
+    let back: Vec<u32> = under
+        .iter()
+        .map(|p| m.vert(p.extend(0.0), -DVec3::Z, 0.0))
+        .collect();
+    if level > 0 && is_convex(&under) {
+        for i in 1..k - 1 {
+            m.indices.extend([back[0], back[i + 1], back[i]]);
+        }
+    } else {
+        for t in triangulate_region(&[under]) {
+            m.indices.extend([t[0], t[2], t[1]].map(|i| back[i as usize]));
         }
     }
     m
@@ -682,6 +704,10 @@ fn cap_shape(wing: f64, drop: f64, thick: f64, length: f64, tag: PieceTag) -> Pi
                 .rev()
                 .map(|(q, n)| (DVec2::new(-q.x, q.y), DVec2::new(-n.x, n.y))),
         );
+        // the underside, back over the ridge
+        p.push((-DVec2::X * c * wing - DVec2::Y * s * wing, DVec2::new(s, -c)));
+        p.push((DVec2::ZERO, -DVec2::Y));
+        p.push((dir * wing, -nor));
         p
     };
     let mesh = |steps: usize| {
@@ -704,18 +730,17 @@ fn cap_shape(wing: f64, drop: f64, thick: f64, length: f64, tag: PieceTag) -> Pi
                 m.quad(w[0][i], w[1][i], w[1][i + 1], w[0][i + 1]);
             }
         }
-        // close the lower end
-        let c = m.vert(
-            DVec3::new(0.0, 0.0, -wing * drop.sin() * 0.5),
-            -DVec3::Y,
-            0.2,
-        );
-        let end: Vec<u32> = p
-            .iter()
-            .map(|(q, _)| m.vert(DVec3::new(q.x * 0.96, 0.0, q.y * 0.96), -DVec3::Y, 0.8))
-            .collect();
-        for i in 0..end.len() - 1 {
-            m.indices.extend([end[i], end[i + 1], c]);
+        // close both ends
+        let ring: Vec<DVec2> = p[..p.len() - 1].iter().map(|q| q.0).collect();
+        for (y, k, face) in [(0.0, 0.96, -DVec3::Y), (length, 1.0, DVec3::Y)] {
+            let end: Vec<u32> = ring
+                .iter()
+                .map(|q| m.vert(DVec3::new(q.x * k, y, q.y * k), face, 0.6))
+                .collect();
+            for t in triangulate_region(std::slice::from_ref(&ring)) {
+                let t = t.map(|i| end[i as usize]);
+                m.indices.extend(if y > 0.0 { [t[0], t[2], t[1]] } else { t });
+            }
         }
         m
     };
@@ -942,6 +967,7 @@ pub fn cover_roof(
                 rough: 0.005,
                 chips: 2,
                 chip_size: 0.016,
+                dish: 0.0,
             },
         ),
         RoofCoverKind::PlainTile => (
@@ -952,6 +978,7 @@ pub fn cover_roof(
                 rough: 0.0015,
                 chips: 1,
                 chip_size: 0.009,
+                dish: 0.0,
             },
         ),
         RoofCoverKind::AsphaltShingle => (
@@ -962,6 +989,7 @@ pub fn cover_roof(
                 rough: 0.0015,
                 chips: 0,
                 chip_size: 0.0,
+                dish: 0.0,
             },
         ),
     };
@@ -1416,12 +1444,15 @@ pub fn lay_wall(
             joint,
             ..
         } => {
+            // beyond ordinary work the bricks themselves are hand-moulded: rounder and less true
+            let soft = (wob - 1.0).clamp(0.0, 3.0);
             wear = Wear {
-                bevel: (height * 0.05).min(0.006),
+                bevel: (height * 0.05).min(0.006) * (1.0 + 0.32 * soft),
                 segment: height * 0.36,
-                rough: height * 0.026,
+                rough: height * 0.026 * (1.0 + 0.45 * soft),
                 chips: 2,
-                chip_size: height * 0.2,
+                chip_size: height * 0.2 * (1.0 + 0.25 * soft),
+                dish: 0.0009 * soft,
             };
             let half = (length - joint) * 0.5;
             for (len, n) in [
@@ -1479,6 +1510,7 @@ pub fn lay_wall(
                 rough: 0.001,
                 chips: 0,
                 chip_size: 0.0,
+                dish: 0.0,
             };
             let ids = (0..6)
                 .map(|_| {

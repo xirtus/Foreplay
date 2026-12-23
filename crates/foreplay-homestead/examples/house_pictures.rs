@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Pictures of a house: `house_pictures OUT_DIR VIEW[,VIEW...] [--form ranch] [--seed N]
-//! [--size WxH] [--spp N] [--street] [--smash SECONDS] [--age 0..1]`. Views: street, corner, bed, back, cut, plan, and rooms by name such as
-//! `living`, `kitchen`, `hall`, `dining`, `bedroom`, `bathroom`, `office`, `landing`.
+//! [--size WxH] [--spp N] [--street] [--smash SECONDS] [--age 0..1]`. Views: street, corner, tower,
+//! veranda, bed, back, cut, plan, `row`, `side`, `bricks` and `shopfront` for shops, and rooms by name such as
+//! `living`, `kitchen`, `hall`, `dining`, `bedroom`, `bathroom`, `office`, `landing`, `shop`.
 
 use bevy_math::{Vec3, Vec4};
 use foreplay_homestead::breakable::breakable;
@@ -52,6 +53,8 @@ struct View {
     windows: Vec<[Vec3; 3]>,
     /// Indoors: the part of the house that can be seen or throws light here.
     near: Option<(Vec3, Vec3)>,
+    /// The stair well shows other floors.
+    stairs: bool,
     /// Space of a door that stands open, daylight comes through.
     ajar: Option<(Vec3, Vec3)>,
     /// Other places to stand, if this one looks into a door or a cupboard.
@@ -82,15 +85,27 @@ fn smash(b: &Building, seconds: f32, grass: f32, age: f32) -> HouseMesh {
     let (lo, hi, top) = b.extent();
     // every swing goes in through the front and out through the side, the next one higher
     let swing = 0.9;
-    let blows = [0.20f32, 0.42, 0.66].map(|k| top as f32 * k);
+    let old = b.era == Era::Victorian;
+    let blows = if old {
+        [0.30f32, 0.52, 0.74]
+    } else {
+        [0.20, 0.42, 0.66]
+    }
+    .map(|k| top as f32 * k);
     let limb = |t: f32| {
         let k = ((t / swing) as usize).min(blows.len() - 1);
         let u = (t / swing - k as f32).min(1.0) * 2.0 - 1.0;
-        let at = Vec3::new(
-            hi[0] as f32 - 1.6 + 5.0 * u,
-            lo[1] as f32 + 1.2 + 4.2 * u,
-            blows[k] + 1.6 * u * u,
-        );
+        let z = blows[k] + 1.6 * u * u;
+        let at = if old {
+            // through the corner tower
+            Vec3::new(0.5 - 5.0 * u, 0.5 + 4.2 * u, z)
+        } else {
+            Vec3::new(
+                hi[0] as f32 - 1.6 + 5.0 * u,
+                lo[1] as f32 + 1.2 + 4.2 * u,
+                z,
+            )
+        };
         (at, at + Vec3::Z * 0.02)
     };
     let (a, z) = limb(0.0);
@@ -122,10 +137,11 @@ fn main() {
     };
     let dir = args.first().expect("first the folder to write to").clone();
     let views = args.get(1).expect("then the views").clone();
-    let form = if get("--form", "colonial") == "ranch" {
-        HouseForm::Ranch
-    } else {
-        HouseForm::Colonial
+    let form = match get("--form", "colonial").as_str() {
+        "ranch" => HouseForm::Ranch,
+        "victorian" => HouseForm::Victorian,
+        "shop" => HouseForm::Shop,
+        _ => HouseForm::Colonial,
     };
     let mut brief = HouseBrief {
         seed: get("--seed", "1").parse().unwrap(),
@@ -212,8 +228,154 @@ fn studio(m: &mut HouseMesh, y: f32) {
     );
 }
 
+/// More shops wall to wall on both sides, each with its own width, height, brick and trade.
+fn row(b: &Building, m: &mut HouseMesh) {
+    let (lo, hi, _) = b.extent();
+    party_walls(b, m, [true; 2], false);
+    // over the outer faces of two party walls
+    let gap = 0.325;
+    let mut ends = [lo[0], hi[0]];
+    for k in 1..=4u64 {
+        let right = k % 2 == 1;
+        let n = house(&HouseBrief {
+            seed: b.seed + k,
+            width: [7.4, 8.6, 7.0, 9.1][(b.seed + k) as usize % 4],
+            mirror: k % 3 == 0,
+            ..HouseBrief::new(HouseForm::Shop)
+        });
+        let (a, z, _) = n.extent();
+        let mut o = dress(
+            &n,
+            &DressOptions {
+                structure: false,
+                yard: false,
+                plants: false,
+                ..DressOptions::default()
+            },
+        );
+        let w = z[0] - a[0];
+        let x = if right {
+            ends[1] += gap + w;
+            ends[1] - w - a[0]
+        } else {
+            ends[0] -= gap + w;
+            ends[0] - a[0]
+        };
+        // the shops at both ends show their side walls
+        party_walls(&n, &mut o, [k != 4, k != 3], true);
+        // no two builders kept quite the same line along the street
+        let by = Vec3::new(x as f32, [0.0, 0.05, -0.04, 0.09, 0.02][k as usize], 0.0);
+        for p in &mut o.positions {
+            *p += by;
+        }
+        for q in &mut o.murals {
+            q.origin += by;
+        }
+        for s in &mut o.stains {
+            s.a += by;
+            s.b += by;
+        }
+        m.append(&o);
+    }
+}
+
+/// Leaves out the bricks that the next shop hides on its `sides`, and with `front` also the back
+/// rooms, which nobody sees from the street.
+fn party_walls(b: &Building, m: &mut HouseMesh, sides: [bool; 2], front: bool) {
+    let (lo, hi, top) = b.extent();
+    let mut range = vec![(Vec3::MAX, Vec3::MIN); m.pieces.len()];
+    for (t, &p) in m.triangles.iter().zip(&m.piece_of) {
+        for &i in t {
+            let r = &mut range[p as usize];
+            *r = (
+                r.0.min(m.positions[i as usize]),
+                r.1.max(m.positions[i as usize]),
+            );
+        }
+    }
+    let hidden = |p: u32| {
+        let (a, z) = range[p as usize];
+        let brick = m.pieces[p as usize].look == Look::Brick;
+        let beside = sides[0] && z.x < lo[0] as f32 - 0.04 || sides[1] && a.x > hi[0] as f32 + 0.04;
+        let deep = if a.z > 3.3 { 4.5 } else { 10.0 };
+        a.y > lo[1] as f32 + 0.35
+            && z.z < top as f32 - 0.55
+            && (brick && (beside || a.y > hi[1] as f32)
+                || front && !brick && a.y > lo[1] as f32 + deep)
+    };
+    let keep: Vec<bool> = m.piece_of.iter().map(|&p| !hidden(p)).collect();
+    let mut k = keep.iter();
+    m.triangles.retain(|_| *k.next().expect("one each"));
+    let mut k = keep.iter();
+    m.piece_of.retain(|_| *k.next().expect("one each"));
+    // bricks down the side are far away: plain blocks do
+    let side = |p: u32| {
+        front
+            && m.pieces[p as usize].look == Look::Brick
+            && range[p as usize].0.y > lo[1] as f32 + 0.35
+    };
+    let plain: std::collections::BTreeSet<u32> =
+        m.piece_of.iter().copied().filter(|&p| side(p)).collect();
+    let keep: Vec<bool> = m.piece_of.iter().map(|p| !plain.contains(p)).collect();
+    let mut k = keep.iter();
+    m.triangles.retain(|_| *k.next().expect("one each"));
+    let mut k = keep.iter();
+    m.piece_of.retain(|_| *k.next().expect("one each"));
+    for p in plain {
+        let (a, z) = range[p as usize];
+        for axis in 0..3 {
+            for up in [false, true] {
+                let mut n = Vec3::ZERO;
+                n[axis] = if up { 1.0 } else { -1.0 };
+                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                let first = m.positions.len() as u32;
+                for (i, j) in [(0, 0), (1, 0), (1, 1), (0, 1)] {
+                    let mut c = if up { z } else { a };
+                    c[u] = [a[u], z[u]][i];
+                    c[v] = [a[v], z[v]][j];
+                    m.positions.push(c);
+                    m.normals.push(n);
+                    m.local.push(c - (a + z) / 2.0);
+                }
+                let t = if up {
+                    [[0, 1, 2], [0, 2, 3]]
+                } else {
+                    [[0, 2, 1], [0, 3, 2]]
+                };
+                m.triangles.extend(t.map(|t| t.map(|i| first + i)));
+                m.piece_of.extend([p; 2]);
+            }
+        }
+    }
+    // and the corners that nothing uses any more
+    let mut to = vec![u32::MAX; m.positions.len()];
+    let mut n = 0;
+    for i in m.triangles.iter_mut().flatten() {
+        let t = &mut to[*i as usize];
+        if *t == u32::MAX {
+            *t = n;
+            n += 1;
+        }
+        *i = *t;
+    }
+    let mut positions = vec![Vec3::ZERO; n as usize];
+    let mut normals = positions.clone();
+    let mut local = positions.clone();
+    for (i, &t) in to.iter().enumerate().filter(|(_, t)| **t != u32::MAX) {
+        positions[t as usize] = m.positions[i];
+        normals[t as usize] = m.normals[i];
+        local[t as usize] = m.local[i];
+    }
+    m.local = local;
+    m.positions = positions;
+    m.normals = normals;
+}
+
 /// Houses on both sides, drawn from the outside only.
 fn neighbours(b: &Building, m: &mut HouseMesh) {
+    if b.usage == Usage::Shop {
+        return row(b, m);
+    }
     let (lo, hi, _) = b.extent();
     for (side, seed, form) in [
         (-1.0f32, 3, HouseForm::Colonial),
@@ -276,6 +438,7 @@ fn view(b: &Building, name: &str) -> View {
         windows: vec![],
         near: None,
         ajar: None,
+        stairs: false,
         others: vec![],
     };
     match name {
@@ -285,10 +448,49 @@ fn view(b: &Building, name: &str) -> View {
             48.0,
             vec![],
         ),
+        "row" => open(
+            // from the other side of the road
+            Vec3::new(c.x - 9.5, lo[1] - 15.5, 1.75),
+            Vec3::new(c.x + 0.6, lo[1], 4.3),
+            62.0,
+            vec![],
+        ),
+        // one piece of wall, near enough to count the bricks
+        "bricks" => open(
+            Vec3::new(c.x - 2.3, lo[1] - 2.4, 5.2),
+            Vec3::new(c.x - 0.2, lo[1], 6.0),
+            52.0,
+            vec![],
+        ),
+        "side" => open(
+            Vec3::new(lo[0] - 10.5, lo[1] - 10.0, 1.75),
+            Vec3::new(lo[0] + 0.6, lo[1] + 2.2, 4.0),
+            60.0,
+            vec![],
+        ),
+        "shopfront" => open(
+            Vec3::new(c.x - 2.6, lo[1] - 6.2, 1.65),
+            Vec3::new(c.x + 0.7, lo[1], 2.35),
+            62.0,
+            vec![],
+        ),
         "corner" => open(
             Vec3::new(hi[0] + 7.5, lo[1] - 11.0, 2.4),
             Vec3::new(c.x + 1.0, lo[1] + 1.5, top * 0.55),
             52.0,
+            vec![],
+        ),
+        "tower" => open(
+            // from the pavement, on the side of the corner tower
+            Vec3::new(lo[0] - 5.2, lo[1] - 11.5, 1.75),
+            Vec3::new(c.x - 1.2, lo[1] + 1.0, top * 0.62),
+            62.0,
+            vec![],
+        ),
+        "veranda" => open(
+            Vec3::new(lo[0] + 0.8, lo[1] - 5.6, 1.7),
+            Vec3::new(lo[0] + 4.6, lo[1] + 2.0, 2.15),
+            58.0,
             vec![],
         ),
         "bed" => open(
@@ -296,6 +498,13 @@ fn view(b: &Building, name: &str) -> View {
             Vec3::new(hi[0] - 0.2, lo[1] - 3.3, 1.05),
             Vec3::new(hi[0] - 2.3, lo[1] - 0.7, 0.15),
             54.0,
+            vec![],
+        ),
+        // the shop's street lamp stands where the house's picture is taken from
+        "hit" if b.usage == Usage::Shop => open(
+            Vec3::new(hi[0] - 0.2, lo[1] - 9.4, 2.0),
+            Vec3::new(hi[0] - 3.6, lo[1] + 0.5, top * 0.47),
+            62.0,
             vec![],
         ),
         "hit" => open(
@@ -368,9 +577,16 @@ fn view(b: &Building, name: &str) -> View {
                 "office" => (0, RoomKind::Office),
                 "garage" => (0, RoomKind::Garage),
                 "landing" => (1, RoomKind::Hall),
-                "bathroom" => (b.storeys.len() - 1, RoomKind::Bathroom),
-                "bedroom" => (b.storeys.len() - 1, RoomKind::Bedroom),
+                "shop" => (0, RoomKind::SalesFloor),
+                "bathroom" => (usize::from(b.storeys.len() > 1), RoomKind::Bathroom),
+                "bedroom" => (usize::from(b.storeys.len() > 1), RoomKind::Bedroom),
                 _ => panic!("no view called {name}"),
+            };
+            // above a shop the parlor is upstairs
+            let storey = if b.storeys[storey].rooms.iter().any(|r| r.kind == kind) {
+                storey
+            } else {
+                1
             };
             let st = &b.storeys[storey];
             let r = st
@@ -417,6 +633,7 @@ fn view(b: &Building, name: &str) -> View {
             }
             let mut openings = windows(b, storey);
             // the hall is seen from its front door, left open behind the camera
+            let stairs = matches!(name, "hall" | "landing");
             let ajar = (name == "hall").then(|| front_door(b)).flatten();
             if let Some((a, b)) = ajar {
                 let (c, h) = ((a + b) / 2.0, (b - a) / 2.0);
@@ -445,6 +662,7 @@ fn view(b: &Building, name: &str) -> View {
                 },
                 windows: openings,
                 ajar,
+                stairs,
                 near: Some((
                     Vec3::new(l[0] as f32 - 0.3, l[1] as f32 - 0.3, z),
                     Vec3::new(h[0] as f32 + 0.3, h[1] as f32 + 0.3, z + st.height as f32),
@@ -540,7 +758,8 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
             .is_some_and(|(a, b)| p.cmpge(a).all() && p.cmple(b).all());
         !hidden
             && !open
-            && (p.z > lo.z - 0.4 && p.z < hi.z + 0.2
+            && (v.stairs
+                || p.z > lo.z - 0.4 && p.z < hi.z + 0.2
                 || p.x < lo.x - 14.0
                 || p.y > hi.y + 2.0
                 || p.y < lo.y - 12.0
@@ -757,11 +976,12 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
             );
             let u = ((x as f32 + jx) / w as f32 * 2.0 - 1.0) * tan * w as f32 / h as f32;
             let t = (1.0 - (y as f32 + jy) / h as f32 * 2.0) * tan;
-            let d = (f + right * u + up * t).normalize();
+            let mut d = (f + right * u + up * t).normalize();
             let mut from = eye;
+            let mut gone = 0.0;
             let mut far = 1000.0;
             let (mut albedo, mut normal, mut through) = (Vec3::ONE, -d, 1.0);
-            for _ in 0..4 {
+            for _ in 0..6 {
                 let Some(hit) = bvh.ray_closest(from, d, 1e-3, 1e4) else {
                     let seen = clouds(d, to_sun);
                     g.sky += (seen - plain_sky(d)) / 6.0;
@@ -772,18 +992,27 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
                 };
                 let l = m.pieces[m.piece_of[kept[hit.triangle as usize] as usize] as usize].look;
                 if l == Look::Glass {
+                    gone += hit.position.distance(from);
                     from = hit.position + d * 1e-3;
                     through *= 0.9;
                     continue;
                 }
-                far = hit.position.distance(eye);
+                gone += hit.position.distance(from);
+                far = gone;
+                if l == Look::Mirror {
+                    // what the mirror shows is sharp too
+                    d -= hit.shading_normal * (2.0 * d.dot(hit.shading_normal));
+                    from = hit.position + d * 1e-3;
+                    through *= 0.95;
+                    continue;
+                }
                 let n = if hit.shading_normal.dot(d) > 0.0 {
                     -hit.shading_normal
                 } else {
                     hit.shading_normal
                 };
                 normal = n;
-                if !matches!(l, Look::Glow | Look::Mirror) {
+                if l != Look::Glow {
                     let s = look(hit.triangle as usize, hit.barycentric, hit.position, n);
                     albedo = s.0;
                     normal = s.2;
@@ -915,7 +1144,14 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
     } else {
         lum[lum.len() * 45 / 100]
     };
-    let gain = (if v.inside { 0.24 } else { 0.20 }) / mid.max(1e-4);
+    // a room with dark walls should look like one
+    let mut dark: Vec<f32> = guides
+        .iter()
+        .map(|g| g.albedo.element_sum() / 3.0)
+        .collect();
+    dark.sort_by(f32::total_cmp);
+    let dim = (dark[dark.len() / 2] / 0.45).clamp(0.15, 1.0).sqrt();
+    let gain = (if v.inside { 0.24 * dim } else { 0.20 }) / mid.max(1e-4);
     let film = |x: f32| ((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)).clamp(0.0, 1.0);
     let srgb = |x: f32| {
         if x < 0.003_130_8 {

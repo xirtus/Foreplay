@@ -5,11 +5,12 @@
 //! can snap in the middle and drywall can crack across a board. [`Detail`] sets how fine.
 
 use crate::assembly::{
-    DRYWALL, FLAT_ROOF, FloorAssembly, LayerRole, Material, PITCHED_ROOF, RAFTER_SPACING,
+    DRYWALL, FLAT_ROOF, FloorAssembly, Layer, LayerRole, Material, PITCHED_ROOF, RAFTER_SPACING,
 };
 use crate::items::item_parts;
 use crate::model::*;
 use crate::parts::{BARE, Board, Frame, Owner, Part, PartKind, Shape};
+use crate::pitched;
 use bevy_math::{Quat, Vec3};
 
 /// Segment sizes in metres.
@@ -90,8 +91,11 @@ fn segments(lo: f64, hi: f64, board: f64, seg: f64, at: &[f64]) -> Vec<Seg> {
         let mut cuts: Vec<f64> = (0..=n).map(|k| ba + (bb - ba) * k as f64 / n as f64).collect();
         for &c in at {
             if c > ba + 1e-4 && c < bb - 1e-4 {
+                if cuts.iter().any(|o| (o - c).abs() < 1e-6) {
+                    continue;
+                }
                 // move a nearby regular cut instead of leaving a sliver
-                let near = (1..cuts.len().saturating_sub(1))
+                let near = (1..n)
                     .find(|&k| (cuts[k] - c).abs() < seg * 0.3 && !at.iter().any(|&o| (o - cuts[k]).abs() < 1e-6));
                 match near {
                     Some(k) => cuts[k] = c,
@@ -164,6 +168,7 @@ impl Builder {
             center: ax.at(c),
             rotation: ax.rotation,
             half,
+            fill: 0.0,
             board: Board { size: size(blo, bhi), offset: size(bc, c), seed },
             paint: k.paint,
             owner,
@@ -223,6 +228,57 @@ impl Builder {
         }
     }
 
+    /// A flat layer inside `outline`: whole sheets, and along slanted walls strips that follow
+    /// them.
+    #[allow(clippy::too_many_arguments)]
+    fn flat(&mut self, k: Kind, outline: &[P2], grow: f64, z: [f64; 2], board: [f64; 2], seg: f64, holes: &[(P2, P2)], own: Owner) {
+        let ax = Axes::world();
+        let (lo, hi) = bounds(outline);
+        let (a, b) = ([lo[0] - grow, lo[1] - grow, z[0]], [hi[0] + grow, hi[1] + grow, z[1]]);
+        if outline.len() == 4 && slanted(outline).is_none() {
+            self.sheets(&ax, k, true, a, b, board, seg, holes, &|_| Some((own, k.paint)));
+            return;
+        }
+        let near = |p: P2| {
+            let edge = (0..outline.len()).map(|i| off_edge(outline[i], outline[(i + 1) % outline.len()], p)).fold(f64::MAX, f64::min);
+            if inside(outline, p) { edge > -grow - 1e-6 } else { edge < grow + 1e-6 }
+        };
+        let cu: Vec<f64> = holes.iter().flat_map(|h| [h.0[0], h.1[0]]).chain(outline.iter().map(|p| p[0])).collect();
+        let cw: Vec<f64> = holes.iter().flat_map(|h| [h.0[1], h.1[1]]).chain(outline.iter().map(|p| p[1])).collect();
+        for su in segments(a[0], b[0], board[0], seg, &cu) {
+            for sw in segments(a[1], b[1], board[1], seg, &cw) {
+                let c = [(su.a + su.b) / 2.0, (sw.a + sw.b) / 2.0];
+                if holes.iter().any(|h| c[0] > h.0[0] && c[0] < h.1[0] && c[1] > h.0[1] && c[1] < h.1[1]) {
+                    continue;
+                }
+                let corners = [[su.a, sw.a], [su.b, sw.a], [su.b, sw.b], [su.a, sw.b]];
+                let seed = self.new_board();
+                if corners.iter().all(|&p| near(p)) {
+                    self.piece(&ax, k, [su.a, sw.a, z[0]], [su.b, sw.b, z[1]], [su.ba, sw.ba, z[0]], [su.bb, sw.bb, z[1]], seed, own);
+                    continue;
+                }
+                let n = ((sw.b - sw.a) / 0.10).ceil().max(1.0) as usize;
+                for i in 0..n {
+                    let (y0, y1) = (sw.a + (sw.b - sw.a) * i as f64 / n as f64, sw.a + (sw.b - sw.a) * (i + 1) as f64 / n as f64);
+                    // the stretches of this strip that lie inside at both its edges
+                    let m = 24;
+                    let mut from = None;
+                    for j in 0..=m + 1 {
+                        let x = su.a + (su.b - su.a) * f64::from(j.min(m)) / f64::from(m);
+                        if j <= m && near([x, y0]) && near([x, y1]) {
+                            from.get_or_insert(x);
+                            continue;
+                        }
+                        let to = if j > m { su.b } else { x - (su.b - su.a) / f64::from(m) };
+                        if let Some(from) = from.take().filter(|f| to - f > 0.02) {
+                            self.piece(&ax, k, [from, y0, z[0]], [to, y1, z[1]], [su.ba, sw.ba, z[0]], [su.bb, sw.bb, z[1]], seed, own);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn storey(&mut self, b: &Building, s: usize, floor: &FloorAssembly) {
         let st = &b.storeys[s];
         let own = Owner { storey: s as u16, ..Default::default() };
@@ -239,6 +295,9 @@ impl Builder {
         }
         if b.construction != Construction::TimberFrame {
             self.skeleton(b, s, floor);
+        }
+        if b.construction == Construction::TimberFrame {
+            self.lintels(b, s, floor);
         }
         for stair in &st.stairs {
             self.stairs(b, st, stair, own);
@@ -290,6 +349,11 @@ impl Builder {
             let (lo, hi) = r.bounds();
             let inset = 0.075;
             let owner = Owner { room: r.id, ..own };
+            if slanted(&r.outline).is_some() {
+                let k = kind(PartKind::FloorFinish, m);
+                self.flat(k, &r.outline, -inset, [z - FINISH, z - FINISH + t], [100.0, 100.0], self.detail.sheet * 1.5, &holes, owner);
+                continue;
+            }
             self.sheets(
                 &ax,
                 kind(PartKind::FloorFinish, m),
@@ -312,6 +376,11 @@ impl Builder {
             let grow = |p: P2| inside(outline, [p[0].clamp(lo[0] + 1e-3, hi[0] - 1e-3), p[1].clamp(lo[1] + 1e-3, hi[1] - 1e-3)]);
             let k = kind(if timber { PartKind::Deck } else { PartKind::Slab }, f.deck);
             let seg = if timber { self.detail.sheet } else { self.detail.heavy };
+            if timber && outline.len() > 4 {
+                self.flat(k, outline, e, [deck_bottom, deck_top], [2.44, 1.22], seg, &holes, own);
+                self.joists(b, s, outline, deck_bottom, f, &holes);
+                continue;
+            }
             self.sheets(
                 &ax,
                 k,
@@ -351,6 +420,14 @@ impl Builder {
         let ax = Axes::world();
         let under = if s == 0 { &b.storeys[0].walls } else { &b.storeys[s - 1].walls };
         let half = f.joist_width / 2.0;
+        if between_party_walls(b) {
+            self.party_joists(outline, bottom, top, holes, own);
+            return;
+        }
+        if outline.len() > 4 {
+            self.odd_joists(under, outline, bottom, top, f, holes, own);
+            return;
+        }
         // rim along the walls that run in X
         for y in [lo[1] - 0.07 + half, hi[1] + 0.07 - half] {
             self.stick(&ax, kind(PartKind::Joist, f.joist), 0, [lo[0] - 0.07, y - half, bottom], [hi[0] + 0.07, y + half, top], own);
@@ -406,6 +483,182 @@ impl Builder {
             }
         }
         // batts between ground floor joists would be hidden: only upper floors get none
+    }
+
+    /// Joists under an outline with wings, bays or a tower: a rim along every side, joists from
+    /// rim to rim that rest on the walls between.
+    #[allow(clippy::too_many_arguments)]
+    fn odd_joists(&mut self, under: &[Wall], outline: &[P2], bottom: f64, top: f64, f: &FloorAssembly, holes: &[(P2, P2)], own: Owner) {
+        let (half, n) = (f.joist_width / 2.0, outline.len());
+        for i in 0..n {
+            let (a, b) = (outline[i], outline[(i + 1) % n]);
+            let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let yaw = (b[1] - a[1]).atan2(b[0] - a[0]);
+            let ax = Axes { origin: [a[0], a[1], 0.0], rotation: Quat::from_rotation_z(yaw as f32) };
+            self.stick(&ax, kind(PartKind::Joist, f.joist), 0, [0.0, -0.07, bottom], [len, -0.07 + 2.0 * half, top], own);
+        }
+        let ax = Axes::world();
+        let (lo, hi) = bounds(outline);
+        let count = ((hi[0] - lo[0]) / f.joist_spacing).ceil() as usize;
+        let mut xs: Vec<f64> = (0..count).map(|i| lo[0] + (hi[0] - lo[0]) * (i as f64 + 0.5) / count as f64).collect();
+        for h in holes {
+            for x in [h.0[0] - half, h.1[0] + half] {
+                xs.retain(|o| (o - x).abs() > f.joist_width * 1.02);
+                xs.push(x);
+            }
+        }
+        for x in xs {
+            for (from, to) in pitched::chords(outline, 0, x + 1.7e-5) {
+                let (from, to) = (from + 0.03, to - 0.03);
+                let mut cuts = vec![from, to];
+                cuts.extend(
+                    under
+                        .iter()
+                        .filter(|w| (w.a[1] - w.b[1]).abs() < 1e-6 && x > w.a[0].min(w.b[0]) - 0.1 && x < w.a[0].max(w.b[0]) + 0.1)
+                        .map(|w| w.a[1])
+                        .filter(|&y| y > from + 0.3 && y < to - 0.3),
+                );
+                cuts.sort_by(f64::total_cmp);
+                cuts.dedup_by(|a, b| (*a - *b).abs() < 0.05);
+                for c in cuts.windows(2) {
+                    let cut = holes.iter().find(|h| x > h.0[0] && x < h.1[0] && h.0[1] < c[1] && h.1[1] > c[0]);
+                    let runs = match cut {
+                        Some(h) => vec![(c[0], h.0[1] - 2.0 * f.joist_width), (h.1[1] + 2.0 * f.joist_width, c[1])],
+                        None => vec![(c[0], c[1])],
+                    };
+                    for (a, z) in runs {
+                        if z - a > 0.05 {
+                            self.stick(&ax, kind(PartKind::Joist, f.joist), 1, [x - half, a, bottom], [x + half, z, top], own);
+                        }
+                    }
+                }
+            }
+        }
+        for h in holes {
+            for (a, z) in [(h.0[1] - 2.0 * f.joist_width, h.0[1]), (h.1[1], h.1[1] + 2.0 * f.joist_width)] {
+                self.stick(&ax, kind(PartKind::Header, f.joist), 0, [h.0[0], a, bottom], [h.1[0], z, top], own);
+            }
+        }
+    }
+
+    /// Heavy joists that span a narrow building from one brick side wall to the other, with their
+    /// ends in pockets of the brickwork.
+    fn party_joists(
+        &mut self,
+        outline: &[P2],
+        bottom: f64,
+        top: f64,
+        holes: &[(P2, P2)],
+        own: Owner,
+    ) {
+        let (lo, hi) = bounds(outline);
+        let (half, pocket) = (0.032, 0.06);
+        let ax = Axes::world();
+        let k = kind(PartKind::Joist, Material::Timber);
+        let count = ((hi[1] - lo[1] - 0.30) / 0.406).ceil().max(1.0);
+        let mut ys: Vec<f64> = (0..=count as usize)
+            .map(|i| lo[1] + 0.15 + (hi[1] - lo[1] - 0.30) * i as f64 / count)
+            .collect();
+        for h in holes {
+            for y in [h.0[1] - half, h.1[1] + half] {
+                ys.retain(|o| (o - y).abs() > 2.04 * half);
+                ys.push(y);
+            }
+        }
+        for y in ys {
+            for (from, to) in pitched::chords(outline, 1, y + 1.7e-5) {
+                let end = |x: f64, s: f64| {
+                    if (x - lo[0]).abs() < 1e-6 || (x - hi[0]).abs() < 1e-6 {
+                        x - s * pocket
+                    } else {
+                        x
+                    }
+                };
+                let (from, to) = (end(from, 1.0), end(to, -1.0));
+                let cut = holes
+                    .iter()
+                    .find(|h| y > h.0[1] && y < h.1[1] && h.0[0] < to && h.1[0] > from);
+                let runs = match cut {
+                    Some(h) => vec![(from, h.0[0] - 2.0 * half), (h.1[0] + 2.0 * half, to)],
+                    None => vec![(from, to)],
+                };
+                for (a, z) in runs {
+                    if z - a > 0.05 {
+                        self.stick(&ax, k, 0, [a, y - half, bottom], [z, y + half, top], own);
+                    }
+                }
+            }
+        }
+        for h in holes {
+            for (a, z) in [(h.0[0] - 2.0 * half, h.0[0]), (h.1[0], h.1[0] + 2.0 * half)] {
+                if a > lo[0] + 0.1 && z < hi[0] - 0.1 {
+                    self.stick(
+                        &ax,
+                        kind(PartKind::Header, Material::Timber),
+                        1,
+                        [a, h.0[1], bottom],
+                        [z, h.1[1], top],
+                        own,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Steel under every stretch of an outside wall that has no wall below it, such as the brick
+    /// front over a shop's set-back door.
+    fn lintels(&mut self, b: &Building, s: usize, f: &FloorAssembly) {
+        let Some(below) = s.checked_sub(1).map(|k| &b.storeys[k].walls) else {
+            return;
+        };
+        let st = &b.storeys[s];
+        for w in st
+            .walls
+            .iter()
+            .filter(|w| w.is_exterior() && w.assembly == WallAssembly::OldBrick)
+        {
+            let held = |u: f64| {
+                let p = w.at(u, 0.0);
+                below.iter().any(|o| {
+                    let l = o.length().max(1e-9);
+                    let d = [(o.b[0] - o.a[0]) / l, (o.b[1] - o.a[1]) / l];
+                    let v = [p[0] - o.a[0], p[1] - o.a[1]];
+                    let along = v[0] * d[0] + v[1] * d[1];
+                    (v[0] * d[1] - v[1] * d[0]).abs() < 0.05 && along > -0.01 && along < l + 0.01
+                })
+            };
+            let n = (w.length() / 0.05).ceil() as usize;
+            let at = |i: usize| w.length() * i as f64 / n as f64;
+            let mut from = None;
+            for i in 0..=n {
+                let free = i < n && !held((at(i) + at(i + 1)) / 2.0);
+                match (from, free) {
+                    (None, true) => from = Some(at(i)),
+                    (Some(a), false) => {
+                        let (a, z) = ((a - 0.30).max(0.0), (at(i) + 0.30).min(w.length()));
+                        let top = -FINISH - f.deck_thickness;
+                        let k = Kind {
+                            shape: Shape::IBeam,
+                            ..kind(PartKind::Beam, Material::Steel)
+                        };
+                        self.stick(
+                            &Axes::wall(w, st.elevation),
+                            k,
+                            0,
+                            [a, -0.09, top - f.joist_depth],
+                            [z, 0.09, top],
+                            Owner {
+                                storey: s as u16,
+                                wall: w.id,
+                                ..Default::default()
+                            },
+                        );
+                        from = None;
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     /// Steel or concrete frame of one storey: columns, beams.
@@ -930,6 +1183,10 @@ impl Builder {
             if hung {
                 paint = BARE;
             }
+            if slanted(&r.outline).is_some() {
+                self.flat(Kind { paint, ..kind(PartKind::Ceiling, m) }, &r.outline, -i, [z - t, z], board, self.detail.sheet * 1.05, &holes, own);
+                continue;
+            }
             self.sheets(&ax, Kind { paint, ..kind(PartKind::Ceiling, m) }, true, [lo[0] + i, lo[1] + i, z - t], [hi[0] - i, hi[1] - i, z], board, self.detail.sheet * 1.05, &holes, &|p| {
                 r.contains(p).then_some((own, paint))
             });
@@ -1011,6 +1268,59 @@ impl Builder {
         let (lo, hi) = bounds(&r.outline);
         let ax = Axes::world();
         match r.shape {
+            RoofShape::Flat { parapet } if b.construction == Construction::TimberFrame => {
+                // joists on the last walls, boards, insulation and felt between brick parapets
+                let f = b.construction.floor();
+                let mut z = r.base + f.joist_depth;
+                self.party_joists(&r.outline, r.base, z, &[], own);
+                for l in [Layer {
+                    material: f.deck,
+                    thickness: f.deck_thickness,
+                    role: LayerRole::Sheet,
+                }]
+                .iter()
+                .chain(&FLAT_ROOF)
+                {
+                    let e = 0.105;
+                    let k = kind(
+                        if l.material == f.deck {
+                            PartKind::Deck
+                        } else {
+                            PartKind::RoofSheet
+                        },
+                        l.material,
+                    );
+                    self.sheets(
+                        &ax,
+                        k,
+                        true,
+                        [lo[0] + e, lo[1] + e, z],
+                        [hi[0] - e, hi[1] - e, z + l.thickness],
+                        [2.4, 1.2],
+                        self.detail.sheet * 1.4,
+                        &[],
+                        &|_| Some((own, BARE)),
+                    );
+                    z += l.thickness;
+                }
+                let k = kind(PartKind::Masonry, Material::Brick);
+                let (o, i) = (0.0115, 0.101);
+                for (p, q) in [
+                    ([lo[0] - o, lo[1] - o], [hi[0] + o, lo[1] + i]),
+                    ([lo[0] - o, hi[1] - i], [hi[0] + o, hi[1] + o]),
+                    ([lo[0] - o, lo[1] + i], [lo[0] + i, hi[1] - i]),
+                    ([hi[0] - i, lo[1] + i], [hi[0] + o, hi[1] - i]),
+                ] {
+                    let axis = usize::from(q[1] - p[1] > q[0] - p[0]);
+                    let mut a = r.base - FINISH;
+                    let courses = ((z + parapet - a) / 0.55).ceil().max(1.0);
+                    let step = (z + parapet - a) / courses;
+                    for _ in 0..courses as usize {
+                        self.stick(&ax, k, axis, [p[0], p[1], a], [q[0], q[1], a + step], own);
+                        a += step;
+                    }
+                }
+            }
             RoofShape::Flat { parapet } => {
                 let f = b.construction.floor();
                 let (z0, e) = (r.base - FINISH - f.deck_thickness, 0.10);
@@ -1034,7 +1344,115 @@ impl Builder {
                     self.block(&ax, metal, [x - 1.1, c[1] - 0.8, z], [x + 1.1, c[1] + 0.8, z + 1.4], Owner { item: Id::of(&[r.id.0, i as u64]), ..own });
                 }
             }
-            RoofShape::Gable | RoofShape::Hip => self.gable(b, s, r, own),
+            RoofShape::Gable if !pitched::general(b) => self.gable(b, s, r, own),
+            RoofShape::Gable | RoofShape::Hip => self.hipped(b, r, own),
+        }
+    }
+
+    /// Rafters and plank deck of a roof that meets others: every stick ends where its slope does.
+    fn hipped(&mut self, b: &Building, r: &Roof, own: Owner) {
+        let shape = pitched::shape(b, r);
+        let (rw, rd, deck) = (0.038, 0.184, 0.012);
+        let seat = 0.05;
+        for f in &shape.faces {
+            let turn = Quat::from_rotation_z(f.yaw() as f32) * Quat::from_rotation_x(f.slope as f32);
+            // a lift straight up keeps hips and valleys over their lines
+            let lean = f.slope.tan();
+            let mut ax = Axes { origin: [f.origin[0], f.origin[1], f.origin[2] - seat], rotation: turn };
+            let (lo, hi) = f.pieces.iter().flatten().fold(([f64::MAX; 2], [f64::MIN; 2]), |(a, b), p| {
+                ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])])
+            });
+            if lo[0] > hi[0] {
+                continue;
+            }
+            let n = ((hi[0] - lo[0] - rw) / RAFTER_SPACING).ceil().max(1.0) as usize;
+            for i in 0..=n {
+                let u = lo[0] + 0.004 + (hi[0] - lo[0] - rw - 0.008) * i as f64 / n as f64;
+                let spans = f.pieces.iter().flat_map(|p| {
+                    let (a, z) = (pitched::chords(p, 0, u), pitched::chords(p, 0, u + rw));
+                    a.first().zip(z.first()).map(|(a, z)| (a.0.max(z.0), a.1.min(z.1)))
+                });
+                for (a, z) in pitched::merged(spans.filter(|s| s.1 - s.0 > 0.05).collect()) {
+                    self.stick(&ax, kind(PartKind::Rafter, Material::Timber), 1, [u, a, 0.0], [u + rw, z, rd], own);
+                }
+            }
+            let o = ax.at([0.0, rd * lean, rd]);
+            ax.origin = [f64::from(o.x), f64::from(o.y), f64::from(o.z)];
+            let rows = ((hi[1] - lo[1]) / 0.19).ceil() as usize;
+            for i in 0..rows {
+                let (v0, v1) = (lo[1] + 0.19 * i as f64, (lo[1] + 0.19 * (i + 1) as f64).min(hi[1]));
+                if v1 - v0 < 0.02 {
+                    continue;
+                }
+                for (a, z) in f.row(v0, v1) {
+                    self.stick(&ax, kind(PartKind::RoofSheet, Material::Osb), 0, [a, v0, 0.0], [z, v1 - 0.003, deck], own);
+                }
+            }
+        }
+        for g in &shape.gables {
+            let len = (g.b[0] - g.a[0]).hypot(g.b[1] - g.a[1]);
+            let yaw = (g.b[1] - g.a[1]).atan2(g.b[0] - g.a[0]);
+            let ax = Axes { origin: [g.a[0], g.a[1], g.base], rotation: Quat::from_rotation_z(yaw as f32) };
+            let top = g.poly.iter().map(|p| p[1]).fold(0.0, f64::max);
+            let rows = (top / 0.18).ceil() as usize;
+            for i in 0..rows {
+                let (z0, z1) = (0.18 * i as f64, 0.18 * (i + 1) as f64);
+                for (a, z) in pitched::chords(&g.poly, 1, z0 + 1e-4).into_iter().zip(pitched::chords(&g.poly, 1, z1)).map(|(a, b)| (a.0.max(b.0), a.1.min(b.1))) {
+                    let grow = 0.10 / r.pitch;
+                    self.stick(&ax, kind(PartKind::Sheathing, Material::Osb), 0, [(a - grow).max(-0.07), -0.081, z0], [(z + grow).min(len + 0.07), -0.07, z1], own);
+                }
+            }
+            let studs = (len / 0.61).ceil() as usize;
+            for i in 1..studs {
+                let u = len * i as f64 / studs as f64;
+                for (a, z) in pitched::chords(&g.poly, 0, u) {
+                    if z - a > 0.25 {
+                        self.stick(&ax, kind(PartKind::Stud, Material::Timber), 2, [u - 0.019, -0.07, a], [u + 0.019, 0.019, z - 0.03], own);
+                    }
+                }
+            }
+        }
+        // joists over the rooms below, level with a floor above if there is one
+        let Some(s) = b.storeys.iter().position(|s| (s.elevation + s.height - r.base).abs() < 0.02) else { return };
+        let floor = b.construction.floor();
+        let (bottom, up) = if s + 1 == b.storeys.len() {
+            (r.base, r.base + 0.14)
+        } else {
+            let top = r.base - FINISH - floor.deck_thickness;
+            (top - floor.joist_depth, top)
+        };
+        let ax = Axes::world();
+        {
+            let part = &r.outline;
+            let (lo, hi) = bounds(part);
+            let count = ((hi[0] - lo[0]) / 0.61).ceil().max(2.0) as usize;
+            for i in 0..=count {
+                let x = lo[0] + 0.03 + (hi[0] - lo[0] - 0.06) * i as f64 / count as f64;
+                for (mut a, z) in pitched::chords(part, 0, x) {
+                    // not through a storey above, nor twice where another roof lies over this one
+                    let busy = |y: f64| {
+                        b.storeys[s + 1..].iter().any(|t| t.outlines.iter().any(|o| inside(o, [x, y])))
+                            || b.roofs.iter().take_while(|o| o.id != r.id).any(|o| (o.base - r.base).abs() < 0.02 && inside(&o.outline, [x, y]))
+                            || !b.storeys[s].outlines.iter().any(|o| inside(o, [x, y]))
+                    };
+                    a += 0.02;
+                    let steps = ((z - 0.02 - a) / 0.05) as usize;
+                    let mut from = None;
+                    for k in 0..=steps {
+                        let y = a + 0.05 * k as f64;
+                        let free = !busy(y);
+                        if free && from.is_none() {
+                            from = Some(y);
+                        }
+                        if let (Some(f), true) = (from, !free || k == steps) {
+                            if y - f > 0.2 {
+                                self.stick(&ax, kind(PartKind::Joist, Material::Timber), 1, [x - 0.019, f, bottom], [x + 0.019, y, up], own);
+                            }
+                            from = None;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1140,6 +1558,22 @@ impl Builder {
 /// Floor finish thickness; the deck lies this far under the finished floor.
 const FINISH: f64 = 0.012;
 
+/// Timber floors under a flat roof: the shops of a main street, between two brick side walls.
+fn between_party_walls(b: &Building) -> bool {
+    b.construction == Construction::TimberFrame
+        && b.roofs
+            .iter()
+            .any(|r| matches!(r.shape, RoofShape::Flat { .. }))
+}
+
+/// First side of an outline that is neither level nor upright on the plan.
+fn slanted(outline: &[P2]) -> Option<usize> {
+    (0..outline.len()).find(|&i| {
+        let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
+        (a[0] - b[0]).abs() > 1e-6 && (a[1] - b[1]).abs() > 1e-6
+    })
+}
+
 /// Paint of the outside boards.
 fn siding_paint(seed: u64) -> [f32; 3] {
     const C: [[f32; 3]; 6] = [
@@ -1173,7 +1607,7 @@ fn end(st: &Storey, w: &Wall, p: P2, start: bool, o: f64) -> f64 {
     let sign = if start { -1.0 } else { 1.0 };
     let out = [(w.b[0] - w.a[0]) / len * sign, (w.b[1] - w.a[1]) / len * sign];
     let mut through = false;
-    let mut cross: Vec<(&Wall, P2)> = Vec::new();
+    let mut cross: Vec<(&Wall, P2, f64)> = Vec::new();
     for q in st.walls.iter().filter(|q| q.id != w.id) {
         let far = if same(q.a, p) {
             q.b
@@ -1188,10 +1622,10 @@ fn end(st: &Storey, w: &Wall, p: P2, start: bool, o: f64) -> f64 {
         if dot > 0.999 {
             through = true;
         } else if dot.abs() < 0.9 {
-            cross.push((q, d));
+            cross.push((q, d, dot));
         }
     }
-    let Some(&(q, d)) = cross.first() else { return 0.0 };
+    let Some(&(q, d, dot)) = cross.first() else { return 0.0 };
     let rank = |w: &Wall, through: bool| (w.is_exterior(), through, w.load_bearing, w.assembly.thickness() > 0.15);
     let cross_through = cross.len() > 1;
     if through && (!cross_through || rank(w, true) >= rank(q, true)) {
@@ -1207,5 +1641,26 @@ fn end(st: &Storey, w: &Wall, p: P2, start: bool, o: f64) -> f64 {
     // a corner: mitre. `side` is +1 when the other wall leaves to the left of a to b
     let left = [-(w.b[1] - w.a[1]) / len, (w.b[0] - w.a[0]) / len];
     let side = if d[0] * left[0] + d[1] * left[1] > 0.0 { 1.0 } else { -1.0 };
-    o * side
+    // half the turn: 1 at a square corner
+    o * side * ((1.0 - dot).max(0.0) / (1.0 + dot)).sqrt()
+}
+
+/// Distance from `p` to the line from `a` to `b`.
+fn off_edge(a: P2, b: P2, p: P2) -> f64 {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let t = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-12)).clamp(0.0, 1.0);
+    (p[0] - a[0] - d[0] * t).hypot(p[1] - a[1] - d[1] * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::segments;
+
+    /// Two openings of one height ask for the same cuts; the sheet still covers all of its length.
+    #[test]
+    fn equal_openings_leave_no_gap_in_a_sheet() {
+        let s = segments(0.0, 3.1, 1.22, 0.6, &[0.62, 2.32, 0.62, 2.32]);
+        assert!(s.windows(2).all(|w| (w[0].b - w[1].a).abs() < 1e-9), "{s:?}");
+        assert!(s[0].a == 0.0 && (s[s.len() - 1].b - 3.1).abs() < 1e-9);
+    }
 }

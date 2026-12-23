@@ -20,8 +20,10 @@ use bevy_math::{Mat3, Quat, Vec3};
 use rayon::prelude::*;
 use std::collections::HashMap;
 
+mod balance;
 mod doors;
 mod keep;
+pub use balance::{Balance, Corner, Load, Pivot};
 pub use doors::Door;
 pub use keep::key;
 
@@ -105,6 +107,8 @@ pub struct Part {
     pub tris: std::ops::Range<u32>,
     /// Which wheel it turns with: front left, front right, rear left, rear right.
     pub wheel: Option<u8>,
+    /// How its weight lies.
+    pub load: Load,
 }
 
 /// Everything there is to draw.
@@ -152,6 +156,10 @@ pub struct Pattern {
     core_body: u32,
     /// What opens.
     pub doors: Vec<Door>,
+    /// The tyres: front left, front right, rear left, rear right.
+    pub corners: [Corner; 4],
+    /// What the suspension turns on.
+    pub pivots: Vec<Pivot>,
 }
 
 /// Spread nodes over `points`, `apart` metres from each other, at least `least` of them.
@@ -220,11 +228,11 @@ fn creased(points: &[Vec3], tris: &[[u32; 3]]) -> (Vec<Vec3>, Vec<Vec3>, Vec<[u3
 /// How long the edges of a part may be drawn, and how far off its true shape.
 fn drawn(f: Finish, solid: bool) -> (f32, f32) {
     match f {
-        Finish::Paint | Finish::Second => (0.032, 5e-4),
-        Finish::Chrome | Finish::LampGlass | Finish::RedLens | Finish::AmberLens | Finish::BlueLens | Finish::Red | Finish::Amber | Finish::Mirror | Finish::Dial => (0.03, 5e-4),
+        Finish::Paint | Finish::Second | Finish::Moulded | Finish::Cladding | Finish::Carbon => (0.032, 5e-4),
+        Finish::Chrome | Finish::LampGlass | Finish::RedLens | Finish::AmberLens | Finish::BlueLens | Finish::Red | Finish::Amber | Finish::Mirror | Finish::Dial | Finish::Gold => (0.03, 5e-4),
         Finish::Tyre | Finish::White => (0.04, 3e-3),
         Finish::Silver => (0.04, 1.0e-3),
-        Finish::Glass | Finish::Pane => (0.05, 5e-4),
+        Finish::Glass | Finish::Pane | Finish::Smoked => (0.05, 5e-4),
         _ if solid => (0.06, 2.5e-3),
         _ => (0.05, 2.0e-3),
     }
@@ -236,6 +244,7 @@ impl Pattern {
     pub fn new(car: &Car) -> Self {
         let (pieces, fixes) = (car.make)();
         let finish: Vec<Finish> = pieces.iter().map(|p| p.finish).collect();
+        let loads: Vec<_> = pieces.par_iter().map(balance::load).collect();
         let items: Vec<Item> = pieces.into_iter().map(Item::from).collect();
         // the big solver's car knows where every weld lands
         let rig = Rig::new(items, &fixes, vec![], Vec3::ZERO, 0.05, 5.0e-6);
@@ -428,7 +437,7 @@ impl Pattern {
         let mut hubs = [Vec3::ZERO; 4];
         let mut wheel_body = [u32::MAX; 4];
         let mut tyre = (0.3, 0.2);
-        for (i, p) in items.iter().enumerate().filter(|(i, p)| finish[*i] == Finish::Tyre && !p.name.contains("spare")) {
+        for (i, p) in items.iter().enumerate().filter(|(i, p)| (finish[*i] == Finish::Tyre || p.name.ends_with(" tyre")) && !p.name.contains("spare")) {
             let (lo, hi) = p.mesh.points.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
             let k = usize::from(p.name.contains("rear")) * 2 + usize::from(p.name.contains("right"));
             hubs[k] = 0.5 * (lo + hi);
@@ -496,12 +505,13 @@ impl Pattern {
             skin.normals.extend(normals);
             skin.hang.extend(hang);
             skin.tris.extend(tris.iter().map(|t| t.map(|i| i + a)));
-            parts.push(Part { name: p.name.clone(), finish: finish[i], mass: p.mass, body: body[i], points: a..skin.points.len() as u32, tris: t..skin.tris.len() as u32, wheel: turns(&p.name, body[i], &wheel_body) });
+            parts.push(Part { name: p.name.clone(), finish: finish[i], mass: p.mass, body: body[i], points: a..skin.points.len() as u32, tris: t..skin.tris.len() as u32, wheel: turns(&p.name, body[i], &wheel_body), load: balance::held(loads[i].0, loads[i].1, &nodes, &bodies[body[i] as usize]) });
         }
         let bounds = nodes.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
         let mass = bodies.iter().map(|b| b.mass).sum();
         let middle = nodes.iter().zip(&weight).map(|(p, w)| *p / *w).sum::<Vec3>() / weight.iter().map(|w| 1.0 / w).sum::<f32>();
-        let mut p = Self { name: car.name, trim: car.trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body, doors: vec![] };
+        let (corners, pivots) = (balance::corners(items, &parts, &hubs, tyre), balance::pivots(&parts, &fixes, &hubs));
+        let mut p = Self { name: car.name, trim: car.trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body, doors: vec![], corners, pivots };
         p.doors = doors::find(&p);
         p
     }
@@ -1047,22 +1057,51 @@ impl Wreck {
         self.speed[node] += by / STEP;
     }
 
-    /// The bit of surface at a node: three nodes, and the way out of the car.
+    /// Is it part of a casting, a wheel or a pane rather than of a sheet?
     #[must_use]
-    pub fn patch(&self, node: usize) -> Option<([u32; 3], Vec3)> {
+    pub fn solid(&self, node: usize) -> bool {
+        self.pattern.bodies[self.pattern.body_of[node] as usize].frame == Frame::Solid
+    }
+
+    /// Mass, middle, speed, spin and inertia of all that still hangs together.
+    fn motion(&self) -> (f32, Vec3, Vec3, Vec3, Mat3) {
         let p = &self.pattern;
-        let k = p.body_of[node] as usize;
-        let b = &p.bodies[k];
-        if p.ring[node].is_empty() {
-            // castings push away from their middle
-            let c = self.at[b.from as usize..b.to as usize].iter().sum::<Vec3>() / (b.to - b.from) as f32;
-            let n = (self.at[node] - c).normalize_or(Vec3::Y);
-            return Some(([node as u32; 3], n));
+        let own = || (0..self.at.len()).filter(|i| !self.loose[p.body_of[*i] as usize]).map(|i| (1.0 / p.weight[i], self.at[i], self.speed[i]));
+        let (m, x, v) = own().fold((0.0f32, Vec3::ZERO, Vec3::ZERO), |(a, b, c), (m, x, v)| (a + m, b + m * x, c + m * v));
+        let (mid, speed) = (x / m, v / m);
+        let (mut whirl, mut about) = (Vec3::ZERO, Mat3::ZERO);
+        for (m, x, v) in own() {
+            let r = x - mid;
+            whirl += m * r.cross(v - speed);
+            about += m * (Mat3::from_diagonal(Vec3::splat(r.length_squared())) - Mat3::from_cols(r * r.x, r * r.y, r * r.z));
         }
-        let turn = self.turned[k];
-        let e: Vec<Vec3> = p.ring[node].iter().take(6).map(|j| self.at[*j as usize] - self.at[node]).collect();
-        let n = facing(&e, turn * p.out[node]);
-        Some(([node as u32, p.ring[node][0], p.ring[node][1]], n))
+        (m, mid, speed, about.inverse() * whirl, about)
+    }
+
+    /// Speed the car as a whole has at a point, and its mass.
+    #[must_use]
+    pub fn at_point(&self, p: Vec3) -> (Vec3, f32) {
+        let (m, mid, v, spin, _) = self.motion();
+        (v + spin.cross(p - mid), m)
+    }
+
+    /// How fast a push of one newton second along `n` at `p` swings that point round.
+    #[must_use]
+    pub fn swayed(&self, p: Vec3, n: Vec3) -> Vec3 {
+        let (_, mid, _, _, about) = self.motion();
+        let r = p - mid;
+        (about.inverse() * r.cross(n)).cross(r)
+    }
+
+    /// Knock the car as a whole: newton seconds, and where.
+    pub fn strike(&mut self, push: Vec3, at: Vec3) {
+        let (m, mid, _, _, about) = self.motion();
+        let (dv, dw) = (push / m, about.inverse() * (at - mid).cross(push));
+        for i in 0..self.at.len() {
+            if !self.loose[self.pattern.body_of[i] as usize] {
+                self.speed[i] += dv + dw.cross(self.at[i] - mid);
+            }
+        }
     }
 
     /// Is this part to be drawn with the car?
@@ -1146,25 +1185,8 @@ impl Wreck {
         let p = std::sync::Arc::clone(&self.pattern);
         let (at, turn) = self.firm_pose();
         // momentum of what still belongs together
-        let (mut mass, mut push, mut mid) = (0.0, Vec3::ZERO, Vec3::ZERO);
-        for i in 0..self.at.len() {
-            if !self.loose[p.body_of[i] as usize] {
-                let m = 1.0 / p.weight[i];
-                mass += m;
-                push += m * self.speed[i];
-                mid += m * self.at[i];
-            }
-        }
-        let (speed, mid) = (push / mass, mid / mass);
-        let (mut whirl, mut about) = (Vec3::ZERO, Mat3::ZERO);
-        for i in 0..self.at.len() {
-            if !self.loose[p.body_of[i] as usize] {
-                let (m, r) = (1.0 / p.weight[i], self.at[i] - mid);
-                whirl += m * r.cross(self.speed[i] - speed);
-                about += m * (Mat3::from_diagonal(Vec3::splat(r.length_squared())) - Mat3::from_cols(r * r.x, r * r.y, r * r.z));
-            }
-        }
-        let spin = about.inverse() * whirl;
+        let (whole, mid, speed, spin, _) = self.motion();
+        let mut kept = (whole, whole * speed);
         let mut off: Vec<Scrap> = vec![];
         let back = turn.inverse();
         let (lo, hi) = {
@@ -1186,9 +1208,14 @@ impl Wreck {
             }
             let (c, v) = (c / m, v / m);
             let own = back * (c - at);
-            let inside = (own - lo).min_element() > 0.05 && (hi - own).min_element() > 0.05;
-            if !all && inside && (v - speed - spin.cross(c - mid)).length() < 4.0 {
-                continue; // shaken loose, but it has nowhere to go
+            // (an engine may stand proud of a nose that has folded round it)
+            let rim = if m > 60.0 { -0.45 } else { 0.05 };
+            let inside = (own - lo).min_element() > rim && (hi - own).min_element() > rim;
+            // small things slip out through the gaps; an engine off its mounts has nowhere to go
+            let slips = (4.0 + m / 15.0).min(25.0);
+            if !all && inside && (v - speed - spin.cross(c - mid)).length() < slips {
+                kept = (kept.0 + m, kept.1 + m * v);
+                continue;
             }
             let (mut whirl, mut about) = (Vec3::ZERO, Mat3::from_diagonal(Vec3::splat(1e-3 * m)));
             for i in of.iter().flat_map(|k| p.bodies[*k as usize].from..p.bodies[*k as usize].to) {
@@ -1229,7 +1256,7 @@ impl Wreck {
             *q = (back * *q).normalize();
         }
         self.speed.fill(Vec3::ZERO);
-        Settled { at, turn, speed, spin, middle: mid, off }
+        Settled { at, turn, speed: kept.1 / kept.0, spin, middle: mid, off }
     }
 }
 

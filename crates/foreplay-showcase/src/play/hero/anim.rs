@@ -7,6 +7,7 @@
 //! planted stance trajectories whose length matches the body speed, so feet do
 //! not slide, and are placed on the ground with two-bone IK.
 
+use foreplay_gameplay::vehicle::seat::Cockpit;
 use super::rig::{self, *};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
@@ -160,6 +161,8 @@ pub enum Held {
     Rifle,
     Pistol,
     Machete,
+    /// A sword for both hands.
+    Great,
 }
 
 pub fn smooth(t: f32) -> f32 {
@@ -280,6 +283,8 @@ pub struct Ctx<'a> {
     pub held: Held,
     /// Steering (-1..1) for the driving pose.
     pub steer: f32,
+    /// The seat of a car made of real parts, and how the car leans under its heading.
+    pub seat: Option<(Cockpit, Quat)>,
     /// 0..1 speech intensity (jaw + gestures).
     pub talk: f32,
     /// World point to look at.
@@ -573,84 +578,6 @@ pub fn parachute(c: &Ctx) -> Pose {
 
 // ------------------------------------------------------------ water
 
-/// Surface swimming: freestyle crawl when moving, treading water when not.
-pub fn swim(c: &Ctx) -> Pose {
-    let v = c.a.speed;
-    let mv = smooth((v - 0.3) / 0.8);
-    let tread = tread(c);
-    if mv <= 0.0 {
-        return tread;
-    }
-    let crawl = crawl(c, 0.0);
-    tread.blend(&crawl, mv)
-}
-
-fn tread(c: &Ctx) -> Pose {
-    let mut pose = Pose::default();
-    let t = c.t;
-    pose.rot[HIPS] = rx(0.15);
-    set_spine(&mut pose, -0.05, 0.0, 0.0);
-    for l in [LEFT, RIGHT] {
-        let sc = (t * 3.2 + l.side).sin();
-        set_arm(&mut pose, l, 0.35, 0.75 + 0.15 * sc, -0.5 * sc, 0.5);
-        set_fingers(&mut pose, l, 0.15, 0.1);
-        let k = (t * 3.4 + l.side * 1.6).sin();
-        set_leg(&mut pose, l, 0.5 + 0.2 * k, 0.25, 0.9 + 0.3 * k, 0.3);
-    }
-    pose
-}
-
-/// Freestyle crawl; `depth_pitch` adds dive pitch.
-fn crawl(c: &Ctx, depth_pitch: f32) -> Pose {
-    let mut pose = Pose::default();
-    let ph = c.phase;
-    let roll = (TAU * ph).sin() * 0.55;
-    pose.rot[HIPS] = rx(FRAC_PI_2 - 0.12 + depth_pitch) * ry(0.0) * Quat::from_rotation_y(0.0);
-    pose.rot[HIPS] = pose.rot[HIPS] * ry(0.0);
-    pose.rot[SPINE] = ry(roll * 0.6);
-    pose.rot[CHEST] = ry(roll * 0.4);
-    // breathe to the right every other stroke
-    let breath = smooth(((TAU * ph * 0.5).sin() - 0.6) / 0.4);
-    pose.rot[NECK] = rx(-0.25) * ry(-breath * 0.9);
-    for l in [LEFT, RIGHT] {
-        let u = (ph + if l.side > 0.0 { 0.0 } else { 0.5 }).rem_euclid(1.0);
-        // continuous windmill: pull (0..0.55) under the body, recovery over
-        let ang = u * TAU;
-        let swing = PI - ang; // from overhead forward to down/back
-        let recovery = u > 0.6;
-        let elbow = if recovery { 1.4 * ((u - 0.6) / 0.4 * PI).sin() } else { 0.5 * (u / 0.6 * PI).sin() };
-        set_arm(&mut pose, l, swing + 0.2, 0.25 + if recovery { 0.35 } else { 0.0 }, 0.6, elbow);
-        set_fingers(&mut pose, l, 0.1, 0.0);
-        set_wrist(&mut pose, l, 0.1, 0.0);
-        let kick = (c.t * 9.0 + l.side * PI * 0.5).sin();
-        set_leg(&mut pose, l, 0.12 * kick - 0.05, 0.04, 0.25 + 0.2 * kick.max(0.0), 0.9);
-    }
-    pose
-}
-
-/// Underwater: breast-stroke glide oriented along the velocity.
-pub fn dive(c: &Ctx) -> Pose {
-    let mut pose = Pose::default();
-    let ph = c.phase;
-    let vel = c.a.velocity;
-    let horiz = Vec2::new(vel.x, vel.z).length();
-    let pitch = (-vel.y).atan2(horiz.max(0.1)).clamp(-1.2, 1.2);
-    pose.rot[HIPS] = rx(FRAC_PI_2 + pitch);
-    pose.rot[NECK] = rx(-0.5);
-    pose.rot[HEAD] = rx(-0.3);
-    // breast stroke: sweep (0-0.35), recover (0.35-0.6), glide (0.6-1)
-    let sweep = smooth(ph / 0.35);
-    let rec = smooth((ph - 0.35) / 0.25);
-    let out = sweep * (1.0 - rec);
-    for l in [LEFT, RIGHT] {
-        set_arm(&mut pose, l, PI - 0.1 - 1.3 * out, 0.1 + 0.9 * out, 0.4, 1.2 * out * (1.0 - sweep * 0.5) + 0.1);
-        set_fingers(&mut pose, l, 0.05, 0.0);
-        let kick = smooth((ph - 0.3) / 0.25) * (1.0 - smooth((ph - 0.55) / 0.2));
-        set_leg(&mut pose, l, 0.25 * kick, 0.35 * kick, 1.5 * kick, 0.9);
-    }
-    pose
-}
-
 /// Lying on the board, chest up, paddling.
 pub fn paddle(c: &Ctx) -> Pose {
     let mut pose = Pose::default();
@@ -850,13 +777,17 @@ pub fn driving(c: &Ctx) -> Pose {
     let sk = c.sk;
     let s = sk.scale();
     pose.hips = Vec3::new(0.0, -sk.bind[HIPS].y, 0.0);
-    pose.rot[HIPS] = rx(-0.22);
+    // where wheel and pedals are, from the hips; cars drawn as one shell get an ordinary cabin
+    let (back, wheel_c, wheel_r, tilt, feet) = c.seat.map_or(
+        (0.22, Vec3::new(0.0, 0.36, 0.42) * s, 0.185 * s, 0.45, Vec3::new(0.0, -0.42, 0.62) * s),
+        |(k, _)| (k.recline + 0.10, k.wheel - k.hip, k.radius, -k.tilt, k.feet - k.hip),
+    );
+    pose.rot[HIPS] = rx(-back);
     set_spine(&mut pose, 0.12 + c.a.lean.y * 0.2, 0.0, -c.a.lean.x * 0.15);
-    pose.rot[HEAD] = rx(0.05) * ry(c.steer * 0.25);
+    // the head stays level however far the seat leans
+    pose.rot[HEAD] = rx(back - 0.17) * ry(c.steer * 0.25);
     // hands at ten-to-two, rotated with the steering wheel
-    let wheel_c = Vec3::new(0.0, 0.36 * s, 0.42 * s);
-    let wheel_r = 0.185 * s;
-    let tilt = rx(-0.45);
+    let tilt = rx(-tilt);
     let ang = c.steer * 1.6;
     for l in [LEFT, RIGHT] {
         let a0 = l.side * 0.95 + ang;
@@ -866,7 +797,7 @@ pub fn driving(c: &Ctx) -> Pose {
         set_fingers(&mut pose, l, 0.8, 0.6);
         set_wrist(&mut pose, l, 0.2, 0.2 * l.side);
         // feet on the pedals
-        let foot = Vec3::new(l.side * 0.17 * s, -0.42 * s, 0.62 * s);
+        let foot = feet + Vec3::X * (l.side * if c.seat.is_some() { 0.10 } else { 0.17 * s });
         two_bone_ik(sk, &mut pose, l.thigh, l.shin, l.foot, foot, Vec3::new(l.side * 0.2, 1.0, 0.6));
         pose.rot[l.foot] = rx(-0.3);
     }
@@ -897,7 +828,8 @@ pub fn upper_layer(c: &Ctx, base: &mut Pose) {
         let recoil = if id == 4 && act >= 0.0 { (1.0 - act).powi(3) * 0.05 } else { 0.0 };
         let (grip, fore) = match c.held {
             Held::Pistol => (Vec3::new(0.02, -0.04, 0.42), Vec3::new(0.05, -0.06, 0.40)),
-            _ => (Vec3::new(-0.01, -0.07, 0.14), Vec3::new(0.06, -0.05, 0.42)),
+            // The butt in the pocket of the shoulder.
+            _ => (Vec3::new(-0.05, -0.05, 0.24), Vec3::new(0.04, -0.03, 0.50)),
         };
         let grip_w = shoulder + aim_q * (grip * s - Vec3::Z * recoil);
         let mut fore_w = shoulder + aim_q * (fore * s - Vec3::Z * recoil);
@@ -1073,8 +1005,8 @@ pub fn mode_pose(c: &Ctx, mode: AvatarMode) -> Pose {
         AvatarMode::Climb => climb(c),
         AvatarMode::Wingsuit => wingsuit(c),
         AvatarMode::Parachute => parachute(c),
-        AvatarMode::Swim => swim(c),
-        AvatarMode::Dive => dive(c),
+        // `swimming` does these.
+        AvatarMode::Swim | AvatarMode::Dive => Pose::default(),
         AvatarMode::Paddle => paddle(c),
         AvatarMode::Surf => surf(c),
         AvatarMode::Wipeout => wipeout(c),
@@ -1120,12 +1052,18 @@ pub struct Animator {
     lean_s: Vec2,
     pub held: Held,
     pub steer: f32,
+    pub seat: Option<(Cockpit, Quat)>,
     pub talk: f32,
     pub look_at: Option<Vec3>,
     /// Standing idle (stance, breathing, weight shift, glances, fidgets).
     pub idle: super::idle::IdleStyle,
     /// Learned walking and running (plugin `learned-motion`), once built.
     pub learned: Option<super::learned::Learned>,
+    /// Hand to hand (plugin `combat`), and what the fight wants now.
+    pub fight: Option<super::fight::Fight>,
+    pub cue: Option<crate::play::combat::fight::Cue>,
+    /// Torso giving to a hit: back and sideways, radians.
+    pub flinch: Vec2,
     /// The imported body plants its own feet: leave them on a flat floor.
     pub flat_feet: bool,
     /// The learned motion drove the last frame.
@@ -1134,6 +1072,8 @@ pub struct Animator {
     jump: super::jump::Jump,
     landing: Option<super::jump::Landing>,
     started: bool,
+    /// Strokes, made when first needed.
+    pub swimming: Option<super::swimming::Swimming>,
 }
 
 impl Animator {
@@ -1155,15 +1095,20 @@ impl Animator {
             lean_s: Vec2::ZERO,
             held: Held::None,
             steer: 0.0,
+            seat: None,
             talk: 0.0,
             look_at: None,
             idle: super::idle::IdleStyle::HERO,
             learned: None,
+            fight: None,
+            cue: None,
+            flinch: Vec2::ZERO,
             flat_feet: false,
             learned_on: false,
             jump: Default::default(),
             landing: None,
             started: false,
+            swimming: None,
         }
     }
 
@@ -1174,15 +1119,11 @@ impl Animator {
         match a.mode {
             AvatarMode::Swim | AvatarMode::Paddle => {
                 let wl = world.water(a.pos.x, a.pos.z, t).map(|w| w.height).unwrap_or(a.pos.y);
-                let drop = if a.mode == AvatarMode::Swim {
-                    if a.speed < 0.5 { -1.42 } else { -0.95 }
-                } else {
-                    -0.86
-                };
+                let drop = if a.mode == AvatarMode::Swim { -super::swimming::FEET_UNDER } else { -0.86 };
                 Mat4::from_translation(Vec3::new(a.pos.x, wl + drop, a.pos.z)) * Mat4::from_quat(Quat::from_rotation_y(a.yaw))
             }
             AvatarMode::Surf => base * Mat4::from_quat(rz(-a.lean.x * 0.45) * rx(a.lean.y * 0.2)),
-            AvatarMode::Driving => base * Mat4::from_quat(rz(-a.lean.x * 0.08)),
+            AvatarMode::Driving => base * Mat4::from_quat(self.seat.map_or_else(|| rz(-a.lean.x * 0.08), |(_, lean)| lean)),
             _ => base,
         }
     }
@@ -1198,8 +1139,6 @@ impl Animator {
         let g = Gait::for_speed(&self.walk, v);
         let cad = g.cadence_hz * (0.8 + 0.2 * (v / (g.cadence_hz * g.stride_m).max(0.5)).min(1.6));
         let rate = match a.mode {
-            AvatarMode::Swim => 0.55 + 0.25 * v,
-            AvatarMode::Dive => 0.45,
             AvatarMode::Paddle => 0.7 + 0.2 * v,
             AvatarMode::Climb => 0.6 * (0.3 + v),
             _ => if v > 0.05 { cad } else { 0.0 },
@@ -1259,6 +1198,7 @@ impl Animator {
             model,
             held: self.held,
             steer: self.steer,
+            seat: self.seat,
             talk: self.talk,
             look_at: self.look_at,
             since_land: self.since_land,
@@ -1266,6 +1206,16 @@ impl Animator {
             idle: self.idle,
         };
         let mut pose = if a.mode == AvatarMode::Air && self.learned.is_some() { self.jump.pose(&c) } else { mode_pose(&c, a.mode) };
+        if super::swimming::Swimming::covers(a) {
+            if self.swimming.is_none() {
+                self.swimming = super::swimming::Swimming::new(sk);
+            }
+            if let Some(s) = self.swimming.as_mut() {
+                pose = s.pose(sk, &a2, dt, &pose);
+            }
+        } else if let Some(s) = self.swimming.as_mut() {
+            s.leave();
+        }
         let learned = self.learned.as_mut().and_then(|l| l.pose(sk, a, dt, &pose));
         if learned.is_some() != self.learned_on {
             self.learned_on = learned.is_some();
@@ -1288,16 +1238,44 @@ impl Animator {
                 None => land_layer(&c, &mut pose),
             }
         }
-        if matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide) {
+        if self.flinch != Vec2::ZERO {
+            let give = Quat::from_rotation_x(-0.6 * self.flinch.x) * Quat::from_rotation_z(0.5 * self.flinch.y);
+            for j in [SPINE, CHEST] {
+                pose.rot[j] = (Quat::IDENTITY.slerp(give, 0.5) * pose.rot[j]).normalize();
+            }
+        }
+        // ---- hand to hand
+        let mut planted = None;
+        let fighting = match self.fight.as_mut() {
+            Some(f) => {
+                let shown = f.apply(sk, a, self.cue.as_ref(), dt, &mut pose);
+                if shown.whole {
+                    if !self.flat_feet {
+                        super::learned::onto_ground(sk, &mut pose, |p| c.ground_local(p));
+                    }
+                    planted = Some(super::fight::ankles(sk, &pose));
+                }
+                if let Some(s) = shown.fade {
+                    (self.from, self.blend_dur, self.blend_t) = (self.last, s, 0.0);
+                }
+                f.on()
+            }
+            None => false,
+        };
+        if !fighting && matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide) {
             upper_layer(&c, &mut pose);
         }
         talk_layer(&c, &mut pose);
-        if !matches!(a.mode, AvatarMode::Wipeout | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wingsuit) {
+        if !fighting && !matches!(a.mode, AvatarMode::Wipeout | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wingsuit) {
             look_layer(&c, &mut pose);
         }
         if self.blend_t < 1.0 {
             self.blend_t = (self.blend_t + dt / self.blend_dur.max(1e-3)).min(1.0);
             pose = self.from.blend(&pose, smooth(self.blend_t));
+            // A fighter's feet stand through the change.
+            if let Some(feet) = &planted {
+                super::fight::replant(sk, &mut pose, feet, smooth(self.blend_t * 2.5));
+            }
         }
         self.last = pose;
         (pose, model)

@@ -6,7 +6,9 @@
 use crate::craft;
 use crate::dress::{OAK, WHITE, at, plate, scheme};
 use crate::look::Look;
+use crate::mainstreet;
 use crate::mesh::{HouseMesh, P, Pen, PlantKind};
+use crate::victorian;
 use bevy_math::{Quat, Vec3};
 use foreplay_hometown::model::*;
 use foreplay_hometown::parts::Owner;
@@ -161,7 +163,7 @@ fn mug(p: &mut Pen, c: C, r: f32, h: f32) {
 }
 
 /// Upright books of random size and colour between `x0` and `x1`.
-fn books(p: &mut Pen, x0: f32, x1: f32, y: f32, z: f32, room: f32, salt: u32) {
+pub(crate) fn books(p: &mut Pen, x0: f32, x1: f32, y: f32, z: f32, room: f32, salt: u32) {
     const INK: [C; 9] = [
         [0.30, 0.05, 0.04],
         [0.04, 0.09, 0.17],
@@ -550,9 +552,9 @@ fn sofa(p: &mut Pen, w: f32, d: f32, h: f32, seats: usize) {
 }
 
 #[allow(clippy::too_many_lines)]
-fn bed(p: &mut Pen, w: f32, d: f32, h: f32) {
+fn bed(p: &mut Pen, w: f32, d: f32, h: f32, dark: Option<C>) {
     let (x, y) = (w / 2.0, d / 2.0);
-    let wood = [WALNUT, OAK, [0.62, 0.60, 0.56]][(p.chance(1) * 2.99) as usize];
+    let wood = dark.unwrap_or([WALNUT, OAK, [0.62, 0.60, 0.56]][(p.chance(1) * 2.99) as usize]);
     let head = 1.18;
     // head at the wall (+Y)
     // four turned posts with acorn tops
@@ -769,12 +771,47 @@ fn thing(p: &mut Pen, i: &Item, sch: &crate::dress::Scheme, room: &Room) {
     let (w, d, h) = (i.size[0] as f32, i.size[1] as f32, i.size[2] as f32);
     let (x, y) = (w / 2.0, d / 2.0);
     let set = (i.variant % 7) as usize;
-    let wood =
-        [WALNUT, OAK, [0.33, 0.185, 0.09], [0.55, 0.385, 0.225]][(p.chance(77) * 3.99) as usize];
+    let old = sch.era == Era::Victorian;
+    let wood = if old {
+        [WALNUT, MAHOGANY][(p.chance(77) * 1.99) as usize]
+    } else {
+        [WALNUT, OAK, [0.33, 0.185, 0.09], [0.55, 0.385, 0.225]][(p.chance(77) * 3.99) as usize]
+    };
+    if let (Some(what), RoomKind::SalesFloor) = (sch.trade, room.kind) {
+        let oak = [0.265, 0.125, 0.052];
+        let done = match i.kind {
+            I::Shelving => mainstreet::wall_case(p, [w, d, h], oak, what),
+            I::CashDesk => mainstreet::counter(p, [w, d, h], oak, what),
+            I::Monitor => mainstreet::till(p, w, d, h),
+            I::Box => mainstreet::package(p, [w, d, h], what),
+            I::CeilingLight => mainstreet::shop_lamp(p, x, h),
+            _ => {
+                return thing(
+                    p,
+                    i,
+                    &crate::dress::Scheme {
+                        trade: None,
+                        ..*sch
+                    },
+                    room,
+                );
+            }
+        };
+        return done;
+    }
     match i.kind {
+        I::Sofa | I::Armchair if sch.era == Era::Victorian => {
+            const VELVET: [C; 4] = [
+                [0.230, 0.030, 0.032],
+                [0.060, 0.130, 0.085],
+                [0.290, 0.150, 0.045],
+                [0.070, 0.100, 0.170],
+            ];
+            victorian::settee(p, w, d, h, VELVET[((room.id.0 >> 3) % 4) as usize]);
+        }
         I::Sofa => sofa(p, w, d, h, if w > 1.7 { 3 } else { 2 }),
         I::Armchair => sofa(p, w, d, h, 1),
-        I::Bed => bed(p, w, d, h),
+        I::Bed => bed(p, w, d, h, old.then_some(wood)),
         I::Chair => match room.kind {
             RoomKind::Dining => craft::formal_chair(
                 p,
@@ -789,7 +826,9 @@ fn thing(p: &mut Pen, i: &Item, sch: &crate::dress::Scheme, room: &Room) {
                 w,
                 d,
                 h.max(0.95),
-                if sch.oak[0] < 0.4 {
+                if sch.era == Era::Victorian {
+                    [0.170, 0.072, 0.034]
+                } else if sch.oak[0] < 0.4 {
                     [0.36, 0.20, 0.095]
                 } else {
                     OAK
@@ -805,7 +844,16 @@ fn thing(p: &mut Pen, i: &Item, sch: &crate::dress::Scheme, room: &Room) {
                 wood
             };
             if i.kind == I::DiningTable && (w - d).abs() < 0.01 {
-                craft::round_table(p, x, h, [0.36, 0.20, 0.095]);
+                craft::round_table(
+                    p,
+                    x,
+                    h,
+                    if sch.era == Era::Victorian {
+                        [0.170, 0.072, 0.034]
+                    } else {
+                        [0.36, 0.20, 0.095]
+                    },
+                );
             } else if i.kind == I::DiningTable {
                 craft::dining_table(p, x, y, h, MAHOGANY);
             } else if i.kind == I::CoffeeTable {
@@ -1172,23 +1220,22 @@ fn thing(p: &mut Pen, i: &Item, sch: &crate::dress::Scheme, room: &Room) {
             }
         }
         I::Wardrobe => {
+            let (paint, tone) = if old {
+                (Look::Varnish, wood)
+            } else {
+                (Look::Paint, WHITE)
+            };
+            p.block(paint, tone, [-x, -y + 0.021, 0.07], [x, y, h - 0.05], 0.002);
             p.block(
-                Look::Paint,
-                WHITE,
-                [-x, -y + 0.021, 0.07],
-                [x, y, h - 0.05],
-                0.002,
-            );
-            p.block(
-                Look::Paint,
-                WHITE,
+                paint,
+                tone,
                 [-x + 0.02, -y + 0.05, 0.0],
                 [x - 0.02, y, 0.07],
                 0.0,
             );
             p.block(
-                Look::Paint,
-                WHITE,
+                paint,
+                tone,
                 [-x - 0.03, -y - 0.015, h - 0.05],
                 [x + 0.03, y, h],
                 0.010,
@@ -1491,6 +1538,10 @@ fn thing(p: &mut Pen, i: &Item, sch: &crate::dress::Scheme, room: &Room) {
                 0.004,
             );
         }
+        I::Fireplace => {
+            let stain = [0.205, 0.098, 0.046];
+            victorian::fireplace(p, x, y, h, room.finishes.wall, stain);
+        }
         I::Dishwasher => {
             p.block(
                 Look::Steel,
@@ -1746,7 +1797,14 @@ fn thing(p: &mut Pen, i: &Item, sch: &crate::dress::Scheme, room: &Room) {
             }
         }
         I::CeilingLight => {
-            if h > 0.35 {
+            let best = matches!(
+                room.kind,
+                RoomKind::Dining | RoomKind::Living | RoomKind::Hall | RoomKind::Office
+            );
+            if sch.era == Era::Victorian && best {
+                let drop = 0.25;
+                victorian::gasolier(&mut p.within(Vec3::Z * (h - drop), Quat::IDENTITY), drop);
+            } else if h > 0.35 {
                 // pendant: canopy, cord, metal shade, bulb
                 p.lathe(
                     Look::BlackMetal,

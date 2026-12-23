@@ -17,7 +17,7 @@
 use crate::building_mesh::triangulate_region;
 use crate::building_model::{BuildingModel, Stuff};
 use crate::building_pieces::PieceMesh;
-use crate::handmade_kit::{Mb, slab, v2, v3};
+use crate::handmade_kit::{slab, v2, v3, Mb};
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::f64::consts::{PI, TAU};
 
@@ -34,8 +34,14 @@ pub enum MoorishHead {
 
 impl MoorishHead {
     pub const ROUND: Self = Self::Horseshoe { swell: 1.15 };
-    pub const ALMOHAD: Self = Self::Pointed { swell: 1.12, split: 0.12 };
-    pub const LOBED: Self = Self::Multifoil { lobes: 9, depth: 0.07 };
+    pub const ALMOHAD: Self = Self::Pointed {
+        swell: 1.12,
+        split: 0.12,
+    };
+    pub const LOBED: Self = Self::Multifoil {
+        lobes: 9,
+        depth: 0.07,
+    };
 }
 
 /// The line of the arch only, from the right springing over the top to the left, `n` points.
@@ -74,7 +80,12 @@ pub fn arch_line(span: f64, spring: f64, head: MoorishHead, n: usize) -> Vec<DVe
             out
         }
         MoorishHead::Multifoil { lobes, depth } => {
-            let base = arch_line(span, spring, MoorishHead::ALMOHAD, n.max(lobes as usize * 10));
+            let base = arch_line(
+                span,
+                spring,
+                MoorishHead::ALMOHAD,
+                n.max(lobes as usize * 10),
+            );
             let lobes = lobes.max(3) as f64;
             // arc length along the base line
             let mut run = vec![0.0];
@@ -105,7 +116,11 @@ pub fn opening(span: f64, spring: f64, head: MoorishHead) -> Vec<DVec2> {
     let line = arch_line(span, spring, head, 40);
     // the jamb meets the arch where the arch comes back to the width of the jamb
     out.push(v2(hw, spring));
-    out.extend(line.iter().copied().filter(|p| p.y > spring + 1e-6 || p.x.abs() > hw - 1e-6));
+    out.extend(
+        line.iter()
+            .copied()
+            .filter(|p| p.y > spring + 1e-6 || p.x.abs() > hw - 1e-6),
+    );
     out.push(v2(-hw, spring));
     out.dedup_by(|a, b| a.distance(*b) < 1e-6);
     out
@@ -126,7 +141,10 @@ pub fn pierced(outer: &[DVec2], holes: &[Vec<DVec2>], thick: f64) -> PieceMesh {
     let tris = triangulate_region(&loops);
     let pts: Vec<DVec2> = loops.iter().flatten().copied().collect();
     for (z, n) in [(thick * 0.5, 1.0), (-thick * 0.5, -1.0)] {
-        let ids: Vec<u32> = pts.iter().map(|p| b.v(v3(p.x, p.y, z), v3(0.0, 0.0, n), *p, 0.0)).collect();
+        let ids: Vec<u32> = pts
+            .iter()
+            .map(|p| b.v(v3(p.x, p.y, z), v3(0.0, 0.0, n), *p, 0.0))
+            .collect();
         for t in &tris {
             b.tri(t.map(|i| ids[i as usize]));
         }
@@ -142,8 +160,18 @@ pub fn pierced(outer: &[DVec2], holes: &[Vec<DVec2>], thick: f64) -> PieceMesh {
             let n = if hole { o } else { o };
             let len = p.distance(q);
             let ids = [
-                b.v(v3(p.x, p.y, thick * 0.5), n.extend(0.0), v2(0.0, thick), 0.6),
-                b.v(v3(q.x, q.y, thick * 0.5), n.extend(0.0), v2(len, thick), 0.6),
+                b.v(
+                    v3(p.x, p.y, thick * 0.5),
+                    n.extend(0.0),
+                    v2(0.0, thick),
+                    0.6,
+                ),
+                b.v(
+                    v3(q.x, q.y, thick * 0.5),
+                    n.extend(0.0),
+                    v2(len, thick),
+                    0.6,
+                ),
                 b.v(v3(q.x, q.y, -thick * 0.5), n.extend(0.0), v2(len, 0.0), 0.6),
                 b.v(v3(p.x, p.y, -thick * 0.5), n.extend(0.0), v2(0.0, 0.0), 0.6),
             ];
@@ -154,7 +182,10 @@ pub fn pierced(outer: &[DVec2], holes: &[Vec<DVec2>], thick: f64) -> PieceMesh {
 }
 
 fn area(p: &[DVec2]) -> f64 {
-    (0..p.len()).map(|i| p[i].perp_dot(p[(i + 1) % p.len()])).sum::<f64>() * 0.5
+    (0..p.len())
+        .map(|i| p[i].perp_dot(p[(i + 1) % p.len()]))
+        .sum::<f64>()
+        * 0.5
 }
 
 /// The band round an arch: from the springing on the right over the top to the left, `band`
@@ -168,7 +199,11 @@ pub fn arch_band(span: f64, spring: f64, head: MoorishHead, band: f64) -> Vec<DV
         let d = (c - a).normalize_or(DVec2::X);
         v2(d.y, -d.x) * -1.0
     };
-    let mut out: Vec<DVec2> = line.iter().enumerate().map(|(i, p)| *p + normal(i) * band).collect();
+    let mut out: Vec<DVec2> = line
+        .iter()
+        .enumerate()
+        .map(|(i, p)| *p + normal(i) * band)
+        .collect();
     out.extend(line.iter().rev().copied());
     if area(&out) < 0.0 {
         out.reverse();
@@ -176,9 +211,73 @@ pub fn arch_band(span: f64, spring: f64, head: MoorishHead, band: f64) -> Vec<DV
     out
 }
 
+/// The band round an arch as a closed solid `thick` deep (from `w = -thick / 2` to `thick / 2`),
+/// built as a ribbon along the arch line, so it stays closed where the band folds into the cusps
+/// of a lobed head.
+pub fn arch_band_solid(
+    span: f64,
+    spring: f64,
+    head: MoorishHead,
+    band: f64,
+    thick: f64,
+) -> PieceMesh {
+    let line = arch_line(span, spring, head, 48);
+    let n = line.len();
+    let normal = |i: usize| {
+        let a = line[i.saturating_sub(1)];
+        let c = line[(i + 1).min(n - 1)];
+        let d = (c - a).normalize_or(DVec2::X);
+        v2(-d.y, d.x)
+    };
+    // which side is out: away from the middle of the opening
+    let mid = v2(0.0, spring * 0.5);
+    let flip = if normal(n / 2).dot(line[n / 2] - mid) < 0.0 {
+        -1.0
+    } else {
+        1.0
+    };
+    let outer: Vec<DVec2> = (0..n)
+        .map(|i| line[i] + normal(i) * (band * flip))
+        .collect();
+    let mut b = Mb::default();
+    let h = thick * 0.5;
+    // corners: inner front, outer front, outer back, inner back
+    let ring = |b: &mut Mb, i: usize| -> [u32; 4] {
+        let (p, q) = (line[i], outer[i]);
+        let nn = normal(i) * flip;
+        [
+            b.v(v3(p.x, p.y, h), DVec3::Z, p, 0.5),
+            b.v(v3(q.x, q.y, h), DVec3::Z, q, 0.5),
+            b.v(v3(q.x, q.y, -h), v3(nn.x, nn.y, 0.0), q, 0.5),
+            b.v(v3(p.x, p.y, -h), v3(-nn.x, -nn.y, 0.0), p, 0.5),
+        ]
+    };
+    let rings: Vec<[u32; 4]> = (0..n).map(|i| ring(&mut b, i)).collect();
+    for w in rings.windows(2) {
+        let (a, c) = (w[0], w[1]);
+        for k in 0..4 {
+            let j = (k + 1) % 4;
+            b.quad([a[k], c[k], c[j], a[j]]);
+        }
+    }
+    let (f, l) = (rings[0], rings[n - 1]);
+    b.quad([f[3], f[2], f[1], f[0]]);
+    b.quad([l[0], l[1], l[2], l[3]]);
+    let mut m = b.m;
+    crate::handmade_kit::outward(&mut m);
+    m
+}
+
 /// Places a flat part drawn in a wall frame: `along` is the wall's direction (level), `at` the
 /// point of the wall line at the threshold, the part's own `w = 0` on the wall line.
-pub fn in_wall(m: &mut BuildingModel, mesh: PieceMesh, stuff: Stuff, at: DVec3, along: DVec3, off: f64) -> Option<u32> {
+pub fn in_wall(
+    m: &mut BuildingModel,
+    mesh: PieceMesh,
+    stuff: Stuff,
+    at: DVec3,
+    along: DVec3,
+    off: f64,
+) -> Option<u32> {
     let along = along.with_y(0.0).normalize_or(DVec3::X);
     let out = along.cross(DVec3::Y); // the wall's front: to the right of `along` seen from above
     let turn = DMat3::from_cols(along, DVec3::Y, out);
@@ -241,7 +340,15 @@ pub fn muqarnas_cell(r0: f64, r1: f64, y0: f64, y1: f64, angle: f64, thick: f64)
 /// star at `base + height`. Each tier has fewer cells and is turned half a cell from the one
 /// below, so every cell sits on the points of two below. Returns the ids of the pieces.
 #[allow(clippy::too_many_arguments)]
-pub fn muqarnas_vault(m: &mut BuildingModel, center: DVec3, radius: f64, height: f64, tiers: u32, cells: u32, stuff: Stuff) -> Vec<u32> {
+pub fn muqarnas_vault(
+    m: &mut BuildingModel,
+    center: DVec3,
+    radius: f64,
+    height: f64,
+    tiers: u32,
+    cells: u32,
+    stuff: Stuff,
+) -> Vec<u32> {
     let tiers = tiers.max(2);
     let mut ids = Vec::new();
     let mut n = cells.max(6) as f64;
@@ -253,19 +360,30 @@ pub fn muqarnas_vault(m: &mut BuildingModel, center: DVec3, radius: f64, height:
         let (y0, y1) = (center.y + height * t0, center.y + height * t1);
         let count = n.round() as usize;
         let angle = TAU / count as f64;
-        let shape = m.shape(muqarnas_cell(r0, r1, 0.0, y1 - y0, angle * 1.02, 0.03), stuff);
+        let shape = m.shape(
+            muqarnas_cell(r0, r1, 0.0, y1 - y0, angle * 1.02, 0.03),
+            stuff,
+        );
         for c in 0..count {
             let a = angle * (c as f64 + if k % 2 == 1 { 0.5 } else { 0.0 });
-            ids.push(m.place(shape, v3(center.x, y0, center.z), DMat3::from_rotation_y(-a), DVec3::ONE));
+            ids.push(m.place(
+                shape,
+                v3(center.x, y0, center.z),
+                DMat3::from_rotation_y(-a),
+                DVec3::ONE,
+            ));
         }
         n = (n * 0.82).max(6.0);
     }
     // the star at the top
     let top = radius * 0.12 + 0.05;
-    let cap: Vec<DVec2> = (0..=6).map(|i| {
-        let a = PI * 0.5 * i as f64 / 6.0;
-        v2(top * a.cos(), height * 0.04 * a.sin())
-    }).collect();
+    // from the axis out along its flat foot, so the turned cap is closed
+    let cap: Vec<DVec2> = std::iter::once(v2(0.0, 0.0))
+        .chain((0..=6).map(|i| {
+            let a = PI * 0.5 * i as f64 / 6.0;
+            v2(top * a.cos(), height * 0.04 * a.sin())
+        }))
+        .collect();
     let mut cap_mesh = crate::classical::turned(&cap, 16);
     for v in &mut cap_mesh.vertices {
         v.pos[1] += (center.y + height) as f32;
@@ -280,7 +398,16 @@ pub fn muqarnas_vault(m: &mut BuildingModel, center: DVec3, radius: f64, height:
 
 /// A straight muqarnas cornice `length` long along +X: `tiers` rows of cells stepping out by
 /// `out` each, cell width `cell`. Its back is on z = 0, it hangs out towards +Z, base at y = 0.
-pub fn muqarnas_cornice(m: &mut BuildingModel, at: DVec3, along: DVec3, length: f64, tiers: u32, cell: f64, out: f64, stuff: Stuff) -> Vec<u32> {
+pub fn muqarnas_cornice(
+    m: &mut BuildingModel,
+    at: DVec3,
+    along: DVec3,
+    length: f64,
+    tiers: u32,
+    cell: f64,
+    out: f64,
+    stuff: Stuff,
+) -> Vec<u32> {
     let along = along.with_y(0.0).normalize_or(DVec3::X);
     let front = along.cross(DVec3::Y); // to the right of `along` seen from above: out of the wall
     let turn = DMat3::from_cols(along, DVec3::Y, front);
@@ -298,7 +425,8 @@ pub fn muqarnas_cornice(m: &mut BuildingModel, at: DVec3, along: DVec3, length: 
                         let lift = (1.0 - (2.0 * s - 1.0).abs()).powf(0.8) * 0.5;
                         let y_low = h * lift;
                         let y = y_low + (h - y_low) * t;
-                        let d = out * (1.0 - (t * PI * 0.5).cos()) + 0.04 * (1.0 - (2.0 * s - 1.0).powi(2)) * (1.0 - t) * -1.0;
+                        let d = out * (1.0 - (t * PI * 0.5).cos())
+                            + 0.04 * (1.0 - (2.0 * s - 1.0).powi(2)) * (1.0 - t) * -1.0;
                         v3((s - 0.5) * cell, y, d)
                     })
                     .collect()
@@ -331,13 +459,21 @@ mod tests {
         let top = line.iter().map(|p| p.y).fold(0.0, f64::max);
         assert!(top > 3.0 + 1.15 && top < 3.0 + 1.8, "{top}");
         let pointed = arch_line(span, 3.0, MoorishHead::ALMOHAD, 40);
-        let apex = pointed.iter().copied().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        let apex = pointed
+            .iter()
+            .copied()
+            .max_by(|a, b| a.y.total_cmp(&b.y))
+            .unwrap();
         assert!(apex.x.abs() < 1e-6);
         let lobed = arch_line(span, 3.0, MoorishHead::LOBED, 120);
         assert!(lobed.iter().map(|p| p.y).fold(0.0, f64::max) < apex.y + 1e-9);
         let o = opening(span, 3.0, MoorishHead::ROUND);
         assert!(area(&o) > 0.0);
-        let wall = pierced(&[v2(-2.0, 0.0), v2(2.0, 0.0), v2(2.0, 6.0), v2(-2.0, 6.0)], &[o], 0.5);
+        let wall = pierced(
+            &[v2(-2.0, 0.0), v2(2.0, 0.0), v2(2.0, 6.0), v2(-2.0, 6.0)],
+            &[o],
+            0.5,
+        );
         assert!(!wall.indices.is_empty());
         let mut m = BuildingModel::default();
         let ids = muqarnas_vault(&mut m, DVec3::ZERO, 2.0, 1.6, 5, 16, Stuff::Plaster);

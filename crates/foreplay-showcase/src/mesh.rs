@@ -81,6 +81,14 @@ pub mod mat {
     /// People: living skin, clothes and scalp (`play/skin.rs`, skin.wgsl).
     /// colour = skin or dye; every other field is packed, see `play::skin`.
     pub const PERSON_SKIN: u32 = 31;
+    /// Inside of the train (`play/train.rs`, only for `TexturedDraw`): colour alpha = light of its
+    /// lamps on this point, or 1 + its own glow; ao = share of the sky it sees.
+    pub const ROOM: u32 = 33;
+    /// The same under varnish or enamel.
+    pub const ROOM_GLOSS: u32 = 34;
+    /// RockForge granite (`foreplay-quarry`), wet or dry. uv = bed hardness, freshness;
+    /// aux = openness; colour alpha = dryness.
+    pub const STONE: u32 = 32;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

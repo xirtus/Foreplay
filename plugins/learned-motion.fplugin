@@ -1,14 +1,15 @@
 {
   "id": "learned-motion",
-  "name": "Learned motion (motion matching locomotion)",
+  "name": "Instinct (procedural animation)",
   "category": "character",
-  "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps ankles, toes and knees inside human limits, running out a stumble with procedural steps, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+  "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading), running out a stumble with procedural steps, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
   "status": "experimental",
   "crate": "foreplay-motion",
   "paths": [
     "crates/foreplay-motion",
     "crates/foreplay-showcase/src/play/hero/learned.rs",
-    "crates/foreplay-showcase/src/play/hero/jump.rs"
+    "crates/foreplay-showcase/src/play/hero/jump.rs",
+    "crates/foreplay-showcase/src/play/hero/fight.rs"
   ],
   "entry": [
     "bvh::parse",
@@ -18,6 +19,10 @@
     "grow::Gait",
     "body::BodyDriver",
     "joints::limit",
+    "comfort::Body",
+    "swim::Swimmer",
+    "comfort::Rule",
+    "combat::Move",
     "runout::Runout",
     "own::database",
     "foreplay_people::Mover"

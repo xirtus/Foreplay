@@ -19,6 +19,7 @@ use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::building_pieces::{PieceLod, PieceMesh};
 use crate::building_trim::{join, shifted, sweep, tube};
 use crate::landmark_set::Landmark;
+use crate::take_apart::Shell;
 use crate::mosque_kit::*;
 use crate::mosque_persian::{ShahMosqueSpec, shah_mosque};
 use bevy_math::{DVec2, DVec3};
@@ -287,6 +288,8 @@ pub(crate) fn pendentive(f: &Face, span: f64, spring: f64, head: Head, top: &dyn
 struct Build {
     m: BuildingModel,
     w: Walls,
+    /// Size of the blocks of brickwork inside the domes; 0 leaves them out, as nobody sees them.
+    laid: f64,
 }
 
 const STONE: (Stuff, f32) = (Stuff::Limestone, 0.0);
@@ -295,6 +298,8 @@ const PALE: (Stuff, f32) = (Stuff::Limestone, 1.0);
 const INNER: (Stuff, f32) = (Stuff::Plaster, paint::WHITE);
 /// White and red stones in turn.
 const ROW: [(Stuff, f32); 2] = [(Stuff::Marble, 0.0), (Stuff::Marble, 5.0)];
+/// The paler pair of the court.
+const PALE_ROW: [(Stuff, f32); 2] = [(Stuff::Marble, 0.0), (Stuff::Marble, 3.0)];
 const SIDES: [DVec3; 4] = [DVec3::Z, DVec3::X, DVec3::NEG_Z, DVec3::NEG_X];
 const CORNERS: [(f64, f64); 4] = [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)];
 
@@ -323,6 +328,22 @@ fn levels(s: &SuleymaniyeSpec) -> Levels {
 }
 
 pub fn suleymaniye(s: &SuleymaniyeSpec) -> Result<BuildingModel, String> {
+    build(s, 0.0)
+}
+
+/// The mosque with the brick shells of its domes, ready to be taken apart by
+/// [`crate::take_apart::cut`]. `size` is that of its bricks against hand-sized
+/// blocks of ten.
+pub fn suleymaniye_masonry(s: &SuleymaniyeSpec, size: f64) -> Result<BuildingModel, String> {
+    build(s, size)
+}
+
+/// The mosque in under 60,000 closed pieces, for a building that is going to be hit.
+pub fn suleymaniye_pieces(s: &SuleymaniyeSpec) -> Result<BuildingModel, String> {
+    Ok(crate::take_apart::cut(&suleymaniye_masonry(s, 2.0)?, &crate::take_apart::Blocks::coarse()))
+}
+
+fn build(s: &SuleymaniyeSpec, laid: f64) -> Result<BuildingModel, String> {
     let ok = s.dome > 8.0
         && s.height > s.dome * 1.2
         && s.hall.min_element() > s.dome * 1.9
@@ -338,6 +359,7 @@ pub fn suleymaniye(s: &SuleymaniyeSpec) -> Result<BuildingModel, String> {
             ..Default::default()
         },
         w: Walls::default(),
+        laid,
     };
     b.core(s);
     b.aisles(s);
@@ -352,10 +374,18 @@ pub fn suleymaniye(s: &SuleymaniyeSpec) -> Result<BuildingModel, String> {
         elevation: 0.0,
         height: s.height * 0.34,
     });
+    crate::mosque_kit::unload_skins(&mut b.m);
     Ok(b.m)
 }
 
 impl Build {
+    /// Brickwork between a painted dome at `at` and the lead `foot` above it.
+    fn bricks(&mut self, at: DVec3, inner: &DomeLine, lead: &DomeLine, foot: f64, below: f64, a: [f64; 2]) {
+        if self.laid > 0.0 {
+            with_tint(&mut self.m, 0.0, |m| Shell { inner, lead, foot, below, a, size: self.laid }.lay(m, at));
+        }
+    }
+
     fn cornice(&mut self, plan: &[DVec2], y: f64, out: f64, h: f64, stuff: Stuff) {
         round_cornice(&mut self.m, plan, y, out, h, stuff);
     }
@@ -408,7 +438,7 @@ impl Build {
                 along: DVec3::Y.cross(-out),
                 up: DVec3::Y * tilt.cos() - out * tilt.sin(),
             };
-            self.medallion(&f, 2.0 * u);
+            self.medallion(&f, 2.5 * u);
         }
         self.drum(s, &l);
         for side in [1.0, -1.0] {
@@ -447,17 +477,15 @@ impl Build {
         for out in SIDES {
             let f = Face::wall(p + out * core, out);
             cornice(&mut self.m, &f.moved(0.0, y, 0.0), [-core, core], 1.45 * k, 0.42 * u, 3, Stuff::Marble);
-            let (w, sp) = (core * 0.85, 3.1 * k);
-            let h = Head::Pointed(1.2);
+            // a slim niche in bare stone
+            let (w, sp) = (core * 0.42, 4.3 * k);
+            let h = Head::Pointed(1.25);
             let o = h.opening(w, sp, 20);
             let g = f.moved(0.0, 3.5 * k, 0.0);
-            let frame = rect(v2(-w * 0.5 - 0.45, -0.35), v2(w * 0.5 + 0.45, sp + h.rise(w) + 0.45));
+            let frame = rect(v2(-w * 0.5 - 0.30, -0.30), v2(w * 0.5 + 0.30, sp + h.rise(w) + 0.40));
             g.put(&mut self.m, pierced(&frame, std::slice::from_ref(&o), 0.0, 0.20, v2(0.0, sp)), Stuff::Marble);
-            with_tint(&mut self.m, paint::BORDER, |m| {
-                let p: Vec<DVec2> = frame.iter().rev().copied().collect();
-                g.moved(0.0, 0.0, 0.20).put(m, moulding(&p, &band(0.26, 0.05), true), Stuff::Plaster)
-            });
-            with_tint(&mut self.m, glaze::IZNIK, |m| g.put(m, pierced(&o, &[], 0.0, 0.03, v2(0.0, sp)), Stuff::GlazedTile));
+            let path: Vec<DVec2> = frame.into_iter().rev().collect();
+            g.moved(0.0, 0.0, 0.20).put(&mut self.m, moulding(&path, &band(0.14, 0.06), true), Stuff::Marble);
         }
     }
 
@@ -470,7 +498,7 @@ impl Build {
             v.uv = v.uv.map(|x| x / r as f32);
             v.edge = r as f32;
         }
-        with_tint(&mut self.m, 15.0, |m| f.put(m, g, Stuff::GlazedTile));
+        with_tint(&mut self.m, glaze::ROUND, |m| f.put(m, g, Stuff::GlazedTile));
         let prof = [(-0.02, 0.0), (-0.02, 0.09), (0.03, 0.13), (0.07, 0.13), (0.10, 0.07), (0.13, 0.07), (0.14, -0.05)].map(|(x, z)| v2(x * r, z));
         f.put(&mut self.m, moulding(&ring, &prof, true), Stuff::Gilt);
     }
@@ -508,18 +536,20 @@ impl Build {
         }
         let rise = s.height - l.drum[1];
         let at = DVec3::Y * l.drum[1];
-        self.painted_dome(at, &DomeLine::Round { r: r + 0.02, rise }, [0.0, TAU], 32);
+        let inner = DomeLine::Round { r: r + 0.02, rise };
+        self.painted_dome(at, &inner, [0.0, TAU], 32, paint::GREAT);
         let line = DomeLine::Round { r: ro + 0.15 * u, rise: rise + 0.75 * k };
+        self.bricks(at, &inner, &line, 0.45 * k, ro, [0.0, TAU]);
         lead_dome(&mut self.m, at + DVec3::Y * 0.45 * k, &line, [0.0, TAU], 96);
         finial(&mut self.m, at + DVec3::Y * (0.40 * k + line.height()), 4.2 * k, 0.0);
     }
 
     /// Inside of a dome or half dome in painted plaster, in pieces of an eighth.
-    fn painted_dome(&mut self, at: DVec3, line: &DomeLine, a: [f64; 2], gores: u32) {
+    fn painted_dome(&mut self, at: DVec3, line: &DomeLine, a: [f64; 2], gores: u32, tint: f32) {
         let parts = ((a[1] - a[0]) / (PI / 4.0)).round().max(1.0);
         let step = (a[1] - a[0]) / parts;
         let fine = if line.at(0.0).x > 6.0 { [16, 36] } else { [8, 16] };
-        with_tint(&mut self.m, paint::DOME, |m| {
+        with_tint(&mut self.m, tint, |m| {
             let id = m.shape(shell(line, [0.0, step], 0.0, gores, true, fine), Stuff::Plaster);
             for i in 0..parts as u32 {
                 m.stand(id, at, a[0] + step * f64::from(i));
@@ -557,12 +587,26 @@ impl Build {
             let f = Face::wall(c + out * ro + DVec3::Y * foot, out);
             self.w.wall(&mut self.m, &f, &rect(v2(-w * 0.5, 0.0), v2(w * 0.5, win)), &[hole], &leaves);
         }
+        // the walk goes on round the foot of the half dome
+        let mut part_ = Copies::new(|m| walk(m, &Face::wall(DVec3::ZERO, DVec3::Z), 2.0 * r * (step * 0.5).sin(), l));
+        for i in 0..bays {
+            let out = around(a[0] + step * (f64::from(i) + 0.5));
+            part_.on(&mut self.m, &Face::wall(c + out * r * (step * 0.5).cos() + DVec3::Y * (foot - 0.45 * k), -out));
+        }
+        // stone blocks take up its ends
+        for sx in [1.0, -1.0] {
+            let p = c + v3(sx * (r + 0.05 * u), foot, 0.0);
+            self.m.block(p + v3(-0.80 * u, -1.45 * k, -0.55 * u), p + v3(0.80 * u, 0.22 * k, 0.55 * u), 0.06, Stuff::Marble);
+        }
         let at = c + DVec3::Y * (foot + win);
-        self.painted_dome(at, &DomeLine::Round { r: r + 0.02, rise }, a, 32);
+        let inner = DomeLine::Round { r: r + 0.02, rise };
+        self.painted_dome(at, &inner, a, 32, paint::HALF);
         for (y, h) in [(foot - 0.45 * k, 0.5 * k), (foot + win - 0.1 * k, 0.4 * k)] {
             self.inner_ring(c, r + 0.05, y, 0.36 * u, h, a);
         }
-        lead_dome(&mut self.m, at + DVec3::Y * 0.35 * k, &DomeLine::Round { r: ro + 0.12 * u, rise: rise + 0.7 * k }, a, 88);
+        let line = DomeLine::Round { r: ro + 0.12 * u, rise: rise + 0.7 * k };
+        self.bricks(at, &inner, &line, 0.35 * k, ro, a);
+        lead_dome(&mut self.m, at + DVec3::Y * 0.35 * k, &line, a, 88);
         let path: Vec<DVec3> = (0..=bays)
             .map(|i| at + around(a[0] + step * f64::from(i)) * (ro / (step * 0.5).cos()))
             .collect();
@@ -584,7 +628,7 @@ impl Build {
         o.push(v2(r, foot));
         o.dedup_by(|a, b| a.distance(*b) < 1e-6);
         let f = Face::wall(c, v3(0.0, 0.0, -side));
-        with_tint(&mut self.m, paint::STENCIL, |m| f.put(m, pierced(&o, &[], -0.5 * u, 0.12, DVec2::ZERO), Stuff::Plaster));
+        with_tint(&mut self.m, paint::WHITE, |m| f.put(m, pierced(&o, &[], -0.5 * u, 0.12, DVec2::ZERO), Stuff::Plaster));
 
         // three equal arches under the ring; the outer two open into small half domes
         let part = 28f64.to_radians();
@@ -641,9 +685,18 @@ impl Build {
                     f.point(p.x, p.y, -len * v)
                 };
                 let g = sheet(&at, 24, 4, &|x, v| (v2((x - 0.5) * clear * 1.6, v * len), 0.0), false);
-                with_tint(&mut self.m, paint::STENCIL, |m| m.once(facing(g, f.point(0.0, spring, -len * 0.5)), Stuff::Plaster));
+                with_tint(&mut self.m, paint::ROSES, |m| m.once(facing(g, f.point(0.0, spring, -len * 0.5)), Stuff::Plaster));
             } else {
                 self.exedra(l, &f, clear * 0.5, spring, head.rise(clear));
+            }
+        }
+        // the outer arches come down on corbels at the great piers
+        for sx in [1.0, -1.0] {
+            let a = 3.0 * part;
+            let tip = c + v3(sx * r * a.sin(), 0.0, side * r * a.cos());
+            for (y0, y1, e) in [(spring - 2.3 * k, spring - 1.7 * k, 0.34), (spring - 1.7 * k, spring - 1.1 * k, 0.46), (spring - 1.1 * k, foot - 0.5 * k, 0.56)] {
+                let (p, e) = (tip + v3(sx * 0.12 * u, 0.0, -side * 0.35 * u), e * u);
+                with_tint(&mut self.m, 1.0, |m| m.block(p + v3(-e, y0, -e * 1.5), p + v3(e, y1, e * 1.5), 0.05, Stuff::Limestone));
             }
         }
         // end wall of the vault, with coloured windows
@@ -716,7 +769,7 @@ impl Build {
             let line: Vec<DVec2> = line.iter().map(|p| v2(p.x * side, p.y)).collect();
             let f = Face::floor(DVec3::Y * spring, v3(0.0, 0.0, side));
             let line: Vec<DVec2> = line.iter().map(|p| v2(-p.x, p.y)).collect();
-            with_tint(&mut self.m, paint::STENCIL, |m| f.put(m, pierced(&line, &[], 0.0, 0.35, DVec2::ZERO), Stuff::Plaster));
+            with_tint(&mut self.m, paint::ROSES, |m| f.put(m, pierced(&line, &[], 0.0, 0.35, DVec2::ZERO), Stuff::Plaster));
         }
     }
 
@@ -726,7 +779,8 @@ impl Build {
         let out = -f.out();
         let turn = out.x.atan2(out.z);
         let a = [turn - FRAC_PI_2, turn + FRAC_PI_2];
-        self.painted_dome(f.at + DVec3::Y * spring, &DomeLine::Round { r, rise }, a, 20);
+        let inner = DomeLine::Round { r, rise };
+        self.painted_dome(f.at + DVec3::Y * spring, &inner, a, 20, paint::DOME);
         self.inner_ring(f.at, r + 0.03, spring - 0.2 * k, 0.26 * u, 0.35 * k, a);
         // outside: a low wall with windows over the roof, then lead
         let n = 7u32;
@@ -742,7 +796,9 @@ impl Build {
             self.w.wall(&mut self.m, &g, &rect(v2(-w * 0.5, 0.0), v2(w * 0.5, h)), &[hole], &leaves);
         }
         let top = f.at + DVec3::Y * (foot + h);
-        lead_dome(&mut self.m, top, &DomeLine::Round { r: ro + 0.2 * u, rise: spring + rise + 0.7 * k - top.y }, a, 44);
+        let line = DomeLine::Round { r: ro + 0.2 * u, rise: spring + rise + 0.7 * k - top.y };
+        self.bricks(f.at + DVec3::Y * spring, &inner, &line, foot + h - spring, r + 0.33 * u, a);
+        lead_dome(&mut self.m, top, &line, a, 44);
     }
 
     /// Wall under a side arch: three rows of windows above, columns below, steps outside.
@@ -761,21 +817,14 @@ impl Build {
             let pitch = span * room / f64::from(n);
             for i in 0..n {
                 let x = (f64::from(i) - f64::from(n - 1) * 0.5) * pitch;
-                let fill = if i % 2 == 0 { Fill::Stained } else { Fill::Clear };
-                holes.push(Hole { x, y, w: w * u, spring: sp * k, head: Head::Pointed(1.08), fill });
+                holes.push(Hole { x, y, w: w * u, spring: sp * k, head: Head::Pointed(1.08), fill: Fill::Clear });
             }
         }
         let leaves = Leaves { thick: 1.3 * u, outer: STONE, inner: INNER, frames: [true, true] };
         self.w.wall(&mut self.m, &f, &o, &holes, &leaves);
-        // inscription bands between the rows, inside
-        let g = Face::wall(v3(x - side * 1.3 * u, 0.0, 0.0), v3(-side, 0.0, 0.0));
-        for y in [15.0, 20.7, 26.6] {
-            let y = y * k;
-            let share = if y > l.arch { head.half_at((y + 0.8 * k - l.arch) / (span * 0.5)) } else { 1.0 };
-            let e = span * 0.5 * share;
-            let strip = moulding(&[v2(-e, 0.0), v2(e, 0.0)], &band(0.84 * k, 0.09), false);
-            with_tint(&mut self.m, glaze::KUFIC, |m| g.moved(0.0, y + 0.42 * k, 0.0).put(m, strip, Stuff::GlazedTile));
-        }
+        // a walk on muqarnas along the foot of the windows
+        let g = Face::wall(v3(x - side * 1.3 * u, base - 0.45 * k, 0.0), v3(-side, 0.0, 0.0));
+        walk(&mut self.m, &g, span, l);
         // arcade on two great columns
         let (big, post, spring, edge) = (9.4 * u, 0.65 * u, 8.9 * k, span * 0.5);
         let col = big * 0.5 + post;
@@ -850,6 +899,7 @@ impl Build {
         }
         let at = foot + DVec3::Y * (h + 0.45);
         let line = DomeLine::Round { r: r * 1.10, rise: r * 1.02 };
+        self.bricks(at, &DomeLine::Round { r: r * 0.68, rise: r * 0.66 }, &line, 0.0, r, [0.0, TAU]);
         lead_dome(&mut self.m, at, &line, [0.0, TAU], 24);
         finial(&mut self.m, at + DVec3::Y * r, r * 0.75, 0.0);
     }
@@ -871,9 +921,12 @@ impl Build {
         }
         let at = c + DVec3::Y * (ceil + 0.5 + high);
         let rise = r * 0.80;
-        self.painted_dome(at, &DomeLine::Round { r: r + 0.02, rise }, [0.0, TAU], 16);
+        let inner = DomeLine::Round { r: r + 0.02, rise };
+        self.painted_dome(at, &inner, [0.0, TAU], 16, paint::DOME);
+        let line = DomeLine::Round { r: ro + 0.12, rise: rise + 0.5 * k };
+        self.bricks(at, &inner, &line, 0.25, ro, [0.0, TAU]);
         self.cornice(&plan_ring(c, ro, n, step * 0.5), at.y - 0.05, 0.24 * u, 0.34 * k, Stuff::Limestone);
-        lead_dome(&mut self.m, at + DVec3::Y * 0.25, &DomeLine::Round { r: ro + 0.12, rise: rise + 0.5 * k }, [0.0, TAU], 40);
+        lead_dome(&mut self.m, at + DVec3::Y * 0.25, &line, [0.0, TAU], 40);
         finial(&mut self.m, at + DVec3::Y * (rise + 0.5 * k + 0.2), 1.5 * k, 0.0);
     }
 
@@ -892,7 +945,7 @@ impl Build {
                 let ring = plan_ring(DVec3::ZERO, r, 40, 0.0);
                 let f = Face::floor(v3(mid, ceil, z), DVec3::NEG_Z);
                 let g = pierced(&rect(v2(-hx, -w * 0.5), v2(hx, w * 0.5)), &[ring], 0.0, 0.5, DVec2::ZERO);
-                with_tint(&mut self.m, paint::STENCIL, |m| f.put(m, g, Stuff::Plaster));
+                with_tint(&mut self.m, paint::ROSES, |m| f.put(m, g, Stuff::Plaster));
                 self.small_dome(v3(mid, 0.0, z), r, ceil, &l);
             }
             // arches across the aisle between the bays
@@ -1138,7 +1191,7 @@ impl Build {
         // a dome over every bay of the walk
         let r = dx.min(dz) * 0.5 - 0.5 * u;
         let mut roof = tops.map(|top| {
-            let mut b = Self { m: BuildingModel { bears: true, ..Default::default() }, w: Walls::default() };
+            let mut b = Self { m: BuildingModel { bears: true, ..Default::default() }, w: Walls::default(), laid: self.laid };
             b.walk_dome(v2(dx, dz), r, top, u, k);
             Copies::new(|m| *m = b.m)
         });
@@ -1148,6 +1201,22 @@ impl Build {
                     roof[usize::from(j == 0)].put(&mut self.m, at(f64::from(i) + 0.5, f64::from(j) + 0.5), 0.0);
                 }
             }
+        }
+        // the bay before the door stands higher: writing under a crest of leaves
+        let mid = Face::wall(at(f64::from(nx) * 0.5, 1.0) + v3(0.0, tops[1], wide * 0.5), DVec3::Z);
+        let (hw, high) = (dx * 0.5 + 0.25 * u, 2.3 * k);
+        mid.put(&mut self.m, pierced(&rect(v2(-hw, 0.0), v2(hw, high)), &[], -wide, 0.10, DVec2::ZERO), Stuff::Marble);
+        let g = mid.moved(0.0, 0.0, 0.10);
+        with_tint(&mut self.m, glaze::KUFIC, |m| g.put(m, moulding(&[v2(-hw * 0.84, high * 0.5), v2(hw * 0.84, high * 0.5)], &band(1.15 * k, 0.05), false), Stuff::GlazedTile));
+        let frame: Vec<DVec2> = rect(v2(-hw * 0.88, high * 0.5 - 0.72 * k), v2(hw * 0.88, high * 0.5 + 0.72 * k)).into_iter().rev().collect();
+        g.put(&mut self.m, moulding(&frame, &band(0.13, 0.09), true), Stuff::Gilt);
+        cornice(&mut self.m, &g.moved(0.0, high - 0.30 * k, 0.0), [-hw, hw], 0.45 * k, 0.30 * u, 2, Stuff::Marble);
+        let n = 9;
+        let lw = 2.0 * hw / f64::from(n);
+        let leaf = Head::Pointed(1.5).opening(lw * 0.86, 0.25 * k, 12);
+        for i in 0..n {
+            let g = g.moved((f64::from(i) + 0.5) * lw - hw, high + 0.15 * k, 0.12 * u);
+            g.put(&mut self.m, pierced(&leaf, &[], -0.22, 0.0, DVec2::ZERO), Stuff::Marble);
         }
         self.court_walls(s, &l, tops, z0);
         // plinth and string course round the court
@@ -1178,10 +1247,11 @@ impl Build {
         let ceil = top - 0.35 * k;
         let h = d * 0.5;
         let ring = plan_ring(DVec3::ZERO, r, 32, 0.0);
-        with_tint(&mut self.m, paint::STENCIL, |m| {
+        with_tint(&mut self.m, paint::ROSES, |m| {
             Face::floor(DVec3::Y * ceil, DVec3::NEG_Z).put(m, pierced(&rect(-h, h), std::slice::from_ref(&ring), 0.0, 0.3, DVec2::ZERO), Stuff::Plaster)
         });
-        self.painted_dome(DVec3::Y * (ceil + 0.3), &DomeLine::Round { r: r + 0.01, rise: r * 0.86 }, [0.0, TAU], 16);
+        let inner = DomeLine::Round { r: r + 0.01, rise: r * 0.86 };
+        self.painted_dome(DVec3::Y * (ceil + 0.3), &inner, [0.0, TAU], 16, paint::DOME);
         // lead plate, eight-sided foot, dome
         Face::floor(DVec3::Y * (top - 0.02), DVec3::NEG_Z).put(&mut self.m, pierced(&rect(-h, h), &[ring], 0.0, 0.14, DVec2::ZERO), Stuff::Lead);
         let ro = r + 0.38 * u;
@@ -1190,6 +1260,7 @@ impl Build {
         self.m.once(sweep(&prof, &foot, DVec3::Y, true), Stuff::Limestone);
         let at = DVec3::Y * (top + 0.8 * k);
         let line = DomeLine::Round { r: ro + 0.06, rise: ro * 0.90 };
+        self.bricks(DVec3::Y * (ceil + 0.3), &inner, &line, at.y - ceil - 0.3, ro * 0.95, [0.0, TAU]);
         lead_dome(&mut self.m, at, &line, [0.0, TAU], 32);
         finial(&mut self.m, at + DVec3::Y * (line.height() - 0.05), 1.0 * k, 0.0);
     }
@@ -1239,7 +1310,7 @@ impl Build {
 
     /// Low marble house over the fountain, with carved screens.
     fn fountain(&mut self, c: DVec3, u: f64) {
-        let (hx, hz, h) = (3.3 * u, 2.3 * u, 3.3 * u);
+        let (hx, hz, h) = (3.0 * u, 2.0 * u, 2.7 * u);
         let m = &mut self.m;
         m.block(c + v3(-hx - 0.5, 0.0, -hz - 0.5), c + v3(hx + 0.5, 0.22, hz + 0.5), 0.04, Stuff::Marble);
         let c = c + DVec3::Y * 0.22;
@@ -1249,7 +1320,10 @@ impl Build {
             let p = 2.0 * w / f64::from(n);
             let id = m.shape(lattice(p - 0.34, h - 0.75, 0.24, 0.10, 0.10), Stuff::Marble);
             for i in 0..n {
-                f.moved((f64::from(i) - f64::from(n - 1) * 0.5) * p, 0.35, -0.12).set(m, id);
+                let g = f.moved((f64::from(i) - f64::from(n - 1) * 0.5) * p, 0.35, -0.12);
+                g.set(m, id);
+                let (w, h, head) = (p - 0.72, h - 0.75, Head::Pointed(1.06));
+                g.put(m, pierced(&gate_line(p - 0.3, h, w, h - 0.22 - head.rise(w), head), &[], -0.02, 0.12, DVec2::ZERO), Stuff::Marble);
             }
             for i in 0..=n {
                 let q = f.point((f64::from(i) - f64::from(n) * 0.5) * p, 0.0, -0.12);
@@ -1388,6 +1462,20 @@ pub(crate) fn lamp_ring(m: &mut BuildingModel, one: &mut Copies, c: DVec3, r: f6
     }
 }
 
+/// Narrow walk on a painted muqarnas cornice with a railing, `w` wide on a face.
+fn walk(m: &mut BuildingModel, f: &Face, w: f64, l: &Levels) {
+    let (h, out, e) = (0.95 * l.k, 0.62 * l.u, w * 0.5);
+    with_tint(m, paint::CELL, |m| cornice(m, &f.moved(0.0, -h, 0.0), [-e, e], h, out, 3, Stuff::Plaster));
+    let slab = pierced(&rect(v2(-e, 0.0), v2(e, 0.14)), &[], -0.05, out + 0.10, DVec2::ZERO);
+    f.put(m, slab, Stuff::Marble);
+    let n = (w / 1.6).round().max(1.0);
+    let p = w / n;
+    let id = m.shape(lattice(p - 0.02, 0.80 * l.k, 0.20, 0.035, 0.04), Stuff::WroughtIron);
+    for i in 0..n as i32 {
+        f.moved((f64::from(i) + 0.5) * p - e, 0.14, out).set(m, id);
+    }
+}
+
 /// One bay of the arcades of a court at the origin, looking along +Z.
 #[allow(clippy::too_many_arguments)]
 fn arcade_bay(m: &mut BuildingModel, w: f64, col: f64, top: f64, wide: f64, head: Head, u: f64, k: f64) {
@@ -1398,9 +1486,9 @@ fn arcade_bay(m: &mut BuildingModel, w: f64, col: f64, top: f64, wide: f64, head
     o.extend([v2(w * 0.5, col), v2(w * 0.5, top), v2(-w * 0.5, top)]);
     g.put(m, pierced(&o, &[], -wide, 0.0, DVec2::ZERO), Stuff::Marble);
     for f in [g, Face::wall(DVec3::Z * wide * -0.5, DVec3::NEG_Z)] {
-        voussoirs(m, &f, clear, col, head, 0.48 * u, [-0.25, 0.045], 23, ROW);
+        voussoirs(m, &f, clear, col, head, 0.48 * u, [-0.25, 0.045], 23, PALE_ROW);
     }
-    // half discs of red stone where the arches meet
+    // half discs of pink stone where the arches meet
     for sx in [-1.0, 1.0] {
         let c = v2(sx * w * 0.5, col + head.rise(clear) * 0.80);
         let disc: Vec<DVec2> = (0..=16)
@@ -1409,7 +1497,7 @@ fn arcade_bay(m: &mut BuildingModel, w: f64, col: f64, top: f64, wide: f64, head
                 c + v2(-sx * t.sin(), t.cos()) * 0.34 * u
             })
             .collect();
-        with_tint(m, 5.0, |m| g.put(m, pierced(&disc, &[], 0.0, 0.03, DVec2::ZERO), Stuff::Marble));
+        with_tint(m, 3.0, |m| g.put(m, pierced(&disc, &[], 0.0, 0.03, DVec2::ZERO), Stuff::Marble));
     }
     cornice(m, &g.moved(0.0, top - 0.55 * k, 0.0), [-w * 0.5, w * 0.5], 0.55 * k, 0.34 * u, 2, Stuff::Marble);
     m.once(tube(&[v3(-w * 0.5, col + 0.12, 0.0), v3(w * 0.5, col + 0.12, 0.0)], 0.035, 6), Stuff::WroughtIron);

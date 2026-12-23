@@ -1,7 +1,8 @@
 //! Learned motion on the hero's rig (`foreplay-motion`, plugin
 //! `learned-motion`): standing, walking, running and sprinting picked frame
 //! by frame from our own motion, with planted feet, instead of a looping
-//! gait. The other modes (jump, climb, swim, boards) keep their own poses.
+//! gait. Swimming is in `swimming`; the other modes (jump,
+//! climb, boards) keep their own poses.
 
 use super::rig::{self, Globals, Pose, Skeleton, HIPS, NJ, PARENT, ROOT};
 use bevy_math::{Quat, Vec3};
@@ -74,6 +75,11 @@ fn bones(sk: &Skeleton) -> Vec<BodyBone> {
     out
 }
 
+/// Puts poses of the motion skeleton `from` on the rig.
+pub fn driver(from: &foreplay_motion::skeleton::Skeleton, sk: &Skeleton) -> Option<BodyDriver> {
+    BodyDriver::new(from, &NAMES, bones(sk))
+}
+
 /// One character's learned motion.
 pub struct Learned {
     db: Arc<Database>,
@@ -116,8 +122,8 @@ impl Learned {
 
     /// `None` when the motion's skeleton misses a leg joint.
     pub fn new(db: Arc<Database>, sk: &Skeleton) -> Option<Self> {
-        let scale = BodyDriver::new(&db.skeleton, &NAMES, bones(sk))?.leg_ratio;
-        let driver = BodyDriver::new(&db.skeleton.scaled(scale), &NAMES, bones(sk))?;
+        let scale = driver(&db.skeleton, sk)?.leg_ratio;
+        let driver = driver(&db.skeleton.scaled(scale), sk)?;
         Some(Self {
             runs: db.names.iter().map(|n| n.starts_with("run")).collect(),
             matcher: Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0),

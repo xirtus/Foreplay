@@ -21,17 +21,17 @@ pub const CAR: Car = Car {
 };
 
 const FORM: Form = Form { skin: body, axle: 0.985, rear: 3.728, tail: 4.860 };
-const TYRE: Tyre = Tyre { r: 0.338, wide: 0.222, bead: 0.1955, hub: 0.329, blocks: false };
+pub(crate) const TYRE: Tyre = Tyre { r: 0.338, wide: 0.222, bead: 0.1955, hub: 0.329, blocks: false };
 
 fn c(x: f32, y: f32, z: f32) -> Vec3 { FORM.c(x, y, z) }
 fn r(p: Vec3) -> Vec3 { FORM.r(p) }
 
 fn sweep(y: f32) -> f32 {
-    // the two nostrils stand forward, a cleft between them, the lamps well behind
-    0.115 * ease(0.440, 0.560, y) + 0.115 * ease(0.62, 0.90, y).powi(2) + 0.022 * ease(0.050, 0.010, y) + 0.030 * (y / 0.45).powi(2).min(1.0)
+    // a rounded prow between the nostrils, which lie back to the lamps; then the corner
+    glide(&[[0.0, -0.014], [0.035, -0.008], [0.075, 0.010], [0.30, 0.044], [0.50, 0.088], [0.60, 0.118], [0.70, 0.142], [0.80, 0.188], [0.90, 0.285]], y)
 }
 fn nose(y: f32, z: f32) -> f32 {
-    let mid = glide(&[[0.17, 0.420], [0.22, 0.300], [0.27, 0.215], [0.33, 0.130], [0.40, 0.066], [0.47, 0.022], [0.55, 0.002], [0.62, 0.000], [0.68, 0.014], [0.715, 0.040], [0.745, 0.095], [0.780, 0.22], [0.82, 0.45]], z);
+    let mid = glide(&[[0.17, 0.420], [0.22, 0.300], [0.27, 0.215], [0.33, 0.130], [0.40, 0.066], [0.47, 0.022], [0.55, 0.002], [0.62, 0.000], [0.68, 0.014], [0.715, 0.040], [0.745, 0.095], [0.775, 0.185], [0.810, 0.280], [0.860, 0.400], [0.950, 0.600]], z);
     let low = ease(0.44, 0.34, z);
     mid + sweep(y) * (1.0 - 0.45 * low) + 0.05 * low * (y / 0.9).powi(4)
 }
@@ -134,16 +134,21 @@ fn cut() -> Cut {
             rails: 0.400, track: [1.530, 1.520], tyre: TYRE, kg: 0.98, brow: 0.715, bumpers: [[0.130, 0.400, 0.430], [4.755, 0.430, 0.560]],
         },
         cell: 0.0095, wide: 0.97, arch, low, nose: front, hood, scuttle, door, sill, roof, deck: shelf, boot, tail: stern, screen, rear, glass, quarter: none,
-        vent: None, over: Finish::Paint, cloth: (mild, 0.9), bright: true,
+        vent: None, over: Finish::Paint, cloth: (mild, 0.9), bright: true, behind: None, bed: None,
     }
 }
 
+const NOSTRIL: [[f32; 2]; 15] = [
+    [0.066, 0.520], [0.076, 0.500], [0.098, 0.490], [0.270, 0.496], [0.380, 0.506], [0.440, 0.522], [0.486, 0.548], [0.516, 0.582], [0.530, 0.622], [0.526, 0.660], [0.508, 0.684], [0.478, 0.694], [0.098, 0.702],
+    [0.076, 0.694], [0.066, 0.674],
+];
+
 fn face(b: &mut Bench, nose: &Mesh) {
     let steel = mild();
-    let nostril = |p: Vec3| { let q = r(p); poly(q.y, q.z, &[[0.070, 0.500], [0.400, 0.505], [0.428, 0.660], [0.390, 0.684], [0.070, 0.690]], 0.030) };
-    let eye = |p: Vec3| { let q = r(p); Vec2::new(q.y - 0.655, q.z - 0.610).length() - 0.104 };
-    let turn = |p: Vec3| { let q = r(p); square(q.y, q.z, [0.565, 0.390], [0.700, 0.446], 0.012) };
-    let vent = |p: Vec3| { let q = r(p); square(q.y, q.z, [-0.36, 0.392], [0.36, 0.428], 0.014) };
+    let nostril = |p: Vec3| { let q = r(p); poly(q.y, q.z, &NOSTRIL, 0.006) };
+    let eye = |p: Vec3| { let q = r(p); square(q.y, q.z, [0.592, 0.512], [0.786, 0.706], 0.066) };
+    let turn = |p: Vec3| { let q = r(p); square(q.y, q.z, [0.600, 0.396], [0.742, 0.454], 0.012) };
+    let vent = |p: Vec3| { let q = r(p); square(q.y, q.z - 0.020 * (q.y - 0.09), [0.090, 0.398], [0.470, 0.428], 0.012) };
     // a soft nose painted with the car, bumper and all
     b.stage = 8;
     let soft = plastic();
@@ -155,28 +160,28 @@ fn face(b: &mut Bench, nose: &Mesh) {
     b.rides("nostril lip ~", bead(&hole, 0.0040, 0.0040, true), Finish::Chrome, 0.2, "front bumper cover");
     // black mesh in the depth of each
     let deep = 0.118;
-    b.sheet("grille ~", Mesh::grid(10, 24, |s, t| c(deep + 0.018 + sweep(0.25), 0.072 + 0.345 * t, 0.500 + 0.185 * s)), Finish::Black, 2.0, 0.5, &soft);
+    b.sheet("grille ~", Mesh::grid(10, 24, |s, t| { let y = 0.078 + 0.420 * t; c(deep + 0.018 + sweep(y), y, 0.502 + 0.190 * s) }), Finish::Black, 2.0, 0.5, &soft);
     let mut comb = Mesh::default();
     let cell = 0.0110f32;
-    for i in 0..18 {
+    for i in 0..23 {
         for j in 0..11 {
             let m = [0.090 + i as f32 * cell * 1.732 + if j % 2 == 0 { 0.0 } else { cell * 0.866 }, 0.514 + j as f32 * cell * 1.5];
-            if m[0] > 0.400 { continue; }
-            let ring: Vec<Vec3> = (0..=6).map(|k| { let a = (k as f32 + 0.5) / 6.0 * TAU; c(deep + sweep(0.25), m[0] + cell * 0.95 * a.cos(), m[1] + cell * 0.95 * a.sin()) }).collect();
+            if poly(m[0], m[1], &NOSTRIL, 0.006) > -0.020 { continue; }
+            let ring: Vec<Vec3> = (0..=6).map(|k| { let a = (k as f32 + 0.5) / 6.0 * TAU; c(deep + sweep(m[0]), m[0] + cell * 0.95 * a.cos(), m[1] + cell * 0.95 * a.sin()) }).collect();
             comb.add(&bead(&ring, 0.0010, 0.0010, false));
         }
     }
     b.rides("grille comb ~", comb, Finish::Black, 0.4, "grille ~");
     let hole = rim_of(&nose.keep(eye), 200);
     let p = hole.iter().sum::<Vec3>() / 200.0;
-    b.rides("lamp bucket ~", funnel(&hole, p, [0.10, 0.10], Vec3::NEG_Z, 0.004, 0.050), Finish::Chrome, 0.3, "front bumper cover");
+    b.rides("lamp bucket ~", funnel(&hole, p, [0.10, 0.10], Vec3::NEG_Z, 0.004, 0.050), Finish::Black, 0.3, "front bumper cover");
     round_lamp(b, "headlamp", Vec3::new(p.x, p.y, p.z - 0.024), Vec3::new(0.08, 0.03, 1.0).normalize(), 0.086, Finish::Chrome, "front bumper cover");
     let lens = nose.keep(turn);
     b.rides("turn lamp ~", lens.clone().map(|p| p - Vec3::Z * (0.010 + 0.0015 * ((p.y * 420.0).sin() * 0.5 + 0.5))).hem(0.002, 0.012, |_| true), Finish::Amber, 0.2, "front bumper cover");
     b.rides("turn lamp frame ~", bead(&rim_of(&lens, 160), 0.0035, 0.0035, true), Finish::Chrome, 0.1, "front bumper cover");
     b.rides("chin intake", nose.keep(|p| vent(p) - 0.002).both().offset(-0.030), Finish::Black, 0.3, "front bumper cover");
     b.sheet("front bumper bar", beam(&[c(0.330, -0.66, 0.455), c(0.215, -0.40, 0.455), c(0.180, 0.0, 0.455), c(0.215, 0.40, 0.455), c(0.330, 0.66, 0.455)], 0.018, 0.036), Finish::Under, 2.4, 10.0, &hot());
-    b.rides("front plate", boxed(FORM.front(0.0, 0.415, 0.022), [0.152, 0.076, 0.0015], 0.001), Finish::White, 0.3, "front bumper cover");
+    b.rides("front plate", boxed(FORM.front(0.0, 0.330, 0.022), [0.152, 0.076, 0.0015], 0.001), Finish::White, 0.3, "front bumper cover");
     b.sheet("radiator cover", Mesh::grid(20, 70, |s, t| {
         let y = 0.66 * (2.0 * t - 1.0);
         let x = 0.165 + sweep(y.abs());
@@ -260,29 +265,32 @@ fn trim(b: &mut Bench, k: &Cut, all: &Mesh) {
     b.rides("sill strip ~", bead(&k.along(&[[1.44, 0.228], [2.4, 0.230], [3.28, 0.240]], 0.001), 0.0035, 0.010, false), Finish::Chrome, 0.6, "sill panel ~");
 }
 
-fn wheels(b: &mut Bench) {
+pub(crate) fn wheels(b: &mut Bench, form: &Form) {
     // five blunt spokes in grey, a slot between each pair, a bright ring round them
     let face = Curve::new(&[[0.044, 0.0], [0.044, 0.0330], [0.047, 0.0420], [0.052, 0.0580], [0.058, 0.0800], [0.058, 0.1050], [0.052, 0.1300], [0.044, 0.1480], [0.038, 0.1610]]);
     let grow = TYRE.bead / 0.1812;
     b.stage = 10;
-    for (axle, x, track) in [("front", FORM.axle, 1.530f32), ("rear", FORM.rear, 1.520)] {
+    for (axle, x, track) in [("front", form.axle, 1.530f32), ("rear", form.rear, 1.520)] {
         let (star, nuts) = cast_wheel(5, [0.0370, 0.0310], &face, grow);
         let ring = Mesh::lathe(&[[0.0960, 0.1950 * grow], [0.1000, 0.1920 * grow], [0.0950, 0.1860 * grow], [0.0880, 0.1790 * grow], [0.0720, 0.1690 * grow], [0.0560, 0.1600 * grow]].map(Vec2::from), 140);
         let cap = turned(Vec3::X * 0.040, Vec3::X, &[[0.0, 0.034], [0.022, 0.032], [0.026, 0.026], [0.027, 0.0]], 48);
-        let hub = c(x, track * 0.5, TYRE.hub);
+        let hub = form.c(x, track * 0.5, TYRE.hub);
         let lump = if axle == "front" { "front ~ corner" } else { "rear axle" };
         shoe(b, axle, lump, hub, TYRE, (star, Finish::Silver), vec![("trim ring", ring, Finish::Steel), ("nuts", nuts, Finish::Chrome), ("cap", cap, Finish::Black)], [11.0, 9.5]);
         b.inner(&format!("{axle} tyre line ~"), TYRE.band(0.2560, 0.2590).moved(hub), Finish::White, 0.02, lump);
     }
 }
 
-fn cabin_parts(b: &mut Bench, k: &Cut) {
+/// The cabin, `back` behind where this car has it, its dash and wheel `down` below.
+pub(crate) fn cabin_parts(b: &mut Bench, k: &Cut, back: f32, down: f32) {
+    let c = |x: f32, y: f32, z: f32| k.coupe.form.c(x + back, y, z - down);
+    let line = |l: &[[f32; 2]], down: f32| l.iter().map(|p| [p[0] + back, p[1] - down]).collect::<Vec<_>>();
     let axis = Vec3::new(0.0, 0.36, -0.93).normalize();
     k.furnish(b, &Cabin {
-        seat: [2.220, 0.365, 0.430],
+        seat: [2.220 + back, 0.365, 0.378],
         bucket: Bucket { front: Vec3::ZERO, wide: 0.258, tall: 0.500, lean: 0.215, sewn: Sewn::Across, rest: Rest::Whole, hug: 0.034, kg: 15.0 },
-        back: [2.960, 0.440],
-        dash: &[[1.700, 0.880], [1.800, 0.905], [1.900, 0.912], [1.955, 0.902], [1.972, 0.882], [1.955, 0.862], [1.925, 0.850], [1.905, 0.750], [1.905, 0.730], [1.935, 0.705], [1.930, 0.660], [1.870, 0.610], [1.780, 0.580]],
+        back: [2.960 + back, 0.440],
+        dash: &line(&[[1.700, 0.880], [1.800, 0.905], [1.900, 0.912], [1.955, 0.902], [1.972, 0.882], [1.955, 0.862], [1.925, 0.850], [1.905, 0.750], [1.905, 0.730], [1.935, 0.705], [1.930, 0.660], [1.870, 0.610], [1.780, 0.580]], down),
         dash_wide: 0.655, dash_finish: Finish::Leather,
         helm: Helm { at: c(2.110, 0.365, 0.795), axis, r: 0.185, grip: 0.0150, spokes: &[0.0, 1.85, -1.85], broad: 0.026, slot: true, flat: 0.0, rim: Finish::Leather, arms: Finish::Silver, pad: 0.048 },
         pedals: 3,
@@ -309,20 +317,25 @@ fn cabin_parts(b: &mut Bench, k: &Cut) {
         knobs.add(&turned(on(y, z, 0.040), Vec3::NEG_Z, &[[0.0, 0.010], [0.014, 0.0095], [0.017, 0.0080], [0.018, 0.0]], 24));
     }
     b.rides("knobs", knobs, Finish::Chrome, 0.2, "dash");
-    k.console(b, &[[1.940, 0.480], [2.000, 0.495], [2.120, 0.485], [2.350, 0.450], [2.650, 0.450], [2.880, 0.465], [2.900, 0.420]], 0.092, 2.200, Finish::Black);
+    k.console(b, &line(&[[1.940, 0.480], [2.000, 0.495], [2.120, 0.485], [2.350, 0.450], [2.650, 0.450], [2.880, 0.465], [2.900, 0.420]], 0.0), 0.092, 2.200 + back, Finish::Black);
+}
+
+/// Engine and gearbox, in their colours.
+pub(crate) fn power(k: &Cut, b: &mut Bench) {
+    k.coupe.works(b, 0.100, 1.0, |n, f| match n { "engine block" | "cylinder head left" | "cylinder head right" | "inlet manifold" => Finish::Second, "rocker cover left" | "rocker cover right" => Finish::Chrome, "air cleaner" => Finish::Black, _ => f }, true);
 }
 
 fn make() -> (Vec<Piece>, Vec<Fix>) {
     let mut b = Bench::default();
     let k = cut();
     k.coupe.build(&mut b);
-    k.coupe.works(&mut b, 0.100, 1.0, |n, f| match n { "engine block" | "cylinder head left" | "cylinder head right" | "inlet manifold" => Finish::Second, "rocker cover left" | "rocker cover right" => Finish::Chrome, "air cleaner" => Finish::Black, _ => f }, true);
-    wheels(&mut b);
+    power(&k, &mut b);
+    wheels(&mut b, &FORM);
     let s = k.dress(&mut b);
     face(&mut b, &s.nose);
     stern_parts(&mut b, &k, &s.tail, &s.all);
     trim(&mut b, &k, &s.all);
-    cabin_parts(&mut b, &k);
+    cabin_parts(&mut b, &k, 0.0, 0.0);
     k.hang(&mut b);
     b.done()
 }

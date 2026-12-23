@@ -168,6 +168,13 @@ pub fn furnish_room(b: &mut Building, s: usize, id: Id) {
             d.keep_clear.push(Spot { lo: a, hi: b });
         }
     }
+    // a chimney stays where it was built
+    for i in room.items.iter().filter(|i| i.kind == ItemKind::Fireplace) {
+        let c = [i.position[0], i.position[1]];
+        d.solid.push(Decorator::foot(c, i.yaw, i.size, 0.0).0);
+        d.keep_clear.push(Decorator::foot(c, i.yaw, i.size, 0.9).1);
+        d.items.push(*i);
+    }
     d.fill(b.usage);
     let items = d.items;
     b.storeys[s].rooms[ri].items = items;
@@ -399,9 +406,15 @@ impl Decorator<'_> {
     }
 
     fn table(&mut self, kind: ItemKind, size: [f64; 3], chair: ItemKind) -> Option<Id> {
-        let (c, s) = self.centre();
+        let (m, s) = self.centre();
         let yaw = if s[0] >= s[1] { 0.0 } else { std::f64::consts::FRAC_PI_2 };
-        let id = self.stand(kind, c, yaw, size)?;
+        // in the middle, or as near to it as a fireplace or a door lets it stand
+        let mut spots: Vec<P2> = (0..121).map(|i| [f64::from(i % 11 - 5) * 0.15, f64::from(i / 11 - 5) * 0.15]).collect();
+        spots.sort_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
+        let (id, c) = spots.into_iter().find_map(|d| {
+            let c = [m[0] + d[0], m[1] + d[1]];
+            self.stand(kind, c, yaw, size).map(|id| (id, c))
+        })?;
         let n = (size[0] / 0.7).floor().max(1.0) as usize;
         for k in 0..n {
             let x = size[0] * ((k as f64 + 0.5) / n as f64 - 0.5);

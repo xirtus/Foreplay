@@ -263,3 +263,74 @@ pub fn sheets(m: &mut BuildingModel, x: [f64; 2], a: DVec2, b: DVec2, gaps: &[(f
     }
     m.bears = b0;
 }
+
+/// A box laid as bays no more than `most` metres across in x and z, each its own piece, so that a
+/// floor or a slab breaks by the bay as a real one does.
+#[allow(clippy::too_many_arguments)]
+pub fn bays(m: &mut BuildingModel, lo: DVec3, hi: DVec3, bevel: f64, stuff: Stuff, most: f64) {
+    let nx = ((hi.x - lo.x) / most).ceil().max(1.0) as usize;
+    let nz = ((hi.z - lo.z) / most).ceil().max(1.0) as usize;
+    let (dx, dz) = ((hi.x - lo.x) / nx as f64, (hi.z - lo.z) / nz as f64);
+    for i in 0..nx {
+        for j in 0..nz {
+            let a = DVec3::new(lo.x + dx * i as f64, lo.y, lo.z + dz * j as f64);
+            m.block(a, DVec3::new(a.x + dx, hi.y, a.z + dz), bevel, stuff);
+        }
+    }
+}
+
+/// The near versions for breaking of the London, Paris and Berlin landmarks, by landmark id: every
+/// part its own closed piece (`crate::take_apart`). Glazing bars of one roof slope stay one sash and
+/// a course of slates one strip, which keeps the biggest under 60,000 pieces.
+pub const PIECES: &[(&str, fn() -> Result<BuildingModel, String>)] = &[
+    ("elizabeth_tower", || near(crate::city_london::elizabeth_tower(&Default::default()), |_| false)),
+    ("tower_bridge", || near_braced(crate::city_tower_bridge::tower_bridge(&Default::default()), |s| s == Stuff::Slate)),
+    ("crystal_palace", || near_braced(crate::city_crystal_palace::crystal_palace(&Default::default()), |s| s == Stuff::PaintedWood)),
+    ("haussmann_row", || near(crate::city_paris::haussmann_row(&Default::default()), |_| false)),
+    ("eiffel_tower", || crate::city_eiffel::eiffel_tower_pieces(&Default::default()).map_err(|e| e.to_string())),
+    ("arc_de_triomphe", || near(crate::city_arc::arc_de_triomphe(&Default::default()), |_| false)),
+    ("brandenburg_gate", || near(crate::city_berlin::brandenburg_gate(&Default::default()), |_| false)),
+    ("reichstag", || near(crate::city_reichstag::reichstag(&Default::default()), |_| false)),
+];
+
+/// For iron lattices: the lacing hangs on the main members (`take_apart::apart_with`).
+fn near_braced(m: Result<BuildingModel, crate::classical::ClassicalError>, glued: fn(Stuff) -> bool) -> Result<BuildingModel, String> {
+    m.map(|m| crate::take_apart::apart_with(&m, glued, 0.6)).map_err(|e| e.to_string())
+}
+
+fn near(m: Result<BuildingModel, crate::classical::ClassicalError>, glued: fn(Stuff) -> bool) -> Result<BuildingModel, String> {
+    m.map(|m| crate::take_apart::apart_but(&m, glued)).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod near_versions {
+    use super::*;
+
+    #[test]
+    fn every_landmark_comes_apart_into_closed_pieces() {
+        for (id, build) in PIECES {
+            let m = build().unwrap();
+            assert!(m.pieces.len() <= 60_000, "{id}: {} pieces", m.pieces.len());
+            let open = m.shapes.iter().filter(|s| crate::take_apart::solid_fault(&s.lods[0].mesh).open_edges > 0).count();
+            assert!(open * 50 <= m.shapes.len(), "{id}: {open} of {} shapes open", m.shapes.len());
+        }
+    }
+
+    /// What the shared demolition check still finds in each near version.
+    #[test]
+    #[ignore = "report: cargo test --release -p foreplay-polyamour demolish_report -- --ignored --nocapture"]
+    fn demolish_report() {
+        for (id, build) in PIECES {
+            let m = build().unwrap();
+            match crate::demolish::demolishable(&m) {
+                Ok(_) => println!("{id}: demolishable"),
+                Err(e) => println!("{id}:\n    {}", e.replace('\n', "\n    ")),
+            }
+            for i in crate::demolish::Findings::of(&m).lumps {
+                let p = &m.pieces[i as usize];
+                let s = &m.shapes[p.shape as usize];
+                println!("    lump {i}: {:?} {:?} at {:?}", s.stuff, s.hi - s.lo, [p.m[0][3], p.m[1][3], p.m[2][3]]);
+            }
+        }
+    }
+}

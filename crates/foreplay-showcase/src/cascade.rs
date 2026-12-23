@@ -3,9 +3,9 @@
 //! The 42 m escarpment drop at the lake outlet is broken into a crest and
 //! three ledges (`TIERS`), each ~10.5 m lower and ~5.5 m further south, then
 //! the plunge pool. The heightfield is carved to the stepped profile
-//! (`Layout::carve_cascade`), and huge fractured boulders (the `vegetation`
-//! boulder generator, photoscan `mat::ROCK`) are piled on every brink, on the
-//! faces between the chutes, on the ledges, at the foot and up both flanks.
+//! (`Layout::carve_cascade`). The rock itself is one volume of beds and broken
+//! blocks (`wall.rs`, RockForge's grid) with RockForge granite boulders on every
+//! brink, on the ledges and in the pool (`mat::STONE`).
 //!
 //! Water is then laid out the way Gemini's FluidFlux waterfall does it
 //! (`fluid_flux_v2.rs` `build_preset_init_cells` + `WaterfallMultiphaseRig`):
@@ -18,12 +18,17 @@
 //! side trickles).
 
 use crate::layout::{LAKE_LEVEL, POOL_LEVEL};
-use crate::mesh::{mat, Mesh, Rng};
+use crate::mesh::{Mesh, Rng};
 use crate::noise::{fbm, lerp, smoothstep};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use rayon::prelude::*;
 use foreplay_render::neptune::swe::GpuFluxCell;
 use foreplay_render::fluid_lip_extractor::{extract_lip_segments_cpu, FluidLipExtractorConfig, GpuLipSegment};
 
+mod wall;
+
+/// Boulder shapes.
+const PROTOS: usize = 7;
 /// Crest + three ledges.
 pub const TIERS: usize = 4;
 /// Water-field cell size (Gemini's lip cells are 0.5 m).
@@ -87,7 +92,7 @@ pub struct Cascade {
     /// Raw extractor output count (for the log / tests).
     pub raw_lips: usize,
     pub field: WaterField,
-    /// Boulder mesh (mat ROCK, colour alpha = dryness).
+    /// Cliff and boulders (mat STONE, colour alpha = dryness).
     pub mesh: Mesh,
 }
 
@@ -158,14 +163,14 @@ impl Cascade {
     fn place_rocks(&mut self) {
         let mut rng = Rng::new(0xCA5C_ADE);
         let (x_lo, x_hi) = (self.x_lo, self.x_hi);
-        let proto = |rng: &mut Rng| (rng.f() * 7.0) as usize % 7;
+        let proto = |rng: &mut Rng| (rng.f() * PROTOS as f32) as usize % PROTOS;
         // 1. brink boulders: split every brink into chutes of varying width
         for k in 0..TIERS {
             let mut x = x_lo - 1.0 + rng.range(0.0, 2.0);
             loop {
-                let gap = rng.range(0.8, 3.4) * [1.0, 1.1, 1.2, 1.3][k];
+                let gap = rng.range(1.6, 5.5) * [1.0, 1.1, 1.2, 1.3][k];
                 x += gap;
-                let r = rng.range(2.8, 4.8) * [1.0, 1.05, 1.1, 1.1][k];
+                let r = rng.range(1.5, 3.4);
                 let cx = x + r * 0.8;
                 if cx > x_hi + 1.0 {
                     break;
@@ -173,7 +178,7 @@ impl Cascade {
                 let zb = self.brink_z(k, cx);
                 let y = self.tier_y(k, cx);
                 self.rocks.push(Rock {
-                    pos: Vec3::new(cx, y + r * 0.05, zb - r * 0.3),
+                    pos: Vec3::new(cx, y - r * 0.15, zb - r * 0.55),
                     scale: Vec3::new(r * rng.range(0.95, 1.25), r * rng.range(0.8, 1.1), r * rng.range(0.8, 1.05)),
                     yaw: rng.range(0.0, std::f32::consts::TAU),
                     tilt: Vec2::new(rng.range(-0.15, 0.15), rng.range(-0.15, 0.15)),
@@ -192,7 +197,7 @@ impl Cascade {
                 if z1 <= z0 {
                     continue;
                 }
-                let r = rng.range(1.2, 2.6);
+                let r = rng.range(0.8, 2.0);
                 self.rocks.push(Rock {
                     pos: Vec3::new(x, self.tier_y(k, x) - 0.15 * r, rng.range(z0, z1)),
                     scale: Vec3::new(r * rng.range(0.9, 1.3), r * rng.range(0.6, 0.95), r * rng.range(0.9, 1.2)),
@@ -217,28 +222,9 @@ impl Cascade {
                 wet: 0.35,
             });
         }
-        // 4. flanks: piles of huge blocks from the pool up to the crest on both
-        // sides, hiding the seam to the escarpment
+        // 4. blocks on the banks beside the crest
         for side in [-1.0f32, 1.0] {
             let x_edge = if side < 0.0 { x_lo - 1.5 } else { x_hi + 1.5 };
-            for j in 0..10 {
-                let y = POOL_LEVEL + 0.5 + j as f32 * 4.6;
-                let zz = self.edge_z + (LAKE_LEVEL - y) / (LAKE_LEVEL - POOL_LEVEL) * BRINK_DZ[TIERS - 1] + 1.5;
-                for m in 0..2 {
-                    let r = rng.range(3.8, 6.5);
-                    let cx = x_edge + side * (r * 0.75 + m as f32 * 4.5 + rng.range(0.0, 2.5));
-                    let cx = if side < 0.0 { cx.max(x_lo - 15.5) } else { cx.min(x_hi + 8.5) };
-                    self.rocks.push(Rock {
-                        pos: Vec3::new(cx, y - r * 0.25, zz + rng.range(-1.5, 2.5) + m as f32 * 1.5),
-                        scale: Vec3::new(r * rng.range(0.85, 1.15), r * rng.range(0.75, 1.05), r * rng.range(0.85, 1.15)),
-                        yaw: rng.range(0.0, std::f32::consts::TAU),
-                        tilt: Vec2::new(rng.range(-0.2, 0.2), rng.range(-0.2, 0.2)),
-                        proto: proto(&mut rng),
-                        wet: 0.15,
-                    });
-                }
-            }
-            // skyline blocks on the crest beside the channel
             for _ in 0..3 {
                 let r = rng.range(2.2, 3.6);
                 let cx = x_edge + side * rng.range(0.5, 6.0);
@@ -270,12 +256,13 @@ impl Cascade {
             }
         }
         // boulder mesh
-        let protos: Vec<Mesh> = (0..7).map(|i| crate::vegetation::boulder_proto(i, 5)).collect();
-        let protos_hi: Vec<Mesh> = (0..7).map(|i| crate::vegetation::boulder_proto(i, 7)).collect();
-        let mut mesh = Mesh::new();
+        let t0 = std::time::Instant::now();
+        let (cliff_mesh, protos) = wall::cut(self);
+        let cliff = cliff_mesh.vertices.len();
+        let mut stones = Mesh::new();
+        eprintln!("[cascade] cliff of {} triangles in {:?}", cliff_mesh.triangle_count(), t0.elapsed());
         for r in &self.rocks {
-            let src = if r.scale.max_element() > 3.4 { &protos_hi[r.proto] } else { &protos[r.proto] };
-            mesh.append(src, r.matrix());
+            stones.append(wall::proto(&protos, r), r.matrix());
         }
 
         // ---- 0.5 m water field (bed = terrain + rasterised boulders)
@@ -291,8 +278,19 @@ impl Cascade {
                 bed.push(h(x, z));
             }
         }
-        raster_max(&mesh, x0, z0, w, hh, &mut bed);
-        let bed_rocks = bed.clone();
+        raster_max(&stones, x0, z0, w, hh, &mut bed);
+        // the ledges are the cliff's own; past a brink the water is in the air, whatever block
+        // stands out below it
+        let mut ledges = bed.clone();
+        raster_max(&cliff_mesh, x0, z0, w, hh, &mut ledges);
+        for (k, b) in bed.iter_mut().enumerate() {
+            let at = |i: usize, o: f32| o + (i as f32 + 0.5) * CELL;
+            if self.tier_at(at(k % w as usize, x0), at(k / w as usize, z0)).is_some() {
+                *b = ledges[k];
+            }
+        }
+        let mut mesh = cliff_mesh;
+        mesh.append(&stones, Mat4::IDENTITY);
 
         // column flows tier by tier: out of the crest everywhere in the channel,
         // then blocked by brink boulders, landing and spreading on the next ledge
@@ -301,7 +299,7 @@ impl Cascade {
         let bed_at = |x: f32, z: f32| -> f32 {
             let i = (((x - x0) / CELL).floor() as i32).clamp(0, w as i32 - 1) as usize;
             let j = (((z - z0) / CELL).floor() as i32).clamp(0, hh as i32 - 1) as usize;
-            bed_rocks[j * nx + i]
+            bed[j * nx + i]
         };
         let mut depth: Vec<Vec<f32>> = vec![vec![0.0; nx]; TIERS];
         for i in 0..nx {
@@ -322,9 +320,9 @@ impl Cascade {
             if k + 1 == TIERS {
                 break;
             }
-            // land and spread on the ledge below (sigma ~1.8 m), concentrated by
+            // land and spread on the ledge below (sigma ~2.4 m), concentrated by
             // the ledge relief; thin seeps survive at the ends as trickles
-            let sig = 1.8 / CELL;
+            let sig = 2.4 / CELL;
             let rad = (sig * 3.0) as i32;
             for i in 0..nx {
                 let mut s = 0.0;
@@ -339,27 +337,12 @@ impl Cascade {
                     ws += wgt;
                 }
                 let x = col_x(i);
-                let v = s / ws * 1.25 * (0.55 + 0.55 * (0.5 + 0.5 * n1(x * 2.0, k + 1, 31)));
+                let v = s / ws * 1.6 * (0.55 + 0.55 * (0.5 + 0.5 * n1(x * 2.0, k + 1, 31)));
                 let seep = if (0.5 + 0.5 * n1(x * 3.0, k + 1, 47)) > 0.82 && self.wx(x) > 0.5 { 0.07 } else { 0.0 };
                 let v = if v < 0.16 { seep } else { v.min(1.15) };
                 depth[k + 1][i] = v * smoothstep(-0.5, 0.5, self.wx(x) - 0.3);
             }
         }
-
-        // the faces: walls of fractured blocks under every brink, placed now
-        // that we know where the chutes pour
-        let face = self.face_rocks(&outs, x0, nx);
-        let first_face = self.rocks.len();
-        let mut face_mesh = Mesh::new();
-        for r in &face {
-            let src = if r.scale.max_element() > 3.4 { &protos_hi[r.proto] } else { &protos[r.proto] };
-            face_mesh.append(src, r.matrix());
-        }
-        raster_max(&face_mesh, x0, z0, w, hh, &mut bed);
-        let _ = first_face;
-        self.rocks.extend(face);
-        let mut mesh = mesh;
-        mesh.append(&face_mesh, Mat4::IDENTITY);
 
         let mut cells = Vec::with_capacity((w * hh) as usize);
         let mut tiers = Vec::with_capacity((w * hh) as usize);
@@ -424,14 +407,13 @@ impl Cascade {
 
         // dryness: wet along every chute's fall path, at the foot and in the spray
         let paths: Vec<(Vec3, Vec3, f32, f32)> = self.lips.iter().map(|s| (Vec3::new(s.pos_q[0], s.pos_q[1], s.pos_q[2]), Vec3::new(s.vel_tau[0], s.vel_tau[1], s.vel_tau[2]), s.vel_tau[3], s.outward_meta[2])).collect();
-        let mut rock_of_vertex = Vec::with_capacity(mesh.vertices.len());
-        for (ri, r) in self.rocks.iter().enumerate() {
-            let src = if r.scale.max_element() > 3.4 { &protos_hi[r.proto] } else { &protos[r.proto] };
-            rock_of_vertex.extend(std::iter::repeat_n(ri, src.vertices.len()));
+        let mut rock_of_vertex = vec![0.12; cliff];
+        for r in &self.rocks {
+            rock_of_vertex.extend(std::iter::repeat_n(r.wet * 0.25, wall::proto(&protos, r).vertices.len()));
         }
-        for (v, ri) in mesh.vertices.iter_mut().zip(rock_of_vertex) {
+        mesh.vertices.par_iter_mut().zip(rock_of_vertex).for_each(|(v, own)| {
             let p = Vec3::from(v.pos);
-            let mut wet: f32 = self.rocks[ri].wet * 0.25;
+            let mut wet: f32 = own;
             for (p0, v0, tau, wdt) in &paths {
                 if (p.x - p0.x).abs() > wdt * 0.5 + 2.5 || p.y > p0.y + 1.0 || p.z < p0.z - 3.0 {
                     continue;
@@ -441,72 +423,23 @@ impl Cascade {
                 while t <= *tau {
                     let q = *p0 + *v0 * t + Vec3::new(0.0, -4.905 * t * t, 0.0);
                     let d = Vec2::new(((p.x - q.x).abs() - wdt * 0.5).max(0.0), Vec2::new(p.y - q.y, p.z - q.z).length()).length();
-                    wet = wet.max((1.0 - smoothstep(0.4, 2.2, d)) * 0.85);
+                    wet = wet.max(1.0 - smoothstep(0.5, 2.6, d));
                     t += 0.1;
                 }
             }
             wet = wet.max(1.0 - smoothstep(POOL_LEVEL + 0.4, POOL_LEVEL + 2.5, p.y));
-            // a touch lighter than the escarpment granite: the blocks are
-            // fresher fractures, and wet rock darkens them again
-            let tone = 1.25;
-            v.color = [crate::cliff::GRANITE[0] * tone, crate::cliff::GRANITE[1] * tone, crate::cliff::GRANITE[2] * tone, 1.0 - wet.clamp(0.0, 0.6)];
-            v.mat = mat::ROCK;
-            // escarpment kind: moss and lichen mats creep over the steep sides too
-            v.aux = 1.0;
-        }
+            v.color = [1.0, 1.0, 1.0, 1.0 - wet.clamp(0.0, 1.0)];
+        });
         self.mesh = mesh;
     }
 
-    /// Blocks on the face under each brink. Under a chute their fronts stay
-    /// just behind the free-fall parabola of the sheet (`out(d) = v sqrt(2 d / g)`)
-    /// so the clear water pours over wet rock; between the chutes they stand
-    /// proud of the face as huge mossy blocks.
-    fn face_rocks(&self, outs: &[Vec<f32>], x0: f32, nx: usize) -> Vec<Rock> {
-        let mut rng = Rng::new(0xFACE_B10C);
-        let proto = |rng: &mut Rng| (rng.f() * 7.0) as usize % 7;
-        let mut rocks = Vec::new();
-        for k in 0..TIERS {
-            let v = TIER_V[k];
-            let out = |d: f32| v * (2.0 * d.max(0.0) / 9.81).sqrt();
-            let mut x = self.x_lo - 3.0;
-            while x < self.x_hi + 3.0 {
-                let r = rng.range(2.6, 4.6);
-                let cx = x + r;
-                // is any water pouring over this stretch of brink?
-                let ia = (((cx - r * 1.1 - x0) / CELL) as i32).clamp(0, nx as i32 - 1) as usize;
-                let ib = (((cx + r * 1.1 - x0) / CELL) as i32).clamp(0, nx as i32 - 1) as usize;
-                let wet = outs[k][ia..=ib].iter().any(|d| *d > 0.05);
-                let zb = self.brink_z(k, cx);
-                let y_top = self.tier_y(k, cx);
-                let y_low = if k + 1 < TIERS { self.tier_y(k + 1, cx) } else { POOL_LEVEL - 2.5 };
-                let mut y = y_low + r * rng.range(0.0, 0.4);
-                while y + r * 0.4 < y_top - 0.6 {
-                    let rr = r * rng.range(0.85, 1.2);
-                    let sy = rr * rng.range(0.75, 1.0);
-                    let sz = rr * rng.range(0.8, 1.0);
-                    let cz = if wet {
-                        // drop at the block's upper shoulder
-                        let d = y_top - (y + sy * 0.55);
-                        // a big block mostly buried in the tier behind: only
-                        // its broad front bulges out under the sheet
-                        (zb + out(d) - 0.3) - sz * 0.85
-                    } else {
-                        zb + FACE * 0.4 + rng.range(-0.3, 1.2)
-                    };
-                    rocks.push(Rock {
-                        pos: Vec3::new(cx + rng.range(-0.5, 0.5), y, cz),
-                        scale: Vec3::new(rr * rng.range(0.95, 1.25), sy, sz),
-                        yaw: rng.range(-0.4, 0.4),
-                        tilt: Vec2::new(rng.range(-0.12, 0.12), rng.range(-0.15, 0.15)),
-                        proto: proto(&mut rng),
-                        wet: if wet { 0.9 } else { 0.25 },
-                    });
-                    y += sy * rng.range(0.85, 1.1);
-                }
-                x = cx - r * rng.range(0.35, 0.55);
-            }
+    /// Height to draw the ground at: it stays inside the rock, which has its own shape.
+    pub fn drawn_ground(&self, x: f32, z: f32, h: &dyn Fn(f32, f32) -> f32) -> f32 {
+        let own = h(x, z);
+        if self.wx(x) <= 0.0 || z < self.edge_z - 7.0 || z > self.edge_z + BRINK_DZ[TIERS - 1] + 8.0 {
+            return own;
         }
-        rocks
+        (0..=8).map(|i| h(x, z + i as f32 * 0.5)).fold(own, f32::min) - 0.9 * self.wx(x)
     }
 
     fn water_surface(&self, k: usize, x: f32, d: f32) -> f32 {
@@ -612,7 +545,8 @@ mod tests {
     fn cascade_chutes_and_clearances() {
         let lay = Layout::new();
         let c = &lay.cascade;
-        assert!(c.rocks.len() > 200, "too few blocks: {}", c.rocks.len());
+        // loose boulders only: the blocks of the faces are the cliff's own (`wall.rs`)
+        assert!(c.rocks.len() > 60, "too few boulders: {}", c.rocks.len());
         // the fused chutes vary like Gemini's: wide torrents, ledge cascades, trickles
         let w: Vec<f32> = c.lips.iter().map(|l| l.outward_meta[2]).collect();
         assert!(w.len() >= 30, "only {} chutes", w.len());

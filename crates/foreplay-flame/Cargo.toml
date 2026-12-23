@@ -1,0 +1,49 @@
+[package]
+name = "foreplay-flame"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Old Flame: fire, smoke, dust, explosions and fire breath as moving gas on the graphics card, with pressure waves for pieces and steel that heats, weakens, sags and drips"
+
+[features]
+default = ["gas"]
+# The moving gas on the graphics card. Without it: pressure waves and steel, plain CPU code.
+gas = ["dep:wgpu", "dep:bytemuck", "dep:foreplay-veil"]
+# Four small scenes and a stage to show them on.
+show = ["gas"]
+# The same scenes in a browser, see web/build.sh.
+web = ["show"]
+# The program `flame`: films and speed numbers.
+film = ["show", "dep:pollster", "dep:image"]
+
+[[bin]]
+name = "flame"
+path = "src/bin/flame.rs"
+required-features = ["film"]
+
+[[bin]]
+name = "flame-web"
+path = "src/bin/flame_web.rs"
+required-features = ["web"]
+
+[dependencies]
+bevy_math = { workspace = true }
+wgpu = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+foreplay-ground = { path = "../foreplay-ground" }
+foreplay-veil = { path = "../foreplay-veil", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
+console_error_panic_hook = "0.1"
+
+[dev-dependencies]
+pollster = { workspace = true }
+
+[lints]
+workspace = true

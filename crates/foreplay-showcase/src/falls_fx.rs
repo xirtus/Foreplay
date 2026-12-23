@@ -29,6 +29,18 @@ const GRAVITY: f32 = 9.81;
 const PARTICLE_COUNT: u32 = 16_384;
 /// Gemini's streak-camera exposure (`WaterfallMultiphaseRig::make_camera`).
 const EXPOSURE: f32 = 0.58;
+/// How dense the spray cloud is against the library's own. At full density its white puffs hide the
+/// clear water, which is what this waterfall is about.
+const SPRAY_CLOUD: f32 = 0.2;
+
+/// The share of the sheets' whitewater the clear falls keep.
+const CLEAR_WHITE: f32 = 0.2;
+/// The share of the spray cloud they keep.
+const CLEAR_CLOUD: f32 = 0.45;
+/// The sky the sheets mirror, overhead and at the horizon: Gemini's deep blue, and the clear
+/// falls' own, nearer to the blue of Fernbank's sky.
+const GEMINI_SKY: [[f32; 3]; 2] = [[0.04, 0.28, 0.72], [0.24, 0.62, 0.92]];
+const CLEAR_SKY: [[f32; 3]; 2] = [[0.12, 0.27, 0.48], [0.38, 0.57, 0.74]];
 
 const CONVERT_WGSL: &str = r#"
 struct P { near_rev: f32, near_s: f32, far_s: f32, pad: f32 };
@@ -67,9 +79,13 @@ pub struct FallsFx {
     convert_pipeline: wgpu::RenderPipeline,
     convert_bgl: wgpu::BindGroupLayout,
     convert_ubo: wgpu::Buffer,
-    /// Run FluidFlux's own spray particles and spray volume (off when Tryst's Iguazu spray
-    /// draws the falls' spray instead).
-    pub fluid_spray: bool,
+    /// Droplets at the normal spray setting, and how much thicker or thinner the spray hangs.
+    droplets: u32,
+    spray_thickness: f32,
+    /// Without the whitewater and the white streaks; somebody else draws the drops.
+    clear: bool,
+    /// Somebody else draws the sheets too.
+    haze_only: bool,
 }
 
 /// Per-view resources (sized to the internal resolution, warmed for `View.time`).
@@ -77,8 +93,8 @@ pub struct FallsFx {
 pub struct FallsFrame {
     _std_depth: wgpu::Texture,
     std_depth_view: wgpu::TextureView,
-    /// FluidFlux's spray (None when [`FallsFx::fluid_spray`] is off).
-    spray: Option<(FluidParticlesGpu, FluidSprayVolume, FluidSprayVolumeFrame)>,
+    /// FluidFlux's spray.
+    spray: (FluidParticlesGpu, FluidSprayVolume, FluidSprayVolumeFrame),
     cam: FluidWaterfallStreaksCamera,
     convert_bg: wgpu::BindGroup,
 }
@@ -264,8 +280,8 @@ impl FallsFx {
             min_streak_width_px: 1.0,
             max_streak_width_px: 2.3,
             sun_color: [2.25, 2.08, 1.80],
-            sky_zenith_color: [0.04, 0.28, 0.72],
-            sky_horizon_color: [0.24, 0.62, 0.92],
+            sky_zenith_color: GEMINI_SKY[0],
+            sky_horizon_color: GEMINI_SKY[1],
             absorption_rgb: [0.62, 0.22, 0.13],
             refraction_strength: 0.046,
             fresnel_f0: 0.0204,
@@ -312,7 +328,7 @@ impl FallsFx {
             cache: None,
         });
         let convert_ubo = device.create_buffer(&wgpu::BufferDescriptor { label: Some("falls depth convert ubo"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        Ok(Self { streaks, lips, emitters, ledges, convert_pipeline, convert_bgl, convert_ubo, fluid_spray: true })
+        Ok(Self { streaks, lips, emitters, ledges, convert_pipeline, convert_bgl, convert_ubo, droplets, spray_thickness: 1.0, clear: false, haze_only: false })
     }
 
     /// Build the per-view resources and warm the particles up deterministically
@@ -356,7 +372,7 @@ impl FallsFx {
 
         let aspect = iw as f32 / ih as f32;
         let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, STD_NEAR, STD_FAR);
-        let spray = self.fluid_spray.then(|| {
+        let spray = {
             // ---- particles, warmed for this view's time
             let p_cfg = FluidParticlesConfig {
                 particle_count: PARTICLE_COUNT,
@@ -376,6 +392,7 @@ impl FallsFx {
             let mut spray = FluidSprayVolume::new(device, particles.particle_buffer(), particles.alive_indices_buffer(), crate::render::HDR, iw, ih, &std_depth_view);
             // Gemini's SprayVolumeRig runs the library defaults
             spray.params = FluidSprayVolumeParams::default();
+            spray.params.k_ext *= SPRAY_CLOUD * self.spray_thickness * if self.clear { CLEAR_CLOUD } else { 1.0 };
             spray.set_shadow_map(device, &std_depth_view, shadow.0, shadow.1, shadow.2.to_cols_array_2d());
             spray.set_time_s(time);
             let (sun_vp, sun_range) = spray_sun_view_proj(&self.emitters, &self.lips, POOL_LEVEL, sun);
@@ -397,7 +414,7 @@ impl FallsFx {
                 far: STD_FAR,
             };
             (particles, spray, spray_frame)
-        });
+        };
         let mut cam = FluidWaterfallStreaksCamera::from_view_proj(view, proj, eye.to_array(), sun.to_array(), iw, ih, time, POOL_LEVEL);
         cam.exposure = EXPOSURE;
         cam.near_plane = STD_NEAR;
@@ -409,6 +426,28 @@ impl FallsFx {
     #[must_use]
     pub fn emitters(&self) -> &[FluidParticleEmitter] {
         &self.emitters
+    }
+
+    /// How many droplets fly and how thick the spray hangs.
+    pub fn set_spray(&mut self, spray: crate::settings::Spray) {
+        use crate::settings::Spray;
+        let (drops, thick) = match spray {
+            Spray::Light => (0.4, 0.4),
+            Spray::Normal => (1.0, 1.0),
+            Spray::Heavy => (2.0, 1.8),
+        };
+        self.streaks.config_mut().droplet_count = ((self.droplets as f32 * drops) as u32).min(foreplay_render::fluid_waterfall_streaks::MAX_DROPLET_COUNT);
+        self.spray_thickness = thick;
+    }
+
+    /// Clear water: hardly any white where the sheets meet rock and pool, and no streaks.
+    pub fn set_clear(&mut self, clear: bool, haze_only: bool) {
+        self.clear = clear;
+        self.haze_only = haze_only;
+        self.streaks.set_whiteness(if clear { CLEAR_WHITE } else { 1.0 });
+        let sky = if clear { CLEAR_SKY } else { GEMINI_SKY };
+        let config = self.streaks.config_mut();
+        (config.sky_zenith_color, config.sky_horizon_color) = (sky[0], sky[1]);
     }
 
     /// Encode the depth convert and the glassy nappe into `hdr`.
@@ -429,14 +468,19 @@ impl FallsFx {
             rp.set_bind_group(0, &f.convert_bg, &[]);
             rp.draw(0..3, 0..1);
         }
-        self.streaks.render_nappe(device, queue, enc, &f.cam, scene_color, &f.std_depth_view, hdr, None);
+        if !self.haze_only {
+            self.streaks.render_nappe(device, queue, enc, &f.cam, scene_color, &f.std_depth_view, hdr, None);
+        }
     }
 
     /// Encode the droplet streaks and the lit spray volume (after `encode_nappe`
     /// and any aerated body layer drawn over it).
     pub fn encode_spray(&self, f: &FallsFrame, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, hdr: &wgpu::TextureView) {
-        self.streaks.render_streaks(device, queue, enc, &f.cam, &f.std_depth_view, hdr, None);
-        if let Some((particles, spray, frame)) = f.spray.as_ref().filter(|_| std::env::var("FALLS_NO_SPRAY").is_err()) {
+        if !self.clear {
+            self.streaks.render_streaks(device, queue, enc, &f.cam, &f.std_depth_view, hdr, None);
+        }
+        if std::env::var("FALLS_NO_SPRAY").is_err() {
+            let (particles, spray, frame) = &f.spray;
             spray.encode(queue, enc, particles.indirect_args_buffer(), frame, hdr);
         }
     }

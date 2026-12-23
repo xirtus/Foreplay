@@ -5,8 +5,27 @@
 //! curves, gaps and folds can be looked at under real light on a machine with no graphics card.
 
 use bevy_math::{Vec2, Vec3};
+use matsynth::cloth::{self, Cloth};
+use matsynth::hide::{self, HIDES};
+use matsynth::pile::{self, PILES, Pile};
 use rayon::prelude::*;
 use std::f32::consts::{PI, TAU};
+
+/// What covers a part, close up: worked out in the space of the part as it was made, so that it
+/// stays put when the part folds. [`Scene::rest`] holds that shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cover {
+    #[default]
+    Bare,
+    /// Grained leather.
+    Leather,
+    /// Coarse woven seat cloth.
+    Hopsack,
+    /// Cloth of a folding roof.
+    Canvas,
+    /// Cut pile on the floor.
+    Carpet,
+}
 
 /// How a surface looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,6 +50,9 @@ pub struct Look {
     pub craze: f32,
     /// Road dust: 0 clean, 1 caked near the ground.
     pub dust: f32,
+    pub cover: Cover,
+    /// Woven cloth under the lacquer: width of a tow in metres, 0 for none.
+    pub weave: f32,
 }
 
 impl Default for Look {
@@ -49,6 +71,8 @@ impl Default for Look {
             brush: 0.0,
             craze: 0.0,
             dust: 0.0,
+            cover: Cover::Bare,
+            weave: 0.0,
         }
     }
 }
@@ -60,6 +84,8 @@ pub struct Scene {
     pub normals: Vec<[Vec3; 3]>,
     pub look: Vec<u16>,
     pub looks: Vec<Look>,
+    /// The triangles as the parts were made, for their covers; empty when nothing has moved.
+    pub rest: Vec<[Vec3; 3]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -444,7 +470,12 @@ struct Surface {
     n: Vec3,
     face: Vec3,
     look: Look,
+    /// Standing fibres and the way they point.
+    pile: Option<(Pile, Vec3)>,
 }
+
+/// Width of a pixel a metre away, about: what is finer is left to the average.
+const PIXEL: f32 = 0.0007;
 
 impl Studio<'_> {
     fn meet(&self, o: Vec3, d: Vec3) -> Option<Surface> {
@@ -470,7 +501,12 @@ impl Studio<'_> {
                 n = -n;
             }
             let p = o + d * h.t;
-            return Some(self.dress(p, n, face, self.scene.looks[self.scene.look[i] as usize]));
+            let mut s = self.dress(p, d, n, face, self.scene.looks[self.scene.look[i] as usize]);
+            if s.look.cover != Cover::Bare {
+                let r = self.scene.rest.get(i).copied().unwrap_or(t);
+                Self::covered(&mut s, t, r, r[0] + (r[1] - r[0]) * h.u + (r[2] - r[0]) * h.v, h.t * PIXEL);
+            }
+            return Some(s);
         }
         floor.map(|g| {
             let p = o + d * far;
@@ -481,17 +517,27 @@ impl Studio<'_> {
             let broad = noise(q * 0.7) * 0.6 + noise(q * 3.1) * 0.4;
             look.base *= (0.45 + speck * 1.1) * (0.8 + broad * 0.4);
             look.rough = (look.rough + (broad - 0.5) * 0.2).clamp(0.2, 1.0);
-            self.dress(p, Vec3::Y, Vec3::Y, look)
+            self.dress(p, d, Vec3::Y, Vec3::Y, look)
         })
     }
 
-    fn dress(&self, p: Vec3, mut n: Vec3, face: Vec3, mut look: Look) -> Surface {
+    fn dress(&self, p: Vec3, d: Vec3, mut n: Vec3, face: Vec3, mut look: Look) -> Surface {
         if look.bump > 0.0 {
             let q = p / look.bump_size;
             let e = 0.35;
             let c = noise(q);
             let g = Vec3::new(noise(q + Vec3::X * e) - c, noise(q + Vec3::Y * e) - c, noise(q + Vec3::Z * e) - c) / e;
             n = (n - (g - n * g.dot(n)) * look.bump).normalize_or(n);
+        }
+        if look.weave > 0.0 {
+            // two over, two under: each tow shines along its own way
+            let a = n.abs();
+            let q = if a.x >= a.y && a.x >= a.z { Vec2::new(p.z, p.y) } else if a.y >= a.z { Vec2::new(p.x, p.z) } else { Vec2::new(p.x, p.y) } / look.weave;
+            let over = (q.x.floor() + q.y.floor()).rem_euclid(4.0) < 2.0;
+            let along = if a.x >= a.y && a.x >= a.z { [Vec3::Z, Vec3::Y] } else if a.y >= a.z { [Vec3::X, Vec3::Z] } else { [Vec3::X, Vec3::Y] };
+            let (t, side) = if over { (along[1], q.x.rem_euclid(1.0) - 0.5) } else { (along[0], q.y.rem_euclid(1.0) - 0.5) };
+            let lit = n.cross(t).normalize_or_zero().dot(d).abs();
+            look.base *= (0.45 + 2.6 * (1.0 - lit).powi(3)) * (1.0 - 1.6 * side * side);
         }
         if look.brush > 0.0 {
             // scratches run along the car, on its ends across it
@@ -510,7 +556,60 @@ impl Studio<'_> {
             look.rough += (0.95 - look.rough) * d;
             look.coat *= 1.0 - d;
         }
-        Surface { p, n, face, look }
+        Surface { p, n, face, look, pile: None }
+    }
+
+    /// Lay the cover of a part over it. `now` is the triangle as it is, `made` as it was made, `q` the
+    /// place on that, `px` the width of a pixel.
+    fn covered(s: &mut Surface, now: [Vec3; 3], made: [Vec3; 3], q: Vec3, px: f32) {
+        let (a, b) = (now[1] - now[0], now[2] - now[0]);
+        let (ra, rb) = (made[1] - made[0], made[2] - made[0]);
+        let facing = ra.cross(rb).normalize_or(Vec3::Y);
+        let flip = if a.cross(b).dot(s.n) < 0.0 { -1.0 } else { 1.0 };
+        // a step over the part as it is, taken on the part as it was made
+        let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
+        let det = (aa * bb - ab * ab).max(1e-20);
+        let back = |w: Vec3| { let (x, y) = (w.dot(a), w.dot(b)); (ra * (bb * x - ab * y) + rb * (aa * y - ab * x)) / det };
+        let (t, u) = frame(s.n);
+        // threads run along the two axes the part lies in
+        let f = facing.abs();
+        let flat = |q: Vec3| if f.y >= f.x && f.y >= f.z { [q.x, q.z] } else if f.z >= f.x { [q.x, q.y] } else { [q.z, q.y] };
+        let base = s.look.base;
+        let e = (px * 0.6).max(0.00006);
+        let bump = |s: &mut Surface, high: &dyn Fn(Vec3) -> f32| {
+            let c = high(q);
+            let g = t * (high(q + back(t) * e) - c) + u * (high(q + back(u) * e) - c);
+            s.n = (s.n - g / e).normalize_or(s.n);
+        };
+        match s.look.cover {
+            Cover::Bare => {}
+            Cover::Leather => {
+                let at = |q: Vec3| hide::skin(&HIDES[0].1, q.to_array(), 3, px, 0.15);
+                let k = at(q);
+                s.look.base *= k.tone;
+                s.look.rough = k.rough;
+                bump(s, &|q| at(q).height + crate::plush::creases(q, facing, px));
+            }
+            Cover::Hopsack | Cover::Canvas => {
+                let kind = cloth::CLOTHS[if s.look.cover == Cover::Hopsack { 8 } else { 4 }].1;
+                let two = if s.look.cover == Cover::Hopsack { [0.55, 1.45] } else { [1.0, 1.0] };
+                let c = Cloth { dye: [(base * two[0]).to_array(), (base * two[1]).to_array(), (base * 1.8 + 0.02).to_array()], ..kind };
+                let at = |q: Vec3| cloth::look(&c, &cloth::Spot { uv: flat(q), px, seed: 3, ..Default::default() });
+                let k = at(q);
+                s.look.base = Vec3::from(k.albedo) * k.open;
+                s.look.rough = k.rough;
+                bump(s, &|q| at(q).height);
+            }
+            Cover::Carpet => {
+                let c = PILES[2].1;
+                let k = pile::stand(&c, q.to_array(), (facing * flip).to_array(), [0.0, 0.0, -1.0], 3, px);
+                s.look.base *= k.tone;
+                // the lie of the pile turns with the part
+                let w = Vec3::from(k.way);
+                let (rt, ru) = (back(t).normalize_or(t), back(u).normalize_or(u));
+                s.pile = Some((c, (t * w.dot(rt) + u * w.dot(ru) + s.n * w.dot(facing * flip)).normalize_or(s.n)));
+            }
+        }
     }
 
     /// Reflected share towards `l`, times the cosine, and the chance of [`Self::bounce`] going there.
@@ -519,6 +618,13 @@ impl Studio<'_> {
         let (nl, nv) = (s.n.dot(l), s.n.dot(v).max(1e-3));
         if nl <= 0.0 || s.face.dot(l) <= 0.0 {
             return (Vec3::ZERO, 0.0);
+        }
+        if let Some((c, way)) = &s.pile {
+            let (pc, ps) = Self::lobes(k, nv);
+            let h = (v + l).normalize_or(s.n);
+            let half = s.n.dot(h).max(0.0) / (4.0 * v.dot(h).max(0.0)).max(1e-4);
+            let gloss = (pc + ps) * ggx_d(s.n.dot(h).max(0.0), (k.rough * k.rough).max(0.002)) * half;
+            return (Vec3::from(pile::glance(c, k.base.to_array(), way.to_array(), s.n.to_array(), v.to_array(), l.to_array())), (1.0 - pc - ps) * nl / PI + gloss);
         }
         let h = (v + l).normalize_or(s.n);
         let (nh, vh) = (s.n.dot(h).max(0.0), v.dot(h).max(0.0));

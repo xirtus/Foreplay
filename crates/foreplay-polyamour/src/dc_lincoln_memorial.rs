@@ -153,17 +153,18 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
             let c = o + along * mid - out * 0.6;
             let half = along.abs() * ((u1 - u0) * 0.5 - 0.002) + out.abs() * 0.75 + DVec3::Y * 0.16 * k;
             let y = s.terrace_height - 0.16 * k;
-            m.block(c + DVec3::Y * y - half, c + DVec3::Y * y + half, 0.02, Stuff::Granite);
+            blocks(&mut m, c + DVec3::Y * y - half, c + DVec3::Y * y + half, DVec3::splat(3.0), 0.02, Stuff::Granite);
         }
     }
-    m.bears = false;
-    m.block(
+    // the terrace's fill, in cells as a wrecker digs it
+    blocks(
+        &mut m,
         v3(-t.x + 1.45 * k, -0.6, -t.y + 1.45 * k),
         v3(t.x - 1.45 * k, s.terrace_height - 0.42 * k, t.y - 1.45 * k),
+        DVec3::splat(9.0),
         0.05,
         Stuff::Earth,
     );
-    m.bears = true;
     // terrace paving outside the podium
     let ty = [s.terrace_height - 0.42 * k, s.terrace_height - 0.02];
     let pod = DVec2::new(hl + 1.2 * k, hw + 1.2 * k);
@@ -204,14 +205,15 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
         let y0 = base_top + rise * f64::from(i);
         rect_walls(&mut m, &mut b, v2(hl + g, hw + g), [y0, y0 + rise], &hole, &spec);
     }
-    m.bears = false;
-    m.block(
+    // the concrete under the hall, carried down to rock
+    blocks(
+        &mut m,
         v3(-pod.x + 1.6 * k, s.terrace_height - 0.6, -pod.y + 1.6 * k),
         v3(pod.x - 1.6 * k, floor - 0.5 * k, pod.y - 1.6 * k),
+        DVec3::splat(9.0),
         0.02,
         Stuff::Concrete,
     );
-    m.bears = true;
     // pink Tennessee marble underfoot
     m.tint = 0.97;
     slabs(&mut m, v2(-hl + 1.2 * k, -hw + 1.2 * k), v2(hl - 1.2 * k, hw - 1.2 * k), [floor - 0.5 * k, floor], 1.9 * k, 0.006, st);
@@ -225,7 +227,7 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
     flight(&mut m, v3(0.0, floor, z1), steps_w, floor - s.terrace_height + 0.4, upper, tread, st);
     let land0 = z1 + tread * f64::from(upper - 1);
     let land1 = land0 + 7.2 * k;
-    m.block(v3(-steps_w * 0.5 - 2.6 * k, -0.6, land0), v3(steps_w * 0.5 + 2.6 * k, s.terrace_height, land1), 0.02, Stuff::Granite);
+    blocks(&mut m, v3(-steps_w * 0.5 - 2.6 * k, -0.6, land0), v3(steps_w * 0.5 + 2.6 * k, s.terrace_height, land1), DVec3::splat(3.0), 0.02, Stuff::Granite);
     m.bears = false;
     flight(&mut m, v3(0.0, s.terrace_height, land1), steps_w, s.terrace_height + 0.6, lower, tread, Stuff::Granite);
     m.bears = true;
@@ -233,7 +235,7 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
     let foot = land1 + tread * f64::from(lower - 1);
     for e in [-1.0, 1.0] {
         let x = e * (steps_w * 0.5 + 1.3 * k);
-        m.block(v3(x - 1.3 * k, -0.6, t.y - 0.2), v3(x + 1.3 * k, s.terrace_height + 0.5 * k, foot - 2.0 * k), 0.03, Stuff::Granite);
+        blocks(&mut m, v3(x - 1.3 * k, -0.6, t.y - 0.2), v3(x + 1.3 * k, s.terrace_height + 0.5 * k, foot - 2.0 * k), DVec3::splat(3.0), 0.03, Stuff::Granite);
         m.block(v3(x - 1.45 * k, s.terrace_height + 0.5 * k, land1 - 3.2 * k), v3(x + 1.45 * k, s.terrace_height + 0.85 * k, land1 + 0.2 * k), 0.02, Stuff::Granite);
         tripod(&mut m, v3(x, s.terrace_height + 0.85 * k, land1 - 1.5 * k), 11.0 * FT * k);
     }
@@ -280,13 +282,15 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
 
     // ---- cella: walls through to the attic, open front with two columns in antis ----
     let cella = s.cella();
+    // Colorado Yule marble outside, Indiana limestone lining the hall
     let wall = AshlarSpec {
-        thick: 1.5 * k,
+        thick: 0.9 * k,
         course: 0.61 * k,
         length: 1.5 * k,
         edge: 0.004,
         stuff: st,
     };
+    let lining = AshlarSpec { thick: 0.6 * k, stuff: Stuff::Limestone, ..wall };
     let attic_top = s.height - 0.8 * k;
     let opening = 4.0 * (ax / f64::from(s.long - 1));
     let mut door = none.clone();
@@ -295,6 +299,10 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
         y: [floor, ceil],
     });
     rect_walls(&mut m, &mut b, cella, [floor, attic_top], &door, &wall);
+    // indoor stone is clean (tint 1)
+    m.tint = 1.0;
+    rect_walls(&mut m, &mut b, cella - DVec2::splat(wall.thick + 0.002), [floor, attic_top], &door, &lining);
+    m.tint = 0.0;
     m.storeys.push(Storey {
         outline: vec![
             v2(-cella.x + wall.thick, -cella.y + wall.thick),
@@ -380,10 +388,11 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
     slabs(&mut m, -r, r, [attic_top - 0.5 * k, attic_top - 0.2 * k], 3.0 * k, 0.01, Stuff::Lead);
 
     // ---- inside: two rows of Ionic columns, marble beams and bronze girders of the ceiling ----
+    m.tint = 1.0;
     let inner = ColumnSpec {
         height: Some(s.inner_height),
         swag: false,
-        ..ColumnSpec::new(Order::Ionic, s.inner_diameter, st)
+        ..ColumnSpec::new(Order::Ionic, s.inner_diameter, Stuff::Limestone)
     };
     let ic = Order::Ionic.canon();
     let tall = ((s.chamber.y - s.inner_height) / (ic.entablature() * s.inner_diameter)).clamp(0.5, 1.2);
@@ -412,10 +421,11 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
                 bearings: ax.clone(),
                 triglyphs: vec![],
                 crown: true,
-                stuff: st,
+                stuff: Stuff::Limestone,
             },
         );
     }
+    m.tint = 0.0;
     let ceiling = floor + s.chamber.y;
     let mut x = -r.x;
     m.bears = true;
@@ -425,7 +435,7 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
     }
     // the statue's platform and pedestal at the back of the middle chamber
     let back = -r.y + 1.2 * k;
-    m.block(v3(-34.5 * FT * k * 0.5, floor, back), v3(34.5 * FT * k * 0.5, floor + 6.5 * 0.0254 * k, back + 28.0 * FT * k), 0.01, Stuff::Marble);
+    blocks(&mut m, v3(-34.5 * FT * k * 0.5, floor, back), v3(34.5 * FT * k * 0.5, floor + 6.5 * 0.0254 * k, back + 28.0 * FT * k), DVec3::splat(3.0), 0.01, Stuff::Marble);
     let pz = back + 28.0 * FT * k * 0.5;
     m.block(
         v3(-16.0 * FT * k * 0.5, floor + 6.5 * 0.0254 * k, pz - 17.0 * FT * k * 0.5),
@@ -435,10 +445,17 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
     );
     // the seated statue on its plinth
     let statue = SeatedSpec { height: SeatedSpec::default().height * k, chair: SeatedSpec::default().chair * k, plinth: SeatedSpec::default().plinth * k, ..SeatedSpec::default() };
-    if let Ok(st) = seated_statue(&statue) {
+    if let Ok(mut st) = seated_statue(&statue) {
+        // statuary white Georgia marble, kept clean indoors (tint 1)
+        for p in &mut st.pieces {
+            p.tint = 1.0;
+        }
         m.append(&st, v3(0.0, floor + 6.5 * 0.0254 * k + 10.0 * FT * k, pz), 0.0);
     }
     inscriptions(&mut m, r, floor, k);
+    seal_model(&mut m);
+    // the terrace and the hall
+    storeys(&mut m, &[floor]);
     Ok(m)
 }
 

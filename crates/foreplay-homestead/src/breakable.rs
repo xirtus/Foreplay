@@ -6,7 +6,7 @@
 use crate::dress::{self, DressOptions};
 use crate::look::Look;
 use crate::mesh::{HouseMesh, Piece};
-use crate::{masonry, roof, things, yard};
+use crate::{mainstreet, masonry, things, yard};
 use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_hometown::assembly::Material;
 use foreplay_hometown::frame::{self, Detail};
@@ -28,6 +28,8 @@ pub struct Skin {
     pub piece: Vec<u32>,
     /// Rooms whose floor is one wide sheet and is left to the frame.
     pub plain_floors: HashSet<Id>,
+    /// Rooms with wallpaper.
+    pub papered: HashSet<Id>,
 }
 
 /// A house ready for a `Wreck` of Hometown: its frame with its finishes hung on it.
@@ -75,6 +77,11 @@ impl Breakable {
         m.piece_of.retain(|&p| stays(p));
         for (p, _) in now[..self.first].iter().zip(gone).filter(|(_, g)| !**g) {
             let (look, color) = dress::finish(p, true).unwrap_or_else(|| plain(p));
+            let look = if p.kind == PartKind::Drywall && self.skin.papered.contains(&p.owner.room) {
+                Look::Papered
+            } else {
+                look
+            };
             dress::solid(&mut m, p, look, color);
         }
         m
@@ -106,6 +113,7 @@ fn plain(p: &Part) -> (Look, [f32; 3]) {
 pub fn skin(b: &Building, options: &DressOptions) -> Skin {
     let mut m = HouseMesh {
         age: options.age,
+        by_hand: masonry::by_hand(b),
         ..HouseMesh::default()
     };
     for s in 0..b.storeys.len() {
@@ -118,7 +126,9 @@ pub fn skin(b: &Building, options: &DressOptions) -> Skin {
                 continue;
             }
             dress::openings(b, s, w, &mut m);
-            if masonry::is_brick(b, wall) {
+            if mainstreet::is_shopfront(b, s, wall) {
+                mainstreet::front(b, s, w, &mut dress::wall_pen(b, s, w, &mut m));
+            } else if masonry::is_brick(b, wall) {
                 masonry::wall(b, s, w, dress::HALF, &mut dress::wall_pen(b, s, w, &mut m));
             } else {
                 dress::siding(b, s, w, &mut m);
@@ -135,9 +145,7 @@ pub fn skin(b: &Building, options: &DressOptions) -> Skin {
             things::furnish(b, s, &mut m);
         }
     }
-    dress::corner_boards(b, &mut m);
-    roof::roofs(b, &mut m);
-    dress::chimney(b, &mut m);
+    dress::outside(b, &mut m);
     let garden = m.pieces.len();
     if options.yard {
         yard::yard(b, options.grass, &mut m);
@@ -145,7 +153,16 @@ pub fn skin(b: &Building, options: &DressOptions) -> Skin {
 
     m.wear_down(&dress::levels(b));
     let boxes = boxes(&m);
-    let mut out = Skin::default();
+    let mut out = Skin {
+        papered: b
+            .storeys
+            .iter()
+            .flat_map(|s| &s.rooms)
+            .filter(|r| dress::wallpaper(b, r.kind))
+            .map(|r| r.id)
+            .collect(),
+        ..Skin::default()
+    };
     let mut sheets = Vec::new();
     for (i, (piece, place)) in m.pieces.iter().zip(boxes).enumerate() {
         let Some((center, rotation, half)) = place else {
@@ -331,7 +348,7 @@ fn stuff(p: &Piece) -> (Material, [f32; 3]) {
     match p.look {
         Look::Brick => (Material::Brick, paint),
         Look::Stone | Look::Concrete | Look::Tile => (Material::Concrete, paint),
-        Look::Shingle => (Material::Shingle, paint),
+        Look::Shingle | Look::Slate => (Material::Shingle, paint),
         Look::Siding => (Material::Siding, paint),
         Look::Glass | Look::Mirror => (Material::Glass, BARE),
         Look::Osb => (Material::Osb, BARE),

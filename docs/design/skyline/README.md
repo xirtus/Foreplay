@@ -33,3 +33,13 @@ line has the published length.
 
 Every recipe states which measures are published (with source) and which are estimated from
 photographs. Tests hold the published ones within 2 % (windows within 5 %).
+
+## The city between the landmarks
+
+`skyline_street.rs` lays the ordinary buildings: fourteen kinds (`TowerKind`), each with its own
+plan, structure, windows, stone and roof, in three grades of detail (`Detail`): far (one slab a
+side, windows drawn by the renderer after `Pattern`), walls (every window a piece) and whole
+(frame and core inside, passes the demolition check). `examples/skyline/city.rs` plans the blocks:
+tall on the avenues, brownstone rows, tenements and lofts in the side streets, now and then a tower
+on a plaza. Views: `rockefeller_side`; `rockefeller_rubble` draws the end of a recorded fall from
+close by.

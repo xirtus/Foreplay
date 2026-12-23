@@ -58,6 +58,73 @@ pub struct Stain {
     pub long: f32,
 }
 
+/// Lettering painted straight on a wall: it colours the bricks and the joints it falls on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mural {
+    pub origin: Vec3,
+    pub along: Vec3,
+    /// Outlines, outer ones counter-clockwise, X along the wall and Y up.
+    pub loops: Vec<Vec<P>>,
+    /// Lower left and upper right corner of all of it.
+    pub reach: [P; 2],
+    pub color: [f32; 3],
+    /// 0 fresh, 1 gone.
+    pub worn: f32,
+}
+
+impl Mural {
+    #[must_use]
+    pub fn new(origin: Vec3, along: Vec3, loops: Vec<Vec<P>>, color: [f32; 3], worn: f32) -> Self {
+        let reach = loops
+            .iter()
+            .flatten()
+            .fold([[f32::MAX; 2], [f32::MIN; 2]], |r, q| {
+                [
+                    [r[0][0].min(q[0]), r[0][1].min(q[1])],
+                    [r[1][0].max(q[0]), r[1][1].max(q[1])],
+                ]
+            });
+        Self {
+            origin,
+            along,
+            loops,
+            reach,
+            color,
+            worn,
+        }
+    }
+
+    /// Whether paint lies at `p` on a face that looks towards `n`.
+    #[must_use]
+    pub fn covers(&self, p: Vec3, n: Vec3) -> bool {
+        let out = self.along.cross(Vec3::Z);
+        let d = p - self.origin;
+        let (u, v) = (d.dot(self.along), d.z);
+        let [lo, hi] = self.reach;
+        if d.dot(out).abs() > 0.06
+            || n.dot(out) < 0.2
+            || u < lo[0]
+            || u > hi[0]
+            || v < lo[1]
+            || v > hi[1]
+        {
+            return false;
+        }
+        let mut inside = false;
+        for l in &self.loops {
+            let mut a = l[l.len() - 1];
+            for &b in l {
+                if (a[1] > v) != (b[1] > v) && u < a[0] + (v - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+                {
+                    inside = !inside;
+                }
+                a = b;
+            }
+        }
+        inside
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct HouseMesh {
     pub positions: Vec<Vec3>,
@@ -69,9 +136,12 @@ pub struct HouseMesh {
     pub piece_of: Vec<u32>,
     pub pieces: Vec<Piece>,
     pub stains: Vec<Stain>,
+    pub murals: Vec<Mural>,
     pub plants: Vec<PlantSpot>,
     /// How worn the finishes are, 0 to 1.
     pub age: f32,
+    /// How uneven the bricklayer worked: 0 like a machine, 1 like a street front of 1890.
+    pub by_hand: f32,
 }
 
 impl HouseMesh {
@@ -109,6 +179,7 @@ impl HouseMesh {
         let mut out = Self {
             pieces: self.pieces.clone(),
             stains: self.stains.clone(),
+            murals: self.murals.clone(),
             plants: self.plants.clone(),
             age: self.age,
             ..Self::default()
@@ -292,6 +363,7 @@ impl HouseMesh {
         self.piece_of.extend(other.piece_of.iter().map(|i| i + p));
         self.pieces.extend(&other.pieces);
         self.stains.extend(&other.stains);
+        self.murals.extend(other.murals.iter().cloned());
         self.plants.extend(&other.plants);
     }
 
@@ -460,6 +532,16 @@ impl<'a> Pen<'a> {
         }
     }
 
+    /// A triangle of a shape that is closed already: hair-thin ones along its
+    /// cuts are part of what closes it, so they stay.
+    pub fn tri_of_solid(&mut self, piece: u32, t: [u32; 3]) {
+        let p = t.map(|i| self.mesh.positions[i as usize]);
+        if p[0] != p[1] && p[1] != p[2] && p[2] != p[0] {
+            self.mesh.triangles.push(t);
+            self.mesh.piece_of.push(piece);
+        }
+    }
+
     /// Box between two corners with rounded-looking edges of width `soft`.
     pub fn block(&mut self, look: Look, color: [f32; 3], lo: [f32; 3], hi: [f32; 3], soft: f32) {
         let (a, b) = (
@@ -537,6 +619,88 @@ impl<'a> Pen<'a> {
     pub fn quad(&mut self, piece: u32, q: [u32; 4]) {
         self.tri(piece, [q[0], q[1], q[2]]);
         self.tri(piece, [q[0], q[2], q[3]]);
+    }
+
+    /// A flat piece with the outline `poly` in X and Y, from height `z0` to `z1`.
+    pub fn prism(&mut self, look: Look, color: [f32; 3], poly: &[P], z0: f32, z1: f32) {
+        // points on top of each other or in the middle of a straight side leave gaps
+        let mut poly = poly.to_vec();
+        let mut i = 0;
+        while poly.len() > 2 && i < poly.len() {
+            let k = poly.len();
+            let [a, b, c] = [poly[(i + k - 1) % k], poly[i], poly[(i + 1) % k]].map(Vec2::from);
+            let (u, v) = (b - a, c - b);
+            if u.length() < 1e-3 || u.perp_dot(v).abs() < 1e-5 * (c - a).length() && u.dot(v) > 0.0
+            {
+                poly.remove(i);
+                i = i.saturating_sub(1);
+            } else {
+                i += 1;
+            }
+        }
+        let n = poly.len();
+        let area: f32 = (0..n)
+            .map(|i| {
+                let (a, b) = (poly[i], poly[(i + 1) % n]);
+                a[0] * b[1] - b[0] * a[1]
+            })
+            .sum();
+        if n < 3 || area.abs() < 1e-7 || z1 - z0 < 1e-5 {
+            return;
+        }
+        let ring: Vec<P> = if area > 0.0 {
+            poly.to_vec()
+        } else {
+            poly.iter().rev().copied().collect()
+        };
+        let (lo, hi) = ring
+            .iter()
+            .fold(([f32::MAX; 2], [f32::MIN; 2]), |(a, b), p| {
+                (
+                    [a[0].min(p[0]), a[1].min(p[1])],
+                    [b[0].max(p[0]), b[1].max(p[1])],
+                )
+            });
+        let c = Vec3::new(
+            (lo[0] + hi[0]) / 2.0,
+            (lo[1] + hi[1]) / 2.0,
+            (z0 + z1) / 2.0,
+        );
+        // grain runs along the longer side
+        let long = hi[0] - lo[0] >= hi[1] - lo[1];
+        let local = |p: Vec3| {
+            let q = p - c;
+            if long { q } else { Vec3::new(q.y, -q.x, q.z) }
+        };
+        let piece = self.begin(look, color);
+        for i in 0..n {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            let m = Vec3::new(b[1] - a[1], a[0] - b[0], 0.0).normalize_or_zero();
+            let v = [(a, z0), (b, z0), (b, z1), (a, z1)].map(|(p, z)| {
+                let q = Vec3::new(p[0], p[1], z);
+                self.vertex(q, m, local(q))
+            });
+            self.quad(piece, v);
+        }
+        let flat = vec![
+            ring.iter()
+                .map(|p| Vec2::from(*p).as_dvec2())
+                .collect::<Vec<_>>(),
+        ];
+        let caps = foreplay_polyamour::building_mesh::triangulate_region(&flat);
+        for (z, up) in [(z0, false), (z1, true)] {
+            let first = self.mesh.positions.len() as u32;
+            for p in &ring {
+                let q = Vec3::new(p[0], p[1], z);
+                self.vertex(q, if up { Vec3::Z } else { Vec3::NEG_Z }, local(q));
+            }
+            for t in &caps {
+                let p = t.map(|i| Vec2::from(ring[i as usize]));
+                let ccw = (p[1] - p[0]).perp_dot(p[2] - p[0]) > 0.0;
+                let t = t.map(|i| first + i);
+                self.tri(piece, if ccw == up { t } else { [t[0], t[2], t[1]] });
+            }
+        }
     }
 
     /// Pushes a closed profile along X from `x0` to `x1`. The profile is in (Y, Z), either way

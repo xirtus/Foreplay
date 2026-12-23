@@ -67,14 +67,22 @@ const USUAL: [(&[&str], Way, f32); 9] = [
 ];
 
 /// Cars that do it their own way.
+/// The second drawing of a car ("poplin-v2") does it like the first unless it has a line of its own.
 fn odd(car: &str) -> &'static [(&'static [&'static str], Way, f32)] {
+    match (its_own(car), car.strip_suffix("-v2")) {
+        ([], Some(first)) => its_own(first),
+        (own, _) => own,
+    }
+}
+
+fn its_own(car: &str) -> &'static [(&'static [&'static str], Way, f32)] {
     match car {
         "brocade" => const { &[(&["rear door ~"], Way::Rear, 1.15), (&["hood", "hood frame"], Way::Nose, 0.8)] },
         "corduroy" => const { &[(&["tailgate"], Way::Drop, 1.5)] },
         "canvas" => const { &[(&["rear door ~"], Way::Rear, 1.35), (&["drop gate", "drop gate frame"], Way::Drop, 1.5)] },
         "calico" => const { &[(&["side door front"], Way::Front, 1.5), (&["side door rear"], Way::Rear, 1.5)] },
         "twill" => const { &[(&["sliding door"], Way::Slide { clear: Vec3::new(-0.09, 0.0, 0.0), along: Vec3::new(0.0, 0.0, -1.05) }, 0.0)] },
-        "damask" => const { &[(&["door ~"], Way::Wing, 1.35)] },
+        "damask" | "damask-v2" => const { &[(&["door ~"], Way::Wing, 1.35)] },
         "chiffon" => const { &[(&["door ~"], Way::Blade, 1.05)] },
         "lame" => const { &[(&["canopy frame"], Way::Hood, 0.95)] },
         "tulle" => const { &[(&["canopy", "canopy front bow", "canopy arch", "canopy rail left", "canopy rail right"], Way::Slide { clear: Vec3::new(0.0, 0.16, 0.10), along: Vec3::new(0.0, 0.10, 1.05) }, 0.0)] },
@@ -98,6 +106,10 @@ fn odd(car: &str) -> &'static [(&'static [&'static str], Way, f32)] {
             }
         }
         "charmeuse" => const { &[(&["front door ~"], Way::Blade, 1.05)] },
+        "madras" | "batik" => const { &[(&["tailgate"], Way::Drop, 1.5)] },
+        "moleskin" => const { &[(&["hatch", "hatch frame"], Way::Lid, 1.35), (&["tailgate", "tailgate frame"], Way::Drop, 1.5)] },
+        "melton" => const { &[(&["hood", "hood frame", "grille shell", "grille crown", "grille back"], Way::Hood, 0.80)] },
+        "houndstooth" => const { &[(&["hood", "hood frame"], Way::Nose, 0.95)] },
         "loden" | "burlap" => const { &[(&["tailgate"], Way::Back(-1.0), 1.5)] },
         "ripstop" => const { &[(&["spare carrier"], Way::Back(-1.0), 1.7), (&["cargo door left"], Way::Tail, 1.6), (&["cargo door right"], Way::Tail, 1.6)] },
         _ => &[],

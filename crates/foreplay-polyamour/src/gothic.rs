@@ -16,6 +16,7 @@ use crate::building_trim::{join, soft_box, stone_paths, sweep, tube};
 use crate::classical::{Frame, lid, plan_solid, run_profile, skin, turned, v2, v3, worn};
 use crate::classical_column::ball;
 use crate::roman_arch::{Cell, courses, outward, prism, stone, vault_web};
+use crate::stained_glass::irons;
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -219,12 +220,34 @@ pub fn run_section(section: &[DVec2], frames: &[Frame]) -> PieceMesh {
     run_profile(&p, frames, false)
 }
 
-/// Leaded pane that fills a light, seen from both sides.
+/// Leaded pane that fills a light, seen from both sides. Its uv places the picture: in a lancet it
+/// counts openings from the left edge and from the sill, in a round light radii from the middle, in
+/// a petal radii from the middle of its head. See [`crate::stained_glass`].
 pub fn pane(l: &Light, z: f64) -> PieceMesh {
     let p = l.outline(0.015);
     let mut m = PieceMesh::default();
     flat_cap(&mut m, std::slice::from_ref(&p), z - 0.006, -1.0);
     flat_cap(&mut m, std::slice::from_ref(&p), z + 0.006, 1.0);
+    // the thin edge, so that a pane is a solid
+    let n = p.len();
+    for i in 0..n {
+        let (a, b) = (p[i], p[(i + 1) % n]);
+        let out = -(b - a).perp().normalize_or_zero();
+        let k = m.vertices.len() as u32;
+        for (q, z) in [(a, z - 0.006), (b, z - 0.006), (b, z + 0.006), (a, z + 0.006)] {
+            m.vertices.push(PieceVertex { pos: q.extend(z).as_vec3().to_array(), normal: out.extend(0.0).as_vec3().to_array(), uv: [0.0; 2], edge: 0.3 });
+        }
+        m.indices.extend([0, 1, 2, 0, 2, 3].map(|i| i + k));
+    }
+    for v in &mut m.vertices {
+        let p = v2(f64::from(v.pos[0]), f64::from(v.pos[1]));
+        let q = match *l {
+            Light::Lancet { x, sill, arch, .. } => v2((p.x - x) / arch.span + 0.5, (p.y - sill) / arch.span),
+            Light::Foil { c, r, .. } | Light::Round { c, r } => (p - c) / r,
+            Light::Petal { y, half } => v2(p.x, p.y - y[1]) / half[1],
+        };
+        v.uv = q.as_vec2().to_array();
+    }
     m
 }
 
@@ -451,9 +474,8 @@ pub struct WindowSpec {
     pub stuff: Stuff,
 }
 
-/// Lays a window. The `tint` of its panes tells a material how to draw the glass: above 0 it is the
-/// distance between two lights, whose middles lie half of it to each side of x = 0; at -1 the pane
-/// has its own middle as origin. See [`rose`] for the rest.
+/// Lays a window. The `tint` of its panes tells a material what to draw in the glass: above 0 it is
+/// the width of a lancet, -1 is a round light, -2 and below a petal of a [`rose`].
 pub fn window(m: &mut BuildingModel, cell: &Cell, u: f64, s: &WindowSpec) {
     let mut l = Vec::new();
     window_lights(0.0, s.sill, s.spring, s.arch, s.lights, s.bar, &mut l);
@@ -479,14 +501,13 @@ pub fn window(m: &mut BuildingModel, cell: &Cell, u: f64, s: &WindowSpec) {
                 let g = m.shape(pane(&Light::Foil { c: DVec2::ZERO, r, n, turn: t }, z), Stuff::StainedGlass);
                 m.place(g, at + turn * c.extend(0.0), turn, DVec3::ONE);
             } else {
-                m.tint = (s.arch.span / f64::from(s.lights.max(1))) as f32;
+                m.tint = if let Light::Lancet { arch, .. } = q { arch.span as f32 } else { -1.0 };
                 let g = m.shape(pane(q, z), Stuff::StainedGlass);
                 m.place(g, at, turn, DVec3::ONE);
             }
             if let Light::Lancet { x, sill, spring, arch } = *q {
-                let k = ((spring - sill) / 0.95).floor() as i32;
-                for i in 1..=k {
-                    let y = sill + (spring - sill) * f64::from(i) / f64::from(k + 1);
+                for y in irons(arch.span, spring - sill) {
+                    let y = sill + y;
                     join(&mut bars, &soft_box(v3(x - arch.span * 0.5 - 0.02, y - 0.014, z + 0.008), v3(x + arch.span * 0.5 + 0.02, y + 0.014, z + 0.036), 0.003));
                 }
             }
@@ -522,12 +543,13 @@ pub fn rose(m: &mut BuildingModel, cell: &Cell, u: f64, y: f64, s: &RoseSpec) {
         for i in 0..n {
             let t = turn * DMat3::from_rotation_z(-TAU * (f64::from(i) + shift) / f64::from(n));
             m.place(plate, at, t, DVec3::ONE);
-            // a share of a turn below -1: a material can draw one figure over the whole wheel
-            let was = std::mem::replace(&mut m.tint, -1.0 - (f64::from(i) / f64::from(n)) as f32);
-            for p in &panes {
+            let bears = std::mem::replace(&mut m.bears, false);
+            let (was, petal) = (m.tint, -2.0 - (f64::from(i) / f64::from(n)) as f32);
+            for (p, l) in panes.iter().zip(lights) {
+                m.tint = if matches!(l, Light::Petal { .. }) { petal } else { -1.0 };
                 m.place(*p, at, t, DVec3::ONE);
             }
-            m.tint = was;
+            (m.tint, m.bears) = (was, bears);
         }
     };
     let circle: Vec<DVec2> = (0..48).map(|i| DVec2::from_angle(TAU * f64::from(i) / 48.0) * hub).collect();
@@ -544,7 +566,20 @@ pub fn rose(m: &mut BuildingModel, cell: &Cell, u: f64, y: f64, s: &RoseSpec) {
         let head = (r1 - b * 1.5) * a.sin() / (1.0 + a.sin()) - b * 0.6;
         let top = r1 - b * 1.7 - head;
         let y0 = r0 + b * 1.3;
-        let lights = [Light::Petal { y: [y0, top], half: [((y0 * a.sin() - b) / a.cos()).max(0.03), head] }];
+        let mut lights = vec![Light::Petal { y: [y0, top], half: [((y0 * a.sin() - b) / a.cos()).max(0.03), head] }];
+        // the largest circle between the head, the side and the outer edge
+        let spot = |r: f64| {
+            let (d, away) = (b * 0.8 + r, r1 - b * 1.5 - r);
+            DVec2::from_angle(FRAC_PI_2 - a + (d / away).min(1.0).asin()) * away
+        };
+        let (mut lo, mut hi) = (0.0, head);
+        for _ in 0..30 {
+            let r = (lo + hi) * 0.5;
+            if spot(r).distance(v2(0.0, top)) > head + r + b * 0.8 { lo = r } else { hi = r }
+        }
+        if lo > 0.05 {
+            lights.extend([-1.0, 1.0].map(|e| Light::Round { c: spot(lo) * v2(e, 1.0), r: lo }));
+        }
         put(m, &outer, &lights, n, 0.0);
     }
 }
@@ -1102,17 +1137,21 @@ impl VaultSpec {
     fn web(&self, k: usize) -> impl Fn(f64, f64, f64) -> DVec3 + use<> {
         let own = if k % 2 == 0 { k / 2 } else { (k / 2 + 1) % self.supports.len() };
         let (rib, wall, swell) = (self.diagonal(own), self.wall_arch(k), self.swell);
-        let from = self.supports[own];
-        // away from the vault: sideways at the foot, upwards at the ridge
-        let back = v3(from.x - self.crown.x, 0.0, from.z - self.crown.z).normalize_or(DVec3::X);
-        move |u, v, d| {
+        let face = std::rc::Rc::new(move |u: f64, v: f64| {
             let t = v.powf(0.9);
             let w = 0.012 + 0.988 * t;
-            let p = wall(w).lerp(rib(w), u);
-            let lift = 4.0 * u * (1.0 - u) * t * swell;
-            let k = (1.0 - w).powi(2);
-            p + DVec3::Y * lift + (back * k + DVec3::Y * (1.0 - k)).normalize_or(DVec3::Y) * d * 1.25
-        }
+            wall(w).lerp(rib(w), u) + DVec3::Y * (4.0 * u * (1.0 - u) * t * swell)
+        });
+        let flat = face.clone();
+        let square = move |u: f64, v: f64| {
+            let e = 1e-3;
+            let (u0, u1) = ((u - e).max(0.0), (u + e).min(1.0));
+            let (v0, v1) = ((v - e).max(0.0), (v + e).min(1.0));
+            (flat(u1, v) - flat(u0, v)).cross(flat(u, v1) - flat(u, v0)).normalize_or(DVec3::Y)
+        };
+        // the same side all over: upwards at the ridge
+        let side = if square(0.5, 0.95).y < 0.0 { -1.0 } else { 1.0 };
+        move |u, v, d| if d == 0.0 { face(u, v) } else { face(u, v) + square(u, v) * (d * side) }
     }
 }
 

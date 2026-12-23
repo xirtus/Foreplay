@@ -69,6 +69,7 @@ mod muscles;
 pub mod pelvic_system;
 pub mod pose;
 pub mod rigged;
+pub mod skinning;
 mod skeleton;
 mod skin;
 pub mod soa;

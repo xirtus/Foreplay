@@ -12,12 +12,12 @@ pub(crate) const PITCH: f32 = 0.0127;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pedal {
-    /// Wide plate with pins.
-    Platform,
     /// Metal cage with a toe clip and strap.
     Cage,
     /// Two rubber blocks.
     Block,
+    /// A moulded plastic platform with pins of its own, on a round tubular arm.
+    Moulded,
 }
 
 /// Cranks with the chain wheel on the right, all one lump called `cranks`.
@@ -56,19 +56,35 @@ impl Cranks {
             end.x = side * (self.out + 0.008);
             let d = (end - hub).normalize();
             let l = path(&[hub - d * 0.012, hub.lerp(end, 0.5), end + d * 0.010], 0.004);
-            arms.add(&Mesh::sweep(&l, &ellipse(0.0068, 0.0125, 24), true, false, |_| d.cross(Vec3::X), |t| (1.30 - 0.38 * t) * bullet(0.5 * t + 0.02 + 0.46 * ease(0.0, 0.1, t)).max(0.6)));
+            if self.pedal == Pedal::Moulded {
+                arms.add(&Mesh::sweep(&l, &ellipse(0.0108, 0.0108, 28), true, false, |_| d.cross(Vec3::X), |_| 1.0));
+                arms.add(&turned(end - Vec3::X * (0.013 * side), Vec3::X * side, &[[0.0, 0.0], [0.0, 0.0125], [0.002, 0.0140], [0.024, 0.0140], [0.026, 0.0125], [0.026, 0.0]], 32));
+                arms.add(&turned(hub + Vec3::X * (side * 0.004), Vec3::X * side, &[[-0.020, 0.0], [-0.020, 0.0165], [0.012, 0.0165], [0.014, 0.0150], [0.014, 0.0110], [0.010, 0.0105], [0.010, 0.0]], 36));
+                pins.add(&super::kit::hex(hub + Vec3::X * (side * 0.012), Vec3::X * side, 0.0080));
+            } else {
+                arms.add(&Mesh::sweep(&l, &ellipse(0.0068, 0.0125, 24), true, false, |_| d.cross(Vec3::X), |t| (1.30 - 0.38 * t) * bullet(0.5 * t + 0.02 + 0.46 * ease(0.0, 0.1, t)).max(0.6)));
+            }
             arms.add(&turned(hub - Vec3::X * (side * 0.014), Vec3::X * side, &[[0.0, 0.0], [0.0, 0.017], [0.022, 0.017], [0.025, 0.013], [0.025, 0.0]], 28));
             arms.add(&rod(end - Vec3::X * (0.008 * side), end + Vec3::X * (0.012 * side), 0.0105));
             pins.add(&rod(end, end + Vec3::X * (0.098 * side), 0.0048));
             let c = self.foot(side);
             match self.pedal {
-                Pedal::Platform => {
-                    let deck = boxed(c, [0.048, 0.0075, 0.047], 0.005);
-                    // windows in the plate
-                    let deck = [-1.0f32, 1.0].iter().flat_map(|a| [-1.0f32, 1.0].map(|z| Vec3::new(a * 0.022, 0.0, z * 0.024))).fold(deck.refine(0.006), |m, q| m.drop(|p| (crate::shape::rounded(bevy_math::Vec2::new(p.x - c.x - q.x, p.z - c.z - q.z), bevy_math::Vec2::new(0.015, 0.014), 0.004)).clamp(-0.01, 0.01)));
-                    feet.add(&deck).add(&rod(c - Vec3::X * 0.047, c + Vec3::X * 0.047, 0.0085));
-                    for (x, z) in [(-0.042, 0.041), (0.0, 0.042), (0.042, 0.041), (-0.042, -0.041), (0.0, -0.042), (0.042, -0.041), (-0.043, 0.0), (0.043, 0.0)] {
-                        pins.add(&rod(c + Vec3::new(x, -0.0115, z), c + Vec3::new(x, 0.0115, z), 0.0018));
+                Pedal::Moulded => {
+                    // a waisted plate, thinner in the middle, with six windows round the spindle
+                    let slim = |p: Vec3| 0.0050 + 0.0045 * ease(0.020, 0.044, (p.z - c.z).abs());
+                    let deck = Mesh::block(Vec3::new(0.050, 0.010, 0.050), 0.004).refine(0.004).moved(c).drop(|p| {
+                        let q = bevy_math::Vec2::new((p.x - c.x).abs(), (p.z - c.z).abs());
+                        let v = bevy_math::Vec2::new;
+                        let a = crate::shape::rounded(q - v(0.0, 0.0250), v(0.0095, 0.0110), 0.003);
+                        let d = crate::shape::rounded(q - v(0.0285, 0.0235), v(0.0120, 0.0095), 0.004);
+                        a.min(d).clamp(-0.01, 0.01)
+                    });
+                    feet.add(&deck.map(|p| Vec3::new(p.x, c.y + (p.y - c.y) / 0.010 * slim(p), p.z))).add(&rod(c - Vec3::X * 0.050, c + Vec3::X * 0.050, 0.0092));
+                    for i in 0..6 {
+                        for z in [0.0455f32, -0.0455] {
+                            let q = c + Vec3::new(-0.042 + 0.0168 * i as f32, 0.0, z);
+                            feet.add(&turned(q - Vec3::Y * 0.0135, Vec3::Y, &[[0.0, 0.0], [0.0, 0.0014], [0.004, 0.0026], [0.023, 0.0026], [0.027, 0.0014], [0.027, 0.0]], 12));
+                        }
                     }
                 }
                 Pedal::Cage => {

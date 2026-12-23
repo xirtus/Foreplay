@@ -176,6 +176,49 @@ fn rock_surface(p: vec3f, n: vec3f, base: vec3f, ao_in: f32, wet_in: f32, kind: 
 }
 
 
+// RockForge's granite over the scan's broad tones, moss where it stays damp but not washed, and
+// Rainline's wet look where the falls run: soaked rock darkens and deepens, and a film of water
+// runs down it.
+fn stone_surface(p: vec3f, n: vec3f, uv: vec2f, open: f32, wet: f32, px: f32, dist: f32, gx: vec3f, gy: vec3f) -> Surface {
+    // the edge of the spray is ragged, and runs down
+    let run = fbm3(vec3f(p.x * 0.9, p.y * 0.22, p.z * 0.9), 3);
+    let sat = clamp(wet * 1.25 - 0.55 * (1.0 - wet) * (1.0 - run), 0.0, 1.0);
+    // the scan carries the broad tones; near by, RockForge's grain, crust and crumbling skin
+    var s = rock_surface(p, n, vec3f(0.30, 0.295, 0.28), 1.0, 0.0, 0.0, dist, gx, gy);
+    var c = s.albedo;
+    var nn = s.n;
+    var rough = s.rough;
+    let near = 1.0 - smoothstep(12.0, 38.0, dist);
+    if (near > 0.0) {
+        let k = rock_look(RockAt(p, n, vec3f(0.0, 1.0, 0.0), 1.0, uv.x, uv.y, open, 0u, 5u, max(px, 1e-4),
+            0.55 * (1.0 - smoothstep(0.1, 0.5, wet)), 0.0, vec3f(0.1)));
+        let grain = mix(vec3f(luminance(k.albedo)), k.albedo, 0.55) * 1.6;
+        c = mix(c, grain, 0.65 * near);
+        nn = normalize(mix(nn, nn * 0.6 + k.normal * 1.1, near));
+        rough = mix(rough, k.rough, 0.6 * near);
+    }
+    c *= 0.92 + 0.45 * uv.x;
+    let crack = smoothstep(0.85, 0.35, open);
+    c *= mix(vec3f(1.0), vec3f(0.40, 0.36, 0.31), crack);
+    // green on damp ledges the water does not scour
+    let damp = smoothstep(0.02, 0.25, wet) * (1.0 - smoothstep(0.55, 0.9, sat));
+    let slime = damp * smoothstep(0.35, 0.65, fbm3(p * 0.55 + 4.0, 4) + 0.25 * n.y);
+    c = mix(c, vec3f(0.050, 0.062, 0.020) * (0.7 + 0.6 * run), slime * 0.75);
+    c = wet_albedo(c, sat, 4.0, 0.78);
+    // water film: smooth over the grain, rippled as it runs
+    let film = smoothstep(0.45, 0.95, sat) * (0.55 + 0.45 * smoothstep(0.35, 0.6, run));
+    let t = g.cam_pos.w;
+    let flow = vec3f(vnoise(vec2f(p.x * 5.0 + p.z * 4.0, p.y * 1.4 + t * 3.0)) - 0.5, 0.0, vnoise(vec2f(p.x * 5.0 - p.z * 4.0 + 17.0, p.y * 1.4 + t * 3.0)) - 0.5);
+    nn = normalize(mix(nn, normalize(mix(n, nn, 0.45) + flow * 0.30), film));
+    rough = mix(mix(rough, 0.45, sat), 0.13, film);
+    s.albedo = c;
+    s.n = nn;
+    s.rough = rough;
+    s.ao = mix(open, 1.0, 0.15);
+    s.spec = 0.5;
+    return s;
+}
+
 // ================================================================== land textures
 // groundtex.rs: 0 painted lawn (1.6 m tile), 1 sand (1.2 m), 2 bark_willow,
 // 3 limestone paving (4.8 m, axis-aligned rows).
@@ -1498,6 +1541,10 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
                 wet = 1.0 - smoothstep(lvl + 0.15, lvl + 1.3 + vnoise(p.xz * 2.0) * 0.4, p.y);
             }
             s = rock_surface(p, n, base, i.ao, wet, i.aux, dist, gx, gy);
+        }
+        case 32u: { // RockForge granite (the cliff under the falls), Rainline's wet look
+            let wet = 1.0 - clamp(i.color.a, 0.0, 1.0);
+            s = stone_surface(p, n, i.uv, i.aux, wet, max(length(gx), length(gy)), dist, gx, gy);
         }
         case 14u: { // skin (fish, sharks, rays)
             let top = smoothstep(-0.3, 0.6, n.y);

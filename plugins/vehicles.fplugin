@@ -2,7 +2,7 @@
   "id": "vehicles",
   "name": "Cars (crush, damage, xtricky surfaces)",
   "category": "gameplay",
-  "summary": "Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris. Seven are made of all their real parts (`crumple`) and fold, tear and shed them in real time; 13 more models in the showcase garage.",
+  "summary": "Drivable cars and ridden motorcycles, scooters and bicycles with suspension, gears, surface grip, tyres that heat, wear, smoke, flat-spot, leak and burst, bare rims that spark and grind away, alignment and suspension that curbs and bumps ruin, crush damage, losing doors and hoods, wrecks and debris. Seven are made of all their real parts (`crumple`) and fold, tear and shed them in real time; 13 more models in the showcase garage. `LevelRide` is an active suspension that keeps the body level over bumps, in corners and under braking; `cashmere` has it, and any car takes it.",
   "status": "shipping",
   "crate": "foreplay-gameplay",
   "paths": [
@@ -15,18 +15,23 @@
     "Vehicle",
     "VehicleArchetype",
     "VehicleInput",
+    "Tyre",
+    "Compound",
     "Garage",
     "from_parts",
-    "order_parts_cars"
+    "order_parts_cars",
+    "LevelRide"
   ],
   "used_by": [
     "crates/foreplay-showcase/src/play/drive.rs"
   ],
   "controls": {
-    "F": "get in / out of a car",
+    "F": "get in / out of a car, on / off a bike",
     "W/S": "throttle / brake",
     "A/D": "steer",
-    "Space (car)": "handbrake"
+    "Space (car)": "handbrake",
+    "Shift (bicycle)": "stand on the pedals",
+    "Space (trick bicycle)": "load and hop"
   },
   "depends": [
     "avatar-locomotion",
@@ -40,5 +45,5 @@
   "license": "MPL-2.0",
   "docs": [],
   "repo": "",
-  "notes": "The cars made of parts wait in groups along the coast road, the first near the harbour, and are fetched when the player comes near (worked out once, then kept in the cache folder). `--spawn parts` lines the first seven up, `--spawn parts:denim,twill` the ones named, `--spawn parts_crash` sets up a ram. Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
+  "notes": "`car.corners[i]` is the wear and damage of one wheel's tyre, rim, alignment and suspension (`vehicle/corner.rs`); `bullet_hit` in a tyre lets its air out. `car.level = Some(LevelRide::new(24_000.0, 7000.0))` (air spring rate in N/m, pump force in N) gives a car active suspension; see `vehicle/level.rs`, and the `champagne` example in foreplay-physics for a drive with 55 loose glasses on the hood. Two-wheelers (`Vehicle::from_parts` with a pattern of `crumple::cycles`) lean, wheelie, hop, fall over and are picked up again; `Vehicle::saddle()` says where a rider's seat, hands and feet go, and `Saddle::perch` hands that to the riding pose (`foreplay_motion::riding`, worn by `foreplay_people::astride::AstrideBody`). `Vehicle::part_place` moves bars, forks, wheels and pedals. On the island they stand across the road from the cars at the harbour, those for dirt by a bike trail; a rider who is thrown tumbles on. Pictures of anyone on any bike: `cargo run --release -p foreplay-gameplay --example riders -- --bike habotai --who dorian`. The cars made of parts wait in groups along the coast road, the first near the harbour, and are fetched when the player comes near (worked out once, then kept in the cache folder). `--spawn parts` lines the first seven up, `--spawn parts:denim,twill` the ones named, `--spawn parts_crash` sets up a ram. Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
 }

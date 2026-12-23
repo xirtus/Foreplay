@@ -16,6 +16,7 @@
 use crate::board::deck_top;
 use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_motion::body::{BodyDriver, BodyPose, GENNY};
+use foreplay_motion::ik::limb;
 use foreplay_motion::joints::Ankle;
 use foreplay_motion::own;
 use foreplay_motion::runout::Runout;
@@ -313,6 +314,13 @@ impl Rider {
     #[must_use]
     pub fn runout(&self) -> Option<&Runout> {
         self.runout.as_ref()
+    }
+
+    /// A wall in front of somebody on foot: no further that way.
+    pub fn halt(&mut self) {
+        if let Some(run) = &mut self.runout {
+            run.halt();
+        }
     }
 
     /// The nose-to-toes sign: which way the chest faces across the board.
@@ -1029,7 +1037,7 @@ impl Rider {
             let way = (g.pos[arm[2]] - g.pos[arm[0]]).normalize_or(Vec3::NEG_Y);
             let now = g.pos[arm[1]] - g.pos[arm[0]];
             let now = (now - way * now.dot(way)).normalize_or(out);
-            self.limb(&mut g, arm, goal, now.lerp(out, r.reach));
+            limb(&self.skeleton, &mut g, arm, goal, now.lerp(out, r.reach));
             let palm = r.board.1 * fingers;
             let side = if arm[0] == self.joint("LeftArm") {
                 Vec3::X
@@ -1083,38 +1091,6 @@ impl Rider {
                 g.rot[j] = g.rot[p];
             }
         }
-    }
-
-    /// Two bones from `joints[0]` to `goal`, the middle joint towards `out`.
-    /// Arms rest along ±X with the elbow behind, legs along -Y with the knee ahead.
-    fn limb(&self, g: &mut Globals, joints: [usize; 3], goal: Vec3, out: Vec3) {
-        let [a, b, c] = joints;
-        let (l1, l2) = (
-            self.skeleton.offsets[b].length(),
-            self.skeleton.offsets[c].length(),
-        );
-        let root = g.pos[a];
-        let d = goal - root;
-        let far = d.length().clamp((l1 - l2).abs() + 0.02, (l1 + l2) * 0.9985);
-        let dir = d.normalize_or(Vec3::NEG_Y);
-        let pole = (out - dir * out.dot(dir)).normalize_or(dir.any_orthonormal_vector());
-        let along = (l1 * l1 - l2 * l2 + far * far) / (2.0 * far);
-        let mid = root + dir * along + pole * (l1 * l1 - along * along).max(0.0).sqrt();
-        let end = root + dir * far;
-        let rest = self.skeleton.offsets[b].normalize();
-        // The knee points forward (+Z), the elbow back.
-        let front = if rest.y.abs() > 0.5 { pole } else { -pole };
-        let turn = |to: Vec3| {
-            let to = to.normalize();
-            let front = (front - to * front.dot(to)).normalize_or(to.any_orthonormal_vector());
-            let from = Mat3::from_cols(rest, Vec3::Z, rest.cross(Vec3::Z));
-            Quat::from_mat3(&(Mat3::from_cols(to, front, to.cross(front)) * from.transpose()))
-                .normalize()
-        };
-        g.rot[a] = turn(mid - root);
-        g.rot[b] = turn(end - mid);
-        g.pos[b] = mid;
-        g.pos[c] = end;
     }
 
     /// Body from the stance's numbers and the feet.
@@ -1211,7 +1187,7 @@ impl Rider {
             let fore = upper * arm.elbow.cos() + bend_to * arm.elbow.sin();
             let elbow = frame * (upper * (UPPER_ARM * k));
             let goal = g.pos[a] + elbow + frame * (fore * (FOREARM * k));
-            self.limb(&mut g, [a, b, c], goal, frame * -bend_to);
+            limb(&self.skeleton, &mut g, [a, b, c], goal, frame * -bend_to);
             let loose = Quat::from_axis_angle(g.rot[b] * Vec3::Z, -out * 0.18);
             g.rot[c] = loose * g.rot[b];
             self.hang(&mut g, c);
@@ -1224,7 +1200,7 @@ impl Rider {
             // Knees go over the toes, a little apart.
             let apart = nose * if which == 0 { 0.30 } else { -0.22 };
             let out = *foot * Vec3::Z + face * 0.7 + apart;
-            self.limb(&mut g, j, *ankle, out);
+            limb(&self.skeleton, &mut g, j, *ankle, out);
             // `BodyDriver` keeps the ankle inside human limits.
             g.rot[j[2]] = *foot;
             self.hang(&mut g, j[2]);

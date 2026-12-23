@@ -13,6 +13,10 @@ pub enum Finish {
     Paint,
     /// The car's second colour.
     Second,
+    /// Grained plastic, bare, in the car's second colour.
+    Moulded,
+    /// The same in the dark grey of sills and arches.
+    Cladding,
     /// Painted, but out of sight and plain.
     Under,
     Chrome,
@@ -28,6 +32,8 @@ pub enum Finish {
     Glass,
     /// Tinted, and shatters rather than cracks.
     Pane,
+    /// As dark as the panes behind the front doors of a family wagon.
+    Smoked,
     LampGlass,
     Mirror,
     Red,
@@ -51,12 +57,24 @@ pub enum Finish {
     Lining,
     Black,
     Dial,
+    /// Woven carbon under clear lacquer.
+    Carbon,
+    /// The hard gold-coloured coat on racing fork tubes, chains and callipers.
+    Gold,
+    /// Bare exhaust metal, tanned by the heat.
+    Titanium,
+    /// Moulded trim in the colour of the seats: dash, door casings, steering column.
+    Fascia,
+    /// The darker moulding that goes with it.
+    FasciaDark,
 }
 
 impl Finish {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 39] = [
         Self::Paint,
         Self::Second,
+        Self::Moulded,
+        Self::Cladding,
         Self::Under,
         Self::Chrome,
         Self::Steel,
@@ -68,6 +86,7 @@ impl Finish {
         Self::Tube,
         Self::Glass,
         Self::Pane,
+        Self::Smoked,
         Self::LampGlass,
         Self::Mirror,
         Self::Red,
@@ -86,6 +105,11 @@ impl Finish {
         Self::Lining,
         Self::Black,
         Self::Dial,
+        Self::Carbon,
+        Self::Gold,
+        Self::Titanium,
+        Self::Fascia,
+        Self::FasciaDark,
     ];
 }
 
@@ -137,7 +161,8 @@ pub(crate) fn bullet(t: f32) -> f32 {
     if e >= 1.0 { 1.0 } else { (1.0 - (1.0 - e).powi(2)).max(0.0004).sqrt() }
 }
 
-pub(crate) fn blob(half: Vec3) -> Mesh {
+#[must_use]
+pub fn blob(half: Vec3) -> Mesh {
     Mesh::grid(20, 32, |a, b| {
         let (s, c) = (a * PI).sin_cos();
         let (p, q) = (b * TAU).sin_cos();
@@ -146,7 +171,8 @@ pub(crate) fn blob(half: Vec3) -> Mesh {
 }
 
 /// A turned part standing on `from`, its axis along `dir`; the profile runs (along, radius).
-pub(crate) fn turned(from: Vec3, dir: Vec3, profile: &[[f32; 2]], n: usize) -> Mesh {
+#[must_use]
+pub fn turned(from: Vec3, dir: Vec3, profile: &[[f32; 2]], n: usize) -> Mesh {
     let p: Vec<Vec2> = profile.iter().map(|p| Vec2::from(*p)).collect();
     Mesh::lathe(&p, n).turned(Quat::from_rotation_arc(Vec3::X, dir.normalize())).moved(from)
 }
@@ -155,7 +181,8 @@ pub(crate) fn rod(a: Vec3, b: Vec3, r: f32) -> Mesh {
     Mesh::tube(&[a, b], r, 14)
 }
 
-pub(crate) fn boxed(mid: Vec3, half: [f32; 3], r: f32) -> Mesh {
+#[must_use]
+pub fn boxed(mid: Vec3, half: [f32; 3], r: f32) -> Mesh {
     Mesh::block(Vec3::from(half), r).moved(mid)
 }
 
@@ -337,7 +364,7 @@ impl Bench {
         let sides: &[bool] = if name.contains('~') { &[true, false] } else { &[true] };
         for &left in sides {
             let mesh = if left { mesh.clone() } else { mesh.mirrored() };
-            let cage = (finish == Finish::Tyre).then(|| ring_for(&mesh));
+            let cage = (finish == Finish::Tyre || name.ends_with(" tyre")).then(|| ring_for(&mesh));
             self.parts.push(Piece { name: sided(name, left), mesh, finish, sheet: mm * 1e-3, mass, stage: self.stage, role: role(left), cage });
         }
     }

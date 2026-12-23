@@ -46,6 +46,8 @@ const PAINT: u32 = 16;
 /// painted white-grey. Ids 40 and 41: 20-23 were already taken by the classical materials.
 const CLEAR_GLASS: u32 = 40;
 const WHITE_STEEL: u32 = 41;
+/// Copper weathered green.
+const VERDIGRIS: u32 = 42;
 
 fn material(s: Stuff) -> u32 {
     match s {
@@ -64,7 +66,16 @@ fn material(s: Stuff) -> u32 {
         Stuff::Limestone | Stuff::Travertine | Stuff::Sandstone => mat::LIMESTONE,
         Stuff::Bronze | Stuff::Gilt | Stuff::Verdigris => mat::BRASS,
         Stuff::Timber => DOOR_PAINT,
+        Stuff::Water => 22,
         _ => mat::DARK,
+    }
+}
+
+/// Old copper roofs gone green, gilt where it is gilt.
+fn copper(s: Stuff) -> u32 {
+    match s {
+        Stuff::Verdigris => VERDIGRIS,
+        _ => material(s),
     }
 }
 
@@ -198,6 +209,37 @@ fn main() -> Res<()> {
         land::square(&mut s);
         draw_clear(&s, shader, &views, &opt)?;
     }
+    let views = [
+        View { name: "zwinger", cam: cam([-40.0, 1.7, -30.0], [80.0, 9.0, 20.0], 62.0, 0.12, 0.5, 1500.0), sun: ([30.0, 10.0, 0.0], 120.0), reach: 220.0, exposure: 0.50 },
+        View { name: "zwinger_crown", cam: cam([-14.0, 1.7, -20.0], [0.0, 16.0, -62.0], 58.0, 0.0, 0.5, 900.0), sun: ([0.0, 15.0, -60.0], 30.0), reach: 120.0, exposure: 0.50 },
+        View { name: "zwinger_wall", cam: cam([60.0, 1.7, 8.0], [104.0, 11.0, -8.0], 60.0, 0.0, 0.5, 900.0), sun: ([95.0, 10.0, 20.0], 40.0), reach: 120.0, exposure: 0.50 },
+        View { name: "zwinger_moat", cam: cam([-70.0, 3.0, -125.0], [0.0, 12.0, -62.0], 56.0, 0.1, 0.5, 1500.0), sun: ([0.0, 12.0, -62.0], 90.0), reach: 200.0, exposure: 0.50 },
+        View { name: "zwinger_garden", cam: cam([-62.0, 2.2, -40.0], [10.0, 6.0, 10.0], 62.0, 0.1, 0.5, 1500.0), sun: ([0.0, 10.0, 0.0], 120.0), reach: 220.0, exposure: 0.50 },
+    ];
+    // eye and target on the ground of each view, for the grass near it
+    let spots = [("zwinger", [-40.0, -30.0], [80.0, 20.0]), ("zwinger_crown", [-14.0, -20.0], [0.0, -62.0]), ("zwinger_wall", [60.0, 8.0], [104.0, -8.0]), ("zwinger_moat", [-70.0, -125.0], [0.0, -62.0]), ("zwinger_garden", [-62.0, -40.0], [10.0, 10.0])];
+    for v in views.iter().filter(|v| wants(v)) {
+        let t = Instant::now();
+        // the Zwinger with the opera house across the Theaterplatz, its curved front to the south-east
+        let mut m = foreplay_polyamour::city_dresden::zwinger(&Default::default())?;
+        m.append(&foreplay_polyamour::city_dresden::semperoper(&Default::default())?, bevy_math::DVec3::new(-40.0, 0.0, 178.0), -std::f64::consts::FRAC_PI_2);
+        let mut s = load_with(&m, "zwinger", t, copper);
+        let (eye, to) = spots.iter().find(|q| q.0 == v.name).map_or(([0.0, 0.0], [0.0, 1.0]), |q| (q.1, q.2));
+        let look = bevy_math::DVec2::new(to[0] - eye[0], to[1] - eye[1]).normalize();
+        land::zwinger_garden(&mut s, eye, look);
+        draw_clear(&s, shader, std::slice::from_ref(v), &opt)?;
+    }
+    let views = [
+        View { name: "semperoper", cam: cam([-62.0, 1.7, -118.0], [0.0, 17.0, -10.0], 56.0, 0.12, 0.5, 1500.0), sun: ([0.0, 15.0, 0.0], 110.0), reach: 200.0, exposure: 0.50 },
+        View { name: "semperoper_exedra", cam: cam([-10.0, 1.7, -66.0], [0.0, 19.0, -36.0], 60.0, 0.0, 0.5, 900.0), sun: ([0.0, 18.0, -34.0], 30.0), reach: 100.0, exposure: 0.50 },
+        View { name: "semperoper_back", cam: cam([95.0, 1.7, 120.0], [0.0, 20.0, 30.0], 56.0, 0.12, 0.5, 1500.0), sun: ([0.0, 20.0, 20.0], 110.0), reach: 200.0, exposure: 0.50 },
+    ];
+    if views.iter().any(wants) {
+        let t = Instant::now();
+        let mut s = load_with(&foreplay_polyamour::city_dresden::semperoper(&Default::default())?, "semperoper", t, copper);
+        land::plain(&mut s, 500.0);
+        draw_clear(&s, shader, &views, &opt)?;
+    }
     // the Reichstag stands 40 m back, clear of the trees of the square
     let views = [
         View { name: "reichstag", cam: cam([-75.0, 1.7, 215.0], [0.0, 18.0, 60.0], 50.0, 0.2, 1.0, 1500.0), sun: ([0.0, 20.0, 40.0], 110.0), reach: 160.0, exposure: 0.50 },
@@ -231,6 +273,26 @@ fn main() -> Res<()> {
     if views.iter().any(wants) {
         let t = Instant::now();
         let mut s = load(&eiffel_tower(&EiffelSpec::default())?, "eiffel tower", t);
+        land::square(&mut s);
+        draw_clear(&s, shader, &views, &opt)?;
+    }
+    // the near version for breaking, with one leg pulled apart member by member
+    let views = [View { name: "eiffel_apart", cam: cam([-12.0, 1.7, 112.0], [42.0, 22.0, 40.0], 60.0, 0.05, 0.5, 2000.0), sun: ([40.0, 25.0, 40.0], 60.0), reach: 140.0, exposure: 0.50 }];
+    if views.iter().any(wants) {
+        let t = Instant::now();
+        let mut m = foreplay_polyamour::city_eiffel::eiffel_tower_pieces(&EiffelSpec::default())?;
+        let centre = DVec3::new(42.0, 24.0, 42.0);
+        for p in &mut m.pieces {
+            let at = DVec3::new(f64::from(p.m[0][3]), f64::from(p.m[1][3]), f64::from(p.m[2][3]));
+            if at.x > 8.0 && at.z > 8.0 && at.y < 62.0 {
+                let to = at + (at - centre) * 0.22;
+                for r in 0..3 {
+                    p.m[r][3] = to[r] as f32;
+                }
+            }
+        }
+        println!("eiffel_apart: {} pieces", m.pieces.len());
+        let mut s = load(&m, "eiffel tower taken apart", t);
         land::square(&mut s);
         draw_clear(&s, shader, &views, &opt)?;
     }

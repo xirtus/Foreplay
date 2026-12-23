@@ -2,8 +2,12 @@
 //! Draws the skyline set: the Chrysler Building in its Manhattan blocks and the Guggenheim on
 //! Fifth Avenue, built piece by piece.
 //!
-//! `cargo run --release -p foreplay-tessera-scatter --example skyline -- [--view chrysler|chrysler_crown|chrysler_street|empire|empire_top|empire_street|seagram|seagram_plaza|transamerica|transamerica_street|sfmoma|sfmoma_drum|sfmoma_screen|rockefeller|rockefeller_side|rockefeller_entrance|guggenheim|guggenheim_inside|all]
+//! `cargo run --release -p foreplay-tessera-scatter --example skyline -- [--view chrysler|chrysler_crown|chrysler_street|empire|empire_top|empire_street|seagram|seagram_plaza|transamerica|transamerica_street|sfmoma|sfmoma_drum|sfmoma_screen|rockefeller|rockefeller_side|rockefeller_entrance|rockefeller_frame|rockefeller_frame_close|rockefeller_fall|rockefeller_rubble|guggenheim|guggenheim_inside|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
+//!
+//! `rockefeller_fall` draws the demolition that `foreplay-hometown`'s example `demolition --id
+//! 30_rockefeller_plaza --out DIR` wrote into the same DIR, one picture a frame; `rockefeller_rubble`
+//! draws its last frame from close by.
 
 mod city;
 #[allow(dead_code)]
@@ -42,6 +46,46 @@ fn paint(s: &Scene, views: &[(View, [f32; 3])], opt: &Options) -> Res<()> {
         let (img, [shadow, ms]) = r.frame(v, &sun, &[[0.0, 0.00022, 0.0, 0.0]], &s.instances, |_| true)?;
         img.save(opt.out.join(format!("{}.png", v.name)))?;
         println!("{}: {} pieces in the scene; shadow maps {shadow:.0} ms, picture {ms:.0} ms", v.name, s.instances.len());
+    }
+    Ok(())
+}
+
+/// Draws a recorded fall of the first `pieces` instances: `poses.bin` as described in
+/// `foreplay_hometown::record`. Pictures that are there already are skipped.
+/// With `last` only the final frame is drawn, from every view.
+fn fall(s: &mut Scene, pieces: usize, views: &[View], last: bool, dir: [f32; 3], opt: &Options) -> Res<()> {
+    use std::io::Read;
+    let mut r = Renderer::new(&s.protos, &s.instances, &[], include_str!("material.wgsl"), Quality::still(opt.size, opt.samples))?;
+    r.distance_haze(0.00032);
+    let n = dir.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let sun = Sun { dir: dir.map(|x| x / n), ..Default::default() };
+    let stood: Vec<_> = s.instances[..pieces].iter().map(|i| i.m).collect();
+    let mut file = std::io::BufReader::new(std::fs::File::open(opt.out.join("poses.bin"))?);
+    let mut bytes = vec![0u8; pieces * 48];
+    let mut k = 0;
+    let frames = file.get_ref().metadata()?.len() as usize / bytes.len().max(1);
+    while file.read_exact(&mut bytes).is_ok() {
+        let named = |v: &View| opt.out.join(if last { format!("{}.png", v.name) } else { format!("fall-{k:04}.png") });
+        let to: Vec<_> = views.iter().map(named).collect();
+        k += 1;
+        if if last { k < frames } else { to.iter().all(|t| t.exists()) } {
+            continue;
+        }
+        for (i, b) in bytes.chunks_exact(48).enumerate() {
+            let a: Vec<f32> = b.chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect();
+            let m = &stood[i];
+            for row in 0..3 {
+                for c in 0..4 {
+                    s.instances[i].m[row][c] = (0..3).map(|j| a[row * 4 + j] * m[j][c]).sum::<f32>() + if c == 3 { a[row * 4 + 3] } else { 0.0 };
+                }
+            }
+        }
+        r.instances(0, &s.instances[..pieces])?;
+        for (v, to) in views.iter().zip(&to) {
+            let (img, ms) = r.frame(v, &sun, &[[0.0, 0.00022, 0.0, 0.0]], &s.instances, |_| true)?;
+            img.save(to)?;
+            println!("{}: {ms:.0?} ms", to.display());
+        }
     }
     Ok(())
 }
@@ -85,7 +129,7 @@ fn main() -> Res<()> {
                 if side > 55.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 8.0) }
             })
         };
-        let towns = city::towers(&g, &[[-36.0, 36.0, -36.0, 36.0]], near, 120.0, 40, 11, &limit);
+        let towns = city::towers(&g, &city::Town { keep_out: &[[-36.0, 36.0, -36.0, 36.0]], whole: (near, 120.0), windows: &[(near, 230.0)], tallest: 40, seed: 11, limit: &limit });
         load(&mut s, &towns, "midtown", t);
         let _ = DVec3::ZERO;
         let mut views = Vec::new();
@@ -121,7 +165,7 @@ fn main() -> Res<()> {
                 if side > 90.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 25.0) }
             })
         };
-        let towns = city::towers(&g, &[[-66.0, 66.0, -32.0, 32.0]], near, 120.0, 36, 23, &limit);
+        let towns = city::towers(&g, &city::Town { keep_out: &[[-66.0, 66.0, -32.0, 32.0]], whole: (near, 120.0), windows: &[(near, 230.0)], tallest: 36, seed: 23, limit: &limit });
         load(&mut s, &towns, "herald square", t);
         let mut views = Vec::new();
         if wants("empire") {
@@ -145,7 +189,7 @@ fn main() -> Res<()> {
         let near = DVec2::new(10.0, 30.0);
         city::streets(&mut s, &g, near, 240.0, &[[0.0, 57.0, -24.0, 24.0]]);
         let t = Instant::now();
-        let towns = city::towers(&g, &[[-1.0, 92.0, -32.0, 32.0]], near, 110.0, 34, 31, &|_, _| f64::MAX);
+        let towns = city::towers(&g, &city::Town { keep_out: &[[-1.0, 92.0, -32.0, 32.0]], whole: (near, 110.0), windows: &[(near, 230.0)], tallest: 34, seed: 31, limit: &|_, _| f64::MAX });
         load(&mut s, &towns, "park avenue", t);
         // ginkgos in the beds east of the pools
         let mut at = Vec::new();
@@ -174,7 +218,7 @@ fn main() -> Res<()> {
         let g = upper_east_side();
         let near = DVec2::new(-30.0, 20.0);
         city::streets(&mut s, &g, near, 220.0, &[]);
-        let towns = city::towers(&g, &[[-24.0, 48.0, -52.0, 24.0]], near, 110.0, 22, 5, &|_, _| f64::MAX);
+        let towns = city::towers(&g, &city::Town { keep_out: &[[-24.0, 48.0, -52.0, 24.0]], whole: (near, 110.0), windows: &[(near, 230.0)], tallest: 22, seed: 5, limit: &|_, _| f64::MAX });
         load(&mut s, &towns, "upper east side", Instant::now());
         city::park(&mut s, -700.0, -43.8, -700.0, 700.0, -43.8);
         let mut at = Vec::new();
@@ -224,7 +268,7 @@ fn main() -> Res<()> {
                 if side > 60.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 10.0) }
             })
         };
-        let towns = city::towers(&g, &[[-28.0, 70.0, -40.0, 40.0]], near, 110.0, 30, 41, &limit);
+        let towns = city::towers(&g, &city::Town { keep_out: &[[-28.0, 70.0, -40.0, 40.0]], whole: (near, 110.0), windows: &[(near, 230.0)], tallest: 30, seed: 41, limit: &limit });
         load(&mut s, &towns, "financial district", t);
         let mut views = Vec::new();
         if wants("transamerica") {
@@ -256,7 +300,7 @@ fn main() -> Res<()> {
                 if side > 70.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 4.0) }
             })
         };
-        let towns = city::towers(&g, &[[-2.0, 112.0, -62.0, 82.0]], near, 110.0, 30, 53, &limit);
+        let towns = city::towers(&g, &city::Town { keep_out: &[[-2.0, 112.0, -62.0, 82.0]], whole: (near, 110.0), windows: &[(near, 230.0)], tallest: 30, seed: 53, limit: &limit });
         load(&mut s, &towns, "south of market", t);
         // Yerba Buena Gardens across Third Street: a lawn on gentle mounds
         let t = Instant::now();
@@ -296,7 +340,7 @@ fn main() -> Res<()> {
         }
         paint(&s, &views, &opt)?;
     }
-    if ["rockefeller", "rockefeller_side", "rockefeller_entrance"].iter().any(|v| wants(v)) {
+    if ["rockefeller", "rockefeller_side", "rockefeller_entrance", "rockefeller_fall", "rockefeller_rubble"].iter().any(|v| wants(v)) {
         let t = Instant::now();
         let (m, f) = rockefeller(&RockefellerSpec::default())?;
         println!("rockefeller: roof {:.1} m, {} floors, {} windows", f.roof, f.tower.floors, f.tower.windows);
@@ -304,10 +348,11 @@ fn main() -> Res<()> {
         load(&mut s, &m, "30 rockefeller plaza", t);
         let g = rockefeller_center();
         let near = DVec2::new(60.0, 0.0);
+        let rubble = opt.view.split(',').any(|v| v == "rockefeller_rubble");
         let open = [[58.0, 190.0, -14.0, 14.0]];
         city::streets(&mut s, &g, near, 260.0, &open);
         let t = Instant::now();
-        let eyes = [DVec3::new(203.0, 1.7, 2.0), DVec3::new(-330.0, 190.0, -480.0)];
+        let eyes = [DVec3::new(203.0, 1.7, 2.0), DVec3::new(-330.0, 190.0, -480.0), if rubble { DVec3::new(-120.0, 62.0, -120.0) } else { DVec3::new(203.0, 1.7, 2.0) }];
         let foot = DVec3::new(30.0, 20.0, 0.0);
         let limit = move |x: f64, z: f64| {
             eyes.iter().fold(f64::MAX, |lim, e| {
@@ -318,7 +363,22 @@ fn main() -> Res<()> {
                 if side > 70.0 || t <= 0.0 { lim } else { lim.min((foot.y + (e.y - foot.y) * t - 6.0).max(if side > 20.0 { 24.0 } else { 0.0 })) }
             })
         };
-        let towns = city::towers(&g, &[[-118.0, 56.0, -31.0, 31.0], open[0]], near, 120.0, 40, 61, &limit);
+        let towns = city::towers(
+            &g,
+            &city::Town {
+                keep_out: &[[-118.0, 56.0, -31.0, 31.0], open[0], [634.0, 712.0, 534.0, 603.0]],
+                whole: (near, 100.0),
+                windows: &[(near, 230.0), (DVec2::new(-330.0, -480.0), 260.0), (DVec2::new(-150.0, -230.0), 170.0)],
+                tallest: 40,
+                seed: 61,
+                limit: &limit,
+            },
+        );
+        // two neighbours where they really stand: seven blocks and sixteen blocks downtown
+        let mut others = BuildingModel::default();
+        others.append(&chrysler(&ChryslerSpec::default())?.0, DVec3::new(675.0, city::ground(675.0, 568.0), 568.0), 0.0);
+        others.append(&empire(&EmpireSpec::default())?.0, DVec3::new(116.0, 0.0, 1250.0), 0.0);
+        load(&mut s, &others, "chrysler and empire state", t);
         load(&mut s, &towns, "rockefeller center", t);
         let mut views = Vec::new();
         if wants("rockefeller") {
@@ -329,6 +389,43 @@ fn main() -> Res<()> {
         }
         if wants("rockefeller_entrance") {
             views.push((View { name: "rockefeller_entrance", cam: cam([80.0, 1.7, 10.0], [50.0, 14.0, 0.0], 62.0, 0.3, 0.3, 3000.0), sun: ([50.0, 20.0, 0.0], 80.0), reach: 300.0, exposure: 0.48 }, [0.55, 0.60, 0.58]));
+        }
+        if !views.is_empty() {
+            paint(&s, &views, &opt)?;
+        }
+        // not part of "all": they need a recording
+        if rubble {
+            let v = |name, eye, to, fov| View { name, cam: cam(eye, to, fov, 0.0, 0.5, 3000.0), sun: ([-20.0, 20.0, 0.0], 130.0), reach: 400.0, exposure: 0.5 };
+            let views = [
+                v("rockefeller_rubble", [-120.0, 62.0, -120.0], [-20.0, 14.0, 5.0], 46.0),
+                v("rockefeller_rubble_close", [-75.0, 26.0, -52.0], [-20.0, 16.0, 0.0], 55.0),
+            ];
+            fall(&mut s, m.pieces.len(), &views, true, [0.35, 0.62, -0.70], &opt)?;
+        }
+        if opt.view.split(',').any(|v| v == "rockefeller_fall") {
+            let v = View { name: "rockefeller_fall", cam: cam([-330.0, 190.0, -480.0], [0.0, 110.0, 0.0], 40.0, 0.0, 1.0, 3000.0), sun: ([0.0, 130.0, 0.0], 320.0), reach: 600.0, exposure: 0.48 };
+            fall(&mut s, m.pieces.len(), &[v], false, [0.35, 0.62, -0.70], &opt)?;
+        }
+    }
+    if wants("rockefeller_frame") || wants("rockefeller_frame_close") {
+        // cut-away: the skin taken off the 50th Street side above the base, to show the frame
+        let t = Instant::now();
+        let (m, _) = rockefeller(&RockefellerSpec::default())?;
+        let boxes = m.boxes();
+        let mut cut = BuildingModel { shapes: m.shapes.clone(), storeys: m.storeys.clone(), ..Default::default() };
+        cut.pieces = m.pieces.iter().zip(&boxes).filter(|(p, b)| p.bears || b.stuff == foreplay_polyamour::building_model::Stuff::Terracotta || b.center.z > 0.0 || b.center.y < 40.0).map(|(p, _)| *p).collect();
+        let bearing = m.pieces.iter().filter(|p| p.bears).count();
+        println!("rockefeller frame: {} pieces, {bearing} bearing, {} storeys", m.pieces.len(), m.storeys.len());
+        let mut s = Scene::default();
+        load(&mut s, &cut, "30 rockefeller plaza, cut away", t);
+        let g = rockefeller_center();
+        city::streets(&mut s, &g, DVec2::new(0.0, -40.0), 260.0, &[[58.0, 190.0, -14.0, 14.0]]);
+        let mut views = Vec::new();
+        if wants("rockefeller_frame") {
+            views.push((View { name: "rockefeller_frame", cam: cam([-110.0, 150.0, -150.0], [-10.0, 165.0, 0.0], 50.0, 0.0, 0.5, 3000.0), sun: ([0.0, 150.0, 0.0], 200.0), reach: 400.0, exposure: 0.5 }, [0.45, 0.6, -0.66]));
+        }
+        if wants("rockefeller_frame_close") {
+            views.push((View { name: "rockefeller_frame_close", cam: cam([-35.0, 200.0, -38.0], [-5.0, 196.0, -5.0], 55.0, 0.0, 0.3, 3000.0), sun: ([-10.0, 200.0, -5.0], 60.0), reach: 300.0, exposure: 0.5 }, [0.45, 0.6, -0.66]));
         }
         paint(&s, &views, &opt)?;
     }
@@ -341,10 +438,10 @@ fn rockefeller_center() -> city::Grid {
     let av = |mid: f64, half: f64| city::Road { along_x: false, mid, half };
     let st = |mid: f64, half: f64| city::Road { along_x: true, mid, half };
     city::Grid {
-        avenues: vec![av(-445.0, 15.0), av(-290.0, 15.0), av(-128.0, 15.0), av(57.5, 6.5), av(196.0, 15.0), av(350.0, 12.0), av(505.0, 12.0)],
-        streets: vec![st(-282.0, 9.0), st(-200.0, 9.0), st(-120.0, 9.0), st(-40.0, 9.0), st(40.0, 9.0), st(120.0, 9.0), st(200.0, 9.0), st(282.0, 9.0)],
-        extent: 760.0,
-        west: -760.0,
+        avenues: vec![av(-445.0, 15.0), av(-290.0, 15.0), av(-128.0, 15.0), av(57.5, 6.5), av(196.0, 15.0), av(350.0, 12.0), av(505.0, 12.0), av(719.0, 7.0), av(869.0, 9.0)],
+        streets: vec![st(-363.0, 9.0), st(-282.0, 9.0), st(-200.0, 9.0), st(-120.0, 9.0), st(-40.0, 9.0), st(40.0, 9.0), st(120.0, 9.0), st(200.0, 9.0), st(282.0, 9.0), st(363.0, 9.0), st(444.0, 9.0), st(525.0, 9.0), st(612.0, 11.0), st(699.0, 9.0), st(780.0, 9.0), st(861.0, 9.0)],
+        extent: 1000.0,
+        west: -1000.0,
     }
 }
 

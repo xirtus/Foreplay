@@ -1,0 +1,19 @@
+[package]
+name = "foreplay-tableau"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MPL-2.0"
+description = "Living pictures: our own people posed in draped cloth, lit, and handed to a painter as light, shadow and pieces"
+repository = "https://github.com/xirtus/Foreplay"
+publish = false
+
+[dependencies]
+bevy_math = { workspace = true }
+foreplay-anatomy = { path = "../foreplay-anatomy" }
+foreplay-people = { path = "../foreplay-people" }
+foreplay-persona = { path = "../foreplay-persona" }
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "910d241" }
+
+[dev-dependencies]
+image = { workspace = true }

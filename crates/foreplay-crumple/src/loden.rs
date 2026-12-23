@@ -43,6 +43,7 @@ const LADDER: Ladder = Ladder {
     sprung: [Sprung::Coils { y: 0.500, top: 0.760 }, Sprung::Coils { y: 0.500, top: 0.770 }],
     axle_kg: [96.0, 88.0],
     transfer: [1.130, 0.500],
+    portal: 0.0,
 };
 
 const HUT: Hut = Hut {
@@ -51,6 +52,7 @@ const HUT: Hut = Hut {
     hump: 0.150,
     bulkhead: [0.600, 0.735, 0.660, 1.170],
     sill: [0.752, 0.545],
+    sill_run: [0.655, 2.360],
     posts: &[
         ("hinge post", 0.044, &[[0.700, 0.545], [0.700, 1.150]]),
         ("screen post", 0.020, &[[0.715, 1.110], [0.745, 1.250], [0.890, 1.520], [1.030, 1.775]]),
@@ -413,7 +415,7 @@ fn works(b: &mut Bench) {
     steering_box(b, &LADDER, -0.340);
     exhaust(b, "left", &[at(0.130, 0.155, 0.720), at(0.270, 0.200, 0.560), at(0.60, 0.260, 0.480), at(1.40, 0.280, 0.480), at(2.10, 0.280, 0.480), at(2.45, 0.270, 0.560), at(2.85, 0.260, 0.600), at(3.10, 0.300, 0.500), at(3.30, 0.560, 0.450), at(3.46, 0.700, 0.440)], [1.45, 2.05], [0.105, 0.058]);
     b.stage = 4;
-    b.lump("fuel tank", boxed(at(3.150, -0.040, 0.530), [0.250, 0.078, 0.210], 0.03).with(&Mesh::tube(&path(&[at(3.12, -0.28, 0.56), at(3.14, -0.46, 0.66), at(3.20, -0.70, 0.93)], 0.02), 0.024, 16)), Finish::Black, 74.0, "fuel tank");
+    b.lump("fuel tank", boxed(at(3.150, -0.040, 0.530), [0.250, 0.078, 0.210], 0.03).with(&Mesh::tube(&path(&[at(3.12, -0.28, 0.56), at(3.138, -0.46, 0.66), at(3.20, -0.70, 0.93)], 0.02), 0.024, 16)), Finish::Black, 74.0, "fuel tank");
     let (rim, dome) = steel_wheel(TYRE.bead, 0.086, 12, [0.013, 0.010], 5);
     b.stage = 9;
     wheels(b, TYRE, REAR, [TRACK, TRACK], ["front axle", "rear axle"], (&rim, Finish::Silver, 12.0), (&dome, Finish::Black, 0.6), None, 18.5);

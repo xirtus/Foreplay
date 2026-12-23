@@ -6,8 +6,10 @@ use crate::carriage::{FACE, FLOOR, HEAD, LOBBY, Pane, SILL, Shell, Window, wall}
 use crate::furniture::*;
 use crate::look::{Finish, Kind, finish, of};
 use crate::model::*;
+use crate::thin::thinned;
 use bevy_math::{Affine3A, Quat, Vec2, Vec3};
 use foreplay_crumple::shape::Mesh;
+use matsynth::carve::{Band, Field, Ornament};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 /// What a room is dressed in.
@@ -21,12 +23,19 @@ pub struct Decor {
     pub carpet: Finish,
     /// Ground of the painted ceiling.
     pub sky: Finish,
+    /// Whether the lower panels carry carving.
+    pub carved: bool,
 }
 
-pub const DINING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.300, 0.020, 0.022), carpet: finish(Kind::Carpet, 0.170, 0.016, 0.014), sky: finish(Kind::Fresco, 0.52, 0.62, 0.72) };
-pub const SLEEPING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.032, 0.120, 0.068), carpet: finish(Kind::Carpet, 0.034, 0.100, 0.060), sky: finish(Kind::Fresco, 0.76, 0.69, 0.55) };
-pub const SALOON: Decor = Decor { wood: of::ROSEWOOD, upper: finish(Kind::Damask, 0.095, 0.180, 0.340), lower: of::MARQUETRY, drapes: finish(Kind::Velvet, 0.065, 0.135, 0.330), carpet: finish(Kind::Carpet, 0.036, 0.060, 0.160), sky: finish(Kind::Fresco, 0.50, 0.62, 0.74) };
-pub const SMOKING: Decor = Decor { wood: of::MAHOGANY, upper: CORDOVAN, lower: of::BURR, drapes: CRIMSON, carpet: finish(Kind::Carpet, 0.190, 0.030, 0.018), sky: finish(Kind::Fresco, 0.66, 0.57, 0.42) };
+/// Undyed wool.
+const WARP: Finish = finish(Kind::Cord, 0.56, 0.47, 0.33);
+/// Pale walnut of the carvings.
+const CARVED: Finish = finish(Kind::Wood, 0.600, 0.330, 0.130);
+
+pub const DINING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.480, 0.036, 0.036), carpet: finish(Kind::Persian(9), 0.170, 0.016, 0.014), sky: finish(Kind::Fresco, 0.52, 0.62, 0.72), carved: true };
+pub const SLEEPING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.060, 0.230, 0.125), carpet: finish(Kind::Carpet, 0.034, 0.100, 0.060), sky: finish(Kind::Fresco, 0.76, 0.69, 0.55), carved: false };
+pub const SALOON: Decor = Decor { wood: of::ROSEWOOD, upper: finish(Kind::Damask, 0.095, 0.180, 0.340), lower: of::BURR, drapes: finish(Kind::Velvet, 0.120, 0.235, 0.520), carpet: finish(Kind::Persian(1), 0.036, 0.060, 0.160), sky: finish(Kind::Mural(1), 0.50, 0.62, 0.74), carved: true };
+pub const SMOKING: Decor = Decor { wood: of::MAHOGANY, upper: CORDOVAN, lower: of::BURR, drapes: CRIMSON, carpet: finish(Kind::Persian(2), 0.190, 0.030, 0.018), sky: finish(Kind::Mural(0), 0.66, 0.57, 0.42), carved: true };
 
 /// Top of the wall panelling, where the cove begins.
 const TOP: f32 = 3.10;
@@ -42,15 +51,114 @@ fn vault(x: f32) -> f32 {
     TOP + 0.40 * (1.0 - t.powf(2.2)).max(0.0).powf(1.0 / 2.2)
 }
 
-/// A framed panel in the wall frame: field, four bars and a gilt bead, `z` out of the wall.
-fn panel(m: &mut Model, x: [f32; 2], y: [f32; 2], field: Finish, wood: Finish, bar: f32) {
-    let (a, b) = ([x[0] + bar, x[1] - bar], [y[0] + bar, y[1] - bar]);
-    m.put("panel field", boxed(v(a[0] - 0.004, b[0] - 0.004, 0.002), v(a[1] + 0.004, b[1] + 0.004, 0.014), 0.001), field);
-    for (lo, hi) in [([x[0], y[0]], [a[0], y[1]]), ([a[1], y[0]], [x[1], y[1]]), ([a[0], y[0]], [a[1], b[0]]), ([a[0], b[1]], [a[1], y[1]])] {
-        m.put("panel bar", boxed(v(lo[0], lo[1], 0.0), v(hi[0], hi[1], 0.026), 0.0035), wood);
+/// A sheet over the points `at(i, j)` of a grid, only where `stands` says something stands there,
+/// true to `fine` metres.
+fn relief(n: [usize; 2], fine: f64, at: impl Fn(usize, usize) -> Vec3, stands: impl Fn(usize, usize) -> bool) -> Mesh {
+    let mut index = vec![u32::MAX; (n[0] + 1) * (n[1] + 1)];
+    let mut m = Mesh::default();
+    for i in 0..n[0] {
+        for j in 0..n[1] {
+            let c = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+            if !c.iter().any(|&(i, j)| stands(i, j)) {
+                continue;
+            }
+            let [a, b, c, d] = c.map(|(i, j)| {
+                let k = &mut index[i * (n[1] + 1) + j];
+                if *k == u32::MAX {
+                    *k = m.points.len() as u32;
+                    m.points.push(at(i, j));
+                }
+                *k
+            });
+            m.tris.extend([[a, b, c], [a, c, d]]);
+        }
     }
-    let ring: Vec<Vec3> = rect(Vec2::new(a[0], b[0]), Vec2::new(a[1], b[1]), 0.006).iter().map(|q| v(q.x, q.y, 0.0165)).collect();
-    m.put("panel bead", Mesh::sweep(&ring, &oval(Vec2::ZERO, 0.0048, 0.0048, 8), true, true, |_| Vec3::Z, |_| 1.0), of::GILT);
+    // carving is most of a car's corners: no more of them than the eye finds from a chair
+    thinned(&m, fine)
+}
+
+/// Scrolling vines carved to fill `size`, standing up to `high` out of the plane z = 0, from the
+/// lower left corner at the origin.
+fn vines(size: Vec2, seed: u32, high: f32, fine: f64) -> Mesh {
+    const STEP: f32 = 0.0055;
+    let edge = vec![[0.0, 0.0], [size.x, 0.0], [size.x, size.y], [0.0, size.y]];
+    let r = Field { edge, seed }.cut(Ornament::Vine, STEP * 0.6);
+    let most = r.cuts.iter().map(|c| c.height).fold(1e-4, f32::max);
+    let n = [(size.x / STEP).ceil() as usize, (size.y / STEP).ceil() as usize];
+    let p = |i: usize, j: usize| [size.x * i as f32 / n[0] as f32, size.y * j as f32 / n[1] as f32];
+    // carving is cut steep at its edge, then flattens out
+    let h = |i, j| (r.height(p(i, j)) / most).max(0.0).powf(0.70);
+    relief(n, fine, |i, j| { let q = p(i, j); v(q[0], q[1], high * h(i, j) - 0.0015) }, |i, j| h(i, j) > 0.09)
+}
+
+/// A field that rises from a sunk edge over a bevel to a flat middle.
+fn raised(a: [f32; 2], b: [f32; 2], z: [f32; 2], bevel: f32) -> Mesh {
+    let ring = |d: f32, z: f32| [v(a[0] + d, b[0] + d, z), v(a[1] - d, b[0] + d, z), v(a[1] - d, b[1] - d, z), v(a[0] + d, b[1] - d, z)];
+    let mut m = Mesh { points: [ring(0.0, z[0]), ring(bevel, z[1] - 0.003), ring(bevel, z[1])].concat(), ..Mesh::default() };
+    for k in 0..4u32 {
+        let l = (k + 1) % 4;
+        for r in [0, 4] {
+            m.tris.extend([[r + k, r + l, r + l + 4], [r + k, r + l + 4, r + k + 4]]);
+        }
+    }
+    m.tris.extend([[8, 9, 10], [8, 10, 11]]);
+    m
+}
+
+/// A framed panel in the wall frame, `z` out of the wall: four bars, a moulding that laps over
+/// them, a gilt bead, and deep inside it a raised field, padded where it is silk or leather.
+fn panel(m: &mut Model, x: [f32; 2], y: [f32; 2], field: Finish, wood: Finish, bar: f32, carved: bool) {
+    let (a, b) = ([x[0] + bar, x[1] - bar], [y[0] + bar, y[1] - bar]);
+    let (w, h) = (a[1] - a[0], b[1] - b[0]);
+    for (lo, hi) in [([x[0], y[0]], [a[0], y[1]]), ([a[1], y[0]], [x[1], y[1]]), ([a[0], y[0]], [a[1], b[0]]), ([a[0], b[1]], [a[1], y[1]])] {
+        m.put("panel bar", boxed(v(lo[0], lo[1], 0.0), v(hi[0], hi[1], 0.030), 0.0045), wood);
+    }
+    let around = |d: f32, z: f32| -> Vec<Vec3> { rect(Vec2::new(a[0] + d, b[0] + d), Vec2::new(a[1] - d, b[1] - d), 0.004).iter().map(|q| v(q.x, q.y, z)).collect() };
+    let run = |d: f32, z: f32, wide: f32, high: f32| Mesh::sweep(&around(d, z), &oval(Vec2::ZERO, wide, high, 10), true, true, |_| Vec3::Z, |_| 1.0);
+    m.put("panel back", boxed(v(a[0] - 0.004, b[0] - 0.004, 0.001), v(a[1] + 0.004, b[1] + 0.004, 0.004), 0.0), wood);
+    if w.min(h) < 0.09 {
+        m.put("panel field", boxed(v(a[0] + 0.006, b[0] + 0.006, 0.003), v(a[1] - 0.006, b[1] - 0.006, 0.012), 0.002), field);
+        m.put("panel bead", run(0.002, 0.018, 0.0048, 0.0048), of::GILT);
+        return;
+    }
+    m.put("panel moulding", run(-0.002, 0.029, 0.0105, 0.0085), wood);
+    m.put("panel bead", run(0.011, 0.020, 0.0048, 0.0048), of::GILT);
+    if matches!(field.kind, Kind::Damask | Kind::GiltLeather) {
+        // stretched over horsehair
+        let g = Mesh::grid(16, 16, |s, t| {
+            let ease = |q: f32| 0.5 - 0.5 * (PI * q).cos();
+            let (s, t) = (ease(s), ease(t));
+            let rim = |q: f32, l: f32| 1.0 - (1.0 - (q.min(1.0 - q) * l / 0.075).min(1.0)).powi(2);
+            v(a[0] + 0.004 + (w - 0.008) * s, b[0] + 0.004 + (h - 0.008) * t, 0.004 + 0.021 * (rim(s, w) * rim(t, h)).max(0.0).sqrt())
+        });
+        let g = if g.normals().iter().map(|n| n.z).sum::<f32>() < 0.0 { g.flipped() } else { g };
+        m.put("panel silk", g, field);
+        // carved leaves in the corners hold it
+        let l = (w.min(h) * 0.30).min(0.10);
+        let leaf = corner_leaf(l);
+        m.many("panel corner", leaf, of::GILT, [(a[0], b[0], 0.0), (a[1], b[0], 1.0), (a[1], b[1], 2.0), (a[0], b[1], 3.0)].map(|(x, y, q)| shift(x, y, 0.020) * Affine3A::from_rotation_z(q * FRAC_PI_2)));
+        return;
+    }
+    let bevel = (w.min(h) * 0.10).min(0.030);
+    m.put("panel field", raised([a[0] + 0.016, a[1] - 0.016], [b[0] + 0.016, b[1] - 0.016], [0.005, 0.024], bevel), if carved && field.kind == Kind::Burr { finish(Kind::Burr, 0.150, 0.056, 0.022) } else { field });
+    if carved && field.kind == Kind::Burr {
+        let inset = 0.016 + bevel + 0.006;
+        let size = Vec2::new(w - 2.0 * inset, h - 2.0 * inset);
+        if size.min_element() > 0.08 {
+            m.put("panel carving", vines(size, 7 + (size.x * 100.0) as u32, 0.017, 0.0020).moved(v(a[0] + inset, b[0] + inset, 0.024)), CARVED);
+        }
+    }
+}
+
+/// An acanthus leaf between the two arms of a corner, `l` long along the diagonal, foot at the origin.
+fn corner_leaf(l: f32) -> Mesh {
+    let mut m = Mesh::default();
+    for (turn, long, wide) in [(0.0f32, 1.0f32, 0.17f32), (0.50, 0.80, 0.13), (-0.50, 0.80, 0.13), (0.76, 0.95, 0.07), (-0.76, 0.95, 0.07)] {
+        let (s, c) = (PI * 0.25 + turn).sin_cos();
+        let to = v(c, s, 0.05);
+        m.add(&turned_smooth(Vec3::ZERO, to, &[[0.0, 0.0], [l * long * 0.12, l * wide * 0.45], [l * long * 0.45, l * wide * 0.62], [l * long * 0.80, l * wide * 0.36], [l * long, 0.0]], 10, 10));
+    }
+    m
 }
 
 /// Horizontal mouldings of a stretch of wall.
@@ -83,8 +191,8 @@ fn wainscot(m: &mut Model, x: [f32; 2], d: &Decor) {
     for k in 0..n {
         let c = [x[0] + l * k as f32, x[0] + l * (k + 1) as f32];
         let bar = (l * 0.12).clamp(0.018, 0.050);
-        panel(m, c, [FLOOR + 0.13, 2.005], d.lower, d.wood, bar);
-        panel(m, c, [2.055, HEAD + 0.01], d.upper, d.wood, bar);
+        panel(m, c, [FLOOR + 0.13, 2.005], d.lower, d.wood, bar, d.carved);
+        panel(m, c, [2.055, HEAD + 0.01], d.upper, d.wood, bar, d.carved);
     }
 }
 
@@ -104,7 +212,7 @@ fn side(m: &mut Model, left: bool, z: [f32; 2], windows: &[Window], d: &Decor, d
             }
             rails(m, [l, r], d, false);
             frieze(m, [l, r], d);
-            panel(m, [l, r], [FLOOR + 0.13, SILL - 0.045], d.lower, d.wood, 0.050);
+            panel(m, [l, r], [FLOOR + 0.13, SILL - 0.045], d.lower, d.wood, 0.050, d.carved);
             m.put("window shelf", boxed(v(l - 0.02, SILL - 0.045, -0.02), v(r + 0.02, SILL - 0.012, 0.055), 0.010), d.wood);
             // casing round the hole
             for (p, q) in [([l - 0.004, SILL - 0.012], [l + 0.040, HEAD + 0.006]), ([r - 0.040, SILL - 0.012], [r + 0.004, HEAD + 0.006]), ([l + 0.040, HEAD - 0.034], [r - 0.040, HEAD + 0.006])] {
@@ -149,7 +257,19 @@ fn across(m: &mut Model, z: f32, x: [f32; 2], faces: [Option<&Decor>; 2], door: 
                         m.put("door casing", boxed(v(c + e * (wide + 0.03) - 0.032, FLOOR, 0.0), v(c + e * (wide + 0.03) + 0.032, 3.02, 0.044), 0.010), d.wood);
                     }
                     m.put("door head", boxed(v(c - wide - 0.075, 3.02, 0.0), v(c + wide + 0.075, 3.085, 0.055), 0.012), d.wood);
-                    m.put("door crest", turned_smooth(v(c, 3.085, 0.020), Vec3::Y, &[[0.0, 0.09], [0.03, 0.11], [0.07, 0.07], [0.12, 0.018], [0.14, 0.0]], 16, 32).map(|p| v(p.x, p.y, 0.020 + (p.z - 0.020) * 0.22)), of::GILT);
+                    // a carved shell between two scrolls
+                    let mut crest = turned_smooth(v(c, 3.108, 0.012), Vec3::Z, &[[0.0, 0.0], [0.0, 0.022], [0.012, 0.020], [0.020, 0.012], [0.024, 0.0]], 10, 20);
+                    for k in -4i32..=4 {
+                        let t = k as f32 * 0.35;
+                        let long = 0.118 - 0.0045 * (k * k) as f32 * 0.8;
+                        crest.add(&turned_smooth(v(c + 0.012 * t.sin(), 3.106 + 0.012 * t.cos(), 0.012), v(t.sin(), t.cos(), 0.10), &[[0.0, 0.0], [long * 0.25, 0.0055], [long * 0.6, 0.0115], [long * 0.86, 0.0125], [long * 0.97, 0.007], [long, 0.0]], 12, 12));
+                    }
+                    for side in [-1.0f32, 1.0] {
+                        let curl: Vec<Vec3> = (0..=26).map(|i| { let f = i as f32 / 26.0; let (a, r) = (-1.2 + 7.4 * f, 0.034 * (1.0 - 0.78 * f)); v(c + side * (0.205 + r * a.sin()), 3.118 - r * a.cos(), 0.014) }).collect();
+                        let arm: Vec<Vec3> = (0..=8).map(|i| { let f = i as f32 / 8.0; v(c + side * (0.022 + 0.150 * f), 3.098 - 0.006 * (f * std::f32::consts::PI).sin(), 0.014) }).chain(curl).collect();
+                        crest.add(&pipe(&arm, 0.02, 0.0075));
+                    }
+                    m.put("door crest", crest, of::GILT);
                 }
                 None => wainscot(m, [a, b], d),
             }
@@ -171,15 +291,60 @@ pub(crate) fn leaf(m: &mut Model, w: f32, wood: Finish) {
     let holes = [rect(Vec2::new(-w + 0.095, 2.08), Vec2::new(w - 0.095, y1 - 0.095), 0.03), rect(Vec2::new(-w + 0.095, y0 + 0.13), Vec2::new(w - 0.095, 1.96), 0.01)];
     m.put("room door", plate(&rect(Vec2::new(-w, y0), Vec2::new(w, y1), 0.002), &holes, 0.032, 0.003).moved(v(0.0, 0.0, -0.016)), wood);
     m.put("door light", boxed(v(-w + 0.085, 2.07, -0.003), v(w - 0.085, y1 - 0.085, 0.003), 0.0), of::ETCHED);
-    m.put("door panel", boxed(v(-w + 0.085, y0 + 0.12, -0.007), v(w - 0.085, 1.97, 0.007), 0.001), of::MARQUETRY);
+    m.put("door panel", boxed(v(-w + 0.085, y0 + 0.12, -0.003), v(w - 0.085, 1.97, 0.003), 0.0), of::BURR);
+    let (a, b) = ([-w + 0.095, w - 0.095], [y0 + 0.13, 1.96]);
+    let size = Vec2::new(a[1] - a[0] - 0.062, b[1] - b[0] - 0.062);
+    let sides = [Affine3A::IDENTITY, Affine3A::from_rotation_y(PI)];
+    m.many("door field", raised([a[0] + 0.010, a[1] - 0.010], [b[0] + 0.010, b[1] - 0.010], [0.003, 0.012], 0.018), of::BURR, sides);
+    m.many("door carving", vines(size, 23, 0.015, 0.0010).moved(v(a[0] + 0.031, b[0] + 0.031, 0.012)), of::GILT, sides);
     for s in [-1.0f32, 1.0] {
         for h in &holes {
             let ring: Vec<Vec3> = h.iter().map(|q| v(q.x, q.y, s * 0.0125)).collect();
+            let lap: Vec<Vec3> = h.iter().map(|q| v(q.x + 0.006 * q.x.signum(), q.y, s * 0.0165)).collect();
+            m.put("door moulding", Mesh::sweep(&lap, &oval(Vec2::ZERO, 0.010, 0.007, 10), true, true, |_| Vec3::Z, |_| 1.0), wood);
             m.put("door bead", Mesh::sweep(&ring, &oval(Vec2::ZERO, 0.005, 0.005, 8), true, true, |_| Vec3::Z, |_| 1.0), of::GILT);
         }
         m.put("door plate", boxed(v(w - 0.070, 1.98, s * 0.018 - 0.002), v(w - 0.030, 2.14, s * 0.018 + 0.002), 0.0015), of::BRASS);
         m.put("door handle", turned(v(w - 0.050, 2.07, s * 0.018), Vec3::Z * s, &[[0.0, 0.0], [0.0, 0.012], [0.02, 0.009], [0.032, 0.020], [0.048, 0.024], [0.060, 0.015], [0.062, 0.0]], 24), of::BRASS);
     }
+}
+
+/// Height of a carved moulding on a grid: `n` steps along `long` and across `wide`, up to 1.
+fn moulding(what: Band, wide: f32, long: f32) -> ([usize; 2], impl Fn(usize, usize) -> f32) {
+    let step = if what == Band::Vine { 0.0048 } else { 0.0065 };
+    let n = [(long / step).ceil() as usize, (wide / step).ceil() as usize];
+    let pitch = long / (long / what.pitch(wide)).round().max(1.0);
+    let h = move |i: usize, j: usize| what.height((j as f32 / n[1] as f32 - 0.5) * wide, i as f32 / n[0] as f32 * long, wide * 0.98, pitch);
+    let most = (0..=n[0].min(200)).flat_map(|i| (0..=n[1]).map(move |j| (i, j))).map(|(i, j)| h(i, j)).fold(1e-4, f32::max);
+    (n, move |i, j| (h(i, j) / most).max(0.0))
+}
+
+/// A carved moulding that hangs from the plane y = 0, `long` along z.
+fn strip(what: Band, wide: f32, long: f32, high: f32) -> Mesh {
+    let (n, h) = moulding(what, wide, long);
+    relief(n, 0.0030, |i, j| v((j as f32 / n[1] as f32 - 0.5) * wide, 0.001 - high * h(i, j), (i as f32 / n[0] as f32 - 0.5) * long), |i, j| h(i, j) > 0.03).flipped()
+}
+
+/// The same on the left cove, its middle `up` metres from the foot along the bend.
+fn along_cove(what: Band, up: f32, wide: f32, half: f32, high: f32) -> Mesh {
+    let line: Vec<Vec2> = (0..=240).map(|i| { let x = STEP + (FACE - STEP) * (1.0 - (i as f32 / 240.0).powi(3)); Vec2::new(x, vault(x)) }).collect();
+    let run: Vec<f32> = line.windows(2).scan(0.0, |s, w| { *s += w[0].distance(w[1]); Some(*s) }).collect();
+    let up = up.min(run[239] - wide * 0.5 - 0.022);
+    let at = |s: f32| {
+        let k = run.partition_point(|r| *r < s).min(239);
+        let from = if k == 0 { 0.0 } else { run[k - 1] };
+        let way = (line[k + 1] - line[k]).normalize_or(Vec2::Y);
+        (line[k] + way * (s - from), Vec2::new(-way.y, way.x))
+    };
+    let (n, h) = moulding(what, wide, 2.0 * half);
+    let m = relief(n, if what == Band::Vine { 0.0009 } else { 0.0030 }, |i, j| {
+        // `way` climbs inwards, so its left is out of the room
+        let (q, out) = at(up + (j as f32 / n[1] as f32 - 0.5) * wide);
+        let q = q + out * (high * h(i, j) - 0.001);
+        v(q.x, q.y, (i as f32 / n[0] as f32 * 2.0 - 1.0) * half)
+    }, |i, j| h(i, j) > 0.03);
+    // it looks into the room: down and inwards
+    if m.normals().iter().map(|n| -n.x - n.y).sum::<f32>() < 0.0 { m.flipped() } else { m }
 }
 
 /// Floor, carpet and painted ceiling between two places; `lamps` are where chandeliers hang.
@@ -190,7 +355,14 @@ fn shell(m: &mut Model, z: [f32; 2], d: &Decor, carpets: &[([f32; 2], [f32; 2])]
         m.put("floor board", boxed(v(x + 0.0006, FLOOR - 0.028, z[0]), v(x + 0.1515, FLOOR, z[1]), 0.0015), of::BOARDS);
     }
     for (x, z) in carpets {
-        m.put("carpet", boxed(v(x[0], FLOOR, z[0]), v(x[1], FLOOR + 0.009, z[1]), 0.003), d.carpet);
+        m.put("carpet", boxed(v(x[0], FLOOR, z[0]), v(x[1], FLOOR + 0.013, z[1]), 0.0055), d.carpet);
+        // the warps, knotted off at both ends
+        let n = ((x[1] - x[0]) / 0.0105) as usize;
+        m.many("carpet fringe", rod(Vec3::ZERO, v(0.0, 0.0, 0.046), 0.0024), WARP, (0..n * 2).map(|k| {
+            let q = x[0] + (x[1] - x[0]) * ((k / 2) as f32 + 0.5) / n as f32;
+            let (at, turn) = if k % 2 == 0 { (z[1] - 0.004, 0.0) } else { (z[0] + 0.004, PI) };
+            stand(v(q, FLOOR + 0.0035, at), turn + 0.5 * (chance(k as u32, 9) - 0.5))
+        }));
     }
     // ribs, painted coves and deck panels by bays
     let l = z[1] - z[0];
@@ -205,14 +377,22 @@ fn shell(m: &mut Model, z: [f32; 2], d: &Decor, carpets: &[([f32; 2], [f32; 2])]
         }
         m.put("ceiling rib", boxed(v(-STEP, DECK - 0.034, zc - 0.034), v(STEP, DECK, zc + 0.034), 0.006), d.wood);
     }
-    for k in 0..bays {
-        let (a, b) = (z[0] + p * k as f32 + 0.03, z[0] + p * (k + 1) as f32 - 0.03);
-        for s in [-1.0f32, 1.0] {
-            let g = Mesh::grid(16, 2, |i, j| { let x = STEP + (FACE + 0.03 - STEP) * (1.0 - (1.0 - i).powi(2)); v(s * x, vault(x) + 0.004, a + (b - a) * j) });
-            let g = if g.normals().iter().map(|n| n.y).sum::<f32>() > 0.0 { g.flipped() } else { g };
-            m.put("cove", g, d.sky);
-        }
-        m.put("ceiling panel", boxed(v(-STEP + 0.01, DECK - 0.012, a), v(STEP - 0.01, DECK + 0.004, b), 0.0), d.sky);
+    // every bay alike; the right side is the left one turned round
+    let half = p * 0.5 - 0.03;
+    let mid = |k: usize| z[0] + p * (k as f32 + 0.5);
+    let both: Vec<Affine3A> = (0..bays).flat_map(|k| [stand(v(0.0, 0.0, mid(k)), 0.0), stand(v(0.0, 0.0, mid(k)), PI)]).collect();
+    let g = Mesh::grid(20, 2, |i, j| { let x = STEP + (FACE + 0.03 - STEP) * (1.0 - (1.0 - i).powi(2)); v(x, vault(x) + 0.004, -half + 2.0 * half * j) });
+    let g = if g.normals().iter().map(|n| n.y).sum::<f32>() > 0.0 { g.flipped() } else { g };
+    m.many("cove", g, d.sky, both.iter().copied());
+    m.many("ceiling panel", boxed(v(-STEP + 0.01, DECK - 0.012, -half), v(STEP - 0.01, DECK + 0.004, half), 0.0), d.sky, (0..bays).map(|k| shift(0.0, 0.0, mid(k))));
+    if d.carved {
+        // carved and gilded: a vine along the foot of the cove, roses at its head and round the deck
+        m.many("cove vine", along_cove(Band::Vine, 0.075, 0.120, half, 0.020), of::GILT, both.iter().copied());
+        m.many("cove roses", along_cove(Band::Roses, 0.655, 0.060, half, 0.014), of::GILT, both.iter().copied());
+        let ends = |k: usize| [(0.0, STEP - 0.05), (PI, STEP - 0.05)].map(|(r, x)| stand(v(0.0, DECK - 0.011, mid(k)), r) * shift(x, 0.0, 0.0));
+        m.many("deck roses", strip(Band::Roses, 0.052, 2.0 * half, 0.013), of::GILT, (0..bays).flat_map(ends));
+        let across = |k: usize| [FRAC_PI_2, -FRAC_PI_2].map(|r| stand(v(0.0, DECK - 0.011, mid(k)), r) * shift(half - 0.032, 0.0, 0.0));
+        m.many("deck roses", strip(Band::Roses, 0.052, 2.0 * STEP - 0.15, 0.013), of::GILT, (0..bays).flat_map(across));
     }
     for s in [-1.0f32, 1.0] {
         // the step between cove and deck
@@ -291,7 +471,7 @@ pub fn dining() -> Model {
 
 /// Range, copper, sink and dresser.
 fn kitchen(m: &mut Model, end: f32, l: &[Window], r: &[Window]) {
-    let plain = Decor { wood: of::OAK, upper: of::OAK, lower: of::OAK, drapes: CRIMSON, carpet: DINING.carpet, sky: finish(Kind::Enamel, 0.60, 0.58, 0.50) };
+    let plain = Decor { wood: of::OAK, upper: of::OAK, lower: of::OAK, drapes: CRIMSON, carpet: DINING.carpet, sky: finish(Kind::Enamel, 0.60, 0.58, 0.50), carved: false };
     let back = -LOBBY;
     shell(m, [back, end], &plain, &[], &[(-0.3, -6.5)]);
     side(m, true, [back, end], l, &plain, false);
@@ -523,7 +703,8 @@ pub fn saloon() -> Model {
     m_.append(&stool(MIDNIGHT), "", shift(0.32, f, 6.85));
     m_.append(&sofa(1.75, 0.66, 1.00, MIDNIGHT, true), "", stand(v(-0.98, f, 1.0), FRAC_PI_2));
     m_.append(&sofa(1.75, 0.66, 1.00, MIDNIGHT, true), "", stand(v(0.98, f, 3.8), -FRAC_PI_2));
-    let (blue, rose) = (armchair(MIDNIGHT), armchair(finish(Kind::Velvet, 0.23, 0.040, 0.045)));
+    // knotted like the carpet, in two of its colourways
+    let (blue, rose) = (armchair(finish(Kind::Turkey(5), 0.036, 0.060, 0.160)), armchair(finish(Kind::Turkey(1), 0.42, 0.070, 0.085)));
     m_.copies(&blue, [stand(v(0.92, f, 1.95), -1.95), stand(v(0.92, f, 0.35), -1.15), stand(v(-0.92, f, 4.55), 1.95), stand(v(-0.92, f, 3.05), 1.15)]);
     m_.copies(&rose, [stand(v(-0.90, f, 6.95), 1.95), stand(v(-0.90, f, 5.65), 1.15), stand(v(0.90, f, -1.15), -1.45), stand(v(-0.90, f, -1.15), 1.45)]);
     for (k, (x, z)) in [(1.02f32, 1.15f32), (-1.02, 3.80), (-1.02, 6.30)].into_iter().enumerate() {
