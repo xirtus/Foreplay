@@ -165,3 +165,42 @@ fn the_hands_stay_on_the_bars_and_the_feet_go_round() {
     let b = v.saddle().unwrap();
     assert!(b.steer > 0.3 && b.grips[0].z > a.grips[0].z + 0.05 && b.grips[1].z < a.grips[1].z - 0.05, "turned right: the left grip goes ahead");
 }
+
+/// The drawn parts go where the solver has them: hubs, grips and pedals.
+#[test]
+fn parts_move_with_what_they_hang_on() {
+    let w = TestWorld::with_ground(|_, z| 0.04 * (z * 1.7).sin());
+    for name in ["jersey", "drill", "habotai"] {
+        let mut v = on(name, Vec3::ZERO, &w);
+        for k in 0..60 {
+            go(&mut v, &w, 0.1, VehicleInput { throttle: 0.4, steer: 0.4 * (k as f32 * 0.2).sin(), ..GAS });
+            let s = v.saddle().expect("ridden");
+            let r = v.ride().unwrap();
+            for (k, what) in [(0, Goes::FrontSpin), (2, Goes::RearSpin)] {
+                let hub = v.rot.inverse() * (v.wheels[k].hub - v.pos);
+                let off = v.part_place(what).transform_point3(v.wheels[k].hub_rest.with_x(0.0)).distance(hub.with_x(if k == 0 { hub.x } else { 0.0 }));
+                assert!(off < 0.02, "{name}: {what:?} is {off} m off its axle");
+            }
+            let grip = r.bike.fit.grip - r.origin;
+            assert!(v.part_place(Goes::Bars).transform_point3(grip).distance(s.grips[0]) < 1e-3, "{name}: grip");
+            if r.bike.fit.cranks.is_some() {
+                let peg = r.bike.fit.peg - r.origin;
+                assert!(v.part_place(Goes::PedalLeft).transform_point3(peg).distance(s.feet[0]) < 1e-3, "{name}: pedal");
+            }
+        }
+    }
+}
+
+#[test]
+fn whoever_gets_on_a_fallen_bike_stays_on() {
+    let w = TestWorld::flat();
+    let mut v = on("habotai", Vec3::ZERO, &w);
+    assert!(!go(&mut v, &w, 3.0, VehicleInput { throttle: 1.0, ..Default::default() }));
+    // off at speed: it runs on alone and falls over
+    v.occupied = false;
+    go(&mut v, &w, 8.0, VehicleInput::default());
+    assert!(v.ride().unwrap().down());
+    v.occupied = true;
+    assert!(!go(&mut v, &w, 2.0, VehicleInput::default()), "thrown off by an old knock");
+    assert!(!v.ride().unwrap().down());
+}

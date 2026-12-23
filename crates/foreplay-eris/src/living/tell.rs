@@ -101,6 +101,7 @@ impl World {
             RentCovered => format!("{who} paid {other}'s rent, {}", dollars(n)),
             FoundHome => format!("{who} moved into {the}"),
             TookIn => format!("{who} took {other} in {at}"),
+            WentHungry if n == 1 => format!("{who} had nothing to eat, and the shops were empty"),
             WentHungry => format!("{who} had nothing to eat and nothing to buy it with"),
             Gave => format!("{who} gave {other} {} for food", dollars(n)),
             Lent => format!("{who} lent {other} {}", dollars(n)),
@@ -232,6 +233,18 @@ impl World {
             CameBack => format!(
                 "{n} {} came over the hills, where there were none left",
                 animals(n, kind)
+            ),
+            FoodDear => format!(
+                "food ran short, and {who} asks {} for a meal's worth",
+                dollars(n)
+            ),
+            FoodCheap => format!(
+                "there is enough food again: a meal's worth costs {}",
+                dollars(n)
+            ),
+            PaysMore => format!(
+                "nobody wanted the work {at}, so {who} pays {} an hour now",
+                dollars(n)
             ),
             DroveOff => format!("{who} drove off without waiting"),
             WentRound => format!("{who} lost patience and drove round"),

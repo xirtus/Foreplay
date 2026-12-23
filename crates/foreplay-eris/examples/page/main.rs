@@ -330,7 +330,8 @@ mod live {
         /// People, looking for work, without a home, in jail, animals.
         pub fn count(&self) -> Vec<u32> {
             let w = &self.w;
-            let mut n = vec![0; 5];
+            let mut n = vec![0; 6];
+            n[5] = w.food_price(0) as u32;
             for b in w.beings.iter().filter(|b| b.alive) {
                 if let Soul::Person(i) = b.soul {
                     let p = &w.folk[i as usize];
