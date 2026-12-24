@@ -5,6 +5,7 @@
 //! one by one from the curved blade at its tip. At its foot stands a skirt of narrow blades that
 //! carry the spores, and under it a mound of forked roots that grip the rock.
 use crate::SeaLod;
+use crate::drape::{Drape, Draped, Hung, settle_all};
 use crate::frill::{Frill, Sheet};
 use crate::mesh::{Part, Path, Place, SeaMesh, SeaVertex, Skin};
 use crate::rng::{Rng, wander};
@@ -36,8 +37,8 @@ impl Default for KelpSpec {
     }
 }
 
-const OLIVE: Vec3 = Vec3::new(0.088, 0.058, 0.0095);
-const GOLD: Vec3 = Vec3::new(0.175, 0.108, 0.013);
+const OLIVE: Vec3 = Vec3::new(0.066, 0.043, 0.0070);
+const GOLD: Vec3 = Vec3::new(0.150, 0.098, 0.010);
 
 /// A rope of a frond, and where it stops standing and starts to float.
 struct Rope {
@@ -77,7 +78,13 @@ pub fn grow(spec: &KelpSpec, seed: u64, lod: SeaLod) -> SeaMesh {
         let (rope, mut own) = rope(spec, seed, f);
         frond(&mut mesh, &rope, &mut own, depth, lod);
     }
-    skirt(&mut mesh, &mut rng.fork(901), spec.fronds, lod);
+    skirt(
+        &mut mesh,
+        &mut rng.fork(901),
+        spec.fronds,
+        spec.canopy_heading,
+        lod,
+    );
     mesh
 }
 
@@ -199,10 +206,10 @@ fn frond(mesh: &mut SeaMesh, rope: &Rope, rng: &mut Rng, depth: f32, lod: SeaLod
         let lost = own.f() < 0.40 * shade * shade * shade;
         s += (0.092 + 0.085 * (s / long * PI).sin()) * own.range(0.8, 1.25);
         let rank = own.f();
-        if lost || rank > lod.pick([1.0, 0.92, 0.72, 0.155]) {
+        if lost || rank > lod.pick([0.95, 0.85, 0.66, 0.145]) {
             continue;
         }
-        let grow = lod.pick([1.0, 1.04, 1.25, 2.5]);
+        let grow = lod.pick([1.0, 1.0, 1.25, 2.2]);
         blade(mesh, rope, &mut own, t, turn, size, old, grow, depth, lod);
     }
     tip(mesh, rope, rng, making, turn, depth, lod);
@@ -252,53 +259,82 @@ fn blade(
             lod,
         );
     }
-    let long = 0.56 * size * rng.range(0.8, 1.2) * grow.min(1.7);
-    let wide = 0.094 * size * rng.range(0.8, 1.2) * grow;
-    let sheet = &blades()[(rng.next_u64() % 6) as usize];
-    // up over the float, down in a curve, and up again at the light end
-    let droop = rng.range(1.9, 4.2) * (1.0 - 0.55 * afloat);
-    let lift = rng.range(1.0, 5.0);
-    let (veer, twist) = (rng.gauss() * 1.2, rng.gauss() * 2.2);
-    let side = Vec3::Y.cross(along).normalize_or(at.side);
-    let path = Path::walk(root, along, side, long, 16, |t| {
-        Vec3::new(
-            (-droop * (PI * t).sin() + lift * t * t) * 1.3,
-            veer * (t * 4.0).cos(),
-            twist,
-        ) / long
-    });
-    let cut = lod.pick([[4, 18], [2, 6], [1, 3], [1, 2]]);
-    let part = Part {
-        skin: Skin::Wrinkled,
-        age: old,
-        color: fresh,
-        thin: 0.75,
-        phase: azimuth,
-        afloat,
+    let cloth = ribbon(azimuth - rope.phase, afloat > 0.5, rng);
+    let scale = size * rng.range(0.82, 1.22);
+    let hung = Hung {
+        at: root,
+        yaw: -rope.phase,
+        scale,
+        wider: grow * rng.range(0.85, 1.2),
+        skip: lod.pick([[1, 2, 1], [3, 6, 1], [6, 6, 1], [6, 18, 1]]),
     };
     let first = mesh.vertices.len();
     let worn = old * rng.range(0.0, 0.5);
-    mesh.blade(
-        &path,
-        sheet,
-        wide / 0.10,
-        cut,
-        &part,
-        |u, t| {
+    mesh.drape(
+        cloth,
+        &hung,
+        Skin::Wrinkled,
+        afloat,
+        |u, _, t| {
             // old blades fray and pale from the tip
             let pale = ((t - 1.0 + worn) * 3.0).clamp(0.0, 1.0);
-            let c = fresh * (0.85 + 0.25 * t + 0.10 * u.abs());
+            let rim = u.abs().powi(3);
+            let c = fresh.lerp(GOLD, 0.5 * rim) * (0.85 + 0.25 * t);
             (
-                c.lerp(Vec3::new(0.19, 0.145, 0.055), pale),
-                0.75 - 0.35 * old,
+                c.lerp(Vec3::new(0.19, 0.145, 0.055), pale * 0.7),
+                0.48 + 0.22 * rim - 0.22 * old,
                 (old * 0.8 + pale * 0.3).min(0.95),
             )
         },
-        |t, p| hang(p, 0.055 * long * t * t),
+        |t, p| {
+            let (mut sway, hold) = hang(p, 0.040 * scale * t * t);
+            sway[2] = rope.phase;
+            (sway, hold)
+        },
     );
     if lod == SeaLod::Hero {
-        teeth(mesh, first, cut, wide);
+        teeth(mesh, first, [6, 18], 0.09 * scale);
     }
+}
+
+/// The blades of giant kelp: long limp ribbons, settled for every way they can start against the
+/// stream (`turn` radians from it), under water or hanging from the canopy.
+fn ribbon(turn: f32, afloat: bool, rng: &mut Rng) -> &'static Draped {
+    const WAYS: usize = 8;
+    const EACH: usize = 3;
+    static RIBBONS: OnceLock<Vec<Draped>> = OnceLock::new();
+    let all = RIBBONS.get_or_init(|| {
+        let mut rng = Rng::new(31);
+        let shapes = (0..2 * WAYS * EACH).map(|k| {
+            let a = (k / EACH % WAYS) as f32 / WAYS as f32 * TAU;
+            let canopy = k >= WAYS * EACH;
+            Drape {
+                length: rng.range(0.58, 0.80),
+                half_width: rng.range(0.040, 0.054),
+                outline: |t| {
+                    (0.10 + t * 5.0).min(1.0).powf(0.7)
+                        * (1.0 - ((t - 0.35) / 0.65).max(0.0).powf(2.6) * 0.70)
+                },
+                straps: 1,
+                excess: rng.range(0.16, 0.34),
+                stiff: rng.range(0.15, 0.4),
+                base: Vec3::new(a.cos(), if canopy { -0.25 } else { 0.8 }, a.sin()),
+                curl: 0.0,
+                weight: if canopy {
+                    rng.range(0.10, 0.25)
+                } else {
+                    rng.range(0.02, 0.24)
+                },
+                stream: Vec3::new(rng.range(0.05, 0.11), 0.0, 0.0),
+                eddies: 1.6,
+                floor: -9.0,
+                grid: [7, 37],
+            }
+        });
+        settle_all(shapes.collect(), 300)
+    });
+    let way = (turn / TAU * WAYS as f32).round().rem_euclid(WAYS as f32) as usize % WAYS;
+    &all[(usize::from(afloat) * WAYS + way) * EACH + (rng.next_u64() % EACH as u64) as usize]
 }
 
 /// The rim of a kelp blade carries a row of soft spines that point to its tip.
@@ -453,8 +489,8 @@ fn tip(
 }
 
 /// Narrow blades without floats, close to the rock.
-fn skirt(mesh: &mut SeaMesh, rng: &mut Rng, fronds: u32, lod: SeaLod) {
-    let count = (fronds.min(16) * 4 + 8) as usize;
+fn skirt(mesh: &mut SeaMesh, rng: &mut Rng, fronds: u32, heading: f32, lod: SeaLod) {
+    let count = (fronds.min(16) * 2 + 8) as usize;
     let keep = lod.pick([1.0, 0.8, 0.35, 0.10]);
     for k in 0..count {
         let mut own = rng.fork(k as u64);
@@ -464,33 +500,24 @@ fn skirt(mesh: &mut SeaMesh, rng: &mut Rng, fronds: u32, lod: SeaLod) {
         let a = k as f32 * 2.4 + own.range(-0.5, 0.5);
         let out = Vec3::new(a.cos(), 0.0, a.sin());
         let root = out * own.range(0.04, 0.14) + Vec3::Y * own.range(0.20, 0.50);
-        let long = own.range(0.28, 0.58);
-        let droop = own.range(1.4, 3.2);
-        let veer = own.gauss() * 0.8;
-        let along = out + Vec3::Y * own.range(0.3, 1.2);
-        let path = Path::walk(root, along, Vec3::Y.cross(out), long, 14, |t| {
-            Vec3::new(-droop * (1.0 - 0.6 * t), veer, veer * 1.5) / long
-        });
-        let color = Vec3::new(0.150, 0.125, 0.018).lerp(OLIVE, own.f()) * own.range(0.85, 1.2);
-        let part = Part {
-            skin: Skin::Leather,
-            age: 0.1,
-            color,
-            thin: 0.7,
-            phase: a,
-            afloat: 0.0,
+        let color = Vec3::new(0.110, 0.080, 0.011).lerp(OLIVE, own.f()) * own.range(0.85, 1.2);
+        let hung = Hung {
+            at: root,
+            yaw: -heading,
+            scale: own.range(0.50, 0.95),
+            wider: own.range(0.55, 0.85) * lod.pick([1.0, 1.0, 1.5, 2.8]),
+            skip: lod.pick([[1, 2, 1], [3, 6, 1], [6, 9, 1], [6, 18, 1]]),
         };
-        let wide = own.range(0.016, 0.030) * lod.pick([1.0, 1.1, 1.8, 3.4]);
-        mesh.blade(
-            &path,
-            &blades()[(own.next_u64() % 6) as usize],
-            wide / 0.10,
-            lod.pick([[4, 16], [2, 5], [1, 3], [1, 2]]),
-            &part,
-            |u, t| (color * (0.75 + 0.4 * t + 0.1 * u.abs()), 0.7, 0.1 + 0.4 * t),
+        let cloth = ribbon(a - heading, false, &mut own);
+        mesh.drape(
+            cloth,
+            &hung,
+            Skin::Leather,
+            0.0,
+            |u, _, t| (color * (0.75 + 0.4 * t + 0.2 * u.abs()), 0.7, 0.1 + 0.4 * t),
             |t, p| {
                 (
-                    [0.3, 0.02, a, 0.05 * long * t * t],
+                    [0.3, 0.02, heading, 0.03 * t * t],
                     [root.x, root.y, root.z, p.distance(root)],
                 )
             },

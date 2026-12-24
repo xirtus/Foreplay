@@ -4,7 +4,7 @@
 //! have bites taken out of them by parrotfish.
 use crate::SeaLod;
 use crate::mesh::{Path, SeaMesh, SeaVertex, Skin};
-use crate::rng::Rng;
+use crate::rng::{Rng, wander};
 use bevy_math::Vec3;
 use std::f32::consts::TAU;
 
@@ -29,11 +29,11 @@ pub const TURTLE: Species = Species {
     shoots: 7,
     leaves: [3.0, 5.4],
     spread: 0.13,
-    length: [0.17, 0.36],
-    width: [0.0095, 0.0145],
-    lean: 0.27,
-    arch: 1.15,
-    crust: 0.8,
+    length: [0.22, 0.50],
+    width: [0.0085, 0.0130],
+    lean: 0.34,
+    arch: 2.3,
+    crust: 0.55,
     green: Vec3::new(0.056, 0.092, 0.011),
 };
 
@@ -42,10 +42,10 @@ pub const MANATEE: Species = Species {
     shoots: 14,
     leaves: [1.6, 2.6],
     spread: 0.12,
-    length: [0.22, 0.42],
+    length: [0.26, 0.50],
     width: [0.0016, 0.0022],
     lean: 0.10,
-    arch: 0.55,
+    arch: 1.0,
     crust: 0.35,
     green: Vec3::new(0.055, 0.105, 0.018),
 };
@@ -58,6 +58,7 @@ struct Leaf {
     lean: f32,
     arch: f32,
     twist: f32,
+    wave: u32,
     age: f32,
     phase: f32,
     bite: Option<(f32, f32, f32)>,
@@ -96,7 +97,8 @@ fn leaves(s: &Species, seed: u64) -> Vec<Leaf> {
                 width: rng.range(s.width[0], s.width[1]) * (0.8 + 0.2 * young),
                 lean: s.lean * (0.3 + 1.6 * old) * rng.range(0.6, 1.4),
                 arch: s.arch * (0.35 + 1.1 * old) * rng.range(0.4, 1.5),
-                twist: rng.gauss() * 1.6,
+                twist: rng.gauss() * 2.6,
+                wave: rng.next_u64() as u32,
                 age,
                 phase: rng.range(0.0, TAU),
                 bite: bitten.then_some(bite),
@@ -140,7 +142,13 @@ fn strap(mesh: &mut SeaMesh, s: &Species, leaf: &Leaf, rows: usize, wider: f32, 
         24,
         |t| {
             // it arches over more towards the tip, where it is thin and heavy with crust
-            Vec3::new(-leaf.arch * 2.0 * t, 0.0, leaf.twist * t) / leaf.length
+            // and it is limp: the water leaves slow bends in it, forward and sideways
+            let soft = 0.4 + t;
+            Vec3::new(
+                -leaf.arch * 2.0 * t + 1.9 * soft * wander(t * 3.2, leaf.wave),
+                0.35 * soft * wander(t * 2.6, leaf.wave ^ 5),
+                leaf.twist * t + 1.5 * wander(t * 2.0, leaf.wave ^ 9),
+            ) / leaf.length
         },
     );
     let sheath = Vec3::new(0.17, 0.16, 0.09);
@@ -149,14 +157,26 @@ fn strap(mesh: &mut SeaMesh, s: &Species, leaf: &Leaf, rows: usize, wider: f32, 
     let mut before = [0; 2];
     for r in 0..=rows {
         // rows stand closer at the round tip
-        let t = 1.0 - (1.0 - r as f32 / rows as f32).powf(1.25);
+        // and the last three draw the round end itself
+        let end = 0.9 * leaf.width / leaf.length;
+        let t = match rows - r {
+            0 => 1.0,
+            1 if rows > 4 => 1.0 - 0.12 * end,
+            2 if rows > 4 => 1.0 - 0.42 * end,
+            left if rows > 4 => (1.0 - end) * (1.0 - (left - 3) as f32 / (rows - 3) as f32),
+            left => 1.0 - left as f32 / rows as f32,
+        };
         let at = path.at(t);
-        let tip = ((1.0 - t) * leaf.length / leaf.width).min(1.0);
+        let tip = ((1.0 - t) * leaf.length / leaf.width / 0.8 + 0.06).min(1.0);
         let round = (1.0 - (1.0 - tip) * (1.0 - tip)).max(0.0).sqrt();
         let half = leaf.width * 0.5 * wider * (0.72 + 0.28 * (t * 6.0).min(1.0));
         let old = (leaf.age * (t * 1.35 + 0.05)).clamp(0.0, 0.95);
         let dead = ((leaf.age - 0.55) * 2.2 * (t - 0.45) * 2.0).clamp(0.0, 1.0);
         let mut color = s.green * leaf.tint * (0.45 + 0.95 * t);
+        // no two leaves are one green: yellow where it is thin, olive and rust with age
+        let hue = 0.5 + 0.5 * wander(leaf.phase * 9.0, 4);
+        color *= Vec3::new(0.75 + 0.75 * hue, 1.0, 1.35 - 0.7 * hue);
+        color = color.lerp(Vec3::new(0.085, 0.060, 0.014), 0.75 * leaf.age * t);
         color = sheath.lerp(color, (t * 7.0).min(1.0));
         color = color.lerp(brown, dead * 0.85);
         color = color.lerp(crust, (old * old * s.crust * 0.55).min(1.0));
@@ -168,6 +188,7 @@ fn strap(mesh: &mut SeaMesh, s: &Species, leaf: &Leaf, rows: usize, wider: f32, 
                 edge[usize::from(which > 0.0)] *= 1.0 - deep * 1.6 * (1.0 - d * d).sqrt();
             }
         }
+        let aside = (at.point - leaf.root).with_y(0.0).length();
         // the strap is a shallow gutter: its two rims look a little outward
         let first = [-1.0_f32, 1.0].map(|u| {
             let e = edge[usize::from(u > 0.0)];
@@ -183,11 +204,12 @@ fn strap(mesh: &mut SeaMesh, s: &Species, leaf: &Leaf, rows: usize, wider: f32, 
                 ],
                 sway: [
                     t * leaf.length,
-                    4.3 * at.point.y.max(0.0),
-                    leaf.phase,
+                    2.9 * at.point.y.max(0.0),
+                    leaf.heading,
                     0.035 * leaf.length * t * t,
                 ],
-                hold: at.point.extend(0.0).to_array(),
+                // it bends as an upright line would, and carries its own curves along
+                hold: [leaf.root.x, at.point.y, leaf.root.z, aside],
             })
         });
         if r > 0 {

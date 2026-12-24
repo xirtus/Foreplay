@@ -70,7 +70,7 @@ impl Scene {
             lens: 0.75,
             depth: 5.0,
             sun: vec3(-0.42, 0.86, 0.29).normalize(),
-            stream: [0.10, 0.0, 0.03, 0.26],
+            stream: [0.19, 0.0, 0.05, 0.22],
             fog: [0.115, 0.032, 0.024, 0.07],
             tint: [0.035, 0.33, 0.42, 0.78],
             reach: 2.0,
@@ -247,14 +247,20 @@ impl Scene {
                 let (turf, disc, film, fan) = (
                     some(2600, [0.7, 1.2], 0.1, &mut rng),
                     some(16, [0.7, 1.1], 1.0, &mut rng),
-                    some(7, [0.45, 0.8], 0.8, &mut rng),
-                    some(34, [0.6, 1.1], 0.5, &mut rng),
+                    some(14, [0.45, 0.8], 0.8, &mut rng),
+                    some(40, [0.6, 1.1], 0.5, &mut rng),
                 );
+                let (red, pink) = (
+                    some(46, [0.35, 0.7], 0.4, &mut rng),
+                    some(40, [0.4, 0.75], 0.3, &mut rng),
+                );
+                s.plant(SeaPlant::SeaComb, red, |_| SeaLod::Hero);
+                s.plant(SeaPlant::CoralWeed, pink, |_| SeaLod::Hero);
                 s.plant(SeaPlant::Turf, turf, |_| SeaLod::Near);
                 s.plant(SeaPlant::Halimeda, disc, |_| SeaLod::Hero);
                 s.plant(SeaPlant::SeaLettuce, film, |_| SeaLod::Hero);
                 s.plant(SeaPlant::PeacocksTail, fan, |_| SeaLod::Hero);
-                s.field(SeaPlant::TurtleGrass, 9.0, 0.18, 0.45, 21);
+                s.field(SeaPlant::TurtleGrass, 9.0, 0.18, 0.38, 21);
                 s
             }
             "kelp" | "kelp-foot" | "kelp-blade" | "kelp-canopy" | "kelp-far" | "kelp-tip"
