@@ -3,6 +3,7 @@
 //! (iNaturalist, CC0). One unit is its length from snout to tail tip.
 
 use crate::garibaldi::{noise, ripple};
+use crate::hummingbird_inside::{BONE, SOFT, look};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -16,7 +17,7 @@ pub const GRASS: u16 = 5;
 const EYE: u16 = 6;
 
 /// It swims in one long bend that grows towards the tail.
-fn swim(p: Vec3) -> Vec3 {
+pub fn swim(p: Vec3) -> Vec3 {
     let wide = |x: f32| (0.010 - 0.020 * x + 0.085 * x * x) * (x * TAU * 0.92 + 2.0).sin();
     let turn = (wide(p.x + 0.002) - wide(p.x - 0.002)) / 0.004;
     let side = vec2(-turn, 1.0).normalize();
@@ -46,9 +47,17 @@ pub struct Leopard {
 }
 
 impl Leopard {
-    pub fn new(rng: &mut Rng) -> Self {
+    /// `open` shows it without its skin: 1 to the muscles, 2 with its left side
+    /// opened to the organs.
+    pub fn new(open: u8, rng: &mut Rng) -> Self {
         let mut tris = Vec::new();
+        if open > 0 {
+            crate::leopard_inside::build(&mut tris, open == 2);
+        }
         for side in [1.0f32, -1.0] {
+            if open > 0 {
+                break;
+            }
             sheet(&mut tris, SKIN, 1500, 420, |u, a| {
                 let x = u.powf(1.35);
                 let at = |x: f32, a: f32| swim(flank(x, a, side).0);
@@ -64,7 +73,7 @@ impl Leopard {
         }
         let eye = eyes();
         for (i, at) in eye.into_iter().enumerate() {
-            sheet(&mut tris, EYE + 16 * i as u16, 60, 40, |u, v| {
+            sheet(&mut tris, EYE + 8 * i as u16, 60, 40, |u, v| {
                 let d = vec3(
                     (u * TAU).cos() * (v * PI).sin(),
                     (v * PI).cos(),
@@ -73,7 +82,9 @@ impl Leopard {
                 corner(swim(at + d * BALL), d, d)
             });
         }
-        fins(|_, f| blade(&mut tris, f));
+        if open == 0 {
+            fins(|_, f| blade(&mut tris, f));
+        }
         bottom(&mut tris, rng);
         Self { tris, eye }
     }
@@ -91,6 +102,15 @@ impl Leopard {
         };
         let net = 0.66 + 0.80 * ripple(c.p * 2.2) * smooth(-0.1, 0.8, c.n.y);
         match kind {
+            BONE..=SOFT => {
+                let mm = Corner {
+                    p: c.p * 900.0,
+                    uv: vec2(c.uv.x, c.uv.y * 1000.0),
+                    ..*c
+                };
+                let (colour, rough, gloss, n) = look(kind, &mm);
+                make(colour, Vec3::ZERO, rough, gloss, n)
+            }
             SKIN | FIN => {
                 // Skin of tiny teeth: a sheen that runs along it.
                 let q = if kind == SKIN {
@@ -117,7 +137,7 @@ impl Leopard {
             }
             SAND | GRASS => ground(kind, c, fine),
             _ => {
-                let i = usize::from((kind - EYE) / 16);
+                let i = usize::from((kind - EYE) / 8);
                 let _ = self.eye[i];
                 // The way out from the ball is kept in its colour.
                 let colour = iris(c.colour);
