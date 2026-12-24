@@ -473,6 +473,8 @@ impl Place<'_> {
         }
         sides.sort_by(|p, q| Walk::new(q).long.total_cmp(&Walk::new(p).long));
         let mut stands: Vec<Rect> = Vec::new();
+        // stretches of a lane without a house: its line, from and to
+        let mut yards: Vec<(Vec<DVec2>, f64, f64)> = Vec::new();
         let terraces = dice() < 0.28;
         for side in &sides {
             let way = Walk::new(side);
@@ -489,6 +491,8 @@ impl Place<'_> {
             let kits = if d.quarter == Quarter::OldEurope { if terraces { &kits[11..] } else { &kits[..11] } } else { &kits[..] };
             let slim = kits.iter().map(|k| k.width).fold(f64::MAX, f64::min);
             let (mut t, mut last) = (0.0, usize::MAX);
+            let lanes = look.paving == LAND && b.walk <= 0.0 && setback == 0.0;
+            let (mut open_from, mut misses) = (0.0, 0u32);
             while way.long - t > slim {
                 let at_corner = t == 0.0 && !set.corners.is_empty();
                 let of = if at_corner { &set.corners[..] } else { kits };
@@ -504,6 +508,10 @@ impl Place<'_> {
                         _ => break,
                     }
                 }
+                // where the row behind leaves little room, the shallowest house that is not the last one
+                if lanes && !at_corner && misses % 2 == 1 {
+                    i = (0..kits.len()).filter(|&k| k != last && kits[k].width <= room).min_by(|&a, &b| kits[a].depth.total_cmp(&kits[b].depth)).unwrap_or(i);
+                }
                 let k = &of[i];
                 let (a, c) = (way.at(t), way.at(t + k.width));
                 let along = (c - a).normalize_or(DVec2::X);
@@ -515,8 +523,14 @@ impl Place<'_> {
                 let own: Rect = (front - ahead * k.depth * 0.5, DVec2::new(ahead.y, -ahead.x), DVec2::new(k.width, k.depth) * 0.5);
                 let good = corners(&own, 0.45).iter().all(|&p| holds(&b.lot, p) && self.free(p)) && !stands.iter().any(|o| overlap(o, &own));
                 if !good {
-                    t += 1.7;
+                    t += if lanes { 0.85 } else { 1.7 };
+                    misses += 1;
                     continue;
+                }
+                misses = 0;
+                if lanes {
+                    yards.push((side.clone(), open_from, t));
+                    open_from = t + k.width;
                 }
                 let kind = if at_corner { lots::Set::Corner } else if far { lots::Set::Outskirts } else { lots::Set::Row };
                 let i = if terraces && d.quarter == Quarter::OldEurope { i + 11 } else { i };
@@ -534,10 +548,52 @@ impl Place<'_> {
                 t += k.width + gap[0] + (gap[1] - gap[0]) * dice();
                 last = i;
             }
+            if lanes {
+                yards.push((side.clone(), open_from, way.long));
+            }
         }
+        self.yard_walls(s, b, &yards, &stands, set.foot, dice, trees);
         // no tree in a living room
         trees.retain(|&(x, z, _)| !stands.iter().any(|r| { let q = DVec2::new(x, z) - r.0; q.dot(r.1).abs() < r.2.x + 2.0 && q.dot(left(r.1)).abs() < r.2.y + 1.0 }));
         stands.len()
+    }
+
+    /// Walls along the lanes where no house stands, so that a lane stays a lane. Behind the wider
+    /// ones a tree looks over; a few stretches fell down or have a way in.
+    #[allow(clippy::too_many_arguments)]
+    fn yard_walls(&self, s: &mut Scene, b: &Block, yards: &[(Vec<DVec2>, f64, f64)], stands: &[Rect], wall: u32, dice: &mut dyn FnMut() -> f64, trees: &mut Vec<(f64, f64, f64)>) {
+        for (line, from, to) in yards {
+            let long = to - from;
+            if long < 0.35 {
+                continue;
+            }
+            let way = Walk::new(line);
+            let n = (long / 2.4).ceil() as u32;
+            let gate = if long > 5.0 { (dice() * f64::from(n)) as u32 } else { u32::MAX };
+            let tall = 2.3 + 1.1 * dice();
+            for i in (0..n).filter(|i| *i != gate) {
+                let (a, c) = (way.at(from + long * f64::from(i) / f64::from(n)), way.at(from + long * f64::from(i + 1) / f64::from(n)));
+                let along = (c - a).normalize_or(DVec2::X);
+                // in line with the fronts of the houses, which stand back by their steps
+                let p = (a + c) * 0.5 + left(along) * (1.35 + 0.08 * dice());
+                let taken = stands.iter().any(|r| { let q = p - r.0; q.dot(r.1).abs() < r.2.x - 0.1 && q.dot(left(r.1)).abs() < r.2.y - 0.1 });
+                if taken || !holds(&b.lot, p) || !self.free(p) {
+                    continue;
+                }
+                let ends = [a, p, c].map(|q| self.floor(q));
+                let (lo, hi) = (ends.iter().copied().fold(f64::MAX, f64::min), ends.iter().copied().fold(f64::MIN, f64::max));
+                let yaw = (-along.y).atan2(along.x) + 0.03 * (dice() - 0.5);
+                s.put(wall, DVec3::new(p.x, lo - 0.5, p.y), yaw, DVec3::new(a.distance(c) + 0.12, hi - lo + 0.5 + tall + 0.35 * dice(), 0.42), 0.0);
+            }
+            if long > 4.0 {
+                let p = way.at(from + long * 0.5);
+                let q = way.at((from + long * 0.5 + 0.5).min(way.long));
+                let p = p + left((q - p).normalize_or(DVec2::X)) * (4.0 + 2.0 * dice());
+                if holds(&b.lot, p) && self.free(p) {
+                    trees.push((p.x, p.y, 0.35 + 0.3 * dice()));
+                }
+            }
+        }
     }
 
     /// Trees along the kerbs, and in the parks.
@@ -888,7 +944,7 @@ fn set(s: &mut Scene, quarter: Quarter) -> Res<Set> {
         Quarter::Medina | Quarter::Mosques => {
             for k in 0..12u64 {
                 let f = |i: u32| f64::from(unit(k as u32 * 17 + i));
-                let spec = RiadSpec { seed: 5 + k, court: 4.45 + 4.0 * f(1), room: 2.4 + 0.8 * f(2), ground_storey: 3.9 + 1.9 * f(3), upper_storey: 2.9 + 1.3 * f(4), door: 2.2, furnished: false, grown: true, roots: 6.0, ..Default::default() };
+                let spec = RiadSpec { seed: 5 + k, court: 4.45 + 2.3 * f(1), room: 2.4 + 0.6 * f(2), ground_storey: 3.9 + 1.9 * f(3), upper_storey: 2.9 + 1.3 * f(4), door: 2.2, furnished: false, grown: true, roots: 6.0, ..Default::default() };
                 kits.push(Box::new(move || Ok(Loose::of_model(&bent(fes_riad(&spec).map_err(|e| e.to_string())?, &format!("riad {k}"), 1350), 0.02, 2 * LIGHT, &|stuff, tint| medina(stuff, tint, k as usize)).roots(6.0))));
             }
             Look { paving: LAND, ground: [0.0, 0.8], gap: [-0.25, 0.3], crooked: 0.04, ..base }
@@ -925,7 +981,7 @@ fn set(s: &mut Scene, quarter: Quarter) -> Res<Set> {
         Quarter::NewYork => base,
     };
     let foot = match quarter {
-        Quarter::Medina | Quarter::Mosques => foot(s, [0.50, 0.33, 0.22], Kind::Paint),
+        Quarter::Medina | Quarter::Mosques => foot(s, [0.60, 0.44, 0.30], Kind::Lime),
         Quarter::OldEurope => foot(s, [0.46, 0.42, 0.34], Kind::Paint),
         Quarter::MainStreet | Quarter::Suburb => foot(s, [0.25, 0.13, 0.095], Kind::Brick),
         _ => foot(s, [0.33, 0.31, 0.28], Kind::Paint),
