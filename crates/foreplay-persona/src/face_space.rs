@@ -175,6 +175,9 @@ pub struct FaceParams {
     pub natural_lashes: bool,
     /// Shading of the thin skin around the eyes, 0 none .. 1 deep.
     pub eye_shade: f32,
+    /// How far the skin colour of the two sides differs, 0 mirrored zones .. 1
+    /// as in real people.
+    pub uneven: f32,
     /// The eye opening's outline.
     pub eye_shape: crate::lid_shape::EyeShape,
     /// Dark natural roots under dyed hair, 0 .. 1.
@@ -210,6 +213,7 @@ impl Default for FaceParams {
             brow_shape: None,
             brow_shape_right: None,
             eye_shade: 0.0,
+            uneven: 0.0,
             eye_shape: crate::lid_shape::EyeShape::default(),
             natural_lashes: false,
             dark_roots: 0.0,

@@ -30,7 +30,7 @@ use foreplay_persona::dna_v28_runtime::DnaV28Character;
 use foreplay_persona::dna_v28_skin::to_preview_meters;
 use foreplay_persona::face_build::FaceBuild;
 use foreplay_persona::face_cast::{cast_member, default_cast_member};
-use foreplay_persona::face_control::FaceControls;
+use foreplay_persona::face_control::{FaceControls, FaceMesh};
 use foreplay_persona::face_curves::{PHONE_SHAPES, muscles};
 use foreplay_persona::face_space::{FaceRig, vertex_normals};
 use foreplay_persona::face_tissue::FaceTissue;
@@ -239,10 +239,20 @@ fn main() {
     for ((p, o), m) in head.iter_mut().zip(shape).zip(&space.mean) {
         *p += (o * share + Vec3::from(head_size_offset(m.to_array(), sex))) * k;
     }
+    let mean_cm: Vec<Vec3> = space.mean.iter().map(|p| *p * 100.0).collect();
+    let moves = who.sides().offsets(&FaceMesh {
+        mean_cm: &mean_cm,
+        positions: &head,
+        triangles: &space.faces,
+        eyes: &rig.eyes,
+        scale: height / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM,
+    });
+    for (p, d) in head.iter_mut().zip(moves) {
+        *p += d;
+    }
     let mut build = FaceBuild::typical(sex);
     build.age_years = params.age_years;
     let actor = HeadActor::new(&space, FaceTissue::of(u64::from(params.seed), build), &head, height);
-    let mean_cm: Vec<Vec3> = space.mean.iter().map(|p| *p * 100.0).collect();
     let mouth = MouthRig::new(&mean_cm).seated(&mean_cm, &head);
     let eyes_at = {
         let e = rig.eyes(&head, Vec3::new(0.0, 1.6, 2.0));

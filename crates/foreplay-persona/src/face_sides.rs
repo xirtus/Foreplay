@@ -6,7 +6,7 @@
 //!
 //! [`natural_sides`] gives one person's own differences as [`FaceControls`],
 //! so they go on top of any finished face, show up in Face Studio and save as
-//! text. [`SideDifference::of`] measures a face in millimetres.
+//! text. The skin's own unevenness is [`crate::FaceParams::uneven`]. [`SideDifference::of`] measures a face in millimetres.
 //!
 //! What is copied from nature:
 //! * how much: about 1 mm between the sides on average, from half to almost
@@ -71,6 +71,14 @@ const PAIRED: [Part; 19] = [
     Part("ear_out", [0.0, 0.0, 0.0], 0.22),
 ];
 
+/// Brow hair, set apart like [`PAIRED`]: one brow a little fuller or lower at
+/// its tail.
+const BROW_HAIR: [Part; 3] = [
+    Part("brow_thick", [0.0, 0.0, 0.0], 0.13),
+    Part("brow_dense", [0.0, 0.0, 0.0], 0.13),
+    Part("brow_tail_drop", [0.0, 0.0, 0.0], 0.15),
+];
+
 /// The left-right differences someone was born with, the same every time for a
 /// `seed`. An `amount` of 1 is like real people (who differ in it too), 0 is a
 /// perfect mirror image. Above 1.5 a face starts to look injured.
@@ -94,7 +102,7 @@ pub fn natural_sides(seed: u64, amount: f32) -> FaceControls {
     for p in &MIDLINE {
         set(p.0, Side::Both, value(p));
     }
-    for p in &PAIRED {
+    for p in PAIRED.iter().chain(&BROW_HAIR) {
         let v = value(p);
         set(p.0, Side::Left, v);
         set(p.0, Side::Right, -v);

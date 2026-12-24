@@ -69,6 +69,15 @@ Nobody gets it unless you ask. In the portrait tool it is `--sides SEED[,AMOUNT]
 two sides of the whole cast, and their proportions against 300 random scanned people. The studies behind the numbers
 are named at the top of `face_sides.rs`.
 
+The cast set "natural" (`NATURAL`: "Sky natural", "Amara natural", "Luca natural", "Ren natural") has it built in,
+with eyes and jaw a little nearer the average of real faces. The originals are unchanged.
+
+![The originals, and the same four people in the natural set](natural-set.jpg)
+
+One brow is also slightly fuller than the other, and with `FaceParams::uneven` at 1 so is the skin colour: a little more
+tan, flush and eye shade on one side, and red zones that do not line up exactly. It is 0 for everyone else. People
+without a `brow_shape` of their own get the shared one when their brows are set apart.
+
 ## Placement controls
 
 The 117 shape sliders of `face_sculpt` work here too, by the same names.

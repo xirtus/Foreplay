@@ -466,6 +466,7 @@ pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
             flush: params.flush,
             lip_colour: params.lip_colour,
             bare: 1.0,
+            uneven: params.uneven,
             ..SkinLook::default()
         },
         faces: &face_rig().expect("face rig").regions,

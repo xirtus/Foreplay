@@ -5,7 +5,8 @@
 //! The house cast: ready people with fixed faces, hair and colours, in named
 //! sets ([`CAST_SETS`]): "cavepeople" (soft, light-hearted), "first real"
 //! and "real" (the first true-to-life generations), "v3" (the women of those
-//! two with softer faces), "eighth wave", and
+//! two with softer faces), "natural" (four people with the uneven sides and
+//! skin of real faces), "eighth wave", and
 //! "lifelike" (scanned heads, the closest to real people).
 //!
 //! Each [`CastMember`] is a set of [`FaceSculpt`] sliders over the shared base
@@ -17,9 +18,11 @@
 //! assert!(rosa.height_m > 1.5);
 //! ```
 
+use crate::face_control::FaceControls;
 use crate::face_form::{FaceForm, FormMix, average_head};
 use crate::face_lifelike::{EIGHTH_WAVE, LIFELIKE, ScanForm};
 use crate::face_sculpt::FaceSculpt;
+use crate::face_sides::natural_sides;
 use crate::face_space::{BrowShape, FaceParams, IrisColour, face_preset};
 use crate::lid_shape::EyeShape;
 use crate::people_bridge::{FACE_LOOKS, FaceLook, sculpt_face, shape_eyes};
@@ -1163,13 +1166,34 @@ pub const V3: [CastMember; 10] = [
     v3("Juno v3", REAL[4]),
 ];
 
+/// Ending of the names in [`NATURAL`].
+const NATURAL_NAME: &str = " natural";
+
+/// Four people again, a little nearer the average of real faces and no longer
+/// mirror images. The originals stay as they were made.
+pub const NATURAL: [CastMember; 4] = [
+    v3("Sky natural", V3[6]),
+    v3("Amara natural", V3[7]),
+    v3("Luca natural", REAL[5]),
+    v3("Ren natural", REAL[8]),
+];
+
+/// Which [`natural_sides`] each of [`NATURAL`] was born with.
+const NATURAL_SEEDS: [u64; NATURAL.len()] = [3, 5, 8, 12];
+
+/// Nearer the average, for everyone in [`NATURAL`]: shorter eyes, and for the
+/// women a jaw less narrow than in [`V3`].
+const NEARER_HER: &[(&str, f32)] = &[("eye_long", -0.6), ("eye_scale", -0.25), ("jaw_width", 0.55)];
+const NEARER_HIM: &[(&str, f32)] = &[("eye_long", -0.5), ("eye_scale", -0.2)];
+
 /// The named sets of ready people, ordered oldest → newest so the last entry
 /// is always the newest face set (`"lifelike"` today).
-pub static CAST_SETS: [(&str, &[CastMember]); 6] = [
+pub static CAST_SETS: [(&str, &[CastMember]); 7] = [
     ("cavepeople", &CAVEPEOPLE),
     ("first real", &FIRST_REAL),
     ("real", &REAL),
     ("v3", &V3),
+    ("natural", &NATURAL),
     ("eighth wave", &EIGHTH_WAVE),
     ("lifelike", &LIFELIKE),
 ];
@@ -1277,12 +1301,12 @@ impl CastMember {
                     *a -= m;
                 }
                 mix.add_face(&apart, &ready.sculpt, heritage);
-                if REDONE.contains(&self.name) || self.name.ends_with(V3_NAME) {
+                if REDONE.contains(&self.name) || self.is_v3() {
                     for &(name, v) in if self.man { MAN } else { WOMAN } {
                         mix.add(name, v);
                     }
                 }
-                if self.name.ends_with(V3_NAME) {
+                if self.is_v3() {
                     for &(name, v) in V3_NOSE {
                         mix.add(name, v);
                     }
@@ -1291,6 +1315,26 @@ impl CastMember {
                 mix
             }
         }
+    }
+
+    /// One of [`V3`], or made from her.
+    fn is_v3(&self) -> bool {
+        self.name.ends_with(V3_NAME) || (!self.man && self.name.ends_with(NATURAL_NAME))
+    }
+
+    /// What sets the two sides of this face apart, on top of [`Self::face`];
+    /// neutral outside [`NATURAL`]. [`cast_person`] has it already, and
+    /// [`Self::params`] has the part for the brow hair.
+    #[must_use]
+    pub fn sides(&self) -> FaceControls {
+        let mut out = FaceControls::default();
+        if let Some(k) = NATURAL.iter().position(|c| c.name == self.name) {
+            for &(name, v) in if self.man { NEARER_HIM } else { NEARER_HER } {
+                out.set(name, v);
+            }
+            out.add_from(&natural_sides(NATURAL_SEEDS[k], 1.0), 1.0);
+        }
+        out
     }
 
     fn finish(&self, mix: &mut FormMix) {
@@ -1303,7 +1347,7 @@ impl CastMember {
     /// Their own face when they do nothing in particular.
     #[must_use]
     pub fn resting_face(&self) -> RestingFace {
-        let name = self.name.strip_suffix(V3_NAME).unwrap_or(self.name);
+        let name = [V3_NAME, NATURAL_NAME].iter().find_map(|end| self.name.strip_suffix(end)).unwrap_or(self.name);
         RestingFace::of(name.bytes().fold(17, |h: u64, b| h.wrapping_mul(31).wrapping_add(b.into())))
     }
 
@@ -1313,7 +1357,8 @@ impl CastMember {
     #[must_use]
     pub fn params(&self) -> FaceParams {
         let face = self.face();
-        FaceParams {
+        let sides = self.sides();
+        let mut params = FaceParams {
             head: face.head,
             sculpt: face.sculpt,
             melanin: self.skin_tone,
@@ -1335,8 +1380,11 @@ impl CastMember {
             dark_roots: self.groom.dark_roots,
             lid_rest: self.groom.lids,
             age_years: self.groom.age,
+            uneven: if sides.is_neutral() { 0.0 } else { 1.0 },
             ..face_preset(self.base)
-        }
+        };
+        sides.apply_params(&mut params);
+        params
     }
 }
 
@@ -1369,6 +1417,7 @@ pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
     if c.groom.eyes != EyeShape::Round {
         shape_eyes(&mut p, c.groom.eyes);
     }
+    c.sides().apply(&mut p).map_err(|e| PersonError::Pose(e.to_string()))?;
     p.set_resting_face(c.resting_face());
     p.outfit.top = c.top;
     p.outfit.hair_color = c.hair_colour;
@@ -1420,6 +1469,24 @@ mod tests {
             assert!(!c.man && !old.man, "{}", c.name);
             assert_eq!((old.base, old.shape), (c.base, c.shape));
             assert_ne!(old.face().sculpt, c.face().sculpt, "{}", c.name);
+        }
+    }
+
+    #[test]
+    fn natural_people_are_the_same_people_with_two_different_sides() {
+        use crate::face_sides::SideDifference;
+        for (c, from) in NATURAL.iter().zip(["Sky v3", "Amara v3", "Luca", "Ren"]) {
+            let old = cast_member(from).unwrap();
+            assert_eq!(c.face(), old.face(), "{from}");
+            assert_eq!(c.resting_face(), old.resting_face(), "{from}");
+            assert!(old.sides().is_neutral() && old.params().uneven == 0.0);
+            assert_eq!(old.params().brow_shape_right, None);
+            let (a, b) = (c.params(), old.params());
+            assert_ne!(a.brow_shape, a.brow_shape_right, "{from}");
+            assert_eq!((a.head, a.eye_shade, a.seed), (b.head, b.eye_shade, b.seed));
+            let mm = |c| SideDifference::of_person(&cast_person(c).unwrap()).whole;
+            let (now, before) = (mm(c), mm(old));
+            assert!(before < 0.3 && now > 0.5 && now < 1.7, "{from}: {before} -> {now} mm");
         }
     }
 
