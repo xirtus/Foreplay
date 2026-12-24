@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Streets, blocks and lots inside a district, and what stands on them.
+//! The city on the street plan of `foreplay_isla::streets`: roadways, pavements, squares, and
+//! what stands on the blocks.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 
-use bevy_math::{DVec2, DVec3, Vec2, Vec3, Vec3Swizzles};
+use bevy_math::{DVec2, DVec3, IVec2, Vec3, Vec3Swizzles};
 use foreplay_isla::town::{Draft, Site, Street, Use};
-use foreplay_isla::{DISTRICTS, District, Isla, Quarter};
+use foreplay_isla::streets::{Block, Manner, Plot, Use as Ground, streets};
+use foreplay_isla::{DISTRICTS, District, Isla, LANDMARKS, Landmark, Quarter};
 use foreplay_homestead::dress::{DressOptions, dress};
 use foreplay_homestead::plan::{self, HouseBrief, HouseForm};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
@@ -19,25 +22,19 @@ use crate::city::{self, mat};
 use crate::house::{self, House, Scene, Shared};
 use crate::kit::{Job, Kind, Kit, Loose, Skin, foot, make};
 use crate::land::{LAND, unit};
-use crate::lots::{self, Set};
+use crate::lots;
 use crate::render::Res;
 
-/// Side of the squares a district's ground is laid in.
+/// Side of the squares the city's ground is laid in.
 const CELL: f64 = 6.0;
 
 /// Most triangles of a house that stands in many copies.
 const LIGHT: usize = 85_000;
 
-/// How the streets of a district lie.
-struct Streets {
-    /// Turn of the grid against the map.
-    turn: f64,
-    /// Length and depth of a block between its property lines.
-    block: DVec2,
-    /// Half width of the roadway, and width of the sidewalk.
-    road: f64,
-    walk: f64,
-    /// Material of the roadway; sidewalks are concrete, or missing at width 0.
+/// What a district's streets and lots are like; where they lie is in `foreplay_isla::streets`.
+#[derive(Clone, Copy)]
+struct Look {
+    /// Material of the roadway.
     paving: u32,
     /// Plants and dirt of the ground between the houses, as the land's material takes them.
     ground: [f64; 2],
@@ -45,327 +42,405 @@ struct Streets {
     gap: [f64; 2],
     /// Property line to house front.
     setback: f64,
-    /// Houses on the short sides of a block too.
-    round: bool,
     /// Farthest a house stands out of line, radians.
     crooked: f64,
     /// Metres between street trees; 0 for none.
     trees: f64,
-    /// Blocks farther than this from the middle line get the houses of the outskirts, with
-    /// gardens; 0 for a district of one kind.
-    core: f64,
 }
 
-/// A building with a place of its own in the district's frame, on open ground `clear` metres wide
-/// round it.
-struct Plot {
-    id: &'static str,
-    at: DVec2,
-    /// Which way its front looks: quarter turns from the frame's v axis.
-    turns: f64,
-    clear: f64,
-    /// Detail kept, metres.
-    finest: f32,
-    paved: bool,
-}
-
-/// The district's own axes: u along the streets, v across them.
-struct Frame {
-    middle: DVec2,
-    turn: f64,
-}
-
-impl Frame {
-    fn world(&self, p: DVec2) -> DVec2 {
-        let (s, c) = self.turn.sin_cos();
-        self.middle + DVec2::new(c, -s) * p.x + DVec2::new(s, c) * p.y
-    }
-}
-
-/// Metres inside the built-up part of a district. Its edge is ragged where the town gives way to
-/// the land; only Midtown fills its outline.
-pub fn built(d: &District, p: Vec2) -> f32 {
-    let wave = |x: f32, z: f32| (x + 1.7 * (z * 0.6).sin()).sin() * (z + 1.3 * (x * 0.7).cos()).cos();
-    let rim = match d.quarter {
-        Quarter::NewYork | Quarter::Farms => 0.0,
-        _ => 26.0 * (1.0 + wave(p.x / 41.0, p.y / 47.0)) + 11.0 * (1.0 + wave(p.y / 19.0, p.x / 23.0)),
-    };
-    d.depth(p) - rim
+/// The houses of a kind of district, ready to be put up.
+struct Set {
+    look: Look,
+    inner: Vec<Kit>,
+    corners: Vec<Kit>,
+    /// For a district with shops in its main street only: the houses in the other streets.
+    outer: Vec<Kit>,
+    foot: u32,
 }
 
 fn high(isla: &Isla, p: DVec2) -> f64 {
     f64::from(isla.height(p.x as f32, p.y as f32))
 }
 
+fn left(d: DVec2) -> DVec2 {
+    DVec2::new(-d.y, d.x)
+}
+
+/// A line walked by its length.
+struct Walk<'a> {
+    line: &'a [DVec2],
+    long: f64,
+}
+
+impl<'a> Walk<'a> {
+    fn new(line: &'a [DVec2]) -> Self {
+        Self { line, long: line.windows(2).map(|w| w[0].distance(w[1])).sum() }
+    }
+    fn at(&self, mut t: f64) -> DVec2 {
+        for w in self.line.windows(2) {
+            let l = w[0].distance(w[1]);
+            if t <= l {
+                return w[0].lerp(w[1], t / l.max(1e-9));
+            }
+            t -= l;
+        }
+        self.line[self.line.len() - 1]
+    }
+}
+
+/// Points at most `step` metres apart, corners included.
+fn fine(line: &[DVec2], step: f64) -> Vec<DVec2> {
+    let mut out = vec![line[0]];
+    for w in line.windows(2) {
+        let n = (w[0].distance(w[1]) / step).ceil().max(1.0) as u32;
+        out.extend((1..=n).map(|i| w[0].lerp(w[1], f64::from(i) / f64::from(n))));
+    }
+    out
+}
+
+/// Which way to go from every point to stay beside the line, a little longer at corners.
+fn beside(line: &[DVec2], closed: bool) -> Vec<DVec2> {
+    let n = line.len();
+    (0..n)
+        .map(|i| {
+            let before = if i > 0 { Some(line[i] - line[i - 1]) } else if closed { Some(line[0] - line[n - 2]) } else { None };
+            let after = if i + 1 < n { Some(line[i + 1] - line[i]) } else if closed { Some(line[1] - line[0]) } else { None };
+            let (a, b) = (left(before.or(after).unwrap_or(DVec2::X).normalize_or(DVec2::X)), left(after.or(before).unwrap_or(DVec2::X).normalize_or(DVec2::X)));
+            let m = (a + b).normalize_or(a);
+            m / m.dot(a).max(0.55)
+        })
+        .collect()
+}
+
+fn holds(poly: &[DVec2], p: DVec2) -> bool {
+    let n = poly.len();
+    (0..n).filter(|&i| { let (a, b) = (poly[i], poly[(i + 1) % n]); (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y) }).count() % 2 == 1
+}
+
+/// A house's ground: middle, unit vector along the front, half sizes.
+type Rect = (DVec2, DVec2, DVec2);
+
+fn corners(r: &Rect, less: f64) -> [DVec2; 4] {
+    let h = r.2 - less;
+    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| r.0 + r.1 * (h.x * x) + left(r.1) * (h.y * y))
+}
+
+fn overlap(a: &Rect, b: &Rect) -> bool {
+    if a.0.distance(b.0) > a.2.length() + b.2.length() {
+        return false;
+    }
+    let (p, q) = (corners(a, 0.2), corners(b, 0.2));
+    [a.1, left(a.1), b.1, left(b.1)].iter().all(|axis| {
+        let span = |c: &[DVec2; 4]| c.iter().map(|v| v.dot(*axis)).fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+        let ((a0, a1), (b0, b1)) = (span(&p), span(&q));
+        a0 < b1 && b0 < a1
+    })
+}
+
 struct Place<'a> {
     isla: &'a Isla,
-    d: &'a District,
-    f: Frame,
-    st: Streets,
-    /// Half length and depth of the area in the frame.
-    half: DVec2,
-    /// Boxes in the frame that streets and houses leave free.
-    taken: Vec<(DVec2, DVec2)>,
-    /// Level ground filled up under the large buildings: box, height and width of the bank.
-    terraces: Vec<(DVec2, DVec2, f64, f64)>,
+    /// Level ground filled up under the large buildings: plot, height and width of the bank.
+    terraces: Vec<(Plot, f64, f64)>,
     /// Where every street and building is noted.
     book: &'a RefCell<Draft>,
 }
 
 impl Place<'_> {
-    /// Metres inside the outline, and free of the island's own roads.
-    fn free(&self, p: DVec2, edge: f64) -> bool {
-        let w = self.f.world(p).as_vec2();
-        let g = self.isla.map.height_field().world_to_grid(w).round().as_uvec2();
-        f64::from(built(self.d, w)) > edge && self.isla.map.land.footprint.get_f32(g.x, g.y) < 0.03
-    }
-    fn open(&self, p: DVec2) -> bool {
-        self.taken.iter().all(|(lo, hi)| p.cmplt(*lo).any() || p.cmpgt(*hi).any())
+    /// Free of the island's own roads.
+    fn free(&self, p: DVec2) -> bool {
+        let g = self.isla.map.height_field().world_to_grid(p.as_vec2()).round().as_uvec2();
+        self.isla.map.land.footprint.get_f32(g.x, g.y) < 0.03
     }
     fn floor(&self, p: DVec2) -> f64 {
-        let h = high(self.isla, self.f.world(p));
-        self.terraces.iter().fold(h, |h, &(lo, hi, level, bank)| {
-            let out = (lo - p).max(p - hi).max(DVec2::ZERO).length() / bank;
+        self.terraces.iter().fold(high(self.isla, p), |h, (plot, level, bank)| {
+            let out = plot.out(p).max(0.0) / bank;
             if out >= 1.0 { h } else { h.max(h + (level - h) * (1.0 - out * out * (3.0 - 2.0 * out))) }
         })
     }
-    /// Upwards from the floor, in the world.
+    /// Upwards from the floor.
     fn up(&self, p: DVec2) -> DVec3 {
-        let (e, h) = (1.5, self.floor(p));
-        let (u, v) = (self.floor(p + DVec2::X * e) - h, self.floor(p + DVec2::Y * e) - h);
-        let (s, c) = self.f.turn.sin_cos();
-        DVec3::new(-(c * u + s * v), e, s * u - c * v).normalize()
+        let e = 1.5;
+        let h = self.floor(p);
+        DVec3::new(h - self.floor(p + DVec2::X * e), e, h - self.floor(p + DVec2::Y * e)).normalize()
     }
 
     /// The ground under everything, a little below the streets.
-    fn sheet(&self, s: &mut Scene, plots: &[(DVec2, DVec2, bool)]) {
-        let n = (self.half / CELL).ceil().as_ivec2();
-        for tj in 0..=(2 * n.y / 32) {
-            for ti in 0..=(2 * n.x / 32) {
-                let mut land = Mesher::default();
-                let mut court = Mesher::default();
-                for j in 0..32 {
-                    for i in 0..32 {
-                        let at = |a: i32, b: i32| DVec2::new(f64::from(ti * 32 + i + a - n.x), f64::from(tj * 32 + j + b - n.y)) * CELL;
-                        let mid = at(0, 0) + CELL * 0.5;
-                        if f64::from(built(self.d, self.f.world(mid).as_vec2())) < 7.0 {
-                            continue;
-                        }
-                        let paved = plots.iter().any(|(lo, hi, paved)| *paved && mid.cmpgt(*lo).all() && mid.cmplt(*hi).all());
-                        let m = if paved { &mut court } else { &mut land };
-                        let ids = [(0, 0), (0, 1), (1, 1), (1, 0)].map(|(a, b)| {
-                            let p = self.f.world(at(a, b));
-                            m.v(DVec3::new(p.x, self.floor(at(a, b)) - 0.10, p.y), self.up(at(a, b)), DVec2::from(self.st.ground), 0.0)
-                        });
-                        m.quad(ids);
-                    }
+    fn sheet(&self, s: &mut Scene, looks: &dyn Fn(usize) -> [f64; 2]) {
+        let plan = streets();
+        let cell = |p: DVec2| (p / CELL).floor().as_ivec2();
+        let mut own: HashMap<IVec2, [f64; 2]> = HashMap::new();
+        for b in plan.blocks.iter().filter(|b| b.what != Ground::Own) {
+            let mark = if b.what == Ground::Park { [0.95, 0.0] } else { looks(b.district) };
+            let (lo, hi) = (b.kerb.iter().fold(DVec2::MAX, |a, &p| a.min(p)), b.kerb.iter().fold(DVec2::MIN, |a, &p| a.max(p)));
+            let (lo, hi) = (cell(lo), cell(hi));
+            for c in (lo.y..=hi.y).flat_map(|y| (lo.x..=hi.x).map(move |x| IVec2::new(x, y))) {
+                if holds(&b.kerb, (c.as_dvec2() + 0.5) * CELL) {
+                    own.insert(c, mark);
                 }
-                s.once(&land.done(), LAND, DVec3::ZERO, 0.0);
-                s.once(&court.done(), mat::SIDEWALK, DVec3::ZERO, 0.0);
             }
         }
-    }
-
-    /// One street: roadway with a crown, kerbs and sidewalks, broken where others cross.
-    fn street(&self, s: &mut Scene, name: &str, along_u: bool, mid: f64, crossings: &[f64]) -> Vec<(DVec2, DVec2)> {
-        let (road, walk) = (self.st.road, self.st.walk);
-        let reach = if along_u { self.half.x } else { self.half.y };
-        let step = 3.0;
-        let n = (2.0 * reach / step) as i32;
-        let low = if along_u { 0.0 } else { 0.012 };
-        let place = |t: f64, a: f64| if along_u { DVec2::new(t, mid + a) } else { DVec2::new(mid + a, t) };
-        let mut ends = Vec::new();
-        let mut lines: Vec<(Vec<(f64, f64)>, u32, bool)> = vec![(vec![(-road, 0.02), (-road * 0.5, 0.09), (0.0, 0.12), (road * 0.5, 0.09), (road, 0.02)], self.st.paving, false)];
-        if walk > 0.0 {
-            lines.push((vec![(road, 0.0), (road + 0.02, 0.15), (road + walk, 0.19), (road + walk + 0.02, -0.4)], mat::SIDEWALK, true));
-            lines.push((vec![(-road - walk - 0.02, -0.4), (-road - walk, 0.19), (-road - 0.02, 0.15), (-road, 0.0)], mat::SIDEWALK, true));
-        }
-        for (rows, material, breaks) in lines {
-            // a lane of trodden earth is part of the land
-            let mark = |a: f64, t: f64| if material == LAND { DVec2::new(0.0, 0.95 - 0.35 * (a / road).powi(2)) } else { DVec2::new(a, t) };
-            let mut m = Mesher::default();
-            let mut last: Option<Vec<u32>> = None;
-            let mut run = 0;
-            for i in 0..=n {
-                let t = f64::from(i) * step - reach;
-                let p = place(t, 0.0);
-                let crossed = breaks && crossings.iter().any(|c| (t - c).abs() < road + 1.0);
-                if !self.free(p, 9.0) || !self.open(p) || crossed {
-                    last = None;
+        let far = (4096.0 / CELL / 32.0) as i32;
+        for (tj, ti) in (-far..far).flat_map(|j| (-far..far).map(move |i| (j, i))) {
+            let mut land = Mesher::default();
+            for (j, i) in (0..32).flat_map(|j| (0..32).map(move |i| (j, i))) {
+                let c = IVec2::new(ti * 32 + i, tj * 32 + j);
+                if plan.depth(((c.as_dvec2() + 0.5) * CELL).as_vec2()) < 7.0 {
                     continue;
                 }
-                let ids: Vec<u32> = rows
-                    .iter()
-                    .map(|&(a, up)| {
-                        let q = self.f.world(place(t, a));
-                        m.v(DVec3::new(q.x, self.floor(place(t, a)) + up - low, q.y), self.up(place(t, a)), mark(a, t), if material == LAND { 0.0 } else { 0.4 })
-                    })
-                    .collect();
-                if let Some(l) = &last {
-                    for k in 1..ids.len() {
-                        // seen from above in both directions of the frame
-                        m.quad(if along_u { [l[k - 1], l[k], ids[k], ids[k - 1]] } else { [l[k], l[k - 1], ids[k - 1], ids[k]] });
-                    }
-                }
-                last = Some(ids);
-                run += 1;
-                if run % 60 == 0 {
-                    s.once(&std::mem::take(&mut m).done(), material, DVec3::ZERO, 0.0);
-                    last = None;
-                    // start the next run on the same line
-                    let ids: Vec<u32> = rows
-                        .iter()
-                        .map(|&(a, up)| {
-                            let q = self.f.world(place(t, a));
-                            m.v(DVec3::new(q.x, self.floor(place(t, a)) + up - low, q.y), self.up(place(t, a)), mark(a, t), if material == LAND { 0.0 } else { 0.4 })
-                        })
-                        .collect();
-                    last.replace(ids);
-                }
+                let mark = own.get(&c).copied().unwrap_or([0.05, 0.8]);
+                let corners = [(0, 0), (0, 1), (1, 1), (1, 0)].map(|(a, b)| {
+                    let p = (c + IVec2::new(a, b)).as_dvec2() * CELL;
+                    land.v(DVec3::new(p.x, self.floor(p) - 0.10, p.y), self.up(p), DVec2::from(mark), 0.0)
+                });
+                land.quad(corners);
             }
-            s.once(&m.done(), material, DVec3::ZERO, 0.0);
+            s.once(&land.done(), LAND, DVec3::ZERO, 0.0);
         }
-        // where it leaves the town, and which way it points there
-        let ts: Vec<f64> = (0..=n).map(|i| f64::from(i) * step - reach).filter(|&t| self.free(place(t, 0.0), 9.0) && self.open(place(t, 0.0))).collect();
-        for run in ts.chunk_by(|a, b| b - a < step * 1.5).filter(|r| r.len() > 3) {
-            let line = lots::narrow(&run.iter().map(|&t| self.f.world(place(t, 0.0))).collect::<Vec<_>>());
-            self.book.borrow_mut().streets.push(Street { name: name.to_owned(), line, width: (road * 2.0) as f32, limit_kmh: lots::limit(self.d), walk: true });
-        }
-        if let (Some(&a), Some(&b)) = (ts.first(), ts.last()) {
-            for (t, out) in [(a, -1.0), (b, 1.0)] {
-                let p = self.f.world(place(t, 0.0));
-                ends.push((p, self.f.world(place(t + out, 0.0)) - p));
-            }
-        }
-        ends
     }
 
-    /// Puts a kit with the middle of its front at `front`, looking along `yaw` in the frame.
-    fn house(&self, s: &mut Scene, k: &Kit, front: DVec2, yaw: f64, foot: u32, model: String, what: Use) -> bool {
+    /// One band along a line; `rows` are metres to the side and up, `mark` gives uv and aux.
+    fn band(&self, s: &mut Scene, line: &[DVec2], closed: bool, rows: &[(f64, f64)], material: u32, mark: &dyn Fn(f64, f64) -> (DVec2, f64)) {
+        let side = beside(line, closed);
+        let mut m = Mesher::default();
+        let mut last: Vec<u32> = Vec::new();
+        let mut t = 0.0;
+        for i in 0..line.len() {
+            t += if i > 0 { line[i].distance(line[i - 1]) } else { 0.0 };
+            let ids: Vec<u32> = rows
+                .iter()
+                .map(|&(a, up)| {
+                    let q = line[i] + side[i] * a;
+                    let (uv, aux) = mark(a, t);
+                    m.v(DVec3::new(q.x, self.floor(q) + up, q.y), self.up(q), uv, aux)
+                })
+                .collect();
+            for k in 1..ids.len() {
+                if !last.is_empty() {
+                    m.quad([last[k - 1], last[k], ids[k], ids[k - 1]]);
+                }
+            }
+            last = ids;
+        }
+        s.once(&m.done(), material, DVec3::ZERO, 0.0);
+    }
+
+    /// Roadways with a crown, and the open places where they meet.
+    fn roadways(&self, s: &mut Scene, looks: &dyn Fn(usize) -> u32, here: &dyn Fn(usize) -> bool) {
+        let earth = |half: f64| move |a: f64, _: f64| (DVec2::new(0.0, 0.95 - 0.35 * (a / half).powi(2)), 0.0);
+        for (k, w) in streets().ways.iter().enumerate().filter(|(_, w)| w.name.is_some() || here(w.district)) {
+            let paving = if w.name.is_some() { mat::ASPHALT } else { looks(w.district) };
+            // crossing streets never lie in one plane
+            let up = 0.003 * (k % 5) as f64 + if w.name.is_some() { 0.02 } else { 0.0 };
+            let rows = [(-w.half, 0.02 + up), (-w.half * 0.5, 0.09 + up), (0.0, 0.12 + up), (w.half * 0.5, 0.09 + up), (w.half, 0.02 + up)];
+            for part in fine(&w.line, 4.0).chunks(60).scan(None, |last: &mut Option<DVec2>, c| {
+                // each part starts where the last one ended
+                let part: Vec<DVec2> = last.iter().copied().chain(c.iter().copied()).collect();
+                *last = c.last().copied();
+                Some(part)
+            }) {
+                if part.len() < 2 {
+                    continue;
+                }
+                if paving == LAND {
+                    self.band(s, &part, false, &rows, LAND, &earth(w.half));
+                } else {
+                    self.band(s, &part, false, &rows, paving, &|a, t| (DVec2::new(a, t), w.half / 20.0));
+                }
+            }
+        }
+        let mut tarred = Mesher::default();
+        let mut trodden = Mesher::default();
+        for &(p, half) in &streets().junctions {
+            let Some(d) = DISTRICTS.iter().position(|d| d.contains(p.as_vec2())).filter(|&d| here(d)) else { continue };
+            let lane = looks(d) == LAND && half < 4.0;
+            let m = if lane { &mut trodden } else { &mut tarred };
+            let uv = if lane { DVec2::new(0.0, 0.9) } else { p };
+            let mid = m.v(DVec3::new(p.x, self.floor(p) + 0.105, p.y), self.up(p), uv, 0.0);
+            let rim: Vec<u32> = (0..12)
+                .map(|i| {
+                    let a = f64::from(i) / 12.0 * std::f64::consts::TAU;
+                    let q = p + DVec2::new(a.cos(), a.sin()) * (half * 1.2 + 1.0);
+                    m.v(DVec3::new(q.x, self.floor(q) + 0.02, q.y), self.up(q), uv, 0.0)
+                })
+                .collect();
+            for i in 0..12 {
+                m.tri([mid, rim[i], rim[(i + 1) % 12]]);
+            }
+        }
+        s.once(&tarred.done(), mat::ASPHALT, DVec3::ZERO, 0.0);
+        s.once(&trodden.done(), LAND, DVec3::ZERO, 0.0);
+    }
+
+    /// Kerbs and pavements round the blocks, and small squares paved all over.
+    fn pavements(&self, s: &mut Scene, here: &dyn Fn(usize) -> bool) {
+        for b in streets().blocks.iter().filter(|b| b.what != Ground::Own && here(b.district) && b.kerb.len() > 2) {
+            let mut ring = b.kerb.clone();
+            ring.push(ring[0]);
+            let ring = fine(&ring, 5.0);
+            if b.walk > 0.0 {
+                let rows = [(0.0, -0.03), (0.02, 0.15), (b.walk, 0.19), (b.walk + 0.02, -0.4)];
+                self.band(s, &ring, true, &rows, mat::SIDEWALK, &|a, t| (DVec2::new(a, t), 0.4));
+            }
+            let middle = b.kerb.iter().sum::<DVec2>() / b.kerb.len() as f64;
+            let wide = b.kerb.iter().map(|p| p.distance(middle)).fold(0.0, f64::max);
+            if b.what == Ground::Park && b.lot.len() > 2 && wide < 45.0 && b.walk > 0.0 && holds(&b.lot, middle) {
+                self.court(s, &b.lot, middle);
+            }
+        }
+    }
+
+    /// Stone flags over a whole place.
+    fn court(&self, s: &mut Scene, rim: &[DVec2], middle: DVec2) {
+        let mut ring = rim.to_vec();
+        ring.push(ring[0]);
+        let ring = fine(&ring, 6.0);
+        let steps = (ring.iter().map(|p| p.distance(middle)).fold(0.0, f64::max) / 6.0).ceil().max(1.0) as u32;
+        let mut m = Mesher::default();
+        let mut last: Vec<u32> = Vec::new();
+        for k in 0..=steps {
+            let t = f64::from(k) / f64::from(steps);
+            let ids: Vec<u32> = ring
+                .iter()
+                .map(|&p| {
+                    let q = middle.lerp(p, t);
+                    m.v(DVec3::new(q.x, self.floor(q) + 0.18, q.y), self.up(q), q, 0.4)
+                })
+                .collect();
+            for i in 1..ids.len() {
+                if !last.is_empty() {
+                    m.quad([last[i - 1], last[i], ids[i], ids[i - 1]]);
+                }
+            }
+            last = ids;
+        }
+        s.once(&m.done(), mat::SIDEWALK, DVec3::ZERO, 0.0);
+    }
+
+    /// Puts a kit with the middle of its front at `front`, looking along `yaw`.
+    #[allow(clippy::too_many_arguments)]
+    fn house(&self, s: &mut Scene, k: &Kit, front: DVec2, yaw: f64, foot: u32, district: usize, model: String, what: Use) {
         let (sn, cs) = yaw.sin_cos();
         let (ahead, right) = (DVec2::new(sn, cs), DVec2::new(cs, -sn));
-        let corner = |a: f64, b: f64| front + right * (a * k.width * 0.5) - ahead * (b * k.depth);
-        let c = [corner(-1.0, 0.0), corner(1.0, 0.0), corner(-1.0, 1.0), corner(1.0, 1.0), corner(0.0, 0.5)];
-        if !c.iter().all(|&p| self.free(p, 11.0) && self.open(p)) {
-            return false;
-        }
-        let y = c.map(|p| self.floor(p));
+        let middle = front - ahead * k.depth * 0.5;
+        let y = [(0.0, 0.0), (-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map(|(a, b)| self.floor(middle + right * (a * k.width) + ahead * (b * k.depth)));
         let (lo, hi) = (y.iter().copied().fold(f64::MAX, f64::min), y.iter().copied().fold(f64::MIN, f64::max));
-        let level = hi - 0.12;
-        let w = self.f.world(front);
-        k.put(s, DVec3::new(w.x, level, w.y), self.f.turn + yaw);
-        self.book.borrow_mut().sites.push(Site {
-            district: DISTRICTS.iter().position(|d| d.name == self.d.name).unwrap_or_default() as u8,
-            what,
-            model,
-            at: self.f.world(corner(0.0, 0.5)).as_vec2(),
-            size: DVec2::new(k.width, k.depth).as_vec2(),
-            yaw: Some((self.f.turn + yaw) as f32),
-            floors: k.floors,
-        });
+        let level = hi + 0.06;
+        k.put(s, DVec3::new(front.x, level, front.y), yaw);
+        self.book.borrow_mut().sites.push(Site { district: district as u8, what, model, at: middle.as_vec2(), size: DVec2::new(k.width, k.depth).as_vec2(), yaw: Some(yaw as f32), floors: k.floors });
         if level - lo > 0.05 {
-            let m = self.f.world(corner(0.0, 0.5));
-            s.put(foot, DVec3::new(m.x, lo - 0.6, m.y), self.f.turn + yaw, DVec3::new(k.width - 0.1, level - lo + 0.62, k.depth - 0.1), 0.0);
+            s.put(foot, DVec3::new(middle.x, lo - 0.6, middle.y), yaw, DVec3::new(k.width - 0.1, level - lo + 0.62, k.depth - 0.1), 0.0);
         }
-        true
     }
 
-    /// Rows of houses round every block. Returns how many.
-    fn rows(&self, s: &mut Scene, inner: &[Kit], corners: &[Kit], outer: &[Kit], foot: u32, seed: u32, trees: &mut Vec<(f64, f64, f64)>) -> (usize, Vec<(DVec2, DVec2)>) {
-        let st = &self.st;
-        let pitch = st.block + 2.0 * (st.road + st.walk);
-        let n = (self.half / pitch).ceil().as_ivec2();
-        let mut us: Vec<f64> = (-n.x..=n.x + 1).map(|i| (f64::from(i) - 0.5) * pitch.x).collect();
-        let mut vs: Vec<f64> = (-n.y..=n.y + 1).map(|i| (f64::from(i) - 0.5) * pitch.y).collect();
-        // no two blocks quite the same
-        for (k, x) in us.iter_mut().enumerate() {
-            *x += (f64::from(unit(seed * 31 + k as u32)) - 0.5) * st.block.x * 0.22;
+    /// Rows of houses along the sides of one block, whatever its shape. Returns how many.
+    fn row(&self, s: &mut Scene, b: &Block, set: &Set, dice: &mut dyn FnMut() -> f64, trees: &mut Vec<(f64, f64, f64)>) -> usize {
+        let d = &DISTRICTS[b.district];
+        let n = b.lot.len();
+        // sides of the block: lines without a sharp corner
+        let dir = |i: usize| (b.lot[(i + 1) % n] - b.lot[i % n]).normalize_or(DVec2::X);
+        let Some(first) = (0..n).find(|&i| dir((i + n - 1) % n).dot(dir(i)) < 0.86) else { return 0 };
+        let mut sides: Vec<Vec<DVec2>> = Vec::new();
+        for k in 0..n {
+            let i = (first + k) % n;
+            if k == 0 || dir((i + n - 1) % n).dot(dir(i)) < 0.86 {
+                sides.push(vec![b.lot[i]]);
+            }
+            if let Some(l) = sides.last_mut() {
+                l.push(b.lot[(i + 1) % n]);
+            }
         }
-        for (k, x) in vs.iter_mut().enumerate() {
-            *x += (f64::from(unit(seed * 57 + k as u32)) - 0.5) * st.block.y * 0.10;
-        }
-        let mut ends = Vec::new();
-        for (k, &v) in vs.iter().enumerate() {
-            ends.extend(self.street(s, &lots::street_name(self.d.quarter, true, k), true, v, &us));
-        }
-        for (k, &u) in us.iter().enumerate() {
-            ends.extend(self.street(s, &lots::street_name(self.d.quarter, false, k), false, u, &vs));
-        }
-        let side = st.road + st.walk;
-        let mut count = 0;
-        let mut dice = seed.wrapping_mul(7919);
-        let mut roll = move || {
-            dice = dice.wrapping_add(1);
-            f64::from(unit(dice))
-        };
-        for v in vs.windows(2) {
-            for u in us.windows(2) {
-                let (u0, u1, v0, v1) = (u[0] + side, u[1] - side, v[0] + side, v[1] - side);
-                let far = !outer.is_empty() && ((v0 + v1) * 0.5).abs() > st.core;
-                let (kits, setback, gap) = if far { (outer, 7.5, [3.5, 7.0]) } else { (inner, st.setback, st.gap) };
-                if st.trees > 0.0 {
-                    let k = ((u1 - u0) / st.trees) as i32;
-                    for i in 0..k {
-                        for v in [v0 - 0.8, v1 + 0.8] {
-                            let p = DVec2::new(u0 + (f64::from(i) + 0.3 + 0.4 * roll()) * st.trees, v);
-                            if self.free(p, 12.0) && self.open(p) && roll() < 0.85 {
-                                let w = self.f.world(p);
-                                trees.push((w.x, w.y, 0.55 + 0.35 * roll()));
-                            }
+        sides.sort_by(|p, q| Walk::new(q).long.total_cmp(&Walk::new(p).long));
+        let mut stands: Vec<Rect> = Vec::new();
+        for side in &sides {
+            let way = Walk::new(side);
+            // shops only where the main street passes
+            let middle = way.at(way.long * 0.5);
+            let main = streets().ways.iter().filter(|w| w.name.is_some()).any(|w| w.line.windows(2).any(|l| {
+                let t = ((middle - l[0]).dot(l[1] - l[0]) / (l[1] - l[0]).length_squared()).clamp(0.0, 1.0);
+                l[0].lerp(l[1], t).distance(middle) < w.half + 9.0
+            }));
+            let far = !set.outer.is_empty() && !main;
+            let look = set.look;
+            let (kits, setback, gap) = if far { (&set.outer, 7.5, [3.5, 7.0]) } else { (&set.inner, look.setback, look.gap) };
+            let slim = kits.iter().map(|k| k.width).fold(f64::MAX, f64::min);
+            let (mut t, mut last) = (0.0, usize::MAX);
+            while way.long - t > slim {
+                let at_corner = t == 0.0 && !set.corners.is_empty();
+                let of = if at_corner { &set.corners } else { kits };
+                let mut i = (dice() * of.len() as f64) as usize % of.len();
+                if i == last && !at_corner {
+                    i = (i + 1) % of.len();
+                }
+                // the last lot takes whatever still fits
+                let room = way.long - t;
+                if of[i].width > room {
+                    match (0..kits.len()).filter(|&k| kits[k].width <= room).max_by(|&a, &b| kits[a].width.total_cmp(&kits[b].width)) {
+                        Some(k) if !at_corner => i = k,
+                        _ => break,
+                    }
+                }
+                let k = &of[i];
+                let (a, c) = (way.at(t), way.at(t + k.width));
+                let along = (c - a).normalize_or(DVec2::X);
+                let out = -left(along);
+                let yaw = out.x.atan2(out.y) + (dice() - 0.5) * 2.0 * look.crooked;
+                let ahead = DVec2::new(yaw.sin(), yaw.cos());
+                let back = if at_corner { 0.0 } else { setback * (0.85 + 0.3 * dice()) };
+                let front = (a + c) * 0.5 - out * back;
+                let own: Rect = (front - ahead * k.depth * 0.5, DVec2::new(ahead.y, -ahead.x), DVec2::new(k.width, k.depth) * 0.5);
+                let good = corners(&own, 0.45).iter().all(|&p| holds(&b.lot, p) && self.free(p)) && !stands.iter().any(|o| overlap(o, &own));
+                if !good {
+                    t += 1.7;
+                    continue;
+                }
+                let kind = if at_corner { lots::Set::Corner } else if far { lots::Set::Outskirts } else { lots::Set::Row };
+                let model = format!("{:?} {:?} {i}", d.quarter, kind).to_lowercase();
+                self.house(s, k, front, yaw, set.foot, b.district, model, lots::house_use(d.quarter, kind, i, k.floors, front));
+                stands.push(own);
+                if setback > 5.0 {
+                    for _ in 0..2 {
+                        let p = front - out * (k.depth + 4.0 + 7.0 * dice()) + along * (dice() - 0.5) * k.width;
+                        if holds(&b.lot, p) && self.free(p) && dice() < 0.8 {
+                            trees.push((p.x, p.y, 0.45 + 0.5 * dice()));
                         }
                     }
                 }
-                let quarter = std::f64::consts::FRAC_PI_2;
-                // each side: start corner, direction, length, facing
-                let mut sides = vec![(DVec2::new(u1, v0), DVec2::NEG_X, u1 - u0, 2.0 * quarter), (DVec2::new(u0, v1), DVec2::X, u1 - u0, 0.0)];
-                if st.round {
-                    let deep = kits.iter().map(|k| k.depth).fold(0.0, f64::max) + 0.3;
-                    sides.push((DVec2::new(u1, v1 - deep), DVec2::NEG_Y, v1 - v0 - 2.0 * deep, quarter));
-                    sides.push((DVec2::new(u0, v0 + deep), DVec2::Y, v1 - v0 - 2.0 * deep, -quarter));
-                }
-                for (start, dir, long, facing) in sides {
-                    let out = DVec2::new(facing.sin(), facing.cos());
-                    let mut t = 0.0;
-                    let mut last = usize::MAX;
-                    loop {
-                        let at_corner = t == 0.0 && !corners.is_empty();
-                        let set = if at_corner { corners } else { kits };
-                        let mut i = (roll() * set.len() as f64) as usize % set.len();
-                        if i == last && !at_corner {
-                            i = (i + 1) % set.len();
-                        }
-                        // the last lot takes whatever still fits
-                        let left = long - t;
-                        if set[i].width > left {
-                            match (0..kits.len()).filter(|&k| kits[k].width <= left).max_by(|&a, &b| kits[a].width.total_cmp(&kits[b].width)) {
-                                Some(k) if !at_corner => i = k,
-                                _ => break,
-                            }
-                        }
-                        let k = &set[i];
-                        let back = if at_corner { 0.0 } else { setback * (0.85 + 0.3 * roll()) };
-                        let front = start + dir * (t + k.width * 0.5) - out * back;
-                        let yaw = facing + (roll() - 0.5) * 2.0 * st.crooked;
-                        let of = if at_corner && set.len() == corners.len() && std::ptr::eq(k, &corners[i]) { Set::Corner } else if far { Set::Outskirts } else { Set::Row };
-                        let model = format!("{:?} {:?} {i}", self.d.quarter, of).to_lowercase();
-                        let stands = self.house(s, k, front, yaw, foot, model, lots::house_use(self.d.quarter, of, i, k.floors, self.f.world(front)));
-                        count += usize::from(stands);
-                        if stands && setback > 5.0 {
-                            for _ in 0..2 {
-                                let p = front - out * (k.depth + 4.0 + 7.0 * roll()) + dir * (roll() - 0.5) * k.width;
-                                if self.free(p, 12.0) && self.open(p) && roll() < 0.8 {
-                                    let w = self.f.world(p);
-                                    trees.push((w.x, w.y, 0.45 + 0.5 * roll()));
-                                }
-                            }
-                        }
-                        t += k.width + gap[0] + (gap[1] - gap[0]) * roll();
-                        last = i;
-                    }
+                t += k.width + gap[0] + (gap[1] - gap[0]) * dice();
+                last = i;
+            }
+        }
+        // no tree in a living room
+        trees.retain(|&(x, z, _)| !stands.iter().any(|r| { let q = DVec2::new(x, z) - r.0; q.dot(r.1).abs() < r.2.x + 2.0 && q.dot(left(r.1)).abs() < r.2.y + 1.0 }));
+        stands.len()
+    }
+
+    /// Trees along the kerbs, and in the parks.
+    fn green(&self, b: &Block, every: f64, dice: &mut dyn FnMut() -> f64, trees: &mut Vec<(f64, f64, f64)>) {
+        if every > 0.0 && b.walk > 2.5 {
+            let mut ring = b.kerb.clone();
+            ring.push(ring[0]);
+            let way = Walk::new(&ring);
+            for i in 0..(way.long / every) as u32 {
+                let t = (f64::from(i) + 0.3 + 0.4 * dice()) * every;
+                let (p, q) = (way.at(t), way.at((t + 0.5).min(way.long)));
+                let p = p + left((q - p).normalize_or(DVec2::X)) * 1.0;
+                if self.free(p) && dice() < 0.85 {
+                    trees.push((p.x, p.y, 0.55 + 0.35 * dice()));
                 }
             }
         }
-        (count, ends)
+        if b.what == Ground::Park && b.lot.len() > 2 {
+            let (lo, hi) = (b.lot.iter().fold(DVec2::MAX, |a, &p| a.min(p)), b.lot.iter().fold(DVec2::MIN, |a, &p| a.max(p)));
+            let n = ((hi - lo) / 9.0).ceil().as_ivec2();
+            for (j, i) in (0..n.y).flat_map(|j| (0..n.x).map(move |i| (j, i))) {
+                let p = lo + (DVec2::new(f64::from(i), f64::from(j)) + DVec2::new(dice(), dice())) * 9.0;
+                // clearings between the groups of trees
+                let open = (p.x / 23.0).sin() * (p.y / 19.0 + 1.0).cos() > 0.25;
+                if holds(&b.lot, p) && !open && dice() < 0.75 {
+                    trees.push((p.x, p.y, 0.55 + 0.6 * dice()));
+                }
+            }
+        }
     }
 }
 
@@ -570,33 +645,16 @@ fn bent(mut m: BuildingModel, name: &str, year: i32) -> BuildingModel {
     m
 }
 
-fn plot(id: &'static str, u: f64, v: f64, turns: f64, clear: f64, finest: f32) -> Plot {
-    Plot { id, at: DVec2::new(u, v), turns, clear, finest, paved: true }
-}
+type SkinOf = fn(Stuff, f32) -> Skin;
 
-/// Fills one district. Returns how many houses it got.
-pub fn fill(s: &mut Scene, isla: &Isla, book: &RefCell<Draft>, d: &District, trees: &mut Vec<(f64, f64, f64)>, joined: &mut Vec<DVec2>) -> Res<usize> {
-    let pi = std::f64::consts::PI;
+/// Makes the houses of one kind of district.
+fn set(s: &mut Scene, quarter: Quarter) -> Res<Set> {
     let before = s.protos.len();
-    let base = Streets {
-        turn: 0.0,
-        block: DVec2::new(110.0, 58.0),
-        road: 5.0,
-        walk: 3.2,
-        paving: mat::ASPHALT,
-        ground: [0.55, 0.12],
-        gap: [0.0, 0.0],
-        setback: 0.0,
-        round: false,
-        crooked: 0.0,
-        trees: 0.0,
-        core: 0.0,
-    };
-    type SkinOf = fn(Stuff, f32) -> Skin;
+    let base = Look { paving: mat::ASPHALT, ground: [0.55, 0.12], gap: [0.0, 0.0], setback: 0.0, crooked: 0.0, trees: 0.0 };
     let mut corners: Vec<Job> = Vec::new();
     let mut kits: Vec<Job> = Vec::new();
     let mut outer: Vec<Job> = Vec::new();
-    let (st, plots, skin): (Streets, Vec<Plot>, SkinOf) = match d.quarter {
+    let look = match quarter {
         Quarter::SanFrancisco => {
             for (k, style) in [RowStyle::QueenAnne, RowStyle::Italianate, RowStyle::Stick, RowStyle::QueenAnneTower].into_iter().cycle().take(14).enumerate() {
                 let spec = RowHouseSpec { mirror: k % 3 == 1, storeys: if k % 5 == 3 { 3 } else { 2 }, garage: k % 4 == 1, setback: 2.6, ..RowHouseSpec::new(style, 100 + 37 * k as u64) };
@@ -612,13 +670,7 @@ pub fn fill(s: &mut Scene, isla: &Isla, book: &RefCell<Draft>, d: &District, tre
                     Ok(Loose::of_model(&m, 0.02, LIGHT, &|stuff, tint| ladies(stuff, tint % 8.0 + 8.0 * [9, 4, 13, 6][k] as f32)))
                 }));
             }
-            let plots = vec![
-                plot("sf_city_hall", 60.0, 40.0, 0.0, 24.0, 0.05),
-                plot("transamerica_pyramid", 190.0, -230.0, 0.0, 9.0, 0.03),
-                Plot { paved: false, ..plot("painted_ladies", -150.0, -150.0, 0.0, 26.0, 0.015) },
-                Plot { paved: false, ..plot("palace_of_fine_arts", -90.0, 265.0, 2.0, 12.0, 0.06) },
-            ];
-            (Streets { turn: 0.07, block: DVec2::new(118.0, 52.0), road: 5.6, walk: 3.6, gap: [0.05, 0.35], trees: 17.0, ..base }, plots, ladies)
+            Look { gap: [0.05, 0.35], trees: 17.0, ..base }
         }
         Quarter::OldEurope => {
             for k in 0..11u32 {
@@ -654,16 +706,7 @@ pub fn fill(s: &mut Scene, isla: &Isla, book: &RefCell<Draft>, d: &District, tre
                     Ok(Loose::of_scene(&o, 0.0, x, 0.03, 2 * LIGHT, &|material, a| london(material, a, k)).floors(4))
                 }));
             }
-            let plots = vec![
-                Plot { paved: false, ..plot("eiffel_tower", -330.0, 190.0, 0.0, 22.0, 0.05) },
-                plot("notre_dame", 60.0, 60.0, 0.0, 16.0, 0.09),
-                plot("arc_de_triomphe", -280.0, -110.0, 1.0, 34.0, 0.03),
-                plot("reichstag", 330.0, -80.0, 1.0, 20.0, 0.06),
-                plot("brandenburg_gate", 235.0, 235.0, 0.0, 18.0, 0.03),
-                plot("elizabeth_tower", -60.0, -235.0, 0.0, 14.0, 0.03),
-                plot("st_pauls", 170.0, -260.0, 0.0, 16.0, 0.07),
-            ];
-            (Streets { turn: 0.07, block: DVec2::new(86.0, 58.0), road: 5.5, walk: 4.2, ground: [0.1, 0.35], round: true, trees: 11.0, ..base }, plots, europe)
+            Look { ground: [0.1, 0.35], trees: 11.0, ..base }
         }
         Quarter::Medina | Quarter::Mosques => {
             for k in 0..9u64 {
@@ -674,12 +717,7 @@ pub fn fill(s: &mut Scene, isla: &Isla, book: &RefCell<Draft>, d: &District, tre
                     (_, own) => own,
                 }))));
             }
-            let lanes = Streets { turn: 0.09, block: DVec2::new(64.0, 36.5), road: 2.3, walk: 0.0, paving: LAND, ground: [0.0, 0.8], gap: [-0.3, 1.0], crooked: 0.05, ..base };
-            if d.quarter == Quarter::Medina {
-                (lanes, vec![plot("koutoubia", 20.0, 10.0, 0.0, 20.0, 0.03), plot("tighremt", -150.0, -120.0, 0.0, 9.0, 0.02), plot("caravan_camp", 150.0, 150.0, 0.0, 6.0, 0.02)], south)
-            } else {
-                (lanes, vec![plot("suleymaniye", -120.0, 0.0, 0.0, 16.0, 0.06), plot("shah_mosque", 130.0, 0.0, 0.0, 14.0, 0.06)], south)
-            }
+            Look { paving: LAND, ground: [0.0, 0.8], gap: [-0.3, 1.0], crooked: 0.05, ..base }
         }
         Quarter::MainStreet => {
             for k in 0..8 {
@@ -691,86 +729,156 @@ pub fn fill(s: &mut Scene, isla: &Isla, book: &RefCell<Draft>, d: &District, tre
                 let brief = HouseBrief { seed: 101 + 7 * k as u64, mirror: k % 2 == 1, garage: 0, ..HouseBrief::new(form) };
                 outer.push(Box::new(move || Ok(homestead(&brief))));
             }
-            (Streets { turn: 0.06, core: 62.0, block: DVec2::new(92.0, 52.0), road: 6.5, walk: 3.6, ground: [0.6, 0.12], gap: [0.05, 0.3], trees: 14.0, ..base }, vec![plot("federal_hall", 0.0, 0.0, 0.0, 14.0, 0.02), plot("ferris_wheel_1893", 180.0, 110.0, 0.0, 12.0, 0.03)], europe)
+            Look { ground: [0.6, 0.12], gap: [0.05, 0.3], trees: 14.0, ..base }
         }
         Quarter::Suburb | Quarter::BeachTown | Quarter::Farms => {
-            let forms: &[HouseForm] = match d.quarter {
+            let forms: &[HouseForm] = match quarter {
                 Quarter::Suburb => &[HouseForm::Colonial, HouseForm::Ranch, HouseForm::Victorian],
                 Quarter::BeachTown => &[HouseForm::Ranch, HouseForm::Colonial],
                 _ => &[HouseForm::Victorian],
             };
-            let kinds = if d.quarter == Quarter::Farms { 4 } else { 10 };
+            let kinds = if quarter == Quarter::Farms { 4 } else { 10 };
             for k in 0..kinds {
                 let brief = HouseBrief { seed: 3 + 7 * k as u64, mirror: k % 2 == 1, ..HouseBrief::new(forms[k % forms.len()]) };
                 kits.push(Box::new(move || Ok(homestead(&brief))));
             }
-            match d.quarter {
-                Quarter::Suburb => (Streets { turn: -0.05, block: DVec2::new(150.0, 66.0), road: 4.6, walk: 2.0, ground: [0.75, 0.0], gap: [5.0, 9.0], setback: 9.0, crooked: 0.05, trees: 15.0, ..base }, vec![], europe),
-                Quarter::BeachTown => (Streets { turn: 0.02, block: DVec2::new(120.0, 58.0), road: 4.2, walk: 2.0, ground: [0.3, 0.3], gap: [4.0, 9.0], setback: 6.0, crooked: 0.06, ..base }, vec![Plot { paved: false, ..plot("sutro_baths", -70.0, 170.0, 3.0, 8.0, 0.06) }], europe),
-                _ => (Streets { turn: 0.0, block: DVec2::new(300.0, 230.0), road: 2.6, walk: 0.0, paving: LAND, ground: [0.6, 0.1], gap: [150.0, 220.0], setback: 26.0, crooked: 0.4, ..base }, vec![Plot { paved: false, ..plot("log_cabin", -200.0, 120.0, 0.3, 9.0, 0.01) }], europe),
+            match quarter {
+                Quarter::Suburb => Look { ground: [0.75, 0.0], gap: [5.0, 9.0], setback: 9.0, crooked: 0.05, trees: 15.0, ..base },
+                Quarter::BeachTown => Look { ground: [0.3, 0.3], gap: [4.0, 9.0], setback: 6.0, crooked: 0.06, ..base },
+                _ => Look { paving: LAND, ground: [0.6, 0.1], gap: [90.0, 150.0], setback: 26.0, crooked: 0.4, ..base },
             }
         }
-        Quarter::NewYork => return Ok(0),
+        Quarter::NewYork => base,
     };
-
-    let (lo, hi) = d.bounds();
-    let f = Frame { middle: d.middle().as_dvec2(), turn: st.turn };
-    let mut p = Place { isla, d, f, st, half: ((hi - lo) * 0.5 + Vec2::splat(70.0)).as_dvec2(), taken: Vec::new(), terraces: Vec::new(), book };
-    let foot = match d.quarter {
+    let foot = match quarter {
         Quarter::Medina | Quarter::Mosques => foot(s, [0.50, 0.33, 0.22], Kind::Paint),
         Quarter::OldEurope => foot(s, [0.46, 0.42, 0.34], Kind::Paint),
         Quarter::MainStreet | Quarter::Suburb => foot(s, [0.25, 0.13, 0.095], Kind::Brick),
         _ => foot(s, [0.33, 0.31, 0.28], Kind::Paint),
     };
-    let mut courts = Vec::new();
-    let (kits, corners, outer) = (make(s, &kits)?, make(s, &corners)?, make(s, &outer)?);
-    let mut jobs: Vec<Job> = Vec::new();
-    for q in &plots {
-        let l = landmark(q.id).ok_or(q.id)?;
-        let own: SkinOf = match q.id {
-            "painted_ladies" => ladies,
-            "palace_of_fine_arts" => fair,
-            "sf_city_hall" | "transamerica_pyramid" => europe,
-            _ => skin,
-        };
-        let finest = q.finest;
-        jobs.push(Box::new(move || Ok(Loose::of_model(&l.build_far()?, finest, 400_000, &own))));
-    }
-    for (q, k) in plots.iter().zip(make(s, &jobs)?) {
-        let yaw = q.turns * pi * 0.5;
-        let across = if (q.turns.round() as i32) % 2 == 0 { DVec2::new(k.width, k.depth) } else { DVec2::new(k.depth, k.width) } * 0.5;
-        let front = q.at + DVec2::new(yaw.sin(), yaw.cos()) * k.depth * 0.5;
-        let level = (0..=8).flat_map(|j| (0..=8).map(move |i| DVec2::new(f64::from(i), f64::from(j)) / 4.0 - 1.0)).map(|c| p.floor(q.at + across * c)).fold(f64::MIN, f64::max);
-        p.terraces.push((q.at - across - 1.0, q.at + across + 1.0, level + 0.1, q.clear + 16.0));
-        let ok = p.house(s, &k, front, yaw, foot, q.id.to_owned(), lots::landmark_use(q.id));
-        println!("  {}: {:.0} by {:.0} m, {} triangles{}", q.id, k.width, k.depth, k.triangles, if ok { "" } else { ", NO ROOM" });
-        if ok {
-            let r = across + q.clear;
-            courts.push((q.at - r, q.at + r, q.paved));
-            p.taken.push((q.at - r, q.at + r));
-        } else {
-            p.terraces.pop();
-        }
-    }
-    p.sheet(s, &courts);
-    let (n, ends) = p.rows(s, &kits, &corners, &outer, foot, d.people, trees);
-    joined.extend(join(isla, book, s, &ends, 4, p.st.road.clamp(2.6, 4.6)));
+    let (inner, corners, outer) = (make(s, &kits)?, make(s, &corners)?, make(s, &outer)?);
     let weight = s.protos[before..].iter().flat_map(|p| &p.lods).map(|l| l.vertices.len()).sum::<usize>() as f64 * 1e-6;
-    let t: usize = kits.iter().map(|k| k.triangles).sum();
-    println!("{}: {n} houses of {} kinds, {} triangles a kind; {weight:.1} million points in all", d.name, kits.len() + corners.len() + outer.len(), t / kits.len().max(1));
-    Ok(n)
+    let t: usize = inner.iter().map(|k| k.triangles).sum();
+    println!("{quarter:?}: {} kinds of house, {} triangles a kind; {weight:.1} million points in all", inner.len() + corners.len() + outer.len(), t / inner.len().max(1));
+    Ok(Set { look, inner, corners, outer, foot })
 }
 
-/// Every district but Midtown. Gives the number of houses and the points that the roads between
-/// the districts and the island's own run over.
+/// Detail kept of a landmark, metres, and its colours.
+fn style(l: &Landmark) -> (f32, SkinOf) {
+    let finest = match l.id {
+        "log_cabin" => 0.01,
+        "painted_ladies" => 0.015,
+        "tighremt" | "caravan_camp" | "federal_hall" => 0.02,
+        "sf_city_hall" | "eiffel_tower" => 0.05,
+        "notre_dame" => 0.09,
+        "st_pauls" => 0.07,
+        "palace_of_fine_arts" | "reichstag" | "suleymaniye" | "shah_mosque" | "sutro_baths" => 0.06,
+        _ => 0.03,
+    };
+    let skin: SkinOf = match l.id {
+        "painted_ladies" => ladies,
+        "palace_of_fine_arts" => fair,
+        "koutoubia" | "tighremt" | "caravan_camp" | "suleymaniye" | "shah_mosque" => south,
+        _ => europe,
+    };
+    (finest, skin)
+}
+
+/// Builds the city on the street plan, all but Midtown's towers. Gives the number of houses and
+/// the points that the roads between the districts and the island's own run over.
 pub fn all(s: &mut Scene, isla: &Isla, book: &RefCell<Draft>, only: &dyn Fn(&District) -> bool) -> Res<(usize, Vec<DVec2>)> {
+    let plan = streets();
+    let here = |d: usize| only(&DISTRICTS[d]);
+    let mut p = Place { isla, terraces: Vec::new(), book };
+
+    // the large buildings first: the ground is filled up under them
+    let plots: Vec<Plot> = plan.plots.iter().copied().filter(|q| here(q.district)).collect();
+    let mut jobs: Vec<Job> = Vec::new();
+    for q in &plots {
+        let l = &LANDMARKS[q.landmark];
+        let model = landmark(l.id).ok_or(l.id)?;
+        let (finest, own) = style(l);
+        jobs.push(Box::new(move || Ok(Loose::of_model(&model.build_far()?, finest, 400_000, &own))));
+    }
+    let built = make(s, &jobs)?;
+    for (q, k) in plots.iter().zip(&built) {
+        let l = &LANDMARKS[q.landmark];
+        println!("  {}: {:.0} by {:.0} m on a plot of {:.0} by {:.0}, {} triangles", l.id, k.width, k.depth, q.half.x * 2.0, q.half.y * 2.0, k.triangles);
+        let level = (0..=8).flat_map(|j| (0..=8).map(move |i| DVec2::new(f64::from(i), f64::from(j)) / 4.0 - 1.0)).map(|c| p.floor(q.world(DVec2::new(k.width, k.depth) * 0.5 * c))).fold(f64::MIN, f64::max);
+        p.terraces.push((Plot { half: DVec2::new(k.width, k.depth) * 0.5 + 1.0, ..*q }, level + 0.1, l.clear + 16.0));
+    }
+    let stone = foot(s, [0.42, 0.39, 0.33], Kind::Paint);
+    for (q, k) in plots.iter().zip(&built) {
+        let l = &LANDMARKS[q.landmark];
+        let front = q.world(DVec2::new(0.0, k.depth * 0.5));
+        p.house(s, k, front, q.yaw, stone, q.district, l.id.to_owned(), lots::landmark_use(l.id));
+        if l.paved {
+            let h = q.half - Manner::of(&DISTRICTS[q.district]).walk;
+            p.court(s, &[(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| q.world(h * DVec2::new(x, y))), q.at);
+        }
+    }
+
+    // one set of houses for all districts of a kind
+    let mut sets: HashMap<Quarter, Set> = HashMap::new();
+    for (_, d) in DISTRICTS.iter().enumerate().filter(|(k, _)| here(*k)) {
+        if !sets.contains_key(&d.quarter) {
+            sets.insert(d.quarter, set(s, d.quarter)?);
+        }
+    }
+    let look = |d: usize| sets.get(&DISTRICTS[d].quarter).map(|s| s.look);
+    p.sheet(s, &|d| look(d).map_or([0.5, 0.2], |l| l.ground));
+    p.roadways(s, &|d| look(d).map_or(mat::ASPHALT, |l| l.paving), &here);
+    p.pavements(s, &here);
+
+    let mut seed = 7919u32;
+    let mut dice = move || {
+        seed = seed.wrapping_add(1);
+        f64::from(unit(seed))
+    };
     let mut trees = Vec::new();
+    let mut count = vec![0; DISTRICTS.len()];
+    for b in plan.blocks.iter().filter(|b| here(b.district)) {
+        let Some(set) = sets.get(&DISTRICTS[b.district].quarter) else { continue };
+        let mut own = Vec::new();
+        p.green(b, set.look.trees, &mut dice, &mut own);
+        if b.what == Ground::Houses && b.lot.len() > 2 {
+            count[b.district] += p.row(s, b, set, &mut dice, &mut own);
+        }
+        trees.extend(own);
+    }
+    for (d, n) in count.iter().enumerate().filter(|(_, n)| **n > 0) {
+        println!("  {}: {n} houses", DISTRICTS[d].name);
+    }
+
+    // names, and the ways out to the island's own roads
+    let mut names: HashMap<(usize, bool, usize), usize> = HashMap::new();
+    let mut ends: Vec<Vec<(DVec2, DVec2)>> = vec![Vec::new(); DISTRICTS.len()];
+    for w in plan.ways.iter().filter(|w| w.name.is_some() || here(w.district)) {
+        let d = &DISTRICTS[w.district];
+        let name = w.name.map_or_else(
+            || {
+                let next = names.keys().filter(|k| (k.0, k.1) == (w.district, w.along)).count();
+                lots::street_name(d.quarter, w.along, *names.entry((w.district, w.along, w.number)).or_insert(next))
+            },
+            str::to_owned,
+        );
+        book.borrow_mut().streets.push(Street { name, line: lots::narrow(&w.line), width: (w.half * 2.0) as f32, limit_kmh: if w.name.is_some() { 60 } else { lots::limit(d) }, walk: true });
+        let n = w.line.len();
+        if w.name.is_some() {
+            for (a, b) in [(w.line[0], w.line[1]), (w.line[n - 1], w.line[n - 2])] {
+                if plan.depth(a.as_vec2()) < 30.0 {
+                    ends[0].push((a, (a - b).normalize_or(DVec2::X)));
+                }
+            }
+        } else if matches!(d.quarter, Quarter::Farms | Quarter::BeachTown) {
+            ends[w.district].extend(w.line.iter().map(|&p| (p, DVec2::ZERO)));
+        }
+    }
     let mut joined = Vec::new();
-    let mut n = 0;
-    for d in DISTRICTS.iter().filter(|d| only(d)) {
-        n += fill(s, isla, book, d, &mut trees, &mut joined)?;
+    for (d, e) in ends.iter().enumerate() {
+        joined.extend(join(isla, book, s, e, if d == 0 { 12 } else { 3 }, if d == 0 { 5.0 } else { 3.2 }));
     }
     city::trees(s, &trees)?;
     println!("{} street trees", trees.len());
-    Ok((n, joined))
+    Ok((count.iter().sum(), joined))
 }

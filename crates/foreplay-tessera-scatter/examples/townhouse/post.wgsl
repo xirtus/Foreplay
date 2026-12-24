@@ -124,7 +124,9 @@ fn fs_final(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         }
         c = mix(c, air_colour(ray / dist), 1.0 - exp(-max(dist - 6.0, 0.0) * post.air.x));
     }
-    let dusty = haze(uv, distance(world_at(uv, d), post.eye.xyz));
+    var dusty = haze(uv, distance(world_at(uv, d), post.eye.xyz));
+    // smoke comes with what it hides, dust with what it leaves
+    if (post.air.z > 0.5) { dusty.a = 1.0 - dusty.a; }
     c = c * dusty.a + dusty.rgb;
     let e = uv - 0.5;
     c *= (1.0 - 0.45 * dot(e, e)) * post.size.w;

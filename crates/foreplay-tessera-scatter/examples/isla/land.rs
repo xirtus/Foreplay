@@ -330,10 +330,8 @@ pub fn forest(s: &mut Scene, isla: &Isla, clear: &[DVec2]) -> usize {
             if (-1..=1).any(|j| (-1..=1).any(|i| clear.contains(&(cell(p) + IVec2::new(i, j))))) {
                 continue;
             }
-            if let Some(d) = isla.district(p)
-                && crate::town::built(d, p) > 2.0
-                && !(d.quarter == Quarter::Farms && unit(k * 7) < 0.06)
-            {
+            let field = isla.district(p).is_some_and(|d| d.quarter == Quarter::Farms);
+            if foreplay_isla::streets::streets().depth(p) > -2.0 || field && unit(k * 7) > 0.06 {
                 continue;
             }
             let g = f.world_to_grid(p).as_uvec2();

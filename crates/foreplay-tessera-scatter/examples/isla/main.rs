@@ -39,7 +39,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bevy_math::{DVec2, DVec3, Vec2, Vec3Swizzles as _};
+use foreplay_flame::gas::Nature;
+use foreplay_gameplay::vehicle::VehicleInput;
 use foreplay_isla::town::{Draft, Site, Street, Use};
+use foreplay_isla::streets::streets;
 use foreplay_isla::{DISTRICTS, Isla, IslaSpec, Quarter, smooth};
 use foreplay_polyamour::building_model::BuildingModel;
 use foreplay_polyamour::skyline_chrysler::{ChryslerSpec, chrysler};
@@ -49,7 +52,7 @@ use house::Scene;
 use render::{Options, Quality, Renderer, Res, Sun, View, look};
 
 /// Midtown: avenues north and south, streets across, the towers of New York.
-fn midtown(s: &mut Scene, isla: &Isla, book: &RefCell<Draft>, eyes: &[DVec2]) -> Res<Vec<DVec2>> {
+fn midtown(s: &mut Scene, book: &RefCell<Draft>, eyes: &[DVec2]) -> Res<()> {
     let av = |mid: f64, half: f64| city::Road { along_x: false, mid, half };
     let st = |mid: f64, half: f64| city::Road { along_x: true, mid, half };
     let g = city::Grid {
@@ -70,14 +73,12 @@ fn midtown(s: &mut Scene, isla: &Isla, book: &RefCell<Draft>, eyes: &[DVec2]) ->
     s.model(&towers, city::material);
     book.borrow_mut().sites.extend(list.iter().map(lots::tower));
     let [west, east, north, south] = g.area;
-    let mut ends = Vec::new();
     for (roads, along_x) in [(&g.streets, true), (&g.avenues, false)] {
         for (k, r) in roads.iter().enumerate() {
             let at = |t: f64| if along_x { DVec2::new(t, r.mid) } else { DVec2::new(r.mid, t) };
             let (a, b) = if along_x { (at(west), at(east)) } else { (at(north), at(south)) };
-            ends.push((b, (b - a).normalize()));
             let name = lots::street_name(Quarter::NewYork, along_x, k);
-            book.borrow_mut().streets.push(Street { name, line: lots::narrow(&[a, b]), width: (r.half * 2.0) as f32, limit_kmh: 50, walk: true });
+            book.borrow_mut().streets.push(Street { name, line: lots::narrow(&[a - (b - a).normalize() * 13.0, b + (b - a).normalize() * 13.0]), width: (r.half * 2.0) as f32, limit_kmh: 50, walk: true });
         }
     }
     for (m, at, _) in &marks {
@@ -89,7 +90,7 @@ fn midtown(s: &mut Scene, isla: &Isla, book: &RefCell<Draft>, eyes: &[DVec2]) ->
         let (lo, hi) = m.bounds().unwrap_or_default();
         book.borrow_mut().sites.push(Site { district: 0, what: Use::Office, model: id.to_owned(), at: (*at + (lo.xz() + hi.xz()) * 0.5).as_vec2(), size: (hi - lo).xz().as_vec2(), yaw: None, floors });
     }
-    Ok(town::join(isla, book, s, &ends, 6, 4.6))
+    Ok(())
 }
 
 /// A few moments of a morning in the busiest street of a district, the first of those in `ONLY`.
@@ -140,16 +141,16 @@ fn points(s: &Scene) -> usize {
 fn lay_out(isla: &Isla, book: &RefCell<Draft>, eyes: &[DVec2], only: Option<&str>) -> Res<Scene> {
     let t = Instant::now();
     let mut s = Scene::default();
-    let streets: Vec<_> = DISTRICTS.iter().filter(|d| d.quarter != Quarter::Farms).collect();
-    land::ground(&mut s, isla, &|p: Vec2| smooth(7.0, 20.0, streets.iter().map(|d| town::built(d, p)).fold(f32::MIN, f32::max)));
+    land::ground(&mut s, isla, &|p: Vec2| smooth(7.0, 20.0, streets().depth(p)));
     land::sea(&mut s, isla);
     land::roads(&mut s, isla);
     println!("{} million points in the land", points(&s));
     let here = |name: &str| only.is_none_or(|o| o.split(',').any(|x| x == name));
     lots::island_roads(&mut book.borrow_mut(), isla);
-    let mut joined = if here("Midtown") { midtown(&mut s, isla, book, eyes)? } else { Vec::new() };
-    let (houses, more) = town::all(&mut s, isla, book, &|d| here(d.name))?;
-    joined.extend(more);
+    if here("Midtown") {
+        midtown(&mut s, book, eyes)?;
+    }
+    let (houses, joined) = town::all(&mut s, isla, book, &|d| here(d.name))?;
     println!("{houses} houses; {:.1?}", t.elapsed());
     println!("{} trees; {:.1?}", land::forest(&mut s, isla, &joined), t.elapsed());
     Ok(s)
@@ -198,7 +199,7 @@ fn main() -> Res<()> {
     if opt.view == "lots" {
         lay_out(&isla, &book, &eyes, None)?;
         let mut t = book.into_inner().finish();
-        t.wilds = foreplay_isla::town::wilds(&isla, |p| DISTRICTS.iter().filter(|d| d.quarter != Quarter::Farms).map(|d| town::built(d, p)).fold(f32::MIN, f32::max));
+        t.wilds = foreplay_isla::town::wilds(&isla, |p| streets().depth(p));
         println!("{} buildings, {} junctions, {} roads, {} wild places", t.lots.len(), t.junctions.len(), t.roads.len(), t.wilds.len());
         // one building or road a line, so that a change shows as one
         let text = serde_json::to_string(&t)?.replace("},{", "},\n{");
@@ -210,12 +211,14 @@ fn main() -> Res<()> {
             let s = lay_out(&isla, &book, &eyes, only.as_deref())?;
             if let Err(e) = keep::save(&s, &kept, own) {
                 println!("could not keep the island at {}: {e}", kept.display());
+                // half a file is of no use and may have filled the disk
+                let _ = std::fs::remove_file(&kept);
             }
             s
         }
     };
     // what moves comes last, so that it can be replaced in one go
-    let action = if live || ["block", "giant"].contains(&&*opt.view) { action::Action::new(&mut s, &isla) } else { None };
+    let action = if live || ["block", "giant", "fire"].contains(&&*opt.view) { action::Action::new(&mut s, &isla) } else { None };
     let life = if live || opt.view == "life" { Some(life::Life::new(&mut s)?) } else { None };
     println!("{} pieces, {} shapes, {} million points; {:.1?}", s.instances.len(), s.protos.len(), points(&s), t.elapsed());
 
@@ -224,6 +227,10 @@ fn main() -> Res<()> {
     let quality = if opt.samples > 1 { still } else { Quality { sky_views: 8, sky_size: 1024, sun_size: 4096, ..still } };
     let mut r = Renderer::new(&s.protos, &s.instances, life.as_ref().map_or(&[], |l| &l.room), include_str!("../skyline/material.wgsl"), quality)?;
     r.day = 1.0;
+    if let Some(a) = &action {
+        // a house burns with thick, dark smoke
+        r.breathe(a.air(), Nature { soot: 7.0, ..Nature::sized(4.0) });
+    }
     let life = match life {
         Some(life) if live => {
             r.distance_haze(0.00009);
@@ -235,29 +242,36 @@ fn main() -> Res<()> {
         street(&mut r, &s, &isla, life, &opt, only.as_deref())?;
     }
     if let Some(mut a) = action {
-        // the car drives into the house, or the giant comes to it, seen from close by
-        let giant = opt.view == "giant";
+        // the car drives into the house, the giant comes to it or it burns, seen from close by
+        let (giant, fire) = (opt.view == "giant", opt.view == "fire");
         let mut shown = s.instances.clone();
         let (from, _) = a.seat();
         let house = a.house();
         let side = (house - from).with_y(0.0).normalize_or(bevy_math::Vec3::X);
         let across = side.cross(bevy_math::Vec3::Y);
-        let (eye, to) = if giant { (from + side * 1.0 - across * 1.0 + bevy_math::Vec3::Y * 2.2, house - across * 5.0 + bevy_math::Vec3::Y * 4.8) } else { (from + side * 6.0 + across * 9.0 + bevy_math::Vec3::Y * 2.6, from + side * 14.0 + bevy_math::Vec3::Y * 0.9) };
+        let (eye, to) = if fire {
+            (house - side * 17.0 + across * 13.0 + bevy_math::Vec3::Y * 2.4, house + bevy_math::Vec3::Y * 3.6)
+        } else if giant { (from + side * 1.0 - across * 1.0 + bevy_math::Vec3::Y * 2.2, house - across * 5.0 + bevy_math::Vec3::Y * 4.8) } else { (from + side * 6.0 + across * 9.0 + bevy_math::Vec3::Y * 2.6, from + side * 14.0 + bevy_math::Vec3::Y * 0.9) };
         let v = View { name: "block", cam: look(opt.size, eye.to_array(), to.to_array(), 58.0, 0.0, 0.25, 30_000.0), sun: (house.to_array(), if giant { 90.0 } else { 60.0 }), reach: 1500.0, exposure: 0.50 };
         let sun = Sun { dir: (across * 0.7 - side * 0.5 + bevy_math::Vec3::Y * 0.6).normalize().to_array(), color: [6.2, 5.15, 3.95], ..Default::default() };
         r.distance_haze(0.00013);
         if giant {
             a.call();
+        } else if fire {
+            a.torch(house - side * 20.0 + across * 4.0);
         } else {
             a.aim(22.0);
         }
-        for (k, t) in if giant { [3.3, 3.8, 5.5] } else { [0.0, 0.7, 2.0] }.into_iter().enumerate() {
+        let idle = VehicleInput { handbrake: fire, ..Default::default() };
+        for (k, t) in if fire { vec![12.0, 30.0] } else if giant { vec![3.3, 3.8, 5.5] } else { vec![0.0, 0.7, 2.0] }.into_iter().enumerate() {
             let clock = Instant::now();
             let steps = ((t - a.block.time) * 60.0).max(1.0);
             while a.block.time < t {
-                a.step(1.0 / 60.0, &Default::default(), &r, &mut shown)?;
+                // the smoke on a picture is at most four seconds old
+                a.calm = fire && a.block.time < t - 4.0;
+                a.step(1.0 / 60.0, &idle, &mut r, &mut shown)?;
             }
-            println!("{:.1} s: {} pieces broken off, car at {:.1} m/s, {:.0} ms a step", a.block.time, a.block.smashed, a.block.car.vel.length(), clock.elapsed().as_secs_f32() * 1000.0 / steps);
+            println!("{:.1} s: {} pieces broken off, car at {:.1} m/s, {:.0} ms a step (fire {:.0}, walls {:.0}, loose pieces {:.0})", a.block.time, a.block.smashed, a.block.car.vel.length(), clock.elapsed().as_secs_f32() * 1000.0 / steps, a.block.fire.ms, a.block.wreck.tally.structure_ms, a.block.wreck.tally.pieces_ms);
             let (img, _) = r.frame(&v, &sun, &[], &shown, |_| true)?;
             img.save(opt.out.join(format!("{}-{k}.png", opt.view)))?;
         }
