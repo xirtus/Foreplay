@@ -38,6 +38,14 @@ They are Fauna's great white, three to four metres long here; the jaw opens on t
 Its skin is `foreplay_fauna::skin`, tiny teeth that lie like the pile of a carpet: lighter with the lie, darker against it.
 Leopard sharks of their real size live over the sand of the cove and harm nobody.
 
+## Eyes
+
+Every eye is grown by `foreplay_eyes`: `Eye::picture` gives the iris and the white as layers of one texture array, `EYE_WGSL` looks through the
+cornea at the iris that lies behind it. `look::deep::EYES` lists the animals that have one; `Body::eyes` in Fauna says where it sits.
+The diver's own come from Persona; they look ahead, jump a little as eyes do, and turn to a shark that means harm.
+Close views: `a-otter@eye`, `@eyer`, `@eye+`, `m-eyes`.
+From above, otters and kelp mirror in the sea by a short march over the picture, and what lies below is no longer smeared at its edge.
+
 ## The cove
 
 In the south east, round (103, 38), cold water wells up (`Site::cold`): the water turns green, RockForge's granite takes the place of

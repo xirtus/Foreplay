@@ -2302,7 +2302,9 @@
       "EyeRecipe",
       "Eye::trace",
       "Eye::bake",
-      "shade_eye_grown"
+      "shade_eye_grown",
+      "Eye::picture",
+      "EYE_WGSL"
     ],
     "used_by": [],
     "controls": {},
@@ -2317,7 +2319,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "Examples: cargo run --release -p foreplay-eyes --example eye_macro -- OUT.png all; eye_bake OUT_PREFIX hazel 2048. FOREPLAY_PERSONA_EYES=classic|source restores the old eyes."
+    "notes": "For a game shader: Eye::picture grows iris and white as texture layers with their shape, EYE_WGSL draws the bent view through the cornea, glint and shaded white (see foreplay-swell look/deep.rs). Examples: cargo run --release -p foreplay-eyes --example eye_macro -- OUT.png all; eye_bake OUT_PREFIX hazel 2048. FOREPLAY_PERSONA_EYES=classic|source restores the old eyes."
   },
   {
     "id": "persona-people",

@@ -26,7 +26,7 @@
 //! * [`animal`]: the same eye for a horse, a deer, a bear, a wolf, a lynx, a
 //!   raccoon and a mouse: bigger corneas, brown whites, bar and slit pupils.
 //! * [`bake`]: textures for engines that draw the eyeball with plain PBR.
-//! * GPU (WGSL) port of [`optics`]: next round.
+//! * [`gpu`]: [`optics`] in WGSL, with the pictures it needs, for a game.
 //!
 //! Nothing here is copied from another product: shapes are from published
 //! ocular anatomy and the methods are standard optics.
@@ -36,6 +36,7 @@
 pub mod anatomy;
 pub mod animal;
 pub mod bake;
+pub mod gpu;
 pub mod iris;
 pub mod noise;
 pub mod optics;
@@ -46,6 +47,7 @@ pub mod socket;
 pub use animal::AnimalEye;
 pub use anatomy::{EyeAnatomy, EyeMesh, Shell};
 pub use bake::{EyeTextures, UvLayout};
+pub use gpu::{EYE_WGSL, EyePicture};
 pub use iris::{Cells, IrisMaps, IrisRecipe};
 pub use optics::{Eye, EyeHit, EyeLight, EyeSurface, OpenStudio, Surroundings};
 pub use pigment::{IrisPreset, Pigment, stroma_albedo};
