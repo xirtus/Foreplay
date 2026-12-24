@@ -8,17 +8,22 @@
 //! back from the snout, `y` up and `z` to its left.
 
 mod body;
+#[macro_use]
+mod photo;
 mod hide;
+pub mod kelp;
+pub mod open;
 pub mod parrotfish;
+pub mod reef;
 pub mod trout;
 pub mod tuna;
 
 pub use body::{Finlet, Near};
-pub use hide::{Coat, Hide, Spot, Texel, flecks, soft_noise};
+pub use hide::{Coat, Hide, Spot, Texel, flecks, past, soft_noise};
 
-use crate::garibaldi::Line;
+use crate::garibaldi::{Line, along};
 use crate::swim::Stroke;
-use bevy_math::{Vec2, Vec3};
+use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
 
 /// The jaws.
@@ -138,7 +143,7 @@ pub struct Inside {
     /// Bones of the spine that carry ribs, and those behind.
     pub trunk: u32,
     pub tail: u32,
-    /// Height of the spine.
+    /// Height of the spine; empty for where it lies in most.
     pub spine: &'static Line,
     /// Colour of the great muscle.
     pub flesh: Vec3,
@@ -190,8 +195,109 @@ pub struct Plan {
     pub stroke: Stroke,
 }
 
+impl Plan {
+    /// Height of its back at `x`, without fins.
+    #[must_use]
+    pub fn back_at(&self, x: f32) -> f32 {
+        along(self.back, x)
+    }
+
+    #[must_use]
+    pub fn belly_at(&self, x: f32) -> f32 {
+        along(self.belly, x)
+    }
+
+    /// Height of the spine at `x`.
+    #[must_use]
+    pub fn spine(&self, x: f32) -> f32 {
+        if !self.inside.spine.is_empty() {
+            return along(self.inside.spine, x);
+        }
+        let (top, low) = (along(self.back, x), along(self.belly, x));
+        // High in the trunk over the belly, in the middle of the tail.
+        let t = ((x - 0.25) / 0.65).clamp(0.0, 1.0);
+        low + (top - low) * (0.665 - 0.165 * t * t * (3.0 - 2.0 * t))
+    }
+
+    /// Where the spine begins.
+    #[must_use]
+    pub fn neck(&self) -> f32 {
+        let first = self.inside.spine.first();
+        first.map_or(self.cover[0][0] * 0.97, |p| p[0])
+    }
+}
+
+/// Of the spiny-finned fishes, the most of all.
+const PERCH: Inside = Inside {
+    trunk: 10,
+    tail: 15,
+    spine: &[],
+    flesh: vec3(0.60, 0.40, 0.34),
+    red: 0.020,
+    warm: false,
+    fingers: 6,
+    throat: 6,
+    loops: 1,
+    stomach: true,
+    gas: 0.24,
+};
+
+/// Rows with its breast fins about the reef and sculls with its tail in haste.
+const ROWER: Stroke = Stroke {
+    fast: 1.4,
+    slow: 0.20,
+    rate: 3.4,
+    sweep: 0.45,
+    lag: 0.65,
+    row: 1.0,
+    turn: 3.0,
+    rises: false,
+};
+
+/// Never rests.
+const RUNNER: Stroke = Stroke {
+    fast: 6.0,
+    slow: 0.9,
+    rate: 5.0,
+    sweep: 0.55,
+    lag: 0.65,
+    row: 0.0,
+    turn: 2.4,
+    rises: false,
+};
+
+/// A fin with soft rays, to begin from.
+const SOFT: Fin = Fin {
+    seat: Seat::Tail,
+    rim: &[],
+    rays: 14.0,
+    spines: 0.0,
+    cut: 0.0,
+    bow: 0.06,
+    wave: vec2(0.007, 4.0),
+    dye: |_, _, _| Film {
+        colour: Vec3::splat(0.4),
+        clear: 0.4,
+    },
+};
+
 /// All of them.
-pub static ALL: &[&Plan] = &[&trout::RAINBOW, &parrotfish::BLUEBARRED, &tuna::YELLOWFIN];
+pub static ALL: &[&Plan] = &[
+    &trout::RAINBOW,
+    &parrotfish::BLUEBARRED,
+    &tuna::YELLOWFIN,
+    &kelp::GARIBALDI,
+    &kelp::VERMILION,
+    &reef::KING,
+    &reef::BARBER,
+    &reef::IDOL,
+    &reef::SERGEANT,
+    &reef::BLUE_TANG,
+    &reef::YELLOW_TANG,
+    &open::ROOSTER,
+    &open::DORADO,
+    &open::SARDINE,
+];
 
 /// The kind of this name.
 #[must_use]

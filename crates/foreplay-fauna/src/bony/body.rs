@@ -353,7 +353,7 @@ impl Fin {
         };
         let bend = ahead * (self.bow * long * 4.0 * v * (1.0 - v));
         let sway = self.wave.x * v * v * (u * self.wave.y + 1.6 * v).sin();
-        let thick = 0.016 * long * ray * (1.0 - 0.8 * v) * (1.0 + 0.8 * spine);
+        let thick = 0.010 * long * ray * (1.0 - 0.8 * v) * (1.0 + 0.8 * spine);
         let joint = 0.0012 * long * ray * (v * 150.0).sin() * smooth(0.2, 0.5, v) * soft;
         let out = self.out(plan, side);
         (

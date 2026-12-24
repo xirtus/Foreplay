@@ -381,8 +381,8 @@ fn paint(s: &Spot) -> Coat {
     c.colour *= 1.0 + body * (0.26 * (s.own - 0.5) - 0.66 * hem);
     c.silver *= 1.0 - body * 0.55 * hem;
     // Some of the scales catch gold.
-    let gold = body * smooth(0.55, 0.75, up) * smooth(0.90, 0.96, s.own);
-    c.colour = c.colour.lerp(vec3(0.95, 0.72, 0.28), 0.6 * gold);
+    let gold = body * smooth(0.55, 0.75, up) * smooth(0.93, 0.99, s.own);
+    c.colour = c.colour.lerp(vec3(0.95, 0.72, 0.28), 0.45 * gold);
     c.silver = c.silver.max(0.8 * gold);
 
     // The head: olive brown above, brass and rose on the cheeks.
@@ -416,9 +416,9 @@ fn paint(s: &Spot) -> Coat {
         let rose = on(0.212, -0.024, 0.036, 0.040).max(0.70 * on(0.160, -0.024, 0.030, 0.034));
         h = h.over(
             Coat {
-                colour: vec3(0.60, 0.170, 0.190)
+                colour: vec3(0.56, 0.185, 0.180)
                     .lerp(vec3(0.62, 0.34, 0.15), 0.6 * smooth(0.0, 0.5, torn(60.0, 31.0)))
-                    .lerp(vec3(0.42, 0.18, 0.34), 0.45 * smooth(0.1, 0.5, torn(52.0, 47.0))),
+                    .lerp(vec3(0.42, 0.18, 0.34), 0.25 * smooth(0.1, 0.5, torn(52.0, 47.0))),
                 silver: 0.62,
                 play: 0.7,
                 rough: 0.25,

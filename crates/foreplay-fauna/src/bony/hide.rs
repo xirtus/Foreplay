@@ -1,10 +1,10 @@
 //! The skin of a bony fish: scales laid like tiles in rows that follow the
 //! line of the side, pigment, and the silver under it.
 
-use super::Plan;
+use super::{Plan, Seat};
 use crate::coat::smooth;
 use crate::garibaldi::{along, beside, hash, noise, trail};
-use bevy_math::{Vec2, Vec3, vec2};
+use bevy_math::{Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{PI, TAU};
 
 /// A place on the skin, as a rule of colour sees it.
@@ -75,6 +75,13 @@ impl Coat {
 #[must_use]
 pub fn soft_noise(p: Vec2) -> f32 {
     0.55 * noise(p) + 0.29 * noise(p * 2.13 + 7.3) + 0.16 * noise(p * 4.37 + 19.1)
+}
+
+/// How far behind a line drawn from above, or above one drawn from the front;
+/// on its other side below nought.
+#[must_use]
+pub fn past(line: &[[f32; 2]], p: Vec2) -> f32 {
+    -beside(line, p)
 }
 
 /// Scattered spots: how far off the nearest is, and a number of its own. One
@@ -223,6 +230,15 @@ impl Hide {
         let mut coat = (plan.paint)(&s);
         let p = s.p;
         let mut lift = coat.lift;
+        // At the root of the tail scales thin out over the skin of its fin.
+        let ends = smooth(0.955, 1.0, x + 0.012 * noise(vec2(x * 30.0, a * 34.0)));
+        if ends > 0.0
+            && let Some(f) = plan.fins.iter().find(|f| f.seat == Seat::Tail)
+        {
+            let film = (f.dye)(1.0 - a, 0.08, 0.5 + 0.5 * (a * f.rays * TAU).sin());
+            coat.colour = coat.colour.lerp(film.colour, 0.9 * ends);
+            coat.silver *= 1.0 - 0.8 * ends;
+        }
         let set = &plan.scales;
         let throat = plan.cover[plan.cover.len() - 1];
         // None on snout, lips and throat; the head's are small or sunk.
@@ -269,6 +285,16 @@ impl Hide {
             * (0.016 * noise(p * 1.6 / plan.eye.open)
                 + 0.0035 * noise(p * 7.0 / plan.eye.open)
                 + 0.0015 * noise(p * 23.0 / plan.eye.open));
+        // Silver on the head is a patchwork that gleams in many hues.
+        let foil = bare * smooth(0.25, 0.55, coat.silver);
+        if foil > 0.0 {
+            let u = p / plan.eye.open;
+            let [a, b, c] = [soft_noise(u * 0.9), soft_noise(u * 1.4 + 30.0), soft_noise(u * 6.0)];
+            coat.colour *= Vec3::ONE
+                + foil * (vec3(0.30, -0.02, -0.16) * a + vec3(-0.12, 0.10, 0.04) * b + 0.28 * c);
+            coat.silver *= 1.0 + foil * (0.45 * b + 0.35 * c);
+            lift += foil * plan.eye.open * 0.0035 * soft_noise(u * 3.0 + 9.0);
+        }
         // Shade in the slit under the gill cover, and before its ridge.
         let ends = self.covered(p);
         let slit = plan.crisp * ends * smooth(-0.0008, 0.0006, s.cover) * (-s.cover.max(0.0) / 0.0045).exp();

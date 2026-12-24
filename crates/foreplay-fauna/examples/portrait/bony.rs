@@ -10,7 +10,7 @@ use crate::macaw::tube;
 use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
 use crate::{bony_inside, corner, garibaldi, salmon, save, sheet, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
-use foreplay_fauna::bony::{Hide, Plan, Texel, soft_noise};
+use foreplay_fauna::bony::{Hide, Plan, Seat, Texel, soft_noise};
 use std::f32::consts::PI;
 
 const SKIN: u16 = 1000;
@@ -278,7 +278,7 @@ enum Home {
 fn home(plan: &Plan) -> Home {
     match plan.name {
         "trout" => Home::River,
-        "tuna" => Home::Blue,
+        "tuna" | "roosterfish" | "dorado" | "sardine" => Home::Blue,
         _ => Home::Reef,
     }
 }
@@ -357,8 +357,23 @@ pub fn picture(
     let e = plan.eye.at;
     let low = plan.belly[8][1];
     let mid = |x: f32, y: f32| vec3(x - 0.45, y, 0.0);
+    // Room for the whole of it, with its fins.
+    let (mut lo, mut hi) = (vec2(0.0, 0.0), vec2(1.0, 0.0));
+    for i in 0..=20 {
+        let x = i as f32 / 20.0;
+        lo.y = lo.y.min(plan.belly_at(x));
+        hi.y = hi.y.max(plan.back_at(x));
+    }
+    for f in plan.fins.iter().filter(|f| !matches!(f.seat, Seat::Breast { .. })) {
+        for p in f.rim {
+            lo = lo.min(Vec2::from(*p));
+            hi = hi.max(Vec2::from(*p));
+        }
+    }
+    let whole = (0.275 * (hi.x - lo.x)).max(0.62 * (hi.y - lo.y) * 0.75);
+    let heart = 0.5 * (lo + hi);
     let (from, to, wide) = match view {
-        "side" | "muscles" | "inside" => (vec3(0.0, 0.0, 3.0), mid(0.58, 0.02), 0.32),
+        "side" | "muscles" | "inside" => (vec3(0.0, 0.0, 3.0), mid(heart.x, heart.y), whole),
         "head" | "skull" => (
             vec3(-0.55, 0.06, 1.5),
             mid(plan.cover[4][0] * 0.56, 0.5 * (e.y + low * 0.35)),
@@ -371,7 +386,7 @@ pub fn picture(
         ),
         "back" => (vec3(-1.0, 1.6, 1.3), mid(0.52, 0.02), 0.38),
         "tail" => (vec3(0.6, 0.3, 1.8), mid(0.98, 0.0), 0.24),
-        _ => (vec3(-1.15, 0.18, 2.5), mid(0.54, 0.01), 0.345),
+        _ => (vec3(-1.15, 0.18, 2.5), mid(heart.x - 0.03, heart.y), 1.06 * whole),
     };
     let (up, level, down) = match home {
         Home::River => (

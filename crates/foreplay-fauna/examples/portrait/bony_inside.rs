@@ -69,7 +69,7 @@ impl Frame<'_> {
     }
 
     fn chord(&self, x: f32) -> f32 {
-        thousand(self.plan.inside.spine, x)
+        self.plan.spine(x * 0.001) * 1000.0
     }
 
     /// From the roof of the belly 1 to its floor 0, just behind the gills 0
@@ -108,7 +108,7 @@ pub fn build(
         k: (most / 0.226).clamp(0.5, 1.7),
         gill: gill * 1000.0,
         vent: (vent * 1000.0 - 12.0).max(gill * 1000.0 + 120.0),
-        neck: plan.inside.spine[0][0] * 1000.0,
+        neck: plan.neck() * 1000.0,
     };
     let mut c = Clay { tris, mm: 0.001 };
     let bones = (plan.inside.trunk + plan.inside.tail) as f32;
