@@ -4,6 +4,7 @@
 
 use super::trace::{Corner, Matter, Rng, Tri};
 use super::{corner, sheet, smooth};
+use crate::eye::{self, AnimalEye};
 use crate::hummingbird_inside::{BONE, SOFT, look};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 pub use foreplay_fauna::garibaldi::noise;
@@ -12,7 +13,6 @@ use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
 const FIN: u16 = 2;
-const EYE: u16 = 3;
 const ROCK: u16 = 4;
 const WEED: u16 = 5;
 
@@ -50,7 +50,6 @@ fn flank(x: f32, a: f32, side: f32) -> (Vec3, Vec3) {
 
 pub struct Garibaldi {
     pub tris: Vec<Tri>,
-    eye: [Vec3; 2],
 }
 
 impl Garibaldi {
@@ -86,16 +85,18 @@ impl Garibaldi {
                 fan(&mut tris, f);
             }
         });
-        let eye = eyes();
-        for (k, at) in eye.iter().enumerate() {
-            sheet(&mut tris, EYE + (k as u16) * 16, 64, 48, |u, v| {
-                let ((s, c), (t, q)) = ((u * TAU).sin_cos(), (v * PI).sin_cos());
-                let n = vec3(t * c, q, t * s);
-                corner(*at + n * BALL, n, Vec3::ZERO)
-            });
+        for at in eyes() {
+            eye::set(
+                &mut tris,
+                AnimalEye::Garibaldi,
+                at,
+                [vec3(-0.22, 0.02, at.z.signum()), Vec3::NEG_X],
+                [BALL, 0.80 * BALL],
+                |p| p,
+            );
         }
         reef(&mut tris, rng);
-        Self { tris, eye }
+        Self { tris }
     }
 
     pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
@@ -150,28 +151,7 @@ impl Garibaldi {
                 through: c.colour * 0.55,
                 ..plain(c.colour * net, 0.45, 0.028)
             },
-            _ => {
-                let k = usize::from((kind - EYE) / 16);
-                let q = (c.p - self.eye[k]) / BALL;
-                let side = if k == 0 { 1.0 } else { -1.0 };
-                // It looks a little ahead.
-                let look = vec3(-0.22, 0.02, side).normalize();
-                let e = look.cross(Vec3::Y).normalize();
-                let flat = vec2(q.dot(e), q.dot(e.cross(look)));
-                let rho = flat.length();
-                let turn = flat.y.atan2(flat.x);
-                let lines = 0.75 + 0.5 * noise(vec2(turn * 14.0, rho * 6.0)).abs();
-                let teal = vec3(0.040, 0.19, 0.21) * lines;
-                let dark = vec3(0.016, 0.030, 0.045);
-                let mut colour = dark.lerp(teal, smooth(0.44, 0.50, rho) * smooth(0.60, 0.52, rho));
-                colour = colour.lerp(vec3(0.10, 0.050, 0.022), 0.85 * smooth(0.66, 0.82, rho));
-                colour = colour.lerp(
-                    vec3(0.20, 0.24, 0.16),
-                    0.6 * smooth(0.37, 0.39, rho) * smooth(0.43, 0.41, rho),
-                );
-                colour *= smooth(0.355, 0.375, rho).max(0.02);
-                plain(colour, 0.03, 0.035)
-            }
+            _ => return None,
         })
     }
 }

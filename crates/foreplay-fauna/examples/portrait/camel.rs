@@ -1,16 +1,15 @@
 //! A dromedary walking over the dunes, hair by hair.
 
+use crate::eye;
 use crate::trace::{Corner, Matter, Rng, Tri};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
-use foreplay_eyes::{EyeRecipe, IrisMaps};
+
 use foreplay_fauna::{Intent, Plan, Walker, bone};
 use std::f32::consts::{PI, TAU};
 
 const HIDE: u16 = 0;
 const HAIR: u16 = 1;
 const SAND: u16 = 2;
-/// Two eyes from here.
-const EYE: u16 = 3;
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
@@ -80,9 +79,6 @@ pub struct Camel {
     pub tris: Vec<Tri>,
     /// Steps already taken, in the sand.
     prints: Vec<(Vec3, f32)>,
-    eyes: [(Vec3, Quat); 2],
-    ball: f32,
-    iris: IrisMaps,
     /// Middle of the head, and of the body.
     pub head: Vec3,
     pub body: Vec3,
@@ -126,14 +122,27 @@ impl Camel {
                     uv: vec2(v.rough, v.hair),
                 }
             });
-            let eye = balls.iter().position(|b| b.contains(&(3 * k)));
+            let ball = balls.iter().any(|b| b.contains(&(3 * k)));
+            // Ours take the place of the plain dark balls.
             tris.push(Tri {
-                c,
-                kind: eye.map_or(HIDE, |i| EYE + i as u16),
+                c: if ball { [c[0]; 3] } else { c },
+                kind: HIDE,
             });
         }
-        let eyes = [0, 1].map(|i| grown.eyes[i].posed(&grown.rest, &pose));
-        let ball = grown.eyes[0].radius;
+        let ahead = plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head;
+        let ahead = pose.joints[bone::HEAD].0 * ahead;
+        for e in &grown.eyes {
+            let (at, turn) = e.posed(&grown.rest, &pose);
+            let (long, open) = (e.radius, 0.80 * e.radius);
+            eye::set(
+                &mut tris,
+                plan.sight,
+                at,
+                [turn * Vec3::Z, ahead],
+                [long, open],
+                |p| p,
+            );
+        }
         let head = {
             let (turn, start) = pose.joints[bone::HEAD];
             start + turn * vec3(0.0, -0.02, 0.22)
@@ -254,9 +263,6 @@ impl Camel {
         Self {
             tris,
             prints,
-            eyes,
-            ball,
-            iris: IrisMaps::grow(&EyeRecipe::animal(plan.sight, 3).iris, 1024, 128),
             head,
             body,
         }
@@ -281,27 +287,7 @@ impl Camel {
                     + flow(p * 160.0) * 0.05 * smooth(0.02, 0.002, fine);
                 (colour, Vec3::ZERO, 0.85, 0.030, (c.n + tilt).normalize())
             }
-            _ => {
-                let (at, turn) = self.eyes[usize::from(kind - EYE)];
-                let d = turn.inverse() * (c.p - at) / self.ball;
-                // A wide bar of a pupil in a dark brown iris.
-                let q = vec2(d.x, d.y);
-                let rho = q.length() / 0.80;
-                let bar = (vec2(q.x / 0.36, q.y / 0.16)).length();
-                let colour = if d.z < 0.0 || rho > 1.0 {
-                    vec3(0.020, 0.012, 0.009)
-                } else {
-                    let s = self.iris.sample((rho - 0.2).max(0.0) / 0.8, q.y.atan2(q.x));
-                    let brown = vec3(0.018, 0.0075, 0.0035);
-                    let lines = s.albedo / s.albedo.max_element().max(0.02);
-                    brown
-                        * (0.4 + 0.6 * lines)
-                        * (0.6 + 0.7 * s.shade.clamp(0.0, 1.0))
-                        * smooth(1.0, 0.8, rho).max(0.12)
-                        * smooth(0.92, 1.12, bar).max(0.04)
-                };
-                (colour, Vec3::ZERO, 0.05, 0.040, c.n)
-            }
+            _ => return None,
         };
         Some(Matter {
             colour,

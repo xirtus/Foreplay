@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The small algae of a warm reef.
-use crate::SeaLod;
 use crate::frill::{Frill, Sheet};
 use crate::mesh::{Part, Path, SeaMesh, SeaVertex, Skin};
 use crate::rng::{Rng, wander};
+use crate::{Dial, SeaLod, Style};
 use bevy_math::{Quat, Vec3};
+use std::collections::VecDeque;
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
 /// *Halimeda*: a bush of chalky discs, each growing out of the rim of the last.
 #[must_use]
-pub fn halimeda(seed: u64, lod: SeaLod) -> SeaMesh {
+pub fn halimeda(style: &Style, seed: u64, lod: SeaLod) -> SeaMesh {
     struct Disc {
         at: Vec3,
         up: Vec3,
@@ -22,20 +23,35 @@ pub fn halimeda(seed: u64, lod: SeaLod) -> SeaMesh {
     }
     let mut rng = Rng::new(seed ^ 0x4A11);
     let mut discs: Vec<Disc> = Vec::new();
-    let tall = rng.range(8.0, 11.0);
-    for stem in 0..9 {
+    // discs in a chain; bigger discs need fewer for the same height
+    let discs_up = style.times(Dial::Length) / style.times(Dial::Width);
+    let tall = rng.range(8.0, 11.0) * discs_up;
+    let big = 0.0125 * style.times(Dial::Width);
+    let stems = style.many(9, Dial::Fullness);
+    // a longer chain forks as often as a short one, not at every disc
+    let forks = 0.48 * style.times(Dial::Branching) / discs_up.max(1.0);
+    let most = (70.0 * discs_up.max(1.0)) as usize;
+    let calm = discs_up.max(1.0).sqrt().recip();
+    for stem in 0..stems {
         let a = stem as f32 * 2.4 + rng.range(-0.4, 0.4);
-        let lean = 0.12 + 0.75 * (stem as f32 / 9.0).sqrt() * rng.range(0.7, 1.2);
+        let lean = 0.12
+            + 0.75
+                * (stem as f32 / stems as f32).sqrt()
+                * rng.range(0.7, 1.2)
+                * style.times(Dial::Spread);
         let out = Vec3::new(a.cos(), 0.0, a.sin());
-        let mut tips = vec![(
+        let before = discs.len();
+        // from the root outward, each disc with its own dice: a longer chain only adds to the ends
+        let mut tips = VecDeque::from([(
             out * (0.004 + 0.012 * lean),
             Vec3::Y * lean.cos() + out * lean.sin(),
             Vec3::Y.cross(out),
             0_u32,
-        )];
-        while let Some((at, up, side, order)) = tips.pop() {
-            let size = 0.0125 * rng.range(0.75, 1.2) * if order == 0 { 0.65 } else { 1.0 };
-            let age = (1.0 - order as f32 / tall) * rng.range(0.2, 1.0);
+            rng.fork(stem as u64 + 50),
+        )]);
+        while let Some((at, up, side, order, mut rng)) = tips.pop_front() {
+            let size = big * rng.range(0.75, 1.2) * if order == 0 { 0.65 } else { 1.0 };
+            let age = style.aged((1.0 - order as f32 / tall) * rng.range(0.2, 1.0));
             discs.push(Disc {
                 at,
                 up,
@@ -45,25 +61,30 @@ pub fn halimeda(seed: u64, lod: SeaLod) -> SeaMesh {
                 age,
                 rank: rng.f(),
             });
-            if order as f32 >= tall * rng.range(0.6, 1.1) || discs.len() > 260 {
+            // the further out, the likelier it ends here, over as many discs as there are
+            let out_here = ((order as f32 / tall - 0.6) / 0.5).clamp(0.0, 1.0);
+            let ends = 1.0 - (1.0 - out_here).powf(1.0 / discs_up);
+            if rng.f() < ends || discs.len() - before > most {
                 continue;
             }
             let children = match rng.f() {
-                f if f < 0.52 || order == 0 => 1,
+                f if f < 1.0 - forks || order == 0 => 1,
                 f if f < 0.93 => 2,
                 _ => 3,
             };
             for c in 0..children {
-                let fan = (c as f32 - (children - 1) as f32 * 0.5) * 0.85 + rng.gauss() * 0.16;
+                let fan =
+                    (c as f32 - (children - 1) as f32 * 0.5) * 0.85 + rng.gauss() * 0.16 * calm;
                 let face = side.cross(up);
                 // joints bend: sideways within the disc, a little out of it, and back to the light
                 let q = Quat::from_axis_angle(face, fan)
-                    * Quat::from_axis_angle(side, rng.gauss() * 0.32)
+                    * Quat::from_axis_angle(side, rng.gauss() * 0.32 * calm)
                     * Quat::from_axis_angle(up, rng.gauss() * 0.55);
                 let next = (q * up + Vec3::Y * 0.12).normalize();
                 let s = q * side;
                 let from = at + (up * fan.cos() + side * -fan.sin()) * (size * 0.86);
-                tips.push((from, next, (s - next * s.dot(next)).normalize(), order + 1));
+                let s = (s - next * s.dot(next)).normalize();
+                tips.push_back((from, next, s, order + 1, rng.fork(c)));
             }
         }
     }
@@ -169,17 +190,18 @@ fn disc(
 
 /// A patch of turf, 10 cm across. It may stand on a wall: turn it to the rock. Many of them, turned and overlapping, make the fuzz of a rock.
 #[must_use]
-pub fn turf(seed: u64, lod: SeaLod) -> SeaMesh {
+pub fn turf(style: &Style, seed: u64, lod: SeaLod) -> SeaMesh {
     let rng = Rng::new(seed ^ 0x7F);
     let mut mesh = SeaMesh::default();
+    let (long_, soft) = (style.times(Dial::Length), style.times(Dial::Softness));
     let (count, rows, wider) = lod.pick([(700, 4, 1.0), (180, 3, 1.7), (50, 2, 3.0), (10, 1, 6.5)]);
-    for k in 0..count {
+    for k in 0..style.many(count, Dial::Fullness) as u64 {
         let mut own = rng.fork(k);
         let a = own.range(0.0, TAU);
         let r = 0.05 * own.f().sqrt();
         let heading = own.range(0.0, TAU);
         let out = Vec3::new(heading.cos(), 0.0, heading.sin());
-        let long = own.range(0.005, 0.017) * (1.15 - r * 8.0);
+        let long = own.range(0.005, 0.017) * (1.15 - r * 8.0) * long_;
         let curl = own.gauss() * 25.0;
         let path = Path::walk(
             Vec3::new(a.cos() * r, -0.002, a.sin() * r),
@@ -187,7 +209,7 @@ pub fn turf(seed: u64, lod: SeaLod) -> SeaMesh {
             Vec3::Y.cross(out),
             long,
             5,
-            |t| Vec3::new(-150.0 * t, curl * 5.0, curl * 3.0),
+            |t| Vec3::new(-150.0 * t, curl * 5.0, curl * 3.0) * soft / long_,
         );
         let red = own.f();
         let color = if red < 0.45 {
@@ -197,7 +219,7 @@ pub fn turf(seed: u64, lod: SeaLod) -> SeaMesh {
         } else {
             Vec3::new(0.055, 0.095, 0.022)
         };
-        let half = own.range(0.0003, 0.0006) * wider;
+        let half = own.range(0.0003, 0.0006) * wider * style.times(Dial::Width);
         let mut before = [0; 2];
         for i in 0..=rows {
             let t = i as f32 / rows as f32;
@@ -225,7 +247,7 @@ pub fn turf(seed: u64, lod: SeaLod) -> SeaMesh {
 
 /// *Ulva*: a rosette of film-thin sheets, ruffled by their own growth.
 #[must_use]
-pub fn sea_lettuce(seed: u64, lod: SeaLod) -> SeaMesh {
+pub fn sea_lettuce(style: &Style, seed: u64, lod: SeaLod) -> SeaMesh {
     static SHEETS: OnceLock<[Sheet; 4]> = OnceLock::new();
     let sheets = SHEETS.get_or_init(|| {
         [0, 1, 2, 3].map(|k| {
@@ -251,7 +273,9 @@ pub fn sea_lettuce(seed: u64, lod: SeaLod) -> SeaMesh {
     let rng = Rng::new(seed ^ 0x0177A);
     let mut mesh = SeaMesh::default();
     let cut = lod.pick([[20, 34], [10, 14], [4, 5], [2, 2]]);
-    for k in 0..8_u64 {
+    let bigger = style.times(Dial::Length);
+    let sheets_up = style.many(8, Dial::Fullness) as u64;
+    for k in 0..sheets_up {
         let mut own = rng.fork(k);
         let rank = own.f();
         if k > 1 && rank > lod.pick([1.0, 1.0, 0.8, 0.45]) {
@@ -259,10 +283,12 @@ pub fn sea_lettuce(seed: u64, lod: SeaLod) -> SeaMesh {
         }
         let a = k as f32 * 2.4 + own.range(-0.5, 0.5);
         let out = Vec3::new(a.cos(), 0.0, a.sin());
-        let lean = 0.15 + k as f32 * 0.14;
-        let long = own.range(0.11, 0.19);
-        let droop = own.range(1.0, 5.0);
-        let veer = own.gauss() * 3.0;
+        // more sheets stand closer, not further over
+        let lean =
+            0.15 + k as f32 * 0.14 * 8.0 / sheets_up.max(8) as f32 * style.times(Dial::Spread);
+        let long = own.range(0.11, 0.19) * bigger;
+        let droop = own.range(1.0, 5.0) * style.times(Dial::Softness) / bigger;
+        let veer = own.gauss() * 3.0 / bigger;
         let path = Path::walk(
             out * 0.006 - Vec3::Y * 0.004,
             Vec3::Y * lean.cos() + out * lean.sin(),
@@ -285,7 +311,13 @@ pub fn sea_lettuce(seed: u64, lod: SeaLod) -> SeaMesh {
         mesh.blade(
             &path,
             sheet,
-            own.range(0.75, 1.15),
+            {
+                let wide = own.range(0.75, 1.15) * bigger;
+                [
+                    wide * style.times(Dial::Width),
+                    wide * style.times(Dial::Ruffle),
+                ]
+            },
             cut,
             &part,
             |u, t| {
@@ -294,7 +326,7 @@ pub fn sea_lettuce(seed: u64, lod: SeaLod) -> SeaMesh {
                 (
                     green * (0.75 + 0.45 * t) + Vec3::new(0.07, 0.08, 0.02) * rim,
                     0.9,
-                    rim * 0.6,
+                    style.aged(rim * 0.6),
                 )
             },
             |t, p| {
@@ -310,11 +342,12 @@ pub fn sea_lettuce(seed: u64, lod: SeaLod) -> SeaMesh {
 
 /// *Padina*: thin fans rolled into cups, with a chalky band every few millimetres.
 #[must_use]
-pub fn peacocks_tail(seed: u64, lod: SeaLod) -> SeaMesh {
+pub fn peacocks_tail(style: &Style, seed: u64, lod: SeaLod) -> SeaMesh {
     let rng = Rng::new(seed ^ 0x9AD1);
     let mut mesh = SeaMesh::default();
     let [around, rows] = lod.pick([[40, 22], [14, 8], [6, 4], [4, 2]]);
-    let fans = 7;
+    let fans = style.many(7, Dial::Fullness) as u64;
+    let bigger = style.times(Dial::Length);
     for k in 0..fans {
         let mut own = rng.fork(k);
         if k as f32 >= lod.pick([1.0, 1.0, 1.0, 0.6]) * fans as f32 {
@@ -322,13 +355,18 @@ pub fn peacocks_tail(seed: u64, lod: SeaLod) -> SeaMesh {
         }
         let a = k as f32 * 2.4 + own.range(-0.4, 0.4);
         let out = Vec3::new(a.cos(), 0.0, a.sin());
-        let root = out * (0.004 + 0.022 * (k as f32 / fans as f32).sqrt()) - Vec3::Y * 0.003;
-        let long = own.range(0.035, 0.075);
+        let root = out
+            * (0.004 + 0.022 * style.times(Dial::Spread) * (k as f32 / fans as f32).sqrt())
+            - Vec3::Y * 0.003;
+        let long = own.range(0.035, 0.075) * bigger;
         // a flat fan of this angle rolled round this much of a circle stands up as part of a cone
         let sector = own.range(2.1, 3.3);
-        let roll = own.range(3.9, 6.0);
+        let roll = own.range(3.9, 6.0) * style.times(Dial::Ruffle);
         let open = (sector / roll).clamp(0.2, 0.92).asin();
-        let tilt = Quat::from_axis_angle(Vec3::Y.cross(out).normalize(), own.range(0.15, 0.75));
+        let tilt = Quat::from_axis_angle(
+            Vec3::Y.cross(out).normalize(),
+            own.range(0.15, 0.75) * style.times(Dial::Spread),
+        );
         let wave = own.next_u64() as u32;
         let tan = Vec3::new(0.165, 0.120, 0.045) * own.range(0.8, 1.2);
         let first = mesh.vertices.len() as u32;

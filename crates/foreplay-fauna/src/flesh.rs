@@ -431,14 +431,18 @@ impl Plan {
                 let du = place(v, (u + e).min(1.0), thick) - place(v, (u - e).max(0.0), thick);
                 let dv = place(v + e, u, thick) - place(v - e, u, thick);
                 let n = dv.cross(du).normalize_or(-open) * if inside { -1.0 } else { 1.0 };
-                let spot = self.skin.ear(v, u, inside);
+                let spot = self.skin.ear(-v * side, u, inside);
                 Vertex {
                     pos,
                     normal: n,
                     colour: spot.colour * (1.0 + 0.2 * noise(pos * 60.0 / k, self.seed)),
                     rough: spot.rough,
                     hair: spot.hair,
-                    grain: lie(if inside { up - across * v } else { up }, n),
+                    grain: {
+                        // Long hair closes over the opening from both edges.
+                        let over = if spot.hair > 0.02 * k { 2.2 } else { 1.0 };
+                        lie(if inside { up - across * v * over } else { up }, n)
+                    },
                     loose: 0.0,
                     bones: [id as u8, bone::HEAD as u8, 0, 0],
                     weights: if u < 0.1 {

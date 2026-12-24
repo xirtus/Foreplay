@@ -35,6 +35,9 @@ for c in settle(&rock, &SettleSpec { seed: 7, ..Default::default() }) {
 }
 ```
 
+More `thick` adds corals and moves none, and `settle_where` leaves chosen parts of the rock bare.
+`kinds` in the spec says how much of each kind.
+
 Every kind has its light and its slope: tables and staghorn on lit tops, plates on shoulders, fans
 on walls and across the current, sponges in the shade. Each keeps to its patches, big colonies
 come first, and nothing settles where its crown has no room. Grow two or three of each kind and
@@ -45,6 +48,19 @@ draw them as instances.
 `cold_rock(&ColdSpec::new(ColdForm::Pinnacle, size, seed))`: granite from `foreplay-quarry`, as a
 `Boulder`, a broken `Block`, a `Pile` or a `Pinnacle`. The look grows pink crust, turf, barnacles
 and gardens of small anemones on it, and leaves its foot bare where sand scours it.
+
+## On the shelf: pick, paint, change
+
+`foreplay_reef::kinds::stock(&mut shelf)` puts four reef rocks, four cold rocks and ten corals on
+the shelf of `foreplay-bouquet`, each with its dials: size, height, colour, and for a reef rock how
+many corals grow on it and which. Its corals come as parts of the rock, so they go where it goes.
+`foreplay_quarry::kinds::stock` does the same for eight stones on land. A saved plan can be drawn:
+
+```
+cargo run --release -p foreplay-reef --features render --bin reefshot -- OUT.png --depth 7 \
+  --eye 0,2.4,6.2 --target 0,.5,-2 --fov 55 --plan crates/foreplay-reef/plans/reef-garden.json \
+  --wider 1.5 --thick 1.6
+```
 
 ## What comes back
 

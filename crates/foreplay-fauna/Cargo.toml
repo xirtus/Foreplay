@@ -12,6 +12,7 @@ foreplay-eyes = { path = "../foreplay-eyes" }
 
 [dev-dependencies]
 image = { workspace = true }
+naga = { version = "30.0.2", features = ["wgsl-in"] }
 
 [lints]
 workspace = true

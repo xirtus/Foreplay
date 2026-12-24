@@ -14,6 +14,7 @@ pub mod sheet;
 #[cfg(feature = "surfer")]
 pub mod surfer;
 #[cfg(feature = "surfer")]
+pub mod flock;
 pub mod pod;
 pub mod tank;
 pub mod wave;

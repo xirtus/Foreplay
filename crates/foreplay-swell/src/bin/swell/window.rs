@@ -93,8 +93,7 @@ impl Run {
         let game = Game::new(look.wave.clone(), 10.0, Pilot { play: 0.3, fly: true });
         let (corners, index) = surfer.draw(STEP);
         look.set_rider(&corners, index);
-        let (skin, index) = game.pod.skin();
-        look.set_animal(&skin, index);
+        game.dress(&mut look);
         let who = name.to_owned();
         Ok(Self {
             dive: None,
@@ -171,10 +170,6 @@ impl Run {
             let _ = self.window.set_cursor_grab(CursorGrabMode::None);
         }
         self.window.set_cursor_visible(!below);
-        if !below {
-            let (skin, index) = self.game.pod.skin();
-            self.look.set_animal(&skin, index);
-        }
     }
 
     /// The dive is ready: hand it to the picture. Waits for it if one is already on the way down.

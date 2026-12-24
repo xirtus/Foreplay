@@ -4,6 +4,7 @@
 //! CC BY; nothing of them is in here but the measures).
 
 use crate::down::{BARB, fluff};
+use crate::eye::{self, AnimalEye};
 use crate::hummingbird_inside::{BONE, SOFT, look};
 use crate::macaw::{hash, noise as spots, quilt, tube};
 use crate::trace::{Corner, Matter, Rng, Tri};
@@ -11,7 +12,7 @@ use crate::{FUR, corner, hair, sheet, smooth};
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::Feather3;
 use foreplay_fauna::condor::*;
-use foreplay_fauna::shape::{both, flow, nets, noise, slope};
+use foreplay_fauna::shape::{flow, nets, noise, slope};
 use foreplay_fauna::toucan::trail;
 use foreplay_fauna::wing::Wing;
 use std::f32::consts::{PI, TAU};
@@ -22,7 +23,6 @@ const FACE: u16 = 4;
 const LEG: u16 = 5;
 const CLAW: u16 = 6;
 const HIDE: u16 = 7;
-const EYE: u16 = 8;
 const PLUME: u16 = 64;
 
 /// Head: where it is, and how it is turned. In its own frame it looks along
@@ -278,18 +278,7 @@ impl Condor {
                 )
             }
             CLAW => make(vec3(0.035, 0.031, 0.029), Vec3::ZERO, 0.35, 0.045, c.n),
-            _ => {
-                let m = both(q) - LOOK;
-                let to = vec3(0.30, 0.03, 0.95).normalize();
-                let a = m.normalize_or(to).dot(to).clamp(-1.0, 1.0).acos();
-                let ray = noise(m.normalize_or(to) * 16.0);
-                let red = vec3(0.25, 0.022, 0.013) * (1.0 + 0.4 * ray);
-                let colour = red
-                    .lerp(vec3(0.62, 0.13, 0.035), smooth(0.62, 0.50, a) * 0.5)
-                    .lerp(Vec3::splat(0.004), smooth(0.47, 0.44, a))
-                    .lerp(vec3(0.030, 0.012, 0.010), smooth(0.98, 1.08, a));
-                make(colour, Vec3::ZERO, 0.05, 0.042, c.n)
-            }
+            _ => None,
         }
     }
 }
@@ -357,14 +346,14 @@ fn bill(tris: &mut Vec<Tri>, head: &Head, cell: f32) {
     }
     for side in [1.0f32, -1.0] {
         let at = LOOK * vec3(1.0, 1.0, side);
-        sheet(tris, EYE, 80, 60, |u, v| {
-            let d = vec3(
-                (u * TAU).cos() * (v * PI).sin(),
-                (v * PI).cos(),
-                (u * TAU).sin() * (v * PI).sin(),
-            );
-            put(at + d * BALL, d, Vec3::ONE)
-        });
+        eye::set(
+            tris,
+            AnimalEye::Condor,
+            at,
+            [vec3(0.30, 0.03, 0.95 * side), Vec3::X],
+            [BALL, 0.84 * BALL],
+            |p| head.at + head.turn * p,
+        );
     }
 }
 

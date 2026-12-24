@@ -13,100 +13,301 @@
 use crate::flamingo_inside::{ARTERY, Bow, NERVE, VEIN};
 use crate::garibaldi_inside::{Fillet, comb, fillet};
 use crate::hummingbird_inside::{BONE, Clay, DEEP, RED, SOFT};
-use crate::leopard::swim;
 use crate::trace::Tri;
 use crate::{bent, corner, sheet, smooth};
 use bevy_math::{Vec3, vec3};
-use foreplay_fauna::leopard::{BALL, LOOK, fins, flank};
+use foreplay_fauna::garibaldi::along;
+use foreplay_fauna::leopard::{BALL, Blade, LOOK, fins, flank};
+use foreplay_fauna::shark::Shark;
 use std::f32::consts::{PI, TAU};
-use std::sync::LazyLock;
 
 /// Gristle: cool and milky.
 const PEARL: Vec3 = vec3(0.50, 0.53, 0.50);
 const HORN: Vec3 = vec3(0.60, 0.45, 0.20);
 
-fn w(x: f32, y: f32, z: f32) -> Vec3 {
-    swim(vec3(x, y, z) * 0.001) * 1000.0
-}
-
 fn axes(x: f32, y: f32, z: f32) -> [Vec3; 3] {
     [Vec3::X * x, Vec3::Y * y, Vec3::Z * z]
 }
 
-/// Top, bottom and half the width at every thousandth.
-static SHAPE: LazyLock<Vec<[f32; 3]>> = LazyLock::new(|| {
-    (0..=1000)
-        .map(|i| {
-            let x = (i as f32 * 0.001).clamp(0.001, 0.999);
-            let at = |a: f32| flank(x, a, 1.0).0 * 1000.0;
-            [at(1.0).y, at(0.0).y, at(0.5).z]
-        })
-        .collect()
-});
+/// The kin whose inside is shown. Every place below is one of the leopard
+/// shark; it is carried to the same place between belly and back, middle and
+/// flank of the other.
+pub struct Kin {
+    plan: Option<&'static Shark>,
+    /// Top, bottom and half the width at every thousandth, of the leopard
+    /// shark and of its kin.
+    shape: [Vec<[f32; 3]>; 2],
+    swim: fn(Vec3) -> Vec3,
+}
 
-fn section(x: f32) -> [f32; 3] {
+const SAME: &[[f32; 2]] = &[[0.0, 0.0], [1000.0, 1000.0]];
+
+fn cut(shape: &[[f32; 3]], x: f32) -> [f32; 3] {
     let x = x.clamp(0.0, 999.9);
     let (i, t) = (x as usize, x.fract());
-    [0, 1, 2].map(|k| SHAPE[i][k] + (SHAPE[i + 1][k] - SHAPE[i][k]) * t)
+    [0, 1, 2].map(|k| shape[i][k] + (shape[i + 1][k] - shape[i][k]) * t)
 }
 
-fn wall(x: f32, s: f32, deep: f32) -> Vec3 {
-    let [top, low, wide] = section(x);
-    let deep = deep.min((top - low) * 0.2).min(wide * 0.5);
-    let z = (wide - deep) * (1.0 - s * s).max(0.0).sqrt().powf(0.8);
-    vec3(x, (top + low) * 0.5 + ((top - low) * 0.5 - deep) * s, z)
+impl Kin {
+    pub fn leopard() -> Self {
+        let shape: Vec<[f32; 3]> = (0..=1000)
+            .map(|i| {
+                let x = (i as f32 * 0.001).clamp(0.001, 0.999);
+                let at = |a: f32| flank(x, a, 1.0).0 * 1000.0;
+                [at(1.0).y, at(0.0).y, at(0.5).z]
+            })
+            .collect();
+        Self {
+            plan: None,
+            shape: [shape.clone(), shape],
+            swim: crate::leopard::swim,
+        }
+    }
+
+    pub fn of(plan: &'static Shark) -> Self {
+        let own = (0..=1000)
+            .map(|i| {
+                // Its hull ends in the tail, which goes on.
+                let x = (i as f32 * 0.001).clamp(0.001, plan.end() - 0.012);
+                let at = |a: f32| plan.hull(x, a) * 1000.0;
+                let (top, low) = (at(1.0).y, at(0.0).y);
+                let far = i as f32 * 0.001;
+                // The spine bends up into the upper lobe, under its front edge.
+                let lobe = along(plan.lobe(), far) * 1000.0 - 14.0;
+                let mid = 0.5 * (top + low);
+                let up = (lobe - mid) * smooth(plan.end() - 0.075, plan.end() + 0.005, far);
+                [top + up, low + up, at(0.5).z.max(3.0)]
+            })
+            .collect();
+        Self {
+            plan: Some(plan),
+            shape: [Self::leopard().shape[0].clone(), own],
+            swim: crate::shark::swim,
+        }
+    }
+
+    fn put(&self, map: &[[f32; 2]], p: Vec3) -> Vec3 {
+        if self.plan.is_none() {
+            return (self.swim)(p * 0.001) * 1000.0;
+        }
+        let x = along(map, p.x);
+        let [top, low, wide] = cut(&self.shape[0], p.x);
+        let [up, down, out] = cut(&self.shape[1], x);
+        let s = (p.y - 0.5 * (top + low)) / (0.5 * (top - low));
+        let q = vec3(
+            x,
+            0.5 * (up + down) + 0.5 * (up - down) * s,
+            p.z / wide * out,
+        );
+        (self.swim)(q * 0.001) * 1000.0
+    }
+
+    fn parts(&self) -> &'static [[f32; 2]] {
+        self.plan.map_or(SAME, |p| p.parts)
+    }
+
+    fn w(&self, x: f32, y: f32, z: f32) -> Vec3 {
+        self.put(self.parts(), vec3(x, y, z))
+    }
+
+    /// The same for what lies in the throat.
+    fn g(&self, x: f32, y: f32, z: f32) -> Vec3 {
+        self.put(self.plan.map_or(SAME, |p| p.throat), vec3(x, y, z))
+    }
+
+    /// How much stouter it is there, `x` along itself.
+    fn fat(&self, x: f32) -> f32 {
+        if self.plan.is_none() {
+            return 1.0;
+        }
+        let map = self.parts();
+        let k = map.partition_point(|m| m[1] < x).clamp(1, map.len() - 1);
+        let ([a, p], [b, q]) = (map[k - 1], map[k]);
+        let girth = |s: &[[f32; 3]], x: f32| {
+            let [top, low, wide] = cut(s, x);
+            top - low + 2.0 * wide
+        };
+        let own = girth(&self.shape[1], x);
+        (own / girth(&self.shape[0], a + (b - a) * (x - p) / (q - p))).clamp(0.6, 2.4)
+    }
+
+    fn section(&self, x: f32) -> [f32; 3] {
+        cut(&self.shape[0], x)
+    }
+
+    /// Height of the spine.
+    fn chord(&self, x: f32) -> f32 {
+        let [top, low, _] = self.section(x);
+        low + (top - low) * (0.66 - 0.10 * smooth(500.0, 800.0, x))
+    }
+
+    /// A place under its own skin.
+    fn wall(&self, x: f32, s: f32, deep: f32) -> Vec3 {
+        let [top, low, wide] = cut(&self.shape[1], x);
+        let deep = deep.min((top - low) * 0.2).min(wide * 0.5);
+        let z = (wide - deep) * (1.0 - s * s).max(0.0).sqrt().powf(0.8);
+        vec3(x, (top + low) * 0.5 + ((top - low) * 0.5 - deep) * s, z)
+    }
 }
 
-/// Height of the spine.
-fn chord(x: f32) -> f32 {
-    let [top, low, _] = section(x);
-    low + (top - low) * (0.66 - 0.10 * smooth(500.0, 800.0, x))
+/// Clay as thick as the shark that it is put into.
+struct Cut<'a> {
+    clay: Clay<'a>,
+    kin: &'a Kin,
 }
 
-pub fn build(tris: &mut Vec<Tri>, deep: bool) {
-    let mut c = Clay { tris, mm: 0.001 };
-    skeleton(&mut c);
-    rays(&mut c, deep);
+impl Cut<'_> {
+    fn rod(&mut self, kind: u16, colour: Vec3, way: &[Vec3], size: impl Fn(f32) -> f32) {
+        let fat: Vec<f32> = way.iter().map(|p| self.kin.fat(p.x)).collect();
+        let last = (way.len() - 1) as f32;
+        self.clay.rod(kind, colour, way, |t| {
+            let x = (t.clamp(0.0, 1.0) * last).min(last - 0.001);
+            let i = x as usize;
+            size(t) * (fat[i] + (fat[i + 1] - fat[i]) * x.fract())
+        });
+    }
+
+    fn bone(&mut self, a: Vec3, z: Vec3, thick: f32) {
+        self.clay.bone(a, z, thick * self.kin.fat(a.x));
+    }
+
+    fn meat(&mut self, colour: Vec3, way: &[Vec3], thick: f32) {
+        self.clay.meat(colour, way, thick * self.kin.fat(way[0].x));
+    }
+
+    fn egg(&mut self, kind: u16, colour: Vec3, at: Vec3, half: [Vec3; 3], bumps: f32) {
+        let fat = self.kin.fat(at.x);
+        self.clay
+            .egg(kind, colour, at, half.map(|h| h * fat), bumps);
+    }
+}
+
+pub fn build(tris: &mut Vec<Tri>, kin: &Kin, deep: bool) {
+    let mut c = Cut {
+        clay: Clay { tris, mm: 0.001 },
+        kin,
+    };
+    skeleton(&mut c, kin);
+    rays(&mut c.clay, kin, deep);
     for s in [1.0f32, -1.0] {
         let open = deep && s > 0.0;
-        head(&mut c, s, open);
+        head(&mut c, kin, s, open);
+        if let Some(plan) = kin.plan {
+            jaws(&mut c.clay, kin, plan, s, open);
+        }
         if !open {
+            let front =
+                |s: f32| 204.0 - 106.0 * smooth(0.12, 0.60, s) - 6.0 * smooth(-0.3, -0.9, s);
             fillet(
-                &mut c,
+                &mut c.clay,
                 s,
                 &Fillet {
-                    wall: &wall,
-                    high: &|x| section(x)[0] - section(x)[1],
-                    swim,
-                    from: &|s| 204.0 - 106.0 * smooth(0.12, 0.60, s) - 6.0 * smooth(-0.3, -0.9, s),
-                    to: 972.0,
+                    wall: &|x, s, deep| kin.wall(x, s, deep),
+                    high: &|x| {
+                        let [top, low, _] = cut(&kin.shape[1], x);
+                        top - low
+                    },
+                    swim: kin.swim,
+                    from: &|s| along(kin.parts(), front(s)),
+                    to: kin.plan.map_or(972.0, |p| p.end() * 1000.0 - 14.0),
                     step: 9.2,
                     fold: 24.0,
                     deep: 2.2,
                     red: 4.6,
-                    flesh: vec3(0.56, 0.215, 0.165),
+                    flesh: if kin.plan.is_some() {
+                        vec3(0.33, 0.070, 0.055)
+                    } else {
+                        vec3(0.56, 0.215, 0.165)
+                    },
                 },
             );
         }
     }
-    gills(&mut c, deep);
+    gills(&mut c, kin, deep);
     if deep {
-        organs(&mut c);
+        organs(&mut c, kin);
     }
 }
 
-fn skeleton(c: &mut Clay) {
+/// Jaws of a hunter, along its own lips; its teeth are those of its portrait.
+fn jaws(c: &mut Clay, kin: &Kin, plan: &Shark, s: f32, open: bool) {
+    let m = &plan.mouth;
+    let q = |x: f32, a: f32, deep: f32| {
+        let p = plan.hull(x, a) - plan.out(x, a) * deep;
+        (kin.swim)(p * vec3(1.0, 1.0, s)) * 1000.0
+    };
+    for jaw in 0..2 {
+        let line: Vec<Vec3> = (0..=16)
+            .map(|i| {
+                let a = m.corner.y * i as f32 / 16.0;
+                let lips = plan.lips(a);
+                q(
+                    lips[jaw] + if jaw == 0 { -0.0035 } else { 0.0065 },
+                    a,
+                    0.0085,
+                )
+            })
+            .chain((1..=5).map(|i| {
+                // On to the joint behind the corner.
+                let t = i as f32 / 5.0;
+                let up = if jaw == 0 { 0.05 } else { -0.02 };
+                q(
+                    m.corner.x + 0.030 * t,
+                    m.corner.y + up * t,
+                    0.0085 + 0.004 * t,
+                )
+            }))
+            .collect();
+        let size = m.tall * 1000.0;
+        c.rod(BONE, PEARL, &line, |t| {
+            size * (0.34 + 0.22 * (t * PI).sin() + 0.16 * smooth(0.85, 1.0, t))
+        });
+    }
+    // The bar that hangs them from the skull.
+    let joint = q(m.corner.x + 0.030, m.corner.y + 0.01, 0.012);
+    c.bone(q(m.corner.x + 0.026, 0.62, 0.030), joint, m.tall * 640.0);
+    // The wall of the throat squeezes in rings, up to the first gill.
+    let first = plan.gills[0] - 0.008;
+    let from = m.corner.x + 0.030;
+    let count = ((first - from) / 0.0062) as usize;
+    for k in 0..if open { 0 } else { count } {
+        let x = from + (first - from) * (k as f32 + 0.5) / count as f32;
+        let line: Vec<Vec3> = (0..=8)
+            .map(|i| {
+                let t = i as f32 / 8.0;
+                q(x - 0.012 * (t * PI).sin(), 0.70 - 0.60 * t, 0.0060)
+            })
+            .collect();
+        c.meat(RED * (1.15 + 0.07 * (k % 3) as f32), &line, 4.6);
+    }
+    // What shuts them: a fan from the cheek to the lower jaw.
+    for k in 0..9 {
+        let t = k as f32 / 8.0;
+        let x = m.corner.x - 0.018 + 0.040 * t;
+        c.meat(
+            if k % 3 == 1 { DEEP * 1.5 } else { RED * 1.35 },
+            &[
+                q(x - 0.006, 0.66 - 0.05 * t, 0.012),
+                q(x + 0.004, 0.50, 0.0045),
+                q(x + 0.006 * (1.0 - t), 0.30 - 0.03 * t, 0.007),
+            ],
+            m.tall * 640.0,
+        );
+    }
+}
+
+fn skeleton(c: &mut Cut, kin: &Kin) {
     // Hourglasses of gristle with a plate on every joint.
-    let count = 132;
+    let count = kin.plan.map_or(132, |p| p.links);
     let (from, to) = (116.0f32, 984.0f32);
     for i in 0..count {
         let g = |t: f32| from + (to - from) * (i as f32 + t) / count as f32;
         let (a, b) = (g(0.03), g(0.94));
         let m = (a + b) * 0.5;
-        let [top, low, _] = section(m);
-        let y = chord(m);
+        let [top, low, _] = kin.section(m);
+        let y = kin.chord(m);
         let thick = 5.4 * smooth(1000.0, 560.0, m).max(0.16) * smooth(80.0, 180.0, m).max(0.75);
-        let (p, q) = (w(a, chord(a), 0.0), w(b, chord(b), 0.0));
+        let (p, q) = (kin.w(a, kin.chord(a), 0.0), kin.w(b, kin.chord(b), 0.0));
         c.rod(BONE, PEARL, &[p, p.lerp(q, 0.5), q], |t| {
             thick * (0.66 + 0.34 * (2.0 * t - 1.0).powi(2))
         });
@@ -115,9 +316,9 @@ fn skeleton(c: &mut Clay) {
             BONE,
             PEARL * 0.94,
             &[
-                w(m - 1.0, y + thick * 0.6, 0.0),
-                w(m + 1.0, y + up * 0.6, 0.0),
-                w(m + 3.5, y + up, 0.0),
+                kin.w(m - 1.0, y + thick * 0.6, 0.0),
+                kin.w(m + 1.0, y + up * 0.6, 0.0),
+                kin.w(m + 3.5, y + up, 0.0),
             ],
             |t| 2.6 * (1.0 - 0.6 * t) * smooth(1000.0, 700.0, m).max(0.35),
         );
@@ -127,9 +328,9 @@ fn skeleton(c: &mut Clay) {
                 BONE,
                 PEARL * 0.94,
                 &[
-                    w(m - 1.0, y - thick * 0.6, 0.0),
-                    w(m + 2.0, y - down * 0.6, 0.0),
-                    w(m + 5.0, y - down, 0.0),
+                    kin.w(m - 1.0, y - thick * 0.6, 0.0),
+                    kin.w(m + 2.0, y - down * 0.6, 0.0),
+                    kin.w(m + 5.0, y - down, 0.0),
                 ],
                 |t| 2.3 * (1.0 - 0.6 * t) * smooth(1000.0, 700.0, m).max(0.35),
             );
@@ -143,7 +344,11 @@ fn skeleton(c: &mut Clay) {
         let line: Vec<Vec3> = (0..=30)
             .map(|i| {
                 let x = 122.0 + 820.0 * i as f32 / 30.0;
-                w(x, chord(x) + dy * smooth(1000.0, 600.0, x).max(0.3), 0.0)
+                kin.w(
+                    x,
+                    kin.chord(x) + dy * smooth(1000.0, 600.0, x).max(0.3),
+                    0.0,
+                )
             })
             .collect();
         c.rod(SOFT, colour, &line, |t| thick * (1.0 - 0.7 * t));
@@ -151,17 +356,14 @@ fn skeleton(c: &mut Clay) {
 }
 
 /// Fins: rods of gristle at the root, horny rays to the rim.
-fn rays(c: &mut Clay, deep: bool) {
-    let mut own = 0;
-    fins(|side, f| {
-        let me = own;
-        own += 1;
-        if deep && side == Some(1.0) && me == 4 {
+fn rays(c: &mut Clay, kin: &Kin, deep: bool) {
+    let mut put = |side: Option<f32>, tail: bool, breast: bool, f: &Blade| {
+        if deep && side == Some(1.0) && breast {
             // The near breast fin would hide the heart.
             return;
         }
-        let at = |u: f32, v: f32| swim((f.at(1.0, u, v) + f.at(-1.0, u, v)) * 0.5) * 1000.0;
-        if me == 3 {
+        let at = |u: f32, v: f32| (kin.swim)((f.at(1.0, u, v) + f.at(-1.0, u, v)) * 0.5) * 1000.0;
+        if tail {
             for i in 0..70 {
                 let v = 0.02 + 0.95 * i as f32 / 69.0;
                 c.rod(BONE, HORN, &[at(0.04, v), at(0.5, v), at(0.97, v)], |t| {
@@ -199,7 +401,7 @@ fn rays(c: &mut Clay, deep: bool) {
             for face in [1.0f32, -1.0] {
                 let q = |v: f32, lift: f32| {
                     let p = f.at(face, u, v);
-                    swim(p + f.out * face * lift) * 1000.0
+                    (kin.swim)(p + f.out * face * lift) * 1000.0
                 };
                 if deep && face > 0.0 && side.is_none() {
                     continue;
@@ -211,17 +413,32 @@ fn rays(c: &mut Clay, deep: bool) {
                 );
             }
         }
-    });
-    // The bars that carry the pairs.
+    };
+    if let Some(plan) = kin.plan {
+        plan.each_fin(|pair, f| {
+            let tail = pair.is_none() && f.trail[f.trail.len() - 1][0] > plan.end();
+            put(pair.map(|p| p.0), tail, pair.is_some_and(|p| p.1), f);
+        });
+    } else {
+        let mut own = 0;
+        fins(|side, f| {
+            put(side, own == 3, own == 4 || own == 5, f);
+            own += 1;
+        });
+    }
+    // The bars that carry the pairs; the near one would hide the heart.
     for s in [1.0f32, -1.0] {
+        if deep && s > 0.0 && kin.plan.is_some() {
+            continue;
+        }
         c.rod(
             BONE,
             PEARL,
             &[
-                w(222.0, 14.0, 40.0 * s),
-                w(204.0, -10.0, 46.0 * s),
-                w(196.0, -31.0, 34.0 * s),
-                w(190.0, -42.0, 0.0),
+                kin.w(222.0, 14.0, 40.0 * s),
+                kin.w(204.0, -10.0, 46.0 * s),
+                kin.w(196.0, -31.0, 34.0 * s),
+                kin.w(190.0, -42.0, 0.0),
             ],
             |t| 3.2 + 2.6 * (t * PI).sin(),
         );
@@ -229,9 +446,9 @@ fn rays(c: &mut Clay, deep: bool) {
             BONE,
             PEARL,
             &[
-                w(541.0, -22.0, 15.0 * s),
-                w(539.0, -27.0, 9.0 * s),
-                w(538.0, -29.0, 0.0),
+                kin.w(541.0, -22.0, 15.0 * s),
+                kin.w(539.0, -27.0, 9.0 * s),
+                kin.w(538.0, -29.0, 0.0),
             ],
             |_| 3.0,
         );
@@ -239,8 +456,8 @@ fn rays(c: &mut Clay, deep: bool) {
 }
 
 #[allow(clippy::too_many_lines)]
-fn head(c: &mut Clay, s: f32, open: bool) {
-    let at = |x: f32, y: f32, z: f32| w(x, y, z * s);
+fn head(c: &mut Cut, kin: &Kin, s: f32, open: bool) {
+    let at = |x: f32, y: f32, z: f32| kin.w(x, y, z * s);
     let eye = LOOK * 1000.0;
     // A box round the brain in one piece, hollowed for the eyes.
     let case = |u: f32, v: f32| {
@@ -253,7 +470,7 @@ fn head(c: &mut Clay, s: f32, open: bool) {
         let y = 17.0 + 4.0 * smooth(40.0, 110.0, x) + 14.0 * a.cos() * round;
         at(x, y, (wide + brow) * a.sin().max(0.0).powf(0.6)) * 0.001
     };
-    sheet(c.tris, BONE, 120, 80, |u, v| {
+    sheet(c.clay.tris, BONE, 120, 80, |u, v| {
         let n = bent(case, u.clamp(0.004, 0.996), v.clamp(0.004, 0.996));
         let n = if n.dot(case(u, v) - at(76.0, 18.0, 0.0) * 0.001) < 0.0 {
             -n
@@ -276,56 +493,58 @@ fn head(c: &mut Clay, s: f32, open: bool) {
         |t| 2.6 - t,
     );
     c.egg(BONE, PEARL, at(30.0, -2.0, 18.0), axes(9.0, 6.5, 8.0), 0.05);
-    // Jaws hang free under the skull, on the bar behind them.
-    c.rod(
-        BONE,
-        PEARL,
-        &[
-            at(45.0, -13.0, 0.0),
-            at(52.0, -12.0, 17.0),
-            at(72.0, -9.0, 28.0),
-            at(97.0, -10.0, 33.0),
-        ],
-        |t| 3.6 + 3.2 * (t * PI).sin(),
-    );
-    c.rod(
-        BONE,
-        PEARL,
-        &[
-            at(49.0, -23.0, 0.0),
-            at(56.0, -23.0, 16.0),
-            at(76.0, -22.0, 28.0),
-            at(98.0, -16.0, 33.0),
-        ],
-        |t| 3.6 + 3.6 * (t * PI).sin(),
-    );
-    c.bone(at(98.0, 14.0, 29.0), at(101.0, -13.0, 35.0), 5.0);
-    c.rod(
-        BONE,
-        PEARL,
-        &[
-            at(101.0, -15.0, 34.0),
-            at(86.0, -30.0, 20.0),
-            at(82.0, -33.0, 0.0),
-        ],
-        |_| 3.2,
-    );
-    // Small teeth in close rows like cobbles, a new row always coming.
-    for (y, up) in [(-16.0f32, 1.0f32), (-20.0, -1.0)] {
-        for i in 0..20 {
-            let t = (i as f32 + 0.5) / 20.0;
-            for row in 0..3 {
-                let row = row as f32;
-                let x = 46.0 + 26.0 * t.powf(1.9) + 1.6 * row;
-                let z = 26.0 * t.powf(0.75);
-                let y = y + up * (row * 0.7 + 3.4 * t * t);
-                c.egg(
-                    BONE,
-                    vec3(0.74, 0.72, 0.64),
-                    at(x, y, z),
-                    axes(0.8, 1.7, 0.75),
-                    0.0,
-                );
+    if kin.plan.is_none() {
+        // Jaws hang free under the skull, on the bar behind them.
+        c.rod(
+            BONE,
+            PEARL,
+            &[
+                at(45.0, -13.0, 0.0),
+                at(52.0, -12.0, 17.0),
+                at(72.0, -9.0, 28.0),
+                at(97.0, -10.0, 33.0),
+            ],
+            |t| 3.6 + 3.2 * (t * PI).sin(),
+        );
+        c.rod(
+            BONE,
+            PEARL,
+            &[
+                at(49.0, -23.0, 0.0),
+                at(56.0, -23.0, 16.0),
+                at(76.0, -22.0, 28.0),
+                at(98.0, -16.0, 33.0),
+            ],
+            |t| 3.6 + 3.6 * (t * PI).sin(),
+        );
+        c.bone(at(98.0, 14.0, 29.0), at(101.0, -13.0, 35.0), 5.0);
+        c.rod(
+            BONE,
+            PEARL,
+            &[
+                at(101.0, -15.0, 34.0),
+                at(86.0, -30.0, 20.0),
+                at(82.0, -33.0, 0.0),
+            ],
+            |_| 3.2,
+        );
+        // Small teeth in close rows like cobbles, a new row always coming.
+        for (y, up) in [(-16.0f32, 1.0f32), (-20.0, -1.0)] {
+            for i in 0..20 {
+                let t = (i as f32 + 0.5) / 20.0;
+                for row in 0..3 {
+                    let row = row as f32;
+                    let x = 46.0 + 26.0 * t.powf(1.9) + 1.6 * row;
+                    let z = 26.0 * t.powf(0.75);
+                    let y = y + up * (row * 0.7 + 3.4 * t * t);
+                    c.egg(
+                        BONE,
+                        vec3(0.74, 0.72, 0.64),
+                        at(x, y, z),
+                        axes(0.8, 1.7, 0.75),
+                        0.0,
+                    );
+                }
             }
         }
     }
@@ -353,18 +572,20 @@ fn head(c: &mut Clay, s: f32, open: bool) {
         ],
         |_| 1.6,
     );
-    // Shutters of the jaw.
-    for k in 0..7 {
-        let t = k as f32 / 6.0;
-        c.meat(
-            if k % 3 == 1 { DEEP * 1.5 } else { RED * 1.35 },
-            &[
-                at(76.0 + 24.0 * t, 8.0 - 3.0 * t, 33.0 + 5.0 * t),
-                at(80.0 + 20.0 * t, -9.0, 41.0 + 3.0 * t),
-                at(74.0 + 22.0 * t, -26.0 + 3.0 * t, 30.0 + 4.0 * t),
-            ],
-            5.0,
-        );
+    if kin.plan.is_none() {
+        // Shutters of the jaw.
+        for k in 0..7 {
+            let t = k as f32 / 6.0;
+            c.meat(
+                if k % 3 == 1 { DEEP * 1.5 } else { RED * 1.35 },
+                &[
+                    at(76.0 + 24.0 * t, 8.0 - 3.0 * t, 33.0 + 5.0 * t),
+                    at(80.0 + 20.0 * t, -9.0, 41.0 + 3.0 * t),
+                    at(74.0 + 22.0 * t, -26.0 + 3.0 * t, 30.0 + 4.0 * t),
+                ],
+                5.0,
+            );
+        }
     }
     if open {
         return;
@@ -397,16 +618,16 @@ fn head(c: &mut Clay, s: f32, open: bool) {
 }
 
 /// Five gills a side, each with a slit of its own.
-fn gills(c: &mut Clay, deep: bool) {
+fn gills(c: &mut Cut, kin: &Kin, deep: bool) {
     // The wide pale throat between them.
     c.rod(
         SOFT,
         vec3(0.62, 0.27, 0.22),
         &[
-            w(62.0, -14.0, 0.0),
-            w(110.0, -12.0, 0.0),
-            w(170.0, -10.0, 0.0),
-            w(214.0, -8.0, 0.0),
+            kin.g(62.0, -14.0, 0.0),
+            kin.g(110.0, -12.0, 0.0),
+            kin.g(170.0, -10.0, 0.0),
+            kin.g(214.0, -8.0, 0.0),
         ],
         |t| 15.0 - 5.0 * t,
     );
@@ -416,16 +637,22 @@ fn gills(c: &mut Clay, deep: bool) {
             let x = 119.0 + 13.5 * k;
             let z = 36.0 - 1.5 * k;
             let arch = Bow::new(&[
-                w(x + 2.0, 15.0, (z - 14.0) * s),
-                w(x + 8.0, 6.0, (z - 4.0) * s),
-                w(x + 9.0, -8.0, z * s),
-                w(x + 5.0, -22.0, (z - 6.0) * s),
-                w(x - 5.0, -32.0, (z - 22.0) * s),
+                kin.g(x + 2.0, 15.0, (z - 14.0) * s),
+                kin.g(x + 8.0, 6.0, (z - 4.0) * s),
+                kin.g(x + 9.0, -8.0, z * s),
+                kin.g(x + 5.0, -22.0, (z - 6.0) * s),
+                kin.g(x - 5.0, -32.0, (z - 22.0) * s),
             ]);
             let line: Vec<Vec3> = (0..=16).map(|i| arch.at(i as f32 / 16.0)).collect();
             c.rod(BONE, PEARL, &line, |_| 1.9);
             if deep && s > 0.0 {
-                comb(c, &arch, 76, 15.0, 0.46);
+                comb(
+                    &mut c.clay,
+                    &arch,
+                    76,
+                    15.0 * kin.fat(arch.at(0.5).x).min(1.5),
+                    0.46,
+                );
             } else {
                 // Muscle that squeezes the pouch, a slit before each.
                 for j in 0..3 {
@@ -436,7 +663,7 @@ fn gills(c: &mut Clay, deep: bool) {
                         (x + 14.0 + 3.6 * j, -16.0, 45.0),
                         (x + 7.0 + 3.6 * j, -33.0, 28.0),
                     ]
-                    .map(|(x, y, z)| w(x, y, z * s))
+                    .map(|(x, y, z)| kin.g(x, y, z * s))
                     .to_vec();
                     c.meat(RED * (1.15 + 0.1 * j), &line, 2.4);
                 }
@@ -445,8 +672,8 @@ fn gills(c: &mut Clay, deep: bool) {
                 SOFT,
                 VEIN * 1.3,
                 &[
-                    w(182.0 - 3.0 * k, -33.0, 0.0),
-                    w(x + 14.0, -35.0, 10.0 * s),
+                    kin.g(182.0 - 3.0 * k, -33.0, 0.0),
+                    kin.g(x + 14.0, -35.0, 10.0 * s),
                     line[15],
                 ],
                 |_| 1.3,
@@ -456,20 +683,21 @@ fn gills(c: &mut Clay, deep: bool) {
 }
 
 #[allow(clippy::too_many_lines)]
-fn organs(c: &mut Clay) {
+fn organs(c: &mut Cut, kin: &Kin) {
     let gut = vec3(0.60, 0.31, 0.22);
     // Heart: sack, chamber, and the ringed cone before it.
+    let on = if kin.plan.is_some() { 5.0 } else { 0.0 };
     c.egg(
         SOFT,
         vec3(0.23, 0.022, 0.034),
-        w(204.0, -26.0, 5.0),
+        kin.w(204.0 + on, -26.0, 5.0 + 3.0 * on),
         axes(10.0, 6.5, 14.0),
         0.09,
     );
     c.egg(
         SOFT,
         vec3(0.40, 0.024, 0.022),
-        w(199.0, -34.0, 6.0),
+        kin.w(199.0 + on, -33.0, 6.0 + 2.6 * on),
         axes(9.5, 6.0, 11.0),
         0.05,
     );
@@ -477,9 +705,9 @@ fn organs(c: &mut Clay) {
         SOFT,
         vec3(0.56, 0.20, 0.16),
         &[
-            w(193.0, -34.0, 3.0),
-            w(180.0, -34.5, 0.0),
-            w(130.0, -34.0, 0.0),
+            kin.w(193.0 + on, -34.0, 3.0 + 2.0 * on),
+            kin.w(180.0, -34.5, on),
+            kin.w(130.0, -34.0, 0.0),
         ],
         |t| 3.8 - 2.0 * t,
     );
@@ -488,8 +716,9 @@ fn organs(c: &mut Clay) {
         let line: Vec<Vec3> = (0..=12)
             .map(|i| {
                 let t = i as f32 / 12.0;
-                let x = 218.0 + (end - 218.0) * t;
-                w(
+                let from = 218.0 + 4.0 * on;
+                let x = from + (end - from) * t;
+                kin.w(
                     x,
                     -13.0 + lift - 14.0 * (t * PI).sin(),
                     z * (0.8 + 0.3 * (t * PI).sin()),
@@ -507,7 +736,7 @@ fn organs(c: &mut Clay) {
     c.egg(
         SOFT,
         vec3(0.060, 0.170, 0.050),
-        w(300.0, -8.0, 37.0),
+        kin.w(300.0, -8.0, 37.0),
         [vec3(12.0, 2.0, 0.0), vec3(-0.5, 3.6, 0.0), Vec3::Z * 3.6],
         0.02,
     );
@@ -516,13 +745,13 @@ fn organs(c: &mut Clay) {
         SOFT,
         gut,
         &[
-            w(214.0, -6.0, 0.0),
-            w(270.0, 2.0, 6.0),
-            w(340.0, 4.0, 14.0),
-            w(410.0, -2.0, 20.0),
-            w(446.0, -14.0, 23.0),
-            w(436.0, -27.0, 24.0),
-            w(404.0, -28.0, 22.0),
+            kin.w(214.0, -6.0, 0.0),
+            kin.w(270.0, 2.0, 6.0),
+            kin.w(340.0, 4.0, 14.0),
+            kin.w(410.0, -2.0, 20.0),
+            kin.w(446.0, -14.0, 23.0),
+            kin.w(436.0, -27.0, 24.0),
+            kin.w(404.0, -28.0, 22.0),
         ],
         |t| 13.0 * smooth(-0.25, 0.25, t) * (1.0 - 0.66 * smooth(0.55, 0.85, t)),
     );
@@ -530,9 +759,9 @@ fn organs(c: &mut Clay) {
         SOFT,
         vec3(0.20, 0.014, 0.026),
         &[
-            w(414.0, 9.0, 27.0),
-            w(450.0, 0.0, 32.0),
-            w(458.0, -20.0, 32.0),
+            kin.w(414.0, 9.0, 27.0),
+            kin.w(450.0, 0.0, 32.0),
+            kin.w(458.0, -20.0, 32.0),
         ],
         |t| 4.6 * (t * PI).sin().max(0.05).sqrt(),
     );
@@ -540,20 +769,20 @@ fn organs(c: &mut Clay) {
         SOFT,
         vec3(0.66, 0.44, 0.28),
         &[
-            w(396.0, -34.0, 28.0),
-            w(424.0, -36.0, 30.0),
-            w(446.0, -30.0, 30.0),
+            kin.w(396.0, -34.0, 28.0),
+            kin.w(424.0, -36.0, 30.0),
+            kin.w(446.0, -30.0, 30.0),
         ],
         |t| 3.0 * (t * PI).sin().max(0.05).sqrt() * (1.0 + 0.12 * (t * 40.0).sin()),
     );
     // The gut cut open: its lining climbs round a stair of ten turns.
-    let core = |t: f32| w(462.0 + 98.0 * t, -16.0 - 2.0 * (t * PI).sin(), 16.0);
+    let core = |t: f32| kin.w(462.0 + 98.0 * t, -16.0 - 2.0 * (t * PI).sin(), 16.0);
     let wide = |t: f32| 14.5 * smooth(-0.08, 0.12, t) * smooth(1.10, 0.80, t);
     let shell = |u: f32, v: f32| {
         let a = PI * (0.42 + 1.16 * v);
         (core(u) + (Vec3::Y * a.sin() + Vec3::Z * a.cos()) * (wide(u) + 0.8)) * 0.001
     };
-    sheet(c.tris, SOFT, 120, 60, |u, v| {
+    sheet(c.clay.tris, SOFT, 120, 60, |u, v| {
         let n = bent(shell, u.clamp(0.003, 0.997), v.clamp(0.003, 0.997));
         let n = if n.dot(shell(u, v) - core(u) * 0.001) > 0.0 {
             -n
@@ -562,17 +791,18 @@ fn organs(c: &mut Clay) {
         };
         corner(shell(u, v), n, gut * 0.9)
     });
+    let turns = kin.plan.map_or(10.0, |p| p.turns);
     let stair = |u: f32, v: f32| {
-        let a = u * TAU * 10.0;
-        let lean = 3.4 * (1.0 - v);
+        let a = u * TAU * turns;
+        let lean = 34.0 / turns * (1.0 - v);
         let out = Vec3::Y * a.sin() + Vec3::Z * a.cos();
         (core(u) + out * wide(u) * v.max(0.03) + Vec3::X * lean) * 0.001
     };
     for face in [1.0f32, -1.0] {
-        sheet(c.tris, SOFT, 900, 24, |u, v| {
+        sheet(c.clay.tris, SOFT, 90 * turns as usize, 24, |u, v| {
             let n = bent(stair, u.clamp(0.001, 0.999), v.clamp(0.02, 0.98));
             let n = if n.x * face < 0.0 { -n } else { n };
-            let p = stair(u, v) + n * 0.0004;
+            let p = stair(u, v) + n * 0.004 / turns;
             corner(
                 p,
                 n,
@@ -584,9 +814,9 @@ fn organs(c: &mut Clay) {
         SOFT,
         gut * 0.85,
         &[
-            w(558.0, -16.0, 15.0),
-            w(576.0, -20.0, 8.0),
-            w(590.0, -32.0, 0.0),
+            kin.w(558.0, -16.0, 15.0),
+            kin.w(576.0, -20.0, 8.0),
+            kin.w(590.0, -32.0, 0.0),
         ],
         |t| 5.4 - 2.4 * t,
     );
@@ -595,18 +825,46 @@ fn organs(c: &mut Clay) {
         SOFT,
         vec3(0.45, 0.10, 0.075),
         &[
-            w(566.0, -14.0, 13.0),
-            w(554.0, -3.0, 16.0),
-            w(534.0, 1.0, 17.0),
+            kin.w(566.0, -14.0, 13.0),
+            kin.w(554.0, -3.0, 16.0),
+            kin.w(534.0, 1.0, 17.0),
         ],
         |t| 1.0 + 2.8 * smooth(0.2, 0.5, t) * (1.0 - t.powi(8)).max(0.02).sqrt(),
     );
+    if kin.plan.is_some_and(|p| p.warm) {
+        // Red muscle deep against the spine, kept warm by a net of vessels
+        // that run against each other.
+        for k in 0..5 {
+            let k = k as f32;
+            let line: Vec<Vec3> = (0..=8)
+                .map(|i| {
+                    let x = 590.0 + 14.0 * k + (170.0 - 20.0 * k) * i as f32 / 8.0;
+                    kin.w(x, kin.chord(x) - 9.0 + 4.6 * k, 9.0 + 1.5 * (k - 2.0).abs())
+                })
+                .collect();
+            c.meat(vec3(0.30, 0.020, 0.022), &line, 3.4);
+        }
+        for k in 0..16 {
+            let x = 226.0 + 3.2 * k as f32;
+            let colour = if k % 2 == 0 { ARTERY } else { VEIN };
+            c.rod(
+                SOFT,
+                colour,
+                &[
+                    kin.w(x, 6.0, 12.0),
+                    kin.w(x + 4.0, -1.0, 24.0),
+                    kin.w(x + 3.0, -8.0, 30.0),
+                ],
+                |_| 0.8,
+            );
+        }
+    }
     // Kidneys: long bands along the roof.
     for s in [1.0f32, -1.0] {
         let line: Vec<Vec3> = (0..=16)
             .map(|i| {
                 let x = 236.0 + 340.0 * i as f32 / 16.0;
-                w(x, chord(x) - 10.0, 8.5 * s)
+                kin.w(x, kin.chord(x) - 10.0, 8.5 * s)
             })
             .collect();
         c.rod(SOFT, vec3(0.20, 0.024, 0.022), &line, |t| {
@@ -618,11 +876,11 @@ fn organs(c: &mut Clay) {
             SOFT,
             colour,
             &[
-                w(300.0 + o, chord(300.0) - 8.0, 2.0),
-                w(330.0 + o, 14.0, 25.0),
-                w(400.0, 7.0 + o, 33.0),
-                w(470.0, -1.0 + o, 26.0),
-                w(550.0, -2.0 + o, 21.0),
+                kin.w(300.0 + o, kin.chord(300.0) - 8.0, 2.0),
+                kin.w(330.0 + o, 14.0, 25.0),
+                kin.w(400.0, 7.0 + o, 33.0),
+                kin.w(470.0, -1.0 + o, 26.0),
+                kin.w(550.0, -2.0 + o, 21.0),
             ],
             |t| 1.6 - 0.9 * t,
         );
@@ -634,16 +892,16 @@ fn organs(c: &mut Clay) {
             SOFT,
             NERVE,
             &[
-                w(122.0, 18.0, 6.0 * s),
-                w(150.0, 21.0, 22.0 * s),
-                w(240.0, 14.0, 34.0 * s),
+                kin.w(122.0, 18.0, 6.0 * s),
+                kin.w(150.0, 21.0, 22.0 * s),
+                kin.w(240.0, 14.0, 34.0 * s),
             ],
             |t| 1.3 - 0.8 * t,
         );
         c.egg(
             SOFT,
             brain,
-            w(40.0, 4.0, 15.0 * s),
+            kin.w(40.0, 4.0, 15.0 * s),
             axes(5.0, 4.0, 5.0),
             0.05,
         );

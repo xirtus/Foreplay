@@ -2,9 +2,9 @@
 //! Sea grass: tufts of true flowering plants. A shoot is a short sheath with a few straps in it,
 //! the youngest in the middle; old straps carry a white crust from the tip down, turn brown, and
 //! have bites taken out of them by parrotfish.
-use crate::SeaLod;
 use crate::mesh::{Path, SeaMesh, SeaVertex, Skin};
 use crate::rng::{Rng, wander};
+use crate::{Dial, SeaLod, Style};
 use bevy_math::Vec3;
 use std::f32::consts::TAU;
 
@@ -56,6 +56,7 @@ struct Leaf {
     length: f32,
     width: f32,
     lean: f32,
+    soft: f32,
     arch: f32,
     twist: f32,
     wave: u32,
@@ -67,13 +68,17 @@ struct Leaf {
     tint: f32,
 }
 
-fn leaves(s: &Species, seed: u64) -> Vec<Leaf> {
+fn leaves(s: &Species, style: &Style, seed: u64) -> Vec<Leaf> {
     let mut rng = Rng::new(seed ^ 0x5EA6_4A55);
     let mut all = Vec::new();
-    for shoot in 0..s.shoots {
+    let shoots = style.many(s.shoots, Dial::Fullness);
+    let open = style.times(Dial::Spread);
+    let soft = style.times(Dial::Softness);
+    for shoot in 0..shoots {
         // shoots stand along a runner in the sand, not in a ring
         let a = shoot as f32 * 2.4 + rng.range(-0.5, 0.5);
-        let r = s.spread * ((shoot as f32 + 0.4) / s.shoots as f32).sqrt() * rng.range(0.75, 1.2);
+        let r =
+            s.spread * open * ((shoot as f32 + 0.4) / shoots as f32).sqrt() * rng.range(0.75, 1.2);
         let root = Vec3::new(a.cos() * r, 0.0, a.sin() * r);
         let faces = rng.range(0.0, TAU);
         let n = rng.range(s.leaves[0], s.leaves[1]).round() as usize;
@@ -83,7 +88,7 @@ fn leaves(s: &Species, seed: u64) -> Vec<Leaf> {
             let old = k as f32 / (n - 1).max(1) as f32;
             let heading = faces + if k % 2 == 0 { 0.0 } else { TAU * 0.5 } + rng.range(-0.45, 0.45);
             let young = if old < 0.2 { rng.range(0.45, 0.8) } else { 1.0 };
-            let age = (old * 0.75 + rng.range(-0.25, 0.25)).clamp(0.0, 0.95);
+            let age = style.aged((old * 0.75 + rng.range(-0.25, 0.25)).clamp(0.0, 0.95));
             let bitten = rng.f() < 0.22 + 0.3 * age;
             let bite = (
                 rng.range(0.35, 0.85),
@@ -93,10 +98,16 @@ fn leaves(s: &Species, seed: u64) -> Vec<Leaf> {
             all.push(Leaf {
                 root: root + Vec3::new(heading.cos(), 0.0, heading.sin()) * (0.002 + 0.004 * old),
                 heading,
-                length: rng.range(s.length[0], s.length[1]) * vigour * young,
-                width: rng.range(s.width[0], s.width[1]) * (0.8 + 0.2 * young),
-                lean: s.lean * (0.3 + 1.6 * old) * rng.range(0.6, 1.4),
-                arch: s.arch * (0.35 + 1.1 * old) * rng.range(0.4, 1.5),
+                length: rng.range(s.length[0], s.length[1])
+                    * vigour
+                    * young
+                    * style.times(Dial::Length),
+                width: rng.range(s.width[0], s.width[1])
+                    * (0.8 + 0.2 * young)
+                    * style.times(Dial::Width),
+                lean: s.lean * open * (0.3 + 1.6 * old) * rng.range(0.6, 1.4),
+                soft,
+                arch: s.arch * soft * (0.35 + 1.1 * old) * rng.range(0.4, 1.5),
                 twist: rng.gauss() * 2.6,
                 wave: rng.next_u64() as u32,
                 age,
@@ -111,15 +122,15 @@ fn leaves(s: &Species, seed: u64) -> Vec<Leaf> {
 }
 
 #[must_use]
-pub fn grow(s: &Species, seed: u64, lod: SeaLod) -> SeaMesh {
-    let mut all = leaves(s, seed);
+pub fn grow(s: &Species, style: &Style, seed: u64, lod: SeaLod) -> SeaMesh {
+    let mut all = leaves(s, style, seed);
     let count = all.len();
     // fewer leaves further off, each a little wider, so that the tuft covers as much
     let (keep, rows, wider) = lod.pick([
         (count, 22, 1.0),
         (count, 10, 1.0),
-        (count.min(15), 4, 1.5),
-        (count.min(6), 2, 2.9),
+        (count.min(style.many(15, Dial::Fullness)), 4, 1.5),
+        (count.min(style.many(6, Dial::Fullness)), 2, 2.9),
     ]);
     all.sort_by(|a, b| a.rank.total_cmp(&b.rank));
     all.truncate(keep);
@@ -143,7 +154,7 @@ fn strap(mesh: &mut SeaMesh, s: &Species, leaf: &Leaf, rows: usize, wider: f32, 
         |t| {
             // it arches over more towards the tip, where it is thin and heavy with crust
             // and it is limp: the water leaves slow bends in it, forward and sideways
-            let soft = 0.4 + t;
+            let soft = leaf.soft * (0.4 + t);
             Vec3::new(
                 -leaf.arch * 2.0 * t + 1.9 * soft * wander(t * 3.2, leaf.wave),
                 0.35 * soft * wander(t * 2.6, leaf.wave ^ 5),

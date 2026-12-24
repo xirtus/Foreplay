@@ -5,13 +5,13 @@
 //! Has RockForge grow the rocks of the reef and writes them small:
 //! `cargo run --release -p foreplay-swell --example bake_stones -- crates/foreplay-swell/assets/stones.swell`
 use bevy_math::Vec3;
-use foreplay_reef::{Coral, CoralSpec, Form, Piece, ReefSpec, coral, reef_rock};
+use foreplay_reef::{ColdForm, ColdSpec, Coral, CoralSpec, Form, Piece, ReefSpec, cold_rock, coral, reef_rock};
 
-/// `cargo run ... -- FILE corals` writes the corals in place of the rocks.
+/// `cargo run ... -- FILE corals` writes the corals in place of the rocks, `cold` those of the kelp cove.
 fn main() {
-    let corals = std::env::args().nth(2).is_some_and(|a| a == "corals");
+    let what = std::env::args().nth(2).unwrap_or_default();
     let out = std::env::args().nth(1).expect("where to write");
-    let pieces = if corals { corals_() } else { rocks() };
+    let pieces = match what.as_str() { "corals" => corals(), "cold" => cold(), _ => rocks() };
     let mut bytes = b"STONES1\0".to_vec();
     let word = |b: &mut Vec<u8>, v: u32| b.extend(v.to_le_bytes());
     word(&mut bytes, pieces.len() as u32);
@@ -75,7 +75,7 @@ fn rocks() -> Vec<Piece> {
 }
 
 /// Two of each, in the order of `Coral::ALL`.
-fn corals_() -> Vec<Piece> {
+fn corals() -> Vec<Piece> {
     std::thread::scope(|s| {
         let all: Vec<_> = Coral::ALL
             .into_iter()
@@ -91,5 +91,26 @@ fn corals_() -> Vec<Piece> {
             })
             .collect();
         all.into_iter().flat_map(|h| h.join().expect("a coral")).collect()
+    })
+}
+
+fn cold() -> Vec<Piece> {
+    std::thread::scope(|s| {
+        [
+            (ColdForm::Pinnacle, Vec3::new(4.2, 6.2, 4.0), 5u64),
+            (ColdForm::Block, Vec3::new(3.6, 2.4, 3.0), 12),
+            (ColdForm::Pile, Vec3::new(5.0, 2.2, 4.4), 21),
+            (ColdForm::Boulder, Vec3::new(2.2, 1.6, 2.0), 33),
+        ]
+        .map(|(form, size, seed)| {
+            s.spawn(move || {
+                let mut spec = ColdSpec::new(form, size, seed);
+                spec.triangles = [40_000, 8_000, 1_400, 220];
+                cold_rock(&spec).expect("a cold rock")
+            })
+        })
+        .into_iter()
+        .map(|h| h.join().expect("a cold rock"))
+        .collect()
     })
 }

@@ -11,6 +11,7 @@ use super::{Bone, CORNER, Corner, DEPTH, Eye, GRID, HDR, HUNG, Hung, Look, Momen
 use crate::dive::site::Site;
 use bevy_math::{Mat4, Quat, Vec3, Vec4};
 use bytemuck::{Pod, Zeroable};
+use foreplay_eyes::{AnimalEye, Eye as Eyes, EyePicture};
 use foreplay_seaflora::{SeaMesh, SeaVertex};
 use wgpu::util::DeviceExt;
 
@@ -60,6 +61,21 @@ impl Grove {
         [at.x, at.y, at.z, yaw, size, luck, light, 0.0, up.x, up.y, up.z, 0.0]
     }
 }
+
+/// Whose eyes the picture knows, in the order of their kinds (`dive::shape::kind::EYE` and on).
+pub const EYES: [AnimalEye; 11] = [
+    AnimalEye::SeaOtter,
+    AnimalEye::Garibaldi,
+    AnimalEye::Salmon,
+    AnimalEye::LeopardShark,
+    AnimalEye::WhiteShark,
+    AnimalEye::BatRay,
+    AnimalEye::Turtle,
+    AnimalEye::Dolphin,
+    AnimalEye::BlueWhale,
+    AnimalEye::Orca,
+    AnimalEye::SeaLion,
+];
 
 /// An animal: its bones are `bones[first..]` of the picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -161,6 +177,7 @@ pub(super) struct Reef {
     layout: wgpu::BindGroupLayout,
     floor_v: wgpu::TextureView,
     net_v: wgpu::TextureView,
+    eyes_v: wgpu::TextureView,
     bones: wgpu::Buffer,
     shade: wgpu::TextureView,
     grid: wgpu::Buffer,
@@ -201,8 +218,8 @@ struct Own {
 }
 
 impl Look {
-    /// Makes ready to draw under water.
-    pub fn open_reef(&mut self, site: &Site) {
+    /// Makes ready to draw under water. `person` is what the diver's eyes are like: they come after [`EYES`].
+    pub fn open_reef(&mut self, site: &Site, person: &Eyes) {
         let (device, queue) = (self.device.clone(), self.queue.clone());
         let make = |label, [w, h, d]: [u32; 3], mips, format, usage| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -236,6 +253,23 @@ impl Look {
                 fill(&net_t, k as u32, layer as u32, bytemuck::cast_slice(m), size >> k, 2);
             }
         }
+        // all eyes: iris and white of each, one after the other
+        let size = 256u32;
+        let eyes: Vec<EyePicture> = std::thread::scope(|s| {
+            let mut all: Vec<_> = EYES.iter().map(|who| s.spawn(|| Eyes::animal(*who, 3).picture(size))).collect();
+            all.push(s.spawn(|| person.picture(size)));
+            all.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        let eyes_t = make("eyes", [size, size, 2 * eyes.len() as u32], super::full_mips(size), wgpu::TextureFormat::Rgba8UnormSrgb, put);
+        for (layer, mips) in eyes.iter().flat_map(|e| &e.layers).enumerate() {
+            for (k, m) in mips.iter().enumerate() {
+                fill(&eyes_t, k as u32, layer as u32, m, size >> k, 4);
+            }
+        }
+        let eyes_v = eyes_t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let four = |v: &[f32; 4]| format!("vec4<f32>({:.6}, {:.6}, {:.6}, {:.6})", v[0], v[1], v[2], v[3]);
+        let shapes: Vec<String> = eyes.iter().map(|e| format!("EyeShape({})", e.shape.iter().map(four).collect::<Vec<_>>().join(", "))).collect();
+        let shapes = format!("const EYES = array<EyeShape, {}>({});", shapes.len(), shapes.join(",\n"));
         let shade = make("deep shade", [SHADE, SHADE, 1], 1, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default());
         let floor_v = floor_t.create_view(&Default::default());
         let net_v = net_t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
@@ -250,15 +284,16 @@ impl Look {
                 entry(1, seen, tex(false, wgpu::TextureViewDimension::D2)),
                 entry(2, seen, tex(true, wgpu::TextureViewDimension::D2Array)),
                 entry(3, wgpu::ShaderStages::VERTEX, buffer(wgpu::BufferBindingType::Storage { read_only: true })),
+                entry(4, wgpu::ShaderStages::FRAGMENT, tex(true, wgpu::TextureViewDimension::D2Array)),
             ],
         });
         let one = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("one"), entries: &[entry(0, wgpu::ShaderStages::FRAGMENT, tex(true, wgpu::TextureViewDimension::D2))] });
         let params = device.create_buffer(&wgpu::BufferDescriptor { label: Some("deep"), size: size_of::<Deep>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let bones = bone_buffer(&device, 1024);
-        let group = deep_group(&device, &layout, &params, &floor_v, &net_v, &bones);
+        let group = deep_group(&device, &layout, &params, &floor_v, &net_v, &bones, &eyes_v);
 
         let read = |name: &str, own: &str| std::env::var("SWELL_SHADERS").ok().and_then(|d| std::fs::read_to_string(format!("{d}/{name}.wgsl")).ok()).unwrap_or_else(|| own.to_owned());
-        let source = format!("{}\n{}\n{}\n{}\n{}\n{}", read("common", include_str!("common.wgsl")), foreplay_seaflora::SWAY_WGSL, foreplay_seaflora::SKIN_WGSL, foreplay_quarry::ROCK_LOOK_WGSL, foreplay_reef::REEF_LOOK_WGSL, read("deep", include_str!("deep.wgsl")));
+        let source = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", read("common", include_str!("common.wgsl")), foreplay_seaflora::SWAY_WGSL, foreplay_seaflora::SKIN_WGSL, foreplay_quarry::ROCK_LOOK_WGSL, foreplay_reef::REEF_LOOK_WGSL, foreplay_fauna::skin::SKIN_WGSL, foreplay_eyes::EYE_WGSL, shapes, read("deep", include_str!("deep.wgsl")));
         let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("deep"), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let shared_layout = self.water.get_bind_group_layout(0);
         let lay = |label, groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: groups, immediate_size: 0 });
@@ -339,6 +374,7 @@ impl Look {
             layout,
             floor_v,
             net_v,
+            eyes_v,
             bones,
             shade,
             sun,
@@ -420,7 +456,7 @@ impl Look {
     /// Draws one moment under water into `out`, `size` pixels large.
     pub fn draw_under(&mut self, out: &wgpu::TextureView, size: (u32, u32), m: &Under<'_>) {
         self.resize(size);
-        let still = Moment { time: m.time, eye: m.eye, exposure: m.exposure, rider: m.focus, trail: &[], wake: &[], bones: &[], coast: 0.0 };
+        let still = Moment { time: m.time, eye: m.eye, exposure: m.exposure, rider: m.focus, trail: &[], wake: &[], bones: &[], herds: &[], coast: 0.0 };
         let Some(mut reef) = self.reef.take() else { return };
         // the shadows cover what is near, sharpest where one looks; whole steps, so that they do not crawl
         let reach = 24.0f32;
@@ -452,7 +488,7 @@ impl Look {
         self.queue.write_buffer(&reef.params, 0, bytemuck::bytes_of(&d));
         if m.bones.len() as u64 * 32 > reef.bones.size() {
             reef.bones = bone_buffer(&self.device, m.bones.len().next_power_of_two());
-            reef.group = deep_group(&self.device, &reef.layout, &reef.params, &reef.floor_v, &reef.net_v, &reef.bones);
+            reef.group = deep_group(&self.device, &reef.layout, &reef.params, &reef.floor_v, &reef.net_v, &reef.bones, &reef.eyes_v);
         }
         self.queue.write_buffer(&reef.bones, 0, bytemuck::cast_slice(m.bones));
         self.under_targets(&mut reef, size);
@@ -686,7 +722,7 @@ fn bone_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor { label: Some("bones"), size: count.max(1) as u64 * 32, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
 }
 
-fn deep_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, params: &wgpu::Buffer, floor: &wgpu::TextureView, net: &wgpu::TextureView, bones: &wgpu::Buffer) -> wgpu::BindGroup {
+fn deep_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, params: &wgpu::Buffer, floor: &wgpu::TextureView, net: &wgpu::TextureView, bones: &wgpu::Buffer, eyes: &wgpu::TextureView) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("deep"),
         layout,
@@ -695,6 +731,7 @@ fn deep_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, params: &wg
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(floor) },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(net) },
             wgpu::BindGroupEntry { binding: 3, resource: bones.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(eyes) },
         ],
     })
 }

@@ -155,14 +155,15 @@ impl SeaMesh {
         }
     }
 
-    /// Lays a grown sheet along `path`, `wide` times as wide as it was grown. Only the last row
+    /// Lays a grown sheet along `path`, `wide` times as wide as it was grown and its waves `deep`
+    /// times as deep. Only the last row
     /// closes to one point. `paint` and `sway` take the place across (-1 to 1) and along (0 to 1).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn blade(
         &mut self,
         path: &Path,
         sheet: &Sheet,
-        wide: f32,
+        [wide, deep]: [f32; 2],
         cut: [usize; 2],
         part: &Part,
         paint: impl Fn(f32, f32) -> (Vec3, f32, f32),
@@ -170,6 +171,7 @@ impl SeaMesh {
     ) {
         let [cols, rows] = cut;
         let long = path.length() / sheet.length;
+        let steep = deep.max(1e-3);
         let mut before = 0;
         for r in 0..=rows {
             let t = r as f32 / rows as f32;
@@ -183,9 +185,14 @@ impl SeaMesh {
                 };
                 let (p, n) = sheet.at(u, t);
                 let at = path.at((p.y / sheet.length).clamp(0.0, 1.0));
-                let point = at.point + (at.side * p.x + at.face * p.z) * wide;
-                // a surface stretched by (wide, long, wide) has its normal squeezed by the same
-                let n = Vec3::new(n.x / wide, n.y / long, n.z / wide);
+                let point = at.point
+                    + if wide == deep {
+                        (at.side * p.x + at.face * p.z) * wide
+                    } else {
+                        at.side * (p.x * wide) + at.face * (p.z * deep)
+                    };
+                // a surface stretched by (wide, long, deep) has its normal squeezed by the same
+                let n = Vec3::new(n.x / wide, n.y / long, n.z / steep);
                 let normal = (at.side * n.x + at.along * n.y + at.face * n.z).normalize_or(at.face);
                 let (color, thin, age) = paint(u, t);
                 let (sway, hold) = sway(t, at.point);

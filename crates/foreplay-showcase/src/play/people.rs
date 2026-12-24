@@ -14,11 +14,11 @@ use foreplay_persona::people_bridge::people_params;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// Who the player is, by name in Persona's cast.
-pub const PLAYER: &str = "Dorian";
+/// Who the player is, by name in Persona's cast (newest `LIFELIKE` set).
+pub const PLAYER: &str = "Diego";
 
-/// The people in town, by name; walkers beyond these are random people.
-pub const TOWN: [&str; 8] = ["Alma", "Ellis", "Wren", "Kofi", "Iris", "Theo", "Naomi", "Jun"];
+/// The people in town, by name (`LIFELIKE` + `V3` cast); walkers beyond these are random people.
+pub const TOWN: [&str; 8] = ["Elowen", "Lucia", "Maeve", "Oscar", "Astrid", "Stefan", "Sky v3", "Amara v3"];
 
 /// Hair strands on the player's head. Each is drawn wider than a real hair, so
 /// that a few thousand cover the scalp.

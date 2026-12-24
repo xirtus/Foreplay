@@ -246,6 +246,8 @@ pub struct Blade<'a> {
     pub put: &'a dyn Fn(Vec2) -> Vec3,
     pub out: Vec3,
     pub thick: f32,
+    /// How much its rays show.
+    pub rays: f32,
     /// Saddles run up into it.
     pub tint: &'a dyn Fn(Vec2, f32) -> Vec3,
 }
@@ -275,9 +277,14 @@ impl Blade<'_> {
             * (1.0 - 0.80 * v)
             * (1.45 * u.sqrt() - 1.4 * u + 0.35 * u * u - 0.40 * u * u * u).max(0.0);
         let t = t * smooth(1.0, 0.96, v).max(0.1);
-        let fray = 0.0011 * noise(vec2(v * 90.0, self.thick * 900.0)) * smooth(0.85, 1.0, u);
-        let ray =
-            0.00018 * (v * 260.0 + 2.0 * noise(vec2(v * 30.0, 1.0))).sin() * smooth(0.35, 0.8, u);
+        let fray = 0.0011
+            * noise(vec2(v * 90.0, self.thick * 900.0))
+            * smooth(0.85, 1.0, u)
+            * (2.2 - 1.2 * self.rays);
+        let ray = 0.00018
+            * self.rays
+            * (v * 260.0 + 2.0 * noise(vec2(v * 30.0, 1.0))).sin()
+            * smooth(0.35, 0.8, u);
         (self.put)(q + vec2(fray, 0.0)) + self.out * side * (t + ray * smooth(1.0, 0.8, u))
     }
 
@@ -317,6 +324,7 @@ pub fn fins(mut put: impl FnMut(Option<f32>, &Blade)) {
                 put: at,
                 out,
                 thick,
+                rays: 1.0,
                 tint,
             },
         );

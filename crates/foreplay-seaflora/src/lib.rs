@@ -19,13 +19,16 @@ pub mod drape;
 pub mod frill;
 pub mod grass;
 pub mod kelp;
+pub mod kinds;
 pub mod mesh;
 pub mod reef;
 pub mod rng;
 pub mod sargassum;
+pub mod style;
 pub mod sway;
 
 pub use mesh::{SeaMesh, SeaVertex, Skin};
+pub use style::{Dial, Ground, Habit, Knob, MATERIALS, Style, habit, knobs};
 
 /// `sea_sway`: moves a vertex with the water. For the vertex shader.
 pub const SWAY_WGSL: &str = include_str!("../shaders/sway.wgsl");
@@ -121,24 +124,49 @@ impl SeaPlant {
             Self::CoralWeed => "coral-weed",
         }
     }
+
+    /// The name to show.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::TurtleGrass => "Turtle grass",
+            Self::ManateeGrass => "Manatee grass",
+            Self::Sargassum => "Sargassum",
+            Self::Halimeda => "Halimeda",
+            Self::Turf => "Turf",
+            Self::SeaLettuce => "Sea lettuce",
+            Self::PeacocksTail => "Peacock's tail",
+            Self::GiantKelp => "Giant kelp",
+            Self::Oarweed => "Oarweed",
+            Self::WalkingKelp => "Walking kelp",
+            Self::RedSheet => "Red sheet",
+            Self::SeaComb => "Sea comb",
+            Self::CoralWeed => "Coral weed",
+        }
+    }
+
+    /// How light its leaves are on average, for a picked colour to keep their light and dark.
+    pub(crate) const fn body(self) -> f32 {
+        match self {
+            Self::TurtleGrass => 0.095,
+            Self::ManateeGrass => 0.099,
+            Self::Sargassum => 0.186,
+            Self::Halimeda => 0.103,
+            Self::Turf => 0.063,
+            Self::SeaLettuce => 0.111,
+            Self::PeacocksTail => 0.122,
+            Self::GiantKelp => 0.086,
+            Self::Oarweed => 0.049,
+            Self::WalkingKelp => 0.051,
+            Self::RedSheet => 0.026,
+            Self::SeaComb => 0.038,
+            Self::CoralWeed => 0.155,
+        }
+    }
 }
 
-/// Grows one plant.
+/// Grows one plant as it is in nature. To change it, see [`Style`].
 #[must_use]
 pub fn grow(plant: SeaPlant, seed: u64, lod: SeaLod) -> SeaMesh {
-    match plant {
-        SeaPlant::TurtleGrass => grass::grow(&grass::TURTLE, seed, lod),
-        SeaPlant::ManateeGrass => grass::grow(&grass::MANATEE, seed, lod),
-        SeaPlant::Sargassum => sargassum::grow(seed, lod),
-        SeaPlant::Halimeda => reef::halimeda(seed, lod),
-        SeaPlant::Turf => reef::turf(seed, lod),
-        SeaPlant::SeaLettuce => reef::sea_lettuce(seed, lod),
-        SeaPlant::PeacocksTail => reef::peacocks_tail(seed, lod),
-        SeaPlant::GiantKelp => kelp::grow(&kelp::KelpSpec::default(), seed, lod),
-        SeaPlant::Oarweed => cove::oarweed(seed, lod),
-        SeaPlant::WalkingKelp => cove::walking_kelp(seed, lod),
-        SeaPlant::RedSheet => cove::red_sheet(seed, lod),
-        SeaPlant::SeaComb => cove::sea_comb(seed, lod),
-        SeaPlant::CoralWeed => cove::coral_weed(seed, lod),
-    }
+    Style::new(plant).grow(seed, lod)
 }
