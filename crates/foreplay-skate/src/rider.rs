@@ -668,8 +668,8 @@ impl Rider {
         s.shoulders += 0.22 * turn * self.sign() * if backward { -1.0 } else { 1.0 };
         s.hips -= 0.05 * turn.abs();
         let low = self.surf.clamp(0.0, 1.0);
-        s.hips -= 0.10 * low + 0.12 * rig.crouch_depth * low;
-        s.fold += 0.16 * low + 0.5 * rig.crouch_depth * low;
+        s.hips -= 0.08 * low + 0.06 * rig.crouch_depth * low;
+        s.fold += 0.06 * low;
         s.arms[0].out += 0.45 * low;
         s.arms[0].ahead += 0.25 * low;
         s.arms[1].out += 0.55 * low;

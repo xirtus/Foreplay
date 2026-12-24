@@ -32,11 +32,13 @@ struct Out {
         s = 0.0;
         for (var k = 0; k < 9; k++) { s += textureSampleCompareLevel(shade_t, shade_s, uv + (vec2(f32(k % 3), f32(k / 3)) - 1.0) / 1100.0, q.z + 0.0016) / 9.0; }
     }
-    let sun = f.sun_c.rgb * through(max(l.y - 0.1, 0.0)) * s;
+    let sun = f.sun_c.rgb * through(max(l.y - 0.1, 0.0) * 0.45) * s; // light also comes round through the thin lip and the open mouth
     let nl = dot(n, f.sun.xyz);
     // light from the sky, and green light off the water below
-    let dome = mix(sky(vec3(0.0, 1.0, 0.0)), sky(normalize(vec3(n.x, abs(n.y) + 0.25, n.z))), 0.5) * mix(0.35, 1.0, 0.5 + 0.5 * n.y) * max(l.z, 0.25)
-        + f.sun_c.rgb * vec3(0.010, 0.040, 0.042) * (0.5 - 0.5 * n.y) + f.sun_c.rgb * vec3(0.006, 0.020, 0.018);
+    let dome = mix(sky(vec3(0.0, 1.0, 0.0)), sky(normalize(vec3(n.x, abs(n.y) + 0.25, n.z))), 0.5) * mix(0.35, 1.0, 0.5 + 0.5 * n.y) * max(l.z, 0.45)
+        + f.sun_c.rgb * vec3(0.010, 0.030, 0.032) * (0.5 - 0.5 * n.y)
+        // the open mouth ahead and the bright sea in front of the wave
+        + f.sun_c.rgb * vec3(0.062, 0.058, 0.050) * (0.55 + 0.45 * dot(n, normalize(vec3(0.7, 0.25, 0.65))));
     var c = i.c; var gloss = 0.0; var rough = 0.4;
     var wrap = max(nl, 0.0);
     if (i.kind < 0.5) { // skin, wet
@@ -62,5 +64,5 @@ struct Out {
     c += min(sun * d * gloss * 2.2 * max(nl, 0.0), vec3(24.0));
     c += sky(reflect(way, n) * vec3(1.0, 1.0, 1.0)) * fr * (1.0 - rough) * 0.55 * max(l.z, 0.2);
     // under water a thing is dimmed by what lies between; the water itself does the rest
-    return vec4(haze(c, way, far), 1.0);
+    return vec4(min(max(haze(c, way, far), vec3(0.0)), vec3(40.0)), 1.0);
 }

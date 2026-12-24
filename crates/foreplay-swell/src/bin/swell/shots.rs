@@ -17,7 +17,7 @@ const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 12] = [
     ("r-near", [4.2, 0.9, 2.6], [0.0, 0.9, 0.0], 45.0),
     ("r-front", [7.5, 0.7, 2.2], [0.0, 1.0, 0.0], 40.0),
     ("r-side", [1.5, 1.3, 6.0], [0.0, 0.9, 0.0], 50.0),
-    ("r-behind", [-4.2, 1.1, 0.8], [6.0, 0.9, 0.2], 72.0),
+    ("r-behind", [-6.0, 1.3, 4.2], [5.0, 1.0, -0.6], 62.0),
     ("bay", [-14.0, 3.4, -1.5], [30.0, 2.0, 3.0], 60.0),
     ("channel", [24.0, 1.7, 13.0], [-3.0, 2.3, -1.0], 38.0),
     ("tube", [-8.6, 0.75, 1.35], [12.0, 1.9, 0.5], 78.0),
@@ -71,8 +71,9 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
         } else {
             Eye { at: Vec3::from(*at) + on, to: Vec3::from(*to) + on, up: Vec3::Y, fov: *fov, wet: 0.0 }
         };
-        let px = still(&mut look, (w, h), &Moment { time, eye, exposure: 1.0, rider: r.at + r.up * 0.8, trail: game.trail(), coast: 0.75 * on.x })?;
-        image::RgbaImage::from_raw(w, h, px).ok_or("the picture came back incomplete")?.save(format!("{dir}/{name}.png"))?;
+        let px = still(&mut look, (2 * w, 2 * h), &Moment { time, eye, exposure: 1.0, rider: r.at + r.up * 0.8, trail: game.trail(), wake: &game.wake(), coast: 0.75 * on.x })?;
+        let big = image::RgbaImage::from_raw(2 * w, 2 * h, px).ok_or("the picture came back incomplete")?;
+        image::imageops::thumbnail(&big, w, h).save(format!("{dir}/{name}.png"))?;
         println!("{name}: {:.2} s", t0.elapsed().as_secs_f32());
     }
     Ok(())

@@ -36,6 +36,7 @@ fn skin(x: f32, v: f32, off: f32) -> Skin {
     let kz = f.wave.x * f.wave.z;
     var s: Skin;
     s.age = age;
+    // the table holds this without the walk of the crest line; see bake.rs
     s.label = (r.z + f.sheet.w * clamp(age, f.sheet.x, f.sheet.y)) * kz + bend_at(x);
     s.white = r.w * mix(1.0, 0.52, ease(168.0, 182.0, v * (RUNGS - 1.0))) * (1.0 - 0.7 * ease(24.0, 110.0, -(x - f.wave.w * f.eye.w)));
     var p = vec3(x, r.y * ky, r.x * kz + bend_at(x) + off);
@@ -102,7 +103,7 @@ fn body(p: vec3<f32>, d: vec3<f32>, reach: f32, steps: i32, dither: f32) -> Body
         let along = q - f.sun.xyz * (q.y + 2.0) / max(f.sun.y, 0.2);
         let shaft = textureSampleLevel(pattern_t, linear, along.xz * vec2(0.105, 0.085) + vec2(f.eye.w * 0.012, f.eye.w * 0.02), 1.5).r;
         let lens = 0.35 + 2.6 * pow(shaft, 2.2);
-        let lit = f.sun_c.rgb * through(l.y) * ph * lens + above * exp(-TAKES * l.z * 0.8) * 0.55;
+        let lit = f.sun_c.rgb * through(l.y) * ph * lens + above * exp(-TAKES * l.z * 0.8) * 0.46;
         let deep = exp(-(TAKES + THROWS) * ds);
         o.c += o.left * lit * THROWS * ds * 1.6;
         o.left *= deep;
@@ -137,6 +138,26 @@ fn shaded(p: vec3<f32>) -> f32 {
     var s = 0.0;
     for (var i = 0; i < 4; i++) { s += textureSampleCompareLevel(shade_t, shade_s, uv + (vec2(f32(i & 1), f32(i >> 1)) - 0.5) / 700.0, q.z + 0.002); }
     return s * 0.25;
+}
+
+// foam the board has left on the water; it lies on the water, so the wave carries and stretches it
+fn wake(m: vec2<f32>) -> vec2<f32> {
+    if (m.x < f.span.x || m.x > f.span.y) { return vec2(0.0); }
+    var best = vec2(0.0);
+    for (var k = 0; k < 63; k++) {
+        let a = f.wake[k]; let b = f.wake[k + 1];
+        if (min(a.z, b.z) <= 0.0) { continue; }
+        let ab = b.xy - a.xy; let u = clamp(dot(m - a.xy, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+        let since = mix(a.w, b.w, u);
+        let w = 0.16 + 0.40 * sqrt(since);
+        let d = distance(m, a.xy + ab * u) / w;
+        if (d > 1.0) { continue; }
+        // two white edges and a churned middle
+        let lie = (1.0 - ease(0.70, 1.0, d)) * mix(0.72, 1.0, ease(0.25, 0.75, d));
+        let q = lie * mix(a.z, b.z, u) * exp(-since * 0.62);
+        if (q > best.x) { best = vec2(q, exp(-since * 2.2)); }
+    }
+    return best;
 }
 
 @fragment fn fs(i: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
@@ -174,9 +195,11 @@ fn shaded(p: vec3<f32>) -> f32 {
     let rung = i.more.x * 223.0;
     // the thrown edge has been torn by the air since it left the crest
     let edge_w = ease(74.0, 97.0, rung) * (1.0 - ease(97.0, 107.0, rung)) * ease(-0.25, 0.7, age) * (0.62 + 0.75 * (blot2 - 0.3));
-    let cover = clamp(max(old, max(fresh, edge_w)), 0.0, 1.0);
+    let left_by_board = wake(m);
+    let cover = clamp(max(max(old, left_by_board.x), max(fresh, edge_w)), 0.0, 1.0);
     var foam = ease(0.98 - cover, 1.26 - cover * 0.95, lace + 0.28 * cover);
     foam = max(foam, ease(0.45, 0.95, white + 0.35 * i.more.y));
+    foam = max(foam, left_by_board.y * left_by_board.x * ease(0.25, 0.6, lace2 + 0.35));
     let thick = clamp(max(white * 1.2, edge_w * 0.8), 0.0, 1.0);
     // broken water: heads and hollows
     var nf = n0;
@@ -246,7 +269,6 @@ fn shaded(p: vec3<f32>) -> f32 {
     col = mix(col, fc * vec3(0.42, 0.80, 0.78), milk);
     col = mix(col, fc, foam * mix(0.86, 1.0, thick));
     col = haze(col, way, far);
-    if (!(col.x + col.y + col.z < 1e6)) { col = fc; }
-    if (!(col.x + col.y + col.z < 1e6)) { col = vec3(0.1, 0.3, 0.3); }
+    col = min(max(col, vec3(0.0)), vec3(40.0));
     return vec4(col, 1.0);
 }

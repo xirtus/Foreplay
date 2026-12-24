@@ -16,6 +16,8 @@ struct Frame {
     shade: mat4x4<f32>, // the sun's view of the rider
     trail: array<vec4<f32>, 96>, // rail spray: where, strength
     fling: array<vec4<f32>, 96>, // and how it was thrown, when
+    wake: array<vec4<f32>, 64>,  // foam the board left: along, calm-water metres, strength, seconds since; newest first
+    span: vec4<f32>,             // how far along the wake reaches
 };
 @group(0) @binding(0) var<uniform> f: Frame;
 @group(0) @binding(1) var linear: sampler;       // repeats
@@ -29,8 +31,8 @@ struct Frame {
 
 const PI = 3.14159265;
 // what a metre of this water takes from light, and what it throws about
-const TAKES = vec3<f32>(0.50, 0.135, 0.150);
-const THROWS = vec3<f32>(0.0045, 0.0270, 0.0270);
+const TAKES = vec3<f32>(0.52, 0.128, 0.112);
+const THROWS = vec3<f32>(0.0032, 0.0200, 0.0232);
 
 fn ease(a: f32, b: f32, x: f32) -> f32 { return smoothstep(a, b, x); }
 fn hash1(n: u32) -> f32 {

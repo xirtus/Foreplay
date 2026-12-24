@@ -45,6 +45,8 @@ fn tone(x: vec3<f32>) -> vec3<f32> {
     c.b = textureSampleLevel(from_t, edge, uv - q * r2 * 0.0022, 0.0).b;
     c = mix(c, textureSampleLevel(glow_t, edge, uv, 0.0).rgb, 0.075);
     c *= 0.62 * f.sun_c.w * (1.0 - 0.22 * r2);
+    // a little more bite between light and shade
+    c = 0.20 * pow(max(c, vec3(0.0)) / 0.20, vec3(1.16));
     c = tone(c);
     c += (hash1(u32(i.clip.x) + u32(i.clip.y) * 4099u + u32(f.eye.w * 60.0) * 7919u) - 0.5) * 0.012;
     return vec4(c, 1.0);

@@ -90,6 +90,14 @@ impl Wave {
         -0.0022 * s * s / (1.0 + s.abs() / 60.0)
     }
 
+    /// Where the water at `rung` lay when the sea was calm, in metres across
+    /// the crest. The water keeps this number wherever the wave carries it, so
+    /// foam and anything else that floats is held by it.
+    #[must_use]
+    pub fn calm(&self, x: f32, rung: f32, t: f32) -> f32 {
+        self.sheet.at(self.age(x, t), rung).label * self.depth * self.narrow + self.bend(x, t)
+    }
+
     fn point(&self, x: f32, rung: f32, t: f32) -> Vec3 {
         let r = self.sheet.at(self.age(x, t), rung);
         Vec3::new(x, r.y * self.depth * self.tall * self.swell(x, t), r.x * self.depth * self.narrow + self.bend(x, t))
@@ -140,5 +148,30 @@ impl Wave {
             step *= 0.6;
         }
         best.1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn water_keeps_its_place_on_the_calm_sea() {
+        // carry a bit of water up the face with the flow: its number must not move
+        let w = Wave { wild: 0.0, ..Wave::default() };
+        let (x, dt) = (100.0, 1.0 / 240.0);
+        for start in [200.0f32, 190.0, 175.0] {
+            let mut t = x / w.peel - 3.0;
+            let mut r = start;
+            let mut p = w.spot(x, r, t).at;
+            let from = w.calm(x, r, t);
+            for _ in 0..360 {
+                p += w.spot(x, r, t).flow * dt;
+                t += dt;
+                r = w.nearest(p, t, Some(r));
+            }
+            let moved = w.calm(x, r, t) - from;
+            assert!(moved.abs() < 1.0, "water from rung {start} slid {moved} m along the skin");
+        }
     }
 }

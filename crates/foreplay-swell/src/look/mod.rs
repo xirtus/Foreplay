@@ -19,6 +19,8 @@ const DROPS: u32 = 110_000;
 const GRID: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x4];
 const CORNER: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32];
 pub const TRAIL: usize = 96;
+/// Points of the board's wake that are drawn.
+pub const WAKE: usize = 64;
 
 /// A corner of a solid thing.
 #[repr(C)]
@@ -62,6 +64,8 @@ pub struct Moment<'a> {
     /// Where the surfer is, for their shadow.
     pub rider: Vec3,
     pub trail: &'a [Burst],
+    /// Foam the board left, newest first: along the crest, metres on the calm sea, strength, seconds since.
+    pub wake: &'a [[f32; 4]],
     /// How far the coast has slid along with the ride.
     pub coast: f32,
 }
@@ -81,6 +85,8 @@ struct Frame {
     shade: [[f32; 4]; 4],
     trail: [[f32; 4]; TRAIL],
     fling: [[f32; 4]; TRAIL],
+    wake: [[f32; 4]; WAKE],
+    span: [f32; 4],
 }
 
 struct Targets {
@@ -205,7 +211,7 @@ impl Look {
             fill(&slope_t, k as u32, bytemuck::cast_slice(m), [n >> k, n >> k, 1], 4);
         }
         let draw = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT;
-        let sky_t = texture("sky", [2048, 1024, 1], d2, 1, HDR, draw);
+        let sky_t = texture("sky", [4096, 2048, 1], d2, 1, HDR, draw);
         let blank = texture("no sky yet", [1, 1, 1], d2, 1, HDR, put);
         let shade_t = texture("shade", [SHADE, SHADE, 1], d2, 1, DEPTH, draw);
         let frame = device.create_buffer(&wgpu::BufferDescriptor { label: Some("frame"), size: size_of::<Frame>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -366,8 +372,8 @@ impl Look {
             queue: queue.clone(),
         };
         // paint the sky once
-        let still = Moment { time: 0.0, eye: Eye { at: Vec3::Y, to: Vec3::X, up: Vec3::Y, fov: 60.0, wet: 0.0 }, exposure: 1.0, rider: Vec3::ZERO, trail: &[], coast: 0.0 };
-        me.write(&still, (2048, 1024));
+        let still = Moment { time: 0.0, eye: Eye { at: Vec3::Y, to: Vec3::X, up: Vec3::Y, fov: 60.0, wet: 0.0 }, exposure: 1.0, rider: Vec3::ZERO, trail: &[], wake: &[], coast: 0.0 };
+        me.write(&still, (4096, 2048));
         let mut enc = device.create_command_encoder(&Default::default());
         {
             let v = view(&sky_t);
@@ -394,6 +400,12 @@ impl Look {
         let w = &self.wave;
         let mut trail = [[0.0; 4]; TRAIL];
         let mut fling = [[0.0, 0.0, 0.0, -100.0]; TRAIL];
+        let mut wake = [[0.0; 4]; WAKE];
+        let mut span = [f32::MAX, f32::MIN, 0.0, 0.0];
+        for (to, from) in wake.iter_mut().zip(m.wake) {
+            *to = *from;
+            span = [span[0].min(from[0] - 1.5), span[1].max(from[0] + 1.5), 0.0, 0.0];
+        }
         for (k, b) in m.trail.iter().take(TRAIL).enumerate() {
             trail[k] = b.at.extend(b.strength).to_array();
             fling[k] = b.throw.extend(b.when).to_array();
@@ -411,6 +423,8 @@ impl Look {
             shade: shade.to_cols_array_2d(),
             trail,
             fling,
+            wake,
+            span,
         };
         self.queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&f));
     }

@@ -56,12 +56,12 @@ const WIND = vec3<f32>(1.0, 0.6, -7.5); // off the land, against the wave
         let since = t - b.w;
         strength = a.w * step(since, 1.1);
         p = a.xyz; vel = b.xyz * mix(0.45, 1.0, q.y) + vec3(q.z - 0.5, q.y - 0.4, hash1(turn + 14u) - 0.5) * 1.7;
-        return drop(k, p, vel, since, 1.1, mist, strength, r[2], r[5]);
+        return drop(k, p, vel, since, 1.1, mist, strength, r[2], r[5], 3.6);
     }
     // the world walks with the crest; drops that left it do not
-    return drop(k, p, vel, old, life, mist, strength, r[2], r[5]);
+    return drop(k, p, vel, old, life, mist, strength, r[2], r[5], 1.0);
 }
-fn drop(k: u32, p0: vec3<f32>, v0: vec3<f32>, old: f32, life: f32, mist: f32, strength: f32, r: f32, seed: f32) -> Out {
+fn drop(k: u32, p0: vec3<f32>, v0: vec3<f32>, old: f32, life: f32, mist: f32, strength: f32, r: f32, seed: f32, body: f32) -> Out {
     var o: Out;
     let pace = f.sheet.w * f.wave.x / f.sheet.z * f.wave.z;
     let wind = WIND + vec3(0.0, 0.0, -pace);
@@ -72,7 +72,7 @@ fn drop(k: u32, p0: vec3<f32>, v0: vec3<f32>, old: f32, life: f32, mist: f32, st
     let p = p0 + wind * old + (v0 - wind) * k1 - vec3(0.0, fall * 0.5 * old * old, 0.0) * mix(0.8, 0.6, mist);
     let vel = wind + (v0 - wind) * exp(-drag * old) - vec3(0.0, fall * old, 0.0);
     let u = old / life;
-    let size = mix(0.0035 + 0.013 * r * r * r, 0.16 + 0.75 * u + 0.25 * r, mist);
+    let size = mix(0.0035 + 0.013 * r * r * r, (0.16 + 0.75 * u + 0.25 * r) * mix(1.0, 0.55, step(2.0, body)), mist);
     let way = normalize(p - f.eye.xyz); let far = distance(p, f.eye.xyz);
     let c = array(vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0));
     // fast drops are drawn out along their way
@@ -87,12 +87,12 @@ fn drop(k: u32, p0: vec3<f32>, v0: vec3<f32>, old: f32, life: f32, mist: f32, st
     if (l.x < -0.25 && old > 0.12 || strength < 0.02 || far < 0.35) { o.clip = vec4(0.0, 0.0, -1.0, 1.0); }
     let s = max(dot(way, f.sun.xyz), 0.0);
     // lit from behind it burns
-    let sun = f.sun_c.rgb * through(l.y) * (0.16 + 0.55 * pow(s, 6.0) + 0.7 * pow(s, 40.0));
+    let sun = f.sun_c.rgb * through(max(l.y, 0.0)) * (0.16 + 0.55 * pow(s, 6.0) + 0.7 * pow(s, 40.0));
     let dome = sky(vec3(0.0, 1.0, 0.0)) * 0.75;
     let fade = ease(0.0, 0.06, u) * (1.0 - ease(0.35, 1.0, u));
     let small = (size * size) / (real * real);
-    let a = mix(0.85, 0.030, mist) * fade * strength * mix(small, 1.0, mist) * ease(0.5, mix(3.5, 2.5, mist), far);
-    o.c = vec4(haze(sun + dome, way, far), a);
+    let a = mix(0.85, 0.030 * body, mist) * fade * strength * mix(small, 1.0, mist) * ease(0.5, mix(3.5, 7.0, mist), far);
+    o.c = vec4(min(max(haze(sun + dome, way, far), vec3(0.0)), vec3(30.0)), a);
     o.kind = vec2(mist, seed);
     return o;
 }
@@ -105,6 +105,7 @@ fn drop(k: u32, p0: vec3<f32>, v0: vec3<f32>, old: f32, life: f32, mist: f32, st
     // melts into what it touches
     let z = textureLoad(depth_t, vec2<i32>(i.clip.xy), 0);
     let near = 0.05 / max(i.clip.z, 1e-6); let there = 0.05 / max(z, 1e-6);
+    a = clamp(a, 0.0, 1.0);
     a *= clamp((there - near) / mix(0.05, 0.6, i.kind.x), 0.0, 1.0);
     return vec4(i.c.rgb * a, a);
 }

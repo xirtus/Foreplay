@@ -4,7 +4,8 @@
 
 //! The ride, the surfer on it and the spray off the rail, a step at a time.
 use bevy_math::Vec3;
-use foreplay_swell::look::{Burst, TRAIL};
+use std::collections::VecDeque;
+use foreplay_swell::look::{Burst, TRAIL, WAKE};
 use foreplay_swell::ride::{Controls, Event, Pilot, Ride, STEP, State};
 use foreplay_swell::surfer::Surfer;
 use foreplay_swell::wave::Wave;
@@ -17,17 +18,23 @@ pub struct Game {
     pub events: Vec<Event>,
     trail: [Burst; TRAIL],
     next: usize,
+    wake: VecDeque<[f32; 4]>,
     count: u32,
 }
 
 impl Game {
     pub fn new(wave: Wave, time: f32, pilot: Pilot) -> Self {
         let ride = Ride::start(&wave, time, 9.0);
-        Self { wave, ride, pilot, time, events: Vec::new(), trail: [Burst { when: -100.0, ..Default::default() }; TRAIL], next: 0, count: 0 }
+        Self { wave, ride, pilot, time, events: Vec::new(), trail: [Burst { when: -100.0, ..Default::default() }; TRAIL], next: 0, wake: VecDeque::new(), count: 0 }
     }
 
     pub fn trail(&self) -> &[Burst] {
         &self.trail
+    }
+
+    /// The foam behind the board, newest first.
+    pub fn wake(&self) -> Vec<[f32; 4]> {
+        self.wake.iter().map(|w| [w[0], w[1], w[2], self.time - w[3]]).collect()
     }
 
     /// One step. Without `controls` the pilot rides.
@@ -39,6 +46,13 @@ impl Game {
         self.count += 1;
         if self.count % 2 == 0 {
             surfer.follow(&self.ride, &c, 2.0 * STEP);
+        }
+        if self.count % 6 == 0 {
+            let r = &self.ride;
+            let calm = self.wave.calm(r.at.x, r.rung, self.time);
+            let hard = 0.62 + 0.38 * ((r.push.abs() - 4.0) / 16.0).clamp(0.0, 1.0);
+            self.wake.push_front([r.at.x - 0.6 * r.nose.x, calm, if r.state == State::Water { hard } else { 0.0 }, self.time]);
+            self.wake.truncate(WAKE);
         }
         if self.count % 2 == 0 && self.ride.state == State::Water {
             // water thrown off the rail that bites, back and up over the face

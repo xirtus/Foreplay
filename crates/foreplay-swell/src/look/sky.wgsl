@@ -15,25 +15,25 @@ fn air(d: vec3<f32>) -> vec3<f32> {
     let c = dot(d, f.sun.xyz);
     let sm = 1.0 / (max(f.sun.y, 0.02) + 0.06);
     let ray = vec3(0.030, 0.072, 0.165);
-    let mie = 0.010;
+    let mie = 0.0062;
     let sunny = exp(-(ray + mie) * sm * 0.7);
     let depth = 1.0 - exp(-(ray + mie) * mass);
     let g = 0.80;
     let hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5) / (4.0 * PI);
     let rp = 0.0597 * (1.0 + c * c);
-    var s = f.sun_c.rgb * sunny * depth * (ray * vec3(0.8, 1.0, 1.12) * rp * 24.0 + mie * hg * 3.2) / (ray + mie);
+    var s = f.sun_c.rgb * sunny * depth * (ray * vec3(0.8, 1.0, 1.12) * rp * 24.0 + mie * hg * 2.4) / (ray + mie);
     // light that bounced more than once whitens the horizon
-    s += f.sun_c.rgb * vec3(0.020, 0.046, 0.082) * (0.25 + 0.75 * depth);
+    s += f.sun_c.rgb * vec3(0.007, 0.024, 0.060) * (0.25 + 0.75 * depth);
     return s;
 }
 fn dens(p: vec3<f32>) -> f32 {
     let h = clamp((p.y - 900.0) / 1500.0, 0.0, 1.0);
     let where_ = fbm3(vec3(p.x, 0.0, p.z) * 0.00019 + vec3(3.1, 0.0, 7.7), 4);
     let top = ease(0.0, 0.08, h) * (1.0 - ease(0.25, 1.0, h));
-    let shape = where_ + top * 0.16 - 0.60;
+    let shape = where_ + top * 0.17 - 0.690;
     if (shape < -0.08) { return 0.0; }
-    let d = fbm3(p * 0.0021 + 5.0, 5) - 0.5;
-    return clamp((shape + d * 0.34) * 9.0 * top, 0.0, 1.0);
+    let d = fbm3(p * 0.0026 + 5.0, 6) - 0.5;
+    return clamp((shape + d * 0.42) * 16.0 * top, 0.0, 1.0);
 }
 @fragment fn paint(i: Out) -> @location(0) vec4<f32> {
     let a = (i.uv.x - 0.5) * 2.0 * PI; let v = 1.0 - 2.0 * i.uv.y;
@@ -42,8 +42,8 @@ fn dens(p: vec3<f32>) -> f32 {
     var c = air(normalize(vec3(d.x, max(d.y, 0.0), d.z)));
     if (d.y > 0.012) {
         var left = 1.0; var lit = vec3(0.0);
-        let t0 = 900.0 / d.y; let t1 = min(2400.0 / d.y, t0 + 14000.0);
-        let n = 56; let ds = (t1 - t0) / f32(n);
+        let t0 = 900.0 / d.y; let t1 = min(2400.0 / d.y, t0 + 11000.0);
+        let n = 72; let ds = (t1 - t0) / f32(n);
         var t = t0 + ds * hash3(vec3(i.clip.xy, 1.0));
         let cs = dot(d, f.sun.xyz);
         for (var k = 0; k < n; k++) {
@@ -53,8 +53,8 @@ fn dens(p: vec3<f32>) -> f32 {
                 var od = 0.0;
                 for (var j = 1; j < 6; j++) { od += dens(p + f.sun.xyz * f32(j * j) * 26.0) * f32(2 * j - 1) * 26.0; }
                 let beer = exp(-od * 0.010) * 0.75 + exp(-od * 0.0022) * 0.30;
-                let silver = 0.30 + 1.5 * pow(max(cs, 0.0), 10.0) + 0.35 * max(-cs, 0.0);
-                let e = f.sun_c.rgb * beer * silver * 0.33 + air(vec3(0.0, 1.0, 0.0)) * (0.55 + 0.45 * clamp((p.y - 900.0) / 1100.0, 0.0, 1.0));
+                let silver = 0.46 + 1.5 * pow(max(cs, 0.0), 10.0) + 0.35 * max(-cs, 0.0);
+                let e = f.sun_c.rgb * beer * silver * 0.33 + air(vec3(0.0, 1.0, 0.0)) * (0.95 + 0.75 * clamp((p.y - 900.0) / 1100.0, 0.0, 1.0));
                 let tr = exp(-q * ds * 0.0060);
                 lit += left * e * (1.0 - tr); left *= tr;
                 if (left < 0.01) { break; }
