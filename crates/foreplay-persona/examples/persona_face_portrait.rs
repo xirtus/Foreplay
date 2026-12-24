@@ -88,6 +88,7 @@ fn main() {
     let mut scan_expression: Option<(ScanExpression, f32)> = None;
     let mut expression = Expression::Neutral;
     let mut controls = FaceControls::default();
+    let mut uneven = None;
     let mut build: Vec<(String, f32)> = Vec::new();
     let mut act: Option<FaceMuscles> = None;
     // Seconds into the resting face; `--rest off` shows the plain shape.
@@ -171,7 +172,9 @@ fn main() {
             // Any face control, dragged point or pin: see `face_control`.
             "--sides" => {
                 let (seed, amount) = v.split_once(',').unwrap_or((&v, "1"));
-                let own = natural_sides(seed.parse().expect("seed"), amount.parse().expect("amount"));
+                let amount = amount.parse().expect("amount");
+                let own = natural_sides(seed.parse().expect("seed"), amount);
+                uneven = Some(amount);
                 controls.add_from(&own, 1.0);
             }
             "--control" => {
@@ -397,6 +400,7 @@ fn main() {
     settings.add_from(&controls, 1.0);
     let controls = settings;
     controls.apply_params(&mut params);
+    params.uneven = uneven.unwrap_or(params.uneven);
     FaceShift { controls: FaceControls::default(), ..shift.clone() }.apply_params(&mut params);
     let preset = if born < 0.5 {
         PersonaBodyPreset::FemaleAthleticToned
@@ -483,7 +487,11 @@ fn main() {
                 *p += d * height * 100.0 / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM;
             }
         }
-        let moves = controls.offsets(&FaceMesh {
+        let mut shape = controls.clone();
+        if let (Some(c), true) = (cast, person.is_none()) {
+            shape.add_from(&c.sides(), 1.0);
+        }
+        let moves = shape.offsets(&FaceMesh {
             mean_cm: &mean_cm,
             positions: &head,
             triangles: &sp.faces,

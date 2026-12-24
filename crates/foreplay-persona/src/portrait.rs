@@ -628,6 +628,7 @@ impl Scene {
             lip_colour: self.params.lip_colour,
             bare: self.params.bare,
             eye_shade: self.params.eye_shade,
+            uneven: self.params.uneven,
             wrinkles: Wrinkles {
                 smile: self.params.smile,
                 brow_raise: self.params.brow_raise,

@@ -83,6 +83,9 @@ pub struct SkinLook {
     pub bare: f32,
     /// Shading of the thin skin around the eyes, 0 none .. 1 deep.
     pub eye_shade: f32,
+    /// How far the colour of the two sides differs, 0 mirrored zones .. 1 as
+    /// in real people.
+    pub uneven: f32,
     /// Expression wrinkles.
     pub wrinkles: Wrinkles,
 }
@@ -544,6 +547,15 @@ fn lash_line(x: f32, y: f32) -> f32 {
     smoothstep(edge - 0.1, edge, y) * smoothstep(edge + 0.3, edge + 0.1, y)
 }
 
+/// How strong the tan, the eye shade and the flush are at `x` (cm, positive to
+/// the person's left): one side has a little more, the other a little less.
+/// All ones when `uneven` is 0.
+fn side_strength(x: f32, look: &SkinLook) -> Vec3 {
+    let more = |k: i32| 2.0 * u01(hash3(k, 0, 0, look.seed ^ 0x51de)) - 1.0;
+    let side = look.uneven * x / (x * x + 1.0).sqrt();
+    Vec3::ONE + Vec3::new(0.09 * more(1), 0.2 * more(2), 0.35 * more(3)) * side
+}
+
 /// Linear skin albedo at rest point `p` (cm), from melanin and blood
 /// ([`crate::skin_shading::chromophore_albedo`]) with regional flush.
 #[must_use]
@@ -553,6 +565,8 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
             + (1.0 - 0.65 * m)
                 * (0.09 * fbm(p * 0.9, 3, look.seed ^ 0x77)
                     + 0.07 * fbm(p * 5.5, 2, look.seed ^ 0x78)));
+    let sides = side_strength(p.x, look);
+    mel *= sides.x;
     // Blood: cheeks, nose tip and ears flush; lids show vessels through thin skin.
     let mut blood = 0.3 + 0.32 * r.cheeks + 0.28 * r.nose + 0.35 * r.ears + 0.12 * r.lids;
     blood += 0.13 * fbm(p * 1.6 + Vec3::splat(3.0), 2, look.seed ^ 0x79);
@@ -610,12 +624,18 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
         c *= Vec3::ONE.lerp(Vec3::new(0.8, 0.68, 0.64), folds);
     }
     if look.eye_shade > 0.0 {
-        c *= Vec3::ONE.lerp(eye_shade_map(p), look.eye_shade);
+        c *= Vec3::ONE.lerp(eye_shade_map(p), look.eye_shade * sides.y);
     }
     if look.flush > 0.0 && r.face > 0.0 {
         // Hard effort asks for more than 1; the map itself stops there.
-        let flush = look.flush.min(1.0) * r.face;
-        c *= Vec3::ONE.lerp(face_colour_map(p, look.seed, look.bare), flush)
+        let flush = (look.flush * sides.z).min(1.0) * r.face;
+        // The red and shaded zones do not sit at quite the same place either.
+        let at = p + 0.25 * look.uneven * Vec3::new(
+            fbm(p * 0.4, 2, look.seed ^ 0x51df),
+            fbm(p * 0.4, 2, look.seed ^ 0x51e0),
+            0.0,
+        );
+        c *= Vec3::ONE.lerp(face_colour_map(at, look.seed, look.bare), flush)
             * Vec3::ONE.lerp(Vec3::new(1.0, 0.92, 1.0), flush);
     }
     // Beard shadow (men), stubble under the skin.
@@ -831,5 +851,17 @@ mod tests {
             },
         );
         assert!(deep.length() < fair.length() * 0.5);
+    }
+
+    #[test]
+    fn colour_differs_between_the_sides_only_when_asked() {
+        let made_up = SkinLook { eye_shade: 0.5, flush: 0.5, uneven: 0.0, ..look() };
+        assert_eq!(side_strength(3.0, &made_up), Vec3::ONE);
+        let real = SkinLook { uneven: 1.0, ..made_up };
+        let (l, r) = (side_strength(3.0, &real), side_strength(-3.0, &real));
+        assert!((l + r - Vec3::splat(2.0)).length() < 1e-5 && l != r, "{l} {r}");
+        assert!(l.min(r).min_element() > 0.6);
+        // Nothing jumps at the midline.
+        assert!((side_strength(0.01, &real) - side_strength(-0.01, &real)).length() < 0.02);
     }
 }
