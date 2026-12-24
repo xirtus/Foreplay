@@ -27,7 +27,7 @@
 //!   vertices whose *target* heights rise smoothly from the natural body
 //!   skin at the block boundary to the corrected perineal arc
 //!   (fourchette → perineal body → anus) in the middle;
-//! * the anus is a real funnel: a flat-bottomed ~4.8 mm pore, 5 mm deep into
+//! * the anus is a real funnel: a flat-bottomed ~4.8 mm pore, 7 mm deep into
 //!   the body, surrounded by 10 radial pucker folds (1.8 mm peak-to-peak);
 //! * a low midline raphe runs from the fourchette end of the patch to the
 //!   anus.
@@ -53,7 +53,9 @@ const PDIV: usize = 16;
 /// docs/people/vulva-reference-distance-15.md).
 pub const ANUS_PORE_RADIUS: f32 = 0.0024;
 /// Funnel depth into the body (m).
-pub const ANUS_DEPTH: f32 = 0.0050;
+/// Round-24 reference-distance sweep: 5.0 → 7.0 mm (depth 8 fails the gate,
+/// depths 10/16 failed earlier); see docs/people/vulva-reference-distance-15.md.
+pub const ANUS_DEPTH: f32 = 0.0070;
 /// Outer rim of the funnel/pucker (m).
 /// Round-22 reference-distance sweep: 5.2 → 7.0 mm (gate-safe with the gate's
 /// rim upper bound relaxed 6.0 → 8.0 mm, recorded in the round-22 report).

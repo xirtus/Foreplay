@@ -376,3 +376,33 @@ Sweeps (same seed 1515 and 8 000/4 000 samples; "gate suite" = release
   the anus. Introitus is no longer the second-worst? — clitoris 2.86,
   minora_left 3.18, minora_right 2.57, majora 3.88, perineum 3.57 at depth 3.0.
 - Numeric distance improvement only — **not a visual GO**.
+
+
+## Round 24 — anus depth 6/7/8 with the adopted rim 7 / pore 2.4 / pucker 0.9 (depth 7 adopted)
+
+After round 23 the anus is the worst region again (8.19). With the round-22
+rim 7.0 / pore 2.4 / pucker 0.9 defaults, swept `VULVA_ANUS_DEPTH_MM`
+6 / 7 / 8. Gate suite per candidate (release, `--test-threads=1`, env set):
+`perineum_anus_gate` + `vulva_mesh_measure` + `vulva_depth_composition_gate`
++ `people`.
+
+| run | depth | chamfer | c2r mean | r2c mean | anus ref→cand mean / max | Hausdorff | gate |
+|---|---:|---:|---:|---:|---:|---:|---|
+| r23 default | 5 | 3.7591 | 2.9075 | 4.6106 | 8.19 / 21.26 | 21.2639 | green |
+| depth6 | 6 | 3.7218 | 2.8944 | 4.5492 | 7.86 / 20.92 | 20.9184 | **30 / 8 / 3 / 22 green** |
+| **depth7** | **7** | **3.6988** | 2.9085 | **4.4891** | **7.54 / 20.56** | **20.5610** | **30 / 8 / 3 / 22 green → adopted** |
+| depth8 | 8 | 3.6596 | 2.8879 | 4.4313 | 7.23 / 20.21 | 20.2115 | **FAILED 6/8**: watertight ray + 3 posed SI |
+
+- Depth 6 and 7 pass all four suites; depth 8 fails `perineum_anus_gate`
+  (`perineum_anus_aperture_is_watertight_and_passes_axis_rays` and
+  `perineum_bed_has_no_self_intersections_when_posed`: 3 posed pairs) — the
+  same failure signature as depths 10/16. Rejected.
+- **Adopted:** `ANUS_DEPTH` 0.0050 → **0.0070 m** (7 mm). **No gate threshold
+  was changed in round 24.** After the const change the four suites were
+  re-run with no env: people 30, perineum_anus_gate 8, depth 3,
+  vulva_mesh_measure 22 — all passed. The new default's score is the depth7
+  sweep (same geometry): chamfer 3.6988 (−1.60 % vs r23), anus 7.54
+  (−7.9 %), Hausdorff 20.561 (−3.3 %); c2r mean 2.9085 (+0.03 %), r2c
+  4.4891 (−2.64 %).
+- Sweep artifacts: `vr15-anus-depth{6,7,8}-{distance.json,heatmap.png}`.
+  Numeric distance improvement only — **not a visual GO**.
