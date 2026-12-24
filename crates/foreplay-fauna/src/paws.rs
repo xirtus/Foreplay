@@ -314,7 +314,13 @@ impl Plan {
             let s = if i % 2 == 0 { 1.0 } else { -1.0 };
             let (row, col) = ((i / 2 % 3) as f32 - 1.0, (i / 6) as f32 / 5.0);
             // Three rows on each side, the longest at the back.
-            let from = root + vec3(0.0, row * 0.05, -col * 0.13) * long;
+            // A dog's stand far apart, along the whole lip.
+            let wide = if self.sight == AnimalEye::Wolf {
+                2.2
+            } else {
+                1.0
+            };
+            let from = root + vec3(0.0, row * 0.05, -col * 0.13) * long * wide;
             let from = vec3(0.0, from.y, from.z);
             let from = surface(&self.on(bone::HEAD), from, Vec3::X * s);
             let far = long * (0.45 + 0.55 * col) * (0.8 + 0.3 * own(0));
