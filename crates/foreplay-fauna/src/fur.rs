@@ -17,6 +17,13 @@ impl Body {
     /// each, and nothing to do for whoever draws them: draw both sides.
     #[must_use]
     pub fn furred(&self, locks: usize) -> Self {
+        self.furred_in(locks, 1.0)
+    }
+
+    /// The same with locks `wide` times as wide: slim ones, and more of them,
+    /// for a wet or a dense coat.
+    #[must_use]
+    pub fn furred_in(&self, locks: usize, wide: f32) -> Self {
         let mut out = self.clone();
         let long = |t: &[u32]| {
             t.iter()
@@ -51,13 +58,13 @@ impl Body {
             while due >= 1.0 {
                 due -= 1.0;
                 k += 1;
-                self.lock(&mut out, [t[0], t[1], t[2]], k);
+                self.lock(&mut out, [t[0], t[1], t[2]], k, wide);
             }
         }
         out
     }
 
-    fn lock(&self, out: &mut Self, t: [u32; 3], k: u32) {
+    fn lock(&self, out: &mut Self, t: [u32; 3], k: u32, wide: f32) {
         let luck = |i: u32| chance(k.wrapping_mul(8).wrapping_add(i));
         let (mut u, mut v) = (luck(0), luck(1));
         if u + v > 1.0 {
@@ -86,7 +93,7 @@ impl Body {
         let long = long * (0.75 + 0.65 * luck(5));
         let rise = 0.26 + 0.22 * deep + 0.16 * luck(6);
         let start = (way + n * rise).normalize();
-        let wide = 0.0011 + 0.062 * long;
+        let wide = (0.0011 + 0.062 * long) * wide;
         let turn = Quat::from_axis_angle(start, (luck(7) - 0.5) * 1.5);
         let side = turn * start.cross(n).normalize_or(Vec3::X) * wide;
         let face = (n + (turn * n * 0.55 + part * 0.25) * shade).normalize_or(n);

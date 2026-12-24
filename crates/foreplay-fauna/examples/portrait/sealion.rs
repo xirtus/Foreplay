@@ -6,7 +6,8 @@ use crate::otter::{WHISKER, bristle};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
-use foreplay_fauna::shape::{both, cut, egg, flow, join, limb, nets, noise, slope};
+use foreplay_fauna::sea_lion::{BALL, EYE_AT, Foil, bare, face_dye, foil, head, look, whiskers};
+use foreplay_fauna::shape::{both, egg, flow, join, limb, nets, noise};
 use std::f32::consts::{PI, TAU};
 
 const HAIR: u16 = 1;
@@ -37,97 +38,6 @@ const SPINE: [[f32; 4]; 9] = [
 /// The middle of the head, a little behind the eyes.
 fn skull() -> Vec3 {
     dot(555.0, 162.0)
-}
-
-const EYE_AT: Vec3 = vec3(0.0600, 0.0060, 0.0620);
-const BALL: f32 = 0.0250;
-const EAR: [Vec3; 2] = [vec3(-0.070, -0.004, 0.0880), vec3(-0.118, -0.022, 0.1020)];
-
-fn look() -> Vec3 {
-    vec3(0.56, 0.12, 0.82).normalize()
-}
-
-/// Height of the line of the mouth.
-fn lips(x: f32) -> f32 {
-    -0.0700 - 0.0130 * smooth(0.18, 0.10, x) + 0.0060 * smooth(0.10, 0.065, x)
-}
-
-fn head(q: Vec3) -> f32 {
-    let m = both(q);
-    let mut d = egg(q - vec3(-0.028, -0.006, 0.0), vec3(0.122, 0.098, 0.094));
-    d = join(
-        d,
-        egg(m - vec3(0.030, -0.052, 0.034), vec3(0.092, 0.060, 0.056)),
-        0.045,
-    );
-    d = join(
-        d,
-        limb(
-            q,
-            vec3(0.050, -0.020, 0.0),
-            vec3(0.150, -0.0440, 0.0),
-            0.056,
-            0.0335,
-        ),
-        0.040,
-    );
-    // The pads that carry the whiskers, and the narrow chin.
-    d = join(
-        d,
-        egg(
-            m - vec3(0.1440, -0.0540, 0.0200),
-            vec3(0.0400, 0.0250, 0.0265),
-        ),
-        0.016,
-    );
-    d = join(
-        d,
-        egg(q - vec3(0.1150, -0.0870, 0.0), vec3(0.0560, 0.0170, 0.0270)),
-        0.014,
-    );
-    // Brow over the eye.
-    d = join(
-        d,
-        egg(m - vec3(0.046, 0.034, 0.054), vec3(0.036, 0.016, 0.022)),
-        0.020,
-    );
-    // The mouth is cut, never drawn.
-    let gap = ((q.y - lips(q.x)).abs() - 0.0009).max(0.066 - q.x);
-    d = cut(d, gap.max(-d - 0.0100), 0.0040);
-    let groove = (m.z - 0.0008).max(0.176 - q.x).max(q.y + 0.052);
-    d = cut(d, groove.max(-d - 0.0040), 0.0030);
-    // Lids round the ball, open in an almond.
-    let e = m - EYE_AT;
-    let look = look();
-    d = join(d, e.length() - (BALL + 0.0045), 0.022);
-    let side = look.cross(Vec3::Y).normalize();
-    let up = side.cross(look);
-    let s = e.dot(side) / 0.0220;
-    let slit = vec2(s, (e.dot(up) + 0.0010 + 0.0030 * s * s) / 0.0138);
-    let hole = ((slit.length() - 1.0) * 0.0135).max(-e.dot(look));
-    d = cut(d, hole, 0.0040);
-    d = d.max(BALL + 0.0003 - e.length());
-    // Nose and its two slanted slits.
-    let n = m - vec3(0.1800, -0.0400, 0.0);
-    d = join(d, egg(n, vec3(0.0155, 0.0165, 0.0200)), 0.008);
-    let hole = limb(
-        n,
-        vec3(0.0150, -0.0050, 0.0050),
-        vec3(0.0075, 0.0080, 0.0150),
-        0.0036,
-        0.0022,
-    );
-    d = cut(d, hole, 0.0024);
-    // The small rolled ear.
-    let ear = limb(m, EAR[0], EAR[1], 0.0098, 0.0036);
-    let slot = limb(
-        m,
-        EAR[0].lerp(EAR[1], 0.42) + vec3(0.0, -0.0058, 0.0045),
-        EAR[1] + vec3(0.0, -0.0030, 0.0020),
-        0.0030,
-        0.0016,
-    );
-    join(d, cut(ear, slot, 0.0018), 0.011)
 }
 
 /// The rock, without its grain.
@@ -222,32 +132,12 @@ impl Blade {
         if rough > 0.06 {
             return rough;
         }
-        let u = t.clamp(0.0, 1.0);
-        let (mid, half, end, thick) = if self.hind {
-            let half = 0.040 + 0.040 * smooth(0.0, 0.85, u);
-            let toe = (q.y / half * 2.4).clamp(-2.4, 2.4);
-            // Long flaps of skin past five toes, the outer ones longest.
-            let lobe = 0.055 * (toe * PI).cos().abs().powf(0.6) + 0.012 * toe * toe;
-            (0.0, half, 0.90 + lobe, 0.0165 - 0.0115 * u.powf(0.7))
-        } else {
-            let half = 0.060 + 0.022 * smooth(0.0, 0.35, u) - 0.058 * smooth(0.35, 1.02, u);
-            let edge = 0.010 * (u * 21.0).sin() * smooth(0.45, 0.8, u);
-            (
-                -0.055 * u * u + edge * 0.3,
-                half,
-                1.0,
-                0.0220 - 0.0165 * u.powf(0.8),
-            )
-        };
-        let v = ((q.y - mid) / half).clamp(-1.0, 1.0);
-        // Thick in front, thin behind; bones show through.
-        let bones = (v * 2.5 * PI + 0.4).cos().max(0.0) * 0.0030 * smooth(0.02, 0.25, u);
-        let foil = if self.hind {
-            (1.0 - v * v).max(0.0).sqrt() * thick
-        } else {
-            thick * (0.42 + 0.58 * smooth(-0.6, 0.75, v)) * (1.0 - v.abs().powi(5)).max(0.0).sqrt()
-        };
-        let foil = foil + bones * (1.0 - v * v).max(0.0);
+        let Foil {
+            mid,
+            half,
+            end,
+            thick: foil,
+        } = foil(self.hind, t, q.y);
         let lift = foil * 0.8 + 0.055 * smooth(0.22, -0.10, t);
         let up = q.z - bed(vec2(p.x, p.z)) - 0.012 - lift;
         let out = vec3(
@@ -361,7 +251,6 @@ fn lie(p: Vec3) -> Vec3 {
 /// Colour, and how much hair there is.
 fn coat(p: Vec3) -> (Vec3, f32) {
     let q = p - skull();
-    let m = both(q);
     let blot = noise(p * 6.0) + 0.5 * noise(p * 15.0);
     let mut c = vec3(0.030, 0.0215, 0.0155) * (1.0 + 0.22 * blot);
     // Throat, chest and belly keep a warm brown even when wet.
@@ -374,10 +263,7 @@ fn coat(p: Vec3) -> (Vec3, f32) {
     let low = smooth(0.18, 0.09, p.y) * smooth(-0.40, -0.25, p.x) * smooth(0.10, 0.0, p.x);
     c = c.lerp(vec3(0.068, 0.038, 0.020), 0.7 * low);
     if q.length() < 0.30 {
-        let muzzle = smooth(0.075, 0.15, q.x);
-        c = c.lerp(vec3(0.060, 0.041, 0.027), 0.6 * muzzle);
-        let ring = smooth(0.048, 0.030, (m - EYE_AT).length());
-        c = c.lerp(vec3(0.013, 0.010, 0.009), ring);
+        c = face_dye(q, c);
     }
     let mut hair = 1.0f32;
     for b in &BLADES {
@@ -389,12 +275,7 @@ fn coat(p: Vec3) -> (Vec3, f32) {
         hair *= 1.0 - on;
     }
     if q.length() < 0.30 {
-        let e = (m - EYE_AT).length() - BALL;
-        let nose = (m - vec3(0.186, -0.040, 0.0)).length();
-        let mouth = (q.y - lips(q.x)).abs();
-        let bare = smooth(0.0085, 0.0050, e)
-            .max(smooth(0.0240, 0.0200, nose))
-            .max(smooth(0.0050, 0.0025, mouth) * smooth(0.055, 0.065, q.x));
+        let bare = bare(q);
         c = c.lerp(vec3(0.0105, 0.0095, 0.0095), bare);
         hair *= 1.0 - bare;
     }
@@ -460,7 +341,13 @@ impl SeaLion {
                 )
             });
         }
-        whiskers(&mut tris, rng);
+        whiskers(
+            || rng.next(),
+            |line, thick| {
+                let line = line.map(|q| skull() + q);
+                bristle(&mut tris, line, thick, vec3(0.62, 0.53, 0.40));
+            },
+        );
         coast(&mut tris, eye, rng);
         Self { tris }
     }
@@ -577,40 +464,6 @@ fn hair(tris: &mut Vec<Tri>, c: &[Corner; 3], rng: &mut Rng) {
         c: [k(0.55, -1.0), k(0.55, 1.0), k(1.0, 0.0)],
         kind: HAIR,
     });
-}
-
-/// Long pale bristles in rows on each pad, and two over each eye.
-fn whiskers(tris: &mut Vec<Tri>, rng: &mut Rng) {
-    for s in [1.0f32, -1.0] {
-        let side = vec3(1.0, 1.0, s);
-        for row in 0..5 {
-            for k in 0..7 {
-                let (r, t) = (row as f32 / 4.0, k as f32 / 6.0);
-                let mut q = vec3(
-                    0.174 - 0.050 * t + 0.002 * (row % 2) as f32,
-                    -0.046 - 0.020 * r - 0.004 * t,
-                    0.024 + 0.022 * t,
-                );
-                for _ in 0..12 {
-                    q -= slope(&head, q, 0.0006) * head(q);
-                }
-                let n = slope(&head, q, 0.0010);
-                let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
-                let way = vec3(0.15 - 0.85 * t, -0.05 - 0.75 * r, 0.6) + n * 0.5 + own * 0.25;
-                let way = way.normalize();
-                let long =
-                    (0.030 + 0.105 * t.powf(0.8) * (1.0 - 0.35 * r)) * (0.8 + 0.4 * rng.next());
-                let end = q + way * long * 0.92 + Vec3::NEG_Y * long * 0.32;
-                let pts = [q - n * 0.001, q + way * long * 0.55, end];
-                bristle(
-                    tris,
-                    pts.map(|p| skull() + p * side),
-                    0.000_40 + 0.000_30 * t,
-                    vec3(0.62, 0.53, 0.40),
-                );
-            }
-        }
-    }
 }
 
 /// Swell and chop.

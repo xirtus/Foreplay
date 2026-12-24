@@ -349,12 +349,20 @@ fn main() {
     if tiny.iter().any(|t| what.starts_with(t)) {
         return small(&out, &what, (w, h), rays);
     }
+    if what.starts_with("game-otter") {
+        return raft(&out, &what, (w, h), rays);
+    }
     if what.starts_with("game-bee") {
         return swarm(&out, &what, (w, h), rays);
     }
-    if ["game-garibaldi", "game-leopard", "game-batray"]
-        .iter()
-        .any(|w| what.starts_with(w))
+    if [
+        "game-garibaldi",
+        "game-leopard",
+        "game-batray",
+        "game-sealion",
+    ]
+    .iter()
+    .any(|w| what.starts_with(w))
     {
         return shoal(&out, &what, (w, h), rays);
     }
@@ -845,7 +853,7 @@ fn film(out: &str, who: &str, i: usize, (w, h): (usize, usize), rays: usize) {
 /// A fish as a game has it: five moments of its way, or with `-near` one close
 /// by.
 fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
-    use foreplay_fauna::{Pose, batray, garibaldi, leopard};
+    use foreplay_fauna::{Pose, batray, garibaldi, leopard, sea_lion};
     // Goes on for so many pictures, and is then put where it is wanted.
     macro_rules! gone {
         ($one:expr, $way:ident => $swims:expr, $i:ident, $at:ident, $n:ident) => {{
@@ -869,6 +877,11 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         (
             leopard::grow(),
             |i, at, n| gone!(leopard::swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
+        )
+    } else if what.starts_with("game-sealion") {
+        (
+            sea_lion::grow(),
+            |i, at, n| gone!(sea_lion::Glider::new(at, 0.0, 0.17 * i as f32), w => w.way, i, at, n),
         )
     } else if what.starts_with("game-batray") {
         (
@@ -926,6 +939,94 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         focus: (to - eye).length(),
     };
     save(out, &scene.picture(&lens, (w, h), rays), w, 0.62);
+}
+
+/// Sea otters as a game has them: `game-otter` shows one at rest, one that
+/// rubs its face, one under way and one rolling over; `-near` and `-face` the
+/// first from close by.
+fn raft(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    use foreplay_fauna::sea_otter::{self, Raft};
+    let body = sea_otter::grow(60_000);
+    println!("{} triangles", body.indices.len() / 3);
+    let one = !what.ends_with("otter");
+    let swell = |p: Vec2| {
+        0.030 * (p.x * 2.1 + 0.6 * p.y).sin()
+            + 0.022 * (p.y * 3.3 - p.x).sin()
+            + 0.006 * (p.x * 9.0 + 1.7 * (p.y * 5.0).sin()).sin()
+            + 0.004 * (p.y * 14.0 + 1.3 * (p.x * 8.0).sin()).sin()
+    };
+    let mut tris = Vec::new();
+    for i in 0..if one { 1 } else { 4 } {
+        let at = vec3((i % 2) as f32 * 1.35, 0.0, (i / 2) as f32 * -1.1);
+        let start = [2.0, 14.0, 3.0, 22.5][i];
+        let mut otter = Raft::new(at, 0.0, start);
+        let place = if i == 2 { at + Vec3::Z * 90.0 } else { at };
+        for _ in 0..[120, 240, 200, 100][i] {
+            otter.step(1.0 / 60.0, place, swell);
+        }
+        otter.at = at + Vec3::Y * swell(vec2(at.x, at.z));
+        otter.yaw = -1.9;
+        let posed = body.posed(&otter.pose());
+        for t in body.indices.chunks_exact(3) {
+            let c = [t[0], t[1], t[2]].map(|k| {
+                let k = k as usize;
+                Corner {
+                    p: posed[k].0,
+                    n: posed[k].1,
+                    colour: body.vertices[k].colour,
+                    uv: vec2(body.vertices[k].rough, 0.0),
+                }
+            });
+            tris.push(Tri { c, kind: 1 });
+        }
+    }
+    sheet(&mut tris, 2, 700, 700, |u, v| {
+        let far = |t: f32| (t * 2.0 - 1.0) * (2.0 + 26.0 * (t * 2.0 - 1.0).powi(4));
+        let p = vec2(0.6 + far(u), -0.6 + far(v));
+        let e = 0.004;
+        let n = vec3(
+            swell(p - Vec2::X * e) - swell(p + Vec2::X * e),
+            2.0 * e,
+            swell(p - Vec2::Y * e) - swell(p + Vec2::Y * e),
+        );
+        corner(vec3(p.x, swell(p), p.y), n.normalize(), Vec3::ZERO)
+    });
+    let (from, to, view) = match what {
+        "game-otter-face" => (vec3(0.75, 0.55, 1.2), vec3(-0.17, 0.09, -0.05), 0.17),
+        "game-otter-near" => (vec3(0.7, 0.75, 1.5), vec3(0.22, 0.02, 0.08), 0.42),
+        _ => (vec3(0.9, 1.5, 2.9), vec3(0.80, 0.0, -0.45), 0.46),
+    };
+    let sky =
+        |d: Vec3| vec3(0.62, 0.68, 0.72).lerp(vec3(0.24, 0.42, 0.68), smooth(0.0, 0.6, d.y)) * 0.95;
+    let sun = (
+        vec3(-0.55, 0.62, 0.35),
+        vec3(3.6, 3.1, 2.5) * PI * 0.7,
+        0.03,
+    );
+    let matter = |k: u16, c: &Corner, _: bool, _: f32| {
+        let water = k == 2;
+        Some(Matter {
+            colour: if water {
+                vec3(0.010, 0.030, 0.034)
+            } else {
+                c.colour
+            },
+            through: Vec3::ZERO,
+            rough: if water { 0.03 } else { c.uv.x },
+            gloss: if water { 0.02 } else { 0.035 },
+            n: c.n,
+            film: Vec2::ZERO,
+        })
+    };
+    let scene = Scene::new(tris, &matter, &sky, &sky, sun);
+    let lens = Lens {
+        eye: to + from,
+        to,
+        view,
+        open: 0.0,
+        focus: from.length(),
+    };
+    save(out, &scene.picture(&lens, (w, h), rays), w, 0.8);
 }
 
 /// Honey bees as a game has them, in millimetres: `game-bee` shows four in the
