@@ -74,10 +74,10 @@ impl Camera {
             }
             View::Eyes => {
                 let (head, _) = surfer.eyes();
-                let (at, way) = (head - r.at + r.nose * 0.10 + r.up * 0.04, (r.nose + Vec3::X * 1.3).normalize());
-                ((at, at + way * 4.0 - Vec3::Y * 0.55), 84.0, 26.0)
+                let (at, way) = (head - r.at + r.nose * 0.26 + r.up * 0.05, (r.nose + Vec3::X * 1.3).normalize());
+                ((at, at + way * 4.0 - Vec3::Y * 0.8), 84.0, 26.0)
             }
-            View::Drone => ((Vec3::new(3.0, 9.5, 15.0), Vec3::new(1.0, 0.0, -1.5)), 50.0, 2.0),
+            View::Drone => ((Vec3::new(5.0, 6.2, 11.5), Vec3::new(0.5, 0.8, -1.5)), 50.0, 2.0),
             View::Boat => ((Vec3::new(17.0, 1.1, 7.5), Vec3::new(0.0, 1.1, 0.0)), 28.0, 3.0),
         };
         let s = self.seat.get_or_insert((at, to));

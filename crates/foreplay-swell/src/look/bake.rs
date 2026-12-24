@@ -249,7 +249,7 @@ fn ripples() -> Vec<[f32; 4]> {
         .map(|k| {
             let len = 2.0 * 1.075f32.powi(k);
             let turn = (hash(k, 3, 7) - 0.5) * 2.6 + 0.35;
-            [(len * turn.cos()).round(), (len * turn.sin()).round(), hash(k, 9, 2) * 6.283, len.powf(-1.25)]
+            [(len * turn.cos()).round(), (len * turn.sin()).round(), hash(k, 9, 2) * std::f32::consts::TAU, len.powf(-1.25)]
         })
         .collect()
 }

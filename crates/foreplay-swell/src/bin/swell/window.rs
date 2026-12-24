@@ -81,7 +81,7 @@ impl Run {
         surface.configure(&device, &config);
         let mut look = shots::look(device.clone(), queue.clone(), config.format);
         let mut surfer = Surfer::new(name, 9000).ok_or_else(|| format!("nobody in the cast is called {name}"))?;
-        let game = Game::new(look.wave.clone(), 10.0, Pilot { play: 0.45 });
+        let game = Game::new(look.wave.clone(), 10.0, Pilot { play: 0.3, fly: true });
         let (corners, index) = surfer.draw(STEP);
         look.set_rider(&corners, index);
         Ok(Self {

@@ -294,6 +294,21 @@ impl Ride {
             if jumps {
                 self.vel += Vec3::Y * 2.4 + to.normal * 1.6;
             }
+            if self.at.y > 0.5 * self.top(w, t) {
+                // The lip throws the rider with it. How hard is chosen, within reason, so that
+                // they come down on the open face and not behind the wave.
+                let (y, up) = (self.at.y, self.vel.y);
+                let down = 0.45 * self.top(w, t);
+                let long = ((up + (up * up + 2.0 * GRAVITY * (y - down).max(0.0)).sqrt()) / GRAVITY).max(0.2);
+                // clear of the curl too, which comes on at the speed of the peel
+                let along = w.peel + ((4.0 - self.ahead(w, t)) / long).clamp(-1.0, 3.5);
+                self.vel.x += (along - self.vel.x).clamp(-4.0, 4.0);
+                let x = self.at.x + self.vel.x * long;
+                let mut face = w.spot(x, Self::rung_at(w, x, t + long, 0.45), t + long).at;
+                // in front of the lip if one is thrown there by then
+                face.z = face.z.max(w.spot(x, LIP as f32, t + long).at.z + 0.6);
+                self.vel.z += ((face.z - self.at.z) / long - self.vel.z).clamp(-7.0, 7.0);
+            }
             self.nose = nose;
             self.up = n;
             say(Event::TookOff);
@@ -370,6 +385,8 @@ impl Ride {
 pub struct Pilot {
     /// 0 sit in the tube, 1 carve in front of it.
     pub play: f32,
+    /// Goes for the air off the lip every now and then.
+    pub fly: bool,
 }
 
 impl Pilot {
@@ -378,16 +395,25 @@ impl Pilot {
         if r.state == State::Air {
             return Controls { grab: r.held > 0.12, ..Default::default() };
         }
+        // a set piece: sit in the tube, come out, drop for speed, climb, and off the lip
+        let mut play = self.play;
+        if self.fly && r.state == State::Water {
+            let beat = t % 20.0;
+            play = if beat < 8.0 { 0.0 } else { 1.1 };
+            if beat > 13.0 && r.tube == 0.0 && r.ahead(w, t) > 2.0 {
+                return if (beat * 0.5).fract() < 0.55 { Controls::hands(r, w, -0.9, 0.8, false, false, false) } else { Controls::hands(r, w, 1.0, 0.5, false, true, false) };
+            }
+        }
         let ahead = r.ahead(w, t);
-        let want = -5.2 + self.play * 12.0;
+        let want = -5.2 + play * 12.0;
         // how fast along the crest, to be where it wants to be
         let speed = w.peel - ((ahead - want) * 0.45).clamp(-3.0, 2.4);
         let slow = speed - r.vel.x;
         // which line on the face: low under the roof, up and down in front of it
-        let line = 151.0 - 9.0 * ease(0.0, 6.0, ahead) - self.play * 21.0 * (t * 1.9).sin() + slow.clamp(-1.0, 2.0) * 3.5;
+        let line = 151.0 - 9.0 * ease(0.0, 6.0, ahead) - play * 21.0 * (t * 1.9).sin() + slow.clamp(-1.0, 2.0) * 3.5;
         let climb = ((r.rung - line) * 0.34).clamp(-6.0, 6.0);
         Controls {
-            tuck: r.tube > 0.0 || (self.play < 0.3 && ahead < 1.0),
+            tuck: r.tube > 0.0 || (play < 0.3 && ahead < 1.0),
             ..Controls::line(r, speed, climb)
         }
     }
@@ -422,7 +448,7 @@ mod tests {
         let mut r = Ride::start(&w, t, 9.0);
         let (mut best, mut falls) = (0.0f32, 0);
         for _ in 0..120 * 25 {
-            let c = Pilot { play: 0.0 }.steer(&r, &w, t);
+            let c = Pilot::default().steer(&r, &w, t);
             r.step(&w, t, &c, |e| falls += u32::from(e == Event::Fell));
             t += STEP;
             best = best.max(r.tube);

@@ -109,6 +109,8 @@ fn write(p: &egui::Painter, all: egui::Vec2, w: &Words<'_>) {
             ("P", "watch the pilot ride"),
             ("R, M, H", "restart, sound, this list"),
         ];
+        let box_ = egui::Rect::from_min_size(pos2(edge - 12.0, 52.0), vec2(392.0, 23.0 * lines.len() as f32 + 18.0));
+        p.rect_filled(box_, 10.0, Color32::from_black_alpha(120));
         let mut y = 62.0;
         for (key, what) in lines {
             say(pos2(edge, y), Align2::LEFT_TOP, key, 16.0, LIME);

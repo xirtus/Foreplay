@@ -141,7 +141,7 @@ fn shaded(p: vec3<f32>) -> f32 {
 }
 
 // foam the board has left on the water; it lies on the water, so the wave carries and stretches it
-fn wake(m: vec2<f32>) -> vec2<f32> {
+fn wake(m: vec2<f32>, torn: f32) -> vec2<f32> {
     if (m.x < f.span.x || m.x > f.span.y) { return vec2(0.0); }
     var best = vec2(0.0);
     for (var k = 0; k < 63; k++) {
@@ -150,10 +150,10 @@ fn wake(m: vec2<f32>) -> vec2<f32> {
         let ab = b.xy - a.xy; let u = clamp(dot(m - a.xy, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
         let since = mix(a.w, b.w, u);
         let w = 0.16 + 0.40 * sqrt(since);
-        let d = distance(m, a.xy + ab * u) / w;
+        let d = distance(m, a.xy + ab * u) / w + torn;
         if (d > 1.0) { continue; }
         // two white edges and a churned middle
-        let lie = (1.0 - ease(0.70, 1.0, d)) * mix(0.72, 1.0, ease(0.25, 0.75, d));
+        let lie = (1.0 - ease(0.45, 1.0, d)) * mix(0.72, 1.0, ease(0.25, 0.75, d));
         let q = lie * mix(a.z, b.z, u) * exp(-since * 0.62);
         if (q > best.x) { best = vec2(q, exp(-since * 2.2)); }
     }
@@ -195,11 +195,11 @@ fn wake(m: vec2<f32>) -> vec2<f32> {
     let rung = i.more.x * 223.0;
     // the thrown edge has been torn by the air since it left the crest
     let edge_w = ease(74.0, 97.0, rung) * (1.0 - ease(97.0, 107.0, rung)) * ease(-0.25, 0.7, age) * (0.62 + 0.75 * (blot2 - 0.3));
-    let left_by_board = wake(m);
+    let left_by_board = wake(m, 0.85 * (0.62 - lace2) + 0.9 * (0.5 - blot2));
     let cover = clamp(max(max(old, left_by_board.x), max(fresh, edge_w)), 0.0, 1.0);
     var foam = ease(0.98 - cover, 1.26 - cover * 0.95, lace + 0.28 * cover);
     foam = max(foam, ease(0.45, 0.95, white + 0.35 * i.more.y));
-    foam = max(foam, left_by_board.y * left_by_board.x * ease(0.25, 0.6, lace2 + 0.35));
+    foam = max(foam, left_by_board.y * left_by_board.x * ease(0.30, 0.85, lace2 + 0.6 * blot2));
     let thick = clamp(max(white * 1.2, edge_w * 0.8), 0.0, 1.0);
     // broken water: heads and hollows
     var nf = n0;

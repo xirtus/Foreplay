@@ -47,6 +47,7 @@ fn tone(x: vec3<f32>) -> vec3<f32> {
     c *= 0.62 * f.sun_c.w * (1.0 - 0.22 * r2);
     // a little more bite between light and shade
     c = 0.20 * pow(max(c, vec3(0.0)) / 0.20, vec3(1.16));
+    c = max(mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 0.98), vec3(0.0));
     c = tone(c);
     c += (hash1(u32(i.clip.x) + u32(i.clip.y) * 4099u + u32(f.eye.w * 60.0) * 7919u) - 0.5) * 0.012;
     return vec4(c, 1.0);

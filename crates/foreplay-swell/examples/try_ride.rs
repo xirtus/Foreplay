@@ -13,7 +13,7 @@ fn main() {
     let mut t = 10.0;
     let mut r = Ride::start(&w, t, 9.0);
     for i in 0..(long / STEP) as usize {
-        let c = Pilot { play }.steer(&r, &w, t);
+        let c = Pilot { play, fly: a.len() > 2 }.steer(&r, &w, t);
         r.step(&w, t, &c, |e| println!("{t:.2} {e:?}"));
         t += STEP;
         if i % 48 == 0 {

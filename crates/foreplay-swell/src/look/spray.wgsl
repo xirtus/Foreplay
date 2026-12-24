@@ -45,6 +45,9 @@ const WIND = vec3<f32>(1.0, 0.6, -7.5); // off the land, against the wave
         let s = textureSampleLevel(place_t, edge, uv, 0.0);
         let w = textureSampleLevel(flow_t, edge, uv, 0.0).xy;
         p = vec3(x, s.y * ky, s.x * kz + bend_at(x));
+        // gusts: the crest smokes here and not there
+        let gust = textureSampleLevel(pattern_t, linear, vec2(x * 0.037, born * 0.05), 1.0).b * 0.6 + textureSampleLevel(pattern_t, linear, vec2(x * 0.12, 0.4 + born * 0.09), 0.0).b * 0.4;
+        strength *= mix(1.0, ease(0.42, 0.72, gust), mist);
         vel = vec3(0.0, w.y * speed * f.wave.y, (w.x - f.sheet.w) * speed * f.wave.z);
         let wild = vec3(q.z - 0.5, hash1(turn + 14u), hash1(turn + 15u) - 0.5);
         if (kind < 4u) { vel += wild * vec3(1.6, 2.6, 1.6) * mix(1.0, 0.5, mist); }
@@ -91,7 +94,7 @@ fn drop(k: u32, p0: vec3<f32>, v0: vec3<f32>, old: f32, life: f32, mist: f32, st
     let dome = sky(vec3(0.0, 1.0, 0.0)) * 0.75;
     let fade = ease(0.0, 0.06, u) * (1.0 - ease(0.35, 1.0, u));
     let small = (size * size) / (real * real);
-    let a = mix(0.85, 0.030 * body, mist) * fade * strength * mix(small, 1.0, mist) * ease(0.5, mix(3.5, 7.0, mist), far);
+    let a = mix(0.85, 0.021 * body, mist) * fade * strength * mix(small, 1.0, mist) * ease(0.5, mix(3.5, 7.0, mist), far);
     o.c = vec4(min(max(haze(sun + dome, way, far), vec3(0.0)), vec3(30.0)), a);
     o.kind = vec2(mist, seed);
     return o;

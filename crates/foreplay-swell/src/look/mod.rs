@@ -123,7 +123,6 @@ pub struct Look {
     shared: wgpu::BindGroup,
     pass_layout: wgpu::BindGroupLayout,
     shade: wgpu::TextureView,
-    shade_group: wgpu::BindGroup,
     linear: wgpu::Sampler,
     grid: (wgpu::Buffer, wgpu::Buffer, u32),
     water: wgpu::RenderPipeline,
@@ -341,7 +340,6 @@ impl Look {
         let grid = (buffer("grid", bytemuck::cast_slice(&corners), wgpu::BufferUsages::VERTEX), buffer("grid index", bytemuck::cast_slice(&index), wgpu::BufferUsages::INDEX), index.len() as u32);
         let shade = view(&shade_t);
         let empty = texture("no depth", [1, 1, 1], d2, 1, DEPTH, draw);
-        let shade_group = pass_group(&device, &pass_layout, [&view(&blank), &view(&empty), &shade], &less);
         let first = shared(&blank);
         let all = shared(&sky_t);
         let mut me = Self {
@@ -353,7 +351,6 @@ impl Look {
             shared: first,
             pass_layout,
             shade,
-            shade_group,
             linear: less,
             grid,
             water,

@@ -16,7 +16,7 @@ use foreplay_swell::wave::Wave;
 use std::time::Instant;
 
 /// Named cameras: where from the curl (along, up, to the beach), where to, field of view.
-const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 12] = [
+const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 11] = [
     ("r-near", [4.2, 0.9, 2.6], [0.0, 0.9, 0.0], 45.0),
     ("r-front", [7.5, 0.7, 2.2], [0.0, 1.0, 0.0], 40.0),
     ("r-side", [1.5, 1.3, 6.0], [0.0, 0.9, 0.0], 50.0),
@@ -27,7 +27,6 @@ const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 12] = [
     ("mouth", [9.0, 1.1, 4.4], [-9.0, 1.7, 1.4], 60.0),
     ("lip", [5.0, 1.0, 8.5], [-6.0, 2.4, 0.5], 58.0),
     ("chase", [-9.0, 3.2, 11.0], [6.0, 1.6, -0.5], 62.0),
-    ("drone", [16.0, 16.0, 26.0], [-6.0, 0.0, -2.0], 48.0),
     ("back", [-4.0, 6.5, -22.0], [2.0, 1.0, 8.0], 55.0),
 ];
 
@@ -47,7 +46,7 @@ pub fn look(device: wgpu::Device, queue: wgpu::Queue, out: wgpu::TextureFormat) 
     look
 }
 
-pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>, play: Option<&str>) -> Result<(), Failure> {
+pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>, play: Option<&str>, strip: Option<&str>) -> Result<(), Failure> {
     std::fs::create_dir_all(dir)?;
     let (device, queue) = device()?;
     let (w, h) = size.and_then(|s| s.split_once('x')).and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or((960u32, 540u32));
@@ -59,23 +58,33 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
     println!("the surfer took {:.1} s", t0.elapsed().as_secs_f32());
     let play: f32 = play.and_then(|p| p.parse().ok()).unwrap_or(0.0);
     let end: f32 = time.and_then(|t| t.parse().ok()).unwrap_or(20.0);
-    let mut game = Game::new(look.wave.clone(), 10.0, Pilot { play });
+    let mut game = Game::new(look.wave.clone(), 10.0, Pilot { play: play.min(1.0), fly: play > 1.0 });
     // the game's own cameras follow the whole ride; `follow+hud` writes the points over it
     let mut cams: Vec<(&str, Camera)> = view.unwrap_or("").split(',').filter_map(|n| Some((n, Camera::new(View::named(n.trim_end_matches("+hud"))?)))).collect();
     let mut score = Score::default();
     let mut frame = 0;
+    let strip: Option<f32> = strip.and_then(|s| s.parse().ok());
     let mut eyes = Vec::new();
     while game.time < end {
         game.step(None, &mut surfer);
         for e in game.events.drain(..) {
+            println!("{:.2} {e:?}", game.time);
             score.hear(e, game.time);
         }
         frame += 1;
-        if frame % 2 == 0 && game.time > end - 6.0 {
+        if frame % 2 == 0 && game.time > end - 6.0 - strip.unwrap_or(0.0) {
             eyes = cams.iter_mut().map(|(n, c)| (*n, c.look(&game, &mut surfer, 2.0 * STEP))).collect();
         }
-        if frame % 4 == 0 && game.time > end - 0.8 {
-            let _ = surfer.draw(4.0 * STEP);
+        if frame % 4 == 0 && game.time > end - 0.8 - strip.unwrap_or(0.0) {
+            let (corners, index) = surfer.draw(4.0 * STEP);
+            // the last seconds before the end as a row of pictures, five a second
+            if strip.is_some_and(|s| game.time > end - s) && frame % 24 == 0 {
+                look.set_rider(&corners, index);
+                for (name, eye) in &eyes {
+                    let px = still(&mut look, (w, h), &game.moment(*eye), None)?;
+                    image::RgbaImage::from_raw(w, h, px).ok_or("the picture came back incomplete")?.save(format!("{dir}/{name}-{:06.2}.png", game.time))?;
+                }
+            }
         }
     }
     let (corners, index) = surfer.draw(1.0 / 120.0);
