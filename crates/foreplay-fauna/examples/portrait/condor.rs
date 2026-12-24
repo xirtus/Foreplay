@@ -12,6 +12,7 @@ use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::Feather3;
 use foreplay_fauna::condor::*;
 use foreplay_fauna::shape::{both, flow, nets, noise, slope};
+use foreplay_fauna::wing::Wing;
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 2;
@@ -82,7 +83,7 @@ impl Condor {
             kept.push(f);
         }
         for side in [1.0f32, -1.0] {
-            let w = Wing { side };
+            let w = Wing { arm: &ARMS, side };
             sheet(&mut tris, HIDE, 120, 260, |u, v| {
                 let x = -36.0 + 1010.0 * v;
                 let s = (2.0 * u - 1.0) * 236.0 * (1.0 - 0.4 * v);
@@ -152,7 +153,12 @@ impl Condor {
 
     /// A place of the left wing in the world.
     pub fn wing(&self, x: f32, s: f32) -> Vec3 {
-        self.turn * Wing { side: 1.0 }.skin(x, s)
+        self.turn
+            * Wing {
+                arm: &ARMS,
+                side: 1.0,
+            }
+            .skin(x, s)
     }
 
     pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
