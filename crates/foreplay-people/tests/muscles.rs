@@ -103,6 +103,25 @@ fn check(recipe: &PersonRecipe) {
     let (psoas, buttock) = (legs[at("left psoas major")].effort, legs[at("left gluteus maximus")].effort);
     assert!(psoas > 0.05 && psoas > 2.0 * buttock, "{psoas} {buttock}");
 
+    // The chest's weight is on the stomach when it leaves the floor.
+    let mut crunch = PoseSpec::rest();
+    crunch.rotate("sacrum", [1.0, 0.0, 0.0], -90.0);
+    let up = front(&crunch, Load { feet: Some([0.0; 2]), ..load });
+    assert!(up[group("abs")][0] > 0.25 && up[group("abs")][0] < 1.0, "{up:?}");
+    assert!(up[group("lower_back")][0] < 0.1, "{up:?}");
+
+    // Lifting a weight takes more than holding it, letting it down less.
+    let mut more = curl();
+    for b in ["ulna", "radius"] {
+        more.rotate_sym(b, [0.0, 1.0, 0.0], -10.0);
+    }
+    let further = rig.read(&person, &person.bone_matrices(&more).unwrap(), &slack, Some(&Load { hands: [4.0; 2], ..load }));
+    let (mut lifts, mut lowers) = (further.clone(), light.clone());
+    rig.pace(&mut lifts, &light, 0.15);
+    rig.pace(&mut lowers, &further, 0.15);
+    assert!(lifts[biceps].effort > further[biceps].effort * 1.05, "{} {}", lifts[biceps].effort, further[biceps].effort);
+    assert!(lowers[biceps].effort < light[biceps].effort * 0.95, "{} {}", lowers[biceps].effort, light[biceps].effort);
+
     // Arms out to the sides: the shoulder blades are held too.
     let wide = front(&PoseSpec::rest(), load);
     assert!(wide[group("traps")][0] > 0.02 && wide[group("serratus")][0] > 0.02, "{wide:?}");

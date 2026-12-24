@@ -48,6 +48,10 @@ const TENDON_GIVE: f32 = 0.035;
 /// How much rounder a belly gets at full effort, beyond keeping its volume.
 /// Read off ultrasound of a tensed upper arm, about a fifth; a guess for the rest.
 const ROUNDING: f32 = 0.16;
+/// Fibre lengths a second a muscle shortens at with nothing to pull, about 10
+/// for mixed human muscle, and how bent Hill's curve is. Textbook values.
+const FASTEST: f32 = 10.0;
+const HILL: f32 = 0.25;
 /// How hard the shoulder blade's muscles work for each part of what the arm's
 /// do. GUESS.
 const BLADE: f32 = 0.6;
@@ -69,6 +73,22 @@ const FIXED: [(&str, usize, &str); 9] = [
     ("short head of right biceps brachii", 1, "radius"),
     ("ulnar head of", 1, "carpal_proximal"),
 ];
+
+/// What brings a group's pull, worked out from its size and lever, to what men
+/// of about 75 kg turn a joint with on a dynamometer, in newton metres:
+/// elbow bending 70 and stretching 47, trunk forward 249 and back 373. The
+/// trunk was measured about the hips with a pad on the chest, which makes
+/// about 0.7 of that at the small of the back, where this rig bends: 175 and
+/// 260. The rest are left as they come out. Sources: docs/people/inner-body.md.
+fn measured(group: &str) -> f32 {
+    match group {
+        "biceps" => 0.70,
+        "triceps" => 1.80,
+        "abs" | "obliques" => 0.45,
+        "lower_back" => 1.80,
+        _ => 1.0,
+    }
+}
 
 /// Metres a muscle's fibres are long at most. Those along the spine are chains
 /// of short ones, each from rib to rib or bone to bone, not one long rope:
@@ -446,7 +466,8 @@ impl MuscleRig {
                 length,
                 belly: belly.clamp(0.35, 1.0),
                 // Fibres run at a slant, over about half of the belly.
-                strength: TENSION * volume / (0.5 * length * belly.clamp(0.35, 1.0)).min(fibres_of(&part.name)),
+                strength: TENSION * volume / (0.5 * length * belly.clamp(0.35, 1.0)).min(fibres_of(&part.name))
+                    * measured(MUSCLE_GROUPS[group]),
             });
         }
         for (i, p) in flesh.points.iter().enumerate() {
@@ -490,7 +511,9 @@ impl MuscleRig {
         let mut joints = Vec::new();
         let mut bodies = vec![
             Mass { share: 0.081, from: bone("skull")?, to: bone("skull")?, at: 0.0 },
-            Mass { share: 0.497, from: bone("lumbar_5")?, to: bone("thoracic_4")?, at: 0.5 },
+            // The chest and upper belly bear on the lower back, the hips do not.
+            Mass { share: 0.286, from: bone("lumbar_2")?, to: bone("thoracic_4")?, at: 0.5 },
+            Mass { share: 0.211, from: bone("sacrum")?, to: bone("lumbar_4")?, at: 0.3 },
         ];
         joints.push(Joint { bone: bone("lumbar_2")?, beyond: beyond(bone("lumbar_2")?) });
         let (mut feet, mut hands) = ([[0; 2]; 2], [[0; 2]; 2]);
@@ -554,6 +577,29 @@ impl MuscleRig {
                 MuscleState { stretch, effort, thickness }
             })
             .collect()
+    }
+
+    /// Turns the efforts of a held pose, in `now`, into those of a moving one.
+    /// `before` is how the muscles were `dt` seconds ago.
+    ///
+    /// A muscle gives less the faster it shortens, so lifting a weight takes
+    /// more of it than holding the weight does; it gives more while it is
+    /// drawn out, so letting the weight down takes less (Hill's curve).
+    /// Momentum is not counted.
+    pub fn pace(&self, now: &mut [MuscleState], before: &[MuscleState], dt: f32) {
+        if dt <= 0.0 {
+            return;
+        }
+        for ((s, now), was) in self.strands.iter().zip(now).zip(before) {
+            // Its fibres are about half as long as its belly.
+            let speed = (was.stretch - now.stretch) / (0.5 * s.belly * dt * FASTEST);
+            let gives = if speed > 0.0 {
+                ((1.0 - speed) / (1.0 + speed / HILL)).max(0.25)
+            } else {
+                1.0 + 0.4 * (-speed / 0.1).min(1.0)
+            };
+            now.effort = (now.effort / gives).min(1.0);
+        }
     }
 
     /// How hard each strand pulls to keep the pose still, 0..1.
@@ -652,7 +698,7 @@ impl MuscleRig {
                 }
             }
         }
-        let mut effort: Vec<f32> = effort.into_iter().map(|e| 1.0 - (-e * 1.3).exp()).collect();
+        let mut effort: Vec<f32> = effort.into_iter().map(|e| e.min(1.0)).collect();
         // The shoulder blade is no joint of its own here, but it has to be
         // held: these work along with what moves the arm.
         for side in 0..2 {
