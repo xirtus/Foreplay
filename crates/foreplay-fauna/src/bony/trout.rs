@@ -6,7 +6,7 @@ use super::{
     Coat, Eye, Film, Fin, Inside, Mouth, Plan, Scales, Seat, Spot, Teeth, flecks, soft_noise,
 };
 use crate::coat::smooth;
-use crate::garibaldi::noise;
+use crate::garibaldi::{along, noise};
 use crate::swim::Stroke;
 use bevy_math::{vec2, vec3};
 use foreplay_eyes::AnimalEye;
@@ -92,7 +92,7 @@ pub static RAINBOW: Plan = Plan {
         ],
         gape: 0.16,
         lip: 0.0042,
-        tip: 0.003,
+        tip: 0.001,
         strap: &[
             [0.026, -0.0215],
             [0.055, -0.0370],
@@ -396,7 +396,10 @@ fn paint(s: &Spot) -> Coat {
             rough: 0.30,
             lift: 0.0,
         };
-        let top = up + 0.02 * soft_noise(p * 24.0);
+        // The upper lip is as dark as the snout, right to the front.
+        let lip = along(RAINBOW.mouth.cleft, p.x);
+        let nose = smooth(0.030, 0.010, p.x) * smooth(lip - 0.002, lip + 0.001, p.y);
+        let top = (up + 0.02 * soft_noise(p * 24.0)).max(0.85 * nose);
         h = h.over(
             Coat {
                 silver: 0.10,

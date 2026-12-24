@@ -360,21 +360,30 @@ impl Hide {
         let m = &plan.mouth;
         if m.strap.len() > 1 {
             let (a, b) = (m.strap[0][0], m.strap[m.strap.len() - 1][0]);
-            let d = beside(m.strap, p).abs();
             let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-            let wide = m.strap_wide * (0.45 + 0.55 * t);
-            let on = smooth(wide * 1.12, wide * 0.80, d) * smooth(-0.1, 0.1, t);
-            // Flush with the cheek where the skin is smooth.
-            let proud = plan.crisp.powi(3);
-            lift += 0.52 * proud * wide * on
-                - (0.08 + 0.18 * proud) * wide * (-((d - 1.25 * wide) / (0.22 * wide)).powi(2)).exp();
+            // A thin blade that widens to the back. Its upper edge slides
+            // under the cheek, and only the lower and hind edges stand free.
+            let wide = m.strap_wide * (0.30 + 0.78 * t) * (1.0 + 0.16 * soft_noise(p / m.strap_wide * 0.8));
+            let d = beside(m.strap, p).abs();
+            let above = smooth(-0.35 * wide, 0.45 * wide, p.y - along(m.strap, x)) * smooth(b + 0.9 * wide, b, x);
+            let free = 1.0 - above;
+            let shown = plan.crisp.powi(2) * smooth(0.02, 0.62, t);
+            let on = smooth(wide * (1.06 + 0.9 * above), wide * (0.86 - 0.7 * above), d);
+            lift += shown
+                * wide
+                * (0.30 * on * (0.45 + 0.55 * free)
+                    - 0.24 * free * (-((d - 1.16 * wide) / (0.13 * wide)).powi(2)).exp()
+                    - 0.11 * above * (-((d - 1.05 * wide) / (0.30 * wide)).powi(2)).exp());
         }
         let e = p.distance(plan.eye.at) / plan.eye.open;
         lift += plan.eye.open
             * ((0.045 + 0.03 * noise(p * 1.1 / plan.eye.open)) * (-((e - 1.17) / 0.15).powi(2)).exp() - 0.80 * smooth(1.03, 0.86, e));
-        for &[nx, ny, r] in plan.nostrils {
-            let d = p.distance(vec2(nx, ny)) / r;
-            lift += r * (0.30 * (-((d - 1.3) / 0.30).powi(2)).exp() - 1.6 * smooth(1.0, 0.55, d));
+        for (i, &[nx, ny, r]) in plan.nostrils.iter().enumerate() {
+            // The one in front is round with a raised rim, the other a slit.
+            let q = Vec2::from_angle(-0.5).rotate(p - vec2(nx, ny));
+            let d = (q * if i == 0 { vec2(1.05, 1.25) } else { vec2(1.7, 0.95) }).length() / r;
+            let d = d * (1.0 + 0.12 * soft_noise(p / r * 0.9 + 40.0));
+            lift += r * (0.22 * (-((d - 1.3) / 0.30).powi(2)).exp() - 1.6 * smooth(1.0, 0.55, d));
         }
         let [kx, long, out] = plan.keel;
         if out > 0.0 {

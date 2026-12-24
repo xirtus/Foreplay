@@ -146,7 +146,8 @@ fn king(s: &Spot) -> Coat {
     let q = p * 58.0;
     let dot = smooth(0.32, 0.20, (q - q.floor() - 0.5).length());
     c = c.over(coat(vec3(0.020, 0.260, 0.70)), 0.9 * crown * dot);
-    let mark = smooth(0.013, 0.007, vec2((p.x + 0.002) * 1.0, (p.y + 0.052) * 0.8).length() + rag);
+    let m = vec2(p.x + 0.002, p.y + 0.052) + 0.004 * vec2(soft_noise(p * 90.0), soft_noise(p * 70.0 + 9.0));
+    let mark = smooth(0.013, 0.007, vec2(m.x * 1.1 + m.y * 0.25, m.y * 0.62).length() + rag);
     c = c.over(coat(vec3(0.80, 0.55, 0.020)), mark);
     c = c.over(coat(vec3(0.75, 0.33, 0.015)), smooth(0.940, 0.952, p.x + rag));
     c.colour *= 1.0 + 0.10 * (s.own - 0.5);

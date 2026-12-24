@@ -36,12 +36,6 @@ impl Hide {
     #[must_use]
     pub fn split(&self, x: f32) -> f32 {
         let plan = self.plan;
-        if x < plan.mouth.tip {
-            return 0.0;
-        }
-        if x < -plan.mouth.tip {
-            return 1.0;
-        }
         let c = self.corner();
         if x < c.x {
             return plan.height_at(x, along(plan.mouth.cleft, x));
@@ -522,7 +516,8 @@ impl Plan {
         for f in self.fins {
             let sides: &[f32] = if f.paired() { &[1.0, -1.0] } else { &[1.0] };
             let (nu, nv) = match near {
-                Near::Close => ((f.rays * 5.0) as usize, 12usize),
+                // A fatty fin has no rays, but it has a shape.
+                Near::Close => (((f.rays * 5.0) as usize).max(8), 12usize),
                 Near::School => ((f.rays as usize).clamp(6, 14), 4),
                 Near::Far => (3, 1),
             };
@@ -589,9 +584,9 @@ mod tests {
             for near in [Near::Close, Near::School, Near::Far] {
                 let body = plan.grow(near);
                 let pose = plan.swimmer(Vec3::ZERO, 0.0, 0.0).pose();
-                let tail = plan.fins.iter().find(|f| f.seat == Seat::Tail);
-                let end = tail
-                    .map_or(1.0, |f| f.rim.iter().map(|p| p[0]).fold(1.0, f32::max));
+                // The thread of a back fin may trail behind the tail.
+                let rims = plan.fins.iter().filter(|f| !f.paired()).flat_map(|f| f.rim);
+                let end = rims.map(|p| p[0]).fold(1.0, f32::max);
                 crate::swim::look_over(&body, &pose, end * plan.long * 0.001);
             }
             let wide = 10.0 * plan.long * 0.001 * (plan.stroke.fast / plan.stroke.turn).max(1.0);
