@@ -1,12 +1,13 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-near|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod batray;
 mod batray_inside;
 mod beast;
 mod bee;
 mod bee_inside;
+mod butterfly_inside;
 mod camel;
 mod condor;
 mod condor_inside;
@@ -176,7 +177,8 @@ fn wings(stage: &mut Stage, hinges: &[Hinge; 4]) {
     }
 }
 
-fn insect(stage: &mut Stage, middle: Vec3, dye: impl Fn(Vec3) -> Vec3, rng: &mut Rng) {
+/// `open` cuts its left side away: 1 to the muscles, 2 to the organs.
+fn insect(stage: &mut Stage, middle: Vec3, open: u8, dye: impl Fn(Vec3) -> Vec3, rng: &mut Rng) {
     let it = Creature::monarch(4);
     let mm = 1000.0;
     let body = it.grow(0.00016);
@@ -189,6 +191,9 @@ fn insect(stage: &mut Stage, middle: Vec3, dye: impl Fn(Vec3) -> Vec3, rng: &mut
         .sum::<Vec3>()
         / body.vertices.iter().filter(|v| v.bones[0] == 2).count() as f32;
     let place = |p: Vec3| (p - vec3(0.0, base.y, 0.0)) * mm + middle;
+    let drop = middle - Vec3::Y * base.y * mm;
+    let gone = |p: Vec3| butterfly_inside::gone(p - drop);
+    let mut shell = Vec::new();
     for t in body.indices.chunks(3) {
         let ids = [0, 1, 2].map(|k| t[k] as usize);
         let v = ids.map(|i| &body.vertices[i]);
@@ -201,9 +206,13 @@ fn insect(stage: &mut Stage, middle: Vec3, dye: impl Fn(Vec3) -> Vec3, rng: &mut
             c.uv = vec2(v[k].rough, 0.0);
             c
         });
-        stage.tris.push(Tri { c, kind: PLAIN });
-        let area = (c[1].p - c[0].p).cross(c[2].p - c[0].p).length() * 0.5;
         let on = v[0].bones[0];
+        if open > 0 && matches!(on, 0 | 1 | 2 | 5 | 8) {
+            shell.push(Tri { c, kind: PLAIN });
+        } else {
+            stage.tris.push(Tri { c, kind: PLAIN });
+        }
+        let area = (c[1].p - c[0].p).cross(c[2].p - c[0].p).length() * 0.5;
         // Long silky hair on the chest, flat scales behind it.
         let (many, long, half, lift) = match on {
             2 => (70.0, 1.9, 0.016, 0.75),
@@ -221,6 +230,9 @@ fn insect(stage: &mut Stage, middle: Vec3, dye: impl Fn(Vec3) -> Vec3, rng: &mut
             let mix = |f: &dyn Fn(usize) -> Vec3| f(0) * k[0] + f(1) * k[1] + f(2) * k[2];
             let (p, n) = (mix(&|i| c[i].p), mix(&|i| c[i].n).normalize());
             let lie = mix(&|i| posed[ids[i]].2).normalize_or(Vec3::NEG_Z);
+            if open > 0 && gone(p) > -0.12 {
+                continue;
+            }
             let own = dye(mix(&|i| v[i].colour));
             let stray = vec3(rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5)
                 * if lift > 0.5 { 0.9 } else { 0.25 };
@@ -236,6 +248,12 @@ fn insect(stage: &mut Stage, middle: Vec3, dye: impl Fn(Vec3) -> Vec3, rng: &mut
                 rng,
             );
         }
+    }
+    if open > 0 {
+        stage
+            .tris
+            .append(&mut bee_inside::cut(&shell, &gone, 0.13, PLAIN));
+        butterfly_inside::build(&mut stage.tris, open == 2, drop);
     }
 }
 
@@ -397,10 +415,19 @@ fn main() {
     };
     let middle = vec3(0.0, 11.6, 0.0);
     let hinges = hinges(middle, 0.40);
-    let close = what != "flower";
+    let open = match what.as_str() {
+        "monarch-muscles" => 1,
+        "monarch-inside" => 2,
+        _ => 0,
+    };
+    let close = what != "flower" && open == 0;
     wings(&mut stage, &hinges);
+    if open > 0 {
+        // The left wings go with their side of the chest.
+        stage.tris.retain(|t| t.kind != WING && t.kind != WING + 2);
+    }
     if !close || what == "wing" {
-        insect(&mut stage, middle, |c| c, &mut rng);
+        insect(&mut stage, middle, open, |c| c, &mut rng);
         flower(&mut stage.tris, &mut rng);
     }
     println!("{} triangles", stage.tris.len());
@@ -428,6 +455,22 @@ fn main() {
                 film: Vec2::ZERO,
             }),
             CONE => plain(c.colour, Vec3::ZERO, 0.40),
+            hummingbird_inside::BONE..=hummingbird_inside::SOFT => {
+                let c = Corner {
+                    p: c.p * 10.0,
+                    uv: vec2(c.uv.x, c.uv.y * 10.0),
+                    ..*c
+                };
+                let (colour, rough, gloss, n) = hummingbird_inside::look(kind, &c);
+                Some(Matter {
+                    colour,
+                    through: Vec3::ZERO,
+                    rough,
+                    gloss,
+                    n,
+                    film: Vec2::ZERO,
+                })
+            }
             PETAL => {
                 // Fine veins from end to end.
                 let line = (c.uv.x * 150.0 + (c.uv.y * 9.0).sin() * 0.8).sin() * 0.5 + 0.5;
@@ -499,6 +542,11 @@ fn main() {
             lens(vec3(74.0, 150.0, 175.0), vec3(-1.0, 9.0, 4.0), 0.325, 1.3),
             1.0,
             sun,
+        ),
+        "monarch-muscles" | "monarch-inside" => (
+            lens(vec3(215.0, 62.0, 40.0), vec3(0.0, 11.3, 1.1), 0.108, 0.8),
+            1.0,
+            vec3(0.62, 0.72, 0.16),
         ),
         "wing" => (
             lens(
@@ -2175,7 +2223,7 @@ fn jungle(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             let k = c.max_element().min(0.16);
             vec3(0.030, 0.019, 0.013) + vec3(0.42, 0.29, 0.21) * k
         };
-        insect(&mut stage, middle, brown, &mut rng);
+        insect(&mut stage, middle, 0, brown, &mut rng);
         for (at, turn, long) in [
             (vec3(-8.0, 0.0, 70.0), 0.12, 150.0),
             (vec3(-70.0, -34.0, 20.0), 1.25, 170.0),
