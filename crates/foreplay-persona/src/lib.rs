@@ -35,6 +35,7 @@ pub mod face_lifelike;
 pub mod face_build;
 pub mod face_control;
 pub mod face_curves;
+pub mod face_sides;
 pub mod face_studio;
 pub mod face_tissue;
 pub mod finished;
