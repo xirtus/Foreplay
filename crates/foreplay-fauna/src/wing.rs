@@ -350,6 +350,9 @@ pub struct Manner {
     pub rate: f32,
     /// It beats all the time but for a short glide.
     pub busy: bool,
+    /// Seconds from one burst of beats to the next with a glide between, for
+    /// one that goes up and down in waves; else 0.
+    pub waves: f32,
     /// How far up and down its arms go, and how far it folds them on the way
     /// up.
     pub sweep: f32,
@@ -408,7 +411,9 @@ impl Flight {
         // Still air drags it down; it beats until it is up again.
         let low = centre.y - self.at.y;
         let tired = (self.time * 0.31).sin() + (self.time * 0.127).sin() > 1.55;
-        let work = if low > 2.5 || tired != self.manner.busy {
+        let waves = self.manner.waves;
+        let glides = waves > 0.0 && (self.time / waves).fract() > 0.58;
+        let work = if (low > 2.5 || tired != self.manner.busy) && !glides {
             1.0
         } else {
             0.0
@@ -422,8 +427,13 @@ impl Flight {
         self.bank += (lean - self.bank) * (1.0 - (-1.2 * dt).exp());
         // It turns as much as it leans.
         self.yaw += 9.81 * self.bank.tan() / self.speed * dt;
-        let climb =
-            0.35 * low.clamp(-3.0, 3.0) * (0.4 + self.beat) + 0.25 * (self.time * 0.6).sin();
+        let climb = 0.35 * low.clamp(-3.0, 3.0) * (0.4 + self.beat)
+            + 0.25 * (self.time * 0.6).sin()
+            + if waves > 0.0 {
+                2.2 * (self.beat - 0.55)
+            } else {
+                0.0
+            };
         self.at += (vec3(self.yaw.sin(), 0.0, self.yaw.cos()) * self.speed + Vec3::Y * climb) * dt;
         self.phase = (self.phase + dt * self.manner.rate * smooth(0.02, 0.2, self.beat)).fract();
     }
