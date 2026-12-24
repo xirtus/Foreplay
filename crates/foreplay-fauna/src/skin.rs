@@ -244,7 +244,14 @@ pub fn touch(cover: Cover, s: &Spot) -> Touch {
         Cover::Fur => {
             o.gloss = 0.040;
             o.rough = vec2(0.30, 0.70);
-            for (size, waves, deep) in [(0.016, 5.0, 0.30), (0.0045, 4.0, 0.22)] {
+            // tufts of a few millimetres, each over the root of the next, three times as long as wide
+            let k = seen(0.0034);
+            if k > 0.0 {
+                let t = tiles((s.p - lie * (0.67 * s.p.dot(lie))) / 0.0034, n, lie, 0.9, 0.25);
+                o.n = (o.n - b * (0.30 * k * t[0]) - lie * (0.22 * k * t[1])).normalize();
+                o.shade *= 1.0 + 0.8 * k * (t[2] * (0.90 + 0.2 * t[3]) - 0.93);
+            }
+            for (size, waves, deep) in [(0.016, 5.0, 0.12), (0.0021, 4.0, 0.22)] {
                 let k = seen(size / waves * 1.4);
                 if k > 0.0 {
                     let t = lines(s.p / size, b, waves);

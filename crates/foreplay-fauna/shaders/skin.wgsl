@@ -133,8 +133,13 @@ fn pelt_touch(kind: u32, p: vec3<f32>, n: vec3<f32>, grain: vec3<f32>, px: f32) 
         }
     } else if (kind == 9u) {
         o.gloss = 0.040; o.rough = vec2(0.30, 0.70);
+        let tuft = pelt_seen(px, 0.0034);
+        if (tuft > 0.0) {
+            let t = pelt_tiles((p - lie * (0.67 * dot(p, lie))) / 0.0034, n, lie, 0.9, 0.25);
+            o.n = normalize(o.n - b * (0.30 * tuft * t.x) - lie * (0.22 * tuft * t.y)); o.shade *= 1.0 + 0.8 * tuft * (t.z * (0.90 + 0.2 * t.w) - 0.93);
+        }
         for (var j = 0; j < 2; j++) {
-            let size = select(0.0045, 0.016, j == 0); let waves = select(4.0, 5.0, j == 0); let deep = select(0.22, 0.30, j == 0);
+            let size = select(0.0021, 0.016, j == 0); let waves = select(4.0, 5.0, j == 0); let deep = select(0.22, 0.12, j == 0);
             let k = pelt_seen(px, size / waves * 1.4);
             if (k > 0.0) { let t = pelt_lines(p / size, b, waves); o.n = normalize(o.n - b * (deep * k * t)); o.shade *= 1.0 + 0.5 * deep * k * t; }
         }
