@@ -2107,6 +2107,7 @@ dependencies = [
  "foreplay-ground",
  "foreplay-ir",
  "foreplay-quarry",
+ "foreplay-seaflora",
  "foreplay-tessera-scatter",
  "gilrs",
  "image",
@@ -2383,6 +2384,7 @@ dependencies = [
  "foreplay-core",
  "foreplay-drape",
  "foreplay-eyes",
+ "foreplay-motion",
  "foreplay-people",
  "foreplay-skin",
  "gltf",
@@ -2584,6 +2586,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-reef"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "foreplay-quarry",
+ "image",
+ "libm",
+ "naga",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-rehearsal"
 version = "0.1.0"
 dependencies = [
@@ -2682,6 +2698,19 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-seaflora"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "foreplay-quarry",
+ "image",
+ "naga",
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]
@@ -2798,6 +2827,31 @@ dependencies = [
  "image",
  "libm",
  "naga",
+ "pollster",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "foreplay-swell"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "cpal",
+ "egui",
+ "egui-wgpu",
+ "foreplay-fauna",
+ "foreplay-motion",
+ "foreplay-people",
+ "foreplay-persona",
+ "foreplay-physics",
+ "foreplay-quarry",
+ "foreplay-skate",
+ "foreplay-terrain",
+ "gilrs",
+ "image",
+ "oxide-mst",
  "pollster",
  "wgpu",
  "winit",

@@ -1,0 +1,37 @@
+# foreplay-reef
+
+RockForge under water. Reef rock is built, not broken: coral heads grow on dead coral heads, the
+sea eats hollows under them, borers make holes, crusts grow over it all. No scans, no textures.
+
+```rust
+let rock = reef_rock(&ReefSpec::new(Form::Arch, Vec3::new(4.0, 3.0, 2.0), 7))?;
+```
+
+| Form | What it is |
+|---|---|
+| `Block` | a free-standing bommie, narrow at the foot. A tall size makes a pinnacle |
+| `Ledge` | shelves over hollows for a drop-off. Its back, -z, goes into the slope |
+| `Arch` | a swim-through along z. `ReefSpec::way_through()` gives the opening, which stays clear |
+| `Rubble` | broken coral and cobbles on sand |
+
+| `Piece` field | What it is |
+|---|---|
+| `lods` | closed meshes, finest first, at the numbers of triangles in `ReefSpec::triangles`. The vertex is `foreplay_quarry::Vertex`: `uv` = crust, share of the light from above; `aux` = openness |
+| `solid` | signed distance in open water on a coarse grid: stops divers and fish, lets them through an arch |
+| `footprint`, `top` | distance along the sea floor, and height of the top, for sand and plants |
+| `kind` | give it to the look |
+
+**Look.** Paste `foreplay_quarry::ROCK_LOOK_WGSL`, then `REEF_LOOK_WGSL`, and call
+`reef_look(ReefAt) -> ReefSkin`: colour, normal, roughness and cover. It binds nothing. Pink stony
+algae grow in the light, sponges under ledges, turf in between, sand on level places. Water,
+caustics and fog are the game's own.
+
+**Pictures.** `reefshot` is a small path tracer with its own sea:
+
+```
+cargo run --release -p foreplay-reef --features render --bin reefshot -- OUT.png \
+  --eye 0,1.6,7 --target 0,.9,0 --fov 48 block:3,2.2,2.6:4:x=-2.6 arch:4,3,2:5:x=1.8
+```
+
+**Cost.** 6 to 8 s a big piece on 4 cores, 3 s for rubble (`--example cook_time`). Cook at load or
+bake; it is not a per-frame job. Not timed on a real graphics card yet.

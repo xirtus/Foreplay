@@ -699,7 +699,7 @@ impl Life {
             // The last bit straight down, wings shut.
             let near = (self.fly.settle + 2.6 * dt).min(1.0);
             let at = self.fly.at + off * soft(9.0, dt);
-            self.way = self.way * (1.0 - soft(9.0, dt));
+            self.way *= 1.0 - soft(9.0, dt);
             self.fly.carry(dt, at, 0.6 * (1.0 - near), near);
             *settle = near;
             if near > 0.97 {

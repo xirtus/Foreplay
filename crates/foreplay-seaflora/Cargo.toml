@@ -1,0 +1,21 @@
+[package]
+name = "foreplay-seaflora"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Flora under water: sea grass, floating sargassum, reef algae and giant kelp grown from a seed, with ruffles solved from growth, four detail levels, and one WGSL function that moves them with the water"
+
+[dependencies]
+bevy_math = { workspace = true }
+bytemuck = { workspace = true }
+
+[dev-dependencies]
+foreplay-quarry = { path = "../foreplay-quarry" }
+image = { workspace = true }
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+pollster = { workspace = true }
+wgpu = { workspace = true }
+
+[lints]
+workspace = true

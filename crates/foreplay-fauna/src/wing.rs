@@ -514,7 +514,8 @@ impl Flight {
             Quat::from_rotation_z(self.bank * 0.85)
                 * Quat::from_rotation_y(look * self.manner.gaze)
                 * Quat::from_rotation_x(
-                    self.manner.bow + 0.15 * calm * sway(0.31, 2.0) 
+                    self.manner.bow
+                        + 0.15 * calm * sway(0.31, 2.0)
                         + 0.7 * self.pitch * (1.0 - self.tuck)
                         + rears,
                 ),
@@ -566,7 +567,9 @@ impl Flight {
             hang(
                 k + 2,
                 k + 1,
-                lift(hand) * twist * Quat::from_rotation_y((1.4 * shut + 1.25 * bent + 0.2 * gone) * side),
+                lift(hand)
+                    * twist
+                    * Quat::from_rotation_y((1.4 * shut + 1.25 * bent + 0.2 * gone) * side),
             );
             hang(k + 3, k + 2, lift(tip));
         }
