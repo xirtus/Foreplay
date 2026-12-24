@@ -13,7 +13,7 @@ render = ["dep:wgpu", "dep:bytemuck"]
 # A finished person who rides it.
 surfer = ["render", "dep:foreplay-people", "dep:foreplay-persona", "dep:foreplay-physics", "dep:foreplay-skate"]
 # The window and the pictures: `cargo run --release -p foreplay-swell --features app --bin swell`
-app = ["surfer", "dep:winit", "dep:pollster", "dep:image"]
+app = ["surfer", "dep:winit", "dep:pollster", "dep:image", "dep:egui", "dep:egui-wgpu", "dep:cpal", "dep:gilrs"]
 
 [[bin]]
 name = "swell"
@@ -31,6 +31,10 @@ foreplay-skate = { path = "../foreplay-skate", optional = true }
 winit = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
+egui = { workspace = true, optional = true }
+egui-wgpu = { workspace = true, optional = true }
+cpal = { workspace = true, optional = true }
+gilrs = { workspace = true, optional = true }
 
 [dev-dependencies]
 # only to grow the coast that ships with the crate

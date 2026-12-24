@@ -4,8 +4,13 @@
 
 //! Swell, a surf game. `--shots DIR` makes pictures without a window.
 
+mod camera;
 mod game;
+mod hud;
+mod score;
 mod shots;
+mod sound;
+mod window;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -15,6 +20,9 @@ fn main() -> Result<(), Failure> {
     if let Some(dir) = after("--shots") {
         return shots::run(&dir, after("--view").as_deref(), after("--size").as_deref(), after("--time").as_deref(), after("--play").as_deref());
     }
-    println!("swell --shots DIR [--view NAME] [--size WxH] [--time S]");
-    Ok(())
+    if args.iter().any(|a| a == "--help") {
+        println!("swell [--surfer NAME]\nswell --shots DIR [--view NAME,NAME] [--size WxH] [--time S] [--play 0..1]");
+        return Ok(());
+    }
+    window::run(&after("--surfer").unwrap_or_else(|| "Luca".to_owned()))
 }

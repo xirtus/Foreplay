@@ -5,7 +5,7 @@
 //! The ride, the surfer on it and the spray off the rail, a step at a time.
 use bevy_math::Vec3;
 use std::collections::VecDeque;
-use foreplay_swell::look::{Burst, TRAIL, WAKE};
+use foreplay_swell::look::{Burst, Eye, Moment, TRAIL, WAKE};
 use foreplay_swell::ride::{Controls, Event, Pilot, Ride, STEP, State};
 use foreplay_swell::surfer::Surfer;
 use foreplay_swell::wave::Wave;
@@ -19,22 +19,22 @@ pub struct Game {
     trail: [Burst; TRAIL],
     next: usize,
     wake: VecDeque<[f32; 4]>,
+    foam: Vec<[f32; 4]>,
     count: u32,
 }
 
 impl Game {
     pub fn new(wave: Wave, time: f32, pilot: Pilot) -> Self {
         let ride = Ride::start(&wave, time, 9.0);
-        Self { wave, ride, pilot, time, events: Vec::new(), trail: [Burst { when: -100.0, ..Default::default() }; TRAIL], next: 0, wake: VecDeque::new(), count: 0 }
+        Self { wave, ride, pilot, time, events: Vec::new(), trail: [Burst { when: -100.0, ..Default::default() }; TRAIL], next: 0, wake: VecDeque::new(), foam: Vec::new(), count: 0 }
     }
 
-    pub fn trail(&self) -> &[Burst] {
-        &self.trail
-    }
-
-    /// The foam behind the board, newest first.
-    pub fn wake(&self) -> Vec<[f32; 4]> {
-        self.wake.iter().map(|w| [w[0], w[1], w[2], self.time - w[3]]).collect()
+    /// All the picture needs to know. The land goes by slower than the ride.
+    pub fn moment(&mut self, eye: Eye) -> Moment<'_> {
+        self.foam.clear();
+        self.foam.extend(self.wake.iter().map(|w| [w[0], w[1], w[2], self.time - w[3]]));
+        let r = &self.ride;
+        Moment { time: self.time, eye, exposure: 1.0, rider: r.at + r.up * 0.8, trail: &self.trail, wake: &self.foam, coast: 0.75 * self.wave.peel * self.time }
     }
 
     /// One step. Without `controls` the pilot rides.

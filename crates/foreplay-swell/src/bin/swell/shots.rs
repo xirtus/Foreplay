@@ -6,8 +6,11 @@
 use super::Failure;
 use bevy_math::Vec3;
 use foreplay_swell::look::{Eye, Look, Moment};
-use super::game::Game;
-use foreplay_swell::ride::Pilot;
+use crate::camera::{Camera, View};
+use crate::game::Game;
+use crate::hud::{Hud, Words};
+use crate::score::Score;
+use foreplay_swell::ride::{Pilot, STEP};
 use foreplay_swell::surfer::Surfer;
 use foreplay_swell::wave::Wave;
 use std::time::Instant;
@@ -35,43 +38,59 @@ pub fn device() -> Result<(wgpu::Device, wgpu::Queue), Failure> {
     Ok(pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..Default::default() }))?)
 }
 
+/// The picture maker with the bay in it, and the sun behind the wave.
+pub fn look(device: wgpu::Device, queue: wgpu::Queue, out: wgpu::TextureFormat) -> Look {
+    let mut look = Look::new(device, queue, out, Wave::default(), Vec3::new(0.50, 0.36, -0.86));
+    if let Some((c, i)) = foreplay_swell::coast::coast() {
+        look.set_coast(&c, &i);
+    }
+    look
+}
+
 pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>, play: Option<&str>) -> Result<(), Failure> {
     std::fs::create_dir_all(dir)?;
     let (device, queue) = device()?;
     let (w, h) = size.and_then(|s| s.split_once('x')).and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or((960u32, 540u32));
     let t0 = Instant::now();
-    let mut look = Look::new(device, queue, wgpu::TextureFormat::Rgba8Unorm, Wave::default(), Vec3::new(0.50, 0.36, -0.86));
+    let mut look = look(device, queue, wgpu::TextureFormat::Rgba8Unorm);
     println!("made ready in {:.1} s", t0.elapsed().as_secs_f32());
-    if let Some((c, i)) = foreplay_swell::coast::coast() {
-        look.set_coast(&c, &i);
-    }
     let t0 = Instant::now();
     let mut surfer = Surfer::new("Luca", 9000).ok_or("no surfer")?;
     println!("the surfer took {:.1} s", t0.elapsed().as_secs_f32());
     let play: f32 = play.and_then(|p| p.parse().ok()).unwrap_or(0.0);
     let end: f32 = time.and_then(|t| t.parse().ok()).unwrap_or(20.0);
     let mut game = Game::new(look.wave.clone(), 10.0, Pilot { play });
+    // the game's own cameras follow the whole ride; `follow+hud` writes the points over it
+    let mut cams: Vec<(&str, Camera)> = view.unwrap_or("").split(',').filter_map(|n| Some((n, Camera::new(View::named(n.trim_end_matches("+hud"))?)))).collect();
+    let mut score = Score::default();
+    let mut frame = 0;
+    let mut eyes = Vec::new();
     while game.time < end {
         game.step(None, &mut surfer);
+        for e in game.events.drain(..) {
+            score.hear(e, game.time);
+        }
+        frame += 1;
+        if frame % 2 == 0 && game.time > end - 6.0 {
+            eyes = cams.iter_mut().map(|(n, c)| (*n, c.look(&game, &mut surfer, 2.0 * STEP))).collect();
+        }
+        if frame % 4 == 0 && game.time > end - 0.8 {
+            let _ = surfer.draw(4.0 * STEP);
+        }
     }
-    let time = game.time;
-    for _ in 0..40 {
-        let _ = surfer.draw(1.0 / 60.0);
-    }
-    let (corners, index) = surfer.draw(1.0 / 60.0);
+    let (corners, index) = surfer.draw(1.0 / 120.0);
     look.set_rider(&corners, index);
     let r = &game.ride;
-    println!("{:?} {:.1} m from the curl, tube {:.1} s", r.state, r.ahead(&game.wave, time), r.tube);
+    println!("{:?} {:.1} m from the curl, tube {:.1} s, {} points", r.state, r.ahead(&game.wave, game.time), r.tube, score.points);
+    let on = Vec3::X * look.wave.peel * game.time;
     for (name, at, to, fov) in VIEWS.iter().filter(|v| view.is_none_or(|n| n.split(',').any(|n| n == v.0))) {
+        let from = if name.starts_with("r-") { r.at } else { on };
+        eyes.push((*name, Eye { at: from + Vec3::from(*at), to: from + Vec3::from(*to), up: Vec3::Y, fov: *fov, wet: 0.0 }));
+    }
+    let words = Words { score: &score, now: game.time, tube: r.tube, speed: (r.vel - r.spot.flow).length(), help: true, watching: true };
+    for (name, eye) in eyes {
         let t0 = Instant::now();
-        let on = Vec3::new(look.wave.peel * time, 0.0, 0.0);
-        let eye = if let Some(shot) = name.strip_prefix("r-") {
-            let _ = shot;
-            Eye { at: r.at + Vec3::from(*at), to: r.at + Vec3::from(*to), up: Vec3::Y, fov: *fov, wet: 0.0 }
-        } else {
-            Eye { at: Vec3::from(*at) + on, to: Vec3::from(*to) + on, up: Vec3::Y, fov: *fov, wet: 0.0 }
-        };
-        let px = still(&mut look, (2 * w, 2 * h), &Moment { time, eye, exposure: 1.0, rider: r.at + r.up * 0.8, trail: game.trail(), wake: &game.wake(), coast: 0.75 * on.x })?;
+        let px = still(&mut look, (2 * w, 2 * h), &game.moment(eye), name.ends_with("+hud").then_some(&words))?;
         let big = image::RgbaImage::from_raw(2 * w, 2 * h, px).ok_or("the picture came back incomplete")?;
         image::imageops::thumbnail(&big, w, h).save(format!("{dir}/{name}.png"))?;
         println!("{name}: {:.2} s", t0.elapsed().as_secs_f32());
@@ -79,7 +98,7 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
     Ok(())
 }
 
-pub fn still(look: &mut Look, (w, h): (u32, u32), m: &Moment<'_>) -> Result<Vec<u8>, Failure> {
+pub fn still(look: &mut Look, (w, h): (u32, u32), m: &Moment<'_>, words: Option<&Words<'_>>) -> Result<Vec<u8>, Failure> {
     let tex = look.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("still"),
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -90,7 +109,11 @@ pub fn still(look: &mut Look, (w, h): (u32, u32), m: &Moment<'_>) -> Result<Vec<
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    look.draw(&tex.create_view(&Default::default()), (w, h), m);
+    let view = tex.create_view(&Default::default());
+    look.draw(&view, (w, h), m);
+    if let Some(words) = words {
+        Hud::new(&look.device, tex.format()).draw(&look.device, &look.queue, &view, (w, h), words);
+    }
     let bpr = (w * 4).next_multiple_of(256);
     let back = look.device.create_buffer(&wgpu::BufferDescriptor { label: Some("back"), size: u64::from(bpr * h), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
     let mut enc = look.device.create_command_encoder(&Default::default());

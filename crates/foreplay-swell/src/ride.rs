@@ -35,6 +35,36 @@ pub struct Controls {
     pub spin: f32,
 }
 
+impl Controls {
+    /// How to hold the rail to go at `speed` along the crest and `climb` up the face (m/s).
+    /// The hull goes the way it points through the water, and the water runs up the face,
+    /// so the nose has to point lower than the way the board is to go.
+    #[must_use]
+    pub fn line(r: &Ride, speed: f32, climb: f32) -> Self {
+        let n = r.spot.normal;
+        let slow = speed - r.vel.x;
+        let aim = (Vec3::X * speed + r.spot.up * climb - r.spot.flow).normalize_or(r.nose);
+        let aim = (aim - n * aim.dot(n)).normalize_or(r.nose);
+        let up_face = r.spot.up.dot(r.nose.cross(n)).signum();
+        let turn = r.nose.cross(aim).dot(n);
+        Self { steer: (-turn * up_face * 3.2).clamp(-1.0, 1.0), stall: (-slow * 0.6).clamp(0.0, 1.0), pump: slow > 0.6, ..Default::default() }
+    }
+
+    /// What a player's hands ask for, made into what the board needs. `steer` and `go` run
+    /// from -1 to 1: up or down the face, faster or slower than the curl.
+    #[must_use]
+    pub fn hands(r: &Ride, w: &Wave, steer: f32, go: f32, tuck: bool, pop: bool, grab: bool) -> Self {
+        if r.state != State::Water {
+            return Self { spin: steer, grab, ..Default::default() };
+        }
+        let speed = w.peel + 0.3 + 3.2 * go;
+        // let go, the board finds its own line low on the face
+        let rest = ((r.rung - 143.0) * 0.16).clamp(-2.5, 2.5);
+        let climb = rest * (1.0 - steer.abs()) + steer * 8.5;
+        Self { tuck: tuck || r.tube > 0.2, pop, grab, ..Self::line(r, speed, climb) }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum State {
     #[default]
@@ -356,19 +386,9 @@ impl Pilot {
         // which line on the face: low under the roof, up and down in front of it
         let line = 151.0 - 9.0 * ease(0.0, 6.0, ahead) - self.play * 21.0 * (t * 1.9).sin() + slow.clamp(-1.0, 2.0) * 3.5;
         let climb = ((r.rung - line) * 0.34).clamp(-6.0, 6.0);
-        let n = r.spot.normal;
-        // the hull goes the way it points through the water, and the water runs up the face
-        let aim = (Vec3::X * speed + r.spot.up * climb - r.spot.flow).normalize_or(r.nose);
-        let aim = (aim - n * aim.dot(n)).normalize_or(r.nose);
-        let side = r.nose.cross(n);
-        let up_face = r.spot.up.dot(side).signum();
-        let turn = r.nose.cross(aim).dot(n);
         Controls {
-            steer: (-turn * up_face * 3.2).clamp(-1.0, 1.0),
-            stall: (-slow * 0.6).clamp(0.0, 1.0),
-            pump: slow > 0.6,
             tuck: r.tube > 0.0 || (self.play < 0.3 && ahead < 1.0),
-            ..Default::default()
+            ..Controls::line(r, speed, climb)
         }
     }
 }
@@ -408,5 +428,33 @@ mod tests {
             best = best.max(r.tube);
         }
         assert!(best > 4.0, "longest tube {best:.1} s, {falls} falls");
+    }
+
+    /// Rides with a player's hands for `long` seconds and gives back what happened.
+    fn hands(long: f32, how: impl Fn(&Ride, f32) -> (f32, f32, bool)) -> Vec<Event> {
+        let w = Wave::default();
+        let (mut t, mut r, mut said) = (10.0, Ride::start(&Wave::default(), 10.0, 9.0), Vec::new());
+        while t < 10.0 + long {
+            let (steer, go, pop) = how(&r, t);
+            let c = Controls::hands(&r, &w, steer, go, false, pop, false);
+            r.step(&w, t, &c, |e| said.push(e));
+            t += STEP;
+        }
+        said
+    }
+
+    #[test]
+    fn letting_go_of_the_keys_keeps_the_board_up() {
+        let said = hands(20.0, |_, _| (0.0, 0.0, false));
+        assert!(!said.contains(&Event::Fell), "{said:?}");
+    }
+
+    #[test]
+    fn a_player_can_turn_and_fly() {
+        let turns = hands(20.0, |_, t| (if (t * 0.55).fract() < 0.5 { 0.8 } else { -0.8 }, 0.1, false));
+        assert!(turns.iter().filter(|e| matches!(e, Event::Fell)).count() <= 1, "{turns:?}");
+        // down for speed, then straight up and off the lip
+        let air = hands(24.0, |r, t| if r.state == State::Air { (0.0, 0.0, false) } else if (t / 4.0).fract() < 0.45 { (-0.9, 0.7, false) } else { (1.0, 0.5, true) });
+        assert!(air.iter().any(|e| matches!(e, Event::Landed { .. })), "{air:?}");
     }
 }
