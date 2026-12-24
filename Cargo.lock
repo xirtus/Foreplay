@@ -2805,6 +2805,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-swell"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "cpal",
+ "egui",
+ "egui-wgpu",
+ "foreplay-fauna",
+ "foreplay-motion",
+ "foreplay-people",
+ "foreplay-persona",
+ "foreplay-physics",
+ "foreplay-quarry",
+ "foreplay-skate",
+ "foreplay-terrain",
+ "gilrs",
+ "image",
+ "oxide-mst",
+ "pollster",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "foreplay-tableau"
 version = "0.1.0"
 dependencies = [
