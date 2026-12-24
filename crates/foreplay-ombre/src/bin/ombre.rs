@@ -100,6 +100,17 @@ fn main() {
                 }
             }
         }
+        // asking and waiting takes time of its own, twice a frame; a game does neither
+        let t = Instant::now();
+        for i in 0..many {
+            s.step(&dev, &queue, 1.0 / 60.0);
+            stage.draw(&dev, &queue, &s, &view);
+            if i % 3 == 2 {
+                wait();
+            }
+        }
+        wait();
+        println!("ms a frame without waiting in between: {:.2}", t.elapsed().as_secs_f64() * 1000.0 / f64::from(many));
         println!("ms a frame: water {:.2}, picture {:.2}; {} parcels", spent[0], spent[1], s.cloud.seen().parcels);
         return;
     }
