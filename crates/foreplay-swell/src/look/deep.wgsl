@@ -97,7 +97,7 @@ fn lamp(p: vec3<f32>) -> vec4<f32> {
     let on = d.lamp.w * ease(d.beam.w, mix(d.beam.w, 1.0, 0.45), c) * (0.55 + 0.9 * ease(0.955, 0.995, c)) / (0.35 + far * far);
     return vec4(to, on * exp(-0.085 * far));
 }
-struct Skin { colour: vec3<f32>, n: vec3<f32>, rough: f32, gloss: f32, open: f32, thin: f32, glow: vec3<f32> };
+struct Skin { colour: vec3<f32>, n: vec3<f32>, rough: f32, gloss: f32, open: f32, thin: f32, glow: vec3<f32>, lie: vec3<f32>, across: f32, nap: f32 };
 fn lit(s: Skin, p: vec3<f32>, way: vec3<f32>) -> vec3<f32> {
     let n = s.n;
     let shade = shaded(p + n * 0.03, 2.2 + min(-p.y, 20.0) * 0.12);
@@ -117,6 +117,11 @@ fn lit(s: Skin, p: vec3<f32>, way: vec3<f32>) -> vec3<f32> {
     let v = -way;
     for (var k = 0; k < 2; k++) {
         let to = select(l.xyz, d.sun.xyz, k == 0); let e = select(white, sun, k == 0);
+        if (s.across > 0.0) {
+            // a skin with a lie: its shine is drawn out across it, and it is darker against it
+            let t = pelt_light(PeltTouch(n, 1.0, s.lie, s.nap, vec2(s.rough, s.across), s.gloss, 0.0), to, v);
+            c += min(e * t.y, vec3(20.0)); continue;
+        }
         let h = normalize(to + v); let nh = max(dot(n, h), 0.0);
         let dd = a / (PI * pow(nh * nh * (a - 1.0) + 1.0, 2.0));
         c += min(e * dd * s.gloss * max(dot(n, to), 0.0), vec3(20.0));
@@ -188,6 +193,8 @@ struct Out {
     @builtin(position) clip: vec4<f32>,
     @location(0) at: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c: vec3<f32>, @location(3) kind: f32,
     @location(4) own: vec3<f32>, @location(5) tint: vec3<f32>,
+    // of an animal: how it looks out at rest, and which way its skin lies, at rest and now
+    @location(6) rest: vec3<f32>, @location(7) lie: vec3<f32>, @location(8) lies: vec3<f32>,
 };
 struct Laid { p: vec3<f32>, n: vec3<f32>, reef: f32 };
 fn laid(xz: vec2<f32>, cell: f32) -> Laid {
@@ -338,22 +345,23 @@ fn swung(p: vec3<f32>, far: f32, kind: f32, at: vec3<f32>) -> vec3<f32> {
 @vertex fn piece_dark(i: In, @location(6) at: vec4<f32>, @location(7) q: vec4<f32>, @location(8) tint: vec4<f32>) -> @builtin(position) vec4<f32> {
     return f.shade * vec4(at.xyz + swung(turned(q, i.p * at.w), i.c.x, i.kind, at.xyz), 1.0);
 }
-struct Hung { p: vec3<f32>, n: vec3<f32> };
-fn hang(p0: vec3<f32>, n0: vec3<f32>, b: vec4<u32>, w: vec4<f32>, first: u32, size: f32) -> Hung {
+struct Hung { p: vec3<f32>, n: vec3<f32>, g: vec3<f32> };
+fn hang(p0: vec3<f32>, n0: vec3<f32>, g0: vec3<f32>, b: vec4<u32>, w: vec4<f32>, first: u32, size: f32) -> Hung {
     var o: Hung;
     for (var k = 0u; k < 4u; k++) {
         if (w[k] <= 0.0) { continue; }
         let q = bones[first + b[k]];
-        o.p += w[k] * (turned(q[0], p0 * size) + q[1].xyz); o.n += w[k] * turned(q[0], n0);
+        o.p += w[k] * (turned(q[0], p0 * size) + q[1].xyz); o.n += w[k] * turned(q[0], n0); o.g += w[k] * turned(q[0], g0);
     }
     return o;
 }
-@vertex fn beast_vs(i: In, @location(4) b: vec4<u32>, @location(5) w: vec4<f32>, @location(6) who: vec4<f32>, @location(7) tint: vec4<f32>) -> Out {
-    let h = hang(i.p, i.n, b, w, u32(who.x), who.y);
-    return put(h.p, h.n, i.c, i.kind, i.p * who.y, tint.rgb);
+@vertex fn beast_vs(i: In, @location(4) b: vec4<u32>, @location(5) w: vec4<f32>, @location(6) who: vec4<f32>, @location(7) tint: vec4<f32>, @location(8) lie: vec4<f32>) -> Out {
+    let h = hang(i.p, i.n, lie.xyz, b, w, u32(who.x), who.y);
+    var o = put(h.p, h.n, i.c, i.kind, i.p * who.y, tint.rgb);
+    o.rest = i.n; o.lie = lie.xyz; o.lies = h.g; return o;
 }
 @vertex fn beast_dark(i: In, @location(4) b: vec4<u32>, @location(5) w: vec4<f32>, @location(6) who: vec4<f32>, @location(7) tint: vec4<f32>) -> @builtin(position) vec4<f32> {
-    return f.shade * vec4(hang(i.p, i.n, b, w, u32(who.x), who.y).p, 1.0);
+    return f.shade * vec4(hang(i.p, i.n, vec3(0.0), b, w, u32(who.x), who.y).p, 1.0);
 }
 fn suit(p: vec3<f32>) -> vec3<f32> {
     let ink = vec3(0.012, 0.014, 0.022); let x = abs(p.x);
@@ -367,6 +375,21 @@ fn suit(p: vec3<f32>) -> vec3<f32> {
     if (e < 0.0065 && p.y > 0.17) { c = vec3(0.50, 1.0, 0.03); }
     if (e < 0.0 && p.y > 0.17) { c = select(vec3(1.0, 0.035, 0.26), vec3(0.02, 0.62, 1.0), p.y > 0.98); }
     return c;
+}
+fn hide_skin(i: Out, n: vec3<f32>, way: vec3<f32>, px: f32) -> Skin {
+    var s: Skin; s.open = 1.0; s.thin = 0.05;
+    // worked out on the animal at rest, then carried to how it is bent now
+    let rest = normalize(i.rest); let g = i.lie - rest * dot(i.lie, rest); let long = length(g);
+    let wide = px / max(abs(dot(n, way)), 0.25);
+    let t = pelt_touch(u32((i.kind - 3.0) * 20.0 + 0.5), i.own, rest, i.lie, wide);
+    var lie = i.lies - n * dot(i.lies, n);
+    if (long < 0.05 || dot(lie, lie) < 1e-6) { lie = cross(n, vec3(0.31, 0.17, 0.93)); }
+    lie = normalize(lie); let b = cross(n, lie); let own = cross(rest, t.lie);
+    s.n = normalize(n * dot(t.n, rest) + lie * dot(t.n, t.lie) + b * dot(t.n, own));
+    if (dot(s.n, way) > -0.05) { s.n = normalize(s.n - way * (dot(s.n, way) + 0.05)); }
+    s.lie = lie; s.nap = t.nap; s.rough = t.rough.x; s.across = t.rough.y; s.gloss = t.gloss;
+    s.colour = mix(i.c * i.tint * t.shade, vec3(0.60, 0.60, 0.57), t.scar) * max(1.0 + t.nap * dot(way, lie), 0.3);
+    return s;
 }
 @fragment fn fs(i: Out) -> @location(0) vec4<f32> {
     if (i.kind > 9.5 && i.kind < 10.5) { discard; }
@@ -388,7 +411,7 @@ fn suit(p: vec3<f32>) -> vec3<f32> {
     if (i.kind < 0.5) { s.colour *= vec3(1.38, 0.92, 0.72); s.thin = 0.10; s.gloss = 0.030; s.rough = 0.42; }             // skin
     else if (i.kind < 1.5) { s.gloss = 0.05; s.rough = 0.12; }                         // glassy
     else if (i.kind < 2.5) { s.gloss = 0.02; s.rough = 0.5; s.thin = 0.25; }           // hair
-    else if (i.kind < 3.5) { s.colour *= i.tint; s.gloss = 0.045; s.rough = 0.30; s.thin = 0.05; } // hide, wet
+    else if (i.kind < 3.5) { s = hide_skin(i, n, way, px); }                           // the skin of an animal
     else if (i.kind < 4.5) { s.gloss = 0.0; }
     else if (i.kind < 5.5) { s.gloss = 0.55; s.rough = 0.26; }                         // metal
     else if (i.kind < 6.5) {                                                           // foamed rubber, with a fine weave

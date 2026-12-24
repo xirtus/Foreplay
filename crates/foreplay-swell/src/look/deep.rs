@@ -258,7 +258,7 @@ impl Look {
         let group = deep_group(&device, &layout, &params, &floor_v, &net_v, &bones);
 
         let read = |name: &str, own: &str| std::env::var("SWELL_SHADERS").ok().and_then(|d| std::fs::read_to_string(format!("{d}/{name}.wgsl")).ok()).unwrap_or_else(|| own.to_owned());
-        let source = format!("{}\n{}\n{}\n{}\n{}\n{}", read("common", include_str!("common.wgsl")), foreplay_seaflora::SWAY_WGSL, foreplay_seaflora::SKIN_WGSL, foreplay_quarry::ROCK_LOOK_WGSL, foreplay_reef::REEF_LOOK_WGSL, read("deep", include_str!("deep.wgsl")));
+        let source = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}", read("common", include_str!("common.wgsl")), foreplay_seaflora::SWAY_WGSL, foreplay_seaflora::SKIN_WGSL, foreplay_quarry::ROCK_LOOK_WGSL, foreplay_reef::REEF_LOOK_WGSL, foreplay_fauna::skin::SKIN_WGSL, read("deep", include_str!("deep.wgsl")));
         let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("deep"), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let shared_layout = self.water.get_bind_group_layout(0);
         let lay = |label, groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: groups, immediate_size: 0 });
