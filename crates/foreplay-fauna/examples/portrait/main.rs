@@ -2762,7 +2762,11 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         Vec3::ZERO
     };
     let sky = move |d: Vec3| {
-        let up = vec3(0.24, 0.60, 0.92) * 1.35 + lamp;
+        let up = if cold {
+            vec3(0.17, 0.60, 0.76)
+        } else {
+            vec3(0.24, 0.60, 0.92) * 1.35
+        } + lamp;
         let level = vec3(0.030, 0.150, 0.330) + lamp;
         let down = vec3(0.022, 0.100, 0.215) + lamp * 0.8;
         if d.y > 0.0 {

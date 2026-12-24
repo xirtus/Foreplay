@@ -2383,6 +2383,7 @@ dependencies = [
  "foreplay-core",
  "foreplay-drape",
  "foreplay-eyes",
+ "foreplay-motion",
  "foreplay-people",
  "foreplay-skin",
  "gltf",
