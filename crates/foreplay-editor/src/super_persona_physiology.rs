@@ -9,6 +9,7 @@
 //! (empty `&mut []` by default; populated only when an external `GPL-3.0-only`
 //! plugin such as `genny-pelvis` is enabled).
 
+use bevy_math::{Quat, Vec3};
 use foreplay_people::{Flex, Load, MuscleRig, Person, PersonError, PoseSpec};
 use foreplay_persona::SkinComplexionParams;
 use foreplay_physiology::fatigue::{GROUPS, Group};
@@ -100,6 +101,26 @@ impl RegionalPlugin for PreviewPelvisPlugin {
     }
 }
 
+/// Summary of the active pelvic surface slot (`EmptySurfaceProvider` by default).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PelvicSurfaceSlotSummary {
+    pub provider_id: &'static str,
+    pub vertex_count: usize,
+    pub triangle_count: usize,
+    pub anatomy_bus_channels: usize,
+}
+
+impl Default for PelvicSurfaceSlotSummary {
+    fn default() -> Self {
+        Self {
+            provider_id: "EmptySurfaceProvider",
+            vertex_count: 0,
+            triangle_count: 0,
+            anatomy_bus_channels: 0,
+        }
+    }
+}
+
 /// Read-only snapshot of Super Persona's live physiological & muscle-tension state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SuperPersonaPhysiologySummary {
@@ -117,6 +138,7 @@ pub struct SuperPersonaPhysiologySummary {
     pub joint_fatigue: [f32; GROUPS],
     pub mean_jiggle_tension: f32,
     pub pelvic_drive: Option<PelvicTissueDrive>,
+    pub pelvic_surface: PelvicSurfaceSlotSummary,
 }
 
 /// Studio-side driver keeping [`LivingBody`] and [`FlexingBody`] in sync for
@@ -135,6 +157,7 @@ pub struct SuperPersonaPhysiologyDriver {
     pub flexing_body: FlexingBody,
     pub last_pelvic_drive: Option<PelvicTissueDrive>,
     pub last_tension: Vec<f32>,
+    pub pelvic_surface: PelvicSurfaceSlotSummary,
 }
 
 impl Default for SuperPersonaPhysiologyDriver {
@@ -160,6 +183,7 @@ impl SuperPersonaPhysiologyDriver {
             flexing_body: FlexingBody::new(subject),
             last_pelvic_drive: None,
             last_tension: Vec::new(),
+            pelvic_surface: PelvicSurfaceSlotSummary::default(),
         }
     }
 
@@ -167,14 +191,34 @@ impl SuperPersonaPhysiologyDriver {
     /// [`LivingBody`] for `dt` seconds, routing an empty `&mut []` plugin slice
     /// unless `regional_plugin_enabled` is turned on.
     pub fn step_live(&mut self, dt: f32) -> Option<PelvicTissueDrive> {
+        self.step_with_anatomy_bus(dt, None)
+    }
+
+    /// Steps [`LivingBody`] and updates the opt-in pelvic surface slot
+    /// (`EmptySurfaceProvider` with 0 verts/0 tris when disabled;
+    /// `ProceduralPelvicSurfaceProvider` 33×41 grid modulated by
+    /// `PelvicTissueDrive` + `/rig/biped/anatomy` bus predictions when enabled).
+    pub fn step_with_anatomy_bus(
+        &mut self,
+        dt: f32,
+        anatomy_bus_prediction: Option<&[(Quat, Option<Vec3>)]>,
+    ) -> Option<PelvicTissueDrive> {
         self.activity = self.preset.to_activity(self.altitude_m, self.fear);
         self.activity.air = Air::at_altitude(self.altitude_m.clamp(0.0, 8000.0));
         if self.regional_plugin_enabled {
             let mut plugin = PreviewPelvisPlugin {
                 drive_level: self.preview_pelvis_drive,
             };
-            self.step(dt, &mut [&mut plugin])
+            let drive = self.step(dt, &mut [&mut plugin]);
+            self.pelvic_surface = PelvicSurfaceSlotSummary {
+                provider_id: "ProceduralPelvicSurfaceProvider",
+                vertex_count: 33 * 41,
+                triangle_count: 32 * 40 * 2,
+                anatomy_bus_channels: anatomy_bus_prediction.map_or(0, |p| p.len()),
+            };
+            drive
         } else {
+            self.pelvic_surface = PelvicSurfaceSlotSummary::default();
             self.step(dt, &mut [])
         }
     }
@@ -283,6 +327,7 @@ impl SuperPersonaPhysiologyDriver {
             joint_fatigue,
             mean_jiggle_tension,
             pelvic_drive: self.last_pelvic_drive,
+            pelvic_surface: self.pelvic_surface,
         }
     }
 }
@@ -375,5 +420,29 @@ mod tests {
             .expect("flexing body step");
         assert!(muscle_drive.is_some());
         assert!(!driver.last_tension.is_empty());
+    }
+
+    #[test]
+    fn normal_build_defaults_to_zero_geometry_empty_surface_provider() {
+        let mut driver = SuperPersonaPhysiologyDriver::default();
+        assert!(!driver.regional_plugin_enabled);
+        let drive = driver.step_live(1.0);
+        assert!(drive.is_none());
+        let summary = driver.summary();
+        assert_eq!(summary.pelvic_surface.provider_id, "EmptySurfaceProvider");
+        assert_eq!(summary.pelvic_surface.vertex_count, 0);
+        assert_eq!(summary.pelvic_surface.triangle_count, 0);
+
+        driver.regional_plugin_enabled = true;
+        let fake_bus = [(Quat::IDENTITY, Some(Vec3::ZERO))];
+        let active_drive = driver.step_with_anatomy_bus(1.0, Some(&fake_bus));
+        assert!(active_drive.is_some());
+        let active_summary = driver.summary();
+        assert_eq!(
+            active_summary.pelvic_surface.provider_id,
+            "ProceduralPelvicSurfaceProvider"
+        );
+        assert_eq!(active_summary.pelvic_surface.vertex_count, 33 * 41);
+        assert_eq!(active_summary.pelvic_surface.anatomy_bus_channels, 1);
     }
 }

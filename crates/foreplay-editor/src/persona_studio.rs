@@ -2512,10 +2512,36 @@ impl PersonaStudioPanel {
                 }
             }
             if ui.button("Step 1s").clicked() {
-                self.super_persona_physiology.step_live(1.0);
+                let anat_pred = if self.super_persona_physiology.regional_plugin_enabled {
+                    self.super_persona_instinct
+                        .predict_bus_checked(
+                            crate::super_persona_instinct::ANATOMY_BUS_NAMESPACE,
+                            &foreplay_motion::rig_instinct::RigClass::BipedAnatomy,
+                            (bevy_math::Vec3::ZERO, bevy_math::Quat::IDENTITY),
+                            &[],
+                        )
+                        .ok()
+                } else {
+                    None
+                };
+                self.super_persona_physiology
+                    .step_with_anatomy_bus(1.0, anat_pred.as_deref());
             }
             if ui.button("Step 30s").clicked() {
-                self.super_persona_physiology.step_live(30.0);
+                let anat_pred = if self.super_persona_physiology.regional_plugin_enabled {
+                    self.super_persona_instinct
+                        .predict_bus_checked(
+                            crate::super_persona_instinct::ANATOMY_BUS_NAMESPACE,
+                            &foreplay_motion::rig_instinct::RigClass::BipedAnatomy,
+                            (bevy_math::Vec3::ZERO, bevy_math::Quat::IDENTITY),
+                            &[],
+                        )
+                        .ok()
+                } else {
+                    None
+                };
+                self.super_persona_physiology
+                    .step_with_anatomy_bus(30.0, anat_pred.as_deref());
             }
             if ui.button("Reset").clicked() {
                 self.super_persona_physiology = SuperPersonaPhysiologyDriver::default();
@@ -2589,15 +2615,30 @@ impl PersonaStudioPanel {
         if let Some(drive) = summary.pelvic_drive {
             ui.label(
                 RichText::new(format!(
-                    "PelvicTissueDrive — perfusion {:.2}, engorgement {:.2}, compliance {:.2}, moisture {:.2}, pooled {:.3} L",
+                    "PelvicTissueDrive — perfusion {:.2}, engorgement {:.2}, compliance {:.2}, moisture {:.2}, pooled {:.3} L | {} ({} v / {} tri, {} anat ch)",
                     drive.perfusion,
                     drive.engorgement,
                     drive.compliance_scale,
                     drive.moisture,
                     summary.pooled_blood_l,
+                    summary.pelvic_surface.provider_id,
+                    summary.pelvic_surface.vertex_count,
+                    summary.pelvic_surface.triangle_count,
+                    summary.pelvic_surface.anatomy_bus_channels,
                 ))
                 .small()
                 .color(CHROMA_CYAN_2D),
+            );
+        } else {
+            ui.label(
+                RichText::new(format!(
+                    "Pelvic surface slot: {} ({} v / {} tri)",
+                    summary.pelvic_surface.provider_id,
+                    summary.pelvic_surface.vertex_count,
+                    summary.pelvic_surface.triangle_count,
+                ))
+                .small()
+                .color(STUDIO_OBSIDIAN_TEXT_MUTED),
             );
         }
     }
