@@ -909,20 +909,31 @@ mod tests {
                 })
                 .collect()
         };
+        // Only its front half lies under cheek; the back is in the throat.
         let widest = |m: &MouthMesh| {
-            let all = m.indices.iter().zip(&m.material).filter(|(_, k)| **k == MouthMaterial::Cavity);
-            all.flat_map(|(t, _)| *t).map(|i| m.positions[i as usize].x.abs()).fold(0.0, f32::max)
+            m.indices
+                .iter()
+                .zip(&m.material)
+                .filter(|(_, k)| **k == MouthMaterial::Cavity)
+                .flat_map(|(t, _)| *t)
+                .map(|i| m.positions[i as usize])
+                .filter(|p| p.z > 10.0)
+                .map(|p| p.x.abs())
+                .fold(0.0, f32::max)
         };
         let rig = MouthRig::new(&[]);
+        let mut resting = rig.rest().clone();
+        resting.positions = resting.rest_cm.clone();
+        assert!(widest(&resting) > 2.6, "nothing to pull in");
         let mean = skin(4.2);
         for (r, most) in [(4.2, 3.8), (2.9, 2.6)] {
-            let mut m = rig.rest().clone();
+            let mut m = resting.clone();
             rig.inside_cheeks(&mean, &skin(r), &mut m, 1.0);
             assert!(widest(&m) < most, "{} in cheeks of {r}", widest(&m));
         }
-        let mut free = rig.rest().clone();
+        let mut free = resting.clone();
         rig.inside_cheeks(&skin(4.2), &skin(6.0), &mut free, 1.0);
-        assert_eq!(free.positions, rig.rest().positions);
+        assert_eq!(free.positions, resting.positions);
     }
 
     #[test]
