@@ -2798,7 +2798,7 @@
     "id": "rockforge",
     "name": "RockForge geology",
     "category": "world",
-    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`; Trail Island also has a lantern-lit mine that goes through a hill, spawn `mine`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels (cut with picks, blasted, or changing between the two, with timber sets, roof boards and rails) with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail. Under water it grows reef blocks, ledges, swim-through arches and rubble, with crusts and sponges placed by light, and a solid for swimmers. Ten corals and sponges grow there too: staghorn, table, brain, boulder, plate, pillar, sea fan, sea plume, tube and barrel sponge, and they settle on the rocks by light, slope and room. For cold water: granite boulders, piles and pinnacles with crusts, barnacles and anemones.",
+    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`; Trail Island also has a lantern-lit mine that goes through a hill, spawn `mine`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels (cut with picks, blasted, or changing between the two, with timber sets, roof boards and rails) with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail. Under water it grows reef blocks, ledges, swim-through arches and rubble, with crusts and sponges placed by light, and a solid for swimmers. Ten corals and sponges grow there too: staghorn, table, brain, boulder, plate, pillar, sea fan, sea plume, tube and barrel sponge, and they settle on the rocks by light, slope and room. For cold water: granite boulders, piles and pinnacles with crusts, barnacles and anemones. All stones, sea rocks and corals stand on Bouquet's shelf with their own dials, ready to be painted on a map.",
     "status": "shipping",
     "crate": "foreplay-core",
     "paths": [
@@ -2824,6 +2824,7 @@
       "CoralSpec",
       "settle",
       "cold_rock",
+      "stock",
       "cook_rock_terrain",
       "plan_rock_cluster",
       "export_rock_glb"

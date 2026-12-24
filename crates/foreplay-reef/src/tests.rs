@@ -295,9 +295,12 @@ fn a_thicker_reef_adds_corals_and_moves_none() {
             >= same * 9
     );
     // only what was asked for
-    let mut s = SettleSpec::default();
-    s.kinds = [0.0; 10];
-    s.kinds[2] = 1.0;
+    let mut kinds = [0.0; 10];
+    kinds[2] = 1.0;
+    let s = SettleSpec {
+        kinds,
+        ..SettleSpec::default()
+    };
     assert!(settle(&rock, &s).iter().all(|c| c.coral == Coral::Brain));
 }
 

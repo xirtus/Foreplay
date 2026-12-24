@@ -266,6 +266,20 @@ impl Kind for ReefKind {
             corals,
         ))
     }
+
+    fn warm_up(&self) {
+        if self.form == Form::Rubble {
+            return;
+        }
+        for c in Coral::ALL {
+            for i in 0..colonies(c) {
+                for draft in [true, false] {
+                    // what goes wrong here is told by `grow`
+                    let _ = colony(c, i, draft);
+                }
+            }
+        }
+    }
 }
 
 impl Form {
