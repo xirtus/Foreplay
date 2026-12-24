@@ -75,6 +75,8 @@ Press H in the window for the controls (WASD/gamepad flight, F to walk,
 
 ## For games
 
+Every plant with sliders, for a tool or a single tree: [Land plants with sliders](design/land-flora.md).
+
 - `Forest::trees_in(min, max) -> Vec<TrunkCollider>`: trunk cylinders for
   collision (bikes, cars, players).
 - `Forest::rocks_in(min, max) -> Vec<Rock>`: rock blocks for collision.

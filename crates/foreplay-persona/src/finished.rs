@@ -5,13 +5,13 @@
 //! A finished person as plain shapes, for any renderer: skin with lips, lids,
 //! cheeks and moles, eyes that look, lashes, brows and strands of hair.
 
-use crate::face_detail::{RegionSample, SkinLook, iris_colour, skin_albedo};
+use crate::face_detail::iris_colour;
 use crate::face_space::{EyeGlobe, FaceParams, vertex_normals};
-use crate::people_bridge::{face_rig, hair_shadow, people_face, people_hair};
+use crate::people_bridge::{face_rig, people_face, people_hair};
 use crate::scalp_hair::brow_colour;
+use crate::skin_near::skin_near;
 use bevy_math::Vec3;
-use foreplay_people::basis::Basis;
-use foreplay_people::{Person, PoseSpec, Region};
+use foreplay_people::{Person, PoseSpec};
 use std::collections::HashSet;
 
 /// With so many hairs a scalp is covered; fewer are drawn wider.
@@ -52,33 +52,7 @@ impl Finished {
         let face = people_face(person, &skin, [0.0, person.height_m * 0.93, 6.0]).ok()?;
         let rest = person.mesh(&skin);
 
-        // Lips, lids, cheeks and moles; skin shows under the hair, tinted by
-        // the roots.
-        let mut colours = rest.colors;
-        let f = &face_rig().ok()?.regions;
-        let tone = SkinLook { age_years: looks.age_years, sex_spectrum: looks.sex_spectrum, melanin: looks.melanin, seed: looks.seed, lip_colour: looks.lip_colour, bare: looks.bare, eye_shade: looks.eye_shade, uneven: looks.uneven, ..SkinLook::default() };
-        let base = &Basis::builtin().base;
-        let plain = person.skin_albedo();
-        // As light as the recipe asks: measured on the plain skin of the body.
-        let light = |c: [f32; 3]| 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2];
-        let k = light(plain) / light(skin_albedo(Vec3::new(0.0, 120.0, 10.0), &RegionSample::default(), &tone).to_array());
-        let shadow = hair_shadow(person);
-        for (c, &v) in colours.iter_mut().zip(&rest.source) {
-            let v = v as usize;
-            let part = person.regions()[v];
-            let at = Vec3::from(base[v]) * 100.0;
-            let r = RegionSample { lips: f.lips[v], lids: f.lids[v], nose: f.nose[v], cheeks: f.cheeks[v], forehead: f.forehead[v], beard: f.beard[v], ears: f.ears[v], face: f.face[v] };
-            let a = (skin_albedo(at, &r, &tone) * k).to_array();
-            *c = if part == Region::Hair {
-                let w = 0.85 * shadow(at);
-                [0, 1, 2].map(|k| a[k] * (1.0 - w) + person.outfit.hair_color[k] * w)
-            } else if part == Region::Skin {
-                // Nails keep their tint.
-                [0, 1, 2].map(|k| c[k] / plain[k] * a[k])
-            } else {
-                a
-            };
-        }
+        let (colours, _) = skin_near(person, looks, &rest)?;
 
         let bits = |p: &[f32; 3]| p.map(f32::to_bits);
         // The scan's flat triangles across the eye openings go.

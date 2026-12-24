@@ -2750,11 +2750,20 @@ fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         let k = smooth(-0.30, 0.10, d.y);
         vec3(0.012, 0.055, 0.060).lerp(vec3(0.050, 0.205, 0.200), k)
     };
+    let sun = (
+        vec3(-0.35, 0.85, 0.52),
+        vec3(3.0, 3.3, 2.9) * PI * 0.62,
+        0.05,
+    );
+    let tiny = what.starts_with("shark");
     // The way back to the eye takes red first, then the rest.
     let eye = to + from;
     let near = from.length();
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| {
         let mut m = look(k, c, fine)?;
+        if tiny && matches!(k, leopard::SKIN | leopard::FIN) {
+            m = shark::pelt(m, c, fine, 1.3, [eye, sun.0]);
+        }
         let far = (c.p.distance(eye) - near - 0.4).max(0.0);
         if fine > 0.0 && far > 0.0 {
             let murk = 1.0 - (-0.30 * far).exp();
@@ -2762,11 +2771,6 @@ fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         }
         Some(m)
     };
-    let sun = (
-        vec3(-0.35, 0.85, 0.52),
-        vec3(3.0, 3.3, 2.9) * PI * 0.62,
-        0.05,
-    );
     let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
     let lens = Lens {
         eye,
@@ -2842,6 +2846,7 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "white" => (vec3(-0.92, -0.10, 1.10), vec3(0.420, 0.020, 0.0), 0.47),
         "white-head" => (vec3(-0.40, -0.13, 0.52), vec3(0.120, -0.008, 0.0), 0.40),
         "white-mouth" => (vec3(-0.30, -0.16, 0.30), vec3(0.070, -0.012, 0.0), 0.24),
+        "white-jaw" => (vec3(-0.40, -0.16, 0.12), vec3(0.090, -0.030, 0.010), 0.20),
         "white-side" => (vec3(0.0, 0.0, 2.0), vec3(0.50, 0.015, 0.0), 0.44),
         "white-front" => (vec3(-1.6, -0.05, 0.10), vec3(0.20, 0.0, 0.0), 0.36),
         "white-muscles" | "white-inside" => {
@@ -2994,7 +2999,10 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let near = from.length();
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| {
         if big.is_some() && k != whale::MOTE {
-            return shark::matter(k, c, fine);
+            return shark::matter(k, c).map(|m| match k {
+                shark::SKIN | shark::FIN => shark::pelt(m, c, fine, 4.5, [eye, sun_way]),
+                _ => m,
+            });
         }
         if turtle && k != whale::MOTE {
             return turtle::matter(k, c, fine);

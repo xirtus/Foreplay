@@ -13,6 +13,7 @@ use crate::wing::{
 };
 use crate::{Body, Effort, Pose};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_eyes::AnimalEye;
 use std::f32::consts::{PI, TAU};
 
 // Numbered as the owl's, which lays its coat the same way.
@@ -718,21 +719,7 @@ fn face(c: &mut Clay, body: &Loft) {
     for side in [1.0f32, -1.0] {
         let flip = vec3(side, 1.0, 1.0);
         let (at, n) = (at * flip, n * flip);
-        let x = n.cross(Vec3::Y).normalize();
-        let y = x.cross(n);
-        let ball = |k: usize| {
-            let (sin, cos) = ((k / 17) as f32 / 8.0 * 1.05).sin_cos();
-            let a = (k % 17) as f32 / 16.0 * TAU;
-            let d = n * cos + (x * a.cos() + y * a.sin()) * sin;
-            let rho = sin * BALL / OPEN;
-            let colour = Vec3::splat(0.002)
-                .lerp(vec3(0.030, 0.0135, 0.0075), smooth(0.50, 0.58, rho))
-                .lerp(Vec3::splat(0.012), smooth(0.92, 1.0, rho));
-            (at + d * BALL, colour)
-        };
-        let grid: Vec<_> = (0..17 * 9).map(ball).collect();
-        let out = |k: usize| (grid[k].0 - at) / BALL;
-        c.sheet(16, 8, &grid, out, [0.05, 0.0], |_| only(SKULL));
+        c.eye(AnimalEye::Crow, SKULL, at, [n * BALL, Vec3::Z], OPEN / BALL);
     }
 }
 

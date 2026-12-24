@@ -85,6 +85,7 @@ pub mod ik;
 pub mod inertia;
 pub mod instinct;
 pub mod joints;
+pub mod feeling;
 pub mod metrics;
 pub mod mired;
 pub mod own;
