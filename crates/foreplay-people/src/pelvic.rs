@@ -117,10 +117,20 @@ pub fn vulva_aperture_state_factor(state: f32) -> f32 {
 /// female pelvic state `s = max(vestibule_open, labial_spread)`.
 #[must_use]
 pub fn vulva_aperture_radii_h(state: f32) -> (f32, f32) {
+    // Round-23 reference-distance sweep knob: multiplies both aperture
+    // half-axes (neutral and open). Unset = 1.0 -> previous geometry.
+    static APERTURE_SCALE: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    let scale = *APERTURE_SCALE.get_or_init(|| {
+        std::env::var("VULVA_APERTURE_SCALE")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(1.0)
+    });
     let f = vulva_aperture_state_factor(state);
     (
-        VULVA_APERTURE_RX_H + (VULVA_APERTURE_OPEN_RX_H - VULVA_APERTURE_RX_H) * f,
-        VULVA_APERTURE_RY_H + (VULVA_APERTURE_OPEN_RY_H - VULVA_APERTURE_RY_H) * f,
+        (VULVA_APERTURE_RX_H + (VULVA_APERTURE_OPEN_RX_H - VULVA_APERTURE_RX_H) * f) * scale,
+        (VULVA_APERTURE_RY_H + (VULVA_APERTURE_OPEN_RY_H - VULVA_APERTURE_RY_H) * f) * scale,
     )
 }
 
@@ -2500,7 +2510,18 @@ impl PelvicAnatomy {
             let sp = layer.rest_positions[loop_ids[i] as usize];
             for k in 0..3 { c0[k] += sp[k] / nloop as f32; }
         }
-        let skirt = 0.0038f32 * h;
+        // Round-23 reference-distance sweep knob: multiplies the throat depth
+        // (skirt and the mid-ring y offset). Default 3.0 was adopted after the
+        // sweep passed all four gate suites (docs/people/vulva-reference-distance-15.md).
+        static INTROITUS_DEPTH_SCALE: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+        let depth_scale = *INTROITUS_DEPTH_SCALE.get_or_init(|| {
+            std::env::var("VULVA_INTROITUS_DEPTH_SCALE")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(3.0)
+        });
+        let skirt = 0.0038f32 * h * depth_scale;
         // The seam oval is tilted: its z is a linear height fit in y. Copying
         // that tilt into the skirt ring made the seam→mid band a twisted
         // saddle (the two rims ruled with opposite z amplitudes) that folded
@@ -2530,7 +2551,7 @@ impl PelvicAnatomy {
         // direct ruled strip from the x–y oval to the x–z circle twists onto
         // itself near the rim.
         let mid_amp = 0.5 * ap_rx;
-        let mid_y = c0[1] + 0.0024 * h;
+        let mid_y = c0[1] + 0.0024 * h * depth_scale;
         let z0 = c0[2] - skirt;
         {
             let yy = mid_y;

@@ -1,0 +1,234 @@
+{
+ "label": "introitus-depth2p5",
+ "method": "exact point-to-triangle, area-weighted surface samples, deterministic seed",
+ "seed": 1515,
+ "unit": "mm",
+ "frame": {
+  "h": 1.6634302,
+  "H_ref": 1.7727416204288602,
+  "scale": 0.9383376465192849,
+  "y_pubis": 0.8417824,
+  "z_pubis": 0.0716765,
+  "z_centre": 0.023,
+  "landmarks_our_frame": {
+   "glans": [
+    0.0,
+    0.84066,
+    0.07039
+   ],
+   "introitus": [
+    0.0,
+    0.83869,
+    0.06888
+   ],
+   "fourchette": [
+    0.0,
+    0.83625,
+    0.06476
+   ],
+   "anus": [
+    0.0,
+    0.85492,
+    -0.00599
+   ]
+  }
+ },
+ "samples": {
+  "candidate_to_reference": 8000,
+  "reference_to_candidate": 4000
+ },
+ "counts": {
+  "reference_verts_selected": 2041,
+  "reference_tris_selected": 3942,
+  "reference_verts_union": 1155,
+  "reference_tris_union": 2226,
+  "candidate_tris_window": 42044,
+  "candidate_verts_window": 21517
+ },
+ "regions_plate_mm": {
+  "anus": {
+   "verts": 188,
+   "tris_union": 336
+  },
+  "clitoris": {
+   "verts": 291,
+   "tris_union": 546
+  },
+  "minora_left": {
+   "verts": 256,
+   "tris_union": 443
+  },
+  "minora_right": {
+   "verts": 256,
+   "tris_union": 443
+  },
+  "majora": {
+   "verts": 210,
+   "tris_union": 348
+  },
+  "introitus": {
+   "verts": 378,
+   "tris_union": 710
+  },
+  "perineum": {
+   "verts": 816,
+   "tris_union": 1506
+  }
+ },
+ "candidate_to_reference": {
+  "n": 8000,
+  "mean_mm": 2.9205,
+  "rms_mm": 3.4534,
+  "p50_mm": 2.8202,
+  "p95_mm": 5.9923,
+  "max_mm": 10.0733
+ },
+ "reference_to_candidate": {
+  "n": 4000,
+  "mean_mm": 4.6156,
+  "rms_mm": 6.2448,
+  "p50_mm": 3.3499,
+  "p95_mm": 13.9178,
+  "max_mm": 21.2639
+ },
+ "symmetric": {
+  "chamfer_mean_mm": 3.768,
+  "chamfer_rms_mm": 4.8491,
+  "hausdorff_mm": 21.2639
+ },
+ "per_region": {
+  "anus": {
+   "reference_to_candidate": {
+    "n": 748,
+    "mean_mm": 8.1884,
+    "rms_mm": 10.3223,
+    "p50_mm": 7.1884,
+    "p95_mm": 19.2601,
+    "max_mm": 21.2639
+   },
+   "candidate_to_reference": {
+    "n": 734,
+    "mean_mm": 2.3668,
+    "rms_mm": 2.8562,
+    "p50_mm": 2.1788,
+    "p95_mm": 5.4215,
+    "max_mm": 8.0716
+   }
+  },
+  "clitoris": {
+   "reference_to_candidate": {
+    "n": 349,
+    "mean_mm": 2.7664,
+    "rms_mm": 3.334,
+    "p50_mm": 2.3168,
+    "p95_mm": 6.2338,
+    "max_mm": 7.5027
+   },
+   "candidate_to_reference": {
+    "n": 650,
+    "mean_mm": 2.4422,
+    "rms_mm": 2.8713,
+    "p50_mm": 2.0429,
+    "p95_mm": 5.6076,
+    "max_mm": 6.4176
+   }
+  },
+  "minora_left": {
+   "reference_to_candidate": {
+    "n": 323,
+    "mean_mm": 3.179,
+    "rms_mm": 3.7549,
+    "p50_mm": 2.8857,
+    "p95_mm": 6.4154,
+    "max_mm": 7.5027
+   },
+   "candidate_to_reference": {
+    "n": 256,
+    "mean_mm": 2.0985,
+    "rms_mm": 2.7312,
+    "p50_mm": 1.6015,
+    "p95_mm": 5.768,
+    "max_mm": 6.1685
+   }
+  },
+  "minora_right": {
+   "reference_to_candidate": {
+    "n": 293,
+    "mean_mm": 2.5399,
+    "rms_mm": 3.1605,
+    "p50_mm": 2.0676,
+    "p95_mm": 6.4282,
+    "max_mm": 7.5187
+   },
+   "candidate_to_reference": {
+    "n": 241,
+    "mean_mm": 2.0997,
+    "rms_mm": 2.7706,
+    "p50_mm": 1.365,
+    "p95_mm": 5.3986,
+    "max_mm": 6.4176
+   }
+  },
+  "majora": {
+   "reference_to_candidate": {
+    "n": 2601,
+    "mean_mm": 3.8758,
+    "rms_mm": 4.9188,
+    "p50_mm": 3.262,
+    "p95_mm": 10.4105,
+    "max_mm": 16.7211
+   },
+   "candidate_to_reference": {
+    "n": 4528,
+    "mean_mm": 2.7362,
+    "rms_mm": 3.224,
+    "p50_mm": 2.6519,
+    "p95_mm": 5.7488,
+    "max_mm": 8.5704
+   }
+  },
+  "introitus": {
+   "reference_to_candidate": {
+    "n": 311,
+    "mean_mm": 4.2234,
+    "rms_mm": 4.5912,
+    "p50_mm": 4.5785,
+    "p95_mm": 6.6076,
+    "max_mm": 7.5187
+   },
+   "candidate_to_reference": {
+    "n": 295,
+    "mean_mm": 3.0245,
+    "rms_mm": 3.3999,
+    "p50_mm": 2.7305,
+    "p95_mm": 5.8547,
+    "max_mm": 6.4176
+   }
+  },
+  "perineum": {
+   "reference_to_candidate": {
+    "n": 914,
+    "mean_mm": 3.5754,
+    "rms_mm": 4.5512,
+    "p50_mm": 2.8788,
+    "p95_mm": 8.1916,
+    "max_mm": 15.5205
+   },
+   "candidate_to_reference": {
+    "n": 760,
+    "mean_mm": 1.9233,
+    "rms_mm": 2.5358,
+    "p50_mm": 1.4107,
+    "p95_mm": 5.2638,
+    "max_mm": 7.781
+   }
+  }
+ },
+ "candidate_to_reference_attribution": {
+  "named_any": 5940,
+  "unattributed": 2060
+ },
+ "parameter_overrides": {
+  "VULVA_INTROITUS_DEPTH_SCALE": "2.5"
+ }
+}

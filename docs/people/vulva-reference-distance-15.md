@@ -329,3 +329,50 @@ Round-22 sweep artifacts: `vr15-anus-rim7-*`, `vr15-anus-pore2p4-*`,
 `vr15-anus-rim5p9-pore2p4-pucker0p9-*`,
 `vr15-anus-rim7-pore2p4-pucker0p9-*`, `vr15-anus-r22-default-*`
 (`-distance.json` + `-heatmap.png`).
+
+
+## Round 23 — introitus throat depth (adopted) and aperture scale (rejected)
+
+After round 22 the next-worst reference region was the **introitus**
+(ref→cand mean 6.30, p95 10.63, max 11.53; cand→ref 2.87). Two env knobs were
+added in `pelvic.rs` (read once via `OnceLock`):
+
+- `VULVA_APERTURE_SCALE` — multiplies both neutral and open aperture
+  half-axes in `vulva_aperture_radii_h` (the cut, the seam and the throat's
+  radial scale follow).
+- `VULVA_INTROITUS_DEPTH_SCALE` — multiplies the throat depth: the skirt
+  (`0.0038 h` → `0.0038 h * scale`) and the mid-ring y offset
+  (`0.0024 h` → `0.0024 h * scale`) between the seam and the station-1
+  throat ring.
+
+Sweeps (same seed 1515 and 8 000/4 000 samples; "gate suite" = release
+`perineum_anus_gate` + `vulva_mesh_measure` + `vulva_depth_composition_gate`
++ `people` with `--test-threads=1` and the same env set):
+
+| run | knob | chamfer | c2r mean | r2c mean | introitus ref→cand mean | gate suite |
+|---|---|---:|---:|---:|---:|---|
+| r22 default | — | 3.8456 | 2.8884 | 4.8028 | 6.30 | — |
+| aperture1p5 | APERTURE=1.5 | 3.8582 | 2.9291 | 4.7872 | 6.13 | not run (overall chamfer worse) |
+| depth1p5 | DEPTH=1.5 | 3.8178 | 2.9160 | 4.7197 | 5.37 | **30 / 8 / 3 / 22 green** |
+| depth2p0 | DEPTH=2.0 | 3.7847 | 2.9138 | 4.6557 | 4.66 | **30 / 8 / 3 / 22 green** |
+| depth2p5 | DEPTH=2.5 | 3.7680 | 2.9205 | 4.6156 | 4.22 | **30 / 8 / 3 / 22 green** |
+| **depth3p0** | **DEPTH=3.0** | **3.7591** | 2.9075 | **4.6106** | **4.20** | **30 / 8 / 3 / 22 green → adopted** |
+
+- Aperture 1.5 improves the introitus region (6.30→6.13) but makes the overall
+  chamfer worse (3.8456→3.8582) and cand→ref mean worse (2.8884→2.9291): not
+  adopted, knob left at its default 1.0.
+- Throat depth is monotone improving on chamfer, ref→cand mean and the
+  introitus region over 1.5 → 3.0; all four gate suites pass at every step.
+  At 3.0: chamfer 3.7591 (−2.25 % vs r22), ref→cand 4.6106 (−4.00 %),
+  introitus mean 4.20 (−33.3 %). cand→ref mean rises slightly
+  (2.8884→2.9075, +0.66 %) — the one regression.
+- **Adopted:** the `VULVA_INTROITUS_DEPTH_SCALE` default is now **3.0**
+  (skirt 0.0038 h → 0.0114 h; mid-ring offset 0.0024 h → 0.0072 h).
+  **No gate threshold was changed in round 23.** `VULVA_APERTURE_SCALE`
+  default stays 1.0. Depth 10/16 anus overrides were not retried.
+- After default adoption (no env): the `vr15-introitus-r23-default-*` re-score
+  reproduces e.g. chamfer 3.7591 and the same all-green suite.
+  Worst region is the anus again (8.19, unchanged); Hausdorff 21.2639 is still
+  the anus. Introitus is no longer the second-worst? — clitoris 2.86,
+  minora_left 3.18, minora_right 2.57, majora 3.88, perineum 3.57 at depth 3.0.
+- Numeric distance improvement only — **not a visual GO**.
