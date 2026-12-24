@@ -6,6 +6,8 @@
 
 use super::crowd::stranger;
 use super::drive::Garage;
+use super::bailout::Person;
+use super::hero::rig::{Globals, Skeleton};
 use super::hero::Hero;
 use super::people::{GamePerson, FAR_HAIR};
 use super::DynDraw;
@@ -24,6 +26,10 @@ const STILL: u64 = 12;
 
 struct Rider {
     hero: Hero,
+    /// The frame of its skeleton in that of the car, as last posed there.
+    sits: Option<Mat4>,
+    /// Has left the car: `seen` is in the world.
+    out: bool,
     /// As last posed, seen from the car, and in which frame.
     seen: Vec<DynDraw>,
     posed: u64,
@@ -75,13 +81,46 @@ impl Riders {
             let got = if wait { rx.recv().map_err(|_| mpsc::TryRecvError::Disconnected) } else { rx.try_recv() };
             match got {
                 Ok((car, hero)) => {
-                    self.bodies.insert(car, Rider { hero, seen: Vec::new(), posed: 0, limp: 0.0, sat: Vec3::ZERO });
+                    self.bodies.insert(car, Rider { hero, sits: None, out: false, seen: Vec::new(), posed: 0, limp: 0.0, sat: Vec3::ZERO });
                 }
                 Err(mpsc::TryRecvError::Empty) => return,
                 Err(mpsc::TryRecvError::Disconnected) => break,
             }
         }
         self.ready = None;
+    }
+
+    /// How whoever drives this car sits in it: skeleton, joints, and the frame of those in the car's.
+    pub fn sits(&self, car: usize) -> Option<(&Skeleton, Globals, Mat4)> {
+        let r = self.bodies.get(&car)?;
+        Some((r.hero.skeleton(), r.hero.drawn_globals(), r.sits?))
+    }
+
+    /// Those who are out of their cars. Two of them are posed in a frame, those who move first.
+    pub fn outside(&mut self, people: &mut [Person], eye: Vec3, world: &dyn WorldQuery, t: f32) -> Vec<DynDraw> {
+        let mut near: Vec<(f32, &mut Person)> = people.iter_mut().filter(|p| self.bodies.contains_key(&p.car)).map(|p| (p.feet.distance(eye), p)).filter(|x| x.0 < FAR).collect();
+        let need = |d: f32, p: &Person, r: &Rider| {
+            let waited = (self.frame - r.posed) as f32;
+            let moves = p.phys.is_down() && p.phys.ragdoll.as_ref().is_none_or(|b| b.still < 0.3) || p.speed > 0.05;
+            if !r.out { f32::MAX } else if moves { waited / d.max(4.0) } else if waited > STILL as f32 { 0.002 * waited } else { 0.0 }
+        };
+        near.sort_by(|a, b| need(b.0, b.1, &self.bodies[&b.1.car]).total_cmp(&need(a.0, a.1, &self.bodies[&a.1.car])));
+        let mut out = Vec::new();
+        for (k, (d, p)) in near.into_iter().enumerate() {
+            if k < 2 && need(d, p, &self.bodies[&p.car]) > 0.0 {
+                let r = self.bodies.get_mut(&p.car).expect("has a body");
+                r.hero.set_seat(None);
+                let ahead = Vec3::new(p.yaw.sin(), 0.0, p.yaw.cos());
+                let anim = AnimState { mode: AvatarMode::Walk, pos: p.feet, yaw: p.yaw, velocity: ahead * p.speed, speed: p.speed, grounded: true, action: -1.0, ..AnimState::default() };
+                r.seen = r.hero.pose_with(&anim, world, t, Some(&mut p.phys));
+                (r.out, r.posed) = (true, self.frame);
+            }
+            let r = &self.bodies[&p.car];
+            if r.out {
+                out.extend(r.seen.iter().map(|d| DynDraw { mesh: d.mesh.clone(), model: d.model }));
+            }
+        }
+        out
     }
 
     /// The people in the cars of `drivers`: which car, and how limp they hang in the belt (0..1).
@@ -135,6 +174,7 @@ impl Riders {
                 let anim = AnimState { mode: AvatarMode::Driving, pos: car.pos + car.rot * c.hip, yaw, velocity: car.vel, action: -1.0, ..AnimState::default() };
                 let back = place.inverse();
                 r.seen = r.hero.pose(&anim, world, t).into_iter().map(|d| DynDraw { model: back * d.model, ..d }).collect();
+                r.sits = Some(back * r.hero.model());
                 r.posed = self.frame;
             }
             out.extend(r.seen.iter().map(|d| DynDraw { mesh: d.mesh.clone(), model: place * d.model }));
