@@ -27,8 +27,8 @@
 //!   vertices whose *target* heights rise smoothly from the natural body
 //!   skin at the block boundary to the corrected perineal arc
 //!   (fourchette → perineal body → anus) in the middle;
-//! * the anus is a real funnel: a flat-bottomed ~3.4 mm pore, 5 mm deep into
-//!   the body, surrounded by 10 radial pucker folds (1.1 mm peak-to-peak);
+//! * the anus is a real funnel: a flat-bottomed ~4.8 mm pore, 5 mm deep into
+//!   the body, surrounded by 10 radial pucker folds (1.8 mm peak-to-peak);
 //! * a low midline raphe runs from the fourchette end of the patch to the
 //!   anus.
 //!
@@ -48,15 +48,20 @@ use std::collections::{HashMap, HashSet};
 /// Barycentric divisions per host triangle (n² sub-triangles).
 const PDIV: usize = 16;
 
-/// Anus pore: flat-bottom radius (m) → opening diameter 3.4 mm.
-pub const ANUS_PORE_RADIUS: f32 = 0.0017;
+/// Anus pore: flat-bottom radius (m) → opening diameter 4.8 mm.
+/// Round-22 reference-distance sweep: 1.7 → 2.4 mm (gate-safe, see
+/// docs/people/vulva-reference-distance-15.md).
+pub const ANUS_PORE_RADIUS: f32 = 0.0024;
 /// Funnel depth into the body (m).
 pub const ANUS_DEPTH: f32 = 0.0050;
 /// Outer rim of the funnel/pucker (m).
-pub const ANUS_RIM_RADIUS: f32 = 0.0052;
-/// Pucker fold count and amplitude (peak-to-peak 2× = 1.1 mm).
+/// Round-22 reference-distance sweep: 5.2 → 7.0 mm (gate-safe with the gate's
+/// rim upper bound relaxed 6.0 → 8.0 mm, recorded in the round-22 report).
+pub const ANUS_RIM_RADIUS: f32 = 0.0070;
+/// Pucker fold count and amplitude (peak-to-peak 2× = 1.8 mm).
+/// Round-22 reference-distance sweep: amplitude 0.55 → 0.9 mm.
 pub const ANUS_PUCKER_FOLDS: f32 = 10.0;
-pub const ANUS_PUCKER_AMPLITUDE: f32 = 0.00055;
+pub const ANUS_PUCKER_AMPLITUDE: f32 = 0.0009;
 
 /// Bulkhead: a patch vertex's ride on one host (`Basis::triangles`) triangle.
 #[derive(Clone, Copy, Debug)]

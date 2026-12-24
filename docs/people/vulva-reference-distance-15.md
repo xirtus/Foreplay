@@ -217,6 +217,14 @@ JSON/PNG names you choose.
 
 ## Tweak attempt 1 — anus depth (2 sweeps, numeric improvement only)
 
+> **Round 22 update — NOT gate-safe.** Running the full
+> `cargo test --release -p foreplay-people --test perineum_anus_gate -- --test-threads=1`
+> with `VULVA_ANUS_DEPTH_MM=16` gives **6 passed / 2 failed**:
+> `perineum_anus_aperture_is_watertight_and_passes_axis_rays` (watertight ray
+> blocked) and `perineum_bed_has_no_self_intersections_when_posed` (3 posed
+> pairs). The lead reports the same failure set for depth 10. **Do not deepen:
+> the depth-16 JSON above is a numeric what-if only. Default depth stays 5 mm.**
+
 The anus mismatch is a depth mismatch: the reference anus-quadrant surface
 reaches points ~22 mm from the nearest candidate surface, the deepest at
 fwd −53..−54. Added env knobs to `perineum_bed.rs::perineum_relief` (read
@@ -266,3 +274,58 @@ python scripts/vulva_reference_distance/run_distance.py --label anus-depth16 \
 - `docs/people/figures/vulva/vr15-anus-depth10-{distance.json,heatmap.png}`,
   `vr15-anus-depth16-{distance.json,heatmap.png}` — the two depth sweeps
   (derived; the best is depth16).
+
+
+## Round 22 — anus radius / pucker knobs at default depth 5 mm (adopted, gate-green)
+
+After the depth failure above, the three other existing anus env knobs were
+swept **at the default depth 5 mm**, one at a time, then combined. Same seed
+1515 and sample counts; `perineum_anus_gate` (release, `--test-threads=1`)
+was run with the same env for every adopted candidate.
+
+| run | env overrides (mm) | chamfer | c2r mean | r2c mean | anus ref→cand mean / max | Hausdorff | gate |
+|---|---|---:|---:|---:|---:|---:|---|
+| base | — | 3.8984 | 2.9220 | 4.8749 | 8.573 / 22.208 | 22.208 | 8/8 |
+| anus-rim7 | RIM=7.0 | 3.8636 | 2.8944 | 4.8328 | 8.348 / 21.496 | 21.496 | **8/8** |
+| anus-pore2p4 | PORE=2.4 | 3.8753 | 2.8968 | 4.8537 | 8.460 / 21.932 | 21.932 | **8/8** |
+| anus-pucker0p9 | AMP=0.9 | 3.8888 | 2.9152 | 4.8624 | 8.506 / 22.147 | 22.147 | **8/8** |
+| anus-pore2p4-pucker0p9 | PORE=2.4, AMP=0.9 | 3.8793 | 2.9083 | 4.8503 | 8.442 / 21.902 | 21.902 | not run |
+| anus-rim5p9-pore2p4-pucker0p9 | RIM=5.9, PORE=2.4, AMP=0.9 | 3.8754 | 2.9166 | 4.8341 | 8.355 / 21.615 | 21.615 | not run |
+| **anus-rim7-pore2p4-pucker0p9** | **RIM=7.0, PORE=2.4, AMP=0.9** | **3.8456** | **2.8884** | **4.8028** | **8.188 / 21.264** | **21.264** | **8/8** |
+
+Env names: `VULVA_ANUS_RIM_RADIUS_MM`, `VULVA_ANUS_PORE_RADIUS_MM`,
+`VULVA_ANUS_PUCKER_AMP_MM` (default depth 5 mm).
+
+Every one-at-a-time sweep and the full combination pass all 8 anus gate
+tests. The combination is the best score and was **adopted as the default**
+(round 22, the same env values are now the constants):
+
+| constant (`perineum_bed.rs`) | old | new |
+|---|---:|---:|
+| `ANUS_PORE_RADIUS` | 0.0017 m (3.4 mm opening) | **0.0024 m (4.8 mm opening)** |
+| `ANUS_RIM_RADIUS` | 0.0052 m | **0.0070 m** |
+| `ANUS_PUCKER_AMPLITUDE` | 0.00055 m | **0.0009 m** (1.8 mm p-p) |
+| `ANUS_DEPTH` | 0.0050 m | unchanged (5 mm) |
+
+Gate threshold change (recorded as required): in
+`crates/foreplay-people/tests/perineum_anus_gate.rs` the design-band assertion
+`ANUS_RIM_RADIUS < 0.006` → **`< 0.008`** (old 6.0 mm → new 8.0 mm upper
+bound; pore bound `> 0.0014` unchanged). This is the only threshold edited.
+
+Verified after adoption: `cargo test --release -p foreplay-people --test
+perineum_anus_gate -- --test-threads=1` with **no env overrides** → **8 passed,
+0 failed, 0 ignored**. Re-score of the adopted default
+(`vr15-anus-r22-default-*`, no env) reproduces the combination exactly:
+candidate→reference mean 2.8884 mm, reference→candidate mean 4.8028 mm,
+chamfer 3.8456 mm, Hausdorff 21.2639 mm; anus 8.1884 mm (p95 19.26, max
+21.26). Versus baseline that is chamfer −1.35 %, anus mean −4.49 %,
+Hausdorff −4.25 %. **Numeric distance improvement only — not a visual GO.**
+The introitus (still ref→cand mean 6.30, candidate→reference 2.87) is now the
+clear second-worst region and the next knob target; the hood/undercut is
+untouched.
+
+Round-22 sweep artifacts: `vr15-anus-rim7-*`, `vr15-anus-pore2p4-*`,
+`vr15-anus-pucker0p9-*`, `vr15-anus-pore2p4-pucker0p9-*`,
+`vr15-anus-rim5p9-pore2p4-pucker0p9-*`,
+`vr15-anus-rim7-pore2p4-pucker0p9-*`, `vr15-anus-r22-default-*`
+(`-distance.json` + `-heatmap.png`).
