@@ -1,6 +1,6 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-near|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-near|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod batray;
 mod batray_inside;
@@ -29,6 +29,8 @@ mod otter;
 mod otter_inside;
 mod owl;
 mod owl_inside;
+mod salmon;
+mod salmon_inside;
 mod sealion;
 mod sealion_inside;
 mod toucan;
@@ -348,7 +350,11 @@ fn main() {
     if what.starts_with("morpho") {
         return jungle(&out, &what, (w, h), rays);
     }
-    if what.starts_with("garibaldi") || what.starts_with("shark") || what.starts_with("batray") {
+    if what.starts_with("salmon")
+        || what.starts_with("garibaldi")
+        || what.starts_with("shark")
+        || what.starts_with("batray")
+    {
         return reef(&out, &what, (w, h), rays);
     }
     if what.starts_with("bee") {
@@ -388,6 +394,7 @@ fn main() {
     }
     if [
         "game-garibaldi",
+        "game-salmon",
         "game-leopard",
         "game-batray",
         "game-sealion",
@@ -926,7 +933,7 @@ fn film(out: &str, who: &str, i: usize, (w, h): (usize, usize), rays: usize) {
 /// A fish as a game has it: five moments of its way, or with `-near` one close
 /// by.
 fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
-    use foreplay_fauna::{Pose, batray, garibaldi, leopard, sea_lion};
+    use foreplay_fauna::{Pose, batray, garibaldi, leopard, salmon, sea_lion};
     // Goes on for so many pictures, and is then put where it is wanted.
     macro_rules! gone {
         ($one:expr, $way:ident => $swims:expr, $i:ident, $at:ident, $n:ident) => {{
@@ -950,6 +957,11 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         (
             leopard::grow(),
             |i, at, n| gone!(leopard::swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
+        )
+    } else if what.starts_with("game-salmon") {
+        (
+            salmon::grow(),
+            |i, at, n| gone!(salmon::swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
         )
     } else if what.starts_with("game-sealion") {
         (
@@ -2486,6 +2498,17 @@ fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         );
         let tris = std::mem::take(&mut fish.tris);
         (tris, Box::new(move |k, c, fine| fish.matter(k, c, fine)))
+    } else if what.starts_with("salmon") {
+        let mut fish = salmon::Salmon::new(
+            match what {
+                "salmon-muscles" => 1,
+                "salmon-inside" => 2,
+                _ => 0,
+            },
+            &mut Rng(3),
+        );
+        let tris = std::mem::take(&mut fish.tris);
+        (tris, Box::new(move |k, c, fine| fish.matter(k, c, fine)))
     } else {
         let mut fish = garibaldi::Garibaldi::new(
             match what {
@@ -2501,6 +2524,25 @@ fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     println!("{} triangles", tris.len());
     let (from, to, view, open) = match what {
         "garibaldi-head" => (vec3(-1.5, 0.35, 4.6), vec3(0.17, 0.025, 0.05), 0.095, 0.030),
+        "salmon-head" => (
+            vec3(-0.75, 0.12, 1.5),
+            vec3(0.185, -0.060, 0.0),
+            0.165,
+            0.008,
+        ),
+        "salmon-back" => (vec3(-1.3, 1.1, 1.9), vec3(0.50, -0.03, 0.0), 0.29, 0.012),
+        "salmon-muscles" | "salmon-inside" => (
+            vec3(-0.80, 0.24, 2.4),
+            vec3(0.560, -0.040, 0.02),
+            0.262,
+            0.010,
+        ),
+        "salmon" => (
+            vec3(-0.95, 0.24, 2.5),
+            vec3(0.575, -0.035, 0.02),
+            0.345,
+            0.014,
+        ),
         "batray" => (vec3(-1.80, 1.35, 0.80), vec3(0.46, 0.03, 0.0), 0.50, 0.012),
         "batray-muscles" | "batray-inside" => {
             (vec3(-1.55, 2.05, 0.35), vec3(0.37, 0.07, 0.0), 0.335, 0.010)

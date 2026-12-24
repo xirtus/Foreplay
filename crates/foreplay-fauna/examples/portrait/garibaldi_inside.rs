@@ -79,6 +79,8 @@ pub struct Fillet<'a> {
     pub deep: f32,
     /// Half the height of the red band.
     pub red: f32,
+    /// Colour of the flesh beside it.
+    pub flesh: Vec3,
 }
 
 /// The great muscle of one side, in its folded sheets.
@@ -97,6 +99,7 @@ fn blocks(c: &mut Clay, side: f32) {
             fold: 52.0,
             deep: 7.0,
             red: 22.0,
+            flesh: vec3(0.56, 0.215, 0.165),
         },
     );
 }
@@ -144,7 +147,7 @@ pub fn fillet(c: &mut Clay, side: f32, f: &Fillet) {
             .cross(m(u, v + g) - m(u, v - g))
             .normalize_or(Vec3::Z);
         let n = if n.z * side < 0.0 { -n } else { n };
-        let pale = vec3(0.56, 0.215, 0.165) * (0.92 + 0.16 * hash(k, 3.0));
+        let pale = f.flesh * (0.92 + 0.16 * hash(k, 3.0));
         let red = vec3(0.27, 0.035, 0.026);
         let band = smooth(
             1.36,
