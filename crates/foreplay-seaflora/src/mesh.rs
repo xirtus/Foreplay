@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The mesh a plant is made of, and the few shapes all plants are built from: a line that wanders
 //! through the water ([`Path`]), a tube round it and a blade along it.
+use crate::drape::{Draped, Hung};
 use crate::frill::Sheet;
 use bevy_math::{Quat, Vec3};
 use bytemuck::{Pod, Zeroable};
@@ -212,6 +213,66 @@ impl SeaMesh {
                 }
             }
             before = first;
+        }
+    }
+
+    /// Hangs a settled blade on the plant. `paint` takes the place across the strap (-1 to 1), and
+    /// across the whole blade and along it (0 to 1); `sway` takes the place along and the point.
+    pub(crate) fn drape(
+        &mut self,
+        cloth: &Draped,
+        hung: &Hung,
+        skin: Skin,
+        afloat: f32,
+        paint: impl Fn(f32, f32, f32) -> (Vec3, f32, f32),
+        sway: impl Fn(f32, Vec3) -> ([f32; 4], [f32; 4]),
+    ) {
+        let [nx, ny] = cloth.grid;
+        let turn = hung.turn();
+        let [across, along, straps] = hung.skip;
+        let pick = |n: usize, by: usize| -> Vec<usize> {
+            let parts = ((n - 1) / by).max(1);
+            (0..=parts).map(|k| k * (n - 1) / parts).collect()
+        };
+        let (cols, rows) = (pick(nx, across), pick(ny, along));
+        for k in (0..cloth.straps).step_by(straps) {
+            let first = self.vertices.len() as u32;
+            for &j in &rows {
+                let mid = cloth.points[cloth.index(k, nx / 2, j)];
+                let t = j as f32 / (ny - 1) as f32;
+                for &i in &cols {
+                    let q = cloth.index(k, i, j);
+                    let u = i as f32 / (nx - 1) as f32 * 2.0 - 1.0;
+                    let p = mid + (cloth.points[q] - mid) * hung.wider;
+                    let p = hung.at + turn * (p * hung.scale);
+                    let (color, thin, age) = paint(
+                        u,
+                        (k as f32 + u * 0.5 + 0.5) / cloth.straps as f32 * 2.0 - 1.0,
+                        t,
+                    );
+                    let (sway, hold) = sway(t, p);
+                    self.put(SeaVertex {
+                        position: p.to_array(),
+                        normal: (turn * cloth.normals[q]).to_array(),
+                        color: color.extend(thin).to_array(),
+                        look: [
+                            cloth.flat[q].y * hung.scale,
+                            cloth.flat[q].x * hung.scale,
+                            f32::from(skin as u8) + age.clamp(0.0, 0.95),
+                            afloat,
+                        ],
+                        sway,
+                        hold,
+                    });
+                }
+            }
+            let w = cols.len() as u32;
+            for r in 1..rows.len() as u32 {
+                for c in 1..w {
+                    let here = first + r * w + c;
+                    self.quad(here - w - 1, here - w, here, here - 1);
+                }
+            }
         }
     }
 }

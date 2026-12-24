@@ -2,6 +2,7 @@
 //! What grows under giant kelp on cold rock: two brown kelps that stand on stalks of their own,
 //! and in their shade the red algae, from broad sheets to stony pink twigs.
 use crate::SeaLod;
+use crate::drape::{Drape, Draped, Hung, settle_all};
 use crate::frill::{Frill, Sheet};
 use crate::mesh::{Part, Path, Place, SeaMesh, SeaVertex, Skin};
 use crate::rng::{Rng, wander};
@@ -9,8 +10,8 @@ use bevy_math::{Quat, Vec3};
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
-const BROWN: Vec3 = Vec3::new(0.088, 0.037, 0.009);
-const AMBER: Vec3 = Vec3::new(0.172, 0.077, 0.013);
+const BROWN: Vec3 = Vec3::new(0.060, 0.030, 0.0065);
+const AMBER: Vec3 = Vec3::new(0.150, 0.082, 0.010);
 const BARK: Vec3 = Vec3::new(0.062, 0.034, 0.018);
 
 /// A stiff stalk, and how the plant on it bends.
@@ -26,7 +27,7 @@ impl Stalk {
         let a = rng.range(0.0, TAU);
         let out = Vec3::new(a.cos(), 0.0, a.sin());
         // it leans out of the shade and then straightens up
-        let tilt = rng.range(0.10, 0.38);
+        let tilt = rng.range(0.08, 0.30);
         let (wave, bend) = (rng.next_u64() as u32, rng.range(0.8, 1.5));
         let path = Path::walk(
             Vec3::Y * -0.01,
@@ -36,7 +37,7 @@ impl Stalk {
             14,
             |t| {
                 Vec3::new(
-                    tilt * bend + 0.45 * wander(t * 2.5, wave),
+                    -tilt * bend + 0.45 * wander(t * 2.5, wave),
                     0.55 * wander(t * 2.5 + 7.0, wave),
                     0.0,
                 ) / long
@@ -117,227 +118,160 @@ impl Stalk {
     }
 }
 
-/// One strap of a brown kelp: where it hangs, which way it goes, how far it bends.
-struct Strap {
-    t: f32,
-    root: Vec3,
-    along: Vec3,
-    long: f32,
-    /// How wide against the sheet it is cut from.
-    wide: f32,
-    droop: f32,
-    color: Vec3,
-    age: f32,
-}
-
-fn strap(
-    mesh: &mut SeaMesh,
-    stalk: &Stalk,
-    rng: &mut Rng,
-    s: &Strap,
-    sheet: &Sheet,
-    cut: [usize; 2],
-) {
-    let at = stalk.path.at(s.t).point;
-    let along = s.along.normalize_or(Vec3::Y);
-    let azimuth = along.z.atan2(along.x);
-    let side = Vec3::Y.cross(along).normalize_or(Vec3::X);
-    let (veer, twist) = (rng.gauss() * 0.5, rng.gauss() * 0.9);
+/// How a blade that hangs from the top of a stalk is painted: near black brown where it is thick,
+/// amber where it thins out to the rims, worn and pale at the ends.
+fn leather(rng: &mut Rng, fresh: Vec3) -> impl Fn(f32, f32, f32) -> (Vec3, f32, f32) {
+    let worn = rng.range(0.0, 0.25);
+    let old = rng.range(0.1, 0.6);
     let wave = rng.next_u64() as u32;
-    let path = Path::walk(s.root, along, side, s.long, 18, |t| {
-        // it arches over by its own weight; near the tip it hangs and the water lifts it a little
-        Vec3::new(
-            s.droop * (1.5 - 1.7 * t) + 1.1 * wander(t * 3.0, wave),
-            veer,
-            twist,
-        ) / s.long
-    });
-    let part = Part {
-        skin: Skin::Leather,
-        age: 0.0,
-        color: s.color,
-        thin: 0.6,
-        phase: azimuth,
-        afloat: 0.0,
-    };
-    let base = stalk.sway(s.t);
-    let worn = rng.range(0.0, 0.35);
-    mesh.blade(
-        &path,
-        sheet,
-        s.wide,
-        cut,
-        &part,
-        |u, t| {
-            // thick at the base, thin and paler to the rim, frayed at the end
-            let pale = ((t - 1.0 + worn) * 3.0).clamp(0.0, 1.0);
-            let c = s.color * (0.62 + 0.45 * t + 0.14 * u.abs());
-            (
-                c.lerp(Vec3::new(0.21, 0.15, 0.06), pale * 0.7),
-                0.35 + 0.4 * t,
-                s.age * t,
-            )
-        },
-        |t, p| {
-            (
-                [base[0], base[1], azimuth, 0.045 * s.long * t * t],
-                at.extend(p.distance(at)).to_array(),
-            )
-        },
-    );
+    move |u, all, t| {
+        let rim = u.abs().powi(3);
+        // new blade grows at the base, so the end is the oldest part
+        let pale =
+            ((t - 1.0 + worn) * 3.0 + 0.4 * wander(all * 7.0 + t * 5.0, wave)).clamp(0.0, 1.0);
+        let shade = 0.85 + 0.25 * wander(all * 6.0, wave ^ 3) * t.min(0.3) / 0.3;
+        let c = fresh.lerp(AMBER, 0.55 * (1.0 - t * 5.0).max(0.0) + 0.45 * rim) * shade;
+        let thin = 0.26 + 0.34 * rim + 0.24 * t;
+        (
+            c.lerp(Vec3::new(0.20, 0.125, 0.045), pale * 0.6),
+            thin,
+            old * t.powf(0.7),
+        )
+    }
 }
 
-/// *Laminaria setchellii*: a round stalk, and one leathery blade that the swell has split into
-/// straps like the fingers of a hand.
+/// *Laminaria setchellii*: a round stalk, and one leathery blade that the swell has torn into
+/// straps. It has no rib: it hangs from the top of its stalk like wet cloth.
 #[must_use]
 pub fn oarweed(seed: u64, lod: SeaLod) -> SeaMesh {
-    static SHEETS: OnceLock<[Sheet; 5]> = OnceLock::new();
-    let sheets = SHEETS.get_or_init(|| {
-        [0, 1, 2, 3, 4].map(|k| {
-            Frill {
-                length: 0.50,
-                half_width: 0.030,
-                outline: |t| {
-                    (0.24 + 2.6 * t).min(1.0).powf(0.8)
-                        * (1.0 - ((t - 0.45) / 0.55).max(0.0).powf(2.6))
-                            .max(0.0)
-                            .powf(0.6)
-                },
-                excess: 0.085,
-                edge: 2.0,
-                crown: 0.0,
-                stiff: 0.9,
-                grid: [9, 45],
-            }
-            .grow(k * 5 + 2)
-        })
+    static BLADES: OnceLock<Vec<Draped>> = OnceLock::new();
+    let blades = BLADES.get_or_init(|| {
+        let mut rng = Rng::new(5);
+        let shapes = (0..8).map(|k| Drape {
+            length: rng.range(0.62, 0.86),
+            half_width: rng.range(0.13, 0.185),
+            // heart shaped where it leaves the stalk
+            outline: |t| 0.05 + 0.95 * (t / 0.30).min(1.0).powf(0.8) * (1.0 - 0.10 * t),
+            straps: [6, 8, 5, 7, 9, 6, 8, 5][k],
+            excess: rng.range(0.05, 0.11),
+            stiff: rng.range(0.5, 0.9),
+            base: Vec3::new(rng.range(0.15, 0.5), 1.0, 0.0),
+            curl: rng.range(0.8, 1.7),
+            weight: rng.range(0.05, 0.19),
+            stream: Vec3::new(rng.range(0.07, 0.13), 0.02, 0.0),
+            eddies: 1.5,
+            floor: -0.42,
+            grid: [5, 57],
+        });
+        settle_all(shapes.collect(), 21)
     });
     let mut rng = Rng::new(seed ^ 0x0A2);
     let mut mesh = SeaMesh::default();
-    let tall = rng.range(0.32, 0.72);
-    let stalk = Stalk::new(&mut rng, tall, 0.55);
+    let tall = rng.range(0.36, 0.78);
+    let mut stalk = Stalk::new(&mut rng, tall, 0.55);
     stalk.draw(&mut mesh, &mut rng.fork(1), [0.0125, 0.0070], lod);
     let top = stalk.path.at(1.0);
-    let straps = rng.range(9.0, 14.0) as u32;
-    let fresh = BROWN.lerp(AMBER, rng.f());
-    let palm = rng.range(0.0, TAU);
-    let across = Quat::from_axis_angle(top.along, palm) * top.side;
-    let through = across.cross(top.along);
-    for k in 0..straps {
-        let mut own = rng.fork(100 + u64::from(k));
-        let u = (k as f32 + 0.5) / straps as f32 * 2.0 - 1.0;
-        // coarse levels keep every second or third finger and widen it
-        let every = lod.pick([1, 1, 2, 4]);
-        if k % every != 0 {
-            continue;
-        }
-        let fan = u * 0.95 + own.range(-0.06, 0.06);
-        let along = top.along * fan.cos()
-            + across * fan.sin()
-            + through * (own.range(-0.34, 0.34) + 0.10 * u * u);
-        let s = Strap {
-            t: 1.0,
-            // the fingers leave a common palm
-            root: top.point - top.along * 0.006 + across * (u * 0.005),
-            along,
-            long: tall.sqrt() * own.range(0.58, 0.86) * (1.0 - 0.22 * u * u),
-            wide: own.range(0.75, 1.3) * lod.pick([1.0, 1.0, 1.55, 2.6]),
-            droop: own.range(0.6, 1.9) * (0.5 + 0.7 * u.abs()),
-            color: fresh * own.range(0.85, 1.15),
-            age: own.range(0.0, 0.4),
-        };
-        let sheet = &sheets[(own.next_u64() % 5) as usize];
-        strap(
-            &mut mesh,
-            &stalk,
-            &mut own,
-            &s,
-            sheet,
-            lod.pick([[6, 26], [2, 9], [1, 5], [1, 3]]),
-        );
-    }
+    let cloth = &blades[(rng.next_u64() % 8) as usize];
+    // the blade trails the way the stalk leans
+    stalk.phase += rng.range(-0.5, 0.5);
+    let hung = Hung {
+        at: top.point - Vec3::Y * 0.006,
+        yaw: -stalk.phase,
+        scale: (tall / 0.55).sqrt() * rng.range(0.85, 1.12),
+        wider: lod.pick([1.0, 1.0, 1.15, 2.3]),
+        skip: lod.pick([[1, 1, 1], [2, 4, 1], [4, 11, 1], [4, 19, 3]]),
+    };
+    let fresh = BROWN * rng.range(0.75, 1.2);
+    let base = stalk.sway(1.0);
+    let paint = leather(&mut rng, fresh);
+    mesh.drape(cloth, &hung, Skin::Leather, 0.0, paint, |t, p| {
+        (
+            [base[0], base[1], stalk.phase, 0.030 * t * t],
+            top.point.extend(p.distance(top.point)).to_array(),
+        )
+    });
     mesh
 }
 
-/// *Pterygophora californica*: a woody trunk, with two rows of straps like the leaves of a palm
-/// and a longer one in the middle. It can live for twenty years.
+/// *Pterygophora californica*: a woody trunk with two rows of straps and a longer one in the
+/// middle, all limp, like a mop held upright. It can live for twenty years.
 #[must_use]
 pub fn walking_kelp(seed: u64, lod: SeaLod) -> SeaMesh {
-    static SHEETS: OnceLock<[Sheet; 5]> = OnceLock::new();
-    let sheets = SHEETS.get_or_init(|| {
-        [0, 1, 2, 3, 4].map(|k| {
-            Frill {
-                length: 0.42,
-                half_width: 0.024,
+    // straps for every way they can start against the stream
+    const WAYS: usize = 10;
+    const EACH: usize = 3;
+    static STRAPS: OnceLock<Vec<Draped>> = OnceLock::new();
+    let straps = STRAPS.get_or_init(|| {
+        let mut rng = Rng::new(9);
+        let shapes = (0..WAYS * EACH).map(|k| {
+            let a = (k / EACH) as f32 / WAYS as f32 * TAU;
+            Drape {
+                length: rng.range(0.44, 0.62),
+                half_width: rng.range(0.021, 0.031),
                 outline: |t| {
-                    (0.16 + 4.2 * t).min(1.0).powf(0.8)
-                        * (1.0 - ((t - 0.40) / 0.60).max(0.0).powf(2.3))
-                            .max(0.0)
-                            .powf(0.7)
+                    (0.14 + 4.0 * t).min(1.0).powf(0.8)
+                        * (1.0 - ((t - 0.55) / 0.45).max(0.0).powf(2.4) * 0.8)
                 },
-                excess: 0.075,
-                edge: 1.8,
-                crown: 0.0,
-                stiff: 1.0,
-                grid: [9, 45],
+                straps: 1,
+                excess: rng.range(0.10, 0.22),
+                stiff: rng.range(0.4, 0.8),
+                base: Vec3::new(a.cos(), rng.range(0.2, 0.9), a.sin()),
+                curl: 0.0,
+                weight: rng.range(0.07, 0.22),
+                stream: Vec3::new(rng.range(0.05, 0.10), 0.0, 0.0),
+                eddies: 1.5,
+                floor: -0.6,
+                grid: [7, 45],
             }
-            .grow(k * 3 + 40)
-        })
+        });
+        settle_all(shapes.collect(), 90)
     });
     let mut rng = Rng::new(seed ^ 0x97E);
     let mut mesh = SeaMesh::default();
-    let tall = rng.range(0.55, 1.15);
+    let tall = rng.range(0.60, 1.20);
     let stalk = Stalk::new(&mut rng, tall, 0.42);
     stalk.draw(&mut mesh, &mut rng.fork(1), [0.0170, 0.0085], lod);
     let palm = rng.range(0.0, TAU);
-    let fresh = BROWN.lerp(AMBER, rng.f() * 0.8);
+    let fresh = BROWN * rng.range(0.8, 1.25);
     let pairs = rng.range(10.0, 15.0) as u32;
-    let crown = 0.20 / tall;
-    let cut = lod.pick([[6, 24], [2, 8], [1, 5], [1, 3]]);
-    for k in 0..pairs * 2 {
+    let crown = 0.17 / tall;
+    let every = lod.pick([1, 1, 2, 5]);
+    for k in 0..=pairs * 2 {
         let mut own = rng.fork(200 + u64::from(k));
-        let every = lod.pick([1, 1, 2, 5]);
         if k % every != 0 {
             continue;
         }
         let f = (k as f32 / (pairs * 2) as f32).min(1.0);
         let t = 1.0 - crown * (1.0 - f);
-        let at = stalk.path.at(t);
+        let at = stalk.path.at(t).point;
+        // two rows, but the straps twist out of them as they please
         let side = if (k / every).is_multiple_of(2) {
-            1.0
+            0.0
         } else {
-            -1.0
+            TAU * 0.5
         };
-        let across =
-            Quat::from_axis_angle(at.along, palm + own.range(-0.35, 0.35)) * at.side * side;
-        // the low ones stand out, the top ones reach up
-        let along = across + at.along * (0.25 + 1.2 * f + own.range(-0.1, 0.2));
-        let s = Strap {
-            t,
-            root: at.point + across * 0.005,
-            along,
-            long: own.range(0.32, 0.48) * (1.0 - 0.25 * (f - 0.4).abs()),
-            wide: own.range(0.85, 1.35) * lod.pick([1.0, 1.0, 1.6, 3.4]),
-            droop: own.range(0.9, 2.2),
-            color: fresh * own.range(0.82, 1.15),
-            age: own.range(0.0, 0.5) * (1.0 - f),
+        let a = palm + side + own.gauss() * 0.42;
+        let way = ((a - stalk.phase) / TAU * WAYS as f32)
+            .round()
+            .rem_euclid(WAYS as f32) as usize
+            % WAYS;
+        let cloth = &straps[way * EACH + (own.next_u64() % EACH as u64) as usize];
+        let hung = Hung {
+            at,
+            yaw: -(stalk.phase + own.range(-0.2, 0.2)),
+            scale: own.range(0.75, 1.10) * if k == pairs * 2 { 1.3 } else { 1.0 },
+            wider: lod.pick([1.0, 1.0, 1.7, 3.6]),
+            skip: lod.pick([[1, 1, 1], [3, 5, 1], [6, 11, 1], [6, 15, 1]]),
         };
-        let sheet = &sheets[(own.next_u64() % 5) as usize];
-        strap(&mut mesh, &stalk, &mut own, &s, sheet, cut);
+        let base = stalk.sway(t);
+        let paint = leather(&mut own, fresh);
+        mesh.drape(cloth, &hung, Skin::Leather, 0.0, paint, |t, p| {
+            (
+                [base[0], base[1], stalk.phase, 0.026 * t * t],
+                at.extend(p.distance(at)).to_array(),
+            )
+        });
     }
-    let mut own = rng.fork(300);
-    let top = stalk.path.at(1.0);
-    let s = Strap {
-        t: 1.0,
-        root: top.point,
-        along: top.along + top.side * own.range(-0.3, 0.3),
-        long: own.range(0.45, 0.65),
-        wide: 1.35 * lod.pick([1.0, 1.0, 1.3, 2.2]),
-        droop: own.range(1.6, 2.4),
-        color: fresh * 1.1,
-        age: 0.1,
-    };
-    strap(&mut mesh, &stalk, &mut own, &s, &sheets[0], cut);
     mesh
 }
 
@@ -387,7 +321,7 @@ pub fn red_sheet(seed: u64, lod: SeaLod) -> SeaMesh {
             18,
             |t| Vec3::new(droop * (0.3 + 1.2 * t), veer, veer * 2.0) / long,
         );
-        let wine = Vec3::new(0.095, 0.007, 0.013).lerp(Vec3::new(0.120, 0.022, 0.014), own.f())
+        let wine = Vec3::new(0.075, 0.008, 0.011).lerp(Vec3::new(0.092, 0.022, 0.012), own.f())
             * own.range(0.75, 1.15);
         let part = Part {
             skin: Skin::Nubbed,
@@ -517,7 +451,7 @@ pub fn sea_comb(seed: u64, lod: SeaLod) -> SeaMesh {
     let mut mesh = SeaMesh::default();
     let tall = rng.range(0.09, 0.15);
     let dark = Vec3::new(0.120, 0.008, 0.016);
-    let bright = Vec3::new(0.300, 0.022, 0.035).lerp(Vec3::new(0.260, 0.022, 0.065), rng.f());
+    let bright = Vec3::new(0.165, 0.016, 0.022).lerp(Vec3::new(0.140, 0.015, 0.038), rng.f());
     let axes = 9;
     let wider = lod.pick([1.0, 1.5, 4.2, 9.0]);
     let depth = lod.pick([3, 2, 1, 1]);

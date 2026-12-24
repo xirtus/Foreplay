@@ -1,5 +1,6 @@
 //! What every sea plant must keep to.
 use bevy_math::Vec3;
+use foreplay_seaflora::drape::Drape;
 use foreplay_seaflora::kelp::{self, KelpSpec};
 use foreplay_seaflora::{SKIN_WGSL, SWAY_WGSL, SeaLod, SeaPlant, bed, grow, sway};
 
@@ -111,7 +112,7 @@ fn giant_kelp_keeps_to_its_budget_and_its_depth() {
     for seed in 0..6 {
         let n = [SeaLod::Near, SeaLod::Middle, SeaLod::Far]
             .map(|l| grow(SeaPlant::GiantKelp, seed, l).triangles());
-        assert!(n[0] <= 45_000 && n[1] <= 6_000 && n[2] <= 850, "{n:?}");
+        assert!(n[0] <= 50_000 && n[1] <= 9_000 && n[2] <= 850, "{n:?}");
     }
     for depth_m in [5.0, 9.0, 18.0] {
         let spec = KelpSpec {
@@ -196,6 +197,39 @@ fn straps_stay_on_their_stalks() {
             }
         }
     }
+}
+
+#[test]
+fn a_draped_blade_keeps_its_size_and_hangs_limp() {
+    let shape = Drape {
+        length: 0.7,
+        half_width: 0.15,
+        outline: |t| 0.05 + 0.95 * (t / 0.3).min(1.0),
+        straps: 6,
+        excess: 0.0,
+        stiff: 0.6,
+        base: Vec3::Y,
+        curl: 1.2,
+        weight: 0.3,
+        stream: Vec3::new(0.05, 0.0, 0.0),
+        eddies: 0.5,
+        floor: -0.4,
+        grid: [5, 57],
+    };
+    let cloth = shape.settle(3);
+    assert_eq!(cloth.points, shape.settle(3).points);
+    let (mut flat, mut now) = (0.0, 0.0);
+    for k in 0..cloth.straps {
+        for j in 1..57 {
+            let [a, b] = [j - 1, j].map(|j| cloth.index(k, 2, j));
+            flat += cloth.flat[a].distance(cloth.flat[b]);
+            now += cloth.points[a].distance(cloth.points[b]);
+        }
+        let end = cloth.points[cloth.index(k, 2, 56)];
+        assert!(end.y < 0.1, "strap {k} stands up: {end}");
+    }
+    assert!((now / flat - 1.0_f32).abs() < 0.06, "{flat} became {now}");
+    assert!(cloth.points.iter().all(|p| p.is_finite() && p.y > -0.401));
 }
 
 #[test]

@@ -22,7 +22,9 @@ runs, for hands and hiding fish. `Hero` kelp is for one plant right at the camer
    plants on a wall), call `sea_sway(position, normal, look, sway, hold, water)`.
 3. Fragment shader: paste `SKIN_WGSL`, turn the normal towards the eye, call
    `sea_skin(look, color, normal, world_position)`. It returns colour, how much light passes, normal
-   and gloss. Draw both sides; light, fog and caustics are the game's.
+   and gloss. Hand that to `sea_light` (same file) with the sun, its shadow and the light of the water:
+   it is what makes the plants soft and wet instead of leafy. Draw both sides; shadow, fog and
+   caustics are the game's.
 
 `SeaWater.velocity` is every push added up: surge, current, a diver's kick, a fish. `acceleration`
 makes loose ends lag and may be zero. `lift` is how far the surface is raised; only floating plants
@@ -32,16 +34,16 @@ Triangles per plant (seed 1):
 
 | | Hero | Near | Middle | Far |
 |---|---|---|---|---|
-| turtle grass tuft | 1188 | 540 | 120 | 24 |
-| manatee grass tuft | 1320 | 600 | 120 | 24 |
+| turtle grass tuft | 1364 | 620 | 120 | 24 |
+| manatee grass tuft | 1276 | 580 | 120 | 24 |
 | sargassum sprig, 0.4 m | 53226 | 4103 | 1053 | 327 |
 | halimeda bush | 7476 | 3738 | 468 | 84 |
 | turf patch, 10 cm | 5600 | 1080 | 200 | 20 |
 | sea lettuce | 10720 | 2160 | 252 | 30 |
 | peacock's tail | 12320 | 1568 | 336 | 80 |
-| giant kelp, 12 m deep | 496426 | 37840 | 4247 | 683 |
-| oarweed, knee high | 6202 | 822 | 63 | 23 |
-| walking kelp, waist high | 9370 | 1146 | 117 | 33 |
+| giant kelp, 12 m deep | 552974 | 37094 | 8056 | 764 |
+| oarweed, knee high | 5688 | 796 | 68 | 16 |
+| walking kelp, waist high | 14536 | 1188 | 106 | 28 |
 | red sheet (Turkish towel) | 17909 | 798 | 147 | 36 |
 | sea comb | 30762 | 5058 | 189 | 30 |
 | coral weed | 22272 | 2784 | 254 | 16 |
@@ -60,6 +62,18 @@ usual Houdini way is the same idea: Vellum cloth whose rest length grows at the 
 position based solver does it when the plant is grown: threads that keep their length, a weak
 resistance to folding, a rim that lengthens step by step. A few sheets per species are solved once
 and laid along each blade's own curve, so a thousand blades cost no more solving.
+
+**Kelp hangs like cloth** (`drape.rs`). Kelp has no stiff rib, so a blade drawn along a curve looks
+like a fern. Here a flat blade is torn into straps, its thick base is held in an arc, and a cloth
+solver lets the rest settle in slow water with eddies, a little weight and rims that have grown too
+long. That is what Vellum does in Houdini. The settled shapes are kept for every way a strap can
+start against the stream, so all straps of a plant trail the same way.
+Settling takes about 1 to 1.5 s per kelp the first time it is asked for (four slow cores, release
+build), and nothing after that: grow one of each on a loading screen.
+
+**The flesh is soft** (`sea_light`). Light wraps past the edge of the shade and comes out more
+coloured, light from behind keeps only the blade's own colour, thicker flesh lets less through, and
+a film of slime puts a tight glint on top.
 
 **Motion is a formula, not a simulation** (`sway.wgsl`). Film practice (Pixar's SeaWind for Luca,
 Weta's plant clips) keeps ambient motion procedural and simulates only what a hero touches. Drag

@@ -78,8 +78,8 @@ pub fn halimeda(seed: u64, lod: SeaLod) -> SeaMesh {
         if d.rank > keep {
             continue;
         }
-        let fresh = Vec3::new(0.038, 0.085, 0.018).lerp(
-            Vec3::new(0.095, 0.165, 0.022),
+        let fresh = Vec3::new(0.040, 0.062, 0.020).lerp(
+            Vec3::new(0.090, 0.118, 0.030),
             (d.order as f32 / tall).min(1.0),
         );
         let bleached = Vec3::new(0.42, 0.44, 0.33);
@@ -187,7 +187,7 @@ pub fn turf(seed: u64, lod: SeaLod) -> SeaMesh {
             Vec3::Y.cross(out),
             long,
             5,
-            |_| Vec3::new(-60.0, curl * 2.0, 0.0),
+            |t| Vec3::new(-150.0 * t, curl * 5.0, curl * 3.0),
         );
         let red = own.f();
         let color = if red < 0.45 {
@@ -197,7 +197,7 @@ pub fn turf(seed: u64, lod: SeaLod) -> SeaMesh {
         } else {
             Vec3::new(0.055, 0.095, 0.022)
         };
-        let half = own.range(0.0004, 0.0008) * wider;
+        let half = own.range(0.0003, 0.0006) * wider;
         let mut before = [0; 2];
         for i in 0..=rows {
             let t = i as f32 / rows as f32;
@@ -271,7 +271,7 @@ pub fn sea_lettuce(seed: u64, lod: SeaLod) -> SeaMesh {
             20,
             |t| Vec3::new(-droop * (0.4 + t), veer, veer * 1.5),
         );
-        let green = Vec3::new(0.055, 0.145, 0.012).lerp(Vec3::new(0.120, 0.210, 0.018), own.f())
+        let green = Vec3::new(0.045, 0.092, 0.010).lerp(Vec3::new(0.090, 0.135, 0.014), own.f())
             * own.range(0.8, 1.1);
         let part = Part {
             skin: Skin::Film,
