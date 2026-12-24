@@ -69,7 +69,7 @@ pub struct Fillet<'a> {
     pub wall: &'a (dyn Fn(f32, f32, f32) -> Vec3 + Sync),
     /// Its height there.
     pub high: &'a (dyn Fn(f32) -> f32 + Sync),
-    pub swim: fn(Vec3) -> Vec3,
+    pub swim: &'a (dyn Fn(Vec3) -> Vec3 + Sync),
     /// Its front edge, and where it ends.
     pub from: &'a (dyn Fn(f32) -> f32 + Sync),
     pub to: f32,
@@ -91,7 +91,7 @@ fn blocks(c: &mut Clay, side: f32) {
         &Fillet {
             wall: &wall,
             high: &|x| section(x).0 - section(x).1,
-            swim,
+            swim: &swim,
             // Its front edge lies behind the gills.
             from: &|s| 262.0 - 122.0 * smooth(-0.05, 0.62, s) - 60.0 * smooth(-0.35, -0.9, s),
             to: 985.0,

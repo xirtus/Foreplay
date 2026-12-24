@@ -73,7 +73,7 @@ pub fn build(tris: &mut Vec<Tri>, deep: bool) {
                 &Fillet {
                     wall: &wall,
                     high: &|x| section(x).0 - section(x).1,
-                    swim: |p| swim(lay(p)),
+                    swim: &|p| swim(lay(p)),
                     from: &|s| {
                         390.0 - 105.0 * smooth(0.0, 0.75, s) - 30.0 * smooth(-0.55, -0.95, s)
                     },

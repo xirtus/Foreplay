@@ -1,0 +1,421 @@
+//! The skin of a bony fish: scales laid like tiles in rows that follow the
+//! line of the side, pigment, and the silver under it.
+
+use super::Plan;
+use crate::coat::smooth;
+use crate::garibaldi::{along, beside, hash, noise, trail};
+use bevy_math::{Vec2, Vec3, vec2};
+use std::f32::consts::{PI, TAU};
+
+/// A place on the skin, as a rule of colour sees it.
+#[derive(Clone, Copy, Debug)]
+pub struct Spot {
+    /// Seen from the side.
+    pub p: Vec2,
+    /// From the belly 0 to the back 1.
+    pub up: f32,
+    /// How far round the body from the line of the side; above it is more
+    /// than nought.
+    pub arc: f32,
+    /// How far behind the edge of the gill cover; the head is below nought.
+    pub cover: f32,
+    /// How far from the middle of the eye.
+    pub eye: f32,
+    /// On its own scale: from the middle 0 to the free edge 1, and where
+    /// from there, back and up.
+    pub edge: f32,
+    pub on: Vec2,
+    /// Numbers of the scale: along the body, and round it from the line of
+    /// the side.
+    pub row: Vec2,
+    /// A number between 0 and 1 of its own.
+    pub own: f32,
+}
+
+/// What a rule of colour says of it.
+#[derive(Clone, Copy, Debug)]
+pub struct Coat {
+    pub colour: Vec3,
+    /// How much of it is silver, crystals that mirror all colours and take
+    /// theirs from the dye over them.
+    pub silver: f32,
+    /// How far that turns towards blue where it is seen aslant.
+    pub play: f32,
+    pub rough: f32,
+    /// More or less than flat, in lengths of the fish.
+    pub lift: f32,
+}
+
+impl Coat {
+    #[must_use]
+    pub fn dull(colour: Vec3) -> Self {
+        Self {
+            colour,
+            silver: 0.0,
+            play: 0.0,
+            rough: 0.40,
+            lift: 0.0,
+        }
+    }
+
+    #[must_use]
+    pub fn over(self, top: Self, t: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Self {
+            colour: self.colour.lerp(top.colour, t),
+            silver: mix(self.silver, top.silver),
+            play: mix(self.play, top.play),
+            rough: mix(self.rough, top.rough),
+            lift: mix(self.lift, top.lift),
+        }
+    }
+}
+
+/// Clouds of several sizes, about -1 to 1.
+#[must_use]
+pub fn soft_noise(p: Vec2) -> f32 {
+    0.55 * noise(p) + 0.29 * noise(p * 2.13 + 7.3) + 0.16 * noise(p * 4.37 + 19.1)
+}
+
+/// Scattered spots: how far off the nearest is, and a number of its own. One
+/// lies in each cell of a net of ones.
+#[must_use]
+pub fn flecks(p: Vec2, loose: f32) -> (f32, f32) {
+    let i = p.floor();
+    let mut best = (f32::MAX, 0.0);
+    for k in 0..9 {
+        let c = i + vec2((k % 3) as f32 - 1.0, (k / 3) as f32 - 1.0);
+        let at = c + 0.5 + loose * vec2(hash(c + 3.7) - 0.5, hash(c + 41.3) - 0.5);
+        let d = p.distance(at);
+        if d < best.0 {
+            best = (d, hash(c + 77.0));
+        }
+    }
+    best
+}
+
+const COLUMNS: usize = 600;
+const ROWS: usize = 256;
+
+/// The skin of one kind, ready to be looked at.
+#[derive(Debug)]
+pub struct Hide {
+    pub plan: &'static Plan,
+    /// How far round it from the belly, by column and height.
+    round: Vec<f32>,
+    /// By column: how far round the line of the side lies, how high a scale
+    /// is, and how many there are before it.
+    rows: Vec<[f32; 3]>,
+    cover: Vec<[f32; 2]>,
+    ridge: Vec<[f32; 2]>,
+}
+
+/// One point of the finished skin.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Texel {
+    pub colour: Vec3,
+    pub silver: f32,
+    pub play: f32,
+    pub rough: f32,
+    /// How it slopes, back and up.
+    pub slope: Vec2,
+}
+
+const END: f32 = 1.03;
+
+pub(super) fn rounded(line: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    (0..=48)
+        .map(|i| trail(line, i as f32 / 48.0).to_array())
+        .collect()
+}
+
+impl Hide {
+    #[must_use]
+    pub fn new(plan: &'static Plan) -> Self {
+        let mut round = Vec::with_capacity((COLUMNS + 1) * (ROWS + 1));
+        let mut rows = Vec::with_capacity(COLUMNS + 1);
+        let most = (0..=50)
+            .map(|i| {
+                let x = i as f32 / 50.0;
+                along(plan.back, x) - along(plan.belly, x)
+            })
+            .fold(0.0, f32::max);
+        let mut count = 0.0;
+        for i in 0..=COLUMNS {
+            let x = END * i as f32 / COLUMNS as f32;
+            let mut sum = 0.0;
+            let mut last = plan.flat(x, 0.0);
+            let start = round.len();
+            for j in 0..=ROWS {
+                let p = plan.flat(x, j as f32 / ROWS as f32);
+                sum += p.distance(last);
+                last = p;
+                round.push(sum);
+            }
+            let (top, low) = (along(plan.back, x), along(plan.belly, x));
+            let up = plan.height_at(x, along(plan.side, x.max(plan.side[0][0]))) * ROWS as f32;
+            let k = (up as usize).min(ROWS - 1);
+            let mid = round[start + k]
+                + (round[start + k + 1] - round[start + k]) * (up - k as f32).clamp(0.0, 1.0);
+            // They grow smaller towards the tail, but not as fast as it.
+            let high = plan.scales.high * ((top - low) / most).clamp(0.05, 1.0).powf(0.62);
+            rows.push([mid, high, count]);
+            count += END / COLUMNS as f32 / (high * plan.scales.long);
+        }
+        Self {
+            plan,
+            round,
+            rows,
+            cover: rounded(plan.cover),
+            ridge: rounded(plan.ridge),
+        }
+    }
+
+    /// Where a place lies among the scales, and how large they are there.
+    fn lattice(&self, x: f32, a: f32) -> (Vec2, f32, f32) {
+        let fx = (x / END).clamp(0.0, 1.0) * COLUMNS as f32;
+        let i = (fx as usize).min(COLUMNS - 1);
+        let t = fx - i as f32;
+        let fy = a.clamp(0.0, 1.0) * ROWS as f32;
+        let j = (fy as usize).min(ROWS - 1);
+        let s = fy - j as f32;
+        let at = |i: usize, j: usize| self.round[i * (ROWS + 1) + j];
+        let col = |i: usize| at(i, j) + (at(i, j + 1) - at(i, j)) * s;
+        let mix = |k: usize| self.rows[i][k] + (self.rows[i + 1][k] - self.rows[i][k]) * t;
+        let arc = col(i) + (col(i + 1) - col(i)) * t - mix(0);
+        (vec2(mix(2), arc / mix(1)), mix(1), arc)
+    }
+
+    /// The spot at `x` and `a` from the belly 0 to the back 1.
+    #[must_use]
+    pub fn spot(&self, x: f32, a: f32) -> (Spot, f32) {
+        let plan = self.plan;
+        let (q, high, arc) = self.lattice(x, a);
+        let y = plan.flat(x, a).x;
+        let p = vec2(x, y);
+        let (edge, on, row) = tile(q);
+        (
+            Spot {
+                p,
+                up: a,
+                arc,
+                cover: self.behind(&self.cover, p),
+                eye: p.distance(plan.eye.at),
+                edge,
+                on,
+                row,
+                own: hash(row * vec2(1.0, 2.0) + 60.0),
+            },
+            high,
+        )
+    }
+
+    /// How far behind a line drawn from above; before it is below nought.
+    fn behind(&self, line: &[[f32; 2]], p: Vec2) -> f32 {
+        -beside(line, p)
+    }
+
+    /// The skin without its slope, and how far it stands up.
+    #[must_use]
+    pub fn look(&self, x: f32, a: f32) -> (Coat, f32) {
+        let plan = self.plan;
+        let (s, high) = self.spot(x, a);
+        let mut coat = (plan.paint)(&s);
+        let p = s.p;
+        let mut lift = coat.lift;
+        let set = &plan.scales;
+        let throat = plan.cover[plan.cover.len() - 1];
+        // None on snout, lips and throat; the head's are small or sunk.
+        let head = smooth(0.004, -0.004, s.cover);
+        let bare = head * (1.0 - set.cheek * smooth(1.9, 2.6, s.eye / plan.eye.open));
+        let belly = smooth(0.0, 0.06, a) * (1.0 - 0.5 * smooth(0.90, 1.0, a));
+        let tail = smooth(1.02, 0.985, x);
+        let there = (1.0 - bare) * belly * tail;
+        // A scale rises to its free edge, where it ends over the next.
+        lift += there * high * set.rise * (s.edge.powi(3) - 0.35 * s.edge);
+        let lean = vec2(hash(s.row + 5.0) - 0.5, hash(s.row + 23.0) - 0.5);
+        lift += there * high * set.jitter * lean.dot(s.on);
+        // Large ones look smooth from where they are seen.
+        let small = (0.010 / high).min(1.0).powi(2);
+        lift += there * high * small * 0.0012 * (s.edge * 40.0).sin();
+        // Fine rays towards the free edge.
+        lift += there
+            * high
+            * small
+            * 0.0016
+            * (s.on.to_angle() * 26.0).sin()
+            * smooth(0.45, 0.9, s.edge)
+            * smooth(-0.1, 0.3, s.on.x);
+        // The feeling line: a tube in every scale it crosses.
+        if x > plan.side[0][0] {
+            let bead = 0.5 + 0.5 * ((s.row.x - s.on.x).fract() * TAU).sin();
+            let wide = (0.13 * high).min(0.0016);
+            let line = (-(s.arc / wide).powi(2)).exp() * (1.0 - head);
+            lift += 0.35 * wide * line * (0.35 + 0.65 * bead);
+            coat.colour *= 1.0 - 0.20 * line;
+            let pore = (-(vec2((s.on.x - 0.45) * high, s.arc) / (0.7 * wide)).length_squared()).exp();
+            lift -= 0.35 * wide * pore * (1.0 - head);
+            coat.colour *= 1.0 - 0.35 * pore * (1.0 - head);
+        }
+        // Pores and faint wrinkles of the head's bare skin.
+        let q = p * (2.6 / plan.eye.open);
+        let cell = q.floor();
+        let pore = (q - cell - 0.5 - 0.4 * vec2(hash(cell) - 0.5, hash(cell + 9.0) - 0.5)).length();
+        let open = f32::from(u8::from(hash(cell + 3.0) < 0.07));
+        lift -= bare * 0.006 * plan.eye.open * smooth(0.20, 0.08, pore) * open;
+        coat.colour *= 1.0 - 0.35 * bare * smooth(0.18, 0.08, pore) * open;
+        lift += bare
+            * plan.eye.open
+            * (0.016 * noise(p * 1.6 / plan.eye.open)
+                + 0.0035 * noise(p * 7.0 / plan.eye.open)
+                + 0.0015 * noise(p * 23.0 / plan.eye.open));
+        // Shade in the slit under the gill cover, and before its ridge.
+        let ends = self.covered(p);
+        let slit = plan.crisp * ends * smooth(-0.0008, 0.0006, s.cover) * (-s.cover.max(0.0) / 0.0045).exp();
+        coat.colour *= 1.0 - 0.80 * slit;
+        coat.silver *= 1.0 - 0.9 * slit;
+        let ridge = self.behind(&self.ridge, p);
+        let on = plan.crisp * self.ridged(p) * (-(ridge / 0.0030).powi(2)).exp();
+        coat.colour *= 1.0 - 0.22 * on;
+        // Skins of the throat fold under the gill cover.
+        let low = smooth(throat[1] + 0.02, throat[1] - 0.01, p.y) * head;
+        lift += low * 0.0006 * (p.y * 900.0 + 3.0 * noise(p * 20.0)).sin();
+        // Nostrils.
+        for &[nx, ny, r] in plan.nostrils {
+            let d = p.distance(vec2(nx, ny)) / r;
+            coat.colour *= 1.0 - 0.88 * smooth(1.05, 0.70, d);
+            coat.silver *= smooth(0.7, 1.1, d);
+        }
+        let socket = smooth(1.12, 1.0, s.eye / plan.eye.open);
+        coat.colour *= 1.0 - 0.6 * socket;
+        // All of the tip of the snout lies close together there.
+        lift *= smooth(0.001, 0.012, x);
+        (coat, lift)
+    }
+
+    /// How free the edge of the gill cover is at this height.
+    pub(super) fn covered(&self, p: Vec2) -> f32 {
+        let (top, low) = (self.cover[0][1], self.cover[48][1]);
+        let long = top - low;
+        smooth(top, top - 0.16 * long, p.y) * smooth(low - 0.03 * long, low + 0.05 * long, p.y)
+    }
+
+    fn ridged(&self, p: Vec2) -> f32 {
+        let (top, low) = (self.ridge[0][1], self.ridge[48][1]);
+        let long = (top - low).max(1e-3);
+        smooth(top, top - 0.35 * long, p.y) * smooth(low - 0.10 * long, low + 0.10 * long, p.y)
+    }
+
+    /// What stands out so far that it shows in the outline: the gill cover,
+    /// its ridge, the strap of the jaw, the socket, nostrils, keel and lips.
+    #[must_use]
+    pub fn relief(&self, x: f32, y: f32) -> f32 {
+        let plan = self.plan;
+        let p = vec2(x, y);
+        let mut lift = 0.0;
+        let deep = (self.cover[24][0]).max(0.1);
+        let ends = self.covered(p);
+        let d = self.behind(&self.cover, p);
+        let on = smooth(0.0006, -0.0006, d);
+        lift += ends
+            * plan.crisp
+            * deep
+            * (on * 0.017 * (-d.abs() / (0.16 * deep)).exp()
+                - (1.0 - on) * 0.013 * (-d.abs() / (0.022 * deep)).exp());
+        // A soft hem.
+        lift -= plan.crisp * ends * on * deep * 0.0028 * smooth(0.040 * deep, 0.018 * deep, d.abs());
+        let d = self.behind(&self.ridge, p);
+        let on = smooth(0.0012, -0.0012, d);
+        lift += self.ridged(p)
+            * plan.crisp
+            * deep
+            * (on * 0.0050 * (-d.abs() / (0.08 * deep)).exp()
+                - (1.0 - on) * 0.0045 * (-d.abs() / (0.022 * deep)).exp());
+        let m = &plan.mouth;
+        if m.strap.len() > 1 {
+            let (a, b) = (m.strap[0][0], m.strap[m.strap.len() - 1][0]);
+            let d = beside(m.strap, p).abs();
+            let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+            let wide = m.strap_wide * (0.45 + 0.55 * t);
+            let on = smooth(wide * 1.12, wide * 0.80, d) * smooth(-0.1, 0.1, t);
+            // Flush with the cheek where the skin is smooth.
+            let proud = plan.crisp.powi(3);
+            lift += 0.52 * proud * wide * on
+                - (0.08 + 0.18 * proud) * wide * (-((d - 1.25 * wide) / (0.22 * wide)).powi(2)).exp();
+        }
+        let e = p.distance(plan.eye.at) / plan.eye.open;
+        lift += plan.eye.open
+            * ((0.045 + 0.03 * noise(p * 1.1 / plan.eye.open)) * (-((e - 1.17) / 0.15).powi(2)).exp() - 0.80 * smooth(1.03, 0.86, e));
+        for &[nx, ny, r] in plan.nostrils {
+            let d = p.distance(vec2(nx, ny)) / r;
+            lift += r * (0.30 * (-((d - 1.3) / 0.30).powi(2)).exp() - 1.6 * smooth(1.0, 0.55, d));
+        }
+        let [kx, long, out] = plan.keel;
+        if out > 0.0 {
+            let (top, low) = (along(plan.back, x), along(plan.belly, x));
+            let s = (y - 0.5 * (top + low)) / (top - low).max(1e-3);
+            lift += out * (-((x - kx) / long).powi(2)).exp() * (-(s / 0.13).powi(2)).exp();
+        }
+        lift
+    }
+
+    /// One point of the finished skin; `fine` is how far apart its slopes are
+    /// taken.
+    #[must_use]
+    pub fn texel(&self, x: f32, a: f32, fine: f32) -> Texel {
+        let (c, l) = self.look(x, a);
+        let round = (self.plan.flat(x, (a + 0.002).min(1.0)))
+            .distance(self.plan.flat(x, (a - 0.002).max(0.0)))
+            / 0.004;
+        let da = fine / round.max(1e-3);
+        let back = self.look(x + fine, a).1;
+        let up = self.look(x, a + da).1;
+        Texel {
+            colour: c.colour.max(Vec3::ZERO),
+            silver: c.silver.clamp(0.0, 1.0),
+            play: c.play,
+            rough: c.rough.clamp(0.08, 0.9),
+            slope: vec2(back - l, up - l) / fine,
+        }
+    }
+}
+
+/// Which scale covers a place of the net: how far towards its free edge, where
+/// from its middle, and its numbers. Those in front lie over those behind.
+fn tile(q: Vec2) -> (f32, Vec2, Vec2) {
+    let i = q.x.floor();
+    for k in -1..3 {
+        let col = i - 1.0 + k as f32;
+        let shift = 0.5 * col.rem_euclid(2.0);
+        let row = (q.y - shift).round() + shift;
+        // No two are quite alike.
+        let own = 0.05 * (hash(vec2(col, row * 2.0) + 11.0) - 0.5);
+        let on = vec2(q.x - col, q.y - row);
+        let d = vec2(on.x * (0.66 + own), on.y).length();
+        if d < 0.80 && on.x > -0.35 {
+            return (d / 0.80, on, vec2(col, row));
+        }
+    }
+    (0.5, Vec2::ZERO, q.floor())
+}
+
+impl Plan {
+    /// Height and half width at `a` from the belly 0 to the back 1, before
+    /// anything stands out.
+    pub(super) fn flat(&self, x: f32, a: f32) -> Vec2 {
+        let (top, low) = (along(self.back, x), along(self.belly, x));
+        let f = (a - 0.5) * PI;
+        vec2(
+            0.5 * (top + low) + 0.5 * (top - low) * f.sin(),
+            along(self.wide, x).max(0.0) * f.cos().max(0.0).powf(self.full),
+        )
+    }
+
+    /// The `a` of a height.
+    #[must_use]
+    pub fn height_at(&self, x: f32, y: f32) -> f32 {
+        let (top, low) = (along(self.back, x), along(self.belly, x));
+        let s = ((y - 0.5 * (top + low)) / (0.5 * (top - low)).max(1e-5)).clamp(-1.0, 1.0);
+        s.asin() / PI + 0.5
+    }
+}

@@ -36,6 +36,10 @@ pub struct Cells {
     pub outer: Vec3,
     /// The very edge of the pupil.
     pub rim: Vec3,
+    /// Bare plates of crystal, where the dark cells over them part: their
+    /// colour, and how much of the iris they take.
+    pub foil: Vec3,
+    pub bare: f32,
 }
 
 /// Recipe for one iris.
@@ -171,7 +175,14 @@ impl IrisMaps {
                 p.eumelanin += ring * (0.6 + p.eumelanin * 0.5);
                 if let Some(c) = r.cells {
                     // More of a pigment is deeper, not only darker.
-                    let hue = c.outer.lerp(c.inner, inner_t);
+                    let mut hue = c.outer.lerp(c.inner, inner_t);
+                    if c.bare > 0.0 {
+                        // In torn patches, most of them above and below.
+                        let torn = fbm(a * 11.0, rho * 2.2, 3.0, 11, 5, seed ^ 0xf011);
+                        let high = 0.30 * (th.sin().abs() - 0.5);
+                        let part = torn + high + 1.1 * (c.bare - 0.5);
+                        hue = hue.lerp(c.foil, smoothstep(-0.05, 0.40, part) * (1.0 - 0.6 * inner_t));
+                    }
                     cells[idx(i, j)] = hue.powf(0.55 + 0.45 * dose) * (-1.3 * ring).exp();
                 }
                 pigment[idx(i, j)] = p;

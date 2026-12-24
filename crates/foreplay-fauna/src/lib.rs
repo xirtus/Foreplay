@@ -30,6 +30,7 @@ mod bear;
 mod bird;
 mod bird_inside;
 mod birds;
+pub mod bony;
 pub mod butterfly;
 mod camel;
 mod coat;

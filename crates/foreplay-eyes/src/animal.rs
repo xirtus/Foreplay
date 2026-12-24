@@ -16,7 +16,7 @@
 
 use bevy_math::Vec3;
 
-use crate::pigment::Pigment;
+use crate::pigment::{Pigment, stroma_albedo};
 use crate::{Cells, EyeAnatomy, EyeRecipe, EyeSurface, IrisRecipe, ScleraRecipe};
 
 /// Whose eye it is.
@@ -76,6 +76,12 @@ pub enum AnimalEye {
     BlueWhale,
     /// Dark brown; a flap over the pupil.
     SpermWhale,
+    /// Rainbow trout.
+    Trout,
+    /// Bluebarred parrotfish.
+    Parrotfish,
+    /// Yellowfin tuna.
+    Tuna,
 }
 
 impl AnimalEye {
@@ -110,6 +116,19 @@ impl AnimalEye {
             Self::Dolphin => 15.0,
             Self::BlueWhale => 74.0,
             Self::SpermWhale => 32.0,
+            Self::Trout => 6.5,
+            Self::Parrotfish => 7.5,
+            Self::Tuna => 21.0,
+        }
+    }
+
+    /// Colours of the iris round the pupil and out at its root, for a body
+    /// that is seen from too far off for a whole eye.
+    #[must_use]
+    pub fn rings(self) -> (Vec3, Vec3) {
+        match self.look().hue {
+            Hue::Melanin(a, b) => (stroma_albedo(a, 0.5), stroma_albedo(b, 0.5)),
+            Hue::Cells(c) => (c.inner, c.outer),
         }
     }
 
@@ -123,6 +142,7 @@ impl AnimalEye {
             }
             Self::Horse | Self::Camel => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
             Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
+            Self::Trout | Self::Parrotfish | Self::Tuna => (0.22, Vec3::ONE, 0.20),
             Self::LeopardShark | Self::WhiteShark | Self::BatRay => (0.35, Vec3::ONE, 0.03),
             _ => (0.30, Vec3::ONE, 0.0),
         };
@@ -144,7 +164,7 @@ impl AnimalEye {
             veil: 0.0,
             fringe: 0.0,
             zone: 0.22,
-            hue: Hue::Cells(Cells { inner: inner.into(), outer: outer.into(), rim: rim.into() }),
+            hue: Hue::Cells(Cells { inner: inner.into(), outer: outer.into(), rim: rim.into(), foil: Vec3::ONE, bare: 0.0 }),
             // The brown behind the lids.
             white: Vec3::new(0.20, 0.12, 0.08),
         };
@@ -213,6 +233,31 @@ impl AnimalEye {
                 white: Vec3::new(0.22, 0.20, 0.12),
                 ..look(0.88, 0.50, round, [0.66, 0.44, 0.17], [0.36, 0.20, 0.060], [0.85, 0.70, 0.36])
             },
+            // Dark, flecked with gold, a thin bright ring round the pupil.
+            Self::Trout => Look {
+                dome: 1.35,
+                drop: [0.0, 0.24],
+                zone: -0.02,
+                white: Vec3::new(0.07, 0.06, 0.03),
+                ..look(0.90, 0.47, round, [0.58, 0.40, 0.13], [0.030, 0.032, 0.022], [0.70, 0.50, 0.17])
+                    .foil([0.42, 0.33, 0.12], 0.42)
+            },
+            Self::Parrotfish => Look {
+                dome: 1.35,
+                drop: [0.0, 0.10],
+                zone: 0.04,
+                white: Vec3::new(0.40, 0.12, 0.10),
+                ..look(0.90, 0.42, round, [0.66, 0.42, 0.11], [0.42, 0.095, 0.022], [0.80, 0.62, 0.25])
+                    .foil([0.50, 0.20, 0.06], 0.42)
+            },
+            Self::Tuna => Look {
+                dome: 1.42,
+                drop: [0.0, 0.10],
+                zone: -0.03,
+                white: Vec3::new(0.14, 0.15, 0.16),
+                ..look(0.90, 0.55, round, [0.30, 0.30, 0.27], [0.040, 0.047, 0.055], [0.38, 0.38, 0.36])
+                    .foil([0.20, 0.21, 0.20], 0.45)
+            },
             Self::LeopardShark => Look {
                 dome: 1.35,
                 white: Vec3::new(0.42, 0.42, 0.36),
@@ -276,6 +321,16 @@ struct Look {
     zone: f32,
     hue: Hue,
     white: Vec3,
+}
+
+impl Look {
+    /// With bare crystal of this colour over a share of the iris.
+    fn foil(mut self, colour: [f32; 3], share: f32) -> Self {
+        if let Hue::Cells(c) = &mut self.hue {
+            (c.foil, c.bare) = (colour.into(), share);
+        }
+        self
+    }
 }
 
 impl EyeRecipe {
