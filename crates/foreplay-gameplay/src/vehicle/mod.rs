@@ -17,6 +17,7 @@
 //!
 //! Car-local frame: +Z forward, +Y up, +X left. Steering +1 turns right.
 
+pub mod bay;
 pub mod corner;
 pub mod crawl;
 pub mod cycle;
@@ -30,6 +31,7 @@ pub mod spec;
 pub mod tyre;
 pub mod wreck;
 
+pub use bay::{Bay, Fault};
 pub use corner::Corner;
 pub use crawl::{Crawl, Grime, Winch};
 pub use cycle::{Ride, Saddle};
@@ -87,6 +89,10 @@ pub enum VehicleEvent {
     GlassShattered {
         pane: Pane,
         pos: Vec3,
+    },
+    /// Something under the hood, or along the car, gave up.
+    Failed {
+        fault: Fault,
     },
     EngineSmoke,
     EngineFire,
@@ -259,6 +265,10 @@ pub struct Vehicle {
     pub tyres: [Tyre; 4],
     /// Wear and damage at each wheel: leaks, rims, alignment, springs.
     pub corners: [Corner; 4],
+    /// What is under the hood of a car made of parts.
+    pub bay: Option<Bay>,
+    /// Seconds for which metal still strikes sparks.
+    striking: f32,
     /// Air and road temperature (°C), from the weather.
     pub air_c: f32,
     /// How its weight lies.
@@ -448,6 +458,8 @@ impl Vehicle {
             wheels,
             tyres: [Tyre::new(archetype.compound(), crawl::PRESSURE_ROAD, 20.0); 4],
             corners: [Corner::new(0.62 * spec.wheel_radius_m); 4],
+            bay: None,
+            striking: 0.0,
             air_c: 20.0,
             heft: Heft::of_box(&spec),
             abs: true,
@@ -706,6 +718,9 @@ impl Vehicle {
     ) -> [Option<CausalFootprintFeedback>; 4] {
         let dt = SIM_DT;
         let mut footprint_feedback = [None; 4];
+        if self.events.iter().any(|e| matches!(e, VehicleEvent::Scrape { intensity, .. } if *intensity > 0.1)) {
+            self.striking = 0.3;
+        }
         self.events.clear();
         self.wheel_contact_telemetry = [None; 4];
         let previous_lateral_force_n = std::mem::take(&mut self.lateral_force_n);
@@ -807,7 +822,8 @@ impl Vehicle {
             _ => 0.0,
         } * self.crawl.range();
         let health = (1.0 - self.damage.front_peak * 0.58).clamp(0.32, 1.0)
-            * if self.submerged > 0.6 { 0.0 } else { 1.0 };
+            * if self.submerged > 0.6 { 0.0 } else { 1.0 }
+            * self.bay.as_ref().map_or(1.0, Bay::power);
         self.boosting = inp.boost && drive > 0.1 && self.boost_charge > 0.02;
         if self.boosting {
             self.boost_charge = (self.boost_charge - dt * 0.28).max(0.0);
@@ -832,7 +848,8 @@ impl Vehicle {
                 .max(launch.min(spec.redline_rpm * 0.55))
                 .max(spec::IDLE_RPM)
         };
-        self.rpm = approach_exp(self.rpm, rpm_t.min(spec.redline_rpm * 1.02), 18.0, dt);
+        let dead = self.bay.as_ref().is_some_and(|b| !b.runs());
+        self.rpm = approach_exp(self.rpm, if dead { 0.0 } else { rpm_t.min(spec.redline_rpm * 1.02) }, if dead { 3.0 } else { 18.0 }, dt);
         let t_engine = if self.shift_timer > 0.0 || ratio == 0.0 {
             0.0
         } else {
@@ -842,7 +859,13 @@ impl Vehicle {
                 * health
                 * if self.boosting { 1.42 } else { 1.0 }
         };
-        let t_axle = t_engine * ratio * fd;
+        let caught_fire = self.step_bay(t_engine, spec.peak_torque(), brake, dt);
+        if caught_fire && !self.burning && !self.wrecked {
+            self.engine_health = self.engine_health.min(wreck::FIRE - 1.0);
+        }
+        // a shaft that lies on the road turns nothing
+        let t_axle = if self.bay.as_ref().is_none_or(Bay::drives) { t_engine * ratio * fd } else { 0.0 };
+        let pedal = brake * self.bay.as_ref().map_or(1.0, Bay::brakes);
         let wheel_inertia = spec.wheel_inertia();
 
         // ---- wheels: multi-point contact patches, springs, tyres
@@ -1359,7 +1382,7 @@ impl Vehicle {
                 );
             }
             let lock = inp.handbrake && !front;
-            let mut t_brake = spec.brake_force_n * r * 0.25 * brake * if front { 1.2 } else { 0.8 };
+            let mut t_brake = spec.brake_force_n * r * 0.25 * pedal * if front { 1.2 } else { 0.8 };
             if burnout {
                 let driven = share > 0.0;
                 t_brake = if driven { 0.0 } else { t_brake.max(spec.brake_force_n * r * 0.4) };
@@ -1738,6 +1761,7 @@ impl Vehicle {
             let relaxation = self.lateral_relaxation_length_m;
             let sampling = self.causal_footprint_sampling;
             let shell = self.shell.take().map(|s| Box::new(shell::Shell::new(s.pattern().clone())));
+            let bay = self.bay.take().and(shell.as_ref()).map(|s| Bay::of(s.pattern()));
             let (tyres, corners, air_c, abs) = (self.tyres, self.corners, self.air_c, self.abs);
             let level = self.level.map(LevelRide::reset);
             *self = Self::with_spec(self.archetype, self.spec, Vec3::ZERO, yaw, world);
@@ -1745,6 +1769,7 @@ impl Vehicle {
             self.part_boxes = boxes;
             self.panel_pivots = pivots;
             self.shell = shell;
+            self.bay = bay;
             if self.ride.is_none() {
                 self.take_weight();
             }
@@ -1882,6 +1907,11 @@ impl Vehicle {
             return;
         }
         if self.gear < 1 {
+            return;
+        }
+        // what is left of the box keeps third
+        if self.bay.as_ref().is_some_and(|b| b.has(Fault::Gearbox)) {
+            (self.gear, self.target_gear) = (3, 3);
             return;
         }
         let red = self.spec.redline_rpm;
@@ -2489,6 +2519,9 @@ impl Vehicle {
             d.f(t.lost_kg);
         }
         self.damage.digest(&mut d);
+        for x in self.bay.iter().flat_map(Bay::numbers) {
+            d.f(x);
+        }
         self.digest_wreck(&mut d);
         if let Some(s) = &self.shell {
             d.f(s.wreck().eaten);

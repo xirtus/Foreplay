@@ -16,6 +16,7 @@
 //! flaps in a gale for long enough, tears off and tumbles as debris.
 
 use super::damage::{Attach, CRUSH_ZONE_COUNT, GlassState, Pane, PartKind};
+use super::bay::Work;
 use super::{Vehicle, VehicleEvent};
 use crate::math::{Digest, G, hash11};
 use bevy_math::Vec3;
@@ -81,11 +82,14 @@ impl Vehicle {
         let k = if nose > 0.4 { 1.0 } else { 0.35 };
         let loss = (impulse - super::damage::IMPACT_THRESHOLD).max(0.0) / 70.0 * k
             / self.spec.ram_resistance;
+        // (where the parts are known one by one, a blow alone lights no fire: petrol or oil does)
+        let least = if self.bay.is_some() { self.engine_health.min(1.4 * FIRE) } else { 0.0 };
         self.engine_health = (self.engine_health - loss).max(0.0);
         // a crushed engine bay cannot be healthier than the crush allows
         self.engine_health = self
             .engine_health
             .min(ENGINE_MAX * (1.0 - self.damage.front_peak * 0.95));
+        self.engine_health = self.engine_health.max(least);
     }
 
     /// A bullet (or any small projectile) hit at world point `p` travelling
@@ -110,7 +114,10 @@ impl Vehicle {
             }
         }
         let [hx, hy, hz] = self.spec.half_extents;
-        let bay = local.z > hz * 0.45 && local.y < hy * 0.9;
+        let bay = local.z > hz * 0.45 && local.y < hy * 0.9 && self.bay.is_none();
+        if let (Some(b), Some(s)) = (&mut self.bay, &self.shell) {
+            b.shot(local + s.origin(), local_in, |fault| self.events.push(VehicleEvent::Failed { fault }));
+        }
         self.engine_health = (self.engine_health - damage * if bay { 2.4 } else { 0.5 }).max(0.0);
         if self.damage.dents.len() >= 24 {
             self.damage.dents.remove(0);
@@ -188,6 +195,30 @@ impl Vehicle {
         self.structural_hit(p, d / dist, local, local_in, impulse);
         self.engine_health = (self.engine_health - 900.0 * fall * strength).max(0.0);
         self.trauma = 1.0;
+    }
+
+    /// Fluids, heat and wear under the hood of a car made of parts. True when it catches fire.
+    pub(super) fn step_bay(&mut self, torque: f32, most: f32, pedal: f32, dt: f32) -> bool {
+        if self.wrecked {
+            return false;
+        }
+        let kw = |t: f32, rpm: f32| t * rpm * std::f32::consts::TAU / 60_000.0;
+        let work = Work {
+            kw: kw(torque, self.rpm),
+            most_kw: kw(most, 0.7 * self.spec.redline_rpm),
+            rpm: self.rpm,
+            speed: self.vel.length(),
+            air_c: self.air_c,
+            pedal,
+            on: self.occupied,
+            sparks: self.striking > 0.0,
+        };
+        self.striking = (self.striking - dt).max(0.0);
+        let Some(b) = &mut self.bay else { return false };
+        let lit = b.step(&work, dt, self.tick, |fault| self.events.push(VehicleEvent::Failed { fault }));
+        // worn bearings smoke
+        self.engine_health = self.engine_health.min(ENGINE_MAX * (1.0 - 0.7 * b.wear)).max(0.0);
+        lit
     }
 
     /// Engine fire, explosion and the burnt wreck.

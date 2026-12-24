@@ -13,6 +13,7 @@ use crate::play::smash::Smash;
 use crate::play::{DynDraw, HudRect, HudText};
 use bevy_math::{Vec2, Vec3};
 use foreplay_fps::ballistics::{HitZone, SurfaceMaterial};
+use foreplay_gameplay::vehicle::Fault;
 use foreplay_gameplay::{Vehicle, VehicleEvent, WorldQuery, SIM_DT};
 
 /// What the reactions did this tick that the game must apply.
@@ -28,6 +29,8 @@ pub struct ReactOut {
     pub stop: f32,
     /// Something blew up (for a toast).
     pub exploded: bool,
+    /// What broke under the hood of the car being driven.
+    pub failed: Vec<Fault>,
 }
 
 /// Per-car FX state.
@@ -35,6 +38,7 @@ pub struct ReactOut {
 struct CarFx {
     tyre_acc: f32,
     smoke_acc: f32,
+    steam_acc: f32,
     scrape_ready: f32,
     /// Where the last hard hit was (on the car), and until when its metal still grinds there.
     hit_at: Vec3,
@@ -47,6 +51,8 @@ pub struct DriveReact {
     pub smash: Smash,
     /// Knockable roadside palms and street lamps.
     pub flora: crate::play::flora::Flora,
+    /// Water, oil and petrol on the road.
+    pub stains: super::stains::Stains,
     cars: Vec<CarFx>,
     time: f32,
     dust_ready: f32,
@@ -58,7 +64,7 @@ pub struct DriveReact {
 impl DriveReact {
     #[must_use]
     pub fn new(smash: Smash) -> Self {
-        Self { smash, flora: crate::play::flora::Flora::default(), cars: Vec::new(), time: 0.0, dust_ready: 0.0, part_dust_ready: 0.0, hit_ready: 0.0, hit: Vec3::ZERO }
+        Self { smash, flora: crate::play::flora::Flora::default(), stains: super::stains::Stains::default(), cars: Vec::new(), time: 0.0, dust_ready: 0.0, part_dust_ready: 0.0, hit_ready: 0.0, hit: Vec3::ZERO }
     }
 
     /// One 120 Hz tick after the garage stepped.
@@ -141,6 +147,7 @@ impl DriveReact {
                             out.shake += 0.15;
                         }
                     }
+                    VehicleEvent::Failed { fault } if Some(i) == driving => out.failed.push(fault),
                     VehicleEvent::Exploded { pos } => blasts.push(pos),
                     _ => {}
                 }
@@ -198,6 +205,16 @@ impl DriveReact {
                     }
                 }
             }
+            // water on hot iron: white steam out of the grille and round the hood
+            let steam = car.bay.as_ref().filter(|_| !car.wrecked && !car.burning).map_or(0.0, |b| b.steam());
+            if steam > 0.05 {
+                fx.steam_acc += dt * (4.0 + 9.0 * steam);
+                if fx.steam_acc >= 1.0 {
+                    fx.steam_acc -= 1.0;
+                    let [_, hy, hz] = car.spec.half_extents;
+                    causal.steam(car.pos + car.forward() * hz * 0.8 + car.up() * hy * 0.8, car.vel, steam);
+                }
+            }
             // engine bay: grey -> black smoke -> fire; a wreck burns then smoulders
             let smoke = car.smoke_level();
             if smoke > 0.0 || car.burning {
@@ -214,6 +231,7 @@ impl DriveReact {
                 }
             }
         }
+        self.stains.step(&garage.cars, world, dt);
         out.shake = out.shake.min(1.0);
         out
     }
@@ -241,6 +259,7 @@ impl DriveReact {
     pub fn draws(&mut self, eye: Vec3, out: &mut Vec<DynDraw>) {
         self.smash.draws(eye, out);
         self.flora.draws(eye, 160.0, out);
+        self.stains.draws(eye, out);
     }
 
     /// Compact per-wheel telemetry for the driven car.
@@ -275,7 +294,7 @@ impl DriveReact {
         }
         // engine health bar: green -> amber -> red, flashing when on fire
         let h = (car.engine_health / 1000.0).clamp(0.0, 1.0);
-        let col = if car.burning { [1.0, 0.25, 0.1, 0.95] } else if h < 0.35 { [0.95, 0.4, 0.15, 0.9] } else if h < 0.65 { [0.95, 0.75, 0.2, 0.9] } else { [0.4, 0.9, 0.45, 0.9] };
+        let col = if car.burning || car.bay.as_ref().is_some_and(|b| !b.runs()) { [1.0, 0.25, 0.1, 0.95] } else if h < 0.35 { [0.95, 0.4, 0.15, 0.9] } else if h < 0.65 { [0.95, 0.75, 0.2, 0.9] } else { [0.4, 0.9, 0.45, 0.9] };
         rects.push(HudRect { pos: Vec2::new(0.022, 0.912), size: Vec2::new(0.16, 0.011), rgba: [0.0, 0.0, 0.0, 0.5] });
         rects.push(HudRect { pos: Vec2::new(0.024, 0.9145), size: Vec2::new(0.156 * h, 0.006), rgba: col });
         let state = if car.wrecked {
@@ -284,15 +303,18 @@ impl DriveReact {
             "ENGINE FIRE".to_string()
         } else if car.submerged > 0.6 {
             "ENGINE FLOODED".to_string()
+        } else if let Some(f) = car.bay.as_ref().and_then(|b| b.faults().next()) {
+            f.says().to_uppercase()
         } else {
             format!("engine {:.0}", car.engine_health)
         };
+        let heat = car.bay.as_ref().filter(|b| b.heat > 100.0).map_or(String::new(), |b| format!("  {:.0} °C", b.heat));
         let pen = car.damage.penalties();
         texts.push(HudText {
             pos: Vec2::new(0.19, 0.906),
             size_px: 12.0,
             rgba: col,
-            text: format!("{state}  pull {:+.2}  travel {:.0}/{:.0}/{:.0}/{:.0}%", pen.steer_bias, pen.travel_scale[0] * 100.0, pen.travel_scale[1] * 100.0, pen.travel_scale[2] * 100.0, pen.travel_scale[3] * 100.0),
+            text: format!("{state}{heat}  pull {:+.2}  travel {:.0}/{:.0}/{:.0}/{:.0}%", pen.steer_bias, pen.travel_scale[0] * 100.0, pen.travel_scale[1] * 100.0, pen.travel_scale[2] * 100.0, pen.travel_scale[3] * 100.0),
         });
         (texts, rects)
     }

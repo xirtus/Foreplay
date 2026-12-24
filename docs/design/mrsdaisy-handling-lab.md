@@ -150,3 +150,14 @@ run side by side on two cores; a car further than 50 m from the player (`Vehicle
 which comes out up to a third deeper. Of the cars on screen that fold in one moment, one is bent anew each frame.
 `crash_bench pile poplin,denim` (`FAR=1` for the coarse steps) prints what a 60 Hz frame costs. On a cloud machine
 with four slow cores, twelve cars running into a queue: 14 ms while metal folds and 45 to 50 ms at worst, with four folding in one moment.
+
+**Under the hood** (`bay.rs`, `Vehicle::bay`, cars made of parts). Radiator, fan, belt, battery, oil pan, engine,
+air box, brake cylinders, fuel tank, gearbox and driveshaft each give when the metal round them has moved further than
+that part stands, or when a bullet goes through them. What follows takes its time: without water the engine boils after
+two to three minutes and seizes some two minutes later; without oil it seizes sooner; without a belt nothing pumps
+water or charges the battery; a car without a fan boils only standing still; brake fluid goes as the pedal is used;
+petrol catches fire where metal strikes sparks. `VehicleEvent::Failed` tells of each, `Fault::says` in words for the
+driver. The island shows steam, a line on the dash, and puddles and drops on hard roads (`play/drive/stains.rs`).
+Into a wall, the saloon and the off-roader lose at most a radiator at 18 km/h, also belt, fan and air box by 56 km/h,
+and at 100 km/h the engine leaves its mounts (`crash_bench wall poplin,denim`). How far each part may move, the size
+of the leaks and the heat balance are judged, not measured.
