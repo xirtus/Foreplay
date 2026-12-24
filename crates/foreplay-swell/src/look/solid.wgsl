@@ -1,0 +1,66 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Solid things: the coast, the board, the surfer.
+@group(1) @binding(2) var shade_t: texture_depth_2d;
+@group(1) @binding(3) var shade_s: sampler_comparison;
+struct In { @location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c: vec3<f32>, @location(3) kind: f32 };
+struct Out {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) at: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c: vec3<f32>, @location(3) kind: f32,
+};
+@vertex fn vs(i: In) -> Out {
+    var o: Out; o.at = i.p; o.n = i.n; o.c = i.c; o.kind = i.kind; o.clip = f.vp * vec4(i.p, 1.0); return o;
+}
+@vertex fn coast(i: In) -> Out {
+    // the land goes by slower than the ride goes, or a long ride would run out of coast
+    let p = i.p + vec3(f.more.y, 0.0, 0.0);
+    var o: Out; o.at = p; o.n = i.n; o.c = i.c; o.kind = i.kind; o.clip = f.vp * vec4(p, 1.0); return o;
+}
+@vertex fn dark(i: In) -> @builtin(position) vec4<f32> { return f.shade * vec4(i.p, 1.0); }
+@fragment fn fs(i: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);
+    var n = normalize(i.n);
+    if (dot(n, way) > 0.0) { n = -n; }
+    var l = vec3(0.0, 0.0, 1.0);
+    if (i.kind < 9.5) { l = light_at(i.at); }
+    let q = f.shade * vec4(i.at + n * 0.02, 1.0);
+    let uv = q.xy * vec2(0.5, -0.5) + 0.5;
+    var s = 1.0;
+    if (q.z > 0.01 && all(uv > vec2(0.0)) && all(uv < vec2(1.0))) {
+        s = 0.0;
+        for (var k = 0; k < 9; k++) { s += textureSampleCompareLevel(shade_t, shade_s, uv + (vec2(f32(k % 3), f32(k / 3)) - 1.0) / 1100.0, q.z + 0.0016) / 9.0; }
+    }
+    let sun = f.sun_c.rgb * through(max(l.y - 0.1, 0.0)) * s;
+    let nl = dot(n, f.sun.xyz);
+    // light from the sky, and green light off the water below
+    let dome = mix(sky(vec3(0.0, 1.0, 0.0)), sky(normalize(vec3(n.x, abs(n.y) + 0.25, n.z))), 0.5) * mix(0.35, 1.0, 0.5 + 0.5 * n.y) * max(l.z, 0.25)
+        + f.sun_c.rgb * vec3(0.010, 0.040, 0.042) * (0.5 - 0.5 * n.y) + f.sun_c.rgb * vec3(0.006, 0.020, 0.018);
+    var c = i.c; var gloss = 0.0; var rough = 0.4;
+    var wrap = max(nl, 0.0);
+    if (i.kind < 0.5) { // skin, wet
+        let soft = clamp((vec3(nl) + vec3(0.42, 0.16, 0.10)) / vec3(1.42, 1.16, 1.10), vec3(0.0), vec3(1.0));
+        let edge_c = pow(1.0 - max(-dot(way, n), 0.0), 4.0);
+        c = c * (sun * soft * 0.55 + dome * 0.9) + f.sun_c.rgb * s * edge_c * 0.05 * max(dot(way, f.sun.xyz), 0.0);
+        gloss = 0.045; rough = 0.24;
+    } else {
+        if (i.kind > 9.5) {
+            // land far away: broken light of leaves and rock
+            let g = fbm3((i.at - vec3(f.more.y, 0.0, 0.0)) * vec3(0.05), 4);
+            c *= 0.62 + 0.80 * g;
+        }
+        c = c * (sun * wrap / PI * 1.75 + dome * 0.9);
+        if (i.kind > 0.5 && i.kind < 1.5) { gloss = 0.05; rough = 0.10; }      // eyes, glassed board
+        else if (i.kind < 2.5) { gloss = 0.03; rough = 0.35; }                  // hair, wet
+        else if (i.kind < 3.5) { gloss = 0.025; rough = 0.30; }                 // wet cloth
+    }
+    let h = normalize(f.sun.xyz - way);
+    let a = rough * rough; let nh = max(dot(n, h), 0.0);
+    let d = a / (PI * pow(nh * nh * (a - 1.0) + 1.0, 2.0));
+    let fr = gloss + (1.0 - gloss) * pow(1.0 - max(-dot(way, n), 0.0), 5.0) * step(0.001, gloss);
+    c += min(sun * d * gloss * 2.2 * max(nl, 0.0), vec3(24.0));
+    c += sky(reflect(way, n) * vec3(1.0, 1.0, 1.0)) * fr * (1.0 - rough) * 0.55 * max(l.z, 0.2);
+    // under water a thing is dimmed by what lies between; the water itself does the rest
+    return vec4(haze(c, way, far), 1.0);
+}

@@ -6,8 +6,29 @@ edition.workspace = true
 rust-version.workspace = true
 license = "MPL-2.0"
 
+[features]
+default = []
+# Draw it with wgpu.
+render = ["dep:wgpu", "dep:bytemuck"]
+# The window and the pictures: `cargo run --release -p foreplay-swell --features app --bin swell`
+app = ["render", "dep:winit", "dep:pollster", "dep:image"]
+
+[[bin]]
+name = "swell"
+path = "src/bin/swell/main.rs"
+required-features = ["app"]
+
 [dependencies]
 bevy_math = { workspace = true }
+wgpu = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
+winit = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+
+[dev-dependencies]
+# only to grow the coast that ships with the crate
+foreplay-terrain = { path = "../foreplay-terrain" }
 
 [lints]
 workspace = true

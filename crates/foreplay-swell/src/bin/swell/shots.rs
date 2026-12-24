@@ -1,0 +1,74 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Pictures without a window.
+use super::Failure;
+use bevy_math::Vec3;
+use foreplay_swell::look::{Eye, Look, Moment};
+use foreplay_swell::wave::Wave;
+use std::time::Instant;
+
+/// Named cameras: where from the curl (along, up, to the beach), where to, field of view.
+const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 8] = [
+    ("bay", [-14.0, 3.4, -1.5], [30.0, 2.0, 3.0], 60.0),
+    ("channel", [24.0, 1.7, 13.0], [-3.0, 2.3, -1.0], 38.0),
+    ("tube", [-8.6, 0.75, 1.35], [12.0, 1.9, 0.5], 78.0),
+    ("mouth", [9.0, 1.1, 4.4], [-9.0, 1.7, 1.4], 60.0),
+    ("lip", [5.0, 1.0, 8.5], [-6.0, 2.4, 0.5], 58.0),
+    ("chase", [-9.0, 3.2, 11.0], [6.0, 1.6, -0.5], 62.0),
+    ("drone", [16.0, 16.0, 26.0], [-6.0, 0.0, -2.0], 48.0),
+    ("back", [-4.0, 6.5, -22.0], [2.0, 1.0, 8.0], 55.0),
+];
+
+pub fn device() -> Result<(wgpu::Device, wgpu::Queue), Failure> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    println!("{}", adapter.get_info().name);
+    Ok(pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..Default::default() }))?)
+}
+
+pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>) -> Result<(), Failure> {
+    std::fs::create_dir_all(dir)?;
+    let (device, queue) = device()?;
+    let (w, h) = size.and_then(|s| s.split_once('x')).and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or((960u32, 540u32));
+    let t0 = Instant::now();
+    let mut look = Look::new(device, queue, wgpu::TextureFormat::Rgba8Unorm, Wave::default(), Vec3::new(0.50, 0.36, -0.86));
+    println!("made ready in {:.1} s", t0.elapsed().as_secs_f32());
+    if let Some((c, i)) = foreplay_swell::coast::coast() {
+        look.set_coast(&c, &i);
+    }
+    let time: f32 = time.and_then(|t| t.parse().ok()).unwrap_or(20.0);
+    for (name, at, to, fov) in VIEWS.iter().filter(|v| view.is_none_or(|n| n.split(',').any(|n| n == v.0))) {
+        let t0 = Instant::now();
+        let on = Vec3::new(look.wave.peel * time, 0.0, 0.0);
+        let eye = Eye { at: Vec3::from(*at) + on, to: Vec3::from(*to) + on, up: Vec3::Y, fov: *fov, wet: 0.0 };
+        let px = still(&mut look, (w, h), &Moment { time, eye, exposure: 1.0, rider: on, trail: &[], coast: 0.75 * on.x })?;
+        image::RgbaImage::from_raw(w, h, px).ok_or("the picture came back incomplete")?.save(format!("{dir}/{name}.png"))?;
+        println!("{name}: {:.2} s", t0.elapsed().as_secs_f32());
+    }
+    Ok(())
+}
+
+pub fn still(look: &mut Look, (w, h): (u32, u32), m: &Moment<'_>) -> Result<Vec<u8>, Failure> {
+    let tex = look.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("still"),
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    look.draw(&tex.create_view(&Default::default()), (w, h), m);
+    let bpr = (w * 4).next_multiple_of(256);
+    let back = look.device.create_buffer(&wgpu::BufferDescriptor { label: Some("back"), size: u64::from(bpr * h), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+    let mut enc = look.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(tex.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &back, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(h) } }, wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+    look.queue.submit([enc.finish()]);
+    back.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    look.device.poll(wgpu::PollType::wait_indefinitely())?;
+    let data = back.slice(..).get_mapped_range()?;
+    Ok(data.chunks(bpr as usize).flat_map(|r| r[..w as usize * 4].iter().copied()).collect())
+}

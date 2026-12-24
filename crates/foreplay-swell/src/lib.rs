@@ -7,3 +7,8 @@
 
 pub mod sheet;
 pub mod tank;
+pub mod wave;
+#[cfg(feature = "render")]
+pub mod coast;
+#[cfg(feature = "render")]
+pub mod look;

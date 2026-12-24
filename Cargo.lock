@@ -2808,6 +2808,12 @@ name = "foreplay-swell"
 version = "1.1.0"
 dependencies = [
  "bevy_math",
+ "bytemuck",
+ "foreplay-terrain",
+ "image",
+ "pollster",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]
