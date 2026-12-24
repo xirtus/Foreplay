@@ -135,18 +135,18 @@ impl Scene {
             springs,
             movers: Vec::new(),
             alive: None,
-            eye: Vec3::new(0.02, 0.012, 0.20),
-            target: Vec3::new(0.0, 0.004, 0.0),
-            angle: 19.0,
+            eye: Vec3::new(0.02, 0.006, 0.20),
+            target: Vec3::new(0.0, -0.003, 0.0),
+            angle: 21.0,
             sun: Vec3::new(0.35, 0.9, 0.45),
             sun_colour: Vec3::splat(1.15),
             sky: Vec3::splat(0.75),
             paper: [Vec3::new(0.98, 0.97, 0.95), Vec3::new(0.62, 0.64, 0.66)],
         };
         if name == "fat" {
-            scene.eye.y = 0.004;
-            scene.target.y = 0.0;
-            scene.angle = 22.5;
+            scene.eye.y = 0.003;
+            scene.target.y = -0.001;
+            scene.angle = 23.0;
         }
         if name == "sea" {
             let c = &mut scene.cloud;
@@ -158,7 +158,7 @@ impl Scene {
             scene.alive = Some(hunt);
             scene.eye = Vec3::new(0.5, -0.15, 4.4);
             scene.target = Vec3::new(0.0, 0.0, 0.0);
-            scene.angle = 34.0;
+            scene.angle = 29.0;
             scene.sun = Vec3::new(0.25, 0.95, 0.25);
             // four metres down, where some red is left
             scene.sun_colour = Vec3::new(0.75, 1.02, 1.0);

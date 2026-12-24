@@ -25,12 +25,17 @@ jobs:
       - name: Timings
         run: |
           B=target/release/ombre
-          for room in 100000 200000 400000; do
-            for cells in 48 64 96; do
-              echo "== sea, $cells cells, room $room, play, 1920x1080"
-              $B --scene sea --play --cells $cells --room $room --size 1920x1080 --from 3 --bench 120
-            done
+          for cells in 48 64 96; do
+            echo "== sea, $cells cells, room 200000, play, 1920x1080"
+            $B --scene sea --play --cells $cells --room 200000 --size 1920x1080 --from 3 --bench 120
           done
+          # what the slabs and the pixels cost
+          for slabs in 1 4 8; do
+            echo "== sea, 64 cells, play but $slabs slabs, 1920x1080"
+            $B --scene sea --play --slabs $slabs --cells 64 --room 200000 --size 1920x1080 --from 3 --bench 120
+          done
+          echo "== sea, 64 cells, play, 480x270"
+          $B --scene sea --play --cells 64 --room 200000 --size 480x270 --from 3 --bench 120
 
   # films take long: only when asked for by hand or by [film] in the newest commit's message
   film:

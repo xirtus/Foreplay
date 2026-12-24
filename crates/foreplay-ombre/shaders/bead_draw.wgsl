@@ -61,6 +61,8 @@ fn seen(from_: vec3f, way: vec3f) -> vec3f {
     }
     let col = textureLoad(before_t, vec2i(i.clip.xy), 0); var veil = vec3f(0.0);
     for (var j = 0; j < 8; j++) { veil += bands.to_rgb[j].rgb * exp(-dot(bands.swallow[j] + bands.scatter[j], col)); }
-    let a = cover * hidden * 0.9;
+    // what it bends towards the eye is the scene without the cloud; so the middle, which bends least,
+    // also lets through what is behind it
+    let a = cover * hidden * mix(0.68, 0.95, 1.0 - c0);
     return vec4f(c * max(veil, vec3f(0.0)) * a, a);
 }

@@ -69,7 +69,7 @@ impl Beads {
         let lay = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("ombre beads"), bind_group_layouts: &[Some(cloud.flow_layout()), Some(&layout)], immediate_size: 0 });
         let lines = ["float_", "meet", "join", "leave"]
             .map(|entry| dev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&lay), module: &module, entry_point: Some(entry), compilation_options: Default::default(), cache: None }));
-        Self { oil, tint: Vec3::new(14.0, 60.0, 320.0), behind: 0.2, most, slot: most, dice: 0x2545_F491, left: 0.0, fresh: Vec::new(), all, numbers, look, group, lines }
+        Self { oil, tint: Vec3::new(18.0, 85.0, 450.0), behind: 0.2, most, slot: most, dice: 0x2545_F491, left: 0.0, fresh: Vec::new(), all, numbers, look, group, lines }
     }
 
     fn luck(&mut self) -> f32 {
