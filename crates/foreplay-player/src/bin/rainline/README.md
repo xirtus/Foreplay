@@ -553,7 +553,8 @@ runs, and where; Fauna (`foreplay-fauna`) grows and moves the bodies. The file
 surveys the drawn ground, creek, trunks and rocks once, finds meadows, cover and
 drinking places by itself, and steers everybody between them. Skins are bent on the
 graphics card. The bodies grow on other threads, so the ravine opens at once and the
-animals are there some seconds later.
+animals are there some seconds later. All but the deer wear real fur: tens of
+thousands of locks (`Body::furred`) that move with the skin.
 
 They watch you from 27 m. A deer runs at 12 m, a wolf at 15 m, a bear at 7 m, all of
 them sooner if you run. Deer also run from a hunting wolf. When Eris says that a hunt
