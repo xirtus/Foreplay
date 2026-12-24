@@ -2074,7 +2074,7 @@ impl PelvicAnatomy {
                 // midline the row maximum without stamping a horizontal shelf.
                 let glans_flank = 0.0032 * h
                     * smoothstep(0.0015, 0.0065, ax)
-                    * (1.0 - smoothstep(0.0090, 0.0160, ax))
+                    * (1.0 - smoothstep(0.0090, 0.0120, ax))
                     * smoothstep(-0.0034, -0.0010, t_row)
                     * (1.0 - smoothstep(-0.0001, 0.00058, t_row));
                 let lift = (f + 0.00003) * h + zshift + bed_delta - settle - glans_flank;
