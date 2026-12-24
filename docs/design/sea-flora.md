@@ -40,8 +40,15 @@ Triangles per plant (seed 1):
 | sea lettuce | 10720 | 2160 | 252 | 30 |
 | peacock's tail | 12320 | 1568 | 336 | 80 |
 | giant kelp, 12 m deep | 496426 | 37840 | 4247 | 683 |
+| oarweed, knee high | 6202 | 822 | 63 | 23 |
+| walking kelp, waist high | 9370 | 1146 | 117 | 33 |
+| red sheet (Turkish towel) | 17909 | 798 | 147 | 36 |
+| sea comb | 30762 | 5058 | 189 | 30 |
+| coral weed | 22272 | 2784 | 254 | 16 |
 
-`cargo test -p foreplay-seaflora costs -- --ignored --nocapture` prints it again. Every level of one
+`cargo test -p foreplay-seaflora costs -- --ignored --nocapture` prints it again. Under the kelp
+(`cove.rs`), red sheets, sea comb and coral weed sit on the shaded sides of rocks and want tilting to
+the rock; oarweed and walking kelp stand upright on the tops. Every level of one
 seed is cut from the same grown plant. Coarser levels keep fewer parts, each wider, so that the plant
 covers as much of the picture.
 

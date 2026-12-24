@@ -153,6 +153,52 @@ fn kelp_canopy_rides_the_swell_and_the_holdfast_stays() {
 }
 
 #[test]
+fn what_grows_under_the_kelp_keeps_to_its_budget() {
+    for (plant, most) in [
+        (SeaPlant::Oarweed, [1300, 320, 90]),
+        (SeaPlant::WalkingKelp, [2000, 380, 110]),
+        (SeaPlant::RedSheet, [1000, 170, 60]),
+        (SeaPlant::SeaComb, [6500, 1000, 100]),
+        (SeaPlant::CoralWeed, [6500, 420, 30]),
+    ] {
+        for seed in 0..12 {
+            for (lod, most) in [SeaLod::Near, SeaLod::Middle, SeaLod::Far]
+                .into_iter()
+                .zip(most)
+            {
+                let n = grow(plant, seed, lod).triangles();
+                assert!(n <= most, "{} {seed} {lod:?}: {n}", plant.slug());
+            }
+        }
+    }
+}
+
+#[test]
+fn straps_stay_on_their_stalks() {
+    let water = sway::Water {
+        velocity: [0.7, 0.0, 0.3],
+        time: 2.0,
+        ..Default::default()
+    };
+    for plant in [SeaPlant::Oarweed, SeaPlant::WalkingKelp] {
+        let m = grow(plant, 5, SeaLod::Near);
+        for v in &m.vertices {
+            // whatever is close to its stalk must still be close when the water runs
+            let [hold, away] = [Vec3::from_slice(&v.hold), Vec3::splat(v.hold[3])];
+            if (0.0001..0.02).contains(&away.x) {
+                let stem = foreplay_seaflora::SeaVertex {
+                    position: hold.to_array(),
+                    hold: [hold.x, hold.y, hold.z, 0.0],
+                    ..*v
+                };
+                let gap = sway::moved(v, &water)[0].distance(sway::moved(&stem, &water)[0]);
+                assert!(gap < 0.06, "{}: a strap came {gap} m off", plant.slug());
+            }
+        }
+    }
+}
+
+#[test]
 fn neighbouring_beds_join() {
     let whole = bed::meadow(4, [0.0, 0.0], [8.0, 4.0], 0.2, 0.6);
     let mut halves = bed::meadow(4, [0.0, 0.0], [4.0, 4.0], 0.2, 0.6);
