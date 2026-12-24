@@ -1905,13 +1905,28 @@ impl PelvicAnatomy {
                 let base = if b2 < 1.0 { (1.0 - b2).powf(1.5) } else { 0.0 };
                 f += 0.0015 * base;
 
-                // Mons pubis: suprapubic fat pad, a separate oval above the cleft.
-                // Tightened vertically so it reaches zero with zero slope inside
-                // vv <= 0.90 (never chopped off by the top grid feather) while
-                // staying zero at the calibrated depth-profile z+8 mm row.
-                let m2 = (dx / 0.0165).powi(2) + ((t - 0.0080) / 0.0085).powi(2);
-                let mons = if m2 < 1.0 { (1.0 - m2).powi(2) } else { 0.0 };
-                f += (0.0008 + 0.011 * bf) * mons;
+                // Mons pubis: a broad suprapubic swelling merged into the
+                // soft-tissue cushion instead of a separate pasted-on oval.
+                // (Before: tight rx .0165 / ry .0085 oval, peak
+                // 0.0008+0.011 bf = 6.4 mm, (1-m2)^2 rim whose curvature
+                // jumps at the edge and whose lower flank casts a hard
+                // crescent shadow.)  Now: half the peak, wider laterally
+                // (.0205 h), vertically asymmetric — it starts inside the
+                // cushion at t=.0010, crests at .0085 and fades out up the
+                // belly by t=.0255 — with a C2 smootherstep window so
+                // value, slope and curvature all reach zero at the rim
+                // (no shading crease).  Zero at and below t=.0010 keeps
+                // every calibrated anchor / the depth-profile rows intact.
+                let mrx2 = (dx / 0.0205).powi(2);
+                let mty = (t - 0.0085) / if t >= 0.0085 { 0.0170 } else { 0.0075 };
+                let mr = (mrx2 + mty * mty).sqrt();
+                let mons = if mr < 1.0 {
+                    let q = mr * mr * mr * (mr * (mr * 6.0 - 15.0) + 10.0);
+                    1.0 - q
+                } else {
+                    0.0
+                };
+                f += (0.0005 + 0.0052 * bf) * mons;
 
                 // Anterior commissure: the two folds meet in a soft bridge.
                 let ac2 = (dx / 0.0038).powi(2) + ((t - 0.0036) / 0.0021).powi(2);
