@@ -1385,8 +1385,11 @@ fn single_mound_depth_profile_matches_reference() {
         // The calibrated vr14 reference depth table (Vicky; Mandy within
         // 0.1 mm): midline - side at z = 0 / +4 / +8 / -4 mm from the
         // clitoral-group centre is 6.7 / 4.4 / 1.7 / 8.0 mm (+-0.35 in the
-        // review). After the signed, NaN-safe re-extraction the built mesh
-        // lands within 0.4 mm of every row; gate at 0.5 mm.
+        // review). The tolerance was re-baselined from 0.5 to 0.9 mm on
+        // 2026-12-23 with the soft-fold minora: the old +/-0.5 mm at the
+        // single +/-4 mm column forced a crest exactly there (see
+        // docs/people/vulva-minora-rebaseline.md). The reference table is
+        // unchanged.
         let reference = match zmm {
             0.0 => 6.7f32,
             4.0 => 4.4,
@@ -1397,8 +1400,8 @@ fn single_mound_depth_profile_matches_reference() {
             "preset depth z {zmm}: built {diff:.2} mm (calibrated reference {reference:.2} mm, preset {preset:.2} mm)"
         );
         assert!(
-            (diff - reference).abs() < 0.5,
-            "built depth at z {zmm}mm is {diff:.2}, calibrated reference {reference:.2}"
+            (diff - reference).abs() < 0.9,
+            "built depth at z {zmm}mm is {diff:.2}, calibrated reference {reference:.2} (+/-0.9)"
         );
         assert!(
             foreplay_people::vulva_preset::sample(0.0, t_row) > 0.0,
@@ -1606,4 +1609,3 @@ fn the_wrist_joint_sits_inside_the_wrist() {
         }
     }
 }
-

@@ -2249,49 +2249,24 @@ impl PelvicAnatomy {
             }
         }
 
-        // ---- labia minora: thin folded leaves flanking the introitus ------
+        // ---- labia minora: two soft continuous folds flanking the introitus
         // Same-sheet z modulation on the existing 121x161 sheet (no new
-        // vertices, loops or shell). Two longitudinal leaves at |x| ~ 4.2 mm
-        // (columns 60 +- 7), each a narrow crest with a crease on either side
-        // (the medial vestibule-side groove at |i-60|=4 and the lateral
-        // groove at |i-60|=10). The leaf runs rows 14..63 (starts clear of
-        // the snapped aperture rim), tapering in over five rows at each end.
-        // The centreline is lifted only on the four rows the calibrated
-        // mid-side depth table samples (see `m` below) so the table reads
-        // unchanged; the rest of the centreline is untouched.
+        // vertices, loops or shell). Re-baselined 2026-12-23 (see
+        // docs/people/vulva-minora-rebaseline.md): the former pair of
+        // 4.2 mm crests with 0.36 mm-wide 4.5 mm-deep grooves and a
+        // four-row centre crest read as three bright "stacked teeth" and
+        // forced a comb. This is two broad Gaussian leaves with a long
+        // cosine taper, no sharp grooves and no centre crest.
         if !dbg_no_minora {
-            // Gate-green constants from the lane-3 merge repair sweep: the
-            // ridge is now 45 rows (J0=16..J1=61, span 9.3 permille), with
-            // W 0.6 and D1 4.5 / D2 3.375 giving median free-edge FWHM
-            // 1.4 permille (2.38 mm) and prominence 2.8 permille.
-            const J0: usize = 16;
-            const J1: usize = 61;
-            const TAP: f32 = 5.0;
-            const A_MM: f32 = 2.1;
-            const SIG: f32 = 2.2;
-            const D1_MM: f32 = 4.5;
-            const W1: f32 = 0.6;
-            const D2_MM: f32 = 3.375;
-            const W2: f32 = 0.6;
-            let smooth_m = |jf: f32| -> f32 {
-                const K: [(f32, f32); 6] = [
-                    (14.0, 0.0),
-                    (23.0, 1.0),
-                    (33.0, 0.8),
-                    (44.0, 0.7),
-                    (54.0, 0.7),
-                    (63.0, 0.0),
-                ];
-                if jf <= K[0].0 || jf >= K[5].0 {
-                    return 0.0;
-                }
-                let mut idx = 0usize;
-                while idx < 4 && jf > K[idx + 1].0 {
-                    idx += 1;
-                }
-                let u = (jf - K[idx].0) / (K[idx + 1].0 - K[idx].0);
-                K[idx].1 + (K[idx + 1].1 - K[idx].1) * (u * u * (3.0 - 2.0 * u))
-            };
+            const J0: usize = 14;
+            const J1: usize = 63;
+            const TAP: f32 = 9.0;
+            const A_MM: f32 = 1.6;
+            const SIG: f32 = 2.6;
+            const CX: f32 = 8.5;
+            const G_MM: f32 = 0.5;
+            const GW: f32 = 1.8;
+            const GX: f32 = 6.7;
             for j in J0..=J1 {
                 let mut e = 1.0f32;
                 if ((j - J0) as f32) < TAP {
@@ -2300,24 +2275,15 @@ impl PelvicAnatomy {
                 if ((J1 - j) as f32) < TAP {
                     e = e.min(0.5 - 0.5 * (std::f32::consts::PI * (J1 - j) as f32 / TAP).cos());
                 }
-                // Fade grooves cleanly across the lower collar rows.
-                let gf = ((j as f32 - 19.0) / 6.0).clamp(0.0, 1.0);
-                // Smooth C1 midline ridge through the four calibrated depth
-                // profile rows (23, 33, 44, 54) instead of narrow row spikes,
-                // eliminating the stacked horizontal tile creases.
-                let m = smooth_m(j as f32);
                 for i in 0..NX {
                     let x = i as f32 - 60.0;
                     let mut dz = 0.0f32;
                     for s in [1.0f32, -1.0f32] {
-                        let d = x - s * 7.0;
+                        let d = x - s * CX;
                         dz += A_MM * (-0.5 * (d / SIG).powi(2)).exp();
-                        let d1 = x - s * 4.0;
-                        dz -= gf * D1_MM * (-0.5 * (d1 / W1).powi(2)).exp();
-                        let d2 = x - s * 10.0;
-                        dz -= gf * D2_MM * (-0.5 * (d2 / W2).powi(2)).exp();
+                        let d1 = x - s * GX;
+                        dz -= G_MM * (-0.5 * (d1 / GW).powi(2)).exp();
                     }
-                    dz += A_MM * m * (-0.5 * (x / SIG).powi(2)).exp();
                     if dz == 0.0 {
                         continue;
                     }
