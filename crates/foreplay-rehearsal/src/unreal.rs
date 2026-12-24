@@ -629,7 +629,7 @@ pub fn read(path: &Path) -> Res<Vec<Take>> {
     if frames.iter().any(|f| f.pos.iter().any(|p| !p.is_finite())) {
         return Err("has places that are not numbers".into());
     }
-    Ok(vec![Take { file: path.into(), name: stem(path), joints: names, parents, frames, rest: None }])
+    Ok(vec![Take { file: path.into(), name: stem(path), joints: names, parents, frames, rest: None, skin_joints: None }])
 }
 
 #[cfg(test)]

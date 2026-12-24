@@ -56,6 +56,17 @@ let inside = rig.inner(&mats, &skin, &states);                      // every par
 - **Order.** Pose, these muscles, soft tissue in motion (Jiggle), living skin. Nothing here remembers the last frame, and
   in `fit_stance()` with no effort nothing moves, so the resting shape stays the body's own.
 
+- **Pace.** `rig.pace(&mut states, &before, dt)` turns the efforts of a held pose into those of a moving one: lifting
+  costs more than holding, letting down costs less.
+
+Strength at the elbow and trunk is set so that a man of about 75 kg turns the joint as hard as measured men do: elbow
+bending 70 N m and stretching 47 (281 and 186 N at the wrist, men of 20 to 29, Douma et al. 2014,
+[10.1186/2052-1847-6-10](https://doi.org/10.1186/2052-1847-6-10), with a forearm of 25 cm assumed), trunk forward 249 and
+back 373 (15 men who were not athletes, turning at 60 degrees a second,
+[PMC5833971](https://pmc.ncbi.nlm.nih.gov/articles/PMC5833971)), of which we take 0.7 at the small of the back. The 0.7 is
+our estimate. Hip, knee, ankle and shoulder strengths come straight from muscle size and were not checked; the hip
+stretches with about 650 N m, which is surely too much.
+
 What is measured and what is not: muscle sizes and paths come from the scan. Force per area (60 N/cm²), tendon give and
 the extra roundness of a tense belly (16 %) are typical values, and muscles share a load by strength and lever, not as a
 nervous system would. Read the efforts as a good estimate for games and films, not as a clinical measurement. Holding
