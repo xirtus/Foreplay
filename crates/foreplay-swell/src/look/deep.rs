@@ -420,7 +420,7 @@ impl Look {
     /// Draws one moment under water into `out`, `size` pixels large.
     pub fn draw_under(&mut self, out: &wgpu::TextureView, size: (u32, u32), m: &Under<'_>) {
         self.resize(size);
-        let still = Moment { time: m.time, eye: m.eye, exposure: m.exposure, rider: m.focus, trail: &[], wake: &[], bones: &[], coast: 0.0 };
+        let still = Moment { time: m.time, eye: m.eye, exposure: m.exposure, rider: m.focus, trail: &[], wake: &[], bones: &[], herds: &[], coast: 0.0 };
         let Some(mut reef) = self.reef.take() else { return };
         // the shadows cover what is near, sharpest where one looks; whole steps, so that they do not crawl
         let reach = 24.0f32;

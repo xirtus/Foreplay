@@ -24,7 +24,7 @@ const GRID: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x4
 const CORNER: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32];
 const HUNG: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 4 => Uint8x4, 5 => Float32x4];
 /// Bones of all the animals together, and of one.
-pub const BONES: usize = 96;
+pub const BONES: usize = 384;
 pub const EACH: usize = 12;
 pub const TRAIL: usize = 96;
 /// Points of the board's wake that are drawn.
@@ -48,6 +48,13 @@ pub struct Hung {
     pub skin: Corner,
     pub bones: [u8; 4],
     pub weights: [f32; 4],
+}
+
+/// So many animals that wear the same skin, one of those given to [`Look::add_animal`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Herd {
+    pub skin: usize,
+    pub many: usize,
 }
 
 /// Where a bone has gone: a turn (x, y, z, w), and what to add after it.
@@ -90,6 +97,8 @@ pub struct Moment<'a> {
     pub wake: &'a [[f32; 4]],
     /// Bones of the animals, [`EACH`] for every one of them.
     pub bones: &'a [Bone],
+    /// Who wears what, in the order of the bones.
+    pub herds: &'a [Herd],
     /// How far the coast has slid along with the ride.
     pub coast: f32,
 }
@@ -163,7 +172,7 @@ pub struct Look {
     targets: Option<Targets>,
     coast: Option<Solid>,
     rider: Option<Solid>,
-    pod: Option<Solid>,
+    animals: Vec<Solid>,
     #[cfg(feature = "surfer")]
     reef: Option<deep::Reef>,
 }
@@ -396,14 +405,14 @@ impl Look {
             targets: None,
             coast: None,
             rider: None,
-            pod: None,
+            animals: Vec::new(),
             #[cfg(feature = "surfer")]
             reef: None,
             device: device.clone(),
             queue: queue.clone(),
         };
         // paint the sky once
-        let still = Moment { time: 0.0, eye: Eye { at: Vec3::Y, to: Vec3::X, up: Vec3::Y, fov: 60.0, wet: 0.0, under: false }, exposure: 1.0, rider: Vec3::ZERO, trail: &[], wake: &[], bones: &[], coast: 0.0 };
+        let still = Moment { time: 0.0, eye: Eye { at: Vec3::Y, to: Vec3::X, up: Vec3::Y, fov: 60.0, wet: 0.0, under: false }, exposure: 1.0, rider: Vec3::ZERO, trail: &[], wake: &[], bones: &[], herds: &[], coast: 0.0 };
         me.write(&still, (4096, 2048));
         let mut enc = device.create_command_encoder(&Default::default());
         {
@@ -481,10 +490,12 @@ impl Look {
         self.coast = Some(self.upload(corners, index));
     }
 
-    /// The animal that swims here, at rest. Each picture's [`Moment::bones`] say how many there are and how they move.
-    pub fn set_animal(&mut self, corners: &[Hung], index: &[u32]) {
+    /// An animal that lives here, at rest; its number comes back. Each picture's [`Moment::herds`] and
+    /// [`Moment::bones`] say how many there are and how they move.
+    pub fn add_animal(&mut self, corners: &[Hung], index: &[u32]) -> usize {
         let b = |data: &[u8], usage| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("animal"), contents: data, usage });
-        self.pod = Some(Solid { corners: b(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(index), wgpu::BufferUsages::INDEX), count: index.len() as u32 });
+        self.animals.push(Solid { corners: b(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(index), wgpu::BufferUsages::INDEX), count: index.len() as u32 });
+        self.animals.len() - 1
     }
 
     /// The surfer and the board as they are now.
@@ -595,11 +606,15 @@ impl Look {
                 p.set_index_buffer(s.index.slice(..), wgpu::IndexFormat::Uint32);
                 p.draw_indexed(0..s.count, 0, 0..1);
             }
-            if let Some(s) = &self.pod {
-                p.set_pipeline(&self.animal);
+            p.set_pipeline(&self.animal);
+            let mut first = 0;
+            for h in m.herds {
+                let last = (first + h.many as u32).min((m.bones.len().min(BONES) / EACH) as u32);
+                let Some(s) = self.animals.get(h.skin) else { break };
                 p.set_vertex_buffer(0, s.corners.slice(..));
                 p.set_index_buffer(s.index.slice(..), wgpu::IndexFormat::Uint32);
-                p.draw_indexed(0..s.count, 0, 0..(m.bones.len().min(BONES) / EACH) as u32);
+                p.draw_indexed(0..s.count, 0, first..last);
+                first = last;
             }
         }
         let whole = wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 };
