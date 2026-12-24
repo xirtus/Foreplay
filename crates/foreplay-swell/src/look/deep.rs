@@ -633,7 +633,7 @@ impl Look {
             b.prepare(card, &mut enc, &shot, size, lit);
         }
         {
-            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("deep shade"), depth_stencil_attachment: depth(&reef.shade, true), ..Default::default() });
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("deep shade"), timestamp_writes: self.clock.as_ref().and_then(|c| c.over("deep shade")), depth_stencil_attachment: depth(&reef.shade, true), ..Default::default() });
             p.set_bind_group(0, &self.shared, &[]);
             p.set_bind_group(2, &reef.group, &[]);
             p.set_pipeline(&reef.ground_dark);
@@ -641,7 +641,7 @@ impl Look {
             things(&mut p, [&reef.own_dark, &reef.piece_dark, &reef.beast_dark, &reef.plant_dark], true);
         }
         {
-            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("reef"), color_attachments: &[colour(&t.scene, true)], depth_stencil_attachment: depth(&t.depth, true), ..Default::default() });
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("reef"), timestamp_writes: self.clock.as_ref().and_then(|c| c.over("reef")), color_attachments: &[colour(&t.scene, true)], depth_stencil_attachment: depth(&t.depth, true), ..Default::default() });
             p.set_bind_group(0, &self.shared, &[]);
             if !m.eye.under {
                 p.set_pipeline(&self.dome);
@@ -676,7 +676,8 @@ impl Look {
         enc.copy_texture_to_texture(t.scene_tex.as_image_copy(), t.copy_tex.as_image_copy(), whole);
         if m.eye.under {
             let water = |enc: &mut wgpu::CommandEncoder, view, pipe: &wgpu::RenderPipeline, last: bool, k: u32| {
-                let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("water between"), color_attachments: &[colour(view, true)], ..Default::default() });
+                let name = if last { "water between" } else { "shafts" };
+                let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("water between"), timestamp_writes: self.clock.as_ref().and_then(|c| c.over(name)), color_attachments: &[colour(view, true)], ..Default::default() });
                 p.set_bind_group(0, &self.shared, &[]);
                 p.set_bind_group(1, &own.behind, &[]);
                 p.set_bind_group(2, &reef.group, &[]);
@@ -698,7 +699,7 @@ impl Look {
             }
         }
         {
-            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("small things"), color_attachments: &[colour(&t.scene, false)], depth_stencil_attachment: depth(&t.depth, false), ..Default::default() });
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("small things"), timestamp_writes: self.clock.as_ref().and_then(|c| c.over("small things")), color_attachments: &[colour(&t.scene, false)], depth_stencil_attachment: depth(&t.depth, false), ..Default::default() });
             p.set_bind_group(0, &self.shared, &[]);
             p.set_bind_group(1, &own.behind, &[]);
             p.set_bind_group(2, &reef.group, &[]);
@@ -722,6 +723,9 @@ impl Look {
             }
         }
         self.last_look(&mut enc, t, out);
+        if let Some(c) = &self.clock {
+            c.finish(&mut enc);
+        }
         self.queue.submit([enc.finish()]);
         self.reef = Some(reef);
     }

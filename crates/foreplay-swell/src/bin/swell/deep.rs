@@ -13,7 +13,7 @@ use foreplay_swell::dive::life::Who;
 use foreplay_swell::dive::swim::{Hands, STEP};
 use foreplay_swell::dive::world::{Buttons, Cue, Dive};
 use foreplay_swell::dive::wreck;
-use foreplay_swell::look::{Eye, Look};
+use foreplay_swell::look::{Clock, Eye, Look};
 use std::time::Instant;
 
 /// Still cameras: where, where to, field of view.
@@ -180,21 +180,33 @@ pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
             view_formats: &[],
         });
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        look.clock = Clock::new(&look.device, &look.queue);
         let mut all = Vec::new();
+        let mut own = [0.0f32; 2];
+        let mut parts: Vec<(&str, f32)> = Vec::new();
         for _ in 0..frames as usize {
             let t0 = Instant::now();
             d.step(&hands, &Buttons::default());
             d.step(&hands, &Buttons::default());
+            own[0] += t0.elapsed().as_secs_f32() * 1000.0 / frames;
             let eye = d.camera(false, 2.0 * STEP);
             d.mix(&mut look, 2.0 * STEP);
             d.draw(&mut look, &view, (w, h), eye, 2.0 * STEP);
+            own[1] += t0.elapsed().as_secs_f32() * 1000.0 / frames;
             look.device.poll(wgpu::PollType::wait_indefinitely())?;
             all.push(t0.elapsed().as_secs_f32() * 1000.0);
+            for (name, ms) in look.clock.as_ref().map_or(Vec::new(), |c| c.read(&look.device)) {
+                match parts.iter_mut().find(|p| p.0 == name) {
+                    Some(p) => p.1 += ms / frames,
+                    None => parts.push((name, ms / frames)),
+                }
+            }
         }
         // the first ones still make things ready
         let mut all = all.split_off(all.len() / 4);
         all.sort_unstable_by(f32::total_cmp);
         println!("{w}x{h}, blood {}: {:.1} ms a frame in the middle, {:.1} for the slowest twentieth", d.stain().is_some(), all[all.len() / 2], all[all.len() * 19 / 20]);
+        println!("  the processor: {:.1} ms to move, {:.1} to draw; the card: {}", own[0], own[1] - own[0], parts.iter().map(|(n, ms)| format!("{n} {ms:.1}")).collect::<Vec<_>>().join(", "));
         return Ok(());
     }
     for name in ask.view.unwrap_or("game").split(',') {

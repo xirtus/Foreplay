@@ -9,8 +9,10 @@ mod bake;
 mod blood;
 #[cfg(feature = "surfer")]
 pub use blood::Stain;
+pub use clock::Clock;
 #[cfg(feature = "surfer")]
 mod deep;
+mod clock;
 #[cfg(feature = "surfer")]
 pub use deep::{Beast, EYES, Grove, Mote, Piece, Push, Under};
 
@@ -184,6 +186,8 @@ pub struct Look {
     pub wave: Wave,
     pub sun: Vec3,
     pub sun_colour: Vec3,
+    /// Set it to time what is drawn under water.
+    pub clock: Option<Clock>,
     frame: wgpu::Buffer,
     shared: wgpu::BindGroup,
     pass_layout: wgpu::BindGroupLayout,
@@ -429,6 +433,7 @@ impl Look {
             sun,
             // a warm sun not long after sunrise
             sun_colour: Vec3::new(1.0, 0.86, 0.66) * 5.2,
+            clock: None,
             frame,
             shared: first,
             pass_layout,
@@ -699,7 +704,7 @@ impl Look {
     /// Glow round bright things and the tones of film, into `out`.
     fn last_look(&self, enc: &mut wgpu::CommandEncoder, t: &Targets, out: &wgpu::TextureView) {
         let mut post = |view: &wgpu::TextureView, pipe: &wgpu::RenderPipeline, group: &wgpu::BindGroup| {
-            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("post"), color_attachments: &[colour(view, true)], ..Default::default() });
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("post"), timestamp_writes: self.clock.as_ref().and_then(|c| c.over("post")), color_attachments: &[colour(view, true)], ..Default::default() });
             p.set_pipeline(pipe);
             p.set_bind_group(0, &self.shared, &[]);
             p.set_bind_group(1, group, &[]);
