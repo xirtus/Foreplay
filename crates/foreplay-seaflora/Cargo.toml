@@ -9,6 +9,7 @@ description = "Flora under water: sea grass, floating sargassum, reef algae and 
 [dependencies]
 bevy_math = { workspace = true }
 bytemuck = { workspace = true }
+foreplay-bouquet = { path = "../foreplay-bouquet" }
 
 [dev-dependencies]
 foreplay-quarry = { path = "../foreplay-quarry" }
