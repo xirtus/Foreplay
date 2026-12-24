@@ -1055,6 +1055,10 @@ impl IslandGame {
         }
         if ro.exploded {
             self.toast("BOOM");
+        } else if !ro.failed.is_empty() {
+            let mut line = ro.failed.iter().take(3).map(|f| f.says()).collect::<Vec<_>>().join(", ");
+            line[..1].make_ascii_uppercase();
+            self.toast(line);
         }
         for &c in &ro.blasts {
             self.blast_bodies(c, &world);
