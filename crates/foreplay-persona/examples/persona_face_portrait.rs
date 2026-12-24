@@ -22,6 +22,8 @@
 //! ([`foreplay_people::face_mix::mix_people`]).
 //! `--control TEXT` changes any part of the face, for example
 //! `brow_up=0.5,eye_apart:l=0.3,@nose_tip=0/0.2/0` ([`FaceControls::parse`]).
+//! `--sides SEED[,AMOUNT]` makes the two sides differ as in real people
+//! ([`natural_sides`]).
 //! `--before LOD1.pssp` renders the same framing the way Persona drew faces
 //! before the faces work (lod1 mesh, flat albedo, no eyes or detail).
 
@@ -34,6 +36,7 @@ use foreplay_persona::detail_mesh::PersonaDetailMesh;
 use foreplay_persona::face_build::{FaceBuild, FaceShift};
 use foreplay_persona::face_cast::{CastMember, cast_member, default_cast_member};
 use foreplay_persona::face_control::{FaceControls, FaceMesh};
+use foreplay_persona::face_sides::natural_sides;
 use foreplay_persona::face_space::{
     FaceRig, attach_head, face_preset, neck_cut_height, vertex_normals,
 };
@@ -166,6 +169,11 @@ fn main() {
                 }
             }
             // Any face control, dragged point or pin: see `face_control`.
+            "--sides" => {
+                let (seed, amount) = v.split_once(',').unwrap_or((&v, "1"));
+                let own = natural_sides(seed.parse().expect("seed"), amount.parse().expect("amount"));
+                controls.add_from(&own, 1.0);
+            }
             "--control" => {
                 let more = FaceControls::parse(&v).expect("face controls");
                 controls.add_from(&more, 1.0);
