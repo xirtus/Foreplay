@@ -259,7 +259,7 @@ fn main() -> Res<()> {
         let across = side.cross(bevy_math::Vec3::Y);
         let (eye, to) = if fire {
             (house - side * 17.0 + across * 13.0 + bevy_math::Vec3::Y * 2.4, house + bevy_math::Vec3::Y * 3.6)
-        } else if giant { (from + side * 1.0 - across * 1.0 + bevy_math::Vec3::Y * 2.2, house - across * 5.0 + bevy_math::Vec3::Y * 4.8) } else { (from + side * 6.0 + across * 9.0 + bevy_math::Vec3::Y * 2.6, from + side * 14.0 + bevy_math::Vec3::Y * 0.9) };
+        } else if giant { (from + side * 1.0 - across * 1.0 + bevy_math::Vec3::Y * 2.2, house - across * 5.0 + bevy_math::Vec3::Y * 4.8) } else { (from + side * 7.0 + across * 6.5 + bevy_math::Vec3::Y * 1.75, from + side * 14.5 - across * 0.5 + bevy_math::Vec3::Y * 1.15) };
         let v = View { name: "block", cam: look(opt.size, eye.to_array(), to.to_array(), 58.0, 0.0, 0.25, 30_000.0), sun: (house.to_array(), if giant { 90.0 } else { 60.0 }), reach: 1500.0, exposure: 0.50 };
         let sun = Sun { dir: (across * 0.7 - side * 0.5 + bevy_math::Vec3::Y * 0.6).normalize().to_array(), color: [6.2, 5.15, 3.95], ..Default::default() };
         r.distance_haze(0.00013);

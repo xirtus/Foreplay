@@ -133,3 +133,47 @@ impl Yard {
         r.instances(self.first, &self.instances)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shaders_share_no_names() {
+        let text = material(include_str!("../skyline/material.wgsl"));
+        let mut names: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("fn ")).map(|l| l.split('(').next().unwrap_or(l)).collect();
+        let all = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), all);
+        assert!(names.contains(&"close_up") && names.contains(&"lit_side"));
+    }
+
+    #[test]
+    fn grass_stands_on_open_ground_only() {
+        use foreplay_tessera_scatter::{ScatterLod, ScatterPrototype, ScatterVertex};
+        // a meadow 80 m square, and a slab of road along half of it
+        let sheet = |x0: f32, x1: f32, y: f32, material: u32| ScatterPrototype {
+            lods: vec![ScatterLod {
+                vertices: [(x0, 0.0), (x1, 0.0), (x1, 80.0), (x0, 80.0)].map(|(x, z)| ScatterVertex { pos: [x, y, z], normal: [0.0, 1.0, 0.0], uv: [1.0, 0.0], aux: 0.0 }).to_vec(),
+                indices: vec![0, 2, 1, 0, 3, 2],
+                min_px: 0.0,
+            }],
+            material,
+            two_sided: true,
+        };
+        let protos = [sheet(0.0, 80.0, 5.0, crate::land::LAND), sheet(40.0, 80.0, 5.1, 35)];
+        let put = |proto| ScatterInstance { m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], proto, ..Default::default() };
+        let all = [put(0), put(1)];
+        let mut walls = Walls::new(&protos, &all, &[]);
+        let eye = Vec3::new(40.0, 6.7, 40.0);
+        let mut yard = Yard::new(&mut Scene::default());
+        assert!(!yard.lay(eye, &walls, |_| false), "nothing has been read yet");
+        walls.come(eye.xz(), 40.0);
+        assert!(yard.lay(eye, &walls, |p| p.y < 30.0));
+        let up: Vec<_> = yard.instances.iter().filter(|i| i.m[1][1] != 0.0).collect();
+        assert!(up.len() > 5000, "{}", up.len());
+        assert!(up.iter().all(|i| i.m[0][3] < 40.0 && i.m[2][3] >= 30.0 && (i.m[1][3] - 5.0).abs() < 0.05));
+        assert!(!yard.lay(eye + Vec3::X, &walls, |_| false), "it lies well a step further");
+    }
+}

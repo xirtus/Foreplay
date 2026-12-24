@@ -57,7 +57,16 @@ fn close_road(o: ptr<function, Look>, s: ScatterSurface, n0: vec3f, near: f32, p
     (*o).n = normalize(mix((*o).n, tilted(n0, dx, dz), near));
     let painted = smoothstep(0.25, 0.40, (*o).albedo.g);
     let age = 0.80 + 0.45 * vn(vec3f(p * 0.5, 12.0));
-    var c = b.c * age;
+    var c = b.c * age * vec3f(0.90, 0.97, 1.07);
+    // trenches cut and closed again, darker and smoother, with a sealed rim
+    let q = vec2f(s.uv.x * 0.42, s.uv.y * 0.085) + 0.02 * vn(vec3f(p * 1.5, 3.0));
+    let cut = soil_h32(floor(q) + 11.0); let in_cut = abs(fract(q) - 0.5);
+    let rim = 0.5 * vec2f(0.45 + 0.5 * cut.y, 0.25 + 0.7 * cut.z) - in_cut;
+    let mended = step(0.80, cut.x) * step(0.0, min(rim.x, rim.y));
+    c = mix(c, c * vec3f(0.52, 0.53, 0.56), mended);
+    c = mix(c, vec3f(0.010), mended * (1.0 - smoothstep(0.0, 0.02, min(rim.x, rim.y * 5.0))) * 0.7);
+    // oil down the middle of the lane, rubber where they brake
+    c *= 1.0 - 0.35 * smoothstep(0.55, 0.0, across) * smoothstep(-0.2, 0.5, vn(vec3f(p * 1.1, 51.0)));
     // paint is gone from the hollows and from the tops the tyres reach
     c = mix(c, (*o).albedo, painted * smoothstep(-0.0024, -0.0012, b.h));
     c = mix(c, vec3f(0.012, 0.011, 0.010), crack * 0.70);
