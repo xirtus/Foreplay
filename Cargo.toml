@@ -40,6 +40,7 @@ members = [
     "crates/foreplay-iguazu",
     "crates/foreplay-ground",
     "crates/foreplay-quarry",
+    "crates/foreplay-reef",
     "crates/foreplay-crumple",
     "crates/foreplay-metro",
     "crates/foreplay-eris",

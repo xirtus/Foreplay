@@ -2383,6 +2383,7 @@ dependencies = [
  "foreplay-core",
  "foreplay-drape",
  "foreplay-eyes",
+ "foreplay-motion",
  "foreplay-people",
  "foreplay-skin",
  "gltf",
@@ -2580,6 +2581,20 @@ dependencies = [
  "foreplay-core",
  "foreplay-render",
  "proptest",
+ "wgpu",
+]
+
+[[package]]
+name = "foreplay-reef"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "foreplay-quarry",
+ "image",
+ "libm",
+ "naga",
+ "pollster",
  "wgpu",
 ]
 

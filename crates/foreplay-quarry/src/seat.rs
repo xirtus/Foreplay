@@ -45,7 +45,9 @@ impl GroundGrid {
     }
 }
 
-pub(crate) fn seat(g: &Grid, l: f32) -> (GroundGrid, GroundGrid) {
+/// The footprint and the top of whatever a grid holds, `l` metres long, standing on y = 0.
+#[must_use]
+pub fn seat(g: &Grid, l: f32) -> (GroundGrid, GroundGrid) {
     let [nx, ny, nz] = g.n;
     // a rim of open ground, so the distance is known a little way out
     let rim = ((0.12 * l / g.h) as usize).max(4);
