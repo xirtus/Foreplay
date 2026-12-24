@@ -1163,7 +1163,8 @@ pub const V3: [CastMember; 10] = [
     v3("Juno v3", REAL[4]),
 ];
 
-/// The named sets of ready people.
+/// The named sets of ready people, ordered oldest → newest so the last entry
+/// is always the newest face set (`"lifelike"` today).
 pub static CAST_SETS: [(&str, &[CastMember]); 6] = [
     ("cavepeople", &CAVEPEOPLE),
     ("first real", &FIRST_REAL),
@@ -1172,6 +1173,32 @@ pub static CAST_SETS: [(&str, &[CastMember]); 6] = [
     ("eighth wave", &EIGHTH_WAVE),
     ("lifelike", &LIFELIKE),
 ];
+
+/// Returns the newest face set (`CAST_SETS` last entry: currently `"lifelike"`).
+///
+/// Whenever a newer cast set is appended to [`CAST_SETS`], all callers using
+/// this helper automatically default to the newest face set.
+#[must_use]
+pub fn latest_cast_set() -> (&'static str, &'static [CastMember]) {
+    CAST_SETS[CAST_SETS.len() - 1]
+}
+
+/// Returns the members of the newest face set ([`latest_cast_set`]).
+#[must_use]
+pub fn latest_cast() -> &'static [CastMember] {
+    latest_cast_set().1
+}
+
+/// Returns the canonical default face from the newest face set (prefers
+/// `"Elowen"` inside [`latest_cast`], falling back to its first member).
+#[must_use]
+pub fn default_cast_member() -> &'static CastMember {
+    let newest = latest_cast();
+    newest
+        .iter()
+        .find(|c| c.name.eq_ignore_ascii_case("Elowen"))
+        .unwrap_or(&newest[0])
+}
 
 /// Everyone in every set.
 pub fn all_cast() -> impl Iterator<Item = &'static CastMember> {
@@ -1182,6 +1209,28 @@ pub fn all_cast() -> impl Iterator<Item = &'static CastMember> {
 #[must_use]
 pub fn cast_member(name: &str) -> Option<&'static CastMember> {
     all_cast().find(|c| c.name.eq_ignore_ascii_case(name))
+}
+
+/// Finds a cast member by name preferring the newest face set first.
+///
+/// Searches [`CAST_SETS`] from newest to oldest, and if a caller asks for an
+/// un-versioned woman from `first real`/`real` (e.g. `"Sky"`), upgrades to her
+/// newer `"Sky v3"` entry when present.
+#[must_use]
+pub fn cast_member_latest(name: &str) -> Option<&'static CastMember> {
+    let v3_candidate = format!("{name}{V3_NAME}");
+    for (_, set) in CAST_SETS.iter().rev() {
+        if let Some(m) = set
+            .iter()
+            .find(|c| c.name.eq_ignore_ascii_case(&v3_candidate))
+        {
+            return Some(m);
+        }
+        if let Some(m) = set.iter().find(|c| c.name.eq_ignore_ascii_case(name)) {
+            return Some(m);
+        }
+    }
+    None
 }
 
 impl CastMember {
@@ -1372,5 +1421,22 @@ mod tests {
             assert_eq!((old.base, old.shape), (c.base, c.shape));
             assert_ne!(old.face().sculpt, c.face().sculpt, "{}", c.name);
         }
+    }
+
+    #[test]
+    fn default_cast_always_uses_newest_set() {
+        let (set_name, members) = latest_cast_set();
+        assert_eq!(set_name, CAST_SETS.last().unwrap().0);
+        assert_eq!(set_name, "lifelike");
+        assert!(!members.is_empty());
+
+        let def = default_cast_member();
+        assert!(
+            latest_cast().iter().any(|m| m.name == def.name),
+            "default_cast_member `{}` must come from latest_cast `{set_name}`",
+            def.name
+        );
+        assert_eq!(cast_member_latest("Sky").map(|m| m.name), Some("Sky v3"));
+        assert_eq!(cast_member_latest("Elowen").map(|m| m.name), Some("Elowen"));
     }
 }

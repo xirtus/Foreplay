@@ -32,7 +32,7 @@ use foreplay_people::basis::head_size_offset;
 use foreplay_people::{Expression, FaceMuscles, Motion, Person, PersonRecipe, ScanExpression};
 use foreplay_persona::detail_mesh::PersonaDetailMesh;
 use foreplay_persona::face_build::{FaceBuild, FaceShift};
-use foreplay_persona::face_cast::{CastMember, cast_member};
+use foreplay_persona::face_cast::{CastMember, cast_member, default_cast_member};
 use foreplay_persona::face_control::{FaceControls, FaceMesh};
 use foreplay_persona::face_space::{
     FaceRig, attach_head, face_preset, neck_cut_height, vertex_normals,
@@ -73,6 +73,7 @@ fn main() {
     let mut lod1: Option<PersonaShapeSpace> = None;
     let mut detail: Option<PersonaDetailMesh> = None;
     let mut face = 0usize;
+    let mut explicit_face = false;
     // Someone from the house cast, by name.
     let mut cast: Option<&CastMember> = None;
     let mut recipe: Option<PersonRecipe> = None;
@@ -169,7 +170,10 @@ fn main() {
                 let more = FaceControls::parse(&v).expect("face controls");
                 controls.add_from(&more, 1.0);
             }
-            "--face" => face = v.parse().unwrap_or(0),
+            "--face" => {
+                face = v.parse().unwrap_or(0);
+                explicit_face = true;
+            }
             "--pitch" => pitch = v.parse().unwrap_or(0.0),
             "--zoom" => zoom = v.parse().unwrap_or(1.0),
             "--rise" => camera_rise = v.parse().ok(),
@@ -200,6 +204,16 @@ fn main() {
             _ => over.push((a.trim_start_matches("--").to_string(), v)),
         }
         i += 2;
+    }
+    // Default to the newest face set whenever no explicit cast/preset/person/scan was asked for.
+    if cast.is_none()
+        && !explicit_face
+        && recipe.is_none()
+        && scan.is_none()
+        && named.is_none()
+        && mixed.is_none()
+    {
+        cast = Some(default_cast_member());
     }
     let mut params = face_preset(face);
     let mut cast_scan = false;
