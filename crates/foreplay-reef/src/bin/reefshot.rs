@@ -6,11 +6,14 @@
 //!  `form:sx,sy,sz:seed[:key=value,...]`: block, ledge, arch or rubble, with the keys x y z yaw
 //!  scale undercut holes growth cells lod life. Or staghorn, table, brain, fan, boulder, plate,
 //!  pillar, plume, tubes or barrel, where the size may be left out: `brain::3:x=1`.
+//!  `--plan FILE` places what a saved `foreplay_bouquet` plan says, on hilly sand; `--wider M`,
+//!  `--thick X` and `--grown X` turn those dials of all its patches.
 //!  Cold water: cobble, granite, pile, pinnacle. `settle=3` puts corals on a reef rock.
 use std::time::Instant;
 
-use bevy_math::{Mat3, Vec3};
+use bevy_math::{Mat3, Vec2, Vec3};
 use bytemuck::{Pod, Zeroable};
+use foreplay_bouquet::{Ask, Ground, Grown, Kind, Plan, Shape, Shelf, apply_edits, fill};
 use foreplay_quarry::noise::noise;
 use foreplay_reef::{
     ColdForm, ColdSpec, Coral, CoralSpec, Form, Lod, ReefSpec, SettleSpec, Vertex, cold_rock,
@@ -112,6 +115,129 @@ fn bvh(v: &[Vert], tris: &mut [[u32; 4]]) -> Vec<Node> {
     nodes
 }
 
+/// The sea floor: sand in ripples, over hills when a plan is placed on it.
+struct Sand {
+    hills: f32,
+    depth: f32,
+}
+
+impl Ground for Sand {
+    fn bounds(&self) -> [[f32; 2]; 2] {
+        [[-45.0; 2], [45.0; 2]]
+    }
+    fn height(&self, x: f32, z: f32) -> f32 {
+        let p = Vec3::new(x, 0.0, z);
+        let bend = noise(p * 0.45) * 1.6 + noise(p * 1.7) * 0.35;
+        let a = (x * 0.55 + z + bend) * 26.0;
+        let crest = 1.0 - (a * 0.5).sin().abs();
+        let near = 0.35 + 0.65 * noise(p * 0.8 + Vec3::splat(5.0)).abs().min(1.0);
+        let hills = noise(p * 0.11 + Vec3::splat(3.0)) * 1.6 + noise(p * 0.27) * 0.4;
+        -0.03
+            + 0.030 * crest * near
+            + 0.05 * noise(p * 0.6)
+            + 0.004 * noise(p * 23.0)
+            + self.hills * hills
+    }
+    fn water(&self, _x: f32, _z: f32) -> Option<f32> {
+        Some(self.depth)
+    }
+}
+
+struct Sown {
+    thing: Grown,
+    at: Vec3,
+    turn: Mat3,
+    size: f32,
+    seed: u32,
+}
+
+/// Everything a plan places.
+fn sow(plan: &Plan, ground: &Sand) -> Vec<Sown> {
+    let mut shelf = Shelf::default();
+    foreplay_quarry::kinds::stock(&mut shelf);
+    foreplay_reef::kinds::stock(&mut shelf);
+    let mut out: Vec<Sown> = Vec::new();
+    for patch in &plan.patches {
+        let kind = |id: &str| shelf.get(id).unwrap_or_else(|| panic!("no kind {id}"));
+        let kinds: Vec<&dyn Kind> = patch.mix.iter().map(|p| &**kind(&p.kind)).collect();
+        let habits = patch.mix.iter().zip(&kinds);
+        let habits: Vec<_> = habits.map(|(p, k)| k.habits(&p.settings)).collect();
+        let clear = |p: Vec2| {
+            out.iter()
+                .map(|s| s.at.distance(Vec3::new(p.x, s.at.y, p.y)) - s.thing.foot * s.size)
+                .fold(f32::INFINITY, f32::min)
+        };
+        let t = Instant::now();
+        let mut places = fill(patch, &habits, ground, &clear, None);
+        apply_edits(patch, &habits, ground, None, &mut places);
+        println!("{}: {} places, {:?}", patch.name, places.len(), t.elapsed());
+        let mut ones: Vec<(usize, u32)> = places.iter().map(|p| (p.pick, p.variant)).collect();
+        ones.sort_unstable();
+        ones.dedup();
+        let grown: Vec<Grown> = std::thread::scope(|s| {
+            let work: Vec<_> = ones
+                .iter()
+                .map(|(pick, variant)| {
+                    let ask = Ask::new(&patch.mix[*pick].settings, u64::from(*variant) + 1);
+                    let kind = kinds[*pick];
+                    s.spawn(move || kind.grow(&ask).expect("grow"))
+                })
+                .collect();
+            work.into_iter().map(|w| w.join().expect("grow")).collect()
+        });
+        out.extend(places.iter().map(|p| {
+            let i = ones.binary_search(&(p.pick, p.variant)).expect("grown");
+            Sown {
+                thing: grown[i].clone(),
+                at: p.at,
+                turn: Mat3::from_quat(p.turn),
+                size: p.size,
+                seed: (p.key >> 3) as u32 % 5,
+            }
+        }));
+    }
+    out
+}
+
+/// A thing where it stands, moved into one list of triangles.
+#[allow(clippy::too_many_arguments)]
+fn put(
+    (verts, tris, things): (&mut Vec<Vert>, &mut Vec<[u32; 4]>, &mut Vec<Thing>),
+    vs: &[Vertex],
+    is: &[u32],
+    [kind, seed]: [u32; 2],
+    life: f32,
+    m: Mat3,
+    at: Vec3,
+    scale: f32,
+) {
+    let inv = m.transpose() * (1.0 / scale);
+    let o = inv * at;
+    let id = things.len() as u32;
+    let row = |i: usize| [inv.x_axis[i], inv.y_axis[i], inv.z_axis[i], -o[i]];
+    things.push(Thing {
+        r: [row(0), row(1), row(2)],
+        kind,
+        seed,
+        life,
+        pad: 0.0,
+    });
+    let base = verts.len() as u32;
+    verts.extend(vs.iter().map(|v| Vert {
+        pos: (m * Vec3::from(v.pos) * scale + at).into(),
+        bed: v.uv[0],
+        normal: (m * Vec3::from(v.normal)).into(),
+        fresh: v.uv[1],
+        open: v.aux,
+        thing: id,
+        pad: [0; 2],
+    }));
+    tris.extend(
+        is.chunks_exact(3)
+            .map(|t| [t[0] + base, t[1] + base, t[2] + base, 0]),
+    );
+}
+
 fn v3(s: &str) -> Vec3 {
     let p: Vec<f32> = s.split(',').map(|x| x.parse().expect("number")).collect();
     Vec3::new(p[0], p[1], p[2])
@@ -129,6 +255,8 @@ fn main() {
     let mut tris: Vec<[u32; 4]> = Vec::new();
     let mut things = vec![Thing::default()];
     let mut grown_before = std::collections::HashMap::<(u32, u64), Vec<Lod>>::new();
+    let mut plan: Option<Plan> = None;
+    let (mut wider, mut thick, mut young) = (0.0f32, 1.0f32, 1.0f32);
     while let Some(a) = args.next() {
         let mut val = || args.next().unwrap_or_else(|| panic!("{a} needs a value"));
         match a.as_str() {
@@ -144,6 +272,13 @@ fn main() {
             "--sun" => sun = v3(&val()),
             "--depth" => depth = val().parse().expect("metres"),
             "--exposure" => exposure = val().parse().expect("number"),
+            "--plan" => {
+                let text = std::fs::read_to_string(val()).expect("plan");
+                plan = Some(serde_json::from_str(&text).expect("plan"));
+            }
+            "--wider" => wider = val().parse().expect("metres"),
+            "--thick" => thick = val().parse().expect("number"),
+            "--grown" => young = val().parse().expect("0 to 1"),
             "--fov" => fov = val().parse().expect("degrees"),
             _ => {
                 let part: Vec<&str> = a.split(':').collect();
@@ -235,35 +370,8 @@ fn main() {
                 let scale = key("scale").unwrap_or(1.0);
                 let m = Mat3::from_rotation_y(key("yaw").unwrap_or(0.0).to_radians());
                 let life = key("life").unwrap_or(1.0);
-                let mut put =
-                    |vs: &[Vertex], is: &[u32], kind, seed, m: Mat3, at: Vec3, scale: f32| {
-                        let inv = m.transpose() * (1.0 / scale);
-                        let o = inv * at;
-                        let id = things.len() as u32;
-                        let row = |i: usize| [inv.x_axis[i], inv.y_axis[i], inv.z_axis[i], -o[i]];
-                        things.push(Thing {
-                            r: [row(0), row(1), row(2)],
-                            kind,
-                            seed,
-                            life,
-                            pad: 0.0,
-                        });
-                        let base = verts.len() as u32;
-                        verts.extend(vs.iter().map(|v| Vert {
-                            pos: (m * Vec3::from(v.pos) * scale + at).into(),
-                            bed: v.uv[0],
-                            normal: (m * Vec3::from(v.normal)).into(),
-                            fresh: v.uv[1],
-                            open: v.aux,
-                            thing: id,
-                            pad: [0; 2],
-                        }));
-                        tris.extend(
-                            is.chunks_exact(3)
-                                .map(|t| [t[0] + base, t[1] + base, t[2] + base, 0]),
-                        );
-                    };
-                put(&vs, &is, kind, seed, m, at, scale);
+                let to = (&mut verts, &mut tris, &mut things);
+                put(to, &vs, &is, [kind, seed], life, m, at, scale);
                 for s in &settled {
                     // two colonies of each kind are enough, turned and scaled
                     let own = u64::from(s.pick % 2) + 3;
@@ -278,10 +386,11 @@ fn main() {
                     let seen = s.scale * scale / eye.distance(to);
                     let l = &l[usize::from(seen < 0.16) + usize::from(seen < 0.055)];
                     put(
+                        (&mut verts, &mut tris, &mut things),
                         &l.vertices,
                         &l.indices,
-                        s.coral as u32,
-                        s.pick % 5,
+                        [s.coral as u32, s.pick % 5],
+                        life,
                         m * Mat3::from_quat(s.turn),
                         to,
                         s.scale * scale,
@@ -293,21 +402,73 @@ fn main() {
             }
         }
     }
-    // the sea floor: sand in ripples, finer near the middle
+    let sand = Sand {
+        hills: f32::from(u8::from(plan.is_some())),
+        depth,
+    };
+    if let Some(plan) = &mut plan {
+        for p in &mut plan.patches {
+            if !matches!(p.shape, Shape::Spots(_)) {
+                p.rules.wider += wider;
+                p.rules.thick *= thick;
+            }
+            p.rules.grown *= young;
+        }
+        for s in sow(plan, &sand) {
+            for part in &s.thing.parts {
+                // as fine as the eye can tell
+                let seen = |size: f32, at: Vec3| {
+                    let far = 2.0 * size / eye.distance(at).max(0.1);
+                    [0.10, 0.035, 0.012].iter().filter(|l| far < **l).count()
+                };
+                let wide = part.lods[0].vertices.iter();
+                let wide = wide.map(|v| Vec3::from(v.pos).length()).fold(0.0, f32::max);
+                for seat in &part.seats {
+                    let col = |k: usize| Vec3::from_array(seat.m.map(|r| r[k]));
+                    let own = col(0).length();
+                    let m = s.turn * Mat3::from_cols(col(0), col(1), col(2)) * (1.0 / own);
+                    let at = s.at + s.turn * col(3) * s.size;
+                    let scale = own * s.size;
+                    let lod = seen(wide * scale, at).min(part.lods.len() - 1);
+                    let l = &part.lods[lod];
+                    let vs: Vec<Vertex> = l
+                        .vertices
+                        .iter()
+                        .map(|v| Vertex {
+                            pos: v.pos,
+                            normal: v.normal,
+                            uv: v.uv,
+                            aux: v.aux,
+                        })
+                        .collect();
+                    let seed = if seat.seed == 0 {
+                        s.seed
+                    } else {
+                        seat.seed % 5
+                    };
+                    let to = (&mut verts, &mut tris, &mut things);
+                    put(
+                        to,
+                        &vs,
+                        &l.indices,
+                        [part.skin.code, seed],
+                        1.0,
+                        m,
+                        at,
+                        scale,
+                    );
+                }
+            }
+        }
+    }
+    // finer near the middle
     let base = verts.len() as u32;
     let n = 700u32;
     let far = |i: u32| {
         let t = i as f32 / (n - 1) as f32 * 2.0 - 1.0;
         t * 6.0 + t * t * t * t * t * 40.0
     };
-    let height = |x: f32, z: f32| {
-        let p = Vec3::new(x, 0.0, z);
-        let bend = noise(p * 0.45) * 1.6 + noise(p * 1.7) * 0.35;
-        let a = (x * 0.55 + z + bend) * 26.0;
-        let crest = 1.0 - (a * 0.5).sin().abs();
-        let near = 0.35 + 0.65 * noise(p * 0.8 + Vec3::splat(5.0)).abs().min(1.0);
-        -0.03 + 0.030 * crest * near + 0.05 * noise(p * 0.6) + 0.004 * noise(p * 23.0)
-    };
+    let height = |x: f32, z: f32| sand.height(x, z);
     for j in 0..n {
         for i in 0..n {
             let (x, z) = (far(i), far(j));
