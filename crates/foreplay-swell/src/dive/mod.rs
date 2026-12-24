@@ -8,6 +8,7 @@
 //! beach. [`site`] is the place and its water, [`swim`] the way a diver moves.
 
 pub mod figure;
+pub mod finds;
 pub mod garden;
 pub mod harpoon;
 pub mod life;
