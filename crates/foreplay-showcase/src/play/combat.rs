@@ -963,7 +963,7 @@ impl Combat {
     pub fn weapon_socket_draw(&mut self, hand_xform: Mat4) -> Option<DynDraw> {
         self.hand_xform = Some(hand_xform);
         let mesh = match self.weapon {
-            WeaponKind::Blade | WeaponKind::Great => self.blade_mesh.clone(),
+            w if !w.is_gun() => self.blade_mesh.clone(),
             _ => {
                 let g = self.current_gun()?;
                 if g.model.is_some() {
@@ -1038,7 +1038,7 @@ impl Combat {
             // no hero socket wired yet: draw the weapon at the stand-in hand
             let h = self.hand();
             let mesh = match self.weapon {
-                WeaponKind::Blade | WeaponKind::Great => self.blade_mesh.clone(),
+                w if !w.is_gun() => self.blade_mesh.clone(),
                 _ => self.current_gun().map(|g| g.mesh.clone()).unwrap_or_else(|| self.blade_mesh.clone()),
             };
             out.push(DynDraw { mesh, model: h });

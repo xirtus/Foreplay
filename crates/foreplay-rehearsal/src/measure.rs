@@ -68,7 +68,7 @@ impl Ours {
         }
         let (body, rig) = combat::body();
         let mut frame = combat::Frame::default();
-        for arms in [combat::Arms::Fists,combat::Arms::Blade,combat::Arms::Great] {
+        for arms in combat::Arms::ALL {
             for (blow, high) in combat::repertoire(arms) {
                 for left in [true, false] {
                     let m = combat::Move::new(blow, arms, combat::Target::at(0.9, (high[0] + high[1]) * 0.5), left, None);

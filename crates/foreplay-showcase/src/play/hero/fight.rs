@@ -25,6 +25,8 @@ pub struct Fight {
     body: BodyPose,
     /// The blade in the right hand's own (T-pose) axes.
     pub blade: Quat,
+    /// The off-hand blade in the left hand's own (T-pose) axes (dual blades).
+    pub off_blade: Quat,
     /// The move shown last, and whether only its upper half was.
     shown: Option<(u32, bool)>,
     free: bool,
@@ -53,7 +55,7 @@ impl Fight {
         let driver = super::learned::driver(&own, sk)?;
         let (one, legs) = combat::body();
         let adviser = super::learned::Adviser::new(&one);
-        Some(Self { adviser, sk: one, legs, driver, scale, frame: Frame::default(), body: BodyPose::default(), blade: combat::carried(), shown: None, free: true })
+        Some(Self { adviser, sk: one, legs, driver, scale, frame: Frame::default(), body: BodyPose::default(), blade: combat::carried(), off_blade: combat::carried_left(), shown: None, free: true })
     }
 
     /// Can the hero fight like this now?
@@ -67,7 +69,9 @@ impl Fight {
         let Some(cue) = cue.filter(|_| Self::covers(a)) else {
             self.shown = None;
             // Back to just carrying it.
-            self.blade = self.blade.slerp(combat::carried(), 1.0 - (-dt / 0.15).exp());
+            let k = 1.0 - (-dt / 0.15).exp();
+            self.blade = self.blade.slerp(combat::carried(), k);
+            self.off_blade = self.off_blade.slerp(combat::carried_left(), k);
             return Shown { fade: before.map(|_| 0.35), whole: false };
         };
         let walking = cue.guard && a.speed > 0.3;
@@ -77,8 +81,13 @@ impl Fight {
             let hand = f.globals.rot[self.sk.find(&["RightHand"]).unwrap_or(0)];
             self.blade = (hand.inverse() * q).normalize();
         }
+        if let Some((_, q)) = f.off_blade {
+            let hand = f.globals.rot[self.sk.find(&["LeftHand"]).unwrap_or(0)];
+            self.off_blade = (hand.inverse() * q).normalize();
+        }
+        let two_hand = cue.play.arms.is_two_handed();
         // Two hands on one grip leave the arms no choice worth asking about.
-        if let Some(i) = self.adviser.as_ref().filter(|_| cue.play.arms != Arms::Great) {
+        if let Some(i) = self.adviser.as_ref().filter(|_| !two_hand && cue.play.arms != Arms::Dual) {
             i.advise(&self.sk, &mut f.globals);
         }
         for p in &mut f.globals.pos {
@@ -86,7 +95,7 @@ impl Fight {
         }
         // Two hands on one grip have to meet there. Any other arm keeps its
         // angles, so a fist stays in line with its forearm on longer arms too.
-        self.driver.copy(&f.globals, if cue.play.arms == Arms::Great { 1.0 } else { 0.0 }, &mut self.body);
+        self.driver.copy(&f.globals, if two_hand { 1.0 } else { 0.0 }, &mut self.body);
         // From where the move began into the body's own space now.
         let back = Quat::from_rotation_y(cue.yaw - a.yaw);
         let here = Quat::from_rotation_y(-a.yaw) * (cue.pos - a.pos);
@@ -107,8 +116,8 @@ impl Fight {
             };
         }
         // Away from the blow itself, wrists stay inside their easy range (a
-        // great sword is held by both, so there they fit the grip).
-        if cue.play.arms != Arms::Great {
+        // two-handed weapon is held by both, so there they fit the grip).
+        if !two_hand {
             let m = &cue.play;
             let away = if m.end > 0.0 { (m.hit - 0.03 - cue.time).max(cue.time - m.through - 0.02) } else { 1.0 };
             let ease = (away / 0.12).clamp(0.0, 1.0);
@@ -117,12 +126,13 @@ impl Fight {
                 pose.rot[l.hand] = pose.rot[l.hand].slerp(held, ease * ease * (3.0 - 2.0 * ease));
             }
         }
-        let fists = cue.play.arms != Arms::Blade;
-        super::anim::set_fingers(pose, RIGHT, if cue.play.arms == Arms::Fists { FIST } else { 1.05 }, 1.0);
-        let curl = if fists { (if cue.play.arms == Arms::Fists { FIST } else { 1.05 }, 1.0) } else { (0.35, 0.3) };
+        let left_armed = two_hand || cue.play.arms == Arms::Dual;
+        let fists = cue.play.arms == Arms::Fists;
+        super::anim::set_fingers(pose, RIGHT, if fists { FIST } else { 1.05 }, 1.0);
+        let curl = if fists { (FIST, 1.0) } else if left_armed { (1.05, 1.0) } else { (0.35, 0.3) };
         super::anim::set_fingers(pose, LEFT, curl.0, curl.1);
         self.shown = Some((cue.serial, walking));
-        self.free = cue.play.arms != Arms::Great;
+        self.free = !two_hand;
         let fade = match before {
             Some(b) if b == (cue.serial, walking) => None,
             Some(_) if !cue.guard => Some(0.10),

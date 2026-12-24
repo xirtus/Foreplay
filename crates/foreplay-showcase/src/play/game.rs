@@ -1310,6 +1310,11 @@ impl IslandGame {
             WeaponKind::Pistol => Held::Pistol,
             WeaponKind::Blade => Held::Machete,
             WeaponKind::Great => Held::Great,
+            WeaponKind::Dual => Held::Dual,
+            WeaponKind::Staff => Held::Staff,
+            WeaponKind::Spear => Held::Spear,
+            WeaponKind::Dagger => Held::Dagger,
+            WeaponKind::Hatchet => Held::Hatchet,
             WeaponKind::Fists => Held::None,
         });
         self.hero.set_look_at(self.combat.locked_target());

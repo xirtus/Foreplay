@@ -174,8 +174,16 @@ impl Raiders {
         } else {
             h.set_fight(e.fight.cue.as_ref());
             h.set_held(match e.fight.cue.as_ref() {
-                Some(c) if c.play.arms == foreplay_motion::combat::Arms::Great => Held::Great,
-                Some(_) => Held::Machete,
+                Some(c) => match c.play.arms {
+                    foreplay_motion::combat::Arms::Fists => Held::None,
+                    foreplay_motion::combat::Arms::Blade => Held::Machete,
+                    foreplay_motion::combat::Arms::Great => Held::Great,
+                    foreplay_motion::combat::Arms::Dual => Held::Dual,
+                    foreplay_motion::combat::Arms::Staff => Held::Staff,
+                    foreplay_motion::combat::Arms::Spear => Held::Spear,
+                    foreplay_motion::combat::Arms::Dagger => Held::Dagger,
+                    foreplay_motion::combat::Arms::Hatchet => Held::Hatchet,
+                },
                 None if e.alert > 0.0 && e.behaviour != Behaviour::Patrol => Held::Rifle,
                 None => Held::None,
             });
