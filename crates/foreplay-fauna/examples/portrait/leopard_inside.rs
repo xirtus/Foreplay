@@ -84,6 +84,7 @@ pub fn build(tris: &mut Vec<Tri>, deep: bool) {
                     fold: 24.0,
                     deep: 2.2,
                     red: 4.6,
+                    flesh: vec3(0.56, 0.215, 0.165),
                 },
             );
         }
