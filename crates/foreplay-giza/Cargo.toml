@@ -1,0 +1,35 @@
+[package]
+name = "foreplay-giza"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "The valley of Giza through five thousand years: measured land, every stone with its years, drifting sand, the Nile and the real stars"
+
+[[bin]]
+name = "giza-web"
+path = "src/bin/giza_web.rs"
+
+[dependencies]
+foreplay-sand = { path = "../foreplay-sand", features = ["render"] }
+bevy_math = { workspace = true }
+glam = { version = "0.33", default-features = false, features = ["bytemuck"] }
+bytemuck = { workspace = true }
+wgpu = { workspace = true }
+libm = "0.2.16"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
+console_error_panic_hook = "0.1"
+
+[dev-dependencies]
+# the monuments and the land are made by their own crates, once, into one file
+foreplay-polyamour = { path = "../foreplay-polyamour" }
+foreplay-terrain = { path = "../foreplay-terrain" }
+image = { workspace = true }
+pollster = { workspace = true }
+
+[lints]
+workspace = true

@@ -20,14 +20,15 @@ const CELL: f32 = 8.0;
 /// Asphalt / lane ribbon segments bucketed on a coarse grid.
 #[derive(Debug, Default)]
 pub struct RoadIndex {
-    segs: Vec<(Vec3, Vec3, f32)>,
+    /// Both ends, half the width, and which road.
+    segs: Vec<(Vec3, Vec3, f32, u32)>,
     cells: HashMap<(i32, i32), Vec<u32>>,
 }
 
 impl RoadIndex {
     pub fn new(lay: &Layout) -> Self {
         let mut idx = RoadIndex::default();
-        for road in &lay.roads {
+        for (r, road) in lay.roads.iter().enumerate() {
             if !matches!(road.kind, RoadKind::Asphalt | RoadKind::Lane) || road.pts.len() < 2 {
                 continue;
             }
@@ -37,7 +38,7 @@ impl RoadIndex {
                 let (a, b) = (road.pts[s], road.pts[(s + 1) % n]);
                 let half = road.width * 0.5;
                 let k = idx.segs.len() as u32;
-                idx.segs.push((a, b, half));
+                idx.segs.push((a, b, half, r as u32));
                 let lo = Vec2::new(a.x.min(b.x), a.z.min(b.z)) - Vec2::splat(half);
                 let hi = Vec2::new(a.x.max(b.x), a.z.max(b.z)) + Vec2::splat(half);
                 for cx in (lo.x / CELL).floor() as i32..=(hi.x / CELL).floor() as i32 {
@@ -55,15 +56,29 @@ impl RoadIndex {
         let p = Vec2::new(x, z);
         let list = self.cells.get(&((x / CELL).floor() as i32, (z / CELL).floor() as i32))?;
         let mut best: Option<f32> = None;
+        // the nearest piece of each road, as `play::world` has it
+        let mut near: Option<(u32, f32, f32)> = None;
         for &k in list {
-            let (a, b, half) = self.segs[k as usize];
+            let (a, b, half, road) = self.segs[k as usize];
             let (a2, b2) = (Vec2::new(a.x, a.z), Vec2::new(b.x, b.z));
             let ab = b2 - a2;
             let t = ((p - a2).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
-            if (a2 + ab * t).distance(p) <= half {
-                let y = a.y + (b.y - a.y) * t + RIBBON_LIFT;
-                best = Some(best.map_or(y, |o: f32| o.max(y)));
+            let d = (a2 + ab * t).distance(p);
+            if d > half {
+                continue;
             }
+            if let Some((r, _, y)) = near
+                && r != road
+            {
+                best = Some(best.map_or(y, |o: f32| o.max(y)));
+                near = None;
+            }
+            if near.is_none_or(|n| d < n.1) {
+                near = Some((road, d, a.y + (b.y - a.y) * t + RIBBON_LIFT));
+            }
+        }
+        if let Some((_, _, y)) = near {
+            best = Some(best.map_or(y, |o: f32| o.max(y)));
         }
         best
     }

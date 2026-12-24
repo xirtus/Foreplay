@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Rays House Independent Adversarial Verifier, Pre-Tonemap Linear-HDR Parity Gate &
-//! Competitive Scorecard (`foreplay-verifier::rays_house_gate`).
+//! Competitive Scorecard (`foreplay-rays-gate`, re-exported as `foreplay-verifier::rays_house_gate`).
+//!
+//! Its own crate so a SexOS program can link the gates without the verifier's other suites
+//! (audio, physics, player...) and run them on the x17's RTX over NVK.
 //!
 //! 1. **Adversarial `proptest` Invariant Suite:**
 //!    - Fuzzes [`GpuSceneContract`] & [`LightRemap`] under arbitrary sequences of entity/light
@@ -93,12 +96,24 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config as ProptestConfig, TestRunner};
 use wgpu::util::DeviceExt;
 
-use crate::VerificationReceipt;
+/// Summary receipt produced by an adversarial verification run (re-exported by
+/// `foreplay-verifier`, which uses the same type for all of its suites).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct VerificationReceipt {
+    pub suite_name: String,
+    pub cases_executed: usize,
+    pub invariants_held: bool,
+}
 
 // ============================================================================
 // Pinned UE5.9 Lumen HWRT + MegaLights Competitive Reference Baselines
 // ============================================================================
 
+/// UNMEASURED PLACEHOLDER (Claude review 2026-12-18): nobody has run UE5 on the same machine
+/// and scene, so this number is a target, not a baseline. The speed check against it only runs
+/// on a real GPU (see [`is_software_adapter`]); a CPU rasteriser's timings mean nothing.
+/// Replace it with a measured UE5 capture of the same scene before claiming a win.
+///
 /// Pinned UE 5.9 Lumen HWRT + MegaLights reference p95 GPU frame time at `1080p`
 /// (`50%` TSR internal trace resolution = `960×540`) on Apple Silicon / mid-tier desktop GPU:
 /// `12.50 ms`.
@@ -108,6 +123,16 @@ pub const PINNED_UE5_LUMEN_HWRT_MEGALIGHTS_1080P_P95_MS: f64 = 12.50;
 pub const PINNED_UE5_LUMEN_HWRT_MEGALIGHTS_720P_P95_MS: f64 = 8.50;
 /// Minimum required p95 GPU frame-time reduction vs UE5 Lumen HWRT + MegaLights (`20%`).
 pub const REQUIRED_UE5_P95_SPEEDUP_PCT: f64 = 20.0;
+
+/// True for CPU Vulkan/GL implementations (lavapipe/llvmpipe, SwiftShader, WARP). Correctness
+/// gates run on them; frame-time gates do not.
+#[must_use]
+pub fn is_software_adapter(adapter_name: &str) -> bool {
+    let n = adapter_name.to_ascii_lowercase();
+    ["llvmpipe", "lavapipe", "swiftshader", "softpipe", "microsoft basic render", "warp"]
+        .iter()
+        .any(|k| n.contains(k))
+}
 
 // ============================================================================
 // Structured Gate Report & Scorecard Types
@@ -215,6 +240,8 @@ pub struct RaysHouseCompetitiveGateReport {
     pub m3_triangle_baseline_p95_ms: f64,
     pub pinned_ue5_lumen_hwrt_megalights_p95_ms: f64,
     pub p95_speedup_vs_ue5_pct: f64,
+    /// False on a software adapter: frame times were recorded but not judged.
+    pub timing_measured_on_real_gpu: bool,
     pub peak_resident_vram_mib: f64,
     pub p99_streaming_ms: f64,
     pub linear_hdr_rmse: f64,
@@ -1652,9 +1679,12 @@ pub fn verify_pre_tonemap_linear_hdr_parity_gate(rd: &WgpuRenderDevice) -> PreTo
             h,
             &m3_ref_1bounce.pixels,
             &u_pixels,
-            2.5,
-            1.5,
-            0.55,
+            // Tightened 2026-12-18 after the sky double-count fix (measured RMSE 0.095,
+            // RelMSE 0.056, HDR-FLIP 0.169, energy 1.055); was 2.5 / 1.5 / 0.55, which let a
+            // 30% brightness error pass.
+            0.15,
+            0.10,
+            0.22,
         )
     };
 
@@ -2445,10 +2475,11 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         all_passed: scorecard_all_passed,
     };
 
+    let timing_measured_on_real_gpu = !is_software_adapter(&hardware_adapter_name);
     let passes_competitive_gate = proptest_receipt.invariants_held
         && parity_report.all_passed
         && scorecard.all_passed
-        && p95_speedup_vs_ue5_pct >= REQUIRED_UE5_P95_SPEEDUP_PCT
+        && (!timing_measured_on_real_gpu || p95_speedup_vs_ue5_pct >= REQUIRED_UE5_P95_SPEEDUP_PCT)
         && peak_resident_vram_mib < 512.0
         && settle_frames <= 6;
 
@@ -2465,6 +2496,7 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         m3_triangle_baseline_p95_ms: m3_baseline_p95_ms,
         pinned_ue5_lumen_hwrt_megalights_p95_ms: pinned_ue5_p95_ms,
         p95_speedup_vs_ue5_pct,
+        timing_measured_on_real_gpu,
         peak_resident_vram_mib,
         p99_streaming_ms,
         linear_hdr_rmse,
@@ -2790,8 +2822,10 @@ fn verify_moonshot2_holoprism_heightfield_grazing_self_shadow(
         let v = (iy as f32 + 0.5) / (ph as f32);
         for ix in 0..pw {
             let u = (ix as f32 + 0.5) / (pw as f32);
-            // Deep central trough flanked by tall ridge crests
-            let ridge = 0.45 * (std::f32::consts::TAU * 2.0 * u).cos()
+            // Crest at the u=0 edge, trough at u=0.5. One period (cos 2*pi*u) is HoloPrism mode m=2;
+            // the old two-period ridge (cos 4*pi*u) is mode 4, outside the face's 4x4 cosine
+            // band, so it compiled to a near-flat face and both rays hit height 0.
+            let ridge = 0.45 * (std::f32::consts::TAU * u).cos()
                 + 0.12 * (std::f32::consts::TAU * 2.0 * v).sin();
             heights.push(ridge);
         }
@@ -2805,10 +2839,12 @@ fn verify_moonshot2_holoprism_heightfield_grazing_self_shadow(
         0,
         0.45,
     );
+    // tangent_u x tangent_v must point +Y (up) so heights rise toward the sun; the old
+    // (+X, +Z) pair gave a -Y base normal and the downward crest ray entered from below.
     let face = compile_matsynth_height_to_holoprism(
-        Vec3::new(-1.0, 0.0, -1.0),
+        Vec3::new(-1.0, 0.0, 1.0),
         Vec3::new(2.0, 0.0, 0.0),
-        Vec3::new(0.0, 0.0, 2.0),
+        Vec3::new(0.0, 0.0, -2.0),
         &heights,
         pw,
         ph,
@@ -2819,12 +2855,12 @@ fn verify_moonshot2_holoprism_heightfield_grazing_self_shadow(
     let surface = HoloPrismSurface::from_faces(vec![face], 512);
     let _tile_surface = HoloPrismSurface::from_faces(vec![ridge_tile.holoprism], 512);
 
-    // Intersect trough (u=0.25 -> cos(pi)=-1.0) vs crest (u=0.5 -> cos(2pi)=+1.0)
+    // Intersect trough (x=0 -> u=0.5 -> cos(pi)=-1.0) vs crest (x=-0.9 -> u=0.05 -> ~+0.95)
     let trough_hit = surface
-        .intersect_ray_nyquist(Vec3::new(-0.5, 2.5, 0.0), Vec3::NEG_Y, 0.01)
+        .intersect_ray_nyquist(Vec3::new(0.0, 2.5, 0.0), Vec3::NEG_Y, 0.01)
         .expect("trough ray hits HoloPrismFace64");
     let crest_hit = surface
-        .intersect_ray_nyquist(Vec3::new(0.0, 2.5, 0.0), Vec3::NEG_Y, 0.01)
+        .intersect_ray_nyquist(Vec3::new(-0.9, 2.5, 0.0), Vec3::NEG_Y, 0.01)
         .expect("crest ray hits HoloPrismFace64");
 
     let grazing_sun = Vec3::new(0.985, 0.17, 0.0).normalize();
@@ -2867,7 +2903,10 @@ fn verify_moonshot2_holoprism_heightfield_grazing_self_shadow(
         title: "HoloPrismFace64 Heightfield Grazing Self-Shadow".to_string(),
         hardware_gpu: backend.is_hardware_accelerated(),
         metric_summary: format!(
-            "trough_grazing={:.3} < zenith={:.3} & crest={:.3}, slope={:.2}, gpu_hit={}",
+            "h_trough={:.3} h_crest={:.3} amp={:.3}, trough_grazing={:.3} < zenith={:.3} & crest={:.3}, slope={:.2}, gpu_hit={}",
+            trough_hit.height_m,
+            crest_hit.height_m,
+            face.amplitude_m,
             trough_grazing.directional_shadow,
             trough_zenith.directional_shadow,
             crest_grazing.directional_shadow,
@@ -2940,7 +2979,11 @@ fn verify_moonshot3_cluster_projection_delta_rut_gloss_anisotropy(
         ));
     }
 
-    let dry_cell = WorldFieldCell32::with_card(ResponseCardId::MuddyLoam, 22.0);
+    // MuddyLoam's card default is already damp (wetness ~0.6), so dry the reference cell out
+    // explicitly; otherwise the "dry" splat is wet too and the gloss contrast is meaningless.
+    let mut dry_cell = WorldFieldCell32::with_card(ResponseCardId::MuddyLoam, 22.0);
+    dry_cell.set_moisture(0.08);
+    dry_cell.set_liquid_fraction(0.0);
     let mut rut_cell = WorldFieldCell32::with_card(ResponseCardId::MuddyLoam, 14.0);
     rut_cell.set_moisture(0.92);
     rut_cell.set_liquid_fraction(0.75);
@@ -2971,23 +3014,26 @@ fn verify_moonshot3_cluster_projection_delta_rut_gloss_anisotropy(
                 .expect("relightable splat rut GPU execution");
             let d = &out.advected_splats[0];
             let r = &out.advected_splats[32];
-            let d_scale = d.scale();
-            let r_scale = r.scale();
-            let d_pbr = d.pbr_params();
-            let r_pbr = r.pbr_params();
-            let aniso = r_scale.x / r_scale.y.max(1e-4);
-            let _ = d_scale;
+            // By design the advect pass keeps each splat's rest scale and base roughness:
+            // F stretches the covariance at projection time (Sigma' = (F R S)(F R S)^T), and
+            // wetness lowers roughness at shading time (rough * (1 - 0.65 wet)). So measure
+            // what the renderer actually draws: F applied to the advected splat's scale, and
+            // the effective roughness of the surface it hands to Rays House.
+            let (_, r_world_scale, _) = deltas[1].push_forward(Vec3::ZERO, r.scale());
+            let aniso = r_world_scale.x / r_world_scale.y.max(1e-4);
+            let r_rough = r.to_rays_house_surface(1.0, [0.0; 2], 0).normal_roughness[3];
+            let d_rough = d.to_rays_house_surface(1.0, [0.0; 2], 0).normal_roughness[3];
             (
                 r.position().y < d.position().y - 0.05
                     && aniso > 2.0
-                    && r_pbr[0] < d_pbr[0] * 0.70
+                    && r_rough < d_rough * 0.70
                     && out.total_hdr_energy > 0.0,
                 true,
                 r.position().y,
                 d.position().y,
                 aniso,
-                r_pbr[0],
-                d_pbr[0],
+                r_rough,
+                d_rough,
             )
         } else {
             let (off_r, sc_r, _) = deltas[1].push_forward(Vec3::ZERO, Vec3::splat(0.09));
@@ -3070,10 +3116,10 @@ fn verify_moonshot4_splats_in_unified_bvh8_shadows_and_reflections(
     let floor_mesh = scene.alloc_mesh_id();
     let floor_mat = scene.alloc_material_id();
     let floor_inst = scene.alloc_instance_id();
-    scene.upsert_material(
-        floor_mat,
-        GpuMaterialDesc::pbr([0.85, 0.85, 0.85], 0.08, 0.85),
-    );
+    // Diffuse floor: the old near-mirror floor (rough 0.08, metal 0.85) has almost no diffuse
+    // term, so the canopy's shadow could not show in the lit render. The reflection check below
+    // traces its ray directly and does not depend on the floor material.
+    scene.upsert_material(floor_mat, GpuMaterialDesc::pbr([0.85, 0.85, 0.85], 0.9, 0.0));
     scene.upsert_mesh(ContractMeshAsset::from_triangles(
         floor_mesh,
         make_quad_tris(8.0, 0.0, [0.0, 1.0, 0.0]),
@@ -3145,8 +3191,11 @@ fn verify_moonshot4_splats_in_unified_bvh8_shadows_and_reflections(
         && hits[2].bary_prim_leaf[3].to_bits() == HeterogeneousLeafKind::GaussianSplat48 as u32;
 
     // Render direct-lit HDR looking down at shadowed center vs lit side floor
+    // Low camera (eye at 0.9 m, under the canopy's 1.35 m underside) so the centre pixel sees
+    // the floor in the canopy's shadow. The old high camera (5.5 m) looked at the canopy
+    // itself, so "shadow" and "lit" pixels were both lit leaves/floor (0.030 vs 0.033).
     let mut cam = GpuPathCamera {
-        origin: Vec3::new(0.0, 5.5, 7.5),
+        origin: Vec3::new(0.0, 0.9, 6.0),
         target: Vec3::new(0.0, 0.0, 0.0),
         up: Vec3::Y,
         fov_y_radians: 50.0_f32.to_radians(),
@@ -3164,8 +3213,12 @@ fn verify_moonshot4_splats_in_unified_bvh8_shadows_and_reflections(
             ambient_sky: [0.02, 0.02, 0.025],
         })
         .expect("splat shadow render");
+    // Centre pixel = floor at the origin under the canopy; lit = brightest floor pixel on the
+    // same row (open floor beside the canopy, |x| up to ~2.8 m).
     let shadow_px = luma_rgba(out.linear_hdr_rgba32f[32 * 64 + 32]);
-    let lit_px = luma_rgba(out.linear_hdr_rgba32f[42 * 64 + 10]);
+    let lit_px = (0..64)
+        .map(|x| luma_rgba(out.linear_hdr_rgba32f[32 * 64 + x]))
+        .fold(0.0_f64, f64::max);
 
     let passed = shadow_hit_ok
         && clear_miss_ok
@@ -3557,8 +3610,15 @@ mod tests {
         assert!(report.proptest_passed);
         assert!(report.parity_report.all_passed);
         assert!(report.scorecard.all_passed);
+        if !report.timing_measured_on_real_gpu {
+            println!(
+                "NOTE: software adapter '{}': frame times recorded, speed gate not judged",
+                report.hardware_adapter_name
+            );
+        }
         assert!(
-            report.p95_speedup_vs_ue5_pct >= REQUIRED_UE5_P95_SPEEDUP_PCT,
+            !report.timing_measured_on_real_gpu
+                || report.p95_speedup_vs_ue5_pct >= REQUIRED_UE5_P95_SPEEDUP_PCT,
             "p95 GPU frame time {:.3} ms did not beat pinned UE5 baseline {:.2} ms by >= 20% ({:.1}%)",
             report.p95_gpu_frame_ms,
             report.pinned_ue5_lumen_hwrt_megalights_p95_ms,

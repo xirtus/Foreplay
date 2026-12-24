@@ -1,0 +1,386 @@
+//! A furred animal of the game as it grew, walking, in metres: every hair of
+//! its coat a strand of its own with a dark root, a pale band and a dark tip.
+//! It goes along +z through fresh snow.
+
+use crate::macaw::noise;
+use crate::trace::{Corner, Matter, Rng, Tri};
+use crate::{bent, corner, sheet, smooth};
+use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_eyes::{EyeRecipe, IrisMaps};
+use foreplay_fauna::{Intent, Plan, Walker, bone};
+use std::f32::consts::{PI, TAU};
+
+const HIDE: u16 = 0;
+const HAIR: u16 = 1;
+const SNOW: u16 = 2;
+/// Left and right.
+const EYE: u16 = 3;
+const TRUNK: u16 = 5;
+
+/// How deep the snow lies.
+const DEEP: f32 = 0.030;
+
+fn hash(p: Vec3) -> f32 {
+    crate::macaw::hash(p.x + 0.137 * p.z, p.y + 7.31 * p.z)
+}
+
+/// Smooth noise in space, a vector of it.
+fn flow(p: Vec3) -> Vec3 {
+    let one = |k: f32| {
+        noise(vec2(p.x + 0.61 * p.y + k, p.z - 0.47 * p.y + 1.7 * k)) * 0.6
+            + noise(vec2(
+                p.y * 0.9 - 0.4 * p.x + 3.1 * k,
+                p.z * 0.7 + p.x * 0.5 - k,
+            )) * 0.6
+    };
+    vec3(one(1.0), one(13.0), one(29.0))
+}
+
+fn ground(p: Vec2) -> f32 {
+    0.045 * noise(p * 0.55) + 0.016 * noise(p * 1.7 + 3.0)
+}
+
+pub struct Beast {
+    pub tris: Vec<Tri>,
+    eyes: [(Vec3, Quat); 2],
+    ball: f32,
+    iris: IrisMaps,
+    pub head: Vec3,
+    pub body: Vec3,
+}
+
+impl Beast {
+    pub fn new(plan: &Plan, cell: f32, hairs: usize, near: f32, time: f32, rng: &mut Rng) -> Self {
+        let grown = {
+            let mut p = plan.clone();
+            p.flesh.retain(|f| f.a.z.min(f.b.z) > near);
+            p.grow(cell)
+        };
+        let mut walker = Walker::new(plan, vec3(0.0, ground(Vec2::ZERO), 0.0), 0.0);
+        let want = Intent::go(1.05);
+        let mut prints: Vec<Vec3> = Vec::new();
+        for _ in 0..(time * 120.0) as usize {
+            walker.step(1.0 / 120.0, &want, ground);
+            for (p, on) in walker.hooves().into_iter().zip(walker.standing()) {
+                if on && prints.iter().all(|q| q.distance(p) > 0.03) {
+                    prints.push(p);
+                }
+            }
+        }
+        let pose = walker.pose();
+        let posed = grown.posed(&pose);
+        let mut tris = Vec::new();
+        let balls: Vec<_> = grown.eyes.iter().map(|e| e.indices.clone()).collect();
+        for (k, t) in grown.indices.chunks(3).enumerate() {
+            let c = [t[0], t[1], t[2]].map(|i| {
+                let v = &grown.vertices[i as usize];
+                Corner {
+                    p: posed[i as usize].0,
+                    n: posed[i as usize].1,
+                    colour: v.colour * (1.0 - 0.72 * smooth(0.0, 0.006, v.hair)),
+                    uv: vec2(v.rough, v.hair),
+                }
+            });
+            let eye = balls.iter().position(|b| b.contains(&(3 * k)));
+            tris.push(Tri {
+                c,
+                kind: eye.map_or(HIDE, |i| EYE + i as u16),
+            });
+        }
+        let eyes = [0, 1].map(|i| grown.eyes[i].posed(&grown.rest, &pose));
+        let (turn, start) = pose.joints[bone::HEAD];
+        let nose = plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head;
+        let head = start + turn * nose * 0.45;
+        let body = pose.joints[bone::LOIN].1;
+
+        let area = |t: &Tri| (t.c[1].p - t.c[0].p).cross(t.c[2].p - t.c[0].p).length() * 0.5;
+        let skin: Vec<(usize, f32)> = grown
+            .indices
+            .chunks(3)
+            .enumerate()
+            .filter(|(_, t)| t.iter().all(|&i| grown.vertices[i as usize].hair > 0.001))
+            .map(|(k, t)| {
+                let long = grown.vertices[t[0] as usize].hair;
+                (k, area(&tris[k]) * (0.016 / long).clamp(0.45, 3.0))
+            })
+            .collect();
+        let all: f32 = skin.iter().map(|s| s.1).sum();
+        let mut due = 0.0;
+        for (k, a) in skin {
+            due += a / all * hairs as f32;
+            while due >= 1.0 {
+                due -= 1.0;
+                let (mut u, mut v) = (rng.next(), rng.next());
+                if u + v > 1.0 {
+                    (u, v) = (1.0 - u, 1.0 - v);
+                }
+                let ids = [0, 1, 2].map(|j| grown.indices[3 * k + j] as usize);
+                let w = [1.0 - u - v, u, v];
+                let mix =
+                    |f: &dyn Fn(usize) -> Vec3| -> Vec3 { (0..3).map(|j| f(ids[j]) * w[j]).sum() };
+                let root = mix(&|i| posed[i].0);
+                let n = mix(&|i| posed[i].1).normalize_or(Vec3::Y);
+                let lie = mix(&|i| posed[i].2);
+                let colour = mix(&|i| grown.vertices[i].colour);
+                let long = (0..3)
+                    .map(|j| grown.vertices[ids[j]].hair * w[j])
+                    .sum::<f32>();
+                let q = mix(&|i| grown.vertices[i].pos);
+                hair(&mut tris, (root, n, lie), q, long, colour, rng);
+            }
+        }
+        snow(&mut tris, body, &prints);
+        woods(&mut tris, body, rng);
+        Self {
+            tris,
+            eyes,
+            ball: grown.eyes[0].radius,
+            iris: IrisMaps::grow(&EyeRecipe::animal(plan.sight, 3).iris, 1024, 128),
+            head,
+            body,
+        }
+    }
+
+    pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
+        let (colour, through, rough, gloss, n) = match kind {
+            HAIR => (c.colour, c.colour * 0.35, 0.45, 0.022, c.n),
+            HIDE => {
+                // Nose leather is cobbled.
+                let bare = smooth(0.003, 0.0, c.uv.y);
+                let p = vec2(c.p.x + 0.3 * c.p.z, c.p.y - 0.2 * c.p.z) * 1100.0;
+                let g = vec3(noise(p), noise(p + 9.0), noise(p + 21.0)) * 0.30 * bare;
+                (
+                    c.colour,
+                    Vec3::ZERO,
+                    c.uv.x.max(0.25),
+                    0.040,
+                    (c.n + g).normalize(),
+                )
+            }
+            SNOW => {
+                let p = vec2(c.p.x, c.p.z);
+                let near = smooth(0.006, 0.0006, fine);
+                let grain = vec3(noise(p * 700.0), 0.0, noise(p * 700.0 + 40.0)) * 0.30 * near;
+                let clod = vec3(noise(p * 95.0), 0.0, noise(p * 95.0 + 17.0)) * 0.10;
+                // Here and there a crystal that throws the sun.
+                let cell = (p * 900.0).floor();
+                let spark = crate::macaw::hash(cell.x, cell.y) > 0.985 && near > 0.0;
+                let rough = if spark { 0.16 } else { 0.8 };
+                let c0 = vec3(0.80, 0.84, 0.90);
+                (
+                    c0,
+                    c0 * 0.16,
+                    rough,
+                    if spark { 0.25 } else { 0.03 },
+                    (c.n + grain + clod).normalize(),
+                )
+            }
+            TRUNK => {
+                let p = c.uv;
+                let crack = noise(p * vec2(1.0, 0.25)) + 0.5 * noise(p * vec2(2.3, 0.6));
+                let bark = vec3(0.085, 0.060, 0.045)
+                    .lerp(vec3(0.19, 0.155, 0.125), smooth(-0.5, 0.8, crack));
+                (bark, Vec3::ZERO, 0.85, 0.02, c.n)
+            }
+            _ => {
+                let (at, turn) = self.eyes[usize::from(kind - EYE)];
+                let d = turn.inverse() * (c.p - at) / self.ball;
+                let q = vec2(d.x, d.y);
+                let rho = q.length() / 0.76;
+                let pupil = 0.44;
+                let colour = if d.z < 0.0 || rho > 1.0 {
+                    vec3(0.030, 0.018, 0.012)
+                } else if rho < pupil {
+                    Vec3::splat(0.003)
+                } else {
+                    let s = self
+                        .iris
+                        .sample((rho - pupil) / (1.0 - pupil), q.y.atan2(q.x));
+                    let lines = s.albedo / s.albedo.max_element().max(0.02);
+                    vec3(0.34, 0.185, 0.045)
+                        * smooth(0.80, 0.15, d.y).max(0.12)
+                        * (0.45 + 0.55 * lines)
+                        * (0.6 + 0.7 * s.shade.clamp(0.0, 1.0))
+                        * smooth(1.0, 0.80, rho).max(0.06)
+                        * smooth(pupil, pupil + 0.08, rho).max(0.1)
+                };
+                (colour, Vec3::ZERO, 0.05, 0.040, c.n)
+            }
+        };
+        Some(Matter {
+            colour,
+            through,
+            rough,
+            gloss,
+            n,
+            film: Vec2::ZERO,
+        })
+    }
+}
+
+/// One hair of the coat. Hairs keep to locks; most are soft and fine, some
+/// are the long guard hairs that carry the dark tips.
+fn hair(
+    tris: &mut Vec<Tri>,
+    (root, n, lie): (Vec3, Vec3, Vec3),
+    q: Vec3,
+    long: f32,
+    colour: Vec3,
+    rng: &mut Rng,
+) {
+    let thick = smooth(0.010, 0.040, long);
+    let size = 0.004 + 0.38 * long;
+    let mut lock = (f32::MAX, Vec3::ZERO, 0.0);
+    let cell = (q / size).floor();
+    for k in 0..27 {
+        let c = cell + vec3((k % 3) as f32, (k / 3 % 3) as f32, (k / 9) as f32) - 1.0;
+        let at = (c + vec3(hash(c), hash(c + 71.0), hash(c - 53.0))) * size;
+        let d = at.distance_squared(q);
+        if d < lock.0 {
+            lock = (d, at, hash(c + 13.0));
+        }
+    }
+    let guard = rng.next() < 0.45;
+    let long =
+        long * if guard {
+            0.95 + 0.45 * rng.next()
+        } else {
+            0.55 + 0.35 * rng.next()
+        } * (0.82 + 0.36 * lock.2);
+    let to = lock.1 - q;
+    let to = to - n * to.dot(n);
+    let swirl = flow(q * 7.0) * 0.22 + flow(lock.1 * 61.0) * 0.34 * thick;
+    let way = (lie + swirl - n * swirl.dot(n)).normalize_or(lie);
+    let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
+    let start = (way + n * (0.16 + 0.26 * thick + 0.18 * rng.next()) + own * 0.24).normalize();
+    let droop = Vec3::NEG_Y * 0.20 * thick - n * 0.16;
+    let at =
+        |t: f32| root + (start * t + droop * t * t) * long + to * 0.75 * t * (0.3 + 0.7 * thick);
+    let half = if guard { 0.000_21 } else { 0.000_15 } * (0.8 + 0.4 * rng.next());
+    let side = start.cross(n).normalize_or(Vec3::X);
+    let face = (side.cross(start) * 0.5 + n + own * 0.8).normalize_or(n);
+    let shade = (0.84 + 0.32 * rng.next()) * (0.88 + 0.24 * lock.2);
+    // Dark places of the coat are pale hairs with black tips.
+    let light = colour.max_element();
+    let dark = smooth(0.30, 0.05, light);
+    let band = colour.lerp(vec3(0.44, 0.375, 0.295), 0.34 * dark * thick);
+    let ink = if guard && rng.next() < 0.25 + 0.75 * dark {
+        0.95 * dark.max(0.35 * thick)
+    } else {
+        0.15 * dark
+    };
+    let ends = 0.42 + 0.25 * rng.next();
+    let paint = |t: f32| {
+        let c = band * (0.42 + 0.68 * smooth(0.05, 0.55, t));
+        c.lerp(
+            vec3(0.014, 0.012, 0.012),
+            ink * smooth(ends, ends + 0.22, t),
+        ) * shade
+    };
+    let steps = if long > 0.014 { 5 } else { 3 };
+    let turn = Quat::from_axis_angle(start, (rng.next() - 0.5) * PI);
+    let across = turn * side;
+    for i in 0..steps {
+        let [t, e] = [i, i + 1].map(|i| i as f32 / steps as f32);
+        let c = |t: f32, x: f32| Corner {
+            p: at(t) + across * half * (1.0 - 0.85 * t * t) * x,
+            n: face,
+            colour: paint(t),
+            uv: Vec2::ZERO,
+        };
+        tris.push(Tri {
+            c: [c(t, -1.0), c(t, 1.0), c(e, -1.0)],
+            kind: HAIR,
+        });
+        if i + 1 < steps {
+            tris.push(Tri {
+                c: [c(t, 1.0), c(e, 1.0), c(e, -1.0)],
+                kind: HAIR,
+            });
+        }
+    }
+}
+
+/// Snow, fine near the feet, pressed down where they stood.
+fn snow(tris: &mut Vec<Tri>, body: Vec3, prints: &[Vec3]) {
+    let top = |p: Vec2| {
+        let mut y = ground(p) + DEEP + 0.0035 * noise(p * 9.0) + 0.0012 * noise(p * 31.0);
+        for at in prints {
+            let d = p - vec2(at.x, at.z);
+            if d.length_squared() > 0.03 {
+                continue;
+            }
+            // A pad and four toes; the edge is broken.
+            let d = d + vec2(noise(p * 60.0), noise(p * 60.0 + 7.0)) * 0.006;
+            let pad = ((d - vec2(0.0, -0.028)) / vec2(0.046, 0.042)).length();
+            let toe = |x: f32, z: f32| ((d - vec2(x, z)) / vec2(0.020, 0.030)).length();
+            let r = pad
+                .min(toe(0.017, 0.036))
+                .min(toe(-0.017, 0.036))
+                .min(toe(0.041, 0.014))
+                .min(toe(-0.041, 0.014));
+            y += (ground(p) - 0.004 - y) * smooth(1.35, 0.95, r);
+            y += 0.006 * smooth(1.2, 1.5, r) * smooth(2.3, 1.6, r);
+        }
+        y
+    };
+    let mid = vec2(body.x, body.z);
+    let far = |t: f32| (2.0 * t - 1.0).signum() * (2.0 * t - 1.0).abs().powf(2.1) * 30.0;
+    sheet(tris, SNOW, 1500, 1500, |u, v| {
+        let p = mid + vec2(far(u), far(v));
+        let e = 0.0025 + 0.004 * (p - mid).length();
+        let lean = vec2(
+            top(p + Vec2::X * e) - top(p - Vec2::X * e),
+            top(p + Vec2::Y * e) - top(p - Vec2::Y * e),
+        ) / (2.0 * e);
+        corner(
+            vec3(p.x, top(p), p.y),
+            vec3(-lean.x, 1.0, -lean.y).normalize(),
+            Vec3::ZERO,
+        )
+    });
+}
+
+/// Trunks of a winter wood, behind the animal.
+fn woods(tris: &mut Vec<Tri>, body: Vec3, rng: &mut Rng) {
+    for _ in 0..70 {
+        let p = vec2(
+            body.x - 5.0 - 17.0 * rng.next(),
+            body.z + (rng.next() - 0.5) * 34.0,
+        );
+        let r = 0.09 + 0.16 * rng.next();
+        let tilt = vec2(rng.next() - 0.5, rng.next() - 0.5) * 0.05;
+        let own = rng.next() * 40.0;
+        let at = |u: f32, v: f32| {
+            let (y, a) = (v * 13.0 - 0.3, u * TAU);
+            let r = r * (1.0 + 0.5 * (-y * 3.0).exp().min(1.0) - 0.03 * y);
+            vec3(
+                p.x + tilt.x * y + a.cos() * r,
+                y,
+                p.y + tilt.y * y + a.sin() * r,
+            )
+        };
+        sheet(tris, TRUNK, 24, 60, |u, v| {
+            let n = bent(at, u, v);
+            let out = at(u, v) - at(u + 0.5, v);
+            let mut c = corner(at(u, v), if n.dot(out) < 0.0 { -n } else { n }, Vec3::ZERO);
+            c.uv = vec2(u * 24.0 + own, v * 60.0);
+            c
+        });
+        // Bare lower branches.
+        for _ in 0..16 {
+            let y = 0.8 + 6.0 * rng.next();
+            let a = rng.next() * TAU;
+            let from = vec3(p.x + tilt.x * y, y, p.y + tilt.y * y);
+            let way = vec3(a.cos(), 0.1 - 0.5 * rng.next(), a.sin()) * (0.5 + 1.3 * rng.next());
+            crate::macaw::tube(
+                tris,
+                TRUNK,
+                &[from, from + way * 0.5, from + way - Vec3::Y * 0.12],
+                |t| 0.013 * (1.1 - t),
+                5,
+                8,
+            );
+        }
+    }
+}

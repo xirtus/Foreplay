@@ -691,7 +691,7 @@ mod tests {
         use rayon::prelude::*;
         let lay = crate::play::world::test_layout();
         let shell = shell_named("poplin");
-        let r: Vec<(f32, f32, f32)> = (0..12).into_par_iter().with_max_len(1).map(|k| {
+        let r: Vec<(f32, f32, f32, f32)> = (0..12).into_par_iter().with_max_len(1).map(|k| {
             let kmh = 62.0 + 4.0 * k as f32;
             let world = crate::play::world::IslandWorld::new(lay);
             let mut g = Garage::new();
@@ -709,12 +709,14 @@ mod tests {
                 }
             }
             let deep = g.cars[0].shell().expect("parts").wreck().hood_in_cabin();
-            assert!(deep < 0.02, "{kmh} km/h: the hood is {deep} m in the cabin");
-            (kmh, high, tilt)
+            (kmh, high, tilt, deep)
         }).collect();
         let n = r.len() as f32;
         let (high, tilt) = (r.iter().map(|x| x.1).sum::<f32>() / n, r.iter().map(|x| x.2).sum::<f32>() / n);
         println!("{high:.2} m and {tilt:.0} degrees on average: {r:.2?}");
+        for (kmh, _, _, deep) in &r {
+            assert!(*deep < 0.02, "{kmh} km/h: the hood is {deep} m in the cabin");
+        }
         assert!(high > 1.3, "only {high:.2} m on average");
     }
 
