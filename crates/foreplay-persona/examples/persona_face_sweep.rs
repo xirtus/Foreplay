@@ -29,7 +29,7 @@ use foreplay_persona::dna_v28::DnaV28Document;
 use foreplay_persona::dna_v28_runtime::DnaV28Character;
 use foreplay_persona::dna_v28_skin::to_preview_meters;
 use foreplay_persona::face_build::FaceBuild;
-use foreplay_persona::face_cast::cast_member;
+use foreplay_persona::face_cast::{cast_member, default_cast_member};
 use foreplay_persona::face_control::FaceControls;
 use foreplay_persona::face_curves::{PHONE_SHAPES, muscles};
 use foreplay_persona::face_space::{FaceRig, vertex_normals};
@@ -210,7 +210,9 @@ fn main() {
         &std::fs::read(value("--pssp").expect("--pssp FILE")).expect("read pssp"),
     )
     .expect("pssp");
-    let who = cast_member(value("--cast").map_or("Elowen", String::as_str)).expect("cast name");
+    let who = value("--cast")
+        .map(|name| cast_member(&name).expect("cast name"))
+        .unwrap_or_else(default_cast_member);
     let mut params = who.params();
     let face = who.face();
     let sex = params.sex_spectrum;
