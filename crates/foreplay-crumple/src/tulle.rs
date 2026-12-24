@@ -248,7 +248,7 @@ fn ends(b: &mut Bench, skin: &Mesh) {
 }
 
 /// White, five broad spokes, five nuts.
-fn wheel(t: &Tyre, half: f32) -> (Mesh, Mesh) {
+pub(crate) fn wheel(t: &Tyre, half: f32) -> (Mesh, Mesh) {
     let (k, h) = (t.bead, half);
     let v = |p: &[[f32; 2]]| p.iter().map(|p| Vec2::from(*p)).collect::<Vec<_>>();
     let mut rim = Mesh::lathe(&v(&[[h - 0.012, k - 0.018], [h - 0.002, k - 0.010], [h, k], [h + 0.002, k + 0.012], [h - 0.006, k + 0.014], [h - 0.015, k + 0.002], [h - 0.05, k - 0.004], [0.0, k - 0.022], [-h + 0.03, k - 0.006], [-h, k + 0.010], [-h + 0.002, k - 0.004], [-h + 0.04, k - 0.028], [h - 0.070, k - 0.030], [h - 0.040, k - 0.026], [h - 0.012, k - 0.018]]), 140);
@@ -311,6 +311,15 @@ fn works(b: &mut Bench) {
         l.build(b);
     }
     b.lump("steering rack", rod(c(1.210, -0.32, 0.290), c(1.210, 0.32, 0.290), 0.018).with(&rod(c(1.210, 0.32, 0.290), c(1.150, 0.650, 0.285), 0.007)).with(&rod(c(1.210, -0.32, 0.290), c(1.150, -0.650, 0.285), 0.007)), Finish::Alloy, 6.0, "steering rack");
+    mill(b);
+    for (n, s) in [("exhaust pipe left", 1.0f32), ("exhaust pipe right", -1.0)] {
+        b.lump(n, Mesh::tube(&path(&[c(3.24, s * 0.250, 0.270), c(3.50, s * 0.265, 0.215), c(3.80, s * 0.230, 0.230), c(4.02, s * 0.190, 0.400), c(4.12, s * 0.180, 0.460)], 0.015), 0.027, 16), Finish::Steel, 3.5, "exhaust");
+    }
+    silencer(b, c(4.130, 0.0, 0.495), 0.360, [0.070, 0.055], &[(-0.330, 0.026), (-0.255, 0.026), (0.255, 0.026), (0.330, 0.026)], c(4.430, 0.0, 0.502));
+}
+
+/// Engine, gearbox, radiators and tanks.
+pub(crate) fn mill(b: &mut Bench) {
     b.stage = 4;
     Mill { place: c(3.045, 0.0, 0.350), turn: Quat::from_rotation_y(-PI / 2.0), row: 6, pitch: 0.094, lean: &[-FRAC_PI_6, FRAC_PI_6], tall: 0.185, trumpets: true, covers: Finish::Second, mass: 185.0 }.build(b);
     let mut case = boxed(c(3.600, 0.0, 0.345), [0.110, 0.125, 0.140], 0.03).with(&boxed(c(3.860, 0.0, 0.350), [0.085, 0.105, 0.150], 0.02));
@@ -330,10 +339,6 @@ fn works(b: &mut Bench) {
     b.lump("fuel tank ~", boxed(c(2.000, 0.700, 0.275), [0.050, 0.055, 0.330], 0.025), Finish::Black, 22.0, "fuel tank ~");
     b.lump("battery", boxed(c(0.560, 0.170, 0.400), [0.110, 0.070, 0.085], 0.008), Finish::Black, 14.0, "battery");
     b.lump("brake cylinder", rod(c(1.260, 0.330, 0.480), c(1.360, 0.330, 0.480), 0.022).with(&turned(c(1.300, 0.330, 0.500), Vec3::Y, &[[0.0, 0.0], [0.0, 0.024], [0.05, 0.026], [0.056, 0.0]], 28)), Finish::Black, 2.0, "brake cylinder");
-    for (n, s) in [("exhaust pipe left", 1.0f32), ("exhaust pipe right", -1.0)] {
-        b.lump(n, Mesh::tube(&path(&[c(3.24, s * 0.250, 0.270), c(3.50, s * 0.265, 0.215), c(3.80, s * 0.230, 0.230), c(4.02, s * 0.190, 0.400), c(4.12, s * 0.180, 0.460)], 0.015), 0.027, 16), Finish::Steel, 3.5, "exhaust");
-    }
-    silencer(b, c(4.130, 0.0, 0.495), 0.360, [0.070, 0.055], &[(-0.330, 0.026), (-0.255, 0.026), (0.255, 0.026), (0.330, 0.026)], c(4.430, 0.0, 0.502));
 }
 
 fn inside(b: &mut Bench) {
