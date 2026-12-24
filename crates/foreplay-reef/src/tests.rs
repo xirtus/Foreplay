@@ -5,7 +5,7 @@ use bevy_math::Vec3;
 
 use crate::{
     ColdForm, ColdSpec, Coral, CoralSpec, Form, Piece, ReefSpec, SettleSpec, cold_rock, coral,
-    reef_rock, settle,
+    reef_rock, settle, settle_where,
 };
 
 fn small(form: Form, seed: u64) -> ReefSpec {
@@ -266,6 +266,39 @@ fn corals_settle_on_the_rock_in_the_light_with_room() {
     assert!(settle(&reef_rock(&s).unwrap(), &few).len() > 4);
     let none = SettleSpec { thick: 0.0, ..spec };
     assert!(settle(&rock, &none).is_empty());
+}
+
+#[test]
+fn a_thicker_reef_adds_corals_and_moves_none() {
+    let rock = reef_rock(&small(Form::Block, 4)).unwrap();
+    let at = |thick| {
+        let s = SettleSpec {
+            thick,
+            ..SettleSpec::default()
+        };
+        settle(&rock, &s)
+    };
+    let (few, some, many) = (at(1.0), at(3.0), at(8.0));
+    println!("{} {} {}", few.len(), some.len(), many.len());
+    assert!(few.len() < some.len() && some.len() < many.len());
+    assert!(few.iter().all(|c| some.contains(c)));
+    assert!(some.iter().all(|c| many.contains(c)));
+    // a half left bare changes nothing on the other
+    let s = SettleSpec::default();
+    let half = settle_where(&rock, &s, &|p| f32::from(p.x > 0.0));
+    let same = some.iter().filter(|c| c.at.x > 0.8).count();
+    assert!(
+        half.iter()
+            .filter(|c| c.at.x > 0.8 && some.contains(c))
+            .count()
+            * 10
+            >= same * 9
+    );
+    // only what was asked for
+    let mut s = SettleSpec::default();
+    s.kinds = [0.0; 10];
+    s.kinds[2] = 1.0;
+    assert!(settle(&rock, &s).iter().all(|c| c.coral == Coral::Brain));
 }
 
 #[test]

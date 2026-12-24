@@ -11,6 +11,7 @@ pub mod curves_noise;
 pub mod flora_patch;
 pub mod flora_recipe;
 pub mod fscn;
+pub mod place_plan;
 pub mod project;
 pub mod rainline_bank;
 pub mod road;
