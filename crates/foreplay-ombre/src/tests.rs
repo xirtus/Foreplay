@@ -148,3 +148,20 @@ fn thick_paint_on_fine_cells_stays_calm() {
     println!("{fast} m/s");
     assert!(fast < 0.3, "{fast}");
 }
+
+#[test]
+fn the_box_moves_and_the_water_stays() {
+    let Some((dev, queue)) = card() else { return };
+    let tank = Tank::around(Vec3::ZERO, Vec3::splat(3.2), 32, false);
+    let mut c = Cloud::new(&dev, &queue, tank, Water::SEA, &[Stuff::blood(55.0)], 50_000);
+    let n = c.tank().cells;
+    let speeds: Vec<[f32; 4]> = (0..n.element_product()).map(|i| [i as f32, 0.0, 0.0, 0.0]).collect();
+    c.set_water(&queue, &speeds);
+    c.follow(&dev, &queue, Vec3::new(0.31, -0.2, 0.0));
+    let after = c.read_water(&dev, &queue);
+    let at = |x: u32, y: u32, z: u32| (x + n.x * (y + n.y * z)) as usize;
+    // three cells along x and two down
+    assert_eq!(after[at(10, 10, 10)][0], speeds[at(13, 8, 10)][0]);
+    assert_eq!(after[at(30, 10, 10)][0], 0.0, "new water is at rest");
+    assert!((c.tank().centre() - Vec3::new(0.3, -0.2, 0.0)).length() < 1e-4);
+}
