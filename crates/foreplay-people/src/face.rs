@@ -353,8 +353,12 @@ impl FaceMuscles {
         pair(&mut w, 44, 46, self.roll_lower_lip, 0.7);
         pair(&mut w, 38, 39, self.lip_press, 1.0);
         pair(&mut w, 48, 49, self.lip_tighten, 1.0);
-        pair(&mut w, 50, 52, self.lips_together, 1.0);
-        pair(&mut w, 51, 53, self.lips_together, 1.0);
+        // Lips come together over an open jaw. The whole shape makes up for a jaw
+        // 0.6 open; with the teeth together nothing is left to close, and more
+        // would push the lower lip over the upper one.
+        let closing = self.lips_together.map(|v| c(v) * c(self.jaw_open / 0.6));
+        pair(&mut w, 50, 52, closing, 1.0);
+        pair(&mut w, 51, 53, closing, 1.0);
         pair(&mut w, 58, 59, self.zygomaticus_minor, 1.0);
         pair(&mut w, 62, 63, self.nostril_press, 1.0);
         pair(&mut w, 64, 65, self.nostril_flare, 1.0);

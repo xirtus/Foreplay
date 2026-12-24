@@ -338,6 +338,36 @@ tree or the learned stage 2 is needed before crowds use it.
 
 Missing: slopes and stairs for the passers-by, motion that differs by mass and age.
 
+## Talking (`speech.rs`)
+
+`speech::Talk` moves lips and jaw the way filmed people do. `say` takes sounds
+with their times (`spell` makes them from English text), `hear` takes a recorded
+voice in any language and returns one `FaceMuscleState` per frame.
+
+It was fitted to [AI-SPEAK](https://zenodo.org/records/20310208) (CC BY 4.0):
+five people, 808 Serbian sentences, 76 minutes at 60 frames a second. Only the
+weights are here (`speech.bin`, 83 kB). From sounds it is a linear model that
+sees 0.3 s each way, so a sound is coloured by its neighbours. From a voice it is
+a small network over the loudness in 24 bands of pitch.
+
+Each person was left out once and predicted by a model fitted to the others
+(jaw, funnel, pucker, lips closed, smile, upper lip, lower lip, stretch):
+
+| | correlation with the film | average error |
+|---|---|---|
+| hand-written mouth shapes (before) | 0.38 | 0.138 |
+| from sounds | 0.67 | 0.083 |
+| from the voice alone | 0.57 | 0.093 |
+
+Lips always meet on m, b and p when the sounds are given; that is a rule on top,
+because an average of many mouths never quite closes. From a voice alone they
+sometimes stay a little open. Not learned: the tongue (the phone does not see it),
+feelings while talking, and English sounds that Serbian lacks (`th` is made as
+`d`). `spell` uses simple spelling rules, good for lips and not for a voice.
+
+Try it: `persona_face_sweep OUT --pssp FILE --cast "Sky v3" --hear voice.wav`,
+or `--say "Maybe tomorrow" --seconds 1.2`.
+
 ## Swimming
 
 `foreplay_motion::swim` makes front crawl, breaststroke, swimming under water,
