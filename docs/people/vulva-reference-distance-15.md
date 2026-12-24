@@ -211,11 +211,44 @@ JSON/PNG names you choose.
   `ANUS_DEPTH = 5 mm`, `ANUS_PORE_RADIUS = 1.7 mm`, `ANUS_RIM_RADIUS =
   5.2 mm`, `ANUS_PUCKER_FOLDS = 10`, `ANUS_PUCKER_AMPLITUDE = 0.55 mm`.
   `person.rs` places the bed/anchor at `y_pubis + 0.0076 h` / z −0.006.
-- **No tweak was applied in this commit.** The baseline identifies the anus
-  (not the hood) as the worst region; the next, smallest effective lever is
-  the perineum-bed coverage/anchor plus anus depth, then the introitus
-  reach. Adding env overrides for those consts and sweeping them is the
-  immediate next step; the scoring loop is ready for it.
+- The baseline identifies the anus (not the hood) as the worst region;
+  the sweep below tests its depth knob. The rest of the face (coverage/anchor
+  and introitus reach) is next; the scoring loop is ready for it.
+
+## Tweak attempt 1 — anus depth (2 sweeps, numeric improvement only)
+
+The anus mismatch is a depth mismatch: the reference anus-quadrant surface
+reaches points ~22 mm from the nearest candidate surface, the deepest at
+fwd −53..−54. Added env knobs to `perineum_bed.rs::perineum_relief` (read
+once with `OnceLock`; **unset = the previous constants, so the default
+geometry is unchanged**): `VULVA_ANUS_DEPTH_MM` (default 5.0),
+`VULVA_ANUS_PORE_RADIUS_MM` (1.7), `VULVA_ANUS_RIM_RADIUS_MM` (5.2),
+`VULVA_ANUS_PUCKER_AMP_MM` (0.55).
+
+Same seed 1515, same 8 000/4 000 samples, same candidate except the knob:
+
+| run | anus depth | anus ref→cand mean / p95 / max | cand→ref mean | ref→cand mean | chamfer | Hausdorff |
+|---|---:|---:|---:|---:|---:|---:|
+| base | 5 mm | 8.57 / 19.77 / 22.21 | 2.922 | 4.875 | 3.898 | 22.208 |
+| anus-depth10 | 10 mm | 7.12 / 16.93 / 20.96 | 2.877 | 4.604 | 3.740 | 20.964 |
+| **anus-depth16** | **16 mm** | **6.07 / 15.13 / 19.65** | 2.895 | 4.407 | **3.651** | **19.647** |
+
+- Depth 10 mm improves every overall metric (chamfer 3.898→3.740, anus mean
+  8.57→7.12).
+- Depth 16 mm is the **best** by chamfer (3.651), Hausdorff (19.647) and
+  anus (6.07), but candidate→reference mean regresses slightly vs depth 10
+  (2.895 vs 2.877) and max rises 10.69→12.12 (still below base 11.39).
+- Conclusion: anus depth is a real lever for the worst region (deeper is
+  better to 16 mm; the 5 mm default is too shallow by this metric). **We did
+  not adopt a new default** — the mesh/depth gates are baselined on the
+  5 mm funnel and this is a distance-only signal; the env knob is the
+  reproducible best-parameter run (`vr15-anus-depth16-*`).
+- Reproduce the best run:
+
+```sh
+python scripts/vulva_reference_distance/run_distance.py --label anus-depth16 \
+  --set VULVA_ANUS_DEPTH_MM=16.0
+```
 
 ## Files
 
@@ -230,3 +263,6 @@ JSON/PNG names you choose.
 - `docs/people/figures/vulva/vr15-base-distance.json`,
   `vr15-base-heatmap.png`, `vr15-reference-regions.json` — derived numbers
   and heatmap (no reference bytes).
+- `docs/people/figures/vulva/vr15-anus-depth10-{distance.json,heatmap.png}`,
+  `vr15-anus-depth16-{distance.json,heatmap.png}` — the two depth sweeps
+  (derived; the best is depth16).

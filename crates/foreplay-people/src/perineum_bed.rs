@@ -144,23 +144,36 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 /// The anus is the funnel + pucker around `(ax, az)`; the raphe is a low
 /// midline ridge running forward from the anus toward the fourchette.
 pub fn perineum_relief(x: f32, z: f32, ax: f32, az: f32, z_front: f32) -> f32 {
+    // Reference-distance sweep knobs (pass 15): env mm overrides, read once.
+    // Unset -> the constants above (current geometry unchanged).
+    static ANUS_TUNE: std::sync::OnceLock<[f32; 4]> = std::sync::OnceLock::new();
+    let [anus_depth, anus_pore, anus_rim, anus_amp] = *ANUS_TUNE.get_or_init(|| {
+        let envm = |k: &str, d: f32| -> f32 {
+            std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok())
+                .map(|v| v * 0.001).unwrap_or(d)
+        };
+        [envm("VULVA_ANUS_DEPTH_MM", ANUS_DEPTH),
+         envm("VULVA_ANUS_PORE_RADIUS_MM", ANUS_PORE_RADIUS),
+         envm("VULVA_ANUS_RIM_RADIUS_MM", ANUS_RIM_RADIUS),
+         envm("VULVA_ANUS_PUCKER_AMP_MM", ANUS_PUCKER_AMPLITUDE)]
+    });
     let mut dy = 0.0f32;
     // ---- anus: funnel into the body + radial pucker -------------------
     let dx = x - ax;
     let dz = z - az;
     let r = (dx * dx + dz * dz).sqrt();
-    if r < ANUS_RIM_RADIUS * 1.6 {
+    if r < anus_rim * 1.6 {
         // flat-bottom pore then a smooth lip: 5 mm deep at the centre.
-        dy += ANUS_DEPTH * (1.0 - smoothstep(ANUS_PORE_RADIUS * 0.85, ANUS_RIM_RADIUS, r));
+        dy += anus_depth * (1.0 - smoothstep(anus_pore * 0.85, anus_rim, r));
         // radial folds round the rim (10 scallops, 0.7 mm p-p).
-        let band = smoothstep(ANUS_PORE_RADIUS, ANUS_PORE_RADIUS * 1.55, r)
-            * (1.0 - smoothstep(ANUS_RIM_RADIUS * 0.74, ANUS_RIM_RADIUS * 1.06, r));
+        let band = smoothstep(anus_pore, anus_pore * 1.55, r)
+            * (1.0 - smoothstep(anus_rim * 0.74, anus_rim * 1.06, r));
         if band > 0.0 && r > 1e-6 {
             let th = dz.atan2(dx);
-            dy += ANUS_PUCKER_AMPLITUDE * (ANUS_PUCKER_FOLDS * th).cos() * band;
+            dy += anus_amp * (ANUS_PUCKER_FOLDS * th).cos() * band;
         }
         // a soft perianal cushion just outside the folds
-        dy -= 0.00030 * smoothstep(ANUS_RIM_RADIUS, ANUS_RIM_RADIUS * 1.6, r)
+        dy -= 0.00030 * smoothstep(anus_rim, anus_rim * 1.6, r)
             * (1.0 - smoothstep(0.0085, 0.0135, r));
     }
     // ---- perineal raphe: low midline ridge anus → fourchette ----------
