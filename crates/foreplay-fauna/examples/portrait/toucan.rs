@@ -77,7 +77,7 @@ fn trunk() -> Loft {
 }
 
 /// Along a line of points, smoothly.
-fn trail(line: &[[f32; 2]], t: f32) -> Vec2 {
+pub fn trail(line: &[[f32; 2]], t: f32) -> Vec2 {
     let n = line.len() as isize - 1;
     let x = (t * n as f32).clamp(0.0, n as f32 - 0.001);
     let (i, f) = (x as isize, x.fract());

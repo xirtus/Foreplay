@@ -13,7 +13,7 @@ const HIDE: u16 = 2;
 const WATER: u16 = 3;
 const KELP: u16 = 4;
 const CLAW: u16 = 5;
-const WHISKER: u16 = 6;
+pub const WHISKER: u16 = 6;
 const EYE: u16 = 7;
 
 fn hash(p: Vec3) -> f32 {
@@ -22,7 +22,7 @@ fn hash(p: Vec3) -> f32 {
     ((q.x + q.y) * q.z).rem_euclid(1.0)
 }
 
-fn noise(p: Vec3) -> f32 {
+pub fn noise(p: Vec3) -> f32 {
     let (i, f) = (p.floor(), p.fract_gl());
     let w = f * f * (3.0 - 2.0 * f);
     let mut sum = 0.0;
@@ -34,22 +34,22 @@ fn noise(p: Vec3) -> f32 {
     2.0 * sum - 1.0
 }
 
-fn flow(p: Vec3) -> Vec3 {
+pub fn flow(p: Vec3) -> Vec3 {
     vec3(noise(p), noise(p + 37.0), noise(p - 59.0))
 }
 
 /// Soft union of two distances.
-fn join(a: f32, b: f32, k: f32) -> f32 {
+pub fn join(a: f32, b: f32, k: f32) -> f32 {
     let h = (k - (a - b).abs()).max(0.0) / k;
     a.min(b) - h * h * k * 0.25
 }
 
 /// `a` without `b`.
-fn cut(a: f32, b: f32, k: f32) -> f32 {
+pub fn cut(a: f32, b: f32, k: f32) -> f32 {
     -join(-a, b, k)
 }
 
-fn egg(p: Vec3, r: Vec3) -> f32 {
+pub fn egg(p: Vec3, r: Vec3) -> f32 {
     let (a, b) = ((p / r).length(), (p / (r * r)).length());
     if b < 1e-6 {
         return -r.min_element();
@@ -58,14 +58,14 @@ fn egg(p: Vec3, r: Vec3) -> f32 {
 }
 
 /// A round limb from `a` to `b`, `ra` and `rb` thick.
-fn limb(p: Vec3, a: Vec3, b: Vec3, ra: f32, rb: f32) -> f32 {
+pub fn limb(p: Vec3, a: Vec3, b: Vec3, ra: f32, rb: f32) -> f32 {
     let (d, q) = (b - a, p - a);
     let t = (q.dot(d) / d.length_squared()).clamp(0.0, 1.0);
     (q - d * t).length() - (ra + (rb - ra) * t)
 }
 
 /// The same on both sides.
-fn both(p: Vec3) -> Vec3 {
+pub fn both(p: Vec3) -> Vec3 {
     vec3(p.x, p.y, p.z.abs())
 }
 
@@ -342,14 +342,14 @@ fn finger(k: usize) -> [Vec3; 2] {
     [root, tip]
 }
 
-struct Skin {
-    p: Vec<Vec3>,
-    n: Vec<Vec3>,
-    tris: Vec<[usize; 3]>,
+pub struct Skin {
+    pub p: Vec<Vec3>,
+    pub n: Vec<Vec3>,
+    pub tris: Vec<[usize; 3]>,
 }
 
 /// The surface where `far` is zero, by surface nets.
-fn nets(low: Vec3, high: Vec3, cell: f32, far: &(dyn Fn(Vec3) -> f32 + Sync)) -> Skin {
+pub fn nets(low: Vec3, high: Vec3, cell: f32, far: &(dyn Fn(Vec3) -> f32 + Sync)) -> Skin {
     let size = ((high - low) / cell).ceil();
     let (nx, ny, nz) = (
         size.x as usize + 1,
@@ -457,7 +457,7 @@ fn nets(low: Vec3, high: Vec3, cell: f32, far: &(dyn Fn(Vec3) -> f32 + Sync)) ->
     skin
 }
 
-fn slope(far: &(dyn Fn(Vec3) -> f32 + Sync), p: Vec3, e: f32) -> Vec3 {
+pub fn slope(far: &(dyn Fn(Vec3) -> f32 + Sync), p: Vec3, e: f32) -> Vec3 {
     let d = |v: Vec3| far(p + v * e) - far(p - v * e);
     vec3(d(Vec3::X), d(Vec3::Y), d(Vec3::Z)).normalize_or(Vec3::Y)
 }
@@ -831,7 +831,7 @@ fn hair(tris: &mut Vec<Tri>, root: Vec3, n: Vec3, coat: &Coat, rng: &mut Rng) {
 }
 
 /// A round tapering bristle through three points.
-fn bristle(tris: &mut Vec<Tri>, [a, b, c]: [Vec3; 3], thick: f32, colour: Vec3) {
+pub fn bristle(tris: &mut Vec<Tri>, [a, b, c]: [Vec3; 3], thick: f32, colour: Vec3) {
     sheet(tris, WHISKER, 6, 22, |u, v| {
         let p = a.lerp(b, v).lerp(b.lerp(c, v), v);
         let way = (b - a).lerp(c - b, v).normalize_or(Vec3::Y);

@@ -36,6 +36,7 @@ mod deer;
 mod feather;
 mod fish;
 mod flesh;
+mod fur;
 mod gait;
 mod hide;
 mod horse;
