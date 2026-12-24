@@ -298,8 +298,9 @@ pub fn touch(cover: Cover, s: &Spot) -> Touch {
                 Cover::Leather => (0.0085, 0.16, 0.38),
                 _ => (0.0013, 0.42, 0.34),
             };
-            o.gloss = if cover == Cover::Paw { 0.034 } else { 0.040 };
-            o.rough = vec2(0.36, 0.40);
+            o.gloss = if cover == Cover::Leather { 0.040 } else { 0.034 };
+            // The skin of a foot is dull: no bright line where a toe turns away.
+            o.rough = if cover == Cover::Scutes { vec2(0.52, 0.52) } else { vec2(0.36, 0.40) };
             let k = seen(size);
             if k > 0.0 {
                 let (fall, open, luck) = cobbles(s.p / size, soft);
