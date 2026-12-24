@@ -6,8 +6,10 @@
 //! thickened or a stroke added while everything already standing stays where it is, and why a
 //! small window can be filled by itself and still agree with its surroundings.
 //!
-//! Within a pick, the first comers are the largest, and a later one gives way. Between picks, the
-//! one with the higher rank wins, and then the one earlier in the mix.
+//! The first comers are the largest, and a later one gives way, also to those of other picks. Only
+//! a pick of higher rank, or one of much larger things, goes before all others. So a thicker
+//! patch gets new things between the old ones and loses none, except where a boulder comes down
+//! among pebbles.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -161,7 +163,7 @@ pub fn why(
     if let Err(why) = work.stands(pick, at, foot) {
         return why;
     }
-    if work.uncovered(pick, at) <= 0.0 {
+    if work.thick(pick, at) <= 0.0 {
         return Why::Outside;
     }
     match work.in_the_way(work.order.len(), at, foot) {
@@ -230,6 +232,8 @@ struct Sort<'a> {
     foot: f32,
     size: [f32; 2],
     clump: f32,
+    /// Those of a higher one find their places first, and those of the same one share the ground.
+    class: (i32, i32),
     /// Scattered over the ground, and not set in a row or along the line.
     strewn: bool,
 }
@@ -240,6 +244,8 @@ struct Seat {
     key: SlotKey,
     at: Vec2,
     late: f32,
+    /// How thick the patch must be before it comes up.
+    need: f32,
     size: f32,
     /// Half the room it takes, metres.
     foot: f32,
@@ -256,7 +262,7 @@ struct Stand {
 
 struct Cell {
     seats: Vec<Seat>,
-    /// Whether each seat holds its own against the others of its pick.
+    /// Whether each seat holds its own against the others of its class.
     holds: RefCell<Vec<Option<bool>>>,
 }
 
@@ -404,6 +410,8 @@ struct Work<'a> {
     sorts: Vec<Sort<'a>>,
     /// The strewn picks, the most important first.
     order: Vec<usize>,
+    /// How thick a patch must be before so many of the tries are made, in even steps.
+    needs: Vec<f32>,
     rows: Vec<Stand>,
     cells: Kept<Cell>,
     stand: Kept<Vec<Stand>>,
@@ -439,11 +447,13 @@ impl<'a> Work<'a> {
                 let least = (middle - half).max(0.15 * middle);
                 let size = [least, (middle + half).max(least)].map(|s| s * r.size.max(0.01));
                 let spacing = h.spacing.max(0.02);
+                let cell = pick.cell.unwrap_or(spacing).max(0.02);
                 Sort {
                     habits: h,
                     tag: tag & 0x3F_FFFF,
                     share: pick.share.max(0.0) / whole.max(1.0e-6),
-                    cell: pick.cell.unwrap_or(spacing).max(0.02),
+                    cell,
+                    class: (h.rank, (cell.log2() / 1.6).round() as i32),
                     foot: FOOT * spacing,
                     size,
                     clump: r.clump.unwrap_or(h.clump).clamp(0.0, 1.0),
@@ -454,7 +464,7 @@ impl<'a> Work<'a> {
         let mut order: Vec<usize> = (0..sorts.len())
             .filter(|&s| sorts[s].strewn && sorts[s].share > 0.0)
             .collect();
-        order.sort_by_key(|&s| std::cmp::Reverse(sorts[s].habits.rank));
+        order.sort_by_key(|&s| std::cmp::Reverse(sorts[s].class));
         let mut work = Self {
             patch,
             ground,
@@ -462,6 +472,7 @@ impl<'a> Work<'a> {
             drawn: Drawn::new(patch),
             sorts,
             order,
+            needs: needs(),
             rows: Vec::new(),
             cells: RefCell::default(),
             stand: RefCell::default(),
@@ -519,10 +530,10 @@ impl<'a> Work<'a> {
         inside * amount.max(0.0)
     }
 
-    /// Share of a pick's pattern that is uncovered here.
-    fn uncovered(&self, s: usize, p: Vec2) -> f32 {
+    /// How thick the patch is for a pick here.
+    fn thick(&self, s: usize, p: Vec2) -> f32 {
         let (sort, r) = (&self.sorts[s], &self.patch.rules);
-        let mut want = sort.share * r.thick.max(0.0) * self.cover(p);
+        let mut want = r.thick.max(0.0) * self.cover(p);
         if want <= 0.0 {
             return 0.0;
         }
@@ -535,10 +546,15 @@ impl<'a> Work<'a> {
             // as many as without groups, but closer together
             want *= 1.0 + sort.clump * (2.3 * group - 1.0);
         }
-        want *= self.follow(&r.thick_follows, p);
-        // tries needed to get so many of them to stand
-        let full = 1.0 - (-1.5 * want).exp();
-        (0.82 * want * (1.0 + 2.0 * full.powi(4)) / FULL).min(1.0)
+        want * self.follow(&r.thick_follows, p)
+    }
+
+    /// The least thickness at which a try as late as this one is made.
+    fn need(&self, s: usize, late: f32) -> f32 {
+        let at = late.clamp(0.0, 1.0) * (self.needs.len() - 1) as f32;
+        let i = (at as usize).min(self.needs.len() - 2);
+        let (a, b) = (self.needs[i], self.needs[i + 1]);
+        (a + (b - a) * (at - i as f32)) / self.sorts[s].share.max(1.0e-6)
     }
 
     fn tries(&self, s: usize) -> f32 {
@@ -563,6 +579,7 @@ impl<'a> Work<'a> {
             key,
             at,
             late,
+            need: self.need(s, late),
             size,
             foot: sort.foot * size,
         }
@@ -595,36 +612,44 @@ impl<'a> Work<'a> {
         self.sorts[s].foot * self.sorts[s].size[1] * follows.iter().map(most).product::<f32>()
     }
 
-    /// Whether a seat holds its own: no earlier one of its pick that holds is too close. This
-    /// looks at the pattern alone and not at the drawing, so the drawing can change freely.
+    /// Whether a seat holds its own: the ground is good, and no earlier one of its class that holds
+    /// is too close. This looks at the pattern and the map and not at the drawing, so the drawing
+    /// can change freely.
     fn holds(&self, s: usize, id: CellId, i: usize) -> bool {
         let cell = self.cell(s, id);
         if let Some(known) = cell.holds.borrow()[i] {
             return known;
         }
         let me = cell.seats[i];
-        let reach = Vec2::splat(me.foot + self.widest(s));
-        let (a, b) = (
-            self.cell_of(s, me.at - reach),
-            self.cell_of(s, me.at + reach),
-        );
-        let mut free = true;
-        'all: for z in a[1]..=b[1] {
-            for x in a[0]..=b[0] {
-                let other = self.cell(s, [x, z]);
-                for (j, o) in other.seats.iter().enumerate() {
-                    if (o.late, o.key) < (me.late, me.key)
-                        && o.at.distance_squared(me.at) < (o.foot + me.foot).powi(2)
-                        && self.holds(s, [x, z], j)
-                    {
-                        free = false;
-                        break 'all;
+        let free = self.stands(s, me.at, me.foot).is_ok() && !self.gives_way(s, &me);
+        cell.holds.borrow_mut()[i] = Some(free);
+        free
+    }
+
+    fn gives_way(&self, s: usize, me: &Seat) -> bool {
+        let class = self.sorts[s].class;
+        let peers = self.order.iter().filter(|o| self.sorts[**o].class == class);
+        for &o in peers {
+            let reach = Vec2::splat(me.foot + self.widest(o));
+            let (a, b) = (
+                self.cell_of(o, me.at - reach),
+                self.cell_of(o, me.at + reach),
+            );
+            for z in a[1]..=b[1] {
+                for x in a[0]..=b[0] {
+                    let other = self.cell(o, [x, z]);
+                    for (j, q) in other.seats.iter().enumerate() {
+                        if (q.need, q.key) < (me.need, me.key)
+                            && q.at.distance_squared(me.at) < (q.foot + me.foot).powi(2)
+                            && self.holds(o, [x, z], j)
+                        {
+                            return true;
+                        }
                     }
                 }
             }
         }
-        cell.holds.borrow_mut()[i] = Some(free);
-        free
+        false
     }
 
     /// What of the rows and of the first `n` strewn picks stands within `foot` of a place.
@@ -691,10 +716,11 @@ impl<'a> Work<'a> {
         let far = 0.71 * cell + 1.5 * r.soft_edge.max(0.0) + r.wider;
         let mut out = Vec::new();
         if self.drawn.edge(middle).0 < far {
-            let n = self.order.iter().position(|o| *o == s).unwrap_or(0);
+            let class = self.sorts[s].class;
+            let first = |o: &usize| self.sorts[*o].class == class;
+            let n = self.order.iter().position(first).unwrap_or(0);
             for (i, seat) in self.cell(s, id).seats.iter().enumerate() {
-                if seat.late < self.uncovered(s, seat.at)
-                    && self.stands(s, seat.at, seat.foot).is_ok()
+                if seat.need < self.thick(s, seat.at)
                     && self.holds(s, id, i)
                     && self.in_the_way(n, seat.at, seat.foot).is_none()
                 {
@@ -859,6 +885,7 @@ impl<'a> Work<'a> {
             key,
             at: spot.at,
             late: 0.0,
+            need: 0.0,
             size,
             foot: self.sorts[s].foot * size,
         };
@@ -928,6 +955,7 @@ impl<'a> Work<'a> {
                     key,
                     at,
                     late: 0.0,
+                    need: 0.0,
                     size,
                     foot,
                 };
@@ -954,6 +982,24 @@ impl<'a> Work<'a> {
         p.at.y += e.lift.unwrap_or(0.0);
         p.depth = self.ground.depth(at.x, at.y);
     }
+}
+
+/// See [`Work::needs`].
+fn needs() -> Vec<f32> {
+    // tries needed until so many stand: the last ones find hardly any room
+    let tries = |thick: f32| {
+        let full = 1.0 - (-1.5 * thick).exp();
+        0.82 * thick * (1.0 + 2.0 * full.powi(4)) / FULL
+    };
+    let mut thick = 0.0;
+    (0..=512)
+        .map(|i| {
+            while tries(thick) < i as f32 / 512.0 {
+                thick += 0.002;
+            }
+            thick
+        })
+        .collect()
 }
 
 /// Where +z points after a turn of so many degrees about the upright.
@@ -1132,6 +1178,20 @@ mod tests {
         let b = all(&p, &h);
         assert!(b.len() > a.len());
         assert!(a.iter().all(|(k, v)| b.get(k) == Some(v)));
+        // also in a mix of things of one rank and about one size
+        let (mut p, mut h) = some();
+        h[0].rank = 0;
+        h[0].spacing = 1.2;
+        p.rules.clump = Some(0.3);
+        let a = all(&p, &h);
+        p.rules.thick = 1.8;
+        p.rules.wider = 3.0;
+        let b = all(&p, &h);
+        assert!(b.len() > a.len() * 3 / 2);
+        assert!(
+            a.values()
+                .all(|v| b.get(&v.key).is_some_and(|w| flat(w) == flat(v)))
+        );
     }
 
     #[test]
