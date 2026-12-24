@@ -12,6 +12,8 @@ const GAP: f32 = 0.01;
 const SHEET: f32 = 1000.0;
 /// How long that is (s); then what has got in comes out.
 const BLOW: f32 = 0.08;
+/// Hood metal at this speed cracks the windscreen (m/s).
+const SLAP: f32 = 2.0;
 
 /// The outside of the cabin in front of the driver: the screen, and under it the bulkhead. They
 /// count for the whole width of the hood, which is wider than some screens.
@@ -67,6 +69,7 @@ impl Wreck {
     pub(super) fn step_cowl(&mut self) {
         let Some(mut c) = self.cowl.take() else { return };
         let p = &self.pattern;
+        let mut slap: Option<(f32, Vec3)> = None;
         if !self.taken[c.body as usize] {
             let n = p.core.len() as f32;
             let sum = |of: &[Vec3]| p.core.iter().map(|i| of[*i as usize]).sum::<Vec3>() / n;
@@ -82,12 +85,16 @@ impl Wreck {
             let mut given = Vec3::ZERO;
             for (i, may) in &c.hood {
                 let i = *i as usize;
-                let (deep, out) = c.depth(new + back * (self.at[i] - now));
+                let spot = new + back * (self.at[i] - now);
+                let (deep, out) = c.depth(spot);
                 if deep <= *may {
                     continue;
                 }
                 // stop it, and ease it out; never fling it
                 let sinks = deep - c.depth(new + before * (self.was[i] - was)).0;
+                if out == c.out && slap.is_none_or(|s| s.0 < sinks) {
+                    slap = Some((sinks, spot + out * deep));
+                }
                 let fix = c.turned * out * (deep - may).min(sinks.max(0.0) + EASE * self.tick);
                 let fix = fix.clamp_length_max(most * p.weight[i]);
                 self.at[i] += fix;
@@ -101,6 +108,10 @@ impl Wreck {
             }
         }
         self.cowl = Some(c);
+        // metal that comes down on the glass stars it
+        if let Some((sinks, at)) = slap.filter(|s| s.0 > SLAP * self.tick) {
+            self.crack(at, 0.2 + 0.05 * sinks / self.tick);
+        }
     }
 
     /// How deep the hood is in the cabin, beyond where it was built (m).

@@ -19,6 +19,8 @@ pub struct Way {
     pub line: Vec<Vec2>,
     /// Metres per second. Ways for walkers only are left out.
     pub limit: f32,
+    /// Kerb to kerb (m).
+    pub width: f32,
 }
 
 /// A building, or a park.
@@ -29,8 +31,8 @@ pub struct Lot {
     pub at: Vec2,
     /// Which part of the map it belongs to.
     pub district: u16,
-    /// How many homes are in it, for a house with flats.
-    pub homes: u16,
+    /// How many homes, offices or studios are in it, one above the other.
+    pub spaces: u16,
 }
 
 /// Open country.
@@ -84,6 +86,7 @@ struct Piece {
     a: u32,
     b: u32,
     limit: f32,
+    half: f32,
 }
 
 struct Net {
@@ -108,6 +111,7 @@ impl Net {
                     a,
                     b,
                     limit: w.limit,
+                    half: w.width * 0.5,
                 });
                 a = b;
             }
@@ -116,6 +120,7 @@ impl Net {
                 a,
                 b,
                 limit: w.limit,
+                half: w.width * 0.5,
             });
         }
         pieces.retain(|p| nodes[p.a as usize].distance(nodes[p.b as usize]) > 0.01);
@@ -205,7 +210,7 @@ impl Plan {
     fn homes(&self, lot: u32) -> usize {
         let l = &self.lots[lot as usize];
         match l.kind {
-            PlaceKind::Home => l.homes.max(1) as usize,
+            PlaceKind::Home => l.spaces.max(1) as usize,
             _ => 0,
         }
     }
@@ -290,11 +295,12 @@ impl Plan {
                 (l, (lot.kind, lot.name.clone()))
             })
             .collect();
-        // Houses with one home in them, from the middle outwards.
+        // Houses, from the middle outwards. In one with flats the shop goes on the
+        // ground floor.
         let mut free: Vec<u32> = lots
             .iter()
             .copied()
-            .filter(|&l| self.homes(l) == 1)
+            .filter(|&l| self.homes(l) > 0)
             .collect();
         let far = |l: u32| self.lots[l as usize].at.distance_squared(centre);
         free.sort_by(|&a, &b| far(a).total_cmp(&far(b)).then(a.cmp(&b)));
@@ -303,8 +309,9 @@ impl Plan {
             let need = had.entry(kind).or_insert(0);
             *need += 1;
             let there = uses.values().filter(|u| u.0 == kind).count();
-            // At least two in three stay homes.
-            if there >= *need || free.len() * 3 < lots.len() {
+            // Most of them stay homes.
+            let left: usize = free.iter().map(|&l| self.homes(l)).sum();
+            if there >= *need || left < 8 {
                 continue;
             }
             let at = if middle { 0 } else { free.len() - 1 };
@@ -348,6 +355,7 @@ impl Plan {
                 })
             });
             *new = land.road(a, b, p.limit);
+            land.roads[*new as usize].half = p.half;
         }
         let mut places = Vec::new();
         let put = |land: &mut Land, at: Vec2, spot: (u32, f32), kind, name| -> PlaceId {
@@ -358,16 +366,24 @@ impl Plan {
         for (&l, &spot) in lots.iter().zip(&spots) {
             let lot = &self.lots[l as usize];
             let (kind, name) = uses[&l].clone();
-            let n = self.homes(l);
-            if n < 2 || kind != PlaceKind::Home {
+            let n = lot.spaces.max(1);
+            if n < 2 {
                 put(&mut land, lot.at, spot, kind, name);
                 places.push(Some(l));
                 continue;
             }
+            let what = if lot.kind == PlaceKind::Home {
+                "flat"
+            } else {
+                "floor"
+            };
             let flats: Vec<_> = (0..n)
-                .map(|i| (i as u16, kind, format!("flat {}, {name}", i + 1)))
+                .map(|i| match i {
+                    0 if kind != lot.kind => (0, kind, name.clone()),
+                    _ => (i, lot.kind, format!("{what} {}, {}", i + 1, lot.name)),
+                })
                 .collect();
-            let h = land.house(&name, 0, roads[&spot.0], spot.1, 0.0, &flats);
+            let h = land.house(&lot.name, 0, roads[&spot.0], spot.1, 0.0, &flats);
             for p in land.houses[h as usize].places.clone() {
                 land.places[p as usize].pos = lot.at;
                 places.push(Some(l));

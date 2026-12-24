@@ -323,7 +323,7 @@ impl ModelBody {
         if started && a.action_id == 1 {
             self.slash_n += 1;
         }
-        let blade = matches!(held, Held::Machete | Held::Great) && acting && matches!(a.action_id, 1 | 2) && matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch);
+        let blade = matches!(held, Held::Machete | Held::Great | Held::Dual | Held::Staff | Held::Spear | Held::Dagger | Held::Hatchet) && acting && matches!(a.action_id, 1 | 2) && matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch);
         let src = match a.mode {
             _ if blade => {
                 let k = if a.action_id == 2 { c.spin.or(c.thrust) } else { c.slash[(self.slash_n as usize) % 3] };

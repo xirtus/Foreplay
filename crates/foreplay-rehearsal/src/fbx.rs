@@ -551,7 +551,7 @@ fn takes(path: &Path, bytes: &[u8]) -> Result<Vec<Take>, String> {
         }
         let own = name(node.text(1));
         let told = stacks.len() > 1 && !own.is_empty() && !["take 001", "mixamo.com"].contains(&own.to_lowercase().as_str());
-        out.push(Take { file: path.into(), name: if told { own } else { stem(path) }, joints: names.clone(), parents: parents.clone(), frames, rest: Some(rest.clone()) });
+        out.push(Take { file: path.into(), name: if told { own } else { stem(path) }, joints: names.clone(), parents: parents.clone(), frames, rest: Some(rest.clone()), skin_joints: None });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)

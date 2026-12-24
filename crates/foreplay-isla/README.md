@@ -32,8 +32,8 @@ forest (`examples/isla/land.rs`).
 # fly over it and walk in it: click to look, W A S D, Space and C, Shift, F to walk, 1 to 9 districts
 cargo run --release -p foreplay-tessera-scatter --example isla -- --view window --size 1600x900
 # B goes to the block with the car, E gets in and out: W S A D and Space drive it,
-# G calls our giant, Big Crush, to the house
-# pictures: block (the car drives into the house), giant (it comes to the house), island, valley, midtown, colinas, viejo, medina, cupulas, main_street, jardines, playa
+# G calls our giant, Big Crush, to the house, T holds a torch to it, R builds it up again
+# pictures: block (the car drives into the house), giant (it comes to the house), fire (the house burns), island, valley, midtown, colinas, viejo, medina, cupulas, main_street, jardines, playa
 cargo run --release -p foreplay-tessera-scatter --example isla -- --view valley --size 1920x1080 --samples 2
 ```
 
@@ -43,6 +43,12 @@ folder; the next ones only grow the land. `ONLY="Medina,Midtown"` builds just th
 The block (`examples/isla/action.rs`) is a house beside a street with all its real pieces, about 47,000
 of them, and a car from `foreplay-gameplay`, tied together by `foreplay_hometown::block`. The car can go
 anywhere on the island, but so far only that house stops it and breaks.
+
+People and cars near the eyes are Eris's own (`examples/isla/life.rs`): she runs the whole island
+on a thread beside the window, and up to 72 people and 28 cars near by get a body. Ten people take
+turns in it, dressed in loose garments, and eight cars of `foreplay-crumple`. `--view life` takes
+five pictures of a morning; `ONLY="Las Colinas"` builds and visits that district alone. The cars have
+no visible driver yet, and the sun in the window does not follow the time of day.
 
 On foot, walls, steps and floors are read from the drawn triangles around you (`examples/isla/walls.rs`).
 

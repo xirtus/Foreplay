@@ -1,4 +1,4 @@
-//! The wing of a butterfly, down to its scales.
+//! The wings of a monarch and of a blue morpho, down to their scales.
 //!
 //! The outline, the veins and the coloured fields are measured. Everything
 //! finer grows: rows of scales like roof tiles, each a flat sac of one colour
@@ -9,6 +9,7 @@
 
 use crate::coat::{noise, smooth};
 use crate::monarch_wing as m;
+use crate::morpho_wing as b;
 use crate::plan::dice;
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 
@@ -69,7 +70,34 @@ struct Blade {
     orange: Map,
     pale: Map,
     veins: Map,
+    red: Map,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Monarch,
+    Morpho,
+}
+
+/// Eyes on the underside of a morpho: middle and radius, in millimetres.
+const EYES: [&[[f32; 3]]; 2] = [
+    &[
+        [29.2, 38.3, 2.3],
+        [28.9, 32.5, 3.7],
+        [30.3, 21.8, 3.5],
+        [32.0, 14.4, 3.0],
+    ],
+    &[
+        [23.3, -7.1, 4.9],
+        [21.3, -23.8, 3.8],
+        [15.3, -28.0, 3.3],
+        [9.8, -31.5, 3.1],
+    ],
+];
+
+/// One scale: its colour, the light through it, how rough, whether it is
+/// dark, and its mirror.
+type Dye = (Vec3, Vec3, f32, bool, Vec2);
 
 /// What one point of a wing looks like.
 #[derive(Clone, Copy, Debug)]
@@ -80,6 +108,9 @@ pub struct Speck {
     pub rough: f32,
     /// How the surface leans here, out along the wing and forward.
     pub lean: Vec2,
+    /// Thin layers in the scale mirror this wavelength, in nanometres, and
+    /// how strongly. 0 where there are none.
+    pub film: Vec2,
 }
 
 /// Both wings of one side of a butterfly.
@@ -87,6 +118,7 @@ pub struct Speck {
 pub struct WingSkin {
     blades: [Blade; 2],
     seed: u64,
+    kind: Kind,
 }
 
 /// A row of scales every so many millimetres, how long one is, and how wide
@@ -115,6 +147,7 @@ impl WingSkin {
             orange: Map::new(low, o, true),
             pale: Map::new(low, p, true),
             veins: Map::new(low, v, false),
+            red: Map::new(low, &[], true),
         };
         Self {
             blades: [
@@ -134,6 +167,53 @@ impl WingSkin {
                 ),
             ],
             seed,
+            kind: Kind::Monarch,
+        }
+    }
+
+    /// The male of *Morpho peleides*: brown wings under a mirror of blue.
+    #[must_use]
+    pub fn morpho(seed: u64) -> Self {
+        let low = [vec2(-3.0, -3.0), vec2(-4.0, -48.5)];
+        let blade = |low, e, o, p, r, v| Blade {
+            edge: Map::new(low, e, true),
+            orange: Map::new(low, o, true),
+            pale: Map::new(low, p, true),
+            veins: Map::new(low, v, false),
+            red: Map::new(low, r, true),
+        };
+        Self {
+            blades: [
+                blade(
+                    low[0],
+                    b::FORE_EDGE,
+                    b::FORE_BLUE,
+                    b::FORE_WHITE,
+                    &[],
+                    b::FORE_VEINS,
+                ),
+                blade(
+                    low[1],
+                    b::HIND_EDGE,
+                    b::HIND_BLUE,
+                    b::HIND_WHITE,
+                    b::HIND_RED,
+                    b::HIND_VEINS,
+                ),
+            ],
+            seed,
+            kind: Kind::Morpho,
+        }
+    }
+
+    /// Where a wing begins, and how far it reaches from there.
+    #[must_use]
+    pub fn reach(&self, wing: usize) -> (Vec2, Vec2) {
+        match (self.kind, wing) {
+            (Kind::Monarch, 0) => (vec2(-0.3, -10.8), vec2(47.9, 29.0)),
+            (Kind::Monarch, _) => (vec2(-2.5, -29.0), vec2(31.8, 31.0)),
+            (Kind::Morpho, 0) => (vec2(-1.5, -2.0), vec2(50.2, 48.9)),
+            (Kind::Morpho, _) => (vec2(-2.6, -48.4), vec2(47.0, 51.4)),
         }
     }
 
@@ -222,6 +302,7 @@ impl WingSkin {
                 through: vec3(0.30, 0.20, 0.10),
                 rough: 0.35,
                 lean: Vec2::ZERO,
+                film: Vec2::ZERO,
             });
         };
         if b.edge.at(one.root) > 0.0 {
@@ -229,57 +310,13 @@ impl WingSkin {
         }
         let d = |i: u64| dice(self.seed ^ i, one.own);
         // The scale takes one colour, where it is rooted.
-        let at = one.root;
-        let ragged = (d(11) - 0.5) * 0.16 + noise(vec3(at.x, at.y, 0.0) * 1.6, 8) * 0.10;
-        let orange = b.orange.at(at) + ragged;
-        let pale = b.pale.at(at) + ragged * 0.8;
-        let far = smooth(4.0, 40.0, at.length());
-        let cloud =
-            noise(vec3(at.x, at.y, 7.0) * 0.35, 21) + 0.4 * noise(vec3(at.x, at.y, 2.0) * 1.7, 22);
-        let gold = if wing == 0 {
-            vec3(0.66, 0.118, 0.0035).lerp(vec3(0.66, 0.150, 0.006), far)
-        } else {
-            vec3(0.72, 0.215, 0.010).lerp(vec3(0.68, 0.165, 0.006), smooth(3.0, 22.0, at.length()))
+        let (mut colour, mut through, rough, dark, film) = match self.kind {
+            Kind::Monarch => self.monarch_dye(wing, one.root, one.own, under),
+            Kind::Morpho => self.morpho_dye(wing, one.root, one.own, under),
         };
-        let gold = if under {
-            gold.lerp(vec3(0.80, 0.50, 0.17), if wing == 1 { 0.72 } else { 0.25 })
-        } else {
-            gold
-        };
-        let black = vec3(0.0105, 0.0085, 0.0080);
-        let (mut colour, mut through, rough, dark);
-        if pale < 0.0 && !(wing == 1 && orange < -0.4) {
-            let cream = smooth(18.0, 32.0, at.x) * smooth(0.0, 14.0, at.y + 4.0);
-            let white = vec3(0.86, 0.84, 0.80);
-            colour = white.lerp(
-                vec3(0.86, 0.62, 0.30),
-                if wing == 0 && at.x < 38.0 && at.y > 4.0 {
-                    cream
-                } else {
-                    0.0
-                },
-            );
-            through = colour * 0.45;
-            (rough, dark) = (0.55, false);
-        } else if orange < 0.0 {
-            // Towards the black the orange turns to burnt brown, scale by scale.
-            let rim = smooth(-0.55, 0.0, orange);
-            let burnt = vec3(0.24, 0.050, 0.008);
-            colour = gold * (0.94 + 0.10 * cloud);
-            colour = colour.lerp(burnt, rim * rim * (0.35 + 0.65 * d(12)));
-            through = vec3(0.60, 0.115, 0.003).lerp(gold, 0.3) * (1.0 - 0.7 * rim * rim);
-            (rough, dark) = (0.42, false);
-        } else {
-            colour = black.lerp(vec3(0.030, 0.018, 0.012), d(13) * d(13));
-            if d(14) < 0.02 {
-                colour = vec3(0.12, 0.09, 0.06);
-            }
-            through = vec3(0.018, 0.008, 0.004);
-            (rough, dark) = (0.36, true);
-        }
         colour *= 0.86 + 0.28 * d(15);
         // Every scale throws a soft shadow on the one it covers.
-        let q = at - CENTRE;
+        let q = one.root - CENTRE;
         let way = q.normalize_or(Vec2::X);
         let steps: &[f32] = if fine < 0.004 {
             &[0.004, 0.008, 0.012, 0.017, 0.023, 0.030]
@@ -322,6 +359,161 @@ impl WingSkin {
             through,
             rough,
             lean,
+            film: vec2(film.x, film.y * (0.45 + 0.55 * shade)),
         })
+    }
+
+    fn monarch_dye(&self, wing: usize, at: Vec2, own: u64, under: bool) -> Dye {
+        let b = &self.blades[wing];
+        let d = |i: u64| dice(self.seed ^ i, own);
+        let ragged = (d(11) - 0.5) * 0.16 + noise(vec3(at.x, at.y, 0.0) * 1.6, 8) * 0.10;
+        let orange = b.orange.at(at) + ragged;
+        let pale = b.pale.at(at) + ragged * 0.8;
+        let far = smooth(4.0, 40.0, at.length());
+        let cloud =
+            noise(vec3(at.x, at.y, 7.0) * 0.35, 21) + 0.4 * noise(vec3(at.x, at.y, 2.0) * 1.7, 22);
+        let gold = if wing == 0 {
+            vec3(0.66, 0.118, 0.0035).lerp(vec3(0.66, 0.150, 0.006), far)
+        } else {
+            vec3(0.72, 0.215, 0.010).lerp(vec3(0.68, 0.165, 0.006), smooth(3.0, 22.0, at.length()))
+        };
+        let gold = if under {
+            gold.lerp(vec3(0.80, 0.50, 0.17), if wing == 1 { 0.72 } else { 0.25 })
+        } else {
+            gold
+        };
+        let black = vec3(0.0105, 0.0085, 0.0080);
+        let (mut colour, through, rough, dark);
+        if pale < 0.0 && !(wing == 1 && orange < -0.4) {
+            let cream = smooth(18.0, 32.0, at.x) * smooth(0.0, 14.0, at.y + 4.0);
+            let white = vec3(0.86, 0.84, 0.80);
+            colour = white.lerp(
+                vec3(0.86, 0.62, 0.30),
+                if wing == 0 && at.x < 38.0 && at.y > 4.0 {
+                    cream
+                } else {
+                    0.0
+                },
+            );
+            through = colour * 0.45;
+            (rough, dark) = (0.55, false);
+        } else if orange < 0.0 {
+            // Towards the black the orange turns to burnt brown, scale by scale.
+            let rim = smooth(-0.55, 0.0, orange);
+            let burnt = vec3(0.24, 0.050, 0.008);
+            colour = gold * (0.94 + 0.10 * cloud);
+            colour = colour.lerp(burnt, rim * rim * (0.35 + 0.65 * d(12)));
+            through = vec3(0.60, 0.115, 0.003).lerp(gold, 0.3) * (1.0 - 0.7 * rim * rim);
+            (rough, dark) = (0.42, false);
+        } else {
+            colour = black.lerp(vec3(0.030, 0.018, 0.012), d(13) * d(13));
+            if d(14) < 0.02 {
+                colour = vec3(0.12, 0.09, 0.06);
+            }
+            through = vec3(0.018, 0.008, 0.004);
+            (rough, dark) = (0.36, true);
+        }
+        (colour, through, rough, dark, Vec2::ZERO)
+    }
+
+    fn morpho_dye(&self, wing: usize, at: Vec2, own: u64, under: bool) -> Dye {
+        let b = &self.blades[wing];
+        let d = |i: u64| dice(self.seed ^ i, own);
+        let cloud = noise(vec3(at.x, at.y, 7.0) * 0.35, 21);
+        let edge = -b.edge.at(at);
+        let vein = b.veins.at(at);
+        let brown = vec3(0.030, 0.0145, 0.0095) * (1.0 + 0.5 * cloud);
+        let cream = vec3(0.62, 0.50, 0.36);
+        if under {
+            return self.morpho_under(wing, at, edge, vein, [d(11), d(12)]);
+        }
+        // The rims of the lobes carry pale fringes.
+        let lobes = if wing == 0 {
+            at.x > 42.0
+        } else {
+            at.x + 0.35 * at.y.abs() > 26.0
+        };
+        if lobes && edge < 0.28 && noise(vec3(at.x, at.y, 1.0) * 0.55, 31) > 0.30 {
+            return (cream, cream * 0.4, 0.55, false, Vec2::ZERO);
+        }
+        if b.pale.at(at) + (d(11) - 0.5) * 0.9 < 0.0 {
+            let white = vec3(0.66, 0.63, 0.68);
+            return (white, white * 0.4, 0.55, false, Vec2::ZERO);
+        }
+        if b.red.at(at) + (d(11) - 0.5) * 0.5 < 0.0 {
+            let red = vec3(0.42, 0.095, 0.022);
+            return (red, red * 0.5, 0.5, false, Vec2::ZERO);
+        }
+        // Blue scales thin out over a millimetre or two, one by one.
+        let depth = -b.orange.at(at);
+        let wide = if wing == 1 && at.x < 12.0 { 4.5 } else { 1.7 };
+        let chance = smooth(-0.55 * wide, 0.45 * wide, depth + 0.5 * cloud);
+        let on_vein = smooth(0.27, 0.10, vein);
+        if d(12) > chance || d(18) < on_vein * 0.93 || d(19) < 0.012 {
+            // The front of the hind wing shines like mother of pearl.
+            if wing == 1
+                && at.y > -9.0
+                && edge < 5.5
+                && at.x > 7.0
+                && at.y > -3.5 + 0.8 * cloud
+                && at.x < 32.0
+                && d(12) > 0.25
+            {
+                let pearl = vec3(0.27, 0.20, 0.27);
+                return (pearl, pearl * 0.4, 0.40, false, vec2(440.0, 0.10));
+            }
+            return (brown, brown * 0.9, 0.42, true, Vec2::ZERO);
+        }
+        // Shelves on each ridge mirror blue; at the rim they stand closer.
+        let deep = smooth(0.2, 4.5, depth);
+        let peak = 470.0 + 26.0 * deep + 12.0 * (d(20) - 0.5) + 5.0 * cloud;
+        let strong = (0.62 + 0.38 * deep) * (0.75 + 0.5 * d(21));
+        let colour = vec3(0.004, 0.018, 0.075).lerp(vec3(0.005, 0.060, 0.160), deep);
+        (
+            colour,
+            vec3(0.030, 0.018, 0.012),
+            0.60,
+            false,
+            vec2(peak, strong),
+        )
+    }
+
+    /// Brown, with ringed eyes and wavy lines along the rim.
+    fn morpho_under(&self, wing: usize, at: Vec2, edge: f32, vein: f32, d: [f32; 2]) -> Dye {
+        let brown = vec3(0.095, 0.045, 0.024);
+        let grey = vec3(0.34, 0.29, 0.24);
+        let ochre = vec3(0.36, 0.205, 0.052);
+        let red = vec3(0.36, 0.090, 0.024);
+        let black = vec3(0.010, 0.007, 0.006);
+        let soft = (d[0] - 0.5) * 0.10;
+        let mut colour = brown * (0.9 + 0.35 * noise(vec3(at.x, at.y, 4.0) * 0.12, 41));
+        let wave = edge + 0.5 * smooth(1.2, 0.0, vein) + 0.35 * (d[1] - 0.5);
+        for (from, to, dye) in [
+            (0.0, 0.35, black),
+            (1.0, 1.5, grey),
+            (1.9, 3.0, red),
+            (3.0, 3.4, black),
+            (3.6, 4.4, grey),
+        ] {
+            if wave > from && wave < to {
+                colour = dye;
+            }
+        }
+        for e in EYES[wing] {
+            let r = at.distance(vec2(e[0], e[1])) / e[2] + soft;
+            for (rim, dye) in [
+                (1.32, grey),
+                (1.10, brown * 0.5),
+                (1.00, ochre),
+                (0.72, black),
+                (0.42, red),
+                (0.13, vec3(0.75, 0.75, 0.78)),
+            ] {
+                if r < rim {
+                    colour = dye;
+                }
+            }
+        }
+        (colour, colour * 0.35, 0.50, false, Vec2::ZERO)
     }
 }

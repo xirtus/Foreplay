@@ -346,6 +346,20 @@ it, and `City::on(seed, &cuts)` lets people live there.
 - Roads keep their bends and every place keeps its position. Buildings on a path or on
   a road that leads nowhere go by the nearest real road.
 
+The shared island (`foreplay-isla`) comes ready with the feature `isla`:
+`City::on(seed, &isla::plan().cut(150))`. About 25,000 people move into its 4,374
+buildings, in 98 neighborhoods. A game day takes 2.5 seconds of a 4-core machine.
+
+```
+cargo run --release -p foreplay-eris --features isla --example isla_life -- 30
+```
+
+To show them, call `City::watch` with where the player is, `City::frame` with the game time of
+every picture, and `City::seen(centre, radius)`: whoever is out of doors there, with where they
+are, the way they look, where they come from and where they are going. A game draws bodies and
+cars for those and for nobody else. The window of the `isla` example does it
+(`examples/isla/life.rs` of `foreplay-tessera-scatter`).
+
 ## A million people
 
 `living::pack`.

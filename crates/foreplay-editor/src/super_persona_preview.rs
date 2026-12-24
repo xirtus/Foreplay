@@ -1119,6 +1119,67 @@ fn render_preview_vertices_look(
     skin_texture_size: u32,
     look_params: Option<&RuntimeLookPreviewParams>,
 ) -> Result<Vec<u8>, String> {
+    render_preview_vertices_look_with_pelvis(
+        base,
+        vertices,
+        width,
+        height,
+        look,
+        skin_texture_size,
+        look_params,
+        None,
+    )
+}
+
+/// Renders a body preview with an optional opt-in Catmull-Clark pelvic surface
+/// stitched directly onto the deformed MHR crotch and passed to `WgpuRenderDevice`.
+pub fn render_preview_rgba_with_pelvis(
+    base: &MhrPreviewBase,
+    preview: &SuperPersonaPreview,
+    width: u32,
+    height: u32,
+    look: PreviewLook,
+    skin_texture_size: u32,
+    look_params: Option<&RuntimeLookPreviewParams>,
+    pelvis: Option<(
+        &crate::super_persona_pelvis::StudioPelvicSurfaceConfig,
+        &foreplay_physiology::PelvicTissueDrive,
+        Option<&[(bevy_math::Quat, Option<Vec3>)]>,
+    )>,
+) -> Result<Vec<u8>, String> {
+    if preview.triangle_count != base.triangle_count() {
+        return Err(format!(
+            "preview has {} triangles but the base has {}",
+            preview.triangle_count,
+            base.triangle_count()
+        ));
+    }
+    render_preview_vertices_look_with_pelvis(
+        base,
+        &preview.vertices,
+        width,
+        height,
+        look,
+        skin_texture_size,
+        look_params,
+        pelvis,
+    )
+}
+
+fn render_preview_vertices_look_with_pelvis(
+    base: &MhrPreviewBase,
+    vertices: &[Vec3],
+    width: u32,
+    height: u32,
+    look: PreviewLook,
+    skin_texture_size: u32,
+    look_params: Option<&RuntimeLookPreviewParams>,
+    pelvis: Option<(
+        &crate::super_persona_pelvis::StudioPelvicSurfaceConfig,
+        &foreplay_physiology::PelvicTissueDrive,
+        Option<&[(bevy_math::Quat, Option<Vec3>)]>,
+    )>,
+) -> Result<Vec<u8>, String> {
     if width == 0 || height == 0 || width > 4096 || height > 4096 {
         return Err(format!(
             "preview render size {width}x{height} is outside 1..=4096"
@@ -1147,14 +1208,32 @@ fn render_preview_vertices_look(
             )?)
         }
     };
-    let normals = recompute_normals(vertices, base.indices());
-    let uvs = match textures {
-        Some(_) => base
-            .uvs()
+    let stitched = pelvis.and_then(|(cfg, drive, bus)| {
+        if !cfg.enabled {
+            return None;
+        }
+        Some(
+            crate::super_persona_pelvis::stitch_pelvic_surface_onto_preview_mesh(
+                vertices,
+                base.indices(),
+                base.uvs(),
+                cfg,
+                drive,
+                bus,
+            ),
+        )
+    });
+    let (render_pos, render_idx, base_uvs) = match stitched.as_ref() {
+        Some(s) => (s.positions.as_slice(), s.indices.as_slice(), s.uvs.as_slice()),
+        None => (vertices, base.indices(), base.uvs()),
+    };
+    let normals = recompute_normals(render_pos, render_idx);
+    let uvs: Vec<Vec2> = match textures {
+        Some(_) => base_uvs
             .iter()
             .map(|uv| *uv * SKIN_PREVIEW_UV_TILE_REPEAT)
             .collect(),
-        None => vec![Vec2::ZERO; vertices.len()],
+        None => vec![Vec2::ZERO; render_pos.len()],
     };
     let dispatch = PersonaGpuFrameDispatch::from_persona(
         &preview_look_complexion(look_params),
@@ -1163,10 +1242,10 @@ fn render_preview_vertices_look(
         &[],
     );
     let mesh = PersonaMeshInput {
-        positions: vertices,
+        positions: render_pos,
         normals: &normals,
         uvs: &uvs,
-        indices: base.indices(),
+        indices: render_idx,
         albedo_rgba: textures.as_ref().map(|textures| {
             (
                 textures.albedo_rgba.as_slice(),

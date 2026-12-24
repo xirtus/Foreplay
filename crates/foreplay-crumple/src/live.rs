@@ -22,7 +22,9 @@ use std::collections::HashMap;
 
 mod balance;
 mod cowl;
+pub mod crack;
 pub mod dangle;
+pub mod dent;
 mod doors;
 mod keep;
 pub use balance::{Balance, Corner, Load, Pivot};
@@ -699,6 +701,8 @@ pub struct Wreck {
     taken: Vec<bool>,
     pub broken: u32,
     cowl: Option<cowl::Cowl>,
+    cracks: Vec<crack::Crack>,
+    dents: Vec<dent::Dent>,
 }
 
 impl Wreck {
@@ -726,6 +730,8 @@ impl Wreck {
             taken: vec![false; p.bodies.len()],
             broken: 0,
             cowl: cowl::Cowl::of(p),
+            cracks: vec![],
+            dents: vec![],
             pattern,
         }
     }
@@ -912,6 +918,13 @@ impl Wreck {
                 continue;
             }
             let worst = r.clone().map(|k| self.long[k] - self.rest[k]).fold(f32::MIN, f32::max);
+            if worst > crack::FRAME
+                && let Some(pane) = [j.a, j.b].into_iter().find(|b| p.is_laminated(*b))
+            {
+                let s = &p.struts[r.start];
+                let node = if p.body_of[s.a as usize] == pane { s.a } else { s.b };
+                self.crack(p.nodes[node as usize], 0.25 + 15.0 * (worst - crack::FRAME));
+            }
             if worst > GIVE || self.gone[j.a as usize] || self.gone[j.b as usize] {
                 self.long[r].fill(-1.0);
                 self.broken += 1;
@@ -1053,6 +1066,7 @@ impl Wreck {
         let p = &self.pattern;
         let mine = part.points.start as usize..part.points.end as usize;
         let points: Vec<Vec3> = p.skin.points[mine.clone()].iter().zip(&p.skin.hang[mine.clone()]).map(|(q, (n, w))| {
+            let q = &self.pressed(part.body, *q);
             let (mut at, mut up, mut deep) = (Vec3::ZERO, Vec3::ZERO, 0.0);
             for k in 0..4 {
                 let i = n[k] as usize;

@@ -18,35 +18,29 @@ const PEOPLE: [&str; 24] = [
     "Vial", "Cousiño", "Brunet", "Bombal",
 ];
 
-/// Name of a street of a district's grid; `along` tells the long streets from the cross streets.
+/// Name of a street of a district; `along` tells the long streets from the cross streets.
 pub fn street_name(q: Quarter, along: bool, k: usize) -> String {
-    let t = |i: usize| {
-        let name = TREES[i % TREES.len()];
-        if i >= TREES.len() { format!("{name} Sur") } else { name.to_owned() }
-    };
-    let p = |i: usize| {
-        let name = PEOPLE[i % PEOPLE.len()];
-        if i >= PEOPLE.len() { format!("{name} Sur") } else { name.to_owned() }
-    };
+    let of = |names: &[&str; 24]| format!("{}{}", names[k % 24], ["", " Sur", " Norte", " Oriente", " Poniente", " Alto", " Bajo", " Chico", " Viejo", " Nuevo"][k / 24 % 10]);
+    let (t, p) = (of(&TREES), of(&PEOPLE));
     match (q, along) {
         (Quarter::NewYork, true) => format!("Calle {}", k + 40),
         (Quarter::NewYork, false) => format!("Avenida {}", ["Primera", "Segunda", "Tercera", "Cuarta", "Quinta", "Sexta"][k % 6]),
-        (Quarter::SanFrancisco, true) => format!("Calle {}", t(k)),
-        (Quarter::SanFrancisco, false) => format!("Subida {}", p(k)),
-        (Quarter::OldEurope, true) => format!("Calle {}", p(k)),
-        (Quarter::OldEurope, false) => format!("Bulevar {}", t(k)),
-        (Quarter::Medina, true) => format!("Derb {}", t(k)),
-        (Quarter::Medina, false) => format!("Zanqa {}", p(k)),
-        (Quarter::Mosques, true) => format!("Pasaje {}", t(k)),
-        (Quarter::Mosques, false) => format!("Callejón {}", p(k)),
-        (Quarter::MainStreet, true) => ["Main Street".to_owned()].get(k.abs_diff(3)).cloned().unwrap_or_else(|| format!("{} Street", t(k))),
-        (Quarter::MainStreet, false) => format!("{} Avenue", p(k)),
-        (Quarter::Suburb, true) => format!("Paseo {}", t(k)),
-        (Quarter::Suburb, false) => format!("Los {}", p(k)),
-        (Quarter::BeachTown, true) => format!("Calle {}", t(k + 7)),
-        (Quarter::BeachTown, false) => format!("Paseo {}", p(k + 7)),
-        (Quarter::Farms, true) => format!("Camino {}", t(k)),
-        (Quarter::Farms, false) => format!("Callejón {}", t(k + 12)),
+        (Quarter::SanFrancisco, true) => format!("Calle {t}"),
+        (Quarter::SanFrancisco, false) => format!("Subida {p}"),
+        (Quarter::OldEurope, true) => format!("Calle {p}"),
+        (Quarter::OldEurope, false) => format!("Bulevar {t}"),
+        (Quarter::Medina, true) => format!("Derb {t}"),
+        (Quarter::Medina, false) => format!("Zanqa {p}"),
+        (Quarter::Mosques, true) => format!("Pasaje {t}"),
+        (Quarter::Mosques, false) => format!("Callejón {p}"),
+        (Quarter::MainStreet, true) => format!("{t} Street"),
+        (Quarter::MainStreet, false) => format!("{p} Avenue"),
+        (Quarter::Suburb, true) => format!("Paseo {t}"),
+        (Quarter::Suburb, false) => format!("Los {p}"),
+        (Quarter::BeachTown, true) => format!("Calle {t}"),
+        (Quarter::BeachTown, false) => format!("Paseo {p}"),
+        (Quarter::Farms, true) => format!("Camino {t}"),
+        (Quarter::Farms, false) => format!("Callejón {t}"),
     }
 }
 

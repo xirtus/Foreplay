@@ -21,7 +21,7 @@ use std::sync::Arc;
 pub const DT: f32 = 1.0 / 120.0;
 pub const GRAVITY: f32 = 9.81;
 
-/// The player's weapon slots (keys 1..4).
+/// The player's weapon slots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum WeaponKind {
     #[default]
@@ -36,11 +36,35 @@ pub enum WeaponKind {
     Fists,
     /// A sword for both hands.
     Great,
+    /// Two paired blades.
+    Dual,
+    /// Quarterstaff held with spaced hands.
+    Staff,
+    /// Spear or halberd held with wide spaced hands.
+    Spear,
+    /// Short close-quarters dagger.
+    Dagger,
+    /// One-handed hatchet or axe.
+    Hatchet,
 }
 
 impl WeaponKind {
-    /// Slot order (1..8).
-    pub const ALL: [WeaponKind; 8] = [WeaponKind::Rifle, WeaponKind::Pistol, WeaponKind::Shotgun, WeaponKind::Blade, WeaponKind::Sniper, WeaponKind::Coil, WeaponKind::Fists, WeaponKind::Great];
+    /// Slot order (1..13).
+    pub const ALL: [WeaponKind; 13] = [
+        WeaponKind::Rifle,
+        WeaponKind::Pistol,
+        WeaponKind::Shotgun,
+        WeaponKind::Blade,
+        WeaponKind::Sniper,
+        WeaponKind::Coil,
+        WeaponKind::Fists,
+        WeaponKind::Great,
+        WeaponKind::Dual,
+        WeaponKind::Staff,
+        WeaponKind::Spear,
+        WeaponKind::Dagger,
+        WeaponKind::Hatchet,
+    ];
     pub fn from_slot(slot: u8) -> Option<Self> {
         Self::ALL.get((slot as usize).checked_sub(1)?).copied()
     }
@@ -54,6 +78,11 @@ impl WeaponKind {
             WeaponKind::Coil => "Coil gun",
             WeaponKind::Fists => "Fists",
             WeaponKind::Great => "Great sword",
+            WeaponKind::Dual => "Dual blades",
+            WeaponKind::Staff => "Quarterstaff",
+            WeaponKind::Spear => "Spear",
+            WeaponKind::Dagger => "Dagger",
+            WeaponKind::Hatchet => "Hatchet",
         }
     }
     pub fn is_gun(self) -> bool {
@@ -65,6 +94,11 @@ impl WeaponKind {
             WeaponKind::Fists => Some(Arms::Fists),
             WeaponKind::Blade => Some(Arms::Blade),
             WeaponKind::Great => Some(Arms::Great),
+            WeaponKind::Dual => Some(Arms::Dual),
+            WeaponKind::Staff => Some(Arms::Staff),
+            WeaponKind::Spear => Some(Arms::Spear),
+            WeaponKind::Dagger => Some(Arms::Dagger),
+            WeaponKind::Hatchet => Some(Arms::Hatchet),
             _ => None,
         }
     }

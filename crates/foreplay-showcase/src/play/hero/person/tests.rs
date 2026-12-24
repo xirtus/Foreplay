@@ -163,8 +163,18 @@ fn nothing_floats_outside_the_hands() {
             assert!(gaps[0] < 0.004 && gaps[1..].iter().all(|g| *g < 0.002), "{what}, hand {k}, {t:.2} s: {gaps:.3?} m off the handle");
             assert!(gaps.iter().all(|g| *g > -0.006), "{what}, hand {k}, {t:.2} s: {gaps:.3?} m into the handle");
         }
+        if let Some(handle) = crate::play::hero::props::off_handle(held) {
+            let (at, turn) = h.person.as_ref().unwrap().off_thing().expect("off-hand weapon is held");
+            let (at, along) = (at + turn * handle.at, turn * handle.along);
+            let room = |part: &[usize]| {
+                part.iter().map(|&i| (Vec3::from(draws[0].mesh.vertices[i].pos) - at).reject_from_normalized(along).length() - handle.radius).fold(f32::INFINITY, f32::min)
+            };
+            let gaps = [0, 1, 2, 3, 4, 5].map(|p| room(&skin[0][p]));
+            assert!(gaps[0] < 0.004 && gaps[1..].iter().all(|g| *g < 0.002), "{what}, off-hand, {t:.2} s: {gaps:.3?} m off the handle");
+            assert!(gaps.iter().all(|g| *g > -0.006), "{what}, off-hand, {t:.2} s: {gaps:.3?} m into the handle");
+        }
     };
-    for held in [Held::Rifle, Held::Pistol, Held::Machete, Held::Great] {
+    for held in [Held::Rifle, Held::Pistol, Held::Machete, Held::Great, Held::Dual, Held::Staff, Held::Spear, Held::Dagger, Held::Hatchet] {
         h.set_held(held);
         // A gun comes up to the shoulder first.
         for _ in 0..12 {
@@ -183,6 +193,11 @@ fn nothing_floats_outside_the_hands() {
         let arms = match held {
             Held::Machete => Arms::Blade,
             Held::Great => Arms::Great,
+            Held::Dual => Arms::Dual,
+            Held::Staff => Arms::Staff,
+            Held::Spear => Arms::Spear,
+            Held::Dagger => Arms::Dagger,
+            Held::Hatchet => Arms::Hatchet,
             _ => continue,
         };
         for angle in [-135.0f32, -45.0, 0.0, 45.0, 90.0, 180.0] {

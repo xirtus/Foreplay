@@ -2134,6 +2134,10 @@ impl Vehicle {
         if self.crash_starts(&sum, shell::CRASH_SPEED, world) {
             return;
         }
+        if sum.w > 0.0 {
+            let (p, n) = (sum.p / sum.w, (sum.n / sum.w).normalize_or(Vec3::Y));
+            self.soft_bump(p, n, -(self.vel + self.ang.cross(p - self.pos)).dot(n), 1.0);
+        }
         for lp in pts {
             let Some((p, n, depth)) = probe(self, lp) else {
                 continue;
@@ -2576,6 +2580,10 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
             b.begin_crash(p, -n, closing, gb);
             return;
         }
+        let all = a.spec.mass_kg + b.spec.mass_kg;
+        let (of_a, of_b) = (0.5 * b.spec.mass_kg / all, 0.5 * a.spec.mass_kg / all);
+        a.soft_bump(p, n, closing, of_a);
+        b.soft_bump(p, -n, closing, of_b);
     }
     for lp in pts {
         let Some((p, _q, n, depth)) = probe(a, b, lp) else {

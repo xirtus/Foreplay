@@ -32,6 +32,7 @@ fn map(side: usize) -> Plan {
                     ends: [n, to],
                     line: vec![a, bend, a + along],
                     limit: 11.0,
+                    width: 10.0,
                 });
                 for (i, (s, off)) in [(0.3, 15.0), (0.3, -15.0), (0.7, 15.0), (0.7, -15.0)]
                     .into_iter()
@@ -46,7 +47,7 @@ fn map(side: usize) -> Plan {
                         },
                         at: a + along * s + along.perp().normalize() * off,
                         district,
-                        homes: if i == 0 && x == 0 { 4 } else { 1 },
+                        spaces: if i == 0 && x == 0 { 4 } else { 1 },
                     });
                 }
             }
@@ -60,11 +61,13 @@ fn map(side: usize) -> Plan {
         ends: [n, n + 1],
         line: vec![],
         limit: 11.0,
+        width: 10.0,
     });
     p.ways.push(Way {
         ends: [0, n],
         line: vec![],
         limit: 0.0,
+        width: 10.0,
     });
     p.wilds.push(Wild {
         name: "the lake".into(),

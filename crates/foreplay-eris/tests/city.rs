@@ -1,6 +1,13 @@
 //! A whole quarter folded up and opened again, and a city of them.
 
-use foreplay_eris::living::{World, city::City, land::Land, life::*, story::What};
+use foreplay_eris::living::{
+    World,
+    city::{City, How, Seen},
+    land::Land,
+    life::*,
+    story::What,
+};
+use std::collections::HashMap;
 
 fn fresh(seed: u64) -> Land {
     Land::grow(seed, 1, 42)
@@ -137,4 +144,44 @@ fn the_quarter_of_the_player_is_open() {
     // It waits for its next turn, and goes on.
     c.advance(3 * DAY);
     assert!(c.quarters[4].now + 2 * DAY >= c.now);
+}
+
+/// A game shows whoever is out of doors near the player. They move on smoothly, at the
+/// pace of real walkers and cars.
+#[test]
+fn a_game_sees_who_is_on_the_street() {
+    let mut c = City::new(2, 9, 42);
+    c.rules.pace = 24.0;
+    c.advance(2 * DAY + 7 * HOUR + 30 * MINUTE);
+    let at = c.quarters[4].centre;
+    c.watch(Some((at, 200.0)));
+    let mut last = HashMap::new();
+    let (mut walked, mut drove, mut jumps, mut halts) = (0, 0, 0, 0);
+    // Two real minutes at 30 pictures a second.
+    for _ in 0..3600 {
+        c.frame(24.0 / 30.0);
+        let seen = c.seen(at, 200.0);
+        let now: HashMap<_, _> = seen.iter().map(|s| ((s.quarter, s.id), *s)).collect();
+        for (who, s) in &now {
+            assert!(s.at.distance(at) <= 200.0);
+            let Some(before) = last.get(who).map(|b: &Seen| b.at) else {
+                continue;
+            };
+            let speed = s.at.distance(before) * 30.0;
+            match s.how {
+                How::Walking => {
+                    walked += 1;
+                    let walks = matches!(s.soul, Soul::Person(_));
+                    halts += i32::from(walks && speed < 0.3);
+                }
+                How::Driving => drove += 1,
+                _ => continue,
+            }
+            jumps += i32::from(speed > 40.0);
+        }
+        last = now;
+    }
+    assert!(walked > 3000 && drove > 1000, "{walked} {drove}");
+    assert!(jumps * 200 < walked + drove, "{jumps} jumps");
+    assert!(halts * 100 < walked, "{halts} halts in {walked}");
 }

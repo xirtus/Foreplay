@@ -163,6 +163,16 @@ pub enum Held {
     Machete,
     /// A sword for both hands.
     Great,
+    /// Two blades, one in each hand.
+    Dual,
+    /// Quarterstaff held with spaced two-hand grip.
+    Staff,
+    /// Spear or halberd held with wide two-hand grip.
+    Spear,
+    /// Short close-quarters blade.
+    Dagger,
+    /// One-handed hatchet or axe.
+    Hatchet,
 }
 
 pub fn smooth(t: f32) -> f32 {

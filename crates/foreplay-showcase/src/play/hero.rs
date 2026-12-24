@@ -136,7 +136,7 @@ impl Hero {
             rider: None,
             bike: None,
             last_t: 0.0,
-            weapons: [Held::Rifle, Held::Pistol, Held::Machete, Held::Great].into_iter().filter_map(|k| props::weapon(k).map(|m| (k, Arc::new(m)))).collect(),
+            weapons: [Held::Rifle, Held::Pistol, Held::Machete, Held::Great, Held::Dual, Held::Staff, Held::Spear, Held::Dagger, Held::Hatchet].into_iter().filter_map(|k| props::weapon(k).map(|m| (k, Arc::new(m)))).collect(),
             board_tier: 0,
             model: Mat4::IDENTITY,
             globals,
@@ -251,7 +251,7 @@ impl Hero {
         self.globals = Globals::solve(&self.ch.sk, &self.pose);
         self.anim.last = self.pose;
         match self.person.as_mut() {
-            Some(b) => b.draw(&self.globals, &self.pose, false, None, None, None, frame, t, 1.0 / 60.0),
+            Some(b) => b.draw(&self.globals, &self.pose, false, None, None, None, None, frame, t, 1.0 / 60.0),
             None => Vec::new(),
         }
     }
@@ -384,12 +384,18 @@ impl Hero {
                 Some((k, _)) => Some((props::at_the_wheel(k), Place::At(Vec3::ZERO, Quat::IDENTITY))),
                 None => self.shows(anim.mode).then(|| (props::handles(self.anim.held, self.both_hands(anim)), self.held_place())),
             };
+            let off_thing = self
+                .shows(anim.mode)
+                .then(|| props::off_handle(self.anim.held))
+                .flatten()
+                .filter(|_| self.bike.is_none() && anim.mode != AvatarMode::Driving)
+                .map(|h| (h, self.off_held_turn()));
             let p = self.person.as_mut().expect("just seen");
             if let Some(s) = p.body.skin.as_mut() {
                 (s.drive, s.around) = (crate::play::skin::drive(anim), self.around);
             }
             let dt = (t - self.last_t).clamp(0.0, 0.25);
-            out.extend(p.draw(&self.globals, &pose, grip, thing.filter(|_| self.bike.is_none()), self.rider.as_ref(), self.bike.as_ref(), model, t, dt));
+            out.extend(p.draw(&self.globals, &pose, grip, thing.filter(|_| self.bike.is_none()), off_thing, self.rider.as_ref(), self.bike.as_ref(), model, t, dt));
         } else {
             Arc::make_mut(&mut self.body);
             let body = Arc::get_mut(&mut self.body).expect("unique after make_mut");
@@ -463,6 +469,16 @@ impl Hero {
                 }
             };
             out.push(DynDraw { mesh: mesh.clone(), model });
+            if self.anim.held == Held::Dual {
+                let off_model = if let Some((at, turn)) = self.person.as_ref().and_then(|p| p.off_thing()) {
+                    self.model * Mat4::from_rotation_translation(turn, at)
+                } else {
+                    let (hp, hr) = self.joint_world(rig::L_HAND);
+                    let hand = hr * person::arm_rest(rig::L_HAND);
+                    Mat4::from_rotation_translation(hand * self.off_held_turn(), hp + hand * (foreplay_motion::combat::LEFT_GRIP * self.ch.sk.scale()))
+                };
+                out.push(DynDraw { mesh: mesh.clone(), model: off_model });
+            }
         }
     }
 
@@ -471,16 +487,16 @@ impl Hero {
         let up = matches!(mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air);
         match self.anim.held {
             Held::None => false,
-            Held::Machete | Held::Great => up,
+            Held::Machete | Held::Great | Held::Dual | Held::Staff | Held::Spear | Held::Dagger | Held::Hatchet => up,
             _ => up || mode == AvatarMode::Slide,
         }
     }
 
-    /// Is the left hand on the held weapon too? Not on a great sword carried
+    /// Is the left hand on the held weapon too? Not on a two-handed weapon carried
     /// at the side, nor in a reload, a throw or a roll with a gun.
     fn both_hands(&self, a: &AnimState) -> bool {
         match self.anim.held {
-            Held::Great => self.anim.fight.as_ref().is_some_and(|f| f.on() && !f.free_hands()),
+            Held::Great | Held::Staff | Held::Spear => self.anim.fight.as_ref().is_some_and(|f| f.on() && !f.free_hands()),
             _ => !matches!(a.action_id, 1 | 2 | 3 | 5 | 6),
         }
     }
@@ -488,12 +504,19 @@ impl Hero {
     /// Blades go where the hand goes; guns are aimed and the hands follow.
     fn held_place(&self) -> Place {
         match self.anim.held {
-            Held::Machete | Held::Great => Place::InHand(self.anim.fight.as_ref().map_or_else(foreplay_motion::combat::carried, |f| f.blade)),
+            Held::Machete | Held::Great | Held::Dual | Held::Staff | Held::Spear | Held::Dagger | Held::Hatchet => {
+                Place::InHand(self.anim.fight.as_ref().map_or_else(foreplay_motion::combat::carried, |f| f.blade))
+            }
             _ => {
                 let palm = self.globals.pos[rig::R_HAND] + self.globals.rot[rig::R_HAND] * (rig::arm_dir(-1.0) * 0.045 * self.ch.sk.scale());
                 Place::At(palm, Quat::from_rotation_x(-self.aim_pitch.clamp(-1.2, 1.2)))
             }
         }
+    }
+
+    /// Orientation of the off-hand blade in the left hand's axes (dual blades).
+    fn off_held_turn(&self) -> Quat {
+        self.anim.fight.as_ref().map_or_else(foreplay_motion::combat::carried_left, |f| f.off_blade)
     }
 
     /// Character-space joints of the body as drawn: the imported model's

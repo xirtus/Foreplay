@@ -5,9 +5,12 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use bevy_math::{Mat4, Vec3};
+use foreplay_flame::gas::{Gas, Nature, Puff, Room, Solid};
 use foreplay_tessera_scatter::{
     SHADOW_FORMAT, ScatterCamera, ScatterInstance, ScatterLight, ScatterOptions, ScatterOutput, ScatterPrototype, ScatterRenderer, SunShadow, Sway, Wind, camera, select_cpu,
 };
+use foreplay_veil::{Drawn, Look, Shot, Veil};
 
 use crate::house::Scene;
 
@@ -130,6 +133,16 @@ struct AirPass {
     place: [f32; 8],
 }
 
+/// Moving gas, and how it is drawn.
+struct Smoke {
+    gas: Gas,
+    veil: Veil,
+    drawn: Drawn,
+    view: wgpu::TextureView,
+    /// Seconds since something last came into it.
+    still: f32,
+}
+
 /// A window that pictures go straight to.
 struct Screen {
     surface: wgpu::Surface<'static>,
@@ -162,6 +175,7 @@ pub struct Renderer {
     post: wgpu::RenderPipeline,
     post_bind: wgpu::BindGroup,
     air: Option<AirPass>,
+    smoke: Option<Smoke>,
     readback: wgpu::Buffer,
     dirs: Vec<[f32; 3]>,
     /// How much dust lies on the ground, 0 to 1, for materials that ask.
@@ -341,7 +355,7 @@ impl Renderer {
                 [r * a.cos(), y, r * a.sin()]
             })
             .collect();
-        Ok(Self { instance, adapter, screen: None, q, thick: 0.0018, day: 0.0, device, queue, scatter: sc, sun_view, sky_layers, env_buf, env_bind, scene, normals, depth, out_tex, out_view, post_buf, post, post_bind, air: None, readback, dirs, dusty: 0.0 })
+        Ok(Self { instance, adapter, screen: None, q, thick: 0.0018, day: 0.0, device, queue, scatter: sc, sun_view, sky_layers, env_buf, env_bind, scene, normals, depth, out_tex, out_view, post_buf, post, post_bind, air: None, smoke: None, readback, dirs, dusty: 0.0 })
     }
 
     /// Replaces the instances from number `first` on.
@@ -450,22 +464,80 @@ impl Renderer {
         AirPass { pipeline, volumes, bind, uniform, view, size, place: [0.0; 8] }
     }
 
+    /// Lays a picture of dust or smoke over the pictures from now on.
+    fn see_through(&mut self, view: &wgpu::TextureView) {
+        self.post_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("post"),
+            layout: &self.post.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.post_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.scene) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.normals) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.depth) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(view) },
+            ],
+        });
+    }
+
+    /// Air that carries flames, smoke and dust in a part of the scene. Takes the place of
+    /// [`Self::haze`].
+    #[allow(dead_code)]
+    pub fn breathe(&mut self, room: Room, nature: Nature) {
+        let (w, h) = self.q.size;
+        let veil = Veil::new(&self.device, &self.queue, HDR);
+        let mut gas = Gas::new(&self.device, room);
+        gas.nature = nature;
+        let view = self
+            .device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("smoke"),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: HDR,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        self.see_through(&view);
+        self.air = None;
+        self.smoke = Some(Smoke { drawn: veil.drawn(&self.device, gas.room().cells), gas, veil, view, still: 0.0 });
+    }
+
+    /// What stands in the way of the gas.
+    #[allow(dead_code)]
+    pub fn walls(&mut self, solids: &[Solid]) {
+        if let Some(s) = &mut self.smoke {
+            s.gas.set_solids(&self.queue, solids);
+        }
+    }
+
+    /// Lets all flames, smoke and dust vanish.
+    #[allow(dead_code)]
+    pub fn clear_air(&mut self) {
+        if let Some(s) = &mut self.smoke {
+            s.gas.move_to(s.gas.room().origin);
+            s.still = 0.0;
+        }
+    }
+
+    /// Moves the gas on. When nothing has come into it for a while it rests.
+    #[allow(dead_code)]
+    pub fn blow(&mut self, dt: f32, puffs: &[Puff]) {
+        let Some(s) = &mut self.smoke else { return };
+        s.still = if puffs.is_empty() { s.still + dt } else { 0.0 };
+        if s.still < 25.0 && (s.gas.time() > 0.0 || !puffs.is_empty()) {
+            s.gas.step(&self.device, &self.queue, dt, &[], puffs);
+        }
+    }
+
     /// The dust of the pictures from now on.
     #[allow(dead_code)]
     pub fn haze(&mut self, h: &Haze) {
         if self.air.is_none() {
             let pass = self.air_pass(h.cells);
-            self.post_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("post"),
-                layout: &self.post.get_bind_group_layout(0),
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: self.post_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.scene) },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.normals) },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.depth) },
-                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&pass.view) },
-                ],
-            });
+            self.see_through(&pass.view);
             self.air = Some(pass);
         }
         let [x, y, z] = h.cells;
@@ -568,7 +640,8 @@ impl Renderer {
         u.extend([v.cam.position[0], v.cam.position[1], v.cam.position[2], v.cam.proj_scale]);
         u.extend([w as f32, h as f32, q.samples as f32, v.exposure]);
         u.extend(glow);
-        u.extend([self.thick, self.day, 0.0, 0.0]);
+        let smoky = self.smoke.as_ref().is_some_and(|s| s.gas.time() > 0.0);
+        u.extend([self.thick, self.day, f32::from(u8::from(self.smoke.is_some())), 0.0]);
         queue.write_buffer(&self.post_buf, 0, bytemuck::cast_slice(&u));
 
         if let Some(a) = &self.air {
@@ -639,6 +712,25 @@ impl Renderer {
             p.set_pipeline(&a.pipeline);
             p.set_bind_group(0, &a.bind, &[]);
             p.draw(0..3, 0..1);
+        }
+        if let Some(s) = &mut self.smoke {
+            drop(enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("clear air"), color_attachments: &[target(&s.view)], ..Default::default() }));
+            if smoky {
+                let day = Vec3::from(sun_now.color);
+                let shot = Shot {
+                    view_proj: Mat4::from_cols_array_2d(&v.cam.view_proj),
+                    eye: v.cam.position.into(),
+                    reversed_depth: false,
+                    sun: Vec3::from(sun_now.dir).normalize(),
+                    sun_colour: day,
+                    sky: Vec3::new(0.62, 0.74, 0.92) * day.y * 0.22,
+                    ground: Vec3::new(0.26, 0.25, 0.23) * day.y * 0.16,
+                    picture: 0,
+                };
+                let look = Look { fire: 9.0, ..Look::default() };
+                s.veil.prepare(device, queue, &mut enc, &s.gas.volume(), &look, &shot, &mut s.drawn);
+                s.veil.draw(device, &mut enc, &[&s.drawn], &self.depth, &s.view);
+            }
         }
         {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("post"), color_attachments: &[target(out.2)], ..Default::default() });

@@ -53,6 +53,7 @@ pub mod fatigue;
 pub mod gas;
 #[cfg(feature = "people")]
 pub mod people;
+pub mod plugin;
 #[cfg(feature = "skin")]
 pub mod skin;
 pub mod subject;
@@ -60,6 +61,7 @@ pub mod subject;
 pub use breathing::{Breathing, Chemistry};
 pub use circulation::{Bed, Circulation, Demand, PerBed};
 pub use fatigue::{Fatigue, GROUPS, Group};
+pub use plugin::{OrganCoupling, PelvicTissueDrive, PhysiologySnapshot, RegionalPlugin};
 pub use subject::{Air, Subject};
 
 /// Oxygen used lying still, mL/kg/min: the convention everything else is
@@ -297,6 +299,7 @@ pub struct Physiology {
     clock: f32,
     lung_l: f32,
     carry: f32,
+    pooled_blood_l: f32,
 }
 
 impl Physiology {
@@ -332,6 +335,7 @@ impl Physiology {
             clock: 0.0,
             lung_l: (0.030 * who.mass_kg).clamp(1.6, 3.6),
             carry: 0.0,
+            pooled_blood_l: 0.0,
             who,
         };
         me.bed_o2 = me.blood.rest_oxygen(&who);
@@ -367,6 +371,42 @@ impl Physiology {
         .clamp(0.0, 1.2)
     }
 
+    /// Blood currently sequestered in regional vascular/venous plexuses by
+    /// active plugins, litres. Returned automatically when plugins release it.
+    #[must_use]
+    pub fn pooled_blood_l(&self) -> f32 {
+        self.pooled_blood_l
+    }
+
+    /// Read-only whole-body snapshot for regional plugins.
+    #[must_use]
+    pub fn snapshot(&self, doing: &Activity) -> PhysiologySnapshot {
+        let sympathetic = self.blood.nerve.clamp(0.0, 1.0);
+        let vagal = (1.0 - sympathetic).clamp(0.0, 1.0);
+        PhysiologySnapshot {
+            who: self.who,
+            map_mmhg: self.blood.map,
+            cvp_mmhg: self.blood.cvp,
+            heart_bpm: self.blood.heart_bpm,
+            cardiac_output_l_min: self.blood.output,
+            blood_volume_l: self.blood.blood_l,
+            sympathetic,
+            vagal,
+            core_c: self.core_c,
+            sao2: self.sao2,
+            paco2_mmhg: self.paco2,
+            lactate_mmol: self.lactate_mmol,
+            ph: self.ph(),
+            trunk_effort: plugin::sanitize_range(doing.effort[Group::Trunk as usize], 0.0, 1.0, 0.0),
+            trunk_capacity: self.fatigue[Group::Trunk].capacity(),
+            // Hip/pelvic-girdle muscles map to Group::Knee in people::joint_of.
+            hip_effort: plugin::sanitize_range(doing.effort[Group::Knee as usize], 0.0, 1.0, 0.0),
+            hip_capacity: self.fatigue[Group::Knee].capacity(),
+            upright: plugin::sanitize_range(doing.upright, 0.0, 1.0, 0.0),
+            fear: plugin::sanitize_range(doing.fear, 0.0, 1.0, 0.0),
+        }
+    }
+
     /// Runs the body for a stretch of time.
     pub fn advance(&mut self, seconds: f32, doing: &Activity) {
         let n = (seconds / 0.1).ceil().max(1.0);
@@ -375,15 +415,65 @@ impl Physiology {
         }
     }
 
+    /// Runs the body for a stretch of time with one or more regional plugins
+    /// coupled into every substep.
+    ///
+    /// Returns the first sanitized [`PelvicTissueDrive`] reported by the
+    /// plugins, if any. Calling with an empty slice or zero-output plugins
+    /// cleanly releases any previously pooled blood back into circulation.
+    pub fn advance_with_plugins(
+        &mut self,
+        seconds: f32,
+        doing: &Activity,
+        plugins: &mut [&mut dyn RegionalPlugin],
+    ) -> Option<PelvicTissueDrive> {
+        if !seconds.is_finite() || seconds <= 0.0 {
+            return plugins
+                .iter()
+                .find_map(|p| p.tissue_drive().map(PelvicTissueDrive::sanitized));
+        }
+        let n = (seconds / 0.1).ceil().max(1.0);
+        let dt = seconds / n;
+        for _ in 0..n as u32 {
+            let snap = self.snapshot(doing);
+            let mut coupling = OrganCoupling::default();
+            for plugin in plugins.iter_mut() {
+                coupling = coupling.combine(plugin.step(dt, &snap));
+            }
+            self.apply_pooled_blood(coupling.pooled_blood_l);
+            self.one_step_with_coupling(dt, doing, coupling);
+        }
+        plugins
+            .iter()
+            .find_map(|p| p.tissue_drive().map(PelvicTissueDrive::sanitized))
+    }
+
     /// Moves the body on by `dt` seconds, in steps small enough to be steady.
     pub fn step(&mut self, dt: f32, doing: &Activity) {
         self.advance(dt, doing);
     }
 
+    fn apply_pooled_blood(&mut self, target_l: f32) {
+        let target = plugin::sanitize_range(target_l, 0.0, plugin::MAX_POOLED_BLOOD_L, 0.0);
+        let delta = target - self.pooled_blood_l;
+        if delta != 0.0 {
+            let before = self.blood.blood_l;
+            self.blood.add_fluid(-delta);
+            let withdrawn = before - self.blood.blood_l;
+            self.pooled_blood_l =
+                (self.pooled_blood_l + withdrawn).clamp(0.0, plugin::MAX_POOLED_BLOOD_L);
+        }
+    }
+
     fn one_step(&mut self, dt: f32, doing: &Activity) {
+        self.one_step_with_coupling(dt, doing, OrganCoupling::default());
+    }
+
+    fn one_step_with_coupling(&mut self, dt: f32, doing: &Activity, coupling: OrganCoupling) {
         if dt <= 0.0 {
             return;
         }
+        let coupling = coupling.sanitized();
         self.clock += dt;
         let who = self.who;
         let min = dt / 60.0;
@@ -427,6 +517,13 @@ impl Physiology {
             };
             rest + extra * share
         });
+        let want = if coupling.extra_vo2_l_min > 0.0 {
+            let mut w = want;
+            w[Bed::Other] += coupling.extra_vo2_l_min;
+            w
+        } else {
+            want
+        };
         // Nobody can take up more oxygen than their own ceiling, however much
         // is asked of them: the rest of the work is paid for anaerobically.
         let ceiling = who.vo2_max_l() * 1.02;
@@ -461,7 +558,14 @@ impl Physiology {
             core_c: self.core_c,
             low_oxygen: (0.97 - self.sao2).max(0.0) * (1.0 - doing.hold_breath.clamp(0.0, 1.0)),
         };
-        self.blood.step(dt, &who, &d);
+        self.blood.step_with_coupling(
+            dt,
+            &who,
+            &d,
+            coupling.extra_flow_l_min,
+            coupling.sympathetic_delta,
+            coupling.vagal_delta,
+        );
         self.haemoglobin = who.hb_g_dl() * (self.blood.rest_blood_hb_factor());
 
         // --- oxygen out of the blood, carbon dioxide back in -------------
@@ -510,7 +614,7 @@ impl Physiology {
 
         // --- the lungs ---------------------------------------------------
         let uptake = out * (self.arterial_o2 - self.venous_o2) / 1000.0;
-        self.breath.step(
+        self.breath.step_with_drive(
             dt,
             &who,
             breathing::Chemistry {
@@ -521,6 +625,7 @@ impl Physiology {
             },
             doing.hold_breath,
             command,
+            coupling.ventilation_drive,
         );
         debug_assert!(self.breath.ventilation.is_finite());
         let va = self.breath.alveolar();
@@ -600,7 +705,11 @@ impl Physiology {
         // --- muscle tiring ------------------------------------------------
         let mut asking = doing.effort;
         for x in &mut asking {
-            *x = x.clamp(0.0, 1.0);
+            *x = plugin::sanitize_range(*x, 0.0, 1.0, 0.0);
+        }
+        if coupling.pelvic_floor_effort > 0.0 {
+            let trunk = &mut asking[Group::Trunk as usize];
+            *trunk = trunk.max(coupling.pelvic_floor_effort);
         }
         self.fatigue.step(dt, &asking);
         let acid = smooth(4.0, 14.0, self.lactate_mmol);

@@ -202,15 +202,22 @@ gone, `Move::beat` ties it to a game's wind-up, active and recovery frames.
   of a great sword, wrist and forearm inside their range.
 
 In the showcase `play/combat/fight.rs` picks the blow and the target and keeps time with the
-melee rules (hit-stop included); `play/hero/fight.rs` puts it on the hero. Slots: 4 sword,
-7 fists, 8 great sword.
+melee rules (hit-stop included); `play/hero/fight.rs` puts it on the hero. All 8 `Arms` variants
+are wired end to end: `Fists`, `Blade`, `Great`, `Dual` (paired 0.75 m blades with off-hand
+cross-slashes, twin thrusts and crossed-blade guard), `Staff` (quarterstaff with spaced 0.22 m two-hand grip), `Spear` (1.00 m tip reach, wide 0.22 m
+two-hand grip and deep lunging thrusts),
+`Dagger` (0.30 m close-quarters blade with snappy arcs), and `Hatchet` (0.50 m head-heavy axe with
+high wind-ups and heavy chops). `Blow::Hurt` scales recoil, spine/head whip, guard-break flail,
+hip drop and stagger step across three impact height zones (head snap, gut fold, low-leg buckle)
+and `power` (`0..1`).
 
-Swords also chain: `Move::after(&last, t, blow, target, turn, feet)` starts the next cut from where the
-last one left body, blade and feet, so nothing goes back to the guard in between. `Blow::Spin` goes
-once round on the front foot and `Blow::Leap` comes down on someone further away. In the showcase
-the light chain flows, the second heavy blow is the spin, and the great sword's first heavy one is
-the leap when the target is far. Stills: `--example instinct_shots -- OUT cuts|sword 2000 near`.
-How they compare with recorded sword work: `--swings`, see [REHEARSAL.md](REHEARSAL.md).
+Weapons also chain: `Move::after(&last, t, blow, target, turn, feet)` starts the next cut from
+where the last one left body, blade(s) and feet, so nothing goes back to the guard in between.
+`Blow::Spin` goes once round on the front foot and `Blow::Leap` comes down on someone further away.
+In the showcase the light chain flows, the second heavy blow is the spin, and two-handed weapons'
+first heavy one is the leap when the target is far. Stills:
+`--example instinct_shots -- OUT cuts|sword|dual|staff|spear|dagger|hatchet|hurt 2000 near`.
+How they compare with recorded weapon work: `--swings`, see [REHEARSAL.md](REHEARSAL.md).
 
 | checked over 1,206 variants and 336 pairs of cuts | |
 |---|---|

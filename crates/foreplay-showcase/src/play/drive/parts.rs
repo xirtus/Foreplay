@@ -5,6 +5,7 @@
 //! file; the cars appear on the shoulder of the coast road as they get ready.
 
 use super::airbag::{self, Bag};
+use super::cracks::{self, Web};
 use super::{Garage, spot_on};
 use crate::layout::{Layout, RoadKind};
 use crate::mesh::{Mesh, Vertex, mat};
@@ -415,6 +416,8 @@ pub struct PartsSkin {
     helm: Pair,
     boss: Vec3,
     pushed: Vec3,
+    webs: Vec<Web>,
+    cracks: Option<Arc<Mesh>>,
     bags: Vec<Bag>,
     /// The cloth as it lies in the end.
     empty: Vec<Arc<Mesh>>,
@@ -502,6 +505,13 @@ impl PartsSkin {
                 self.pushed = self.boss - (new.iter().sum::<Vec3>() / new.len() as f32 - shell.origin());
                 self.helm = Pair::new(pat, w.iter().copied().filter(|k| shell.wreck().drawn(*k) && !hangs(k)).map(share), None, &points, &normals, &pat.skin.tris, self.boss);
             }
+            let seen = shell.wreck().cracks();
+            // a web that grows a little is not drawn anew
+            if seen.len() != self.webs.len() || seen.iter().zip(&self.webs).any(|(c, w)| c.size > 1.2 * w.of.size || c.at != w.of.at) {
+                self.webs = seen.iter().filter_map(|c| Web::new(pat, *c)).collect();
+            }
+            let there = (0..pat.parts.len()).any(|k| live::crack::laminated(&pat.parts[k].name) && own(&k));
+            self.cracks = (there && !self.webs.is_empty()).then(|| Arc::new(cracks::mesh(&self.webs, pat, &points)));
             self.bags = car.cockpit().map_or_else(Vec::new, |c| airbag::bags(pat, &points, c.column()));
             self.empty.clear();
             self.dangling = shell.dangling().iter().map(|d| Pair::new(pat, d.parts.iter().map(|k| *k as usize).filter(|k| shell.wreck().drawn(*k)).map(share), None, &points, &normals, &pat.skin.tris, Vec3::ZERO)).collect();
@@ -566,6 +576,9 @@ impl PartsSkin {
             let turn = Quat::from_axis_angle(c.column(), car.helm());
             self.helm.draw(frame * Mat4::from_rotation_translation(turn, self.boss), out);
         }
+        if let Some(mesh) = &self.cracks {
+            out.push(TexturedDraw { mesh: mesh.clone(), model: frame, albedo: PLAIN.clone(), normal: None, metal_rough: None, blend: true, wet: 0.0 });
+        }
         if let Some(t) = car.airbags() {
             let cloth = |mesh: Arc<Mesh>| TexturedDraw { mesh, model: frame, albedo: PLAIN.clone(), normal: None, metal_rough: None, blend: false, wet: 0.0 };
             if t < airbag::LIES {
@@ -594,6 +607,21 @@ pub fn shell_named(name: &str) -> Arc<Pattern> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blow_on_the_windscreen_draws_a_web_within_the_glass() {
+        let p = shell_named("poplin");
+        let r = &p.parts.iter().find(|x| x.name == "windscreen").expect("glass").points;
+        let glass = &p.skin.points[r.start as usize..r.end as usize];
+        let at = glass.iter().sum::<Vec3>() / glass.len() as f32;
+        let from = std::time::Instant::now();
+        let web = Web::new(&p, live::crack::Crack { at, size: 0.5 }).expect("a web");
+        let m = cracks::mesh(&[web], &p, &p.skin.points);
+        println!("{} lines in {:?}", m.vertices.len() / 4, from.elapsed());
+        assert!((150..3000).contains(&(m.vertices.len() / 4)));
+        let far = m.vertices.iter().map(|v| Vec3::from(v.pos)).map(|v| glass.iter().map(|g| g.distance(v)).fold(f32::MAX, f32::min)).fold(0.0, f32::max);
+        assert!(far < 0.08, "{far} m off the glass");
+    }
 
     #[test]
     fn the_steering_wheel_is_told_from_its_column() {
