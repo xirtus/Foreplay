@@ -145,8 +145,8 @@ fn kind_of(body: &Body, k: f32, near: f32, cells: &[(f32, f32)]) -> Kind {
         .vertices
         .iter()
         .map(|v| {
-            // a bird's bare legs and feet
-            let k = if k == hide(Cover::Barbs) && v.hair == 0.0 { hide(Cover::Scutes) } else { k };
+            // what is naked on a bird: horn of bill and claws, and the skin of its feet and lids
+            let k = if k == hide(Cover::Barbs) && v.hair == 0.0 { hide(if v.rough < 0.36 { Cover::Horn } else { Cover::Scutes }) } else { k };
             Hung { skin: Corner { at: v.pos.to_array(), normal: v.normal.to_array(), colour: v.colour.to_array(), kind: k }, bones: v.bones, weights: v.weights, grain: packed(v.grain) }
         })
         .collect();

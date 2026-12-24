@@ -124,11 +124,18 @@ fn pelt_touch(kind: u32, p: vec3<f32>, n: vec3<f32>, grain: vec3<f32>, px: f32) 
             let t = pelt_lines(p / 0.005, w, 5.5);
             o.n = normalize(n - w * (0.17 * k * t)); o.shade *= 1.0 + 0.10 * k * t;
         }
+    } else if (kind == 8u) {
+        o.gloss = 0.045; o.rough = vec2(0.26, 0.32);
+        let k = pelt_seen(px, 0.0005);
+        if (k > 0.0) {
+            let t = pelt_lines(p / 0.0016, b, 3.5);
+            o.n = normalize(n - b * (0.045 * k * t)); o.shade *= 1.0 + 0.05 * k * t;
+        }
     } else {
-        var size = 0.0026; var soft = 0.20; var deep = 0.42;
+        var size = 0.0007; var soft = 0.30; var deep = 0.22;
         if (kind == 5u) { size = 0.0085; soft = 0.16; deep = 0.38; }
         if (kind == 6u) { size = 0.0013; soft = 0.42; deep = 0.34; }
-        o.gloss = select(0.040, 0.034, kind == 6u); o.rough = vec2(0.36, 0.40);
+        o.gloss = select(0.034, 0.040, kind == 5u); o.rough = select(vec2(0.36, 0.40), vec2(0.52), kind == 4u);
         let k = pelt_seen(px, size);
         if (k > 0.0) {
             let t = pelt_cobbles(p / size, soft); let fall = t.fall - n * dot(t.fall, n);
