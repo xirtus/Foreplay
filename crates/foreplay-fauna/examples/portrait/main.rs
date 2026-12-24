@@ -1,8 +1,9 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod batray;
+mod batray_inside;
 mod beast;
 mod bee;
 mod camel;
@@ -2052,7 +2053,15 @@ fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         let tris = std::mem::take(&mut fish.tris);
         (tris, Box::new(move |k, c, fine| fish.matter(k, c, fine)))
     } else if what.starts_with("batray") {
-        let mut fish = batray::Batray::new(0.0021, &mut Rng(3));
+        let mut fish = batray::Batray::new(
+            0.0021,
+            match what {
+                "batray-muscles" => 1,
+                "batray-inside" => 2,
+                _ => 0,
+            },
+            &mut Rng(3),
+        );
         let tris = std::mem::take(&mut fish.tris);
         (tris, Box::new(move |k, c, fine| fish.matter(k, c, fine)))
     } else {
@@ -2071,6 +2080,9 @@ fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let (from, to, view, open) = match what {
         "garibaldi-head" => (vec3(-1.5, 0.35, 4.6), vec3(0.17, 0.025, 0.05), 0.095, 0.030),
         "batray" => (vec3(-1.80, 1.35, 0.80), vec3(0.46, 0.03, 0.0), 0.50, 0.012),
+        "batray-muscles" | "batray-inside" => {
+            (vec3(-1.55, 2.05, 0.35), vec3(0.37, 0.07, 0.0), 0.335, 0.010)
+        }
         "batray-head" => (vec3(-1.25, 0.42, 0.95), vec3(0.14, 0.02, 0.03), 0.24, 0.008),
         "shark" | "shark-muscles" | "shark-inside" => (
             vec3(-1.15, 0.16, 2.2),
