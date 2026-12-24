@@ -349,6 +349,9 @@ fn main() {
     if tiny.iter().any(|t| what.starts_with(t)) {
         return small(&out, &what, (w, h), rays);
     }
+    if what.starts_with("game-bee") {
+        return swarm(&out, &what, (w, h), rays);
+    }
     if ["game-garibaldi", "game-leopard", "game-batray"]
         .iter()
         .any(|w| what.starts_with(w))
@@ -910,6 +913,78 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             through: Vec3::ZERO,
             rough: c.uv.x,
             gloss: 0.03,
+            n: c.n,
+            film: Vec2::ZERO,
+        })
+    };
+    let scene = Scene::new(tris, &matter, &sky, &sky, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open: 0.0,
+        focus: (to - eye).length(),
+    };
+    save(out, &scene.picture(&lens, (w, h), rays), w, 0.62);
+}
+
+/// Honey bees as a game has them, in millimetres: `game-bee` shows four in the
+/// air and two that stand, `-near` one in the air, `-sits` one that stands.
+fn swarm(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    use foreplay_fauna::honey_bee::{self, Buzz};
+    let (body, wings) = honey_bee::grow();
+    println!(
+        "{} triangles",
+        (body.indices.len() + wings.body.indices.len()) / 3
+    );
+    let sits = what.ends_with("sits");
+    let one = sits || what.ends_with("near");
+    let mut tris = Vec::new();
+    for i in 0..if one { 1 } else { 6 } {
+        let mut bee = Buzz::new(Vec3::ZERO, 0.0, 2.0 + 0.9 * i as f32);
+        for _ in 0..90 + i {
+            let place = if i < 4 { Vec3::ZERO } else { Vec3::Y * -0.0037 };
+            bee.step(1.0 / 60.0, place, sits || i > 3);
+        }
+        bee.at = vec3((i % 3) as f32 * 0.024, (i / 3) as f32 * -0.020, 0.0);
+        bee.yaw = 0.75;
+        let pose = bee.pose();
+        for (body, stop) in [(&body, None), (&wings.body, Some(&wings.stop))] {
+            let posed = body.posed(&pose);
+            for t in body.indices.chunks_exact(3) {
+                let c = [t[0], t[1], t[2]].map(|k| {
+                    let k = k as usize;
+                    Corner {
+                        p: posed[k].0 * 1000.0,
+                        n: posed[k].1,
+                        colour: body.vertices[k].colour,
+                        uv: vec2(body.vertices[k].rough, stop.map_or(1.0, |s| s[k])),
+                    }
+                });
+                tris.push(Tri { c, kind: 1 });
+            }
+        }
+    }
+    let (to, view) = if one {
+        (vec3(-1.5, 0.0, -1.5), 0.17)
+    } else {
+        (vec3(23.0, -11.0, 0.0), 0.62)
+    };
+    let eye = to + vec3(0.25, 0.42, 1.0) * 95.0;
+    let sky = |d: Vec3| {
+        vec3(0.20, 0.27, 0.10).lerp(vec3(0.50, 0.62, 0.72), smooth(-0.35, 0.65, d.y)) * 0.9
+    };
+    let sun = (vec3(0.5, 0.8, 0.6), vec3(3.5, 3.1, 2.6) * PI * 0.6, 0.03);
+    let matter = |_: u16, c: &Corner, _: bool, _: f32| {
+        // Clear wings let most of the light by.
+        let salt = c.p * 9973.0;
+        let luck = (salt.x.sin() * 43758.547 + salt.y.sin() * 22578.146 + salt.z.sin() * 19642.35)
+            .rem_euclid(1.0);
+        (luck <= c.uv.y).then_some(Matter {
+            colour: c.colour,
+            through: Vec3::ZERO,
+            rough: c.uv.x,
+            gloss: 0.045,
             n: c.n,
             film: Vec2::ZERO,
         })

@@ -44,6 +44,7 @@ mod fur;
 mod gait;
 pub mod garibaldi;
 mod hide;
+pub mod honey_bee;
 mod horse;
 mod horse_coat;
 pub mod hummingbird;
