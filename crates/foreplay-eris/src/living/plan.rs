@@ -19,6 +19,8 @@ pub struct Way {
     pub line: Vec<Vec2>,
     /// Metres per second. Ways for walkers only are left out.
     pub limit: f32,
+    /// Kerb to kerb (m).
+    pub width: f32,
 }
 
 /// A building, or a park.
@@ -84,6 +86,7 @@ struct Piece {
     a: u32,
     b: u32,
     limit: f32,
+    half: f32,
 }
 
 struct Net {
@@ -108,6 +111,7 @@ impl Net {
                     a,
                     b,
                     limit: w.limit,
+                    half: w.width * 0.5,
                 });
                 a = b;
             }
@@ -116,6 +120,7 @@ impl Net {
                 a,
                 b,
                 limit: w.limit,
+                half: w.width * 0.5,
             });
         }
         pieces.retain(|p| nodes[p.a as usize].distance(nodes[p.b as usize]) > 0.01);
@@ -350,6 +355,7 @@ impl Plan {
                 })
             });
             *new = land.road(a, b, p.limit);
+            land.roads[*new as usize].half = p.half;
         }
         let mut places = Vec::new();
         let put = |land: &mut Land, at: Vec2, spot: (u32, f32), kind, name| -> PlaceId {

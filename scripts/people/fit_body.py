@@ -382,8 +382,22 @@ def fit_one(model, name, out, a):
             cmd += ["--height", str(a.height)]
         if a.wrap:
             cmd += ["--wrap"]
+        if a.keep_head:
+            cmd += ["--keep-head"]
+        if a.keep_feet:
+            cmd += ["--keep-feet"]
+        if a.reach_m is not None:
+            cmd += ["--reach-m", str(a.reach_m)]
+        if a.rounds is not None:
+            cmd += ["--rounds", str(a.rounds)]
+        if a.min_cos is not None:
+            cmd += ["--min-cos", str(a.min_cos)]
+        if a.along_normal is not None:
+            cmd += ["--along-normal", str(a.along_normal)]
         if a.face:
             cmd += ["--face"]
+        if a.face_warp:
+            cmd += ["--face-warp"]
         r = subprocess.run(cmd, cwd=REPO)
         # The temporary copy of the model is deleted here, with the folder.
     return r.returncode == 0
@@ -445,12 +459,32 @@ def main():
     ap.add_argument("--wrap", action="store_true",
                     help="also copy the model's surface shape onto our body (NAME.fpwrap); "
                          "only for your own, CC0 or permitted models")
+    ap.add_argument("--keep-head", action="store_true",
+                    help="with --wrap, keep our head/face shape rigidly aligned by similarity transform "
+                         "(enabled automatically when combining --face and --wrap)")
+    ap.add_argument("--keep-feet", action="store_true",
+                    help="with --wrap, keep our own feet/toes shape aligned as a whole")
+    ap.add_argument("--reach-m", type=float,
+                    help="with --wrap, maximum skin correspondence distance in metres (default: 0.06)")
+    ap.add_argument("--rounds",
+                    help="with --wrap, round count (e.g. 8) or comma-separated stiffness schedule "
+                         "(default: 40,20,10,5,2.5,1.2,0.6,0.3)")
+    ap.add_argument("--min-cos", type=float,
+                    help="with --wrap, minimum normal cosine for correspondence in -1..1 (default: 0.3)")
+    ap.add_argument("--along-normal", type=float,
+                    help="with --wrap, fraction of pull projected along target normal in 0..1 (default: 0.7)")
     ap.add_argument("--face", action="store_true",
                     help="also read the face and write the whole person (NAME.fpperson); "
                          "only your own face, or with permission")
+    ap.add_argument("--face-warp", action="store_true",
+                    help="with --face (implied), also write bounded dense face residual offsets (NAME.fpfacewarp)")
     ap.add_argument("--yes", action="store_true", help="skip the adults-only question")
     ap.add_argument("--no-open", action="store_true", help="don't open the picture")
     a = ap.parse_args()
+    if a.face_warp:
+        a.face = True
+    if a.face and a.wrap:
+        a.keep_head = True
 
     if not a.models:
         m, _ = pick_file()
@@ -489,7 +523,13 @@ def main():
         summarise(names, out)
     else:
         pic = out / f"{names[0]}-compare.png"
-        print(f"\nPreset: {out / (names[0] + '.fpbody')}\nPicture: {pic}")
+        print(f"\nPreset: {out / (names[0] + '.fpbody')}\nPhysiology: {out / (names[0] + '-physiology.json')}\nPicture: {pic}")
+        if a.face:
+            print(f"Person: {out / (names[0] + '.fpperson')}")
+        if a.face_warp:
+            print(f"Face warp: {out / (names[0] + '.fpfacewarp')}")
+        if a.wrap:
+            print(f"Wrap: {out / (names[0] + '.fpwrap')}")
         if not a.no_open:
             open_file(pic)
 

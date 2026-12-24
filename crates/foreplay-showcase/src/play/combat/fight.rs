@@ -73,11 +73,17 @@ fn choose(arms: Arms, id: MoveId, n: u32, far: Option<f32>, left: Option<bool>) 
     let cut = |angle: f32| Blow::Cut { angle };
     if arms != Arms::Fists {
         return match id {
+            MoveId::Light1 if arms == Arms::Spear => pick(&[(Blow::Thrust, 1.25), (cut(-30.0), 1.3)]),
+            MoveId::Light1 if arms == Arms::Dagger => pick(&[(cut(-35.0), 1.25), (Blow::Thrust, 1.2)]),
+            MoveId::Light1 if arms == Arms::Hatchet => pick(&[(cut(-70.0), 1.35), (cut(-55.0), 1.35)]),
             MoveId::Light1 => pick(&[(cut(-45.0), 1.35), (cut(-30.0), 1.3), (cut(-65.0), 1.4)]),
+            MoveId::Light2 if arms == Arms::Spear => pick(&[(Blow::Thrust, 1.2), (cut(-150.0), 1.3)]),
             MoveId::Light2 => pick(&[(cut(-150.0), 1.3), (cut(180.0), 1.25), (cut(-130.0), 1.35)]),
+            MoveId::Light3 if arms == Arms::Hatchet => pick(&[(cut(-90.0), 1.35), (cut(-45.0), 1.25)]),
             MoveId::Light3 => pick(&[(Blow::Thrust, 1.2), (cut(0.0), 1.2), (cut(35.0), 1.2)]),
             // Someone further away is jumped at.
-            MoveId::Heavy1 if arms == Arms::Great && far.is_some_and(|d| d > reach(Blow::Leap, arms) - 0.15) => (Blow::Leap, 1.3),
+            MoveId::Heavy1 if arms.is_two_handed() && far.is_some_and(|d| d > reach(Blow::Leap, arms) - 0.15) => (Blow::Leap, 1.3),
+            MoveId::Heavy1 if arms == Arms::Spear => pick(&[(Blow::Thrust, 1.25), (cut(-80.0), 1.35)]),
             MoveId::Heavy1 => pick(&[(cut(-90.0), 1.45), (cut(-75.0), 1.4)]),
             // Round again the way the blade is going already.
             MoveId::Heavy2 => (Blow::Spin { left: left.unwrap_or(n % 2 == 0) }, 1.2),
@@ -275,9 +281,9 @@ mod tests {
 
     #[test]
     fn a_chain_reaches_someone_two_metres_away_and_the_body_follows_its_feet() {
-        for arms in [Arms::Fists, Arms::Blade, Arms::Great] {
+        for arms in Arms::ALL {
             let mut f = Fighter::default();
-            let foe = Vec3::new(0.2, 1.2, if arms == Arms::Fists { 1.45 } else { 2.0 });
+            let foe = Vec3::new(0.2, 1.2, match arms { Arms::Fists => 1.45, Arms::Dagger => 1.55, Arms::Spear => 2.2, _ => 2.0 });
             let mut pos = Vec3::ZERO;
             for id in [MoveId::Light1, MoveId::Light2, MoveId::Light3, MoveId::Heavy2] {
                 let yaw = (foe.x - pos.x).atan2(foe.z - pos.z);

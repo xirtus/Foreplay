@@ -228,7 +228,15 @@ pub fn study(sk: &Skeleton, rows: &[&Row], each: bool) {
         tell(what, *n, all);
     }
     let own = body().0;
-    for (what, arms, long) in [("OURS great sword", Arms::Great, 1.15), ("OURS sword", Arms::Blade, 0.85)] {
+    for (what, arms, long) in [
+        ("OURS great sword", Arms::Great, 1.15),
+        ("OURS sword", Arms::Blade, 0.85),
+        ("OURS dual blades", Arms::Dual, 0.75),
+        ("OURS staff", Arms::Staff, 0.80),
+        ("OURS spear", Arms::Spear, 1.00),
+        ("OURS dagger", Arms::Dagger, 0.30),
+        ("OURS hatchet", Arms::Hatchet, 0.50),
+    ] {
         let mut all = vec![];
         for k in 0..12 {
             for left in [true, false] {

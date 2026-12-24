@@ -15,6 +15,7 @@ use crate::WorldQuery;
 use bevy_math::{IVec3, Quat, Vec2, Vec3};
 use foreplay_crumple::kit::Drives;
 use foreplay_crumple::live::dangle::{Dangler, Ride};
+use foreplay_crumple::live::dent::Struck;
 use foreplay_crumple::live::{Balance, Corner, Door, Face, Hold, Pattern, STEP, Scrap, Whose, Wreck, step_both};
 use std::sync::Arc;
 
@@ -262,6 +263,20 @@ impl Shell {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    /// A small thing strikes the car at rest or driving, in its own frame.
+    fn blow(&mut self, from: Vec3, dir: Vec3, reach: f32, wide: f32, joules: f32) -> Option<Struck> {
+        let mut hit = self.wreck.blow(from + self.origin, dir, reach, wide, joules)?;
+        hit.at -= self.origin;
+        self.revision = self.revision.wrapping_add(1);
+        Some(hit)
+    }
+
+    /// A bullet has struck near this place.
+    pub(super) fn pock(&mut self, local: Vec3, dir: Vec3) {
+        // through a pane it leaves by itself; metal takes some tens of joules before it tears
+        self.blow(local - dir * 1.2, dir, 2.4, 0.03, 40.0);
+    }
+
     /// Has it airbags at all?
     #[must_use]
     pub fn has_airbags(&self) -> bool {
@@ -423,6 +438,48 @@ impl Vehicle {
         (0..s.doors().len()).filter(|&k| s.opens(k)).map(|k| (far(k), k)).filter(|x| x.0 < reach).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
     }
 
+    /// A boot, a bat or a cart `wide` metres across comes from a place in the world along `dir` and
+    /// gives up this many joules, and `push` (N·s), to the first thing of the car within `reach`.
+    /// Where it landed and how deep the dent is (m). A car that is folding in a crash feels none.
+    pub fn struck(&mut self, from: Vec3, dir: Vec3, reach: f32, wide: f32, joules: f32, push: f32) -> Option<(Vec3, f32)> {
+        let back = self.rot.inverse();
+        let s = self.shell.as_mut().filter(|s| !s.crashing)?;
+        let hit = s.blow(back * (from - self.pos), back * dir, reach, wide, joules)?;
+        let at = self.pos + self.rot * hit.at;
+        let body = s.wreck.pattern.parts[hit.part].body;
+        for pane in Pane::ALL {
+            if s.wreck.pattern.body(pane_names(pane)) != Some(body) {
+                continue;
+            }
+            let g = &mut self.damage.glass[pane as usize];
+            if hit.through && *g != GlassState::Shattered {
+                *g = GlassState::Shattered;
+                self.events.push(VehicleEvent::GlassShattered { pane, pos: at });
+            } else if pane == Pane::Windshield && *g == GlassState::Intact && !s.wreck.cracks().is_empty() {
+                *g = GlassState::Cracked;
+                self.events.push(VehicleEvent::GlassCracked { pane });
+            }
+        }
+        if push > 0.0 {
+            self.knock(at, dir.normalize_or_zero() * push);
+        }
+        Some((at, hit.deep))
+    }
+
+    /// Rolling into something too slowly to crash still marks a panel. `share` is how much of the
+    /// weight of the car is behind it. Bumpers give and come back at a walk, doors do not.
+    pub(super) fn soft_bump(&mut self, p: Vec3, n: Vec3, closing: f32, share: f32) {
+        let end = (self.rot.inverse() * n).z.abs() > 0.7;
+        let free = if end { 1.1 } else { 0.4 };
+        if self.shell.is_none() || self.far || closing <= free {
+            return;
+        }
+        // most of it goes into the springs and the tyres
+        let joules = 0.06 * self.spec.mass_kg * share * (closing * closing - free * free);
+        // from well outside: where cars touch may already lie a hand inside the bumper
+        self.struck(p + n * 1.6, -n, 2.6, 0.14, joules, 0.0);
+    }
+
     pub(super) fn step_doors(&mut self, dt: f32) {
         if let Some(s) = &mut self.shell {
             s.step_doors(dt);
@@ -433,6 +490,28 @@ impl Vehicle {
     pub(super) fn hull_box(&self) -> (Vec3, Vec3) {
         let h = Vec3::from_array(self.spec.half_extents);
         self.shell.as_ref().map_or((-h, h), |s| s.hull)
+    }
+
+    /// How far someone standing at `feet`, `r` metres round, has to step aside to be out of the car.
+    #[must_use]
+    pub fn step_aside(&self, feet: Vec3, r: f32) -> Vec3 {
+        const TALL: f32 = 1.7;
+        let (lo, hi) = self.hull_box();
+        let [_, hy, _] = self.spec.half_extents;
+        let at = self.rot.inverse() * (feet + Vec3::Y * 0.5 * TALL - self.pos);
+        let roof = hy + self.spec.cabin_height_m;
+        if at.y - 0.5 * TALL > roof - 0.25 || at.y + 0.5 * TALL < -hy {
+            return Vec3::ZERO;
+        }
+        let near = Vec3::new(at.x.clamp(lo.x, hi.x), at.y, at.z.clamp(lo.z, hi.z));
+        let gap = at - near;
+        let out = if gap != Vec3::ZERO {
+            gap.normalize() * (r - gap.length()).max(0.0)
+        } else {
+            // inside: by the shortest way
+            [Vec3::X * (hi.x - at.x + r), Vec3::X * (lo.x - at.x - r), Vec3::Z * (hi.z - at.z + r), Vec3::Z * (lo.z - at.z - r)].into_iter().min_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).unwrap_or_default()
+        };
+        (self.rot * out).with_y(0.0)
     }
 
     pub fn crashing(&self) -> bool {

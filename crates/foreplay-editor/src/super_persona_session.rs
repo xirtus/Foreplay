@@ -40,6 +40,9 @@ use super_persona::{
 
 use std::sync::Arc;
 
+use crate::super_persona_physiology::{
+    SuperPersonaPhysiologyDriver, SuperPersonaPhysiologySummary,
+};
 use crate::super_persona_preview::{
     MHR_LOD1_NPZ_ENV, MHR_RIG_NPZ_ENV, MhrPreviewBase, MhrStaticPreviewModel,
     SuperPersonaMacroPreview, SuperPersonaPreview, evaluate_humanoit_macro_preview,
@@ -145,6 +148,10 @@ pub struct SuperPersonaSession {
     /// property; the scene, not this editor preference, is the persisted source
     /// of truth. Defaults to `HeroLod0`.
     selected_lod: PersonaLodTier,
+    /// Whole-body physiology & muscle-rig tension driver (`LivingBody` +
+    /// `FlexingBody`) with an optional regional plugin slot (`&mut []` by
+    /// default; populated when `genny-pelvis` is enabled).
+    physiology: SuperPersonaPhysiologyDriver,
 }
 
 /// Full editable state of an open program.
@@ -251,7 +258,46 @@ impl SuperPersonaSession {
             preview_error: None,
             character_document_path: None,
             selected_lod: PersonaLodTier::HeroLod0,
+            physiology: SuperPersonaPhysiologyDriver::default(),
         })
+    }
+
+    /// Read-only view of the live whole-body physiology driver.
+    #[must_use]
+    pub fn physiology(&self) -> &SuperPersonaPhysiologyDriver {
+        &self.physiology
+    }
+
+    /// Mutable view of the live whole-body physiology driver.
+    pub fn physiology_mut(&mut self) -> &mut SuperPersonaPhysiologyDriver {
+        &mut self.physiology
+    }
+
+    /// Steps whole-body physiology (`LivingBody`) with an optional slice of
+    /// [`foreplay_physiology::RegionalPlugin`]s (pass `&mut []` when no
+    /// regional plugin such as `genny-pelvis` is active).
+    pub fn step_physiology(
+        &mut self,
+        dt: f32,
+        plugins: &mut [&mut dyn foreplay_physiology::RegionalPlugin],
+    ) -> Option<foreplay_physiology::PelvicTissueDrive> {
+        self.physiology.step(dt, plugins)
+    }
+
+    /// Returns a compact physiological & muscle-tension summary for Studio UI.
+    #[must_use]
+    pub fn physiology_summary(&self) -> SuperPersonaPhysiologySummary {
+        self.physiology.summary()
+    }
+
+    /// Modulates `base` skin complexion with the current [`LivingBody`] flush,
+    /// sweat, surface veins, and core temperature.
+    #[must_use]
+    pub fn physiology_skin_complexion(
+        &self,
+        base: &foreplay_persona::SkinComplexionParams,
+    ) -> foreplay_persona::SkinComplexionParams {
+        self.physiology.apply_to_skin_complexion(base)
     }
 
     /// Immutable view of the open program, if any.

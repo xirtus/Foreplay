@@ -2,7 +2,7 @@
 //! code as in the game. Drawn on the CPU.
 //!
 //!   cargo run --release -p foreplay-showcase --example instinct_shots -- OUT_DIR group [WIDTH]
-//!   cargo run --release -p foreplay-showcase --example instinct_shots -- OUT_DIR cuts|sword [WIDTH] [near]
+//!   cargo run --release -p foreplay-showcase --example instinct_shots -- OUT_DIR cuts|sword|dual|staff|spear|dagger|hatchet|hurt [WIDTH] [near]
 //!   cargo run --release -p foreplay-showcase --example instinct_shots -- OUT_DIR run|jump [WIDTH] [FRAMES] [FPS]
 use bevy_math::{Mat4, Vec2, Vec3};
 use foreplay_gameplay::{AnimState, AvatarMode, Surface, WaterSample, WorldQuery};
@@ -193,9 +193,38 @@ fn main() {
         return;
     }
 
-    if what == "cuts" || what == "sword" {
+    if what == "hurt" {
+        let w = num(3, 2000);
+        let samples = [
+            (0.75, 0.3),
+            (0.75, 1.0),
+            (1.12, 0.3),
+            (1.12, 1.0),
+            (1.60, 0.3),
+            (1.60, 1.0),
+        ];
+        let mut all = Picture::default();
+        for (k, (height, power)) in samples.iter().enumerate() {
+            let name = if k % 2 == 0 { "Alma" } else { PLAYER };
+            let draws = fighter(name, &moves, Held::Machete, Arms::Blade, Blow::Hurt { left: 0.25, ahead: -0.97, power: *power }, *height, 0.04);
+            all.add(&draws, Mat4::from_translation(Vec3::Z * (k as f32 - 2.5) * 2.0));
+        }
+        let view = View { eye: Vec3::new(-16.0, 2.0, 3.0), target: Vec3::new(0.0, 1.0, 0.0), fov_y: 0.17 };
+        all.save(&view, w, w * 7 / 32, dir.join("hurt.ppm"));
+        return;
+    }
+
+    if matches!(what.as_str(), "cuts" | "sword" | "dual" | "staff" | "spear" | "dagger" | "hatchet") {
         // Two rows: a chain of three cuts, and the jump.
-        let (held, arms) = if what == "cuts" { (Held::Great, Arms::Great) } else { (Held::Machete, Arms::Blade) };
+        let (held, arms) = match what.as_str() {
+            "cuts" => (Held::Great, Arms::Great),
+            "dual" => (Held::Dual, Arms::Dual),
+            "staff" => (Held::Staff, Arms::Staff),
+            "spear" => (Held::Spear, Arms::Spear),
+            "dagger" => (Held::Dagger, Arms::Dagger),
+            "hatchet" => (Held::Hatchet, Arms::Hatchet),
+            _ => (Held::Machete, Arms::Blade),
+        };
         let w = num(3, 2000);
         let cut = |angle| (Blow::Cut { angle }, 1.25);
         let chain = [cut(-35.0), cut(180.0), (Blow::Spin { left: false }, 1.2)];
@@ -223,6 +252,27 @@ fn main() {
                 all.save(&view, 640, 640, dir.join(format!("{what}-near{}.ppm", i * 6 + k)));
             }
         }
+        return;
+    }
+
+    if what == "hurt" {
+        let w = num(3, 2000);
+        let samples = [
+            (0.75, 0.3),
+            (0.75, 1.0),
+            (1.12, 0.3),
+            (1.12, 1.0),
+            (1.60, 0.3),
+            (1.60, 1.0),
+        ];
+        let mut all = Picture::default();
+        for (k, (height, power)) in samples.iter().enumerate() {
+            let name = if k % 2 == 0 { "Alma" } else { PLAYER };
+            let draws = fighter(name, &moves, Held::Machete, Arms::Blade, Blow::Hurt { left: 0.25, ahead: -0.97, power: *power }, *height, 0.04);
+            all.add(&draws, Mat4::from_translation(Vec3::Z * (k as f32 - 2.5) * 2.0));
+        }
+        let view = View { eye: Vec3::new(-16.0, 2.0, 3.0), target: Vec3::new(0.0, 1.0, 0.0), fov_y: 0.17 };
+        all.save(&view, w, w * 7 / 32, dir.join("hurt.ppm"));
         return;
     }
 

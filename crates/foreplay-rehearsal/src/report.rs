@@ -10,6 +10,7 @@ use bevy_math::{Quat, Vec3};
 use foreplay_motion::skeleton::{Clip, Globals, Skeleton};
 use std::fmt::Write;
 
+#[derive(Clone, Debug)]
 pub struct Row {
     /// Folder inside the one that was given, and the move's name.
     pub group: String,

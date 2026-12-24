@@ -192,6 +192,77 @@ pub fn great_sword() -> Mesh {
     m
 }
 
+/// Shorter paired blade (0.75 m total reach from grip).
+pub fn dual_blade() -> Mesh {
+    let mut m = Mesh::new();
+    let wrap = Paint::new(mat::FABRIC, [0.07, 0.08, 0.11]);
+    cyl(&mut m, Vec3::new(0.0, 0.0, -0.09), Vec3::new(0.0, 0.0, 0.09), 0.017, 0.016, 10, &wrap);
+    for i in 0..5 {
+        let z = -0.08 + i as f32 * 0.034;
+        cyl(&mut m, Vec3::new(0.0, 0.0, z), Vec3::new(0.0, 0.0, z + 0.007), 0.0185, 0.0185, 10, &wrap);
+    }
+    cyl(&mut m, Vec3::new(0.0, 0.0, -0.115), Vec3::new(0.0, 0.0, -0.09), 0.021, 0.017, 10, &metal(BRASS));
+    bxa(&mut m, Vec3::new(0.0, 0.0, 0.095), Vec3::new(0.013, 0.042, 0.007), &metal(GUNMETAL));
+    lens_blade(&mut m, 0.10, 0.65, 0.90);
+    m.recompute_normals();
+    m
+}
+
+/// Hardwood quarterstaff (1.75 m total; right grip at 0.0, left grip at -0.22, tip +0.80).
+pub fn staff() -> Mesh {
+    let mut m = Mesh::new();
+    let wood = Paint::new(mat::WOOD_PAINT, WALNUT);
+    let wrap = Paint::new(mat::FABRIC, [0.12, 0.08, 0.06]);
+    cyl(&mut m, Vec3::new(0.0, 0.0, -0.95), Vec3::new(0.0, 0.0, 0.80), 0.017, 0.017, 12, &wood);
+    cyl(&mut m, Vec3::new(0.0, 0.0, -0.08), Vec3::new(0.0, 0.0, 0.08), 0.0182, 0.0182, 12, &wrap);
+    cyl(&mut m, Vec3::new(0.0, 0.0, -0.30), Vec3::new(0.0, 0.0, -0.14), 0.0182, 0.0182, 12, &wrap);
+    cyl(&mut m, Vec3::new(0.0, 0.0, 0.74), Vec3::new(0.0, 0.0, 0.81), 0.020, 0.018, 12, &metal(BRASS));
+    cyl(&mut m, Vec3::new(0.0, 0.0, -0.96), Vec3::new(0.0, 0.0, -0.89), 0.018, 0.020, 12, &metal(BRASS));
+    m.recompute_normals();
+    m
+}
+
+/// Spear (1.95 m total; right grip at 0.0, left grip at -0.22, steel tip at +1.00).
+pub fn spear() -> Mesh {
+    let mut m = Mesh::new();
+    let wood = Paint::new(mat::WOOD_PAINT, [0.28, 0.17, 0.09]);
+    let wrap = Paint::new(mat::FABRIC, [0.10, 0.07, 0.06]);
+    cyl(&mut m, Vec3::new(0.0, 0.0, -0.95), Vec3::new(0.0, 0.0, 0.68), 0.0165, 0.0165, 12, &wood);
+    cyl(&mut m, Vec3::new(0.0, 0.0, -0.08), Vec3::new(0.0, 0.0, 0.08), 0.018, 0.018, 12, &wrap);
+    cyl(&mut m, Vec3::new(0.0, 0.0, -0.30), Vec3::new(0.0, 0.0, -0.14), 0.018, 0.018, 12, &wrap);
+    cyl(&mut m, Vec3::new(0.0, 0.0, 0.66), Vec3::new(0.0, 0.0, 0.74), 0.021, 0.016, 12, &metal(GUNMETAL));
+    lens_blade(&mut m, 0.73, 0.28, 1.15);
+    cyl(&mut m, Vec3::new(0.0, 0.0, -0.99), Vec3::new(0.0, 0.0, -0.93), 0.008, 0.018, 10, &metal(GUNMETAL));
+    m.recompute_normals();
+    m
+}
+
+/// Short close-quarters dagger (0.30 m front reach).
+pub fn dagger() -> Mesh {
+    let mut m = Mesh::new();
+    let wrap = Paint::new(mat::FABRIC, [0.09, 0.06, 0.05]);
+    cyl(&mut m, Vec3::new(0.0, 0.0, -0.08), Vec3::new(0.0, 0.0, 0.07), 0.0165, 0.016, 10, &wrap);
+    cyl(&mut m, Vec3::new(0.0, 0.0, -0.10), Vec3::new(0.0, 0.0, -0.08), 0.020, 0.017, 10, &metal(BRASS));
+    bxa(&mut m, Vec3::new(0.0, 0.0, 0.078), Vec3::new(0.011, 0.036, 0.006), &metal(GUNMETAL));
+    lens_blade(&mut m, 0.082, 0.22, 0.72);
+    m.recompute_normals();
+    m
+}
+
+/// One-handed hatchet (0.50 m haft; edge along +Y).
+pub fn hatchet() -> Mesh {
+    let mut m = Mesh::new();
+    let wood = Paint::new(mat::WOOD_PAINT, WALNUT);
+    let steel = metal(STEEL);
+    let dark = metal(GUNMETAL);
+    cyl(&mut m, Vec3::new(0.0, 0.0, -0.12), Vec3::new(0.0, 0.0, 0.50), 0.0175, 0.016, 10, &wood);
+    bxa(&mut m, Vec3::new(0.0, -0.005, 0.43), Vec3::new(0.021, 0.028, 0.042), &dark);
+    bxa(&mut m, Vec3::new(0.0, 0.055, 0.43), Vec3::new(0.010, 0.048, 0.050), &steel);
+    bxa(&mut m, Vec3::new(0.0, 0.095, 0.43), Vec3::new(0.003, 0.012, 0.062), &steel);
+    m.recompute_normals();
+    m
+}
+
 /// A lens cross-section tapering to a clipped tip, along +Z with its edge +Y.
 fn lens_blade(m: &mut Mesh, from: f32, len: f32, wide: f32) {
     let n = 12;

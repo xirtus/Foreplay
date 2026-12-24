@@ -25,6 +25,9 @@ pub struct Take {
     /// Places and turns while the skeleton stands in its rest pose, if the
     /// file has a skin that says so. Its up may be any axis.
     pub rest: Option<Vec<Option<(Vec3, Quat)>>>,
+    /// Indices into `joints` belonging to the primary skin skeleton, when the
+    /// source format distinguishes bone nodes from mesh/camera/prop nodes (glTF).
+    pub skin_joints: Option<Vec<usize>>,
 }
 
 /// Every animation file under a folder, in a steady order.
@@ -77,7 +80,7 @@ fn read_mounted(path: &Path) -> Result<Vec<Take>, String> {
     }
     let joints = m.joint_names.iter().map(|n| n.to_lowercase()).collect();
     let parents = m.parents.iter().map(|p| usize::try_from(*p).ok()).collect();
-    Ok(vec![Take { file: path.to_path_buf(), name: stem(path), joints, parents, frames, rest: None }])
+    Ok(vec![Take { file: path.to_path_buf(), name: stem(path), joints, parents, frames, rest: None, skin_joints: None }])
 }
 
 pub fn stem(path: &Path) -> String {
@@ -99,7 +102,7 @@ fn read_bvh(path: &Path) -> Result<Vec<Take>, String> {
     let mut g = Globals::default();
     sk.fk(Vec3::ZERO, &vec![Quat::IDENTITY; sk.len()], &mut g);
     let rest = g.pos.iter().zip(&g.rot).map(|(p, r)| Some((*p, *r))).collect();
-    Ok(vec![Take { file: path.into(), name: stem(path), parents: sk.parents, joints: sk.names, frames, rest: Some(rest) }])
+    Ok(vec![Take { file: path.into(), name: stem(path), parents: sk.parents, joints: sk.names, frames, rest: Some(rest), skin_joints: None }])
 }
 
 enum Track {
@@ -172,6 +175,10 @@ fn read_gltf(path: &Path) -> Result<Vec<Take>, String> {
     let start: Vec<(Vec3, Quat, Vec3)> = nodes.iter().map(|n| { let (t, r, s) = n.transform().decomposed(); (t.into(), Quat::from_array(r), s.into()) }).collect();
     let joints: Vec<String> = nodes.iter().map(|n| n.name().unwrap_or("").to_string()).collect();
     let rest = rest_of(&g, &buffers, nodes.len());
+    let skin_joints: Option<Vec<usize>> = g
+        .skins()
+        .max_by_key(|s| s.joints().count())
+        .map(|s| s.joints().map(|j| j.index()).collect());
     let mut out = vec![];
     for a in g.animations() {
         let mut tracks = vec![];
@@ -240,7 +247,7 @@ fn read_gltf(path: &Path) -> Result<Vec<Take>, String> {
         }
         let own = a.name().unwrap_or("");
         let plain = own.is_empty() || ["animation", "take 001", "take 01", "default take", "mixamo.com", "armature"].iter().any(|s| own.to_lowercase().contains(s));
-        out.push(Take { file: path.into(), name: if plain || g.animations().len() == 1 { stem(path) } else { own.into() }, joints: joints.clone(), parents: parent.clone(), frames, rest: rest.clone() });
+        out.push(Take { file: path.into(), name: if plain || g.animations().len() == 1 { stem(path) } else { own.into() }, joints: joints.clone(), parents: parent.clone(), frames, rest: rest.clone(), skin_joints: skin_joints.clone() });
     }
     Ok(out)
 }

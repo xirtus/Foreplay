@@ -85,12 +85,19 @@ pub fn weapon_data(arms: Arms, id: MoveId) -> MoveData {
         Arms::Fists => (0.8, -0.65, 0.5),
         Arms::Blade => (1.0, 0.0, 1.0),
         Arms::Great => (1.4, 0.35, 1.6),
+        Arms::Dual => (0.88, -0.08, 0.92),
+        Arms::Staff => (1.08, 0.16, 0.95),
+        Arms::Spear => (1.16, 0.38, 1.15),
+        Arms::Dagger => (0.72, -0.38, 0.72),
+        Arms::Hatchet => (1.05, -0.22, 1.25),
     };
     // Once round, or up in the air, takes its time.
     let windup = match (arms, id) {
         (Arms::Great, MoveId::Heavy1) => 1.25,
         (Arms::Great, MoveId::Heavy2) => 1.45,
-        (Arms::Blade, MoveId::Heavy2) => 1.3,
+        (Arms::Spear, MoveId::Heavy1) => 1.15,
+        (Arms::Spear | Arms::Staff | Arms::Hatchet, MoveId::Heavy2) => 1.3,
+        (Arms::Blade | Arms::Dual, MoveId::Heavy2) => 1.25,
         _ => 1.0,
     };
     let s = &mut d.spec;
@@ -104,6 +111,29 @@ pub fn weapon_data(arms: Arms, id: MoveId) -> MoveData {
     d.posture_damage *= hurt;
     d.poise_damage *= hurt;
     d
+}
+
+/// What strikes a hard thing: its width (m), the work in it (J) and the mass behind it (kg). A
+/// punch has some 40 J, a hard kick or a swung bat 100 to 150, a two-handed swing twice that.
+pub fn weight_of(arms: Arms, heavy: bool) -> (f32, f32, f32) {
+    match (arms, heavy) {
+        (Arms::Fists, false) => (0.05, 40.0, 3.0),
+        (Arms::Fists, true) => (0.09, 110.0, 10.0),
+        (Arms::Blade, false) => (0.04, 60.0, 1.5),
+        (Arms::Blade, true) => (0.05, 140.0, 2.0),
+        (Arms::Great, false) => (0.06, 160.0, 3.0),
+        (Arms::Great, true) => (0.07, 320.0, 4.0),
+        (Arms::Dual, false) => (0.04, 55.0, 1.3),
+        (Arms::Dual, true) => (0.05, 130.0, 1.9),
+        (Arms::Staff, false) => (0.05, 95.0, 2.2),
+        (Arms::Staff, true) => (0.06, 190.0, 2.8),
+        (Arms::Spear, false) => (0.04, 110.0, 2.4),
+        (Arms::Spear, true) => (0.05, 220.0, 3.0),
+        (Arms::Dagger, false) => (0.025, 32.0, 0.7),
+        (Arms::Dagger, true) => (0.03, 70.0, 1.0),
+        (Arms::Hatchet, false) => (0.055, 105.0, 2.1),
+        (Arms::Hatchet, true) => (0.065, 210.0, 2.7),
+    }
 }
 
 /// 120 Hz ticks of one move phase (frame specs are 60 Hz).
