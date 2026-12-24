@@ -343,7 +343,11 @@ fn main() {
     }
     if let Some(i) = what.strip_prefix("film-") {
         let (who, i) = i.split_once('-').unwrap_or((i, "0"));
-        return film(&out, who == "toucan", i.parse().unwrap_or(0), (w, h), rays);
+        return film(&out, who, i.parse().unwrap_or(0), (w, h), rays);
+    }
+    let tiny = ["game-hummingbird", "game-monarch", "game-morpho"];
+    if tiny.iter().any(|t| what.starts_with(t)) {
+        return small(&out, &what, (w, h), rays);
     }
     if what.starts_with("game-") {
         return aloft(&out, &what, (w, h), rays);
@@ -558,6 +562,52 @@ fn garden(seed: u64, ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
     }
 }
 
+/// A salt lagoon from above in the morning: shallows over sand and weed, and a
+/// line of mangroves before low hills.
+fn shallows(d: Vec3, gone: Vec2) -> Vec3 {
+    let one = |d: Vec3| {
+        let a = d.x.atan2(d.z);
+        let air = |up: f32| {
+            let warm = vec3(0.92, 0.78, 0.66).lerp(vec3(0.62, 0.74, 0.86), smooth(0.0, 0.16, up));
+            warm.lerp(vec3(0.16, 0.36, 0.70), smooth(0.08, 0.8, up))
+        };
+        let hill = 0.022 + 0.030 * macaw::noise(vec2(a * 2.1, 9.0));
+        let trees = 0.006 + 0.004 * macaw::noise(vec2(a * 60.0, 2.0));
+        if d.y > hill.max(trees) {
+            let veil = macaw::noise(vec2(a * 2.6, d.y * 13.0))
+                + 0.6 * macaw::noise(vec2(a * 8.0, d.y * 40.0));
+            return air(d.y).lerp(
+                vec3(0.98, 0.93, 0.90),
+                0.5 * smooth(0.1, 1.0, veil) * smooth(0.02, 0.2, d.y),
+            );
+        }
+        if d.y > trees {
+            return vec3(0.50, 0.55, 0.63);
+        }
+        if d.y > 0.0 {
+            return vec3(0.17, 0.21, 0.16);
+        }
+        let far = 1.0 / (0.012 - d.y);
+        let p = vec2(d.x, d.z).normalize() * far * 9.0 + gone;
+        let bed = macaw::noise(p * 0.35) + 0.6 * macaw::noise(p * 0.9 + 3.0);
+        let weed = smooth(0.15, 0.7, macaw::noise(p * 0.55 + 21.0));
+        let sand = vec3(0.30, 0.40, 0.34).lerp(vec3(0.52, 0.50, 0.38), smooth(-0.2, 0.9, bed));
+        let sand = sand.lerp(vec3(0.07, 0.15, 0.13), weed * 0.75);
+        let wave = 0.5 + 0.5 * macaw::noise(p * vec2(7.0, 3.0));
+        let shine = (1.0 + d.y).powi(5).clamp(0.02, 0.92);
+        let up = -d.y + 0.05 * wave;
+        sand.lerp(air(up), (shine * 0.9 + 0.05 * wave).min(0.95))
+    };
+    let (x, y) = d.any_orthonormal_pair();
+    (0..10)
+        .map(|i| {
+            let (s, c) = (i as f32 * 2.4).sin_cos();
+            let r = 0.0050 * ((i as f32 + 0.5) / 10.0).sqrt();
+            one((d + (x * c + y * s) * r).normalize()) / 10.0
+        })
+        .sum()
+}
+
 /// Rain forest from above, miles of it, going pale towards the hills.
 fn canopy(d: Vec3, gone: Vec2) -> Vec3 {
     let one = |d: Vec3| {
@@ -692,19 +742,11 @@ fn parrot(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     save(out, &pic, w, 0.62);
 }
 
-/// Two macaws as a game has them, over the forest: picture `i` of a film with
+/// Two birds as a game has them, over the forest: picture `i` of a film with
 /// 24 a second.
-fn film(out: &str, toucans: bool, i: usize, (w, h): (usize, usize), rays: usize) {
-    use foreplay_fauna::{macaw, toucan};
-    let (body, flight, size) = if toucans {
-        (
-            toucan::grow(),
-            toucan::flight as fn(Vec3, f32, f32) -> _,
-            0.66,
-        )
-    } else {
-        (macaw::grow(), macaw::flight as fn(Vec3, f32, f32) -> _, 1.0)
-    };
+fn film(out: &str, who: &str, i: usize, (w, h): (usize, usize), rays: usize) {
+    let (body, flight, size) = flyer(who);
+    let size = size / 0.40;
     let time = i as f32 / 24.0;
     let mut birds: [foreplay_fauna::wing::Flight; 2] = [
         flight(vec3(0.0, 0.0, 0.0), 0.0, 9.2),
@@ -751,10 +793,20 @@ fn film(out: &str, toucans: bool, i: usize, (w, h): (usize, usize), rays: usize)
     }
     let to = near + (birds[1].at - near) * 0.42;
     let gone = vec2(near.x, near.z) * 0.9;
-    let backdrop = |d: Vec3| canopy(d, gone);
-    let sky = |d: Vec3| {
-        vec3(0.10, 0.13, 0.05).lerp(vec3(0.66, 0.80, 0.98), smooth(-0.25, 0.55, d.y)) * 0.95
+    let sea = who == "flamingo";
+    let backdrop = |d: Vec3| {
+        if sea {
+            shallows(d, gone)
+        } else {
+            canopy(d, gone)
+        }
     };
+    let below = if sea {
+        vec3(0.34, 0.36, 0.32)
+    } else {
+        vec3(0.10, 0.13, 0.05)
+    };
+    let sky = |d: Vec3| below.lerp(vec3(0.66, 0.80, 0.98), smooth(-0.25, 0.55, d.y)) * 0.95;
     let sun = (
         vec3(0.75, 0.85, 0.30),
         vec3(3.3, 3.0, 2.5) * PI * 0.80,
@@ -781,24 +833,112 @@ fn film(out: &str, toucans: bool, i: usize, (w, h): (usize, usize), rays: usize)
     save(out, &scene.picture(&lens, (w, h), rays), w, 0.62);
 }
 
+/// The smallest flyers as a game has them, `game-hummingbird`, `-ruby`,
+/// `-monarch` and `-morpho`: six moments, or with `-near` one close by.
+fn small(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    use foreplay_fauna::butterfly::{self, Flutter};
+    use foreplay_fauna::hummingbird::{self, Hover};
+    let kind = if what.contains("morpho") {
+        butterfly::Kind::Morpho
+    } else {
+        butterfly::Kind::Monarch
+    };
+    let flutters = what.contains("morpho") || what.contains("monarch");
+    let body = if flutters {
+        butterfly::grow(kind)
+    } else if what.contains("ruby") {
+        hummingbird::grow(hummingbird::Kind::Ruby)
+    } else {
+        hummingbird::grow(hummingbird::Kind::Anna)
+    };
+    println!(
+        "{} vertices, {} triangles",
+        body.vertices.len(),
+        body.indices.len() / 3
+    );
+    let close = what.ends_with("near");
+    let mut tris = Vec::new();
+    for i in 0..if close { 1 } else { 6 } {
+        let at = vec3((i % 3) as f32 * 0.12, (i / 3) as f32 * -0.11, 0.0);
+        let phase = [0.08, 0.27, 0.48, 0.60, 0.78, 0.25][i];
+        let pose = if flutters {
+            let mut one = Flutter::new(kind, at, 0.7, 2.0 + 0.9 * i as f32);
+            // The last two sit.
+            for _ in 0..if i < 4 { 0 } else { 120 } {
+                one.step(1.0 / 60.0, at, true);
+            }
+            (one.yaw, one.phase) = (0.7, phase);
+            one.pose()
+        } else {
+            let mut bird = Hover::new(at, 0.9, 2.0 + i as f32);
+            if i == 5 {
+                for _ in 0..40 {
+                    bird.step(1.0 / 60.0, vec3(9.0, 0.0, 9.0), Vec3::ZERO);
+                }
+            }
+            (bird.at, bird.yaw, bird.phase) = (at, 0.9, phase);
+            bird.pose()
+        };
+        let posed = body.posed(&pose);
+        for t in body.indices.chunks_exact(3) {
+            let c = [t[0], t[1], t[2]].map(|k| Corner {
+                p: posed[k as usize].0 * 1000.0,
+                n: posed[k as usize].1,
+                colour: body.vertices[k as usize].colour,
+                uv: vec2(body.vertices[k as usize].rough, 0.0),
+            });
+            tris.push(Tri { c, kind: 1 });
+        }
+    }
+    let (to, view) = match (close, flutters) {
+        (true, true) => (vec3(0.0, 12.0, 0.0), 0.14),
+        (true, false) => (vec3(0.0, -14.0, 0.0), 0.11),
+        (_, true) => (vec3(120.0, -35.0, 0.0), 0.42),
+        _ => (vec3(125.0, -70.0, 0.0), 0.42),
+    };
+    let eye = to + vec3(0.12, if flutters { 0.7 } else { 0.10 }, 1.0) * 800.0;
+    let sky = |d: Vec3| vec3(0.42, 0.55, 0.78) * (0.7 + 0.3 * d.y) * 0.9;
+    let sun = (vec3(0.5, 0.75, 0.75), vec3(3.5, 3.1, 2.6) * PI * 0.6, 0.03);
+    let matter = |_: u16, c: &Corner, _: bool, _: f32| {
+        Some(trace::Matter {
+            colour: c.colour,
+            through: c.colour * 0.3,
+            rough: c.uv.x,
+            gloss: 0.03,
+            n: c.n,
+            film: Vec2::ZERO,
+        })
+    };
+    let scene = Scene::new(tris, &matter, &sky, &sky, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open: 0.0,
+        focus: (to - eye).length(),
+    };
+    save(out, &scene.picture(&lens, (w, h), rays), w, 0.62);
+}
+
+type Fly = fn(Vec3, f32, f32) -> foreplay_fauna::wing::Flight;
+
+/// The body of a bird that flies in a game, its flight, and how large it is
+/// against a condor.
+fn flyer(who: &str) -> (foreplay_fauna::Body, Fly, f32) {
+    use foreplay_fauna::{condor, flamingo, macaw, toucan};
+    match who {
+        "macaw" => (macaw::grow(), macaw::flight, 0.40),
+        "toucan" => (toucan::grow(), toucan::flight, 0.27),
+        "flamingo" => (flamingo::grow(), flamingo::flight, 0.62),
+        _ => (condor::grow(), condor::flight, 1.0),
+    }
+}
+
 /// A bird as a game has it, in air of nothing but light.
 fn aloft(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
-    use foreplay_fauna::{condor, macaw, toucan};
-    let small = what.starts_with("game-macaw");
-    let tiny = what.starts_with("game-toucan");
-    let (body, size) = if small {
-        (macaw::grow(), 0.40)
-    } else if tiny {
-        (toucan::grow(), 0.27)
-    } else {
-        (condor::grow(), 1.0)
-    };
-    let flight = match (small, tiny) {
-        (true, _) => macaw::flight,
-        (_, true) => toucan::flight,
-        _ => condor::flight,
-    };
-    let small = small || tiny;
+    let who = what.split('-').nth(1).unwrap_or("condor");
+    let (body, flight, size) = flyer(who);
+    let small = size < 1.0;
     println!(
         "{} vertices, {} triangles",
         body.vertices.len(),
@@ -833,6 +973,8 @@ fn aloft(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let (eye, to, view) = match what.rsplit('-').next() {
         Some("top") => (to + vec3(3.0, 12.0, 9.0) * size, to, 0.42),
         Some("front") => (to + vec3(1.0, 1.0, 14.0) * size, to, 0.42),
+        Some("near") => (vec3(1.1, 0.6, 2.0), vec3(0.0, 0.0, 0.1), 0.42),
+        Some("head") if who == "flamingo" => (vec3(0.62, 0.05, 0.92), vec3(0.0, 0.01, 0.60), 0.42),
         Some("head") => (
             vec3(0.75, 0.10, 1.0) * size,
             vec3(0.0, 0.03, 0.10) * size,

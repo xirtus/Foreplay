@@ -912,6 +912,7 @@ pub fn flight(at: Vec3, yaw: f32, time: f32) -> Flight {
         sweep: 0.62,
         fold: 0.55,
         bow: 0.05,
+        gaze: 1.0,
     };
     Flight::new(manner, &bones(), at, yaw, time)
 }

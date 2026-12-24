@@ -4794,6 +4794,11 @@ impl Live {
             }
         }
         if let Some(wild) = &mut self.wildlife {
+            wild.blossoms.winter = self
+                .contact_play
+                .as_ref()
+                .and_then(|play| play.session.season.as_ref())
+                .is_some_and(|season| season.season() == Season::Winter);
             wild.frame(dt, Some(camera.eye));
             self.graphics.pose_wildlife(&wild.poses());
         }

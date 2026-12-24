@@ -357,8 +357,9 @@ pub struct Manner {
     /// up.
     pub sweep: f32,
     pub fold: f32,
-    /// How far down it looks.
+    /// How far down it looks, and how much it turns its head to look about.
     pub bow: f32,
+    pub gaze: f32,
 }
 
 /// One that circles on rising air, and beats its wings a few times when it
@@ -460,7 +461,7 @@ impl Flight {
             usize::from(SKULL),
             0,
             Quat::from_rotation_z(self.bank * 0.85)
-                * Quat::from_rotation_y(look)
+                * Quat::from_rotation_y(look * self.manner.gaze)
                 * Quat::from_rotation_x(self.manner.bow + 0.15 * calm * sway(0.31, 2.0)),
         );
         // The tail steers.
