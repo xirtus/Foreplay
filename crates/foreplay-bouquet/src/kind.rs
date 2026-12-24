@@ -127,6 +127,8 @@ pub struct Habits {
     /// Grown to the water at its place, in steps of so many metres of depth. [`Ask::water_m`]
     /// says how much.
     pub fits_water: Option<f32>,
+    /// Lies on the water instead of on the ground, such as drifting weed or a boat.
+    pub floats: bool,
 }
 
 impl Default for Habits {
@@ -145,6 +147,7 @@ impl Default for Habits {
             variants: 4,
             rank: 0,
             fits_water: None,
+            floats: false,
         }
     }
 }
@@ -157,7 +160,8 @@ pub struct Ask<'a> {
     pub seed: u64,
     /// Somebody is holding a slider: answer fast, detail can wait.
     pub draft: bool,
-    /// Depth of the water it grows in, for kinds with [`Habits::fits_water`].
+    /// Depth of the water it grows in, for kinds with [`Habits::fits_water`]: the shallow end of
+    /// the step, so nothing that reaches for the surface sticks out of it.
     pub water_m: Option<f32>,
     /// The drawn line on the ground, for [`OnLine::Along`] and for land; one place for a spot.
     pub line: &'a [Vec3],
@@ -380,6 +384,9 @@ pub trait Kind: Send + Sync {
     /// # Errors
     /// In words a person can act on.
     fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String>;
+    /// Slow work that is done once, so no slider has to wait for it. The tool calls it on a
+    /// thread of its own when somebody looks at the kind.
+    fn warm_up(&self) {}
 }
 
 /// The kinds a program offers.
