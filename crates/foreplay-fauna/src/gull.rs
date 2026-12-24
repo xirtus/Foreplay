@@ -3,13 +3,15 @@
 //! domain (iNaturalist 763750866, 621906199 and 776706874, CC0), the sizes are
 //! AVONET's. Nothing of the pictures is in here but the measures.
 
+use crate::beak::{Bill, Lid, clouds, seam, sheets, slit};
 use crate::coat::smooth;
 use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT};
 use crate::seabird::{
-    Bill, COVERT, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, Tail,
+    COVERT, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, Tail,
 };
 use crate::shape::spots;
-use crate::wing::{Arm, Manner};
+use crate::webfoot::{Foot, Toe};
+use crate::wing::{Arm, Manner, level};
 use bevy_math::{Vec3, vec2, vec3};
 
 const WHITE: Vec3 = Vec3::new(0.80, 0.80, 0.79);
@@ -84,36 +86,80 @@ fn paint(s: Spot) -> Vec3 {
     }
 }
 
-/// Yellow, with the red spot at which its chicks peck.
-fn horn(p: Vec3, h: f32, upper: bool) -> Vec3 {
-    let streak = spots(vec2(p.z * 0.16, p.y * 1.3)) + 0.5 * spots(vec2(p.z * 0.6, p.y * 3.0));
-    let yellow = vec3(0.76, 0.43, 0.045) * (1.0 + 0.10 * streak);
-    let pale = vec3(0.74, 0.60, 0.30);
-    let mut c = yellow.lerp(pale, 0.75 * smooth(43.0, 53.0, p.z));
-    // Orange along the gape.
+/// Orange yellow, with the red spot at which its chicks peck.
+fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
+    let wear = sheets(q);
+    let yellow = vec3(0.76, 0.285, 0.018) * (1.0 + 0.10 * wear);
+    let lemon = vec3(0.72, 0.400, 0.055) * (1.0 + 0.06 * wear);
+    let ivory = vec3(0.60, 0.53, 0.36);
+    // Fresh horn at the root is deep in colour, old horn at the tip is clear.
+    let mut c = yellow
+        .lerp(lemon, smooth(28.0, 44.0, q.z + 2.0 * wear))
+        .lerp(ivory, 0.85 * smooth(43.0, 53.0, q.z - 0.5 * q.y));
+    // Worn flakes are paler.
+    let flake = smooth(0.35, 0.60, clouds(vec2(q.z * 0.40, q.y * 1.1 + 3.0)));
     c = c.lerp(
-        vec3(0.70, 0.21, 0.035),
-        0.75 * smooth(0.16, 0.0, h) * smooth(16.0, 2.0, p.z),
+        vec3(0.72, 0.52, 0.24),
+        0.28 * flake * smooth(4.0, 14.0, q.z),
     );
-    if !upper {
-        let d = vec2((p.z - 35.0) / 7.5, (p.y + 8.0) / 4.6).length() + 0.12 * streak;
-        c = c.lerp(vec3(0.62, 0.030, 0.016), smooth(1.15, 0.75, d));
+    if upper {
+        c = c.lerp(lemon, 0.25 * smooth(0.5, 0.9, h));
+        let hole = slit(q, HOLE[0], HOLE[1], [1.25, 0.55]);
+        // The skin behind the nostril is soft and pink.
+        let soft = seam(q.y - level(GROOVE, q.z), 1.6) * smooth(20.0, 12.0, q.z);
+        c = c.lerp(vec3(0.55, 0.25, 0.12), 0.55 * soft) * (1.0 - 0.96 * hole);
+    } else {
+        let d = vec2((q.z - 38.5) / 7.0, (q.y + 6.8) / 4.6).length()
+            + 0.22 * clouds(vec2(q.z, q.y) * 0.4);
+        c = c.lerp(vec3(0.60, 0.040, 0.014), smooth(1.15, 0.72, d));
     }
-    c
+    // Dirt along the edge of the mouth.
+    let dirt = smooth(0.10, 0.55, clouds(vec2(q.z * 0.35 + 9.0, q.y * 1.1)));
+    c *= 1.0 - 0.45 * smooth(0.10, 0.0, h) - 0.22 * dirt * smooth(0.5, 0.0, h);
+    c.lerp(vec3(0.50, 0.15, 0.10), 0.7 * smooth(-3.0, -11.0, q.z))
+}
+
+/// The nostril is a slit that goes right through, in a groove that runs on to
+/// the feathers.
+const HOLE: [[f32; 2]; 2] = [[27.4, 4.3], [18.8, 5.2]];
+const GROOVE: &[[f32; 2]] = &[
+    [0.0, 7.0],
+    [12.0, 5.8],
+    [20.0, 5.1],
+    [28.0, 4.2],
+    [38.0, 2.6],
+];
+
+fn cut(q: Vec3, h: f32, upper: bool) -> f32 {
+    let edge = 0.55 * smooth(0.13, 0.0, h) * smooth(54.0, 40.0, q.z) + 0.05 * sheets(q);
+    if upper {
+        let groove = seam(q.y - level(GROOVE, q.z), 1.7) * smooth(38.0, 27.0, q.z);
+        edge + 0.50 * groove + 2.8 * slit(q, HOLE[0], HOLE[1], [0.95, 0.35])
+    } else {
+        // The two arms of the jaw meet at the bulge of its chin.
+        edge + 0.25 * seam(q.y + 5.6, 1.2) * smooth(30.0, 18.0, q.z)
+    }
+}
+
+fn skin(q: Vec3) -> (Vec3, f32) {
+    let fold = spots(vec2(q.z * 0.8, q.y * 2.6));
+    (
+        vec3(0.36, 0.10, 0.075) * (1.0 + 0.15 * fold) * (1.0 - 0.5 * smooth(-8.0, -16.0, q.z)),
+        0.08 * fold,
+    )
 }
 
 pub static WESTERN: Kind = Kind {
     name: "western gull",
     stand: Shape {
         line: &[
-            [1.0, 3.0, 11.5, 11.0, 8.4],
-            [-3.0, -4.5, 21.5, 16.0, 14.0],
-            [-7.5, -16.1, 36.8, 22.9, 20.5],
-            [-12.8, -32.1, 56.2, 31.0, 27.0],
-            [-20.7, -47.5, 68.5, 35.0, 31.5],
-            [-36.2, -58.8, 63.2, 35.6, 32.0],
-            [-53.4, -64.3, 57.0, 36.0, 34.0],
-            [-77.4, -72.1, 55.6, 44.8, 37.0],
+            [9.2, -18.5, 31.3, 19.0, 21.6],
+            [9.8, -31.5, 45.0, 20.3, 26.8],
+            [4.8, -43.9, 56.3, 25.0, 30.7],
+            [-3.3, -53.6, 57.1, 29.0, 31.9],
+            [-16.3, -60.2, 55.1, 32.5, 32.3],
+            [-37.1, -64.1, 51.6, 37.5, 33.9],
+            [-67.3, -67.8, 50.1, 46.2, 35.4],
             [-104.7, -88.4, 55.6, 63.1, 43.0],
             [-134.8, -113.2, 65.0, 88.0, 50.0],
             [-164.7, -148.6, 76.0, 99.0, 57.0],
@@ -125,15 +171,17 @@ pub static WESTERN: Kind = Kind {
             [-305.9, -456.5, 5.0, 2.3, 34.0],
         ],
         marks: [182.0, 385.0, 430.0],
-        eye: vec2(18.0, -33.0),
-        bow: 0.32,
+        bow: 0.36,
     },
     fly: Shape {
         line: &[
-            [0.0, -4.0, 13.0, 12.0, 9.0],
-            [1.0, -16.0, 23.0, 20.0, 18.0],
-            [2.0, -36.0, 31.0, 28.0, 26.0],
-            [1.0, -60.0, 33.0, 32.0, 30.0],
+            [4.1, -20.6, 26.6, 20.2, 20.3],
+            [3.8, -29.1, 33.4, 23.0, 23.8],
+            [3.6, -37.6, 36.7, 25.2, 26.4],
+            [3.5, -46.1, 37.8, 27.5, 28.1],
+            [3.1, -54.6, 36.0, 28.4, 29.3],
+            [1.3, -63.1, 33.9, 28.3, 30.4],
+            [0.4, -71.5, 32.3, 29.5, 31.2],
             [-2.0, -85.0, 32.0, 35.0, 33.0],
             [-5.0, -115.0, 34.0, 42.0, 41.0],
             [-8.0, -150.0, 38.0, 52.0, 51.0],
@@ -147,43 +195,107 @@ pub static WESTERN: Kind = Kind {
             [-20.0, -545.0, 2.5, 2.5, 46.0],
         ],
         marks: [112.0, 330.0, 385.0],
-        eye: vec2(9.0, -31.0),
         bow: 0.06,
     },
     bill: Bill {
         ridge: &[
-            [-8.0, 11.6],
-            [2.0, 11.0],
-            [12.0, 10.3],
-            [22.0, 9.6],
-            [32.0, 8.4],
-            [41.0, 5.6],
-            [48.0, 1.2],
-            [52.5, -4.0],
-            [54.5, -10.0],
+            [-12.0, 21.7],
+            [-6.7, 18.1],
+            [-1.4, 13.0],
+            [3.9, 11.4],
+            [9.2, 11.1],
+            [14.5, 10.8],
+            [19.8, 10.5],
+            [25.1, 10.0],
+            [30.4, 9.5],
+            [35.7, 8.4],
+            [41.0, 6.4],
+            [44.8, 4.5],
+            [48.0, 1.7],
+            [51.0, -1.4],
+            [53.4, -4.9],
+            [54.5, -9.0],
         ],
         mouth: &[
-            [-14.0, -4.6],
-            [2.0, -1.2],
-            [12.0, -0.2],
-            [22.0, 0.0],
-            [32.0, -0.6],
-            [41.0, -2.4],
-            [47.0, -4.4],
-            [51.0, -6.8],
-            [54.2, -9.8],
+            [-12.0, 3.1],
+            [-6.7, 1.4],
+            [-1.4, 0.4],
+            [3.9, 0.3],
+            [9.2, 0.4],
+            [14.5, 0.6],
+            [19.8, 0.6],
+            [25.1, 0.5],
+            [30.4, 0.4],
+            [35.7, -0.1],
+            [41.0, -1.3],
+            [44.0, -2.2],
+            [46.9, -3.3],
+            [49.5, -5.0],
+            [52.0, -6.9],
+            [54.3, -9.0],
+        ],
+        lip: &[
+            [-12.0, 2.8],
+            [-6.9, 1.3],
+            [-1.9, 0.2],
+            [3.2, 0.1],
+            [8.2, 0.2],
+            [13.3, 0.4],
+            [18.4, 0.4],
+            [23.4, 0.4],
+            [28.5, 0.3],
+            [33.6, -0.0],
+            [38.6, -1.0],
+            [41.3, -1.9],
+            [44.0, -3.0],
+            [46.6, -4.2],
+            [49.0, -5.9],
+            [51.3, -7.6],
         ],
         under: &[
-            [-14.0, -9.8],
-            [2.0, -9.6],
-            [12.0, -9.6],
-            [22.0, -10.2],
-            [30.0, -11.4],
-            [36.0, -12.2],
-            [42.0, -10.8],
-            [46.5, -8.8],
-            [49.5, -7.4],
+            [-12.0, -18.6],
+            [-6.9, -14.7],
+            [-1.9, -11.2],
+            [3.2, -9.6],
+            [8.2, -8.0],
+            [13.3, -7.9],
+            [18.4, -8.3],
+            [23.4, -8.8],
+            [28.5, -9.8],
+            [33.6, -10.8],
+            [38.6, -10.7],
+            [41.2, -10.4],
+            [43.7, -10.0],
+            [46.2, -9.6],
+            [48.8, -9.1],
+            [51.3, -8.6],
         ],
+        gape: &[
+            [-22.1, 1.6],
+            [-15.4, 2.35],
+            [-10.1, 2.9],
+            [-5.8, 0.9],
+            [0.0, 0.2],
+        ],
+        bare: &[
+            [0.0, 12.6],
+            [2.9, 9.8],
+            [6.6, 7.5],
+            [0.0, 6.1],
+            [-3.8, 4.9],
+            [-10.1, 3.7],
+            [-15.4, 3.0],
+            [-20.5, 2.2],
+            [-20.5, 1.2],
+            [-15.4, 1.6],
+            [-9.1, 1.2],
+            [-3.8, -0.7],
+            [-1.4, -2.6],
+            [-2.9, -5.3],
+            [0.0, -7.4],
+            [9.3, -7.8],
+        ],
+        root: &[[-99.0, -99.0], [99.0, -99.0]],
         wide: &[
             [-14.0, 11.0],
             [2.0, 8.6],
@@ -193,14 +305,26 @@ pub static WESTERN: Kind = Kind {
             [52.0, 1.8],
             [55.0, 0.3],
         ],
+        eye: vec2(14.7, -33.1),
+        jaw: 18.5,
         horn,
+        cut,
+        skin,
         clear: 0.25,
     },
     ball: 8.4,
-    open: 6.2,
-    iris: vec3(0.42, 0.30, 0.105),
-    pupil: 0.42,
-    ring: vec3(0.66, 0.24, 0.030),
+    open: 5.3,
+    iris: vec3(0.150, 0.098, 0.044),
+    pupil: 0.45,
+    fleck: (vec3(0.052, 0.036, 0.022), 0.65),
+    lid: Lid {
+        ring: vec3(0.52, 0.115, 0.012),
+        bead: vec3(0.80, 0.27, 0.030),
+        beads: 40.0,
+        bold: 0.55,
+        fat: 0.24,
+        corners: [0.10, 0.13],
+    },
     plumes: &[
         [0.0, 5.0],
         [0.3, 9.0],
@@ -212,7 +336,6 @@ pub static WESTERN: Kind = Kind {
     ],
     slim: 0.27,
     bare: |_, _| -1.0,
-    naked: |_| WHITE,
     crest: [0.0, 0.01, 0.0],
     shut: Shut {
         bend: 178.0,
@@ -254,9 +377,47 @@ pub static WESTERN: Kind = Kind {
         foot: vec3(26.0, -390.0, -178.0),
         thick: 4.4,
         toe: 62.0,
-        four: false,
-        colour: vec3(0.60, 0.27, 0.225),
-        web: vec3(0.58, 0.24, 0.20),
+        make: &Foot {
+            toes: &[
+                Toe {
+                    turn: -0.50,
+                    long: 0.78,
+                    fat: 0.92,
+                    bones: &[0.55, 0.45],
+                    web: 1.0,
+                },
+                Toe {
+                    turn: -0.04,
+                    long: 1.0,
+                    fat: 1.0,
+                    bones: &[0.42, 0.33, 0.25],
+                    web: 0.96,
+                },
+                Toe {
+                    turn: 0.42,
+                    long: 0.95,
+                    fat: 0.96,
+                    bones: &[0.34, 0.25, 0.21, 0.20],
+                    web: 1.0,
+                },
+            ],
+            middle: 1,
+            free: 0.17,
+            cut: 0.10,
+            plates: true,
+            deep: 1.12,
+            claw: 2.3,
+            comb: false,
+            plate: vec3(0.63, 0.375, 0.290),
+            grain: vec3(0.60, 0.285, 0.255),
+            line: vec3(0.45, 0.150, 0.130),
+            worn: vec3(0.70, 0.480, 0.370),
+            web: vec3(0.62, 0.310, 0.310),
+            vein: vec3(0.40, 0.080, 0.105),
+            sole: vec3(0.50, 0.200, 0.150),
+            joint: vec3(0.56, 0.215, 0.185),
+            horn: [vec3(0.050, 0.030, 0.026), vec3(0.010, 0.009, 0.009)],
+        },
         tucked: 320.0,
     },
     paint,

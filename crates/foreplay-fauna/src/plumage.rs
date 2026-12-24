@@ -38,6 +38,8 @@ pub struct Loft {
     pub square: f32,
     /// Bulges and hollows: where, which way and how far, and how wide.
     pub swell: Vec<(Vec3, Vec3, f32)>,
+    /// How far ahead of 0 it begins.
+    pub start: f32,
 }
 
 impl Loft {
@@ -93,24 +95,53 @@ impl Loft {
             back,
             square: 1.0,
             swell: Vec::new(),
+            start: 0.0,
         }
+    }
+
+    /// Draws it in where its spine bends so hard that slices would cross on
+    /// the inner side.
+    #[must_use]
+    pub fn unfolded(mut self) -> Self {
+        let n = self.slices.len();
+        let most: Vec<[f32; 2]> = (0..n)
+            .map(|i| {
+                let (a, b) = (i.saturating_sub(2), (i + 2).min(n - 1));
+                let turn = (self.along[b] - self.along[a]) / (b - a).max(1) as f32;
+                let k = turn.dot(self.back[i]);
+                [k, -k].map(|k| if k > 1e-4 { 0.86 / k } else { f32::MAX })
+            })
+            .collect();
+        let tight = |i: usize, side: usize, had: f32| {
+            // What is next to a hard bend goes in with it, a little less.
+            let (a, b) = (i.saturating_sub(12), (i + 12).min(n - 1));
+            (a..=b)
+                .map(|k| most[k][side] + 0.02 * (k as f32 - i as f32).powi(2))
+                .fold(had, f32::min)
+        };
+        for i in 0..n {
+            self.slices[i].up = tight(i, 0, self.slices[i].up);
+            self.slices[i].down = tight(i, 1, self.slices[i].down);
+        }
+        self
     }
 
     /// The slice at `a` along the spine.
     #[must_use]
     pub fn slice(&self, a: f32) -> Slice {
-        self.slices[(a.max(0.0) as usize).min(self.slices.len() - 1)]
+        self.slices[((a + self.start).max(0.0) as usize).min(self.slices.len() - 1)]
     }
 
     #[must_use]
     pub fn long(&self) -> f32 {
-        self.slices.len() as f32 - 1.0
+        self.slices.len() as f32 - 1.0 - self.start
     }
 
     /// The skin at `a` along and `r` round.
     #[must_use]
     pub fn at(&self, a: f32, r: f32) -> Vec3 {
-        let q = a.clamp(0.0, self.long() - 0.001);
+        let a = a + self.start;
+        let q = a.clamp(0.0, self.slices.len() as f32 - 1.001);
         let (i, f) = (q as usize, q.fract());
         let one = |i: usize| {
             let (s, t, b) = (self.slices[i], self.along[i], self.back[i]);
@@ -138,7 +169,7 @@ impl Loft {
         let da = self.at(a + 1.5, r) - self.at(a - 1.5, r);
         let dr = self.at(a, r + 0.03) - self.at(a, r - 0.03);
         let n = da.cross(dr).normalize_or(Vec3::Y);
-        let i = a.clamp(0.0, self.long()) as usize;
+        let i = (a + self.start).clamp(0.0, self.slices.len() as f32 - 1.0) as usize;
         if n.dot(self.at(a, r) - self.slices[i].at) < 0.0 {
             -n
         } else {

@@ -26,6 +26,7 @@
 #![allow(clippy::too_many_arguments)]
 
 pub mod batray;
+pub mod beak;
 mod bear;
 mod bird;
 mod bird_inside;
@@ -85,6 +86,7 @@ pub mod swim;
 pub mod tern;
 pub mod toucan;
 pub mod turtle;
+pub mod webfoot;
 pub mod whale;
 mod wild_coat;
 pub mod wing;
