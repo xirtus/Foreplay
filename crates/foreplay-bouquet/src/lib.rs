@@ -17,11 +17,13 @@
 //!
 //! Units are metres and degrees, y is up, and colours are linear.
 
+mod fill;
 mod ground;
 mod kind;
 mod plan;
 mod setting;
 
+pub use fill::{Place, Why, Window, apply_edits, fill, why};
 pub use ground::{Flat, Ground, Matter};
 pub use kind::{
     Ask, Card, Draw, Family, FootGrid, Grown, Habits, Kind, LandChange, Lod, OnLine, Part, Seat,

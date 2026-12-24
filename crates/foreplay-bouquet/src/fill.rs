@@ -1,0 +1,1378 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Finds the places of a patch.
+//!
+//! Every pick has its own endless pattern over the whole world, fixed by the seed. A drawing
+//! never makes places, it only uncovers them. That is why ground can be stretched, a patch
+//! thickened or a stroke added while everything already standing stays where it is, and why a
+//! small window can be filled by itself and still agree with its surroundings.
+//!
+//! Within a pick, the first comers are the largest, and a later one gives way. Between picks, the
+//! one with the higher rank wins, and then the one earlier in the mix.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use bevy_math::{Mat3, Quat, Vec2, Vec3};
+
+use crate::plan::{smooth_line, to_segment};
+use crate::{
+    Edit, Follow, FollowWhat, Ground, Habits, Matter, OnLine, Patch, Shape, SlotKey, Turn,
+};
+
+/// A box seen from above. A place on its lower side is in, on its upper side out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Window {
+    pub min: Vec2,
+    pub max: Vec2,
+}
+
+impl Window {
+    #[must_use]
+    pub fn holds(&self, p: Vec2) -> bool {
+        p.cmpge(self.min).all() && p.cmplt(self.max).all()
+    }
+}
+
+/// One thing that stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    /// The same whatever happens to the rest of the patch.
+    pub key: SlotKey,
+    /// Which pick of the mix, counted from 0.
+    pub pick: usize,
+    /// Which of the [`Habits::variants`].
+    pub variant: u32,
+    /// Its foot on the ground.
+    pub at: Vec3,
+    pub turn: Quat,
+    pub size: f32,
+    /// How late it came: 0 the first, 1 the last.
+    pub late: f32,
+    /// Metres of water over its foot, negative above the water.
+    pub depth: f32,
+}
+
+/// Why a thing stands at a place or not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// There is room for it.
+    Fits,
+    /// Not on the drawn ground, or a rule leaves it bare here.
+    Outside,
+    OffTheMap,
+    /// Not the ground it grows on.
+    WrongGround,
+    TooSteep,
+    TooLevel,
+    /// Too little water, or none.
+    TooShallow,
+    TooDeep,
+    /// A road or something that was there before is in the way.
+    Blocked,
+    /// A thing of this patch stands there: which pick.
+    Taken(usize),
+}
+
+impl Why {
+    /// In words for a person.
+    #[must_use]
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::Fits => "There is room here",
+            Self::Outside => "Nothing is painted here",
+            Self::OffTheMap => "The map ends here",
+            Self::WrongGround => "It does not grow on this ground",
+            Self::TooSteep => "Too steep here",
+            Self::TooLevel => "Too level here",
+            Self::TooShallow => "Not enough water here",
+            Self::TooDeep => "The water is too deep here",
+            Self::Blocked => "Something is in the way",
+            Self::Taken(_) => "Something else has this place",
+        }
+    }
+}
+
+/// Find the places of a patch, before the changes by hand: see [`apply_edits`].
+///
+/// `habits` are those of the mix, in its order. `clear` gives the metres to the nearest thing that
+/// is in the way, such as what an earlier patch put down, below zero inside it. With a `window`,
+/// only the places in it, and just the same ones. Picks that follow a line themselves
+/// ([`OnLine::Along`]) get no places on a line.
+#[must_use]
+pub fn fill(
+    patch: &Patch,
+    habits: &[Habits],
+    ground: &dyn Ground,
+    clear: &dyn Fn(Vec2) -> f32,
+    window: Option<Window>,
+) -> Vec<Place> {
+    let work = Work::new(patch, habits, ground, clear);
+    let inside = |p: Vec2| window.is_none_or(|w| w.holds(p));
+    if let Shape::Spots(spots) = &patch.shape {
+        return (0..spots.len())
+            .filter(|i| inside(spots[*i].at))
+            .filter_map(|i| work.spot(i))
+            .collect();
+    }
+    let mut out: Vec<Place> = work
+        .rows
+        .iter()
+        .filter(|p| inside(p.spot))
+        .filter_map(|p| p.place)
+        .collect();
+    let Some((mut lo, mut hi)) = work.drawn.bounds else {
+        return out;
+    };
+    if let Some(w) = window {
+        (lo, hi) = (lo.max(w.min), hi.min(w.max));
+    }
+    if !lo.cmple(hi).all() {
+        return out;
+    }
+    for &s in &work.order {
+        let (a, b) = (work.cell_of(s, lo), work.cell_of(s, hi));
+        for z in a[1]..=b[1] {
+            for x in a[0]..=b[0] {
+                let stand = work.standing(s, [x, z]);
+                let seen = stand.iter().filter(|p| inside(p.spot));
+                out.extend(seen.filter_map(|p| p.place));
+            }
+        }
+    }
+    out
+}
+
+/// Whether a thing of this pick, of middle size, could stand here, and what is in its way if not.
+#[must_use]
+pub fn why(
+    patch: &Patch,
+    habits: &[Habits],
+    ground: &dyn Ground,
+    clear: &dyn Fn(Vec2) -> f32,
+    pick: usize,
+    at: Vec2,
+) -> Why {
+    let work = Work::new(patch, habits, ground, clear);
+    let Some(sort) = work.sorts.get(pick) else {
+        return Why::Outside;
+    };
+    let foot = sort.foot * 0.5 * (sort.size[0] + sort.size[1]) * work.scale(at);
+    if let Err(why) = work.stands(pick, at, foot) {
+        return why;
+    }
+    if work.uncovered(pick, at) <= 0.0 {
+        return Why::Outside;
+    }
+    match work.in_the_way(work.order.len(), at, foot) {
+        Some(other) => Why::Taken(other),
+        None => Why::Fits,
+    }
+}
+
+/// Lay the changes by hand over the places that [`fill`] found with the same arguments.
+///
+/// What was taken away is gone and leaves its hole. What was moved stays where it was put, also
+/// when the patch no longer reaches it. [`Edit::seed`] and [`Edit::pick`] change what grows and
+/// not where, so they are left to whoever grows it.
+pub fn apply_edits(
+    patch: &Patch,
+    habits: &[Habits],
+    ground: &dyn Ground,
+    window: Option<Window>,
+    places: &mut Vec<Place>,
+) {
+    if patch.edits.is_empty() {
+        return;
+    }
+    let gone = |k: &SlotKey| patch.edits.get(k).is_some_and(|e| e.gone);
+    places.retain(|p| !gone(&p.key));
+    let have: HashMap<SlotKey, usize> =
+        places.iter().enumerate().map(|(i, p)| (p.key, i)).collect();
+    let work = Work::new(patch, habits, ground, &|_| f32::INFINITY);
+    for (key, e) in patch.edits.iter().filter(|(_, e)| !e.gone) {
+        match have.get(key) {
+            Some(&i) => work.touch(&mut places[i], e),
+            None if e.at.is_some() => {
+                let Some((s, seat)) = work.seat(*key) else {
+                    continue;
+                };
+                if window.is_none_or(|w| w.holds(seat.at)) {
+                    let mut p = work.place(s, &seat, 1.0, 1.0, None);
+                    work.touch(&mut p, e);
+                    places.push(p);
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+type CellId = [i32; 2];
+
+/// Tries on ground that is as full as it gets, as the sum of their feet over the ground.
+const FULL: f32 = 6.0;
+/// Half the least distance, as a share of the usual one: so there is room for more.
+const FOOT: f32 = 0.4;
+const MOST_TRIES: f32 = 1000.0;
+
+/// A pick, with what its habits and the rules of the patch make of it.
+struct Sort<'a> {
+    habits: &'a Habits,
+    tag: u64,
+    share: f32,
+    cell: f32,
+    /// Half the room it needs at size 1, metres.
+    foot: f32,
+    size: [f32; 2],
+    clump: f32,
+    /// Scattered over the ground, and not set in a row or along the line.
+    strewn: bool,
+}
+
+/// One place of the endless pattern.
+#[derive(Clone, Copy)]
+struct Seat {
+    key: SlotKey,
+    at: Vec2,
+    late: f32,
+    size: f32,
+    /// Half the room it takes, metres.
+    foot: f32,
+}
+
+/// A seat that is taken. It may be too young to be seen.
+#[derive(Clone, Copy)]
+struct Stand {
+    pick: usize,
+    spot: Vec2,
+    foot: f32,
+    place: Option<Place>,
+}
+
+struct Cell {
+    seats: Vec<Seat>,
+    /// Whether each seat holds its own against the others of its pick.
+    holds: RefCell<Vec<Option<bool>>>,
+}
+
+/// A map from a pick and a cell to what was worked out there.
+type Kept<T> = RefCell<HashMap<(usize, CellId), Rc<T>>>;
+
+/// The drawing, made ready to be asked often. Agrees with [`Shape::edge`].
+struct Drawn {
+    outline: Vec<Vec2>,
+    strokes: Vec<Pull>,
+    /// The line of a line.
+    curve: Vec<Vec2>,
+    bounds: Option<(Vec2, Vec2)>,
+}
+
+struct Pull {
+    points: Vec<Vec2>,
+    lo: Vec2,
+    hi: Vec2,
+    radius: f32,
+    amount: f32,
+    erase: bool,
+}
+
+impl Pull {
+    fn new(points: Vec<Vec2>, radius: f32, amount: f32, erase: bool) -> Self {
+        let lo = points.iter().copied().fold(Vec2::INFINITY, Vec2::min);
+        let hi = points.iter().copied().fold(Vec2::NEG_INFINITY, Vec2::max);
+        Self {
+            points,
+            lo,
+            hi,
+            radius,
+            amount,
+            erase,
+        }
+    }
+
+    fn edge(&self, p: Vec2) -> f32 {
+        to_curve(p, &self.points).0 - self.radius
+    }
+
+    /// Never more than [`Self::edge`], and quickly found.
+    fn at_least(&self, p: Vec2) -> f32 {
+        p.distance(p.clamp(self.lo, self.hi)) - self.radius
+    }
+}
+
+/// Metres to a line, and its nearest place.
+fn to_curve(p: Vec2, l: &[Vec2]) -> (f32, Vec2) {
+    let mut best = (f32::INFINITY, p);
+    if let [a] = l {
+        return (p.distance(*a), *a);
+    }
+    for w in l.windows(2) {
+        let ab = w[1] - w[0];
+        let t = ((p - w[0]).dot(ab) / ab.length_squared().max(1.0e-12)).clamp(0.0, 1.0);
+        let q = w[0] + ab * t;
+        let d = p.distance(q);
+        if d < best.0 {
+            best = (d, q);
+        }
+    }
+    best
+}
+
+impl Drawn {
+    fn new(patch: &Patch) -> Self {
+        let (mut outline, mut strokes, mut curve) = (Vec::new(), Vec::new(), Vec::new());
+        let pulls = |s: &[crate::Stroke]| -> Vec<Pull> {
+            let some = s.iter().filter(|s| !s.points.is_empty());
+            some.map(|s| Pull::new(s.points.clone(), s.radius, s.amount, s.erase))
+                .collect()
+        };
+        match &patch.shape {
+            Shape::Painted(s) => strokes = pulls(s),
+            Shape::Outline { points, strokes: s } => {
+                outline.clone_from(points);
+                strokes = pulls(s);
+            }
+            Shape::Line { points, width } => {
+                curve = smooth_line(points, 0.5);
+                if !curve.is_empty() {
+                    strokes.push(Pull::new(curve.clone(), 0.5 * width, 1.0, false));
+                }
+            }
+            Shape::Spots(_) => {}
+        }
+        let more = patch.rules.wider + patch.rules.soft_edge.max(0.0);
+        let bounds = match &patch.shape {
+            Shape::Spots(_) => None,
+            s => s.bounds().map(|[a, b]| (a - more, b + more)),
+        };
+        Self {
+            outline,
+            strokes,
+            curve,
+            bounds,
+        }
+    }
+
+    /// Metres from the edge, negative inside, and how thickly it was painted there.
+    fn edge(&self, p: Vec2) -> (f32, f32) {
+        let mut d = f32::INFINITY;
+        let n = self.outline.len();
+        if n > 2 {
+            let mut inside = false;
+            for i in 0..n {
+                let (a, b) = (self.outline[i], self.outline[(i + 1) % n]);
+                d = d.min(to_segment(p, a, b));
+                if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x
+                {
+                    inside = !inside;
+                }
+            }
+            if inside {
+                d = -d;
+            }
+        }
+        let mut amount = 1.0;
+        for s in &self.strokes {
+            let least = s.at_least(p);
+            if s.erase {
+                if -least > d {
+                    d = d.max(-s.edge(p));
+                }
+            } else if least < d.max(0.0) {
+                let e = s.edge(p);
+                // the last one over a place says how thick
+                if e <= 0.0 || e < d {
+                    amount = s.amount;
+                }
+                d = d.min(e);
+            }
+        }
+        (d, amount)
+    }
+}
+
+struct Work<'a> {
+    patch: &'a Patch,
+    ground: &'a dyn Ground,
+    clear: &'a dyn Fn(Vec2) -> f32,
+    drawn: Drawn,
+    sorts: Vec<Sort<'a>>,
+    /// The strewn picks, the most important first.
+    order: Vec<usize>,
+    rows: Vec<Stand>,
+    cells: Kept<Cell>,
+    stand: Kept<Vec<Stand>>,
+}
+
+impl<'a> Work<'a> {
+    fn new(
+        patch: &'a Patch,
+        habits: &'a [Habits],
+        ground: &'a dyn Ground,
+        clear: &'a dyn Fn(Vec2) -> f32,
+    ) -> Self {
+        let r = &patch.rules;
+        let whole: f32 = patch.mix.iter().map(|p| p.share.max(0.0)).sum();
+        let line = matches!(patch.shape, Shape::Line { .. });
+        let sorts: Vec<Sort> = patch
+            .mix
+            .iter()
+            .zip(habits)
+            .enumerate()
+            .map(|(i, (pick, h))| {
+                // its name counts and not its place in the mix, so others can come and go
+                let twin = patch.mix[..i]
+                    .iter()
+                    .filter(|p| p.kind == pick.kind)
+                    .count();
+                let tag = pick
+                    .kind
+                    .bytes()
+                    .fold(twin as u64 + 1, |h, b| mix(h, u64::from(b)));
+                let middle = 0.5 * (h.size[0] + h.size[1]);
+                let half = 0.5 * (h.size[1] - h.size[0]) * r.vary.max(0.0);
+                let least = (middle - half).max(0.15 * middle);
+                let size = [least, (middle + half).max(least)].map(|s| s * r.size.max(0.01));
+                let spacing = h.spacing.max(0.02);
+                Sort {
+                    habits: h,
+                    tag: tag & 0x3F_FFFF,
+                    share: pick.share.max(0.0) / whole.max(1.0e-6),
+                    cell: pick.cell.unwrap_or(spacing).max(0.02),
+                    foot: FOOT * spacing,
+                    size,
+                    clump: r.clump.unwrap_or(h.clump).clamp(0.0, 1.0),
+                    strewn: !line || h.on_line == OnLine::Strew,
+                }
+            })
+            .collect();
+        let mut order: Vec<usize> = (0..sorts.len())
+            .filter(|&s| sorts[s].strewn && sorts[s].share > 0.0)
+            .collect();
+        order.sort_by_key(|&s| std::cmp::Reverse(sorts[s].habits.rank));
+        let mut work = Self {
+            patch,
+            ground,
+            clear,
+            drawn: Drawn::new(patch),
+            sorts,
+            order,
+            rows: Vec::new(),
+            cells: RefCell::default(),
+            stand: RefCell::default(),
+        };
+        work.rows = work.set_rows();
+        work
+    }
+
+    fn cell_of(&self, s: usize, p: Vec2) -> CellId {
+        let q = (p / self.sorts[s].cell).floor();
+        [q.x as i32, q.y as i32]
+    }
+
+    /// What a rule reads at a place.
+    fn follow(&self, all: &[Follow], p: Vec2) -> f32 {
+        all.iter()
+            .map(|f| {
+                f.at(match f.what {
+                    FollowWhat::Height => self.ground.height(p.x, p.y),
+                    FollowWhat::Slope => steep(self.ground.normal(p.x, p.y)),
+                    FollowWhat::Depth => self.ground.depth(p.x, p.y),
+                    FollowWhat::Edge => self.patch.rules.wider - self.drawn.edge(p).0,
+                    FollowWhat::Way => self.ground.to_way(p.x, p.y),
+                    FollowWhat::Patchy(m) => {
+                        let n = noise(self.patch.seed ^ 0x9A7C, p / m.max(0.05));
+                        (0.5 + 0.85 * n).clamp(0.0, 1.0)
+                    }
+                })
+                .max(0.0)
+            })
+            .product()
+    }
+
+    /// Size that the rules give to everything here.
+    fn scale(&self, p: Vec2) -> f32 {
+        self.follow(&self.patch.rules.size_follows, p)
+    }
+
+    /// How much of the drawing reaches this place: 1 well inside, 0 outside.
+    fn cover(&self, p: Vec2) -> f32 {
+        let (edge, amount) = self.drawn.edge(p);
+        let d = edge - self.patch.rules.wider;
+        let soft = self.patch.rules.soft_edge;
+        let inside = if soft > 1.0e-3 {
+            // no edge in nature is a drawn line
+            let wander = if d.abs() < 2.0 * soft {
+                0.7 * soft * noise(self.patch.seed ^ 0xED6E, p / (1.7 * soft))
+            } else {
+                0.0
+            };
+            (0.3 - (d + wander) / soft).clamp(0.0, 1.0)
+        } else {
+            f32::from(d <= 0.0)
+        };
+        inside * amount.max(0.0)
+    }
+
+    /// Share of a pick's pattern that is uncovered here.
+    fn uncovered(&self, s: usize, p: Vec2) -> f32 {
+        let (sort, r) = (&self.sorts[s], &self.patch.rules);
+        let mut want = sort.share * r.thick.max(0.0) * self.cover(p);
+        if want <= 0.0 {
+            return 0.0;
+        }
+        if sort.clump > 0.0 {
+            let m = 5.0 * sort.habits.spacing.max(0.02);
+            let seed = self.patch.seed ^ sort.tag;
+            let n = 0.75 * noise(seed ^ 0x6709, p / m) + 0.35 * noise(seed ^ 0x671B, p * 2.3 / m);
+            let t = ((n + 0.12) / 0.4).clamp(0.0, 1.0);
+            let group = t * t * (3.0 - 2.0 * t);
+            // as many as without groups, but closer together
+            want *= 1.0 + sort.clump * (1.7 * group - 1.0);
+        }
+        want *= self.follow(&r.thick_follows, p);
+        // tries needed to get so many of them to stand
+        let full = 1.0 - (-1.2 * want).exp();
+        (0.66 * want * (1.0 + 2.0 * full.powi(4)) / FULL).min(1.0)
+    }
+
+    fn tries(&self, s: usize) -> f32 {
+        let sort = &self.sorts[s];
+        let mean = 0.65 * sort.size[0] + 0.35 * sort.size[1];
+        let foot = std::f32::consts::PI * (sort.foot * mean).powi(2);
+        (FULL * sort.cell * sort.cell / foot).clamp(1.0, MOST_TRIES)
+    }
+
+    fn make_seat(&self, s: usize, id: CellId, i: u32) -> Seat {
+        let sort = &self.sorts[s];
+        let [x, z] = id.map(|c| u64::from(c as u16));
+        let key = sort.tag << 42 | x << 26 | z << 10 | u64::from(i);
+        let mut r = Rng(mix(self.patch.seed, key));
+        let at = Vec2::new(id[0] as f32 + r.f(), id[1] as f32 + r.f()) * sort.cell;
+        let late = ((i as f32 + r.f()) / self.tries(s)).min(1.0);
+        // old ones are large and few
+        let age = (1.0 - late).powi(2) * (0.5 + 0.5 * r.f());
+        let size = sort.size[0] + (sort.size[1] - sort.size[0]) * age;
+        let size = size * self.scale(at);
+        Seat {
+            key,
+            at,
+            late,
+            size,
+            foot: sort.foot * size,
+        }
+    }
+
+    /// The seat with this key.
+    fn seat(&self, key: SlotKey) -> Option<(usize, Seat)> {
+        let s = self.sorts.iter().position(|s| s.tag == key >> 42)?;
+        let id = [key >> 26, key >> 10].map(|c| i32::from(c as u16 as i16));
+        let seat = self.make_seat(s, id, (key & 0x3FF) as u32);
+        Some((s, seat))
+    }
+
+    fn cell(&self, s: usize, id: CellId) -> Rc<Cell> {
+        if let Some(c) = self.cells.borrow().get(&(s, id)) {
+            return Rc::clone(c);
+        }
+        let tries = self.tries(s).ceil() as u32;
+        let seats: Vec<Seat> = (0..tries).map(|i| self.make_seat(s, id, i)).collect();
+        let holds = RefCell::new(vec![None; seats.len()]);
+        let c = Rc::new(Cell { seats, holds });
+        self.cells.borrow_mut().insert((s, id), Rc::clone(&c));
+        c
+    }
+
+    /// Largest room a thing of this pick may take.
+    fn widest(&self, s: usize) -> f32 {
+        let most = |f: &Follow| f.factor[0].max(f.factor[1]).max(0.0);
+        let follows = &self.patch.rules.size_follows;
+        self.sorts[s].foot * self.sorts[s].size[1] * follows.iter().map(most).product::<f32>()
+    }
+
+    /// Whether a seat holds its own: no earlier one of its pick that holds is too close. This
+    /// looks at the pattern alone and not at the drawing, so the drawing can change freely.
+    fn holds(&self, s: usize, id: CellId, i: usize) -> bool {
+        let cell = self.cell(s, id);
+        if let Some(known) = cell.holds.borrow()[i] {
+            return known;
+        }
+        let me = cell.seats[i];
+        let reach = Vec2::splat(me.foot + self.widest(s));
+        let (a, b) = (
+            self.cell_of(s, me.at - reach),
+            self.cell_of(s, me.at + reach),
+        );
+        let mut free = true;
+        'all: for z in a[1]..=b[1] {
+            for x in a[0]..=b[0] {
+                let other = self.cell(s, [x, z]);
+                for (j, o) in other.seats.iter().enumerate() {
+                    if (o.late, o.key) < (me.late, me.key)
+                        && o.at.distance_squared(me.at) < (o.foot + me.foot).powi(2)
+                        && self.holds(s, [x, z], j)
+                    {
+                        free = false;
+                        break 'all;
+                    }
+                }
+            }
+        }
+        cell.holds.borrow_mut()[i] = Some(free);
+        free
+    }
+
+    /// What of the rows and of the first `n` strewn picks stands within `foot` of a place.
+    fn in_the_way(&self, n: usize, at: Vec2, foot: f32) -> Option<usize> {
+        let near = |p: &Stand| p.spot.distance_squared(at) < (p.foot + foot).powi(2);
+        if let Some(p) = self.rows.iter().find(|p| near(p)) {
+            return Some(p.pick);
+        }
+        self.order[..n].iter().copied().find(|&o| {
+            let reach = Vec2::splat(foot + self.widest(o));
+            let (a, b) = (self.cell_of(o, at - reach), self.cell_of(o, at + reach));
+            (a[1]..=b[1]).any(|z| (a[0]..=b[0]).any(|x| self.standing(o, [x, z]).iter().any(near)))
+        })
+    }
+
+    /// Whether the ground is good for it.
+    fn stands(&self, s: usize, at: Vec2, foot: f32) -> Result<(), Why> {
+        let [lo, hi] = self.ground.bounds().map(Vec2::from);
+        if !(at.cmpge(lo).all() && at.cmple(hi).all()) {
+            return Err(Why::OffTheMap);
+        }
+        let h = self.sorts[s].habits;
+        if !self.patch.rules.anywhere {
+            let ways = h.on.contains(&Matter::Way);
+            let matter = self.ground.matter(at.x, at.y);
+            if !h.on.contains(&matter) && (matter == Matter::Way || !h.on.is_empty()) {
+                return Err(Why::WrongGround);
+            }
+            let depth = self.ground.depth(at.x, at.y);
+            if depth < h.depth[0] {
+                return Err(Why::TooShallow);
+            }
+            if depth > h.depth[1] {
+                return Err(Why::TooDeep);
+            }
+            let slope = steep(self.ground.normal(at.x, at.y));
+            if slope > h.slope[1] {
+                return Err(Why::TooSteep);
+            }
+            if slope < h.slope[0] {
+                return Err(Why::TooLevel);
+            }
+            if !ways && self.ground.to_way(at.x, at.y) < foot {
+                return Err(Why::Blocked);
+            }
+        }
+        if (self.clear)(at) < foot {
+            return Err(Why::Blocked);
+        }
+        Ok(())
+    }
+
+    /// Everything of a pick that stands in a cell.
+    fn standing(&self, s: usize, id: CellId) -> Rc<Vec<Stand>> {
+        if let Some(c) = self.stand.borrow().get(&(s, id)) {
+            return Rc::clone(c);
+        }
+        let cell = self.sorts[s].cell;
+        let middle = Vec2::new(id[0] as f32 + 0.5, id[1] as f32 + 0.5) * cell;
+        let r = &self.patch.rules;
+        let far = 0.71 * cell + 1.5 * r.soft_edge.max(0.0) + r.wider;
+        let mut out = Vec::new();
+        if self.drawn.edge(middle).0 < far {
+            let n = self.order.iter().position(|o| *o == s).unwrap_or(0);
+            for (i, seat) in self.cell(s, id).seats.iter().enumerate() {
+                if seat.late < self.uncovered(s, seat.at)
+                    && self.stands(s, seat.at, seat.foot).is_ok()
+                    && self.holds(s, id, i)
+                    && self.in_the_way(n, seat.at, seat.foot).is_none()
+                {
+                    out.push(Stand {
+                        pick: s,
+                        spot: seat.at,
+                        foot: seat.foot,
+                        place: self.grown(s, seat, None),
+                    });
+                }
+            }
+        }
+        let out = Rc::new(out);
+        self.stand.borrow_mut().insert((s, id), Rc::clone(&out));
+        out
+    }
+
+    /// A seat as far as it has grown, or nothing yet.
+    fn grown(&self, s: usize, seat: &Seat, front: Option<Vec2>) -> Option<Place> {
+        // the old ones come up first, and the young ones follow
+        let born = 0.6 * seat.late;
+        let t = (self.patch.rules.grown.clamp(0.0, 1.0) - born) / (1.0 - born);
+        (t > 0.0).then(|| {
+            let grown = 0.15 + 0.85 * t * (2.0 - t);
+            // what stands at the rim stays a little smaller
+            let rim = match front {
+                Some(_) => 1.0,
+                None => 0.7 + 0.3 * self.cover(seat.at).min(1.0),
+            };
+            self.place(s, seat, grown, rim, front)
+        })
+    }
+
+    fn place(&self, s: usize, seat: &Seat, grown: f32, rim: f32, front: Option<Vec2>) -> Place {
+        let h = self.sorts[s].habits;
+        let mut r = Rng(mix(mix(self.patch.seed, seat.key), 0x7A11));
+        let any = r.dir();
+        let front = front.unwrap_or_else(|| self.front(h.turn, seat.at, any));
+        let size = seat.size * grown * rim;
+        Place {
+            key: seat.key,
+            pick: s,
+            variant: (r.next() >> 33) as u32 % h.variants.max(1),
+            at: self.foot(s, seat.at, size),
+            turn: self.turned(s, seat.at, front),
+            size,
+            late: seat.late,
+            depth: self.ground.depth(seat.at.x, seat.at.y),
+        }
+    }
+
+    fn tilt(&self, s: usize) -> f32 {
+        let usual = self.sorts[s].habits.tilt;
+        self.patch.rules.tilt.unwrap_or(usual).clamp(0.0, 1.0)
+    }
+
+    /// Its place on the ground, down until its foot meets the ground all round.
+    fn foot(&self, s: usize, at: Vec2, size: f32) -> Vec3 {
+        let y = self.ground.height(at.x, at.y);
+        let foot = 0.6 * self.sorts[s].foot * size;
+        let low = [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
+            .map(|d| at + d * foot)
+            .iter()
+            .map(|p| self.ground.height(p.x, p.y))
+            .fold(y, f32::min);
+        Vec3::new(at.x, y + (low - y) * (1.0 - self.tilt(s)), at.y)
+    }
+
+    fn turned(&self, s: usize, at: Vec2, front: Vec2) -> Quat {
+        let normal = self.ground.normal(at.x, at.y);
+        let up = Vec3::Y.lerp(normal, self.tilt(s)).normalize_or(Vec3::Y);
+        let x = up.cross(Vec3::new(front.x, 0.0, front.y));
+        let x = x.normalize_or(up.any_orthonormal_vector());
+        Quat::from_mat3(&Mat3::from_cols(x, up, x.cross(up)))
+    }
+
+    /// Which way it looks.
+    fn front(&self, turn: Turn, p: Vec2, any: Vec2) -> Vec2 {
+        match turn {
+            Turn::Any => any,
+            Turn::Downhill => {
+                let n = self.ground.normal(p.x, p.y);
+                let down = Vec2::new(n.x, n.z);
+                // on level ground there is no downhill
+                down.normalize_or_zero() * (down.length() * 6.0).min(1.0) + 0.3 * any
+            }
+            Turn::ToWay if !self.drawn.curve.is_empty() => {
+                let way = to_curve(p, &self.drawn.curve).1 - p;
+                way.normalize_or(any)
+            }
+            Turn::ToWay => {
+                let far = |d: Vec2| self.ground.to_way(p.x + d.x, p.y + d.y);
+                let x = far(Vec2::NEG_X) - far(Vec2::X);
+                let z = far(Vec2::NEG_Y) - far(Vec2::Y);
+                let way = Vec2::new(x, z);
+                if way.is_finite() {
+                    way.normalize_or(any)
+                } else {
+                    any
+                }
+            }
+            Turn::ToWater => {
+                let ring = [2.0f32, 6.0, 18.0, 54.0, 160.0];
+                for m in ring {
+                    let mut way = Vec2::ZERO;
+                    for x in -2i8..=2 {
+                        for z in -2i8..=2 {
+                            let d = Vec2::new(f32::from(x), f32::from(z)) * 0.5;
+                            let q = p + d * m;
+                            if self.ground.depth(q.x, q.y) > 0.0 {
+                                way += d.normalize_or_zero();
+                            }
+                        }
+                    }
+                    if way.length() > 0.5 {
+                        return way.normalize();
+                    }
+                }
+                any
+            }
+        }
+    }
+
+    /// The pick for a place that takes any of the mix.
+    fn choose(&self, by: f32, of: impl Fn(&Sort) -> bool) -> Option<usize> {
+        let all = || self.sorts.iter().enumerate().filter(|(_, s)| of(s));
+        let mut left = by * all().map(|(_, s)| s.share).sum::<f32>();
+        let mut last = None;
+        for (i, s) in all().filter(|(_, s)| s.share > 0.0) {
+            last = Some(i);
+            left -= s.share;
+            if left < 0.0 {
+                break;
+            }
+        }
+        last
+    }
+
+    /// One thing a spot, whatever the ground is like.
+    fn spot(&self, i: usize) -> Option<Place> {
+        let Shape::Spots(spots) = &self.patch.shape else {
+            return None;
+        };
+        let spot = &spots[i];
+        let key = 0x5907 << 32 | i as u64;
+        let mut r = Rng(mix(self.patch.seed, key));
+        let s = self.choose(r.f(), |_| true)?;
+        let [a, b] = self.sorts[s].size;
+        let vary = (0.5 * (a + b)) * (1.0 + 0.25 * (b - a) / (a + b) * (2.0 * r.f() - 1.0));
+        let size = vary * spot.scale;
+        let seat = Seat {
+            key,
+            at: spot.at,
+            late: 0.0,
+            size,
+            foot: self.sorts[s].foot * size,
+        };
+        let front = spot.yaw.map(towards);
+        let any = self.front(self.sorts[s].habits.turn, spot.at, r.dir());
+        self.grown(s, &seat, Some(front.unwrap_or(any)))
+    }
+
+    /// Things one after another along the line, on both sides of a wide one.
+    fn set_rows(&self) -> Vec<Stand> {
+        let mut out: Vec<Stand> = Vec::new();
+        let Shape::Line { width, .. } = &self.patch.shape else {
+            return out;
+        };
+        let row = |s: &Sort| s.habits.on_line == OnLine::Row;
+        let l = &self.drawn.curve;
+        if l.len() < 2 || !self.sorts.iter().any(|s| row(s) && s.share > 0.0) {
+            return out;
+        }
+        let mut upto = vec![0.0f32];
+        for w in l.windows(2) {
+            upto.push(upto[upto.len() - 1] + w[0].distance(w[1]));
+        }
+        let long = upto[l.len() - 1];
+        let off = 0.5 * width + self.patch.rules.wider;
+        let least = self.sorts.iter().filter(|s| row(s)).map(|s| s.foot);
+        let both = off > least.fold(f32::INFINITY, f32::min);
+        let sides: &[f32] = if both { &[1.0, -1.0] } else { &[0.0] };
+        for (k, side) in sides.iter().enumerate() {
+            let mut gone = 0.0;
+            for i in 0..100_000u64 {
+                let key = 0x4035 << 32 | (k as u64) << 24 | i;
+                let mut r = Rng(mix(self.patch.seed, key));
+                let Some(s) = self.choose(r.f(), row) else {
+                    break;
+                };
+                let sort = &self.sorts[s];
+                let size = sort.size[0] + (sort.size[1] - sort.size[0]) * r.f();
+                let half = 0.5 * sort.habits.spacing.max(0.02) * size;
+                let half = half / self.patch.rules.thick.clamp(0.05, 1.25);
+                gone += half;
+                if gone > long {
+                    break;
+                }
+                let j = upto.partition_point(|u| *u < gone).clamp(1, l.len() - 1);
+                let way = l[j] - l[j - 1];
+                let t = (gone - upto[j - 1]) / (upto[j] - upto[j - 1]).max(1.0e-6);
+                let out_way = way.normalize_or(Vec2::X).perp() * *side;
+                let at = l[j - 1] + way * t + out_way * off;
+                gone += half;
+                let foot = sort.foot * size;
+                // on the inside of a bend they would crowd
+                let crowd = |p: &Stand| p.spot.distance(at) < 0.9 * (p.foot + foot);
+                if out.iter().any(crowd) || self.stands(s, at, foot).is_err() {
+                    continue;
+                }
+                let front = if both {
+                    -out_way
+                } else {
+                    way.normalize_or(Vec2::X).perp()
+                };
+                let front = match sort.habits.turn {
+                    Turn::ToWay => front,
+                    other => self.front(other, at, r.dir()),
+                };
+                let seat = Seat {
+                    key,
+                    at,
+                    late: 0.0,
+                    size,
+                    foot,
+                };
+                out.push(Stand {
+                    pick: s,
+                    spot: at,
+                    foot,
+                    place: self.grown(s, &seat, Some(front)),
+                });
+            }
+        }
+        out
+    }
+
+    fn touch(&self, p: &mut Place, e: &Edit) {
+        if let Some(scale) = e.scale {
+            p.size = scale;
+        }
+        let at = e.at.unwrap_or(Vec2::new(p.at.x, p.at.z));
+        let front = p.turn * Vec3::Z;
+        let front = e.yaw.map_or(Vec2::new(front.x, front.z), towards);
+        p.turn = self.turned(p.pick, at, front);
+        p.at = self.foot(p.pick, at, p.size);
+        p.at.y += e.lift.unwrap_or(0.0);
+        p.depth = self.ground.depth(at.x, at.y);
+    }
+}
+
+/// Where +z points after a turn of so many degrees about the upright.
+fn towards(yaw: f32) -> Vec2 {
+    let (s, c) = yaw.to_radians().sin_cos();
+    Vec2::new(s, c)
+}
+
+/// Degrees of a slope.
+fn steep(normal: Vec3) -> f32 {
+    normal.y.clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+fn mix(a: u64, b: u64) -> u64 {
+    Rng(a ^ b.wrapping_mul(0xD6E8_FEB8_6659_FD93)).next()
+}
+
+/// SplitMix64: whole numbers only, so a seed gives the same everywhere.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn f(&mut self) -> f32 {
+        (self.next() >> 40) as f32 / 16_777_216.0
+    }
+
+    /// Any way on the level.
+    fn dir(&mut self) -> Vec2 {
+        loop {
+            let v = Vec2::new(2.0 * self.f() - 1.0, 2.0 * self.f() - 1.0);
+            let l = v.length_squared();
+            if l > 1.0e-3 && l <= 1.0 {
+                return v / l.sqrt();
+            }
+        }
+    }
+}
+
+/// Smooth noise with waves of about one, mostly within ±0.6.
+fn noise(seed: u64, p: Vec2) -> f32 {
+    let c = p.floor();
+    let f = p - c;
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let corner = |x: i32, y: i32| {
+        let id = mix(seed, (c.x as i32).wrapping_add(x) as u32 as u64);
+        let id = mix(id, (c.y as i32).wrapping_add(y) as u32 as u64);
+        Rng(id).dir().dot(f - Vec2::new(x as f32, y as f32))
+    };
+    let row = |y: i32| {
+        let (a, b) = (corner(0, y), corner(1, y));
+        a + (b - a) * u.x
+    };
+    let (a, b) = (row(0), row(1));
+    a + (b - a) * u.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Pick, Plan, Spot, Stroke};
+
+    struct Hills;
+
+    impl Ground for Hills {
+        fn bounds(&self) -> [[f32; 2]; 2] {
+            [[-500.0; 2], [500.0; 2]]
+        }
+        fn height(&self, x: f32, z: f32) -> f32 {
+            2.0 * (x * 0.15).sin() + 1.5 * (z * 0.21).cos()
+        }
+        fn water(&self, x: f32, _z: f32) -> Option<f32> {
+            (x < -20.0).then_some(6.0)
+        }
+    }
+
+    fn free(_: Vec2) -> f32 {
+        f32::INFINITY
+    }
+
+    fn square(x: f32, z: f32) -> Shape {
+        let points = [[0.0, 0.0], [x, 0.0], [x, z], [0.0, z]];
+        Shape::Outline {
+            points: points.map(Vec2::from).to_vec(),
+            strokes: Vec::new(),
+        }
+    }
+
+    fn some() -> (Patch, Vec<Habits>) {
+        let mut plan = Plan::default();
+        let mut mix = vec![Pick::new("rock"), Pick::new("fern")];
+        mix[0].share = 0.4;
+        let id = plan.add("Wood", square(30.0, 20.0), mix);
+        let habits = |spacing, rank| Habits {
+            spacing,
+            rank,
+            size: [0.6, 1.4],
+            tilt: 0.3,
+            ..Habits::default()
+        };
+        (
+            plan.get(id).unwrap().clone(),
+            vec![habits(3.5, 1), habits(1.0, 0)],
+        )
+    }
+
+    fn all(p: &Patch, h: &[Habits]) -> HashMap<SlotKey, Place> {
+        let out = fill(p, h, &Hills, &free, None);
+        let n = out.len();
+        let map: HashMap<SlotKey, Place> = out.into_iter().map(|p| (p.key, p)).collect();
+        assert_eq!(map.len(), n, "two places have one key");
+        map
+    }
+
+    fn flat(p: &Place) -> Vec2 {
+        Vec2::new(p.at.x, p.at.z)
+    }
+
+    #[test]
+    fn as_many_as_the_spacing_says_and_never_too_close() {
+        let (mut p, mut h) = some();
+        p.mix.truncate(1);
+        h.truncate(1);
+        p.shape = square(100.0, 100.0);
+        for clump in [0.0, 1.0] {
+            p.rules.clump = Some(clump);
+            let mut before = 0;
+            for thick in [0.5, 1.0, 2.0] {
+                p.rules.thick = thick;
+                let out = fill(&p, &h, &Hills, &free, None);
+                println!("clump {clump}, {thick} times: {} things", out.len());
+                assert!(out.len() > before);
+                before = out.len();
+                if thick == 1.0 {
+                    assert!((400..1200).contains(&out.len()));
+                }
+                for (i, a) in out.iter().enumerate() {
+                    for b in &out[..i] {
+                        let r = 0.99 * FOOT * 3.5 * (a.size + b.size);
+                        assert!(flat(a).distance(flat(b)) > r);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wider_ground_keeps_what_stands() {
+        let (p, h) = some();
+        let a = all(&p, &h);
+        let mut wide = p.clone();
+        wide.rules.wider = 6.0;
+        let b = all(&wide, &h);
+        assert!(b.len() > a.len() * 3 / 2);
+        for q in a.values().filter(|q| q.pick == 0) {
+            let r = b.get(&q.key).expect("a rock is gone");
+            assert_eq!((flat(q), q.turn), (flat(r), r.turn));
+        }
+        // of the small ones only those at the old rim may give way to a new large one
+        let gone = a.values().filter(|p| !b.contains_key(&p.key)).count();
+        assert!(gone * 8 < a.len(), "{gone} of {}", a.len());
+    }
+
+    #[test]
+    fn thicker_adds_and_moves_none() {
+        let (mut p, h) = some();
+        p.mix.truncate(1);
+        let a = all(&p, &h);
+        p.rules.thick = 2.0;
+        let b = all(&p, &h);
+        assert!(b.len() > a.len());
+        assert!(a.iter().all(|(k, v)| b.get(k) == Some(v)));
+    }
+
+    #[test]
+    fn a_new_pick_leaves_the_others_where_they_were() {
+        let (p, h) = some();
+        let a = all(&p, &h);
+        let (mut q, mut g) = (p, h);
+        q.mix.insert(0, Pick::new("moss"));
+        g.insert(
+            0,
+            Habits {
+                rank: -1,
+                spacing: 0.5,
+                ..Habits::default()
+            },
+        );
+        // shares are against each other, so keep the first two as thick as they were
+        q.mix[0].share = 1.4;
+        q.rules.thick = 2.0;
+        let b = all(&q, &g);
+        assert!(b.len() > a.len());
+        assert!(
+            a.iter()
+                .all(|(k, v)| b.get(k).is_some_and(|w| w.at == v.at))
+        );
+    }
+
+    #[test]
+    fn growing_moves_nothing() {
+        let (mut p, h) = some();
+        let full = all(&p, &h);
+        let mut before = 0;
+        for grown in [0.0, 0.2, 0.5, 0.8] {
+            p.rules.grown = grown;
+            let now = all(&p, &h);
+            assert!(now.len() >= before);
+            before = now.len();
+            for (k, v) in &now {
+                assert!(flat(v) == flat(&full[k]) && v.size < full[k].size);
+            }
+        }
+        assert!(before > full.len() / 2);
+    }
+
+    #[test]
+    fn a_window_gives_just_what_the_whole_has_there() {
+        let (p, h) = some();
+        let w = Window {
+            min: Vec2::new(8.0, 5.0),
+            max: Vec2::new(17.0, 13.0),
+        };
+        let mut whole = fill(&p, &h, &Hills, &free, None);
+        whole.retain(|p| w.holds(flat(p)));
+        let mut part = fill(&p, &h, &Hills, &free, Some(w));
+        whole.sort_by_key(|p| p.key);
+        part.sort_by_key(|p| p.key);
+        assert!(!part.is_empty());
+        assert_eq!(whole, part);
+    }
+
+    #[test]
+    fn strokes_add_and_erase_as_the_shape_says() {
+        let (mut p, h) = some();
+        let pull = |x: f32, radius, erase| Stroke {
+            points: vec![
+                Vec2::new(x, 0.0),
+                Vec2::new(x, 20.0),
+                Vec2::new(x + 8.0, 25.0),
+            ],
+            radius,
+            amount: 1.0,
+            erase,
+        };
+        p.shape = Shape::Painted(vec![
+            pull(0.0, 6.0, false),
+            pull(20.0, 5.0, false),
+            pull(10.0, 3.0, true),
+            pull(14.0, 1.0, false),
+        ]);
+        p.rules.soft_edge = 0.0;
+        let drawn = Drawn::new(&p);
+        for i in 0..4000 {
+            let mut r = Rng(i);
+            let q = Vec2::new(r.f() * 60.0 - 20.0, r.f() * 60.0 - 20.0);
+            let (a, b) = (drawn.edge(q).0, p.shape.edge(q));
+            // far out only the side counts
+            assert!(
+                (a > 0.0) == (b > 0.0) && (a - b).abs() < 1.0e-4,
+                "{q} {a} {b}"
+            );
+        }
+        let out = fill(&p, &h, &Hills, &free, None);
+        assert!(out.len() > 50);
+        assert!(out.iter().all(|q| p.shape.edge(flat(q)) <= 0.0));
+    }
+
+    #[test]
+    fn what_was_there_before_stays_free() {
+        let (p, h) = some();
+        let road = |q: Vec2| (q.y - 10.0).abs() - 1.0;
+        let out = fill(&p, &h, &Hills, &road, None);
+        assert!(out.len() > 50);
+        assert!(out.iter().all(|q| road(flat(q)) > 0.0));
+    }
+
+    #[test]
+    fn it_says_why_a_place_stays_empty() {
+        let (p, mut h) = some();
+        let ask = |h: &[Habits], at: [f32; 2]| why(&p, h, &Hills, &free, 1, at.into());
+        assert_eq!(ask(&h, [-10.0, -10.0]), Why::Outside);
+        assert_eq!(ask(&h, [900.0, 0.0]), Why::OffTheMap);
+        assert_eq!(ask(&h, [-30.0, 5.0]), Why::TooDeep);
+        let mid = Vec2::new(15.0, 10.0);
+        assert_eq!(why(&p, &h, &Hills, &|_| 0.0, 1, mid), Why::Blocked);
+        let all = all(&p, &h);
+        let rock = flat(all.values().find(|p| p.pick == 0).unwrap());
+        assert_eq!(ask(&h, rock.into()), Why::Taken(0));
+        h[1].slope = [0.0, 0.01];
+        assert_eq!(ask(&h, [1.0, 10.0]), Why::TooSteep);
+        h[1].slope = [80.0, 90.0];
+        assert_eq!(ask(&h, [1.0, 10.0]), Why::TooLevel);
+        h[1].on = &[Matter::Sand];
+        assert_eq!(ask(&h, [1.0, 10.0]), Why::WrongGround);
+    }
+
+    #[test]
+    fn hand_changes_stay_whatever_happens_to_the_patch() {
+        let (mut p, h) = some();
+        let before = fill(&p, &h, &Hills, &free, None);
+        let (a, b, c) = (before[0], before[1], before[2]);
+        let to = Vec2::new(70.0, -30.0);
+        p.edits.insert(
+            a.key,
+            Edit {
+                gone: true,
+                ..Edit::default()
+            },
+        );
+        let moved = Edit {
+            at: Some(to),
+            lift: Some(0.5),
+            ..Edit::default()
+        };
+        p.edits.insert(b.key, moved);
+        let turned = Edit {
+            yaw: Some(90.0),
+            scale: Some(3.0),
+            ..Edit::default()
+        };
+        p.edits.insert(c.key, turned);
+        let with = |p: &Patch| {
+            let mut out = fill(p, &h, &Hills, &free, None);
+            apply_edits(p, &h, &Hills, None, &mut out);
+            out.into_iter()
+                .map(|p| (p.key, p))
+                .collect::<HashMap<_, _>>()
+        };
+        let now = with(&p);
+        assert_eq!(now.len(), before.len() - 1);
+        assert!(!now.contains_key(&a.key));
+        assert_eq!(flat(&now[&b.key]), to);
+        assert!(now[&b.key].at.y > Hills.height(to.x, to.y));
+        assert!(now[&c.key].size == 3.0 && (now[&c.key].turn * Vec3::Z).x > 0.9);
+        // the moved one stays when its patch is gone from under it
+        p.shape = Shape::Painted(Vec::new());
+        let left = with(&p);
+        assert_eq!(left.len(), 1);
+        assert_eq!(
+            (left[&b.key].at, left[&b.key].pick),
+            (now[&b.key].at, b.pick)
+        );
+    }
+
+    #[test]
+    fn spots_and_rows() {
+        let (mut p, mut h) = some();
+        let spot = |x: f32, yaw| Spot {
+            at: Vec2::new(x, 0.0),
+            yaw,
+            scale: 1.0,
+        };
+        p.shape = Shape::Spots(vec![
+            spot(0.0, Some(90.0)),
+            spot(-40.0, None),
+            spot(5.0, None),
+        ]);
+        let out = fill(&p, &h, &Hills, &free, None);
+        assert_eq!(out.len(), 3);
+        assert!((out[0].turn * Vec3::Z).x > 0.9);
+
+        h[0].on_line = OnLine::Row;
+        h[0].turn = Turn::ToWay;
+        h[0].spacing = 6.0;
+        let street = |x: f32| Shape::Line {
+            points: vec![Vec2::ZERO, Vec2::new(30.0, 3.0), Vec2::new(x, 0.0)],
+            width: 16.0,
+        };
+        p.shape = street(60.0);
+        let out = fill(&p, &h, &Hills, &free, None);
+        let houses: Vec<_> = out.iter().filter(|p| p.pick == 0).collect();
+        println!(
+            "{} houses, {} ferns",
+            houses.len(),
+            out.len() - houses.len()
+        );
+        assert!(houses.len() > 12 && out.len() > houses.len());
+        for q in &houses {
+            let face = q.turn * Vec3::Z;
+            assert!(
+                face.z * (q.at.z - 1.5) < 0.0,
+                "a house looks away from the street"
+            );
+        }
+    }
+
+    #[test]
+    fn rules_follow_the_ground() {
+        let (mut p, h) = some();
+        p.rules.size_follows = vec![Follow {
+            what: FollowWhat::Edge,
+            from_to: [0.0, 8.0],
+            factor: [0.3, 1.0],
+        }];
+        p.rules.thick_follows = vec![Follow {
+            what: FollowWhat::Height,
+            from_to: [0.0, 0.1],
+            factor: [0.0, 1.0],
+        }];
+        let out = fill(&p, &h, &Hills, &free, None);
+        assert!(!out.is_empty());
+        for q in &out {
+            assert!(Hills.height(q.at.x, q.at.z) > 0.0);
+        }
+        let mean = |rim: bool| {
+            let v: Vec<f32> = out
+                .iter()
+                .filter(|q| (p.shape.edge(flat(q)) > -3.0) == rim)
+                .map(|q| q.size)
+                .collect();
+            v.iter().sum::<f32>() / v.len() as f32
+        };
+        assert!(mean(true) < 0.8 * mean(false));
+    }
+
+    #[test]
+    fn a_big_patch_fills_quickly() {
+        let (mut p, h) = some();
+        p.shape = square(200.0, 200.0);
+        let t = std::time::Instant::now();
+        let n = fill(&p, &h, &Hills, &free, None).len();
+        println!("{n} things in {:?}", t.elapsed());
+        let w = Window {
+            min: Vec2::splat(100.0),
+            max: Vec2::splat(106.0),
+        };
+        let t = std::time::Instant::now();
+        let n = fill(&p, &h, &Hills, &free, Some(w)).len();
+        println!("{n} things of a stroke in {:?}", t.elapsed());
+        assert!(n > 0);
+    }
+}
