@@ -18,6 +18,10 @@ const SHADE: u32 = 1024;
 const DROPS: u32 = 110_000;
 const GRID: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x4];
 const CORNER: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32];
+const HUNG: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 4 => Uint8x4, 5 => Float32x4];
+/// Bones of all the animals together, and of one.
+pub const BONES: usize = 96;
+pub const EACH: usize = 12;
 pub const TRAIL: usize = 96;
 /// Points of the board's wake that are drawn.
 pub const WAKE: usize = 64;
@@ -32,6 +36,18 @@ pub struct Corner {
     /// 0 skin, 1 glassy, 2 hair, 3 wet cloth, 4 plain, 10 land.
     pub kind: f32,
 }
+
+/// A corner of an animal's skin at rest, and the bones it hangs on.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct Hung {
+    pub skin: Corner,
+    pub bones: [u8; 4],
+    pub weights: [f32; 4],
+}
+
+/// Where a bone has gone: a turn (x, y, z, w), and what to add after it.
+pub type Bone = [[f32; 4]; 2];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eye {
@@ -66,6 +82,8 @@ pub struct Moment<'a> {
     pub trail: &'a [Burst],
     /// Foam the board left, newest first: along the crest, metres on the calm sea, strength, seconds since.
     pub wake: &'a [[f32; 4]],
+    /// Bones of the animals, [`EACH`] for every one of them.
+    pub bones: &'a [Bone],
     /// How far the coast has slid along with the ride.
     pub coast: f32,
 }
@@ -87,6 +105,7 @@ struct Frame {
     fling: [[f32; 4]; TRAIL],
     wake: [[f32; 4]; WAKE],
     span: [f32; 4],
+    bones: [Bone; BONES],
 }
 
 struct Targets {
@@ -128,6 +147,7 @@ pub struct Look {
     water: wgpu::RenderPipeline,
     dome: wgpu::RenderPipeline,
     solid: wgpu::RenderPipeline,
+    animal: wgpu::RenderPipeline,
     land: wgpu::RenderPipeline,
     dark: wgpu::RenderPipeline,
     spray: wgpu::RenderPipeline,
@@ -137,6 +157,7 @@ pub struct Look {
     targets: Option<Targets>,
     coast: Option<Solid>,
     rider: Option<Solid>,
+    pod: Option<Solid>,
 }
 
 fn full_mips(n: u32) -> u32 {
@@ -312,6 +333,8 @@ impl Look {
         let paint = pipeline(&sky_m, "full", Some("paint"), None, None, HDR, None, None);
         let dome = pipeline(&sky_m, "full", Some("show"), None, None, HDR, Some(false), None);
         let solid = pipeline(&solid_m, "vs", Some("fs"), Some(&pass_layout), Some(&corner_layout), HDR, Some(true), None);
+        let hung_layout = wgpu::VertexBufferLayout { array_stride: size_of::<Hung>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &HUNG };
+        let animal = pipeline(&solid_m, "hung", Some("fs"), Some(&pass_layout), Some(&hung_layout), HDR, Some(true), None);
         let land = pipeline(&solid_m, "coast", Some("fs"), Some(&pass_layout), Some(&corner_layout), HDR, Some(true), None);
         let dark = pipeline(&solid_m, "dark", None, None, Some(&corner_layout), HDR, Some(true), None);
         let spray = pipeline(&spray_m, "vs", Some("fs"), Some(&pass_layout), None, HDR, Some(false), Some(premultiplied));
@@ -355,6 +378,7 @@ impl Look {
             water,
             dome,
             solid,
+            animal,
             land,
             dark,
             spray,
@@ -364,11 +388,12 @@ impl Look {
             targets: None,
             coast: None,
             rider: None,
+            pod: None,
             device: device.clone(),
             queue: queue.clone(),
         };
         // paint the sky once
-        let still = Moment { time: 0.0, eye: Eye { at: Vec3::Y, to: Vec3::X, up: Vec3::Y, fov: 60.0, wet: 0.0 }, exposure: 1.0, rider: Vec3::ZERO, trail: &[], wake: &[], coast: 0.0 };
+        let still = Moment { time: 0.0, eye: Eye { at: Vec3::Y, to: Vec3::X, up: Vec3::Y, fov: 60.0, wet: 0.0 }, exposure: 1.0, rider: Vec3::ZERO, trail: &[], wake: &[], bones: &[], coast: 0.0 };
         me.write(&still, (4096, 2048));
         let mut enc = device.create_command_encoder(&Default::default());
         {
@@ -397,6 +422,10 @@ impl Look {
         let mut trail = [[0.0; 4]; TRAIL];
         let mut fling = [[0.0, 0.0, 0.0, -100.0]; TRAIL];
         let mut wake = [[0.0; 4]; WAKE];
+        let mut bones = [Bone::default(); BONES];
+        for (to, from) in bones.iter_mut().zip(m.bones) {
+            *to = *from;
+        }
         let mut span = [f32::MAX, f32::MIN, 0.0, 0.0];
         for (to, from) in wake.iter_mut().zip(m.wake) {
             *to = *from;
@@ -421,6 +450,7 @@ impl Look {
             fling,
             wake,
             span,
+            bones,
         };
         self.queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&f));
     }
@@ -433,6 +463,12 @@ impl Look {
     /// The land behind it all.
     pub fn set_coast(&mut self, corners: &[Corner], index: &[u32]) {
         self.coast = Some(self.upload(corners, index));
+    }
+
+    /// The animal that swims here, at rest. Each picture's [`Moment::bones`] say how many there are and how they move.
+    pub fn set_animal(&mut self, corners: &[Hung], index: &[u32]) {
+        let b = |data: &[u8], usage| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("animal"), contents: data, usage });
+        self.pod = Some(Solid { corners: b(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(index), wgpu::BufferUsages::INDEX), count: index.len() as u32 });
     }
 
     /// The surfer and the board as they are now.
@@ -542,6 +578,12 @@ impl Look {
                 p.set_vertex_buffer(0, s.corners.slice(..));
                 p.set_index_buffer(s.index.slice(..), wgpu::IndexFormat::Uint32);
                 p.draw_indexed(0..s.count, 0, 0..1);
+            }
+            if let Some(s) = &self.pod {
+                p.set_pipeline(&self.animal);
+                p.set_vertex_buffer(0, s.corners.slice(..));
+                p.set_index_buffer(s.index.slice(..), wgpu::IndexFormat::Uint32);
+                p.draw_indexed(0..s.count, 0, 0..(m.bones.len().min(BONES) / EACH) as u32);
             }
         }
         let whole = wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 };

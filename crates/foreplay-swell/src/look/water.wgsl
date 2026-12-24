@@ -186,7 +186,8 @@ fn wake(m: vec2<f32>, torn: f32) -> vec2<f32> {
     let blot2 = textureSample(pattern_t, linear, m * vec2(0.052, 0.047) + 0.37).a;
     let lace1 = textureSample(pattern_t, linear, m * vec2(0.19, 0.21) + vec2(t * 0.004, 0.0)).g;
     let lace2 = textureSample(pattern_t, linear, m * vec2(0.55, 0.60) + vec2(0.31, t * 0.007)).g;
-    let lace = max(lace1, lace2 * 0.72) * (0.75 + 0.5 * blot2);
+    // broad strands are themselves made of small bubbles
+    let lace = max(lace1 * (0.72 + 0.42 * lace2), lace2 * 0.72) * (0.75 + 0.5 * blot2);
     // old foam from the wave before lies in patches in front, and is drawn up the face
     let inside = ease(-22.0, 2.0, i.at.z - bend_at(i.at.x)) * (1.0 - ease(60.0, 260.0, i.at.z));
     var old = ease(0.50, 0.76, blot * 0.72 + blot2 * 0.36) * inside * 0.50;

@@ -18,6 +18,15 @@ struct Out {
     let p = i.p + vec3(f.more.y, 0.0, 0.0);
     var o: Out; o.at = p; o.n = i.n; o.c = i.c; o.kind = i.kind; o.clip = f.vp * vec4(p, 1.0); return o;
 }
+fn turned(q: vec4<f32>, p: vec3<f32>) -> vec3<f32> { let t = 2.0 * cross(q.xyz, p); return p + q.w * t + cross(q.xyz, t); }
+@vertex fn hung(i: In, @location(4) b: vec4<u32>, @location(5) w: vec4<f32>, @builtin(instance_index) who: u32) -> Out {
+    var p = vec3(0.0); var n = vec3(0.0);
+    for (var k = 0u; k < 4u; k++) {
+        let q = f.bones[who * 12u + min(b[k], 11u)];
+        p += w[k] * (turned(q[0], i.p) + q[1].xyz); n += w[k] * turned(q[0], i.n);
+    }
+    var o: Out; o.at = p; o.n = n; o.c = i.c; o.kind = i.kind; o.clip = f.vp * vec4(p, 1.0); return o;
+}
 @vertex fn dark(i: In) -> @builtin(position) vec4<f32> { return f.shade * vec4(i.p, 1.0); }
 @fragment fn fs(i: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);

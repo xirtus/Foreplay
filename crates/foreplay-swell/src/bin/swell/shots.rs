@@ -16,8 +16,9 @@ use foreplay_swell::wave::Wave;
 use std::time::Instant;
 
 /// Named cameras: where from the curl (along, up, to the beach), where to, field of view.
-const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 11] = [
+const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 12] = [
     ("r-near", [4.2, 0.9, 2.6], [0.0, 0.9, 0.0], 45.0),
+    ("r-wall", [3.5, 1.2, 5.5], [3.6, 1.1, -1.0], 60.0),
     ("r-front", [7.5, 0.7, 2.2], [0.0, 1.0, 0.0], 40.0),
     ("r-side", [1.5, 1.3, 6.0], [0.0, 0.9, 0.0], 50.0),
     ("r-behind", [-6.0, 1.3, 4.2], [5.0, 1.0, -0.6], 62.0),
@@ -59,6 +60,8 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
     let play: f32 = play.and_then(|p| p.parse().ok()).unwrap_or(0.0);
     let end: f32 = time.and_then(|t| t.parse().ok()).unwrap_or(20.0);
     let mut game = Game::new(look.wave.clone(), 10.0, Pilot { play: play.min(1.0), fly: play > 1.0 });
+    let (skin, index) = game.pod.skin();
+    look.set_animal(&skin, index);
     // the game's own cameras follow the whole ride; `follow+hud` writes the points over it
     let mut cams: Vec<(&str, Camera)> = view.unwrap_or("").split(',').filter_map(|n| Some((n, Camera::new(View::named(n.trim_end_matches("+hud"))?)))).collect();
     let mut score = Score::default();

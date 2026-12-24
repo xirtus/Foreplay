@@ -2812,6 +2812,7 @@ dependencies = [
  "cpal",
  "egui",
  "egui-wgpu",
+ "foreplay-fauna",
  "foreplay-people",
  "foreplay-persona",
  "foreplay-physics",

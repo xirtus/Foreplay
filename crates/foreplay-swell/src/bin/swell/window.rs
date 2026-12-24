@@ -84,6 +84,8 @@ impl Run {
         let game = Game::new(look.wave.clone(), 10.0, Pilot { play: 0.3, fly: true });
         let (corners, index) = surfer.draw(STEP);
         look.set_rider(&corners, index);
+        let (skin, index) = game.pod.skin();
+        look.set_animal(&skin, index);
         Ok(Self {
             hud: Hud::new(&device, config.format),
             window,
