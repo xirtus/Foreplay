@@ -14,7 +14,9 @@ pub struct Vertex {
     /// Linear colour.
     pub colour: Vec3,
     pub rough: f32,
-    /// Length of the hair here, in metres; 0 where there is none.
+    /// Length of the hair here, in metres; 0 where there is none. Less than 0
+    /// is a feather or something else thin: its light comes from the side that
+    /// is looked at.
     pub hair: f32,
     /// Which way the hair lies, along the skin.
     pub grain: Vec3,

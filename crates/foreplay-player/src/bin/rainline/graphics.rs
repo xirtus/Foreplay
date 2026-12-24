@@ -126,7 +126,7 @@ struct Frame {
 }
 
 /// Room for the bones of a herd.
-const WILDLIFE_BONES: usize = 320;
+const WILDLIFE_BONES: usize = 640;
 
 struct Uploaded {
     vertex: wgpu::Buffer,
@@ -1703,15 +1703,16 @@ impl Graphics {
         });
     }
 
-    /// Puts animals into the world. `bones` is how many they have together.
-    pub(super) fn set_wildlife(&mut self, skins: &[Mesh], bones: usize) {
+    /// Puts animals into the world. `bones` is how many they have together, and
+    /// the first `walk` of them touch the ground.
+    pub(super) fn set_wildlife(&mut self, skins: &[Mesh], bones: usize, walk: usize) {
         self.wildlife_contacts = [0.0; 2];
-        self.wildlife = if bones + 3 * skins.len() > WILDLIFE_BONES {
+        self.wildlife = if bones + 3 * walk > WILDLIFE_BONES {
             eprintln!("Rainline: {bones} animal bones are more than {WILDLIFE_BONES}");
             Vec::new()
         } else {
             let first = self.wildlife_bones / std::mem::size_of::<HornbeamWindPose>() as u64;
-            self.wildlife_contacts = [(first + bones as u64) as f32, skins.len() as f32];
+            self.wildlife_contacts = [(first + bones as u64) as f32, walk as f32];
             skins
                 .iter()
                 .map(|skin| {
@@ -4787,7 +4788,7 @@ impl Live {
             match bodies.join() {
                 Ok(Ok(bodies)) => {
                     wild.arrive(&bodies);
-                    self.graphics.set_wildlife(&wild.meshes, wild.bones());
+                    self.graphics.set_wildlife(&wild.meshes, wild.bones(), wild.herd().count());
                 }
                 _ => eprintln!("Rainline: the animals did not grow"),
             }

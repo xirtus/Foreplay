@@ -3,11 +3,11 @@
 //! colours follow measured photographs (iNaturalist, CC0).
 
 use crate::macaw::tube;
-use crate::otter::{both, cut, egg, flow, join, nets, noise};
 use crate::toucan::trail;
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{FUR, corner, hair, sheet, smooth};
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_fauna::shape::{both, cut, egg, flow, join, nets, noise};
 use std::f32::consts::{PI, TAU};
 
 const SHELL: u16 = 16;

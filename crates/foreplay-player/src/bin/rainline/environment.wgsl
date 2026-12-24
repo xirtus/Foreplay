@@ -1309,7 +1309,9 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32) -> Material {
     let distance = length(delta);
     let to_eye = delta/max(distance,0.0001);
     let normal = normalize(v.normal);
-    let face = select(-normal,normal,front || !foliage(v.surface));
+    // A feather has its light from the side that is looked at.
+    let thin = v.surface == 77u && v.uv.y < 0.0;
+    let face = select(-normal,normal,select(front || !foliage(v.surface),dot(normal,to_eye) > 0.0,thin));
     if masked(v.uv,v.surface) || winter_leaf_drop(v.rest,v.uv,v.surface) { discard; }
     let sun_dot = max(0.0,dot(face,frame.sun.xyz));
     var sunlight = visibility(v.world,face,sun_dot);
