@@ -5,7 +5,8 @@
 //! Takes the grain out of light that came through the skin.
 //!
 //! That light is smooth by nature, so neighbours that face the same way at the
-//! same depth may share it. Shine, hair and eyes keep every ray as it fell.
+//! same depth may share it. Shine is shared only with the nearest dots, hair only
+//! along each hair, and eyes keep every ray as it fell.
 
 use bevy_math::{Vec2, Vec3};
 
@@ -23,6 +24,8 @@ pub(super) struct Dot {
     pub place: Vec3,
     /// Rays that met skin first.
     pub skin: f32,
+    /// The same, with those its oil mirrored away.
+    pub oil: f32,
     /// Light from the rays that met hair first, their number, and which way
     /// the hair runs across the picture (doubled angle, so ends don't matter).
     pub hair: Vec3,
@@ -104,11 +107,53 @@ pub(super) fn clean(dots: &[Dot], width: usize, samples: f32) -> Vec<Vec3> {
         light = next;
         doubt = next_doubt;
     }
-    let plain = calm(dots, width);
+    let mut plain = calm(dots, width);
+    // The shine on skin is a sheen, not glitter: share it with the nearest
+    // skin that faces the same way.
+    let sparks = plain.clone();
+    let sheen = |j: usize| dots[j].skin > 0.0 && dots[j].oil > 0.4 * samples && dots[j].oil + dots[j].hairs > 0.99 * samples;
+    for (i, own) in plain.iter_mut().enumerate().filter(|(i, _)| sheen(*i)) {
+        let (x, y) = (i % width, i / width);
+        let (mut sum, mut all) = (Vec3::ZERO, 0.0);
+        for v in y.saturating_sub(2)..(y + 3).min(height) {
+            for u in x.saturating_sub(2)..(x + 3).min(width) {
+                let j = v * width + u;
+                if !sheen(j) || (place[i] - place[j]).dot(facing[i]).abs() > 0.0014 {
+                    continue;
+                }
+                let far = (x.abs_diff(u).pow(2) + y.abs_diff(v).pow(2)) as f32;
+                let w = (-far / 2.6).exp() * facing[i].dot(facing[j]).max(0.0).powi(30);
+                sum += sparks[j] * w;
+                all += w * dots[j].oil;
+            }
+        }
+        if all > 0.0 {
+            *own = sum / all * dots[i].oil;
+        }
+    }
     let hair = comb(dots, width);
-    dots.iter()
+    let all: Vec<Vec3> = dots
+        .iter()
         .enumerate()
         .map(|(i, d)| (plain[i] + hair[i] * d.hairs + light[i] * colour[i] * d.skin) / samples)
+        .collect();
+    // On skin, a dot unlike all around it is chance. Lines and spots have at
+    // least two neighbours like them, and stay.
+    (0..all.len())
+        .map(|i| {
+            let (x, y) = (i % width, i / width);
+            let own = luma(all[i]);
+            if dots[i].oil < 0.5 * samples || x == 0 || y == 0 || x + 1 == width || y + 1 == height || own <= 0.0 {
+                return all[i];
+            }
+            let mut near = [0.0_f32; 9];
+            for (k, n) in near.iter_mut().enumerate() {
+                *n = luma(all[(y + k / 3 - 1) * width + x + k % 3 - 1]);
+            }
+            near[4] = near[0];
+            near.sort_by(f32::total_cmp);
+            all[i] * (own.clamp(near[2], near[6]) / own)
+        })
         .collect()
 }
 

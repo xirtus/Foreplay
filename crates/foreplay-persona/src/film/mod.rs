@@ -326,6 +326,8 @@ struct First {
     before: Option<Vec3>,
     /// The way the hair runs, if it was hair.
     hair: Option<Vec3>,
+    /// Whether skin came first, also when its oil mirrored the ray away.
+    oil: bool,
     colour: Vec3,
     facing: Vec3,
     place: Vec3,
@@ -451,7 +453,13 @@ impl World<'_> {
     }
 
     fn skin_colour(&self, c: &Corner) -> Vec3 {
-        let a = skin_albedo(if c.head > 0.99 { c.rest } else { c.p * 100.0 }, &c.region(), &self.look);
+        let at = if c.head > 0.99 { c.rest } else { c.p * 100.0 };
+        let mut a = skin_albedo(at, &c.region(), &self.look);
+        if self.look.freckles > 0.0 {
+            // The game washes freckles out a little; this light does not.
+            let clear = SkinLook { freckles: 0.0, ..self.look };
+            a = a.lerp(skin_albedo(at, &c.region(), &clear), 0.3);
+        }
         a.lerp(self.scalp, 0.7 * c.cover)
     }
 
@@ -556,6 +564,7 @@ impl World<'_> {
                         (r, way.odds) = (next, odds);
                         continue;
                     }
+                    first.oil |= step == 0;
                     let region = c.region();
                     let fine = |c: &Corner, n: Vec3| {
                         if c.head < 0.99 {
@@ -597,7 +606,7 @@ impl World<'_> {
                     }
                     left *= (1.0 - f) / (1.0 - odds_shine);
                     if step == 0 {
-                        *first = First { before: Some(sum), hair: None, colour, facing: nd, place: p };
+                        *first = First { before: Some(sum), hair: None, oil: true, colour, facing: nd, place: p };
                     }
                     let Some((out, q, kept)) = self.wander(p, ng, colour, left, dice) else { return sum };
                     left *= kept;
@@ -986,6 +995,7 @@ impl World<'_> {
                         }
                         // One lucky ray must not leave a white dot.
                         let tame = |c: Vec3| c * (12.0 / c.max_element().max(12.0));
+                        dot.oil += f32::from(u8::from(first.oil));
                         if let Some(before) = first.before {
                             let soft = tame(c - before);
                             dot.plain += tame(before);

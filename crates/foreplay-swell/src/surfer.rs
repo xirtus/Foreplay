@@ -6,24 +6,24 @@
 //! the skate rider's springs (Instinct's skeleton) standing low and wide, in
 //! loose board shorts, on a board shaped here.
 
-use crate::look::Corner;
+use crate::look::{Corner, Place};
 use crate::ride::{Controls, REST, Ride, State};
 use crate::wave::ease;
 use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_motion::skeleton::Globals;
 use foreplay_motion::swim::{self, Moment, Stroke, Swimmer};
-use foreplay_people::basis::Basis;
-use foreplay_people::{Legs, LooseGarment, Outfit, Person, Piece, PoseSpec, Region};
+use foreplay_people::{Legs, LooseGarment, Outfit, Person, Piece, PoseSpec};
 use foreplay_persona::face_cast::{cast_member, cast_person};
 use foreplay_persona::face_detail::iris_colour;
 use foreplay_persona::face_space::{EyeGlobe, FaceParams, vertex_normals};
 use foreplay_persona::skin_shading::grown_eye;
 use std::sync::Arc;
-use foreplay_persona::people_bridge::{face_rig, hair_shadow, people_face, people_hair};
+use foreplay_persona::skin_near::skin_near;
+use foreplay_persona::people_bridge::{face_rig, people_face, people_hair};
 use foreplay_persona::scalp_hair::brow_colour;
 use foreplay_physics::skate_v2::{FootStance, SkateGrab, SkateInput, SkateRigV2, SkateState};
 use foreplay_skate::{Rider, SkaterBody};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 const SKIN: f32 = 0.0;
 const GLASS: f32 = 1.0;
@@ -47,6 +47,8 @@ pub(crate) struct Finished {
     pub skull: Vec3,
     /// One for each corner of the person's mesh.
     pub skin_colour: Vec<Vec3>,
+    /// Where each of them lies on the body at rest.
+    pub places: Arc<[Place]>,
     /// Triangles of that mesh, without those the face closes.
     pub tris: Vec<[u32; 3]>,
     /// Eyes, and all the hair, at rest.
@@ -66,6 +68,7 @@ pub struct Surfer {
     shorts: Vec<LooseGarment>,
     shorts_colour: Vec<Vec3>,
     skin_colour: Vec<Vec3>,
+    pub places: Arc<[Place]>,
     skin_tris: Vec<[u32; 3]>,
     head: [Part; 2],
     skull: Vec3,
@@ -108,28 +111,9 @@ impl Finished {
         let face = people_face(&person, &skin, [0.0, person.height_m * 0.93, 6.0]).ok()?;
         let rest = person.mesh(&skin);
         let bits = |p: &[f32; 3]| p.map(f32::to_bits);
-        let base = &Basis::builtin().base;
-        let albedo = person.skin_albedo();
-        let mut skin_colour: Vec<Vec3> = rest.colors.iter().map(|_| Vec3::from(albedo)).collect();
-        let shadow = hair_shadow(&person);
-        let scalp: HashMap<[u32; 3], Vec3> = skin
-            .iter()
-            .zip(person.regions())
-            .zip(base)
-            .filter(|((_, r), _)| **r == Region::Hair)
-            .map(|((p, _), b)| {
-                let w = 0.85 * shadow(Vec3::from(*b) * 100.0);
-                (
-                    bits(p),
-                    Vec3::from(albedo) * (1.0 - w) + Vec3::from(person.outfit.hair_color) * w,
-                )
-            })
-            .collect();
-        for (c, p) in skin_colour.iter_mut().zip(&rest.positions) {
-            if let Some(s) = scalp.get(&bits(p)) {
-                *c = *s;
-            }
-        }
+        let (skin_colour, places) = skin_near(&person, &looks, &rest)?;
+        let skin_colour = skin_colour.into_iter().map(Vec3::from).collect();
+        let places = places.iter().map(|p| { let [lips, nose, cheeks, lids] = p.zones; Place { at: p.at, lids, lips, nose, cheeks, face: 1.0 + p.face } }).collect();
         let place = |t: [usize; 3]| t.map(|i| bits(&skin[i]));
         let shown: HashSet<_> = face
             .skin_triangles
@@ -199,7 +183,7 @@ impl Finished {
         }
         let sight = grown_eye(&face.eyes[0], looks.iris, looks.seed);
         let globes = [0, 1].map(|k| { let g = &face.eyes[k]; (g.centre, g.gaze.normalize_or(Vec3::Z), g.radius) });
-        Some(Self { person, skin, skull: Vec3::new(h[0], h[1], h[2]), skin_colour, tris, head: [eyes, hair], globes, sight })
+        Some(Self { person, skin, skull: Vec3::new(h[0], h[1], h[2]), skin_colour, places, tris, head: [eyes, hair], globes, sight })
     }
 }
 
@@ -207,7 +191,7 @@ impl Surfer {
     /// `name` is somebody of Persona's cast; `strands` how many hairs.
     #[must_use]
     pub fn new(name: &str, strands: usize) -> Option<Self> {
-        let Finished { person, skin, skull, skin_colour, tris, head, .. } = Finished::new(name, strands, |o| Outfit { legs: Legs::Shorts, barefoot: true, ..o })?;
+        let Finished { person, skin, skull, skin_colour, places, tris, head, .. } = Finished::new(name, strands, |o| Outfit { legs: Legs::Shorts, barefoot: true, ..o })?;
         let rest = person.mesh(&skin);
         let bits = |p: &[f32; 3]| p.map(f32::to_bits);
         // chest bare, shorts loose, feet bare
@@ -238,6 +222,7 @@ impl Surfer {
             shorts,
             shorts_colour,
             skin_colour,
+            places,
             skin_tris,
             head,
             skull,
