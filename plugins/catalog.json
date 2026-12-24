@@ -3243,6 +3243,57 @@
     "notes": ""
   },
   {
+    "id": "swell",
+    "name": "Swell: barrels to surf",
+    "category": "gameplay",
+    "summary": "A breaking wave solved from the equations of water (boundary element tank), baked into a table and peeled along a reef: lip, tube, bore. Lit through the water, with foam the wave stretches, spray, a TerrainForge bay, board physics on the wave's own flow RockForge sea stacks, dolphins in the wall, and a finished cast surfer who tires, is held under and swims back.",
+    "status": "experimental",
+    "crate": "foreplay-swell",
+    "paths": [
+      "crates/foreplay-swell"
+    ],
+    "entry": [
+      "Tank",
+      "Sheet",
+      "Wave",
+      "Look",
+      "Body",
+      "Pod",
+      "Ride",
+      "Surfer"
+    ],
+    "used_by": [],
+    "controls": {
+      "C": "follow, eyes, drone, boat view",
+      "E": "grab the board in the air",
+      "P / R / M / H": "watch the pilot, restart, sound, help",
+      "Right / Left": "faster, or slow down into the tube",
+      "Shift": "crouch low",
+      "Space": "launch off the lip",
+      "Up / Down": "climb or drop down the face; spin in the air; Up swims to the surface"
+    },
+    "depends": [
+      "fauna",
+      "learned-motion",
+      "oxide-mst",
+      "persona-people",
+      "rockforge",
+      "terrain"
+    ],
+    "tags": [
+      "water",
+      "board-sports",
+      "surf"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-swell/README.md",
+      "docs/design/swell-waves.md"
+    ],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-swell --features app --bin swell. The open sea of `surf` is a height field and cannot curl over; this is the wave that does. Trick names come from surf-feel-lab."
+  },
+  {
     "id": "swimming",
     "name": "Swimming and diving",
     "category": "gameplay",
