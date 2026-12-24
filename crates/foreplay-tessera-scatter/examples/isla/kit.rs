@@ -31,8 +31,8 @@ pub enum Kind {
     Metal,
     /// Plaster that has windows in it where it looks to the yard.
     Rear,
-    /// Old plaster of a side wall that a neighbour once hid.
-    Side,
+    /// Old plaster of a side wall that a neighbour once hid. 7 and 8 mean wrecked in the shader.
+    Side = 9,
 }
 
 /// How a piece is drawn.

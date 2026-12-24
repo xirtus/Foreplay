@@ -650,7 +650,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c = mix(c, vec3f(0.80), clamp(foam + smoothstep(0.30, 0.02, deep) * 0.7, 0.0, 1.0));
             o.albedo = c; o.rough = mix(0.10, 0.6, foam); o.f0 = 0.03;
         }
-        case 48u: {                                            // colour in the vertices: uv.x packed, aux 0 paint, 1 brick, 2 shingles, 3 plants, 4 ground, 5 metal, 6 yard side, 7 bare side
+        case 48u: {                                            // colour in the vertices: uv.x packed, aux 0 paint, 1 brick, 2 shingles, 3 plants, 4 ground, 5 metal, 6 yard side, 9 bare side
             let n = i32(s.uv.x + 0.5); let kind = i32(s.aux + 0.5);
             var c = vec3f(f32(n / 1024), f32((n / 32) % 32), f32(n % 32)) / 31.0;
             c *= c;
@@ -672,11 +672,11 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 let pane = frame && abs(f.x - 0.5) > 0.02 && abs(f.x - 0.5) < 0.20 && abs(fract(f.y / 0.21) - 0.5) < 0.44;
                 if (frame) { c = vec3f(0.55, 0.53, 0.48); }
                 if (pane) { c = mix(vec3f(0.025, 0.03, 0.035), vec3f(0.20, 0.18, 0.15), step(0.72, own)); o.rough = 0.12; }
-            } else if (kind == 7) {                            // bare side: mended and fallen plaster, the mark of the house that stood there
+            } else if (kind == 9) {                            // bare side: mended and fallen plaster, the mark of the house that stood there
                 let own = f32(s.seed % 997u);
                 let q = vec3f(u, w.y, own * 3.1);
                 let old = fbm3(q * vec3f(0.45, 0.45, 1.0));
-                c *= mix(0.72, 1.08, smoothstep(0.35, 0.62, old));
+                c *= mix(0.84, 1.06, smoothstep(0.25, 0.75, old));
                 // below the old neighbour's roof the wall was painted, or never saw rain
                 let ridge = 8.0 + 7.0 * h3(vec3i(i32(own), 3, 1)) - 0.75 * abs(s.local_pos.z + 5.0 + 3.0 * h3(vec3i(i32(own), 5, 2)));
                 let line = s.local_pos.y - ridge + 0.10 * (vnoise(q * 2.0) - 0.5);
@@ -690,7 +690,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 let mend = h3(vec3i(i32(g.x), i32(g.y), i32(own)));
                 if (mend > 0.86 && gf.x > 0.15 && gf.x < 0.8 && gf.y > 0.2 && gf.y < 0.85) { c = mix(c, vec3f(0.40, 0.385, 0.35) * (0.6 + 0.6 * mend), 0.7); }
                 // rain and soot run down from the roof, damp comes up from the ground
-                c *= 1.0 - 0.38 * smoothstep(0.50, 0.85, vnoise(vec3f(u * 2.6, w.y * 0.10, own))) * smoothstep(2.0, 18.0, s.local_pos.y);
+                c *= 1.0 - 0.30 * smoothstep(0.45, 0.95, vnoise(vec3f(u * 2.6, w.y * 0.10, own))) * smoothstep(2.0, 18.0, s.local_pos.y);
                 let damp = smoothstep(2.6, 0.2, s.local_pos.y + 1.6 * (vnoise(q * vec3f(0.9, 0.3, 1.0)) - 0.5));
                 c = mix(c, c * vec3f(0.52, 0.53, 0.46), damp);
                 // where it fell off, the bricks show
@@ -701,7 +701,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 let tone = h3(vec3i(i32(floor(bq.x)), i32(row), 5));
                 let joint = max(step(0.94, fract(bq.x)), step(0.86, fract(bq.y))) * smoothstep(90.0, 20.0, dist);
                 let brick = mix(vec3f(0.27, 0.125, 0.080) * (0.6 + 0.8 * tone), vec3f(0.30, 0.275, 0.235), joint);
-                c = mix(c * (1.0 - 0.35 * smoothstep(0.640, 0.655, gone)), brick, hole);
+                c = mix(c * (1.0 - 0.25 * smoothstep(0.645, 0.655, gone)), brick, hole);
                 o.rough = 0.9; o.f0 = 0.03;
                 o.n = bump(w, n0, 5.0, 0.22 * smoothstep(80.0, 8.0, dist));
             } else if (kind == 1) {
