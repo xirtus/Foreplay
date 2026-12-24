@@ -732,7 +732,10 @@ pub fn shade_mouth(
         spec += l.colour * ggx(n, v, l.dir, rough, 0.045) * sharp * reach;
     }
     let ambient = sky(n) * (1.0 - 0.97 * depth) * ao.clamp(0.0, 1.0).sqrt();
-    albedo * (diffuse + ambient) + spec.min(Vec3::splat(40.0))
+    // What came in through the lips keeps bouncing between wet red walls: an
+    // open mouth is deep red with the tongue in sight, never a black hole.
+    let bounced = sky(v) * Vec3::new(1.0, 0.62, 0.56) * (0.6 * (1.0 - 0.72 * depth));
+    albedo * (diffuse + ambient + bounced) + spec.min(Vec3::splat(40.0))
 }
 
 /// ACES filmic tone map (Narkowicz fit).
