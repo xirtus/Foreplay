@@ -2483,11 +2483,13 @@ fn deep(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let tris = if game {
         jelly::moments(what.ends_with("near"))
     } else {
-        jelly::bloom(&mut Rng(3))
+        jelly::bloom(what == "jelly-inside", &mut Rng(3))
     };
     println!("{} triangles", tris.len());
     let (from, to, view, open) = match what {
         "game-jelly" => (vec3(0.5, -0.25, 5.2), vec3(0.0, -0.04, 0.0), 0.62, 0.0),
+        "jelly-side" => (vec3(0.9, 0.35, 5.1), vec3(0.02, -0.08, 0.0), 0.25, 0.018),
+        "jelly-inside" => (vec3(0.5, -0.25, 5.2), vec3(-0.02, -0.06, 0.0), 0.23, 0.006),
         "jelly-near" => (vec3(0.5, -0.25, 5.2), vec3(0.04, 0.05, 0.10), 0.115, 0.020),
         _ => (vec3(0.5, -0.25, 5.2), vec3(-0.02, -0.04, 0.0), 0.25, 0.026),
     };
@@ -2502,7 +2504,11 @@ fn deep(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         deep.lerp(high, k * k * 0.9 + k * 0.10 * (0.6 + 0.8 * shaft))
     };
     let matter = |k: u16, c: &Corner, _: bool, _: f32| jelly::matter(k, c);
-    let sun = (Vec3::Y, Vec3::ONE, 0.01);
+    let sun = (
+        vec3(-0.35, 0.86, 0.36).normalize(),
+        vec3(2.2, 2.7, 3.0),
+        0.01,
+    );
     let scene = Scene::new(tris, &matter, &sky, &sky, sun);
     let lens = Lens {
         eye: to + from,
