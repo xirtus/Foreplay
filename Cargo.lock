@@ -2144,6 +2144,7 @@ dependencies = [
  "foreplay-homestead",
  "foreplay-polyamour",
  "foreplay-quarry",
+ "foreplay-reef",
  "foreplay-seaflora",
  "foreplay-terrain",
  "foreplay-tessera-scatter",

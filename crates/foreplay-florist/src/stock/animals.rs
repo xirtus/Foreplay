@@ -7,7 +7,7 @@ use foreplay_bouquet::{Family, Grown, Habits, Lod, Matter, Part, Setting, Shelf,
 use foreplay_fauna::{Act, Body, Creature, Plan};
 
 #[derive(Clone, Copy)]
-enum From {
+enum Grows {
     Walks(fn(u64) -> Plan),
     Lives(fn(u64) -> Creature),
 }
@@ -29,10 +29,10 @@ struct Beast {
     /// Usual distance to the next one.
     apart: f32,
     home: Home,
-    from: From,
+    from: Grows,
 }
 
-const fn beast(id: &'static str, name: &'static str, words: &'static str, apart: f32, home: Home, from: From) -> Beast {
+const fn beast(id: &'static str, name: &'static str, words: &'static str, apart: f32, home: Home, from: Grows) -> Beast {
     Beast { id, name, words, apart, home, from }
 }
 
@@ -40,7 +40,7 @@ const DOES: &[(&str, &str)] = &[("rest", "Resting"), ("go", "Moving")];
 const FLIES: &[(&str, &str)] = &[("rest", "Sitting"), ("glide", "Gliding"), ("rush", "Flying")];
 
 pub fn put(shelf: &mut Shelf) {
-    use From::{Lives, Walks};
+    use Grows::{Lives, Walks};
     for b in [
         beast("deer", "Deer", "doe forest", 6.0, Home::Land, Walks(Plan::deer)),
         beast("buck", "Buck", "deer stag antlers forest", 9.0, Home::Land, Walks(Plan::buck)),
@@ -116,12 +116,12 @@ fn animal(b: Beast) -> Stock {
             // detail by how large it is, so a mouse gets as much care as a horse
             let cell = |reach: f32| reach / if ask.draft { 60.0 } else { 150.0 };
             let (body, at): (Body, Vec<(Vec3, Vec3)>) = match from {
-                From::Walks(f) => {
+                Grows::Walks(f) => {
                     let b = f(ask.seed).grow(cell(apart.min(8.0) * 0.28));
                     let at = b.vertices.iter().map(|v| (v.pos, v.normal)).collect();
                     (b, at)
                 }
-                From::Lives(f) => {
+                Grows::Lives(f) => {
                     let c = f(ask.seed);
                     let does = match (home, act.as_str()) {
                         (Home::Sea, _) | (_, "go") => Act::Go,
