@@ -25,6 +25,8 @@ pub const STEP: f32 = 1.0 / 60.0;
 const GIVE: f32 = 0.01;
 /// The front of a car folds at about this force, newtons; what holds more stays standing.
 const FOLDS: f32 = 450_000.0;
+/// Share of the work of breaking something that goes into the metal of the car.
+const MARKS: f32 = 0.3;
 /// Slower than this a car leans on a wall but breaks nothing, m/s.
 const TAP: f32 = 2.0;
 
@@ -163,10 +165,17 @@ impl Block {
     /// A building on its ground and a parked car at `at`, looking along `way` (building's axes).
     #[must_use]
     pub fn new(frame: Frame, ground: Ground, car: VehicleArchetype, at: Vec2, way: Vec2) -> Self {
+        Self::with_car(frame, ground, |at, yaw, street| Vehicle::new(car, at, yaw, street), at, way)
+    }
+
+    /// The same with a car of your own making, for example [`Vehicle::from_parts`]: that one folds
+    /// and dents part by part.
+    #[must_use]
+    pub fn with_car(frame: Frame, ground: Ground, car: impl FnOnce(Vec3, f32, &dyn WorldQuery) -> Vehicle, at: Vec2, way: Vec2) -> Self {
         let mut wreck = Wreck::new(frame, ground.clone(), STEP);
         let street = Street { ground: &ground, solids: &[], bones: &[] };
         let to = car_side(way.extend(0.0));
-        let mut car = Vehicle::new(car, car_side(at.extend(ground.height(at.x, at.y) + 1.0)), to.x.atan2(to.z), &street);
+        let mut car = car(car_side(at.extend(ground.height(at.x, at.y) + 1.0)), to.x.atan2(to.z), &street);
         car.occupied = true;
         let movers = bars(&car).map(|l| wreck.add_mover(l)).to_vec();
         Self { fire: Fire::new(&wreck), wreck, car, ground, time: 0.0, smashed: 0, movers, giant: None, lick: 0.0, glare: 0.0, solids: Vec::new(), blow: Default::default() }
@@ -178,7 +187,12 @@ impl Block {
             None => self.giant = Some((Grip::new(&mut self.wreck, &bones), bones)),
             Some((grip, old)) => {
                 grip.follow(&mut self.wreck, &bones);
-                stomp(&mut self.car, old, &bones);
+                if self.car.shell().is_some() {
+                    let at = self.car.pos;
+                    trample(&mut self.car, self.ground.height(at.x, -at.z), old, &bones);
+                } else {
+                    stomp(&mut self.car, old, &bones);
+                }
                 *old = bones;
             }
         }
@@ -226,6 +240,8 @@ impl Block {
         let half = Vec3::from(self.car.spec.half_extents) + 0.30;
         let (pos, back) = (self.car.pos + start * dt, self.car.rot.inverse());
         let mut hit = Vec::new();
+        // where it was struck, which way and how hard, for a car that bends part by part
+        let mut dents: Vec<(Vec3, Vec3, f32)> = Vec::new();
         self.solids.retain(|s| {
             // nearest point to the car's middle, then to that point of its body
             let mut on = s.nearest(house_side(pos)).0;
@@ -257,10 +273,19 @@ impl Block {
                 return true;
             }
             let push = v.normalize_or_zero() * cost;
+            if self.car.crashing() {
+                self.car.shoved(there, -push);
+            }
             self.car.vel -= push / mass;
             // off centre it turns the car
             let arm = there - self.car.pos;
             self.car.ang.y -= arm.cross(push).y / (mass * (half.x * half.x + half.z * half.z) / 3.0);
+            // boards that come together leave one mark
+            let joules = cost * toward * MARKS;
+            match dents.iter_mut().find(|d| d.0.distance_squared(there) < 0.16) {
+                Some(d) => d.2 += joules,
+                None => dents.push((there, -way, joules)),
+            }
             self.blow.0 += cost;
             self.blow.1 += local * cost;
             self.blow.2 -= back * way * cost;
@@ -269,6 +294,9 @@ impl Block {
         });
         // one wall is one blow to the car, however many boards it has
         let (sum, place, way) = self.blow;
+        for (at, way, joules) in dents {
+            dent(&mut self.car, at, way, joules);
+        }
         if sum > 0.0 && (hit.is_empty() || sum > 2.0 * IMPACT_THRESHOLD) {
             let spec = self.car.spec;
             self.car.damage.apply_impact(place / sum, way.normalize_or_zero(), sum, &spec);
@@ -296,7 +324,12 @@ impl Block {
             if inward < 2.0 || own < 2.0 {
                 continue;
             }
+            let at = self.car.pos + self.car.rot * local.clamp(-half, half);
+            if self.car.crashing() {
+                self.car.shoved(at, v * own);
+            }
             self.car.vel += v * (own / (mass + own));
+            dent(&mut self.car, at, v.normalize_or_zero(), 0.5 * own * inward * inward);
             self.car.damage.apply_impact(local.clamp(-half, half), back * v.normalize_or_zero(), own * inward, &spec);
         }
     }
@@ -343,6 +376,36 @@ impl Block {
     #[must_use]
     pub fn bones(&self) -> &[Bone] {
         self.giant.as_ref().map_or(&[], |g| &g.1)
+    }
+}
+
+/// Bends the metal of a car made of parts where something struck it.
+fn dent(car: &mut Vehicle, at: Vec3, way: Vec3, joules: f32) {
+    if car.shell().is_some() && !car.crashing() && joules > 15.0 {
+        // from well outside, and no more than a thing that breaks can give to one place
+        car.struck(at - way * 1.2, way, 2.6, 0.16, joules.min(2500.0), 0.0);
+    }
+}
+
+/// A limb of the giant on a car made of parts: every node of it that is inside the limb is pushed out.
+fn trample(car: &mut Vehicle, ground: f32, old: &[Bone], now: &[Bone]) {
+    for (o, b) in old.iter().zip(now).filter(|(_, b)| b.solid) {
+        let (a, ab) = (car_side(b.a), car_side(b.b) - car_side(b.a));
+        let (oa, oab) = (car_side(o.a), car_side(o.b) - car_side(o.a));
+        let near = |p: Vec3| ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+        let reach = Vec3::from(car.spec.half_extents).length() + 1.0;
+        if (a + ab * near(car.pos)).distance(car.pos) > reach + b.ra.max(b.rb) {
+            continue;
+        }
+        car.crushed(ground, |p| {
+            let t = near(p);
+            let on = a + ab * t;
+            let wide = b.ra + (b.rb - b.ra) * t;
+            let out = (p - on).try_normalize()?;
+            // a car on the ground is pressed down by it, never up into it
+            let out = if out.y < 0.0 || on.y > p.y { out } else { out.with_y(0.0).try_normalize()? };
+            (p.distance_squared(on) < wide * wide).then(|| (on + out * wide, out, (on - oa - oab * t) / STEP))
+        });
     }
 }
 
@@ -462,6 +525,56 @@ mod tests {
         println!("engine {:.0}, dents {:?}", s.car.engine_health, s.car.damage.zones);
         assert!(s.car.engine_health < 700.0);
         assert!(s.car.damage.zones.iter().any(|z| *z > 0.1));
+        assert!(s.car.pos.is_finite() && s.car.pos.y < 3.0, "{}", s.car.pos);
+    }
+
+    /// A car made of its real parts, `away` metres in front of the wall.
+    fn real(away: f32, speed: f32) -> (Block, f32) {
+        let b = plan(&Brief::new(Usage::House));
+        let (lo, hi, _) = b.extent();
+        let (left, line) = (lo[0] as f32, (lo[1] + hi[1]) as f32 * 0.5);
+        let car = foreplay_crumple::CARS.iter().find(|c| c.name == "poplin").unwrap();
+        let pattern = std::sync::Arc::new(foreplay_crumple::live::Pattern::new(car));
+        let make = |at, yaw, street: &dyn WorldQuery| Vehicle::from_parts(pattern, at, yaw, street);
+        let mut s = Block::with_car(build(&b, Detail::for_building(&b)), Ground::around(&b), make, Vec2::new(left - away, line), Vec2::X);
+        s.car.vel = car_side(Vec3::X * speed);
+        (s, left)
+    }
+
+    fn bent(s: &Block) -> f32 {
+        let shell = s.car.shell().unwrap();
+        let new = shell.pattern().skin.points.iter().map(|p| *p - shell.origin());
+        shell.skin(s.car.pos, s.car.rot).0.iter().zip(new).map(|(a, b)| a.distance(b)).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn a_real_car_goes_into_the_house_and_comes_out_dented() {
+        let (mut s, left) = real(6.0, 22.0);
+        run(&mut s, 1.5, &VehicleInput::default());
+        let nose = house_side(s.car.pos).x + s.car.spec.half_extents[2] - left;
+        println!("{} parts smashed, nose {nose:.1} m past the wall at {:.1} m/s, bent {:.2} m, {} scraps", s.smashed, s.car.vel.length(), bent(&s), s.car.shell().unwrap().scraps.len());
+        assert!(s.smashed > 5, "{}", s.smashed);
+        assert!(nose > 0.8, "{nose}");
+        assert!(s.car.vel.length() < 16.0, "{}", s.car.vel);
+        assert!(bent(&s) > 0.02);
+    }
+
+    #[test]
+    fn a_giant_foot_crushes_a_real_car() {
+        let (mut s, _) = real(8.0, 0.0);
+        run(&mut s, 0.5, &VehicleInput { handbrake: true, ..Default::default() });
+        let at = house_side(s.car.pos);
+        // the highest metal under the middle of the foot
+        let top = |s: &Block| s.car.shell().unwrap().skin(s.car.pos, s.car.rot).0.iter().map(|p| s.car.pos + s.car.rot * *p).filter(|p| house_side(*p).truncate().distance(at.truncate() + Vec2::X * 0.3) < 0.35).map(|p| p.y).fold(f32::MIN, f32::max);
+        let roof = top(&s);
+        let foot = |z: f32| vec![Bone { a: at + Vec3::new(0.3, 0.0, z), b: at + Vec3::new(0.3, 0.0, z + 8.0), ra: 1.0, rb: 1.4, hide: Hide::Plates, solid: true }];
+        for k in 0..60 {
+            s.giant(foot((3.4 - 0.12 * k as f32).max(1.1)));
+            s.step(&VehicleInput::default());
+        }
+        let now = top(&s);
+        println!("roof from {roof:.2} to {now:.2} m, bent {:.2} m", bent(&s));
+        assert!(now < roof - 0.4, "{roof} {now}");
         assert!(s.car.pos.is_finite() && s.car.pos.y < 3.0, "{}", s.car.pos);
     }
 }

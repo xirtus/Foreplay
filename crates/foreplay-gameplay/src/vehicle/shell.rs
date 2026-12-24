@@ -373,6 +373,7 @@ impl Vehicle {
         if let Some(b) = bike {
             car.make_cycle(b, &pattern, world);
         }
+        car.bay = car.ride.is_none().then(|| super::Bay::of(&pattern));
         car.shell = Some(Box::new(Shell::new(pattern)));
         if car.ride.is_none() {
             car.take_weight();
@@ -464,6 +465,38 @@ impl Vehicle {
             self.knock(at, dir.normalize_or_zero() * push);
         }
         Some((at, hit.deep))
+    }
+
+    /// Knocks the car as a whole, newton seconds, also in the middle of a crash.
+    pub fn shoved(&mut self, at: Vec3, push: Vec3) {
+        match &mut self.shell {
+            Some(s) if s.crashing => s.wreck.strike(push, at),
+            _ => self.knock(at, push),
+        }
+    }
+
+    /// Something far heavier than the car lies on it, stamps on it or sweeps through it: a car made
+    /// of parts is crushed by it in its next step. `inside` says for a place in the world where the
+    /// nearest surface of that thing is, which way it faces and how fast it moves, if the place is
+    /// inside. True when it touches the car.
+    pub fn crushed(&mut self, ground: f32, inside: impl Fn(Vec3) -> Option<(Vec3, Vec3, Vec3)>) -> bool {
+        let (pos, rot) = (self.pos, self.rot);
+        let Some(s) = &self.shell else { return false };
+        let pat = s.wreck.pattern.clone();
+        let place = |i: usize| if s.crashing { s.wreck.at[i] } else { pos + rot * (s.wreck.at[i] - s.origin) };
+        let on: Vec<(usize, (Vec3, Vec3, Vec3))> = (0..pat.nodes()).filter_map(|i| Some((i, inside(place(i))?))).collect();
+        let Some(&(_, (at, normal, velocity))) = on.first() else { return false };
+        if !s.crashing {
+            let closing = (velocity - self.vel).dot(normal);
+            if closing < 0.5 {
+                return true;
+            }
+            self.begin_crash(at, normal, closing, ground);
+        }
+        if let Some(s) = &mut self.shell {
+            s.later.extend(on.into_iter().map(|(i, (at, normal, velocity))| (i as u32, Face { whose: Whose::World, at, normal, velocity, friction: 0.6 })));
+        }
+        true
     }
 
     /// Rolling into something too slowly to crash still marks a panel. `share` is how much of the
@@ -644,6 +677,9 @@ impl Vehicle {
         self.vel = done.speed + done.spin.cross(self.pos - done.middle);
         self.scatter(done.off);
         self.read_damage();
+        if let (Some(b), Some(s)) = (&mut self.bay, &self.shell) {
+            b.crashed(&s.wreck, |fault| self.events.push(VehicleEvent::Failed { fault }));
+        }
     }
 
     /// Pieces that fly off become bodies of their own.
@@ -731,7 +767,9 @@ impl Vehicle {
             self.events.push(VehicleEvent::PartDetached { part, pos });
         }
         // how hard it was, felt by the engine
-        self.engine_health = self.engine_health.min(super::wreck::ENGINE_MAX * (1.0 - 0.95 * self.damage.front_peak));
+        // (where the parts are known one by one, a blow alone lights no fire: petrol or oil does)
+        let least = if self.bay.is_some() { self.engine_health.min(1.4 * super::wreck::FIRE) } else { 0.0 };
+        self.engine_health = self.engine_health.min((super::wreck::ENGINE_MAX * (1.0 - 0.95 * self.damage.front_peak)).max(least));
     }
 
     /// Rip one of the latched parts off a car made of parts, outwards along `out`.

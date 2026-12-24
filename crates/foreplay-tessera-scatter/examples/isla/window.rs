@@ -14,7 +14,8 @@ use std::time::Instant;
 use bevy_math::{Vec2, Vec3, Vec3Swizzles as _};
 use foreplay_gameplay::vehicle::VehicleInput;
 use foreplay_isla::{DISTRICTS, Isla};
-use foreplay_tessera_scatter::ScatterInstance;
+use foreplay_ground::Wind;
+use foreplay_tessera_scatter::{ScatterInstance, Sway};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, ElementState, MouseButton, WindowEvent};
@@ -28,6 +29,7 @@ use crate::land::{CROWN, SEA};
 use crate::life::Life;
 use crate::render::{Renderer, Res, Sun, View, look};
 use crate::walls::Walls;
+use crate::yard::Yard;
 
 /// Height of the eyes above the ground, metres.
 const EYES: f32 = 1.68;
@@ -41,6 +43,10 @@ struct App<'a> {
     shown: Vec<ScatterInstance>,
     action: Option<Action>,
     life: Life,
+    /// Grass and leaves round the eyes, and how they move in the wind.
+    yard: Yard,
+    sways: Vec<Sway>,
+    wind: Wind,
     driving: bool,
     isla: &'a Isla,
     size: (u32, u32),
@@ -147,6 +153,12 @@ impl App<'_> {
         self.step(dt);
         self.act(dt)?;
         self.life.step(dt, self.eye, self.isla, &mut self.walls, &self.r, &mut self.shown)?;
+        if self.height() < 40.0 {
+            let action = self.action.as_ref();
+            self.yard.step(self.eye, &self.walls, |p| action.is_some_and(|a| a.covers(p)), &self.r, &mut self.shown)?;
+        }
+        self.wind.advance(dt);
+        self.r.wind(self.wind, &self.sways)?;
         let to = self.ahead();
         let want = self.eye + Vec3::new(to.x, 0.0, to.z).normalize_or_zero() * LIT * 0.6;
         if self.lit.xz().distance(want.xz()) > LIT * 0.35 {
@@ -320,16 +332,20 @@ impl ApplicationHandler for App<'_> {
 }
 
 /// Opens the window and stays until it is closed.
-pub fn open(r: Renderer, s: &Scene, isla: &Isla, action: Option<Action>, mut life: Life, size: (u32, u32)) -> Res<()> {
+pub fn open(r: Renderer, s: &Scene, isla: &Isla, action: Option<Action>, mut life: Life, yard: Yard, size: (u32, u32)) -> Res<()> {
     println!("click to look around; W A S D, Space and C to move, Shift faster, F walk or fly, 1 to 9 the districts, B the block with the car, E in and out of it, G the giant, T a torch to the house, R builds it again, Escape to leave");
     let now = Instant::now();
-    let still = &s.instances[..action.as_ref().map_or(life.first, |a| a.first.min(life.first))];
+    let still = &s.instances[..yard.first];
+    let sways = yard.sways(s.protos.len());
     life.start();
     let mut app = App {
         r,
         shown: s.instances.clone(),
         action,
         life,
+        yard,
+        sways,
+        wind: Wind { velocity: [2.6, 1.1], gusts: 0.7, ..Wind::default() },
         driving: false,
         isla,
         size,

@@ -827,12 +827,16 @@ impl Physique {
             LocomotionBalanceState::SteppingToRecover => 5.0,
             LocomotionBalanceState::Stumbling => 2.6,
             // the capture point ran away: go down
-            LocomotionBalanceState::RagdollCollapse | LocomotionBalanceState::GettingUp => 0.0,
+            LocomotionBalanceState::RagdollCollapse | LocomotionBalanceState::GettingUp if posed.is_some() => 0.0,
+            // nobody has seen this body yet, so there is no pose to fall from: it stumbles on
+            _ => 3.0,
         };
         if matches!(self.balance.state, LocomotionBalanceState::RagdollCollapse) {
             self.balance = BalanceController { config: self.balance.config, ..BalanceController::default() };
-            let j = self.push * BODY_MASS * 0.5;
-            self.pending.push(Hit { point: com, impulse: j, zone: Zone::Belly, knockdown: true });
+            if posed.is_some() {
+                let j = self.push * BODY_MASS * 0.5;
+                self.pending.push(Hit { point: com, impulse: j, zone: Zone::Belly, knockdown: true });
+            }
         }
         out.push = self.push;
         out.control = match self.balance.state {
@@ -1008,6 +1012,18 @@ mod tests {
         let l = r.points()[L_KN].distance(r.points()[L_FT]);
         let l0 = sk.bind[rig::L_SHIN].distance(sk.bind[rig::L_FOOT]);
         assert!((l - l0).abs() < 0.03, "shin {l} vs {l0}");
+    }
+
+    #[test]
+    fn a_body_never_drawn_is_knocked_aside_and_comes_to_rest() {
+        let w = FlatWorld::new(0.0);
+        let mut p = Physique::default();
+        let mut feet = Vec3::ZERO;
+        p.hit(Hit { point: Vec3::Y, impulse: Vec3::X * 8.0 * BODY_MASS, zone: Zone::Belly, knockdown: true });
+        for i in 0..600 {
+            feet += p.step(feet, Vec3::ZERO, 0.0, &w, i as f32 * DT, None, false).push * DT;
+        }
+        assert!((0.5..8.0).contains(&feet.length()) && !p.active(), "ends up {feet}");
     }
 
     #[test]

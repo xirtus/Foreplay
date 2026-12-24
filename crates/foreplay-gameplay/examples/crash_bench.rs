@@ -160,6 +160,9 @@ impl Log {
         }
         self.metal += f32::from(u8::from(c.shell().is_some_and(|s| s.crashing()))) * SIM_DT;
         for e in c.events() {
+            if let VehicleEvent::Failed { fault } = e {
+                print!("[{}] ", fault.says());
+            }
             match e {
                 VehicleEvent::TyreBurst { .. } => self.burst += 1,
                 VehicleEvent::Scrape { .. } => self.sparks += 1,
@@ -307,7 +310,7 @@ fn main() {
     corner.boxes.push(solid(0.0, 8.0, 0.15, 60.0));
     for p in &list {
         let long = p.bounds.1.z - p.bounds.0.z;
-        for kmh in [35.0, 56.0, 100.0] {
+        for kmh in [18.0, 35.0, 56.0, 100.0] {
             if on("wall") {
                 follow(&wall, car(p, Vec3::ZERO, 0.0, kmh, &flat), None, "wall");
             }

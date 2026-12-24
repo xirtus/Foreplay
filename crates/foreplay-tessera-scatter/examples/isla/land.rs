@@ -202,33 +202,45 @@ pub fn unit(h: u32) -> f32 {
     ((h >> 22) ^ h) as f32 / u32::MAX as f32
 }
 
-/// A lumpy crown on a short trunk: how a forest tree looks from more than a hundred metres away.
-fn crown(seed: u32, fine: usize) -> PieceMesh {
+/// How the trees of the forest grow: height of the crown to its width, how far its boughs reach
+/// out, and how low they hang.
+const HABITS: [(f64, f64, f64); 6] = [
+    // a broad rain tree, two round ones, a tall one that stands over the others, a flat
+    // umbrella and a narrow one
+    (0.55, 0.72, 0.15), (0.85, 0.55, 0.35), (0.75, 0.62, 0.30), (1.45, 0.45, 0.55), (0.30, 0.85, 0.05), (1.70, 0.30, 0.80),
+];
+
+/// The crown of a forest tree as it looks from afar: boughs that each carry a cloud of leaves of
+/// their own, with gaps and shadow between them. `fine` boughs stand round the middle one.
+fn crown(seed: u32, fine: usize, cols: usize) -> PieceMesh {
     let mut m = Mesher::default();
-    let (rows, cols) = (fine, fine * 2);
-    let lump = |d: DVec3| {
-        let mut r = 0.72;
-        for k in 0..9 {
-            let a = f64::from(unit(seed * 97 + k)) * std::f64::consts::TAU;
-            let y = f64::from(unit(seed * 97 + k + 40)) * 1.3 - 0.35;
-            let c = DVec3::new(a.cos(), y, a.sin()).normalize();
-            r += 0.30 * (-(d - c).length_squared() * 3.2).exp();
+    let r = |k: usize| f64::from(unit(seed * 97 + k as u32));
+    let (tall, reach, low) = HABITS[seed as usize % HABITS.len()];
+    for b in 0..=fine {
+        let a = b as f64 * 2.399 + r(b * 5) * 1.1;
+        // the middle bough on top, the others round it, the lower the farther out
+        let t = b as f64 / fine as f64;
+        let out = reach * t.sqrt() * (0.75 + 0.5 * r(b * 5 + 1));
+        let c = DVec3::new(a.cos() * out, 0.75 + tall * (0.42 - (0.42 + low) * t * (0.7 + 0.6 * r(b * 5 + 2))), a.sin() * out);
+        let size = (0.52 - 0.16 * t) * (0.8 + 0.45 * r(b * 5 + 3));
+        let form = DVec3::new(1.0, (0.55 + 0.25 * tall).min(0.9), 1.0) * size;
+        let rows = cols / 2;
+        let mut ids = Vec::new();
+        for j in 0..=rows {
+            for i in 0..=cols {
+                let (t, a) = (j as f64 / rows as f64 * std::f64::consts::PI * 0.86, (i % cols) as f64 / cols as f64 * std::f64::consts::TAU);
+                let d = DVec3::new(t.sin() * a.cos(), t.cos(), t.sin() * a.sin());
+                let ragged = 0.82 + 0.36 * r(400 + b * 64 + j * cols + i % cols);
+                // light falls on the whole tree more than on the single bough
+                let n = d * 0.75 + (c - DVec3::Y * 0.6 + d * size).normalize_or(DVec3::Y) * 0.6;
+                ids.push(m.v(c + d * form * ragged, n, DVec2::ZERO, 0.0));
+            }
         }
-        d * r * DVec3::new(1.0, 0.62, 1.0)
-    };
-    let mut ids = Vec::new();
-    for j in 0..=rows {
-        for i in 0..=cols {
-            let (t, a) = (j as f64 / rows as f64 * std::f64::consts::PI, i as f64 / cols as f64 * std::f64::consts::TAU);
-            let d = |t: f64, a: f64| DVec3::new(t.sin() * a.cos(), t.cos(), t.sin() * a.sin());
-            let p = lump(d(t, a));
-            ids.push(m.v(p + DVec3::Y * 0.75, (p * DVec3::new(1.0, 2.0, 1.0)).normalize(), DVec2::ZERO, 0.0));
-        }
-    }
-    for j in 0..rows {
-        for i in 0..cols {
-            let k = j * (cols + 1) + i;
-            m.quad([ids[k], ids[k + 1], ids[k + cols + 2], ids[k + cols + 1]]);
+        for j in 0..rows {
+            for i in 0..cols {
+                let k = j * (cols + 1) + i;
+                m.quad([ids[k], ids[k + 1], ids[k + cols + 2], ids[k + cols + 1]]);
+            }
         }
     }
     m.done()
@@ -299,9 +311,9 @@ pub fn forest(s: &mut Scene, isla: &Isla, clear: &[DVec2]) -> usize {
     let clear: HashSet<_> = clear.iter().map(|p| cell(p.as_vec2())).collect();
     let crowns: Vec<u32> = (0..6)
         .map(|k| {
-            let lod = |fine, min_px| crate::house::lod(&crown(k, fine), min_px);
+            let lod = |boughs, cols, min_px| crate::house::lod(&crown(k, boughs, cols), min_px);
             let mut lods = leafy(k);
-            lods.extend([lod(9, 14.0), lod(5, 0.0)]);
+            lods.extend([lod(13, 8, 16.0), lod(6, 6, 0.0)]);
             s.protos.push(ScatterPrototype { lods, material: CROWN, two_sided: true });
             s.protos.len() as u32 - 1
         })
