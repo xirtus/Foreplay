@@ -241,6 +241,10 @@ impl Hero {
         Some(h)
     }
 
+    pub fn skeleton(&self) -> &rig::Skeleton {
+        &self.ch.sk
+    }
+
     /// Is this one of the weapons a hand holds?
     pub fn is_weapon(&self, mesh: &Arc<Mesh>) -> bool {
         self.weapons.iter().any(|(_, m)| Arc::ptr_eq(m, mesh))

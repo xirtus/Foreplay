@@ -38,6 +38,8 @@ pub struct Alive {
     pub crowd: Option<Crowd>,
     /// Bodies for those who drive the traffic.
     pub riders: Option<Riders>,
+    /// Those thrown out of their cars, and those who climbed out.
+    pub bailout: super::bailout::Bailout,
     /// The window loop is running (open the sound device).
     pub live: bool,
     pub bus: GameplayEventBus,
@@ -122,6 +124,7 @@ impl Alive {
             traffic: Traffic::new(lay),
             crowd,
             riders: None,
+            bailout: super::bailout::Bailout::default(),
             live: false,
             bus,
             cursor,
@@ -200,7 +203,9 @@ impl Alive {
         let walkers = a.crowd.as_ref().map(Crowd::positions).unwrap_or_default();
         let mut walk_avoid: Vec<Vec3> = walkers.clone();
         walk_avoid.extend(player);
+        walk_avoid.extend(a.bailout.positions());
         a.traffic.step(DT, &mut g.garage, &world, g.driving, a.eye, &walk_avoid);
+        a.bailout.step(&mut g.garage, &mut a.traffic, a.riders.as_ref(), &world, a.eye, t);
         if let Some(c) = a.crowd.as_mut() {
             let mut avoid: Vec<(Vec3, f32)> = g.garage.cars.iter().map(|c| (c.pos, 2.6)).collect();
             avoid.extend(player.map(|p| (p, 0.5)));
@@ -467,6 +472,7 @@ impl Alive {
         }
         if let Some(r) = a.riders.as_mut() {
             frame.draws.extend(r.draws(a.traffic.at_the_wheel(), &g.garage, eye, &world, t));
+            frame.draws.extend(r.outside(&mut a.bailout.people, eye, &world, t));
         }
         // rain: splashes on the ground around the camera, lightning bolts
         let mut segs = Vec::new();

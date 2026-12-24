@@ -547,6 +547,14 @@ impl Vehicle {
         (self.rot * out).with_y(0.0)
     }
 
+    /// Somebody goes through a pane while the car folds: it leaves its frame.
+    pub fn burst(&mut self, pane: Pane) {
+        let Some(s) = self.shell.as_mut().filter(|s| s.crashing) else { return };
+        if let Some(b) = s.wreck.pattern.body(pane_names(pane)) {
+            s.wreck.tear(b);
+        }
+    }
+
     pub fn crashing(&self) -> bool {
         self.shell.as_ref().is_some_and(|s| s.crashing)
     }

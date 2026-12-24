@@ -233,16 +233,31 @@ pub struct Driver {
     dazed_until: f32,
     /// Out of the car, for the player to drive it.
     ousted: bool,
+    /// Wears the belt.
+    belt: bool,
+}
+
+/// Somebody at the wheel, as [`super::bailout`] sees them.
+#[derive(Clone, Copy, Debug)]
+pub struct Aboard {
+    pub car: usize,
+    pub belt: bool,
+    /// Not dazed, nor out cold.
+    pub awake: bool,
+    /// The car has been given up.
+    pub stranded: bool,
 }
 
 impl Driver {
     fn new(car: usize, (lane, dir, s): (usize, f32, f32), mishaps: f32) -> Self {
         let rng = 0x1234_5678_9abc_def1u64 ^ ((car as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        let mut d = Self { car, lane, dir, s, phase: Phase::Cruise, stuck: 0.0, last_junction: None, input: VehicleInput::default(), rng, released: false, mind: Mind::of(0.5, 0.5, 0.5, 1.0, 0.0, 0.0), next_look: 0.0, away_until: 0.0, seen: (f32::MAX, 0.0, false), creep: 0.0, thrown: 0.0, dazed_until: 0.0, ousted: false };
+        let mut d = Self { car, lane, dir, s, phase: Phase::Cruise, stuck: 0.0, last_junction: None, input: VehicleInput::default(), rng, released: false, mind: Mind::of(0.5, 0.5, 0.5, 1.0, 0.0, 0.0), next_look: 0.0, away_until: 0.0, seen: (f32::MAX, 0.0, false), creep: 0.0, thrown: 0.0, dazed_until: 0.0, ousted: false, belt: true };
         let [bold, hot, diligent, able, drink, sleep] = std::array::from_fn(|_| d.rand());
         let drunk = if drink < 0.08 { 0.4 + 5.0 * drink } else { 0.0 };
         d.mind = Mind::of(bold, hot, diligent, 0.5 + 0.5 * able, drunk, (sleep - 0.8).max(0.0));
         d.mind.drift_off *= mishaps;
+        // one in ten never wears it, and who has been drinking forgets it
+        d.belt = drunk == 0.0 && (car as u32 + 1).wrapping_mul(2_654_435_769) >> 8 > (0.1 * 16_777_216.0) as u32;
         d
     }
 
@@ -407,7 +422,7 @@ impl Traffic {
             garage.cars[i] = car;
             let mut d = Driver::new(i, (li, dir, lane.wrap(s)), if nods { 0.0 } else { self.mishaps });
             if nods {
-                d.away_until = self.time + 4.0;
+                (d.away_until, d.belt) = (self.time + 4.0, false);
             }
             garage.autopilot.insert(i, VehicleInput { throttle: 0.3, ..VehicleInput::default() });
             self.drivers.push(d);
@@ -729,6 +744,18 @@ impl Traffic {
     /// Who sits in which car, and how limp (0..1): dazed, or out cold.
     pub fn at_the_wheel(&self) -> impl Iterator<Item = (usize, f32)> + '_ {
         self.drivers.iter().filter(|d| !d.ousted).map(|d| (d.car, if d.thrown > OUT { 1.0 } else if self.time < d.dazed_until { 0.5 } else { 0.0 }))
+    }
+
+    /// Everyone still in their car.
+    pub fn aboard(&self) -> impl Iterator<Item = Aboard> + '_ {
+        self.drivers.iter().filter(|d| !d.ousted).map(|d| Aboard { car: d.car, belt: d.belt, awake: self.time > d.dazed_until && d.thrown <= OUT, stranded: d.released })
+    }
+
+    /// Whoever drove this car has left it.
+    pub fn leaves(&mut self, car: usize) {
+        for d in self.drivers.iter_mut().filter(|d| d.car == car) {
+            (d.ousted, d.released) = (true, true);
+        }
     }
 
     /// Throttle of the AI car `i` (for engine load), if it is driven by AI.

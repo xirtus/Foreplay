@@ -161,3 +161,12 @@ driver. The island shows steam, a line on the dash, and puddles and drops on har
 Into a wall, the saloon and the off-roader lose at most a radiator at 18 km/h, also belt, fan and air box by 56 km/h,
 and at 100 km/h the engine leaves its mounts (`crash_bench wall poplin,denim`). How far each part may move, the size
 of the leaks and the heat balance are judged, not measured.
+
+**Out of the car** (`foreplay-showcase/src/play/bailout.rs`). One driver in ten wears no belt, nor does one who has
+been drinking (`Traffic::aboard`). When the car stops they keep going: after 55 cm they are at the windscreen, and
+faster than 29 km/h, seen from the car, they go through it (`Vehicle::burst`), or through a side window that has already
+burst; the rest of the speed throws them. They tumble as a ragdoll that cars push aside, and stay down after a blow
+above 36 km/h. Whoever still sits in a car that will not go on comes to, opens the door, turns round on the sill, stands
+up and walks four metres off; a jammed door takes a second longer, from a car on its roof one crawls, from a burning
+one one runs. Cars can hit them again. `FP_WATCH=1,-3,2.2,-5` keeps the camera that far from the driver of car 1. The
+speeds and shares are judged, not measured. The player and passengers are not thrown out yet.
