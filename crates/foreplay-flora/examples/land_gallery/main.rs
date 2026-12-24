@@ -302,7 +302,7 @@ fn meadow(
         let z = -reach * (2.6 + 2.2 * dice() + 0.5 * (x / reach).sin());
         let (kind, yaw, scale) = (
             (dice() * 4.0) as usize * 2,
-            dice() * 6.28,
+            dice() * std::f32::consts::TAU,
             0.6 + 0.5 * dice(),
         );
         let scale = scale * (reach / 45.0).clamp(0.12, 1.2);
@@ -326,6 +326,11 @@ fn meadow(
         }
         let (proto, scale) = bag[(dice() * bag.len() as f32) as usize];
         let scale = scale * (0.7 + 0.7 * dice());
-        things.push(place(proto, [x, land(x, z, size), z], dice() * 6.28, scale));
+        things.push(place(
+            proto,
+            [x, land(x, z, size), z],
+            dice() * std::f32::consts::TAU,
+            scale,
+        ));
     }
 }
