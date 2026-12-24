@@ -251,6 +251,59 @@ fn sun_shadows_darken_the_ground_under_a_roof() {
     assert!((i32::from(open.0) - 153).abs() <= 1 && (i32::from(shaded.0) - 26).abs() <= 1, "{open:?} {shaded:?}");
 }
 
+/// A pane over the floor tints it; drawn before the floor or not, it hides nothing.
+#[test]
+fn one_looks_through_a_pane() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        assert!(std::env::var_os("TESSERA_REQUIRE_GPU").is_none(), "no graphics adapter found");
+        return;
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    let quad = |half: f32, material: u32| ScatterPrototype {
+        lods: vec![ScatterLod {
+            vertices: [[-half, -half], [half, -half], [-half, half], [half, half]]
+                .map(|p| crate::ScatterVertex { pos: [p[0], 0.0, p[1]], normal: [0.0, 1.0, 0.0], ..Default::default() })
+                .to_vec(),
+            indices: vec![0, 2, 1, 1, 2, 3],
+            min_px: 0.0,
+        }],
+        material,
+        two_sided: true,
+    };
+    let at = |y: f32, proto: u32| ScatterInstance {
+        m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, 0.0]],
+        proto,
+        ..Default::default()
+    };
+    let wgsl = "
+        struct GBufferOut { @location(0) colour: vec4f };
+        fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut {
+            if (s.material == 7u) { return GBufferOut(vec4f(0.0, 0.0, 0.2, 0.5)); }
+            return GBufferOut(vec4f(1.0, 0.0, 0.0, 1.0));
+        }";
+    let mut sc = crate::ScatterRenderer::with_options(
+        &device,
+        &[quad(0.5, 7 | crate::SEE_THROUGH), quad(2.0, 1)],
+        wgsl,
+        &crate::ScatterOptions {
+            output: crate::ScatterOutput::GBuffer(&[wgpu::TextureFormat::Rgba8Unorm]),
+            depth_format: wgpu::TextureFormat::Depth32Float,
+            depth_view_format: wgpu::TextureFormat::Depth32Float,
+            depth_views: 0,
+            extra_layout: None,
+        },
+    )
+    .expect("renderer");
+    sc.set_instances(&device, &[at(1.0, 0), at(0.0, 1)]).expect("instances");
+    let cam = camera::look_at([0.0, 3.0, 0.5], [0.0, 0.0, 0.0], 50f32.to_radians(), 64, 64, 0.1, 20.0);
+    let d = picture(&device, &queue, &sc, |enc| sc.encode_cull(&queue, enc, &cam, &crate::ScatterLight::default()));
+    let pixel = |x: usize, y: usize| [0, 1, 2].map(|k| i32::from(d[y * 256 + x * 4 + k]));
+    let near = |a: [i32; 3], b: [i32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 1);
+    assert!(near(pixel(32, 32), [128, 0, 51]), "through the pane: {:?}", pixel(32, 32));
+    assert!(near(pixel(4, 32), [255, 0, 0]), "beside it: {:?}", pixel(4, 32));
+}
+
 /// Depth view, G-buffer output and the caller's bind group, on whatever adapter there is.
 #[test]
 fn depth_view_and_gbuffer_draw_what_the_cpu_reference_selects() {

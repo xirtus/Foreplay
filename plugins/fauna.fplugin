@@ -30,5 +30,5 @@
   "docs": [
     "crates/foreplay-fauna/README.md"
   ],
-  "notes": "Eris decides what an animal does; Walker::step takes that as an Intent. A Creature has no walker yet: Creature::pose(act, time) is its movement and the game carries it along. Skin with Body::posed. Pictures without a GPU: cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck gallop 8. Units: metres and seconds, y up, facing +z."
+  "notes": "Eris decides what an animal does; Walker::step takes that as an Intent. A Creature has no walker yet: Creature::pose(act, time) is its movement and the game carries it along. Skin with Body::posed. Body::furred(locks) puts real fur on it, as triangles that move with the bones. Pictures without a GPU: cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck gallop 8. Units: metres and seconds, y up, facing +z."
 }

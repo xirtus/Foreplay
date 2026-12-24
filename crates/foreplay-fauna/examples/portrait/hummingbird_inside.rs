@@ -5,7 +5,8 @@
 //! millimetres of the bird: along the trunk from the shoulders, towards the
 //! back, and to its left.
 
-use crate::hummingbird::{MM, TIP, WRIST, Wing, pipe};
+use crate::hummingbird::{MM, TIP, WRIST, Wing};
+use crate::macaw::tube;
 use crate::trace::{Corner, Tri};
 use crate::{corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -15,10 +16,10 @@ pub const BONE: u16 = 20;
 pub const MEAT: u16 = 21;
 pub const SOFT: u16 = 22;
 
-const RED: Vec3 = Vec3::new(0.30, 0.030, 0.022);
-const DEEP: Vec3 = Vec3::new(0.21, 0.018, 0.016);
-const IVORY: Vec3 = Vec3::new(0.47, 0.39, 0.27);
-const SINEW: Vec3 = Vec3::new(0.62, 0.56, 0.47);
+pub const RED: Vec3 = Vec3::new(0.30, 0.030, 0.022);
+pub const DEEP: Vec3 = Vec3::new(0.21, 0.018, 0.016);
+pub const IVORY: Vec3 = Vec3::new(0.47, 0.39, 0.27);
+pub const SINEW: Vec3 = Vec3::new(0.62, 0.56, 0.47);
 
 /// A place in the trunk.
 fn b(s: f32, d: f32, x: f32) -> Vec3 {
@@ -28,11 +29,17 @@ fn b(s: f32, d: f32, x: f32) -> Vec3 {
         + Vec3::X * x
 }
 
-struct Clay<'a> {
-    tris: &'a mut Vec<Tri>,
+/// Shapes in millimetres of the bird, `mm` large.
+pub struct Clay<'a> {
+    pub tris: &'a mut Vec<Tri>,
+    pub mm: f32,
 }
 
 impl Clay<'_> {
+    fn pipe(&mut self, kind: u16, way: &[Vec3], size: impl Fn(f32) -> f32, n: usize) {
+        let way: Vec<Vec3> = way.iter().map(|p| *p * self.mm).collect();
+        tube(self.tris, kind, &way, |t| size(t) * self.mm, 20, n);
+    }
     fn dye(&mut self, from: usize, colour: Vec3) {
         for t in &mut self.tris[from..] {
             for c in &mut t.c {
@@ -40,13 +47,13 @@ impl Clay<'_> {
             }
         }
     }
-    fn rod(&mut self, kind: u16, colour: Vec3, way: &[Vec3], size: impl Fn(f32) -> f32) {
+    pub fn rod(&mut self, kind: u16, colour: Vec3, way: &[Vec3], size: impl Fn(f32) -> f32) {
         let from = self.tris.len();
-        pipe(self.tris, kind, way, size, 70);
+        self.pipe(kind, way, size, 70);
         self.dye(from, colour);
     }
     /// A bone: thicker at both ends.
-    fn bone(&mut self, a: Vec3, z: Vec3, thick: f32) {
+    pub fn bone(&mut self, a: Vec3, z: Vec3, thick: f32) {
         self.rod(BONE, IVORY, &[a, a.lerp(z, 0.5), z], |t| {
             thick
                 * (0.72 + 0.45 * (2.0 * t - 1.0).powi(4))
@@ -54,10 +61,9 @@ impl Clay<'_> {
         });
     }
     /// A muscle: a belly between two sinews.
-    fn meat(&mut self, colour: Vec3, way: &[Vec3], thick: f32) {
+    pub fn meat(&mut self, colour: Vec3, way: &[Vec3], thick: f32) {
         let from = self.tris.len();
-        pipe(
-            self.tris,
+        self.pipe(
             MEAT,
             way,
             |t| thick * (0.10 + 0.90 * (t * PI).sin().max(0.0).powf(0.75)),
@@ -69,7 +75,8 @@ impl Clay<'_> {
             }
         }
     }
-    fn egg(&mut self, kind: u16, colour: Vec3, at: Vec3, half: [Vec3; 3], bumps: f32) {
+    pub fn egg(&mut self, kind: u16, colour: Vec3, at: Vec3, half: [Vec3; 3], bumps: f32) {
+        let mm = self.mm;
         let m = |u: f32, v: f32| {
             let d = vec3(
                 (u * TAU).cos() * (v * PI).sin(),
@@ -77,12 +84,12 @@ impl Clay<'_> {
                 (u * TAU).sin() * (v * PI).sin(),
             );
             let k = 1.0 + bumps * crate::macaw::noise(vec2(d.x * 3.0 + d.y * 2.0, d.z * 3.0 - d.y));
-            (at + (half[0] * d.x + half[1] * d.y + half[2] * d.z) * k) * MM
+            (at + (half[0] * d.x + half[1] * d.y + half[2] * d.z) * k) * mm
         };
         sheet(self.tris, kind, 72, 48, |u, v| {
             let v = v.clamp(0.004, 0.996);
             let mut n = crate::bent(m, u, v);
-            if n.dot(m(u, v) - at * MM) < 0.0 {
+            if n.dot(m(u, v) - at * mm) < 0.0 {
                 n = -n;
             }
             Corner {
@@ -95,7 +102,7 @@ impl Clay<'_> {
 
 /// `deep` takes the muscles of its left side away and shows what lies within.
 pub fn build(tris: &mut Vec<Tri>, wings: &[Wing; 2], heels: [Vec3; 2], deep: bool) {
-    let mut c = Clay { tris };
+    let mut c = Clay { tris, mm: MM };
     let axes = |a: f32, up: f32, x: f32| {
         [
             Vec3::X * x,

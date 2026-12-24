@@ -14,9 +14,14 @@
 
 #[allow(dead_code)]
 mod action;
+mod cars;
 #[path = "../skyline/city.rs"]
 mod city;
 #[allow(dead_code)]
+mod fine;
+mod folk;
+#[path = "../townhouse/gait.rs"]
+mod gait;
 #[path = "../townhouse/house.rs"]
 mod house;
 mod keep;
@@ -24,8 +29,6 @@ mod kit;
 mod land;
 mod life;
 mod lots;
-#[path = "../townhouse/passers.rs"]
-mod passers;
 #[allow(dead_code)]
 #[path = "../townhouse/render.rs"]
 mod render;
@@ -132,7 +135,7 @@ fn street(r: &mut Renderer, s: &Scene, isla: &Isla, mut life: life::Life, opt: &
     Ok(())
 }
 
-/// Millions of vertices in all shapes; a graphics card takes about 59 million at once.
+/// Millions of vertices in all shapes; a graphics card takes about 107 million at once.
 fn points(s: &Scene) -> usize {
     s.protos.iter().flat_map(|p| &p.lods).map(|l| l.vertices.len()).sum::<usize>() / 1_000_000
 }
@@ -220,7 +223,7 @@ fn main() -> Res<()> {
     // what moves comes last, so that it can be replaced in one go
     let action = if live || ["block", "giant", "fire"].contains(&&*opt.view) { action::Action::new(&mut s, &isla) } else { None };
     let life = if live || opt.view == "life" { Some(life::Life::new(&mut s)?) } else { None };
-    println!("{} pieces, {} shapes, {} million points; {:.1?}", s.instances.len(), s.protos.len(), points(&s), t.elapsed());
+    println!("{} pieces, {} shapes, {} million points, {} million triangles; {:.1?}", s.instances.len(), s.protos.len(), points(&s), s.protos.iter().flat_map(|p| &p.lods).map(|l| l.indices.len() / 3).sum::<usize>() / 1_000_000, t.elapsed());
 
     // one sample is a draft: fewer, smaller maps of the sky light
     let still = Quality::still(opt.size, opt.samples);

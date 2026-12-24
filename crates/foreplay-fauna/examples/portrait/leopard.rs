@@ -2,6 +2,7 @@
 //! of its saddles and spots are measured on a photograph of a stranded one
 //! (iNaturalist, CC0). One unit is its length from snout to tail tip.
 
+pub use crate::garibaldi::along as level;
 use crate::garibaldi::{along, noise, ripple};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{corner, sheet, smooth};
@@ -10,8 +11,8 @@ use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
 const FIN: u16 = 2;
-const SAND: u16 = 4;
-const GRASS: u16 = 5;
+pub const SAND: u16 = 4;
+pub const GRASS: u16 = 5;
 const EYE: u16 = 6;
 
 type Line = [[f32; 2]];
@@ -582,21 +583,7 @@ impl Leopard {
                     (c.n + g).normalize(),
                 )
             }
-            SAND => {
-                let p = vec2(c.p.x, c.p.z);
-                let near = smooth(0.004, 0.0006, fine);
-                let k = noise(p * 900.0);
-                let g = vec3(k, 0.0, noise(p * 900.0 + 31.0)) * 0.35 * near;
-                let speck = 1.0 + near * 0.45 * k + 0.10 * noise(p * 60.0);
-                make(
-                    c.colour * speck * (0.55 + 1.0 * ripple(c.p * 2.2)),
-                    Vec3::ZERO,
-                    0.8,
-                    0.025,
-                    (c.n + g).normalize(),
-                )
-            }
-            GRASS => make(c.colour * net, c.colour * 0.7, 0.45, 0.028, c.n),
+            SAND | GRASS => ground(kind, c, fine),
             _ => {
                 let i = usize::from((kind - EYE) / 16);
                 let _ = self.eye[i];
@@ -617,8 +604,32 @@ impl Leopard {
     }
 }
 
+/// What the sand and the eelgrass of [`bottom`] are made of.
+pub fn ground(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
+    let (colour, through, rough, gloss, n) = if kind == SAND {
+        let p = vec2(c.p.x, c.p.z);
+        let near = smooth(0.004, 0.0006, fine);
+        let k = noise(p * 900.0);
+        let g = vec3(k, 0.0, noise(p * 900.0 + 31.0)) * 0.35 * near;
+        let speck = 1.0 + near * 0.45 * k + 0.10 * noise(p * 60.0);
+        let colour = c.colour * speck * (0.66 + 0.74 * ripple(c.p * 2.2));
+        (colour, Vec3::ZERO, 0.8, 0.025, (c.n + g).normalize())
+    } else {
+        let net = 0.66 + 0.80 * ripple(c.p * 2.2) * smooth(-0.1, 0.8, c.n.y);
+        (c.colour * net, c.colour * 0.7, 0.45, 0.028, c.n)
+    };
+    Some(Matter {
+        colour,
+        through,
+        rough,
+        gloss,
+        n,
+        film: Vec2::ZERO,
+    })
+}
+
 /// Sand in ripples, with shells, and eelgrass further back.
-fn bottom(tris: &mut Vec<Tri>, rng: &mut Rng) {
+pub fn bottom(tris: &mut Vec<Tri>, rng: &mut Rng) {
     let high = |p: Vec2| {
         let bend = p + vec2(noise(p * 1.7), noise(p * 1.7 + 5.0)) * 0.16;
         let wave = (bend.x * 0.85 + bend.y * 0.52) * TAU / 0.105;

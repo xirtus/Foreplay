@@ -413,3 +413,30 @@ fn a_deer_lies_down_and_gets_up_again() {
     }
     assert!(deer.down() == 0.0 && deer.at.distance(at) > 4.0);
 }
+
+#[test]
+fn fur_grows_on_the_skin_and_goes_with_it() {
+    let plan = Plan::wolf(2);
+    let bare = plan.grow(0.02);
+    let furred = bare.furred(3000);
+    let old = bare.vertices.len();
+    let locks = (furred.vertices.len() - old) / 7;
+    assert!((2900..=3000).contains(&locks), "{locks} locks");
+    assert_eq!(
+        furred.indices.len() - bare.indices.len(),
+        locks * 15,
+        "five triangles each"
+    );
+    let mut wolf = Walker::new(&plan, Vec3::ZERO, 0.0);
+    for _ in 0..200 {
+        wolf.step(0.01, &Intent::go(1.3), |_| 0.0);
+    }
+    let posed = furred.posed(&wolf.pose());
+    for lock in posed[old..].chunks(7).step_by(50) {
+        let root = (lock[0].0 + lock[1].0) * 0.5;
+        let near = posed[..old].iter().map(|p| p.0.distance(root));
+        let near = near.fold(f32::MAX, f32::min);
+        assert!(near < 0.035, "a lock {near} m off the skin");
+        assert!(lock[6].0.distance(root) < 0.20, "a lock torn apart");
+    }
+}

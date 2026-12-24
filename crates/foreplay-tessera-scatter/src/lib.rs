@@ -28,6 +28,7 @@
 //!   wind, with their shadows. Trodden plants lie still.
 //!
 //! Layouts are `repr(C)` and renderer-neutral: [`ScatterInstance`] is 64 bytes, [`ScatterVertex`] 36 bytes, indices are `u32`.
+//! On the card a vertex takes 40 bytes in three buffers, with its normal in 16 bits a number.
 
 use std::fmt;
 
@@ -81,12 +82,19 @@ pub struct ScatterLod {
     pub min_px: f32,
 }
 
+/// Added to [`ScatterPrototype::material`]: one looks through it, as through a window pane. It is
+/// drawn after everything else over what is behind it, by the alpha of the first colour target
+/// (whose colour is already multiplied by it). It leaves depth and the other targets alone, is not
+/// in the depth-only views and so casts no shadow. The material does not see this bit. The first
+/// target must be a format that blends.
+pub const SEE_THROUGH: u32 = 1 << 31;
+
 /// A mesh with its LOD list.
 #[derive(Clone, Debug, Default)]
 pub struct ScatterPrototype {
     /// LOD 0 first; `min_px` must fall strictly from one LOD to the next.
     pub lods: Vec<ScatterLod>,
-    /// Material kind handed to `scatter_material`.
+    /// Material kind handed to `scatter_material`, below 2^31; see [`SEE_THROUGH`].
     pub material: u32,
     /// Draw both faces (leaves, moss blades, grass).
     pub two_sided: bool,

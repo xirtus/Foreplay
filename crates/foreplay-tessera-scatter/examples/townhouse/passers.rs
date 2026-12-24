@@ -4,12 +4,12 @@
 use std::collections::HashMap;
 
 use bevy_math::Vec3;
-use foreplay_people::loose::{LooseGarment, Piece};
-use foreplay_people::{Motion, MotionLibrary, Mover, Person, Style};
+use foreplay_people::{Motion, Person};
 use foreplay_persona::face_cast::{cast_member, cast_person};
 use foreplay_persona::people_bridge::{people_face, people_hair};
 use foreplay_tessera_scatter::{ScatterLod, ScatterPrototype, ScatterVertex};
 
+use crate::gait::{Gait, gait};
 use crate::render::Res;
 
 /// Somebody of the cast and what they wear. Colours are 0xrrggbb.
@@ -20,8 +20,6 @@ pub struct Who {
     pub hair: u32,
     /// Degrees that somebody standing lifts the chin, negative is up.
     pub chin: f32,
-    /// Shirt, trousers and shoes hang loose and swing along, instead of lying close.
-    pub loose: bool,
 }
 
 pub struct Passer {
@@ -87,14 +85,6 @@ fn dressed(p: Vec3, n: Vec3, kind: f32, seed: f32) -> Vec3 {
     }
 }
 
-/// Points and normals of a garment.
-type Cloth = (Vec<Vec3>, Vec<Vec3>);
-
-fn cloth(g: &mut LooseGarment, skin: &[[f32; 3]], dt: f32) -> Cloth {
-    g.step(skin, dt);
-    g.mesh()
-}
-
 /// `index` varies the gait and the cut of the clothes. `poses` leaves out pictures.
 pub fn passer(w: &Who, index: usize, walks: bool, poses: Option<usize>, materials: [u32; 2]) -> Res<Passer> {
     let lin = |c: u32| [16, 8, 0].map(|k| (((c >> k) & 255) as f32 / 255.0).powf(2.2));
@@ -107,50 +97,10 @@ pub fn passer(w: &Who, index: usize, walks: bool, poses: Option<usize>, material
     let fit = p.outfit;
     p.set_outfit(fit);
     let colours = [p.skin_albedo(), fit.hair_color, fit.top, fit.bottom, [0.75, 0.75, 0.8]];
-    // walkers: one loop of steady steps, with the feet held to the ground by the motion library
-    let (mut steps, mut stride, mut frames) = (Vec::new(), 0.0, 96.0);
-    if walks {
-        let beat = 25 + index % 3;
-        let pace = 1.32 + 0.05 * index as f32;
-        let library = MotionLibrary::own(&Style { walk_speed: pace, stride_s: beat as f32 / 24.0, ..if index % 2 == 0 { Style::confident() } else { Style::default() } });
-        let v = pace * p.height_m / 1.75;
-        let mut m = Mover::new(&library, &p, [0.0; 3], 0.0).ok_or("no legs to walk on")?;
-        for k in 1..=96 {
-            m.follow([0.0, 0.0, v * k as f32 / 24.0], 0.0, [0.0, 0.0, v], 1.0 / 24.0);
-        }
-        for k in 97..=97 + 170 {
-            m.follow([0.0, 0.0, v * k as f32 / 24.0], 0.0, [0.0, 0.0, v], 1.0 / 24.0);
-            let mut skin = p.pose(&m.pose(0.0))?;
-            skin.iter_mut().for_each(|q| q[2] -= v * k as f32 / 24.0);
-            steps.push(skin);
-        }
-        let miss = |a: usize, n: usize| steps[a].iter().zip(&steps[a + n]).step_by(23).map(|(a, b)| Vec3::from(*a).distance(Vec3::from(*b))).sum::<f32>() * 23.0 / steps[0].len() as f32;
-        let (from, best) = (0..130usize).flat_map(|a| (20..=34usize).map(move |n| (a, n))).min_by(|a, b| miss(a.0, a.1).total_cmp(&miss(b.0, b.1))).unwrap_or((0, beat));
-        println!("{}: loop of {best} pictures, {:.1} mm off where it closes", w.name, miss(from, best) * 1e3);
-        // what is left over is spread over the loop
-        let (head, tail) = (steps[from].clone(), steps[from + best].clone());
-        steps.drain(..from);
-        steps.truncate(best);
-        for (k, skin) in steps.iter_mut().enumerate() {
-            let f = k as f32 / best as f32;
-            for ((q, a), b) in skin.iter_mut().zip(&head).zip(&tail) {
-                (0..3).for_each(|c| q[c] += (a[c] - b[c]) * f);
-            }
-        }
-        (stride, frames) = (v * best as f32 / 24.0, best as f32);
-    }
+    let Gait { steps, stride, .. } = if walks { gait(&p, w.name, index)? } else { Gait::default() };
+    let frames = if walks { steps.len() as f32 } else { 96.0 };
     let poses = poses.unwrap_or(if walks { steps.len() } else { 12 });
     let mut shapes = Vec::new();
-    let mut garments = if w.loose { LooseGarment::outfit(&p) } else { Vec::new() };
-    // twice round the loop, so that the cloth swings the same at its end as at its start
-    let mut worn: Vec<Vec<Cloth>> = Vec::new();
-    for skin in steps.iter().chain(&steps) {
-        worn.push(garments.iter_mut().map(|g| cloth(g, skin, 1.0 / 24.0)).collect());
-    }
-    worn.drain(..steps.len());
-    // what the clothes cover is not drawn
-    let mut under = vec![false; p.rest_skin().len()];
-    garments.iter().flat_map(LooseGarment::covers).for_each(|i| under[i as usize] = true);
     for k in 0..poses {
         let skin = if walks {
             steps[k * steps.len() / poses].clone()
@@ -174,32 +124,18 @@ pub fn passer(w: &Who, index: usize, walks: bool, poses: Option<usize>, material
         let tris: Vec<[u32; 3]> = mesh
             .indices
             .chunks_exact(3)
-            .filter(|t| !t.iter().all(|&i| under.get(i as usize).is_some_and(|u| *u)))
             .map(|t| {
                 let cover = [0, 1, 2].map(|k| of[t[k] as usize]).into_iter().fold(0.0f32, f32::max);
                 [t[0], t[1], t[2]].map(|i| {
                     *map.entry((i, cover as u32)).or_insert_with(|| {
                         let (q, n) = (Vec3::from(mesh.positions[i as usize]), Vec3::from(mesh.normals[i as usize]));
-                        vs.push((if w.loose { q } else { dressed(q, n, cover, index as f32) }, n, cover));
+                        vs.push((dressed(q, n, cover, index as f32), n, cover));
                         vs.len() as u32 - 1
                     })
                 })
             })
             .collect();
-        let mut tris = tris;
-        let now: Vec<Cloth> = if walks { worn[k * steps.len() / poses].clone() } else { garments.iter_mut().map(|g| cloth(g, &skin, 0.0)).collect() };
-        for (g, (at, normals)) in garments.iter().zip(now) {
-            let first = vs.len() as u32;
-            let cover = match g.piece {
-                Piece::Shirt => 2.0,
-                Piece::Trousers => 3.0,
-                Piece::Shoes => 4.0,
-            };
-            vs.extend(at.into_iter().zip(normals).map(|(q, n)| (q, n, cover)));
-            tris.extend(g.triangles.iter().map(|t| t.map(|i| i + first)));
-        }
-        // hems need finer cells than close clothes
-        let mut fine = thin(&vs, &tris, |p| if p.y > 1.38 { 0.0085 } else if w.loose { 0.0095 } else { 0.0145 });
+        let mut fine = thin(&vs, &tris, |p| if p.y > 1.38 { 0.0085 } else { 0.0145 });
         let coarse = thin(&vs, &tris, |_| 0.045);
         if let Ok(face) = people_face(&p, &skin, [0.0, 2.0, 5.0]) {
             for e in &face.eyes {
