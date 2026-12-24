@@ -1,6 +1,6 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [whale|whale-head|whale-eye|whale-calf|whale-tail|whale-top|whale-side|whale-muscles|whale-inside|whale-heart|salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-near|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [whale|whale-head|whale-eye|whale-calf|whale-tail|whale-top|whale-side|whale-muscles|whale-inside|whale-heart|orca|orca-head|orca-eye|orca-side|orca-muscles|orca-face|orca-inside|dolphin|dolphin-head|dolphin-muscles|dolphin-inside|sperm|sperm-head|turtle|turtle-head|turtle-muscles|turtle-inside|salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-side|jelly-near|jelly-inside|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod batray;
 mod batray_inside;
@@ -364,7 +364,7 @@ fn main() {
     {
         return reef(&out, &what, (w, h), rays);
     }
-    if ["whale", "orca", "dolphin", "turtle"]
+    if ["whale", "orca", "dolphin", "sperm", "turtle"]
         .iter()
         .any(|t| what.starts_with(t))
     {
@@ -411,6 +411,7 @@ fn main() {
         "game-orca",
         "game-turtle",
         "game-dolphin",
+        "game-sperm",
         "game-salmon",
         "game-leopard",
         "game-batray",
@@ -996,6 +997,11 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         (
             dolphin::ORCA_BULL.grow(),
             |i, at, n| gone!(dolphin::ORCA_BULL.swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
+        )
+    } else if what.starts_with("game-sperm") {
+        (
+            dolphin::SPERM_BULL.grow(),
+            |i, at, n| gone!(dolphin::SPERM_BULL.swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
         )
     } else if what.starts_with("game-dolphin") {
         (
@@ -2662,7 +2668,7 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let open = match what {
         _ if what.ends_with("-muscles") || what.ends_with("-face") => 1,
         "orca-inside" | "orca-heart" | "dolphin-inside" | "dolphin-heart" | "whale-inside"
-        | "whale-heart" | "turtle-inside" | "turtle-heart" => 2,
+        | "sperm-inside" | "sperm-heart" | "whale-heart" | "turtle-inside" | "turtle-heart" => 2,
         _ => 0,
     };
     let fine = if w > 1000 { 800 } else { 500 };
@@ -2671,6 +2677,8 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         Some(Coat::Orca)
     } else if what.starts_with("dolphin") {
         Some(Coat::Dolphin)
+    } else if what.starts_with("sperm") {
+        Some(Coat::Sperm)
     } else {
         None
     };
@@ -2679,7 +2687,7 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let tris = if turtle {
         turtle::build(what, open, if w > 1000 { 420 } else { 260 }, &mut Rng(3))
     } else if let Some(coat) = coat {
-        let alone = !matches!(what, "orca" | "dolphin");
+        let alone = !matches!(what, "orca" | "dolphin" | "sperm");
         dolphin::pod(
             coat,
             alone,
@@ -2708,7 +2716,11 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "whale-heart" => (vec3(-0.16, 0.03, 0.70), vec3(0.355, -0.010, 0.02), 0.42),
         "orca-face" | "dolphin-face" => (vec3(-0.30, 0.10, 0.62), vec3(0.135, -0.005, 0.0), 0.42),
         "orca-heart" | "dolphin-heart" => (vec3(-0.12, 0.08, 0.80), vec3(0.200, 0.010, 0.0), 0.50),
+        "sperm" => (vec3(-0.80, -0.05, 1.20), vec3(0.420, 0.010, -0.05), 0.54),
+        "sperm-side" => (vec3(0.0, 0.0, 2.0), vec3(0.50, 0.0, 0.0), 0.44),
+        "sperm-head" => (vec3(-0.34, -0.10, 0.80), vec3(0.165, -0.005, 0.0), 0.44),
         "orca" => (vec3(-0.88, 0.02, 1.35), vec3(0.455, 0.030, -0.10), 0.52),
+        "orca-eye" => (vec3(-0.22, 0.02, 0.42), vec3(0.120, -0.018, 0.06), 0.26),
         "orca-side" => (vec3(0.0, 0.03, 2.0), vec3(0.50, 0.04, 0.0), 0.44),
         "orca-head" => (vec3(-0.42, 0.05, 0.62), vec3(0.150, -0.010, 0.03), 0.42),
         "orca-under" => (vec3(-0.45, -0.75, 1.0), vec3(0.45, 0.0, 0.0), 0.52),
@@ -2732,12 +2744,17 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     // Smaller animals are seen from nearer by, through less of it.
     let clear = match coat {
         _ if open > 0 || turtle => 0.30,
-        Some(Coat::Orca) => 0.62,
+        Some(Coat::Orca) => 0.30,
+        Some(Coat::Sperm) => 0.50,
         Some(Coat::Dolphin) => 0.45,
         None => 1.0,
     };
     // What is opened is lit all round, as a diver's lamps would.
-    let lamp = if turtle && open > 0 {
+    let cold = coat == Some(Coat::Orca);
+    let lamp = if cold && open == 0 {
+        // Cold green water full of light, which comes back from all sides.
+        vec3(0.160, 0.195, 0.190)
+    } else if turtle && open > 0 {
         vec3(0.07, 0.07, 0.07)
     } else if open > 0 {
         vec3(0.20, 0.21, 0.22)
@@ -2745,7 +2762,11 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         Vec3::ZERO
     };
     let sky = move |d: Vec3| {
-        let up = vec3(0.24, 0.60, 0.92) * 1.35 + lamp;
+        let up = if cold {
+            vec3(0.17, 0.60, 0.76)
+        } else {
+            vec3(0.24, 0.60, 0.92) * 1.35
+        } + lamp;
         let level = vec3(0.030, 0.150, 0.330) + lamp;
         let down = vec3(0.022, 0.100, 0.215) + lamp * 0.8;
         if d.y > 0.0 {
@@ -2755,11 +2776,27 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         }
     };
     // Shafts of light fan out from where the sun stands over the water.
-    let sun_way = vec3(-0.30, 0.86, 0.42).normalize();
+    let sun_way = if cold && open == 0 {
+        vec3(-0.40, 0.74, 0.54).normalize()
+    } else if coat == Some(Coat::Sperm) {
+        vec3(-0.46, 0.66, 0.60).normalize()
+    } else {
+        vec3(-0.30, 0.86, 0.42).normalize()
+    };
     let water = move |d: Vec3| {
-        let deep = vec3(0.0010, 0.0130, 0.0560);
-        let level = vec3(0.0050, 0.0640, 0.2000);
-        let high = vec3(0.045, 0.260, 0.500);
+        let [deep, level, high] = if cold {
+            [
+                vec3(0.0015, 0.0240, 0.0480),
+                vec3(0.0080, 0.1150, 0.1900),
+                vec3(0.080, 0.400, 0.520),
+            ]
+        } else {
+            [
+                vec3(0.0010, 0.0130, 0.0560),
+                vec3(0.0050, 0.0640, 0.2000),
+                vec3(0.045, 0.260, 0.500),
+            ]
+        };
         let base = if d.y > 0.0 {
             level.lerp(high, smooth(0.0, 0.55, d.y))
         } else {
@@ -2832,7 +2869,12 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         let dim = vec3(dim.x.exp(), dim.y.exp(), dim.z.exp());
         (dim * stays, water(d) * (1.0 - stays))
     };
-    let sun = (sun_way, vec3(2.3, 3.3, 3.5) * PI * 0.72, 0.09);
+    let light = if cold {
+        vec3(3.1, 3.4, 3.2)
+    } else {
+        vec3(2.3, 3.3, 3.5)
+    };
+    let sun = (sun_way, light * PI * 0.72, 0.09);
     let mut scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
     scene.water = Some(&murk);
     let lens = Lens {

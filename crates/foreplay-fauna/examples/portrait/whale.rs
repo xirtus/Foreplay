@@ -139,10 +139,19 @@ fn one(tris: &mut Vec<Tri>, swim: Swim, calf: bool, fine: usize) {
 
 /// Small life that drifts in the light.
 pub fn motes(tris: &mut Vec<Tri>, rng: &mut Rng) {
+    motes_beyond(tris, 9.0, rng);
+}
+
+/// The same, but none nearer to the eye than that: out of focus they would be
+/// blots.
+pub fn motes_beyond(tris: &mut Vec<Tri>, near: f32, rng: &mut Rng) {
     for _ in 0..900 {
         let r = |rng: &mut Rng| rng.next() - 0.5;
         let at = vec3(0.4 + 2.6 * r(rng), 0.9 * r(rng), 0.25 + 1.3 * rng.next());
         let size = 0.00022 + 0.00035 * rng.next().powi(3);
+        if at.z > near {
+            continue;
+        }
         sheet(tris, MOTE, 6, 4, |u, v| {
             let (s, c) = (v * PI).sin_cos();
             let d = vec3((u * TAU).cos() * s, c, (u * TAU).sin() * s);
