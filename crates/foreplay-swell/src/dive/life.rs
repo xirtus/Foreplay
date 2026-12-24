@@ -11,10 +11,10 @@ use super::shape::kind;
 use super::site::Site;
 use crate::look::{Beast, Bone, Corner, Hung};
 use crate::wave::ease;
-use bevy_math::{IVec3, Quat, Vec3};
+use bevy_math::{IVec3, Quat, Vec2, Vec3};
 use foreplay_fauna::moon_jelly::Pulse;
 use foreplay_fauna::swim::Swimmer;
-use foreplay_fauna::{Body, Pose, batray, dolphin, garibaldi, leopard, moon_jelly, turtle, whale};
+use foreplay_fauna::{salmon, sea_otter, Body, Pose, batray, dolphin, garibaldi, leopard, moon_jelly, turtle, whale};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 
@@ -29,15 +29,23 @@ pub enum Who {
     Dolphin,
     Whale,
     Calf,
+    Salmon,
+    Otter,
 }
 
 impl Who {
-    pub const ALL: [Self; 8] = [Self::Garibaldi, Self::Shark, Self::Ray, Self::Turtle, Self::Jelly, Self::Dolphin, Self::Whale, Self::Calf];
+    pub const ALL: [Self; 10] = [Self::Garibaldi, Self::Shark, Self::Ray, Self::Turtle, Self::Jelly, Self::Dolphin, Self::Whale, Self::Calf, Self::Salmon, Self::Otter];
 
     /// Nobody shoots at these: the gun stays shut.
     #[must_use]
     pub fn sheltered(self) -> bool {
-        !matches!(self, Self::Garibaldi | Self::Shark)
+        !matches!(self, Self::Shark) && !self.is_fish()
+    }
+
+    /// Small, caught on a spear, eaten by sharks.
+    #[must_use]
+    pub fn is_fish(self) -> bool {
+        matches!(self, Self::Garibaldi | Self::Salmon)
     }
 }
 
@@ -136,6 +144,8 @@ fn grow(who: Who) -> Kind {
         }
         Who::Dolphin => kind_of(&dolphin::BOTTLENOSE.grow(), kind::HIDE, 12.0, &[(0.035, 30.0), (0.08, 90.0)]),
         Who::Whale => kind_of(&whale::grow(false), kind::HIDE, 40.0, &[(0.25, 200.0)]),
+        Who::Salmon => kind_of(&salmon::grow(), kind::HIDE, 2.5, &[(0.007, 7.0), (0.020, 60.0)]),
+        Who::Otter => kind_of(&sea_otter::grow(24_000), kind::HAIR, 5.0, &[(0.016, 14.0), (0.040, 60.0)]),
         Who::Calf => kind_of(&whale::grow(true), kind::HIDE, 20.0, &[(0.10, 200.0)]),
     }
 }
@@ -169,6 +179,7 @@ pub enum Mover {
     Ray(batray::Ray),
     Turtle(turtle::Rower),
     Jelly(Pulse),
+    Raft(sea_otter::Raft),
 }
 
 impl Mover {
@@ -179,6 +190,7 @@ impl Mover {
             Self::Ray(r) => r.way.at,
             Self::Turtle(t) => t.way.at,
             Self::Jelly(j) => j.at,
+            Self::Raft(o) => o.at,
         }
     }
 
@@ -188,6 +200,7 @@ impl Mover {
             Self::Ray(r) => r.way.at = at,
             Self::Turtle(t) => t.way.at = at,
             Self::Jelly(j) => j.at = at,
+            Self::Raft(o) => o.at = at,
         }
     }
 
@@ -199,15 +212,18 @@ impl Mover {
             Self::Ray(r) => (r.way.ahead(), r.way.speed),
             Self::Turtle(t) => (t.way.ahead(), t.way.speed),
             Self::Jelly(j) => (j.turn * Vec3::Y, j.speed),
+            Self::Raft(o) => (Vec3::new(o.yaw.sin(), 0.0, o.yaw.cos()), o.speed),
         }
     }
 
-    pub fn step(&mut self, dt: f32, place: Vec3, hurry: bool) {
+    /// `sea` is the height of the water at a place (x, z), for those that float.
+    pub fn step(&mut self, dt: f32, place: Vec3, hurry: bool, sea: impl Fn(Vec2) -> f32) {
         match self {
             Self::Fish(s) => s.step(dt, place, hurry),
             Self::Ray(r) => r.step(dt, place, hurry),
             Self::Turtle(t) => t.step(dt, place, hurry),
             Self::Jelly(j) => j.step(dt, place),
+            Self::Raft(o) => o.step(dt, place, sea),
         }
     }
 
@@ -217,6 +233,7 @@ impl Mover {
             Self::Ray(r) => r.pose(),
             Self::Turtle(t) => t.pose(),
             Self::Jelly(j) => j.pose(),
+            Self::Raft(o) => o.pose(),
         }
     }
 }
@@ -252,7 +269,7 @@ impl Animal {
             mover,
             size,
             tint: Vec3::splat(0.9 + 0.2 * luck(id, 95)),
-            health: if who == Who::Garibaldi { 12.0 } else { 100.0 },
+            health: if who.is_fish() { 12.0 } else { 100.0 },
             fear: 0.0,
             from: Vec3::ZERO,
             own: luck(id, 96),
@@ -379,6 +396,20 @@ impl Life {
             let id = 1200 + k;
             l.add(Who::Dolphin, Mover::Fish(dolphin::BOTTLENOSE.swimmer(at + Vec3::new(k as f32 * 2.0, luck(id, 92), k as f32), 1.0, luck(id, 93) * 5.0)), 0.92 + 0.12 * luck(id, 94), l.schools.len() - 1, id);
         }
+        // the kelp forest: salmon between the stems, otters asleep in its roof
+        let c = Vec3::new(Site::COVE.x, -5.0, Site::COVE.y);
+        l.schools.push(School { who: Who::Salmon, at: c, to: c, wait: 0.0, wide: 2.2, luck: 600 });
+        for k in 0..count(18.0) {
+            let id = 1400 + k;
+            let p = c + Vec3::new(luck(id, 111) - 0.5, (luck(id, 112) - 0.5) * 0.4, luck(id, 113) - 0.5) * 7.0;
+            l.add(Who::Salmon, Mover::Fish(salmon::swimmer(p, 1.0, luck(id, 114) * 7.0)), 0.85 + 0.35 * luck(id, 115), l.schools.len() - 1, id);
+        }
+        l.schools.push(School { who: Who::Otter, at: c.with_y(0.0), to: c.with_y(0.0), wait: 1e9, wide: 3.0, luck: 601 });
+        for k in 0..count(4.0) {
+            let id = 1450 + k;
+            let a = k as f32 * 1.7;
+            l.add(Who::Otter, Mover::Raft(sea_otter::Raft::new(c.with_y(0.0) + Vec3::new(a.cos(), 0.0, a.sin()) * 2.6, a, luck(id, 116) * 20.0)), 0.95 + 0.15 * luck(id, 117), l.schools.len() - 1, id);
+        }
         // a blue whale and her calf, far out
         let at = Vec3::new(-150.0, -15.0, DEEP_LANE);
         l.schools.push(School { who: Who::Whale, at, to: at, wait: 0.0, wide: 0.0, luck: 500 });
@@ -419,6 +450,7 @@ impl Life {
             let near = news.diver.distance(p);
             let (shy, brave) = match a.who {
                 Who::Garibaldi => (1.3 + news.speed * 0.8, 0.55),
+                Who::Salmon => (2.0 + news.speed * 0.9, 0.6),
                 Who::Ray => (2.4 + news.speed * 0.7, 0.8),
                 Who::Turtle => (1.2 + news.speed * 0.3, 0.5),
                 _ => (0.0, 0.0),
@@ -426,7 +458,7 @@ impl Life {
             if near < shy {
                 a.scare(1.0 - near / shy * brave, news.diver);
             }
-            if let Some(d) = news.danger && !matches!(a.who, Who::Jelly | Who::Whale | Who::Calf | Who::Dolphin) && d.distance(p) < 9.0 {
+            if let Some(d) = news.danger && !matches!(a.who, Who::Jelly | Who::Whale | Who::Calf | Who::Dolphin | Who::Otter) && d.distance(p) < 9.0 {
                 a.scare(1.0, d);
             }
             a.think -= dt;
@@ -436,10 +468,13 @@ impl Life {
             }
             let flees = a.fear > 0.12;
             let to = if flees { p + ((p - a.from).normalize_or(Vec3::X) + Vec3::Y * 0.12) * 4.0 } else { a.place };
-            let small = matches!(a.who, Who::Garibaldi | Who::Jelly);
+            let small = matches!(a.who, Who::Garibaldi | Who::Jelly | Who::Otter);
             let to = if small { to } else { ahead_of(site, p, to, 0.7 * a.size) };
             let hurry = a.fear > 0.35 || a.who == Who::Dolphin && p.distance(to) > 9.0;
-            a.mover.step(dt, to, hurry);
+            a.mover.step(dt, to, hurry, |p| site.sea(p.x, p.y, time));
+            if a.who == Who::Otter {
+                continue;
+            }
             // carried by the surge, off the rocks, under the surface
             let mut q = a.mover.at() + site.water(p, time) * dt * if small { 0.85 } else { 0.3 };
             let body = if small { 0.12 } else { 0.40 * a.size };
@@ -469,6 +504,7 @@ impl Life {
         let (pace, wait): (f32, f32) = match s.who {
             Who::Garibaldi => (0.35, 14.0),
             Who::Ray => (0.9, 0.0),
+            Who::Salmon => (1.1, 0.0),
             Who::Turtle => (0.6, 0.0),
             Who::Dolphin => (3.2, 0.0),
             Who::Whale => (1.9, 0.0),
@@ -486,6 +522,10 @@ impl Life {
             Who::Garibaldi => {
                 let p = s.at + way * (2.0 + 5.0 * roll(3));
                 if site.rock(p.x, p.z) > 0.3 && site.floor(p.x, p.z) > -20.0 { site.over(p.with_y(-99.0), 0.9 + 1.4 * roll(4)) } else { s.at }
+            }
+            Who::Salmon => {
+                let p = Site::COVE + Vec2::from_angle(a) * 21.0 * roll(3).sqrt();
+                site.over(Vec3::new(p.x, -2.2 - 4.5 * roll(4), p.y), 1.2)
             }
             Who::Ray => (0..8).map(|j| s.at + Vec3::new((a + j as f32).cos(), 0.0, (a + j as f32).sin()) * 22.0).find(|p| site.rock(p.x, p.z) < 0.2 && p.with_y(0.0).length() < 80.0).map_or(Vec3::new(10.0, -10.0, 8.0), |p| site.over(p.with_y(-99.0), 1.2)),
             Who::Turtle => {
@@ -535,7 +575,7 @@ impl Life {
     pub fn alarm(&mut self, p: Vec3, reach: f32) {
         for a in &mut self.all {
             let far = a.at().distance(p);
-            if far < reach && !matches!(a.who, Who::Whale | Who::Calf | Who::Jelly) {
+            if far < reach && !matches!(a.who, Who::Whale | Who::Calf | Who::Jelly | Who::Otter) {
                 a.scare(1.0 - 0.6 * far / reach, p);
             }
         }
@@ -563,6 +603,13 @@ fn want(a: &Animal, k: usize, s: &School, site: &Site, t: f32) -> Vec3 {
             let p = s.at + Vec3::new((t * 0.21 + o).cos() * r, 0.5 * (t * 0.33 + o * 1.7).sin(), (t * 0.17 + o * 1.3).sin() * r);
             site.over(p, 0.35)
         }
+        Who::Salmon => {
+            // each keeps its place in the school, which goes on ahead of them
+            let to = (s.to - s.at).normalize_or(Vec3::X);
+            let place = Vec3::new(luck(k, 118) - 0.5, (luck(k, 119) - 0.5) * 0.6, luck(k, 120) - 0.5) * s.wide * 2.4;
+            site.over(s.at + to * 4.0 + place + Vec3::Y * 0.2 * (t * 0.6 + o).sin(), 0.5)
+        }
+        Who::Otter => s.at + Vec3::new(o.cos(), 0.0, o.sin()) * s.wide * (0.6 + 0.6 * a.own) + Vec3::new((t * 0.05 + o).cos(), 0.0, (t * 0.04).sin()) * 0.6,
         Who::Ray => {
             // side by side and a little behind, as they fly
             let to = (s.to - s.at).normalize_or(Vec3::X);

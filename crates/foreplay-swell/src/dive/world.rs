@@ -245,8 +245,8 @@ impl Dive {
         let mut out = Vec::new();
         let me = self.diver.at;
         for (k, a) in self.life.all.iter().enumerate() {
-            if a.who == Who::Garibaldi && a.at().distance(me) < 24.0 {
-                out.push(Mark { id: k as u64, at: a.at(), radius: 0.13 * a.size, zone: HitZone::Torso, health: a.health.max(1.0) });
+            if a.who.is_fish() && a.at().distance(me) < 24.0 {
+                out.push(Mark { id: k as u64, at: a.at(), radius: if a.who == Who::Salmon { 0.17 } else { 0.13 } * a.size, zone: HitZone::Torso, health: a.health.max(1.0) });
             }
         }
         for (k, s) in self.sharks.all.iter().enumerate() {
@@ -504,7 +504,7 @@ impl Dive {
             self.life.call_dolphins(danger.unwrap_or(me));
         }
         let near = |a: &&Animal| a.at().distance(me) < 60.0;
-        let food: Vec<(usize, Vec3)> = self.life.all.iter().enumerate().filter(|(_, a)| a.who == Who::Garibaldi && a.health < 12.0).map(|(k, a)| (k, a.at())).collect();
+        let food: Vec<(usize, Vec3)> = self.life.all.iter().enumerate().filter(|(_, a)| a.who.is_fish() && a.health < 12.0).map(|(k, a)| (k, a.at())).collect();
         let dolphins: Vec<Vec3> = self.life.all.iter().filter(near).filter(|a| a.who == Who::Dolphin).map(Animal::at).collect();
         let (eye, _) = self.figure.eyes();
         let prey = Prey { at: me, vel: self.diver.vel, eye, aim: self.aim, bleeds: self.bleeds, alive: !self.vitals.dead && self.diver.depth > 0.0 };

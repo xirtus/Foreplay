@@ -10,6 +10,7 @@ use super::site::Site;
 use crate::look::{Corner, Grove, Look};
 use crate::wave::ease;
 use bevy_math::{Quat, Vec2, Vec3};
+use foreplay_seaflora::kelp::{self, KelpSpec};
 use foreplay_seaflora::{SeaLod, SeaPlant, bed};
 use std::collections::BTreeMap;
 
@@ -62,6 +63,7 @@ struct Rock {
 fn rocks() -> Option<Vec<Rock>> {
     let mut all = read(include_bytes!("../../assets/stones.swell"), kind::ROCK)?;
     all.extend(read(include_bytes!("../../assets/corals.swell"), kind::CORAL)?);
+    all.extend(read(include_bytes!("../../assets/cold.swell"), kind::ROCK)?);
     Some(all)
 }
 
@@ -137,8 +139,8 @@ pub fn set_stones(site: &mut Site) {
         let n = site.normal(x, z);
         let (rock, steep) = (site.rock(x, z), 1.0 - n.y);
         let y = site.floor(x, z);
-        // the wreck lies here
-        if Vec2::new((x + 56.0) / 17.0, (z - 2.0) / 30.0).length() < 1.0 {
+        // the wreck lies here, and the cove has rocks of its own
+        if Vec2::new((x + 56.0) / 17.0, (z - 2.0) / 30.0).length() < 1.0 || Site::cold(x, z) > 0.1 {
             continue;
         }
         let spin = luck(k, 3) * std::f32::consts::TAU;
@@ -169,12 +171,35 @@ pub fn set_stones(site: &mut Site) {
             all.push(s);
         }
     }
+    // granite in the cove: towers first, then blocks and piles, boulders between them
+    for k in 0..900 {
+        let (a, r) = (luck(k, 61) * std::f32::consts::TAU, luck(k, 62).sqrt());
+        let (x, z) = (Site::COVE.x + a.cos() * r * 30.0, Site::COVE.y + a.sin() * r * 31.0);
+        if Site::cold(x, z) < 0.35 {
+            continue;
+        }
+        let kind = if k < 40 { 0 } else if k < 160 { 1 + k % 2 } else { 3 };
+        let size = [0.85, 0.7, 0.7, 0.35][kind] + [0.45, 0.6, 0.6, 0.85][kind] * luck(k, 63);
+        let which = COLD + kind;
+        // as deep as the lowest sand round its foot, so that no edge hangs free
+        let foot = site.solids[which].reach * 0.6 * size;
+        let y = [(foot, 0.0), (-foot, 0.0), (0.0, foot), (0.0, -foot)].iter().map(|o| site.floor(x + o.0, z + o.1)).fold(site.floor(x, z), f32::min);
+        // no tower breaks the surface
+        let size = if kind == 0 { size.min((-y - 1.6) / 5.4) } else { size };
+        let s = Stone { which, at: Vec3::new(x, y - [0.9, 0.35, 0.25, 0.18][kind] * size, z), turn: Quat::from_rotation_arc(Vec3::Y, Vec3::Y.lerp(site.normal(x, z), 0.5).normalize()) * Quat::from_rotation_y(luck(k, 64) * std::f32::consts::TAU), size, tint: Vec3::ONE };
+        let own = site.solids[which].reach * size;
+        if all.iter().all(|o| o.at.distance(s.at) > (own + site.solids[o.which].reach * o.size) * if o.which == which { 0.72 } else { 0.52 }) {
+            all.push(s);
+        }
+    }
     set_corals(site, &mut all);
     site.set_stones(all);
 }
 
 /// Where the corals start in the file, two of each: staghorn, table, brain, sea fan, boulder, plate, pillar, plume, tubes, barrel.
 const CORALS: usize = 7;
+/// And the granite of the cove: tower, block, pile, boulder.
+const COLD: usize = 27;
 const LIFE: [[Vec3; 3]; 10] = [
     [Vec3::new(1.25, 0.80, 0.16), Vec3::new(0.35, 0.62, 1.40), Vec3::new(0.95, 0.45, 1.25)],
     [Vec3::new(0.40, 1.05, 0.70), Vec3::new(1.05, 0.42, 0.95), Vec3::new(1.15, 0.90, 0.25)],
@@ -198,7 +223,7 @@ fn set_corals(site: &mut Site, all: &mut Vec<Stone>) {
     for k in 0..90_000 {
         let (x, z) = (luck(k, 41) * 250.0 - 125.0, luck(k, 42) * 176.0 - 96.0);
         let wreck = Vec2::new((x + 56.0) / 15.0, (z - 2.0) / 28.0).length() < 1.0;
-        if site.rock(x, z) < 0.10 && !wreck {
+        if site.rock(x, z) < 0.10 && !wreck || Site::cold(x, z) > 0.25 + 0.3 * luck(k, 51) {
             continue;
         }
         // the first hard thing from above: a rock or the reef itself
@@ -297,7 +322,7 @@ pub fn plant(look: &mut Look, site: &Site) {
     for s in bed::meadow(11, [-110.0, 20.0], [220.0, 82.0], 0.16, 0.50) {
         let y = site.floor(s.x, s.z);
         let start = ease(22.0, 34.0, s.z + 7.0 * (s.x * 0.11).sin());
-        if site.rock(s.x, s.z) > 0.04 || luck(s.variant as usize, 3) > start {
+        if site.rock(s.x, s.z) > 0.04 || Site::cold(s.x, s.z) > 0.3 || luck(s.variant as usize, 3) > start {
             continue;
         }
         let v = s.variant as usize;
@@ -309,7 +334,7 @@ pub fn plant(look: &mut Look, site: &Site) {
     for k in 0..150_000 {
         let (x, z) = (luck(k, 11) * 250.0 - 125.0, luck(k, 12) * 160.0 - 88.0);
         let rock = site.rock(x, z);
-        if rock < 0.12 {
+        if rock < 0.12 || Site::cold(x, z) > 0.4 {
             continue;
         }
         let n = site.normal(x, z);
@@ -330,6 +355,70 @@ pub fn plant(look: &mut Look, site: &Site) {
         // the picture pushes the reef out by its lumps: sit a little over the middle of them
         let at = Vec3::new(x, site.floor(x, z), z) + n * (0.04 + site.lump(x, z));
         put(true, kinds[k % kinds.len()], at, 5.0, Grove::plant(at, luck(k, 15) * std::f32::consts::TAU, size, luck(k, 16), 0.8 + 0.4 * luck(k, 17), n));
+    }
+    // ---- the kelp forest
+    // grown for whole metres of water; the last bit is a matter of size
+    let kelp: Vec<(f32, usize)> = (6..=10)
+        .flat_map(|d| [(d as f32, 3u64), (d as f32, 8)])
+        .map(|(depth, seed)| {
+            let spec = KelpSpec { depth_m: depth, fronds: 9 + (seed as u32 % 5), canopy_m: 3.6, canopy_heading: 0.0 };
+            let m = [SeaLod::Near, SeaLod::Middle, SeaLod::Far].map(|l| kelp::grow(&spec, seed, l));
+            (depth, look.add_plant(&[(&m[0], 6.0), (&m[1], 24.0), (&m[2], 75.0)]))
+        })
+        .collect();
+    let mut grow = |plant: SeaPlant, kinds: u64, far: [f32; 3]| -> Vec<usize> {
+        (0..kinds)
+            .map(|k| {
+                let m = [SeaLod::Near, SeaLod::Middle, SeaLod::Far].map(|l| foreplay_seaflora::grow(plant, 100 + k, l));
+                look.add_plant(&[(&m[0], far[0]), (&m[1], far[1]), (&m[2], far[2])])
+            })
+            .collect()
+    };
+    let low = [
+        (grow(SeaPlant::Oarweed, 3, [4.0, 12.0, 45.0]), 0.9, 0.9),
+        (grow(SeaPlant::WalkingKelp, 3, [4.0, 12.0, 45.0]), 0.7, 0.9),
+        (grow(SeaPlant::RedSheet, 4, [3.0, 9.0, 32.0]), 0.35, 1.0),
+        (grow(SeaPlant::SeaComb, 4, [3.0, 9.0, 32.0]), 0.30, 1.0),
+        (grow(SeaPlant::CoralWeed, 4, [2.5, 8.0, 26.0]), 0.16, 1.1),
+    ];
+    let hard = |x: f32, z: f32| {
+        let from = Vec3::new(x, -0.7, z);
+        site.hit(from, Vec3::NEG_Y, 14.0).map(|far| from - Vec3::Y * far).map(|at| (at, site.room(at + Vec3::Y * 0.03).1))
+    };
+    let mut stood: Vec<Vec3> = Vec::new();
+    for k in 0..2600 {
+        let (a, r) = (luck(k, 65) * std::f32::consts::TAU, luck(k, 66).sqrt());
+        let (x, z) = (Site::COVE.x + a.cos() * r * 30.0, Site::COVE.y + a.sin() * r * 31.0);
+        // lanes and rooms stay open to swim through
+        let lane = (x * 0.23 + 1.3 * (z * 0.11).sin()).sin();
+        if Site::cold(x, z) < 0.5 || lane.abs() < 0.22 {
+            continue;
+        }
+        let Some((at, n)) = hard(x, z) else { continue };
+        let deep = -at.y;
+        if !(5.6..=10.6).contains(&deep) || n.y < 0.5 || stood.iter().any(|o| o.distance(at) < 2.3) {
+            continue;
+        }
+        let Some((d, model)) = kelp.iter().filter(|m| (m.0 - deep).abs() < 1.01).nth(k % 2) else { continue };
+        stood.push(at);
+        put(true, *model, at, 1.5, Grove::plant(at, (luck(k, 67) - 0.5) * 0.9, deep / d, luck(k, 68), 0.9 + 0.25 * luck(k, 69), Vec3::Y));
+    }
+    for k in 0..15_000 {
+        let (a, r) = (luck(k, 81) * std::f32::consts::TAU, luck(k, 82).sqrt());
+        let (x, z) = (Site::COVE.x + a.cos() * r * 30.0, Site::COVE.y + a.sin() * r * 31.0);
+        if Site::cold(x, z) < 0.45 {
+            continue;
+        }
+        let Some((at, n)) = hard(x, z) else { continue };
+        // only on stone
+        if at.y < site.floor(x, z) + 0.12 && site.rock(x, z) < 0.3 || n.y < 0.15 {
+            continue;
+        }
+        let pick = luck(k, 83);
+        let which = if pick < 0.09 && n.y > 0.5 { 0 } else if pick < 0.17 && n.y > 0.5 { 1 } else if pick < 0.42 { 2 } else if pick < 0.62 { 3 } else { 4 };
+        let (kinds, lean, size) = &low[which];
+        let up = Vec3::Y.lerp(n, *lean).normalize_or(Vec3::Y);
+        put(true, kinds[k % kinds.len()], at - n * 0.01, 5.0, Grove::plant(at, luck(k, 84) * std::f32::consts::TAU, size * (0.7 + 0.6 * luck(k, 85)), luck(k, 86), 0.85 + 0.3 * luck(k, 87), up));
     }
     // golden rafts on the surface
     for raft in 0..26 {

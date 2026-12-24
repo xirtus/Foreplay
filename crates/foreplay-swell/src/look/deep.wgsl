@@ -26,8 +26,13 @@ struct Deep {
 
 // what a metre takes from light on its way down, and on its way to the eye
 const DOWN = vec3<f32>(0.072, 0.036, 0.027);
-const BEAM = vec3<f32>(0.120, 0.056, 0.044);
-const SPREAD = vec3<f32>(0.0030, 0.0092, 0.0150);
+const WARM_BEAM = vec3<f32>(0.120, 0.056, 0.044);
+const WARM_SPREAD = vec3<f32>(0.0030, 0.0092, 0.0150);
+
+// the cold cove, as `Site::cold` has it; its water is full of small life, green and thicker
+fn cold(p: vec2<f32>) -> f32 { return 1.0 - ease(0.72, 1.0, length((p - vec2(103.0, 38.0)) / vec2(31.0, 32.0)) + 0.05 * sin(p.x * 0.31) + 0.05 * sin(p.y * 0.27)); }
+fn take() -> vec3<f32> { return mix(WARM_BEAM, vec3(0.105, 0.052, 0.074), cold(f.eye.xz)); }
+fn hand_on() -> vec3<f32> { return mix(WARM_SPREAD, vec3(0.0042, 0.0112, 0.0082), cold(f.eye.xz)); }
 
 // ---------------------------------------------------------------- the water
 const SWELLS = array<array<f32, 5>, 5>(
@@ -125,12 +130,12 @@ struct Veil { c: vec3<f32>, left: vec3<f32> };
 fn aim(c: f32) -> f32 { let g = 0.62; return 0.42 + 0.58 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5) * 0.36; }
 fn veil(eye: vec3<f32>, way: vec3<f32>, far: f32) -> Veil {
     var o: Veil;
-    o.left = exp(-BEAM * far);
+    o.left = exp(-take() * far);
     // light fades with depth, so looking up the water is brighter than looking down
-    let k = max(BEAM - DOWN * 1.15 * way.y, vec3(0.012));
+    let k = max(take() - DOWN * 1.15 * way.y, vec3(0.012));
     let reach = (1.0 - exp(-k * far)) / k;
     let sun = d.light.rgb * aim(dot(way, d.sun.xyz)) * 0.62; let dome = d.dome.rgb * 1.05;
-    o.c = SPREAD * (sun + dome) * exp(DOWN * min(eye.y, 0.0) * 1.15) * reach;
+    o.c = hand_on() * (sun + dome) * exp(DOWN * min(eye.y, 0.0) * 1.15) * reach;
     return o;
 }
 
@@ -233,6 +238,7 @@ fn reef_skin(r: ReefSkin, p: vec3<f32>, n: vec3<f32>, a: vec3<f32>, kind: u32, p
     var c = r.albedo * 1.35;
     let grey = dot(c, vec3(0.30, 0.55, 0.15));
     c = max(mix(vec3(grey), c, 1.55), vec3(0.004));
+    if (kind == 2u) { s.colour = r.albedo * 1.7; return s; }
     // living crusts in wide patches: coralline pink and violet, sulphur sponge, blue-green film
     let w = p + 0.5 * vec3(noise3(p * 1.7), noise3(p * 1.7 + 9.0), noise3(p * 1.7 + 17.0));
     let u = noise3(w * 0.55 + 3.0); let q2 = noise3(w * 0.71 + 21.0); let edge = 0.10 * (noise3(p * 6.0) - 0.5);
@@ -305,7 +311,8 @@ fn sand_skin(p: vec3<f32>, n: vec3<f32>, px: f32) -> Skin {
     }
     if (rocky > 0.0) {
         let a = vec3(0.5, clamp(0.35 + 0.65 * n.y, 0.0, 1.0), open);
-        let r = reef_skin(reef_asked(i.at, n, a, 0u, px), i.at, n, a, 0u, px);
+        let k = select(0u, 2u, cold(i.at.xz) + 0.4 * (noise3(i.at * 0.7) - 0.5) > 0.5);
+        let r = reef_skin(reef_asked(i.at, n, a, k, px), i.at, n, a, k, px);
         if (rocky >= 1.0) { s = r; } else { s.colour = mix(s.colour, r.colour, rocky); s.n = normalize(mix(s.n, r.n, rocky)); s.open = mix(s.open, r.open, rocky); s.gloss = 0.01; }
     }
     return vec4(min(max(lit(s, i.at, way), vec3(0.0)), vec3(40.0)), 1.0);
@@ -433,9 +440,10 @@ fn rooted(p: vec3<f32>, n: vec3<f32>, look: vec4<f32>, sway: vec4<f32>, hold: ve
     // every tuft feels its own gusts
     let gust = 0.7 + 0.6 * noise3(vec3(own.xz * 0.7 - d.light.w * 0.25, 1.0));
     let deep = min(own.y, -1.0);
-    let v = surge(own.xyz + vec3(0.0, 0.15, 0.0), deep) * gust;
+    // tall ones feel the water where each part of them is
+    let v = surge(own.xyz + vec3(0.0, max(0.15, p.y * more.x * 0.8), 0.0), deep) * gust;
     var w: SeaWater;
-    w.velocity = yawed(leant(v, up, -1.0), -own.w); w.acceleration = vec3(0.0); w.lift = 0.0; w.time = d.light.w + more.y * 9.0;
+    w.velocity = yawed(leant(v, up, -1.0), -own.w); w.acceleration = vec3(0.0); w.lift = sea(own.xz).x / max(more.x, 0.1); w.time = d.light.w + more.y * 9.0;
     let m = sea_sway(p, n, look, sway, hold, w);
     return SeaMoved(own.xyz + leant(yawed(m.position * more.x, own.w), up, 1.0), leant(yawed(m.normal, own.w), up, 1.0));
 }
@@ -571,7 +579,7 @@ fn metres_at(px: vec2<i32>, uv: vec2<f32>) -> vec4<f32> {
             if (q.z > 0.01 && q.z < 1.0 && all(uv > vec2(0.0)) && all(uv < vec2(1.0))) { s = textureSampleCompareLevel(shade_t, shade_s, uv, q.z + 0.001); }
             got += weight * mix(1.0, c * c * 0.75 + c * 0.25, 0.80) * mix(0.16, 1.0, s);
         }
-        beam += lamp(p).w * exp(-BEAM * t) * dt;
+        beam += lamp(p).w * exp(-take() * t) * dt;
     }
     return vec4(min(beam, vec3(20.0)), min(got / max(could, 1e-4), 6.0));
 }
@@ -614,7 +622,7 @@ fn sheet_at(p: vec3<f32>, q: vec2<f32>, r: f32) -> vec4<f32> {
     var o: Mote; o.q = corner(v); o.at = p; o.kind = 0.0;
     let faint = min(own * own / (r * r), 1.0) * ease(6.4, 3.2, far) * ease(0.10, 0.35, far) * step(p.y, 0.0);
     let l = lamp(p);
-    let c = (sunlit(p.y) * net(p, 0.5) * 0.34 * aim(dot(normalize(p - f.eye.xyz), d.sun.xyz)) + sky_down(p.y) * 0.25 + vec3(1.0, 0.95, 0.88) * l.w * 0.6) * exp(-BEAM * far);
+    let c = (sunlit(p.y) * net(p, 0.5) * 0.34 * aim(dot(normalize(p - f.eye.xyz), d.sun.xyz)) + sky_down(p.y) * 0.25 + vec3(1.0, 0.95, 0.88) * l.w * 0.6) * exp(-take() * far);
     o.c = vec4(c * faint, faint * 0.3);
     o.clip = sheet_at(p, o.q, r); return o;
 }
@@ -626,7 +634,7 @@ fn sheet_at(p: vec3<f32>, q: vec2<f32>, r: f32) -> vec4<f32> {
 @fragment fn mote_fs(i: Mote) -> @location(0) vec4<f32> {
     let r2 = dot(i.q, i.q); if (r2 > 1.0) { discard; }
     if (i.kind < 0.5) { return i.c * ease(1.0, 0.2, r2); }
-    let far = i.c.w; let way = normalize(i.at - f.eye.xyz); let left = exp(-BEAM * far);
+    let far = i.c.w; let way = normalize(i.at - f.eye.xyz); let left = exp(-take() * far);
     let x = normalize(cross(way, vec3(0.0, 1.0, 0.001))); let y = cross(x, way);
     if (i.kind < 1.5) {
         // a bubble: a clear ball that mirrors at its rim, bright on top, dark below
