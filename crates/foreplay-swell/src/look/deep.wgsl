@@ -454,7 +454,17 @@ fn rooted(p: vec3<f32>, n: vec3<f32>, look: vec4<f32>, sway: vec4<f32>, hold: ve
 @vertex fn plant_dark(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c: vec4<f32>, @location(3) look: vec4<f32>, @location(4) sway: vec4<f32>, @location(5) hold: vec4<f32>, @location(6) own: vec4<f32>, @location(7) more: vec4<f32>, @location(8) up: vec4<f32>) -> @builtin(position) vec4<f32> {
     return f.shade * vec4(rooted(p, n, look, sway, hold, own, more, up.xyz).position, 1.0);
 }
+// leaves between the camera and the diver, who is the first of `push`: 1 where they hide them
+fn in_the_way(at: vec3<f32>) -> f32 {
+    let to = d.push[0].xyz - f.eye.xyz; let far = length(to);
+    if (far < 1.0) { return 0.0; }
+    let t = dot(at - f.eye.xyz, to) / far;
+    let wide = mix(0.30, 0.95, clamp(t / far, 0.0, 1.0));
+    return (1.0 - ease(0.55, 1.0, distance(at, f.eye.xyz + to / far * t) / wide)) * (1.0 - ease(far - 0.7, far - 0.3, t)) * step(0.0, t);
+}
 @fragment fn plant_fs(i: Leaf) -> @location(0) vec4<f32> {
+    // thinned out grain by grain, so that those behind still show in the right order
+    if (in_the_way(i.at) * 0.93 > fract(52.9829189 * fract(dot(floor(i.clip.xy), vec2(0.06711056, 0.00583715))))) { discard; }
     let way = normalize(i.at - f.eye.xyz);
     var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
     let k = sea_skin(i.look, i.c, n, i.at);
