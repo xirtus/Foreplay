@@ -51,6 +51,7 @@ members = [
     "crates/foreplay-raindrops",
     "crates/foreplay-wetness",
     "crates/foreplay-soil",
+    "crates/foreplay-seaflora",
     "crates/foreplay-causeway",
     "crates/foreplay-hometown",
     "crates/foreplay-homestead",
