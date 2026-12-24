@@ -46,6 +46,7 @@ mod insect;
 mod jelly;
 mod lids;
 mod lynx;
+pub mod macaw;
 mod marine;
 mod monarch_wing;
 mod morpho_wing;
@@ -62,6 +63,7 @@ pub mod shape;
 mod skeleton;
 mod wild_coat;
 mod wolf;
+pub mod wing;
 
 pub use coat::Skin;
 pub use creature::{Act, Creature};
