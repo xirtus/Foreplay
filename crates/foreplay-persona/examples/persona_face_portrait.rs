@@ -22,6 +22,8 @@
 //! ([`foreplay_people::face_mix::mix_people`]).
 //! `--control TEXT` changes any part of the face, for example
 //! `brow_up=0.5,eye_apart:l=0.3,@nose_tip=0/0.2/0` ([`FaceControls::parse`]).
+//! `--sides SEED[,AMOUNT]` makes the two sides differ as in real people
+//! ([`natural_sides`]).
 //! `--before LOD1.pssp` renders the same framing the way Persona drew faces
 //! before the faces work (lod1 mesh, flat albedo, no eyes or detail).
 
@@ -34,6 +36,7 @@ use foreplay_persona::detail_mesh::PersonaDetailMesh;
 use foreplay_persona::face_build::{FaceBuild, FaceShift};
 use foreplay_persona::face_cast::{CastMember, cast_member, default_cast_member};
 use foreplay_persona::face_control::{FaceControls, FaceMesh};
+use foreplay_persona::face_sides::natural_sides;
 use foreplay_persona::face_space::{
     FaceRig, attach_head, face_preset, neck_cut_height, vertex_normals,
 };
@@ -85,6 +88,7 @@ fn main() {
     let mut scan_expression: Option<(ScanExpression, f32)> = None;
     let mut expression = Expression::Neutral;
     let mut controls = FaceControls::default();
+    let mut uneven = None;
     let mut build: Vec<(String, f32)> = Vec::new();
     let mut act: Option<FaceMuscles> = None;
     // Seconds into the resting face; `--rest off` shows the plain shape.
@@ -166,6 +170,13 @@ fn main() {
                 }
             }
             // Any face control, dragged point or pin: see `face_control`.
+            "--sides" => {
+                let (seed, amount) = v.split_once(',').unwrap_or((&v, "1"));
+                let amount = amount.parse().expect("amount");
+                let own = natural_sides(seed.parse().expect("seed"), amount);
+                uneven = Some(amount);
+                controls.add_from(&own, 1.0);
+            }
             "--control" => {
                 let more = FaceControls::parse(&v).expect("face controls");
                 controls.add_from(&more, 1.0);
@@ -389,6 +400,7 @@ fn main() {
     settings.add_from(&controls, 1.0);
     let controls = settings;
     controls.apply_params(&mut params);
+    params.uneven = uneven.unwrap_or(params.uneven);
     FaceShift { controls: FaceControls::default(), ..shift.clone() }.apply_params(&mut params);
     let preset = if born < 0.5 {
         PersonaBodyPreset::FemaleAthleticToned
@@ -475,7 +487,11 @@ fn main() {
                 *p += d * height * 100.0 / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM;
             }
         }
-        let moves = controls.offsets(&FaceMesh {
+        let mut shape = controls.clone();
+        if let (Some(c), true) = (cast, person.is_none()) {
+            shape.add_from(&c.sides(), 1.0);
+        }
+        let moves = shape.offsets(&FaceMesh {
             mean_cm: &mean_cm,
             positions: &head,
             triangles: &sp.faces,

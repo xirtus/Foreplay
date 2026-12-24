@@ -175,6 +175,9 @@ pub struct FaceParams {
     pub natural_lashes: bool,
     /// Shading of the thin skin around the eyes, 0 none .. 1 deep.
     pub eye_shade: f32,
+    /// How far the skin colour of the two sides differs, 0 mirrored zones .. 1
+    /// as in real people.
+    pub uneven: f32,
     /// The eye opening's outline.
     pub eye_shape: crate::lid_shape::EyeShape,
     /// Dark natural roots under dyed hair, 0 .. 1.
@@ -210,6 +213,7 @@ impl Default for FaceParams {
             brow_shape: None,
             brow_shape_right: None,
             eye_shade: 0.0,
+            uneven: 0.0,
             eye_shape: crate::lid_shape::EyeShape::default(),
             natural_lashes: false,
             dark_roots: 0.0,
@@ -515,7 +519,7 @@ fn cap_strip(rest_cm: &[Vec3], faces: &[[u32; 3]], seed: usize) -> Vec<[u32; 3]>
 
 /// Finds one eye opening: the connected set of large triangles inside the
 /// lid aperture near `centre_cm` on the mean mesh (in centimetres).
-fn find_opening(rest_cm: &[Vec3], faces: &[[u32; 3]], side: f32) -> Option<EyeOpening> {
+pub(crate) fn find_opening(rest_cm: &[Vec3], faces: &[[u32; 3]], side: f32) -> Option<EyeOpening> {
     let centre = Vec3::new(3.3 * side, 162.2, 12.0);
     let mut cand: Vec<usize> = Vec::new();
     for (i, f) in faces.iter().enumerate() {
@@ -1555,6 +1559,10 @@ fn build_globe(open: &EyeOpening, positions: &[Vec3], look_at: Vec3) -> EyeGlobe
         .chain(&open.lower)
         .map(|&i| (i, (positions[i as usize] - c).length()))
         .collect();
+    // Shut lids leave nothing of the eye to see: it lies flat behind them.
+    let area: f32 = open.faces.iter().map(|f| tri_area(positions[f[0] as usize], positions[f[1] as usize], positions[f[2] as usize])).sum();
+    let width = margin.iter().map(|p| p.x).fold(f32::MIN, f32::max) - margin.iter().map(|p| p.x).fold(f32::MAX, f32::min);
+    let seen = smoothstep(0.0006, 0.002, area / width.max(1e-6));
     let n = 20usize;
     let mut pos = Vec::new();
     let mut idx = Vec::new();
@@ -1576,10 +1584,10 @@ fn build_globe(open: &EyeOpening, positions: &[Vec3], look_at: Vec3) -> EyeGlobe
                 // Bulge towards the sphere in the interior (radius blend) but keep
                 // at least the flat triangle (never sink behind the lids' plane).
                 let r = ra * w + rb * u + rc * v;
-                let interior = (u * v * w * 27.0).min(1.0);
+                let interior = (u * v * w * 27.0).min(1.0) * seen;
                 let rr = r * (1.0 - interior) + radius.max(r) * interior;
                 let d = (p - c).normalize_or(Vec3::Z);
-                pos.push(c + d * rr.max((p - c).length() * 0.999));
+                pos.push(c + d * (rr.max((p - c).length() * 0.999) - 0.0006 * (1.0 - seen)));
             }
         }
         for i in 0..n {

@@ -10,7 +10,9 @@
     "BallisticSolver",
     "Projectile"
   ],
-  "used_by": [],
+  "used_by": [
+    "foreplay-swell"
+  ],
   "controls": {},
   "depends": [
     "combat"
@@ -24,5 +26,5 @@
     "docs/ai/COMBAT_SISKO.md"
   ],
   "repo": "https://github.com/xirtus/sisko",
-  "notes": "sisko-core v0.1.0 (MPL-2.0, tag 8a31ead). Not in the Cargo graph of this branch yet: adding it is ENGINE R&D (see docs/ai/COMBAT_SISKO.md). Codex's branch codex/project-capabilities has the tactical-weapons adapter and the sisko-combat template; it joins the sandbox when that lands. Until then games use foreplay-fps combat."
+  "notes": "sisko-core v0.1.0 (MPL-2.0, tag 8a31ead). foreplay-swell uses it for its harpoon (dive/harpoon.rs): the first game on master that does. Codex's branch codex/project-capabilities has the tactical-weapons adapter and the sisko-combat template; it joins the sandbox when that lands. Until then games use foreplay-fps combat."
 }

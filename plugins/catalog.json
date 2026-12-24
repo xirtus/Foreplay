@@ -834,7 +834,7 @@
     "id": "fauna",
     "name": "Fauna: animals grown from measurements",
     "category": "character",
-    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every foot where the ground is, grazes, drinks, lies down, looks about, and shows alarm with ears and tail. White-tailed deer, riding horses in five colours, bear, raccoon, house mouse, wolf and lynx have a skeleton, 44 named muscles a side that tense as they move, and organs, vessels and nerves that weigh what they should. Creature adds fourteen that do not walk on four legs, each with its own anatomy: condor, flamingo, hummingbird, scarlet macaw and toucan with real feathers, sea lion, sea otter, garibaldi, leopard shark, bat ray, honey bee, monarch, blue morpho and moon jelly. A scarlet macaw (macaw::grow, macaw::flight) rows through the air on wings that half fold on the way up; the module wing is the open wing any flying bird can use. A keel-billed toucan (toucan::grow, toucan::flight) goes in waves, a burst of beats and a glide. A great horned owl (owl::sit and owl::Watch on a branch, owl::grow and owl::flight in the air) turns its head far round, blinks, dozes, and flies on slow, broad wings; it hunts in Rainline. The American crow (crow::stand and crow::Walk on the ground, crow::grow and crow::flight in the air) walks with a nodding head, looks with one eye, picks things up with its bill, and rows through the air with open fingers; three live in Rainline. The sockeye salmon (salmon::grow and salmon::swimmer) is a red male with a green head and hooked jaws on its way up a river; five hold in Rainline's creek. A blue whale of 24 m and her calf (whale::grow, whale::swimmer) swim with a tail that beats up and down, and so do orcas, bull and cow, and bottlenose dolphins (dolphin::ORCA_BULL, ORCA_COW, BOTTLENOSE: grow, swimmer). A green turtle (turtle::grow, turtle::Rower) rows along on its long fore flippers. An American flamingo (flamingo::grow, flamingo::flight) flies with neck and legs stretched out. A hummingbird (hummingbird::grow, hummingbird::Hover; ruby-throat or Anna's) hangs before a flower, drinks and darts to the next; two do in Rainline. Monarch and blue morpho (butterfly::grow, butterfly::Flutter) flutter from flower to flower and sit on them; monarchs do in Rainline. A honey bee (honey_bee::grow, honey_bee::Buzz) flies to a flower, lands and works there. A garibaldi and a leopard shark (garibaldi, leopard: grow, swimmer; module swim) bend through the water, a bat ray (batray::grow, batray::Ray) flies on its wings, and a clear moon jelly (moon_jelly::grow, moon_jelly::Pulse) pulses along. A sea otter (sea_otter::grow, sea_otter::Raft) floats on its back, rubs its face and rolls over, and a California sea lion (sea_lion::grow, sea_lion::Glider) flies through the water on its fore flippers. A California condor (condor::grow, condor::flight) circles on rising air with every feather in place. They look at you with our own eyes.",
+    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every foot where the ground is, grazes, drinks, lies down, looks about, and shows alarm with ears and tail. White-tailed deer, riding horses in five colours, bear, raccoon, house mouse, wolf and lynx have a skeleton, 44 named muscles a side that tense as they move, and organs, vessels and nerves that weigh what they should. Creature adds fourteen that do not walk on four legs, each with its own anatomy: condor, flamingo, hummingbird, scarlet macaw and toucan with real feathers, sea lion, sea otter, garibaldi, leopard shark, bat ray, honey bee, monarch, blue morpho and moon jelly. A scarlet macaw (macaw::grow, macaw::flight) rows through the air on wings that half fold on the way up; the module wing is the open wing any flying bird can use. A keel-billed toucan (toucan::grow, toucan::flight) goes in waves, a burst of beats and a glide. A great horned owl (owl::sit and owl::Watch on a branch, owl::grow and owl::flight in the air) turns its head far round, blinks, dozes, and flies on slow, broad wings; it hunts in Rainline. The American crow (crow::stand and crow::Walk on the ground, crow::grow and crow::flight in the air) walks with a nodding head, looks with one eye, picks things up with its bill, and rows through the air with open fingers; three live in Rainline. The sockeye salmon (salmon::grow and salmon::swimmer) is a red male with a green head and hooked jaws on its way up a river; five hold in Rainline's creek. A blue whale of 24 m and her calf (whale::grow, whale::swimmer) swim with a tail that beats up and down, and so do orcas, bull and cow, and bottlenose dolphins (dolphin::ORCA_BULL, ORCA_COW, BOTTLENOSE: grow, swimmer). A green turtle (turtle::grow, turtle::Rower) rows along on its long fore flippers. An American flamingo (flamingo::grow, flamingo::flight) flies with neck and legs stretched out. A hummingbird (hummingbird::grow, hummingbird::Hover; ruby-throat or Anna's) hangs before a flower, drinks and darts to the next; two do in Rainline. Monarch and blue morpho (butterfly::grow, butterfly::Flutter) flutter from flower to flower and sit on them; monarchs do in Rainline. A honey bee (honey_bee::grow, honey_bee::Buzz) flies to a flower, lands and works there. A garibaldi and a leopard shark (garibaldi, leopard: grow, swimmer; module swim) bend through the water, a bat ray (batray::grow, batray::Ray) flies on its wings, and a clear moon jelly (moon_jelly::grow, moon_jelly::Pulse) pulses along. A sea otter (sea_otter::grow, sea_otter::Raft) floats on its back, rubs its face and rolls over, and a California sea lion (sea_lion::grow, sea_lion::Glider) flies through the water on its fore flippers. Sea birds (seabird::Kind: gull::WESTERN, pelican::CALIFORNIAN, cormorant::DOUBLE_CRESTED, tern::ELEGANT, frigatebird::MAGNIFICENT; seabird_life::Life) soar, skim the swell, fall on fish or dive after them, float and walk. A California condor (condor::grow, condor::flight) circles on rising air with every feather in place. They look at you with our own eyes.",
     "status": "experimental",
     "crate": "foreplay-fauna",
     "paths": [
@@ -2795,7 +2795,7 @@
     "id": "rockforge",
     "name": "RockForge geology",
     "category": "world",
-    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`; Trail Island also has a lantern-lit mine that goes through a hill, spawn `mine`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels (cut with picks, blasted, or changing between the two, with timber sets, roof boards and rails) with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail.",
+    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`; Trail Island also has a lantern-lit mine that goes through a hill, spawn `mine`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels (cut with picks, blasted, or changing between the two, with timber sets, roof boards and rails) with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail. Under water it grows reef blocks, ledges, swim-through arches and rubble, with crusts and sponges placed by light, and a solid for swimmers. Ten corals and sponges grow there too: staghorn, table, brain, boulder, plate, pillar, sea fan, sea plume, tube and barrel sponge, and they settle on the rocks by light, slope and room. For cold water: granite boulders, piles and pinnacles with crusts, barnacles and anemones.",
     "status": "shipping",
     "crate": "foreplay-core",
     "paths": [
@@ -2803,6 +2803,7 @@
       "crates/foreplay-core/src/rock_forge",
       "crates/foreplay-quarry",
       "crates/foreplay-caves",
+      "crates/foreplay-reef",
       "crates/foreplay-terrain/src/rockforge.rs",
       "crates/foreplay-export/src/rockforge.rs"
     ],
@@ -2814,6 +2815,12 @@
       "carve",
       "CaveSpec",
       "cook_cave_volume",
+      "reef_rock",
+      "ReefSpec",
+      "coral",
+      "CoralSpec",
+      "settle",
+      "cold_rock",
       "cook_rock_terrain",
       "plan_rock_cluster",
       "export_rock_glb"
@@ -2835,10 +2842,11 @@
     "docs": [
       "crates/foreplay-quarry/README.md",
       "crates/foreplay-caves/README.md",
+      "crates/foreplay-reef/README.md",
       "docs/ai/README.md"
     ],
     "repo": "https://github.com/xirtus/rockforge",
-    "notes": "In-engine RockForge. The standalone crate xirtus/rockforge v0.1.0 (rev 948cf17) also has the portable CaveForge mesher. Use it instead of boxes or scanned rocks (docs/ai hard rule: no placeholder rocks). Best looking loose stones: cook_rock_volume (or foreplay_quarry::quarry), drawn with ROCK_LOOK_WGSL; pictures with cargo run --release -p foreplay-quarry --features render --bin rockshot. Caves and tunnels: cook_cave_volume from a recipe or foreplay_caves::carve from a CaveSpec, drawn with CAVE_LOOK_WGSL; pictures with cargo run --release -p foreplay-caves --features render --bin caveshot -- cavern OUT.png. Bench: cargo run --release -p foreplay-core --example rockforge_bench."
+    "notes": "In-engine RockForge. The standalone crate xirtus/rockforge v0.1.0 (rev 948cf17) also has the portable CaveForge mesher. Use it instead of boxes or scanned rocks (docs/ai hard rule: no placeholder rocks). Best looking loose stones: cook_rock_volume (or foreplay_quarry::quarry), drawn with ROCK_LOOK_WGSL; pictures with cargo run --release -p foreplay-quarry --features render --bin rockshot. Caves and tunnels: cook_cave_volume from a recipe or foreplay_caves::carve from a CaveSpec, drawn with CAVE_LOOK_WGSL; pictures with cargo run --release -p foreplay-caves --features render --bin caveshot -- cavern OUT.png. Reef rock: foreplay_reef::reef_rock, corals: foreplay_reef::coral, both drawn with REEF_LOOK_WGSL; pictures with cargo run --release -p foreplay-reef --features render --bin reefshot. Bench: cargo run --release -p foreplay-core --example rockforge_bench."
   },
   {
     "id": "rpg-core",
@@ -2947,6 +2955,51 @@
     "notes": "A model of your own that is not a BuildingModel: fill a foreplay_rumple::Mesh, make one Rumple for the whole object and bend every part with it, so parts that touch stay together."
   },
   {
+    "id": "seaflora",
+    "name": "Flora under water",
+    "category": "vegetation",
+    "summary": "Sea plants grown from a seed: turtle and manatee grass, floating sargassum, halimeda, turf, sea lettuce, peacock's tail, giant kelp from holdfast to floating canopy, and what grows under it: oarweed, walking kelp, red sheets, sea comb and stony pink coral weed. Ruffles are solved from growth and kelp hangs from a cloth solver, not drawn. Four detail levels of one shape, patchy meadows, one WGSL function that bends, trails and flutters them with any water speed (surge, current, swimmers), and one that gives wrinkles, veins and crust close up without textures.",
+    "status": "experimental",
+    "crate": "foreplay-seaflora",
+    "paths": [
+      "crates/foreplay-seaflora/src/lib.rs",
+      "crates/foreplay-seaflora/src/mesh.rs",
+      "crates/foreplay-seaflora/src/frill.rs",
+      "crates/foreplay-seaflora/src/drape.rs",
+      "crates/foreplay-seaflora/src/kelp.rs",
+      "crates/foreplay-seaflora/src/cove.rs",
+      "crates/foreplay-seaflora/src/sway.rs",
+      "crates/foreplay-seaflora/src/bed.rs",
+      "crates/foreplay-seaflora/shaders/sway.wgsl",
+      "crates/foreplay-seaflora/shaders/skin.wgsl"
+    ],
+    "entry": [
+      "grow",
+      "SeaPlant",
+      "SeaLod",
+      "SWAY_WGSL",
+      "SKIN_WGSL",
+      "meadow",
+      "Water"
+    ],
+    "used_by": [
+      "crates/foreplay-seaflora/examples/sea_gallery/main.rs"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "vegetation",
+      "water"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/sea-flora.md"
+    ],
+    "repo": "",
+    "notes": "Pictures: cargo run --release -p foreplay-seaflora --example sea_gallery -- OUT meadow reef raft kelp cove"
+  },
+  {
     "id": "sisko",
     "name": "Sisko combat kernel",
     "category": "gameplay",
@@ -2958,7 +3011,9 @@
       "BallisticSolver",
       "Projectile"
     ],
-    "used_by": [],
+    "used_by": [
+      "foreplay-swell"
+    ],
     "controls": {},
     "depends": [
       "combat"
@@ -2972,7 +3027,7 @@
       "docs/ai/COMBAT_SISKO.md"
     ],
     "repo": "https://github.com/xirtus/sisko",
-    "notes": "sisko-core v0.1.0 (MPL-2.0, tag 8a31ead). Not in the Cargo graph of this branch yet: adding it is ENGINE R&D (see docs/ai/COMBAT_SISKO.md). Codex's branch codex/project-capabilities has the tactical-weapons adapter and the sisko-combat template; it joins the sandbox when that lands. Until then games use foreplay-fps combat."
+    "notes": "sisko-core v0.1.0 (MPL-2.0, tag 8a31ead). foreplay-swell uses it for its harpoon (dive/harpoon.rs): the first game on master that does. Codex's branch codex/project-capabilities has the tactical-weapons adapter and the sisko-combat template; it joins the sandbox when that lands. Until then games use foreplay-fps combat."
   },
   {
     "id": "skate-classic",
@@ -3199,6 +3254,69 @@
     "docs": [],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "swell",
+    "name": "Swell: barrels to surf, a reef to dive",
+    "category": "gameplay",
+    "summary": "A breaking wave solved from the equations of water (boundary element tank), baked into a table and peeled along a reef: lip, tube, bore. Lit through the water, with foam the wave stretches, spray, a TerrainForge bay, board physics on the wave's own flow, RockForge sea stacks, dolphins in the wall, and a finished cast surfer who tires, is held under and swims back. Under it a reef to dive: water that dims and colours light, light nets and shafts, RockForge rocks and corals, sea plants that give way, a scuba diver on Instinct's strokes, a harpoon on a line flown by Sisko, sharks that think with Eris, dolphins that help, a wreck, and treasure to find with a metal detector.",
+    "status": "experimental",
+    "crate": "foreplay-swell",
+    "paths": [
+      "crates/foreplay-swell"
+    ],
+    "entry": [
+      "Tank",
+      "Sheet",
+      "Wave",
+      "Look",
+      "Body",
+      "Pod",
+      "Ride",
+      "Surfer",
+      "dive::world::Dive",
+      "dive::site::Site",
+      "dive::garden",
+      "dive::shark::Sharks",
+      "dive::harpoon::Harpoon",
+      "dive::finds::Finds"
+    ],
+    "used_by": [],
+    "controls": {
+      "C": "follow, eyes, drone, boat view",
+      "Diving": "W A S D and the mouse swim, Space / Ctrl up and down, Shift hard, Z / X roll, right mouse gun, left mouse shoots, R reels, E digs and takes, Q fends off, L lamp, C view, T what sharks think",
+      "E": "grab the board in the air",
+      "G": "dive on the reef, and back to the board",
+      "P / R / M / H": "watch the pilot, restart, sound, help",
+      "Right / Left": "faster, or slow down into the tube",
+      "Shift": "crouch low",
+      "Space": "launch off the lip",
+      "Up / Down": "climb or drop down the face; spin in the air; Up swims to the surface"
+    },
+    "depends": [
+      "eris",
+      "fauna",
+      "learned-motion",
+      "oxide-mst",
+      "persona-people",
+      "rockforge",
+      "seaflora",
+      "sisko",
+      "terrain"
+    ],
+    "tags": [
+      "water",
+      "board-sports",
+      "surf"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-swell/README.md",
+      "docs/design/swell-waves.md",
+      "docs/design/swell-underwater.md"
+    ],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-swell --features app --bin swell. The open sea of `surf` is a height field and cannot curl over; this is the wave that does. Trick names come from surf-feel-lab."
   },
   {
     "id": "swimming",

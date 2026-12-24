@@ -30,7 +30,7 @@ use foreplay_persona::dna_v28_runtime::DnaV28Character;
 use foreplay_persona::dna_v28_skin::to_preview_meters;
 use foreplay_persona::face_build::FaceBuild;
 use foreplay_persona::face_cast::{cast_member, default_cast_member};
-use foreplay_persona::face_control::FaceControls;
+use foreplay_persona::face_control::{FaceControls, FaceMesh};
 use foreplay_persona::face_curves::{PHONE_SHAPES, muscles};
 use foreplay_persona::face_space::{FaceRig, vertex_normals};
 use foreplay_persona::face_tissue::FaceTissue;
@@ -184,6 +184,8 @@ fn main() {
     let out = &args[0];
     std::fs::create_dir_all(out).expect("the folder");
     let other = value("--dna").map(|p| Other::open(p));
+    // Turn, nod (degrees) of the head, per frame of a clip.
+    let mut turns: Vec<[f32; 2]> = Vec::new();
     let frames: Vec<(String, Curves)> = match value("--clip") {
         None if value("--frames").is_some() => vec![(String::new(), Curves::new()); number("--frames", 1)],
         None => std::iter::once("neutral")
@@ -200,6 +202,7 @@ fn main() {
                     .collect()
             } else {
                 let all = clip["frames"].as_array().expect("frames");
+                turns = all.iter().map(|f| [0, 1].map(|k| f["turn"][k].as_f64().unwrap_or(0.0) as f32)).collect();
                 let name = |f: &serde_json::Value| f["name"].as_str().unwrap_or("").to_string();
                 all.iter().map(|f| (name(f), curves(&f["curves"]))).collect()
             }
@@ -236,10 +239,20 @@ fn main() {
     for ((p, o), m) in head.iter_mut().zip(shape).zip(&space.mean) {
         *p += (o * share + Vec3::from(head_size_offset(m.to_array(), sex))) * k;
     }
+    let mean_cm: Vec<Vec3> = space.mean.iter().map(|p| *p * 100.0).collect();
+    let moves = who.sides().offsets(&FaceMesh {
+        mean_cm: &mean_cm,
+        positions: &head,
+        triangles: &space.faces,
+        eyes: &rig.eyes,
+        scale: height / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM,
+    });
+    for (p, d) in head.iter_mut().zip(moves) {
+        *p += d;
+    }
     let mut build = FaceBuild::typical(sex);
     build.age_years = params.age_years;
     let actor = HeadActor::new(&space, FaceTissue::of(u64::from(params.seed), build), &head, height);
-    let mean_cm: Vec<Vec3> = space.mean.iter().map(|p| *p * 100.0).collect();
     let mouth = MouthRig::new(&mean_cm).seated(&mean_cm, &head);
     let eyes_at = {
         let e = rig.eyes(&head, Vec3::new(0.0, 1.6, 2.0));
@@ -254,11 +267,11 @@ fn main() {
         view: View::Long,
         width: w,
         height: h,
-        low_key: true,
+        low_key: !has("--studio"),
         shadows: if has("--quick") { Shadows::Quick } else { Shadows::Fine },
         ao_rays: if has("--quick") { 24 } else { 48 },
         strands: number("--strands", 40_000),
-        zoom: 1.02,
+        zoom: value("--zoom").map_or(1.02, |v| v.parse().expect("--zoom")),
         ..Shot::default()
     };
     let rest = who.resting_face();
@@ -267,6 +280,7 @@ fn main() {
     let last = number("--to", frames.len() - 1).min(frames.len() - 1);
     for i in (number("--from", 0)..=last).step_by(number("--step", 1)) {
         let (name, c) = &frames[i];
+        let turn = turns.get(i).copied().unwrap_or_default();
         let mut m = muscles(|n| c.get(n).copied().unwrap_or(0.0));
         if let Some(step) = idle {
             m = rest.under(&m, i as f32 * step);
@@ -318,7 +332,7 @@ fn main() {
                 look: [0, 1].map(|k| [m.look_side[k], m.look_up[k]]),
                 ..Scene::default()
             };
-            scene.draw(Some(&rig), &FaceControls::default(), height, &shot)
+            scene.draw(Some(&rig), &FaceControls::default(), height, &Shot { yaw: turn[0], pitch: turn[1], ..shot })
         };
         let save = |tag: &str, bytes: &[u8]| {
             let path = format!("{out}/{i:04}{tag}.ppm");

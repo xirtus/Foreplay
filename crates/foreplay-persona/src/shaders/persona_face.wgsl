@@ -44,6 +44,7 @@ struct SkinLook {
     lip_colour: f32,
     bare: f32,
     eye_shade: f32,
+    uneven: f32,
 }
 
 struct Light {
@@ -514,12 +515,22 @@ fn eye_shade_map(p: vec3<f32>) -> vec3<f32> {
         * mix(vec3<f32>(1.0), vec3<f32>(0.42, 0.3, 0.3), 0.8 * wide * lash_line(x, p.y));
 }
 
+fn side_strength(x: f32, look: SkinLook) -> vec3<f32> {
+    let more = 2.0 * vec3<f32>(
+        u01(hash3(1, 0, 0, look.seed ^ 0x51deu)),
+        u01(hash3(2, 0, 0, look.seed ^ 0x51deu)),
+        u01(hash3(3, 0, 0, look.seed ^ 0x51deu))) - vec3<f32>(1.0);
+    return vec3<f32>(1.0) + vec3<f32>(0.09, 0.2, 0.35) * more * (look.uneven * x / sqrt(x * x + 1.0));
+}
+
 fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
     let m = clamp(look.melanin, 0.0, 1.0);
     var mel = melanin_from_complexion(m) * (1.0
         + (1.0 - 0.65 * m)
             * (0.09 * fbm(p * 0.9, 3u, look.seed ^ 0x77u)
                 + 0.07 * fbm(p * 5.5, 2u, look.seed ^ 0x78u)));
+    let sides = side_strength(p.x, look);
+    mel *= sides.x;
     var blood = 0.3 + 0.32 * r.cheeks + 0.28 * r.nose + 0.35 * r.ears + 0.12 * r.lids;
     blood += 0.13 * fbm(p * 1.6 + vec3<f32>(3.0), 2u, look.seed ^ 0x79u);
     blood += 0.35 * look.flush;
@@ -556,11 +567,14 @@ fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
         c *= mix(vec3<f32>(1.0), vec3<f32>(0.8, 0.68, 0.64), folds);
     }
     if (look.eye_shade > 0.0) {
-        c *= mix(vec3<f32>(1.0), eye_shade_map(p), look.eye_shade);
+        c *= mix(vec3<f32>(1.0), eye_shade_map(p), look.eye_shade * sides.y);
     }
     if (look.flush > 0.0 && r.face > 0.0) {
-        c *= mix(vec3<f32>(1.0), face_colour_map(p, look.seed, look.bare), look.flush * r.face)
-            * mix(vec3<f32>(1.0), vec3<f32>(1.0, 0.92, 1.0), look.flush * r.face);
+        let flush = min(look.flush * sides.z, 1.0) * r.face;
+        let at = p + 0.25 * look.uneven
+            * vec3<f32>(fbm(p * 0.4, 2u, look.seed ^ 0x51dfu), fbm(p * 0.4, 2u, look.seed ^ 0x51e0u), 0.0);
+        c *= mix(vec3<f32>(1.0), face_colour_map(at, look.seed, look.bare), flush)
+            * mix(vec3<f32>(1.0), vec3<f32>(1.0, 0.92, 1.0), flush);
     }
     let stubble = r.beard * smoothstep_r(0.55, 1.0, look.sex_spectrum);
     if (stubble > 0.0) {
@@ -896,7 +910,8 @@ fn shade_mouth(mat: u32, n: vec3<f32>, v: vec3<f32>, rest_cm: vec3<f32>, edge: f
         spec += l.colour * ggx(n, v, l.dir, rough, 0.045) * l.vis_sharp * reach;
     }
     let ambient = studio_sky(n) * (1.0 - 0.97 * depth) * sqrt(clamp(ao, 0.0, 1.0));
-    return albedo * (diffuse + ambient) + min(spec, vec3<f32>(40.0));
+    let bounced = studio_sky(v) * vec3<f32>(1.0, 0.62, 0.56) * (0.6 * (1.0 - 0.72 * depth));
+    return albedo * (diffuse + ambient + bounced) + min(spec, vec3<f32>(40.0));
 }
 
 // ---------------------------------------------------------------- hair

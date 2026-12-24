@@ -396,6 +396,9 @@ pub struct Flight {
     /// How far it has come down to sit: 0 in the air; towards 1 it rears up,
     /// and lays its wings back at its sides.
     pub settle: f32,
+    /// How far it has drawn its wings in to fall on a fish: half way they are
+    /// bent, at 1 they lie back along its sides.
+    pub tuck: f32,
     time: f32,
     pub rest: Vec<Vec3>,
 }
@@ -413,6 +416,7 @@ impl Flight {
             phase: 0.0,
             pitch: 0.0,
             settle: 0.0,
+            tuck: 0.0,
             time,
             rest: bones.iter().map(|&p| p * 0.001).collect(),
         }
@@ -475,7 +479,9 @@ impl Flight {
             self.bank += (lean.clamp(-0.9, 0.9) * (1.0 - settle) - self.bank) * soft(5.0);
         }
         let up = way.y.atan2(way.with_y(0.0).length().max(1.0));
-        self.pitch += (0.7 * up.clamp(-0.8, 0.8) - self.pitch) * soft(6.0);
+        // One that falls looks where it falls.
+        let nose = 0.7 * up.clamp(-0.8, 0.8) * (1.0 - self.tuck) + up * self.tuck;
+        self.pitch += (nose - self.pitch) * soft(6.0);
         self.at = at;
         self.settle = settle;
         self.beat += (work - self.beat) * soft(8.0);
@@ -508,7 +514,10 @@ impl Flight {
             Quat::from_rotation_z(self.bank * 0.85)
                 * Quat::from_rotation_y(look * self.manner.gaze)
                 * Quat::from_rotation_x(
-                    self.manner.bow + 0.15 * calm * sway(0.31, 2.0) + 0.7 * self.pitch + rears,
+                    self.manner.bow
+                        + 0.15 * calm * sway(0.31, 2.0)
+                        + 0.7 * self.pitch * (1.0 - self.tuck)
+                        + rears,
                 ),
         );
         // The tail steers.
@@ -533,6 +542,9 @@ impl Flight {
         let laid = smooth(0.6, 1.0, self.settle);
         let shut =
             fold * self.beat * smooth(0.40, 0.65, self.phase) * smooth(1.0, 0.80, self.phase);
+        // Bent like a W first, then straight back.
+        let bent = smooth(0.0, 0.55, self.tuck) * smooth(1.0, 0.60, self.tuck);
+        let gone = smooth(0.60, 1.0, self.tuck);
         for (s, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let k = usize::from(ARMS[s]);
             let lift = |a: f32| Quat::from_rotation_z(a * side);
@@ -543,17 +555,21 @@ impl Flight {
             let twist = Quat::from_rotation_x(0.16 * self.beat * stroke(0.25));
             // Fingers bend up while they carry.
             let tip = 0.10 + 0.04 * sway(5.7, side) + self.beat * 0.28 * stroke(0.22);
-            let back = Quat::from_rotation_y((0.35 * shut + 1.2 * laid) * side);
+            let back = Quat::from_rotation_y(
+                (0.35 * shut + 1.2 * laid + 0.25 * bent + 1.25 * gone) * side,
+            );
             hang(k, 0, lift(arm * (1.0 - laid)) * back);
             hang(
                 k + 1,
                 k,
-                lift(fore) * Quat::from_rotation_y(-0.6 * shut * side),
+                lift(fore) * Quat::from_rotation_y((-0.6 * shut - 0.55 * bent) * side),
             );
             hang(
                 k + 2,
                 k + 1,
-                lift(hand) * twist * Quat::from_rotation_y(1.4 * shut * side),
+                lift(hand)
+                    * twist
+                    * Quat::from_rotation_y((1.4 * shut + 1.25 * bent + 0.2 * gone) * side),
             );
             hang(k + 3, k + 2, lift(tip));
         }

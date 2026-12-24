@@ -539,7 +539,9 @@ impl FaceStudio {
             ..shift
         }
         .apply_params(&mut params);
-        let moves = controls.offsets(&FaceMesh {
+        let mut shape = controls.clone();
+        shape.add_from(&sitter.who.sides(), 1.0);
+        let moves = shape.offsets(&FaceMesh {
             mean_cm: &self.mean_cm,
             positions: &head,
             triangles: &self.space.faces,
