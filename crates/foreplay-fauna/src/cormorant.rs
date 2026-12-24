@@ -218,6 +218,7 @@ static ARM: Arm = Arm {
 
 pub static DOUBLE_CRESTED: Kind = Kind {
     name: "double-crested cormorant",
+    who: foreplay_eyes::AnimalEye::Cormorant,
     stand: Shape {
         line: &[
             [2.3, -27.9, 28.9, 16.2, 17.8],

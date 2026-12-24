@@ -359,6 +359,10 @@ impl Clay {
         for v in &mut body.vertices {
             v.pos *= 0.001;
         }
+        for e in &mut body.eyes {
+            e.at *= 0.001;
+            e.radius *= 0.001;
+        }
         body.rest = bones.iter().map(|&p| p * 0.001).collect();
         body
     }

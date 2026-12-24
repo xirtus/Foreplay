@@ -10,6 +10,7 @@ use crate::Body;
 use crate::beak::seam;
 pub use crate::beak::{Bill, Lid};
 use crate::coat::smooth;
+use crate::lids::Eyeball;
 use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT, coated};
 use crate::plumage::{Feather3, Loft, Slice, Vane, coat, coat_by};
 use crate::shape::{luck, spots};
@@ -19,7 +20,9 @@ use crate::wing::{
     Arm, Clay, Flight, Held, Laid, Manner, RUDDER, SKULL, TRUNK, Wing, hinges, level,
 };
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
-use foreplay_eyes::{EyeAnatomy, EyeRecipe, IrisMaps, IrisRecipe, Pigment, ScleraRecipe};
+use foreplay_eyes::{
+    AnimalEye, EyeAnatomy, EyeRecipe, IrisMaps, IrisRecipe, Pigment, ScleraRecipe,
+};
 use std::f32::consts::{PI, TAU};
 
 // Numbered as the owl's, which lays its coat the same way.
@@ -120,6 +123,8 @@ pub enum Hunt {
 #[derive(Debug)]
 pub struct Kind {
     pub name: &'static str,
+    /// Its eye among those of `foreplay_eyes`, for a picture that draws them.
+    pub who: AnimalEye,
     pub stand: Shape,
     pub fly: Shape,
     pub bill: Bill,
@@ -1051,6 +1056,7 @@ impl Kind {
             let [x, y] = gazing(n);
             let (nu, nv) = if few { (8, 4) } else { (40, 22) };
             let k_ = ball / sight.globe_radius;
+            let from = c.body.indices.len();
             let grid: Vec<_> = (0..(nu + 1) * (nv + 1))
                 .map(|k| {
                     let (sin, cos) = ((k / (nu + 1)) as f32 / nv as f32 * 1.12).sin_cos();
@@ -1073,6 +1079,15 @@ impl Kind {
                 .collect();
             let out = |k: usize| (grid[k].0 - at) / ball;
             c.sheet(nu, nv, &grid, out, [0.05, 0.0], |_| only(SKULL));
+            c.body.eyes.push(Eyeball {
+                who: self.who,
+                bone: usize::from(SKULL),
+                at,
+                gaze: n,
+                up: y,
+                radius: ball,
+                indices: from..c.body.indices.len(),
+            });
             let (nu, nv) = if few { (12, 2) } else { (84, 8) };
             let grid: Vec<_> = (0..(nu + 1) * (nv + 1))
                 .map(|k| {

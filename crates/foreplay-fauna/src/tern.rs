@@ -122,6 +122,7 @@ static ARM: Arm = Arm {
 
 pub static ELEGANT: Kind = Kind {
     name: "elegant tern",
+    who: foreplay_eyes::AnimalEye::Tern,
     stand: Shape {
         line: &[
             [0.9, -17.2, 23.2, 12.5, 14.3],

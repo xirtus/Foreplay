@@ -142,6 +142,7 @@ static ARM: Arm = Arm {
 
 pub static MAGNIFICENT: Kind = Kind {
     name: "magnificent frigatebird",
+    who: foreplay_eyes::AnimalEye::Frigatebird,
     stand: Shape {
         line: &[
             [7.0, -25.1, 37.0, 28.5, 23.4],

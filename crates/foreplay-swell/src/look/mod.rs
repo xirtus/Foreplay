@@ -24,8 +24,8 @@ const GRID: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x4
 const CORNER: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32];
 const HUNG: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 4 => Uint8x4, 5 => Float32x4, 8 => Snorm8x4];
 /// Bones of all the animals together, and of one.
-pub const BONES: usize = 384;
-pub const EACH: usize = 12;
+pub const BONES: usize = 512;
+pub const EACH: usize = 16;
 pub const TRAIL: usize = 96;
 /// Points of the board's wake that are drawn.
 pub const WAKE: usize = 64;

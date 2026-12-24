@@ -223,6 +223,7 @@ fn skin(q: Vec3) -> (Vec3, f32) {
 
 pub static CALIFORNIAN: Kind = Kind {
     name: "brown pelican",
+    who: foreplay_eyes::AnimalEye::Pelican,
     stand: Shape {
         line: &[
             [1.7, -48.0, 51.8, 10.3, 27.7],

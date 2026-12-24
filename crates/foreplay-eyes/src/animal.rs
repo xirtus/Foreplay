@@ -76,6 +76,16 @@ pub enum AnimalEye {
     BlueWhale,
     /// Dark brown; a flap over the pupil.
     SpermWhale,
+    /// Olive brown, round.
+    Gull,
+    /// Pale blue grey, round.
+    Pelican,
+    /// Emerald green, a small round pupil.
+    Cormorant,
+    /// Nearly black, round.
+    Tern,
+    /// Dark brown, a wide round pupil.
+    Frigatebird,
 }
 
 impl AnimalEye {
@@ -110,6 +120,11 @@ impl AnimalEye {
             Self::Dolphin => 15.0,
             Self::BlueWhale => 74.0,
             Self::SpermWhale => 32.0,
+            Self::Gull => 8.4,
+            Self::Pelican => 10.4,
+            Self::Cormorant => 7.6,
+            Self::Tern => 5.4,
+            Self::Frigatebird => 9.6,
         }
     }
 
@@ -192,6 +207,12 @@ impl AnimalEye {
                 white: DARK,
                 ..look(0.80, 0.42, round, [0.090, 0.025, 0.011], [0.120, 0.034, 0.014], RUFF)
             },
+            // The birds of the sea, measured on photographs.
+            Self::Gull => Look { white: DARK, ..look(0.631, 0.45, round, [0.128, 0.084, 0.038], [0.160, 0.104, 0.047], RUFF) },
+            Self::Pelican => Look { white: DARK, ..look(0.663, 0.42, round, [0.183, 0.213, 0.281], [0.230, 0.267, 0.353], RUFF) },
+            Self::Cormorant => Look { white: DARK, ..look(0.697, 0.21, round, [0.017, 0.208, 0.145], [0.022, 0.265, 0.184], RUFF) },
+            Self::Tern => Look { white: DARK, ..look(0.741, 0.60, round, [0.020, 0.012, 0.009], [0.021, 0.013, 0.010], RUFF) },
+            Self::Frigatebird => Look { white: DARK, ..look(0.719, 0.62, round, [0.026, 0.015, 0.010], [0.028, 0.016, 0.011], RUFF) },
             Self::SeaLion => Look {
                 dome: 1.30,
                 drop: [-std::f32::consts::FRAC_PI_2, 0.30],

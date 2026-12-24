@@ -151,6 +151,7 @@ fn skin(q: Vec3) -> (Vec3, f32) {
 
 pub static WESTERN: Kind = Kind {
     name: "western gull",
+    who: foreplay_eyes::AnimalEye::Gull,
     stand: Shape {
         line: &[
             [9.2, -18.5, 31.3, 19.0, 21.6],
