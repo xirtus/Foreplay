@@ -160,10 +160,10 @@ impl Scene {
             scene.target = Vec3::new(0.0, 0.0, 0.0);
             scene.angle = 34.0;
             scene.sun = Vec3::new(0.25, 0.95, 0.25);
-            // eight metres down
-            scene.sun_colour = Vec3::new(0.42, 0.95, 1.0);
-            scene.sky = Vec3::new(0.10, 0.34, 0.46);
-            scene.paper = [Vec3::new(0.05, 0.30, 0.42), Vec3::new(0.008, 0.075, 0.13)];
+            // four metres down, where some red is left
+            scene.sun_colour = Vec3::new(0.75, 1.02, 1.0);
+            scene.sky = Vec3::new(0.21, 0.42, 0.50);
+            scene.paper = [Vec3::new(0.12, 0.40, 0.50), Vec3::new(0.015, 0.10, 0.16)];
         }
         scene
     }
