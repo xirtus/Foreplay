@@ -122,6 +122,12 @@ impl Cast {
                     d.colour.fill(c.shirt);
                 }
             }
+            // A shirt hangs outside the trousers and the arm, by a clear bit.
+            for d in all.iter_mut().filter(|d| d.stuff == Some(Stuff::Cloth) && d.colour.contains(&c.shirt)) {
+                for (p, n) in d.at.iter_mut().zip(&d.normal) {
+                    *p += *n * 0.009;
+                }
+            }
             // Which shoe, and how high on it: the sole's edge is found per pixel.
             for d in all.iter_mut().filter(|d| d.stuff == Some(Stuff::Rubber)) {
                 d.colour = self.people[i].soles().iter().map(|h| Vec3::new(*h, i as f32, -1.0)).collect();
