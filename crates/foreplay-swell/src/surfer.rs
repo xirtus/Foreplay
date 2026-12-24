@@ -17,6 +17,8 @@ use foreplay_people::{Legs, LooseGarment, Outfit, Person, Piece, PoseSpec, Regio
 use foreplay_persona::face_cast::{cast_member, cast_person};
 use foreplay_persona::face_detail::iris_colour;
 use foreplay_persona::face_space::{EyeGlobe, FaceParams, vertex_normals};
+use foreplay_persona::skin_shading::grown_eye;
+use std::sync::Arc;
 use foreplay_persona::people_bridge::{face_rig, hair_shadow, people_face, people_hair};
 use foreplay_persona::scalp_hair::brow_colour;
 use foreplay_physics::skate_v2::{FootStance, SkateGrab, SkateInput, SkateRigV2, SkateState};
@@ -49,6 +51,9 @@ pub(crate) struct Finished {
     pub tris: Vec<[u32; 3]>,
     /// Eyes, and all the hair, at rest.
     pub head: [Part; 2],
+    /// Middle, gaze and radius of each eye, and what they are like.
+    pub globes: [(Vec3, Vec3, f32); 2],
+    pub sight: Arc<foreplay_eyes::Eye>,
 }
 
 /// The person, their shorts and their board.
@@ -192,7 +197,9 @@ impl Finished {
                 centre,
             );
         }
-        Some(Self { person, skin, skull: Vec3::new(h[0], h[1], h[2]), skin_colour, tris, head: [eyes, hair] })
+        let sight = grown_eye(&face.eyes[0], looks.iris, looks.seed);
+        let globes = [0, 1].map(|k| { let g = &face.eyes[k]; (g.centre, g.gaze.normalize_or(Vec3::Z), g.radius) });
+        Some(Self { person, skin, skull: Vec3::new(h[0], h[1], h[2]), skin_colour, tris, head: [eyes, hair], globes, sight })
     }
 }
 
@@ -200,7 +207,7 @@ impl Surfer {
     /// `name` is somebody of Persona's cast; `strands` how many hairs.
     #[must_use]
     pub fn new(name: &str, strands: usize) -> Option<Self> {
-        let Finished { person, skin, skull, skin_colour, tris, head } = Finished::new(name, strands, |o| Outfit { legs: Legs::Shorts, barefoot: true, ..o })?;
+        let Finished { person, skin, skull, skin_colour, tris, head, .. } = Finished::new(name, strands, |o| Outfit { legs: Legs::Shorts, barefoot: true, ..o })?;
         let rest = person.mesh(&skin);
         let bits = |p: &[f32; 3]| p.map(f32::to_bits);
         // chest bare, shorts loose, feet bare

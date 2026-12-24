@@ -116,6 +116,7 @@ pub struct Dive {
     pieces: Vec<Piece>,
     first_find: usize,
     first_beast: usize,
+    own_eyes: usize,
     count: u32,
     ping: f32,
     drip: f32,
@@ -171,6 +172,7 @@ impl Dive {
             pieces: Vec::new(),
             first_find: 0,
             first_beast: 0,
+            own_eyes: 0,
             count: 0,
             ping: 0.0,
             drip: 0.0,
@@ -187,7 +189,7 @@ impl Dive {
 
     /// Hands everything that is drawn to the picture, once.
     pub fn dress(&mut self, look: &mut Look) {
-        look.open_reef(&self.site);
+        look.open_reef(&self.site, &self.figure.sight);
         garden::plant(look, &self.site);
         let far = 1e9;
         let ship = wreck::ship().0;
@@ -205,6 +207,8 @@ impl Dive {
                 self.first_beast = id;
             }
         }
+        let (c, i) = self.figure.eyeballs();
+        self.own_eyes = look.add_beast(&[(&c, &i, 60.0)]);
     }
 
     fn say(&mut self, words: impl Into<String>) {
@@ -646,6 +650,13 @@ impl Dive {
             all.tris = all.tris.chunks_exact(3).filter(|t| !t.iter().any(near)).flatten().copied().collect();
         }
         look.set_rider(&all.corners, &all.tris);
+        if own {
+            // they look at what matters most: a shark that comes, or where they are going
+            let to = self.sharks.danger().unwrap_or(self.diver.at + self.aim * 8.0);
+            let first = self.bones.len() as u32;
+            self.bones.extend(self.figure.looks_at(to, self.time));
+            self.beasts.push(Beast { model: self.own_eyes, first, size: 1.0, tint: Vec3::ONE, at: self.figure.eyes().0 });
+        }
         self.pieces.clear();
         let white = Vec3::ONE;
         self.pieces.push(Piece { model: self.ship, at: wreck::middle(&self.site), size: 1.0, turn: wreck::turn(), tint: white });

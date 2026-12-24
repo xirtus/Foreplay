@@ -2843,6 +2843,7 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "foreplay-eris",
+ "foreplay-eyes",
  "foreplay-fauna",
  "foreplay-motion",
  "foreplay-people",
