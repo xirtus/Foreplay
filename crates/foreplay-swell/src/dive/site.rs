@@ -37,6 +37,14 @@ pub struct Hole {
     pub deep: f32,
 }
 
+/// A round timber or gun: hard from `a` to `b`, so thick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Beam {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub r: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Site {
     pub n: usize,
@@ -50,6 +58,9 @@ pub struct Site {
     /// Rocks on it, and the shapes they are of (see `garden.rs`).
     pub stones: Vec<Stone>,
     pub solids: Vec<Solid>,
+    pub beams: Vec<Beam>,
+    /// A ball round all beams.
+    hull: (Vec3, f32),
     /// Which stones reach into each square of [`TILE`] metres.
     near: HashMap<(i32, i32), Vec<u32>>,
 }
@@ -75,6 +86,8 @@ impl Site {
             holes: Vec::new(),
             stones: Vec::new(),
             solids: Vec::new(),
+            beams: Vec::new(),
+            hull: (Vec3::ZERO, 0.0),
             near: HashMap::new(),
         })
     }
@@ -136,6 +149,15 @@ impl Site {
         self.stones = stones;
     }
 
+    /// The timbers that lie here from now on.
+    pub fn set_beams(&mut self, beams: Vec<Beam>) {
+        let n = beams.len().max(1) as f32 * 2.0;
+        let mid = beams.iter().map(|b| b.a + b.b).sum::<Vec3>() / n;
+        let far = beams.iter().map(|b| b.a.distance(mid).max(b.b.distance(mid)) + b.r + 1.0).fold(0.0, f32::max);
+        self.hull = (mid, far);
+        self.beams = beams;
+    }
+
     /// Metres to the nearest rock's skin (negative inside it; no more than about one is told), and the way out.
     #[must_use]
     pub fn stone(&self, p: Vec3) -> (f32, Vec3) {
@@ -153,6 +175,17 @@ impl Site {
                 let e = 0.12;
                 let g = |v: Vec3| shape.far(q + v * e) - shape.far(q - v * e);
                 best = (d, s.turn * Vec3::new(g(Vec3::X), g(Vec3::Y), g(Vec3::Z)).normalize_or(Vec3::Y));
+            }
+        }
+        if p.distance_squared(self.hull.0) < self.hull.1.powi(2) {
+            for b in &self.beams {
+                let along = b.b - b.a;
+                let t = ((p - b.a).dot(along) / along.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                let off = p - b.a - along * t;
+                let d = off.length() - b.r;
+                if d < best.0 {
+                    best = (d, off.normalize_or(Vec3::Y));
+                }
             }
         }
         best
