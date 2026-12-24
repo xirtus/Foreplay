@@ -2967,6 +2967,7 @@
     "paths": [
       "crates/foreplay-seaflora/src/lib.rs",
       "crates/foreplay-seaflora/src/style.rs",
+      "crates/foreplay-seaflora/src/kinds.rs",
       "crates/foreplay-seaflora/src/mesh.rs",
       "crates/foreplay-seaflora/src/frill.rs",
       "crates/foreplay-seaflora/src/drape.rs",
@@ -2983,6 +2984,7 @@
       "Dial",
       "knobs",
       "habit",
+      "kinds",
       "SeaPlant",
       "SeaLod",
       "SWAY_WGSL",

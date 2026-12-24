@@ -1,7 +1,7 @@
 # Flora under water
 
 Crate `foreplay-seaflora` (also `foreplay_flora::sea`). Sea plants grown from a seed, light enough
-for any game: it depends on `bevy_math` and `bytemuck` only.
+for any game: it depends on `bevy_math`, `bytemuck` and the interface crate `foreplay-bouquet`.
 
 ```rust
 use foreplay_seaflora::{SeaLod, SeaPlant, bed, grow, kelp::{self, KelpSpec}};
@@ -37,6 +37,11 @@ moves. Nothing is solved again: a stiffer or limper kelp blade turns each step o
 towards its base or towards the ground and keeps its length. So a `Near` plant takes 2 ms or less
 after the first one, and a slider can be live. Fuller plants cost more triangles, in step with the
 slider. `habit(plant)` says where it usually stands: ground, spacing, sizes, slope, tilt and depth.
+
+`kinds()` puts all 13 on the shelf of Bouquet (`foreplay-bouquet`), the tool that paints things on a
+map: same sliders, a colour and a material. The tool draws a plain painted mesh; a game takes
+`SeaGrown` out of `Grown::native` and draws the plants as below. Giant kelp is grown for the water it
+is painted in, sargassum floats.
 
 In the gallery: `sea_gallery OUT oarweed --set softness=0 --colour 0.1,0.02,0.06 --material "Thin film"`.
 
