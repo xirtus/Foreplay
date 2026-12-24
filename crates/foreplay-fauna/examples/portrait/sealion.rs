@@ -2,10 +2,11 @@
 //! Its stance and outline are measured on a photograph (iNaturalist, CC0),
 //! its face on a second one. It looks along +x, its left is -z.
 
-use crate::otter::{WHISKER, both, bristle, cut, egg, flow, join, limb, nets, noise, slope};
+use crate::otter::{WHISKER, bristle};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
+use foreplay_fauna::shape::{both, cut, egg, flow, join, limb, nets, noise, slope};
 use std::f32::consts::{PI, TAU};
 
 const HAIR: u16 = 1;

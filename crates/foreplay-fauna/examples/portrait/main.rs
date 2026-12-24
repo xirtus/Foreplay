@@ -339,6 +339,9 @@ fn main() {
     if what.starts_with("hummingbird") {
         return hover(&out, &what, (w, h), rays);
     }
+    if what.starts_with("game-condor") {
+        return aloft(&out, &what, (w, h), rays);
+    }
     if what.starts_with("wolf") {
         return winter(&out, &what, (w, h), rays);
     }
@@ -599,6 +602,70 @@ fn parrot(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.62);
+}
+
+/// The condor as a game has it, in air of nothing but light.
+fn aloft(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    use foreplay_fauna::condor::{Flight, grow};
+    let body = grow();
+    println!(
+        "{} vertices, {} triangles",
+        body.vertices.len(),
+        body.indices.len() / 3
+    );
+    let mut tris = Vec::new();
+    // On still wings, and at three moments of a beat.
+    for i in 0..4 {
+        let mut bird = Flight::new(Vec3::ZERO, 0.0, 1.0);
+        let at = vec3((i % 2) as f32 * 3.4, 0.0, (i / 2) as f32 * 2.2);
+        if i == 0 {
+            bird.bank = 0.4;
+        } else {
+            for _ in 0..240 + 16 * i {
+                bird.step(1.0 / 120.0, Vec3::Y * 1.0e3, 1.0e6);
+            }
+            bird.bank = 0.0;
+        }
+        (bird.at, bird.yaw) = (at, 0.0);
+        let posed = body.posed(&bird.pose());
+        for t in body.indices.chunks_exact(3) {
+            let c = [t[0], t[1], t[2]].map(|k| Corner {
+                p: posed[k as usize].0,
+                n: posed[k as usize].1,
+                colour: body.vertices[k as usize].colour,
+                uv: vec2(body.vertices[k as usize].rough, 0.0),
+            });
+            tris.push(Tri { c, kind: 1 });
+        }
+    }
+    let to = vec3(1.7, 0.0, 1.0);
+    let (eye, to, view) = match what {
+        "game-condor-top" => (to + vec3(3.0, 12.0, 9.0), to, 0.42),
+        "game-condor-front" => (to + vec3(1.0, 1.0, 14.0), to, 0.42),
+        "game-condor-head" => (vec3(0.75, 0.10, 1.0), vec3(0.0, 0.03, 0.10), 0.45),
+        _ => (to + vec3(3.0, -12.0, 7.0), to, 0.42),
+    };
+    let sky = |d: Vec3| vec3(0.42, 0.55, 0.78) * (0.7 + 0.3 * d.y) * 0.9;
+    let sun = (vec3(0.5, 0.75, 0.45), vec3(3.5, 3.1, 2.6) * PI * 0.6, 0.03);
+    let matter = |_: u16, c: &Corner, _: bool, _: f32| {
+        Some(trace::Matter {
+            colour: c.colour,
+            through: Vec3::ZERO,
+            rough: c.uv.x,
+            gloss: 0.03,
+            n: c.n,
+            film: Vec2::ZERO,
+        })
+    };
+    let scene = Scene::new(tris, &matter, &sky, &sky, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open: 0.0,
+        focus: (to - eye).length(),
+    };
+    save(out, &scene.picture(&lens, (w, h), rays), w, 0.62);
 }
 
 fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
