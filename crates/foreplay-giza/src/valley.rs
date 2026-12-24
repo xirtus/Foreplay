@@ -19,9 +19,10 @@ const NIGHT: f32 = 0.030;
 /// The moon against the stars: a camera on a tripod sees both.
 const MOON: f32 = 0.014;
 
+type Tomb = ([f32; 3], f32, f32, f32, [f32; 2], f32);
 /// Middle and height of the foot, half a side, height as planned, height left after the quarrying,
 /// years of building, share of the casing that is left.
-pub(crate) const TOMBS: [([f32; 3], f32, f32, f32, [f32; 2], f32); 9] = [
+pub(crate) const TOMBS: [Tomb; 9] = [
     ([0.0, 0.0, 0.0], 115.165, 146.6, 138.5, KHUFU, 0.0),
     ([-334.41, 10.0, 353.86], 107.625, 143.5, 136.4, KHAFRE, 0.15),
     ([-574.45, 13.0, 739.19], 52.3, 65.5, 61.0, MENKAURE, 0.1),

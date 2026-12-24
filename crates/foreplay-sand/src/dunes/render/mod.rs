@@ -276,11 +276,13 @@ fn upload(queue: &wgpu::Queue, t: &wgpu::Texture, level: u32, bytes: &[u8], w: u
 }
 
 /// Fills a square picture of half floats.
+#[cfg(feature = "live")]
 pub(crate) fn fill(queue: &wgpu::Queue, t: &wgpu::Texture, a: &[[f32; 4]]) {
     upload(queue, t, 0, bytemuck::cast_slice(&halves(a)), t.width(), t.height(), 8);
 }
 
 /// Fills a box of it: x from and up to, z from and up to.
+#[cfg(feature = "live")]
 pub(crate) fn fill_part(queue: &wgpu::Queue, t: &wgpu::Texture, [x0, x1, z0, z1]: [usize; 4], a: &[[f32; 4]]) {
     let (w, h) = ((x1 - x0) as u32, (z1 - z0) as u32);
     queue.write_texture(

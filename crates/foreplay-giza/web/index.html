@@ -50,8 +50,10 @@ label input{flex:1;height:44px;accent-color:var(--sand)}
 #note progress{width:min(300px,70vw);height:6px;accent-color:var(--sand)}
 #bare{position:fixed;right:max(16px,env(safe-area-inset-right));top:16px;z-index:1;background:#1b2430b8}
 #side{top:68px}
+.from{font-size:14px;text-align:right;text-shadow:0 1px 3px #000c;pointer-events:none}
+#note .from{text-align:center;opacity:.8}
 body.bare :is(#foot,#side,#told,#stars){display:none}
-@media(max-width:760px){#told p#text{display:none}#told{right:140px}#told h1{font-size:34px}#foot{padding-top:8px}#side{left:0;right:0;top:auto;bottom:var(--foot,190px);align-items:stretch}#views{flex-direction:row;overflow-x:auto;padding:0 12px 8px}#views button{flex:none}#time{height:44px}.row{gap:4px 14px;margin-top:6px}button{padding:0 9px;font-size:15px}label{flex:1 1 0;flex-direction:column;align-items:stretch;gap:0;max-width:none;font-size:15px}label b{flex:none}label input{height:32px;width:100%;margin:0;flex:none}#rate{display:none}}
+@media(max-width:760px){#told p#text{display:none}#told{right:140px}#told h1{font-size:34px}#foot{padding-top:8px}#side{left:0;right:0;top:auto;bottom:var(--foot,190px);align-items:stretch}#views{flex-direction:row;overflow-x:auto;padding:0 12px 8px}#views button{flex:none}#time{height:44px}.row{gap:4px 14px;margin-top:6px}button{padding:0 9px;font-size:15px}label{flex:1 1 0;flex-direction:column;align-items:stretch;gap:0;max-width:none;font-size:15px}label b{flex:none}label input{height:32px;width:100%;margin:0;flex:none}#rate,#side .from{display:none}}
 @media(max-height:480px){#told :is(p,h2){display:none}}
 @media(max-height:600px) and (min-width:761px){#told p#text{display:none}#views{display:grid;grid-template-columns:1fr 1fr}#time{height:40px}.row{margin-top:4px}}
 </style>
@@ -61,7 +63,7 @@ body.bare :is(#foot,#side,#told,#stars){display:none}
 <div id="stars" aria-hidden="true"></div>
 <div id="told"><h1 id="year"></h1><h2 id="title"></h2><p id="text"></p><p id="under" role="status"></p></div>
 <button id="bare" aria-pressed="false">Hide controls</button>
-<div id="side"><div id="views"></div><div id="rate"></div></div>
+<div id="side"><div id="views"></div><div id="rate"></div><div class="from">Stars: HYG 4.1, CC BY-SA 4.0<br>Land: NASA SRTM</div></div>
 <div id="foot">
   <div id="time"><svg id="curve" aria-hidden="true"></svg><input id="when" type="range" step="1" aria-label="Year"><div id="hand"></div></div>
   <div class="row">
@@ -70,7 +72,7 @@ body.bare :is(#foot,#side,#told,#stars){display:none}
     <label><b id="seasontext"></b><input id="season" type="range" min="0" max="360" step="1" aria-label="Season"></label>
   </div>
 </div>
-<div id="note"><strong>Giza through the ages</strong><p id="words" role="status">Fetching every stone…</p><progress id="got" max="1" value="0"></progress></div>
+<div id="note"><strong>Giza through the ages</strong><p id="words" role="status">Fetching every stone…</p><progress id="got" max="1" value="0"></progress><p class="from">Stars from the HYG database 4.1 (CC BY-SA 4.0). Land measured by NASA SRTM. Drag to look, WASD to walk, E and Q to rise and sink, wheel to zoom.</p></div>
 <script type="module">
 const $ = id => document.getElementById(id);
 const canvas = $('view');

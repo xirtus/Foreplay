@@ -47,7 +47,7 @@ fn half(v: f32) -> u16 {
 }
 
 fn whole(h: u16) -> f32 {
-    if h & 0x7c00 == 0 { 0.0 } else { f32::from_bits((u32::from(h) & 0x8000) << 16 | ((u32::from(h) & 0x7fff) << 13) + (112 << 23)) }
+    if h & 0x7c00 == 0 { 0.0 } else { f32::from_bits(((u32::from(h) & 0x8000) << 16) | (((u32::from(h) & 0x7fff) << 13) + (112 << 23))) }
 }
 
 impl Stone {
