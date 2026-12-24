@@ -910,7 +910,8 @@ fn shade_mouth(mat: u32, n: vec3<f32>, v: vec3<f32>, rest_cm: vec3<f32>, edge: f
         spec += l.colour * ggx(n, v, l.dir, rough, 0.045) * l.vis_sharp * reach;
     }
     let ambient = studio_sky(n) * (1.0 - 0.97 * depth) * sqrt(clamp(ao, 0.0, 1.0));
-    return albedo * (diffuse + ambient) + min(spec, vec3<f32>(40.0));
+    let bounced = studio_sky(v) * vec3<f32>(1.0, 0.62, 0.56) * (0.6 * (1.0 - 0.72 * depth));
+    return albedo * (diffuse + ambient + bounced) + min(spec, vec3<f32>(40.0));
 }
 
 // ---------------------------------------------------------------- hair
