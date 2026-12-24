@@ -3,7 +3,10 @@ use std::collections::HashMap;
 
 use bevy_math::Vec3;
 
-use crate::{Coral, CoralSpec, Form, Piece, ReefSpec, coral, reef_rock};
+use crate::{
+    ColdForm, ColdSpec, Coral, CoralSpec, Form, Piece, ReefSpec, SettleSpec, cold_rock, coral,
+    reef_rock, settle,
+};
 
 fn small(form: Form, seed: u64) -> ReefSpec {
     let size = match form {
@@ -204,4 +207,65 @@ fn a_coral_grows_the_same_way_from_the_same_seed() {
     let mut bad = s;
     bad.size.x = f32::NAN;
     assert!(coral(&bad).is_err());
+}
+
+#[test]
+fn cold_rocks_cook_closed_with_falling_levels() {
+    std::thread::scope(|t| {
+        for form in ColdForm::ALL {
+            t.spawn(move || {
+                let size = match form {
+                    ColdForm::Pinnacle => Vec3::new(2.0, 5.0, 2.0),
+                    _ => Vec3::new(2.4, 1.4, 2.0),
+                };
+                let mut s = ColdSpec::new(form, size, 3);
+                s.cells = 96;
+                s.triangles = [12_000, 4_000, 1_000, 200];
+                let p = cold_rock(&s).unwrap();
+                let name = format!("{form:?}");
+                sound(&p, &name);
+                assert_eq!(p.kind, 2);
+                let top = p.top.values.iter().fold(0.0f32, |a, b| a.max(*b));
+                assert!(top > 0.7 * size.y && top < 1.15 * size.y, "{name}: {top}");
+                s.size.y = 100.0;
+                assert!(cold_rock(&s).is_err());
+            });
+        }
+    });
+}
+
+#[test]
+fn corals_settle_on_the_rock_in_the_light_with_room() {
+    let rock = reef_rock(&small(Form::Block, 4)).unwrap();
+    let spec = SettleSpec::default();
+    let all = settle(&rock, &spec);
+    assert_eq!(all, settle(&rock, &spec));
+    assert!(all.len() > 20, "only {}", all.len());
+    let kinds: std::collections::HashSet<_> = all.iter().map(|c| c.coral).collect();
+    assert!(kinds.len() >= 5, "only {kinds:?}");
+    for c in &all {
+        // its foot is in the rock and its crown in open water
+        let up = c.turn * Vec3::Y;
+        let tall = c.coral.usual_size().y * c.scale;
+        assert!(rock.solid.sample(c.at) < 0.03, "{c:?} floats");
+        assert!(
+            rock.solid.sample(c.at + up * tall) > 0.0,
+            "{c:?} is walled in"
+        );
+        assert!(c.at.y > -0.3 && up.y > -0.3 && c.scale <= spec.largest);
+        assert!((c.turn.length() - 1.0).abs() < 1e-3);
+    }
+    let none = SettleSpec { thick: 0.0, ..spec };
+    assert!(settle(&rock, &none).is_empty());
+}
+
+#[test]
+fn no_coral_settles_in_the_way_through_an_arch() {
+    let s = small(Form::Arch, 2);
+    let rock = reef_rock(&s).unwrap();
+    let (c, r) = s.way_through();
+    for t in settle(&rock, &SettleSpec::default()) {
+        let e = (t.at - c) / Vec3::new(r.x, r.y, 1.0);
+        assert!(e.x.hypot(e.y) > 0.8, "{t:?}");
+    }
 }

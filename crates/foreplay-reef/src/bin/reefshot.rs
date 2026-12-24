@@ -6,12 +6,16 @@
 //!  `form:sx,sy,sz:seed[:key=value,...]`: block, ledge, arch or rubble, with the keys x y z yaw
 //!  scale undercut holes growth cells lod life. Or staghorn, table, brain, fan, boulder, plate,
 //!  pillar, plume, tubes or barrel, where the size may be left out: `brain::3:x=1`.
+//!  Cold water: cobble, granite, pile, pinnacle. `settle=3` puts corals on a reef rock.
 use std::time::Instant;
 
 use bevy_math::{Mat3, Vec3};
 use bytemuck::{Pod, Zeroable};
 use foreplay_quarry::noise::noise;
-use foreplay_reef::{Coral, CoralSpec, Form, ReefSpec, coral, reef_rock};
+use foreplay_reef::{
+    ColdForm, ColdSpec, Coral, CoralSpec, Form, Lod, ReefSpec, SettleSpec, Vertex, cold_rock,
+    coral, reef_rock, settle,
+};
 use wgpu::util::DeviceExt;
 
 #[repr(C)]
@@ -124,6 +128,7 @@ fn main() {
     let mut verts: Vec<Vert> = Vec::new();
     let mut tris: Vec<[u32; 4]> = Vec::new();
     let mut things = vec![Thing::default()];
+    let mut grown_before = std::collections::HashMap::<(u32, u64, usize), Lod>::new();
     while let Some(a) = args.next() {
         let mut val = || args.next().unwrap_or_else(|| panic!("{a} needs a value"));
         match a.as_str() {
@@ -173,6 +178,16 @@ fn main() {
                     let mut s = CoralSpec::new(kind, size, seed);
                     s.cells = key("cells").map_or(s.cells, |v| v as u32);
                     coral(&s).expect("grow")
+                } else if let Some(form) = match part[0] {
+                    "cobble" => Some(ColdForm::Boulder),
+                    "granite" => Some(ColdForm::Block),
+                    "pile" => Some(ColdForm::Pile),
+                    "pinnacle" => Some(ColdForm::Pinnacle),
+                    _ => None,
+                } {
+                    let mut s = ColdSpec::new(form, v3(part[1]), seed);
+                    s.cells = key("cells").map_or(s.cells, |v| v as u32);
+                    cold_rock(&s).expect("cook")
                 } else {
                     let form = match part[0] {
                         "block" => Form::Block,
@@ -198,6 +213,15 @@ fn main() {
                         .collect::<Vec<_>>(),
                     t.elapsed().as_secs_f32() * 1000.0
                 );
+                let settled = key("settle").map_or(Vec::new(), |thick| {
+                    let s = SettleSpec {
+                        seed,
+                        thick,
+                        largest: key("largest").unwrap_or(0.8),
+                        ..Default::default()
+                    };
+                    settle(&piece, &s)
+                });
                 let lod = key("lod")
                     .map_or(0, |v| v as usize)
                     .min(piece.lods.len() - 1);
@@ -210,31 +234,60 @@ fn main() {
                 );
                 let scale = key("scale").unwrap_or(1.0);
                 let m = Mat3::from_rotation_y(key("yaw").unwrap_or(0.0).to_radians());
-                let inv = m.transpose() * (1.0 / scale);
-                let o = inv * at;
-                let id = things.len() as u32;
-                let row = |i: usize| [inv.x_axis[i], inv.y_axis[i], inv.z_axis[i], -o[i]];
-                things.push(Thing {
-                    r: [row(0), row(1), row(2)],
-                    kind,
-                    seed,
-                    life: key("life").unwrap_or(1.0),
-                    pad: 0.0,
-                });
-                let base = verts.len() as u32;
-                verts.extend(vs.iter().map(|v| Vert {
-                    pos: (m * Vec3::from(v.pos) * scale + at).into(),
-                    bed: v.uv[0],
-                    normal: (m * Vec3::from(v.normal)).into(),
-                    fresh: v.uv[1],
-                    open: v.aux,
-                    thing: id,
-                    pad: [0; 2],
-                }));
-                tris.extend(
-                    is.chunks_exact(3)
-                        .map(|t| [t[0] + base, t[1] + base, t[2] + base, 0]),
-                );
+                let life = key("life").unwrap_or(1.0);
+                let mut put =
+                    |vs: &[Vertex], is: &[u32], kind, seed, m: Mat3, at: Vec3, scale: f32| {
+                        let inv = m.transpose() * (1.0 / scale);
+                        let o = inv * at;
+                        let id = things.len() as u32;
+                        let row = |i: usize| [inv.x_axis[i], inv.y_axis[i], inv.z_axis[i], -o[i]];
+                        things.push(Thing {
+                            r: [row(0), row(1), row(2)],
+                            kind,
+                            seed,
+                            life,
+                            pad: 0.0,
+                        });
+                        let base = verts.len() as u32;
+                        verts.extend(vs.iter().map(|v| Vert {
+                            pos: (m * Vec3::from(v.pos) * scale + at).into(),
+                            bed: v.uv[0],
+                            normal: (m * Vec3::from(v.normal)).into(),
+                            fresh: v.uv[1],
+                            open: v.aux,
+                            thing: id,
+                            pad: [0; 2],
+                        }));
+                        tris.extend(
+                            is.chunks_exact(3)
+                                .map(|t| [t[0] + base, t[1] + base, t[2] + base, 0]),
+                        );
+                    };
+                put(&vs, &is, kind, seed, m, at, scale);
+                let near = key("near").unwrap_or(0.55);
+                for s in &settled {
+                    // two colonies of each kind are enough, turned and scaled
+                    let own = u64::from(s.pick % 2) + 3;
+                    let lod = usize::from(s.scale < near);
+                    let l = grown_before
+                        .entry((s.coral as u32, own, lod))
+                        .or_insert_with(|| {
+                            let spec = CoralSpec::new(s.coral, s.coral.usual_size(), own);
+                            coral(&spec).expect("grow").lods.swap_remove(lod)
+                        });
+                    put(
+                        &l.vertices,
+                        &l.indices,
+                        s.coral as u32,
+                        s.pick % 5,
+                        m * Mat3::from_quat(s.turn),
+                        m * s.at * scale + at,
+                        s.scale * scale,
+                    );
+                }
+                if !settled.is_empty() {
+                    println!("  {} corals settled on it", settled.len());
+                }
             }
         }
     }

@@ -14,15 +14,19 @@
 //! assert!(rock.solid.sample(Vec3::new(0.0, 0.8, 0.0)) < 0.0); // a swimmer is stopped here
 //! ```
 
+mod cold;
 mod coral;
 pub mod piece;
 mod rock;
+mod settle;
 mod twig;
 
+pub use cold::{ColdForm, ColdSpec, cold_rock};
 pub use coral::{Coral, CoralSpec, coral};
 pub use foreplay_quarry::{GroundGrid, Lod, NO_ROCK, Vertex, grid::Grid};
 pub use piece::Piece;
 pub use rock::{Form, ReefSpec, reef_rock};
+pub use settle::{SettleSpec, Settled, settle};
 
 /// The surface look, WGSL: `reef_look(...)`. Paste [`foreplay_quarry::ROCK_LOOK_WGSL`] before it.
 pub const REEF_LOOK_WGSL: &str = include_str!("../shaders/reef_look.wgsl");
