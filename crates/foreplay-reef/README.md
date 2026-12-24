@@ -27,6 +27,25 @@ massive corals swell; brain valleys are drawn by the look at one even width. `us
 of a grown colony. `uv.x` is 1 where a coral grows and 0 where it is old. For the two that sway
 (`Coral::sways()`) it is the way from the root, 0, to the far edge, 1: bend by its square.
 
+## Corals on rock
+
+```rust
+for c in settle(&rock, &SettleSpec { seed: 7, ..Default::default() }) {
+    // draw colony `c.pick` of kind `c.coral` at c.at, c.turn, c.scale (in the rock's own space)
+}
+```
+
+Every kind has its light and its slope: tables and staghorn on lit tops, plates on shoulders, fans
+on walls and across the current, sponges in the shade. Each keeps to its patches, big colonies
+come first, and nothing settles where its crown has no room. Grow two or three of each kind and
+draw them as instances.
+
+## Cold water
+
+`cold_rock(&ColdSpec::new(ColdForm::Pinnacle, size, seed))`: granite from `foreplay-quarry`, as a
+`Boulder`, a broken `Block`, a `Pile` or a `Pinnacle`. The look grows pink crust, turf, barnacles
+and gardens of small anemones on it, and leaves its foot bare where sand scours it.
+
 ## What comes back
 
 | `Piece` field | What it is |
@@ -49,4 +68,4 @@ cargo run --release -p foreplay-reef --features render --bin reefshot -- OUT.png
 ```
 
 **Cost.** 6 to 8 s a big piece on 4 cores, 3 s for rubble (`--example cook_time`). A coral takes
-0.1 to 3 s, plates and tables 7 to 8 s. Cook at load or bake; it is not a per-frame job. Not timed on a real graphics card yet.
+0.1 to 3 s, plates and tables 7 to 9 s, cold rock 12 to 17 s. Cook at load or bake; it is not a per-frame job. Not timed on a real graphics card yet.
