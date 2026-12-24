@@ -51,6 +51,24 @@ It draws a quick picture while something moves and a finished one when it rests.
 `FaceDraft` is what is edited, `StudioWorker` draws it on its own thread, and
 `Picture::drag` turns a mouse move into a move of a face point.
 
+## The two sides of a face
+
+Nobody is a mirror image. In 3D scans of healthy people the two sides of the face are about 1 mm apart, most at
+the jaw and chin and least at the forehead. Our cast, as made, is only 0.1 mm apart.
+
+```rust
+use foreplay_persona::face_sides::{SideDifference, natural_sides};
+natural_sides(seed, 1.0).apply(&mut person)?;          // 0 mirror image .. 1 like real people
+println!("{:?}", SideDifference::of_person(&person));   // millimetres, by part
+```
+
+![Today, with natural sides, and with eyes and jaw nearer the average as well](face-sides.jpg)
+
+The change is a set of ordinary controls, different for every seed, so it shows in Face Studio and saves as text.
+Nobody gets it unless you ask. In the portrait tool it is `--sides SEED[,AMOUNT]`. The example `face_measure` prints the
+two sides of the whole cast, and their proportions against 300 random scanned people. The studies behind the numbers
+are named at the top of `face_sides.rs`.
+
 ## Placement controls
 
 The 117 shape sliders of `face_sculpt` work here too, by the same names.
