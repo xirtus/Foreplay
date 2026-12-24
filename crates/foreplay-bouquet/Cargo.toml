@@ -1,0 +1,17 @@
+[package]
+name = "foreplay-bouquet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Pick anything Foreplay can grow, paint it anywhere on a map, and change it any time: the interface every builder plugs into, and the saved plan"
+
+[dependencies]
+bevy_math = { workspace = true, features = ["serialize"] }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

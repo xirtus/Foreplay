@@ -1883,6 +1883,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-bouquet"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "foreplay-causeway"
 version = "1.1.0"
 dependencies = [
@@ -2540,6 +2549,7 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "foreplay-bouquet",
  "image",
  "libm",
  "naga",
@@ -2592,11 +2602,13 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "foreplay-bouquet",
  "foreplay-quarry",
  "image",
  "libm",
  "naga",
  "pollster",
+ "serde_json",
  "wgpu",
 ]
 

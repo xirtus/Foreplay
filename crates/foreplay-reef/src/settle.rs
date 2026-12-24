@@ -11,12 +11,17 @@ use crate::piece::Piece;
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettleSpec {
     pub seed: u64,
-    /// Corals for a square metre of rock, 3 is a healthy reef. Room may run out before.
+    /// How thick the reef is: 3 is a healthy one, about three corals to a square metre where the
+    /// rock suits them. More of it adds corals and moves none.
     pub thick: f32,
     /// The largest, as a share of a grown colony.
     pub largest: f32,
     /// Where the current goes, level. Fans stand across it.
     pub current: Vec3,
+    /// How much of each kind, in the order of [`Coral::ALL`]: 0 none, 1 usual.
+    pub kinds: [f32; 10],
+    /// How large the rock will be drawn: 2 is twice as large, and gets four times the corals.
+    pub zoom: f32,
 }
 
 impl Default for SettleSpec {
@@ -26,6 +31,8 @@ impl Default for SettleSpec {
             thick: 3.0,
             largest: 0.8,
             current: Vec3::new(0.3, 0.0, 1.0),
+            kinds: [1.0; 10],
+            zoom: 1.0,
         }
     }
 }
@@ -34,6 +41,10 @@ impl Default for SettleSpec {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settled {
     pub coral: Coral,
+    /// Its number on this rock. It keeps it however thick the reef gets.
+    pub id: u32,
+    /// How late it came: 0 the first, 1 the last.
+    pub late: f32,
     /// A number to choose among the colonies of this kind that you have grown.
     pub pick: u32,
     pub at: Vec3,
@@ -81,10 +92,24 @@ fn habit(c: Coral) -> (f32, f32, f32) {
     }
 }
 
+/// Places tried on a square metre.
+const TRIES: f32 = 60.0;
+/// The thickest reef there is.
+const THICKEST: f32 = 12.0;
+
 /// Settle corals on a rock from [`crate::reef_rock`]. Largest first.
 #[must_use]
 pub fn settle(rock: &Piece, spec: &SettleSpec) -> Vec<Settled> {
-    let mut r = Rng::new(spec.seed ^ 0x5E77);
+    settle_where(rock, spec, &|_| 1.0)
+}
+
+/// The same, as thick at each place of the rock as `share` says: 0 none, 1 as the spec.
+///
+/// Every place is tried for itself and the first comer wins, so a change somewhere leaves the
+/// corals elsewhere as they are.
+#[must_use]
+pub fn settle_where(rock: &Piece, spec: &SettleSpec, share: &dyn Fn(Vec3) -> f32) -> Vec<Settled> {
+    let zoom = spec.zoom.max(0.01);
     let m = &rock.lods[0];
     let v = |i: u32| &m.vertices[i as usize];
     let pos = |i: u32| Vec3::from(v(i).pos);
@@ -98,22 +123,29 @@ pub fn settle(rock: &Piece, spec: &SettleSpec) -> Vec<Settled> {
             sum
         })
         .collect();
-    let want = (sum * spec.thick.clamp(0.0, 40.0)) as usize;
     let across = Vec3::new(spec.current.x, 0.0, spec.current.z).normalize_or(Vec3::Z);
-    let patch = r.offset();
+    let mut all = Rng::new(spec.seed ^ 0x5E77);
+    let patch = all.offset();
+    let base = all.next_u64();
     let (lo, hi) = rock.solid.bounds();
+    let thick = spec.thick.clamp(0.0, THICKEST) / THICKEST;
+    // when each place is reached, and in what order
+    let tries = (sum * zoom * zoom * TRIES) as u32;
+    let own = |i: u32| Rng::new(base ^ u64::from(i).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut order: Vec<(f32, u32)> = (0..tries)
+        .map(|i| (own(i).f(), i))
+        .filter(|(late, _)| *late < thick * 2.0)
+        .collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out: Vec<Settled> = Vec::new();
     let mut taken: Vec<(Vec3, f32)> = Vec::new();
-    let tries = want * 14;
-    for i in 0..tries {
-        if out.len() >= want {
-            break;
-        }
+    for (late, id) in order {
+        let mut r = own(id);
+        let _ = r.f();
         // big old colonies are few and came first
-        let age = 1.0 - i as f32 / tries as f32;
-        let t = area
-            .partition_point(|a| *a < r.f() * sum)
-            .min(area.len() - 1);
+        let age = 1.0 - (late * THICKEST / 3.0).min(1.0);
+        let at = r.f() * sum;
+        let t = area.partition_point(|a| *a < at).min(area.len() - 1);
         let t = &m.indices[3 * t..3 * t + 3];
         let (mut a, mut b) = (r.f(), r.f());
         if a + b > 1.0 {
@@ -122,17 +154,21 @@ pub fn settle(rock: &Piece, spec: &SettleSpec) -> Vec<Settled> {
         let w = [1.0 - a - b, a, b];
         let mix = |f: &dyn Fn(u32) -> Vec3| (0..3).map(|k| f(t[k]) * w[k]).sum::<Vec3>();
         let p = mix(&pos);
+        if late >= thick * share(p) {
+            continue;
+        }
         let n = rock.solid.gradient(p);
         let n = (n + 0.4 * mix(&|i| Vec3::from(v(i).normal))).normalize_or(Vec3::Y);
         let light = mix(&|i| Vec3::splat(v(i).uv[1])).x;
         // sand buries what settles at the very foot
-        if p.y < 0.06 || n.y < -0.25 || light < 0.08 {
+        if p.y * zoom < 0.06 || n.y < -0.25 || light < 0.08 {
             continue;
         }
         // a kind keeps to its own patches of the reef
-        let weigh = Coral::ALL.map(|c| {
-            let q = p * 0.75 + patch + Vec3::splat(c as u32 as f32 * 7.3);
-            likes(c, n.y, light) * smooth(-0.35, 0.35, noise(q))
+        let weigh: [f32; 10] = std::array::from_fn(|k| {
+            let c = Coral::ALL[k];
+            let q = p * zoom * 0.75 + patch + Vec3::splat(c as u32 as f32 * 7.3);
+            spec.kinds[k].max(0.0) * likes(c, n.y, light) * smooth(-0.35, 0.35, noise(q))
         });
         let mut pick = r.f() * weigh.iter().sum::<f32>().max(0.9);
         let Some(k) = weigh.iter().position(|w| {
@@ -143,8 +179,10 @@ pub fn settle(rock: &Piece, spec: &SettleSpec) -> Vec<Settled> {
         };
         let coral = Coral::ALL[k];
         let (spread, upright, least) = habit(coral);
-        let scale = least
-            + (spec.largest - least).max(0.0) * (0.25 + 0.75 * age * age) * r.range(0.35, 1.0);
+        let least = least.min(spec.largest);
+        let scale = least + (spec.largest - least) * (0.25 + 0.75 * age * age) * r.range(0.35, 1.0);
+        // in the rock's own measure
+        let scale = scale / zoom;
         let size = coral.usual_size() * scale;
         let foot = spread * size.x.max(size.z);
         if taken.iter().any(|(q, f)| {
@@ -176,6 +214,8 @@ pub fn settle(rock: &Piece, spec: &SettleSpec) -> Vec<Settled> {
         taken.push((p, foot));
         out.push(Settled {
             coral,
+            id,
+            late,
             pick: (r.next_u64() >> 40) as u32,
             at: p - up * sink,
             turn,

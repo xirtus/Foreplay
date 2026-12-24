@@ -16,6 +16,7 @@
 
 mod cold;
 mod coral;
+pub mod kinds;
 pub mod piece;
 mod rock;
 mod settle;
@@ -26,10 +27,28 @@ pub use coral::{Coral, CoralSpec, coral};
 pub use foreplay_quarry::{GroundGrid, Lod, NO_ROCK, Vertex, grid::Grid};
 pub use piece::Piece;
 pub use rock::{Form, ReefSpec, reef_rock};
-pub use settle::{SettleSpec, Settled, settle};
+pub use settle::{SettleSpec, Settled, settle, settle_where};
 
 /// The surface look, WGSL: `reef_look(...)`. Paste [`foreplay_quarry::ROCK_LOOK_WGSL`] before it.
 pub const REEF_LOOK_WGSL: &str = include_str!("../shaders/reef_look.wgsl");
+
+/// A number that changes with the code that cooks these pieces. Name a file of kept pieces after
+/// it, so that a newer cook replaces them by itself.
+#[must_use]
+pub fn cook_id() -> u64 {
+    let code: &[&[u8]] = &[
+        include_bytes!("cold.rs"),
+        include_bytes!("coral.rs"),
+        include_bytes!("piece.rs"),
+        include_bytes!("rock.rs"),
+        include_bytes!("twig.rs"),
+    ];
+    code.iter()
+        .flat_map(|f| f.iter())
+        .fold(foreplay_quarry::cook_id(), |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+        })
+}
 
 #[cfg(test)]
 mod tests;
