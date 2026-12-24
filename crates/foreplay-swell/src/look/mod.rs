@@ -339,7 +339,6 @@ impl Look {
         let buffer = |label, data: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: data, usage });
         let grid = (buffer("grid", bytemuck::cast_slice(&corners), wgpu::BufferUsages::VERTEX), buffer("grid index", bytemuck::cast_slice(&index), wgpu::BufferUsages::INDEX), index.len() as u32);
         let shade = view(&shade_t);
-        let empty = texture("no depth", [1, 1, 1], d2, 1, DEPTH, draw);
         let first = shared(&blank);
         let all = shared(&sky_t);
         let mut me = Self {

@@ -44,17 +44,17 @@ impl Game {
         self.ride.step(&self.wave, self.time, &c, |e| events.push(e));
         self.time += STEP;
         self.count += 1;
-        if self.count % 2 == 0 {
+        if self.count.is_multiple_of(2) {
             surfer.follow(&self.ride, &c, 2.0 * STEP);
         }
-        if self.count % 6 == 0 {
+        if self.count.is_multiple_of(6) {
             let r = &self.ride;
             let calm = self.wave.calm(r.at.x, r.rung, self.time);
             let hard = 0.62 + 0.38 * ((r.push.abs() - 4.0) / 16.0).clamp(0.0, 1.0);
             self.wake.push_front([r.at.x - 0.6 * r.nose.x, calm, if r.state == State::Water { hard } else { 0.0 }, self.time]);
             self.wake.truncate(WAKE);
         }
-        if self.count % 2 == 0 && self.ride.state == State::Water {
+        if self.count.is_multiple_of(2) && self.ride.state == State::Water {
             // water thrown off the rail that bites, back and up over the face
             let r = &self.ride;
             let across = r.nose.cross(r.up) * r.push.signum();
