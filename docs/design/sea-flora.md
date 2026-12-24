@@ -4,10 +4,16 @@ Crate `foreplay-seaflora` (also `foreplay_flora::sea`). Sea plants grown from a 
 for any game: it depends on `bevy_math` and `bytemuck` only.
 
 ```rust
-use foreplay_seaflora::{SeaLod, SeaPlant, bed, grow};
+use foreplay_seaflora::{SeaLod, SeaPlant, bed, grow, kelp::{self, KelpSpec}};
 let tuft = grow(SeaPlant::TurtleGrass, seed, SeaLod::Near);          // vertices, indices
 let stands = bed::meadow(seed, [x, z], [40.0, 40.0], 0.125, 0.6);    // where they stand
+let kelp = kelp::grow(&KelpSpec { depth_m: 9.0, canopy_heading: 0.4, ..Default::default() }, seed, SeaLod::Near);
 ```
+
+Giant kelp is made for the depth it stands in: its canopy lies exactly at `depth_m` above its foot,
+so measure the water over each rock, and point `canopy_heading` down the current (in the plant's own
+space, before its yaw). A handful of plants per depth step of about a metre is enough. `kelp::rope_points` says where a rope
+runs, for hands and hiding fish. `Hero` kelp is for one plant right at the camera.
 
 ## Drawing them
 
@@ -33,6 +39,7 @@ Triangles per plant (seed 1):
 | turf patch, 10 cm | 5600 | 1080 | 200 | 20 |
 | sea lettuce | 10720 | 2160 | 252 | 30 |
 | peacock's tail | 12320 | 1568 | 336 | 80 |
+| giant kelp, 12 m deep | 496426 | 37840 | 4247 | 683 |
 
 `cargo test -p foreplay-seaflora costs -- --ignored --nocapture` prints it again. Every level of one
 seed is cut from the same grown plant. Coarser levels keep fewer parts, each wider, so that the plant

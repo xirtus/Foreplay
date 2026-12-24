@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use bevy_math::Vec3;
 
-use crate::{Form, Piece, ReefSpec, reef_rock};
+use crate::{Coral, CoralSpec, Form, Piece, ReefSpec, coral, reef_rock};
 
 fn small(form: Form, seed: u64) -> ReefSpec {
     let size = match form {
@@ -138,4 +138,70 @@ fn the_look_compiles_and_binds_nothing() {
     )
     .validate(&m)
     .unwrap();
+}
+
+fn young(kind: Coral, seed: u64) -> CoralSpec {
+    let mut s = CoralSpec::new(kind, kind.usual_size(), seed);
+    s.cells = s.cells.min(112);
+    s.triangles = [9_000, 3_000, 900, 200];
+    s
+}
+
+#[test]
+fn every_coral_grows_closed_with_falling_levels() {
+    std::thread::scope(|t| {
+        for kind in Coral::ALL {
+            t.spawn(move || {
+                for seed in [1, 2] {
+                    let s = young(kind, seed);
+                    let p = coral(&s).unwrap();
+                    let name = format!("{kind:?} {seed}");
+                    sound(&p, &name);
+                    assert_eq!(p.lods.len(), 4, "{name}");
+                    assert_eq!(p.kind, kind as u32);
+                    for (l, most) in p.lods.iter().zip(s.triangles) {
+                        assert!(l.indices.len() / 3 <= most + most / 10, "{name}");
+                    }
+                    // it fills the size asked for, without leaving it by much
+                    let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+                    for v in &p.lods[0].vertices {
+                        lo = lo.min(v.pos.into());
+                        hi = hi.max(v.pos.into());
+                    }
+                    let part = (hi - lo) / s.size;
+                    assert!(
+                        part.x > 0.5 && part.y > 0.6 && part.x < 1.35 && part.y < 1.35,
+                        "{name}: {part}"
+                    );
+                    assert!(lo.y < 0.02, "{name} floats at {}", lo.y);
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn a_swaying_coral_is_held_at_its_root() {
+    for kind in Coral::ALL.into_iter().filter(|c| c.sways()) {
+        let s = young(kind, 5);
+        for l in coral(&s).unwrap().lods {
+            let far = l.vertices.iter().map(|v| v.uv[0]).fold(0.0, f32::max);
+            assert!(far > 0.8, "{kind:?}: {far}");
+            for v in l.vertices.iter().filter(|v| v.pos[1] < 0.02 * s.size.y) {
+                assert!(v.uv[0] < 0.25, "{kind:?} root moves by {}", v.uv[0]);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_coral_grows_the_same_way_from_the_same_seed() {
+    let s = young(Coral::Staghorn, 9);
+    let (a, b) = (coral(&s).unwrap(), coral(&s).unwrap());
+    assert_eq!(a.lods[1].vertices, b.lods[1].vertices);
+    let c = coral(&young(Coral::Staghorn, 10)).unwrap();
+    assert_ne!(a.lods[1].vertices, c.lods[1].vertices);
+    let mut bad = s;
+    bad.size.x = f32::NAN;
+    assert!(coral(&bad).is_err());
 }

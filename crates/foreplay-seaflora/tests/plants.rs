@@ -1,5 +1,6 @@
 //! What every sea plant must keep to.
 use bevy_math::Vec3;
+use foreplay_seaflora::kelp::{self, KelpSpec};
 use foreplay_seaflora::{SKIN_WGSL, SWAY_WGSL, SeaLod, SeaPlant, bed, grow, sway};
 
 #[test]
@@ -103,6 +104,52 @@ fn floating_weed_rides_the_surface() {
         let d = sway::moved(v, &water)[0] - Vec3::from(v.position);
         assert!((d.y - 0.7).abs() < 0.03, "{d}");
     }
+}
+
+#[test]
+fn giant_kelp_keeps_to_its_budget_and_its_depth() {
+    for seed in 0..6 {
+        let n = [SeaLod::Near, SeaLod::Middle, SeaLod::Far]
+            .map(|l| grow(SeaPlant::GiantKelp, seed, l).triangles());
+        assert!(n[0] <= 45_000 && n[1] <= 6_000 && n[2] <= 850, "{n:?}");
+    }
+    for depth_m in [5.0, 9.0, 18.0] {
+        let spec = KelpSpec {
+            depth_m,
+            ..Default::default()
+        };
+        let mut lying = 0;
+        for frond in 0..spec.fronds {
+            for p in kelp::rope_points(&spec, 4, frond) {
+                assert!(p.y < depth_m, "a rope stands {p} out of {depth_m} m");
+                lying += usize::from(p.y > depth_m - 0.12);
+            }
+        }
+        assert!(lying > 40, "{depth_m} m: no canopy, {lying}");
+    }
+}
+
+#[test]
+fn kelp_canopy_rides_the_swell_and_the_holdfast_stays() {
+    let m = grow(SeaPlant::GiantKelp, 3, SeaLod::Middle);
+    let water = sway::Water {
+        lift: 0.8,
+        velocity: [0.4, 0.0, 0.0],
+        ..Default::default()
+    };
+    let mut canopy = (0.0, 0);
+    for v in &m.vertices {
+        let d = sway::moved(v, &water)[0] - Vec3::from(v.position);
+        assert!(d.is_finite() && d.length() < 6.0, "{d}");
+        if v.position[1] < 0.0 {
+            assert!(d.length() < 0.05, "the holdfast moved by {d}");
+        }
+        if v.look[3] > 0.99 {
+            canopy = (canopy.0 + d.y, canopy.1 + 1);
+        }
+    }
+    let mean = canopy.0 / canopy.1 as f32;
+    assert!((mean - 0.8).abs() < 0.12, "the canopy rose by {mean}");
 }
 
 #[test]
