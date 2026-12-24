@@ -482,8 +482,8 @@ impl Macaw {
             c.p = bend(c.p, on);
             c.n = (tip - c.p).normalize_or(c.n);
         }
-        for i in 0..2 {
-            eye[i] = bend(eye[i], lone(1));
+        for eye in &mut eye {
+            *eye = bend(*eye, lone(1));
         }
         let lay = |tris: &mut Vec<Tri>,
                    f: &Feather3,

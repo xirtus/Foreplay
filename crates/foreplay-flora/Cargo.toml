@@ -20,6 +20,7 @@ foreplay-matsynth = { package = "matsynth", git = "https://github.com/xirtus/Mat
 foreplay-core = { path = "../foreplay-core" }
 foreplay-ground = { path = "../foreplay-ground" }
 foreplay-quarry = { path = "../foreplay-quarry" }
+foreplay-seaflora = { path = "../foreplay-seaflora" }
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter" }
 
 [[bin]]

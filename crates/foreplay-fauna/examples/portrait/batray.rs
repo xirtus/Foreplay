@@ -122,7 +122,7 @@ impl Batray {
                 )
             }
             SPINE => make(vec3(0.42, 0.36, 0.28), 0.5, 0.03, c.n),
-            _ => return None,
+            _ => None,
         }
     }
 }

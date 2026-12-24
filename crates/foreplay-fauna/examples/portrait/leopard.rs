@@ -78,7 +78,7 @@ impl Leopard {
                 at,
                 [vec3(-0.12, 0.0, at.z.signum()), Vec3::NEG_X],
                 [BALL, 0.82 * BALL],
-                &swim,
+                swim,
             );
         }
         if open == 0 {
@@ -135,7 +135,7 @@ impl Leopard {
                 )
             }
             SAND | GRASS => ground(kind, c, fine),
-            _ => return None,
+            _ => None,
         }
     }
 }

@@ -80,7 +80,56 @@ const SMILE: [usize; 2] = [32, 33];
 const SMILE_OPEN: [usize; 2] = [72, 73];
 const SMILE_WIDE: [usize; 2] = [74, 75];
 /// All of the places above: not what MHR's own shapes hold.
-pub const SCANNED: [usize; 6] = [32, 33, 72, 73, 74, 75];
+pub const SCANNED: [usize; 12] = [32, 33, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81];
+
+/// Muscles that pull at the same time crowd one another: a real scream or
+/// snarl is not the sum of its single muscles. Each of these holds what a scan
+/// of the whole expression has beyond that sum, added only as far as all of
+/// its muscles work.
+struct Together {
+    scan: ScanExpression,
+    /// Places of the added shape, `[left, right]`.
+    at: [usize; 2],
+    /// The muscles' shapes `[left, right]` and how far each goes in the scan.
+    parts: &'static [([usize; 2], f32)],
+}
+
+// Amounts: non-negative least squares of each scan on the single shapes, with
+// the muscles that the expression is known for kept in. The scream's jaw is as
+// open as the scan's chin is low.
+static TOGETHER: [Together; 3] = [
+    // Scream: jaw wide open, mouth stretched, both lips off the teeth.
+    Together {
+        scan: ScanExpression::StretchFace,
+        at: [76, 77],
+        parts: &[([24, 24], 0.86), ([42, 43], 0.35), ([70, 71], 0.25), ([54, 55], 0.35)],
+    },
+    // Snarl: nose wrinkled, upper lip bared, brows knit.
+    Together {
+        scan: ScanExpression::Snarl,
+        at: [78, 79],
+        parts: &[([60, 61], 0.54), ([70, 71], 0.28), ([0, 1], 0.19), ([54, 55], 0.2)],
+    },
+    // Everything squeezed shut, as in pain.
+    Together {
+        scan: ScanExpression::CompressFace,
+        at: [80, 81],
+        parts: &[([28, 29], 0.7), ([12, 13], 0.21), ([60, 61], 0.6), ([4, 5], 0.4), ([0, 1], 0.37)],
+    },
+];
+
+impl Together {
+    /// How far all of its muscles work together on `side`, 0 .. 1. Follows the
+    /// one that lags most, without a jump when another takes over.
+    fn share(&self, w: &[f32; FACE_SHAPES], side: usize) -> f32 {
+        let far = |(at, full): &([usize; 2], f32)| (w[at[side]] / full).clamp(0.0, 1.0);
+        if self.parts.iter().any(|p| far(p) <= 0.01) {
+            return 0.0;
+        }
+        let sum: f32 = self.parts.iter().map(|p| far(p).powi(-4)).sum();
+        (sum / self.parts.len() as f32).powf(-0.25)
+    }
+}
 
 /// How someone smiles: which other muscles join in.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -212,6 +261,13 @@ impl FaceTissue {
             calm.levator_palpebrae[k] = m.levator_palpebrae[k] + 0.2 * s;
             calm.buccinator[k] = m.buccinator[k] + h.tuck * s;
         }
+        // A wink takes the ring around the eye: the brow comes down and the
+        // cheek up to meet it.
+        for (k, one) in crate::lid_seal::wink(&m).into_iter().enumerate() {
+            calm.orbicularis_oculi[k] = calm.orbicularis_oculi[k].max(0.55 * one);
+            calm.cheek_raiser[k] = calm.cheek_raiser[k].max(0.6 * one);
+            calm.frontalis_outer[k] *= 1.0 - one;
+        }
         // Both halves of the lips part together. That opens the jaw enough.
         let lift = 0.5 * (m.levator_labii[0] + m.levator_labii[1]);
         let both = 0.5 * (smile[0] + smile[1]);
@@ -228,6 +284,13 @@ impl FaceTissue {
             w[SMILE[k]] = smile[k];
             w[SMILE_OPEN[k]] = both * part;
             w[SMILE_WIDE[k]] = smile[k] * h.wide;
+        }
+        for t in &TOGETHER {
+            // A smile has its own scan, which already is the whole of it.
+            let shares = [0, 1].map(|k| t.share(&w, k) * (1.0 - smile[k].min(1.0)));
+            for k in 0..2 {
+                w[t.at[k]] = shares[k];
+            }
         }
         w
     }
@@ -536,6 +599,27 @@ impl Sheet {
             shapes[SMILE_OPEN[k]] = half(&scan(ScanExpression::Happy), Some(&closed), side);
             shapes[SMILE_WIDE[k]] = half(&scan(ScanExpression::SmileWide), Some(&closed), side);
         }
+        for t in &TOGETHER {
+            let mut rest = scan(t.scan);
+            for &(at, far) in t.parts {
+                // The jaw is one shape for both sides.
+                let sides = if at[0] == at[1] { 1 } else { 2 };
+                for &k in &at[..sides] {
+                    for (r, d) in rest.iter_mut().zip(&shapes[k]) {
+                        *r -= *d * far;
+                    }
+                }
+            }
+            // The lids have their own way of closing.
+            for (r, &v) in rest.iter_mut().zip(&vertex) {
+                let m = pos[v as usize] * 100.0;
+                let near = ((m.x.abs() - 3.2) / 2.3).hypot((m.y - 162.2) / 1.5);
+                *r *= ((near - 0.75) / 0.6).clamp(0.0, 1.0);
+            }
+            for (k, side) in [1.0, -1.0].into_iter().enumerate() {
+                shapes[t.at[k]] = half(&rest, None, side);
+            }
+        }
         Self { vertex, slots, rows, links, total, corners, area, tissue, shapes }
     }
 
@@ -664,6 +748,61 @@ mod tests {
             let (own, all) = (most(&full, k, |_| true), most(&at(0.225), k, |_| true));
             assert!(own < 1.6 * all + 0.002, "shape {k}: {own} for {all}");
         }
+    }
+
+    #[test]
+    fn muscles_together_reach_the_scanned_expression() {
+        let own = FaceTissue::AVERAGE.shapes(base(), 1.0);
+        let scans = &ScanFaces::builtin().expressions;
+        for t in &TOGETHER {
+            let mut w = [0.0; FACE_SHAPES];
+            for &(at, far) in t.parts {
+                w[at[0]] = far;
+                w[at[1]] = far;
+            }
+            let miss = |w: &[f32; FACE_SHAPES]| -> f32 {
+                let mut skin = vec![[0.0; 3]; base().len()];
+                own.add_into(&mut skin, w, 1.0);
+                let s = &scans.shapes[t.scan as usize];
+                let far = scans.index.iter().zip(s).map(|(&v, d)| {
+                    // Cheeks, mouth and brows; the lids are left out.
+                    let m = Vec3::from(base()[v as usize]) * 100.0;
+                    if m.z < 6.0 || (159.5..164.8).contains(&m.y) || m.y < 149.0 {
+                        return 0.0;
+                    }
+                    Vec3::from(skin[v as usize]).distance_squared(Vec3::from(*d))
+                });
+                far.sum::<f32>()
+            };
+            let alone = miss(&w);
+            for k in 0..2 {
+                w[t.at[k]] = t.share(&w, k);
+                assert!(w[t.at[k]] > 0.999);
+            }
+            let both = miss(&w);
+            assert!(both < 0.02 * alone, "{:?}: {both} of {alone}", t.scan);
+        }
+    }
+
+    #[test]
+    fn one_muscle_alone_moves_as_before() {
+        let t = FaceTissue::AVERAGE;
+        for m in [
+            FaceMuscles { jaw_open: 1.0, ..Default::default() },
+            FaceMuscles { corrugator: [1.0; 2], ..Default::default() },
+            FaceMuscles { zygomaticus_major: [1.0; 2], levator_labii: [1.0; 2], ..Default::default() },
+        ] {
+            assert!(t.weights(&m)[76..].iter().all(|w| *w == 0.0));
+        }
+        let snarl = FaceMuscles {
+            levator_labii_alaeque_nasi: [1.0, 0.0],
+            levator_labii: [1.0, 0.0],
+            corrugator: [1.0, 0.0],
+            depressor_labii: [0.5, 0.0],
+            ..Default::default()
+        };
+        let w = t.weights(&snarl);
+        assert!(w[78] > 0.9 && w[79] == 0.0, "{} {}", w[78], w[79]);
     }
 
     #[test]

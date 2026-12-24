@@ -253,8 +253,9 @@ impl Expression {
 /// Number of MHR expression shapes in the basis.
 pub const MHR_EXPRESSIONS: usize = 72;
 
-/// Expression shapes a person can have: MHR's, then four of their own.
-pub const FACE_SHAPES: usize = MHR_EXPRESSIONS + 4;
+/// Expression shapes a person can have: MHR's, then ten of their own (what
+/// parts and widens a smile, and what muscles do only when they pull together).
+pub const FACE_SHAPES: usize = MHR_EXPRESSIONS + 10;
 
 impl FaceMuscles {
     /// Blend toward `other` by `t` (0 = self, 1 = other).
@@ -308,7 +309,8 @@ impl FaceMuscles {
     /// Upper-lid rest (MHR blink weight) for an unstaring neutral face.
     pub const LID_REST: f32 = 0.2;
 
-/// Weights of the expression shapes for these activations; the last four stay 0.
+    /// Weights of the expression shapes for these activations; those after
+    /// MHR's stay 0.
     pub fn mhr_weights(&self) -> [f32; FACE_SHAPES] {
         let mut w = [0.0f32; FACE_SHAPES];
         let c = |v: f32| v.clamp(0.0, 1.0);

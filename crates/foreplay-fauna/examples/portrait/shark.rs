@@ -109,7 +109,7 @@ pub fn build(plan: &'static Shark, open: u8, fine: usize, rng: &mut Rng) -> Vec<
             at,
             [vec3(-0.12, 0.0, at.z.signum()), Vec3::NEG_X],
             [plan.ball, 0.80 * plan.ball],
-            &swim,
+            swim,
         );
     }
     motes_beyond(&mut tris, 0.40, rng);

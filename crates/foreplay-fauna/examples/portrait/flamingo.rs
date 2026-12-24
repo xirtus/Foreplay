@@ -615,7 +615,7 @@ impl Flamingo {
                     n.normalize(),
                 )
             }
-            _ => return None,
+            _ => None,
         }
     }
 }

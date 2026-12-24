@@ -195,8 +195,8 @@ impl Toucan {
                 c.p = air.bend(c.p, on);
                 c.n = (tip - c.p).normalize_or(c.n);
             }
-            for i in 0..2 {
-                eye[i] = air.bend(eye[i], lone(1));
+            for eye in &mut eye {
+                *eye = air.bend(*eye, lone(1));
             }
         }
         // The branch climbs across the picture, the bird sits askew on it.

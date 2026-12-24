@@ -278,7 +278,7 @@ impl Condor {
                 )
             }
             CLAW => make(vec3(0.035, 0.031, 0.029), Vec3::ZERO, 0.35, 0.045, c.n),
-            _ => return None,
+            _ => None,
         }
     }
 }

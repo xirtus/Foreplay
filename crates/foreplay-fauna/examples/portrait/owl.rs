@@ -344,7 +344,7 @@ impl Owl {
                 );
                 plain(colour, 0.85, 0.02, n)
             }
-            _ => return None,
+            _ => None,
         }
     }
 }

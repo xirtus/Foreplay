@@ -1,6 +1,8 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [whale|whale-head|whale-eye|whale-calf|whale-tail|whale-top|whale-side|whale-muscles|whale-inside|whale-heart|orca|orca-head|orca-eye|orca-side|orca-muscles|orca-face|orca-inside|dolphin|dolphin-head|dolphin-muscles|dolphin-inside|sperm|sperm-head|white|white-head|white-mouth|white-side|white-front|white-muscles|white-face|white-inside|white-heart|game-white|game-white-bite|turtle|turtle-head|turtle-muscles|turtle-inside|salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-side|jelly-near|jelly-inside|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [whale|whale-head|whale-calf|whale-tail|whale-top|whale-side|whale-muscles|whale-inside|whale-heart|orca|orca-head|orca-side|orca-muscles|orca-face|orca-inside|dolphin|dolphin-head|dolphin-muscles|dolphin-inside|sperm|sperm-head|white|white-head|white-mouth|white-side|white-front|white-muscles|white-face|white-inside|white-heart|game-white|game-white-bite|turtle|turtle-head|turtle-muscles|turtle-inside|salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|BEAST|BEAST-head|BEAST-front|BEAST-face|BEAST-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-side|jelly-near|jelly-inside|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare|BIRD|BIRD-head|BIRD-side|BIRD-back|BIRD-feet|BIRD-fly|BIRD-glide|BIRD-under|BIRD-muscles|BIRD-inside|game-BIRD|game-BIRD-far] [width] [rays]`, with gull, pelican,
+//! cormorant, tern or frigatebird for BIRD, and wolf, bear, raccoon, lynx, mouse,
+//! horse or deer for BEAST. `NAME-eye` is one eye of any of them from close by.
 
 mod batray;
 mod batray_inside;
@@ -34,6 +36,8 @@ mod owl;
 mod owl_inside;
 mod salmon;
 mod salmon_inside;
+mod seabird;
+mod seabird_inside;
 mod sealion;
 mod sealion_inside;
 mod shark;
@@ -357,6 +361,9 @@ fn main() {
         .next()
         .map_or(24, |v| v.parse().expect("a number of rays"));
     let h = w * 3 / 4;
+    if let Some(kind) = seabird::called(&what) {
+        return seabird::picture(&out, &what, kind, (w, h), rays);
+    }
     if what.starts_with("camel") {
         return desert(&out, &what, (w, h), rays);
     }
@@ -1911,28 +1918,57 @@ fn snowed(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
     let mut r = Rng(41);
     let mut trees: Vec<[f32; 5]> = (0..240).map(|_| [0; 5].map(|_| r.next())).collect();
     trees.sort_by(|a, b| b[4].total_cmp(&a[4]));
-    move |d: Vec3| {
-        let x = d.dot(right) / d.dot(ahead).max(0.05);
+    let sharp = |x: f32, y: f32| {
         let n = |a: f32, b: f32| macaw::noise(vec2(a, b));
-        let mut c = vec3(0.50, 0.56, 0.64) * (0.9 + 0.3 * smooth(0.0, 0.5, d.y));
+        let mut c = vec3(0.50, 0.56, 0.64) * (0.9 + 0.3 * smooth(0.0, 0.5, y));
         for [at, wide, tall, k, far] in &trees {
             let (at, foot) = ((at - 0.5) * 2.4, -0.02 - 0.03 * (1.0 - far));
             let tall = (0.10 + 0.13 * tall) * (1.35 - 0.8 * far);
-            let up = (d.y - foot) / tall;
+            let up = (y - foot) / tall;
             if !(0.0..1.0).contains(&up) {
                 continue;
             }
             // Boughs hang in tiers, each with its load.
-            let tier = (up * 9.0 + 3.0 * k + 0.9 * n(x * 60.0 + 9.0 * k, d.y * 30.0)).fract();
+            let tier = (up * 9.0 + 3.0 * k + 0.35 * n(x * 150.0 + 9.0 * k, y * 70.0)).fract();
             let half =
                 (0.018 + 0.016 * wide) * (1.35 - 0.8 * far) * (1.02 - up) * (1.15 - 0.45 * tier);
             let on = smooth(1.30, 0.55, (x - at).abs() / half);
-            let snow = smooth(0.55, 0.15, tier + 0.5 * n(x * 120.0, d.y * 90.0 + 7.0 * k));
+            let snow = smooth(0.55, 0.15, tier + 0.45 * n(x * 260.0, y * 200.0 + 7.0 * k));
             let green = vec3(0.020, 0.036, 0.028).lerp(vec3(0.050, 0.070, 0.052), *k);
             let one = green.lerp(vec3(0.52, 0.57, 0.65), 0.70 * snow);
             c = c.lerp(one.lerp(vec3(0.46, 0.52, 0.60), 0.62 * far), on);
         }
         c
+    };
+    // What a long lens makes of it: painted once, then blurred.
+    let (nx, ny) = (1300usize, 480usize);
+    let mut pic: Vec<Vec3> = (0..nx * ny)
+        .map(|i| {
+            sharp(
+                (i % nx) as f32 / 500.0 - 1.3,
+                (i / nx) as f32 / 500.0 - 0.30,
+            )
+        })
+        .collect();
+    for _ in 0..3 {
+        for (step, across, lines, long) in [(1, nx, ny, nx), (nx, 1, nx, ny)] {
+            for line in 0..lines {
+                let at = |i: usize| line * across + i * step;
+                let old: Vec<Vec3> = (0..long).map(|i| pic[at(i)]).collect();
+                for i in 0..long {
+                    let near = &old[i.saturating_sub(5)..(i + 6).min(long)];
+                    pic[at(i)] = near.iter().sum::<Vec3>() / near.len() as f32;
+                }
+            }
+        }
+    }
+    move |d: Vec3| {
+        let x = (d.dot(right) / d.dot(ahead).max(0.05) + 1.3) * 500.0;
+        let y = (d.y + 0.30) * 500.0;
+        let (x, y) = (x.clamp(0.0, 1298.0), y.clamp(0.0, 478.0));
+        let (i, j) = (x as usize, y as usize);
+        let row = |j: usize| pic[j * nx + i].lerp(pic[j * nx + i + 1], x.fract());
+        row(j).lerp(row(j + 1), y.fract())
     }
 }
 

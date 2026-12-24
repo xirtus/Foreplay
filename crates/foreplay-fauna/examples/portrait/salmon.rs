@@ -20,7 +20,6 @@ const WEED: u16 = 4;
 const TOOTH: u16 = 5;
 const GUM: u16 = 6;
 const JAW: u16 = 7;
-/// Of every fish two, left and right.
 
 /// Swimming: a wave runs back along it.
 pub fn swim(p: Vec3) -> Vec3 {

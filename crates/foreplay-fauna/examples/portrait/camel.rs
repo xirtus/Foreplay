@@ -10,7 +10,6 @@ use std::f32::consts::{PI, TAU};
 const HIDE: u16 = 0;
 const HAIR: u16 = 1;
 const SAND: u16 = 2;
-/// Two eyes from here.
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);

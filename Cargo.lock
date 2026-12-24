@@ -2107,6 +2107,7 @@ dependencies = [
  "foreplay-ground",
  "foreplay-ir",
  "foreplay-quarry",
+ "foreplay-seaflora",
  "foreplay-tessera-scatter",
  "gilrs",
  "image",
@@ -2585,6 +2586,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-reef"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "foreplay-quarry",
+ "image",
+ "libm",
+ "naga",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-rehearsal"
 version = "0.1.0"
 dependencies = [
@@ -2683,6 +2698,19 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-seaflora"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "foreplay-quarry",
+ "image",
+ "naga",
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]
@@ -2800,6 +2828,35 @@ dependencies = [
  "libm",
  "naga",
  "pollster",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "foreplay-swell"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "cpal",
+ "egui",
+ "egui-wgpu",
+ "foreplay-eris",
+ "foreplay-fauna",
+ "foreplay-motion",
+ "foreplay-people",
+ "foreplay-persona",
+ "foreplay-physics",
+ "foreplay-quarry",
+ "foreplay-reef",
+ "foreplay-seaflora",
+ "foreplay-skate",
+ "foreplay-terrain",
+ "gilrs",
+ "image",
+ "oxide-mst",
+ "pollster",
+ "sisko-core",
  "wgpu",
  "winit",
 ]
@@ -5585,6 +5642,15 @@ name = "siphasher"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
+
+[[package]]
+name = "sisko-core"
+version = "0.1.0"
+source = "git+https://github.com/xirtus/sisko?tag=v0.1.0#8a31ead46aae55685357b1c3754d027ca76272cf"
+dependencies = [
+ "bevy_math",
+ "serde",
+]
 
 [[package]]
 name = "skrifa"
