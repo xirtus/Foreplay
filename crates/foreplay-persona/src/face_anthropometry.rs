@@ -196,7 +196,13 @@ impl LandmarkRig {
     }
 
     fn sample_positions(&self, positions: &[Vec3]) -> (FacialLandmarks, Vec3) {
-        let at = |i: usize| positions.get(i).copied().unwrap_or(Vec3::ZERO);
+        let at = |i: usize| {
+            positions
+                .get(i)
+                .copied()
+                .filter(|v| v.is_finite())
+                .unwrap_or(Vec3::ZERO)
+        };
         let endo = [at(self.endocanthion[0]), at(self.endocanthion[1])];
         let exo = [at(self.exocanthion[0]), at(self.exocanthion[1])];
         let pupil = [(endo[0] + exo[0]) * 0.5, (endo[1] + exo[1]) * 0.5];
@@ -1046,6 +1052,9 @@ impl FluctuatingAsymmetry {
 
         let n = positions.len().min(mean_cm.len());
         for (pos, &m) in positions[..n].iter_mut().zip(&mean_cm[..n]) {
+            if !m.is_finite() || !pos.is_finite() {
+                continue;
+            }
             // Fast AABB reject for torso/limbs/back-of-skull/crown.
             if m.y < 145.5 || m.y > 171.5 || m.z < -2.0 {
                 continue;

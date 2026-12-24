@@ -22,7 +22,7 @@ use foreplay_persona::face_build::FaceBuild;
 use foreplay_persona::face_cast::CAST_SETS;
 use foreplay_persona::face_control::{ControlInfo, Group, LIMIT, Side, controls, on_midline};
 use foreplay_persona::face_instinct_bridge::{
-    SomaCraftPreset, face_muscles_to_instinct, instinct_to_face_muscles,
+    SomaCraftPreset, apply_craft_fallback, face_muscles_to_instinct, instinct_to_face_muscles,
 };
 use foreplay_persona::face_studio::{FaceDraft, History, Look, Picture, PointMark, StudioWorker};
 
@@ -93,6 +93,7 @@ pub struct FaceStudioPanel {
     instinct_state: FaceMuscleState,
     instinct_ctx: FaceContext,
     micro_active_until: Option<Instant>,
+    flash_started_living: bool,
     use_fluctuating_asymmetry: bool,
     last_director_tick: Instant,
     director_phase_s: f32,
@@ -147,6 +148,7 @@ impl Default for FaceStudioPanel {
                 ..FaceContext::default()
             },
             micro_active_until: None,
+            flash_started_living: false,
             use_fluctuating_asymmetry: false,
             last_director_tick: now,
             director_phase_s: 0.0,
@@ -402,6 +404,7 @@ impl FaceStudioPanel {
         }
         if self.living.is_none() {
             self.living = Some(Instant::now());
+            self.flash_started_living = true;
         }
         self.look.pulse = Some(MicroPulse {
             kind: MicroPulseKind::FlashSmile,
@@ -438,6 +441,10 @@ impl FaceStudioPanel {
         if self.micro_active_until.is_some_and(|until| now >= until) {
             self.micro_active_until = None;
             self.look.pulse = None;
+            if self.flash_started_living {
+                self.living = None;
+                self.flash_started_living = false;
+            }
         }
         let speech = self.active_speech_frame(now);
         let breath_phase = (self.director_phase_s * 0.28).rem_euclid(1.0);
@@ -493,6 +500,8 @@ impl FaceStudioPanel {
                 } else {
                     EgmFaceConstraints::project(&self.instinct_state)
                 }
+            } else if let Some(craft) = &self.craft {
+                apply_craft_fallback(&self.instinct_state, craft)
             } else {
                 EgmFaceConstraints::project(&self.instinct_state)
             };
@@ -588,13 +597,19 @@ impl FaceStudioPanel {
                         "Anticipatory FaceJEPA latent dynamics + Equilibrium Graph Machine anatomical constraints.",
                     );
                     let prev_preset = self.craft_preset;
-                    egui::ComboBox::from_id_salt("face-studio-soma-craft")
-                        .selected_text(self.craft_preset.label())
-                        .show_ui(ui, |ui| {
-                            for preset in SomaCraftPreset::ALL {
-                                ui.selectable_value(&mut self.craft_preset, preset, preset.label());
-                            }
-                        });
+                    ui.add_enabled_ui(self.use_instinct, |ui| {
+                        egui::ComboBox::from_id_salt("face-studio-soma-craft")
+                            .selected_text(self.craft_preset.label())
+                            .show_ui(ui, |ui| {
+                                for preset in SomaCraftPreset::ALL {
+                                    ui.selectable_value(
+                                        &mut self.craft_preset,
+                                        preset,
+                                        preset.label(),
+                                    );
+                                }
+                            });
+                    });
                     if self.craft_preset != prev_preset {
                         self.craft = (self.craft_preset != SomaCraftPreset::Neutral)
                             .then(|| self.craft_preset.build(self.craft_preset.label()));

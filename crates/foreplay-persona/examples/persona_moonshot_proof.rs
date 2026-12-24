@@ -27,6 +27,7 @@ use foreplay_persona::face_cast::{cast_member, default_cast_member, latest_cast_
 use foreplay_persona::face_instinct_bridge::{
     LivingPersonaFace, SomaCraftPreset, benchmark_held_out_identities, instinct_to_face_muscles,
 };
+use foreplay_persona::face_sculpt::MEAN_HEIGHT_CM;
 use foreplay_persona::face_studio::{FaceDraft, FaceStudio, Look};
 use foreplay_persona::PersonaShapeSpace;
 use image::{Rgb, RgbImage};
@@ -156,7 +157,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let anthro = measure_anthropometry(head_m, mean_cm, profile);
         let mut head_fa = head_m.to_vec();
         FluctuatingAsymmetry::from_seed(seed_for(name), 1.0)
-            .apply_in_place(&mut head_fa, mean_cm, height_m / 1.72);
+            .apply_in_place(&mut head_fa, mean_cm, height_m / (MEAN_HEIGHT_CM * 0.01));
         let anthro_fa = measure_anthropometry(&head_fa, mean_cm, profile);
         let gap_m = studio.measure_posed_lip_gap_mm(&draft, &m_muscles)?;
         let gap_f = studio.measure_posed_lip_gap_mm(&draft, &f_muscles)?;
@@ -252,7 +253,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let states: [(FaceMuscles, Option<f32>); 5] = [
             (FaceMuscles::default(), Some(0.0)), // Rest
-            (jepa_smile, Some(0.0)),             // JEPA + WarmExpressive Smile
+            (jepa_smile, None),                  // JEPA + WarmExpressive Smile (already composited via RestingFace)
             (m_muscles, None),                   // Talking `m` (pure closed bilabial)
             (f_muscles, None),                   // Talking `f` (pure labiodental)
             (strong_expr, Some(0.0)),            // Talking `oo` / Strong Surprise
@@ -326,7 +327,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 width: tw,
                 height: th,
                 muscles,
-                alive: Some(0.0),
+                alive: None, // `LivingPersonaFace` already composited `RestingFace`
                 hair: true,
                 hair_tone: Some(hair_tone),
                 fluctuating_asymmetry: Some(fa),

@@ -10,6 +10,8 @@
 //! - Foreplay REA (Reverse-Engineer-Anything) clean-room reference-character
 //!   ingestion and symbolic/packed GPU-first efficiency.
 
+#![forbid(unsafe_code)]
+
 pub mod anatomy;
 pub mod anatomy_phenotype;
 pub mod fixtures;
@@ -115,8 +117,8 @@ pub use face_anthropometry::{
     solve_harmony_sculpt,
 };
 pub use face_instinct_bridge::{
-    HeldOutBenchmarkReport, LivingPersonaFace, SomaCraftPreset, benchmark_held_out_identities,
-    face_muscles_to_instinct, instinct_to_face_muscles,
+    HeldOutBenchmarkReport, LivingPersonaFace, SomaCraftPreset, apply_craft_fallback,
+    benchmark_held_out_identities, face_muscles_to_instinct, instinct_to_face_muscles,
 };
 pub use face_tissue_dynamics::{
     BiophysicalChromophores, BurleyDiffusionProfile, CORNEA_F0, CORNEA_IOR, CheekJiggleDynamics,

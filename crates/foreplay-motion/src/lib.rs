@@ -64,6 +64,8 @@
 //!
 //! Units: metres, seconds, Y up, characters face +Z in their own frame.
 
+#![forbid(unsafe_code)]
+
 pub mod balance;
 pub mod body;
 pub mod buried;

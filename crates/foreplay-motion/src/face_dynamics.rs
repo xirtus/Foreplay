@@ -808,6 +808,7 @@ impl SpeechVisemeDriver {
         if !duration_s.is_finite() || duration_s <= 0.0 || !fps.is_finite() || fps <= 0.0 {
             return Vec::new();
         }
+        let fps = fps.clamp(1.0, 1000.0);
         let frame_count = (duration_s * fps).round().clamp(1.0, 100_000.0) as usize;
 
         // Sanitize incoming intervals safely.
@@ -848,13 +849,15 @@ impl SpeechVisemeDriver {
             }
         }
 
-        let span_frames = (COARTIC_HALF_SPAN_S * fps).ceil() as isize;
+        let span_frames = (COARTIC_HALF_SPAN_S * fps).ceil().clamp(0.0, 100_000.0) as isize;
         let mut base = Vec::with_capacity(frame_count);
         for f in 0..frame_count {
             let mut sum = [0.0f32; FACE_MUSCLE_CHANNELS];
             let mut wsum = 0.0f32;
-            let lo = (f as isize - span_frames).max(0) as usize;
-            let hi = (f as isize + span_frames).min(frame_count as isize - 1) as usize;
+            let lo = (f as isize).saturating_sub(span_frames).max(0) as usize;
+            let hi = (f as isize)
+                .saturating_add(span_frames)
+                .min(frame_count as isize - 1) as usize;
             for k in lo..=hi {
                 let dt = (k as f32 - f as f32) / fps;
                 let u = dt / COARTIC_HALF_SPAN_S;
@@ -1161,7 +1164,10 @@ impl SpeechVisemeDriver {
                 .map(|s| s.rms)
                 .fold(0.0f32, f32::max);
 
-            let post_hi = (d_end + 1 + look_after).min(frame_count);
+            let post_hi = d_end
+                .saturating_add(1)
+                .saturating_add(look_after)
+                .min(frame_count);
             let post_burst = stats[(d_end + 1)..post_hi]
                 .iter()
                 .filter(|s| (s.f_low + s.f_mid) >= 0.45)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: MPL-2.0
 """Universal stdlib face-mocap harvester for Foreplay Persona & Genny v5 (`FPFACE01`).
 
 Normalizes heterogeneous facial capture sources into canonical 52-column
@@ -302,11 +302,22 @@ def convert_beat2(in_path: Path, out_path: Path, fps_override: Optional[float] =
     if not isinstance(raw_frames, list) or not raw_frames:
         raise ValueError(f"No BEAT2 frames found in {in_path}")
 
+    if fps_override is not None:
+        fps = _validate_fps(fps_override)
+    else:
+        fps = _validate_fps(fps, "BEAT2 fps")
     rows = [_normalize_beat2_frame(fr, names) for fr in raw_frames]
     return write_arkit_csv(out_path, rows, fps=fps)
 
 
+def _validate_fps(fps: float, label: str = "--fps") -> float:
+    if not isinstance(fps, (int, float)) or not math.isfinite(fps) or fps <= 0.0 or fps > 1000.0:
+        raise ValueError(f"Invalid {label}: {fps} (expected finite value in (0, 1000])")
+    return float(fps)
+
+
 def convert_openface(in_path: Path, out_path: Path, fps: float = 30.0) -> int:
+    fps = _validate_fps(fps)
     rows: List[Dict[str, float]] = []
     with in_path.open("r", newline="", encoding="utf-8-sig", errors="replace") as f:
         reader = csv.DictReader(f)
@@ -594,6 +605,8 @@ def convert_casme(
 
             duration_s = (offset_src - onset_src) / src_fps
             apex_s_rel = (apex_src - onset_src) / src_fps
+            if not (math.isfinite(duration_s) and math.isfinite(apex_s_rel)) or duration_s <= 0.0:
+                continue
             n_out = max(3, int(round(duration_s * safe_fps)) + 1)
             if n_out > 6000:
                 raise ValueError(
@@ -642,13 +655,14 @@ def _read_wav_pcm16_mono(wav_path: Path) -> Tuple[int, List[float]]:
 
 
 def convert_wav(in_path: Path, out_path: Path, fps: float = 30.0) -> int:
-    if not math.isfinite(fps) or fps <= 0.0:
-        raise ValueError(f"Invalid --fps: {fps}")
+    fps = _validate_fps(fps)
     sample_rate, samples = _read_wav_pcm16_mono(in_path)
     if not samples:
         raise ValueError(f"WAV contains zero audio samples: {in_path}")
 
     n_frames = max(1, int(round(len(samples) * fps / sample_rate)))
+    if n_frames > 3_600_000:
+        raise ValueError(f"WAV output frame count exceeds 3.6M cap ({n_frames}); reduce --fps or clip length")
     rows: List[Dict[str, float]] = []
     prev_rms = 0.0
     blink_period = max(1, int(round(fps * 3.2)))

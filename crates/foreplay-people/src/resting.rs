@@ -159,6 +159,7 @@ impl RestingFace {
     /// except where `meant` moves the eyes itself.
     #[must_use]
     pub fn under(&self, meant: &FaceMuscles, t: f32) -> FaceMuscles {
+        let meant = &sanitize_muscles(meant);
         let nothing = FaceMuscles::default();
         if *meant == nothing {
             return self.at(t);
@@ -308,12 +309,17 @@ impl RestingFace {
     /// Where the eyes are, sideways and up, in the units of
     /// [`FaceMuscles::look_side`] and [`FaceMuscles::look_up`].
     fn gaze(&self, t: f32) -> [f32; 2] {
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0e7)
+        } else {
+            0.0
+        };
         let start = |s: u32| if s == 0 { 0.0 } else { (s as f32 + 0.7 * (self.random(20, s) - 0.5)) * LOOK_EVERY };
         let mut slot = (t / LOOK_EVERY) as u32;
-        if t >= start(slot + 1) {
-            slot += 1;
+        if t >= start(slot.saturating_add(1)) {
+            slot = slot.saturating_add(1);
         } else if t < start(slot) {
-            slot -= 1;
+            slot = slot.saturating_sub(1);
         }
         let spot = |s: u32| {
             if s == 0 {
@@ -341,6 +347,52 @@ impl RestingFace {
 fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+fn sanitize_muscles(m: &FaceMuscles) -> FaceMuscles {
+    let u = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let b = |v: f32| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
+    let u2 = |a: [f32; 2]| [u(a[0]), u(a[1])];
+    let b2 = |a: [f32; 2]| [b(a[0]), b(a[1])];
+    FaceMuscles {
+        frontalis_inner: u2(m.frontalis_inner),
+        frontalis_outer: u2(m.frontalis_outer),
+        corrugator: u2(m.corrugator),
+        levator_palpebrae: u2(m.levator_palpebrae),
+        orbicularis_oculi: u2(m.orbicularis_oculi),
+        blink: u2(m.blink),
+        levator_labii_alaeque_nasi: u2(m.levator_labii_alaeque_nasi),
+        levator_labii: u2(m.levator_labii),
+        zygomaticus_major: u2(m.zygomaticus_major),
+        buccinator: u2(m.buccinator),
+        depressor_anguli_oris: u2(m.depressor_anguli_oris),
+        depressor_labii: u2(m.depressor_labii),
+        risorius: u2(m.risorius),
+        orbicularis_oris: u2(m.orbicularis_oris),
+        cheek_raiser: u2(m.cheek_raiser),
+        cheek_puff: u2(m.cheek_puff),
+        cheek_suck: u2(m.cheek_suck),
+        funnel: u2(m.funnel),
+        roll_upper_lip: u2(m.roll_upper_lip),
+        roll_lower_lip: u2(m.roll_lower_lip),
+        lip_press: u2(m.lip_press),
+        lip_tighten: u2(m.lip_tighten),
+        lips_together: u2(m.lips_together),
+        zygomaticus_minor: u2(m.zygomaticus_minor),
+        nostril_flare: u2(m.nostril_flare),
+        nostril_press: u2(m.nostril_press),
+        look_side: b2(m.look_side),
+        look_up: b2(m.look_up),
+        mentalis: u(m.mentalis),
+        jaw_open: u(m.jaw_open),
+        upper_lip_shrug: u(m.upper_lip_shrug),
+        jaw_side: b(m.jaw_side),
+        jaw_forward: u(m.jaw_forward),
+        mouth_side: b(m.mouth_side),
+        tongue_out: u(m.tongue_out),
+        tongue_side: b(m.tongue_side),
+        tongue_up: b(m.tongue_up),
+    }
 }
 
 /// The strongest muscle of an expression, leaving out where the eyes look.

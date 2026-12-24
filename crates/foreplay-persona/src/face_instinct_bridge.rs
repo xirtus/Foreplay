@@ -92,6 +92,36 @@ pub const fn micro_kind_to_pulse_kind(kind: MicroExpressionKind) -> MicroPulseKi
     }
 }
 
+/// Applies a [`SomaFaceCraft`] personality delta (`expressiveness`,
+/// `asymmetry_bias`, and `bias_delta`) directly onto a [`FaceMuscleState`]
+/// when [`FaceJepa`] latent decoding is disabled, then projects through
+/// [`EgmFaceConstraints`].
+#[must_use]
+pub fn apply_craft_fallback(state: &FaceMuscleState, craft: &SomaFaceCraft) -> FaceMuscleState {
+    let expr = if craft.expressiveness.is_finite() {
+        craft.expressiveness.clamp(0.25, 2.0)
+    } else {
+        1.0
+    };
+    let asym = if craft.asymmetry_bias.is_finite() {
+        craft.asymmetry_bias.clamp(-0.35, 0.35)
+    } else {
+        0.0
+    };
+    let mut styled = *state;
+    // Paired L/R channels occupy indices 0..56 in `[left, right]` pairs.
+    for pair in 0..28 {
+        let l = pair * 2;
+        let r = l + 1;
+        styled.values[l] = styled.values[l] * expr * (1.0 + asym) + craft.bias_delta[l];
+        styled.values[r] = styled.values[r] * expr * (1.0 - asym) + craft.bias_delta[r];
+    }
+    for i in 56..FACE_MUSCLE_CHANNELS {
+        styled.values[i] = styled.values[i] * expr + craft.bias_delta[i];
+    }
+    EgmFaceConstraints::project(&styled)
+}
+
 /// Converts the frozen 65-channel `foreplay-motion` [`FaceMuscleState`]
 /// losslessly into `foreplay-people`'s [`FaceMuscles`].
 #[must_use]
@@ -358,12 +388,7 @@ impl LivingPersonaFace {
             }
             self.state = EgmFaceConstraints::project(&blended);
         } else if let Some(craft) = &self.craft {
-            // Apply craft bias directly even when JEPA is omitted.
-            let mut styled = self.state;
-            for i in 0..FACE_MUSCLE_CHANNELS {
-                styled.values[i] += craft.bias_delta[i];
-            }
-            self.state = EgmFaceConstraints::project(&styled);
+            self.state = apply_craft_fallback(&self.state, craft);
         } else {
             self.state = EgmFaceConstraints::project(&self.state);
         }
@@ -539,11 +564,12 @@ pub fn benchmark_held_out_identities() -> HeldOutBenchmarkReport {
         train_pairs.push(pairs);
     }
 
-    // Train `FaceJepa` on the training identities only (held-out subjects unseen).
+    // Train `FaceJepa` on the training identities only (held-out subjects unseen),
+    // passing the real sequence frame rate (`fps = 30.0`, never a learning rate).
     let train_seq_slices: Vec<&[FaceMuscleState]> =
         train_seqs.iter().map(Vec::as_slice).collect();
     let (jepa, _) =
-        FaceJepa::train_unlabeled_sequences(&train_seq_slices, 0.015, 24, 0xCAFE_2036);
+        FaceJepa::train_unlabeled_sequences(&train_seq_slices, fps, 24, 0xCAFE_2036);
     // Train `FaceInstinct` strictly on non-circular `(FaceContext, target)` pairs
     // from the training identities only (held-out subjects completely unseen).
     let train_pair_slices: Vec<&[(FaceContext, FaceMuscleState)]> =
@@ -556,7 +582,9 @@ pub fn benchmark_held_out_identities() -> HeldOutBenchmarkReport {
         "synthetic_physiological_onset_v1",
     );
 
-    // Evaluate on held-out identities against a plain instantaneous linear pose blend.
+    // Evaluate on held-out identities strictly CLOSED-LOOP (zero ground-truth
+    // target feeding / teacher forcing, zero future lookahead leakage) against
+    // a plain instantaneous linear pose blend.
     let mut linear_se = 0.0f64;
     let mut instinct_se = 0.0f64;
     let mut jepa_se = 0.0f64;
@@ -582,7 +610,8 @@ pub fn benchmark_held_out_identities() -> HeldOutBenchmarkReport {
         }
 
         let mut inst_state = FaceMuscleState::neutral();
-        let mut prev_gt = FaceMuscleState::neutral();
+        let mut jepa_cur = FaceMuscleState::neutral();
+        let mut jepa_prev = FaceMuscleState::neutral();
         for i in 0..targets.len() {
             let ctx = &ctxs[i];
             let gt = &targets[i];
@@ -601,22 +630,26 @@ pub fn benchmark_held_out_identities() -> HeldOutBenchmarkReport {
             lin.values[57] = (0.62 * ctx.speech_open).clamp(0.0, 1.0);
 
             let _ = instinct.step_checked(&RigClass::BipedFace, ctx, &mut inst_state, dt);
-            let jepa_out = jepa
+            // Strictly closed-loop rollout: JEPA sees ONLY its own prior predicted
+            // states `(jepa_cur, jepa_prev)` and current `ctx` — never `targets`.
+            let jepa_next = jepa
                 .step_anticipatory(
                     &RigClass::BipedFace,
-                    if i > 0 { &targets[i - 1] } else { &prev_gt },
-                    &prev_gt,
+                    &jepa_cur,
+                    &jepa_prev,
                     ctx,
-                    ctxs.get(i + 1),
+                    None,
                     dt,
                     None,
                 )
                 .unwrap_or_else(|_| FaceMuscleState::neutral());
+            jepa_prev = jepa_cur;
+            jepa_cur = jepa_next;
 
             for ch in 0..FACE_MUSCLE_CHANNELS {
                 let d_lin = f64::from(lin.values[ch] - gt.values[ch]);
                 let d_ins = f64::from(inst_state.values[ch] - gt.values[ch]);
-                let d_jep = f64::from(jepa_out.values[ch] - gt.values[ch]);
+                let d_jep = f64::from(jepa_cur.values[ch] - gt.values[ch]);
                 linear_se += d_lin * d_lin;
                 instinct_se += d_ins * d_ins;
                 jepa_se += d_jep * d_jep;
@@ -625,9 +658,6 @@ pub fn benchmark_held_out_identities() -> HeldOutBenchmarkReport {
             if gt.values[16] > 0.25 {
                 asym_sum += f64::from((gt.values[16] - gt.values[17]).abs());
                 asym_n += 1;
-            }
-            if i > 0 {
-                prev_gt = targets[i - 1];
             }
         }
     }
@@ -656,7 +686,9 @@ pub fn benchmark_held_out_identities() -> HeldOutBenchmarkReport {
         jepa_rms,
         felt_smile_onset_s,
         mean_lr_asymmetry,
-        beats_linear_blend: jepa_rms < linear_blend_rms || instinct_rms < linear_blend_rms,
+        // Honest closed-loop gate: supervised `FaceInstinct` trained strictly on
+        // non-circular `(ctx, target)` pairs must independently beat plain pose blend.
+        beats_linear_blend: instinct_rms < linear_blend_rms,
     }
 }
 

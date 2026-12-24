@@ -4,8 +4,9 @@
 
 //! Renders photorealistic proof sheets of Persona's newest face set
 //! (`latest_cast()` — `"lifelike"`: Elowen, Lucia, Maeve, Diego) driven live by
-//! `foreplay-motion`'s `/rig/biped/face` `FaceInstinct`, `SpeechVisemeDriver`,
-//! and `FaceMicroLife` through `FaceStudio`'s real portrait renderer.
+//! `foreplay-motion`'s `/rig/biped/face` `FaceInstinct` and `SpeechVisemeDriver`
+//! composited with `foreplay-people`'s unified One-Blink `RestingFace` +
+//! `MicroPulse` through `FaceStudio`'s real portrait renderer.
 
 use std::path::PathBuf;
 
