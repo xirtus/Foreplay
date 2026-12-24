@@ -23,6 +23,8 @@ pub mod kind {
     pub const FIN: f32 = 9.0;
     pub const GLASS: f32 = 10.0;
     pub const ROCK: f32 = 11.0;
+    /// One of our own eyes: this and on, in the order of `look::EYES`; a quarter more for one whose nose is to its right.
+    pub const EYE: f32 = 26.0;
     pub const OAK: f32 = 21.0;
     pub const IRON: f32 = 22.0;
     /// The colour is the place on the body at rest; the picture knows the wetsuit.
