@@ -11,11 +11,16 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, Key, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use foreplay_motion::{
+    FaceContext, FaceInstinct, FaceMicroLife, FaceMuscleState, MicroExpressionKind, RigClass,
+    SpeechVisemeDriver,
+};
 use foreplay_people::{Expression, FaceMuscles};
 use foreplay_persona::PersonaShapeSpace;
 use foreplay_persona::face_build::FaceBuild;
 use foreplay_persona::face_cast::CAST_SETS;
 use foreplay_persona::face_control::{ControlInfo, Group, LIMIT, Side, controls, on_midline};
+use foreplay_persona::face_instinct_bridge::{face_muscles_to_instinct, instinct_to_face_muscles};
 use foreplay_persona::face_studio::{FaceDraft, History, Look, Picture, PointMark, StudioWorker};
 
 const MINT: Color32 = Color32::from_rgb(80, 255, 220);
@@ -27,6 +32,11 @@ const STILL: Duration = Duration::from_millis(350);
 
 /// Time for one picture while something moves.
 const SMOOTH: Duration = Duration::from_millis(90);
+
+/// Frame rate for synthesized speech viseme timelines.
+const SPEECH_FPS: f32 = 30.0;
+/// Default text for the live Speech Director bar.
+const DEFAULT_SPEECH_TEXT: &str = "Hello world! Amazing to meet you.";
 
 /// A point being dragged.
 struct Grab {
@@ -66,6 +76,18 @@ pub struct FaceStudioPanel {
     picture: Option<Picture>,
     texture: Option<egui::TextureHandle>,
     grab: Option<Grab>,
+    // Live Speech & Instinct Director state
+    speech_text: String,
+    speech_frames: Vec<FaceMuscleState>,
+    speech_started: Option<Instant>,
+    use_instinct: bool,
+    instinct: Option<FaceInstinct>,
+    instinct_state: FaceMuscleState,
+    instinct_ctx: FaceContext,
+    micro_life: FaceMicroLife,
+    micro_active_until: Option<Instant>,
+    last_director_tick: Instant,
+    director_phase_s: f32,
 }
 
 impl std::fmt::Debug for FaceStudioPanel {
@@ -78,6 +100,7 @@ impl std::fmt::Debug for FaceStudioPanel {
 
 impl Default for FaceStudioPanel {
     fn default() -> Self {
+        let now = Instant::now();
         // Always default to the newest face set via `FaceDraft::default()`.
         Self {
             draft: FaceDraft::default(),
@@ -94,14 +117,61 @@ impl Default for FaceStudioPanel {
             message: String::new(),
             worker: None,
             asked: None,
-            changed: Instant::now(),
-            answered: Instant::now(),
+            changed: now,
+            answered: now,
             draft_size: 0.5,
             picture: None,
             texture: None,
             grab: None,
+            speech_text: DEFAULT_SPEECH_TEXT.into(),
+            speech_frames: Vec::new(),
+            speech_started: None,
+            use_instinct: false,
+            instinct: None,
+            instinct_state: FaceMuscleState::neutral(),
+            instinct_ctx: FaceContext {
+                arousal: 0.25,
+                ..FaceContext::default()
+            },
+            micro_life: FaceMicroLife::new(0x5F1E_2036),
+            micro_active_until: None,
+            last_director_tick: now,
+            director_phase_s: 0.0,
         }
     }
+}
+
+/// Natural speaking duration in seconds for arbitrary text.
+fn speech_duration_for(text: &str) -> f32 {
+    let chars = text.chars().filter(|c| !c.is_whitespace()).count();
+    (chars as f32 * 0.085 + 0.35).clamp(0.6, 30.0)
+}
+
+/// Merges active speech viseme articulation onto an emotional/instinct base
+/// state: upper-face expression (brows, eyes, cheeks) stays intact while
+/// speech drives jaw/lip/tongue articulation and blends smile corners.
+fn merge_speech_viseme(base: &mut FaceMuscleState, speech: &FaceMuscleState) {
+    const SPEECH_OWNED: &[usize] = &[
+        14, 15, // levator_labii
+        22, 23, // depressor_labii
+        26, 27, // orbicularis_oris
+        34, 35, // funnel
+        36, 37, // roll_upper_lip
+        38, 39, // roll_lower_lip
+        40, 41, // lip_press
+        42, 43, // lip_tighten
+        44, 45, // lips_together
+        57, // jaw_open
+        60, // jaw_forward
+        62, 63, 64, // tongue_out, tongue_side, tongue_up
+    ];
+    for &idx in SPEECH_OWNED {
+        base.values[idx] = speech.values[idx];
+    }
+    for idx in [16, 17, 24, 25] {
+        base.values[idx] = base.values[idx].max(speech.values[idx]);
+    }
+    base.sanitized();
 }
 
 /// The finest head there is: the file named by `FOREPLAY_PERSONA_PSSP`, or the
@@ -289,6 +359,176 @@ impl FaceStudioPanel {
             }
             self.look.alive = natural.then(|| self.living.map_or(0.0, |t| t.elapsed().as_secs_f32()));
         });
+        self.director_bar(ui);
+    }
+
+    fn start_speech(&mut self) {
+        if self.speech_text.trim().is_empty() {
+            self.stop_speech();
+            return;
+        }
+        let duration = speech_duration_for(&self.speech_text);
+        let frames = SpeechVisemeDriver::from_text(&self.speech_text, duration, SPEECH_FPS);
+        if frames.is_empty() {
+            self.stop_speech();
+        } else {
+            self.speech_frames = frames;
+            self.speech_started = Some(Instant::now());
+        }
+    }
+
+    fn stop_speech(&mut self) {
+        self.speech_started = None;
+        self.speech_frames.clear();
+    }
+
+    fn trigger_flash_smile(&mut self) {
+        self.micro_life
+            .trigger_micro(MicroExpressionKind::FlashSmile, 0.85, 0.32);
+        self.micro_active_until = Some(Instant::now() + Duration::from_millis(420));
+    }
+
+    fn active_speech_frame(&mut self, now: Instant) -> Option<FaceMuscleState> {
+        let started = self.speech_started?;
+        let elapsed = now.saturating_duration_since(started).as_secs_f32();
+        let idx = (elapsed * SPEECH_FPS).floor().max(0.0) as usize;
+        if let Some(frame) = self.speech_frames.get(idx).copied() {
+            Some(frame)
+        } else {
+            self.stop_speech();
+            None
+        }
+    }
+
+    /// Evaluates the live Speech & Instinct Director muscles for `now`.
+    /// Returns `(muscles, director_animating)`.
+    fn evaluate_director_muscles(&mut self, now: Instant) -> (FaceMuscles, bool) {
+        let dt = now
+            .saturating_duration_since(self.last_director_tick)
+            .as_secs_f32()
+            .clamp(0.0, 0.1);
+        self.last_director_tick = now;
+        self.director_phase_s += dt;
+        if self.micro_active_until.is_some_and(|until| now >= until) {
+            self.micro_active_until = None;
+        }
+        let speech = self.active_speech_frame(now);
+        let breath_phase = (self.director_phase_s * 0.28).rem_euclid(1.0);
+
+        if self.use_instinct {
+            let instinct = self
+                .instinct
+                .get_or_insert_with(FaceInstinct::train_default_starter);
+            let mut ctx = self.instinct_ctx;
+            ctx.breath_phase = breath_phase;
+            if let Some(sp) = speech {
+                ctx.speech_open = sp.values[57];
+                ctx.speech_energy =
+                    (0.5 * sp.values[57] + 0.25 * (sp.values[34] + sp.values[35])).clamp(0.0, 1.0);
+            }
+            let step_dt = if dt > 0.0 { dt } else { 1.0 / 60.0 };
+            let _ = instinct.step_checked(
+                &RigClass::BipedFace,
+                &ctx,
+                &mut self.instinct_state,
+                step_dt,
+            );
+            let mut combined = self.instinct_state;
+            self.micro_life.apply(
+                step_dt,
+                breath_phase,
+                ctx.arousal,
+                [ctx.gaze_x, ctx.gaze_y],
+                &mut combined,
+            );
+            if let Some(sp) = speech {
+                merge_speech_viseme(&mut combined, &sp);
+            }
+            return (instinct_to_face_muscles(&combined), true);
+        }
+
+        let base = FaceMuscles::default().lerp(&self.expression.muscles(), self.amount);
+        if speech.is_some() || self.micro_active_until.is_some() {
+            let mut state = face_muscles_to_instinct(&base);
+            let step_dt = if dt > 0.0 { dt } else { 1.0 / 60.0 };
+            self.micro_life
+                .apply(step_dt, breath_phase, 0.35, [0.0, 0.0], &mut state);
+            if let Some(sp) = speech {
+                merge_speech_viseme(&mut state, &sp);
+            }
+            return (instinct_to_face_muscles(&state), true);
+        }
+
+        (base, false)
+    }
+
+    fn director_bar(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Speech").strong());
+            let input = ui.add(
+                egui::TextEdit::singleline(&mut self.speech_text)
+                    .hint_text("Type speech text")
+                    .desired_width(240.0),
+            );
+            if input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                self.start_speech();
+            }
+            if let Some(started) = self.speech_started {
+                if ui.button("Stop").clicked() {
+                    self.stop_speech();
+                } else {
+                    let total = (self.speech_frames.len() as f32 / SPEECH_FPS).max(0.01);
+                    let pct =
+                        ((started.elapsed().as_secs_f32() / total) * 100.0).clamp(0.0, 100.0);
+                    ui.label(RichText::new(format!("Speaking {pct:.0}%")).color(MINT));
+                }
+            } else if ui.button("Speak").clicked() {
+                self.start_speech();
+            }
+            if ui
+                .button("Flash Smile")
+                .on_hover_text("Trigger a brief asymmetric flash-smile micro-expression.")
+                .clicked()
+            {
+                self.trigger_flash_smile();
+            }
+        });
+        egui::CollapsingHeader::new("Instinct (Neural)")
+            .id_salt("face-studio-instinct-neural")
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().slider_width = 96.0;
+                    ui.checkbox(&mut self.use_instinct, "Use FaceInstinct")
+                        .on_hover_text(
+                            "Drive the face live from the isolated /rig/biped/face FaceInstinct model + FaceMicroLife.",
+                        );
+                    ui.add_enabled(
+                        self.use_instinct,
+                        egui::Slider::new(&mut self.instinct_ctx.valence, -1.0..=1.0)
+                            .max_decimals(2)
+                            .text("Valence"),
+                    );
+                    ui.add_enabled(
+                        self.use_instinct,
+                        egui::Slider::new(&mut self.instinct_ctx.arousal, 0.0..=1.0)
+                            .max_decimals(2)
+                            .text("Arousal"),
+                    );
+                    ui.add_enabled(
+                        self.use_instinct,
+                        egui::Slider::new(&mut self.instinct_ctx.social_smile, 0.0..=1.0)
+                            .max_decimals(2)
+                            .text("Social Smile"),
+                    );
+                    ui.add_enabled(
+                        self.use_instinct,
+                        egui::Slider::new(&mut self.instinct_ctx.surprise, 0.0..=1.0)
+                            .max_decimals(2)
+                            .text("Surprise"),
+                    );
+                });
+            });
     }
 
     /// The picture with its points.
@@ -490,7 +730,9 @@ impl FaceStudioPanel {
                 wake.request_repaint()
             }));
         }
-        self.look.muscles = FaceMuscles::default().lerp(&self.expression.muscles(), self.amount);
+        let (muscles, director_animating) = self.evaluate_director_muscles(Instant::now());
+        self.look.muscles = muscles;
+        let animating = self.living.is_some() || director_animating;
         let want = (
             self.draft.clone(),
             Look {
@@ -508,8 +750,8 @@ impl FaceStudioPanel {
                     ..a.1.clone()
                 } == want.1
         };
-        // A living face is drawn as fast as the pictures come back.
-        let busy = self.living.is_some() && self.asked.is_some() && self.answered < self.changed;
+        // A living, speaking, or instinct-driven face is drawn as fast as the pictures come back.
+        let busy = animating && self.asked.is_some() && self.answered < self.changed;
         if busy {
             ctx.request_repaint_after(Duration::from_millis(15));
         } else if !self.asked.as_ref().is_some_and(same) {
@@ -522,6 +764,11 @@ impl FaceStudioPanel {
             worker.ask(&want.0, &quick);
             self.asked = Some(want);
             self.changed = Instant::now();
+            if animating {
+                ctx.request_repaint_after(Duration::from_millis(33));
+            }
+        } else if animating {
+            ctx.request_repaint_after(Duration::from_millis(33));
         } else if self.asked.as_ref().is_some_and(|a| !a.1.fine)
             && !ctx.input(|i| i.pointer.any_down())
         {
@@ -619,5 +866,45 @@ mod tests {
         b.open("no such file");
         assert!(b.message.starts_with("Could not open"));
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn speech_and_instinct_director_drive_muscles_lazily_and_cleanly() {
+        let mut panel = FaceStudioPanel::default();
+        assert_eq!(panel.speech_text, DEFAULT_SPEECH_TEXT);
+        assert!(
+            panel.instinct.is_none(),
+            "FaceInstinct must stay lazily uninitialized until enabled"
+        );
+        assert!(
+            foreplay_persona::face_cast::latest_cast()
+                .iter()
+                .any(|m| m.name == panel.draft().cast),
+            "FaceStudioPanel::default() must open on latest_cast()"
+        );
+
+        panel.start_speech();
+        assert!(panel.speech_started.is_some());
+        assert!(!panel.speech_frames.is_empty());
+        let speech_start = panel.speech_started.unwrap();
+        let (speaking_muscles, animating) =
+            panel.evaluate_director_muscles(speech_start + Duration::from_millis(300));
+        assert!(animating);
+        assert!(speaking_muscles.jaw_open.is_finite());
+
+        panel.use_instinct = true;
+        panel.instinct_ctx.valence = 0.8;
+        panel.instinct_ctx.social_smile = 0.9;
+        panel.trigger_flash_smile();
+        let (merged, animating) =
+            panel.evaluate_director_muscles(speech_start + Duration::from_millis(450));
+        assert!(animating);
+        assert!(panel.instinct.is_some());
+        assert!(merged.zygomaticus_major[0].is_finite());
+        assert!(merged.jaw_open.is_finite());
+
+        panel.stop_speech();
+        assert!(panel.speech_started.is_none());
+        assert!(panel.speech_frames.is_empty());
     }
 }

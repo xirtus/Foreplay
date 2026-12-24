@@ -29,6 +29,25 @@ const LOOK_EVERY: f32 = 1.7;
 /// Seconds of one breath.
 const BREATH: f32 = 4.0;
 
+/// Kind of transient micro-expression pulse layered onto [`RestingFace`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MicroPulseKind {
+    FlashSmile,
+    BrowFlash,
+    SubtleTension,
+    ContemptSmirk,
+}
+
+/// Zero-allocation timed micro-expression pulse evaluated smoothly over
+/// `[start_s, start_s + duration_s]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MicroPulse {
+    pub kind: MicroPulseKind,
+    pub start_s: f32,
+    pub duration_s: f32,
+    pub peak: f32,
+}
+
 /// One person's face at rest.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RestingFace {
@@ -74,12 +93,17 @@ impl RestingFace {
         self.tone
     }
 
-    /// The face `t` seconds in, with blinks, small eye movements and breath.
-    /// It starts out as [`RestingFace::still`].
+    /// The face `t` seconds in, with blinks, small eye movements, subtle
+    /// physiological gaze-to-lid follow, and breath. It starts out as
+    /// [`RestingFace::still`].
     #[must_use]
     pub fn at(&self, t: f32) -> FaceMuscles {
-        let live = self.liveliness.clamp(0.0, 1.0);
-        let t = t.max(0.0);
+        let live = if self.liveliness.is_finite() {
+            self.liveliness.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let t = if t.is_finite() { t.max(0.0) } else { 0.0 };
         let mut m = self.tone;
         // Slow drift, each part at its own pace; 0 at the start.
         let drift = |salt: u32, seconds: f32| {
@@ -103,8 +127,30 @@ impl RestingFace {
         let [side, up] = self.gaze(t).map(|v| v * live);
         m.look_side = [side; 2];
         m.look_up = [up; 2];
-        let shut = self.blink(t) * live;
-        m.blink = m.blink.map(|v| v + (1.0 - v) * shut);
+
+        // Single unified blink layer + subtle physiological gaze-to-lid follow:
+        // upward glances lift the upper lid slightly (gated off during an active blink);
+        // downward glances gently drape the lid without stacking on top of a blink.
+        let shut = (self.blink(t) * live).clamp(0.0, 1.0);
+        let gaze_lift = up.max(0.0) * 0.28 * (1.0 - shut);
+        let gaze_drape = (-up).max(0.0) * 0.24;
+        let lid_shut = shut.max(gaze_drape).clamp(0.0, 1.0);
+        for k in 0..2 {
+            m.levator_palpebrae[k] = (m.levator_palpebrae[k] + gaze_lift).clamp(0.0, 1.0);
+            let base_blink = m.blink[k].clamp(0.0, 1.0);
+            m.blink[k] = (base_blink + (1.0 - base_blink) * lid_shut).clamp(0.0, 1.0);
+        }
+        m
+    }
+
+    /// Like [`RestingFace::at`], with an optional zero-allocation [`MicroPulse`]
+    /// smoothly layered over `[start_s, start_s + duration_s]`.
+    #[must_use]
+    pub fn at_with_pulse(&self, t: f32, pulse: Option<MicroPulse>) -> FaceMuscles {
+        let mut m = self.at(t);
+        if let Some(p) = pulse {
+            self.apply_pulse(t, p, &mut m);
+        }
         m
     }
 
@@ -119,7 +165,21 @@ impl RestingFace {
         }
         let mut live = self.at(t);
         let (still, own_look) = (self.still(), meant.look_side != [0.0; 2] || meant.look_up != [0.0; 2]);
-        let shut = [0, 1].map(|k| ((live.blink[k] - still.blink[k]) / (1.0 - still.blink[k])).max(0.0));
+        let blink_only = (self.blink(if t.is_finite() { t.max(0.0) } else { 0.0 })
+            * if self.liveliness.is_finite() {
+                self.liveliness.clamp(0.0, 1.0)
+            } else {
+                0.0
+            })
+        .clamp(0.0, 1.0);
+        let shut = [0, 1].map(|k| {
+            if own_look {
+                blink_only
+            } else {
+                let denom = (1.0 - still.blink[k]).max(1e-6);
+                ((live.blink[k] - still.blink[k]) / denom).clamp(0.0, 1.0)
+            }
+        });
         let (side, up) = (live.look_side, live.look_up);
         live.blink = still.blink;
         live.look_side = [0.0; 2];
@@ -128,13 +188,98 @@ impl RestingFace {
         // The sum of the two, without a list of every muscle.
         let mut m = nothing.lerp(&meant.lerp(&nothing.lerp(&live, left), 0.5), 2.0);
         for k in 0..2 {
-            m.blink[k] = m.blink[k].max(shut[k]).min(1.0);
+            m.blink[k] = m.blink[k].max(shut[k]).clamp(0.0, 1.0);
             if !own_look {
                 m.look_side[k] = side[k];
                 m.look_up[k] = up[k];
             }
         }
         m
+    }
+
+    /// Like [`RestingFace::under`], with an optional zero-allocation [`MicroPulse`]
+    /// smoothly layered over `[start_s, start_s + duration_s]`.
+    #[must_use]
+    pub fn under_with_pulse(
+        &self,
+        expr: &FaceMuscles,
+        t: f32,
+        pulse: Option<MicroPulse>,
+    ) -> FaceMuscles {
+        let mut m = self.under(expr, t);
+        if let Some(p) = pulse {
+            self.apply_pulse(t, p, &mut m);
+        }
+        m
+    }
+
+    fn apply_pulse(&self, t: f32, pulse: MicroPulse, m: &mut FaceMuscles) {
+        if !t.is_finite()
+            || !pulse.start_s.is_finite()
+            || !pulse.duration_s.is_finite()
+            || !pulse.peak.is_finite()
+            || pulse.duration_s <= 0.0
+            || pulse.peak <= 0.0
+        {
+            return;
+        }
+        let u = (t - pulse.start_s) / pulse.duration_s;
+        if u <= 0.0 || u >= 1.0 {
+            return;
+        }
+        // Organic C1-smooth bell: quick rise to peak at 30%, softer release to 0.
+        let env = if u < 0.30 {
+            smooth(u / 0.30)
+        } else {
+            1.0 - smooth((u - 0.30) / 0.70)
+        };
+        let w = (env * pulse.peak.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        if w <= 1e-6 {
+            return;
+        }
+
+        let left_dom = self.random(30, 0) < 0.5;
+        let asym = 0.78 + 0.16 * self.random(31, 0);
+        let (wl, wr) = if left_dom { (w, w * asym) } else { (w * asym, w) };
+        let add01 = |v: &mut f32, delta: f32| {
+            *v = (*v + delta).clamp(0.0, 1.0);
+        };
+
+        match pulse.kind {
+            MicroPulseKind::FlashSmile => {
+                add01(&mut m.zygomaticus_major[0], 0.55 * wl);
+                add01(&mut m.zygomaticus_major[1], 0.55 * wr);
+                add01(&mut m.orbicularis_oculi[0], 0.22 * wl);
+                add01(&mut m.orbicularis_oculi[1], 0.22 * wr);
+                add01(&mut m.cheek_raiser[0], 0.26 * wl);
+                add01(&mut m.cheek_raiser[1], 0.26 * wr);
+            }
+            MicroPulseKind::BrowFlash => {
+                add01(&mut m.frontalis_inner[0], 0.60 * wl);
+                add01(&mut m.frontalis_inner[1], 0.60 * wr);
+                add01(&mut m.frontalis_outer[0], 0.55 * wl);
+                add01(&mut m.frontalis_outer[1], 0.55 * wr);
+                add01(&mut m.levator_palpebrae[0], 0.24 * wl * (1.0 - m.blink[0].clamp(0.0, 1.0)));
+                add01(&mut m.levator_palpebrae[1], 0.24 * wr * (1.0 - m.blink[1].clamp(0.0, 1.0)));
+            }
+            MicroPulseKind::SubtleTension => {
+                add01(&mut m.corrugator[0], 0.48 * wl);
+                add01(&mut m.corrugator[1], 0.48 * wr);
+                add01(&mut m.lip_press[0], 0.36 * wl);
+                add01(&mut m.lip_press[1], 0.36 * wr);
+                add01(&mut m.lip_tighten[0], 0.24 * wl);
+                add01(&mut m.lip_tighten[1], 0.24 * wr);
+                add01(&mut m.mentalis, 0.20 * w);
+            }
+            MicroPulseKind::ContemptSmirk => {
+                let side = usize::from(!left_dom);
+                add01(&mut m.zygomaticus_major[side], 0.62 * w);
+                add01(&mut m.buccinator[side], 0.35 * w);
+                add01(&mut m.lip_tighten[side], 0.25 * w);
+                let sign = if left_dom { 1.0 } else { -1.0 };
+                m.mouth_side = (m.mouth_side + sign * 0.22 * w).clamp(-1.0, 1.0);
+            }
+        }
     }
 
     /// How shut the lids are, 0..1.
@@ -265,5 +410,115 @@ mod tests {
         assert!(shuts, "nobody smiles for a minute without blinking");
         let aside = FaceMuscles { look_side: [0.5; 2], ..FaceMuscles::default() };
         assert_eq!(face.under(&aside, 9.0).look_side, [0.5; 2]);
+    }
+
+    #[test]
+    fn micro_pulse_flash_smile_blends_smoothly_and_returns_to_baseline() {
+        let face = RestingFace::of(11);
+        let neutral = FaceMuscles::default();
+        let pulse = MicroPulse {
+            kind: MicroPulseKind::FlashSmile,
+            start_s: 2.0,
+            duration_s: 0.40,
+            peak: 0.85,
+        };
+
+        // Strictly identical to baseline before and after `[start_s, start_s + duration_s]`.
+        assert_eq!(face.under_with_pulse(&neutral, 1.99, Some(pulse)), face.under(&neutral, 1.99));
+        assert_eq!(face.under_with_pulse(&neutral, 2.00, Some(pulse)), face.under(&neutral, 2.00));
+        assert_eq!(face.under_with_pulse(&neutral, 2.40, Some(pulse)), face.under(&neutral, 2.40));
+        assert_eq!(face.under_with_pulse(&neutral, 2.41, Some(pulse)), face.under(&neutral, 2.41));
+
+        // Smooth rise and decay inside window with clear smile peak.
+        let mut prev_delta = 0.0f32;
+        let mut max_delta = 0.0f32;
+        let mut max_step = 0.0f32;
+        for i in 0..=80 {
+            let t = 2.0 + i as f32 * 0.005;
+            let base = face.under(&neutral, t);
+            let with_p = face.under_with_pulse(&neutral, t, Some(pulse));
+            let delta = (with_p.zygomaticus_major[0] - base.zygomaticus_major[0])
+                .max(with_p.zygomaticus_major[1] - base.zygomaticus_major[1]);
+            assert!(delta >= -1e-6, "pulse should not subtract smile: {delta}");
+            max_delta = max_delta.max(delta);
+            max_step = max_step.max((delta - prev_delta).abs());
+            prev_delta = delta;
+        }
+        assert!(max_delta > 0.35, "expected clear FlashSmile lift: {max_delta}");
+        assert!(max_step < 0.08, "expected smooth pulse transitions: {max_step}");
+
+        // Exercise all pulse variants through `at_with_pulse` without panics or out-of-range values.
+        for kind in [
+            MicroPulseKind::FlashSmile,
+            MicroPulseKind::BrowFlash,
+            MicroPulseKind::SubtleTension,
+            MicroPulseKind::ContemptSmirk,
+        ] {
+            let p = MicroPulse { kind, start_s: 1.0, duration_s: 0.30, peak: 1.0 };
+            let m = face.at_with_pulse(1.09, Some(p));
+            assert!(m.blink[0].is_finite() && m.blink[0] <= 1.0);
+            assert!(m.blink[1].is_finite() && m.blink[1] <= 1.0);
+        }
+    }
+
+    #[test]
+    fn unified_blink_layer_never_double_blinks_exceeds_one_or_produces_nan() {
+        let face = RestingFace::of(23);
+        let expr_blink = Expression::Blink.muscles();
+        let expr_smile = Expression::Smile.muscles();
+        let pulse = MicroPulse {
+            kind: MicroPulseKind::BrowFlash,
+            start_s: 1.5,
+            duration_s: 0.35,
+            peak: 0.9,
+        };
+
+        let mut saw_up_lift = false;
+        let mut saw_down_drape = false;
+        for i in 0..=3000 {
+            let t = i as f32 * 0.01;
+            let at = face.at(t);
+            let under_smile = face.under(&expr_smile, t);
+            let under_pulse = face.under_with_pulse(&expr_smile, t, Some(pulse));
+            let under_blink = face.under(&expr_blink, t);
+
+            // Micro-pulse must never inject a second blink layer.
+            assert_eq!(under_pulse.blink, under_smile.blink);
+
+            // Gaze-to-lid follow: verify upward lift and downward drape occur when not blinking.
+            if at.blink[0] < 0.25 && at.look_up[0] > 0.05 && at.levator_palpebrae[0] > face.tone.levator_palpebrae[0] + 0.01 {
+                saw_up_lift = true;
+            }
+            if at.blink[0] < 0.25 && at.look_up[0] < -0.05 && at.blink[0] > face.tone.blink[0] + 0.01 {
+                saw_down_drape = true;
+            }
+
+            for m in [at, under_smile, under_pulse, under_blink] {
+                for k in 0..2 {
+                    assert!(
+                        m.blink[k].is_finite() && (0.0..=1.0).contains(&m.blink[k]),
+                        "blink out of bounds at t={t}: {:?}",
+                        m.blink
+                    );
+                    assert!(m.levator_palpebrae[k].is_finite() && (0.0..=1.0).contains(&m.levator_palpebrae[k]));
+                }
+            }
+        }
+        assert!(saw_up_lift, "expected upward gaze to lift upper lids subtly");
+        assert!(saw_down_drape, "expected downward gaze to drape upper lids subtly");
+
+        // Non-finite inputs stay strictly finite and bounded.
+        let wild_pulse = MicroPulse {
+            kind: MicroPulseKind::FlashSmile,
+            start_s: f32::NAN,
+            duration_s: f32::INFINITY,
+            peak: f32::NAN,
+        };
+        let wild_face = RestingFace { liveliness: f32::NAN, ..face };
+        for t in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -5.0] {
+            let m = wild_face.under_with_pulse(&expr_blink, t, Some(wild_pulse));
+            assert!(m.blink[0].is_finite() && (0.0..=1.0).contains(&m.blink[0]));
+            assert!(m.blink[1].is_finite() && (0.0..=1.0).contains(&m.blink[1]));
+        }
     }
 }

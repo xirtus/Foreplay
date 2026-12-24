@@ -28,6 +28,7 @@ pub mod dna_v28_ecs;
 pub mod dna_v28_eval;
 pub mod dna_v28_runtime;
 pub mod dna_v28_skin;
+pub mod face_anthropometry;
 pub mod face_cast;
 pub mod face_form;
 pub mod face_instinct_bridge;

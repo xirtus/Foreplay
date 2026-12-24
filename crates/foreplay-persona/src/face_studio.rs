@@ -285,6 +285,12 @@ struct Calm {
     params: FaceParams,
     head: Vec<Vec3>,
     actor: Option<HeadActor<'static>>,
+    /// Seated mouth rig for this settled head, reused across animated frames.
+    seated_mouth: Option<MouthRig>,
+    /// Visible skin triangles for the rest (`FaceMuscles::default()`) head.
+    /// Posed expressions still evaluate `visible_faces(&head)` because parted
+    /// lips open the welded lip seam to reveal teeth and tongue.
+    calm_visible_tris: Option<Vec<[u32; 3]>>,
 }
 
 /// Draws drafts.
@@ -347,12 +353,11 @@ impl FaceStudio {
             None => look.muscles,
         };
         let mut params = calm.params.clone();
-        let mut mouth_rig = self.mouth.clone();
-        let head = if *m == FaceMuscles::default() {
+        let is_neutral = *m == FaceMuscles::default();
+        let head = if is_neutral {
             calm.head.clone()
         } else {
             let tissue = FaceTissue::of(u64::from(params.seed), draft.build);
-            mouth_rig = mouth_rig.seated(&self.mean_cm, &calm.head);
             let own = tissue.act(m);
             let both = |v: [f32; 2]| 0.5 * (v[0] + v[1]).min(2.0);
             // The wrinkles follow the muscles.
@@ -374,7 +379,21 @@ impl FaceStudio {
                 }
             }
         };
-        let tris = sitter.rig.visible_faces(&head);
+        let mouth_rig = if is_neutral {
+            &self.mouth
+        } else {
+            calm.seated_mouth
+                .get_or_insert_with(|| self.mouth.clone().seated(&self.mean_cm, &calm.head))
+        };
+        // `visible_faces` inspects lip-seam stretch to open parted lips for
+        // teeth and tongue, so only neutral frames reuse cached rest triangles.
+        let tris = if is_neutral {
+            calm.calm_visible_tris
+                .get_or_insert_with(|| sitter.rig.visible_faces(&calm.head))
+                .clone()
+        } else {
+            sitter.rig.visible_faces(&head)
+        };
         let nrm = vertex_normals(&head, &tris);
         let marks = place_points(&self.mean_cm, &head, &nrm);
         let mut scene = Scene {
@@ -536,6 +555,8 @@ impl FaceStudio {
             params,
             head,
             actor: None,
+            seated_mouth: None,
+            calm_visible_tris: None,
         });
     }
 }
@@ -729,5 +750,91 @@ mod tests {
         }
         let first = w.drawn.recv().unwrap().unwrap();
         assert_eq!(first.rgb.len(), 96 * 120 * 3);
+    }
+
+    #[test]
+    fn default_draft_opens_on_latest_lifelike_cast() {
+        let (set_name, members) = crate::face_cast::latest_cast_set();
+        assert_eq!(set_name, "lifelike");
+        let draft = FaceDraft::default();
+        assert!(
+            members.iter().any(|m| m.name == draft.cast),
+            "FaceDraft::default() cast `{}` must belong to latest_cast `{set_name}`",
+            draft.cast
+        );
+        assert!(
+            crate::face_cast::latest_cast()
+                .iter()
+                .any(|m| m.name == draft.cast)
+        );
+    }
+
+    #[test]
+    fn cached_seated_mouth_matches_fresh_seating_across_animated_draws() {
+        let mut studio = FaceStudio::new(None);
+        let mut draft = FaceDraft::default();
+        let smile = foreplay_people::Expression::Smile.muscles();
+        let mut speaking = smile;
+        speaking.jaw_open = 0.55;
+
+        let pic1 = studio
+            .draw(&draft, &Look { muscles: smile, ..look() })
+            .unwrap();
+        let cached = studio
+            .calm
+            .as_ref()
+            .and_then(|c| c.seated_mouth.clone())
+            .expect("seated_mouth must be cached after animated draw");
+        let calm_head = studio.calm.as_ref().unwrap().head.clone();
+        let fresh = studio.mouth.clone().seated(&studio.mean_cm, &calm_head);
+        assert_eq!(
+            cached.pose_tongue(&studio.mean_cm, &calm_head, &smile).positions,
+            fresh.pose_tongue(&studio.mean_cm, &calm_head, &smile).positions
+        );
+
+        let _pic_open = studio
+            .draw(&draft, &Look { muscles: speaking, ..look() })
+            .unwrap();
+        assert_eq!(
+            studio.calm.as_ref().and_then(|c| c.seated_mouth.as_ref()),
+            Some(&cached),
+            "seated_mouth must stay cached across animated frames on the same draft"
+        );
+        assert_eq!(
+            cached.pose_tongue(&studio.mean_cm, &calm_head, &speaking).positions,
+            fresh.pose_tongue(&studio.mean_cm, &calm_head, &speaking).positions
+        );
+
+        let pic2 = studio
+            .draw(&draft, &Look { muscles: smile, ..look() })
+            .unwrap();
+        assert_eq!(pic1.rgb, pic2.rgb);
+
+        // Editing the draft invalidates `Calm` and re-seats on the next animated draw.
+        draft.controls.set("chin_height", 0.35);
+        let _neutral = studio
+            .draw(&draft, &Look { alive: None, ..look() })
+            .unwrap();
+        assert!(studio.calm.as_ref().unwrap().seated_mouth.is_none());
+        assert!(studio.calm.as_ref().unwrap().calm_visible_tris.is_some());
+
+        let _pic3 = studio
+            .draw(&draft, &Look { muscles: speaking, ..look() })
+            .unwrap();
+        let reseated = studio
+            .calm
+            .as_ref()
+            .and_then(|c| c.seated_mouth.as_ref())
+            .expect("seated_mouth must re-populate after draft edit");
+        let new_calm_head = &studio.calm.as_ref().unwrap().head;
+        let expected = studio.mouth.clone().seated(&studio.mean_cm, new_calm_head);
+        assert_eq!(
+            reseated
+                .pose_tongue(&studio.mean_cm, new_calm_head, &speaking)
+                .positions,
+            expected
+                .pose_tongue(&studio.mean_cm, new_calm_head, &speaking)
+                .positions
+        );
     }
 }
