@@ -44,6 +44,9 @@ foreplay-hometown = { path = "../foreplay-hometown", features = ["block"] }
 foreplay-flame = { path = "../foreplay-flame" }
 foreplay-veil = { path = "../foreplay-veil" }
 foreplay-isla = { path = "../foreplay-isla" }
+# Who lives there, and what they drive.
+foreplay-crumple = { path = "../foreplay-crumple" }
+foreplay-eris = { path = "../foreplay-eris", features = ["isla"] }
 winit = { workspace = true }
 # Paintings on the high vaults of the Gothic example.
 matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "cf93263" }

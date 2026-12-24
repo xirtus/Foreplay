@@ -732,6 +732,41 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             var c = array<vec3f, 6>(vec3f(0.03, 0.03, 0.035), vec3f(0.30, 0.035, 0.03), vec3f(0.03, 0.10, 0.07), vec3f(0.55, 0.52, 0.44), vec3f(0.03, 0.06, 0.16), vec3f(0.16, 0.09, 0.05))[k];
             o.albedo = c * (0.85 + 0.3 * fbm3(w * 2.0)); o.rough = 0.45; o.f0 = 0.05;
         }
+        case 49u: {                                            // people and car paint: aux 0 skin, 1 hair cap, 2 top, 3 trousers, 4 shoes, 4.25 to 4.75 parts of cars, 5 and 6 eyes, 9 paint, 1.1 to 1.9 hair; uv.x packed
+            let n = i32(s.uv.x + 0.5); let kind = i32(s.aux + 0.01);
+            var c = vec3f(f32(n / 1024), f32((n / 32) % 32), f32(n % 32)) / 31.0;
+            c *= c;
+            let q = s.local_pos;
+            o.rough = 0.85; o.f0 = 0.03;
+            if (kind == 0) {
+                c = mix(c, c * vec3f(1.12, 0.78, 0.74), 0.5 * smoothstep(0.45, 0.75, fbm3(q * 16.0)));
+                o.rough = 0.48; o.f0 = 0.035;
+            } else if (kind == 1) {
+                let strand = (fract(s.aux) - 0.1) / 0.8;
+                if (strand < -0.05) { c *= 0.55; } else { c *= (0.55 + 0.8 * strand) * (0.7 + 0.5 * s.uv.y); o.rough = 0.42; o.f0 = 0.045; }
+            } else if (kind == 2 || kind == 3) {                 // everybody dresses their own way
+                let own = h1(s.seed + u32(kind) * 77u);
+                let pick = u32(own * 9.99);
+                var tops = array<vec3f, 10>(vec3f(1.0, 0.03, 0.30), vec3f(1.0, 0.64, 0.01), vec3f(0.01, 0.58, 0.80), vec3f(1.0, 0.10, 0.02), vec3f(0.20, 0.75, 0.04), vec3f(0.03, 0.14, 1.0), vec3f(0.92, 0.92, 1.0), vec3f(0.42, 0.05, 0.85), vec3f(0.02, 0.45, 0.32), vec3f(0.04, 0.04, 0.06));
+                var legs = array<vec3f, 10>(vec3f(0.02, 0.03, 0.09), vec3f(0.03, 0.07, 0.20), vec3f(0.06, 0.13, 0.30), vec3f(0.01, 0.01, 0.02), vec3f(0.78, 0.78, 0.84), vec3f(0.55, 0.02, 0.20), vec3f(0.05, 0.02, 0.25), vec3f(0.02, 0.03, 0.09), vec3f(0.05, 0.08, 0.14), vec3f(0.30, 0.32, 0.36));
+                c = select(tops[pick], legs[pick], kind == 3) * (0.86 + 0.22 * vnoise(q * 420.0));
+                let fold = select(vec3f(16.0, 30.0, 16.0), vec3f(34.0, 12.0, 34.0), kind == 3);
+                o.n = bump(q * fold / 20.0, n0, 20.0, 0.32);
+            } else if (kind == 4 && fract(s.aux) > 0.1) {      // cars: 4.25 dull, 4.5 metal, 4.75 gloss
+                let part = fract(s.aux);
+                if (part < 0.4) { o.rough = 0.8; }
+                else if (part < 0.6) { o.rough = 0.28; o.metal = 1.0; o.f0 = 0.5; }
+                else { o.rough = 0.12; o.f0 = 0.05; }
+            } else if (kind == 4) { c = select(vec3f(0.80, 0.80, 0.84), vec3f(0.03, 0.03, 0.04), h1(s.seed + 5u) > 0.6); o.rough = 0.6;
+            } else if (kind == 5) { c = vec3f(0.62, 0.60, 0.57); o.rough = 0.1; }
+            else if (kind == 6) { c = vec3f(0.05, 0.035, 0.03); o.rough = 0.08; }
+            else if (kind == 9) {
+                var paints = array<vec3f, 8>(vec3f(0.80, 0.81, 0.83), vec3f(0.015, 0.016, 0.02), vec3f(0.30, 0.32, 0.35), vec3f(0.62, 0.02, 0.03), vec3f(0.02, 0.10, 0.50), vec3f(0.95, 0.50, 0.01), vec3f(0.01, 0.30, 0.34), vec3f(0.75, 0.05, 0.32));
+                c = paints[u32(h1(s.seed) * 7.99)];
+                o.rough = 0.22; o.f0 = 0.05;
+            }
+            o.albedo = c;
+        }
         default: { o.albedo = vec3f(0.02); o.rough = 0.9; }
     }
     return o;

@@ -18,6 +18,7 @@ pub mod fit;
 pub mod glb;
 mod meshopt;
 pub mod airbag;
+pub mod cracks;
 pub mod parts;
 pub mod react;
 pub mod skin;

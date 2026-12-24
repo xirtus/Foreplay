@@ -5,7 +5,7 @@
 //! F puts the feet on the ground or takes off again, 1 to 9 jump to the districts. B goes to the
 //! block with the car and the house that breaks, E gets in and out: then W and S drive and brake,
 //! A and D steer, Space is the handbrake. G calls our giant to the house, T holds a torch to it, R
-//! builds it up again.
+//! builds it up again. The people and cars in the streets are the island's own: see `life.rs`.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -25,6 +25,7 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 use crate::action::Action;
 use crate::house::Scene;
 use crate::land::{CROWN, SEA};
+use crate::life::Life;
 use crate::render::{Renderer, Res, Sun, View, look};
 use crate::walls::Walls;
 
@@ -39,6 +40,7 @@ struct App<'a> {
     /// Everything drawn; the block's things at the end move.
     shown: Vec<ScatterInstance>,
     action: Option<Action>,
+    life: Life,
     driving: bool,
     isla: &'a Isla,
     size: (u32, u32),
@@ -144,6 +146,7 @@ impl App<'_> {
         self.last = Instant::now();
         self.step(dt);
         self.act(dt)?;
+        self.life.step(dt, self.eye, self.isla, &mut self.walls, &self.r, &mut self.shown)?;
         let to = self.ahead();
         let want = self.eye + Vec3::new(to.x, 0.0, to.z).normalize_or_zero() * LIT * 0.6;
         if self.lit.xz().distance(want.xz()) > LIT * 0.35 {
@@ -317,14 +320,16 @@ impl ApplicationHandler for App<'_> {
 }
 
 /// Opens the window and stays until it is closed.
-pub fn open(r: Renderer, s: &Scene, isla: &Isla, action: Option<Action>, size: (u32, u32)) -> Res<()> {
+pub fn open(r: Renderer, s: &Scene, isla: &Isla, action: Option<Action>, mut life: Life, size: (u32, u32)) -> Res<()> {
     println!("click to look around; W A S D, Space and C to move, Shift faster, F walk or fly, 1 to 9 the districts, B the block with the car, E in and out of it, G the giant, T a torch to the house, R builds it again, Escape to leave");
     let now = Instant::now();
-    let still = &s.instances[..action.as_ref().map_or(s.instances.len(), |a| a.first)];
+    let still = &s.instances[..action.as_ref().map_or(life.first, |a| a.first.min(life.first))];
+    life.start();
     let mut app = App {
         r,
         shown: s.instances.clone(),
         action,
+        life,
         driving: false,
         isla,
         size,

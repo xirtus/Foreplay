@@ -7,6 +7,8 @@
 //! `--view lots` writes the list of buildings and streets, `crates/foreplay-isla/data/town.json`;
 //! run it after every change to the layout.
 //!
+//! `--view life` shows people and cars in a street of the first district in `ONLY`.
+//!
 //! `--view window` opens it instead, to fly over and walk in; see `window.rs` for the keys. The
 //! names of districts in the environment variable `ONLY` leave the others out.
 
@@ -20,7 +22,10 @@ mod house;
 mod keep;
 mod kit;
 mod land;
+mod life;
 mod lots;
+#[path = "../townhouse/passers.rs"]
+mod passers;
 #[allow(dead_code)]
 #[path = "../townhouse/render.rs"]
 mod render;
@@ -38,7 +43,7 @@ use foreplay_flame::gas::Nature;
 use foreplay_gameplay::vehicle::VehicleInput;
 use foreplay_isla::town::{Draft, Site, Street, Use};
 use foreplay_isla::streets::streets;
-use foreplay_isla::{Isla, IslaSpec, Quarter, smooth};
+use foreplay_isla::{DISTRICTS, Isla, IslaSpec, Quarter, smooth};
 use foreplay_polyamour::building_model::BuildingModel;
 use foreplay_polyamour::skyline_chrysler::{ChryslerSpec, chrysler};
 use foreplay_polyamour::skyline_empire::{EmpireSpec, empire};
@@ -84,6 +89,45 @@ fn midtown(s: &mut Scene, book: &RefCell<Draft>, eyes: &[DVec2]) -> Res<()> {
     for ((m, at, _), (id, floors)) in marks.iter().zip([("rockefeller", 66), ("chrysler", 77), ("empire", 102)]) {
         let (lo, hi) = m.bounds().unwrap_or_default();
         book.borrow_mut().sites.push(Site { district: 0, what: Use::Office, model: id.to_owned(), at: (*at + (lo.xz() + hi.xz()) * 0.5).as_vec2(), size: (hi - lo).xz().as_vec2(), yaw: None, floors });
+    }
+    Ok(())
+}
+
+/// A few moments of a morning in the busiest street of a district, the first of those in `ONLY`.
+fn street(r: &mut Renderer, s: &Scene, isla: &Isla, mut life: life::Life, opt: &Options, only: Option<&str>) -> Res<()> {
+    let d = DISTRICTS.iter().find(|d| only.is_some_and(|o| o.split(',').next() == Some(d.name))).unwrap_or(&DISTRICTS[0]);
+    let mut city = life::morning();
+    city.watch(Some((d.middle(), 420.0)));
+    // a minute for the cars to get going
+    for _ in 0..600 {
+        city.frame(2.4);
+    }
+    let seen = city.seen(d.middle(), 350.0);
+    let (eye, to) = life::busiest(&seen, isla).ok_or("nobody is out")?;
+    println!("{} are out of doors in {}; the eyes are at {eye:.0}", seen.len(), d.name);
+    let mut walls = walls::Walls::new(&s.protos, &s.instances[..life.first], &[land::SEA, land::CROWN]);
+    walls.come(eye.xz(), 60.0);
+    let mut shown = s.instances.clone();
+    let v = View { name: "life", cam: look(opt.size, eye.to_array(), to.to_array(), 58.0, 0.0, 0.25, 30_000.0), sun: (to.to_array(), 90.0), reach: 1500.0, exposure: 0.50 };
+    let sun = Sun { dir: bevy_math::Vec3::new(-0.75, 0.50, 0.25).normalize().to_array(), color: [6.2, 5.15, 3.95], ..Default::default() };
+    r.distance_haze(0.00013);
+    for k in 0..3 {
+        // two seconds apart, after a while to settle
+        for _ in 0..if k == 0 { 150 } else { 60 } {
+            city.frame(24.0 / 30.0);
+            life.follow(1.0 / 30.0, eye, &city.seen(eye.xz(), 280.0), isla, &mut walls);
+        }
+        shown[life.first..].copy_from_slice(life.instances());
+        r.instances(life.first, life.instances())?;
+        let (img, _) = r.frame(&v, &sun, &[], &shown, |_| k == 0)?;
+        img.save(opt.out.join(format!("life-{k}.png")))?;
+    }
+    // and from close by
+    for (name, drives) in [("near", false), ("car", true)] {
+        let Some((eye, to)) = life.face(eye, drives, bevy_math::Vec3::from(sun.dir)) else { continue };
+        let v = View { name: "life", cam: look(opt.size, eye.to_array(), to.to_array(), 40.0, 0.0, 0.1, 30_000.0), sun: (to.to_array(), 30.0), ..v };
+        let (img, _) = r.frame(&v, &sun, &[], &shown, |_| true)?;
+        img.save(opt.out.join(format!("life-{name}.png")))?;
     }
     Ok(())
 }
@@ -175,20 +219,27 @@ fn main() -> Res<()> {
     };
     // what moves comes last, so that it can be replaced in one go
     let action = if live || ["block", "giant", "fire"].contains(&&*opt.view) { action::Action::new(&mut s, &isla) } else { None };
+    let life = if live || opt.view == "life" { Some(life::Life::new(&mut s)?) } else { None };
     println!("{} pieces, {} shapes, {} million points; {:.1?}", s.instances.len(), s.protos.len(), points(&s), t.elapsed());
 
     // one sample is a draft: fewer, smaller maps of the sky light
     let still = Quality::still(opt.size, opt.samples);
     let quality = if opt.samples > 1 { still } else { Quality { sky_views: 8, sky_size: 1024, sun_size: 4096, ..still } };
-    let mut r = Renderer::new(&s.protos, &s.instances, &[], include_str!("../skyline/material.wgsl"), quality)?;
+    let mut r = Renderer::new(&s.protos, &s.instances, life.as_ref().map_or(&[], |l| &l.room), include_str!("../skyline/material.wgsl"), quality)?;
     r.day = 1.0;
     if let Some(a) = &action {
         // a house burns with thick, dark smoke
         r.breathe(a.air(), Nature { soot: 7.0, ..Nature::sized(4.0) });
     }
-    if live {
-        r.distance_haze(0.00009);
-        return window::open(r, &s, &isla, action, opt.size);
+    let life = match life {
+        Some(life) if live => {
+            r.distance_haze(0.00009);
+            return window::open(r, &s, &isla, action, life, opt.size);
+        }
+        life => life,
+    };
+    if let Some(life) = life {
+        street(&mut r, &s, &isla, life, &opt, only.as_deref())?;
     }
     if let Some(mut a) = action {
         // the car drives into the house, the giant comes to it or it burns, seen from close by

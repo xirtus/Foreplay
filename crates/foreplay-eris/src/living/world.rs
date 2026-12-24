@@ -129,7 +129,7 @@ pub struct World {
     pub(crate) alarms: BinaryHeap<Reverse<(Time, u32, Id)>>,
     pub(crate) next_hour: Time,
     /// Part of a second not yet lived through.
-    rest: f32,
+    pub(crate) rest: f32,
 }
 
 pub(crate) const FIRST: [&str; 48] = [
@@ -1048,6 +1048,11 @@ impl World {
 
     /// How far along its road each traveller is, for drawing and for near misses.
     pub fn position(&self, id: Id) -> Vec2 {
+        self.spot(id).0
+    }
+
+    /// Where it is and the way it looks, zero for no way in particular.
+    pub(crate) fn spot(&self, id: Id) -> (Vec2, Vec2) {
         let b = &self.beings[id as usize];
         let Some(t) = &b.trip else {
             let place = &self.land.places[b.at as usize];
@@ -1058,28 +1063,34 @@ impl World {
             } else {
                 1.5 + (id % 5) as f32
             };
-            return place.pos + Vec2::new(turn.cos(), turn.sin()) * r;
+            let out = Vec2::new(turn.cos(), turn.sin());
+            return (place.pos + out * r, Vec2::ZERO);
         };
         if t.held
             && let Some(p) = self.street.place_of(id, &self.land)
         {
-            return p.0;
+            return p;
         }
         let part = (self.now.saturating_sub(t.left)) as f32 + self.rest;
         let part = (part / (t.arrive - t.left).max(1) as f32).clamp(0.0, 1.0);
         if t.mode == Mode::Wild || t.legs.is_empty() {
-            return t.from.lerp(t.to, part);
+            return (t.from.lerp(t.to, part), (t.to - t.from).normalize_or_zero());
         }
         let total: f32 = t.legs.iter().map(|l| l.length()).sum();
         let mut go = total * part;
-        let side = if t.mode == Mode::Drive { -2.0 } else { -5.5 };
         for (i, l) in t.legs.iter().enumerate() {
             if go <= l.length() {
-                return crate::living::street::way(&self.land, &t.legs, i, go, side).0;
+                let road = self.land.roads[l.road as usize];
+                return match t.mode {
+                    Mode::Drive => {
+                        crate::living::street::way(&self.land, &t.legs, i, go, -road.lane())
+                    }
+                    _ => crate::living::street::on_foot(&self.land, &t.legs, i, go, id),
+                };
             }
             go -= l.length();
         }
-        t.to
+        (t.to, Vec2::ZERO)
     }
 
     /// Everybody within `radius`, alive and out in the world.

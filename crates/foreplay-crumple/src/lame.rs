@@ -350,6 +350,13 @@ fn works(b: &mut Bench) {
         l.build(b);
     }
     b.lump("steering rack", rod(c(0.930, -0.33, 0.260), c(0.930, 0.33, 0.260), 0.018).with(&rod(c(0.930, 0.33, 0.260), c(0.880, 0.625, 0.250), 0.007)).with(&rod(c(0.930, -0.33, 0.260), c(0.880, -0.625, 0.250), 0.007)), Finish::Alloy, 6.0, "steering rack");
+    mill(b, 1.0, 0.350);
+}
+
+/// The engine room. `hand` is the side the tank stands on, 1 for the right; `pipes` how high the tail pipes lie.
+pub(crate) fn mill(b: &mut Bench, hand: f32, pipes: f32) {
+    let c = |x: f32, y: f32, z: f32| c(x, hand * y, z);
+    let low = |z: f32| z + pipes - 0.350;
     b.stage = 4;
     Mill { place: c(2.610, 0.0, 0.330), turn: Quat::from_rotation_y(-PI / 2.0), row: 4, pitch: 0.074, lean: &[0.50], tall: 0.150, trumpets: true, covers: Finish::Black, mass: 105.0 }.build(b);
     let mut case = boxed(c(3.010, 0.0, 0.320), [0.085, 0.115, 0.150], 0.03).with(&boxed(c(3.290, 0.0, 0.330), [0.070, 0.090, 0.150], 0.02));
@@ -371,14 +378,23 @@ fn works(b: &mut Bench) {
     b.inner("coolant hoses", Mesh::tube(&path(&[c(3.43, 0.17, 0.590), c(3.10, 0.24, 0.560), c(2.55, 0.30, 0.480), c(2.42, 0.15, 0.420)], 0.012), 0.015, 14), Finish::Rubber, 1.4, "engine");
     b.lump("fuel tank", boxed(c(2.560, -0.590, 0.410), [0.120, 0.180, 0.170], 0.04), Finish::Black, 40.0, "fuel tank");
     b.lump("battery", boxed(c(2.480, 0.590, 0.330), [0.085, 0.085, 0.120], 0.008), Finish::Black, 14.0, "battery");
-    b.lump("exhaust pipe", Mesh::tube(&path(&[c(2.66, -0.20, 0.250), c(2.86, -0.22, 0.225), c(3.06, -0.21, 0.225), c(3.20, -0.20, 0.300)], 0.015), 0.024, 16), Finish::Steel, 4.0, "exhaust");
-    silencer(b, c(3.250, -0.200, 0.330), 0.085, [0.055, 0.055], &[], c(3.40, -0.2, 0.33));
+    b.lump("exhaust pipe", Mesh::tube(&path(&[c(2.66, -0.20, 0.250), c(2.86, -0.22, 0.225), c(3.06, -0.21, 0.225), c(3.20, -0.20, low(0.300))], 0.015), 0.024, 16), Finish::Steel, 4.0, "exhaust");
+    silencer(b, c(3.250, -0.200, low(0.330)), 0.085, [0.055, 0.055], &[], c(3.40, -0.2, low(0.33)));
     // two short megaphones beside the gearbox
     let mut horns = Mesh::default();
     for y in [-0.250f32, -0.140] {
-        horns.add(&turned(c(3.270, y, 0.350), -Vec3::Z, &[[0.0, 0.026], [0.06, 0.028], [0.10, 0.046], [0.270, 0.053], [0.272, 0.050], [0.10, 0.043], [0.05, 0.022], [0.05, 0.0]], 48));
+        horns.add(&turned(c(3.270, y, pipes), -Vec3::Z, &[[0.0, 0.026], [0.06, 0.028], [0.10, 0.046], [0.270, 0.053], [0.272, 0.050], [0.10, 0.043], [0.05, 0.022], [0.05, 0.0]], 48));
     }
     b.lump("megaphones", horns, Finish::Steel, 3.0, "exhaust");
+}
+
+/// Green glass beside the wheel with everything engraved on it.
+pub(crate) fn panel(b: &mut Bench, on: Vec3) {
+    let q = Quat::from_rotation_x(0.35) * Quat::from_rotation_y(0.25);
+    b.lump("instrument panel", Mesh::block(Vec3::new(0.098, 0.062, 0.005), 0.004).turned(q).moved(on), Finish::Second, 0.8, "instrument panel");
+    let spots = [(-0.052f32, 0.022f32, 0.030f32), (0.020, 0.022, 0.030), (0.074, 0.030, 0.017), (-0.066, -0.036, 0.015), (-0.026, -0.036, 0.015), (0.014, -0.036, 0.015), (0.060, -0.026, 0.022)].map(|(x, y, s)| (on + q * Vec3::new(x, y, -0.006), s));
+    let (bright, _) = dials(&spots, q * -Vec3::Z);
+    b.inner("instrument marks", bright, Finish::White, 0.1, "instrument panel");
 }
 
 /// Two people lying side by side with their feet between the front wheels.
@@ -401,13 +417,7 @@ fn inside(b: &mut Bench) {
     b.sheet("roof lining", Mesh::grid(24, 60, |s, t| { let x = 1.585 + 0.70 * s; let y = (2.0 * t - 1.0) * 0.600; c(x, y, SKIN.top(x, y.abs()) - 0.055 - 0.02 * s) }), Finish::Lining, 2.0, 1.5, &grp());
     let shelf = Curve::new(&[[0.700, 0.455], [0.850, 0.510], [1.020, 0.560], [1.130, 0.570], [1.170, 0.545], [1.160, 0.480], [1.120, 0.420]]);
     b.sheet("dash", Mesh::grid(50, 100, |s, t| { let [x, z] = shelf.at(shelf.len() * s); let y = 2.0 * t - 1.0; c(x, y * (0.540 + 0.10 * ease(0.70, 1.10, x)), z - 0.030 * y * y) }), Finish::Black, 3.0, 6.0, &grp());
-    // green glass beside the wheel with everything engraved on it
-    let q = Quat::from_rotation_x(0.35) * Quat::from_rotation_y(0.25);
-    let on = c(1.255, 0.600, 0.545);
-    b.lump("instrument panel", Mesh::block(Vec3::new(0.098, 0.062, 0.005), 0.004).turned(q).moved(on), Finish::Second, 0.8, "instrument panel");
-    let spots = [(-0.052f32, 0.022f32, 0.030f32), (0.020, 0.022, 0.030), (0.074, 0.030, 0.017), (-0.066, -0.036, 0.015), (-0.026, -0.036, 0.015), (0.014, -0.036, 0.015), (0.060, -0.026, 0.022)].map(|(x, y, s)| (on + q * Vec3::new(x, y, -0.006), s));
-    let (bright, _) = dials(&spots, q * -Vec3::Z);
-    b.inner("instrument marks", bright, Finish::White, 0.1, "instrument panel");
+    panel(b, c(1.255, 0.600, 0.545));
     let axis = Vec3::new(0.0, 0.42, -0.907);
     let four: Vec<(f32, f32)> = (0..4).map(|i| (PI * (0.25 + 0.5 * i as f32), 0.030)).collect();
     helm(b, c(1.440, 0.325, 0.575), axis, 0.160, 0.0175, &four, 0.034, Finish::Leather, Finish::Alloy, c(1.120, 0.325, 0.430), c(0.940, 0.240, 0.268));

@@ -123,6 +123,19 @@ impl<'a> Walls<'a> {
         }
     }
 
+    /// The same, but one tile at a time, the nearest first: for a view that must not stop.
+    pub fn come_slowly(&mut self, p: Vec2, r: f32) {
+        let (a, b) = (tile(cell(p - r)), tile(cell(p + r)));
+        let off = |t: &Cell| (Vec2::new(t.0 as f32 + 0.5, t.1 as f32 + 0.5) * TILE as f32).distance_squared(p);
+        let next = (a.0..=b.0).flat_map(|x| (a.1..=b.1).map(move |z| (x, z))).filter(|t| !self.near.contains_key(t)).min_by(|a, b| off(a).total_cmp(&off(b)));
+        if let Some(t) = next {
+            let read = self.read(t);
+            self.near.insert(t, read);
+        }
+        let here = tile(cell(p));
+        self.near.retain(|t, _| (t.0 - here.0).abs().max((t.1 - here.1).abs()) <= 3);
+    }
+
     fn at(&self, c: Cell) -> &[Tri] {
         self.near.get(&tile(c)).and_then(|t| t.get(&c)).map_or(&[], Vec::as_slice)
     }

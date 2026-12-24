@@ -47,6 +47,11 @@ impl PlaceKind {
         )
     }
 
+    /// Whoever is there is not inside a building.
+    pub fn open_air(self) -> bool {
+        self.wild() || matches!(self, Self::Park | Self::Farm)
+    }
+
     /// The most grazing it carries (kg).
     fn grass(self) -> f32 {
         match self {
@@ -115,6 +120,26 @@ pub struct Road {
     pub length: f32,
     /// Metres per second.
     pub limit: f32,
+    /// From the middle to the kerb (m).
+    pub half: f32,
+}
+
+impl Road {
+    /// How far from the middle cars drive.
+    pub(crate) fn lane(&self) -> f32 {
+        (self.half * 0.4).min(2.0)
+    }
+
+    /// How far from the middle somebody walks: everybody keeps a line of their own on
+    /// the pavement, and in an alley too narrow for one, inside it.
+    pub(crate) fn walk(&self, id: u32) -> f32 {
+        let own = (id * 7 % 10) as f32 / 10.0;
+        if self.half < 2.5 {
+            (self.half - 0.6 - own).max(0.3)
+        } else {
+            self.half + 0.5 + 1.2 * own
+        }
+    }
 }
 
 /// A building with several places in it.
@@ -343,6 +368,7 @@ impl Land {
             b,
             length,
             limit,
+            half: 5.0,
         });
         self.roads.len() as u32 - 1
     }
