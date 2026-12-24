@@ -12,8 +12,9 @@
 //! hard stare while it still circles, or with a push at the last moment.
 
 use super::garden::luck;
-use super::life::{Animal, ahead_of, stared};
+use super::life::{Animal, Mover, ahead_of, stared};
 use super::site::Site;
+use crate::wave::ease;
 use bevy_math::Vec3;
 use foreplay_eris::brain::{Brain, Choice, Curve, End, FactId, Mind, Task, TaskId, Tiring};
 use std::f32::consts::TAU;
@@ -350,6 +351,8 @@ impl Sharks {
             let step = doing.map_or(0, |d| d.step);
             let (way, _) = s.body.mover.way();
             let jaws = p + way * long * s.body.size * 0.43;
+            // its jaw opens on the last metres, and shuts on what it finds
+            let mut bite = 0.0;
             let mut fast = 0.9;
             let to = if task == can.rush {
                 match step {
@@ -365,6 +368,7 @@ impl Sharks {
                             s.hunger = (s.hunger - 0.35).max(0.0);
                             s.brain.next_step(now);
                         }
+                        bite = ease(3.2, 1.2, jaws.distance(prey.at));
                         prey.at + prey.vel * lead + (prey.at - p).normalize_or(way) * 1.6
                     }
                     _ => { fast = 4.0; p + way * 6.0 + Vec3::Y.cross(way) * s.side * 2.0 + Vec3::Y * 0.6 }
@@ -396,6 +400,7 @@ impl Sharks {
             } else if task == can.eat {
                 fast = 4.5;
                 if let Some(((id, at), _)) = meal {
+                    bite = 0.8 * ease(2.0, 0.7, jaws.distance(at));
                     if jaws.distance(at) < 0.55 {
                         act(Act::Eats(k, id));
                         s.hunger = (s.hunger - 0.3).max(0.0);
@@ -430,21 +435,23 @@ impl Sharks {
             }
             // apart from the others
             let apart: Vec3 = friends.iter().map(|f| p - *f).filter(|d| d.length() < 3.5).map(|d| d.normalize_or(Vec3::X) * 2.0).sum();
-            let to = ahead_of(site, p, to + apart, 0.55 * s.body.size);
-            if let super::life::Mover::Fish(m) = &mut s.body.mover {
+            let to = ahead_of(site, p, to + apart, 0.20 * long * s.body.size);
+            if let Mover::Hunter(hunter) = &mut s.body.mover {
+                hunter.bite = bite;
+                let m = &mut hunter.way;
                 m.stroke.slow += (fast.min(2.2) - m.stroke.slow) * (1.0 - (-dt * 2.0).exp());
                 m.stroke.fast = fast.max(3.0);
                 m.stroke.rate = 0.75 + 0.22 * fast;
                 m.stroke.turn = if fast > 5.0 { 1.9 } else { 1.0 + 0.25 * fast };
-                m.step(dt, to, fast > 2.2);
-                m.at += s.tow * dt;
+                hunter.step(dt, to, fast > 2.2);
+                hunter.way.at += s.tow * dt;
             }
             s.tow *= (-dt * 3.0).exp();
             let mut q = s.body.at();
             for reach in [0.0, 0.40, -0.35] {
                 let along = way * long * s.body.size * reach;
                 let (room, out) = site.room(q + along);
-                let need = 0.20 * s.body.size;
+                let need = 0.10 * long * s.body.size;
                 if room < need {
                     q += out * (need - room).min(3.5 * dt);
                 }
@@ -459,10 +466,10 @@ impl Sharks {
 mod tests {
     use super::*;
     use crate::dive::garden;
-    use crate::dive::life::{Mover, Who};
+    use crate::dive::life::Who;
 
     fn sharks(places: &[Vec3]) -> Sharks {
-        Sharks::new(places.iter().enumerate().map(|(k, p)| Animal::new(Who::Shark, Mover::Fish(foreplay_fauna::leopard::swimmer(*p, 0.0, 0.0)), 1.8, k)).collect())
+        Sharks::new(places.iter().enumerate().map(|(k, p)| Animal::new(Who::Shark, Mover::Hunter(Box::new(foreplay_fauna::shark::GREAT_WHITE.swimmer(*p, 0.0, 0.0))), 0.7, k)).collect())
     }
 
     #[test]
@@ -476,7 +483,7 @@ mod tests {
         let (dt, mut t) = (1.0 / 60.0, 0.0f32);
         let mut bites = 0;
         while t < 25.0 {
-            pack.step(&site, t, dt, &calm, &[], &[], 1.35, |a| bites += u32::from(matches!(a, Act::Bites(..))));
+            pack.step(&site, t, dt, &calm, &[], &[], 4.6, |a| bites += u32::from(matches!(a, Act::Bites(..))));
             t += dt;
         }
         assert_eq!(bites, 0);
@@ -485,7 +492,7 @@ mod tests {
         let (mut most, mut rushes) = (0, 0);
         while t < 100.0 && bites == 0 {
             pack.bleed(me, dt * 0.4);
-            pack.step(&site, t, dt, &hurt, &[], &[], 1.35, |a| match a {
+            pack.step(&site, t, dt, &hurt, &[], &[], 4.6, |a| match a {
                 Act::Bites(..) => bites += 1,
                 Act::Rushes(..) => rushes += 1,
                 _ => {}
@@ -500,7 +507,7 @@ mod tests {
         }
         let end = t + 7.0;
         while t < end {
-            pack.step(&site, t, dt, &hurt, &[], &[], 1.35, |_| {});
+            pack.step(&site, t, dt, &hurt, &[], &[], 4.6, |_| {});
             t += dt;
         }
         for (k, s) in pack.all.iter().enumerate() {
@@ -518,7 +525,7 @@ mod tests {
         let mut t = 0.0;
         for _ in 0..60 * 8 {
             let d = pack.all[0].body.at() + Vec3::X * 4.0 * (me - pack.all[0].body.at()).normalize_or(Vec3::X);
-            pack.step(&site, t, 1.0 / 60.0, &hurt, &[], &[d], 1.35, |a| assert!(!matches!(a, Act::Bites(..))));
+            pack.step(&site, t, 1.0 / 60.0, &hurt, &[], &[d], 4.6, |a| assert!(!matches!(a, Act::Bites(..))));
             t += 1.0 / 60.0;
         }
         assert_eq!(pack.doing(0), "flee");

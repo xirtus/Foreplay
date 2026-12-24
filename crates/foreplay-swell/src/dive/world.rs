@@ -19,14 +19,15 @@ use super::wreck;
 use crate::look::{Beast, Bone, Eye, Look, Mote, Piece, Push, Under};
 use crate::wave::ease;
 use bevy_math::{Quat, Vec3};
+use foreplay_fauna::shark::GREAT_WHITE;
 use oxide_mst::MstRegistry;
 use oxide_mst::vitals::{HitBone, PlayerVitals};
 use sisko_core::ballistics::HitZone;
 
 /// A shark's number for Sisko starts here; below it are the small animals.
 const SHARK: u64 = 1 << 32;
-/// Fauna's leopard shark is no danger to anybody. This makes it a big reef shark.
-const SHARK_SIZE: f32 = 1.75;
+/// Fauna's great white is 4.6 m long; those that come in over the reef are younger.
+const SHARK_SIZE: f32 = 0.72;
 const MOTES: usize = 1400;
 
 /// What the hands do besides swimming.
@@ -139,10 +140,7 @@ impl Dive {
         let sharks = (0..(3.0 * many).ceil() as usize)
             .map(|k| {
                 let p = [Vec3::new(38.0, -8.0, -44.0), Vec3::new(-70.0, -9.0, -8.0), Vec3::new(12.0, -14.0, -72.0)][k % 3];
-                let mut a = Animal::new(Who::Shark, Mover::Fish(foreplay_fauna::leopard::swimmer(site.over(p, 1.5), k as f32, k as f32 * 1.7)), SHARK_SIZE * (0.92 + 0.16 * luck(k, 501)), 1500 + k);
-                // grey, as those of the open reef
-                a.tint = Vec3::new(0.62, 0.72, 0.86) * a.tint;
-                a
+                Animal::new(Who::Shark, Mover::Hunter(Box::new(GREAT_WHITE.swimmer(site.over(p, 1.5), k as f32, k as f32 * 1.7))), SHARK_SIZE * (0.85 + 0.30 * luck(k, 501)), 1500 + k)
             })
             .collect();
         let finds = Finds::new(&site, 1);
@@ -250,8 +248,8 @@ impl Dive {
             }
         }
         for (k, s) in self.sharks.all.iter().enumerate() {
-            for (along, r, zone) in [(0.08, 0.10, HitZone::Head), (0.24, 0.12, HitZone::Torso), (0.42, 0.13, HitZone::Torso), (0.62, 0.10, HitZone::Limb), (0.82, 0.07, HitZone::Limb)] {
-                out.push(Mark { id: SHARK + k as u64, at: s.body.spot(&self.zoo, along), radius: r * s.body.size, zone, health: s.body.health.max(1.0) });
+            for (along, r, zone) in [(0.08, 0.042, HitZone::Head), (0.24, 0.076, HitZone::Torso), (0.42, 0.080, HitZone::Torso), (0.62, 0.050, HitZone::Limb), (0.82, 0.026, HitZone::Limb)] {
+                out.push(Mark { id: SHARK + k as u64, at: s.body.spot(&self.zoo, along), radius: r * self.zoo.kind(Who::Shark).long * s.body.size, zone, health: s.body.health.max(1.0) });
             }
         }
         out
