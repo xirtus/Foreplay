@@ -16,4 +16,5 @@ pub mod shape;
 pub mod shark;
 pub mod site;
 pub mod swim;
+pub mod world;
 pub mod wreck;

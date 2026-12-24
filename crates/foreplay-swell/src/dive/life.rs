@@ -284,7 +284,7 @@ impl Animal {
     }
 
     /// The bones and the piece of the picture.
-    fn show(&self, zoo: &Zoo, beasts: &mut Vec<Beast>, bones: &mut Vec<Bone>) {
+    pub fn show(&self, zoo: &Zoo, beasts: &mut Vec<Beast>, bones: &mut Vec<Bone>) {
         let first = bones.len() as u32;
         let at = self.at();
         let pose = self.mover.pose();
@@ -507,6 +507,28 @@ impl Life {
     #[must_use]
     pub fn near(&self, p: Vec3, reach: f32, who: Who) -> Option<usize> {
         (0..self.all.len()).filter(|k| self.all[*k].who == who).map(|k| (k, self.all[k].at().distance(p))).filter(|d| d.1 < reach).min_by(|a, b| a.1.total_cmp(&b.1)).map(|d| d.0)
+    }
+
+    /// Number `k` was eaten or caught: another one takes its place, out of a hole in the reef.
+    pub fn renew(&mut self, k: usize) {
+        let (home, luck_) = (self.schools[self.all[k].school].at, luck(k + self.turn, 99));
+        let far = Vec3::new((luck_ * TAU).cos(), 0.1, (luck_ * TAU).sin()) * 9.0;
+        let a = &mut self.all[k];
+        a.health = 12.0;
+        a.fear = 0.0;
+        a.mover.put(home + far);
+    }
+
+    /// The dolphins come to `p` in a hurry.
+    pub fn call_dolphins(&mut self, p: Vec3) {
+        for s in self.schools.iter_mut().filter(|s| s.who == Who::Dolphin) {
+            // they are never far, and they are fast
+            if s.at.distance(p) > 32.0 {
+                s.at = p + (s.at - p).normalize_or(Vec3::X) * 32.0;
+            }
+            s.at += (p - s.at).clamp_length_max(0.12);
+            s.to = p;
+        }
     }
 
     /// Everybody goes away from `p` within `reach`.
