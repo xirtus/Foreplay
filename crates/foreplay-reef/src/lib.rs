@@ -16,6 +16,7 @@
 
 mod cold;
 mod coral;
+pub mod kinds;
 pub mod piece;
 mod rock;
 mod settle;

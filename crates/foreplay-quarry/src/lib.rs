@@ -20,6 +20,7 @@
 
 mod face;
 pub mod grid;
+pub mod kinds;
 pub mod mesh;
 pub mod noise;
 mod seat;
