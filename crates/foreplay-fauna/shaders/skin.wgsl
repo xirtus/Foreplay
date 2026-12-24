@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // The skin of animals up close: the same sums as src/skin.rs, which explains them.
-// Covers: 0 wet, 1 fine scales, 2 a shark's teeth, 3 barbs, 4 scutes, 5 leather, 6 paw, 7 scales.
+// Covers: 0 wet, 1 fine scales, 2 a shark's teeth, 3 barbs, 4 scutes, 5 leather, 6 paw, 7 scales, 8 fur.
 struct PeltTouch {
     n: vec3<f32>, shade: f32,
     lie: vec3<f32>, nap: f32,
@@ -130,6 +130,13 @@ fn pelt_touch(kind: u32, p: vec3<f32>, n: vec3<f32>, grain: vec3<f32>, px: f32) 
         if (k > 0.0) {
             let t = pelt_lines(p / 0.0016, b, 3.5);
             o.n = normalize(n - b * (0.045 * k * t)); o.shade *= 1.0 + 0.05 * k * t;
+        }
+    } else if (kind == 9u) {
+        o.gloss = 0.040; o.rough = vec2(0.30, 0.70);
+        for (var j = 0; j < 2; j++) {
+            let size = select(0.0045, 0.016, j == 0); let waves = select(4.0, 5.0, j == 0); let deep = select(0.22, 0.30, j == 0);
+            let k = pelt_seen(px, size / waves * 1.4);
+            if (k > 0.0) { let t = pelt_lines(p / size, b, waves); o.n = normalize(o.n - b * (deep * k * t)); o.shade *= 1.0 + 0.5 * deep * k * t; }
         }
     } else {
         var size = 0.0007; var soft = 0.30; var deep = 0.22;

@@ -835,6 +835,11 @@ pub fn grow(locks: usize) -> Body {
     let top = top.body.furred_in(locks * 2 / 5, 0.55);
     let first = body.vertices.len() as u32;
     body.vertices.extend(top.vertices);
+    body.locks.extend(
+        top.locks
+            .into_iter()
+            .map(|r| r.start + first..r.end + first),
+    );
     let from = body.indices.len();
     body.indices.extend(top.indices.iter().map(|i| first + i));
     body.eyes.extend(top.eyes.into_iter().map(|mut e| {

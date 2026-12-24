@@ -45,7 +45,7 @@ pub mod dolphin;
 pub mod flamingo;
 mod flesh;
 pub mod frigatebird;
-mod fur;
+pub mod fur;
 mod gait;
 pub mod garibaldi;
 pub mod gull;

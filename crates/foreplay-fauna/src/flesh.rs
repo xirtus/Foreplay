@@ -31,6 +31,8 @@ pub struct Vertex {
 pub struct Body {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    /// The vertices that are locks of hair, seven to a lock: see [`Body::furred`].
+    pub locks: Vec<std::ops::Range<u32>>,
     /// Where each bone starts at rest. A posed bone is a turn and a new start:
     /// a point goes to `start + turn * (point - rest)`.
     pub rest: Vec<Vec3>,
