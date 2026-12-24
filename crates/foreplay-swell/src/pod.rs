@@ -1,0 +1,206 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Dolphins. Most swim inside the wall of the wave, beside whoever rides it;
+//! two race along in front of it and leap. The animals are Fauna's bottlenose
+//! dolphins, body, colours and tail beat; only their way is chosen here.
+
+use crate::look::{Bone, Corner, EACH, Hung};
+use crate::wave::{Wave, ease};
+use bevy_math::Vec3;
+use foreplay_fauna::dolphin::BOTTLENOSE;
+use foreplay_fauna::Body;
+use foreplay_fauna::swim::Swimmer;
+
+/// Wet skin, for the picture.
+const WET: f32 = 3.0;
+/// How far inside the skin of the wave the middle of an animal stays (m).
+const DEEP: f32 = 0.62;
+/// One leap and the swim to the next (s), and the part of it in the air.
+const LEAP: f32 = 3.1;
+const FLIGHT: f32 = 0.98;
+
+/// A splash where one broke the surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Splash {
+    pub at: Vec3,
+    pub vel: Vec3,
+}
+
+#[derive(Clone, Debug)]
+struct Dolphin {
+    swimmer: Swimmer,
+    /// Its own beat, so that no two do the same.
+    own: f32,
+    leaps: bool,
+    aloft: bool,
+    last: Option<Vec3>,
+    way: Vec3,
+}
+
+#[derive(Clone)]
+#[allow(missing_debug_implementations)]
+pub struct Pod {
+    body: Body,
+    all: Vec<Dolphin>,
+}
+
+impl Pod {
+    /// `inside` in the wall and `out` leaping in front.
+    #[must_use]
+    pub fn new(inside: usize, out: usize) -> Self {
+        let body = BOTTLENOSE.grow();
+        let all = (0..inside + out)
+            .map(|k| {
+                let own = k as f32 * 2.399;
+                Dolphin { swimmer: BOTTLENOSE.swimmer(Vec3::ZERO, std::f32::consts::FRAC_PI_2, own), own, leaps: k >= inside, aloft: false, last: None, way: Vec3::X }
+            })
+            .collect::<Vec<_>>();
+        Self { body, all }
+    }
+
+    /// Where dolphin `k` is to be at `t`, `beside` that place along the crest.
+    fn place(d: &Dolphin, k: usize, w: &Wave, beside: f32, t: f32) -> Vec3 {
+        let o = d.own;
+        if d.leaps {
+            let x = beside + 6.5 + 2.6 * (o * 1.7).sin() + 1.5 * (t * 0.23 + o).sin();
+            let z = w.spot(x, 176.0, t).at.z + 5.0 + 1.4 * (o * 0.9).cos() + 0.8 * (t * 0.31 + o).sin();
+            let sea = {
+                let r = w.nearest(Vec3::new(x, 0.0, z), t, None);
+                w.spot(x, r, t).at.y
+            };
+            let beat = (t + o).rem_euclid(LEAP);
+            // up, over and in again, then along under the surface
+            let y = if beat < FLIGHT {
+                0.5 * 9.81 * beat * (FLIGHT - beat)
+            } else {
+                -0.95 * (std::f32::consts::PI * (beat - FLIGHT) / (LEAP - FLIGHT)).sin().powf(0.8)
+            };
+            return Vec3::new(x, sea + y - 0.10, z);
+        }
+        // in the wall: they pass each other slowly, up and down the face
+        let x = beside + 1.6 + 2.5 * k as f32 + 2.0 * (t * 0.27 + o).sin();
+        let share = 0.46 + 0.20 * (t * 0.61 + o * 1.9).sin() + 0.08 * (t * 1.13 + o).sin();
+        let r = crate::ride::Ride::rung_at(w, x, t, share);
+        let s = w.spot(x, r, t);
+        inside(w, s.at - s.normal * (DEEP + 0.25 * (0.5 + 0.5 * (o * 3.1).sin())), t, DEEP)
+    }
+
+    /// On by `dt`. `beside` is where along the crest the rider is.
+    pub fn step(&mut self, w: &Wave, beside: f32, t: f32, dt: f32, mut splash: impl FnMut(Splash)) {
+        for (k, d) in self.all.iter_mut().enumerate() {
+            let p = Self::place(d, k, w, beside, t);
+            let flow = {
+                let r = w.nearest(p, t, None);
+                w.spot(p.x, r, t).flow
+            };
+            let last = d.last.replace(p).unwrap_or(p);
+            let vel = (p - last) / dt.max(1e-4);
+            // the first step, or a new ride somewhere else: no speed can be read off that
+            let vel = if vel.length() > 30.0 || vel.length() < 0.5 { Vec3::X * w.peel } else { vel };
+            // it points where it goes through the water, which rises in the wall
+            let way = if d.leaps { vel } else { vel - flow * 0.22 };
+            d.way = d.way.lerp(way, 1.0 - (-dt * 9.0).exp());
+            let to = d.way.normalize_or(Vec3::X);
+            let s = &mut d.swimmer;
+            // Fauna's own step keeps the tail beating; the way is ours
+            s.step(dt, s.at + to * 40.0, true);
+            s.at = p;
+            s.yaw = to.x.atan2(to.z);
+            s.tilt = to.y.clamp(-0.95, 0.95).asin();
+            s.speed = s.stroke.fast * if d.aloft { 0.35 } else { 0.9 };
+            let aloft = d.leaps && (t + d.own).rem_euclid(LEAP) < FLIGHT;
+            if aloft != d.aloft {
+                splash(Splash { at: p, vel });
+                d.aloft = aloft;
+            }
+        }
+    }
+
+    /// One animal at rest: its skin, with the bones it hangs on, and the triangles.
+    #[must_use]
+    pub fn skin(&self) -> (Vec<Hung>, &[u32]) {
+        let hung = self
+            .body
+            .vertices
+            .iter()
+            .map(|v| Hung { skin: Corner { at: v.pos.to_array(), normal: v.normal.to_array(), colour: v.colour.to_array(), kind: WET }, bones: v.bones, weights: v.weights })
+            .collect();
+        (hung, &self.body.indices)
+    }
+
+    /// Where the bones of all of them are now, [`EACH`] for every one.
+    #[must_use]
+    pub fn bones(&self) -> Vec<Bone> {
+        let mut out = Vec::with_capacity(self.all.len() * EACH);
+        for d in &self.all {
+            let pose = d.swimmer.pose();
+            let mut bones = [[[0.0, 0.0, 0.0, 1.0], [0.0; 4]]; EACH];
+            for ((to, (turn, start)), rest) in bones.iter_mut().zip(&pose.joints).zip(&self.body.rest) {
+                *to = [turn.to_array(), (*start - *turn * *rest).extend(0.0).to_array()];
+            }
+            out.extend(bones);
+        }
+        out
+    }
+}
+
+/// `p`, or the nearest place at least `deep` under the skin.
+fn inside(w: &Wave, mut p: Vec3, t: f32, deep: f32) -> Vec3 {
+    for _ in 0..3 {
+        let s = w.spot(p.x, w.nearest(p, t, None), t);
+        let out = (p - s.at).dot(s.normal) + deep;
+        if out <= 0.0 {
+            break;
+        }
+        p -= s.normal * out * (0.6 + 0.4 * ease(0.0, 1.0, out));
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn they_stay_in_the_water_and_leap_in_front() {
+        let w = Wave::default();
+        let mut pod = Pod::new(4, 2);
+        let (mut t, dt, mut splashes) = (10.0f32, 1.0 / 60.0, 0);
+        let mut high = 0.0f32;
+        let mut was: Vec<Vec3> = Vec::new();
+        while t < 25.0 {
+            pod.step(&w, w.peel * t - 4.0, t, dt, |_| splashes += 1);
+            for (k, d) in pod.all.iter().enumerate() {
+                let p = d.swimmer.at;
+                let s = w.spot(p.x, w.nearest(p, t, None), t);
+                let over = (p - s.at).dot(s.normal);
+                if d.leaps {
+                    high = high.max(over);
+                } else {
+                    assert!(over < -0.35, "dolphin {k} is {over} m out of the wall at {t}");
+                }
+                if let Some(q) = was.get(k) {
+                    assert!((p - *q).length() < 0.7, "dolphin {k} jumped {} m in a frame", (p - *q).length());
+                }
+            }
+            was = pod.all.iter().map(|d| d.swimmer.at).collect();
+            t += dt;
+        }
+        assert!(high > 0.7 && splashes >= 12, "{high} m high, {splashes} splashes");
+        // the bones put a point of the skin where Fauna puts it
+        assert!(pod.body.rest.len() <= EACH && pod.body.muscles.is_empty());
+        let (skin, _) = pod.skin();
+        let (bones, theirs) = (pod.bones(), pod.body.posed(&pod.all[1].swimmer.pose()));
+        for (v, w) in skin.iter().zip(&theirs).step_by(977) {
+            let p: Vec3 = (0..4)
+                .map(|k| {
+                    let [q, add] = bones[EACH + usize::from(v.bones[k])];
+                    (bevy_math::Quat::from_array(q) * Vec3::from(v.skin.at) + Vec3::new(add[0], add[1], add[2])) * v.weights[k]
+                })
+                .sum();
+            assert!(p.distance(w.0) < 1e-3, "{p} is not {}", w.0);
+        }
+    }
+}
