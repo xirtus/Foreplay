@@ -55,7 +55,7 @@ impl Controls {
     #[must_use]
     pub fn hands(r: &Ride, w: &Wave, steer: f32, go: f32, tuck: bool, pop: bool, grab: bool) -> Self {
         if r.state != State::Water {
-            return Self { spin: steer, grab, ..Default::default() };
+            return Self { spin: steer, steer, pop, grab, ..Default::default() };
         }
         let speed = w.peel + 0.3 + 3.2 * go;
         // let go, the board finds its own line low on the face
@@ -70,8 +70,10 @@ pub enum State {
     #[default]
     Water,
     Air,
-    /// Off the board.
+    /// Off the board and held under by the wave.
     Down,
+    /// Back at the surface, on the way to the board.
+    Swim,
 }
 
 /// What just happened.
@@ -109,6 +111,10 @@ pub struct Ride {
     pub tube: f32,
     /// Sideways push of the water on the hull (m/s²).
     pub push: f32,
+    /// How deep the body is held under (m), 0 at the surface.
+    pub under: f32,
+    /// Where the loose board floats, at the end of its leash.
+    pub loose: Vec3,
     /// Turned in this flight (rad).
     pub spun: f32,
     pub grabbed: bool,
@@ -117,8 +123,13 @@ pub struct Ride {
     drowned: f32,
     out: f32,
     pumped: f32,
-    loose: f32,
+    light: f32,
 }
+
+/// Metres of leash between the ankle and the board.
+const LEASH: f32 = 2.6;
+/// Seconds of getting the breath back before the swim to the board.
+pub const REST: f32 = 1.1;
 
 impl Ride {
     /// Up and riding, `ahead` metres in front of the curl.
@@ -148,7 +159,9 @@ impl Ride {
             drowned: 0.0,
             out: 0.0,
             pumped: 0.0,
-            loose: 0.0,
+            light: 0.0,
+            under: 0.0,
+            loose: spot.at,
         }
     }
 
@@ -194,26 +207,16 @@ impl Ride {
         match self.state {
             State::Water => self.slide(w, t, c, dt, &mut say),
             State::Air => self.fly(w, t, c, dt, &mut say),
-            State::Down => {
-                // tumbled along by the broken water
-                let s = w.spot(self.at.x, self.rung, t);
-                self.vel += (Vec3::new(w.peel * 0.35, 0.0, 2.0) - self.vel) * dt * 1.5;
-                self.at += self.vel * dt;
-                self.rung = w.nearest(self.at, t, None);
-                self.at.y += (s.at.y - 0.2 - self.at.y) * (dt * 5.0).min(1.0);
-                if self.held > 2.6 {
-                    *self = Self::start(w, t + dt, 11.0);
-                }
-            }
+            State::Down | State::Swim => self.swim(w, t, c, dt),
         }
         // the tube counts while the roof is there; a gap of a moment does not end it
-        if self.state != State::Down && self.roofed(w, t) {
+        if self.dry() && self.roofed(w, t) {
             self.tube += dt;
             self.out = 0.0;
         } else if self.tube > 0.0 {
             self.out += dt;
-            if self.out > 0.5 || self.state == State::Down {
-                if self.tube > 0.5 && self.state != State::Down {
+            if self.out > 0.5 || !self.dry() {
+                if self.tube > 0.5 && self.dry() {
                     say(Event::Tube(self.tube));
                 }
                 self.tube = 0.0;
@@ -221,10 +224,66 @@ impl Ride {
         }
     }
 
-    fn fall(&mut self, say: &mut impl FnMut(Event)) {
-        if self.state != State::Down {
+    /// On the board, on the water or over it.
+    #[must_use]
+    pub fn dry(&self) -> bool {
+        matches!(self.state, State::Water | State::Air)
+    }
+
+    /// How long the wave holds a body under: a tall one longer.
+    #[must_use]
+    pub fn pinned(w: &Wave) -> f32 {
+        1.5 * w.tall.clamp(0.6, 2.0)
+    }
+
+    /// Rolled along by the broken water, let go, up to the surface, and to the board.
+    fn swim(&mut self, w: &Wave, t: f32, c: &Controls, dt: f32) {
+        let held = self.state == State::Down && self.held < Self::pinned(w);
+        // the wave takes the body along while it holds it, and then goes on without it
+        let along = if held { Vec3::new(w.peel * 0.35, 0.0, 0.6) } else { Vec3::new(0.0, 0.0, -w.pace() * 0.30) };
+        let to_board = (self.loose - self.at).with_y(0.0);
+        let stroke = if self.state == State::Swim && self.held > REST { to_board.normalize_or_zero() * (to_board.length() - 0.3).clamp(0.0, 1.3) } else { Vec3::ZERO };
+        self.vel += (along + stroke - self.vel) * dt * 1.8;
+        self.vel.y = 0.0;
+        self.at += self.vel * dt;
+        self.rung = w.nearest(self.at, t, None);
+        self.spot = w.spot(self.at.x, self.rung, t);
+        self.tube = 0.0;
+        if self.state == State::Down {
+            // down with the wave, then up by itself, and faster for somebody who swims
+            let rate = if held { (1.7 - self.under) * 1.6 } else { -0.75 - 0.95 * c.steer.max(0.0) };
+            self.under = (self.under + rate * dt).max(0.0);
+            if !held && self.under <= 0.0 {
+                self.state = State::Swim;
+                self.held = 0.0;
+            }
+        }
+        let top = self.spot.at.y - self.under;
+        self.at.y += (top - self.at.y) * (dt * 7.0).min(1.0);
+        self.up = self.up.lerp(Vec3::Y, dt * 3.0).normalize_or(Vec3::Y);
+        let way = if stroke.length() > 0.2 { stroke } else { self.nose };
+        self.nose = self.nose.lerp(way.with_y(0.0).normalize_or(Vec3::X), dt * 2.5).normalize_or(Vec3::X);
+        // the board bobs up and drifts until the leash is tight
+        let gone = (self.loose - self.at).with_y(0.0);
+        self.loose += (along + Vec3::new(0.5, 0.0, 0.7)) * dt * f32::from(u8::from(self.state == State::Down));
+        self.loose += along * dt * f32::from(u8::from(self.state == State::Swim));
+        self.loose -= gone.normalize_or_zero() * (gone.length() - LEASH).max(0.0) * (dt * 8.0).min(1.0);
+        let float = w.spot(self.loose.x, w.nearest(self.loose, t, None), t).at.y;
+        self.loose.y += (float - self.loose.y) * (dt * 4.0).min(1.0);
+        let there = to_board.length() < 0.55 || self.held > 6.0;
+        if self.state == State::Swim && self.held > REST && (there || c.pop) {
+            // the next wave
+            *self = Self::start(w, t + dt, 11.0);
+        }
+    }
+
+    /// Off the board.
+    pub fn fall(&mut self, say: &mut impl FnMut(Event)) {
+        if self.dry() {
             self.state = State::Down;
             self.held = 0.0;
+            self.under = 0.0;
+            self.loose = self.at;
             say(Event::Fell);
         }
     }
@@ -283,8 +342,8 @@ impl Ride {
         let hold = -into / dt + GRAVITY * to.normal.y;
         let off = (self.at - to.at).dot(to.normal);
         let suck = 9.0 + 26.0 * (1.0 - ease(0.35, 0.9, self.at.y / (self.top(w, t)).max(0.5))) + 12.0 * f32::from(u8::from(c.tuck));
-        self.loose = if hold < -suck && off > 0.0 && fast > 5.0 { self.loose + dt } else { 0.0 };
-        let leaves = self.loose > 0.04;
+        self.light = if hold < -suck && off > 0.0 && fast > 5.0 { self.light + dt } else { 0.0 };
+        let leaves = self.light > 0.04;
         let jumps = c.pop && self.held > 0.35 && (next < LIP as f32 + 34.0 || slope > 0.35);
         if leaves || jumps {
             self.state = State::Air;
@@ -392,6 +451,9 @@ pub struct Pilot {
 impl Pilot {
     #[must_use]
     pub fn steer(&self, r: &Ride, w: &Wave, t: f32) -> Controls {
+        if !r.dry() {
+            return Controls { steer: 1.0, ..Default::default() };
+        }
         if r.state == State::Air {
             return Controls { grab: r.held > 0.12, ..Default::default() };
         }
@@ -473,6 +535,31 @@ mod tests {
     fn letting_go_of_the_keys_keeps_the_board_up() {
         let said = hands(20.0, |_, _| (0.0, 0.0, false));
         assert!(!said.contains(&Event::Fell), "{said:?}");
+    }
+
+    #[test]
+    fn a_fall_is_held_under_then_swims_to_the_board_and_rides_again() {
+        let w = Wave::default();
+        let (mut t, mut r) = (10.0, Ride::start(&w, 10.0, 9.0));
+        r.fall(&mut |_| {});
+        let (mut seen, mut deepest) = (vec![r.state], 0.0f32);
+        for _ in 0..120 * 14 {
+            r.step(&w, t, &Controls { steer: 1.0, ..Default::default() }, |_| {});
+            t += STEP;
+            deepest = deepest.max(r.under);
+            assert!(r.at.is_finite() && r.loose.is_finite());
+            if !r.dry() {
+                assert!(r.at.distance(r.loose) < 6.0, "the leash holds: {r:?}");
+            }
+            if seen.last() != Some(&r.state) {
+                seen.push(r.state);
+            }
+            if r.state == State::Water {
+                break;
+            }
+        }
+        assert_eq!(seen, [State::Down, State::Swim, State::Water]);
+        assert!(deepest > 1.0, "{deepest}");
     }
 
     #[test]

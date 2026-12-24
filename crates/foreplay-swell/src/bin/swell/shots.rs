@@ -16,9 +16,10 @@ use foreplay_swell::wave::Wave;
 use std::time::Instant;
 
 /// Named cameras: where from the curl (along, up, to the beach), where to, field of view.
-const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 12] = [
+const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 13] = [
     ("r-near", [4.2, 0.9, 2.6], [0.0, 0.9, 0.0], 45.0),
     ("r-wall", [3.5, 1.2, 5.5], [3.6, 1.1, -1.0], 60.0),
+    ("r-rocks", [215.0, 5.0, 95.0], [300.0, 11.0, 185.0], 52.0),
     ("r-front", [7.5, 0.7, 2.2], [0.0, 1.0, 0.0], 40.0),
     ("r-side", [1.5, 1.3, 6.0], [0.0, 0.9, 0.0], 50.0),
     ("r-behind", [-6.0, 1.3, 4.2], [5.0, 1.0, -0.6], 62.0),
@@ -47,7 +48,7 @@ pub fn look(device: wgpu::Device, queue: wgpu::Queue, out: wgpu::TextureFormat) 
     look
 }
 
-pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>, play: Option<&str>, strip: Option<&str>) -> Result<(), Failure> {
+pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>, play: Option<&str>, strip: Option<&str>, fall: Option<&str>) -> Result<(), Failure> {
     std::fs::create_dir_all(dir)?;
     let (device, queue) = device()?;
     let (w, h) = size.and_then(|s| s.split_once('x')).and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or((960u32, 540u32));
@@ -68,7 +69,11 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
     let mut frame = 0;
     let strip: Option<f32> = strip.and_then(|s| s.parse().ok());
     let mut eyes = Vec::new();
+    let fall: f32 = fall.and_then(|f| f.parse().ok()).unwrap_or(f32::MAX);
     while game.time < end {
+        if game.time < fall && game.time + STEP >= fall {
+            game.ride.fall(&mut |_| {});
+        }
         game.step(None, &mut surfer);
         for e in game.events.drain(..) {
             println!("{:.2} {e:?}", game.time);
@@ -97,9 +102,9 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
     let on = Vec3::X * look.wave.peel * game.time;
     for (name, at, to, fov) in VIEWS.iter().filter(|v| view.is_none_or(|n| n.split(',').any(|n| n == v.0))) {
         let from = if name.starts_with("r-") { r.at } else { on };
-        eyes.push((*name, Eye { at: from + Vec3::from(*at), to: from + Vec3::from(*to), up: Vec3::Y, fov: *fov, wet: 0.0 }));
+        eyes.push((*name, Eye { at: from + Vec3::from(*at), to: from + Vec3::from(*to), up: Vec3::Y, fov: *fov, wet: 0.0, under: false }));
     }
-    let words = Words { score: &score, now: game.time, tube: r.tube, speed: (r.vel - r.spot.flow).length(), help: true, watching: true };
+    let words = Words { score: &score, now: game.time, tube: r.tube, strength: game.body.strength(), breath: game.body.breath(), tired: game.body.tired(), speed: (r.vel - r.spot.flow).length(), help: true, watching: true };
     for (name, eye) in eyes {
         let t0 = Instant::now();
         let px = still(&mut look, (2 * w, 2 * h), &game.moment(eye), name.ends_with("+hud").then_some(&words))?;

@@ -5,6 +5,7 @@
 //! The ride, the surfer on it and the spray off the rail, a step at a time.
 use bevy_math::Vec3;
 use std::collections::VecDeque;
+use foreplay_swell::body::Body;
 use foreplay_swell::look::{Bone, Burst, Eye, Moment, TRAIL, WAKE};
 use foreplay_swell::pod::Pod;
 use foreplay_swell::ride::{Controls, Event, Pilot, Ride, STEP, State};
@@ -18,6 +19,7 @@ pub struct Game {
     pub time: f32,
     pub events: Vec<Event>,
     pub pod: Pod,
+    pub body: Body,
     trail: [Burst; TRAIL],
     next: usize,
     wake: VecDeque<[f32; 4]>,
@@ -31,7 +33,7 @@ impl Game {
     pub fn new(wave: Wave, time: f32, pilot: Pilot) -> Self {
         let ride = Ride::start(&wave, time, 9.0);
         let beside = wave.peel * time;
-        Self { wave, ride, pilot, time, events: Vec::new(), pod: Pod::new(4, 2), trail: [Burst { when: -100.0, ..Default::default() }; TRAIL], next: 0, wake: VecDeque::new(), foam: Vec::new(), bones: Vec::new(), count: 0, beside }
+        Self { wave, ride, pilot, time, events: Vec::new(), pod: Pod::new(4, 2), body: Body::new().expect("Oxide's own tables"), trail: [Burst { when: -100.0, ..Default::default() }; TRAIL], next: 0, wake: VecDeque::new(), foam: Vec::new(), bones: Vec::new(), count: 0, beside }
     }
 
     /// All the picture needs to know. The land goes by slower than the ride.
@@ -46,8 +48,11 @@ impl Game {
     /// One step. Without `controls` the pilot rides.
     pub fn step(&mut self, controls: Option<Controls>, surfer: &mut Surfer) {
         let c = controls.unwrap_or_else(|| self.pilot.steer(&self.ride, &self.wave, self.time));
+        let c = self.body.able(&self.ride, c);
+        let before = self.events.len();
         let events = &mut self.events;
         self.ride.step(&self.wave, self.time, &c, |e| events.push(e));
+        self.body.step(&self.ride, &c, &self.events[before..]);
         self.time += STEP;
         self.count += 1;
         if self.count.is_multiple_of(2) {
@@ -60,9 +65,9 @@ impl Game {
             self.beside += (beside - self.beside).clamp(-2.0, 2.0) * (2.0 * STEP * 1.2) + self.wave.peel * 2.0 * STEP;
             let (trail, next, now) = (&mut self.trail, &mut self.next, self.time);
             self.pod.step(&self.wave, self.beside, self.time, 2.0 * STEP, |s| {
-                for k in 0..5 {
-                    let a = k as f32 * 1.257;
-                    trail[*next] = Burst { at: s.at, throw: s.vel * 0.55 + Vec3::new(a.cos() * 1.3, 2.2, a.sin() * 1.3), strength: 0.8, when: now };
+                for k in 0..4 {
+                    let a = k as f32 * 1.571;
+                    trail[*next] = Burst { at: s.at, throw: s.vel * 0.55 + Vec3::new(a.cos() * 1.9, 2.4, a.sin() * 1.9), strength: 0.34, when: now };
                     *next = (*next + 1) % TRAIL;
                 }
             });

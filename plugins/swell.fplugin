@@ -2,7 +2,7 @@
   "id": "swell",
   "name": "Swell: barrels to surf",
   "category": "gameplay",
-  "summary": "A breaking wave solved from the equations of water (boundary element tank), baked into a table and peeled along a reef: lip, tube, bore. Lit through the water, with foam the wave stretches, spray, a TerrainForge bay, board physics on the wave's own flow and a finished cast surfer.",
+  "summary": "A breaking wave solved from the equations of water (boundary element tank), baked into a table and peeled along a reef: lip, tube, bore. Lit through the water, with foam the wave stretches, spray, a TerrainForge bay, board physics on the wave's own flow RockForge sea stacks, dolphins in the wall, and a finished cast surfer who tires, is held under and swims back.",
   "status": "experimental",
   "crate": "foreplay-swell",
   "paths": [
@@ -13,12 +13,14 @@
     "Sheet",
     "Wave",
     "Look",
+    "Body",
+    "Pod",
     "Ride",
     "Surfer"
   ],
   "used_by": [],
   "controls": {
-    "Up / Down": "climb or drop down the face; spin in the air",
+    "Up / Down": "climb or drop down the face; spin in the air; Up swims to the surface",
     "Right / Left": "faster, or slow down into the tube",
     "Shift": "crouch low",
     "Space": "launch off the lip",
@@ -27,7 +29,12 @@
     "P / R / M / H": "watch the pilot, restart, sound, help"
   },
   "depends": [
-    "persona-people"
+    "fauna",
+    "learned-motion",
+    "oxide-mst",
+    "persona-people",
+    "rockforge",
+    "terrain"
   ],
   "tags": [
     "water",

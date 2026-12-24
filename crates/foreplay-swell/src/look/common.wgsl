@@ -7,7 +7,7 @@ struct Frame {
     vp: mat4x4<f32>,
     back: mat4x4<f32>,
     eye: vec4<f32>,     // where, seconds
-    sun: vec4<f32>,     // towards it, 0
+    sun: vec4<f32>,     // towards it, 1 when the eye is under water
     sun_c: vec4<f32>,   // its light, exposure
     size: vec4<f32>,    // picture in pixels, one pixel's angle, wetness of the lens
     wave: vec4<f32>,    // depth, tall, narrow, peel
@@ -64,7 +64,14 @@ fn sky_uv(d: vec3<f32>) -> vec2<f32> {
 }
 fn sky(d: vec3<f32>) -> vec3<f32> { return textureSampleLevel(sky_t, linear, sky_uv(d), 0.0).rgb; }
 // air between here and there: it lights up towards the sun
+// under water: the glow of all the water that way, brightest up towards the sun
+fn deep_glow(way: vec3<f32>) -> vec3<f32> {
+    let up = 0.5 + 0.5 * way.y;
+    let s = max(dot(way, normalize(f.sun.xyz + vec3(0.0, 1.2, 0.0))), 0.0);
+    return f.sun_c.rgb * (vec3(0.0015, 0.0230, 0.0350) + vec3(0.006, 0.075, 0.098) * up * up + vec3(0.030, 0.110, 0.115) * pow(s, 5.0));
+}
 fn haze(c: vec3<f32>, way: vec3<f32>, far: f32) -> vec3<f32> {
+    if (f.sun.w > 0.5) { return mix(deep_glow(way), c, exp(-far * vec3(0.30, 0.080, 0.070))); }
     let a = 1.0 - exp(-far * 0.00042);
     let g = pow(max(dot(way, f.sun.xyz), 0.0), 8.0);
     let air = sky(normalize(vec3(way.x, max(way.y, 0.02), way.z))) * 0.75 + f.sun_c.rgb * 0.05 * g;

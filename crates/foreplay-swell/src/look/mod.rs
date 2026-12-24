@@ -59,6 +59,8 @@ pub struct Eye {
     pub fov: f32,
     /// Water on the lens, 0 to 1.
     pub wet: f32,
+    /// The eye is under water.
+    pub under: bool,
 }
 
 /// One burst off the board's rail.
@@ -393,7 +395,7 @@ impl Look {
             queue: queue.clone(),
         };
         // paint the sky once
-        let still = Moment { time: 0.0, eye: Eye { at: Vec3::Y, to: Vec3::X, up: Vec3::Y, fov: 60.0, wet: 0.0 }, exposure: 1.0, rider: Vec3::ZERO, trail: &[], wake: &[], bones: &[], coast: 0.0 };
+        let still = Moment { time: 0.0, eye: Eye { at: Vec3::Y, to: Vec3::X, up: Vec3::Y, fov: 60.0, wet: 0.0, under: false }, exposure: 1.0, rider: Vec3::ZERO, trail: &[], wake: &[], bones: &[], coast: 0.0 };
         me.write(&still, (4096, 2048));
         let mut enc = device.create_command_encoder(&Default::default());
         {
@@ -439,7 +441,7 @@ impl Look {
             vp: vp.to_cols_array_2d(),
             back: vp.inverse().to_cols_array_2d(),
             eye: e.at.extend(m.time).to_array(),
-            sun: self.sun.extend(0.0).to_array(),
+            sun: self.sun.extend(f32::from(u8::from(e.under))).to_array(),
             sun_c: self.sun_colour.extend(m.exposure).to_array(),
             size: [size.0 as f32, size.1 as f32, 2.0 * half / size.1 as f32, e.wet],
             wave: [w.depth, w.tall, w.narrow, w.peel],

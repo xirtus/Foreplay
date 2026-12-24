@@ -96,7 +96,8 @@ fn body(p: vec3<f32>, d: vec3<f32>, reach: f32, steps: i32, dither: f32) -> Body
     for (var i = 0; i < steps; i++) {
         let q = p + d * t;
         let l = light_at(q);
-        if (l.x > 0.03) { o.outside = 1.0; break; }
+        // the table is coarse right under the skin
+        if (l.x > 0.03 + 0.30 * max(1.0 - t, 0.0)) { o.outside = 1.0; break; }
         if (t > reach) { break; }
         let ds = min(clamp(-l.x * 0.75, 0.10, 0.9) * (1.0 + 0.10 * f32(i)), reach - t + 0.01);
         // the skin above works as lenses: the light comes down in shafts
@@ -219,6 +220,20 @@ fn wake(m: vec2<f32>, torn: f32) -> vec2<f32> {
     let out = light_at(i.at + n0 * 0.35);
     let sun = f.sun_c.rgb * through(max(out.y - 0.15, 0.0)) * shade;
     let dome = sky(normalize(n0 + vec3(0.0, 0.8, 0.0))) * 0.6 + sky(vec3(0.0, 1.0, 0.0)) * 0.4;
+    if (f.sun.w > 0.5) {
+        // from below: the sky squeezed into a round window overhead, and past its edge the deep, mirrored
+        let nb = normalize(n0 * select(-1.0, 1.0, dot(n0, way) < 0.0) + across * g.x * 0.8 - i.up * g.y * 0.8);
+        let out_way = refract(way, nb, 1.333);
+        var c = deep_glow(reflect(way, nb) * vec3(1.0, 0.6, 1.0)) * 0.9;
+        if (dot(out_way, out_way) > 0.0) {
+            let k = pow(1.0 - max(dot(out_way, -nb), 0.0), 5.0);
+            c = mix(min(sky(normalize(vec3(out_way.x, max(out_way.y, 0.03), out_way.z))), vec3(9.0)) * vec3(0.55, 0.92, 0.95), c, k);
+        }
+        // foam and broken water overhead let some light through
+        let lit = f.sun_c.rgb * vec3(0.055, 0.135, 0.150) * (0.6 + 0.8 * lace2) * mix(1.0, 0.55, thick);
+        c = mix(c, lit, foam * 0.85);
+        return vec4(clamp(haze(c, way, far), vec3(0.0), vec3(40.0)), 1.0);
+    }
     // ---- clear water
     let c = max(-dot(way, n), 0.0);
     // far off a pixel holds many ripples, and they show the eye their steeper sides

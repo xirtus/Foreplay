@@ -18,10 +18,10 @@ fn main() -> Result<(), Failure> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let after = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     if let Some(dir) = after("--shots") {
-        return shots::run(&dir, after("--view").as_deref(), after("--size").as_deref(), after("--time").as_deref(), after("--play").as_deref(), after("--strip").as_deref());
+        return shots::run(&dir, after("--view").as_deref(), after("--size").as_deref(), after("--time").as_deref(), after("--play").as_deref(), after("--strip").as_deref(), after("--fall").as_deref());
     }
     if args.iter().any(|a| a == "--help") {
-        println!("swell [--surfer NAME]\nswell --shots DIR [--view NAME,NAME] [--size WxH] [--time S] [--play 0..2] [--strip S]");
+        println!("swell [--surfer NAME]\nswell --shots DIR [--view NAME,NAME] [--size WxH] [--time S] [--play 0..2] [--strip S] [--fall S]");
         return Ok(());
     }
     window::run(&after("--surfer").unwrap_or_else(|| "Luca".to_owned()))

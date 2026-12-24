@@ -1285,8 +1285,19 @@ impl SkaterBody {
     /// The pose for [`Person::pose`], and the skull's place and turn from rest.
     pub fn pose(&mut self, rider: &Rider) -> (PoseSpec, Vec3, Quat) {
         self.bones(rider);
+        self.spec(rider.curl())
+    }
+
+    /// The same for a body that is off the board, given as joints of the motion skeleton
+    /// scaled by [`Self::scale`]: somebody who swims, say.
+    pub fn pose_of(&mut self, joints: &Globals, curl: f32) -> (PoseSpec, Vec3, Quat) {
+        self.driver.copy(joints, 0.0, &mut self.pose);
+        self.spec(curl)
+    }
+
+    fn spec(&self, curl: f32) -> (PoseSpec, Vec3, Quat) {
         let mut spec = pose_spec(&self.driver, &self.pose, 0.0);
-        curl_fingers(&mut spec, rider.curl());
+        curl_fingers(&mut spec, curl);
         let skull = self
             .driver
             .bones

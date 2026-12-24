@@ -71,7 +71,9 @@ fn dens(p: vec3<f32>) -> f32 {
 }
 @fragment fn show(i: Out) -> @location(0) vec4<f32> {
     let p = f.back * vec4(i.uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.5, 1.0);
-    let c = sky(normalize(p.xyz / p.w - f.eye.xyz));
+    let way = normalize(p.xyz / p.w - f.eye.xyz);
+    if (f.sun.w > 0.5) { return vec4(deep_glow(way), 1.0); }
+    let c = sky(way);
     // the eye sees less of the glare than the water gets
     let l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     return vec4(max(mix(vec3(l), c, 1.25), vec3(0.0)) * mix(0.62, 1.0, ease(1.2, 5.0, l)), 1.0);

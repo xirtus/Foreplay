@@ -7,9 +7,11 @@
 //! loose board shorts, on a board shaped here.
 
 use crate::look::Corner;
-use crate::ride::{Controls, Ride, State};
+use crate::ride::{Controls, REST, Ride, State};
 use crate::wave::ease;
 use bevy_math::{Mat3, Quat, Vec3};
+use foreplay_motion::skeleton::Globals;
+use foreplay_motion::swim::{self, Moment, Stroke, Swimmer};
 use foreplay_people::basis::Basis;
 use foreplay_people::{Legs, LooseGarment, Outfit, Person, Piece, PoseSpec, Region};
 use foreplay_persona::face_cast::{cast_member, cast_person};
@@ -50,7 +52,27 @@ pub struct Surfer {
     skull: Vec3,
     board: (Vec<Corner>, Vec<u32>),
     index: Vec<u32>,
-    loose: Option<(Vec3, Quat, Vec3, f32)>,
+    swimmer: Swimmer,
+    swim: Option<Swim>,
+}
+
+/// The body off its board: Instinct's strokes, led into from the way it fell.
+struct Swim {
+    age: f32,
+    stroke: Stroke,
+    /// Seconds in this stroke, and where it is in its loop.
+    since: f32,
+    phase: f32,
+    /// Turns of the joints as they are, the first in the world.
+    rot: Vec<Quat>,
+    /// Hips from the place of the ride.
+    root: Vec3,
+    /// Way the swimmer heads, and how far up.
+    head: f32,
+    climb: f32,
+    ask: Moment,
+    joints: Globals,
+    board: (Vec3, Quat),
 }
 
 impl Surfer {
@@ -176,6 +198,8 @@ impl Surfer {
         rig.forward = Vec3::X;
         let mut rider = Rider::new(&rig, body.scale, false);
         rider.surf = 1.0;
+        let mut swimmer = Swimmer::default();
+        swimmer.sk = swimmer.sk.scaled(body.scale);
         Some(Self {
             body,
             rig,
@@ -189,16 +213,21 @@ impl Surfer {
             person,
             board: shape(),
             index: Vec::new(),
-            loose: None,
+            swimmer,
+            swim: None,
         })
     }
 
     /// Follows the ride by `dt`. Call it as often as the ride is stepped, or half as often.
     pub fn follow(&mut self, r: &Ride, c: &Controls, dt: f32) {
+        if !r.dry() {
+            return self.off(r, dt);
+        }
+        let back = self.swim.take().is_some();
         let g = &mut self.rig;
         // on a steep wall the board runs on its rail and the body stands up over it
         let steep = ease(0.10, 0.75, 1.0 - r.up.y);
-        let up = if r.state == State::Down { r.up } else { r.up.lerp(Vec3::Y, 0.62 * steep).normalize_or(r.up) };
+        let up = r.up.lerp(Vec3::Y, 0.62 * steep).normalize_or(r.up);
         let nose = (r.nose - up * r.nose.dot(up)).normalize_or(r.nose);
         let across = nose.cross(up);
         // over on the rail: the side that lies up the face
@@ -221,7 +250,6 @@ impl Surfer {
         g.air_time_s = if r.state == State::Air { r.held } else { 0.0 };
         g.state = match r.state {
             State::Air if r.held > 0.06 => SkateState::Airborne,
-            State::Down => SkateState::Bailed,
             _ => SkateState::Rolling,
         };
         let holds = r.state == State::Air && r.grabbed || r.tube > 0.8 && r.crouch > 0.7;
@@ -230,21 +258,74 @@ impl Surfer {
         g.since_landing_s = if r.state == State::Water { r.held } else { 9.0 };
         g.landing_speed = 3.0;
         let input = SkateInput { left_stick: bevy_math::Vec2::new(r.lean * up_face / 0.62, 0.0), ..Default::default() };
-        self.rider.follow(&self.rig, &input, dt);
-        // off the board it floats away on its own
-        if r.state == State::Down {
-            let (at, q, v, t) = self.loose.unwrap_or((self.rig.board.position, turn, r.vel + Vec3::Y * 3.0, 0.0));
-            let v = v + Vec3::NEG_Y * 9.8 * dt;
-            let q = Quat::from_rotation_x(2.1 * dt) * Quat::from_rotation_y(1.3 * dt) * q;
-            self.loose = Some((at + v * dt, q, v, t + dt));
-        } else {
-            self.loose = None;
+        if back {
+            // up on the next wave: nothing is left of the fall
+            self.rider = Rider::new(&self.rig, self.body.scale, false);
+            self.rider.surf = 1.0;
         }
+        self.rider.follow(&self.rig, &input, dt);
+    }
+
+    fn posed(&mut self) -> (PoseSpec, Vec3, Quat) {
+        match &self.swim {
+            Some(s) => self.body.pose_of(&s.joints, 0.18),
+            None => self.body.pose(&self.rider),
+        }
+    }
+
+    /// Off the board: tumbled by the wave, up through the water, breath, and a crawl to the board.
+    fn off(&mut self, r: &Ride, dt: f32) {
+        let sk = &self.swimmer.sk;
+        let s = self.swim.get_or_insert_with(|| {
+            let g = self.rider.pose();
+            let rot = (0..sk.len()).map(|j| sk.parents[j].map_or(g.rot[j], |p| g.rot[p].inverse() * g.rot[j])).collect();
+            let b = self.rider.board();
+            Swim { age: 0.0, stroke: Stroke::Under, since: 0.0, phase: 0.62, rot, root: g.pos[0] - r.at, head: r.nose.x.atan2(r.nose.z), climb: 0.0, ask: Moment::default(), joints: g, board: (b.0, b.1) }
+        });
+        s.age += dt;
+        let far = (r.loose - r.at).with_y(0.0).length();
+        let held = r.state == State::Down && r.vel.x > 1.2;
+        let stroke = match r.state {
+            State::Swim if r.held > REST && far > 0.4 => Stroke::Crawl,
+            State::Swim => Stroke::Tread,
+            _ => Stroke::Under,
+        };
+        if stroke != s.stroke {
+            (s.stroke, s.since) = (stroke, 0.0);
+        }
+        s.since += dt;
+        // rolled over by the wave the arms and legs only trail
+        s.phase += dt / swim::seconds(stroke) * if held { 0.35 } else { 1.0 };
+        let climb = if stroke == Stroke::Under && !held { 1.05 } else { 0.0 };
+        s.climb += (climb - s.climb) * (dt * 3.0).min(1.0);
+        let head = r.nose.x.atan2(r.nose.z);
+        s.head += foreplay_motion::skeleton::wrap_pi(head - s.head) * (dt * 4.0).min(1.0);
+        self.swimmer.at(stroke, s.phase, s.climb, &mut s.ask);
+        let way = Quat::from_rotation_y(s.head);
+        // head over heels while the wave has them, less and less
+        let roll = Quat::from_axis_angle(Vec3::new(0.35, 0.25, 0.9).normalize(), if held { 6.5 * dt } else { 0.0 });
+        let near = 1.0 - (-dt * (4.0 + 22.0 * s.since)).exp();
+        for (j, (now, ask)) in s.rot.iter_mut().zip(&s.ask.rot).enumerate() {
+            *now = if j > 0 {
+                now.slerp(*ask, near)
+            } else if held {
+                roll * *now
+            } else {
+                now.slerp(way * *ask, 1.0 - (-dt * 4.5).exp())
+            }
+            .normalize();
+        }
+        s.root = s.root.lerp(way * s.ask.root * self.body.scale, 1.0 - (-dt * 5.0).exp());
+        sk.fk(r.at + s.root, &s.rot, &mut s.joints);
+        // the board pops up and bobs, deck to the sky
+        let flat = Quat::from_rotation_y(0.7 + s.age * 0.35) * Quat::from_rotation_x(0.10 * (s.age * 2.3).sin()) * Quat::from_rotation_z(0.13 * (s.age * 1.7).sin());
+        s.board.0 = s.board.0.lerp(r.loose + Vec3::Y * 0.02, (dt * (2.0 + 6.0 * s.age)).min(1.0));
+        s.board.1 = s.board.1.slerp(flat, (dt * 2.2).min(1.0)).normalize();
     }
 
     /// Everything as it is now. The clothes are moved on by `dt`.
     pub fn draw(&mut self, dt: f32) -> (Vec<Corner>, &[u32]) {
-        let (spec, at, turn) = self.body.pose(&self.rider);
+        let (spec, at, turn) = self.posed();
         let skin = self.person.pose(&spec).expect("a pose of known bones");
         for c in &mut self.shorts {
             c.step(&skin, dt);
@@ -279,7 +360,7 @@ impl Surfer {
                 &mut part.tris.iter().flatten().copied(),
             );
         }
-        let (bat, bturn) = self.loose.map_or_else(|| { let b = self.rider.board(); (b.0, b.1) }, |l| (l.0, l.1));
+        let (bat, bturn) = self.swim.as_ref().map_or_else(|| { let b = self.rider.board(); (b.0, b.1) }, |s| s.board);
         add(
             &mut out,
             &mut self.board.0.iter().map(|c| Corner { at: (bat + bturn * Vec3::from(c.at)).to_array(), normal: (bturn * Vec3::from(c.normal)).to_array(), ..*c }),
@@ -290,7 +371,7 @@ impl Surfer {
 
     /// Where the head is and the way the face looks.
     pub fn eyes(&mut self) -> (Vec3, Vec3) {
-        let (_, at, turn) = self.body.pose(&self.rider);
+        let (_, at, turn) = self.posed();
         (at + turn * Vec3::new(0.0, 0.10, 0.12), turn * Vec3::Z)
     }
 }

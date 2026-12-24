@@ -72,6 +72,7 @@ fn turned(q: vec4<f32>, p: vec3<f32>) -> vec3<f32> { let t = 2.0 * cross(q.xyz, 
     let fr = gloss + (1.0 - gloss) * pow(1.0 - max(-dot(way, n), 0.0), 5.0) * step(0.001, gloss);
     c += min(sun * d * gloss * 2.2 * max(nl, 0.0), vec3(24.0));
     c += sky(reflect(way, n) * vec3(1.0, 1.0, 1.0)) * fr * (1.0 - rough) * 0.55 * max(l.z, 0.2);
+    if (f.sun.w > 0.5) { c *= vec3(0.36, 0.66, 0.72); }
     // under water a thing is dimmed by what lies between; the water itself does the rest
     return vec4(min(max(haze(c, way, far), vec3(0.0)), vec3(40.0)), 1.0);
 }

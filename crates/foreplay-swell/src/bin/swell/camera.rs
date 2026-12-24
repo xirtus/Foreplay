@@ -51,6 +51,16 @@ pub struct Camera {
     seat: Option<(Vec3, Vec3)>,
     in_tube: f32,
     wet: f32,
+    /// Riding, under water with the surfer, or beside them at the surface.
+    place: Place,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Place {
+    #[default]
+    Ride,
+    Under,
+    Top,
 }
 
 impl Camera {
@@ -64,7 +74,23 @@ impl Camera {
         self.in_tube += (goal - self.in_tube) * (1.0 - (-dt * 1.7).exp());
         let k = ease(0.0, 1.0, self.in_tube);
         let air = if r.state == State::Air { ease(0.1, 0.6, r.held) } else { 0.0 };
+        // a fall takes the view down too: a cut, behind water running off the glass
+        let place = match r.state {
+            State::Swim if self.place == Place::Under && r.held < 0.7 => Place::Under,
+            State::Down if self.view == View::Follow && (r.under > 0.5 || self.place == Place::Under) => Place::Under,
+            State::Swim => Place::Top,
+            State::Down => self.place,
+            _ => Place::Ride,
+        };
+        if place != self.place {
+            self.place = place;
+            self.seat = None;
+            self.wet = 1.0;
+        }
         let ((at, to), fov, soft) = match self.view {
+            // off the board: from below against the light, then over the swimmer to the wave that goes on
+            View::Follow if place == Place::Under => ((Vec3::new(-2.0, -0.9, -3.0), Vec3::new(0.3, 0.35, 0.0)), 66.0, 1.2),
+            View::Follow if place == Place::Top => ((Vec3::new(-1.8, 1.35, -3.6), Vec3::new(0.9, 0.1, 0.4)), 56.0, 1.6),
             View::Follow => {
                 let open = (Vec3::new(-5.6, 1.5 - 0.4 * air, 3.9), Vec3::new(4.5, 1.0 + 0.4 * air, -0.9));
                 let tube = (Vec3::new(4.4, 0.85, 2.5), Vec3::new(0.0, 0.85, 0.05));
@@ -90,12 +116,14 @@ impl Camera {
         let skin = g.wave.spot(at.x, rung, g.time);
         let over = (at - skin.at).dot(skin.normal);
         let keep = if self.view == View::Eyes { 0.12 } else { 0.35 };
-        if over < keep {
+        if place == Place::Under {
+            at -= skin.normal * (over + 0.6).max(0.0);
+        } else if over < keep {
             at += skin.normal * (keep - over);
         }
-        let splash = if r.state == State::Down || self.view == View::Eyes && r.tube > 0.2 { 1.0 } else { 0.35 * k };
+        let splash = if r.state == State::Down && place != Place::Under || self.view == View::Eyes && r.tube > 0.2 { 1.0 } else { 0.35 * k };
         self.wet += (splash - self.wet) * (1.0 - (-dt * if splash > self.wet { 5.0 } else { 0.5 }).exp());
         let roll = if self.view == View::Eyes { r.up * 0.35 } else { Vec3::ZERO };
-        Eye { at, to, up: (Vec3::Y + roll).normalize(), fov, wet: if self.wet < 0.02 { 0.0 } else { self.wet } }
+        Eye { at, to, up: (Vec3::Y + roll).normalize(), fov, wet: if self.wet < 0.02 { 0.0 } else { self.wet }, under: place == Place::Under }
     }
 }

@@ -11,7 +11,7 @@ use crate::score::Score;
 use crate::shots;
 use crate::sound::{Mix, Speaker};
 use foreplay_swell::look::Look;
-use foreplay_swell::ride::{Controls, Pilot, STEP, State};
+use foreplay_swell::ride::{Controls, Pilot, STEP};
 use foreplay_swell::surfer::Surfer;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -186,7 +186,7 @@ impl Run {
         let inner = ((size.0 as f32 * self.share) as u32, (size.1 as f32 * self.share) as u32);
         self.look.draw(&view, (inner.0.max(16), inner.1.max(16)), &self.game.moment(eye));
         let r = &self.game.ride;
-        let words = Words { score: &self.score, now: self.game.time, tube: if r.state == State::Down { 0.0 } else { r.tube }, speed: (r.vel - r.spot.flow).length(), help: self.help, watching: self.watching };
+        let words = Words { score: &self.score, now: self.game.time, tube: r.tube, strength: self.game.body.strength(), breath: self.game.body.breath(), tired: self.game.body.tired(), speed: (r.vel - r.spot.flow).length(), help: self.help, watching: self.watching };
         self.hud.draw(&self.device, &self.queue, &view, size, &words);
         self.window.pre_present_notify();
         self.queue.present(t);

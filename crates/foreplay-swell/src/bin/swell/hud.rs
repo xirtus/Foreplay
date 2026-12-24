@@ -18,11 +18,16 @@ pub struct Words<'a> {
     /// Seconds in the tube so far.
     pub tube: f32,
     pub speed: f32,
+    /// Strength and breath left, 0 to 1, and whether the legs are too tired to pump.
+    pub strength: f32,
+    pub breath: f32,
+    pub tired: bool,
     pub help: bool,
     pub watching: bool,
 }
 
 const LIME: Color32 = Color32::from_rgb(190, 255, 60);
+const AQUA: Color32 = Color32::from_rgb(70, 225, 255);
 const PINK: Color32 = Color32::from_rgb(255, 70, 150);
 
 impl Hud {
@@ -79,6 +84,17 @@ fn write(p: &egui::Painter, all: egui::Vec2, w: &Words<'_>) {
     say(pos2(all.x - edge, 20.0), Align2::RIGHT_TOP, &w.score.points.to_string(), 44.0, Color32::WHITE);
     say(pos2(all.x - edge, 70.0), Align2::RIGHT_TOP, &format!("Best {}", w.score.best), 17.0, Color32::from_white_alpha(215));
     say(pos2(edge, all.y - 24.0), Align2::LEFT_BOTTOM, &format!("{:.0} km/h", w.speed * 3.6), 24.0, Color32::WHITE);
+    // strength always, breath only when it is short
+    let bar = |y: f32, name: &str, left: f32, colour: Color32| {
+        let (at, long) = (pos2(edge, y), 176.0);
+        say(at - vec2(0.0, 4.0), Align2::LEFT_BOTTOM, name, 15.0, Color32::from_white_alpha(230));
+        p.rect_filled(egui::Rect::from_min_size(at, vec2(long, 7.0)), 3.5, Color32::from_black_alpha(110));
+        p.rect_filled(egui::Rect::from_min_size(at, vec2((long * left).max(7.0), 7.0)), 3.5, colour);
+    };
+    bar(all.y - 72.0, if w.tired { "Tired" } else { "Strength" }, w.strength, if w.tired { PINK } else { LIME });
+    if w.breath < 0.995 {
+        bar(all.y - 106.0, "Breath", w.breath, if w.breath < 0.3 { PINK } else { AQUA });
+    }
     if w.tube > 0.3 {
         say(pos2(all.x * 0.5, all.y - 34.0), Align2::CENTER_BOTTOM, &format!("In the tube {:.1} s", w.tube), 30.0, LIME);
     }
@@ -105,6 +121,7 @@ fn write(p: &egui::Painter, all: egui::Vec2, w: &Words<'_>) {
             ("Shift", "crouch low"),
             ("Space", "launch off the lip"),
             ("In the air", "Up / Down spins, E grabs the board"),
+            ("Under water", "Up swims to the surface"),
             ("C", "change the view"),
             ("P", "watch the pilot ride"),
             ("R, M, H", "restart, sound, this list"),

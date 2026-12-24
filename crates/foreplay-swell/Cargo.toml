@@ -10,8 +10,8 @@ license = "MPL-2.0"
 default = []
 # Draw it with wgpu.
 render = ["dep:wgpu", "dep:bytemuck"]
-# A finished person who rides it, and dolphins.
-surfer = ["render", "dep:foreplay-fauna", "dep:foreplay-people", "dep:foreplay-persona", "dep:foreplay-physics", "dep:foreplay-skate"]
+# A finished person who rides it with Oxide's strength and breath, and dolphins.
+surfer = ["render", "dep:oxide-mst", "dep:foreplay-motion", "dep:foreplay-fauna", "dep:foreplay-people", "dep:foreplay-persona", "dep:foreplay-physics", "dep:foreplay-skate"]
 # The window and the pictures: `cargo run --release -p foreplay-swell --features app --bin swell`
 app = ["surfer", "dep:winit", "dep:pollster", "dep:image", "dep:egui", "dep:egui-wgpu", "dep:cpal", "dep:gilrs"]
 
@@ -25,10 +25,12 @@ bevy_math = { workspace = true }
 wgpu = { workspace = true, optional = true }
 bytemuck = { workspace = true, optional = true }
 foreplay-fauna = { path = "../foreplay-fauna", optional = true }
+foreplay-motion = { path = "../foreplay-motion", optional = true }
 foreplay-people = { path = "../foreplay-people", optional = true }
 foreplay-persona = { path = "../foreplay-persona", optional = true }
 foreplay-physics = { path = "../foreplay-physics", optional = true }
 foreplay-skate = { path = "../foreplay-skate", optional = true }
+oxide-mst = { workspace = true, optional = true }
 winit = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
@@ -38,8 +40,9 @@ cpal = { workspace = true, optional = true }
 gilrs = { workspace = true, optional = true }
 
 [dev-dependencies]
-# only to grow the coast that ships with the crate
+# only to grow the coast and the rocks that ship with the crate
 foreplay-terrain = { path = "../foreplay-terrain" }
+foreplay-quarry = { path = "../foreplay-quarry" }
 
 [lints]
 workspace = true
