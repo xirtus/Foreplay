@@ -65,7 +65,21 @@ some cells on.
 | A puff in shear with diffusion, exact | spread 2.550e-5 m² | 2.534e-5 |
 | Amount of dye while a drop tears | the same | the same to a hundredth |
 | Falling drop, 1.7 mm, 15.7 kg/m³ heavier: depth where its ring breaks (Kobe University repository, 90009442) | 20 mm on average | lobes at 16 to 20 mm; one run |
-| Oil drops of 1, 3, 5 mm rising | about 3, 8, 11 cm/s | within the measured ranges |
+| Oil drops of 1, 3, 5 mm rising | about 3, 8, 11 cm/s | about the same |
+
+## How long it takes
+
+Milliseconds a frame for water and picture together, `sea` with `Care::PLAY` at 1920x1080 and room
+for 200,000 parcels, on GitHub's macos-15 runner (a slow virtual Apple card; runs differ by a third).
+Nothing has been measured on a faster card yet.
+
+| Cells along the box | ms |
+| --- | --- |
+| 48 | 19 |
+| 64 | 19 to 27 |
+| 96 | 50 |
+
+A cloud that is not stepped or drawn costs only its memory, about 60 MB at 64 cells.
 
 ## Not exact, and not there
 
