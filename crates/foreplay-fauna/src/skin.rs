@@ -40,6 +40,8 @@ pub enum Cover {
     Paw = 6,
     /// Large scales, about 8 mm: a garibaldi.
     Scales = 7,
+    /// The skin between the locks of a coat ([`crate::fur`]): hairs combed flat, side by side.
+    Fur = 8,
 }
 
 /// Where on the animal, at rest.
@@ -227,6 +229,18 @@ pub fn touch(cover: Cover, s: &Spot) -> Touch {
                 o.scar = 0.45 * scratches(s.p / 0.16, n, lie, 0.10, 0.006, s.px / 0.16);
             }
         }
+        Cover::Fur => {
+            o.gloss = 0.040;
+            o.rough = vec2(0.30, 0.70);
+            for (size, waves, deep) in [(0.016, 5.0, 0.30), (0.0045, 4.0, 0.22)] {
+                let k = seen(size / waves * 1.4);
+                if k > 0.0 {
+                    let t = lines(s.p / size, b, waves);
+                    o.n = (o.n - b * (deep * k * t)).normalize();
+                    o.shade *= 1.0 + 0.5 * deep * k * t;
+                }
+            }
+        }
         Cover::Denticles => {
             o.gloss = 0.030;
             o.rough = vec2(0.36, 0.56);
@@ -338,7 +352,7 @@ impl Touch {
 mod tests {
     use super::*;
 
-    const ALL: [Cover; 8] = [
+    const ALL: [Cover; 9] = [
         Cover::Wet,
         Cover::FineScales,
         Cover::Denticles,
@@ -346,6 +360,7 @@ mod tests {
         Cover::Scutes,
         Cover::Leather,
         Cover::Paw,
+        Cover::Fur,
         Cover::Scales,
     ];
 
