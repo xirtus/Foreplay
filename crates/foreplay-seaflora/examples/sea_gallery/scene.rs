@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! What stands where.
-use bevy_math::{Vec3, vec3};
+use bevy_math::{Quat, Vec3, vec3};
 use foreplay_quarry::{Lithology, StoneSpec, quarry};
+use foreplay_seaflora::kelp::KelpSpec;
 use foreplay_seaflora::{
     SeaLod, SeaMesh, SeaPlant, bed, grow,
     rng::{Rng, plane},
@@ -256,6 +257,9 @@ impl Scene {
                 s.field(SeaPlant::TurtleGrass, 9.0, 0.18, 0.45, 21);
                 s
             }
+            "kelp" | "kelp-foot" | "kelp-blade" | "kelp-canopy" | "kelp-far" | "kelp-tip" => {
+                Self::kelp(name)
+            }
             "levels" => {
                 let mut s = Self::reef_water(vec3(0.0, 0.5, 1.9), vec3(0.0, 0.16, 0.0));
                 s.bed(20.0);
@@ -278,6 +282,102 @@ impl Scene {
             }
             _ => return None,
         })
+    }
+
+    /// A cold green cove, 12 m deep.
+    fn kelp(name: &str) -> Self {
+        let (eye, target, lens, reach) = match name {
+            "kelp" => (vec3(0.0, 3.2, 7.5), vec3(0.2, 6.3, 0.0), 1.05, 8.0),
+            "kelp-foot" => (vec3(0.5, 0.75, 2.1), vec3(0.0, 0.62, 0.0), 0.8, 2.2),
+            "kelp-blade" => (vec3(0.35, 8.4, 1.45), vec3(0.0, 8.75, 0.0), 0.75, 2.0),
+            "kelp-canopy" => (vec3(1.0, 9.2, 3.6), vec3(1.4, 11.9, 0.0), 1.0, 5.0),
+            "kelp-tip" => (Vec3::Y, Vec3::ZERO, 0.62, 1.2),
+            _ => (vec3(0.0, 5.0, 22.0), vec3(0.0, 6.0, 0.0), 0.95, 14.0),
+        };
+        let mut s = Self::reef_water(eye, target);
+        s.depth = 12.0;
+        s.sun = vec3(-0.30, 0.90, -0.32).normalize();
+        s.lens = lens;
+        s.reach = reach;
+        s.fog = [0.11, 0.034, 0.050, 0.046];
+        s.tint = [0.040, 0.30, 0.22, 1.15];
+        s.stream = [0.16, 0.0, 0.03, 0.20];
+        s.target.y = 0.0;
+        s.bed(40.0);
+        s.target = target;
+        let mut rng = Rng::new(12);
+        let mut stands = Vec::new();
+        for (k, [x, z]) in [
+            [0.0, 0.0],
+            [-2.9, -2.4],
+            [3.3, -3.6],
+            [-6.0, -5.5],
+            [0.9, -7.2],
+            [6.9, -7.6],
+            [-3.4, -10.5],
+            [4.0, -12.5],
+            [-9.5, -11.0],
+            [10.5, -13.0],
+            [0.0, -16.0],
+            [-6.5, -17.0],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let size = vec3(
+                rng.range(0.9, 1.5),
+                rng.range(0.35, 0.6),
+                rng.range(0.8, 1.3),
+            );
+            let open = s.stone([x, z], size, 40 + k as u64 % 4, 90);
+            // on the highest point of its rock
+            let top = open
+                .iter()
+                .map(|[p, _]| *p)
+                .max_by(|a, b| {
+                    (a.y - 0.3 * (a.x - x).hypot(a.z - z))
+                        .total_cmp(&(b.y - 0.3 * (b.x - x).hypot(b.z - z)))
+                })
+                .unwrap_or(vec3(x, sand(x, z), z));
+            stands.push((top, rng.range(-0.5, 0.5)));
+        }
+        if name == "kelp-tip" {
+            // the end of the first young frond of the first plant
+            let (top, yaw) = stands[0];
+            let spec = KelpSpec {
+                depth_m: s.depth - top.y,
+                ..Default::default()
+            };
+            let line = foreplay_seaflora::kelp::rope_points(&spec, 1, 2);
+            let end = top + Quat::from_rotation_y(yaw) * line[line.len() - 1];
+            s.target = end + vec3(0.0, 0.0, 0.0);
+            s.eye = end + vec3(0.25, -0.30, 0.95);
+        }
+        for (k, (top, yaw)) in stands.into_iter().enumerate() {
+            let spec = KelpSpec {
+                depth_m: s.depth - top.y,
+                ..Default::default()
+            };
+            let lod = by_distance((s.eye.x - top.x).hypot(s.eye.z - top.z) * 0.8);
+            s.batches.push(Batch {
+                mesh: foreplay_seaflora::kelp::grow(&spec, k as u64 + 1, lod),
+                stands: vec![[
+                    top.x,
+                    top.y,
+                    top.z,
+                    yaw,
+                    1.0,
+                    0.3 * k as f32,
+                    1.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0,
+                ]],
+            });
+        }
+        s
     }
 
     /// One kind, close.

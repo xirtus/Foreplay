@@ -87,11 +87,12 @@ fn sea_skin(look: vec4<f32>, color: vec4<f32>, normal: vec3<f32>, at: vec3<f32>)
     switch kind {
         case 0: {
             let ridge = sea_relief(0, p, age) / 0.0012;
-            c *= 1.0 + (0.5 - ridge) * 0.35 * seen;
+            c *= 1.0 + (0.35 - ridge) * 0.22 * seen;
             thin *= 1.0 - 0.25 * ridge * seen;
             // white lace of moss animals and rust on old blades
-            let lace = smoothstep(0.86 - age * 0.45, 0.93 - age * 0.45, sea_noise(p * 38.0) * 0.7 + sea_noise(p * 110.0) * 0.3);
-            c = mix(c, vec3<f32>(0.36, 0.33, 0.25) * (0.75 + 0.5 * speck), lace * step(0.3, age) * 0.75);
+            let q = p + 0.012 * vec2<f32>(sea_noise(p * 60.0), sea_noise(p.yx * 60.0 + 7.0)) + vec2<f32>(p.y, -p.x) * 0.5;
+            let lace = smoothstep(0.88 - age * 0.32, 0.95 - age * 0.32, sea_noise(q * 31.0) * 0.55 + sea_noise(q.yx * 97.0 + 3.0) * 0.3 + sea_noise(q * 390.0) * 0.15);
+            c = mix(c, vec3<f32>(0.30, 0.265, 0.175) * (0.75 + 0.5 * speck), lace * step(0.3, age) * 0.75);
             thin *= 1.0 - 0.7 * lace * step(0.3, age);
             gloss = 0.7;
         }

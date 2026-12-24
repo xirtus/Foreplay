@@ -16,6 +16,7 @@
 pub mod bed;
 pub mod frill;
 pub mod grass;
+pub mod kelp;
 pub mod mesh;
 pub mod reef;
 pub mod rng;
@@ -69,10 +70,12 @@ pub enum SeaPlant {
     SeaLettuce,
     /// *Padina*: curled fans with chalky bands.
     PeacocksTail,
+    /// *Macrocystis* in 12 m of water. For any other depth, see [`kelp::KelpSpec`].
+    GiantKelp,
 }
 
 impl SeaPlant {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::TurtleGrass,
         Self::ManateeGrass,
         Self::Sargassum,
@@ -80,6 +83,7 @@ impl SeaPlant {
         Self::Turf,
         Self::SeaLettuce,
         Self::PeacocksTail,
+        Self::GiantKelp,
     ];
 
     #[must_use]
@@ -92,6 +96,7 @@ impl SeaPlant {
             Self::Turf => "turf",
             Self::SeaLettuce => "sea-lettuce",
             Self::PeacocksTail => "peacocks-tail",
+            Self::GiantKelp => "giant-kelp",
         }
     }
 }
@@ -107,5 +112,6 @@ pub fn grow(plant: SeaPlant, seed: u64, lod: SeaLod) -> SeaMesh {
         SeaPlant::Turf => reef::turf(seed, lod),
         SeaPlant::SeaLettuce => reef::sea_lettuce(seed, lod),
         SeaPlant::PeacocksTail => reef::peacocks_tail(seed, lod),
+        SeaPlant::GiantKelp => kelp::grow(&kelp::KelpSpec::default(), seed, lod),
     }
 }
