@@ -29,6 +29,8 @@ pub enum Skin {
     Leaf = 8,
     /// Threads and fuzz.
     Thread = 9,
+    /// Thick red sheets, rough with nubs.
+    Nubbed = 10,
 }
 
 #[repr(C)]

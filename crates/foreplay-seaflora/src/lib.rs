@@ -14,6 +14,7 @@
 //! [`SWAY_WGSL`] in the vertex shader (the water moves them) and [`SKIN_WGSL`] in the fragment
 //! shader (wrinkles, veins and crust close up). See `docs/design/sea-flora.md`.
 pub mod bed;
+pub mod cove;
 pub mod frill;
 pub mod grass;
 pub mod kelp;
@@ -72,10 +73,20 @@ pub enum SeaPlant {
     PeacocksTail,
     /// *Macrocystis* in 12 m of water. For any other depth, see [`kelp::KelpSpec`].
     GiantKelp,
+    /// *Laminaria setchellii*: a knee-high stalk with a blade split into straps.
+    Oarweed,
+    /// *Pterygophora*: a woody trunk with two rows of straps, waist high.
+    WalkingKelp,
+    /// *Chondracanthus*: broad rough sheets, wine red.
+    RedSheet,
+    /// *Plocamium*: crimson bushes, branched like combs.
+    SeaComb,
+    /// *Calliarthron*: stony pink twigs of beads.
+    CoralWeed,
 }
 
 impl SeaPlant {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 13] = [
         Self::TurtleGrass,
         Self::ManateeGrass,
         Self::Sargassum,
@@ -84,6 +95,11 @@ impl SeaPlant {
         Self::SeaLettuce,
         Self::PeacocksTail,
         Self::GiantKelp,
+        Self::Oarweed,
+        Self::WalkingKelp,
+        Self::RedSheet,
+        Self::SeaComb,
+        Self::CoralWeed,
     ];
 
     #[must_use]
@@ -97,6 +113,11 @@ impl SeaPlant {
             Self::SeaLettuce => "sea-lettuce",
             Self::PeacocksTail => "peacocks-tail",
             Self::GiantKelp => "giant-kelp",
+            Self::Oarweed => "oarweed",
+            Self::WalkingKelp => "walking-kelp",
+            Self::RedSheet => "red-sheet",
+            Self::SeaComb => "sea-comb",
+            Self::CoralWeed => "coral-weed",
         }
     }
 }
@@ -113,5 +134,10 @@ pub fn grow(plant: SeaPlant, seed: u64, lod: SeaLod) -> SeaMesh {
         SeaPlant::SeaLettuce => reef::sea_lettuce(seed, lod),
         SeaPlant::PeacocksTail => reef::peacocks_tail(seed, lod),
         SeaPlant::GiantKelp => kelp::grow(&kelp::KelpSpec::default(), seed, lod),
+        SeaPlant::Oarweed => cove::oarweed(seed, lod),
+        SeaPlant::WalkingKelp => cove::walking_kelp(seed, lod),
+        SeaPlant::RedSheet => cove::red_sheet(seed, lod),
+        SeaPlant::SeaComb => cove::sea_comb(seed, lod),
+        SeaPlant::CoralWeed => cove::coral_weed(seed, lod),
     }
 }

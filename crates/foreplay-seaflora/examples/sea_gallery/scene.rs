@@ -257,9 +257,8 @@ impl Scene {
                 s.field(SeaPlant::TurtleGrass, 9.0, 0.18, 0.45, 21);
                 s
             }
-            "kelp" | "kelp-foot" | "kelp-blade" | "kelp-canopy" | "kelp-far" | "kelp-tip" => {
-                Self::kelp(name)
-            }
+            "kelp" | "kelp-foot" | "kelp-blade" | "kelp-canopy" | "kelp-far" | "kelp-tip"
+            | "cove" | "cove-red" => Self::kelp(name),
             "levels" => {
                 let mut s = Self::reef_water(vec3(0.0, 0.5, 1.9), vec3(0.0, 0.16, 0.0));
                 s.bed(20.0);
@@ -291,6 +290,8 @@ impl Scene {
             "kelp-foot" => (vec3(0.5, 0.75, 2.1), vec3(0.0, 0.62, 0.0), 0.8, 2.2),
             "kelp-blade" => (vec3(0.35, 8.4, 1.45), vec3(0.0, 8.75, 0.0), 0.75, 2.0),
             "kelp-canopy" => (vec3(1.0, 9.2, 3.6), vec3(1.4, 11.9, 0.0), 1.0, 5.0),
+            "cove" => (vec3(-1.1, 1.75, 3.9), vec3(0.5, 0.85, 0.0), 0.95, 4.0),
+            "cove-red" => (vec3(1.15, 1.05, 2.25), vec3(1.0, 0.50, 0.9), 0.75, 1.6),
             "kelp-tip" => (Vec3::Y, Vec3::ZERO, 0.62, 1.2),
             _ => (vec3(0.0, 5.0, 22.0), vec3(0.0, 6.0, 0.0), 0.95, 14.0),
         };
@@ -341,6 +342,9 @@ impl Scene {
                 .unwrap_or(vec3(x, sand(x, z), z));
             stands.push((top, rng.range(-0.5, 0.5)));
         }
+        if name.starts_with("cove") {
+            s.understorey();
+        }
         if name == "kelp-tip" {
             // the end of the first young frond of the first plant
             let (top, yaw) = stands[0];
@@ -380,6 +384,60 @@ impl Scene {
         s
     }
 
+    /// Rocks between the kelp, and what lives on them in its shade.
+    fn understorey(&mut self) {
+        let mut open = Vec::new();
+        for (k, (at, size)) in [
+            ([1.1, 0.7], vec3(1.7, 0.62, 1.2)),
+            ([2.9, -0.6], vec3(1.6, 0.95, 1.5)),
+            ([-1.5, 0.3], vec3(1.3, 0.55, 1.1)),
+            ([1.2, -1.6], vec3(1.9, 0.8, 1.4)),
+            ([-0.7, 1.7], vec3(0.8, 0.35, 0.7)),
+            ([-3.6, -0.4], vec3(1.7, 0.9, 1.3)),
+            ([4.6, -2.8], vec3(2.0, 1.1, 1.8)),
+            ([-1.4, -4.6], vec3(2.2, 1.0, 1.7)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            open.extend(self.stone(at, size, 60 + k as u64, 120));
+        }
+        let mut rng = Rng::new(77);
+        // each kind keeps to its own patches, and to the slopes that suit it
+        let mut some = |n: usize, patch: u32, level: f32, scale: [f32; 2], stiff: f32| {
+            let mut out: Vec<Stand> = Vec::new();
+            for _ in 0..n * 60 {
+                let [p, n_] = open[(rng.f() * open.len() as f32) as usize];
+                if out.len() == n || n_.y < level || plane(p.x * 1.7, p.z * 1.7, patch) < 0.42 {
+                    continue;
+                }
+                out.push((
+                    (p.to_array(), (n_ + Vec3::Y * stiff).to_array()),
+                    rng.range(0.0, TAU),
+                    rng.range(scale[0], scale[1]),
+                    (rng.f() * 9e6) as u32 % 24,
+                ));
+            }
+            out
+        };
+        let stands = [
+            (SeaPlant::Turf, some(5200, 1, 0.2, [0.8, 1.4], 0.1)),
+            (SeaPlant::CoralWeed, some(380, 2, 0.1, [0.7, 1.25], 0.3)),
+            (SeaPlant::SeaComb, some(300, 3, 0.1, [0.7, 1.3], 0.4)),
+            (SeaPlant::RedSheet, some(120, 4, 0.2, [0.6, 1.15], 0.5)),
+            (SeaPlant::Oarweed, some(64, 5, 0.6, [0.7, 1.1], 2.5)),
+            (SeaPlant::WalkingKelp, some(16, 6, 0.7, [0.7, 1.0], 3.0)),
+        ];
+        for (plant, stands) in stands {
+            self.plant(plant, stands, |far| match (plant, far) {
+                (SeaPlant::Turf, f) if f < 4.5 => SeaLod::Near,
+                (_, f) if f < 2.6 => SeaLod::Hero,
+                (_, f) if f < 6.0 => SeaLod::Near,
+                _ => SeaLod::Middle,
+            });
+        }
+    }
+
     /// One kind, close.
     fn portrait(plant: SeaPlant) -> Self {
         let (tall, away) = match plant {
@@ -387,6 +445,10 @@ impl Scene {
             SeaPlant::Sargassum => (0.0, 0.62),
             SeaPlant::Turf => (0.01, 0.20),
             SeaPlant::PeacocksTail => (0.035, 0.24),
+            SeaPlant::Oarweed => (0.42, 1.7),
+            SeaPlant::WalkingKelp => (0.62, 2.3),
+            SeaPlant::RedSheet => (0.10, 0.62),
+            SeaPlant::SeaComb | SeaPlant::CoralWeed => (0.05, 0.27),
             _ => (0.07, 0.42),
         };
         let mut s = Self::reef_water(
