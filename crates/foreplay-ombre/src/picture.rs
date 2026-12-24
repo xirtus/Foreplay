@@ -7,7 +7,7 @@
 use crate::beads::Beads;
 use crate::cloud::{Cloud, STUFFS};
 use crate::stuff::{BANDS, to_rgb};
-use bevy_math::{Mat4, Vec3, Vec4};
+use bevy_math::{Mat4, Vec2, Vec3, Vec4};
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Most slabs of depth.
@@ -107,6 +107,8 @@ pub struct Drawn {
     pub shadow: wgpu::BindGroup,
     shadow_b: wgpu::Buffer,
     sheets: Option<Sheets>,
+    /// The part of the picture that the cloud can be in: left, top, width, height, as shares.
+    part: [f32; 4],
 }
 
 /// Lets your own shaders ask how the cloud colours the sunlight at a place. Put it into your module
@@ -191,6 +193,32 @@ fn paint<'a>(enc: &'a mut wgpu::CommandEncoder, to: &[Target<'_>]) -> wgpu::Rend
         })
         .collect();
     enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("ombre"), color_attachments: &all, depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None })
+}
+
+/// Where a box is in the picture; all of the picture if it reaches behind the eye.
+fn part(vp: &Mat4, corners: &[Vec3; 8]) -> [f32; 4] {
+    let (mut low, mut high) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for c in corners {
+        let p = *vp * c.extend(1.0);
+        if p.w <= 1e-4 {
+            return [0.0, 0.0, 1.0, 1.0];
+        }
+        let q = Vec2::new(0.5 + 0.5 * p.x / p.w, 0.5 - 0.5 * p.y / p.w);
+        (low, high) = (low.min(q), high.max(q));
+    }
+    let (low, high) = (low.clamp(Vec2::ZERO, Vec2::ONE), high.clamp(Vec2::ZERO, Vec2::ONE));
+    [low.x, low.y, high.x - low.x, high.y - low.y]
+}
+
+/// That part in whole pixels, with some room around it; `None` if nothing is left.
+fn pixels(part: [f32; 4], size: (u32, u32)) -> Option<[u32; 4]> {
+    let along = |from: f32, long: f32, n: u32| {
+        let a = (from * n as f32 - 4.0).max(0.0) as u32;
+        let b = (((from + long) * n as f32 + 4.0) as u32).min(n);
+        (a, b.saturating_sub(a))
+    };
+    let ((x, w), (y, h)) = (along(part[0], part[2], size.0), along(part[1], part[3], size.1));
+    (part[2] > 0.0 && part[3] > 0.0 && w > 0 && h > 0).then_some([x, y, w, h])
 }
 
 /// No light yet, and nothing hidden.
@@ -340,7 +368,7 @@ impl Picture {
         let shadow_b = buffer("ombre shadow", 80, uniform);
         let shadow = group(dev, &self.shadow_layout, &[shadow_b.as_entire_binding(), bands.as_entire_binding(), wgpu::BindingResource::TextureView(&lit), wgpu::BindingResource::Sampler(&self.lin)]);
         let sun_group = self.smears(dev, cloud, 0, &sun, &bands, &self.no_light, &self.no_depth);
-        Drawn { care, eye, sun, bands, shade, lit, pile, sun_group, shadow, shadow_b, sheets: None }
+        Drawn { care, eye, sun, bands, shade, lit, pile, sun_group, shadow, shadow_b, sheets: None, part: [0.0, 0.0, 1.0, 1.0] }
     }
 
     fn smears(&self, dev: &wgpu::Device, cloud: &Cloud, turn: usize, v: &View, bands: &wgpu::Buffer, light: &wgpu::TextureView, depth: &wgpu::TextureView) -> wgpu::BindGroup {
@@ -392,6 +420,7 @@ impl Picture {
             far = way.extend(-way.dot(shot.eye));
         }
         let small = (size.0.div_ceil(d.care.shrink), size.1.div_ceil(d.care.shrink));
+        d.part = part(&vp, &corners);
         let depths = corners.map(|c| far.dot(c.extend(1.0)));
         let (z0, z1) = (depths.iter().copied().fold(f32::MAX, f32::min).max(0.0), depths.iter().copied().fold(0.0, f32::max));
         let shows: [f32; STUFFS] = std::array::from_fn(|i| cloud.stuffs()[i].map_or(1.0, |s| s.shows()));
@@ -452,6 +481,10 @@ impl Picture {
     /// drops show the scene behind them if `hdr` may be copied from.
     pub fn draw(&self, dev: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, cloud: &Cloud, d: &mut Drawn, beads: Option<&Beads>, depth: Option<&wgpu::TextureView>, hdr: &wgpu::TextureView) {
         let Some(s) = &mut d.sheets else { return };
+        // drops of oil may be anywhere
+        let part = if beads.is_some() { [0.0, 0.0, 1.0, 1.0] } else { d.part };
+        let whole = (hdr.texture().width(), hdr.texture().height());
+        let (Some(small), Some(large)) = (pixels(part, s.size), pixels(part, whole)) else { return };
         let eye = self.smears(dev, cloud, cloud.turnabout, &d.eye, &d.bands, &d.lit, depth.unwrap_or(&self.no_depth));
         drop(paint(enc, &[(&s.before[0], None, true)]));
         clear_open(enc, &s.glow[0]);
@@ -485,6 +518,7 @@ impl Picture {
                 pass.draw_indirect(&d.eye.calls, u64::from(k) * 16);
             }
             let mut pass = paint(enc, &[(&s.before[1 - now], None, true), (&s.glow[1 - now], None, true)]);
+            pass.set_scissor_rect(small[0], small[1], small[2], small[3]);
             pass.set_pipeline(&self.under);
             pass.set_bind_group(0, &s.lay[now], &[]);
             pass.draw(0..3, 0..1);
@@ -498,6 +532,7 @@ impl Picture {
             }
         }
         let mut pass = paint(enc, &[(hdr, None, false)]);
+        pass.set_scissor_rect(large[0], large[1], large[2], large[3]);
         pass.set_bind_group(0, &s.lay[now], &[]);
         pass.set_pipeline(&self.left);
         pass.draw(0..3, 0..1);

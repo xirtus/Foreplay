@@ -30,6 +30,7 @@ struct Two { @location(0) before: vec4f, @location(1) glow: vec4f }
 // what is left of the scene behind: light that went straight through
 @fragment fn left_fs(i: Full) -> @location(0) vec4f {
     let c = textureSampleLevel(before_t, lin, i.uv, 0.0); let open_ = textureSampleLevel(glow_t, lin, i.uv, 0.0).w;
+    if (all(c == vec4f(0.0))) { return vec4f(vec3f(open_), 1.0); }
     var rgb = vec3f(0.0);
     for (var b = 0; b < 8; b++) { rgb += bands.to_rgb[b].rgb * exp(-dot(bands.swallow[b] + bands.scatter[b], c)); }
     return vec4f(max(rgb, vec3f(0.0)) * open_, 1.0);
