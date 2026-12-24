@@ -289,7 +289,7 @@ fn ends(b: &mut Bench, skin: &Mesh) {
 }
 
 /// Cast, with a ring of long slots inside a ring of short ones, and a nut with three ears.
-fn wheel() -> (Mesh, Mesh) {
+pub(crate) fn wheel() -> (Mesh, Mesh) {
     let (k, h) = (TYRE.bead, 0.095);
     let v = |p: &[[f32; 2]]| p.iter().map(|p| Vec2::from(*p)).collect::<Vec<_>>();
     let mut rim = Mesh::lathe(&v(&[[h - 0.014, k - 0.018], [h - 0.003, k - 0.010], [h, k], [h + 0.002, k + 0.012], [h - 0.006, k + 0.014], [h - 0.015, k + 0.002], [h - 0.05, k - 0.004], [0.0, k - 0.022], [-h + 0.03, k - 0.006], [-h, k + 0.010], [-h + 0.002, k - 0.004], [-h + 0.04, k - 0.028], [h - 0.060, k - 0.030], [h - 0.036, k - 0.026], [h - 0.014, k - 0.018]]), 140);
@@ -347,6 +347,17 @@ fn works(b: &mut Bench) {
         l.build(b);
     }
     b.lump("steering rack", rod(c(1.100, -0.34, 0.330), c(1.100, 0.34, 0.330), 0.019).with(&rod(c(1.100, 0.34, 0.330), c(1.035, 0.630, 0.315), 0.007)).with(&rod(c(1.100, -0.34, 0.330), c(1.035, -0.630, 0.315), 0.007)), Finish::Alloy, 7.0, "steering rack");
+    mill(b);
+    silencer(b, c(4.285, 0.0, 0.385), 0.440, [0.055, 0.055], &[(-0.360, 0.024), (0.360, 0.024)], c(4.400, 0.0, 0.345));
+    let mut fins = Mesh::default();
+    for i in 0..25 {
+        fins.add(&boxed(c(4.285, -0.336 + 0.028 * i as f32, 0.385), [0.0016, 0.068, 0.068], 0.001));
+    }
+    b.lump("silencer fins", fins, Finish::Alloy, 3.0, "exhaust");
+}
+
+/// All that drives and stops it: engine, gearbox, shafts, radiator, tanks, spare wheel, exhaust pipe.
+pub(crate) fn mill(b: &mut Bench) {
     // half of a twelve, lying across behind the rear wheels
     b.stage = 4;
     Mill { place: c(3.930, 0.045, 0.440), turn: Quat::IDENTITY, row: 6, pitch: 0.094, lean: &[FRAC_PI_6], tall: 0.185, trumpets: true, covers: Finish::Black, mass: 160.0 }.build(b);
@@ -362,20 +373,14 @@ fn works(b: &mut Bench) {
     b.inner("coolant hoses", Mesh::tube(&path(&[c(3.49, 0.34, 0.750), c(3.66, 0.40, 0.740), c(3.80, 0.37, 0.600)], 0.012), 0.018, 14).with(&Mesh::tube(&path(&[c(3.42, 0.34, 0.560), c(3.56, 0.41, 0.500), c(3.80, 0.40, 0.440)], 0.012), 0.018, 14)), Finish::Rubber, 2.0, "engine");
     b.lump("oil tank", turned(c(4.050, 0.590, 0.440), Vec3::Y, &[[0.0, 0.0], [0.0, 0.070], [0.200, 0.070], [0.215, 0.050], [0.218, 0.025], [0.236, 0.025], [0.238, 0.0]], 44), Finish::Alloy, 14.0, "oil tank");
     b.lump("fuel tank", boxed(c(0.560, 0.0, 0.450), [0.340, 0.085, 0.170], 0.04), Finish::Black, 60.0, "fuel tank");
-    b.lump("spare wheel", { let w = w.0.clone(); TYRE.mesh().with(&w).turned(Quat::from_rotation_z(PI / 2.0)).map(|p| p * Vec3::new(0.94, 0.80, 0.94)).moved(c(1.060, 0.0, 0.590)) }, Finish::Tyre, 12.0, "spare wheel");
+    b.lump("spare wheel", { let w = wheel().0; TYRE.mesh().with(&w).turned(Quat::from_rotation_z(PI / 2.0)).map(|p| p * Vec3::new(0.94, 0.80, 0.94)).moved(c(1.060, 0.0, 0.590)) }, Finish::Tyre, 12.0, "spare wheel");
     b.lump("battery", boxed(c(4.060, -0.580, 0.500), [0.080, 0.085, 0.110], 0.008), Finish::Black, 15.0, "battery");
     b.lump("brake cylinder", rod(c(1.260, 0.360, 0.590), c(1.370, 0.360, 0.590), 0.022).with(&turned(c(1.300, 0.360, 0.610), Vec3::Y, &[[0.0, 0.0], [0.0, 0.024], [0.05, 0.026], [0.056, 0.0]], 28)), Finish::Black, 2.5, "brake cylinder");
     b.lump("exhaust pipe", Mesh::tube(&path(&[c(3.80, -0.23, 0.300), c(3.90, -0.26, 0.235), c(4.12, -0.26, 0.250), c(4.230, -0.24, 0.340)], 0.015), 0.027, 16), Finish::Steel, 3.5, "exhaust");
-    silencer(b, c(4.285, 0.0, 0.385), 0.440, [0.055, 0.055], &[(-0.360, 0.024), (0.360, 0.024)], c(4.400, 0.0, 0.345));
-    let mut fins = Mesh::default();
-    for i in 0..25 {
-        fins.add(&boxed(c(4.285, -0.336 + 0.028 * i as f32, 0.385), [0.0016, 0.068, 0.068], 0.001));
-    }
-    b.lump("silencer fins", fins, Finish::Alloy, 3.0, "exhaust");
 }
 
 /// A six-sided loop round `o`, flat side up, in the plane of `a` and `u`.
-fn comb(o: Vec3, a: Vec3, u: Vec3, q: f32) -> Vec<Vec3> {
+pub(crate) fn comb(o: Vec3, a: Vec3, u: Vec3, q: f32) -> Vec<Vec3> {
     (0..6).map(|i| { let (s, c) = (TAU * (i as f32 + 0.5) / 6.0).sin_cos(); o + a * q * c + u * q * s }).collect()
 }
 

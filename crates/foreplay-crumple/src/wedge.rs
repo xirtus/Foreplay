@@ -38,7 +38,7 @@ pub(crate) struct Drape {
     pub lines: &'static [&'static Line],
     /// Radius of the fold at each line; the first is the middle and has none.
     pub round: &'static [f32],
-    /// How far each strip between two lines stands out in its middle, metres.
+    /// How far each strip between two lines stands out in its middle, metres. A first value below nought makes the middle of the car level, without a ridge.
     pub crown: &'static [f32],
     /// Rows of cells across each strip.
     pub cells: &'static [usize],
@@ -86,7 +86,8 @@ impl Drape {
         let strip = |j: usize, t: f32| {
             let (a, b) = (p[j], p[j + 1]);
             let d = (b - a).normalize_or_zero();
-            a.lerp(b, t) + Vec2::new(-d.y, d.x) * (self.crown[j] * 4.0 * t * (1.0 - t))
+            let out = if self.crown[j] < 0.0 { 0.25 * (a.y - b.y) } else { self.crown[j] };
+            a.lerp(b, t) + Vec2::new(-d.y, d.x) * (out * 4.0 * t * (1.0 - t))
         };
         let mut out = vec![];
         for j in 0..n - 1 {
