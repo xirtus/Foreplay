@@ -2947,6 +2947,48 @@
     "notes": "A model of your own that is not a BuildingModel: fill a foreplay_rumple::Mesh, make one Rumple for the whole object and bend every part with it, so parts that touch stay together."
   },
   {
+    "id": "seaflora",
+    "name": "Flora under water",
+    "category": "vegetation",
+    "summary": "Sea plants grown from a seed: turtle and manatee grass, floating sargassum, halimeda, turf, sea lettuce and peacock's tail. Ruffles are solved from growth, not drawn. Four detail levels of one shape, patchy meadows, one WGSL function that bends, trails and flutters them with any water speed (surge, current, swimmers), and one that gives wrinkles, veins and crust close up without textures.",
+    "status": "experimental",
+    "crate": "foreplay-seaflora",
+    "paths": [
+      "crates/foreplay-seaflora/src/lib.rs",
+      "crates/foreplay-seaflora/src/mesh.rs",
+      "crates/foreplay-seaflora/src/frill.rs",
+      "crates/foreplay-seaflora/src/sway.rs",
+      "crates/foreplay-seaflora/src/bed.rs",
+      "crates/foreplay-seaflora/shaders/sway.wgsl",
+      "crates/foreplay-seaflora/shaders/skin.wgsl"
+    ],
+    "entry": [
+      "grow",
+      "SeaPlant",
+      "SeaLod",
+      "SWAY_WGSL",
+      "SKIN_WGSL",
+      "meadow",
+      "Water"
+    ],
+    "used_by": [
+      "crates/foreplay-seaflora/examples/sea_gallery/main.rs"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "vegetation",
+      "water"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/sea-flora.md"
+    ],
+    "repo": "",
+    "notes": "Pictures: cargo run --release -p foreplay-seaflora --example sea_gallery -- OUT meadow reef raft"
+  },
+  {
     "id": "sisko",
     "name": "Sisko combat kernel",
     "category": "gameplay",

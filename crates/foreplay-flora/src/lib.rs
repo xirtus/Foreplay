@@ -28,6 +28,9 @@ pub mod wave_ground;
 pub mod wave_woody;
 pub mod world;
 
+/// Plants under water: sea grass, sargassum, reef algae. The crate is light, games may use it alone.
+pub use foreplay_seaflora as sea;
+
 pub use dynamics::{
     CausalEnvSample, FloraCausalResponse, FloraDynamicState, FoliageMotionOutput,
     GPU_INSTANCE_CUTOUT_OMM, GPU_INSTANCE_LEANS, GPU_INSTANCE_MOVING_CASTER, KoopmanWind64,

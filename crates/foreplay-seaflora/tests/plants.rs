@@ -1,0 +1,160 @@
+//! What every sea plant must keep to.
+use bevy_math::Vec3;
+use foreplay_seaflora::{SKIN_WGSL, SWAY_WGSL, SeaLod, SeaPlant, bed, grow, sway};
+
+#[test]
+fn meshes_are_sound_repeatable_and_get_lighter() {
+    for plant in SeaPlant::ALL {
+        for seed in [1, 2, 99] {
+            let mut last = usize::MAX;
+            for lod in SeaLod::ALL {
+                let m = grow(plant, seed, lod);
+                let name = format!("{} {seed} {lod:?}", plant.slug());
+                assert!(
+                    m.triangles() > 0 && m.triangles() < last,
+                    "{name}: {} after {last}",
+                    m.triangles()
+                );
+                last = m.triangles();
+                assert!(
+                    m.indices.iter().all(|&i| (i as usize) < m.vertices.len()),
+                    "{name}"
+                );
+                for v in &m.vertices {
+                    let all = bytemuck::bytes_of(v);
+                    let all: &[f32] = bytemuck::cast_slice(all);
+                    assert!(all.iter().all(|x| x.is_finite()), "{name}: {v:?}");
+                    assert!(
+                        (Vec3::from(v.normal).length() - 1.0).abs() < 1e-3,
+                        "{name}: {v:?}"
+                    );
+                    assert!(
+                        v.color.iter().all(|c| (0.0..=1.0).contains(c)),
+                        "{name}: {v:?}"
+                    );
+                }
+                assert_eq!(m, grow(plant, seed, lod), "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn levels_keep_the_size_of_the_plant() {
+    for plant in SeaPlant::ALL {
+        let [near, far] = [SeaLod::Near, SeaLod::Middle].map(|l| {
+            let [lo, hi] = grow(plant, 5, l).bounds();
+            hi - lo
+        });
+        assert!(
+            (far / near - 1.0).abs().max_element() < 0.4,
+            "{}: {near} {far}",
+            plant.slug()
+        );
+    }
+}
+
+#[test]
+fn a_tuft_of_turtle_grass_is_cheap() {
+    for seed in 0..20 {
+        let n = [SeaLod::Near, SeaLod::Middle, SeaLod::Far]
+            .map(|l| grow(SeaPlant::TurtleGrass, seed, l).triangles());
+        assert!(n[0] <= 760 && n[1] <= 120 && n[2] <= 24, "{n:?}");
+    }
+}
+
+#[test]
+fn water_bends_plants_and_leaves_their_roots_and_length_alone() {
+    let m = grow(SeaPlant::TurtleGrass, 3, SeaLod::Near);
+    let still = sway::Water::default();
+    let stream = sway::Water {
+        velocity: [0.8, 0.0, 0.0],
+        ..still
+    };
+    let mut most = 0.0_f32;
+    let mut lengths = [0.0_f32; 2];
+    for tri in m.indices.chunks_exact(3) {
+        let [a, b] = [tri[0], tri[2]].map(|i| &m.vertices[i as usize]);
+        let was = sway::moved(a, &still)[0].distance(sway::moved(b, &still)[0]);
+        let is = sway::moved(a, &stream)[0].distance(sway::moved(b, &stream)[0]);
+        // an arc drawn over a leaf that already leans is a little short or long, never stretched far
+        assert!((is - was).abs() < 0.35 * was + 0.0015, "{was} became {is}");
+        lengths[0] += was;
+        lengths[1] += is;
+        let d = sway::moved(a, &stream)[0] - Vec3::from(a.position);
+        if a.position[1] <= 0.0 {
+            assert!(d.length() < 1e-3, "a root moved by {d}");
+        }
+        assert!(d.x > -0.03, "{d}");
+        most = most.max(d.x);
+    }
+    assert!((lengths[1] / lengths[0] - 1.0).abs() < 0.05, "{lengths:?}");
+    assert!(most > 0.12, "only moved {most}");
+}
+
+#[test]
+fn floating_weed_rides_the_surface() {
+    let m = grow(SeaPlant::Sargassum, 3, SeaLod::Near);
+    let water = sway::Water {
+        lift: 0.7,
+        ..Default::default()
+    };
+    for v in &m.vertices {
+        let d = sway::moved(v, &water)[0] - Vec3::from(v.position);
+        assert!((d.y - 0.7).abs() < 0.03, "{d}");
+    }
+}
+
+#[test]
+fn neighbouring_beds_join() {
+    let whole = bed::meadow(4, [0.0, 0.0], [8.0, 4.0], 0.2, 0.6);
+    let mut halves = bed::meadow(4, [0.0, 0.0], [4.0, 4.0], 0.2, 0.6);
+    halves.extend(bed::meadow(4, [4.0, 0.0], [4.0, 4.0], 0.2, 0.6));
+    assert_eq!(whole.len(), halves.len());
+    let wide = |cover| {
+        (0..8)
+            .map(|s| bed::meadow(s, [0.0, 0.0], [30.0, 30.0], 0.3, cover).len())
+            .sum::<usize>() as f32
+            / 80_000.0
+    };
+    let [thin, half, thick] = [0.3, 0.5, 0.8].map(wide);
+    assert!(
+        thin < 0.4 && (0.35..0.65).contains(&half) && thick > 0.7,
+        "{thin} {half} {thick}"
+    );
+}
+
+#[test]
+fn shaders_validate() {
+    let full = format!(
+        "{SWAY_WGSL}\n{SKIN_WGSL}\n
+        struct Out {{ @builtin(position) p: vec4<f32>, @location(0) at: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c: vec4<f32>, @location(3) l: vec4<f32> }}
+        @group(0) @binding(0) var<uniform> water: SeaWater;
+        @vertex fn vs(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c: vec4<f32>, @location(3) l: vec4<f32>, @location(4) s: vec4<f32>, @location(5) h: vec4<f32>) -> Out {{
+            let m = sea_sway(p, n, l, s, h, water);
+            return Out(vec4<f32>(m.position, 1.0), m.position, m.normal, c, l);
+        }}
+        @fragment fn fs(i: Out) -> @location(0) vec4<f32> {{ let s = sea_skin(i.l, i.c, i.n, i.at); return vec4<f32>(s.color + s.normal, s.gloss); }}"
+    );
+    let module = naga::front::wgsl::parse_str(&full)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&full)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&full)));
+}
+
+/// `cargo test -p foreplay-seaflora costs -- --nocapture --ignored`
+#[test]
+#[ignore = "prints a table"]
+fn costs() {
+    for plant in SeaPlant::ALL {
+        println!(
+            "{:16} {:?}",
+            plant.slug(),
+            SeaLod::ALL.map(|l| grow(plant, 1, l).triangles())
+        );
+    }
+}

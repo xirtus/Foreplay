@@ -2107,6 +2107,7 @@ dependencies = [
  "foreplay-ground",
  "foreplay-ir",
  "foreplay-quarry",
+ "foreplay-seaflora",
  "foreplay-tessera-scatter",
  "gilrs",
  "image",
@@ -2683,6 +2684,19 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-seaflora"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "foreplay-quarry",
+ "image",
+ "naga",
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]
