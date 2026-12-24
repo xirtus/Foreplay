@@ -32,7 +32,7 @@ pub enum Cover {
     Denticles = 2,
     /// Feathers: barbs that leave the shaft aslant.
     Barbs = 3,
-    /// Horny scutes: the legs, toes and webs of birds.
+    /// The fine pebbles on the scutes, toes and webs of a bird's foot.
     Scutes = 4,
     /// Leathery folds: a turtle's neck and flippers.
     Leather = 5,
@@ -40,8 +40,10 @@ pub enum Cover {
     Paw = 6,
     /// Large scales, about 8 mm: a garibaldi.
     Scales = 7,
+    /// Smooth horn with fine streaks along it: bills and claws.
+    Horn = 8,
     /// The skin between the locks of a coat ([`crate::fur`]): hairs combed flat, side by side.
-    Fur = 8,
+    Fur = 9,
 }
 
 /// Where on the animal, at rest.
@@ -229,6 +231,16 @@ pub fn touch(cover: Cover, s: &Spot) -> Touch {
                 o.scar = 0.45 * scratches(s.p / 0.16, n, lie, 0.10, 0.006, s.px / 0.16);
             }
         }
+        Cover::Horn => {
+            o.gloss = 0.045;
+            o.rough = vec2(0.26, 0.32);
+            let k = seen(0.0005);
+            if k > 0.0 {
+                let t = lines(s.p / 0.0016, b, 3.5);
+                o.n = (n - b * (0.045 * k * t)).normalize();
+                o.shade *= 1.0 + 0.05 * k * t;
+            }
+        }
         Cover::Fur => {
             o.gloss = 0.040;
             o.rough = vec2(0.30, 0.70);
@@ -296,12 +308,13 @@ pub fn touch(cover: Cover, s: &Spot) -> Touch {
         }
         Cover::Scutes | Cover::Leather | Cover::Paw => {
             let (size, soft, deep) = match cover {
-                Cover::Scutes => (0.0026, 0.20, 0.42),
+                Cover::Scutes => (0.0007, 0.30, 0.22),
                 Cover::Leather => (0.0085, 0.16, 0.38),
                 _ => (0.0013, 0.42, 0.34),
             };
-            o.gloss = if cover == Cover::Paw { 0.034 } else { 0.040 };
-            o.rough = vec2(0.36, 0.40);
+            o.gloss = if cover == Cover::Leather { 0.040 } else { 0.034 };
+            // The skin of a foot is dull: no bright line where a toe turns away.
+            o.rough = if cover == Cover::Scutes { vec2(0.52, 0.52) } else { vec2(0.36, 0.40) };
             let k = seen(size);
             if k > 0.0 {
                 let (fall, open, luck) = cobbles(s.p / size, soft);
@@ -352,7 +365,7 @@ impl Touch {
 mod tests {
     use super::*;
 
-    const ALL: [Cover; 9] = [
+    const ALL: [Cover; 10] = [
         Cover::Wet,
         Cover::FineScales,
         Cover::Denticles,
@@ -362,6 +375,7 @@ mod tests {
         Cover::Paw,
         Cover::Fur,
         Cover::Scales,
+        Cover::Horn,
     ];
 
     fn spot(k: usize, px: f32) -> Spot {
