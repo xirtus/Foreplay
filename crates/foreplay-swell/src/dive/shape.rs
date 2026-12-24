@@ -29,6 +29,8 @@ pub mod kind {
     pub const IRON: f32 = 22.0;
     /// The diver's body: this, and ten times the metres past the hem of the suit, 0.4 at most. Bare skin above it, the suit below.
     pub const SUIT: f32 = 24.5;
+    /// A lock of fur: this, a number up to 7 that is its own luck, and nine tenths of the way along it; `grain.w` is the way across.
+    pub const LOCK: f32 = 70.0;
     /// RockForge's corals: this and the number of the kind (10 to 19).
     pub const CORAL: f32 = 40.0;
 }

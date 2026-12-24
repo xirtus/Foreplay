@@ -11,6 +11,13 @@ fn chance(k: u32) -> f32 {
     (k ^ (k >> 16)) as f32 / u32::MAX as f32
 }
 
+/// How far along its lock each of the seven vertices lies, 0 at the root.
+pub const ALONG: [f32; 7] = [0.0, 0.0, 0.377, 0.377, 0.717, 0.717, 1.0];
+/// And how far across.
+pub const ACROSS: [f32; 7] = [-1.0, 1.0, -1.0, 1.0, -1.0, 1.0, 0.0];
+/// Draws the single hairs of a lock (`fur_lock`). Matsynth's `pile_glance` lights them well.
+pub const FUR_WGSL: &str = include_str!("../shaders/fur.wgsl");
+
 impl Body {
     /// The same animal with about `locks` locks of hair standing off its skin,
     /// long where its coat is long. They add five triangles and seven vertices
@@ -61,6 +68,8 @@ impl Body {
                 self.lock(&mut out, [t[0], t[1], t[2]], k, wide);
             }
         }
+        out.locks
+            .push(self.vertices.len() as u32..out.vertices.len() as u32);
         out
     }
 

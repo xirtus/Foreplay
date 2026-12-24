@@ -26,6 +26,7 @@
 #![allow(clippy::too_many_arguments)]
 
 pub mod batray;
+pub mod beak;
 mod bear;
 mod bird;
 mod bird_inside;
@@ -44,7 +45,7 @@ pub mod dolphin;
 pub mod flamingo;
 mod flesh;
 pub mod frigatebird;
-mod fur;
+pub mod fur;
 mod gait;
 pub mod garibaldi;
 pub mod gull;
@@ -87,6 +88,7 @@ pub mod swim;
 pub mod tern;
 pub mod toucan;
 pub mod turtle;
+pub mod webfoot;
 pub mod whale;
 mod wild_coat;
 pub mod wing;

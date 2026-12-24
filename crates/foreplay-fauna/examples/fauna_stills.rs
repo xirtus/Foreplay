@@ -634,8 +634,18 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
         "side" => 400.0,
         _ => 14.0,
     };
+    // A joint by its number, from a hand's breadth or two away.
+    let joint = get(3, "")
+        .strip_prefix("joint")
+        .and_then(|n| n.parse::<usize>().ok());
+    let turn: f32 = get(4, "0").parse().unwrap_or(0.0);
     let from = (ball.gaze + 0.5 * out).normalize() * far * ball.radius;
-    let mut camera = Camera::new(ball.at + from, ball.at, 3.0);
+    let (at, from) = joint.map_or((ball.at, from), |j| {
+        let far = 0.55 * k;
+        let (s, c) = turn.to_radians().sin_cos();
+        (body.rest[j], vec3(s, 0.45, c).normalize() * far)
+    });
+    let mut camera = Camera::new(at + from, at, 3.0);
     camera.fine = 0.2;
     let (w, h) = (900, 675);
     let mut sheet = image::RgbImage::new(w as u32, h as u32);

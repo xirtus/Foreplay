@@ -18,6 +18,8 @@ use foreplay_fauna::{Body, cormorant, frigatebird, gull, pelican, tern};
 /// Feathers and glassy eyes, for the picture.
 const DRY: f32 = 4.0;
 const GLASS: f32 = 1.0;
+/// Horn and naked skin have a dull shine.
+const HORN: f32 = 2.0;
 /// From here on a bird is drawn with fewer feathers (m).
 const FAR: f32 = 16.0;
 
@@ -164,7 +166,7 @@ impl Flock {
             let mut hung: Vec<Hung> = b
                 .vertices
                 .iter()
-                .map(|v| Hung { skin: Corner { at: v.pos.to_array(), normal: v.normal.to_array(), colour: v.colour.to_array(), kind: DRY }, bones: v.bones, weights: v.weights, grain: packed(v.grain) })
+                .map(|v| Hung { skin: Corner { at: v.pos.to_array(), normal: v.normal.to_array(), colour: v.colour.to_array(), kind: if v.hair == 0.0 { HORN } else { DRY } }, bones: v.bones, weights: v.weights, grain: packed(v.grain) })
                 .collect();
             for i in b.eyes.iter().flat_map(|e| &b.indices[e.indices.clone()]) {
                 hung[*i as usize].skin.kind = GLASS;
