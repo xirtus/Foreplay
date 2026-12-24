@@ -167,9 +167,9 @@ fn sky_open(p: vec3f, n: vec3f, pix: vec2f) -> f32 { // how much of the sky the 
     var s = 0.; var w = 0.; let a0 = ign(pix + 17.) * 6.283;
     for (var k = 0; k < 4; k++) {
         let q = g.dome_vp[k] * vec4f(p + n * .06, 1.); let c = q.xy * vec2f(.5, -.5) + .5; if (any(c < vec2f(0.)) || any(c > vec2f(1.))) { return 1.; }
-        for (var i = 0; i < 6; i++) { let a = a0 + f32(i + k * 6) * GOLD; s += textureSampleCompareLevel(dome_t, cmp_s, c + vec2f(cos(a), sin(a)) * sqrt((f32(i) + .5) / 6.) * .012, k, q.z - .002); w += 1.; }
+        for (var i = 0; i < 6; i++) { let a = a0 + f32(i + k * 6) * GOLD; s += clamp(textureSampleCompareLevel(dome_t, cmp_s, c + vec2f(cos(a), sin(a)) * sqrt((f32(i) + .5) / 6.) * .012, k, q.z - .002), 0., 1.); w += 1.; }
     }
-    return s / w;
+    return clamp(s / w, 0., 1.); // some cards give a stray NaN here
 }
 fn dune_shade(p: vec3f, grain: f32) -> f32 { return shade_above(p.xz, max(p.y - quick_height(p.xz, grain), 0.), grain) * sun_past(p); }
 // height of the shade, evened over the cells round it: a shadow one cell wide is a band and not a row of beads

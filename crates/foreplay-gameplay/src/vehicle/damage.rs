@@ -566,6 +566,8 @@ pub struct Debris {
     pub mass: f32,
     pub age: f32,
     pub sleeping: bool,
+    /// What it lands on (part local): its outermost points. Empty: the corners of the box.
+    pub feet: Vec<Vec3>,
 }
 
 impl Debris {
@@ -594,6 +596,17 @@ impl Debris {
             mass,
             age: 0.0,
             sleeping: false,
+            feet: vec![],
+        }
+    }
+
+    /// Land on the outermost of these points (part local) instead of on the box round them.
+    pub fn stand_on(&mut self, points: &[Vec3]) {
+        self.feet.clear();
+        for k in 0..27 {
+            let d = Vec3::new((k % 3) as f32 - 1.0, (k / 3 % 3) as f32 - 1.0, (k / 9) as f32 - 1.0);
+            let far = points.iter().copied().max_by(|a, b| a.dot(d).total_cmp(&b.dot(d)));
+            self.feet.extend(far.filter(|p| d != Vec3::ZERO && !self.feet.contains(p)));
         }
     }
 
@@ -651,43 +664,49 @@ impl Debris {
             let l = rot.inverse() * v;
             rot * Vec3::new(l.x / ix.max(1e-3), l.y / iy.max(1e-3), l.z / iz.max(1e-3))
         };
-        let mut contacts = 0;
-        for sx in [-1.0f32, 1.0] {
-            for sy in [-1.0f32, 1.0] {
-                for sz in [-1.0f32, 1.0] {
-                    let r = self.rot * (self.center + Vec3::new(sx * h.x, sy * h.y, sz * h.z));
-                    let c = self.pos + r;
-                    let g = world.ground_below(Vec3::new(c.x, c.y + 0.6, c.z));
-                    if c.y >= g {
-                        continue;
-                    }
-                    contacts += 1;
-                    let n = if (g - world.height(c.x, c.z)).abs() < 0.05 {
-                        world.normal(c.x, c.z)
-                    } else {
-                        Vec3::Y
-                    };
-                    self.pos.y += (g - c.y) * 0.5;
-                    let vc = self.vel + self.ang.cross(r);
-                    let vn = vc.dot(n);
-                    if vn < 0.0 {
-                        let k = inv_m + n.dot(inv_i(r.cross(n), self.rot).cross(r));
-                        let j = -(1.0 + 0.3) * vn / k;
-                        let mut imp = n * j;
-                        let vt = vc - n * vn;
-                        let vtl = vt.length();
-                        if vtl > 1e-4 {
-                            let t = vt / vtl;
-                            let kt = inv_m + t.dot(inv_i(r.cross(t), self.rot).cross(r));
-                            let jt = (vtl / kt).min(0.6 * j);
-                            imp -= t * jt;
-                        }
-                        self.vel += imp * inv_m;
-                        self.ang += inv_i(r.cross(imp), self.rot);
-                    }
+        // pushing back, and close enough to the ground to rest on
+        let (mut contacts, mut near) = (0, 0);
+        let box_corners = [0, 1, 2, 3, 4, 5, 6, 7].map(|k| {
+            let side = |bit: i32| if k & bit == 0 { -1.0 } else { 1.0 };
+            self.center + h * Vec3::new(side(4), side(2), side(1))
+        });
+        let feet = std::mem::take(&mut self.feet);
+        for foot in if feet.is_empty() { &box_corners[..] } else { &feet } {
+            let r = self.rot * *foot;
+            let c = self.pos + r;
+            let g = world.ground_below(Vec3::new(c.x, c.y + 0.6, c.z));
+            near += usize::from(c.y < g + 0.015);
+            if c.y >= g {
+                continue;
+            }
+            contacts += 1;
+            let n = if (g - world.height(c.x, c.z)).abs() < 0.05 {
+                world.normal(c.x, c.z)
+            } else {
+                Vec3::Y
+            };
+            self.pos.y += (g - c.y) * 0.5;
+            let vc = self.vel + self.ang.cross(r);
+            let vn = vc.dot(n);
+            if vn < 0.0 {
+                let k = inv_m + n.dot(inv_i(r.cross(n), self.rot).cross(r));
+                // what only settles does not bounce
+                let bounce = if vn < -0.3 { 0.3 } else { 0.0 };
+                let j = -(1.0 + bounce) * vn / k;
+                let mut imp = n * j;
+                let vt = vc - n * vn;
+                let vtl = vt.length();
+                if vtl > 1e-4 {
+                    let t = vt / vtl;
+                    let kt = inv_m + t.dot(inv_i(r.cross(t), self.rot).cross(r));
+                    let jt = (vtl / kt).min(0.6 * j);
+                    imp -= t * jt;
                 }
+                self.vel += imp * inv_m;
+                self.ang += inv_i(r.cross(imp), self.rot);
             }
         }
+        self.feet = feet;
         let push = world.push_out(self.pos, h.max_element());
         if push != Vec2::ZERO {
             self.pos += Vec3::new(push.x, 0.0, push.y);
@@ -700,7 +719,7 @@ impl Debris {
         if contacts > 0 {
             self.ang *= 1.0 - 2.0 * dt;
         }
-        if contacts >= 3
+        if near >= 3
             && self.vel.length_squared() < 0.04
             && self.ang.length_squared() < 0.04
             && self.age > 1.0

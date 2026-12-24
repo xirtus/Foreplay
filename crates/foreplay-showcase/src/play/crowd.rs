@@ -96,7 +96,7 @@ fn wrap_pi(a: f32) -> f32 {
 }
 
 /// Someone who is not one of the named townsfolk, with a face from real scans.
-fn stranger(seed: u64) -> Option<Person> {
+pub(super) fn stranger(seed: u64) -> Option<Person> {
     Person::new(&PersonRecipe::random_scanned(seed)).ok()
 }
 

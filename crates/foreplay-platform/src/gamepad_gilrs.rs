@@ -1,16 +1,25 @@
 //! Hardware gamepad polling, dual-motor force feedback, and a virtual command queue.
 //!
+//! On SexOS (target_os "hermit") only `RumbleEffect` is built: the host program owns input there.
+//!
 //! Provides `GilrsGamepadBridge::try_new_or_virtual` which automatically connects to host
 //! gamepad APIs or transparently enters virtual fallback mode for headless CI/tests.
 
+#[cfg(not(target_os = "hermit"))]
 use crate::KeyCode;
+#[cfg(not(target_os = "hermit"))]
 use crate::input_map::{GamepadAxisId, GamepadButtonId, InputEvent, InputServer, MouseButtonId};
+#[cfg(not(target_os = "hermit"))]
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat, Replay, Ticks};
+#[cfg(not(target_os = "hermit"))]
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
+#[cfg(not(target_os = "hermit"))]
 use std::time::{Duration, Instant};
 
 // Gilrs schedules force feedback in 50 ms ticks.
+#[cfg(not(target_os = "hermit"))]
 const RUMBLE_TICK_MS: u32 = 50;
+#[cfg(not(target_os = "hermit"))]
 const RUMBLE_REFRESH: Duration = Duration::from_millis(RUMBLE_TICK_MS as u64);
 
 /// Dual-motor force-feedback vibration request.
@@ -39,6 +48,7 @@ impl RumbleEffect {
     }
 }
 
+#[cfg(not(target_os = "hermit"))]
 /// Hardware gamepad polling hub with live `gilrs` support and headless virtual simulation.
 pub struct GilrsGamepadBridge {
     gilrs: Option<Gilrs>,
@@ -49,6 +59,7 @@ pub struct GilrsGamepadBridge {
     last_rumble_update: Option<Instant>,
 }
 
+#[cfg(not(target_os = "hermit"))]
 impl std::fmt::Debug for GilrsGamepadBridge {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GilrsGamepadBridge")
@@ -59,6 +70,7 @@ impl std::fmt::Debug for GilrsGamepadBridge {
     }
 }
 
+#[cfg(not(target_os = "hermit"))]
 impl GilrsGamepadBridge {
     /// Initialize gamepad bridge with hardware `gilrs` or virtual fallback.
     ///
@@ -302,12 +314,14 @@ impl GilrsGamepadBridge {
     }
 }
 
+#[cfg(not(target_os = "hermit"))]
 impl Drop for GilrsGamepadBridge {
     fn drop(&mut self) {
         self.stop_playing_rumble();
     }
 }
 
+#[cfg(not(target_os = "hermit"))]
 fn axis_activity(axis: Axis, value: f32) -> bool {
     match axis {
         Axis::Unknown => false,
@@ -316,6 +330,7 @@ fn axis_activity(axis: Axis, value: f32) -> bool {
     }
 }
 
+#[cfg(not(target_os = "hermit"))]
 fn motor_magnitude(value: f32) -> u16 {
     if value.is_finite() {
         (value.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16
@@ -444,7 +459,7 @@ pub fn from_winit_mouse_button(button: winit::event::MouseButton) -> MouseButton
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "hermit")))]
 mod tests {
     use super::*;
 

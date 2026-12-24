@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Giza through the ages</title>
+<meta name="claude:search" content="The valley of Giza in 3D with WebGPU, for any year from 2621 BC to today. A slider moves time: pyramids rise stone by stone, sand buries the Sphinx and the tombs, the white casing is carried off, the Nile floods. At night the real stars of that year stand over it. Sandstorms can be let loose by hand.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;700&family=Marcellus&display=swap">
+<style>
+:root{color-scheme:dark;--stone:#fbf3e2;--shade:#1b2430;--panel:#1b2430d9;--sand:#e2b877;--nile:#2c7da0}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--shade);color:var(--stone);font:17px/1.4 "Alegreya Sans",system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+canvas#view{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+canvas#view:active{cursor:grabbing}
+[hidden]{display:none!important}
+#stars{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+#stars span{position:absolute;left:0;top:0;padding:2px 0 0 12px;font-size:15px;white-space:nowrap;color:#d5e4f5;text-shadow:0 0 4px #000,0 0 8px #000}
+#stars .pole{color:var(--sand);padding:0}
+#stars .pole b{position:absolute;right:16px;top:-30px;font-weight:400}
+#stars .pole::before{content:"";position:absolute;left:-9px;top:-9px;width:18px;height:18px;border:2px solid var(--sand);border-radius:50%}
+#told{position:fixed;left:max(20px,env(safe-area-inset-left));top:16px;max-width:min(27em,calc(100vw - 40px));pointer-events:none;text-shadow:0 1px 3px #000c,0 0 14px #0009}
+#told h1{margin:0;font:400 clamp(38px,6vw,60px)/1 Marcellus,Georgia,serif}
+#told h2{margin:8px 0 2px;font-size:20px}
+#told p{margin:0}
+#under{margin-top:8px!important;color:#ffe3b3}
+#foot{position:fixed;left:0;right:0;bottom:0;padding:12px max(16px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-bottom));background:var(--panel)}
+#time{position:relative;height:58px}
+#time svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+#time input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}
+#time input:focus-visible+#hand{outline:3px solid var(--stone);outline-offset:3px}
+#hand{position:absolute;top:-6px;bottom:-2px;width:4px;margin-left:-2px;background:var(--stone);border-radius:2px;pointer-events:none}
+.row{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between;margin-top:10px}
+.set{display:flex;flex-wrap:wrap;gap:6px}
+button{min-height:44px;padding:0 14px;border:0;border-radius:3px;background:#3a4656;color:var(--stone);font:700 16px "Alegreya Sans",system-ui,sans-serif;cursor:pointer}
+button:hover{background:#4c5a6d}
+button[aria-pressed=true]{background:var(--sand);color:#2a1a08}
+:focus-visible{outline:3px solid var(--stone);outline-offset:2px}
+label{display:flex;align-items:center;gap:8px;flex:1 1 210px;max-width:330px}
+label b{flex:0 0 8.8em;font-weight:400;font-variant-numeric:tabular-nums}
+label input{flex:1;height:44px;accent-color:var(--sand)}
+#side{position:fixed;right:max(16px,env(safe-area-inset-right));top:16px;display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+#views{display:flex;flex-direction:column;gap:4px;align-items:stretch}
+#views button{background:#1b2430b8;text-align:left}
+#views button:hover{background:#3a4656}
+#rate{font-size:15px;pointer-events:none;text-shadow:0 1px 3px #000c;font-variant-numeric:tabular-nums}
+#note{position:fixed;inset:0;z-index:2;display:grid;place-content:safe center;justify-items:center;gap:16px;padding:24px;text-align:center;background:var(--shade);overflow:auto}
+#note strong{font:400 clamp(34px,6vw,56px)/1.05 Marcellus,Georgia,serif}
+#note p{margin:0;max-width:34em}
+#note progress{width:min(300px,70vw);height:6px;accent-color:var(--sand)}
+#bare{position:fixed;right:max(16px,env(safe-area-inset-right));top:16px;z-index:1;background:#1b2430b8}
+#side{top:68px}
+.from{font-size:14px;text-align:right;text-shadow:0 1px 3px #000c;pointer-events:none}
+#note .from{text-align:center;opacity:.8}
+body.bare :is(#foot,#side,#told,#stars){display:none}
+@media(max-width:760px){#told p#text{display:none}#told{right:140px}#told h1{font-size:34px}#foot{padding-top:8px}#side{left:0;right:0;top:auto;bottom:var(--foot,190px);align-items:stretch}#views{flex-direction:row;overflow-x:auto;padding:0 12px 8px}#views button{flex:none}#time{height:44px}.row{gap:4px 14px;margin-top:6px}button{padding:0 9px;font-size:15px}label{flex:1 1 0;flex-direction:column;align-items:stretch;gap:0;max-width:none;font-size:15px}label b{flex:none}label input{height:32px;width:100%;margin:0;flex:none}#rate,#side .from{display:none}}
+@media(max-height:480px){#told :is(p,h2){display:none}}
+@media(max-height:600px) and (min-width:761px){#told p#text{display:none}#views{display:grid;grid-template-columns:1fr 1fr}#time{height:40px}.row{margin-top:4px}}
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="The valley of Giza"></canvas>
+<div id="stars" aria-hidden="true"></div>
+<div id="told"><h1 id="year"></h1><h2 id="title"></h2><p id="text"></p><p id="under" role="status"></p></div>
+<button id="bare" aria-pressed="false">Hide controls</button>
+<div id="side"><div id="views"></div><div id="rate"></div><div class="from">Stars: HYG 4.1, CC BY-SA 4.0<br>Land: NASA SRTM</div></div>
+<div id="foot">
+  <div id="time"><svg id="curve" aria-hidden="true"></svg><input id="when" type="range" step="1" aria-label="Year"><div id="hand"></div></div>
+  <div class="row">
+    <div class="set"><button id="play" aria-pressed="false">Let time run</button><button id="storm" aria-pressed="false">Sandstorm</button><button id="clear" aria-pressed="false">Wind digs it free</button><button id="names" aria-pressed="true">Star names</button></div>
+    <label><b id="hourtext"></b><input id="hour" type="range" min="0" max="24" step="0.05" aria-label="Hour of the day"></label>
+    <label><b id="seasontext"></b><input id="season" type="range" min="0" max="360" step="1" aria-label="Season"></label>
+  </div>
+</div>
+<div id="note"><strong>Giza through the ages</strong><p id="words" role="status">Fetching every stone…</p><progress id="got" max="1" value="0"></progress><p class="from">Stars from the HYG database 4.1 (CC BY-SA 4.0). Land measured by NASA SRTM. Drag to look, WASD to walk, E and Q to rise and sink, wheel to zoom.</p></div>
+<script type="module">
+const $ = id => document.getElementById(id);
+const canvas = $('view');
+const say = text => { $('note').hidden = !text; $('words').textContent = text || ''; $('got').hidden = true; };
+const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
+let sharp = 1;
+const fit = () => { const k = Math.min(devicePixelRatio || 1, 1920 / Math.max(innerWidth, 1), 2) * sharp; return [Math.max(1, Math.round(innerWidth * k)), Math.max(1, Math.round(innerHeight * k))]; };
+const FIRST = -2620, LAST = 2026;
+const now = { year: -2500, season: 318, hour: 8.6 };
+// x, metres above the ground, z, way from north, rise, angle; then hour if the view needs one
+const VIEWS = [
+  ['From the hill', [130, 9, 1190, -13, -1.5, 44]],
+  ['The Sphinx', [425, 13, 392, -115, -1, 48]],
+  ['Among the tombs', [-470, 7, -190, 150, -4, 58]],
+  ['Palms by the Nile', [640, 3, 560, -42, 4, 56]],
+  ['On the pyramid', [131, 20, 151, -28, -9, 52]],
+  ['Pole star', [0, 2, 268, 0, 27, 66], 22],
+];
+const eye = [...VIEWS[0][1]];
+let glide = null, view, broken = false, round = 0, news = null, busy = false, want = 'year', mode = 0, storm = 0, playing = false, took = 0, lit = '';
+const keeper = new Worker('./keeper.js', { type: 'module' });
+const named = v => { const y = Math.round(v); return y <= 0 ? `${1 - y} BC` : `AD ${y}`; };
+const ask = file => {
+  if (busy) return;
+  busy = true; const m = { round, light: view.light(), file };
+  if (want === 'year') m.year = now.year; else if (mode) { m.steps = 1; m.more = mode > 0 ? 0.10 : -0.05; }
+  want = ''; keeper.postMessage(m);
+};
+keeper.onmessage = ({ data }) => {
+  busy = false;
+  if (data.error) { console.error(data.error); broken = true; say(`The sand stopped: ${data.error}`); return; }
+  took = data.took; if (data.round === round) news = data;
+};
+let years, words, last = 0, smooth = 16, shown = 0, slow = 0;
+const seasons = [[0, 'spring'], [60, 'harvest'], [92, 'river rising'], [140, 'the flood'], [225, 'sowing'], [290, 'fields green'], [361, '']];
+function tell() {
+  $('year').textContent = named(now.year);
+  let k = 0; years.forEach((y, i) => { if (y <= now.year + 0.5) k = i; });
+  $('title').textContent = words[k * 2]; $('text').textContent = words[k * 2 + 1];
+  $('hand').style.left = `${(now.year - FIRST) / (LAST - FIRST) * 100}%`;
+  $('when').value = Math.round(now.year); $('when').setAttribute('aria-valuetext', named(now.year));
+  const h = now.hour % 24; $('hourtext').textContent = `${Math.floor(h)}:${String(Math.floor(h % 1 * 60)).padStart(2, '0')} by the sun`;
+  $('seasontext').textContent = 'Season: ' + (now.year >= 1964 && now.season >= 92 && now.season < 225 ? 'summer' : seasons.findLast(s => s[0] <= now.season)[1]);
+}
+function set(next, whole) { // whole: the sand has to be worked out again
+  Object.assign(now, next); view.at(now.year, now.season, now.hour); tell();
+  if (whole) { if (mode) { mode = 0; press(); } round++; want = 'year'; }
+}
+const press = () => { $('storm').setAttribute('aria-pressed', mode > 0); $('clear').setAttribute('aria-pressed', mode < 0); };
+const keys = new Set(), stick = [0, 0]; let pushed = false;
+const k = (...a) => a.some(c => keys.has(c)) ? 1 : 0;
+let labels = [];
+function mark() {
+  const on = $('names').getAttribute('aria-pressed') === 'true' && lit === 'night';
+  const at = on ? view.places() : null;
+  labels.forEach((l, i) => { const x = on ? at[i * 2] : -1; l.hidden = x < 0; if (x >= 0) l.style.transform = `translate(${x * innerWidth}px,${at[i * 2 + 1] * innerHeight}px)`; });
+}
+function frame(t) {
+  requestAnimationFrame(frame);
+  if (!view || broken) return;
+  if (view.trouble) { broken = true; say(`The graphics card refused something: ${view.trouble}`); return; }
+  if (view.waiting > 1) return;
+  const real = (t - last) / 1000; last = t; const dt = Math.min(real, 0.1);
+  if (playing) {
+    // building goes stone by stone, empty centuries go fast
+    const y = now.year, pace = y < -2500 ? 9 : y > 1295 && y < 1425 ? 14 : y > 1800 ? 24 : 95;
+    const next = Math.min(y + pace * dt, LAST); set({ year: next }, true); if (next >= LAST) { playing = false; $('play').setAttribute('aria-pressed', false); }
+  }
+  if (news) { const d = news; news = null; view.arrive(d.surface, d.state, d.flow); $('under').textContent = `${Math.round(d.under[0] * 100)} % of the tomb roofs under sand, ${Math.max(d.under[1], 0).toFixed(1)} m of it round the Sphinx`; }
+  if (want || mode) ask();
+  storm += ((mode > 0 ? 1 : mode < 0 ? 0.55 : 0) - storm) * Math.min(dt * 0.8, 1); view.blow(storm);
+  const right = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') + stick[0], ahead = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') + stick[1], up = k('KeyE', 'PageUp') - k('KeyQ', 'PageDown');
+  if (right || ahead || up) {
+    glide = null; const a = eye[3] * Math.PI / 180, v = (k('ShiftLeft', 'ShiftRight') ? 70 : 9) * Math.max(1, eye[1] / 14) * dt;
+    eye[0] = Math.max(-3000, Math.min(6000, eye[0] + (Math.sin(a) * ahead + Math.cos(a) * right) * v)); eye[2] = Math.max(-4500, Math.min(4500, eye[2] + (-Math.cos(a) * ahead + Math.sin(a) * right) * v));
+    eye[1] = Math.max(1.7, Math.min(900, eye[1] * Math.exp(up * dt * 1.4)));
+  }
+  if (glide) {
+    glide.t = Math.min(glide.t + dt / glide.long, 1); const s = glide.t * glide.t * (3 - 2 * glide.t), hop = Math.sin(Math.PI * s) * glide.hop;
+    for (let i = 0; i < 6; i++) eye[i] = glide.from[i] + (glide.to[i] - glide.from[i]) * s; eye[1] += hop; if (glide.t >= 1) glide = null;
+  }
+  view.eye(eye[0], eye[1], eye[2], false, eye[3], eye[4], eye[5]);
+  if (!view.draw(dt)) return;
+  mark();
+  smooth += (Math.min(real * 1000, 1000) - smooth) * 0.05;
+  if (t - shown > 300) {
+    shown = t; $('rate').textContent = `${Math.round(1000 / Math.max(smooth, 1))} pictures a second`;
+    // a slower card gets a coarser picture
+    slow = smooth > 45 ? slow + 1 : 0; if (slow > 8 && sharp > 0.55) { sharp *= 0.8; slow = 0; size(); }
+  }
+}
+const size = () => { document.body.style.setProperty('--foot', `${$('foot').offsetHeight}px`); if (!view) return; [canvas.width, canvas.height] = fit(); view.resize(canvas.width, canvas.height); draw(); };
+function draw() { // the sand round the Sphinx, as a dune along the years
+  const w = $('curve').clientWidth, h = $('curve').clientHeight, x = y => (y - FIRST) / (LAST - FIRST) * w, n = 240, c = curve(n);
+  const y = m => h - 18 - m / 12.5 * (h - 24);
+  let p = `<path d="M0 ${h - 18}` + [...c].map((m, i) => `L${(i / (n - 1) * w).toFixed(1)} ${y(m).toFixed(1)}`).join('') + `L${w} ${h - 18}Z" fill="#e2b877" opacity=".85"/>`;
+  p += [...years].map(v => `<path d="M${x(v).toFixed(1)} ${h - 18}v6" stroke="#fbf3e2" stroke-width="2"/>`).join('');
+  p += (w > 560 ? [-2500, -2000, -1500, -1000, -500, 1, 500, 1000, 1500, 2000] : [-2500, -1000, 1, 1000, 2000]).map(v => `<text x="${x(v)}" y="${h}" fill="#fbf3e2" font-size="13" text-anchor="middle">${v <= 0 ? `${-v} BC` : v === 1 ? 'AD 1' : v}</text>`).join('');
+  $('curve').innerHTML = p;
+}
+let curve;
+VIEWS.forEach(([name, to, hour], i) => {
+  const b = document.createElement('button'); b.id = `v${i}`; b.textContent = name; $('views').append(b);
+  b.addEventListener('click', () => {
+    if (!view) return; const far = Math.hypot(to[0] - eye[0], to[2] - eye[2]); const goal = [...to]; goal[3] = eye[3] + ((goal[3] - eye[3] + 540) % 360 + 360) % 360 - 180;
+    glide = { from: [...eye], to: goal, t: 0, long: still ? 0.01 : 1.5 + far / 420, hop: far * 0.16 };
+    if (hour !== undefined) { set({ hour }, false); $('hour').value = hour; light(); want ||= 'light'; } else if (lit === 'night' && i !== 5) { set({ hour: 8.6 }, false); $('hour').value = 8.6; light(); want ||= 'light'; }
+  });
+});
+const light = () => { lit = now.hour < 5 || now.hour > 19 ? 'night' : 'day'; };
+$('when').min = FIRST; $('when').max = LAST;
+$('when').addEventListener('input', () => { if (!view) return; playing = false; $('play').setAttribute('aria-pressed', false); set({ year: +$('when').value }, true); });
+$('hour').addEventListener('input', () => { if (!view) return; set({ hour: Math.min(+$('hour').value, 23.99) }, false); light(); want ||= 'light'; });
+$('season').addEventListener('input', () => { if (view) { set({ season: +$('season').value }, false); want ||= 'light'; } });
+$('play').addEventListener('click', () => { if (!view) return; playing = !playing; if (playing && now.year >= LAST) set({ year: FIRST }, true); $('play').setAttribute('aria-pressed', playing); });
+const wind = w => () => { if (!view) return; mode = mode === w ? 0 : w; if (mode) { playing = false; $('play').setAttribute('aria-pressed', false); } press(); };
+$('storm').addEventListener('click', wind(1)); $('clear').addEventListener('click', wind(-1));
+$('names').addEventListener('click', () => $('names').setAttribute('aria-pressed', $('names').getAttribute('aria-pressed') !== 'true'));
+$('bare').addEventListener('click', () => { const on = document.body.classList.toggle('bare'); $('bare').textContent = on ? 'Show controls' : 'Hide controls'; $('bare').setAttribute('aria-pressed', on); });
+addEventListener('keydown', e => { if (e.target instanceof HTMLInputElement) return; if (e.code.startsWith('Arrow') || e.code.startsWith('Page')) e.preventDefault(); keys.add(e.code); });
+addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
+const fingers = new Map();
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); canvas.focus(); const walks = e.pointerType === 'touch' && e.clientX < innerWidth * 0.35 && e.clientY > innerHeight * 0.4 && !pushed; if (walks) pushed = true; fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, walks }); });
+canvas.addEventListener('pointermove', e => {
+  const f = fingers.get(e.pointerId); if (!f || !view) return;
+  if (f.walks) { const x = (e.clientX - f.x) / 60, y = (f.y - e.clientY) / 60, l = Math.max(Math.hypot(x, y), 1); stick[0] = x / l; stick[1] = y / l; return; }
+  glide = null; const s = eye[5] / innerHeight; eye[3] -= (e.clientX - f.x) * s; eye[4] = Math.max(-80, Math.min(85, eye[4] + (e.clientY - f.y) * s)); f.x = e.clientX; f.y = e.clientY;
+});
+const up = e => { const f = fingers.get(e.pointerId); fingers.delete(e.pointerId); if (f?.walks) { pushed = false; stick[0] = stick[1] = 0; } };
+canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
+canvas.addEventListener('wheel', e => { e.preventDefault(); glide = null; eye[5] = Math.max(4, Math.min(90, eye[5] * Math.exp(e.deltaY * 0.001))); }, { passive: false });
+addEventListener('resize', size);
+const SIZE = 26.7e6; let got = 0; // about how much there is to fetch, told while it comes
+const load = async name => {
+  const r = await fetch(`./${name}`); if (!r.ok) throw new Error('The valley could not be loaded.');
+  const seen = new TransformStream({ transform(c, to) { got += c.byteLength; $('got').value = Math.min(got / SIZE, 1); $('words').textContent = `Fetching every stone: ${(got / 1e6).toFixed(0)} MB`; to.enqueue(c); } });
+  return new Response(r.body.pipeThrough(seen).pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+};
+try {
+  if (!navigator.gpu) throw new Error('This valley is drawn by your graphics card and needs WebGPU. Open it in a current Chrome, Edge or Safari.');
+  const [m, valley, sands] = await Promise.all([import('./giza.js'), load('valley.gz.bin'), load('sands.gz.bin')]);
+  await m.default(); $('words').textContent = 'Laying them…';
+  [canvas.width, canvas.height] = fit();
+  view = await m.View.open(canvas, new Uint8Array(valley), 1);
+  years = m.event_years(); words = m.event_words(); curve = m.sand_curve;
+  labels = [...view.names(), 'North pole of the sky'].map((n, i, a) => { const s = document.createElement('span'); s.hidden = true; if (i === a.length - 1) { const b = document.createElement('b'); b.textContent = n; s.className = 'pole'; s.append(b); } else s.textContent = n; $('stars').append(s); return s; });
+  $('hour').value = now.hour; $('season').value = now.season; set({}, false); size(); light();
+  ask(sands);
+  self.giza = { view, now, set, eye, go: i => $(`v${i}`).click(), get took() { return took; }, get ready() { return $('under').textContent; } };
+  while (!news && !broken) await new Promise(r => setTimeout(r, 30));
+  if (!broken) { say(''); requestAnimationFrame(t => { last = t; frame(t); }); }
+} catch (e) { broken = true; const text = String(e?.message ?? e); say(/no adapters|adapter found/.test(text) ? 'The browser has WebGPU but gives this page no graphics card. Try a current Chrome, Edge or Safari with hardware acceleration on.' : text); }
+</script>
+</body>
+</html>

@@ -406,7 +406,7 @@ pub fn people(s: &mut Scene, full: bool, watch: bool) -> Res<Cast> {
     let mut colours = String::from("const PEOPLE = array<vec3f, 40>(");
     let mut out = Vec::new();
     for (index, (name, top, bottom, hair, walks, place, yaw, when)) in street.into_iter().enumerate() {
-        let who = Who { name, top, bottom, hair, chin: -11.0, loose: false };
+        let who = Who { name, top, bottom, hair, chin: -11.0 };
         let p = passer(&who, index, walks, (!full).then_some(5), [PERSON, HAIR])?;
         for c in p.colours {
             colours += &format!("vec3f({:.4}, {:.4}, {:.4}),", c[0], c[1], c[2]);

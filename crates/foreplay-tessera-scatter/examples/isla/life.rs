@@ -8,26 +8,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec3Swizzles as _};
-use foreplay_crumple::kit::{Finish, Trim};
 use foreplay_eris::living::city::{City, How, Seen};
 use foreplay_eris::living::isla as people;
 use foreplay_eris::living::life::{DAY, HOUR, MINUTE, Soul};
 use foreplay_isla::Isla;
-use foreplay_tessera_scatter::{ScatterInstance, ScatterLod, ScatterPrototype};
+use foreplay_tessera_scatter::ScatterInstance;
 
 use crate::action::instance;
+use crate::cars::{CarShape, car};
+use crate::folk::{Figure, Folk};
 use crate::house::Scene;
-use crate::kit::packed;
-use crate::passers::{Who, passer, thin};
 use crate::render::{Renderer, Res};
 use crate::walls::Walls;
 
-/// The material of people and of car paint.
-pub const BODY: u32 = 49;
-/// How parts of a car shine, as that material knows it.
-pub const DULL: f32 = 4.25;
-pub const METAL: f32 = 4.5;
-pub const GLOSS: f32 = 4.75;
 /// Game seconds in a real one: a day is an hour.
 const PACE: f32 = 24.0;
 /// How far off people and cars are shown, metres.
@@ -38,52 +31,21 @@ const PEOPLE: usize = 72;
 const CARS: usize = 28;
 const ALIKE: usize = 8;
 
-const CAST: [Who; 10] = [
-    who("Nova", 0x07070a),
-    who("Kwame", 0x060608),
-    who("Yuki", 0x08080c),
-    who("Finn", 0xd8a640),
-    who("Amara", 0x050506),
-    who("Luca", 0x0a0a10),
-    who("Sky", 0xe06018),
-    who("Ren", 0x070709),
-    who("Juno", 0x2a1208),
-    who("Theo", 0x3a2412),
-];
-
-const fn who(name: &'static str, hair: u32) -> Who {
-    // the material gives everybody clothes of their own; these only tell the parts apart
-    Who { name, top: 0x2090c0, bottom: 0x203050, hair, chin: 0.0, loose: true }
-}
-
-/// The shapes of one of the cast, in pairs of body and hair.
-struct Figure {
-    walk: u32,
-    steps: usize,
-    /// How far the steps carry (m).
-    stride: f32,
-    stand: u32,
-    breaths: usize,
-}
-
+const CAST: [&str; 10] = ["Nova", "Kwame", "Yuki", "Finn", "Amara", "Luca", "Sky", "Ren", "Juno", "Theo"];
+/// Who drives them.
+const DRIVERS: [&str; 8] = ["Juno", "Luca", "Yuki", "Theo", "Amara", "Finn", "Sky", "Ren"];
 const GARAGE: [&str; 8] = ["muslin", "cashmere", "chambray", "loden", "tweed-v2", "flannel-v2", "canvas-v2", "denim-v2"];
 
 type Made<T> = Result<(T, Scene), String>;
 
 /// Makes shapes in a scene of their own.
-fn alone<T>(make: impl FnOnce(&mut Scene) -> Result<T, String>) -> Made<T> {
+fn alone<T>(make: impl FnOnce(&mut Scene) -> Res<T>) -> Made<T> {
     let mut own = Scene::default();
-    make(&mut own).map(|t| (t, own))
+    make(&mut own).map(|t| (t, own)).map_err(|e| e.to_string())
 }
 
 fn joined<T>(h: std::thread::ScopedJoinHandle<'_, Made<T>>) -> Made<T> {
     h.join().unwrap_or_else(|_| Err("a shape could not be made".to_owned()))
-}
-
-struct CarShape {
-    hull: u32,
-    wheels: [(u32, Vec3); 4],
-    radius: f32,
 }
 
 /// Somebody, or somebody's car, with a body.
@@ -163,109 +125,20 @@ pub struct Life {
     pub room: Vec<u32>,
 }
 
+/// 0..1, always the same for a seed.
+fn hash(i: u32) -> f32 {
+    let h = i.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
+    let h = ((h >> ((h >> 28) + 4)) ^ h).wrapping_mul(277_803_737);
+    ((h >> 22) ^ h) as f32 / u32::MAX as f32
+}
+
 /// 0..1, always the same for the same person.
 fn own((quarter, id): (u32, u32), k: u32) -> f32 {
-    crate::passers::own(quarter.wrapping_mul(9_973) ^ id.wrapping_mul(31).wrapping_add(k * 7_919))
+    hash(quarter.wrapping_mul(9_973) ^ id.wrapping_mul(31).wrapping_add(k * 7_919))
 }
 
 fn toward(from: f32, to: f32, part: f32) -> f32 {
     from + ((to - from + PI).rem_euclid(TAU) - PI) * part
-}
-
-/// Our finished people for the island's material: skin and hair carry their colours along.
-fn figure(s: &mut Scene, w: &Who, index: usize) -> Res<Figure> {
-    let mut put = |walks: bool, poses: Option<usize>| -> Res<(u32, usize, f32)> {
-        let p = passer(w, index, walks, poses, [BODY; 2])?;
-        let first = s.protos.len() as u32;
-        let count = p.shapes.len();
-        let [skin, hair, ..] = p.colours;
-        for [mut body, mut strands] in p.shapes {
-            for v in body.lods.iter_mut().flat_map(|l| &mut l.vertices) {
-                v.uv = [packed(if v.aux < 0.5 { skin } else { hair }), 0.0];
-            }
-            for v in strands.lods.iter_mut().flat_map(|l| &mut l.vertices) {
-                (v.uv, v.aux) = ([packed(hair), v.uv[0]], 1.1 + v.aux * 0.8);
-            }
-            s.protos.extend([body, strands]);
-        }
-        Ok((first, count, p.stride))
-    };
-    let (walk, steps, stride) = put(true, None)?;
-    let (stand, breaths, _) = put(false, Some(4))?;
-    Ok(Figure { walk, steps, stride, stand, breaths })
-}
-
-/// How a finish looks from the street: the material's number for the part, and its colour. What
-/// lies out of sight under the skin or behind the panes has none.
-pub fn finish(f: Finish, t: &Trim) -> Option<(f32, [f32; 3])> {
-    Some(match f {
-        Finish::Paint => (9.0, [0.0; 3]),
-        Finish::Second => (GLOSS, t.second),
-        Finish::Third => (GLOSS, t.carpet),
-        Finish::Moulded => (DULL, t.second),
-        Finish::Cladding => (DULL, [0.072, 0.071, 0.075]),
-        Finish::Chrome | Finish::Mirror => (METAL, [0.80, 0.81, 0.83]),
-        Finish::Silver | Finish::Alloy | Finish::Steel | Finish::Brushed | Finish::Titanium => (METAL, [0.50, 0.50, 0.51]),
-        Finish::Glass | Finish::Pane | Finish::Smoked => (GLOSS, [0.012, 0.016, 0.016]),
-        Finish::LampGlass | Finish::Fluted => (GLOSS, [0.62, 0.64, 0.66]),
-        Finish::RedLens | Finish::Red | Finish::Tape => (GLOSS, [0.42, 0.01, 0.008]),
-        Finish::AmberLens | Finish::Amber => (GLOSS, [0.60, 0.17, 0.01]),
-        Finish::Tyre | Finish::Rubber | Finish::Black => (DULL, [0.022, 0.021, 0.021]),
-        Finish::White => (DULL, [0.58, 0.57, 0.54]),
-        Finish::Wood => (GLOSS, [0.24, 0.10, 0.03]),
-        Finish::Under => (DULL, [0.03; 3]),
-        _ => return None,
-    })
-}
-
-/// One of our everyday cars, fine enough for the street: the hull and four wheels that turn.
-fn car(s: &mut Scene, name: &str) -> Result<CarShape, String> {
-    let c = foreplay_crumple::CARS.iter().find(|c| c.name == name).ok_or_else(|| format!("no car is called {name}"))?;
-    let (pieces, _) = (c.make)();
-    // hull first, then front left, front right, rear left, rear right
-    let mut parts: [(Vec<(Vec3, Vec3, f32)>, Vec<[u32; 3]>); 5] = Default::default();
-    let mut looks = Vec::new();
-    let mut hubs = [Vec3::ZERO; 4];
-    for p in &pieces {
-        let Some(look) = finish(p.finish, &c.trim) else { continue };
-        let (lo, hi) = p.mesh.points.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), q| (a.min(*q), b.max(*q)));
-        let axle = ["front ", "rear "].iter().position(|a| p.name.starts_with(a));
-        let turns = [" tyre ", " wheel ", " brake disc "].iter().any(|w| p.name.contains(w));
-        let slot = match axle {
-            Some(rear) if turns => 1 + 2 * rear + usize::from(lo.x + hi.x < 0.0),
-            _ => 0,
-        };
-        if slot > 0 && p.finish == Finish::Tyre {
-            hubs[slot - 1] = (lo + hi) * 0.5;
-        }
-        let k = looks.iter().position(|l| *l == look).unwrap_or_else(|| {
-            looks.push(look);
-            looks.len() - 1
-        });
-        let (points, tris) = &mut parts[slot];
-        let n = points.len() as u32;
-        points.extend(p.mesh.points.iter().zip(p.mesh.normals()).map(|(&q, normal)| (q, normal, k as f32)));
-        tris.extend(p.mesh.tris.iter().map(|t| t.map(|i| i + n)));
-    }
-    if hubs.contains(&Vec3::ZERO) {
-        return Err(format!("{name} lacks a wheel"));
-    }
-    let middle = (hubs.iter().sum::<Vec3>() * 0.25).with_y(0.0);
-    let mut put = |(points, tris): &(Vec<(Vec3, Vec3, f32)>, Vec<[u32; 3]>), from: Vec3| {
-        let lods = [(0.018, 90.0), (0.05, 24.0), (0.16, 0.0)].map(|(cell, min_px)| {
-            let (mut vertices, indices) = thin(points, tris, |_| cell);
-            for v in &mut vertices {
-                let (aux, colour) = looks[v.aux as usize];
-                (v.pos, v.uv, v.aux) = ((Vec3::from(v.pos) - from).to_array(), [packed(colour), 0.0], aux);
-            }
-            ScatterLod { vertices, indices, min_px }
-        });
-        s.protos.push(ScatterPrototype { lods: lods.into(), material: BODY, two_sided: true });
-        s.protos.len() as u32 - 1
-    };
-    let hull = put(&parts[0], middle);
-    let wheels = [0, 1, 2, 3].map(|k| (put(&parts[k + 1], hubs[k]), hubs[k] - middle));
-    Ok(CarShape { hull, wheels, radius: hubs[0].y })
 }
 
 impl Life {
@@ -275,8 +148,8 @@ impl Life {
         let before = s.protos.len();
         // each of them takes a while to make, so it is done side by side
         let (figures, cars) = std::thread::scope(|on| {
-            let figures: Vec<_> = (0..CAST.len()).map(|i| on.spawn(move || alone(|s| figure(s, &CAST[i], i).map_err(|e| e.to_string())))).collect();
-            let cars: Vec<_> = GARAGE.iter().map(|name| on.spawn(move || alone(|s| car(s, name)))).collect();
+            let figures: Vec<_> = (0..CAST.len()).map(|i| on.spawn(move || alone(|s| Folk::new(CAST[i], i)?.figure(s, CAST[i])))).collect();
+            let cars: Vec<_> = GARAGE.iter().zip(DRIVERS).enumerate().map(|(i, (name, driver))| on.spawn(move || alone(|s| car(s, name, driver, i)))).collect();
             (figures.into_iter().map(joined).collect::<Vec<_>>(), cars.into_iter().map(joined).collect::<Vec<_>>())
         });
         let mut add = |own: Scene| {
@@ -290,6 +163,7 @@ impl Life {
             let n = add(own);
             f.walk += n;
             f.stand += n;
+            f.head += n;
             people.push(f);
         }
         let mut garage = Vec::new();
@@ -297,6 +171,8 @@ impl Life {
             let (mut c, own) = made?;
             let n = add(own);
             c.hull += n;
+            c.panes += n;
+            c.driver += n;
             c.wheels.iter_mut().for_each(|w| w.0 += n);
             garage.push(c);
         }
@@ -387,23 +263,24 @@ impl Life {
             if b.drives {
                 let c = &self.cars[b.look];
                 let m = Mat4::from_rotation_translation(b.lean(), Vec3::new(b.at.x, b.up, b.at.y));
-                self.instances.push(instance(m, c.hull, seed, 0.0));
+                self.instances.extend([c.hull, c.panes, c.driver].map(|p| instance(m, p, seed, 0.0)));
                 let roll = Mat4::from_rotation_x((b.gone / c.radius) % TAU);
                 self.instances.extend(c.wheels.iter().map(|&(p, hub)| instance(m * Mat4::from_translation(hub) * roll, p, seed, 0.0)));
                 continue;
             }
             let f = &self.figures[b.look];
             let size = 0.95 + 0.09 * own(key, 5);
-            let first = if b.speed > 0.25 {
-                let step = (b.gone / (f.stride * size)).rem_euclid(1.0) * f.steps as f32;
-                f.walk + 2 * (step as u32 % f.steps as u32)
+            let (body, head) = if b.speed > 0.25 {
+                let k = ((b.gone / (f.stride * size)).rem_euclid(1.0) * f.heads.len() as f32) as usize % f.heads.len();
+                (f.walk + k as u32, f.heads[k])
             } else {
-                f.stand + 2 * ((self.clock + own(key, 6) * 4.0) as u32 % f.breaths as u32)
+                let k = (self.clock + own(key, 6) * 4.0) as usize % f.still.len();
+                (f.stand + k as u32, f.still[k])
             };
             let m = Mat4::from_scale_rotation_translation(Vec3::splat(size), Quat::from_rotation_y(b.yaw), Vec3::new(b.at.x, b.up, b.at.y));
-            self.instances.extend([instance(m, first, seed, 0.0), instance(m, first + 1, seed, 0.0)]);
+            self.instances.extend([instance(m, body, seed, 0.0), instance(m * Mat4::from(head), f.head, seed, 0.0)]);
         }
-        let most = 2 * PEOPLE + 5 * CARS;
+        let most = 2 * PEOPLE + 7 * CARS;
         self.instances.resize(most, hidden);
     }
 
@@ -414,7 +291,7 @@ impl Life {
         let b = self.shown.values().filter(|b| b.drives == drives && b.speed > 0.8).min_by(|a, b| cost(a).total_cmp(&cost(b)))?;
         let at = Vec3::new(b.at.x, b.up, b.at.y);
         let way = Quat::from_rotation_y(b.yaw - 0.45) * Vec3::Z;
-        Some(if drives { (at + way * 8.0 + Vec3::Y * 1.7, at + Vec3::Y * 0.6) } else { (at + way * 3.2 + Vec3::Y * 1.6, at + Vec3::Y * 1.05) })
+        Some(if drives { (at + way * 6.0 + Vec3::Y * 1.6, at + Vec3::Y * 0.7) } else { (at + way * 2.0 + Vec3::Y * 1.6, at + Vec3::Y * 1.35) })
     }
 
     pub fn instances(&self) -> &[ScatterInstance] {

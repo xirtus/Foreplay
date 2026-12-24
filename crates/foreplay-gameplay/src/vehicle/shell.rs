@@ -651,7 +651,8 @@ impl Vehicle {
         s.wreck.pushed = Default::default();
         // (once it has sprung back, what still grinds inside is no longer worth following)
         s.calm = if (lively < 60.0 || s.sprung) && pressed < 40.0 { s.calm + SIM_DT } else { 0.0 };
-        if (s.since > 0.05 && s.calm > 0.02) || s.since > LONGEST {
+        // the hood takes a moment to come back out of the cabin
+        if (s.since > 0.05 && s.calm > 0.02 && s.wreck.hood_in_cabin() < 0.01) || s.since > LONGEST {
             self.end_crash();
         }
         for i in 0..4 {
@@ -688,6 +689,7 @@ impl Vehicle {
             body.ang = scrap.spin;
             body.mass = scrap.mass.max(0.3);
             body.center = 0.5 * (scrap.high + scrap.low);
+            body.stand_on(&scrap.mesh.points);
             if let Some(k) = part {
                 s.lost.push((k, scrap.at));
             }

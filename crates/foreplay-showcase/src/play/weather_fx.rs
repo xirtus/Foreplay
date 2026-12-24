@@ -13,6 +13,7 @@ use super::audio::GameAudio;
 use super::combat::weapons::WeaponKind;
 use super::combat::CombatEvents;
 use super::crowd::Crowd;
+use super::riders::Riders;
 use super::game::IslandGame;
 use super::traffic::Traffic;
 use super::weather::WeatherSystem;
@@ -35,6 +36,8 @@ pub struct Alive {
     pub audio: GameAudio,
     pub traffic: Traffic,
     pub crowd: Option<Crowd>,
+    /// Bodies for those who drive the traffic.
+    pub riders: Option<Riders>,
     /// The window loop is running (open the sound device).
     pub live: bool,
     pub bus: GameplayEventBus,
@@ -118,6 +121,7 @@ impl Alive {
             audio: GameAudio::new(),
             traffic: Traffic::new(lay),
             crowd,
+            riders: None,
             live: false,
             bus,
             cursor,
@@ -460,6 +464,9 @@ impl Alive {
             frame.draws.extend(d);
             frame.textured.extend(tx);
             frame.trample.extend(c.walkers.iter().filter(|w| w.pos.distance(eye) < 40.0).map(|w| (w.pos + Vec3::Y * 0.1, 0.3)));
+        }
+        if let Some(r) = a.riders.as_mut() {
+            frame.draws.extend(r.draws(a.traffic.at_the_wheel(), &g.garage, eye, &world, t));
         }
         // rain: splashes on the ground around the camera, lightning bolts
         let mut segs = Vec::new();

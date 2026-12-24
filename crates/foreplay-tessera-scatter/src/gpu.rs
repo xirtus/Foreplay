@@ -6,6 +6,7 @@ use foreplay_ground::{Cell, GroundMap, Wind, GROUND_WGSL, WIND_WGSL};
 use wgpu::util::DeviceExt;
 
 use crate::{
+    SEE_THROUGH,
     camera, frustum_planes, ground, prototype_bounds, validate_prototypes, GroundResponse, Sway, ScatterCamera, ScatterError,
     ScatterInstance, ScatterLight, ScatterPrototype, ScatterVertex, SunShadow,
 };
@@ -159,14 +160,35 @@ struct Ground {
 }
 
 /// The meshes of every prototype, and what the shaders need to know about them.
+/// How a vertex looks. 20 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct VertexLook {
+    normal: [i16; 4],
+    uv: [f32; 2],
+    aux: f32,
+}
+
+impl From<&ScatterVertex> for VertexLook {
+    fn from(v: &ScatterVertex) -> Self {
+        let [x, y, z] = v.normal;
+        let k = f32::from(i16::MAX) / (x * x + y * y + z * z).sqrt().max(1.0);
+        Self { normal: [x, y, z, 0.0].map(|a| (a * k).round() as i16), uv: v.uv, aux: v.aux }
+    }
+}
+
 struct Geometry {
     protos_cpu: Vec<GpuProto>,
     buckets_cpu: Vec<GpuBucket>,
     two_sided: Vec<bool>,
-    vertices: wgpu::Buffer,
+    see_through: Vec<bool>,
+    /// Places apart from how they look, as a card takes 2 GiB in one piece: 107 million vertices.
+    places: wgpu::Buffer,
+    looks: wgpu::Buffer,
     /// Which part each vertex belongs to, see [`ground::parts`].
     parts: wgpu::Buffer,
     indices: wgpu::Buffer,
+    vertices: usize,
     vertex_bytes: u64,
     index_bytes: u64,
     protos: wgpu::Buffer,
@@ -177,19 +199,21 @@ struct Geometry {
 impl Geometry {
     /// `protos` must have passed [`validate_prototypes`].
     fn new(device: &wgpu::Device, protos: &[ScatterPrototype]) -> Self {
-        let mut verts: Vec<ScatterVertex> = Vec::new();
+        let mut places: Vec<[f32; 3]> = Vec::new();
+        let mut looks: Vec<VertexLook> = Vec::new();
         let mut parts: Vec<[i16; 4]> = Vec::new();
         let mut idx: Vec<u32> = Vec::new();
         let mut protos_cpu = Vec::new();
         let mut buckets_cpu = Vec::new();
         let mut two_sided = Vec::new();
+        let mut see_through = Vec::new();
         for (pi, p) in protos.iter().enumerate() {
             let (c, r) = prototype_bounds(p);
             protos_cpu.push(GpuProto {
                 center_radius: [c[0], c[1], c[2], r],
                 first_bucket: buckets_cpu.len() as u32,
                 lod_count: p.lods.len() as u32,
-                material: p.material,
+                material: p.material & !SEE_THROUGH,
                 flags: u32::from(p.two_sided),
                 sway: [0.0; 4],
             });
@@ -197,7 +221,7 @@ impl Geometry {
                 buckets_cpu.push(GpuBucket {
                     index_count: l.indices.len() as u32,
                     first_index: idx.len() as u32,
-                    base_vertex: verts.len() as i32,
+                    base_vertex: places.len() as i32,
                     segment: 0,
                     min_px: l.min_px,
                     proto: pi as u32,
@@ -205,16 +229,21 @@ impl Geometry {
                     capacity: 0,
                 });
                 two_sided.push(p.two_sided);
-                verts.extend_from_slice(&l.vertices);
+                see_through.push(p.material & SEE_THROUGH != 0);
+                places.extend(l.vertices.iter().map(|v| v.pos));
+                looks.extend(l.vertices.iter().map(VertexLook::from));
                 parts.extend(ground::parts(l, c, r));
                 idx.extend_from_slice(&l.indices);
             }
         }
-        let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("tessera_scatter_vertices"),
-            contents: bytemuck::cast_slice(&verts),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        });
+        let vertex_bytes = (std::mem::size_of_val(&*places) + std::mem::size_of_val(&*looks) + std::mem::size_of_val(&*parts)) as u64;
+        let vertices = places.len();
+        let buffer = |label, contents: &[u8]| {
+            let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
+        };
+        let places_buf = buffer("tessera_scatter_places", bytemuck::cast_slice(&places));
+        let looks_buf = buffer("tessera_scatter_looks", bytemuck::cast_slice(&looks));
         let parts_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_parts"),
             contents: bytemuck::cast_slice(&parts),
@@ -244,10 +273,13 @@ impl Geometry {
             protos_cpu,
             buckets_cpu,
             two_sided,
-            vertices,
+            see_through,
+            places: places_buf,
+            looks: looks_buf,
             parts: parts_buf,
             indices,
-            vertex_bytes: (verts.len() * (std::mem::size_of::<ScatterVertex>() + 8)) as u64,
+            vertices,
+            vertex_bytes,
             index_bytes: (idx.len() * 4) as u64,
             protos: protos_buf,
             draw_params,
@@ -284,6 +316,8 @@ pub struct ScatterRenderer {
     cull_pipeline: wgpu::ComputePipeline,
     draw_one_sided: wgpu::RenderPipeline,
     draw_two_sided: wgpu::RenderPipeline,
+    /// Only where some prototype is see-through.
+    draw_see_through: Option<wgpu::RenderPipeline>,
     depth_one_sided: wgpu::RenderPipeline,
     depth_two_sided: wgpu::RenderPipeline,
     /// Buckets [`Self::skip_unused`] found empty, per view: no draw call is made for them.
@@ -492,6 +526,17 @@ impl ScatterRenderer {
                 Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })
             })
             .collect();
+        let over: Vec<_> = targets
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(i, t)| {
+                t.map(|t| match i {
+                    0 => wgpu::ColorTargetState { blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), ..t },
+                    _ => wgpu::ColorTargetState { write_mask: wgpu::ColorWrites::empty(), ..t },
+                })
+            })
+            .collect();
         let source = whole_wgsl(material_wgsl, &entry_wgsl);
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -526,10 +571,15 @@ impl ScatterRenderer {
             bind_group_layouts: &draw_groups,
             immediate_size: 0,
         });
-        let vbl = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<ScatterVertex>() as u64,
+        let places_layout = wgpu::VertexBufferLayout {
+            array_stride: 12,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32],
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+        };
+        let looks_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<VertexLook>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![1 => Snorm16x4, 2 => Float32x2, 3 => Float32],
         };
         let parts_layout = wgpu::VertexBufferLayout {
             array_stride: 8,
@@ -540,7 +590,7 @@ impl ScatterRenderer {
             ScatterOutput::SharedPass { samples, reversed_depth, .. } => (samples.max(1), reversed_depth),
             _ => (1, false),
         };
-        let make = |cull: Option<wgpu::Face>, shaded: bool, label: &str| {
+        let make = |cull: Option<wgpu::Face>, shaded: bool, solid: bool, label: &str| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(if shaded { &draw_pl } else { &depth_pl }),
@@ -548,7 +598,7 @@ impl ScatterRenderer {
                     module: &module,
                     entry_point: Some(if shaded { "vs_main" } else { "vs_depth" }),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[Some(vbl.clone()), Some(parts_layout.clone())],
+                    buffers: &[Some(places_layout.clone()), Some(looks_layout.clone()), Some(parts_layout.clone())],
                 },
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
@@ -558,7 +608,7 @@ impl ScatterRenderer {
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: if shaded { options.depth_format } else { options.depth_view_format },
-                    depth_write_enabled: Some(true),
+                    depth_write_enabled: Some(solid),
                     depth_compare: Some(if shaded && reversed {
                         wgpu::CompareFunction::Greater
                     } else {
@@ -575,17 +625,18 @@ impl ScatterRenderer {
                     module: &module,
                     entry_point: Some("fs_main"),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &targets,
+                    targets: if solid { &targets } else { &over },
                 }),
                 multiview_mask: None,
                 cache: None,
             })
         };
         let back = Some(wgpu::Face::Back);
-        let draw_one_sided = make(back, true, "tessera_scatter_draw_one_sided");
-        let draw_two_sided = make(None, true, "tessera_scatter_draw_two_sided");
-        let depth_one_sided = make(back, false, "tessera_scatter_depth_one_sided");
-        let depth_two_sided = make(None, false, "tessera_scatter_depth_two_sided");
+        let draw_one_sided = make(back, true, true, "tessera_scatter_draw_one_sided");
+        let draw_two_sided = make(None, true, true, "tessera_scatter_draw_two_sided");
+        let depth_one_sided = make(back, false, true, "tessera_scatter_depth_one_sided");
+        let depth_two_sided = make(None, false, true, "tessera_scatter_depth_two_sided");
+        let draw_see_through = geometry.see_through.contains(&true).then(|| make(None, true, false, "tessera_scatter_draw_see_through"));
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         if let Some(err) = pollster::block_on(scope.pop()) {
             return Err(ScatterError(format!("scatter shader/pipeline: {err}")));
@@ -601,6 +652,7 @@ impl ScatterRenderer {
             cull_pipeline,
             draw_one_sided,
             draw_two_sided,
+            draw_see_through,
             depth_one_sided,
             depth_two_sided,
             unused: Vec::new(),
@@ -621,7 +673,7 @@ impl ScatterRenderer {
     }
 
     /// Replaces every prototype (shapes that deform, ground that was dug) without rebuilding the
-    /// pipelines. The instance list, the ground responses and the sway are dropped: call
+    /// pipelines; see-through ones are drawn only if there were some from the start. The instance list, the ground responses and the sway are dropped: call
     /// [`Self::set_instances`], and [`Self::set_ground`] if there is a ground map, before drawing.
     pub fn set_prototypes(&mut self, device: &wgpu::Device, protos: &[ScatterPrototype]) -> Result<(), ScatterError> {
         validate_prototypes(protos)?;
@@ -762,12 +814,14 @@ impl ScatterRenderer {
         let p = g.protos_cpu.get(proto as usize).filter(|p| lod < p.lod_count).ok_or_else(|| ScatterError(format!("there is no level {lod} of prototype {proto}")))?;
         let k = (p.first_bucket + lod) as usize;
         let from = g.buckets_cpu[k].base_vertex as usize;
-        let all = (g.vertex_bytes / (std::mem::size_of::<ScatterVertex>() as u64 + 8)) as usize;
-        let have = g.buckets_cpu.get(k + 1).map_or(all, |b| b.base_vertex as usize) - from;
+        let have = g.buckets_cpu.get(k + 1).map_or(g.vertices, |b| b.base_vertex as usize) - from;
         if vertices.len() != have {
             return Err(ScatterError(format!("prototype {proto} has {have} vertices, not {}", vertices.len())));
         }
-        queue.write_buffer(&g.vertices, (from * std::mem::size_of::<ScatterVertex>()) as u64, bytemuck::cast_slice(vertices));
+        let places: Vec<[f32; 3]> = vertices.iter().map(|v| v.pos).collect();
+        let looks: Vec<VertexLook> = vertices.iter().map(VertexLook::from).collect();
+        queue.write_buffer(&g.places, (from * std::mem::size_of::<[f32; 3]>()) as u64, bytemuck::cast_slice(&places));
+        queue.write_buffer(&g.looks, (from * std::mem::size_of::<VertexLook>()) as u64, bytemuck::cast_slice(&looks));
         Ok(())
     }
 
@@ -1000,13 +1054,13 @@ impl ScatterRenderer {
         if let Some(map) = &self.sun_map {
             pass.set_bind_group(3, &map.bind, &[]);
         }
-        self.draw_with(pass, 0, &self.draw_one_sided, &self.draw_two_sided);
+        self.draw_with(pass, 0, [Some(&self.draw_one_sided), Some(&self.draw_two_sided), self.draw_see_through.as_ref()]);
     }
 
     /// Records a depth-only view into a pass with one depth attachment and no colour. Call after
     /// [`Self::encode_cull_view`] for the same view.
     pub fn draw_depth(&self, pass: &mut wgpu::RenderPass<'_>, view: u32) {
-        self.draw_with(pass, view, &self.depth_one_sided, &self.depth_two_sided);
+        self.draw_with(pass, view, [Some(&self.depth_one_sided), Some(&self.depth_two_sided), None]);
     }
 
     /// Works out on the CPU which (prototype, LOD) buckets `camera` leaves empty and makes no draw
@@ -1052,21 +1106,24 @@ impl ScatterRenderer {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         view: u32,
-        one_sided: &wgpu::RenderPipeline,
-        two_sided: &wgpu::RenderPipeline,
+        // for one-sided, two-sided and see-through shapes, in this order
+        pipelines: [Option<&wgpu::RenderPipeline>; 3],
     ) {
         let Some(set) = &self.set else { return };
         let skip = self.unused.get(view as usize);
         let Some(view) = set.views.get(view as usize) else { return };
         pass.set_bind_group(0, &view.frame_bind, &[]);
         pass.set_bind_group(1, &view.draw_bind, &[]);
-        pass.set_vertex_buffer(0, self.geometry.vertices.slice(..));
-        pass.set_vertex_buffer(1, self.geometry.parts.slice(..));
+        pass.set_vertex_buffer(0, self.geometry.places.slice(..));
+        pass.set_vertex_buffer(1, self.geometry.looks.slice(..));
+        pass.set_vertex_buffer(2, self.geometry.parts.slice(..));
         pass.set_index_buffer(self.geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
-        for two in [false, true] {
-            pass.set_pipeline(if two { two_sided } else { one_sided });
+        for (kind, pipeline) in pipelines.into_iter().enumerate() {
+            let Some(pipeline) = pipeline else { continue };
+            pass.set_pipeline(pipeline);
             for (b, &cap) in set.bucket_capacity.iter().enumerate() {
-                if cap == 0 || self.geometry.two_sided[b] != two || skip.is_some_and(|s| s.get(b) == Some(&true)) {
+                let of = if self.geometry.see_through[b] { 2 } else { usize::from(self.geometry.two_sided[b]) };
+                if cap == 0 || of != kind || skip.is_some_and(|s| s.get(b) == Some(&true)) {
                     continue;
                 }
                 pass.set_bind_group(2, &self.draw_params_bind, &[b as u32 * self.geometry.draw_params_stride]);

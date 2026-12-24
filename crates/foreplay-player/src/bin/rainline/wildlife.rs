@@ -42,6 +42,8 @@ struct Kind {
     shy: f32,
     walk: f32,
     run: f32,
+    /// Locks of fur that stand off its skin.
+    locks: usize,
 }
 
 const fn kind(
@@ -49,6 +51,7 @@ const fn kind(
     plan: fn(u64) -> Plan,
     cell: f32,
     [shy, walk, run]: [f32; 3],
+    locks: usize,
 ) -> Kind {
     Kind {
         species,
@@ -57,16 +60,23 @@ const fn kind(
         shy,
         walk,
         run,
+        locks,
     }
 }
 
 const DEER: [f32; 3] = [12.0, 1.15, 8.0];
-const DOE: Kind = kind(Species::Deer, Plan::deer, 0.007, DEER);
-const BUCK: Kind = kind(Species::Deer, Plan::buck, 0.007, DEER);
-const BEAR: Kind = kind(Species::Bear, Plan::bear, 0.009, [7.0, 1.0, 6.5]);
-const WOLF: Kind = kind(Species::Wolf, Plan::wolf, 0.007, [15.0, 1.3, 9.5]);
-const LYNX: Kind = kind(Species::Lynx, Plan::lynx, 0.007, [17.0, 0.9, 8.0]);
-const RACCOON: Kind = kind(Species::Raccoon, Plan::raccoon, 0.0045, [7.0, 0.55, 3.6]);
+const DOE: Kind = kind(Species::Deer, Plan::deer, 0.007, DEER, 0);
+const BUCK: Kind = kind(Species::Deer, Plan::buck, 0.007, DEER, 0);
+const BEAR: Kind = kind(Species::Bear, Plan::bear, 0.009, [7.0, 1.0, 6.5], 50_000);
+const WOLF: Kind = kind(Species::Wolf, Plan::wolf, 0.007, [15.0, 1.3, 9.5], 42_000);
+const LYNX: Kind = kind(Species::Lynx, Plan::lynx, 0.007, [17.0, 0.9, 8.0], 36_000);
+const RACCOON: Kind = kind(
+    Species::Raccoon,
+    Plan::raccoon,
+    0.0045,
+    [7.0, 0.55, 3.6],
+    24_000,
+);
 
 /// Everybody who lives here, each with the seed of its body.
 const ALL: [(Kind, u64); 10] = [
@@ -688,7 +698,10 @@ impl Wildlife {
                     while let Some((kind, seed)) =
                         ALL.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
                     {
-                        let body = (kind.plan)(*seed).grow(kind.cell);
+                        let mut body = (kind.plan)(*seed).grow(kind.cell);
+                        if kind.locks > 0 {
+                            body = body.furred(kind.locks);
+                        }
                         if let Ok(mut done) = done.lock() {
                             done.push(((kind.species as usize, *seed), body));
                         }

@@ -1,20 +1,29 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|otter|otter-head|otter-side|otter-bare|flamingo|flamingo-head|flamingo-feet|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|bee|bee-head|bee-wing|sealion|sealion-head|sealion-bare|batray|batray-head|shark|shark-head|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
+mod batray;
+mod beast;
+mod bee;
 mod camel;
+mod condor;
 mod down;
 mod flamingo;
+mod flamingo_inside;
 mod garibaldi;
 mod hummingbird;
 mod hummingbird_inside;
 mod jelly;
+mod leopard;
 mod macaw;
 mod otter;
+mod otter_inside;
+mod sealion;
+mod toucan;
 mod trace;
 
-use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
-use foreplay_fauna::{Act, Creature, WingSkin};
+use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_fauna::{Act, Creature, Plan, WingSkin};
 use std::f32::consts::{PI, TAU};
 use trace::{Corner, Lens, Matter, Rng, Scene, Tri, develop};
 
@@ -309,8 +318,14 @@ fn main() {
     if what.starts_with("morpho") {
         return jungle(&out, &what, (w, h), rays);
     }
-    if what.starts_with("garibaldi") {
+    if what.starts_with("garibaldi") || what.starts_with("shark") || what.starts_with("batray") {
         return reef(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("bee") {
+        return garden_bee(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("sealion") {
+        return coast(&out, &what, (w, h), rays);
     }
     if what.starts_with("jelly") {
         return deep(&out, &what, (w, h), rays);
@@ -323,6 +338,15 @@ fn main() {
     }
     if what.starts_with("hummingbird") {
         return hover(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("wolf") {
+        return winter(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("condor") {
+        return soar(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("toucan") {
+        return perched(&out, &what, (w, h), rays);
     }
     if what.starts_with("macaw") {
         return parrot(&out, &what, (w, h), rays);
@@ -528,7 +552,7 @@ fn garden(seed: u64, ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
 fn parrot(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let (w, h) = if what == "macaw" { (h, w) } else { (w, h) };
     let start = std::time::Instant::now();
-    let bird = macaw::Macaw::new(&mut Rng(3));
+    let mut bird = macaw::Macaw::new(&mut Rng(3));
     println!("{} triangles", bird.tris.len());
     let (eye, to, view, open) = match what {
         "macaw" => (
@@ -557,13 +581,14 @@ fn parrot(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let sky = |d: Vec3| {
         vec3(0.10, 0.13, 0.05).lerp(vec3(0.66, 0.80, 0.98), smooth(-0.25, 0.55, d.y)) * 0.95
     };
+    let tris = std::mem::take(&mut bird.tris);
     let matter = |k: u16, c: &Corner, front: bool, fine: f32| bird.matter(k, c, front, fine);
     let sun = (
         vec3(0.75, 0.85, 0.30),
         vec3(3.3, 3.0, 2.5) * PI * 0.80,
         0.04,
     );
-    let scene = Scene::new(bird.tris.clone(), &matter, &sky, &backdrop, sun);
+    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
     let lens = Lens {
         eye,
         to,
@@ -576,9 +601,226 @@ fn parrot(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     save(out, &pic, w, 0.62);
 }
 
+fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let close = what == "wolf-head";
+    let (cell, hairs, near) = match what {
+        "wolf-bare" => (0.006, 0, -9.0),
+        "wolf-head" => (0.0024, 1_800_000, 0.05),
+        _ => (0.005, 2_400_000, -9.0),
+    };
+    let mut beast = beast::Beast::new(&Plan::wolf(3), cell, hairs, near, 3.62, &mut Rng(3));
+    println!(
+        "{} triangles, {:.1} s",
+        beast.tris.len(),
+        start.elapsed().as_secs_f32()
+    );
+    let at = beast.body;
+    let (eye, to, view, open) = if close {
+        (
+            beast.head + vec3(1.05, 0.02, 1.25),
+            beast.head + vec3(0.0, -0.07, -0.06),
+            0.36,
+            0.010,
+        )
+    } else {
+        (
+            at + vec3(2.9, -0.06, 1.95),
+            at + vec3(0.0, -0.20, 0.27),
+            0.41,
+            0.020,
+        )
+    };
+    let sky = |d: Vec3| {
+        let up = d.y.max(0.0);
+        let c = vec3(0.60, 0.66, 0.74).lerp(vec3(0.30, 0.42, 0.62), 1.0 - (-2.5 * up).exp());
+        c.lerp(vec3(0.62, 0.68, 0.76), smooth(0.0, -0.05, d.y)) * 0.85
+    };
+    // Far trees in the haze.
+    let backdrop = |d: Vec3| {
+        let a = d.z.atan2(-d.x);
+        let wood = 0.5
+            + 0.35 * macaw::noise(vec2(a * 26.0, d.y * 1.5))
+            + 0.25 * macaw::noise(vec2(a * 70.0, 3.0));
+        vec3(0.12, 0.135, 0.145).lerp(vec3(0.50, 0.55, 0.62), wood.clamp(0.0, 1.0))
+            * (0.8 + 0.8 * smooth(0.1, 0.6, d.y))
+    };
+    let sun = (
+        vec3(0.60, 0.52, 0.75),
+        vec3(3.5, 3.0, 2.35) * PI * 0.55,
+        0.03,
+    );
+    let tris = std::mem::take(&mut beast.tris);
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| beast.matter(k, c, fine);
+    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open,
+        focus: (to - eye).length() - if close { 0.10 } else { 0.18 },
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.62);
+}
+
+fn perched(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let mut bird = toucan::Toucan::new(&mut Rng(3));
+    println!("{} triangles", bird.tris.len());
+    let (eye, to, view, open) = match what {
+        "toucan" => (
+            vec3(1000.0, 10.0, 560.0),
+            vec3(0.0, -118.0, -18.0),
+            0.315,
+            7.0,
+        ),
+        "toucan-head" => (vec3(620.0, 40.0, 330.0), vec3(0.0, -12.0, 34.0), 0.27, 3.0),
+        "toucan-wing" => {
+            let to = bird.place(165.0, 1.1);
+            (to + vec3(560.0, 150.0, -60.0), to, 0.26, 2.5)
+        }
+        _ => (
+            vec3(420.0, -110.0, 330.0),
+            vec3(0.0, -196.0, -50.0),
+            0.26,
+            2.5,
+        ),
+    };
+    let backdrop = garden(23, (to - eye).normalize());
+    let backdrop = |d: Vec3| backdrop(d) * 0.75;
+    let sky = |d: Vec3| {
+        vec3(0.07, 0.10, 0.04).lerp(vec3(0.78, 0.88, 0.98), smooth(-0.15, 0.75, d.y)) * 1.0
+    };
+    let tris = std::mem::take(&mut bird.tris);
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| bird.matter(k, c, fine);
+    let sun = (
+        vec3(0.62, 0.95, 0.55),
+        vec3(3.2, 3.0, 2.6) * PI * 0.62,
+        0.09,
+    );
+    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open,
+        focus: (to - eye).length() - 18.0,
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.62);
+}
+
+/// A desert canyon far off, its walls one behind the other, and the sky over it.
+fn canyon(d: Vec3) -> Vec3 {
+    let (az, el) = (d.x.atan2(-d.z), d.y.asin());
+    let n = |x: f32, y: f32| macaw::noise(vec2(x, y));
+    // Fair-weather clouds, long and thin.
+    let p = vec2(az * 5.0, el * 15.0);
+    let puff = n(p.x, p.y) + 0.5 * n(p.x * 2.1 + 7.0, p.y * 2.3) + 0.25 * n(p.x * 4.7, p.y * 5.1);
+    let mut c = vec3(0.58, 0.72, 0.86).lerp(vec3(0.070, 0.235, 0.62), smooth(0.02, 0.50, el));
+    c = c.lerp(vec3(0.95, 0.91, 0.87), 0.70 * smooth(0.05, 1.05, puff));
+    let haze = vec3(0.56, 0.60, 0.70);
+    for k in 0..5 {
+        let k = k as f32;
+        // Mesas: flat tops, steep sides, screes below.
+        let q = az * (6.0 + 2.6 * k) + 11.3 * k;
+        let step = |x: f32| smooth(-0.07, 0.07, n(x, 3.0 + k));
+        let top = 0.120 - 0.030 * k
+            + 0.040 * step(q)
+            + 0.020 * step(q * 2.3 + 5.0)
+            + 0.008 * step(q * 5.1 + 2.0)
+            + 0.003 * n(q * 13.0, 1.0);
+        let on = smooth(0.0015, -0.0015, el - top);
+        if on <= 0.0 {
+            continue;
+        }
+        // Beds lie level, whatever the top does.
+        let bed = n(el * 150.0, 40.0 + k + 0.15 * q) + 0.7 * n(el * 420.0, 70.0 + k + 0.3 * q);
+        let gully = n(q * 6.0, 20.0 + el * 9.0)
+            + 0.7 * n(q * 15.0, 50.0 + el * 16.0)
+            + 0.5 * n(q * 37.0, 80.0 + el * 30.0);
+        // Walls take the low sun, gullies keep their shade.
+        let rock = vec3(0.47, 0.170, 0.080).lerp(vec3(0.66, 0.36, 0.21), smooth(-0.6, 1.2, bed))
+            * (0.80 + 0.45 * smooth(-0.9, 0.9, gully));
+        let scree = vec3(0.30, 0.21, 0.13) * (0.9 + 0.2 * gully);
+        let rock = rock.lerp(scree, smooth(0.050, 0.085, top - el + 0.012 * gully));
+        let far = 0.50 - 0.10 * k;
+        c = c.lerp(rock.lerp(haze, far), on);
+    }
+    c
+}
+
+fn soar(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    // Seen from below and ahead of it, one wing up: it leans into its turn.
+    let seen = vec3(0.42, -0.70, 0.58).normalize();
+    let to_eye = vec3(0.0, -0.20, 1.0).normalize();
+    let frame = |z: Vec3, x: Vec3| {
+        let x = (x - z * x.dot(z)).normalize();
+        Mat3::from_cols(x, z.cross(x), z)
+    };
+    let slant = 0.50f32;
+    let turn = Quat::from_mat3(
+        &(frame(to_eye, vec3(slant.cos(), slant.sin(), 0.0)) * frame(seen, Vec3::X).transpose()),
+    );
+    let cell = if what == "condor-head" { 0.62 } else { 0.9 };
+    let mut bird = condor::Condor::new(cell, turn, &mut Rng(3));
+    println!("{} triangles", bird.tris.len());
+    let (eye, to, view, open) = match what {
+        "condor" => {
+            let to = turn * vec3(60.0, 0.0, -150.0);
+            (to + to_eye * 9000.0, to, 0.240, 12.0)
+        }
+        "condor-head" => {
+            let to = bird.face(vec3(-20.0, -14.0, 0.0));
+            (to + to_eye * 2200.0, to, 0.105, 7.0)
+        }
+        _ => {
+            let to = bird.wing(520.0, -190.0);
+            (to + to_eye * 4200.0, to, 0.14, 6.0)
+        }
+    };
+    let sky = |d: Vec3| {
+        // Red rock below throws its light back up.
+        vec3(0.34, 0.185, 0.105).lerp(vec3(0.42, 0.60, 0.92), smooth(-0.20, 0.35, d.y))
+    };
+    let tris = std::mem::take(&mut bird.tris);
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| bird.matter(k, c, fine);
+    let sun = (
+        vec3(-0.50, 0.16, 0.85),
+        vec3(3.4, 2.80, 2.05) * PI * 0.72,
+        0.03,
+    );
+    // Miles behind the bird, so out of focus.
+    let backdrop = |d: Vec3| {
+        let (x, y) = d.any_orthonormal_pair();
+        (0..12)
+            .map(|i| {
+                let (s, c) = (i as f32 * 2.4).sin_cos();
+                let r = 0.0042 * ((i as f32 + 0.5) / 12.0).sqrt();
+                canyon((d + (x * c + y * s) * r).normalize()) / 12.0
+            })
+            .sum::<Vec3>()
+    };
+    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open,
+        focus: (to - eye).length() - if what == "condor-head" { 25.0 } else { 0.0 },
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.62);
+}
+
 fn hover(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
-    let bird = hummingbird::Hummingbird::new(
+    let mut bird = hummingbird::Hummingbird::new(
         &mut Rng(3),
         match what {
             "hummingbird-inside" => 0,
@@ -619,13 +861,14 @@ fn hover(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let sky = |d: Vec3| {
         vec3(0.11, 0.14, 0.06).lerp(vec3(0.66, 0.80, 0.98), smooth(-0.25, 0.55, d.y)) * 0.95
     };
+    let tris = std::mem::take(&mut bird.tris);
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| bird.matter(k, c, fine);
     let sun = (
         vec3(0.80, 0.34, 0.62),
         vec3(3.3, 3.0, 2.5) * PI * 0.72,
         0.05,
     );
-    let scene = Scene::new(bird.tris.clone(), &matter, &sky, &backdrop, sun);
+    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
     let lens = Lens {
         eye,
         to,
@@ -640,7 +883,14 @@ fn hover(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
 
 fn lagoon(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
-    let bird = flamingo::Flamingo::new(&mut Rng(3));
+    let mut bird = flamingo::Flamingo::new(
+        &mut Rng(3),
+        match what {
+            "flamingo-inside" => 0,
+            "flamingo-muscles" => 1,
+            _ => 2,
+        },
+    );
     println!("{} triangles", bird.tris.len());
     let (from, to, view, open) = match what {
         "flamingo" => (
@@ -648,6 +898,12 @@ fn lagoon(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             vec3(0.0, -178.0, 6.0),
             0.172,
             14.0,
+        ),
+        "flamingo-inside" | "flamingo-muscles" => (
+            vec3(5200.0, 330.0, 900.0),
+            vec3(0.0, -60.0, 20.0),
+            0.108,
+            5.0,
         ),
         "flamingo-head" => (
             vec3(2300.0, 150.0, 700.0),
@@ -704,13 +960,14 @@ fn lagoon(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         far.lerp(blue, smooth(0.10, 0.24, d.y)) * 0.95
     };
     let backdrop = |d: Vec3| trees(d) * 1.1;
+    let tris = std::mem::take(&mut bird.tris);
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| bird.matter(k, c, fine);
     let sun = (
         vec3(0.72, 0.80, 0.42),
         vec3(3.3, 3.0, 2.5) * PI * 0.72,
         0.03,
     );
-    let scene = Scene::new(bird.tris.clone(), &matter, &sky, &backdrop, sun);
+    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
     let lens = Lens {
         eye,
         to,
@@ -731,7 +988,7 @@ fn desert(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "camel-head" => (0.0026, 1_500_000),
         _ => (0.007, 1_900_000),
     };
-    let camel = camel::Camel::new(cell, hairs, close, &mut Rng(3));
+    let mut camel = camel::Camel::new(cell, hairs, close, &mut Rng(3));
     println!(
         "{} triangles, {} steps, {:.1} s",
         camel.tris.len(),
@@ -771,8 +1028,9 @@ fn desert(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         vec3(3.6, 3.05, 2.30) * PI * 0.80,
         0.006,
     );
+    let tris = std::mem::take(&mut camel.tris);
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| camel.matter(k, c, fine);
-    let scene = Scene::new(camel.tris.clone(), &matter, &sky, &sky, sun);
+    let scene = Scene::new(tris, &matter, &sky, &sky, sun);
     println!("{:.1} s to sort", start.elapsed().as_secs_f32());
     let lens = Lens {
         eye,
@@ -790,10 +1048,20 @@ fn kelp(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
     let (cells, hairs) = match what {
         "otter-bare" => ([0.0010, 0.0024], [0, 0]),
+        "otter-inside" | "otter-muscles" => ([0.002; 2], [0, 0]),
         "otter-head" => ([0.0006, 0.0024], [1_100_000, 700_000]),
         _ => ([0.0010, 0.0020], [600_000, 1_500_000]),
     };
-    let otter = otter::Otter::new(cells, hairs, &mut Rng(3));
+    let mut otter = otter::Otter::new(
+        cells,
+        hairs,
+        match what {
+            "otter-inside" => 0,
+            "otter-muscles" => 1,
+            _ => 2,
+        },
+        &mut Rng(3),
+    );
     println!(
         "{} triangles, {:.1} s",
         otter.tris.len(),
@@ -806,6 +1074,9 @@ fn kelp(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             0.096,
             0.010,
         ),
+        "otter-inside" | "otter-muscles" => {
+            (vec3(1.0, 3.6, 4.3), vec3(0.50, 0.16, 0.0), 0.146, 0.003)
+        }
         "otter-side" => (vec3(0.0, 1.4, 5.0), vec3(0.44, 0.06, 0.0), 0.17, 0.004),
         _ => (vec3(2.0, 1.05, 4.3), vec3(0.41, 0.050, 0.0), 0.156, 0.014),
     };
@@ -825,14 +1096,128 @@ fn kelp(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         vec3(3.5, 3.05, 2.45) * PI * 0.74,
         0.012,
     );
+    let tris = std::mem::take(&mut otter.tris);
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| otter.matter(k, c, fine);
-    let scene = Scene::new(otter.tris.clone(), &matter, &sky, &sky, sun);
+    let scene = Scene::new(tris, &matter, &sky, &sky, sun);
     let lens = Lens {
         eye,
         to,
         view,
         open,
         focus: from.length() - if what == "otter-head" { 0.05 } else { 0.06 },
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.62);
+}
+
+/// A honey bee on a coneflower.
+fn garden_bee(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let mut rng = Rng(5);
+    let turn = Quat::from_rotation_y(0.35) * Quat::from_rotation_z(-0.10);
+    let cell = if what == "bee-head" { 0.018 } else { 0.026 };
+    let mut bee = bee::Bee::new(cell, vec3(1.6, 6.2, 0.6), turn, &mut rng);
+    let mut tris = std::mem::take(&mut bee.tris);
+    flower(&mut tris, &mut rng);
+    println!("{} triangles", tris.len());
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| {
+        let (through, rough, gloss, colour) = match k {
+            FUR => (c.colour * 0.45, 0.45, 0.022, c.colour),
+            CONE => (c.colour * 0.15, 0.40, 0.040, c.colour),
+            PETAL => {
+                let line = (c.uv.x * 150.0 + (c.uv.y * 9.0).sin() * 0.8).sin() * 0.5 + 0.5;
+                let v = c.uv.y % 2.0;
+                let colour = c.colour * (0.80 + 0.24 * line) * (0.72 + 0.4 * smooth(0.0, 0.7, v));
+                (colour * vec3(0.85, 0.55, 0.75), 0.5, 0.040, colour)
+            }
+            _ => return bee.matter(k, c, fine),
+        };
+        Some(Matter {
+            colour,
+            through,
+            rough,
+            gloss,
+            n: c.n,
+            film: Vec2::ZERO,
+        })
+    };
+    let (from, to, view, open) = match what {
+        "bee-head" => (
+            vec3(76.0, 13.0, 40.0),
+            bee.put(vec3(2.7, -0.7, 0.3)),
+            0.052,
+            0.60,
+        ),
+        "bee-wing" => (
+            vec3(-12.0, 78.0, 44.0),
+            bee.put(vec3(-4.6, 0.8, 2.6)),
+            0.075,
+            0.45,
+        ),
+        _ => (
+            vec3(44.0, 40.0, 84.0),
+            bee.put(vec3(-1.7, -0.9, 0.0)),
+            0.108,
+            0.95,
+        ),
+    };
+    let sky = |d: Vec3| {
+        let up = d.y * 0.5 + 0.5;
+        vec3(0.16, 0.20, 0.07).lerp(vec3(0.62, 0.80, 1.05), smooth(0.40, 0.75, up)) * 0.95
+    };
+    let backdrop = garden(23, -from.normalize());
+    let sun = (
+        vec3(0.50, 0.70, 0.52),
+        vec3(3.3, 3.0, 2.5) * PI * 0.85,
+        0.02,
+    );
+    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    let lens = Lens {
+        eye: to + from,
+        to,
+        view,
+        open,
+        focus: from.length() - 1.6,
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.62);
+}
+
+/// A sea lion on a rock over the sea, in morning sun.
+fn coast(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let (from, to, view, open) = match what {
+        "sealion-head" => (vec3(1.5, 0.22, 2.3), vec3(0.47, 0.745, 0.0), 0.120, 0.014),
+        _ => (vec3(0.95, 0.62, 3.9), vec3(-0.02, 0.420, 0.0), 0.292, 0.022),
+    };
+    let (cells, hairs) = match what {
+        "sealion-bare" => ([0.0020, 0.0045], 0),
+        "sealion-head" => ([0.0009, 0.0040], 2_500_000),
+        _ => ([0.0014, 0.0030], 2_500_000),
+    };
+    let mut lion = sealion::SeaLion::new(cells, hairs, to + from, &mut Rng(3));
+    println!("{} triangles", lion.tris.len());
+    let sky = |d: Vec3| {
+        let up = d.y.max(0.0);
+        let blue = vec3(0.78, 0.85, 0.90).lerp(vec3(0.13, 0.30, 0.62), 1.0 - (-3.2 * up).exp());
+        blue * 0.95
+    };
+    let sun = (
+        vec3(0.52, 0.72, 0.48),
+        vec3(3.5, 3.1, 2.55) * PI * 0.72,
+        0.012,
+    );
+    let tris = std::mem::take(&mut lion.tris);
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| lion.matter(k, c, fine);
+    let scene = Scene::new(tris, &matter, &sky, &sky, sun);
+    let lens = Lens {
+        eye: to + from,
+        to,
+        view,
+        open,
+        focus: from.length() - if what == "sealion-head" { 0.07 } else { 0.16 },
     };
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
@@ -874,10 +1259,32 @@ fn deep(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
 
 fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
-    let fish = garibaldi::Garibaldi::new(&mut Rng(3));
-    println!("{} triangles", fish.tris.len());
+    type Look = Box<dyn Fn(u16, &Corner, f32) -> Option<Matter> + Sync>;
+    let (tris, look): (Vec<Tri>, Look) = if what.starts_with("shark") {
+        let mut fish = leopard::Leopard::new(&mut Rng(3));
+        let tris = std::mem::take(&mut fish.tris);
+        (tris, Box::new(move |k, c, fine| fish.matter(k, c, fine)))
+    } else if what.starts_with("batray") {
+        let mut fish = batray::Batray::new(0.0021, &mut Rng(3));
+        let tris = std::mem::take(&mut fish.tris);
+        (tris, Box::new(move |k, c, fine| fish.matter(k, c, fine)))
+    } else {
+        let mut fish = garibaldi::Garibaldi::new(&mut Rng(3));
+        let tris = std::mem::take(&mut fish.tris);
+        (tris, Box::new(move |k, c, fine| fish.matter(k, c, fine)))
+    };
+    println!("{} triangles", tris.len());
     let (from, to, view, open) = match what {
         "garibaldi-head" => (vec3(-1.5, 0.35, 4.6), vec3(0.17, 0.025, 0.05), 0.095, 0.030),
+        "batray" => (vec3(-1.80, 1.35, 0.80), vec3(0.46, 0.03, 0.0), 0.50, 0.012),
+        "batray-head" => (vec3(-1.25, 0.42, 0.95), vec3(0.14, 0.02, 0.03), 0.24, 0.008),
+        "shark" => (
+            vec3(-1.15, 0.16, 2.2),
+            vec3(0.47, -0.030, 0.0),
+            0.325,
+            0.012,
+        ),
+        "shark-head" => (vec3(-0.75, -0.10, 1.5), vec3(0.135, 0.0, 0.0), 0.17, 0.008),
         _ => (vec3(-1.3, 0.45, 4.6), vec3(0.60, 0.0, 0.03), 0.225, 0.040),
     };
     let sky = |d: Vec3| {
@@ -898,7 +1305,7 @@ fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let eye = to + from;
     let near = from.length();
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| {
-        let mut m = fish.matter(k, c, fine)?;
+        let mut m = look(k, c, fine)?;
         let far = (c.p.distance(eye) - near - 0.4).max(0.0);
         if fine > 0.0 && far > 0.0 {
             let murk = 1.0 - (-0.30 * far).exp();
@@ -911,13 +1318,18 @@ fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         vec3(3.0, 3.3, 2.9) * PI * 0.62,
         0.05,
     );
-    let scene = Scene::new(fish.tris.clone(), &matter, &sky, &backdrop, sun);
+    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
     let lens = Lens {
         eye,
         to,
         view,
         open,
-        focus: near - 0.10,
+        focus: near
+            - if !what.starts_with("garibaldi") {
+                0.05
+            } else {
+                0.10
+            },
     };
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());

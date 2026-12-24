@@ -502,6 +502,7 @@ impl IslandGame {
         if let Some(c) = self.alive.crowd.as_mut() {
             c.use_persona_people(7);
         }
+        self.alive.riders = Some(super::riders::Riders::default());
         self.combat.use_persona_people(11);
     }
 
@@ -510,7 +511,7 @@ impl IslandGame {
         // `parts:denim,tweed` and `parts_crash:..` name the cars
         let (spawn, names) = spawn.split_once(':').unwrap_or((spawn, ""));
         let base = match spawn {
-            "car" | "lineup" | "crash" | "parts" | "parts_crash" | "parts_clash" | "parts_seat" | "parts_kick" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
+            "car" | "lineup" | "crash" | "parts" | "parts_crash" | "parts_clash" | "parts_seat" | "parts_kick" | "parts_traffic" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
             "skydive" => "lookout",
             "surf" => "surf_beach",
             "skate" | "skatepark" => "plaza",
@@ -655,7 +656,15 @@ impl IslandGame {
                     avatar.place(p.with_y(world.height(p.x, p.z)), to_anim_yaw(yaw));
                 }
             }
-            // the same, at the wheel of the one that goes straight on
+            // two streams of traffic on the coast road; an oncoming driver nods off
+            "parts_traffic" => {
+                if let Some((p, face)) = super::traffic::Traffic::head_on_view(lay) {
+                    garage.head_on = Some((95.0, 1.5));
+                    yaw = face.x.atan2(-face.z);
+                    avatar.place(p.with_y(world.height(p.x, p.z)), to_anim_yaw(yaw));
+                }
+            }
+            // the same as `parts_clash`, at the wheel of the one that goes straight on
             "parts_seat" => {
                 if garage.clash_course(lay, &world, 100.0).is_some() {
                     garage.autopilot.remove(&0);
@@ -1236,7 +1245,8 @@ impl IslandGame {
         }
 
         // ---- combat (on foot only)
-        self.combat.holstered = self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work());
+        // (nor does anyone who stands and watches the traffic)
+        self.combat.holstered = self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work()) || self.garage.head_on.is_some();
         if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy && !self.combat.holstered {
             if lock_edge {
                 self.combat.toggle_lock_on();

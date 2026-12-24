@@ -74,9 +74,14 @@ pub struct Looks {
 impl Looks {
     /// `sun` points to the sun, see [`Baked`].
     pub fn of(d: &Dunes, sun: [f32; 3], wind: Blow) -> Self {
+        Self::shaded(d, d, sun, wind)
+    }
+
+    /// The same, but the shade is that of `ground`: without the houses, say, that throw their own.
+    pub fn shaded(d: &Dunes, ground: &Dunes, sun: [f32; 3], wind: Blow) -> Self {
         let n = d.side();
         // light travels away from the sun
-        let shade = d.shade((-sun[2]).atan2(-sun[0]), sun[1] / sun[0].hypot(sun[2]).max(1e-3));
+        let shade = ground.shade((-sun[2]).atan2(-sun[0]), sun[1] / sun[0].hypot(sun[2]).max(1e-3));
         let plumes = d.plumes(wind);
         let state: Vec<[f32; 4]> = (0..n * n).map(|i| [d.air[i], d.pocket[i] - d.ground(i), d.slid[i], if d.sand[i] < 0.05 { -d.rock[i].min(4.0) } else { d.sand[i] }]).collect();
         let flow: Vec<[f32; 4]> = (0..n * n)
@@ -271,11 +276,13 @@ fn upload(queue: &wgpu::Queue, t: &wgpu::Texture, level: u32, bytes: &[u8], w: u
 }
 
 /// Fills a square picture of half floats.
+#[cfg(feature = "live")]
 pub(crate) fn fill(queue: &wgpu::Queue, t: &wgpu::Texture, a: &[[f32; 4]]) {
     upload(queue, t, 0, bytemuck::cast_slice(&halves(a)), t.width(), t.height(), 8);
 }
 
 /// Fills a box of it: x from and up to, z from and up to.
+#[cfg(feature = "live")]
 pub(crate) fn fill_part(queue: &wgpu::Queue, t: &wgpu::Texture, [x0, x1, z0, z1]: [usize; 4], a: &[[f32; 4]]) {
     let (w, h) = ((x1 - x0) as u32, (z1 - z0) as u32);
     queue.write_texture(
@@ -878,7 +885,7 @@ impl Desert {
                 bias: wgpu::DepthBiasState { constant: bias, slope_scale: bias as f32, clamp: 0.0 },
             }),
             multisample: Default::default(),
-            fragment: fs.map(|f| wgpu::FragmentState { module: &m, entry_point: Some(f), compilation_options: Default::default(), targets: &targets }),
+            fragment: fs.map(|f| wgpu::FragmentState { module: &m, entry_point: Some(f), compilation_options: Default::default(), targets: if matches!(pass, Pass::Sun | Pass::Dome) { &[] } else { &targets } }),
             multiview_mask: None,
             cache: None,
         })

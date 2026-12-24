@@ -4030,6 +4030,121 @@ mod tests {
         ]
     }
 
+    /// Exports a small, self-checking ray-query scene for driver bring-up (NVK on SexOS):
+    /// 3 instances of triangle BLASes (one shared by two instances), 192 rays (closest-hit and
+    /// terminate-on-first-hit), then a TLAS-only move of one instance and the same rays again.
+    /// Ground truth comes from the portable compute backend and is cross-checked against the
+    /// hardware ray-query backend when the adapter has one. Writes JSON to
+    /// `$RAYS_HOUSE_RQ_CHECK_OUT` when set.
+    #[test]
+    fn ray_query_driver_check_scene_matches_across_backends() {
+        let rd = WgpuRenderDevice::new_or_fallback();
+        let mut cw = Cwbvh8ComputeBackend::new(&rd);
+        let mut rq = WgpuRayQueryBackend::new(&rd);
+
+        let floor = make_quad_tris(4.0, 0.0, [0.0, 1.0, 0.0]);
+        let plate = make_quad_tris(0.8, 0.0, [0.0, 1.0, 0.0]);
+        let mut scene = GpuSceneContract::new();
+        let (m_floor, m_plate) = (scene.alloc_mesh_id(), scene.alloc_mesh_id());
+        let mat = scene.alloc_material_id();
+        scene.upsert_material(mat, GpuMaterialDesc::pbr([0.8, 0.8, 0.8], 0.8, 0.0));
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(m_floor, floor.clone(), None));
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(m_plate, plate.clone(), None));
+        let (i_floor, i_a, i_b) = (scene.alloc_instance_id(), scene.alloc_instance_id(), scene.alloc_instance_id());
+        let xf_a0 = Mat4::from_translation(Vec3::new(6.0, 1.8, 0.0));
+        let xf_a1 = Mat4::from_translation(Vec3::new(0.0, 1.8, 0.0));
+        let xf_b = Mat4::from_translation(Vec3::new(-1.6, 1.0, 0.8))
+            * Mat4::from_rotation_z(0.35);
+        scene.upsert_instance(i_floor, m_floor, mat, Mat4::IDENTITY, 0);
+        scene.upsert_instance(i_a, m_plate, mat, xf_a0, GPU_INSTANCE_MOVING_CASTER);
+        scene.upsert_instance(i_b, m_plate, mat, xf_b, 0);
+
+        // 8x8 grid of down rays from y=3.6, 8x8 grid of up "shadow" rays from the floor,
+        // and 64 slanted rays; the second half uses terminate-on-first-hit.
+        let mut rays = Vec::new();
+        for k in 0..192u32 {
+            let (gx, gy) = ((k % 8) as f32, ((k / 8) % 8) as f32);
+            let x = -3.0 + 6.0 * (gx + 0.5) / 8.0;
+            let z = -3.0 + 6.0 * (gy + 0.5) / 8.0;
+            let (o, d) = match k / 64 {
+                0 => ([x, 3.6, z], [0.0, -1.0, 0.0]),
+                1 => ([x * 0.5, 0.001, z * 0.5], [0.0, 1.0, 0.0]),
+                _ => ([x, 3.0, 5.0], [-0.1 * x, -0.55, -0.83]),
+            };
+            let dl = Vec3::from_array(d).normalize();
+            rays.push(RayQueryDesc {
+                origin_tmin: [o[0], o[1], o[2], 1e-4],
+                dir_tmax: [dl.x, dl.y, dl.z, 100.0],
+                flags_mask_tag: [u32::from(k % 2 == 1), 0xFF, 0, k],
+            });
+        }
+
+        let run = |cw: &mut Cwbvh8ComputeBackend, rq: &mut WgpuRayQueryBackend, scene: &mut GpuSceneContract| {
+            cw.sync_scene(scene).unwrap();
+            rq.sync_scene(scene).unwrap();
+            (cw.trace_rays(&rays).unwrap(), rq.trace_rays(&rays).unwrap())
+        };
+        let (c0, r0) = run(&mut cw, &mut rq, &mut scene);
+        assert!(scene.set_instance_transform(i_a, xf_a1));
+        let (c1, r1) = run(&mut cw, &mut rq, &mut scene);
+
+        let compare = |c: &[RayHitResult], r: &[RayHitResult]| {
+            for (i, (a, b)) in c.iter().zip(r).enumerate() {
+                assert_eq!(a.is_hit(), b.is_hit(), "ray {i} hit/miss differs");
+                if a.is_hit() && rays[i].flags_mask_tag[0] == 0 {
+                    assert!((a.pos_t[3] - b.pos_t[3]).abs() < 1e-3, "ray {i} t differs");
+                }
+            }
+        };
+        let hw = rq.is_ray_query_supported();
+        if hw {
+            compare(&c0, &r0);
+            compare(&c1, &r1);
+        }
+        let hits0 = c0.iter().filter(|h| h.is_hit()).count();
+        let hits1 = c1.iter().filter(|h| h.is_hit()).count();
+        assert_ne!(hits0, 0);
+        assert_ne!(c0.iter().map(|h| h.is_hit()).collect::<Vec<_>>(), c1.iter().map(|h| h.is_hit()).collect::<Vec<_>>(),
+            "moving instance A must change some answers");
+        println!("[RQ-check] hw_ray_query={hw} rays={} hits before move={hits0} after={hits1}", rays.len());
+
+        if let Ok(path) = std::env::var("RAYS_HOUSE_RQ_CHECK_OUT") {
+            let tri_json = |t: &[GpuPathTriangle]| {
+                t.iter()
+                    .map(|t| format!("[[{},{},{}],[{},{},{}],[{},{},{}]]", t.p0[0], t.p0[1], t.p0[2], t.p1[0], t.p1[1], t.p1[2], t.p2[0], t.p2[1], t.p2[2]))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            let m34 = |m: Mat4| {
+                let r = m.transpose().to_cols_array();
+                format!("[{}]", r[..12].iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(","))
+            };
+            let hits = |h: &[RayHitResult]| {
+                h.iter()
+                    .map(|h| if h.is_hit() { format!("{{\"t\":{:.5},\"instance\":{}}}", h.pos_t[3], h.normal_inst[3].to_bits()) } else { "null".into() })
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            let ray_json = rays
+                .iter()
+                .map(|r| format!("{{\"o\":[{},{},{}],\"d\":[{},{},{}],\"tmin\":{},\"tmax\":{},\"terminate_on_first_hit\":{}}}",
+                    r.origin_tmin[0], r.origin_tmin[1], r.origin_tmin[2], r.dir_tmax[0], r.dir_tmax[1], r.dir_tmax[2],
+                    r.origin_tmin[3], r.dir_tmax[3], r.flags_mask_tag[0] == 1))
+                .collect::<Vec<_>>()
+                .join(",\n  ");
+            let json = format!(
+                "{{\n\"about\":\"Rays House ray-query driver check. Non-indexed float32x3 triangles, all OPAQUE, cull mask 0xFF. Transforms are row-major 3x4 (VkTransformMatrixKHR). Hits for terminate_on_first_hit rays: only hit/miss is meaningful. 'instance' = instanceCustomIndex (== instance slot). Step 2 moves instance 1 with a TLAS update (no BLAS rebuild).\",\n\
+\"blas\":{{\"floor\":[{}],\"plate\":[{}]}},\n\
+\"instances_step1\":[{{\"blas\":\"floor\",\"custom_index\":0,\"transform\":{}}},{{\"blas\":\"plate\",\"custom_index\":1,\"transform\":{}}},{{\"blas\":\"plate\",\"custom_index\":2,\"transform\":{}}}],\n\
+\"instances_step2_change\":{{\"custom_index\":1,\"transform\":{}}},\n\
+\"rays\":[\n  {}\n],\n\"expected_step1\":[{}],\n\"expected_step2\":[{}],\n\"cross_checked_on_hw_ray_query\":{}\n}}\n",
+                tri_json(&floor), tri_json(&plate), m34(Mat4::IDENTITY), m34(xf_a0), m34(xf_b), m34(xf_a1),
+                ray_json, hits(&c0), hits(&c1), hw
+            );
+            std::fs::write(&path, json).expect("write RQ check scene");
+        }
+    }
+
     fn fixture_camera() -> DirectLightingConfig {
         DirectLightingConfig {
             camera: GpuPathCamera {

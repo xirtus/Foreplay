@@ -587,3 +587,22 @@ fn nobody_stands_in_a_car() {
     assert_eq!(c.step_aside(to(1.6, 0.0), 0.3), Vec3::ZERO);
     assert_eq!(c.step_aside(to(0.0, 0.0) + Vec3::Y * 1.6, 0.3), Vec3::ZERO, "on the roof");
 }
+
+/// A crooked piece lies on its own points, not on the corners of the box round it.
+#[test]
+fn what_comes_off_lies_on_its_own_points() {
+    let world = TestWorld::flat();
+    // a plate with a mirror on a stalk
+    let points: Vec<Vec3> = [(-0.5, 0.0, -0.5), (0.5, 0.0, -0.5), (0.5, 0.0, 0.5), (-0.5, 0.0, 0.5), (0.4, 0.25, 0.4)].map(|(x, y, z)| Vec3::new(x, y, z)).into();
+    for k in 0..8 {
+        let turn = Quat::from_rotation_x(0.8 * k as f32) * Quat::from_rotation_z(0.5 * k as f32);
+        let mut d = Debris::new(PartKind::Scrap, Vec3::Y * 1.5, turn, Vec3::X * 3.0, Vec3::new(0.5, 0.125, 0.5), k);
+        d.center = Vec3::Y * 0.125;
+        d.stand_on(&points);
+        (0..120 * 8).for_each(|_| d.step(&world, 1.0 / 120.0));
+        let mut high: Vec<f32> = points.iter().map(|p| (d.pos + d.rot * *p).y).collect();
+        high.sort_by(f32::total_cmp);
+        println!("{k}: {high:.3?} {}", d.sleeping);
+        assert!(d.sleeping && high[0] > -0.02 && high[2] < 0.03, "{k}: {high:?} after {:?}", d.ang);
+    }
+}

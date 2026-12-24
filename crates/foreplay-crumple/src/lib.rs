@@ -85,7 +85,9 @@ garage! {
     lame
     lame_v2
     tulle
+    tulle_v2
     organdy
+    organdy_v2
     worsted
     nankeen
     hopsack

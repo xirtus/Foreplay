@@ -100,6 +100,8 @@ pub struct Garage {
     /// AI drivers' inputs by car index (`traffic.rs`); the other cars the
     /// player is not in stay parked.
     pub autopilot: HashMap<usize, VehicleInput>,
+    /// The cars here are to meet head on in traffic: how fast (km/h), and see `Traffic::head_on`.
+    pub head_on: Option<(f32, f32)>,
 }
 
 /// One piece of shattered glass, or a crumb of lamp, trim or paint.
@@ -176,7 +178,7 @@ impl Garage {
     /// An empty garage (add cars with [`Garage::push`]).
     #[must_use]
     pub fn new() -> Self {
-        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), parts: Mutex::default(), coming: None, shards: Vec::new(), held: 0, autopilot: HashMap::new() }
+        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), parts: Mutex::default(), coming: None, shards: Vec::new(), held: 0, autopilot: HashMap::new(), head_on: None }
     }
 
     pub fn push(&mut self, car: Vehicle, livery: [f32; 4]) -> usize {
