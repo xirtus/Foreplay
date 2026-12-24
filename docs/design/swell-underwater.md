@@ -36,6 +36,19 @@ They smell blood by distance and age of the cloud, follow it, circle, nudge, and
 a spear and dolphins all lower what a rush is worth. `T` shows the sums as Eris explains them.
 They are Fauna's leopard shark, enlarged and greyed: a stand-in until Fauna's great white and reef sharks are ready.
 
+## The cove
+
+In the south east, round (103, 38), cold water wells up (`Site::cold`): the water turns green, RockForge's granite takes the place of
+coral rock (`cold_rock`, baked into `assets/cold.swell`), and Flora's giant kelp grows from it to the surface, with oarweed, walking kelp
+and red weeds on the stones. The kelp is grown for whole metres of water and scaled to the rest; lanes stay open to swim through.
+Otters sleep in its roof and salmon go between the stems. The salmon wear the red they have on the way to their river, not the silver of the open sea.
+
+## Birds
+
+`flock.rs`: Fauna's pelicans go in line over the crest and slowly overtake the surfer, terns fall on fish in front of the wave,
+gulls and a frigatebird hang on the wind, others sit on the water and leave before the surfer or the broken water gets there.
+Under water cormorants dive from the surface, take a fish and come up again.
+
 ## Numbers
 
 807 rocks and about 23,000 corals in 20 shapes, each in four sizes of mesh; a step of the whole dive takes 0.07 ms on one core.
@@ -43,4 +56,4 @@ Not measured yet: a picture on a real graphics card. The window lowers its own r
 
 ## Next
 
-A cold cove with giant kelp, otters and salmon; reef fish of more kinds; sea birds above and cormorants below; Fauna's sharks.
+Reef fish of more kinds; Fauna's great white and reef sharks; birds in the air over the dive; kelp that moves out of the camera's way.

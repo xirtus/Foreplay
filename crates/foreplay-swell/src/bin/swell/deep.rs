@@ -17,7 +17,7 @@ use foreplay_swell::look::{Eye, Look};
 use std::time::Instant;
 
 /// Still cameras: where, where to, field of view.
-const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 12] = [
+const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 14] = [
     ("m-side", [2.6, 0.5, 0.2], [0.0, 0.0, 0.0], 50.0),
     ("m-front", [0.9, 0.2, 2.6], [0.0, 0.0, 0.3], 45.0),
     ("m-back", [-1.0, 1.1, -3.0], [0.0, 0.0, 0.5], 55.0),
@@ -29,6 +29,8 @@ const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 12] = [
     ("d-wall", [20.0, -20.0, -78.0], [-6.0, -17.0, -56.0], 70.0),
     ("d-top", [0.0, 2.2, 40.0], [0.0, -3.0, 20.0], 60.0),
     ("d-near", [3.2, -9.0, 5.0], [6.5, -9.6, 4.0], 50.0),
+    ("d-cove", [86.0, -7.5, 60.0], [106.0, -5.5, 36.0], 72.0),
+    ("d-kelp", [104.0, -8.0, 44.0], [101.0, -1.5, 34.0], 78.0),
     ("d-shallow", [0.0, -3.0, 60.0], [-10.0, -4.0, 40.0], 70.0),
 ];
 
@@ -66,6 +68,9 @@ fn point(s: Option<&str>) -> Option<Vec3> {
 fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
     let who = match name {
         "a-fish" => Who::Garibaldi,
+        "a-salmon" => Who::Salmon,
+        "a-otter" => Who::Otter,
+        "a-cormorant" => Who::Cormorant,
         "a-ray" => Who::Ray,
         "a-turtle" => Who::Turtle,
         "a-jelly" => Who::Jelly,
@@ -77,11 +82,11 @@ fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
     let a = if who == Who::Shark {
         &d.sharks.all.first()?.body
     } else {
-        // the one with the most water round it
-        d.life.all.iter().filter(|a| a.who == who).max_by(|a, b| d.site.room(a.at()).0.total_cmp(&d.site.room(b.at()).0))?
+        // the one with the most water round it, or the deepest bird
+        d.life.all.iter().filter(|a| a.who == who).max_by(|a, b| if who == Who::Cormorant { b.at().y.total_cmp(&a.at().y) } else { d.site.room(a.at()).0.total_cmp(&d.site.room(b.at()).0) })?
     };
     let way = a.mover.way().0;
-    let far = d.zoo.kind(who).long * a.size * if who == Who::Garibaldi { 5.0 } else { 1.35 };
+    let far = d.zoo.kind(who).long * a.size * if matches!(who, Who::Salmon | Who::Cormorant) { 2.2 } else if who == Who::Garibaldi { 5.0 } else { 1.35 };
     let side = Vec3::Y.cross(way).normalize_or(Vec3::X);
     let at = a.at();
     Some((at + side * far * 0.85 + way * far * 0.45 + Vec3::Y * far * 0.12, at, 50.0))

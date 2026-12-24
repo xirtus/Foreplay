@@ -10,7 +10,7 @@ use crate::look::{Bone, Corner, EACH, Hung};
 use crate::wave::{Wave, ease};
 use bevy_math::Vec3;
 use foreplay_fauna::dolphin::BOTTLENOSE;
-use foreplay_fauna::Body;
+use foreplay_fauna::{Body, Pose};
 use foreplay_fauna::swim::Swimmer;
 
 /// Wet skin, for the picture.
@@ -135,15 +135,19 @@ impl Pod {
     pub fn bones(&self) -> Vec<Bone> {
         let mut out = Vec::with_capacity(self.all.len() * EACH);
         for d in &self.all {
-            let pose = d.swimmer.pose();
-            let mut bones = [[[0.0, 0.0, 0.0, 1.0], [0.0; 4]]; EACH];
-            for ((to, (turn, start)), rest) in bones.iter_mut().zip(&pose.joints).zip(&self.body.rest) {
-                *to = [turn.to_array(), (*start - *turn * *rest).extend(0.0).to_array()];
-            }
-            out.extend(bones);
+            hang(&d.swimmer.pose(), &self.body.rest, &mut out);
         }
         out
     }
+}
+
+/// Adds the [`EACH`] bones of one animal: a turn, and what to add after it.
+pub(crate) fn hang(pose: &Pose, rest: &[Vec3], out: &mut Vec<Bone>) {
+    let mut bones = [[[0.0, 0.0, 0.0, 1.0], [0.0; 4]]; EACH];
+    for ((to, (turn, start)), rest) in bones.iter_mut().zip(&pose.joints).zip(rest) {
+        *to = [turn.to_array(), (*start - *turn * *rest).extend(0.0).to_array()];
+    }
+    out.extend(bones);
 }
 
 /// `p`, or the nearest place at least `deep` under the skin.
