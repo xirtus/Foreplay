@@ -15,6 +15,8 @@ pub struct Sky {
 /// Rows from straight down to straight up, columns once round.
 pub const WIDE: usize = 192;
 pub const TALL: usize = 96;
+/// Ways from the sun, half round, for which the sunlight in the air is worked out.
+const WAYS: usize = 32;
 
 #[derive(Clone, Debug)]
 pub struct Baked {
@@ -71,39 +73,42 @@ impl Sky {
         let dust = f64::from(self.dust);
         let eye = [0.0, EARTH + 20.0, 0.0];
         let bright = 20.0;
-        let seen = |d: [f64; 3]| -> [f64; 3] {
+        // light scattered more than once comes from all round
+        let again = [0, 1, 2].map(|k: usize| 0.055 * (s[1] + 0.12).clamp(0.0, 1.0).sqrt() * (-(AIR[k] * 8000.0 + 1.6e-5 * HELD[k] * 2.5 * 1600.0 * dust) * 1.2 / (s[1] + 0.25)).exp());
+        let hg = |g: f64, mu: f64| (1.0 - g * g) / (4.0 * std::f64::consts::PI * (1.0 + g * g - 2.0 * g * mu).powf(1.5));
+        // a row of the sky lies at one height, so its air is the same all round; how much sun comes in
+        // there changes slowly with the way from the sun and is worked out for a few ways only
+        let flat = (s[0] * s[0] + s[2] * s[2]).sqrt();
+        let ring = |up: f64, c: f64| -> Vec<[[f64; 9]; WAYS + 1]> {
             let far = {
-                let b = eye[1] * d[1];
+                let b = eye[1] * up;
                 -b + (b * b - (eye[1] * eye[1] - TOP * TOP)).sqrt()
             };
-            let mu = d[0] * s[0] + d[1] * s[1] + d[2] * s[2];
-            let ray = 3.0 / (16.0 * std::f64::consts::PI) * (1.0 + mu * mu);
-            let hg = |g: f64| (1.0 - g * g) / (4.0 * std::f64::consts::PI * (1.0 + g * g - 2.0 * g * mu).powf(1.5));
-            let mie = 0.75 * hg(0.70) + 0.25 * hg(0.1);
-            let (mut sum, mut deep, mut t0) = ([0.0; 3], [0.0; 2], 0.0);
+            let (mut deep, mut t0) = ([0.0; 2], 0.0);
             let steps = 28;
-            for i in 0..steps {
-                let t1 = far * ((i + 1) as f64 / steps as f64).powf(2.4);
-                let t = (t0 + t1) * 0.5;
-                let q = [d[0] * t, eye[1] + d[1] * t, d[2] * t];
-                let h = ((q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt() - EARTH).max(0.0);
-                let (a, m) = ((-h / 8000.0).exp() * (t1 - t0), (-h / 1600.0).exp() * dust * (t1 - t0));
-                let mid = [deep[0] + a * 0.5, deep[1] + m * 0.5];
-                deep = [deep[0] + a, deep[1] + m];
-                let sunlit = thick(q, s, dust, 10);
-                for (k, v) in sum.iter_mut().enumerate() {
-                    let (ra, rm) = (AIR[k] * a, 1.6e-5 * DUST[k] * m);
-                    let here = left(mid, k);
-                    if let Some(l) = sunlit {
-                        *v += (ra * ray + rm * mie) * left([l[0], l[1]], k) * here;
-                    }
-                    // light scattered more than once comes from all round
-                    let again = 0.055 * (s[1] + 0.12).clamp(0.0, 1.0).sqrt() * (-(AIR[k] * 8000.0 + 1.6e-5 * HELD[k] * 2.5 * 1600.0 * dust) * 1.2 / (s[1] + 0.25)).exp();
-                    *v += (ra + rm) * again * here;
-                }
-                t0 = t1;
-            }
-            sum.map(|v| v * bright)
+            (0..steps)
+                .map(|i| {
+                    let t1 = far * ((i + 1) as f64 / steps as f64).powf(2.4);
+                    let t = (t0 + t1) * 0.5;
+                    let q = [c * t, eye[1] + up * t, 0.0];
+                    let h = ((q[0] * q[0] + q[1] * q[1]).sqrt() - EARTH).max(0.0);
+                    let (a, m) = ((-h / 8000.0).exp() * (t1 - t0), (-h / 1600.0).exp() * dust * (t1 - t0));
+                    let mid = [deep[0] + a * 0.5, deep[1] + m * 0.5];
+                    deep = [deep[0] + a, deep[1] + m];
+                    t0 = t1;
+                    std::array::from_fn(|w| {
+                        let (sn, cs) = (std::f64::consts::PI * w as f64 / WAYS as f64).sin_cos();
+                        let sunlit = thick(q, [flat * cs, s[1], flat * sn], dust, 10);
+                        let mut out = [0.0; 9];
+                        for k in 0..3 {
+                            let (ra, rm, here) = (AIR[k] * a, 1.6e-5 * DUST[k] * m, left(mid, k));
+                            let l = sunlit.map_or(0.0, |l| left(l, k)) * here;
+                            (out[k], out[3 + k], out[6 + k]) = (ra * l, rm * l, (ra + rm) * again[k] * here);
+                        }
+                        out
+                    })
+                })
+                .collect()
         };
         let dir = |i: usize, j: usize| {
             let (u, v) = ((i as f64 + 0.5) / WIDE as f64, (j as f64 + 0.5) / TALL as f64);
@@ -116,11 +121,22 @@ impl Sky {
         };
         let mut pixels = vec![[0.0f32; 4]; WIDE * TALL];
         super::super::rows(&mut pixels, WIDE, |j, row| {
+            let up = dir(0, j)[1];
+            let ring = ring(up.max(0.0005), (1.0 - up * up).sqrt());
+            let sums: [[f64; 9]; WAYS + 1] = std::array::from_fn(|w| std::array::from_fn(|k| ring.iter().map(|r| r[w][k]).sum()));
             for (i, p) in row.iter_mut().enumerate() {
                 let mut d = dir(i, j);
                 d[1] = d[1].max(0.0005);
-                let c = seen(d);
-                *p = [c[0] as f32, c[1] as f32, c[2] as f32, 1.0];
+                let mu = d[0] * s[0] + d[1] * s[1] + d[2] * s[2];
+                let ray = 3.0 / (16.0 * std::f64::consts::PI) * (1.0 + mu * mu);
+                let mie = 0.75 * hg(0.70, mu) + 0.25 * hg(0.1, mu);
+                let off = ((i as f64 + 0.5) / WIDE as f64 * std::f64::consts::TAU - f64::from(self.around)).rem_euclid(std::f64::consts::TAU);
+                let w = off.min(std::f64::consts::TAU - off) / std::f64::consts::PI * WAYS as f64;
+                let w0 = (w as usize).min(WAYS - 1);
+                let f = w - w0 as f64;
+                let at = |k: usize| sums[w0][k] * (1.0 - f) + sums[w0 + 1][k] * f;
+                let c = [0, 1, 2].map(|k| ((at(k) * ray + at(3 + k) * mie + at(6 + k)) * bright) as f32);
+                *p = [c[0], c[1], c[2], 1.0];
             }
         });
         let (mut above, mut side, mut wa, mut ws) = ([0.0f64; 3], [0.0f64; 3], 0.0, 0.0);

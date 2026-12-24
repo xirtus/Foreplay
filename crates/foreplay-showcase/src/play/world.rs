@@ -331,8 +331,8 @@ const ROAD_STEP_UP: f32 = 0.45;
 /// drops to 5 cm under the terrain), so wheels and feet ride the visible road
 /// instead of the carved terrain 0.20-0.35 m below it.
 struct RoadDecks {
-    /// (a, b, half width)
-    segs: Vec<(Vec3, Vec3, f32)>,
+    /// (a, b, half width, which road); the pieces of one road follow each other.
+    segs: Vec<(Vec3, Vec3, f32, u32)>,
     /// Open road ends at the segment's (start, end): the drawn ribbon is
     /// cut square there, no round cap.
     ends: Vec<(bool, bool)>,
@@ -344,7 +344,7 @@ impl RoadDecks {
         let mut segs = Vec::new();
         let mut ends = Vec::new();
         let mut cells = Cells::new();
-        for road in &lay.roads {
+        for (r, road) in lay.roads.iter().enumerate() {
             if !matches!(road.kind, crate::layout::RoadKind::Asphalt | crate::layout::RoadKind::Lane) || road.pts.len() < 2 {
                 continue;
             }
@@ -354,7 +354,7 @@ impl RoadDecks {
             for k in 0..count {
                 let (a, b) = (road.pts[k], road.pts[(k + 1) % n]);
                 let id = segs.len() as u32;
-                segs.push((a, b, half));
+                segs.push((a, b, half, r as u32));
                 ends.push((!road.closed && k == 0, !road.closed && k + 1 == count));
                 let m = Vec2::splat(half + ROAD_SHOULDER);
                 cells.insert(id, v2(a).min(v2(b)) - m, v2(a).max(v2(b)) + m);
@@ -370,8 +370,20 @@ impl RoadDecks {
     fn top(&self, q: Vec2, h: f32) -> Option<f32> {
         let mut deck_best: Option<f32> = None;
         let mut shoulder_best: Option<f32> = None;
+        // of one road only its nearest piece counts: the round end of the next piece uphill also
+        // reaches here, and would make a stair of every slope
+        let mut near: Option<(u32, f32, f32, bool)> = None;
+        let mut done = |near: Option<(u32, f32, f32, bool)>| {
+            if let Some((_, _, y, deck)) = near
+                && y > h
+                && y - h < ROAD_MAX_LIFT
+            {
+                let slot = if deck { &mut deck_best } else { &mut shoulder_best };
+                *slot = Some(slot.map_or(y, |o: f32| o.max(y)));
+            }
+        };
         for &i in self.cells.at(q) {
-            let (a, b, half) = self.segs[i as usize];
+            let (a, b, half, road) = self.segs[i as usize];
             let (start, end) = self.ends[i as usize];
             let ab = v2(b) - v2(a);
             let raw = (q - v2(a)).dot(ab) / ab.length_squared().max(1e-6);
@@ -383,17 +395,17 @@ impl RoadDecks {
             if d > half + ROAD_SHOULDER {
                 continue;
             }
-            let deck = a.y + (b.y - a.y) * t + ROAD_RIBBON_LIFT;
-            let (y, slot) = if d <= half {
-                (deck, &mut deck_best)
-            } else {
-                let s = (d - half) / ROAD_SHOULDER;
-                (lerp(deck, h.min(deck) - 0.05, s), &mut shoulder_best)
-            };
-            if y > h && y - h < ROAD_MAX_LIFT {
-                *slot = Some(slot.map_or(y, |o: f32| o.max(y)));
+            if near.is_some_and(|n| n.0 != road) {
+                done(near.take());
             }
+            if near.is_some_and(|n| n.1 <= d) {
+                continue;
+            }
+            let deck = a.y + (b.y - a.y) * t + ROAD_RIBBON_LIFT;
+            let y = if d <= half { deck } else { lerp(deck, h.min(deck) - 0.05, (d - half) / ROAD_SHOULDER) };
+            near = Some((road, d, y, d <= half));
         }
+        done(near);
         deck_best.or(shoulder_best)
     }
 }
