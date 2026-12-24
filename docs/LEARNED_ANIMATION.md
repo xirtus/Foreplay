@@ -346,7 +346,7 @@ voice in any language and returns one `FaceMuscleState` per frame.
 
 It was fitted to [AI-SPEAK](https://zenodo.org/records/20310208) (CC BY 4.0):
 five people, 808 Serbian sentences, 76 minutes at 60 frames a second. Only the
-weights are here (`speech.bin`, 83 kB). From sounds it is a linear model that
+weights are here (`speech.bin`, 103 kB). From sounds it is a linear model that
 sees 0.3 s each way, so a sound is coloured by its neighbours. From a voice it is
 a small network over the loudness in 24 bands of pitch.
 
@@ -361,12 +361,42 @@ Each person was left out once and predicted by a model fitted to the others
 
 Lips always meet on m, b and p when the sounds are given; that is a rule on top,
 because an average of many mouths never quite closes. From a voice alone they
-sometimes stay a little open. Not learned: the tongue (the phone does not see it),
-feelings while talking, and English sounds that Serbian lacks (`th` is made as
-`d`). `spell` uses simple spelling rules, good for lips and not for a voice.
+sometimes stay a little open. `spell` uses simple spelling rules, good for lips and not for a voice.
 
 Try it: `persona_face_sweep OUT --pssp FILE --cast "Sky v3" --hear voice.wav`,
 or `--say "Maybe tomorrow" --seconds 1.2`.
+
+### The tongue
+
+Learned from two French speakers with sensors glued to the tongue
+([PB2007](https://zenodo.org/records/6390598), [BY2014](https://zenodo.org/records/154083),
+CC BY-SA 4.0): how high its tip is, from lying on the jaw to touching the ridge
+behind the upper teeth, and how far forward it lies. The first is
+`tongue_up`, the second `tongue_out` below 0 (drawn back, as in *oo*).
+
+| | tip height | forward |
+|---|---|---|
+| from sounds, sentences left out (one speaker) | 0.85 | 0.87 |
+| from the voice of the other speaker | 0.62 to 0.63 | 0.45 to 0.56 |
+
+`th` and `r` were not in the recordings and are set by hand. The back of the
+tongue (*k*, *g*) is not moved.
+
+### Feelings while talking (`feeling.rs`)
+
+`feeling::Mood { feeling, strength, person }.colour(&talk, fps)` adds calm, happy,
+sad, angry, afraid, disgusted or surprised to a talking face and says how the
+head is held and moves. Measured on 1,440 clips of 24 actors against the same
+actor speaking without feeling
+([RAVDESS tracking](https://zenodo.org/records/3255102)). With one actor left
+out, the averages of the others name that actor's feeling right in 69 of 100
+cases (guessing: 14), and are 0.36 off on the tracker's scale of 0 to 5, where no
+feeling is 0.45 off. That is for plain averages. What ships differs in three
+ways, chosen by eye: clips that those averages take for another feeling are left
+out, what the tracker mixes into a smile (lip raiser, dimple, lids) is taken out,
+and strengths are scaled so that rare strong moments reach 0.85. Actors differ a lot; `person` picks one of their ways.
+These are feelings as acted, which are larger than felt ones: 0.5 is the
+everyday strength. Try it: add `--feel happy --strength 0.5`.
 
 ## Swimming
 

@@ -34,6 +34,19 @@ AI-SPEAK: Serbian Audio-Visual Facial Animation Dataset
   crates/foreplay-motion/src/speech.bin was fitted to its face tracking and
   audio. It holds learned weights only; no recordings are in this repository.
 
+PB2007 and BY2014 acoustic-articulatory datasets (GIPSA-lab, Grenoble)
+  License: CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
+  Source: https://zenodo.org/records/6390598 and
+  https://zenodo.org/records/154083
+  The tongue in crates/foreplay-motion/src/speech.bin was fitted to them.
+  Learned weights only; no recordings are in this repository.
+
+RAVDESS Facial Landmark Tracking
+  License: CC BY-NC-SA 4.0.
+  Source: https://zenodo.org/records/3255102
+  crates/foreplay-motion/src/feeling.bin holds averages measured on it. No
+  recordings and no tracking data are in this repository.
+
 Matsynth
   License: MPL-2.0 (LICENSES/MPL-2.0.txt).
   Source: https://github.com/xirtus/Matsynth at commit
