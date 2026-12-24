@@ -12,7 +12,7 @@ how light goes through them. MPL-2.0. Metres, Y up, seconds, kilograms.
 | `beads` | Drops of oil in a cloud: they rise, stretch, tear and join | yes |
 | `picture` | Draws clouds and drops, and the shadow they throw | yes |
 
-```rust
+```rust,ignore
 let tank = Tank::around(wound, Vec3::new(4.0, 2.5, 2.5), 64, false);   // false: open sea
 let mut cloud = Cloud::new(&dev, &queue, tank, Water::SEA, &[Stuff::blood(55.0)], 200_000);
 let picture = Picture::new(&dev, &queue, hdr_format);

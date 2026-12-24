@@ -32,7 +32,9 @@ jobs:
             done
           done
 
+  # films take long: only when asked for by hand or by [film] in the newest commit's message
   film:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[film]')
     runs-on: macos-15
     timeout-minutes: 60
     strategy:
