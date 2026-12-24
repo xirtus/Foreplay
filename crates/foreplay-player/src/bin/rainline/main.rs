@@ -2,6 +2,7 @@
 //! Original native environment study with fixed review cameras and free walking.
 
 mod ambient;
+mod blossoms;
 mod checkpoint;
 mod contact_play_review;
 mod contact_trail;
@@ -672,6 +673,61 @@ fn capture_wildlife(output: &Path) -> Result<(), Box<dyn Error>> {
         for _ in 0..70 {
             wild.frame(0.05, None);
         }
+    }
+    // The hummingbirds, each time one drinks.
+    for (name, i, far, round) in [
+        ("hummingbird", 0, 0.30, 1.3),
+        ("hummingbird-back", 1, 0.36, -2.2),
+        ("hummingbird-flowers", 0, 1.5, 1.0),
+        ("hummingbird-clump", 1, 3.6, 0.8),
+    ] {
+        let drinks = |wild: &wildlife::Wildlife| wild.blossoms.birds().nth(i).is_some_and(|b| b.2);
+        // To the start of the next drink, and well into it.
+        for wanted in [false, true] {
+            for _ in 0..4000 {
+                if drinks(&wild) == wanted {
+                    break;
+                }
+                wild.frame(1.0 / 60.0, None);
+            }
+        }
+        for _ in 0..52 {
+            wild.frame(1.0 / 60.0, None);
+        }
+        let (at, yaw, _) = wild.blossoms.birds().nth(i).ok_or("no hummingbird")?;
+        let side = Vec3::new((yaw + round).sin(), 0.20, (yaw + round).cos());
+        graphics.pose_wildlife(&wild.poses());
+        println!("{name} at {at:.1}, drinks: {}", drinks(&wild));
+        let view = View {
+            eye: at + side * far,
+            target: at - Vec3::Y * (0.01 + 0.09 * far),
+            fov: 36.0,
+        };
+        let image = graphics.capture(view, 0.0)?;
+        image.save(output.join(format!("{name}.png")))?;
+    }
+    // And a monarch that sits, then one on its way.
+    for (name, sits) in [("monarch", true), ("monarch-flies", false)] {
+        for _ in 0..4000 {
+            wild.frame(1.0 / 60.0, None);
+            if wild.blossoms.monarchs().any(|m| m.2 == sits) {
+                break;
+            }
+        }
+        for _ in 0..30 {
+            wild.frame(1.0 / 60.0, None);
+        }
+        let one = wild.blossoms.monarchs().find(|m| m.2 == sits);
+        let Some((at, yaw, _)) = one else { continue };
+        let side = Vec3::new((yaw + 0.9).sin(), 0.45, (yaw + 0.9).cos());
+        graphics.pose_wildlife(&wild.poses());
+        let view = View {
+            eye: at + side * 0.42,
+            target: at + Vec3::Y * 0.01,
+            fov: 36.0,
+        };
+        let image = graphics.capture(view, 0.0)?;
+        image.save(output.join(format!("{name}.png")))?;
     }
     let mut time = 0.0;
     let mut shoot = |wild: &wildlife::Wildlife, i: usize, far: f32, name: &str, time: f32| {

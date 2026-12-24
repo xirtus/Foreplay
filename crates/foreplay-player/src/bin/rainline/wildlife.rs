@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The deer of the ravine, and those who live beside them or off them: a bear,
-//! two wolves, a lynx and two raccoons, and two condors over them all.
+//! two wolves, a lynx and two raccoons, two condors over them all, and
+//! hummingbirds and monarchs at the flowers.
 //!
 //! Eris lives their lives: when each one is hungry, thirsty, tired or afraid,
 //! and where it goes for it. Fauna grows their bodies and moves them. This
 //! file finds the meadows, the drinking places and the way between them on
 //! Rainline's own ground, and carries out what Eris decided step by step.
 
+use super::blossoms::Blossoms;
 use super::ground::river_surface;
 use super::{Mesh, Vertex, World};
 use bevy_math::{Quat, Vec2, Vec3};
@@ -603,6 +605,8 @@ pub(super) struct Wildlife {
     condors: [Flight; 2],
     aloft: Vec3,
     wings: Vec<Vec3>,
+    /// The flowers, and the hummingbirds at them.
+    pub(super) blossoms: Blossoms,
     /// Their skins, each with its place among the bones already in it. None until
     /// they have grown: see [`Self::arrive`].
     pub(super) meshes: Vec<Mesh>,
@@ -613,7 +617,7 @@ pub(super) struct Wildlife {
 impl Wildlife {
     /// Everybody, without skins yet.
     pub(super) fn new(world: &World) -> Result<Self, String> {
-        let ground = Ground::survey(world);
+        let mut ground = Ground::survey(world);
         let places = ground.places();
         if places.len() < 7 {
             return Err(format!(
@@ -685,6 +689,50 @@ impl Wildlife {
                 dice: 977 * (i as u32 + 1),
             });
         }
+        // Flowers in the sun beside the clearings, where nobody lies or grazes.
+        let mut driven = vec![false; WIDE * LONG];
+        let trail = world.mud.iter().flat_map(|m| &m.0.vertices);
+        let paved = |v: &&Vertex| matches!(v.surface, 5 | 31 | 32 | 60 | 68..=70);
+        for v in world.solid.vertices.iter().filter(paved).chain(trail) {
+            if let Some(c) = cell(Vec2::new(v.position[0], v.position[2])) {
+                driven[c] = true;
+            }
+        }
+        let mut beds: Vec<Vec2> = Vec::new();
+        for (k, (_, pos)) in places
+            .iter()
+            .filter(|p| p.0 != PlaceKind::Woods)
+            .enumerate()
+        {
+            let wish = *pos + Vec2::from_angle(k as f32 * 2.4) * 5.0;
+            let free = |c: usize| {
+                let p = middle(c);
+                let clear = places.iter().all(|q| q.1.distance(p) > 3.4)
+                    && beds.iter().all(|b| b.distance(p) > 6.0)
+                    && herd.iter().all(|d: &Beast| d.at().distance(p) > 2.0);
+                let grown = (0..8).all(|k| {
+                    let q = p + Vec2::from_angle(k as f32 * TAU / 8.0) * 1.5;
+                    cell(q).is_some_and(|c| !driven[c])
+                });
+                clear
+                    && grown
+                    && !driven[c]
+                    && ground.dry(p)
+                    && ground.slope(p) < 0.4
+                    && ground.cover[c] < 3.0
+            };
+            beds.extend(ground.open(wish, free));
+            if beds.len() == 3 {
+                break;
+            }
+        }
+        let blossoms = Blossoms::new(&beds, |p| ground.at(p));
+        // And they are walked round.
+        for bed in &beds {
+            if let Some(c) = cell(*bed) {
+                ground.cost[c] = None;
+            }
+        }
         // Clear of the highest tree.
         let mid = Vec3::new(-4.0, 0.0, 4.0);
         let top = world
@@ -704,6 +752,7 @@ impl Wildlife {
             condors,
             aloft,
             wings: Vec::new(),
+            blossoms,
             ground,
             life,
             herd,
@@ -713,7 +762,7 @@ impl Wildlife {
         })
     }
 
-    /// Grows all the bodies, the herd's and one condor's, which takes a while: do it on a thread of its own.
+    /// Grows all the bodies, the herd's, one condor's, one hummingbird's and one monarch's, which takes a while: do it on a thread of its own.
     pub(super) fn grow() -> Result<Vec<Body>, String> {
         let next = std::sync::atomic::AtomicUsize::new(0);
         let done = std::sync::Mutex::new(Vec::new());
@@ -743,7 +792,9 @@ impl Wildlife {
             i.map(|i| done.swap_remove(i).1)
                 .ok_or_else(|| "an animal did not grow".into())
         });
-        herd.chain(std::iter::once(Ok(condor::grow()))).collect()
+        herd.chain(std::iter::once(Ok(condor::grow())))
+            .chain(Blossoms::grow().map(Ok))
+            .collect()
     }
 
     /// Gives everybody the body that has grown for them.
@@ -768,12 +819,19 @@ impl Wildlife {
                 bones += body.rest.len() as u32;
             }
         }
+        if let [_, bird, monarch] = &bodies[self.herd.len().min(bodies.len())..] {
+            for body in self.blossoms.bodies([bird, monarch]) {
+                self.meshes.push(skinned(body, bones));
+                bones += body.rest.len() as u32;
+            }
+        }
     }
 
     /// Bones of everybody.
     pub(super) fn bones(&self) -> usize {
         self.herd.iter().map(|d| d.rest.len()).sum::<usize>()
             + self.condors.len() * self.wings.len()
+            + self.blossoms.bones()
     }
 
     /// Every bone as a turn and a shift from where it is at rest. After them, for
@@ -832,6 +890,7 @@ impl Wildlife {
                     });
                 set.collect::<Vec<_>>()
             }))
+            .chain(self.blossoms.poses())
             .chain(touches)
             .collect()
     }
@@ -873,6 +932,7 @@ impl Wildlife {
             for i in 0..self.herd.len() {
                 self.step(i, step, player);
             }
+            self.blossoms.step(step, player);
             for (i, bird) in self.condors.iter_mut().enumerate() {
                 let up = Vec3::Y * 5.0 * i as f32;
                 bird.step(step, self.aloft + up, CIRCLE[i]);
