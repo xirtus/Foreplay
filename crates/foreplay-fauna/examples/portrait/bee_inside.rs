@@ -37,9 +37,8 @@ pub fn gone_rear(p: Vec3) -> f32 {
 }
 
 /// Cuts the opening out of a shell and gives what is left an inner face and a
-/// rim. New faces are of the kind `limb`.
-pub fn cut(shell: &[Tri], gone: fn(Vec3) -> f32, limb: u16) -> Vec<Tri> {
-    const WALL: f32 = 0.065;
+/// rim, `wall` thick. New faces are of the kind `limb`.
+pub fn cut(shell: &[Tri], gone: &dyn Fn(Vec3) -> f32, wall: f32, limb: u16) -> Vec<Tri> {
     let mut left = Vec::new();
     let mix = |a: &Corner, b: &Corner, t: f32| Corner {
         p: a.p.lerp(b.p, t),
@@ -76,7 +75,7 @@ pub fn cut(shell: &[Tri], gone: fn(Vec3) -> f32, limb: u16) -> Vec<Tri> {
             rim.push([a, b]);
         }
     }
-    let inner = |c: &Corner| corner(c.p - c.n * WALL, -c.n, vec3(0.34, 0.165, 0.065));
+    let inner = |c: &Corner| corner(c.p - c.n * wall, -c.n, vec3(0.34, 0.165, 0.065));
     for i in 0..left.len() {
         let c = left[i].c.map(|c| inner(&c));
         left.push(Tri { c, kind: limb });
@@ -89,7 +88,7 @@ pub fn cut(shell: &[Tri], gone: fn(Vec3) -> f32, limb: u16) -> Vec<Tri> {
         } else {
             n
         };
-        let q = [a.p, b.p, b.p - b.n * WALL, a.p - a.n * WALL]
+        let q = [a.p, b.p, b.p - b.n * wall, a.p - a.n * wall]
             .map(|p| corner(p, n, vec3(0.30, 0.125, 0.040)));
         for k in [[0, 1, 2], [0, 2, 3]] {
             left.push(Tri {

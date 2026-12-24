@@ -86,9 +86,9 @@ impl Bee {
         if open > 0 {
             let loose = tris.split_off(end);
             let shell = tris;
-            tris = cut(&shell[..skull], gone_head, LIMB);
-            tris.append(&mut cut(&shell[skull..trunk], gone_chest, LIMB));
-            tris.append(&mut cut(&shell[trunk..], gone_rear, LIMB));
+            tris = cut(&shell[..skull], &gone_head, 0.065, LIMB);
+            tris.append(&mut cut(&shell[skull..trunk], &gone_chest, 0.065, LIMB));
+            tris.append(&mut cut(&shell[trunk..], &gone_rear, 0.065, LIMB));
             // Of its coat what stands on the rest.
             tris.extend(loose.into_iter().filter(|t| {
                 let p = t.c[0].p;
