@@ -339,7 +339,7 @@ fn ends(b: &mut Bench, skin: &Mesh) {
     b.rides("plate lamp ~", boxed(stern(0.140, 0.742, -0.040), [0.022, 0.010, 0.016], 0.004), Finish::Silver, 0.1, "tail panel");
     b.rides("lid spring ~", rod(stern(0.330, 0.735, -0.060), stern(0.330, 0.625, -0.050), 0.007).with(&rod(stern(0.330, 0.700, -0.057), stern(0.330, 0.625, -0.050), 0.011)), Finish::Steel, 0.3, "tail panel");
     let rear: &[[f32; 2]] = &[[-0.090, 0.600], [-0.012, 0.612], [0.026, 0.604], [0.038, 0.580], [0.030, 0.540], [0.006, 0.470], [-0.020, 0.428]];
-    b.sheet("rear bumper", ribbed(|y, z, o| stern(y, z, o), 0.764, rear, 46.0, -1.0).flipped(), Finish::Rubber, 5.0, 7.0, &plastic());
+    b.sheet("rear bumper", ribbed(stern, 0.764, rear, 46.0, -1.0).flipped(), Finish::Rubber, 5.0, 7.0, &plastic());
     b.sheet("rear bumper bar", beam(&[c(4.315, -0.60, 0.530), c(4.345, -0.32, 0.530), c(4.350, 0.0, 0.530), c(4.345, 0.32, 0.530), c(4.315, 0.60, 0.530)], 0.016, 0.022), Finish::Under, 2.0, 5.0, &hot());
     // one flat black box for the exhaust, left of the middle
     let tube = |u: f32, v: f32, x: f32| c(x, 0.120 + 0.112 * u, 0.284 + 0.038 * v);

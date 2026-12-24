@@ -186,7 +186,7 @@ fn panels(b: &mut Bench) {
     b.sheet("sill panel ~", skin.keep(|p| hollow(p) - 0.004).map(|p| { let d = -hollow(p); p - Vec3::X * 0.055 * ease(-0.004, 0.040, d) }), Finish::Black, 1.0, 5.0, &mild);
     // the red line lies at the bottom of the groove, with clear lamps at its front and amber ones at its back
     let band = skin.keep(|p| groove(p) - 0.0006).map(|p| p - Vec3::X * p.x.signum() * 0.0085 * ease(0.10, 0.25, r(p).x));
-    let part = |lo: f32, hi: f32| band.keep(move |p| (lo - r(p).x).max(r(p).x - hi)).drop(|p| recess(p));
+    let part = |lo: f32, hi: f32| band.keep(move |p| (lo - r(p).x).max(r(p).x - hi)).drop(recess);
     b.rides("red line ~", part(0.228, 2.180), Finish::Tape, 0.3, "front pan");
     b.rides("red line rear ~", part(2.180, 4.085), Finish::Tape, 0.3, "rear pan");
     b.rides("tail lamp ~", part(4.085, 4.180), Finish::Red, 0.2, "rear pan");
