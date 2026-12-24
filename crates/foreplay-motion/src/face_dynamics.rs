@@ -444,17 +444,16 @@ fn overlay_micro(
 
 fn viseme_bilabial() -> FaceMuscleState {
     let mut s = FaceMuscleState::neutral();
-    s.values[57] = 0.0; // jaw_open
-    s.values[40] = 0.92; // lip_press_l
-    s.values[41] = 0.92; // lip_press_r
-    s.values[44] = 0.98; // lips_together_l
-    s.values[45] = 0.98; // lips_together_r
-    s.values[36] = 0.18; // roll_upper_lip_l
-    s.values[37] = 0.18; // roll_upper_lip_r
-    s.values[38] = 0.18; // roll_lower_lip_l
-    s.values[39] = 0.18; // roll_lower_lip_r
-    s.values[26] = 0.24; // orbicularis_oris_l
-    s.values[27] = 0.24; // orbicularis_oris_r
+    s.values[57] = 0.0; // jaw_open (closed jaw -> LipSeal seals the vermilion seam at 0 mm)
+    // Gentle AU24 bilabial contact: `lips_together` (`mouthClose`) closes over an open jaw,
+    // so over a closed jaw (`jaw_open = 0`) keep it moderate (~0.24) paired with soft `lip_press`
+    // (~0.45) to seal cleanly without over-crushing or rolling the vermilion inward.
+    s.values[40] = 0.45; // lip_press_l
+    s.values[41] = 0.45; // lip_press_r
+    s.values[44] = 0.24; // lips_together_l
+    s.values[45] = 0.24; // lips_together_r
+    s.values[26] = 0.14; // orbicularis_oris_l
+    s.values[27] = 0.14; // orbicularis_oris_r
     s
 }
 
@@ -498,12 +497,12 @@ fn viseme_spread_ee() -> FaceMuscleState {
 
 fn viseme_rounded_oo() -> FaceMuscleState {
     let mut s = FaceMuscleState::neutral();
-    s.values[26] = 0.68; // orbicularis_oris_l
-    s.values[27] = 0.68; // orbicularis_oris_r
-    s.values[34] = 0.88; // funnel_l
-    s.values[35] = 0.88; // funnel_r
-    s.values[57] = 0.24; // jaw_open
-    s.values[60] = 0.16; // jaw_forward
+    s.values[26] = 0.58; // orbicularis_oris_l
+    s.values[27] = 0.58; // orbicularis_oris_r
+    s.values[34] = 0.72; // funnel_l
+    s.values[35] = 0.72; // funnel_r
+    s.values[57] = 0.16; // jaw_open
+    s.values[60] = 0.08; // jaw_forward
     s
 }
 
@@ -1306,23 +1305,25 @@ mod tests {
         assert_eq!(frames.len(), 108);
         assert!(frames.iter().all(|f| f.values.iter().all(|v| v.is_finite())));
 
+        let max_lip_press = frames.iter().map(|f| f.values[40]).fold(0.0f32, f32::max);
         let max_lips_together = frames.iter().map(|f| f.values[44]).fold(0.0f32, f32::max);
         let max_jaw_open = frames.iter().map(|f| f.values[57]).fold(0.0f32, f32::max);
         assert!(
-            max_lips_together > 0.35,
-            "bilabials should close lips: {max_lips_together}"
+            max_lip_press > 0.35 && max_lips_together > 0.18,
+            "bilabials should close lips cleanly: lip_press={max_lip_press}, lips_together={max_lips_together}"
         );
         assert!(
             max_jaw_open > 0.35,
             "open vowels should open jaw: {max_jaw_open}"
         );
 
-        // Co-articulation guarantees smooth inter-frame steps without popping.
+        // Co-articulation guarantees pop-free inter-frame steps while still allowing
+        // crisp ~40-60 ms bilabial stop closures (`m`/`b`/`p`) at 60 fps.
         let max_step = frames
             .windows(2)
             .map(|w| (w[1].values[57] - w[0].values[57]).abs())
             .fold(0.0f32, f32::max);
-        assert!(max_step < 0.12, "expected smooth co-articulated jaw step: {max_step}");
+        assert!(max_step < 0.18, "expected smooth co-articulated jaw step: {max_step}");
 
         // Edge cases.
         assert!(SpeechVisemeDriver::from_text("hi", 0.0, 60.0).is_empty());
@@ -1418,7 +1419,7 @@ mod tests {
                 min_jaw = min_jaw.min(f.values[57]);
             }
             assert!(
-                peak_lips >= 0.95 && peak_press >= 0.85 && min_jaw <= 0.02,
+                peak_lips >= 0.20 && peak_press >= 0.40 && min_jaw <= 0.02,
                 "bilabial #{i} failed full closure: lips_together={peak_lips:.3}, lip_press={peak_press:.3}, jaw_open={min_jaw:.3}"
             );
         }
@@ -1481,18 +1482,22 @@ mod tests {
         }
 
         let frames = SpeechVisemeDriver::from_pcm_frames(&pcm, sr, fps);
+        let peak_press = frames
+            .iter()
+            .map(|f| f.values[40].min(f.values[41]))
+            .fold(0.0f32, f32::max);
         let peak_lips = frames
             .iter()
             .map(|f| f.values[44].min(f.values[45]))
             .fold(0.0f32, f32::max);
         let min_jaw_at_closure = frames
             .iter()
-            .filter(|f| f.values[44] >= 0.90)
+            .filter(|f| f.values[40] >= 0.40)
             .map(|f| f.values[57])
             .fold(1.0f32, f32::min);
         assert!(
-            peak_lips >= 0.90 && min_jaw_at_closure <= 0.03,
-            "PCM closure dip should hit full lip closure: peak_lips={peak_lips:.3}, jaw_at_closure={min_jaw_at_closure:.3}"
+            peak_press >= 0.40 && peak_lips >= 0.20 && min_jaw_at_closure <= 0.03,
+            "PCM closure dip should hit full lip closure: peak_press={peak_press:.3}, peak_lips={peak_lips:.3}, jaw_at_closure={min_jaw_at_closure:.3}"
         );
 
         // Lower-energy mid-high fricative (~2200 Hz, rms ~0.07) -> LabiodentalFV roll_lower_lip.

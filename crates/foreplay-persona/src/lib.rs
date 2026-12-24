@@ -109,6 +109,20 @@ pub use shape_space::{
     build_axis_value, preset_coefficients, PersonaShapeSpace, ShapeBlockKind, ShapeSpaceError,
     ShapeSpaceMesh, ShapeTargets, SparseShapeBlock, TapeMeasurements, PRESET_COMPONENTS,
 };
+pub use face_anthropometry::{
+    AnthropometryReport, FacialLandmarks, FluctuatingAsymmetry, HARMONY_SLIDERS, HarmonyProfile,
+    HarmonySolver, HarmonyTarget, MetricBand, NaturalHairTone, measure_anthropometry,
+    solve_harmony_sculpt,
+};
+pub use face_instinct_bridge::{
+    HeldOutBenchmarkReport, LivingPersonaFace, SomaCraftPreset, benchmark_held_out_identities,
+    face_muscles_to_instinct, instinct_to_face_muscles,
+};
+pub use face_tissue_dynamics::{
+    BiophysicalChromophores, BurleyDiffusionProfile, CORNEA_F0, CORNEA_IOR, CheekJiggleDynamics,
+    DynamicWrinkleSummary, KelvinletBrush, KelvinletKind, SPECTRAL_BANDS, StrainSample,
+    SurfaceStrainSolver, apply_kelvinlets_into, cornea_f0, cornea_fresnel_schlick, eval_kelvinlet,
+};
 pub use face_sculpt::{FaceSculpt, SCULPT_CONTROLS};
 pub use scalp_hair::{GrownStrand, HairOpacityMap, HairParams, HairStyle, ScalpHair};
 pub use face_space::{

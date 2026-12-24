@@ -115,7 +115,7 @@ pub use mover::{MotionLibrary, Mover};
 pub use outfit::{Hair, Legs, Outfit, Region, Sleeves};
 pub use person::{Person, PersonError, PersonMesh, PersonRecipe};
 pub use ready::{Ready, ReadyCloth};
-pub use resting::RestingFace;
+pub use resting::{MicroPulse, MicroPulseKind, RestingFace};
 pub use scan_cast::{GroupFace, SCAN_CAST, ScanPerson, scan_person};
 pub use scan_face::{ScanExpression, ScanFaces, ScanGroup};
 pub use scan_feature::ScanFeature;

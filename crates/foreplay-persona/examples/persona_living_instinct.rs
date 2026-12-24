@@ -9,9 +9,8 @@
 
 use std::path::PathBuf;
 
-use foreplay_motion::{
-    FaceContext, FaceInstinct, FaceMicroLife, MicroExpressionKind, SpeechVisemeDriver,
-};
+use foreplay_motion::{FaceContext, FaceInstinct, SpeechVisemeDriver};
+use foreplay_people::{MicroPulse, MicroPulseKind};
 use foreplay_persona::face_cast::{cast_member, default_cast_member, latest_cast_set};
 use foreplay_persona::face_instinct_bridge::instinct_to_face_muscles;
 use foreplay_persona::face_studio::{FaceDraft, FaceStudio, Look};
@@ -87,13 +86,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let look = Look {
             width: tw,
             height: th,
-            yaw: 0.0,
-            pitch: 0.0,
-            zoom: 1.0,
             muscles: smile_muscles,
             alive: Some(0.0),
             hair: true,
             fine: true,
+            ..Look::default()
         };
         let pic = studio.draw(&draft, &look)?;
         blit(
@@ -109,10 +106,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     cast_sheet.save(&cast_png)?;
     eprintln!("Wrote {}", cast_png.display());
 
-    // 2. 6-frame default newest face (Elowen) speaking + blinking + gaze + micro-expression
+    // 2. 6-frame default newest face (Elowen) speaking with unified RestingFace
+    //    One-Blink + timed FlashSmile pulse (zero duplicate blink layering).
     let draft = FaceDraft::default();
     let speech = SpeechVisemeDriver::from_text("Hello world! Amazing!", 2.0, 30.0);
-    let mut micro = FaceMicroLife::new(0x5F1E_2036);
+    let flash_pulse = Some(MicroPulse {
+        kind: MicroPulseKind::FlashSmile,
+        start_s: 20.0 / 30.0,
+        duration_s: 0.32,
+        peak: 0.72,
+    });
     let sample_frames = [0usize, 10, 22, 34, 46, 56];
     let mut tl_sheet = RgbImage::from_pixel(
         (sample_frames.len() * tw + (sample_frames.len() + 1) * pad) as u32,
@@ -121,29 +124,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let mut panel = 0usize;
     for (fi, base) in speech.iter().enumerate().take(60) {
-        let mut st = *base;
-        if fi == 20 {
-            micro.trigger_micro(MicroExpressionKind::FlashSmile, 0.72, 0.30);
-        }
-        let gaze = match fi {
-            0..=15 => [0.22, 0.12],
-            16..=35 => [0.0, 0.0],
-            36..=48 => [-0.22, -0.10],
-            _ => [0.05, 0.04],
-        };
-        let breath = (fi as f32 / 30.0 * 0.28).rem_euclid(1.0);
-        micro.apply(1.0 / 30.0, breath, 0.42, gaze, &mut st);
         if panel < sample_frames.len() && fi == sample_frames[panel] {
             let look = Look {
                 width: tw,
                 height: th,
-                yaw: 0.0,
-                pitch: 0.0,
-                zoom: 1.0,
-                muscles: instinct_to_face_muscles(&st),
+                muscles: instinct_to_face_muscles(base),
                 alive: Some(fi as f32 / 30.0),
+                pulse: flash_pulse,
                 hair: true,
                 fine: true,
+                ..Look::default()
             };
             let pic = studio.draw(&draft, &look)?;
             blit(

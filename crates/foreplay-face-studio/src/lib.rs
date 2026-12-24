@@ -12,15 +12,18 @@ use std::time::{Duration, Instant};
 
 use egui::{Color32, Key, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use foreplay_motion::{
-    FaceContext, FaceInstinct, FaceMicroLife, FaceMuscleState, MicroExpressionKind, RigClass,
-    SpeechVisemeDriver,
+    EgmFaceConstraints, FaceContext, FaceInstinct, FaceJepa, FaceMuscleState, RigClass,
+    SomaFaceCraft, SpeechVisemeDriver,
 };
-use foreplay_people::{Expression, FaceMuscles};
+use foreplay_people::{Expression, FaceMuscles, MicroPulse, MicroPulseKind};
 use foreplay_persona::PersonaShapeSpace;
+use foreplay_persona::face_anthropometry::{FluctuatingAsymmetry, NaturalHairTone};
 use foreplay_persona::face_build::FaceBuild;
 use foreplay_persona::face_cast::CAST_SETS;
 use foreplay_persona::face_control::{ControlInfo, Group, LIMIT, Side, controls, on_midline};
-use foreplay_persona::face_instinct_bridge::{face_muscles_to_instinct, instinct_to_face_muscles};
+use foreplay_persona::face_instinct_bridge::{
+    SomaCraftPreset, face_muscles_to_instinct, instinct_to_face_muscles,
+};
 use foreplay_persona::face_studio::{FaceDraft, History, Look, Picture, PointMark, StudioWorker};
 
 const MINT: Color32 = Color32::from_rgb(80, 255, 220);
@@ -76,16 +79,21 @@ pub struct FaceStudioPanel {
     picture: Option<Picture>,
     texture: Option<egui::TextureHandle>,
     grab: Option<Grab>,
-    // Live Speech & Instinct Director state
+    // Live Speech & Instinct Director state (One Blink via `RestingFace` + `Look::pulse`)
     speech_text: String,
     speech_frames: Vec<FaceMuscleState>,
     speech_started: Option<Instant>,
     use_instinct: bool,
+    use_jepa: bool,
+    craft_preset: SomaCraftPreset,
+    craft: Option<SomaFaceCraft>,
     instinct: Option<FaceInstinct>,
+    jepa: Option<FaceJepa>,
+    prev_instinct_state: FaceMuscleState,
     instinct_state: FaceMuscleState,
     instinct_ctx: FaceContext,
-    micro_life: FaceMicroLife,
     micro_active_until: Option<Instant>,
+    use_fluctuating_asymmetry: bool,
     last_director_tick: Instant,
     director_phase_s: f32,
 }
@@ -127,14 +135,19 @@ impl Default for FaceStudioPanel {
             speech_frames: Vec::new(),
             speech_started: None,
             use_instinct: false,
+            use_jepa: true,
+            craft_preset: SomaCraftPreset::Neutral,
+            craft: None,
             instinct: None,
+            jepa: None,
+            prev_instinct_state: FaceMuscleState::neutral(),
             instinct_state: FaceMuscleState::neutral(),
             instinct_ctx: FaceContext {
                 arousal: 0.25,
                 ..FaceContext::default()
             },
-            micro_life: FaceMicroLife::new(0x5F1E_2036),
             micro_active_until: None,
+            use_fluctuating_asymmetry: false,
             last_director_tick: now,
             director_phase_s: 0.0,
         }
@@ -383,8 +396,19 @@ impl FaceStudioPanel {
     }
 
     fn trigger_flash_smile(&mut self) {
-        self.micro_life
-            .trigger_micro(MicroExpressionKind::FlashSmile, 0.85, 0.32);
+        let now_t = self.look.alive.unwrap_or(0.0);
+        if self.look.alive.is_none() {
+            self.look.alive = Some(now_t);
+        }
+        if self.living.is_none() {
+            self.living = Some(Instant::now());
+        }
+        self.look.pulse = Some(MicroPulse {
+            kind: MicroPulseKind::FlashSmile,
+            start_s: now_t,
+            duration_s: 0.34,
+            peak: 0.85,
+        });
         self.micro_active_until = Some(Instant::now() + Duration::from_millis(420));
     }
 
@@ -401,6 +425,8 @@ impl FaceStudioPanel {
     }
 
     /// Evaluates the live Speech & Instinct Director muscles for `now`.
+    /// Single unified blink owner: blinks & micro-pulses live inside
+    /// `RestingFace` via `Look::alive` + `Look::pulse` (never double-stacked).
     /// Returns `(muscles, director_animating)`.
     fn evaluate_director_muscles(&mut self, now: Instant) -> (FaceMuscles, bool) {
         let dt = now
@@ -411,6 +437,7 @@ impl FaceStudioPanel {
         self.director_phase_s += dt;
         if self.micro_active_until.is_some_and(|until| now >= until) {
             self.micro_active_until = None;
+            self.look.pulse = None;
         }
         let speech = self.active_speech_frame(now);
         let breath_phase = (self.director_phase_s * 0.28).rem_euclid(1.0);
@@ -427,20 +454,48 @@ impl FaceStudioPanel {
                     (0.5 * sp.values[57] + 0.25 * (sp.values[34] + sp.values[35])).clamp(0.0, 1.0);
             }
             let step_dt = if dt > 0.0 { dt } else { 1.0 / 60.0 };
+            self.prev_instinct_state = self.instinct_state;
             let _ = instinct.step_checked(
                 &RigClass::BipedFace,
                 &ctx,
                 &mut self.instinct_state,
                 step_dt,
             );
-            let mut combined = self.instinct_state;
-            self.micro_life.apply(
-                step_dt,
-                breath_phase,
-                ctx.arousal,
-                [ctx.gaze_x, ctx.gaze_y],
-                &mut combined,
-            );
+            let mut combined = if self.use_jepa {
+                let jepa = self
+                    .jepa
+                    .get_or_insert_with(FaceJepa::train_default_starter);
+                let mut lookahead = ctx;
+                if let Some(started) = self.speech_started {
+                    let next_idx = ((now.saturating_duration_since(started).as_secs_f32() + 0.067)
+                        * SPEECH_FPS)
+                        .floor()
+                        .max(0.0) as usize;
+                    if let Some(next_sp) = self.speech_frames.get(next_idx) {
+                        lookahead.speech_open = next_sp.values[57];
+                    }
+                }
+                if let Ok(pred) = jepa.step_anticipatory(
+                    &RigClass::BipedFace,
+                    &self.instinct_state,
+                    &self.prev_instinct_state,
+                    &ctx,
+                    Some(&lookahead),
+                    step_dt,
+                    self.craft.as_ref(),
+                ) {
+                    let mut mixed = FaceMuscleState::neutral();
+                    for i in 0..mixed.values.len() {
+                        mixed.values[i] =
+                            0.45 * self.instinct_state.values[i] + 0.55 * pred.values[i];
+                    }
+                    EgmFaceConstraints::project(&mixed)
+                } else {
+                    EgmFaceConstraints::project(&self.instinct_state)
+                }
+            } else {
+                EgmFaceConstraints::project(&self.instinct_state)
+            };
             if let Some(sp) = speech {
                 merge_speech_viseme(&mut combined, &sp);
             }
@@ -450,9 +505,6 @@ impl FaceStudioPanel {
         let base = FaceMuscles::default().lerp(&self.expression.muscles(), self.amount);
         if speech.is_some() || self.micro_active_until.is_some() {
             let mut state = face_muscles_to_instinct(&base);
-            let step_dt = if dt > 0.0 { dt } else { 1.0 / 60.0 };
-            self.micro_life
-                .apply(step_dt, breath_phase, 0.35, [0.0, 0.0], &mut state);
             if let Some(sp) = speech {
                 merge_speech_viseme(&mut state, &sp);
             }
@@ -487,13 +539,38 @@ impl FaceStudioPanel {
             }
             if ui
                 .button("Flash Smile")
-                .on_hover_text("Trigger a brief asymmetric flash-smile micro-expression.")
+                .on_hover_text("Trigger a brief asymmetric flash-smile pulse inside RestingFace.")
                 .clicked()
             {
                 self.trigger_flash_smile();
             }
+            ui.separator();
+            egui::ComboBox::from_id_salt("face-studio-natural-hair")
+                .selected_text(self.look.hair_tone.map_or("Cast Hair", NaturalHairTone::name))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.look.hair_tone, None, "Cast Hair");
+                    for tone in NaturalHairTone::ALL {
+                        ui.selectable_value(&mut self.look.hair_tone, Some(tone), tone.name());
+                    }
+                });
+            if ui
+                .checkbox(&mut self.use_fluctuating_asymmetry, "Natural Asym")
+                .on_hover_text("Apply smooth 0.5-1.3 mm biological fluctuating asymmetry.")
+                .changed()
+            {
+                self.look.fluctuating_asymmetry = self.use_fluctuating_asymmetry.then(|| {
+                    let seed = self
+                        .draft
+                        .cast
+                        .bytes()
+                        .fold(17u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+                    FluctuatingAsymmetry::from_seed(seed, 1.0)
+                });
+            }
+            ui.checkbox(&mut self.look.tissue_dynamics, "Tissue Strain")
+                .on_hover_text("Enable 2D Cauchy-Green surface-strain wrinkles & biophysical flush.");
         });
-        egui::CollapsingHeader::new("Instinct (Neural)")
+        egui::CollapsingHeader::new("Instinct (Neural + JEPA + Soma .craft)")
             .id_salt("face-studio-instinct-neural")
             .default_open(false)
             .show(ui, |ui| {
@@ -501,8 +578,27 @@ impl FaceStudioPanel {
                     ui.spacing_mut().slider_width = 96.0;
                     ui.checkbox(&mut self.use_instinct, "Use FaceInstinct")
                         .on_hover_text(
-                            "Drive the face live from the isolated /rig/biped/face FaceInstinct model + FaceMicroLife.",
+                            "Drive the face live from the isolated /rig/biped/face neural controller.",
                         );
+                    ui.add_enabled(
+                        self.use_instinct,
+                        egui::Checkbox::new(&mut self.use_jepa, "JEPA + EGM"),
+                    )
+                    .on_hover_text(
+                        "Anticipatory FaceJEPA latent dynamics + Equilibrium Graph Machine anatomical constraints.",
+                    );
+                    let prev_preset = self.craft_preset;
+                    egui::ComboBox::from_id_salt("face-studio-soma-craft")
+                        .selected_text(self.craft_preset.label())
+                        .show_ui(ui, |ui| {
+                            for preset in SomaCraftPreset::ALL {
+                                ui.selectable_value(&mut self.craft_preset, preset, preset.label());
+                            }
+                        });
+                    if self.craft_preset != prev_preset {
+                        self.craft = (self.craft_preset != SomaCraftPreset::Neutral)
+                            .then(|| self.craft_preset.build(self.craft_preset.label()));
+                    }
                     ui.add_enabled(
                         self.use_instinct,
                         egui::Slider::new(&mut self.instinct_ctx.valence, -1.0..=1.0)

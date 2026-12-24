@@ -93,10 +93,16 @@ pub mod skeleton;
 pub mod swim;
 
 pub use bevy_math::{Quat, Vec3};
-pub use face_dynamics::{FaceMicroLife, MicroExpressionKind, SpeechVisemeDriver};
+pub use face_dynamics::{
+    FaceMicroLife, MicroExpressionKind, PhonemeClass, SpeechVisemeDriver, TimedPhoneme,
+};
 pub use face_instinct::{
     FACE_CHANNEL_NAMES, FACE_CONTEXT_DIM, FACE_HIDDEN_DIM, FACE_INSTINCT_MAGIC,
     FACE_INSTINCT_VERSION, FACE_MUSCLE_CHANNELS, FaceContext, FaceInstinct, FaceMuscleState,
+};
+pub use face_jepa::{
+    CRAFT_MAGIC, CRAFT_RANK, CraftEvalReceipt, EgmFaceConstraints, FaceJepa, JEPA_LATENT_DIM,
+    JEPA_MAGIC, JepaTrainReport, SomaFaceCraft,
 };
 pub use pack::{InstinctPack, PackBusInfo, PackError, PackLicense, PackMetadata};
 pub use rig_instinct::{

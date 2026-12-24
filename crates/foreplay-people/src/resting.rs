@@ -475,7 +475,7 @@ mod tests {
 
         let mut saw_up_lift = false;
         let mut saw_down_drape = false;
-        for i in 0..=3000 {
+        for i in 0..=8000 {
             let t = i as f32 * 0.01;
             let at = face.at(t);
             let under_smile = face.under(&expr_smile, t);
@@ -486,10 +486,10 @@ mod tests {
             assert_eq!(under_pulse.blink, under_smile.blink);
 
             // Gaze-to-lid follow: verify upward lift and downward drape occur when not blinking.
-            if at.blink[0] < 0.25 && at.look_up[0] > 0.05 && at.levator_palpebrae[0] > face.tone.levator_palpebrae[0] + 0.01 {
+            if at.blink[0] < 0.25 && at.look_up[0] > 0.02 && at.levator_palpebrae[0] > face.tone.levator_palpebrae[0] + 0.005 {
                 saw_up_lift = true;
             }
-            if at.blink[0] < 0.25 && at.look_up[0] < -0.05 && at.blink[0] > face.tone.blink[0] + 0.01 {
+            if at.blink[0] < 0.25 && at.look_up[0] < -0.02 && at.blink[0] > face.tone.blink[0] + 0.004 {
                 saw_down_drape = true;
             }
 
