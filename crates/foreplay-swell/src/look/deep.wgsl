@@ -450,12 +450,12 @@ fn rooted(p: vec3<f32>, n: vec3<f32>, look: vec4<f32>, sway: vec4<f32>, hold: ve
     let way = normalize(i.at - f.eye.xyz);
     var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
     let k = sea_skin(i.look, i.c, n, i.at);
-    var s: Skin; s.colour = k.color * i.light; s.n = k.normal; s.open = 0.9; s.rough = 0.55 - 0.2 * k.gloss; s.gloss = 0.03 * k.gloss; s.glow = vec3(0.0); s.thin = 0.0;
-    var c = lit(s, i.at, way);
-    // light that comes through a blade takes on its own strong colour
-    let nl = dot(k.normal, d.sun.xyz);
-    let sun = sunlit(i.at.y) * net(i.at, 1.0) * mix(0.25, 1.0, shaded(i.at, 2.5));
-    c += pow(max(k.color, vec3(1e-4)), vec3(0.62)) * 0.42 * k.thin * (sun * (max(-nl, 0.0) + 0.12) + sky_down(i.at.y) * 0.35);
+    let shade = shaded(i.at + n * 0.02, 2.2); let y = min(i.at.y, 0.0);
+    let sun = sunlit(y) * net(i.at, max(log2(distance(i.at, f.eye.xyz) * f.size.z * 250.0), 0.0));
+    let around = d.light.rgb * exp(DOWN * y * 1.3) * vec3(0.05, 0.10, 0.12);
+    var c = sea_light(k, -way, d.sun.xyz, sun * 0.95, shade, sky_down(y) * 0.72 + around, around + sunlit(y) * vec3(0.10, 0.095, 0.075)) * i.light;
+    let l = lamp(i.at);
+    c += k.color * vec3(1.0, 0.93, 0.82) * l.w * (max(dot(k.normal, l.xyz), 0.0) + 0.5 * k.thin);
     return vec4(min(max(c, vec3(0.0)), vec3(40.0)), 1.0);
 }
 // the glass of the diver's mask: clear, with the sky and the sun on it

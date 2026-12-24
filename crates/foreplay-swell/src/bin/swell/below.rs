@@ -4,7 +4,7 @@
 
 //! The dive as it is played: hands on keys, mouse and gamepad, and what the display says.
 use crate::hud::Below;
-use bevy_math::{EulerRot, Quat, Vec2, Vec3, Vec4Swizzles};
+use bevy_math::{EulerRot, Quat, Vec2, Vec3};
 use foreplay_swell::dive::swim::{Hands, STEP};
 use foreplay_swell::dive::world::{Buttons, Dive, From};
 use foreplay_swell::look::Eye;
@@ -142,7 +142,8 @@ pub fn words(d: &Dive, eye: &Eye, aspect: f32, help: bool, minds: bool) -> Below
     }
     // over each shark that is near: what it does and why
     let minds = if minds {
-        let view = bevy_math::Mat4::look_at_rh(eye.at, eye.to, eye.up);
+        let right = aim.cross(eye.up).normalize_or(Vec3::X);
+        let up = right.cross(aim);
         let tall = (eye.fov.to_radians() * 0.5).tan();
         d.sharks
             .all
@@ -150,9 +151,10 @@ pub fn words(d: &Dive, eye: &Eye, aspect: f32, help: bool, minds: bool) -> Below
             .enumerate()
             .filter(|(_, s)| s.body.at().distance(eye.at) < 45.0)
             .filter_map(|(k, s)| {
-                let q = (view * (s.body.at() + Vec3::Y * 0.6).extend(1.0)).xyz();
-                let p = Vec2::new(q.x / (-q.z * tall * aspect), q.y / (-q.z * tall));
-                (q.z < -0.5 && p.abs().max_element() < 1.0).then(|| (p, d.sharks.doing(k).to_owned(), d.sharks.why(k, f64::from(d.time))))
+                let q = s.body.at() + Vec3::Y * 0.6 - eye.at;
+                let far = q.dot(aim);
+                let p = Vec2::new(q.dot(right) / (far * tall * aspect), q.dot(up) / (far * tall));
+                (far > 0.5 && p.abs().max_element() < 1.0).then(|| (p, d.sharks.doing(k).to_owned(), d.sharks.why(k, f64::from(d.time))))
             })
             .collect()
     } else {

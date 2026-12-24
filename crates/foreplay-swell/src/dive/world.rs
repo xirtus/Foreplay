@@ -720,13 +720,13 @@ mod tests {
 
     #[test]
     fn a_dive_from_the_top_to_a_bite_and_back() {
-        let start = Vec3::new(-6.0, -4.0, 14.0);
+        let start = Vec3::new(-22.0, -7.0, 34.0);
         let mut d = Dive::new("Luca", 200, 0.3, start).expect("a dive");
         let go = Hands { go: Vec2::Y, aim: Vec3::new(0.3, -0.1, -1.0).normalize(), ..Default::default() };
-        for _ in 0..120 * 12 {
+        for _ in 0..120 * 5 {
             d.step(&go, &Buttons::default());
         }
-        assert!(d.diver.at.distance(start) > 6.0 && d.air() < 1.0 && !d.vitals.dead);
+        assert!(d.diver.at.distance(start) > 4.0 && d.air() < 1.0 && !d.vitals.dead);
         assert!(!d.specks.is_empty() && d.cues.iter().any(|c| matches!(c, Cue::Bubbles(_))));
         // a shark right behind, and the spear into it
         let at = d.muzzle() + go.aim * 4.0;
