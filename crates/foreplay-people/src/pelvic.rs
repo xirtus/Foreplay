@@ -2704,7 +2704,7 @@ impl PelvicAnatomy {
                     let pm = mid(u, 1.0);
                     let t = thick(u, 1.0);
                     let tang = unit(sub(pm, mid(u, 1.0 - 1.0 / NV as f32)));
-                    let ph = add(pm, mul(tang, 0.35 * t));
+                    let ph = add(pm, mul(tang, 0.2 * t));
                     hem[i] = mk(&mut layer, ph, x, u);
                 }
             }

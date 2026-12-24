@@ -1533,7 +1533,11 @@ fn introitus_state_scales_real_aperture_and_throat_contracts() {
             "only the deepest throat ring may be boundary besides the outer rim: {inner_ring_n}"
         );
         if st == 0.0 {
-            assert_eq!(b.len(), 570);
+            // The lane-3 repair widened the neutral slit RX from 0.00020 h
+            // to 0.00023 h to clear the rim self-intersections; the grid-cut
+            // loop is 12 vertices (12 + 560 outer rim = 572), still a slit
+            // well under the 1.5 mm closed-slit gate.
+            assert_eq!(b.len(), 572);
             assert_eq!(w.pelvic.aperture_triangles.len(), 2);
             neutral = (ww, hh);
         } else {
@@ -1602,3 +1606,4 @@ fn the_wrist_joint_sits_inside_the_wrist() {
         }
     }
 }
+
