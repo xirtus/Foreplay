@@ -115,7 +115,17 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
     Ok(())
 }
 
-pub fn still(look: &mut Look, (w, h): (u32, u32), m: &Moment<'_>, words: Option<&Words<'_>>) -> Result<Vec<u8>, Failure> {
+pub fn still(look: &mut Look, size: (u32, u32), m: &Moment<'_>, words: Option<&Words<'_>>) -> Result<Vec<u8>, Failure> {
+    shot(look, size, |look, view, size| {
+        look.draw(view, size, m);
+        if let Some(words) = words {
+            Hud::new(&look.device, wgpu::TextureFormat::Rgba8Unorm).draw(&look.device, &look.queue, view, size, words);
+        }
+    })
+}
+
+/// What `draw` draws, as pixels.
+pub fn shot(look: &mut Look, (w, h): (u32, u32), draw: impl FnOnce(&mut Look, &wgpu::TextureView, (u32, u32))) -> Result<Vec<u8>, Failure> {
     let tex = look.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("still"),
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -127,10 +137,7 @@ pub fn still(look: &mut Look, (w, h): (u32, u32), m: &Moment<'_>, words: Option<
         view_formats: &[],
     });
     let view = tex.create_view(&Default::default());
-    look.draw(&view, (w, h), m);
-    if let Some(words) = words {
-        Hud::new(&look.device, tex.format()).draw(&look.device, &look.queue, &view, (w, h), words);
-    }
+    draw(look, &view, (w, h));
     let bpr = (w * 4).next_multiple_of(256);
     let back = look.device.create_buffer(&wgpu::BufferDescriptor { label: Some("back"), size: u64::from(bpr * h), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
     let mut enc = look.device.create_command_encoder(&Default::default());

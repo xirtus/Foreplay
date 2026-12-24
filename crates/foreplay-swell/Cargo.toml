@@ -43,6 +43,7 @@ gilrs = { workspace = true, optional = true }
 # only to grow the coast and the rocks that ship with the crate
 foreplay-terrain = { path = "../foreplay-terrain" }
 foreplay-quarry = { path = "../foreplay-quarry" }
+image = { workspace = true }
 
 [lints]
 workspace = true

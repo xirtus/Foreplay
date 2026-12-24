@@ -4,7 +4,7 @@
 
 //! Swimming, made for each moment from what the water asks of the hands and
 //! feet: front crawl, breaststroke on and under the surface, treading water
-//! and a flutter kick. No clips.
+//! a flutter kick, and a diver's ways with long fins. No clips.
 //!
 //! A stroke is a loop. Its hands follow a path seen from the shoulder, its
 //! feet one seen from the hip; the trunk rolls, bends and breathes with them.
@@ -26,9 +26,17 @@ pub enum Stroke {
     Tread,
     /// Arms ahead, only the legs work.
     Flutter,
+    /// A diver with long fins: slow wide kicks from the hip, arms laid back.
+    Fin,
+    /// Legs together and a wave through the whole body, arms ahead: fast.
+    Dolphin,
+    /// The cave diver's kick, which stirs up no sand: round, together, a long glide.
+    Frog,
+    /// Lying level in the water without going anywhere, knees bent, fins up.
+    Hover,
 }
 
-pub const ALL: [Stroke; 5] = [Stroke::Crawl, Stroke::Breast, Stroke::Under, Stroke::Tread, Stroke::Flutter];
+pub const ALL: [Stroke; 9] = [Stroke::Crawl, Stroke::Breast, Stroke::Under, Stroke::Tread, Stroke::Flutter, Stroke::Fin, Stroke::Dolphin, Stroke::Frog, Stroke::Hover];
 
 /// One moment of a stroke on [`crate::own::skeleton`]. The water's surface is
 /// at height 0 and the swimmer heads for +Z.
@@ -89,13 +97,13 @@ struct Plan {
 /// Seconds for one loop at an easy pace.
 #[must_use]
 pub fn seconds(s: Stroke) -> f32 {
-    match s { Stroke::Crawl => 1.35, Stroke::Breast => 1.65, Stroke::Under => 2.0, Stroke::Tread => 1.55, Stroke::Flutter => 0.62 }
+    match s { Stroke::Crawl => 1.35, Stroke::Breast => 1.65, Stroke::Under => 2.0, Stroke::Tread => 1.55, Stroke::Flutter => 0.62, Stroke::Fin => 1.30, Stroke::Dolphin => 0.95, Stroke::Frog => 2.70, Stroke::Hover => 3.40 }
 }
 
 /// Metres made in one loop: what the game divides its speed by.
 #[must_use]
 pub fn metres(s: Stroke) -> f32 {
-    match s { Stroke::Crawl => 2.2, Stroke::Breast => 1.7, Stroke::Under => 2.0, Stroke::Tread => 0.0, Stroke::Flutter => 0.6 }
+    match s { Stroke::Crawl => 2.2, Stroke::Breast => 1.7, Stroke::Under => 2.0, Stroke::Tread | Stroke::Hover => 0.0, Stroke::Flutter => 0.6, Stroke::Fin => 1.5, Stroke::Dolphin => 2.4, Stroke::Frog => 2.2 }
 }
 
 fn plan(s: Stroke) -> Plan {
@@ -173,6 +181,41 @@ fn plan(s: Stroke) -> Plan {
         Stroke::Flutter => (
             Ring(vec![(0.0, [0.985, 0.10, -0.12, 0.0, -0.2, 1.0, 0.0, 1.0, 0.0]), (0.5, [0.98, 0.12, -0.12, 0.0, -0.2, 1.0, 0.0, 1.0, 0.0])]),
             kick(0.20), 0.0, 0.5),
+        Stroke::Fin => (
+            // Hands by the thighs, where they make no drag, drifting a little.
+            Ring(vec![(0.0, [-0.90, 0.16, 0.10, -0.2, -0.4, 1.0, -0.2, 0.2, -1.0]), (0.5, [-0.88, 0.20, 0.13, -0.2, -0.4, 1.0, -0.2, 0.3, -1.0])]),
+            // The knee gives as the thigh drives down, the shin whips through last.
+            Ring(vec![
+                (0.00, [0.985, -0.30, 0.04, 0.05, 1.0]),
+                (0.20, [0.86, -0.34, 0.05, 0.05, 1.0]),
+                (0.42, [0.88, 0.10, 0.05, 0.05, 1.0]),
+                (0.58, [0.96, 0.34, 0.04, 0.05, 0.85]),
+                (0.78, [1.00, 0.10, 0.04, 0.05, 0.75]),
+            ]), 0.5, 0.5),
+        Stroke::Dolphin => (
+            Ring(vec![(0.0, [0.985, 0.08, -0.13, 0.0, -0.2, 1.0, 0.0, 1.0, 0.0]), (0.5, [0.975, 0.16, -0.13, 0.0, -0.2, 1.0, 0.0, 1.0, 0.0])]),
+            Ring(vec![
+                (0.00, [0.985, -0.22, 0.02, 0.0, 1.0]),
+                (0.22, [0.80, -0.24, 0.03, 0.0, 1.0]),
+                (0.44, [0.90, 0.20, 0.03, 0.0, 1.0]),
+                (0.56, [0.96, 0.32, 0.02, 0.0, 0.8]),
+                (0.78, [1.00, 0.06, 0.02, 0.0, 0.8]),
+            ]), 0.0, 0.0),
+        Stroke::Frog => (
+            // Hands loosely together ahead of the chest.
+            Ring(vec![(0.0, [0.52, 0.52, -0.16, -0.5, 0.1, 1.0, -0.2, 0.6, -0.8]), (0.5, [0.50, 0.50, -0.16, -0.5, 0.1, 1.0, -0.2, 0.6, -0.8])]),
+            Ring(vec![
+                (0.00, [0.985, -0.04, 0.03, 0.1, 1.0]),
+                (0.46, [0.97, -0.06, 0.04, 0.1, 1.0]),
+                (0.62, [0.62, -0.30, 0.16, 0.4, 0.5]),
+                (0.71, [0.62, -0.24, 0.34, 0.9, -0.4]),
+                (0.81, [0.86, -0.08, 0.38, 0.8, -0.1]),
+                (0.91, [0.98, -0.04, 0.12, 0.3, 0.8]),
+            ]), 0.0, 0.0),
+        Stroke::Hover => (
+            Ring(vec![(0.0, [0.34, 0.58, 0.04, -0.6, 0.0, 1.0, -0.4, 0.8, -0.4]), (0.5, [0.30, 0.56, 0.12, -0.6, 0.0, 1.0, -0.4, 0.8, -0.3])]),
+            // Knees bent, fins above the seat, each foot stirring a little.
+            Ring(vec![(0.00, [0.66, -0.40, 0.10, 0.2, 0.7]), (0.30, [0.62, -0.42, 0.18, 0.4, 0.4]), (0.60, [0.68, -0.36, 0.20, 0.4, 0.5]), (0.82, [0.70, -0.36, 0.12, 0.2, 0.8])]), 0.5, 0.5),
     };
     Plan { seconds: seconds(s), arm, leg, apart, legs_apart }
 }
@@ -225,6 +268,12 @@ impl Swimmer {
             Stroke::Under => (FRAC_PI_2 - 0.02 + 0.05 * wave(0.4), 0.0, 0.0, 0.06 + 0.05 * wave(0.9), 0.0),
             Stroke::Tread => (0.20 + 0.03 * wave(0.2), 0.05 * wave(0.3), 0.0, 0.0, 0.60 + 0.012 * (2.0 * TAU * x).cos()),
             Stroke::Flutter => (FRAC_PI_2 - 0.06, 0.05 * wave(0.0), -0.04 * wave(0.0), 0.05, 0.0),
+            // The hips roll into each kick, the chest a little against them.
+            Stroke::Fin => (FRAC_PI_2 - 0.04, 0.13 * wave(0.30), -0.07 * wave(0.30), 0.10, 0.0),
+            // The wave starts in the chest and runs down to the feet.
+            Stroke::Dolphin => (FRAC_PI_2 + 0.16 * wave(0.30), 0.0, 0.0, 0.10 + 0.30 * wave(0.12), 0.05 * wave(0.62)),
+            Stroke::Frog => (FRAC_PI_2 - 0.05 - 0.05 * bump(x, 0.66, 0.2), 0.0, 0.0, 0.16, 0.0),
+            Stroke::Hover => (FRAC_PI_2 - 0.16 + 0.03 * wave(0.2), 0.03 * wave(0.0), 0.02 * wave(0.4), 0.22, 0.012 * wave(0.5)),
         };
         let [hips, s1, s2, chest, n1, n2, head] = self.joints;
         out.rot[hips] = Quat::from_rotation_x(tip - climb) * Quat::from_rotation_y(-hips_roll);
@@ -237,6 +286,8 @@ impl Swimmer {
             Stroke::Crawl => (-0.40 * (1.0 - 0.4 * bump(x, 0.70, 0.24)), chest_roll * 0.9 * (1.0 - bump(x, 0.70, 0.24)) - 0.75 * bump(x, 0.70, 0.24)),
             Stroke::Breast => (-0.42 + 0.10 * bump(x, 0.57, 0.26), 0.0),
             Stroke::Under | Stroke::Flutter => (-0.55, 0.0),
+            Stroke::Fin | Stroke::Frog | Stroke::Hover => (-0.72, 0.0),
+            Stroke::Dolphin => (-0.38 - 0.16 * wave(0.12), 0.0),
             Stroke::Tread => (-0.14, 0.0),
         };
         for (j, k) in [(n1, 0.35), (n2, 0.35), (head, 0.30)] {
@@ -290,7 +341,7 @@ impl Swimmer {
             self.limb([leg, shin, foot], target, knee, Vec3::NEG_Y, Vec3::Z, out);
             out.rot[foot] = Quat::from_rotation_y(side * 0.55 * v[3].clamp(0.0, 1.0)) * Quat::from_rotation_x(0.80 * v[4]);
             out.rot[toe] = Quat::from_rotation_x(0.18 * v[4]);
-            if beats == 1.0 && s != Stroke::Flutter {
+            if beats == 1.0 && !matches!(s, Stroke::Flutter | Stroke::Hover) {
                 let n = p.leg.at(t + 0.01);
                 out.push = out.push.max(((n[0] - v[0]).max(0.0) / 0.01 / p.seconds * 0.35).min(1.0));
             }

@@ -304,3 +304,91 @@ pub fn patterns() -> Vec<Vec<[u8; 4]>> {
     }
     all
 }
+
+/// Pictures in one loop of the light under small waves, how long the loop is (s), and their size.
+pub const NETS: usize = 24;
+pub const NET: usize = 512;
+
+/// Sunlight on a floor under small waves: every bit of the surface bends its
+/// light to where it lands. [`NETS`] pictures of one tile that joins itself on
+/// all sides and in time, each with its smaller copies; 1 is even light.
+pub fn nets() -> Vec<Vec<Vec<u16>>> {
+    use std::f32::consts::TAU;
+    const WIDE: f32 = 5.6;
+    const LOOP: f32 = 4.0;
+    // whole waves on the tile, whole beats in the loop
+    let mut waves: Vec<[f32; 5]> = Vec::new();
+    let mut luck = 12_345u32;
+    let mut roll = || {
+        luck = luck.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (luck >> 8) as f32 / 16_777_216.0
+    };
+    for i in -11i32..=11 {
+        for j in -11i32..=11 {
+            let n = ((i * i + j * j) as f32).sqrt();
+            if !(2.0..=11.0).contains(&n) || roll() > 0.62 {
+                continue;
+            }
+            let k = TAU * n / WIDE;
+            let beats = ((9.81 * k + 7.0e-5 * k * k * k).sqrt() * LOOP / TAU).round();
+            // steeper with the wind, which blows to the beach
+            let with = (0.35 + 0.65 * (0.5 + 0.5 * j as f32 / n)).powi(2);
+            let steep = 0.034 * with * (n / 4.0).powf(-0.35) * (0.5 + roll());
+            waves.push([i as f32 / WIDE * TAU, j as f32 / WIDE * TAU, beats * TAU, roll() * TAU, steep]);
+        }
+    }
+    let one = |k: usize| {
+        let t = k as f32 / NETS as f32;
+        let m = NET * 2;
+        // each wave is a turning pointer along a row
+        let (mut sx, mut sz) = (vec![0.0f32; m * m], vec![0.0f32; m * m]);
+        for [kx, kz, w, p, steep] in &waves {
+            let n = kx.hypot(*kz);
+            let (ds, dc) = (kx * WIDE / m as f32).sin_cos();
+            for y in 0..m {
+                let (mut s, mut c) = (kz * WIDE * y as f32 / m as f32 - w * t + p).sin_cos();
+                for x in 0..m {
+                    sx[y * m + x] += steep * kx / n * c;
+                    sz[y * m + x] += steep * kz / n * c;
+                    (s, c) = (s * dc + c * ds, c * dc - s * ds);
+                }
+            }
+        }
+        let far = 0.25 * 3.1 / WIDE * NET as f32;
+        let mut got = vec![0.0f32; NET * NET];
+        for y in 0..m {
+            for x in 0..m {
+                let q = y * m + x;
+                let (u, v) = (x as f32 * 0.5 - sx[q] * far, y as f32 * 0.5 - sz[q] * far);
+                let (i, j) = (u.floor(), v.floor());
+                let (a, b) = (u - i, v - j);
+                let at = |i: f32, j: f32| (j as i32).rem_euclid(NET as i32) as usize * NET + (i as i32).rem_euclid(NET as i32) as usize;
+                got[at(i, j)] += (1.0 - a) * (1.0 - b) * 0.25;
+                got[at(i + 1.0, j)] += a * (1.0 - b) * 0.25;
+                got[at(i, j + 1.0)] += (1.0 - a) * b * 0.25;
+                got[at(i + 1.0, j + 1.0)] += a * b * 0.25;
+            }
+        }
+        let mut mips = Vec::new();
+        let (mut n, mut now) = (NET, got);
+        loop {
+            mips.push(now.iter().map(|v| half(*v)).collect::<Vec<u16>>());
+            if n == 1 {
+                break mips;
+            }
+            let h = n / 2;
+            now = (0..h * h).map(|q| { let (x, y) = (q % h * 2, q / h * 2); 0.25 * (now[y * n + x] + now[y * n + x + 1] + now[(y + 1) * n + x] + now[(y + 1) * n + x + 1]) }).collect();
+            n = h;
+        }
+    };
+    std::thread::scope(|s| {
+        let all: Vec<_> = (0..4).map(|w| { let one = &one; s.spawn(move || (0..NETS).filter(|k| k % 4 == w).map(|k| (k, one(k))).collect::<Vec<_>>()) }).collect();
+        let mut out = vec![Vec::new(); NETS];
+        for h in all {
+            for (k, v) in h.join().expect("a net of light") {
+                out[k] = v;
+            }
+        }
+        out
+    })
+}

@@ -1,0 +1,180 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The place: a sea floor grown by TerrainForge (`examples/bake_reef.rs`), and
+//! the water over it, which every swell pushes to and fro.
+
+use crate::wave::ease;
+use bevy_math::{Vec2, Vec3};
+
+/// Swells that run over the reef to the beach: way (x, z), wave number, height
+/// of the crest over the middle (m), and where in its beat it starts. The
+/// shader sums the same ones (`look/deep.wgsl`).
+pub const SWELLS: [[f32; 5]; 5] = [
+    [0.10, 0.995, 0.0785, 0.46, 0.0],
+    [-0.28, 0.960, 0.126, 0.20, 1.9],
+    [0.45, 0.893, 0.33, 0.070, 4.0],
+    [-0.62, 0.785, 0.71, 0.034, 0.7],
+    [0.80, 0.600, 1.45, 0.016, 2.6],
+];
+/// Depth the swells feel, for their speed.
+const FEEL: f32 = 11.0;
+
+/// Beats of a swell, radians a second.
+#[must_use]
+pub fn beat(number: f32) -> f32 {
+    (9.81 * number * (number * FEEL).tanh()).sqrt()
+}
+
+/// A hole somebody dug: where, how wide, how deep.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Hole {
+    pub at: Vec2,
+    pub wide: f32,
+    pub deep: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Site {
+    pub n: usize,
+    pub from: Vec2,
+    pub cell: f32,
+    pub height: Vec<f32>,
+    /// 0 sand, 1 reef.
+    pub reef: Vec<f32>,
+    /// Holes in the sand, newest last.
+    pub holes: Vec<Hole>,
+}
+
+impl Site {
+    /// The reef that ships with the game.
+    #[must_use]
+    pub fn reef() -> Option<Self> {
+        let b = include_bytes!("../../assets/reef.swell").strip_prefix(b"REEF01\0\0")?;
+        let word = |i: usize| -> Option<[u8; 4]> { b.get(i * 4..i * 4 + 4)?.try_into().ok() };
+        let n = u32::from_le_bytes(word(0)?) as usize;
+        let from = Vec2::new(f32::from_le_bytes(word(1)?), f32::from_le_bytes(word(2)?));
+        let cell = f32::from_le_bytes(word(3)?);
+        let (h, reef) = b.get(16..)?.split_at_checked(n * n * 2)?;
+        (reef.len() == n * n).then(|| Self {
+            n,
+            from,
+            cell,
+            height: h.chunks_exact(2).map(|c| f32::from(u16::from_le_bytes([c[0], c[1]])) / 65535.0 * 60.0 - 50.0).collect(),
+            reef: reef.iter().map(|r| f32::from(*r) / 255.0).collect(),
+            holes: Vec::new(),
+        })
+    }
+
+    fn sample(&self, v: &[f32], x: f32, z: f32) -> f32 {
+        let most = self.n as f32 - 1.001;
+        let (u, w) = (((x - self.from.x) / self.cell).clamp(0.0, most), ((z - self.from.y) / self.cell).clamp(0.0, most));
+        let (i, j) = (u as usize, w as usize);
+        let (a, b) = (u - i as f32, w - j as f32);
+        let g = |i: usize, j: usize| v[j * self.n + i];
+        (g(i, j) * (1.0 - a) + g(i + 1, j) * a) * (1.0 - b) + (g(i, j + 1) * (1.0 - a) + g(i + 1, j + 1) * a) * b
+    }
+
+    /// Height of the floor, holes and all.
+    #[must_use]
+    pub fn floor(&self, x: f32, z: f32) -> f32 {
+        let mut h = self.sample(&self.height, x, z);
+        for o in &self.holes {
+            let d = Vec2::new(x, z).distance(o.at) / o.wide;
+            if d < 1.6 {
+                // a bowl with the sand heaped round it
+                h += o.deep * (-(1.0 - ease(0.0, 1.0, d)) + 0.28 * ease(0.7, 1.05, d) * (1.0 - ease(1.05, 1.6, d)));
+            }
+        }
+        h
+    }
+
+    /// 0 on sand, 1 on reef.
+    #[must_use]
+    pub fn rock(&self, x: f32, z: f32) -> f32 {
+        self.sample(&self.reef, x, z)
+    }
+
+    /// Out of the floor.
+    #[must_use]
+    pub fn normal(&self, x: f32, z: f32) -> Vec3 {
+        let e = self.cell;
+        Vec3::new(self.floor(x - e, z) - self.floor(x + e, z), 2.0 * e, self.floor(x, z - e) - self.floor(x, z + e)).normalize()
+    }
+
+    /// How far it is before a line from `p` along the unit `way` meets the floor, if it does within `reach`.
+    #[must_use]
+    pub fn hit(&self, p: Vec3, way: Vec3, reach: f32) -> Option<f32> {
+        let mut t = 0.0;
+        while t < reach {
+            let q = p + way * t;
+            let over = q.y - self.floor(q.x, q.z);
+            if over < 0.01 {
+                return Some(t);
+            }
+            t += (over * 0.45).max(0.03);
+        }
+        None
+    }
+
+    /// Height of the sea's surface.
+    #[must_use]
+    pub fn sea(&self, x: f32, z: f32, t: f32) -> f32 {
+        SWELLS.iter().map(|[wx, wz, k, a, p]| a * ((x * wx + z * wz) * k - beat(*k) * t + p).cos()).sum()
+    }
+
+    /// Speed of the water at `p`: the surge under each swell, less of it deeper
+    /// for the short ones, and a slow drift along the coast.
+    #[must_use]
+    pub fn water(&self, p: Vec3, t: f32) -> Vec3 {
+        let deep = -self.sample(&self.height, p.x, p.z);
+        let mut v = Vec3::new(0.10, 0.0, 0.0);
+        for [wx, wz, k, a, ph] in SWELLS {
+            let (s, c) = ((p.x * wx + p.z * wz) * k - beat(k) * t + ph).sin_cos();
+            let (d, y) = (deep.max(1.5) * k, (p.y + deep).clamp(0.0, deep.max(1.5)) * k);
+            let push = a * beat(k) / d.sinh();
+            v += Vec3::new(wx, 0.0, wz) * push * y.cosh() * c + Vec3::Y * push * y.sinh() * s;
+        }
+        v
+    }
+
+    /// The nearest place a body may be, kept `off` over the floor.
+    #[must_use]
+    pub fn over(&self, p: Vec3, off: f32) -> Vec3 {
+        p.with_y(p.y.max(self.floor(p.x, p.z) + off))
+    }
+
+    /// Middle of the place, and how far out one may swim.
+    pub const REACH: f32 = 132.0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reef_with_sand_between_and_a_wall_behind() {
+        let s = Site::reef().expect("the reef");
+        let (mut sand, mut rock) = (0, 0);
+        for k in 0..4000 {
+            let p = Vec2::new((k % 63) as f32 * 4.0 - 126.0, (k / 63) as f32 * 4.0 - 126.0);
+            let h = s.floor(p.x, p.y);
+            assert!((-46.0..-0.5).contains(&h), "{h} at {p}");
+            if s.rock(p.x, p.y) > 0.5 { rock += 1 } else { sand += 1 }
+        }
+        assert!(rock > 500 && sand > 1500, "{rock} {sand}");
+        assert!(s.floor(0.0, -125.0) < -28.0 && s.floor(0.0, 100.0) > -9.0);
+        // the surge is strong near the surface over the shelf and weak at the foot of the wall
+        let most = |p: Vec3| (0..200).map(|k| s.water(p, k as f32 * 0.1).length()).fold(0.0, f32::max);
+        assert!(most(Vec3::new(0.0, -2.0, 60.0)) > 0.35 && most(Vec3::new(0.0, -32.0, -125.0)) < 0.35);
+    }
+
+    #[test]
+    fn a_hole_is_dug() {
+        let mut s = Site::reef().expect("the reef");
+        let h = s.floor(10.0, 95.0);
+        s.holes.push(Hole { at: Vec2::new(10.0, 95.0), wide: 0.5, deep: 0.3 });
+        assert!((s.floor(10.0, 95.0) - h + 0.3).abs() < 1e-3 && s.floor(10.5, 95.0) > s.sample(&s.height, 10.5, 95.0));
+    }
+}

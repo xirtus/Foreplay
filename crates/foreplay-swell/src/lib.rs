@@ -7,6 +7,8 @@
 
 #[cfg(feature = "surfer")]
 pub mod body;
+#[cfg(feature = "surfer")]
+pub mod dive;
 pub mod ride;
 pub mod sheet;
 #[cfg(feature = "surfer")]

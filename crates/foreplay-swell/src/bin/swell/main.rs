@@ -5,6 +5,7 @@
 //! Swell, a surf game. `--shots DIR` makes pictures without a window.
 
 mod camera;
+mod deep;
 mod game;
 mod hud;
 mod score;
@@ -18,6 +19,9 @@ fn main() -> Result<(), Failure> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let after = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     if let Some(dir) = after("--shots") {
+        if args.iter().any(|a| a == "--dive") {
+            return deep::run(&dir, after("--view").as_deref(), after("--size").as_deref(), after("--time").as_deref());
+        }
         return shots::run(&dir, after("--view").as_deref(), after("--size").as_deref(), after("--time").as_deref(), after("--play").as_deref(), after("--strip").as_deref(), after("--fall").as_deref());
     }
     if args.iter().any(|a| a == "--help") {
