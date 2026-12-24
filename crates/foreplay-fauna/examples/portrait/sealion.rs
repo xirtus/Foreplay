@@ -14,7 +14,7 @@ const HAIR: u16 = 1;
 const HIDE: u16 = 2;
 const ROCK: u16 = 3;
 const SEA: u16 = 4;
-const EYE: u16 = 5;
+pub const EYE: u16 = 5;
 const SHELL: u16 = 8;
 
 /// The photograph's dots, and the ground it stands on.
@@ -36,7 +36,7 @@ const SPINE: [[f32; 4]; 9] = [
 ];
 
 /// The middle of the head, a little behind the eyes.
-fn skull() -> Vec3 {
+pub fn skull() -> Vec3 {
     dot(555.0, 162.0)
 }
 

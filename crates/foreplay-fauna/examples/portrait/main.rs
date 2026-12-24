@@ -1,6 +1,6 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|bee|bee-head|bee-wing|sealion|sealion-head|sealion-bare|batray|batray-head|shark|shark-head|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|bee|bee-head|bee-wing|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|shark|shark-head|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod batray;
 mod beast;
@@ -20,6 +20,7 @@ mod macaw_inside;
 mod otter;
 mod otter_inside;
 mod sealion;
+mod sealion_inside;
 mod toucan;
 mod toucan_inside;
 mod trace;
@@ -325,6 +326,9 @@ fn main() {
     }
     if what.starts_with("bee") {
         return garden_bee(&out, &what, (w, h), rays);
+    }
+    if matches!(what.as_str(), "sealion-muscles" | "sealion-inside") {
+        return opened(&out, &what, (w, h), rays);
     }
     if what.starts_with("sealion") {
         return coast(&out, &what, (w, h), rays);
@@ -1893,6 +1897,36 @@ fn garden_bee(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         view,
         open,
         focus: from.length() - 1.6,
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.62);
+}
+
+/// The swimming sea lion without its skin, in clear water.
+fn opened(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let mut lion = sealion_inside::Opened::new(what.ends_with("inside"));
+    println!("{} triangles", lion.tris.len());
+    let (to, from) = (vec3(-0.685, -0.02, 0.05), vec3(0.55, 0.75, 4.3));
+    let water = |d: Vec3| {
+        vec3(0.012, 0.090, 0.150).lerp(vec3(0.17, 0.42, 0.50), smooth(-0.35, 0.25, d.y + 0.17))
+    };
+    let sky = |d: Vec3| vec3(0.20, 0.34, 0.40).lerp(vec3(1.05, 1.15, 1.15), smooth(-0.4, 0.9, d.y));
+    let sun = (
+        vec3(0.30, 0.78, 0.62),
+        vec3(3.2, 3.1, 2.8) * PI * 0.62,
+        0.05,
+    );
+    let tris = std::mem::take(&mut lion.tris);
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| lion.matter(k, c, fine);
+    let scene = Scene::new(tris, &matter, &sky, &water, sun);
+    let lens = Lens {
+        eye: to + from,
+        to,
+        view: 0.315,
+        open: 0.002,
+        focus: from.length() - 0.1,
     };
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
