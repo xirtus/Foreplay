@@ -561,5 +561,14 @@ them sooner if you run. Deer also run from a hunting wolf. When Eris says that a
 succeeds, the hunter runs its prey down and eats, and others come to what is left.
 Once nothing is left and nobody looks, another animal comes in from far off.
 
+`flock.rs` adds a great horned owl and three crows. Eris drives them too: the owl
+sleeps on a branch by day and drops on mice from it at night, the crows go about on
+the ground, come to what lies dead and roost. The file finds branches of the right
+thickness with room over them, and lays each flight clear of trunks and crowns.
+`salmon_run.rs` keeps five sockeye salmon in a sunny stretch of the creek below the
+falls: they hold against the stream and shoot away from whoever steps up to the bank.
+The bear does not catch them yet, and the owl's mice are not seen.
+`rainline --capture-flock OUT` takes their pictures.
+
 `rainline --capture-wildlife OUT` takes pictures of all of them eating, drinking,
 resting and hunting without a window.

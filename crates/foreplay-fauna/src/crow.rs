@@ -421,8 +421,8 @@ pub fn tint(f: &Feather3, u: f32, v: f32) -> Vec3 {
     let mixed = (f.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 44) as f32 * 1e-3;
     let own = luck(mixed, 5.0);
     let black = vec3(0.0085, 0.0082, 0.0092);
-    let blue = vec3(0.0068, 0.0092, 0.0160);
-    let violet = vec3(0.0088, 0.0088, 0.0172);
+    let blue = vec3(0.0074, 0.0090, 0.0132);
+    let violet = vec3(0.0088, 0.0084, 0.0136);
     let rim = smooth(0.70, 0.92, v.abs().max(u));
     (0.82 + 0.36 * own)
         * match f.kind {

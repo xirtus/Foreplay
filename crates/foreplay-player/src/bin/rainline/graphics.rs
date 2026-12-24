@@ -125,8 +125,11 @@ struct Frame {
     snow_shadow_settings: [f32; 4],
 }
 
+/// Where the sun stands.
+pub(super) const SUN: Vec3 = Vec3::new(-0.46, 0.72, -0.52);
+
 /// Room for the bones of a herd.
-const WILDLIFE_BONES: usize = 640;
+const WILDLIFE_BONES: usize = 900;
 
 struct Uploaded {
     vertex: wgpu::Buffer,
@@ -2098,7 +2101,7 @@ impl Graphics {
         } else {
             &self.flora_hero
         };
-        let sun = Vec3::new(-0.46, 0.72, -0.52).normalize();
+        let sun = SUN.normalize();
         let (pivot, light_distance, shadow_width, shadow_height, shadow_far, view_far) =
             if self.wide_interchange {
                 let shadow_focus = if view.eye.y > 92.0 {
@@ -3355,7 +3358,7 @@ fn precipitation_probe_frame(camera: View, resolution: [u32; 2], time: f32) -> P
     probe.look_at(camera.target, Vec3::Y);
     probe.near = 0.12;
     probe.far = 280.0;
-    let sun = Vec3::new(-0.46, 0.72, -0.52).normalize();
+    let sun = SUN.normalize();
     PrecipitationFrame::from_perspective_camera(
         &probe,
         resolution,

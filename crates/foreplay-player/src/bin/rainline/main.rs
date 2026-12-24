@@ -7,6 +7,7 @@ mod checkpoint;
 mod contact_play_review;
 mod contact_trail;
 mod deep_snow;
+mod flock;
 mod flora;
 mod flora_patch;
 mod foot_play_review;
@@ -32,6 +33,7 @@ mod mud_wiper;
 mod player_save;
 mod rain_wet;
 mod road;
+mod salmon_run;
 mod scans;
 mod season_visual;
 mod seasonal_play;
@@ -641,6 +643,104 @@ fn capture(output: &Path, world: &World) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The owl on its branch and in the air, the crows on the ground, at a carcass
+/// and up, and the salmon, each picture once one of them does it.
+fn capture_flock(output: &Path) -> Result<(), Box<dyn Error>> {
+    use foreplay_eris::living::life::Species;
+    std::fs::create_dir_all(output)?;
+    let world = World::build()?;
+    let mut wild = wildlife::Wildlife::new(&world)?;
+    wild.arrive(&wildlife::Wildlife::grow()?);
+    let mut graphics = graphics::Graphics::offscreen(&world, 1200, 750)?;
+    graphics.set_wildlife(&wild.meshes, wild.bones(), wild.herd().count());
+    let mut shoot = |wild: &wildlife::Wildlife, name: &str, eye: Vec3, at: Vec3| {
+        graphics.pose_wildlife(&wild.poses());
+        let view = View {
+            eye,
+            target: at,
+            fov: 36.0,
+        };
+        println!("{name}: {at:.1}");
+        let image = graphics.capture(view, 0.0)?;
+        image.save(output.join(format!("{name}.png")))?;
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let beside = |yaw: f32, round: f32, up: f32| {
+        Vec3::new((yaw + round).sin(), up, (yaw + round).cos()).normalize()
+    };
+    // Who, in the air, on a branch, how far off, from which side.
+    let mut wanted = vec![
+        (Species::Owl, false, true, 1.5, 0.5, "owl"),
+        (Species::Owl, false, true, 5.0, 0.9, "owl-tree"),
+        (Species::Owl, true, true, 2.6, 0.8, "owl-flies"),
+        (Species::Owl, false, false, 1.6, 0.6, "owl-lands"),
+        (Species::Crow, false, false, 1.1, 1.0, "crow"),
+        (Species::Crow, false, false, 3.2, 0.7, "crows"),
+        (Species::Crow, true, false, 1.9, 0.9, "crow-flies"),
+        (Species::Crow, false, true, 1.3, 0.8, "crow-branch"),
+    ];
+    for (name, k, far, up) in [
+        ("salmon", 0, 1.8, 2.4),
+        ("salmon-near", 1, 1.1, 2.0),
+        ("salmon-run", 2, 3.6, 1.1),
+    ] {
+        for _ in 0..200 {
+            wild.frame(0.05, None);
+        }
+        let Some((at, yaw)) = wild.run.fish().nth(k) else {
+            println!("no salmon");
+            break;
+        };
+        // Not from behind a rock.
+        let eyes = [1.7f32, 1.1, 2.3, -1.7, -1.1, -2.3].map(|a| at + beside(yaw, a, up) * far);
+        let dark = |eye: &Vec3| wild.flock.hidden(*eye, at);
+        let best = eyes.into_iter().min_by(|a, b| dark(a).total_cmp(&dark(b)));
+        shoot(&wild, name, best.unwrap_or(eyes[0]), at)?;
+    }
+    for n in 0..90_000 {
+        wild.frame(0.05, None);
+        let found = wanted.iter().enumerate().find_map(|(k, w)| {
+            let mut birds = wild.flock.birds();
+            let b = birds.find(|b| (b.0, b.3, b.4) == (w.0, w.1, w.2))?;
+            (w.1 || n % 60 == 0).then_some((k, b.1, b.2))
+        });
+        let Some((k, mut at, mut yaw)) = found else {
+            continue;
+        };
+        let (who, up, ..) = wanted[k];
+        if up {
+            // Well on its way.
+            for _ in 0..14 {
+                wild.frame(0.05, None);
+            }
+            let now = wild.flock.birds().find(|b| b.0 == who && b.3);
+            let Some(b) = now else { continue };
+            (at, yaw) = (b.1, b.2);
+        }
+        let (_, _, _, far, round, name) = wanted.remove(k);
+        let mid = at + Vec3::Y * if up { 0.0 } else { 0.18 };
+        // From where it is seen best, close to the side that was asked for.
+        let eyes = (-12..=12).flat_map(|a| {
+            [0.22f32, 0.5, -0.1].map(|up| {
+                let eye = mid + beside(yaw, round + a as f32 * 0.25, up) * far;
+                let low = road::ground_height(eye.x, eye.z) + 0.15;
+                let off = 0.12 * (a as f32).abs() + (low - eye.y).max(0.0) * 9.0;
+                (wild.flock.hidden(eye, mid) + off, eye.with_y(eye.y.max(low)))
+            })
+        });
+        let best = eyes.min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((_, eye)) = best else { continue };
+        shoot(&wild, name, eye, mid)?;
+        if wanted.is_empty() {
+            break;
+        }
+    }
+    for w in wanted {
+        println!("never {}", w.5);
+    }
+    Ok(())
+}
+
 /// The animals at what they do, each picture once one of them does it. Then a deer
 /// that runs from somebody, and one that the wolves get.
 fn capture_wildlife(output: &Path) -> Result<(), Box<dyn Error>> {
@@ -1065,6 +1165,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             let review = foot_play_review::Review::new(phase, Path::new(output))?;
             graphics::windowed_foot_review(World::build()?, Path::new(directory), review)?;
         }
+                [flag, output] if flag == "--capture-flock" => capture_flock(Path::new(output))?,
         [flag, output] if flag == "--capture-wildlife" => capture_wildlife(Path::new(output))?,
         [flag] if flag == "--live-authoring" => {
             let address = foreplay_polyamour::RAINLINE_AUTHORING_DEFAULT_ADDR.parse()?;

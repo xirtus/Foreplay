@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The deer of the ravine, and those who live beside them or off them: a bear,
-//! two wolves, a lynx and two raccoons, two condors over them all, and
-//! hummingbirds and monarchs at the flowers.
+//! two wolves, a lynx and two raccoons, two condors over them all, an owl and
+//! crows, salmon in the creek, and hummingbirds and monarchs at the flowers.
 //!
 //! Eris lives their lives: when each one is hungry, thirsty, tired or afraid,
 //! and where it goes for it. Fauna grows their bodies and moves them. This
@@ -10,16 +10,18 @@
 //! Rainline's own ground, and carries out what Eris decided step by step.
 
 use super::blossoms::Blossoms;
+use super::flock::Flock;
 use super::ground::river_surface;
+use super::salmon_run::Run;
 use super::{Mesh, Vertex, World};
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_eris::living::land::{Land, PlaceKind, Spot};
 use foreplay_eris::living::life::{Act, HOUR, Id, Species};
 use foreplay_eris::living::story::What;
 use foreplay_eris::living::world::World as Life;
-use foreplay_fauna::condor;
 use foreplay_fauna::wing::Flight;
 use foreplay_fauna::{Body, Head, Intent, Plan, Walker};
+use foreplay_fauna::{condor, salmon};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::f32::consts::{PI, TAU};
@@ -107,7 +109,7 @@ const LONG: usize = 116;
 const FINE: usize = 2;
 
 /// Where hooves can go.
-struct Ground {
+pub(super) struct Ground {
     height: Vec<f32>,
     /// The top of the creek, or nothing.
     water: Vec<f32>,
@@ -124,7 +126,7 @@ fn middle(cell: usize) -> Vec2 {
     )
 }
 
-fn cell(p: Vec2) -> Option<usize> {
+pub(super) fn cell(p: Vec2) -> Option<usize> {
     let (x, z) = ((p.x - WEST).floor(), (p.y - NORTH).floor());
     (x >= 0.0 && z >= 0.0 && x < WIDE as f32 && z < LONG as f32)
         .then(|| z as usize * WIDE + x as usize)
@@ -303,7 +305,7 @@ impl Ground {
         ground
     }
 
-    fn at(&self, p: Vec2) -> f32 {
+    pub(super) fn at(&self, p: Vec2) -> f32 {
         let across = WIDE * FINE + 1;
         let x = ((p.x - WEST) * FINE as f32).clamp(0.0, (WIDE * FINE) as f32 - 0.001);
         let z = ((p.y - NORTH) * FINE as f32).clamp(0.0, (LONG * FINE) as f32 - 0.001);
@@ -315,7 +317,7 @@ impl Ground {
     }
 
     /// How high the water stands here, or minus infinity where it is dry.
-    fn water(&self, p: Vec2) -> f32 {
+    pub(super) fn water(&self, p: Vec2) -> f32 {
         let x = ((p.x - WEST) * FINE as f32).clamp(0.0, (WIDE * FINE) as f32 - 0.001);
         let z = ((p.y - NORTH) * FINE as f32).clamp(0.0, (LONG * FINE) as f32 - 0.001);
         // Up to the very edge, which lies between the points of the grid.
@@ -332,14 +334,14 @@ impl Ground {
     }
 
     /// Whether one can lie down here without getting wet.
-    fn dry(&self, p: Vec2) -> bool {
+    pub(super) fn dry(&self, p: Vec2) -> bool {
         (0..8).all(|k| {
             let q = p + Vec2::from_angle(k as f32 * TAU / 8.0) * 1.3;
             !self.water(q).is_finite()
         }) && !self.water(p).is_finite()
     }
 
-    fn slope(&self, p: Vec2) -> f32 {
+    pub(super) fn slope(&self, p: Vec2) -> f32 {
         let d = |v: Vec2| (self.at(p + v) - self.at(p - v)) / (2.0 * v.length());
         Vec2::new(d(Vec2::X * 0.6), d(Vec2::Y * 0.6)).length()
     }
@@ -352,8 +354,13 @@ impl Ground {
             .min_by(|a, b| a.distance_squared(p).total_cmp(&b.distance_squared(p)))
     }
 
+    /// The nearest open ground that `fits`, by where it is.
+    pub(super) fn open_at(&self, p: Vec2, fits: impl Fn(Vec2) -> bool) -> Option<Vec2> {
+        self.open(p, |c| fits(middle(c)))
+    }
+
     /// Whether the straight line is as good as the way round.
-    fn straight(&self, a: Vec2, b: Vec2) -> bool {
+    pub(super) fn straight(&self, a: Vec2, b: Vec2) -> bool {
         let n = (a.distance(b) / 0.4).ceil().max(1.0) as usize;
         (0..=n).all(|i| {
             cell(a.lerp(b, i as f32 / n as f32))
@@ -607,6 +614,8 @@ pub(super) struct Wildlife {
     wings: Vec<Vec3>,
     /// The flowers, and the hummingbirds at them.
     pub(super) blossoms: Blossoms,
+    pub(super) flock: Flock,
+    pub(super) run: Run,
     /// Their skins, each with its place among the bones already in it. None until
     /// they have grown: see [`Self::arrive`].
     pub(super) meshes: Vec<Mesh>,
@@ -733,6 +742,14 @@ impl Wildlife {
                 ground.cost[c] = None;
             }
         }
+        let bounds = [
+            Vec2::new(WEST, NORTH),
+            Vec2::new(WEST + WIDE as f32, NORTH + LONG as f32),
+        ];
+        let flock = Flock::new(world, &ground, bounds, &mut life);
+        let run = Run::new(&ground, bounds, |p| {
+            (-flock.hidden(p + super::graphics::SUN * 45.0, p)).exp()
+        });
         // Clear of the highest tree.
         let mid = Vec3::new(-4.0, 0.0, 4.0);
         let top = world
@@ -753,6 +770,8 @@ impl Wildlife {
             aloft,
             wings: Vec::new(),
             blossoms,
+            flock,
+            run,
             ground,
             life,
             herd,
@@ -762,7 +781,8 @@ impl Wildlife {
         })
     }
 
-    /// Grows all the bodies, the herd's, one condor's, one hummingbird's and one monarch's, which takes a while: do it on a thread of its own.
+    /// Grows all the bodies, the herd's and one of each other kind, which takes a
+    /// while: do it on a thread of its own.
     pub(super) fn grow() -> Result<Vec<Body>, String> {
         let next = std::sync::atomic::AtomicUsize::new(0);
         let done = std::sync::Mutex::new(Vec::new());
@@ -794,6 +814,8 @@ impl Wildlife {
         });
         herd.chain(std::iter::once(Ok(condor::grow())))
             .chain(Blossoms::grow().map(Ok))
+            .chain(Flock::grow().into_iter().map(Ok))
+            .chain(std::iter::once_with(|| Ok(salmon::grow())))
             .collect()
     }
 
@@ -819,8 +841,10 @@ impl Wildlife {
                 bones += body.rest.len() as u32;
             }
         }
-        if let [_, bird, monarch] = &bodies[self.herd.len().min(bodies.len())..] {
-            for body in self.blossoms.bodies([bird, monarch]) {
+        if let [_, bird, monarch, birds @ .., fish] = &bodies[self.herd.len().min(bodies.len())..] {
+            let small = self.blossoms.bodies([bird, monarch]);
+            let birds = self.flock.bodies(birds);
+            for body in small.chain(birds).chain(self.run.bodies(fish)) {
                 self.meshes.push(skinned(body, bones));
                 bones += body.rest.len() as u32;
             }
@@ -832,6 +856,8 @@ impl Wildlife {
         self.herd.iter().map(|d| d.rest.len()).sum::<usize>()
             + self.condors.len() * self.wings.len()
             + self.blossoms.bones()
+            + self.flock.bones()
+            + self.run.bones()
     }
 
     /// Every bone as a turn and a shift from where it is at rest. After them, for
@@ -891,6 +917,8 @@ impl Wildlife {
                 set.collect::<Vec<_>>()
             }))
             .chain(self.blossoms.poses())
+            .chain(self.flock.poses())
+            .chain(self.run.poses())
             .chain(touches)
             .collect()
     }
@@ -926,6 +954,23 @@ impl Wildlife {
         for i in 0..self.herd.len() {
             self.obey(i, here);
         }
+        // Whoever is up and about near them, and how close they may come.
+        let scares: Vec<(Vec3, f32)> = player
+            .map(|p| (p, 7.0))
+            .into_iter()
+            .chain(
+                self.herd
+                    .iter()
+                    .filter(|d| d.doing != Doing::Dead)
+                    .map(|d| (d.walker.at, 1.2 + d.size)),
+            )
+            .collect();
+        let meat: Vec<(Id, Vec2)> = self
+            .herd
+            .iter()
+            .filter(|d| d.doing == Doing::Dead)
+            .map(|d| (d.id, d.at()))
+            .collect();
         while left > 1e-4 {
             let step = left.min(1.0 / 60.0);
             left -= step;
@@ -933,6 +978,9 @@ impl Wildlife {
                 self.step(i, step, player);
             }
             self.blossoms.step(step, player);
+            self.flock
+                .step(step, &mut self.life, &self.ground, &scares, &meat);
+            self.run.step(step, &self.ground, &scares);
             for (i, bird) in self.condors.iter_mut().enumerate() {
                 let up = Vec3::Y * 5.0 * i as f32;
                 bird.step(step, self.aloft + up, CIRCLE[i]);
@@ -1418,6 +1466,74 @@ fn skinned(body: &Body, first: u32) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn birds_and_salmon_go_about_and_get_out_of_the_way() {
+        let world = World::build().unwrap();
+        let mut wild = Wildlife::new(&world).unwrap();
+        println!("{}", wild.flock.tell());
+        println!("{}", wild.run.tell(&wild.ground));
+        assert_eq!(wild.flock.birds().count(), 4);
+        assert_eq!(wild.run.fish().count(), 5);
+        let mut seen = std::collections::HashSet::new();
+        for n in 0..(20 * 60 * 20) {
+            if n == 20 * 60 * 9 {
+                // On into the evening.
+                wild.life.advance(9 * HOUR);
+            }
+
+            let was: Vec<Vec3> = wild.flock.birds().map(|b| b.1).collect();
+            let swam: Vec<Vec3> = wild.run.fish().map(|f| f.0).collect();
+            wild.frame(0.05, None);
+            for (b, was) in wild.flock.birds().zip(was) {
+                assert!(b.1.distance(was) < 0.9, "a {:?} jumped", b.0);
+                let over = b.1.y - wild.ground.at(Vec2::new(b.1.x, b.1.z));
+                assert!(over > -0.02, "a {:?} in the ground: {over}", b.0);
+                seen.insert(format!("{:?} up {} branch {}", b.0, b.3, b.4));
+            }
+            for ((p, _), was) in wild.run.fish().zip(swam) {
+                assert!(p.distance(was) < 0.2, "a salmon jumped");
+                let q = Vec2::new(p.x, p.z);
+                assert!(p.y > wild.ground.at(q) + 0.08, "a salmon in the bed");
+                assert!(p.y < wild.ground.water(q) - 0.05, "a salmon in the air");
+            }
+        }
+        let mut all: Vec<_> = seen.iter().collect();
+        all.sort();
+        println!("{all:?}");
+        for what in [
+            "Owl up false branch true",
+            "Owl up true branch true",
+            "Owl up false branch false",
+            "Crow up false branch false",
+            "Crow up false branch true",
+        ] {
+            assert!(seen.contains(what), "never {what}: {seen:?}");
+        }
+        // Somebody steps up to a crow and to the bank.
+        for _ in 0..4000 {
+            if wild.flock.birds().any(|b| b.0 == Species::Crow && !b.3) {
+                break;
+            }
+            wild.frame(0.05, None);
+        }
+        let k = wild
+            .flock
+            .birds()
+            .position(|b| b.0 == Species::Crow && !b.3);
+        let k = k.unwrap();
+        let at = wild.flock.birds().nth(k).unwrap().1;
+        for _ in 0..30 {
+            wild.frame(0.05, Some(at + Vec3::new(2.0, 1.0, 0.0)));
+        }
+        assert!(wild.flock.birds().nth(k).unwrap().1.distance(at) > 1.5);
+        let fish = wild.run.fish().next().unwrap().0;
+        for _ in 0..60 {
+            wild.frame(0.05, Some(fish + Vec3::new(1.5, 1.5, 0.0)));
+        }
+        let now = wild.run.fish().next().unwrap().0;
+        assert!(now.distance(fish + Vec3::X * 1.5) > 2.2);
+    }
 
     #[test]
     fn animals_live_in_the_ravine_and_run_from_people() {

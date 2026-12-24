@@ -391,6 +391,11 @@ pub struct Flight {
     pub beat: f32,
     /// Where in a beat it is: 0 at the top, 0.45 at the bottom.
     pub phase: f32,
+    /// How far its nose points up.
+    pub pitch: f32,
+    /// How far it has come down to sit: 0 in the air; towards 1 it rears up,
+    /// and lays its wings back at its sides.
+    pub settle: f32,
     time: f32,
     pub rest: Vec<Vec3>,
 }
@@ -406,6 +411,8 @@ impl Flight {
             bank: 0.0,
             beat: 0.0,
             phase: 0.0,
+            pitch: 0.0,
+            settle: 0.0,
             time,
             rest: bones.iter().map(|&p| p * 0.001).collect(),
         }
@@ -452,13 +459,38 @@ impl Flight {
         self.phase = (self.phase + dt * self.manner.rate * smooth(0.02, 0.2, self.beat)).fract();
     }
 
+    /// On by `dt` seconds to `at`, on a way that somebody else has laid. `work`
+    /// is how hard it beats, `settle` how far it has come down to sit. It looks
+    /// along its way and leans into its turns.
+    pub fn carry(&mut self, dt: f32, at: Vec3, work: f32, settle: f32) {
+        self.time += dt;
+        let way = (at - self.at) / dt.max(1e-4);
+        let soft = |rate: f32| 1.0 - (-rate * dt).exp();
+        self.speed = way.length();
+        if way.with_y(0.0).length() > 0.05 {
+            let miss = (way.x.atan2(way.z) - self.yaw + PI).rem_euclid(TAU) - PI;
+            let turn = miss * soft(12.0);
+            self.yaw += turn;
+            let lean = (self.speed * turn / dt.max(1e-4) / 9.81).atan();
+            self.bank += (lean.clamp(-0.9, 0.9) * (1.0 - settle) - self.bank) * soft(5.0);
+        }
+        let up = way.y.atan2(way.with_y(0.0).length().max(1.0));
+        self.pitch += (0.7 * up.clamp(-0.8, 0.8) - self.pitch) * soft(6.0);
+        self.at = at;
+        self.settle = settle;
+        self.beat += (work - self.beat) * soft(8.0);
+        let beats = smooth(0.02, 0.2, self.beat);
+        self.phase = (self.phase + dt * self.manner.rate * beats).fract();
+    }
+
     #[must_use]
     pub fn pose(&self) -> Pose {
         let t = self.time;
+        let rears = 0.95 * smooth(0.0, 0.7, self.settle);
         let calm = 1.0 - self.beat;
         let sway = |speed: f32, k: f32| (t * speed + k).sin();
         let trunk = Quat::from_rotation_y(self.yaw)
-            * Quat::from_rotation_x(-0.05 + 0.02 * sway(0.7, 0.0))
+            * Quat::from_rotation_x(-0.05 + 0.02 * sway(0.7, 0.0) - self.pitch - rears)
             * Quat::from_rotation_z(-self.bank);
         let mut joints = vec![(trunk, self.at); self.rest.len()];
         let mut hang = |bone: usize, on: usize, turn: Quat| {
@@ -475,7 +507,9 @@ impl Flight {
             0,
             Quat::from_rotation_z(self.bank * 0.85)
                 * Quat::from_rotation_y(look * self.manner.gaze)
-                * Quat::from_rotation_x(self.manner.bow + 0.15 * calm * sway(0.31, 2.0)),
+                * Quat::from_rotation_x(
+                    self.manner.bow + 0.15 * calm * sway(0.31, 2.0) + 0.7 * self.pitch + rears,
+                ),
         );
         // The tail steers.
         hang(
@@ -496,6 +530,7 @@ impl Flight {
         };
         let Manner { sweep, fold, .. } = self.manner;
         // On the way up the wing is drawn in: elbow ahead, wrist back.
+        let laid = smooth(0.6, 1.0, self.settle);
         let shut =
             fold * self.beat * smooth(0.40, 0.65, self.phase) * smooth(1.0, 0.80, self.phase);
         for (s, side) in [1.0f32, -1.0].into_iter().enumerate() {
@@ -508,7 +543,8 @@ impl Flight {
             let twist = Quat::from_rotation_x(0.16 * self.beat * stroke(0.25));
             // Fingers bend up while they carry.
             let tip = 0.10 + 0.04 * sway(5.7, side) + self.beat * 0.28 * stroke(0.22);
-            hang(k, 0, lift(arm) * Quat::from_rotation_y(0.35 * shut * side));
+            let back = Quat::from_rotation_y((0.35 * shut + 1.2 * laid) * side);
+            hang(k, 0, lift(arm * (1.0 - laid)) * back);
             hang(
                 k + 1,
                 k,

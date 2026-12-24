@@ -1577,9 +1577,14 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32) -> Material {
 
 fn water_screen_hit(p: vec3<f32>, ray: vec3<f32>, above: bool) -> vec4<f32> {
     let dims = vec2<i32>(textureDimensions(screen_depth));
-    var t = select(0.09,0.28,above);
-    var previous = -1.0;
-    for (var i = 0; i < 16; i++) {
+        // Under water it goes in small steps: what swims there is thin.
+    var t = select(0.05,0.28,above);
+        let steps = select(24,16,above);
+    // Seen from low over the water a step goes far behind what it meets.
+    let slant = 1.0/max(0.08,abs(normalize(p-frame.eye_time.xyz).y));
+        var previous = -1.0;
+    var before = 0.0;
+    for (var i = 0; i < steps; i++) {
         let q = p + ray*t;
         let clip = frame.view_projection*vec4(q,1.0);
         if clip.w <= 0.0 { break; }
@@ -1592,20 +1597,31 @@ fn water_screen_hit(p: vec3<f32>, ray: vec3<f32>, above: bool) -> vec4<f32> {
             let world = screen_to_world((vec2<f32>(pixel)+vec2(0.5))/vec2<f32>(dims),z);
             let view_distance = distance(world,frame.eye_time.xyz);
             let depth_gap = distance(q,frame.eye_time.xyz)-view_distance;
-            let below_surface = world.y < p.y - 0.045;
+            let below_surface = world.y < p.y + 0.012;
             let above_surface = world.y > p.y + 0.08;
             let on_water_side = select(below_surface, above_surface, above);
-            if previous < 0.0 && depth_gap >= 0.0 && depth_gap < 0.35+t*0.030 && on_water_side {
+            if previous < 0.0 && depth_gap >= 0.0 && depth_gap < select((0.06+t*0.18)*slant,0.35+t*0.030,above) && on_water_side {
                 let edge = min(min(uv.x,uv.y),min(1.0-uv.x,1.0-uv.y));
                 let confidence = smoothstep(0.0,0.085,edge)*(1.0-smoothstep(14.0,44.0,t));
-                let sample = textureLoad(opaque_scene,pixel,0).rgb;
+                                var at = pixel;
+                if !above {
+                    // Between the last step and this one, where it went in, so
+                    // that the steps do not show as stripes.
+                    let share = clamp(-previous/max(depth_gap-previous,1.0e-4),0.0,1.0);
+                    let went = p + ray*mix(before,t,share);
+                    let c = frame.view_projection*vec4(went,1.0);
+                    let here = c.xy/c.w*vec2(0.5,-0.5)+vec2(0.5);
+                    at = clamp(vec2<i32>(here*vec2<f32>(dims)),vec2(0),dims-vec2(1));
+                }
+                let sample = textureLoad(opaque_scene,at,0).rgb;
                 return vec4(sample, confidence);
             }
             previous = depth_gap;
         } else {
             previous = -1.0;
         }
-        t = t*1.25 + 0.25;
+                        before = t;
+        t = select(t*1.12+0.05,t*1.25+0.25,above);
     }
     return vec4(0.0);
 }
@@ -1764,7 +1780,15 @@ fn sediment_water(v: Pixel, to_eye: vec3<f32>, n: vec3<f32>,
         let fresnel = pow(1.0-clamp(dot(normal,to_eye),0.0,1.0),4.0);
         let reflection = water_screen_hit(p+vec3(0.0,0.075,0.0),ray,true);
         let refracted_ray = refract(-to_eye,normal,1.0/1.333);
-        let transmission = water_screen_hit(p-vec3(0.0,0.025,0.0),refracted_ray,false);
+                var transmission = water_screen_hit(p-vec3(0.0,0.025,0.0),refracted_ray,false);
+        // Where the bent ray finds nothing it goes straight on.
+        let here = vec2<i32>(v.clip.xy);
+        let behind = textureLoad(opaque_scene,here,0).rgb;
+        let bed = textureLoad(screen_depth,here,0);
+        let bed_at = screen_to_world(v.clip.xy/vec2<f32>(textureDimensions(screen_depth)),bed);
+        let clear = select(0.0,1.0,bed < 0.99998 && bed_at.y < p.y+0.02);
+        transmission = vec4(mix(behind,transmission.rgb,transmission.a),max(transmission.a,clear));
+
         let optical_depth = clamp(v.uv.x,0.02,2.5) / max(0.40,-refracted_ray.y);
         let absorb = exp(-vec3(0.43,0.24,0.18)*optical_depth);
         let threads = sin(p.x*12.6+p.z*4.8-t*2.5)*sin(p.z*12.4-p.x*7.3+t*1.7);
@@ -1776,7 +1800,10 @@ fn sediment_water(v: Pixel, to_eye: vec3<f32>, n: vec3<f32>,
         alpha = max(alpha,max(weight*0.71,transmission.a*0.67));
         let churn = v.uv.y*(0.60+0.40*noise(p.xz*vec2(6.4,4.0)-vec2(t*0.22,t*2.6)));
         color = mix(color,tone(fog(vec3(0.22,0.37,0.34),p,-to_eye,d)),churn*0.78);
-        alpha = max(alpha,0.39+0.48*churn);
+                alpha = max(alpha,0.39+0.48*churn);
+        // What shows through is the bent picture too, not a second, straight one.
+        color = mix(transmission.rgb,color,alpha);
+        alpha = 1.0;
     }
     return vec4(color,alpha);
 }

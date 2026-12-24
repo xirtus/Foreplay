@@ -327,9 +327,9 @@ pub fn jaw(t: f32, u: f32) -> (Vec3, Vec3) {
     let hollow = smooth(0.022, 0.06, x);
     let dip = inside * hollow * half * 0.9 * smooth(1.0, 0.45, z.abs());
     let p = vec2(x, y);
-    let mottle = noise(vec2(x * 42.0, a * 3.2)) + 0.6 * noise(vec2(x * 110.0, a * 8.0));
+    let mottle = noise(vec2(x * 95.0, a * 1.7)) + 0.6 * noise(vec2(x * 260.0, a * 4.6));
 
-    let wrinkle = 0.0004 * mottle + 0.0002 * noise(vec2(x * 60.0, a * 3.0));
+    let wrinkle = 0.0002 * mottle + 0.0002 * noise(vec2(x * 150.0, a * 1.5));
     let fold = 0.0012 * (-((y + 0.10) / 0.10).powi(2)).exp() * hollow;
     let at = vec3(
         x,
@@ -337,10 +337,10 @@ pub fn jaw(t: f32, u: f32) -> (Vec3, Vec3) {
         z * (wide + wrinkle - fold),
     );
     let bloom = noise(p * vec2(26.0, 5.0));
-    let pale = vec3(0.30, 0.31, 0.29) * (1.0 + 0.05 * bloom + 0.14 * mottle);
+    let pale = vec3(0.30, 0.31, 0.29) * (1.0 + 0.05 * bloom + 0.10 * mottle);
     let mut colour = pale.lerp(
         vec3(0.022, 0.026, 0.026),
-        smooth(-0.25, 0.45, y + 0.10 * bloom + 0.12 * mottle) + 0.8 * smooth(0.055, 0.02, x),
+        smooth(-0.25, 0.45, y + 0.10 * bloom + 0.12 * mottle) + 0.5 * smooth(0.075, 0.01, x),
     );
     colour = colour.lerp(vec3(0.020, 0.024, 0.020), 0.75 * smooth(0.24, 0.30, x));
     colour = colour.lerp(vec3(0.130, 0.046, 0.042), smooth(0.86, 0.99, s) * hollow);
@@ -350,10 +350,12 @@ pub fn jaw(t: f32, u: f32) -> (Vec3, Vec3) {
 /// The dark hollow of the mouth between the jaws, one wall of it.
 #[must_use]
 pub fn gape(u: f32, v: f32, side: f32) -> Vec3 {
-    let x = 0.070 + 0.215 * u;
+    let x = 0.045 + 0.240 * u;
     let (top, low) = (along(LOW, x) + 0.010, along(JAW_TOP, x) + shut(x) - 0.012);
     let z = along(JAW_WIDE, x) * (0.30 + 0.62 * smooth(0.45, 0.95, u));
-    lay(vec3(x, low + (top - low) * v, side * z))
+    // In front it is only the tongue, and one sees through between the hooks.
+    let high = 0.12 + 0.88 * smooth(0.0, 0.42, u);
+    lay(vec3(x, low + (top - low) * v * high, side * z))
 }
 
 /// Roots and tips of the teeth, with how thick they are.
