@@ -1991,6 +1991,7 @@ dependencies = [
  "foreplay-gdscript",
  "foreplay-harness",
  "foreplay-ir",
+ "foreplay-motion",
  "foreplay-net",
  "foreplay-people",
  "foreplay-persona",
