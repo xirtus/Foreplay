@@ -14,9 +14,12 @@
 //! assert!(rock.solid.sample(Vec3::new(0.0, 0.8, 0.0)) < 0.0); // a swimmer is stopped here
 //! ```
 
+mod coral;
 pub mod piece;
 mod rock;
+mod twig;
 
+pub use coral::{Coral, CoralSpec, coral};
 pub use foreplay_quarry::{GroundGrid, Lod, NO_ROCK, Vertex, grid::Grid};
 pub use piece::Piece;
 pub use rock::{Form, ReefSpec, reef_rock};

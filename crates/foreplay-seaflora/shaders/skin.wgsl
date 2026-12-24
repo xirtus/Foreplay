@@ -29,6 +29,15 @@ fn sea_noise(p: vec2<f32>) -> f32 {
     );
 }
 
+// Round nubs, one in most cells of 4 mm, each somewhere else in its cell.
+fn sea_nub(p: vec2<f32>) -> f32 {
+    let q = p * 250.0 + 0.5 * vec2<f32>(sea_noise(p * 60.0), sea_noise(p.yx * 60.0));
+    let i = floor(q);
+    let at = vec2<f32>(0.22) + 0.56 * vec2<f32>(sea_hash(i), sea_hash(i + 17.0));
+    let size = 0.02 + 0.26 * sea_hash(i + 31.0);
+    return step(0.09, size) - step(0.09, size) * smoothstep(size * 0.3, size, length(q - i - at));
+}
+
 // Height in metres at `p` metres along and across. `kind` as in mesh.rs `Skin`.
 fn sea_relief(kind: i32, p: vec2<f32>, age: f32) -> f32 {
     switch kind {
@@ -50,6 +59,7 @@ fn sea_relief(kind: i32, p: vec2<f32>, age: f32) -> f32 {
         case 6: { return 0.0004 * sin(p.x * 1050.0) + 0.0002 * sea_noise(p * 900.0); }
         case 7: { return 0.0004 * sea_noise(p * vec2<f32>(18.0, 90.0)); }
         case 8: { return -0.0006 * exp(-abs(p.y) * 3500.0) + 0.0001 * sea_noise(p * 1500.0); }
+        case 10: { return 0.0009 * sea_nub(p) + 0.0010 * sea_noise(p * 55.0); }
         default: { return 0.0; }
     }
 }
@@ -65,8 +75,8 @@ fn sea_skin(look: vec4<f32>, color: vec4<f32>, normal: vec3<f32>, at: vec3<f32>)
     let p = look.xy;
     // how much skin one pixel covers, against the size of what is on it
     let pixel = max(length(px), length(py));
-    let sizes = array<f32, 10>(0.0045, 0.004, 0.002, 0.0011, 0.002, 0.006, 0.002, 0.010, 0.001, 0.001);
-    let seen = 1.0 - smoothstep(0.35, 1.1, pixel / sizes[clamp(kind, 0, 9)]);
+    let sizes = array<f32, 11>(0.0045, 0.004, 0.002, 0.0011, 0.002, 0.006, 0.002, 0.010, 0.001, 0.001, 0.003);
+    let seen = 1.0 - smoothstep(0.35, 1.1, pixel / sizes[clamp(kind, 0, 10)]);
 
     var c = color.rgb;
     var thin = color.a;
@@ -87,11 +97,12 @@ fn sea_skin(look: vec4<f32>, color: vec4<f32>, normal: vec3<f32>, at: vec3<f32>)
     switch kind {
         case 0: {
             let ridge = sea_relief(0, p, age) / 0.0012;
-            c *= 1.0 + (0.5 - ridge) * 0.35 * seen;
+            c *= 1.0 + (0.35 - ridge) * 0.22 * seen;
             thin *= 1.0 - 0.25 * ridge * seen;
             // white lace of moss animals and rust on old blades
-            let lace = smoothstep(0.86 - age * 0.45, 0.93 - age * 0.45, sea_noise(p * 38.0) * 0.7 + sea_noise(p * 110.0) * 0.3);
-            c = mix(c, vec3<f32>(0.36, 0.33, 0.25) * (0.75 + 0.5 * speck), lace * step(0.3, age) * 0.75);
+            let q = p + 0.012 * vec2<f32>(sea_noise(p * 60.0), sea_noise(p.yx * 60.0 + 7.0)) + vec2<f32>(p.y, -p.x) * 0.5;
+            let lace = smoothstep(0.88 - age * 0.32, 0.95 - age * 0.32, sea_noise(q * 31.0) * 0.55 + sea_noise(q.yx * 97.0 + 3.0) * 0.3 + sea_noise(q * 390.0) * 0.15);
+            c = mix(c, vec3<f32>(0.30, 0.265, 0.175) * (0.75 + 0.5 * speck), lace * step(0.3, age) * 0.75);
             thin *= 1.0 - 0.7 * lace * step(0.3, age);
             gloss = 0.7;
         }
@@ -128,6 +139,12 @@ fn sea_skin(look: vec4<f32>, color: vec4<f32>, normal: vec3<f32>, at: vec3<f32>)
             c *= 1.0 - 0.5 * smoothstep(0.8, 0.9, sea_noise(p * 1100.0)) * seen;
             c = mix(c, vec3<f32>(0.40, 0.38, 0.30), smoothstep(0.80, 0.92, sea_noise(p * 260.0 + 2.0)) * age * 0.7);
             gloss = 0.6;
+        }
+        case 10: {
+            let nub = sea_nub(p);
+            c *= 0.80 + 0.35 * sea_noise(p * 48.0);
+            c = mix(c, c * 1.8 + vec3<f32>(0.03, 0.015, 0.012), nub * 0.5 * seen);
+            gloss = 0.8;
         }
         default: { gloss = 0.3; }
     }
