@@ -150,3 +150,23 @@ run side by side on two cores; a car further than 50 m from the player (`Vehicle
 which comes out up to a third deeper. Of the cars on screen that fold in one moment, one is bent anew each frame.
 `crash_bench pile poplin,denim` (`FAR=1` for the coarse steps) prints what a 60 Hz frame costs. On a cloud machine
 with four slow cores, twelve cars running into a queue: 14 ms while metal folds and 45 to 50 ms at worst, with four folding in one moment.
+
+**Under the hood** (`bay.rs`, `Vehicle::bay`, cars made of parts). Radiator, fan, belt, battery, oil pan, engine,
+air box, brake cylinders, fuel tank, gearbox and driveshaft each give when the metal round them has moved further than
+that part stands, or when a bullet goes through them. What follows takes its time: without water the engine boils after
+two to three minutes and seizes some two minutes later; without oil it seizes sooner; without a belt nothing pumps
+water or charges the battery; a car without a fan boils only standing still; brake fluid goes as the pedal is used;
+petrol catches fire where metal strikes sparks. `VehicleEvent::Failed` tells of each, `Fault::says` in words for the
+driver. The island shows steam, a line on the dash, and puddles and drops on hard roads (`play/drive/stains.rs`).
+Into a wall, the saloon and the off-roader lose at most a radiator at 18 km/h, also belt, fan and air box by 56 km/h,
+and at 100 km/h the engine leaves its mounts (`crash_bench wall poplin,denim`). How far each part may move, the size
+of the leaks and the heat balance are judged, not measured.
+
+**Out of the car** (`foreplay-showcase/src/play/bailout.rs`). One driver in ten wears no belt, nor does one who has
+been drinking (`Traffic::aboard`). When the car stops they keep going: after 55 cm they are at the windscreen, and
+faster than 29 km/h, seen from the car, they go through it (`Vehicle::burst`), or through a side window that has already
+burst; the rest of the speed throws them. They tumble as a ragdoll that cars push aside, and stay down after a blow
+above 36 km/h. Whoever still sits in a car that will not go on comes to, opens the door, turns round on the sill, stands
+up and walks four metres off; a jammed door takes a second longer, from a car on its roof one crawls, from a burning
+one one runs. Cars can hit them again. `FP_WATCH=1,-3,2.2,-5` keeps the camera that far from the driver of car 1. The
+speeds and shares are judged, not measured. The player and passengers are not thrown out yet.

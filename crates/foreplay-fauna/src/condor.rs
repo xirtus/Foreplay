@@ -6,9 +6,11 @@
 
 use crate::coat::smooth;
 use crate::flesh::{Body, Vertex};
-use crate::gait::{Effort, Pose};
 use crate::plumage::{Feather3, Loft, Slice, Vane, coat};
 use crate::shape::{both, cut, egg, flow, join, limb, luck, nets, noise, spots};
+use crate::wing::{
+    Arm, Clay, Flight, Held, Laid, Manner, RUDDER, SKULL, TRUNK, Wing, hinges, level,
+};
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -22,17 +24,6 @@ pub const LINING: u8 = 6;
 
 pub const BLACK: Vec3 = vec3(0.0105, 0.0095, 0.0090);
 pub const WHITE: Vec3 = vec3(0.70, 0.67, 0.61);
-
-/// Height of a line at `x`.
-pub fn level(line: &[[f32; 2]], x: f32) -> f32 {
-    let k = line
-        .windows(2)
-        .position(|w| x < w[1][0])
-        .unwrap_or(line.len() - 2);
-    let [a, b] = [line[k], line[k + 1]];
-    let t = ((x - a[0]) / (b[0] - a[0])).clamp(0.0, 1.0);
-    a[1] + (b[1] - a[1]) * t
-}
 
 /// Front edge of the arm, by the way out from the shoulder.
 pub const FRONT: &[[f32; 2]] = &[
@@ -73,103 +64,20 @@ pub const THICK: &[[f32; 2]] = &[
 ];
 
 pub const WRIST: f32 = 740.0;
-
-#[derive(Clone, Copy, Debug)]
-pub struct Wing {
-    pub side: f32,
-}
-
-impl Wing {
-    /// The sheet through the middle of the wing, `y` back from the shoulder.
-    pub fn mid(&self, x: f32, y: f32) -> Vec3 {
-        let hollow = 26.0 * smooth(-60.0, 130.0, y) - 0.000_16 * y * y;
-        let rise = 0.05 * x + 0.000_13 * (x - 420.0).max(0.0).powi(2)
-            - 16.0 * smooth(300.0, 720.0, x) * smooth(1100.0, 760.0, x);
-        // The rear edge gives way where the load is.
-        let give = 0.055 * (y - 150.0).max(0.0) * smooth(80.0, 700.0, x);
-        vec3(
-            self.side * (72.0 + x),
-            36.0 + hollow + rise + give,
-            -78.0 - y,
-        )
-    }
-
-    /// The skin: `s` from the front edge round to the back, above when more
-    /// than nothing and below when less.
-    pub fn skin(&self, x: f32, s: f32) -> Vec3 {
-        let y = s.abs();
-        let t = (y / 240.0).min(1.0);
-        let fat = (level(THICK, x) * 2.6 * t.sqrt() * (1.0 - t)).max(1.0 * (y * 0.1).min(1.0));
-        self.mid(x, level(FRONT, x) + y) + Vec3::Y * fat * s.signum()
-    }
-
-    pub fn out(&self, x: f32, s: f32) -> Vec3 {
-        let s = if s.abs() < 3.0 { 3.0 * s.signum() } else { s };
-        let (e, d) = (6.0, 1.5);
-        let n = (self.skin(x + e, s) - self.skin(x - e, s))
-            .cross(self.skin(x, s + d) - self.skin(x, s - d))
-            .normalize_or(Vec3::Y);
-        if n.y * s.signum() < 0.0 { -n } else { n }
-    }
-}
+pub static ARMS: Arm = Arm {
+    shoulder: vec3(72.0, 36.0, -78.0),
+    front: FRONT,
+    thick: THICK,
+    chord: 240.0,
+    elbow: 350.0,
+    wrist: WRIST,
+    tips: 985.0,
+    size: 1.0,
+};
 
 /// Which way feathers point: from straight out to straight back.
 pub fn fan(x: f32) -> f32 {
     1.60 - 0.10 * smooth(0.0, 600.0, x) - 1.05 * smooth(690.0, 1010.0, x)
-}
-
-/// A feather of the wing.
-#[derive(Clone, Debug)]
-pub struct Laid {
-    pub feather: Feather3,
-    /// Out from the shoulder, and round the skin or back from the front edge.
-    pub root: Vec2,
-    way: f32,
-    curve: f32,
-    high: [f32; 2],
-    tilt: f32,
-    /// How much the air bends its tip up, and how much narrower it is there.
-    flex: f32,
-    notch: f32,
-}
-
-impl Laid {
-    /// Places and, on the feather, how far across and along they are.
-    pub fn grid(&self, w: &Wing, across: usize, rows: usize) -> Vec<(Vec3, Vec2)> {
-        let f = &self.feather.vane;
-        let quill = matches!(self.feather.kind, HAND | ARM);
-        let face = self.root.y.signum();
-        let mut grid = Vec::with_capacity((rows + 1) * (across + 1));
-        let mut p = self.root;
-        let step = f.long / rows as f32;
-        for j in 0..=rows {
-            let v = j as f32 / rows as f32;
-            let a = self.way + self.curve * v;
-            let (to, lead) = (vec2(a.cos(), a.sin()), vec2(a.sin(), -a.cos()));
-            for i in 0..=across {
-                let u = i as f32 / across as f32 * 2.0 - 1.0;
-                let half = f.half[usize::from(u > 0.0)] * (0.35 + 0.65 * smooth(-0.1, 0.3, v));
-                let slim =
-                    1.0 - self.notch * smooth(0.36, 0.52, v) * if u > 0.0 { 0.6 } else { 1.0 };
-                let q = p + lead * (u * half * slim);
-                let h = self.high[0]
-                    + (self.high[1] - self.high[0]) * v
-                    + self.tilt * u * smooth(0.0, 0.25, v)
-                    + self.feather.dome * (1.0 - u * u) * half * slim
-                    + self.flex * v * v;
-                let at = if quill {
-                    w.mid(q.x, q.y) + Vec3::Y * h
-                } else {
-                    // Walk the skin; `s` runs back on either face.
-                    let s = face * (self.root.y.abs() + (q.y - self.root.y)).max(1.0);
-                    w.skin(q.x, s) + w.out(q.x, s) * h
-                };
-                grid.push((at, vec2(u * half, v * f.long)));
-            }
-            p += to * step;
-        }
-        grid
-    }
 }
 
 pub fn vane(long: f32, half: f32, loose: f32) -> Vane {
@@ -221,6 +129,7 @@ pub fn wing(side: f32) -> Vec<Laid> {
         all.push(Laid {
             feather,
             root: vec2(x, level(FRONT, x) + 52.0 - 26.0 * t),
+            quill: true,
             way: 1.47 - 1.30 * t.powf(0.95) + 0.035 * chance(i as u64, 2.0),
             curve: 0.05 + 0.17 * t,
             high: [-2.0, -2.0 + 6.0 * t],
@@ -245,6 +154,7 @@ pub fn wing(side: f32) -> Vec<Laid> {
         all.push(Laid {
             feather,
             root: vec2(x, level(FRONT, x) + 92.0 + 1.0 * k),
+            quill: true,
             way: 1.49 + 0.012 * k + 0.03 * chance(40 + i, 2.0),
             curve: 0.05,
             high: [0.0, 0.0],
@@ -290,6 +200,7 @@ pub fn wing(side: f32) -> Vec<Laid> {
                 all.push(Laid {
                     feather,
                     root: vec2(x, root * face),
+                    quill: false,
                     way: fan(x) + 0.14 * chance(me, 4.0),
                     curve: 0.06,
                     high,
@@ -610,173 +521,13 @@ pub fn dye(f: &Feather3, u: f32, x: f32, own: f32) -> Vec3 {
 /// Where the head sits on the trunk.
 pub const NAPE: Vec3 = vec3(0.0, 34.0, 104.0);
 
-const TRUNK: u8 = 0;
-const SKULL: u8 = 1;
-const RUDDER: u8 = 2;
-/// Upper arm, forearm, hand and fingertips, of the left and then the right.
-const ARMS: [u8; 2] = [3, 7];
-const ELBOW: f32 = 350.0;
-
-/// Where every bone turns.
-fn hinges() -> Vec<Vec3> {
-    let mut all = vec![
-        vec3(0.0, 0.0, -210.0),
-        vec3(0.0, 20.0, 20.0),
-        vec3(0.0, 8.0, -540.0),
-    ];
-    for side in [1.0f32, -1.0] {
-        let w = Wing { side };
-        for (x, y) in [(-10.0, 60.0), (ELBOW, 70.0), (WRIST, 50.0), (985.0, 110.0)] {
-            all.push(w.mid(x, level(FRONT, x) + y));
-        }
-    }
-    all
-}
-
-/// The bones a place of the wing hangs on, `x` out from the shoulder.
-fn held(side: usize, x: f32) -> ([u8; 4], [f32; 4]) {
-    let first = ARMS[side];
-    let body = smooth(45.0, -35.0, x);
-    let hand = smooth(WRIST - 55.0, WRIST + 45.0, x);
-    let arm = smooth(ELBOW + 70.0, ELBOW - 70.0, x) * (1.0 - body);
-    let fore = (1.0 - body - hand - arm).max(0.0);
-    (
-        [TRUNK, first, first + 1, first + 2],
-        [body, arm, fore, hand],
-    )
-}
-
-struct Clay {
-    body: Body,
-}
-
-impl Clay {
-    /// A sheet of `across` by `rows` faces; its normals look towards `out`.
-    fn sheet(
-        &mut self,
-        across: usize,
-        rows: usize,
-        grid: &[(Vec3, Vec3)],
-        out: impl Fn(usize) -> Vec3,
-        [rough, hair]: [f32; 2],
-        held: impl Fn(usize) -> ([u8; 4], [f32; 4]),
-    ) {
-        let first = self.body.vertices.len() as u32;
-        let at = |i: usize, j: usize| j * (across + 1) + i;
-        for j in 0..=rows {
-            for i in 0..=across {
-                let k = at(i, j);
-                let dx = grid[at((i + 1).min(across), j)].0 - grid[at(i.saturating_sub(1), j)].0;
-                let dy = grid[at(i, (j + 1).min(rows))].0 - grid[at(i, j.saturating_sub(1))].0;
-                let hint = out(k);
-                let n = dy.cross(dx).normalize_or(hint);
-                let (bones, weights) = held(k);
-                self.body.vertices.push(Vertex {
-                    pos: grid[k].0,
-                    normal: if n.dot(hint) < 0.0 { -n } else { n },
-                    colour: grid[k].1,
-                    rough,
-                    hair,
-                    grain: dy.normalize_or(Vec3::NEG_Z),
-                    loose: 0.0,
-                    bones,
-                    weights,
-                });
-            }
-        }
-        for j in 0..rows {
-            for i in 0..across {
-                let [a, b, c, d] = [at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)];
-                self.body
-                    .indices
-                    .extend([a, b, c, b, d, c].map(|k| first + k as u32));
-            }
-        }
-    }
-
-    /// One feather from its grid of three by `rows`, cut to its outline.
-    fn feather(
-        &mut self,
-        f: &Feather3,
-        grid: &[(Vec3, Vec2)],
-        out: Vec3,
-        held: impl Fn(f32) -> ([u8; 4], [f32; 4]),
-    ) {
-        let rows = grid.len() / 3 - 1;
-        let own = luck(f.seed as f32 * 0.37 % 97.0, 5.0);
-        let cut: Vec<(Vec3, Vec3)> = grid
-            .chunks_exact(3)
-            .enumerate()
-            .flat_map(|(j, row)| {
-                let v = j as f32 / rows as f32;
-                // The last row still has some width, so that tips are round.
-                let v = v.min(1.0 - 0.10 * f.vane.tip);
-                [0usize, 1, 2].map(|i| {
-                    let (p, uv) = row[i];
-                    let side = usize::from(uv.x > 0.0);
-                    let wide = if i == 1 {
-                        0.0
-                    } else {
-                        (f.vane.width(v, side) / uv.x.abs().max(0.1)).min(1.0)
-                    };
-                    let shade = if i == 1 { 1.12 } else { 0.90 };
-                    let colour = dye(f, v, 9.0, own) * shade * (0.80 + 0.35 * v);
-                    (row[1].0.lerp(p, wide), colour)
-                })
-            })
-            .collect();
-        let rough = if f.kind == LINING || f.kind == DOWNY {
-            0.75
-        } else {
-            0.50
-        };
-        self.sheet(
-            2,
-            rows,
-            &cut,
-            |_| out,
-            [rough, -1.0],
-            |k| held((k / 3) as f32 / rows as f32),
-        );
-    }
-
-    fn tube(&mut self, way: &[Vec3], size: impl Fn(f32) -> f32, colour: Vec3) {
-        let rows = way.len() - 1;
-        let mut grid = Vec::new();
-        for (j, &p) in way.iter().enumerate() {
-            let run = way[(j + 1).min(rows)] - way[j.saturating_sub(1)];
-            let x = run.cross(Vec3::Y).normalize_or(Vec3::X);
-            let y = x.cross(run).normalize_or(Vec3::Y);
-            for i in 0..=8 {
-                let (s, c) = (i as f32 / 8.0 * TAU).sin_cos();
-                grid.push((p + (x * c + y * s) * size(j as f32 / rows as f32), colour));
-            }
-        }
-        let hints: Vec<Vec3> = grid
-            .iter()
-            .enumerate()
-            .map(|(k, g)| (g.0 - way[k / 9]).normalize_or(Vec3::Y))
-            .collect();
-        self.sheet(
-            8,
-            rows,
-            &grid,
-            |k| hints[k],
-            [0.6, 0.0],
-            |_| ([TRUNK, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]),
-        );
-    }
-}
-
 /// The body of one for a game, in metres: some two thousand feathers in shape
 /// and colour, on eleven bones. Draw both sides.
 #[must_use]
 pub fn grow() -> Body {
-    let mut c = Clay {
-        body: Body::default(),
-    };
+    let mut c = Clay::default();
     let trunk_ = trunk();
-    let whole = |b: u8| ([b, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+    let whole = |b: u8| -> Held { ([b, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]) };
     let skin = |a: f32, r: f32| {
         let bare = smooth(1.12, 0.95, crop(a, r));
         let full = 9.0 * smooth(1.2, 0.2, crop(a, r));
@@ -810,10 +561,12 @@ pub fn grow() -> Body {
         f.grid(&trunk_, 2, rows, |p, uv| grid.push((p, uv)));
         let out = trunk_.out(f.root.x, f.root.y);
         let bone = if f.kind == TAIL { RUDDER } else { TRUNK };
-        c.feather(&f, &grid, out, |_| whole(bone));
+        c.feather(&f, [soft(f.kind), 0.0], tint(&f), &grid, out, |_| {
+            whole(bone)
+        });
     }
-    for (s, side) in [1.0f32, -1.0].into_iter().enumerate() {
-        let w = Wing { side };
+    for side in [1.0f32, -1.0] {
+        let w = Wing { arm: &ARMS, side };
         let spot = |k: usize| {
             let (i, j) = (k % 25, k / 25);
             let v = j as f32 / 40.0;
@@ -836,7 +589,7 @@ pub fn grow() -> Body {
                 w.out(x, s)
             },
             [0.7, 0.0],
-            |k| held(s, spot(k).0),
+            |k| w.held(spot(k).0),
         );
         for laid in wing(side) {
             let kind = laid.feather.kind;
@@ -850,17 +603,12 @@ pub fn grow() -> Body {
             };
             let mut f = laid.feather;
             f.root = laid.root;
-            c.feather(&f, &grid, out, |v| {
-                let (mut bones, mut weights) = held(s, x);
+            c.feather(&f, [soft(kind), 0.0], tint(&f), &grid, out, |v| {
                 if kind == HAND {
-                    // The free half of a finger gives way to the air.
-                    let tip = smooth(0.25, 0.80, v) * weights[3];
-                    if weights[0] <= 0.0 {
-                        (bones[0], weights[0]) = (ARMS[s] + 3, tip);
-                        weights[3] -= tip;
-                    }
+                    w.quill(x, v)
+                } else {
+                    w.held(x)
                 }
-                (bones, weights)
             });
         }
         // A leg drawn in under the tail.
@@ -941,139 +689,46 @@ pub fn grow() -> Body {
             .indices
             .extend(skin.tris.iter().flatten().map(|&i| first + i as u32));
     }
-    let mut body = c.body;
-    for v in &mut body.vertices {
-        v.pos *= 0.001;
-    }
-    body.rest = hinges().into_iter().map(|p| p * 0.001).collect();
-    body
+    c.done(&bones())
 }
 
-/// One that circles on rising air, and beats its wings a few times when it
-/// must.
-#[derive(Clone, Debug)]
-pub struct Flight {
-    pub at: Vec3,
-    /// Which way it flies: 0 is along +z, and it grows to its left.
-    pub yaw: f32,
-    /// Metres a second through the air.
-    pub speed: f32,
-    /// How far it leans to its left.
-    pub bank: f32,
-    /// How hard it beats, 0 on still wings.
-    pub beat: f32,
-    phase: f32,
-    time: f32,
-    rest: Vec<Vec3>,
+fn bones() -> Vec<Vec3> {
+    hinges(
+        &ARMS,
+        [
+            vec3(0.0, 0.0, -210.0),
+            vec3(0.0, 20.0, 20.0),
+            vec3(0.0, 8.0, -540.0),
+        ],
+    )
 }
 
-impl Flight {
-    #[must_use]
-    pub fn new(at: Vec3, yaw: f32, time: f32) -> Self {
-        Self {
-            at,
-            yaw,
-            speed: 12.5,
-            bank: 0.0,
-            beat: 0.0,
-            phase: 0.0,
-            time,
-            rest: hinges().into_iter().map(|p| p * 0.001).collect(),
-        }
-    }
+/// How a condor goes: on still wings for as long as the air carries it.
+#[must_use]
+pub fn flight(at: Vec3, yaw: f32, time: f32) -> Flight {
+    let manner = Manner {
+        speed: 12.5,
+        rate: 2.1,
+        busy: false,
+        waves: 0.0,
+        sweep: 0.42,
+        fold: 0.15,
+        bow: 0.18,
+    };
+    Flight::new(manner, &bones(), at, yaw, time)
+}
 
-    /// On by `dt` seconds, round `centre` at a distance of `round` metres.
-    pub fn step(&mut self, dt: f32, centre: Vec3, round: f32) {
-        self.time += dt;
-        let off = (self.at - centre).with_y(0.0);
-        let far = off.length().max(0.1);
-        // Along the circle, and back to it when it has drifted off.
-        let out = off / far;
-        let round_ = vec3(out.z, 0.0, -out.x);
-        let want = (round_ - out * ((far - round) / round).clamp(-1.2, 1.2)).normalize();
-        let ahead = want.x.atan2(want.z);
-        let miss = (ahead - self.yaw + PI).rem_euclid(TAU) - PI;
-        // Still air drags it down; it beats until it is up again.
-        let low = centre.y - self.at.y;
-        let tired = (self.time * 0.31).sin() + (self.time * 0.127).sin() > 1.55;
-        let work = if low > 2.5 || tired { 1.0 } else { 0.0 };
-        self.beat += (work - self.beat) * (1.0 - (-1.8 * dt).exp());
-        let turning = (self.speed / round * smooth(1.5, 0.3, (far - round).abs() / round)
-            + 0.6 * miss)
-            .clamp(-0.75, 0.75);
-        let lean = (self.speed * turning / 9.81).atan();
-        self.bank += (lean - self.bank) * (1.0 - (-1.2 * dt).exp());
-        // It turns as much as it leans.
-        self.yaw += 9.81 * self.bank.tan() / self.speed * dt;
-        let climb =
-            0.35 * low.clamp(-3.0, 3.0) * (0.4 + self.beat) + 0.25 * (self.time * 0.6).sin();
-        self.at += (vec3(self.yaw.sin(), 0.0, self.yaw.cos()) * self.speed + Vec3::Y * climb) * dt;
-        self.phase = (self.phase + dt * 2.1 * smooth(0.02, 0.2, self.beat)).fract();
+fn soft(kind: u8) -> f32 {
+    if kind == LINING || kind == DOWNY {
+        0.75
+    } else {
+        0.50
     }
+}
 
-    #[must_use]
-    pub fn pose(&self) -> Pose {
-        let t = self.time;
-        let calm = 1.0 - self.beat;
-        let sway = |speed: f32, k: f32| (t * speed + k).sin();
-        let trunk = Quat::from_rotation_y(self.yaw)
-            * Quat::from_rotation_x(-0.05 + 0.02 * sway(0.7, 0.0))
-            * Quat::from_rotation_z(-self.bank);
-        let mut joints = vec![(trunk, self.at); self.rest.len()];
-        let mut hang = |bone: usize, on: usize, turn: Quat| {
-            let (up, start) = joints[on];
-            joints[bone] = (
-                (up * turn).normalize(),
-                start + up * (self.rest[bone] - self.rest[on]),
-            );
-        };
-        // Its head stays level, and looks over the ground on the inside.
-        let look = 0.35 * sway(0.43, 1.0) + 0.25 * self.bank.signum();
-        hang(
-            usize::from(SKULL),
-            0,
-            Quat::from_rotation_z(self.bank * 0.85)
-                * Quat::from_rotation_y(look)
-                * Quat::from_rotation_x(0.18 + 0.15 * sway(0.31, 2.0)),
-        );
-        // The tail steers.
-        hang(
-            usize::from(RUDDER),
-            0,
-            Quat::from_rotation_z(0.25 * sway(0.9, 0.5) - 0.3 * self.bank)
-                * Quat::from_rotation_x(0.06 * sway(1.3, 0.0)),
-        );
-        // Down is quicker than up; the hand comes after the arm.
-        let stroke = |late: f32| {
-            let p = (self.phase - late).rem_euclid(1.0);
-            let p = if p < 0.45 {
-                p / 0.45 * 0.5
-            } else {
-                0.5 + (p - 0.45) / 0.55 * 0.5
-            };
-            (p * TAU).cos()
-        };
-        for (s, side) in [1.0f32, -1.0].into_iter().enumerate() {
-            let k = usize::from(ARMS[s]);
-            let lift = |a: f32| Quat::from_rotation_z(a * side);
-            let flutter = 0.012 * sway(3.1, side) + 0.008 * sway(7.3, side * 2.0);
-            let arm = 0.02 + flutter + self.beat * (0.08 + 0.42 * stroke(0.0));
-            let fore = -0.02 + flutter + self.beat * (0.16 * stroke(0.09) - 0.06);
-            let hand = 0.03 * calm + self.beat * (0.34 * stroke(0.17) - 0.05);
-            let twist = Quat::from_rotation_x(0.16 * self.beat * stroke(0.25));
-            // Fingers bend up while they carry.
-            let tip = 0.10 + 0.04 * sway(5.7, side) + self.beat * 0.28 * stroke(0.22);
-            hang(k, 0, lift(arm));
-            hang(k + 1, k, lift(fore));
-            hang(k + 2, k + 1, lift(hand) * twist);
-            hang(k + 3, k + 2, lift(tip));
-        }
-        Pose {
-            joints,
-            stream: Vec3::ZERO,
-            effort: Effort::default(),
-        }
-    }
+fn tint(f: &Feather3) -> impl Fn(f32) -> Vec3 + '_ {
+    let own = luck(f.seed as f32 * 0.37 % 97.0, 5.0);
+    move |v| dye(f, v, 9.0, own)
 }
 
 #[cfg(test)]
@@ -1083,7 +738,7 @@ mod tests {
     #[test]
     fn it_circles_where_it_should_and_holds_together() {
         let centre = vec3(10.0, 60.0, -5.0);
-        let mut bird = Flight::new(centre + vec3(26.0, -4.0, 0.0), 0.0, 3.0);
+        let mut bird = flight(centre + vec3(26.0, -4.0, 0.0), 0.0, 3.0);
         let (mut beats, mut still) = (0, 0);
         for i in 0..60 * 600 {
             let was = (bird.at, bird.yaw);
@@ -1112,7 +767,7 @@ mod tests {
     #[test]
     fn its_body_is_whole() {
         let body = grow();
-        let bird = Flight::new(Vec3::ZERO, 0.0, 0.0);
+        let bird = flight(Vec3::ZERO, 0.0, 0.0);
         assert_eq!(bird.pose().joints.len(), body.rest.len());
         for v in &body.vertices {
             assert!(v.pos.is_finite() && v.normal.is_finite() && v.colour.is_finite());

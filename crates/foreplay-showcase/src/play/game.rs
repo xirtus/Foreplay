@@ -1055,6 +1055,10 @@ impl IslandGame {
         }
         if ro.exploded {
             self.toast("BOOM");
+        } else if !ro.failed.is_empty() {
+            let mut line = ro.failed.iter().take(3).map(|f| f.says()).collect::<Vec<_>>().join(", ");
+            line[..1].make_ascii_uppercase();
+            self.toast(line);
         }
         for &c in &ro.blasts {
             self.blast_bodies(c, &world);
@@ -1424,7 +1428,8 @@ impl IslandGame {
     fn car_strikes(&mut self, world: &IslandWorld) {
         let _ = world;
         let n_npc = self.rpg.npc_count();
-        let n = 1 + n_npc + self.combat.enemies.len();
+        let n_foe = self.combat.enemies.len();
+        let n = 1 + n_npc + n_foe + self.alive.bailout.people.len();
         self.strike_cool.resize(n, 0.0);
         for c in &mut self.strike_cool {
             *c = (*c - DT).max(0.0);
@@ -1452,6 +1457,12 @@ impl IslandGame {
             for (i, e) in self.combat.enemies.iter().enumerate() {
                 if e.kind == super::combat::enemies::EnemyKind::Raider && e.alive() {
                     bodies.push((1 + n_npc + i, e.pos, e.vel, e.yaw));
+                }
+            }
+            // whoever has got out stands on the road, too
+            for (i, p) in self.alive.bailout.people.iter().enumerate() {
+                if !p.phys.is_down() {
+                    bodies.push((1 + n_npc + n_foe + i, p.feet, Vec3::ZERO, p.yaw));
                 }
             }
             for (k, feet, bvel, yaw) in bodies {
@@ -1491,6 +1502,8 @@ impl IslandGame {
                     self.toast(format!("Hit by a car at {:.0} km/h", speed * 3.6));
                 } else if k <= n_npc {
                     self.rpg.phys[k - 1].hit(hit);
+                } else if k > n_npc + n_foe {
+                    self.alive.bailout.people[k - 1 - n_npc - n_foe].phys.hit(hit);
                 } else {
                     let e = &mut self.combat.enemies[k - 1 - n_npc];
                     e.knock(hit.point, hit.impulse, hit.knockdown);
@@ -1851,6 +1864,13 @@ impl Game for IslandGame {
         let goal = if self.view_mode == ViewMode::Free || self.driving.is_some() { 1.0 } else { self.train.as_ref().map_or(1.0, |t| t.dusk()) };
         self.dusk += (goal - self.dusk) * if dt == 0.0 { 1.0 } else { 1.0 - (-2.5 * dt).exp() };
         let at_wheel = self.driving.is_some() && seen == ViewMode::First;
+        // for films: `FP_WATCH=1,4,2,-3` stays that far (m) from whoever drives car 1, in and out of it
+        let watch = std::env::var("FP_WATCH").ok().and_then(|w| {
+            let n: Vec<f32> = w.split(',').filter_map(|x| x.parse().ok()).collect();
+            let at = self.alive.bailout.whereabouts(n[0] as usize).or_else(|| self.garage.cars.get(n[0] as usize).map(|c| c.pos))?;
+            Some((at, Vec3::new(*n.get(1)?, *n.get(2)?, *n.get(3)?)))
+        });
+        let (eye, target) = watch.map_or((eye, target), |(at, off)| ((at + off).with_y((at.y + off.y).max(world.height(at.x + off.x, at.z + off.z) + 0.4)), at));
         let view = View { name: if at_wheel { crate::render::AT_THE_WHEEL } else { "play" }.into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 * self.dusk };
 
         // the plaza skate spot (our own geometry, drawn when near)

@@ -1008,6 +1008,13 @@ impl Wreck {
         !self.gone[b] && !self.loose[b] && !self.taken[b]
     }
 
+    /// Is this part with the car, however loose?
+    #[must_use]
+    pub fn aboard(&self, part: usize) -> bool {
+        let b = self.pattern.parts[part].body as usize;
+        !self.gone[b] && !self.taken[b]
+    }
+
     /// Has this pane shattered?
     #[must_use]
     pub fn shattered(&self, part: usize) -> bool {

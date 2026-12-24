@@ -523,6 +523,15 @@ impl CausalFields {
         }
     }
 
+    /// White steam off a hot engine that loses its water: `amount` 0..1.
+    pub fn steam(&mut self, pos: Vec3, vel: Vec3, amount: f32) {
+        let v = vel * 0.5 + rand_unit(&mut self.rng) * 0.45 + Vec3::Y * self.rng.next_range_f32(0.9, 1.9);
+        let g = self.rng.next_range_f32(0.72, 0.86);
+        let (size, life) = (self.rng.next_range_f32(0.16, 0.32), self.rng.next_range_f32(0.9, 2.0));
+        let at = pos + rand_unit(&mut self.rng) * Vec3::new(0.45, 0.08, 0.45);
+        self.spawn(Group::Fx, at, v, size, [g, g, g], 0.012 + 0.03 * amount, CausalMaterialKind::Smoke, 0.7, 1.0, life, 4.5, 0.0, 0.5);
+    }
+
     /// A damaged engine: `level` 0..1 grey to black smoke from the bay,
     /// flames when `burning` (call ~10 times a second).
     pub fn engine_smoke(&mut self, pos: Vec3, vel: Vec3, level: f32, burning: bool) {
@@ -530,7 +539,7 @@ impl CausalFields {
         for _ in 0..n {
             let g = lerp_f(0.22, 0.03, level.clamp(0.0, 1.0)) * self.rng.next_range_f32(0.85, 1.15);
             let v = vel * 0.4 + rand_unit(&mut self.rng) * 0.3 + Vec3::Y * self.rng.next_range_f32(1.2, 2.4);
-            let a = (pos + rand_unit(&mut self.rng) * 0.25, v, self.rng.next_range_f32(0.2, 0.4), [g, g, g * 0.98], 0.015 + 0.22 * level * level, CausalMaterialKind::Smoke, 0.8, 0.9, self.rng.next_range_f32(2.0, 4.0), 4.5, 0.0, 0.25);
+            let a = (pos + rand_unit(&mut self.rng) * 0.25, v, self.rng.next_range_f32(0.2, 0.4), [g, g, g * 0.98], 0.015 + 0.10 * level * level, CausalMaterialKind::Smoke, 0.8, 0.9, self.rng.next_range_f32(2.0, 4.0), 4.5, 0.0, 0.25);
             self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
         }
         if burning {

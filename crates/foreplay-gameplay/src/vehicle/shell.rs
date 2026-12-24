@@ -373,6 +373,7 @@ impl Vehicle {
         if let Some(b) = bike {
             car.make_cycle(b, &pattern, world);
         }
+        car.bay = car.ride.is_none().then(|| super::Bay::of(&pattern));
         car.shell = Some(Box::new(Shell::new(pattern)));
         if car.ride.is_none() {
             car.take_weight();
@@ -546,6 +547,14 @@ impl Vehicle {
         (self.rot * out).with_y(0.0)
     }
 
+    /// Somebody goes through a pane while the car folds: it leaves its frame.
+    pub fn burst(&mut self, pane: Pane) {
+        let Some(s) = self.shell.as_mut().filter(|s| s.crashing) else { return };
+        if let Some(b) = s.wreck.pattern.body(pane_names(pane)) {
+            s.wreck.tear(b);
+        }
+    }
+
     pub fn crashing(&self) -> bool {
         self.shell.as_ref().is_some_and(|s| s.crashing)
     }
@@ -676,6 +685,9 @@ impl Vehicle {
         self.vel = done.speed + done.spin.cross(self.pos - done.middle);
         self.scatter(done.off);
         self.read_damage();
+        if let (Some(b), Some(s)) = (&mut self.bay, &self.shell) {
+            b.crashed(&s.wreck, |fault| self.events.push(VehicleEvent::Failed { fault }));
+        }
     }
 
     /// Pieces that fly off become bodies of their own.
@@ -763,7 +775,9 @@ impl Vehicle {
             self.events.push(VehicleEvent::PartDetached { part, pos });
         }
         // how hard it was, felt by the engine
-        self.engine_health = self.engine_health.min(super::wreck::ENGINE_MAX * (1.0 - 0.95 * self.damage.front_peak));
+        // (where the parts are known one by one, a blow alone lights no fire: petrol or oil does)
+        let least = if self.bay.is_some() { self.engine_health.min(1.4 * super::wreck::FIRE) } else { 0.0 };
+        self.engine_health = self.engine_health.min((super::wreck::ENGINE_MAX * (1.0 - 0.95 * self.damage.front_peak)).max(least));
     }
 
     /// Rip one of the latched parts off a car made of parts, outwards along `out`.

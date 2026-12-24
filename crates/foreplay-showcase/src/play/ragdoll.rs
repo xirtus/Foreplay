@@ -395,6 +395,22 @@ impl Ragdoll {
         }
     }
 
+    /// Things that move, such as cars, push the body out: `inside` says how far and which way a point
+    /// of this radius has to go, and how fast that thing moves there.
+    pub fn keep_out(&mut self, inside: impl Fn(Vec3, f32) -> Option<(Vec3, Vec3)>) {
+        for i in 0..NP {
+            let Some((by, going)) = inside(self.p[i], radius(i)) else { continue };
+            let n = by.normalize_or(Vec3::Y);
+            let rel = (self.p[i] - self.prev[i]) / DT - going;
+            let into = rel.dot(n).min(0.0);
+            self.impact = self.impact.max(-into);
+            // it does not bounce, and slides on over the paint
+            let v = going + (rel - n * into) * 0.985;
+            self.p[i] += by;
+            self.prev[i] = self.p[i] - v * DT;
+        }
+    }
+
     fn collide(&mut self, world: &dyn WorldQuery) {
         for i in 0..NP {
             let r = radius(i);
@@ -467,6 +483,17 @@ pub mod pt {
     pub const R_HIP: usize = super::R_HIP;
     pub const R_KN: usize = super::R_KN;
     pub const R_FT: usize = super::R_FT;
+}
+
+/// Somebody sitting in a car, hips at the origin, for bodies that nobody has drawn yet.
+pub fn sitting(sk: &Skeleton) -> Pose {
+    let mut k = Pose { hips: -sk.bind[rig::HIPS], ..Pose::default() };
+    k.rot[rig::HIPS] = Quat::from_rotation_x(-0.3);
+    for l in [LEFT, RIGHT] {
+        set_leg(&mut k, l, 1.3, 0.1, 0.9, 0.0);
+        set_arm(&mut k, l, 1.0, 0.1, 0.0, 0.7);
+    }
+    k
 }
 
 fn basis(x: Vec3, y: Vec3) -> Quat {
@@ -587,6 +614,36 @@ fn getup_keys(sk: &Skeleton, face_up: bool) -> [Pose; 3] {
     set_leg(&mut k3, LEFT, 0.08, 0.0, 0.14, -0.06);
     set_leg(&mut k3, RIGHT, 0.08, 0.0, 0.14, -0.06);
     [k1, k2, k3]
+}
+
+/// Out of a car, in the frame of standing beside it with one's back to it: turned round on the
+/// sill with the feet on the ground, up from there with the head down under the roof, standing.
+/// `sill` is how high the hips are in the seat, `back` how far behind the standing place.
+fn climb_keys(sk: &Skeleton, sill: f32, back: f32) -> [Pose; 3] {
+    let s = sk.scale();
+    let hip_y = sk.bind[rig::HIPS].y;
+    let legs = |k: &mut Pose, z: f32| {
+        for l in [LEFT, RIGHT] {
+            let foot = Vec3::new(l.side * 0.13 * s, 0.09 * s, z + 0.05 * l.side);
+            two_bone_ik(sk, k, l.thigh, l.shin, l.foot, foot, Vec3::new(l.side * 0.25, 0.4, 1.0));
+        }
+    };
+    let mut k1 = Pose::default();
+    k1.hips = Vec3::new(0.0, sill.min(0.8 * hip_y) - hip_y, -back);
+    k1.rot[rig::HIPS] = Quat::from_rotation_x(0.1);
+    set_spine(&mut k1, 0.55, 0.0, 0.0);
+    legs(&mut k1, -back + 0.42 * s);
+    set_arm(&mut k1, LEFT, 0.5, 0.35, 0.0, 0.5);
+    set_arm(&mut k1, RIGHT, 0.4, 0.4, 0.0, 0.4);
+    let mut k2 = Pose::default();
+    k2.hips = Vec3::new(0.0, -0.32 * s, -0.45 * back);
+    k2.rot[rig::HIPS] = Quat::from_rotation_x(0.55);
+    set_spine(&mut k2, 0.45, 0.0, 0.0);
+    legs(&mut k2, -0.15 * back);
+    // a hand on the thigh, the other for balance
+    set_arm(&mut k2, LEFT, 0.7, 0.1, 0.0, 0.6);
+    set_arm(&mut k2, RIGHT, 0.1, 0.5, 0.0, 0.4);
+    [k1, k2, getup_keys(sk, true)[2]]
 }
 
 #[derive(Clone, Debug)]
@@ -723,6 +780,27 @@ impl Physique {
         self.pending.push(Hit { point: Vec3::ZERO, impulse: vel * 0.0, zone: Zone::Belly, knockdown: true });
     }
 
+    /// Goes limp as `body` is.
+    pub fn fall(&mut self, body: Ragdoll) {
+        self.ragdoll = Some(body);
+        self.getup = None;
+        self.push = Vec3::ZERO;
+        self.blend_request = Some(0.12);
+    }
+
+    /// Climbs out of a car in `dur` seconds: from how `body` sits in it to standing at `feet` with
+    /// the back to it. From a car on its roof one crawls.
+    pub fn climb(&mut self, sk: &Skeleton, body: &Ragdoll, feet: Vec3, yaw: f32, dur: f32, crawls: bool) {
+        let frame = Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), feet);
+        let from = body.to_pose(sk, frame);
+        let hip = frame.inverse().transform_point3(body.pelvis());
+        let keys = if crawls { getup_keys(sk, false) } else { climb_keys(sk, hip.y, (-hip.z).clamp(0.3, 0.6)) };
+        self.getup = Some(GetUp { t: 0.0, dur, face_up: false, from, keys, feet, yaw });
+        self.ragdoll = None;
+        self.push = Vec3::ZERO;
+        self.blend_request = Some(0.2);
+    }
+
     /// Advance one 120 Hz tick. `feet`, `vel`, `yaw` describe the body as the
     /// locomotion rig has it; `posed` is the last drawn pose (skeleton,
     /// globals, character -> world), needed to start a ragdoll from it.
@@ -827,12 +905,16 @@ impl Physique {
             LocomotionBalanceState::SteppingToRecover => 5.0,
             LocomotionBalanceState::Stumbling => 2.6,
             // the capture point ran away: go down
-            LocomotionBalanceState::RagdollCollapse | LocomotionBalanceState::GettingUp => 0.0,
+            LocomotionBalanceState::RagdollCollapse | LocomotionBalanceState::GettingUp if posed.is_some() => 0.0,
+            // nobody has seen this body yet, so there is no pose to fall from: it stumbles on
+            _ => 3.0,
         };
         if matches!(self.balance.state, LocomotionBalanceState::RagdollCollapse) {
             self.balance = BalanceController { config: self.balance.config, ..BalanceController::default() };
-            let j = self.push * BODY_MASS * 0.5;
-            self.pending.push(Hit { point: com, impulse: j, zone: Zone::Belly, knockdown: true });
+            if posed.is_some() {
+                let j = self.push * BODY_MASS * 0.5;
+                self.pending.push(Hit { point: com, impulse: j, zone: Zone::Belly, knockdown: true });
+            }
         }
         out.push = self.push;
         out.control = match self.balance.state {
@@ -1008,6 +1090,18 @@ mod tests {
         let l = r.points()[L_KN].distance(r.points()[L_FT]);
         let l0 = sk.bind[rig::L_SHIN].distance(sk.bind[rig::L_FOOT]);
         assert!((l - l0).abs() < 0.03, "shin {l} vs {l0}");
+    }
+
+    #[test]
+    fn a_body_never_drawn_is_knocked_aside_and_comes_to_rest() {
+        let w = FlatWorld::new(0.0);
+        let mut p = Physique::default();
+        let mut feet = Vec3::ZERO;
+        p.hit(Hit { point: Vec3::Y, impulse: Vec3::X * 8.0 * BODY_MASS, zone: Zone::Belly, knockdown: true });
+        for i in 0..600 {
+            feet += p.step(feet, Vec3::ZERO, 0.0, &w, i as f32 * DT, None, false).push * DT;
+        }
+        assert!((0.5..8.0).contains(&feet.length()) && !p.active(), "ends up {feet}");
     }
 
     #[test]

@@ -3,12 +3,16 @@
 //! photographs in the public domain (iNaturalist, CC0), the bones behind them
 //! from Hargrave 1970 and the outer sizes from AVONET.
 
+use crate::hummingbird_inside::{self as inside, BONE, SOFT};
+use crate::macaw_inside;
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{PLAIN, bent, corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::{AnimalEye, EyeRecipe, IrisMaps};
+use foreplay_fauna::macaw::*;
 pub use foreplay_fauna::shape::{luck as hash, spots as noise};
-use foreplay_fauna::{Feather3, Loft, Slice, Vane, coat};
+use foreplay_fauna::wing::{Held, Wing};
+use foreplay_fauna::{Feather3, Loft, Slice, coat};
 use std::f32::consts::{PI, TAU};
 
 const FACE: u16 = 1;
@@ -18,412 +22,9 @@ const EYE: u16 = 4;
 const FOOT: u16 = 5;
 const CLAW: u16 = 6;
 const BARK: u16 = 7;
+/// What the opened bird leaves off.
+const BARE: u16 = 8;
 const PLUME: u16 = 64;
-
-/// What a feather is.
-const BODY: u8 = 0;
-const LESSER: u8 = 1;
-const MEDIAN: u8 = 2;
-const GREATER: u8 = 3;
-const SECOND: u8 = 4;
-const PRIMARY: u8 = 5;
-const TAIL: u8 = 6;
-const RUMP: u8 = 7;
-const THIGH: u8 = 8;
-const ALULA: u8 = 9;
-
-const SCARLET: Vec3 = Vec3::new(0.56, 0.018, 0.008);
-const BLUE: Vec3 = Vec3::new(0.022, 0.105, 0.330);
-
-fn rough(p: Vec2) -> f32 {
-    noise(p) + 0.5 * noise(p * 2.1 + 7.0) + 0.25 * noise(p * 4.3 + 3.0)
-}
-
-fn slice(y: f32, z: f32, up: f32, down: f32, wide: f32) -> Slice {
-    Slice {
-        at: vec3(0.0, y, z),
-        up,
-        down,
-        wide,
-    }
-}
-
-/// The whole bird from the root of the bill to the tip of the tail.
-fn trunk() -> Loft {
-    Loft::new(
-        &[
-            slice(3.0, 5.0, 21.5, 26.0, 16.4),
-            slice(3.0, -7.0, 27.0, 30.0, 20.5),
-            slice(3.0, -24.0, 28.0, 33.0, 24.5),
-            slice(0.0, -42.0, 28.5, 33.0, 26.5),
-            slice(-10.0, -60.0, 28.0, 33.0, 28.5),
-            slice(-30.0, -77.0, 29.0, 35.0, 33.0),
-            slice(-60.0, -92.0, 32.0, 45.0, 42.0),
-            slice(-100.0, -108.0, 35.0, 54.0, 50.0),
-            slice(-145.0, -126.0, 35.0, 55.0, 51.0),
-            slice(-190.0, -144.0, 31.0, 47.0, 45.0),
-            slice(-230.0, -160.0, 25.0, 33.0, 35.0),
-            slice(-265.0, -174.0, 17.0, 20.0, 25.0),
-            slice(-310.0, -192.0, 9.0, 10.0, 24.0),
-            slice(-420.0, -236.0, 6.0, 6.0, 24.0),
-            slice(-560.0, -292.0, 4.5, 4.0, 20.0),
-            slice(-790.0, -384.0, 3.0, 2.0, 13.0),
-        ],
-        Vec3::Y,
-    )
-}
-
-const EYE_AT: Vec2 = Vec2::new(27.0, 1.06);
-
-/// Bare skin: from the bill round the eye and down to the jaw, -1 well inside.
-fn bare(a: f32, r: f32) -> f32 {
-    let r = r.abs();
-    let back = 50.0 + 9.0 * smooth(1.2, 1.9, r)
-        - 14.0 * smooth(1.15, 0.7, r)
-        - 16.0 * smooth(2.05, 2.5, r);
-    let top = 0.74 + 0.10 * smooth(22.0, 4.0, a);
-    let low = 2.52;
-    ((a - back) / 14.0)
-        .max((top - r) / 0.28)
-        .max((r - low) / 0.28)
-        + 0.10 * rough(vec2(a * 0.3, r * 8.0))
-}
-
-/// The shut wing as its own skin: `x` from its bend back to the tip, `q` from
-/// the edge on the back, 0, to the lower edge, 1.
-struct Wing<'a> {
-    body: &'a Loft,
-    side: f32,
-}
-
-const BEND: f32 = 92.0;
-const HAND: f32 = 392.0;
-
-impl Wing<'_> {
-    fn edges(x: f32) -> [f32; 2] {
-        let t = x / HAND;
-        let top = 0.24 + 0.16 * smooth(20.0, 0.0, x) + 0.30 * smooth(0.45, 0.80, t);
-        let low = 1.05 + 1.02 * smooth(-12.0, 45.0, x).powf(0.6) - 0.42 * smooth(0.36, 1.0, t);
-        [top, low]
-    }
-}
-
-/// Feathers over a body, or over a wing: only the way to a place differs.
-struct Bird {
-    body: Loft,
-    thigh: [Loft; 2],
-    feathers: Vec<Feather3>,
-}
-
-fn vane(long: f32, half: f32, loose: f32) -> Vane {
-    Vane {
-        long,
-        half: [half; 2],
-        tip: 0.55,
-        pitch: (0.26 + 0.006 * long).min(0.60),
-        slant: 0.95,
-        loose,
-        shaft: 0.10 + 0.004 * long,
-        down: 0.25,
-    }
-}
-
-fn plume(root: Vec2, kind: u8, vane: Vane, rise: [f32; 2]) -> Feather3 {
-    Feather3 {
-        vane,
-        root,
-        aim: 0.0,
-        rise,
-        sunk: false,
-        dome: 0.10,
-        kind,
-        seed: 1,
-    }
-}
-
-/// Is a place under the shut wing?
-fn covered(a: f32, r: f32) -> bool {
-    let x = a - BEND;
-    let [top, low] = Wing::edges(x);
-    x > 16.0 && x < 300.0 && r.abs() > top + 0.32 && r.abs() < low - 0.22
-}
-
-fn dress(body: &Loft) -> Vec<Feather3> {
-    // The small feathers of head, neck, breast and back.
-    let mut all = coat(body, 11, [-3.0, 262.0], |a, r, _| {
-        if (a < 70.0 && bare(a, r) < 0.0) || covered(a, r) || (a < 8.0 && r.abs() > 2.2) {
-            return None;
-        }
-        let belly = smooth(1.2, 2.2, r.abs());
-        let long = 6.0
-            + 5.0 * smooth(0.0, 40.0, a)
-            + 11.0 * smooth(45.0, 100.0, a)
-            + 9.0 * smooth(100.0, 170.0, a)
-            + 16.0 * smooth(195.0, 255.0, a) * (1.0 - 0.4 * belly);
-        let kind = if a > 205.0 - 12.0 * noise(vec2(r * 3.0, 1.0)) {
-            RUMP
-        } else {
-            BODY
-        };
-        // Fine and hairy on the head and neck, broader on the body.
-        let fine = smooth(110.0, 60.0, a);
-        let long = long * (1.0 - 0.22 * fine);
-        let mut f = vane(
-            long * (1.25 + 0.30 * fine),
-            long * (0.30 - 0.05 * fine),
-            1.0,
-        );
-        f.tip = 0.70;
-        f.pitch *= 1.15;
-        // Those of the back lie over the edge of the wing, those of the neck
-        // over its bend.
-        let [top, _] = Wing::edges(a - BEND);
-        let over = smooth(top + 0.30, top - 0.05, r.abs())
-            * smooth(70.0, 92.0, a)
-            * smooth(230.0, 200.0, a);
-        let bend = smooth(76.0, 90.0, a) * smooth(108.0, 98.0, a) * smooth(2.3, 1.9, r.abs());
-        f.down *= 1.0 - 0.8 * over.max(bend);
-        let mut one = plume(
-            vec2(a, r),
-            kind,
-            f,
-            [
-                0.2 + 4.2 * over.max(bend),
-                (0.9 + 0.040 * long) * (1.0 - 0.45 * fine),
-            ],
-        );
-        one.sunk = true;
-        one.dome = 0.10 - 0.05 * fine;
-        // Away from the bare face and round the bill.
-        let up = if r.abs() < 1.2 { -1.0 } else { 1.0 };
-        one.aim = r.signum() * up * 0.35 * smooth(0.9, 0.0, bare(a, r)) * smooth(75.0, 40.0, a);
-        Some(one)
-    });
-    // Tail coverts, over and under, light blue.
-    for i in 0..46 {
-        let t = i as f32 / 46.0;
-        let r = (hash(i as f32, 3.0) - 0.5) * 2.4 + if i % 3 == 0 { PI } else { 0.0 };
-        let long = 60.0 + 45.0 * t;
-        let mut one = plume(
-            vec2(236.0 + 36.0 * t, r),
-            RUMP,
-            vane(long, 9.0, 0.45),
-            [3.2 - 1.4 * t, 1.6],
-        );
-        one.aim = r.sin() * -0.05;
-        one.seed = 900 + i as u64;
-        all.push(one);
-    }
-    // Twelve tail feathers: the middle pair on top and longest.
-    for side in [1.0f32, -1.0] {
-        for i in 0..6 {
-            let k = i as f32;
-            let long = 505.0 - 62.0 * k - 6.0 * k * k;
-            let half = 13.0 - 0.8 * k;
-            let mut f = vane(long, half, 0.12);
-            f.half = if side > 0.0 {
-                [half, half * 0.62]
-            } else {
-                [half * 0.62, half]
-            };
-            f.tip = 0.30;
-            f.shaft = 1.1;
-            f.slant = 1.35;
-            let mut one = plume(
-                vec2(268.0, side * (0.16 + 0.26 * k)),
-                TAIL,
-                f,
-                [2.6 - 0.45 * k, 0.8],
-            );
-            one.aim = side * 0.004 * k;
-            one.dome = 0.05;
-            one.seed = 700 + i as u64 * 2 + u64::from(side > 0.0);
-            all.push(one);
-        }
-    }
-    for side in [1.0f32, -1.0] {
-        wing(&Wing { body, side }, &mut all);
-    }
-    all
-}
-
-fn wing(w: &Wing, all: &mut Vec<Feather3>) {
-    let place = |x: f32, q: f32| {
-        let [top, low] = Wing::edges(x);
-        vec2(BEND + x, w.side * (top + (low - top) * q))
-    };
-    // How to point so that `q` runs on towards `to`.
-    let aim = |x: f32, q: f32, long: f32, to: f32| {
-        let (a, b) = (place(x, q), place(x + long, to));
-        let k = w.body.stretch(BEND + x + 0.5 * long, a.y);
-        ((b.y - a.y) * k.y / long).atan()
-    };
-    let mut add = |x: f32, q: f32, to: f32, kind: u8, f: Vane, rise: [f32; 2], seed: u64| {
-        let mut one = plume(place(x, q), kind, f, rise);
-        one.aim = aim(x, q, f.long, to);
-        one.dome = 0.07;
-        one.seed = seed ^ if w.side > 0.0 { 0 } else { 1 << 30 };
-        all.push(one);
-    };
-    let lead = |f: &mut Vane, out: f32| {
-        // The narrow vane lies to the lower edge.
-        let h = f.half[0];
-        f.half = if w.side > 0.0 {
-            [h, h * out]
-        } else {
-            [h * out, h]
-        };
-    };
-    // Ten of the hand: the outermost lies lowest, and each shows its edge.
-    for i in 0..10 {
-        let t = i as f32 / 9.0;
-        let mut f = vane(195.0 + 95.0 * t.powf(0.8), 15.0, 0.10);
-        f.tip = 0.30;
-        f.shaft = 1.2;
-        f.slant = 1.5;
-        f.pitch = 0.55;
-        lead(&mut f, 0.55);
-        let tip = 0.30 + 0.55 * t;
-        add(
-            98.0 - 4.0 * t,
-            0.72 + 0.26 * t,
-            tip,
-            PRIMARY,
-            f,
-            [4.4 - 3.6 * t, 1.6],
-            500 + i,
-        );
-    }
-    // Ten of the arm and three on the back, the innermost on top.
-    for i in 0..13 {
-        let t = i as f32 / 12.0;
-        let mut f = vane(172.0 - 34.0 * t, 17.0, 0.12);
-        f.tip = 0.34;
-        f.shaft = 1.0;
-        f.slant = 1.35;
-        f.pitch = 0.55;
-        lead(&mut f, 0.72);
-        let q = 0.86 - 0.62 * t.powf(1.3);
-        add(
-            104.0 - 16.0 * t,
-            q,
-            q * 0.94,
-            SECOND,
-            f,
-            [4.8 + 2.4 * t - 3.6 * smooth(0.7, 1.0, t), 1.8],
-            520 + i,
-        );
-    }
-    // Rows of coverts, from the longest to the front edge.
-    let mut row = 0u64;
-    let mut x = 122.0f32;
-    while x > -9.0 {
-        let t = smooth(-10.0, 122.0, x);
-        let long = 17.0 + 60.0 * t.powf(1.25);
-        let half = long * (0.27 - 0.09 * t);
-        let kind = match x {
-            x if x > 88.0 => GREATER,
-            x if x > 46.0 => MEDIAN,
-            _ => LESSER,
-        };
-        let wide = {
-            let [top, low] = Wing::edges(x);
-            (low - top) * w.body.stretch(BEND + x, w.side * 0.5 * (top + low)).y
-        };
-        let count = (wide / (half * 0.92)).ceil() as u64;
-        for i in 0..count {
-            let seed = 10_000 + row * 100 + i;
-            let j = |k: u32| hash(seed as f32 * 0.013, k as f32) - 0.5;
-            let q = (i as f32 + 0.25 + 0.5 * (row % 2) as f32 + 0.3 * j(1)) / count as f32;
-            let slope = 14.0 * (q - 0.35);
-            let mut f = vane(
-                long * (1.0 + 0.30 * j(2)),
-                half * (1.0 + 0.25 * j(5)),
-                0.35 + 0.35 * (1.0 - t),
-            );
-            f.tip = 0.62 + 0.2 * j(6);
-            f.down = 0.10 * t;
-            let kind = if q > 0.86 && x < 90.0 && x > 12.0 {
-                ALULA
-            } else {
-                kind
-            };
-            let h = 7.4 + 0.9 * (1.0 - t) + 0.35 * j(3) + 0.5 * (i % 2) as f32;
-            let h = h
-                * smooth(-16.0, 8.0, x).max(0.25)
-                * (0.30 + 0.70 * smooth(0.0, 0.26, q))
-                * (0.6 + 0.4 * smooth(1.0, 0.85, q));
-            add(
-                x - slope + 0.16 * long * j(4),
-                q.min(0.985),
-                q.min(0.985) * 0.985,
-                kind,
-                f,
-                [h, 1.0 + 0.035 * long],
-                seed,
-            );
-        }
-        x -= (0.21 * long).max(3.4);
-        row += 1;
-    }
-}
-
-/// Colour of a feather and of the light through it.
-fn dye(f: &Feather3, u: f32, v: f32) -> (Vec3, f32) {
-    let own = hash(f.seed as f32 * 0.37 % 97.0, 5.0);
-    let r = f.root.y.abs();
-    let a = f.root.x;
-    // Outwards on a wing: the narrow edge of a quill.
-    let outer = v * f.root.y.signum();
-    let gold = vec3(0.80, 0.390, 0.006);
-    let green = vec3(0.040, 0.150, 0.022);
-    let c = match f.kind {
-        BODY => {
-            // Orange behind the crown and the face, scarlet everywhere else.
-            let nape = smooth(28.0, 48.0, a) * smooth(112.0, 70.0, a) * smooth(1.9, 0.9, r);
-            let c = SCARLET.lerp(vec3(0.72, 0.105, 0.010), nape * (0.35 + 0.65 * u));
-            c.lerp(vec3(0.36, 0.008, 0.008), smooth(34.0, 4.0, a) * 0.75)
-        }
-        THIGH => SCARLET * 0.85,
-        LESSER => {
-            let edge = smooth(30.0, 44.0, a - BEND + 14.0 * (own - 0.5));
-            SCARLET.lerp(gold, edge * smooth(0.35, 0.65, u))
-        }
-        MEDIAN => {
-            // Yellow with a green tip and often a blue drop in it.
-            let tip = smooth(0.80, 0.90, u + 0.06 * v * v);
-            let drop = smooth(0.92, 0.97, u) * f32::from(u8::from(own > 0.4));
-            let warm = gold.lerp(vec3(0.76, 0.17, 0.010), smooth(0.65, 1.0, own) * 0.8);
-            let c = warm.lerp(green, tip).lerp(BLUE * 0.6, drop);
-            c.lerp(green, smooth(1.35, 1.75, r) * 0.9)
-        }
-        GREATER => {
-            let mix = smooth(0.95, 0.35, r) * smooth(0.95, 0.55, u);
-            let teal = vec3(0.030, 0.150, 0.240).lerp(BLUE, smooth(0.3, 0.9, u) * 0.8);
-            teal.lerp(vec3(0.050, 0.170, 0.060), mix * 0.85)
-        }
-        ALULA => BLUE.lerp(green, 0.35 * own),
-        SECOND | PRIMARY => {
-            let c = BLUE.lerp(vec3(0.016, 0.022, 0.060), smooth(0.05, -0.8, outer) * 0.9);
-            c.lerp(vec3(0.050, 0.20, 0.42), smooth(0.55, 1.0, outer) * 0.55)
-                * (1.0 - 0.35 * smooth(0.5, 1.0, u))
-                * (1.0 - 0.65 * smooth(0.84, 0.97, outer))
-                * (0.75 + 0.5 * own)
-        }
-        TAIL => {
-            let red = (6.0 - (a - 268.0) - 0.0) * 0.0 + smooth(0.95, 0.75, r);
-            let c = BLUE.lerp(SCARLET * 1.05, red);
-            let tip = smooth(0.86, 0.97, u);
-            c.lerp(
-                BLUE * 1.3,
-                (smooth(0.72, 0.92, outer) * 0.75).max(tip * 0.8),
-            )
-        }
-        _ => vec3(0.105, 0.300, 0.520).lerp(BLUE, 0.3 * own),
-    };
-    let through = c * if f.kind == TAIL { 0.5 } else { 0.35 };
-    (c * (0.88 + 0.24 * own), through.max_element())
-}
 
 pub fn tube(
     tris: &mut Vec<Tri>,
@@ -483,6 +84,19 @@ pub fn quilt(tris: &mut Vec<Tri>, mut grid: Vec<Corner>, across: usize, rows: us
             }
         }
     }
+}
+
+/// Feathers over a body, or over a wing: only the way to a place differs.
+struct Bird {
+    body: Loft,
+    thigh: [Loft; 2],
+    feathers: Vec<Feather3>,
+}
+
+/// Whether a feather's normal, from its corners at the root and one at the
+/// tip, is on the side of `out`.
+pub fn top([a, b, c]: [Vec3; 3], out: Vec3) -> bool {
+    (c - a).cross(b - a).dot(out) > 0.0
 }
 
 /// One half of the bill.
@@ -610,15 +224,22 @@ pub struct Macaw {
     iris: IrisMaps,
     gaze: [Vec3; 2],
     eye: [Vec3; 2],
+    /// Which feathers' normals are on their own upper side.
+    up: Vec<bool>,
 }
 
-const BALL: f32 = 6.4;
-
 impl Macaw {
-    pub fn new(rng: &mut Rng) -> Self {
-        let body = trunk();
+    /// On its branch, or in the air at that place of a beat. `coat`: 2 whole, 1
+    /// its muscles, 0 opened.
+    pub fn new(beat: Option<f32>, coat_: u8, rng: &mut Rng) -> Self {
+        let whole = coat_ == 2;
+        let body = trunk(beat.is_some());
         let mut tris = Vec::new();
-        let mut feathers = dress(&body);
+        let mut feathers = if whole {
+            dress(&body, beat.is_some())
+        } else {
+            Vec::new()
+        };
         // Skin: seen on the face, dark under the feathers.
         sheet(&mut tris, FACE, 300, 360, |u, v| {
             let r = u * TAU - PI;
@@ -677,39 +298,12 @@ impl Macaw {
                 tube(&mut tris, FACE, &way, |_| fat, 10, 160);
             }
         }
+        if !whole {
+            tris.retain(|t| t.kind != FACE);
+        }
         // The upper half, hooked, and the scoop under it.
-        bill(
-            &mut tris,
-            UPPER,
-            &[
-                slice(3.0, -6.0, 20.0, 23.0, 15.8),
-                slice(2.5, 6.0, 21.5, 23.0, 16.2),
-                slice(-1.0, 17.0, 21.5, 20.0, 15.4),
-                slice(-9.0, 26.5, 19.0, 15.5, 13.2),
-                slice(-20.0, 33.0, 14.5, 11.0, 10.2),
-                slice(-32.0, 36.0, 9.6, 7.0, 7.0),
-                slice(-43.0, 36.0, 5.4, 3.8, 4.1),
-                slice(-53.0, 33.6, 2.2, 1.3, 1.7),
-                slice(-57.0, 32.0, 0.5, 0.4, 0.5),
-            ],
-            Vec3::Y,
-            0.86,
-        );
-        bill(
-            &mut tris,
-            LOWER,
-            &[
-                slice(-16.0, -34.0, 8.0, 6.0, 9.0),
-                slice(-21.0, -16.0, 12.0, 10.0, 14.0),
-                slice(-25.0, -2.0, 14.0, 16.0, 16.4),
-                slice(-27.0, 9.0, 13.0, 17.0, 15.6),
-                slice(-27.0, 18.0, 10.0, 14.0, 12.8),
-                slice(-23.5, 25.0, 5.0, 8.0, 8.6),
-                slice(-19.0, 28.0, 0.8, 1.4, 5.0),
-            ],
-            Vec3::Y,
-            0.80,
-        );
+        bill(&mut tris, UPPER, UPPER_BILL, Vec3::Y, 0.86);
+        bill(&mut tris, LOWER, LOWER_BILL, Vec3::Y, 0.80);
         // Legs: a feathered thigh, a short shank, two toes ahead, two behind.
         let bar = vec3(0.0, -252.0, -92.0);
         let thick = 17.0;
@@ -717,7 +311,10 @@ impl Macaw {
         let run = vec3(0.60, 0.05, -0.80).normalize();
         let fore = run.cross(Vec3::Y).normalize() * -1.0;
         let fore = if fore.z < 0.0 { -fore } else { fore };
-        let mut thigh = Vec::new();
+        if let Some(beat) = beat {
+            return Self::aloft(beat, body, tris, feathers, (eye, gaze));
+        }
+        let (mut thigh, mut legs) = (Vec::new(), Vec::new());
         for side in [1.0f32, -1.0] {
             let hip = body.at(200.0, side * 2.45) - body.out(200.0, side * 2.45) * 16.0;
             let heel = bar + run * side * 25.0 + Vec3::Y * (thick + 21.0) - fore * 7.0;
@@ -752,9 +349,10 @@ impl Macaw {
             );
             thigh.push(l);
             let sole = bar + run * side * 25.0 + Vec3::Y * (thick + 4.5);
+            legs.push([heel, sole]);
             tube(
                 &mut tris,
-                FOOT,
+                if whole { FOOT } else { BARE },
                 &[heel + Vec3::Y * 6.0, heel.lerp(sole, 0.5) - fore, sole],
                 |t| 5.2 - 0.6 * (t * PI).sin(),
                 28,
@@ -770,7 +368,7 @@ impl Macaw {
                 1.0,
             );
         }
-        for (i, l) in thigh.iter().enumerate() {
+        for (i, l) in thigh.iter().enumerate().filter(|_| whole) {
             let own = coat(l, 60 + i as u64, [2.0, l.long() - 7.0], |a, r, _| {
                 Some(plume(
                     vec2(a, r),
@@ -781,8 +379,13 @@ impl Macaw {
             });
             feathers.extend(own);
         }
+        if !whole {
+            tris.retain(|t| t.kind != BARE);
+            macaw_inside::build(&mut tris, &body, [legs[0], legs[1]], eye, coat_ == 0);
+        }
         branch(&mut tris, BARK, [bar, run, fore], thick);
         let thigh: [Loft; 2] = [thigh.remove(0), thigh.remove(0)];
+        let mut up = Vec::new();
         for (i, f) in feathers.iter().enumerate() {
             let l = if f.kind >= 32 {
                 &thigh[usize::from(f.kind / 32 - 1)]
@@ -800,6 +403,10 @@ impl Macaw {
                     uv,
                 })
             });
+            up.push(top(
+                [0, across, 9 * rows].map(|k| grid[k].p),
+                l.out(f.root.x, f.root.y),
+            ));
             quilt(&mut tris, grid, across, rows, PLUME + i as u16);
         }
         for f in &mut feathers {
@@ -818,10 +425,150 @@ impl Macaw {
             iris,
             gaze,
             eye,
+            up,
         }
     }
 
-    pub fn matter(&self, kind: u16, c: &Corner, _front: bool, fine: f32) -> Option<Matter> {
+    /// The same bird on open wings, in the pose that the game's has there.
+    fn aloft(
+        beat: f32,
+        body: Loft,
+        mut tris: Vec<Tri>,
+        mut feathers: Vec<Feather3>,
+        (mut eye, mut gaze): ([Vec3; 2], [Vec3; 2]),
+    ) -> Self {
+        let mut flight = flight(Vec3::ZERO, 0.0, 1.0);
+        (flight.beat, flight.phase, flight.bank) = (1.0, beat, 0.22);
+        let pose = flight.pose();
+        let bend = |p: Vec3, (bones, weights): Held| -> Vec3 {
+            let mut sum = Vec3::ZERO;
+            for (b, w) in bones.into_iter().zip(weights) {
+                let (turn, start) = pose.joints[usize::from(b)];
+                sum += (start + turn * (p * 0.001 - flight.rest[usize::from(b)])) * w * 1000.0;
+            }
+            sum
+        };
+        for side in [1.0f32, -1.0] {
+            let hock = body.at(212.0, side * 2.72);
+            let foot = hock + vec3(0.0, -3.0, -26.0);
+            tube(
+                &mut tris,
+                FOOT,
+                &[hock, hock.lerp(foot, 0.5), foot],
+                |_| 5.0,
+                24,
+                40,
+            );
+            for (turn, long) in [(-0.24f32, 40.0f32), (0.05, 46.0), (0.32, 34.0)] {
+                let way = vec3(turn.sin(), 0.0, -turn.cos()) * long;
+                let bow = [0.0, 0.25, 0.5, 0.75, 1.0]
+                    .map(|t: f32| foot + way * t - Vec3::Y * 7.0 * (t * PI).sin());
+                tube(
+                    &mut tris,
+                    FOOT,
+                    &bow,
+                    |t| 4.4 * (1.0 - 0.3 * t) + 0.3 * (t * 3.0 * TAU).cos(),
+                    24,
+                    70,
+                );
+                let nail =
+                    [0.0, 0.5, 1.0].map(|t: f32| bow[4] + way * 0.30 * t - Vec3::Y * 6.0 * t * t);
+                tube(
+                    &mut tris,
+                    CLAW,
+                    &nail,
+                    |t| 2.8 * (1.0 - t).powf(0.7) + 0.1,
+                    16,
+                    24,
+                );
+            }
+        }
+        // Trunk and head, by how far back they lie.
+        for c in tris.iter_mut().flat_map(|t| &mut t.c) {
+            let on = held(5.0 - c.p.z);
+            let tip = bend(c.p + c.n, on);
+            c.p = bend(c.p, on);
+            c.n = (tip - c.p).normalize_or(c.n);
+        }
+        for i in 0..2 {
+            let tip = bend(eye[i] + gaze[i], lone(1));
+            eye[i] = bend(eye[i], lone(1));
+            gaze[i] = (tip - eye[i]).normalize();
+        }
+        let lay = |tris: &mut Vec<Tri>,
+                   f: &Feather3,
+                   grid: Vec<(Vec3, Vec2)>,
+                   rows: usize,
+                   i: usize,
+                   on: &dyn Fn(f32) -> Held| {
+            let long = f.vane.long;
+            let grid = grid
+                .into_iter()
+                .map(|(p, uv)| Corner {
+                    p: bend(p, on(uv.y / long)),
+                    n: Vec3::ZERO,
+                    colour: Vec3::ZERO,
+                    uv,
+                })
+                .collect();
+            quilt(tris, grid, 8, rows, PLUME + i as u16);
+        };
+        let mut up = Vec::new();
+        for (i, f) in feathers.iter().enumerate() {
+            let rows = (f.vane.long / 4.0).clamp(7.0, 90.0) as usize;
+            let mut grid = Vec::with_capacity((rows + 1) * 9);
+            f.grid(&body, 8, rows, |p, uv| grid.push((p, uv)));
+            up.push(top(
+                [0, 8, 9 * rows].map(|k| grid[k].0),
+                body.out(f.root.x, f.root.y),
+            ));
+            let on = if f.kind == TAIL {
+                lone(2)
+            } else {
+                held(f.root.x)
+            };
+            lay(&mut tris, f, grid, rows, i, &|_| on);
+        }
+        for side in [1.0f32, -1.0] {
+            let w = Wing { arm: &ARMS, side };
+            for laid in wing(side) {
+                let mut f = laid.feather.clone();
+                f.root = laid.root;
+                let rows = (f.vane.long / 4.0).clamp(7.0, 80.0) as usize;
+                let x = laid.root.x;
+                let far = f.kind == HAND_QUILL;
+                let grid = laid.grid(&w, 8, rows);
+                up.push(top([0, 8, 9 * rows].map(|k| grid[k].0), Vec3::Y));
+                let on = |v: f32| if far { w.quill(x, v) } else { w.held(x) };
+                lay(&mut tris, &f, grid, rows, feathers.len(), &on);
+                feathers.push(f);
+            }
+            sheet(&mut tris, PLAIN, 60, 160, |u, v| {
+                let x = -22.0 + 284.0 * v;
+                let s = (2.0 * u - 1.0) * 70.0 * (1.0 - 0.4 * v);
+                let on = w.held(x);
+                let p = bend(w.skin(x, s), on);
+                let n = bend(w.skin(x, s) + w.out(x, s), on) - p;
+                corner(p, n.normalize_or(Vec3::Y), SCARLET * 0.6)
+            });
+        }
+        println!("{} feathers", feathers.len());
+        let bare = || Loft::new(UPPER_BILL, Vec3::Y);
+        Self {
+            tris,
+            bird: Bird {
+                body,
+                thigh: [bare(), bare()],
+                feathers,
+            },
+            iris: IrisMaps::grow(&EyeRecipe::animal(AnimalEye::Macaw, 3).iris, 1024, 128),
+            gaze,
+            eye,
+            up,
+        }
+    }
+
+    pub fn matter(&self, kind: u16, c: &Corner, front: bool, fine: f32) -> Option<Matter> {
         let plain = |colour: Vec3, rough: f32, gloss: f32, n: Vec3| {
             Some(Matter {
                 colour,
@@ -835,8 +582,17 @@ impl Macaw {
         if kind >= PLUME {
             let f = &self.bird.feathers[usize::from(kind - PLUME)];
             let b = f.look(c.uv.x, c.uv.y, fine)?;
-            let (colour, _) = dye(f, b.u, b.v);
-            let quill = if matches!(f.kind, SECOND | PRIMARY | TAIL | GREATER) {
+            // On the wing and under the tail the two faces differ.
+            let below = front == self.up[usize::from(kind - PLUME)];
+            let colour = if f.kind >= HAND_QUILL || (f.kind == TAIL && below) {
+                tint(f, b.u, b.v, below)
+            } else {
+                dye(f, b.u, b.v).0
+            };
+            let quill = if matches!(
+                f.kind,
+                SECOND | PRIMARY | TAIL | GREATER | HAND_QUILL | ARM_QUILL | TEAL
+            ) {
                 vec3(0.018, 0.014, 0.014)
             } else {
                 colour * 0.75 + Vec3::splat(0.012)
@@ -849,7 +605,10 @@ impl Macaw {
             );
             let along = c.n.cross(c.colour).normalize_or(Vec3::Y);
             let n = (c.n + c.colour * b.lean.x + along * b.lean.y).normalize();
-            let big = matches!(f.kind, SECOND | PRIMARY | TAIL | GREATER | ALULA);
+            let big = matches!(
+                f.kind,
+                SECOND | PRIMARY | TAIL | GREATER | ALULA | HAND_QUILL | ARM_QUILL | TEAL
+            );
             return Some(Matter {
                 colour,
                 through: colour * if b.shaft > 0.0 { 0.0 } else { 0.38 },
@@ -864,6 +623,10 @@ impl Macaw {
             });
         }
         match kind {
+            BONE..=SOFT => {
+                let (colour, rough, gloss, n) = inside::look(kind, c);
+                plain(colour, rough, gloss, n)
+            }
             FACE => {
                 // Warm white, pink in the folds.
                 let (a, r) = (c.uv.x, c.uv.y);

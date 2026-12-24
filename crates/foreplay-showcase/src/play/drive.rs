@@ -22,6 +22,7 @@ pub mod cracks;
 pub mod parts;
 pub mod react;
 pub mod skin;
+pub mod stains;
 
 use super::{DynDraw, TexturedDraw};
 use fit::CarModel;

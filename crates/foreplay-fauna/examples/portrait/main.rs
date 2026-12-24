@@ -1,6 +1,6 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|bee|bee-head|bee-wing|sealion|sealion-head|sealion-bare|batray|batray-head|shark|shark-head|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|bee|bee-head|bee-wing|sealion|sealion-head|sealion-bare|batray|batray-head|shark|shark-head|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod batray;
 mod beast;
@@ -16,10 +16,12 @@ mod hummingbird_inside;
 mod jelly;
 mod leopard;
 mod macaw;
+mod macaw_inside;
 mod otter;
 mod otter_inside;
 mod sealion;
 mod toucan;
+mod toucan_inside;
 mod trace;
 
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
@@ -339,7 +341,11 @@ fn main() {
     if what.starts_with("hummingbird") {
         return hover(&out, &what, (w, h), rays);
     }
-    if what.starts_with("game-condor") {
+    if let Some(i) = what.strip_prefix("film-") {
+        let (who, i) = i.split_once('-').unwrap_or((i, "0"));
+        return film(&out, who == "toucan", i.parse().unwrap_or(0), (w, h), rays);
+    }
+    if what.starts_with("game-") {
         return aloft(&out, &what, (w, h), rays);
     }
     if what.starts_with("wolf") {
@@ -552,10 +558,66 @@ fn garden(seed: u64, ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
     }
 }
 
+/// Rain forest from above, miles of it, going pale towards the hills.
+fn canopy(d: Vec3, gone: Vec2) -> Vec3 {
+    let one = |d: Vec3| {
+        let a = d.x.atan2(d.z);
+        let hill =
+            0.020 * macaw::noise(vec2(a * 2.6, 1.0)) + 0.012 * macaw::noise(vec2(a * 7.0, 5.0));
+        let ridge = 0.035 * macaw::noise(vec2(a * 1.7, 9.0)) + 0.02;
+        let haze = vec3(0.60, 0.72, 0.84);
+        if d.y > hill.max(ridge) {
+            let cloud = smooth(
+                0.0,
+                0.9,
+                macaw::noise(vec2(a * 3.0, d.y * 9.0))
+                    + 0.6 * macaw::noise(vec2(a * 9.0, d.y * 26.0)),
+            );
+            let blue = haze.lerp(vec3(0.13, 0.33, 0.72), smooth(0.0, 0.7, d.y));
+            return blue.lerp(
+                vec3(0.95, 0.95, 0.95),
+                cloud * 0.55 * smooth(0.02, 0.2, d.y),
+            );
+        }
+        if d.y > hill {
+            return haze * 0.72;
+        }
+        let far = 1.0 / (0.02 + hill - d.y);
+        let p = vec2(d.x, d.z).normalize() * far * 9.0 + gone;
+        let crown = macaw::noise(p * 2.2) + 0.6 * macaw::noise(p * 5.1 + 3.0);
+        let kind = macaw::noise(p * 1.1 + 40.0);
+        let green =
+            vec3(0.030, 0.075, 0.016).lerp(vec3(0.115, 0.190, 0.030), smooth(-0.7, 0.9, crown));
+        let green = green.lerp(vec3(0.16, 0.17, 0.05), smooth(0.4, 0.9, kind) * 0.5);
+        green.lerp(haze * 0.72, smooth(4.0, 42.0, far) * 0.9)
+    };
+    let (x, y) = d.any_orthonormal_pair();
+    (0..10)
+        .map(|i| {
+            let (s, c) = (i as f32 * 2.4).sin_cos();
+            let r = 0.0060 * ((i as f32 + 0.5) / 10.0).sqrt();
+            one((d + (x * c + y * s) * r).normalize()) / 10.0
+        })
+        .sum()
+}
+
 fn parrot(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
-    let (w, h) = if what == "macaw" { (h, w) } else { (w, h) };
+    let tall = matches!(what, "macaw" | "macaw-inside" | "macaw-muscles");
+    let (w, h) = if tall { (h, w) } else { (w, h) };
     let start = std::time::Instant::now();
-    let mut bird = macaw::Macaw::new(&mut Rng(3));
+    let mut bird = macaw::Macaw::new(
+        match what {
+            "macaw-fly" => Some(0.93),
+            "macaw-under" => Some(0.16),
+            _ => None,
+        },
+        match what {
+            "macaw-inside" => 0,
+            "macaw-muscles" => 1,
+            _ => 2,
+        },
+        &mut Rng(3),
+    );
     println!("{} triangles", bird.tris.len());
     let (eye, to, view, open) = match what {
         "macaw" => (
@@ -570,6 +632,24 @@ fn parrot(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             0.26,
             3.5,
         ),
+        "macaw-inside" | "macaw-muscles" => (
+            vec3(1750.0, 40.0, 130.0),
+            vec3(0.0, -126.0, -72.0),
+            0.235,
+            4.0,
+        ),
+        "macaw-fly" => (
+            vec3(3500.0, 560.0, 2300.0),
+            vec3(0.0, 40.0, -180.0),
+            0.235,
+            9.0,
+        ),
+        "macaw-under" => (
+            vec3(2200.0, -2600.0, 2600.0),
+            vec3(0.0, -10.0, -190.0),
+            0.25,
+            9.0,
+        ),
         "macaw-wing" => {
             let to = bird.place(190.0, 1.0);
             (to + vec3(620.0, 190.0, -230.0), to, 0.30, 3.0)
@@ -580,7 +660,15 @@ fn parrot(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         }
     };
     let ahead = (to - eye).normalize();
-    let backdrop = garden(9, ahead);
+    let garden = garden(9, ahead);
+    let air = matches!(what, "macaw-fly" | "macaw-under");
+    let backdrop = |d: Vec3| {
+        if air {
+            canopy(d, Vec2::ZERO)
+        } else {
+            garden(d)
+        }
+    };
     let sky = |d: Vec3| {
         vec3(0.10, 0.13, 0.05).lerp(vec3(0.66, 0.80, 0.98), smooth(-0.25, 0.55, d.y)) * 0.95
     };
@@ -604,10 +692,113 @@ fn parrot(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     save(out, &pic, w, 0.62);
 }
 
-/// The condor as a game has it, in air of nothing but light.
+/// Two macaws as a game has them, over the forest: picture `i` of a film with
+/// 24 a second.
+fn film(out: &str, toucans: bool, i: usize, (w, h): (usize, usize), rays: usize) {
+    use foreplay_fauna::{macaw, toucan};
+    let (body, flight, size) = if toucans {
+        (
+            toucan::grow(),
+            toucan::flight as fn(Vec3, f32, f32) -> _,
+            0.66,
+        )
+    } else {
+        (macaw::grow(), macaw::flight as fn(Vec3, f32, f32) -> _, 1.0)
+    };
+    let time = i as f32 / 24.0;
+    let mut birds: [foreplay_fauna::wing::Flight; 2] = [
+        flight(vec3(0.0, 0.0, 0.0), 0.0, 9.2),
+        flight(vec3(1.5, 0.5, -1.3), 0.0, 31.0),
+    ];
+    let mut eye = Vec3::ZERO;
+    let mut near = Vec3::ZERO;
+    let mut tris = Vec::new();
+    for (k, bird) in birds.iter_mut().enumerate() {
+        // A wide circle to their left.
+        let centre = vec3(-60.0, 0.4 * k as f32, 0.0);
+        let steps = (time * 240.0) as usize + 480;
+        for _ in 0..steps {
+            bird.step(1.0 / 240.0, centre, 60.0 + 1.5 * k as f32);
+        }
+        if k == 0 {
+            near = bird.at;
+            let ahead = vec3(bird.yaw.sin(), 0.0, bird.yaw.cos());
+            let left = vec3(ahead.z, 0.0, -ahead.x);
+            // The camera drifts from beside them to before and above them.
+            let t = smooth(0.0, 4.5, time);
+            eye = near
+                + (left * (3.9 - 0.9 * t) + ahead * (0.7 + 2.0 * t) + Vec3::Y * (0.1 + 1.1 * t))
+                    * size;
+        }
+        if k == 1 {
+            // It keeps by the first, a little behind and beyond it.
+            let ahead = vec3(bird.yaw.sin(), 0.0, bird.yaw.cos());
+            let left = vec3(ahead.z, 0.0, -ahead.x);
+            let sway = vec2((time * 0.9).sin(), (time * 1.3 + 1.0).sin()) * 0.08;
+            bird.at =
+                near + (Vec3::Y * (0.30 + sway.y) - ahead * (0.75 + sway.x) - left * 0.95) * size;
+        }
+        let posed = body.posed(&bird.pose());
+        for t in body.indices.chunks_exact(3) {
+            let c = [t[0], t[1], t[2]].map(|k| Corner {
+                p: posed[k as usize].0,
+                n: posed[k as usize].1,
+                colour: body.vertices[k as usize].colour,
+                uv: vec2(body.vertices[k as usize].rough, 0.0),
+            });
+            tris.push(Tri { c, kind: 1 });
+        }
+    }
+    let to = near + (birds[1].at - near) * 0.42;
+    let gone = vec2(near.x, near.z) * 0.9;
+    let backdrop = |d: Vec3| canopy(d, gone);
+    let sky = |d: Vec3| {
+        vec3(0.10, 0.13, 0.05).lerp(vec3(0.66, 0.80, 0.98), smooth(-0.25, 0.55, d.y)) * 0.95
+    };
+    let sun = (
+        vec3(0.75, 0.85, 0.30),
+        vec3(3.3, 3.0, 2.5) * PI * 0.80,
+        0.04,
+    );
+    let matter = |_: u16, c: &Corner, _: bool, _: f32| {
+        Some(trace::Matter {
+            colour: c.colour,
+            through: c.colour * 0.2,
+            rough: c.uv.x,
+            gloss: 0.03,
+            n: c.n,
+            film: Vec2::ZERO,
+        })
+    };
+    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view: 0.34,
+        open: 0.0,
+        focus: (to - eye).length(),
+    };
+    save(out, &scene.picture(&lens, (w, h), rays), w, 0.62);
+}
+
+/// A bird as a game has it, in air of nothing but light.
 fn aloft(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
-    use foreplay_fauna::condor::{Flight, grow};
-    let body = grow();
+    use foreplay_fauna::{condor, macaw, toucan};
+    let small = what.starts_with("game-macaw");
+    let tiny = what.starts_with("game-toucan");
+    let (body, size) = if small {
+        (macaw::grow(), 0.40)
+    } else if tiny {
+        (toucan::grow(), 0.27)
+    } else {
+        (condor::grow(), 1.0)
+    };
+    let flight = match (small, tiny) {
+        (true, _) => macaw::flight,
+        (_, true) => toucan::flight,
+        _ => condor::flight,
+    };
+    let small = small || tiny;
     println!(
         "{} vertices, {} triangles",
         body.vertices.len(),
@@ -616,12 +807,12 @@ fn aloft(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let mut tris = Vec::new();
     // On still wings, and at three moments of a beat.
     for i in 0..4 {
-        let mut bird = Flight::new(Vec3::ZERO, 0.0, 1.0);
-        let at = vec3((i % 2) as f32 * 3.4, 0.0, (i / 2) as f32 * 2.2);
+        let mut bird = flight(Vec3::ZERO, 0.0, 1.0);
+        let at = vec3((i % 2) as f32 * 3.4, 0.0, (i / 2) as f32 * 2.2) * size;
         if i == 0 {
             bird.bank = 0.4;
         } else {
-            for _ in 0..240 + 16 * i {
+            for _ in 0..240 + if small { 8 } else { 16 } * i {
                 bird.step(1.0 / 120.0, Vec3::Y * 1.0e3, 1.0e6);
             }
             bird.bank = 0.0;
@@ -638,12 +829,16 @@ fn aloft(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             tris.push(Tri { c, kind: 1 });
         }
     }
-    let to = vec3(1.7, 0.0, 1.0);
-    let (eye, to, view) = match what {
-        "game-condor-top" => (to + vec3(3.0, 12.0, 9.0), to, 0.42),
-        "game-condor-front" => (to + vec3(1.0, 1.0, 14.0), to, 0.42),
-        "game-condor-head" => (vec3(0.75, 0.10, 1.0), vec3(0.0, 0.03, 0.10), 0.45),
-        _ => (to + vec3(3.0, -12.0, 7.0), to, 0.42),
+    let to = vec3(1.7, 0.0, 1.0) * size;
+    let (eye, to, view) = match what.rsplit('-').next() {
+        Some("top") => (to + vec3(3.0, 12.0, 9.0) * size, to, 0.42),
+        Some("front") => (to + vec3(1.0, 1.0, 14.0) * size, to, 0.42),
+        Some("head") => (
+            vec3(0.75, 0.10, 1.0) * size,
+            vec3(0.0, 0.03, 0.10) * size,
+            0.45,
+        ),
+        _ => (to + vec3(3.0, -12.0, 7.0) * size, to, 0.42),
     };
     let sky = |d: Vec3| vec3(0.42, 0.55, 0.78) * (0.7 + 0.3 * d.y) * 0.9;
     let sun = (vec3(0.5, 0.75, 0.45), vec3(3.5, 3.1, 2.6) * PI * 0.6, 0.03);
@@ -734,7 +929,20 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
 
 fn perched(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
-    let mut bird = toucan::Toucan::new(&mut Rng(3));
+    let mut bird = toucan::Toucan::new(
+        match what {
+            "toucan-fly" => Some(0.94),
+            "toucan-under" => Some(0.14),
+            _ => None,
+        },
+        match what {
+            "toucan-inside" => 0,
+            "toucan-muscles" => 1,
+            _ => 2,
+        },
+        &mut Rng(3),
+    );
+    let air = matches!(what, "toucan-fly" | "toucan-under");
     println!("{} triangles", bird.tris.len());
     let (eye, to, view, open) = match what {
         "toucan" => (
@@ -744,6 +952,21 @@ fn perched(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             7.0,
         ),
         "toucan-head" => (vec3(620.0, 40.0, 330.0), vec3(0.0, -12.0, 34.0), 0.27, 3.0),
+        "toucan-inside" | "toucan-muscles" => {
+            (vec3(1500.0, 40.0, 110.0), vec3(0.0, -94.0, 2.0), 0.215, 3.0)
+        }
+        "toucan-fly" => (
+            vec3(2600.0, 330.0, 850.0),
+            vec3(0.0, 25.0, -90.0),
+            0.225,
+            6.0,
+        ),
+        "toucan-under" => (
+            vec3(1900.0, -1500.0, 1000.0),
+            vec3(0.0, 0.0, -90.0),
+            0.235,
+            6.0,
+        ),
         "toucan-wing" => {
             let to = bird.place(165.0, 1.1);
             (to + vec3(560.0, 150.0, -60.0), to, 0.26, 2.5)
@@ -756,17 +979,31 @@ fn perched(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         ),
     };
     let backdrop = garden(23, (to - eye).normalize());
-    let backdrop = |d: Vec3| backdrop(d) * 0.75;
+    let backdrop = |d: Vec3| {
+        if air {
+            canopy(d, vec2(7.0, 3.0))
+        } else {
+            backdrop(d) * 0.75
+        }
+    };
     let sky = |d: Vec3| {
         vec3(0.07, 0.10, 0.04).lerp(vec3(0.78, 0.88, 0.98), smooth(-0.15, 0.75, d.y)) * 1.0
     };
     let tris = std::mem::take(&mut bird.tris);
-    let matter = |k: u16, c: &Corner, _: bool, fine: f32| bird.matter(k, c, fine);
-    let sun = (
-        vec3(0.62, 0.95, 0.55),
-        vec3(3.2, 3.0, 2.6) * PI * 0.62,
-        0.09,
-    );
+    let matter = |k: u16, c: &Corner, front: bool, fine: f32| bird.matter(k, c, front, fine);
+    let sun = if air {
+        (
+            vec3(0.75, 0.85, 0.30),
+            vec3(3.3, 3.0, 2.5) * PI * 0.80,
+            0.04,
+        )
+    } else {
+        (
+            vec3(0.62, 0.95, 0.55),
+            vec3(3.2, 3.0, 2.6) * PI * 0.62,
+            0.09,
+        )
+    };
     let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
     let lens = Lens {
         eye,
