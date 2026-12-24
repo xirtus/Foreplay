@@ -11,6 +11,7 @@ use super::{Bone, CORNER, Corner, DEPTH, Eye, GRID, HDR, HUNG, Hung, Look, Momen
 use crate::dive::site::Site;
 use bevy_math::{Mat4, Quat, Vec3, Vec4};
 use bytemuck::{Pod, Zeroable};
+use foreplay_seaflora::{SeaMesh, SeaVertex};
 use wgpu::util::DeviceExt;
 
 const SHADE: u32 = 2048;
@@ -22,6 +23,7 @@ const DUST: u32 = 9000;
 const PUSHES: usize = 16;
 const PIECE: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![6 => Float32x4, 7 => Float32x4, 8 => Float32x4];
 const BEAST: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![6 => Float32x4, 7 => Float32x4];
+const PLANT: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4];
 const MOTE: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
 
 /// One of many of the same thing.
@@ -33,6 +35,30 @@ pub struct Piece {
     pub size: f32,
     pub turn: Quat,
     pub tint: Vec3,
+}
+
+/// Things that stand still, of one model, in one small patch of the floor. They are drawn
+/// together, fewer of them from far away, so let the first ones lie all over the patch.
+#[derive(Clone, Debug, Default)]
+pub struct Grove {
+    /// What [`Look::add_piece`] or [`Look::add_plant`] gave.
+    pub model: usize,
+    pub plant: bool,
+    pub all: Vec<[f32; 12]>,
+}
+
+impl Grove {
+    /// A thing for [`Grove::all`].
+    #[must_use]
+    pub fn piece(at: Vec3, size: f32, turn: Quat, tint: Vec3) -> [f32; 12] {
+        [at.x, at.y, at.z, size, turn.x, turn.y, turn.z, turn.w, tint.x, tint.y, tint.z, 1.0]
+    }
+
+    /// A plant: `up` is the way the ground faces, `luck` its own beat, 0 to 1.
+    #[must_use]
+    pub fn plant(at: Vec3, yaw: f32, size: f32, luck: f32, light: f32, up: Vec3) -> [f32; 12] {
+        [at.x, at.y, at.z, yaw, size, luck, light, 0.0, up.x, up.y, up.z, 0.0]
+    }
 }
 
 /// An animal: its bones are `bones[first..]` of the picture.
@@ -108,6 +134,17 @@ struct Model {
     radius: f32,
 }
 
+/// A grove on the graphics card.
+struct Stood {
+    model: usize,
+    plant: bool,
+    middle: Vec3,
+    radius: f32,
+    size: f32,
+    data: wgpu::Buffer,
+    count: u32,
+}
+
 /// A run of instances of one mesh.
 struct Run {
     model: usize,
@@ -135,6 +172,9 @@ pub(super) struct Reef {
     piece_dark: wgpu::RenderPipeline,
     beast: wgpu::RenderPipeline,
     beast_dark: wgpu::RenderPipeline,
+    plant: wgpu::RenderPipeline,
+    plant_dark: wgpu::RenderPipeline,
+    glass: wgpu::RenderPipeline,
     under: wgpu::RenderPipeline,
     over: wgpu::RenderPipeline,
     shafts: wgpu::RenderPipeline,
@@ -145,6 +185,8 @@ pub(super) struct Reef {
     sun: Vec3,
     pieces: Vec<Model>,
     beasts: Vec<Model>,
+    plants: Vec<Model>,
+    stood: Vec<Stood>,
     targets: Option<((u32, u32), Own)>,
 }
 
@@ -213,7 +255,7 @@ impl Look {
         let group = deep_group(&device, &layout, &params, &floor_v, &net_v, &bones);
 
         let read = |name: &str, own: &str| std::env::var("SWELL_SHADERS").ok().and_then(|d| std::fs::read_to_string(format!("{d}/{name}.wgsl")).ok()).unwrap_or_else(|| own.to_owned());
-        let source = format!("{}\n{}", read("common", include_str!("common.wgsl")), read("deep", include_str!("deep.wgsl")));
+        let source = format!("{}\n{}\n{}\n{}", read("common", include_str!("common.wgsl")), foreplay_seaflora::SWAY_WGSL, foreplay_seaflora::SKIN_WGSL, read("deep", include_str!("deep.wgsl")));
         let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("deep"), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let shared_layout = self.water.get_bind_group_layout(0);
         let lay = |label, groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: groups, immediate_size: 0 });
@@ -227,6 +269,7 @@ impl Look {
         let hung_b = wgpu::VertexBufferLayout { array_stride: size_of::<Hung>() as u64, step_mode: vertex, attributes: &HUNG };
         let piece_b = wgpu::VertexBufferLayout { array_stride: 48, step_mode: each, attributes: &PIECE };
         let beast_b = wgpu::VertexBufferLayout { array_stride: 32, step_mode: each, attributes: &BEAST };
+        let plant_b = wgpu::VertexBufferLayout { array_stride: size_of::<SeaVertex>() as u64, step_mode: vertex, attributes: &PLANT };
         let mote_b = wgpu::VertexBufferLayout { array_stride: 32, step_mode: each, attributes: &MOTE };
         let pipeline = |layout: &wgpu::PipelineLayout, vs: &str, fs: Option<&str>, buffers: &[&wgpu::VertexBufferLayout<'static>], depth: Option<bool>, blend| {
             let targets = [Some(wgpu::ColorTargetState { format: HDR, blend, write_mask: wgpu::ColorWrites::ALL })];
@@ -275,6 +318,9 @@ impl Look {
             piece_dark: pipeline(&dark, "piece_dark", None, &[&corner_b, &piece_b], Some(true), None),
             beast: pipeline(&full, "beast_vs", Some("fs"), &[&hung_b, &beast_b], Some(true), None),
             beast_dark: pipeline(&dark, "beast_dark", None, &[&hung_b, &beast_b], Some(true), None),
+            plant: pipeline(&full, "plant_vs", Some("plant_fs"), &[&plant_b, &piece_b], Some(true), None),
+            plant_dark: pipeline(&dark, "plant_dark", None, &[&plant_b, &piece_b], Some(true), None),
+            glass: pipeline(&full, "own_vs", Some("glass_fs"), &[&corner_b], Some(false), soft),
             under: pipeline(&full, "top_vs", Some("top_under"), &[&grid_b], Some(true), None),
             over: pipeline(&full, "top_vs", Some("top_over"), &[&grid_b], Some(true), None),
             shafts: pipeline(&full, "full", Some("shafts"), &[], None, None),
@@ -294,6 +340,8 @@ impl Look {
             sun,
             pieces: Vec::new(),
             beasts: Vec::new(),
+            plants: Vec::new(),
+            stood: Vec::new(),
             targets: None,
         });
     }
@@ -307,6 +355,47 @@ impl Look {
             r.pieces.push(Model { lods, radius });
             r.pieces.len() - 1
         })
+    }
+
+    /// The same for a plant of the sea.
+    pub fn add_plant(&mut self, lods: &[(&SeaMesh, f32)]) -> usize {
+        let b = |data: &[u8], usage| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("plant"), contents: data, usage });
+        let radius = lods.iter().flat_map(|l| &l.0.vertices).map(|c| Vec3::from(c.position).length()).fold(0.0, f32::max);
+        let lods = lods
+            .iter()
+            .map(|(m, far)| (Solid { corners: b(bytemuck::cast_slice(&m.vertices), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(&m.indices), wgpu::BufferUsages::INDEX), count: m.indices.len() as u32 }, *far))
+            .collect();
+        self.reef.as_mut().map_or(0, |r| {
+            r.plants.push(Model { lods, radius });
+            r.plants.len() - 1
+        })
+    }
+
+    /// All that stands on the floor and does not go away.
+    pub fn set_groves(&mut self, groves: &[Grove]) {
+        let device = &self.device;
+        let Some(r) = &mut self.reef else { return };
+        let (pieces, plants) = (&r.pieces, &r.plants);
+        r.stood = groves
+            .iter()
+            .filter(|g| !g.all.is_empty())
+            .map(|g| {
+                let at = |i: &[f32; 12]| Vec3::new(i[0], i[1], i[2]);
+                let middle = g.all.iter().map(at).sum::<Vec3>() / g.all.len() as f32;
+                let own = if g.plant { plants } else { pieces }.get(g.model).map_or(1.0, |m| m.radius);
+                let size = |i: &[f32; 12]| if g.plant { i[4] } else { i[3] };
+                let radius = g.all.iter().map(|i| at(i).distance(middle) + own * size(i)).fold(0.0, f32::max);
+                Stood {
+                    model: g.model,
+                    plant: g.plant,
+                    middle,
+                    radius,
+                    size: g.all.iter().map(size).sum::<f32>() / g.all.len() as f32,
+                    data: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("grove"), contents: bytemuck::cast_slice(&g.all), usage: wgpu::BufferUsages::VERTEX }),
+                    count: g.all.len() as u32,
+                }
+            })
+            .collect();
     }
 
     /// The same for an animal.
@@ -408,6 +497,23 @@ impl Look {
         let fresh = |data: &[u8]| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("many"), contents: if data.is_empty() { &[0; 48] } else { data }, usage: wgpu::BufferUsages::VERTEX });
         let (piece_b, beast_b, mote_b) = (fresh(bytemuck::cast_slice(&piece_data)), fresh(bytemuck::cast_slice(&beast_data)), fresh(bytemuck::cast_slice(m.motes)));
 
+        // groves: which mesh, how many of them, and whether they throw a shadow one can see
+        let groves: Vec<(&Stood, &Solid, u32, bool)> = reef
+            .stood
+            .iter()
+            .filter_map(|g| {
+                let far = (g.middle.distance(m.eye.at) - g.radius).max(0.0);
+                let near = g.middle.distance(m.focus) - g.radius < reach;
+                let seen = sides.iter().all(|s| s.dot(g.middle.extend(1.0)) > -g.radius);
+                if !(seen && far < 75.0 || near && far < 16.0) {
+                    return None;
+                }
+                let models = if g.plant { &reef.plants } else { &reef.pieces };
+                let lod = &models.get(g.model)?.lods.iter().find(|l| far / g.size.max(1e-3) < l.1)?.0;
+                let part = if g.plant { (1.25 - far / 34.0).clamp(0.30, 1.0) } else { 1.0 };
+                Some((g, lod, (g.count as f32 * part).ceil() as u32, near && far < 26.0))
+            })
+            .collect();
         let (Some(t), Some((_, own))) = (&self.targets, &reef.targets) else {
             self.reef = Some(reef);
             return;
@@ -427,7 +533,16 @@ impl Look {
             p.set_index_buffer(reef.ring.0.slice(..), wgpu::IndexFormat::Uint32);
             p.draw_indexed(0..reef.ring.1, 0, 1..levels);
         };
-        let things = |p: &mut wgpu::RenderPass<'_>, [one, many, live]: [&wgpu::RenderPipeline; 3]| {
+        let things = |p: &mut wgpu::RenderPass<'_>, [one, many, live, green]: [&wgpu::RenderPipeline; 4], dark: bool| {
+            for plant in [false, true] {
+                p.set_pipeline(if plant { green } else { many });
+                for (g, s, count, _) in groves.iter().filter(|g| g.0.plant == plant && (g.3 || !dark)) {
+                    p.set_vertex_buffer(0, s.corners.slice(..));
+                    p.set_vertex_buffer(1, g.data.slice(..));
+                    p.set_index_buffer(s.index.slice(..), wgpu::IndexFormat::Uint32);
+                    p.draw_indexed(0..s.count, 0, 0..*count);
+                }
+            }
             if let Some(r) = &self.rider {
                 p.set_pipeline(one);
                 p.set_vertex_buffer(0, r.corners.slice(..));
@@ -451,7 +566,7 @@ impl Look {
             p.set_bind_group(2, &reef.group, &[]);
             p.set_pipeline(&reef.ground_dark);
             grids(&mut p, 4);
-            things(&mut p, [&reef.own_dark, &reef.piece_dark, &reef.beast_dark]);
+            things(&mut p, [&reef.own_dark, &reef.piece_dark, &reef.beast_dark, &reef.plant_dark], true);
         }
         {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("reef"), color_attachments: &[colour(&t.scene, true)], depth_stencil_attachment: depth(&t.depth, true), ..Default::default() });
@@ -462,12 +577,19 @@ impl Look {
             }
             p.set_bind_group(1, &own.solids, &[]);
             p.set_bind_group(2, &reef.group, &[]);
-            things(&mut p, [&reef.own, &reef.piece, &reef.beast]);
+            things(&mut p, [&reef.own, &reef.piece, &reef.beast, &reef.plant], false);
             p.set_pipeline(&reef.ground);
             grids(&mut p, FLOORS);
             if m.eye.under {
                 p.set_pipeline(&reef.under);
                 grids(&mut p, TOPS);
+            }
+            if let Some(r) = &self.rider {
+                // the glass of the mask, over the face behind it
+                p.set_pipeline(&reef.glass);
+                p.set_vertex_buffer(0, r.corners.slice(..));
+                p.set_index_buffer(r.index.slice(..), wgpu::IndexFormat::Uint32);
+                p.draw_indexed(0..r.count, 0, 0..1);
             }
         }
         let whole = wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 };

@@ -8,7 +8,7 @@ mod bake;
 #[cfg(feature = "surfer")]
 mod deep;
 #[cfg(feature = "surfer")]
-pub use deep::{Beast, Mote, Piece, Push, Under};
+pub use deep::{Beast, Grove, Mote, Piece, Push, Under};
 
 use crate::sheet::RUNGS;
 use crate::wave::Wave;

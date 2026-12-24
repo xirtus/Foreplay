@@ -25,8 +25,8 @@ struct Deep {
 @group(2) @binding(3) var<storage, read> bones: array<array<vec4<f32>, 2>>;
 
 // what a metre takes from light on its way down, and on its way to the eye
-const DOWN = vec3<f32>(0.115, 0.040, 0.027);
-const BEAM = vec3<f32>(0.175, 0.058, 0.044);
+const DOWN = vec3<f32>(0.072, 0.036, 0.027);
+const BEAM = vec3<f32>(0.120, 0.056, 0.044);
 const SPREAD = vec3<f32>(0.0030, 0.0092, 0.0150);
 
 // ---------------------------------------------------------------- the water
@@ -175,8 +175,8 @@ fn lumps(p: vec3<f32>, px: f32) -> f32 {
     var h = 0.52 * (noise3(w * 0.62) - 0.5);
     let k = noise3(w * 1.9 + 4.0); h += 0.30 * (abs(k - 0.5) * 2.0 - 0.45);
     if (px < 0.25) { let m = noise3(w * 5.3 + 2.0); h += 0.105 * (1.0 - 2.0 * abs(m - 0.5) - 0.6) * (1.0 - ease(0.10, 0.25, px)); }
-    if (px < 0.08) { h += 0.036 * (noise3(w * 14.0) - 0.5) * (1.0 - ease(0.03, 0.08, px)); }
-    if (px < 0.03) { h += 0.013 * (noise3(w * 37.0) - 0.5) * (1.0 - ease(0.01, 0.03, px)); }
+    if (px < 0.08) { h += 0.060 * (noise3(w * 14.0) - 0.5) * (1.0 - ease(0.03, 0.08, px)); }
+    if (px < 0.03) { h += 0.024 * (noise3(w * 37.0) - 0.5) * (1.0 - ease(0.01, 0.03, px)); }
     return h;
 }
 struct Out {
@@ -231,7 +231,7 @@ fn reef_skin(p: vec3<f32>, n: vec3<f32>, open: f32, px: f32) -> Skin {
     c = mix(c, vec3(0.115, 0.17, 0.055), up * ease(0.5, 0.72, noise3(p * 1.3 + 20.0)) * 0.8);
     // pink and violet crusts of coralline algae
     let crust = ease(0.52, 0.60, noise3(p * 1.7 + 40.0) + 0.16 * (small - 0.5));
-    c = mix(c, mix(vec3(0.62, 0.17, 0.33), vec3(0.40, 0.15, 0.50), ease(0.4, 0.6, big)), crust * 0.85);
+    c = mix(c, mix(vec3(0.58, 0.17, 0.27), vec3(0.42, 0.17, 0.36), ease(0.4, 0.6, big)), crust * 0.8);
     if (px < 0.6) {
         // round colonies: brown, mustard, lime, turquoise; their skin is set with cups
         let a = spots(p * 1.15, 1.0);
@@ -278,7 +278,7 @@ fn sand_skin(p: vec3<f32>, n: vec3<f32>, px: f32) -> Skin {
     if (rocky > 0.0 && far < 60.0) {
         let h = lumps(i.at, px);
         let g = vec2(lumps(i.at + t * e, px) - h, lumps(i.at + b * e, px) - h) / e;
-        n = normalize(n - (t * g.x + b * g.y) * 0.85 * rocky);
+        n = normalize(n - (t * g.x + b * g.y) * 1.15 * rocky);
         open = mix(1.0, clamp(0.72 + h * 1.5, 0.18, 1.0), rocky);
     }
     if (rocky < 1.0) {
@@ -325,6 +325,7 @@ fn hang(p0: vec3<f32>, n0: vec3<f32>, b: vec4<u32>, w: vec4<f32>, first: u32, si
     return f.shade * vec4(hang(i.p, i.n, b, w, u32(who.x), who.y).p, 1.0);
 }
 @fragment fn fs(i: Out) -> @location(0) vec4<f32> {
+    if (abs(i.kind - 10.0) < 0.5) { discard; }
     let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);
     let px = far * f.size.z;
     var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
@@ -364,6 +365,56 @@ fn hang(p0: vec3<f32>, n0: vec3<f32>, b: vec4<u32>, w: vec4<f32>, first: u32, si
         s.gloss = 0.02; s.rough = 0.8;
     }
     return vec4(min(max(lit(s, i.at, way), vec3(0.0)), vec3(40.0)), 1.0);
+}
+
+// plants of the sea (foreplay-seaflora): they bend with the surge and with whoever swims by
+struct Leaf {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) at: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c: vec4<f32>, @location(3) look: vec4<f32>, @location(4) @interpolate(flat) light: f32,
+};
+fn yawed(v: vec3<f32>, a: f32) -> vec3<f32> { let c = cos(a); let s = sin(a); return vec3(c * v.x + s * v.z, v.y, c * v.z - s * v.x); }
+fn leant(v: vec3<f32>, up: vec3<f32>, way: f32) -> vec3<f32> {
+    let axis = vec3(up.z, 0.0, -up.x); let s = length(axis);
+    if (s < 1e-3) { return v; }
+    return sea_turn(v, axis / s, way * atan2(s, up.y));
+}
+fn rooted(p: vec3<f32>, n: vec3<f32>, look: vec4<f32>, sway: vec4<f32>, hold: vec4<f32>, own: vec4<f32>, more: vec4<f32>, up: vec3<f32>) -> SeaMoved {
+    // every tuft feels its own gusts
+    let gust = 0.7 + 0.6 * noise3(vec3(own.xz * 0.7 - d.light.w * 0.25, 1.0));
+    let deep = min(own.y, -1.0);
+    let v = surge(own.xyz + vec3(0.0, 0.15, 0.0), deep) * gust;
+    var w: SeaWater;
+    w.velocity = yawed(leant(v, up, -1.0), -own.w); w.acceleration = vec3(0.0); w.lift = 0.0; w.time = d.light.w + more.y * 9.0;
+    let m = sea_sway(p, n, look, sway, hold, w);
+    return SeaMoved(own.xyz + leant(yawed(m.position * more.x, own.w), up, 1.0), leant(yawed(m.normal, own.w), up, 1.0));
+}
+@vertex fn plant_vs(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c: vec4<f32>, @location(3) look: vec4<f32>, @location(4) sway: vec4<f32>, @location(5) hold: vec4<f32>, @location(6) own: vec4<f32>, @location(7) more: vec4<f32>, @location(8) up: vec4<f32>) -> Leaf {
+    let m = rooted(p, n, look, sway, hold, own, more, up.xyz);
+    return Leaf(f.vp * vec4(m.position, 1.0), m.position, m.normal, c, look, more.z);
+}
+@vertex fn plant_dark(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c: vec4<f32>, @location(3) look: vec4<f32>, @location(4) sway: vec4<f32>, @location(5) hold: vec4<f32>, @location(6) own: vec4<f32>, @location(7) more: vec4<f32>, @location(8) up: vec4<f32>) -> @builtin(position) vec4<f32> {
+    return f.shade * vec4(rooted(p, n, look, sway, hold, own, more, up.xyz).position, 1.0);
+}
+@fragment fn plant_fs(i: Leaf) -> @location(0) vec4<f32> {
+    let way = normalize(i.at - f.eye.xyz);
+    var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
+    let k = sea_skin(i.look, i.c, n, i.at);
+    var s: Skin; s.colour = k.color * i.light; s.n = k.normal; s.open = 0.9; s.rough = 0.55 - 0.2 * k.gloss; s.gloss = 0.03 * k.gloss; s.glow = vec3(0.0); s.thin = 0.0;
+    var c = lit(s, i.at, way);
+    // light that comes through a blade takes on its own strong colour
+    let nl = dot(k.normal, d.sun.xyz);
+    let sun = sunlit(i.at.y) * net(i.at, 1.0) * mix(0.25, 1.0, shaded(i.at, 2.5));
+    c += pow(max(k.color, vec3(1e-4)), vec3(0.62)) * 0.42 * k.thin * (sun * (max(-nl, 0.0) + 0.12) + sky_down(i.at.y) * 0.35);
+    return vec4(min(max(c, vec3(0.0)), vec3(40.0)), 1.0);
+}
+// the glass of the diver's mask: clear, with the sky and the sun on it
+@fragment fn glass_fs(i: Out) -> @location(0) vec4<f32> {
+    if (abs(i.kind - 10.0) > 0.4) { discard; }
+    let way = normalize(i.at - f.eye.xyz); var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
+    let m = reflect(way, n); let fr = 0.06 + 0.94 * pow(1.0 - max(-dot(way, n), 0.0), 4.0);
+    let up = ease(-0.2, 0.9, m.y);
+    let c = sky_down(i.at.y) * (0.10 + 1.1 * up) * fr + sunlit(i.at.y) * pow(max(dot(m, d.sun.xyz), 0.0), 220.0) * 2.0 * shaded(i.at, 1.0) + vec3(1.0) * pow(max(dot(m, lamp(i.at).xyz), 0.0), 60.0) * lamp(i.at).w * 0.4;
+    return vec4(c, 0.10 + 0.5 * fr);
 }
 
 // ---------------------------------------------------------------- the surface

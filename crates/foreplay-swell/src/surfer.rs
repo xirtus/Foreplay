@@ -30,11 +30,25 @@ const CLOTH: f32 = 3.0;
 
 /// A part that rides on the skull.
 #[derive(Clone, Default)]
-struct Part {
-    at: Vec<Vec3>,
-    normal: Vec<Vec3>,
-    colour: Vec<Vec3>,
-    tris: Vec<[u32; 3]>,
+pub(crate) struct Part {
+    pub at: Vec<Vec3>,
+    pub normal: Vec<Vec3>,
+    pub colour: Vec<Vec3>,
+    pub tris: Vec<[u32; 3]>,
+}
+
+/// Somebody of Persona's cast, finished: skin, eyes, lashes, brows, hair.
+pub(crate) struct Finished {
+    pub person: Person,
+    /// The body at rest, in the order of the person's own vertices.
+    pub skin: Vec<[f32; 3]>,
+    pub skull: Vec3,
+    /// One for each corner of the person's mesh.
+    pub skin_colour: Vec<Vec3>,
+    /// Triangles of that mesh, without those the face closes.
+    pub tris: Vec<[u32; 3]>,
+    /// Eyes, and all the hair, at rest.
+    pub head: [Part; 2],
 }
 
 /// The person, their shorts and their board.
@@ -75,13 +89,12 @@ struct Swim {
     board: (Vec3, Quat),
 }
 
-impl Surfer {
-    /// `name` is somebody of Persona's cast; `strands` how many hairs.
-    #[must_use]
-    pub fn new(name: &str, strands: usize) -> Option<Self> {
+impl Finished {
+    /// `name` is somebody of the cast; `strands` how many hairs.
+    pub fn new(name: &str, strands: usize, dress: impl FnOnce(Outfit) -> Outfit) -> Option<Self> {
         let c = cast_member(name)?;
         let mut person = cast_person(c).ok()?;
-        person.set_outfit(Outfit { legs: Legs::Shorts, barefoot: true, ..person.outfit });
+        person.set_outfit(dress(person.outfit));
         let looks: FaceParams = c.params();
         let skin = person.pose(&PoseSpec::rest()).ok()?;
         let skull = (0..person.anatomy.bones().len())
@@ -124,25 +137,11 @@ impl Surfer {
             .map(|t| place(t.map(|i| i as usize)))
             .filter(|t| !shown.contains(t))
             .collect();
-        // chest bare, shorts loose, feet bare
-        let shorts: Vec<LooseGarment> = LooseGarment::outfit(&person).into_iter().filter(|g| g.piece == Piece::Trousers).collect();
-        let covered: HashSet<_> = shorts.iter().flat_map(LooseGarment::covers).map(|i| bits(&skin[i as usize])).collect();
-        let skin_tris = rest
+        let tris = rest
             .indices
             .chunks_exact(3)
             .filter(|t| !closed.contains(&[0, 1, 2].map(|k| bits(&rest.positions[t[k] as usize]))))
-            .filter(|t| !t.iter().all(|k| covered.contains(&bits(&rest.positions[*k as usize]))))
             .map(|t| [t[0], t[1], t[2]])
-            .collect();
-        let tall = person.height_m / 1.75;
-        let shorts_colour = shorts
-            .iter()
-            .flat_map(|g| g.rest.iter())
-            .map(|p| {
-                // hot orange, a lime wave round the hem
-                let wave = 0.60 + 0.025 * (p.x * 38.0 + p.z * 30.0).sin();
-                if p.y / tall < wave { Vec3::new(0.42, 0.95, 0.05) } else if p.y / tall < wave + 0.022 { Vec3::splat(0.85) } else { Vec3::new(1.0, 0.13, 0.035) }
-            })
             .collect();
         let (mut eyes, mut hair) = (Part::default(), Part::default());
         for g in &face.eyes {
@@ -193,6 +192,31 @@ impl Surfer {
                 centre,
             );
         }
+        Some(Self { person, skin, skull: Vec3::new(h[0], h[1], h[2]), skin_colour, tris, head: [eyes, hair] })
+    }
+}
+
+impl Surfer {
+    /// `name` is somebody of Persona's cast; `strands` how many hairs.
+    #[must_use]
+    pub fn new(name: &str, strands: usize) -> Option<Self> {
+        let Finished { person, skin, skull, skin_colour, tris, head } = Finished::new(name, strands, |o| Outfit { legs: Legs::Shorts, barefoot: true, ..o })?;
+        let rest = person.mesh(&skin);
+        let bits = |p: &[f32; 3]| p.map(f32::to_bits);
+        // chest bare, shorts loose, feet bare
+        let shorts: Vec<LooseGarment> = LooseGarment::outfit(&person).into_iter().filter(|g| g.piece == Piece::Trousers).collect();
+        let covered: HashSet<_> = shorts.iter().flat_map(LooseGarment::covers).map(|i| bits(&skin[i as usize])).collect();
+        let skin_tris = tris.into_iter().filter(|t| !t.iter().all(|k| covered.contains(&bits(&rest.positions[*k as usize])))).collect();
+        let tall = person.height_m / 1.75;
+        let shorts_colour = shorts
+            .iter()
+            .flat_map(|g| g.rest.iter())
+            .map(|p| {
+                // hot orange, a lime wave round the hem
+                let wave = 0.60 + 0.025 * (p.x * 38.0 + p.z * 30.0).sin();
+                if p.y / tall < wave { Vec3::new(0.42, 0.95, 0.05) } else if p.y / tall < wave + 0.022 { Vec3::splat(0.85) } else { Vec3::new(1.0, 0.13, 0.035) }
+            })
+            .collect();
         let body = SkaterBody::new(&person)?;
         let mut rig = SkateRigV2::new(Vec3::ZERO, FootStance::Regular);
         rig.forward = Vec3::X;
@@ -208,8 +232,8 @@ impl Surfer {
             shorts_colour,
             skin_colour,
             skin_tris,
-            head: [eyes, hair],
-            skull: Vec3::new(h[0], h[1], h[2]),
+            head,
+            skull,
             person,
             board: shape(),
             index: Vec::new(),

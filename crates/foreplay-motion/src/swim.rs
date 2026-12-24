@@ -349,6 +349,23 @@ impl Swimmer {
         sk.fk(out.root, &out.rot, &mut out.globals);
     }
 
+    /// Puts a hand (0 left, 1 right) at `target` with the elbow towards `pole`, the
+    /// palm facing `palm` and the fingers along `along`, all in the frame of
+    /// `out.globals`: for whoever holds something while the legs swim on.
+    pub fn hold(&self, arm: usize, target: Vec3, pole: Vec3, palm: Vec3, along: Vec3, out: &mut Moment) {
+        let side = if arm == 0 { 1.0 } else { -1.0 };
+        let [_, upper, fore, hand] = self.arms[arm];
+        self.limb([upper, fore, hand], target, pole, Vec3::X * side, Vec3::NEG_Z, out);
+        let palm = (palm - along * palm.dot(along)).normalize_or(along.any_orthonormal_vector());
+        let want = basis(Vec3::X * side, Vec3::NEG_Y, along, palm);
+        // the forearm turns as far as it can, the wrist gives the rest
+        let twist = turn_about(out.globals.rot[fore].inverse() * want, Vec3::X * side).clamp(-1.4, 1.4);
+        out.rot[fore] = (out.rot[fore] * Quat::from_axis_angle(Vec3::X * side, twist)).normalize();
+        self.sk.fk(out.root, &out.rot, &mut out.globals);
+        out.rot[hand] = (out.globals.rot[fore].inverse() * want).normalize();
+        self.sk.fk(out.root, &out.rot, &mut out.globals);
+    }
+
     /// Two bones to `target`, the middle joint towards `pole`. `bone` is the
     /// way they point at rest and `out_way` the side the middle joint is on.
     /// The last bit of reach is eased into, so nothing snaps straight.
