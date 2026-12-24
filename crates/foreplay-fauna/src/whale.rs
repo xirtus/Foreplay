@@ -6,9 +6,11 @@
 use crate::coat::smooth;
 use crate::flesh::Body;
 use crate::garibaldi::{along, noise};
+use crate::lids::Orbit;
 use crate::swim::{Stroke, Swimmer, spine_held};
 use crate::wing::{Clay, Held};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
+use foreplay_eyes::AnimalEye;
 use std::f32::consts::{PI, TAU};
 
 pub type Line = [[f32; 2]];
@@ -637,14 +639,22 @@ pub fn grow(calf: bool) -> Body {
         }
     }
     for (at, side) in eyes().into_iter().zip([1.0f32, -1.0]) {
-        let ball = |k: usize| {
-            let turn = (k % 21) as f32 / 20.0 * TAU * side;
-            let (rho, deep) = ((k / 21) as f32 / 14.0 * 1.45).sin_cos();
-            let d = vec3(rho * turn.cos(), rho * turn.sin(), deep * side);
-            (put(at + d * BALL), iris(d))
-        };
-        let grid: Vec<(Vec3, Vec3)> = (0..21 * 15).map(ball).collect();
-        c.sheet(20, 14, &grid, |_| Vec3::X * side, [0.05, 0.0], |_| lone(0));
+        let gaze = vec3(-0.12, 0.0, side).normalize() * BALL;
+        let far = |d: Vec3| put(at + d) - put(at);
+        Orbit {
+            who: AnimalEye::BlueWhale,
+            bone: 0,
+            at: put(at),
+            gaze: far(gaze),
+            nose: far(Vec3::NEG_X),
+            clear: 0.74,
+            open: vec2(0.92, 0.70),
+            oval: false,
+            reach: 1.00,
+            dark: 0.30,
+            edge: Vec3::splat(0.012),
+        }
+        .fit(&mut c);
     }
     c.done(&bones(calf))
 }

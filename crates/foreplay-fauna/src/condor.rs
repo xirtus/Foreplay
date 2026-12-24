@@ -12,6 +12,7 @@ use crate::wing::{
     Arm, Clay, Flight, Held, Laid, Manner, RUDDER, SKULL, TRUNK, Wing, hinges, level,
 };
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_eyes::AnimalEye;
 use std::f32::consts::{PI, TAU};
 
 pub const DOWNY: u8 = 0;
@@ -639,17 +640,13 @@ pub fn grow() -> Body {
     let x = vec3(0.0, -0.22, 1.0).normalize();
     let y = (Vec3::Y - x * x.y).normalize();
     let turn = Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y)));
-    let eyes = [1.0f32, -1.0].map(|s| LOOK * vec3(1.0, 1.0, s));
     for (part, low, high, cell) in [
         (0, vec3(-112.0, -92.0, -52.0), vec3(80.0, 46.0, 52.0), 3.4),
         (1, vec3(38.0, -50.0, -24.0), vec3(104.0, 18.0, 24.0), 2.6),
-        (2, vec3(-10.0, -10.0, -37.0), vec3(10.0, 10.0, 37.0), 2.0),
     ] {
-        let ball = |q: Vec3| (both(q) - LOOK).length() - BALL;
         let far: &(dyn Fn(Vec3) -> f32 + Sync) = match part {
             0 => &face,
-            1 => &horn,
-            _ => &ball,
+            _ => &horn,
         };
         let skin = nets(low, high, cell, far);
         let first = c.body.vertices.len() as u32;
@@ -659,19 +656,10 @@ pub fn grow() -> Body {
                     blush(q).lerp(vec3(0.030, 0.018, 0.018), 0.8 * brow(q)),
                     0.55,
                 ),
-                1 => (
+                _ => (
                     vec3(0.16, 0.15, 0.145).lerp(vec3(0.46, 0.40, 0.33), smooth(74.0, 94.0, q.x)),
                     0.38,
                 ),
-                _ => {
-                    let eye = eyes[usize::from(q.z < 0.0)];
-                    let gaze = vec3(0.30, 0.03, 0.95 * q.z.signum()).normalize();
-                    let ahead = (q - eye).normalize_or(gaze).dot(gaze);
-                    (
-                        vec3(0.25, 0.022, 0.013) * smooth(0.90, 0.86, ahead).max(0.03),
-                        0.08,
-                    )
-                }
             };
             c.body.vertices.push(Vertex {
                 pos: NAPE + turn * q,
@@ -688,6 +676,17 @@ pub fn grow() -> Body {
         c.body
             .indices
             .extend(skin.tris.iter().flatten().map(|&i| first + i as u32));
+    }
+    for side in [1.0f32, -1.0] {
+        let gaze = vec3(0.30, 0.03, 0.95 * side).normalize() * BALL;
+        let at = NAPE + turn * (LOOK * vec3(1.0, 1.0, side));
+        c.eye(
+            AnimalEye::Condor,
+            SKULL,
+            at,
+            [turn * gaze, turn * Vec3::X],
+            0.84,
+        );
     }
     c.done(&bones())
 }

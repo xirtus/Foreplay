@@ -13,6 +13,7 @@ use crate::wing::{
     Arm, Clay, Flight, Held, Laid, Manner, RUDDER, SKULL, TRUNK, Wing, hinges, level,
 };
 use bevy_math::{Vec2, Vec3, vec2, vec3};
+use foreplay_eyes::AnimalEye;
 use std::f32::consts::{PI, TAU};
 
 /// What a feather is.
@@ -815,22 +816,7 @@ fn head_and_foot(c: &mut Clay, body: &Loft, side: f32) {
     let r = side * EYE_AT.y;
     let n = (body.out(EYE_AT.x, r) + Vec3::Z * 0.10).normalize();
     let at = body.at(EYE_AT.x, r) - n * (BALL - 0.6);
-    let x = n.cross(Vec3::Y).normalize();
-    let y = x.cross(n);
-    let ball = |k: usize| {
-        let (sin, cos) = ((k / 13) as f32 / 8.0 * 1.35).sin_cos();
-        let a = (k % 13) as f32 / 12.0 * TAU;
-        let d = n * cos + (x * a.cos() + y * a.sin()) * sin;
-        let colour = match k / 13 {
-            0..=2 => Vec3::splat(0.004),
-            3..=4 => vec3(0.52, 0.47, 0.22),
-            _ => vec3(0.05, 0.04, 0.035),
-        };
-        (at + d * BALL, colour)
-    };
-    let grid: Vec<_> = (0..13 * 9).map(ball).collect();
-    let out = |k: usize| (grid[k].0 - at) / BALL;
-    c.sheet(12, 8, &grid, out, [0.07, 0.0], |_| lone(SKULL));
+    c.eye(AnimalEye::Macaw, SKULL, at, [n * BALL, Vec3::Z], 0.72);
     let hock = body.at(212.0, side * 2.72);
     let foot = hock + vec3(0.0, -3.0, -26.0);
     let grey = Vec3::splat(0.075);

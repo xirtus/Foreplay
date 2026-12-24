@@ -8,9 +8,11 @@
 use crate::coat::smooth;
 use crate::flesh::Body;
 use crate::garibaldi::{Fan, Line, Skin, along, beside, hash, noise, scale, trail};
+use crate::lids::Orbit;
 use crate::swim::{Stroke, Swimmer, spine_held};
 use crate::wing::{Clay, Held};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
+use foreplay_eyes::AnimalEye;
 use std::f32::consts::{PI, TAU};
 
 /// Along the back; along the upper jaw and the belly behind it; half the width.
@@ -752,18 +754,22 @@ pub fn grow() -> Body {
         );
     });
     for (at, side) in eyes().into_iter().zip([1.0f32, -1.0]) {
-        let look = vec3(side, 0.02, 0.18).normalize();
-        let e = look.cross(Vec3::Y).normalize();
-        let up = e.cross(look);
-        let ball = |k: usize| {
-            let turn = (k % 21) as f32 / 20.0 * TAU;
-            let (rho, deep) = ((k / 21) as f32 / 14.0 * 1.45).sin_cos();
-            let d = look * deep + (e * turn.cos() + up * turn.sin()) * rho;
-            (set(at) + d * BALL * LONG, iris(rho, turn))
-        };
-        let grid: Vec<(Vec3, Vec3)> = (0..21 * 15).map(ball).collect();
-        let out = |k: usize| (grid[k].0 - set(at)).normalize_or(look);
-        c.sheet(20, 14, &grid, out, [0.05, 0.0], |_| lone(0));
+        let gaze = vec3(-0.16, 0.02, side).normalize() * BALL;
+        let far = |d: Vec3| set(at + d) - set(at);
+        Orbit {
+            who: AnimalEye::Salmon,
+            bone: 0,
+            at: set(at),
+            gaze: far(gaze),
+            nose: far(Vec3::NEG_X),
+            clear: 0.86,
+            open: vec2(0.90, 0.88),
+            oval: true,
+            reach: 0.80,
+            dark: 0.12,
+            edge: Vec3::splat(0.012),
+        }
+        .fit(&mut c);
     }
     c.done(&bones())
 }
