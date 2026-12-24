@@ -335,7 +335,8 @@ pub fn build(tris: &mut Vec<Tri>, head: &Head, deep: bool) {
             c.bone(a, a.lerp(b, 0.55), 3.2);
             c.bone(a.lerp(b, 0.57), b, 2.7);
         }
-        let ([_, heel], [_, way, wide]) = leg(s > 0.0);
+        let l = leg(s > 0.0);
+        let (heel, [_, way, wide]) = (l.heel, l.f);
         let heel = heel * 1000.0;
         let hip = vec3(654.0, -46.0, 50.0 * s);
         let knee = vec3(604.0, 34.0, 108.0 * s);
