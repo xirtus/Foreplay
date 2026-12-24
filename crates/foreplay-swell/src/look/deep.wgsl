@@ -390,6 +390,8 @@ fn hide_skin(i: Out, n: vec3<f32>, way: vec3<f32>, px: f32) -> Skin {
     var lie = i.lies - n * dot(i.lies, n);
     if (long < 0.05 || dot(lie, lie) < 1e-6) { lie = cross(n, vec3(0.31, 0.17, 0.93)); }
     lie = normalize(lie); let b = cross(n, lie); let own = cross(rest, t.lie);
+    // a bird's foot: where a toe turns away, its web keeps the light off it
+    if (abs(i.kind - 3.2) < 0.02) { s.open = ease(0.05, 0.60, -dot(n, way)); }
     s.n = normalize(n * dot(t.n, rest) + lie * dot(t.n, t.lie) + b * dot(t.n, own));
     if (dot(s.n, way) > -0.05) { s.n = normalize(s.n - way * (dot(s.n, way) + 0.05)); }
     s.lie = lie; s.nap = t.nap; s.rough = t.rough.x; s.across = t.rough.y; s.gloss = t.gloss;
