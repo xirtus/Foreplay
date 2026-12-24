@@ -10,7 +10,8 @@ description = "Rays House gates (proptest invariants, pre-tonemap linear-HDR par
 foreplay-core = { path = "../foreplay-core" }
 foreplay-render = { path = "../foreplay-render" }
 bevy_math = { workspace = true }
-proptest = { workspace = true }
+# No fork/timeout: SexOS programs have no child processes (wait-timeout does not build there).
+proptest = { version = "1.12.0", default-features = false, features = ["std", "bit-set"] }
 flip-rs = { version = "0.1.2", default-features = false }
 wgpu = { workspace = true }
 bytemuck = { workspace = true }
