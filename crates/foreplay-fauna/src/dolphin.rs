@@ -18,6 +18,7 @@ use std::f32::consts::{PI, TAU};
 pub enum Coat {
     Orca,
     Dolphin,
+    Sperm,
 }
 
 /// Everything one kind is grown from.
@@ -49,92 +50,104 @@ pub struct Plan {
 }
 
 const ORCA_BACK: &Line = &[
-    [0.0, -0.0190],
-    [0.003, -0.0100],
-    [0.010, 0.0015],
-    [0.030, 0.0200],
-    [0.060, 0.0380],
-    [0.090, 0.0510],
-    [0.120, 0.0600],
-    [0.150, 0.0680],
-    [0.200, 0.0800],
-    [0.300, 0.0965],
-    [0.400, 0.1030],
-    [0.500, 0.0985],
-    [0.600, 0.0840],
-    [0.700, 0.0640],
-    [0.800, 0.0450],
-    [0.880, 0.0320],
-    [0.940, 0.0210],
-    [0.980, 0.0090],
-    [1.0, 0.0018],
+    [0.0000, -0.0165],
+    [0.0025, -0.0060],
+    [0.0070, 0.0042],
+    [0.0160, 0.0132],
+    [0.0300, 0.0218],
+    [0.0450, 0.0318],
+    [0.0600, 0.0400],
+    [0.0800, 0.0496],
+    [0.1000, 0.0565],
+    [0.1200, 0.0610],
+    [0.1350, 0.0634],
+    [0.1500, 0.0665],
+    [0.2000, 0.0795],
+    [0.3000, 0.0965],
+    [0.4000, 0.1030],
+    [0.5000, 0.0985],
+    [0.6000, 0.0840],
+    [0.7000, 0.0640],
+    [0.8000, 0.0450],
+    [0.8800, 0.0320],
+    [0.9400, 0.0210],
+    [0.9800, 0.0090],
+    [1.0000, 0.0018],
 ];
 const ORCA_BELLY: &Line = &[
-    [0.0, -0.0200],
-    [0.003, -0.0270],
-    [0.010, -0.0335],
-    [0.030, -0.0440],
-    [0.070, -0.0585],
-    [0.120, -0.0740],
-    [0.200, -0.0935],
-    [0.300, -0.1100],
-    [0.400, -0.1155],
-    [0.500, -0.1080],
-    [0.600, -0.0890],
-    [0.700, -0.0655],
-    [0.800, -0.0430],
-    [0.880, -0.0290],
-    [0.940, -0.0195],
-    [0.980, -0.0085],
-    [1.0, -0.0018],
+    [0.0000, -0.0200],
+    [0.0030, -0.0232],
+    [0.0080, -0.0262],
+    [0.0140, -0.0322],
+    [0.0250, -0.0415],
+    [0.0400, -0.0502],
+    [0.0700, -0.0625],
+    [0.1200, -0.0780],
+    [0.2000, -0.0965],
+    [0.3000, -0.1110],
+    [0.4000, -0.1155],
+    [0.5000, -0.1080],
+    [0.6000, -0.0890],
+    [0.7000, -0.0655],
+    [0.8000, -0.0430],
+    [0.8800, -0.0290],
+    [0.9400, -0.0195],
+    [0.9800, -0.0085],
+    [1.0000, -0.0018],
 ];
 const ORCA_WIDE: &Line = &[
-    [0.0, 0.0008],
-    [0.003, 0.0090],
-    [0.010, 0.0165],
-    [0.030, 0.0300],
-    [0.060, 0.0435],
-    [0.100, 0.0560],
-    [0.150, 0.0675],
-    [0.200, 0.0770],
-    [0.300, 0.0900],
-    [0.400, 0.0935],
-    [0.500, 0.0855],
-    [0.600, 0.0680],
-    [0.700, 0.0460],
-    [0.800, 0.0270],
-    [0.880, 0.0150],
-    [0.940, 0.0090],
-    [1.0, 0.0030],
+    [0.0000, 0.0015],
+    [0.0025, 0.0125],
+    [0.0070, 0.0195],
+    [0.0160, 0.0275],
+    [0.0300, 0.0355],
+    [0.0600, 0.0480],
+    [0.1000, 0.0600],
+    [0.1500, 0.0705],
+    [0.2000, 0.0785],
+    [0.3000, 0.0905],
+    [0.4000, 0.0935],
+    [0.5000, 0.0855],
+    [0.6000, 0.0680],
+    [0.7000, 0.0460],
+    [0.8000, 0.0270],
+    [0.8800, 0.0150],
+    [0.9400, 0.0090],
+    [1.0000, 0.0030],
 ];
 const ORCA_LIPS: &Line = &[
-    [0.0, -0.0194],
-    [0.015, -0.0215],
-    [0.040, -0.0245],
-    [0.070, -0.0290],
-    [0.095, -0.0325],
-    [0.110, -0.0320],
+    [0.0000, -0.0196],
+    [0.0080, -0.0225],
+    [0.0200, -0.0238],
+    [0.0400, -0.0252],
+    [0.0600, -0.0276],
+    [0.0850, -0.0318],
+    [0.1050, -0.0342],
+    [0.1180, -0.0338],
+    [0.1240, -0.0318],
 ];
 const ORCA_FLIPPER: [&Line; 2] = [
     &[
-        [0.198, -0.020],
-        [0.199, 0.008],
-        [0.203, 0.040],
-        [0.212, 0.074],
-        [0.227, 0.108],
-        [0.248, 0.137],
-        [0.270, 0.155],
-        [0.288, 0.1605],
+        [0.2160, -0.0200],
+        [0.2150, 0.0080],
+        [0.2145, 0.0300],
+        [0.2180, 0.0600],
+        [0.2280, 0.0900],
+        [0.2450, 0.1180],
+        [0.2670, 0.1420],
+        [0.2900, 0.1560],
+        [0.3080, 0.1602],
     ],
     &[
-        [0.268, -0.020],
-        [0.274, 0.008],
-        [0.287, 0.040],
-        [0.300, 0.074],
-        [0.310, 0.105],
-        [0.312, 0.132],
-        [0.304, 0.151],
-        [0.293, 0.1600],
+        [0.2880, -0.0200],
+        [0.2970, 0.0080],
+        [0.3140, 0.0300],
+        [0.3340, 0.0600],
+        [0.3470, 0.0900],
+        [0.3500, 0.1150],
+        [0.3430, 0.1370],
+        [0.3290, 0.1530],
+        [0.3120, 0.1600],
     ],
 ];
 const FLUKE: [&Line; 2] = [
@@ -167,37 +180,41 @@ pub static ORCA_BULL: Plan = Plan {
     belly: ORCA_BELLY,
     wide: ORCA_WIDE,
     lips: ORCA_LIPS,
-    look: vec2(0.1050, -0.0105),
-    ball: 0.0034,
+    look: vec2(0.1250, -0.0140),
+    ball: 0.0036,
     blow: 0.130,
     crease: 0.0,
     fins: [
         [
             &[
-                [0.360, 0.092],
-                [0.386, 0.150],
-                [0.406, 0.200],
-                [0.424, 0.248],
-                [0.438, 0.286],
-                [0.4475, 0.308],
-                [0.4530, 0.3135],
+                [0.332, 0.094],
+                [0.358, 0.104],
+                [0.378, 0.128],
+                [0.398, 0.172],
+                [0.415, 0.216],
+                [0.430, 0.256],
+                [0.4420, 0.2850],
+                [0.4510, 0.3015],
+                [0.4590, 0.3075],
             ],
             &[
-                [0.476, 0.086],
-                [0.4680, 0.138],
-                [0.4630, 0.188],
-                [0.4610, 0.233],
-                [0.4608, 0.272],
-                [0.4595, 0.301],
-                [0.4560, 0.3130],
+                [0.488, 0.084],
+                [0.4780, 0.104],
+                [0.4735, 0.134],
+                [0.4700, 0.172],
+                [0.4685, 0.212],
+                [0.4700, 0.250],
+                [0.4715, 0.2790],
+                [0.4695, 0.2980],
+                [0.4620, 0.3072],
             ],
         ],
         ORCA_FLIPPER,
         FLUKE,
     ],
-    grown: [1.12, 1.16],
+    grown: [1.15, 1.27],
     thick: [0.0085, 0.0092, 0.0062],
-    arm: vec3(0.236, -0.058, 0.066),
+    arm: vec3(0.252, -0.060, 0.066),
     long: 7_200.0,
 };
 
@@ -208,15 +225,16 @@ pub static ORCA_COW: Plan = Plan {
     belly: ORCA_BELLY,
     wide: ORCA_WIDE,
     lips: ORCA_LIPS,
-    look: vec2(0.1050, -0.0105),
-    ball: 0.0038,
+    look: vec2(0.1250, -0.0140),
+    ball: 0.0040,
     blow: 0.130,
     crease: 0.0,
     fins: [
         [
             &[
-                [0.375, 0.092],
-                [0.396, 0.133],
+                [0.352, 0.096],
+                [0.376, 0.105],
+                [0.396, 0.131],
                 [0.416, 0.167],
                 [0.435, 0.194],
                 [0.453, 0.2105],
@@ -224,8 +242,9 @@ pub static ORCA_COW: Plan = Plan {
                 [0.4740, 0.2140],
             ],
             &[
-                [0.480, 0.086],
-                [0.4710, 0.122],
+                [0.490, 0.084],
+                [0.4780, 0.101],
+                [0.4710, 0.124],
                 [0.4668, 0.152],
                 [0.4660, 0.177],
                 [0.4690, 0.197],
@@ -236,9 +255,9 @@ pub static ORCA_COW: Plan = Plan {
         ORCA_FLIPPER,
         FLUKE,
     ],
-    grown: [0.82, 1.02],
+    grown: [0.86, 1.08],
     thick: [0.0075, 0.0080, 0.0058],
-    arm: vec3(0.236, -0.058, 0.066),
+    arm: vec3(0.252, -0.060, 0.066),
     long: 6_000.0,
 };
 
@@ -372,6 +391,153 @@ pub static BOTTLENOSE: Plan = Plan {
     long: 2_700.0,
 };
 
+const SPERM_BELLY: &Line = &[
+    [0.0, 0.0280],
+    [0.002, 0.0100],
+    [0.008, -0.0080],
+    [0.020, -0.0260],
+    [0.040, -0.0440],
+    [0.060, -0.0540],
+    [0.090, -0.0600],
+    [0.140, -0.0630],
+    [0.200, -0.0700],
+    [0.240, -0.0830],
+    [0.280, -0.0945],
+    [0.360, -0.1080],
+    [0.460, -0.1130],
+    [0.560, -0.1040],
+    [0.660, -0.0840],
+    [0.750, -0.0600],
+    [0.840, -0.0400],
+    [0.920, -0.0250],
+    [0.970, -0.0100],
+    [1.0, -0.0018],
+];
+
+/// A grown sperm whale bull. Its hull is the great nose alone; the lower jaw
+/// hangs under it, see [`Plan::jaw`].
+pub static SPERM_BULL: Plan = Plan {
+    coat: Coat::Sperm,
+    back: &[
+        [0.0, 0.0300],
+        [0.002, 0.0480],
+        [0.008, 0.0650],
+        [0.020, 0.0780],
+        [0.040, 0.0850],
+        [0.080, 0.0870],
+        [0.150, 0.0868],
+        [0.250, 0.0890],
+        [0.320, 0.0935],
+        [0.420, 0.1000],
+        [0.520, 0.1010],
+        [0.600, 0.0960],
+        [0.660, 0.0875],
+        [0.750, 0.0690],
+        [0.840, 0.0480],
+        [0.920, 0.0285],
+        [0.970, 0.0110],
+        [1.0, 0.0018],
+    ],
+    belly: SPERM_BELLY,
+    wide: &[
+        [0.0, 0.0020],
+        [0.002, 0.0180],
+        [0.008, 0.0320],
+        [0.020, 0.0440],
+        [0.040, 0.0530],
+        [0.080, 0.0610],
+        [0.150, 0.0690],
+        [0.220, 0.0770],
+        [0.300, 0.0840],
+        [0.400, 0.0890],
+        [0.500, 0.0860],
+        [0.600, 0.0730],
+        [0.700, 0.0520],
+        [0.800, 0.0320],
+        [0.880, 0.0180],
+        [0.940, 0.0100],
+        [1.0, 0.0030],
+    ],
+    lips: &[
+        [0.0, 0.0200],
+        [0.020, -0.0260],
+        [0.040, -0.0440],
+        [0.060, -0.0540],
+        [0.090, -0.0600],
+        [0.140, -0.0630],
+        [0.200, -0.0700],
+    ],
+    look: vec2(0.2380, -0.0380),
+    ball: 0.0030,
+    blow: 0.030,
+    crease: 0.0,
+    fins: [
+        [
+            &[
+                [0.545, 0.086],
+                [0.572, 0.094],
+                [0.597, 0.1005],
+                [0.618, 0.1055],
+                [0.634, 0.1085],
+                [0.648, 0.1096],
+            ],
+            &[
+                [0.716, 0.072],
+                [0.704, 0.083],
+                [0.692, 0.093],
+                [0.681, 0.1010],
+                [0.670, 0.1065],
+                [0.656, 0.1094],
+            ],
+        ],
+        [
+            &[
+                [0.312, -0.020],
+                [0.312, 0.008],
+                [0.316, 0.030],
+                [0.324, 0.053],
+                [0.337, 0.073],
+                [0.352, 0.0845],
+            ],
+            &[
+                [0.366, -0.020],
+                [0.371, 0.008],
+                [0.379, 0.030],
+                [0.3845, 0.053],
+                [0.379, 0.073],
+                [0.361, 0.0842],
+            ],
+        ],
+        [
+            &[
+                [0.912, -0.001],
+                [0.928, 0.012],
+                [0.953, 0.040],
+                [0.980, 0.075],
+                [1.003, 0.104],
+                [1.020, 0.1225],
+                [1.031, 0.1290],
+            ],
+            &[
+                [1.000, -0.001],
+                [1.013, 0.007],
+                [1.021, 0.028],
+                [1.027, 0.060],
+                [1.033, 0.090],
+                [1.038, 0.113],
+                [1.036, 0.1282],
+            ],
+        ],
+    ],
+    grown: [1.10, 1.04],
+    thick: [0.0190, 0.0088, 0.0066],
+    arm: vec3(0.338, -0.056, 0.068),
+    long: 15_500.0,
+};
+
+/// Teeth on each side of a sperm whale's lower jaw; above it has pits.
+pub const PEGS: usize = 22;
+
 /// Where the spine bends, back from the snout.
 pub const JOINTS: [f32; 8] = [0.30, 0.42, 0.53, 0.63, 0.73, 0.82, 0.90, 0.955];
 
@@ -406,8 +572,16 @@ impl Plan {
         let head = smooth(0.16, 0.06, x);
         let stock = smooth(0.66, 0.90, x);
         // The snout is a flat arch, the stock of the tail a blade.
-        let round = 0.94 - 0.16 * head + 0.40 * stock;
-        let y = (top + low) * 0.5 + (top - low) * 0.5 * s;
+        let mut round = 0.94 - 0.16 * head + 0.40 * stock;
+        let (mut up, mut wide) = (s, wide);
+        if self.coat == Coat::Sperm {
+            // A box with round edges in front, drawn in towards the palate.
+            let nose = smooth(0.30, 0.16, x);
+            up = s.signum() * s.abs().powf(1.0 - 0.24 * nose);
+            round = 0.94 - 0.24 * nose + 0.40 * stock;
+            wide *= 1.0 - 0.52 * nose * smooth(0.05, -0.95, s);
+        }
+        let y = (top + low) * 0.5 + (top - low) * 0.5 * up;
         vec3(x, y, wide * c.max(0.0).powf(round))
     }
 
@@ -421,8 +595,8 @@ impl Plan {
         let cloud = noise(p * vec2(22.0, 34.0)) + 0.6 * noise(p * vec2(60.0, 90.0));
         let (mut colour, mut lift) = match self.coat {
             Coat::Orca => {
-                let black = vec3(0.0105, 0.0112, 0.0135) * (1.0 + 0.30 * cloud + 0.12 * fine);
-                let white = vec3(0.70, 0.705, 0.67) * (1.0 - 0.05 * cloud.abs() - 0.03 * fine);
+                let black = vec3(0.0060, 0.0062, 0.0070) * (1.0 + 0.30 * cloud + 0.12 * fine);
+                let white = vec3(0.80, 0.775, 0.70) * (1.0 - 0.06 * cloud.abs() - 0.03 * fine);
                 (black.lerp(white, self.white(x, y, a, cloud)), 0.0)
             }
             Coat::Dolphin => {
@@ -454,6 +628,7 @@ impl Plan {
                 );
                 (c * (1.0 + 0.09 * cloud + 0.05 * fine), 0.0)
             }
+            Coat::Sperm => Self::prune(q, a, cloud, fine),
         };
         // Marks of the teeth of others: a few lines side by side.
         for (k, wide) in [(0.0f32, 0.17f32), (1.0, 0.11), (2.0, 0.085)] {
@@ -476,7 +651,11 @@ impl Plan {
             }
             let ends = smooth(0.16, 0.10, go.abs() / wide + 0.02 * own.abs());
             let on = ends * bump(off - own * step, 0.00022) * (0.6 + 0.4 * noise(q * 500.0));
-            let mark = if self.coat == Coat::Orca { 0.075 } else { 0.30 };
+            let mark = match self.coat {
+                Coat::Orca => 0.075,
+                Coat::Dolphin => 0.30,
+                Coat::Sperm => 0.17,
+            };
             colour = colour.lerp(colour.max(Vec3::splat(mark)), 0.75 * on);
             lift -= 0.00006 * on;
         }
@@ -484,56 +663,248 @@ impl Plan {
         (colour, lift)
     }
 
+    /// The hide of a sperm whale: smooth on the nose, wrinkled like a prune
+    /// behind it, with the ring marks of squid.
+    fn prune(q: Vec2, a: f32, cloud: f32, fine: f32) -> (Vec3, f32) {
+        let x = q.x;
+        let mut lift = 0.0;
+        let base = vec3(0.092, 0.086, 0.081);
+        let mut c = base * (1.0 + 0.20 * cloud + 0.10 * fine);
+        // Old skin comes off in sheets and leaves paler ground.
+        let bare = noise(q * vec2(9.0, 13.0) + 3.0) + 0.5 * noise(q * vec2(31.0, 44.0));
+        c = c.lerp(
+            vec3(0.155, 0.149, 0.142),
+            0.55 * smooth(0.10, 0.32, bare + 0.10 * fine),
+        );
+        // The wrinkles: short waves that run on along the body.
+        let there = smooth(0.225, 0.33, x) * smooth(0.985, 0.90, x);
+        let bend = vec2(noise(q * 17.0), noise(q * 17.0 + 40.0)) * 0.012;
+        let w = q + bend;
+        for (long, across, deep) in [(16.0f32, 118.0f32, 0.00115f32), (34.0, 235.0, 0.00052)] {
+            let n = noise(w * vec2(long, across));
+            let fold = (1.0 - (2.6 * n).abs()).max(0.0);
+            lift -= there * deep * fold * fold;
+            c *= 1.0 - 0.38 * there * fold * fold;
+        }
+        lift += there * 0.0009 * noise(w * vec2(12.0, 50.0));
+        // Round the mouth and under the belly it is white, in blotches.
+        let blot = noise(q * vec2(26.0, 38.0) + 8.0) + 0.6 * noise(q * vec2(80.0, 110.0));
+        let lip = smooth(0.10, 0.02, a) * smooth(0.215, 0.18, x) * smooth(0.03, 0.05, x);
+        let belly = 0.8 * bump(x - 0.60, 0.10) * smooth(0.24, 0.02, a);
+        let pale = smooth(0.42, 0.62, lip.max(belly) * (1.0 + 0.9 * blot));
+        c = c.lerp(vec3(0.52, 0.51, 0.49), 0.85 * pale);
+        // Where a squid held on.
+        for (k, wide) in [(0.0f32, 0.021f32), (1.0, 0.013)] {
+            let cell = ((q + 0.37 * k) / wide).floor();
+            let luck = |s: f32| noise(cell * 2.71 + s + 11.0 * k);
+            let front = smooth(0.30, 0.12, x) + 0.10;
+            if luck(4.0) + 0.5 > 0.62 * front {
+                continue;
+            }
+            let mid = (cell + 0.5 + 0.35 * vec2(luck(1.0), luck(7.0))) * wide - 0.37 * k;
+            let far = (q - mid).length() * (1.0 + 0.06 * noise(q * 900.0));
+            let r = wide * (0.13 + 0.10 * luck(2.0).abs());
+            let ring = bump(far - r, 0.00034) * (0.75 + 0.5 * noise(q * 700.0));
+            c = c.lerp(vec3(0.23, 0.225, 0.215), 0.62 * ring.clamp(0.0, 1.0));
+            lift -= 0.00010 * ring;
+        }
+        // Long rakes over the nose.
+        let rake = q + 0.02 * vec2(noise(q * 6.0), noise(q * 6.0 + 9.0));
+        let line = noise(vec2(
+            rake.x * 5.0 + rake.y * 9.0,
+            rake.y * 210.0 - rake.x * 90.0,
+        ));
+        let on = smooth(0.62, 0.70, line) * smooth(0.36, 0.20, x);
+        c = c.lerp(vec3(0.17, 0.165, 0.16), 0.40 * on);
+        (c, lift)
+    }
+
+    /// The lower jaw of a sperm whale and its hide: `u` from tip to root and
+    /// `v` round it from the top, `gape` how far it hangs open.
+    #[must_use]
+    pub fn jaw(u: f32, v: f32, gape: f32) -> (Vec3, Vec3) {
+        let x = 0.052 + 0.200 * u;
+        let (s, c) = (v * TAU).sin_cos();
+        let tip = (1.0 - (1.0 - (u / 0.05).min(1.0)).powi(2)).sqrt();
+        let half = (0.0072 + 0.0040 * smooth(0.0, 0.55, u) + 0.036 * smooth(0.55, 1.0, u)) * tip;
+        let tall = (0.0060 + 0.0036 * smooth(0.1, 0.7, u) + 0.0110 * smooth(0.60, 1.0, u)) * tip;
+        // Flat on top between the rows of teeth.
+        let up = if c > 0.0 {
+            c.powf(0.55) * 0.75
+        } else {
+            -(-c).powf(0.85)
+        };
+        let mid = along(SPERM_BELLY, x.min(0.20)) - 0.0085 - 0.0035 * smooth(0.5, 1.0, u);
+        let hinge = vec2(0.236, -0.070);
+        let p = vec2(x, mid + tall * up) - hinge;
+        let (sg, cg) = gape.sin_cos();
+        let y = hinge.y + p.y * cg + p.x * sg;
+        let q = vec2(x * 1.0, 0.06 * v);
+        let fine = noise(q * 420.0) + 0.6 * noise(q * 900.0);
+        let blot = noise(q * vec2(60.0, 90.0)) + 0.6 * noise(q * vec2(170.0, 240.0));
+        let dark = vec3(0.066, 0.063, 0.061) * (1.0 + 0.12 * fine);
+        let gum = vec3(0.60, 0.56, 0.535) * (1.0 + 0.04 * fine);
+        // White within and on the lips, speckled; grey below.
+        let white = smooth(-0.55, -0.15, c + 0.35 * blot) * smooth(1.0, 0.72, u);
+        let spots = smooth(0.42, 0.56, noise(q * vec2(150.0, 210.0) + 5.0)) * smooth(0.65, 0.1, c);
+        let colour = dark.lerp(gum, white * (1.0 - 0.85 * spots));
+        (
+            vec3(
+                hinge.x + p.x * cg - p.y * sg,
+                y,
+                half * s.signum() * s.abs().powf(0.8),
+            ),
+            colour,
+        )
+    }
+
+    /// A tooth of that jaw, root and tip and how thick it is.
+    #[must_use]
+    pub fn peg(i: usize, side: f32, gape: f32) -> (Vec3, Vec3, f32) {
+        let t = (i as f32 + 0.5) / PEGS as f32;
+        let u = 0.035 + 0.80 * t;
+        let at = Self::jaw(u, 0.155, gape).0;
+        let size = 0.0080 * (0.62 + 0.45 * (t * PI).sin()) * (1.0 + 0.10 * (i as f32 * 2.4).sin());
+        let lean = vec3(0.16 + 0.06 * (i as f32 * 1.7).sin(), 1.0, 0.22).normalize();
+        let at = vec3(at.x, at.y - 0.0016, at.z * 0.80);
+        let tip = at + lean * size;
+        let s = vec3(1.0, 1.0, side);
+        (at * s, tip * s, size * 0.24)
+    }
+
     /// How white an orca is there.
     fn white(&self, x: f32, y: f32, a: f32, cloud: f32) -> f32 {
-        let wave = 0.004 * noise(vec2(x * 34.0, a * 9.0)) + 0.0010 * cloud;
-        // Chin, throat, a narrow band between the flippers, and the belly.
-        let up = along(
+        let wave = 0.0030 * noise(vec2(x * 34.0, a * 9.0)) + 0.0008 * cloud;
+        let soft = |d: f32, wide: f32| smooth(wide, -wide, d);
+        // Chin and throat, up to the lips and back to the flippers.
+        let throat = {
+            let edge = along(
+                &[
+                    [0.118, -0.0338],
+                    [0.128, -0.0330],
+                    [0.145, -0.0335],
+                    [0.165, -0.0375],
+                    [0.190, -0.0475],
+                    [0.215, -0.0600],
+                    [0.232, -0.0690],
+                    [0.240, -0.0770],
+                    [0.243, -0.0900],
+                    [0.245, -0.1200],
+                ],
+                x,
+            );
+            let lip = along(self.lips, x.min(0.118)) - 0.0010;
+            // Under the eye a black hook reaches down into it.
+            let hook = 0.0062 * bump(x - 0.1235, 0.0048) + 0.0030 * bump(x - 0.131, 0.004);
+            let edge = if x < 0.118 { lip } else { edge } - hook;
+            // The tip of the nose is black all round.
+            let nose = 0.0085 + 0.0010 * noise(vec2(y * 300.0, 3.0));
+            soft(y - edge - 1.2 * wave * smooth(0.11, 0.14, x), 0.0008) * soft(nose - x, 0.0010)
+        };
+        // A narrow band between the flippers, wider over the belly, that
+        // ends in a point under the tail.
+        let half = along(
             &[
-                [0.0, 0.50],
-                [0.115, 0.44],
-                [0.150, 0.33],
-                [0.190, 0.20],
-                [0.235, 0.115],
-                [0.330, 0.095],
-                [0.450, 0.110],
-                [0.540, 0.175],
-                [0.620, 0.170],
-                [0.720, 0.120],
-                [0.800, 0.080],
-                [0.860, 0.0],
-                [1.0, -0.1],
+                [0.225, 0.160],
+                [0.250, 0.108],
+                [0.290, 0.085],
+                [0.360, 0.088],
+                [0.450, 0.112],
+                [0.530, 0.165],
+                [0.590, 0.180],
+                [0.640, 0.140],
+                [0.700, 0.085],
+                [0.760, 0.030],
+                [0.775, -0.030],
+                [1.0, -0.100],
             ],
             x,
         );
-        let edge = 0.006;
-        let mut white = smooth(up + edge, up - edge, a + 2.0 * wave);
-        if x < 0.125 {
-            // It stops at the lips.
-            let lip = along(self.lips, x.min(0.110)) - 0.0012;
-            white *= smooth(lip + 0.0007, lip - 0.0007, y);
-        }
-        let egg = |at: Vec2, half: Vec2, turn: f32| {
-            let d = vec2(x, a * 0.30) - at;
-            let (s, c) = turn.sin_cos();
-            let e = vec2(d.x * c + d.y * s, d.y * c - d.x * s) / half;
-            // Blunter in front than behind.
-            let e = vec2(e.x, e.y * (1.0 + 0.22 * e.x));
-            (e.length() - 1.0) * half.y + 0.6 * wave
+        let band = if x < 0.225 {
+            0.0
+        } else {
+            soft(a - half - 2.0 * wave, 0.006)
         };
-        // Over the eye, and the lobe that runs up the flank.
-        let eye = egg(vec2(0.1530, 0.1770), vec2(0.0400, 0.0150), 0.10);
-        let lobe = egg(vec2(0.645, 0.075), vec2(0.112, 0.030), 0.32);
-        white = white
-            .max(smooth(0.0008, -0.0008, eye))
-            .max(smooth(0.0010, -0.0010, lobe));
-        // The saddle behind the fin is grey, with a hook that runs forward.
-        let back = (x - 0.480 - 0.55 * (0.90 - a).max(0.0)) / 0.018;
-        let end = (0.645 - x + 0.35 * (a - 0.90)) / 0.050;
-        let low = (a - 0.800 - 0.22 * (x - 0.53).max(0.0)) / 0.022;
-        let saddle = smooth(0.0, 1.0, back) * smooth(0.0, 1.0, end) * smooth(0.0, 1.0, low);
-        let streak = 0.75 + 0.35 * noise(vec2(x * 60.0, a * 130.0));
-        white.max(0.30 * saddle * streak)
+        // From it a broad lobe swings up either flank.
+        let up = along(
+            &[
+                [0.500, -0.050],
+                [0.530, 0.120],
+                [0.565, 0.225],
+                [0.600, 0.330],
+                [0.640, 0.425],
+                [0.680, 0.485],
+                [0.720, 0.510],
+                [0.752, 0.495],
+                [0.775, 0.445],
+                [0.788, 0.380],
+                [0.794, 0.300],
+                [0.796, 0.100],
+            ],
+            x,
+        );
+        let low = along(
+            &[
+                [0.500, -0.100],
+                [0.620, -0.050],
+                [0.650, 0.060],
+                [0.690, 0.150],
+                [0.730, 0.215],
+                [0.765, 0.270],
+                [0.788, 0.320],
+                [0.800, 0.360],
+            ],
+            x,
+        );
+        let edge = 0.007;
+        let lobe = smooth(up + edge, up - edge, a + 2.5 * wave)
+            * smooth(low - edge, low + edge, a + 2.5 * wave);
+        // Over the eye a leaf, blunt in front and drawn out behind.
+        let patch = {
+            let d = vec2(x, y) - vec2(0.1760, 0.0060);
+            let (s, c) = 0.075f32.sin_cos();
+            let e = vec2(d.x * c - d.y * s, d.y * c + d.x * s) / vec2(0.0550, 0.0172);
+            let e = vec2(
+                e.x,
+                e.y * (1.0 + 0.26 * e.x)
+                    + 0.08 * (1.0 - e.x * e.x)
+                    + 0.42 * (-e.x).max(0.0).powi(2),
+            );
+            let far = (e.x.abs().powf(if e.x < 0.0 { 2.0 } else { 1.5 }) + e.y.abs().powf(1.75))
+                .powf(0.5);
+            soft((far - 1.0) * 0.0180 + 0.35 * wave, 0.0007)
+        };
+        // White under the flukes runs a little way up the stock.
+        let stock = smooth(0.905, 0.955, x + 0.10 * wave) * soft(a - 0.24 - 2.0 * wave, 0.03);
+        // The saddle: pale behind the fin, brushed out along the back, with
+        // a hook that reaches down and forward.
+        let low = along(
+            &[
+                [0.440, 1.500],
+                [0.466, 1.080],
+                [0.478, 0.870],
+                [0.488, 0.735],
+                [0.500, 0.655],
+                [0.514, 0.622],
+                [0.528, 0.628],
+                [0.545, 0.668],
+                [0.570, 0.715],
+                [0.620, 0.765],
+                [0.700, 0.860],
+                [0.760, 1.000],
+            ],
+            x,
+        );
+        let brushed = 0.012 + 0.16 * smooth(0.53, 0.70, x);
+        let comb = 0.05 * smooth(0.53, 0.62, x) * noise(vec2(x * 16.0 + a * 5.0, a * 95.0));
+        let saddle = smooth(-0.35 * brushed, brushed, a - low + 2.0 * wave + comb);
+        let streak = 0.82 + 0.30 * noise(vec2(x * 40.0 + a * 9.0, a * 160.0)) + 0.08 * cloud;
+        throat
+            .max(band)
+            .max(lobe)
+            .max(patch)
+            .max(stock)
+            .max(0.40 * saddle * streak.clamp(0.0, 1.2))
     }
 
     /// The hide with all that is cut into it, `a` from the belly 0 to the
@@ -549,7 +920,32 @@ impl Plan {
 
         // The mouth.
         let corner = self.lips[self.lips.len() - 1][0];
-        if x < corner + 0.01 {
+        let sperm = self.coat == Coat::Sperm;
+        if sperm {
+            // A fold runs back from the corner of the mouth, under the eye.
+            let d = y + 0.0700 - 0.30 * (x - 0.200);
+            let on = smooth(0.190, 0.202, x) * smooth(0.262, 0.225, x);
+            lift -= on * 0.0024 * bump(d, 0.0011);
+            lift += on * 0.0016 * bump(d - 0.0040, 0.0030);
+            colour *= 1.0 - 0.45 * on * bump(d, 0.0010);
+            // Pits for the teeth, along the roof of the mouth.
+            let step = 0.200 * 0.80 / PEGS as f32;
+            let k = ((x - 0.059) / step - 0.5)
+                .round()
+                .clamp(0.0, PEGS as f32 - 2.0);
+            let pit = vec2(x - 0.059 - (k + 0.5) * step, z - 0.0105).length();
+            if s < -0.5 {
+                lift -= 0.0022 * smooth(0.0024, 0.0012, pit);
+                colour = colour.lerp(vec3(0.40, 0.33, 0.31), 0.7 * bump(pit - 0.0026, 0.0009));
+            }
+            // Furrows in the throat.
+            let furrow = noise(vec2(
+                x * 11.0,
+                z * 165.0 + 0.8 * noise(vec2(x * 60.0, z * 90.0)),
+            ));
+            let on = smooth(0.235, 0.255, x) * smooth(0.325, 0.29, x) * smooth(-0.55, -0.8, s);
+            lift -= on * 0.0018 * (1.0 - (3.0 * furrow).abs()).max(0.0).powi(2);
+        } else if x < corner + 0.01 {
             let d = y - along(self.lips, x.min(corner));
             let there = smooth(corner + 0.003, corner - 0.004, x);
             lift -= there * 0.0034 * bump(d, 0.00042);
@@ -569,6 +965,25 @@ impl Plan {
             colour *= 1.0 - 0.45 * on * bump(x - at, 0.0013);
         }
 
+        if self.coat == Coat::Orca && x < 0.28 && s < 0.1 {
+            // Creases where the throat folds when it swallows.
+            for (from, to, down, bow) in [
+                (0.150f32, 0.232f32, 0.0125f32, 0.0055f32),
+                (0.095, 0.165, 0.0230, 0.0040),
+            ] {
+                let t = (x - from) / (to - from);
+                if !(0.0..=1.0).contains(&t) {
+                    continue;
+                }
+                let line = -0.0350 - down - 0.0280 * t * t + bow * (t * PI).sin();
+                let line = line + 0.0008 * noise(vec2(x * 90.0, 7.0 + down));
+                let ends = (t * PI).sin().max(0.0).sqrt();
+                lift -= 0.0011 * ends * bump(y - line, 0.00055);
+                lift += 0.0006 * ends * bump(y - line - 0.0022, 0.0018);
+                colour *= 1.0 - 0.50 * ends * bump(y - line, 0.00042);
+            }
+        }
+
         // The eye between its lids.
         let k = self.ball / 0.0031;
         let e = (vec2(x, y) - self.look) / vec2(1.0, 0.60) / k;
@@ -583,12 +998,30 @@ impl Plan {
         let ear = vec2(x - self.look.x - 0.030, y - self.look.y + 0.004).length();
         colour *= 1.0 - 0.5 * smooth(0.0007, 0.0003, ear);
 
-        if s > 0.0 {
+        if s > 0.0 && sperm {
+            // The blowhole is a curved slit, far in front and to the left.
+            let to = z * side - 0.019 - 0.0040 * ((x - self.blow) * 260.0).sin();
+            let on = smooth(0.0150, 0.0120, (x - self.blow).abs());
+            lift += 0.0042 * bump(x - self.blow, 0.020) * bump(z * side - 0.017, 0.017);
+            lift -= on * 0.0036 * bump(to, 0.0011);
+            lift += on * 0.0012 * bump(to.abs() - 0.0036, 0.0020);
+            colour = colour.lerp(dark * 0.6, 0.92 * on * bump(to, 0.0013));
+            // Knuckles down the back of the tail.
+            let k = ((x - 0.715) / 0.034).clamp(0.0, 6.0);
+            let knob = bump(k - k.round(), 0.30) * (1.0 - 0.10 * k);
+            let there = smooth(0.700, 0.715, x) * smooth(0.945, 0.92, x);
+            lift += there * (0.0030 + 0.0062 * knob) * bump(f - 0.5 * PI, 0.17);
+        } else if s > 0.0 {
             // One blowhole, a crescent that opens forward, shut by its plug.
             let at = self.blow - 34.0 * z * z;
             let on = smooth(0.0105, 0.0085, z);
             lift -= on * 0.0030 * bump(x - at, 0.0007);
             lift += on * 0.0011 * bump(x - at + 0.0036, 0.0028);
+            if self.coat == Coat::Orca {
+                // Its lips stand up round it, with a dip behind.
+                lift += 0.0024 * bump(x - at + 0.0030, 0.0060) * smooth(0.024, 0.006, z);
+                lift -= 0.0020 * bump(x - at - 0.0100, 0.0070) * smooth(0.020, 0.004, z);
+            }
             colour = colour.lerp(dark * 0.6, 0.92 * on * bump(x - at, 0.0009));
             lift += 0.0030 * smooth(0.68, 0.86, x) * bump(f - 0.5 * PI, 0.24);
         } else {
@@ -677,7 +1110,13 @@ impl Plan {
             Fin::Fluke(side) => {
                 let o = q.y;
                 thick += 0.0042 * smooth(0.030, 0.0, o) * shape;
-                vec3(q.x, 0.0004 - 0.10 * o * o, side * o)
+                // The tips of a grown bull curl down.
+                let curl = if self.coat == Coat::Orca {
+                    32.0 * o.powi(4)
+                } else {
+                    0.0
+                };
+                vec3(q.x, 0.0004 - 0.10 * o * o - curl, side * o)
             }
         };
         let p = put + Self::out(fin) * face * thick;
@@ -704,13 +1143,19 @@ impl Plan {
         let under = face < 0.0;
         match self.coat {
             Coat::Orca => {
-                let black = vec3(0.0105, 0.0112, 0.0135) * (1.0 + 0.30 * grain);
+                let black = vec3(0.0060, 0.0062, 0.0070) * (1.0 + 0.30 * grain);
                 if matches!(fin, Fin::Fluke(_)) && under {
                     // White beneath, with a dark rim.
-                    let rim = smooth(0.10, 0.18, u) * smooth(0.90, 0.80, u) * smooth(0.93, 0.80, v);
-                    return black.lerp(vec3(0.62, 0.63, 0.60), rim * smooth(0.02, 0.10, v));
+                    let u = u + 0.012 * grain;
+                    let rim = smooth(0.06, 0.09, u) * smooth(0.93, 0.89, u) * smooth(0.95, 0.90, v);
+                    return black.lerp(vec3(0.78, 0.755, 0.68), rim * smooth(0.02, 0.10, v));
                 }
                 black
+            }
+            Coat::Sperm => {
+                let scar = smooth(0.30, 0.45, noise(q * vec2(34.0, 110.0)) + 0.3 * grain);
+                let c = vec3(0.072, 0.068, 0.065) * (1.0 + 0.25 * grain);
+                c.lerp(vec3(0.14, 0.137, 0.13), 0.30 * scar)
             }
             Coat::Dolphin => {
                 let c = vec3(0.078, 0.090, 0.102) * (1.0 + 0.22 * grain);
@@ -734,6 +1179,12 @@ impl Plan {
             along(self.belly, self.look.x),
         );
         let s = (self.look.y - 0.5 * (top + low)) / (0.5 * (top - low));
+        let s = if self.coat == Coat::Sperm {
+            let nose = smooth(0.30, 0.16, self.look.x);
+            s.signum() * s.abs().powf(1.0 / (1.0 - 0.24 * nose))
+        } else {
+            s
+        };
         let z = self
             .hull(self.look.x, s.clamp(-1.0, 1.0).asin() / PI + 0.5)
             .z;
@@ -809,6 +1260,40 @@ impl Plan {
                 });
             }
         }
+        if self.coat == Coat::Sperm {
+            let gape = 0.05;
+            let spot = |k: usize| ((k / 41) as f32 / 90.0, (k % 41) as f32 / 40.0);
+            let grid: Vec<(Vec3, Vec3)> = (0..41 * 91)
+                .map(|k| {
+                    let (u, v) = spot(k);
+                    let (p, colour) = Self::jaw(u, v, gape);
+                    (self.set(p), colour)
+                })
+                .collect();
+            let out = |k: usize| {
+                let (s, c) = (spot(k).1 * TAU).sin_cos();
+                vec3(s, c, smooth(0.03, 0.0, spot(k).0))
+            };
+            c.sheet(40, 90, &grid, out, [0.30, 0.0], |_| lone(0));
+            for i in 0..2 * PEGS {
+                let side = if i < PEGS { 1.0 } else { -1.0 };
+                let (at, tip, thick) = Self::peg(i % PEGS, side, gape);
+                let grid: Vec<(Vec3, Vec3)> = (0..9 * 6)
+                    .map(|k| {
+                        let (s, c) = ((k % 9) as f32 / 8.0 * TAU).sin_cos();
+                        let t = (k / 9) as f32 / 5.0;
+                        let r = thick * (1.0 - t.powf(2.4)).max(0.0).sqrt();
+                        let p = at.lerp(tip, t) + vec3(c * r, 0.0, s * r);
+                        (self.set(p), vec3(0.66, 0.58, 0.42))
+                    })
+                    .collect();
+                let out = |k: usize| {
+                    let (s, c) = ((k % 9) as f32 / 8.0 * TAU).sin_cos();
+                    vec3(s, 0.2, -c)
+                };
+                c.sheet(8, 5, &grid, out, [0.22, 0.0], |_| lone(0));
+            }
+        }
         for (at, side) in self.eyes().into_iter().zip([1.0f32, -1.0]) {
             let ball = |k: usize| {
                 let turn = (k % 21) as f32 / 20.0 * TAU * side;
@@ -834,6 +1319,16 @@ impl Plan {
                 lag: 0.60,
                 row: 0.18,
                 turn: 0.55,
+                rises: true,
+            },
+            Coat::Sperm => Stroke {
+                fast: 8.5,
+                slow: 1.4,
+                rate: 0.42,
+                sweep: 0.80,
+                lag: 0.62,
+                row: 0.14,
+                turn: 0.32,
                 rises: true,
             },
             Coat::Dolphin => Stroke {
@@ -862,7 +1357,7 @@ mod tests {
 
     #[test]
     fn they_are_whole() {
-        for plan in [&ORCA_BULL, &ORCA_COW, &BOTTLENOSE] {
+        for plan in [&ORCA_BULL, &ORCA_COW, &BOTTLENOSE, &SPERM_BULL] {
             let pose = plan.swimmer(Vec3::ZERO, 0.0, 0.0).pose();
             crate::swim::look_over(&plan.grow(), &pose, plan.long * 0.001 * 1.04);
         }
@@ -871,6 +1366,7 @@ mod tests {
     #[test]
     fn they_swim_to_their_places() {
         crate::swim::try_out(ORCA_BULL.swimmer(vec3(5.0, 0.0, 5.0), 2.0, 0.3), 40.0);
+        crate::swim::try_out(SPERM_BULL.swimmer(vec3(5.0, 0.0, 5.0), 2.0, 0.3), 48.0);
         crate::swim::try_out(BOTTLENOSE.swimmer(vec3(2.0, 0.0, 1.0), 2.0, 0.3), 24.0);
     }
 
@@ -879,9 +1375,9 @@ mod tests {
         let colour =
             |x: f32, a: f32| ORCA_BULL.flank(x, a, 1.0).0.x + ORCA_BULL.flank(x, a, 1.0).1.x;
         let bright = |x: f32, a: f32| colour(x, a) - x > 0.4;
-        assert!(bright(0.153, 0.59), "the patch over its eye");
+        assert!(bright(0.176, 0.52), "the patch over its eye");
         assert!(bright(0.40, 0.03), "its belly");
-        assert!(bright(0.645, 0.25), "the lobe on its flank");
+        assert!(bright(0.70, 0.35), "the lobe on its flank");
         assert!(
             !bright(0.30, 0.6) && !bright(0.55, 0.6),
             "its flank is black"

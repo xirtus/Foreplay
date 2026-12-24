@@ -4,16 +4,19 @@
 
 use crate::garibaldi::noise;
 use crate::trace::{Corner, Matter, Rng, Tri};
-use crate::whale::{Swim, motes};
-use crate::{corner, sheet, smooth};
+use crate::whale::{Swim, motes_beyond};
+use crate::{bent, corner, sheet, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
-use foreplay_fauna::dolphin::{BOTTLENOSE, Coat, FINS, Fin, ORCA_BULL, ORCA_COW, Plan};
+use foreplay_fauna::dolphin::{
+    BOTTLENOSE, Coat, FINS, Fin, ORCA_BULL, ORCA_COW, PEGS, Plan, SPERM_BULL,
+};
 use foreplay_fauna::whale::iris;
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
 const FIN: u16 = 2;
 const EYE: u16 = 6;
+const TOOTH: u16 = 43;
 
 /// Light drawn together by the waves close above: a net of bright threads
 /// round darker cells.
@@ -78,6 +81,34 @@ fn one(tris: &mut Vec<Tri>, plan: &Plan, swim: Swim, fine: usize) {
             });
         }
     }
+    if plan.coat == Coat::Sperm {
+        let gape = 0.07;
+        let at = |u: f32, v: f32| swim.at(Plan::jaw(u, v, gape).0);
+        sheet(tris, SKIN, fine, 160, |u, v| {
+            let u = u * u * (1.5 - 0.5 * u);
+            let (s, c) = (v * TAU).sin_cos();
+            let out = swim.way(vec3(-smooth(0.05, 0.0, u), c, s));
+            let n = bent(at, u.clamp(0.002, 0.998), v);
+            let n = if n.dot(out) < 0.0 { -n } else { n };
+            let mut c = corner(at(u, v), n, Plan::jaw(u, v, gape).1);
+            c.uv = vec2(u * 0.2, v * 0.25);
+            c
+        });
+        for side in [1.0f32, -1.0] {
+            for i in 0..PEGS {
+                let (a, b, thick) = Plan::peg(i, side, gape);
+                sheet(tris, TOOTH, 24, 24, |u, v| {
+                    let (s, c) = (u * TAU).sin_cos();
+                    let r = thick * (1.0 - v.powf(2.4)).max(0.0).sqrt();
+                    let p = a.lerp(b, v) + vec3(c * r, 0.0, s * r);
+                    let n = vec3(c, 0.1 + v.powi(5) * 2.0, s).normalize();
+                    let worn = noise(vec2(v * 9.0 + i as f32, u * 3.0));
+                    let colour = vec3(0.70, 0.62, 0.45) * (1.0 + 0.12 * worn);
+                    corner(swim.at(p), swim.way(n), colour)
+                });
+            }
+        }
+    }
     for at in plan.eyes() {
         sheet(tris, EYE, 60, 40, |u, v| {
             let (s, c) = (v * PI).sin_cos();
@@ -91,7 +122,7 @@ fn one(tris: &mut Vec<Tri>, plan: &Plan, swim: Swim, fine: usize) {
 pub fn first(coat: Coat) -> Swim {
     Swim {
         beat: 0.50,
-        phase: if coat == Coat::Orca { 2.45 } else { 2.2 },
+        phase: if coat == Coat::Dolphin { 2.2 } else { 2.45 },
         aside: 0.10,
         size: 1.0,
         turn: Quat::from_rotation_z(0.03) * Quat::from_rotation_x(0.12),
@@ -125,6 +156,19 @@ pub fn pod(coat: Coat, alone: bool, open: u8, fine: usize, rng: &mut Rng) -> Vec
                 ),
             ],
         ),
+        Coat::Sperm => (
+            &SPERM_BULL,
+            vec![
+                (
+                    &SPERM_BULL,
+                    swim(0.6, 0.12, -0.10, -0.10, 0.70, vec3(0.70, -0.24, -0.95)),
+                ),
+                (
+                    &SPERM_BULL,
+                    swim(4.0, -0.15, 0.12, 0.15, 0.68, vec3(0.45, 0.16, -1.9)),
+                ),
+            ],
+        ),
         Coat::Dolphin => (
             &BOTTLENOSE,
             vec![
@@ -149,7 +193,7 @@ pub fn pod(coat: Coat, alone: bool, open: u8, fine: usize, rng: &mut Rng) -> Vec
             one(&mut tris, plan, swim, fine / 2);
         }
     }
-    motes(&mut tris, rng);
+    motes_beyond(&mut tris, if coat == Coat::Orca { 0.45 } else { 9.0 }, rng);
     tris
 }
 
@@ -166,14 +210,15 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
     };
     let lit = 0.55 + 1.9 * web(c.p) * smooth(0.0, 0.9, c.n.y);
     match kind {
-        EYE => make(iris(c.colour), 0.05, 0.030, c.n),
+        EYE => make(iris(c.colour) * 0.13, 0.05, 0.030, c.n),
+        TOOTH => make(c.colour * (0.7 + 0.5 * lit), 0.25, 0.045, c.n),
         SKIN | FIN => {
             // Smooth as rubber, with the finest scratches.
             let q = vec2(c.uv.x, c.uv.y * 0.25);
             let near = smooth(0.0011, 0.0002, fine);
             let bumps = |f: f32| vec3(noise(q * f), noise(q * f + 9.0), noise(q * f + 23.0));
             let g = bumps(260.0) * 0.012 + bumps(2100.0) * 0.022 * near;
-            make(c.colour * lit, 0.27, 0.032, (c.n + g).normalize())
+            make(c.colour * lit, 0.30, 0.016, (c.n + g).normalize())
         }
         _ => None,
     }
