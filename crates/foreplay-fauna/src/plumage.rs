@@ -36,6 +36,8 @@ pub struct Loft {
     back: Vec<Vec3>,
     /// How square a slice is: 1 is an ellipse.
     pub square: f32,
+    /// Bulges and hollows: where, which way and how far, and how wide.
+    pub swell: Vec<(Vec3, Vec3, f32)>,
 }
 
 impl Loft {
@@ -90,6 +92,7 @@ impl Loft {
             along,
             back,
             square: 1.0,
+            swell: Vec::new(),
         }
     }
 
@@ -112,7 +115,15 @@ impl Loft {
         };
         let p = one(i).lerp(one(i + 1), f);
         // Past either end it goes straight on.
-        p + self.along[i] * (a - q)
+        let p = p + self.along[i] * (a - q);
+        let mut push = Vec3::ZERO;
+        for (at, far, wide) in &self.swell {
+            let d = p.distance_squared(*at) / (wide * wide);
+            if d < 7.0 {
+                push += *far * (-d).exp();
+            }
+        }
+        p + push
     }
 
     /// Straight out of the skin.
@@ -315,7 +326,19 @@ impl Feather3 {
 pub fn coat(
     body: &Loft,
     seed: u64,
+    range: [f32; 2],
+    make: impl FnMut(f32, f32, u64) -> Option<Feather3>,
+) -> Vec<Feather3> {
+    coat_by(body, seed, range, 0.8, make)
+}
+
+/// The same with rows that may lie as close as `least` along the spine, for a
+/// body that is blunt in front.
+pub fn coat_by(
+    body: &Loft,
+    seed: u64,
     [from, to]: [f32; 2],
+    least: f32,
     mut make: impl FnMut(f32, f32, u64) -> Option<Feather3>,
 ) -> Vec<Feather3> {
     let mut all: Vec<Feather3> = Vec::new();
@@ -354,7 +377,11 @@ pub fn coat(
             r += gap;
             k += 1;
         }
-        a += if step == f32::MAX { 1.0 } else { step.max(0.8) };
+        a += if step == f32::MAX {
+            1.0
+        } else {
+            step.max(least)
+        };
         row += 1;
     }
     all

@@ -186,6 +186,7 @@ pub fn build(tris: &mut Vec<Tri>, body: &Loft, q: impl Fn(Vec3) -> Vec3, deep: b
         k: 2.15,
         front: 0.86,
         wings: Some(wings),
+        neck: 12,
     };
     let legs =
         [1.0f32, -1.0].map(|s| [vec3(46.0 * s, -84.0, -410.0), vec3(35.0 * s, -66.0, -520.0)]);

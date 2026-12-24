@@ -1,6 +1,6 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-near|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-near|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod batray;
 mod batray_inside;
@@ -25,6 +25,8 @@ mod macaw;
 mod macaw_inside;
 mod otter;
 mod otter_inside;
+mod owl;
+mod owl_inside;
 mod sealion;
 mod sealion_inside;
 mod toucan;
@@ -393,6 +395,9 @@ fn main() {
     {
         return shoal(&out, &what, (w, h), rays);
     }
+    if what == "game-owl-sit" {
+        return roost(&out, (w, h), rays);
+    }
     if what.starts_with("game-") {
         return aloft(&out, &what, (w, h), rays);
     }
@@ -401,6 +406,9 @@ fn main() {
     }
     if what.starts_with("condor") {
         return soar(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("owl") {
+        return watching(&out, &what, (w, h), rays);
     }
     if what.starts_with("toucan") {
         return perched(&out, &what, (w, h), rays);
@@ -1250,9 +1258,10 @@ type Fly = fn(Vec3, f32, f32) -> foreplay_fauna::wing::Flight;
 /// The body of a bird that flies in a game, its flight, and how large it is
 /// against a condor.
 fn flyer(who: &str) -> (foreplay_fauna::Body, Fly, f32) {
-    use foreplay_fauna::{condor, flamingo, macaw, toucan};
+    use foreplay_fauna::{condor, flamingo, macaw, owl, toucan};
     match who {
         "macaw" => (macaw::grow(), macaw::flight, 0.40),
+        "owl" => (owl::grow(), owl::flight, 0.50),
         "toucan" => (toucan::grow(), toucan::flight, 0.27),
         "flamingo" => (flamingo::grow(), flamingo::flight, 0.62),
         _ => (condor::grow(), condor::flight, 1.0),
@@ -1482,6 +1491,187 @@ fn perched(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.62);
+}
+
+/// A great horned owl in a northern forest at the end of the day.
+fn watching(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let turn = match what {
+        "owl" | "owl-head" => 0.55,
+        "owl-back" => 2.5,
+        _ => 0.0,
+    };
+    let mut bird = owl::Owl::new(
+        turn,
+        match what {
+            "owl-inside" => 0,
+            "owl-muscles" => 1,
+            _ => 2,
+        },
+        &mut Rng(3),
+    );
+    println!("{} triangles", bird.tris.len());
+    let (eye, to, view, open) = match what {
+        "owl" => (
+            vec3(1900.0, 60.0, 1500.0),
+            vec3(0.0, -205.0, -100.0),
+            0.255,
+            9.0,
+        ),
+        "owl-head" => (
+            vec3(1000.0, 40.0, 1300.0),
+            vec3(6.0, -10.0, -50.0),
+            0.145,
+            4.0,
+        ),
+        "owl-face" => (vec3(0.0, 0.0, 1500.0), vec3(0.0, 5.0, 0.0), 0.12, 3.0),
+        "owl-side" => (vec3(2300.0, 0.0, 0.0), vec3(0.0, -230.0, -110.0), 0.32, 9.0),
+        "owl-inside" | "owl-muscles" => (
+            vec3(2300.0, 60.0, 500.0),
+            vec3(0.0, -200.0, -100.0),
+            0.225,
+            4.0,
+        ),
+        "owl-back" => (
+            vec3(900.0, 100.0, -2100.0),
+            vec3(0.0, -230.0, -120.0),
+            0.32,
+            9.0,
+        ),
+        _ => (
+            vec3(350.0, -300.0, 900.0),
+            vec3(0.0, -350.0, -100.0),
+            0.20,
+            4.0,
+        ),
+    };
+    let ahead = (to - eye).normalize();
+    let backdrop = conifers(ahead);
+    let sky = |d: Vec3| {
+        vec3(0.05, 0.06, 0.035).lerp(vec3(0.66, 0.78, 0.95), smooth(-0.15, 0.75, d.y)) * 0.85
+    };
+    let tris = std::mem::take(&mut bird.tris);
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| bird.matter(k, c, fine);
+    let sun = (
+        vec3(0.95, 0.62, 0.50),
+        vec3(3.6, 2.9, 2.0) * PI * 0.72,
+        0.07,
+    );
+    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open,
+        focus: (to - eye).length() - 40.0,
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.62);
+}
+
+/// The owl as a game has it, four times: it sits, looks round, and dozes.
+fn roost(out: &str, (w, h): (usize, usize), rays: usize) {
+    use foreplay_fauna::owl::{Watch, sit};
+    let body = sit();
+    println!(
+        "{} vertices, {} triangles",
+        body.vertices.len(),
+        body.indices.len() / 3
+    );
+    let mut tris = Vec::new();
+    for (i, look) in [0.0, 1.2, 2.9, -0.5].into_iter().enumerate() {
+        let k = i as f32;
+        let mut bird = Watch::new(vec3(k * 0.42, 0.0, 0.0), if i == 2 { PI } else { 0.0 }, 0.0);
+        bird.drowsy = if i == 3 { 1.0 } else { 0.0 };
+        bird.step(3.0);
+        bird.look = vec3(look, 0.0, if i == 1 { 0.3 } else { 0.0 });
+        let posed = body.posed(&bird.pose());
+        for t in body.indices.chunks_exact(3) {
+            let c = [t[0], t[1], t[2]].map(|k| Corner {
+                p: posed[k as usize].0,
+                n: posed[k as usize].1,
+                colour: body.vertices[k as usize].colour,
+                uv: vec2(body.vertices[k as usize].rough, 0.0),
+            });
+            tris.push(Tri { c, kind: 1 });
+        }
+    }
+    let to = vec3(0.63, 0.17, 0.0);
+    let eye = to + vec3(0.6, 0.5, 5.0);
+    let sky = |d: Vec3| vec3(0.42, 0.55, 0.78) * (0.7 + 0.3 * d.y) * 0.9;
+    let sun = (vec3(0.5, 0.75, 0.75), vec3(3.5, 3.1, 2.6) * PI * 0.6, 0.03);
+    let matter = |_: u16, c: &Corner, _: bool, _: f32| {
+        Some(trace::Matter {
+            colour: c.colour,
+            through: Vec3::ZERO,
+            rough: c.uv.x,
+            gloss: 0.03,
+            n: c.n,
+            film: Vec2::ZERO,
+        })
+    };
+    let scene = Scene::new(tris, &matter, &sky, &sky, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view: 0.27,
+        open: 0.0,
+        focus: 5.0,
+    };
+    save(out, &scene.picture(&lens, (w, h), rays), w, 0.62);
+}
+
+/// Trunks and boughs of a conifer forest far out of focus, light between them.
+fn conifers(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
+    let right = ahead.cross(Vec3::Y).normalize();
+    let up = right.cross(ahead);
+    let mut r = Rng(77);
+    let trunks: Vec<[f32; 4]> = (0..11)
+        .map(|i| {
+            [
+                (i as f32 - 5.0) * 0.085 + 0.05 * (r.next() - 0.5),
+                0.008 + 0.020 * r.next() * r.next(),
+                0.10 * (r.next() - 0.5),
+                r.next(),
+            ]
+        })
+        .collect();
+    let lights: Vec<[f32; 4]> = (0..90)
+        .map(|_| {
+            [
+                0.9 * (r.next() - 0.5),
+                0.55 * r.next() - 0.16,
+                0.008 + 0.012 * r.next(),
+                r.next(),
+            ]
+        })
+        .collect();
+    move |d: Vec3| {
+        let z = d.dot(ahead).max(0.05);
+        let (x, y) = (d.dot(right) / z, d.dot(up) / z);
+        let n = |a: f32, b: f32| macaw::noise(vec2(a, b));
+        let glow = smooth(-0.25, 0.30, y + 0.10 * n(x * 5.0, 2.0));
+        let mut c = vec3(0.020, 0.030, 0.014).lerp(vec3(0.150, 0.165, 0.085), glow);
+        let bough = smooth(
+            -0.2,
+            0.7,
+            n(x * 9.0, y * 14.0) + 0.5 * n(x * 19.0 + 4.0, y * 30.0),
+        );
+        c = c.lerp(vec3(0.022, 0.040, 0.016), 0.65 * bough);
+        for [at, wide, lean, k] in &trunks {
+            let on = smooth(1.35, 0.65, (x - at - lean * y).abs() / wide);
+            let lit = smooth(-1.0, 1.0, (x - at - lean * y) / wide);
+            let bark =
+                vec3(0.030, 0.022, 0.016).lerp(vec3(0.17, 0.105, 0.055), lit * (0.4 + 0.6 * k));
+            c = c.lerp(bark, 0.85 * on);
+        }
+        for [a, b, size, k] in &lights {
+            let on = smooth(1.15, 0.90, vec2(x - a, y - b).length() / size);
+            c += vec3(0.42, 0.34, 0.15) * (0.15 + 0.6 * k * k) * on * glow;
+        }
+        c
+    }
 }
 
 /// A desert canyon far off, its walls one behind the other, and the sky over it.

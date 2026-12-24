@@ -27,6 +27,8 @@ pub struct Frame<'a> {
     pub front: f32,
     /// Elbow, wrist and fingertip of either open wing; shut without.
     pub wings: Option<[[Vec3; 3]; 2]>,
+    /// Bones of the neck.
+    pub neck: usize,
 }
 
 impl Frame<'_> {
@@ -59,6 +61,7 @@ pub fn build(tris: &mut Vec<Tri>, body: &Loft, legs: [[Vec3; 2]; 2], eyes: [Vec3
         k: 1.0,
         front: 1.0,
         wings: None,
+        neck: 12,
     };
     let b = |a: f32, back: f32, side: f32| frame.at(a, back, side);
     let axes = |a: f32, along: f32, back: f32, side: f32| frame.axes(a, along, back, side);
@@ -238,7 +241,7 @@ pub fn below(
     let legs = legs.map(|l| l.map(|p| p / k));
     let mut c = Clay { tris, mm: k };
 
-    // Twelve bones of the neck, in the shape of an S.
+    // The bones of the neck, in the shape of an S.
     let neck = Bow::new(&[
         b(48.0, -0.04, 0.0),
         b(57.0, 0.22, 0.0),
@@ -266,8 +269,9 @@ pub fn below(
             })
             .collect()
     };
-    for i in 0..12 {
-        let (s, e) = ((i as f32 + 0.04) / 12.0, (i as f32 + 0.96) / 12.0);
+    let count = frame.neck as f32;
+    for i in 0..frame.neck {
+        let (s, e) = ((i as f32 + 0.04) / count, (i as f32 + 0.96) / count);
         let (p, q, up) = (neck.at(s), neck.at(e), nape((s + e) * 0.5));
         let thick = 3.9 + 0.09 * i as f32;
         c.bone(p, q, thick);

@@ -67,6 +67,7 @@ mod plan;
 mod plumage;
 mod raccoon;
 mod scales;
+pub mod owl;
 pub mod sea_lion;
 pub mod sea_otter;
 pub mod shape;
