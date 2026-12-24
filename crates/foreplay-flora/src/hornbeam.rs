@@ -150,6 +150,8 @@ pub struct HornbeamTree {
     pub leaves: Vec<HornbeamLeaf>,
     recipe: FloraRecipe,
     skeleton_index_count: usize,
+    /// The middle of the branch under every bark vertex of `model`.
+    pub(crate) pith: Vec<Vec3>,
     wood: WoodSkin,
     wood_knots: Vec<WoodKnot>,
     scaffold_knots: usize,
@@ -197,7 +199,7 @@ pub fn grow_hornbeam(recipe: &FloraRecipe) -> Result<HornbeamTree, HornbeamError
         branch_angle_rad: recipe.branch_angle_deg.to_radians(),
         wind_lean: prevailing.clamp_length_max(8.0) * 0.008,
     };
-    let (mut model, twigs, skeleton_index_count, scaffold) =
+    let (mut model, twigs, skeleton_index_count, scaffold, pith) =
         grow_with_profile(&species, recipe.seed, Some(profile));
     let shoot_budget = ((725.0 + 47.0 * h) * density).round().clamp(190.0, 2_350.0) as usize;
     let mut rng = Rng::new(recipe.seed ^ 0xa91e_a0bd_1f63_be9c);
@@ -279,6 +281,7 @@ pub fn grow_hornbeam(recipe: &FloraRecipe) -> Result<HornbeamTree, HornbeamError
         leaves,
         recipe: *recipe,
         skeleton_index_count,
+        pith,
         wood,
         wood_knots,
         scaffold_knots,
