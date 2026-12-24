@@ -10,9 +10,20 @@
 //! 7. `FrameDifferentialVerdict` adversarial IEEE-754 float attacks
 //! 8. `PhysicsServer3D::hotswap_backend` 1,000-swap thrashing
 
+use foreplay_audio::{AudioEffect, AudioEffectLimiter};
 use foreplay_core::SceneTree;
+use foreplay_core::animation::{
+    AnimationClip, AnimationNodeStateMachine, AnimationPlayer, AnimationTrack, InterpolationMode,
+    Keyframe, StateTransition,
+};
+use foreplay_core::navigation::AStarGrid2D;
+use foreplay_core::ui_layout::{
+    AnchorPreset, ContainerKind, ControlLayoutNode, ControlRect, solve_control_hierarchy,
+};
+use foreplay_export::{FpckArchive, FpckError};
 use foreplay_harness::HarnessSession;
 use foreplay_ir::{EditorCommand, IrError, IrNode, IrScene, NodeId};
+use foreplay_physics::{CharacterBody3D, Collider3D, PhysicsWorldState};
 use foreplay_platform::StickCalibration;
 use foreplay_porthost::FrameDifferentialVerdict;
 use foreplay_verifier::adversarial::{
@@ -24,48 +35,22 @@ use foreplay_verifier::parser_fuzzers::{
     verify_replay_frame_codec_suite, verify_stick_calibration_suite, verify_tscn_hostile_suite,
     verify_wav_codec_hostile_suite,
 };
-use foreplay_export::{FpckArchive, FpckError};
-use foreplay_core::ui_layout::{
-    AnchorPreset, ContainerKind, ControlLayoutNode, ControlRect, solve_control_hierarchy,
+use foreplay_verifier::scene_tree_fuzzer::{
+    arb_tree_scene, verify_bijective_ecs_entities, verify_fscn_emission_stability,
+    verify_hierarchy_relations, verify_rebuild_world_equivalence,
 };
-use foreplay_core::animation::{
-    AnimationClip, AnimationNodeStateMachine, AnimationPlayer, AnimationTrack, InterpolationMode,
-    Keyframe, StateTransition,
-};
-use foreplay_core::navigation::AStarGrid2D;
-use foreplay_physics::{CharacterBody3D, Collider3D, PhysicsWorldState};
-use foreplay_audio::{AudioEffect, AudioEffectLimiter};
 use foreplay_verifier::subsystem_fuzzers::{
     verify_animation_state_machine_fuzzer_suite, verify_navigation_and_autotile_fuzzer_suite,
     verify_physics_and_audio_dsp_fuzzer_suite, verify_ui_layout_container_solver_suite,
 };
-use foreplay_verifier::v2_worldclass_fuzzers::{
-    verify_meshlet_and_pbr_perceptual_suite,
-    verify_polyamour_blend_io_and_polyops_hostile_suite,
-    verify_polyamour_topology_and_modifiers_suite,
-    verify_threejs_compiler_and_bidirectional_roundtrip_suite,
-    verify_trimesh_gjk_ragdoll_and_moan_timeline_suite,
-    verify_ue6_speculative_rollback_determinism_suite,
-};
-use foreplay_verifier::v1_godot_parity_fuzzers::{
-    verify_audio_ringbuffer_and_input_deadzone_suite,
-    verify_bbcode_and_terrain_autotiler_suite,
-    verify_classdb_hierarchy_invariants_suite,
-    verify_fpckexec_binary_trailer_adversarial_suite,
-    verify_gdextension_c_abi_boundary_suite,
-    verify_gdextension_manifest_fuzzing_suite,
-    verify_gdscript_coroutine_resumption_suite,
-    verify_gdscript_match_and_typed_collections_suite,
-    verify_gdlsp_analyzer_bounds_suite,
-    verify_hostile_glb_fuzzing_suite,
-    verify_rapier_port_hotswap_and_controller_proptest_suite,
-    verify_tres_manifest_fuzzing_suite,
+use foreplay_verifier::undo_redo_fuzzer::{
+    arb_fuzz_operation, make_test_node, run_stateful_fuzz_sequence, scenes_bit_identical,
+    verify_10k_step_undo_redo_marathon,
 };
 use foreplay_verifier::v1_1_polyamour_nextgen_fuzzers::{
     verify_gpu_bvh_pathtracer_and_radiance_cascades_suite,
     verify_player_live_polyamour_and_threejs_parametric_suite,
-    verify_plnk_livelink_wire_protocol_fuzz_suite,
-    verify_polyops_v2_parser_and_replay_fuzz_suite,
+    verify_plnk_livelink_wire_protocol_fuzz_suite, verify_polyops_v2_parser_and_replay_fuzz_suite,
     verify_rust_hot_reload_schema_migration_suite,
     verify_sculpt_symmetry_and_heat_bone_weights_suite,
     verify_semantic_grind_splines_and_uv2_atlas_suite,
@@ -73,19 +58,58 @@ use foreplay_verifier::v1_1_polyamour_nextgen_fuzzers::{
     verify_subobject_raycast_and_proportional_edit_suite,
     verify_wasm_custom_section_adversarial_suite,
 };
+use foreplay_verifier::v1_godot_parity_fuzzers::{
+    verify_audio_ringbuffer_and_input_deadzone_suite, verify_bbcode_and_terrain_autotiler_suite,
+    verify_classdb_hierarchy_invariants_suite, verify_fpckexec_binary_trailer_adversarial_suite,
+    verify_gdextension_c_abi_boundary_suite, verify_gdextension_manifest_fuzzing_suite,
+    verify_gdlsp_analyzer_bounds_suite, verify_gdscript_coroutine_resumption_suite,
+    verify_gdscript_match_and_typed_collections_suite, verify_hostile_glb_fuzzing_suite,
+    verify_rapier_port_hotswap_and_controller_proptest_suite, verify_tres_manifest_fuzzing_suite,
+};
+use foreplay_verifier::v2_worldclass_fuzzers::{
+    verify_meshlet_and_pbr_perceptual_suite, verify_polyamour_blend_io_and_polyops_hostile_suite,
+    verify_polyamour_topology_and_modifiers_suite,
+    verify_threejs_compiler_and_bidirectional_roundtrip_suite,
+    verify_trimesh_gjk_ragdoll_and_moan_timeline_suite,
+    verify_ue6_speculative_rollback_determinism_suite,
+};
 use foreplay_verifier::wave2b_fuzzers::{
     verify_1000_frame_physics_differential_gate, verify_fpck_archive_adversarial_suite,
     verify_gdshader_compiler_adversarial_suite, verify_godot4_200_scene_conformance_gate,
     verify_project_exporter_bundle_invariants_suite, verify_script_sandbox_termination_suite,
     verify_tscn_bidirectional_roundtrip_suite,
 };
-use foreplay_verifier::scene_tree_fuzzer::{
-    arb_tree_scene, verify_bijective_ecs_entities, verify_fscn_emission_stability,
-    verify_hierarchy_relations, verify_rebuild_world_equivalence,
+use foreplay_verifier::wave16_suites::{
+    verify_chaos_strain_destruction_mass_conservation_suite,
+    verify_coachwork_crush_yield_gate_and_monotonic_plastic_dent_suite,
+    verify_contextual_warp_hermite_sync_and_nleg_support_stability_suite,
+    verify_iris_smallest_three_quat_48_and_delta_bitpack_roundtrip_suite,
+    verify_metahuman_riglogic_psd_bounds_and_viseme_coarticulation_suite,
+    verify_storm_drainage_non_negative_film_and_metasound_modal_decay_suite,
+    verify_xpbd_lra_geodesic_tether_and_pendulum_web_energy_suite,
 };
-use foreplay_verifier::undo_redo_fuzzer::{
-    arb_fuzz_operation, make_test_node, run_stateful_fuzz_sequence, scenes_bit_identical,
-    verify_10k_step_undo_redo_marathon,
+use foreplay_verifier::wave17_20_ue_suites::{
+    verify_acl_random_access_bounds_and_mutable_skin_cull_suite,
+    verify_chaos_flesh_inversion_recovery_voronoi_volume_and_niagara_div_suite,
+    verify_controlrig_pbik_lengths_rmf_spline_and_dqs_volume_suite,
+    verify_harmonix_songmap_bijection_and_repgraph_netprediction_suite,
+    verify_landmass_daysequence_24h_wrap_and_significance_hard_caps_suite,
+    verify_lumen_octahedral_vsm_selective_dirty_and_avboit_order_invariance_suite,
+    verify_megalights_wrs_and_substrate_energy_conservation_suite,
+    verify_nne_int8_gru_zero_alloc_and_ppo_masked_action_suite,
+    verify_targeting_autortfm_atomic_abort_and_fp_anticlip_suite,
+};
+use foreplay_verifier::wave21_25_moonshot_suites::{
+    issue_ship_readiness_certificate,
+    verify_diegetic_mcp_5pill_cap_and_electric_dreams_fscn_hydration_suite,
+    verify_fpck_v2_64b_alignment_64kib_micro_and_200gb_residency_suite,
+    verify_gen2_holoprism_spectralswarm_vorton_divfree_and_holobrick_suite,
+    verify_impossible_port_200gb_to_2gb_budget_compliance_suite,
+    verify_pga_motor8_screw_geodesic_and_spherical_gaussian_lighting_suite,
+    verify_qem_monotonic_lod_error_and_cmaes_softlock_prover_suite,
+    verify_simd_4wide_soa_parity_and_multiverse_cow_page_sharing_suite,
+    verify_symbolic_kan_64b_n64_tmem_4kib_and_koopman_o1_time_suite,
+    verify_v2_visbuf_3dgs_radix_sort_and_foreplaysr_ycocg_bounds_suite,
 };
 use proptest::prelude::*;
 use std::collections::BTreeMap;
@@ -525,7 +549,10 @@ fn test_batch_atomic_rollback() {
     assert!(matches!(res, Err(IrError::NodeAlreadyExists(_))));
 
     // Verify scene is 100% bit-identical to before (no partial state committed!)
-    assert!(scenes_bit_identical(&harness.tree.active_scene, &scene_before));
+    assert!(scenes_bit_identical(
+        &harness.tree.active_scene,
+        &scene_before
+    ));
 
     // Verify Undo stack was not polluted
     assert!(!harness.undo().unwrap());
@@ -585,11 +612,11 @@ fn test_frame_differential_verdict_adversarial_oracle() {
     );
 }
 
-/// Unit test verifying all 52 adversarial suites via public run_all_adversarial_suites() API.
+/// Unit test verifying all 121 adversarial suites via public run_all_adversarial_suites() API.
 #[test]
 fn test_run_all_adversarial_suites_receipts() {
     let receipts = run_all_adversarial_suites();
-    assert_eq!(receipts.len(), 52);
+    assert_eq!(receipts.len(), 130);
     for r in &receipts {
         assert!(
             r.invariants_held,
@@ -616,7 +643,10 @@ fn test_fpck_archive_adversarial_suite() {
 #[test]
 fn test_gdshader_compiler_adversarial_suite() {
     let r = verify_gdshader_compiler_adversarial_suite();
-    assert!(r.invariants_held, "gdshader compiler suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "gdshader compiler suite failed invariants!"
+    );
     assert!(r.cases_executed > 0);
 }
 
@@ -624,7 +654,10 @@ fn test_gdshader_compiler_adversarial_suite() {
 #[test]
 fn test_script_sandbox_termination_suite() {
     let r = verify_script_sandbox_termination_suite();
-    assert!(r.invariants_held, "script sandbox termination suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "script sandbox termination suite failed invariants!"
+    );
     assert!(r.cases_executed > 0);
 }
 
@@ -632,7 +665,10 @@ fn test_script_sandbox_termination_suite() {
 #[test]
 fn test_tscn_bidirectional_roundtrip_suite() {
     let r = verify_tscn_bidirectional_roundtrip_suite();
-    assert!(r.invariants_held, "tscn bidirectional roundtrip suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "tscn bidirectional roundtrip suite failed invariants!"
+    );
     assert!(r.cases_executed > 0);
 }
 
@@ -640,7 +676,10 @@ fn test_tscn_bidirectional_roundtrip_suite() {
 #[test]
 fn test_godot4_200_scene_conformance_gate() {
     let r = verify_godot4_200_scene_conformance_gate();
-    assert!(r.invariants_held, "200-scene conformance gate failed invariants!");
+    assert!(
+        r.invariants_held,
+        "200-scene conformance gate failed invariants!"
+    );
     assert_eq!(r.cases_executed, 200);
 }
 
@@ -648,7 +687,10 @@ fn test_godot4_200_scene_conformance_gate() {
 #[test]
 fn test_1000_frame_physics_differential_gate() {
     let r = verify_1000_frame_physics_differential_gate();
-    assert!(r.invariants_held, "1,000-frame physics differential gate failed invariants!");
+    assert!(
+        r.invariants_held,
+        "1,000-frame physics differential gate failed invariants!"
+    );
     assert_eq!(r.cases_executed, 1000);
 }
 
@@ -656,7 +698,10 @@ fn test_1000_frame_physics_differential_gate() {
 #[test]
 fn test_project_exporter_bundle_invariants_suite() {
     let r = verify_project_exporter_bundle_invariants_suite();
-    assert!(r.invariants_held, "project exporter bundle suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "project exporter bundle suite failed invariants!"
+    );
     assert!(r.cases_executed > 0);
 }
 
@@ -664,7 +709,10 @@ fn test_project_exporter_bundle_invariants_suite() {
 #[test]
 fn test_ui_layout_container_solver_suite() {
     let r = verify_ui_layout_container_solver_suite();
-    assert!(r.invariants_held, "ui layout container solver suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "ui layout container solver suite failed invariants!"
+    );
     assert!(r.cases_executed > 0);
 }
 
@@ -672,7 +720,10 @@ fn test_ui_layout_container_solver_suite() {
 #[test]
 fn test_animation_state_machine_fuzzer_suite() {
     let r = verify_animation_state_machine_fuzzer_suite();
-    assert!(r.invariants_held, "animation state machine suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "animation state machine suite failed invariants!"
+    );
     assert!(r.cases_executed > 0);
 }
 
@@ -680,7 +731,10 @@ fn test_animation_state_machine_fuzzer_suite() {
 #[test]
 fn test_navigation_and_autotile_fuzzer_suite() {
     let r = verify_navigation_and_autotile_fuzzer_suite();
-    assert!(r.invariants_held, "navigation and autotile suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "navigation and autotile suite failed invariants!"
+    );
     assert!(r.cases_executed > 0);
 }
 
@@ -688,7 +742,10 @@ fn test_navigation_and_autotile_fuzzer_suite() {
 #[test]
 fn test_physics_and_audio_dsp_fuzzer_suite() {
     let r = verify_physics_and_audio_dsp_fuzzer_suite();
-    assert!(r.invariants_held, "physics and audio dsp suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "physics and audio dsp suite failed invariants!"
+    );
     assert!(r.cases_executed > 0);
 }
 
@@ -696,7 +753,10 @@ fn test_physics_and_audio_dsp_fuzzer_suite() {
 #[test]
 fn test_polyamour_topology_and_modifiers_suite() {
     let r = verify_polyamour_topology_and_modifiers_suite();
-    assert!(r.invariants_held, "polyamour topology suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "polyamour topology suite failed invariants!"
+    );
     assert!(r.cases_executed > 0);
 }
 
@@ -704,7 +764,10 @@ fn test_polyamour_topology_and_modifiers_suite() {
 #[test]
 fn test_polyamour_blend_io_and_polyops_hostile_suite() {
     let r = verify_polyamour_blend_io_and_polyops_hostile_suite();
-    assert!(r.invariants_held, "polyamour blend io suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "polyamour blend io suite failed invariants!"
+    );
     assert!(r.cases_executed > 0);
 }
 
@@ -712,7 +775,10 @@ fn test_polyamour_blend_io_and_polyops_hostile_suite() {
 #[test]
 fn test_threejs_compiler_and_bidirectional_roundtrip_suite() {
     let r = verify_threejs_compiler_and_bidirectional_roundtrip_suite();
-    assert!(r.invariants_held, "threejs compiler suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "threejs compiler suite failed invariants!"
+    );
     assert!(r.cases_executed > 0);
 }
 
@@ -720,7 +786,10 @@ fn test_threejs_compiler_and_bidirectional_roundtrip_suite() {
 #[test]
 fn test_ue6_speculative_rollback_determinism_suite() {
     let r = verify_ue6_speculative_rollback_determinism_suite();
-    assert!(r.invariants_held, "ue6 speculative rollback suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "ue6 speculative rollback suite failed invariants!"
+    );
     assert!(r.cases_executed > 0);
 }
 
@@ -728,7 +797,10 @@ fn test_ue6_speculative_rollback_determinism_suite() {
 #[test]
 fn test_meshlet_and_pbr_perceptual_suite() {
     let r = verify_meshlet_and_pbr_perceptual_suite();
-    assert!(r.invariants_held, "meshlet and pbr perceptual suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "meshlet and pbr perceptual suite failed invariants!"
+    );
     assert!(r.cases_executed > 0);
 }
 
@@ -736,7 +808,10 @@ fn test_meshlet_and_pbr_perceptual_suite() {
 #[test]
 fn test_trimesh_gjk_ragdoll_and_moan_timeline_suite() {
     let r = verify_trimesh_gjk_ragdoll_and_moan_timeline_suite();
-    assert!(r.invariants_held, "trimesh gjk ragdoll timeline suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "trimesh gjk ragdoll timeline suite failed invariants!"
+    );
     assert!(r.cases_executed > 0);
 }
 
@@ -747,84 +822,120 @@ fn test_trimesh_gjk_ragdoll_and_moan_timeline_suite() {
 #[test]
 fn test_phase16_hostile_binary_glb_fuzzing_suite() {
     let r = verify_hostile_glb_fuzzing_suite();
-    assert!(r.invariants_held, "hostile glb fuzzing suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "hostile glb fuzzing suite failed invariants!"
+    );
     assert!(r.cases_executed >= 50);
 }
 
 #[test]
 fn test_phase16_tres_manifest_fuzzing_suite() {
     let r = verify_tres_manifest_fuzzing_suite();
-    assert!(r.invariants_held, "tres manifest fuzzing suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "tres manifest fuzzing suite failed invariants!"
+    );
     assert!(r.cases_executed >= 20);
 }
 
 #[test]
 fn test_phase16_gdextension_manifest_fuzzing_suite() {
     let r = verify_gdextension_manifest_fuzzing_suite();
-    assert!(r.invariants_held, "gdextension manifest fuzzing suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "gdextension manifest fuzzing suite failed invariants!"
+    );
     assert!(r.cases_executed >= 10);
 }
 
 #[test]
 fn test_phase16_gdscript_coroutine_resumption_suite() {
     let r = verify_gdscript_coroutine_resumption_suite();
-    assert!(r.invariants_held, "gdscript coroutine suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "gdscript coroutine suite failed invariants!"
+    );
     assert!(r.cases_executed >= 10);
 }
 
 #[test]
 fn test_phase16_gdscript_match_and_typed_collections_suite() {
     let r = verify_gdscript_match_and_typed_collections_suite();
-    assert!(r.invariants_held, "gdscript match & typed collections suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "gdscript match & typed collections suite failed invariants!"
+    );
     assert!(r.cases_executed >= 10);
 }
 
 #[test]
 fn test_phase16_gdlsp_analyzer_bounds_suite() {
     let r = verify_gdlsp_analyzer_bounds_suite();
-    assert!(r.invariants_held, "gdlsp analyzer bounds suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "gdlsp analyzer bounds suite failed invariants!"
+    );
     assert!(r.cases_executed >= 30);
 }
 
 #[test]
 fn test_phase16_gdextension_c_abi_boundary_suite() {
     let r = verify_gdextension_c_abi_boundary_suite();
-    assert!(r.invariants_held, "gdextension c abi boundary suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "gdextension c abi boundary suite failed invariants!"
+    );
     assert!(r.cases_executed >= 80);
 }
 
 #[test]
 fn test_phase16_classdb_hierarchy_invariants_suite() {
     let r = verify_classdb_hierarchy_invariants_suite();
-    assert!(r.invariants_held, "classdb hierarchy invariants suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "classdb hierarchy invariants suite failed invariants!"
+    );
     assert!(r.cases_executed >= 5);
 }
 
 #[test]
 fn test_phase16_rapier_port_hotswap_and_controller_suite() {
     let r = verify_rapier_port_hotswap_and_controller_proptest_suite();
-    assert!(r.invariants_held, "rapier port hotswap and controller suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "rapier port hotswap and controller suite failed invariants!"
+    );
     assert!(r.cases_executed >= 50);
 }
 
 #[test]
 fn test_phase16_fpckexec_binary_trailer_adversarial_suite() {
     let r = verify_fpckexec_binary_trailer_adversarial_suite();
-    assert!(r.invariants_held, "fpckexec binary trailer suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "fpckexec binary trailer suite failed invariants!"
+    );
     assert!(r.cases_executed >= 50);
 }
 
 #[test]
 fn test_phase16_bbcode_and_terrain_autotiler_suite() {
     let r = verify_bbcode_and_terrain_autotiler_suite();
-    assert!(r.invariants_held, "bbcode and terrain autotiler suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "bbcode and terrain autotiler suite failed invariants!"
+    );
     assert!(r.cases_executed >= 15);
 }
 
 #[test]
 fn test_phase16_audio_ringbuffer_and_input_deadzone_suite() {
     let r = verify_audio_ringbuffer_and_input_deadzone_suite();
-    assert!(r.invariants_held, "audio ringbuffer and input deadzone suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "audio ringbuffer and input deadzone suite failed invariants!"
+    );
     assert!(r.cases_executed >= 100);
 }
 
@@ -835,72 +946,388 @@ fn test_phase16_audio_ringbuffer_and_input_deadzone_suite() {
 #[test]
 fn test_phase21_plnk_livelink_wire_protocol_fuzz_suite() {
     let r = verify_plnk_livelink_wire_protocol_fuzz_suite();
-    assert!(r.invariants_held, "PLNK live-link wire protocol suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "PLNK live-link wire protocol suite failed invariants!"
+    );
     assert!(r.cases_executed >= 50);
 }
 
 #[test]
 fn test_phase21_polyops_v2_parser_and_replay_fuzz_suite() {
     let r = verify_polyops_v2_parser_and_replay_fuzz_suite();
-    assert!(r.invariants_held, "polyops v2 parser and replay suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "polyops v2 parser and replay suite failed invariants!"
+    );
     assert!(r.cases_executed >= 20);
 }
 
 #[test]
 fn test_phase21_subobject_raycast_and_proportional_edit_suite() {
     let r = verify_subobject_raycast_and_proportional_edit_suite();
-    assert!(r.invariants_held, "subobject raycast & proportional edit suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "subobject raycast & proportional edit suite failed invariants!"
+    );
     assert!(r.cases_executed >= 30);
 }
 
 #[test]
 fn test_phase21_sculpt_symmetry_and_heat_bone_weights_suite() {
     let r = verify_sculpt_symmetry_and_heat_bone_weights_suite();
-    assert!(r.invariants_held, "sculpt symmetry & heat bone weights suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "sculpt symmetry & heat bone weights suite failed invariants!"
+    );
     assert!(r.cases_executed >= 30);
 }
 
 #[test]
 fn test_phase21_semantic_grind_splines_and_uv2_atlas_suite() {
     let r = verify_semantic_grind_splines_and_uv2_atlas_suite();
-    assert!(r.invariants_held, "semantic grind splines & uv2 atlas suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "semantic grind splines & uv2 atlas suite failed invariants!"
+    );
     assert!(r.cases_executed >= 20);
 }
 
 #[test]
 fn test_phase21_wasm_custom_section_adversarial_suite() {
     let r = verify_wasm_custom_section_adversarial_suite();
-    assert!(r.invariants_held, "WASM custom section adversarial suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "WASM custom section adversarial suite failed invariants!"
+    );
     assert!(r.cases_executed >= 10);
 }
 
 #[test]
 fn test_phase21_rust_hot_reload_schema_migration_suite() {
     let r = verify_rust_hot_reload_schema_migration_suite();
-    assert!(r.invariants_held, "rust hot reload schema migration suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "rust hot reload schema migration suite failed invariants!"
+    );
     assert!(r.cases_executed >= 20);
 }
 
 #[test]
 fn test_phase21_sexlife_moan_and_splicy_edl_fuzz_suite() {
     let r = verify_sexlife_moan_and_splicy_edl_fuzz_suite();
-    assert!(r.invariants_held, "sexlife moan & splicy edl fuzz suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "sexlife moan & splicy edl fuzz suite failed invariants!"
+    );
     assert!(r.cases_executed >= 50);
 }
 
 #[test]
 fn test_phase21_gpu_bvh_pathtracer_and_radiance_cascades_suite() {
     let r = verify_gpu_bvh_pathtracer_and_radiance_cascades_suite();
-    assert!(r.invariants_held, "GPU BVH pathtracer & radiance cascades suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "GPU BVH pathtracer & radiance cascades suite failed invariants!"
+    );
     assert!(r.cases_executed >= 10);
 }
 
 #[test]
 fn test_phase21_player_live_polyamour_and_threejs_parametric_suite() {
     let r = verify_player_live_polyamour_and_threejs_parametric_suite();
-    assert!(r.invariants_held, "player live polyamour & threejs parametric suite failed invariants!");
+    assert!(
+        r.invariants_held,
+        "player live polyamour & threejs parametric suite failed invariants!"
+    );
     assert!(r.cases_executed >= 10);
 }
 
+// -----------------------------------------------------------------------------
+// Phase 27 (Wave 16 — 112-Suite Milestone): MetaHuman, Chaos, XPBD, MetaSound & Iris
+// -----------------------------------------------------------------------------
 
+#[test]
+fn test_wave16_metahuman_riglogic_psd_bounds_and_viseme_coarticulation_suite() {
+    let r = verify_metahuman_riglogic_psd_bounds_and_viseme_coarticulation_suite();
+    assert!(
+        r.invariants_held,
+        "wave16 metahuman riglogic suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
 
+#[test]
+fn test_wave16_contextual_warp_hermite_sync_and_nleg_support_stability_suite() {
+    let r = verify_contextual_warp_hermite_sync_and_nleg_support_stability_suite();
+    assert!(
+        r.invariants_held,
+        "wave16 contextual warp & n-leg locomotor suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 12);
+}
+
+#[test]
+fn test_wave16_chaos_strain_destruction_mass_conservation_suite() {
+    let r = verify_chaos_strain_destruction_mass_conservation_suite();
+    assert!(
+        r.invariants_held,
+        "wave16 chaos strain destruction suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 3);
+}
+
+#[test]
+fn test_wave16_coachwork_crush_yield_gate_and_monotonic_plastic_dent_suite() {
+    let r = verify_coachwork_crush_yield_gate_and_monotonic_plastic_dent_suite();
+    assert!(
+        r.invariants_held,
+        "wave16 coachwork crush suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 12);
+}
+
+#[test]
+fn test_wave16_xpbd_lra_geodesic_tether_and_pendulum_web_energy_suite() {
+    let r = verify_xpbd_lra_geodesic_tether_and_pendulum_web_energy_suite();
+    assert!(
+        r.invariants_held,
+        "wave16 xpbd lra & pendulum web suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 12);
+}
+
+#[test]
+fn test_wave16_storm_drainage_non_negative_film_and_metasound_modal_decay_suite() {
+    let r = verify_storm_drainage_non_negative_film_and_metasound_modal_decay_suite();
+    assert!(
+        r.invariants_held,
+        "wave16 storm drainage & metasound modal suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 10);
+}
+
+#[test]
+fn test_wave16_iris_smallest_three_quat_48_and_delta_bitpack_roundtrip_suite() {
+    let r = verify_iris_smallest_three_quat_48_and_delta_bitpack_roundtrip_suite();
+    assert!(
+        r.invariants_held,
+        "wave16 iris quat48 & delta bitpack suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+// -----------------------------------------------------------------------------
+// Waves 17-20 (121-Suite Milestone): UE 5.9 / 4.27 Exhaustion Verification
+// -----------------------------------------------------------------------------
+
+#[test]
+fn test_wave17_20_megalights_wrs_and_substrate_energy_conservation_suite() {
+    let r = verify_megalights_wrs_and_substrate_energy_conservation_suite();
+    assert!(
+        r.invariants_held,
+        "wave17-20 megalights/substrate suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+#[test]
+fn test_wave17_20_lumen_octahedral_vsm_selective_dirty_and_avboit_order_invariance_suite() {
+    let r = verify_lumen_octahedral_vsm_selective_dirty_and_avboit_order_invariance_suite();
+    assert!(
+        r.invariants_held,
+        "wave17-20 lumen/vsm/hair/avboit suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+#[test]
+fn test_wave17_20_controlrig_pbik_lengths_rmf_spline_and_dqs_volume_suite() {
+    let r = verify_controlrig_pbik_lengths_rmf_spline_and_dqs_volume_suite();
+    assert!(
+        r.invariants_held,
+        "wave17-20 controlrig pbik/spline/dqs suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+#[test]
+fn test_wave17_20_acl_random_access_bounds_and_mutable_skin_cull_suite() {
+    let r = verify_acl_random_access_bounds_and_mutable_skin_cull_suite();
+    assert!(
+        r.invariants_held,
+        "wave17-20 acl/mutable suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+#[test]
+fn test_wave17_20_chaos_flesh_inversion_recovery_voronoi_volume_and_niagara_div_suite() {
+    let r = verify_chaos_flesh_inversion_recovery_voronoi_volume_and_niagara_div_suite();
+    assert!(
+        r.invariants_held,
+        "wave17-20 chaos_flesh/voronoi/niagara suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 12);
+}
+
+#[test]
+fn test_wave17_20_landmass_daysequence_24h_wrap_and_significance_hard_caps_suite() {
+    let r = verify_landmass_daysequence_24h_wrap_and_significance_hard_caps_suite();
+    assert!(
+        r.invariants_held,
+        "wave17-20 landmass/daysequence/significance suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+#[test]
+fn test_wave17_20_targeting_autortfm_atomic_abort_and_fp_anticlip_suite() {
+    let r = verify_targeting_autortfm_atomic_abort_and_fp_anticlip_suite();
+    assert!(
+        r.invariants_held,
+        "wave17-20 targeting/autortfm/fp_anticlip suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+#[test]
+fn test_wave17_20_harmonix_songmap_bijection_and_repgraph_netprediction_suite() {
+    let r = verify_harmonix_songmap_bijection_and_repgraph_netprediction_suite();
+    assert!(
+        r.invariants_held,
+        "wave17-20 harmonix/repgraph/netprediction suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+#[test]
+fn test_wave17_20_nne_int8_gru_zero_alloc_and_ppo_masked_action_suite() {
+    let r = verify_nne_int8_gru_zero_alloc_and_ppo_masked_action_suite();
+    assert!(
+        r.invariants_held,
+        "wave17-20 nne/ppo_masked_action suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+// -----------------------------------------------------------------------------
+// Waves 21-25 (130-Suite Milestone): Moonshots, Symbolic Math & Ship Certificate
+// -----------------------------------------------------------------------------
+
+#[test]
+fn test_wave21_25_v2_visbuf_3dgs_radix_sort_and_foreplaysr_ycocg_bounds_suite() {
+    let r = verify_v2_visbuf_3dgs_radix_sort_and_foreplaysr_ycocg_bounds_suite();
+    assert!(
+        r.invariants_held,
+        "wave21-25 visbuf/3dgs/foreplaysr suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+#[test]
+fn test_wave21_25_simd_4wide_soa_parity_and_multiverse_cow_page_sharing_suite() {
+    let r = verify_simd_4wide_soa_parity_and_multiverse_cow_page_sharing_suite();
+    assert!(
+        r.invariants_held,
+        "wave21-25 simd4wide/multiverse_cow/mcts suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+#[test]
+fn test_wave21_25_qem_monotonic_lod_error_and_cmaes_softlock_prover_suite() {
+    let r = verify_qem_monotonic_lod_error_and_cmaes_softlock_prover_suite();
+    assert!(
+        r.invariants_held,
+        "wave21-25 qem/softlock_prover suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+#[test]
+fn test_wave21_25_fpck_v2_64b_alignment_64kib_micro_and_200gb_residency_suite() {
+    let r = verify_fpck_v2_64b_alignment_64kib_micro_and_200gb_residency_suite();
+    assert!(
+        r.invariants_held,
+        "wave21-25 fpck_v2/64kib/200gb_residency suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+#[test]
+fn test_wave21_25_impossible_port_200gb_to_2gb_budget_compliance_suite() {
+    let r = verify_impossible_port_200gb_to_2gb_budget_compliance_suite();
+    assert!(
+        r.invariants_held,
+        "wave21-25 impossible_port 200GB->2GB suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+#[test]
+fn test_wave21_25_gen2_holoprism_spectralswarm_vorton_divfree_and_holobrick_suite() {
+    let r = verify_gen2_holoprism_spectralswarm_vorton_divfree_and_holobrick_suite();
+    assert!(
+        r.invariants_held,
+        "wave21-25 gen2 moonshots suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+#[test]
+fn test_wave21_25_symbolic_kan_64b_n64_tmem_4kib_and_koopman_o1_time_suite() {
+    let r = verify_symbolic_kan_64b_n64_tmem_4kib_and_koopman_o1_time_suite();
+    assert!(
+        r.invariants_held,
+        "wave21-25 symbolic_kan/tmem/koopman suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+#[test]
+fn test_wave21_25_pga_motor8_screw_geodesic_and_spherical_gaussian_lighting_suite() {
+    let r = verify_pga_motor8_screw_geodesic_and_spherical_gaussian_lighting_suite();
+    assert!(
+        r.invariants_held,
+        "wave21-25 pga_motor8/sg_lighting/minimax suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 16);
+}
+
+#[test]
+fn test_wave21_25_diegetic_mcp_5pill_cap_and_electric_dreams_fscn_hydration_suite() {
+    let r = verify_diegetic_mcp_5pill_cap_and_electric_dreams_fscn_hydration_suite();
+    assert!(
+        r.invariants_held,
+        "wave21-25 diegetic_mcp/electric_dreams suite failed invariants!"
+    );
+    assert!(r.cases_executed >= 12);
+}
+
+#[test]
+fn test_ship_readiness_certificate_seal() {
+    let cert_a = issue_ship_readiness_certificate()
+        .expect("ShipReadinessCertificate must pass 130/130 suites and 24-crate license audit");
+    let cert_b = issue_ship_readiness_certificate()
+        .expect("ShipReadinessCertificate must be deterministic across invocations");
+
+    assert_eq!(cert_a.total_adversarial_suites, 130);
+    assert_eq!(cert_a.passed_adversarial_suites, 130);
+    assert!(cert_a.total_adversarial_cases > 0);
+    assert!(cert_a.workspace_crates_license_audited >= 24);
+    assert!(cert_a.license_boundary_clean);
+    assert!(cert_a.holoprism_vs_nanite_memory_ratio >= 40_000.0);
+    assert!(cert_a.spectralswarm_vs_niagara_state_ratio >= 1_000_000.0);
+    assert!(cert_a.vorton_vs_eulerian_fluid_memory_ratio >= 25_000.0);
+    assert!(cert_a.penumbra_portal_vs_pathtrace_ray_ratio >= 1_000.0);
+    assert!(cert_a.micro_cartridge_bytes <= 65_536);
+    assert!(cert_a.tmem_bank_bytes <= 4_096);
+    assert_eq!(cert_a.symbolic_formula_bytes, 64);
+    assert_eq!(cert_a.pga_motor_bytes, 32);
+    assert_ne!(cert_a.certificate_seal_hash_u64, 0);
+    assert_eq!(
+        cert_a.certificate_seal_hash_u64,
+        cert_b.certificate_seal_hash_u64
+    );
+}

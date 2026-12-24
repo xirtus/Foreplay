@@ -1,0 +1,758 @@
+//! Look at an animal without a graphics card.
+//!
+//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|graze|alert|lie [frames] [side|front|back|head|eye|legs|hill|face|profile] [seed] [skin|muscles|bones|organs]`
+
+use bevy_math::{Vec2, Vec3, vec2, vec3};
+use foreplay_eyes::optics::{EyeLight, OpenStudio, Surroundings};
+use foreplay_eyes::{Eye, EyeRecipe};
+use foreplay_fauna::{
+    Act, AnimalEye, Body, Creature, Head, Intent, Plan, Pose, Vertex, Walker, bone,
+};
+
+const SS: usize = 2;
+
+struct Picture {
+    w: usize,
+    h: usize,
+    colour: Vec<Vec3>,
+    depth: Vec<f32>,
+}
+
+struct Camera {
+    eye: Vec3,
+    right: Vec3,
+    up: Vec3,
+    ahead: Vec3,
+    zoom: f32,
+    /// Small animals have small shadows and fine hair.
+    fine: f32,
+}
+
+impl Camera {
+    fn new(eye: Vec3, to: Vec3, zoom: f32) -> Self {
+        let ahead = (to - eye).normalize();
+        let right = ahead.cross(Vec3::Y).normalize();
+        Self {
+            eye,
+            right,
+            up: right.cross(ahead),
+            ahead,
+            zoom,
+            fine: 1.0,
+        }
+    }
+
+    fn see(&self, p: Vec3, pic: &Picture) -> Vec3 {
+        let d = p - self.eye;
+        let z = d.dot(self.ahead);
+        let k = self.zoom * pic.h as f32 / z;
+        vec3(
+            pic.w as f32 * 0.5 + d.dot(self.right) * k,
+            pic.h as f32 * 0.5 - d.dot(self.up) * k,
+            z,
+        )
+    }
+}
+
+fn triangle(p: [Vec3; 3], w: usize, h: usize, mut put: impl FnMut(usize, usize, f32, [f32; 3])) {
+    let edge = |a: Vec3, b: Vec3, x: f32, y: f32| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+    let area = edge(p[0], p[1], p[2].x, p[2].y);
+    if area.abs() < 1e-9 {
+        return;
+    }
+    let low = p[0].min(p[1]).min(p[2]).max(Vec3::ZERO);
+    let high = p[0].max(p[1]).max(p[2]);
+    for y in low.y as usize..=(high.y.max(0.0) as usize).min(h - 1) {
+        for x in low.x as usize..=(high.x.max(0.0) as usize).min(w - 1) {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let k = [
+                edge(p[1], p[2], fx, fy) / area,
+                edge(p[2], p[0], fx, fy) / area,
+                edge(p[0], p[1], fx, fy) / area,
+            ];
+            if k.iter().all(|&k| k >= 0.0) {
+                put(x, y, k[0] * p[0].z + k[1] * p[1].z + k[2] * p[2].z, k);
+            }
+        }
+    }
+}
+
+/// How much sun reaches a point.
+struct Shade {
+    side: Vec3,
+    up: Vec3,
+    sun: Vec3,
+    middle: Vec3,
+    fine: f32,
+    map: Vec<f32>,
+}
+
+const MAP: usize = 1400;
+const SPAN: f32 = 4.6;
+
+impl Shade {
+    fn at(&self, p: Vec3) -> Vec3 {
+        let d = p - self.middle;
+        let k = MAP as f32 / (SPAN * self.fine);
+        vec3(
+            d.dot(self.side) * k + MAP as f32 * 0.5,
+            d.dot(self.up) * k + MAP as f32 * 0.5,
+            -d.dot(self.sun),
+        )
+    }
+
+    fn lit(&self, p: Vec3, slack: f32) -> f32 {
+        let s = self.at(p);
+        let mut sum = 0.0;
+        for dy in -2i32..=2 {
+            for dx in -2i32..=2 {
+                let (x, y) = (s.x as i32 + dx * 2, s.y as i32 + dy * 2);
+                let near = if (0..MAP as i32).contains(&x) && (0..MAP as i32).contains(&y) {
+                    self.map[y as usize * MAP + x as usize]
+                } else {
+                    f32::MAX
+                };
+                sum += f32::from(u8::from(s.z < near + slack));
+            }
+        }
+        sum / 25.0
+    }
+}
+
+type Posed = Vec<(Vec3, Vec3, Vec3)>;
+
+/// The animal in this pose, down to the layer asked for.
+fn layer(
+    body: &Body,
+    bones: Option<&Body>,
+    inside: Option<&Body>,
+    muscles: bool,
+    pose: &Pose,
+) -> (Vec<Vertex>, Vec<u32>, Posed) {
+    let Some(bones) = bones else {
+        return (
+            body.vertices.clone(),
+            body.indices.clone(),
+            body.posed(pose),
+        );
+    };
+    let (mut vertices, mut faces) = (bones.vertices.clone(), bones.indices.clone());
+    let mut posed = bones.posed(pose);
+    if let Some(inside) = inside {
+        // Open on the left: no ribs, shoulder or hip in the way.
+        faces = faces
+            .chunks(3)
+            .filter(|t| {
+                let v = &vertices[t[0] as usize];
+                let (id, h) = (v.bones[0] as usize, body.rest[0].y);
+                let leg = id >= foreplay_fauna::bone::LEGS;
+                v.pos.x < if id <= 2 { 0.035 * h } else { 1.0 } && !(leg && v.pos.x > 0.0)
+            })
+            .flatten()
+            .copied()
+            .collect();
+        let base = vertices.len() as u32;
+        vertices.extend(inside.vertices.iter().copied());
+        faces.extend(inside.indices.iter().map(|i| i + base));
+        posed.extend(inside.posed(pose));
+    }
+    if muscles {
+        for m in &body.muscles {
+            m.mesh(&body.rest, pose, &mut vertices, &mut faces);
+        }
+        let more = &vertices[posed.len()..];
+        posed.extend(more.iter().map(|v| (v.pos, v.normal, v.grain)));
+    }
+    (vertices, faces, posed)
+}
+
+fn draw(
+    (vertices, indices, posed): &(Vec<Vertex>, Vec<u32>, Posed),
+    body: &Body,
+    eye: &Eye,
+    (pose, middle): (&Pose, Vec3),
+    camera: &Camera,
+    (w, h): (usize, usize),
+    ground: &impl Fn(Vec2) -> f32,
+) -> Picture {
+    let fine = camera.fine;
+    let sun = vec3(0.45, 0.80, 0.42).normalize();
+    let side = sun.cross(Vec3::Y).normalize();
+    let mut shade = Shade {
+        side,
+        up: side.cross(sun),
+        sun,
+        middle,
+        fine,
+        map: vec![f32::MAX; MAP * MAP],
+    };
+    for t in indices.chunks(3) {
+        let p = [0, 1, 2].map(|k| shade.at(posed[t[k] as usize].0));
+        let map = &mut shade.map;
+        triangle(p, MAP, MAP, |x, y, z, _| {
+            let m = &mut map[y * MAP + x];
+            *m = m.min(z);
+        });
+    }
+    let (w, h) = (w * SS, h * SS);
+    let mut pic = Picture {
+        w,
+        h,
+        colour: vec![Vec3::ZERO; w * h],
+        depth: vec![f32::MAX; w * h],
+    };
+    // Ground and a pale sky.
+    for y in 0..h {
+        for x in 0..w {
+            let d = camera.ahead * camera.zoom * h as f32
+                + camera.right * (x as f32 - w as f32 * 0.5)
+                - camera.up * (y as f32 - h as f32 * 0.5);
+            let d = d.normalize();
+            let i = y * w + x;
+            pic.colour[i] =
+                vec3(0.62, 0.68, 0.72).lerp(vec3(0.40, 0.52, 0.66), (d.y * 2.0).clamp(0.0, 1.0));
+            let mut t = 0.0;
+            for _ in 0..40 {
+                let p = camera.eye + d * t;
+                t += (p.y - ground(vec2(p.x, p.z)))
+                    * if d.y < -0.02 { 0.9 / (-d.y + 0.2) } else { 1.0 };
+                if t > 60.0 {
+                    break;
+                }
+            }
+            if t < 60.0 {
+                let p = camera.eye + d * t;
+                let line = ((p.x * 2.0).fract().abs() < 0.02 || (p.z * 2.0).fract().abs() < 0.02)
+                    as u8 as f32;
+                let c = vec3(0.27, 0.27, 0.22)
+                    * (0.42 + 0.62 * shade.lit(p, 0.02))
+                    * (1.0 - 0.12 * line);
+                pic.colour[i] = c.lerp(pic.colour[i], (t / 28.0).min(1.0));
+                pic.depth[i] = t * d.dot(camera.ahead);
+            }
+        }
+    }
+    let light = |n: Vec3, lit: f32| {
+        let sky = 0.5 + 0.5 * n.y;
+        vec3(0.40, 0.47, 0.56) * sky
+            + vec3(0.17, 0.15, 0.11) * (1.0 - sky)
+            + vec3(2.1, 1.95, 1.7) * n.dot(sun).max(0.0) * lit
+    };
+    for t in indices.chunks(3) {
+        let ids = [0, 1, 2].map(|k| t[k] as usize);
+        if vertices[ids[0]].rough == 0.05 {
+            continue;
+        }
+        let p = ids.map(|i| camera.see(posed[i].0, &pic));
+        let v = ids.map(|i| &vertices[i]);
+        let lit = shade.lit(
+            (posed[ids[0]].0 + posed[ids[1]].0 + posed[ids[2]].0) / 3.0
+                + posed[ids[0]].1 * 0.012 * fine,
+            0.004 * fine,
+        );
+        let (depth, colour) = (&mut pic.depth, &mut pic.colour);
+        triangle(p, w, h, |x, y, z, k| {
+            let i = y * w + x;
+            if z >= depth[i] {
+                return;
+            }
+            depth[i] = z;
+            let n = (posed[ids[0]].1 * k[0] + posed[ids[1]].1 * k[1] + posed[ids[2]].1 * k[2])
+                .normalize();
+            let c = v[0].colour * k[0] + v[1].colour * k[1] + v[2].colour * k[2];
+            let rough = if v[0].hair > 0.0 {
+                v[0].rough.max(0.42)
+            } else {
+                v[0].rough
+            };
+            let half = (sun - camera.ahead).normalize();
+            let power = 2.0 / rough.powi(4).max(1e-5);
+            let shine =
+                n.dot(half).max(0.0).powf(power) * (0.04 * (power + 2.0) / 8.0).min(6.0) * lit;
+            let under = if v[0].hair > 0.0 { 0.62 } else { 1.0 };
+            colour[i] = c * light(n, lit) * under + Vec3::splat(shine);
+        });
+    }
+    // The eyes: each pixel looks into the ball.
+    for ball in &body.eyes {
+        let (at, turn) = ball.posed(&body.rest, pose);
+        let mm = eye.anatomy.globe_radius / ball.radius;
+        let back = turn.inverse();
+        let lit = shade.lit(at + turn * Vec3::Z * ball.radius * 1.35, 0.004 * fine);
+        let env = OpenStudio {
+            top: vec3(0.40, 0.52, 0.66),
+            horizon: vec3(0.62, 0.68, 0.72) * 0.8,
+            ground: vec3(0.12, 0.11, 0.08),
+        };
+        // The world's up is not the eye's, so the sky is turned with it.
+        let env = Turned { env, turn };
+        let lights = [EyeLight {
+            dir: back * sun,
+            colour: vec3(2.1, 1.95, 1.7) * lit,
+            size: 0.03,
+        }];
+        let mid = camera.see(at, &pic);
+        let r = ball.radius * 1.3 * camera.zoom * h as f32 / mid.z;
+        for y in (mid.y - r).max(0.0) as usize..((mid.y + r).max(0.0) as usize).min(h) {
+            for x in (mid.x - r).max(0.0) as usize..((mid.x + r).max(0.0) as usize).min(w) {
+                let d = (camera.ahead * camera.zoom * h as f32
+                    + camera.right * (x as f32 + 0.5 - w as f32 * 0.5)
+                    - camera.up * (y as f32 + 0.5 - h as f32 * 0.5))
+                    .normalize();
+                let Some(hit) = eye.trace(back * (camera.eye - at) * mm, back * d, &env, &lights)
+                else {
+                    continue;
+                };
+                let z = hit.t / mm * d.dot(camera.ahead);
+                let i = y * w + x;
+                if z < pic.depth[i] {
+                    pic.depth[i] = z;
+                    pic.colour[i] = hit.radiance;
+                }
+            }
+        }
+    }
+    // The coat, hair by hair.
+    let mut seed = 1u32;
+    let mut dice = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed >> 8) as f32 / (1 << 24) as f32
+    };
+    let per_area = 420_000.0 / (fine * fine);
+    for t in indices.chunks(3) {
+        let ids = [0, 1, 2].map(|k| t[k] as usize);
+        let p = ids.map(|i| posed[i].0);
+        let face = (p[1] - p[0]).cross(p[2] - p[0]);
+        if vertices[ids[0]].hair <= 0.0 || posed[ids[0]].1.dot(camera.ahead) > 0.45 {
+            continue;
+        }
+        let count = face.length() * 0.5 * per_area;
+        for _ in 0..(count + dice()) as usize {
+            let (mut a, mut b) = (dice(), dice());
+            if a + b > 1.0 {
+                (a, b) = (1.0 - a, 1.0 - b);
+            }
+            let k = [1.0 - a - b, a, b];
+            let mix =
+                |f: &dyn Fn(usize) -> Vec3| f(ids[0]) * k[0] + f(ids[1]) * k[1] + f(ids[2]) * k[2];
+            let root = mix(&|i| posed[i].0);
+            let n = mix(&|i| posed[i].1).normalize();
+            let lie = mix(&|i| posed[i].2);
+            let colour = mix(&|i| vertices[i].colour) * (0.78 + 0.44 * dice());
+            let long = vertices[ids[0]].hair * (0.7 + 0.6 * dice());
+            // Long hair lies flat along its lock.
+            let tame = if long > 0.025 * fine && vertices[ids[0]].rough < 0.5 {
+                0.12
+            } else {
+                1.0
+            };
+            let stray = vec3(dice() - 0.5, dice() - 0.5, dice() - 0.5) * 0.45 * tame;
+            let way = (lie + n * 0.42 * tame + stray).normalize();
+            let lit = shade.lit(root + n * 0.012 * fine, 0.004 * fine);
+            let shine = {
+                let s = way.dot((sun - camera.ahead).normalize());
+                (1.0 - s * s).max(0.0).powf(30.0)
+                    * 0.045
+                    * lit
+                    * (1.6 - vertices[ids[0]].rough).powi(6)
+            };
+            let steps = 5;
+            for j in 0..steps {
+                let u = j as f32 / steps as f32;
+                let q = root + way * long * u + lie * long * 0.35 * u * u;
+                let from = camera.see(q, &pic);
+                let to = camera.see(q + way * long / steps as f32, &pic);
+                let dots = (to - from).truncate().length().ceil().clamp(1.0, 12.0);
+                for e in 0..dots as usize {
+                    let s = from.lerp(to, e as f32 / dots);
+                    if s.x < 0.0 || s.y < 0.0 || s.x as usize >= w || s.y as usize >= h {
+                        continue;
+                    }
+                    let i = s.y as usize * w + s.x as usize;
+                    if s.z <= pic.depth[i] + 0.0015 * fine {
+                        pic.depth[i] = pic.depth[i].min(s.z);
+                        let c =
+                            colour * light((n + way * 0.35).normalize(), lit) * (0.55 + 0.6 * u)
+                                + Vec3::splat(shine * u);
+                        pic.colour[i] = pic.colour[i].lerp(c, 0.75);
+                    }
+                }
+            }
+        }
+    }
+    pic
+}
+
+/// The sky and the ground, seen from an eye that is turned with the head.
+struct Turned {
+    env: OpenStudio,
+    turn: bevy_math::Quat,
+}
+
+impl Surroundings for Turned {
+    fn sky(&self, dir: Vec3) -> Vec3 {
+        self.env.sky(self.turn * dir)
+    }
+    fn visibility(&self, p: Vec3, dir: Vec3) -> f32 {
+        // The lids and lashes keep the sky off the upper half and the rim.
+        let rim = ((p.z / p.length().max(1e-3) - 0.45) / 0.30).clamp(0.05, 1.0);
+        (1.0 - 0.75 * (dir.y * 1.4 - 0.2).clamp(0.0, 1.0)) * rim
+    }
+    fn irradiance(&self, p: Vec3, n: Vec3) -> Vec3 {
+        self.env.irradiance(p, self.turn * n) * 0.55
+    }
+}
+
+/// Down to the size of the picture, and into the range of a screen.
+fn develop(
+    pic: &Picture,
+    sheet: &mut image::RgbImage,
+    (left, top): (usize, usize),
+    (w, h): (usize, usize),
+) {
+    for y in 0..h {
+        for x in 0..w {
+            let mut c = Vec3::ZERO;
+            for j in 0..SS {
+                for i in 0..SS {
+                    let v = pic.colour[(y * SS + j) * pic.w + x * SS + i];
+                    c += v / (v + 0.75) * 1.45;
+                }
+            }
+            let c = (c / (SS * SS) as f32).max(Vec3::ZERO).powf(1.0 / 2.2) * 255.0;
+            let at = ((left + x) as u32, (top + y) as u32);
+            sheet.put_pixel(at.0, at.1, image::Rgb([c.x as u8, c.y as u8, c.z as u8]));
+        }
+    }
+}
+
+/// A bare branch across under the feet, its top at zero.
+fn branch((vertices, faces, posed): &mut (Vec<Vertex>, Vec<u32>, Posed), r: f32, long: f32) {
+    let base = vertices.len() as u32;
+    let (rows, round) = (40u32, 24u32);
+    for i in 0..=rows {
+        for j in 0..=round {
+            let (t, a) = (
+                i as f32 / rows as f32 - 0.5,
+                j as f32 / round as f32 * std::f32::consts::TAU,
+            );
+            let n = vec3(0.0, a.sin(), a.cos());
+            let bark = 1.0 + 0.05 * (a * 7.0 + (t * 31.0).sin()).sin();
+            let sway = vec3(
+                0.0,
+                0.25 * r * (t * 5.0).cos() - 1.22 * r,
+                0.3 * r * (t * 7.0).sin(),
+            );
+            let pos = Vec3::X * t * 4.0 * long + n * r * bark + sway;
+            vertices.push(Vertex {
+                pos,
+                normal: n,
+                colour: vec3(0.105, 0.075, 0.050) * (0.6 + 0.5 * bark.powi(6)),
+                rough: 0.9,
+                hair: 0.0,
+                grain: Vec3::X,
+                loose: 0.0,
+                bones: [0; 4],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            });
+            posed.push((pos, n, Vec3::X));
+        }
+    }
+    let row = round + 1;
+    for i in 0..rows {
+        for j in 0..round {
+            let a = base + i * row + j;
+            faces.extend([a, a + 1, a + row, a + 1, a + row + 1, a + row]);
+        }
+    }
+}
+
+/// Birds, fish and all the others that are no four-legged animal.
+fn creature(it: &Creature, get: &dyn Fn(usize, &str) -> String) {
+    let act = match get(2, "rest").as_str() {
+        "walk" | "swim" => Act::Go,
+        "fly" | "rush" => Act::Rush,
+        "glide" => Act::Glide,
+        "hover" => Act::Hover,
+        _ => Act::Rest,
+    };
+    let frames: usize = get(3, "1").parse().unwrap_or(1);
+    let (view, depth) = (get(4, "side"), get(6, "skin"));
+    let cell: f32 = get(7, "0.006").parse().unwrap_or(0.006);
+    let body = it.grow(cell * it.size);
+    println!(
+        "{}: {} vertices, {} triangles",
+        it.name,
+        body.vertices.len(),
+        body.indices.len() / 3
+    );
+    let bones = (depth != "skin").then(|| it.skeleton(0.005 * it.size));
+    let inside = (depth == "organs").then(|| {
+        let all = it.innards(0.005 * it.size);
+        for o in all.organs.iter().filter(|o| o.litres > 0.0) {
+            let share = o.litres * 1.05 / it.mass * 1000.0;
+            println!(
+                "  {}: {:.3} ml, {share:.1} thousandths",
+                o.name,
+                o.litres * 1000.0
+            );
+        }
+        all.body
+    });
+    let who = body.eyes.first().map_or(AnimalEye::Mouse, |e| e.who);
+    let recipe = EyeRecipe::animal(who, it.seed as u32);
+    let eye = Eye::new(recipe.anatomy, &recipe.iris, &recipe.sclera);
+    let (w, h) = if frames > 1 { (430, 400) } else { (1200, 900) };
+    let columns = frames.min(4);
+    let rows = frames.div_ceil(columns);
+    let mut sheet = image::RgbImage::new((w * columns) as u32, (h * rows) as u32);
+    let beat: f32 = get(8, "1").parse().unwrap_or(1.0);
+    for f in 0..frames {
+        let pose = it.pose(
+            act,
+            0.3 * f32::from(u8::from(frames == 1)) + beat * f as f32 / frames as f32,
+        );
+        let mut shape = layer(
+            &body,
+            bones.as_ref(),
+            inside.as_ref(),
+            depth == "muscles",
+            &pose,
+        );
+        let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
+        for p in &shape.2 {
+            (low, high) = (low.min(p.0), high.max(p.0));
+        }
+        let across = high - low;
+        let (mut c, mut long) = ((low + high) * 0.5, across.max_element().max(across.y * 1.4));
+        let way = match view.as_str() {
+            "front" => vec3(0.45, 0.15, 1.0),
+            "back" => vec3(0.6, 0.45, -1.0),
+            "top" => vec3(0.25, 1.0, 0.1),
+            "under" => vec3(0.25, -0.6, 0.6),
+            "head" => vec3(0.80, 0.12, 0.70),
+            "profile" => vec3(1.0, 0.0, 0.02),
+            "three" => vec3(0.9, 0.4, 0.8),
+            _ => vec3(1.0, 0.08, 0.14),
+        }
+        .normalize();
+        if matches!(view.as_str(), "head" | "profile") {
+            let (turn, start) = pose.joints[bone::HEAD];
+            let b = it.bones[bone::HEAD];
+            c = start + turn * (b.tail - b.head) * it.size * 0.42;
+            long = b.head.distance(b.tail) * it.size * 1.15;
+            long = long.max(0.25 * it.size);
+        }
+        let mut camera = Camera::new(c + way * long * 2.0, c, 2.1);
+        camera.fine = (it.size * 1.1).min(1.0);
+        // A tail that hangs below the feet needs a branch to sit on.
+        let perched = !matches!(view.as_str(), "head" | "profile")
+            && act == Act::Rest
+            && low.y < -0.05 * long
+            && it.name != "sea otter";
+        if perched {
+            branch(&mut shape, 0.030 * across.y, across.y);
+        }
+        let floor = if view == "under" {
+            low.y - 40.0 * long
+        } else if matches!(act, Act::Rest | Act::Go) && !perched {
+            0.0
+        } else {
+            low.y - 0.5 * long
+        };
+        let pic = draw(
+            &shape,
+            &body,
+            &eye,
+            (&pose, (low + high) * 0.5),
+            &camera,
+            (w, h),
+            &|_| floor,
+        );
+        develop(&pic, &mut sheet, (f % columns * w, f / columns * h), (w, h));
+    }
+    sheet
+        .save(get(0, "creature.png"))
+        .expect("the picture could not be saved");
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let get = |i: usize, or: &str| args.get(i).cloned().unwrap_or(or.into());
+    let (out, who, what) = (get(0, "fauna.png"), get(1, "deer"), get(2, "stand"));
+    let frames: usize = get(3, "1").parse().unwrap_or(1);
+    let view = get(4, "side");
+    let seed = get(5, "3").parse().unwrap_or(3);
+    let it = match who.as_str() {
+        "condor" => Some(Creature::condor(seed)),
+        "flamingo" => Some(Creature::flamingo(seed)),
+        "hummingbird" => Some(Creature::hummingbird(seed)),
+        "macaw" => Some(Creature::macaw(seed)),
+        "toucan" => Some(Creature::toucan(seed)),
+        "sealion" => Some(Creature::sea_lion(seed)),
+        "otter" => Some(Creature::sea_otter(seed)),
+        "garibaldi" => Some(Creature::garibaldi(seed)),
+        "shark" => Some(Creature::leopard_shark(seed)),
+        "ray" => Some(Creature::bat_ray(seed)),
+        "bee" => Some(Creature::honey_bee(seed)),
+        "monarch" => Some(Creature::monarch(seed)),
+        "morpho" => Some(Creature::blue_morpho(seed)),
+        "jelly" => Some(Creature::moon_jelly(seed)),
+        _ => None,
+    };
+    if let Some(it) = it {
+        return creature(&it, &get);
+    }
+    let plan = match who.as_str() {
+        "buck" => Plan::buck(3),
+        "horse" => Plan::horse(seed),
+        "bear" => Plan::bear(seed),
+        "raccoon" => Plan::raccoon(seed),
+        "mouse" => Plan::mouse(seed),
+        "wolf" => Plan::wolf(seed),
+        "lynx" => Plan::lynx(seed),
+        _ => Plan::deer(3),
+    };
+    // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
+    let cell = if frames > 1 { 0.009 } else { 0.0055 } * (plan.hip / 0.5).min(1.0);
+    let body = plan.grow(get(7, "").parse().unwrap_or(cell));
+    println!(
+        "{}: {} vertices, {} triangles",
+        plan.name,
+        body.vertices.len(),
+        body.indices.len() / 3
+    );
+    let depth = get(6, "skin");
+    let bones = (depth != "skin").then(|| plan.skeleton(0.007 * plan.hip));
+    let inside = (depth == "organs").then(|| {
+        let all = plan.innards(0.006 * plan.hip);
+        for o in all.organs.iter().filter(|o| o.litres > 0.0) {
+            println!("  {}: {:.1} ml", o.name, o.litres * 1000.0);
+        }
+        all.body
+    });
+    let recipe = EyeRecipe::animal(plan.sight, plan.seed as u32);
+    let eye = Eye::new(recipe.anatomy, &recipe.iris, &recipe.sclera);
+    let hill = view == "hill";
+    let ground = move |p: Vec2| {
+        if hill {
+            0.16 * p.y + 0.05 * (p.x * 3.0).sin() * (p.y * 2.6).sin()
+        } else {
+            0.0
+        }
+    };
+    let pace = (plan.hip / 0.85).min(1.0).sqrt();
+    let (speed, head) = match what.as_str() {
+        "walk" => (1.25, Head::Easy),
+        "trot" => (3.2, Head::Easy),
+        "canter" => (6.0, Head::Easy),
+        "gallop" => (if who == "horse" { 13.0 } else { 9.5 }, Head::Easy),
+        "graze" => (0.0, Head::Ground),
+        "alert" => (0.0, Head::Look(vec3(4.0, 1.0, 5.0))),
+        _ => (0.0, Head::Easy),
+    };
+    let speed = speed * pace;
+    let alarm = if what == "alert" {
+        0.6
+    } else if what == "gallop" {
+        1.0
+    } else {
+        0.0
+    };
+    let want = Intent {
+        speed,
+        turn: 0.0,
+        head,
+        alarm,
+    };
+    let mut walker = Walker::new(&plan, Vec3::ZERO, 0.0);
+    while walker.speed < speed - 0.01 || walker.gait.fract() != 0.0 {
+        walker.step(0.005, &want, ground);
+    }
+    for _ in 0..600 {
+        walker.step(0.005, &want, ground);
+    }
+    while speed > 0.0 && walker.phase > 0.02 {
+        walker.step(0.001, &want, ground);
+    }
+    let lies = what == "lie";
+    walker.rest(lies);
+    if lies && frames == 1 {
+        walker.settle();
+        walker.step(0.005, &want, ground);
+    }
+    let (w, h) = if frames > 1 { (430, 400) } else { (1200, 900) };
+    let columns = frames.min(4);
+    let rows = frames.div_ceil(columns);
+    let mut sheet = image::RgbImage::new((w * columns) as u32, (h * rows) as u32);
+    for f in 0..frames {
+        let long = plan.bones[5].tail.z - plan.bones[0].head.z;
+        let k = (plan.hip / 0.85).max(long / 1.75);
+        let c = walker.at + vec3(0.0, 0.72 * plan.hip / 0.85, 0.05 * k);
+        let mut camera = match view.as_str() {
+            "front" => Camera::new(c + vec3(1.7, 0.35, 3.6) * k, c, 1.9),
+            "back" => Camera::new(c + vec3(2.2, 0.7, -3.4) * k, c, 1.9),
+            "head" | "face" | "profile" => {
+                let bone = plan.bones[5];
+                let (turn, start) = walker.pose().joints[5];
+                let long = bone.head.distance(bone.tail);
+                let at = start + turn * (bone.tail - bone.head) * 0.45;
+                let from = match view.as_str() {
+                    "face" => vec3(0.05, 0.10, 1.0),
+                    "profile" => vec3(1.0, 0.0, 0.0),
+                    _ => vec3(0.75, 0.10, 0.75),
+                };
+                Camera::new(at + from * 4.0 * long, at, 2.9)
+            }
+            "eye" => {
+                let (at, turn) = body.eyes[0].posed(&body.rest, &walker.pose());
+                let from = turn * vec3(0.0, 0.10, 1.0) + vec3(0.0, 0.0, 0.25);
+                Camera::new(at + from * 0.45 * k, at, 3.4)
+            }
+            "legs" => Camera::new(
+                c + vec3(2.6, -0.2, 0.9) * k,
+                c + vec3(0.0, -0.40, 0.0) * k,
+                2.2,
+            ),
+            _ => Camera::new(
+                c + vec3(4.2, 0.25, 0.6) * k,
+                c,
+                if speed > 5.0 { 1.75 } else { 2.1 },
+            ),
+        };
+        camera.fine = (plan.hip / 0.6).min(1.0);
+        let pic = {
+            let shape = layer(
+                &body,
+                bones.as_ref(),
+                inside.as_ref(),
+                depth == "muscles",
+                &walker.pose(),
+            );
+            let middle = walker.at + Vec3::Y * 0.6 * camera.fine;
+            draw(
+                &shape,
+                &body,
+                &eye,
+                (&walker.pose(), middle),
+                &camera,
+                (w, h),
+                &ground,
+            )
+        };
+        develop(&pic, &mut sheet, (f % columns * w, f / columns * h), (w, h));
+        if speed > 0.0 {
+            let t = walker.stride() / speed / frames as f32;
+            for _ in 0..100 {
+                walker.step(t / 100.0, &want, ground);
+            }
+        } else {
+            for _ in 0..100 {
+                walker.step(0.01, &want, ground);
+            }
+        }
+    }
+    sheet.save(out).expect("the picture could not be saved");
+}

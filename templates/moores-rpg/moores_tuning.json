@@ -1,0 +1,149 @@
+{
+  "schema_version": "1.0.0",
+  "template_id": "moores-rpg",
+  "source_audit": "docs/ports/moores-rpg/01_feature_audit.md",
+  "simulation": {
+    "fixed_step_hz": 60.0,
+    "canonical_skeleton": "humanoid_unified_24",
+    "rollback_enabled": true
+  },
+  "feel_spec_overrides": {
+    "locomotion.walk_speed_mps": 2.1,
+    "locomotion.run_speed_mps": 5.4,
+    "locomotion.sprint_speed_mps": 7.6,
+    "locomotion.crouch_speed_mps": 1.6,
+    "locomotion.horse_gallop_mps": 12.5,
+    "survival.hunger_drain_per_hour": 4.2,
+    "survival.thirst_drain_per_hour": 6.0,
+    "survival.cold_exposure_threshold_c": 4.0
+  },
+  "pose_search": {
+    "enabled": true,
+    "trajectory_history_secs": 0.45,
+    "trajectory_future_secs": 0.65,
+    "sample_interval_secs": 0.1,
+    "inertial_blend_half_life_secs": 0.12,
+    "cost_weights": {
+      "root_velocity": 1.25,
+      "root_facing": 0.9,
+      "foot_position": 1.6,
+      "foot_velocity": 1.1,
+      "pose_continuing_bias": -0.15
+    },
+    "combat_stance_layers": [
+      "Unarmed",
+      "TwoHandedMelee",
+      "DualMelee",
+      "SwordAndShield",
+      "MeleeAndSpell",
+      "DualSpell",
+      "RangedBow",
+      "Mounted"
+    ],
+    "anim_notify_windows": [
+      "AllowAttackQueueing",
+      "ChargeableSpell",
+      "DisableMovementInput",
+      "MeleeAttackActive",
+      "RangedAttackRelease",
+      "Staggering"
+    ]
+  },
+  "celestial_vault": {
+    "time_scale_game_mins_per_real_min": 24.0,
+    "start_julian_day": 2461000.5,
+    "latitude_deg": 51.5,
+    "longitude_deg": -1.8,
+    "lunar_synodic_period_days": 29.530588,
+    "initial_moon_age_days": 14.7,
+    "star_catalog_magnitude_limit": 6.2,
+    "auto_exposure_ev_bias": 1.2,
+    "diurnal_temperature_c": {
+      "dawn": 6.0,
+      "noon": 19.5,
+      "dusk": 12.0,
+      "midnight": 2.5
+    }
+  },
+  "lockpicking": {
+    "pick_rotation_range_deg": [-90.0, 90.0],
+    "cylinder_unlock_angle_deg": 90.0,
+    "tension_stress_per_sec": 1.35,
+    "pick_break_threshold": 1.0,
+    "haptic_rattle_hz": 28.0,
+    "difficulties": {
+      "Novice": {
+        "sweet_spot_half_width_deg": 18.0,
+        "partial_turn_falloff_deg": 35.0,
+        "pick_durability_mult": 1.5,
+        "xp_reward": 25
+      },
+      "Apprentice": {
+        "sweet_spot_half_width_deg": 12.0,
+        "partial_turn_falloff_deg": 26.0,
+        "pick_durability_mult": 1.15,
+        "xp_reward": 50
+      },
+      "Adept": {
+        "sweet_spot_half_width_deg": 7.5,
+        "partial_turn_falloff_deg": 18.0,
+        "pick_durability_mult": 1.0,
+        "xp_reward": 100
+      },
+      "Expert": {
+        "sweet_spot_half_width_deg": 4.5,
+        "partial_turn_falloff_deg": 12.0,
+        "pick_durability_mult": 0.8,
+        "xp_reward": 175
+      },
+      "Master": {
+        "sweet_spot_half_width_deg": 2.2,
+        "partial_turn_falloff_deg": 7.5,
+        "pick_durability_mult": 0.65,
+        "xp_reward": 300
+      }
+    }
+  },
+  "dynamic_books": {
+    "page_texture_resolution": [1024, 1440],
+    "page_turn_duration_secs": 0.42,
+    "font_families": ["MedievalSharp", "Cardinal", "Carlito"],
+    "default_font_size_pt": 22,
+    "max_chars_per_page": 680,
+    "starter_books": [
+      {
+        "id": "book_chronicles_of_smallworld",
+        "title": "Chronicles of the Northern Vale",
+        "binding_style": "RedLeather",
+        "pages": [
+          "Chapter I: When the twin moons align over Stone Acre, the old wardens kindle the ridge beacons.",
+          "Chapter II: Travellers crossing the river ford should mind the spring thaw and shallow-water eddies."
+        ]
+      }
+    ]
+  },
+  "water": {
+    "jerlov_profile": "Coastal3C",
+    "lake_gerstner_cascades": [
+      { "wavelength_m": 14.0, "amplitude_m": 0.14, "steepness": 0.35, "speed_mps": 3.1, "direction_deg": 32.0 },
+      { "wavelength_m": 6.5, "amplitude_m": 0.07, "steepness": 0.42, "speed_mps": 2.2, "direction_deg": 74.0 }
+    ],
+    "river_flow_mps": 2.4,
+    "river_to_lake_blend_distance_m": 18.0,
+    "buoyancy_density_kg_m3": 1000.0,
+    "swim_submerge_depth_m": 1.15
+  },
+  "input_context_stack": [
+    "Gameplay",
+    "Mounted",
+    "UiNav",
+    "Inventory",
+    "SpellsMenu",
+    "Trade",
+    "Container",
+    "Crafting",
+    "Enchanting",
+    "Reading",
+    "Lockpicking"
+  ]
+}

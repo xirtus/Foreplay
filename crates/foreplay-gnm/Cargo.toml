@@ -1,0 +1,13 @@
+[package]
+name = "foreplay-gnm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MPL-2.0 AND Apache-2.0"
+description = "Rust reader and evaluator for Google's GNM Head and Body shape models (Apache-2.0): identity, expression, pose and semantic face sampling"
+repository = "https://github.com/xirtus/Foreplay"
+publish = false
+
+[dependencies]
+thiserror = { workspace = true }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }

@@ -1,0 +1,94 @@
+//! Animals for Foreplay, grown from measurements.
+//!
+//! A [`Plan`] is an animal on paper: where its joints are, and how much flesh
+//! lies on each bone. [`Plan::grow`] turns it into a skinned [`Body`] with a
+//! coat. A [`Walker`] moves it: it plants each foot where the ground is, picks
+//! the walk, trot or gallop that fits its speed and size, and bends the legs
+//! the way the joints really bend. Nothing here is an animation clip.
+//!
+//! What does not stand on four legs is a [`Creature`]: birds with real feathers,
+//! sea animals, insects and a jelly. An [`Act`] and a time give its pose.
+//! Everything has bones or a shell, muscles and organs under its skin.
+//!
+//! Metres, seconds, y up, the animal faces +z.
+//!
+//! ```
+//! use foreplay_fauna::{Intent, Plan, Walker};
+//! let plan = Plan::deer(1);
+//! let body = plan.grow(0.03);
+//! let mut deer = Walker::new(&plan, bevy_math::Vec3::ZERO, 0.0);
+//! deer.step(0.016, &Intent::go(1.2), |_| 0.0);
+//! let pose = deer.pose();
+//! assert_eq!(pose.joints.len(), body.rest.len());
+//! ```
+
+#![allow(clippy::needless_range_loop)] // The index is the side or the joint.
+#![allow(clippy::too_many_arguments)]
+
+pub mod batray;
+mod bear;
+mod bird;
+mod bird_inside;
+mod birds;
+pub mod butterfly;
+mod camel;
+mod coat;
+pub mod condor;
+mod creature;
+mod deer;
+mod feather;
+mod fish;
+pub mod flamingo;
+mod flesh;
+mod fur;
+mod gait;
+pub mod garibaldi;
+mod hide;
+pub mod honey_bee;
+mod horse;
+mod horse_coat;
+pub mod hummingbird;
+mod insect;
+mod jelly;
+pub mod leopard;
+mod lids;
+mod lynx;
+pub mod macaw;
+mod marine;
+mod monarch_wing;
+mod morpho_wing;
+pub mod moon_jelly;
+mod mouse;
+mod muscle;
+mod organs;
+mod parts;
+mod paws;
+mod plan;
+mod plumage;
+mod raccoon;
+mod scales;
+pub mod sea_lion;
+pub mod sea_otter;
+pub mod shape;
+mod skeleton;
+pub mod swim;
+pub mod toucan;
+mod wild_coat;
+pub mod wing;
+mod wolf;
+
+pub use coat::Skin;
+pub use creature::{Act, Creature};
+pub use flesh::{Body, Vertex};
+pub use foreplay_eyes::AnimalEye;
+pub use gait::{Effort, Head, Intent, Pose, Walker};
+pub use hide::Hide;
+pub use horse_coat::Paint;
+pub use lids::Eyeball;
+pub use muscle::{Job, Muscle, State};
+pub use organs::{Innards, Organ, Tissue};
+pub use paws::Paw;
+pub use plan::{Bone, Flesh, Gait, Leg, Lock, Plan, bone};
+pub use plumage::{Barb, Feather3, Loft, Slice, Vane, coat};
+pub use scales::{Speck, WingSkin};
+pub use wild_coat::Wild;

@@ -1,0 +1,78 @@
+{
+  "audit": "niagara-continuum-nanite-tessera-rea-audit",
+  "sampled_at": "2026-12-21T08:03:00-06:00",
+  "scope": "read-only source and one focused test receipt",
+  "workspace": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine",
+  "ue": {
+    "root": "/Users/Shared/Epic Games/UE_5.9/Engine",
+    "version": "5.9.0",
+    "cl": "61469031",
+    "branch": "++UE5+Release-5.9",
+    "build_version_sha256": "1965dacf6d9f44b2d72e594db5dbc3441625f7a8a0ec996ffca9ca4e90bae624",
+    "counts": {
+      "niagara_cpp_h": 1649,
+      "niagara_ush_usf": 138,
+      "niagara_content_uasset": 1157,
+      "niagara_fluids_content_uasset": 530,
+      "niagara_fluids_cpp_h": 2,
+      "niagara_nanite_cpp_h": 18
+    }
+  },
+  "sha256": {
+    "crates/foreplay-render/src/continuum.rs": "912af6ade12ab1f1f15fe8aa424786b0a77c976d9c6734f271b11ed3961495af",
+    "crates/foreplay-render/src/continuum_vfx.rs": "f9024802cc3025757e1a31520cb323446a9a8ed55354c1d99768743e0fde75d2",
+    "crates/foreplay-render/src/tessera.rs": "110a93911d15581d4a6084d94aec90f649a9b75a51669a52838d98d3f0a22937",
+    "crates/foreplay-render/src/nanite_cluster_gpu.rs": "78f9b64ad92df36678e02efaf9a7941bab08aaeb4801c0c3556c705b4bf4f9a9",
+    "crates/foreplay-player/src/fluid_flux_pbr.rs": "9637b6c485cd388167aa546690271232073d722f7fd1243ce9e6e34e846867fb",
+    "crates/foreplay-player/src/bin/fluid_flux_v2.rs": "7db67bdf9fe6b52c89e3721c84ec342e0dc2345dad35b455d35eb21e6f7e3620",
+    "crates/foreplay-player/src/megawave_runtime.rs": "165ce25f94c8f2f9cbcaa2b4c499249f5d866284a010d20d89842a24dcb6df8f",
+    "crates/foreplay-player/src/main.rs": "23bce00a1e64fcc715f726b39a3561abf987ebaa62f631c94d7d6d16022513f7",
+    "crates/foreplay-physics/src/fluid_buoyancy.rs": "b3247e4aa53e9e1220c60c35b00946a13e67b9e015d9a69bd734d8a9dba72c8f",
+    "Engine/Plugins/FX/Niagara/Source/Niagara/Private/NiagaraGpuComputeDispatch.cpp": "bed68b2f15c4ec32d246608061793571989b6a9ca762290694f230fc32a99fab",
+    "Engine/Plugins/FX/Niagara/Source/Niagara/Public/NiagaraSpriteRendererProperties.h": "7381666e5eaf2c719ab1d411277c64166ae52cd5cfd558b8afabaa19dc7d4c3b",
+    "Engine/Source/Runtime/Renderer/Private/DeferredShadingRenderer.cpp": "2090e6a231632274d9b731c00f4b8ccd8af9b3a46fc3314d5b8a9854cb604bd7",
+    "Engine/Source/Runtime/Renderer/Private/Nanite/NaniteCullRaster.cpp": "dde44f52eb007c54151c82aa40f063582da24470c684a8829bd589f19989a5c0",
+    "Engine/Source/Runtime/Engine/Public/Rendering/NaniteStreamingManager.h": "e6f8cbf06c541d96fe7f403ad63dfdf674f19c85edee722d8cf0e2e73826ebcb"
+  },
+  "continuum_readback": {
+    "lbm_dims": [64, 32, 64],
+    "lbm_cells": 131072,
+    "lbm_cell_bytes": 48,
+    "lbm_env_bytes": 8,
+    "lbm_bytes_per_step": 7340032,
+    "gas_dims": [16, 16, 16],
+    "gas_voxel_bytes": 32,
+    "gas_bytes_per_step": 131072,
+    "total_bytes_per_step_zero_particles": 7471104,
+    "derivation": [
+      "64*32*64*(48+8) = 7,340,032",
+      "16*16*16*32 = 131,072",
+      "7,340,032 + 131,072 = 7,471,104"
+    ],
+    "note": "Both readback flags are true in ContinuumVfxWorld::step_gpu (continuum_vfx.rs:2557,2563). Particle readback is additional and conditional on non-empty particles."
+  },
+  "test_receipt": {
+    "command": "cargo test --locked --offline -p foreplay-render --lib tessera_pipeline_orchestrates_dgf128_codec_streaming_vsm_and_workgraph -- --nocapture",
+    "result": "1 passed; 0 failed; 0 ignored; 0 measured; 640 filtered out; finished in 0.01s",
+    "compile_finish": "Finished test profile in 6m51s",
+    "test_kind": "unit test (not a rendering test)",
+    "job": "bash-13632e9c68f94322"
+  },
+  "call_path_facts": [
+    "ContinuumWorld::advance_tiers calls tier0.step_gpu, tier1.step_vpfm, and conditionally tier2.step_coupled_gpu when tier2.solver.is_some().",
+    "ContinuumWorld::new sets tier2 = ContinuumDeformSolver::new_cpu() (solver None); ContinuumMatterSolver::new sets flip_gpu None.",
+    "ContinuumVfxWorld::step_gpu uses readback=true for the LBM and gas grid steps; step_continuum_particles_gpu maps particle/alive/indirect buffers and waits.",
+    "ContinuumIndirectArgs is only constructed/checked in continuum_vfx.rs/tests and is not bound to any draw_indirect call.",
+    "MegawaveWorldRuntime is constructed in foreplay-player main.rs:613 and tests; sync_megawave_runtime at hyper_draw.rs:3622 is dead_code and has no caller.",
+    "TesseraClusterPipeline::execute_frame_plan runs CPU cull/page/VSM/skin/workgraph functions and returns counts and elapsed_ms; it has no device/queue parameter and no draw call.",
+    "polyamour_model.rs:3171-3178 calls zero_copy_bridge.render_3d_into_native_texture with an empty |_pass| {} closure; the visible preview is the separate path-traced texture.",
+    "fluid_flux_pbr.rs:1953-1976 builds ClusterDagBuilder with 4 LODs for >=2000 triangles; :2096-2138 creates NaniteClusterCullerGpu; :2426-2467 calls draw_indirect for shadow and PBR passes; included by fluid_flux_v2.rs.",
+    "No Tessera symbol appears in hyper_draw.rs; Rainline has no Continuum/Tessera/nanite_cluster_gpu reference."
+  ],
+  "known_unknowns": [
+    "No native timing capture measured the readback cost; the number is derived from exact struct sizes and call flags.",
+    "No frame capture of UE Niagara/Nanite was taken; source reading only.",
+    "NiagaraFluids graphs are mostly .uasset content and were not fully decoded in this audit.",
+    "fluid_flux_v2 source presence/draw_indirect is verified; no p95 timing was measured."
+  ]
+}

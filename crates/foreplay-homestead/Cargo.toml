@@ -1,0 +1,23 @@
+[package]
+name = "foreplay-homestead"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Whole suburban houses grown from a brief: floor plans, trim, stairs, kitchens, furniture, siding and shingles, on the shared Hometown building model"
+
+[dependencies]
+bevy_math = { workspace = true }
+serde = { workspace = true }
+foreplay-hometown = { path = "../foreplay-hometown" }
+foreplay-rumple = { path = "../foreplay-rumple" }
+foreplay-polyamour = { path = "../foreplay-polyamour" }
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "944192b" }
+
+[dev-dependencies]
+foreplay-hometown = { path = "../foreplay-hometown", features = ["collapse"] }
+foreplay-flora = { path = "../foreplay-flora" }
+image = { workspace = true }
+
+[lints]
+workspace = true

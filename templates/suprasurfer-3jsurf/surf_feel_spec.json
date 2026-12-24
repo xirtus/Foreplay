@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0.0",
+  "template": "suprasurfer-3jsurf",
+  "target_threejs_version": "^0.186.0",
+  "render_backend": "WebGpuTsl",
+  "wasm_core_budget_kb": 128,
+  "simulation": {
+    "fixed_step_hz": 60.0,
+    "suspension_rays": 5,
+    "analytic_wave_parity": true
+  },
+  "wave_carving": {
+    "max_speed_mps": 15.0,
+    "suspension_spring": 10.0,
+    "suspension_damp": 1.0,
+    "throttle_accel_mps2": 6.75,
+    "turn_rate_low_speed_rad_s": 4.5,
+    "turn_rate_high_speed_rad_s": 1.35,
+    "heading_pull_straight": 8.0,
+    "heading_pull_carving": 4.0
+  },
+  "barrel_tube": {
+    "wave_height_m": 6.5,
+    "wave_aspect": 1.15,
+    "tube_length_m": 28.0,
+    "lip_wrap_deg": 310.0,
+    "lip_thickness_m": 0.65,
+    "peel_direction": 1.0,
+    "cross_section_segments": 139,
+    "impact_field_slots": 6,
+    "pocket_sweet_spot_offset": 0.42,
+    "foam_ball_push_gain": 1.35,
+    "tube_cam_fov_deg": 82.0
+  },
+  "air_tricks": {
+    "jump_impulse_mps": 3.0,
+    "air_yaw_rate_rad_s": 9.0,
+    "air_frames_for_trick": 45,
+    "landing_alignment_tolerance": 0.5,
+    "clean_landing_kick_mps": 0.75,
+    "clean_landing_zero_drag_secs": 2.0,
+    "combo_chain_grace_secs": 1.8,
+    "repeat_trick_decay": 0.75
+  },
+  "jerlov_water_optics": {
+    "preset": "Jerlov_1C",
+    "reference": "Solonenko & Mobley (2015)",
+    "petzold_phase_g": 0.924,
+    "ior": 1.333,
+    "absorption_rgb_inv_m": [0.295, 0.095, 0.056],
+    "scattering_rgb_inv_m": [0.165, 0.219, 0.278],
+    "shallow_color_hex": "0x1ca3ec",
+    "deep_color_hex": "0x042b44",
+    "surface_roughness": 0.08,
+    "transmission": 0.72,
+    "choppiness": 0.65,
+    "meniscus_thickness_m": 0.035
+  },
+  "feel_spec_overrides": {
+    "surf.max_speed": 15.0,
+    "surf.spring": 10.0,
+    "surf.damp": 1.0,
+    "surf.throttle": 6.75,
+    "surf.turn_rate_low": 4.5,
+    "surf.turn_rate_high": 1.35,
+    "surf.heading_pull_straight": 8.0,
+    "surf.heading_pull_carving": 4.0,
+    "surf.jump_impulse": 3.0,
+    "surf.air_yaw": 9.0,
+    "surf.land_tol": 0.5,
+    "surf.land_kick": 0.75,
+    "wave.height": 6.5,
+    "wave.tube_len": 28.0,
+    "wave.wrap_deg": 310.0,
+    "wave.lip_thick": 0.65,
+    "wave.choppiness": 0.65,
+    "optics.jerlov_g": 0.924,
+    "optics.ior": 1.333
+  }
+}

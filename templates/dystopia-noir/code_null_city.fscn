@@ -1,0 +1,124 @@
+[foreplay_scene name="CodeNullIsland" format=1]
+[feel_spec key="noir.detail_range_scale" value=2.0]
+[feel_spec key="noir.fog_density" value=0.0024]
+[feel_spec key="noir.fog_height_falloff" value=0.02]
+[feel_spec key="noir.ground_glow_inscatter" value=0.18]
+[feel_spec key="noir.puddle_ripple_intensity" value=1.0]
+[feel_spec key="noir.rain_intensity" value=0.85]
+[feel_spec key="noir.searchlight_intensity" value=1.25]
+[feel_spec key="noir.wetness" value=0.9]
+
+[node id="1:1" name="CodeNullIsland" type="Node3D" groups=["city_grid", "patrol_campaign", "world"]]
+atmosphere = "Rain-soaked cyberpunk noir island metropolis with exponential height haze, wet neon SSR asphalt, and volumetric searchlight beams"
+block_size_m = 70.0
+coast_radius_m = 3520.0
+deterministic_seed = 1337
+fixed_step_hz = 60.0
+grid_origin_m = -293.0
+pitch_m = 86.0
+position = Vec3(0.0, 0.0, 0.0)
+road_width_m = 16.0
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+
+[node id="2:1" name="SablePatrolSpinner" type="CharacterBody3D" parent="1:1" groups=["patrol_craft", "players", "sable"]]
+accel_mps2 = 26.0
+boost_speed_mps = 62.0
+floor_stop_on_slope = false
+hover_height_m = 0.85
+mass_kg = 1500.0
+max_slides = 4
+max_speed_mps = 44.0
+position = Vec3(-40.0, 12.0, 260.0)
+rig_path = ResourcePath("res://models/sable_patrol_spinner.glb")
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+sable_armour_max = 100.0
+scale = Vec3(1.0, 1.0, 1.0)
+
+[node id="3:1" name="SableSearchlight" type="SpotLight3D" parent="2:1" groups=["lights", "rain_beam", "searchlight"]]
+light_color = Color(0.84, 0.91, 1.0, 1.0)
+light_energy = 1.25
+position = Vec3(0.9, 1.03, 0.96)
+rotation = Quat(-0.26, 0.0, 0.0, 0.9656)
+scale = Vec3(1.0, 1.0, 1.0)
+spot_angle = 9.74
+spot_range = 220.0
+volumetric_beam_samples = 6
+
+[node id="4:1" name="SablePatrolCamera3D" type="Camera3D" parent="2:1" groups=["cameras"]]
+current = true
+far = 2600.0
+fov = 62.0
+near = 0.1
+position = Vec3(0.0, 2.2, 7.5)
+rotation = Quat(-0.08, 0.0, 0.0, 0.9968)
+scale = Vec3(1.0, 1.0, 1.0)
+
+[node id="5:1" name="KiteCombatDrone" type="CharacterBody3D" parent="2:1" groups=["drones", "kite", "players"]]
+boost_speed_mps = 31.0
+ceiling_m = 250.0
+cruise_speed_mps = 15.0
+dock_range_m = 9.0
+floor_stop_on_slope = false
+hull_max = 100.0
+max_slides = 4
+position = Vec3(0.0, 1.9, -0.35)
+radius_m = 0.55
+rig_path = ResourcePath("res://models/kite_combat_drone.glb")
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+shield_max = 100.0
+
+[node id="6:1" name="NoirRainAtmosphere" type="WorldEnvironment" parent="1:1" groups=["atmosphere", "environment"]]
+environment = ResourcePath("res://env/noir_overcast_env.tres")
+fog_color = Color(0.022, 0.022, 0.026, 1.0)
+fog_density = 0.0024
+fog_height_falloff = 0.02
+ground_glow_inscatter = 0.18
+horizon_color = Color(0.05, 0.05, 0.056, 1.0)
+puddle_coverage = 0.55
+quality_tier = "High"
+rain_intensity = 0.85
+wet_ssr_enabled = true
+wetness = 0.9
+
+[node id="7:1" name="NoirRainParticles" type="GPUParticles3D" parent="6:1" groups=["rain", "weather"]]
+amount = 16000
+emitting = true
+lifetime = 1.6
+position = Vec3(0.0, 18.0, 0.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+wind_xz = Vec2(1.6, 0.7)
+
+[node id="8:1" name="OvercastMoonLight" type="DirectionalLight3D" parent="6:1" groups=["lights"]]
+light_color = Color(0.82, 0.86, 1.0, 1.0)
+light_energy = 1.7
+position = Vec3(28.0, 120.0, -45.0)
+rotation = Quat(-0.42, 0.14, 0.06, 0.894)
+scale = Vec3(1.0, 1.0, 1.0)
+
+[node id="9:1" name="DowntownWetBoulevard" type="StaticBody3D" parent="1:1" groups=["downtown", "geometry", "wet_asphalt"]]
+color = Color(0.024, 0.026, 0.032, 1.0)
+constant_linear_velocity = Vec3(0.0, 0.0, 0.0)
+porosity = 0.85
+position = Vec3(0.0, 0.0, 0.0)
+puddle_ripple_intensity = 1.0
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+roughness = 0.025
+scale = Vec3(1.0, 1.0, 1.0)
+size = Vec3(602.0, 0.3, 602.0)
+
+[node id="10:1" name="EastCableStayedBridge" type="StaticBody3D" parent="1:1" groups=["bridge", "geometry", "harp_cables"]]
+constant_linear_velocity = Vec3(0.0, 0.0, 0.0)
+harp_cables_per_side = 9
+peak_deck_y_m = 35.6
+position = Vec3(1200.0, 12.0, -473.0)
+road_half_width_m = 8.0
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+span_m = 5200.0
+
+[connection signal="patrol_call_dispatched" from="2:1" to="5:1" method="_on_kite_deploy_ready"]
+
+[connection signal="searchlight_toggled" from="2:1" to="3:1" method="_on_sable_searchlight_toggle"]

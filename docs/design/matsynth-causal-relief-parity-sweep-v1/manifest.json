@@ -1,0 +1,446 @@
+{
+  "schema": "foreplay.matsynth-causal-relief-parity-sweep.v1",
+  "date": "2026-12-21",
+  "mode": "ENGINE R&D",
+  "state": "sweep_complete_no_parity_restoration",
+  "question": "After the MatSynth height-lineage fix, can Gaussian lobe budget or capture height amplitude restore HoloPrism/Gaussian relief parity on the same scene, camera and light?",
+  "source_commit": "825786683d13d6d58ca859cd8167adb0e8f3e790",
+  "capture_source": {
+    "path": "crates/foreplay-player/src/bin/fernbank_island/rt_proving_ground/gaussian_relief_capture.rs",
+    "sha256": "d5705e77d2186eb1540d7699a9c17554531f39145c8709d3ce9c9aefc6406b9f",
+    "note": "The capture binary also contains the working-tree capture changes relative to source_commit (lobe/amplitude env knobs and the fit diagnostics below)."
+  },
+  "protocol": {
+    "resolution": [
+      320,
+      240
+    ],
+    "tile_size_m": 1.8,
+    "texel_grid": [
+      16,
+      16
+    ],
+    "mm_per_texel": 112.5,
+    "height_amplitude_default_m": 0.045,
+    "basalt_center_world_m": [
+      -12.0,
+      3.8194058,
+      -108.0
+    ],
+    "island_seed": 5063543852120493643,
+    "camera": "PerspectiveCamera3D at center + 3.1*normal + 0.24*tangent, 37 deg vertical FOV, aspect 320/240, far 16.0; identical for both modes",
+    "light": "one directional light, toward surface = -(0.57*normal + 0.75*tangent + 0.32*bitangent).normalize(), rgb [1.0,0.91,0.79], intensity 3.4; identical for both modes",
+    "scene": "one WetBasalt MatsynthCausalTile from matsynth_bundle().rock_face, one WorldFieldCell32, radiative_feedback disabled; HoloPrism rendered first then Gaussian on the same scene with temporal history reset",
+    "metric": "ffmpeg 9.0.2 ssim/psnr filters on the sRGB PNG pair; full frame 320x240; central crop 200x140 at x=60,y=50",
+    "coverage": "accepted_pixels is the count of pixels where the Gaussian branch was used (gaussian_depths hit==1); other pixels fall back to the HoloPrism/tile baseline, so it must be reported with every metric",
+    "reproduce": "bash docs/design/matsynth-causal-relief-parity-sweep-v1/run_sweep.sh",
+    "metric_script": "python3 docs/design/matsynth-causal-relief-parity-sweep-v1/measure_parity.py docs/design/matsynth-causal-relief-parity-sweep-v1"
+  },
+  "knobs": {
+    "FOREPLAY_GAUSSIAN_RELIEF_LOBES": "integer, default 24; values above MAX_GAUSSIAN_RELIEF_LOBES (64) are clamped because the packed GPU struct and WGSL lobe loop are fixed at 64 (gaussian_relief.rs, gaussian_relief_live.wgsl)",
+    "FOREPLAY_GAUSSIAN_RELIEF_HEIGHT_AMP_M": "finite positive float, default 0.045; scales (normalized_height - 0.5) in matsynth_layer_to_causal_tile"
+  },
+  "baseline_24_lobes": {
+    "full_frame_ssim": 0.818789,
+    "full_frame_psnr_db": 17.36385,
+    "central_200x140_at_60_50_ssim": 0.740734,
+    "central_200x140_at_60_50_psnr_db": 14.689167,
+    "note": "reproduces docs/design/matsynth-causal-relief-after-height-fix numbers exactly (receipt accepted_pixels 42791, shared_depth_max_ndc_error 1.1920929e-7)"
+  },
+  "lobe_sweep": [
+    {
+      "label": "lobes-192",
+      "requested_lobe_budget": 192,
+      "effective_lobe_budget": 64,
+      "lobe_budget_clamped": true,
+      "fitted_lobe_count": 64,
+      "height_amplitude_m": 0.045,
+      "authored_height_bounds_m": [
+        -0.02054567,
+        0.010590174
+      ],
+      "accepted_pixels": 41727,
+      "accepted_pixels_hdr_delta_over_0_002": 41727,
+      "shared_depth_max_ndc_error": 1.1920929e-07,
+      "full_frame_ssim": 0.790006,
+      "full_frame_psnr_db": 15.806737,
+      "central_200x140_at_60_50_ssim": 0.711152,
+      "central_200x140_at_60_50_psnr_db": 13.172819,
+      "central_crop_mean_luma_8bit": {
+        "holoprism": 131.908,
+        "gaussian": 67.912
+      },
+      "texel_node_height_rms_residual_m": 0.0022544369500860687,
+      "dense_fit_vs_holoprism_height_rms_m": 0.004130449126993816,
+      "dense_fit_vs_holoprism_slope_rms_per_m": 0.08684215605878391,
+      "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004008113778258855,
+      "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+      "gaussian_slope_bound_uv": 4.3655615,
+      "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+      "gaussian_eval_ao_slope_term": 0.6858093,
+      "holoprism_eval_ao_slope_term": 0.07401067,
+      "gaussian_eval_env_amp_m": 0.02054567,
+      "holoprism_amplitude_m": 0.012960679,
+      "gaussian_height_bounds_m": [
+        -0.12673117836031056,
+        0.24042014855922242
+      ],
+      "artifacts": {
+        "fernbank_holoprism.png": "ba1cddbc659cd4b871302adee5169bd0a3486228b0e1ebefbdbee6cb19691750",
+        "fernbank_gaussian.png": "a55651a2b1119f206cf02e428e41c12794c8772a29da2a5bd40804706fd53e55",
+        "fernbank_holoprism.hdr": "e83bbb4bace102d9fa94b51b82cf490871e31f7a83735c91e38a96b7afc9a91c",
+        "fernbank_gaussian.hdr": "597e33b67f9ae0a3e4e8d8f6d2538cc5a87789dcfa44cb3474fa7d33070104e0",
+        "fernbank_gaussian_depth_delta.png": "06151006854fddf01f1cd56a4b62ac41206c0468c30163d8aba9013ad53cc84b",
+        "gaussian_relief_receipt.json": "30c80d45d371bec7db8542fe107c9f5edb51a1381b9a8f94f2f5a7fbe535657c"
+      }
+    },
+    {
+      "label": "lobes-24",
+      "requested_lobe_budget": 24,
+      "effective_lobe_budget": 24,
+      "lobe_budget_clamped": false,
+      "fitted_lobe_count": 24,
+      "height_amplitude_m": 0.045,
+      "authored_height_bounds_m": [
+        -0.02054567,
+        0.010590174
+      ],
+      "accepted_pixels": 42791,
+      "accepted_pixels_hdr_delta_over_0_002": 42654,
+      "shared_depth_max_ndc_error": 1.1920929e-07,
+      "full_frame_ssim": 0.818789,
+      "full_frame_psnr_db": 17.36385,
+      "central_200x140_at_60_50_ssim": 0.740734,
+      "central_200x140_at_60_50_psnr_db": 14.689167,
+      "central_crop_mean_luma_8bit": {
+        "holoprism": 131.908,
+        "gaussian": 81.627
+      },
+      "texel_node_height_rms_residual_m": 0.0035728822862467853,
+      "dense_fit_vs_holoprism_height_rms_m": 0.004413577899715445,
+      "dense_fit_vs_holoprism_slope_rms_per_m": 0.0809213029730926,
+      "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004270737198708958,
+      "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+      "gaussian_slope_bound_uv": 2.5682456,
+      "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+      "gaussian_eval_ao_slope_term": 0.5621951,
+      "holoprism_eval_ao_slope_term": 0.07401067,
+      "gaussian_eval_env_amp_m": 0.02054567,
+      "holoprism_amplitude_m": 0.012960679,
+      "gaussian_height_bounds_m": [
+        -0.05808805857286113,
+        0.15906078408916627
+      ],
+      "artifacts": {
+        "fernbank_holoprism.png": "613d2197574eab8d57a13123d11e3b033f2fd5c962dc29942bc587b5850ea950",
+        "fernbank_gaussian.png": "6bbaeeb1d144634981242dac0fa4917689e44ae2bd38a7d42dfb38bb4ac4c412",
+        "fernbank_holoprism.hdr": "f50213768e9bccbfcb23b1bdc819376a80ae22c3d2eba9270b498f55e79d323a",
+        "fernbank_gaussian.hdr": "6fa8b5449aabb0ea0e070b2028c0b316a3628b5b83d9720c31fd3a5795f90a0c",
+        "fernbank_gaussian_depth_delta.png": "7af10f8d60f805e0c8083df91366e3168163ab08e124736960549b24e62c87f1",
+        "gaussian_relief_receipt.json": "c00a0f051ccd2206935684a0ebe69090af8efb7286da6a780c54748e08ae5c5b"
+      }
+    },
+    {
+      "label": "lobes-48",
+      "requested_lobe_budget": 48,
+      "effective_lobe_budget": 48,
+      "lobe_budget_clamped": false,
+      "fitted_lobe_count": 48,
+      "height_amplitude_m": 0.045,
+      "authored_height_bounds_m": [
+        -0.02054567,
+        0.010590174
+      ],
+      "accepted_pixels": 42742,
+      "accepted_pixels_hdr_delta_over_0_002": 42687,
+      "shared_depth_max_ndc_error": 1.1920929e-07,
+      "full_frame_ssim": 0.785803,
+      "full_frame_psnr_db": 15.911098,
+      "central_200x140_at_60_50_ssim": 0.704636,
+      "central_200x140_at_60_50_psnr_db": 13.385519,
+      "central_crop_mean_luma_8bit": {
+        "holoprism": 131.908,
+        "gaussian": 70.627
+      },
+      "texel_node_height_rms_residual_m": 0.0026720327913842194,
+      "dense_fit_vs_holoprism_height_rms_m": 0.004407537716753395,
+      "dense_fit_vs_holoprism_slope_rms_per_m": 0.08963131889591922,
+      "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004286264313889994,
+      "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+      "gaussian_slope_bound_uv": 3.7220201,
+      "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+      "gaussian_eval_ao_slope_term": 0.6504731,
+      "holoprism_eval_ao_slope_term": 0.07401067,
+      "gaussian_eval_env_amp_m": 0.02054567,
+      "holoprism_amplitude_m": 0.012960679,
+      "gaussian_height_bounds_m": [
+        -0.0950633425187781,
+        0.21819302799779083
+      ],
+      "artifacts": {
+        "fernbank_holoprism.png": "ba1cddbc659cd4b871302adee5169bd0a3486228b0e1ebefbdbee6cb19691750",
+        "fernbank_gaussian.png": "c52157700c0a1aed1fcadf22891eefdfef4897b81e26317abab95861e1e6dd06",
+        "fernbank_holoprism.hdr": "e83bbb4bace102d9fa94b51b82cf490871e31f7a83735c91e38a96b7afc9a91c",
+        "fernbank_gaussian.hdr": "2e27dd794cb0181abe40a93a853376f2cff8b54dd05cbec25f9ba8030dbaaf29",
+        "fernbank_gaussian_depth_delta.png": "0acee39a53dae53ecc94364f6fe3c44cd4287b0007faec92d9442469a2c3dcb3",
+        "gaussian_relief_receipt.json": "3d2794808089165c935eac494d2f87dcb3002d4c94cdf7f533d41575f325220f"
+      }
+    },
+    {
+      "label": "lobes-64",
+      "requested_lobe_budget": 64,
+      "effective_lobe_budget": 64,
+      "lobe_budget_clamped": false,
+      "fitted_lobe_count": 64,
+      "height_amplitude_m": 0.045,
+      "authored_height_bounds_m": [
+        -0.02054567,
+        0.010590174
+      ],
+      "accepted_pixels": 41727,
+      "accepted_pixels_hdr_delta_over_0_002": 41727,
+      "shared_depth_max_ndc_error": 1.1920929e-07,
+      "full_frame_ssim": 0.790006,
+      "full_frame_psnr_db": 15.806737,
+      "central_200x140_at_60_50_ssim": 0.711152,
+      "central_200x140_at_60_50_psnr_db": 13.172819,
+      "central_crop_mean_luma_8bit": {
+        "holoprism": 131.908,
+        "gaussian": 67.912
+      },
+      "texel_node_height_rms_residual_m": 0.0022544369500860687,
+      "dense_fit_vs_holoprism_height_rms_m": 0.004130449126993816,
+      "dense_fit_vs_holoprism_slope_rms_per_m": 0.08684215605878391,
+      "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004008113778258855,
+      "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+      "gaussian_slope_bound_uv": 4.3655615,
+      "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+      "gaussian_eval_ao_slope_term": 0.6858093,
+      "holoprism_eval_ao_slope_term": 0.07401067,
+      "gaussian_eval_env_amp_m": 0.02054567,
+      "holoprism_amplitude_m": 0.012960679,
+      "gaussian_height_bounds_m": [
+        -0.12673117836031056,
+        0.24042014855922242
+      ],
+      "artifacts": {
+        "fernbank_holoprism.png": "ba1cddbc659cd4b871302adee5169bd0a3486228b0e1ebefbdbee6cb19691750",
+        "fernbank_gaussian.png": "a55651a2b1119f206cf02e428e41c12794c8772a29da2a5bd40804706fd53e55",
+        "fernbank_holoprism.hdr": "e83bbb4bace102d9fa94b51b82cf490871e31f7a83735c91e38a96b7afc9a91c",
+        "fernbank_gaussian.hdr": "597e33b67f9ae0a3e4e8d8f6d2538cc5a87789dcfa44cb3474fa7d33070104e0",
+        "fernbank_gaussian_depth_delta.png": "06151006854fddf01f1cd56a4b62ac41206c0468c30163d8aba9013ad53cc84b",
+        "gaussian_relief_receipt.json": "36217e66fad7ea53dac1476c95f8e06efeb5763f493a83065636f5d8c087c94e"
+      }
+    },
+    {
+      "label": "lobes-96",
+      "requested_lobe_budget": 96,
+      "effective_lobe_budget": 64,
+      "lobe_budget_clamped": true,
+      "fitted_lobe_count": 64,
+      "height_amplitude_m": 0.045,
+      "authored_height_bounds_m": [
+        -0.02054567,
+        0.010590174
+      ],
+      "accepted_pixels": 41727,
+      "accepted_pixels_hdr_delta_over_0_002": 41727,
+      "shared_depth_max_ndc_error": 1.1920929e-07,
+      "full_frame_ssim": 0.790006,
+      "full_frame_psnr_db": 15.806737,
+      "central_200x140_at_60_50_ssim": 0.711152,
+      "central_200x140_at_60_50_psnr_db": 13.172819,
+      "central_crop_mean_luma_8bit": {
+        "holoprism": 131.908,
+        "gaussian": 67.912
+      },
+      "texel_node_height_rms_residual_m": 0.0022544369500860687,
+      "dense_fit_vs_holoprism_height_rms_m": 0.004130449126993816,
+      "dense_fit_vs_holoprism_slope_rms_per_m": 0.08684215605878391,
+      "dense_fit_vs_remapped_holoprism_height_rms_m": 0.004008113778258855,
+      "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.003669632924525565,
+      "gaussian_slope_bound_uv": 4.3655615,
+      "holoprism_lipschitz_slope_bound_uv": 0.1598521,
+      "gaussian_eval_ao_slope_term": 0.6858093,
+      "holoprism_eval_ao_slope_term": 0.07401067,
+      "gaussian_eval_env_amp_m": 0.02054567,
+      "holoprism_amplitude_m": 0.012960679,
+      "gaussian_height_bounds_m": [
+        -0.12673117836031056,
+        0.24042014855922242
+      ],
+      "artifacts": {
+        "fernbank_holoprism.png": "ba1cddbc659cd4b871302adee5169bd0a3486228b0e1ebefbdbee6cb19691750",
+        "fernbank_gaussian.png": "a55651a2b1119f206cf02e428e41c12794c8772a29da2a5bd40804706fd53e55",
+        "fernbank_holoprism.hdr": "e83bbb4bace102d9fa94b51b82cf490871e31f7a83735c91e38a96b7afc9a91c",
+        "fernbank_gaussian.hdr": "597e33b67f9ae0a3e4e8d8f6d2538cc5a87789dcfa44cb3474fa7d33070104e0",
+        "fernbank_gaussian_depth_delta.png": "06151006854fddf01f1cd56a4b62ac41206c0468c30163d8aba9013ad53cc84b",
+        "gaussian_relief_receipt.json": "52b0a4527a0d87e286a3c85f93c9773a31db0b14ec8108266c317566f3aef583"
+      }
+    }
+  ],
+  "amplitude_sweep_at_24_lobes": [
+    {
+      "label": "amp-0.06",
+      "requested_lobe_budget": 24,
+      "effective_lobe_budget": 24,
+      "lobe_budget_clamped": false,
+      "fitted_lobe_count": 24,
+      "height_amplitude_m": 0.06,
+      "authored_height_bounds_m": [
+        -0.027394226,
+        0.014120231
+      ],
+      "accepted_pixels": 42499,
+      "accepted_pixels_hdr_delta_over_0_002": 42449,
+      "shared_depth_max_ndc_error": 1.1920929e-07,
+      "full_frame_ssim": 0.782519,
+      "full_frame_psnr_db": 16.033944,
+      "central_200x140_at_60_50_ssim": 0.687806,
+      "central_200x140_at_60_50_psnr_db": 13.464283,
+      "central_crop_mean_luma_8bit": {
+        "holoprism": 131.908,
+        "gaussian": 71.627
+      },
+      "texel_node_height_rms_residual_m": 0.004763842727564582,
+      "dense_fit_vs_holoprism_height_rms_m": 0.005884768152706317,
+      "dense_fit_vs_holoprism_slope_rms_per_m": 0.10789506273989545,
+      "dense_fit_vs_remapped_holoprism_height_rms_m": 0.005694314148494699,
+      "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.004892843269097728,
+      "gaussian_slope_bound_uv": 3.4243274,
+      "holoprism_lipschitz_slope_bound_uv": 0.21313606,
+      "gaussian_eval_ao_slope_term": 0.6312907,
+      "holoprism_eval_ao_slope_term": 0.096305005,
+      "gaussian_eval_env_amp_m": 0.027394226,
+      "holoprism_amplitude_m": 0.017280899,
+      "gaussian_height_bounds_m": [
+        -0.07745073986760435,
+        0.21208103306453627
+      ],
+      "artifacts": {
+        "fernbank_holoprism.png": "f80b7c32843d4c72a18e7096ba5f58046e6aaa79f0c71d452ab79d2c107ee363",
+        "fernbank_gaussian.png": "a3fa7ed748e9155c67144ef03bf145038e12ab2ab9feff68a3629f88a0ea5045",
+        "fernbank_holoprism.hdr": "95e17e0e91ff7fbf2fba8ab47c7818537c041dc428f82eef3b4d927d181d77f3",
+        "fernbank_gaussian.hdr": "196f2fb5a45407752e6bfb30dfb802d680331e19b42b2d32790c452493e92627",
+        "fernbank_gaussian_depth_delta.png": "4667d7cbe3cd31ea04a8909a8003a0db13c4e485e212cd9646559c82f8e0e3c7",
+        "gaussian_relief_receipt.json": "f7977874e79508ab24249d29f250f0eb56448c9900b34ca8c304575f8ab313b0"
+      }
+    },
+    {
+      "label": "amp-0.09",
+      "requested_lobe_budget": 24,
+      "effective_lobe_budget": 24,
+      "lobe_budget_clamped": false,
+      "fitted_lobe_count": 24,
+      "height_amplitude_m": 0.09,
+      "authored_height_bounds_m": [
+        -0.04109134,
+        0.021180348
+      ],
+      "accepted_pixels": 37893,
+      "accepted_pixels_hdr_delta_over_0_002": 37893,
+      "shared_depth_max_ndc_error": 1.1920929e-07,
+      "full_frame_ssim": 0.793377,
+      "full_frame_psnr_db": 16.008831,
+      "central_200x140_at_60_50_ssim": 0.666372,
+      "central_200x140_at_60_50_psnr_db": 13.199961,
+      "central_crop_mean_luma_8bit": {
+        "holoprism": 130.98,
+        "gaussian": 69.414
+      },
+      "texel_node_height_rms_residual_m": 0.0071457645724935705,
+      "dense_fit_vs_holoprism_height_rms_m": 0.00882715579943089,
+      "dense_fit_vs_holoprism_slope_rms_per_m": 0.1618426059461852,
+      "dense_fit_vs_remapped_holoprism_height_rms_m": 0.008541474397417917,
+      "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.00733926584905113,
+      "gaussian_slope_bound_uv": 5.1364913,
+      "holoprism_lipschitz_slope_bound_uv": 0.3197042,
+      "gaussian_eval_ao_slope_term": 0.7197502,
+      "holoprism_eval_ao_slope_term": 0.13782111,
+      "gaussian_eval_env_amp_m": 0.04109134,
+      "holoprism_amplitude_m": 0.025921358,
+      "gaussian_height_bounds_m": [
+        -0.11617611714572226,
+        0.31812156817833254
+      ],
+      "artifacts": {
+        "fernbank_holoprism.png": "145d31a8850d71d7e9d527963620beecde257b06d8e70c99b4f197e0d68b13d8",
+        "fernbank_gaussian.png": "3c3d005ebde293fcdf75c20ad0eebd9fb693e983532f9beb55096a8260453980",
+        "fernbank_holoprism.hdr": "130e1ce54a496cf9dfb03e5a4de7efbd07a324f60147e89ffd9b1a5a424a7a00",
+        "fernbank_gaussian.hdr": "f5a1be5ea28500c55a0aad9a0baf363120ab7a48ee50d5e526d0ffc254be35b9",
+        "fernbank_gaussian_depth_delta.png": "ee7bbdc35dc57f9d2bbe4cb3ec847cac80c1f4f6654e814c0a5fc3b637d1bdeb",
+        "gaussian_relief_receipt.json": "eb223432370450c791090fd75078d46c7d832a4097210f659c4e0d27986fdf9c"
+      }
+    },
+    {
+      "label": "amp-0.18",
+      "requested_lobe_budget": 24,
+      "effective_lobe_budget": 24,
+      "lobe_budget_clamped": false,
+      "fitted_lobe_count": 24,
+      "height_amplitude_m": 0.18,
+      "authored_height_bounds_m": [
+        -0.08218268,
+        0.042360697
+      ],
+      "accepted_pixels": 12202,
+      "accepted_pixels_hdr_delta_over_0_002": 12202,
+      "shared_depth_max_ndc_error": 1.1920929e-07,
+      "full_frame_ssim": 0.908436,
+      "full_frame_psnr_db": 20.425141,
+      "central_200x140_at_60_50_ssim": 0.746696,
+      "central_200x140_at_60_50_psnr_db": 16.043109,
+      "central_crop_mean_luma_8bit": {
+        "holoprism": 128.98,
+        "gaussian": 98.555
+      },
+      "texel_node_height_rms_residual_m": 0.014291529144987141,
+      "dense_fit_vs_holoprism_height_rms_m": 0.01765431159886178,
+      "dense_fit_vs_holoprism_slope_rms_per_m": 0.3236852118923704,
+      "dense_fit_vs_remapped_holoprism_height_rms_m": 0.017082948794835833,
+      "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.01467853169810226,
+      "gaussian_slope_bound_uv": 10.272983,
+      "holoprism_lipschitz_slope_bound_uv": 0.6394084,
+      "gaussian_eval_ao_slope_term": 0.8370404,
+      "holoprism_eval_ao_slope_term": 0.24225445,
+      "gaussian_eval_env_amp_m": 0.08218268,
+      "holoprism_amplitude_m": 0.051842716,
+      "gaussian_height_bounds_m": [
+        -0.23235223429144453,
+        0.6362431363566651
+      ],
+      "artifacts": {
+        "fernbank_holoprism.png": "6afff6812b3425e8a983559c07c3231dd418ff1e91b27a6dc4dfcf5c254ce014",
+        "fernbank_gaussian.png": "e177115cd744f5da1f6178a3236de3f2b6de2220a9aef931708e1b7d84752f1d",
+        "fernbank_holoprism.hdr": "a6c99cfae4de68d0c099b46c6ec4eb9e7edde7ca7c57d27889b9f76479869398",
+        "fernbank_gaussian.hdr": "2eea73b6f569ceea0b743578fff0d7bef5da6541d8dbd696d41defcd266a9cc7",
+        "fernbank_gaussian_depth_delta.png": "8a19c07fb1437a8bdff64f51d7e4508b55e79814fb007f4f1c54c176f16bcdb7",
+        "gaussian_relief_receipt.json": "ef1b2d13b69bde1d9469b78a4112a1aa3286d4a98a33f8764b37c2cc560e4fa3"
+      }
+    }
+  ],
+  "findings": [
+    "No lobe budget restores parity. 24 lobes (the original setting) is the best lobe-budget result. 48/64/96/192 are worse on both full-frame and crop SSIM/PSNR. 96 and 192 clamp to 64 lobes and are byte-identical to the 64-lobe capture.",
+    "Increasing the budget improves the fit to the 16x16 texel nodes (RMS residual 3.573 -> 2.672 -> 2.254 mm) but the dense fit-vs-HoloPrism slope error does not improve (0.0809 -> 0.0896 -> 0.0868 m/m RMS), and the rendered image gets darker (central-crop mean luma 81.63 -> 70.63 -> 67.91 vs HoloPrism 131.91).",
+    "The Gaussian evaluation shares the HoloPrism AO/self-shadow shader code but supplies a different conservative slope bound: 2.568 (24 lobes), 3.722 (48), 4.366 (64) per-UV versus HoloPrism lipschitz_max_slope 0.15985. The eval AO slope_term lip/(lip+2) is therefore 0.5622 / 0.6505 / 0.6858 versus 0.0740, and env_amp is 0.02055 vs 0.01296 m. This systematically darkens the Gaussian branch and tracks the worsening SSIM with lobe count. Most likely cause candidate; requires a shader-side probe to confirm.",
+    "The fit target is the 16x16 texel node field (uv = index/15), while HoloPrism shades a band-limited 4x4 cosine-Chebyshev transform compiled with cell-centre quadrature (uv=(index+0.5)/16). A half-texel/scale remap of the HoloPrism evaluation only moves the dense height RMS from 4.414 to 4.271 mm (24 lobes), so registration is not the main gap: the Gaussian fit is converging toward a different (non-band-limited) field than HoloPrism actually shades.",
+    "Height amplitude does not give a coverage-equivalent win. 0.18 m reports SSIM 0.9084 / PSNR 20.43 dB (crop 0.7467 / 16.04 dB) but accepted_pixels collapses 42791 -> 12202 (28.5% of baseline coverage; 15.9% of the frame), because unaccepted pixels fall back to the HoloPrism path. 0.06 and 0.09 m are worse and also lose coverage (42499 / 37893 accepted). This is not parity evidence."
+  ],
+  "limitations": [
+    "Single 320x240 capture, one basalt tile at 1.8 m / 16x16 texels (112.5 mm/texel), one camera and one directional light; not a trim-sheet or high-density proof.",
+    "The present build caps lobes at 64 in the GPU layout/WGSL; 96 and 192 were run, clamped and recorded, not genuinely evaluated.",
+    "SSIM/PSNR are over the full frame and a fixed central crop; coverage (accepted_pixels) differs between sweep points and is not coverage-matched.",
+    "The shader AO/shadow bound asymmetry is an inference from shader source and measured bounds/luma, not a controlled ablation; the next probe is a shader-side change outside this task write scope.",
+    "Source commit HEAD moved during the work (e4114fd -> 8257866) and other agents had uncommitted work in the tree; only the capture file and this directory are authored by this task."
+  ],
+  "artifacts": {
+    "metrics": "sweep_metrics.json",
+    "measure_script": "measure_parity.py",
+    "run_script": "run_sweep.sh",
+    "captures": "lobes-{24,48,64,96,192}/ and amp-{0.06,0.09,0.18}/ each with fernbank_holoprism.{png,hdr}, fernbank_gaussian.{png,hdr}, fernbank_gaussian_depth_delta.png, gaussian_relief_receipt.json, stdout.log, stderr.log"
+  },
+  "script_sha256": {
+    "measure_parity.py": "9b9b3cab376a61bcc354331d818e0fa6a587346da4a4774c8d7ae0420efd63f2",
+    "run_sweep.sh": "efdf9cec6a7c071b63cc1800b3e7aea5cc2a7caff145fcdd3ec7c1c3d32a4d55"
+  }
+}

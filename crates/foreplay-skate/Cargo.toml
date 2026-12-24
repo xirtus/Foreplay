@@ -1,0 +1,23 @@
+[package]
+name = "foreplay-skate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Skateboarding for Foreplay games: seeded concrete parks, a rider whose whole body answers the Skate v2 rig, a board, and a pilot that rides lines of tricks"
+
+[dependencies]
+bevy_math = { workspace = true }
+foreplay-motion = { path = "../foreplay-motion" }
+foreplay-people = { path = "../foreplay-people" }
+foreplay-physics = { path = "../foreplay-physics" }
+
+[dev-dependencies]
+foreplay-flora = { path = "../foreplay-flora" }
+# The poured concrete: Matsynth materials that go through a piece.
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "b2a2a9a" }
+foreplay-persona = { path = "../foreplay-persona" }
+image = { workspace = true }
+
+[lints]
+workspace = true

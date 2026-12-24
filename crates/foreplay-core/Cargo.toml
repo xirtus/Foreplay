@@ -8,10 +8,15 @@ description = "Godot-parity SceneTree, 260+ ClassDB, Skeleton3D/AnimationTree, c
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-caves = { path = "../foreplay-caves" }
+foreplay-quarry = { path = "../foreplay-quarry" }
 bevy_ecs = { workspace = true }
 bevy_reflect = { workspace = true }
 bevy_math = { workspace = true, features = ["bevy_reflect"] }
+bytemuck = { workspace = true }
 cosmic-text = { workspace = true }
+libm = "0.2.16"
+rayon = "1.12"
 thiserror = { workspace = true }
 serde = { workspace = true }
 

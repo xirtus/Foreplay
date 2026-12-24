@@ -1,0 +1,69 @@
+{
+  "gate": "G5 — Groom / garment / cloth / material",
+  "round": 40,
+  "attempted_at_utc": "2026-12-21T23:16:13Z",
+  "recorded_at_utc": "2026-12-21T23:22:00Z",
+  "result": "fail",
+  "signed": false,
+  "candidate_signed_receipt_issued": false,
+  "summary": "G5 FAIL — 0 PASS / 4 FAIL, partial evidence only. Full-source groom counts and cloth render/sim arrays are externally verified; there are partial guide/follower and one-clip cloth successes. No full-count all-three assembled groom render, no authored cards/LOD/physics survival, no two-body-shape cloth settlement, no pose/intersection/LOD continuity proof. No candidate.",
+  "snapshot": {
+    "head": "0afa961f8a2a2a3354c147ed2102d82de7633012",
+    "content_sha256": "33b10a124151e41c06d9c2746bb9c390f0ab8bd0ba15bce4368c00c693727495",
+    "computed_at_utc": "2026-12-21T23:21:17Z",
+    "files": 4809,
+    "total_bytes": 859582001,
+    "method": "git archive HEAD tree; docs/persona/gates excluded",
+    "digest_log": "docs/persona/gates/logs/G5-groom-cloth-r40-tree-digest.txt",
+    "worktree_note": "HEAD 0afa961 (round-39 status refresh) clean-tree digest; 8 unrelated dirty files present at snapshot (concurrent docs/design edits). No G5 code changes by this audit."
+  },
+  "bullets": [
+    {
+      "id": "G5-1",
+      "status": "fail",
+      "evidence": "External UE C++ probe recorded all 3 grooms: 281,867 strands incl 3,380 guides, 11,475,378 vertices; per-strand vertex counts/guide flags/groups authenticated against dumps and manifest. Guide-only render boards cover all 3,380 guides for three alternative styles; later diagnostic rendered all 68,005 MessyWavy strands. But no assembled-character render of all three full-count grooms exists; full follower render is MessyWavy diagnostic only, and guide-only combined board has right-scalp see-through/cheek curves. No single checked test authenticates all per-strand counts directly.",
+      "smallest_gap": "Render all three full-count source grooms in the assembled character (follower strands, not guide subset) and record per-strand count/guide/group authentication."
+    },
+    {
+      "id": "G5-2",
+      "status": "fail",
+      "evidence": "Round8 maps source Width/Color/root-normal attributes (zero-width/zero-colour documented fallbacks; no silent recovery claim), but no checked-in reopen evidence for cards, strand LODs, physics and authored color; guide boards explicitly say no hair cards/textures/clumping/collision/physics/dynamic deformation, and show right-scalp see-through/cheek crossers (only guides visible). No fixed-camera all-three no-hole/bald-strip validation.",
+      "smallest_gap": "Persist and reopen one authored groom packet carrying cards/LOD/physics/authored colour, then capture fixed-camera assembled views showing no holes/bald strips."
+    },
+    {
+      "id": "G5-3",
+      "status": "fail",
+      "evidence": "Cloth C++ probe verifies 60,196 render vertices / 106,891 triangles, 18 render patterns, geometry/material refs and per-collection hasSim; CA_Casual_M_Outfit all 4 LODs report no simulation data (simPatterns=0) not simulated. Existing one-shape cloth: original-clip 121/121 gate and gravity-on 121/121, but synthetic shoulder clip fails (best strain 33/121 fail, 33 flips; round22 35/121 fail); no two-body-shape settlement exists. Thresholds (0.20 mm clearance, area [0.80,1.35], etc.) are recorded but no two-shape run satisfies them.",
+      "smallest_gap": "Run/settle the single accepted garment on a second body shape with the predeclared thresholds and report the result (plus missing-sim LOD note)."
+    },
+    {
+      "id": "G5-4",
+      "status": "fail",
+      "evidence": "Only isolated pieces exist: one groom root anchor moved 7.092 mm in a neck pose and returned; Studio hair LOD1 compact halves segments with near-lossless front-view metrics (68,005 curves both; LOD0 default vs LOD1). No pose-change stability test for head/body cloth+hair attachments together; no tolerance for garment/hair-card intersections vs body; synthetic cloth failure at shoulder (45/121 etc) remains. No silhouette-pop/identity LOD continuity evidence across views/poses; LOD1 is Studio-only and Player already uses 1 subdivision.",
+      "smallest_gap": "Run a fixed pose/LOD sweep with one assembled character, measure hair/cloth-body intersections against a predeclared tolerance, and record silhouette continuity across LOD transitions."
+    }
+  ],
+  "pass_count": 0,
+  "partial_count": 4,
+  "fail_count": 4,
+  "gaps": [
+    "No all-three full-count groom assembled-character render (only guide subset/all-MessyWavy diagnostics).",
+    "No cards/LOD/physics/authored-color reopen survival or fixed-camera no-hole validation.",
+    "No second-body-shape garment simulation/settlement under fixed thresholds; synthetic shoulder clip still fails.",
+    "No combined attachment pose stability, intersection tolerance, or LOD silhouette-continuity evidence."
+  ],
+  "evidence_sources": [
+    "docs/persona/mhpkg-groom-cpp-findings.md",
+    "docs/persona/mhpkg-groom-outfit-findings.md",
+    "docs/persona/mhpkg-cloth-cpp-findings.md",
+    "docs/persona/mhpkg-visual-board.md",
+    "docs/persona/research/cloth-research.md",
+    "docs/persona/tina-hair-round24.md",
+    "docs/persona/authored-groom-documents.md",
+    "docs/persona/super-persona-status.md"
+  ],
+  "verification_limits": [
+    "No heavy cloth/groom fixtures or renders were re-run in this audit; evidence is from existing checked-in receipts, UE C++ probe findings, docs, and code reads. Existing heavy probes are ignored/fixture-gated.",
+    "Snapshot HEAD 0afa961 includes round-39 status refresh; 8 unrelated worktree edits were excluded. No G5 receipt existed before this one."
+  ]
+}

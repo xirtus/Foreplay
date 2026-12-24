@@ -1,0 +1,83 @@
+{
+  "base_commit": "c62278bca656f3764aadaa02287d630257111029",
+  "board": "docs/design/continuum-tessera-closure-board.md (Wave D G4b)",
+  "checks": {
+    "passed": 13,
+    "total": 13
+  },
+  "evidence_files": [
+    {
+      "bytes": 13670,
+      "path": "README.md",
+      "sha256": "d0fb18a663ec8a8232c1c0825de1986690e3cae93dc64fd12cea9c38c15b03a8"
+    },
+    {
+      "bytes": 19178,
+      "path": "capture-off-control.png",
+      "sha256": "b8f7a44005afba10293ac3cb9ae2e84fd3ed96ae40494eb40ed7263e9b57cc96"
+    },
+    {
+      "bytes": 19085,
+      "path": "capture-off.png",
+      "sha256": "953f02d99746bc205896c4c13e7937aae95c82606ea211662d79569dde899598"
+    },
+    {
+      "bytes": 17570,
+      "path": "capture-on-minus-off.png",
+      "sha256": "13ee9307c91906b5d8f47cfa8b9ad1eea3ef2b6e6aa55a31f98ae54d5f83a471"
+    },
+    {
+      "bytes": 22982,
+      "path": "capture-on-step01.png",
+      "sha256": "83d9e377e6a6eccb5fbc195e8b6f04b344c0eab48ea91ac839bd69743efb69c0"
+    },
+    {
+      "bytes": 23376,
+      "path": "capture-on.png",
+      "sha256": "7f3b72a3b55cb45c393c86269b102465a39169ff0d13ed6ff92f83f41cb6bb43"
+    },
+    {
+      "bytes": 23341,
+      "path": "receipt.json",
+      "sha256": "2260e721be4d92da253fcf63ac405566e55e554a4cd8de95e73d2761f88d5da8"
+    }
+  ],
+  "generated_by": "cargo run -p foreplay-player --bin continuum_production_producer_proof -- --out docs/design/continuum-production-producer-v1 --steps <n>",
+  "linked_inputs": [
+    {
+      "bytes": 798,
+      "path": "docs/design/continuum-persistent-runtime-v1/authored_effect.json",
+      "sha256": "41454f24a0c7942f0eb835073cd43482889108888aff2c073d2ac97efc7436e9"
+    }
+  ],
+  "parameters": {
+    "size": 160,
+    "steps": 12
+  },
+  "recipe_sha256": "41454f24a0c7942f0eb835073cd43482889108888aff2c073d2ac97efc7436e9",
+  "schema": "continuum.production-producer-manifest/v1",
+  "slice": "G4b Continuum production producer — PlayerRuntime::unified_scene_input sets particles: Some via a persistent producer",
+  "source_files": [
+    {
+      "bytes": 18328,
+      "path": "crates/foreplay-player/src/continuum_producer.rs",
+      "sha256": "44b38f3901cc16a5239d8acb29a95d6735eb7c6b55059908e621c982ed0eac06"
+    },
+    {
+      "bytes": 69378,
+      "path": "crates/foreplay-player/src/runtime.rs",
+      "sha256": "bd3766dac8b483bd36d0ee2a59afede1b83aa813dc99c2584d23359a633bc2d2"
+    },
+    {
+      "bytes": 2964,
+      "path": "crates/foreplay-player/src/lib.rs",
+      "sha256": "3b8229835e1ca3ca5650ef6597e47d569f389ae8fe0a48b02b106c338384e0a7"
+    },
+    {
+      "bytes": 47197,
+      "path": "crates/foreplay-player/src/bin/continuum_production_producer_proof.rs",
+      "sha256": "4b2b31c7559500e9770f0badab3071566ec07ef22946960aee81717360eef17c"
+    }
+  ],
+  "verify": "for each entry in evidence_files/source_files/linked_inputs, sha256(file) == sha256 field"
+}

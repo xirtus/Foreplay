@@ -1,0 +1,34 @@
+[package]
+name = "foreplay-rehearsal"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MPL-2.0"
+description = "Point it at a folder of animations: it puts them on our skeleton, measures them, shows what our own moves lack, and trains the network that fills in a natural body"
+repository = "https://github.com/xirtus/Foreplay"
+publish = false
+
+[[bin]]
+name = "rehearse"
+path = "src/main.rs"
+
+[[bin]]
+name = "instinct-studio"
+path = "src/bin/instinct_studio.rs"
+required-features = ["app"]
+
+[features]
+default = []
+app = ["dep:egui", "dep:eframe"]
+
+[dependencies]
+bevy_math = { workspace = true }
+foreplay-core = { path = "../foreplay-core" }
+foreplay-motion = { path = "../foreplay-motion" }
+gltf = { workspace = true }
+miniz_oxide = "0.8"
+rayon = "1.12"
+serde = { workspace = true }
+serde_json = { workspace = true }
+egui = { workspace = true, optional = true }
+eframe = { workspace = true, optional = true }

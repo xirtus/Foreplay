@@ -1,0 +1,32 @@
+{
+  "id": "rehearsal",
+  "name": "Rehearsal & Instinct Studio (batch animation trainer and .fipack packs)",
+  "category": "character",
+  "summary": "Batch-trains Instinct (FPINST01 /rig/biped/core) and isolated RigInstinct buses (FPINST02 /rig/biped/anatomy, /rig/biped/aux, /rig/quadruped, /rig/arachnid, /rig/avian, /rig/custom/<slug>) with strict OSC/MIDI-style RigClass and schema_hash isolation and zero cross-class weight sharing. Exports checksummed FPACK02 multi-bus .fipack containers (backwards-compatible reader for FPACK01) with zero raw keyframes, inspects packs via CLI (rehearse pack / rehearse inspect), and provides a native egui desktop app (instinct-studio behind --features app). Enforces rights.txt and refuses output inside git repos.",
+  "status": "experimental",
+  "crate": "foreplay-rehearsal",
+  "paths": [
+    "crates/foreplay-rehearsal"
+  ],
+  "entry": [
+    "instinct::Instinct",
+    "rig_instinct::RigInstinct",
+    "rig_instinct::InstinctBus",
+    "pack::InstinctPack"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "learned-motion"
+  ],
+  "tags": [
+    "character",
+    "animation",
+    "tool"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/REHEARSAL.md"
+  ],
+  "notes": "CLI: cargo run --release -p foreplay-rehearsal -- pack [--rig auto|humanoid|universal] [--aux-bones CSV] [--tips CSV]|inspect|FOLDER. GUI: cargo run --release -p foreplay-rehearsal --features app --bin instinct-studio. OUT must be outside any git repository."
+}

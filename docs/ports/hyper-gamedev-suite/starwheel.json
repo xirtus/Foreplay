@@ -1,0 +1,15 @@
+{
+  "counts": {
+    "actions": 3,
+    "levels": 4,
+    "loot_rows_resolved": 0,
+    "required_item_matches": 0
+  },
+  "files": {
+    "starwheel.json": {
+      "bytes": 194,
+      "sha256": "75c7daf7ede330ef164911ba18113f1365520d3968344a84937e852e48e199fe"
+    }
+  },
+  "schema": "foreplay.starwheel/1"
+}

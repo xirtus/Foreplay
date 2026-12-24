@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "species": "hornbeam",
+  "seed": 19834179,
+  "height_m": 16.8,
+  "crown_radius_m": 5.2,
+  "crown_base_fraction": 0.24,
+  "crown_taper": 0.39,
+  "branch_angle_deg": 53.0,
+  "canopy_density": 1.18,
+  "leaf_length_m": [0.052, 0.125],
+  "leaf_width_ratio": [0.36, 0.54],
+  "leaf_cup": 0.49,
+  "serration": 0.79,
+  "vein_pairs": 14,
+  "leaf_pairs_per_shoot": 6,
+  "translucency": 0.64,
+  "maturity": 0.95,
+  "gravity": 1.0,
+  "light": 0.77,
+  "aridity": 0.21,
+  "wind": [0.65, 0.0, 0.32]
+}

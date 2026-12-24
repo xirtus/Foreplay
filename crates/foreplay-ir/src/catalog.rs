@@ -1,6 +1,13 @@
 //! Godot 4.4 Built-In Node Class Registry & Metadata Catalog.
 
-use crate::IrValue;
+use crate::{
+    IrValue,
+    continuum_recipe::{
+        CONTINUUM_EFFECT_ENABLED_PROPERTY, CONTINUUM_EFFECT_NODE_CLASS,
+        CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY,
+    },
+    flora_recipe::{FLORA_RECIPE_PROPERTY, FLORA_TREE_CLASS, FloraRecipe},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -20,12 +27,12 @@ impl NodeCategory {
     /// Returns the canonical Godot badge accent color [R, G, B, A] in 0.0..1.0 range.
     pub const fn badge_color(self) -> [f32; 4] {
         match self {
-            Self::Plain => [0.65, 0.65, 0.65, 1.0],      // Godot base gray
-            Self::Node2D => [0.35, 0.65, 0.95, 1.0],     // Godot 2D blue
-            Self::Node3D => [0.95, 0.45, 0.40, 1.0],     // Godot 3D red/coral
-            Self::ControlUi => [0.40, 0.85, 0.45, 1.0],  // Godot UI green
-            Self::Animation => [0.85, 0.45, 0.85, 1.0],  // Godot Animation magenta
-            Self::Audio => [0.95, 0.75, 0.35, 1.0],      // Godot Audio amber
+            Self::Plain => [0.65, 0.65, 0.65, 1.0],     // Godot base gray
+            Self::Node2D => [0.35, 0.65, 0.95, 1.0],    // Godot 2D blue
+            Self::Node3D => [0.95, 0.45, 0.40, 1.0],    // Godot 3D red/coral
+            Self::ControlUi => [0.40, 0.85, 0.45, 1.0], // Godot UI green
+            Self::Animation => [0.85, 0.45, 0.85, 1.0], // Godot Animation magenta
+            Self::Audio => [0.95, 0.75, 0.35, 1.0],     // Godot Audio amber
         }
     }
 }
@@ -243,6 +250,45 @@ fn build_catalog_specs() -> Vec<NodeClassSpec> {
         NodeClassSpec::new("MeshInstance3D", Some("Node3D"), NodeCategory::Node3D, "Renders a 3D geometry mesh.")
             .with_property("cast_shadow", IrValue::I64(1)),
 
+        NodeClassSpec::new(
+            FLORA_TREE_CLASS,
+            Some("Node3D"),
+            NodeCategory::Node3D,
+            "Seeded Flora tree with a versioned growth and leaf recipe.",
+        )
+        .with_property(
+            FLORA_RECIPE_PROPERTY,
+            FloraRecipe::default().to_value().expect("the default Flora recipe is valid"),
+        ),
+
+        NodeClassSpec::new(
+            crate::IGUAZU_EFFECT_NODE_CLASS,
+            Some("Node3D"),
+            NodeCategory::Node3D,
+            "Persistent Iguazu particle effect. The `continuum_recipe` property holds a \
+             ResourcePath to a foreplay.ir.continuum-recipe/v1 document (or the inline recipe JSON); \
+             PlayerRuntime resolves it at scene sync into the runtime's resident producer.",
+        )
+        .with_property(CONTINUUM_EFFECT_ENABLED_PROPERTY, IrValue::Bool(true))
+        .with_property(
+            CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY,
+            IrValue::F64(1.0),
+        ),
+
+        NodeClassSpec::new(
+            CONTINUUM_EFFECT_NODE_CLASS,
+            Some("Node3D"),
+            NodeCategory::Node3D,
+            "Older name of IguazuEffect3D; both load the same effect. The `continuum_recipe` property holds a \
+             ResourcePath to a foreplay.ir.continuum-recipe/v1 document (or the inline recipe JSON); \
+             PlayerRuntime resolves it at scene sync into the runtime's resident producer.",
+        )
+        .with_property(CONTINUUM_EFFECT_ENABLED_PROPERTY, IrValue::Bool(true))
+        .with_property(
+            CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY,
+            IrValue::F64(1.0),
+        ),
+
         NodeClassSpec::new("CSGBox3D", Some("Node3D"), NodeCategory::Node3D, "Constructive Solid Geometry box primitive.")
             .with_property("size", IrValue::Vec3([2.0, 2.0, 2.0])),
 
@@ -403,5 +449,153 @@ fn build_catalog_specs() -> Vec<NodeClassSpec> {
             .with_property("volume_db", IrValue::F64(0.0))
             .with_property("max_distance", IrValue::F64(100.0))
             .with_property("unit_size", IrValue::F64(10.0)),
+
+        // -------------------------------------------------------------
+        // 6. WAVE 28 CLOTH, B-SPLINE, VELLUM FLUID & CHARLIE FABRIC (4 classes)
+        // -------------------------------------------------------------
+        NodeClassSpec::new(
+            "ClothMesh3D",
+            Some("Node3D"),
+            NodeCategory::Node3D,
+            "Simulated 3D garment/cloth mesh with procedural weave preset and stencil layering.",
+        )
+        .with_property("weave_preset", IrValue::String("linen".into()))
+        .with_property("wetness", IrValue::F64(0.0))
+        .with_property("stiffness", IrValue::F64(0.95))
+        .with_property("stencil_layer", IrValue::I64(1)),
+
+        NodeClassSpec::new(
+            "BSplineCloth3D",
+            Some("Node3D"),
+            NodeCategory::Node3D,
+            "C1 cubic B-spline finite-element cloth patch with coarse control cage and upsampled render surface.",
+        )
+        .with_property("nu", IrValue::I64(6))
+        .with_property("nv", IrValue::I64(6))
+        .with_property("render_res_u", IrValue::I64(24))
+        .with_property("render_res_v", IrValue::I64(24))
+        .with_property("weave_preset", IrValue::String("silk".into()))
+        .with_property("wetness", IrValue::F64(0.0)),
+
+        NodeClassSpec::new(
+            "VellumFluid3D",
+            Some("Node3D"),
+            NodeCategory::Node3D,
+            "GPU Morton-hashed PBF/Vellum fluid volume with brick-skipped surface field.",
+        )
+        .with_property("kinematic_viscosity", IrValue::F64(0.01))
+        .with_property("surface_tension", IrValue::F64(0.1))
+        .with_property("particle_radius", IrValue::F64(0.025))
+        .with_property("brick_skip", IrValue::Bool(true)),
+
+        NodeClassSpec::new(
+            "CharlieFabricMaterial",
+            Some("Node"),
+            NodeCategory::Plain,
+            "Zero-VRAM Charlie sheen procedural fabric material descriptor.",
+        )
+        .with_property("weave_preset", IrValue::String("denim".into()))
+        .with_property("wetness", IrValue::F64(0.0))
+        .with_property("sheen_roughness", IrValue::F64(0.5))
+        .with_property("wrinkle_intensity", IrValue::F64(0.35)),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wave28_cloth_fluid_classes_discoverable_and_inherit_cleanly() {
+        let cloth = get_node_class("ClothMesh3D").expect("ClothMesh3D registered");
+        assert_eq!(cloth.parent_class.as_deref(), Some("Node3D"));
+        assert_eq!(cloth.category, NodeCategory::Node3D);
+        assert_eq!(
+            cloth.default_properties.get("weave_preset"),
+            Some(&IrValue::String("linen".into()))
+        );
+        assert_eq!(
+            cloth.default_properties.get("wetness"),
+            Some(&IrValue::F64(0.0))
+        );
+        assert_eq!(
+            cloth.default_properties.get("stiffness"),
+            Some(&IrValue::F64(0.95))
+        );
+        assert_eq!(
+            cloth.default_properties.get("stencil_layer"),
+            Some(&IrValue::I64(1))
+        );
+        assert!(is_subclass_of("ClothMesh3D", "Node3D"));
+        assert!(is_subclass_of("ClothMesh3D", "Node"));
+
+        let bspline = get_node_class("BSplineCloth3D").expect("BSplineCloth3D registered");
+        assert_eq!(bspline.parent_class.as_deref(), Some("Node3D"));
+        assert_eq!(bspline.category, NodeCategory::Node3D);
+        assert_eq!(bspline.default_properties.get("nu"), Some(&IrValue::I64(6)));
+        assert_eq!(bspline.default_properties.get("nv"), Some(&IrValue::I64(6)));
+        assert_eq!(
+            bspline.default_properties.get("render_res_u"),
+            Some(&IrValue::I64(24))
+        );
+        assert_eq!(
+            bspline.default_properties.get("render_res_v"),
+            Some(&IrValue::I64(24))
+        );
+        assert_eq!(
+            bspline.default_properties.get("weave_preset"),
+            Some(&IrValue::String("silk".into()))
+        );
+        assert_eq!(
+            bspline.default_properties.get("wetness"),
+            Some(&IrValue::F64(0.0))
+        );
+        assert!(is_subclass_of("BSplineCloth3D", "Node3D"));
+        assert!(is_subclass_of("BSplineCloth3D", "Node"));
+
+        let fluid = get_node_class("VellumFluid3D").expect("VellumFluid3D registered");
+        assert_eq!(fluid.parent_class.as_deref(), Some("Node3D"));
+        assert_eq!(fluid.category, NodeCategory::Node3D);
+        assert_eq!(
+            fluid.default_properties.get("kinematic_viscosity"),
+            Some(&IrValue::F64(0.01))
+        );
+        assert_eq!(
+            fluid.default_properties.get("surface_tension"),
+            Some(&IrValue::F64(0.1))
+        );
+        assert_eq!(
+            fluid.default_properties.get("particle_radius"),
+            Some(&IrValue::F64(0.025))
+        );
+        assert_eq!(
+            fluid.default_properties.get("brick_skip"),
+            Some(&IrValue::Bool(true))
+        );
+        assert!(is_subclass_of("VellumFluid3D", "Node3D"));
+        assert!(is_subclass_of("VellumFluid3D", "Node"));
+
+        let mat =
+            get_node_class("CharlieFabricMaterial").expect("CharlieFabricMaterial registered");
+        assert_eq!(mat.parent_class.as_deref(), Some("Node"));
+        assert_eq!(mat.category, NodeCategory::Plain);
+        assert_eq!(
+            mat.default_properties.get("weave_preset"),
+            Some(&IrValue::String("denim".into()))
+        );
+        assert_eq!(
+            mat.default_properties.get("wetness"),
+            Some(&IrValue::F64(0.0))
+        );
+        assert_eq!(
+            mat.default_properties.get("sheen_roughness"),
+            Some(&IrValue::F64(0.5))
+        );
+        assert_eq!(
+            mat.default_properties.get("wrinkle_intensity"),
+            Some(&IrValue::F64(0.35))
+        );
+        assert!(is_subclass_of("CharlieFabricMaterial", "Node"));
+        assert!(!is_subclass_of("CharlieFabricMaterial", "Node3D"));
+    }
 }

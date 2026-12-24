@@ -1,0 +1,7 @@
+{
+  "curves": 4,
+  "keys": 8,
+  "packages": 2,
+  "private_sha256": "53dd11c37b3569a85b48d372c99d1e52a7dae4e597ae936174b69f4d15db0c2f",
+  "schema": "foreplay.hyper_scaling/1"
+}

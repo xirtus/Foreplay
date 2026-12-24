@@ -1,0 +1,721 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Editing a face on screen, without the screen: what is being edited
+//! ([`FaceDraft`]), its undo steps ([`History`]), and a [`FaceStudio`] that
+//! draws it and says where its points are, so that any window can offer them to
+//! the mouse. [`StudioWorker`] does the drawing on a thread of its own.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use bevy_math::Vec3;
+use foreplay_people::FaceMuscles;
+use foreplay_people::basis::head_size_offset;
+
+use crate::face_build::{FaceBuild, FaceShift};
+use crate::face_cast::{CastMember, cast_member};
+use crate::face_control::{FaceControls, FaceMesh, Side, handle_position, handles, on_midline};
+use crate::face_sculpt::MEAN_HEIGHT_CM;
+use crate::face_space::{FaceParams, FaceRig, FaceRigError, vertex_normals};
+use crate::face_tissue::FaceTissue;
+use crate::mouth::MouthRig;
+use crate::people_bridge::{
+    HeadActor, HeadCarry, cc0_head_offsets, scan_face_offsets, shape_space,
+};
+use crate::portrait::{Scene, Shadows, Shot, Stage, View};
+use crate::{PersonaBodyPreset, PersonaShapeSpace, preset_coefficients};
+
+/// A face as it is being edited: someone from the cast, and every change.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaceDraft {
+    /// Whose face it starts from ([`cast_member`]).
+    pub cast: &'static str,
+    pub controls: FaceControls,
+    pub build: FaceBuild,
+}
+
+impl FaceDraft {
+    /// A cast member's own face, unchanged; `None` for an unknown name.
+    #[must_use]
+    pub fn of(cast: &str) -> Option<Self> {
+        let who = cast_member(cast)?;
+        Some(Self {
+            cast: who.name,
+            controls: FaceControls::default(),
+            build: own_build(who),
+        })
+    }
+
+    /// True for the cast member's own face.
+    #[must_use]
+    pub fn is_untouched(&self) -> bool {
+        self.controls.is_neutral() && Self::of(self.cast).is_some_and(|own| own.build == self.build)
+    }
+
+    /// Reads what [`std::fmt::Display`] writes: `cast=`, `build=` and
+    /// `controls=` lines. Unknown lines are left out.
+    ///
+    /// # Errors
+    /// Says what is not understood.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let line = |key: &str| {
+            text.lines()
+                .find_map(|l| l.trim().strip_prefix(key)?.trim_start().strip_prefix('='))
+        };
+        let cast = line("cast").ok_or("no cast= line")?.trim();
+        let mut draft = Self::of(cast).ok_or_else(|| format!("no one is called \"{cast}\""))?;
+        for part in line("build")
+            .unwrap_or("")
+            .split(',')
+            .filter(|p| !p.trim().is_empty())
+        {
+            let bad = || format!("build \"{part}\"");
+            let (name, value) = part.split_once('=').ok_or_else(bad)?;
+            let value: f32 = value.trim().parse().map_err(|_| bad())?;
+            let slot = match name.trim() {
+                "estrogen" => &mut draft.build.estrogen,
+                "testosterone" => &mut draft.build.testosterone,
+                "age" => &mut draft.build.age_years,
+                "body_fat" => &mut draft.build.body_fat,
+                "muscle" => &mut draft.build.muscle,
+                _ => return Err(bad()),
+            };
+            *slot = Some(value).filter(|v| v.is_finite()).ok_or_else(bad)?;
+        }
+        draft.build.age_years = draft.build.age_years.clamp(18.0, 95.0);
+        draft.controls = FaceControls::parse(line("controls").unwrap_or(""))?;
+        Ok(draft)
+    }
+}
+
+impl std::fmt::Display for FaceDraft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let b = &self.build;
+        writeln!(f, "cast={}", self.cast)?;
+        writeln!(
+            f,
+            "build=estrogen={},testosterone={},age={},body_fat={},muscle={}",
+            b.estrogen, b.testosterone, b.age_years, b.body_fat, b.muscle
+        )?;
+        writeln!(f, "controls={}", self.controls)
+    }
+}
+
+fn own_build(who: &CastMember) -> FaceBuild {
+    let params = who.params();
+    let mut build = FaceBuild::typical(params.sex_spectrum);
+    build.age_years = params.age_years;
+    build
+}
+
+/// Steps back and forward through a draft's changes.
+#[derive(Debug, Clone, Default)]
+pub struct History {
+    past: Vec<FaceDraft>,
+    future: Vec<FaceDraft>,
+}
+
+impl History {
+    /// Remembers `before` as one step, if the draft has changed since.
+    pub fn record(&mut self, before: FaceDraft, now: &FaceDraft) {
+        const MOST: usize = 200;
+        if before == *now {
+            return;
+        }
+        self.past.push(before);
+        if self.past.len() > MOST {
+            self.past.remove(0);
+        }
+        self.future.clear();
+    }
+
+    /// One step back; false if there is none.
+    pub fn undo(&mut self, draft: &mut FaceDraft) -> bool {
+        step(&mut self.past, &mut self.future, draft)
+    }
+
+    /// One step forward again.
+    pub fn redo(&mut self, draft: &mut FaceDraft) -> bool {
+        step(&mut self.future, &mut self.past, draft)
+    }
+
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        !self.past.is_empty()
+    }
+
+    #[must_use]
+    pub fn can_redo(&self) -> bool {
+        !self.future.is_empty()
+    }
+}
+
+fn step(from: &mut Vec<FaceDraft>, to: &mut Vec<FaceDraft>, draft: &mut FaceDraft) -> bool {
+    let Some(next) = from.pop() else {
+        return false;
+    };
+    to.push(std::mem::replace(draft, next));
+    true
+}
+
+/// How the face is looked at.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Look {
+    pub width: usize,
+    pub height: usize,
+    /// The head's turn and nod, degrees.
+    pub yaw: f32,
+    pub pitch: f32,
+    pub zoom: f32,
+    pub muscles: FaceMuscles,
+    /// Seconds into their own resting face, under `muscles`
+    /// ([`foreplay_people::RestingFace`]); `None` leaves the plain shape.
+    pub alive: Option<f32>,
+    pub hair: bool,
+    /// Finished light and shade, or quick for a face on the move.
+    pub fine: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            width: 560,
+            height: 680,
+            yaw: 0.0,
+            pitch: 0.0,
+            zoom: 1.0,
+            muscles: FaceMuscles::default(),
+            alive: Some(0.0),
+            hair: true,
+            fine: false,
+        }
+    }
+}
+
+/// A point of the face in the picture.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointMark {
+    pub name: &'static str,
+    /// [`Side::Left`] or [`Side::Right`]; points on the midline are left ones.
+    pub side: Side,
+    /// Pixels from the picture's top left.
+    pub at: [f32; 2],
+    /// Turned towards the camera.
+    pub facing: bool,
+    /// Head centimetres per pixel at this depth.
+    cm: f32,
+}
+
+/// A drawn face.
+#[derive(Debug, Clone)]
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    /// 8-bit RGB.
+    pub rgb: Vec<u8>,
+    pub points: Vec<PointMark>,
+    /// Finished light and shade.
+    pub fine: bool,
+    /// How long it took to draw.
+    pub took: std::time::Duration,
+    stage: Stage,
+}
+
+impl Picture {
+    /// The face move, as [`FaceControls::drag`] takes it, for a mouse move of
+    /// `by` pixels on a point. With `depth`, up and down move it out of the face
+    /// and into it.
+    #[must_use]
+    pub fn drag(&self, point: &PointMark, by: [f32; 2], depth: bool) -> [f32; 3] {
+        let basis = self.stage.camera.basis;
+        let across = basis.x_axis * by[0] * point.cm;
+        let along = if depth {
+            Vec3::ZERO
+        } else {
+            basis.y_axis * -by[1] * point.cm
+        };
+        let mut d = self.stage.turn.transpose() * (across + along);
+        if depth {
+            d.z -= by[1] * point.cm;
+        }
+        if point.side == Side::Right {
+            d.x = -d.x;
+        }
+        d.to_array()
+    }
+
+    /// The nearest point to a pixel that can be seen, within `reach` pixels.
+    #[must_use]
+    pub fn point_at(&self, at: [f32; 2], reach: f32) -> Option<&PointMark> {
+        let far = |p: &PointMark| (p.at[0] - at[0]).hypot(p.at[1] - at[1]);
+        let near = self.points.iter().filter(|p| p.facing && far(p) <= reach);
+        near.min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+}
+
+/// Everything about a cast member that no change touches.
+struct Sitter {
+    who: &'static CastMember,
+    params: FaceParams,
+    build: FaceBuild,
+    rig: FaceRig,
+    height: f32,
+    head: Vec<Vec3>,
+}
+
+/// The edited head at rest, and its muscles once they are needed.
+struct Calm {
+    draft: FaceDraft,
+    controls: FaceControls,
+    params: FaceParams,
+    head: Vec<Vec3>,
+    actor: Option<HeadActor<'static>>,
+}
+
+/// Draws drafts.
+pub struct FaceStudio {
+    space: &'static PersonaShapeSpace,
+    mean_cm: Vec<Vec3>,
+    carry: HeadCarry,
+    mouth: MouthRig,
+    sitter: Option<Sitter>,
+    calm: Option<Calm>,
+    /// The last expression drawn on this sitter and how far it moved the head.
+    worn: Option<(FaceMuscles, Vec<Vec3>)>,
+    /// Gives up a finished picture that is no longer wanted.
+    stop: Arc<AtomicBool>,
+}
+
+impl std::fmt::Debug for FaceStudio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FaceStudio")
+            .field("vertices", &self.mean_cm.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl FaceStudio {
+    /// `space` is the head to draw on, finest for the best picture; without one
+    /// the game mesh is used. It is kept for as long as the program runs.
+    #[must_use]
+    pub fn new(space: Option<PersonaShapeSpace>) -> Self {
+        let space: &'static PersonaShapeSpace = match space {
+            Some(s) => Box::leak(Box::new(s)),
+            None => shape_space(),
+        };
+        let mean_cm: Vec<Vec3> = space.mean.iter().map(|p| *p * 100.0).collect();
+        Self {
+            space,
+            carry: HeadCarry::new(&space.mean, &space.faces),
+            mouth: MouthRig::new(&mean_cm),
+            mean_cm,
+            sitter: None,
+            calm: None,
+            worn: None,
+            stop: Arc::default(),
+        }
+    }
+
+    /// Draws a draft.
+    ///
+    /// # Errors
+    /// If the face rig cannot be built on this head.
+    pub fn draw(&mut self, draft: &FaceDraft, look: &Look) -> Result<Picture, FaceRigError> {
+        let began = std::time::Instant::now();
+        self.sit(draft)?;
+        self.settle(draft);
+        let (Some(sitter), Some(calm)) = (&self.sitter, &mut self.calm) else {
+            return Err(FaceRigError::NoEyes);
+        };
+        let m = &match look.alive {
+            Some(t) => sitter.who.resting_face().under(&look.muscles, t),
+            None => look.muscles,
+        };
+        let mut params = calm.params.clone();
+        let mut mouth_rig = self.mouth.clone();
+        let head = if *m == FaceMuscles::default() {
+            calm.head.clone()
+        } else {
+            let tissue = FaceTissue::of(u64::from(params.seed), draft.build);
+            mouth_rig = mouth_rig.seated(&self.mean_cm, &calm.head);
+            let own = tissue.act(m);
+            let both = |v: [f32; 2]| 0.5 * (v[0] + v[1]).min(2.0);
+            // The wrinkles follow the muscles.
+            params.smile = both(own.zygomaticus_major);
+            params.brow_raise = both(own.frontalis_inner);
+            params.frown = both(own.corrugator);
+            params.squint = both(own.orbicularis_oculi);
+            match &self.worn {
+                // While a face is being shaped, the same expression sits on it
+                // as it did a moment ago; the finished picture works it out.
+                Some((worn, moved)) if worn == m && !look.fine && calm.actor.is_none() => {
+                    calm.head.iter().zip(moved).map(|(p, d)| *p + *d).collect()
+                }
+                _ => {
+                    let actor = calm.actor.get_or_insert_with(|| HeadActor::new(self.space, tissue, &calm.head, sitter.height));
+                    let head = actor.pose(m);
+                    self.worn = Some((*m, head.iter().zip(&calm.head).map(|(p, q)| *p - *q).collect()));
+                    head
+                }
+            }
+        };
+        let tris = sitter.rig.visible_faces(&head);
+        let nrm = vertex_normals(&head, &tris);
+        let marks = place_points(&self.mean_cm, &head, &nrm);
+        let mut scene = Scene {
+            ao: vec![1.0; head.len()],
+            rest_cm: self.mean_cm.clone(),
+            face_n: head.len(),
+            mouth: mouth_rig.pose_tongue(&self.mean_cm, &head, m),
+            pos: head,
+            nrm,
+            regions: Some(sitter.rig.regions.clone()),
+            params,
+            top: Some(Vec3::from(sitter.who.top)),
+            ambient: 1.0,
+            tris,
+            stop: look.fine.then(|| Arc::clone(&self.stop)),
+            look: [0, 1].map(|k| [m.look_side[k], m.look_up[k]]),
+            ..Scene::default()
+        };
+        let shot = Shot {
+            view: View::Long,
+            width: look.width.max(16),
+            height: look.height.max(16),
+            yaw: look.yaw,
+            pitch: look.pitch,
+            zoom: look.zoom,
+            low_key: true,
+            strands: match (look.hair, look.fine) {
+                (false, _) => 0,
+                (true, false) => 9_000,
+                (true, true) => 36_000,
+            },
+            hair_width: if look.fine { 1.4 } else { 2.8 },
+            samples: if look.fine { 2 } else { 1 },
+            shadows: if look.fine {
+                Shadows::Quick
+            } else {
+                Shadows::Draft
+            },
+            ao_rays: if look.fine { 32 } else { 0 },
+            ..Shot::default()
+        };
+        let (rgb, stage) =
+            scene.draw_staged(Some(&sitter.rig), &calm.controls, sitter.height, &shot);
+        let scale = sitter.height / MEAN_HEIGHT_CM;
+        let points = marks.into_iter().filter_map(|(name, side, at, normal)| {
+            let placed = stage.place(at);
+            let (x, y, z) = stage.camera.project(placed, shot.width, shot.height)?;
+            let to_eye = (stage.camera.eye - placed).normalize_or(Vec3::Z);
+            Some(PointMark {
+                name,
+                side,
+                at: [x, y],
+                facing: (stage.turn * normal).dot(to_eye) > 0.12,
+                cm: z / (stage.camera.focal * shot.height as f32) / scale,
+            })
+        });
+        Ok(Picture {
+            width: shot.width,
+            height: shot.height,
+            points: points.collect(),
+            rgb,
+            fine: look.fine,
+            took: began.elapsed(),
+            stage,
+        })
+    }
+
+    fn sit(&mut self, draft: &FaceDraft) -> Result<(), FaceRigError> {
+        if self
+            .sitter
+            .as_ref()
+            .is_some_and(|s| s.who.name == draft.cast)
+        {
+            return Ok(());
+        }
+        let Some(who) = cast_member(draft.cast) else {
+            return Ok(());
+        };
+        let space = self.space;
+        let mut params = who.params();
+        let face = who.face();
+        let sex = params.sex_spectrum;
+        let preset = if sex < 0.5 {
+            PersonaBodyPreset::FemaleAthleticToned
+        } else {
+            PersonaBodyPreset::MaleAthleticMuscular
+        };
+        let height = preset.measurements().height_cm * 0.01;
+        let share = if face.scan.is_some() {
+            1.0
+        } else {
+            face.sculpted_head
+        };
+        if face.scan.is_some() {
+            // The scanned face stands alone: no other head shape on top.
+            params.head = Default::default();
+        }
+        let rig = FaceRig::new(space, params.seed)?;
+        let mut head = rig.evaluate(space, &preset_coefficients(preset), &params, height);
+        let shape = match &face.scan {
+            Some(s) => scan_face_offsets(&space.mean, &space.faces, &s[..]),
+            None => cc0_head_offsets(&space.mean, &space.faces, sex),
+        };
+        let k = height * 100.0 / MEAN_HEIGHT_CM;
+        for ((p, o), m) in head.iter_mut().zip(shape).zip(&space.mean) {
+            *p += (o * share + Vec3::from(head_size_offset(m.to_array(), sex))) * k;
+        }
+        self.sitter = Some(Sitter {
+            who,
+            params,
+            build: own_build(who),
+            rig,
+            height,
+            head,
+        });
+        self.calm = None;
+        self.worn = None;
+        Ok(())
+    }
+
+    /// Puts every change on the sitter's head.
+    fn settle(&mut self, draft: &FaceDraft) {
+        let Some(sitter) = &self.sitter else {
+            return;
+        };
+        if self.calm.as_ref().is_some_and(|c| c.draft == *draft) {
+            return;
+        }
+        let shift = sitter.build.shift_to(&draft.build);
+        let mut controls = shift.controls.clone();
+        controls.add_from(&draft.controls, 1.0);
+        let mut params = sitter.params.clone();
+        controls.apply_params(&mut params);
+        let mut head = sitter.head.clone();
+        let k = sitter.height * 100.0 / MEAN_HEIGHT_CM;
+        if !shift.is_none() {
+            for (p, d) in head.iter_mut().zip(self.carry.apply(&shift.head_offsets())) {
+                *p += d * k;
+            }
+        }
+        FaceShift {
+            controls: FaceControls::default(),
+            ..shift
+        }
+        .apply_params(&mut params);
+        let moves = controls.offsets(&FaceMesh {
+            mean_cm: &self.mean_cm,
+            positions: &head,
+            triangles: &self.space.faces,
+            eyes: &sitter.rig.eyes,
+            scale: sitter.height / MEAN_HEIGHT_CM,
+        });
+        for (p, d) in head.iter_mut().zip(moves) {
+            *p += d;
+        }
+        self.calm = Some(Calm {
+            draft: draft.clone(),
+            controls,
+            params,
+            head,
+            actor: None,
+        });
+    }
+}
+
+/// Every point with its place and the way its skin faces.
+fn place_points(
+    mean: &[Vec3],
+    head: &[Vec3],
+    nrm: &[Vec3],
+) -> Vec<(&'static str, Side, Vec3, Vec3)> {
+    let mut out = Vec::new();
+    for name in handles() {
+        for side in [Side::Left, Side::Right] {
+            if side == Side::Right && on_midline(name) {
+                continue;
+            }
+            let at = |v: &[Vec3]| handle_position(name, side, mean, v);
+            if let (Some(p), Some(n)) = (at(head), at(nrm)) {
+                out.push((name, side, p, n));
+            }
+        }
+    }
+    out
+}
+
+/// A [`FaceStudio`] on its own thread. It draws the newest thing it was asked
+/// for and leaves out what became old while it was busy.
+#[derive(Debug)]
+pub struct StudioWorker {
+    ask: Sender<(FaceDraft, Look)>,
+    drawn: Receiver<Result<Picture, String>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl StudioWorker {
+    /// `space` is loaded on the thread, `drawn` is called after each picture
+    /// (to wake the window).
+    pub fn start(
+        space: impl FnOnce() -> Option<PersonaShapeSpace> + Send + 'static,
+        drawn: impl Fn() + Send + 'static,
+    ) -> Self {
+        let (ask, asked) = channel::<(FaceDraft, Look)>();
+        let (send, receive) = channel();
+        let stop = Arc::<AtomicBool>::default();
+        let stopping = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let mut studio = FaceStudio::new(space());
+            studio.stop = stopping;
+            while let Ok(mut job) = asked.recv() {
+                studio.stop.store(false, Ordering::Relaxed);
+                while let Ok(newer) = asked.try_recv() {
+                    job = newer;
+                }
+                let picture = studio.draw(&job.0, &job.1).map_err(|e| e.to_string());
+                if job.1.fine && studio.stop.load(Ordering::Relaxed) {
+                    // Half a picture; a newer one is asked for.
+                    continue;
+                }
+                if send.send(picture).is_err() {
+                    return;
+                }
+                drawn();
+            }
+        });
+        Self {
+            ask,
+            drawn: receive,
+            stop,
+        }
+    }
+
+    /// Asks for a picture. A finished one that is still being drawn is given up;
+    /// quick ones are not, so that a moving face keeps moving.
+    pub fn ask(&self, draft: &FaceDraft, look: &Look) {
+        self.stop.store(true, Ordering::Relaxed);
+        // Fails only when the thread is gone, and `newest` then stays empty.
+        let _ = self.ask.send((draft.clone(), look.clone()));
+    }
+
+    /// The newest picture since the last call.
+    #[must_use]
+    pub fn newest(&self) -> Option<Result<Picture, String>> {
+        self.drawn.try_iter().last()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn look() -> Look {
+        Look {
+            width: 96,
+            height: 120,
+            hair: false,
+            ..Look::default()
+        }
+    }
+
+    #[test]
+    fn a_draft_survives_saving() {
+        let mut d = FaceDraft::of("elowen").unwrap();
+        assert!(d.is_untouched());
+        d.controls.set_side("brow_up", Side::Left, 0.4);
+        d.controls.drag("nose_tip", Side::Both, [0.0, 0.2, 0.1]);
+        d.controls.pin("chin", Side::Both);
+        d.build.testosterone = 0.6;
+        assert!(!d.is_untouched());
+        assert_eq!(FaceDraft::parse(&d.to_string()), Ok(d));
+        assert!(FaceDraft::parse("cast=nobody at all").is_err());
+        assert!(FaceDraft::parse("cast=Elowen\nbuild=age=x").is_err());
+        let young = FaceDraft::parse("cast=Elowen\nbuild=age=12").unwrap();
+        assert_eq!(young.build.age_years, 18.0);
+    }
+
+    #[test]
+    fn undo_goes_back_and_forward() {
+        let first = FaceDraft::of("Elowen").unwrap();
+        let (mut now, mut h) = (first.clone(), History::default());
+        h.record(first.clone(), &now);
+        assert!(!h.can_undo());
+        now.controls.set("jaw_width", 0.5);
+        h.record(first.clone(), &now);
+        let changed = now.clone();
+        assert!(h.undo(&mut now) && now == first && h.redo(&mut now) && now == changed);
+        assert!(h.undo(&mut now));
+        now.controls.set("jaw_width", -0.5);
+        h.record(first, &now);
+        assert!(!h.can_redo());
+    }
+
+    #[test]
+    fn a_dragged_point_follows_the_mouse() {
+        let mut studio = FaceStudio::new(None);
+        for (yaw, name, side) in [
+            (0.0, "mouth_corner", Side::Left),
+            (0.0, "mouth_corner", Side::Right),
+            (30.0, "chin", Side::Left),
+        ] {
+            let mut d = FaceDraft::of("Elowen").unwrap();
+            let look = Look { yaw, ..look() };
+            let before = studio.draw(&d, &look).unwrap();
+            let find = |p: &Picture| {
+                *p.points
+                    .iter()
+                    .find(|p| p.name == name && p.side == side)
+                    .unwrap()
+            };
+            let from = find(&before);
+            assert!(from.facing);
+            assert_eq!(before.point_at(from.at, 1.0).map(|p| p.name), Some(name));
+            let by = [2.0, -1.5];
+            d.controls.drag(name, side, before.drag(&from, by, false));
+            let to = find(&studio.draw(&d, &look).unwrap());
+            for k in 0..2 {
+                let moved = to.at[k] - from.at[k];
+                assert!(
+                    (moved - by[k]).abs() < 0.6,
+                    "{name} {side:?} {yaw}: {moved} for {}",
+                    by[k]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_smile_moves_the_corners_only_while_it_lasts() {
+        let mut studio = FaceStudio::new(None);
+        let d = FaceDraft::of("Elowen").unwrap();
+        let corner = |p: &Picture| {
+            p.points
+                .iter()
+                .find(|p| p.name == "mouth_corner" && p.side == Side::Left)
+                .unwrap()
+                .at
+        };
+        let calm = studio.draw(&d, &look()).unwrap();
+        let muscles = foreplay_people::Expression::Smile.muscles();
+        let smile = studio.draw(&d, &Look { muscles, ..look() }).unwrap();
+        assert!(corner(&smile)[0] > corner(&calm)[0]);
+        assert_eq!(studio.draw(&d, &look()).unwrap().rgb, calm.rgb);
+    }
+
+    #[test]
+    fn the_worker_draws_the_newest() {
+        let w = StudioWorker::start(|| None, || {});
+        let mut d = FaceDraft::of("Elowen").unwrap();
+        for i in 0..4 {
+            d.controls.set("jaw_width", i as f32 * 0.1);
+            w.ask(&d, &look());
+        }
+        let first = w.drawn.recv().unwrap().unwrap();
+        assert_eq!(first.rgb.len(), 96 * 120 * 3);
+    }
+}

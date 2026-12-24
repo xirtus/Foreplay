@@ -1,0 +1,44 @@
+{
+  "id": "combat",
+  "name": "Combat: guns, swords, fists, enemies",
+  "category": "gameplay",
+  "summary": "First-person and over-the-shoulder shooting, weapon models, recoil, hit FX, third-person fists, kicks, a sword and a great sword whose moves are made on the spot for the enemy who is there (learned-motion), and enemies that patrol, take cover and fight.",
+  "status": "experimental",
+  "crate": "foreplay-showcase",
+  "paths": [
+    "crates/foreplay-showcase/src/play/combat.rs",
+    "crates/foreplay-showcase/src/play/combat"
+  ],
+  "entry": [
+    "Combat",
+    "Vitals",
+    "CombatEvents"
+  ],
+  "used_by": [
+    "crates/foreplay-showcase/src/play/game.rs"
+  ],
+  "controls": {
+    "Left mouse": "fire",
+    "Right mouse": "aim",
+    "Q": "melee",
+    "R": "reload",
+    "1-8": "weapons (4 sword, 7 fists, 8 great sword)",
+    "Left mouse with hands or swords": "light combo",
+    "Q with hands or swords": "heavy blow or kick"
+  },
+  "depends": [
+    "voyager-weapons",
+    "avatar-locomotion",
+    "learned-motion"
+  ],
+  "tags": [
+    "sandbox",
+    "combat"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [
+    "docs/LEARNED_ANIMATION.md"
+  ],
+  "repo": "",
+  "notes": ""
+}

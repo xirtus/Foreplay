@@ -1,0 +1,54 @@
+{
+  "schema": "foreplay.tessera_eframe_window_unlocked.gpu_driven_1m_manifest.v1",
+  "date": "2026-12-22",
+  "board_item": "Wave I G3o retry / Wave J G3s + Wave L G3w \u2014 real eframe window GPU-driven 1M VisBuf capture",
+  "status": "captured",
+  "view_mode": "ViewMode3D::TesseraVisBufGpuDriven",
+  "artifacts": {
+    "eframe_window_screenshot.png": {
+      "bytes": 2431555,
+      "sha256": "b0653f18923159b62e799ba8d7eec762ed2e46f9991cabed7fe088d82699a57e"
+    },
+    "receipt.json": {
+      "bytes": 10764,
+      "sha256": "3c5659a0e070b07263a3cba374f87acce013911fab26945b3b92a368f3c453c8"
+    },
+    "run.log": {
+      "bytes": 3473,
+      "sha256": "473c3c42544ea2d8416d93950295d3b9348a5365c91eb0a9800f8f2590f90ef0"
+    }
+  },
+  "gate_flags": {
+    "g3o_actual_eframe_window_gpu_driven_screenshot_captured": true,
+    "g3o_actual_eframe_window_gpu_driven_view_rendered": true,
+    "g3o_actual_eframe_window_opened": true,
+    "g3o_actual_eframe_window_zero_copy_verified": false,
+    "g3o_gpu_driven_1m_scene_present_in_window": true,
+    "g3o_gpu_driven_1m_window_captured": true,
+    "g3o_same_device_host_installed_in_window": true,
+    "g3o_window_screenshot_captured": true,
+    "t01_closed": false,
+    "ta_closed_for_gate_capture_wave_e": true
+  },
+  "facts": {
+    "source_triangles": 1006560,
+    "source_vertices": 505421,
+    "dag_clusters": 20997,
+    "dag_lod_count": 4,
+    "builds": 1,
+    "frames_rendered": 3,
+    "presentation_readbacks": 3,
+    "note": "ViewMode3D::TesseraVisBufGpuDriven presents via the CPU presentation copy (ColorImage -> egui TextureHandle), NOT the zero-copy bridge; g3o_actual_eframe_window_zero_copy_verified=false."
+  },
+  "commands": [
+    "FOREPLAY_VIEW_MODE_3D=tessera-gpu-driven FOREPLAY_WINDOW_CAPTURE_SCENE=tessera-1m FOREPLAY_WINDOW_CAPTURE_DIR=$PWD/docs/design/tessera-eframe-window-unlocked-v1/gpu-driven-1m FOREPLAY_WINDOW_CAPTURE_ZERO_COPY_FRAMES=3 FOREPLAY_WINDOW_CAPTURE_TIMEOUT_MS=120000 FOREPLAY_WINDOW_CAPTURE_VERBOSE=1 /tmp/foreplay-tessera-window-retry2-target/debug/foreplay-editor --gui"
+  ],
+  "limitations": [
+    "Captured by eframe/egui-wgpu's own in-window screenshot: egui::ViewportCommand::Screenshot -> egui-wgpu readback of the rendered window surface texture, delivered as egui::Event::Screenshot; not an OS-level desktop screenshot.",
+    "capture_host.surface_status.acquire_occluded_calls=2 counts every non-success surface acquire observed during this run (for example the first frames before the capture window was frontmost). The capture only commits after a successful surface acquire and a delivered screenshot.",
+    "Counters are per editor UI pass (egui may run more than one pass per presented window frame); they show the production draw path was reached, not a timing measurement.",
+    "ViewMode3D::TesseraVisBufGpuDriven presents through the editor's CPU presentation copy (ZeroCopyViewportBridge texture -> ColorImage -> egui TextureHandle), NOT the same-device zero-copy bridge: g3o_actual_eframe_window_zero_copy_verified is false for this run.",
+    "The GPU-driven scene is an empty active IrScene plus one persistent MeshInstance3D node inserted with EditorCommand::InsertNode (polyamour_primitive=tessera_displaced_sphere, 700x720, radius 5.0); the starter scene was cleared because the hierarchical culler traverses one shared ClusteredMesh per view (a second distinct geometry is rejected). No frame_input.draw_items injection. Not a general scene or a timing measurement; t01_closed remains false.",
+    "The window was launched from a background terminal session; no interactive user input (menu/drag/focus) was given to the window."
+  ]
+}

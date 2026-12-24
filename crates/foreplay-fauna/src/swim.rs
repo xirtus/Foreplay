@@ -1,0 +1,223 @@
+//! How fish go: a wave that runs down the spine and grows towards the tail,
+//! breast fins that row and steer, and a body that has to turn before it can
+//! go another way.
+
+use crate::coat::smooth;
+use crate::gait::{Effort, Pose};
+use crate::wing::Held;
+use bevy_math::{Quat, Vec3, vec3};
+use std::f32::consts::{PI, TAU};
+
+/// The way of a kind of fish.
+#[derive(Clone, Copy, Debug)]
+pub struct Stroke {
+    /// Metres a second when it hurries, and when it does not.
+    pub fast: f32,
+    pub slow: f32,
+    /// Beats of the tail a second at its full speed.
+    pub rate: f32,
+    /// How far the tail swings, in radians from end to end of the spine, and
+    /// how much of a wave lies in one joint.
+    pub sweep: f32,
+    pub lag: f32,
+    /// How far the breast fins row when it goes slowly; 0 for one that holds
+    /// them out like wings.
+    pub row: f32,
+    /// The tightest it turns, in radians a second.
+    pub turn: f32,
+}
+
+/// One that swims. Its bones are the trunk, the joints of its spine from
+/// front to back, and the left and the right breast fin.
+#[derive(Clone, Debug)]
+pub struct Swimmer {
+    pub stroke: Stroke,
+    pub at: Vec3,
+    /// Which way it looks: 0 is along +z, and it grows to its left.
+    pub yaw: f32,
+    /// How far its head points up.
+    pub tilt: f32,
+    /// Metres a second, ahead.
+    pub speed: f32,
+    phase: f32,
+    row: f32,
+    pub(crate) bend: f32,
+    drift: Vec3,
+    pub(crate) time: f32,
+    pub rest: Vec<Vec3>,
+}
+
+impl Swimmer {
+    #[must_use]
+    pub fn new(stroke: Stroke, rest: Vec<Vec3>, at: Vec3, yaw: f32, time: f32) -> Self {
+        Self {
+            stroke,
+            at,
+            yaw,
+            tilt: 0.0,
+            speed: 0.0,
+            phase: time.fract(),
+            row: (time * 1.7).fract(),
+            bend: 0.0,
+            drift: Vec3::ZERO,
+            time,
+            rest,
+        }
+    }
+
+    #[must_use]
+    pub fn ahead(&self) -> Vec3 {
+        let (s, c) = self.yaw.sin_cos();
+        vec3(s, 0.0, c) * self.tilt.cos() + Vec3::Y * self.tilt.sin()
+    }
+
+    /// On by `dt` seconds towards `place`, in a hurry or not.
+    pub fn step(&mut self, dt: f32, place: Vec3, hurry: bool) {
+        self.time += dt;
+        let Stroke {
+            fast, slow, turn, ..
+        } = self.stroke;
+        let off = place - self.at;
+        let far = off.length();
+        let flat = off.with_y(0.0).length();
+        let most = if hurry { fast } else { slow };
+        let near = smooth(0.4 * slow, 1.5 * slow, far);
+        // It looks where it goes; close to its place it only drifts there.
+        let miss = (off.x.atan2(off.z) - self.yaw + PI).rem_euclid(TAU) - PI;
+        let quick = (miss * 2.2).clamp(-turn, turn) * smooth(0.10 * slow, 0.7 * slow, flat);
+        let soft = |rate: f32| 1.0 - (-rate * dt).exp();
+        self.bend += (quick - self.bend) * soft(5.0);
+        self.yaw += self.bend * dt;
+        let up = off.y.atan2(flat.max(0.3 * slow)).clamp(-0.7, 0.7);
+        self.tilt += (up * near - self.tilt) * soft(1.6);
+        let facing = self.ahead().dot(off.normalize_or(Vec3::Z)).max(0.0);
+        let want = most * near * (0.25 + 0.75 * facing * facing);
+        self.speed += (want - self.speed) * soft(if want > self.speed { 2.4 } else { 0.9 });
+        let slip = off.clamp_length_max(0.25 * slow) * (1.0 - near);
+        self.drift += (slip - self.drift) * soft(1.5);
+        self.at += (self.ahead() * self.speed + self.drift) * dt;
+        let work = (self.speed / fast).clamp(0.0, 1.0);
+        self.phase = (self.phase + dt * self.stroke.rate * (0.16 + 0.84 * work)).fract();
+        self.row = (self.row + dt * (1.1 + 1.3 * smooth(0.0, slow, self.speed))).fract();
+    }
+
+    #[must_use]
+    pub fn pose(&self) -> Pose {
+        let t = self.time;
+        let Stroke {
+            sweep, lag, slow, ..
+        } = self.stroke;
+        let spine = self.rest.len().saturating_sub(3);
+        let work = (self.speed / self.stroke.fast).clamp(0.0, 1.0);
+        let hard = (0.16 + 0.84 * smooth(0.0, 0.8, work)) * sweep;
+        let wave = |late: f32| (self.phase * TAU - late).sin();
+        let lean = (-0.16 * self.bend * self.speed / slow.max(0.01)).clamp(-0.4, 0.4);
+        // The head swings a little against the tail.
+        let trunk = Quat::from_rotation_y(self.yaw - 0.10 * hard * wave(-0.6))
+            * Quat::from_rotation_x(-self.tilt + 0.02 * (t * 0.9).sin())
+            * Quat::from_rotation_z(lean + 0.03 * (t * 0.7).sin());
+        let mut joints = vec![(trunk, self.at)];
+        for k in 1..=spine {
+            let (up, start) = joints[k - 1];
+            let share = k as f32 / (spine * (spine + 1)) as f32 * 2.0;
+            // It curves into its turn.
+            let curve = -0.30 * self.bend / spine as f32;
+            let turn = Quat::from_rotation_y(hard * share * wave(lag * k as f32) + curve);
+            joints.push((
+                (up * turn).normalize(),
+                start + up * (self.rest[k] - self.rest[k - 1]),
+            ));
+        }
+        let rows = self.stroke.row * (1.0 - 0.85 * smooth(0.25, 0.8, work));
+        for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
+            let k = spine + 1 + i;
+            let r = (self.row + 0.08 * i as f32) * TAU;
+            // Back flat against the water, forward on edge; laid on when it
+            // hurries.
+            let shut = 0.75 * self.stroke.row * smooth(0.25, 0.8, work);
+            let back = 0.35 * rows * r.sin() + shut + 0.12 * self.bend * side;
+            let turn = Quat::from_rotation_y(side * back)
+                * Quat::from_rotation_z(side * (0.45 * rows * (r + 0.6).cos()))
+                * Quat::from_rotation_x(0.5 * rows * (r + 1.4).cos());
+            joints.push((
+                (trunk * turn).normalize(),
+                self.at + trunk * (self.rest[k] - self.rest[0]),
+            ));
+        }
+        Pose {
+            joints,
+            stream: Vec3::ZERO,
+            effort: Effort::default(),
+        }
+    }
+}
+
+/// What a place of the body hangs on, `x` back from the snout, when the spine
+/// bends at `joints`.
+#[must_use]
+pub fn spine_held(joints: &[f32], x: f32) -> Held {
+    let k = joints.iter().skip(1).filter(|&&j| x > j).count();
+    // Each joint is spread half way to its neighbours.
+    let t = if k + 1 < joints.len() {
+        let mid = 0.5 * (joints[k] + joints[k + 1]);
+        smooth(mid, joints[k + 1] + joints[k + 1] - mid, x)
+    } else {
+        1.0
+    };
+    if k + 1 < joints.len() && t > 0.0 {
+        return ([k as u8, k as u8 + 1, 0, 0], [1.0 - t, t, 0.0, 0.0]);
+    }
+    if k > 0 {
+        let mid = 0.5 * (joints[k - 1] + joints[k]);
+        let t = smooth(mid, joints[k] + joints[k] - mid, x);
+        return ([k as u8 - 1, k as u8, 0, 0], [1.0 - t, t, 0.0, 0.0]);
+    }
+    ([k as u8, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
+}
+
+/// Sends one round for a while, for the tests of every kind.
+#[cfg(test)]
+pub(crate) fn try_out(mut fish: Swimmer, wide: f32) {
+    let places = [
+        vec3(0.0, 0.0, wide),
+        vec3(wide, -0.3 * wide, 0.0),
+        vec3(-wide, 0.2 * wide, -wide),
+    ];
+    for (i, place) in places.into_iter().cycle().take(6).enumerate() {
+        let mut near = f32::MAX;
+        for _ in 0..60 * 90 {
+            let was = (fish.at, fish.yaw);
+            fish.step(1.0 / 60.0, place, i % 2 == 0);
+            assert!(
+                fish.at.distance(was.0) <= 1.2 * fish.stroke.fast / 60.0,
+                "it jumped"
+            );
+            assert!((fish.yaw - was.1).abs() < 0.08, "it spun");
+            assert!(
+                fish.pose()
+                    .joints
+                    .iter()
+                    .all(|(q, p)| q.is_finite() && p.is_finite())
+            );
+            near = near.min(fish.at.distance(place));
+        }
+        assert!(near < 0.12 * wide, "{near} m from its place");
+    }
+}
+
+/// Whether a body is whole and as long as it should be, for the same tests.
+#[cfg(test)]
+pub(crate) fn look_over(body: &crate::flesh::Body, pose: &Pose, long: f32) {
+    assert_eq!(pose.joints.len(), body.rest.len());
+    let n = body.vertices.len() as u32;
+    assert!(body.indices.iter().all(|&i| i < n));
+    println!("{n} vertices, {} triangles", body.indices.len() / 3);
+    for v in &body.vertices {
+        assert!(v.pos.is_finite() && v.normal.is_finite() && v.colour.is_finite());
+        assert!((v.weights.iter().sum::<f32>() - 1.0).abs() < 1e-3);
+        assert!(v.bones.iter().all(|&b| usize::from(b) < body.rest.len()));
+    }
+    let zs = body.vertices.iter().map(|v| v.pos.z);
+    let is = zs.clone().fold(f32::MIN, f32::max) - zs.fold(f32::MAX, f32::min);
+    assert!((is / long - 1.0).abs() < 0.1, "{is} m long");
+}

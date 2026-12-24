@@ -1,0 +1,18 @@
+{
+  "counts": {
+    "brush_refs": 154,
+    "gauges": 9,
+    "image_bytes": 24007984,
+    "images": 211,
+    "layout_slots": 1203,
+    "nodes": 2036,
+    "trees": 233
+  },
+  "limits": {
+    "filtered_subtrees": 3,
+    "icon_unavailable": 44,
+    "no_local_root": 38
+  },
+  "private_sha256": "79890d4197f015fef828a988655724daef21784328e3087aa83105e9c67ec63f",
+  "schema": "foreplay.hyper_widgets/1"
+}

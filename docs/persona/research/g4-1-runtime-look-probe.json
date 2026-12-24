@@ -1,0 +1,146 @@
+{
+  "schema": "foreplay.persona.runtime-look-probe/1",
+  "captured": "2026-12-21",
+  "fixture": "port_mounts/persona-mc-tina-look.json",
+  "status": "uncommitted; not re-audited; G4-1 data/document layer only",
+  "coverage": {
+    "authored_leaf_fields": 359,
+    "active_fields": 158,
+    "inactive_context_fields": 201,
+    "layers": 26,
+    "texture_roles": 13
+  },
+  "families": [
+    [
+      "skin",
+      9
+    ],
+    [
+      "nails",
+      8
+    ],
+    [
+      "freckles",
+      5
+    ],
+    [
+      "accents",
+      24
+    ],
+    [
+      "makeup",
+      21
+    ],
+    [
+      "eye_iris",
+      30
+    ],
+    [
+      "eye_pupil",
+      4
+    ],
+    [
+      "eye_cornea",
+      6
+    ],
+    [
+      "eye_sclera",
+      14
+    ],
+    [
+      "eyelashes",
+      8
+    ],
+    [
+      "teeth",
+      16
+    ]
+  ],
+  "texture_role_ids": [
+    "face.albedo",
+    "face.normal",
+    "face.cavity",
+    "face.animated_maps",
+    "body.albedo",
+    "body.normal",
+    "body.cavity",
+    "body.masks",
+    "face.override.Basecolor",
+    "face.override.Normal",
+    "body.override.Body_Basecolor",
+    "body.override.Chest_Normal",
+    "body.override.Body_Underwear_Mask"
+  ],
+  "unavailable": [
+    {
+      "group": "tears",
+      "reason": "no authored tear/tearline field in MhpkgLookSpec or the MC Tina look JSON"
+    },
+    {
+      "group": "wetness",
+      "reason": "no authored wetness field; SkinComplexionParams::sweat_amount default has no source value"
+    }
+  ],
+  "legacy_shortcut": "to_skin_complexion_params remains compatibility-only; to_runtime_look never calls it",
+  "tests": {
+    "command": "cargo test -p foreplay-persona --lib runtime_look -- --nocapture",
+    "passed": 2,
+    "failed": 0,
+    "filtered_out": 270,
+    "mhpkg_look_regression": {
+      "passed": 11
+    }
+  },
+  "not_claimed": [
+    "shader/render consumer",
+    "G4-2 channel contract",
+    "G4-4 render receipt",
+    "G4 pass"
+  ],
+  "round38_preview_consumer": {
+    "params": [
+      "skin_roughness",
+      "freckle_density",
+      "accent_redness_mean",
+      "foundation_linear_rgb",
+      "foundation_intensity"
+    ],
+    "applied_source_fields": 12,
+    "applied": [
+      "skin_settings.skin.roughness",
+      "skin_settings.freckles.density",
+      "8x skin_settings.accents.*.redness",
+      "makeup_settings.foundation.color",
+      "makeup_settings.foundation.intensity"
+    ],
+    "unsupported_source_fields": 146,
+    "unsupported_by_family": {
+      "accents": 16,
+      "eye_cornea": 6,
+      "eye_iris": 30,
+      "eye_pupil": 4,
+      "eye_sclera": 14,
+      "eyelashes": 8,
+      "freckles": 4,
+      "makeup": 19,
+      "nails": 8,
+      "skin": 8,
+      "teeth": 16,
+      "texture_roles": 13
+    },
+    "consumer": "foreplay-editor super_persona_preview: skin_preview_textures_with_look, preview_look_complexion, render_preview_rgba_look_with_look_params, render_preview_rgba_look_from_runtime_look",
+    "legacy_default": "None/empty params delegates to unchanged skin_preview_textures cache and SkinComplexionParams::default",
+    "tests": "runtime_look 3 passed; editor lib check OK; round39 retry: preview_look_params_apply_the_runtime_look_to_skin_textures_complexion_and_render 1 passed (0 failed, 240 filtered, 14.11s)"
+  },
+  "round40_studio_consumer": {
+    "state": "super_persona_preview_use_runtime_look default false",
+    "ui": "Body preview checkbox: Use RuntimeLook preview params (authored look JSON -> typed layer consumer); summary label applied 4/158 active fields (12 source fields); unsupported 146; unavailable tears, wetness",
+    "api": [
+      "set_super_persona_runtime_look_preview(bool)",
+      "runtime_look_preview_summary() -> Option<RuntimeLookPreviewSummary>"
+    ],
+    "render_path": "attached MhpkgLookSpec -> to_runtime_look() -> render_preview_rgba_look_from_runtime_look; fallback legacy render_preview_rgba_look; clay ignores flag",
+    "test": "persona_studio::tests::studio_runtime_look_preview_is_opt_in_and_renders_with_authored_params: 1 passed, 0 failed, 241 filtered, 26.81s",
+    "default": "unchanged: flag false => legacy byte-identical; disabled render equals legacy frame"
+  }
+}

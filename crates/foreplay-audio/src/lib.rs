@@ -1,27 +1,84 @@
+pub mod acoustic_raytrace;
+pub mod causal_chirplet;
 pub mod codecs;
 pub mod effects;
+pub mod fernbank_soundscape;
+pub mod fluid_flux_audio;
 pub mod hardware_io;
+pub mod harmonix_gameplay_volumes;
+pub mod imuse;
+pub mod interactive;
+pub mod klank_canopy;
+pub mod island_soundscape;
+pub mod modal_graph;
+pub mod physical_metasound;
 pub mod procedural_synth;
 pub mod spatial3d;
+pub mod train_voice;
 pub mod timeline;
 
+pub use acoustic_raytrace::{
+    AcousticEnvironmentSample, AcousticFilterParams, AcousticRaytraceMixer,
+};
 pub use codecs::{
-    decode_audio_bytes, decode_raw_pcm_i16, encode_pcm_wav_i16, resample_interleaved_stereo,
-    resample_interleaved_stereo_with_quality, AudioCodecError, DecodedAudioAsset, ResampleQuality,
+    AudioCodecError, DecodedAudioAsset, ResampleQuality, decode_audio_bytes, decode_raw_pcm_i16,
+    encode_pcm_wav_i16, resample_interleaved_stereo, resample_interleaved_stereo_with_quality,
 };
 pub use effects::{
-    AudioEffect, AudioEffectChorus, AudioEffectEq3Band, AudioEffectLimiter, AudioEffectLowPassFilter,
-    AudioEffectReverb,
+    AudioEffect, AudioEffectAmplify, AudioEffectBandPassFilter, AudioEffectCapture,
+    AudioEffectChorus, AudioEffectCompressor, AudioEffectDelay, AudioEffectEq3Band,
+    AudioEffectHighPassFilter, AudioEffectLimiter, AudioEffectLowPassFilter, AudioEffectPhaser,
+    AudioEffectPitchShift, AudioEffectReverb, AudioEffectSpectrumAnalyzer,
+    AudioEffectStereoEnhance, CompressorDetectionMode, PitchShiftFftSize, SpectrumFftSize,
+    SpectrumMagnitudeMode,
+};
+pub use fluid_flux_audio::{
+    FLUID_AUDIO_GRID_DIVISIONS, FLUID_AUDIO_GRID_WIDTH_M, FLUID_AUDIO_SNAP_DISTANCE_M,
+    FluidAudioCellSample, FluidAudioConfig, FluidFluxAudioBank, FluidFluxSpatialAudio,
+    FluidFluxWavKind,
 };
 pub use hardware_io::{AudioOutputBackend, AudioRingBuffer, CpalAudioDriver};
+pub use harmonix_gameplay_volumes::*;
+pub use imuse::{
+    ImuseDirector, ImuseError, ImuseEvent, MusicCue, MusicStem, MusicalPosition, StemMixRule,
+    StemRole, StingerClip, StingerQuantize, TransitionQuantize,
+};
+pub use interactive::{
+    AudioStreamInteractive, AudioStreamSynchronized, AutoAdvanceMode, ClipSelector, FadeCurveShape,
+    FadeMode, InteractiveClip, InteractiveClipSource, InteractiveMusicError, InteractiveMusicEvent,
+    MAX_INTERACTIVE_CLIPS, MAX_SYNCHRONIZED_STREAMS, SyncLengthMode, SynchronizedStem,
+    TransitionFromTime, TransitionRule, TransitionSchedule, TransitionToTime,
+};
+pub use train_voice::TrainTelemetry;
+pub use island_soundscape::{
+    EngineTelemetry, IslandAmbience, IslandSound, IslandSoundscape, StepSurface,
+};
+pub use physical_metasound::*;
 pub use procedural_synth::{SkateFoleySynth, SpatialPanner3D, SpectrumAnalyzer32};
 pub use spatial3d::{
-    AttenuationModel, AudioListener3D, AudioStreamPlayer3D, SpatialAudioFrame,
+    AcousticReverbZone, AcousticReverbZoneBlender, AcousticZoneBlendState, AcousticZoneShape,
+    AttenuationModel, AudioListener3D, AudioStreamPlayer3D, ReverbBusSend, SpatialAudioFrame,
 };
 pub use timeline::{AudioClip, AudioTimeline, AudioTimelineTrack, SAMPLE_RATE};
 
 use std::collections::BTreeMap;
 use std::fmt;
+
+/// Positional 3D audio source routed to a specific [`AudioBusKind`] inside [`AudioServer::mix_spatial_scene`].
+#[derive(Debug)]
+pub struct SpatialSceneSource<'a> {
+    pub player: &'a mut AudioStreamPlayer3D,
+    pub bus: AudioBusKind,
+    pub input_frames: &'a [[f32; 2]],
+}
+
+/// Output metering and `Area3D` reverb zone summary returned by [`AudioServer::mix_spatial_scene`].
+#[derive(Clone, PartialEq, Debug)]
+pub struct SpatialSceneMixReport {
+    pub master_vu: BusVuMeter,
+    pub reverb_state: AcousticZoneBlendState,
+    pub frames_mixed: usize,
+}
 
 /// Real-time stereo VU peak and RMS metering results for an audio bus.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -114,6 +171,7 @@ pub struct AudioServer {
     buses: BTreeMap<AudioBusKind, AudioBus>,
     bus_effects: BTreeMap<AudioBusKind, Vec<Box<dyn AudioEffect>>>,
     codecs: CodecRegistry,
+    mix_scratch: [Vec<[f32; 2]>; 4],
 }
 
 impl Default for AudioServer {
@@ -127,10 +185,22 @@ impl AudioServer {
     #[must_use]
     pub fn new() -> Self {
         let mut buses = BTreeMap::new();
-        buses.insert(AudioBusKind::Master, AudioBus::new(AudioBusKind::Master, None));
-        buses.insert(AudioBusKind::Music, AudioBus::new(AudioBusKind::Music, Some(AudioBusKind::Master)));
-        buses.insert(AudioBusKind::Sfx, AudioBus::new(AudioBusKind::Sfx, Some(AudioBusKind::Master)));
-        buses.insert(AudioBusKind::Voice, AudioBus::new(AudioBusKind::Voice, Some(AudioBusKind::Master)));
+        buses.insert(
+            AudioBusKind::Master,
+            AudioBus::new(AudioBusKind::Master, None),
+        );
+        buses.insert(
+            AudioBusKind::Music,
+            AudioBus::new(AudioBusKind::Music, Some(AudioBusKind::Master)),
+        );
+        buses.insert(
+            AudioBusKind::Sfx,
+            AudioBus::new(AudioBusKind::Sfx, Some(AudioBusKind::Master)),
+        );
+        buses.insert(
+            AudioBusKind::Voice,
+            AudioBus::new(AudioBusKind::Voice, Some(AudioBusKind::Master)),
+        );
 
         let mut bus_effects = BTreeMap::new();
         bus_effects.insert(AudioBusKind::Master, Vec::new());
@@ -143,12 +213,62 @@ impl AudioServer {
             buses,
             bus_effects,
             codecs: CodecRegistry::new(),
+            mix_scratch: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
         }
     }
 
     /// Add a DSP effect to an audio bus.
     pub fn add_bus_effect(&mut self, kind: AudioBusKind, effect: Box<dyn AudioEffect>) {
         self.bus_effects.entry(kind).or_default().push(effect);
+    }
+
+    /// Instantiate a Godot `ClassDB`-named [`AudioEffect`] processor by class name.
+    ///
+    /// Supports all 15 Godot 4 `AudioEffect*` classes (`AudioEffectReverb`, `AudioEffectEQ`,
+    /// `AudioEffectCompressor`, `AudioEffectDelay`, `AudioEffectPitchShift`, `AudioEffectPhaser`,
+    /// `AudioEffectLowPassFilter`, `AudioEffectBandPassFilter`, `AudioEffectHighPassFilter`,
+    /// `AudioEffectChorus`, `AudioEffectAmplify`, `AudioEffectCapture`, `AudioEffectStereoEnhance`,
+    /// `AudioEffectLimiter`, and `AudioEffectSpectrumAnalyzer`, plus `AudioEffectFilter` /
+    /// `AudioEffectEq3Band` aliases).
+    #[must_use]
+    pub fn create_effect_by_class_name(class_name: &str) -> Option<Box<dyn AudioEffect>> {
+        match class_name {
+            "AudioEffectReverb" => Some(Box::new(AudioEffectReverb::default())),
+            "AudioEffectEQ" | "AudioEffectEq3Band" | "AudioEffectEQ6" | "AudioEffectEQ10"
+            | "AudioEffectEQ21" => Some(Box::new(AudioEffectEq3Band::default())),
+            "AudioEffectCompressor" => Some(Box::new(AudioEffectCompressor::default())),
+            "AudioEffectDelay" => Some(Box::new(AudioEffectDelay::default())),
+            "AudioEffectPitchShift" => Some(Box::new(AudioEffectPitchShift::default())),
+            "AudioEffectPhaser" => Some(Box::new(AudioEffectPhaser::default())),
+            "AudioEffectLowPassFilter" | "AudioEffectFilter" => {
+                Some(Box::new(AudioEffectLowPassFilter::default()))
+            }
+            "AudioEffectBandPassFilter" => Some(Box::new(AudioEffectBandPassFilter::default())),
+            "AudioEffectHighPassFilter" => Some(Box::new(AudioEffectHighPassFilter::default())),
+            "AudioEffectChorus" => Some(Box::new(AudioEffectChorus::default())),
+            "AudioEffectAmplify" => Some(Box::new(AudioEffectAmplify::default())),
+            "AudioEffectCapture" => Some(Box::new(AudioEffectCapture::default())),
+            "AudioEffectStereoEnhance" => Some(Box::new(AudioEffectStereoEnhance::default())),
+            "AudioEffectLimiter" => Some(Box::new(AudioEffectLimiter::default())),
+            "AudioEffectSpectrumAnalyzer" => Some(Box::new(AudioEffectSpectrumAnalyzer::default())),
+            _ => None,
+        }
+    }
+
+    /// Instantiate and append a Godot `ClassDB`-named [`AudioEffect`] onto `kind`.
+    pub fn add_bus_effect_by_class_name(&mut self, kind: AudioBusKind, class_name: &str) -> bool {
+        if let Some(eff) = Self::create_effect_by_class_name(class_name) {
+            self.add_bus_effect(kind, eff);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Number of DSP effects currently attached to `kind`.
+    #[must_use]
+    pub fn bus_effect_count(&self, kind: AudioBusKind) -> usize {
+        self.bus_effects.get(&kind).map_or(0, Vec::len)
     }
 
     /// Remove a DSP effect from an audio bus by index.
@@ -163,44 +283,17 @@ impl AudioServer {
     }
 
     /// Process audio frames through bus DSP effects, apply gain, and calculate real-time stereo VU meter.
-    pub fn process_bus_frames(&mut self, kind: AudioBusKind, frames: &mut [[f32; 2]]) -> BusVuMeter {
+    pub fn process_bus_frames(
+        &mut self,
+        kind: AudioBusKind,
+        frames: &mut [[f32; 2]],
+    ) -> BusVuMeter {
         let gain = self.effective_bus_gain(kind);
-        let mut effects = self.bus_effects.get_mut(&kind);
-
-        let mut max_l = 0.0_f32;
-        let mut max_r = 0.0_f32;
-        let mut sum_sq_l = 0.0_f32;
-        let mut sum_sq_r = 0.0_f32;
-
-        for frame in frames.iter_mut() {
-            let mut l = frame[0];
-            let mut r = frame[1];
-
-            if let Some(effect_list) = &mut effects {
-                for eff in effect_list.iter_mut() {
-                    let (el, er) = eff.process_stereo(l, r);
-                    l = el;
-                    r = er;
-                }
-            }
-
-            l *= gain;
-            r *= gain;
-
-            frame[0] = l;
-            frame[1] = r;
-
-            let abs_l = l.abs();
-            let abs_r = r.abs();
-            if abs_l > max_l { max_l = abs_l; }
-            if abs_r > max_r { max_r = abs_r; }
-            sum_sq_l += l * l;
-            sum_sq_r += r * r;
-        }
-
-        let n = frames.len().max(1) as f32;
-        let rms_l = (sum_sq_l / n).sqrt();
-        let rms_r = (sum_sq_r / n).sqrt();
+        let (max_l, max_r, rms_l, rms_r) = run_bus_chain(
+            self.bus_effects.get_mut(&kind).map(Vec::as_mut_slice),
+            frames,
+            gain,
+        );
 
         self.update_bus_metering(kind, max_l, max_r);
 
@@ -209,6 +302,97 @@ impl AudioServer {
             peak_right_db: linear_to_db(max_r),
             rms_left_db: linear_to_db(rms_l),
             rms_right_db: linear_to_db(rms_r),
+        }
+    }
+
+    /// Mix 3D spatial sources (Doppler + binaural ITD + head-shadow + air-absorption) across
+    /// child buses, apply each bus's DSP chain & local mix gain, blend `Area3D` reverb zone
+    /// bus sends, and render through the `Master` bus DSP chain into `out_master`.
+    ///
+    /// Steady-state calls reuse `self.mix_scratch` with zero heap allocations.
+    pub fn mix_spatial_scene(
+        &mut self,
+        listener: &AudioListener3D,
+        sources: &mut [SpatialSceneSource<'_>],
+        reverb_zones: &mut AcousticReverbZoneBlender,
+        sample_rate: f32,
+        out_master: &mut [[f32; 2]],
+    ) -> SpatialSceneMixReport {
+        let n = out_master.len();
+        if n == 0 {
+            return SpatialSceneMixReport {
+                master_vu: BusVuMeter {
+                    peak_left_db: -120.0,
+                    peak_right_db: -120.0,
+                    rms_left_db: -120.0,
+                    rms_right_db: -120.0,
+                },
+                reverb_state: reverb_zones.evaluate_at(listener.position),
+                frames_mixed: 0,
+            };
+        }
+
+        let sr = if sample_rate.is_finite() {
+            sample_rate.clamp(8_000.0, 192_000.0)
+        } else {
+            48_000.0
+        };
+        let dt_frame = 1.0 / sr;
+
+        for buf in &mut self.mix_scratch {
+            buf.clear();
+            buf.resize(n, [0.0_f32; 2]);
+        }
+
+        for src in sources.iter_mut() {
+            let dst = &mut self.mix_scratch[bus_kind_slot(src.bus)];
+            for (i, frame_out) in dst.iter_mut().enumerate() {
+                let frame_in = src.input_frames.get(i).copied().unwrap_or([0.0, 0.0]);
+                let sf = src.player.process_spatial_frame(listener, frame_in);
+                frame_out[0] += sf.left;
+                frame_out[1] += sf.right;
+            }
+        }
+
+        // Process child buses (Music, Sfx, Voice) with their local gain + solo/mute state and sum into Master
+        let (master_slice, child_slices) = self.mix_scratch.split_at_mut(1);
+        for kind in [AudioBusKind::Music, AudioBusKind::Sfx, AudioBusKind::Voice] {
+            let child_buf = &mut child_slices[bus_kind_slot(kind) - 1];
+            let local_gain = if is_bus_solo_active_in(&self.buses, kind) {
+                self.buses.get(&kind).map_or(1.0, AudioBus::linear_gain)
+            } else {
+                0.0
+            };
+            let (max_l, max_r, _, _) = run_bus_chain(
+                self.bus_effects.get_mut(&kind).map(Vec::as_mut_slice),
+                child_buf,
+                local_gain,
+            );
+            if let Some(bus) = self.buses.get_mut(&kind) {
+                bus.peak_l = max_l.clamp(0.0, 1.0);
+                bus.peak_r = max_r.clamp(0.0, 1.0);
+            }
+
+            for (m_frame, c_frame) in master_slice[0].iter_mut().zip(child_buf.iter()) {
+                m_frame[0] += c_frame[0];
+                m_frame[1] += c_frame[1];
+            }
+        }
+
+        // Blend Area3D acoustic reverb zone bus sends onto the pre-Master spatial sum in one zero-alloc pass
+        reverb_zones.process_block(
+            listener.position,
+            dt_frame,
+            &self.mix_scratch[0],
+            out_master,
+        );
+
+        // Apply Master bus DSP effects, master gain/mute, and VU metering
+        let master_vu = self.process_bus_frames(AudioBusKind::Master, out_master);
+        SpatialSceneMixReport {
+            master_vu,
+            reverb_state: reverb_zones.last_state().clone(),
+            frames_mixed: n,
         }
     }
 
@@ -255,33 +439,12 @@ impl AudioServer {
     /// Respects mute, solo isolation, and cumulative parent gains.
     #[must_use]
     pub fn effective_bus_gain(&self, kind: AudioBusKind) -> f32 {
-        let any_solo = self.buses.values().any(|b| b.solo);
-
-        if any_solo {
-            // If solo is active on any bus, this bus is silent unless it or one of its parents is soloed
-            let mut is_active = false;
-            let mut check_bus = Some(kind);
-            while let Some(k) = check_bus {
-                if let Some(bus) = self.buses.get(&k) {
-                    if bus.solo {
-                        is_active = true;
-                        break;
-                    }
-                    check_bus = bus.parent;
-                } else {
-                    break;
-                }
-            }
-
-            if !is_active {
-                return 0.0;
-            }
+        if !is_bus_solo_active_in(&self.buses, kind) {
+            return 0.0;
         }
 
-        // Traverse hierarchy to root multiplying gains
         let mut gain = 1.0;
         let mut curr = Some(kind);
-
         while let Some(k) = curr {
             if let Some(bus) = self.buses.get(&k) {
                 if bus.mute {
@@ -293,7 +456,6 @@ impl AudioServer {
                 break;
             }
         }
-
         gain
     }
 
@@ -309,6 +471,71 @@ impl AudioServer {
     }
 }
 
+fn is_bus_solo_active_in(buses: &BTreeMap<AudioBusKind, AudioBus>, kind: AudioBusKind) -> bool {
+    if !buses.values().any(|b| b.solo) {
+        return true;
+    }
+    let mut check_bus = Some(kind);
+    while let Some(k) = check_bus {
+        if let Some(bus) = buses.get(&k) {
+            if bus.solo {
+                return true;
+            }
+            check_bus = bus.parent;
+        } else {
+            break;
+        }
+    }
+    false
+}
+
+const fn bus_kind_slot(kind: AudioBusKind) -> usize {
+    match kind {
+        AudioBusKind::Master => 0,
+        AudioBusKind::Music => 1,
+        AudioBusKind::Sfx => 2,
+        AudioBusKind::Voice => 3,
+    }
+}
+
+fn run_bus_chain(
+    effects: Option<&mut [Box<dyn AudioEffect>]>,
+    frames: &mut [[f32; 2]],
+    gain: f32,
+) -> (f32, f32, f32, f32) {
+    if let Some(effect_list) = effects {
+        for eff in effect_list.iter_mut() {
+            eff.process_block(frames);
+        }
+    }
+
+    let mut max_l = 0.0_f32;
+    let mut max_r = 0.0_f32;
+    let mut sum_sq_l = 0.0_f32;
+    let mut sum_sq_r = 0.0_f32;
+
+    for frame in frames.iter_mut() {
+        let l = frame[0] * gain;
+        let r = frame[1] * gain;
+        frame[0] = l;
+        frame[1] = r;
+
+        let abs_l = l.abs();
+        let abs_r = r.abs();
+        if abs_l > max_l {
+            max_l = abs_l;
+        }
+        if abs_r > max_r {
+            max_r = abs_r;
+        }
+        sum_sq_l += l * l;
+        sum_sq_r += r * r;
+    }
+
+    let n = frames.len().max(1) as f32;
+    (max_l, max_r, (sum_sq_l / n).sqrt(), (sum_sq_r / n).sqrt())
+}
+
 /// Registry of pluggable audio stream decoders.
 #[derive(Debug, Default)]
 pub struct CodecRegistry {
@@ -319,19 +546,25 @@ impl CodecRegistry {
     /// Create an empty codec registry.
     #[must_use]
     pub fn new() -> Self {
-        Self { decoders: Vec::new() }
+        Self {
+            decoders: Vec::new(),
+        }
     }
 
     /// Register a stream decoder.
     pub fn register_decoder(&mut self, decoder: Box<dyn AudioStreamDecoder>) {
-        self.decoders.retain(|d| d.format_name() != decoder.format_name());
+        self.decoders
+            .retain(|d| d.format_name() != decoder.format_name());
         self.decoders.push(decoder);
     }
 
     /// Find a registered decoder by format name (e.g. "WAV_PCM", "XMA2").
     #[must_use]
     pub fn get_decoder(&self, format_name: &str) -> Option<&dyn AudioStreamDecoder> {
-        self.decoders.iter().find(|d| d.format_name() == format_name).map(AsRef::as_ref)
+        self.decoders
+            .iter()
+            .find(|d| d.format_name() == format_name)
+            .map(AsRef::as_ref)
     }
 
     /// List all registered codec format names.
@@ -362,7 +595,10 @@ impl fmt::Display for WavParseError {
             Self::InvalidWaveFormat => write!(f, "Missing WAVE format identifier"),
             Self::MissingFmtChunk => write!(f, "Missing required 'fmt ' chunk in WAV file"),
             Self::MissingDataChunk => write!(f, "Missing required 'data' chunk in WAV file"),
-            Self::UnsupportedAudioFormat(code) => write!(f, "Unsupported WAV audio format code: {code} (expected 1 for PCM or 3 for IEEE float)"),
+            Self::UnsupportedAudioFormat(code) => write!(
+                f,
+                "Unsupported WAV audio format code: {code} (expected 1 for PCM or 3 for IEEE float)"
+            ),
             Self::InvalidChannelCount(ch) => write!(f, "Invalid channel count: {ch}"),
             Self::InvalidSampleRate(rate) => write!(f, "Invalid sample rate: {rate}"),
         }
@@ -442,10 +678,19 @@ impl WavHeader {
                     bytes[data_start + 10],
                     bytes[data_start + 11],
                 ]);
-                let block_align = u16::from_le_bytes([bytes[data_start + 12], bytes[data_start + 13]]);
-                let bits_per_sample = u16::from_le_bytes([bytes[data_start + 14], bytes[data_start + 15]]);
+                let block_align =
+                    u16::from_le_bytes([bytes[data_start + 12], bytes[data_start + 13]]);
+                let bits_per_sample =
+                    u16::from_le_bytes([bytes[data_start + 14], bytes[data_start + 15]]);
 
-                fmt_info = Some((audio_format, channels, sample_rate, byte_rate, block_align, bits_per_sample));
+                fmt_info = Some((
+                    audio_format,
+                    channels,
+                    sample_rate,
+                    byte_rate,
+                    block_align,
+                    bits_per_sample,
+                ));
             } else if chunk_id == b"data" {
                 let actual_size = chunk_size.min(bytes.len().saturating_sub(data_start));
                 data_info = Some((data_start, actual_size));
@@ -512,7 +757,12 @@ pub struct XmaStreamAdapter {
 impl XmaStreamAdapter {
     /// Create an XMA2 stream adapter descriptor.
     #[must_use]
-    pub const fn new(channels: u16, sample_rate: u32, block_size_bytes: u32, packet_count: u32) -> Self {
+    pub const fn new(
+        channels: u16,
+        sample_rate: u32,
+        block_size_bytes: u32,
+        packet_count: u32,
+    ) -> Self {
         Self {
             channels,
             sample_rate,
@@ -592,11 +842,11 @@ mod tests {
         // fmt chunk
         wav.extend_from_slice(b"fmt ");
         wav.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
-        wav.extend_from_slice(&1u16.to_le_bytes());  // PCM format
-        wav.extend_from_slice(&2u16.to_le_bytes());  // 2 channels
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM format
+        wav.extend_from_slice(&2u16.to_le_bytes()); // 2 channels
         wav.extend_from_slice(&44100u32.to_le_bytes()); // Sample rate
         wav.extend_from_slice(&(44100u32 * 4).to_le_bytes()); // Byte rate
-        wav.extend_from_slice(&4u16.to_le_bytes());  // Block align
+        wav.extend_from_slice(&4u16.to_le_bytes()); // Block align
         wav.extend_from_slice(&16u16.to_le_bytes()); // Bits per sample
 
         // data chunk
@@ -655,5 +905,166 @@ mod tests {
         assert!(vu.peak_left_db <= 0.1);
         assert!(vu.peak_right_db <= 0.1);
         assert!(vu.rms_left_db > -10.0);
+    }
+
+    #[test]
+    fn bus_full_godot_effect_suite_integration() {
+        let mut server = AudioServer::new();
+        let capture = AudioEffectCapture::new(0.25, 48_000.0);
+        let capture_reader = capture.ring_buffer();
+
+        server.add_bus_effect(
+            AudioBusKind::Master,
+            Box::new(AudioEffectHighPassFilter::new(40.0)),
+        );
+        server.add_bus_effect(
+            AudioBusKind::Master,
+            Box::new(AudioEffectCompressor::new(-10.0, 3.0)),
+        );
+        server.add_bus_effect(
+            AudioBusKind::Master,
+            Box::new(AudioEffectStereoEnhance::new(1.2, 4.0, 0.2)),
+        );
+        server.add_bus_effect(
+            AudioBusKind::Master,
+            Box::new(AudioEffectDelay::new(1.0, 120.0)),
+        );
+        server.add_bus_effect(AudioBusKind::Master, Box::new(AudioEffectAmplify::new(1.5)));
+        server.add_bus_effect(
+            AudioBusKind::Master,
+            Box::new(AudioEffectSpectrumAnalyzer::default()),
+        );
+        server.add_bus_effect(AudioBusKind::Master, Box::new(capture));
+        server.add_bus_effect(
+            AudioBusKind::Master,
+            Box::new(AudioEffectLimiter::new(-0.5)),
+        );
+
+        let mut frames: Vec<[f32; 2]> = (0..512)
+            .map(|i| {
+                let s = (std::f32::consts::TAU * 440.0 * (i as f32) / 48_000.0).sin() * 0.7;
+                [s, s]
+            })
+            .collect();
+        let vu = server.process_bus_frames(AudioBusKind::Master, &mut frames);
+
+        assert!(vu.peak_left_db <= 0.0 && vu.peak_right_db <= 0.0);
+        assert!(frames.iter().all(|f| f[0].is_finite() && f[1].is_finite()));
+        assert_eq!(capture_reader.available_read(), 512);
+    }
+
+    #[test]
+    fn audio_server_classdb_effect_factory_and_spatial_scene_mix() {
+        let mut server = AudioServer::new();
+        let class_names = [
+            "AudioEffectReverb",
+            "AudioEffectEQ",
+            "AudioEffectCompressor",
+            "AudioEffectDelay",
+            "AudioEffectPitchShift",
+            "AudioEffectPhaser",
+            "AudioEffectLowPassFilter",
+            "AudioEffectBandPassFilter",
+            "AudioEffectHighPassFilter",
+            "AudioEffectChorus",
+            "AudioEffectAmplify",
+            "AudioEffectCapture",
+            "AudioEffectStereoEnhance",
+            "AudioEffectLimiter",
+            "AudioEffectSpectrumAnalyzer",
+        ];
+
+        for name in class_names {
+            assert!(
+                server.add_bus_effect_by_class_name(AudioBusKind::Sfx, name),
+                "Factory must instantiate {name}"
+            );
+        }
+        assert_eq!(server.bus_effect_count(AudioBusKind::Sfx), 15);
+        assert!(AudioServer::create_effect_by_class_name("UnknownAudioEffect").is_none());
+
+        // Spatial scene mixing: 3D emitter with Doppler + binaural ITD + Area3D reverb zone + Master limiter
+        let mut mix_server = AudioServer::new();
+        assert!(
+            mix_server.add_bus_effect_by_class_name(AudioBusKind::Master, "AudioEffectLimiter")
+        );
+
+        let listener = AudioListener3D::default();
+        let mut sfx_player = AudioStreamPlayer3D::new();
+        sfx_player.position = bevy_math::Vec3::new(3.0, 0.0, 0.0); // Right side
+        sfx_player.doppler_tracking = true;
+        sfx_player.velocity = bevy_math::Vec3::new(-30.0, 0.0, 0.0);
+
+        let mut zones = AcousticReverbZoneBlender::new(48_000.0);
+        zones.smoothing_time_secs = 0.0;
+        zones.add_zone(
+            AcousticReverbZone::sphere("Arena", "ReverbArena", bevy_math::Vec3::ZERO, 10.0, 2.0)
+                .with_reverb_params(1, 0.5, 0.8, 0.4),
+        );
+
+        let sfx_input: Vec<[f32; 2]> = (0..1024)
+            .map(|i| {
+                let s = (std::f32::consts::TAU * 500.0 * (i as f32) / 48_000.0).sin() * 0.6;
+                [s, s]
+            })
+            .collect();
+
+        let mut out_master = vec![[0.0; 2]; 1024];
+        let mut sources = [SpatialSceneSource {
+            player: &mut sfx_player,
+            bus: AudioBusKind::Sfx,
+            input_frames: &sfx_input,
+        }];
+        let report = mix_server.mix_spatial_scene(
+            &listener,
+            &mut sources,
+            &mut zones,
+            48_000.0,
+            &mut out_master,
+        );
+
+        assert_eq!(report.frames_mixed, 1024);
+        assert_eq!(
+            report.reverb_state.primary_bus.as_deref(),
+            Some("ReverbArena")
+        );
+        assert!(report.master_vu.peak_left_db <= 0.0 && report.master_vu.peak_right_db <= 0.0);
+        assert!(report.master_vu.rms_right_db > report.master_vu.rms_left_db);
+        assert!(
+            out_master
+                .iter()
+                .all(|f| f[0].is_finite() && f[1].is_finite())
+        );
+
+        // Steady-state zero-reallocation proof over 32 consecutive blocks
+        let scratch_ptrs: [(*const [f32; 2], usize); 4] = std::array::from_fn(|i| {
+            (
+                mix_server.mix_scratch[i].as_ptr(),
+                mix_server.mix_scratch[i].capacity(),
+            )
+        });
+        let sends_ptr = zones.last_state().sends.as_ptr();
+        let sends_cap = zones.last_state().sends.capacity();
+        for _ in 0..32 {
+            let mut sources_step = [SpatialSceneSource {
+                player: &mut sfx_player,
+                bus: AudioBusKind::Sfx,
+                input_frames: &sfx_input,
+            }];
+            let rep = mix_server.mix_spatial_scene(
+                &listener,
+                &mut sources_step,
+                &mut zones,
+                48_000.0,
+                &mut out_master,
+            );
+            assert_eq!(rep.frames_mixed, 1024);
+        }
+        for (i, &(ptr, cap)) in scratch_ptrs.iter().enumerate() {
+            assert_eq!(mix_server.mix_scratch[i].as_ptr(), ptr);
+            assert_eq!(mix_server.mix_scratch[i].capacity(), cap);
+        }
+        assert_eq!(zones.last_state().sends.as_ptr(), sends_ptr);
+        assert_eq!(zones.last_state().sends.capacity(), sends_cap);
     }
 }

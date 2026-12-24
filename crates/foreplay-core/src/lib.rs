@@ -7,28 +7,121 @@
 //! - Godot `Signal` (`emit_signal` / `connect`) -> Bevy **Entity Observers & Triggers**
 //! - Godot `ClassDB` / `@export` -> `bevy_reflect::Reflect` + `foreplay_ir::FeelSpecKnob`
 
-pub mod animation;
 pub mod anim_tree;
+pub mod animation;
+pub mod arbor;
+pub mod arrangement;
+pub mod biome_patch;
+pub mod camera_rig;
+pub mod causal_field;
+pub mod checkpoint;
+pub mod city_blocks;
+pub mod city_facade;
+pub mod city_lanes;
+pub mod city_rebuild;
+pub mod city_rules;
+pub mod city_sample_benchmark;
+pub mod city_stream;
 pub mod classdb;
+pub mod console_symbolic_math;
+pub mod control_points;
+pub mod controlrig_deformer;
+pub mod csg;
+pub mod destruction_support;
+pub mod experience;
+pub mod experience_switch;
+pub mod facade_grammar;
+pub mod gameplay_query;
+pub mod gpu_traffic_tiers;
 pub mod feel_hub;
 pub mod ik_motion;
+pub mod kan_reflex_policy;
+pub mod ladder;
+pub mod locomotion_crafter;
+pub mod mass_city;
+pub mod mesh_actor_swap;
+pub mod metahuman_contextual;
+pub mod minigames;
+pub mod moore_magic;
+pub mod motion_library;
+pub mod motion_warping;
+pub mod mounted_input;
+pub mod mounted_motion;
+pub mod msdf_text;
+pub mod nav_baker;
+pub mod nav_crowd;
 pub mod navigation;
+pub mod object_pool;
 pub mod pcg;
+pub mod pcg_biome_assemblies;
+pub mod pcg_botanical_tree;
+pub mod pcg_graph;
+pub mod persona_anim_rig;
+pub mod platformer_precision;
+pub mod radial_menu;
+pub mod ragdoll_reflex_motion;
+pub mod rea_living_ecosystems;
+pub mod rock_forge;
 pub mod rollback;
+pub mod scene_residency;
+pub mod sdf_caves;
+pub mod sector_loader;
+pub mod seed_tree_pcg;
+pub mod weathered_rock;
+pub mod showcase_district;
+pub mod simd_multiverse_cow;
+pub mod skeleton_modifiers;
+pub mod sparse_motion;
+pub mod spatial_bubble_rollback;
+pub mod surface_water;
+pub mod tag_mapper;
 pub mod text_server;
 pub mod tilemap_terrain;
+pub mod tops;
+pub mod tween_theme;
+pub mod ue59_world_cameras_mass;
 pub mod ui_layout;
+pub mod wfc_world;
+pub mod world_director;
+pub mod world_groundwork;
 
-pub use animation::*;
 pub use anim_tree::*;
+pub use animation::*;
+pub use camera_rig::*;
 pub use classdb::*;
+pub use console_symbolic_math::*;
+pub use controlrig_deformer::*;
+pub use csg::*;
+pub use experience::*;
 pub use ik_motion::*;
+pub use locomotion_crafter::*;
+pub use mass_city::*;
+pub use metahuman_contextual::*;
+pub use minigames::*;
+pub use motion_warping::*;
+pub use msdf_text::*;
+pub use nav_baker::*;
+pub use nav_crowd::*;
 pub use navigation::*;
 pub use pcg::*;
+pub use pcg_biome_assemblies::*;
+pub use pcg_graph::*;
+pub use platformer_precision::*;
+pub use radial_menu::*;
 pub use rollback::*;
+pub use sdf_caves::*;
+pub use sector_loader::*;
+pub use simd_multiverse_cow::*;
+pub use skeleton_modifiers::*;
+pub use spatial_bubble_rollback::*;
 pub use text_server::*;
 pub use tilemap_terrain::*;
+pub use tween_theme::*;
+pub use ue59_world_cameras_mass::*;
 pub use ui_layout::*;
+pub use wfc_world::*;
+pub use world_director::*;
+pub use world_groundwork::*;
 
 use bevy_ecs::hierarchy::ChildOf;
 use bevy_ecs::prelude::*;
@@ -208,7 +301,11 @@ impl VirtualFileSystem {
         Self::default()
     }
 
-    pub fn mount_port_archive(&mut self, name: impl Into<String>, mount: Box<dyn PortArchiveMount>) {
+    pub fn mount_port_archive(
+        &mut self,
+        name: impl Into<String>,
+        mount: Box<dyn PortArchiveMount>,
+    ) {
         self.port_mounts.insert(name.into(), mount);
     }
 
@@ -224,8 +321,14 @@ fn is_node_3d(class_name: &str) -> bool {
 
 /// Applies recognized spatial properties from an `IrNode` property map onto spawned entity components.
 fn apply_spatial_properties(world: &mut World, entity: Entity, props: &BTreeMap<String, IrValue>) {
-    let mut transform = world.get::<ForeplayTransform3D>(entity).copied().unwrap_or_default();
-    let mut vis = world.get::<ForeplayVisibility>(entity).copied().unwrap_or_default();
+    let mut transform = world
+        .get::<ForeplayTransform3D>(entity)
+        .copied()
+        .unwrap_or_default();
+    let mut vis = world
+        .get::<ForeplayVisibility>(entity)
+        .copied()
+        .unwrap_or_default();
     let mut modified_transform = false;
     let mut modified_vis = false;
 
@@ -259,14 +362,10 @@ fn apply_spatial_properties(world: &mut World, entity: Entity, props: &BTreeMap<
         }
     }
 
-    if modified_transform
-        && let Some(mut t) = world.get_mut::<ForeplayTransform3D>(entity)
-    {
+    if modified_transform && let Some(mut t) = world.get_mut::<ForeplayTransform3D>(entity) {
         *t = transform;
     }
-    if modified_vis
-        && let Some(mut v) = world.get_mut::<ForeplayVisibility>(entity)
-    {
+    if modified_vis && let Some(mut v) = world.get_mut::<ForeplayVisibility>(entity) {
         *v = vis;
     }
 }
@@ -312,7 +411,11 @@ impl SceneTree {
         let mut world = World::new();
         world.insert_resource(registry.clone());
         let mut ir_to_entity = BTreeMap::new();
-        let root = scene.nodes.values().find(|n| n.parent.is_none()).map(|n| n.id);
+        let root = scene
+            .nodes
+            .values()
+            .find(|n| n.parent.is_none())
+            .map(|n| n.id);
 
         // Pass 1: spawn entities with `ForeplayNodeMeta` and spatial components
         for (&node_id, ir_node) in &scene.nodes {
@@ -323,69 +426,71 @@ impl SceneTree {
             {
                 let prefab_root = prefab.nodes.values().find(|n| n.parent.is_none());
 
-                    // Start with prefab root's properties and layer local overrides
-                    let mut effective_props = prefab_root
-                        .map(|r| r.properties.clone())
-                        .unwrap_or_default();
-                    effective_props.extend(ir_node.properties.clone());
+                // Start with prefab root's properties and layer local overrides
+                let mut effective_props = prefab_root
+                    .map(|r| r.properties.clone())
+                    .unwrap_or_default();
+                effective_props.extend(ir_node.properties.clone());
 
-                    let class_name = if ir_node.class_name.is_empty() {
-                        prefab_root
-                            .map(|r| r.class_name.clone())
-                            .unwrap_or_else(|| "Node".to_string())
-                    } else {
-                        ir_node.class_name.clone()
-                    };
+                let class_name = if ir_node.class_name.is_empty() {
+                    prefab_root
+                        .map(|r| r.class_name.clone())
+                        .unwrap_or_else(|| "Node".to_string())
+                } else {
+                    ir_node.class_name.clone()
+                };
 
-                    let mut entity_cmds = world.spawn(ForeplayNodeMeta {
-                        ir_id: packed_id,
-                        name: ir_node.name.clone(),
-                        godot_class: class_name.clone(),
-                    });
+                let mut entity_cmds = world.spawn(ForeplayNodeMeta {
+                    ir_id: packed_id,
+                    name: ir_node.name.clone(),
+                    godot_class: class_name.clone(),
+                });
 
-                    if is_node_3d(&class_name) {
-                        entity_cmds.insert(ForeplayNode3D);
-                    }
-                    let host_entity = entity_cmds.id();
-                    apply_spatial_properties(&mut world, host_entity, &effective_props);
-                    ir_to_entity.insert(node_id, host_entity);
-
-                    // Instantiate prefab internal descendants
-                    if let Some(root_p) = prefab_root {
-                        let mut prefab_to_entity = BTreeMap::new();
-                        prefab_to_entity.insert(root_p.id, host_entity);
-
-                        for pn in prefab.nodes.values() {
-                            if pn.id != root_p.id {
-                                let p_packed_id =
-                                    (u64::from(pn.id.generation.get()) << 32) | u64::from(pn.id.index);
-                                let mut pe_cmds = world.spawn(ForeplayNodeMeta {
-                                    ir_id: p_packed_id,
-                                    name: pn.name.clone(),
-                                    godot_class: pn.class_name.clone(),
-                                });
-                                if is_node_3d(&pn.class_name) {
-                                    pe_cmds.insert(ForeplayNode3D);
-                                }
-                                let pe_id = pe_cmds.id();
-                                apply_spatial_properties(&mut world, pe_id, &pn.properties);
-                                prefab_to_entity.insert(pn.id, pe_id);
-                            }
-                        }
-
-                        // Wire prefab descendant parent-child relations
-                        for pn in prefab.nodes.values() {
-                            if pn.id != root_p.id
-                                && let Some(parent_pid) = pn.parent
-                                && let (Some(&pchild_ent), Some(&pparent_ent)) =
-                                    (prefab_to_entity.get(&pn.id), prefab_to_entity.get(&parent_pid))
-                            {
-                                world.entity_mut(pchild_ent).insert(ChildOf(pparent_ent));
-                            }
-                        }
-                    }
-                    continue;
+                if is_node_3d(&class_name) {
+                    entity_cmds.insert(ForeplayNode3D);
                 }
+                let host_entity = entity_cmds.id();
+                apply_spatial_properties(&mut world, host_entity, &effective_props);
+                ir_to_entity.insert(node_id, host_entity);
+
+                // Instantiate prefab internal descendants
+                if let Some(root_p) = prefab_root {
+                    let mut prefab_to_entity = BTreeMap::new();
+                    prefab_to_entity.insert(root_p.id, host_entity);
+
+                    for pn in prefab.nodes.values() {
+                        if pn.id != root_p.id {
+                            let p_packed_id =
+                                (u64::from(pn.id.generation.get()) << 32) | u64::from(pn.id.index);
+                            let mut pe_cmds = world.spawn(ForeplayNodeMeta {
+                                ir_id: p_packed_id,
+                                name: pn.name.clone(),
+                                godot_class: pn.class_name.clone(),
+                            });
+                            if is_node_3d(&pn.class_name) {
+                                pe_cmds.insert(ForeplayNode3D);
+                            }
+                            let pe_id = pe_cmds.id();
+                            apply_spatial_properties(&mut world, pe_id, &pn.properties);
+                            prefab_to_entity.insert(pn.id, pe_id);
+                        }
+                    }
+
+                    // Wire prefab descendant parent-child relations
+                    for pn in prefab.nodes.values() {
+                        if pn.id != root_p.id
+                            && let Some(parent_pid) = pn.parent
+                            && let (Some(&pchild_ent), Some(&pparent_ent)) = (
+                                prefab_to_entity.get(&pn.id),
+                                prefab_to_entity.get(&parent_pid),
+                            )
+                        {
+                            world.entity_mut(pchild_ent).insert(ChildOf(pparent_ent));
+                        }
+                    }
+                }
+                continue;
+            }
 
             // Standard (non-instanced) node spawning
             let mut entity_cmds = world.spawn(ForeplayNodeMeta {
@@ -578,10 +683,16 @@ mod tests {
         let root_ent = tree.ir_to_entity[&root_id];
         let child_ent = tree.ir_to_entity[&child_id];
 
-        let child_of = tree.world.get::<ChildOf>(child_ent).expect("ChildOf relation");
+        let child_of = tree
+            .world
+            .get::<ChildOf>(child_ent)
+            .expect("ChildOf relation");
         assert_eq!(child_of.parent(), root_ent);
 
-        let children = tree.world.get::<Children>(root_ent).expect("Children relation");
+        let children = tree
+            .world
+            .get::<Children>(root_ent)
+            .expect("Children relation");
         assert!(children.contains(&child_ent));
     }
 
@@ -625,7 +736,10 @@ mod tests {
         );
 
         let mut mesh_props = BTreeMap::new();
-        mesh_props.insert("mesh_path".into(), IrValue::String("res://skater.glb".into()));
+        mesh_props.insert(
+            "mesh_path".into(),
+            IrValue::String("res://skater.glb".into()),
+        );
         hero_prefab.nodes.insert(
             prefab_mesh_id,
             IrNode {
@@ -826,7 +940,11 @@ mod tests {
         });
         clip.add_track(AnimationTrack::MethodCallTrack {
             node_path: "Skater".into(),
-            keyframes: vec![MethodKeyframe::new(0.5, "pop_particles", vec![IrValue::I64(10)])],
+            keyframes: vec![MethodKeyframe::new(
+                0.5,
+                "pop_particles",
+                vec![IrValue::I64(10)],
+            )],
         });
 
         let mut player = AnimationPlayer::new();
@@ -911,11 +1029,9 @@ mod tests {
 
         // 3. HBoxContainer with two children
         let hbox_id = NodeId::new(2, 1).unwrap();
-        let mut hbox = ControlLayoutNode::new(
-            hbox_id,
-            ContainerKind::HBoxContainer { separation: 10.0 },
-        )
-        .with_preset(AnchorPreset::FullRect);
+        let mut hbox =
+            ControlLayoutNode::new(hbox_id, ContainerKind::HBoxContainer { separation: 10.0 })
+                .with_preset(AnchorPreset::FullRect);
 
         let child1_id = NodeId::new(3, 1).unwrap();
         let child1 = ControlLayoutNode::new(child1_id, ContainerKind::Control)
@@ -1040,11 +1156,17 @@ mod tests {
         assert_ne!(buffer.hash_at_tick(10).unwrap(), hash0);
 
         // Roll back to tick 0
-        buffer.rollback_to_tick(&mut tree, 0).expect("rollback to tick 0");
+        buffer
+            .rollback_to_tick(&mut tree, 0)
+            .expect("rollback to tick 0");
         assert_eq!(tree.tick_count, 0);
         assert!(!buffer.is_in_transaction());
         assert_eq!(state_hash(&tree), hash0);
-        assert!(!tree.active_scene.nodes[&skater_id].properties.contains_key("speed"));
+        assert!(
+            !tree.active_scene.nodes[&skater_id]
+                .properties
+                .contains_key("speed")
+        );
     }
 
     #[test]
@@ -1118,9 +1240,18 @@ mod tests {
         let l1_new = root.distance(new_mid);
         let l2_new = new_mid.distance(new_tip);
 
-        assert!((l1_orig - l1_new).abs() < 1e-4, "Upper leg length must be preserved");
-        assert!((l2_orig - l2_new).abs() < 1e-4, "Lower leg length must be preserved");
-        assert!(new_tip.distance(target) < 1e-3, "Foot tip must reach target");
+        assert!(
+            (l1_orig - l1_new).abs() < 1e-4,
+            "Upper leg length must be preserved"
+        );
+        assert!(
+            (l2_orig - l2_new).abs() < 1e-4,
+            "Lower leg length must be preserved"
+        );
+        assert!(
+            new_tip.distance(target) < 1e-3,
+            "Foot tip must reach target"
+        );
 
         // FABRIK Chain IK test
         let mut chain = vec![
@@ -1168,11 +1299,14 @@ mod tests {
         assert!(cost < 0.1);
 
         // Inertial blend test
-        let mut blend = InertialBlendState::new(Vec3::new(0.1, 0.0, 0.0), Vec3::ZERO, 0.2);
-        let offset0 = blend.evaluate(0.0);
-        assert!((offset0.x - 0.1).abs() < 1e-4);
-        blend.evaluate(0.21);
-        assert!(blend.is_finished());
+        #[allow(deprecated)]
+        {
+            let mut blend = InertialBlendState::new(Vec3::new(0.1, 0.0, 0.0), Vec3::ZERO, 0.2);
+            let offset0 = blend.evaluate(0.0);
+            assert!((offset0.x - 0.1).abs() < 1e-4);
+            blend.evaluate(0.21);
+            assert!(blend.is_finished());
+        }
     }
 
     // =========================================================================
@@ -1227,7 +1361,9 @@ mod tests {
     #[test]
     fn test_classdb_instantiate_default_properties() {
         let db = ClassDb::global_godot44();
-        let props = db.instantiate_default_properties("Camera3D").expect("instantiable");
+        let props = db
+            .instantiate_default_properties("Camera3D")
+            .expect("instantiable");
         assert!(props.contains_key("fov"));
         assert!(props.contains_key("near"));
         assert!(props.contains_key("far"));
@@ -1240,7 +1376,10 @@ mod tests {
         assert!(uninstantiable.is_ok());
 
         let abstract_res = db.instantiate_default_properties("Object");
-        assert!(abstract_res.is_err(), "Object is abstract and non-instantiable");
+        assert!(
+            abstract_res.is_err(),
+            "Object is abstract and non-instantiable"
+        );
     }
 
     #[test]
@@ -1255,7 +1394,9 @@ mod tests {
         assert!(db.inherits("SkaterController3D", "Node3D"));
         assert!(db.inherits("SkaterController3D", "Node"));
 
-        let props = db.instantiate_default_properties("SkaterController3D").unwrap();
+        let props = db
+            .instantiate_default_properties("SkaterController3D")
+            .unwrap();
         assert_eq!(props.get("deck_stiffness"), Some(&IrValue::F64(8.5)));
         assert!(props.contains_key("motion_mode")); // Inherited from CharacterBody3D
 
@@ -1269,37 +1410,65 @@ mod tests {
 
         // Bone 0: Pelvis at (0, 10, 0)
         let b0 = Bone3D::new("Pelvis", None)
-            .with_rest(bevy_math::Mat4::from_translation(bevy_math::Vec3::new(0.0, 10.0, 0.0)))
-            .with_inverse_bind(bevy_math::Mat4::from_translation(bevy_math::Vec3::new(0.0, -10.0, 0.0)));
+            .with_rest(bevy_math::Mat4::from_translation(bevy_math::Vec3::new(
+                0.0, 10.0, 0.0,
+            )))
+            .with_inverse_bind(bevy_math::Mat4::from_translation(bevy_math::Vec3::new(
+                0.0, -10.0, 0.0,
+            )));
         skel.add_bone(b0);
 
         // Bone 1: Spine at local (0, 5, 0) relative to Pelvis -> global (0, 15, 0)
         let b1 = Bone3D::new("Spine", Some(0))
-            .with_rest(bevy_math::Mat4::from_translation(bevy_math::Vec3::new(0.0, 5.0, 0.0)))
-            .with_inverse_bind(bevy_math::Mat4::from_translation(bevy_math::Vec3::new(0.0, -15.0, 0.0)));
+            .with_rest(bevy_math::Mat4::from_translation(bevy_math::Vec3::new(
+                0.0, 5.0, 0.0,
+            )))
+            .with_inverse_bind(bevy_math::Mat4::from_translation(bevy_math::Vec3::new(
+                0.0, -15.0, 0.0,
+            )));
         skel.add_bone(b1);
 
         skel.evaluate_global_poses();
-        assert_eq!(skel.bones[0].global_pose.w_axis.truncate(), bevy_math::Vec3::new(0.0, 10.0, 0.0));
-        assert_eq!(skel.bones[1].global_pose.w_axis.truncate(), bevy_math::Vec3::new(0.0, 15.0, 0.0));
+        assert_eq!(
+            skel.bones[0].global_pose.w_axis.truncate(),
+            bevy_math::Vec3::new(0.0, 10.0, 0.0)
+        );
+        assert_eq!(
+            skel.bones[1].global_pose.w_axis.truncate(),
+            bevy_math::Vec3::new(0.0, 15.0, 0.0)
+        );
 
         // Skin matrices at rest with exact inverse bind should be identity
         let skin_mats = skel.compute_skin_matrices();
-        assert!((skin_mats[0] - bevy_math::Mat4::IDENTITY).abs_diff_eq(bevy_math::Mat4::ZERO, 1e-4));
-        assert!((skin_mats[1] - bevy_math::Mat4::IDENTITY).abs_diff_eq(bevy_math::Mat4::ZERO, 1e-4));
+        assert!(
+            (skin_mats[0] - bevy_math::Mat4::IDENTITY).abs_diff_eq(bevy_math::Mat4::ZERO, 1e-4)
+        );
+        assert!(
+            (skin_mats[1] - bevy_math::Mat4::IDENTITY).abs_diff_eq(bevy_math::Mat4::ZERO, 1e-4)
+        );
 
         // Posing Pelvis with +2 translation along X
-        skel.set_bone_pose(0, bevy_math::Mat4::from_translation(bevy_math::Vec3::new(2.0, 0.0, 0.0)));
+        skel.set_bone_pose(
+            0,
+            bevy_math::Mat4::from_translation(bevy_math::Vec3::new(2.0, 0.0, 0.0)),
+        );
         let skin_mats_posed = skel.compute_skin_matrices();
-        assert_eq!(skin_mats_posed[0].w_axis.truncate(), bevy_math::Vec3::new(2.0, 0.0, 0.0));
-        assert_eq!(skin_mats_posed[1].w_axis.truncate(), bevy_math::Vec3::new(2.0, 0.0, 0.0));
+        assert_eq!(
+            skin_mats_posed[0].w_axis.truncate(),
+            bevy_math::Vec3::new(2.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            skin_mats_posed[1].w_axis.truncate(),
+            bevy_math::Vec3::new(2.0, 0.0, 0.0)
+        );
     }
 
     #[test]
     fn test_anim_node_blend2_filtering() {
         let node_a = AnimationTreeNode::Animation(AnimationNodeAnimation::new("Idle"));
         let node_b = AnimationTreeNode::Animation(AnimationNodeAnimation::new("Shoot"));
-        let mut blend = AnimationNodeBlend2::new(node_a, node_b).with_filter(["ArmRight", "HandRight"]);
+        let mut blend =
+            AnimationNodeBlend2::new(node_a, node_b).with_filter(["ArmRight", "HandRight"]);
         blend.blend_amount = 0.75;
 
         assert_eq!(blend.blend_weight_for_bone("ArmRight"), 0.75);
@@ -1421,7 +1590,10 @@ mod tests {
         let long_text = "This is a long sentence that should definitely be wrapped across multiple lines because of the narrow boundary.";
         let buffer = server.shape_text(long_text, 16.0, 20.0, Some(100.0));
         let line_count = buffer.layout_runs().count();
-        assert!(line_count > 1, "Buffer with max_width=100 must wrap into multiple lines (got {line_count})");
+        assert!(
+            line_count > 1,
+            "Buffer with max_width=100 must wrap into multiple lines (got {line_count})"
+        );
     }
 
     #[test]
@@ -1429,7 +1601,10 @@ mod tests {
         let mut server = TextServer::new();
         let buffer = server.shape_text("Editable Text", 16.0, 20.0, None);
         let hit = server.hit_test(&buffer, 25.0, 10.0);
-        assert!(hit.is_some(), "Hit testing at valid text coordinate must return a Cursor");
+        assert!(
+            hit.is_some(),
+            "Hit testing at valid text coordinate must return a Cursor"
+        );
     }
 
     #[test]
@@ -1441,7 +1616,10 @@ mod tests {
         let rgba = server.rasterize_shaped_text_rgba(&buffer, width, height);
         assert_eq!(rgba.len(), (width * height * 4) as usize);
         let non_zero_alpha = rgba.chunks(4).any(|p| p[3] > 0);
-        assert!(non_zero_alpha, "Rasterized bitmap must contain visible alpha glyph pixels");
+        assert!(
+            non_zero_alpha,
+            "Rasterized bitmap must contain visible alpha glyph pixels"
+        );
     }
 
     #[test]
@@ -1458,10 +1636,25 @@ mod tests {
         assert!(parsed.spans.iter().any(|s| s.underline));
         assert!(parsed.spans.iter().any(|s| s.strikethrough));
         assert!(parsed.spans.iter().any(|s| s.monospace));
-        assert!(parsed.spans.iter().any(|s| s.color == Some([255, 0, 0, 255])));
+        assert!(
+            parsed
+                .spans
+                .iter()
+                .any(|s| s.color == Some([255, 0, 0, 255]))
+        );
         assert!(parsed.spans.iter().any(|s| s.font_size == Some(28.0)));
-        assert!(parsed.spans.iter().any(|s| s.url == Some("https://sexos.dev".to_string())));
-        assert!(parsed.spans.iter().any(|s| s.image_path == Some("res://tex.png".to_string())));
+        assert!(
+            parsed
+                .spans
+                .iter()
+                .any(|s| s.url == Some("https://sexos.dev".to_string()))
+        );
+        assert!(
+            parsed
+                .spans
+                .iter()
+                .any(|s| s.image_path == Some("res://tex.png".to_string()))
+        );
     }
 
     #[test]
@@ -1470,7 +1663,10 @@ mod tests {
         let parsed = BbCodeRichText::parse(bbcode);
 
         let offsets_t1 = parsed.evaluate_effects(0.25);
-        assert!(!offsets_t1.is_empty(), "Wave/shake spans must generate per-glyph offsets");
+        assert!(
+            !offsets_t1.is_empty(),
+            "Wave/shake spans must generate per-glyph offsets"
+        );
 
         // Wave displacement at t=0.25 must be non-zero
         let wave_glyph = offsets_t1.iter().find(|o| o.glyph_index < 4).unwrap();

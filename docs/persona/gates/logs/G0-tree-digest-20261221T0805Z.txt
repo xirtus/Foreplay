@@ -1,0 +1,13 @@
+worktree_paths 3995
+counts {'file': 3976, 'symlink': 0, 'other': 0, 'missing': 19}
+total_bytes 671143294
+worktree_digest_algorithm sha256 over sorted entries: type NUL path NUL sha256(content) LF; F=file L=symlink
+worktree_content_sha256 3ef0247afa4f4bef91eaa3bddc3ae978ccdb0a88f6c916aba70944b0bef7c634
+head 91bbef3eb2801a25c83372c7dd6dba5454c0a246
+head_tree 25924440ba4cc77552f8f4a483201af1369972a7
+index_tree 25924440ba4cc77552f8f4a483201af1369972a7
+status_entries 1360
+git_status_porcelain_v2_sha256 158293c8933582be2eb71089609ed75fdd67c013e46d1aa57454585024a0275e
+git_diff_binary_HEAD_sha256 429e8ecb83dd2644db36f7338aae840e3db39040089d7c7463f5ece96becd40b
+untracked_nonignored 2236
+modified_tracked 274

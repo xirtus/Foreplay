@@ -8,7 +8,7 @@
 
 use crate::io::{decode_base64, encode_base64};
 use crate::mesh::PolyMesh;
-use crate::modifiers::{evaluate_modifier_stack, PolyModifier};
+use crate::modifiers::{PolyModifier, evaluate_modifier_stack};
 use crate::ops::extrude_faces;
 use crate::primitives::*;
 use bevy_math::Vec3;
@@ -223,7 +223,10 @@ fn execute_polyops_internal(
                 report.commands_executed += 1;
             }
             "abort" => {
-                let reason = tokens.get(1).cloned().unwrap_or_else(|| "unspecified".into());
+                let reason = tokens
+                    .get(1)
+                    .cloned()
+                    .unwrap_or_else(|| "unspecified".into());
                 return Err(PolyopsError::Aborted(reason));
             }
             "add_primitive" => {
@@ -426,9 +429,24 @@ fn execute_add_mesh(
             let num_floats = bytes.len() / 4;
             for i in 0..(num_floats / 3) {
                 let off = i * 12;
-                let x = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
-                let y = f32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]);
-                let z = f32::from_le_bytes([bytes[off + 8], bytes[off + 9], bytes[off + 10], bytes[off + 11]]);
+                let x = f32::from_le_bytes([
+                    bytes[off],
+                    bytes[off + 1],
+                    bytes[off + 2],
+                    bytes[off + 3],
+                ]);
+                let y = f32::from_le_bytes([
+                    bytes[off + 4],
+                    bytes[off + 5],
+                    bytes[off + 6],
+                    bytes[off + 7],
+                ]);
+                let z = f32::from_le_bytes([
+                    bytes[off + 8],
+                    bytes[off + 9],
+                    bytes[off + 10],
+                    bytes[off + 11],
+                ]);
                 mesh.add_vertex(Vec3::new(x, y, z));
             }
         } else if tok.starts_with("faces=b64:") {
@@ -443,9 +461,24 @@ fn execute_add_mesh(
             // Triangles payload
             for i in 0..(num_u32 / 3) {
                 let off = i * 12;
-                let i0 = u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
-                let i1 = u32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]);
-                let i2 = u32::from_le_bytes([bytes[off + 8], bytes[off + 9], bytes[off + 10], bytes[off + 11]]);
+                let i0 = u32::from_le_bytes([
+                    bytes[off],
+                    bytes[off + 1],
+                    bytes[off + 2],
+                    bytes[off + 3],
+                ]);
+                let i1 = u32::from_le_bytes([
+                    bytes[off + 4],
+                    bytes[off + 5],
+                    bytes[off + 6],
+                    bytes[off + 7],
+                ]);
+                let i2 = u32::from_le_bytes([
+                    bytes[off + 8],
+                    bytes[off + 9],
+                    bytes[off + 10],
+                    bytes[off + 11],
+                ]);
                 mesh.add_face(vec![i0, i1, i2], vec![[0.0, 0.0]; 3], false, 0);
             }
         }
@@ -581,7 +614,11 @@ fn execute_modifier_add(
             let axis_y = tokens.iter().any(|t| t == "y");
             let axis_z = tokens.iter().any(|t| t == "z");
             PolyModifier::Mirror {
-                axis_x: if !axis_x && !axis_y && !axis_z { true } else { axis_x },
+                axis_x: if !axis_x && !axis_y && !axis_z {
+                    true
+                } else {
+                    axis_x
+                },
                 axis_y,
                 axis_z,
                 merge_distance: 1e-3,
@@ -837,11 +874,17 @@ fn execute_delete(
 }
 
 fn parse_opt_f32(tokens: &[String], idx: usize, default: f32) -> f32 {
-    tokens.get(idx).and_then(|s| s.parse().ok()).unwrap_or(default)
+    tokens
+        .get(idx)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(default)
 }
 
 fn parse_opt_u32(tokens: &[String], idx: usize, default: u32) -> u32 {
-    tokens.get(idx).and_then(|s| s.parse().ok()).unwrap_or(default)
+    tokens
+        .get(idx)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(default)
 }
 
 /// Serializes an entire `PolyScene` into a valid, deterministic `polyops 1` script.
@@ -950,13 +993,19 @@ pub fn scene_to_polyops(scene: &PolyScene) -> String {
                     ));
                 }
                 PolyModifier::Bevel { width } => {
-                    out.push_str(&format!("modifier_add $obj_{} bevel {:.4}\n", obj.id, width));
+                    out.push_str(&format!(
+                        "modifier_add $obj_{} bevel {:.4}\n",
+                        obj.id, width
+                    ));
                 }
                 PolyModifier::Triangulate => {
                     out.push_str(&format!("modifier_add $obj_{} triangulate\n", obj.id));
                 }
                 PolyModifier::Weld { distance } => {
-                    out.push_str(&format!("modifier_add $obj_{} weld {:.4}\n", obj.id, distance));
+                    out.push_str(&format!(
+                        "modifier_add $obj_{} weld {:.4}\n",
+                        obj.id, distance
+                    ));
                 }
                 PolyModifier::Displace {
                     strength,
@@ -978,7 +1027,10 @@ pub fn scene_to_polyops(scene: &PolyScene) -> String {
 
         // Material assignment
         if let Some(mat_id) = obj.material_id {
-            out.push_str(&format!("material_assign $obj_{} $mat_{}\n", obj.id, mat_id));
+            out.push_str(&format!(
+                "material_assign $obj_{} $mat_{}\n",
+                obj.id, mat_id
+            ));
         }
 
         // Parenting

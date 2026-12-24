@@ -4,11 +4,21 @@
 //! or transparently falls back to `AudioOutputBackend::HeadlessVirtual` for headless test/CI
 //! execution without failing.
 
+#[cfg(not(target_os = "hermit"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+#[cfg(not(target_os = "hermit"))]
 use cpal::{SampleFormat, StreamConfig};
+
+/// The stream handle the driver keeps alive. SexOS (`hermit` std target) has no cpal
+/// backend: the host program drains [`AudioRingBuffer`] into its own sound ring.
+#[cfg(not(target_os = "hermit"))]
+type OutputStream = cpal::Stream;
+#[cfg(target_os = "hermit")]
+#[derive(Debug)]
+enum OutputStream {}
 use std::fmt;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// Pack an interleaved stereo sample `[f32; 2]` into an atomic 64-bit integer.
 #[inline]
@@ -176,7 +186,7 @@ pub struct CpalAudioDriver {
     channels: u16,
     ring_buffer: Arc<AudioRingBuffer>,
     #[allow(dead_code)]
-    stream: Option<cpal::Stream>,
+    stream: Option<OutputStream>,
 }
 
 impl fmt::Debug for CpalAudioDriver {
@@ -204,7 +214,9 @@ impl CpalAudioDriver {
         let ring_buffer = Arc::new(AudioRingBuffer::new(Self::DEFAULT_BUFFER_FRAMES));
 
         // Attempt CPAL hardware stream setup
-        if let Some(driver) = Self::try_init_cpal_hardware(target_sample_rate, Arc::clone(&ring_buffer)) {
+        if let Some(driver) =
+            Self::try_init_cpal_hardware(target_sample_rate, Arc::clone(&ring_buffer))
+        {
             return driver;
         }
 
@@ -230,6 +242,15 @@ impl CpalAudioDriver {
         }
     }
 
+    #[cfg(target_os = "hermit")]
+    fn try_init_cpal_hardware(
+        _target_sample_rate: u32,
+        _ring_buffer: Arc<AudioRingBuffer>,
+    ) -> Option<Self> {
+        None
+    }
+
+    #[cfg(not(target_os = "hermit"))]
     fn try_init_cpal_hardware(
         target_sample_rate: u32,
         ring_buffer: Arc<AudioRingBuffer>,
@@ -287,8 +308,10 @@ impl CpalAudioDriver {
                 move |data: &mut [u16], _: &cpal::OutputCallbackInfo| {
                     for chunk in data.chunks_exact_mut(2) {
                         let frame = rb_clone.pop().unwrap_or([0.0, 0.0]);
-                        let l_u16 = (((frame[0].clamp(-1.0, 1.0) + 1.0) * 0.5) * 65535.0).round() as u16;
-                        let r_u16 = (((frame[1].clamp(-1.0, 1.0) + 1.0) * 0.5) * 65535.0).round() as u16;
+                        let l_u16 =
+                            (((frame[0].clamp(-1.0, 1.0) + 1.0) * 0.5) * 65535.0).round() as u16;
+                        let r_u16 =
+                            (((frame[1].clamp(-1.0, 1.0) + 1.0) * 0.5) * 65535.0).round() as u16;
                         chunk[0] = l_u16;
                         chunk[1] = r_u16;
                     }

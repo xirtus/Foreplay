@@ -1,0 +1,18 @@
+{
+  "bytes": 5785734,
+  "map": 9446,
+  "owner": 13503,
+  "schema": "foreplay.heightfield/1",
+  "sha256": "e2562fe4430f16c0d093ce049bd2929a1768aed4977ae749724e6d2850f310de",
+  "source_sha256": "7539fada28e2687c0fa787d94feb3d01ac059b82e2a69dc4a2c8346f270e0b7b",
+  "summary": {
+    "component_count": 182,
+    "delta_images": 16,
+    "height": 1639,
+    "range_checks": 182,
+    "samples": 2892835,
+    "seam_checks": 42643,
+    "textures": 16,
+    "width": 1765
+  }
+}

@@ -1,0 +1,1505 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! The deer of the ravine, and those who live beside them or off them: a bear,
+//! two wolves, a lynx and two raccoons, two condors over them all, and
+//! hummingbirds and monarchs at the flowers.
+//!
+//! Eris lives their lives: when each one is hungry, thirsty, tired or afraid,
+//! and where it goes for it. Fauna grows their bodies and moves them. This
+//! file finds the meadows, the drinking places and the way between them on
+//! Rainline's own ground, and carries out what Eris decided step by step.
+
+use super::blossoms::Blossoms;
+use super::ground::river_surface;
+use super::{Mesh, Vertex, World};
+use bevy_math::{Quat, Vec2, Vec3};
+use foreplay_eris::living::land::{Land, PlaceKind, Spot};
+use foreplay_eris::living::life::{Act, HOUR, Id, Species};
+use foreplay_eris::living::story::What;
+use foreplay_eris::living::world::World as Life;
+use foreplay_fauna::condor;
+use foreplay_fauna::wing::Flight;
+use foreplay_fauna::{Body, Head, Intent, Plan, Walker};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use std::f32::consts::{PI, TAU};
+
+pub(super) const COAT: u32 = 77;
+pub(super) const EYE: u32 = 78;
+/// A day in the ravine is an hour at the screen.
+const HASTE: f32 = 24.0;
+/// They see somebody from here.
+const SEES: f32 = 27.0;
+/// A hunter on its way is not suffered closer than this.
+const HUNTED: f32 = 9.0;
+/// How far ahead of its middle a drinking deer has its lips.
+const REACH: f32 = 0.9;
+
+/// What the animals of one kind have in common.
+#[derive(Clone, Copy)]
+struct Kind {
+    species: Species,
+    plan: fn(u64) -> Plan,
+    /// The size of its smallest detail in metres.
+    cell: f32,
+    /// How close somebody may come, and how fast it goes.
+    shy: f32,
+    walk: f32,
+    run: f32,
+    /// Locks of fur that stand off its skin.
+    locks: usize,
+}
+
+const fn kind(
+    species: Species,
+    plan: fn(u64) -> Plan,
+    cell: f32,
+    [shy, walk, run]: [f32; 3],
+    locks: usize,
+) -> Kind {
+    Kind {
+        species,
+        plan,
+        cell,
+        shy,
+        walk,
+        run,
+        locks,
+    }
+}
+
+const DEER: [f32; 3] = [12.0, 1.15, 8.0];
+const DOE: Kind = kind(Species::Deer, Plan::deer, 0.007, DEER, 0);
+const BUCK: Kind = kind(Species::Deer, Plan::buck, 0.007, DEER, 0);
+const BEAR: Kind = kind(Species::Bear, Plan::bear, 0.009, [7.0, 1.0, 6.5], 50_000);
+const WOLF: Kind = kind(Species::Wolf, Plan::wolf, 0.007, [15.0, 1.3, 9.5], 42_000);
+const LYNX: Kind = kind(Species::Lynx, Plan::lynx, 0.007, [17.0, 0.9, 8.0], 36_000);
+const RACCOON: Kind = kind(
+    Species::Raccoon,
+    Plan::raccoon,
+    0.0045,
+    [7.0, 0.55, 3.6],
+    24_000,
+);
+
+/// Everybody who lives here, each with the seed of its body.
+const ALL: [(Kind, u64); 10] = [
+    (DOE, 3),
+    (DOE, 11),
+    (BUCK, 5),
+    (DOE, 27),
+    (BEAR, 4),
+    (WOLF, 2),
+    (WOLF, 9),
+    (LYNX, 6),
+    (RACCOON, 1),
+    (RACCOON, 8),
+];
+
+/// How far out the condors circle.
+const CIRCLE: [f32; 2] = [23.0, 31.0];
+
+const WEST: f32 = -45.0;
+const NORTH: f32 = -58.0;
+const WIDE: usize = 90;
+const LONG: usize = 116;
+/// Heights are kept every half metre, ways every metre.
+const FINE: usize = 2;
+
+/// Where hooves can go.
+struct Ground {
+    height: Vec<f32>,
+    /// The top of the creek, or nothing.
+    water: Vec<f32>,
+    /// What a step onto this square metre costs, or none if it is shut.
+    cost: Vec<Option<f32>>,
+    /// How much stands within a few metres.
+    cover: Vec<f32>,
+}
+
+fn middle(cell: usize) -> Vec2 {
+    Vec2::new(
+        WEST + (cell % WIDE) as f32 + 0.5,
+        NORTH + (cell / WIDE) as f32 + 0.5,
+    )
+}
+
+fn cell(p: Vec2) -> Option<usize> {
+    let (x, z) = ((p.x - WEST).floor(), (p.y - NORTH).floor());
+    (x >= 0.0 && z >= 0.0 && x < WIDE as f32 && z < LONG as f32)
+        .then(|| z as usize * WIDE + x as usize)
+}
+
+/// The cells round one, with how far each is.
+fn beside(at: usize) -> impl Iterator<Item = (usize, f32)> {
+    let (x, z) = ((at % WIDE) as i32, (at / WIDE) as i32);
+    (-1..=1)
+        .flat_map(|dz| (-1..=1).map(move |dx| (dx, dz)))
+        .filter_map(move |(dx, dz): (i32, i32)| {
+            let (nx, nz) = (x + dx, z + dz);
+            let inside = nx >= 0 && nz >= 0 && nx < WIDE as i32 && nz < LONG as i32;
+            (inside && (dx, dz) != (0, 0)).then(|| {
+                let far = if dx != 0 && dz != 0 { 1.414 } else { 1.0 };
+                (nz as usize * WIDE + nx as usize, far)
+            })
+        })
+}
+
+/// Lays the triangles of a mesh over the fine grid, and calls `put` with each
+/// grid point under one and the height there.
+fn lay(mesh: &Mesh, which: impl Fn(&Vertex) -> bool, mut put: impl FnMut(usize, f32)) {
+    let across = WIDE * FINE + 1;
+    let last = Vec2::new((WIDE * FINE) as f32, (LONG * FINE) as f32);
+    for t in mesh.indices.chunks_exact(3) {
+        let v = [0, 1, 2].map(|k| &mesh.vertices[t[k] as usize]);
+        if !v.iter().all(|v| which(v)) {
+            continue;
+        }
+        let p = v.map(|v| Vec3::from(v.position));
+        let on = |p: Vec3| Vec2::new((p.x - WEST) * FINE as f32, (p.z - NORTH) * FINE as f32);
+        let [a, b, c] = p.map(on);
+        let area = (b - a).perp_dot(c - a);
+        if area.abs() < 1e-6 {
+            continue;
+        }
+        let low = a.min(b).min(c).ceil().max(Vec2::ZERO);
+        let high = a.max(b).max(c).floor().min(last);
+        for z in low.y as i32..=high.y as i32 {
+            for x in low.x as i32..=high.x as i32 {
+                let q = Vec2::new(x as f32, z as f32);
+                let u = (q - a).perp_dot(c - a) / area;
+                let w = (b - a).perp_dot(q - a) / area;
+                if u >= -0.001 && w >= -0.001 && u + w <= 1.001 {
+                    let y = p[0].y + (p[1].y - p[0].y) * u + (p[2].y - p[0].y) * w;
+                    put(z as usize * across + x as usize, y);
+                }
+            }
+        }
+    }
+}
+
+impl Ground {
+    fn survey(world: &World) -> Self {
+        let across = WIDE * FINE + 1;
+        let down = LONG * FINE + 1;
+        let mut height = vec![0.0; across * down];
+        let workers = std::thread::available_parallelism().map_or(4, usize::from);
+        std::thread::scope(|scope| {
+            for (n, rows) in height
+                .chunks_mut(across * down.div_ceil(workers))
+                .enumerate()
+            {
+                scope.spawn(move || {
+                    for (i, h) in rows.iter_mut().enumerate() {
+                        let i = i + n * across * down.div_ceil(workers);
+                        *h = super::road::ground_height(
+                            WEST + (i % across) as f32 / FINE as f32,
+                            NORTH + (i / across) as f32 / FINE as f32,
+                        );
+                    }
+                });
+            }
+        });
+        // Hooves stand on the ground that is drawn, which is coarser than the
+        // measure it was cut from. The bridge, high above it, stays out.
+        let mut found = vec![f32::NEG_INFINITY; height.len()];
+        lay(
+            &world.solid,
+            |v| matches!(v.surface, 0 | 5 | 31 | 32 | 60 | 68..=70),
+            |i, y| {
+                if (y - height[i]).abs() < 0.6 {
+                    found[i] = found[i].max(y);
+                }
+            },
+        );
+        for (h, f) in height.iter_mut().zip(found) {
+            if f.is_finite() {
+                *h = f;
+            }
+        }
+        // The creek as it is drawn, without the falls.
+        let mut water = vec![f32::NEG_INFINITY; height.len()];
+        lay(
+            &world.water,
+            // Deep enough to be seen, and to drink from.
+            |v| v.surface == super::water::SURFACE && v.uv[0] > 0.09,
+            |i, y| {
+                let z = NORTH + (i / across) as f32 / FINE as f32;
+                if (y - river_surface(z)).abs() < 0.5 {
+                    water[i] = water[i].max(y);
+                }
+            },
+        );
+        let mut ground = Self {
+            height,
+            water,
+            cost: vec![Some(1.0); WIDE * LONG],
+            cover: vec![0.0; WIDE * LONG],
+        };
+        // How high things stand on every square metre.
+        let mut stands = vec![0.0f32; WIDE * LONG];
+        let mesh = &world.solid;
+        for t in mesh.indices.chunks_exact(3) {
+            let v = [0, 1, 2].map(|k| &mesh.vertices[t[k] as usize]);
+            if matches!(
+                v[0].surface,
+                0 | 4 | 5 | 13 | 16..=18 | 20 | 22 | 24 | 26 | 29 | 31 | 32 | 38 | 39 | 60 | 68..=70
+            ) {
+                continue;
+            }
+            let p = v.map(|v| Vec3::from(v.position));
+            let long = (p[1] - p[0]).length().max((p[2] - p[0]).length());
+            let n = (long / 0.4).ceil().clamp(1.0, 60.0) as usize;
+            for i in 0..=n {
+                for j in 0..=n - i {
+                    let q = p[0]
+                        + (p[1] - p[0]) * (i as f32 / n as f32)
+                        + (p[2] - p[0]) * (j as f32 / n as f32);
+                    let Some(c) = cell(Vec2::new(q.x, q.z)) else {
+                        continue;
+                    };
+                    let up = q.y - ground.at(Vec2::new(q.x, q.z));
+                    if up < 2.2 {
+                        stands[c] = stands[c].max(up);
+                    }
+                }
+            }
+        }
+        if let Some(c) = cell(Vec2::new(world.hero.root.x, world.hero.root.z)) {
+            stands[c] = 2.0;
+        }
+        for c in 0..WIDE * LONG {
+            let p = middle(c);
+            let steep = ground.slope(p);
+            let deep = ground.water(p) - ground.at(p);
+            let edge = c % WIDE < 2 || c % WIDE > WIDE - 3 || c / WIDE < 2 || c / WIDE > LONG - 3;
+            ground.cost[c] = if stands[c] > 0.42 || steep > 0.85 || deep > 0.42 || edge {
+                None
+            } else {
+                Some(
+                    1.0 + 4.0 * steep * steep
+                        + if stands[c] > 0.07 { 3.0 } else { 0.0 }
+                        + if deep > 0.0 { 3.0 } else { 0.0 },
+                )
+            };
+        }
+        for c in 0..WIDE * LONG {
+            let (x, z) = (c % WIDE, c / WIDE);
+            let mut n = 0.0;
+            for dz in z.saturating_sub(4)..(z + 5).min(LONG) {
+                for dx in x.saturating_sub(4)..(x + 5).min(WIDE) {
+                    n += f32::from(u8::from(stands[dz * WIDE + dx] > 0.9));
+                }
+            }
+            ground.cover[c] = n;
+        }
+        // Nobody squeezes past a trunk.
+        let open = ground.cost.clone();
+        for (c, cost) in ground.cost.iter_mut().enumerate() {
+            if let Some(cost) = cost {
+                *cost += beside(c).filter(|&(n, _)| open[n].is_none()).count() as f32 * 0.6;
+            }
+        }
+        ground
+    }
+
+    fn at(&self, p: Vec2) -> f32 {
+        let across = WIDE * FINE + 1;
+        let x = ((p.x - WEST) * FINE as f32).clamp(0.0, (WIDE * FINE) as f32 - 0.001);
+        let z = ((p.y - NORTH) * FINE as f32).clamp(0.0, (LONG * FINE) as f32 - 0.001);
+        let (i, j) = (x as usize, z as usize);
+        let (u, v) = (x.fract(), z.fract());
+        let h = |i, j| self.height[j * across + i];
+        (h(i, j) * (1.0 - u) + h(i + 1, j) * u) * (1.0 - v)
+            + (h(i, j + 1) * (1.0 - u) + h(i + 1, j + 1) * u) * v
+    }
+
+    /// How high the water stands here, or minus infinity where it is dry.
+    fn water(&self, p: Vec2) -> f32 {
+        let x = ((p.x - WEST) * FINE as f32).clamp(0.0, (WIDE * FINE) as f32 - 0.001);
+        let z = ((p.y - NORTH) * FINE as f32).clamp(0.0, (LONG * FINE) as f32 - 0.001);
+        // Up to the very edge, which lies between the points of the grid.
+        let (across, first) = (WIDE * FINE + 1, z as usize * (WIDE * FINE + 1) + x as usize);
+        let top = [first, first + 1, first + across, first + across + 1]
+            .map(|i| self.water[i])
+            .into_iter()
+            .fold(f32::NEG_INFINITY, f32::max);
+        if top > self.at(p) + 0.05 {
+            top
+        } else {
+            f32::NEG_INFINITY
+        }
+    }
+
+    /// Whether one can lie down here without getting wet.
+    fn dry(&self, p: Vec2) -> bool {
+        (0..8).all(|k| {
+            let q = p + Vec2::from_angle(k as f32 * TAU / 8.0) * 1.3;
+            !self.water(q).is_finite()
+        }) && !self.water(p).is_finite()
+    }
+
+    fn slope(&self, p: Vec2) -> f32 {
+        let d = |v: Vec2| (self.at(p + v) - self.at(p - v)) / (2.0 * v.length());
+        Vec2::new(d(Vec2::X * 0.6), d(Vec2::Y * 0.6)).length()
+    }
+
+    /// The nearest open ground.
+    fn open(&self, p: Vec2, fits: impl Fn(usize) -> bool) -> Option<Vec2> {
+        (0..WIDE * LONG)
+            .filter(|&c| self.cost[c].is_some() && fits(c))
+            .map(middle)
+            .min_by(|a, b| a.distance_squared(p).total_cmp(&b.distance_squared(p)))
+    }
+
+    /// Whether the straight line is as good as the way round.
+    fn straight(&self, a: Vec2, b: Vec2) -> bool {
+        let n = (a.distance(b) / 0.4).ceil().max(1.0) as usize;
+        (0..=n).all(|i| {
+            cell(a.lerp(b, i as f32 / n as f32))
+                .and_then(|c| self.cost[c])
+                .is_some_and(|c| c < 3.4)
+        })
+    }
+
+    /// The way from here to there, keeping clear of `shy`. Empty if there is none.
+    fn way(&self, from: Vec2, to: Vec2, shy: Option<Vec2>) -> Vec<Vec2> {
+        let (Some(start), Some(goal)) = (
+            self.open(from, |_| true).and_then(cell),
+            self.open(to, |_| true).and_then(cell),
+        ) else {
+            return Vec::new();
+        };
+        let mut best = vec![(f32::MAX, usize::MAX); WIDE * LONG];
+        best[start].0 = 0.0;
+        let mut open = BinaryHeap::from([(Reverse(0u32), start)]);
+        while let Some((_, c)) = open.pop() {
+            if c == goal {
+                break;
+            }
+            for (n, far) in beside(c) {
+                let Some(cost) = self.cost[n] else { continue };
+                let p = middle(n);
+                let fear = shy.map_or(0.0, |s| 14.0 * (1.0 - s.distance(p) / 16.0).max(0.0));
+                let all = best[c].0 + far * (cost + fear);
+                if all < best[n].0 {
+                    best[n] = (all, c);
+                    let guess = all + p.distance(middle(goal));
+                    open.push((Reverse((guess * 100.0) as u32), n));
+                }
+            }
+        }
+        if best[goal].0 == f32::MAX {
+            return Vec::new();
+        }
+        let mut cells = vec![to];
+        let mut c = goal;
+        while c != start {
+            cells.push(middle(c));
+            c = best[c].1;
+        }
+        // Cut the corners that need no keeping, a few metres at a time.
+        cells.reverse();
+        let mut way = Vec::new();
+        let mut at = from;
+        let mut i = 0;
+        while i < cells.len() {
+            let mut k = i;
+            while k + 1 < cells.len()
+                && at.distance(cells[k + 1]) < 7.0
+                && self.straight(at, cells[k + 1])
+            {
+                k += 1;
+            }
+            at = cells[k];
+            way.push(at);
+            i = k + 1;
+        }
+        way
+    }
+
+    /// Everything that can be walked to from the largest open piece of land.
+    fn joined(&self) -> Vec<bool> {
+        let mut piece = vec![0usize; WIDE * LONG];
+        let mut most = (0, 0);
+        for c in 0..WIDE * LONG {
+            if piece[c] != 0 || self.cost[c].is_none() {
+                continue;
+            }
+            let (name, mut todo, mut size) = (c + 1, vec![c], 0);
+            piece[c] = name;
+            while let Some(c) = todo.pop() {
+                size += 1;
+                for (n, _) in beside(c) {
+                    if piece[n] == 0 && self.cost[n].is_some() {
+                        piece[n] = name;
+                        todo.push(n);
+                    }
+                }
+            }
+            most = most.max((size, name));
+        }
+        piece.iter().map(|&p| p == most.1).collect()
+    }
+
+    /// Dry ground at the edge of water shallow enough to reach into, and where
+    /// the water is.
+    fn bank(&self, c: usize) -> Option<Vec2> {
+        let p = middle(c);
+        if self.water(p) > self.at(p) || self.slope(p) > 0.5 {
+            return None;
+        }
+        (0..16)
+            .map(|k| Vec2::from_angle(k as f32 * TAU / 16.0))
+            .filter(|&way| {
+                let q = p + way * REACH;
+                let drop = self.at(p) - self.water(q);
+                self.water(q) > self.at(q) + 0.02 && drop < 0.42
+            })
+            .max_by(|&a, &b| {
+                let deep = |w: Vec2| self.water(p + w * 1.4) - self.at(p + w * 1.4);
+                deep(a).total_cmp(&deep(b))
+            })
+    }
+
+    /// Finds the places Eris needs: grass, cover, a high spot and water.
+    fn places(&self) -> Vec<(PlaceKind, Vec2)> {
+        let joined = self.joined();
+        let mut found: Vec<(PlaceKind, Vec2)> = Vec::new();
+        for (kind, apart) in [
+            (PlaceKind::Waterhole, 0.0),
+            (PlaceKind::Waterhole, 22.0),
+            (PlaceKind::Meadow, 12.0),
+            (PlaceKind::Meadow, 20.0),
+            (PlaceKind::Woods, 13.0),
+            (PlaceKind::Woods, 16.0),
+            (PlaceKind::Ridge, 13.0),
+        ] {
+            let score = |c: usize| {
+                let p = middle(c);
+                let near = found
+                    .iter()
+                    .map(|f| f.1.distance(p))
+                    .fold(f32::MAX, f32::min);
+                if near < apart || !joined[c] {
+                    return f32::MIN;
+                }
+                // Mostly where people walk, so that they are met.
+                let far = (p - Vec2::new(-4.0, 4.0)).length();
+                let flat = -30.0 * self.slope(p);
+                let open = |r: i32| {
+                    (-r..=r)
+                        .flat_map(|x| (-r..=r).map(move |z| Vec2::new(x as f32, z as f32)))
+                        .filter(|&d| cell(p + d).is_some_and(|c| self.cost[c].is_some()))
+                        .count() as f32
+                };
+                let dry = if self.water(p) > self.at(p) {
+                    60.0
+                } else {
+                    0.0
+                };
+                match kind {
+                    PlaceKind::Waterhole => match self.bank(c) {
+                        Some(_) => open(2) - 0.6 * far + flat * 0.3,
+                        None => f32::MIN,
+                    },
+                    PlaceKind::Meadow => open(3) - 0.5 * far + flat - dry - self.cover[c],
+                    PlaceKind::Woods => {
+                        0.5 * open(3) - 0.35 * far + flat - dry + self.cover[c].min(12.0) * 2.0
+                    }
+                    _ => 0.5 * open(3) + 2.0 * self.at(p) + flat - dry - 0.3 * far,
+                }
+            };
+            let best = (0..WIDE * LONG)
+                .filter(|&c| self.cost[c].is_some())
+                .map(|c| (score(c), c))
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((s, c)) = best
+                && s > f32::MIN
+            {
+                found.push((kind, middle(c)));
+            }
+        }
+        found
+    }
+}
+
+/// What an animal does where it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Doing {
+    Going,
+    Fleeing,
+    /// After another one, which it will get.
+    Chasing,
+    /// Its head down for something to eat.
+    Grazing,
+    Drinking,
+    Resting,
+    Standing,
+    Dead,
+}
+
+struct Beast {
+    kind: Kind,
+    plan: Plan,
+    /// Hip height against a deer's, and how far ahead of its middle its lips
+    /// come down.
+    size: f32,
+    reach: f32,
+    /// Who is after it and will get it.
+    hunter: Option<usize>,
+    /// Seconds before it takes another order.
+    busy: f32,
+    id: Id,
+    walker: Walker,
+    rest: Vec<Vec3>,
+    /// What Eris last sent it to do, and where.
+    order: (Act, u32),
+    way: Vec<Vec2>,
+    face: Option<f32>,
+    doing: Doing,
+    /// Seconds it has been at this, and since something frightened it.
+    since: f32,
+    calm: f32,
+    /// Until when it keeps doing the same small thing, and which.
+    beat: (f32, bool),
+    dice: u32,
+}
+
+impl Beast {
+    fn roll(&mut self) -> f32 {
+        self.dice = self
+            .dice
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
+        (self.dice >> 8) as f32 / 16_777_216.0
+    }
+
+    /// Dies where it is.
+    fn fall(&mut self) {
+        (self.doing, self.since) = (Doing::Dead, 0.0);
+        self.way.clear();
+        self.face = None;
+    }
+
+    fn at(&self) -> Vec2 {
+        Vec2::new(self.walker.at.x, self.walker.at.z)
+    }
+}
+
+/// Turns by as much as it takes, no faster than `most`.
+fn turn(yaw: f32, to: f32, most: f32) -> f32 {
+    let off = (to - yaw + PI).rem_euclid(TAU) - PI;
+    (off * 3.0).clamp(-most, most)
+}
+
+fn heading(way: Vec2) -> f32 {
+    way.x.atan2(way.y)
+}
+
+pub(super) struct Wildlife {
+    ground: Ground,
+    life: Life,
+    herd: Vec<Beast>,
+    /// Two condors on the air that rises here, and the middle of their circles.
+    condors: [Flight; 2],
+    aloft: Vec3,
+    wings: Vec<Vec3>,
+    /// The flowers, and the hummingbirds at them.
+    pub(super) blossoms: Blossoms,
+    /// Their skins, each with its place among the bones already in it. None until
+    /// they have grown: see [`Self::arrive`].
+    pub(super) meshes: Vec<Mesh>,
+    last_player: Option<Vec2>,
+    pace: f32,
+}
+
+impl Wildlife {
+    /// Everybody, without skins yet.
+    pub(super) fn new(world: &World) -> Result<Self, String> {
+        let mut ground = Ground::survey(world);
+        let places = ground.places();
+        if places.len() < 7 {
+            return Err(format!(
+                "the ravine has only {} places for animals",
+                places.len()
+            ));
+        }
+        let spots: Vec<Spot> = places
+            .iter()
+            .map(|&(kind, pos)| Spot {
+                kind,
+                name: match kind {
+                    PlaceKind::Waterhole => "the creek",
+                    PlaceKind::Meadow => "the clearing",
+                    PlaceKind::Woods => "the timber",
+                    _ => "the high ground",
+                },
+                pos,
+                size: 4.0,
+            })
+            .collect();
+        let mut life = Life::empty(Land::country("the ravine", &spots), 0x5EED);
+        // Nobody lives here who cannot be seen.
+        life.rules.closed = true;
+        life.advance(6 * HOUR + 1200);
+        let hip = Plan::deer(3).hip;
+        let mut herd = Vec::new();
+        for (i, (kind, seed)) in ALL.into_iter().enumerate() {
+            // Does at the creek and in the clearing, the others where they sleep.
+            let home = match kind.species {
+                Species::Deer => 2 + (i / 3) as u32,
+                Species::Wolf => 6,
+                Species::Bear => 5,
+                _ => 4,
+            };
+            let id = life.animal(kind.species, 0, home);
+            // Not all of them are hungry at once.
+            let b = &mut life.beings[id as usize];
+            b.hunger = 0.35 + 0.1 * (i % 4) as f32;
+            b.thirst = 0.94 - 0.2 * (i % 4) as f32;
+            if kind.species == Species::Bear {
+                b.hunger = 0.75;
+            }
+            let at = ground
+                .open(life.position(id), |c| {
+                    herd.iter()
+                        .all(|d: &Beast| d.at().distance(middle(c)) > 1.9)
+                })
+                .ok_or("no open ground for the animals")?;
+            let plan = (kind.plan)(seed);
+            let size = plan.hip / hip;
+            herd.push(Beast {
+                kind,
+                size,
+                reach: REACH * size,
+                hunter: None,
+                busy: 0.0,
+                id,
+                walker: Walker::new(&plan, Vec3::new(at.x, 0.0, at.y), i as f32 * 1.9),
+                plan,
+                rest: Vec::new(),
+                order: (Act::Idle, home),
+                way: Vec::new(),
+                face: None,
+                doing: Doing::Standing,
+                since: 0.0,
+                calm: 60.0,
+                beat: (0.0, true),
+                dice: 977 * (i as u32 + 1),
+            });
+        }
+        // Flowers in the sun beside the clearings, where nobody lies or grazes.
+        let mut driven = vec![false; WIDE * LONG];
+        let trail = world.mud.iter().flat_map(|m| &m.0.vertices);
+        let paved = |v: &&Vertex| matches!(v.surface, 5 | 31 | 32 | 60 | 68..=70);
+        for v in world.solid.vertices.iter().filter(paved).chain(trail) {
+            if let Some(c) = cell(Vec2::new(v.position[0], v.position[2])) {
+                driven[c] = true;
+            }
+        }
+        let mut beds: Vec<Vec2> = Vec::new();
+        for (k, (_, pos)) in places
+            .iter()
+            .filter(|p| p.0 != PlaceKind::Woods)
+            .enumerate()
+        {
+            let wish = *pos + Vec2::from_angle(k as f32 * 2.4) * 5.0;
+            let free = |c: usize| {
+                let p = middle(c);
+                let clear = places.iter().all(|q| q.1.distance(p) > 3.4)
+                    && beds.iter().all(|b| b.distance(p) > 6.0)
+                    && herd.iter().all(|d: &Beast| d.at().distance(p) > 2.0);
+                let grown = (0..8).all(|k| {
+                    let q = p + Vec2::from_angle(k as f32 * TAU / 8.0) * 1.5;
+                    cell(q).is_some_and(|c| !driven[c])
+                });
+                clear
+                    && grown
+                    && !driven[c]
+                    && ground.dry(p)
+                    && ground.slope(p) < 0.4
+                    && ground.cover[c] < 3.0
+            };
+            beds.extend(ground.open(wish, free));
+            if beds.len() == 3 {
+                break;
+            }
+        }
+        let blossoms = Blossoms::new(&beds, |p| ground.at(p));
+        // And they are walked round.
+        for bed in &beds {
+            if let Some(c) = cell(*bed) {
+                ground.cost[c] = None;
+            }
+        }
+        // Clear of the highest tree.
+        let mid = Vec3::new(-4.0, 0.0, 4.0);
+        let top = world
+            .solid
+            .vertices
+            .iter()
+            .map(|v| Vec3::from(v.position))
+            .filter(|p| (p.with_y(0.0) - mid).length() < CIRCLE[1] + 8.0)
+            .fold(ground.at(Vec2::new(mid.x, mid.z)), |y, p| y.max(p.y));
+        let aloft = mid.with_y(top + 12.0);
+        let condors = [0, 1].map(|i| {
+            let side = [1.0, -1.0][i] * CIRCLE[i];
+            let at = aloft + Vec3::new(side, 5.0 * i as f32, 0.0);
+            condor::flight(at, [PI, 0.0][i], 40.0 * i as f32)
+        });
+        Ok(Self {
+            condors,
+            aloft,
+            wings: Vec::new(),
+            blossoms,
+            ground,
+            life,
+            herd,
+            meshes: Vec::new(),
+            last_player: None,
+            pace: 0.0,
+        })
+    }
+
+    /// Grows all the bodies, the herd's, one condor's, one hummingbird's and one monarch's, which takes a while: do it on a thread of its own.
+    pub(super) fn grow() -> Result<Vec<Body>, String> {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let done = std::sync::Mutex::new(Vec::new());
+        // One core stays free for whoever plays meanwhile.
+        let workers = std::thread::available_parallelism().map_or(3, |n| n.get().max(2) - 1);
+        std::thread::scope(|s| {
+            for _ in 0..workers.min(ALL.len()) {
+                s.spawn(|| {
+                    while let Some((kind, seed)) =
+                        ALL.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                    {
+                        let mut body = (kind.plan)(*seed).grow(kind.cell);
+                        if kind.locks > 0 {
+                            body = body.furred(kind.locks);
+                        }
+                        if let Ok(mut done) = done.lock() {
+                            done.push(((kind.species as usize, *seed), body));
+                        }
+                    }
+                });
+            }
+        });
+        let mut done = done.into_inner().map_err(|_| "an animal did not grow")?;
+        let herd = ALL.iter().map(|(kind, seed)| {
+            let of = (kind.species as usize, *seed);
+            let i = done.iter().position(|d| d.0 == of);
+            i.map(|i| done.swap_remove(i).1)
+                .ok_or_else(|| "an animal did not grow".into())
+        });
+        herd.chain(std::iter::once(Ok(condor::grow())))
+            .chain(Blossoms::grow().map(Ok))
+            .collect()
+    }
+
+    /// Gives everybody the body that has grown for them.
+    pub(super) fn arrive(&mut self, bodies: &[Body]) {
+        let long = |b: &Body| {
+            let front = b.vertices.iter().map(|v| v.pos.z);
+            front.fold(0.0, f32::max)
+        };
+        let mut bones = 0;
+        self.meshes.clear();
+        let deer = bodies.first().map_or(1.0, long);
+        for (d, body) in self.herd.iter_mut().zip(bodies) {
+            d.rest.clone_from(&body.rest);
+            d.reach = REACH * long(body) / deer;
+            self.meshes.push(skinned(body, bones));
+            bones += body.rest.len() as u32;
+        }
+        if let Some(body) = bodies.get(self.herd.len()) {
+            self.wings.clone_from(&body.rest);
+            for _ in 0..self.condors.len() {
+                self.meshes.push(skinned(body, bones));
+                bones += body.rest.len() as u32;
+            }
+        }
+        if let [_, bird, monarch] = &bodies[self.herd.len().min(bodies.len())..] {
+            for body in self.blossoms.bodies([bird, monarch]) {
+                self.meshes.push(skinned(body, bones));
+                bones += body.rest.len() as u32;
+            }
+        }
+    }
+
+    /// Bones of everybody.
+    pub(super) fn bones(&self) -> usize {
+        self.herd.iter().map(|d| d.rest.len()).sum::<usize>()
+            + self.condors.len() * self.wings.len()
+            + self.blossoms.bones()
+    }
+
+    /// Every bone as a turn and a shift from where it is at rest. After them, for
+    /// each animal that walks: its middle, how far it is down, which way it faces and its size,
+    /// and its four feet.
+    pub(super) fn poses(&self) -> Vec<([f32; 4], [f32; 4])> {
+        let touches = self.herd.iter().flat_map(|d| {
+            let w = &d.walker;
+            let [a, b, c, e] = w.hooves().map(|h| h.extend(0.0).to_array());
+            [
+                (
+                    w.at.extend(w.down()).to_array(),
+                    [w.yaw.sin(), w.yaw.cos(), d.size, 0.0],
+                ),
+                (a, b),
+                (c, e),
+            ]
+        });
+        self.herd
+            .iter()
+            .flat_map(|d| {
+                let pose = d.walker.pose();
+                // The dead roll over onto their side.
+                let over = if d.doing == Doing::Dead {
+                    ((d.since - 0.8) / 1.4).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let axis = Vec3::new(d.walker.yaw.sin(), 0.0, d.walker.yaw.cos());
+                let roll = Quat::from_axis_angle(axis, 1.3 * over * over * (3.0 - 2.0 * over));
+                let round = d.walker.at + Vec3::Y * 0.2 * d.size;
+                let set = pose
+                    .joints
+                    .iter()
+                    .zip(&d.rest)
+                    .map(|(&(turn, start), &rest)| {
+                        let turn = (roll * turn).normalize();
+                        let start = round + roll * (start - round);
+                        (
+                            turn.to_array(),
+                            (start - turn * rest).extend(0.0).to_array(),
+                        )
+                    });
+                set.collect::<Vec<_>>()
+            })
+            .chain(self.condors.iter().flat_map(|bird| {
+                let joints = bird.pose().joints;
+                let set = joints
+                    .into_iter()
+                    .zip(&self.wings)
+                    .map(|((turn, start), &rest)| {
+                        (
+                            turn.to_array(),
+                            (start - turn * rest).extend(0.0).to_array(),
+                        )
+                    });
+                set.collect::<Vec<_>>()
+            }))
+            .chain(self.blossoms.poses())
+            .chain(touches)
+            .collect()
+    }
+
+    /// The two in the air.
+    pub(super) fn condors(&self) -> &[Flight; 2] {
+        &self.condors
+    }
+
+    /// Where each of the herd is, and what it does.
+    pub(super) fn herd(&self) -> impl Iterator<Item = (Vec3, f32, Doing, Species)> {
+        self.herd
+            .iter()
+            .map(|d| (d.walker.at, d.walker.yaw, d.doing, d.kind.species))
+    }
+
+    /// Lives on by `dt` seconds, with somebody's eyes at `player`.
+    pub(super) fn frame(&mut self, dt: f32, player: Option<Vec3>) {
+        let mut left = dt.min(0.25);
+        self.life.frame(left * HASTE);
+        let here = player.map(|p| Vec2::new(p.x, p.z));
+        if let (Some(a), Some(b)) = (self.last_player, here)
+            && dt > 0.0
+        {
+            let speed = (a.distance(b) / dt).min(12.0);
+            self.pace += (speed - self.pace) * (1.0 - (-4.0 * dt).exp());
+        }
+        self.last_player = here;
+        self.deaths();
+        self.newcomers(here);
+        self.fears(here);
+        self.chases(left);
+        for i in 0..self.herd.len() {
+            self.obey(i, here);
+        }
+        while left > 1e-4 {
+            let step = left.min(1.0 / 60.0);
+            left -= step;
+            for i in 0..self.herd.len() {
+                self.step(i, step, player);
+            }
+            self.blossoms.step(step, player);
+            for (i, bird) in self.condors.iter_mut().enumerate() {
+                let up = Vec3::Y * 5.0 * i as f32;
+                bird.step(step, self.aloft + up, CIRCLE[i]);
+            }
+        }
+    }
+
+    /// A wolf gets the nearest deer, for pictures and tests. Whether it does is up to
+    /// Eris otherwise.
+    pub(super) fn hunt(&mut self) -> bool {
+        let of = |s: Species| move |d: &&Beast| d.kind.species == s && d.doing != Doing::Dead;
+        let Some(wolf) = self.herd.iter().find(of(Species::Wolf)) else {
+            return false;
+        };
+        let (id, at) = (wolf.id, wolf.at());
+        let near = |a: &&Beast, b: &&Beast| a.at().distance(at).total_cmp(&b.at().distance(at));
+        let Some(deer) = self.herd.iter().filter(of(Species::Deer)).min_by(near) else {
+            return false;
+        };
+        let (deer, place) = (deer.id, self.life.beings[deer.id as usize].at);
+        let killed = self
+            .life
+            .note(What::Killed, id, Some(deer), Some(place), 0, 0);
+        self.life.die(deer, Some(id), killed);
+        true
+    }
+
+    /// Whoever has died in Eris's book falls here too: at once, or once the one that
+    /// killed it has caught up with it.
+    fn deaths(&mut self) {
+        for i in 0..self.herd.len() {
+            let d = &self.herd[i];
+            if d.doing == Doing::Dead || d.hunter.is_some() || self.life.beings[d.id as usize].alive
+            {
+                continue;
+            }
+            let killer = self
+                .life
+                .carcasses
+                .iter()
+                .find(|c| c.of == d.id)
+                .map(|c| self.life.book.events[c.event as usize])
+                .filter(|e| e.what == What::Killed)
+                .and_then(|e| self.herd.iter().position(|h| h.id == e.who));
+            match killer {
+                Some(k) if self.herd[k].hunter.is_none() && self.herd[k].doing != Doing::Dead => {
+                    let h = &mut self.herd[k];
+                    (h.doing, h.since, h.face) = (Doing::Chasing, 0.0, None);
+                    let from = h.at();
+                    self.herd[i].hunter = Some(k);
+                    self.bolt(i, from);
+                }
+                _ => self.herd[i].fall(),
+            }
+        }
+    }
+
+    /// Hunters close in on what they will get.
+    fn chases(&mut self, dt: f32) {
+        for i in 0..self.herd.len() {
+            let Some(k) = self.herd[i].hunter else {
+                continue;
+            };
+            let (prey, at) = (self.herd[i].at(), self.herd[k].at());
+            let near = 0.7 + 0.6 * self.herd[k].size;
+            let late = self.herd[k].since > 40.0;
+            if prey.distance(at) < near || late {
+                self.herd[i].hunter = None;
+                self.herd[i].fall();
+                let h = &mut self.herd[k];
+                h.way = if late { vec![prey] } else { Vec::new() };
+                (h.doing, h.since, h.busy) = (Doing::Grazing, 0.0, 75.0);
+                (h.face, h.beat) = (Some(heading(prey - at)), (0.0, true));
+                continue;
+            }
+            if self.herd[i].way.is_empty() {
+                self.bolt(i, at);
+            }
+            let straight = self.ground.straight(at, prey);
+            let h = &mut self.herd[k];
+            h.busy -= dt;
+            if straight {
+                h.way = vec![prey];
+            } else if h.busy <= 0.0 || h.way.is_empty() {
+                h.busy = 0.6;
+                let way = self.ground.way(at, prey, None);
+                self.herd[k].way = way;
+            }
+        }
+    }
+
+    /// Where one has died and nothing is left of it, another of its kind comes in
+    /// from far off, once nobody is there to see it appear.
+    fn newcomers(&mut self, player: Option<Vec2>) {
+        for i in 0..self.herd.len() {
+            let d = &self.herd[i];
+            let gone = d.doing == Doing::Dead
+                && !self.life.carcasses.iter().any(|c| c.of == d.id)
+                && player.is_none_or(|p| p.distance(d.at()) > SEES);
+            if !gone {
+                continue;
+            }
+            let from = player.unwrap_or(d.at());
+            let joined = self.ground.joined();
+            let edge = (0..WIDE * LONG)
+                .filter(|&c| joined[c])
+                .map(middle)
+                .max_by(|a, b| {
+                    a.distance_squared(from)
+                        .total_cmp(&b.distance_squared(from))
+                });
+            let Some(at) = edge.filter(|e| e.distance(from) > SEES) else {
+                continue;
+            };
+            let id = self.life.animal(d.kind.species, 0, d.order.1);
+            let d = &mut self.herd[i];
+            d.id = id;
+            d.walker = Walker::new(&d.plan, Vec3::new(at.x, 0.0, at.y), 0.0);
+            (d.doing, d.since, d.calm) = (Doing::Standing, 0.0, 60.0);
+            // It walks to where Eris has it already.
+            d.order = (Act::Idle, u32::MAX);
+        }
+    }
+
+    /// Runs from `from` to wherever that is best done.
+    fn bolt(&mut self, i: usize, from: Vec2) {
+        let (id, at) = (self.herd[i].id, self.herd[i].at());
+        let mut place = self.bound(id).1;
+        let pos = |p: u32| self.life.land.places[p as usize].pos;
+        // Not past whoever frightened it.
+        let away = |p: u32| {
+            let to = pos(p);
+            to.distance(from) - 0.4 * to.distance(at)
+                + 9.0
+                    * (to - at)
+                        .normalize_or_zero()
+                        .dot((at - from).normalize_or_zero())
+        };
+        if pos(place).distance(from) < 20.0 {
+            place = (0..self.life.land.places.len() as u32)
+                .max_by(|&a, &b| away(a).total_cmp(&away(b)))
+                .unwrap_or(place);
+        }
+        let to = self.stand(i, place, false);
+        let way = self.ground.way(at, to, Some(from));
+        let order = self.bound(id);
+        let d = &mut self.herd[i];
+        (d.way, d.order, d.face, d.busy) = (way, order, None, 0.0);
+        (d.doing, d.since, d.calm) = (Doing::Fleeing, 0.0, 0.0);
+    }
+
+    /// Who comes too close to this one, a person or somebody who hunts its kind.
+    fn threat(&self, i: usize, player: Option<Vec2>) -> Option<Vec2> {
+        let d = &self.herd[i];
+        let at = d.at();
+        player
+            .filter(|p| p.distance(at) < d.kind.shy + 1.1 * self.pace)
+            .or_else(|| {
+                let hunts = |h: &&Beast| {
+                    let after = h.doing == Doing::Chasing
+                        || h.doing == Doing::Going && h.order.0 == Act::Hunt;
+                    after
+                        && h.kind
+                            .species
+                            .nature()
+                            .prey
+                            .iter()
+                            .any(|p| p.0 == d.kind.species)
+                        && h.at().distance(at) < HUNTED
+                };
+                self.herd.iter().find(hunts).map(Beast::at)
+            })
+    }
+
+    /// Whoever is frightened runs, and takes its own kind nearby along.
+    fn fears(&mut self, player: Option<Vec2>) {
+        let calm = |d: &Beast| {
+            d.hunter.is_none() && !matches!(d.doing, Doing::Fleeing | Doing::Chasing | Doing::Dead)
+        };
+        let bolts: Vec<(Species, Vec2, Vec2)> = (0..self.herd.len())
+            .filter(|&i| calm(&self.herd[i]))
+            .filter_map(|i| {
+                let d = &self.herd[i];
+                Some((d.kind.species, d.at(), self.threat(i, player)?))
+            })
+            .collect();
+        for i in 0..self.herd.len() {
+            let d = &self.herd[i];
+            let at = d.at();
+            let with = bolts
+                .iter()
+                .find(|b| b.0 == d.kind.species && b.1.distance(at) < 14.0);
+            if let Some(&(_, _, from)) = with.filter(|_| calm(d)) {
+                self.life.scare(d.id);
+                self.bolt(i, from);
+            }
+        }
+    }
+
+    /// What Eris wants it to do, and where.
+    fn bound(&self, id: Id) -> (Act, u32) {
+        let b = &self.life.beings[id as usize];
+        b.trip
+            .as_ref()
+            .map_or((b.act, b.at), |t| (t.plan.act, t.plan.place))
+    }
+
+    /// Its own spot in a place, apart from the others.
+    fn stand(&self, i: usize, place: u32, lies: bool) -> Vec2 {
+        let p = &self.life.land.places[place as usize];
+        let turned = Vec2::from_angle(i as f32 * 2.399 + place as f32);
+        let wish = p.pos + turned * (1.2 + 0.9 * (i % 4) as f32);
+        let mine = self.herd[i].kind.species;
+        let free = |c: usize| {
+            let q = middle(c);
+            // Nobody settles down beside one that hunts it.
+            let taken = self.herd.iter().enumerate().any(|(k, d)| {
+                let eats = |a: Species, b: Species| a.nature().prey.iter().any(|p| p.0 == b);
+                let (a, b) = (mine, d.kind.species);
+                let apart = if eats(a, b) || eats(b, a) { 6.5 } else { 1.9 };
+                k != i
+                    && d.doing != Doing::Dead
+                    && d.way.last().map_or(d.at(), |w| *w).distance(q) < apart
+            });
+            !taken
+                && if lies {
+                    self.ground.dry(q)
+                } else {
+                    p.kind != PlaceKind::Waterhole || self.ground.bank(c).is_some()
+                }
+        };
+        self.ground.open(wish, free).unwrap_or(p.pos)
+    }
+
+    /// Takes a new order from Eris once the last thing is done.
+    fn obey(&mut self, i: usize, player: Option<Vec2>) {
+        let d = &self.herd[i];
+        let order = self.bound(d.id);
+        let busy = match d.doing {
+            Doing::Going | Doing::Chasing | Doing::Dead => true,
+            Doing::Fleeing => !d.way.is_empty(),
+            Doing::Standing => d.since < 3.0,
+            _ => d.since < 22.0,
+        };
+        let busy = busy || d.hunter.is_some() || d.busy > 0.0;
+        if busy || (order == d.order && d.doing != Doing::Fleeing && d.doing != Doing::Standing) {
+            return;
+        }
+        let at = d.at();
+        // It has come all this way for a drink, and gets it, also if Eris is done.
+        if d.doing == Doing::Standing
+            && d.busy <= 0.0
+            && matches!(d.order.0, Act::Drink | Act::Catch)
+            && let Some(way) = cell(at).and_then(|c| self.ground.bank(c))
+        {
+            let d = &mut self.herd[i];
+            (d.doing, d.since, d.beat) = (Doing::Drinking, 0.0, (0.0, true));
+            d.face = Some(heading(way));
+            return;
+        }
+        // What lies dead somewhere is eaten there.
+        if let Act::Carcass(c) = order.0
+            && let Some(c) = self.life.carcasses.get(c as usize)
+            && self.life.beings[d.id as usize].trip.is_none()
+            && let Some(meat) = self
+                .herd
+                .iter()
+                .find(|m| m.id == c.of && m.doing == Doing::Dead)
+        {
+            let (lies, near) = (meat.at(), 0.6 + 0.8 * d.size);
+            if at.distance(lies) > near + 0.8 {
+                let beside = lies + (at - lies).normalize_or(Vec2::X) * near;
+                let way = self.ground.way(at, beside, player);
+                let d = &mut self.herd[i];
+                (d.doing, d.since, d.order, d.way, d.face) = (Doing::Going, 0.0, order, way, None);
+            } else {
+                let d = &mut self.herd[i];
+                (d.doing, d.since, d.order) = (Doing::Grazing, 0.0, order);
+                (d.busy, d.beat, d.face) = (20.0, (0.0, true), Some(heading(lies - at)));
+            }
+            return;
+        }
+        let place = &self.life.land.places[order.1 as usize];
+        let far = at.distance(place.pos);
+        let lies = order.0 == Act::Rest;
+        // It drinks at the edge, and lies down where it is dry.
+        let wrong = match order.0 {
+            Act::Rest => !self.ground.dry(at),
+            Act::Drink | Act::Catch => cell(at).and_then(|c| self.ground.bank(c)).is_none(),
+            _ => false,
+        };
+        if order.1 != d.order.1 || far > 14.0 || wrong {
+            let to = self.stand(i, order.1, lies);
+            // It does not walk up to somebody.
+            if player.is_some_and(|p| p.distance(to) < 15.0) {
+                self.herd[i].doing = Doing::Standing;
+                self.herd[i].since = 0.0;
+                return;
+            }
+            let way = self.ground.way(at, to, player);
+            let d = &mut self.herd[i];
+            (d.doing, d.since, d.order, d.way, d.face) = (Doing::Going, 0.0, order, way, None);
+            return;
+        }
+        let bank = cell(at).and_then(|c| self.ground.bank(c));
+        let still = matches!(d.kind.species, Species::Wolf | Species::Lynx);
+        let d = &mut self.herd[i];
+        let doing = match order.0 {
+            Act::Drink | Act::Catch if bank.is_some() => Doing::Drinking,
+            // Those who hunt mice listen for them, with their heads up.
+            Act::Mouse if still => Doing::Standing,
+            Act::Graze | Act::Forage | Act::Mouse | Act::Nose => Doing::Grazing,
+            Act::Rest if d.calm > 14.0 => Doing::Resting,
+            _ => Doing::Standing,
+        };
+        if doing != d.doing || order != d.order {
+            (d.doing, d.since, d.beat) = (doing, 0.0, (0.0, true));
+        }
+        d.order = order;
+        d.face = bank.filter(|_| doing == Doing::Drinking).map(heading);
+    }
+
+    fn step(&mut self, i: usize, dt: f32, player: Option<Vec3>) {
+        let others: Vec<Vec2> = (0..self.herd.len())
+            .filter(|&k| k != i)
+            .map(|k| self.herd[k].at())
+            .collect();
+        let ground = &self.ground;
+        let d = &mut self.herd[i];
+        d.since += dt;
+        d.calm += dt;
+        if d.doing != Doing::Chasing {
+            d.busy -= dt;
+        }
+        // The dead lie still once they are down.
+        if d.doing == Doing::Dead && d.since > 4.0 {
+            return;
+        }
+        let at = d.at();
+        let yaw = d.walker.yaw;
+        let ahead = Vec2::new(yaw.sin(), yaw.cos());
+        let mut want = Intent::STAND;
+        want.alarm = (1.0 - (d.calm - 4.0) / 9.0).clamp(0.0, 1.0);
+        let chases = d.doing == Doing::Chasing;
+        let runs = d.doing == Doing::Fleeing || chases;
+        while d
+            .way
+            .first()
+            .is_some_and(|w| w.distance(at) < if runs { 1.3 } else { 0.45 })
+        {
+            d.way.remove(0);
+        }
+        let seen = player.filter(|p| p.distance(d.walker.at) < SEES);
+        if let Some(&next) = d.way.first() {
+            let most = if runs { 3.2 } else { 1.5 };
+            let mut to = next - at;
+            // Round each other, not through.
+            for o in &others {
+                let off = at - *o;
+                if off.length() < 1.5 && off.dot(ahead) < 0.2 {
+                    to += off.perp().normalize_or_zero() * 0.8 + off * 0.4;
+                }
+            }
+            let to = heading(to);
+            want.turn = turn(yaw, to, most);
+            let on = (to - yaw).cos().max(0.0);
+            let far: f32 =
+                at.distance(next) + d.way.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+            // Slower round corners, and up steep ground.
+            let corner = d.way.get(1).map_or(1.0, |&n| {
+                let turned = (n - next)
+                    .normalize_or_zero()
+                    .dot((next - at).normalize_or_zero());
+                (0.55 + 0.45 * turned + at.distance(next) / 8.0).clamp(0.4, 1.0)
+            });
+            want.speed = if runs {
+                // The one that will be caught is a little slower than it should be.
+                let most = d.kind.run * corner * if d.hunter.is_some() { 0.7 } else { 1.0 };
+                let slows = if chases { f32::MAX } else { far };
+                most.min(1.0 + (2.0 * 2.6 * slows).sqrt()) * on
+            } else {
+                d.kind.walk.min(0.35 + far) * on * on
+            };
+            if !runs {
+                want.head = Head::Easy;
+            }
+        } else {
+            if matches!(d.doing, Doing::Going) {
+                (d.doing, d.since) = (Doing::Standing, 3.0);
+            } else if runs && !chases && d.since > 1.0 {
+                (d.doing, d.since) = (Doing::Standing, 0.0);
+            }
+            if d.since >= d.beat.0 {
+                let down = !d.beat.1;
+                let long = if down {
+                    7.0 + 9.0 * d.roll()
+                } else {
+                    1.8 + 2.6 * d.roll()
+                };
+                d.beat = (d.since + long, down);
+                // A few steps on to the next mouthful.
+                if down && d.doing == Doing::Grazing {
+                    let to = at + Vec2::from_angle(d.roll() * TAU) * 0.6 + ahead * 0.9;
+                    let ok = ground.straight(at, to) && others.iter().all(|o| o.distance(to) > 1.8);
+                    if ok {
+                        d.way.push(to);
+                    }
+                }
+            }
+            if let Some(to) = d.face {
+                want.turn = turn(yaw, to, 0.9);
+            }
+            let facing = d.face.is_none_or(|to| (to - yaw).cos() > 0.97);
+            let there =
+                d.doing != Doing::Drinking || ground.water(at + ahead * 0.61 * d.reach).is_finite();
+            if !there && facing {
+                // The last steps down to the water.
+                want.speed = 0.4 * d.size.min(1.0);
+            } else if matches!(d.doing, Doing::Grazing | Doing::Drinking) && d.beat.1 && facing {
+                want.head = Head::Ground;
+            }
+        }
+        if d.doing == Doing::Dead {
+            want = Intent::STAND;
+            want.head = Head::Ground;
+        } else if let Some(p) = seen
+            && !runs
+        {
+            // It stops what it does and watches.
+            let near = 1.0 - (p.distance(d.walker.at) - d.kind.shy) / (SEES - d.kind.shy);
+            let long = 5.0 + 9.0 * near;
+            if (d.since + d.id as f32 * 1.7).rem_euclid(long + 5.0) < long {
+                want.head = Head::Look(p);
+                want.alarm = want.alarm.max(0.25 + 0.4 * near);
+                want.speed *= 0.3;
+            }
+        }
+        d.walker
+            .rest(matches!(d.doing, Doing::Resting | Doing::Dead));
+        let reach = d.reach;
+        let drinks = d.doing == Doing::Drinking;
+        d.walker.step(dt, &want, |p| {
+            let h = ground.at(p);
+            // Its lips stop at the water, its hooves do not.
+            if drinks && (p - at).dot(ahead) > 0.69 * reach {
+                h.max(ground.water(p))
+            } else {
+                h
+            }
+        });
+    }
+}
+
+/// The skin of one animal for Rainline's shader: four bones in one number,
+/// their weights in the other.
+fn skinned(body: &Body, first: u32) -> Mesh {
+    let mut vertices: Vec<Vertex> = body
+        .vertices
+        .iter()
+        .map(|v| {
+            let mut out = Vertex::new(v.pos, v.normal, v.colour.to_array(), COAT);
+            out.uv = [v.rough, v.hair];
+            out.hinge = v.grain.to_array();
+            out.hinge_axis = first;
+            out.skin = [
+                u32::from_le_bytes(v.bones),
+                u32::from_le_bytes(v.weights.map(|w| (w * 255.0).round() as u8)),
+            ];
+            out
+        })
+        .collect();
+    for eye in &body.eyes {
+        for &i in &body.indices[eye.indices.clone()] {
+            vertices[i as usize].surface = EYE;
+        }
+    }
+    Mesh {
+        vertices,
+        indices: body.indices.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn animals_live_in_the_ravine_and_run_from_people() {
+        let world = World::build().unwrap();
+        let mut wild = Wildlife::new(&world).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..(40 * 60 * 10) {
+            let before: Vec<(Id, Vec2)> = wild.herd.iter().map(|d| (d.id, d.at())).collect();
+            wild.frame(0.1, None);
+            for (d, (id, was)) in wild.herd.iter().zip(before) {
+                let who = d.kind.species;
+                assert!(
+                    d.id != id || d.at().distance(was) < 1.05,
+                    "a {who:?} jumped"
+                );
+                seen.insert(format!("{who:?} {:?}", d.doing));
+                let c = cell(d.at()).expect("one left the map");
+                let deep = wild.ground.water(d.at()) - wild.ground.at(d.at());
+                assert!(
+                    deep < 0.7,
+                    "a {who:?} in {deep} m of water at {:?}",
+                    middle(c)
+                );
+            }
+        }
+        let mut all: Vec<_> = seen.iter().collect();
+        all.sort();
+        println!("{all:?}");
+        for what in [
+            "Deer Going",
+            "Deer Grazing",
+            "Deer Drinking",
+            "Deer Resting",
+            "Bear Going",
+            "Bear Drinking",
+            "Wolf Going",
+            "Lynx Going",
+            "Raccoon Going",
+        ] {
+            assert!(seen.contains(what), "never {what}: {seen:?}");
+        }
+        // Somebody walks up to one: it lets them come, watches, and is gone.
+        let i = wild.herd.iter().position(|d| d.doing != Doing::Dead);
+        let i = i.unwrap();
+        let at = wild.herd[i].at();
+        let from = at + Vec2::new(18.0, 0.0);
+        let mut ran = false;
+        for k in 0..400 {
+            let p = from.move_towards(at, k as f32 * 0.14);
+            wild.frame(0.1, Some(Vec3::new(p.x, wild.ground.at(p) + 1.7, p.y)));
+            ran |= wild.herd[i].doing == Doing::Fleeing;
+        }
+        assert!(ran);
+        assert!(wild.herd[i].at().distance(at) > 9.0);
+    }
+
+    #[test]
+    fn a_wolf_catches_a_deer_and_another_deer_comes() {
+        let world = World::build().unwrap();
+        let mut wild = Wildlife::new(&world).unwrap();
+        for _ in 0..600 {
+            wild.frame(0.1, None);
+        }
+        let ids: Vec<Id> = wild.herd.iter().map(|d| d.id).collect();
+        assert!(wild.hunt());
+        let mut k = 0;
+        while !wild.herd.iter().any(|d| d.doing == Doing::Dead) {
+            wild.frame(0.1, None);
+            k += 1;
+            assert!(k < 450, "it never got it");
+        }
+        let dead = wild.herd.iter().find(|d| d.doing == Doing::Dead).unwrap();
+        let wolf = wild.herd.iter().find(|d| d.busy > 60.0).unwrap();
+        println!("after {k} steps, {} m apart", dead.at().distance(wolf.at()));
+        assert!(
+            dead.at().distance(wolf.at()) < 2.0,
+            "it fell with nobody near"
+        );
+        // Days later nothing is left, and there are as many deer as before.
+        wild.life.advance(6 * 24 * HOUR);
+        wild.frame(0.1, None);
+        assert!(wild.herd.iter().zip(&ids).any(|(d, id)| d.id != *id));
+        assert!(wild.herd.iter().filter(|d| d.doing != Doing::Dead).count() >= 8);
+    }
+}

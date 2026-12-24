@@ -1,0 +1,383 @@
+{
+  "counts": {
+    "attributes": 16693001,
+    "building_rows": 1289809,
+    "bytes": 22018473,
+    "clouds": 32,
+    "columns": 177,
+    "dictionaries": 78893,
+    "distinct_building_ids_per_cloud": 827,
+    "freeway_traffic_rows": 287,
+    "mirrored": 19996,
+    "points": 2068745,
+    "street_traffic_rows": 33063,
+    "traffic_density_values_per_cloud": 8,
+    "zero_scale": 0
+  },
+  "files": {
+    "20234": {
+      "counts": {
+        "attributes": 786726,
+        "columns": 27,
+        "dictionaries": 39033,
+        "mirrored": 0,
+        "points": 29138,
+        "street_traffic_rows": 29138,
+        "traffic_density_values_per_cloud": 4,
+        "zero_scale": 0
+      },
+      "sha256": "fb9ae101d44eecaf7c4c4d0ef7ad9ca8e2b7bdebf2f275977206b63e23e4eddf"
+    },
+    "20235": {
+      "counts": {
+        "attributes": 623988,
+        "columns": 4,
+        "dictionaries": 1263,
+        "mirrored": 0,
+        "points": 155997,
+        "zero_scale": 0
+      },
+      "sha256": "b84b30b1fc1c8a830028e56ae087709b66f40914318212d34fb5c86661dd03f6"
+    },
+    "20236": {
+      "counts": {
+        "attributes": 63978,
+        "columns": 2,
+        "dictionaries": 474,
+        "mirrored": 0,
+        "points": 31989,
+        "zero_scale": 0
+      },
+      "sha256": "771a37b3c7be322146348acf5e49dfbad3595e5375cb91cd4f16870b0d6c056e"
+    },
+    "20237": {
+      "counts": {
+        "attributes": 15930,
+        "columns": 2,
+        "dictionaries": 495,
+        "mirrored": 0,
+        "points": 7965,
+        "zero_scale": 0
+      },
+      "sha256": "4da8555dbb2da8f4570efb2d213bf43ac28de941f4e08be6361bd104eb5b876b"
+    },
+    "20238": {
+      "counts": {
+        "attributes": 716,
+        "columns": 2,
+        "dictionaries": 387,
+        "mirrored": 0,
+        "points": 358,
+        "zero_scale": 0
+      },
+      "sha256": "a5ba3f598584b5492a0087471effc2ce33b9c5d87600b168a689ec97759b6263"
+    },
+    "20239": {
+      "counts": {
+        "attributes": 832,
+        "columns": 2,
+        "dictionaries": 832,
+        "mirrored": 0,
+        "points": 416,
+        "zero_scale": 0
+      },
+      "sha256": "d17bd1dea5bcfd792b608909b4e5d61be7af6678095c92d919c458050be8bfbc"
+    },
+    "20240": {
+      "counts": {
+        "attributes": 908,
+        "columns": 2,
+        "dictionaries": 908,
+        "mirrored": 0,
+        "points": 454,
+        "zero_scale": 0
+      },
+      "sha256": "e6729bbacabcb478c7050444a44ddd843abbecccc2e487cf2106dbd5c306ce58"
+    },
+    "20241": {
+      "counts": {
+        "attributes": 1868,
+        "columns": 2,
+        "dictionaries": 1868,
+        "mirrored": 0,
+        "points": 934,
+        "zero_scale": 0
+      },
+      "sha256": "930bb0894d69901e96eccda5f9a0f5b4b9e6df771eb50f55e4c36a48bba3b098"
+    },
+    "20242": {
+      "counts": {
+        "attributes": 2190,
+        "columns": 2,
+        "dictionaries": 2190,
+        "mirrored": 0,
+        "points": 1095,
+        "zero_scale": 0
+      },
+      "sha256": "fa576197d253c757c77c414e2c13a76a98dbc66d552884c566a1441a5de6b640"
+    },
+    "20243": {
+      "counts": {
+        "attributes": 20602,
+        "columns": 2,
+        "dictionaries": 419,
+        "mirrored": 0,
+        "points": 10301,
+        "zero_scale": 0
+      },
+      "sha256": "2b2bde28b8d4e7671ac1cf520a5570e82e40eacd582d4aed92966349adb2a2d1"
+    },
+    "20244": {
+      "counts": {
+        "attributes": 17990,
+        "columns": 2,
+        "dictionaries": 403,
+        "mirrored": 0,
+        "points": 8995,
+        "zero_scale": 0
+      },
+      "sha256": "bb3919fe08820045efc3aefc0a8b9fedf7fd3063b13691d97bad5dfe96a8b248"
+    },
+    "20245": {
+      "counts": {
+        "attributes": 34156,
+        "columns": 2,
+        "dictionaries": 445,
+        "mirrored": 0,
+        "points": 17078,
+        "zero_scale": 0
+      },
+      "sha256": "792fa02b4374dc46267bca5d2075f169e83bbb34526d48ea8892f96da2e73faf"
+    },
+    "21375": {
+      "counts": {
+        "attributes": 326194,
+        "columns": 2,
+        "dictionaries": 76,
+        "mirrored": 0,
+        "points": 163097,
+        "zero_scale": 0
+      },
+      "sha256": "9a8ae2155fce6ee6bd8034c2b102d7a0429a81682d70894747883aa93664c578"
+    },
+    "21376": {
+      "counts": {
+        "attributes": 5624330,
+        "building_rows": 562433,
+        "columns": 10,
+        "dictionaries": 20489,
+        "distinct_building_ids_per_cloud": 611,
+        "mirrored": 0,
+        "points": 562433,
+        "zero_scale": 0
+      },
+      "sha256": "8353e00e2651baee088ac1da9fe0e73b311060b64e1f643f8226018e78cd7462"
+    },
+    "21377": {
+      "counts": {
+        "attributes": 62996,
+        "columns": 4,
+        "dictionaries": 188,
+        "mirrored": 0,
+        "points": 15749,
+        "zero_scale": 0
+      },
+      "sha256": "54368171f56fc6ea5cae0b3b1ad7f1bd7e6fe9764621ce1f34e900da750847d6"
+    },
+    "21378": {
+      "counts": {
+        "attributes": 144495,
+        "columns": 5,
+        "dictionaries": 559,
+        "mirrored": 0,
+        "points": 28899,
+        "zero_scale": 0
+      },
+      "sha256": "47abe83fd40c05d8f62b605496735aa8a691c860c299869200159834c9377b7e"
+    },
+    "21379": {
+      "counts": {
+        "attributes": 929488,
+        "columns": 4,
+        "dictionaries": 600,
+        "mirrored": 18496,
+        "points": 232372,
+        "zero_scale": 0
+      },
+      "sha256": "7893eed57fcb7d8c1f340fa68a7bb11e2069c02b9dedc5785e009f6c174e0728"
+    },
+    "21380": {
+      "counts": {
+        "attributes": 39216,
+        "columns": 4,
+        "dictionaries": 59,
+        "mirrored": 0,
+        "points": 9804,
+        "zero_scale": 0
+      },
+      "sha256": "51642df946495d8eb49fa0cda7cf07d41c90de9c0dd3e3cef2edf7e489c7e654"
+    },
+    "21381": {
+      "counts": {
+        "attributes": 192640,
+        "columns": 5,
+        "dictionaries": 203,
+        "mirrored": 1500,
+        "points": 38528,
+        "zero_scale": 0
+      },
+      "sha256": "76b53f7af824cb13aaa35223d1e5af8e8052486cabddad6f1a78d6c7628cd0bb"
+    },
+    "21382": {
+      "counts": {
+        "attributes": 60604,
+        "columns": 4,
+        "dictionaries": 208,
+        "mirrored": 0,
+        "points": 15151,
+        "zero_scale": 0
+      },
+      "sha256": "28c21af9c400bab76f0436ca5fea0ff77dfd6b2665321d3c59003e6fdb7d24e9"
+    },
+    "21383": {
+      "counts": {
+        "attributes": 102050,
+        "columns": 26,
+        "dictionaries": 1543,
+        "mirrored": 0,
+        "points": 3925,
+        "street_traffic_rows": 3925,
+        "traffic_density_values_per_cloud": 4,
+        "zero_scale": 0
+      },
+      "sha256": "2d13d4e312ee8697e9c6114acb3df3fe895d65963a4dddbedd5f987f0f03ac8d"
+    },
+    "21384": {
+      "counts": {
+        "attributes": 5872,
+        "columns": 2,
+        "dictionaries": 65,
+        "mirrored": 0,
+        "points": 2936,
+        "zero_scale": 0
+      },
+      "sha256": "d1232e2bf4b2177e3624e02340a65c28a01ef9cbf5be822a262cbe69a89965b0"
+    },
+    "21385": {
+      "counts": {
+        "attributes": 1504,
+        "columns": 2,
+        "dictionaries": 50,
+        "mirrored": 0,
+        "points": 752,
+        "zero_scale": 0
+      },
+      "sha256": "b50dbd0baf253c66fef00b123359975b4187cd3963876ef9b1ac10531e4a4f51"
+    },
+    "21386": {
+      "counts": {
+        "attributes": 82,
+        "columns": 2,
+        "dictionaries": 82,
+        "mirrored": 0,
+        "points": 41,
+        "zero_scale": 0
+      },
+      "sha256": "48e5118668253941f2a89dcee8840cd50e3f7e4c285e03742828d3e79f34590f"
+    },
+    "21387": {
+      "counts": {
+        "attributes": 86,
+        "columns": 2,
+        "dictionaries": 86,
+        "mirrored": 0,
+        "points": 43,
+        "zero_scale": 0
+      },
+      "sha256": "0e06b857b23d9600aaf28cb16881b12e7889e41180ed91de96da8bb376182e68"
+    },
+    "21388": {
+      "counts": {
+        "attributes": 182,
+        "columns": 2,
+        "dictionaries": 182,
+        "mirrored": 0,
+        "points": 91,
+        "zero_scale": 0
+      },
+      "sha256": "bb52a098e3bc693bfe38ccc5f00d49b7d22dd9c02d2fff594c294e2fd9d86c98"
+    },
+    "21389": {
+      "counts": {
+        "attributes": 1474,
+        "columns": 2,
+        "dictionaries": 55,
+        "mirrored": 0,
+        "points": 737,
+        "zero_scale": 0
+      },
+      "sha256": "42062fc3edf695f84d0ae3d75fcedba1611a668f903632a244f3ebb43155f2dd"
+    },
+    "21390": {
+      "counts": {
+        "attributes": 1292,
+        "columns": 2,
+        "dictionaries": 43,
+        "mirrored": 0,
+        "points": 646,
+        "zero_scale": 0
+      },
+      "sha256": "78bab048dad9022f324ad1526f3129ae5b8a5823b67f0e043eb2f9cb6df95a40"
+    },
+    "21391": {
+      "counts": {
+        "attributes": 7749,
+        "columns": 27,
+        "dictionaries": 1892,
+        "freeway_traffic_rows": 287,
+        "mirrored": 0,
+        "points": 287,
+        "zero_scale": 0
+      },
+      "sha256": "24852a1dcfa06b399d6e6e6e91bdd4639a8795c738229cc4247a5616a97416fa"
+    },
+    "21392": {
+      "counts": {
+        "attributes": 2316,
+        "columns": 2,
+        "dictionaries": 66,
+        "mirrored": 0,
+        "points": 1158,
+        "zero_scale": 0
+      },
+      "sha256": "78c4e391ab1916edfb96cb56c9ac090e6d1dd0265676c2e040f34f9d76532036"
+    },
+    "7681": {
+      "counts": {
+        "attributes": 6987901,
+        "building_rows": 411053,
+        "columns": 17,
+        "dictionaries": 2967,
+        "distinct_building_ids_per_cloud": 120,
+        "mirrored": 0,
+        "points": 411053,
+        "zero_scale": 0
+      },
+      "sha256": "d379ffa9e38baaea88c7bbf5a305cfb0d28ce9cce228ccaaf336004bb840b369"
+    },
+    "7682": {
+      "counts": {
+        "attributes": 632646,
+        "building_rows": 316323,
+        "columns": 2,
+        "dictionaries": 763,
+        "distinct_building_ids_per_cloud": 96,
+        "mirrored": 0,
+        "points": 316323,
+        "zero_scale": 0
+      },
+      "sha256": "81e35946c9ad1c9f433e2316f6cc73edb8c41d1195dae3db77e262cc2f47d3e7"
+    }
+  },
+  "schema": "foreplay.city-clouds/1"
+}

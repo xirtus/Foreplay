@@ -1,0 +1,15 @@
+[package]
+name = "causeway-road-fx"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace]
+
+[dependencies]
+bevy_math = { version = "0.20.1", default-features = false, features = ["std", "serialize"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+libm = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }

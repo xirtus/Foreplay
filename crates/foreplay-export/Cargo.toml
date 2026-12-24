@@ -8,11 +8,22 @@ description = "One-Click Game Exporter (.fpck archive + self-contained FPCKEXEC 
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-core = { path = "../foreplay-core" }
+foreplay-polyamour = { path = "../foreplay-polyamour" }
+foreplay-terrain = { path = "../foreplay-terrain" }
+foreplay-render = { path = "../foreplay-render" }
+foreplay-flora = { path = "../foreplay-flora" }
 foreplay-player = { path = "../foreplay-player" }
 foreplay-threejs = { path = "../foreplay-threejs" }
+bevy_math = { workspace = true }
+bytemuck = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+image = { workspace = true }
+
+[dev-dependencies]
+foreplay-porthost = { path = "../foreplay-porthost" }
 
 [lints]
 workspace = true

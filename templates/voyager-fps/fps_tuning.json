@@ -1,0 +1,90 @@
+{
+  "schema_version": "foreplay.voyager_fps/0.1",
+  "license": "MPL-2.0",
+  "perspective_default": "FppToTpp",
+  "feel_spec_overrides": {
+    "weapon.sway_stiffness": 140.0,
+    "weapon.sway_damping": 20.0,
+    "weapon.breath_amplitude": 0.008,
+    "weapon.recoil_pitch_kick_deg": 2.2,
+    "weapon.recoil_recovery_stiffness": 95.0,
+    "weapon.ads_blend_speed": 10.0,
+    "weapon.optic_magnification": 1.5,
+    "locomotion.lean_max_roll_deg": 14.0,
+    "locomotion.slide_entry_boost": 2.2,
+    "locomotion.slide_slope_accel": 22.0,
+    "locomotion.dash_speed": 15.0
+  },
+  "weapon_presets": {
+    "assault_rifle_holo": {
+      "optic": {
+        "magnification": 1.5,
+        "hip_fov_deg": 90.0,
+        "base_ads_fov_deg": 72.0,
+        "uses_scope_overlay": false,
+        "min_sensitivity_scale": 0.15
+      },
+      "recoil_pitch_kick_deg": 2.2,
+      "recoil_yaw_kick_deg": 0.65,
+      "muzzle_speed": 820.0,
+      "base_damage": 32.0,
+      "penetration_energy": 650.0
+    },
+    "dmr_acog": {
+      "optic": {
+        "magnification": 4.0,
+        "hip_fov_deg": 90.0,
+        "base_ads_fov_deg": 72.0,
+        "uses_scope_overlay": true,
+        "min_sensitivity_scale": 0.15
+      },
+      "recoil_pitch_kick_deg": 3.4,
+      "recoil_yaw_kick_deg": 0.45,
+      "muzzle_speed": 910.0,
+      "base_damage": 54.0,
+      "penetration_energy": 1100.0
+    },
+    "sniper_8x": {
+      "optic": {
+        "magnification": 8.0,
+        "hip_fov_deg": 90.0,
+        "base_ads_fov_deg": 72.0,
+        "uses_scope_overlay": true,
+        "min_sensitivity_scale": 0.12
+      },
+      "recoil_pitch_kick_deg": 6.5,
+      "recoil_yaw_kick_deg": 0.35,
+      "muzzle_speed": 1050.0,
+      "base_damage": 95.0,
+      "penetration_energy": 1850.0
+    }
+  },
+  "ballistics": {
+    "gravity_y": -9.81,
+    "default_drag_k": 0.00045,
+    "hitbox_history_ticks": 32,
+    "hitzone_multipliers": {
+      "Head": 2.5,
+      "Torso": 1.0,
+      "Limb": 0.75,
+      "Vulnerable": 4.0
+    }
+  },
+  "tactical_locomotion": {
+    "walk_speed": 4.5,
+    "sprint_speed": 7.5,
+    "crouch_speed": 2.6,
+    "lean_max_roll_deg": 14.0,
+    "lean_max_lateral_offset": 0.35,
+    "slide_min_entry_speed": 5.5,
+    "slide_entry_boost": 2.2,
+    "slide_friction": 5.0,
+    "slide_slope_accel": 22.0,
+    "slide_max_speed": 14.0,
+    "vault_duration": 0.45,
+    "dash_speed": 15.0,
+    "dash_duration": 0.18,
+    "dash_cooldown": 1.5,
+    "ladder_climb_speed": 3.2
+  }
+}

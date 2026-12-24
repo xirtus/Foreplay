@@ -1,0 +1,97 @@
+{
+  "building_checks": {},
+  "counts": {
+    "by_group:assets": {
+      "decoded_properties": 1528,
+      "exports": 284,
+      "k2_nodes": 6,
+      "k2_nodes_with_pin_table": 6,
+      "member_names": 6,
+      "numeric_scalars": 258,
+      "other_export_bytes": 12243,
+      "packages": 2,
+      "pin_link_refs": 0,
+      "properties": 1528,
+      "reciprocal_pin_edges": 0,
+      "registry_objects": 4,
+      "registry_packages": 2,
+      "registry_tags": 58,
+      "tagged_bytes": 69246,
+      "tagged_exports": 284,
+      "typed_pins": 18,
+      "verified_pcg_edges": 0
+    },
+    "exports": {
+      "tagged": 284
+    },
+    "marker:Blueprint": {
+      "decoded_properties": 1528,
+      "exports": 284,
+      "k2_nodes": 6,
+      "k2_nodes_with_pin_table": 6,
+      "member_names": 6,
+      "numeric_scalars": 258,
+      "other_export_bytes": 12243,
+      "packages": 2,
+      "pin_link_refs": 0,
+      "properties": 1528,
+      "reciprocal_pin_edges": 0,
+      "registry_objects": 4,
+      "registry_packages": 2,
+      "registry_tags": 58,
+      "tagged_bytes": 69246,
+      "tagged_exports": 284,
+      "typed_pins": 18,
+      "verified_pcg_edges": 0
+    },
+    "packages": {
+      "tables_verified": 2
+    },
+    "total": {
+      "decoded_properties": 1528,
+      "exports": 284,
+      "k2_nodes": 6,
+      "k2_nodes_with_pin_table": 6,
+      "member_names": 6,
+      "numeric_scalars": 258,
+      "other_export_bytes": 12243,
+      "packages": 2,
+      "pin_link_refs": 0,
+      "properties": 1528,
+      "reciprocal_pin_edges": 0,
+      "registry_objects": 4,
+      "registry_packages": 2,
+      "registry_tags": 58,
+      "tagged_bytes": 69246,
+      "tagged_exports": 284,
+      "typed_pins": 18,
+      "verified_pcg_edges": 0
+    },
+    "versions": {
+      "1012": 2
+    }
+  },
+  "legacy_recovery": {
+    "decoded_properties": 0,
+    "exports": {},
+    "packages": 0
+  },
+  "legacy_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "limits": [
+    "Counts cover editor package records, not runtime execution.",
+    "Markers overlap and reflect class/import/path evidence.",
+    "Native tails and art bodies are excluded from property decoding.",
+    "Transform channels are explicit overrides, not resolved world placement.",
+    "PCG edges require matching pin ownership and bilateral edge references.",
+    "Pin links require matching endpoint GUIDs and reciprocal direction."
+  ],
+  "map_pin_recovery": {},
+  "map_pins_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "private_bytes": 28006,
+  "schema": "foreplay.ue-properties/1",
+  "table_counts": {
+    "records_checked": 2
+  },
+  "tables_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "uncompressed_sha256": "ff207d38aa97a8e84779267fd1099ea774f766d8728424403bf3f677adf0c045"
+}

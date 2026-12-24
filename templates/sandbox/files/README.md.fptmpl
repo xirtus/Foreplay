@@ -1,0 +1,13 @@
+# {{name}}
+
+A game made with **Foreplay**, our open source Rust engine, from the `{{template}}` template.
+
+- Play: `cargo run --release`
+- Start elsewhere: `cargo run --release -- --spawn harbor` (also `trail`, `plaza`, `surf_beach`, `lookout`, `falls`, `lake`, `car`, `skydive`)
+- The older smooth island: `cargo run --release -- --level fernbank-island --spawn plaza`
+- Headless run with screenshots: `cargo run --release -- --play-script play-scripts/smoke.json --capture captures`
+
+`Game.fpproject` says which engine plugins the game has. Remove an id from its `plugins` list to switch that activity off. `AGENTS.md` lists every plugin with its code and controls.
+
+The engine is at `{{engine}}`. List all engine plugins with
+`cargo run --manifest-path {{engine}}/Cargo.toml -p foreplay-kit --bin fpkit -- plugins`.

@@ -1,0 +1,22 @@
+{
+  "bytes": 24372561,
+  "counts": {
+    "empty_weight_layers": 2064,
+    "landscapes": 3,
+    "layers": 2064,
+    "nonflat_tiles": 1420,
+    "point_arrays": 1,
+    "proxies": 516,
+    "samples": 33816576,
+    "seam_pairs": 510976,
+    "tiles": 2064,
+    "unique_samples": 33307531
+  },
+  "point": {
+    "optional_fields": 0,
+    "points": 1,
+    "unit_scale": true
+  },
+  "schema": "foreplay.electric-elevation/1",
+  "sha256": "523a7fef48ad64162fdffbbd27cc22b03b0fecf1cdd7b4adf032fcc313a1369d"
+}

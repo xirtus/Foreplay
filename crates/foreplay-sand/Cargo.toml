@@ -1,0 +1,89 @@
+[package]
+name = "foreplay-sand"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "A wet sand shoreline: live shallow-water waves, a water table, sand you can dig, squeeze, drip and build with, and castles the tide takes, under one mass ledger"
+
+[features]
+default = []
+# Draw it with wgpu.
+render = ["dep:wgpu", "dep:bytemuck", "dep:bevy_math", "dep:glam"]
+# Hands, tools, a walker, the beach, the filmed scenes and the tide game.
+play = ["render", "dep:foreplay-people", "dep:foreplay-anatomy", "foreplay-lattice/kit"]
+# The window: `cargo run --release -p foreplay-sand --features app --bin shoreline`
+app = ["play", "dep:winit", "dep:pollster", "dep:image", "dep:egui", "dep:egui-wgpu", "dep:cpal"]
+
+# Walking the rims of moving dunes, live; and the same in a browser, see web/build.sh.
+live = ["render", "dep:foreplay-ground", "dep:foreplay-persona", "dep:foreplay-fauna", "dep:foreplay-motion"]
+web = ["live"]
+
+[[bin]]
+name = "sandways-web"
+path = "src/bin/sandways_web.rs"
+required-features = ["web"]
+
+[[bin]]
+name = "shoreline"
+path = "src/bin/shoreline/main.rs"
+required-features = ["app"]
+
+[dependencies]
+libm = "0.2.16"
+foreplay-lattice = { path = "../foreplay-lattice" }
+foreplay-wetness = { path = "../foreplay-wetness" }
+bevy_math = { workspace = true, optional = true }
+# bevy_math re-exports these types but not the switch that lets them go to the graphics card as bytes
+glam = { version = "0.33", default-features = false, features = ["bytemuck"], optional = true }
+bytemuck = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+winit = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+egui = { workspace = true, optional = true }
+egui-wgpu = { workspace = true, optional = true }
+cpal = { workspace = true, optional = true }
+# the surfer is a Genny person
+foreplay-people = { path = "../foreplay-people", optional = true }
+foreplay-anatomy = { path = "../foreplay-anatomy", optional = true }
+
+foreplay-persona = { path = "../foreplay-persona", optional = true }
+foreplay-motion = { path = "../foreplay-motion", optional = true }
+# one wind for tents, people and sand
+foreplay-ground = { path = "../foreplay-ground", optional = true }
+# the race camels run on its bones
+foreplay-fauna = { path = "../foreplay-fauna", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
+console_error_panic_hook = "0.1"
+
+[[example]]
+name = "quicksand"
+required-features = ["app", "live"]
+
+[[example]]
+name = "sandways"
+required-features = ["app", "live"]
+
+[[example]]
+name = "camel_race"
+required-features = ["app", "live"]
+
+[[example]]
+name = "dune_sea"
+required-features = ["app"]
+
+[dev-dependencies]
+# The dune sea: its tents and its people are finished ones from their own crates.
+foreplay-polyamour = { path = "../foreplay-polyamour" }
+foreplay-persona = { path = "../foreplay-persona" }
+foreplay-terrain = { path = "../foreplay-terrain" }
+foreplay-motion = { path = "../foreplay-motion" }
+naga = { version = "30.0.2", features = ["wgsl-in", "msl-out"] }
+
+[lints]
+workspace = true

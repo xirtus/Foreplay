@@ -1,0 +1,6 @@
+[{"t":0.3,"mv":[0,1],"sprint":true},
+ {"t":1.2,"dodge":true},{"t":1.45,"shot":"moves_dodge_roll"},
+ {"t":2.4,"crouch":true},{"t":2.6,"shot":"moves_slide"},{"t":3.2,"crouch":false},
+ {"t":3.8,"jump":0.4},{"t":4.0,"crouch":true},{"t":4.15,"shot":"moves_coil_tuck"},{"t":4.3,"crouch":false},
+ {"t":5.0,"mv":[1,0],"sprint":false,"dodge":true},{"t":5.3,"shot":"moves_side_roll"},
+ {"t":6.2,"mv":[0,0],"shot":"moves_end"}]

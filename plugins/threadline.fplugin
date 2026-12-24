@@ -1,0 +1,32 @@
+{
+  "id": "threadline",
+  "name": "Threadline (forest descent)",
+  "category": "gameplay",
+  "summary": "A playable downhill bicycle ride through a misty forest ravine on the shared two-wheel solver, with Oxide survival, chase and first person cameras, and a reference film of three routes. The rider's body and weight come from Instinct. Needs a bike and a Mixamo-rigged rider GLB of your own.",
+  "status": "experimental",
+  "crate": "foreplay-player",
+  "paths": [
+    "crates/foreplay-player/src/bin/threadline_film.rs",
+    "crates/foreplay-player/src/bin/threadline_film",
+    "crates/foreplay-sim/src/oxide_ride.rs"
+  ],
+  "entry": [
+    "threadline_film play",
+    "mst_pro --threadline",
+    "oxide_ride::OxideRide"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "learned-motion"
+  ],
+  "tags": [
+    "bicycle",
+    "trail"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "templates/threadline-reference-film/README.md"
+  ],
+  "notes": "Run: cargo run --release -p foreplay-player --bin threadline_film -- play --oxide --bike BIKE.glb --rider RIDER.glb"
+}

@@ -4,9 +4,9 @@
 //! sub-8.33ms (<8.33ms = >120 FPS) frame budget on 10,000 3D entities with SoA frustum culling
 //! and depth sorting.
 
-use std::time::Instant;
+use crate::pipeline::{Frustum, cull_aabbs_frustum};
 use bevy_math::{Mat4, Vec3};
-use crate::pipeline::{cull_aabbs_frustum, Frustum};
+use std::time::Instant;
 
 /// A generated low-level draw command submitted to the GPU rasterizer.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -146,6 +146,8 @@ fn hot_frame_step(
 
     // 3. Fast depth sort for opaque draw calls (front-to-back reduces overdraw)
     draw_commands.sort_unstable_by(|a, b| {
-        a.depth_sq.partial_cmp(&b.depth_sq).unwrap_or(std::cmp::Ordering::Equal)
+        a.depth_sq
+            .partial_cmp(&b.depth_sq)
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
 }

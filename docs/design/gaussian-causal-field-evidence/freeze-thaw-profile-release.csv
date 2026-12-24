@@ -1,0 +1,4 @@
+sampling,ticks,p50_us,p95_us,p99_us,vehicle_digest,field_digest
+center,648,3.958,7.291,17.833,a641f57f54ad3fa7,387b58a3d5e9a969
+uniform,648,9.334,23.209,64.000,d9fff017fa98333e,3f591d9ace7a0ad9
+gaussian,648,8.083,13.125,77.500,27fa8ec239c101ea,110e8c3f0ad51e4b

@@ -1,0 +1,85 @@
+{
+  "schema_version": "1.0.0",
+  "template_id": "kotor-crpg",
+  "d20_combat": {
+    "round_duration_secs": 3.0,
+    "max_queue_per_actor": 4,
+    "default_crit_threat_min": 19,
+    "default_crit_multiplier": 2,
+    "auto_pause_triggers": [
+      "EnemySighted",
+      "PartyMemberLowHp",
+      "TargetDefeated"
+    ]
+  },
+  "coop_dialogue": {
+    "vote_timeout_secs": 15.0,
+    "tie_break_policy": "LeaderWins",
+    "default_camera_fov_deg": 55.0,
+    "skill_gates": [
+      "Persuade",
+      "ComputerUse",
+      "Awareness",
+      "Repair",
+      "Security"
+    ]
+  },
+  "sample_2da_classes": {
+    "columns": ["label", "hitdie", "skillpointbase", "crit_threat_bonus"],
+    "rows": [
+      ["soldier", "10", "2", "0"],
+      ["scout", "8", "4", "0"],
+      ["scoundrel", "6", "6", "1"],
+      ["sentinel", "8", "4", "0"]
+    ]
+  },
+  "ice_hacking": {
+    "default_trace_speed_per_sec": 0.45,
+    "fortify_hop_cost_multiplier": 2.0,
+    "skill_speed_bonus_per_level": 0.35,
+    "skill_trace_reduction_pct_per_level": 12
+  },
+  "bio_augmentations": {
+    "max_bio_energy": 100.0,
+    "slot_limits": {
+      "Cranial": 1,
+      "Eyes": 1,
+      "Torso": 3,
+      "Arms": 1,
+      "Legs": 1,
+      "Subdermal": 2
+    },
+    "canisters": [
+      {
+        "kind": "Cloak",
+        "body_slot": "Subdermal",
+        "energy_rate_per_min": 300.0,
+        "effect_values": [1.0, 0.75, 0.5, 0.25]
+      },
+      {
+        "kind": "BallisticProtection",
+        "body_slot": "Subdermal",
+        "energy_rate_per_min": 60.0,
+        "effect_values": [0.8, 0.65, 0.5, 0.35]
+      },
+      {
+        "kind": "MicrofibralMuscle",
+        "body_slot": "Arms",
+        "energy_rate_per_min": 20.0,
+        "effect_values": [1.25, 1.5, 1.75, 2.0]
+      },
+      {
+        "kind": "SpyDrone",
+        "body_slot": "Cranial",
+        "energy_rate_per_min": 150.0,
+        "effect_values": [1.0, 1.5, 2.0, 3.0]
+      },
+      {
+        "kind": "PowerRecirculator",
+        "body_slot": "Torso",
+        "energy_rate_per_min": 10.0,
+        "effect_values": [0.9, 0.8, 0.6, 0.4]
+      }
+    ]
+  }
+}

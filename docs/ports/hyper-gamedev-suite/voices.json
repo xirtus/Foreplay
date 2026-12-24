@@ -1,0 +1,18 @@
+{
+  "counts": {
+    "bytes": 50606404,
+    "conversation_lines": 84,
+    "conversation_voiced": 40,
+    "environment": 11,
+    "frames": 22948016,
+    "modulators": 14,
+    "multi_take": 37,
+    "pages": 100,
+    "waves": 271,
+    "world_lines": 171,
+    "world_voiced": 165
+  },
+  "narrative_sha256": "e00949c0f3ae87677324424b69ff268672c51019e32e9fb18ce7c0d5ff849fa7",
+  "private_sha256": "0bc580e01931165b3fb7532ca314220a8706fac8a6f73f424df87c3e0ebcc4d6",
+  "schema": "foreplay.hyper_voices/1"
+}

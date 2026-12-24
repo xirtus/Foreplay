@@ -299,7 +299,11 @@ impl SpeculativeFrameBuffer {
     /// Rolls back the `SceneTree` to the exact state at `target_tick`.
     ///
     /// Any frames recorded *after* `target_tick` are invalidated and purged from the buffer.
-    pub fn rollback_to_tick(&mut self, tree: &mut SceneTree, target_tick: u64) -> Result<(), String> {
+    pub fn rollback_to_tick(
+        &mut self,
+        tree: &mut SceneTree,
+        target_tick: u64,
+    ) -> Result<(), String> {
         let frame = self
             .snapshots
             .get(&target_tick)

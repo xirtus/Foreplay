@@ -1,0 +1,61 @@
++ uname -a
+Linux artixlinux 6.13.8-artix1-1-x17-r535-v5 #1 SMP PREEMPT_DYNAMIC Wed Dec  2 08:59:24 CET 2026 x86_64 GNU/Linux
++ cat /etc/os-release
+NAME="Artix Linux"
+PRETTY_NAME="Artix Linux"
+ID=artix
+BUILD_ID=rolling
+ANSI_COLOR="38;2;23;147;209"
+HOME_URL="https://artixlinux.org/"
+DOCUMENTATION_URL="https://wiki.artixlinux.org/"
+SUPPORT_URL="https://forum.artixlinux.org/"
+BUG_REPORT_URL="https://bugs.artixlinux.org/"
+PRIVACY_POLICY_URL="https://terms.artixlinux.org/docs/privacy-policy/"
+LOGO=artixlinux-logo
++ lsmod
++ grep -E 'nouveau|i915|nvidia'
+nvidia_wmi_ec_backlight    12288  0
+nouveau              5238784  0
+mxm_wmi                12288  1 nouveau
+drm_gpuvm              45056  2 xe,nouveau
+drm_exec               12288  3 drm_gpuvm,xe,nouveau
+gpu_sched              65536  2 xe,nouveau
+drm_ttm_helper         16384  2 xe,nouveau
+i915                 4620288  1
+drm_buddy              24576  2 xe,i915
+ttm                   106496  4 drm_ttm_helper,xe,i915,nouveau
+i2c_algo_bit           20480  3 xe,i915,nouveau
+drm_display_helper    266240  3 xe,i915,nouveau
+cec                    94208  3 drm_display_helper,xe,i915
+intel_gtt              28672  1 i915
+video                  81920  5 nvidia_wmi_ec_backlight,dell_wmi,xe,i915,nouveau
+wmi                    32768  10 video,nvidia_wmi_ec_backlight,alienware_wmi,dell_wmi,wmi_bmof,dell_smm_hwmon,dell_smbios,dell_wmi_descriptor,mxm_wmi,nouveau
++ ls -l /dev/dri
+total 0
+drwxr-xr-x 2 root root        120 Dec 23 14:21 by-path
+crw-rw---- 1 root video  226,   0 Dec 23 14:21 card0
+crw-rw---- 1 root video  226,   1 Dec 23 14:21 card1
+crw-rw-rw- 1 root render 226, 128 Dec 23 14:21 renderD128
+crw-rw-rw- 1 root render 226, 129 Dec 23 14:21 renderD129
++ for n in /sys/class/drm/renderD*
+++ cat /sys/class/drm/renderD128/device/vendor
++++ readlink /sys/class/drm/renderD128/device/driver
+++ basename ../../../bus/pci/drivers/i915
++ echo '/sys/class/drm/renderD128 0x8086 i915'
+/sys/class/drm/renderD128 0x8086 i915
++ for n in /sys/class/drm/renderD*
+++ cat /sys/class/drm/renderD129/device/vendor
++++ readlink /sys/class/drm/renderD129/device/driver
+++ basename ../../../../bus/pci/drivers/nouveau
++ echo '/sys/class/drm/renderD129 0x10de nouveau'
+/sys/class/drm/renderD129 0x10de nouveau
++ ls -l /lib/firmware/nvidia/ga104 /lib/firmware/nvidia/ga104/gsp
+lrwxrwxrwx 1 root root 12 Mar 19  2025 /lib/firmware/nvidia/ga104/gsp -> ../ga102/gsp
+
+/lib/firmware/nvidia/ga104:
+total 0
+drwxr-xr-x 2 root root  97 Apr  7  2025 acr
+drwxr-xr-x 2 root root 134 Apr  7  2025 gr
+lrwxrwxrwx 1 root root  12 Mar 19  2025 gsp -> ../ga102/gsp
+drwxr-xr-x 2 root root  39 Apr  7  2025 nvdec
+drwxr-xr-x 2 root root 100 Apr  7  2025 sec2

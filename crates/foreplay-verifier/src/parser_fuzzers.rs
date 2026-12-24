@@ -46,8 +46,11 @@ pub fn generate_pathological_exploit_strings() -> Vec<String> {
     corpus.push("\u{0000}\u{0001}\u{0002}\u{0003}\u{0004}\u{0005}".into());
 
     // 4. Extreme numeric literals and overflows
-    corpus.push("[feel_spec key=\"overflow\" value=1e999999999999999999999999999999999999]\n".into());
-    corpus.push("[feel_spec key=\"underflow\" value=-1e99999999999999999999999999999999999]\n".into());
+    corpus
+        .push("[feel_spec key=\"overflow\" value=1e999999999999999999999999999999999999]\n".into());
+    corpus.push(
+        "[feel_spec key=\"underflow\" value=-1e99999999999999999999999999999999999]\n".into(),
+    );
     corpus.push("[feel_spec key=\"nan_val\" value=nan]\n".into());
     corpus.push("[feel_spec key=\"inf_val\" value=inf]\n".into());
     corpus.push("[feel_spec key=\"neg_inf\" value=-inf]\n".into());
@@ -77,7 +80,8 @@ pub fn generate_pathological_exploit_strings() -> Vec<String> {
 
     // 8. Cyclic and self-referencing hierarchy strings
     corpus.push("[node id=\"1:1\" name=\"Self\" type=\"Node3D\" parent=\"1:1\"]\n".into());
-    corpus.push("[node id=\"2:1\" name=\"MissingParent\" type=\"Node3D\" parent=\"999:1\"]\n".into());
+    corpus
+        .push("[node id=\"2:1\" name=\"MissingParent\" type=\"Node3D\" parent=\"999:1\"]\n".into());
 
     corpus
 }
@@ -109,10 +113,10 @@ pub fn verify_fscn_hostile_suite() -> VerificationReceipt {
         root_props.insert("level_name".into(), IrValue::String("SanVanelona".into()));
         root_props.insert("vec_offset".into(), IrValue::Vec3([1.0, 2.0, 3.0]));
         root_props.insert("quat_rot".into(), IrValue::Quat([0.0, 0.0, 0.0, 1.0]));
-        root_props.insert("tags".into(), IrValue::Array(vec![
-            IrValue::String("outdoor".into()),
-            IrValue::I64(42),
-        ]));
+        root_props.insert(
+            "tags".into(),
+            IrValue::Array(vec![IrValue::String("outdoor".into()), IrValue::I64(42)]),
+        );
 
         scene.nodes.insert(
             root_id,
@@ -236,7 +240,10 @@ pub fn verify_replay_frame_codec_suite() -> VerificationReceipt {
     for len in 0..62 {
         cases_executed += 1;
         let buf = vec![0u8; len];
-        if !matches!(CompactReplayFrame::decode_bytes(&buf), Err(ReplayNetError::BufferTooShort)) {
+        if !matches!(
+            CompactReplayFrame::decode_bytes(&buf),
+            Err(ReplayNetError::BufferTooShort)
+        ) {
             invariants_held = false;
         }
     }
@@ -246,7 +253,10 @@ pub fn verify_replay_frame_codec_suite() -> VerificationReceipt {
         cases_executed += 1;
         let mut buf = vec![0u8; 62];
         buf[0..4].copy_from_slice(b"XXXX");
-        if !matches!(CompactReplayFrame::decode_bytes(&buf), Err(ReplayNetError::InvalidMagic)) {
+        if !matches!(
+            CompactReplayFrame::decode_bytes(&buf),
+            Err(ReplayNetError::InvalidMagic)
+        ) {
             invariants_held = false;
         }
     }
@@ -257,7 +267,10 @@ pub fn verify_replay_frame_codec_suite() -> VerificationReceipt {
         let mut buf = vec![0u8; 62];
         buf[0..4].copy_from_slice(b"FPRF");
         buf[4..6].copy_from_slice(&2u16.to_le_bytes()); // version 2
-        if !matches!(CompactReplayFrame::decode_bytes(&buf), Err(ReplayNetError::UnsupportedVersion(2))) {
+        if !matches!(
+            CompactReplayFrame::decode_bytes(&buf),
+            Err(ReplayNetError::UnsupportedVersion(2))
+        ) {
             invariants_held = false;
         }
     }
@@ -270,7 +283,10 @@ pub fn verify_replay_frame_codec_suite() -> VerificationReceipt {
         buf[4..6].copy_from_slice(&1u16.to_le_bytes());
         buf[14..18].copy_from_slice(&1u32.to_le_bytes()); // index
         buf[18..22].copy_from_slice(&0u32.to_le_bytes()); // generation 0
-        if !matches!(CompactReplayFrame::decode_bytes(&buf), Err(ReplayNetError::InvalidNodeGeneration)) {
+        if !matches!(
+            CompactReplayFrame::decode_bytes(&buf),
+            Err(ReplayNetError::InvalidNodeGeneration)
+        ) {
             invariants_held = false;
         }
     }
@@ -284,8 +300,11 @@ pub fn verify_replay_frame_codec_suite() -> VerificationReceipt {
         buf[14..18].copy_from_slice(&1u32.to_le_bytes());
         buf[18..22].copy_from_slice(&1u32.to_le_bytes()); // gen 1
         buf[22..26].copy_from_slice(&bad_float.to_le_bytes()); // pos.x = NaN/Inf
-        buf[34..38].copy_from_slice(&1.0f32.to_le_bytes());   // quat.w = 1.0
-        if !matches!(CompactReplayFrame::decode_bytes(&buf), Err(ReplayNetError::NonFiniteFloat)) {
+        buf[34..38].copy_from_slice(&1.0f32.to_le_bytes()); // quat.w = 1.0
+        if !matches!(
+            CompactReplayFrame::decode_bytes(&buf),
+            Err(ReplayNetError::NonFiniteFloat)
+        ) {
             invariants_held = false;
         }
     }
@@ -299,7 +318,10 @@ pub fn verify_replay_frame_codec_suite() -> VerificationReceipt {
         buf[14..18].copy_from_slice(&1u32.to_le_bytes());
         buf[18..22].copy_from_slice(&1u32.to_le_bytes());
         // quat remains all 0.0
-        if !matches!(CompactReplayFrame::decode_bytes(&buf), Err(ReplayNetError::InvalidRotationQuaternion)) {
+        if !matches!(
+            CompactReplayFrame::decode_bytes(&buf),
+            Err(ReplayNetError::InvalidRotationQuaternion)
+        ) {
             invariants_held = false;
         }
     }
@@ -352,7 +374,10 @@ pub fn verify_wav_codec_hostile_suite() -> VerificationReceipt {
         let mut buf = vec![0u8; 44];
         buf[0..4].copy_from_slice(b"NOPE");
         buf[8..12].copy_from_slice(b"WAVE");
-        if !matches!(WavHeader::parse(&buf), Err(WavParseError::InvalidRiffHeader)) {
+        if !matches!(
+            WavHeader::parse(&buf),
+            Err(WavParseError::InvalidRiffHeader)
+        ) {
             invariants_held = false;
         }
     }
@@ -363,7 +388,10 @@ pub fn verify_wav_codec_hostile_suite() -> VerificationReceipt {
         let mut buf = vec![0u8; 44];
         buf[0..4].copy_from_slice(b"RIFF");
         buf[8..12].copy_from_slice(b"MP3_");
-        if !matches!(WavHeader::parse(&buf), Err(WavParseError::InvalidWaveFormat)) {
+        if !matches!(
+            WavHeader::parse(&buf),
+            Err(WavParseError::InvalidWaveFormat)
+        ) {
             invariants_held = false;
         }
     }
@@ -374,7 +402,10 @@ pub fn verify_wav_codec_hostile_suite() -> VerificationReceipt {
         let mut buf = build_minimal_wav_bytes();
         // Set sample_rate to 0 at offset 24 (12 + 8 + 4)
         buf[24..28].copy_from_slice(&0u32.to_le_bytes());
-        if !matches!(WavHeader::parse(&buf), Err(WavParseError::InvalidSampleRate(0))) {
+        if !matches!(
+            WavHeader::parse(&buf),
+            Err(WavParseError::InvalidSampleRate(0))
+        ) {
             invariants_held = false;
         }
     }
@@ -385,7 +416,10 @@ pub fn verify_wav_codec_hostile_suite() -> VerificationReceipt {
         let mut buf = build_minimal_wav_bytes();
         // Set channels to 0 at offset 22 (12 + 8 + 2)
         buf[22..24].copy_from_slice(&0u16.to_le_bytes());
-        if !matches!(WavHeader::parse(&buf), Err(WavParseError::InvalidChannelCount(0))) {
+        if !matches!(
+            WavHeader::parse(&buf),
+            Err(WavParseError::InvalidChannelCount(0))
+        ) {
             invariants_held = false;
         }
     }
@@ -426,11 +460,11 @@ fn build_minimal_wav_bytes() -> Vec<u8> {
     // fmt chunk
     buf.extend_from_slice(b"fmt ");
     buf.extend_from_slice(&16u32.to_le_bytes()); // chunk size 16
-    buf.extend_from_slice(&1u16.to_le_bytes());  // PCM format 1
-    buf.extend_from_slice(&2u16.to_le_bytes());  // 2 channels
+    buf.extend_from_slice(&1u16.to_le_bytes()); // PCM format 1
+    buf.extend_from_slice(&2u16.to_le_bytes()); // 2 channels
     buf.extend_from_slice(&44100u32.to_le_bytes()); // 44100 Hz
     buf.extend_from_slice(&(44100u32 * 4).to_le_bytes()); // byte rate
-    buf.extend_from_slice(&4u16.to_le_bytes());  // block align 4
+    buf.extend_from_slice(&4u16.to_le_bytes()); // block align 4
     buf.extend_from_slice(&16u16.to_le_bytes()); // 16 bits per sample
 
     // data chunk
@@ -465,7 +499,10 @@ pub fn verify_archive_pak_hostile_suite() -> VerificationReceipt {
     {
         cases_executed += 1;
         let corrupt = b"NOPE_INVALID_PAK_BYTES";
-        if !matches!(SimplePakMount::from_bytes(corrupt), Err(BinaryReadError::CorruptArchive(_))) {
+        if !matches!(
+            SimplePakMount::from_bytes(corrupt),
+            Err(BinaryReadError::CorruptArchive(_))
+        ) {
             invariants_held = false;
         }
     }
@@ -478,7 +515,10 @@ pub fn verify_archive_pak_hostile_suite() -> VerificationReceipt {
         buf.push(1); // Little endian
         buf.extend_from_slice(&[0, 0, 0]); // 3 reserved
         buf.extend_from_slice(&1_000_000u32.to_le_bytes()); // 1M entries declared
-        if !matches!(SimplePakMount::from_bytes(&buf), Err(BinaryReadError::UnexpectedEof { .. })) {
+        if !matches!(
+            SimplePakMount::from_bytes(&buf),
+            Err(BinaryReadError::UnexpectedEof { .. })
+        ) {
             invariants_held = false;
         }
     }

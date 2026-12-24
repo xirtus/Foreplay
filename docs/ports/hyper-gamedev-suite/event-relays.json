@@ -1,0 +1,11 @@
+{
+  "actors": {
+    "Control": 2,
+    "Door": 3,
+    "Light": 3
+  },
+  "links": 12,
+  "private_sha256": "6258a0dea71fee31e6f6fea6cf69e17362bc9415857fa01ab3dabc6ce88dfbc3",
+  "schema": "foreplay.hyper_relays/1",
+  "time_requests": 2
+}

@@ -1,0 +1,45 @@
+{
+  "id": "fernbank-island",
+  "name": "Fernbank Island level",
+  "category": "world",
+  "summary": "The showcase island: radial hill town with streets and plaza, harbour, basalt escarpment with triple falls and boulder cascade, glass underwater tunnel, reef and marine life, vegetation, ground and wall textures, camera views and the map.",
+  "status": "shipping",
+  "crate": "foreplay-showcase",
+  "paths": [
+    "crates/foreplay-showcase/src/layout.rs",
+    "crates/foreplay-showcase/src/scene.rs",
+    "crates/foreplay-showcase/src/town.rs",
+    "crates/foreplay-showcase/src/townlife.rs",
+    "crates/foreplay-showcase/src/harbor.rs",
+    "crates/foreplay-showcase/src/marine.rs",
+    "crates/foreplay-showcase/src/vegetation.rs",
+    "crates/foreplay-showcase/src/cliff.rs",
+    "crates/foreplay-showcase/src/cascade.rs",
+    "crates/foreplay-showcase/src/groundtex.rs",
+    "crates/foreplay-showcase/src/walltex.rs",
+    "crates/foreplay-showcase/src/rocktex.rs",
+    "crates/foreplay-showcase/src/views.rs",
+    "crates/foreplay-showcase/src/wild.rs",
+    "crates/foreplay-showcase/src/ledge.rs",
+    "crates/foreplay-showcase/src/mapview.rs",
+    "crates/foreplay-showcase/src/noise.rs",
+    "crates/foreplay-showcase/src/mesh.rs",
+    "crates/foreplay-showcase/src/play/world.rs"
+  ],
+  "entry": [
+    "Scene",
+    "Layout",
+    "IslandWorld"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "level"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": "The sandbox template starts here. More levels register in foreplay_showcase::launch::LEVELS."
+}

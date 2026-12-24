@@ -1,0 +1,9 @@
+G2-3 precondition follow-up (round 31 candidate implementation, no new G2 receipt)
+- New commands: SetIdentitySculpt { sculpt: SuperPersonaIdentitySculpt }; BeginProviderJobSubmission { ledger, job_id, exact_request }.
+- New state fields: identity_sculpt; provider_job_ledger (project + SuperPersonaEditableState + Studio full-state undo/restore).
+- TopologyMismatch now owned by SetIdentitySculpt via validate_identity_sculpt_topology; test rejects mismatched sculpt triangles atomically, then succeeds with same request id and undo.
+- JobNotApproved now owned by BeginProviderJobSubmission via require_provider_job_approved + begin_submission; test Draft rejection atomic, approved -> Submitting state, undo.
+- RightsViolation now has actual export operation: SuperPersonaProgram::export_character_document(policy) -> SuperPersonaExportReceipt {revision, canonical_digest, asset_ids}; success returns cleared asset list without state mutation, unknown licence returns typed RightsViolation with snapshot unchanged.
+- Tests: focused super-persona 55 passed across 13 binaries (includes g2_edit_probe 12, character_document_rights 3, animation 2); Studio --lib super_persona 39; harness --lib super_persona 17; cargo check editor+harness exit 0.
+- G2 receipt NOT updated yet (lead says only after re-audit). Prior round30 receipt remains at round 30.
+- Concurrency: animation command/test additions landed during this work; command count now 25.

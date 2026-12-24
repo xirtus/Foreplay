@@ -1,0 +1,144 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worldcraft · The ridge path</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#102933;color:#fff;font:15px system-ui;overflow:hidden}
+main{position:absolute;inset:0;display:grid;place-items:center;background:linear-gradient(#739baf,#ffe1ac 42%,#173c42 64%,#10232d)}
+#world{position:relative;width:min(100vw,190vh);aspect-ratio:16/9}
+svg{width:100%;overflow:visible;display:block}
+header,footer{position:absolute;left:3%;right:3%;display:flex;align-items:center;gap:10px}
+header{top:4%}footer{bottom:4%;flex-direction:column}
+.glass,button,input{background:#091921ed;color:white;border:0;border-radius:17px;padding:12px 17px;font:inherit;box-shadow:0 6px 25px #00101833}
+button{cursor:pointer;font-weight:600;min-height:44px}button:hover,button:focus-visible{outline:2px solid #fdde90}
+b{font-weight:650}.brand{margin-right:auto}small{color:#b7d1d3;font-size:12px;letter-spacing:1px}
+.hot{position:absolute;transform:translate(-50%,-100%);font-size:14px;white-space:nowrap;border-radius:24px}
+.hot:after{content:'';position:absolute;top:100%;height:19px;left:50%;border-left:2px solid white}
+.hot:before{content:'';position:absolute;left:50%;top:100%;width:100%;height:clamp(45px,10vw,17vh);transform:translateX(-50%)}
+.hot[data-id=Gate]:before{width:clamp(60px,14vw,24vh);height:clamp(65px,16vw,27vh)}
+.active,.go{color:#082426;background:#a2f3d2}#bar{display:flex;gap:6px;align-items:center;justify-content:center;flex-wrap:wrap;padding:6px;max-width:94vw}
+#bar button:not(.go){box-shadow:none;background:#ffffff10}#hint{text-align:center;text-shadow:0 1px 5px black;font-weight:550}
+input{background:#fff1;min-width:0;width:min(390px,65vw)}input[type=range]{width:150px;accent-color:#a2f3d2;padding:0}
+#wire{stroke-dasharray:8 6;animation:flow 1s linear infinite}@keyframes flow{to{stroke-dashoffset:-28}}
+#door,#runner{transition:transform .55s ease}#runner{pointer-events:none}
+[hidden]{display:none!important}
+@media(max-width:700px),(max-height:520px){header{top:1%;gap:4px}footer{bottom:1%}button,.glass,.hot{font-size:12px;padding:8px}small{display:none}#hint{font-size:13px}.hot:after{height:9px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<main><div id="world">
+<svg viewBox="0 0 1000 562" aria-label="A courier, brass lever and stone gate on a pine forest ridge">
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#719cb3"/><stop offset=".53" stop-color="#ffddb1"/><stop offset="1" stop-color="#91babe"/></linearGradient>
+<linearGradient id="earth" x2="0" y2="1"><stop stop-color="#547d62"/><stop offset=".5" stop-color="#234846"/><stop offset="1" stop-color="#10232d"/></linearGradient>
+<g id="pine"><path d="M0 0V-108L-17-63-9-67-26-32-15-36-34-5Z"/><path d="M0 0V-108L17-63 9-67 26-32 15-36 34-5Z" opacity=".85"/></g>
+<g id="post"><path fill="#46565a" d="M0 0V-108H35V0Z"/><path fill="#827d72" d="M0 0V-107H21V0Z"/><path fill="#e8b479" d="M-4-108H38V-99H-4Z"/><path stroke="#514e49" d="M0-26H22M0-55H22M0-82H22"/></g>
+</defs>
+<path fill="url(#sky)" d="M-500-500H1500V562H-500Z"/>
+<circle cx="611" cy="143" r="48" fill="#fff3c9"/>
+<path fill="#a0a5a6" d="M-500 300L60 148 129 181 270 66 482 228 563 178 613 212 789 94 988 205 1500 122V400H-500Z"/>
+<path fill="#f0d2b4" d="M270 66L179 140 235 113 211 152 269 100 317 144 306 115 380 150ZM789 94L677 169 757 133 740 169 788 115 851 151Z"/>
+<path fill="#618794" d="M-500 104L146 193 265 158 512 275 793 182 1500 118V420H-500Z"/>
+<g id="forest"/>
+<path fill="url(#earth)" d="M-500 244Q20 270 260 322T808 288L1500 230V1100H-500Z"/>
+<path fill="#9aa368" d="M-60 289Q241 320 356 346T820 286L1100 321 920 370 567 407 256 393Z"/>
+<path fill="#e0b37a" d="M93 360Q240 335 363 352T744 332L900 308Q826 335 791 349Q359 412 93 360"/>
+<g id="near"/>
+<g transform="translate(684 345)">
+<g id="door"><path fill="#4d3934" d="M22 0V-94H110V0Z"/><path stroke="#a5734e" stroke-width="5" d="M37 0V-92M57 0V-92M76 0V-92M95 0V-92"/><path stroke="#302d30" stroke-width="8" d="M24-15H108M24-74H108"/></g>
+<use href="#post"/><use href="#post" x="98"/><path fill="#38484a" d="M-7-120H140V-98H-7Z"/><path fill="#db9d68" d="M-9-124H142V-118H-9Z"/>
+<path fill="#ffd57c" d="M66-120l10 11-10 11-10-11Z"/></g>
+<g transform="translate(465 366)"><path fill="#514845" d="M-20 0L-12-21H12L20 0Z"/><g id="arm"><path stroke="#473635" stroke-width="7" d="M0-16L-11-46"/><circle cx="-11" cy="-46" r="10" fill="#ffbb54" stroke="#7b472a" stroke-width="3"/></g></g>
+<path id="wire" fill="none" stroke="#a2ffda" stroke-width="4" d="M455 321Q557 170 750 236"/>
+<g id="runner"><g transform="translate(255 357)"><ellipse rx="25" ry="5" fill="#19333766"/><path stroke="#2c3136" stroke-width="9" d="M-6 0V-24M8 0V-24"/><path fill="#b83927" d="M-12-46L-24-14H15L10-46Z"/><circle cy="-52" r="15" fill="#452e32"/><path fill="#ffc08a" d="M1-55H15V-42H1Z"/><path fill="#ff7845" d="M-15-46H14V-39H-15L-42-32-32-44Z"/></g></g>
+</svg>
+<button class="hot" style="left:25.5%;top:48%" data-id="Courier">Courier</button>
+<button class="hot" style="left:46.5%;top:52%" data-id="Lever">Lever</button>
+<button class="hot" style="left:75%;top:35%" data-id="Gate">Gate</button>
+</div></main>
+<header><div class="glass brand"><small>WORLDCRAFT　 /　 UI STUDY</small>　<b>Ridge Pass</b></div><button id="undo">↶ Undo</button><button id="play" class="go">▶ Try</button></header>
+<footer><div id="hint" role="status"></div><div class="glass" id="bar"></div></footer>
+<script>
+const $=id=>document.getElementById(id)
+let seed=5
+function row(id,start,n,step,y,size,color){
+ for(let i=0;i<n;i++){
+ seed=seed*16807%2147483647
+ let r=seed/2147483647,x=start+i*step
+ $(id).innerHTML+='<use href="#pine" fill="'+color+'" transform="translate('+x+' '+(y+30*Math.sin(x/120))+') scale('+(size*(.45+.65*r))+')"/>'
+ }}
+row('forest',-400,120,16,311,1.04,'#406e71')
+row('forest',-400,100,20,331,.82,'#2b5558')
+row('near',-330,16,30,376,2.7,'#16393d')
+row('near',865,18,30,365,2.5,'#16393d')
+row('near',-300,56,30,590,1.55,'#10232d')
+let saved={link:false,speed:3},draft,historyList=[],mode='',pins=[],open=false,question=''
+function button(label,fn,go=false){
+ let b=document.createElement('button');b.textContent=label;b.onclick=fn;if(go)b.className='go';$('bar').append(b)
+}
+function show(next='',msg=''){
+ mode=next
+ if(!next){question="";draft=null;pins=[];open=false}
+ const state=draft||saved,testing=mode==='test'
+ $('bar').replaceChildren()
+ $('undo').hidden=!historyList.length||!!next
+ $('play').textContent=testing?'■ Back':'▶ Try'
+ $('door').style.transform=open?'translateY(-97px)':''
+ $('arm').setAttribute('transform',open?'rotate(40 0 -16)':'')
+ $('runner').style.transform=''
+ $('wire').style.display=state.link&&(next||msg)?'':'none'
+ document.querySelectorAll('.hot').forEach(b=>{b.hidden=testing;b.classList.toggle('active',pins.includes(b.dataset.id))})
+ const hint=s=>$('hint').textContent=msg||s
+ if(testing){
+ hint('Test from here · '+state.speed+' m/s')
+ button('Run to lever',()=>{ $('runner').style.transitionDuration=2/state.speed+'s';$('runner').style.transform='translateX(173px)';$('hint').textContent='At the lever · use it to test the rule'},true)
+ button('Use lever',()=>{open=state.link;$('door').style.transform=open?'translateY(-97px)':'';$('arm').setAttribute('transform','rotate(40 0 -16)');hint(open?'Lever pulled → Gate opened':'Lever pulled · No action connected')})
+ return
+ }
+ if(!next){
+ hint('Pick the lever to give it a job, or select the courier to tune movement.')
+ button('↗ Link',()=>show('link'));button('✦ Ask',()=>show('ask'));if(saved.link)button('View rule',()=>pick('Lever'))
+ return
+ }
+ if(next==='item'){
+ let id=pins[0];hint(id==='Courier'?'Courier · Movement':saved.link?'When Lever is pulled → open Gate':id+' · No rules yet')
+ if(id==='Courier')button('Tune run speed',()=>{draft={...saved};show('speed')})
+ else if(saved.link)button('Disconnect',()=>preview(false))
+ else button('Link to…',()=>show('link'))
+ button('✦ Ask about '+id,()=>show('ask'))
+ }
+ if(next==='link')hint(pins.length?'Choose the '+(pins[0]==='Gate'?'lever':'gate')+' to connect the pair.':'Pick a lever or a gate.')
+ if(next==='ask'){
+ hint('Simulated chat · Click objects to pin them, then type “open” or “faster”.')
+ pins.forEach(p=>button(p+' ×',()=>pick(p)))
+ let input=document.createElement('input');input.value=question;input.oninput=()=>question=input.value;input.placeholder='What should happen?';$('bar').append(input)
+ function ask(){
+ if(/open/i.test(input.value)&&pins.includes('Lever')&&pins.includes('Gate'))preview(true)
+ else if(/faster/i.test(input.value)&&pins.includes('Courier')){draft={...saved,speed:Math.min(8,saved.speed+1)};show('speed')}
+ else $('hint').textContent='Try “open” with Lever + Gate, or “faster” with Courier.'
+ }
+ input.onkeydown=e=>{if(e.key==='Enter')ask()};button('Preview',ask,true);input.focus()
+ }
+ if(next==='speed'){
+ let r=document.createElement('input');r.type='range';r.min=1;r.max=8;r.value=draft.speed;r.setAttribute('aria-label','Run speed')
+ r.oninput=()=>{draft.speed=+r.value;hint('Run speed · '+draft.speed+' m/s')};r.oninput();$('bar').append(r)
+ }
+ if(next==='preview')hint(draft.link?'When Lever is pulled → open Gate':'Remove Lever → Gate')
+ if(draft){button('Keep',()=>{historyList.push(saved);saved=draft;show('','Saved · Try it or undo')},true)}
+ button('Cancel',()=>show())
+}
+function preview(link){draft={...saved,link};pins=['Lever','Gate'];show('preview')}
+function pick(id){
+ if(mode==='ask'){pins=pins.includes(id)?pins.filter(p=>p!==id):[...pins,id];show('ask');return}
+ if(mode==='link'){
+ if(id==='Courier'){$('hint').textContent='This example connects a lever to a gate.';return}
+ if(pins.length&&pins[0]!==id)return preview(true)
+ pins=[id];show('link');return
+ }
+ if(draft)return
+ pins=[id];show('item')
+}
+document.querySelectorAll('.hot').forEach(b=>b.onclick=()=>pick(b.dataset.id))
+let previous
+$('play').onclick=()=>{if(mode==='test'){open=false;show(previous)}else{previous=mode;show('test')}}
+$('undo').onclick=()=>{saved=historyList.pop();show('','Last change undone')}
+document.onkeydown=e=>{if(e.key==='Escape')mode==='test'?$('play').click():show()}
+show()
+</script></html>

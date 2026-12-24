@@ -1,0 +1,15 @@
+Matched native geometry probe. Flat control terrain, seed 0, identical road, camera, and lighting.
+asphalt: witness contrast 31.000 mm; 1205 probes; max mesh/Rapier error 0.00016 mm; Metal/wgpu30-Unified; 3 draws
+  upstream_flank: +0.000 mm from the control crown
+  settlement: -31.000 mm from the control crown
+  downstream_flank: +0.000 mm from the control crown
+cobble: witness contrast 16.669 mm; 1206 probes; max mesh/Rapier error 0.00038 mm; Metal/wgpu30-Unified; 3 draws
+  even_row_crown: +7.429 mm from the control crown
+  even_row_bed: -9.472 mm from the control crown
+  odd_row_crown: +7.334 mm from the control crown
+  odd_row_bed: -9.335 mm from the control crown
+concrete: witness contrast 25.989 mm; 1206 probes; max mesh/Rapier error 0.00015 mm; Metal/wgpu30-Unified; 3 draws
+  first_panel_crown: +9.999 mm from the control crown
+  first_joint: -15.990 mm from the control crown
+  second_panel_crown: +9.998 mm from the control crown
+  second_joint: -15.998 mm from the control crown

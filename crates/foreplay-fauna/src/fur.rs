@@ -1,0 +1,133 @@
+//! Fur for a game: the coat of a grown body as thousands of small pointed
+//! locks, which are plain triangles that move with the bones.
+
+use crate::coat::{noise, smooth};
+use crate::flesh::{Body, Vertex};
+use bevy_math::{Quat, Vec3};
+
+fn chance(k: u32) -> f32 {
+    let k = k.wrapping_mul(0x9E37_79B9) ^ (k >> 15);
+    let k = (k ^ (k >> 13)).wrapping_mul(0x85EB_CA6B);
+    (k ^ (k >> 16)) as f32 / u32::MAX as f32
+}
+
+impl Body {
+    /// The same animal with about `locks` locks of hair standing off its skin,
+    /// long where its coat is long. They add five triangles and seven vertices
+    /// each, and nothing to do for whoever draws them: draw both sides.
+    #[must_use]
+    pub fn furred(&self, locks: usize) -> Self {
+        self.furred_in(locks, 1.0)
+    }
+
+    /// The same with locks `wide` times as wide: slim ones, and more of them,
+    /// for a wet or a dense coat.
+    #[must_use]
+    pub fn furred_in(&self, locks: usize, wide: f32) -> Self {
+        let mut out = self.clone();
+        let long = |t: &[u32]| {
+            t.iter()
+                .map(|&i| self.vertices[i as usize].hair)
+                .sum::<f32>()
+                / 3.0
+        };
+        let share: Vec<f32> = self
+            .indices
+            .chunks_exact(3)
+            .map(|t| {
+                let [a, b, c] = [0, 1, 2].map(|k| self.vertices[t[k] as usize].pos);
+                let long = long(t);
+                if long < 0.0015 {
+                    return 0.0;
+                }
+                // Short hair needs more locks to cover the same skin.
+                (b - a).cross(c - a).length() * (0.020 / long).clamp(0.5, 3.0)
+            })
+            .collect();
+        let all: f32 = share.iter().sum();
+        if all <= 0.0 {
+            return out;
+        }
+        // The skin shows between the locks, in their shade.
+        for v in &mut out.vertices {
+            v.colour *= 1.0 - 0.45 * smooth(0.006, 0.030, v.hair);
+        }
+        let (mut due, mut k) = (0.0, 0u32);
+        for (t, s) in self.indices.chunks_exact(3).zip(share) {
+            due += s / all * locks as f32;
+            while due >= 1.0 {
+                due -= 1.0;
+                k += 1;
+                self.lock(&mut out, [t[0], t[1], t[2]], k, wide);
+            }
+        }
+        out
+    }
+
+    fn lock(&self, out: &mut Self, t: [u32; 3], k: u32, wide: f32) {
+        let luck = |i: u32| chance(k.wrapping_mul(8).wrapping_add(i));
+        let (mut u, mut v) = (luck(0), luck(1));
+        if u + v > 1.0 {
+            (u, v) = (1.0 - u, 1.0 - v);
+        }
+        let w = [1.0 - u - v, u, v];
+        let from = t.map(|i| &self.vertices[i as usize]);
+        let mix = |f: fn(&Vertex) -> Vec3| (0..3).map(|j| f(from[j]) * w[j]).sum::<Vec3>();
+        let root = mix(|v| v.pos);
+        let n = mix(|v| v.normal).normalize_or(Vec3::Y);
+        let lie = mix(|v| v.grain);
+        let lie = (lie - n * lie.dot(n)).normalize_or(n.any_orthonormal_vector());
+        let long = (0..3).map(|j| from[j].hair * w[j]).sum::<f32>();
+        // Neighbours lean the same way, each a little apart.
+        let part = Vec3::new(
+            noise(root * 16.0, 3),
+            noise(root * 16.0, 5),
+            noise(root * 16.0, 9),
+        );
+        let own = Vec3::new(luck(2), luck(3), luck(4)) - 0.5;
+        let way = lie + part * 0.35 + own * 0.45;
+        let way = (way - n * way.dot(n)).normalize_or(lie);
+        let deep = smooth(0.008, 0.045, long);
+        // Short hair lies even; long hair falls into light and dark locks.
+        let shade = 0.25 + 0.75 * deep;
+        let long = long * (0.75 + 0.65 * luck(5));
+        let rise = 0.26 + 0.22 * deep + 0.16 * luck(6);
+        let start = (way + n * rise).normalize();
+        let wide = (0.0011 + 0.062 * long) * wide;
+        let turn = Quat::from_axis_angle(start, (luck(7) - 0.5) * 1.5);
+        let side = turn * start.cross(n).normalize_or(Vec3::X) * wide;
+        let face = (n + (turn * n * 0.55 + part * 0.25) * shade).normalize_or(n);
+        let colour = mix(|v| v.colour) * (1.0 + shade * (luck(4) - 0.5) * 0.52);
+        // Bound to the bones of the corner it is nearest.
+        let near = (0..3).fold(0, |a, b| if w[b] > w[a] { b } else { a });
+        let first = out.vertices.len() as u32;
+        for (at, half, light) in [
+            (-0.06, 0.80, 0.50),
+            (0.34, 1.00, 0.92),
+            (0.70, 0.62, 1.12),
+            (1.0, 0.0, 1.02 - 0.30 * deep),
+        ] {
+            let p = root + (start * at - n * 0.30 * at * at * rise.min(0.4)) * long;
+            for x in [-1.0f32, 1.0] {
+                if half == 0.0 && x > 0.0 {
+                    continue;
+                }
+                out.vertices.push(Vertex {
+                    pos: p + side * half * x,
+                    normal: (face + side.normalize_or(Vec3::X) * x * 0.30 * shade).normalize_or(n),
+                    colour: colour * (1.0 + (light - 1.0) * shade),
+                    rough: 0.62,
+                    hair: 0.0,
+                    grain: way,
+                    ..*from[near]
+                });
+                if let Some(c) = self.under.get(t[near] as usize) {
+                    out.under.push(*c);
+                }
+            }
+        }
+        for t in [[0, 1, 2], [1, 3, 2], [2, 3, 4], [3, 5, 4], [4, 5, 6]] {
+            out.indices.extend(t.map(|i| first + i));
+        }
+    }
+}

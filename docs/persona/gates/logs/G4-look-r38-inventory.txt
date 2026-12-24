@@ -1,0 +1,6 @@
+G4 look/skin/material round-38 re-audit inventory
+Snapshot: c9ac8203d350733fb32905cfb8a1814562fcebe6 clean commit tree; content sha256 e134a16207b3fe694f12060268c67bcdab27593918cb7d670ffe6d0221f67b25; 4684 files; 832342619 bytes; git archive digest at21:41:34Z.
+Concurrent post-commit round38 edits (runtime_look preview params, renderer/optics) excluded.
+Tests (on commit sources): runtime_look 2 pass; mhpkg_material 10 pass; look_texture_keys 3 pass.
+Verdicts after round37: G4-1 PASS data-only (359 leaves=158 active+201 inactive;26 layers;13 texture roles; tears/wetness explicit unavailable; legacy shortcut compat only); G4-2 PASS channel contract (metallic/fuzz per-texel arrays, scatter mfp, micro masks, slice order, setter/baked names; T_Body_SRMF.B=0 zero metallic); G4-3 PASS resolver (9/11 keys, 5 overrides final, unresolved explicit, Cavity_Chest VT unsupported); G4-4 FAIL partial (authored eye attempt; eye-band-v2 lit 372>300, shadow166>40; no authored iris map; teeth/freckle board diff2px; no per-texel face SRMF/normal/Scatter shading).
+Smallest G4-4 next step: jaw-open authored-teeth board/receipt or teeth-only check.

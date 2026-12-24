@@ -1,0 +1,151 @@
+{
+  "schema": "foreplay.hair-metrics.round16/1",
+  "date": "2026-12-21",
+  "styles": {
+    "High Bun": "MC Tina - Persona Original Bun Clearance Study / Tina - High Bun.persona.json",
+    "Low Bun": "MC Tina - Persona Original Bun Clearance Study / Tina - Low Bun.persona.json"
+  },
+  "style_kind": "original Hair Variants coiled-bun (High and Low), fitted to Tina; repaired clearance-study packets",
+  "curves": 24576,
+  "budget": "all curves (AUTHORED_GROOM_ALL_CURVES; 24,576 here)",
+  "scalp_binding": {
+    "render_log": "24576 rendered curves \u00b7 24576 packed \u00b7 24576 pinned roots",
+    "verify_package_py_exit": 0,
+    "verify_output": "high: 37 curve body edits, identical attachments and source, zero rest crossings. low: 91 curve body edits, identical attachments and source, zero rest crossings.",
+    "pose_binding_receipt": "24,560/24,576 roots move >1 mm under neck clip, max 26.839 mm, return error 0; first roots 0.0002384 mm agreement"
+  },
+  "source_tint_mean_rgb": {
+    "MessyWavy": [
+      0.4413,
+      0.4413,
+      0.4413
+    ],
+    "High Bun": [
+      0.2389,
+      0.1037,
+      0.0408
+    ],
+    "Low Bun": [
+      0.2389,
+      0.1037,
+      0.0408
+    ]
+  },
+  "hairline": "MessyWavy fixed 97-sample arc reads 0/97 for buns (pulled-back hairline is higher) \u2014 not applicable. Style-appropriate proxy: centre column x=256 hair-mask top run ends at y=144 for both buns at R14 and R15 (wavy ends y=172); unchanged.",
+  "metrics": {
+    "high": {
+      "r14": {
+        "hair_mask_px": 29099,
+        "hair_mask_frac": 0.111004,
+        "mean_lab_l": 20.5493,
+        "mean_lab_a": 14.0736,
+        "mean_lab_b": 12.5264,
+        "mean_chroma_ab": 19.2239,
+        "luma_p50": 0.031278,
+        "luma_p95": 0.144495,
+        "spec_ratio": 4.619656,
+        "hairline_arc_covered": 0,
+        "hairline_arc_frac": 0.0,
+        "hf_luma_energy": 0.001394859,
+        "rendered_curves": 24576,
+        "packed_segments": 2947358,
+        "preview_ms": 1329.9
+      },
+      "r15": {
+        "hair_mask_px": 29098,
+        "hair_mask_frac": 0.111,
+        "mean_lab_l": 20.3782,
+        "mean_lab_a": 14.7453,
+        "mean_lab_b": 12.3977,
+        "mean_chroma_ab": 19.6802,
+        "luma_p50": 0.030126,
+        "luma_p95": 0.143381,
+        "spec_ratio": 4.759349,
+        "hairline_arc_covered": 0,
+        "hairline_arc_frac": 0.0,
+        "hf_luma_energy": 0.001382994,
+        "rendered_curves": 24576,
+        "packed_segments": 2947358,
+        "preview_ms": 1331.4
+      },
+      "delta_pct": {
+        "hair_mask_px": -0.0,
+        "hair_mask_frac": -0.0,
+        "mean_lab_l": -0.0083,
+        "mean_lab_a": 0.0477,
+        "mean_lab_b": -0.0103,
+        "mean_chroma_ab": 0.0237,
+        "luma_p50": -0.0368,
+        "luma_p95": -0.0077,
+        "spec_ratio": 0.0302,
+        "hf_luma_energy": -0.0085,
+        "rendered_curves": 0.0,
+        "packed_segments": 0.0,
+        "preview_ms": 0.0011
+      }
+    },
+    "low": {
+      "r14": {
+        "hair_mask_px": 17649,
+        "hair_mask_frac": 0.067326,
+        "mean_lab_l": 22.1594,
+        "mean_lab_a": 14.201,
+        "mean_lab_b": 13.0728,
+        "mean_chroma_ab": 19.8639,
+        "luma_p50": 0.029563,
+        "luma_p95": 0.178217,
+        "spec_ratio": 6.028494,
+        "hairline_arc_covered": 0,
+        "hairline_arc_frac": 0.0,
+        "hf_luma_energy": 0.002103882,
+        "rendered_curves": 24576,
+        "packed_segments": 2943150,
+        "preview_ms": 1480.3
+      },
+      "r15": {
+        "hair_mask_px": 17650,
+        "hair_mask_frac": 0.067329,
+        "mean_lab_l": 22.2083,
+        "mean_lab_a": 15.1533,
+        "mean_lab_b": 13.2598,
+        "mean_chroma_ab": 20.7138,
+        "luma_p50": 0.029336,
+        "luma_p95": 0.176383,
+        "spec_ratio": 6.012565,
+        "hairline_arc_covered": 0,
+        "hairline_arc_frac": 0.0,
+        "hf_luma_energy": 0.002103884,
+        "rendered_curves": 24576,
+        "packed_segments": 2943150,
+        "preview_ms": 1388.6
+      },
+      "delta_pct": {
+        "hair_mask_px": 0.0001,
+        "hair_mask_frac": 0.0,
+        "mean_lab_l": 0.0022,
+        "mean_lab_a": 0.0671,
+        "mean_lab_b": 0.0143,
+        "mean_chroma_ab": 0.0428,
+        "luma_p50": -0.0077,
+        "luma_p95": -0.0103,
+        "spec_ratio": -0.0026,
+        "hf_luma_energy": 0.0,
+        "rendered_curves": 0.0,
+        "packed_segments": 0.0,
+        "preview_ms": -0.0619
+      }
+    }
+  },
+  "boards": {
+    "pinned-hair-r16-buns-round14-vs-round15-board.png": "97cfb65a787cf9d430b3637be0956b5e27e06e87f60d0f998b5ba98f56cf7be3",
+    "pinned-hair-r16-buns-coverage-board.png": "28d162acf8ae77fa11b7253f39cf615bafd2702c8555cd1b5526ddb2c8671093"
+  },
+  "renders": {
+    "high-bun-r15.png": "9db3545e35dfaa702116961b63c538153e08e9f7d6a503e999be1c1b06be4508",
+    "low-bun-r15.png": "1729653938b3b8ba61aea28e6447c7ca15729630d9a1ca6f0478b980023517e7",
+    "high-bun-r14.png": "52fcf54acb11eeca7e6e551931687de451bb2664f2842db55fff980ec983fe35",
+    "low-bun-r14.png": "4a542dc7d462b45c89dcc00dcde1e70be453f548e1baf27b86c3680b5e0d8195",
+    "high-bun-base.png": "0b0e15a4501c64aa0f1841b92993a8ba869444017038583cdfed64ab8a1867a4",
+    "low-bun-base.png": "0b0e15a4501c64aa0f1841b92993a8ba869444017038583cdfed64ab8a1867a4"
+  }
+}

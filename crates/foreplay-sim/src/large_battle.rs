@@ -1,0 +1,2942 @@
+//! Headless, deterministic classic large-battle combined-arms and Sector Conquest simulation.
+//!
+//! Implements the clean-room, original Foreplay large-battle mode (Wave 11B):
+//! - **Instant Action Loop (`InstantActionMatch`, `FactionId`, `CommandPost`, `ReinforcementPool`):**
+//!   - 6 distinct unit classes (`Vanguard`, `HeavyOrdnance`, `ScoutSniper`, `FieldEngineer`,
+//!     `JumpTrooper`, `CommanderHero`) with battle-point unlock gating and per-faction elite caps.
+//!   - Captureable `CommandPost`s with radius contention, majority-post ticket bleed, and
+//!     deterministic spawn-point selection.
+//!   - Multi-vehicle & space-assault transitions (`VehicleKind`: `HoverTank`, `ReconSpeeder`,
+//!     `StriderWalker`, `StarInterceptor`, `AssaultBomber`), mount/dismount, and capital-ship
+//!     subsystem destruction (`Shields`, `Engines`, `Bridge`, `LifeSupport`).
+//! - **Strategic Campaign Layer (`SectorConquestCampaign`, `SectorNode`, `FleetToken`, `ConquestBonus`):**
+//!   - Turn-based star-map sector control, fleet movement, credit economy, planetary bonuses
+//!     (`Garrison`, `EnhancedArmor`, `Sabotage`), Instant Action battle handoff, and post-battle
+//!     territory resolution.
+//! - **Determinism:** 120 Hz fixed-step simulation with canonical FNV-1a `state_digest()`.
+//!
+//! Licensed under `MPL-2.0` as part of the Foreplay runtime substrate.
+
+use bevy_math::Vec3;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::clock::{DEFAULT_SIM_HZ, SimRng};
+use crate::digest::SimHasher;
+
+mod vec3_serde {
+    use bevy_math::Vec3;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &Vec3, s: S) -> Result<S::Ok, S::Error> {
+        [v.x, v.y, v.z].serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec3, D::Error> {
+        let [x, y, z] = <[f32; 3]>::deserialize(d)?;
+        Ok(Vec3::new(x, y, z))
+    }
+}
+
+// ============================================================================
+// Errors
+// ============================================================================
+
+/// Deterministic error type for large-battle Instant Action and Sector Conquest operations.
+#[derive(Debug, Error, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LargeBattleError {
+    #[error("unknown unit {0}")]
+    UnknownUnit(u32),
+    #[error("unknown vehicle {0}")]
+    UnknownVehicle(u32),
+    #[error("unknown command post {0}")]
+    UnknownCommandPost(u32),
+    #[error("unknown capital ship for faction {0:?}")]
+    UnknownCapitalShip(FactionId),
+    #[error("unknown sector {0}")]
+    UnknownSector(u32),
+    #[error("unknown fleet {0}")]
+    UnknownFleet(u32),
+    #[error("unit {unit_id} is not alive")]
+    UnitNotAlive { unit_id: u32 },
+    #[error("vehicle {vehicle_id} is not operational")]
+    VehicleDestroyed { vehicle_id: u32 },
+    #[error("vehicle {vehicle_id} is already piloted by unit {pilot_id}")]
+    VehicleOccupied { vehicle_id: u32, pilot_id: u32 },
+    #[error("unit {unit_id} is already piloting vehicle {vehicle_id}")]
+    UnitAlreadyMounted { unit_id: u32, vehicle_id: u32 },
+    #[error("unit {unit_id} is not mounted in any vehicle")]
+    UnitNotMounted { unit_id: u32 },
+    #[error("unit {unit_id} is out of mount range for vehicle {vehicle_id}")]
+    OutOfMountRange { unit_id: u32, vehicle_id: u32 },
+    #[error("vehicle {vehicle_id} belongs to opposing faction")]
+    OpposingFactionVehicle { vehicle_id: u32 },
+    #[error("vehicle kind {0:?} is not space-capable")]
+    NotSpaceCapable(VehicleKind),
+    #[error("unit {unit_id} has {available} battle points, needs {required} for {class:?}")]
+    InsufficientBattlePoints {
+        unit_id: u32,
+        class: UnitClass,
+        required: u32,
+        available: u32,
+    },
+    #[error("faction {faction:?} reached active cap ({cap}) for class {class:?}")]
+    ClassCapReached {
+        faction: FactionId,
+        class: UnitClass,
+        cap: usize,
+    },
+    #[error("capital ship subsystem {0:?} is already destroyed")]
+    SubsystemAlreadyDestroyed(SubsystemKind),
+    #[error("it is {active:?}'s turn, not {requested:?}'s")]
+    NotActiveFaction {
+        active: FactionId,
+        requested: FactionId,
+    },
+    #[error("fleet {0} has already moved this turn")]
+    FleetAlreadyMoved(u32),
+    #[error("sector {from} is not adjacent to sector {to}")]
+    SectorsNotAdjacent { from: u32, to: u32 },
+    #[error("insufficient credits (need {required}, have {available})")]
+    InsufficientCredits { required: u32, available: u32 },
+    #[error("a pending battle at sector {0} must be resolved before this action")]
+    BattlePending(u32),
+    #[error("no pending battle to launch or resolve")]
+    NoPendingBattle,
+    #[error("sector {sector_id} is not owned by {faction:?}")]
+    SectorNotOwned { sector_id: u32, faction: FactionId },
+    #[error("campaign has already been won by {0:?}")]
+    CampaignFinished(FactionId),
+}
+
+// ============================================================================
+// Core Enums & Profiles
+// ============================================================================
+
+/// Original Foreplay stylised factions for large-battle combined-arms modes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum FactionId {
+    /// High-mobility solar coalition.
+    Helios,
+    /// Heavy-armored deep-sector dominion.
+    Umbra,
+}
+
+impl FactionId {
+    /// All playable factions in canonical order.
+    pub const ALL: [Self; 2] = [Self::Helios, Self::Umbra];
+
+    /// Returns the opposing faction.
+    #[must_use]
+    pub const fn opponent(self) -> Self {
+        match self {
+            Self::Helios => Self::Umbra,
+            Self::Umbra => Self::Helios,
+        }
+    }
+
+    /// Canonical array index (`0` for `Helios`, `1` for `Umbra`).
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Helios => 0,
+            Self::Umbra => 1,
+        }
+    }
+
+    /// Canonical tag byte for deterministic hashing.
+    #[must_use]
+    pub const fn tag(self) -> u8 {
+        match self {
+            Self::Helios => 1,
+            Self::Umbra => 2,
+        }
+    }
+}
+
+/// Six classic distinct infantry/elite unit classes with point-unlock gating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum UnitClass {
+    /// Balanced frontline rifle unit.
+    Vanguard,
+    /// Anti-armor launcher & heavy plating specialist.
+    HeavyOrdnance,
+    /// Long-range precision marksman & recon.
+    ScoutSniper,
+    /// Vehicle/subsystem repair & close-quarters support.
+    FieldEngineer,
+    /// High-mobility jet-boost elite (point-unlock gated).
+    JumpTrooper,
+    /// High-impact field commander/hero (point-unlock gated, 1 active per faction).
+    CommanderHero,
+}
+
+impl UnitClass {
+    /// Returns the immutable combat & unlock profile for this unit class.
+    #[must_use]
+    pub const fn profile(self) -> ClassProfile {
+        match self {
+            Self::Vanguard => ClassProfile {
+                max_health: 120.0,
+                move_speed_mps: 6.5,
+                weapon_damage: 18.0,
+                weapon_range_m: 42.0,
+                fire_cooldown_ticks: 24, // 5.0 shots/sec @ 120 Hz
+                unlock_points: 0,
+                max_active_per_faction: None,
+                anti_vehicle_multiplier: 1.0,
+                repair_rate_per_sec: 0.0,
+            },
+            Self::HeavyOrdnance => ClassProfile {
+                max_health: 150.0,
+                move_speed_mps: 5.2,
+                weapon_damage: 42.0,
+                weapon_range_m: 38.0,
+                fire_cooldown_ticks: 96, // 1.25 shots/sec @ 120 Hz
+                unlock_points: 0,
+                max_active_per_faction: None,
+                anti_vehicle_multiplier: 2.25,
+                repair_rate_per_sec: 0.0,
+            },
+            Self::ScoutSniper => ClassProfile {
+                max_health: 95.0,
+                move_speed_mps: 7.2,
+                weapon_damage: 55.0,
+                weapon_range_m: 85.0,
+                fire_cooldown_ticks: 108,
+                unlock_points: 0,
+                max_active_per_faction: None,
+                anti_vehicle_multiplier: 0.75,
+                repair_rate_per_sec: 0.0,
+            },
+            Self::FieldEngineer => ClassProfile {
+                max_health: 115.0,
+                move_speed_mps: 6.4,
+                weapon_damage: 26.0,
+                weapon_range_m: 22.0,
+                fire_cooldown_ticks: 42,
+                unlock_points: 0,
+                max_active_per_faction: None,
+                anti_vehicle_multiplier: 1.15,
+                repair_rate_per_sec: 30.0,
+            },
+            Self::JumpTrooper => ClassProfile {
+                max_health: 185.0,
+                move_speed_mps: 10.5,
+                weapon_damage: 32.0,
+                weapon_range_m: 48.0,
+                fire_cooldown_ticks: 30,
+                unlock_points: 12,
+                max_active_per_faction: Some(4),
+                anti_vehicle_multiplier: 1.35,
+                repair_rate_per_sec: 0.0,
+            },
+            Self::CommanderHero => ClassProfile {
+                max_health: 420.0,
+                move_speed_mps: 9.2,
+                weapon_damage: 68.0,
+                weapon_range_m: 36.0,
+                fire_cooldown_ticks: 24,
+                unlock_points: 24,
+                max_active_per_faction: Some(1),
+                anti_vehicle_multiplier: 1.75,
+                repair_rate_per_sec: 0.0,
+            },
+        }
+    }
+
+    /// Canonical tag byte for deterministic hashing.
+    #[must_use]
+    pub const fn tag(self) -> u8 {
+        match self {
+            Self::Vanguard => 1,
+            Self::HeavyOrdnance => 2,
+            Self::ScoutSniper => 3,
+            Self::FieldEngineer => 4,
+            Self::JumpTrooper => 5,
+            Self::CommanderHero => 6,
+        }
+    }
+}
+
+/// Static stat & unlock specification for a [`UnitClass`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClassProfile {
+    pub max_health: f64,
+    pub move_speed_mps: f64,
+    pub weapon_damage: f64,
+    pub weapon_range_m: f64,
+    pub fire_cooldown_ticks: u32,
+    pub unlock_points: u32,
+    pub max_active_per_faction: Option<usize>,
+    pub anti_vehicle_multiplier: f64,
+    pub repair_rate_per_sec: f64,
+}
+
+/// Ground and space combat vehicle archetypes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum VehicleKind {
+    /// Medium-heavy repulsor armor.
+    HoverTank,
+    /// High-speed light reconnaissance craft.
+    ReconSpeeder,
+    /// Heavy bipedal siege walker.
+    StriderWalker,
+    /// Fast space superiority fighter.
+    StarInterceptor,
+    /// Heavy ordnance capital-ship assault craft.
+    AssaultBomber,
+}
+
+impl VehicleKind {
+    /// Returns the immutable performance specification for this vehicle kind.
+    #[must_use]
+    pub const fn spec(self) -> VehicleSpec {
+        match self {
+            Self::HoverTank => VehicleSpec {
+                max_hull: 650.0,
+                max_shield: 150.0,
+                speed_mps: 16.0,
+                weapon_damage: 85.0,
+                weapon_range_m: 95.0,
+                fire_cooldown_ticks: 84,
+                is_space_capable: false,
+                subsystem_damage_multiplier: 1.0,
+            },
+            Self::ReconSpeeder => VehicleSpec {
+                max_hull: 240.0,
+                max_shield: 60.0,
+                speed_mps: 32.0,
+                weapon_damage: 28.0,
+                weapon_range_m: 60.0,
+                fire_cooldown_ticks: 18,
+                is_space_capable: false,
+                subsystem_damage_multiplier: 0.75,
+            },
+            Self::StriderWalker => VehicleSpec {
+                max_hull: 1100.0,
+                max_shield: 200.0,
+                speed_mps: 8.5,
+                weapon_damage: 130.0,
+                weapon_range_m: 120.0,
+                fire_cooldown_ticks: 108,
+                is_space_capable: false,
+                subsystem_damage_multiplier: 1.25,
+            },
+            Self::StarInterceptor => VehicleSpec {
+                max_hull: 320.0,
+                max_shield: 180.0,
+                speed_mps: 64.0,
+                weapon_damage: 45.0,
+                weapon_range_m: 140.0,
+                fire_cooldown_ticks: 18,
+                is_space_capable: true,
+                subsystem_damage_multiplier: 1.2,
+            },
+            Self::AssaultBomber => VehicleSpec {
+                max_hull: 520.0,
+                max_shield: 240.0,
+                speed_mps: 44.0,
+                weapon_damage: 145.0,
+                weapon_range_m: 110.0,
+                fire_cooldown_ticks: 72,
+                is_space_capable: true,
+                subsystem_damage_multiplier: 2.5,
+            },
+        }
+    }
+
+    /// Canonical tag byte for deterministic hashing.
+    #[must_use]
+    pub const fn tag(self) -> u8 {
+        match self {
+            Self::HoverTank => 1,
+            Self::ReconSpeeder => 2,
+            Self::StriderWalker => 3,
+            Self::StarInterceptor => 4,
+            Self::AssaultBomber => 5,
+        }
+    }
+}
+
+/// Static specification for a [`VehicleKind`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VehicleSpec {
+    pub max_hull: f64,
+    pub max_shield: f64,
+    pub speed_mps: f64,
+    pub weapon_damage: f64,
+    pub weapon_range_m: f64,
+    pub fire_cooldown_ticks: u32,
+    pub is_space_capable: bool,
+    pub subsystem_damage_multiplier: f64,
+}
+
+/// Battle theatre determining active objectives and space-assault transitions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BattleTheatre {
+    /// Ground command-post capture and reinforcement ticket depletion.
+    GroundConquest,
+    /// Orbital capital-ship assault and starfighter skirmish.
+    SpaceAssault,
+    /// Combined planetary surface and orbital capital-ship assault.
+    HybridGroundSpace,
+}
+
+impl BattleTheatre {
+    #[must_use]
+    pub const fn tag(self) -> u8 {
+        match self {
+            Self::GroundConquest => 1,
+            Self::SpaceAssault => 2,
+            Self::HybridGroundSpace => 3,
+        }
+    }
+}
+
+/// Targetable capital-ship critical subsystems during Space Assault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum SubsystemKind {
+    /// Sustains exterior ship shields; destroying drops exterior mitigation.
+    Shields,
+    /// Primary propulsion banks.
+    Engines,
+    /// Command deck & fire-control bridge.
+    Bridge,
+    /// Internal life-support & crew readiness core.
+    LifeSupport,
+}
+
+impl SubsystemKind {
+    /// All four canonical subsystems in deterministic order.
+    pub const ALL: [Self; 4] = [
+        Self::Shields,
+        Self::Engines,
+        Self::Bridge,
+        Self::LifeSupport,
+    ];
+
+    /// Canonical array index in `0..4`.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Shields => 0,
+            Self::Engines => 1,
+            Self::Bridge => 2,
+            Self::LifeSupport => 3,
+        }
+    }
+
+    #[must_use]
+    pub const fn tag(self) -> u8 {
+        match self {
+            Self::Shields => 1,
+            Self::Engines => 2,
+            Self::Bridge => 3,
+            Self::LifeSupport => 4,
+        }
+    }
+}
+
+// ============================================================================
+// Instant Action Match State
+// ============================================================================
+
+/// Reinforcement ticket pool and majority-bleed accumulator for both factions.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReinforcementPool {
+    pub tickets: [u32; 2],
+    pub initial_tickets: [u32; 2],
+    pub bleed_accumulator: [f64; 2],
+    pub total_spawns: [u32; 2],
+    pub total_eliminations: [u32; 2],
+}
+
+impl ReinforcementPool {
+    /// Creates a balanced reinforcement pool for both factions.
+    #[must_use]
+    pub const fn new(tickets_per_faction: u32) -> Self {
+        Self {
+            tickets: [tickets_per_faction, tickets_per_faction],
+            initial_tickets: [tickets_per_faction, tickets_per_faction],
+            bleed_accumulator: [0.0, 0.0],
+            total_spawns: [0, 0],
+            total_eliminations: [0, 0],
+        }
+    }
+
+    /// Returns remaining reinforcement tickets for `faction`.
+    #[must_use]
+    pub const fn tickets(&self, faction: FactionId) -> u32 {
+        self.tickets[faction.index()]
+    }
+
+    /// Adds bonus tickets (e.g. from Sector Conquest `Garrison` bonus).
+    pub fn add_tickets(&mut self, faction: FactionId, amount: u32) {
+        let idx = faction.index();
+        self.tickets[idx] = self.tickets[idx].saturating_add(amount);
+        self.initial_tickets[idx] = self.initial_tickets[idx].saturating_add(amount);
+    }
+
+    /// Deducts up to `amount` tickets and returns the actual number deducted.
+    pub fn deduct_tickets(&mut self, faction: FactionId, amount: u32) -> u32 {
+        let idx = faction.index();
+        let deducted = self.tickets[idx].min(amount);
+        self.tickets[idx] -= deducted;
+        deducted
+    }
+
+    /// Consumes a single spawn ticket for `faction`, returning `false` if exhausted.
+    pub fn spend_spawn_ticket(&mut self, faction: FactionId) -> bool {
+        let idx = faction.index();
+        if self.tickets[idx] == 0 {
+            return false;
+        }
+        self.tickets[idx] -= 1;
+        self.total_spawns[idx] = self.total_spawns[idx].saturating_add(1);
+        true
+    }
+
+    /// Accumulates fractional bleed and deducts whole tickets deterministically.
+    pub fn apply_bleed(&mut self, faction: FactionId, fractional_tickets: f64) -> u32 {
+        if fractional_tickets <= 0.0 || !fractional_tickets.is_finite() {
+            return 0;
+        }
+        let idx = faction.index();
+        self.bleed_accumulator[idx] += fractional_tickets;
+        let whole = self.bleed_accumulator[idx].floor() as u32;
+        if whole == 0 {
+            return 0;
+        }
+        self.bleed_accumulator[idx] -= f64::from(whole);
+        self.deduct_tickets(faction, whole)
+    }
+
+    /// Returns `true` when `faction` has no remaining reinforcement tickets.
+    #[must_use]
+    pub const fn is_exhausted(&self, faction: FactionId) -> bool {
+        self.tickets[faction.index()] == 0
+    }
+}
+
+/// Captureable tactical objective serving as spawn point and majority-bleed anchor.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CommandPost {
+    pub id: u32,
+    pub name: String,
+    #[serde(with = "vec3_serde")]
+    pub position: Vec3,
+    pub capture_radius: f32,
+    /// `None` when neutral, `Some(faction)` when captured.
+    pub owner: Option<FactionId>,
+    /// Signed capture progress in `[-1.0, 1.0]` (`+1.0` = `Helios`, `-1.0` = `Umbra`, `0.0` = neutral).
+    pub capture_progress: f64,
+    /// True when both factions currently have units inside `capture_radius`.
+    pub is_contested: bool,
+    /// Capture progress per second contributed by a single uncontested unit.
+    pub capture_rate_per_unit_per_sec: f64,
+}
+
+impl CommandPost {
+    /// Creates a new [`CommandPost`] initialized cleanly for its starting `owner`.
+    #[must_use]
+    pub fn new(
+        id: u32,
+        name: impl Into<String>,
+        position: Vec3,
+        capture_radius: f32,
+        owner: Option<FactionId>,
+    ) -> Self {
+        let capture_progress = match owner {
+            Some(FactionId::Helios) => 1.0,
+            Some(FactionId::Umbra) => -1.0,
+            None => 0.0,
+        };
+        Self {
+            id,
+            name: name.into(),
+            position,
+            capture_radius: capture_radius.max(1.0),
+            owner,
+            capture_progress,
+            is_contested: false,
+            capture_rate_per_unit_per_sec: 0.20,
+        }
+    }
+}
+
+/// Individual combatant in an [`InstantActionMatch`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BattleUnit {
+    pub id: u32,
+    pub faction: FactionId,
+    pub class: UnitClass,
+    #[serde(with = "vec3_serde")]
+    pub position: Vec3,
+    pub health: f64,
+    pub max_health: f64,
+    pub alive: bool,
+    pub respawn_timer_ticks: u32,
+    pub fire_cooldown_ticks: u32,
+    /// Earned battle points used to unlock `JumpTrooper` and `CommanderHero`.
+    pub battle_points: u32,
+    pub mounted_vehicle_id: Option<u32>,
+    pub preferred_spawn_post_id: Option<u32>,
+    pub target_post_id: Option<u32>,
+    pub kills: u32,
+}
+
+impl BattleUnit {
+    /// Creates a live unit spawned at `position` with the stats of `class`.
+    #[must_use]
+    pub fn new(id: u32, faction: FactionId, class: UnitClass, position: Vec3) -> Self {
+        let profile = class.profile();
+        Self {
+            id,
+            faction,
+            class,
+            position,
+            health: profile.max_health,
+            max_health: profile.max_health,
+            alive: true,
+            respawn_timer_ticks: 0,
+            fire_cooldown_ticks: 0,
+            battle_points: 0,
+            mounted_vehicle_id: None,
+            preferred_spawn_post_id: None,
+            target_post_id: None,
+            kills: 0,
+        }
+    }
+}
+
+/// Pilotable ground or space combat vehicle.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VehicleUnit {
+    pub id: u32,
+    pub kind: VehicleKind,
+    pub faction: Option<FactionId>,
+    #[serde(with = "vec3_serde")]
+    pub position: Vec3,
+    pub hull: f64,
+    pub max_hull: f64,
+    pub shield: f64,
+    pub max_shield: f64,
+    pub pilot_unit_id: Option<u32>,
+    pub alive: bool,
+    pub fire_cooldown_ticks: u32,
+    pub in_space_zone: bool,
+}
+
+impl VehicleUnit {
+    /// Creates a new operational vehicle at `position`.
+    #[must_use]
+    pub fn new(
+        id: u32,
+        kind: VehicleKind,
+        faction: Option<FactionId>,
+        position: Vec3,
+        in_space_zone: bool,
+    ) -> Self {
+        let spec = kind.spec();
+        Self {
+            id,
+            kind,
+            faction,
+            position,
+            hull: spec.max_hull,
+            max_hull: spec.max_hull,
+            shield: spec.max_shield,
+            max_shield: spec.max_shield,
+            pilot_unit_id: None,
+            alive: true,
+            fire_cooldown_ticks: 0,
+            in_space_zone,
+        }
+    }
+}
+
+/// Individual destructible subsystem on a [`CapitalShip`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapitalShipSubsystem {
+    pub kind: SubsystemKind,
+    pub hull: f64,
+    pub max_hull: f64,
+    pub destroyed: bool,
+    pub ticket_penalty_on_destroy: u32,
+    pub battle_point_reward: u32,
+    #[serde(with = "vec3_serde")]
+    pub position: Vec3,
+}
+
+/// Orbital capital ship with hangar bay and 4 destructible subsystems.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapitalShip {
+    pub faction: FactionId,
+    pub name: String,
+    #[serde(with = "vec3_serde")]
+    pub position: Vec3,
+    #[serde(with = "vec3_serde")]
+    pub hangar_position: Vec3,
+    pub shield_integrity: f64,
+    pub max_shield_integrity: f64,
+    pub subsystems: [CapitalShipSubsystem; 4],
+}
+
+impl CapitalShip {
+    /// Creates a standard capital ship with `Shields`, `Engines`, `Bridge`, and `LifeSupport`.
+    #[must_use]
+    pub fn standard(faction: FactionId, name: impl Into<String>, position: Vec3) -> Self {
+        let hangar_position = position + Vec3::new(0.0, -15.0, 25.0);
+        Self {
+            faction,
+            name: name.into(),
+            position,
+            hangar_position,
+            shield_integrity: 500.0,
+            max_shield_integrity: 500.0,
+            subsystems: [
+                CapitalShipSubsystem {
+                    kind: SubsystemKind::Shields,
+                    hull: 350.0,
+                    max_hull: 350.0,
+                    destroyed: false,
+                    ticket_penalty_on_destroy: 25,
+                    battle_point_reward: 10,
+                    position: position + Vec3::new(0.0, 20.0, 0.0),
+                },
+                CapitalShipSubsystem {
+                    kind: SubsystemKind::Engines,
+                    hull: 450.0,
+                    max_hull: 450.0,
+                    destroyed: false,
+                    ticket_penalty_on_destroy: 30,
+                    battle_point_reward: 12,
+                    position: position + Vec3::new(0.0, 0.0, -60.0),
+                },
+                CapitalShipSubsystem {
+                    kind: SubsystemKind::Bridge,
+                    hull: 400.0,
+                    max_hull: 400.0,
+                    destroyed: false,
+                    ticket_penalty_on_destroy: 35,
+                    battle_point_reward: 14,
+                    position: position + Vec3::new(0.0, 35.0, 20.0),
+                },
+                CapitalShipSubsystem {
+                    kind: SubsystemKind::LifeSupport,
+                    hull: 300.0,
+                    max_hull: 300.0,
+                    destroyed: false,
+                    ticket_penalty_on_destroy: 25,
+                    battle_point_reward: 10,
+                    position: position + Vec3::new(0.0, -5.0, 10.0),
+                },
+            ],
+        }
+    }
+
+    /// Returns a reference to the requested subsystem.
+    #[must_use]
+    pub const fn subsystem(&self, kind: SubsystemKind) -> &CapitalShipSubsystem {
+        &self.subsystems[kind.index()]
+    }
+
+    /// Returns `true` when all four critical subsystems have been destroyed.
+    #[must_use]
+    pub fn all_subsystems_destroyed(&self) -> bool {
+        self.subsystems.iter().all(|s| s.destroyed)
+    }
+
+    /// Counts how many subsystems remain operational.
+    #[must_use]
+    pub fn operational_subsystem_count(&self) -> usize {
+        self.subsystems.iter().filter(|s| !s.destroyed).count()
+    }
+}
+
+/// Outcome of an attack against a capital-ship subsystem.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SubsystemHitOutcome {
+    pub subsystem: SubsystemKind,
+    pub shield_absorbed: f64,
+    pub hull_damage: f64,
+    pub destroyed_now: bool,
+    pub tickets_deducted: u32,
+    pub battle_points_awarded: u32,
+}
+
+/// Configuration parameters for an [`InstantActionMatch`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MatchConfig {
+    /// Fixed tick rate in Hz (default `120`).
+    pub hz: u32,
+    /// Deterministic RNG seed.
+    pub rng_seed: u64,
+    /// Initial reinforcement tickets per faction.
+    pub tickets_per_faction: u32,
+    /// Bleed tickets per second per excess command post held by the majority faction.
+    pub bleed_tickets_per_sec_per_excess_post: f64,
+    /// Respawn countdown in fixed ticks.
+    pub respawn_delay_ticks: u32,
+    /// Maximum distance in meters from which a unit may mount a vehicle.
+    pub vehicle_mount_radius: f32,
+    /// Battle theatre (`GroundConquest`, `SpaceAssault`, or `HybridGroundSpace`).
+    pub theatre: BattleTheatre,
+}
+
+impl Default for MatchConfig {
+    fn default() -> Self {
+        Self {
+            hz: DEFAULT_SIM_HZ,
+            rng_seed: 0x4650_4c42_0000_0001,
+            tickets_per_faction: 150,
+            bleed_tickets_per_sec_per_excess_post: 1.5,
+            respawn_delay_ticks: 240, // 2.0 s @ 120 Hz
+            vehicle_mount_radius: 12.0,
+            theatre: BattleTheatre::GroundConquest,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct AliveUnitSnapshot {
+    unit_idx: usize,
+    id: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+}
+
+#[derive(Clone, Debug)]
+struct FactionScratch {
+    entries: Vec<AliveUnitSnapshot>,
+    min_x: f32,
+    max_x: f32,
+    min_y: f32,
+    max_y: f32,
+    min_z: f32,
+    max_z: f32,
+}
+
+impl Default for FactionScratch {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            min_x: f32::INFINITY,
+            max_x: f32::NEG_INFINITY,
+            min_y: f32::INFINITY,
+            max_y: f32::NEG_INFINITY,
+            min_z: f32::INFINITY,
+            max_z: f32::NEG_INFINITY,
+        }
+    }
+}
+
+impl FactionScratch {
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.min_x = f32::INFINITY;
+        self.max_x = f32::NEG_INFINITY;
+        self.min_y = f32::INFINITY;
+        self.max_y = f32::NEG_INFINITY;
+        self.min_z = f32::INFINITY;
+        self.max_z = f32::NEG_INFINITY;
+    }
+
+    fn expand_bounds(&mut self, x: f32, y: f32, z: f32) {
+        self.min_x = self.min_x.min(x);
+        self.max_x = self.max_x.max(x);
+        self.min_y = self.min_y.min(y);
+        self.max_y = self.max_y.max(y);
+        self.min_z = self.min_z.min(z);
+        self.max_z = self.max_z.max(z);
+    }
+
+    fn push(&mut self, unit_idx: usize, id: u32, x: f32, y: f32, z: f32) -> usize {
+        let slot = self.entries.len();
+        self.entries.push(AliveUnitSnapshot {
+            unit_idx,
+            id,
+            x,
+            y,
+            z,
+        });
+        self.expand_bounds(x, y, z);
+        slot
+    }
+
+    fn update_pos(&mut self, slot: usize, x: f32, y: f32, z: f32) {
+        let entry = &mut self.entries[slot];
+        entry.x = x;
+        entry.y = y;
+        entry.z = z;
+        self.expand_bounds(x, y, z);
+    }
+
+    fn retain_alive(&mut self, units: &[BattleUnit]) {
+        self.entries.retain(|e| units[e.unit_idx].alive);
+        self.min_x = f32::INFINITY;
+        self.max_x = f32::NEG_INFINITY;
+        self.min_y = f32::INFINITY;
+        self.max_y = f32::NEG_INFINITY;
+        self.min_z = f32::INFINITY;
+        self.max_z = f32::NEG_INFINITY;
+        for entry in &self.entries {
+            self.min_x = self.min_x.min(entry.x);
+            self.max_x = self.max_x.max(entry.x);
+            self.min_y = self.min_y.min(entry.y);
+            self.max_y = self.max_y.max(entry.y);
+            self.min_z = self.min_z.min(entry.z);
+            self.max_z = self.max_z.max(entry.z);
+        }
+    }
+
+    #[inline]
+    fn within_aabb(&self, x: f32, y: f32, z: f32, pad: f32) -> bool {
+        !self.entries.is_empty()
+            && x + pad >= self.min_x
+            && x - pad <= self.max_x
+            && z + pad >= self.min_z
+            && z - pad <= self.max_z
+            && y + pad >= self.min_y
+            && y - pad <= self.max_y
+    }
+
+    #[inline]
+    fn any_in_radius(&self, center: Vec3, radius: f32) -> bool {
+        let r_pad = radius + 1e-3;
+        if !self.within_aabb(center.x, center.y, center.z, r_pad) {
+            return false;
+        }
+        let r_pad_sq = r_pad * r_pad;
+        for e in &self.entries {
+            let dx = e.x - center.x;
+            if dx.abs() > r_pad {
+                continue;
+            }
+            let dz = e.z - center.z;
+            if dz.abs() > r_pad {
+                continue;
+            }
+            let dy = e.y - center.y;
+            if dy.abs() > r_pad {
+                continue;
+            }
+            let d_sq = dx * dx + dy * dy + dz * dz;
+            if d_sq <= r_pad_sq && d_sq.sqrt() <= radius {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn collect_in_radius(&self, center: Vec3, radius: f32, out: &mut Vec<usize>) {
+        let r_pad = radius + 1e-3;
+        if !self.within_aabb(center.x, center.y, center.z, r_pad) {
+            return;
+        }
+        let r_pad_sq = r_pad * r_pad;
+        for e in &self.entries {
+            let dx = e.x - center.x;
+            if dx.abs() > r_pad {
+                continue;
+            }
+            let dz = e.z - center.z;
+            if dz.abs() > r_pad {
+                continue;
+            }
+            let dy = e.y - center.y;
+            if dy.abs() > r_pad {
+                continue;
+            }
+            let d_sq = dx * dx + dy * dy + dz * dz;
+            if d_sq <= r_pad_sq && d_sq.sqrt() <= radius {
+                out.push(e.unit_idx);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct BattleScratch {
+    factions: [FactionScratch; 2],
+    unit_slots: Vec<usize>,
+    pending_damage: Vec<(usize, usize, f64)>,
+    capture_bonuses: Vec<usize>,
+    helios_units: Vec<usize>,
+    umbra_units: Vec<usize>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct BattleScratchField(BattleScratch);
+
+impl PartialEq for BattleScratchField {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+/// Headless, deterministic 120 Hz large-battle Instant Action match simulation.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InstantActionMatch {
+    pub config: MatchConfig,
+    pub tick: u64,
+    pub rng: SimRng,
+    pub reinforcements: ReinforcementPool,
+    pub command_posts: Vec<CommandPost>,
+    pub units: Vec<BattleUnit>,
+    pub vehicles: Vec<VehicleUnit>,
+    pub capital_ships: Vec<CapitalShip>,
+    pub winner: Option<FactionId>,
+    next_unit_id: u32,
+    next_vehicle_id: u32,
+    next_post_id: u32,
+    #[serde(skip)]
+    scratch: BattleScratchField,
+}
+
+impl InstantActionMatch {
+    /// Creates an empty [`InstantActionMatch`] with the supplied [`MatchConfig`].
+    #[must_use]
+    pub fn new(config: MatchConfig) -> Self {
+        let hz = config.hz.max(1);
+        let mut normalized = config;
+        normalized.hz = hz;
+        let rng = SimRng::new(normalized.rng_seed);
+        let reinforcements = ReinforcementPool::new(normalized.tickets_per_faction);
+        Self {
+            config: normalized,
+            tick: 0,
+            rng,
+            reinforcements,
+            command_posts: Vec::new(),
+            units: Vec::new(),
+            vehicles: Vec::new(),
+            capital_ships: Vec::new(),
+            winner: None,
+            next_unit_id: 1,
+            next_vehicle_id: 1,
+            next_post_id: 1,
+            scratch: BattleScratchField::default(),
+        }
+    }
+
+    /// Fixed delta time per tick in seconds.
+    #[must_use]
+    pub fn dt_secs(&self) -> f64 {
+        1.0 / f64::from(self.config.hz.max(1))
+    }
+
+    /// Registers a new [`CommandPost`] and returns its stable id.
+    pub fn add_command_post(
+        &mut self,
+        name: impl Into<String>,
+        position: Vec3,
+        capture_radius: f32,
+        owner: Option<FactionId>,
+    ) -> u32 {
+        let id = self.next_post_id;
+        self.next_post_id = self.next_post_id.saturating_add(1);
+        self.command_posts
+            .push(CommandPost::new(id, name, position, capture_radius, owner));
+        id
+    }
+
+    /// Spawns a new [`BattleUnit`] directly into the match and returns its stable id.
+    pub fn spawn_unit(&mut self, faction: FactionId, class: UnitClass, position: Vec3) -> u32 {
+        let id = self.next_unit_id;
+        self.next_unit_id = self.next_unit_id.saturating_add(1);
+        self.units
+            .push(BattleUnit::new(id, faction, class, position));
+        id
+    }
+
+    /// Spawns a new [`VehicleUnit`] and returns its stable id.
+    pub fn spawn_vehicle(
+        &mut self,
+        kind: VehicleKind,
+        faction: Option<FactionId>,
+        position: Vec3,
+        in_space_zone: bool,
+    ) -> u32 {
+        let id = self.next_vehicle_id;
+        self.next_vehicle_id = self.next_vehicle_id.saturating_add(1);
+        self.vehicles
+            .push(VehicleUnit::new(id, kind, faction, position, in_space_zone));
+        id
+    }
+
+    /// Adds a [`CapitalShip`] for orbital Space Assault / Hybrid theatres.
+    pub fn add_capital_ship(&mut self, ship: CapitalShip) {
+        self.capital_ships.push(ship);
+    }
+
+    /// Awards battle points to a unit (for captures, eliminations, or subsystem strikes).
+    pub fn award_battle_points(
+        &mut self,
+        unit_id: u32,
+        points: u32,
+    ) -> Result<u32, LargeBattleError> {
+        let unit = self
+            .units
+            .iter_mut()
+            .find(|u| u.id == unit_id)
+            .ok_or(LargeBattleError::UnknownUnit(unit_id))?;
+        unit.battle_points = unit.battle_points.saturating_add(points);
+        Ok(unit.battle_points)
+    }
+
+    /// Selects a new [`UnitClass`] for `unit_id`, enforcing point-unlock thresholds and active elite caps.
+    pub fn select_unit_class(
+        &mut self,
+        unit_id: u32,
+        new_class: UnitClass,
+    ) -> Result<(), LargeBattleError> {
+        let unit_idx = self
+            .units
+            .iter()
+            .position(|u| u.id == unit_id)
+            .ok_or(LargeBattleError::UnknownUnit(unit_id))?;
+
+        let faction = self.units[unit_idx].faction;
+        let current_class = self.units[unit_idx].class;
+        if current_class == new_class {
+            return Ok(());
+        }
+
+        let profile = new_class.profile();
+        if self.units[unit_idx].battle_points < profile.unlock_points {
+            return Err(LargeBattleError::InsufficientBattlePoints {
+                unit_id,
+                class: new_class,
+                required: profile.unlock_points,
+                available: self.units[unit_idx].battle_points,
+            });
+        }
+
+        if let Some(cap) = profile.max_active_per_faction {
+            let active_count = self
+                .units
+                .iter()
+                .filter(|u| u.faction == faction && u.class == new_class && u.alive)
+                .count();
+            if active_count >= cap {
+                return Err(LargeBattleError::ClassCapReached {
+                    faction,
+                    class: new_class,
+                    cap,
+                });
+            }
+        }
+
+        let unit = &mut self.units[unit_idx];
+        unit.battle_points -= profile.unlock_points;
+        unit.class = new_class;
+        unit.max_health = profile.max_health;
+        if unit.alive {
+            unit.health = profile.max_health;
+        }
+        Ok(())
+    }
+
+    /// Selects a deterministic spawn [`CommandPost`] id for `faction`, honoring `preferred_post_id`
+    /// if owned by `faction`, and otherwise picking the lowest-id owned uncontested (or owned) post.
+    #[must_use]
+    pub fn select_spawn_post(
+        &self,
+        faction: FactionId,
+        preferred_post_id: Option<u32>,
+    ) -> Option<u32> {
+        if let Some(pref) = preferred_post_id
+            && self
+                .command_posts
+                .iter()
+                .any(|cp| cp.id == pref && cp.owner == Some(faction))
+        {
+            return Some(pref);
+        }
+
+        // Prefer uncontested owned command posts first, then any owned command post, by lowest id.
+        self.command_posts
+            .iter()
+            .filter(|cp| cp.owner == Some(faction) && !cp.is_contested)
+            .min_by_key(|cp| cp.id)
+            .or_else(|| {
+                self.command_posts
+                    .iter()
+                    .filter(|cp| cp.owner == Some(faction))
+                    .min_by_key(|cp| cp.id)
+            })
+            .map(|cp| cp.id)
+    }
+
+    /// Mounts `unit_id` into `vehicle_id` as pilot, validating proximity, occupancy, and faction.
+    pub fn mount_vehicle(&mut self, unit_id: u32, vehicle_id: u32) -> Result<(), LargeBattleError> {
+        let unit_idx = self
+            .units
+            .iter()
+            .position(|u| u.id == unit_id)
+            .ok_or(LargeBattleError::UnknownUnit(unit_id))?;
+        let vehicle_idx = self
+            .vehicles
+            .iter()
+            .position(|v| v.id == vehicle_id)
+            .ok_or(LargeBattleError::UnknownVehicle(vehicle_id))?;
+
+        let unit = &self.units[unit_idx];
+        if !unit.alive {
+            return Err(LargeBattleError::UnitNotAlive { unit_id });
+        }
+        if let Some(existing_vid) = unit.mounted_vehicle_id {
+            return Err(LargeBattleError::UnitAlreadyMounted {
+                unit_id,
+                vehicle_id: existing_vid,
+            });
+        }
+
+        let vehicle = &self.vehicles[vehicle_idx];
+        if !vehicle.alive {
+            return Err(LargeBattleError::VehicleDestroyed { vehicle_id });
+        }
+        if let Some(pilot_id) = vehicle.pilot_unit_id {
+            return Err(LargeBattleError::VehicleOccupied {
+                vehicle_id,
+                pilot_id,
+            });
+        }
+        if let Some(vf) = vehicle.faction
+            && vf != unit.faction
+        {
+            return Err(LargeBattleError::OpposingFactionVehicle { vehicle_id });
+        }
+
+        let dist = unit.position.distance(vehicle.position);
+        if dist > self.config.vehicle_mount_radius {
+            return Err(LargeBattleError::OutOfMountRange {
+                unit_id,
+                vehicle_id,
+            });
+        }
+
+        let faction = unit.faction;
+        let vpos = vehicle.position;
+        self.units[unit_idx].mounted_vehicle_id = Some(vehicle_id);
+        self.units[unit_idx].position = vpos;
+        self.vehicles[vehicle_idx].pilot_unit_id = Some(unit_id);
+        self.vehicles[vehicle_idx].faction = Some(faction);
+        Ok(())
+    }
+
+    /// Dismounts `unit_id` from its current vehicle, placing the unit safely beside it.
+    pub fn dismount_vehicle(&mut self, unit_id: u32) -> Result<u32, LargeBattleError> {
+        let unit_idx = self
+            .units
+            .iter()
+            .position(|u| u.id == unit_id)
+            .ok_or(LargeBattleError::UnknownUnit(unit_id))?;
+
+        let vehicle_id = self.units[unit_idx]
+            .mounted_vehicle_id
+            .ok_or(LargeBattleError::UnitNotMounted { unit_id })?;
+
+        let vehicle_idx = self
+            .vehicles
+            .iter()
+            .position(|v| v.id == vehicle_id)
+            .ok_or(LargeBattleError::UnknownVehicle(vehicle_id))?;
+
+        let exit_pos = self.vehicles[vehicle_idx].position + Vec3::new(3.0, 0.0, 0.0);
+        self.vehicles[vehicle_idx].pilot_unit_id = None;
+        self.units[unit_idx].mounted_vehicle_id = None;
+        self.units[unit_idx].position = exit_pos;
+        Ok(vehicle_id)
+    }
+
+    /// Launches a space-capable vehicle (e.g., `StarInterceptor`, `AssaultBomber`) from hangar/ground
+    /// into the orbital space-assault zone.
+    pub fn transition_vehicle_to_space(&mut self, vehicle_id: u32) -> Result<(), LargeBattleError> {
+        let vehicle_idx = self
+            .vehicles
+            .iter()
+            .position(|v| v.id == vehicle_id)
+            .ok_or(LargeBattleError::UnknownVehicle(vehicle_id))?;
+
+        let kind = self.vehicles[vehicle_idx].kind;
+        if !self.vehicles[vehicle_idx].alive {
+            return Err(LargeBattleError::VehicleDestroyed { vehicle_id });
+        }
+        if !kind.spec().is_space_capable {
+            return Err(LargeBattleError::NotSpaceCapable(kind));
+        }
+
+        self.vehicles[vehicle_idx].in_space_zone = true;
+        self.vehicles[vehicle_idx].position.y = self.vehicles[vehicle_idx].position.y.max(250.0);
+        let new_pos = self.vehicles[vehicle_idx].position;
+        if let Some(pilot_id) = self.vehicles[vehicle_idx].pilot_unit_id
+            && let Some(unit) = self.units.iter_mut().find(|u| u.id == pilot_id)
+        {
+            unit.position = new_pos;
+        }
+        Ok(())
+    }
+
+    /// Lands a space-capable vehicle inside a [`CapitalShip`]'s hangar bay for boarding/dismount.
+    pub fn land_vehicle_in_hangar(
+        &mut self,
+        vehicle_id: u32,
+        ship_faction: FactionId,
+    ) -> Result<(), LargeBattleError> {
+        let hangar_pos = self
+            .capital_ships
+            .iter()
+            .find(|s| s.faction == ship_faction)
+            .map(|s| s.hangar_position)
+            .ok_or(LargeBattleError::UnknownCapitalShip(ship_faction))?;
+
+        let vehicle_idx = self
+            .vehicles
+            .iter()
+            .position(|v| v.id == vehicle_id)
+            .ok_or(LargeBattleError::UnknownVehicle(vehicle_id))?;
+
+        let kind = self.vehicles[vehicle_idx].kind;
+        if !self.vehicles[vehicle_idx].alive {
+            return Err(LargeBattleError::VehicleDestroyed { vehicle_id });
+        }
+        if !kind.spec().is_space_capable {
+            return Err(LargeBattleError::NotSpaceCapable(kind));
+        }
+
+        self.vehicles[vehicle_idx].in_space_zone = false;
+        self.vehicles[vehicle_idx].position = hangar_pos;
+        if let Some(pilot_id) = self.vehicles[vehicle_idx].pilot_unit_id
+            && let Some(unit) = self.units.iter_mut().find(|u| u.id == pilot_id)
+        {
+            unit.position = hangar_pos;
+        }
+        Ok(())
+    }
+
+    /// Resolves an attack by `attacker_unit_id` (on foot inside a boarded ship or piloting a craft)
+    /// against a [`CapitalShip`]'s critical subsystem.
+    pub fn attack_capital_subsystem(
+        &mut self,
+        attacker_unit_id: u32,
+        target_ship_faction: FactionId,
+        subsystem_kind: SubsystemKind,
+        raw_damage: f64,
+    ) -> Result<SubsystemHitOutcome, LargeBattleError> {
+        let unit_idx = self
+            .units
+            .iter()
+            .position(|u| u.id == attacker_unit_id)
+            .ok_or(LargeBattleError::UnknownUnit(attacker_unit_id))?;
+        if !self.units[unit_idx].alive {
+            return Err(LargeBattleError::UnitNotAlive {
+                unit_id: attacker_unit_id,
+            });
+        }
+
+        let multiplier = match self.units[unit_idx].mounted_vehicle_id {
+            Some(vid) => self
+                .vehicles
+                .iter()
+                .find(|v| v.id == vid && v.alive)
+                .map_or(1.0, |v| v.kind.spec().subsystem_damage_multiplier),
+            None => self.units[unit_idx].class.profile().anti_vehicle_multiplier,
+        };
+        let is_exterior_strike = self.units[unit_idx].mounted_vehicle_id.is_some();
+
+        let ship_idx = self
+            .capital_ships
+            .iter()
+            .position(|s| s.faction == target_ship_faction)
+            .ok_or(LargeBattleError::UnknownCapitalShip(target_ship_faction))?;
+
+        if self.capital_ships[ship_idx]
+            .subsystem(subsystem_kind)
+            .destroyed
+        {
+            return Err(LargeBattleError::SubsystemAlreadyDestroyed(subsystem_kind));
+        }
+
+        let effective_damage = (raw_damage.max(0.0)) * multiplier;
+        let shields_operational = !self.capital_ships[ship_idx]
+            .subsystem(SubsystemKind::Shields)
+            .destroyed;
+
+        // Exterior strikes against non-Shield subsystems are partially absorbed while Shields live.
+        let (shield_absorbed, hull_damage) = if is_exterior_strike
+            && shields_operational
+            && subsystem_kind != SubsystemKind::Shields
+        {
+            let absorb =
+                (effective_damage * 0.65).min(self.capital_ships[ship_idx].shield_integrity);
+            self.capital_ships[ship_idx].shield_integrity =
+                (self.capital_ships[ship_idx].shield_integrity - absorb).max(0.0);
+            (absorb, effective_damage - absorb)
+        } else {
+            (0.0, effective_damage)
+        };
+
+        let sub = &mut self.capital_ships[ship_idx].subsystems[subsystem_kind.index()];
+        sub.hull = (sub.hull - hull_damage).max(0.0);
+        let mut destroyed_now = false;
+        let mut tickets_deducted = 0;
+        let mut battle_points_awarded = 0;
+
+        if sub.hull <= 0.0 {
+            sub.destroyed = true;
+            destroyed_now = true;
+            let penalty = sub.ticket_penalty_on_destroy;
+            let bp = sub.battle_point_reward;
+
+            if subsystem_kind == SubsystemKind::Shields {
+                self.capital_ships[ship_idx].shield_integrity = 0.0;
+            }
+
+            tickets_deducted = self
+                .reinforcements
+                .deduct_tickets(target_ship_faction, penalty);
+            self.units[unit_idx].battle_points =
+                self.units[unit_idx].battle_points.saturating_add(bp);
+            battle_points_awarded = bp;
+
+            // Destroying all 4 capital-ship subsystems or exhausting tickets wins immediately.
+            if self.capital_ships[ship_idx].all_subsystems_destroyed()
+                || self.reinforcements.is_exhausted(target_ship_faction)
+            {
+                self.winner = Some(target_ship_faction.opponent());
+            }
+        }
+
+        Ok(SubsystemHitOutcome {
+            subsystem: subsystem_kind,
+            shield_absorbed,
+            hull_damage,
+            destroyed_now,
+            tickets_deducted,
+            battle_points_awarded,
+        })
+    }
+
+    /// Returns the number of command posts currently owned by `faction`.
+    #[must_use]
+    pub fn owned_command_post_count(&self, faction: FactionId) -> usize {
+        self.command_posts
+            .iter()
+            .filter(|cp| cp.owner == Some(faction))
+            .count()
+    }
+
+    /// Advances the Instant Action match by one fixed deterministic tick.
+    pub fn step_tick(&mut self) {
+        if self.winner.is_some() {
+            return;
+        }
+        self.tick = self.tick.saturating_add(1);
+        let dt = self.dt_secs();
+
+        self.step_respawns();
+        self.step_unit_movement_and_combat(dt);
+        self.step_command_post_capture(dt);
+        self.step_majority_ticket_bleed(dt);
+        self.step_capital_ship_shields(dt);
+        self.evaluate_victory();
+    }
+
+    /// Advances the Instant Action match by `ticks` fixed ticks.
+    pub fn step_n(&mut self, ticks: u64) {
+        for _ in 0..ticks {
+            self.step_tick();
+            if self.winner.is_some() {
+                break;
+            }
+        }
+    }
+
+    fn step_respawns(&mut self) {
+        let len = self.units.len();
+        for idx in 0..len {
+            if self.units[idx].alive {
+                continue;
+            }
+            if self.units[idx].respawn_timer_ticks > 0 {
+                self.units[idx].respawn_timer_ticks -= 1;
+                continue;
+            }
+
+            let faction = self.units[idx].faction;
+            let preferred = self.units[idx].preferred_spawn_post_id;
+            let Some(post_id) = self.select_spawn_post(faction, preferred) else {
+                continue;
+            };
+            if !self.reinforcements.spend_spawn_ticket(faction) {
+                continue;
+            }
+
+            let spawn_pos = self
+                .command_posts
+                .iter()
+                .find(|cp| cp.id == post_id)
+                .map_or(Vec3::ZERO, |cp| cp.position);
+
+            let jitter_x = (self.rng.next_f64() - 0.5) as f32 * 2.0;
+            let jitter_z = (self.rng.next_f64() - 0.5) as f32 * 2.0;
+            let unit = &mut self.units[idx];
+            unit.alive = true;
+            unit.health = unit.max_health;
+            unit.position = spawn_pos + Vec3::new(jitter_x, 0.0, jitter_z);
+            unit.mounted_vehicle_id = None;
+            unit.fire_cooldown_ticks = 0;
+        }
+    }
+
+    fn step_unit_movement_and_combat(&mut self, dt: f64) {
+        let unit_len = self.units.len();
+        let scratch = &mut self.scratch.0;
+        scratch.pending_damage.clear();
+        scratch.factions[0].clear();
+        scratch.factions[1].clear();
+        scratch.unit_slots.clear();
+
+        for (idx, u) in self.units.iter().enumerate() {
+            if u.alive {
+                let slot = scratch.factions[u.faction.index()].push(
+                    idx,
+                    u.id,
+                    u.position.x,
+                    u.position.y,
+                    u.position.z,
+                );
+                scratch.unit_slots.push(slot);
+            } else {
+                scratch.unit_slots.push(usize::MAX);
+            }
+        }
+
+        for i in 0..unit_len {
+            let (fire_cd_cur, faction, pos, class, mounted_vid, target_post_id) = {
+                let u = &mut self.units[i];
+                if !u.alive {
+                    continue;
+                }
+                if u.fire_cooldown_ticks > 0 {
+                    u.fire_cooldown_ticks -= 1;
+                }
+                (
+                    u.fire_cooldown_ticks,
+                    u.faction,
+                    u.position,
+                    u.class,
+                    u.mounted_vehicle_id,
+                    u.target_post_id,
+                )
+            };
+
+            let mut cur_pos = pos;
+            if target_post_id.is_some() || fire_cd_cur == 0 {
+                // Determine movement speed & weapon parameters (vehicle overrides infantry when mounted).
+                let profile = class.profile();
+                let (speed_mps, weapon_range_m, weapon_damage, fire_cd) = match mounted_vid {
+                    Some(vid) => self
+                        .vehicles
+                        .iter()
+                        .find(|v| v.id == vid && v.alive)
+                        .map_or(
+                            (
+                                profile.move_speed_mps,
+                                profile.weapon_range_m,
+                                profile.weapon_damage,
+                                profile.fire_cooldown_ticks,
+                            ),
+                            |v| {
+                                let spec = v.kind.spec();
+                                (
+                                    spec.speed_mps,
+                                    spec.weapon_range_m,
+                                    spec.weapon_damage,
+                                    spec.fire_cooldown_ticks,
+                                )
+                            },
+                        ),
+                    None => (
+                        profile.move_speed_mps,
+                        profile.weapon_range_m,
+                        profile.weapon_damage,
+                        profile.fire_cooldown_ticks,
+                    ),
+                };
+
+                // Move toward target command post if assigned.
+                if let Some(target_post_id) = target_post_id
+                    && let Some(cp_pos) = self
+                        .command_posts
+                        .iter()
+                        .find(|cp| cp.id == target_post_id)
+                        .map(|cp| cp.position)
+                {
+                    let delta = cp_pos - pos;
+                    let d_sq = delta.x * delta.x + delta.y * delta.y + delta.z * delta.z;
+                    if d_sq > 2.25 {
+                        let dist = d_sq.sqrt();
+                        if dist > 1.5 {
+                            let step = (speed_mps * dt) as f32;
+                            let move_vec = (delta * dist.recip()) * step.min(dist);
+                            let new_pos = pos + move_vec;
+                            cur_pos = new_pos;
+                            self.units[i].position = new_pos;
+                            if let Some(vid) = mounted_vid
+                                && let Some(v) = self.vehicles.iter_mut().find(|v| v.id == vid)
+                            {
+                                v.position = new_pos;
+                            }
+                            let f_idx = faction.index();
+                            let slot = scratch.unit_slots[i];
+                            scratch.factions[f_idx]
+                                .update_pos(slot, new_pos.x, new_pos.y, new_pos.z);
+                        }
+                    }
+                }
+
+                // Deterministic nearest-enemy acquisition & firing.
+                if fire_cd_cur == 0 {
+                    let opp = &scratch.factions[faction.opponent().index()];
+                    let range_pad = weapon_range_m as f32 + 1e-3;
+                    if opp.within_aabb(cur_pos.x, cur_pos.y, cur_pos.z, range_pad) {
+                        let mut best_target: Option<(usize, f32, u32)> = None;
+                        let mut cutoff_sq = range_pad * range_pad;
+                        for e in &opp.entries {
+                            let dx = cur_pos.x - e.x;
+                            if dx.abs() > range_pad {
+                                continue;
+                            }
+                            let dz = cur_pos.z - e.z;
+                            if dz.abs() > range_pad {
+                                continue;
+                            }
+                            let dy = cur_pos.y - e.y;
+                            if dy.abs() > range_pad {
+                                continue;
+                            }
+                            let d_sq = dx * dx + dy * dy + dz * dz;
+                            if d_sq > cutoff_sq {
+                                continue;
+                            }
+                            let dist = d_sq.sqrt();
+                            if f64::from(dist) <= weapon_range_m {
+                                let better = match best_target {
+                                    None => true,
+                                    Some((_, best_dist, best_id)) => {
+                                        dist < best_dist || (dist == best_dist && e.id < best_id)
+                                    }
+                                };
+                                if better {
+                                    best_target = Some((e.unit_idx, dist, e.id));
+                                    cutoff_sq = d_sq + d_sq * 1e-5 + 1e-6;
+                                }
+                            }
+                        }
+
+                        if let Some((target_idx, _, _)) = best_target {
+                            // Deterministic +/-10% damage variance via SimRng.
+                            let roll = 0.90 + self.rng.next_f64() * 0.20;
+                            scratch
+                                .pending_damage
+                                .push((i, target_idx, weapon_damage * roll));
+                            self.units[i].fire_cooldown_ticks = fire_cd;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Apply queued damage in deterministic order.
+        let respawn_delay = self.config.respawn_delay_ticks;
+        let mut any_killed = false;
+        for &(attacker_idx, target_idx, dmg) in &scratch.pending_damage {
+            if !self.units[target_idx].alive {
+                continue;
+            }
+            let target = &mut self.units[target_idx];
+            target.health = (target.health - dmg).max(0.0);
+            if target.health <= 0.0 {
+                any_killed = true;
+                let target_vid = target.mounted_vehicle_id.take();
+                target.alive = false;
+                target.respawn_timer_ticks = respawn_delay;
+                if let Some(vid) = target_vid
+                    && let Some(v) = self.vehicles.iter_mut().find(|v| v.id == vid)
+                {
+                    v.pilot_unit_id = None;
+                }
+
+                let attacker = &mut self.units[attacker_idx];
+                let attacker_faction = attacker.faction;
+                attacker.kills = attacker.kills.saturating_add(1);
+                attacker.battle_points = attacker.battle_points.saturating_add(4);
+                self.reinforcements.total_eliminations[attacker_faction.index()] =
+                    self.reinforcements.total_eliminations[attacker_faction.index()]
+                        .saturating_add(1);
+            }
+        }
+        if any_killed {
+            let units = &self.units;
+            scratch.factions[0].retain_alive(units);
+            scratch.factions[1].retain_alive(units);
+        }
+    }
+
+    fn step_command_post_capture(&mut self, dt: f64) {
+        let scratch = &mut self.scratch.0;
+        scratch.capture_bonuses.clear();
+        let factions = &scratch.factions;
+        let helios_units = &mut scratch.helios_units;
+        let umbra_units = &mut scratch.umbra_units;
+        let capture_bonuses = &mut scratch.capture_bonuses;
+
+        for cp in &mut self.command_posts {
+            helios_units.clear();
+            umbra_units.clear();
+
+            factions[0].collect_in_radius(cp.position, cp.capture_radius, helios_units);
+            if !helios_units.is_empty() {
+                if factions[1].any_in_radius(cp.position, cp.capture_radius) {
+                    cp.is_contested = true;
+                    continue;
+                }
+            } else {
+                factions[1].collect_in_radius(cp.position, cp.capture_radius, umbra_units);
+            }
+            cp.is_contested = false;
+
+            let prev_owner = cp.owner;
+            if !helios_units.is_empty() {
+                let delta = (helios_units.len() as f64) * cp.capture_rate_per_unit_per_sec * dt;
+                cp.capture_progress = (cp.capture_progress + delta).min(1.0);
+                if cp.capture_progress >= 1.0 {
+                    cp.owner = Some(FactionId::Helios);
+                    if prev_owner != Some(FactionId::Helios) {
+                        capture_bonuses.extend_from_slice(helios_units);
+                    }
+                } else if cp.capture_progress >= 0.0 && cp.owner == Some(FactionId::Umbra) {
+                    cp.owner = None;
+                }
+            } else if !umbra_units.is_empty() {
+                let delta = (umbra_units.len() as f64) * cp.capture_rate_per_unit_per_sec * dt;
+                cp.capture_progress = (cp.capture_progress - delta).max(-1.0);
+                if cp.capture_progress <= -1.0 {
+                    cp.owner = Some(FactionId::Umbra);
+                    if prev_owner != Some(FactionId::Umbra) {
+                        capture_bonuses.extend_from_slice(umbra_units);
+                    }
+                } else if cp.capture_progress <= 0.0 && cp.owner == Some(FactionId::Helios) {
+                    cp.owner = None;
+                }
+            }
+        }
+
+        for &unit_idx in &*capture_bonuses {
+            self.units[unit_idx].battle_points =
+                self.units[unit_idx].battle_points.saturating_add(6);
+        }
+    }
+
+    fn step_majority_ticket_bleed(&mut self, dt: f64) {
+        if self.command_posts.is_empty() {
+            return;
+        }
+        let helios_posts = self.owned_command_post_count(FactionId::Helios);
+        let umbra_posts = self.owned_command_post_count(FactionId::Umbra);
+
+        if helios_posts > umbra_posts {
+            let excess = (helios_posts - umbra_posts) as f64;
+            let bleed = excess * self.config.bleed_tickets_per_sec_per_excess_post * dt;
+            self.reinforcements.apply_bleed(FactionId::Umbra, bleed);
+        } else if umbra_posts > helios_posts {
+            let excess = (umbra_posts - helios_posts) as f64;
+            let bleed = excess * self.config.bleed_tickets_per_sec_per_excess_post * dt;
+            self.reinforcements.apply_bleed(FactionId::Helios, bleed);
+        }
+    }
+
+    fn step_capital_ship_shields(&mut self, dt: f64) {
+        const SHIELD_REGEN_PER_SEC: f64 = 12.0;
+        for ship in &mut self.capital_ships {
+            if !ship.subsystem(SubsystemKind::Shields).destroyed
+                && ship.shield_integrity < ship.max_shield_integrity
+            {
+                ship.shield_integrity = (ship.shield_integrity + SHIELD_REGEN_PER_SEC * dt)
+                    .min(ship.max_shield_integrity);
+            }
+        }
+    }
+
+    fn evaluate_victory(&mut self) {
+        if self.winner.is_some() {
+            return;
+        }
+        let helios_out = self.reinforcements.is_exhausted(FactionId::Helios);
+        let umbra_out = self.reinforcements.is_exhausted(FactionId::Umbra);
+        if helios_out && !umbra_out {
+            self.winner = Some(FactionId::Umbra);
+        } else if umbra_out && !helios_out {
+            self.winner = Some(FactionId::Helios);
+        } else if helios_out && umbra_out {
+            // Deterministic tie-breaker: faction with more owned command posts wins, else Helios.
+            let h = self.owned_command_post_count(FactionId::Helios);
+            let u = self.owned_command_post_count(FactionId::Umbra);
+            self.winner = Some(if u > h {
+                FactionId::Umbra
+            } else {
+                FactionId::Helios
+            });
+        }
+    }
+
+    /// Computes a canonical FNV-1a 64-bit digest of the entire match state.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = SimHasher::new();
+        h.write_u64(self.tick);
+        h.write_u32(self.config.hz);
+        h.write_u8(self.config.theatre.tag());
+        h.write_u64(self.rng.state());
+        h.write_u8(self.winner.map_or(0, FactionId::tag));
+
+        for idx in 0..2 {
+            h.write_u32(self.reinforcements.tickets[idx]);
+            h.write_u32(self.reinforcements.initial_tickets[idx]);
+            h.write_f64(self.reinforcements.bleed_accumulator[idx]);
+            h.write_u32(self.reinforcements.total_spawns[idx]);
+            h.write_u32(self.reinforcements.total_eliminations[idx]);
+        }
+
+        h.write_u32(self.command_posts.len() as u32);
+        for cp in &self.command_posts {
+            h.write_u32(cp.id);
+            h.write_f32(cp.position.x);
+            h.write_f32(cp.position.y);
+            h.write_f32(cp.position.z);
+            h.write_f32(cp.capture_radius);
+            h.write_u8(cp.owner.map_or(0, FactionId::tag));
+            h.write_f64(cp.capture_progress);
+            h.write_bool(cp.is_contested);
+        }
+
+        h.write_u32(self.units.len() as u32);
+        for u in &self.units {
+            h.write_u32(u.id);
+            h.write_u8(u.faction.tag());
+            h.write_u8(u.class.tag());
+            h.write_f32(u.position.x);
+            h.write_f32(u.position.y);
+            h.write_f32(u.position.z);
+            h.write_f64(u.health);
+            h.write_f64(u.max_health);
+            h.write_bool(u.alive);
+            h.write_u32(u.respawn_timer_ticks);
+            h.write_u32(u.fire_cooldown_ticks);
+            h.write_u32(u.battle_points);
+            h.write_u32(u.mounted_vehicle_id.unwrap_or(0));
+            h.write_u32(u.kills);
+        }
+
+        h.write_u32(self.vehicles.len() as u32);
+        for v in &self.vehicles {
+            h.write_u32(v.id);
+            h.write_u8(v.kind.tag());
+            h.write_u8(v.faction.map_or(0, FactionId::tag));
+            h.write_f32(v.position.x);
+            h.write_f32(v.position.y);
+            h.write_f32(v.position.z);
+            h.write_f64(v.hull);
+            h.write_f64(v.shield);
+            h.write_u32(v.pilot_unit_id.unwrap_or(0));
+            h.write_bool(v.alive);
+            h.write_bool(v.in_space_zone);
+        }
+
+        h.write_u32(self.capital_ships.len() as u32);
+        for ship in &self.capital_ships {
+            h.write_u8(ship.faction.tag());
+            h.write_f64(ship.shield_integrity);
+            for sub in &ship.subsystems {
+                h.write_u8(sub.kind.tag());
+                h.write_f64(sub.hull);
+                h.write_bool(sub.destroyed);
+            }
+        }
+
+        h.finish()
+    }
+}
+
+// ============================================================================
+// Strategic Campaign Layer — Sector Conquest
+// ============================================================================
+
+/// Single-battle planetary bonus purchasable with Sector Conquest credits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ConquestBonus {
+    /// Reinforces the faction with +30 extra starting tickets.
+    Garrison,
+    /// Boosts all faction unit max health by +20%.
+    EnhancedArmor,
+    /// Damages opposing starting vehicles by 30% and trims 15 opposing tickets.
+    Sabotage,
+}
+
+impl ConquestBonus {
+    /// Credit cost to purchase this bonus for the next battle.
+    #[must_use]
+    pub const fn cost(self) -> u32 {
+        match self {
+            Self::Garrison => 600,
+            Self::EnhancedArmor => 800,
+            Self::Sabotage => 700,
+        }
+    }
+
+    #[must_use]
+    pub const fn tag(self) -> u8 {
+        match self {
+            Self::Garrison => 1,
+            Self::EnhancedArmor => 2,
+            Self::Sabotage => 3,
+        }
+    }
+}
+
+/// Star-map node in [`SectorConquestCampaign`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SectorNode {
+    pub id: u32,
+    pub name: String,
+    pub owner: Option<FactionId>,
+    pub neighbors: Vec<u32>,
+    pub credit_yield: u32,
+    pub theatre: BattleTheatre,
+}
+
+/// Mobile strategic fleet token on the Sector Conquest star map.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FleetToken {
+    pub id: u32,
+    pub faction: FactionId,
+    pub sector_id: u32,
+    pub has_moved_this_turn: bool,
+    pub strength: u32,
+}
+
+/// Queued tactical engagement awaiting Instant Action resolution.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingBattle {
+    pub sector_id: u32,
+    pub attacker: FactionId,
+    pub defender: Option<FactionId>,
+    pub theatre: BattleTheatre,
+    pub is_fleet_clash: bool,
+    pub active_bonuses: [Option<ConquestBonus>; 2],
+}
+
+/// Result of moving a [`FleetToken`] on the star map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FleetMoveOutcome {
+    /// Fleet relocated to an already-friendly sector with no opposition.
+    MovedFriendly { sector_id: u32 },
+    /// Fleet encountered an enemy fleet in orbit, queueing a Space Assault battle.
+    FleetClashQueued { sector_id: u32 },
+    /// Fleet entered a neutral or enemy sector, queueing a planetary invasion battle.
+    InvasionQueued { sector_id: u32 },
+}
+
+/// Summary of post-battle strategic state changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BattleResolution {
+    pub sector_id: u32,
+    pub winner: FactionId,
+    pub territory_flipped: bool,
+    pub defeated_fleet_id: Option<u32>,
+    pub winner_credit_reward: u32,
+}
+
+/// Turn-based star-map strategic campaign layer handing off into [`InstantActionMatch`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SectorConquestCampaign {
+    pub turn: u32,
+    pub active_faction: FactionId,
+    pub credits: [u32; 2],
+    pub sectors: Vec<SectorNode>,
+    pub fleets: Vec<FleetToken>,
+    pub queued_bonuses: [Option<ConquestBonus>; 2],
+    pub pending_battle: Option<PendingBattle>,
+    pub campaign_winner: Option<FactionId>,
+    next_fleet_id: u32,
+}
+
+impl SectorConquestCampaign {
+    /// Credit cost to commission an additional fleet token at an owned sector.
+    pub const FLEET_BUILD_COST: u32 = 1000;
+    /// Base per-turn strategic stipend regardless of sector count.
+    pub const BASE_TURN_STIPEND: u32 = 250;
+
+    /// Constructs the default 6-sector Foreplay star map with starting fleets and credits.
+    #[must_use]
+    pub fn new_default_star_map() -> Self {
+        let sectors = vec![
+            SectorNode {
+                id: 1,
+                name: "Helios Prime".into(),
+                owner: Some(FactionId::Helios),
+                neighbors: vec![2, 3],
+                credit_yield: 450,
+                theatre: BattleTheatre::GroundConquest,
+            },
+            SectorNode {
+                id: 2,
+                name: "Kestrel Belt".into(),
+                owner: None,
+                neighbors: vec![1, 3, 4],
+                credit_yield: 350,
+                theatre: BattleTheatre::HybridGroundSpace,
+            },
+            SectorNode {
+                id: 3,
+                name: "Aether Spire".into(),
+                owner: Some(FactionId::Helios),
+                neighbors: vec![1, 2, 5],
+                credit_yield: 400,
+                theatre: BattleTheatre::GroundConquest,
+            },
+            SectorNode {
+                id: 4,
+                name: "Driftway Relay".into(),
+                owner: Some(FactionId::Umbra),
+                neighbors: vec![2, 5, 6],
+                credit_yield: 400,
+                theatre: BattleTheatre::GroundConquest,
+            },
+            SectorNode {
+                id: 5,
+                name: "Cinder Forge".into(),
+                owner: None,
+                neighbors: vec![3, 4, 6],
+                credit_yield: 500,
+                theatre: BattleTheatre::HybridGroundSpace,
+            },
+            SectorNode {
+                id: 6,
+                name: "Umbra Citadel".into(),
+                owner: Some(FactionId::Umbra),
+                neighbors: vec![4, 5],
+                credit_yield: 450,
+                theatre: BattleTheatre::GroundConquest,
+            },
+        ];
+
+        let fleets = vec![
+            FleetToken {
+                id: 1,
+                faction: FactionId::Helios,
+                sector_id: 1,
+                has_moved_this_turn: false,
+                strength: 100,
+            },
+            FleetToken {
+                id: 2,
+                faction: FactionId::Umbra,
+                sector_id: 6,
+                has_moved_this_turn: false,
+                strength: 100,
+            },
+        ];
+
+        Self {
+            turn: 1,
+            active_faction: FactionId::Helios,
+            credits: [1200, 1200],
+            sectors,
+            fleets,
+            queued_bonuses: [None, None],
+            pending_battle: None,
+            campaign_winner: None,
+            next_fleet_id: 3,
+        }
+    }
+
+    /// Purchases a [`ConquestBonus`] for `faction`'s next tactical battle.
+    pub fn purchase_bonus(
+        &mut self,
+        faction: FactionId,
+        bonus: ConquestBonus,
+    ) -> Result<(), LargeBattleError> {
+        if let Some(winner) = self.campaign_winner {
+            return Err(LargeBattleError::CampaignFinished(winner));
+        }
+        let idx = faction.index();
+        let cost = bonus.cost();
+        if self.credits[idx] < cost {
+            return Err(LargeBattleError::InsufficientCredits {
+                required: cost,
+                available: self.credits[idx],
+            });
+        }
+        self.credits[idx] -= cost;
+        self.queued_bonuses[idx] = Some(bonus);
+        Ok(())
+    }
+
+    /// Commissions a new [`FleetToken`] at an owned sector.
+    pub fn build_fleet(
+        &mut self,
+        faction: FactionId,
+        sector_id: u32,
+    ) -> Result<u32, LargeBattleError> {
+        if let Some(winner) = self.campaign_winner {
+            return Err(LargeBattleError::CampaignFinished(winner));
+        }
+        if faction != self.active_faction {
+            return Err(LargeBattleError::NotActiveFaction {
+                active: self.active_faction,
+                requested: faction,
+            });
+        }
+        let sector = self
+            .sectors
+            .iter()
+            .find(|s| s.id == sector_id)
+            .ok_or(LargeBattleError::UnknownSector(sector_id))?;
+        if sector.owner != Some(faction) {
+            return Err(LargeBattleError::SectorNotOwned { sector_id, faction });
+        }
+
+        let idx = faction.index();
+        if self.credits[idx] < Self::FLEET_BUILD_COST {
+            return Err(LargeBattleError::InsufficientCredits {
+                required: Self::FLEET_BUILD_COST,
+                available: self.credits[idx],
+            });
+        }
+        self.credits[idx] -= Self::FLEET_BUILD_COST;
+
+        let id = self.next_fleet_id;
+        self.next_fleet_id = self.next_fleet_id.saturating_add(1);
+        self.fleets.push(FleetToken {
+            id,
+            faction,
+            sector_id,
+            has_moved_this_turn: true,
+            strength: 100,
+        });
+        Ok(id)
+    }
+
+    /// Moves a fleet token to an adjacent sector, queueing a fleet clash or planetary invasion if contested.
+    pub fn move_fleet(
+        &mut self,
+        fleet_id: u32,
+        target_sector_id: u32,
+    ) -> Result<FleetMoveOutcome, LargeBattleError> {
+        if let Some(winner) = self.campaign_winner {
+            return Err(LargeBattleError::CampaignFinished(winner));
+        }
+        if let Some(ref pending) = self.pending_battle {
+            return Err(LargeBattleError::BattlePending(pending.sector_id));
+        }
+
+        let fleet_idx = self
+            .fleets
+            .iter()
+            .position(|f| f.id == fleet_id)
+            .ok_or(LargeBattleError::UnknownFleet(fleet_id))?;
+
+        let faction = self.fleets[fleet_idx].faction;
+        if faction != self.active_faction {
+            return Err(LargeBattleError::NotActiveFaction {
+                active: self.active_faction,
+                requested: faction,
+            });
+        }
+        if self.fleets[fleet_idx].has_moved_this_turn {
+            return Err(LargeBattleError::FleetAlreadyMoved(fleet_id));
+        }
+
+        let current_sector_id = self.fleets[fleet_idx].sector_id;
+        let current_sector = self
+            .sectors
+            .iter()
+            .find(|s| s.id == current_sector_id)
+            .ok_or(LargeBattleError::UnknownSector(current_sector_id))?;
+        if !current_sector.neighbors.contains(&target_sector_id) {
+            return Err(LargeBattleError::SectorsNotAdjacent {
+                from: current_sector_id,
+                to: target_sector_id,
+            });
+        }
+
+        let target_sector = self
+            .sectors
+            .iter()
+            .find(|s| s.id == target_sector_id)
+            .ok_or(LargeBattleError::UnknownSector(target_sector_id))?;
+        let target_owner = target_sector.owner;
+        let target_theatre = target_sector.theatre;
+
+        self.fleets[fleet_idx].sector_id = target_sector_id;
+        self.fleets[fleet_idx].has_moved_this_turn = true;
+
+        let enemy_fleet_present = self
+            .fleets
+            .iter()
+            .any(|f| f.sector_id == target_sector_id && f.faction == faction.opponent());
+
+        if enemy_fleet_present {
+            self.pending_battle = Some(PendingBattle {
+                sector_id: target_sector_id,
+                attacker: faction,
+                defender: Some(faction.opponent()),
+                theatre: BattleTheatre::SpaceAssault,
+                is_fleet_clash: true,
+                active_bonuses: self.queued_bonuses,
+            });
+            return Ok(FleetMoveOutcome::FleetClashQueued {
+                sector_id: target_sector_id,
+            });
+        }
+
+        if target_owner != Some(faction) {
+            self.pending_battle = Some(PendingBattle {
+                sector_id: target_sector_id,
+                attacker: faction,
+                defender: target_owner,
+                theatre: target_theatre,
+                is_fleet_clash: false,
+                active_bonuses: self.queued_bonuses,
+            });
+            return Ok(FleetMoveOutcome::InvasionQueued {
+                sector_id: target_sector_id,
+            });
+        }
+
+        Ok(FleetMoveOutcome::MovedFriendly {
+            sector_id: target_sector_id,
+        })
+    }
+
+    /// Hands off the currently queued [`PendingBattle`] into a deterministic [`InstantActionMatch`],
+    /// applying active [`ConquestBonus`] modifiers to reinforcements, unit armor, and vehicles.
+    pub fn launch_instant_action(&self, seed: u64) -> Result<InstantActionMatch, LargeBattleError> {
+        let pending = self
+            .pending_battle
+            .as_ref()
+            .ok_or(LargeBattleError::NoPendingBattle)?;
+
+        let mut match_sim = InstantActionMatch::new(MatchConfig {
+            rng_seed: seed,
+            theatre: pending.theatre,
+            ..MatchConfig::default()
+        });
+
+        // Standard 3-post ground layout for GroundConquest / HybridGroundSpace.
+        if pending.theatre != BattleTheatre::SpaceAssault {
+            let p1 = match_sim.add_command_post(
+                "Northern Relay",
+                Vec3::new(-60.0, 0.0, 0.0),
+                12.0,
+                Some(FactionId::Helios),
+            );
+            let p2 =
+                match_sim.add_command_post("Central Spire", Vec3::new(0.0, 0.0, 0.0), 12.0, None);
+            let p3 = match_sim.add_command_post(
+                "Southern Bastion",
+                Vec3::new(60.0, 0.0, 0.0),
+                12.0,
+                Some(FactionId::Umbra),
+            );
+
+            // Spawn starter squads targeting the central post.
+            for idx in 0..4 {
+                let offset = (idx as f32) * 2.5;
+                let h_id = match_sim.spawn_unit(
+                    FactionId::Helios,
+                    UnitClass::Vanguard,
+                    Vec3::new(-55.0 + offset, 0.0, offset),
+                );
+                if let Some(u) = match_sim.units.iter_mut().find(|u| u.id == h_id) {
+                    u.preferred_spawn_post_id = Some(p1);
+                    u.target_post_id = Some(p2);
+                }
+                let u_id = match_sim.spawn_unit(
+                    FactionId::Umbra,
+                    UnitClass::Vanguard,
+                    Vec3::new(55.0 - offset, 0.0, -offset),
+                );
+                if let Some(u) = match_sim.units.iter_mut().find(|u| u.id == u_id) {
+                    u.preferred_spawn_post_id = Some(p3);
+                    u.target_post_id = Some(p2);
+                }
+            }
+
+            match_sim.spawn_vehicle(
+                VehicleKind::HoverTank,
+                Some(FactionId::Helios),
+                Vec3::new(-48.0, 0.0, 8.0),
+                false,
+            );
+            match_sim.spawn_vehicle(
+                VehicleKind::HoverTank,
+                Some(FactionId::Umbra),
+                Vec3::new(48.0, 0.0, -8.0),
+                false,
+            );
+        }
+
+        // Orbital capital ships & starfighters for SpaceAssault / HybridGroundSpace.
+        if pending.theatre != BattleTheatre::GroundConquest {
+            match_sim.add_capital_ship(CapitalShip::standard(
+                FactionId::Helios,
+                "HSV Dawnbreaker",
+                Vec3::new(-200.0, 300.0, 0.0),
+            ));
+            match_sim.add_capital_ship(CapitalShip::standard(
+                FactionId::Umbra,
+                "UDV Nightfall",
+                Vec3::new(200.0, 300.0, 0.0),
+            ));
+            match_sim.spawn_vehicle(
+                VehicleKind::StarInterceptor,
+                Some(FactionId::Helios),
+                Vec3::new(-180.0, 285.0, 25.0),
+                true,
+            );
+            match_sim.spawn_vehicle(
+                VehicleKind::AssaultBomber,
+                Some(FactionId::Helios),
+                Vec3::new(-175.0, 285.0, 15.0),
+                true,
+            );
+            match_sim.spawn_vehicle(
+                VehicleKind::StarInterceptor,
+                Some(FactionId::Umbra),
+                Vec3::new(180.0, 285.0, 25.0),
+                true,
+            );
+            match_sim.spawn_vehicle(
+                VehicleKind::AssaultBomber,
+                Some(FactionId::Umbra),
+                Vec3::new(175.0, 285.0, 15.0),
+                true,
+            );
+            if pending.theatre == BattleTheatre::SpaceAssault {
+                match_sim.spawn_unit(
+                    FactionId::Helios,
+                    UnitClass::FieldEngineer,
+                    Vec3::new(-180.0, 285.0, 25.0),
+                );
+                match_sim.spawn_unit(
+                    FactionId::Umbra,
+                    UnitClass::FieldEngineer,
+                    Vec3::new(180.0, 285.0, 25.0),
+                );
+            }
+        }
+
+        // Apply planetary ConquestBonuses.
+        for faction in FactionId::ALL {
+            if let Some(bonus) = pending.active_bonuses[faction.index()] {
+                match bonus {
+                    ConquestBonus::Garrison => {
+                        match_sim.reinforcements.add_tickets(faction, 30);
+                    }
+                    ConquestBonus::EnhancedArmor => {
+                        for u in &mut match_sim.units {
+                            if u.faction == faction {
+                                u.max_health *= 1.20;
+                                u.health = u.max_health;
+                            }
+                        }
+                    }
+                    ConquestBonus::Sabotage => {
+                        let enemy = faction.opponent();
+                        match_sim.reinforcements.deduct_tickets(enemy, 15);
+                        for v in &mut match_sim.vehicles {
+                            if v.faction == Some(enemy) {
+                                v.hull *= 0.70;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(match_sim)
+    }
+
+    /// Resolves the queued [`PendingBattle`] using the tactical winner, updating fleet survival,
+    /// sector ownership, credit rewards, and campaign victory status.
+    pub fn resolve_battle(
+        &mut self,
+        battle_winner: FactionId,
+    ) -> Result<BattleResolution, LargeBattleError> {
+        let pending = self
+            .pending_battle
+            .take()
+            .ok_or(LargeBattleError::NoPendingBattle)?;
+
+        // Consume active bonuses that were committed to this engagement.
+        self.queued_bonuses = [None, None];
+
+        let loser = battle_winner.opponent();
+        let mut defeated_fleet_id = None;
+
+        if pending.is_fleet_clash {
+            if let Some(pos) = self
+                .fleets
+                .iter()
+                .position(|f| f.sector_id == pending.sector_id && f.faction == loser)
+            {
+                defeated_fleet_id = Some(self.fleets[pos].id);
+                self.fleets.remove(pos);
+            }
+        } else if battle_winner != pending.attacker {
+            // Failed invasion destroys the attacking fleet token.
+            if let Some(pos) = self
+                .fleets
+                .iter()
+                .position(|f| f.sector_id == pending.sector_id && f.faction == pending.attacker)
+            {
+                defeated_fleet_id = Some(self.fleets[pos].id);
+                self.fleets.remove(pos);
+            }
+        }
+
+        let mut territory_flipped = false;
+        if !pending.is_fleet_clash
+            && let Some(sector) = self.sectors.iter_mut().find(|s| s.id == pending.sector_id)
+            && sector.owner != Some(battle_winner)
+        {
+            sector.owner = Some(battle_winner);
+            territory_flipped = true;
+        }
+
+        let winner_credit_reward = if pending.is_fleet_clash { 500 } else { 400 };
+        self.credits[battle_winner.index()] =
+            self.credits[battle_winner.index()].saturating_add(winner_credit_reward);
+
+        if self.sectors.iter().all(|s| s.owner == Some(battle_winner)) {
+            self.campaign_winner = Some(battle_winner);
+        }
+
+        Ok(BattleResolution {
+            sector_id: pending.sector_id,
+            winner: battle_winner,
+            territory_flipped,
+            defeated_fleet_id,
+            winner_credit_reward,
+        })
+    }
+
+    /// Ends the current faction's strategic turn, collects sector credit income, and passes
+    /// initiative to the opposing faction.
+    pub fn end_turn(&mut self) -> Result<u32, LargeBattleError> {
+        if let Some(winner) = self.campaign_winner {
+            return Err(LargeBattleError::CampaignFinished(winner));
+        }
+        if let Some(ref pending) = self.pending_battle {
+            return Err(LargeBattleError::BattlePending(pending.sector_id));
+        }
+
+        let faction = self.active_faction;
+        let sector_income: u32 = self
+            .sectors
+            .iter()
+            .filter(|s| s.owner == Some(faction))
+            .map(|s| s.credit_yield)
+            .sum();
+        let total_income = Self::BASE_TURN_STIPEND.saturating_add(sector_income);
+        self.credits[faction.index()] = self.credits[faction.index()].saturating_add(total_income);
+
+        self.active_faction = faction.opponent();
+        self.turn = self.turn.saturating_add(1);
+        for fleet in &mut self.fleets {
+            if fleet.faction == self.active_faction {
+                fleet.has_moved_this_turn = false;
+            }
+        }
+
+        Ok(total_income)
+    }
+
+    /// Computes a canonical FNV-1a 64-bit digest of the entire Sector Conquest campaign state.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = SimHasher::new();
+        h.write_u32(self.turn);
+        h.write_u8(self.active_faction.tag());
+        h.write_u32(self.credits[0]);
+        h.write_u32(self.credits[1]);
+        h.write_u8(self.campaign_winner.map_or(0, FactionId::tag));
+        h.write_u8(self.queued_bonuses[0].map_or(0, ConquestBonus::tag));
+        h.write_u8(self.queued_bonuses[1].map_or(0, ConquestBonus::tag));
+
+        h.write_u32(self.sectors.len() as u32);
+        for s in &self.sectors {
+            h.write_u32(s.id);
+            h.write_u8(s.owner.map_or(0, FactionId::tag));
+            h.write_u32(s.credit_yield);
+            h.write_u8(s.theatre.tag());
+        }
+
+        h.write_u32(self.fleets.len() as u32);
+        for f in &self.fleets {
+            h.write_u32(f.id);
+            h.write_u8(f.faction.tag());
+            h.write_u32(f.sector_id);
+            h.write_bool(f.has_moved_this_turn);
+            h.write_u32(f.strength);
+        }
+
+        if let Some(ref p) = self.pending_battle {
+            h.write_bool(true);
+            h.write_u32(p.sector_id);
+            h.write_u8(p.attacker.tag());
+            h.write_u8(p.defender.map_or(0, FactionId::tag));
+            h.write_u8(p.theatre.tag());
+            h.write_bool(p.is_fleet_clash);
+        } else {
+            h.write_bool(false);
+        }
+
+        h.finish()
+    }
+}
+
+// ============================================================================
+// Unit Tests
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn command_post_capture_contention_and_majority_ticket_bleed() {
+        let mut m = InstantActionMatch::new(MatchConfig {
+            tickets_per_faction: 100,
+            bleed_tickets_per_sec_per_excess_post: 2.0,
+            ..MatchConfig::default()
+        });
+
+        let cp_alpha = m.add_command_post(
+            "Alpha Relay",
+            Vec3::new(0.0, 0.0, 0.0),
+            10.0,
+            Some(FactionId::Helios),
+        );
+        let cp_beta = m.add_command_post("Beta Spire", Vec3::new(40.0, 0.0, 0.0), 10.0, None);
+        let _cp_gamma = m.add_command_post(
+            "Gamma Outpost",
+            Vec3::new(80.0, 0.0, 0.0),
+            10.0,
+            Some(FactionId::Umbra),
+        );
+
+        // Place one Helios and one Umbra unit inside Beta Spire (outside weapon range of each other
+        // isn't needed if we keep them inside radius; to isolate capture contention cleanly, test
+        // a short burst before lethal damage resolves).
+        let h_id = m.spawn_unit(
+            FactionId::Helios,
+            UnitClass::HeavyOrdnance,
+            Vec3::new(36.0, 0.0, 0.0),
+        );
+        let u_id = m.spawn_unit(
+            FactionId::Umbra,
+            UnitClass::HeavyOrdnance,
+            Vec3::new(44.0, 0.0, 0.0),
+        );
+
+        // Step 10 ticks while both are alive inside Beta Spire -> must be contested & progress == 0.0.
+        m.step_n(10);
+        let beta = m.command_posts.iter().find(|c| c.id == cp_beta).unwrap();
+        assert!(beta.is_contested);
+        assert_eq!(beta.capture_progress, 0.0);
+        assert_eq!(beta.owner, None);
+
+        // Move Umbra unit out of radius so Helios captures Beta Spire uncontested.
+        m.units.iter_mut().find(|u| u.id == u_id).unwrap().position = Vec3::new(200.0, 0.0, 0.0);
+        // 1 unit * 0.20/sec => 5.0 seconds = 600 ticks to reach +1.0.
+        m.step_n(600);
+
+        let beta = m.command_posts.iter().find(|c| c.id == cp_beta).unwrap();
+        assert!(!beta.is_contested);
+        assert_eq!(beta.owner, Some(FactionId::Helios));
+        assert_eq!(m.owned_command_post_count(FactionId::Helios), 2);
+        assert_eq!(m.owned_command_post_count(FactionId::Umbra), 1);
+
+        // Capturing unit should have received capture battle points.
+        let h_unit = m.units.iter().find(|u| u.id == h_id).unwrap();
+        assert!(h_unit.battle_points >= 6);
+
+        // Spawn selection honors preferred owned post and falls back cleanly.
+        assert_eq!(
+            m.select_spawn_post(FactionId::Helios, Some(cp_beta)),
+            Some(cp_beta)
+        );
+        assert_eq!(
+            m.select_spawn_post(FactionId::Helios, Some(999)),
+            Some(cp_alpha)
+        );
+
+        // Now step 3 seconds (360 ticks): Helios holds 2 vs 1 (excess 1 * 2.0 tickets/sec = 6 tickets bled).
+        let umbra_before = m.reinforcements.tickets(FactionId::Umbra);
+        let helios_before = m.reinforcements.tickets(FactionId::Helios);
+        m.step_n(360);
+        assert_eq!(m.reinforcements.tickets(FactionId::Helios), helios_before);
+        assert_eq!(m.reinforcements.tickets(FactionId::Umbra), umbra_before - 6);
+    }
+
+    #[test]
+    fn elite_class_point_unlock_and_commander_cap() {
+        let mut m = InstantActionMatch::new(MatchConfig::default());
+        let u1 = m.spawn_unit(FactionId::Helios, UnitClass::Vanguard, Vec3::ZERO);
+        let u2 = m.spawn_unit(
+            FactionId::Helios,
+            UnitClass::Vanguard,
+            Vec3::new(5.0, 0.0, 0.0),
+        );
+
+        // JumpTrooper requires 12 points; CommanderHero requires 24 points.
+        let err = m.select_unit_class(u1, UnitClass::JumpTrooper).unwrap_err();
+        assert_eq!(
+            err,
+            LargeBattleError::InsufficientBattlePoints {
+                unit_id: u1,
+                class: UnitClass::JumpTrooper,
+                required: 12,
+                available: 0,
+            }
+        );
+
+        // Award points and unlock JumpTrooper on u1.
+        m.award_battle_points(u1, 15).unwrap();
+        m.select_unit_class(u1, UnitClass::JumpTrooper).unwrap();
+        let unit1 = m.units.iter().find(|u| u.id == u1).unwrap();
+        assert_eq!(unit1.class, UnitClass::JumpTrooper);
+        assert_eq!(unit1.battle_points, 3);
+        assert_eq!(
+            unit1.max_health,
+            UnitClass::JumpTrooper.profile().max_health
+        );
+
+        // Award enough points for CommanderHero on both u1 and u2.
+        m.award_battle_points(u1, 25).unwrap();
+        m.award_battle_points(u2, 30).unwrap();
+        m.select_unit_class(u1, UnitClass::CommanderHero).unwrap();
+
+        // Second CommanderHero on the same faction must be rejected by active cap (1).
+        let cap_err = m
+            .select_unit_class(u2, UnitClass::CommanderHero)
+            .unwrap_err();
+        assert_eq!(
+            cap_err,
+            LargeBattleError::ClassCapReached {
+                faction: FactionId::Helios,
+                class: UnitClass::CommanderHero,
+                cap: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn vehicle_mount_dismount_and_capital_ship_subsystem_assault() {
+        let mut m = InstantActionMatch::new(MatchConfig {
+            theatre: BattleTheatre::SpaceAssault,
+            tickets_per_faction: 200,
+            ..MatchConfig::default()
+        });
+
+        m.add_capital_ship(CapitalShip::standard(
+            FactionId::Helios,
+            "HSV Dawnbreaker",
+            Vec3::new(-200.0, 300.0, 0.0),
+        ));
+        m.add_capital_ship(CapitalShip::standard(
+            FactionId::Umbra,
+            "UDV Nightfall",
+            Vec3::new(200.0, 300.0, 0.0),
+        ));
+
+        let pilot = m.spawn_unit(
+            FactionId::Helios,
+            UnitClass::FieldEngineer,
+            Vec3::new(-195.0, 285.0, 25.0),
+        );
+        let tank = m.spawn_vehicle(
+            VehicleKind::HoverTank,
+            Some(FactionId::Helios),
+            Vec3::new(-194.0, 285.0, 25.0),
+            false,
+        );
+        let bomber = m.spawn_vehicle(
+            VehicleKind::AssaultBomber,
+            Some(FactionId::Helios),
+            Vec3::new(-191.0, 285.0, 25.0),
+            false,
+        );
+
+        // Ground vehicle mount/dismount + space-capability rejection.
+        m.mount_vehicle(pilot, tank).unwrap();
+        assert_eq!(
+            m.transition_vehicle_to_space(tank).unwrap_err(),
+            LargeBattleError::NotSpaceCapable(VehicleKind::HoverTank)
+        );
+        assert_eq!(m.dismount_vehicle(pilot).unwrap(), tank);
+
+        // Mount AssaultBomber and launch into orbital space-assault zone.
+        m.mount_vehicle(pilot, bomber).unwrap();
+        m.transition_vehicle_to_space(bomber).unwrap();
+        assert!(
+            m.vehicles
+                .iter()
+                .find(|v| v.id == bomber)
+                .unwrap()
+                .in_space_zone
+        );
+
+        // Strike Umbra Engines while Shields are up -> shields absorb 65% of damage.
+        let hit_shielded = m
+            .attack_capital_subsystem(pilot, FactionId::Umbra, SubsystemKind::Engines, 100.0)
+            .unwrap();
+        assert!(hit_shielded.shield_absorbed > 0.0);
+        assert!(!hit_shielded.destroyed_now);
+
+        // Destroy Umbra Shields subsystem -> drops exterior shields to 0.
+        let shield_kill = m
+            .attack_capital_subsystem(pilot, FactionId::Umbra, SubsystemKind::Shields, 200.0)
+            .unwrap();
+        assert!(shield_kill.destroyed_now);
+        assert_eq!(shield_kill.tickets_deducted, 25);
+        assert_eq!(
+            m.capital_ships
+                .iter()
+                .find(|s| s.faction == FactionId::Umbra)
+                .unwrap()
+                .shield_integrity,
+            0.0
+        );
+
+        // Destroy remaining 3 subsystems -> Space Assault victory for Helios.
+        for sub in [
+            SubsystemKind::Engines,
+            SubsystemKind::Bridge,
+            SubsystemKind::LifeSupport,
+        ] {
+            let outcome = m
+                .attack_capital_subsystem(pilot, FactionId::Umbra, sub, 300.0)
+                .unwrap();
+            assert!(outcome.destroyed_now);
+        }
+        assert_eq!(m.winner, Some(FactionId::Helios));
+
+        // Land bomber inside Umbra hangar cleanly.
+        m.land_vehicle_in_hangar(bomber, FactionId::Umbra).unwrap();
+        assert!(
+            !m.vehicles
+                .iter()
+                .find(|v| v.id == bomber)
+                .unwrap()
+                .in_space_zone
+        );
+    }
+
+    #[test]
+    fn sector_conquest_turn_fleet_clash_and_territory_flip() {
+        let mut camp = SectorConquestCampaign::new_default_star_map();
+        assert_eq!(camp.turn, 1);
+        assert_eq!(camp.active_faction, FactionId::Helios);
+
+        // Helios purchases Garrison bonus (600 credits) and moves fleet 1 to Kestrel Belt (neutral, sector 2).
+        camp.purchase_bonus(FactionId::Helios, ConquestBonus::Garrison)
+            .unwrap();
+        assert_eq!(camp.credits[FactionId::Helios.index()], 600);
+
+        let move_outcome = camp.move_fleet(1, 2).unwrap();
+        assert_eq!(
+            move_outcome,
+            FleetMoveOutcome::InvasionQueued { sector_id: 2 }
+        );
+
+        // Hand off to Instant Action match and verify Garrison bonus (+30 tickets) applied.
+        let battle = camp.launch_instant_action(0x1234).unwrap();
+        assert_eq!(battle.reinforcements.tickets(FactionId::Helios), 180);
+        assert_eq!(battle.reinforcements.tickets(FactionId::Umbra), 150);
+
+        // Resolve invasion in favor of Helios -> Kestrel Belt flips to Helios.
+        let res = camp.resolve_battle(FactionId::Helios).unwrap();
+        assert!(res.territory_flipped);
+        assert_eq!(res.defeated_fleet_id, None);
+        assert_eq!(
+            camp.sectors.iter().find(|s| s.id == 2).unwrap().owner,
+            Some(FactionId::Helios)
+        );
+
+        // End Helios turn -> income collected, Umbra becomes active.
+        let income = camp.end_turn().unwrap();
+        assert!(income > SectorConquestCampaign::BASE_TURN_STIPEND);
+        assert_eq!(camp.active_faction, FactionId::Umbra);
+        assert_eq!(camp.turn, 2);
+
+        // Umbra moves fleet 2 from Umbra Citadel (6) -> Driftway Relay (4, friendly) -> end turn.
+        assert_eq!(
+            camp.move_fleet(2, 4).unwrap(),
+            FleetMoveOutcome::MovedFriendly { sector_id: 4 }
+        );
+        camp.end_turn().unwrap();
+
+        // Helios moves fleet 1 from Kestrel Belt (2) -> Driftway Relay (4) where Umbra fleet 2 sits -> Fleet Clash!
+        let clash = camp.move_fleet(1, 4).unwrap();
+        assert_eq!(clash, FleetMoveOutcome::FleetClashQueued { sector_id: 4 });
+
+        let space_match = camp.launch_instant_action(0x5678).unwrap();
+        assert_eq!(space_match.config.theatre, BattleTheatre::SpaceAssault);
+        assert_eq!(space_match.capital_ships.len(), 2);
+
+        // Helios wins the fleet clash -> Umbra fleet 2 destroyed.
+        let clash_res = camp.resolve_battle(FactionId::Helios).unwrap();
+        assert_eq!(clash_res.defeated_fleet_id, Some(2));
+        assert!(!clash_res.territory_flipped);
+        assert!(!camp.fleets.iter().any(|f| f.id == 2));
+    }
+
+    fn build_64_unit_battle(seed: u64) -> InstantActionMatch {
+        let mut m = InstantActionMatch::new(MatchConfig {
+            rng_seed: seed,
+            tickets_per_faction: 250,
+            bleed_tickets_per_sec_per_excess_post: 1.5,
+            ..MatchConfig::default()
+        });
+
+        let posts = [
+            m.add_command_post(
+                "West Ridge",
+                Vec3::new(-80.0, 0.0, 0.0),
+                14.0,
+                Some(FactionId::Helios),
+            ),
+            m.add_command_post("North Basin", Vec3::new(-25.0, 0.0, 35.0), 14.0, None),
+            m.add_command_post("Central Plaza", Vec3::new(0.0, 0.0, 0.0), 14.0, None),
+            m.add_command_post("South Foundry", Vec3::new(25.0, 0.0, -35.0), 14.0, None),
+            m.add_command_post(
+                "East Bastion",
+                Vec3::new(80.0, 0.0, 0.0),
+                14.0,
+                Some(FactionId::Umbra),
+            ),
+        ];
+
+        let classes = [
+            UnitClass::Vanguard,
+            UnitClass::HeavyOrdnance,
+            UnitClass::ScoutSniper,
+            UnitClass::FieldEngineer,
+        ];
+
+        for i in 0..32_u32 {
+            let cls = classes[(i as usize) % classes.len()];
+            let row = (i / 8) as f32;
+            let col = (i % 8) as f32;
+            let target_post = posts[1 + ((i as usize) % 3)];
+
+            let h_id = m.spawn_unit(
+                FactionId::Helios,
+                cls,
+                Vec3::new(-70.0 + row * 3.0, 0.0, (col - 3.5) * 4.0),
+            );
+            let h = m.units.iter_mut().find(|u| u.id == h_id).unwrap();
+            h.preferred_spawn_post_id = Some(posts[0]);
+            h.target_post_id = Some(target_post);
+
+            let u_id = m.spawn_unit(
+                FactionId::Umbra,
+                cls,
+                Vec3::new(70.0 - row * 3.0, 0.0, (3.5 - col) * 4.0),
+            );
+            let u = m.units.iter_mut().find(|u| u.id == u_id).unwrap();
+            u.preferred_spawn_post_id = Some(posts[4]);
+            u.target_post_id = Some(target_post);
+        }
+
+        m.spawn_vehicle(
+            VehicleKind::HoverTank,
+            Some(FactionId::Helios),
+            Vec3::new(-60.0, 0.0, 0.0),
+            false,
+        );
+        m.spawn_vehicle(
+            VehicleKind::StriderWalker,
+            Some(FactionId::Umbra),
+            Vec3::new(60.0, 0.0, 0.0),
+            false,
+        );
+
+        m
+    }
+
+    #[test]
+    fn sixty_four_unit_battle_determinism() {
+        let mut a = build_64_unit_battle(0xdead_beef_cafe_0001);
+        let mut b = build_64_unit_battle(0xdead_beef_cafe_0001);
+        let mut c = build_64_unit_battle(0xdead_beef_cafe_0002);
+
+        a.step_n(600);
+        b.step_n(600);
+        c.step_n(600);
+
+        assert_eq!(a.units.len(), 64);
+        assert_eq!(a.state_digest(), b.state_digest());
+        assert_eq!(a, b);
+        assert_ne!(a.state_digest(), c.state_digest());
+
+        // Verify meaningful combat & tactical progression occurred.
+        let total_elims =
+            a.reinforcements.total_eliminations[0] + a.reinforcements.total_eliminations[1];
+        assert!(
+            total_elims > 0,
+            "expected combat eliminations in 64-unit battle"
+        );
+    }
+
+    #[test]
+    fn high_throughput_120hz_stepping() {
+        let mut m = build_64_unit_battle(0x9999_8888_7777_6666);
+        let start = Instant::now();
+        m.step_n(2_400); // 20 simulated seconds @ 120 Hz
+        let elapsed = start.elapsed();
+
+        assert!(m.tick > 0);
+        assert!(
+            elapsed.as_secs_f64() < 5.0,
+            "2,400 ticks of 64-unit battle took too long: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn serde_roundtrip_preserves_match_and_campaign_digests() {
+        let mut m = build_64_unit_battle(0x1111_2222);
+        m.step_n(180);
+        let m_json = serde_json::to_string(&m).unwrap();
+        let m_back: InstantActionMatch = serde_json::from_str(&m_json).unwrap();
+        assert_eq!(m.state_digest(), m_back.state_digest());
+
+        let mut camp = SectorConquestCampaign::new_default_star_map();
+        camp.purchase_bonus(FactionId::Helios, ConquestBonus::Sabotage)
+            .unwrap();
+        camp.move_fleet(1, 2).unwrap();
+        let c_json = serde_json::to_string(&camp).unwrap();
+        let c_back: SectorConquestCampaign = serde_json::from_str(&c_json).unwrap();
+        assert_eq!(camp.state_digest(), c_back.state_digest());
+    }
+}

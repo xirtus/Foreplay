@@ -1,0 +1,22 @@
+[package]
+name = "foreplay-wetness"
+description = "One wetness model for every surface: pore saturation and a surface film, per-material soak, drain and drying, runoff into puddles, and the matching look. Built from foreplay-sand's wet sand."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+repository.workspace = true
+
+[dependencies]
+libm = "0.2"
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+wgpu = { workspace = true }
+pollster = { workspace = true }
+bytemuck = { workspace = true }
+image = { workspace = true }
+
+[[example]]
+name = "wet_chart"
+path = "examples/wet_chart.rs"

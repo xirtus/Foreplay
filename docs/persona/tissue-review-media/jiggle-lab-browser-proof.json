@@ -1,0 +1,2434 @@
+{
+  "schema": "foreplay.persona.tissue-lab-browser-proof/1",
+  "generatedAt": "2026-12-21T07:32:25.457Z",
+  "url": "http://127.0.0.1:8767/#library?item=dfb4cbfc446e4440b6c5a937",
+  "viewport": {
+    "width": 1440,
+    "height": 1100
+  },
+  "rate_ticks_per_second": 120,
+  "checks": [
+    {
+      "pass": true,
+      "message": "lab opens on Block level 3 (1296 tets), amplitude max 80"
+    },
+    {
+      "pass": true,
+      "message": "Block bounce still runs (32.4 mm peak, 0 rollbacks)"
+    },
+    {
+      "pass": true,
+      "message": "Body button Tina · breasts loads breast_left, breast_right"
+    },
+    {
+      "pass": true,
+      "message": "Tina Motion level slider is re-ranged to 0..30 (max 30)"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Bounce: actual max |pos-rest| = 31.1 mm (was 0.7-3.1 mm)"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Bounce: non-rigid residual 18.2 mm after removing mean translation"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Bounce: body anchor stays [0,0,0] (max 0) and pinned rim error 0.00 µm"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Bounce: 0 rollbacks (30 s steady-state probe in verify_wasm)"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Bounce moves the WHOLE organ skin: 13.0 mm skin peak, mean 6.38 mm, 743/882 body verts >=0.5 mm, 264.9 cm² per breast bound (was a 26.5 cm² cup)"
+    },
+    {
+      "pass": true,
+      "message": "Tina breasts: both regions move the whole skin (left peak 12.6 mm / 260.5 cm², right peak 13.0 mm / 269.2 cm²)"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast mask now covers the upper pole: rest y 1.1330..1.3268 (was 1.1998..1.2746), 115/142 (L) and 113/150 (R) verts above the cage top move >=0.5 mm, upper mean 4.82/4.83 mm vs lower 7.71/7.26 mm"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast upper pole above the OLD mask top (y>=1.2746) now moves: L 80/103 (mean 3.67 mm), R 78/109 (mean 3.63 mm)"
+    },
+    {
+      "pass": true,
+      "message": "Tina chest follows the breast: mask reaches rest y 1.3268 (was 1.2992), 31/50 (L) and 31/54 (R) verts ABOVE the old 1.2992 top move >=0.5 mm, chest mean 1.56/1.62 mm; 265 cm² per breast (was 132)"
+    },
+    {
+      "pass": true,
+      "message": "Tina default ring: 0 rollbacks, worst tet 0.74 over 840 ticks"
+    },
+    {
+      "pass": true,
+      "message": "Tina default ring: half-life 20 ticks (0.167 s) vs 6 ticks (0.05 s) before feel tuning"
+    },
+    {
+      "pass": true,
+      "message": "Tina default ring: 4 visible rebounds [0.01632,0.00572,0.00217,0.001] m, 4 direction reversals, overshoot 20 % of stop displacement"
+    },
+    {
+      "pass": true,
+      "message": "Tina default drive peak 26.8 mm stays below the 45 mm displacement cap"
+    },
+    {
+      "pass": true,
+      "message": "Ragdoll field lowers the worst surface bend: 42.47° (raw weights) -> 23.12° (ragdoll), displacement peak 21.53 -> 12.97 mm"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Sway: actual 45.0 mm peak, non-rigid 26.1 mm, 0 rollbacks"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Sway moves the whole skin: 21.8 mm, 780/882 body verts >=0.5 mm"
+    },
+    {
+      "pass": true,
+      "message": "Run selects a 2.8 steps/s cadence (2.8)"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Run 20 s: 0 rollbacks, worst tet 0.56, peak 14.02 mm"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Run has spectral peaks at cadence (3.54 mm at 2.8 Hz) and 2× (0.46 mm at 5.6 Hz)"
+    },
+    {
+      "pass": true,
+      "message": "Run left/right lateral alternation: x correlation -0.976"
+    },
+    {
+      "pass": true,
+      "message": "Run phase lag at cadence: 13.2 ticks (109.6 ms)"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Swing: 0 rollbacks, worst tet 0.93, peak L/R 8.74/10.01 mm"
+    },
+    {
+      "pass": true,
+      "message": "Swing left/right breasts swing opposite phase: z correlation -0.931"
+    },
+    {
+      "pass": true,
+      "message": "Swing lag vs torso yaw pulse: 8 ticks (corr 0.966)"
+    },
+    {
+      "pass": true,
+      "message": "External anchor API (setAnchorMotion) drives tissue: peak 6.67 mm"
+    },
+    {
+      "pass": true,
+      "message": "Tina Pinch still works: 18.5 mm deformation, pinch sphere visible=true"
+    },
+    {
+      "pass": true,
+      "message": "Tina Pinch skin deformation is also whole-organ: 7.7 mm, 522/882 body verts >=0.5 mm"
+    },
+    {
+      "pass": true,
+      "message": "Tina offers whole-organ Press and Grip motion buttons alongside Bounce / Sway / Pinch"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Press compresses 12.0 mm with 0 rollbacks (one whole-organ plate)"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Press moves 68/70 free cage verts >=0.5 mm (97%), silhouette width grows 16.25% (e1 16.25%, e2 -22.64%), peak 17.0 mm"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Press deforms the whole skin: 12.6 mm peak, 737/882 body verts >=0.5 mm"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Grip squeezes 12.0 mm across the free surface with 0 rollbacks (two opposed pads)"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Grip moves 70/70 free cage verts >=0.5 mm (100%), silhouette width grows 13.02%, peak 15.9 mm"
+    },
+    {
+      "pass": true,
+      "message": "Tina breast Grip deforms the whole skin: 7.8 mm peak, 668/882 body verts >=0.5 mm"
+    },
+    {
+      "pass": true,
+      "message": "Contact depth slider changes the press: 12 mm -> 12.0 mm, 6 mm -> 6.0 mm"
+    },
+    {
+      "pass": true,
+      "message": "Motion level slider changes magnitude: level 10 -> 4.8 mm, level 30 -> 12.5 mm"
+    },
+    {
+      "pass": true,
+      "message": "Rate slider changes cadence: 0.75 Hz -> 0.76 Hz measured, 1.5 Hz -> 1.49 Hz measured"
+    },
+    {
+      "pass": true,
+      "message": "Damping slider changes the response: 12/s -> 16.4 mm, 24/s -> 8.3 mm"
+    },
+    {
+      "pass": true,
+      "message": "Shear slider changes the response: 500 Pa -> 7.5 mm, 1000 Pa -> 5.2 mm"
+    },
+    {
+      "pass": true,
+      "message": "Bulk slider changes the response: 10 kPa -> 4.7 mm, 100 kPa -> 5.2 mm"
+    },
+    {
+      "pass": true,
+      "message": "Iterations slider changes the response: 8 -> 1.8 mm, 4 -> 5.2 mm"
+    },
+    {
+      "pass": true,
+      "message": "Substeps slider changes the response: 2 -> 1.6 mm, 1 -> 5.2 mm"
+    },
+    {
+      "pass": true,
+      "message": "Pause stops the clock (517->517), Play resumes (559), button label \"Play\" during pause; live play 399->435"
+    },
+    {
+      "pass": true,
+      "message": "Reset restarts the simulation while paused (tick 665 -> 1, history 1)"
+    },
+    {
+      "pass": true,
+      "message": "Tina glute Bounce: actual max |pos-rest| = 15.7 mm"
+    },
+    {
+      "pass": true,
+      "message": "Tina glute Bounce: non-rigid residual 9.4 mm"
+    },
+    {
+      "pass": true,
+      "message": "Tina glute Bounce: anchor [0,0,0], pinned rim fixed, 0 rollbacks"
+    },
+    {
+      "pass": true,
+      "message": "Tina glute Bounce moves the WHOLE organ skin: 7.6 mm skin peak, mean 2.03 mm, 377/567 body verts >=0.5 mm, 289.4 cm² per glute bound (was a 22.2 cm² cup)"
+    },
+    {
+      "pass": true,
+      "message": "Tina glutes: both regions move the whole skin (left peak 7.6 mm / 287.4 cm², right peak 7.3 mm / 291.4 cm²)"
+    },
+    {
+      "pass": true,
+      "message": "Tina glute mask now covers the whole glute: rest y 0.7902..0.9876 (was 0.8399..0.9284), 75/104 (L) and 75/106 (R) verts above the cage top move >=0.5 mm, upper mean 2.54/2.41 mm vs lower 2.61/2.40 mm"
+    },
+    {
+      "pass": true,
+      "message": "Tina glute Sway: actual 31.3 mm peak, 0 rollbacks"
+    },
+    {
+      "pass": true,
+      "message": "Tina glute Sway moves the whole skin: 14.3 mm, 394/567 body verts >=0.5 mm"
+    },
+    {
+      "pass": true,
+      "message": "Tina glute ring: 0 rollbacks, worst tet 0.81"
+    },
+    {
+      "pass": true,
+      "message": "Tina glute ring: half-life 13 ticks, 6 rebounds, overshoot 57 %"
+    },
+    {
+      "pass": true,
+      "message": "Tina glute Run 20 s: 0 rollbacks, worst tet 0.59, cadence peak 5.82 mm, left/right corr -0.942"
+    },
+    {
+      "pass": true,
+      "message": "Tina glute Press: 12.0 mm compression, 12/12 free verts moved, silhouette +52.77%, 0 rollbacks"
+    },
+    {
+      "pass": true,
+      "message": "Tina glute Press deforms the whole skin: 21.4 mm peak, 560/567 body verts >=0.5 mm"
+    },
+    {
+      "pass": true,
+      "message": "Tina glute Grip: 12.0 mm squeeze, 12/12 free verts moved, silhouette +22.09%, 0 rollbacks"
+    },
+    {
+      "pass": true,
+      "message": "Wireframe toggle shows the tetrahedral mesh"
+    },
+    {
+      "pass": true,
+      "message": "Tina clothing toggle shows the static rest-pose clothing"
+    },
+    {
+      "pass": true,
+      "message": "Body button Block returns the canonical 1,296-tet cage and its 0..80 mm amplitude range"
+    },
+    {
+      "pass": true,
+      "message": "no page errors (0)"
+    }
+  ],
+  "measurements": {
+    "blockBounce": {
+      "ticks": 240,
+      "freeCount": 294,
+      "peak": 0.03237529694194214,
+      "peakTick": 102,
+      "peakNonRigid": 0.005809815250894012,
+      "anchorMax": 0.03,
+      "pinError": 2.204364202304404e-17,
+      "worstTetMin": 0.9758480191230774,
+      "driftMaxPct": 0.015521049499511719,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 241,
+      "skinPeak": 0,
+      "skinPeakTick": 0,
+      "skinPeakStats": null,
+      "skinRegionPeaks": {},
+      "skinMaskY": {
+        "min": null,
+        "max": null
+      },
+      "signedHz": 0
+    },
+    "breastBounce": {
+      "ticks": 480,
+      "freeCount": 35,
+      "peak": 0.031113990678521955,
+      "peakTick": 241,
+      "peakNonRigid": 0.018184788102531213,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.6372486352920532,
+      "driftMaxPct": 0.7751723498328866,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 481,
+      "skinPeak": 0.012971118157595352,
+      "skinPeakTick": 241,
+      "skinPeakStats": {
+        "peak": 0.012971118157595352,
+        "mean": 0.006377879722616225,
+        "moved": 743,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.012098686289745714,
+            "mean": 0.006305533058799719,
+            "moved": 370,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.012971118157595352,
+            "mean": 0.00644733251988007,
+            "moved": 373,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.012621623419999077,
+          "mean": 0.00676178753916819,
+          "moved": 377,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 115,
+            "upperMean": 0.004815805475900266,
+            "lowerN": 290,
+            "lowerMean": 0.007714647721871789,
+            "abovePriorN": 103,
+            "abovePriorMoved": 80,
+            "abovePriorMean": 0.00367061304594412,
+            "chestN": 50,
+            "chestMoved": 31,
+            "chestMean": 0.0015554511450812428
+          }
+        },
+        "breast_right": {
+          "peak": 0.012971118157595352,
+          "mean": 0.00644733251988007,
+          "moved": 373,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 113,
+            "upperMean": 0.004831682062022367,
+            "lowerN": 300,
+            "lowerMean": 0.0072551577488089184,
+            "abovePriorN": 109,
+            "abovePriorMoved": 78,
+            "abovePriorMean": 0.003630230124059474,
+            "chestN": 54,
+            "chestMoved": 31,
+            "chestMean": 0.0016221696937475756
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 1.4939994495959588
+    },
+    "breastRing": {
+      "driveTicks": 240,
+      "tailTicks": 600,
+      "drivePeak": 0.026799,
+      "stopDisplacement": 0.01728,
+      "halfLifeTicks": 20,
+      "halfLifeSeconds": 0.167,
+      "rebounds": 4,
+      "reboundAmplitudes": [
+        0.01632,
+        0.00572,
+        0.00217,
+        0.001
+      ],
+      "oscillations": 4,
+      "overshoot": 0.203,
+      "rollbacks": 0,
+      "worstTetMin": 0.7387077808380127,
+      "driftMaxPct": 0.42367668623762844,
+      "tailSampleEvery10Ticks": [
+        17.28,
+        15.78,
+        8.34,
+        3.8,
+        5.57,
+        3.79,
+        1.31,
+        2.02,
+        1.81,
+        0.49,
+        0.94,
+        0.69,
+        0.27,
+        0.39,
+        0.34,
+        0.13,
+        0.15,
+        0.14,
+        0.06,
+        0.05,
+        0.06,
+        0.04,
+        0.01,
+        0.03,
+        0.03,
+        0.02,
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0,
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0,
+        0,
+        0.01,
+        0.01,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0.01,
+        0,
+        0
+      ]
+    },
+    "curvature": {
+      "weights": {
+        "maxDihedralChangeDeg": 42.47,
+        "maxAngleTick": 322,
+        "maxDispMm": 21.53
+      },
+      "ragdoll": {
+        "maxDihedralChangeDeg": 23.12,
+        "maxAngleTick": 478,
+        "maxDispMm": 12.97
+      }
+    },
+    "breastSway": {
+      "ticks": 480,
+      "freeCount": 35,
+      "peak": 0.04499661532377826,
+      "peakTick": 87,
+      "peakNonRigid": 0.026100676426395637,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.5020039677619934,
+      "driftMaxPct": 0.5115891009809026,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 481,
+      "skinPeak": 0.021804485021934383,
+      "skinPeakTick": 87,
+      "skinPeakStats": {
+        "peak": 0.021804485021934383,
+        "mean": 0.010579200839407894,
+        "moved": 780,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.021804485021934383,
+            "mean": 0.01117891181647513,
+            "moved": 389,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.021196238288207717,
+            "mean": 0.010003478301423348,
+            "moved": 391,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.021804485021934383,
+          "mean": 0.01117891181647513,
+          "moved": 389,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 122,
+            "upperMean": 0.008094927126919775,
+            "lowerN": 290,
+            "lowerMean": 0.012689000871360835,
+            "abovePriorN": 103,
+            "abovePriorMoved": 86,
+            "abovePriorMean": 0.006232690393074646,
+            "chestN": 50,
+            "chestMoved": 36,
+            "chestMean": 0.002728008317739366
+          }
+        },
+        "breast_right": {
+          "peak": 0.021311925220885656,
+          "mean": 0.009984879004459896,
+          "moved": 391,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 122,
+            "upperMean": 0.006197836502254846,
+            "lowerN": 300,
+            "lowerMean": 0.011878400255562421,
+            "abovePriorN": 109,
+            "abovePriorMoved": 86,
+            "abovePriorMean": 0.00493104014417725,
+            "chestN": 54,
+            "chestMoved": 38,
+            "chestMean": 0.002631358963518285
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 1.5000448855517252
+    },
+    "breastRun": {
+      "ticks": 2400,
+      "frequency": 2.8,
+      "cadenceAmpMm": 3.54,
+      "harmonic2Mm": 0.46,
+      "phaseLagTicks": 13.2,
+      "phaseLagMs": 109.6,
+      "xCorrelationLR": -0.976,
+      "peakMm": 14.02,
+      "best": [
+        0.014015693748459875,
+        0.013754849610762234
+      ],
+      "bi": [
+        17,
+        49
+      ],
+      "rollbacks": 0,
+      "worstTetMin": 0.55633145570755,
+      "driftMaxPct": 0.6509567772954528
+    },
+    "breastSwing": {
+      "ticks": 720,
+      "peakLmm": 8.74,
+      "peakRmm": 10.01,
+      "zCorrelationLR": -0.931,
+      "xCorrelationLR": 0.968,
+      "phaseLagTicks": 8,
+      "phaseCorrelation": 0.966,
+      "rollbacks": 0,
+      "worstTetMin": 0.9305272102355957
+    },
+    "anchorProbe": {
+      "peak": 0.006670111184171416,
+      "hasSetters": true
+    },
+    "breastPinch": {
+      "ticks": 360,
+      "freeCount": 35,
+      "peak": 0.018487675961942243,
+      "peakTick": 66,
+      "peakNonRigid": 0.016624510644898345,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.6129825711250305,
+      "driftMaxPct": 0.3740068987696188,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 361,
+      "skinPeak": 0.007684880073683598,
+      "skinPeakTick": 68,
+      "skinPeakStats": {
+        "peak": 0.007684880073683598,
+        "mean": 0.0012532555012004377,
+        "moved": 522,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.007684880073683598,
+            "mean": 0.0015872281941630446,
+            "moved": 294,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.004834503324532761,
+            "mean": 0.0009326417159563352,
+            "moved": 228,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.007684880073683598,
+          "mean": 0.0015872281941630446,
+          "moved": 294,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 92,
+            "upperMean": 0.0014059872039472662,
+            "lowerN": 290,
+            "lowerMean": 0.0016759737824755987,
+            "abovePriorN": 103,
+            "abovePriorMoved": 59,
+            "abovePriorMean": 0.00098181123005305,
+            "chestN": 50,
+            "chestMoved": 15,
+            "chestMean": 0.00042510467571290006
+          }
+        },
+        "breast_right": {
+          "peak": 0.005283990558782505,
+          "mean": 0.0009054487743328109,
+          "moved": 229,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 37,
+            "upperMean": 0.000355535832280187,
+            "lowerN": 300,
+            "lowerMean": 0.0011804052453591226,
+            "abovePriorN": 109,
+            "abovePriorMoved": 17,
+            "abovePriorMean": 0.0002640591001076929,
+            "chestN": 54,
+            "chestMoved": 1,
+            "chestMean": 0.0001484387929346226
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 5.335106909259955
+    },
+    "breastPress": {
+      "ticks": 240,
+      "motion": "press",
+      "depthPeakMm": 12.000973402329196,
+      "peakTick": 149,
+      "movedPeak": 68,
+      "freeCount": 70,
+      "movedFraction": 0.9714285714285714,
+      "e1GainPct": 16.251855648044746,
+      "e2GainPct": -22.639097333818704,
+      "silhouetteGainPct": 16.251855648044746,
+      "skinPeak": 0.012592203809917721,
+      "skinPeakMax": 0.012592203809917721,
+      "skinMoved": 737,
+      "skinCount": 882,
+      "peakDispMm": 17.018155640044945,
+      "volumeMin": 0.9953860139506717,
+      "worstTetMin": 0.8145805597305298,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 241
+    },
+    "breastGrip": {
+      "ticks": 240,
+      "motion": "grip",
+      "depthPeakMm": 12.001998467198696,
+      "peakTick": 149,
+      "movedPeak": 70,
+      "freeCount": 70,
+      "movedFraction": 1,
+      "e1GainPct": -36.28505376441644,
+      "e2GainPct": 13.021031778079916,
+      "silhouetteGainPct": 13.021031778079916,
+      "skinPeak": 0.007806242957940178,
+      "skinPeakMax": 0.008027071203173102,
+      "skinMoved": 668,
+      "skinCount": 882,
+      "peakDispMm": 15.899909743402135,
+      "volumeMin": 0.9969381003168207,
+      "worstTetMin": 0.7086673378944397,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 241
+    },
+    "breastPress6": {
+      "ticks": 240,
+      "motion": "press",
+      "depthPeakMm": 6.000994798078335,
+      "peakTick": 149,
+      "movedPeak": 56,
+      "freeCount": 70,
+      "movedFraction": 0.8,
+      "e1GainPct": 4.623904967780201,
+      "e2GainPct": -11.640559891787404,
+      "silhouetteGainPct": 4.623904967780201,
+      "skinPeak": 0.004266656950542939,
+      "skinPeakMax": 0.004266656950542939,
+      "skinMoved": 423,
+      "skinCount": 882,
+      "peakDispMm": 7.50225844028757,
+      "volumeMin": 0.9991333068337,
+      "worstTetMin": 0.7819082736968994,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 241
+    },
+    "amplitude30before": {
+      "ticks": 360,
+      "freeCount": 35,
+      "peak": 0.012515492776910189,
+      "peakTick": 109,
+      "peakNonRigid": 0.00876805948011444,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.8549329042434692,
+      "driftMaxPct": 0.5641991405703761,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 361,
+      "skinPeak": 0.005016563436865523,
+      "skinPeakTick": 46,
+      "skinPeakStats": {
+        "peak": 0.005016563436865523,
+        "mean": 0.0024486945555664778,
+        "moved": 667,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.004756156163567719,
+            "mean": 0.0024568512079524737,
+            "moved": 333,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.005016563436865523,
+            "mean": 0.002440864169275922,
+            "moved": 334,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.004756714173261343,
+          "mean": 0.002432590718824159,
+          "moved": 332,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 95,
+            "upperMean": 0.0018508115418281886,
+            "lowerN": 290,
+            "lowerMean": 0.002717461902042879,
+            "abovePriorN": 103,
+            "abovePriorMoved": 63,
+            "abovePriorMean": 0.0013931904411478278,
+            "chestN": 50,
+            "chestMoved": 19,
+            "chestMean": 0.0005635966228176005
+          }
+        },
+        "breast_right": {
+          "peak": 0.005016563436865523,
+          "mean": 0.002440864169275922,
+          "moved": 334,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 96,
+            "upperMean": 0.0018531426385424198,
+            "lowerN": 300,
+            "lowerMean": 0.0027347249346426706,
+            "abovePriorN": 109,
+            "abovePriorMoved": 64,
+            "abovePriorMean": 0.001388228517480233,
+            "chestN": 54,
+            "chestMoved": 21,
+            "chestMean": 0.0006128669269521806
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 2.803623913351323
+    },
+    "amplitude10": {
+      "ticks": 360,
+      "freeCount": 35,
+      "peak": 0.004831763295086236,
+      "peakTick": 170,
+      "peakNonRigid": 0.003137971394464118,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.9468462467193604,
+      "driftMaxPct": 0.15531715445664673,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 361,
+      "skinPeak": 0.0021564682085208893,
+      "skinPeakTick": 44,
+      "skinPeakStats": {
+        "peak": 0.0021564682085208893,
+        "mean": 0.0010391559378559515,
+        "moved": 569,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.0021564682085208893,
+            "mean": 0.001076214430483344,
+            "moved": 285,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.002102494909008655,
+            "mean": 0.0010035797849336544,
+            "moved": 284,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.0021564682085208893,
+          "mean": 0.001076214430483344,
+          "moved": 285,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 77,
+            "upperMean": 0.0008305440407338884,
+            "lowerN": 290,
+            "lowerMean": 0.0011965082075330777,
+            "abovePriorN": 103,
+            "abovePriorMoved": 46,
+            "abovePriorMean": 0.0006240667324286057,
+            "chestN": 50,
+            "chestMoved": 7,
+            "chestMean": 0.00025031517719790135
+          }
+        },
+        "breast_right": {
+          "peak": 0.0021302191718114566,
+          "mean": 0.0010213716662914247,
+          "moved": 285,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 77,
+            "upperMean": 0.0007690804445128581,
+            "lowerN": 300,
+            "lowerMean": 0.0011475172771807083,
+            "abovePriorN": 109,
+            "abovePriorMoved": 46,
+            "abovePriorMean": 0.0005787714086059181,
+            "chestN": 54,
+            "chestMoved": 8,
+            "chestMean": 0.0002590680738884415
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 2.778186231601414
+    },
+    "amplitude30": {
+      "ticks": 360,
+      "freeCount": 35,
+      "peak": 0.012515492776910189,
+      "peakTick": 109,
+      "peakNonRigid": 0.00876805948011444,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.8549329042434692,
+      "driftMaxPct": 0.5641991405703761,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 361,
+      "skinPeak": 0.005016563436865523,
+      "skinPeakTick": 46,
+      "skinPeakStats": {
+        "peak": 0.005016563436865523,
+        "mean": 0.0024486945555664778,
+        "moved": 667,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.004756156163567719,
+            "mean": 0.0024568512079524737,
+            "moved": 333,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.005016563436865523,
+            "mean": 0.002440864169275922,
+            "moved": 334,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.004756714173261343,
+          "mean": 0.002432590718824159,
+          "moved": 332,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 95,
+            "upperMean": 0.0018508115418281886,
+            "lowerN": 290,
+            "lowerMean": 0.002717461902042879,
+            "abovePriorN": 103,
+            "abovePriorMoved": 63,
+            "abovePriorMean": 0.0013931904411478278,
+            "chestN": 50,
+            "chestMoved": 19,
+            "chestMean": 0.0005635966228176005
+          }
+        },
+        "breast_right": {
+          "peak": 0.005016563436865523,
+          "mean": 0.002440864169275922,
+          "moved": 334,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 96,
+            "upperMean": 0.0018531426385424198,
+            "lowerN": 300,
+            "lowerMean": 0.0027347249346426706,
+            "abovePriorN": 109,
+            "abovePriorMoved": 64,
+            "abovePriorMean": 0.001388228517480233,
+            "chestN": 54,
+            "chestMoved": 21,
+            "chestMean": 0.0006128669269521806
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 2.803623913351323
+    },
+    "rate075": {
+      "ticks": 480,
+      "freeCount": 35,
+      "peak": 0.0450000542780772,
+      "peakTick": 467,
+      "peakNonRigid": 0.027615108640052267,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.4236515760421753,
+      "driftMaxPct": 0.7544731593807752,
+      "rollbacks": 3,
+      "stateRollbacks": 3,
+      "finalTick": 481,
+      "skinPeak": 0.023566558336535006,
+      "skinPeakTick": 152,
+      "skinPeakStats": {
+        "peak": 0.023566558336535006,
+        "mean": 0.0070376071757361856,
+        "moved": 711,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.0035478792924724945,
+            "mean": 0.0017958291740096878,
+            "moved": 320,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.023566558336535006,
+            "mean": 0.012069714057393625,
+            "moved": 391,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.023329277119453883,
+          "mean": 0.012518760246450529,
+          "moved": 391,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 122,
+            "upperMean": 0.008909874497444379,
+            "lowerN": 290,
+            "lowerMean": 0.014285869820101806,
+            "abovePriorN": 103,
+            "abovePriorMoved": 86,
+            "abovePriorMean": 0.00676608795927756,
+            "chestN": 50,
+            "chestMoved": 36,
+            "chestMean": 0.0028764874161748668
+          }
+        },
+        "breast_right": {
+          "peak": 0.023566558336535006,
+          "mean": 0.012069714057393625,
+          "moved": 391,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 122,
+            "upperMean": 0.00842594717216206,
+            "lowerN": 300,
+            "lowerMean": 0.013891597500009387,
+            "abovePriorN": 109,
+            "abovePriorMoved": 86,
+            "abovePriorMean": 0.006390896983809539,
+            "chestN": 54,
+            "chestMoved": 38,
+            "chestMean": 0.002980629466681207
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 0.7594917292557984
+    },
+    "rate15": {
+      "ticks": 480,
+      "freeCount": 35,
+      "peak": 0.031113990678521955,
+      "peakTick": 241,
+      "peakNonRigid": 0.018184788102531213,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.6372486352920532,
+      "driftMaxPct": 0.7751723498328866,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 481,
+      "skinPeak": 0.012971118157595352,
+      "skinPeakTick": 241,
+      "skinPeakStats": {
+        "peak": 0.012971118157595352,
+        "mean": 0.006377879722616225,
+        "moved": 743,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.012098686289745714,
+            "mean": 0.006305533058799719,
+            "moved": 370,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.012971118157595352,
+            "mean": 0.00644733251988007,
+            "moved": 373,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.012621623419999077,
+          "mean": 0.00676178753916819,
+          "moved": 377,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 115,
+            "upperMean": 0.004815805475900266,
+            "lowerN": 290,
+            "lowerMean": 0.007714647721871789,
+            "abovePriorN": 103,
+            "abovePriorMoved": 80,
+            "abovePriorMean": 0.00367061304594412,
+            "chestN": 50,
+            "chestMoved": 31,
+            "chestMean": 0.0015554511450812428
+          }
+        },
+        "breast_right": {
+          "peak": 0.012971118157595352,
+          "mean": 0.00644733251988007,
+          "moved": 373,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 113,
+            "upperMean": 0.004831682062022367,
+            "lowerN": 300,
+            "lowerMean": 0.0072551577488089184,
+            "abovePriorN": 109,
+            "abovePriorMoved": 78,
+            "abovePriorMean": 0.003630230124059474,
+            "chestN": 54,
+            "chestMoved": 31,
+            "chestMean": 0.0016221696937475756
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 1.4939994495959588
+    },
+    "damping12": {
+      "ticks": 360,
+      "freeCount": 35,
+      "peak": 0.01643420418977651,
+      "peakTick": 77,
+      "peakNonRigid": 0.008364802780631623,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.8468218445777893,
+      "driftMaxPct": 0.49428374575395395,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 361,
+      "skinPeak": 0.007334606133601172,
+      "skinPeakTick": 77,
+      "skinPeakStats": {
+        "peak": 0.007334606133601172,
+        "mean": 0.003791061305653285,
+        "moved": 716,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.007195945644677955,
+            "mean": 0.0038085598660926767,
+            "moved": 357,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.007334606133601172,
+            "mean": 0.003774262687631468,
+            "moved": 359,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.007228702011748303,
+          "mean": 0.0038254764967777283,
+          "moved": 357,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 106,
+            "upperMean": 0.0028588868797450617,
+            "lowerN": 290,
+            "lowerMean": 0.004298772102359247,
+            "abovePriorN": 103,
+            "abovePriorMoved": 72,
+            "abovePriorMean": 0.0021535405808683445,
+            "chestN": 50,
+            "chestMoved": 25,
+            "chestMean": 0.0008746154976518831
+          }
+        },
+        "breast_right": {
+          "peak": 0.007334606133601172,
+          "mean": 0.003774262687631468,
+          "moved": 359,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 107,
+            "upperMean": 0.002744790015665019,
+            "lowerN": 300,
+            "lowerMean": 0.0042889990236146935,
+            "abovePriorN": 109,
+            "abovePriorMoved": 72,
+            "abovePriorMean": 0.002070379848448689,
+            "chestN": 54,
+            "chestMoved": 27,
+            "chestMean": 0.0009353111222526902
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 1.4911247409333277
+    },
+    "damping24": {
+      "ticks": 360,
+      "freeCount": 35,
+      "peak": 0.008289319360113526,
+      "peakTick": 72,
+      "peakNonRigid": 0.004297001598954038,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.903091311454773,
+      "driftMaxPct": 0.3531795699804108,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 361,
+      "skinPeak": 0.0036408655200696216,
+      "skinPeakTick": 73,
+      "skinPeakStats": {
+        "peak": 0.0036408655200696216,
+        "mean": 0.0017369353642374546,
+        "moved": 640,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.0036408655200696216,
+            "mean": 0.001836595841429342,
+            "moved": 320,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.003368488538690651,
+            "mean": 0.0016412613061332426,
+            "moved": 320,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.0036408655200696216,
+          "mean": 0.001836595841429342,
+          "moved": 320,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 91,
+            "upperMean": 0.0014414112719682282,
+            "lowerN": 290,
+            "lowerMean": 0.002030100009924092,
+            "abovePriorN": 103,
+            "abovePriorMoved": 59,
+            "abovePriorMean": 0.0010738097926247443,
+            "chestN": 50,
+            "chestMoved": 16,
+            "chestMean": 0.00041833183897317075
+          }
+        },
+        "breast_right": {
+          "peak": 0.003614975225746491,
+          "mean": 0.0017547050849348173,
+          "moved": 320,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 91,
+            "upperMean": 0.0013505573182766202,
+            "lowerN": 300,
+            "lowerMean": 0.0019567789682639167,
+            "abovePriorN": 109,
+            "abovePriorMoved": 59,
+            "abovePriorMean": 0.0010058257245928444,
+            "chestN": 54,
+            "chestMoved": 18,
+            "chestMean": 0.00043460377616708393
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 1.4909351567375844
+    },
+    "shear500": {
+      "ticks": 360,
+      "freeCount": 35,
+      "peak": 0.00747721241221303,
+      "peakTick": 313,
+      "peakNonRigid": 0.0038923372645449693,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.910042405128479,
+      "driftMaxPct": 0.26242760476957727,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 361,
+      "skinPeak": 0.003342990773187949,
+      "skinPeakTick": 314,
+      "skinPeakStats": {
+        "peak": 0.003342990773187949,
+        "mean": 0.001596323735883304,
+        "moved": 635,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.003342990773187949,
+            "mean": 0.0016962998493668838,
+            "moved": 320,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.0030874664435995266,
+            "mean": 0.001500346666939067,
+            "moved": 315,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.003342990773187949,
+          "mean": 0.0016962998493668838,
+          "moved": 320,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 91,
+            "upperMean": 0.0013173896498636503,
+            "lowerN": 290,
+            "lowerMean": 0.001881835188433982,
+            "abovePriorN": 103,
+            "abovePriorMoved": 59,
+            "abovePriorMean": 0.0009839136309730415,
+            "chestN": 50,
+            "chestMoved": 16,
+            "chestMean": 0.0003866473705345104
+          }
+        },
+        "breast_right": {
+          "peak": 0.0032737354414150216,
+          "mean": 0.0015907089605151491,
+          "moved": 319,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 90,
+            "upperMean": 0.001227171014374355,
+            "lowerN": 300,
+            "lowerMean": 0.0017724779335855482,
+            "abovePriorN": 109,
+            "abovePriorMoved": 58,
+            "abovePriorMean": 0.000912421684797994,
+            "chestN": 54,
+            "chestMoved": 17,
+            "chestMean": 0.000391728159217278
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 1.4992421879106552
+    },
+    "shear1000": {
+      "ticks": 360,
+      "freeCount": 35,
+      "peak": 0.005237483477104974,
+      "peakTick": 308,
+      "peakNonRigid": 0.002724386624347119,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.9058628678321838,
+      "driftMaxPct": 0.29333856002073944,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 361,
+      "skinPeak": 0.0023180888842621755,
+      "skinPeakTick": 308,
+      "skinPeakStats": {
+        "peak": 0.0023180888842621755,
+        "mean": 0.0010445964757429408,
+        "moved": 570,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.001957547124382182,
+            "mean": 0.0009750898958243203,
+            "moved": 279,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.0023180888842621755,
+            "mean": 0.0011113227924648163,
+            "moved": 291,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.0022456738693358807,
+          "mean": 0.0011221582975191227,
+          "moved": 287,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 77,
+            "upperMean": 0.0008928806818676815,
+            "lowerN": 290,
+            "lowerMean": 0.001234425267941552,
+            "abovePriorN": 103,
+            "abovePriorMoved": 46,
+            "abovePriorMean": 0.0006621129469540253,
+            "chestN": 50,
+            "chestMoved": 7,
+            "chestMean": 0.0002533843517147409
+          }
+        },
+        "breast_right": {
+          "peak": 0.0023180888842621755,
+          "mean": 0.0011113227924648163,
+          "moved": 291,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 80,
+            "upperMean": 0.0008772585008739633,
+            "lowerN": 300,
+            "lowerMean": 0.0012283549382602447,
+            "abovePriorN": 109,
+            "abovePriorMoved": 49,
+            "abovePriorMean": 0.0006477254110368194,
+            "chestN": 54,
+            "chestMoved": 10,
+            "chestMean": 0.00027112025386616037
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 1.5020490961893358
+    },
+    "bulk10k": {
+      "ticks": 360,
+      "freeCount": 35,
+      "peak": 0.004685826437157239,
+      "peakTick": 66,
+      "peakNonRigid": 0.0024244574655220555,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.893230676651001,
+      "driftMaxPct": 3.6680913390179537,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 361,
+      "skinPeak": 0.002046366608610424,
+      "skinPeakTick": 66,
+      "skinPeakStats": {
+        "peak": 0.002046366608610424,
+        "mean": 0.000986006405702962,
+        "moved": 558,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.002045505853804598,
+            "mean": 0.0010062171611457333,
+            "moved": 279,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.002046366608610424,
+            "mean": 0.0009666040804779018,
+            "moved": 279,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.002045505853804598,
+          "mean": 0.0010062171611457333,
+          "moved": 279,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 74,
+            "upperMean": 0.0008388621142438349,
+            "lowerN": 290,
+            "lowerMean": 0.001088163425490801,
+            "abovePriorN": 103,
+            "abovePriorMoved": 43,
+            "abovePriorMean": 0.0006121464895664743,
+            "chestN": 50,
+            "chestMoved": 7,
+            "chestMean": 0.00022072039867692306
+          }
+        },
+        "breast_right": {
+          "peak": 0.002046366608610424,
+          "mean": 0.0009666040804779018,
+          "moved": 279,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 74,
+            "upperMean": 0.0007944281702084397,
+            "lowerN": 300,
+            "lowerMean": 0.0010526920356126346,
+            "abovePriorN": 109,
+            "abovePriorMoved": 43,
+            "abovePriorMean": 0.0005786497463063551,
+            "chestN": 54,
+            "chestMoved": 8,
+            "chestMean": 0.00023042905216033715
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 1.4999421633055192
+    },
+    "bulk100k": {
+      "ticks": 360,
+      "freeCount": 35,
+      "peak": 0.005237483477104974,
+      "peakTick": 308,
+      "peakNonRigid": 0.002724386624347119,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.9058628678321838,
+      "driftMaxPct": 0.29333856002073944,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 361,
+      "skinPeak": 0.0023180888842621755,
+      "skinPeakTick": 308,
+      "skinPeakStats": {
+        "peak": 0.0023180888842621755,
+        "mean": 0.0010445964757429408,
+        "moved": 570,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.001957547124382182,
+            "mean": 0.0009750898958243203,
+            "moved": 279,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.0023180888842621755,
+            "mean": 0.0011113227924648163,
+            "moved": 291,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.0022456738693358807,
+          "mean": 0.0011221582975191227,
+          "moved": 287,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 77,
+            "upperMean": 0.0008928806818676815,
+            "lowerN": 290,
+            "lowerMean": 0.001234425267941552,
+            "abovePriorN": 103,
+            "abovePriorMoved": 46,
+            "abovePriorMean": 0.0006621129469540253,
+            "chestN": 50,
+            "chestMoved": 7,
+            "chestMean": 0.0002533843517147409
+          }
+        },
+        "breast_right": {
+          "peak": 0.0023180888842621755,
+          "mean": 0.0011113227924648163,
+          "moved": 291,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 80,
+            "upperMean": 0.0008772585008739633,
+            "lowerN": 300,
+            "lowerMean": 0.0012283549382602447,
+            "abovePriorN": 109,
+            "abovePriorMoved": 49,
+            "abovePriorMean": 0.0006477254110368194,
+            "chestN": 54,
+            "chestMoved": 10,
+            "chestMean": 0.00027112025386616037
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 1.5020490961893358
+    },
+    "iterations8": {
+      "ticks": 360,
+      "freeCount": 35,
+      "peak": 0.001776202123685128,
+      "peakTick": 227,
+      "peakNonRigid": 0.0009287521526892718,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.9723292589187622,
+      "driftMaxPct": 0.0656621009939573,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 361,
+      "skinPeak": 0.0007849388011134566,
+      "skinPeakTick": 227,
+      "skinPeakStats": {
+        "peak": 0.0007849388011134566,
+        "mean": 0.00031691256165510494,
+        "moved": 205,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.0005342745152778431,
+            "mean": 0.0002626520940559747,
+            "moved": 14,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.0007849388011134566,
+            "mean": 0.00036900261055026996,
+            "moved": 191,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.0006903834038781088,
+          "mean": 0.0003380075845037141,
+          "moved": 172,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 37,
+            "upperMean": 0.0002722647071564139,
+            "lowerN": 290,
+            "lowerMean": 0.00037019892444618434,
+            "abovePriorN": 103,
+            "abovePriorMoved": 13,
+            "abovePriorMean": 0.0002016206742621189,
+            "chestN": 50,
+            "chestMoved": 0,
+            "chestMean": 0.00007664388861159196
+          }
+        },
+        "breast_right": {
+          "peak": 0.0007849388011134566,
+          "mean": 0.00036900261055026996,
+          "moved": 191,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 43,
+            "upperMean": 0.0002952899522941323,
+            "lowerN": 300,
+            "lowerMean": 0.0004058589396783395,
+            "abovePriorN": 109,
+            "abovePriorMoved": 17,
+            "abovePriorMean": 0.0002175545154138877,
+            "chestN": 54,
+            "chestMoved": 0,
+            "chestMean": 0.00009027984447339572
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 1.5065303641411831
+    },
+    "iterations4": {
+      "ticks": 360,
+      "freeCount": 35,
+      "peak": 0.005237483477104974,
+      "peakTick": 308,
+      "peakNonRigid": 0.002724386624347119,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.9058628678321838,
+      "driftMaxPct": 0.29333856002073944,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 361,
+      "skinPeak": 0.0023180888842621755,
+      "skinPeakTick": 308,
+      "skinPeakStats": {
+        "peak": 0.0023180888842621755,
+        "mean": 0.0010445964757429408,
+        "moved": 570,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.001957547124382182,
+            "mean": 0.0009750898958243203,
+            "moved": 279,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.0023180888842621755,
+            "mean": 0.0011113227924648163,
+            "moved": 291,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.0022456738693358807,
+          "mean": 0.0011221582975191227,
+          "moved": 287,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 77,
+            "upperMean": 0.0008928806818676815,
+            "lowerN": 290,
+            "lowerMean": 0.001234425267941552,
+            "abovePriorN": 103,
+            "abovePriorMoved": 46,
+            "abovePriorMean": 0.0006621129469540253,
+            "chestN": 50,
+            "chestMoved": 7,
+            "chestMean": 0.0002533843517147409
+          }
+        },
+        "breast_right": {
+          "peak": 0.0023180888842621755,
+          "mean": 0.0011113227924648163,
+          "moved": 291,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 80,
+            "upperMean": 0.0008772585008739633,
+            "lowerN": 300,
+            "lowerMean": 0.0012283549382602447,
+            "abovePriorN": 109,
+            "abovePriorMoved": 49,
+            "abovePriorMean": 0.0006477254110368194,
+            "chestN": 54,
+            "chestMoved": 10,
+            "chestMean": 0.00027112025386616037
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 1.5020490961893358
+    },
+    "substeps2": {
+      "ticks": 360,
+      "freeCount": 35,
+      "peak": 0.0015698921465255766,
+      "peakTick": 300,
+      "peakNonRigid": 0.0008209861289250165,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.9618344306945801,
+      "driftMaxPct": 0.04865674961953559,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 361,
+      "skinPeak": 0.0007002043662549615,
+      "skinPeakTick": 300,
+      "skinPeakStats": {
+        "peak": 0.0007002043662549615,
+        "mean": 0.00032074990030292103,
+        "moved": 332,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.0006352075049818952,
+            "mean": 0.00031180409207123947,
+            "moved": 151,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.0007002043662549615,
+            "mean": 0.00032933787620533525,
+            "moved": 181,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.0006818066374202147,
+          "mean": 0.0003344939124360247,
+          "moved": 166,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 37,
+            "upperMean": 0.00027138415809858013,
+            "lowerN": 290,
+            "lowerMean": 0.00036539593007711853,
+            "abovePriorN": 103,
+            "abovePriorMoved": 13,
+            "abovePriorMean": 0.00020029830787444256,
+            "chestN": 50,
+            "chestMoved": 0,
+            "chestMean": 0.0000752280225643263
+          }
+        },
+        "breast_right": {
+          "peak": 0.0007002043662549615,
+          "mean": 0.00032933787620533525,
+          "moved": 181,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 40,
+            "upperMean": 0.0002613809887796027,
+            "lowerN": 300,
+            "lowerMean": 0.0003633163199182015,
+            "abovePriorN": 109,
+            "abovePriorMoved": 14,
+            "abovePriorMean": 0.00019316404584587192,
+            "chestN": 54,
+            "chestMoved": 0,
+            "chestMean": 0.00008104838273544653
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 1.5026103494091034
+    },
+    "substeps1": {
+      "ticks": 360,
+      "freeCount": 35,
+      "peak": 0.005237483477104974,
+      "peakTick": 308,
+      "peakNonRigid": 0.002724386624347119,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.9058628678321838,
+      "driftMaxPct": 0.29333856002073944,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 361,
+      "skinPeak": 0.0023180888842621755,
+      "skinPeakTick": 308,
+      "skinPeakStats": {
+        "peak": 0.0023180888842621755,
+        "mean": 0.0010445964757429408,
+        "moved": 570,
+        "count": 882,
+        "maskAreaCm2": 529.702446329467,
+        "regions": {
+          "breast_left": {
+            "peak": 0.001957547124382182,
+            "mean": 0.0009750898958243203,
+            "moved": 279,
+            "count": 432,
+            "maskAreaCm2": 260.46187956625886
+          },
+          "breast_right": {
+            "peak": 0.0023180888842621755,
+            "mean": 0.0011113227924648163,
+            "moved": 291,
+            "count": 450,
+            "maskAreaCm2": 269.24056676320805
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "breast_left": {
+          "peak": 0.0022456738693358807,
+          "mean": 0.0011221582975191227,
+          "moved": 287,
+          "count": 432,
+          "maskAreaCm2": 260.46187956625886,
+          "quadrants": {
+            "cageTop": 1.2581870555877686,
+            "upperN": 142,
+            "upperMoved": 77,
+            "upperMean": 0.0008928806818676815,
+            "lowerN": 290,
+            "lowerMean": 0.001234425267941552,
+            "abovePriorN": 103,
+            "abovePriorMoved": 46,
+            "abovePriorMean": 0.0006621129469540253,
+            "chestN": 50,
+            "chestMoved": 7,
+            "chestMean": 0.0002533843517147409
+          }
+        },
+        "breast_right": {
+          "peak": 0.0023180888842621755,
+          "mean": 0.0011113227924648163,
+          "moved": 291,
+          "count": 450,
+          "maskAreaCm2": 269.24056676320805,
+          "quadrants": {
+            "cageTop": 1.2582026720046997,
+            "upperN": 150,
+            "upperMoved": 80,
+            "upperMean": 0.0008772585008739633,
+            "lowerN": 300,
+            "lowerMean": 0.0012283549382602447,
+            "abovePriorN": 109,
+            "abovePriorMoved": 49,
+            "abovePriorMean": 0.0006477254110368194,
+            "chestN": 54,
+            "chestMoved": 10,
+            "chestMean": 0.00027112025386616037
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 1.1329809427261353,
+        "max": 1.3268109560012817
+      },
+      "signedHz": 1.5020490961893358
+    },
+    "gluteBounce": {
+      "ticks": 480,
+      "freeCount": 6,
+      "peak": 0.015697875287065205,
+      "peakTick": 469,
+      "peakNonRigid": 0.009421037403159006,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.6823723912239075,
+      "driftMaxPct": 0.7563039971183683,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 481,
+      "skinPeak": 0.007578087086838427,
+      "skinPeakTick": 469,
+      "skinPeakStats": {
+        "peak": 0.007578087086838427,
+        "mean": 0.0020302688642453333,
+        "moved": 377,
+        "count": 567,
+        "maskAreaCm2": 578.8272277862377,
+        "regions": {
+          "glute_left": {
+            "peak": 0.007578087086838427,
+            "mean": 0.0025831725262205956,
+            "moved": 198,
+            "count": 277,
+            "maskAreaCm2": 287.3879346388903
+          },
+          "glute_right": {
+            "peak": 0.004527552282632352,
+            "mean": 0.0015021505388413759,
+            "moved": 179,
+            "count": 290,
+            "maskAreaCm2": 291.4392931473474
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "glute_left": {
+          "peak": 0.007578087086838427,
+          "mean": 0.0025831725262205956,
+          "moved": 198,
+          "count": 277,
+          "maskAreaCm2": 287.3879346388903,
+          "quadrants": {
+            "cageTop": 0.9053428173065186,
+            "upperN": 104,
+            "upperMoved": 75,
+            "upperMean": 0.002540819411577024,
+            "lowerN": 173,
+            "lowerMean": 0.0026086333581450535,
+            "abovePriorN": 70,
+            "abovePriorMoved": 47,
+            "abovePriorMean": 0.0020506633230367517,
+            "chestN": 33,
+            "chestMoved": 17,
+            "chestMean": 0.0011773031503634515
+          }
+        },
+        "glute_right": {
+          "peak": 0.00729699711181092,
+          "mean": 0.0024046852022740766,
+          "moved": 200,
+          "count": 290,
+          "maskAreaCm2": 291.4392931473474,
+          "quadrants": {
+            "cageTop": 0.9053093791007996,
+            "upperN": 106,
+            "upperMoved": 75,
+            "upperMean": 0.002413739627852287,
+            "lowerN": 184,
+            "lowerMean": 0.002399469065799678,
+            "abovePriorN": 71,
+            "abovePriorMoved": 47,
+            "abovePriorMean": 0.0019579628542515538,
+            "chestN": 32,
+            "chestMoved": 16,
+            "chestMean": 0.0010450448686423225
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 0.7901520133018494,
+        "max": 0.987637996673584
+      },
+      "signedHz": 1.4948984246645007
+    },
+    "gluteSway": {
+      "ticks": 480,
+      "freeCount": 6,
+      "peak": 0.03126529823745659,
+      "peakTick": 388,
+      "peakNonRigid": 0.018395571672080637,
+      "anchorMax": 0,
+      "pinError": 0,
+      "worstTetMin": 0.5299623012542725,
+      "driftMaxPct": 1.1797339710852728,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 481,
+      "skinPeak": 0.014275584198334211,
+      "skinPeakTick": 385,
+      "skinPeakStats": {
+        "peak": 0.014275584198334211,
+        "mean": 0.00302667101686795,
+        "moved": 394,
+        "count": 567,
+        "maskAreaCm2": 578.8272277862377,
+        "regions": {
+          "glute_left": {
+            "peak": 0.014275584198334211,
+            "mean": 0.004886908978639266,
+            "moved": 216,
+            "count": 277,
+            "maskAreaCm2": 287.3879346388903
+          },
+          "glute_right": {
+            "peak": 0.003140110690758165,
+            "mean": 0.0012498230326932797,
+            "moved": 178,
+            "count": 290,
+            "maskAreaCm2": 291.4392931473474
+          }
+        }
+      },
+      "skinRegionPeaks": {
+        "glute_left": {
+          "peak": 0.014275584198334211,
+          "mean": 0.004886908978639266,
+          "moved": 216,
+          "count": 277,
+          "maskAreaCm2": 287.3879346388903,
+          "quadrants": {
+            "cageTop": 0.9053428173065186,
+            "upperN": 104,
+            "upperMoved": 81,
+            "upperMean": 0.004803712017818266,
+            "lowerN": 173,
+            "lowerMean": 0.004936923336589468,
+            "abovePriorN": 70,
+            "abovePriorMoved": 52,
+            "abovePriorMean": 0.0038812239623355403,
+            "chestN": 33,
+            "chestMoved": 21,
+            "chestMean": 0.002231919404658096
+          }
+        },
+        "glute_right": {
+          "peak": 0.013027059490492886,
+          "mean": 0.004276261100819241,
+          "moved": 218,
+          "count": 290,
+          "maskAreaCm2": 291.4392931473474,
+          "quadrants": {
+            "cageTop": 0.9053093791007996,
+            "upperN": 106,
+            "upperMoved": 82,
+            "upperMean": 0.004297352958461397,
+            "lowerN": 184,
+            "lowerMean": 0.004264110356742783,
+            "abovePriorN": 71,
+            "abovePriorMoved": 52,
+            "abovePriorMean": 0.0034988765121583137,
+            "chestN": 32,
+            "chestMoved": 20,
+            "chestMean": 0.0018612879642679388
+          }
+        }
+      },
+      "skinMaskY": {
+        "min": 0.7901520133018494,
+        "max": 0.987637996673584
+      },
+      "signedHz": 1.4954769716342047
+    },
+    "gluteRing": {
+      "driveTicks": 240,
+      "tailTicks": 600,
+      "drivePeak": 0.014966,
+      "stopDisplacement": 0.002248,
+      "halfLifeTicks": 13,
+      "halfLifeSeconds": 0.108,
+      "rebounds": 6,
+      "reboundAmplitudes": [
+        0.00355,
+        0.0022,
+        0.00154,
+        0.00095,
+        0.00065,
+        0.00053
+      ],
+      "oscillations": 7,
+      "overshoot": 0.571,
+      "rollbacks": 0,
+      "worstTetMin": 0.8088816404342651,
+      "driftMaxPct": 0.7057904163090489,
+      "tailSampleEvery10Ticks": [
+        2.25,
+        2.44,
+        2.15,
+        0.8,
+        0.59,
+        0.94,
+        0.22,
+        0.4,
+        0.51,
+        0.21,
+        0.2,
+        0.2,
+        0.02,
+        0.1,
+        0.04,
+        0.02,
+        0.03,
+        0.01,
+        0.02,
+        0.01,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "gluteRun": {
+      "ticks": 2400,
+      "frequency": 2.8,
+      "cadenceAmpMm": 5.82,
+      "harmonic2Mm": 1.91,
+      "phaseLagTicks": 0.7,
+      "phaseLagMs": 5.7,
+      "xCorrelationLR": -0.942,
+      "peakMm": 24.79,
+      "best": [
+        0.02478850246538613,
+        0.019631081465817407
+      ],
+      "bi": [
+        6,
+        15
+      ],
+      "rollbacks": 0,
+      "worstTetMin": 0.5885736346244812,
+      "driftMaxPct": 1.2939192083124995
+    },
+    "glutePress": {
+      "ticks": 240,
+      "motion": "press",
+      "depthPeakMm": 12.000969101337022,
+      "peakTick": 149,
+      "movedPeak": 12,
+      "freeCount": 12,
+      "movedFraction": 1,
+      "e1GainPct": 3.125708024075946,
+      "e2GainPct": 52.76517339787521,
+      "silhouetteGainPct": 52.76517339787521,
+      "skinPeak": 0.02144211801738239,
+      "skinPeakMax": 0.02144211801738239,
+      "skinMoved": 560,
+      "skinCount": 567,
+      "peakDispMm": 29.565035842238466,
+      "volumeMin": 0.8017048489327496,
+      "worstTetMin": 0.08919746428728104,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 241
+    },
+    "gluteGrip": {
+      "ticks": 240,
+      "motion": "grip",
+      "depthPeakMm": 12.001994870064342,
+      "peakTick": 149,
+      "movedPeak": 12,
+      "freeCount": 12,
+      "movedFraction": 1,
+      "e1GainPct": -47.26408204686231,
+      "e2GainPct": 22.087275747168512,
+      "silhouetteGainPct": 22.087275747168512,
+      "skinPeak": 0.0033593057521085165,
+      "skinPeakMax": 0.003359545286406956,
+      "skinMoved": 322,
+      "skinCount": 567,
+      "peakDispMm": 10.425013888141782,
+      "volumeMin": 0.9965561193523192,
+      "worstTetMin": 0.7835411429405212,
+      "rollbacks": 0,
+      "stateRollbacks": 0,
+      "finalTick": 241
+    }
+  },
+  "screenshots": [
+    "jiggle-lab-block-after-tina.png",
+    "jiggle-lab-tina-breasts-bounce-peak.png",
+    "jiggle-lab-tina-breasts-bounce-rest.png",
+    "jiggle-lab-tina-breasts-grip-peak.png",
+    "jiggle-lab-tina-breasts-press-peak.png",
+    "jiggle-lab-tina-breasts-side-ragdoll.png",
+    "jiggle-lab-tina-breasts-side-weights.png",
+    "jiggle-lab-tina-breasts-sway-peak.png",
+    "jiggle-lab-tina-breasts.png",
+    "jiggle-lab-tina-glutes-bounce-peak.png",
+    "jiggle-lab-tina-glutes-bounce-rest.png",
+    "jiggle-lab-tina-glutes-clothes.png",
+    "jiggle-lab-tina-glutes-grip-peak.png",
+    "jiggle-lab-tina-glutes-press-peak.png",
+    "jiggle-lab-tina-glutes-sway-peak.png",
+    "jiggle-lab-tina-glutes-wire.png",
+    "jiggle-lab-tina-glutes.png",
+    "jiggle-lab-tina-pinch.png",
+    "jiggle-lab-tina-pressure-material.png",
+    "jiggle-lab-tina-thighs-bounce-diff.png",
+    "jiggle-lab-tina-thighs-bounce-evidence.png",
+    "jiggle-lab-tina-thighs-bounce-peak.png",
+    "jiggle-lab-tina-thighs-rest.png",
+    "jiggle-lab-tina-thighs-run-peak.png",
+    "jiggle-lab.png"
+  ],
+  "pageErrors": []
+}

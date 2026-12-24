@@ -1,0 +1,32 @@
+[package]
+name = "foreplay-gameplay"
+description = "Renderer-free gameplay rigs for open-world levels: terrain-aware vehicles with crush damage, Fernbank locomotion, wingsuit hand-off, swimming and surfing"
+version.workspace = true
+edition.workspace = true
+license = "MPL-2.0"
+
+[dependencies]
+foreplay-core = { path = "../foreplay-core" }
+foreplay-crumple = { path = "../foreplay-crumple" }
+foreplay-motion = { path = "../foreplay-motion" }
+foreplay-physics = { path = "../foreplay-physics" }
+bevy_math = { workspace = true }
+neptune = { workspace = true, optional = true }
+oxide-mst = { workspace = true, optional = true }
+
+[dev-dependencies]
+# `riders`: our people on the bikes, drawn by the vehicles' path tracer.
+foreplay-causeway = { path = "../foreplay-causeway" }
+foreplay-crumple = { path = "../foreplay-crumple", features = ["render"] }
+foreplay-people = { path = "../foreplay-people" }
+foreplay-persona = { path = "../foreplay-persona" }
+image = { workspace = true }
+
+[features]
+# Neptune water (xirtus/neptune) for any level: `neptune_water::NeptuneWater`.
+neptune = ["dep:neptune"]
+# Oxide survival vitals (xirtus/oxide) drive the hero's stamina and health: `oxide_body::OxideBody`.
+oxide = ["dep:oxide-mst"]
+
+[lints]
+workspace = true

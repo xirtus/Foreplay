@@ -1,0 +1,30 @@
+{
+  "id": "surfaces",
+  "name": "Surface model (xtricky)",
+  "category": "physics",
+  "summary": "Ground materials with grip, rolling resistance, sinkage, sound and spray (mud, sand, ice, rock, wet stone); shared by feet, wheels and boards.",
+  "status": "shipping",
+  "crate": "foreplay-gameplay",
+  "paths": [
+    "crates/foreplay-gameplay/src/surface.rs"
+  ],
+  "entry": [
+    "SurfaceResponse",
+    "MaterialMix",
+    "Material",
+    "ContactPatch"
+  ],
+  "used_by": [
+    "crates/foreplay-gameplay/src/vehicle/mod.rs"
+  ],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "core"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

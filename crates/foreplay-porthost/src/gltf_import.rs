@@ -156,11 +156,7 @@ pub fn import_glb_bytes_to_ir(
 
     let blob_ref = blob_data.as_deref();
     let get_buffer_data = |buffer: gltf::Buffer| -> Option<&[u8]> {
-        if buffer.index() == 0 {
-            blob_ref
-        } else {
-            None
-        }
+        if buffer.index() == 0 { blob_ref } else { None }
     };
 
     // 1. Extract materials
@@ -448,8 +444,14 @@ pub fn import_glb_bytes_to_ir(
             "Camera3D"
         } else if let Some(light) = node.light() {
             let col = light.color();
-            properties.insert("light_color".to_string(), IrValue::Color([col[0], col[1], col[2], 1.0]));
-            properties.insert("light_energy".to_string(), IrValue::F64(light.intensity() as f64));
+            properties.insert(
+                "light_color".to_string(),
+                IrValue::Color([col[0], col[1], col[2], 1.0]),
+            );
+            properties.insert(
+                "light_energy".to_string(),
+                IrValue::F64(light.intensity() as f64),
+            );
             match light.kind() {
                 gltf::khr_lights_punctual::Kind::Directional => "DirectionalLight3D",
                 gltf::khr_lights_punctual::Kind::Point => "OmniLight3D",
@@ -457,18 +459,34 @@ pub fn import_glb_bytes_to_ir(
             }
         } else if let Some(mesh) = node.mesh() {
             let mesh_name = mesh.name().unwrap_or("UnnamedMesh");
-            properties.insert("mesh_name".to_string(), IrValue::String(mesh_name.to_string()));
-            properties.insert("primitive_count".to_string(), IrValue::I64(mesh.primitives().count() as i64));
+            properties.insert(
+                "mesh_name".to_string(),
+                IrValue::String(mesh_name.to_string()),
+            );
+            properties.insert(
+                "primitive_count".to_string(),
+                IrValue::I64(mesh.primitives().count() as i64),
+            );
             if let Some(skin) = node.skin() {
                 properties.insert("skin_index".to_string(), IrValue::I64(skin.index() as i64));
                 let skel_name = skin.name().unwrap_or("UnnamedSkin");
-                properties.insert("skin_name".to_string(), IrValue::String(skel_name.to_string()));
+                properties.insert(
+                    "skin_name".to_string(),
+                    IrValue::String(skel_name.to_string()),
+                );
             }
             "MeshInstance3D"
         } else if let Some(&skin_idx) = skin_root_nodes.get(&node.index()) {
             let skin_data = &skins[skin_idx];
-            properties.insert("bone_count".to_string(), IrValue::I64(skin_data.joints.len() as i64));
-            let joint_indices = skin_data.joints.iter().map(|&j| IrValue::I64(j as i64)).collect();
+            properties.insert(
+                "bone_count".to_string(),
+                IrValue::I64(skin_data.joints.len() as i64),
+            );
+            let joint_indices = skin_data
+                .joints
+                .iter()
+                .map(|&j| IrValue::I64(j as i64))
+                .collect();
             properties.insert("joints".to_string(), IrValue::Array(joint_indices));
 
             let ibm_values = skin_data
@@ -484,7 +502,10 @@ pub fn import_glb_bytes_to_ir(
                     IrValue::Array(vals)
                 })
                 .collect();
-            properties.insert("inverse_bind_matrices".to_string(), IrValue::Array(ibm_values));
+            properties.insert(
+                "inverse_bind_matrices".to_string(),
+                IrValue::Array(ibm_values),
+            );
             "Skeleton3D"
         } else {
             "Node3D"
@@ -511,14 +532,20 @@ pub fn import_glb_bytes_to_ir(
             generation: NonZeroU32::new(1).unwrap(),
         };
         let mut anim_props = BTreeMap::new();
-        anim_props.insert("animation_count".to_string(), IrValue::I64(animations.len() as i64));
+        anim_props.insert(
+            "animation_count".to_string(),
+            IrValue::I64(animations.len() as i64),
+        );
         let anim_names = animations
             .iter()
             .map(|a| IrValue::String(a.name.clone()))
             .collect();
         anim_props.insert("animations".to_string(), IrValue::Array(anim_names));
         if let Some(first) = animations.first() {
-            anim_props.insert("current_animation".to_string(), IrValue::String(first.name.clone()));
+            anim_props.insert(
+                "current_animation".to_string(),
+                IrValue::String(first.name.clone()),
+            );
             anim_props.insert("autoplay".to_string(), IrValue::String(first.name.clone()));
         }
 
@@ -587,12 +614,7 @@ pub fn build_sample_rigged_character_glb() -> Vec<u8> {
 
     // 2: TexCoords_0 (4 vertices, 2 floats each = 32 bytes)
     let uv_offset = bin.len();
-    let uvs: [[f32; 2]; 4] = [
-        [0.0, 0.0],
-        [1.0, 0.0],
-        [1.0, 1.0],
-        [0.0, 1.0],
-    ];
+    let uvs: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     for uv in &uvs {
         for f in uv {
             bin.extend_from_slice(&f.to_le_bytes());
@@ -603,12 +625,7 @@ pub fn build_sample_rigged_character_glb() -> Vec<u8> {
     // 3: Joints_0 (4 vertices, 4 u16 each = 32 bytes)
     // Vertices 0 & 1 weight on joint 0 (Bone_Hips), vertices 2 & 3 weight on joint 1 (Bone_Spine)
     let joints_offset = bin.len();
-    let joints: [[u16; 4]; 4] = [
-        [0, 1, 0, 0],
-        [0, 1, 0, 0],
-        [1, 0, 0, 0],
-        [1, 0, 0, 0],
-    ];
+    let joints: [[u16; 4]; 4] = [[0, 1, 0, 0], [0, 1, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]];
     for j in &joints {
         for u in j {
             bin.extend_from_slice(&u.to_le_bytes());
@@ -643,16 +660,10 @@ pub fn build_sample_rigged_character_glb() -> Vec<u8> {
     // Joint 0: Identity; Joint 1: translation by -1 on Y
     let ibm_offset = bin.len();
     let ibm_0: [f32; 16] = [
-        1.0, 0.0, 0.0, 0.0,
-        0.0, 1.0, 0.0, 0.0,
-        0.0, 0.0, 1.0, 0.0,
-        0.0, 0.0, 0.0, 1.0,
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
     ];
     let ibm_1: [f32; 16] = [
-        1.0, 0.0, 0.0, 0.0,
-        0.0, 1.0, 0.0, 0.0,
-        0.0, 0.0, 1.0, 0.0,
-        0.0, -1.0, 0.0, 1.0,
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 1.0,
     ];
     for f in &ibm_0 {
         bin.extend_from_slice(&f.to_le_bytes());
@@ -831,7 +842,8 @@ mod tests {
         assert_eq!(&glb_bytes[0..4], b"glTF");
         let version = u32::from_le_bytes([glb_bytes[4], glb_bytes[5], glb_bytes[6], glb_bytes[7]]);
         assert_eq!(version, 2);
-        let declared_len = u32::from_le_bytes([glb_bytes[8], glb_bytes[9], glb_bytes[10], glb_bytes[11]]);
+        let declared_len =
+            u32::from_le_bytes([glb_bytes[8], glb_bytes[9], glb_bytes[10], glb_bytes[11]]);
         assert_eq!(declared_len as usize, glb_bytes.len());
 
         let imported = import_glb_bytes_to_ir(&glb_bytes, None)
@@ -853,7 +865,10 @@ mod tests {
         assert_eq!(anim.name, "SpineTwist");
         assert_eq!(anim.duration, 1.0);
         assert_eq!(anim.tracks.len(), 1);
-        assert_eq!(anim.tracks[0].target_property, GlbAnimationProperty::Rotation);
+        assert_eq!(
+            anim.tracks[0].target_property,
+            GlbAnimationProperty::Rotation
+        );
         if let GlbTrackValues::Rotations(rots) = &anim.tracks[0].values {
             assert_eq!(rots.len(), 3);
         } else {
@@ -955,16 +970,28 @@ mod tests {
         assert_eq!(bundle.scene.name, "LightingRig");
         let nodes = &bundle.scene.nodes;
 
-        let cam_node = nodes.values().find(|n| n.name == "CamNode").expect("CamNode");
+        let cam_node = nodes
+            .values()
+            .find(|n| n.name == "CamNode")
+            .expect("CamNode");
         assert_eq!(cam_node.class_name, "Camera3D");
 
-        let dir_node = nodes.values().find(|n| n.name == "DirLightNode").expect("DirLightNode");
+        let dir_node = nodes
+            .values()
+            .find(|n| n.name == "DirLightNode")
+            .expect("DirLightNode");
         assert_eq!(dir_node.class_name, "DirectionalLight3D");
 
-        let point_node = nodes.values().find(|n| n.name == "PointLightNode").expect("PointLightNode");
+        let point_node = nodes
+            .values()
+            .find(|n| n.name == "PointLightNode")
+            .expect("PointLightNode");
         assert_eq!(point_node.class_name, "OmniLight3D");
 
-        let spot_node = nodes.values().find(|n| n.name == "SpotLightNode").expect("SpotLightNode");
+        let spot_node = nodes
+            .values()
+            .find(|n| n.name == "SpotLightNode")
+            .expect("SpotLightNode");
         assert_eq!(spot_node.class_name, "SpotLight3D");
     }
 

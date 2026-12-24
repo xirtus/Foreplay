@@ -1,0 +1,23 @@
+macOS console lock re-probe (read-only) — final closure verdict
+Tue Dec 22 06:52:27 CST 2026
+
+launchctl managername: Aqua
+user: xmacbookm5
+
+CGSessionCopyCurrentDictionary via Swift CoreGraphics probe:
+kCGSSessionUserNameKey = xmacbookm5
+kCGSessionOnConsoleKey = nil
+CGSSessionScreenIsLocked = nil
+CGSSessionScreenLockedTime = nil
+kCGSessionLoginDoneKey = 1
+all keys: ["CGSSessionUniqueSessionUUID", "kCGSSessionAuditIDKey", "kCGSSessionGroupIDKey",
+           "kCGSessionLoginwindowSafeLogin", "kCGSessionOnConsoleKey", "kCGSSessionSystemSafeBoot",
+           "kCGSSessionUserIDKey", "kCGSSessionUserNameKey", "kCGSSessionLoginDoneKey",
+           "kCGSSessionLongUserNameKey", "kSCSecuritySessionID"]
+
+ioreg -n Root -d1 -l | grep IOConsoleLocked:
+      "IOConsoleLocked" = No
+
+Interpretation: key CGSSessionScreenIsLocked is absent (nil) and IOConsoleLocked=No at this probe.
+Earlier Wave I/M records had CGSSessionScreenIsLocked = 1. This is only a lock-state probe; no
+window capture was attempted here, so T01-12 remains NOT_MEASURED.

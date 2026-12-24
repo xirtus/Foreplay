@@ -173,7 +173,8 @@ impl FpckArchive {
                     needed: 2,
                 });
             }
-            let path_len = u16::from_le_bytes(toc_slice[cursor..cursor + 2].try_into().unwrap()) as usize;
+            let path_len =
+                u16::from_le_bytes(toc_slice[cursor..cursor + 2].try_into().unwrap()) as usize;
             cursor += 2;
 
             if cursor + path_len + 24 > toc_slice.len() {
@@ -189,11 +190,14 @@ impl FpckArchive {
 
             validate_archive_path(path_str)?;
 
-            let data_offset = u64::from_le_bytes(toc_slice[cursor..cursor + 8].try_into().unwrap()) as usize;
+            let data_offset =
+                u64::from_le_bytes(toc_slice[cursor..cursor + 8].try_into().unwrap()) as usize;
             cursor += 8;
-            let data_size = u64::from_le_bytes(toc_slice[cursor..cursor + 8].try_into().unwrap()) as usize;
+            let data_size =
+                u64::from_le_bytes(toc_slice[cursor..cursor + 8].try_into().unwrap()) as usize;
             cursor += 8;
-            let expected_checksum = u64::from_le_bytes(toc_slice[cursor..cursor + 8].try_into().unwrap());
+            let expected_checksum =
+                u64::from_le_bytes(toc_slice[cursor..cursor + 8].try_into().unwrap());
             cursor += 8;
 
             if data_offset + data_size > archive.len() {
@@ -227,11 +231,15 @@ pub fn validate_archive_path(path: &str) -> Result<(), FpckError> {
         return Err(FpckError::PathTraversal("empty path is invalid".into()));
     }
     if path.starts_with('/') || path.starts_with('\\') {
-        return Err(FpckError::PathTraversal(format!("absolute path rejected: '{path}'")));
+        return Err(FpckError::PathTraversal(format!(
+            "absolute path rejected: '{path}'"
+        )));
     }
     for component in path.split(['/', '\\']) {
         if component == ".." {
-            return Err(FpckError::PathTraversal(format!("parent traversal '..' rejected: '{path}'")));
+            return Err(FpckError::PathTraversal(format!(
+                "parent traversal '..' rejected: '{path}'"
+            )));
         }
     }
     Ok(())
@@ -266,7 +274,10 @@ mod tests {
             unpacked.get("project.foreplay"),
             files.get("project.foreplay")
         );
-        assert_eq!(unpacked.get("scenes/main.fscn"), files.get("scenes/main.fscn"));
+        assert_eq!(
+            unpacked.get("scenes/main.fscn"),
+            files.get("scenes/main.fscn")
+        );
         assert_eq!(
             unpacked.get("scripts/player.ts"),
             files.get("scripts/player.ts")

@@ -1,0 +1,14 @@
+macOS console lock probe (oracle: CGSessionCopyCurrentDictionary)
+date: Tue Dec 22 01:54:10 CST 2026
+launchctl managername: Aqua
+kCGSSessionUserNameKey = xmacbookm5
+kCGSessionOnConsoleKey = nil
+CGSSessionScreenIsLocked = 1
+CGSSessionScreenLockedTime = 1797919436
+kCGSessionLoginDoneKey = 1
+
+screencapture -x /tmp/tessera-os-probe.png -> exit=0
+
+screencapture -x (during the same locked console session):
+  PNG: os_screencapture_during_locked_session.png, 3024x1964, 111971 bytes
+  decoded pixel stats: max channel byte = 0, non-black pixels = 0 / 5939136 (all black)

@@ -1,0 +1,38 @@
+{
+  "database_sha256": "f9022826435cd432ccf1265f17e837219cc9ff7600ce709a1d3fd127ec9b42ce",
+  "file_kinds": {
+    "binary": 1,
+    "config": 5,
+    "project": 1
+  },
+  "index_scope": "Local lexical names and line references. Non-package binary rows are inventory only. Any ZIP is hashed as a file, without member inspection.",
+  "indexed_files": 6,
+  "indexed_lines": 453,
+  "key": "moores-rpg",
+  "placement": {
+    "bytes": 19637372297,
+    "expected_totals_checked": false,
+    "files": 7581,
+    "packages_excluded": 7574
+  },
+  "schema": "foreplay.ue_code_index/1",
+  "subsystem_files": {
+    "Animation": 1,
+    "Audio": 1,
+    "Camera": 3,
+    "EnhancedInput": 1,
+    "GameMode": 1,
+    "Lumen": 2,
+    "MetaHuman": 1,
+    "Niagara": 1,
+    "Team": 1,
+    "Vehicle": 1
+  },
+  "symbols": {
+    "json_key": 33,
+    "plugin_reference": 13,
+    "property": 355,
+    "section": 15,
+    "subsystem": 63
+  }
+}

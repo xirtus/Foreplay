@@ -1,0 +1,8 @@
+{
+  "deepest_bank_m": 0.9743337,
+  "max_boot_penetration_m": 0.9047419,
+  "residual_cut_m": 0.29659104,
+  "deep_steps": 2,
+  "deepest_section_speed_mps": 1.1,
+  "final_station_m": 9.012098
+}

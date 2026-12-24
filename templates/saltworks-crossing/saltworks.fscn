@@ -1,0 +1,40 @@
+[foreplay_scene name="Saltworks Crossing" format=1]
+[node id="1:1" name="Saltworks" type="Node3D" groups=["world"]]
+[node id="2:1" name="Courier" type="CharacterBody3D" parent="1:1" groups=["players"]]
+position = Vec3(0.0, 0.0, 0.0)
+forward = Vec3(0.0, 0.0, -1.0)
+capsule_radius = 0.32
+capsule_height = 1.78
+
+[node id="3:1" name="Stone quay" type="StaticBody3D" parent="1:1"]
+position = Vec3(0.0, -0.18, 0.375)
+size = Vec3(4.0, 0.36, 3.25)
+
+[node id="4:1" name="Pontoon" type="StaticBody3D" parent="1:1" groups=["movable"]]
+position = Vec3(0.0, -0.18, -1.825)
+size = Vec3(3.2, 0.36, 1.15)
+hazard_velocity = Vec3(0.0, -1.8, 0.0)
+
+[node id="5:1" name="Warehouse apron" type="StaticBody3D" parent="1:1"]
+position = Vec3(0.0, -0.18, -4.7)
+size = Vec3(4.0, 0.36, 4.6)
+
+[node id="6:1" name="Mooring beam" type="StaticBody3D" parent="1:1" groups=["crossing"]]
+position = Vec3(0.0, 0.295, -1.02)
+size = Vec3(2.8, 0.59, 0.4)
+
+[node id="7:1" name="Sorting table" type="StaticBody3D" parent="1:1" groups=["crossing"]]
+position = Vec3(0.0, 0.585, -2.82)
+size = Vec3(3.8, 1.17, 0.66)
+
+[node id="8:1" name="Lookout" type="StaticBody3D" parent="1:1" groups=["crossing"]]
+position = Vec3(0.0, 0.885, -5.62)
+size = Vec3(3.2, 1.77, 2.4)
+
+[node id="9:1" name="Hoist" type="StaticBody3D" parent="1:1" groups=["movable"]]
+position = Vec3(0.0, 3.38, -2.93)
+size = Vec3(2.6, 0.22, 0.62)
+hazard_velocity = Vec3(0.0, -2.0, 0.0)
+
+[node id="10:1" name="Finish" type="Marker3D" parent="1:1"]
+position = Vec3(0.0, 1.77, -4.88)

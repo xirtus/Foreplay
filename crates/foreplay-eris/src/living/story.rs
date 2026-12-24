@@ -1,0 +1,855 @@
+//! What happened, why, and the stories that come of it.
+//!
+//! Every event points at the earlier event that caused it. Following those
+//! pointers back from an arrest gives the robbery, the empty pocket, the
+//! refused job and the crash that started it all.
+
+use crate::living::land::PlaceId;
+use crate::living::life::{DAY, HOUR, Id, Time};
+
+/// 0 means no event.
+pub type EventId = u32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum What {
+    Nothing,
+    CameToTown,
+    Hired,
+    RefusedFull,
+    RefusedSkill,
+    RefusedRecord,
+    RefusedDislike,
+    Fired,
+    LaidOff,
+    Reopened,
+    MissedWork,
+    Evicted,
+    RentCovered,
+    FoundHome,
+    TookIn,
+    WentHungry,
+    Gave,
+    Lent,
+    PaidBack,
+    WouldNotLend,
+    ToldOfWork,
+    Friends,
+    FellOut,
+    Fought,
+    MadePeace,
+    Mugged,
+    FoughtOffMugger,
+    Stole,
+    StoleLetGo,
+    Burgled,
+    CaughtBurglar,
+    ToldPolice,
+    FoundOut,
+    Arrested,
+    Ran,
+    CaseCold,
+    Released,
+    Drunk,
+    Crashed,
+    CrashedAlone,
+    HitAnimal,
+    Helped,
+    LeftLying,
+    Treated,
+    Recovered,
+    FellIll,
+    Died,
+    SoldCar,
+    BoughtCar,
+    ShopShut,
+    Fish,
+    MetAtWater,
+    Mauled,
+    Killed,
+    Escaped,
+    Scavenged,
+    Born,
+    Wandered,
+    TookHen,
+    ChasedOff,
+    Bins,
+    Starved,
+    DroveOff,
+    WentRound,
+    /// A rumour changed in the telling, and the wrong one got the blame.
+    ToldWrong,
+    /// Braked on purpose to be hit, for the insurance money.
+    Staged,
+    /// Two animals that live together know each other by now.
+    Bonded,
+    /// Did not give way, so the other one did.
+    StoodGround,
+    Clashed,
+    CaughtFish,
+    CaughtMice,
+    /// Came for fish, and there are hardly any left.
+    FishedOut,
+    /// A plane brought young fish.
+    Restocked,
+    /// The last of its kind here is gone.
+    DiedOut,
+    CameBack,
+    /// Food costs much more than usual.
+    FoodDear,
+    FoodCheap,
+    /// A post that nobody took pays more now.
+    PaysMore,
+    FellInLove,
+    /// Said no to somebody who had asked them out.
+    TurnedDown,
+    Dating,
+    FirstKiss,
+    /// Waited for the other, who did not come.
+    StoodUp,
+    Argued,
+    MadeUp,
+    BrokeUp,
+    MovedIn,
+    Married,
+    Expecting,
+    ChildBorn,
+    GrewUp,
+    Buried,
+    Inherited,
+    Adopted,
+    RentRaised,
+    BoughtHouse,
+    BoughtToLet,
+    /// The bank took the house.
+    Foreclosed,
+    /// A shop could not pay its rent.
+    WentUnder,
+    CameToStudy,
+    Graduated,
+    /// Gave up on finding work here.
+    LeftTown,
+    MovedHouse,
+    MovedAway,
+    MovedHere,
+    Quit,
+    /// Rents a studio for an idea.
+    TookStudio,
+    Finished,
+    GaveUp,
+    /// Said not now to somebody they love.
+    NotYet,
+    /// Two gave each other their word to meet.
+    Promised,
+    KeptWord,
+    BrokeWord,
+    /// Made eyes at somebody, though there is somebody at home.
+    Flirted,
+    /// Of the one they love, and of somebody else (`n`).
+    Jealous,
+    Apologised,
+    Comforted,
+    /// It was too much.
+    Snapped,
+    /// Something happened that made them another person.
+    Changed,
+    /// An old memory came back.
+    Relived,
+    /// Cannot do without it any more.
+    Hooked,
+    SworeOff,
+    Relapsed,
+    /// Free of it.
+    CameOff,
+    WonBig,
+    LostBig,
+    Injured,
+    /// It healed as far as it will.
+    Maimed,
+    Invited,
+    Partied,
+    NobodyCame,
+    /// Heard of a party they were not asked to.
+    LeftOut,
+    CameAlong,
+    NoCompany,
+    FoundFaith,
+    LostFaith,
+    /// Started a circle (`n`).
+    Founded,
+    Joined,
+    LeftCircle,
+    Disbanded,
+    /// What a faith gave to somebody poor.
+    Alms,
+    RaiseWon,
+    Strike,
+    StrikeLost,
+    /// Took money from a shop for leaving it alone.
+    Extorted,
+    Smashed,
+    Bribed,
+    Confided,
+    /// Told what was told in trust.
+    Betrayed,
+    Blackmailed,
+    WouldNotPay,
+    /// Brought it out into the open.
+    Exposed,
+    Runs,
+    Elected,
+    Feast,
+    /// Dropped a glass. `n` is the [`Stuff`](crate::living::stuff::Stuff).
+    Spilled,
+    /// On what somebody (`other`) had left there.
+    Slipped,
+    /// By something sharp on the ground.
+    Cut,
+    /// With so many cents in it.
+    LostPurse,
+    /// Found a purse and brought it back.
+    GaveBack,
+    /// Found a purse and said nothing.
+    KeptFind,
+    /// An animal has swallowed too much of `n`.
+    Poisoned,
+    /// Put out poisoned meat for an animal.
+    LaidBait,
+    /// Took in a cat or a dog.
+    TookPet,
+    /// Somebody's (`other`) cat or dog. `n` is 1 more than the poison, or 0.
+    PetDied,
+    /// An animal came for what smelled.
+    CameForSmell,
+    /// Met a big animal by the house.
+    Scared,
+    /// Went along with a friend (`other`) who did not want to go alone.
+    WalkedHome,
+    /// Made somebody pay to go down the street.
+    Threatened,
+    /// Berries and mushrooms, so many meals.
+    Gathered,
+    /// Shot an animal to eat it.
+    ShotGame,
+    /// Took somebody for a deer.
+    ShotByMistake,
+}
+
+impl What {
+    pub const ALL: [Self; 172] = {
+        use What::*;
+        [
+            Nothing,
+            CameToTown,
+            Hired,
+            RefusedFull,
+            RefusedSkill,
+            RefusedRecord,
+            RefusedDislike,
+            Fired,
+            LaidOff,
+            Reopened,
+            MissedWork,
+            Evicted,
+            RentCovered,
+            FoundHome,
+            TookIn,
+            WentHungry,
+            Gave,
+            Lent,
+            PaidBack,
+            WouldNotLend,
+            ToldOfWork,
+            Friends,
+            FellOut,
+            Fought,
+            MadePeace,
+            Mugged,
+            FoughtOffMugger,
+            Stole,
+            StoleLetGo,
+            Burgled,
+            CaughtBurglar,
+            ToldPolice,
+            FoundOut,
+            Arrested,
+            Ran,
+            CaseCold,
+            Released,
+            Drunk,
+            Crashed,
+            CrashedAlone,
+            HitAnimal,
+            Helped,
+            LeftLying,
+            Treated,
+            Recovered,
+            FellIll,
+            Died,
+            SoldCar,
+            BoughtCar,
+            ShopShut,
+            Fish,
+            MetAtWater,
+            Mauled,
+            Killed,
+            Escaped,
+            Scavenged,
+            Born,
+            Wandered,
+            TookHen,
+            ChasedOff,
+            Bins,
+            Starved,
+            DroveOff,
+            WentRound,
+            ToldWrong,
+            Staged,
+            Bonded,
+            StoodGround,
+            Clashed,
+            CaughtFish,
+            CaughtMice,
+            FishedOut,
+            Restocked,
+            DiedOut,
+            CameBack,
+            FoodDear,
+            FoodCheap,
+            PaysMore,
+            FellInLove,
+            TurnedDown,
+            Dating,
+            FirstKiss,
+            StoodUp,
+            Argued,
+            MadeUp,
+            BrokeUp,
+            MovedIn,
+            Married,
+            Expecting,
+            ChildBorn,
+            GrewUp,
+            Buried,
+            Inherited,
+            Adopted,
+            RentRaised,
+            BoughtHouse,
+            BoughtToLet,
+            Foreclosed,
+            WentUnder,
+            CameToStudy,
+            Graduated,
+            LeftTown,
+            MovedHouse,
+            MovedAway,
+            MovedHere,
+            Quit,
+            TookStudio,
+            Finished,
+            GaveUp,
+            NotYet,
+            Promised,
+            KeptWord,
+            BrokeWord,
+            Flirted,
+            Jealous,
+            Apologised,
+            Comforted,
+            Snapped,
+            Changed,
+            Relived,
+            Hooked,
+            SworeOff,
+            Relapsed,
+            CameOff,
+            WonBig,
+            LostBig,
+            Injured,
+            Maimed,
+            Invited,
+            Partied,
+            NobodyCame,
+            LeftOut,
+            CameAlong,
+            NoCompany,
+            FoundFaith,
+            LostFaith,
+            Founded,
+            Joined,
+            LeftCircle,
+            Disbanded,
+            Alms,
+            RaiseWon,
+            Strike,
+            StrikeLost,
+            Extorted,
+            Smashed,
+            Bribed,
+            Confided,
+            Betrayed,
+            Blackmailed,
+            WouldNotPay,
+            Exposed,
+            Runs,
+            Elected,
+            Feast,
+            Spilled,
+            Slipped,
+            Cut,
+            LostPurse,
+            GaveBack,
+            KeptFind,
+            Poisoned,
+            LaidBait,
+            TookPet,
+            PetDied,
+            CameForSmell,
+            Scared,
+            WalkedHome,
+            Threatened,
+            Gathered,
+            ShotGame,
+            ShotByMistake,
+        ]
+    };
+
+    /// Who is judged for it by those who see it or hear of it, and how good (1)
+    /// or bad (-1) it looks. Most things are nobody else's business.
+    pub fn judged(self, who: Id, other: Option<Id>) -> Option<(Id, f32)> {
+        use What::*;
+        let worth = match self {
+            Gave | Lent | RentCovered | TookIn | Adopted => 0.6,
+            Helped => 0.8,
+            PaidBack => 0.25,
+            WouldNotLend => -0.15,
+            Comforted => 0.3,
+            Alms => 0.5,
+            GaveBack => 0.5,
+            WalkedHome => 0.3,
+            Threatened | ShotByMistake => -0.6,
+            LaidBait => -0.4,
+            Betrayed => -0.4,
+            Smashed => -0.8,
+            BrokeWord => -0.25,
+            Flirted => -0.35,
+            Drunk => -0.2,
+            Fought => -0.45,
+            Stole | Ran | Crashed | Arrested => -0.5,
+            Mugged => -0.9,
+            StoleLetGo => return other.map(|o| (o, -0.5)),
+            CaughtBurglar | FoughtOffMugger => return other.map(|o| (o, -0.8)),
+            _ => return None,
+        };
+        Some((who, worth))
+    }
+
+    /// How it feels to the one it is about, and to the other one in it, from
+    /// terrible (-1) to wonderful (1). 0 is soon forgotten.
+    pub fn felt(self) -> (f32, f32) {
+        use What::*;
+        match self {
+            Hired | FoundHome => (0.6, 0.0),
+            RefusedFull | RefusedSkill => (-0.2, 0.0),
+            RefusedRecord | RefusedDislike => (-0.45, 0.0),
+            Fired | LaidOff | SoldCar => (-0.6, 0.0),
+            Evicted => (-0.9, 0.0),
+            Reopened | BoughtCar | Released | Recovered => (0.5, 0.0),
+            Gave | Lent | RentCovered | TookIn => (0.3, 0.7),
+            PaidBack => (0.1, 0.2),
+            WouldNotLend => (0.0, -0.4),
+            WentHungry | FellIll => (-0.5, 0.0),
+            Friends | MadePeace => (0.6, 0.6),
+            FellOut => (-0.4, -0.4),
+            Fought => (-0.4, -0.6),
+            Mugged | Burgled => (0.0, -0.9),
+            CaughtBurglar => (-0.7, -0.6),
+            FoughtOffMugger => (0.2, -0.6),
+            Arrested => (-0.8, 0.1),
+            Crashed => (-0.7, -0.7),
+            CrashedAlone | LeftLying => (-0.8, 0.0),
+            HitAnimal => (-0.3, 0.0),
+            Helped => (0.4, 0.8),
+            Fish => (0.3, 0.0),
+            MetAtWater => (0.4, 0.0),
+            Mauled => (0.0, -0.9),
+            FellInLove => (0.4, 0.0),
+            TurnedDown => (-0.1, -0.6),
+            Dating | FirstKiss => (0.8, 0.8),
+            NotYet => (0.0, -0.4),
+            KeptWord => (0.35, 0.35),
+            Hooked => (-0.3, 0.0),
+            FoundFaith | Founded => (0.5, 0.0),
+            LostFaith => (-0.4, 0.0),
+            Joined => (0.3, 0.0),
+            Alms => (0.2, 0.5),
+            Slipped | Cut => (-0.3, 0.0),
+            LostPurse => (-0.6, 0.0),
+            GaveBack => (0.3, 0.7),
+            KeptFind => (0.2, 0.0),
+            TookPet => (0.5, 0.0),
+            PetDied => (0.0, -0.8),
+            Scared => (-0.4, 0.0),
+            WalkedHome => (0.2, 0.4),
+            Threatened => (0.0, -0.6),
+            Gathered | ShotGame => (0.3, 0.0),
+            ShotByMistake => (-0.9, -0.9),
+            RaiseWon => (0.6, 0.0),
+            StrikeLost => (-0.5, 0.2),
+            Extorted => (0.0, -0.6),
+            Smashed => (0.0, -0.8),
+            Confided => (0.3, 0.0),
+            Betrayed => (0.0, -0.8),
+            Blackmailed => (0.0, -0.7),
+            Exposed => (0.0, -0.7),
+            Elected => (0.9, -0.5),
+            Feast => (0.4, 0.0),
+            SworeOff => (0.2, 0.0),
+            Relapsed => (-0.6, 0.0),
+            CameOff => (0.8, 0.0),
+            WonBig => (0.6, 0.0),
+            LostBig => (-0.6, 0.0),
+            Injured => (-0.6, 0.0),
+            Maimed => (-0.7, 0.0),
+            Partied => (0.6, 0.0),
+            NobodyCame => (-0.8, 0.0),
+            LeftOut => (-0.35, 0.0),
+            CameAlong => (0.3, 0.3),
+            BrokeWord => (-0.1, -0.45),
+            Jealous => (-0.6, -0.2),
+            Apologised => (0.1, 0.3),
+            Comforted => (0.2, 0.6),
+            Snapped => (-0.5, 0.0),
+            StoodUp => (-0.6, -0.1),
+            Argued => (-0.4, -0.4),
+            MadeUp => (0.5, 0.5),
+            BrokeUp => (-0.9, -0.9),
+            MovedIn => (0.7, 0.7),
+            Married | ChildBorn => (1.0, 1.0),
+            Expecting => (0.8, 0.8),
+            Adopted => (0.4, 0.0),
+            RentRaised => (-0.4, 0.0),
+            BoughtHouse => (0.9, 0.0),
+            BoughtToLet => (0.3, 0.0),
+            Foreclosed | WentUnder => (-1.0, 0.0),
+            Finished => (0.7, 0.0),
+            GaveUp => (-0.6, 0.0),
+            TookStudio => (0.4, 0.0),
+            Graduated => (0.8, 0.0),
+            _ => (0.0, 0.0),
+        }
+    }
+
+    /// How much it matters to whoever reads about it.
+    pub fn weight(self) -> f32 {
+        use What::*;
+        match self {
+            Nothing | WentRound => 0.0,
+            Bins | Fish | CaughtFish | CaughtMice | Wandered | Escaped | MetAtWater => 0.5,
+            Scavenged | Bonded | StoodGround | RefusedFull | Recovered | ToldPolice
+            | MissedWork | CaseCold | Born | RefusedSkill => 1.0,
+            PaysMore | PaidBack | WouldNotLend | ToldOfWork | FellIll | Treated | Drunk
+            | ChasedOff | TookHen | CameToTown | FoundOut | ShopShut | ToldWrong => 1.5,
+            Killed | Clashed | Restocked | CameBack | FoodDear | FoodCheap | Friends
+            | RefusedRecord | RefusedDislike | Released | SoldCar | BoughtCar | FoundHome
+            | Starved | StoleLetGo | DroveOff => 2.0,
+            FirstKiss | Inherited | GrewUp | Expecting | MadeUp | Argued | StoodUp => 2.0,
+            FellInLove | TurnedDown | Dating | MovedIn | Buried => 3.0,
+            RentRaised | BoughtToLet | CameToStudy | Graduated | LeftTown | MovedHouse
+            | MovedAway | MovedHere | Quit | NotYet => 2.0,
+            TookStudio | GaveUp => 3.0,
+            Promised | Invited | NoCompany => 0.5,
+            CameAlong | Joined | LeftCircle => 1.0,
+            Confided | Alms | Runs => 1.5,
+            CameForSmell | Gathered => 0.5,
+            WalkedHome | ShotGame => 1.0,
+            Threatened => 3.0,
+            ShotByMistake => 5.0,
+            Spilled | Cut => 1.0,
+            Slipped | Scared | KeptFind => 1.5,
+            LostPurse | TookPet => 2.0,
+            Poisoned => 2.0,
+            GaveBack | LaidBait => 3.0,
+            PetDied => 4.0,
+            // There are so many that a season is enough for each.
+            FellOut => 2.5,
+            Arrested => 4.0,
+            FoundFaith | LostFaith | Founded | Disbanded | WouldNotPay => 3.0,
+            RaiseWon | Strike | StrikeLost | Feast | Bribed | Betrayed | Blackmailed => 4.0,
+            Extorted | Smashed | Exposed | Elected => 5.0,
+            WonBig | LostBig | Partied | LeftOut => 2.0,
+            Injured | Maimed | Hooked | SworeOff | Relapsed | NobodyCame => 3.0,
+            CameOff => 4.0,
+            KeptWord => 1.0,
+            Relived => 1.5,
+            Flirted | Apologised | Comforted => 2.0,
+            BrokeWord | Jealous => 3.0,
+            Snapped => 4.0,
+            Changed => 3.0,
+            Finished => 5.0,
+            Foreclosed | WentUnder | BoughtHouse => 5.0,
+            BrokeUp | Married | ChildBorn | Adopted => 5.0,
+            Hired | TookIn | Gave | Lent | RentCovered | MadePeace | HitAnimal | Helped
+            | WentHungry | CrashedAlone | LeftLying => 3.0,
+            DiedOut | FishedOut | Fired | LaidOff | Reopened | Fought | Stole | Crashed | Ran
+            | FoughtOffMugger | Mauled | CaughtBurglar => 4.0,
+            Evicted | Mugged | Burgled | Staged => 5.0,
+            Died => 7.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub when: Time,
+    pub what: What,
+    pub who: Id,
+    pub other: Option<Id>,
+    pub place: Option<PlaceId>,
+    pub cause: EventId,
+    /// Cents, or a count, by kind of event.
+    pub n: i64,
+}
+
+/// All events that are still known. An event keeps its number for good, also when
+/// others around it have been forgotten; `events[n]` of a forgotten one is
+/// [`What::Nothing`].
+#[derive(Clone, Debug)]
+pub struct Events {
+    /// The first stands for "no event".
+    list: Vec<Event>,
+    /// The number of each, once some are gone. Empty while none are.
+    ids: Vec<EventId>,
+    next: EventId,
+}
+
+impl Events {
+    fn at(&self, id: usize) -> Option<usize> {
+        if self.ids.is_empty() {
+            (id < self.list.len()).then_some(id)
+        } else {
+            self.ids.binary_search(&(id as EventId)).ok()
+        }
+    }
+
+    /// Adds an event under its number, which is above all others.
+    pub(crate) fn put(&mut self, id: EventId, e: Event) {
+        if self.ids.is_empty() && id as usize != self.list.len() {
+            self.ids = (0..self.list.len() as EventId).collect();
+        }
+        if !self.ids.is_empty() {
+            self.ids.push(id);
+        }
+        self.list.push(e);
+        self.next = id + 1;
+    }
+
+    /// The number the next event gets. Some below it may be forgotten.
+    pub fn len(&self) -> usize {
+        self.next as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.next <= 1
+    }
+
+    /// After reading a book back: the last ones may have been forgotten.
+    pub(crate) fn next_is(&mut self, next: EventId) {
+        if self.ids.is_empty() && next as usize != self.list.len() {
+            self.ids = (0..self.list.len() as EventId).collect();
+        }
+        self.next = next;
+    }
+
+    /// How many are still known.
+    pub fn known(&self) -> usize {
+        self.list.len() - 1
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, Event> {
+        self.list.iter()
+    }
+
+    /// With their numbers, oldest first.
+    pub fn numbered(&self) -> impl DoubleEndedIterator<Item = (EventId, &Event)> {
+        (1..self.list.len()).map(|i| (self.ids.get(i).map_or(i as EventId, |&n| n), &self.list[i]))
+    }
+
+    /// Drops what `keep` does not hold on to. What follows from a dropped event
+    /// then follows from the last kept one before it.
+    pub fn forget(&mut self, keep: impl Fn(EventId, &Event) -> bool) {
+        let n = self.list.len();
+        let ids: Vec<EventId> = (0..n)
+            .map(|i| self.ids.get(i).map_or(i as EventId, |&n| n))
+            .collect();
+        // For each event the one that stands for it from now on.
+        let mut stands: Vec<EventId> = Vec::with_capacity(n);
+        let (mut list, mut kept) = (Vec::new(), Vec::new());
+        for (i, e) in self.list.iter().enumerate() {
+            let cause = ids[..i].binary_search(&e.cause).map_or(0, |c| stands[c]);
+            if i == 0 || keep(ids[i], e) {
+                stands.push(ids[i]);
+                kept.push(ids[i]);
+                list.push(Event { cause, ..*e });
+            } else {
+                stands.push(cause);
+            }
+        }
+        (self.list, self.ids) = (list, kept);
+    }
+}
+
+impl std::ops::Index<usize> for Events {
+    type Output = Event;
+
+    fn index(&self, id: usize) -> &Event {
+        &self.list[self.at(id).unwrap_or(0)]
+    }
+}
+
+/// `events[1..]` is every event that is still known.
+impl std::ops::Index<std::ops::RangeFrom<usize>> for Events {
+    type Output = [Event];
+
+    fn index(&self, from: std::ops::RangeFrom<usize>) -> &[Event] {
+        let start = match self.ids.is_empty() {
+            true => from.start,
+            false => self.ids.partition_point(|&i| (i as usize) < from.start),
+        };
+        &self.list[start..]
+    }
+}
+
+impl<'a> IntoIterator for &'a Events {
+    type Item = &'a Event;
+    type IntoIter = std::slice::Iter<'a, Event>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Chronicle {
+    pub events: Events,
+}
+
+impl Default for Events {
+    fn default() -> Self {
+        Self {
+            list: vec![Event {
+                when: 0,
+                what: What::Nothing,
+                who: 0,
+                other: None,
+                place: None,
+                cause: 0,
+                n: 0,
+            }],
+            ids: Vec::new(),
+            next: 1,
+        }
+    }
+}
+
+impl Chronicle {
+    pub fn add(&mut self, mut e: Event) -> EventId {
+        // Nobody knows any more what led to it.
+        if self.events.at(e.cause as usize).is_none() {
+            e.cause = 0;
+        }
+        let id = self.events.next;
+        self.events.put(id, e);
+        id
+    }
+
+    /// The event and everything that led to it, oldest first.
+    pub fn back(&self, id: EventId) -> Vec<EventId> {
+        let mut chain = Vec::new();
+        let mut at = id;
+        while at != 0 && chain.len() < 40 {
+            chain.push(at);
+            at = self.events[at as usize].cause;
+        }
+        chain.reverse();
+        chain
+    }
+
+    pub fn of(&self, who: Id) -> impl Iterator<Item = EventId> + '_ {
+        self.events
+            .numbered()
+            .filter(move |(_, e)| e.who == who || e.other == Some(who))
+            .map(|(i, _)| i)
+    }
+
+    /// The best stories so far: long chains, with weight, variety and more than one person.
+    pub fn stories(&self, most: usize) -> Vec<Vec<EventId>> {
+        let led_on: std::collections::HashSet<EventId> =
+            self.events.iter().map(|e| e.cause).collect();
+        let mut found: Vec<(f32, Vec<EventId>)> = Vec::new();
+        for (id, _) in self.events.numbered() {
+            if led_on.contains(&id) {
+                continue;
+            }
+            let chain = self.back(id);
+            if chain.len() < 3 {
+                continue;
+            }
+            let mut kinds: Vec<What> = chain
+                .iter()
+                .map(|&i| self.events[i as usize].what)
+                .collect();
+            let weight: f32 = kinds.iter().map(|k| k.weight()).sum();
+            kinds.sort_unstable();
+            kinds.dedup();
+            let mut cast: Vec<Id> = chain
+                .iter()
+                .flat_map(|&i| {
+                    [
+                        Some(self.events[i as usize].who),
+                        self.events[i as usize].other,
+                    ]
+                })
+                .flatten()
+                .collect();
+            cast.sort_unstable();
+            cast.dedup();
+            let variety = kinds.len() as f32 / chain.len() as f32;
+            found.push((
+                weight * variety * variety * (cast.len() as f32).sqrt(),
+                chain,
+            ));
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        let mut told: Vec<Vec<EventId>> = Vec::new();
+        for (_, chain) in found {
+            // A story mostly told already is not a new one.
+            let fresh =
+                |t: &Vec<EventId>| chain.iter().filter(|e| t.contains(e)).count() * 3 < chain.len();
+            if told.iter().all(fresh) {
+                told.push(chain);
+                if told.len() == most {
+                    break;
+                }
+            }
+        }
+        told
+    }
+}
+
+pub fn clock(t: Time) -> String {
+    let day = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][(t / DAY % 7) as usize];
+    format!(
+        "Day {:>2} {day} {:02}:{:02}",
+        t / DAY + 1,
+        t % DAY / HOUR,
+        t % HOUR / 60
+    )
+}
+
+pub fn dollars(cents: i64) -> String {
+    if cents % 100 == 0 {
+        format!("${}", cents / 100)
+    } else {
+        format!("${}.{:02}", cents / 100, cents % 100)
+    }
+}

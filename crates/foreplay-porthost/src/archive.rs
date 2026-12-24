@@ -17,7 +17,9 @@ pub enum Endian {
 /// Errors occurring during binary parsing.
 #[derive(Clone, PartialEq, Eq, Debug, thiserror::Error)]
 pub enum BinaryReadError {
-    #[error("unexpected end of file: requested {requested} bytes, but only {available} available at offset {position}")]
+    #[error(
+        "unexpected end of file: requested {requested} bytes, but only {available} available at offset {position}"
+    )]
     UnexpectedEof {
         requested: usize,
         available: usize,
@@ -89,13 +91,14 @@ impl<'a> BinaryReader<'a> {
     }
 
     pub fn skip(&mut self, count: usize) -> Result<(), BinaryReadError> {
-        let new_pos = self.cursor.checked_add(count).ok_or_else(|| {
-            BinaryReadError::UnexpectedEof {
-                requested: count,
-                available: self.remaining(),
-                position: self.cursor,
-            }
-        })?;
+        let new_pos =
+            self.cursor
+                .checked_add(count)
+                .ok_or_else(|| BinaryReadError::UnexpectedEof {
+                    requested: count,
+                    available: self.remaining(),
+                    position: self.cursor,
+                })?;
         self.seek(new_pos)
     }
 
@@ -380,7 +383,7 @@ impl SimplePakMount {
             other => {
                 return Err(BinaryReadError::CorruptArchive(format!(
                     "unknown endian flag {other}"
-                )))
+                )));
             }
         };
         reader.set_endian(endian);
@@ -583,20 +586,34 @@ mod tests {
         let mut reader = BinaryReader::new(&truncated, Endian::Big);
         assert_eq!(reader.read_u16().unwrap(), 0xdead);
         // Expecting u32 when only 0 bytes remaining
-        assert!(matches!(reader.read_u32(), Err(BinaryReadError::UnexpectedEof { .. })));
-        assert!(matches!(reader.read_vec3(), Err(BinaryReadError::UnexpectedEof { .. })));
+        assert!(matches!(
+            reader.read_u32(),
+            Err(BinaryReadError::UnexpectedEof { .. })
+        ));
+        assert!(matches!(
+            reader.read_vec3(),
+            Err(BinaryReadError::UnexpectedEof { .. })
+        ));
 
         // Unclosed C string
         let no_null = b"NotTerminated";
         let mut str_reader = BinaryReader::new(no_null, Endian::Big);
-        assert!(matches!(str_reader.read_c_string(), Err(BinaryReadError::NullTerminatorNotFound { .. })));
+        assert!(matches!(
+            str_reader.read_c_string(),
+            Err(BinaryReadError::NullTerminatorNotFound { .. })
+        ));
 
         // Corrupt PAK magic
         let bad_magic = b"NOPE\x02\0\0\0\x00\x00\x00\x01";
-        assert!(matches!(SimplePakMount::from_bytes(bad_magic), Err(BinaryReadError::CorruptArchive(_))));
+        assert!(matches!(
+            SimplePakMount::from_bytes(bad_magic),
+            Err(BinaryReadError::CorruptArchive(_))
+        ));
 
         // Corrupt PAK with out-of-bounds payload offset
-        let mut pak_bytes = SimplePakMount::from_entries(vec![("test.txt".into(), b"data".to_vec())]).build_pak(Endian::Big);
+        let mut pak_bytes =
+            SimplePakMount::from_entries(vec![("test.txt".into(), b"data".to_vec())])
+                .build_pak(Endian::Big);
         // Tamper with data length to truncate
         pak_bytes.truncate(pak_bytes.len() - 3);
         assert!(SimplePakMount::from_bytes(&pak_bytes).is_err());

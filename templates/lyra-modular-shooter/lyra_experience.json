@@ -1,0 +1,344 @@
+{
+  "schema_version": "foreplay.lyra_experience/0.1",
+  "license": "MPL-2.0",
+  "feel_spec_overrides": {
+    "experience.camera.third_person_offset.fov_deg": 80.0,
+    "experience.camera.third_person_offset.arm_length": 3.25,
+    "experience.camera.third_person_offset.blend_time": 0.4,
+    "experience.camera.first_person_ads.fov_deg": 55.0,
+    "experience.camera.first_person_ads.arm_length": 0.0,
+    "experience.camera.first_person_ads.blend_time": 0.18,
+    "experience.camera.top_down_arena.fov_deg": 50.0,
+    "experience.camera.top_down_arena.arm_length": 22.0,
+    "experience.camera.top_down_arena.blend_time": 0.6,
+    "experience.camera.death_orbit.fov_deg": 90.0,
+    "experience.camera.death_orbit.arm_length": 5.5,
+    "experience.camera.death_orbit.blend_time": 0.5
+  },
+  "camera_mode_presets": {
+    "CM_ThirdPerson": {
+      "id": "CM_ThirdPerson",
+      "kind": "ThirdPersonOffset",
+      "camera_type_tag": "Camera.Mode.ThirdPerson",
+      "fov_deg": 80.0,
+      "pivot_offset": [0.45, 1.55, 0.0],
+      "arm_length": 3.25,
+      "pitch_min_deg": -80.0,
+      "pitch_max_deg": 80.0,
+      "blend_time": 0.4,
+      "blend_function": "EaseOut",
+      "blend_exponent": 4.0
+    },
+    "CM_FirstPersonADS": {
+      "id": "CM_FirstPersonADS",
+      "kind": "FirstPersonAds",
+      "camera_type_tag": "Camera.Mode.ADS",
+      "fov_deg": 55.0,
+      "pivot_offset": [0.0, 1.65, 0.0],
+      "arm_length": 0.0,
+      "pitch_min_deg": -85.0,
+      "pitch_max_deg": 85.0,
+      "blend_time": 0.18,
+      "blend_function": "EaseOut",
+      "blend_exponent": 3.0
+    },
+    "CM_TopDownArena": {
+      "id": "CM_TopDownArena",
+      "kind": "TopDownArena",
+      "camera_type_tag": "Camera.Mode.TopDownArena",
+      "fov_deg": 50.0,
+      "pivot_offset": [0.0, 2.0, 0.0],
+      "arm_length": 22.0,
+      "pitch_min_deg": -75.0,
+      "pitch_max_deg": -45.0,
+      "blend_time": 0.6,
+      "blend_function": "EaseInOut",
+      "blend_exponent": 2.5
+    },
+    "CM_DeathOrbit": {
+      "id": "CM_DeathOrbit",
+      "kind": "DeathOrbit",
+      "camera_type_tag": "Camera.Mode.DeathOrbit",
+      "fov_deg": 90.0,
+      "pivot_offset": [0.0, 1.1, 0.0],
+      "arm_length": 5.5,
+      "pitch_min_deg": -60.0,
+      "pitch_max_deg": 25.0,
+      "blend_time": 0.5,
+      "blend_function": "EaseOut",
+      "blend_exponent": 4.0
+    }
+  },
+  "pawn_data_presets": {
+    "HeroData_Shooter": {
+      "id": "HeroData_Shooter",
+      "pawn_class": "LyraCharacter",
+      "input_config": {
+        "id": "InputData_HeroBase",
+        "native_input_actions": [
+          { "input_action": "IA_Move", "input_tag": "InputTag.Move" },
+          { "input_action": "IA_Look_Mouse", "input_tag": "InputTag.Look.Mouse" },
+          { "input_action": "IA_Look_Stick", "input_tag": "InputTag.Look.Stick" },
+          { "input_action": "IA_Crouch", "input_tag": "InputTag.Crouch" },
+          { "input_action": "IA_AutoRun", "input_tag": "InputTag.AutoRun" }
+        ],
+        "ability_input_actions": [
+          { "input_action": "IA_Jump", "input_tag": "InputTag.Jump" },
+          { "input_action": "IA_Dash", "input_tag": "InputTag.Ability.Dash" },
+          { "input_action": "IA_Melee", "input_tag": "InputTag.Ability.Melee" }
+        ]
+      },
+      "default_camera_mode": "CM_ThirdPerson"
+    },
+    "HeroData_Arena": {
+      "id": "HeroData_Arena",
+      "pawn_class": "LyraCharacter",
+      "input_config": {
+        "id": "InputData_Arena",
+        "native_input_actions": [
+          { "input_action": "IA_Move", "input_tag": "InputTag.Move" }
+        ],
+        "ability_input_actions": [
+          { "input_action": "IA_DropBomb", "input_tag": "InputTag.Ability.DropBomb" }
+        ]
+      },
+      "default_camera_mode": "CM_TopDownArena"
+    }
+  },
+  "game_feature_plugins": [
+    {
+      "id": "ShooterCore",
+      "version": "1.0.0",
+      "description": "Modular team shooter abilities, weapon state, tagged input overlay, and HUD widgets.",
+      "dependencies": [],
+      "enabled_by_default": false,
+      "actions": [
+        {
+          "InjectComponents": {
+            "target_class": "LyraCharacter",
+            "components": [
+              {
+                "component_type": "ShooterWeaponState",
+                "properties": {
+                  "quickbar_slots": 3,
+                  "allow_ads": true
+                }
+              },
+              {
+                "component_type": "TeamAgent",
+                "properties": {
+                  "friendly_fire": false
+                }
+              }
+            ]
+          }
+        },
+        {
+          "GrantAbilitySet": {
+            "target_class": "LyraCharacter",
+            "ability_set": {
+              "id": "AS_ShooterCore",
+              "abilities": [
+                {
+                  "ability_id": "GA_WeaponFire",
+                  "level": 1,
+                  "input_tag": "InputTag.Weapon.FireAuto",
+                  "activation_policy": "WhileInputActive"
+                },
+                {
+                  "ability_id": "GA_ADS",
+                  "level": 1,
+                  "input_tag": "InputTag.Weapon.ADS",
+                  "activation_policy": "WhileInputActive"
+                },
+                {
+                  "ability_id": "GA_Reload",
+                  "level": 1,
+                  "input_tag": "InputTag.Weapon.Reload",
+                  "activation_policy": "OnInputTriggered"
+                },
+                {
+                  "ability_id": "GA_Grenade",
+                  "level": 1,
+                  "input_tag": "InputTag.Weapon.Grenade",
+                  "activation_policy": "OnInputTriggered"
+                }
+              ],
+              "effects": [],
+              "attribute_sets": [
+                {
+                  "attribute_set_id": "LyraHealthSet",
+                  "initial_values": { "Health": 100.0, "MaxHealth": 100.0 }
+                },
+                {
+                  "attribute_set_id": "LyraCombatSet",
+                  "initial_values": { "BaseDamage": 24.0, "BaseHeal": 15.0 }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "BindInputTagConfig": {
+            "target_class": "LyraCharacter",
+            "input_config": {
+              "id": "InputData_ShooterGame_AddOns",
+              "native_input_actions": [],
+              "ability_input_actions": [
+                { "input_action": "IA_Weapon_Fire", "input_tag": "InputTag.Weapon.FireAuto" },
+                { "input_action": "IA_ADS", "input_tag": "InputTag.Weapon.ADS" },
+                { "input_action": "IA_Reload", "input_tag": "InputTag.Weapon.Reload" },
+                { "input_action": "IA_Grenade", "input_tag": "InputTag.Weapon.Grenade" }
+              ]
+            }
+          }
+        },
+        {
+          "RegisterWidgetLayout": {
+            "layer_tag": "UI.Layer.Game",
+            "slot_tag": "HUD.Slot.Reticle",
+            "widget_id": "W_ShooterReticle",
+            "z_order": 10
+          }
+        },
+        {
+          "RegisterCameraMode": {
+            "target_class": "LyraCharacter",
+            "mode": "CM_ThirdPerson",
+            "push_immediately": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ShooterExplorer",
+      "version": "1.0.0",
+      "description": "Adventure & SmartObject exploration layer built atop ShooterCore.",
+      "dependencies": ["ShooterCore"],
+      "enabled_by_default": false,
+      "actions": [
+        {
+          "BindInputTagConfig": {
+            "target_class": "LyraCharacter",
+            "input_config": {
+              "id": "InputData_Explorer",
+              "native_input_actions": [],
+              "ability_input_actions": [
+                { "input_action": "IA_Interact", "input_tag": "InputTag.Ability.Interact" },
+                { "input_action": "IA_ToggleInventory", "input_tag": "InputTag.Ability.ToggleInventory" },
+                { "input_action": "IA_ToggleMap", "input_tag": "InputTag.Ability.ToggleMap" }
+              ]
+            }
+          }
+        },
+        {
+          "RegisterWidgetLayout": {
+            "layer_tag": "UI.Layer.GameMenu",
+            "slot_tag": "HUD.Slot.ExtraEquipment",
+            "widget_id": "W_ExplorerMapAndInventory",
+            "z_order": 20
+          }
+        }
+      ]
+    },
+    {
+      "id": "TopDownArena",
+      "version": "1.0.0",
+      "description": "Overhead bomber arena plugin swapping camera, attributes, and arena HUD.",
+      "dependencies": [],
+      "enabled_by_default": false,
+      "actions": [
+        {
+          "GrantAbilitySet": {
+            "target_class": "LyraCharacter",
+            "ability_set": {
+              "id": "AS_TopDownArena",
+              "abilities": [
+                {
+                  "ability_id": "GA_DropBomb",
+                  "level": 1,
+                  "input_tag": "InputTag.Ability.DropBomb",
+                  "activation_policy": "OnInputTriggered"
+                }
+              ],
+              "effects": [],
+              "attribute_sets": [
+                {
+                  "attribute_set_id": "TopDownArenaAttributeSet",
+                  "initial_values": {
+                    "BombsRemaining": 1.0,
+                    "BombCapacity": 1.0,
+                    "BombRange": 2.0,
+                    "MovementSpeed": 6.0
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "RegisterWidgetLayout": {
+            "layer_tag": "UI.Layer.Game",
+            "slot_tag": "TopDownArena.ExtensionPoint.StatsBar",
+            "widget_id": "W_TopDownArenaHUD",
+            "z_order": 15
+          }
+        },
+        {
+          "RegisterCameraMode": {
+            "target_class": "LyraCharacter",
+            "mode": "CM_TopDownArena",
+            "push_immediately": true
+          }
+        }
+      ]
+    }
+  ],
+  "experiences": [
+    {
+      "id": "B_ShooterGame_Elimination",
+      "display_name": "Team Elimination (ShooterCore)",
+      "game_features_to_enable": ["ShooterCore"],
+      "default_pawn_data": "HeroData_Shooter",
+      "action_sets": ["LAS_ShooterGame_StandardHUD"]
+    },
+    {
+      "id": "B_ShooterExplorer",
+      "display_name": "Shooter Explorer (ShooterCore + Explorer)",
+      "game_features_to_enable": ["ShooterExplorer"],
+      "default_pawn_data": "HeroData_Shooter",
+      "action_sets": ["LAS_ShooterGame_StandardHUD"]
+    },
+    {
+      "id": "B_TopDownArena",
+      "display_name": "Top-Down Arena",
+      "game_features_to_enable": ["TopDownArena"],
+      "default_pawn_data": "HeroData_Arena",
+      "action_sets": []
+    }
+  ],
+  "action_sets": [
+    {
+      "id": "LAS_ShooterGame_StandardHUD",
+      "game_features_to_enable": [],
+      "actions": [
+        {
+          "RegisterWidgetLayout": {
+            "layer_tag": "UI.Layer.Game",
+            "slot_tag": "HUD.Slot.EliminationFeed",
+            "widget_id": "W_EliminationFeed",
+            "z_order": 12
+          }
+        },
+        {
+          "RegisterWidgetLayout": {
+            "layer_tag": "UI.Layer.Game",
+            "slot_tag": "HUD.Slot.TeamScore",
+            "widget_id": "W_TeamScoreBar",
+            "z_order": 14
+          }
+        }
+      ]
+    }
+  ]
+}

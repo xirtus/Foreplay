@@ -1,0 +1,521 @@
+{
+  "schema": "foreplay.ue_extract/0.1",
+  "project": {
+    "name": "ActionRPG",
+    "uproject_file": "/Users/xmacbookm5/Documents/Unreal Projects/ActionRPG/ActionRPG.uproject",
+    "engine_association": "4.27",
+    "enabled_plugins": [
+      "GameplayAbilities",
+      "SlateRemote"
+    ],
+    "modules": [
+      "ActionRPG",
+      "ActionRPGLoadingScreen"
+    ]
+  },
+  "configs": {
+    "gameplay_tags": [
+      "Ability.Item",
+      "Ability.Melee",
+      "Ability.Melee.Close",
+      "Ability.Melee.Far",
+      "Ability.Ranged",
+      "Ability.Skill",
+      "Cooldown.Skill",
+      "EffectContainer.Default",
+      "Event.Montage.Player.Combo.BurstPound",
+      "Event.Montage.Player.Combo.ChestKick",
+      "Event.Montage.Player.Combo.FrontalAttack",
+      "Event.Montage.Player.Combo.GroundPound",
+      "Event.Montage.Player.Combo.JumpSlam",
+      "Event.Montage.Shared.UseItem",
+      "Event.Montage.Shared.UseSkill",
+      "Event.Montage.Shared.WeaponHit",
+      "Status.DamageImmune"
+    ],
+    "input_actions": [
+      {
+        "action": "NormalAttack",
+        "key": "Left"
+      },
+      {
+        "action": "SpecialAttack",
+        "key": "Up"
+      },
+      {
+        "action": "Roll",
+        "key": "SpaceBar"
+      },
+      {
+        "action": "ChangeWeapon",
+        "key": "Right"
+      },
+      {
+        "action": "NormalAttack",
+        "key": "Gamepad_FaceButton_Left"
+      },
+      {
+        "action": "SpecialAttack",
+        "key": "Gamepad_FaceButton_Top"
+      },
+      {
+        "action": "Roll",
+        "key": "Gamepad_FaceButton_Bottom"
+      },
+      {
+        "action": "ChangeWeapon",
+        "key": "Gamepad_FaceButton_Right"
+      },
+      {
+        "action": "NormalAttack",
+        "key": "LeftMouseButton"
+      },
+      {
+        "action": "Roll",
+        "key": "RightMouseButton"
+      },
+      {
+        "action": "Inventory",
+        "key": "Gamepad_Special_Right"
+      },
+      {
+        "action": "AutoPlay",
+        "key": "BackSpace"
+      },
+      {
+        "action": "AutoPlay",
+        "key": "Gamepad_Special_Left"
+      },
+      {
+        "action": "Inventory",
+        "key": "Tab"
+      },
+      {
+        "action": "Pause",
+        "key": "Gamepad_Special_Left"
+      },
+      {
+        "action": "Pause",
+        "key": "Escape"
+      },
+      {
+        "action": "ChangeWeapon",
+        "key": "MouseWheelAxis"
+      },
+      {
+        "action": "SpecialAttack",
+        "key": "F"
+      },
+      {
+        "action": "UseItem",
+        "key": "R"
+      },
+      {
+        "action": "Roll",
+        "key": "Down"
+      },
+      {
+        "action": "Run",
+        "key": "LeftControl"
+      }
+    ],
+    "input_axes": [],
+    "physics": {
+      "DefaultGravityZ": "-980.000000",
+      "bSubstepping": "False",
+      "bSubsteppingAsync": "False",
+      "MaxSubstepDeltaTime": "0.016667",
+      "MaxSubsteps": "6"
+    }
+  },
+  "cpp": {
+    "has_cpp": true,
+    "file_count": 42,
+    "classes": [
+      {
+        "name": "URPGAbilitySystemComponent",
+        "base": "UAbilitySystemComponent",
+        "file": "Source/ActionRPG/Public/Abilities/RPGAbilitySystemComponent.h"
+      },
+      {
+        "name": "URPGAbilityTask_PlayMontageAndWaitForEvent",
+        "base": "UAbilityTask",
+        "file": "Source/ActionRPG/Public/Abilities/RPGAbilityTask_PlayMontageAndWaitForEvent.h"
+      },
+      {
+        "name": "URPGAttributeSet",
+        "base": "UAttributeSet",
+        "file": "Source/ActionRPG/Public/Abilities/RPGAttributeSet.h"
+      },
+      {
+        "name": "URPGDamageExecution",
+        "base": "UGameplayEffectExecutionCalculation",
+        "file": "Source/ActionRPG/Public/Abilities/RPGDamageExecution.h"
+      },
+      {
+        "name": "URPGGameplayAbility",
+        "base": "UGameplayAbility",
+        "file": "Source/ActionRPG/Public/Abilities/RPGGameplayAbility.h"
+      },
+      {
+        "name": "URPGTargetType",
+        "base": "UObject",
+        "file": "Source/ActionRPG/Public/Abilities/RPGTargetType.h"
+      },
+      {
+        "name": "URPGTargetType_UseOwner",
+        "base": "URPGTargetType",
+        "file": "Source/ActionRPG/Public/Abilities/RPGTargetType.h"
+      },
+      {
+        "name": "URPGTargetType_UseEventData",
+        "base": "URPGTargetType",
+        "file": "Source/ActionRPG/Public/Abilities/RPGTargetType.h"
+      },
+      {
+        "name": "URPGItem",
+        "base": "UPrimaryDataAsset",
+        "file": "Source/ActionRPG/Public/Items/RPGItem.h"
+      },
+      {
+        "name": "URPGPotionItem",
+        "base": "URPGItem",
+        "file": "Source/ActionRPG/Public/Items/RPGPotionItem.h"
+      },
+      {
+        "name": "URPGSkillItem",
+        "base": "URPGItem",
+        "file": "Source/ActionRPG/Public/Items/RPGSkillItem.h"
+      },
+      {
+        "name": "URPGTokenItem",
+        "base": "URPGItem",
+        "file": "Source/ActionRPG/Public/Items/RPGTokenItem.h"
+      },
+      {
+        "name": "URPGWeaponItem",
+        "base": "URPGItem",
+        "file": "Source/ActionRPG/Public/Items/RPGWeaponItem.h"
+      },
+      {
+        "name": "URPGAssetManager",
+        "base": "UAssetManager",
+        "file": "Source/ActionRPG/Public/RPGAssetManager.h"
+      },
+      {
+        "name": "URPGBlueprintLibrary",
+        "base": "UBlueprintFunctionLibrary",
+        "file": "Source/ActionRPG/Public/RPGBlueprintLibrary.h"
+      },
+      {
+        "name": "ARPGCharacterBase",
+        "base": "ACharacter",
+        "file": "Source/ActionRPG/Public/RPGCharacterBase.h"
+      },
+      {
+        "name": "URPGGameInstanceBase",
+        "base": "UGameInstance",
+        "file": "Source/ActionRPG/Public/RPGGameInstanceBase.h"
+      },
+      {
+        "name": "ARPGGameModeBase",
+        "base": "AGameModeBase",
+        "file": "Source/ActionRPG/Public/RPGGameModeBase.h"
+      },
+      {
+        "name": "ARPGGameStateBase",
+        "base": "AGameStateBase",
+        "file": "Source/ActionRPG/Public/RPGGameStateBase.h"
+      },
+      {
+        "name": "URPGInventoryInterface",
+        "base": "UInterface",
+        "file": "Source/ActionRPG/Public/RPGInventoryInterface.h"
+      },
+      {
+        "name": "ARPGPlayerControllerBase",
+        "base": "APlayerController",
+        "file": "Source/ActionRPG/Public/RPGPlayerControllerBase.h"
+      },
+      {
+        "name": "URPGSaveGame",
+        "base": "USaveGame",
+        "file": "Source/ActionRPG/Public/RPGSaveGame.h"
+      },
+      {
+        "name": "FActionRPGLoadingScreenModule",
+        "base": "IActionRPGLoadingScreenModule",
+        "file": "Source/ActionRPGLoadingScreen/Private/ActionRPGLoadingScreen.cpp"
+      }
+    ],
+    "feel_spec_knobs": []
+  },
+  "content": {
+    "total_files": 873,
+    "total_megabytes": 423.1,
+    "dual_tier_estimate": {
+      "tier0_logic_data_mb": 16.86,
+      "tier1_heavy_media_mb": 406.24
+    },
+    "by_category": {
+      "ability_gas": {
+        "count": 55,
+        "megabytes": 0.92
+      },
+      "ai": {
+        "count": 26,
+        "megabytes": 0.95
+      },
+      "animation": {
+        "count": 190,
+        "megabytes": 43.78
+      },
+      "audio": {
+        "count": 17,
+        "megabytes": 50.25
+      },
+      "blueprint": {
+        "count": 95,
+        "megabytes": 9.93
+      },
+      "level": {
+        "count": 4,
+        "megabytes": 4.82
+      },
+      "material": {
+        "count": 114,
+        "megabytes": 12.21
+      },
+      "other": {
+        "count": 80,
+        "megabytes": 21.36
+      },
+      "skeletal_mesh": {
+        "count": 23,
+        "megabytes": 3.66
+      },
+      "static_mesh": {
+        "count": 44,
+        "megabytes": 7.21
+      },
+      "texture": {
+        "count": 194,
+        "megabytes": 263.81
+      },
+      "ui": {
+        "count": 5,
+        "megabytes": 0.25
+      },
+      "vfx": {
+        "count": 26,
+        "megabytes": 3.95
+      }
+    },
+    "top_dirs": {
+      "Abilities": {
+        "count": 72,
+        "megabytes": 1.21
+      },
+      "Animations": {
+        "count": 9,
+        "megabytes": 0.9
+      },
+      "Assets": {
+        "count": 165,
+        "megabytes": 87.01
+      },
+      "Blueprints": {
+        "count": 115,
+        "megabytes": 10.4
+      },
+      "Characters": {
+        "count": 43,
+        "megabytes": 21.0
+      },
+      "Effects": {
+        "count": 131,
+        "megabytes": 33.02
+      },
+      "Enemy": {
+        "count": 54,
+        "megabytes": 31.71
+      },
+      "Environment": {
+        "count": 114,
+        "megabytes": 178.97
+      },
+      "Items": {
+        "count": 27,
+        "megabytes": 1.29
+      },
+      "Maps": {
+        "count": 11,
+        "megabytes": 21.03
+      },
+      "Sequences": {
+        "count": 6,
+        "megabytes": 0.79
+      },
+      "UI": {
+        "count": 60,
+        "megabytes": 18.15
+      },
+      "Weapons": {
+        "count": 66,
+        "megabytes": 17.63
+      }
+    },
+    "logic_asset_sample": [
+      "Abilities/Enemies/Goblin/GA_GoblinMelee.uasset",
+      "Abilities/Enemies/Goblin/GA_GoblinRange01.uasset",
+      "Abilities/Enemies/Goblin/GE_GoblinMelee.uasset",
+      "Abilities/Enemies/Goblin/GE_GoblinRange.uasset",
+      "Abilities/Enemies/Goblin/GE_GoblinStats.uasset",
+      "Abilities/Enemies/Spider/GA_SpiderCharge.uasset",
+      "Abilities/Enemies/Spider/GA_SpiderFirewall.uasset",
+      "Abilities/Enemies/Spider/GA_SpiderMelee.uasset",
+      "Abilities/Enemies/Spider/GE_FirewaveDamage.uasset",
+      "Abilities/Enemies/Spider/GE_SpiderCharge.uasset",
+      "Abilities/Enemies/Spider/GE_SpiderStats.uasset",
+      "Abilities/Player/Axe/GA_PlayerAxeMelee.uasset",
+      "Abilities/Player/Axe/GE_PlayerAxeBurstPound.uasset",
+      "Abilities/Player/Axe/GE_PlayerAxeGroundPound.uasset",
+      "Abilities/Player/Axe/GE_PlayerAxeMelee.uasset",
+      "Abilities/Player/GE_PlayerStats.uasset",
+      "Abilities/Player/Hammer/GA_PlayerHammerMelee.uasset",
+      "Abilities/Player/Hammer/GE_PlayerHammerBurstPound.uasset",
+      "Abilities/Player/Hammer/GE_PlayerHammerGroundPound.uasset",
+      "Abilities/Player/Hammer/GE_PlayerHammerMelee.uasset",
+      "Abilities/Player/Potions/GA_DeathsDoor.uasset",
+      "Abilities/Player/Potions/GA_PotionHealth.uasset",
+      "Abilities/Player/Potions/GA_PotionMana.uasset",
+      "Abilities/Player/Potions/GE_DeathsDoor.uasset",
+      "Abilities/Player/Potions/GE_PotionHealth.uasset",
+      "Abilities/Player/Potions/GE_PotionMana.uasset",
+      "Abilities/Player/Skills/BP_Fireball.uasset",
+      "Abilities/Player/Skills/BP_SlimeBall.uasset",
+      "Abilities/Player/Skills/GA_PlayerSkillFireWave.uasset",
+      "Abilities/Player/Skills/GA_PlayerSkillFireball.uasset",
+      "Abilities/Player/Skills/GA_PlayerSkillMeteor.uasset",
+      "Abilities/Player/Skills/GA_PlayerSkillMeteorStorm.uasset",
+      "Abilities/Player/Skills/GE_PlayerSkillCooldown.uasset",
+      "Abilities/Player/Skills/GE_PlayerSkillFireWave.uasset",
+      "Abilities/Player/Skills/GE_PlayerSkillFireball.uasset",
+      "Abilities/Player/Skills/GE_PlayerSkillManaCost.uasset",
+      "Abilities/Player/Skills/GE_PlayerSkillMeteor.uasset",
+      "Abilities/Player/Skills/GE_PlayerSkillMeteorStorm.uasset",
+      "Abilities/Player/Sword/GA_PlayerSwordMelee.uasset",
+      "Abilities/Player/Sword/GE_PlayerSwordChestKick.uasset",
+      "Abilities/Player/Sword/GE_PlayerSwordFrontalAttack.uasset",
+      "Abilities/Player/Sword/GE_PlayerSwordJumpSlam.uasset",
+      "Abilities/Player/Sword/GE_PlayerSwordMelee.uasset",
+      "Abilities/Shared/BP_AbilityProjectileBase.uasset",
+      "Abilities/Shared/GA_AbilityBase.uasset",
+      "Abilities/Shared/GA_MeleeBase.uasset",
+      "Abilities/Shared/GA_PotionBase.uasset",
+      "Abilities/Shared/GA_SkillBase.uasset",
+      "Abilities/Shared/GA_SpawnProjectileBase.uasset",
+      "Abilities/Shared/GE_DamageBase.uasset",
+      "Abilities/Shared/GE_DamageImmune.uasset",
+      "Abilities/Shared/GE_GodMode.uasset",
+      "Abilities/Shared/GE_HealBase.uasset",
+      "Abilities/Shared/GE_MeleeBase.uasset",
+      "Abilities/Shared/GE_RangedBase.uasset",
+      "Abilities/Shared/GE_StatsBase.uasset",
+      "Blueprints/AI/BB_Base.uasset",
+      "Blueprints/AI/BTDec_CheckHealth.uasset",
+      "Blueprints/AI/BTDec_CheckItem.uasset",
+      "Blueprints/AI/BTDec_ConeCheck.uasset",
+      "Blueprints/AI/BTDec_IsAlive.uasset",
+      "Blueprints/AI/BTService_DistanceToTarget.uasset",
+      "Blueprints/AI/BTService_FindNearestTarget.uasset",
+      "Blueprints/AI/BTService_RandomMoveSpeed.uasset",
+      "Blueprints/AI/BTTask_AttackMelee.uasset",
+      "Blueprints/AI/BTTask_AttackSkill.uasset",
+      "Blueprints/AI/BTTask_GoAroundTarget.uasset",
+      "Blueprints/AI/BTTask_IsPlayingHighPriorityMontage.uasset",
+      "Blueprints/AI/BTTask_IsTargetSurrounded.uasset",
+      "Blueprints/AI/BTTask_StopAndRotate.uasset",
+      "Blueprints/AI/BTTask_StopAttack.uasset",
+      "Blueprints/AI/BTTask_UseAbility.uasset",
+      "Blueprints/AI/BTTask_UseItem.uasset",
+      "Blueprints/AI/BossAI/AIC_Boss.uasset",
+      "Blueprints/AI/BossAI/BT_Boss.uasset",
+      "Blueprints/AI/EQS_PlayerContext.uasset",
+      "Blueprints/AI/GruntAI/AIC_NPC.uasset",
+      "Blueprints/AI/GruntAI/AIC_NPC_Range.uasset",
+      "Blueprints/AI/GruntAI/BT_NPC.uasset",
+      "Blueprints/AI/GruntAI/EQ_FindPlayer.uasset",
+      "Blueprints/AI/PlayerAI/AIC_Player.uasset",
+      "Blueprints/AI/PlayerAI/BT_Player.uasset",
+      "Blueprints/AnimNotifies/AN_MaterialEffect.uasset",
+      "Blueprints/AnimNotifies/AN_VisibilityEffect.uasset",
+      "Blueprints/AnimNotifies/BlockMoveInputNS.uasset",
+      "Blueprints/AnimNotifies/CameraShakeNotify.uasset",
+      "Blueprints/AnimNotifies/Death_Notify.uasset",
+      "Blueprints/AnimNotifies/Hit_Notify.uasset",
+      "Blueprints/AnimNotifies/JumpSectionNS.uasset",
+      "Blueprints/AnimNotifies/MoveForwardNS.uasset",
+      "Blueprints/AnimNotifies/MoveForwardNotify.uasset",
+      "Blueprints/AnimNotifies/RangeAttackNS.uasset",
+      "Blueprints/AnimNotifies/ShieldNS.uasset",
+      "Blueprints/AnimNotifies/SlomoNS.uasset",
+      "Blueprints/AnimNotifies/SlomoNotify.uasset",
+      "Blueprints/AnimNotifies/StopAndStartAI_NS.uasset",
+      "Blueprints/AnimNotifies/UseItemNS.uasset",
+      "Blueprints/AnimNotifies/WeaponAttackNS.uasset",
+      "Blueprints/BP_Character.uasset",
+      "Blueprints/BP_EnemyCharacter.uasset",
+      "Blueprints/BP_GameInstance.uasset",
+      "Blueprints/BP_GameMode.uasset",
+      "Blueprints/BP_GameState.uasset",
+      "Blueprints/BP_MainMenuGameMode.uasset",
+      "Blueprints/BP_PlayerCharacter.uasset",
+      "Blueprints/BP_PlayerController.uasset",
+      "Blueprints/BP_RPGFunctionLibrary.uasset",
+      "Blueprints/BP_SoulItem.uasset",
+      "Blueprints/BP_SpectatorPawn.uasset",
+      "Blueprints/Boss/NPC_SpiderBoss.uasset",
+      "Blueprints/CameraShake/BP_Camerashake.uasset",
+      "Blueprints/CameraShake/camera_shake_Skill.uasset",
+      "Blueprints/CameraShake/camera_shake_small.uasset",
+      "Blueprints/NPC/Idle_Run_Guardian_1D.uasset",
+      "Blueprints/NPC/NPC_AnimBP_Base.uasset",
+      "Blueprints/NPC/NPC_GoblinBP.uasset",
+      "Blueprints/NPC/NPC_Goblin_Level_01.uasset",
+      "Blueprints/NPC/NPC_Goblin_Level_02.uasset",
+      "Blueprints/NPC/NPC_Goblin_Level_03.uasset",
+      "Blueprints/NPC/NPC_SpawnBox.uasset",
+      "Blueprints/Progression/SpawnGroupStruct.uasset",
+      "Blueprints/Progression/WavesProgression.uasset",
+      "Blueprints/Progression/WavesStruct.uasset",
+      "Blueprints/SaveGame/GlobalOptionsSaveGame.uasset",
+      "Blueprints/SaveGame/GlobalOptionsStruct.uasset",
+      "Blueprints/Weapon/BP_Weapon_Hammer_1.uasset",
+      "Blueprints/Weapon/BP_Weapon_Hammer_3.uasset",
+      "Blueprints/Weapon/BP_Weapon_HellHammer.uasset",
+      "Blueprints/Weapon/BP_Weapon_Sword_BlackKnight.uasset",
+      "Blueprints/Weapon/BP_Weapon_Sword_Talon.uasset",
+      "Blueprints/Weapon/FireAxeActor.uasset",
+      "Blueprints/Weapon/Goblin/GoblinWeapon_Axe.uasset",
+      "Blueprints/Weapon/Goblin/GoblinWeapon_Base.uasset",
+      "Blueprints/Weapon/Goblin/GoblinWeapon_Torch.uasset",
+      "Blueprints/Weapon/GreateBladeActor.uasset",
+      "Blueprints/Weapon/GuardianWeaponActor.uasset",
+      "Blueprints/Weapon/Spider/BP_WeaponSpider.uasset",
+      "Blueprints/Weapon/WeaponActor.uasset",
+      "Blueprints/WidgetBP/CommonWords.uasset",
+      "Blueprints/WidgetBP/Debug_UI.uasset",
+      "Blueprints/WidgetBP/HUD/WB_HUD_Mobile.uasset",
+      "Blueprints/WidgetBP/HUD/WB_HUD_PC.uasset",
+      "Blueprints/WidgetBP/HUD/WB_InputButton.uasset",
+      "Blueprints/WidgetBP/HUD/WB_InputLabel.uasset",
+      "Blueprints/WidgetBP/HUD/WB_OnScreenInput.uasset",
+      "Blueprints/WidgetBP/HUD/iHUD.uasset",
+      "Blueprints/WidgetBP/Inventory/WB_Equipment.uasset",
+      "Blueprints/WidgetBP/Inventory/WB_EquipmentSlot.uasset",
+      "Blueprints/WidgetBP/Inventory/WB_InventoryItem.uasset",
+      "Blueprints/WidgetBP/Inventory/WB_InventoryList.uasset"
+    ]
+  }
+}

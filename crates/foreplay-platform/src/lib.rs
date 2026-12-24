@@ -3,15 +3,35 @@
 
 pub mod gamepad_gilrs;
 pub mod input_map;
+pub mod local_control;
+pub mod ring_transport;
+pub mod save_slot;
+pub mod sexos_runtime;
+pub mod xr_server;
 
+pub use gamepad_gilrs::RumbleEffect;
+#[cfg(not(target_os = "hermit"))]
+pub use gamepad_gilrs::GilrsGamepadBridge;
+#[cfg(not(target_os = "hermit"))]
 pub use gamepad_gilrs::{
     from_winit_keycode, from_winit_mouse_button, map_gilrs_axis, map_gilrs_button,
-    GilrsGamepadBridge, RumbleEffect,
 };
 pub use input_map::{
     ActionConfig, GamepadAxisId, GamepadButtonId, InputEvent, InputMap, InputServer, InputTrigger,
     KeyCodeId, MouseButtonId,
 };
+pub use ring_transport::{
+    DoorbellSubmitReceipt, HostSatinDoorbell, PACKET_RING_SLOT_BYTES, PacketRingStats, PacketSlot,
+    PreallocatedPacketRing, SatinDoorbellTransport, ZeroCopyPacketRing,
+};
+pub use sexos_runtime::{
+    CoreAssignment, CorePinningPlan, CoreRole, DirectStorageError, DirectStorageLendTransport,
+    DirectStorageOp, DirectStorageTransferReceipt, DirectStorageTransferRequest,
+    GPUDIRECT_PAGE_BYTES, HidSample, HostDirectStorageLend, POSIX_IPC_HANDOFF_LATENCY_NS,
+    PdxChannelStats, PdxDomain, PdxMessage, PdxPartnerChannel, PdxReceipt,
+    SEXOS_PDX_HANDOFF_LATENCY_NS, SEXOS_SYSCALL_GPUDIRECT_LEND, UsermodeHidRing,
+};
+pub use xr_server::*;
 
 /// Target execution host detected or configured at compile/boot time.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -430,12 +450,57 @@ use serde::{Deserialize, Serialize};
 /// Standard keyboard scancodes for cross-platform input mapping.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 pub enum KeyCode {
-    KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM,
-    KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
-    Num0, Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9,
-    Space, Enter, Escape, Tab, Backspace,
-    ShiftLeft, ShiftRight, ControlLeft, ControlRight, AltLeft, AltRight,
-    ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
+    KeyA,
+    KeyB,
+    KeyC,
+    KeyD,
+    KeyE,
+    KeyF,
+    KeyG,
+    KeyH,
+    KeyI,
+    KeyJ,
+    KeyK,
+    KeyL,
+    KeyM,
+    KeyN,
+    KeyO,
+    KeyP,
+    KeyQ,
+    KeyR,
+    KeyS,
+    KeyT,
+    KeyU,
+    KeyV,
+    KeyW,
+    KeyX,
+    KeyY,
+    KeyZ,
+    Num0,
+    Num1,
+    Num2,
+    Num3,
+    Num4,
+    Num5,
+    Num6,
+    Num7,
+    Num8,
+    Num9,
+    Space,
+    Enter,
+    Escape,
+    Tab,
+    Backspace,
+    ShiftLeft,
+    ShiftRight,
+    ControlLeft,
+    ControlRight,
+    AltLeft,
+    AltRight,
+    ArrowUp,
+    ArrowDown,
+    ArrowLeft,
+    ArrowRight,
 }
 
 /// Real-time frame input state tracker matching Godot 4 `Input.get_vector`,
@@ -495,14 +560,28 @@ impl InputState {
     ///
     /// Computes directional vector from 4 keys and clamps diagonal length to 1.0.
     #[must_use]
-    pub fn get_vector(&self, neg_x: KeyCode, pos_x: KeyCode, neg_y: KeyCode, pos_y: KeyCode) -> [f32; 2] {
+    pub fn get_vector(
+        &self,
+        neg_x: KeyCode,
+        pos_x: KeyCode,
+        neg_y: KeyCode,
+        pos_y: KeyCode,
+    ) -> [f32; 2] {
         let mut x = 0.0_f32;
         let mut y = 0.0_f32;
 
-        if self.is_pressed(pos_x) { x += 1.0; }
-        if self.is_pressed(neg_x) { x -= 1.0; }
-        if self.is_pressed(pos_y) { y += 1.0; }
-        if self.is_pressed(neg_y) { y -= 1.0; }
+        if self.is_pressed(pos_x) {
+            x += 1.0;
+        }
+        if self.is_pressed(neg_x) {
+            x -= 1.0;
+        }
+        if self.is_pressed(pos_y) {
+            y += 1.0;
+        }
+        if self.is_pressed(neg_y) {
+            y -= 1.0;
+        }
 
         let len = (x * x + y * y).sqrt();
         if len > 1.0 {
@@ -708,7 +787,10 @@ mod tests {
 
         let vec = input.get_vector(KeyCode::KeyA, KeyCode::KeyD, KeyCode::KeyS, KeyCode::KeyW);
         let len = (vec[0] * vec[0] + vec[1] * vec[1]).sqrt();
-        assert!((len - 1.0).abs() < 1e-4, "diagonal vector must be clamped to length 1.0");
+        assert!(
+            (len - 1.0).abs() < 1e-4,
+            "diagonal vector must be clamped to length 1.0"
+        );
         assert!((vec[0] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4);
         assert!((vec[1] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4);
     }

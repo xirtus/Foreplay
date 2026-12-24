@@ -1,0 +1,63 @@
+[package]
+name = "foreplay-tessera-scatter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Tessera scatter: hundreds of thousands of instances of many small prototype meshes (moss tufts, leaves, twigs, stones, clods) culled and LOD-picked on the GPU, drawn two-sided where needed, with a caller-supplied WGSL material"
+
+[features]
+default = []
+# The forest: its rocks come from RockForge, its flying soil from Iguazu, its earth from Matsynth.
+demo = ["dep:image", "dep:foreplay-quarry", "dep:foreplay-iguazu", "dep:matsynth"]
+
+[[bin]]
+name = "scatter_demo"
+path = "src/bin/scatter_demo.rs"
+required-features = ["demo"]
+
+[dependencies]
+foreplay-ground = { path = "../foreplay-ground" }
+wgpu = { workspace = true }
+bytemuck = { workspace = true }
+pollster = { workspace = true }
+image = { workspace = true, optional = true }
+foreplay-quarry = { path = "../foreplay-quarry", optional = true }
+foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "cf93263", optional = true }
+
+[dev-dependencies]
+foreplay-quarry = { path = "../foreplay-quarry" }
+# The townhouse example: its walls and roofs come from the building tools.
+foreplay-polyamour = { path = "../foreplay-polyamour" }
+# The townhouse film: passers-by and street trees.
+foreplay-people = { path = "../foreplay-people" }
+foreplay-persona = { path = "../foreplay-persona" }
+foreplay-motion = { path = "../foreplay-motion" }
+foreplay-flora = { path = "../foreplay-flora" }
+foreplay-homestead = { path = "../foreplay-homestead" }
+# The Golden Gate example (the strait) and the vernacular set stand on TerrainForge land.
+foreplay-terrain = { path = "../foreplay-terrain" }
+foreplay-ir = { path = "../foreplay-ir" }
+# The island example: its land, and the block with a car and a house that breaks.
+foreplay-gameplay = { path = "../foreplay-gameplay" }
+foreplay-hometown = { path = "../foreplay-hometown", features = ["block"] }
+foreplay-flame = { path = "../foreplay-flame" }
+foreplay-veil = { path = "../foreplay-veil" }
+foreplay-isla = { path = "../foreplay-isla" }
+# The ground at its feet.
+foreplay-soil = { path = "../foreplay-soil" }
+foreplay-causeway = { path = "../foreplay-causeway" }
+# Who lives there, and what they drive.
+foreplay-crumple = { path = "../foreplay-crumple" }
+foreplay-eris = { path = "../foreplay-eris", features = ["isla"] }
+winit = { workspace = true }
+# Paintings on the high vaults of the Gothic example.
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "cf93263" }
+bevy_math = { workspace = true }
+image = { workspace = true }
+# What the wrecking ball did, for the film.
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,25 @@
+{
+  "id": "mass-city",
+  "name": "City crowds and traffic",
+  "category": "world",
+  "summary": "City-scale traffic signal graph and GPU vertex-animation crowd batching.",
+  "status": "experimental",
+  "crate": "foreplay-core",
+  "paths": [
+    "crates/foreplay-core/src/mass_city.rs"
+  ],
+  "entry": [
+    "SignalAspect"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "level",
+    "ai"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

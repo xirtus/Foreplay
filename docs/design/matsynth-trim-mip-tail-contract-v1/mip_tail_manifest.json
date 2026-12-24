@@ -1,0 +1,2437 @@
+{
+  "schema": "foreplay.matsynth_trim_mip_tail",
+  "format_version": 1,
+  "source_asset_id": "trim.baseline.matsynth_12region",
+  "max_mip_level": 6,
+  "sampling": {
+    "scope": "region_isolated",
+    "separate_texture_per_region": true,
+    "cross_region_gutter_proof_required": false
+  },
+  "regions": [
+    {
+      "region_id": "trim_top_red_plaster_weathered",
+      "base_pixel_rect": {
+        "x": 0,
+        "y": 0,
+        "width": 1536,
+        "height": 384
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "levels": [
+        {
+          "level": 0,
+          "width": 1536,
+          "height": 384,
+          "height_min_m": 0.0003465265,
+          "height_max_m": 0.0018197,
+          "albedo": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_0_albedo.png",
+            "bytes": 480140,
+            "sha256": "919abfa4e2a1105ff9b6f375fe7060359330f8bca1b9450ad0caeecab27a1a2e"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_0_normal_from_height.png",
+            "bytes": 461478,
+            "sha256": "f05cb548ce83ad4123411384c966864852741b9d23336a9e15cfa77fe5d8adcc"
+          },
+          "roughness": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_0_roughness.png",
+            "bytes": 480271,
+            "sha256": "a8c48d4cba7162a672ad40d0dcdb73e81bfd2f6300d424ccbd117fe458e0158c"
+          },
+          "ao": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_0_ao.png",
+            "bytes": 320730,
+            "sha256": "16173f97302c7b639daf0ff5337b7c25c4528583f25229a48618ac19e4f26cff"
+          }
+        },
+        {
+          "level": 1,
+          "width": 768,
+          "height": 192,
+          "height_min_m": 0.0003465265,
+          "height_max_m": 0.0018024202,
+          "albedo": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_1_albedo.png",
+            "bytes": 148302,
+            "sha256": "ef99c4dceb22d420669826862631603108e44c6d05750ba69d59f9359fe234b5"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_1_normal_from_height.png",
+            "bytes": 130744,
+            "sha256": "d024ef01798664c7415ff7c896681cb29ceca15159131bbb0de824770829d3be"
+          },
+          "roughness": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_1_roughness.png",
+            "bytes": 164211,
+            "sha256": "184fd68de87d088a34353f88c3c350f37b3525665abc1d954ce15763423503f0"
+          },
+          "ao": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_1_ao.png",
+            "bytes": 109801,
+            "sha256": "cec9e5b31abad8dbaf44fe0a36b389d79e00ae60024a871a14445a19e85647e7"
+          }
+        },
+        {
+          "level": 2,
+          "width": 384,
+          "height": 96,
+          "height_min_m": 0.0003465265,
+          "height_max_m": 0.0017713965,
+          "albedo": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_2_albedo.png",
+            "bytes": 44592,
+            "sha256": "4812f85429f2dd0990d373c9c364ee55084701112be88bfef0145590aa0e970a"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_2_normal_from_height.png",
+            "bytes": 34223,
+            "sha256": "b1af6a4089199563dd4bc686f311b7ae18285866bc98deeda420b37c68ced5ee"
+          },
+          "roughness": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_2_roughness.png",
+            "bytes": 50757,
+            "sha256": "d04c14a8430d1509f3a2249fb124efcd11e9d40993755dea687a20f400e3b776"
+          },
+          "ao": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_2_ao.png",
+            "bytes": 32020,
+            "sha256": "d47b1d41f869d894a2d4ee3c19b0a7b1d4ac862574a5c615129e9dacb35be9ed"
+          }
+        },
+        {
+          "level": 3,
+          "width": 192,
+          "height": 48,
+          "height_min_m": 0.0003465265,
+          "height_max_m": 0.0016972845,
+          "albedo": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_3_albedo.png",
+            "bytes": 12728,
+            "sha256": "93d62a41b4f499c86065703e7cd32aa484bf9b801154b4e6fda75db4722d6159"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_3_normal_from_height.png",
+            "bytes": 8623,
+            "sha256": "1efe0f3b2766a055820bd7cf0386c59df559175e6a95ac4fc0884ee8ba5468c5"
+          },
+          "roughness": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_3_roughness.png",
+            "bytes": 14914,
+            "sha256": "89ad4f5a385a237531a49c54edbf17d62b76da47905fbd8dfa559c042eb0c660"
+          },
+          "ao": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_3_ao.png",
+            "bytes": 8144,
+            "sha256": "516ebbaf6170e81f240123b1c99d50ce2d7f788e0887eac0e53b7e132b1d7d70"
+          }
+        },
+        {
+          "level": 4,
+          "width": 96,
+          "height": 24,
+          "height_min_m": 0.0003465265,
+          "height_max_m": 0.0015404767,
+          "albedo": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_4_albedo.png",
+            "bytes": 3390,
+            "sha256": "ea39733f42229dd2cf1167b90a4b0a56d0f0d70146d33f7cf5618577c6c6db27"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_4_normal_from_height.png",
+            "bytes": 2156,
+            "sha256": "486f01e4a08da465af9f9e6250489ecdece4dadacd6af8360c50091f7159dd3f"
+          },
+          "roughness": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_4_roughness.png",
+            "bytes": 4403,
+            "sha256": "7d6c76e25b1223249b8675a1a13d2ae59ea774a80718bcbb42be2bc680e4e991"
+          },
+          "ao": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_4_ao.png",
+            "bytes": 2104,
+            "sha256": "a3438e84ebaac84344c715a1876bdf0a49631f6c4f79db27df97d39155478682"
+          }
+        },
+        {
+          "level": 5,
+          "width": 48,
+          "height": 12,
+          "height_min_m": 0.0003465265,
+          "height_max_m": 0.0014551384,
+          "albedo": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_5_albedo.png",
+            "bytes": 902,
+            "sha256": "bd41e09d3385330d58bee5da49563f37ca0de65750d6a91c09650a03b9bd0389"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_5_normal_from_height.png",
+            "bytes": 571,
+            "sha256": "5370e129fbb527d67e6f49b1fb229439cf0e8817cbcecfca94e9f8f5b856a2a4"
+          },
+          "roughness": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_5_roughness.png",
+            "bytes": 1271,
+            "sha256": "a07fcabd0929318828fdbd24c078fb7ac52564f09bfa416fc929b62b0e475e82"
+          },
+          "ao": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_5_ao.png",
+            "bytes": 491,
+            "sha256": "b4a9dcabb0c6ca018b7b621c05cfbbb72d2fe651c984a7b0dfb5002bb12be459"
+          }
+        },
+        {
+          "level": 6,
+          "width": 24,
+          "height": 6,
+          "height_min_m": 0.00035659113,
+          "height_max_m": 0.0012822619,
+          "albedo": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_6_albedo.png",
+            "bytes": 308,
+            "sha256": "96692f4ab7fedfdd3ba1544b285178b872f90707d98560e0a0cc223223e8030f"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_6_normal_from_height.png",
+            "bytes": 217,
+            "sha256": "1bebf1c3dc34473da9ee203beb48e2f19df1e7e8cda5157bc6844c50ddc477c9"
+          },
+          "roughness": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_6_roughness.png",
+            "bytes": 392,
+            "sha256": "be61dbcafd56f0085d0ea91b7f70bcb15cc18bc8fea611ef668d541cfc65a3bb"
+          },
+          "ao": {
+            "path": "mips/trim_top_red_plaster_weathered/mip_6_ao.png",
+            "bytes": 191,
+            "sha256": "7a25f83b836ef2823ab9c361d984831b21d9ef147612a1af59756e3be281fc83"
+          }
+        }
+      ]
+    },
+    {
+      "region_id": "trim_top_white_stucco",
+      "base_pixel_rect": {
+        "x": 1536,
+        "y": 0,
+        "width": 1536,
+        "height": 384
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "levels": [
+        {
+          "level": 0,
+          "width": 1536,
+          "height": 384,
+          "height_min_m": 0.0003465265,
+          "height_max_m": 0.0015369952,
+          "albedo": {
+            "path": "mips/trim_top_white_stucco/mip_0_albedo.png",
+            "bytes": 452699,
+            "sha256": "d77ad222721764c6d886876d012c1c31acc34032ded7edb985438999d6f8580f"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_top_white_stucco/mip_0_normal_from_height.png",
+            "bytes": 394273,
+            "sha256": "2b8e02fb129458f54313ba1a4a0fcf0bf03233dfb9d230d153e08977fb6a5511"
+          },
+          "roughness": {
+            "path": "mips/trim_top_white_stucco/mip_0_roughness.png",
+            "bytes": 210258,
+            "sha256": "5710b6a239600b0a311387ca4508ea691a008f5558fdc1b49b962dbb3eb1c53b"
+          },
+          "ao": {
+            "path": "mips/trim_top_white_stucco/mip_0_ao.png",
+            "bytes": 318135,
+            "sha256": "074f59b2132a2515285b64d1aad9e12497ee0fd73bc9e5ffe1183dba982b5c58"
+          }
+        },
+        {
+          "level": 1,
+          "width": 768,
+          "height": 192,
+          "height_min_m": 0.0003465265,
+          "height_max_m": 0.0015228596,
+          "albedo": {
+            "path": "mips/trim_top_white_stucco/mip_1_albedo.png",
+            "bytes": 144340,
+            "sha256": "67d61dfdb345fe71becfe7a51c1c8ee2b6d4745ec87f767793932189c78cc1fe"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_top_white_stucco/mip_1_normal_from_height.png",
+            "bytes": 118834,
+            "sha256": "84ba07bab5536fb665fb08fd3dafb606308ad6351c658b2c7476d5bcc4a3242e"
+          },
+          "roughness": {
+            "path": "mips/trim_top_white_stucco/mip_1_roughness.png",
+            "bytes": 85371,
+            "sha256": "d26b9c80febf4f2c8fffa033db134cb7a7ce8856bef3e42bb0419718d5d4fcb9"
+          },
+          "ao": {
+            "path": "mips/trim_top_white_stucco/mip_1_ao.png",
+            "bytes": 108083,
+            "sha256": "0bc9193aefc5ddfeb8d0fdc4e2193207a38d1716187e6dfa72b3eec892e33b8b"
+          }
+        },
+        {
+          "level": 2,
+          "width": 384,
+          "height": 96,
+          "height_min_m": 0.0003465265,
+          "height_max_m": 0.0015079379,
+          "albedo": {
+            "path": "mips/trim_top_white_stucco/mip_2_albedo.png",
+            "bytes": 43291,
+            "sha256": "ed43a12cbae32de2bd9649b5be5e8becad4f9edeb2b0f7751e13c15991321f3d"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_top_white_stucco/mip_2_normal_from_height.png",
+            "bytes": 32952,
+            "sha256": "11fa4359b7a45e247e4020091e91461b4186a44051bd850d0822c610aaac368e"
+          },
+          "roughness": {
+            "path": "mips/trim_top_white_stucco/mip_2_roughness.png",
+            "bytes": 28538,
+            "sha256": "04dac670562e1988981b4ce17fa8c632833809b7ba371f0df56c21c2833853ba"
+          },
+          "ao": {
+            "path": "mips/trim_top_white_stucco/mip_2_ao.png",
+            "bytes": 32003,
+            "sha256": "8dc6a534d840848ed223f2b64ba64ab0c7b7210e6da885f0bff72aa1dd98a177"
+          }
+        },
+        {
+          "level": 3,
+          "width": 192,
+          "height": 48,
+          "height_min_m": 0.0003465265,
+          "height_max_m": 0.0014357922,
+          "albedo": {
+            "path": "mips/trim_top_white_stucco/mip_3_albedo.png",
+            "bytes": 12560,
+            "sha256": "14b45aef2e75602eea153a00b9ccf4cf6c276f37d80245d1222713823dd63b03"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_top_white_stucco/mip_3_normal_from_height.png",
+            "bytes": 8614,
+            "sha256": "4b2b79eddd3fac4450d17cbf9b25adb2029ba08d8d42830c1b392cbbb847e80e"
+          },
+          "roughness": {
+            "path": "mips/trim_top_white_stucco/mip_3_roughness.png",
+            "bytes": 8949,
+            "sha256": "4be3d1731251738050c7a64fc3aa2e0f6dac997087887668303141ddb62eff4c"
+          },
+          "ao": {
+            "path": "mips/trim_top_white_stucco/mip_3_ao.png",
+            "bytes": 8324,
+            "sha256": "715f1e4b026137bcf2e513f354d040f8248d019573eaad10a647716a5ab57693"
+          }
+        },
+        {
+          "level": 4,
+          "width": 96,
+          "height": 24,
+          "height_min_m": 0.0003465265,
+          "height_max_m": 0.0013322488,
+          "albedo": {
+            "path": "mips/trim_top_white_stucco/mip_4_albedo.png",
+            "bytes": 3313,
+            "sha256": "dd5c85efdc7f57d7ed157ef08c5d553e8fa15502faa5c2fb6adc0cfd0dba8838"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_top_white_stucco/mip_4_normal_from_height.png",
+            "bytes": 2162,
+            "sha256": "2d54bf73395802aa3c30e05523025603425ac38391abad0463c95a11e0beef1f"
+          },
+          "roughness": {
+            "path": "mips/trim_top_white_stucco/mip_4_roughness.png",
+            "bytes": 2600,
+            "sha256": "61106f529aa438152fd655c631384f8d01bc1b54f67088737608f16621ff3ed2"
+          },
+          "ao": {
+            "path": "mips/trim_top_white_stucco/mip_4_ao.png",
+            "bytes": 2269,
+            "sha256": "6f4bfbf7ca99ea43949ed854d9f9ecac86fa6a9a001f2efc87a91657e9cad812"
+          }
+        },
+        {
+          "level": 5,
+          "width": 48,
+          "height": 12,
+          "height_min_m": 0.00034692528,
+          "height_max_m": 0.001076512,
+          "albedo": {
+            "path": "mips/trim_top_white_stucco/mip_5_albedo.png",
+            "bytes": 873,
+            "sha256": "62bf0cf3096f861808b092ea7591cdeed54be220d2f1da8bdbfa7b7f367917b1"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_top_white_stucco/mip_5_normal_from_height.png",
+            "bytes": 587,
+            "sha256": "7131cad186950490f691c97ebb82407284858f5137f21a37988e8512889672ea"
+          },
+          "roughness": {
+            "path": "mips/trim_top_white_stucco/mip_5_roughness.png",
+            "bytes": 747,
+            "sha256": "aba4e2cd95a35f2cc77663f43f52f33c4378dc56f8ca17cd4c0cad8a0b88929f"
+          },
+          "ao": {
+            "path": "mips/trim_top_white_stucco/mip_5_ao.png",
+            "bytes": 581,
+            "sha256": "db2fcc3a880cb5f188f41ff6dfa68696789a0535dc64cadfd8318ecccf455089"
+          }
+        },
+        {
+          "level": 6,
+          "width": 24,
+          "height": 6,
+          "height_min_m": 0.0003775602,
+          "height_max_m": 0.000855286,
+          "albedo": {
+            "path": "mips/trim_top_white_stucco/mip_6_albedo.png",
+            "bytes": 307,
+            "sha256": "7ab4592412643246851d9fa987d0dc96574f89d08ba487c8d5e2b8774de54573"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_top_white_stucco/mip_6_normal_from_height.png",
+            "bytes": 242,
+            "sha256": "dfe16e406dc413b2efc4a3e47e189f3b89257292c7a11fce483b0a560d95ccad"
+          },
+          "roughness": {
+            "path": "mips/trim_top_white_stucco/mip_6_roughness.png",
+            "bytes": 260,
+            "sha256": "b96cb728736c77dfdb0dee2c270d2d321d3ec9a5739975e0eb1c4d6a0e8a5f5f"
+          },
+          "ao": {
+            "path": "mips/trim_top_white_stucco/mip_6_ao.png",
+            "bytes": 223,
+            "sha256": "c4171d828f1f926a21305a5bbf7075123750e999f709b033f49ff6b57d3348f5"
+          }
+        }
+      ]
+    },
+    {
+      "region_id": "trim_mid_medieval_blocks_05",
+      "base_pixel_rect": {
+        "x": 0,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "levels": [
+        {
+          "level": 0,
+          "width": 768,
+          "height": 384,
+          "height_min_m": -0.0013527945,
+          "height_max_m": 0.019017093,
+          "albedo": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_0_albedo.png",
+            "bytes": 366491,
+            "sha256": "fe3018a7ae564696f4f95236b7f8e47b326568e8d626c5be566823c13d3fd308"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_0_normal_from_height.png",
+            "bytes": 430930,
+            "sha256": "7ff9c285f3a34d0a1e282560e24ee6f753907f5696a18931d54497eb5b816081"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_0_roughness.png",
+            "bytes": 34696,
+            "sha256": "0c1f2d15ad3a7cddb362e278008a7672448454e9eeb59c318878a722f74303dc"
+          },
+          "ao": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_0_ao.png",
+            "bytes": 381378,
+            "sha256": "f8d75194e84ab99f5c36a3cad881dbda0315c84bff6808f8fb945dd62698ae08"
+          }
+        },
+        {
+          "level": 1,
+          "width": 384,
+          "height": 192,
+          "height_min_m": -0.0013527945,
+          "height_max_m": 0.018951131,
+          "albedo": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_1_albedo.png",
+            "bytes": 120947,
+            "sha256": "fc90851c252b4d591a530beb04570cdfcce3304911cef067f959c2403fbb44fd"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_1_normal_from_height.png",
+            "bytes": 134501,
+            "sha256": "9c2013403c1fff200d820d38d47e5a2faa7b3f8e2a1d8a18f113590aa434d11c"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_1_roughness.png",
+            "bytes": 13320,
+            "sha256": "8a0b256e7cf64e3097fe805797959312b22bedb9cefbd7b910f7bb255795c910"
+          },
+          "ao": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_1_ao.png",
+            "bytes": 124523,
+            "sha256": "9f47f195ed9528331f3690932d4da24aeb0bc75d017bb940798aa9c468a57674"
+          }
+        },
+        {
+          "level": 2,
+          "width": 192,
+          "height": 96,
+          "height_min_m": -0.0013527945,
+          "height_max_m": 0.018808998,
+          "albedo": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_2_albedo.png",
+            "bytes": 37075,
+            "sha256": "88d8f2c37deab0e5d6403e432359f43b0afdf5cc11d95bb0b462fbab9efec2d2"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_2_normal_from_height.png",
+            "bytes": 37444,
+            "sha256": "0cb0b05356b7bea1c5ccf2b0daf8d81188c69a40ca45c6221e942c15fb077a1c"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_2_roughness.png",
+            "bytes": 5126,
+            "sha256": "a5da24fa8a97eb6565f7852cacbda215b90b72a66fe4cb84b9eecca524bb1abb"
+          },
+          "ao": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_2_ao.png",
+            "bytes": 37446,
+            "sha256": "145a2d0c635c3946d057d8df4fdd4cda758795000e25408daca59f15021bc3e8"
+          }
+        },
+        {
+          "level": 3,
+          "width": 96,
+          "height": 48,
+          "height_min_m": -0.0013527945,
+          "height_max_m": 0.018564776,
+          "albedo": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_3_albedo.png",
+            "bytes": 10862,
+            "sha256": "0bae2cff0cb610fb925e7b512dd098a95a2a8f3087c45ca1a11e4715bbea84ec"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_3_normal_from_height.png",
+            "bytes": 9624,
+            "sha256": "12e5c89e200876fe96a0ad698802db78a0c04856fa9954bbbdc00263c8612069"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_3_roughness.png",
+            "bytes": 1935,
+            "sha256": "4a1c636fef6b57f5a4580b523d369fc3d4fd77ed6625e7e6a89a1acf6644ffc4"
+          },
+          "ao": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_3_ao.png",
+            "bytes": 10175,
+            "sha256": "c296b310d509083f341b0e16da72d071da6597da1f8b1f8d02d24b42cbfc79c0"
+          }
+        },
+        {
+          "level": 4,
+          "width": 48,
+          "height": 24,
+          "height_min_m": -0.0009882951,
+          "height_max_m": 0.01818975,
+          "albedo": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_4_albedo.png",
+            "bytes": 3153,
+            "sha256": "86be87f175a8f5cfcd8748442694615764325320ccda73878805ab4c1c553ff4"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_4_normal_from_height.png",
+            "bytes": 2347,
+            "sha256": "a942bbcbd1f0628bfcf2a16622e07938d5806aebe1c582966d3f2e129cd57ae1"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_4_roughness.png",
+            "bytes": 705,
+            "sha256": "a229dd59dbc3d36965db057845460836d33fde78fbdc24667fec3b5c44b47c2e"
+          },
+          "ao": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_4_ao.png",
+            "bytes": 2778,
+            "sha256": "a7b8462f9bba26a79c84b611cd23beacbea95f5b1b32cd39fc22b0696f77a48f"
+          }
+        },
+        {
+          "level": 5,
+          "width": 24,
+          "height": 12,
+          "height_min_m": 0.0004952038,
+          "height_max_m": 0.01754371,
+          "albedo": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_5_albedo.png",
+            "bytes": 944,
+            "sha256": "53bed2938ea0078451e380d7780401764e00676bc8c7045f24925ea46d31ef48"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_5_normal_from_height.png",
+            "bytes": 614,
+            "sha256": "b366dddcf51ecf3ae9187866d941a91caf0961a0fdf496595f679a7e924df700"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_5_roughness.png",
+            "bytes": 301,
+            "sha256": "af50a99467c882a8c62d0699365f3b5c926a442497ae62b75630a57d3e55a574"
+          },
+          "ao": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_5_ao.png",
+            "bytes": 808,
+            "sha256": "45c2ba2bbdd7126e7b28857f08aefa606081e156c778b730db1380aa35599abf"
+          }
+        },
+        {
+          "level": 6,
+          "width": 12,
+          "height": 6,
+          "height_min_m": 0.0014967837,
+          "height_max_m": 0.016765423,
+          "albedo": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_6_albedo.png",
+            "bytes": 290,
+            "sha256": "1c16ce58a551414210e0e6383693915200823d1b2c2e2127acd3f725626ab3e1"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_6_normal_from_height.png",
+            "bytes": 233,
+            "sha256": "59eac82a4edfb8856c1076096bef1c65746beb783392cb68d146eba643012201"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_6_roughness.png",
+            "bytes": 183,
+            "sha256": "ac6414dbf55bb1b31a856fe036a3a4859150cd49f8404b6a03e59a33502447ea"
+          },
+          "ao": {
+            "path": "mips/trim_mid_medieval_blocks_05/mip_6_ao.png",
+            "bytes": 287,
+            "sha256": "9706e456f5af5aefebc9e79654c7f8a6d414ccd23d040b449b31d5e4f82cc790"
+          }
+        }
+      ]
+    },
+    {
+      "region_id": "trim_mid_large_sandstone_blocks",
+      "base_pixel_rect": {
+        "x": 768,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "levels": [
+        {
+          "level": 0,
+          "width": 768,
+          "height": 384,
+          "height_min_m": -0.010405384,
+          "height_max_m": 0.06304245,
+          "albedo": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_0_albedo.png",
+            "bytes": 179533,
+            "sha256": "c9b21c3d77a8484d1ed5f90ff03bc6750e4faca1eedc06831d49c99e26330dd5"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_0_normal_from_height.png",
+            "bytes": 498855,
+            "sha256": "a585f71453c218a0d05a4f82b8b10faf660031929940c55aab65f3b02dd69263"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_0_roughness.png",
+            "bytes": 412398,
+            "sha256": "50c80006e1e795017d4a9b4be3f765606cb314092ca1ffec0912fd89ad113fb0"
+          },
+          "ao": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_0_ao.png",
+            "bytes": 419539,
+            "sha256": "b64a4de784a49f928e731a3286f7ed61d73bd9506cb985c4b5571402bd057f06"
+          }
+        },
+        {
+          "level": 1,
+          "width": 384,
+          "height": 192,
+          "height_min_m": -0.010405384,
+          "height_max_m": 0.06286654,
+          "albedo": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_1_albedo.png",
+            "bytes": 58830,
+            "sha256": "491df992765d638cebc9953e15427fe23cc7ba19ff939adffbef703da04ce024"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_1_normal_from_height.png",
+            "bytes": 144858,
+            "sha256": "72600121b6fc8d1f8c3c7ced11d9ce0ac565e8d6e8c709c411e99ceef581d074"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_1_roughness.png",
+            "bytes": 126169,
+            "sha256": "a1cb0c5c499e4398318ca428ddad5d8d1ba91a7e403621babd4ee044c274d0e7"
+          },
+          "ao": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_1_ao.png",
+            "bytes": 134450,
+            "sha256": "812cd6e95fb78c12aa2e31bd67cf0aad3b9ba9f0a485a2e111f946045223e9cc"
+          }
+        },
+        {
+          "level": 2,
+          "width": 192,
+          "height": 96,
+          "height_min_m": -0.010405384,
+          "height_max_m": 0.06258188,
+          "albedo": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_2_albedo.png",
+            "bytes": 18135,
+            "sha256": "056bcb9d9769aedb4af86f055807c0bf059d8858ea5d8785e6d0f86ded2cbe8a"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_2_normal_from_height.png",
+            "bytes": 37769,
+            "sha256": "7eae59271665f6c07bd7cf63355b94ce6bd97ddd135b726e0060f915b1499f1e"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_2_roughness.png",
+            "bytes": 36782,
+            "sha256": "04e3d9a6c059c310aa23ae4a0cb359c25d384143dbd22f8d519d09d510b8e719"
+          },
+          "ao": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_2_ao.png",
+            "bytes": 38533,
+            "sha256": "8ffbe34848a90d241690671e38762539302469c37854f25bb9e5e415a74c48cf"
+          }
+        },
+        {
+          "level": 3,
+          "width": 96,
+          "height": 48,
+          "height_min_m": -0.009161271,
+          "height_max_m": 0.061986595,
+          "albedo": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_3_albedo.png",
+            "bytes": 5090,
+            "sha256": "2c36f0cae04cff21c121a09e0d3f9cca5ab7357d757058e05cd23f026f25a078"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_3_normal_from_height.png",
+            "bytes": 9551,
+            "sha256": "6aad1534b878e4d50a5ec14494d26038a3de07dd98ba98e9c15f2126455c156e"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_3_roughness.png",
+            "bytes": 10589,
+            "sha256": "5ea5e54e7b0bedfdfe5ad35698235b63e8a9e05a8b17bfae2f1335a2eb37bb36"
+          },
+          "ao": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_3_ao.png",
+            "bytes": 9945,
+            "sha256": "11914ed833312cbb59848f9a3288b5778f2571796e411a258e08a7235a53476f"
+          }
+        },
+        {
+          "level": 4,
+          "width": 48,
+          "height": 24,
+          "height_min_m": -0.0037321025,
+          "height_max_m": 0.061161008,
+          "albedo": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_4_albedo.png",
+            "bytes": 1440,
+            "sha256": "3bd07d718e5452b3c55c693a56ac544fcd56982cc9ece133caef74f7c7727129"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_4_normal_from_height.png",
+            "bytes": 2280,
+            "sha256": "8534015c10e446d48d62e8bd4650827a789588c529a77f2cc0e4e4c0ae9cb484"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_4_roughness.png",
+            "bytes": 2988,
+            "sha256": "f35c42ea92c9e6e7917e32ccf444c1c7e018573e8ec09a6f105ccfe8e4143c73"
+          },
+          "ao": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_4_ao.png",
+            "bytes": 2472,
+            "sha256": "1496d82c9afa040fba16a4f72e41966027dded1c42c4e828acb0296cbe9fda66"
+          }
+        },
+        {
+          "level": 5,
+          "width": 24,
+          "height": 12,
+          "height_min_m": 0.0044130622,
+          "height_max_m": 0.06033031,
+          "albedo": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_5_albedo.png",
+            "bytes": 468,
+            "sha256": "2ed5a407b0b2e666a25a82e935128f3419b3dd642bcda4b0088412d3d8acc4fb"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_5_normal_from_height.png",
+            "bytes": 606,
+            "sha256": "ef81440bad1b109868e4b1e7a65709d47eeb0a46eb33237e71cca5cee7140707"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_5_roughness.png",
+            "bytes": 825,
+            "sha256": "1f5289e51f96080e5582c8615769ec9c9dfc6c735e8a4e618f004d445f02ce13"
+          },
+          "ao": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_5_ao.png",
+            "bytes": 633,
+            "sha256": "3a6d293b8e9a0840b9b8eceb7978cbcbb1180ec9fb7ba3595b93a0992233bf26"
+          }
+        },
+        {
+          "level": 6,
+          "width": 12,
+          "height": 6,
+          "height_min_m": 0.01519582,
+          "height_max_m": 0.059674755,
+          "albedo": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_6_albedo.png",
+            "bytes": 213,
+            "sha256": "95dfe01a0d1ff0f459a4499ec6526eb377b6b65a7a3092c9a63e5b93035049d0"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_6_normal_from_height.png",
+            "bytes": 231,
+            "sha256": "2fc0085fda4278cec4be1a031ee25aee4d861776a6476c4b069be6f73407670f"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_6_roughness.png",
+            "bytes": 252,
+            "sha256": "2aa718d063bd329ac55fcb4f525a325d30e519c2ac209530e3e35b9e5696c61f"
+          },
+          "ao": {
+            "path": "mips/trim_mid_large_sandstone_blocks/mip_6_ao.png",
+            "bytes": 233,
+            "sha256": "bd4c17b2a7864974a9dbc74f070813b929eeacbe51aaeee8a0c1a3c0a2486144"
+          }
+        }
+      ]
+    },
+    {
+      "region_id": "trim_mid_old_stone_wall",
+      "base_pixel_rect": {
+        "x": 1536,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "levels": [
+        {
+          "level": 0,
+          "width": 768,
+          "height": 384,
+          "height_min_m": -0.0039096326,
+          "height_max_m": 0.018589899,
+          "albedo": {
+            "path": "mips/trim_mid_old_stone_wall/mip_0_albedo.png",
+            "bytes": 361828,
+            "sha256": "7526ba06d7e4da0b48917bc496801d1cdfba205995fc322b3663697f0171cc16"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_old_stone_wall/mip_0_normal_from_height.png",
+            "bytes": 460804,
+            "sha256": "a8fecf3fe12a713f5ab4e6edd5a06b9ef1fe9f7ff762adbdd7321f6211f00478"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_old_stone_wall/mip_0_roughness.png",
+            "bytes": 92706,
+            "sha256": "e321afddb4c5b100a3f3b3e2ca7442f8f30c43b635655e436bc22602d68792de"
+          },
+          "ao": {
+            "path": "mips/trim_mid_old_stone_wall/mip_0_ao.png",
+            "bytes": 425326,
+            "sha256": "6c62e7df83b939876f1da503518a2d86be4c620c0851d6132623ed423570ad6d"
+          }
+        },
+        {
+          "level": 1,
+          "width": 384,
+          "height": 192,
+          "height_min_m": -0.0035515502,
+          "height_max_m": 0.018563988,
+          "albedo": {
+            "path": "mips/trim_mid_old_stone_wall/mip_1_albedo.png",
+            "bytes": 112317,
+            "sha256": "a423cf80d112bcf7703b6887a0f7a2bd121b29187fbef3645d6d13dbe8975ccb"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_old_stone_wall/mip_1_normal_from_height.png",
+            "bytes": 144374,
+            "sha256": "33ffd59d715ddd0512e77114d7b205b809f376a7d10b891604ac37de30f7e333"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_old_stone_wall/mip_1_roughness.png",
+            "bytes": 32728,
+            "sha256": "27dd9e469045aa011a7300c59fad169e352da10a4932466198d90a30ce551d80"
+          },
+          "ao": {
+            "path": "mips/trim_mid_old_stone_wall/mip_1_ao.png",
+            "bytes": 138971,
+            "sha256": "92f05d3aee8c57eaec7b17e559e5fe06ba4590a958c5d99f94609e376faa27d2"
+          }
+        },
+        {
+          "level": 2,
+          "width": 192,
+          "height": 96,
+          "height_min_m": -0.0030000973,
+          "height_max_m": 0.018474076,
+          "albedo": {
+            "path": "mips/trim_mid_old_stone_wall/mip_2_albedo.png",
+            "bytes": 33638,
+            "sha256": "2cd605de508cecfabbbbc047d088821e86c01585f39817670ddddc545d0c8048"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_old_stone_wall/mip_2_normal_from_height.png",
+            "bytes": 41858,
+            "sha256": "5254137577925cf576048463d9be2f15dce0aba763bec06a43add2105562f898"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_old_stone_wall/mip_2_roughness.png",
+            "bytes": 11201,
+            "sha256": "671627e90679517145b27d1fea599e79f4f0bc7732bfe293f5ed2ca4ca1b639a"
+          },
+          "ao": {
+            "path": "mips/trim_mid_old_stone_wall/mip_2_ao.png",
+            "bytes": 42581,
+            "sha256": "ee17738fb1d31979e919638babb86cd961a98ea52d7dcbb814b9147635ac2562"
+          }
+        },
+        {
+          "level": 3,
+          "width": 96,
+          "height": 48,
+          "height_min_m": -0.0025556819,
+          "height_max_m": 0.01837744,
+          "albedo": {
+            "path": "mips/trim_mid_old_stone_wall/mip_3_albedo.png",
+            "bytes": 9388,
+            "sha256": "8fac16485418beba825364ea55476b2b30cdd5b72e1bd168b8063256f5782da5"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_old_stone_wall/mip_3_normal_from_height.png",
+            "bytes": 10806,
+            "sha256": "48b3955033cbb306ccd8feb425f641c4681b64fd57fa4fbc6841e3212d95d646"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_old_stone_wall/mip_3_roughness.png",
+            "bytes": 3493,
+            "sha256": "220ceddf185632ad35ac1059aa97f96c8034a330fc72db5af1fec791bd5d5011"
+          },
+          "ao": {
+            "path": "mips/trim_mid_old_stone_wall/mip_3_ao.png",
+            "bytes": 12090,
+            "sha256": "444ba63d05b8404ea3bebdd46ae7d957b0c4d486dfa73244b8ef8393d656acb5"
+          }
+        },
+        {
+          "level": 4,
+          "width": 48,
+          "height": 24,
+          "height_min_m": -0.0019019949,
+          "height_max_m": 0.017954368,
+          "albedo": {
+            "path": "mips/trim_mid_old_stone_wall/mip_4_albedo.png",
+            "bytes": 2564,
+            "sha256": "bc456ff9e8c10eb0efa1ad6728c6a90d19944144e1595422017a17368c757f9e"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_old_stone_wall/mip_4_normal_from_height.png",
+            "bytes": 2529,
+            "sha256": "1a4d81789904f42236bb5752db7e809af8e42f04d0e0edbe713dc44e50e634c1"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_old_stone_wall/mip_4_roughness.png",
+            "bytes": 1072,
+            "sha256": "5cf8a36bb626fb4e1062f1b9bf263720b639d57da32292067239b851aea2ac96"
+          },
+          "ao": {
+            "path": "mips/trim_mid_old_stone_wall/mip_4_ao.png",
+            "bytes": 3419,
+            "sha256": "594f05b4c6b02b0ac88a20c09ae4b03d60a3354cf1c3d54837f851b8d31e78fe"
+          }
+        },
+        {
+          "level": 5,
+          "width": 24,
+          "height": 12,
+          "height_min_m": 0.0027121748,
+          "height_max_m": 0.017531537,
+          "albedo": {
+            "path": "mips/trim_mid_old_stone_wall/mip_5_albedo.png",
+            "bytes": 776,
+            "sha256": "154dd1cc7de814ae96516098660ffa51cc05b205e0982fe5ac47f0894985a523"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_old_stone_wall/mip_5_normal_from_height.png",
+            "bytes": 609,
+            "sha256": "4467d1db9105338f86dd64feb933d7e158d90e3ec1c7fb44e8a111c7e9358498"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_old_stone_wall/mip_5_roughness.png",
+            "bytes": 380,
+            "sha256": "7635a6984812ccd1618762253f290105213bf3601ca66a5dd6fd6cd266687bd1"
+          },
+          "ao": {
+            "path": "mips/trim_mid_old_stone_wall/mip_5_ao.png",
+            "bytes": 941,
+            "sha256": "7242218a0c90c7b8c5d20c1b9feac5a267c26023cfef82fb400d2e54d2f47e28"
+          }
+        },
+        {
+          "level": 6,
+          "width": 12,
+          "height": 6,
+          "height_min_m": 0.003924837,
+          "height_max_m": 0.01735139,
+          "albedo": {
+            "path": "mips/trim_mid_old_stone_wall/mip_6_albedo.png",
+            "bytes": 290,
+            "sha256": "1ab9ee190cc5e672b2b9308ae0db8cb4f35dcc274c57ef46802e37776579f365"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_old_stone_wall/mip_6_normal_from_height.png",
+            "bytes": 221,
+            "sha256": "38026038d1ff0b4f87006cd4201e37854057b746236c318ad61ef3d1ab0b98b6"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_old_stone_wall/mip_6_roughness.png",
+            "bytes": 187,
+            "sha256": "d08ccf530587f5d720796f92af525bc1b1c3189a6ba754aa1e306cf77312b8f5"
+          },
+          "ao": {
+            "path": "mips/trim_mid_old_stone_wall/mip_6_ao.png",
+            "bytes": 290,
+            "sha256": "529b9243e6321f861b9464d56fa59dfa096b004f6a41b57096fc271fafd99275"
+          }
+        }
+      ]
+    },
+    {
+      "region_id": "trim_mid_sandstone_blocks_04",
+      "base_pixel_rect": {
+        "x": 2304,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "levels": [
+        {
+          "level": 0,
+          "width": 768,
+          "height": 384,
+          "height_min_m": -0.0035295635,
+          "height_max_m": -0.0007497147,
+          "albedo": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_0_albedo.png",
+            "bytes": 350882,
+            "sha256": "4ef69e9d341f7346fa2e16845a099ac6dec233cf37aaaf48c67eadc328695cc5"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_0_normal_from_height.png",
+            "bytes": 535820,
+            "sha256": "9a0eff643c019ebce9886ef9edb193649594ef2c7fa511808420b03ad413c5d2"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_0_roughness.png",
+            "bytes": 5206,
+            "sha256": "f3ac7c08af421bb12f49e0b20b0e377b76345b873ec67343fc75d3b5cf0e23a9"
+          },
+          "ao": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_0_ao.png",
+            "bytes": 479464,
+            "sha256": "afc3d23f1b3ae9450bf6c7fcea4f11868e620b7f1d3022b80dbdef88930523ab"
+          }
+        },
+        {
+          "level": 1,
+          "width": 384,
+          "height": 192,
+          "height_min_m": -0.0034015644,
+          "height_max_m": -0.00086436234,
+          "albedo": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_1_albedo.png",
+            "bytes": 110888,
+            "sha256": "417d9b60c578e09220f0b28a354108a5868339b79d6a82423d55c4a4a9ea92bf"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_1_normal_from_height.png",
+            "bytes": 143299,
+            "sha256": "f911a9a038ab7058aa8e747421af34ab3387866f5d265e84042779df1f47771c"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_1_roughness.png",
+            "bytes": 1678,
+            "sha256": "244e372d8fc2d3a3cfe8e011da35956b15eab61a620931717ec3f20d54a36cd7"
+          },
+          "ao": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_1_ao.png",
+            "bytes": 147739,
+            "sha256": "d45af3f0bd3eb1b36dff20466b17e89ae23260288430cb64a3252c0151fb42bd"
+          }
+        },
+        {
+          "level": 2,
+          "width": 192,
+          "height": 96,
+          "height_min_m": -0.0031137634,
+          "height_max_m": -0.0010591061,
+          "albedo": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_2_albedo.png",
+            "bytes": 30347,
+            "sha256": "e3c480fdc2f7feae8a242f04e9264ef65513af53a9ac868fdeb1ad0acb1e9b55"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_2_normal_from_height.png",
+            "bytes": 30266,
+            "sha256": "b0aa2eadbe9f5fc00dd282686bd037df586bc89321949da9ebe0cf835942b390"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_2_roughness.png",
+            "bytes": 646,
+            "sha256": "8f614d1e1d4ee20769bb0590fb1d381392c1ae8ad0c57442798e12e53ba370fa"
+          },
+          "ao": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_2_ao.png",
+            "bytes": 37827,
+            "sha256": "f5b77abe3629d9b3e6b3af06eac856881fe0f2e79c20135b648cb68ca14d5e0e"
+          }
+        },
+        {
+          "level": 3,
+          "width": 96,
+          "height": 48,
+          "height_min_m": -0.002619437,
+          "height_max_m": -0.0016318131,
+          "albedo": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_3_albedo.png",
+            "bytes": 6259,
+            "sha256": "18680e7b2d0c3b20017e3c273eae7519e81bfdc66f21fb408b891761c45f5b36"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_3_normal_from_height.png",
+            "bytes": 5444,
+            "sha256": "c58d5d427ff213799428a46b93e0365e7671a90e22a912d3b18ff16b20bf5e1a"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_3_roughness.png",
+            "bytes": 310,
+            "sha256": "e26ccd2bff5bff8ade3de63f3cc7126e48dffa936759b9b32b63d443b2c92f1f"
+          },
+          "ao": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_3_ao.png",
+            "bytes": 7535,
+            "sha256": "1580747dd9b78dab26fdaefb0460a5e2ecc4ef07fd6d9af3affe280c97ad8779"
+          }
+        },
+        {
+          "level": 4,
+          "width": 48,
+          "height": 24,
+          "height_min_m": -0.002365844,
+          "height_max_m": -0.001914854,
+          "albedo": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_4_albedo.png",
+            "bytes": 1206,
+            "sha256": "cef96e80cd3731343eba09d26526bba9ba00bfabb503e8fb082b24ecb3c64ba8"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_4_normal_from_height.png",
+            "bytes": 1129,
+            "sha256": "057c4161ba5e9356eef2585bd84953ad26c47d34de8fc96cc9f37ac3e0b1228b"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_4_roughness.png",
+            "bytes": 196,
+            "sha256": "3dc69252c6c5f9c433accc400a0c7cd85a00868cb0fefb92bf31794dc9937f02"
+          },
+          "ao": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_4_ao.png",
+            "bytes": 1517,
+            "sha256": "35d81c388413232ccad2ea142ff9739dc8ff807bd697c138d2f1622813e0309c"
+          }
+        },
+        {
+          "level": 5,
+          "width": 24,
+          "height": 12,
+          "height_min_m": -0.0022221487,
+          "height_max_m": -0.002076129,
+          "albedo": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_5_albedo.png",
+            "bytes": 374,
+            "sha256": "2cb2de3d3ece6b830060f772550c81a36433e0806f28fb0a4725660f29aba3b4"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_5_normal_from_height.png",
+            "bytes": 378,
+            "sha256": "619d81110c8b33285cd5889a41a537b98f8e29cce254cd39349f2170f8e8992e"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_5_roughness.png",
+            "bytes": 155,
+            "sha256": "a95f230ebdf7707678d50176481837924fb4477f7c89a7dc1121c15ecd679ad9"
+          },
+          "ao": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_5_ao.png",
+            "bytes": 398,
+            "sha256": "4477b145f58a41044ba6c979b79b4cc6e4530d8fc1cb8ea1bfbb332a38145e1c"
+          }
+        },
+        {
+          "level": 6,
+          "width": 12,
+          "height": 6,
+          "height_min_m": -0.002173904,
+          "height_max_m": -0.0021235363,
+          "albedo": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_6_albedo.png",
+            "bytes": 181,
+            "sha256": "67031ca49d3f8f478f20178f6289961fe6f10ab5dd095777e03f67c4342cf4bf"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_6_normal_from_height.png",
+            "bytes": 185,
+            "sha256": "4e53b2d2497a1b58d538171a625114de47f28fa9254ec4ab8ec623ba92f9ee91"
+          },
+          "roughness": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_6_roughness.png",
+            "bytes": 140,
+            "sha256": "ee5f0e78699d5bdf44b6ef7a4559728f29f8e4140bfb58e053eaa0ef81684e3c"
+          },
+          "ao": {
+            "path": "mips/trim_mid_sandstone_blocks_04/mip_6_ao.png",
+            "bytes": 181,
+            "sha256": "ad30fd31a1eb00d760b047a5c15cbe7b2ebdea81fdab6f9bcdbdb33163769ff7"
+          }
+        }
+      ]
+    },
+    {
+      "region_id": "trim_bottom_gravel_ground_01",
+      "base_pixel_rect": {
+        "x": 0,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "levels": [
+        {
+          "level": 0,
+          "width": 512,
+          "height": 768,
+          "height_min_m": -0.0010041371,
+          "height_max_m": 0.0061449558,
+          "albedo": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_0_albedo.png",
+            "bytes": 743378,
+            "sha256": "75b53a2a1031b291e41af13db5dada5136764f57a5c8db17dae21622dd1484d5"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_0_normal_from_height.png",
+            "bytes": 415844,
+            "sha256": "a022f98aa26bbc2988d020ea2a529ee9a51e14d9df9a034c278c78fa8510aeb6"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_0_roughness.png",
+            "bytes": 407845,
+            "sha256": "265555752686d0c2610c325b6dff4525746a749b59ca355b3335c54308260302"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_0_ao.png",
+            "bytes": 347035,
+            "sha256": "7c2dbbdc84bfc1582f32c5b2490070530ff8bd3749067f4f386423dcbd0bae56"
+          }
+        },
+        {
+          "level": 1,
+          "width": 256,
+          "height": 384,
+          "height_min_m": -0.0009852927,
+          "height_max_m": 0.006086061,
+          "albedo": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_1_albedo.png",
+            "bytes": 196294,
+            "sha256": "fec0a775504ca302d8affc0a378e63a94879c56bff6e31bd90be471bb452ef53"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_1_normal_from_height.png",
+            "bytes": 116784,
+            "sha256": "54685abe96769b641a12cba45b99cb4f7a6d1ac601a3206ad6d32e4969083f75"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_1_roughness.png",
+            "bytes": 139792,
+            "sha256": "93571382956fd85a931acd4a0a73157cbccf029df73b533b80c769bd12b38da5"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_1_ao.png",
+            "bytes": 111978,
+            "sha256": "4eaffdaffa7c07993d1b6fbca85d91be27d1af5d62e906b79a9ea0178303c713"
+          }
+        },
+        {
+          "level": 2,
+          "width": 128,
+          "height": 192,
+          "height_min_m": -0.0009267898,
+          "height_max_m": 0.0058712903,
+          "albedo": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_2_albedo.png",
+            "bytes": 46517,
+            "sha256": "ca837973f240a79afb73d0c7ab24c88a5a5bad9be7a9c9f732b1ea348e2eb760"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_2_normal_from_height.png",
+            "bytes": 30722,
+            "sha256": "357cea7930b438104c137219ef87f3167f8b4651ba3e7543ecb41a5d0d3630b5"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_2_roughness.png",
+            "bytes": 38442,
+            "sha256": "3dc19a085ea35bd8d90a2a8e17dad9a284b56fd60d3cb125d462f8c4d2c1852d"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_2_ao.png",
+            "bytes": 32604,
+            "sha256": "62091520bebd4a83bd7ae663c70227ae34e6e5a9f046b8d4db2d7a0d70f13edf"
+          }
+        },
+        {
+          "level": 3,
+          "width": 64,
+          "height": 96,
+          "height_min_m": -0.00085542956,
+          "height_max_m": 0.0049491366,
+          "albedo": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_3_albedo.png",
+            "bytes": 11290,
+            "sha256": "f9f4ef319390fe2c96c402264f4f0b1ec4c5656246d53f34578fabc03dd7c39b"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_3_normal_from_height.png",
+            "bytes": 7532,
+            "sha256": "e3aa92fdbd4c63e61458bd2069b05b12e8bd43ea5426f3b9c206e5e8ad4af252"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_3_roughness.png",
+            "bytes": 10666,
+            "sha256": "ba261e597c475dce2ea2c1e499cd68e684ba506785206fb53bf362fe342a5f35"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_3_ao.png",
+            "bytes": 8504,
+            "sha256": "1173023b07d5e1742845a55c41b631e4d08a21a2f7f587a7c5c4fdfef369c8f3"
+          }
+        },
+        {
+          "level": 4,
+          "width": 32,
+          "height": 48,
+          "height_min_m": -0.0007578106,
+          "height_max_m": 0.0032278753,
+          "albedo": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_4_albedo.png",
+            "bytes": 2967,
+            "sha256": "d6ec245cf4afdf7cb7a431f76d882e96423d2f331a5d107a0a4cf46546d7d2f6"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_4_normal_from_height.png",
+            "bytes": 1730,
+            "sha256": "e917d6756e9886fb2dd906f065790c9280a5bff9245f4a2749b96067f7f161b4"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_4_roughness.png",
+            "bytes": 2867,
+            "sha256": "7f0d4b1409009237aa7b228783e64eeb4e741e26880ae467357d1e53ad003532"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_4_ao.png",
+            "bytes": 2297,
+            "sha256": "1101f5f6d08593e0c591694cba47ec8e8118be5225ca2dce40f1e64b690e349a"
+          }
+        },
+        {
+          "level": 5,
+          "width": 16,
+          "height": 24,
+          "height_min_m": -0.0006458564,
+          "height_max_m": 0.0012272849,
+          "albedo": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_5_albedo.png",
+            "bytes": 847,
+            "sha256": "e75ebca6c0da44727e037e35e275a8eeff3ae01aaeca733022737220d2c72657"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_5_normal_from_height.png",
+            "bytes": 473,
+            "sha256": "adbca69fe0141957230363cb675e09fc8cfc1d0bd06a1501ef3568415110d04a"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_5_roughness.png",
+            "bytes": 806,
+            "sha256": "e23d93137388ae2d92c7375381052e8a731f62306915a182733e53f82dfa7bb7"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_5_ao.png",
+            "bytes": 728,
+            "sha256": "ee8e4bf1f1589728877fb424193759cff723b154266f9b06f60f8427790c1d22"
+          }
+        },
+        {
+          "level": 6,
+          "width": 8,
+          "height": 12,
+          "height_min_m": -0.0005482662,
+          "height_max_m": 0.0004909949,
+          "albedo": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_6_albedo.png",
+            "bytes": 311,
+            "sha256": "a0c2e61eda78e3e7971905f17d0a8f88e94e5f6c869b2178f33dc5f9d4f651d1"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_6_normal_from_height.png",
+            "bytes": 203,
+            "sha256": "c22db8721ec14f76c181e75640a852591e1092d4b3792f359cf2cc0f29a84404"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_6_roughness.png",
+            "bytes": 263,
+            "sha256": "d70659408ee8055bfadf0d501e273224d4eaf3d9bceb41525a1f857d11904f72"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_gravel_ground_01/mip_6_ao.png",
+            "bytes": 255,
+            "sha256": "7f6fb9a2a907e1c1455a395890897069708ea48711357294078925e81d33d4b6"
+          }
+        }
+      ]
+    },
+    {
+      "region_id": "trim_bottom_cobblestone_01",
+      "base_pixel_rect": {
+        "x": 512,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "levels": [
+        {
+          "level": 0,
+          "width": 512,
+          "height": 768,
+          "height_min_m": -0.018914558,
+          "height_max_m": 0.01619012,
+          "albedo": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_0_albedo.png",
+            "bytes": 488319,
+            "sha256": "611e6dd70023434755cf2dc95cfc36c94c5b0314a97d718aec5f1e1a35fd7ef2"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_0_normal_from_height.png",
+            "bytes": 874608,
+            "sha256": "d57a15299e7449b16404c15f45682654f87b3a9cdfa6cedbf6c4c3540e84f04c"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_0_roughness.png",
+            "bytes": 653452,
+            "sha256": "de8449a039f097dcad931e750abd231c38e7c9fff754b159dbbe8e6a6f9007de"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_0_ao.png",
+            "bytes": 737551,
+            "sha256": "5b8fc5bc79543e2f6236b35eb77c2318879cc41efdb609354de7347ccad92f91"
+          }
+        },
+        {
+          "level": 1,
+          "width": 256,
+          "height": 384,
+          "height_min_m": -0.018914558,
+          "height_max_m": 0.016157137,
+          "albedo": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_1_albedo.png",
+            "bytes": 150983,
+            "sha256": "f892d2ab796ccff8a47bbc0487075d84b810b111129fe9fc7f89a04eec7e826e"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_1_normal_from_height.png",
+            "bytes": 254413,
+            "sha256": "80df45ff3f4ab5b3693e6df432d725918636d5c632ea338026f343a5a1f0ae05"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_1_roughness.png",
+            "bytes": 199395,
+            "sha256": "e35275918e33630c9256bee1d5a49263daec62b0da7a1b8ef00f9b199ac5644f"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_1_ao.png",
+            "bytes": 231825,
+            "sha256": "c22f3b402b03d27545045aa952f8f9f2fdd6eef57ace391b7e65a021f4ce0a84"
+          }
+        },
+        {
+          "level": 2,
+          "width": 128,
+          "height": 192,
+          "height_min_m": -0.018914558,
+          "height_max_m": 0.016097851,
+          "albedo": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_2_albedo.png",
+            "bytes": 44040,
+            "sha256": "a2bc173b23fa94fb514cb14fe1af605f9f6ccb42535626921d0932bc98f93779"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_2_normal_from_height.png",
+            "bytes": 66525,
+            "sha256": "cbea9555c0440bf130038ebdc4d062ea36f20a850bb8d168719e0f17dd1ebd4f"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_2_roughness.png",
+            "bytes": 57291,
+            "sha256": "a0694122ed8398f3d544c1f200c2bd8dc0500d33ebc40c25d563f08f0d392c6a"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_2_ao.png",
+            "bytes": 64345,
+            "sha256": "9ed1aee74f82bbd73919815476b1fc6cb00af8d6bfa986fc270dac858d694b65"
+          }
+        },
+        {
+          "level": 3,
+          "width": 64,
+          "height": 96,
+          "height_min_m": -0.01882337,
+          "height_max_m": 0.015923817,
+          "albedo": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_3_albedo.png",
+            "bytes": 11783,
+            "sha256": "9edff830fbdc66694a68e721383b74e084b5fe452a98b2cdeede39d62f1b2cb5"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_3_normal_from_height.png",
+            "bytes": 16234,
+            "sha256": "49ee82528d8d627efbc9cb7d10b30eacf0818974bdbb8c807357cf0df1fb54f7"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_3_roughness.png",
+            "bytes": 16024,
+            "sha256": "05897cabdce6c10834ea9823f55de03327b0ed887412f6a720bcae81116409ed"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_3_ao.png",
+            "bytes": 16473,
+            "sha256": "c16f74e27a6f7b4b354f389150648e8ca18143d68731c5617587860f0487fbfd"
+          }
+        },
+        {
+          "level": 4,
+          "width": 32,
+          "height": 48,
+          "height_min_m": -0.017430587,
+          "height_max_m": 0.013114125,
+          "albedo": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_4_albedo.png",
+            "bytes": 3053,
+            "sha256": "8592eb8cadb0504b1daa5d75e39de17472ca877aea4fa7e818135e11ee3ec51c"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_4_normal_from_height.png",
+            "bytes": 3489,
+            "sha256": "c5c221d5b051266d26ee857cf8ff1eb6da557a2785c3b0aded2bfad576e2e556"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_4_roughness.png",
+            "bytes": 4341,
+            "sha256": "40e28b91eef7e532fc75e1bd1444a7e960041c0de6f1447ec2624f59a73ff300"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_4_ao.png",
+            "bytes": 3961,
+            "sha256": "cd1cd531743eef52b457bb7276a628ee902ad2afed16fefadcea42ec473ce68b"
+          }
+        },
+        {
+          "level": 5,
+          "width": 16,
+          "height": 24,
+          "height_min_m": -0.013673162,
+          "height_max_m": 0.009096103,
+          "albedo": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_5_albedo.png",
+            "bytes": 877,
+            "sha256": "d6807666f2add739992cd5f820b8cbae28c7a49ae0cb6e8a222558a04b59397f"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_5_normal_from_height.png",
+            "bytes": 746,
+            "sha256": "d9b5fc967c5cc3f38025853fcf0f1f5d35493ce21f88b41d112ebde5a5e37cdc"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_5_roughness.png",
+            "bytes": 1145,
+            "sha256": "f7e8b194954af802bf3c0c30b517bd9e9d224f8c905126605eac565743ee5296"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_5_ao.png",
+            "bytes": 940,
+            "sha256": "3280438a3577ceb71347dbce2775e90b7bb5dd15122c8337f8905636fc6476dc"
+          }
+        },
+        {
+          "level": 6,
+          "width": 8,
+          "height": 12,
+          "height_min_m": -0.0053800647,
+          "height_max_m": 0.0054786485,
+          "albedo": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_6_albedo.png",
+            "bytes": 319,
+            "sha256": "c5a1391fd701193ba6ce5b76b68d9447ae84534d61953cea0e003c683da0f3ad"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_6_normal_from_height.png",
+            "bytes": 240,
+            "sha256": "24a9d6950292cddeb32d4074cf2fbd4994093470a2094d58b8a227681e549796"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_6_roughness.png",
+            "bytes": 330,
+            "sha256": "1908b046cb057cd641e4010b829a03ddb7e149295c36ccc299229b05de8bebaa"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_cobblestone_01/mip_6_ao.png",
+            "bytes": 314,
+            "sha256": "290b5b2d1e5caea9d67ed9b7e7d90dd64a96289d1060546276acede0df3c3b59"
+          }
+        }
+      ]
+    },
+    {
+      "region_id": "trim_bottom_rock_face",
+      "base_pixel_rect": {
+        "x": 1024,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "levels": [
+        {
+          "level": 0,
+          "width": 512,
+          "height": 768,
+          "height_min_m": -0.021301784,
+          "height_max_m": 0.028088525,
+          "albedo": {
+            "path": "mips/trim_bottom_rock_face/mip_0_albedo.png",
+            "bytes": 563118,
+            "sha256": "a35329a9e201e325592a02da67421eb0d781809d1d4addc33a0bad622ce029fa"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_rock_face/mip_0_normal_from_height.png",
+            "bytes": 1090812,
+            "sha256": "bad239a74ef6419ced8d4efe8d6b6723790f2fb8018473b4f5ead7a499a0a724"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_rock_face/mip_0_roughness.png",
+            "bytes": 87734,
+            "sha256": "b5b3333da8270c3521c797ff075ae14a7e3ead6bd2a7d254c5983c63432d2e55"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_rock_face/mip_0_ao.png",
+            "bytes": 917926,
+            "sha256": "1c7fabb29827318ecd2d64ab8fe34277a60a52cf9e67914f59f444a5b845a93d"
+          }
+        },
+        {
+          "level": 1,
+          "width": 256,
+          "height": 384,
+          "height_min_m": -0.020824341,
+          "height_max_m": 0.027745362,
+          "albedo": {
+            "path": "mips/trim_bottom_rock_face/mip_1_albedo.png",
+            "bytes": 164985,
+            "sha256": "59d4a0e4a11c2324b47e65f4eb9c49e3b64af116c05d677e7269aa222f57a708"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_rock_face/mip_1_normal_from_height.png",
+            "bytes": 260077,
+            "sha256": "ebae62b724c3008e13c405752ba5b181a7c398415be528b64e583c34c3e07b97"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_rock_face/mip_1_roughness.png",
+            "bytes": 40048,
+            "sha256": "66fbb711bcf7a60048830a22a40dc346b2616e160b77055493f6eb9325527659"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_rock_face/mip_1_ao.png",
+            "bytes": 249846,
+            "sha256": "dba2ed316dba523f6f144935bd627000f86853be0c74a54c0033f4844395457e"
+          }
+        },
+        {
+          "level": 2,
+          "width": 128,
+          "height": 192,
+          "height_min_m": -0.020343952,
+          "height_max_m": 0.02686704,
+          "albedo": {
+            "path": "mips/trim_bottom_rock_face/mip_2_albedo.png",
+            "bytes": 45389,
+            "sha256": "1ce5fd03917ef47c477b5ec84df963de07d5bba2934bc2657da691a139b59af1"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_rock_face/mip_2_normal_from_height.png",
+            "bytes": 61608,
+            "sha256": "4310ec9a4080fc2d2da9729d198cf84f882c317af32815325d3a853ece70d710"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_rock_face/mip_2_roughness.png",
+            "bytes": 15310,
+            "sha256": "0de2bbc2b3b8e2008e2310ad9978a2ef00ba2af5460db1b49d2eacee24744d41"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_rock_face/mip_2_ao.png",
+            "bytes": 61468,
+            "sha256": "6b47229e013fd7fecdef0735d268a845d0eb7107545b7e7f983a8b0086c4c0f1"
+          }
+        },
+        {
+          "level": 3,
+          "width": 64,
+          "height": 96,
+          "height_min_m": -0.019345481,
+          "height_max_m": 0.0253978,
+          "albedo": {
+            "path": "mips/trim_bottom_rock_face/mip_3_albedo.png",
+            "bytes": 12226,
+            "sha256": "46ab9d2ef9be938b9ce7a54fd57aff55b4d20f04725bd7bae3e7a48f00270cd2"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_rock_face/mip_3_normal_from_height.png",
+            "bytes": 15054,
+            "sha256": "d464eca4af3a69ac1f7b28e1c2f59bffc5ca3d5a0e4864d5058217a4499e6a2d"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_rock_face/mip_3_roughness.png",
+            "bytes": 5033,
+            "sha256": "4fbf160e95fbb97d36d091f75fd0b151c52f84b20a176fb09f80da9389793859"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_rock_face/mip_3_ao.png",
+            "bytes": 14931,
+            "sha256": "f53ee427333dbf072d8eb893c94908df518a9d34bd882be4ab119ae65e28af78"
+          }
+        },
+        {
+          "level": 4,
+          "width": 32,
+          "height": 48,
+          "height_min_m": -0.016152319,
+          "height_max_m": 0.021849964,
+          "albedo": {
+            "path": "mips/trim_bottom_rock_face/mip_4_albedo.png",
+            "bytes": 3158,
+            "sha256": "e4fccb7fd2d6872fedfff80fefe9877d5fa8b6b1c441f6abc6fc8bdd4e91b3d6"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_rock_face/mip_4_normal_from_height.png",
+            "bytes": 3563,
+            "sha256": "d587e60839fe00ad1d1eb5e705cb25cf8a7a10e8d18469a44e5528a025e3065e"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_rock_face/mip_4_roughness.png",
+            "bytes": 1568,
+            "sha256": "0e044ee306037138454480a72520eae78057445891e145e3076e58debf3c3633"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_rock_face/mip_4_ao.png",
+            "bytes": 3666,
+            "sha256": "52d0e6ad1042f9a0f5e0d2540dbc4d43ca413fb5c138710dfc538cf422ca8657"
+          }
+        },
+        {
+          "level": 5,
+          "width": 16,
+          "height": 24,
+          "height_min_m": -0.012304037,
+          "height_max_m": 0.01796453,
+          "albedo": {
+            "path": "mips/trim_bottom_rock_face/mip_5_albedo.png",
+            "bytes": 769,
+            "sha256": "c23dffac65ffa65d71948ae659969ce445160247b35f76fd5457ca7c0f52fed3"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_rock_face/mip_5_normal_from_height.png",
+            "bytes": 816,
+            "sha256": "43b09377f0a9c084f4cfb01dbcbc5338fec0da78be950ac496700d4c3c216b42"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_rock_face/mip_5_roughness.png",
+            "bytes": 516,
+            "sha256": "9460d46c7ab5add1fa43fa8d23fb9a3f1b7d25ad64f9bfcb116cdd360b5c5742"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_rock_face/mip_5_ao.png",
+            "bytes": 878,
+            "sha256": "96a583d1702b70ed07aee12d587a1e8a1fe29b112a77b27555b3f0db9f463eec"
+          }
+        },
+        {
+          "level": 6,
+          "width": 8,
+          "height": 12,
+          "height_min_m": -0.007822018,
+          "height_max_m": 0.0144521035,
+          "albedo": {
+            "path": "mips/trim_bottom_rock_face/mip_6_albedo.png",
+            "bytes": 264,
+            "sha256": "576ca9c67bc69a0dcc888eca0d99a46c230bbbc8462204f11e69f700c001f610"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_rock_face/mip_6_normal_from_height.png",
+            "bytes": 260,
+            "sha256": "16cd482f53b956214fb902db09fe72a4e00a79dcd2082277d71772b1f47a5f4a"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_rock_face/mip_6_roughness.png",
+            "bytes": 220,
+            "sha256": "46e501687632df2c99d61917a1d0c8654d8a6b48b048ecd01b56fdc589bb0c8e"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_rock_face/mip_6_ao.png",
+            "bytes": 287,
+            "sha256": "90164c6762048c89a6a091c91513fb5c534461a1deec03fcdc28558391b0198a"
+          }
+        }
+      ]
+    },
+    {
+      "region_id": "trim_bottom_cliff_side",
+      "base_pixel_rect": {
+        "x": 1536,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "levels": [
+        {
+          "level": 0,
+          "width": 512,
+          "height": 768,
+          "height_min_m": -0.10475394,
+          "height_max_m": 0.1010966,
+          "albedo": {
+            "path": "mips/trim_bottom_cliff_side/mip_0_albedo.png",
+            "bytes": 719814,
+            "sha256": "c92b4cc7ea638ee3144a7d180ee0347cc9f3ed7b561c0d0f77f49f2052269d4f"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_cliff_side/mip_0_normal_from_height.png",
+            "bytes": 1180574,
+            "sha256": "9ac75246c0c89f62dda9d41e495e8f15866abec7f6c5bc4f78ddb050a6e333b5"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_cliff_side/mip_0_roughness.png",
+            "bytes": 215256,
+            "sha256": "1a98ff15881f720bc6f3f3cc217ce5c5825f06d7d34a78e0164ed5daa8c77acb"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_cliff_side/mip_0_ao.png",
+            "bytes": 1029304,
+            "sha256": "81149f2a270c68d91990eb5bb5b76cb7866e750657eb538de3599fb45e00c2cd"
+          }
+        },
+        {
+          "level": 1,
+          "width": 256,
+          "height": 384,
+          "height_min_m": -0.1040739,
+          "height_max_m": 0.10027599,
+          "albedo": {
+            "path": "mips/trim_bottom_cliff_side/mip_1_albedo.png",
+            "bytes": 210669,
+            "sha256": "e8495d0906555a8f62bbeabbaba37964a5b781ddb9f9a6bc707f8baec9a6b817"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_cliff_side/mip_1_normal_from_height.png",
+            "bytes": 291505,
+            "sha256": "a6f5a3d430446b373ef5261d3871e82c8145febde5b1c3747adf53946a6a2128"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_cliff_side/mip_1_roughness.png",
+            "bytes": 80653,
+            "sha256": "6730d7e175731f5fa7f5df188026987402028d3f8f2910201d1dc5fee17eb56b"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_cliff_side/mip_1_ao.png",
+            "bytes": 281176,
+            "sha256": "793a8e7f96f7ff0521a915001f6c2827429dae668091fa18e65a1eb6cc4e27ae"
+          }
+        },
+        {
+          "level": 2,
+          "width": 128,
+          "height": 192,
+          "height_min_m": -0.10302222,
+          "height_max_m": 0.09869525,
+          "albedo": {
+            "path": "mips/trim_bottom_cliff_side/mip_2_albedo.png",
+            "bytes": 56636,
+            "sha256": "230f95ed718405af7c0fa2638301fdd6de5dd38794b18128a7e6eb0a52dd9f37"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_cliff_side/mip_2_normal_from_height.png",
+            "bytes": 69296,
+            "sha256": "825b2b2274fec0500ca515b43443042f290a40dce7dd740ebb2e5f4cd2dbfc01"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_cliff_side/mip_2_roughness.png",
+            "bytes": 27295,
+            "sha256": "ac5c258c443ecf6fbfd2084b80aa517d1d90bbb3a18af6bc88a768cd7bf73500"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_cliff_side/mip_2_ao.png",
+            "bytes": 69289,
+            "sha256": "f23427f5e4b32701ec0a8bb75b98748553a656b0c86e1fb19ec58aa91cf54a40"
+          }
+        },
+        {
+          "level": 3,
+          "width": 64,
+          "height": 96,
+          "height_min_m": -0.10223327,
+          "height_max_m": 0.09511961,
+          "albedo": {
+            "path": "mips/trim_bottom_cliff_side/mip_3_albedo.png",
+            "bytes": 14796,
+            "sha256": "72b8175f9977d2d61f16cb025138856bc8c1b7f77dadfc744ac6aa475e91d41f"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_cliff_side/mip_3_normal_from_height.png",
+            "bytes": 16552,
+            "sha256": "09579a7df261e66f591ab8d416d3f19ffec00db729d6a2a5c16f704ed8d72470"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_cliff_side/mip_3_roughness.png",
+            "bytes": 8466,
+            "sha256": "11132b4c476647c5658e68731aca0291a9d0d327ef1f451b6ed368bd9aeada25"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_cliff_side/mip_3_ao.png",
+            "bytes": 16631,
+            "sha256": "62a1b005a9911b341bfe19db69ac286c0409c43fc16988780f4cd0391aaf0401"
+          }
+        },
+        {
+          "level": 4,
+          "width": 32,
+          "height": 48,
+          "height_min_m": -0.10118751,
+          "height_max_m": 0.09375775,
+          "albedo": {
+            "path": "mips/trim_bottom_cliff_side/mip_4_albedo.png",
+            "bytes": 3669,
+            "sha256": "1991944f8538fcea847fe0d5a637c52e944d9066246378ab25f8e123b4508c84"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_cliff_side/mip_4_normal_from_height.png",
+            "bytes": 3912,
+            "sha256": "a85171815e88d1be97ffee5bafa04f88a5d3f1da2c155d264d16a12e1947922b"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_cliff_side/mip_4_roughness.png",
+            "bytes": 2518,
+            "sha256": "11f317a29b84d64edc2db0e8c7fdc64a97a816c3d3f0813beb4cf66089a33bea"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_cliff_side/mip_4_ao.png",
+            "bytes": 4000,
+            "sha256": "4572d7b2cd0a205fb09e45d91cde33b3eae18b08781ad151feff44242e4e9c06"
+          }
+        },
+        {
+          "level": 5,
+          "width": 16,
+          "height": 24,
+          "height_min_m": -0.09565849,
+          "height_max_m": 0.0889467,
+          "albedo": {
+            "path": "mips/trim_bottom_cliff_side/mip_5_albedo.png",
+            "bytes": 905,
+            "sha256": "c7566f46cecdb83f9cab692864e03e2e412cbb687715a6610ab5a3043ae74ae7"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_cliff_side/mip_5_normal_from_height.png",
+            "bytes": 934,
+            "sha256": "ec2394383a49778d29ea6922f8c1ff6874034a78de6eb4320fc9f83b4a3cfd5a"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_cliff_side/mip_5_roughness.png",
+            "bytes": 758,
+            "sha256": "f89e4b1ae764a0e33b61e8a6cc7782a6b12a80dfb2a5ca08434333bf88f7e1e3"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_cliff_side/mip_5_ao.png",
+            "bytes": 961,
+            "sha256": "4c01487ebb057489e05fd681a77b170bf9b8b5b7151b77b1b2790e0cf7324699"
+          }
+        },
+        {
+          "level": 6,
+          "width": 8,
+          "height": 12,
+          "height_min_m": -0.08786858,
+          "height_max_m": 0.08239203,
+          "albedo": {
+            "path": "mips/trim_bottom_cliff_side/mip_6_albedo.png",
+            "bytes": 296,
+            "sha256": "056072938be9329dda7723d410cb8310536745bd09f63f869e8650305a19fa31"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_cliff_side/mip_6_normal_from_height.png",
+            "bytes": 309,
+            "sha256": "cb051b462b368c4d17fb5c46aa814c4c8d620c41de16a1af441b22dd2861b789"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_cliff_side/mip_6_roughness.png",
+            "bytes": 276,
+            "sha256": "7a0799028a63fb78f5704a50a8b602adc367d4410a412a22eb58251fe60b8301"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_cliff_side/mip_6_ao.png",
+            "bytes": 309,
+            "sha256": "320433e16bca4424c8abe82fb536e347ec72b9ffdf56ee7d146924f59d768cda"
+          }
+        }
+      ]
+    },
+    {
+      "region_id": "trim_bottom_worn_cracked_plaster",
+      "base_pixel_rect": {
+        "x": 2048,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "levels": [
+        {
+          "level": 0,
+          "width": 512,
+          "height": 768,
+          "height_min_m": -0.00017803162,
+          "height_max_m": 0.0011129528,
+          "albedo": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_0_albedo.png",
+            "bytes": 482523,
+            "sha256": "4ef02567a5c18314e9d7c9f711a86d304866d1fc0400d042e41c016e2a86bcd0"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_0_normal_from_height.png",
+            "bytes": 384305,
+            "sha256": "efd7d73581c6d999bdc2b1837dc377c9908fc3a9904732df0d81c12bc3b22208"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_0_roughness.png",
+            "bytes": 404488,
+            "sha256": "bfea597c5936f4b8d6dc840ffbda144830bbe5ca502bcf5d3a787d0ffe0613db"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_0_ao.png",
+            "bytes": 316823,
+            "sha256": "35b1c58d65dab148da719beadc4ec7e8f3ffd3ddb96d0954494de0a5cf7aeb1a"
+          }
+        },
+        {
+          "level": 1,
+          "width": 256,
+          "height": 384,
+          "height_min_m": -0.00017803162,
+          "height_max_m": 0.0010886099,
+          "albedo": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_1_albedo.png",
+            "bytes": 151867,
+            "sha256": "e941368c746f859d5482917e6403378088086f006edfad9ba8fcc859fe4421e6"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_1_normal_from_height.png",
+            "bytes": 108546,
+            "sha256": "16a99171ad8b72a04a9ce7b925f10b11d567e87119c97aa80c30736e477b2e73"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_1_roughness.png",
+            "bytes": 124243,
+            "sha256": "74d05581526f0cc015c6db6b83c6717dac7d2a74e0e844b95b666bade376eb73"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_1_ao.png",
+            "bytes": 101602,
+            "sha256": "30e83a0f37b2dcbc941de0fc69cfc1ae3e807f167694dcd371ebbcc90c7ca21f"
+          }
+        },
+        {
+          "level": 2,
+          "width": 128,
+          "height": 192,
+          "height_min_m": -0.00017803162,
+          "height_max_m": 0.0010475791,
+          "albedo": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_2_albedo.png",
+            "bytes": 45292,
+            "sha256": "f961747a1b4c4a8cb3d07e6883ef69da06a13735e9c8a1b2a44f298d569294b1"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_2_normal_from_height.png",
+            "bytes": 27892,
+            "sha256": "8ce0ab00633cebe21dafb9d167d14b1d86343dbcc8d0036ee1933ce2236ea8b0"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_2_roughness.png",
+            "bytes": 35943,
+            "sha256": "95503c281511323c7993842477ce97af6e2da4352a7f819df90989253d95e79e"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_2_ao.png",
+            "bytes": 28415,
+            "sha256": "7345e77fe20f8e9f02d819a015a4262ca450236ba40c79bb1a872122453894ed"
+          }
+        },
+        {
+          "level": 3,
+          "width": 64,
+          "height": 96,
+          "height_min_m": -0.00017803162,
+          "height_max_m": 0.0009012674,
+          "albedo": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_3_albedo.png",
+            "bytes": 12122,
+            "sha256": "444aa937c9ab5fe3600fcc0bbab8a62eec43b9ddc97bcd66087a7623ae4e1a7b"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_3_normal_from_height.png",
+            "bytes": 6673,
+            "sha256": "5b21611388b4a0933dfb9cf7418e8e8280c934d5c4ebe8fb9a20d17fe52a068c"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_3_roughness.png",
+            "bytes": 10139,
+            "sha256": "79d34cd3d81f5b418ff7e35cf1e7f8c07c90a698403dc528df0fd54043353e4d"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_3_ao.png",
+            "bytes": 7137,
+            "sha256": "77e6bcdbf0006a78d1eed7b2a7d61a0c713971143516964e164aa032b31c812e"
+          }
+        },
+        {
+          "level": 4,
+          "width": 32,
+          "height": 48,
+          "height_min_m": -0.00017803162,
+          "height_max_m": 0.0007922136,
+          "albedo": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_4_albedo.png",
+            "bytes": 3201,
+            "sha256": "f5b989cbec437fc2155834c933e0ae4042901afc6117f3f47984f2415f81bb04"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_4_normal_from_height.png",
+            "bytes": 1536,
+            "sha256": "15540e066c978901045666d35c8238aea6baeeff814a3a76c9e2bc572f41508c"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_4_roughness.png",
+            "bytes": 2794,
+            "sha256": "2da3ae5c537afb83a1e267d339c6c390a63233efa67e4abfc8a065e6e163f113"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_4_ao.png",
+            "bytes": 1760,
+            "sha256": "a29979dc496ecb3b987fc0c363d92a538f4eb69f986fbd0da821712b2a3d85f7"
+          }
+        },
+        {
+          "level": 5,
+          "width": 16,
+          "height": 24,
+          "height_min_m": -0.00014269556,
+          "height_max_m": 0.0005153744,
+          "albedo": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_5_albedo.png",
+            "bytes": 989,
+            "sha256": "0fda5d1a4bf76a94b606aed43ef82267b584d3ac149fda6506fcd95f35517379"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_5_normal_from_height.png",
+            "bytes": 429,
+            "sha256": "4f35c474f0897c48c22df756e4f9bd63743f20fbe6bce1c72d204cd44a4a1dba"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_5_roughness.png",
+            "bytes": 763,
+            "sha256": "64a324ed3d0e86e8d6ff12584990b6cbd80be84feddc22604ef57be6aabd76f2"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_5_ao.png",
+            "bytes": 462,
+            "sha256": "43f9198ac986f0ff40bde6f2df4cf30fd6eed7856354db59c0600232292d43c1"
+          }
+        },
+        {
+          "level": 6,
+          "width": 8,
+          "height": 12,
+          "height_min_m": -0.000032880846,
+          "height_max_m": 0.00041862178,
+          "albedo": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_6_albedo.png",
+            "bytes": 368,
+            "sha256": "f8f8baa4e1e5e657beaa5315310ff10fa6b0b4c544952b869d01435596a1ec18"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_6_normal_from_height.png",
+            "bytes": 204,
+            "sha256": "188d5f1fb447ddd5fc4a4ccefdb8482fff78e84bfcfe542a2820b141ee2b2440"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_6_roughness.png",
+            "bytes": 245,
+            "sha256": "ac0bb4bc1de8e5a31fe954c6152e4e96eccd6e3cab7b64cd45cc389d283c9037"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_worn_cracked_plaster/mip_6_ao.png",
+            "bytes": 195,
+            "sha256": "771d79322cdb2ef2cb0c6208cc91149b0ca018e4b1ec4db04d9fcc05fe4a0ae3"
+          }
+        }
+      ]
+    },
+    {
+      "region_id": "trim_bottom_quarry_wall",
+      "base_pixel_rect": {
+        "x": 2560,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "levels": [
+        {
+          "level": 0,
+          "width": 512,
+          "height": 768,
+          "height_min_m": -0.015977658,
+          "height_max_m": 0.022450283,
+          "albedo": {
+            "path": "mips/trim_bottom_quarry_wall/mip_0_albedo.png",
+            "bytes": 545884,
+            "sha256": "ebd936333983a900e061fb257f2ef448adeb60b329fa91fa9a674d1134fa0f7d"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_quarry_wall/mip_0_normal_from_height.png",
+            "bytes": 876024,
+            "sha256": "c6caf3412094d9841be6e875823743529bdf3651c3ad674297d4449012924efa"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_quarry_wall/mip_0_roughness.png",
+            "bytes": 175338,
+            "sha256": "692ef768c304e3d46bb860b9e44ddc882a53168bbc89d1a31e4887bc7b13565e"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_quarry_wall/mip_0_ao.png",
+            "bytes": 719545,
+            "sha256": "e0d0f34ac6748fdff12a973c7154f275062d07d043d124463a67356fcdc82233"
+          }
+        },
+        {
+          "level": 1,
+          "width": 256,
+          "height": 384,
+          "height_min_m": -0.015027478,
+          "height_max_m": 0.022191152,
+          "albedo": {
+            "path": "mips/trim_bottom_quarry_wall/mip_1_albedo.png",
+            "bytes": 162588,
+            "sha256": "53b3b360a56cb181e6fe2d37cbc8baa0a3ae051b75a1bec99e0f1fa68a54f457"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_quarry_wall/mip_1_normal_from_height.png",
+            "bytes": 214742,
+            "sha256": "dde47b06afad02f646ba45272e9e1ea022d5da76d5c14addc00616ec0db78402"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_quarry_wall/mip_1_roughness.png",
+            "bytes": 71101,
+            "sha256": "7b4f30211a279ba1ebc3187cf989deb1fc2d53859f2caf47e41bac29c005f76b"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_quarry_wall/mip_1_ao.png",
+            "bytes": 200144,
+            "sha256": "81bfef0bc7d57a732eebe2934ae54451eb93bc74c016df16c9d717e1fa374cc8"
+          }
+        },
+        {
+          "level": 2,
+          "width": 128,
+          "height": 192,
+          "height_min_m": -0.013553726,
+          "height_max_m": 0.021289466,
+          "albedo": {
+            "path": "mips/trim_bottom_quarry_wall/mip_2_albedo.png",
+            "bytes": 47365,
+            "sha256": "8e4c1508e413ffab0e56c706eac2e197d1bc71378abf316c6108704e0df0e9cc"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_quarry_wall/mip_2_normal_from_height.png",
+            "bytes": 54282,
+            "sha256": "076616d0f8ed7902c9cac779da767eab2b5ee8751e39e9b781a97a989a2a31d3"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_quarry_wall/mip_2_roughness.png",
+            "bytes": 24733,
+            "sha256": "dc60518c95cad9768241559e5d28b0956618ec71fe467926b453e897e83f3556"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_quarry_wall/mip_2_ao.png",
+            "bytes": 52672,
+            "sha256": "5e690652aaadaa8165250ea64dda6fa2b7a97491c494e579a0c8be262d061c5f"
+          }
+        },
+        {
+          "level": 3,
+          "width": 64,
+          "height": 96,
+          "height_min_m": -0.012450177,
+          "height_max_m": 0.02049232,
+          "albedo": {
+            "path": "mips/trim_bottom_quarry_wall/mip_3_albedo.png",
+            "bytes": 13388,
+            "sha256": "d6e0338bf1ea603236897fcc1d5168039a8ff9834c36d88a2da33ffa7588b23c"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_quarry_wall/mip_3_normal_from_height.png",
+            "bytes": 13947,
+            "sha256": "f2d7c1e05588bfe6b4521198db57e3998b65293847592c23279edc47be52a0be"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_quarry_wall/mip_3_roughness.png",
+            "bytes": 7583,
+            "sha256": "149b19d3fa4a8d3a0c5958802e1b764668fa5edf21dec946e0826f56f51b11df"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_quarry_wall/mip_3_ao.png",
+            "bytes": 13738,
+            "sha256": "9cf329d22a2112a2b6ad9e22ee3ffbe36663f9173c882aa9f22d05b4ba7c52e6"
+          }
+        },
+        {
+          "level": 4,
+          "width": 32,
+          "height": 48,
+          "height_min_m": -0.0115722455,
+          "height_max_m": 0.01867701,
+          "albedo": {
+            "path": "mips/trim_bottom_quarry_wall/mip_4_albedo.png",
+            "bytes": 3428,
+            "sha256": "99bfb9ed57839d7864faa53ddb16b4b982903d9aae4d9f0d11785fd12e31f134"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_quarry_wall/mip_4_normal_from_height.png",
+            "bytes": 3330,
+            "sha256": "799794f18c9bd408db060138a9ff09d0939f223edd89f0b178fe5969681a7e3d"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_quarry_wall/mip_4_roughness.png",
+            "bytes": 2247,
+            "sha256": "9ebf79ed795a29568c4cd6ff756de44ae423d9bf4a9bbb61dc2ea03730005f1d"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_quarry_wall/mip_4_ao.png",
+            "bytes": 3479,
+            "sha256": "f9523d109c2eeaab73396954df8e2fc2028865cd73df075aacb45f1d6f5e15b9"
+          }
+        },
+        {
+          "level": 5,
+          "width": 16,
+          "height": 24,
+          "height_min_m": -0.008829212,
+          "height_max_m": 0.013999015,
+          "albedo": {
+            "path": "mips/trim_bottom_quarry_wall/mip_5_albedo.png",
+            "bytes": 794,
+            "sha256": "36a087ef4fe04f586f141754393355def05e0232da5e91b1548b1016c2f93563"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_quarry_wall/mip_5_normal_from_height.png",
+            "bytes": 765,
+            "sha256": "8fdffeeeb885a86fad096d18403ea6d9e3833aaeafde944f3b3240554fa843a0"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_quarry_wall/mip_5_roughness.png",
+            "bytes": 682,
+            "sha256": "b5fa692db28aaf146a49a2e7e7f9bc68a7e77e11af860b4b4e49ac76247b4017"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_quarry_wall/mip_5_ao.png",
+            "bytes": 891,
+            "sha256": "94f399c66ffe3ad1e917e026f674c86fdf5c5079c0aa680611943013b6e58fa7"
+          }
+        },
+        {
+          "level": 6,
+          "width": 8,
+          "height": 12,
+          "height_min_m": -0.0063347872,
+          "height_max_m": 0.011771438,
+          "albedo": {
+            "path": "mips/trim_bottom_quarry_wall/mip_6_albedo.png",
+            "bytes": 258,
+            "sha256": "48e0fd5154a82cde189583c7563b279e3de0c13a64c02541f9336f9176fb726f"
+          },
+          "normal_from_height": {
+            "path": "mips/trim_bottom_quarry_wall/mip_6_normal_from_height.png",
+            "bytes": 253,
+            "sha256": "4913640c84101b51bd85ab164de04a7eeae0550227b4cdf414af166c3cfe8551"
+          },
+          "roughness": {
+            "path": "mips/trim_bottom_quarry_wall/mip_6_roughness.png",
+            "bytes": 251,
+            "sha256": "e65cba7dbfbdbf16ce809e8265dd80140c61665aa1e75ba66c336f9782efa736"
+          },
+          "ao": {
+            "path": "mips/trim_bottom_quarry_wall/mip_6_ao.png",
+            "bytes": 285,
+            "sha256": "c789bceabbd2e9dfefb799b0cf79ae9b34790a66670c63158e846b4a31cfb522"
+          }
+        }
+      ]
+    }
+  ]
+}

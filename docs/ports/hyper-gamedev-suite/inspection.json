@@ -1,0 +1,32 @@
+{
+  "counts": {
+    "actors": 10445,
+    "cards": 182,
+    "classes": 1462,
+    "excluded": 54,
+    "icons": 172,
+    "inspectable": 186,
+    "items": 243,
+    "maps": 71,
+    "max_triangles": 38982,
+    "meshes": 176,
+    "mount_class_mentions_in_actors": 0,
+    "mount_importers": 2,
+    "mount_input_names": 0,
+    "mount_name_matches": 1,
+    "mount_packages": 3,
+    "no_mesh": 3,
+    "triangles": 738568
+  },
+  "files": {
+    "inspection-cards.json": {
+      "bytes": 49665,
+      "sha256": "9d3bac73b22485813a526c4a91b2d7e8dc42b0d8cc02c6f95b08744f786078c3"
+    },
+    "inspection.json": {
+      "bytes": 5953,
+      "sha256": "5695a4db2c83f97475dcaedb267ff53f00fdc23a7cc2247813edee0009a02af1"
+    }
+  },
+  "schema": "foreplay.hyper_inspection/1"
+}

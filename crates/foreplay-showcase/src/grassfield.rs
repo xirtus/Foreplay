@@ -1,0 +1,990 @@
+//! Ground foliage placement for the island: where grass, ferns, wildflowers
+//! and pebbles grow, and the camera-local instance stream that feeds the
+//! engine's ground foliage scatter (`foreplay_render::mst_ground_system`:
+//! `generate_ground_scatter_masked` + `GroundFoliageScatterGpu`).
+//!
+//! [`GrassField`] bakes one packed cover value per 1 m terrain cell from the
+//! land masks (road, paving, dirt paths, forest, the no-vegetation `clear`
+//! mask), the height-based beach sand, slope, inland water, and a
+//! rasterised footprint of every built mesh that sits at ground level
+//! (houses, walls, decks, quays). Grass therefore grows on lawns, meadows,
+//! open hillsides, forest edges and town gardens, and never on roads, their
+//! shoulders, paving, paths, sand, cliffs, water or under buildings and decks.
+//! Every channel ramps smoothly, and instances sample it bilinearly, so the
+//! edges fade instead of ending on a line.
+//!
+//! [`GrassStream`] scatters 16 m tiles around the camera on demand (cached),
+//! each tile's instances sorted by their thinning rank, and gathers the
+//! per-species instance lists with the distance-dependent density prefix
+//! the shader fades with (`grass_keep` in `shaders/grass.wgsl`).
+
+use crate::layout::{Layout, CELL, EXT_X, EXT_Z, LAKE_LEVEL};
+use crate::mesh::Mesh;
+use bevy_math::{Vec2, Vec3};
+use foreplay_render::gpu_foliage_cull::GpuFoliageInstance;
+use foreplay_render::mst_ground_system::{
+    generate_ground_scatter_masked, GroundFoliageVertex, GroundScatterConfig, GroundScatterSite, GROUND_FOLIAGE_SPECIES_COUNT,
+};
+use std::collections::HashMap;
+
+#[inline]
+fn ss(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+// ------------------------------------------------------------ shader noise (CPU twins)
+
+#[inline]
+fn fract(x: f32) -> f32 {
+    x - x.floor()
+}
+
+/// `hash12` of shaders/common.wgsl.
+pub fn hash12(p: Vec2) -> f32 {
+    let mut p3 = Vec3::new(fract(p.x * 0.1031), fract(p.y * 0.1031), fract(p.x * 0.1031));
+    let d = p3.dot(Vec3::new(p3.y, p3.z, p3.x) + Vec3::splat(33.33));
+    p3 += Vec3::splat(d);
+    fract((p3.x + p3.y) * p3.z)
+}
+
+/// `vnoise` of shaders/common.wgsl.
+pub fn vnoise(p: Vec2) -> f32 {
+    let i = p.floor();
+    let f = p - i;
+    let u = f * f * (Vec2::splat(3.0) - 2.0 * f);
+    let a = hash12(i);
+    let b = hash12(i + Vec2::new(1.0, 0.0));
+    let c = hash12(i + Vec2::new(0.0, 1.0));
+    let d = hash12(i + Vec2::new(1.0, 1.0));
+    let ab = a + (b - a) * u.x;
+    let cd = c + (d - c) * u.x;
+    ab + (cd - ab) * u.y
+}
+
+/// `fbm2` of shaders/common.wgsl.
+pub fn fbm2(p: Vec2, oct: i32) -> f32 {
+    let mut s = 0.0;
+    let mut a = 0.5;
+    let mut q = p;
+    for _ in 0..oct {
+        s += a * vnoise(q);
+        q = Vec2::new(1.6 * q.x - 1.2 * q.y, 1.2 * q.x + 1.6 * q.y);
+        a *= 0.5;
+    }
+    s
+}
+
+// ------------------------------------------------------------ cover field
+
+/// Unpacked cover of one spot (all 0..1).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cover {
+    /// Grass density (lawn, meadow, dune grass).
+    pub grass: f32,
+    /// Lawn (0) to tall meadow grass (1).
+    pub tall: f32,
+    /// Green (0) to straw-dry tips (1).
+    pub dry: f32,
+    /// Ferns and forest-edge undergrowth.
+    pub fern: f32,
+    /// Pebbles at path edges and on stony slopes.
+    pub pebble: f32,
+}
+
+impl Cover {
+    /// Pack as `grass | tall << 8 | dry << 16 | fern(4 bits) << 24 | pebble(4 bits) << 28`
+    /// (the layout `grass_cover` in scene.wgsl decodes).
+    pub fn pack(&self) -> u32 {
+        let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let n = |v: f32| (v.clamp(0.0, 1.0) * 15.0).round() as u32;
+        b(self.grass) | b(self.tall) << 8 | b(self.dry) << 16 | n(self.fern) << 24 | n(self.pebble) << 28
+    }
+    pub fn unpack(v: u32) -> Self {
+        Self {
+            grass: (v & 255) as f32 / 255.0,
+            tall: ((v >> 8) & 255) as f32 / 255.0,
+            dry: ((v >> 16) & 255) as f32 / 255.0,
+            fern: ((v >> 24) & 15) as f32 / 15.0,
+            pebble: ((v >> 28) & 15) as f32 / 15.0,
+        }
+    }
+    fn lerp(a: Self, b: Self, t: f32) -> Self {
+        let l = |x: f32, y: f32| x + (y - x) * t;
+        Self { grass: l(a.grass, b.grass), tall: l(a.tall, b.tall), dry: l(a.dry, b.dry), fern: l(a.fern, b.fern), pebble: l(a.pebble, b.pebble) }
+    }
+}
+
+/// Ground cover baked per terrain cell (see the module docs).
+pub struct GrassField {
+    pub nx: usize,
+    pub nz: usize,
+    /// Packed [`Cover`] per cell (row-major like `Layout::height`).
+    pub cover: Vec<u32>,
+    height: Vec<f32>,
+    /// Scatter this field's own ferns (off when Tessera draws the ferns, see `tryst_floor`).
+    pub own_ferns: bool,
+}
+
+/// Built-up ground occupancy at 0.5 m: 1 where a built mesh touches the
+/// ground or roofs it over at deck height.
+struct Occupancy {
+    nx: usize,
+    nz: usize,
+    data: Vec<u8>,
+}
+
+const OCC_RES: f32 = 0.5;
+
+impl Occupancy {
+    fn build(lay: &Layout, opaque: &Mesh) -> Self {
+        let nx = (2.0 * EXT_X / OCC_RES) as usize + 1;
+        let nz = (2.0 * EXT_Z / OCC_RES) as usize + 1;
+        let mut data = vec![0u8; nx * nz];
+        let cell = |x: f32, z: f32| -> (i64, i64) { (((x + EXT_X) / OCC_RES).floor() as i64, ((z + EXT_Z) / OCC_RES).floor() as i64) };
+        let mut mark = |i: i64, j: i64| {
+            if i >= 0 && j >= 0 && (i as usize) < nx && (j as usize) < nz {
+                data[j as usize * nx + i as usize] = 1;
+            }
+        };
+        let v = &opaque.vertices;
+        for t in opaque.indices.chunks_exact(3) {
+            let p = [v[t[0] as usize].pos, v[t[1] as usize].pos, v[t[2] as usize].pos];
+            let mut lo_rel = f32::MAX;
+            let mut hi_rel = f32::MIN;
+            for q in &p {
+                let r = q[1] - lay.h(q[0], q[2]);
+                lo_rel = lo_rel.min(r);
+                hi_rel = hi_rel.max(r);
+            }
+            // ground level up to stilted-deck height; buried foundations and roofs don't count
+            if lo_rel > 4.2 || hi_rel < -0.3 {
+                continue;
+            }
+            let a = Vec2::new(p[0][0], p[0][2]);
+            let b = Vec2::new(p[1][0], p[1][2]);
+            let c = Vec2::new(p[2][0], p[2][2]);
+            let lo = a.min(b).min(c);
+            let hi = a.max(b).max(c);
+            let (i0, j0) = cell(lo.x, lo.y);
+            let (i1, j1) = cell(hi.x, hi.y);
+            if (i1 - i0 + 1) * (j1 - j0 + 1) > 400_000 {
+                continue;
+            }
+            let area2 = (b - a).perp_dot(c - a);
+            if (i1 - i0) <= 2 && (j1 - j0) <= 2 {
+                // small: its xz bounding box
+                for j in j0..=j1 {
+                    for i in i0..=i1 {
+                        mark(i, j);
+                    }
+                }
+                continue;
+            }
+            if area2.abs() < 1e-4 {
+                // vertical (walls): walk its edges in xz
+                for (s0, s1) in [(a, b), (b, c), (c, a)] {
+                    let steps = ((s1 - s0).length() / (OCC_RES * 0.5)).ceil().max(1.0) as i32;
+                    for k in 0..=steps {
+                        let q = s0 + (s1 - s0) * (k as f32 / steps as f32);
+                        let (i, j) = cell(q.x, q.y);
+                        mark(i, j);
+                    }
+                }
+                continue;
+            }
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    let q = Vec2::new(-EXT_X + (i as f32 + 0.5) * OCC_RES, -EXT_Z + (j as f32 + 0.5) * OCC_RES);
+                    let w0 = (b - q).perp_dot(c - q);
+                    let w1 = (c - q).perp_dot(a - q);
+                    let w2 = (a - q).perp_dot(b - q);
+                    let inside = (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) || (w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0);
+                    if inside {
+                        mark(i, j);
+                    }
+                }
+            }
+        }
+        Self { nx, nz, data }
+    }
+
+    /// Fraction of built subcells within `r` subcells of the 1 m cell (i, j) (dilated).
+    fn near(&self, ci: usize, cj: usize, r: i64) -> f32 {
+        let s = (CELL / OCC_RES) as i64;
+        let (bi, bj) = ((ci as i64) * s, (cj as i64) * s);
+        let mut hit = 0;
+        let mut tot = 0;
+        for j in bj - r..=bj + r {
+            for i in bi - r..=bi + r {
+                tot += 1;
+                if i >= 0 && j >= 0 && (i as usize) < self.nx && (j as usize) < self.nz && self.data[j as usize * self.nx + i as usize] != 0 {
+                    hit += 1;
+                }
+            }
+        }
+        hit as f32 / tot as f32
+    }
+}
+
+/// Distance outside the river's water edge, per 1 m cell (stamped discs).
+fn river_edge_grid(lay: &Layout, nx: usize, nz: usize) -> Vec<f32> {
+    let mut g = vec![f32::MAX; nx * nz];
+    for (q, w) in lay.river.iter().zip(lay.river_width.iter()) {
+        let half = w * 0.5;
+        let r = half + 6.0;
+        let i0 = (((q.x - r + EXT_X) / CELL).floor().max(0.0)) as usize;
+        let i1 = (((q.x + r + EXT_X) / CELL).ceil() as usize).min(nx - 1);
+        let j0 = (((q.z - r + EXT_Z) / CELL).floor().max(0.0)) as usize;
+        let j1 = (((q.z + r + EXT_Z) / CELL).ceil() as usize).min(nz - 1);
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let p = Vec2::new(-EXT_X + i as f32 * CELL, -EXT_Z + j as f32 * CELL);
+                let d = p.distance(Vec2::new(q.x, q.z)) - half;
+                let e = &mut g[j * nx + i];
+                *e = e.min(d);
+            }
+        }
+    }
+    g
+}
+
+impl GrassField {
+    /// Bake the cover field. `opaque` is the scene's merged static mesh
+    /// (buildings, walls, decks); everything built at ground level is kept clear.
+    pub fn build(lay: &Layout, opaque: &Mesh) -> Self {
+        let t0 = std::time::Instant::now();
+        let occ = Occupancy::build(lay, opaque);
+        let t_occ = t0.elapsed();
+        let (nx, nz) = (lay.height.nx, lay.height.nz);
+        let river = river_edge_grid(lay, nx, nz);
+        let mut cover = vec![0u32; nx * nz];
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 3);
+        let rows_per = nz.div_ceil(threads);
+        std::thread::scope(|s| {
+            for (k, chunk) in cover.chunks_mut(rows_per * nx).enumerate() {
+                let (occ, river) = (&occ, &river);
+                s.spawn(move || {
+                    for (r, row) in chunk.chunks_mut(nx).enumerate() {
+                        let j = k * rows_per + r;
+                        for (i, out) in row.iter_mut().enumerate() {
+                            *out = cell_cover(lay, occ.near(i, j, 2), river[j * nx + i], i, j).pack();
+                        }
+                    }
+                });
+            }
+        });
+        eprintln!("[grass] cover field {nx}x{nz} in {:?} (occupancy {:?})", t0.elapsed(), t_occ);
+        Self { nx, nz, cover, height: lay.height.data.clone(), own_ferns: true }
+    }
+
+    /// Level ground with the same cover everywhere.
+    #[cfg(test)]
+    pub(crate) fn level(cover: Cover) -> Self {
+        let (nx, nz) = ((2.0 * EXT_X / CELL) as usize + 1, (2.0 * EXT_Z / CELL) as usize + 1);
+        Self { nx, nz, cover: vec![cover.pack(); nx * nz], height: vec![5.0; nx * nz], own_ferns: true }
+    }
+
+    fn at(&self, i: usize, j: usize) -> Cover {
+        Cover::unpack(self.cover[j * self.nx + i])
+    }
+
+    /// Bilinear cover at a world spot.
+    pub fn sample(&self, x: f32, z: f32) -> Cover {
+        let fx = ((x + EXT_X) / CELL).clamp(0.0, (self.nx - 1) as f32 - 0.001);
+        let fz = ((z + EXT_Z) / CELL).clamp(0.0, (self.nz - 1) as f32 - 0.001);
+        let (i, j) = (fx as usize, fz as usize);
+        let (tx, tz) = (fx - i as f32, fz - j as f32);
+        let a = Cover::lerp(self.at(i, j), self.at(i + 1, j), tx);
+        let b = Cover::lerp(self.at(i, j + 1), self.at(i + 1, j + 1), tx);
+        Cover::lerp(a, b, tz)
+    }
+
+    /// Terrain height (same bilinear grid as `Layout::h`).
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        let fx = ((x + EXT_X) / CELL).clamp(0.0, (self.nx - 1) as f32 - 0.001);
+        let fz = ((z + EXT_Z) / CELL).clamp(0.0, (self.nz - 1) as f32 - 0.001);
+        let (i, j) = (fx as usize, fz as usize);
+        let (tx, tz) = (fx - i as f32, fz - j as f32);
+        let h = |i: usize, j: usize| self.height[j * self.nx + i];
+        let a = h(i, j) + (h(i + 1, j) - h(i, j)) * tx;
+        let b = h(i, j + 1) + (h(i + 1, j + 1) - h(i, j + 1)) * tx;
+        a + (b - a) * tz
+    }
+
+    /// Any cover in the cell box `[i0, i1] x [j0, j1]`.
+    fn any_in(&self, i0: usize, i1: usize, j0: usize, j1: usize) -> bool {
+        (j0..=j1.min(self.nz - 1)).any(|j| self.cover[j * self.nx + i0..=j * self.nx + i1.min(self.nx - 1)].iter().any(|&c| c != 0))
+    }
+
+    /// Scatter site for the masked generator: per-species density, scale and
+    /// height/dryness flags at a world spot.
+    pub fn site(&self, x: f32, z: f32) -> Option<GroundScatterSite> {
+        let c = self.sample(x, z);
+        if c.grass + c.fern + c.pebble < 0.004 {
+            return None;
+        }
+        let p = Vec2::new(x, z);
+        let n = vnoise(p * 3.1 + Vec2::splat(7.7));
+        // meadow flower drifts, a few daisies in the lawns
+        let drift = ss(0.45, 0.72, vnoise(p * 0.08 + Vec2::splat(11.0)));
+        let flower = c.grass * (c.tall * 0.075 * drift + (1.0 - c.tall) * 0.006) * (1.0 - c.dry * 0.6);
+        let grass = c.grass * (1.0 - c.tall * 0.62);
+        let fern = if self.own_ferns { c.fern * 0.11 } else { 0.0 };
+        let pebble = c.pebble * 0.045;
+        // per-site height (m) and dryness; the species pick decides which applies
+        let lawn_h = 0.075 + 0.05 * n;
+        let meadow_h = 0.38 + 0.34 * vnoise(p * 0.45 + Vec2::splat(2.3));
+        let grass_h = lawn_h + (meadow_h - lawn_h) * c.tall;
+        let hbyte = ((grass_h / 1.3).clamp(0.0, 1.0) * 255.0) as u32;
+        let dry = ((c.dry.clamp(0.0, 1.0)) * 255.0) as u32;
+        Some(GroundScatterSite {
+            height: self.height(x, z),
+            normal: Vec3::Y,
+            density: [grass, fern, flower, pebble],
+            scale: 1.0 + c.tall * 0.85,
+            flags: hbyte << 8 | dry << 16,
+        })
+    }
+}
+
+/// Cover at the 1 m cell nearest a world spot, from the layout alone (no
+/// building footprints): for picking camera spots and tests.
+pub fn cover_at(lay: &Layout, x: f32, z: f32) -> Cover {
+    let i = ((x + EXT_X) / CELL).round().clamp(0.0, (lay.height.nx - 1) as f32) as usize;
+    let j = ((z + EXT_Z) / CELL).round().clamp(0.0, (lay.height.nz - 1) as f32) as usize;
+    let p = Vec2::new(x, z);
+    let river = lay.river.iter().zip(lay.river_width.iter()).map(|(q, w)| p.distance(Vec2::new(q.x, q.z)) - w * 0.5).fold(f32::MAX, f32::min);
+    cell_cover(lay, 0.0, river, i, j)
+}
+
+/// Cover rules for one 1 m cell.
+fn cell_cover(lay: &Layout, built: f32, river_edge: f32, i: usize, j: usize) -> Cover {
+    let (nx, nz) = (lay.height.nx, lay.height.nz);
+    let k = j * nx + i;
+    let h = lay.height.data[k];
+    if h < 0.5 || i == 0 || j == 0 || i + 1 >= nx || j + 1 >= nz {
+        return Cover::default();
+    }
+    let p = Vec2::new(-EXT_X + i as f32 * CELL, -EXT_Z + j as f32 * CELL);
+    let hd = |di: i64, dj: i64| lay.height.data[((j as i64 + dj) as usize) * nx + (i as i64 + di) as usize];
+    let n = Vec3::new(-(hd(1, 0) - hd(-1, 0)), 2.0 * CELL, -(hd(0, 1) - hd(0, -1))).normalize();
+    let slope = 1.0 - n.y;
+    let m = lay.masks.data[k];
+    let (road, paved, dirt, forest) = (m[0], m[1], m[2], m[3]);
+    let t = &lay.town;
+    let town = 1.0 - ss(t.radius - 2.0, t.radius + 6.0, p.distance(Vec2::new(t.plaza.x, t.plaza.z)));
+    let clear = lay.clear.data[k] * (1.0 - town);
+    // water: sea, lake, plunge pool, river (with a damp margin)
+    let lake = Vec2::new(lay.lake_center.x, lay.lake_center.z);
+    let pool = Vec2::new(lay.pool_center.x, lay.pool_center.z);
+    let mut water = ss(0.5, 1.1, h);
+    if p.distance(lake) < 130.0 {
+        water *= ss(LAKE_LEVEL + 0.3, LAKE_LEVEL + 1.4, h);
+    }
+    water *= ss(lay.pool_radius + 1.5, lay.pool_radius + 4.0, p.distance(pool));
+    water *= ss(1.2, 3.5, river_edge);
+    let open = (1.0 - ss(0.0, 0.22, road)) * (1.0 - ss(0.02, 0.2, paved)) * (1.0 - ss(0.08, 0.35, dirt)) * (1.0 - ss(0.15, 0.5, clear)) * (1.0 - ss(0.0, 0.25, built));
+    // the terrain's own sand (fs_terrain `beach`) plus a margin
+    let macro2 = fbm2(p * 0.07 + Vec2::splat(3.0), 3);
+    let beach = (1.0 - ss(1.4, 3.2, h + (macro2 - 0.5) * 0.8)) * (1.0 - ss(0.25, 0.45, slope));
+    let sand = (beach + 1.0 - ss(1.0, 2.0, h)).clamp(0.0, 1.0);
+    let rocky = ss(0.27, 0.42, slope + (macro2 - 0.5) * 0.08);
+    let base = open * water * (1.0 - rocky);
+    // lawn / meadow: open land, thinning into the forest; patchy on the wild hills
+    let patch = 1.0 - (1.0 - town) * 0.55 * (1.0 - ss(0.18, 0.42, fbm2(p * 0.09 + Vec2::splat(1.3), 2) + 0.12));
+    let mut grass = base * (1.0 - ss(0.02, 0.3, sand)) * (1.0 - ss(0.35, 0.8, forest)) * patch;
+    // meadow: tall grass on the open hills, mown lawn near roads, paths and in town
+    let road_near = {
+        let mut r: f32 = 0.0;
+        for (di, dj) in [(-6i64, 0i64), (6, 0), (0, -6), (0, 6), (-4, -4), (4, 4), (-4, 4), (4, -4)] {
+            let (ii, jj) = (i as i64 + di, j as i64 + dj);
+            if ii >= 0 && jj >= 0 && (ii as usize) < nx && (jj as usize) < nz {
+                let q = lay.masks.data[jj as usize * nx + ii as usize];
+                r = r.max(q[0]).max(q[1]).max(q[2] * 0.8);
+            }
+        }
+        r
+    };
+    let mut tall = (ss(0.4, 0.68, fbm2(p * 0.018 + Vec2::splat(7.0), 3)) + ss(14.0, 45.0, h) * 0.35).clamp(0.0, 1.0);
+    tall *= (1.0 - town) * (1.0 - ss(0.05, 0.45, road_near)) * (1.0 - ss(0.3, 0.6, slope + 0.1)) * (1.0 - ss(0.5, 0.8, forest));
+    let mut dry = (ss(0.55, 0.85, fbm2(p * 0.047 + Vec2::splat(3.0), 3)) * 0.75 + tall * 0.25 + ss(0.1, 0.4, slope) * 0.25).clamp(0.0, 1.0);
+    dry *= 1.0 - town * 0.6;
+    // sparse dry grass only at the back of the beach dune
+    let dune = ss(0.12, 0.35, beach) * (1.0 - ss(0.62, 0.9, beach)) * ss(1.6, 2.2, h) * base;
+    let dune_d = dune * ss(0.42, 0.68, fbm2(p * 0.11 + Vec2::splat(5.0), 2)) * 0.22;
+    if dune_d > grass {
+        let w = ((dune_d - grass) / dune_d.max(1e-4)).clamp(0.0, 1.0);
+        dry = dry + (1.0 - dry) * w;
+        tall = tall + (0.55 - tall) * w;
+        grass = dune_d;
+    }
+    // ferns along the forest edge and thinly under the canopy
+    let fern = base * (ss(0.15, 0.4, forest) * (1.0 - ss(0.7, 0.95, forest)) * 0.85 + ss(0.6, 0.9, forest) * 0.25) * (1.0 - ss(0.02, 0.3, sand));
+    // pebbles: path edges and stony slopes
+    let path_edge = ss(0.08, 0.3, dirt) * (1.0 - ss(0.55, 0.85, dirt));
+    let stony = ss(0.22, 0.34, slope) * (1.0 - ss(0.5, 0.62, slope));
+    let pebble = (path_edge * 0.8 + stony * 0.35) * water * (1.0 - ss(0.0, 0.25, built)) * (1.0 - ss(0.1, 0.4, road)) * (1.0 - ss(0.1, 0.4, paved)) * (1.0 - ss(0.4, 0.9, sand));
+    Cover { grass, tall, dry, fern, pebble }
+}
+
+// ------------------------------------------------------------ distance thinning
+
+/// Fraction of instances kept at camera distance `d` (m); must match
+/// `grass_keep` in shaders/grass.wgsl. Past [`GRASS_FAR`] the painted lawn
+/// and the far groundcover cards carry the field.
+pub fn grass_keep(d: f32) -> f32 {
+    let k = (1.0 + (0.42 - 1.0) * ss(8.0, 26.0, d)) * (1.0 + (0.4 - 1.0) * ss(26.0, 58.0, d)) * (1.0 - ss(56.0, GRASS_FAR, d));
+    k.clamp(0.0, 1.0)
+}
+
+/// Blade draw distance (m).
+pub const GRASS_FAR: f32 = 68.0;
+/// LOD tier distances (per-blade tufts, coarse tufts, far tufts).
+pub const GRASS_LODS: [f32; 3] = [9.0, 24.0, GRASS_FAR];
+/// Thinning fade band (rank units), shared with the shader.
+pub const KEEP_BAND: f32 = 0.06;
+/// Resident instance capacity per species.
+pub const CAPACITY: [u32; GROUND_FOLIAGE_SPECIES_COUNT] = [200_000, 24_000, 24_000, 12_000];
+
+#[inline]
+fn rank_of(inst: &GpuFoliageInstance) -> f32 {
+    (inst.species_flags[3] & 0xffff) as f32 / 65535.0
+}
+
+// ------------------------------------------------------------ tile stream
+
+const TILE: f32 = 16.0;
+/// Full stratified density (sites per m^2 at density 1).
+const FULL_DENSITY: f32 = 22.0;
+
+struct Tile {
+    per_species: [Vec<GpuFoliageInstance>; GROUND_FOLIAGE_SPECIES_COUNT],
+    last_used: u64,
+}
+
+/// Camera-local tile cache and instance gather (see the module docs).
+pub struct GrassStream {
+    tiles: HashMap<(i32, i32), Tile>,
+    frame: u64,
+    /// Per-species instances of the last gather.
+    pub gathered: [Vec<GpuFoliageInstance>; GROUND_FOLIAGE_SPECIES_COUNT],
+    /// Camera position of the last gather.
+    pub center: Option<Vec3>,
+}
+
+impl Default for GrassStream {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GrassStream {
+    pub fn new() -> Self {
+        Self { tiles: HashMap::new(), frame: 0, gathered: Default::default(), center: None }
+    }
+
+    fn make_tile(field: &GrassField, key: (i32, i32)) -> [Vec<GpuFoliageInstance>; GROUND_FOLIAGE_SPECIES_COUNT] {
+        let lo = Vec2::new(key.0 as f32 * TILE, key.1 as f32 * TILE);
+        let hi = lo + Vec2::splat(TILE);
+        let ci = |x: f32| (((x + EXT_X) / CELL).floor().max(0.0)) as usize;
+        let cj = |z: f32| (((z + EXT_Z) / CELL).floor().max(0.0)) as usize;
+        if hi.x < -EXT_X || hi.y < -EXT_Z || lo.x > EXT_X || lo.y > EXT_Z || !field.any_in(ci(lo.x), ci(hi.x) + 1, cj(lo.y), cj(hi.y) + 1) {
+            return Default::default();
+        }
+        let seed = (key.0 as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (key.1 as i64 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F) ^ 0x6A55_F1E1_D0C0;
+        let cfg = GroundScatterConfig {
+            bounds_min_xz: lo.to_array(),
+            bounds_max_xz: hi.to_array(),
+            target_count: (TILE * TILE * FULL_DENSITY) as usize,
+            seed,
+            ..GroundScatterConfig::default()
+        };
+        let mut set = generate_ground_scatter_masked(&cfg, |x, z| field.site(x, z));
+        for list in &mut set.per_species {
+            list.sort_by(|a, b| rank_of(a).total_cmp(&rank_of(b)));
+        }
+        set.per_species
+    }
+
+    /// Bring the tiles around `eye` into the cache (at most `budget` new
+    /// tiles, nearest first; `usize::MAX` for captures) and gather the
+    /// distance-thinned per-species instance lists into `self.gathered`.
+    /// Returns the number of tiles generated.
+    pub fn update(&mut self, field: &GrassField, eye: Vec3, budget: usize) -> usize {
+        self.frame += 1;
+        let frame = self.frame;
+        let reach = GRASS_FAR + TILE;
+        let (k0, k1) = (((eye.x - reach) / TILE).floor() as i32, ((eye.x + reach) / TILE).floor() as i32);
+        let (l0, l1) = (((eye.z - reach) / TILE).floor() as i32, ((eye.z + reach) / TILE).floor() as i32);
+        let tile_dist = |k: i32, l: i32| -> f32 {
+            let lo = Vec2::new(k as f32 * TILE, l as f32 * TILE);
+            let q = Vec2::new(eye.x, eye.z).clamp(lo, lo + Vec2::splat(TILE));
+            Vec3::new(q.x, field.height(q.x, q.y), q.y).distance(eye).max(Vec2::new(q.x, q.y).distance(Vec2::new(eye.x, eye.z)))
+        };
+        let mut want: Vec<((i32, i32), f32)> = Vec::new();
+        for l in l0..=l1 {
+            for k in k0..=k1 {
+                let d = tile_dist(k, l);
+                if d < GRASS_FAR {
+                    want.push(((k, l), d));
+                }
+            }
+        }
+        want.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let missing: Vec<(i32, i32)> = want.iter().filter(|(key, _)| !self.tiles.contains_key(key)).map(|(key, _)| *key).take(budget).collect();
+        let made = missing.len();
+        if !missing.is_empty() {
+            let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 3);
+            let per = missing.len().div_ceil(threads);
+            let built: Vec<((i32, i32), [Vec<GpuFoliageInstance>; GROUND_FOLIAGE_SPECIES_COUNT])> = std::thread::scope(|s| {
+                let hs: Vec<_> = missing.chunks(per).map(|ch| s.spawn(move || ch.iter().map(|&key| (key, Self::make_tile(field, key))).collect::<Vec<_>>())).collect();
+                hs.into_iter().flat_map(|h| h.join().expect("grass tile thread")).collect()
+            });
+            for (key, per_species) in built {
+                self.tiles.insert(key, Tile { per_species, last_used: frame });
+            }
+        }
+        for list in &mut self.gathered {
+            list.clear();
+        }
+        for (key, d) in &want {
+            let Some(tile) = self.tiles.get_mut(key) else { continue };
+            tile.last_used = frame;
+            // conservative: the camera may move a little before the next gather
+            let keep = grass_keep((d - 3.0).max(0.0)) + KEEP_BAND;
+            for (s, list) in tile.per_species.iter().enumerate() {
+                let n = list.partition_point(|inst| rank_of(inst) < keep);
+                let room = CAPACITY[s] as usize - self.gathered[s].len().min(CAPACITY[s] as usize);
+                self.gathered[s].extend_from_slice(&list[..n.min(room)]);
+            }
+        }
+        // drop tiles unused for a while (keeps the cache to a few hundred)
+        if self.tiles.len() > 400 {
+            self.tiles.retain(|_, t| t.last_used + 240 > frame);
+        }
+        self.center = Some(eye);
+        made
+    }
+
+    /// Cached tile count.
+    pub fn cached_tiles(&self) -> usize {
+        self.tiles.len()
+    }
+}
+
+// ------------------------------------------------------------ meshes
+
+/// Mesh of one species with its LOD index ranges `(first, count)`.
+pub struct SpeciesMesh {
+    pub vertices: Vec<GroundFoliageVertex>,
+    pub indices: Vec<u32>,
+    pub lods: [(u32, u32); 3],
+}
+
+/// Small deterministic RNG for mesh building.
+struct Rng(u64);
+impl Rng {
+    fn f(&mut self) -> f32 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.0 >> 40) as f32) / (1u64 << 24) as f32
+    }
+    fn range(&mut self, a: f32, b: f32) -> f32 {
+        a + (b - a) * self.f()
+    }
+}
+
+/// Vertex encoding of the host grass shader (`vs_grass`): `pos` = blade
+/// centre line point (unit height: the tallest point of the mesh is 1),
+/// `normal` = half-width side vector at that point (m, scaled with the
+/// instance footprint and widened with distance), `uv.x` = element index +
+/// side (0 / 1, 0.5 on the centre line), `uv.y` = position along the blade
+/// (0 root, 1 tip). Elements >= 64 are petals / flower heads.
+fn push(v: &mut Vec<GroundFoliageVertex>, c: Vec3, side: Vec3, u: f32, t: f32) -> u32 {
+    v.push(GroundFoliageVertex { pos: c.to_array(), normal: side.to_array(), uv: [u, t] });
+    (v.len() - 1) as u32
+}
+
+/// One curved tapered blade (or frond) of `segs` quads plus a tip triangle.
+/// `w(t)` is the half width.
+#[allow(clippy::too_many_arguments)]
+fn blade(v: &mut Vec<GroundFoliageVertex>, ix: &mut Vec<u32>, root: Vec3, dir: Vec2, lean: f32, curl: f32, len: f32, half_w: f32, segs: usize, id: f32, taper_pow: f32) {
+    let d3 = Vec3::new(dir.x, 0.0, dir.y);
+    let side_dir = Vec3::new(-dir.y, 0.0, dir.x);
+    let mut prev: Option<(u32, u32)> = None;
+    for s in 0..=segs {
+        let t = s as f32 / (segs + 1) as f32 * 1.0;
+        let t = t.powf(0.9);
+        let ang = lean + curl * t;
+        // integrate the bending centre line (cheap closed form: arc of growing angle)
+        let c = root + d3 * (len * (ang * 0.5).sin() * t * 1.6).min(len * t) + Vec3::Y * len * t * ang.cos().max(0.25);
+        let w = half_w * (1.0 - t.powf(taper_pow) * 0.82);
+        let a = push(v, c, -side_dir * w, id, t);
+        let b = push(v, c, side_dir * w, id + 1.0, t);
+        if let Some((pa, pb)) = prev {
+            ix.extend_from_slice(&[pa, pb, b, pa, b, a]);
+        }
+        prev = Some((a, b));
+    }
+    let ang = lean + curl;
+    let tip = root + d3 * (len * (ang * 0.5).sin() * 1.6).min(len) + Vec3::Y * len * ang.cos().max(0.25);
+    let tp = push(v, tip, Vec3::ZERO, id + 0.5, 1.0);
+    let (pa, pb) = prev.expect("blade rows");
+    ix.extend_from_slice(&[pa, pb, tp]);
+}
+
+/// Normalise centre-line heights so the tallest point is 1.
+fn normalise(v: &mut [GroundFoliageVertex]) {
+    let top = v.iter().map(|q| q.pos[1]).fold(1e-4f32, f32::max);
+    for q in v.iter_mut() {
+        q.pos[1] /= top;
+    }
+}
+
+/// Grass tuft: 18 per-blade curved blades (LOD0), 8 coarse blades (LOD1), 3 far blades (LOD2).
+pub fn grass_tuft() -> SpeciesMesh {
+    let mut v = Vec::new();
+    let mut ix = Vec::new();
+    let mut lods = [(0u32, 0u32); 3];
+    for (lod, (n, segs, wmul, seed)) in [(18usize, 4usize, 1.0f32, 11u64), (8, 1, 1.7, 12), (3, 0, 2.6, 13)].into_iter().enumerate() {
+        let first = ix.len() as u32;
+        let mut r = Rng(seed);
+        for b in 0..n {
+            // golden-angle spread so any prefix covers the disc
+            let a = b as f32 * 2.399_963 + r.range(-0.3, 0.3);
+            let rad = 0.075 * ((b as f32 + 0.5) / n as f32).sqrt();
+            let root = Vec3::new(a.cos() * rad, 0.0, a.sin() * rad);
+            let out = Vec2::new(a.cos(), a.sin());
+            let turn = r.range(-0.9, 0.9);
+            let dir = Vec2::new(out.x * turn.cos() - out.y * turn.sin(), out.x * turn.sin() + out.y * turn.cos());
+            let len = r.range(0.62, 1.0);
+            let lean = r.range(0.08, 0.45);
+            let curl = r.range(0.25, 0.9) * len;
+            let hw = r.range(0.0025, 0.0042) * wmul;
+            blade(&mut v, &mut ix, root, dir, lean, curl, len, hw, segs.max(1), (b * 2) as f32, 1.6);
+            let _ = segs;
+        }
+        lods[lod] = (first, ix.len() as u32 - first);
+    }
+    normalise(&mut v);
+    SpeciesMesh { vertices: v, indices: ix, lods }
+}
+
+/// Fern: arching pinnate fronds: a thin rachis with paired leaflets that
+/// shorten toward the tip (LOD0), fewer and broader leaflets further out.
+pub fn fern() -> SpeciesMesh {
+    let mut v = Vec::new();
+    let mut ix = Vec::new();
+    let mut lods = [(0u32, 0u32); 3];
+    for (lod, (n, segs, seed)) in [(7usize, 12usize, 21u64), (5, 6, 22), (3, 3, 23)].into_iter().enumerate() {
+        let first = ix.len() as u32;
+        let mut r = Rng(seed);
+        for f in 0..n {
+            let a = f as f32 * std::f32::consts::TAU / n as f32 + r.range(-0.25, 0.25);
+            let dir = Vec2::new(a.cos(), a.sin());
+            let d3 = Vec3::new(dir.x, 0.0, dir.y);
+            let side_dir = Vec3::new(-dir.y, 0.0, dir.x);
+            let len = r.range(0.75, 1.0);
+            let rise = r.range(0.7, 1.05);
+            let id = (f * 2) as f32;
+            // arch: up then over
+            let at = |t: f32| d3 * len * t * 0.95 + Vec3::Y * (rise * len * (t * 2.2).min(1.0).sin() * (1.0 - t * t * 0.6));
+            let mut prev: Option<(u32, u32)> = None;
+            for s in 0..=segs {
+                let t = s as f32 / segs as f32;
+                let c = at(t);
+                let w = 0.006 * (1.0 - t * 0.7);
+                let a2 = push(&mut v, c, -side_dir * w, id, t);
+                let b2 = push(&mut v, c, side_dir * w, id + 1.0, t);
+                if let Some((pa, pb)) = prev {
+                    ix.extend_from_slice(&[pa, pb, b2, pa, b2, a2]);
+                }
+                prev = Some((a2, b2));
+                // leaflet pair along this segment (none on the bare stipe)
+                if s + 1 <= segs && t > 0.18 {
+                    let t1 = (s as f32 + 1.0) / segs as f32;
+                    let c1 = at(t1);
+                    let leaf = len * (0.17 * (1.0 - t).powf(0.8) + 0.02) * if lod == 0 { 1.0 } else { 1.25 };
+                    let fwd = (c1 - c).normalize_or_zero();
+                    for sg in [-1.0f32, 1.0] {
+                        if lod == 0 {
+                            // a real pinna: a keeled, tapering blade that curls down
+                            // toward its tip, its edges cut into alternate pinnule lobes
+                            let dir_l = (side_dir * sg * 0.85 + fwd * 0.35).normalize();
+                            let base = (c + c1) * 0.5;
+                            let half_w = (c1 - c).length() * 0.5;
+                            let lat = dir_l.cross(Vec3::Y).normalize_or_zero();
+                            let k_n = 4;
+                            let mut prev_l: Option<(u32, u32, u32)> = None;
+                            for k in 0..=k_n {
+                                let u = k as f32 / k_n as f32;
+                                let ax = base + dir_l * (leaf * u) - Vec3::Y * (leaf * (0.12 * u + 0.38 * u * u));
+                                let lobe = if k % 2 == 1 { 1.35 } else { 0.85 };
+                                let w = (half_w * (1.0 - u) * lobe).max(0.002);
+                                let keel = Vec3::Y * (w * 0.35);
+                                let tt = t + (t1 - t) * 0.5 + 0.08 * u;
+                                let qa = push(&mut v, ax + keel, Vec3::ZERO, id + 0.5, tt);
+                                let ql = push(&mut v, ax + lat * w, Vec3::ZERO, id + 0.5, tt);
+                                let qr = push(&mut v, ax - lat * w, Vec3::ZERO, id + 0.5, tt);
+                                if let Some((pa, pl, pr)) = prev_l {
+                                    ix.extend_from_slice(&[pa, pl, ql, pa, ql, qa, pa, qa, qr, pa, qr, pr]);
+                                }
+                                prev_l = Some((qa, ql, qr));
+                            }
+                            continue;
+                        }
+                        let tip = (c + c1) * 0.5 + (side_dir * sg * 0.85 + fwd * 0.35).normalize() * leaf - Vec3::Y * leaf * 0.25;
+                        let q0 = push(&mut v, c, Vec3::ZERO, id + 0.5, t);
+                        let q1 = push(&mut v, c1, Vec3::ZERO, id + 0.5, t1);
+                        let q2 = push(&mut v, tip, Vec3::ZERO, id + 0.5, (t + t1) * 0.5 + 0.08);
+                        ix.extend_from_slice(&[q0, q1, q2]);
+                    }
+                }
+            }
+        }
+        lods[lod] = (first, ix.len() as u32 - first);
+    }
+    normalise(&mut v);
+    SpeciesMesh { vertices: v, indices: ix, lods }
+}
+
+/// Wildflower: a few thin stems with leaves and a flat flower head (petals = elements >= 64).
+pub fn wildflower() -> SpeciesMesh {
+    let mut v = Vec::new();
+    let mut ix = Vec::new();
+    let mut lods = [(0u32, 0u32); 3];
+    for (lod, (stems, petals, seed)) in [(3usize, 7usize, 31u64), (2, 5, 32), (1, 4, 33)].into_iter().enumerate() {
+        let first = ix.len() as u32;
+        let mut r = Rng(seed);
+        for s in 0..stems {
+            let a = s as f32 * 2.1 + r.range(-0.4, 0.4);
+            let dir = Vec2::new(a.cos(), a.sin());
+            let root = Vec3::new(dir.x * 0.03, 0.0, dir.y * 0.03);
+            let len = r.range(0.7, 1.0);
+            let lean = r.range(0.05, 0.25);
+            blade(&mut v, &mut ix, root, dir, lean, 0.1, len, 0.0035, if lod == 0 { 3 } else { 1 }, (s * 2) as f32, 0.3);
+            // a basal leaf
+            if lod == 0 {
+                blade(&mut v, &mut ix, root, Vec2::new(-dir.y, dir.x), 0.9, 0.5, len * 0.32, 0.012, 2, (s * 2 + 20) as f32, 1.0);
+            }
+            // flower head at the stem tip: a ring of petals around a centre
+            let tip = root + Vec3::new(dir.x, 0.0, dir.y) * (len * (lean * 0.5 + 0.05).sin() * 1.6).min(len) + Vec3::Y * len * (lean + 0.1).cos();
+            let hr = r.range(0.055, 0.08);
+            let centre = push(&mut v, tip + Vec3::Y * 0.012, Vec3::ZERO, 64.5, 1.0);
+            let a0 = r.range(0.0, 6.28);
+            let mut ring = Vec::new();
+            for k in 0..petals * 2 {
+                let pa = a0 + k as f32 * std::f32::consts::PI / petals as f32;
+                let rr = if k % 2 == 0 { hr } else { hr * 0.42 };
+                ring.push(push(&mut v, tip + Vec3::new(pa.cos() * rr, -0.01 * (k % 2) as f32, pa.sin() * rr), Vec3::ZERO, 64.0 + (k % 2) as f32, 1.0));
+            }
+            for k in 0..ring.len() {
+                ix.extend_from_slice(&[centre, ring[k], ring[(k + 1) % ring.len()]]);
+            }
+        }
+        lods[lod] = (first, ix.len() as u32 - first);
+    }
+    normalise(&mut v);
+    SpeciesMesh { vertices: v, indices: ix, lods }
+}
+
+/// Pebbles: three low faceted stones (the same mesh at every LOD).
+pub fn pebbles() -> SpeciesMesh {
+    let mut v = Vec::new();
+    let mut ix = Vec::new();
+    let mut r = Rng(41);
+    for (c, rad, h) in [([0.0f32, 0.0], 0.11f32, 0.07f32), ([0.15, 0.07], 0.07, 0.05), ([-0.1, 0.12], 0.085, 0.055)] {
+        let top = push(&mut v, Vec3::new(c[0], h, c[1]), Vec3::ZERO, 128.5, 1.0);
+        let mut ring = Vec::new();
+        let mut mid = Vec::new();
+        for k in 0..7 {
+            let a = k as f32 * std::f32::consts::TAU / 7.0 + r.range(-0.2, 0.2);
+            let rr = rad * r.range(0.8, 1.15);
+            ring.push(push(&mut v, Vec3::new(c[0] + a.cos() * rr, -0.01, c[1] + a.sin() * rr), Vec3::ZERO, 128.0, 0.0));
+            mid.push(push(&mut v, Vec3::new(c[0] + a.cos() * rr * 0.72, h * 0.72, c[1] + a.sin() * rr * 0.72), Vec3::ZERO, 128.0, 0.6));
+        }
+        for k in 0..7 {
+            let n = (k + 1) % 7;
+            ix.extend_from_slice(&[ring[k], ring[n], mid[n], ring[k], mid[n], mid[k], mid[k], mid[n], top]);
+        }
+    }
+    let all = (0, ix.len() as u32);
+    let top = v.iter().map(|q| q.pos[1]).fold(1e-4f32, f32::max);
+    for q in v.iter_mut() {
+        q.pos[1] /= top;
+        q.pos[0] /= top;
+        q.pos[2] /= top;
+    }
+    SpeciesMesh { vertices: v, indices: ix, lods: [all; 3] }
+}
+
+/// Trample spheres for the renderer from the hero's feet and the wheels in
+/// contact with the ground: `(centre, radius)`. Hero first, then wheels.
+pub fn trample_spheres(hero_feet: Option<Vec3>, wheels: impl IntoIterator<Item = Vec3>) -> Vec<(Vec3, f32)> {
+    let mut out = Vec::new();
+    if let Some(f) = hero_feet {
+        out.push((f + Vec3::Y * 0.1, 0.55));
+    }
+    out.extend(wheels.into_iter().map(|w| (w + Vec3::Y * 0.15, 0.62)));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::OnceLock;
+
+    fn field() -> &'static (Layout, GrassField) {
+        static F: OnceLock<(Layout, GrassField)> = OnceLock::new();
+        F.get_or_init(|| {
+            let lay = Layout::new();
+            let f = GrassField::build(&lay, &Mesh::new());
+            (lay, f)
+        })
+    }
+
+    #[test]
+    fn cover_packs_losslessly_enough() {
+        let c = Cover { grass: 0.8, tall: 0.3, dry: 0.55, fern: 0.4, pebble: 0.2 };
+        let u = Cover::unpack(c.pack());
+        assert!((u.grass - c.grass).abs() < 0.01 && (u.tall - c.tall).abs() < 0.01 && (u.dry - c.dry).abs() < 0.01);
+        assert!((u.fern - c.fern).abs() < 0.04 && (u.pebble - c.pebble).abs() < 0.04);
+    }
+
+    #[test]
+    fn noise_twins_match_shader_ranges() {
+        for k in 0..200 {
+            let p = Vec2::new(k as f32 * 1.37 - 50.0, k as f32 * -0.71 + 9.0);
+            let h = hash12(p);
+            assert!((0.0..1.0).contains(&h));
+            let f = fbm2(p * 0.05, 3);
+            assert!((0.0..=0.875).contains(&f));
+        }
+    }
+
+    #[test]
+    fn no_grass_on_roads_paving_paths_beach_or_water() {
+        let (lay, f) = field();
+        let mut road_hits = 0;
+        let mut checked = 0;
+        for road in &lay.roads {
+            for p in &road.pts {
+                checked += 1;
+                if f.sample(p.x, p.z).grass > 0.02 {
+                    road_hits += 1;
+                }
+            }
+        }
+        assert!(checked > 100);
+        assert_eq!(road_hits, 0, "grass on {road_hits} of {checked} road centre points");
+        // town plaza is paved
+        let pl = lay.town.plaza;
+        assert!(f.sample(pl.x, pl.z).grass < 0.02);
+        // the sea and the lake
+        assert!(f.sample(lay.lake_center.x, lay.lake_center.z).grass < 0.02);
+        let sb = lay.surf_beach;
+        assert!(f.sample(sb.x, sb.z).grass < 0.05, "surf beach sand must stay bare");
+        for p in lay.river.iter().step_by(3) {
+            assert!(f.sample(p.x, p.z).grass < 0.02, "grass in the river at {p}");
+        }
+    }
+
+    #[test]
+    fn plenty_of_open_meadow_and_lawn() {
+        let (_lay, f) = field();
+        let n = f.cover.len();
+        let grassy = f.cover.iter().filter(|&&c| Cover::unpack(c).grass > 0.5).count();
+        let tall = f.cover.iter().filter(|&&c| { let c = Cover::unpack(c); c.grass > 0.3 && c.tall > 0.5 }).count();
+        let fern = f.cover.iter().filter(|&&c| Cover::unpack(c).fern > 0.3).count();
+        assert!(grassy > n / 20, "grassy cells {grassy} of {n}");
+        assert!(tall > n / 100, "meadow cells {tall}");
+        assert!(fern > n / 400, "fern cells {fern}");
+    }
+
+    #[test]
+    fn stream_thins_with_distance_and_is_deterministic() {
+        let (lay, f) = field();
+        // a grassy spot
+        let mut spot = None;
+        'outer: for j in (100..f.nz - 100).step_by(37) {
+            for i in (100..f.nx - 100).step_by(41) {
+                let c = f.at(i, j);
+                if c.grass > 0.8 && c.tall < 0.2 {
+                    spot = Some(Vec2::new(-EXT_X + i as f32, -EXT_Z + j as f32));
+                    break 'outer;
+                }
+            }
+        }
+        let s = spot.expect("a lawn spot");
+        let eye = Vec3::new(s.x, lay.h(s.x, s.y) + 1.7, s.y);
+        let mut a = GrassStream::new();
+        a.update(f, eye, usize::MAX);
+        let mut b = GrassStream::new();
+        b.update(f, eye, usize::MAX);
+        assert_eq!(a.gathered, b.gathered);
+        let g = &a.gathered[0];
+        assert!(g.len() > 2000, "lawn instances {}", g.len());
+        let near = g.iter().filter(|i| Vec2::new(i.pos_scale[0] - eye.x, i.pos_scale[2] - eye.z).length() < 5.0).count();
+        let far = g.iter().filter(|i| { let d = Vec2::new(i.pos_scale[0] - eye.x, i.pos_scale[2] - eye.z).length(); (45.0..50.0).contains(&d) }).count();
+        // per m^2: the near ring keeps everything, the far ring a fraction
+        let near_d = near as f32 / (std::f32::consts::PI * 25.0);
+        let far_d = far as f32 / (std::f32::consts::PI * (2500.0 - 2025.0));
+        assert!(near_d > far_d * 1.8, "near {near_d}/m2 far {far_d}/m2");
+        assert!(g.iter().all(|i| i.pos_scale[0].is_finite() && i.pos_scale[3] > 0.0));
+    }
+
+    #[test]
+    fn meshes_have_lod_ranges_and_unit_height() {
+        for m in [grass_tuft(), fern(), wildflower(), pebbles()] {
+            assert!(!m.vertices.is_empty());
+            let top = m.vertices.iter().map(|v| v.pos[1]).fold(0.0f32, f32::max);
+            assert!((top - 1.0).abs() < 1e-4);
+            for (first, count) in m.lods {
+                assert!(count > 0 && count % 3 == 0);
+                assert!((first + count) as usize <= m.indices.len());
+            }
+            assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
+        }
+        let g = grass_tuft();
+        assert!(g.lods[0].1 > g.lods[1].1 * 3 && g.lods[1].1 > g.lods[2].1);
+    }
+
+    #[test]
+    fn keep_curve_matches_lods() {
+        assert_eq!(grass_keep(0.0), 1.0);
+        assert!(grass_keep(30.0) < 0.45);
+        assert_eq!(grass_keep(GRASS_FAR + 1.0), 0.0);
+        let mut prev = 1.0;
+        for k in 0..80 {
+            let v = grass_keep(k as f32);
+            assert!(v <= prev + 1e-6);
+            prev = v;
+        }
+    }
+}
+
+impl std::fmt::Debug for GrassField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GrassField").field("nx", &self.nx).field("nz", &self.nz).finish()
+    }
+}
+
+impl std::fmt::Debug for GrassStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GrassStream")
+            .field("tiles", &self.tiles.len())
+            .field("gathered", &self.gathered.iter().map(Vec::len).collect::<Vec<_>>())
+            .field("center", &self.center)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for SpeciesMesh {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpeciesMesh")
+            .field("vertices", &self.vertices.len())
+            .field("indices", &self.indices.len())
+            .field("lods", &self.lods)
+            .finish()
+    }
+}

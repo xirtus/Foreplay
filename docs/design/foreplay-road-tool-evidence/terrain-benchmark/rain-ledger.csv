@@ -1,0 +1,3 @@
+run,initial_m3,rain_m3,infiltrated_m3,evaporated_m3,outflow_m3,final_m3
+baseline,0,0.2880000137,0,0,0,0.2880000222
+variant,0,0.2880000137,0,0,0,0.2880000185

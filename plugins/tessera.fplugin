@@ -1,0 +1,31 @@
+{
+  "id": "tessera",
+  "name": "Tessera virtual geometry",
+  "category": "rendering",
+  "summary": "Nanite-style virtual geometry: meshes split into compressed clusters with a LOD DAG, GPU-driven hierarchy culling with Hi-Z, page streaming and a compressed visibility-buffer renderer, for film-density meshes at game frame rates.",
+  "status": "experimental",
+  "crate": "foreplay-render",
+  "paths": [
+    "crates/foreplay-render/src/tessera.rs",
+    "crates/foreplay-render/src/tessera",
+    "crates/foreplay-render/src/nanite_cluster_gpu.rs",
+    "crates/foreplay-render/src/nanite_compressed_visbuf.rs"
+  ],
+  "entry": [
+    "DgfBlockPool",
+    "HardwareCompressedVisBufRenderer"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "nanite-meshlets"
+  ],
+  "tags": [
+    "rendering",
+    "virtual-geometry"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "Opt-in (not in the sandbox by default yet): give a MeshInstance3D the tessera_authored_glb_path property and view it with the editor's Tessera VisBuf mode. Try: cargo run -p foreplay-render --example tessera_gpu_driven_visbuf."
+}

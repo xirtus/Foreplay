@@ -1,0 +1,153 @@
+{
+  "schema": "foreplay.tessera_gpu_driven_mainview.manifest.v1",
+  "date": "2026-12-22",
+  "mode": "ENGINE R&D / Track X / Wave J G3s (GPU-driven hierarchical visbuf editor main view)",
+  "state": "first_editor_integration__t01_open",
+  "authority": [
+    "../continuum-tessera-closure-board.md",
+    "../tessera-gpu-driven-visbuf-v1/README.md",
+    "../tessera-gate-t-v1/README.md",
+    "../tessera-main-view-slice-v1/README.md"
+  ],
+  "gate": {
+    "app_view_receipt": true,
+    "desktop_window_screenshot": false,
+    "all_checks_pass": true,
+    "t01_closed": false,
+    "build_profile": "release"
+  },
+  "measured": {
+    "adapter": "Apple M5",
+    "backend": "Metal",
+    "device_type": "IntegratedGpu",
+    "viewport": [
+      512,
+      300
+    ],
+    "ui_frames": 6,
+    "dag_clusters": 5,
+    "dag_lod_count": 2,
+    "cull_dispatches": 2,
+    "total_compute_dispatches": 8,
+    "selected_count": 4,
+    "produced_count": 4,
+    "selected_triangles": 168,
+    "raster_dispatch_args": [
+      4,
+      1,
+      1
+    ],
+    "covered_pixels": 25100,
+    "depth_mismatch_pixels": 0,
+    "rgba8_mismatch_pixels": 0,
+    "identity_mismatch_pixels": 0,
+    "identity_hash": "0x091950b8011483d1",
+    "legacy_mask_iou": 0.9998406564952396,
+    "legacy_depth_p95_ndc": 4.23193e-06,
+    "steady_frames": 16,
+    "steady_resource_delta_sum": 0,
+    "steady_zero_allocations": true,
+    "cpu_encode_submit_median_ms": 1.315375,
+    "cpu_encode_submit_p95_ms": 2.6636670000000002,
+    "cpu_encode_submit_is_gpu_time": false,
+    "build_profile": "release"
+  },
+  "source_files": [
+    {
+      "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+      "sha256": "11ec7e0f053d941d766bc52ef26725038d221dd7ca109d6dd74efbc43d6a2f0e",
+      "bytes": 41242
+    },
+    {
+      "path": "crates/foreplay-editor/src/tabs/viewport_3d.rs",
+      "sha256": "2cf70c1d544b9f824248d82ce1b42117bebeacc204dc91664e9cfb74a6e8987b",
+      "bytes": 141501
+    },
+    {
+      "path": "crates/foreplay-editor/src/lib.rs",
+      "sha256": "58e24e29442d732c8c4637245d03da1900fbb037bddbb254955e69287d7ffce4",
+      "bytes": 109107
+    },
+    {
+      "path": "crates/foreplay-editor/src/main.rs",
+      "sha256": "f7cb7fcf5627216c0e635d831a8838d80174b51f2c354e800e6520fb4add7ccb",
+      "bytes": 80354
+    },
+    {
+      "path": "crates/foreplay-editor/examples/tessera_gpu_driven_view_capture.rs",
+      "sha256": "a6e7819dfd6ca68c51090dfe2609a70eb51d39c2078a01d54463bd9f33601721",
+      "bytes": 55595
+    }
+  ],
+  "artifacts": [
+    {
+      "file": "README.md",
+      "sha256": "c5e526c8f5b01bae7d36ae6ebf713a5fbc2c68dc74f573235489b6934bc73dd0",
+      "bytes": 15403
+    },
+    {
+      "file": "coverage_diff_legacy.png",
+      "sha256": "efbc0723ea6ec1c975adf526d56504169ce305566053a5db6af88fb76512369a",
+      "bytes": 5593
+    },
+    {
+      "file": "editor_ui_gpu_driven.png",
+      "sha256": "62bb453e683a7aa46bc9247dd97f5a922d0e4b3a8abe4a5e255aca294ebe6dd6",
+      "bytes": 849361
+    },
+    {
+      "file": "gpu_driven_depth.png",
+      "sha256": "59fa8fff01bd004bd71d72fae002854209ea3401fde99b351e506d6a572e36d0",
+      "bytes": 6476
+    },
+    {
+      "file": "gpu_driven_view.png",
+      "sha256": "bc74dc51014930a02caa7a0cca6d3211d9cfae9defb9cdbf5f4779ee5d6f8272",
+      "bytes": 95271
+    },
+    {
+      "file": "legacy_control.png",
+      "sha256": "f3724f10449236f7c4cdd7df37a6d9a699c8ff7add1b194ed6bedb87e569b4b0",
+      "bytes": 66116
+    },
+    {
+      "file": "oracle_control.png",
+      "sha256": "bc74dc51014930a02caa7a0cca6d3211d9cfae9defb9cdbf5f4779ee5d6f8272",
+      "bytes": 95271
+    },
+    {
+      "file": "receipt.json",
+      "sha256": "cd8cceba309ea05cef9c74b6d8318f8895a8059d310dc548e6fa5a43e453fdf1",
+      "bytes": 10118
+    },
+    {
+      "file": "receipt.sha256",
+      "sha256": "f891525713b01184306bf9f13deeea8f8ab0866bf9b5a1802aa687a8fa9e1228",
+      "bytes": 79
+    }
+  ],
+  "tests": {
+    "new_4": [
+      "tessera_gpu_driven_view::tests::gpu_driven_scene_builds_dag_and_identity_pool_from_editor_draw_items",
+      "tessera_gpu_driven_view::tests::gpu_driven_scene_fails_closed_for_empty_or_mixed_geometry",
+      "tessera_gpu_driven_view::tests::gpu_driven_view_state_uses_indirect_raster_without_cpu_selection_upload",
+      "tabs::viewport_3d::tests::tessera_gpu_driven_view_mode_renders_dag_cull_from_editor_mesh"
+    ],
+    "existing_flat_view_5": "tessera_view::tests \u2014 5 passed",
+    "existing_flat_viewport_1": "tabs::viewport_3d::tests::tessera_visbuf_view_mode_renders_persistent_editor_view_frame \u2014 passed (mask_iou=0.99900 depth_p95=0.000013)"
+  },
+  "commands": [
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-mainview-gpudriven-target cargo test -p foreplay-editor --lib tessera_gpu_driven -- --test-threads=1",
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-mainview-gpudriven-target cargo test -p foreplay-editor --lib tessera_view::tests -- --test-threads=1",
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-mainview-gpudriven-target cargo test -p foreplay-editor --lib tessera_visbuf_view_mode_renders_persistent_editor_view_frame",
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-mainview-gpudriven-target cargo run -p foreplay-editor --example tessera_gpu_driven_view_capture -- --out docs/design/tessera-gpu-driven-mainview-v1"
+  ],
+  "known_limits": [
+    "single shared DAG geometry per view (multi-mesh hierarchy traversal not implemented)",
+    "CPU presentation copy, not zero-copy egui present",
+    "hierarchy cull dispatch grid static per-LOD frontier capacity; produce static capacity grid",
+    "no Hi-Z, no streaming/skinning, no GPU frame time",
+    "headless egui UI capture, no desktop window screenshot",
+    "t01_closed = false (168-triangle editor sphere, one backend, no 1M gate)"
+  ]
+}

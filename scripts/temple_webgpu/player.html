@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coastal Temple Island · Foreplay</title>
+<style>
+:root {color-scheme:dark; --amber:#f5c280; --mute:#adbbc0}
+* {box-sizing:border-box}
+body {margin:0; min-height:100svh; display:grid; place-items:center; color:#f0ede4;
+      background:radial-gradient(ellipse at top,#1a383d,#0d171e 65%); font:15px system-ui,sans-serif}
+main {width:min(1140px,94vw,calc((100svh - 234px)*1.7778)); min-width:min(94vw,550px); margin:14px auto}
+header,footer,section,nav {display:flex; gap:14px; align-items:center; flex-wrap:wrap; justify-content:space-between}
+small,output,footer {font:12px ui-monospace,monospace; color:var(--mute)}
+small {letter-spacing:.17em; color:var(--amber)}
+h1 {font:normal clamp(28px,4vw,42px)/1.1 Georgia,serif; margin:6px 0}
+canvas {display:block; width:100%; margin:9px 0 14px; background:#091216; border-radius:7px; image-rendering:pixelated}
+button {font:inherit; cursor:pointer; border:1px solid #52656a; background:#15272c; color:inherit; border-radius:8px; padding:9px 15px; touch-action:manipulation}
+button:disabled {opacity:.55; cursor:wait}
+button:hover,button:focus-visible {border-color:var(--amber)}
+button[aria-pressed="true"] {background:var(--amber); color:#15242a; font-weight:600; border-color:var(--amber)}
+nav {gap:4px}
+#toggle,#sound {min-width:86px}
+label {display:flex; align-items:center; gap:10px; flex:1}
+input {accent-color:var(--amber); cursor:pointer; min-width:55px; width:110px; flex:auto}
+footer {margin-top:15px; border-top:1px solid #384b51; padding-top:14px}
+#status {overflow-wrap:anywhere; max-width:100%}
+#position {color:var(--amber)}
+#pad, #mobile {display:none}
+[hidden] {display:none!important}
+@media(pointer:coarse),(max-width:750px) {
+    main {width:min(94vw,890px)}
+    section {gap:10px}
+    section button {padding:10px 8px; font-size:14px}
+    #toggle,#sound {min-width:64px}
+    #pad {display:grid; grid-template-columns:repeat(3,55px); justify-content:center; gap:6px; margin-top:12px}
+    #pad button {touch-action:none; padding:12px 0; user-select:none; -webkit-user-select:none; font-size:20px}
+    #pad button:first-child {grid-column:2}
+    #pad button:nth-child(2) {grid-column:1}
+    #pad button:active {background:var(--amber); color:#132429}
+    footer {font-size:11px}
+    #help {display:none}
+    #mobile {display:inline}
+}
+@media(max-width:750px) {
+    header {gap:2px}
+    section {justify-content:space-between}
+    label {flex:1 0 42%}
+    input {width:55px}
+}
+</style>
+<main>
+<header>
+<div><small>FOREPLAY / TMEM-ZERO</small><h1>Coastal Temple Island</h1></div>
+<output id="status" role="status">Preparing WebGPU…</output>
+</header>
+<canvas aria-label="Live view of the island" width="640" height="360"></canvas>
+<section>
+<nav aria-label="Control mode">
+<button id="walk" disabled>Walk</button><button id="replay" disabled>Replay</button>
+</nav>
+<button id="toggle" disabled>Pause</button>
+<button id="sound" disabled aria-pressed="false">Sound off</button>
+<label>Path <input id="path" type="range" min="0" max="1000" value="0"></label>
+<label>Orbit <input id="orbit" type="range" min="-60" max="60" value="0"></label>
+</section>
+<div id="pad" aria-label="Move">
+<button data-key="1" aria-label="Forward">↑</button><button data-key="2" aria-label="Left">←</button>
+<button data-key="3" aria-label="Back">↓</button><button data-key="4" aria-label="Right">→</button>
+</div>
+<footer><span id="mobile">Hold a direction to walk · Drag Path to replay</span><span id="help">WASD · walk &nbsp; ← → · orbit &nbsp; Space · pause &nbsp; R · restart replay</span><span id="position"></span></footer>
+</main>
+<script type="module">
+import {openScene, request} from "./temple.js";
+import {newWalker, stepWalk, soundscape} from "./play.mjs";
+const el = id => document.getElementById(id);
+const status = el("status"), toggle = el("toggle"), path = el("path"), orbit = el("orbit");
+const sound = el("sound"), canvas = document.querySelector("canvas");
+const context = canvas.getContext("2d");
+let audio, audioContext;
+function fail(error) {
+    status.textContent = String(error);
+    document.querySelectorAll("button").forEach(b => b.disabled = true);
+    audio?.enable(false);
+}
+
+async function start() {
+    const report = {};
+    const {width, height, frames, frameCount, limit, create} = await openScene(report);
+    const split = new URLSearchParams(location.search).get("profile") === "16";
+    const kib = limit >= 32768 && !split ? 32 : 16;
+    const renderer = await create(kib);
+    status.dataset.fallback = String(report.adapter.isFallbackAdapter);
+    status.dataset.storage = String(report.deviceLimits[kib]);
+    const hasWalk = typeof embedded !== "undefined" ? !!embedded["walk.bin"] :
+        (await (await request("config.json")).json()).walk;
+    const course = hasWalk && new Int32Array(await (await request("walk.bin")).arrayBuffer());
+    const walker = hasWalk && newWalker(course);
+    const banks = await (await request("banks.bin")).arrayBuffer();
+    canvas.width = width;
+    canvas.height = height;
+    const samples = new Float32Array(frames);
+    const values = new Float32Array(8);
+    new Uint32Array(values.buffer).set([width, height]);
+    const span = samples[samples.length - 6] - samples[2];
+    const duration = Math.max(4, span);
+    const held = new Map();
+    let manual = hasWalk, playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let fraction = 0, direction = 1, dirty = true, audible = false, audioBusy = false;
+    let last = performance.now(), remainder = 0, surface = "Timber", drive = 0, impact = 0, clock = 0;
+    let replayDistance = 0, lastZ;
+    function displayMode() {
+        el("walk").setAttribute("aria-pressed", manual);
+        el("replay").setAttribute("aria-pressed", !manual);
+        toggle.textContent = playing ? "Pause" : "Play";
+        sound.textContent = audible ? "Sound on" : "Sound off";
+        sound.setAttribute("aria-pressed", audible);
+        audio?.enable(audible && playing);
+        dirty = true;
+    }
+    if (!hasWalk) {
+        el("walk").hidden = el("pad").hidden = true;
+        el("mobile").textContent = "Drag Path to replay";
+        el("help").textContent = "← → · orbit   Space · pause   R · restart replay";
+    }
+    function switchMode(walk) {
+        manual = walk;
+        playing = true;
+        remainder = 0;
+        last = performance.now();
+        lastZ = undefined;
+        replayDistance = 0;
+        held.clear();
+        displayMode();
+    }
+    el("walk").onclick = () => switchMode(true);
+    el("replay").onclick = () => switchMode(false);
+    toggle.onclick = () => {
+        held.clear();
+        last = performance.now();
+        playing = !playing;
+        displayMode();
+    };
+    path.oninput = () => {
+        switchMode(false);
+        playing = false;
+        fraction = path.valueAsNumber / 1000;
+        displayMode();
+    };
+    orbit.oninput = () => { dirty = true; };
+    sound.onclick = async () => {
+        if (audioBusy) return;
+        audioBusy = true;
+        try {
+            audioContext ??= new AudioContext();
+            await audioContext.resume();
+            audio ??= soundscape(audioContext, banks);
+            audible = !audible;
+            displayMode();
+        } catch (error) {
+            sound.textContent = "Audio unavailable";
+            sound.title = String(error);
+        } finally { audioBusy = false; }
+    };
+    function advance(now) {
+        const seconds = Math.max(0, Math.min(0.25, (now - last) / 1000));
+        last = now;
+        if (!playing) return;
+        if (manual) {
+            // The most recent held direction wins. Keep the fractional time
+            // when a key changes between display frames.
+            const key = Array.from(held.values()).at(-1) ?? 0;
+            remainder += seconds * 120;
+            while (remainder >= 1) {
+                const x = walker[0], z = walker[2], wood = walker[4], stone = walker[5];
+                surface = stepWalk(course, walker, key);
+                const moving = x !== walker[0] || z !== walker[2];
+                drive += ((moving ? 1 : 0) - drive) * 0.16;
+                impact *= 0.9;
+                if (wood !== walker[4] || stone !== walker[5]) {
+                    impact = 1;
+                    if (audible) audio.footfall(wood !== walker[4]);
+                }
+                clock++;
+                remainder--;
+            }
+        } else {
+            fraction = Math.max(0, Math.min(1, fraction + direction * seconds / duration));
+            if (fraction === 0 || fraction === 1) direction = fraction === 0 ? 1 : -1;
+            path.valueAsNumber = fraction * 1000;
+        }
+        dirty = true;
+    }
+    function press(id, key) {
+        if (!manual) switchMode(true);
+        if (!playing) toggle.click();
+        advance(performance.now());
+        held.set(id, key);
+    }
+    function release(id) {
+        if (held.has(id)) {
+            advance(performance.now());
+            held.delete(id);
+        }
+    }
+    const keys = {KeyW:1, KeyA:2, KeyS:3, KeyD:4};
+    document.onkeydown = e => {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (hasWalk && e.code in keys) {
+            if (!e.repeat) press(e.code, keys[e.code]);
+        } else if (e.code === "Space") {
+            if (!e.repeat) toggle.click();
+        } else if (e.code === "KeyR") {
+            fraction = 0;
+            direction = 1;
+            orbit.value = "0";
+            switchMode(false);
+        } else if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
+            orbit.valueAsNumber += e.code === "ArrowLeft" ? -2 : 2;
+            dirty = true;
+        } else return;
+        e.preventDefault();
+    };
+    document.onkeyup = e => release(e.code);
+    window.onblur = () => held.clear();
+    document.onvisibilitychange = () => {
+        if (document.hidden && playing) toggle.click();
+    };
+    for (const button of document.querySelectorAll("[data-key]")) {
+        button.onpointerdown = e => {
+            e.preventDefault();
+            button.setPointerCapture(e.pointerId);
+            press(e.pointerId, Number(button.dataset.key));
+        };
+        button.onlostpointercapture = button.onpointerup = button.onpointercancel = e => release(e.pointerId);
+    }
+    function replayFrame() {
+        const target = samples[2] + fraction * span;
+        let b = 0;
+        while (b < frameCount - 1 && samples[8*b+2] < target) b++;
+        const a = Math.max(0, b - 1);
+        const delta = samples[8*b+2] - samples[8*a+2];
+        const t = delta > 0 ? (target - samples[8*a+2]) / delta : 0;
+        for (let i = 2; i < 8; i++) {
+            const start = samples[8*a+i], end = samples[8*b+i];
+            values[i] = start + (end - start) * t;
+        }
+        if (lastZ !== undefined && playing) {
+            replayDistance += Math.abs(values[5] - lastZ);
+            if (replayDistance >= 0.85) {
+                replayDistance %= 0.85;
+                if (audible) audio.footfall(24 + values[5] > 10);
+            }
+        }
+        lastZ = values[5];
+    }
+    displayMode();
+    async function tick() {
+        advance(performance.now());
+        if (dirty) {
+            dirty = false;
+            if (manual) {
+                values.set([clock / 120, 0, walker[0] / 1000, walker[2] / 1000 - 24, drive, impact], 2);
+                el("position").textContent = surface + " · " + ((walker[0] - course[0]) / 1000).toFixed(2)
+                    + " m east · " + ((course[2] - walker[2]) / 1000).toFixed(2) + " m north";
+            } else {
+                replayFrame();
+                el("position").textContent = "Replay · " + values[2].toFixed(2) + " s";
+            }
+            values[3] += orbit.valueAsNumber * Math.PI / 180;
+            const image = await renderer.draw(new Uint8Array(values.buffer));
+            context.putImageData(new ImageData(image.rgba, width, height), 0, 0);
+        }
+        requestAnimationFrame(() => tick().catch(fail));
+    }
+    await tick();
+    status.textContent = "WebGPU · " + kib + " KiB · " + width + " × " + height;
+    document.querySelectorAll("button").forEach(b => b.disabled = false);
+}
+start().catch(fail);
+</script>
+</html>

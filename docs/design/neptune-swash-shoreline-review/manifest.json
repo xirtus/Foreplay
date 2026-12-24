@@ -1,0 +1,113 @@
+{
+  "schema": "foreplay-shoreline-review-assets-v1",
+  "report": "docs/design/neptune-swash-shoreline-review.html",
+  "prepared": "2026-12-21",
+  "note": "No runtime code or Swash application assets were imported. Crops are resealed from local source images; no colour edit or retouch was applied.",
+  "images": [
+    {
+      "file": "surf-cove-breaker.png",
+      "role": "Hero: current Surf Cove breaker",
+      "source": "root-supplied Foreplay Surf Cove capture set, original file 01-breaker.png",
+      "source_sha256": "38213bb7e2a634b0c65923b3efb99f15a020dc9cf852238ee5426dd164f32af8",
+      "sha256": "38213bb7e2a634b0c65923b3efb99f15a020dc9cf852238ee5426dd164f32af8",
+      "pixel_width": 1600,
+      "pixel_height": 900,
+      "derivation": "byte-for-byte copy"
+    },
+    {
+      "file": "surf-cove-clear-shallows.png",
+      "role": "Current Surf Cove clear shallows",
+      "source": "root-supplied Foreplay Surf Cove capture set, original file 07-clear-shallows.png",
+      "source_sha256": "6a6ffd8d6ea07238ffb831bb4420d54c7d26649b34c46ff3c759f500f50c73f2",
+      "sha256": "6a6ffd8d6ea07238ffb831bb4420d54c7d26649b34c46ff3c759f500f50c73f2",
+      "pixel_width": 1600,
+      "pixel_height": 900,
+      "derivation": "byte-for-byte copy"
+    },
+    {
+      "file": "surf-cove-rock-impact.png",
+      "role": "Current Surf Cove rock impact",
+      "source": "root-supplied Foreplay Surf Cove capture set, original file 02-rock-impact.png",
+      "source_sha256": "5401710637fc04eb045f14eb368f0e4c02c012d524af2296638bfb86340c7d4b",
+      "sha256": "5401710637fc04eb045f14eb368f0e4c02c012d524af2296638bfb86340c7d4b",
+      "pixel_width": 1600,
+      "pixel_height": 900,
+      "derivation": "byte-for-byte copy"
+    },
+    {
+      "file": "surf-cove-wet-rock.png",
+      "role": "Current Surf Cove wet-rock side of the matched pair",
+      "source": "root-supplied Foreplay Surf Cove capture set, original file 03-wet-rock-after-backwash.png",
+      "source_sha256": "7a00cc58b7a66d4297664ddb620e3d6905410ddf05dfd6b6be7ba09507cc47e2",
+      "sha256": "7a00cc58b7a66d4297664ddb620e3d6905410ddf05dfd6b6be7ba09507cc47e2",
+      "pixel_width": 1600,
+      "pixel_height": 900,
+      "derivation": "byte-for-byte copy"
+    },
+    {
+      "file": "surf-cove-dry-rock-control.png",
+      "role": "Current Surf Cove dry-rock control at the same capture tick",
+      "source": "root-supplied Foreplay Surf Cove capture set, original file 04-same-tick-dry-rock-control.png",
+      "source_sha256": "c63fe838475009f3a269036f996df555d0cf10b2a7ccb4bc9e9d9e38d76126ca",
+      "sha256": "c63fe838475009f3a269036f996df555d0cf10b2a7ccb4bc9e9d9e38d76126ca",
+      "pixel_width": 1600,
+      "pixel_height": 900,
+      "derivation": "byte-for-byte copy"
+    },
+    {
+      "file": "swash-hero.jpg",
+      "role": "Swash project hero by Zicore, attribution link in report",
+      "source": "Zicore/swash docs/images/swash.jpg at 339d120f44c268ef43c3d9b30b94b7cc63fcadc8",
+      "source_url": "https://github.com/Zicore/swash/blob/339d120f44c268ef43c3d9b30b94b7cc63fcadc8/docs/images/swash.jpg",
+      "source_sha256": "e4a74ae2f2902f3bdd8c00744bdd317ab227b5168df99b7dc4e0cd7b31e7d526",
+      "sha256": "e4a74ae2f2902f3bdd8c00744bdd317ab227b5168df99b7dc4e0cd7b31e7d526",
+      "pixel_width": 1600,
+      "pixel_height": 900,
+      "derivation": "byte-for-byte copy"
+    },
+    {
+      "file": "surf-cove-foam-detail.jpg",
+      "role": "Close-up callout: repeating procedural foam webbing and rock overlap",
+      "source": "surf-cove-clear-shallows.png",
+      "sha256": "7ef415dc3a748dfc4a9c970dea1dc2d912bdc0b61d33d02ff3a2852ddb6ccf9f",
+      "pixel_width": 1000,
+      "pixel_height": 560,
+      "derivation": "ffmpeg crop 1000x560 at x=170,y=250; JPEG q=2; no other edit"
+    },
+    {
+      "file": "surf-cove-wet-edge-detail.jpg",
+      "role": "Close-up callout: waterline hard edge and broad pale run-up film",
+      "source": "surf-cove-wet-rock.png",
+      "sha256": "ffb2ee6faa97f14edfc83edafa858a4edf5fbc3c59e9455909f0560d8ac82882",
+      "pixel_width": 900,
+      "pixel_height": 560,
+      "derivation": "ffmpeg crop 900x560 at x=0,y=300; JPEG q=2; no other edit"
+    },
+    {
+      "file": "swash-wet-edge-detail.jpg",
+      "role": "Close-up callout: Swash wet band, stranded lace and wet rock contact",
+      "source": "swash-hero.jpg",
+      "sha256": "791b88bcd52164132bacbf9416da8eecf35547de223fe996e86d92c0e4a15503",
+      "pixel_width": 880,
+      "pixel_height": 540,
+      "derivation": "ffmpeg crop 880x540 at x=700,y=310; JPEG q=2; no other edit"
+    }
+  ],
+  "records": [
+    {
+      "file": "surf-cove-capture-receipt.json",
+      "role": "Existing capture receipt supplied with the current Surf Cove screenshots; not a new benchmark",
+      "sha256": "b33087e163cf11ef4cd737108eb69ac636a22dd28ab69d494c30fc17f08f11ad"
+    },
+    {
+      "file": "SWASH-LICENSE.txt",
+      "role": "Swash MIT license at the pinned commit",
+      "sha256": "74e7e721a792567867f85dd3225e75d0996932039cbd40807396a236359ed4f2"
+    },
+    {
+      "file": "SWASH-CREDITS.md",
+      "role": "Swash third-party asset credits at the pinned commit; not an import manifest",
+      "sha256": "5e01f53676343171a496d79f8ace8af957aaed55d0efd914537fca5a8db584e6"
+    }
+  ]
+}

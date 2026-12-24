@@ -1,0 +1,53 @@
+[package]
+name = "foreplay-colossus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Giants for city-sized scenes: bodies sculpted from bones and muscles, skinned to a skeleton, that walk with the weight of their size"
+
+[features]
+default = []
+# A container yard for the giants to wade through.
+yard = ["dep:rapier3d"]
+# Draws giants live, on any graphics card that a browser can use too.
+live = ["yard", "dep:wgpu", "dep:bytemuck", "dep:foreplay-flame", "dep:foreplay-veil"]
+
+[dependencies]
+bevy_math = { workspace = true }
+rayon = "1"
+rapier3d = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
+foreplay-flame = { path = "../foreplay-flame", optional = true }
+foreplay-veil = { path = "../foreplay-veil", optional = true }
+
+[dev-dependencies]
+foreplay-flame = { path = "../foreplay-flame" }
+foreplay-veil = { path = "../foreplay-veil" }
+foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter" }
+foreplay-polyamour = { path = "../foreplay-polyamour" }
+wgpu = { workspace = true }
+bytemuck = { workspace = true }
+pollster = { workspace = true }
+image = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+console_error_panic_hook = "0.1"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
+
+[lints]
+workspace = true
+
+[[example]]
+name = "live"
+required-features = ["live"]
+
+# The browser page: scripts/colossus_page.sh builds it.
+[[example]]
+name = "colossus_page"
+path = "examples/page/main.rs"
+crate-type = ["cdylib"]
+required-features = ["live"]

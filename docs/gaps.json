@@ -1,0 +1,248 @@
+{
+  "schema": "foreplay.gap_ledger/1",
+  "updated": "2026-12-17",
+  "levels": {
+    "L0": "Unextracted",
+    "L1": "Extracted (100% source assets, textures, HLSL, audio verified)",
+    "L2": "Live Wired (running in Unified Renderer, zero dead paperware)",
+    "L3": "1:1 Parity (visual + behavior oracle matched)",
+    "L4": "Moonshot Superior (measurably faster & more realistic than UE5)"
+  },
+  "gaps": [
+    {
+      "id": "GAP-FF-001",
+      "priority": "P0",
+      "track": "fluid-flux",
+      "title": "Extract 100% FluidFlux HLSL, Material Graphs, 81 Texture2Ds, VolumeTexture caustics, WaveProfile LUT, 22 SoundWaves, 14 Swimming Anims",
+      "level": "L1",
+      "target_level": "L1",
+      "status": "done",
+      "evidence": [
+        "scripts/ue59_mac_fluidflux_extract.py: 81/81 full-res Texture2D PNG/EXRs (439 MB), 12/12 SoundWave WAVs (39 MB), 73/73 MaterialInstanceConstants extracted with 0 errors via Mac UE 5.9 -NullRHI",
+        "scripts/ue_extract_verbatim_hlsl.py: 183 verbatim HLSL blocks extracted (66 Material Custom HLSL + 117 Niagara GPU compute HLSL) into exports/fluidflux_verbatim_hlsl.json",
+        "Steps 1-3 exact extraction completed: 60 flattened UE 5.9 ShaderDebugInfo HLSL kernels, 519 .t3d asset graphs, 16 decompiled Blueprints, and live UE 5.9 Metal float32 RenderTarget tensor checkpoints (iter 0/1/10/60/120 across FluxWaterfallMap, FluxRiverDynamicMap, FluxBeachMap)"
+      ]
+    },
+    {
+      "id": "GAP-FF-002",
+      "priority": "P0",
+      "track": "fluid-flux",
+      "title": "Mac Metal UE 5.9 Oracle Visual Reference Pack (All FluidFlux Showcase Maps + Frame-Time/VRAM Baseline)",
+      "level": "L1",
+      "target_level": "L1",
+      "status": "done",
+      "evidence": [
+        "Unlocked native Mac UE 5.9 Metal 3 (MetalLanguageVersion=8 + SF_METAL_SM6 + Virtual Textures + Mesh Distance Fields + Lumen Software RT Detail Tracing + Extended EV100 Exposure + Full-Res SLW Reflection/Refraction + DBuffer Caustics, 0 shader errors) via isolated symlinked port_mounts/oracle-runs/ue59-fluidflux/mac_hq_project/",
+        "Captured ALL 14 authentic 1280x720 Mac UE 5.9 Metal 3 HQ oracle PNGs + exact UE/Foreplay camera metadata JSONs across all FluidFlux showcase maps (FluxWaterfallMap cascade/cliff_lip/overlook/upstream, FluxBeachMap shore/lagoon, FluxCoastlineMap, FluxRiverDynamicMap, FluxIslandMap + FluxIslandMap_tunnel, FluxOceanMap, FluxSectionMap, UseCase_01_Buoyancy, UseCase_02_InverseTube) into port_mounts/oracle-runs/ue59-fluidflux/oracle_mac_hq/",
+        "Extracted 16 1080p60 Windows UE5 FluidFlux 3.0 reference frames from user-supplied Waterfall & Underwater Tunnel videos into port_mounts/oracle-runs/ue59-fluidflux/windows_video_refs/"
+      ]
+    },
+    {
+      "id": "GAP-FF-003",
+      "priority": "P0",
+      "track": "fluid-flux",
+      "title": "Bind Real Extracted PBR Textures (Albedo/Normal/ORM) & Remove Rossignac-Borrel Mesh Mangling",
+      "level": "L2",
+      "target_level": "L2",
+      "status": "done",
+      "evidence": [
+        "crates/foreplay-player/src/fluid_flux_pbr.rs + bin/fluid_flux_v2.rs: 11/11 extracted UE 5.9 env/water/foam textures + 10 real prop Albedo+Normal pairs bound with mipmaps & 8x anisotropy",
+        "Zero Rossignac-Borrel decimation: 1,235,058 full-detail tris (Waterfall), 605,717 (Coastline), 410,769 (Beach), 456,704 (RiverDynamic) rendered cleanly at 9.4-29.2 ms",
+        "Exact UE 5.9 MI_LandscapeWorld SandColor [0.359,0.310,0.252] and alpha-composited T_GroundGrass_D applied; visually verified in captures_v2/v2_Flux*.png"
+      ]
+    },
+    {
+      "id": "GAP-FF-004",
+      "priority": "P0",
+      "track": "fluid-flux",
+      "title": "Real Shadows (4-Cascade CSM + Contact Shadows), GTAO, and Hillaire Sky IBL Cubemap",
+      "level": "L2",
+      "target_level": "L2",
+      "status": "in_progress",
+      "evidence": [
+        "2048x2048 Depth32Float directional shadow map with 3x3 PCF + 8-direction Screen-Space GTAO + clamped RCAS clarity + M_Photoscan_Master triplanar T_CliffRockTile_03_N DetailNormal + submerged rock caustics live and visually verified in captures_v10/v2_Flux*.png",
+        "Remaining to close L2 fully: upgrade single-cascade shadow map to 4-cascade CSM, add Hillaire sky cubemap IBL, and fold into Unified Renderer"
+      ]
+    },
+    {
+      "id": "GAP-FF-005",
+      "priority": "P0",
+      "track": "fluid-flux",
+      "title": "Eliminate Fake Cosine Waterfall Card; Run Continuous 1024x256 SWE Over Cliff + Rocks with MI_WaterfallOver & FLIP Spray",
+      "level": "L3",
+      "target_level": "L3",
+      "status": "done",
+      "evidence": [
+        "Step 4 exact UE 5.9 SWE parity implemented & verified in crates/foreplay-render/src/fluid_flux_exact_gpu.rs (FluidFluxExactGpu: verbatim M_ShallowIntegrateHeight + M_FluxModifierSource/Wave/Force/Whirlpool + M_ShallowIntegrateVelocity + M_HeightWetUpdate WGSL): 12/12 velocity checkpoints across FluxWaterfallMap/FluxRiverDynamicMap/FluxBeachMap match UE 5.9 Metal float32 tensors to L_inf <= 4.77e-7, M_HeightWetUpdate matches to L_inf = 4.88e-4 cm (<8e-8 rel), 120-step cumulative nonlinear rollout on FluxRiverDynamicMap matches to RMSE = 0.0168 cm height / 1.24e-4 vel in 0.276 ms/iter (1024x256 Waterfall 0.322 ms/iter)",
+        "DELETED 100% of fake waterfall cards: FluxWaterfallMap v26 runs UE 5.9's exact 1024x256 ground_height_map.f32 (62.5m basalt cliff) into FluidFluxExactGpu on a cliff-concentrated adaptive BP_FluxSurface mesh with exact M_FluxSurfaceOver.hlsl:413-444 temporal blue-noise dithered OpacityMask, MI_FluxSurface_Waterfall multi-scale froth, M_WaterSplash soft volumetric plumes + water-surface-slope (h-g) SWE spawning (0 star confetti, 0 calm-lake mist dots), Lumen-grade 4-lobe hemisphere cliff GI + upper-river caustics (fluid_flux_pbr.rs 3/3 PASS), live per-frame FluidFlipGpu + FluidSsfrGpu, and 8x Halton YCoCg TAA",
+        "ALL 11 FluidFlux showcase maps + dual-angle & Windows-angle views (14 PNGs + 2 dt=0.50s motion proofs in captures_v30/) upgraded to photorealistic Windows FluidFlux 3.0 + Poseidon liquid-glass parity: FluxNormalMapGpu (3x3 Gaussian pre-smoothed Sobel + Crytek Spheremap), FluxCausticsGpu (2-pass Evan Wallace chromatic Jacobian caustics, 0.253 ms/step, 3.77x-4.73x peak), 5-level GPU compute IFFT ocean mipmaps (0.970 ms/frame), silky zero-stipple translucent waterfall ribbons + billowing plunge-pool mist cushion, world-space 2K triplanar basalt/golden-olive moss/lichen PBR + articulated 1.80m Manny mannequin (fluid_flux_mannequin.rs), real GPU SWE-coupled FluxAsyncQueryRing buoyancy, and 150 Hz live motion (verified dt=0.50s rms_delta=0.0308 / 13.8% active px on Waterfall, rms_delta=0.0837 / 49.2% active px on Ocean)"
+      ]
+    },
+    {
+      "id": "GAP-FF-006",
+      "priority": "P0",
+      "track": "fluid-flux",
+      "title": "Planar + Hi-Z Raymarched SSR Water Reflections, Depth-Tested Refraction, Chromatic Caustics & Underwater Meniscus",
+      "level": "L3",
+      "target_level": "L3",
+      "status": "done",
+      "evidence": [
+        "12-step IGN-jittered SSR + Poseidon per-pixel 3-cascade mipmapped IFFT normals + Cook-Torrance GGX-Smith + Toksvig specular AA + verbatim M_FluxSurfaceOver.hlsl high-speed 3-phase flow detail normals + bilinear FluxInteractionRippleGpu ripples + FluxNormalMapGpu & FluxCausticsGpu live GPU caustics + depth-tested chromatic Snell refraction + curved-earth volumetric cumulus sky reflections + Fernbank AgX split-tone filmic grade visually audited side-by-side against Windows UE5 FluidFlux 3.0 across all 14 views (captures_v30/)",
+        "Underwater M_FluxSurfaceUnder.hlsl smooth Water->Air Snell's Window (48.6 deg critical angle) + refracted sun disc bloom + smooth liquid-mercury TIR + 14-step noise-free shadow-occluded volumetric sun god rays + deep emerald Beer-Lambert abyss live at 15.46 ms / 65 FPS (captures_v30/v2_FluxUnderwaterMap.png, zero salt-and-pepper grain)",
+        "Verbatim M_InverseCopySDF / M_CombineInversemaps / M_FluxSurfaceInvisible dry-volume cutout (FluxInverseMaskGpu, 9/9 Metal tests PASS) + verbatim M_FogVolumeGlass (CustomExpression8 Schlick phase + CustomExpression9 Beer-Lambert single-scattering + 10-step volumetric diagonal golden sunbeams M_FluxBaseLight + glowing cyan waterline meniscus) + Cubic Hermite Spline tunnel deformer live on FluxIslandMap_tunnel, UseCase_02_InverseTube (10.80 ms / 93 FPS), and FluxSectionMap cutaway aquarium (7.73 ms / 129 FPS)"
+      ]
+    },
+    {
+      "id": "GAP-FF-007",
+      "priority": "P0",
+      "track": "fluid-flux",
+      "title": "Jump-Flood Coastline SDF, 21-Frame Breaking Wave LUT, 5-Pontoon Boat Buoyancy, Swimming & Spatial Audio",
+      "level": "L3",
+      "target_level": "L3",
+      "status": "done",
+      "evidence": [
+        "GPU Jump-Flood JFA+1 Coastline SDF + 21-frame breaking wave barrel curl LUT (CoastlineCurlGpu), camera-snapped FluxInteractionRippleGpu concentric wake ripples (bound live to fs_water), and non-blocking triple-buffered FluxAsyncQueryRing (0.0002 ms poll, 0.000e0 error) live across all 11 FluidFlux showcase maps",
+        "Analytical 6-DOF spherical-cap multi-pontoon boat + 8-corner wooden crate buoyancy coupled directly to live GPU SWE height & velocity via FluxAsyncQueryRing (foreplay-physics::fluid_buoyancy 5/5 PASS) and SwimmingAvatarController wading/swimming/diving state machine with articulated 1.80m Manny mannequin (fluid_flux_mannequin.rs, 4 poses + V-key interactive toggle + wake ripples; foreplay-sim::fluid_ecs 3/3 PASS >10k ticks/s, foreplay-verifier::fluid_reference_verifier 2/2 PASS) verified live on UseCase_01_Buoyancy (9.94 ms / 101 FPS), FluxOceanMap (11.90 ms / 84 FPS), FluxCoastlineMap (9.12 ms / 110 FPS), FluxIslandMap (13.63 ms / 73 FPS), and FluxSectionMap (7.73 ms / 129 FPS)",
+        "All 12/12 real extracted FluidFlux WAVs wired live via foreplay-audio::FluidFluxSpatialAudio (BP_FluxDataAudioComponent 10x10 grid spatializer) + CpalAudioDriver (48 kHz hardware playback in --interactive + batch audio_wavs=12/12 verified)"
+      ]
+    },
+    {
+      "id": "GAP-FF-008",
+      "priority": "P0",
+      "track": "fluid-flux",
+      "title": "Moonshot Water Superiority: Narrow-Band GPU 3D FLIP/MPM Plunge & Breaking Splash + Adaptive SWE + Shadowed Mist",
+      "level": "L3",
+      "target_level": "L4",
+      "status": "in_progress",
+      "evidence": [
+        "Upgraded crates/foreplay-render/src/fluid_flip_gpu.rs to 18 WGSL compute passes: 2-level Multigrid V-cycle with Red-Black Gauss-Seidel SOR smoother (omega=1.45), Micropolar Vorticity Confinement, smooth 2.5D SDF rock/bed slip, and Drucker-Prager granular WetSand phase (3/3 live Metal GPU tests PASS, 3.17 ms/step at 64x48x64)",
+        "Built 3-pass Narrow-Range Bilateral SSFR liquid renderer (crates/foreplay-render/src/fluid_ssfr_gpu.rs, 3/3 live Metal GPU tests PASS, 0.640 ms at 1280x720) and wired live per-frame over the Waterfall plunge pool in BOTH batch & --interactive Retina mode (FluxWaterfallMap v26: 25.09 ms / 40 FPS vs Mac UE 5.9 ~15 FPS; 10/11 FluidFlux showcase maps run at 64-162 FPS on Apple Silicon Metal)",
+        "Built camera-snapped FluxInteractionRippleGpu (M_InteractionSolverRipple.hlsl, 0.000e0 interior smear on focus snap, wired live into fs_water), FluxInverseMaskGpu dry-volume cutouts (9/9 Metal tests PASS), and opt-in Track X/F Two-Way Erodible Sediment Bed (rel_mass_err=3.86e-8) in fluid_flux_exact_gpu.rs",
+        "Remaining for L4: breaking-wave-lip FLIP coupling on Coastline and pushing 1.24M-tri Waterfall frame budget from 25.09 ms down to <= 8 ms via 64-bit VisBuffer SW rasterizer"
+      ]
+    },
+    {
+      "id": "GAP-ENG-001",
+      "priority": "P0",
+      "track": "engine",
+      "title": "Consolidate 5 Fragmented Renderers Into One Unified foreplay-render Pipeline & Quarantine ~39k LOC Dead Paperware",
+      "level": "L0",
+      "target_level": "L2",
+      "status": "open",
+      "evidence": [
+        "5 separate wgpu pipelines across hyper_draw.rs, bin/fluid_flux.rs, bin/voyager_fps.rs, bin/athenaion_open_world.rs, wgpu_backend.rs"
+      ]
+    },
+    {
+      "id": "GAP-NAN-001",
+      "priority": "P0",
+      "track": "nanite",
+      "title": "Real Nanite Rust Rewrite: Offline .fpnan Cluster-DAG Cooker + 2-Pass Hi-Z Streaming + Hybrid HW/SW 64-bit VisBuffer",
+      "level": "L2",
+      "target_level": "L4",
+      "status": "in_progress",
+      "evidence": [
+        "Built real 128-tri 30-bit Morton Cluster-DAG + 4-level watertight boundary-locked QEM LOD builder & GPU compute culler + NaniteHiZPyramid R32Float max-depth mip pyramid & conservative 8-corner AABB Hi-Z occlusion culling (crates/foreplay-render/src/nanite_cluster_gpu.rs, 9/9 live Metal tests PASS; 100% behind-wall rock culled, 0 false culls)",
+        "Wired NaniteClusterCullerGpu + live NaniteHiZPyramid (update_hiz) single-draw GPU indirect vertex-pulling LIVE into BOTH Main PBR and 2048x2048 Shadow passes in FluidFluxFullPbrProps: culls 40.2%-80.1% clusters (Waterfall 20.17 ms / 50 FPS w/ SSFR, Coastline 8.88 ms / 113 FPS, RiverDynamic 8.94 ms / 112 FPS, Beach 15.07 ms / 66 FPS, Underwater 17.18 ms / 58 FPS)",
+        "Remaining for L4: offline .fpnan disk cooker, 2-pass disocclusion re-test, and 64-bit Visibility Buffer software rasterizer"
+      ]
+    },
+    {
+      "id": "GAP-NIA-001",
+      "priority": "P0",
+      "track": "niagara",
+      "title": "Real Niagara Rust Rewrite: Flipbooks + Soft-Depth Fade + Shadows + Sorting + Ribbons + Mesh Particles + SWE/SDF Collision",
+      "level": "L2",
+      "target_level": "L4",
+      "status": "in_progress",
+      "evidence": [
+        "crates/foreplay-render/src/fluid_particles_gpu.rs upgraded to all 3 authentic UE 5.9 FluidFlux Niagara visual modes: M_WaterSplash soft billowing Gaussian*FBM volumetric mist (1.65m DepthFade, sunlit silver-white forward scatter + cool blue-slate undersides), M_SplashDrop velocity-stretched falling streaks (up to 10.5x along velocity, zero stipple), and M_SplashFlipbook 4x2 animated rapids/surf foam + steep SWE chute 70/30 PlungeSpray/Mist spawning (11/11 live Metal GPU tests PASS, 0.2411 ms/frame at 24,576 particles, 0.3960 ms/frame combined FluidFlux+Particles budget)",
+        "Remaining for L3/L4: GPU radix depth sorting, ribbon trails, and GPU mesh particles"
+      ]
+    },
+    {
+      "id": "GAP-HYP-001",
+      "priority": "P1",
+      "track": "hyper",
+      "title": "Hyper GameDev Suite Track H 93/93 Equivalent (Oracle Verified)",
+      "level": "L1",
+      "target_level": "L3",
+      "status": "open",
+      "evidence": [
+        "docs/ports/hyper-gamedev-suite/parity.json: 0/93 equivalent, 0 oracle runs"
+      ]
+    },
+    {
+      "id": "GAP-VOY-001",
+      "priority": "P1",
+      "track": "voyager",
+      "title": "Voyager FPS 1:1 Across All 22 Maps in Unified Renderer (Full Textures, Anims, Audio, All 15 foreplay-fps Modules)",
+      "level": "L1",
+      "target_level": "L3",
+      "status": "open",
+      "evidence": [
+        "Split-brain 3-way duplication; 12/15 foreplay-fps modules unwired"
+      ]
+    },
+    {
+      "id": "GAP-SK8-001",
+      "priority": "P1",
+      "track": "skate3",
+      "title": "Skate 3 1:1 Standalone Park Sandbox (Wire skate_v2, Full Flick-It, Manuals, Bowls, Rails, Active-Ragdoll Bails)",
+      "level": "L1",
+      "target_level": "L3",
+      "status": "open",
+      "evidence": [
+        "foreplay-physics::skate_v2.rs (2,755 LOC) has 0 usages; Fernbank SkatePlaza has no concrete floor & manual_tilt hardcoded 0.0"
+      ]
+    },
+    {
+      "id": "GAP-XTR-001",
+      "priority": "P1",
+      "track": "xtricky",
+      "title": "X-Tricky 1:1 Real Port of /Users/xmacbookm5/Projects/j3games/xtricky (Real Mountain, Deformable Snow, Full Trick & Gamepad Controls)",
+      "level": "L0",
+      "target_level": "L3",
+      "status": "open",
+      "evidence": [
+        "XTrickyPeak spawns at y=95m over -60m ocean with 0 slope geometry, lying HUD hints, broken camera & Expedition conflict; 72,965 LOC j3games/xtricky ignored"
+      ]
+    },
+    {
+      "id": "GAP-VEH-001",
+      "priority": "P1",
+      "track": "vehicles-flight-ai",
+      "title": "Wire Real CitySample Vehicles, Wingsuit/Flight & Athena AI (Eliminate Duplicates & Frame-1 AegeanHarbor Cull Bug)",
+      "level": "L1",
+      "target_level": "L3",
+      "status": "open",
+      "evidence": [
+        "20/21 foreplay-ai modules unwired; vehicle.rs/vehicle_demolition.rs/aerial_armor.rs unwired; AegeanHarbor 100% invisible"
+      ]
+    },
+    {
+      "id": "GAP-FB2-001",
+      "priority": "P2",
+      "track": "fernbank-v2",
+      "title": "Fernbank 2.0 Purpose-Built 4km x 4km Streaming Open World (Mountains -> Waterfalls -> Voxel/SDF Caves -> City/Roads/Skate -> Ocean)",
+      "level": "L0",
+      "target_level": "L4",
+      "status": "open",
+      "evidence": [
+        "Current --fernbank is Hyper coastal island with 7 glued floating-pad zones"
+      ]
+    },
+    {
+      "id": "GAP-FB2-002",
+      "priority": "P2",
+      "track": "fernbank-v2",
+      "title": "Fernbank 2.0 Unified Seamless Player Controller & True 100% Brand/Asset Independence",
+      "level": "L0",
+      "target_level": "L4",
+      "status": "open",
+      "evidence": [
+        "fernbank_independence_report.json 100% claim is false (still mounts Hyper terrain/world/1,686 meshes)"
+      ]
+    }
+  ]
+}

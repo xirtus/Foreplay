@@ -1,0 +1,349 @@
+//! What somebody carries inside: memories, hearsay, strain and habits.
+//!
+//! These parts know nothing of a town or a map, so any character of any game
+//! can have them. Numbers for events and places are the game's own.
+//!
+//! - [`Memories`] keep what was felt strongly and let the rest go, but for a
+//!   few [`Mark`]s that stay for life.
+//! - [`Hearsay`] is what somebody knows of what others did: seen, or told by
+//!   somebody, and sometimes told wrong. What truly happened stays in the
+//!   game's own record, so a whole town can believe something false.
+//! - [`Strain`] builds up in bad weeks and goes down slowly in good ones.
+//! - [`Habits`] are routines nobody wrote: what did somebody good at this hour,
+//!   at this place, is tried again, and friends pick it up from each other.
+//!
+//! The first three follow Damn Beavers (Andreas Xirtus, MIT), its `Memory`,
+//! `Rumors`, `Knowledge` and `Stress`.
+
+/// Something that happened and how it felt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Memory {
+    pub event: u32,
+    /// From -1 (terrible) to 1 (wonderful).
+    pub feel: f32,
+    /// As it was at `when`.
+    pub strength: f32,
+    pub when: f64,
+}
+
+/// Days until a memory has lost about two thirds of its strength.
+const FADES: f64 = 21.0;
+const DAY: f64 = 86_400.0;
+
+impl Memory {
+    pub fn now(&self, now: f64) -> f32 {
+        self.strength * (-(now - self.when).max(0.0) / (FADES * DAY)).exp() as f32
+    }
+}
+
+/// One of the few memories that never go away.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    pub event: u32,
+    pub feel: f32,
+    pub when: f64,
+    /// When it last came back.
+    pub back: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Memories {
+    pub list: Vec<Memory>,
+    pub marks: Vec<Mark>,
+}
+
+impl Memories {
+    pub const MOST: usize = 12;
+    /// A life has room for so many that never fade.
+    pub const MARKS: usize = 6;
+
+    /// Strong feelings are remembered longer. When full, the faintest goes.
+    pub fn keep(&mut self, event: u32, feel: f32, now: f64) {
+        let new = Memory {
+            event,
+            feel: feel.clamp(-1.0, 1.0),
+            strength: (0.3 + 0.7 * feel.abs()).min(1.0),
+            when: now,
+        };
+        self.list.retain(|m| m.now(now) > 0.02);
+        if self.list.len() < Self::MOST {
+            self.list.push(new);
+        } else if let Some(m) = self
+            .list
+            .iter_mut()
+            .min_by(|a, b| a.now(now).total_cmp(&b.now(now)))
+            && m.now(now) < new.strength
+        {
+            *m = new;
+        }
+    }
+
+    /// Keeps something for good. A stronger one takes the place of the
+    /// weakest. Says whether it stayed.
+    pub fn mark(&mut self, event: u32, feel: f32, now: f64) -> bool {
+        let new = Mark {
+            event,
+            feel: feel.clamp(-1.0, 1.0),
+            when: now,
+            back: now,
+        };
+        if self.marks.len() < Self::MARKS {
+            self.marks.push(new);
+            return true;
+        }
+        let weakest = self
+            .marks
+            .iter_mut()
+            .min_by(|a, b| a.feel.abs().total_cmp(&b.feel.abs()));
+        match weakest {
+            Some(m) if m.feel.abs() < new.feel.abs() => {
+                *m = new;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// How life has felt lately, from -1 to 1. One vivid memory outweighs many
+    /// faint ones, and what is never forgotten always weighs a little.
+    pub fn mood(&self, now: f64) -> f32 {
+        let marks = self.marks.iter().map(|m| (m.feel, 0.1));
+        let list = self.list.iter().map(|m| (m.feel, m.now(now)));
+        let (sum, all) = list
+            .chain(marks)
+            .fold((0.0, 0.0), |(s, a), (feel, w)| (s + feel * w, a + w));
+        // Half a memory is not yet a mood.
+        sum / (all + 0.5)
+    }
+}
+
+/// How somebody came to know a thing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Saw,
+    /// Told by this one.
+    Told(u32),
+}
+
+/// What somebody believes that somebody did.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Word {
+    pub event: u32,
+    /// Who is believed to have done it.
+    pub about: u32,
+    /// How good (1) or bad (-1) it is believed to be.
+    pub worth: f32,
+    pub source: Source,
+    /// Mouths it went through.
+    pub passed: u8,
+    pub when: f64,
+}
+
+/// What went wrong in a retelling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Twist {
+    None,
+    /// It got bigger or smaller.
+    Size,
+    /// The wrong one gets the blame, or the praise.
+    Blame,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hearsay {
+    pub list: Vec<Word>,
+}
+
+impl Hearsay {
+    pub const MOST: usize = 9;
+
+    pub fn knows(&self, event: u32) -> Option<&Word> {
+        self.list.iter().find(|w| w.event == event)
+    }
+
+    /// Takes in something new. The first version sticks, unless this one was
+    /// seen with own eyes. Says whether it was news.
+    pub fn learn(&mut self, word: Word) -> bool {
+        if let Some(w) = self.list.iter_mut().find(|w| w.event == word.event) {
+            if word.source == Source::Saw && w.source != Source::Saw {
+                *w = word;
+                return true;
+            }
+            return false;
+        }
+        if self.list.len() >= Self::MOST {
+            // What is old and small is no longer worth telling.
+            let least = |w: &Word| f64::from(w.worth.abs()) - (word.when - w.when) / (30.0 * DAY);
+            let Some(i) = (0..self.list.len())
+                .min_by(|&a, &b| least(&self.list[a]).total_cmp(&least(&self.list[b])))
+            else {
+                return false;
+            };
+            if least(&self.list[i]) >= least(&word) {
+                return false;
+            }
+            self.list.swap_remove(i);
+        }
+        self.list.push(word);
+        true
+    }
+
+    /// The best story to tell this listener: striking, fresh, and about
+    /// neither of the two.
+    pub fn worth_telling(&self, me: u32, to: u32, now: f64, known: &Self) -> Option<Word> {
+        let fresh = |w: &Word| f64::from(w.worth.abs()) * (-(now - w.when) / (10.0 * DAY)).exp();
+        self.list
+            .iter()
+            .filter(|w| {
+                w.about != to
+                    && w.about != me
+                    && w.source != Source::Told(to)
+                    && known.knows(w.event).is_none()
+                    && fresh(w) > 0.08
+            })
+            .max_by(|a, b| fresh(a).total_cmp(&fresh(b)).then(b.event.cmp(&a.event)))
+            .copied()
+    }
+}
+
+impl Word {
+    /// The same story from the mouth of `teller`. `luck` and `how` are chances
+    /// from 0 to 1, `loose` is how careless the teller is with the truth, and
+    /// `other` somebody else who was there.
+    pub fn retold(
+        mut self,
+        teller: u32,
+        luck: f32,
+        how: f32,
+        loose: f32,
+        other: Option<u32>,
+    ) -> (Self, Twist) {
+        self.source = Source::Told(teller);
+        self.passed = self.passed.saturating_add(1);
+        if luck >= 0.03 + 0.17 * loose {
+            return (self, Twist::None);
+        }
+        match other.filter(|o| *o != self.about && how < 0.4) {
+            Some(o) => {
+                self.about = o;
+                (self, Twist::Blame)
+            }
+            None => {
+                self.worth = (self.worth * (0.6 + 1.2 * how)).clamp(-1.0, 1.0);
+                (self, Twist::Size)
+            }
+        }
+    }
+}
+
+/// How worn down somebody is, from 0 to 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Strain(pub f32);
+
+impl Strain {
+    /// `load` is how bad things are now, from 0 to 1. Goes up in days and down
+    /// in weeks; the tough take half of it.
+    pub fn live(&mut self, load: f32, tough: f32, hours: f32) {
+        let step = if load > 0.3 {
+            load * (1.0 - 0.5 * tough) / 90.0
+        } else {
+            -(0.3 - load) / 60.0
+        };
+        self.0 = (self.0 + step * hours).clamp(0.0, 1.0);
+    }
+}
+
+/// One thing somebody does at some hour, at some place, because it was good.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Habit {
+    /// Part of the day, see [`Habits::part`].
+    pub part: u8,
+    pub task: u16,
+    pub place: u32,
+    /// How much good it did, from 0 to 1.
+    pub worth: f32,
+    pub times: u16,
+}
+
+/// Routines that grow by themselves.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Habits {
+    pub list: Vec<Habit>,
+}
+
+impl Habits {
+    pub const MOST: usize = 18;
+
+    /// Three hours of the day are one part.
+    pub fn part(hour: f32) -> u8 {
+        (hour / 3.0) as u8 % 8
+    }
+
+    fn find(&self, part: u8, task: u16, place: u32) -> Option<usize> {
+        self.list
+            .iter()
+            .position(|h| (h.part, h.task, h.place) == (part, task, place))
+    }
+
+    /// How strong the pull of habit is, from 0 to 1. It takes a few times.
+    pub fn pull(&self, part: u8, task: u16, place: u32) -> f32 {
+        self.find(part, task, place).map_or(0.0, |i| {
+            let h = &self.list[i];
+            h.worth * f32::from(h.times) / (f32::from(h.times) + 3.0)
+        })
+    }
+
+    /// It was done, and did this much good, from 0 to 1.
+    pub fn learn(&mut self, part: u8, task: u16, place: u32, good: f32) {
+        match self.find(part, task, place) {
+            Some(i) => {
+                let h = &mut self.list[i];
+                h.times = h.times.saturating_add(1);
+                // Learns fast at first and hardly ever changes late.
+                h.worth += (good - h.worth) * (1.0 / f32::from(h.times)).max(0.12);
+            }
+            None => self.put(Habit {
+                part,
+                task,
+                place,
+                worth: good,
+                times: 1,
+            }),
+        }
+    }
+
+    fn put(&mut self, new: Habit) {
+        if self.list.len() < Self::MOST {
+            self.list.push(new);
+            return;
+        }
+        let strong = |h: &Habit| h.worth * f32::from(h.times);
+        if let Some(h) = self
+            .list
+            .iter_mut()
+            .min_by(|a, b| strong(a).total_cmp(&strong(b)))
+        {
+            *h = new;
+        }
+    }
+
+    /// The one it would recommend to a friend.
+    pub fn best(&self) -> Option<&Habit> {
+        self.list.iter().filter(|h| h.times >= 3).max_by(|a, b| {
+            (a.worth * f32::from(a.times).sqrt()).total_cmp(&(b.worth * f32::from(b.times).sqrt()))
+        })
+    }
+
+    /// Hears of a friend's habit, and may try it. Says whether it was new.
+    pub fn pick_up(&mut self, of: &Habit) -> bool {
+        if self.find(of.part, of.task, of.place).is_some() {
+            return false;
+        }
+        self.put(Habit {
+            times: 2,
+            worth: of.worth * 0.8,
+            ..*of
+        });
+        true
+    }
+}

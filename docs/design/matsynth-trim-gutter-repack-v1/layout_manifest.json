@@ -1,0 +1,824 @@
+{
+  "schema": "foreplay.matsynth_trim_gutter_repack_layout",
+  "schema_version": 1,
+  "asset_id": "trim.gutter_repack.matsynth_12region.v1",
+  "derived_from": {
+    "fixture_directory": "../matsynth-trim-baseline-fixture",
+    "source_asset_id": "trim.baseline.matsynth_12region",
+    "source_spec_sha256": "77ec8fbd40e9240228b3eee8e20fd36c440103798237c7a2a0c233020123fc6c",
+    "source_manifest_sha256": "ca0750ec303d788a89751366c17ee3da91aae3649fd361473f002d3cda17f35d",
+    "source_file_sha256": {
+      "albedo_srgb.png": "00ebe8c8025808ff402a83cd99413703a24d0f5d61faa1ce5533b0fe510b9fca",
+      "normal_gl.png": "e34a53b6b46e23b9eb166739218578f71ff7852e4109ff08c60552711a57ffd1",
+      "roughness.png": "14478fcadc48f6e78e9e5d5eb0dc7ff5f421b7c32409e5fc9362089b6ebbb370",
+      "ao.png": "bb7841ef42e178a1b3de445bc9923c3081080eb7ff06e417005252b7850f633e",
+      "height16.png": "43c2ad8ffd9c72cd98bec357657b620108e9462471c7952d42d8baf01eb4c61b"
+    },
+    "baseline_modified": false
+  },
+  "atlas": {
+    "pixel_width": 4608,
+    "pixel_height": 2304,
+    "physical_width_m": 6.0,
+    "physical_height_m": 3.0,
+    "px_per_m": 768.0,
+    "target_px_per_m": 768.0,
+    "origin": "top-left, y grows down; pixel rects half-open"
+  },
+  "gutter": {
+    "halo_px_per_side": 128,
+    "max_mip_level": 6,
+    "padding_rule": "halo_px_per_side >= 2^(max_mip_level+1) for atlas-resident bilinear sampling",
+    "required_halo_px": 128,
+    "met": true,
+    "fill_policy": {
+      "u_axis": "wrap the content columns (all 12 regions have wrap_u=true)",
+      "v_axis": "clamp the content edge rows (all 12 regions have wrap_v=false)",
+      "source": "each region's own baseline content crop only (no neighbour pixels)"
+    },
+    "dead_space_fill": {
+      "albedo_srgb": [
+        0,
+        0,
+        0
+      ],
+      "normal_gl": [
+        128,
+        128,
+        255
+      ],
+      "roughness": 255,
+      "ao": 255,
+      "height16": 0,
+      "note": "neutral sentinel outside padded rects; never part of a guaranteed content footprint"
+    }
+  },
+  "packing": {
+    "strategy": "band shelves in baseline 2/4/6 column band order; one content+halo cell per region; no rotation; no shared halos",
+    "bands": [
+      {
+        "band_index": 0,
+        "source_y": 0,
+        "source_height": 384,
+        "atlas_y": 0,
+        "atlas_height": 640,
+        "regions": 2,
+        "used_width_px": 3584
+      },
+      {
+        "band_index": 1,
+        "source_y": 384,
+        "source_height": 384,
+        "atlas_y": 640,
+        "atlas_height": 640,
+        "regions": 4,
+        "used_width_px": 4096
+      },
+      {
+        "band_index": 2,
+        "source_y": 768,
+        "source_height": 768,
+        "atlas_y": 1280,
+        "atlas_height": 1024,
+        "regions": 6,
+        "used_width_px": 4608
+      }
+    ],
+    "content_pixels": 4718592,
+    "padded_pixels": 9633792,
+    "atlas_pixels": 10616832,
+    "dead_space_pixels": 983040,
+    "dead_space_fraction": 0.09259259259259259
+  },
+  "sampling_safety_summary": {
+    "verdict": "pass",
+    "max_mip_level": 6,
+    "edge_cases": 336,
+    "analytic_axis_checks": 168,
+    "boundary_samples_checked": 451920,
+    "sampling_footprint_violations": 0,
+    "footprints_with_foreign_content": 0,
+    "see": "validation_report.json"
+  },
+  "channels": [
+    {
+      "role": "albedo_srgb",
+      "file": "albedo_srgb.png",
+      "pixel_format": "rgb8_srgb",
+      "width": 4608,
+      "height": 2304,
+      "bytes": 5362566,
+      "sha256": "5f0ca126149b3b98379988bb56dc211a1779dec88ff20b8aff9cb4e6151d20e2",
+      "derivation": "sRGB albedo bytes copied; wrap_u/clamp_v halo copy, no resampling at level 0"
+    },
+    {
+      "role": "normal_gl",
+      "file": "normal_gl.png",
+      "pixel_format": "rgb8_unorm",
+      "width": 4608,
+      "height": 2304,
+      "bytes": 7491561,
+      "sha256": "3aa8ea21a1aef3eab392d23d2abf47720caba0b2e25bb71b3ba54046ba1fae8c",
+      "derivation": "tangent-space OpenGL +Y normal bytes copied unchanged (no renormalise)"
+    },
+    {
+      "role": "roughness",
+      "file": "roughness.png",
+      "pixel_format": "gray8_unorm",
+      "width": 4608,
+      "height": 2304,
+      "bytes": 1306722,
+      "sha256": "b21fb934817dd47b05adc3dbe67922947748a0efd88b233f0e53ad92f9758bf6",
+      "derivation": "perceptual roughness bytes copied; halo copy"
+    },
+    {
+      "role": "ao",
+      "file": "ao.png",
+      "pixel_format": "gray8_unorm",
+      "width": 4608,
+      "height": 2304,
+      "bytes": 2287026,
+      "sha256": "fe2ee58b44ee265cea4b36e77cfc735f40364cfc25ba02c296fc51fd7ff38378",
+      "derivation": "MatSynth local height AO bytes copied; halo copy"
+    },
+    {
+      "role": "height16",
+      "file": "height16.png",
+      "pixel_format": "gray16_unorm_normalized",
+      "width": 4608,
+      "height": 2304,
+      "bytes": 5536866,
+      "sha256": "8db5dae955a0d01e84dcd84257f43c5abcf114bbeac822618acb838f51e3acb4",
+      "derivation": "16-bit normalised height codes copied (decode via baseline manifest height block)"
+    }
+  ],
+  "regions": [
+    {
+      "id": "trim_top_red_plaster_weathered",
+      "material_recipe": "red_plaster_weathered",
+      "seed": 128034743844864,
+      "wrap_u": true,
+      "wrap_v": false,
+      "orientation": "upright",
+      "band_index": 0,
+      "source_pixel_rect": {
+        "x": 0,
+        "y": 0,
+        "width": 1536,
+        "height": 384
+      },
+      "content_pixel_rect": {
+        "x": 128,
+        "y": 128,
+        "width": 1536,
+        "height": 384
+      },
+      "padded_pixel_rect": {
+        "x": 0,
+        "y": 0,
+        "width": 1792,
+        "height": 640
+      },
+      "content_physical_rect": {
+        "x": 0.16666666666666666,
+        "y": 0.16666666666666666,
+        "width": 2.0,
+        "height": 0.5
+      },
+      "halo_px": {
+        "left": 128,
+        "right": 128,
+        "top": 128,
+        "bottom": 128
+      },
+      "content_pixel_count": 589824,
+      "padded_pixel_count": 1146880,
+      "width_px": 1536,
+      "height_px": 384,
+      "content_uv_rect": {
+        "x": 0.027777777777777776,
+        "y": 0.05555555555555555,
+        "width": 0.3333333333333333,
+        "height": 0.16666666666666666
+      },
+      "source_uv_rect": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 0.5,
+        "height": 0.25
+      }
+    },
+    {
+      "id": "trim_top_white_stucco",
+      "material_recipe": "white_stucco",
+      "seed": 128034743844865,
+      "wrap_u": true,
+      "wrap_v": false,
+      "orientation": "upright",
+      "band_index": 0,
+      "source_pixel_rect": {
+        "x": 1536,
+        "y": 0,
+        "width": 1536,
+        "height": 384
+      },
+      "content_pixel_rect": {
+        "x": 1920,
+        "y": 128,
+        "width": 1536,
+        "height": 384
+      },
+      "padded_pixel_rect": {
+        "x": 1792,
+        "y": 0,
+        "width": 1792,
+        "height": 640
+      },
+      "content_physical_rect": {
+        "x": 2.5,
+        "y": 0.16666666666666666,
+        "width": 2.0,
+        "height": 0.5
+      },
+      "halo_px": {
+        "left": 128,
+        "right": 128,
+        "top": 128,
+        "bottom": 128
+      },
+      "content_pixel_count": 589824,
+      "padded_pixel_count": 1146880,
+      "width_px": 1536,
+      "height_px": 384,
+      "content_uv_rect": {
+        "x": 0.4166666666666667,
+        "y": 0.05555555555555555,
+        "width": 0.3333333333333333,
+        "height": 0.16666666666666666
+      },
+      "source_uv_rect": {
+        "x": 0.5,
+        "y": 0.0,
+        "width": 0.5,
+        "height": 0.25
+      }
+    },
+    {
+      "id": "trim_mid_medieval_blocks_05",
+      "material_recipe": "medieval_blocks_05",
+      "seed": 128034743844866,
+      "wrap_u": true,
+      "wrap_v": false,
+      "orientation": "upright",
+      "band_index": 1,
+      "source_pixel_rect": {
+        "x": 0,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "content_pixel_rect": {
+        "x": 128,
+        "y": 768,
+        "width": 768,
+        "height": 384
+      },
+      "padded_pixel_rect": {
+        "x": 0,
+        "y": 640,
+        "width": 1024,
+        "height": 640
+      },
+      "content_physical_rect": {
+        "x": 0.16666666666666666,
+        "y": 1.0,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "halo_px": {
+        "left": 128,
+        "right": 128,
+        "top": 128,
+        "bottom": 128
+      },
+      "content_pixel_count": 294912,
+      "padded_pixel_count": 655360,
+      "width_px": 768,
+      "height_px": 384,
+      "content_uv_rect": {
+        "x": 0.027777777777777776,
+        "y": 0.3333333333333333,
+        "width": 0.16666666666666666,
+        "height": 0.16666666666666666
+      },
+      "source_uv_rect": {
+        "x": 0.0,
+        "y": 0.25,
+        "width": 0.25,
+        "height": 0.25
+      }
+    },
+    {
+      "id": "trim_mid_large_sandstone_blocks",
+      "material_recipe": "large_sandstone_blocks",
+      "seed": 128034743844867,
+      "wrap_u": true,
+      "wrap_v": false,
+      "orientation": "upright",
+      "band_index": 1,
+      "source_pixel_rect": {
+        "x": 768,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "content_pixel_rect": {
+        "x": 1152,
+        "y": 768,
+        "width": 768,
+        "height": 384
+      },
+      "padded_pixel_rect": {
+        "x": 1024,
+        "y": 640,
+        "width": 1024,
+        "height": 640
+      },
+      "content_physical_rect": {
+        "x": 1.5,
+        "y": 1.0,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "halo_px": {
+        "left": 128,
+        "right": 128,
+        "top": 128,
+        "bottom": 128
+      },
+      "content_pixel_count": 294912,
+      "padded_pixel_count": 655360,
+      "width_px": 768,
+      "height_px": 384,
+      "content_uv_rect": {
+        "x": 0.25,
+        "y": 0.3333333333333333,
+        "width": 0.16666666666666666,
+        "height": 0.16666666666666666
+      },
+      "source_uv_rect": {
+        "x": 0.25,
+        "y": 0.25,
+        "width": 0.25,
+        "height": 0.25
+      }
+    },
+    {
+      "id": "trim_mid_old_stone_wall",
+      "material_recipe": "old_stone_wall",
+      "seed": 128034743844868,
+      "wrap_u": true,
+      "wrap_v": false,
+      "orientation": "upright",
+      "band_index": 1,
+      "source_pixel_rect": {
+        "x": 1536,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "content_pixel_rect": {
+        "x": 2176,
+        "y": 768,
+        "width": 768,
+        "height": 384
+      },
+      "padded_pixel_rect": {
+        "x": 2048,
+        "y": 640,
+        "width": 1024,
+        "height": 640
+      },
+      "content_physical_rect": {
+        "x": 2.8333333333333335,
+        "y": 1.0,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "halo_px": {
+        "left": 128,
+        "right": 128,
+        "top": 128,
+        "bottom": 128
+      },
+      "content_pixel_count": 294912,
+      "padded_pixel_count": 655360,
+      "width_px": 768,
+      "height_px": 384,
+      "content_uv_rect": {
+        "x": 0.4722222222222222,
+        "y": 0.3333333333333333,
+        "width": 0.16666666666666666,
+        "height": 0.16666666666666666
+      },
+      "source_uv_rect": {
+        "x": 0.5,
+        "y": 0.25,
+        "width": 0.25,
+        "height": 0.25
+      }
+    },
+    {
+      "id": "trim_mid_sandstone_blocks_04",
+      "material_recipe": "sandstone_blocks_04",
+      "seed": 128034743844869,
+      "wrap_u": true,
+      "wrap_v": false,
+      "orientation": "upright",
+      "band_index": 1,
+      "source_pixel_rect": {
+        "x": 2304,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "content_pixel_rect": {
+        "x": 3200,
+        "y": 768,
+        "width": 768,
+        "height": 384
+      },
+      "padded_pixel_rect": {
+        "x": 3072,
+        "y": 640,
+        "width": 1024,
+        "height": 640
+      },
+      "content_physical_rect": {
+        "x": 4.166666666666667,
+        "y": 1.0,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "halo_px": {
+        "left": 128,
+        "right": 128,
+        "top": 128,
+        "bottom": 128
+      },
+      "content_pixel_count": 294912,
+      "padded_pixel_count": 655360,
+      "width_px": 768,
+      "height_px": 384,
+      "content_uv_rect": {
+        "x": 0.6944444444444444,
+        "y": 0.3333333333333333,
+        "width": 0.16666666666666666,
+        "height": 0.16666666666666666
+      },
+      "source_uv_rect": {
+        "x": 0.75,
+        "y": 0.25,
+        "width": 0.25,
+        "height": 0.25
+      }
+    },
+    {
+      "id": "trim_bottom_gravel_ground_01",
+      "material_recipe": "gravel_ground_01",
+      "seed": 128034743844870,
+      "wrap_u": true,
+      "wrap_v": false,
+      "orientation": "upright",
+      "band_index": 2,
+      "source_pixel_rect": {
+        "x": 0,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "content_pixel_rect": {
+        "x": 128,
+        "y": 1408,
+        "width": 512,
+        "height": 768
+      },
+      "padded_pixel_rect": {
+        "x": 0,
+        "y": 1280,
+        "width": 768,
+        "height": 1024
+      },
+      "content_physical_rect": {
+        "x": 0.16666666666666666,
+        "y": 1.8333333333333333,
+        "width": 0.6666666666666666,
+        "height": 1.0
+      },
+      "halo_px": {
+        "left": 128,
+        "right": 128,
+        "top": 128,
+        "bottom": 128
+      },
+      "content_pixel_count": 393216,
+      "padded_pixel_count": 786432,
+      "width_px": 512,
+      "height_px": 768,
+      "content_uv_rect": {
+        "x": 0.027777777777777776,
+        "y": 0.6111111111111112,
+        "width": 0.1111111111111111,
+        "height": 0.3333333333333333
+      },
+      "source_uv_rect": {
+        "x": 0.0,
+        "y": 0.5,
+        "width": 0.16666666666666666,
+        "height": 0.5
+      }
+    },
+    {
+      "id": "trim_bottom_cobblestone_01",
+      "material_recipe": "cobblestone_01",
+      "seed": 128034743844871,
+      "wrap_u": true,
+      "wrap_v": false,
+      "orientation": "upright",
+      "band_index": 2,
+      "source_pixel_rect": {
+        "x": 512,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "content_pixel_rect": {
+        "x": 896,
+        "y": 1408,
+        "width": 512,
+        "height": 768
+      },
+      "padded_pixel_rect": {
+        "x": 768,
+        "y": 1280,
+        "width": 768,
+        "height": 1024
+      },
+      "content_physical_rect": {
+        "x": 1.1666666666666667,
+        "y": 1.8333333333333333,
+        "width": 0.6666666666666666,
+        "height": 1.0
+      },
+      "halo_px": {
+        "left": 128,
+        "right": 128,
+        "top": 128,
+        "bottom": 128
+      },
+      "content_pixel_count": 393216,
+      "padded_pixel_count": 786432,
+      "width_px": 512,
+      "height_px": 768,
+      "content_uv_rect": {
+        "x": 0.19444444444444445,
+        "y": 0.6111111111111112,
+        "width": 0.1111111111111111,
+        "height": 0.3333333333333333
+      },
+      "source_uv_rect": {
+        "x": 0.16666666666666666,
+        "y": 0.5,
+        "width": 0.16666666666666666,
+        "height": 0.5
+      }
+    },
+    {
+      "id": "trim_bottom_rock_face",
+      "material_recipe": "rock_face",
+      "seed": 128034743844872,
+      "wrap_u": true,
+      "wrap_v": false,
+      "orientation": "upright",
+      "band_index": 2,
+      "source_pixel_rect": {
+        "x": 1024,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "content_pixel_rect": {
+        "x": 1664,
+        "y": 1408,
+        "width": 512,
+        "height": 768
+      },
+      "padded_pixel_rect": {
+        "x": 1536,
+        "y": 1280,
+        "width": 768,
+        "height": 1024
+      },
+      "content_physical_rect": {
+        "x": 2.1666666666666665,
+        "y": 1.8333333333333333,
+        "width": 0.6666666666666666,
+        "height": 1.0
+      },
+      "halo_px": {
+        "left": 128,
+        "right": 128,
+        "top": 128,
+        "bottom": 128
+      },
+      "content_pixel_count": 393216,
+      "padded_pixel_count": 786432,
+      "width_px": 512,
+      "height_px": 768,
+      "content_uv_rect": {
+        "x": 0.3611111111111111,
+        "y": 0.6111111111111112,
+        "width": 0.1111111111111111,
+        "height": 0.3333333333333333
+      },
+      "source_uv_rect": {
+        "x": 0.3333333333333333,
+        "y": 0.5,
+        "width": 0.16666666666666666,
+        "height": 0.5
+      }
+    },
+    {
+      "id": "trim_bottom_cliff_side",
+      "material_recipe": "cliff_side",
+      "seed": 128034743844873,
+      "wrap_u": true,
+      "wrap_v": false,
+      "orientation": "upright",
+      "band_index": 2,
+      "source_pixel_rect": {
+        "x": 1536,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "content_pixel_rect": {
+        "x": 2432,
+        "y": 1408,
+        "width": 512,
+        "height": 768
+      },
+      "padded_pixel_rect": {
+        "x": 2304,
+        "y": 1280,
+        "width": 768,
+        "height": 1024
+      },
+      "content_physical_rect": {
+        "x": 3.1666666666666665,
+        "y": 1.8333333333333333,
+        "width": 0.6666666666666666,
+        "height": 1.0
+      },
+      "halo_px": {
+        "left": 128,
+        "right": 128,
+        "top": 128,
+        "bottom": 128
+      },
+      "content_pixel_count": 393216,
+      "padded_pixel_count": 786432,
+      "width_px": 512,
+      "height_px": 768,
+      "content_uv_rect": {
+        "x": 0.5277777777777778,
+        "y": 0.6111111111111112,
+        "width": 0.1111111111111111,
+        "height": 0.3333333333333333
+      },
+      "source_uv_rect": {
+        "x": 0.5,
+        "y": 0.5,
+        "width": 0.16666666666666666,
+        "height": 0.5
+      }
+    },
+    {
+      "id": "trim_bottom_worn_cracked_plaster",
+      "material_recipe": "worn_cracked_plaster",
+      "seed": 128034743844874,
+      "wrap_u": true,
+      "wrap_v": false,
+      "orientation": "upright",
+      "band_index": 2,
+      "source_pixel_rect": {
+        "x": 2048,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "content_pixel_rect": {
+        "x": 3200,
+        "y": 1408,
+        "width": 512,
+        "height": 768
+      },
+      "padded_pixel_rect": {
+        "x": 3072,
+        "y": 1280,
+        "width": 768,
+        "height": 1024
+      },
+      "content_physical_rect": {
+        "x": 4.166666666666667,
+        "y": 1.8333333333333333,
+        "width": 0.6666666666666666,
+        "height": 1.0
+      },
+      "halo_px": {
+        "left": 128,
+        "right": 128,
+        "top": 128,
+        "bottom": 128
+      },
+      "content_pixel_count": 393216,
+      "padded_pixel_count": 786432,
+      "width_px": 512,
+      "height_px": 768,
+      "content_uv_rect": {
+        "x": 0.6944444444444444,
+        "y": 0.6111111111111112,
+        "width": 0.1111111111111111,
+        "height": 0.3333333333333333
+      },
+      "source_uv_rect": {
+        "x": 0.6666666666666666,
+        "y": 0.5,
+        "width": 0.16666666666666666,
+        "height": 0.5
+      }
+    },
+    {
+      "id": "trim_bottom_quarry_wall",
+      "material_recipe": "quarry_wall",
+      "seed": 128034743844875,
+      "wrap_u": true,
+      "wrap_v": false,
+      "orientation": "upright",
+      "band_index": 2,
+      "source_pixel_rect": {
+        "x": 2560,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "content_pixel_rect": {
+        "x": 3968,
+        "y": 1408,
+        "width": 512,
+        "height": 768
+      },
+      "padded_pixel_rect": {
+        "x": 3840,
+        "y": 1280,
+        "width": 768,
+        "height": 1024
+      },
+      "content_physical_rect": {
+        "x": 5.166666666666667,
+        "y": 1.8333333333333333,
+        "width": 0.6666666666666666,
+        "height": 1.0
+      },
+      "halo_px": {
+        "left": 128,
+        "right": 128,
+        "top": 128,
+        "bottom": 128
+      },
+      "content_pixel_count": 393216,
+      "padded_pixel_count": 786432,
+      "width_px": 512,
+      "height_px": 768,
+      "content_uv_rect": {
+        "x": 0.8611111111111112,
+        "y": 0.6111111111111112,
+        "width": 0.1111111111111111,
+        "height": 0.3333333333333333
+      },
+      "source_uv_rect": {
+        "x": 0.8333333333333334,
+        "y": 0.5,
+        "width": 0.16666666666666666,
+        "height": 0.5
+      }
+    }
+  ],
+  "limitations": [
+    "Level-0 atlas only: no atlas mip chain images are stored (the sampling proof is geometric).",
+    "Gutter fill follows the spec wrap flags; the baseline crops themselves are not a measured wrap/seam guarantee.",
+    "No GPU sampler capture, compression (BCn), anisotropy, UV re-assignment, mesh/cook integration or timing.",
+    "Band-shelf packing is simple, not area-optimal: the outer-band slack stays as neutral dead space.",
+    "The density report is the authored-rectangle invariant, not a per-triangle mesh UV gate."
+  ]
+}

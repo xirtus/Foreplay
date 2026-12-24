@@ -1,0 +1,51 @@
+{
+  "id": "skate",
+  "name": "Skateboarding (Skate v2)",
+  "category": "gameplay",
+  "summary": "The skate_v2 rig: push, ollie, flip tricks, manuals, grinds on rails and ledges, powerslides, bails with ragdoll hand-off, trick lines and scoring. Rides any curved ground (bowls, banks, coping) with airs that land back on the wall, spins and grabs; foreplay-skate adds a park grown from a seed, a procedural rider body with no motion clips, and a pilot that skates a planned line. Andreas: the best skate setup we have.",
+  "status": "shipping",
+  "crate": "foreplay-physics",
+  "paths": [
+    "crates/foreplay-physics/src/skate_v2.rs",
+    "crates/foreplay-physics/src/skate_v2/field.rs",
+    "crates/foreplay-skate",
+    "crates/foreplay-showcase/src/play/skate.rs",
+    "crates/foreplay-showcase/src/skatepark.rs"
+  ],
+  "entry": [
+    "SkateRigV2",
+    "SkateInput",
+    "SkateTrick",
+    "SkateSession",
+    "SkateField",
+    "Park",
+    "Rider",
+    "Pilot",
+    "SkaterBody"
+  ],
+  "used_by": [
+    "crates/foreplay-skate/examples/skate_film",
+    "crates/foreplay-showcase/src/play/skate.rs"
+  ],
+  "controls": {
+    "K": "drop the board and ride / pick it up",
+    "Space (skate)": "ollie; with A, D or S a kickflip, heelflip or shove-it",
+    "A / D (in the air)": "spin",
+    "Space or E (in the air)": "grab",
+    "Ctrl (up a wall)": "go over the lip"
+  },
+  "depends": [
+    "avatar-locomotion"
+  ],
+  "tags": [
+    "sandbox",
+    "board-sports"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "crates/foreplay-skate/README.md",
+    "templates/skate-sandbox/README.md"
+  ],
+  "repo": "",
+  "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset. Film: cargo run --release -p foreplay-skate --example skate_film -- film OUT 1280. The island player rides with the same body: --play --spawn skatepark starts in the park, K drops the board anywhere."
+}

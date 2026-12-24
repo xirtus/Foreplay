@@ -1,0 +1,6 @@
+[foreplay_scene name="LanternCrossing" format=1]
+
+[node id="1:1" name="MarketSquare" type="Node3D" groups=["traffic_crossing"]]
+position = Vec3(20.0, 0.0, -12.0)
+pedestrians_per_crosswalk = 4
+approach_speed_mps = 9.0

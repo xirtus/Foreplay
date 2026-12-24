@@ -1,0 +1,34 @@
+{
+  "id": "first-person",
+  "name": "Voyager first person",
+  "category": "gameplay",
+  "summary": "True first-person view with the body visible, wide-angle hipfire lens, ADS optics and the Hyper FPS arm rig; V swaps first and third person anywhere.",
+  "status": "shipping",
+  "crate": "foreplay-fps",
+  "paths": [
+    "crates/foreplay-fps/src/first_person_scene.rs",
+    "crates/foreplay-fps/src/hyper_fps_rig.rs",
+    "crates/foreplay-fps/src/unified_controller.rs"
+  ],
+  "entry": [
+    "FirstPersonRenderConfig",
+    "HyperFpsMotionProfile",
+    "UnifiedPlayerController"
+  ],
+  "used_by": [
+    "crates/foreplay-showcase/src/play/game.rs",
+    "crates/foreplay-showcase/src/play/combat.rs"
+  ],
+  "controls": {
+    "V": "first / third person"
+  },
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "first-person"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

@@ -1,0 +1,197 @@
+{
+  "schema": "foreplay.hair-metrics.round18/1",
+  "date": "2026-12-21",
+  "wavy": {
+    "round15_no_shadow": {
+      "hair_mask_px": 35362,
+      "mean_lab_l": 22.9615,
+      "mean_lab_a": 11.6998,
+      "mean_lab_b": 14.3273,
+      "mean_chroma_ab": 20.194,
+      "luma_p50": 0.026741,
+      "luma_p95": 0.220661,
+      "spec_ratio": 8.25164,
+      "hairline_arc_covered": 63,
+      "hairline_arc_frac": 0.649485,
+      "hf_luma_energy": 0.002372525
+    },
+    "h06_fill3": {
+      "hair_mask_px": 35459,
+      "mean_lab_l": 23.4211,
+      "mean_lab_a": 13.8146,
+      "mean_lab_b": 17.1365,
+      "mean_chroma_ab": 23.6917,
+      "luma_p50": 0.02899,
+      "luma_p95": 0.21983,
+      "spec_ratio": 7.583078,
+      "hairline_arc_covered": 63,
+      "hairline_arc_frac": 0.649485,
+      "hf_luma_energy": 0.002426898
+    }
+  },
+  "wavy_ue_roi_directional": {
+    "UE": [
+      19.38,
+      15.36,
+      16.97
+    ],
+    "round15": [
+      21.11,
+      10.74,
+      13.1
+    ],
+    "h06_fill3": [
+      21.91,
+      13.52,
+      16.77
+    ]
+  },
+  "buns": {
+    "high": {
+      "no_shadow": {
+        "hair_mask_px": 29098,
+        "mean_lab_l": 20.3782,
+        "mean_lab_a": 14.7453,
+        "mean_lab_b": 12.3977,
+        "mean_chroma_ab": 19.6802,
+        "luma_p50": 0.030126,
+        "luma_p95": 0.143381,
+        "spec_ratio": 4.759349,
+        "hairline_arc_covered": 0,
+        "hairline_arc_frac": 0.0,
+        "hf_luma_energy": 0.001382994
+      },
+      "h06_fill0_old": {
+        "hair_mask_px": 29099,
+        "mean_lab_l": 12.6856,
+        "mean_lab_a": 8.1452,
+        "mean_lab_b": 7.3831,
+        "mean_chroma_ab": 11.4335,
+        "luma_p50": 0.008753,
+        "luma_p95": 0.141138,
+        "spec_ratio": 16.123758,
+        "hairline_arc_covered": 0,
+        "hairline_arc_frac": 0.0,
+        "hf_luma_energy": 0.001256384
+      },
+      "h06_fill3": {
+        "hair_mask_px": 29099,
+        "mean_lab_l": 18.4075,
+        "mean_lab_a": 20.0212,
+        "mean_lab_b": 16.0077,
+        "mean_chroma_ab": 26.0751,
+        "luma_p50": 0.020397,
+        "luma_p95": 0.142058,
+        "spec_ratio": 6.964739,
+        "hairline_arc_covered": 0,
+        "hairline_arc_frac": 0.0,
+        "hf_luma_energy": 0.001263788
+      }
+    },
+    "low": {
+      "no_shadow": {
+        "hair_mask_px": 17650,
+        "mean_lab_l": 22.2083,
+        "mean_lab_a": 15.1533,
+        "mean_lab_b": 13.2598,
+        "mean_chroma_ab": 20.7138,
+        "luma_p50": 0.029336,
+        "luma_p95": 0.176383,
+        "spec_ratio": 6.012565,
+        "hairline_arc_covered": 0,
+        "hairline_arc_frac": 0.0,
+        "hf_luma_energy": 0.002103884
+      },
+      "h06_fill0_old": {
+        "hair_mask_px": 17650,
+        "mean_lab_l": 18.282,
+        "mean_lab_a": 11.7281,
+        "mean_lab_b": 10.6016,
+        "mean_chroma_ab": 16.436,
+        "luma_p50": 0.020381,
+        "luma_p95": 0.174194,
+        "spec_ratio": 8.546724,
+        "hairline_arc_covered": 0,
+        "hairline_arc_frac": 0.0,
+        "hf_luma_energy": 0.002054115
+      },
+      "h06_fill3": {
+        "hair_mask_px": 17650,
+        "mean_lab_l": 21.1142,
+        "mean_lab_a": 17.4614,
+        "mean_lab_b": 14.8273,
+        "mean_chroma_ab": 23.4963,
+        "luma_p50": 0.024412,
+        "luma_p95": 0.174807,
+        "spec_ratio": 7.160626,
+        "hairline_arc_covered": 0,
+        "hairline_arc_frac": 0.0,
+        "hf_luma_energy": 0.00204187
+      }
+    },
+    "high_fill_sweep": {
+      "4.0": {
+        "hair_mask_px": 29099,
+        "mean_lab_l": 20.302,
+        "mean_lab_a": 22.3547,
+        "mean_lab_b": 18.7348,
+        "mean_chroma_ab": 29.5637,
+        "luma_p50": 0.026478,
+        "luma_p95": 0.142276,
+        "spec_ratio": 5.373275,
+        "hairline_arc_covered": 0,
+        "hairline_arc_frac": 0.0,
+        "hf_luma_energy": 0.001277563
+      },
+      "5.0": {
+        "hair_mask_px": 29100,
+        "mean_lab_l": 22.0046,
+        "mean_lab_a": 24.2941,
+        "mean_lab_b": 21.1018,
+        "mean_chroma_ab": 32.5464,
+        "luma_p50": 0.032324,
+        "luma_p95": 0.142621,
+        "spec_ratio": 4.412291,
+        "hairline_arc_covered": 0,
+        "hairline_arc_frac": 0.0,
+        "hf_luma_energy": 0.001299266
+      },
+      "6.0": {
+        "hair_mask_px": 29101,
+        "mean_lab_l": 23.537,
+        "mean_lab_a": 25.9565,
+        "mean_lab_b": 23.1558,
+        "mean_chroma_ab": 35.1308,
+        "luma_p50": 0.037814,
+        "luma_p95": 0.142932,
+        "spec_ratio": 3.779909,
+        "hairline_arc_covered": 0,
+        "hairline_arc_frac": 0.0,
+        "hf_luma_energy": 0.001328191
+      },
+      "8.0": {
+        "hair_mask_px": 29104,
+        "mean_lab_l": 26.1934,
+        "mean_lab_a": 28.6423,
+        "mean_lab_b": 26.5254,
+        "mean_chroma_ab": 39.3585,
+        "luma_p50": 0.047653,
+        "luma_p95": 0.14371,
+        "spec_ratio": 3.015752,
+        "hairline_arc_covered": 0,
+        "hairline_arc_frac": 0.0,
+        "hf_luma_energy": 0.001397806
+      }
+    }
+  },
+  "bun_controls": {
+    "baseline": "round16 no-shadow (ROUND15 look)",
+    "compare": "round16 high-bun-r15.png / low-bun-r15.png"
+  },
+  "verdict": "H06 fill=3.0 is NOT safe generally: on High Bun spec 4.759\u21926.965 (+46 %), a* 14.75\u219220.02; Low spec 6.013\u21927.161 (+19 %), a* 15.15\u219217.46. It is MessyWavy-tuned; keep opt-in and do not enable by default on other styles.",
+  "player_gap": "Player unified AuthoredGroomPass builds only a 4x4x4 zero-density placeholder grid and never calls upload_voxel_grid; there is no voxel grid in UnifiedAuthoredGroomDraw. Needed: from_strands grid from posed world-space strands in PortableGroom::draw (cached with pose), carry Option<HairVolumeVoxelGrid> on the draw, call pass.upload_voxel_grid(device,queue,&grid,direction), set uniforms.shadow_energy=[1,3.0,...], add an opt-in Player env/flag, re-measure.",
+  "boards": {
+    "pinned-hair-r18-h06-buns-board.png": "264a53925eb225a0dbf7547c1b0ede954309debdb722e1fe34fc02b31c595295",
+    "pinned-hair-r18-highbun-h06-3way-board.png": "d234e5357a25e09319a2460b2d6778bfa8909782f19ffbd6d5cbac05be889289"
+  }
+}

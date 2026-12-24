@@ -1,0 +1,108 @@
+[foreplay_scene name="MannequinLocomotionShowcase" format=1]
+[feel_spec key="loco.bind_stance_a_pose" value=1.0]
+[feel_spec key="loco.blend_x" value=0.0]
+[feel_spec key="loco.blend_y" value=0.5]
+[feel_spec key="loco.craft.arm_swing" value=0.65]
+[feel_spec key="loco.craft.cadence_hz" value=1.85]
+[feel_spec key="loco.craft.crouch_depth" value=0.0]
+[feel_spec key="loco.craft.hip_sway" value=0.45]
+[feel_spec key="loco.craft.shoulder_swagger" value=0.4]
+[feel_spec key="loco.craft.torso_lean" value=0.12]
+[feel_spec key="loco.craft.vertical_bounce" value=0.06]
+[feel_spec key="loco.foot_phase" value=0.25]
+[feel_spec key="loco.inertial_blend_sec" value=0.18]
+[feel_spec key="loco.leg_ratio_pelvis_scale" value=1.0]
+[feel_spec key="loco.mannequin_preset_index" value=0.0]
+[feel_spec key="loco.mask.arms" value=0.9]
+[feel_spec key="loco.mask.head_look" value=1.0]
+[feel_spec key="loco.mask.spine_01" value=0.35]
+[feel_spec key="loco.mask.spine_02" value=0.65]
+[feel_spec key="loco.orientation_warp" value=1.0]
+[feel_spec key="loco.rig_dialect_index" value=0.0]
+[feel_spec key="loco.stride_warp" value=1.0]
+
+[node id="1:1" name="MannequinLocomotionShowcase" type="Node3D" groups=["world", "showcase"]]
+position = Vec3(0.0, 0.0, 0.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+
+[node id="2:1" name="AndreasXirtusHero" type="StandardMannequin3D" parent="1:1" groups=["players", "hero", "mannequin"]]
+bind_stance = "A-Pose"
+gait_preset = "athletic_sprint"
+hero_rig = "andreas_xirtus"
+leg_ratio_pelvis_scale = true
+mannequin_preset = "andreas_xirtus"
+position = Vec3(-1.5, 0.0, 0.0)
+rig_dialect = "UE5-25"
+rig_path = ResourcePath("res://characters/andreas_xirtus.glb")
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+skeleton_joints = 25
+wardrobe_bottom_hex = "#3A4454"
+wardrobe_hair_hex = "#1E1B18"
+wardrobe_jacket_hex = "#161922"
+wardrobe_preset = "andreas_graphene_slate"
+wardrobe_sleeve_style = "LongTech"
+wardrobe_top_hex = "#2B303A"
+
+[node id="3:1" name="BlondeHipsterHeroine" type="StandardMannequin3D" parent="1:1" groups=["hero", "mannequin", "companions"]]
+bind_stance = "A-Pose"
+gait_preset = "hipster_swagger"
+hero_rig = "suprasurfer_blonde_hipster"
+leg_ratio_pelvis_scale = true
+mannequin_preset = "suprasurfer_blonde_hipster"
+position = Vec3(1.5, 0.0, 0.0)
+rig_dialect = "UE5-25"
+rig_path = ResourcePath("res://characters/suprasurfer_blonde_hipster.glb")
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+skeleton_joints = 25
+wardrobe_bottom_hex = "#2EC4B6"
+wardrobe_hair_hex = "#F4D35E"
+wardrobe_jacket_hex = "#FFD166"
+wardrobe_preset = "blonde_hipster_colorful"
+wardrobe_sleeve_style = "RolledCuff"
+wardrobe_top_hex = "#FF5E7E"
+
+[node id="4:1" name="LocomotionBlendDirector" type="AnimationTree" parent="1:1" groups=["animation", "locomotion"]]
+blend_space_mode = "2D_XY"
+blend_x = 0.0
+blend_y = 0.5
+foot_phase_sync = true
+inertial_blend_sec = 0.18
+inertialization = "BolloQuintic"
+orientation_warp = true
+sample_points = ["Idle", "WalkFwd", "WalkBwd", "StrafeL", "StrafeR", "JogFwd", "SprintFwd"]
+stride_warp = true
+
+[node id="5:1" name="CrossRigRetargetHub" type="Skeleton3D" parent="1:1" groups=["retarget", "animation"]]
+auto_align_bind_stance = true
+leg_ratio_pelvis_scale = true
+source_dialect = "UE5-25"
+supported_dialects = ["UE5-25", "Mixamo-54", "Anima-44", "MHX-Daz", "Rigify-DEF"]
+target_dialect = "Mixamo-54"
+
+[node id="6:1" name="ShowcaseFloor" type="StaticBody3D" parent="1:1" groups=["geometry", "stage"]]
+color = Color(0.14, 0.16, 0.21, 1.0)
+position = Vec3(0.0, -0.25, 0.0)
+size = Vec3(32.0, 0.5, 32.0)
+
+[node id="7:1" name="ShowcaseCamera3D" type="Camera3D" parent="1:1" groups=["cameras"]]
+current = true
+far = 1500.0
+fov = 55.0
+near = 0.05
+position = Vec3(0.0, 1.65, 5.2)
+rotation = Quat(-0.06, 0.0, 0.0, 0.9982)
+
+[node id="8:1" name="ShowcaseKeyLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.96, 0.9, 1.0)
+light_energy = 1.65
+position = Vec3(8.0, 14.0, 10.0)
+rotation = Quat(-0.32, 0.28, 0.1, 0.898)
+
+[connection signal="blend_updated" from="4:1" to="2:1" method="_on_locomotion_blend_updated"]
+
+[connection signal="blend_updated" from="4:1" to="3:1" method="_on_locomotion_blend_updated"]
+
+[connection signal="retarget_profile_changed" from="5:1" to="4:1" method="_on_retarget_profile_changed"]

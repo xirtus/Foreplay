@@ -1,0 +1,27 @@
+{
+  "counts": {
+    "ability_importers": 1,
+    "active_vocabulary": 71,
+    "class_accessors": 4,
+    "class_rows": 0,
+    "classes_vocabulary": 12,
+    "explicit_active_slots": [
+      4,
+      0,
+      0
+    ],
+    "known_abilities": 0,
+    "manager_importers": 5,
+    "maps": 71,
+    "passive_slots": 3,
+    "passive_vocabulary": 8,
+    "unimplemented_queries": 3
+  },
+  "files": {
+    "wayfarer.json": {
+      "bytes": 422,
+      "sha256": "b19715674b12b131f070898880ab17a62c8839c0b698e775a1a03a68bbacf0e8"
+    }
+  },
+  "schema": "foreplay.wayfarer_links/1"
+}

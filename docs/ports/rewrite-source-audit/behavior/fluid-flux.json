@@ -1,0 +1,14 @@
+{
+  "access": {},
+  "counts": {},
+  "events": {},
+  "private_gzip": {
+    "bytes": 22,
+    "sha256": "15a60fe9599316b767a8b8be4d0141d2445efdcb8290884c3ee08b162d404981"
+  },
+  "query_owners": 0,
+  "required_types": 0,
+  "schedule": {},
+  "schema": "foreplay.ue_behavior_graph/1",
+  "tree_sha256": "5b56153d3e5452f77550b61055af2dc356bef28421874836c0148bdb9a0ddae7"
+}

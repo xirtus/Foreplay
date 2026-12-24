@@ -1,0 +1,74 @@
+{
+  "evidence_files": [
+    {
+      "bytes": 30362,
+      "path": "receipt.json",
+      "sha256": "692ba1b22687d764673bd52d0e69f46746a36e3371ce5b041b0f54f3f03557ec"
+    },
+    {
+      "bytes": 249834,
+      "path": "series.json",
+      "sha256": "1caa51584bd9bf5601b6124e17afbb892985e2290919b6f1ed941ba5bd3a34d5"
+    }
+  ],
+  "generated_by": "continuum_c02_exact_timing_proof",
+  "note": "receipt.json and series.json are written by the proof; README.md is written afterwards and is intentionally not listed; manifest.json lists all evidence except itself",
+  "schema": "continuum.c02-exact-timing-manifest/v1",
+  "source_files": [
+    {
+      "bytes": 83418,
+      "path": "crates/foreplay-player/src/bin/continuum_c02_exact_timing_proof.rs",
+      "sha256": "4c6c9940e189d48b0a9a8195e48bf1d109d9754af8d350cbb7cae286c10602b8"
+    },
+    {
+      "bytes": 18613,
+      "path": "crates/foreplay-player/src/continuum_metal_timing.rs",
+      "sha256": "cff7c1651e9c966be0ee56c47d371f8769d5b8317198509c7571ee743c29f793"
+    },
+    {
+      "bytes": 3049,
+      "path": "crates/foreplay-player/src/lib.rs",
+      "sha256": "139bcd2ef6479311ef766d56986f6495e3cb24121e7b93b97ed9714d63148550"
+    },
+    {
+      "bytes": 2705,
+      "path": "crates/foreplay-player/Cargo.toml",
+      "sha256": "ae0fce345f1b79b933c0c140ff3dc19eedadcf224f5a3ee362b33b7f5e461426"
+    },
+    {
+      "bytes": 100597,
+      "path": "crates/foreplay-player/src/runtime.rs",
+      "sha256": "677394e0654da8acad07a738c8d7f6c57de6882a6bbb5ba418432057b08761b8"
+    },
+    {
+      "bytes": 38000,
+      "path": "crates/foreplay-player/src/continuum_producer.rs",
+      "sha256": "30afc37cc66cfc38c7edbddd33186d657b710b0d2b325fe4307481c51c786242"
+    },
+    {
+      "bytes": 390074,
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "sha256": "2fa04d0ca2a264f6408b0d2de2791107805b9eb7cc309bca2c0fb6aee122c9b1"
+    },
+    {
+      "bytes": 296641,
+      "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "sha256": "94f8016bddfe039729c6b80d7d04818c97d400249aefd8a09deac846a51f3ac1"
+    },
+    {
+      "bytes": 1744,
+      "path": "docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+      "sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e"
+    },
+    {
+      "bytes": 69977,
+      "path": "crates/foreplay-player/src/bin/continuum_100k_runtime_proof.rs",
+      "sha256": "0d64c8c725130dbb79ca055c83d52da07ee3712789631dba67e70cc5e22b1257"
+    },
+    {
+      "bytes": 73527,
+      "path": "crates/foreplay-player/src/bin/continuum_gpu_timing_native_proof.rs",
+      "sha256": "bbdb1018a103370750dc678d98f5cee5bb682ee2e9fa9a73af52fb6e6e6a37fc"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "evidence_files": [
+    {
+      "bytes": 57288,
+      "path": "receipt.json",
+      "sha256": "761f166e05c9dd1a226e511be085b11a72505e3fe80d8e0d23bca4167bdca02d"
+    }
+  ],
+  "generated_by": "continuum_resident_subemitter_proof",
+  "note": "README.md is written after the proof run and is intentionally not listed; receipt.json is listed with sha256 + bytes",
+  "schema": "continuum.resident-subemitter-manifest/v1",
+  "source_files": [
+    {
+      "bytes": 260511,
+      "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "sha256": "c4a6443cb4dabfa483c01e7e00b41d8332bfba1995a6c53847996a8b021f7c93"
+    },
+    {
+      "bytes": 41552,
+      "path": "crates/foreplay-player/src/bin/continuum_resident_subemitter_proof.rs",
+      "sha256": "234a1825097bcf2a13d52f4abc6d6f835813dcb7a38df0ea4c9a08362b794614"
+    }
+  ]
+}

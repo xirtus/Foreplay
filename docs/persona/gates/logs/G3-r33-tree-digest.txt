@@ -1,0 +1,3 @@
+computed_at_utc 2026-12-21T17:12:31Z
+paths 4193 files 4193 missing 0 total_bytes 765897431
+source_tree_content_sha256 84fe4420a6ef8516556da3cac93fd3de657376b683714b4f040b5fb1bb08069d

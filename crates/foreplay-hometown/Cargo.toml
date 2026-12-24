@@ -1,0 +1,70 @@
+[package]
+name = "foreplay-hometown"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Whole buildings as data: rooms, walls, furniture and the real layers behind them (studs, wires, insulation, drywall, joists, roof layers), edited by clicking and broken by load, shaking, impact and fire"
+
+[features]
+default = []
+# Buildings that bend, break and fall: rapier3d moves the pieces.
+collapse = ["dep:rapier3d", "rapier3d/parallel", "dep:rayon"]
+# A building, a car, fire and the giant in one place, each feeling the others.
+block = ["collapse", "dep:foreplay-gameplay"]
+# Draws buildings through Tessera scatter, with dust and sparks by Iguazu.
+render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:foreplay-tessera-scatter", "dep:foreplay-iguazu", "dep:matsynth"]
+# The town house with every brick, slate and sash, laid by Polymour's building tools.
+brickwork = ["render", "landmark"]
+# Any building of Polymour's kit as parts that break.
+landmark = ["dep:foreplay-polyamour"]
+# The building studio: click, change, look inside, break.
+studio = ["brickwork", "collapse", "dep:egui", "dep:egui-wgpu"]
+# Its window, the program `hometown-studio`.
+app = ["studio", "dep:winit", "dep:egui-winit"]
+
+[[bin]]
+name = "hometown"
+path = "src/bin/hometown.rs"
+required-features = ["render", "collapse"]
+
+[[bin]]
+name = "hometown-studio"
+path = "src/bin/hometown_studio.rs"
+required-features = ["studio"]
+
+[dependencies]
+bevy_math = { workspace = true }
+serde = { workspace = true }
+rapier3d = { workspace = true, optional = true }
+rayon = { version = "1", optional = true }
+wgpu = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+winit = { workspace = true, optional = true }
+egui = { workspace = true, optional = true }
+egui-wgpu = { workspace = true, optional = true }
+egui-winit = { version = "0.36", optional = true }
+foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter", optional = true }
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "b2a2a9a", optional = true }
+foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
+# Drives the cars.
+foreplay-gameplay = { path = "../foreplay-gameplay", optional = true }
+# Lays the bricks, slates and sashes of the town house.
+foreplay-polyamour = { path = "../foreplay-polyamour", optional = true }
+
+[dev-dependencies]
+foreplay-crumple = { path = "../foreplay-crumple" }
+serde_json = { workspace = true }
+
+[[example]]
+name = "townhouse_smash"
+required-features = ["brickwork", "collapse"]
+
+[[example]]
+name = "demolition"
+required-features = ["landmark", "collapse"]
+
+[lints]
+workspace = true

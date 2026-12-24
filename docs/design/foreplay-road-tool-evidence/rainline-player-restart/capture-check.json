@@ -1,0 +1,33 @@
+{
+  "sizes_px": {
+    "clean-terrace.png": [
+      2560,
+      1600
+    ],
+    "601-cuts-ruts.png": [
+      2560,
+      1600
+    ],
+    "rain-in-ruts.png": [
+      2560,
+      1600
+    ],
+    "601-leaves-terrace.png": [
+      2560,
+      1600
+    ],
+    "before-quit-ruts.png": [
+      2560,
+      1600
+    ],
+    "after-reload-ruts.png": [
+      2560,
+      1600
+    ],
+    "601-back-over-ruts.png": [
+      2560,
+      1600
+    ]
+  },
+  "before_and_after_reload_pngs_identical": true
+}

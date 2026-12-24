@@ -8,23 +8,34 @@
 //! - Right PIE controls: ▶ Play, ⏸ Pause, ⏭ Step, ⏹ Stop, World Tick count
 //! - Theme preset switcher: Studio Obsidian Pro (macOS Logic Pro 11 + Final Cut Pro 11) <-> Classic Godot Slate
 
-use egui::{Color32, RichText, Ui};
 use crate::ForeplayEditorApp;
-use crate::{EditorWorkspace, PhysicsBackendChoice};
 use crate::modals::ActiveModal;
 use crate::tabs::console::LogLevel;
 use crate::theme::{
-    CHROMA_CYAN_2D, CHROMA_EMERALD_THREEJS, CHROMA_GOLD_POLYAMOUR,
-    COLOR_ERROR_RED, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED,
-    COLOR_WARN_YELLOW, EditorThemePreset, STUDIO_OBSIDIAN_ACCENT,
+    CHROMA_CYAN_2D, CHROMA_EMERALD_THREEJS, CHROMA_GOLD_POLYAMOUR, COLOR_ERROR_RED,
+    COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED, COLOR_WARN_YELLOW, EditorThemePreset,
+    STUDIO_OBSIDIAN_ACCENT,
 };
 use crate::widgets::studio_lcd_hud;
+use crate::{EditorWorkspace, PhysicsBackendChoice};
+use egui::{Color32, RichText, Ui};
 
 pub fn render_top_bar(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     // Row 1: Top Menu Bar, Center Studio LCD HUD, and Transport Controls
     ui.horizontal(|ui| {
-        // Engine Logo
-        ui.label(RichText::new("FOREPLAY v1.1.0").strong().color(STUDIO_OBSIDIAN_ACCENT));
+        // Engine Logo + 1-Click Switch to Worldcraft SexOS Dark Glass Shell
+        ui.label(
+            RichText::new("FOREPLAY v1.1.0")
+                .strong()
+                .color(STUDIO_OBSIDIAN_ACCENT),
+        );
+        if ui
+            .button(RichText::new("✦ Worldcraft").color(crate::theme::CHROMA_CYAN_2D))
+            .on_hover_text("Switch to SexOS Dark Borderless Glass Worldcraft HUD (Tab)")
+            .clicked()
+        {
+            app.worldcraft.shell = crate::worldcraft::WorkspaceShell::Worldcraft;
+        }
         ui.separator();
 
         // 1. Scene Menu
@@ -39,14 +50,20 @@ pub fn render_top_bar(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             }
             if ui.button("💾 Save Scene").clicked() {
                 let name = app.session.tree.active_scene.name.clone();
-                app.log(LogLevel::Info, format!("Scene '{name}' saved successfully."));
+                app.log(
+                    LogLevel::Info,
+                    format!("Scene '{name}' saved successfully."),
+                );
                 ui.close();
             }
             ui.separator();
             if ui.button("📤 Export Scene as Godot .tscn").clicked() {
                 let tscn = app.export_active_scene_tscn();
                 ui.ctx().copy_text(tscn.clone());
-                app.log(LogLevel::Info, format!("Exported Godot .tscn ({} bytes) to clipboard", tscn.len()));
+                app.log(
+                    LogLevel::Info,
+                    format!("Exported Godot .tscn ({} bytes) to clipboard", tscn.len()),
+                );
                 ui.close();
             }
             if ui.button("📥 Import Skate Spot Demo .tscn").clicked() {
@@ -111,12 +128,24 @@ pub fn render_top_bar(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             }
             ui.separator();
             ui.menu_button("🎨 Theme Preset", |ui| {
-                if ui.selectable_label(app.theme_preset == EditorThemePreset::StudioObsidianPro, "Studio Obsidian Pro (Logic & FCP)").clicked() {
+                if ui
+                    .selectable_label(
+                        app.theme_preset == EditorThemePreset::StudioObsidianPro,
+                        "Studio Obsidian Pro (Logic & FCP)",
+                    )
+                    .clicked()
+                {
                     app.theme_preset = EditorThemePreset::StudioObsidianPro;
                     app.log(LogLevel::Info, "Applied theme: Studio Obsidian Pro");
                     ui.close();
                 }
-                if ui.selectable_label(app.theme_preset == EditorThemePreset::ClassicGodotSlate, "Classic Godot Slate").clicked() {
+                if ui
+                    .selectable_label(
+                        app.theme_preset == EditorThemePreset::ClassicGodotSlate,
+                        "Classic Godot Slate",
+                    )
+                    .clicked()
+                {
                     app.theme_preset = EditorThemePreset::ClassicGodotSlate;
                     app.log(LogLevel::Info, "Applied theme: Classic Godot Slate");
                     ui.close();
@@ -127,10 +156,18 @@ pub fn render_top_bar(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         ui.separator();
 
         // Undo / Redo
-        if ui.button("↩ Undo").on_hover_text("Undo last command (Ctrl+Z)").clicked() {
+        if ui
+            .button("↩ Undo")
+            .on_hover_text("Undo last command (Ctrl+Z)")
+            .clicked()
+        {
             app.undo();
         }
-        if ui.button("↪ Redo").on_hover_text("Redo last command (Ctrl+Y)").clicked() {
+        if ui
+            .button("↪ Redo")
+            .on_hover_text("Redo last command (Ctrl+Y)")
+            .clicked()
+        {
             app.redo();
         }
 
@@ -162,17 +199,29 @@ pub fn render_top_bar(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         let timecode_secs = app.animation_state.playhead_secs as f64;
         let bpm = 120.0f32;
         let active_nodes = app.session.tree.active_scene.nodes.len();
-        studio_lcd_hud(ui, timecode_secs, bpm, app.fps, active_nodes, app.play_in_editor_running);
+        studio_lcd_hud(
+            ui,
+            timecode_secs,
+            bpm,
+            app.fps,
+            active_nodes,
+            app.play_in_editor_running,
+        );
 
         // Right: Play-In-Editor (PIE) Transport Controls
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             // Stop button
-            let stop_btn = egui::Button::new(RichText::new("⏹ Stop").color(if app.play_in_editor_running {
-                COLOR_ERROR_RED
-            } else {
-                COLOR_TEXT_MUTED
-            }));
-            if ui.add_enabled(app.play_in_editor_running, stop_btn).clicked() {
+            let stop_btn = egui::Button::new(RichText::new("⏹ Stop").color(
+                if app.play_in_editor_running {
+                    COLOR_ERROR_RED
+                } else {
+                    COLOR_TEXT_MUTED
+                },
+            ));
+            if ui
+                .add_enabled(app.play_in_editor_running, stop_btn)
+                .clicked()
+            {
                 app.pie_stop();
             }
 
@@ -188,21 +237,28 @@ pub fn render_top_bar(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             } else {
                 "⏸ Pause"
             };
-            let pause_btn = egui::Button::new(RichText::new(pause_label).color(if app.play_in_editor_paused {
-                COLOR_WARN_YELLOW
-            } else {
-                Color32::WHITE
-            }));
-            if ui.add_enabled(app.play_in_editor_running, pause_btn).clicked() {
+            let pause_btn = egui::Button::new(RichText::new(pause_label).color(
+                if app.play_in_editor_paused {
+                    COLOR_WARN_YELLOW
+                } else {
+                    Color32::WHITE
+                },
+            ));
+            if ui
+                .add_enabled(app.play_in_editor_running, pause_btn)
+                .clicked()
+            {
                 app.pie_pause();
             }
 
             // Play button
-            let play_btn = egui::Button::new(RichText::new("▶ Play").color(if app.play_in_editor_running && !app.play_in_editor_paused {
-                COLOR_SUCCESS_GREEN
-            } else {
-                Color32::WHITE
-            }));
+            let play_btn = egui::Button::new(RichText::new("▶ Play").color(
+                if app.play_in_editor_running && !app.play_in_editor_paused {
+                    COLOR_SUCCESS_GREEN
+                } else {
+                    Color32::WHITE
+                },
+            ));
             if ui.add(play_btn).clicked() {
                 app.pie_play();
             }
@@ -249,7 +305,9 @@ pub fn render_scene_tabs(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             };
 
             let title_text = if is_active {
-                RichText::new(format!("{icon}{}.fscn", doc.title)).strong().color(Color32::WHITE)
+                RichText::new(format!("{icon}{}.fscn", doc.title))
+                    .strong()
+                    .color(Color32::WHITE)
             } else {
                 RichText::new(format!("{icon}{}.fscn", doc.title)).color(COLOR_TEXT_MUTED)
             };
@@ -268,7 +326,11 @@ pub fn render_scene_tabs(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         }
 
         // Add Scene Tab button
-        if ui.button("➕").on_hover_text("Open or create another scene tab").clicked() {
+        if ui
+            .button("➕")
+            .on_hover_text("Open or create another scene tab")
+            .clicked()
+        {
             let new_name = format!("Scene_{}", app.open_scenes.len() + 1);
             app.open_or_switch_scene(new_name, None);
         }

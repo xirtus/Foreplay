@@ -1,0 +1,147 @@
++ find /mnt/x17stick/x17vk -name '*.x17part00'
++ read -r p
++ sleep 720
++ trap finish EXIT
++ sleep 30
++ W=/tmp/x17vk-run
++ rm -rf /tmp/x17vk-run
++ mkdir -p /tmp/x17vk-run
++ cp -r /mnt/x17stick/x17vk/bin /mnt/x17stick/x17vk/lib /mnt/x17stick/x17vk/icd /tmp/x17vk-run/
++ chmod +x /tmp/x17vk-run/bin/tessera-second-backend-probe
++ PROBE=/tmp/x17vk-run/bin/tessera-second-backend-probe
++ export LD_LIBRARY_PATH=/tmp/x17vk-run/lib
++ LD_LIBRARY_PATH=/tmp/x17vk-run/lib
++ FULL=(--stacks 700 --slices 720 --width 1024 --height 576 --warmup 1)
++ run nvk-min nouveau_icd.json --skip-dag
++ local label=nvk-min icd=nouveau_icd.json
++ shift 2
++ mkdir -p /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-min
++ VK_DRIVER_FILES=/tmp/x17vk-run/icd/nouveau_icd.json
++ timeout 180 /tmp/x17vk-run/bin/tessera-second-backend-probe --out /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-min --backend vulkan --label nvk-min --skip-dag
++ local rc=0
++ local oc ad
+++ grep -o '"outcome": *"[^"]*"' /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-min/receipt.json
+++ head -1
++ oc='"outcome": "no_adapter"'
+++ grep -o '"driver_info": *"[^"]*"' /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-min/receipt.json
+++ head -1
++ ad=
++ echo 'nvk-min exit=0 "outcome": "no_adapter" '
++ V7=no
++ grep -q ' x17.vk.auto=1' /proc/cmdline
++ V7=yes
++ cat /proc/cmdline
++ '[' yes = no ']'
++ run nvk-1m-a nouveau_icd.json --stacks 700 --slices 720 --width 1024 --height 576 --warmup 1
++ local label=nvk-1m-a icd=nouveau_icd.json
++ shift 2
++ mkdir -p /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-a
++ VK_DRIVER_FILES=/tmp/x17vk-run/icd/nouveau_icd.json
++ timeout 180 /tmp/x17vk-run/bin/tessera-second-backend-probe --out /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-a --backend vulkan --label nvk-1m-a --stacks 700 --slices 720 --width 1024 --height 576 --warmup 1
++ local rc=0
++ local oc ad
+++ grep -o '"outcome": *"[^"]*"' /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-a/receipt.json
+++ head -1
++ oc='"outcome": "no_adapter"'
+++ grep -o '"driver_info": *"[^"]*"' /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-a/receipt.json
+++ head -1
++ ad=
++ echo 'nvk-1m-a exit=0 "outcome": "no_adapter" '
++ run nvk-1m-b nouveau_icd.json --stacks 700 --slices 720 --width 1024 --height 576 --warmup 1
++ local label=nvk-1m-b icd=nouveau_icd.json
++ shift 2
++ mkdir -p /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-b
++ VK_DRIVER_FILES=/tmp/x17vk-run/icd/nouveau_icd.json
++ timeout 180 /tmp/x17vk-run/bin/tessera-second-backend-probe --out /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-b --backend vulkan --label nvk-1m-b --stacks 700 --slices 720 --width 1024 --height 576 --warmup 1
++ local rc=0
++ local oc ad
+++ grep -o '"outcome": *"[^"]*"' /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-b/receipt.json
+++ head -1
++ oc='"outcome": "no_adapter"'
+++ grep -o '"driver_info": *"[^"]*"' /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-b/receipt.json
+++ head -1
++ ad=
++ echo 'nvk-1m-b exit=0 "outcome": "no_adapter" '
++ run nvk-1m-c nouveau_icd.json --stacks 700 --slices 720 --width 1024 --height 576 --warmup 1
++ local label=nvk-1m-c icd=nouveau_icd.json
++ shift 2
++ mkdir -p /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-c
++ VK_DRIVER_FILES=/tmp/x17vk-run/icd/nouveau_icd.json
++ timeout 180 /tmp/x17vk-run/bin/tessera-second-backend-probe --out /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-c --backend vulkan --label nvk-1m-c --stacks 700 --slices 720 --width 1024 --height 576 --warmup 1
++ local rc=0
++ local oc ad
+++ grep -o '"outcome": *"[^"]*"' /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-c/receipt.json
+++ head -1
++ oc='"outcome": "no_adapter"'
+++ grep -o '"driver_info": *"[^"]*"' /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-c/receipt.json
+++ head -1
++ ad=
++ echo 'nvk-1m-c exit=0 "outcome": "no_adapter" '
+++ ls '/usr/share/vulkan/icd.d/nouveau_icd*.json'
+++ head -1
++ SYS_ICD=
++ '[' -n '' ']'
++ run anv-1m intel_icd.json --stacks 700 --slices 720 --width 1024 --height 576 --warmup 1
++ local label=anv-1m icd=intel_icd.json
++ shift 2
++ mkdir -p /mnt/x17stick/x17vk/results/20261222T185829Z/anv-1m
++ VK_DRIVER_FILES=/tmp/x17vk-run/icd/intel_icd.json
++ timeout 180 /tmp/x17vk-run/bin/tessera-second-backend-probe --out /mnt/x17stick/x17vk/results/20261222T185829Z/anv-1m --backend vulkan --label anv-1m --stacks 700 --slices 720 --width 1024 --height 576 --warmup 1
++ local rc=0
++ local oc ad
+++ grep -o '"outcome": *"[^"]*"' /mnt/x17stick/x17vk/results/20261222T185829Z/anv-1m/receipt.json
+++ head -1
++ oc='"outcome": "no_adapter"'
+++ grep -o '"driver_info": *"[^"]*"' /mnt/x17stick/x17vk/results/20261222T185829Z/anv-1m/receipt.json
+++ head -1
++ ad=
++ echo 'anv-1m exit=0 "outcome": "no_adapter" '
++ run lvp-1m lvp_icd.json --stacks 700 --slices 720 --width 1024 --height 576 --warmup 1
++ local label=lvp-1m icd=lvp_icd.json
++ shift 2
++ mkdir -p /mnt/x17stick/x17vk/results/20261222T185829Z/lvp-1m
++ VK_DRIVER_FILES=/tmp/x17vk-run/icd/lvp_icd.json
++ timeout 180 /tmp/x17vk-run/bin/tessera-second-backend-probe --out /mnt/x17stick/x17vk/results/20261222T185829Z/lvp-1m --backend vulkan --label lvp-1m --stacks 700 --slices 720 --width 1024 --height 576 --warmup 1
++ local rc=0
++ local oc ad
+++ grep -o '"outcome": *"[^"]*"' /mnt/x17stick/x17vk/results/20261222T185829Z/lvp-1m/receipt.json
+++ head -1
++ oc='"outcome": "passed"'
+++ grep -o '"driver_info": *"[^"]*"' /mnt/x17stick/x17vk/results/20261222T185829Z/lvp-1m/receipt.json
+++ head -1
++ ad='"driver_info": "Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2)"'
++ echo 'lvp-1m exit=0 "outcome": "passed" "driver_info": "Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2)"'
++ for f in "$R"/*/run.log
++ grep -v DEBUG /mnt/x17stick/x17vk/results/20261222T185829Z/anv-1m/run.log
++ tail -400
++ rm -f /mnt/x17stick/x17vk/results/20261222T185829Z/anv-1m/run.log
++ for f in "$R"/*/run.log
++ grep -v DEBUG /mnt/x17stick/x17vk/results/20261222T185829Z/lvp-1m/run.log
++ tail -400
++ rm -f /mnt/x17stick/x17vk/results/20261222T185829Z/lvp-1m/run.log
++ for f in "$R"/*/run.log
++ grep -v DEBUG /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-a/run.log
++ tail -400
++ rm -f /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-a/run.log
++ for f in "$R"/*/run.log
++ grep -v DEBUG /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-b/run.log
++ tail -400
++ rm -f /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-b/run.log
++ for f in "$R"/*/run.log
++ grep -v DEBUG /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-c/run.log
++ tail -400
++ rm -f /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-c/run.log
++ for f in "$R"/*/run.log
++ grep -v DEBUG /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-min/run.log
++ tail -400
++ rm -f /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-min/run.log
++ finish
++ dmesg
++ echo '[x17vk] done'
+[x17vk] done
++ restore
++ '[' -f /mnt/x17stick/ventoy/ventoy.json.x17-backup ']'
++ '[' -f /mnt/x17stick/ventoy/ventoy.json.x17-none ']'
++ sync
++ sync
++ reboot -f

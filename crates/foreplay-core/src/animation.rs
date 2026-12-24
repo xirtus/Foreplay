@@ -178,7 +178,9 @@ impl AnimationPlayer {
     }
 
     pub fn current_clip(&self) -> Option<&AnimationClip> {
-        self.current_animation.as_deref().and_then(|name| self.animations.get(name))
+        self.current_animation
+            .as_deref()
+            .and_then(|name| self.animations.get(name))
     }
 
     /// Advances playback position by `dt` seconds, handling looping and ping-pong bounds.
@@ -273,7 +275,8 @@ impl AnimationPlayer {
                     if let Some(pos) = sample_vec3_track(keyframes, t, *interpolation)
                         && let Some(node) = target_node
                     {
-                        node.properties.insert("translation".into(), IrValue::Vec3(pos));
+                        node.properties
+                            .insert("translation".into(), IrValue::Vec3(pos));
                     }
                 }
                 AnimationTrack::RotationQuatTrack {
@@ -284,7 +287,8 @@ impl AnimationPlayer {
                     if let Some(rot) = sample_quat_track(keyframes, t, *interpolation)
                         && let Some(node) = target_node
                     {
-                        node.properties.insert("rotation".into(), IrValue::Quat(rot));
+                        node.properties
+                            .insert("rotation".into(), IrValue::Quat(rot));
                     }
                 }
                 AnimationTrack::Scale3DTrack {
@@ -306,7 +310,11 @@ impl AnimationPlayer {
                         // Check if keyframe was crossed in this dt interval
                         let prev_t = (t - dt * self.speed_scale).max(0.0);
                         if (prev_t > t || k.time >= prev_t) && k.time <= t {
-                            method_calls.push((node_path.clone(), k.method.clone(), k.args.clone()));
+                            method_calls.push((
+                                node_path.clone(),
+                                k.method.clone(),
+                                k.args.clone(),
+                            ));
                         }
                     }
                 }
@@ -439,7 +447,11 @@ fn sample_value_track(
             let factor_f64 = f64::from(factor);
             let interp = match mode {
                 InterpolationMode::Nearest => {
-                    if factor < 0.5 { *v0 } else { *v1 }
+                    if factor < 0.5 {
+                        *v0
+                    } else {
+                        *v1
+                    }
                 }
                 InterpolationMode::Linear => v0 + (v1 - v0) * factor_f64,
                 InterpolationMode::Cubic => {
@@ -597,7 +609,11 @@ impl AnimationNodeStateMachine {
     }
 
     /// Advances active crossfade and checks parameter conditions for auto-advance transitions.
-    pub fn advance(&mut self, dt: f32, parameters: &BTreeMap<String, IrValue>) -> Vec<(String, f32)> {
+    pub fn advance(
+        &mut self,
+        dt: f32,
+        parameters: &BTreeMap<String, IrValue>,
+    ) -> Vec<(String, f32)> {
         // 1. Check auto-advance conditions from current state if not actively transitioning
         if self.xfade_progress >= 1.0 {
             for t in &self.transitions {
@@ -633,7 +649,11 @@ impl AnimationNodeStateMachine {
         }
 
         let mut weights = Vec::new();
-        let curr_clip = self.states.get(&self.current_state).cloned().unwrap_or_default();
+        let curr_clip = self
+            .states
+            .get(&self.current_state)
+            .cloned()
+            .unwrap_or_default();
 
         if let Some(ref prev) = self.previous_state {
             let prev_clip = self.states.get(prev).cloned().unwrap_or_default();
@@ -690,10 +710,7 @@ impl BlendSpace1D {
         let p1 = &self.points[idx];
 
         let factor = ((blend_val - p0.0) / (p1.0 - p0.0)).clamp(0.0, 1.0);
-        vec![
-            (p0.1.clone(), 1.0 - factor),
-            (p1.1.clone(), factor),
-        ]
+        vec![(p0.1.clone(), 1.0 - factor), (p1.1.clone(), factor)]
     }
 }
 

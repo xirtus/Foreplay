@@ -1,0 +1,336 @@
+:root {
+  color-scheme: dark;
+  font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --edge:clamp(12px,1.7vw,30px);
+  --fg:#f3f7ff; --faint:#aebbd0; --blue:#98d3ff; --green:#90f5d7;
+  --panel:linear-gradient(145deg, #192334ed, #0b111eea);
+  --over:#cdeaff16; --selected:#5fb8ff33;
+}
+* { box-sizing:border-box }
+body { margin:0; overflow:hidden; color:var(--fg); background:#1b2e41; user-select:none; font-variant-numeric:tabular-nums }
+[hidden] { display:none!important }
+.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(100%) }
+#world { position:fixed; inset:0; overflow:hidden }
+#scene { position:absolute; top:50%; left:50%; width:clamp(100vw,177.68vh,136vw); aspect-ratio:1672 / 941; transform:translate(-50%,-50%); background-position:center; background-size:100% 100% }
+#scene::after { content:''; position:absolute; inset:0; pointer-events:none; background:radial-gradient(ellipse at center, transparent 38%, #030a1760) }
+#wires { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible }
+.connection,.shadow { fill:none; stroke:#a3f8e0; stroke-width:2; stroke-linecap:round }
+.shadow { stroke:#10243866; stroke-width:5 }
+#arc { stroke-dasharray:5 7 }
+#bond circle,#ball { filter:drop-shadow(0 0 4px #62fce3) }
+button, input { font:inherit; color:inherit; border:0; padding:0; background:none; font-variant-numeric:tabular-nums }
+button { display:inline-flex; align-items:center; justify-content:center; gap:8px; cursor:pointer; border-radius:8px; min-width:38px; min-height:36px; padding-inline:9px; white-space:nowrap; position:relative; flex:none }
+button:disabled { opacity:.46; cursor:default }
+button[aria-pressed=true],button[aria-expanded=true]:not(#collapse) { color:var(--blue); background:var(--selected); box-shadow:inset 0 0 0 1px #89caff21 }
+button:not(:disabled):hover { background-color:var(--over); color:white }
+button:not(:disabled):active { transform:translateY(1px) }
+:focus-visible { outline:2px solid #bae7ff; outline-offset:2px }
+i, svg { flex:none; display:inline-flex; align-items:center; justify-content:center; font-style:normal }
+svg { width:19px; height:19px; stroke-width:1.75; stroke-linejoin:round; stroke-linecap:round }
+.hit { position:absolute; min-height:0; min-width:0; border-radius:3px }
+#hero { left:45%; width:10%; top:35%; height:45% }
+#drone { left:59%; top:29%; width:12%; height:11% }
+.hit[aria-pressed=true],.hit:hover:not(:disabled) {
+  --bracket:linear-gradient(#cceeff,#cceeff);
+  background:var(--bracket) left top, var(--bracket) left top, var(--bracket) right top,var(--bracket) right top,
+    var(--bracket) left bottom, var(--bracket) left bottom, var(--bracket) right bottom,var(--bracket) right bottom;
+  background-size:12px 1.5px,1.5px 12px; background-repeat:no-repeat; box-shadow:none;
+  filter:drop-shadow(0 1px 3px #001329a0)
+}
+.glass {
+  position:fixed; display:flex; align-items:center; gap:3px; padding:6px;
+  background:var(--panel); backdrop-filter:blur(22px); border-radius:14px;
+  box-shadow:0 9px 30px #02061645, inset 0 0 0 1px #b8dfff20, inset 0 1.5px 0 #ffffff0d;
+}
+.divider { width:1px; height:18px; margin:0 4px; background:#dbe8ff28 }
+.caption, .words { display:none }
+.expanded .caption,.expanded .words { display:inline }
+#objects,#format,#transport { top:var(--edge); height:48px }
+#objects { inset-inline-start:var(--edge) }
+#objects .mark { color:var(--blue); width:32px }
+#objects .mark svg { width:22px; height:22px }
+.photo { width:29px; height:29px; border-radius:6px; box-shadow:inset 0 0 0 1px #ffffff25; background-repeat:no-repeat }
+.photo.hero { background-size:1200% auto; background-position:50.3% 38.2% }
+.photo.drone { background-size:960% auto; background-position:66.5% 30.4% }
+#objects button { padding-inline:5px }
+.expanded #objects button { padding-inline-end:10px }
+#objects [aria-pressed=true] .photo { outline:1.5px solid var(--blue) }
+#format { inset-inline-end:var(--edge) }
+#labels b { font:550 17px/1 -apple-system,BlinkMacSystemFont,sans-serif }
+#transport,#rule,#testbench,#notice { left:50%; transform:translateX(-50%) }
+.primary { background:#267c68; color:#effff8; min-width:48px }
+.primary:not(:disabled):hover { background:#359b82 }
+.primary svg { width:16px; height:16px; fill:currentColor }
+[dir=rtl] #undo svg,[dir=rtl] #redo svg { transform:scaleX(-1) }
+#tools { flex-direction:column; inset-inline-start:var(--edge); top:48%; transform:translateY(-50%); gap:5px }
+#tools .divider { height:1px; width:70%; margin:3px auto }
+#tools button { width:100%; justify-content:flex-start; min-height:39px; padding-inline:11px }
+#tools svg { width:20px; height:20px }
+#properties { inset-inline-end:var(--edge); top:48%; transform:translateY(-50%); width:230px; padding:13px; display:block }
+.expanded #properties { width:265px }
+#properties header { display:flex; align-items:center; gap:9px }
+#actor { color:var(--fg); font-size:13px; font-weight:550 }
+#actor svg { color:var(--blue) }
+#collapse { margin-inline-start:auto; min-height:29px; min-width:29px; color:var(--faint); padding:4px }
+#collapse svg { width:15px; height:15px }
+#collapse[aria-expanded=false] svg { transform:rotate(180deg) }
+#controls { border-top:1px solid #dae6ff20; margin-top:12px; padding-top:7px }
+.prop { display:flex; align-items:center; gap:10px; min-height:42px; position:relative }
+.prop i { width:22px; color:#d9e9ff }
+.prop i svg { width:21px; height:21px }
+.prop .caption { color:#dbe8f8; font-size:12px }
+.expanded .prop { padding-top:20px; margin-top:8px; min-height:58px }
+.expanded .prop .caption { position:absolute; top:2px; inset-inline-start:0 }
+input[type=range] { appearance:none; flex:1; min-width:45px; width:100%; border-radius:4px; height:24px; cursor:ew-resize; direction:ltr; background:linear-gradient(to right, #95cfff 0 var(--p), #cedcff36 var(--p) 100%) center/100% 3px no-repeat }
+input[type=range]::-webkit-slider-thumb { appearance:none; background:#dfedff; border-radius:50%; width:11px; height:11px; box-shadow:0 1px 5px #0008 }
+input[type=range]::-moz-range-thumb { background:#dfedff; border:0; border-radius:50%; width:11px; height:11px }
+.val { display:flex; align-items:center; justify-content:center; gap:4px; min-height:32px; padding:0 7px; border-radius:7px; background:#e0edff0e; direction:ltr }
+.val input { width:3.6ch; text-align:center; height:30px; appearance:textfield; border-radius:5px; cursor:text }
+input::-webkit-inner-spin-button,input::-webkit-outer-spin-button { appearance:none; margin:0 }
+.val:hover { background:var(--over) }
+.unit { font-size:11px; color:#bfccdf; line-height:1 }
+.prop .val { justify-content:space-between; width:65px }
+.val:focus-within { outline:2px solid var(--blue); background:#080e19 }
+.val input:focus-visible { outline:0 }
+#rule { bottom:var(--edge); padding:8px 10px; gap:11px; min-height:64px; max-width:calc(100vw - 24px); border-radius:16px }
+.group { display:flex; gap:10px; align-items:center; position:relative; padding:3px 6px; border-radius:9px; min-height:42px }
+.group .caption { color:#cdd9ec; font-size:12px }
+#rule .val { background:#c5dfff15; font-weight:600; font-size:15px; min-width:64px }
+#rule .unit { font-weight:400; font-size:13px }
+#rule .operand { font:450 19px/1 system-ui; color:#ccd8ee }
+#rule .operator { color:var(--green) }
+#rule .operator svg { width:22px; height:22px }
+#rule .group svg { width:21px; height:21px }
+#rule .group .photo { width:31px; height:31px; border-radius:50% }
+.relation { display:flex; gap:5px; align-items:center; direction:ltr }
+#rule .relation svg { width:25px; color:#acc4df }
+#rule .result .relation svg,.result { color:var(--green) }
+#rule .group.result { background:#5ceaaf0c }
+#rule .group.dim { color:var(--faint) }
+#rule .group.dim .relation { opacity:.58 }
+#rule .group.dim .val { background:#dbefff0a }
+#rule [data-state] { gap:6px; padding:0 6px; background:#ffffff09 }
+#rule [data-state=true] { color:var(--green) }
+#rule [data-state=false],#rule .closed { color:#ffbf8e }
+#rule .flag svg { height:16px; width:16px }
+#rule .group output { white-space:nowrap }
+#rule .gate { min-width:54px; justify-content:center }
+#rule .jumpline { display:flex; gap:7px; align-items:center; white-space:nowrap }
+#rule .jumpline b { font-size:14px; font-weight:550 }
+#languages { inset-inline-end:var(--edge); top:calc(var(--edge) + 55px); z-index:8; min-width:164px; flex-direction:column; align-items:stretch; background:#101929f7 }
+#languages button { justify-content:space-between }
+#testbench { top:calc(var(--edge) + 60px); width:min(340px,92vw); display:block; padding:9px 14px }
+.sim-top { display:flex; align-items:center; gap:10px; color:#bdcde3 }
+.sim-top button { padding:0; min-height:28px; min-width:28px }
+.sim-top svg { width:16px; height:16px }
+#actual { color:var(--fg); margin-inline-start:auto; font-size:14px; white-space:nowrap }
+#ruler { display:flex; align-items:center; gap:8px; height:44px; position:relative; padding-inline-end:15px }
+#origin { width:22px }
+#ruler-line { height:1px; background:#aec8ec7a; flex:1; position:relative }
+#sample { position:absolute; inset-inline-start:30px; width:calc(100% - 45px); opacity:0; height:36px; margin:0 }
+#ruler:focus-within { outline:1px solid var(--blue); outline-offset:1px; border-radius:4px }
+#marker,#guide { position:absolute; top:0; transform:translate(-50%,-50%) }
+#marker { left:0; background:#29485a; border-radius:50%; width:30px; height:30px; color:var(--green); box-shadow:inset 0 0 0 1px #8df6d6bb }
+#guide { border-left:2px solid #ffce95; height:15px }
+#trace { text-align:center; color:var(--green); display:flex; gap:7px; align-items:center; justify-content:center; font-size:12px; min-height:22px }
+#trace svg { width:17px; height:17px }
+#tip,#notice { position:fixed; pointer-events:none; background:#0c1424fa; color:#f2f7ff; padding:8px 12px; font-size:12px; line-height:1.4; max-width:min(300px,90vw); border-radius:9px; box-shadow:0 4px 16px #0004, inset 0 0 0 1px #ffffff21; z-index:10 }
+#notice { top:25%; color:#ffd1a4; width:max-content }
+.clean .glass:not(#format),.clean .hit,.clean #wires,.clean #format > :not(#focus) { display:none }
+.clean #format { opacity:.7 }
+@media (max-width:1100px) {
+  :root { --edge:12px }
+  #properties { width:203px }
+  .expanded #properties { width:221px }
+  #objects .mark,#objects .divider { display:none }
+  #rule { gap:4px }
+}
+@media (max-width:900px) {
+  #objects .caption,#format .caption,#transport .caption { display:none }
+  .expanded #objects button { padding-inline:5px }
+  #properties,.expanded #properties { width:184px; padding:10px; top:53% }
+  .prop { gap:6px }
+  #rule { flex-wrap:wrap; width:max-content; justify-content:center; padding:6px }
+  #rule .group { gap:6px }
+  .expanded #rule .group .caption { font-size:11px }
+  #rule .group .photo { width:28px; height:28px }
+  #tools button { padding-inline:9px }
+}
+@media (max-height:680px) {
+  :root { --edge:10px }
+  #properties,.expanded #properties { top:54%; padding:10px }
+  .expanded .prop { min-height:48px; padding-top:14px; margin-top:6px }
+  #tools { top:54% }
+  #testbench { top:65px; padding:6px 10px }
+  #ruler { height:37px }
+  #controls { margin-top:6px; padding-top:3px }
+}
+@media (pointer:coarse) {
+  button,#tools button { min-height:44px; min-width:44px }
+  #objects,#format,#transport { height:55px }
+  .prop { min-height:44px }
+}
+
+/* The rule is an equation. Its operands and the spatial preview keep a common axis in RTL locales. */
+#rule { direction:ltr }
+#rule .caption { unicode-bidi:isolate }
+[lang=ar] #rule .caption { direction:rtl }
+#rule .operand { color:#d8e4f4 }
+#rule .relation .photo { width:34px; height:34px }
+#world::before, #scene, .photo { background-image:url(../rooftop.png) }
+#world::before { content:''; position:absolute; inset:-32px; background-position:center; background-size:cover; filter:blur(22px) brightness(.38) }
+#rule .group.gate { padding-inline:9px }
+#rule .caption:empty { display:none }
+@media (max-aspect-ratio: 3/2) {
+  #scene { left:46% }
+  [dir=rtl] #scene { left:51% }
+}
+@media (min-aspect-ratio: 19/10) {
+  #scene { width:185vh; mask-image:linear-gradient(90deg, transparent, black 8% 92%, transparent) }
+}
+@media (max-width:1000px) {
+  #rule .jumpline { flex-direction:column; gap:3px }
+  #rule .jumpline .caption { white-space:nowrap }
+  #rule[data-tool=jump] .group { gap:20px }
+}
+@media (max-width:900px) {
+  #scene { width:136vw; left:43%; top:47%; mask-image:linear-gradient(transparent,black 6% 92%,transparent) }
+  [dir=rtl] #scene { left:50% }
+  #rule[data-tool=jump] .group { gap:10px }
+  #properties,.expanded #properties { width:176px }
+  #rule .group { gap:5px }
+  .prop .val { min-width:63px }
+  #tools button { min-width:38px; padding-inline:8px }
+}
+@media (max-width:740px), (max-aspect-ratio: 9/10) {
+  #scene,[dir=rtl] #scene { width:min(187vw,157vh); left:44%; top:41%; mask-image:linear-gradient(transparent,black 14% 78%,transparent) }
+  #transport,#format,#objects { height:44px; padding:3px; gap:0 }
+  #objects .mark,#objects .divider,#format .divider,#transport .divider { display:none }
+  #objects .caption,#format .caption,#transport .caption { display:none }
+  #transport button,#format button,#objects button { min-width:33px; padding:4px }
+  #tools { top:calc(var(--edge) + 52px); left:50%; right:auto; transform:translateX(-50%); flex-direction:row; padding:4px; gap:3px }
+  #tools .divider { height:17px; width:1px; margin:0 2px }
+  #tools button { width:auto; min-height:36px; justify-content:center; gap:4px; font-size:12px }
+  #properties,.expanded #properties { inset:auto 50% calc(var(--edge) + 98px) auto; transform:translateX(50%); width:min(94vw,470px); padding:8px; display:flex; align-items:stretch; gap:8px }
+  #properties header { flex-direction:column; justify-content:center; gap:4px }
+  #actor { display:none }
+  #collapse { display:none }
+  #controls { margin:0; padding:0; border-top:0; display:flex; flex:1; gap:5px }
+  .prop, .expanded .prop { flex:1; min-width:0; display:grid; grid-template-columns:24px auto; justify-items:center; padding:2px; gap:3px; margin:0 }
+  .prop .val { min-width:0; width:100%; justify-content:center; padding:0 3px }
+  .prop .unit { font-size:10px }
+  .prop input[type=range] { grid-row:2; grid-column:1 / -1; margin:0 }
+  .expanded .prop .caption { position:static; grid-row:1; grid-column:1 / -1; font-size:11px; text-align:center }
+  .expanded .prop input[type=range] { grid-row:3 }
+  #testbench { top:calc(var(--edge) + 101px); padding:5px 12px }
+  .sim-top { font-size:12px }
+  #ruler { height:34px }
+  #rule { width:max-content; max-width:calc(100% - 12px); padding:5px; gap:3px; border-radius:11px }
+  #rule .relation .photo { width:24px; height:24px }
+  #rule .relation { gap:2px }
+  #rule .group { padding:4px; gap:4px }
+  #rule .group .relation svg { width:17px }
+  #rule .val { padding:0 4px; min-width:46px; font-size:13px; gap:1px }
+  #rule .unit { font-size:11px }
+  #rule .operand { font-size:15px }
+  #rule .operator svg { width:16px }
+  #rule .group .operand { display:inline-block }
+  #rule .jumpline { gap:2px }
+  #rule .jumpline b { font-size:12px }
+  #rule .group .jumpline .caption { max-width:15vw; white-space:normal; font-size:10px; text-align:center }
+  #rule[data-tool=jump] .group { gap:7px }
+  #languages { top:calc(var(--edge) + 46px) }
+}
+@media (max-width:590px) {
+  :root { --edge:6px }
+  #tools button { min-width:54px; flex-direction:column; padding:3px; font-size:10px; gap:0 }
+  #tools button .caption { max-width:19vw; overflow-wrap:anywhere; white-space:normal }
+  #transport button,#objects button,#format button { min-width:30px; min-height:36px; padding:2px }
+  #objects .photo { width:26px; height:26px }
+  #tools { top:56px; width:max-content }
+}
+@media (max-width:360px) {
+  #transport #reset { display:none }
+  #rule .group .relation .photo { width:20px; height:20px }
+  #rule .operator svg { width:14px }
+  .prop .val { padding:0; font-size:12px }
+  .prop { grid-template-columns:19px auto }
+  #properties header { display:none }
+}
+@media (max-height:560px) and (orientation:landscape) {
+  :root { --edge:5px }
+  #scene,[dir=rtl] #scene { width:160vh; left:48%; top:45%; mask-image:linear-gradient(90deg, transparent, black 10% 90%, transparent) }
+  #properties,.expanded #properties { top:49%; bottom:auto; left:auto; right:5px; transform:translateY(-50%); display:block; width:155px; padding:6px }
+  #properties header { display:none }
+  #tools { left:5px; right:auto; top:49%; transform:translateY(-50%); flex-direction:column; gap:0 }
+  #tools .divider { display:none }
+  #tools button { width:100%; min-width:30px; padding:4px; min-height:32px; justify-content:center }
+  #tools .caption { display:none }
+  #controls { display:block; margin:0; border:0; padding:0 }
+  .prop, .expanded .prop { display:flex; flex-direction:row; gap:4px; min-height:38px; margin:0; padding:1px }
+  .expanded .prop { padding-top:14px; min-height:50px }
+  .prop .val { width:55px; padding:0; font-size:12px; min-width:55px }
+  .prop i { width:17px }
+  .expanded .prop .caption { position:absolute; font-size:10px; top:1px }
+  #rule { padding:4px; min-height:42px }
+  #rule .group { flex-direction:row; min-height:33px }
+  #rule .group .caption { display:none }
+  #rule .jumpline { flex-direction:row }
+  #rule .relation .photo { width:24px; height:24px }
+  #testbench { top:57px; width:min(300px,46vw); padding:4px 8px }
+  #trace { min-height:18px }
+  #ruler { height:30px }
+}
+@media (prefers-reduced-motion:reduce) {
+  button:not(:disabled):active { transform:none }
+}
+
+/* Pictograms act as object references. The same selection ring appears in the scene. */
+#rule .reference { border-radius:50%; padding:0; min-width:0; min-height:0; background:none; box-shadow:none }
+#rule .reference[aria-pressed=true] .photo { outline:1px solid var(--blue); outline-offset:1px }
+#rule .reference:hover .photo { outline:2px solid white; outline-offset:1px }
+#scene .hit.highlight { background-color:#a0dbff20; outline:1px solid var(--blue) }
+#destination { position:absolute; background:#92f7cf; top:-4px; height:9px; width:2px }
+#rule .sentence { display:none; font-size:12px; text-align:center; color:#dbe9f9 }
+.expanded #rule:not([data-tool=jump]) { flex-wrap:wrap; width:min(512px,calc(100vw - 20px)); justify-content:center; row-gap:3px }
+.expanded #rule:not([data-tool=jump]) .group .caption { display:none }
+.expanded #rule:not([data-tool=jump]) .group { flex-direction:row }
+.expanded #rule:not([data-tool=jump]) .group .operand { display:inline-block }
+.expanded #rule:not([data-tool=jump]) .sentence { display:block; flex:1 0 100%; padding:2px 4px 3px; max-width:100%; text-wrap:balance }
+.expanded #rule[data-tool=access] { width:min(595px,calc(100vw - 20px)) }
+.expanded #rule[data-tool=access] .group .caption { display:inline }
+.expanded #rule[data-tool=access] #near .caption { display:none }
+@media (max-width:740px) {
+  .expanded #rule[data-tool=access] .group .caption { display:none }
+  .expanded #rule:not([data-tool=jump]) .sentence { font-size:11px; line-height:1.35 }
+  #rule[data-tool=access] .group.gate { min-width:30px; padding-inline:4px }
+  #pass { padding:2px; min-width:0; min-height:30px }
+}
+
+/* Keep the test ruler to the side of the actor on short landscape screens. */
+@media (orientation:landscape) and (max-height:560px) {
+  #testbench { transform:none; left:56px; width:min(32vw,290px); top:66px }
+  #testbench .sim-top { gap:4px }
+  #sim-text { display:none }
+  #trace { font-size:10px }
+  #tools .caption { display:none }
+  #tools button { flex-direction:row }
+  #languages { max-height:calc(100vh - 80px); overflow:auto }
+  .expanded #rule:not([data-tool=jump]) .sentence { padding:0; font-size:10px }
+}
+@media (max-width:590px) and (min-height:561px) {
+  #transport button,#format button,#objects button { min-width:clamp(30px,9.2vw,43px); min-height:40px }
+  #format,#transport,#objects { min-height:46px }
+}
+
+@media (forced-colors:active) {
+  .glass { border:1px solid CanvasText }
+  button[aria-pressed=true] { outline:2px solid Highlight }
+  #rule .reference[aria-pressed=true] { outline:2px solid Highlight }
+  #rule .reference, #objects button, .photo { forced-color-adjust:none }
+  input[type=range] { appearance:auto }
+}
+
+@media (max-height:560px) and (orientation:landscape) {
+  .expanded #rule[data-tool=access] .group .caption { display:none }
+}

@@ -1,0 +1,2067 @@
+{
+  "adapter": {
+    "backend": "Metal",
+    "device_adapter_name": "Apple M5",
+    "device_type": "IntegratedGpu",
+    "tessera_view_adapter_name": "Apple M5",
+    "window_surface_target_format": "Bgra8Unorm"
+  },
+  "capture_host": {
+    "actual_eframe_window": true,
+    "capture_env": {
+      "FOREPLAY_VIEW_MODE_3D": "TesseraVisBuf",
+      "FOREPLAY_WINDOW_CAPTURE_DIR": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/tessera-eframe-window-v1",
+      "FOREPLAY_WINDOW_CAPTURE_HOLD_MS": 0,
+      "FOREPLAY_WINDOW_CAPTURE_TIMEOUT_MS": 20000,
+      "FOREPLAY_WINDOW_CAPTURE_ZERO_COPY_FRAMES": 3
+    },
+    "eframe_run_native": true,
+    "egui_ui_passes_in_window": 480,
+    "os_screen_recording_used": false,
+    "requested_snapshot_present": true,
+    "screenshot_method": "egui::ViewportCommand::Screenshot -> eframe/egui-wgpu captures the window's rendered swapchain texture (output_frame.texture, after the egui render pass, before queue.present) and returns it as egui::Event::Screenshot { image: Arc<ColorImage> } on a later frame",
+    "screenshot_received_at_ms": null,
+    "screenshot_received_at_ui_pass": null,
+    "screenshot_requested_at_ms": 842.0735000000001,
+    "screenshot_requested_at_ui_pass": 4,
+    "surface_status": {
+      "acquire_occluded_calls": 479,
+      "acquire_other_status_calls": 0,
+      "last_non_success_status": "Occluded"
+    },
+    "window": {
+      "inner_size_px": [
+        2880,
+        1732
+      ],
+      "is_visible": true,
+      "monitor": {
+        "name": "Monitor #41057",
+        "scale_factor": 2.0,
+        "size_px": [
+          3024,
+          1964
+        ]
+      },
+      "outer_size_px": [
+        2880,
+        1796
+      ],
+      "scale_factor": 2.0,
+      "title": "Foreplay Sandbox"
+    }
+  },
+  "date": "2026-12-22",
+  "elapsed_ms": 20035.658000000003,
+  "frame_history": [
+    {
+      "elapsed_ms": 666.258833,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 1,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 1,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 0
+    },
+    {
+      "elapsed_ms": 754.612583,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 2,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 2,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 1
+    },
+    {
+      "elapsed_ms": 837.2135830000001,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 3,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 3,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 2
+    },
+    {
+      "elapsed_ms": 842.0735000000001,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 4,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 4,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 3
+    },
+    {
+      "elapsed_ms": 847.4010410000001,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 5,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 5,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 4
+    },
+    {
+      "elapsed_ms": 852.010708,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 6,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 6,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 5
+    },
+    {
+      "elapsed_ms": 856.799083,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 7,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 7,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 6
+    },
+    {
+      "elapsed_ms": 861.667583,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 8,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 8,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 7
+    },
+    {
+      "elapsed_ms": 867.208666,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 9,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 9,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 8
+    },
+    {
+      "elapsed_ms": 872.207958,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 10,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 10,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 9
+    },
+    {
+      "elapsed_ms": 877.2445,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 11,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 11,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 10
+    },
+    {
+      "elapsed_ms": 882.138375,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 12,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 12,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 11
+    },
+    {
+      "elapsed_ms": 886.785708,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 13,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 13,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 12
+    },
+    {
+      "elapsed_ms": 891.5585,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 14,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 14,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 13
+    },
+    {
+      "elapsed_ms": 899.545125,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 15,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 15,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 14
+    },
+    {
+      "elapsed_ms": 904.30975,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 16,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 16,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 15
+    },
+    {
+      "elapsed_ms": 909.507708,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 17,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 17,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 16
+    },
+    {
+      "elapsed_ms": 914.292833,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 18,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 18,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 17
+    },
+    {
+      "elapsed_ms": 918.785041,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 19,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 19,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 18
+    },
+    {
+      "elapsed_ms": 923.1235,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 20,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 20,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 19
+    },
+    {
+      "elapsed_ms": 927.9421249999999,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 21,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 21,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 20
+    },
+    {
+      "elapsed_ms": 932.696416,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 22,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 22,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 21
+    },
+    {
+      "elapsed_ms": 937.3105,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 23,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 23,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 22
+    },
+    {
+      "elapsed_ms": 941.8980409999999,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 24,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 24,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 23
+    },
+    {
+      "elapsed_ms": 946.934708,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 25,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 25,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 24
+    },
+    {
+      "elapsed_ms": 952.1362909999999,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 26,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 26,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 25
+    },
+    {
+      "elapsed_ms": 957.115458,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 27,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 27,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 26
+    },
+    {
+      "elapsed_ms": 961.964583,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 28,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 28,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 27
+    },
+    {
+      "elapsed_ms": 966.6368749999999,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 29,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 29,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 28
+    },
+    {
+      "elapsed_ms": 973.2849580000001,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 30,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 30,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 29
+    },
+    {
+      "elapsed_ms": 978.217541,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 31,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 31,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 30
+    },
+    {
+      "elapsed_ms": 983.3773329999999,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 32,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 32,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 31
+    },
+    {
+      "elapsed_ms": 988.189291,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 33,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 33,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 32
+    },
+    {
+      "elapsed_ms": 993.285625,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 34,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 34,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 33
+    },
+    {
+      "elapsed_ms": 998.067208,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 35,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 35,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 34
+    },
+    {
+      "elapsed_ms": 1002.673416,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 36,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 36,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 35
+    },
+    {
+      "elapsed_ms": 1008.758708,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 37,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 37,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 36
+    },
+    {
+      "elapsed_ms": 1013.3122910000001,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 38,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 38,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 37
+    },
+    {
+      "elapsed_ms": 1017.8950410000001,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 39,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 39,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 38
+    },
+    {
+      "elapsed_ms": 1022.7955410000001,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 40,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 40,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 39
+    },
+    {
+      "elapsed_ms": 1027.817041,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 41,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 41,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 40
+    },
+    {
+      "elapsed_ms": 1032.802875,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 42,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 42,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 41
+    },
+    {
+      "elapsed_ms": 1037.747625,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 43,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 43,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 42
+    },
+    {
+      "elapsed_ms": 1042.3523750000002,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 44,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 44,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 43
+    },
+    {
+      "elapsed_ms": 1046.6243749999999,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 45,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 45,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 44
+    },
+    {
+      "elapsed_ms": 1051.1499159999998,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 46,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 46,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 45
+    },
+    {
+      "elapsed_ms": 1055.95525,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 47,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 47,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 46
+    },
+    {
+      "elapsed_ms": 1060.8539159999998,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 48,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 48,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 47
+    },
+    {
+      "elapsed_ms": 1065.64375,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 49,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 49,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 48
+    },
+    {
+      "elapsed_ms": 1070.402875,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 50,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 50,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 49
+    },
+    {
+      "elapsed_ms": 1075.135833,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 51,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 51,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 50
+    },
+    {
+      "elapsed_ms": 1080.055375,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 52,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 52,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 51
+    },
+    {
+      "elapsed_ms": 1084.177083,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 53,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 53,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 52
+    },
+    {
+      "elapsed_ms": 1088.8552499999998,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 54,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 54,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 53
+    },
+    {
+      "elapsed_ms": 1093.48025,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 55,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 55,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 54
+    },
+    {
+      "elapsed_ms": 1098.139416,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 56,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 56,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 55
+    },
+    {
+      "elapsed_ms": 1102.94975,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 57,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 57,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 56
+    },
+    {
+      "elapsed_ms": 1107.8250409999998,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 58,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 58,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 57
+    },
+    {
+      "elapsed_ms": 1112.811458,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 59,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 59,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 58
+    },
+    {
+      "elapsed_ms": 1117.408541,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 60,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 60,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 59
+    },
+    {
+      "elapsed_ms": 1121.8623750000002,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 61,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 61,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 60
+    },
+    {
+      "elapsed_ms": 1126.46625,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 62,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 62,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 61
+    },
+    {
+      "elapsed_ms": 1131.790666,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 63,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 63,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 62
+    },
+    {
+      "elapsed_ms": 1136.3205,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 64,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 64,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 63
+    },
+    {
+      "elapsed_ms": 1140.9290409999999,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 65,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 65,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 64
+    },
+    {
+      "elapsed_ms": 1145.5968329999998,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 66,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 66,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 65
+    },
+    {
+      "elapsed_ms": 1151.492333,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 67,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 67,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 66
+    },
+    {
+      "elapsed_ms": 1159.842291,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 68,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 68,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 67
+    },
+    {
+      "elapsed_ms": 1164.3100829999998,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 69,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 69,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 68
+    },
+    {
+      "elapsed_ms": 1169.18225,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 70,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 70,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 69
+    },
+    {
+      "elapsed_ms": 1174.054625,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 71,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 71,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 70
+    },
+    {
+      "elapsed_ms": 1179.009916,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 72,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 72,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 71
+    },
+    {
+      "elapsed_ms": 1183.958666,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 73,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 73,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 72
+    },
+    {
+      "elapsed_ms": 1188.988583,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 74,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 74,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 73
+    },
+    {
+      "elapsed_ms": 1193.95325,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 75,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 75,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 74
+    },
+    {
+      "elapsed_ms": 1198.971708,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 76,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 76,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 75
+    },
+    {
+      "elapsed_ms": 1203.6552080000001,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 77,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 77,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 76
+    },
+    {
+      "elapsed_ms": 1208.634791,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 78,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 78,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 77
+    },
+    {
+      "elapsed_ms": 1213.700416,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 79,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 79,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 78
+    },
+    {
+      "elapsed_ms": 1218.7445,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 80,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 80,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 79
+    },
+    {
+      "elapsed_ms": 1223.812416,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 81,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 81,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 80
+    },
+    {
+      "elapsed_ms": 1228.647708,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 82,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 82,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 81
+    },
+    {
+      "elapsed_ms": 1233.853625,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 83,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 83,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 82
+    },
+    {
+      "elapsed_ms": 1238.7537909999999,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 84,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 84,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 83
+    },
+    {
+      "elapsed_ms": 1243.28775,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 85,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 85,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 84
+    },
+    {
+      "elapsed_ms": 1248.108333,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 86,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 86,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 85
+    },
+    {
+      "elapsed_ms": 1252.518583,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 87,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 87,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 86
+    },
+    {
+      "elapsed_ms": 1257.3738329999999,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 88,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 88,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 87
+    },
+    {
+      "elapsed_ms": 1262.506083,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 89,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 89,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 88
+    },
+    {
+      "elapsed_ms": 1267.680541,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 90,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 90,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 89
+    },
+    {
+      "elapsed_ms": 1272.5075829999998,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 91,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 91,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 90
+    },
+    {
+      "elapsed_ms": 1277.46425,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 92,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 92,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 91
+    },
+    {
+      "elapsed_ms": 1282.635041,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 93,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 93,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 92
+    },
+    {
+      "elapsed_ms": 1287.8135829999999,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 94,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 94,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 93
+    },
+    {
+      "elapsed_ms": 1293.014125,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 95,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 95,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 94
+    },
+    {
+      "elapsed_ms": 1298.264583,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 96,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 96,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 95
+    },
+    {
+      "elapsed_ms": 1303.3945410000001,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 97,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 97,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 96
+    },
+    {
+      "elapsed_ms": 1308.5169999999998,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 98,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 98,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 97
+    },
+    {
+      "elapsed_ms": 1313.8529999999998,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 99,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 99,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 98
+    },
+    {
+      "elapsed_ms": 1321.223958,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 100,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 100,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 99
+    },
+    {
+      "elapsed_ms": 1326.2486250000002,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 101,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 101,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 100
+    },
+    {
+      "elapsed_ms": 1331.5787500000001,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 102,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 102,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 101
+    },
+    {
+      "elapsed_ms": 1336.711625,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 103,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 103,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 102
+    },
+    {
+      "elapsed_ms": 1342.752333,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 104,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 104,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 103
+    },
+    {
+      "elapsed_ms": 1348.182208,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 105,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 105,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 104
+    },
+    {
+      "elapsed_ms": 1353.5664160000001,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 106,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 106,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 105
+    },
+    {
+      "elapsed_ms": 1359.485291,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 107,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 107,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 106
+    },
+    {
+      "elapsed_ms": 1365.026,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 108,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 108,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 107
+    },
+    {
+      "elapsed_ms": 1370.6360829999999,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 109,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 109,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 108
+    },
+    {
+      "elapsed_ms": 1375.886708,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 110,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 110,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 109
+    },
+    {
+      "elapsed_ms": 1381.583958,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 111,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 111,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 110
+    },
+    {
+      "elapsed_ms": 1386.946625,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 112,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 112,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 111
+    },
+    {
+      "elapsed_ms": 1392.2552910000002,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 113,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 113,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 112
+    },
+    {
+      "elapsed_ms": 1397.394416,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 114,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 114,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 113
+    },
+    {
+      "elapsed_ms": 1402.519333,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 115,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 115,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 114
+    },
+    {
+      "elapsed_ms": 1407.2562500000001,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 116,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 116,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 115
+    },
+    {
+      "elapsed_ms": 1412.4535,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 117,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 117,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 116
+    },
+    {
+      "elapsed_ms": 1417.898833,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 118,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 118,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 117
+    },
+    {
+      "elapsed_ms": 1423.3645,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 119,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 119,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 118
+    },
+    {
+      "elapsed_ms": 1428.626666,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 120,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 120,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 119
+    },
+    {
+      "elapsed_ms": 1433.954041,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 121,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 121,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 120
+    },
+    {
+      "elapsed_ms": 1439.49675,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 122,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 122,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 121
+    },
+    {
+      "elapsed_ms": 1444.436083,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 123,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 123,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 122
+    },
+    {
+      "elapsed_ms": 1449.5143750000002,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 124,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 124,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 123
+    },
+    {
+      "elapsed_ms": 1454.827208,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 125,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 125,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 124
+    },
+    {
+      "elapsed_ms": 1460.146666,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 126,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 126,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 125
+    },
+    {
+      "elapsed_ms": 1465.0549580000002,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 127,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 127,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 126
+    },
+    {
+      "elapsed_ms": 1469.765875,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 128,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 128,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 127
+    }
+  ],
+  "gate_flags": {
+    "g3o_actual_eframe_window_opened": true,
+    "g3o_actual_eframe_window_zero_copy_verified": false,
+    "g3o_same_device_host_installed_in_window": true,
+    "g3o_window_screenshot_captured": false,
+    "t01_closed": false,
+    "ta_closed_for_gate_capture_wave_e": true
+  },
+  "handoff": {
+    "adapter_same": true,
+    "device_same": true,
+    "host_install_ok": true,
+    "instance_same": true,
+    "queue_same": true,
+    "setup_kind": "Existing",
+    "where": "crates/foreplay-editor/src/main.rs: native_options.wgpu_options = existing_device_wgpu_configuration(app.render_device); app.install_tessera_egui_wgpu_host(cc.wgpu_render_state)"
+  },
+  "limitations": [
+    "BLOCKED: the macOS console screen was locked (CGSSessionScreenIsLocked=1) during this run. wgpu surface acquire returned CurrentSurfaceTexture::Occluded on every attempt (see capture_host.surface_status); egui-wgpu's default SurfaceErrorAction::SkipFrame meant no egui render pass, no queue.present and no window screenshot capture. g3o_actual_eframe_window_zero_copy_verified is therefore false even though the same-device host and the app-side gpu-only TesseraVisBuf draw path ran in the real eframe window.",
+    "When a screenshot is captured it is eframe's own in-window screenshot (egui-wgpu readback of the rendered window surface texture), not an OS-level desktop screenshot. On this locked run `screencapture -x` returned an all-black 3024x1964 frame.",
+    "Counters are per editor UI pass (egui may run more than one pass per presented window frame); they show the production draw path was reached and the zero-copy branch taken, not a timing measurement.",
+    "Only ViewMode3D::TesseraVisBuf is exercised; the fixed 168-triangle sphere scene is the gate-style scene, not a general scene or a 1M-triangle test. t01_closed remains false.",
+    "The window was launched from a non-interactive terminal session with a locked console display; no user input was given to the window (no menu/drag/focus interaction tested)."
+  ],
+  "mode": "ENGINE R&D / Track X convergence / Wave I G3o (actual eframe window, same-device Tessera VisBuf zero-copy present)",
+  "schema": "foreplay.tessera_eframe_window.v1",
+  "status": "timeout",
+  "tessera_view": {
+    "available": true,
+    "dispatch_counts": {
+      "clear_workgroups": [
+        2400,
+        1,
+        1
+      ],
+      "composite_instances": 1,
+      "composite_vertices": 3,
+      "finalize_workgroups": [
+        1,
+        1,
+        1
+      ],
+      "hw_fallback_indirect": true,
+      "raster_workgroups": [
+        8,
+        1,
+        1
+      ],
+      "shade_workgroups": [
+        64,
+        38,
+        1
+      ]
+    },
+    "error": null,
+    "height": 300,
+    "last_submit_ms": 76.195834,
+    "scene_counts": {
+      "cluster_vertices": 648,
+      "clusters": 8,
+      "draw_items": 7,
+      "instances": 7,
+      "source_vertices": 648,
+      "triangles": 240
+    },
+    "scene_digest": 9967261490091137669,
+    "vram": {
+      "compressed_geometry_bytes": 9012,
+      "compression_ratio": 3.770972037283622,
+      "equivalent_uncompressed_bytes": 33984,
+      "uncompressed_vertex_buffer_bytes": 0
+    },
+    "width": 512
+  },
+  "zero_copy": {
+    "basis": "in the real eframe window: every editor UI pass reaching ViewMode3D::TesseraVisBuf after the first does render_and_composite only (render_tessera_visbuf_frame_gpu_only) and paints the egui-wgpu native TextureId registered for the same-device host; the first pass does the single labelled CPU presentation copy + register_native_texture",
+    "cpu_presentation_frames": 1,
+    "host_install_ok": true,
+    "native_present_error": null,
+    "registered_native_texture": true,
+    "registrations": 1,
+    "same_device_host": true,
+    "stale_registrations_released": 0,
+    "tessera_frames_rendered": 480,
+    "tessera_renderer_builds": 1,
+    "validation_render_error": null,
+    "validation_render_scopes": 0,
+    "zero_copy_present_frames": 479
+  }
+}

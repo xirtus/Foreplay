@@ -1,0 +1,533 @@
+//! A small path tracer: one sun, a soft sky, a lens, on the processor.
+
+use bevy_math::{Vec2, Vec3, vec2, vec3};
+use std::f32::consts::{PI, TAU};
+
+#[derive(Clone, Copy)]
+pub struct Corner {
+    pub p: Vec3,
+    pub n: Vec3,
+    pub colour: Vec3,
+    pub uv: Vec2,
+}
+
+#[derive(Clone, Copy)]
+pub struct Tri {
+    pub c: [Corner; 3],
+    pub kind: u16,
+}
+
+/// What light finds at a point.
+#[derive(Clone, Copy)]
+pub struct Matter {
+    pub colour: Vec3,
+    /// Light that goes through and spreads on the other side.
+    pub through: Vec3,
+    pub rough: f32,
+    pub gloss: f32,
+    pub n: Vec3,
+    /// Thin layers in it mirror this wavelength, in nanometres, seen straight
+    /// on, and shorter ones aslant; and how strongly. 0 for none.
+    pub film: Vec2,
+}
+
+impl Matter {
+    /// How much of each colour it mirrors, where light and eye both stand at
+    /// `cos` from its face.
+    fn mirror(&self, cos: f32) -> Vec3 {
+        // Rough things do not turn to mirrors at their edges.
+        let edge = (1.0 - self.rough - self.gloss).max(0.0);
+        let plain = self.gloss + edge * (1.0 - cos).clamp(0.0, 1.0).powi(5);
+        if self.film.y == 0.0 {
+            return Vec3::splat(plain);
+        }
+        // Light bends far into the layers of pigment, so the shift stays small.
+        let peak = self.film.x * (1.0 - (1.0 - cos * cos).max(0.0) / 5.5).sqrt();
+        // What screen colours a band of 90 nm at that peak gives.
+        let bell = |at: f32, wide: f32| (-((peak - at) / wide).powi(2)).exp();
+        let band = vec3(
+            bell(628.0, 52.0) + 0.55 * bell(700.0, 45.0),
+            0.80 * bell(538.0, 38.0),
+            0.85 * bell(462.0, 34.0) + 0.07 * bell(680.0, 34.0),
+        );
+        Vec3::splat(plain) + band * self.film.y
+    }
+}
+
+struct Node {
+    low: Vec3,
+    high: Vec3,
+    /// A leaf holds `count` triangles from `at`; a branch its right child.
+    at: u32,
+    count: u32,
+}
+
+pub struct Rng(pub u64);
+
+impl Rng {
+    pub fn next(&mut self) -> f32 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ z >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ z >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ z >> 31) >> 40) as f32 / (1u64 << 24) as f32
+    }
+    fn disc(&mut self) -> Vec2 {
+        let (r, a) = (self.next().sqrt(), self.next() * TAU);
+        vec2(a.cos(), a.sin()) * r
+    }
+}
+
+pub struct Hit {
+    pub t: f32,
+    pub tri: u32,
+    pub u: f32,
+    pub v: f32,
+}
+
+pub struct Scene<'a> {
+    pub tris: Vec<Tri>,
+    nodes: Vec<Node>,
+    /// The matter at this place of this kind; none lets the ray pass.
+    /// The last number is the width of a pixel there.
+    pub matter: &'a (dyn Fn(u16, &Corner, bool, f32) -> Option<Matter> + Sync),
+    /// Light from far away, for bounces.
+    pub sky: &'a (dyn Fn(Vec3) -> Vec3 + Sync),
+    /// And what the camera sees there, out of focus.
+    pub backdrop: &'a (dyn Fn(Vec3) -> Vec3 + Sync),
+    pub sun: Vec3,
+    pub sunlight: Vec3,
+    /// Half its width, as a tangent.
+    pub sun_size: f32,
+}
+
+pub struct Lens {
+    pub eye: Vec3,
+    pub to: Vec3,
+    /// Height of the picture over the distance to it.
+    pub view: f32,
+    /// Radius of the opening, and how far off it is sharp.
+    pub open: f32,
+    pub focus: f32,
+}
+
+impl<'a> Scene<'a> {
+    pub fn build(mut self) -> Self {
+        let n = self.tris.len();
+        let boxes: Vec<(Vec3, Vec3)> = self
+            .tris
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.c.map(|c| c.p);
+                (a.min(b).min(c), a.max(b).max(c))
+            })
+            .collect();
+        let mut order: Vec<u32> = (0..n as u32).collect();
+        self.nodes = Vec::with_capacity(n);
+        split(&mut self.nodes, &boxes, &mut order, 0);
+        self.tris = order.iter().map(|&i| self.tris[i as usize]).collect();
+        self
+    }
+
+    pub fn new(
+        tris: Vec<Tri>,
+        matter: &'a (dyn Fn(u16, &Corner, bool, f32) -> Option<Matter> + Sync),
+        sky: &'a (dyn Fn(Vec3) -> Vec3 + Sync),
+        backdrop: &'a (dyn Fn(Vec3) -> Vec3 + Sync),
+        (sun, sunlight, sun_size): (Vec3, Vec3, f32),
+    ) -> Self {
+        Self {
+            tris,
+            nodes: Vec::new(),
+            matter,
+            sky,
+            backdrop,
+            sun: sun.normalize(),
+            sunlight,
+            sun_size,
+        }
+        .build()
+    }
+
+    fn corner(&self, h: &Hit) -> (Corner, Vec3) {
+        let t = &self.tris[h.tri as usize].c;
+        let w = 1.0 - h.u - h.v;
+        let mix = |f: fn(&Corner) -> Vec3| f(&t[0]) * w + f(&t[1]) * h.u + f(&t[2]) * h.v;
+        let c = Corner {
+            p: mix(|c| c.p),
+            n: mix(|c| c.n).normalize_or(Vec3::Y),
+            colour: mix(|c| c.colour),
+            uv: t[0].uv * w + t[1].uv * h.u + t[2].uv * h.v,
+        };
+        (
+            c,
+            (t[1].p - t[0].p).cross(t[2].p - t[0].p).normalize_or(c.n),
+        )
+    }
+
+    /// The first thing on the way that is really there.
+    fn cast(&self, from: Vec3, d: Vec3, far: f32, fine: f32) -> Option<(Hit, Matter, Vec3, Vec3)> {
+        let mut start = 0.0;
+        for _ in 0..12 {
+            let h = self.nearest(from, d, start, far)?;
+            let (c, face) = self.corner(&h);
+            let front = face.dot(d) < 0.0;
+            let kind = self.tris[h.tri as usize].kind;
+            if let Some(m) = (self.matter)(kind, &c, front, fine * h.t) {
+                let face = if front { face } else { -face };
+                return Some((h, m, c.p, face));
+            }
+            start = h.t * 1.000_01 + 1e-5;
+        }
+        None
+    }
+
+    fn nearest(&self, from: Vec3, d: Vec3, start: f32, far: f32) -> Option<Hit> {
+        let inv = d.recip();
+        let mut best = Hit {
+            t: far,
+            tri: u32::MAX,
+            u: 0.0,
+            v: 0.0,
+        };
+        let mut stack = [0u32; 64];
+        let mut top = 1;
+        while top > 0 {
+            top -= 1;
+            let i = stack[top] as usize;
+            let node = &self.nodes[i];
+            let (a, b) = ((node.low - from) * inv, (node.high - from) * inv);
+            let near = a.min(b).max_element().max(start);
+            if near > a.max(b).min_element().min(best.t) {
+                continue;
+            }
+            if node.count == 0 {
+                let (l, r) = (i as u32 + 1, node.at);
+                let mid = |n: u32| {
+                    let n = &self.nodes[n as usize];
+                    ((n.low + n.high) * 0.5 - from).dot(d)
+                };
+                let (x, y) = if mid(l) < mid(r) { (r, l) } else { (l, r) };
+                stack[top] = x;
+                stack[top + 1] = y;
+                top += 2;
+                continue;
+            }
+            for k in node.at..node.at + node.count {
+                let c = &self.tris[k as usize].c;
+                let (e, g) = (c[1].p - c[0].p, c[2].p - c[0].p);
+                let p = d.cross(g);
+                let det = e.dot(p);
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let s = (from - c[0].p) / det;
+                let u = s.dot(p);
+                let q = s.cross(e);
+                let v = d.dot(q);
+                let t = g.dot(q);
+                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > start && t < best.t {
+                    best = Hit { t, tri: k, u, v };
+                }
+            }
+        }
+        (best.tri != u32::MAX).then_some(best)
+    }
+
+    /// How much of the sun gets here, through thin things too.
+    fn sunny(&self, from: Vec3, d: Vec3) -> f32 {
+        f32::from(u8::from(self.cast(from, d, 1e6, 0.0).is_none()))
+    }
+
+    fn trace(&self, mut from: Vec3, mut d: Vec3, fine: f32, rng: &mut Rng) -> Vec3 {
+        let (mut sum, mut left) = (Vec3::ZERO, Vec3::ONE);
+        for bounce in 0..5 {
+            let Some((_, m, p, face)) =
+                self.cast(from, d, 1e6, if bounce == 0 { fine } else { 0.0 })
+            else {
+                sum += left
+                    * if bounce == 0 {
+                        (self.backdrop)(d)
+                    } else {
+                        (self.sky)(d)
+                    };
+                break;
+            };
+            let mut n = if m.n.dot(face) < 0.0 { -m.n } else { m.n };
+            if n.dot(d) > -0.02 {
+                n = (n - d * (n.dot(d) + 0.02)).normalize();
+            }
+            let off = 1e-4 * (1.0 + p.length() * 0.01);
+            let (side, up) = basis(self.sun);
+            let j = rng.disc() * self.sun_size;
+            let sun = (self.sun + side * j.x + up * j.y).normalize();
+            let facing = n.dot(sun);
+            let lit = if facing > 0.0 && face.dot(sun) > 0.0 {
+                let half = (sun - d).normalize();
+                let (nh, nv) = (n.dot(half).max(0.0), (-n.dot(d)).max(0.02));
+                let a2 = m.rough.powi(4).max(1e-5);
+                let k = nh * nh * (a2 - 1.0) + 1.0;
+                let fresnel = m.mirror(half.dot(sun));
+                let g = m.rough * m.rough * 0.5;
+                let vis = 0.25 / ((facing * (1.0 - g) + g) * (nv * (1.0 - g) + g));
+                let shine = fresnel * (a2 / (PI * k * k) * vis);
+                (m.colour / PI * (Vec3::ONE - fresnel) + shine.min(Vec3::splat(40.0))) * facing
+            } else if face.dot(sun) < 0.0 {
+                m.through / PI * facing.abs().max(0.05)
+            } else {
+                Vec3::ZERO
+            };
+            if lit.max_element() > 1e-4 {
+                let out = if face.dot(sun) > 0.0 { face } else { -face };
+                sum += left * lit * self.sunlight * self.sunny(p + out * off, sun);
+            }
+            // On to the next: a gleam, through, or back.
+            let fresnel = m.mirror(-n.dot(d));
+            let shiny = (fresnel.max_element() * (1.0 - 0.6 * m.rough)).clamp(0.02, 0.9);
+            let roll = rng.next();
+            let (side, up) = basis(n);
+            if roll < shiny {
+                let a2 = m.rough.powi(4);
+                let (x, a) = (rng.next(), rng.next() * TAU);
+                let cos = ((1.0 - x) / (1.0 + (a2 - 1.0) * x)).max(0.0).sqrt();
+                let sin = (1.0 - cos * cos).max(0.0).sqrt();
+                let h = side * (sin * a.cos()) + up * (sin * a.sin()) + n * cos;
+                d = (d - h * 2.0 * d.dot(h)).normalize();
+                if d.dot(face) <= 0.0 {
+                    break;
+                }
+                left *= fresnel / shiny;
+                from = p + face * off;
+            } else {
+                let r = rng.disc();
+                let up_ = (1.0 - r.length_squared()).max(0.0).sqrt();
+                let w = side * r.x + up * r.y + n * up_;
+                let (back, front) = (m.through.max_element(), m.colour.max_element());
+                let share = back / (back + front).max(1e-4);
+                left /= 1.0 - shiny;
+                if rng.next() < share {
+                    left *= m.through / share;
+                    d = -w;
+                    from = p - face * off;
+                } else {
+                    left *= m.colour * (Vec3::ONE - fresnel) / (1.0 - share);
+                    d = w;
+                    if d.dot(face) < 0.0 {
+                        d -= face * 2.0 * d.dot(face);
+                    }
+                    from = p + face * off;
+                }
+            }
+            if bounce > 1 {
+                let stay = left.max_element().clamp(0.05, 1.0);
+                if rng.next() > stay {
+                    break;
+                }
+                left /= stay;
+            }
+        }
+        sum
+    }
+
+    /// Light along a ray through clear things: each layer lets `through`
+    /// pass straight on and glows with `colour`, more where it is seen aslant.
+    /// Water takes `murk` of it for each length of the way past the focus.
+    fn clear(&self, from: Vec3, d: Vec3, focus: f32, murk: f32) -> Vec3 {
+        let (mut sum, mut left, mut start) = (Vec3::ZERO, Vec3::ONE, 0.0);
+        for _ in 0..160 {
+            let Some(h) = self.nearest(from, d, start, 1e6) else {
+                break;
+            };
+            start = h.t * 1.000_002 + 1e-6;
+            let (c, _) = self.corner(&h);
+            let kind = self.tris[h.tri as usize].kind;
+            let Some(m) = (self.matter)(kind, &c, true, 0.0) else {
+                continue;
+            };
+            let aslant = 1.0 / c.n.dot(d).abs().max(0.07);
+            let far = (-(h.t - focus).max(0.0) * murk).exp();
+            let stop = (Vec3::ONE - m.through.powf(aslant)) * far;
+            sum += left * stop * m.colour;
+            left *= Vec3::ONE - stop;
+            if left.max_element() < 0.01 {
+                return sum;
+            }
+        }
+        sum + left * (self.backdrop)(d)
+    }
+
+    /// As `picture`, of things light goes straight through.
+    pub fn glow(&self, lens: &Lens, size: (usize, usize), rays: usize, murk: f32) -> Vec<Vec3> {
+        self.expose(lens, size, rays, &|eye, d, _, _| {
+            self.clear(eye, d, lens.focus, murk)
+        })
+    }
+
+    pub fn picture(&self, lens: &Lens, size: (usize, usize), rays: usize) -> Vec<Vec3> {
+        self.expose(lens, size, rays, &|eye, d, fine, rng| {
+            self.trace(eye, d, fine, rng)
+        })
+    }
+
+    fn expose(
+        &self,
+        lens: &Lens,
+        (w, h): (usize, usize),
+        rays: usize,
+        see: &(dyn Fn(Vec3, Vec3, f32, &mut Rng) -> Vec3 + Sync),
+    ) -> Vec<Vec3> {
+        let ahead = (lens.to - lens.eye).normalize();
+        let right = ahead.cross(Vec3::Y).normalize();
+        let up = right.cross(ahead);
+        let row = std::sync::atomic::AtomicUsize::new(0);
+        let threads = std::thread::available_parallelism().map_or(4, usize::from);
+        let mut all = vec![Vec3::ZERO; w * h];
+        let parts: Vec<Vec<(usize, Vec<Vec3>)>> = std::thread::scope(|s| {
+            let work = || {
+                let mut done = Vec::new();
+                loop {
+                    let y = row.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if y >= h {
+                        return done;
+                    }
+                    let mut rng = Rng(y as u64 * 7_907_917 + 11);
+                    let line = (0..w)
+                        .map(|x| {
+                            let mut sum = Vec3::ZERO;
+                            for _ in 0..rays {
+                                let px = (x as f32 + rng.next() - w as f32 * 0.5) / h as f32;
+                                let py = (h as f32 * 0.5 - y as f32 - rng.next()) / h as f32;
+                                let d = ahead + (right * px + up * py) * lens.view;
+                                let at = lens.eye + d * lens.focus;
+                                let o = rng.disc() * lens.open;
+                                let eye = lens.eye + right * o.x + up * o.y;
+                                let c = see(
+                                    eye,
+                                    (at - eye).normalize(),
+                                    lens.view / h as f32,
+                                    &mut rng,
+                                );
+                                sum += c.min(Vec3::splat(12.0));
+                            }
+                            sum / rays as f32
+                        })
+                        .collect();
+                    done.push((y, line));
+                }
+            };
+            let hands: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+            hands
+                .into_iter()
+                .map(|h| h.join().expect("a thread stopped"))
+                .collect()
+        });
+        for (y, line) in parts.into_iter().flatten() {
+            all[y * w..(y + 1) * w].copy_from_slice(&line);
+        }
+        all
+    }
+}
+
+fn basis(n: Vec3) -> (Vec3, Vec3) {
+    let a = n.any_orthonormal_vector();
+    (a, n.cross(a))
+}
+
+fn split(nodes: &mut Vec<Node>, boxes: &[(Vec3, Vec3)], order: &mut [u32], base: u32) {
+    let hull = |o: &[u32]| {
+        o.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), &i| {
+            let (l, h) = boxes[i as usize];
+            (a.min(l), b.max(h))
+        })
+    };
+    let (low, high) = hull(order);
+    let me = nodes.len();
+    nodes.push(Node {
+        low,
+        high,
+        at: base,
+        count: order.len() as u32,
+    });
+    if order.len() <= 4 {
+        return;
+    }
+    // Cut where the boxes on both sides cost least.
+    let mid = |i: u32| boxes[i as usize].0 + boxes[i as usize].1;
+    let (a, b) = order.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), &i| {
+        (a.min(mid(i)), b.max(mid(i)))
+    });
+    let area = |(l, h): (Vec3, Vec3)| {
+        let e = (h - l).max(Vec3::ZERO);
+        e.x * e.y + e.y * e.z + e.z * e.x
+    };
+    let mut best = (f32::MAX, 0, 0.0);
+    for axis in 0..3 {
+        if b[axis] - a[axis] < 1e-7 {
+            continue;
+        }
+        const BINS: usize = 12;
+        let mut bins = [(0u32, Vec3::MAX, Vec3::MIN); BINS];
+        for &i in order.iter() {
+            let k = ((mid(i)[axis] - a[axis]) / (b[axis] - a[axis]) * BINS as f32) as usize;
+            let e = &mut bins[k.min(BINS - 1)];
+            *e = (
+                e.0 + 1,
+                e.1.min(boxes[i as usize].0),
+                e.2.max(boxes[i as usize].1),
+            );
+        }
+        for cut in 1..BINS {
+            let side = |r: &[(u32, Vec3, Vec3)]| {
+                let s = r.iter().fold((0, Vec3::MAX, Vec3::MIN), |s, e| {
+                    (s.0 + e.0, s.1.min(e.1), s.2.max(e.2))
+                });
+                if s.0 == 0 {
+                    f32::MAX
+                } else {
+                    s.0 as f32 * area((s.1, s.2))
+                }
+            };
+            let cost = side(&bins[..cut]) + side(&bins[cut..]);
+            if cost < best.0 {
+                best = (
+                    cost,
+                    axis,
+                    a[axis] + (b[axis] - a[axis]) * cut as f32 / BINS as f32,
+                );
+            }
+        }
+    }
+    let mut k = 0;
+    if best.0 < f32::MAX {
+        for i in 0..order.len() {
+            if mid(order[i])[best.1] < best.2 {
+                order.swap(i, k);
+                k += 1;
+            }
+        }
+    }
+    if k == 0 || k == order.len() {
+        k = order.len() / 2;
+    }
+    let (l, r) = order.split_at_mut(k);
+    split(nodes, boxes, l, base);
+    let right = nodes.len() as u32;
+    split(nodes, boxes, r, base + k as u32);
+    nodes[me].at = right;
+    nodes[me].count = 0;
+}
+
+/// Into the range of a screen: soft shoulders, a little contrast.
+pub fn develop(c: Vec3, light: f32) -> [u8; 3] {
+    let c = c * light;
+    let film = |x: f32| ((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)).clamp(0.0, 1.0);
+    let c = vec3(film(c.x), film(c.y), film(c.z));
+    c.to_array().map(|x| {
+        let s = if x < 0.003_130_8 {
+            x * 12.92
+        } else {
+            1.055 * x.powf(1.0 / 2.4) - 0.055
+        };
+        (s * 255.0 + 0.5) as u8
+    })
+}

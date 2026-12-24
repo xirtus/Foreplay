@@ -1,0 +1,21 @@
+{
+  "actors": {
+    "dialogue": 11,
+    "guide": 12,
+    "information": 272,
+    "novel": 1,
+    "world": 59
+  },
+  "backgrounds": 3,
+  "choices": 43,
+  "dialogues": 18,
+  "guide_rows": 11,
+  "pages": 759,
+  "private_sha256": "e00949c0f3ae87677324424b69ff268672c51019e32e9fb18ce7c0d5ff849fa7",
+  "schema": "foreplay.hyper_narrative/1",
+  "timed": 1,
+  "unsupported": {
+    "participant_only": 3,
+    "world": 1
+  }
+}

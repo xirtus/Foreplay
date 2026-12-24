@@ -1,0 +1,21 @@
+{
+  "counts": {
+    "bindings": 5,
+    "clips": 3,
+    "durations": 8,
+    "packages": 6,
+    "parameters": 21,
+    "verified_edges": 16
+  },
+  "files": {
+    "ladder-controls.json": {
+      "bytes": 127,
+      "sha256": "3d9786cd317c8eee7e9b2a936d58cd4ff07f066d8fd60d2f4ebe7d8f66cd0a95"
+    },
+    "ladder.bin": {
+      "bytes": 108,
+      "sha256": "6ed326790395c39741cc8ed5ea379cca2c2f1740d712559dbc1908c77fa11bc7"
+    }
+  },
+  "schema": "foreplay.ladder/1"
+}

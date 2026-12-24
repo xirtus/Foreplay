@@ -8,9 +8,15 @@ description = "Godot-style RenderingServer RIDs over hardware wgpu 30 (Clustered
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-core = { path = "../foreplay-core" }
+foreplay-anatomy = { path = "../foreplay-anatomy" }
+# Matsynth object bake: sun-time maps + sky visibility for static geometry (Rays House static tier).
+foreplay-matsynth = { workspace = true }
+foreplay-persona = { path = "../foreplay-persona" }
 foreplay-platform = { path = "../foreplay-platform" }
 bevy_math = { workspace = true }
 wgpu = { workspace = true }
+neptune = { workspace = true, features = ["full"] }
 egui = { workspace = true }
 egui-wgpu = { workspace = true }
 bytemuck = { workspace = true }
@@ -18,6 +24,13 @@ pollster = { workspace = true }
 image = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# `counters` turns on wgpu-hal's live resource counters. The `tessera_work_item_cap`
+# example reads `device.get_internal_counters()` around steady-state `render()` frames
+# to measure that no GPU resources are allocated per frame.
+wgpu = { workspace = true, features = ["counters"] }
 
 [lints]
 workspace = true

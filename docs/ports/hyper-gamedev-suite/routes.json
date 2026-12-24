@@ -1,0 +1,14 @@
+{
+  "actors": 22,
+  "bindings": {
+    "action": 7,
+    "collect": 1,
+    "deliver": 1,
+    "interact": 16,
+    "start": 4
+  },
+  "private_sha256": "253c43d7f7a7b24da4938c30bbb197f5e307b75bd587c53b4a90adf03072804c",
+  "property_sha256": "51ffec591f50f4a27cb5975e63e329435f6d5918b8767ff8efdbde83334d7599",
+  "schema": "foreplay.hyper_routes/1",
+  "traversal": 3
+}

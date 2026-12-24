@@ -1,0 +1,178 @@
+{
+  "schema": "tessera-perf-comparison-v1",
+  "date": "2026-12-22",
+  "board_item": "Wave H G3m tessera-perf-comparison-v1",
+  "result_summary": "visbuf 7,923-work-item LOD0 slice vs legacy UnifiedSceneRenderer full-LOD0 control, same camera at 1024x576; readback excluded from timing; GPU timestamps: measured",
+  "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-perf-target cargo run --release -p foreplay-render --example tessera_perf_comparison -- --out <dir> --width 1024 --height 576 --warmup-frames 4 --rounds 5 --frames-per-round 8 --pipelined-frames 8 --gpu-samples 8 --gpu-runs 2",
+  "host": {
+    "loadavg_at_start": "{ 100.59 75.97 68.09 }",
+    "loadavg_at_end": "{ 122.23 84.28 71.50 }",
+    "total_benchmark_wall_ms": 42508.814
+  },
+  "adapter": {
+    "name": "Apple M5",
+    "backend": "Metal",
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "is_hardware_accelerated_report": true,
+    "adapter_summary": "Apple M5 (Metal) - Driver:  [IntegratedGpu]"
+  },
+  "resolution": { "width": 1024, "height": 576 },
+  "camera": { "fov_deg": 40.000, "aspect": 1.777778, "eye": [0.000000, 0.000000, 11.608130], "target": [0.0, 0.0, 0.0], "near": 4.062846, "far": 26.118292 },
+  "scene": {
+    "kind": "deterministic procedural displaced UV-sphere (stacks 700, slices 720, radius 5.0; identical generator to G3i)",
+    "triangles": 1006560, "vertices": 505421,
+    "dag_total_clusters": 20971, "dag_leaf_count": 7923, "lod0_clusters": 7923, "lod0_triangles": 1006560,
+    "build_ms": { "dag": 24958.119, "bridge": 1026.750, "visbuf_renderer": 943.104, "legacy_renderer_input": 139.969 }
+  },
+  "visbuf": {
+    "kind": "HardwareCompressedVisBufRenderer over the complete LOD0 leaf level (no culling/LOD selection; all 7,923 work items LOD0)",
+    "work_items": 7923, "triangles": 1006560, "index_count": 3019680,
+    "raster_workgroups": [7923, 1, 1],
+    "dispatch": {"clear": [9216, 1, 1], "raster": [7923, 1, 1], "finalize": [1, 1, 1], "shade": [128, 72, 1], "composite_vertices": 3, "composite_instances": 1},
+    "vram_stats": {"uncompressed_vertex_buffer_bytes": 0, "compressed_geometry_bytes": 16143232, "equivalent_uncompressed_bytes": 49926864, "compression_ratio": 3.0927 },
+    "encoding": "HighPrecision16B (16-16-16) + GlobalGridSnap 2^-12 m (G3h shared-grid mode), post-bug",
+    "max_work_items_for_device": 33554432
+  },
+  "legacy_control": {
+    "kind": "UnifiedSceneRenderer full-LOD0 mesh, one draw item, same camera/config as G3i §2.5 (hardware GPU)",
+    "triangles": 1006560, "vertices": 505421, "draw_items": 1, "cast_shadows": false,
+    "call": "render_frame_zero_copy(Some(&device), &input, None) — ZeroCopyGpuOnly; no CPU readback in the timed path",
+    "config": "default unified config with GI minimal_ambient / box-room PMREM, shadow layer resolution 512, SSGI/SSR/SSS/volumetric fog/decals/TAA disabled, clear black; one directional light 3.2; albedo [0.52,0.46,0.36,1.0], roughness 0.82, metallic 0.0"
+  },
+  "timing_protocol": {
+    "warmup_frames_per_path": 4,
+    "rounds": 5, "frames_per_round": 8,
+    "pipelined_frames_per_round": 8,
+    "cpu_submit_ms": "Instant around the public submit entry point only; device is drained with poll(wait) BEFORE the timer, so the queue is empty and submit does not block on back-pressure; uniform writes + command encoding + queue.submit included",
+    "sync_frame_ms": "submit start to device.poll(wait) return (CPU submit + GPU execution + driver sync; wall-clock upper bound, not a GPU timestamp)",
+    "pipelined_wall_per_frame_ms": "a whole round is submitted without intermediate waits then one poll(wait); wall/frame = steady-state throughput (CPU or GPU bound, whichever is slower)",
+    "statistic": "nearest-rank on sorted samples: median = round((n-1)*0.5), p95 = round((n-1)*0.95)",
+    "round_order": ["visbuf_then_legacy", "legacy_then_visbuf", "visbuf_then_legacy", "legacy_then_visbuf", "visbuf_then_legacy"],
+    "pipelined_round_order": ["visbuf_then_legacy", "legacy_then_visbuf", "visbuf_then_legacy", "legacy_then_visbuf", "visbuf_then_legacy"],
+    "readback": "excluded from all timed windows; visbuf render() has no staging/map, legacy control uses render_frame_zero_copy(None) and its zero-copy output buffers are asserted empty; verification readback (read_back_frame / capture_frame_with_blocking_readback) runs only after all timing"
+  },
+  "results": {
+    "visbuf": {
+      "cpu_submit_ms": {"n": 40, "min": 0.213458, "median": 0.688208, "p95": 21.707791, "max": 38.761750, "mean": 4.197247},
+      "sync_frame_ms": {"n": 40, "min": 3.337584, "median": 7.518000, "p95": 59.260417, "max": 79.097417, "mean": 17.308454},
+      "pipelined_wall_per_frame_ms": {"n": 5, "min": 1.716292, "median": 15.646703, "p95": 17.941776, "max": 17.941776, "mean": 11.642169},
+      "cpu_submit_samples_ms": [0.235167, 5.348750, 0.399666, 23.305042, 38.761750, 0.548750, 0.617042, 0.336500, 13.090041, 1.731458, 0.242042, 0.415875, 21.707791, 8.953000, 0.265292, 7.301542, 0.766125, 0.232792, 0.688208, 4.924334, 3.598583, 2.308375, 2.408584, 0.533250, 8.205875, 4.079791, 0.268750, 10.152542, 0.286917, 1.212459, 0.387166, 0.420625, 0.317833, 1.119792, 0.914000, 0.375250, 0.339000, 0.530000, 0.346458, 0.213458],
+      "sync_frame_samples_ms": [79.097417, 24.253042, 9.142666, 37.528959, 53.375042, 12.368833, 3.771709, 3.566667, 78.193041, 5.492333, 3.337584, 8.474125, 27.310458, 42.284709, 14.634375, 17.297125, 8.692500, 3.576375, 4.003708, 13.515750, 7.518000, 23.998250, 6.816584, 6.315916, 11.268125, 57.794500, 15.024541, 59.260417, 7.202583, 5.329334, 7.143958, 3.762708, 4.120625, 4.402333, 4.248666, 3.689875, 3.716875, 3.576000, 3.814917, 3.417541],
+      "pipelined_rounds_wall_per_frame_ms": [16.364182, 6.541891, 15.646703, 17.941776, 1.716292]
+    },
+    "legacy": {
+      "cpu_submit_ms": {"n": 40, "min": 11.418000, "median": 50.715459, "p95": 209.147250, "max": 369.829417, "mean": 82.261097},
+      "sync_frame_ms": {"n": 40, "min": 20.385916, "median": 82.283042, "p95": 218.470375, "max": 395.022583, "mean": 95.924438},
+      "pipelined_wall_per_frame_ms": {"n": 5, "min": 48.837349, "median": 89.528912, "p95": 107.868318, "max": 107.868318, "mean": 84.710417},
+      "cpu_submit_samples_ms": [12.468333, 19.677791, 155.047208, 20.213375, 163.909291, 34.976292, 183.383125, 29.735208, 76.698792, 21.296625, 193.970917, 274.285625, 369.829417, 74.397334, 168.891667, 22.204791, 28.300125, 21.289417, 136.059500, 152.611834, 90.650375, 13.743042, 26.074042, 94.672834, 50.715459, 25.102417, 11.418000, 36.141875, 23.999083, 45.371834, 79.959500, 81.107584, 16.170458, 55.017833, 62.017125, 36.510708, 108.200500, 34.204208, 30.973084, 209.147250],
+      "sync_frame_samples_ms": [31.785375, 31.540208, 166.258583, 33.279667, 171.547166, 43.070625, 184.359000, 40.309375, 84.982208, 29.065250, 214.638042, 282.182542, 395.022583, 82.283042, 205.572709, 30.305291, 35.438500, 38.881000, 144.514791, 159.123375, 98.778042, 21.578500, 90.020209, 104.261542, 58.868917, 32.955958, 20.385916, 44.411541, 34.405416, 119.036250, 88.018416, 88.404084, 23.883458, 92.527000, 70.144542, 37.419875, 111.901000, 41.649416, 35.697750, 218.470375],
+      "pipelined_rounds_wall_per_frame_ms": [86.627297, 90.690208, 107.868318, 89.528912, 48.837349]
+    }
+  },
+  "ratios": {
+    "legacy_over_visbuf_cpu_submit_median": 73.6921,
+    "legacy_over_visbuf_sync_frame_median": 10.9448,
+    "legacy_over_visbuf_pipelined_wall_median": 5.7219,
+    "note": "ratios are descriptive of this host/run; no statistical significance claim"
+  },
+  "gpu_timestamps": {
+    "status": "measured",
+    "skipped": false,
+    "samples_per_run": 8, "runs_per_path": 2,
+    "method": "persistent shared timestamp query set, disjoint 2-slot range per sample; around the frame's own submission: begin marker then frame submit then end marker; on Metal each marker is a non-empty compute pass using beginning_of_pass_write_index / end_of_pass_write_index; query set resolved twice only AFTER queue completion and both resolves must be bit-identical; pairs validated nonzero, end>=begin, nonzero duration, span<=synchronized wall, and not all identical; any failure => not_measured, never an invalid number",
+    "caveats": ["Apple Metal pass-boundary timestamps on macOS 27 / Apple M5 have been observed stale/inverted in this repo (continuum-gpu-timing-v1); this probe validates but cannot prove absence of hardware-level staleness", "timestamp span includes two no-op marker dispatches and any queue gap between the three submissions of a sample", "samples are taken per frame sequentially with a poll(wait) after each sample; not an in-flight pipeline measurement"],
+    "visbuf": { "status": "measured", "runs": [
+      {
+        "status": "measured",
+        "reason": "",
+        "method": "pass_boundary_marker_dispatch",
+        "features": {"timestamp_query": true, "timestamp_query_inside_encoders": false, "timestamp_query_inside_passes": false},
+        "timestamp_period_ns": 1.000000,
+        "samples_planned": 8, "samples_valid": 8,
+        "resolves_identical": true,
+        "begin_ticks": [4620701319183083, 4620701322798958, 4620701326539583, 4620701330258625, 4620701334695375, 4620701339952416, 4620701344245875, 4620701347851666],
+        "end_ticks": [4620701319851750, 4620701323230250, 4620701327220291, 4620701330877625, 4620701335999791, 4620701340299458, 4620701344781166, 4620701348222625],
+        "samples_ms": [0.668667, 0.431292, 0.680708, 0.619000, 1.304416, 0.347042, 0.535291, 0.370959],
+        "sync_wall_ms": [4.462375, 3.734292, 3.714250, 3.783916, 5.906791, 4.195792, 3.728333, 3.429792],
+        "stats": {"n": 8, "min": 0.347042, "median": 0.619000, "p95": 1.304416, "max": 1.304416, "mean": 0.619672},
+        "invalid": [
+        ]
+      }
+      ,
+      {
+        "status": "measured",
+        "reason": "",
+        "method": "pass_boundary_marker_dispatch",
+        "features": {"timestamp_query": true, "timestamp_query_inside_encoders": false, "timestamp_query_inside_passes": false},
+        "timestamp_period_ns": 1.000000,
+        "samples_planned": 8, "samples_valid": 8,
+        "resolves_identical": true,
+        "begin_ticks": [4620701384558333, 4620701388823958, 4620701393292958, 4620701401696041, 4620701409258083, 4620701415525375, 4620701424657875, 4620701438771750],
+        "end_ticks": [4620701385318208, 4620701389714041, 4620701395154333, 4620701401769458, 4620701409359083, 4620701415753166, 4620701430692875, 4620701445467583],
+        "samples_ms": [0.759875, 0.890083, 1.861375, 0.073417, 0.101000, 0.227791, 6.035000, 6.695833],
+        "sync_wall_ms": [4.301000, 4.408500, 6.981083, 6.542500, 7.791375, 9.848500, 14.213417, 20.633500],
+        "stats": {"n": 8, "min": 0.073417, "median": 0.890083, "p95": 6.695833, "max": 6.695833, "mean": 2.080547},
+        "invalid": [
+        ]
+      }
+
+    ] },
+    "legacy": { "status": "measured", "runs": [
+      {
+        "status": "measured",
+        "reason": "",
+        "method": "pass_boundary_marker_dispatch",
+        "features": {"timestamp_query": true, "timestamp_query_inside_encoders": false, "timestamp_query_inside_passes": false},
+        "timestamp_period_ns": 1.000000,
+        "samples_planned": 8, "samples_valid": 8,
+        "resolves_identical": true,
+        "begin_ticks": [4620701550770208, 4620701621624500, 4620701743672541, 4620701867262833, 4620701902415125, 4620702022025916, 4620702051846958, 4620702099743500],
+        "end_ticks": [4620701616171875, 4620701726340083, 4620701866973041, 4620701895745541, 4620702000353250, 4620702050647291, 4620702070287916, 4620702106448833],
+        "samples_ms": [65.401667, 104.715583, 123.300500, 28.482708, 97.938125, 28.621375, 18.440958, 6.705333],
+        "sync_wall_ms": [70.658834, 122.230167, 123.902625, 34.726917, 118.185125, 31.412250, 24.319584, 45.865375],
+        "stats": {"n": 8, "min": 6.705333, "median": 65.401667, "p95": 123.300500, "max": 123.300500, "mean": 59.200781},
+        "invalid": [
+        ]
+      }
+      ,
+      {
+        "status": "measured",
+        "reason": "",
+        "method": "pass_boundary_marker_dispatch",
+        "features": {"timestamp_query": true, "timestamp_query_inside_encoders": false, "timestamp_query_inside_passes": false},
+        "timestamp_period_ns": 1.000000,
+        "samples_planned": 8, "samples_valid": 8,
+        "resolves_identical": true,
+        "begin_ticks": [4620702140428041, 4620702191766750, 4620702321836333, 4620702347623583, 4620702480499583, 4620702537975291, 4620702561722041, 4620702641259083],
+        "end_ticks": [4620702190592333, 4620702314087666, 4620702346123708, 4620702442407791, 4620702531381875, 4620702560548541, 4620702640141583, 4620702703162125],
+        "samples_ms": [50.164292, 122.320916, 24.287375, 94.784208, 50.882292, 22.573250, 78.419542, 61.903042],
+        "sync_wall_ms": [61.693167, 127.045208, 28.540625, 133.047500, 57.051750, 24.296083, 79.657750, 62.996500],
+        "stats": {"n": 8, "min": 22.573250, "median": 61.903042, "p95": 122.320916, "max": 122.320916, "mean": 63.166865},
+        "invalid": [
+        ]
+      }
+
+    ] }
+  },
+  "coverage_parity": 
+  { "performed": true, "after_timing_excluded_from_all_timings": true,
+    "visbuf_covered": 399234, "legacy_covered": 399228,
+    "visbuf_interior_holes": 0, "legacy_interior_holes": 0,
+    "both_covered": 399227, "mask_iou": 0.999980 },
+  "interpretation": [
+    "visbuf CPU submit covers uniform queue.write_buffer updates + one command encoder (clear/raster/finalize/shade compute passes + copy into the output texture) + submit; no readback, no geometry upload",
+    "legacy CPU submit covers the unified renderer's per-frame CPU mesh packing and queue.write_slice of the full 505,421-vertex / 1,006,560-triangle mesh, plus all unified passes; it is what the legacy API does per frame with this input",
+    "visbuf geometry is uploaded/encoded once at renderer build time; compressed geometry is uploaded once at renderer build (not part of per-frame cost)",
+    "legacy control has no cast shadows, GI minimal ambient, SSGI/SSR/SSS/fog/decals/TAA disabled — i.e. it is the G3i control, not a full-quality production frame",
+    "this is not a full app-frame, presentation, editor-ui or readback-inclusive comparison"
+  ],
+  "caveats": [
+    "single backend / single host (Apple M5 Metal), single run; host load average is recorded and was not controlled — shared CI-style host contention biases especially the p95 tail",
+    "warm-up frames are limited and GPU clocks/power state are not pinned",
+    "samples are wall-clock (Instant) and include OS scheduling noise; p95 is nearest-rank from the sample count",
+    "GPU timestamp numbers, if status=measured, are still validated only by the checks listed above (no independent hardware profiler)",
+    "visbuf result covers the full LOD0 leaf cut only (no culling, no GPU hierarchy traversal); legacy renders the same triangles but through its standard unified pipeline"
+  ]
+}

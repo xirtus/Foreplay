@@ -1,0 +1,667 @@
+{
+  "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+  "artifacts": [
+    {
+      "bytes": 807011,
+      "file": "mip_tail_route_frame.png",
+      "height": 512,
+      "role": "route_frame_all_12_regions_cached_materials",
+      "sha256": "63a749b0917371bdaa3ec1eeed1cc3e10528d055e239364bfc941316841f1240",
+      "width": 1024
+    }
+  ],
+  "contract": {
+    "manifest": "docs/design/matsynth-trim-mip-tail-contract-v1/mip_tail_manifest.json",
+    "manifest_sha256": "f5c169b5030337f25036ab73385a808340c5705a02b8188c16d011f68c21748e",
+    "max_mip_level": 6,
+    "sampling": {
+      "cross_region_gutter_proof_required": false,
+      "scope": "region_isolated",
+      "separate_texture_per_region": true
+    },
+    "source_asset_id": "trim.baseline.matsynth_12region",
+    "validation_report": {
+      "artifact_count": 336,
+      "atlas_gutter_required_px": 0,
+      "cross_region_gutter_proof_required": false,
+      "level_count": 84,
+      "max_mip_level": 6,
+      "region_count": 12,
+      "regions": [
+        {
+          "base_height": 384,
+          "base_width": 1536,
+          "final_height": 6,
+          "final_width": 24,
+          "level_count": 7,
+          "region_id": "trim_top_red_plaster_weathered"
+        },
+        {
+          "base_height": 384,
+          "base_width": 1536,
+          "final_height": 6,
+          "final_width": 24,
+          "level_count": 7,
+          "region_id": "trim_top_white_stucco"
+        },
+        {
+          "base_height": 384,
+          "base_width": 768,
+          "final_height": 6,
+          "final_width": 12,
+          "level_count": 7,
+          "region_id": "trim_mid_medieval_blocks_05"
+        },
+        {
+          "base_height": 384,
+          "base_width": 768,
+          "final_height": 6,
+          "final_width": 12,
+          "level_count": 7,
+          "region_id": "trim_mid_large_sandstone_blocks"
+        },
+        {
+          "base_height": 384,
+          "base_width": 768,
+          "final_height": 6,
+          "final_width": 12,
+          "level_count": 7,
+          "region_id": "trim_mid_old_stone_wall"
+        },
+        {
+          "base_height": 384,
+          "base_width": 768,
+          "final_height": 6,
+          "final_width": 12,
+          "level_count": 7,
+          "region_id": "trim_mid_sandstone_blocks_04"
+        },
+        {
+          "base_height": 768,
+          "base_width": 512,
+          "final_height": 12,
+          "final_width": 8,
+          "level_count": 7,
+          "region_id": "trim_bottom_gravel_ground_01"
+        },
+        {
+          "base_height": 768,
+          "base_width": 512,
+          "final_height": 12,
+          "final_width": 8,
+          "level_count": 7,
+          "region_id": "trim_bottom_cobblestone_01"
+        },
+        {
+          "base_height": 768,
+          "base_width": 512,
+          "final_height": 12,
+          "final_width": 8,
+          "level_count": 7,
+          "region_id": "trim_bottom_rock_face"
+        },
+        {
+          "base_height": 768,
+          "base_width": 512,
+          "final_height": 12,
+          "final_width": 8,
+          "level_count": 7,
+          "region_id": "trim_bottom_cliff_side"
+        },
+        {
+          "base_height": 768,
+          "base_width": 512,
+          "final_height": 12,
+          "final_width": 8,
+          "level_count": 7,
+          "region_id": "trim_bottom_worn_cracked_plaster"
+        },
+        {
+          "base_height": 768,
+          "base_width": 512,
+          "final_height": 12,
+          "final_width": 8,
+          "level_count": 7,
+          "region_id": "trim_bottom_quarry_wall"
+        }
+      ],
+      "sampling_scope": "region_isolated",
+      "source_asset_id": "trim.baseline.matsynth_12region",
+      "total_artifact_bytes": 32290254
+    }
+  },
+  "date": "2026-12-21",
+  "file_verification": {
+    "dimension_checks": 336,
+    "files_checked": 336,
+    "total_bytes": 32290254
+  },
+  "format_version": 1,
+  "frames": [
+    {
+      "frame": 1,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 0,
+        "bind_groups_created": 12,
+        "buffer_bytes_allocated": 149921344,
+        "buffer_reuses": 0,
+        "buffers_created": 35,
+        "texture_reuses": 0,
+        "textures_created": 9
+      },
+      "height": 512,
+      "mean_rgb_u8": 155.41863441467285,
+      "nonblack_pixels": 467497,
+      "rgba8_bytes": 2097152,
+      "rgba8_sha256": "141991d4b003351ee81deca9987e5020b63ce4b03f9d75e8a5cec11e04cb8673",
+      "total_frame_ms": 2601.663541,
+      "used_hardware_gpu": true,
+      "width": 1024
+    },
+    {
+      "frame": 2,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 12,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 35,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "height": 512,
+      "mean_rgb_u8": 155.41863441467285,
+      "nonblack_pixels": 467497,
+      "rgba8_bytes": 2097152,
+      "rgba8_sha256": "141991d4b003351ee81deca9987e5020b63ce4b03f9d75e8a5cec11e04cb8673",
+      "total_frame_ms": 303.716625,
+      "used_hardware_gpu": true,
+      "width": 1024
+    },
+    {
+      "frame": 3,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 12,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 35,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "height": 512,
+      "mean_rgb_u8": 155.41863441467285,
+      "nonblack_pixels": 467497,
+      "rgba8_bytes": 2097152,
+      "rgba8_sha256": "141991d4b003351ee81deca9987e5020b63ce4b03f9d75e8a5cec11e04cb8673",
+      "total_frame_ms": 453.419625,
+      "used_hardware_gpu": true,
+      "width": 1024
+    }
+  ],
+  "gpu_alloc_metrics": {
+    "after_all_frames": {
+      "bind_group_reuses": 24,
+      "bind_groups_created": 12,
+      "buffer_bytes_allocated": 149921344,
+      "buffer_reuses": 70,
+      "buffers_created": 35,
+      "texture_reuses": 18,
+      "textures_created": 9
+    },
+    "before": {
+      "bind_group_reuses": 0,
+      "bind_groups_created": 0,
+      "buffer_bytes_allocated": 0,
+      "buffer_reuses": 0,
+      "buffers_created": 0,
+      "texture_reuses": 0,
+      "textures_created": 0
+    },
+    "first_frame_delta": {
+      "bind_group_reuses": 0,
+      "bind_groups_created": 12,
+      "buffer_bytes_allocated": 149921344,
+      "buffer_reuses": 0,
+      "buffers_created": 35,
+      "texture_reuses": 0,
+      "textures_created": 9
+    },
+    "steady_state_deltas": [
+      {
+        "bind_group_reuses": 12,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 35,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      {
+        "bind_group_reuses": 12,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 35,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      }
+    ],
+    "steady_state_zero_pooled_allocations": true
+  },
+  "kind": "reusable_loader_material_set_one_unified_renderer_frame",
+  "limitations": [
+    "Route proof only: the reusable loader exists in the foreplay-player library and is consumed here; the live player main loop / runtime does not call it yet.",
+    "One textured 12-quad frame in the real unified renderer with proof_config() (SSGI/SSR/SSS/fog/decals/TAA disabled); not a full scene or mesh bake.",
+    "Per-region mip tail only: the packed 12-region atlas is not repacked, still has 0 px gutter, and is not sampled across regions.",
+    "No anisotropic filtering, mip bias, compressed textures, streaming, POM/parallax, GI-shadow or quality/performance claim; frame timings include cold pipeline setup.",
+    "The higher mip levels are validated and uploaded; the hardware trilinear sampler chooses its LOD from screen-space derivatives (width_minification is an estimate, not a sampler read)."
+  ],
+  "loader": {
+    "cached_materials": 12,
+    "maps_per_region": 4,
+    "mip_levels_per_map": 7,
+    "regions_loaded": 12,
+    "validated_against_spec": true
+  },
+  "placements": [
+    {
+      "cached_material_arc_reused": true,
+      "mip_levels": 7,
+      "physical_rect_m": {
+        "height": 0.5,
+        "width": 2.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "region_id": "trim_top_red_plaster_weathered",
+      "render_px_height_estimate": 128.0,
+      "render_px_width_estimate": 512.0,
+      "source_px": [
+        1536,
+        384
+      ],
+      "spec_region_id": "trim_top_red_plaster_weathered",
+      "width_minification": 3.0,
+      "world_center": [
+        -1.0,
+        0.75
+      ],
+      "wrap": {
+        "u": true,
+        "v": false
+      }
+    },
+    {
+      "cached_material_arc_reused": true,
+      "mip_levels": 7,
+      "physical_rect_m": {
+        "height": 0.5,
+        "width": 2.0,
+        "x": 2.0,
+        "y": 0.0
+      },
+      "region_id": "trim_top_white_stucco",
+      "render_px_height_estimate": 128.0,
+      "render_px_width_estimate": 512.0,
+      "source_px": [
+        1536,
+        384
+      ],
+      "spec_region_id": "trim_top_white_stucco",
+      "width_minification": 3.0,
+      "world_center": [
+        1.0,
+        0.75
+      ],
+      "wrap": {
+        "u": true,
+        "v": false
+      }
+    },
+    {
+      "cached_material_arc_reused": true,
+      "mip_levels": 7,
+      "physical_rect_m": {
+        "height": 0.5,
+        "width": 1.0,
+        "x": 0.0,
+        "y": 0.5
+      },
+      "region_id": "trim_mid_medieval_blocks_05",
+      "render_px_height_estimate": 128.0,
+      "render_px_width_estimate": 256.0,
+      "source_px": [
+        768,
+        384
+      ],
+      "spec_region_id": "trim_mid_medieval_blocks_05",
+      "width_minification": 3.0,
+      "world_center": [
+        -1.5,
+        0.25
+      ],
+      "wrap": {
+        "u": true,
+        "v": false
+      }
+    },
+    {
+      "cached_material_arc_reused": true,
+      "mip_levels": 7,
+      "physical_rect_m": {
+        "height": 0.5,
+        "width": 1.0,
+        "x": 1.0,
+        "y": 0.5
+      },
+      "region_id": "trim_mid_large_sandstone_blocks",
+      "render_px_height_estimate": 128.0,
+      "render_px_width_estimate": 256.0,
+      "source_px": [
+        768,
+        384
+      ],
+      "spec_region_id": "trim_mid_large_sandstone_blocks",
+      "width_minification": 3.0,
+      "world_center": [
+        -0.5,
+        0.25
+      ],
+      "wrap": {
+        "u": true,
+        "v": false
+      }
+    },
+    {
+      "cached_material_arc_reused": true,
+      "mip_levels": 7,
+      "physical_rect_m": {
+        "height": 0.5,
+        "width": 1.0,
+        "x": 2.0,
+        "y": 0.5
+      },
+      "region_id": "trim_mid_old_stone_wall",
+      "render_px_height_estimate": 128.0,
+      "render_px_width_estimate": 256.0,
+      "source_px": [
+        768,
+        384
+      ],
+      "spec_region_id": "trim_mid_old_stone_wall",
+      "width_minification": 3.0,
+      "world_center": [
+        0.5,
+        0.25
+      ],
+      "wrap": {
+        "u": true,
+        "v": false
+      }
+    },
+    {
+      "cached_material_arc_reused": true,
+      "mip_levels": 7,
+      "physical_rect_m": {
+        "height": 0.5,
+        "width": 1.0,
+        "x": 3.0,
+        "y": 0.5
+      },
+      "region_id": "trim_mid_sandstone_blocks_04",
+      "render_px_height_estimate": 128.0,
+      "render_px_width_estimate": 256.0,
+      "source_px": [
+        768,
+        384
+      ],
+      "spec_region_id": "trim_mid_sandstone_blocks_04",
+      "width_minification": 3.0,
+      "world_center": [
+        1.5,
+        0.25
+      ],
+      "wrap": {
+        "u": true,
+        "v": false
+      }
+    },
+    {
+      "cached_material_arc_reused": true,
+      "mip_levels": 7,
+      "physical_rect_m": {
+        "height": 1.0,
+        "width": 0.6666667,
+        "x": 0.0,
+        "y": 1.0
+      },
+      "region_id": "trim_bottom_gravel_ground_01",
+      "render_px_height_estimate": 256.0,
+      "render_px_width_estimate": 170.66667,
+      "source_px": [
+        512,
+        768
+      ],
+      "spec_region_id": "trim_bottom_gravel_ground_01",
+      "width_minification": 3.0,
+      "world_center": [
+        -1.6666666,
+        -0.5
+      ],
+      "wrap": {
+        "u": true,
+        "v": false
+      }
+    },
+    {
+      "cached_material_arc_reused": true,
+      "mip_levels": 7,
+      "physical_rect_m": {
+        "height": 1.0,
+        "width": 0.6666667,
+        "x": 0.6666667,
+        "y": 1.0
+      },
+      "region_id": "trim_bottom_cobblestone_01",
+      "render_px_height_estimate": 256.0,
+      "render_px_width_estimate": 170.66667,
+      "source_px": [
+        512,
+        768
+      ],
+      "spec_region_id": "trim_bottom_cobblestone_01",
+      "width_minification": 3.0,
+      "world_center": [
+        -1.0,
+        -0.5
+      ],
+      "wrap": {
+        "u": true,
+        "v": false
+      }
+    },
+    {
+      "cached_material_arc_reused": true,
+      "mip_levels": 7,
+      "physical_rect_m": {
+        "height": 1.0,
+        "width": 0.6666667,
+        "x": 1.3333334,
+        "y": 1.0
+      },
+      "region_id": "trim_bottom_rock_face",
+      "render_px_height_estimate": 256.0,
+      "render_px_width_estimate": 170.66667,
+      "source_px": [
+        512,
+        768
+      ],
+      "spec_region_id": "trim_bottom_rock_face",
+      "width_minification": 3.0,
+      "world_center": [
+        -0.33333325,
+        -0.5
+      ],
+      "wrap": {
+        "u": true,
+        "v": false
+      }
+    },
+    {
+      "cached_material_arc_reused": true,
+      "mip_levels": 7,
+      "physical_rect_m": {
+        "height": 1.0,
+        "width": 0.6666667,
+        "x": 2.0,
+        "y": 1.0
+      },
+      "region_id": "trim_bottom_cliff_side",
+      "render_px_height_estimate": 256.0,
+      "render_px_width_estimate": 170.66667,
+      "source_px": [
+        512,
+        768
+      ],
+      "spec_region_id": "trim_bottom_cliff_side",
+      "width_minification": 3.0,
+      "world_center": [
+        0.33333325,
+        -0.5
+      ],
+      "wrap": {
+        "u": true,
+        "v": false
+      }
+    },
+    {
+      "cached_material_arc_reused": true,
+      "mip_levels": 7,
+      "physical_rect_m": {
+        "height": 1.0,
+        "width": 0.6666667,
+        "x": 2.6666667,
+        "y": 1.0
+      },
+      "region_id": "trim_bottom_worn_cracked_plaster",
+      "render_px_height_estimate": 256.0,
+      "render_px_width_estimate": 170.66667,
+      "source_px": [
+        512,
+        768
+      ],
+      "spec_region_id": "trim_bottom_worn_cracked_plaster",
+      "width_minification": 3.0,
+      "world_center": [
+        1.0,
+        -0.5
+      ],
+      "wrap": {
+        "u": true,
+        "v": false
+      }
+    },
+    {
+      "cached_material_arc_reused": true,
+      "mip_levels": 7,
+      "physical_rect_m": {
+        "height": 1.0,
+        "width": 0.6666667,
+        "x": 3.3333333,
+        "y": 1.0
+      },
+      "region_id": "trim_bottom_quarry_wall",
+      "render_px_height_estimate": 256.0,
+      "render_px_width_estimate": 170.66667,
+      "source_px": [
+        512,
+        768
+      ],
+      "spec_region_id": "trim_bottom_quarry_wall",
+      "width_minification": 3.0,
+      "world_center": [
+        1.6666665,
+        -0.5
+      ],
+      "wrap": {
+        "u": true,
+        "v": false
+      }
+    }
+  ],
+  "render": {
+    "ao_packing": "luma replicated in R (shader samples .r; attenuates indirect lighting only)",
+    "camera": {
+      "direction": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "fov_y_degrees": 30.0,
+      "margin": 1.06,
+      "projection": "perspective",
+      "top_left_uv": [
+        0.0,
+        0.0
+      ],
+      "world_plane": "XY"
+    },
+    "directional_light_color": [
+      1.0,
+      0.95,
+      0.85
+    ],
+    "directional_light_energy": 3.4,
+    "directional_light_travel_direction_world": [
+      0.58,
+      -0.48,
+      -0.66
+    ],
+    "frame": "12 separate quads at the baseline atlas physical layout, each with its own cached per-region ImportedPbrTextures (no atlas texture)",
+    "render_height_px": 512,
+    "render_px_per_m": 256.0,
+    "render_width_px": 1024,
+    "renderer": "UnifiedSceneRenderer::render_frame (hardware GPU path)",
+    "roughness_packing": "luma in G, clean 255 in B (draw metallic factor 0)",
+    "sampler": "uv_sampler from the region wrap bits (U Repeat when wrap_u, V Repeat when wrap_v; W ClampToEdge); Linear mag/min, Linear mipmap",
+    "sheet_physical_m": [
+      4.0,
+      2.0
+    ],
+    "source_level0_px_per_m": 768.0,
+    "width_minification": 3.0
+  },
+  "route": {
+    "arc_identity_after_frames": {
+      "arc_strong_count_after_frames": {
+        "max": 4,
+        "min": 4
+      },
+      "arc_strong_count_before_render": {
+        "max": 3,
+        "min": 3
+      },
+      "imported_material_allocations_counted_by_pool_metrics": false,
+      "note": "GpuAllocMetrics instruments the renderer's pooled textures/buffers/bind groups. The imported-material bind group and its textures are created via device.create_* inside ImportedMaterialLayout::material and are not counted by it. Material-cache reuse therefore rests on the stable Arc identity plus the pointer-keyed ImportedMaterialCache; the pooled metrics show the renderer itself reaches steady state on frame 2.",
+      "regions_checked": 12,
+      "renderer_cache_key": "Arc::as_ptr(&ImportedPbrTextures) as usize; ImportedMaterialCache::prepare only calls ImportedMaterialLayout::material (the upload) when the key is missing",
+      "set_vs_draw_list_arc_ptr_eq": true
+    },
+    "loader_api": "TrimMipTailMaterialSet::load(&manifest_path, Some(&spec))",
+    "loader_holds": "Arc<ImportedPbrTextures> per region (four maps, full with_mip_levels chain)",
+    "loader_module": "foreplay_player::trim_mip_tail_materials",
+    "manifest_referenced_pngs_verified_by_loader": 336,
+    "material_identity": "TrimMipTailMaterialSet::material(region_id) returns a clone of the same cached Arc; the renderer's ImportedMaterialCache keys bind groups by Arc::as_ptr",
+    "per_level_code_in_this_binary": false,
+    "reused_cached_arcs": 12
+  },
+  "schema": "foreplay.matsynth_trim_mip_tail_route",
+  "totals": {
+    "cached_materials_reused_across_frames": 12,
+    "first_frame_rgba8_sha256": "141991d4b003351ee81deca9987e5020b63ce4b03f9d75e8a5cec11e04cb8673",
+    "frames_rendered": 3,
+    "identical_frame_rgba8_across_all_frames": true,
+    "regions_drawn_per_frame": 12
+  }
+}

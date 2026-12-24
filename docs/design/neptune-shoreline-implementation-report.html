@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Foreplay Neptune shoreline implementation evidence: landed two-layer wetness and shore-bed systems, tests, visual evidence, rejected attempts, honest gaps, and next actions. Core landed; Swash parity not achieved.">
+<title>What landed at the shoreline — Foreplay implementation evidence</title>
+<style>
+:root {
+  color-scheme: dark;
+  --ink: #e9f2ef;
+  --muted: #a4bcb7;
+  --dim: #789692;
+  --paper: #071416;
+  --paper-2: #0b1f23;
+  --panel: #0d272c;
+  --panel-2: #102f34;
+  --line: rgba(207, 236, 227, .14);
+  --line-strong: rgba(207, 236, 227, .27);
+  --accent: #66dac4;
+  --accent-2: #a7f1e0;
+  --sand: #d8bb84;
+  --sand-soft: #eed7ac;
+  --rust: #f3a18d;
+  --good: #8de0c1;
+  --bad: #ffb0a0;
+  --violet: #beb0ff;
+  --display: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
+  --sans: "Avenir Next", Avenir, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --mono: "SFMono-Regular", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  --wide: 1440px;
+  --measure: 74ch;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 1.5rem; }
+body {
+  margin: 0;
+  color: var(--ink);
+  background:
+    radial-gradient(900px 520px at 90% 0%, rgba(57, 146, 140, .20), transparent 64%),
+    radial-gradient(720px 720px at 0 46%, rgba(34, 86, 92, .18), transparent 68%),
+    var(--paper);
+  font: 16px/1.65 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+::selection { background: var(--accent); color: #04211e; }
+a { color: var(--accent-2); text-decoration-thickness: 1px; text-underline-offset: .19em; }
+a:hover { color: #fff; }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--sand-soft); outline-offset: 4px; border-radius: 3px; }
+p, li { max-width: var(--measure); }
+p { margin: .55rem 0 .95rem; }
+strong { color: #f6fbf9; font-weight: 650; }
+em { color: var(--sand-soft); }
+code { font: .86em/1.45 var(--mono); color: #cbeedf; background: rgba(123, 207, 190, .08); border: 1px solid rgba(143, 218, 201, .12); border-radius: 4px; padding: .06em .28em; overflow-wrap: anywhere; }
+a code { text-decoration: underline; text-underline-offset: .17em; }
+img { max-width: 100%; height: auto; }
+.skip { position: fixed; left: 1rem; top: -5rem; z-index: 100; background: var(--sand-soft); color: #1b1408; padding: .6rem 1rem; border-radius: 6px; }
+.skip:focus { top: 1rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.hero { max-width: var(--wide); margin: 0 auto; min-height: min(850px, 89vh); display: grid; grid-template-columns: minmax(0, 1.06fr) minmax(360px, .94fr); border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+.hero__copy { padding: clamp(2.5rem, 6vw, 6.4rem) clamp(1.4rem, 5vw, 6rem) 2.8rem; display: flex; flex-direction: column; justify-content: center; }
+.eyebrow { margin: 0 0 1rem; color: var(--accent); font: 650 .72rem/1.35 var(--mono); letter-spacing: .13em; text-transform: uppercase; }
+.hero h1 { margin: 0; font: 500 clamp(3.6rem, 7vw, 7.3rem)/.86 var(--display); letter-spacing: -.05em; max-width: 7.5ch; }
+.hero h1 span { display: inline-block; color: var(--accent); font-style: italic; letter-spacing: -.06em; }
+.hero__dek { max-width: 55ch; margin: 1.7rem 0 1.15rem; color: #c9ddda; font-size: clamp(1.04rem, 1.45vw, 1.25rem); line-height: 1.57; }
+.hero__meta { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; color: var(--muted); font: .74rem/1.45 var(--mono); }
+.pill { display: inline-flex; align-items: center; gap: .45rem; padding: .32rem .68rem; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--ink); white-space: nowrap; }
+.pill::before { content: ""; width: .42rem; height: .42rem; border-radius: 50%; background: var(--sand); box-shadow: 0 0 0 3px rgba(216, 187, 132, .13); }
+.hero__links { display: flex; flex-wrap: wrap; gap: .7rem; margin-top: 1.9rem; }
+.jump { display: inline-flex; align-items: center; gap: .5rem; padding: .65rem .92rem; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--ink); text-decoration: none; font-size: .82rem; font-weight: 600; }
+.jump:hover { background: rgba(102, 218, 196, .10); border-color: var(--accent); color: #fff; }
+.jump--primary { background: var(--accent); border-color: var(--accent); color: #04211e; }
+.jump--primary:hover { background: var(--accent-2); color: #04211e; }
+.hero__art { position: relative; min-height: 420px; border-left: 1px solid var(--line); overflow: hidden; background: #092025; }
+.hero__art::before { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none; background: linear-gradient(90deg, var(--paper) 0%, rgba(7, 20, 22, .42) 9%, transparent 38%), linear-gradient(0deg, rgba(7, 20, 22, .92) 0%, transparent 35%); }
+.hero__art img { width: 100%; height: 100%; object-fit: cover; object-position: 54% 48%; filter: saturate(.93) contrast(1.02); }
+.hero__art figcaption { position: absolute; z-index: 3; left: 1.25rem; right: 1.25rem; bottom: 1.1rem; color: #dae9e5; font-size: .76rem; line-height: 1.5; text-shadow: 0 1px 12px #000; }
+.plate { display: block; margin-bottom: .25rem; color: var(--accent-2); font: 650 .65rem/1.3 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+
+.statline { max-width: var(--wide); margin: 0 auto; display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-top-color: var(--line-strong); background: rgba(9, 27, 31, .92); }
+.stat { min-height: 132px; padding: 1.25rem 1.3rem 1.05rem; border-left: 1px solid var(--line); }
+.stat:first-child { border-left: 0; }
+.stat b { display: block; margin-bottom: .28rem; font: 500 clamp(1.55rem, 2.45vw, 2.4rem)/1.03 var(--display); letter-spacing: -.035em; color: var(--ink); }
+.stat span { display: block; max-width: 28ch; color: var(--muted); font-size: .78rem; line-height: 1.45; }
+.stat small { display: block; margin-top: .3rem; color: var(--dim); font: .63rem/1.4 var(--mono); }
+
+.wrap { max-width: var(--wide); margin: 0 auto; display: grid; grid-template-columns: 238px minmax(0, 1fr); border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+.rail { border-right: 1px solid var(--line); min-width: 0; }
+.rail__inner { position: sticky; top: 0; max-height: 100vh; overflow-y: auto; padding: 2rem 1.2rem 1.8rem 1.45rem; }
+.rail__label { margin: 0 0 .65rem; color: var(--dim); font: 650 .63rem/1.3 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+.toc { list-style: none; margin: 0; padding: 0; }
+.toc a { display: flex; gap: .6rem; align-items: baseline; color: var(--muted); text-decoration: none; padding: .32rem .4rem; border-radius: 6px; font-size: .84rem; line-height: 1.35; }
+.toc a:hover { color: var(--ink); background: rgba(102, 218, 196, .08); }
+.toc .n { color: var(--accent); font: .67rem/1.3 var(--mono); min-width: 1.4rem; }
+.rail hr { border: 0; border-top: 1px solid var(--line); margin: 1.3rem 0; }
+.rail-note { margin: .4rem 0 .8rem; color: var(--dim); font-size: .72rem; line-height: 1.55; }
+.vpin { color: var(--dim); font: .66rem/1.6 var(--mono); overflow-wrap: anywhere; }
+main { min-width: 0; padding: 0 clamp(1.35rem, 5vw, 5rem) 4rem; }
+section { max-width: 1110px; margin: 0 auto; padding: 4.6rem 0 1.2rem; border-top: 1px solid var(--line); scroll-margin-top: 1rem; }
+section:first-child { border-top: 0; padding-top: 3.3rem; }
+.section-head { margin-bottom: 1.8rem; }
+.section-head .kicker { display: block; margin-bottom: .6rem; color: var(--accent); font: 650 .7rem/1.4 var(--mono); letter-spacing: .13em; text-transform: uppercase; }
+h2 { max-width: 20ch; margin: 0 0 .75rem; font: 500 clamp(2.25rem, 4vw, 3.9rem)/.99 var(--display); letter-spacing: -.035em; }
+.dek { max-width: 67ch; margin: .3rem 0 0; color: #bdd1cd; font-size: clamp(1rem, 1.42vw, 1.15rem); line-height: 1.58; }
+h3 { margin: 1.9rem 0 .65rem; font: 500 clamp(1.5rem, 2.15vw, 2rem)/1.13 var(--display); letter-spacing: -.022em; }
+h4 { margin: 1.2rem 0 .3rem; color: var(--accent-2); font: 650 .68rem/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+h4 + p { margin-top: .2rem; }
+.small { color: var(--muted); font-size: .85rem; }
+.dim { color: var(--dim); }
+.tag, .status { display: inline-block; padding: .17rem .44rem; border: 1px solid var(--line-strong); border-radius: 4px; font: 650 .61rem/1.45 var(--mono); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; vertical-align: middle; }
+.tag--obs { color: var(--good); border-color: rgba(141, 224, 193, .35); background: rgba(141, 224, 193, .08); }
+.tag--proposal { color: #c9dcff; border-color: rgba(145, 182, 255, .34); background: rgba(145, 182, 255, .08); }
+.status[data-s="landed"] { color: var(--good); border-color: rgba(141, 224, 193, .35); background: rgba(141, 224, 193, .08); }
+.status[data-s="wired"] { color: var(--accent-2); border-color: rgba(102, 218, 196, .36); background: rgba(102, 218, 196, .08); }
+.status[data-s="partial"] { color: #f1d59c; border-color: rgba(241, 213, 156, .34); background: rgba(241, 213, 156, .08); }
+.status[data-s="off"] { color: #ffb4a5; border-color: rgba(255, 180, 165, .34); background: rgba(255, 180, 165, .08); }
+.status[data-s="missing"] { color: var(--violet); border-color: rgba(190, 176, 255, .34); background: rgba(190, 176, 255, .08); }
+
+.verdictbox { position: relative; margin: 1.7rem 0 1.8rem; padding: clamp(1.3rem, 3vw, 2.2rem); border: 1px solid rgba(216, 187, 132, .44); border-radius: 16px; background: linear-gradient(125deg, rgba(58, 46, 25, .44), rgba(8, 28, 32, .88) 65%); box-shadow: inset 0 1px 0 rgba(255,255,255,.05); }
+.verdictbox::before { content: "VERDICT"; position: absolute; right: 1.2rem; top: 1rem; color: rgba(238, 215, 172, .38); font: 650 .65rem/1 var(--mono); letter-spacing: .14em; }
+.verdictbox h2 { max-width: 18ch; margin: 0 0 .8rem; font-size: clamp(2.25rem, 4.2vw, 4.3rem); color: #eef7f4; }
+.verdictbox h2 span { color: var(--sand-soft); font-style: italic; }
+.verdictbox p { max-width: 79ch; font-size: 1.07rem; line-height: 1.58; }
+.verdictbox p:last-child { margin-bottom: 0; }
+.verdict-line { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; }
+.verdict-pill { display: inline-block; padding: .25rem .6rem; border-radius: 999px; font: 650 .67rem/1.4 var(--mono); letter-spacing: .05em; text-transform: uppercase; }
+.vl--good { color: #06271e; background: var(--good); }
+.vl--warn { color: #2d2207; background: var(--sand-soft); }
+.vl--bad { color: #34120c; background: var(--bad); }
+
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .95rem; align-items: stretch; margin: 1.2rem 0 1.7rem; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.15rem; align-items: start; margin: 1.1rem 0 1.5rem; }
+.card { padding: 1.05rem 1.15rem; border: 1px solid var(--line); border-radius: 13px; background: rgba(12, 37, 42, .66); }
+.card h4 { margin-top: 0; }
+.card h3 { margin: 0 0 .4rem; font-size: clamp(1.2rem, 1.65vw, 1.5rem); }
+.card p, .card li { font-size: .87rem; }
+.card p:last-child, .card ul:last-child { margin-bottom: 0; }
+.card--good { border-color: rgba(141, 224, 193, .24); }
+.card--warn { border-color: rgba(238, 215, 172, .26); }
+ul.tight { margin: .35rem 0 .85rem; padding-left: 1.15rem; }
+ul.tight li { margin: .37rem 0; }
+ul.tight li::marker { color: var(--accent); }
+.callout { margin: 1.5rem 0; padding: 1rem 1.2rem; border-left: 2px solid var(--sand); background: rgba(216, 187, 132, .07); border-radius: 0 11px 11px 0; }
+.callout--cool { border-left-color: var(--accent); background: rgba(102, 218, 196, .06); }
+.callout--warn { border-left-color: var(--bad); background: rgba(255, 176, 160, .055); }
+.callout .label { display: block; margin-bottom: .25rem; color: var(--sand-soft); font: 650 .65rem/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+.callout--cool .label { color: var(--accent-2); }
+.callout--warn .label { color: var(--bad); }
+.callout p:last-child { margin-bottom: 0; }
+
+.table-wrap { margin: 1.2rem 0 1.5rem; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: rgba(9, 28, 32, .58); }
+table { width: 100%; min-width: 900px; border-collapse: collapse; font-size: .83rem; line-height: 1.48; }
+caption { padding: .85rem .95rem .2rem; text-align: left; color: var(--muted); font-size: .78rem; caption-side: top; }
+th { padding: .78rem .72rem; border-bottom: 1px solid var(--line-strong); text-align: left; vertical-align: bottom; font: 650 .62rem/1.35 var(--mono); letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+td { padding: .78rem .72rem; border-top: 1px solid var(--line); vertical-align: top; }
+tbody tr:first-child td { border-top: 0; }
+tbody tr:hover { background: rgba(102, 218, 196, .035); }
+td strong { display: block; margin-bottom: .16rem; }
+.landed td:first-child { min-width: 11.5rem; }
+.landed td:nth-child(2) { min-width: 15rem; }
+.landed td:nth-child(3) { min-width: 14rem; }
+.gap-table td:first-child { min-width: 12rem; }
+.gap-table td:nth-child(2) { min-width: 14rem; }
+.test-table td:first-child { min-width: 10rem; }
+.test-table td:nth-child(2) { min-width: 15rem; }
+.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+figure { margin: 1.25rem 0 1.7rem; }
+figure img { display: block; width: 100%; border: 1px solid var(--line); border-radius: 11px; background: #081a1e; }
+figcaption { max-width: 80ch; margin-top: .6rem; color: var(--muted); font-size: .82rem; line-height: 1.52; }
+figcaption strong { color: var(--ink); font-weight: 600; }
+.figwide img { aspect-ratio: auto; }
+.figrow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.1rem; align-items: start; }
+.figrow figure { margin: 0; }
+.figrow figure img { aspect-ratio: 16 / 10; object-fit: cover; }
+.figrow figcaption { font-size: .8rem; }
+.figstack { display: grid; gap: 1.2rem; }
+.provenance { margin-top: .4rem; color: var(--dim); font: .68rem/1.55 var(--mono); overflow-wrap: anywhere; }
+.provenance a { color: var(--muted); }
+.filelinks { display: flex; flex-wrap: wrap; gap: .2rem .95rem; margin: .6rem 0 0; padding: 0; list-style: none; font-size: .78rem; }
+.filelinks li { max-width: none; }
+details { margin: 1.2rem 0; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: rgba(4, 18, 21, .32); }
+summary { cursor: pointer; color: var(--accent-2); font: 650 .72rem/1.45 var(--mono); letter-spacing: .05em; text-transform: uppercase; }
+details[open] summary { margin-bottom: .6rem; }
+details p, details li { color: var(--muted); font-size: .85rem; }
+details > :last-child { margin-bottom: 0; }
+pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px solid var(--line); border-radius: 9px; background: rgba(3, 14, 17, .58); color: #cde6df; font: .76rem/1.55 var(--mono); white-space: pre; }
+.kv { display: grid; grid-template-columns: 1.05fr .95fr; gap: 1rem; margin: 1rem 0 1.4rem; }
+.kvbox { padding: .95rem 1.05rem; border: 1px solid var(--line); border-radius: 10px; background: rgba(13, 39, 44, .42); }
+.kvbox h4 { margin-top: 0; }
+.kvbox p:last-child, .kvbox ul:last-child { margin-bottom: 0; }
+.bignum { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; margin: 1rem 0 1.3rem; }
+.bignum div { padding: .8rem .9rem; border: 1px solid var(--line); border-radius: 9px; background: rgba(9, 30, 34, .45); }
+.bignum b { display: block; font: 500 1.5rem/1.05 var(--display); letter-spacing: -.03em; color: var(--sand-soft); }
+.bignum span { display: block; margin-top: .2rem; color: var(--muted); font-size: .76rem; line-height: 1.45; }
+.checklist { list-style: none; margin: 1rem 0; padding: 0; display: grid; gap: .6rem; }
+.checklist li { display: flex; gap: .65rem; max-width: none; padding: .72rem .8rem; border: 1px solid var(--line); border-radius: 9px; background: rgba(12, 35, 40, .4); font-size: .86rem; }
+.checklist .n { color: var(--accent); font: .7rem/1.6 var(--mono); min-width: 1.35rem; }
+.srcgroup { margin: 1.25rem 0 0; padding-top: 1rem; border-top: 1px solid var(--line); }
+.srcgroup:first-of-type { margin-top: .5rem; padding-top: 0; border-top: 0; }
+.srcgroup h3 { margin-top: 0; font-size: 1.32rem; }
+.srcgroup ul { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .3rem; font-size: .8rem; }
+.srcgroup li { max-width: none; }
+.srcgroup .fn { display: inline-block; min-width: 4rem; color: var(--accent); font: .65rem/1.55 var(--mono); }
+.srcgroup .desc { color: var(--dim); font-size: .77rem; }
+.foot { max-width: var(--wide); margin: 0 auto; padding: 2rem 1.4rem 3rem; border-top: 1px solid var(--line); text-align: center; color: var(--dim); font: .72rem/1.6 var(--mono); }
+.foot a { color: var(--accent-2); text-decoration: none; }
+.backtop { display: inline-block; margin-left: .8rem; }
+
+@media (max-width: 1080px) {
+  .hero { grid-template-columns: 1fr; min-height: auto; }
+  .hero__copy { padding-top: 3.6rem; }
+  .hero__art { border-left: 0; border-top: 1px solid var(--line); min-height: 0; height: min(58vw, 500px); }
+  .hero__art::before { background: linear-gradient(0deg, rgba(7, 20, 22, .83) 0%, transparent 40%); }
+  .wrap { grid-template-columns: 1fr; }
+  .rail { border-right: 0; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 40; background: rgba(7, 20, 22, .95); backdrop-filter: blur(18px); }
+  .rail__inner { position: static; max-height: none; padding: .5rem .8rem; overflow-x: auto; display: flex; align-items: center; gap: .7rem; }
+  .rail__label, .rail hr, .rail-note, .vpin { display: none; }
+  .toc { display: flex; gap: .2rem; white-space: nowrap; }
+  .toc a { padding: .34rem .6rem; border: 1px solid transparent; }
+  .toc a:hover { border-color: var(--line); }
+  .toc .n { min-width: 0; }
+  .statline { grid-template-columns: repeat(2, 1fr); }
+  .stat:nth-child(3) { border-left: 0; border-top: 1px solid var(--line); }
+  .stat:nth-child(4) { border-top: 1px solid var(--line); }
+  main { padding-left: clamp(1rem, 4vw, 3rem); padding-right: clamp(1rem, 4vw, 3rem); }
+  section { padding-top: 3.6rem; }
+}
+@media (max-width: 760px) {
+  body { font-size: 15px; }
+  .hero__copy { padding: 2.7rem 1.15rem 2rem; }
+  .hero h1 { font-size: clamp(3.4rem, 16vw, 5.4rem); }
+  .hero__art { height: 62vw; min-height: 250px; max-height: 390px; }
+  .hero__art figcaption { left: .9rem; right: .9rem; bottom: .7rem; font-size: .67rem; }
+  .statline { grid-template-columns: 1fr 1fr; border-left: 0; border-right: 0; }
+  .stat { min-height: 0; padding: .92rem .85rem; }
+  .stat b { font-size: 1.7rem; }
+  .stat span { font-size: .7rem; }
+  .wrap { border-left: 0; border-right: 0; }
+  .toc .n { display: none; }
+  section { padding-top: 3.1rem; padding-bottom: .8rem; }
+  h2 { font-size: clamp(2.2rem, 11vw, 3.2rem); }
+  .grid-2, .grid-3, .figrow, .kv { grid-template-columns: 1fr; }
+  .bignum { grid-template-columns: 1fr; }
+  .figrow figure img { aspect-ratio: 16 / 10; }
+  .verdictbox::before { position: static; display: block; margin-bottom: .5rem; }
+  .verdictbox h2 { font-size: clamp(2.2rem, 11vw, 3.3rem); }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+@media print {
+  :root { color-scheme: light; --ink: #15211e; --muted: #435651; --dim: #60736d; --paper: #fff; --paper-2: #fff; --panel: #f4f8f6; --panel-2: #edf3f1; --line: #cdd9d4; --line-strong: #aabdb6; --accent: #006a60; --accent-2: #00594f; --sand: #745e32; --sand-soft: #5e4822; --rust: #8b3f30; --good: #0a674e; --bad: #8b3f30; --violet: #57459c; --display: Georgia, serif; --sans: Arial, sans-serif; --mono: Menlo, monospace; }
+  body { background: #fff; color: #15211e; font-size: 10.5pt; }
+  .skip, .rail, .hero__links { display: none !important; }
+  .hero { display: block; min-height: 0; border: 0; }
+  .hero__copy { padding: 0 0 1.2rem; }
+  .hero h1 { font-size: 54pt; }
+  .hero__art { border: 0; height: auto; min-height: 0; margin-bottom: 1rem; }
+  .hero__art::before { display: none; }
+  .hero__art img { max-height: 65mm; object-fit: cover; border-radius: 0; }
+  .hero__art figcaption { position: static; color: #435651; text-shadow: none; margin-top: .35rem; }
+  .statline { border: 1px solid #cdd9d4; background: #fff; margin-bottom: 1rem; }
+  .wrap { display: block; border: 0; }
+  main { padding: 0; }
+  section { max-width: none; padding-top: 1.7rem; border-top: 1px solid #cdd9d4; }
+  h2, h3, h4 { break-after: avoid; page-break-after: avoid; }
+  .verdictbox, .card, .callout, .table-wrap, figure, .kvbox, .checklist li { break-inside: avoid; page-break-inside: avoid; }
+  a { color: #00594f; }
+  .table-wrap { overflow: visible; border: 1px solid #cdd9d4; }
+  table { min-width: 0; font-size: 8.5pt; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the report</a>
+
+<header class="hero" id="top">
+  <div class="hero__copy">
+    <p class="eyebrow">Foreplay · Engine R&amp;D · Neptune shoreline · Implementation evidence</p>
+    <p class="hero__meta"><span class="pill">Core landed — parity not achieved</span><span>2026-12-21 · residue update 2026-12-22</span></p>
+    <h1>What <span>landed</span><br>at the shoreline.</h1>
+    <p class="hero__dek">The two-layer wetness, 10 cm shore bed, eelgrass, wet-lens pass, snow material state, builder mapping and a dedicated foam-residue mesh are now real code with tests and receipts. Water-sheet foam is still stylized and no small-wave or soak parity with Swash is claimed. This is the honest state after the build.</p>
+    <div class="hero__links">
+      <a class="jump jump--primary" href="#verdict">Read the verdict <span aria-hidden="true">↓</span></a>
+      <a class="jump" href="#gaps">Honest gap register <span aria-hidden="true">↓</span></a>
+      <a class="jump" href="neptune-swash-shoreline-review.html">Original research review <span aria-hidden="true">↗</span></a>
+      <a class="jump" href="neptune-shoreline-claude-handoff.md">Claude visual handoff manual <span aria-hidden="true">↗</span></a>
+    </div>
+    <p class="hero__meta" style="margin-top:2.2rem"><span>Evidence snapshot <code>4f881f9a</code></span><span>implementation proof set · updated 2026-12-22</span></p>
+  </div>
+  <figure class="hero__art">
+    <img src="neptune-shoreline-implementation-proof/after-07-clear-shallows.png" width="1600" height="900" alt="Post-integration clear shallows at Surf Cove: turquoise water, pale procedural foam webbing, wet sand and new eelgrass among the boulders.">
+    <figcaption><span class="plate">Plate 00 · Current stable capture, 07</span>Post-integration Surf Cove clear shallows, 1600 × 900. Eelgrass and wet-film state are present; dedicated residue patches now show on wet sand in 03, but 07 changes only 0.47% and water-sheet foam remains stylized. Soak/runoff look is not delivered. Not a Swash-parity image. <a href="#src-proof">provenance</a></figcaption>
+  </figure>
+</header>
+
+<div class="statline" aria-label="Key implementation evidence">
+  <div class="stat"><b>65 / 65</b><span>Complete <code>shore</code> suite on the handoff HEAD, including residue and sand tools.</span><small>focused <code>shore_bed</code> tools run: 18 / 18 · integrated verify: PASS</small></div>
+  <div class="stat"><b>79.0%</b><span>S0 footprint still above 0.15 pore at 30 s; 3.6% at 180 s; dry control exactly 0.</span><small>full fixture 24 × 80 cells · film at 8 s 0.0248</small></div>
+  <div class="stat"><b>17.57 mm</b><span>Footprint cut, 5.14 mm rim, closure error 6.0 × 10⁻⁷ m³ in the core verify fixture.</span><small>0.10 m ShoreBed · 480 × 320 = 153,600 cells</small></div>
+  <div class="stat"><b>1.47 m³</b><span>Gross flow erosion in the tick-1200 bed fixture; 6.0 × 10⁻⁷ m³ closure error.</span><small>0.05 background erosion scale · 115 rock-moat cells</small></div>
+</div>
+
+<div class="wrap">
+<aside class="rail" aria-label="Report navigation">
+  <div class="rail__inner">
+    <p class="rail__label">On this page</p>
+    <ol class="toc">
+      <li><a href="#verdict"><span class="n">01</span>Verdict</a></li>
+      <li><a href="#landed"><span class="n">02</span>What landed</a></li>
+      <li><a href="#gallery"><span class="n">03</span>Before / after</a></li>
+      <li><a href="#evidence"><span class="n">04</span>Tests &amp; receipts</a></li>
+      <li><a href="#gaps"><span class="n">05</span>Gap register</a></li>
+      <li><a href="#rejected"><span class="n">06</span>Rejected attempts</a></li>
+      <li><a href="#next"><span class="n">07</span>Next smallest actions</a></li>
+      <li><a href="#sources"><span class="n">08</span>Sources &amp; proof</a></li>
+    </ol>
+    <hr>
+    <p class="rail__label">Status key</p>
+    <p class="rail-note"><span class="status" data-s="landed">landed</span> code and test exist. <span class="status" data-s="wired">wired</span> used in the live Study path. <span class="status" data-s="partial">partial</span> only one lane is connected. <span class="status" data-s="off">off</span> module exists but is not active. <span class="status" data-s="missing">missing</span> no implementation.</p>
+    <hr>
+    <p class="rail__label">One-sentence verdict</p>
+    <p class="rail-note">The system now has the memory it lacked; the picture has not yet learned to show all of it.</p>
+    <p class="vpin">Foreplay <code>4f881f9a</code><br>base <code>a1903e96</code> · residue <code>e0e5558b</code><br>tools update 2026-12-22<br>No benchmark run for this report.</p>
+  </div>
+</aside>
+
+<main id="main">
+<section id="verdict">
+  <header class="section-head">
+    <span class="kicker">01 / Verdict</span>
+    <h2>The core is landed. The visual claim is not.</h2>
+    <p class="dek">This pass built the state, the tests and much of the wiring that the research review called for, including live sand hand tools. It did not close the look gap to Swash: fine shallow swash, sediment optics and bubbles remain open, and the residue mesh is visible but not full Swash lace.</p>
+  </header>
+
+  <div class="verdictbox">
+    <div class="verdict-line"><span class="verdict-pill vl--good">Core landed</span><span class="verdict-pill vl--bad">Parity not achieved</span><span class="verdict-pill vl--warn">Next: band-native front · visible foam · sediment calibration</span></div>
+    <h2>More real than it looks. <span>Still not as good as it looks.</span></h2>
+    <p>The two-layer wetness field, bounded head, foam-residue state, checkpoint and dedicated residue patch mesh are landed and wired. The 10 cm <code>ShoreBed</code> measures footprints, erosion, avalanching, rock-moat cells and a closed ledger, and now has budgeted Dig / Pour / Flatten / Wall / Rill operations; eelgrass is in the live captures; the wet-lens post pass has a staged proof; snow has per-cell packing, bond, temperature and load; the builder recipe has a preview and runtime mapping; waterfalls have a typed <code>ShorePulse</code> API.</p>
+    <p>That is infrastructure progress, not a visual reset. The stable 07 clear-shallows frame still carries the old procedural water-sheet foam weave and lacks the Swash-grade soak, runoff and transparent shallow break. The nested 15 cm band is tested but off after its switch-on produced white triangular spikes; a dedicated residue mesh now shows stranded patches on wet sand (03 is the readable proof; 07 changes only 0.47%), but it is not full Swash lace; sediment optics and bubbles are absent. The post-residue integrated verify passes with the same core fixture numbers and the new residue counts; that closes the integration check, not the visual parity gap.</p>
+  </div>
+
+  <div class="grid-3">
+    <div class="card card--good">
+      <h4>Landed / one partial</h4>
+      <h3>Real state and measured contact.</h3>
+      <ul class="tight">
+        <li>Film / pore wetness, bounded head, patch + checkpoint.</li>
+        <li>10 cm bed with stamps, flow erosion, avalanche, moat cells and ledger.</li>
+        <li>Eelgrass, wet-film sand material, lens post pass.</li>
+        <li>Snow material state, builder mapping, waterfall pulse API.</li>
+        <li>Sand tools: Z dig, X pour, V smooth, B wall, N rill; budgeted ledger operations (rill is a geometry cut only).</li>
+        <li>Residue mesh: visible now in 03, subtle in 07 — partial, not full Swash lace.</li>
+      </ul>
+    </div>
+    <div class="card card--warn">
+      <h4>Not delivered</h4>
+      <h3>Tiny-wave / soak parity, sediment, bubbles.</h3>
+      <ul class="tight">
+        <li>15 cm band is default-off; live breaker/contact does not sample it.</li>
+        <li>Sediment optics regressed and were reverted; bubbles absent.</li>
+        <li>Top-down rock wetting, moving rock and live waterfall are not wired; rill is a cut only, not a flowing water rill.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>First next</h4>
+      <h3>Make the memory show through.</h3>
+      <p>Fix the band-native breaker/front path first, then develop the now-visible residue from proof to lived detail and calibrate sediment on a fixed, single-coefficient capture. Keep the builder and lens detail as secondary rails until those survive comparison.</p>
+      <p class="small"><a href="#next">→ exact next actions</a></p>
+    </div>
+  </div>
+
+  <p class="small">Evidence status: <span class="tag tag--obs">measured / supplied receipt</span> marks numbers from the included logs and <code>capture-receipt.json</code>. <span class="tag tag--proposal">next step</span> marks an unlanded action. This report itself changes no code, and no new benchmark was run for it.</p>
+</section>
+
+<section id="landed">
+  <header class="section-head">
+    <span class="kicker">02 / What landed</span>
+    <h2>Systems that now exist — and how far they reach.</h2>
+    <p class="dek">“Landed” means there is code and a test or receipt. “Wired” means the live Study path uses it. The difference matters: several of the most important pieces are present but only partially connected.</p>
+  </header>
+
+  <div class="table-wrap">
+    <table class="landed">
+      <caption>Table 1 — implementation inventory at the 2026-12-22 residue update (base snapshot 2026-12-21). The exact source links are repeated in <a href="#sources">Sources</a>.</caption>
+      <thead><tr><th scope="col">Area</th><th scope="col">What landed</th><th scope="col">How far it is connected</th><th scope="col">Status</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>Wetness state</strong></td>
+          <td><code>foreplay-terrain/src/shore_contact.rs</code>: persistent film, pore, bounded head, stable per-cell patch, packing, snapshot + checkpoint. S0 fixture and validation tests.</td>
+          <td>Used by <code>ShoreSim</code> and forwarded into the sand material. <code>verify.log</code> reports film@8s 0.0248, pore &gt;0.15 at 30 s 79.0%, at 180 s 3.6%, dry control 0; snapshot is 445,744 bytes.</td>
+          <td><span class="status" data-s="wired">wired</span></td>
+        </tr>
+        <tr>
+          <td><strong>Foam residue state</strong></td>
+          <td><code>ShoreFoamField</code> lifecycle + <code>shore_residue.rs</code> mesh: feathered 8-triangle patches for stranded cells above 0.05, ground +6–12 mm, kind 16. Capture tick 840 produces 381 patches / 3,429 vertices / 49.55 m², density-area 11.46, peak 0.567; zero residue emits no geometry.</td>
+          <td>State advances and is checkpointed. The mesh is wired and visibly readable on wet sand in 03 (3.27% of pixels changed); 07 changes 0.47% because most residue is behind that camera. Water-sheet foam remains procedural.</td>
+          <td><span class="status" data-s="partial">partial</span></td>
+        </tr>
+        <tr>
+          <td><strong>ShoreBed</strong></td>
+          <td><code>shore_bed.rs</code>: 0.10 m cells, 480 × 320 = 153,600; footprint cut/rim, flow erosion, avalanching, rock-moat bookkeeping, closed mass ledger.</td>
+          <td>Live in the Surf Cove Study. Core verify: 17.57 mm cut, 5.14 mm rim, closure 6.03 × 10⁻⁷ m³; tick-1200 flow run: 1.4707 m³ eroded/deposited, closure 6.03 × 10⁻⁷, 115 moat cells, 0.05 background scale.</td>
+          <td><span class="status" data-s="wired">wired</span></td>
+        </tr>
+        <tr>
+          <td><strong>Sand hand tools</strong></td>
+          <td><code>shore_bed.rs</code>: <code>SandToolKind</code> Dig / Pour / Flatten / Wall / Rill, bounded brush arguments and budgeted volume-ledger operations. Study keys: <strong>Z</strong> dig, <strong>X</strong> pour, <strong>V</strong> smooth, <strong>B</strong> wall, <strong>N</strong> rill; bucket starts at 0.0015 m³.</td>
+          <td>Live in Study and shown in <code>after-12-sand-tools.png</code>. Capture tick 840: 8 operations, bucket 0.0072 → 0.00374555 m³, <code>bucket_balance_error_m3</code> 0, tool source spent 0.0078 m³, closure −1.76 × 10⁻⁷ m³. Focused <code>shore_bed</code> tests: 18 / 18. <strong>Rill is a geometry cut only; it is not a flowing water rill.</strong></td>
+          <td><span class="status" data-s="wired">wired</span></td>
+        </tr>
+        <tr>
+          <td><strong>Eelgrass</strong></td>
+          <td><code>shore_eelgrass.rs</code>: live placement, species geometry and flow/height integration using the existing Flora eelgrass.</td>
+          <td>Visible in the post-integration 07 and 03 frames. It is the clearest new visual element; no performance claim is attached.</td>
+          <td><span class="status" data-s="wired">wired</span></td>
+        </tr>
+        <tr>
+          <td><strong>Wet-film sand material</strong></td>
+          <td><code>shaders.wgsl</code>: film layer drives a narrow sheen/roughness response and flattens micro-normal; pore drives matte darkening. The old static height band is removed from the field-driven path.</td>
+          <td>Shader reads both state layers. This is a material response, not evidence of the full Swash soaking/runoff look.</td>
+          <td><span class="status" data-s="wired">wired</span></td>
+        </tr>
+        <tr>
+          <td><strong>Lens wet post</strong></td>
+          <td><code>shore_lens.rs</code> + <code>shore_lens.wgsl</code>: dry default, deterministic ~2 s film, splash injection; renderer post pass and Study wiring.</td>
+          <td>Wired into Study sync. Controlled close-splash 02c proof is subtle; GPU smoke reports mean |delta| about 1.0/255. No bubbles or full underwater medium.</td>
+          <td><span class="status" data-s="wired">wired</span></td>
+        </tr>
+        <tr>
+          <td><strong>Foam retune</strong></td>
+          <td><code>shore_optics.wgsl</code>: two rotated lattice fields, broad and curl drift, density-gated lace/froth, revised coverage.</td>
+          <td>Visible and live; still a procedural water-sheet motif. Stranded residue is now drawn by the separate patch mesh, not by this shader. Visual parity remains open.</td>
+          <td><span class="status" data-s="partial">visual only</span></td>
+        </tr>
+        <tr>
+          <td><strong>Snow material state</strong></td>
+          <td>Rainline shared field: per-cell packing, bond, temperature, load/settling, cold sintering and thermal/wet bond loss.</td>
+          <td>Existing SnowTools/field/checkpoint path; tests 30 passed, 1 ignored. No new snow tool surface was added.</td>
+          <td><span class="status" data-s="landed">landed</span></td>
+        </tr>
+        <tr>
+          <td><strong>Neptune builder</strong></td>
+          <td><code>foreplay-ir/src/shore_recipe.rs</code>, <code>foreplay-editor/src/tabs/neptune_builder.rs</code>, <code>foreplay-terrain/src/shore_recipe_runtime.rs</code>: typed recipe, editor preview, zero-bed runtime mapping, commit/undo path.</td>
+          <td>Editor preview and runtime consumer exist. There is no live Surf Cove Study readback/inspection adapter yet; it is not a working live builder for the study.</td>
+          <td><span class="status" data-s="partial">partial</span></td>
+        </tr>
+        <tr>
+          <td><strong>Waterfall API</strong></td>
+          <td><code>foreplay-terrain/src/shore_pulse.rs</code>: typed wetting/foam <code>ShorePulse</code>, receipt/journal, rejection and idempotence; helper pulse generation in <code>waterfall.rs</code>.</td>
+          <td>API + tests + geometry-side generator only. No live Surf Cove waterfall → contact consumer is wired, so no live wet trail is claimed.</td>
+          <td><span class="status" data-s="partial">API only</span></td>
+        </tr>
+        <tr>
+          <td><strong>15 cm nested band</strong></td>
+          <td><code>shore_band.rs</code>: 160 × 80 = 12,800 cells over [-12,12] × [-9.6,2.4] m, 0.15 m; fine SWE, front and roller memory, conservative parent/band ledger; tests.</td>
+          <td>Default OFF in <code>ShoreSim</code>; Study still constructs the coarse-only path. Switch-on produced white triangular spikes in 07; live integration was reverted. Do not call tiny-wave parity achieved.</td>
+          <td><span class="status" data-s="off">off</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="kv">
+    <div class="kvbox">
+      <h4>Also changed in the material path</h4>
+      <p>The prior static height-based shore-wet band is gated out in the field-driven sand path, and the material now reads <code>film</code> as its own vertex attribute beside <code>wetness</code> (pore). <code>film</code> lowers roughness, preserves a narrow glint, and flattens micro-normals; pore darkens the matte grain. That is the “dark/micro band” work: tied to state instead of a fixed elevation. <a href="#src-sand-material">source</a></p>
+    </div>
+    <div class="kvbox">
+      <h4>What “closed ledger” means here</h4>
+      <p>Every bed cut/fill, flow erosion/deposition, avalanche and rock-contact volume is recorded against the bed instance. The core verify fixture reports a net closure error of about <strong>6 × 10⁻⁷ m³</strong>; the ledger is not merely a height snapshot. Sand is still a <em>heightfield</em>, with no overhangs, and is not a granular MPM/particle solution. <a href="#src-bed">source</a></p>
+    </div>
+  </div>
+</section>
+<section id="gallery">
+  <header class="section-head">
+    <span class="kicker">03 / Before and after, without the sales edit</span>
+    <h2>The new detail is real. The gap is still visible.</h2>
+    <p class="dek">The before frames are the 2026-12-20 stable evidence used in the research review. The after frames are the refreshed 2026-12-22 residue proof run (base pass began 2026-12-21). Camera, vegetation and concurrent state changes mean these are <strong>shipped-baseline comparisons, not controlled frame-parity tests</strong>.</p>
+  </header>
+
+  <figure class="figwide">
+    <img src="neptune-shoreline-implementation-proof/before-after-07-clear-shallows.jpg" width="2400" height="675" alt="Side-by-side before and after clear-shallows images at Surf Cove. The after view adds eelgrass; the same broad procedural white foam and turquoise water remain.">
+    <figcaption><strong>Plate 01 — 07 clear shallows, before → after.</strong> Left: 2026-12-20 baseline. Right: refreshed 2026-12-22 proof, live stable path. Eelgrass is a clear addition; wet-film state is present. The residue mesh changes only 0.47% of this view because most stranded cells are behind the camera; the foam sheet and overall soak/runoff read remain close to the old look. Not a Swash-parity image and not the band-enabled path. <a href="#src-proof">provenance</a></figcaption>
+  </figure>
+
+  <figure class="figwide">
+    <img src="neptune-shoreline-implementation-proof/residue-before-after-03.jpg" width="2400" height="675" loading="lazy" alt="Residue proof at 03 wet rock after backwash: left before, right after. The right view adds thin white lace residue on the wet sand above the waterline.">
+    <figcaption><strong>Plate 02 — 03 residue proof, before → after.</strong> The updated after frame adds clear thin lacy foam residue on wet sand above the waterline. This is the dedicated patch-mesh result, not the earlier shader-only residual attempt. The change is readable: 3.27% of pixels differ from the pre-residue frame, with no polygons or flood. The 07 view changes only 0.47% because most stranded cells sit behind that camera. <a href="#src-residue">source</a></figcaption>
+  </figure>
+
+  <div class="figrow">
+    <figure>
+      <img src="neptune-shoreline-implementation-proof/before-after-01-breaker.jpg" width="2400" height="675" loading="lazy" alt="Side-by-side before and after breaker views; the refreshed after frame is a normal post-residue capture, not a breaker-model comparison.">
+      <figcaption><strong>Plate 03 — 01 breaker, before → after.</strong> Refreshed in the same post-residue run. Treat as shipped-baseline context only: the camera and concurrent scene state are not a controlled match, and it is <strong>not evidence of a breaker-model change</strong>. The core breaker remains coarse-grid/render-reconstructed.</figcaption>
+    </figure>
+    <figure>
+      <img src="neptune-shoreline-implementation-proof/residue-diff-03-x8.png" width="1600" height="900" loading="lazy" alt="Amplified pixel difference image concentrated on the wet sand above the waterline, tracing the new stranded foam lace.">
+      <figcaption><strong>Plate 04 — residue difference, amplified ×8.</strong> Diagnostic only: the non-black lace on the wet sand localises the new residue. The measured proof is the patch count, vertex count, area and state field; the 3.27% changed-pixel figure is the supplied comparison, not a quality score.</figcaption>
+    </figure>
+  </div>
+
+  <figure class="figwide">
+    <img src="neptune-shoreline-implementation-proof/reference-check-07.jpg" width="2880" height="540" loading="lazy" alt="Three-way reference image: old Surf Cove clear shallows, current Surf Cove with eelgrass, and a Swash shoreline with clearer shallow water, wet band and natural foam patches.">
+    <figcaption><strong>Plate 05 — qualitative reference check: Foreplay before · Foreplay now · Swash.</strong> The third panel is a crop of the Zicore/swash README hero, not a matched camera or same engine. It makes the remaining difference legible: Swash still has more broken, layered foam and cleaner wet/sediment transitions. The new Foreplay residue is a real improvement in 03, but it is not full Swash lace. The comparison is qualitative only. Swash attribution and commit are in <a href="#src-swash-ref">Sources</a>.</figcaption>
+  </figure>
+
+  <div class="figrow">
+    <figure>
+      <img src="neptune-shoreline-implementation-proof/after-10a-shore-bed-before.png" width="1600" height="900" loading="lazy" alt="A low-angle dune and sand view before the footprint fixture: smooth sand pattern with dune grasses and young trees.">
+      <figcaption><strong>Plate 06a — ShoreBed fixture, before.</strong> The 10 cm sand grid is already live; no footprint stamp is present in this view.</figcaption>
+    </figure>
+    <figure>
+      <img src="neptune-shoreline-implementation-proof/after-10-footprint-bed.png" width="1600" height="900" loading="lazy" alt="The same dune view after a footprint fixture; the sand change is subtle at normal viewing scale.">
+      <figcaption><strong>Plate 06b — ShoreBed fixture, after.</strong> Six footprints in the receipt fixture; the visual change is deliberately subtle at this scale. The 17.57 mm cut / 5.14 mm rim proof is in the metric fixture, not an eyeballed image result.</figcaption>
+    </figure>
+  </div>
+
+  <figure class="figwide">
+    <img src="neptune-shoreline-implementation-proof/10-footprints-diff-x12.png" width="1600" height="900" loading="lazy" alt="A mostly black pixel-difference image with a thin field of white blue sand texture changes tracing a trail across the centre.">
+    <figcaption><strong>Plate 07 — footprint difference image, amplified ×12.</strong> This is a pixel-difference aid for locating where the sand changed, not an in-world effect. The measured proof is the bed ledger and the footprint fixture, not this amplification. <a href="#src-evidence">receipt values</a></figcaption>
+  </figure>
+
+  <figure class="figwide">
+    <img src="neptune-shoreline-implementation-proof/after-12-sand-tools.png" width="1600" height="900" loading="lazy" alt="Sand-tool proof at 12: low-angle dune surface with a soft, dark carved relief from the sand-tool fixture.">
+    <figcaption><strong>Plate 08 — 12 sand tools.</strong> The live sand-tool fixture produces soft but readable dark relief in the dune sand: eight operations (dig, pour, wall, rill, smooth) booked against the bucket and bed ledger. Capture values: bucket 0.0072 → 0.00374555 m³, balance error 0, source spent 0.0078 m³, closure −1.76 × 10⁻⁷ m³. The rill is cut geometry only — <strong>not</strong> a live flowing-water rill. <a href="#src-evidence">receipt values</a></figcaption>
+  </figure>
+
+  <figure class="figwide">
+    <img src="neptune-shoreline-implementation-proof/lens-dry-vs-wet.jpg" width="2400" height="675" loading="lazy" alt="Side-by-side dry and wet lens views at the same rock-impact camera; the wet side has faint water film beads near the frame edges.">
+    <figcaption><strong>Plate 09 — lens dry → wet.</strong> Dry and staged close-splash wet-lens proofs at the rock-impact camera. The pass is wired and its test reports a mean absolute difference of about 1.0/255; the effect is subtle and does not include underwater bubbles or a reworked optical medium. The full wet frame is <a href="neptune-shoreline-implementation-proof/after-02c-lens-wet.png">after-02c-lens-wet.png</a>.</figcaption>
+  </figure>
+
+  <ul class="filelinks">
+    <li><a href="neptune-shoreline-implementation-proof/before-07-clear-shallows.png">Before 07 full</a></li>
+    <li><a href="neptune-shoreline-implementation-proof/after-07-clear-shallows.png">After 07 full</a></li>
+    <li><a href="neptune-shoreline-implementation-proof/before-03-wet-rock-after-backwash.png">Before 03 full</a></li>
+    <li><a href="neptune-shoreline-implementation-proof/after-03-wet-rock-after-backwash.png">After 03 full</a></li>
+    <li><a href="neptune-shoreline-implementation-proof/before-01-breaker.png">Before 01 full</a></li>
+    <li><a href="neptune-shoreline-implementation-proof/after-01-breaker.png">After 01 full</a></li>
+    <li><a href="neptune-shoreline-implementation-proof/after-02-rock-impact-dry.png">After 02 dry-lens</a></li>
+    <li><a href="neptune-shoreline-implementation-proof/after-02c-lens-wet.png">After 02c wet-lens</a></li>
+    <li><a href="neptune-shoreline-implementation-proof/residue-before-after-03.jpg">Residue 03 sheet</a></li>
+    <li><a href="neptune-shoreline-implementation-proof/residue-diff-03-x8.png">Residue 03 diff ×8</a></li>
+    <li><a href="neptune-shoreline-implementation-proof/before-after-03-wet-rock-after-backwash.jpg">Refreshed 03 sheet</a></li>
+    <li><a href="neptune-shoreline-implementation-proof/after-12-sand-tools.png">After 12 sand tools</a></li>
+  </ul>
+  <p class="provenance">Image provenance: before frames are the research review’s 2026-12-20 Surf Cove set; after frames are the refreshed 2026-12-22 residue and sand-tool proof runs (base pass began 2026-12-21), 1600 × 900, Apple M5 / Metal. The Swash reference image is Zicore/swash, commit <code>339d120f44c268ef43c3d9b30b94b7cc63fcadc8</code>. The exact capture ticks and the scene-state caveat are recorded in <a href="neptune-shoreline-implementation-proof/capture-receipt.json">capture-receipt.json</a> and <a href="neptune-shoreline-implementation-proof/evidence-index.md">evidence-index.md</a>.</p>
+</section>
+<section id="evidence"><span id="src-evidence"></span>
+  <header class="section-head">
+    <span class="kicker">04 / Tests and receipts</span>
+    <h2>What passed — and what the PASS does not cover.</h2>
+    <p class="dek">These are supplied local logs and receipts, not a fresh run for this report. The current integrated PASS includes the residue and sand-tool additions on top of the lens-wired core.</p>
+  </header>
+
+  <div class="table-wrap">
+    <table class="test-table">
+      <caption>Table 2 — latest relevant evidence captured in the proof folder. Different suites ran at different points in the day; they are not a single all-green build claim.</caption>
+      <thead><tr><th scope="col">Suite / run</th><th scope="col">Evidence</th><th scope="col">Result</th><th scope="col">Scope and caveat</th></tr></thead>
+      <tbody>
+        <tr><td><strong><code>shore</code> tests</strong></td><td><a href="neptune-shoreline-implementation-proof/shore-tests.log">shore-tests.log</a></td><td><strong>65 passed, 0 failed</strong>; 45 filtered; 195.61 s</td><td>Complete suite on the handoff HEAD, including wetness, band, residue mesh, bed, sand tools, contact and related paths.</td></tr>
+        <tr><td><strong><code>shore_bed</code> tools</strong></td><td><a href="neptune-shoreline-implementation-proof/shore-bed-tools-tests.log">shore-bed-tools-tests.log</a></td><td><strong>18 passed, 0 failed</strong>; 92 filtered; 60.47 s</td><td>Focused tests after sand tools: dig, pour budget, wall, downhill rill, smooth conservation, invalid arguments without mutation, deterministic snapshot round-trip.</td></tr>
+        <tr><td><strong>Terrain shore tests</strong></td><td><a href="neptune-shoreline-implementation-proof/terrain-shore-tests.log">terrain-shore-tests.log</a></td><td><strong>18 passed, 0 failed</strong>; 127 filtered; 15.13 s</td><td>Before the builder/runtime additions. Shows the field contract was passing before that increment.</td></tr>
+        <tr><td><strong>Builder runtime tests</strong></td><td><a href="neptune-shoreline-implementation-proof/neptune-builder-terrain-tests.log">neptune-builder-terrain-tests.log</a></td><td><strong>24 passed, 0 failed</strong>; 127 filtered; 8.12 s</td><td>Later terrain run including <code>shore_recipe_runtime</code>. This is the later 24/24 figure referred to by the implementation note.</td></tr>
+        <tr><td><strong>Editor builder tests</strong></td><td><a href="neptune-shoreline-implementation-proof/neptune-builder-editor-tests.log">neptune-builder-editor-tests.log</a></td><td><strong>9 passed</strong> in the relevant filter</td><td>Editor tab / preview / commit path; other editor suites were filtered to zero tests in this log.</td></tr>
+        <tr><td><strong>Lens tests</strong></td><td><a href="neptune-shoreline-implementation-proof/lens-tests.log">lens-tests.log</a> · <a href="neptune-shoreline-implementation-proof/lens-gpu-smoke.log">lens-gpu-smoke.log</a></td><td><strong>13 passed, 1 ignored</strong>; ignored GPU smoke separately: <strong>1 passed</strong></td><td>GPU smoke mean |delta| = 1.026/255; 230,400 pixels; max delta 32. This is a synthetic capture check, not a visual parity judgement.</td></tr>
+        <tr><td><strong>Snow tests</strong></td><td><a href="neptune-shoreline-implementation-proof/snow-tests.log">snow-tests.log</a></td><td><strong>30 passed, 0 failed, 1 ignored</strong>; 92.84 s</td><td>Existing Rainline suite after per-cell material state. One ignored test is present in the log.</td></tr>
+        <tr><td><strong>Integrated verify</strong></td><td><a href="neptune-shoreline-implementation-proof/verify.log">verify.log</a> (prev. <a href="neptune-shoreline-implementation-proof/verify-post-lens.log">post-lens</a>)</td><td><strong>ROCKY SHORE PASS</strong> · verify exit 0</td><td>Current integrated PASS after sand tools: exact checkpoint replay, 226 visible 30 Hz crest frames, crest travel 0.215 m, squall gate, S0 and bed fixtures, <strong>379 residue patches / 3,411 vertices / 49.22 m² / density-area 11.39 / peak 0.609</strong>, and the sand-tool fixture (5 operations, closed source budget). The prior post-lens log predates both additions, so it is not a substitute for this result. Integration still does not prove visual parity or the band-on path.</td></tr>
+              </tbody>
+    </table>
+  </div>
+
+  <div class="bignum">
+    <div><b>0.0248</b><span>S0 film at 8 s. Pore above 0.15: 79.0% at 30 s, 32.9% at 60 s, 3.6% at 180 s. Dry control: pore 0, film 0.</span></div>
+    <div><b>17.57 mm / 5.14 mm</b><span>Core footprint fixture cut / rim at tick 1200; closed ledger error 6.03 × 10⁻⁷ m³. Cut and rim volumes each about 4.696 × 10⁻⁴ m³.</span></div>
+    <div><b>1.4707 m³</b><span>Gross flow erosion (and deposition) at tick 1200 on the 0.10 m, 153,600-cell bed; closure 6.03 × 10⁻⁷ m³; 115 rock-moat cells; background erosion scale 0.05.</span></div>
+    <div><b>≈ 1.0 / 255</b><span>Mean absolute lens image change in the GPU smoke; full 02c wet-lens capture is subtle. Lens state drains in about 2 s and is dry/inactive by default.</span></div>
+    <div><b>381 / 3,429</b><span>Residue patches / vertices at capture tick 840: 49.55 m², density-area 11.46, peak 0.567. Verify tick 840: 379 patches / 3,411 vertices / 49.22 m² / density-area 11.39 / peak 0.609.</span></div>
+    <div><b>3.27% / 0.47%</b><span>Supplied changed-pixel share after the residue mesh at 03 / 07. 03 is the readable proof; 07 is subtle because most stranded cells are behind that camera. No polygons or flood reported.</span></div>
+    <div><b>8 ops · −1.76 × 10⁻⁷ m³</b><span>Capture sand-tool fixture at tick 840: bucket 0.0072 → 0.00374555 m³, <code>bucket_balance_error</code> 0, source spent 0.0078 m³, closure −1.76 × 10⁻⁷ m³. Focused <code>shore_bed</code> tests: 18 / 18.</span></div>
+  </div>
+
+  <div class="kv">
+    <div class="kvbox">
+      <h4>State and memory in the PASS</h4>
+      <p><code>verify.log</code> reports 445,744 bytes for the shore-memory snapshot at tick 840, a bounded derived head (max 0.114 m there), 8,307 film cells above 0.10 and 8,370 pore cells above 0.15. Residue now has a dedicated visible mesh: 379 patches / 3,411 vertices in verify, and the final capture has 381 patches / 3,429 vertices / 9,144 indices. Zero residue emits no geometry. The water-sheet foam remains procedural; 03 is the visible proof, 07 is subtle.</p>
+    </div>
+    <div class="kvbox">
+      <h4>Capture receipt versus metric fixture</h4>
+      <p>The capture receipt is a second, smaller fixture. At tick 840 it has six footprints, max cut 19.26 mm and rim 4.43 mm, plus <strong>eight sand-tool operations</strong>: bucket 0.0072 → 0.00374555 m³, balance error 0, source spent 0.0078 m³ and closure −1.76 × 10⁻⁷ m³. By tick 1220 it records 1.5045 m³ gross flow erosion and 6.23 × 10⁻⁷ m³ closure on the same 153,600 cells. These are not the single-footprint verify numbers in the stat line; they are different tests. Full JSON: <a href="neptune-shoreline-implementation-proof/capture-receipt.json">capture-receipt.json</a>.</p>
+    </div>
+  </div>
+
+  <div class="callout callout--cool">
+    <span class="label">Test interpretation</span>
+    <p><strong>Useful:</strong> the field is measurable, checkpointed and closed; the bed is a real 10 cm heightfield with mass movements and budgeted sand tools; the residue mesh is a real visible projection of stranded cells; lens state and the builder mapping have tests. <strong>Not implied:</strong> Swash-level visual quality, full Swash lace/atlas, live band integration, live builder readback, sediment optics, bubbles, or a new performance profile. The logs support exactly what they name.</p>
+  </div>
+</section>
+<section id="gaps">
+  <header class="section-head">
+    <span class="kicker">05 / Honest gap register</span>
+    <h2>What still does not count as done.</h2>
+    <p class="dek">A gap can coexist with passing tests. Each row below names what exists, why it is not enough, and the smallest honest next move.</p>
+  </header>
+
+  <div class="table-wrap">
+    <table class="gap-table">
+      <caption>Table 3 — open gaps at the 2026-12-22 residue update. “Missing” means not present; “partial” means present but not at the claimed quality.</caption>
+      <thead><tr><th scope="col">Gap</th><th scope="col">What exists now</th><th scope="col">Why it is not closed</th><th scope="col">Smallest next move</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>Tiny-wave / shallow swash</strong></td>
+          <td>15 cm band module (160 × 80, 12,800 cells) with SWE, front/roller and ledger tests; default off.</td>
+          <td>Switch-on produced white triangular spikes in 07. Live Study never samples the band; the breaker/contact path remains coarse. Tiny-wave and soak parity are not achieved.</td>
+          <td>Band-native breaker/front sampling and fixed 07 A/B before any re-enable. Do not raise the full grid.</td>
+        </tr>
+        <tr>
+          <td><strong>Foam detail beyond the residue mesh</strong></td>
+          <td><code>shore_residue.rs</code> projects stranded cells above 0.05 into feathered patches; visible on wet sand in 03 (3.27% changed), subtle in 07 (0.47%). The water-sheet foam is retuned but still procedural.</td>
+          <td><span class="status" data-s="partial">partial</span> Visible now, but not full Swash lace: no Swash-style atlas/dome treatment, and 07 hides most stranded cells. Exact age/density look remains a detail gap.</td>
+          <td>Deepen only if an A/B needs it; keep the zero-residue no-geometry gate and do not return to a shader-only lattice.</td>
+        </tr>
+        <tr>
+          <td><strong>Sediment optics</strong></td>
+          <td>Initial attempts at sediment scattering and residual tying.</td>
+          <td>They produced a brown band and visible cell outlines; the visual was reverted. No suspended-sediment path remains.</td>
+          <td>Calibrate one controlled coefficient on a fixed shallow profile and capture before reintroducing.</td>
+        </tr>
+        <tr>
+          <td><strong>Underwater medium &amp; bubbles</strong></td>
+          <td>Existing Foreplay paths have FLIP air classes and older meniscus/caustic code; Surf Cove has only a surface lens post.</td>
+          <td>No underwater Bubble/medium implementation is wired into Surf Cove. The lens pass is not a bubble or Snell-window system.</td>
+          <td>Only after core visuals; use the existing systems as inputs, not a second fluid sim.</td>
+        </tr>
+        <tr>
+          <td><strong>Rill water flow, river &amp; sweep</strong></td>
+          <td>Dig / Pour / Flatten / Wall / Rill are live via Z / X / V / B / N with a budgeted ledger; focused sand-tool tests 18 / 18 pass.</td>
+          <td>The rill is a <strong>geometry cut only</strong>. There is no live flowing water rill, no river/sweep solver, and no closed water+bed result from water running through the groove.</td>
+          <td>Feed a measured inflow into the cut and close both ledgers; then river/sweep. Do not imply water flow from a cut mesh.</td>
+        </tr>
+        <tr>
+          <td><strong>Top-down rock wetting, moving-rock scour</strong></td>
+          <td>Rock-moat cells, flow erosion and the closed bed ledger.</td>
+          <td>No top-down rock wetting or loose-rock wet plane; moving rocks do not carve. Moats are bookkeeping, not a complete rock-contact model.</td>
+          <td>Defer until rill flow and sediment calibration; add one moving-rock contact with closed bed and water effects.</td>
+        </tr>
+        <tr>
+          <td><strong>Waterfall contact</strong></td>
+          <td><code>ShorePulse</code> API, journal/rejection receipts, helper-side pulse generation and tests; the local ribbon helper remains presentation geometry.</td>
+          <td>No live Surf Cove waterfall → contact consumer exists. There is no live wet trail or foam-budget proof.</td>
+          <td>Wire one measured discharge/impact to one pulse receiver with a closed ledger; do not add a decal.</td>
+        </tr>
+        <tr>
+          <td><strong>Builder live readback</strong></td>
+          <td><code>ShoreRecipe</code>, editor preview, commit/undo path and zero-bed runtime mapping.</td>
+          <td>No live Study adapter returns the actual field/contact values to the egui tab. Preview is populated from a supplied sample/zero bed.</td>
+          <td>One read-only inspector: tick + field revision + film/pore/foam/bed values from the Study snapshot.</td>
+        </tr>
+        <tr>
+          <td><strong>Performance / T9</strong></td>
+          <td>Existing tests and a new 153,600-cell bed plus contact/band paths.</td>
+          <td>No dirty-tile profiling, per-stage p95 or production timing claim for this program. Do not infer cost from a test duration.</td>
+          <td>Instrumenter before enabling the band; report water/contact/foam/bed separately.</td>
+        </tr>
+        <tr>
+          <td><strong>Groundwater model</strong></td>
+          <td>A bounded head that starts at sea level, rises with water and relaxes; documented as derived table.</td>
+          <td>It is an explicit estimate, not a solved aquifer. The S0 test is legitimate for that assumption but should not be described as hydrology.</td>
+          <td>Keep the label. Only build a solved head if contacts need it.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="rejected">
+  <header class="section-head">
+    <span class="kicker">06 / What was tried and rejected</span>
+    <h2>Reverted work is evidence too.</h2>
+    <p class="dek">These attempts were not kept as shipped behaviour. They explain why some apparently obvious fixes are absent from the final state.</p>
+  </header>
+
+  <div class="grid-2">
+    <div class="card card--warn">
+      <h4>Water / topology</h4>
+      <h3>10 cm water cells → crenellated edges.</h3>
+      <p>A 10 cm version of the water topology produced crenellated shorelines and was reverted. The accepted band later settled on 0.15 m but is still default-off. The lesson is not “finer is wrong”; it is that the reader/breaker path must be band-native before resolution is increased.</p>
+    </div>
+    <div class="card card--warn">
+      <h4>Erosion / look</h4>
+      <h3>22 m³ moved → looked like sandpaper.</h3>
+      <p>An early erosion run moved roughly 22 m³ and produced a noisy sandpaper appearance. The background erosion scale was reduced to <code>0.05</code>; the final core fixture records 1.4707 m³ gross flow erosion, 6.03 × 10⁻⁷ m³ closure and a bounded 115-cell rock-moat set. It is now measurable, not yet visually settled.</p>
+    </div>
+    <div class="card card--warn">
+      <h4>Micro band switch-on</h4>
+      <h3>White triangular spikes in 07.</h3>
+      <p>The fine band’s simulation tests passed, but switching it on in the live capture produced triangular white spikes. Live integration was reverted and it stays off. No tiny-wave/soak claim is allowed while the coarse breaker path is still the only sampled surface.</p>
+    </div>
+    <div class="card card--warn">
+      <h4>Sediment / residual</h4>
+      <h3>Brown band and cell outlines.</h3>
+      <p>Early sediment scattering and an earlier foam-residue visual path regressed into a brown band and grid/cell outlines. Both were reverted. A dedicated patch mesh later solved the residue visibility path; sediment remains absent. The 03 proof shows what changed: separate ground-hugging geometry, not a re-shade of the coarse water sheet.</p>
+    </div>
+  </div>
+
+  <div class="callout">
+    <span class="label">Interpretation guard</span>
+    <p>The refreshed after-01 is a normal capture state in the residue run; do not read its baseline pairing as evidence the breaker model changed. The 03 residue proof now shows thin lacy foam above the waterline; 07 is deliberately subtle. Neither view shows Swash-grade shallow clarity, soak or run-off; the water-sheet foam remains stylized.</p>
+  </div>
+</section>
+
+<section id="next">
+  <header class="section-head">
+    <span class="kicker">07 / Next smallest actions</span>
+    <h2>Fix visibility before adding volume.</h2>
+    <p class="dek">These are ordered by dependency and risk. Each has a narrow, falsifiable result; nothing in this list is implemented yet.</p>
+  </header>
+
+  <ol class="checklist">
+    <li><span class="n">01</span><div><strong>Band-native breaker, wetness and foam consumers.</strong> Before re-enabling the 15 cm band, make the surface, <code>ShoreBreakers</code>, contact forcing and foam sample <code>ShoreSim::band_*</code> / one band sample. Reproduce the spike frame, fix the read path, then rerun the fixed 07 A/B, crest continuity, band+parent ledger and the integrated verify. <em>Gate:</em> no triangular spikes, no coast-only sample, volume error within the existing band gate, and Study uses the band by default only after that proof.</div></li>
+    <li><span class="n">02</span><div><strong>Sediment through calibration, not a shader guess.</strong> Introduce one controlled scattering coefficient on a fixed shallow depth profile and compare calm vs stirred captures. Reject immediately if the brown band or cell outlines return. <em>Gate:</em> clarity falls monotonically with source sediment, deep profile still clears, and the calm control stays within the agreed colour tolerance.</div></li>
+    <li><span class="n">03</span><div><strong>One live builder readback.</strong> Populate the existing <code>NeptuneBuilder</code> inspection preview from the Study snapshot: tick, field revision, film/pore/foam density, residue patches, bed delta, last tool event. No editing yet. <em>Gate:</em> values equal the values the shader/sim read at the same tick; hover does not mutate; fixed tick pause is explicit.</div></li>
+    <li><span class="n">04</span><div><strong>T9 measurement before band default.</strong> Add per-stage timings and dirty-tile/active-cell counters, then record a warm baseline on the target fixture. <em>Gate:</em> a budget set from the measured core before the band is on; capture/render toggles do not alter physics.</div></li>
+    <li><span class="n">05</span><div><strong>Bubbles &amp; underwater medium.</strong> Only after the surface paths are honest: use existing FLIP air classes and meniscus/caustic code as inputs, not a second fluid simulator. <em>Gate:</em> zero breaking/splash means zero new bubbles; camera/underwater detail never changes the physics digest.</div></li>
+    <li><span class="n">06</span><div><strong>Flow in the rill, then river/sweep.</strong> Dig / Pour / Flatten / Wall / Rill geometry and the budgeted ledger are live now. The next missing part is actual water flow through a cut rill (not just a groove), with a closed water + bed result; river/sweep is still absent. Top-down rock wetting, moving-rock scour and a live waterfall → contact consumer remain open; waterfall has a pulse API only and the builder has no live Study readback. Do not call them landed because modules or tests exist.</div></li>
+  </ol>
+
+  <div class="callout callout--cool">
+    <span class="label">If there is only time for one thing</span>
+    <p>Do <strong>01</strong>. The finest band is already implemented and tested; the thing blocking it is the read path to the visible front. Making that path band-native is the highest-leverage way to turn the usable state into the missing shallow look — and it is the prerequisite for honestly measuring the rest.</p>
+  </div>
+</section>
+
+<section id="sources">
+  <header class="section-head">
+    <span class="kicker">08 / Sources and proof</span>
+    <h2>Where the claims come from.</h2>
+    <p class="dek">Relative links only. Numbers and images are from the implementation proof folder; code links are the current modules; the original research review remains separate.</p>
+  </header>
+
+  <div class="srcgroup">
+    <h3>Design context</h3>
+    <ul>
+      <li><a href="neptune-swash-shoreline-review.html">Original Neptune/Swash research review</a><span class="desc"> — unchanged; this report measures the implementation against its proposals.</span></li>
+      <li><a href="neptune-swash-shoreline-review/">Original review evidence folder</a><span class="desc"> — 2026-12-20 baseline captures and Swash reference.</span></li>
+    </ul>
+  </div>
+
+  <div class="srcgroup">
+    <h3>Landed implementation</h3>
+    <ul>
+      <li><span class="fn">Contact</span><a href="../../crates/foreplay-terrain/src/shore_contact.rs">foreplay-terrain/src/shore_contact.rs</a><span class="desc"> film, pore, bounded head, patch, foam residue, snapshot/checkpoint; S0 gate constants.</span></li>
+      <li><span class="fn">Band</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_band.rs">fernbank_island/shore_band.rs</a><span class="desc"> 0.15 m, 160 × 80 band; explicit default-off switch; no analytic forcing; parent/band ledger.</span></li>
+      <li id="src-bed"><span class="fn">Bed</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_bed.rs">fernbank_island/shore_bed.rs</a><span class="desc"> 0.10 m 480 × 320 bed: stamps, erosion, avalanche, rock moat, ledger, and SandToolKind Dig / Pour / Flatten / Wall / Rill. Rill is a geometry cut only.</span></li>
+      <li><span class="fn">Study</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/rocky_shore.rs">fernbank_island/rocky_shore.rs</a> · <a href="../../crates/foreplay-player/src/bin/fernbank_island/rocky_shore_sim.rs">rocky_shore_sim.rs</a><span class="desc"> field wiring, receipts, lens splash proof, checkpoint, capture entry points, and Study keys Z dig / X pour / V smooth / B wall / N rill (bucket starts 0.0015 m³).</span></li>
+      <li><span class="fn">Eelgrass</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_eelgrass.rs">fernbank_island/shore_eelgrass.rs</a><span class="desc"> live eelgrass placement/integration.</span></li>
+      <li><span class="fn">Lens</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_lens.rs">shore_lens.rs</a> · <a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_lens.wgsl">shore_lens.wgsl</a> · <a href="../../crates/foreplay-player/src/bin/fernbank_island/renderer.rs">renderer.rs</a><span class="desc"> wet-lens state, pass, Study hook and deterministic drain.</span></li>
+      <li id="src-sand-material"><span class="fn">Sand</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shaders.wgsl">fernbank_island/shaders.wgsl</a><span class="desc"> film and pore material response; legacy static height band gated out.</span></li>
+      <li><span class="fn">Foam</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_optics.wgsl">fernbank_island/shore_optics.wgsl</a><span class="desc"> initial procedural water-sheet retune; stranded residue is separate now.</span></li>
+      <li id="src-residue"><span class="fn">Residue</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_residue.rs">fernbank_island/shore_residue.rs</a> · <a href="../../crates/foreplay-player/src/bin/fernbank_island/shaders.wgsl">shaders.wgsl</a><span class="desc"> one feathered 8-triangle patch per stranded cell &gt;0.05; ground +6–12 mm; kind 16 with world-space lace; density/age/feather; zero residue emits no geometry.</span></li>
+      <li><span class="fn">Snow</span><a href="../../crates/foreplay-player/src/bin/rainline/deep_snow/shared_field.rs">rainline/deep_snow/shared_field.rs</a><span class="desc"> per-cell packing, bond, temperature, load, settling.</span></li>
+      <li><span class="fn">Builder</span><a href="../../crates/foreplay-ir/src/shore_recipe.rs">foreplay-ir/src/shore_recipe.rs</a> · <a href="../../crates/foreplay-editor/src/tabs/neptune_builder.rs">foreplay-editor/.../neptune_builder.rs</a> · <a href="../../crates/foreplay-terrain/src/shore_recipe_runtime.rs">foreplay-terrain/src/shore_recipe_runtime.rs</a><span class="desc"> typed recipe, egui preview/commit, zero-bed runtime mapping.</span></li>
+      <li><span class="fn">Waterfall</span><a href="../../crates/foreplay-terrain/src/shore_pulse.rs">foreplay-terrain/src/shore_pulse.rs</a> · <a href="../../crates/foreplay-player/src/bin/fernbank_island/waterfall.rs">fernbank_island/waterfall.rs</a><span class="desc"> typed wetting/foam pulse journal; helper-side generation; no live consumer.</span></li>
+    </ul>
+  </div>
+
+  <div class="srcgroup" id="src-proof">
+    <h3>Receipts, logs and images</h3>
+    <ul>
+      <li><span class="fn">Receipt</span><a href="neptune-shoreline-implementation-proof/capture-receipt.json">capture-receipt.json</a><span class="desc"> post-integration capture; Apple M5/Metal; 1600 × 900; tick 840 / 1220 bed and contact states, plus the 8-operation sand-tool fixture.</span></li>
+      <li><span class="fn">Verify</span><a href="neptune-shoreline-implementation-proof/verify.log">verify.log</a> · <a href="neptune-shoreline-implementation-proof/verify-post-lens.log">verify-post-lens.log</a><span class="desc"> current post-sand-tools integrated PASS; earlier post-lens log kept for history.</span></li>
+      <li><span class="fn">Logs</span><a href="neptune-shoreline-implementation-proof/shore-tests.log">shore</a> · <a href="neptune-shoreline-implementation-proof/shore-bed-tools-tests.log">shore_bed tools</a> · <a href="neptune-shoreline-implementation-proof/terrain-shore-tests.log">terrain shore</a> · <a href="neptune-shoreline-implementation-proof/neptune-builder-terrain-tests.log">builder terrain</a> · <a href="neptune-shoreline-implementation-proof/neptune-builder-editor-tests.log">builder editor</a> · <a href="neptune-shoreline-implementation-proof/lens-tests.log">lens</a> · <a href="neptune-shoreline-implementation-proof/lens-gpu-smoke.log">lens GPU smoke</a> · <a href="neptune-shoreline-implementation-proof/snow-tests.log">snow</a></li>
+      <li><span class="fn">Index</span><a href="neptune-shoreline-implementation-proof/evidence-index.md">evidence-index.md</a><span class="desc"> file roles, provenance and the explicit non-claims.</span></li>
+      <li><span class="fn">Images</span><a href="neptune-shoreline-implementation-proof/">implementation-proof folder</a><span class="desc"> current images, before/after sheets, reference check and footprint diff.</span></li>
+    </ul>
+  </div>
+
+  <div class="srcgroup" id="src-swash-ref">
+    <h3>Swash reference</h3>
+    <p class="small">The reference-check third panel is the Zicore/swash README hero crop, used only as a qualitative design reference. Swash is MIT-licensed code; attribution and the third-party asset credits are in the original review. Pinned commit: <code>339d120f44c268ef43c3d9b30b94b7cc63fcadc8</code>. No Swash runtime code or asset was imported for this implementation report.</p>
+  </div>
+
+  <div class="callout callout--warn">
+    <span class="label">Evidence boundary</span>
+    <p>This is a report-only deliverable. It does not modify the original research review, runtime code, or tests. It does not claim a new benchmark; it reads the supplied logs, receipt and captures. Sand tools are live now; a rill is only a geometry cut, not flowing water. The biggest unresolved visual issues are fine shallow swash, sediment optics and bubbles; residue is visible but still partial, with 07 subtlety and full Swash-grade foam detail remaining open.</p>
+  </div>
+</section>
+</main>
+</div>
+
+<footer class="foot">
+  <p>Foreplay engine R&amp;D · Neptune shoreline implementation evidence · updated 2026-12-22 · report only; no runtime change. <a class="backtop" href="#top">↑ Top</a></p>
+</footer>
+</body>
+</html>

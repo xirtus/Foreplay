@@ -1,0 +1,315 @@
+{
+  "method": "same-camera/same-time zero-intensity control subtraction; 8-bit RGB absolute sum; blobs join within 2 px in both axes",
+  "pairs": [
+    {
+      "live": "winter-snow.png",
+      "control": "winter-snow-control.png",
+      "resolution_px": [
+        1440,
+        900
+      ],
+      "threshold_rgb_sum_abs": 20,
+      "connected_neighbourhood_px": 2,
+      "changed_pixels": 2952,
+      "components": 892,
+      "largest_component_px": 50,
+      "largest_components": [
+        {
+          "pixels": 50,
+          "bbox_px": [
+            1202,
+            106,
+            1210,
+            113
+          ]
+        },
+        {
+          "pixels": 49,
+          "bbox_px": [
+            367,
+            11,
+            374,
+            21
+          ]
+        },
+        {
+          "pixels": 48,
+          "bbox_px": [
+            447,
+            339,
+            455,
+            347
+          ]
+        },
+        {
+          "pixels": 48,
+          "bbox_px": [
+            193,
+            304,
+            200,
+            310
+          ]
+        },
+        {
+          "pixels": 46,
+          "bbox_px": [
+            1200,
+            5,
+            1207,
+            12
+          ]
+        }
+      ],
+      "max_channel_sum_delta": 691,
+      "mean_channel_sum_delta": 0.368
+    },
+    {
+      "live": "winter-snow-close.png",
+      "control": "winter-snow-close-control.png",
+      "resolution_px": [
+        1440,
+        900
+      ],
+      "threshold_rgb_sum_abs": 20,
+      "connected_neighbourhood_px": 2,
+      "changed_pixels": 3157,
+      "components": 921,
+      "largest_component_px": 104,
+      "largest_components": [
+        {
+          "pixels": 104,
+          "bbox_px": [
+            11,
+            47,
+            24,
+            58
+          ]
+        },
+        {
+          "pixels": 75,
+          "bbox_px": [
+            286,
+            349,
+            297,
+            358
+          ]
+        },
+        {
+          "pixels": 69,
+          "bbox_px": [
+            1215,
+            475,
+            1224,
+            484
+          ]
+        },
+        {
+          "pixels": 42,
+          "bbox_px": [
+            1116,
+            189,
+            1123,
+            196
+          ]
+        },
+        {
+          "pixels": 40,
+          "bbox_px": [
+            246,
+            150,
+            252,
+            156
+          ]
+        }
+      ],
+      "max_channel_sum_delta": 606,
+      "mean_channel_sum_delta": 0.516
+    },
+    {
+      "live": "winter-snow-flakes.png",
+      "control": "winter-snow-flakes-control.png",
+      "resolution_px": [
+        1440,
+        900
+      ],
+      "threshold_rgb_sum_abs": 20,
+      "connected_neighbourhood_px": 2,
+      "changed_pixels": 11933,
+      "components": 1084,
+      "largest_component_px": 1204,
+      "largest_components": [
+        {
+          "pixels": 1204,
+          "bbox_px": [
+            529,
+            679,
+            585,
+            727
+          ]
+        },
+        {
+          "pixels": 247,
+          "bbox_px": [
+            976,
+            639,
+            1002,
+            656
+          ]
+        },
+        {
+          "pixels": 246,
+          "bbox_px": [
+            52,
+            49,
+            70,
+            73
+          ]
+        },
+        {
+          "pixels": 210,
+          "bbox_px": [
+            77,
+            318,
+            94,
+            338
+          ]
+        },
+        {
+          "pixels": 204,
+          "bbox_px": [
+            1295,
+            537,
+            1312,
+            556
+          ]
+        }
+      ],
+      "max_channel_sum_delta": 616,
+      "mean_channel_sum_delta": 2.08
+    },
+    {
+      "live": "winter-sleet.png",
+      "control": "winter-snow-close-control.png",
+      "resolution_px": [
+        1440,
+        900
+      ],
+      "threshold_rgb_sum_abs": 20,
+      "connected_neighbourhood_px": 2,
+      "changed_pixels": 2715,
+      "components": 768,
+      "largest_component_px": 75,
+      "largest_components": [
+        {
+          "pixels": 75,
+          "bbox_px": [
+            286,
+            349,
+            297,
+            358
+          ]
+        },
+        {
+          "pixels": 69,
+          "bbox_px": [
+            1215,
+            475,
+            1224,
+            484
+          ]
+        },
+        {
+          "pixels": 40,
+          "bbox_px": [
+            246,
+            150,
+            252,
+            156
+          ]
+        },
+        {
+          "pixels": 39,
+          "bbox_px": [
+            1116,
+            189,
+            1122,
+            196
+          ]
+        },
+        {
+          "pixels": 37,
+          "bbox_px": [
+            595,
+            116,
+            601,
+            122
+          ]
+        }
+      ],
+      "max_channel_sum_delta": 548,
+      "mean_channel_sum_delta": 0.451
+    },
+    {
+      "live": "summer-rain.png",
+      "control": "summer-rain-control.png",
+      "resolution_px": [
+        1440,
+        900
+      ],
+      "threshold_rgb_sum_abs": 20,
+      "connected_neighbourhood_px": 2,
+      "changed_pixels": 7243,
+      "components": 1342,
+      "largest_component_px": 81,
+      "largest_components": [
+        {
+          "pixels": 81,
+          "bbox_px": [
+            8,
+            677,
+            88,
+            760
+          ]
+        },
+        {
+          "pixels": 68,
+          "bbox_px": [
+            337,
+            173,
+            357,
+            206
+          ]
+        },
+        {
+          "pixels": 65,
+          "bbox_px": [
+            625,
+            57,
+            655,
+            98
+          ]
+        },
+        {
+          "pixels": 42,
+          "bbox_px": [
+            650,
+            589,
+            672,
+            636
+          ]
+        },
+        {
+          "pixels": 38,
+          "bbox_px": [
+            98,
+            33,
+            127,
+            56
+          ]
+        }
+      ],
+      "max_channel_sum_delta": 377,
+      "mean_channel_sum_delta": 0.425
+    }
+  ]
+}

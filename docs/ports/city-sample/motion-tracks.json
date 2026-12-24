@@ -1,0 +1,73 @@
+{
+  "counts": {
+    "animation_models": 0,
+    "candidate_fields": 1229,
+    "packages": 148370,
+    "rig_sections": 0,
+    "source_packages_checked": 241
+  },
+  "groups": {
+    "other_rich": {
+      "adjacent_pairs": 12633,
+      "changing_pairs": 11876,
+      "channels": 771,
+      "cubic_keys_nonzero_slope": 11627,
+      "duplicate_time_pairs": 12,
+      "empty": 133,
+      "flat": 145,
+      "interp_constant": 69,
+      "interp_cubic": 12361,
+      "interp_linear": 841,
+      "keyed": 638,
+      "keys": 13271,
+      "single": 46,
+      "tangent_auto": 12941,
+      "tangent_break": 3,
+      "tangent_user": 327,
+      "varying": 447,
+      "weight_none": 13271
+    },
+    "other_sequencer": {
+      "adjacent_pairs": 709,
+      "changing_pairs": 590,
+      "channels": 437,
+      "cubic_keys_nonzero_slope": 377,
+      "default_present": 229,
+      "duplicate_time_pairs": 0,
+      "empty": 153,
+      "flat": 61,
+      "float32": 248,
+      "float64": 189,
+      "interp_constant": 72,
+      "interp_cubic": 902,
+      "interp_linear": 19,
+      "keyed": 284,
+      "keys": 993,
+      "single": 61,
+      "summed_span_us": 1387009531,
+      "tangent_auto": 984,
+      "tangent_user": 9,
+      "timed_channels": 223,
+      "varying": 162,
+      "weight_none": 993
+    }
+  },
+  "keyed_tick_rates": {
+    "24000/1": 76,
+    "60000/1": 208
+  },
+  "limits": [
+    "Editor fields reachable in the property index. Excludes compressed pose streams and opaque parent exports.",
+    "Tick rates are channel-local ticks per second. Summed spans overlap across channels.",
+    "Rich curve abscissas are not assumed to be seconds. Keys count observations, not independent clips.",
+    "Varying means key range greater than 0.00001 in authored units. Cubic slopes use 0.0000001.",
+    "Offline checks reconcile aggregate counts and index identity. Recomputing requires the original project."
+  ],
+  "property_sha256": "9c1a23707b113cf73d0f1ad266b9325a525fc2963f7931cf3b9419c4f4eda146",
+  "schema": "foreplay.motion-aggregates/1",
+  "unsupported": {
+    "enum": 3,
+    "inner_type": 17,
+    "nonfinite": 1
+  }
+}

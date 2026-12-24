@@ -1,0 +1,1 @@
+[{"t":0.0,"choice":4,"mv":[0,1],"sprint":true},{"t":3.0,"shot":"town_a"},{"t":5.0,"shot":"town_b"},{"t":6.0,"mv":[0,0],"sprint":false},{"t":7.0,"shot":"town_c"},{"t":7.1,"look":[1.2,0]},{"t":7.5,"shot":"town_d"},{"t":7.6,"look":[1.2,0]},{"t":8.0,"shot":"town_e"},{"t":8.1,"look":[1.2,0]},{"t":8.5,"shot":"town_f"}]

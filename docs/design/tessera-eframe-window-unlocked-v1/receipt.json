@@ -1,0 +1,305 @@
+{
+  "adapter": {
+    "backend": "Metal",
+    "device_adapter_name": "Apple M5",
+    "device_type": "IntegratedGpu",
+    "tessera_view_adapter_name": "Apple M5",
+    "window_surface_target_format": "Bgra8Unorm"
+  },
+  "capture_host": {
+    "actual_eframe_window": true,
+    "capture_env": {
+      "FOREPLAY_VIEW_MODE_3D": "TesseraVisBuf",
+      "FOREPLAY_WINDOW_CAPTURE_DIR": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/tessera-eframe-window-unlocked-v1",
+      "FOREPLAY_WINDOW_CAPTURE_HOLD_MS": 0,
+      "FOREPLAY_WINDOW_CAPTURE_SCENE": "gate-sphere",
+      "FOREPLAY_WINDOW_CAPTURE_TIMEOUT_MS": 45000,
+      "FOREPLAY_WINDOW_CAPTURE_ZERO_COPY_FRAMES": 3
+    },
+    "eframe_run_native": true,
+    "egui_ui_passes_in_window": 6,
+    "os_screen_recording_used": false,
+    "requested_snapshot_present": true,
+    "screenshot": {
+      "distinct_rgb_colors": 42141,
+      "file_name": "eframe_window_screenshot.png",
+      "height": 1732,
+      "lit_pixels_rgb_gt_24": 4988160,
+      "mean_rgb": [
+        153.86331292500643,
+        162.99574793110085,
+        181.66329227610981
+      ],
+      "non_black_pixels": 4988160,
+      "png_bytes": 2658650,
+      "width": 2880
+    },
+    "screenshot_method": "egui::ViewportCommand::Screenshot -> eframe/egui-wgpu captures the window's rendered swapchain texture (output_frame.texture, after the egui render pass, before queue.present) and returns it as egui::Event::Screenshot { image: Arc<ColorImage> } on a later frame",
+    "screenshot_received_at_ms": 3365.3303330000003,
+    "screenshot_received_at_ui_pass": 6,
+    "screenshot_requested_at_ms": 1909.799375,
+    "screenshot_requested_at_ui_pass": 4,
+    "surface_status": {
+      "acquire_occluded_calls": 2,
+      "acquire_other_status_calls": 0,
+      "last_non_success_status": "Occluded"
+    },
+    "window": {
+      "inner_size_px": [
+        2880,
+        1732
+      ],
+      "is_visible": true,
+      "monitor": {
+        "name": "Monitor #41057",
+        "scale_factor": 2.0,
+        "size_px": [
+          3024,
+          1964
+        ]
+      },
+      "outer_size_px": [
+        2880,
+        1796
+      ],
+      "scale_factor": 2.0,
+      "title": "Foreplay Sandbox"
+    }
+  },
+  "date": "2026-12-22",
+  "elapsed_ms": 6631.928375,
+  "frame_history": [
+    {
+      "elapsed_ms": 840.414583,
+      "gpu_driven_frames_rendered": 0,
+      "gpu_driven_presentation_readbacks": 0,
+      "gpu_driven_texture_handle_set": false,
+      "gpu_driven_view_builds": 0,
+      "gpu_driven_view_error": null,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 1,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 1,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 0
+    },
+    {
+      "elapsed_ms": 985.997708,
+      "gpu_driven_frames_rendered": 0,
+      "gpu_driven_presentation_readbacks": 0,
+      "gpu_driven_texture_handle_set": false,
+      "gpu_driven_view_builds": 0,
+      "gpu_driven_view_error": null,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 2,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 2,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 1
+    },
+    {
+      "elapsed_ms": 1889.430875,
+      "gpu_driven_frames_rendered": 0,
+      "gpu_driven_presentation_readbacks": 0,
+      "gpu_driven_texture_handle_set": false,
+      "gpu_driven_view_builds": 0,
+      "gpu_driven_view_error": null,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 3,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 3,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 2
+    },
+    {
+      "elapsed_ms": 1909.799375,
+      "gpu_driven_frames_rendered": 0,
+      "gpu_driven_presentation_readbacks": 0,
+      "gpu_driven_texture_handle_set": false,
+      "gpu_driven_view_builds": 0,
+      "gpu_driven_view_error": null,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 4,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 4,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 3
+    },
+    {
+      "elapsed_ms": 1927.256375,
+      "gpu_driven_frames_rendered": 0,
+      "gpu_driven_presentation_readbacks": 0,
+      "gpu_driven_texture_handle_set": false,
+      "gpu_driven_view_builds": 0,
+      "gpu_driven_view_error": null,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 5,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 5,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 4
+    },
+    {
+      "elapsed_ms": 3151.749958,
+      "gpu_driven_frames_rendered": 0,
+      "gpu_driven_presentation_readbacks": 0,
+      "gpu_driven_texture_handle_set": false,
+      "gpu_driven_view_builds": 0,
+      "gpu_driven_view_error": null,
+      "native_present_error": null,
+      "native_present_tex_set": true,
+      "presentation_readbacks": 1,
+      "tessera_frames_rendered": 6,
+      "tessera_renderer_builds": 1,
+      "tessera_view_error": null,
+      "ui_pass": 6,
+      "view_size": [
+        512,
+        300
+      ],
+      "zero_copy_present_frames": 5
+    }
+  ],
+  "gate_flags": {
+    "g3o_actual_eframe_window_gpu_driven_screenshot_captured": false,
+    "g3o_actual_eframe_window_gpu_driven_view_rendered": false,
+    "g3o_actual_eframe_window_opened": true,
+    "g3o_actual_eframe_window_zero_copy_verified": true,
+    "g3o_gpu_driven_1m_scene_present_in_window": false,
+    "g3o_gpu_driven_1m_window_captured": false,
+    "g3o_same_device_host_installed_in_window": true,
+    "g3o_window_screenshot_captured": true,
+    "t01_closed": false,
+    "ta_closed_for_gate_capture_wave_e": true
+  },
+  "gpu_driven_view": {
+    "available": false,
+    "basis": "production editor UI passes in the real eframe window reaching ViewMode3D::TesseraVisBufGpuDriven: sync_scene_into_reusable_input -> render_tessera_gpu_driven_frame (cluster DAG cull + GPU-produced visbuf work items + indirect raster/shade/composite) -> last_frame_rgba -> egui::TextureHandle via the CPU presentation copy. NOT a zero-copy native-texture present.",
+    "builds": 0,
+    "dispatch_counts": null,
+    "draw_only_frames": 0,
+    "error": null,
+    "frames_rendered": 0,
+    "height": 0,
+    "presentation_readbacks": 0,
+    "scene_counts": null,
+    "source_triangles": null,
+    "texture_handle_set": false,
+    "validation_creation_error": null,
+    "validation_render_error": null,
+    "validation_render_scopes": 0,
+    "view_mode": "ViewMode3D::TesseraVisBufGpuDriven",
+    "width": 0
+  },
+  "handoff": {
+    "adapter_same": true,
+    "device_same": true,
+    "host_install_ok": true,
+    "instance_same": true,
+    "queue_same": true,
+    "setup_kind": "Existing",
+    "where": "crates/foreplay-editor/src/main.rs: native_options.wgpu_options = existing_device_wgpu_configuration(app.render_device); app.install_tessera_egui_wgpu_host(cc.wgpu_render_state)"
+  },
+  "limitations": [
+    "Captured by eframe/egui-wgpu's own in-window screenshot: egui::ViewportCommand::Screenshot -> egui-wgpu readback of the rendered window surface texture, delivered as egui::Event::Screenshot; not an OS-level desktop screenshot.",
+    "capture_host.surface_status.acquire_occluded_calls=2 counts every non-success surface acquire observed during this run (for example the first frames before the capture window was frontmost). The capture only commits after a successful surface acquire and a delivered screenshot.",
+    "Counters are per editor UI pass (egui may run more than one pass per presented window frame); they show the production draw path was reached, not a timing measurement.",
+    "Only ViewMode3D::TesseraVisBuf with the gate-style Polyamour sphere scene is exercised; the 1M GPU-driven window capture is a separate receipt.",
+    "The window was launched from a background terminal session; no interactive user input (menu/drag/focus) was given to the window."
+  ],
+  "mode": "ENGINE R&D / Track X convergence / Wave I G3o (actual eframe window, same-device Tessera VisBuf zero-copy present)",
+  "schema": "foreplay.tessera_eframe_window.v1",
+  "status": "captured",
+  "tessera_view": {
+    "available": true,
+    "dispatch_counts": {
+      "clear_workgroups": [
+        2400,
+        1,
+        1
+      ],
+      "composite_instances": 1,
+      "composite_vertices": 3,
+      "finalize_workgroups": [
+        1,
+        1,
+        1
+      ],
+      "hw_fallback_indirect": true,
+      "raster_workgroups": [
+        8,
+        1,
+        1
+      ],
+      "shade_workgroups": [
+        64,
+        38,
+        1
+      ]
+    },
+    "error": null,
+    "height": 300,
+    "last_submit_ms": 3.540666,
+    "scene_counts": {
+      "cluster_vertices": 648,
+      "clusters": 8,
+      "draw_items": 7,
+      "instances": 7,
+      "source_vertices": 648,
+      "triangles": 240
+    },
+    "scene_digest": 9967261490091137669,
+    "vram": {
+      "compressed_geometry_bytes": 9012,
+      "compression_ratio": 3.770972037283622,
+      "equivalent_uncompressed_bytes": 33984,
+      "uncompressed_vertex_buffer_bytes": 0
+    },
+    "width": 512
+  },
+  "zero_copy": {
+    "basis": "in the real eframe window: every editor UI pass reaching ViewMode3D::TesseraVisBuf after the first does render_and_composite only (render_tessera_visbuf_frame_gpu_only) and paints the egui-wgpu native TextureId registered for the same-device host; the first pass does the single labelled CPU presentation copy + register_native_texture",
+    "cpu_presentation_frames": 1,
+    "host_install_ok": true,
+    "native_present_error": null,
+    "registered_native_texture": true,
+    "registrations": 1,
+    "same_device_host": true,
+    "stale_registrations_released": 0,
+    "tessera_frames_rendered": 4,
+    "tessera_renderer_builds": 1,
+    "validation_render_error": null,
+    "validation_render_scopes": 0,
+    "zero_copy_present_frames": 3
+  }
+}

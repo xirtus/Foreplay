@@ -1,0 +1,28 @@
+[launch] Island Assembly on fernbank-island
+[cascade] 464 rocks, 74 lips fused from 915 raw cells (flux_sum=679.54 m^2/s, mean_tau=1.460 s)
+[cascade] tier 0: 15 chutes, widths [4.0, 5.7, 5.2, 4.9, 3.5, 3.6, 3.9, 1.5, 4.4, 2.0, 3.4, 1.8, 6.1, 2.1, 3.2]
+[cascade] tier 1: 16 chutes, widths [1.6, 3.7, 6.1, 6.2, 6.2, 6.2, 6.2, 6.2, 5.7, 3.5, 4.9, 1.8, 5.9, 4.3, 2.5, 5.1]
+[cascade] tier 2: 17 chutes, widths [6.2, 6.2, 4.7, 6.2, 6.2, 6.2, 5.9, 4.7, 6.2, 4.3, 6.2, 3.1, 1.8, 6.2, 3.0, 3.5, 3.9]
+[cascade] tier 3: 17 chutes, widths [4.3, 6.2, 6.2, 6.2, 4.3, 6.2, 6.2, 6.2, 1.8, 3.8, 6.0, 2.5, 5.4, 1.6, 1.8, 2.2, 1.7]
+[scene] layout 14.43141375s
+[scene] town 732.114ms
+[scene] harbour+marine 954.297583ms
+[scene] vegetation 4.963271291s
+[scene] opaque 1870958 tris, glass 85446 tris, roads 5592 tris, 163 instanced sets (21549498 tris)
+[flora] 98 knockable palms, 29 lamps
+[render] adapter: "Apple M5"
+[grass] cover field 1641x1401 in 1.7071455s (occupancy 351.996917ms)
+[rocktex] synthesised in 12.505163s
+[groundtex] built in 6.146369166s
+[walltex] built in 3.482212875s
+[render] ray-traced water: 3024550 triangles in 1.180225416s
+[render] static clusters: 51794 meshlets -> 11090 clusters (992.800417ms)
+[visbuf] weld: 3076310 -> 2267220 vertices
+[visbuf] id raster: vertex pulling, one draw_indirect
+[visbuf] static DAG: 1870958 tris -> 35119 clusters, LOD tris [1870958, 494345, 153930, 84341, 42065, 21978, 10807, 5861, 2946, 2126], 0 alpha-tested tris stay forward (20716 ms)
+[falls_fx] 87 lip segments, 41 emitters, 262144 droplets
+[play] shot captures/smoke/start.png t=0.200s 2385 ms
+[play] shot captures/smoke/run.png t=2.500s 1475 ms
+[play] shot captures/smoke/jetpack.png t=4.600s 1608 ms
+[play] shot captures/smoke/first_person.png t=8.600s 1179 ms
+[launch] 4 shots in 13.906920833s, mean frame 1662 ms

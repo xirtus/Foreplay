@@ -120,10 +120,14 @@ impl ProjectExporter {
         target: ExportTarget,
     ) -> Result<ExportOutput, ExportError> {
         if config.game_title.trim().is_empty() {
-            return Err(ExportError::InvalidConfig("game title cannot be empty".into()));
+            return Err(ExportError::InvalidConfig(
+                "game title cannot be empty".into(),
+            ));
         }
         if config.main_scene.trim().is_empty() {
-            return Err(ExportError::InvalidConfig("main scene cannot be empty".into()));
+            return Err(ExportError::InvalidConfig(
+                "main scene cannot be empty".into(),
+            ));
         }
 
         // Prepare archive files: ensure project manifest is present
@@ -158,7 +162,8 @@ impl ProjectExporter {
                 bundle_files.insert("launch.sh".into(), launcher_script.into_bytes());
 
                 let runner_stub = b"\x7fELF_FOREPLAY_RUNNER_STUB";
-                let runner_binary = foreplay_player::embed_pack_trailer(runner_stub, &archive_bytes);
+                let runner_binary =
+                    foreplay_player::embed_pack_trailer(runner_stub, &archive_bytes);
                 bundle_files.insert("foreplay_runner".into(), runner_binary);
             }
 
@@ -250,7 +255,8 @@ impl ProjectExporter {
 
             ExportTarget::WebGpuBrowserUrl => {
                 primary_artifact = "index.html".into();
-                let wasm_bundle = crate::wasm_webgpu::WasmWebGpuPackager::generate_bundle(config, &archive_bytes);
+                let wasm_bundle =
+                    crate::wasm_webgpu::WasmWebGpuPackager::generate_bundle(config, &archive_bytes);
                 bundle_files.extend(wasm_bundle);
             }
 
@@ -283,9 +289,14 @@ impl ProjectExporter {
 
                 // Attempt to load scene from main_scene in config.files
                 let clean_path = config.main_scene.trim_start_matches("res://");
-                let scene = if let Some(data) = config.files.get(clean_path).or_else(|| config.files.get(&config.main_scene)) {
+                let scene = if let Some(data) = config
+                    .files
+                    .get(clean_path)
+                    .or_else(|| config.files.get(&config.main_scene))
+                {
                     if let Ok(s) = String::from_utf8(data.clone()) {
-                        foreplay_ir::IrScene::from_fscn_str(&s).unwrap_or_else(|_| foreplay_ir::IrScene::new(&config.game_title))
+                        foreplay_ir::IrScene::from_fscn_str(&s)
+                            .unwrap_or_else(|_| foreplay_ir::IrScene::new(&config.game_title))
                     } else {
                         foreplay_ir::IrScene::new(&config.game_title)
                     }
@@ -307,9 +318,16 @@ impl ProjectExporter {
                 let mut ts_scripts = std::collections::BTreeMap::new();
 
                 for (&node_id, node) in &scene.nodes {
-                    if let Some(foreplay_ir::IrValue::String(script_path)) = node.properties.get("script").or_else(|| node.properties.get("gdscript")) {
+                    if let Some(foreplay_ir::IrValue::String(script_path)) = node
+                        .properties
+                        .get("script")
+                        .or_else(|| node.properties.get("gdscript"))
+                    {
                         let clean_script = script_path.trim_start_matches("res://");
-                        if let Some(bytes) = config.files.get(clean_script).or_else(|| config.files.get(script_path))
+                        if let Some(bytes) = config
+                            .files
+                            .get(clean_script)
+                            .or_else(|| config.files.get(script_path))
                             && let Ok(src) = String::from_utf8(bytes.clone())
                         {
                             if clean_script.ends_with(".ts") || clean_script.ends_with(".js") {
@@ -326,7 +344,12 @@ impl ProjectExporter {
                         if path.ends_with(".gd")
                             && let Ok(src) = String::from_utf8(bytes.clone())
                         {
-                            let target_node = scene.nodes.keys().next().copied().unwrap_or_else(|| foreplay_ir::NodeId::new(1, 1).unwrap());
+                            let target_node = scene
+                                .nodes
+                                .keys()
+                                .next()
+                                .copied()
+                                .unwrap_or_else(|| foreplay_ir::NodeId::new(1, 1).unwrap());
                             gd_scripts.insert(target_node, src);
                             break;
                         }
@@ -339,10 +362,18 @@ impl ProjectExporter {
                     include_feel_dev_hud: true,
                     include_atlas_json: true,
                     tone_mapping: foreplay_threejs::ThreeToneMapping::AgX,
+                    ..Default::default()
                 };
 
-                let bundle = foreplay_threejs::compile_ir_to_threejs_project(&scene, &gd_scripts, &ts_scripts, &opts)
-                    .map_err(|e| ExportError::InvalidConfig(format!("Three.js compilation failed: {e}")))?;
+                let bundle = foreplay_threejs::compile_ir_to_threejs_project(
+                    &scene,
+                    &gd_scripts,
+                    &ts_scripts,
+                    &opts,
+                )
+                .map_err(|e| {
+                    ExportError::InvalidConfig(format!("Three.js compilation failed: {e}"))
+                })?;
 
                 for (filename, content) in bundle.files {
                     bundle_files.insert(filename, content.into_bytes());
@@ -363,8 +394,12 @@ impl ProjectExporter {
 pub fn verify_self_contained_export_binary(
     exe_path: &std::path::Path,
 ) -> Result<BTreeMap<String, Vec<u8>>, ExportError> {
-    let bytes = std::fs::read(exe_path)
-        .map_err(|e| ExportError::EmbeddedPack(format!("failed to read executable at {}: {e}", exe_path.display())))?;
+    let bytes = std::fs::read(exe_path).map_err(|e| {
+        ExportError::EmbeddedPack(format!(
+            "failed to read executable at {}: {e}",
+            exe_path.display()
+        ))
+    })?;
     verify_self_contained_export_bytes(&bytes)
 }
 
@@ -372,15 +407,23 @@ pub fn verify_self_contained_export_binary(
 pub fn verify_self_contained_export_bytes(
     exe_bytes: &[u8],
 ) -> Result<BTreeMap<String, Vec<u8>>, ExportError> {
-    let pack_bytes = foreplay_player::extract_embedded_pack_from_bytes(exe_bytes)?
-        .ok_or_else(|| ExportError::EmbeddedPack("missing FPCKEXEC embedded pack trailer".into()))?;
+    let pack_bytes =
+        foreplay_player::extract_embedded_pack_from_bytes(exe_bytes)?.ok_or_else(|| {
+            ExportError::EmbeddedPack("missing FPCKEXEC embedded pack trailer".into())
+        })?;
     let files = FpckArchive::unpack_bytes(&pack_bytes)?;
     Ok(files)
 }
 
 fn sanitize_filename(name: &str) -> String {
     name.chars()
-        .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect()
 }
 
@@ -389,10 +432,18 @@ mod tests {
     use super::*;
 
     fn test_config() -> ExportConfig {
-        let mut cfg = ExportConfig::new("Cyber Skater", "com.foreplay.cyberskater", "res://scenes/main.tscn");
+        let mut cfg = ExportConfig::new(
+            "Cyber Skater",
+            "com.foreplay.cyberskater",
+            "res://scenes/main.tscn",
+        );
         cfg.version = "1.2.0".into();
-        cfg.files.insert("scenes/main.tscn".into(), b"[node name=\"Main\"]".to_vec());
-        cfg.files.insert("scripts/skater.gd".into(), b"extends CharacterBody3D".to_vec());
+        cfg.files
+            .insert("scenes/main.tscn".into(), b"[node name=\"Main\"]".to_vec());
+        cfg.files.insert(
+            "scripts/skater.gd".into(),
+            b"extends CharacterBody3D".to_vec(),
+        );
         cfg.icon_png = Some(vec![137, 80, 78, 71, 13, 10, 26, 10]);
         cfg
     }
@@ -448,9 +499,13 @@ mod tests {
                 ExportTarget::SexOsPackage => {
                     assert!(out.primary_artifact.ends_with(".sexpkg"));
                     assert!(out.bundle_files.contains_key("sexpkg.toml"));
-                    let manifest = String::from_utf8(out.bundle_files["sexpkg.toml"].clone()).unwrap();
+                    let manifest =
+                        String::from_utf8(out.bundle_files["sexpkg.toml"].clone()).unwrap();
                     assert!(manifest.contains("runtime = \"foreplay-v1\""));
-                    assert!(manifest.contains("capabilities = [\"webgpu\", \"feel-haptics\", \"audio\"]"));
+                    assert!(
+                        manifest
+                            .contains("capabilities = [\"webgpu\", \"feel-haptics\", \"audio\"]")
+                    );
                 }
                 ExportTarget::ThreeJsWebProject => {
                     assert_eq!(out.primary_artifact, "package.json");
@@ -474,7 +529,8 @@ mod tests {
         let cfg = test_config();
         let out = ProjectExporter::export_project(&cfg, ExportTarget::WindowsX64).unwrap();
         let exe_bytes = out.bundle_files.get("game.exe").expect("game.exe present");
-        let unpacked = verify_self_contained_export_bytes(exe_bytes).expect("verification succeeds");
+        let unpacked =
+            verify_self_contained_export_bytes(exe_bytes).expect("verification succeeds");
         assert!(unpacked.contains_key("scenes/main.tscn"));
         assert!(unpacked.contains_key("scripts/skater.gd"));
         assert!(unpacked.contains_key("project.foreplay"));
@@ -484,8 +540,12 @@ mod tests {
     fn linux_export_contains_valid_fpckexec_runner() {
         let cfg = test_config();
         let out = ProjectExporter::export_project(&cfg, ExportTarget::LinuxSteamDeckX64).unwrap();
-        let runner_bytes = out.bundle_files.get("foreplay_runner").expect("foreplay_runner present");
-        let unpacked = verify_self_contained_export_bytes(runner_bytes).expect("verification succeeds");
+        let runner_bytes = out
+            .bundle_files
+            .get("foreplay_runner")
+            .expect("foreplay_runner present");
+        let unpacked =
+            verify_self_contained_export_bytes(runner_bytes).expect("verification succeeds");
         assert!(unpacked.contains_key("scenes/main.tscn"));
         assert!(unpacked.contains_key("scripts/skater.gd"));
         assert!(unpacked.contains_key("project.foreplay"));
@@ -496,8 +556,12 @@ mod tests {
         let cfg = test_config();
         let out = ProjectExporter::export_project(&cfg, ExportTarget::MacOsAppBundle).unwrap();
         let mac_binary_key = format!("{}/Contents/MacOS/foreplay_mac", out.primary_artifact);
-        let mac_bytes = out.bundle_files.get(&mac_binary_key).expect("foreplay_mac present");
-        let unpacked = verify_self_contained_export_bytes(mac_bytes).expect("verification succeeds");
+        let mac_bytes = out
+            .bundle_files
+            .get(&mac_binary_key)
+            .expect("foreplay_mac present");
+        let unpacked =
+            verify_self_contained_export_bytes(mac_bytes).expect("verification succeeds");
         assert!(unpacked.contains_key("scenes/main.tscn"));
         assert!(unpacked.contains_key("scripts/skater.gd"));
         assert!(unpacked.contains_key("project.foreplay"));
@@ -508,7 +572,8 @@ mod tests {
         let cfg = test_config();
         let out = ProjectExporter::export_project(&cfg, ExportTarget::SexOsPackage).unwrap();
         let bin_bytes = out.bundle_files.get("game.bin").expect("game.bin present");
-        let unpacked = verify_self_contained_export_bytes(bin_bytes).expect("verification succeeds");
+        let unpacked =
+            verify_self_contained_export_bytes(bin_bytes).expect("verification succeeds");
         assert!(unpacked.contains_key("scenes/main.tscn"));
         assert!(unpacked.contains_key("scripts/skater.gd"));
         assert!(unpacked.contains_key("project.foreplay"));
@@ -541,7 +606,8 @@ mod tests {
         ));
         std::fs::write(&temp_exe, runner_bytes).expect("write temp runner");
 
-        let unpacked = verify_self_contained_export_binary(&temp_exe).expect("disk verification succeeds");
+        let unpacked =
+            verify_self_contained_export_binary(&temp_exe).expect("disk verification succeeds");
         assert!(unpacked.contains_key("scenes/main.tscn"));
         assert!(unpacked.contains_key("scripts/skater.gd"));
 
@@ -552,8 +618,12 @@ mod tests {
     fn webgpu_wasm_export_contains_valid_wasm_custom_section() {
         let cfg = test_config();
         let out = ProjectExporter::export_project(&cfg, ExportTarget::WebGpuWasm).unwrap();
-        let wasm_bytes = out.bundle_files.get("foreplay_player_bg.wasm").expect("wasm binary present");
-        let unpacked = crate::wasm_webgpu::extract_and_verify_wasm_fpck_section(wasm_bytes).expect("wasm custom section verification succeeds");
+        let wasm_bytes = out
+            .bundle_files
+            .get("foreplay_player_bg.wasm")
+            .expect("wasm binary present");
+        let unpacked = crate::wasm_webgpu::extract_and_verify_wasm_fpck_section(wasm_bytes)
+            .expect("wasm custom section verification succeeds");
         assert!(unpacked.contains_key("scenes/main.tscn"));
         assert!(unpacked.contains_key("scripts/skater.gd"));
         assert!(unpacked.contains_key("project.foreplay"));

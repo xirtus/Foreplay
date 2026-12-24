@@ -1,0 +1,474 @@
+{
+  "schema": "foreplay.ue_extract/0.1",
+  "project": {
+    "name": "ModernRPGBUNDLEV701",
+    "uproject_file": "/Users/xmacbookm5/Documents/Unreal Projects/ModernRPGBUNDLEV701/ModernRPGBUNDLEV701.uproject",
+    "engine_association": "5.8",
+    "enabled_plugins": [
+      "OnlineSubsystemSteam",
+      "ApexDestruction",
+      "ChaosVehiclesPlugin",
+      "AnimationLocomotionLibrary",
+      "AnimationWarping"
+    ],
+    "modules": []
+  },
+  "configs": {
+    "gameplay_tags": [],
+    "input_actions": [
+      {
+        "action": "Aim",
+        "key": "RightMouseButton"
+      },
+      {
+        "action": "Building",
+        "key": "X"
+      },
+      {
+        "action": "CameraMove",
+        "key": "C"
+      },
+      {
+        "action": "ChangeView",
+        "key": "Z"
+      },
+      {
+        "action": "ControlChassis",
+        "key": "Q"
+      },
+      {
+        "action": "Crouch",
+        "key": "LeftControl"
+      },
+      {
+        "action": "CycleDown",
+        "key": "MouseScrollDown"
+      },
+      {
+        "action": "CycleUp",
+        "key": "MouseScrollUp"
+      },
+      {
+        "action": "EnableRadar",
+        "key": "E"
+      },
+      {
+        "action": "FastSave",
+        "key": "F5"
+      },
+      {
+        "action": "FireMode",
+        "key": "X"
+      },
+      {
+        "action": "Flashlight",
+        "key": "T"
+      },
+      {
+        "action": "Focus",
+        "key": "LeftAlt"
+      },
+      {
+        "action": "Grenade",
+        "key": "G"
+      },
+      {
+        "action": "GrenadesWidget",
+        "key": "Y"
+      },
+      {
+        "action": "HandBrake",
+        "key": "SpaceBar"
+      },
+      {
+        "action": "HeatTraps",
+        "key": "R"
+      },
+      {
+        "action": "HoldBreath",
+        "key": "LeftAlt"
+      },
+      {
+        "action": "HolsterWeapons",
+        "key": "H"
+      },
+      {
+        "action": "Interact",
+        "key": "F"
+      },
+      {
+        "action": "Inventory",
+        "key": "I"
+      },
+      {
+        "action": "Journal",
+        "key": "J"
+      },
+      {
+        "action": "Jump",
+        "key": "SpaceBar"
+      },
+      {
+        "action": "Laser",
+        "key": "L"
+      },
+      {
+        "action": "LeanLeft",
+        "key": "Q"
+      },
+      {
+        "action": "LeanRight",
+        "key": "E"
+      },
+      {
+        "action": "Map",
+        "key": "M"
+      },
+      {
+        "action": "Melee",
+        "key": "V"
+      },
+      {
+        "action": "Pause",
+        "key": "Escape"
+      },
+      {
+        "action": "PrimaryAction",
+        "key": "Gamepad_RightTrigger"
+      },
+      {
+        "action": "PrimaryAction",
+        "key": "LeftMouseButton"
+      },
+      {
+        "action": "Reload",
+        "key": "R"
+      },
+      {
+        "action": "ResetVR",
+        "key": "R"
+      },
+      {
+        "action": "Select",
+        "key": "C"
+      },
+      {
+        "action": "SelectQuest",
+        "key": "B"
+      },
+      {
+        "action": "Shoot",
+        "key": "LeftMouseButton"
+      },
+      {
+        "action": "Sprint",
+        "key": "LeftShift"
+      },
+      {
+        "action": "StealthKill",
+        "key": "MiddleMouseButton"
+      },
+      {
+        "action": "SuicideMode",
+        "key": "E"
+      },
+      {
+        "action": "SwitchCamera",
+        "key": "Gamepad_Special_Left"
+      },
+      {
+        "action": "SwitchCamera",
+        "key": "Tab"
+      },
+      {
+        "action": "TakeKnife",
+        "key": "Three"
+      },
+      {
+        "action": "TakePistol",
+        "key": "One"
+      },
+      {
+        "action": "TakeRifle",
+        "key": "Two"
+      },
+      {
+        "action": "ToggleCabineLight",
+        "key": "NumPadZero"
+      },
+      {
+        "action": "ToggleNightVision",
+        "key": "N"
+      },
+      {
+        "action": "ToggleShoulder",
+        "key": "B"
+      },
+      {
+        "action": "UnguidedMissile",
+        "key": "LeftControl"
+      },
+      {
+        "action": "Use",
+        "key": "F"
+      },
+      {
+        "action": "UseFood",
+        "key": "Four"
+      },
+      {
+        "action": "UseHeal",
+        "key": "MiddleMouseButton"
+      },
+      {
+        "action": "UseWater",
+        "key": "Five"
+      },
+      {
+        "action": "Dancing",
+        "key": "Tab"
+      }
+    ],
+    "input_axes": [],
+    "physics": {
+      "bSubstepping": "False",
+      "bSubsteppingAsync": "False",
+      "MaxSubstepDeltaTime": "0.016667",
+      "MaxSubsteps": "6"
+    }
+  },
+  "cpp": {
+    "has_cpp": false,
+    "file_count": 0,
+    "classes": [],
+    "feel_spec_knobs": []
+  },
+  "content": {
+    "total_files": 4036,
+    "total_megabytes": 2244.03,
+    "dual_tier_estimate": {
+      "tier0_logic_data_mb": 194.05,
+      "tier1_heavy_media_mb": 2049.98
+    },
+    "by_category": {
+      "ai": {
+        "count": 83,
+        "megabytes": 8.31
+      },
+      "animation": {
+        "count": 170,
+        "megabytes": 90.37
+      },
+      "audio": {
+        "count": 695,
+        "megabytes": 138.85
+      },
+      "blueprint": {
+        "count": 483,
+        "megabytes": 133.2
+      },
+      "data": {
+        "count": 62,
+        "megabytes": 0.68
+      },
+      "input": {
+        "count": 48,
+        "megabytes": 0.13
+      },
+      "level": {
+        "count": 3,
+        "megabytes": 2.79
+      },
+      "material": {
+        "count": 506,
+        "megabytes": 24.52
+      },
+      "other": {
+        "count": 406,
+        "megabytes": 155.27
+      },
+      "skeletal_mesh": {
+        "count": 43,
+        "megabytes": 204.71
+      },
+      "static_mesh": {
+        "count": 261,
+        "megabytes": 101.5
+      },
+      "texture": {
+        "count": 1000,
+        "megabytes": 1289.91
+      },
+      "ui": {
+        "count": 221,
+        "megabytes": 48.95
+      },
+      "vfx": {
+        "count": 55,
+        "megabytes": 44.84
+      }
+    },
+    "top_dirs": {
+      "ModernRPG": {
+        "count": 4033,
+        "megabytes": 2243.73
+      },
+      "Splash": {
+        "count": 3,
+        "megabytes": 0.3
+      }
+    },
+    "logic_asset_sample": [
+      "ModernRPG/Cars/BP_BaseCar.uasset",
+      "ModernRPG/Cars/BP_MuscleCar.uasset",
+      "ModernRPG/Cars/BP_SportCar.uasset",
+      "ModernRPG/Cars/Blueprints/CurveFloats/FC_Steering.uasset",
+      "ModernRPG/Cars/Blueprints/Radio/BP_Radio.uasset",
+      "ModernRPG/Cars/Blueprints/Radio/DT_Radio.uasset",
+      "ModernRPG/Cars/Blueprints/Radio/MP_Radio.uasset",
+      "ModernRPG/Cars/Blueprints/Radio/SCM_Radio.uasset",
+      "ModernRPG/Cars/Blueprints/Radio/SMS_Chill.uasset",
+      "ModernRPG/Cars/Blueprints/Radio/SMS_Kiss.uasset",
+      "ModernRPG/Cars/Blueprints/Radio/SMS_Los40.uasset",
+      "ModernRPG/Cars/Blueprints/Radio/WB_Radio.uasset",
+      "ModernRPG/Cars/Blueprints/Wheels/SportsCar_WheelsFront.uasset",
+      "ModernRPG/Cars/Blueprints/Wheels/SportsCar_WheelsRear.uasset",
+      "ModernRPG/Cars/UI/WB_Fuel.uasset",
+      "ModernRPG/Cars/UI/WB_Oil.uasset",
+      "ModernRPG/Cars/UI/WB_Speedometer.uasset",
+      "ModernRPG/Cars/UI/WB_Tachometer.uasset",
+      "ModernRPG/DemoContent/LyraContent/Blueprints/BP_WeaponDecals.uasset",
+      "ModernRPG/DemoContent/LyraContent/Blueprints/BP_WeaponFire.uasset",
+      "ModernRPG/DemoContent/LyraContent/Blueprints/BP_WeaponImpacts.uasset",
+      "ModernRPG/General/Blueprints/AI/AC_AI_Stats_Helper.uasset",
+      "ModernRPG/General/Blueprints/AI/BTS_ToggleRotation.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/AngleSpeed/FC_AngleWalking.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BP_BaseAI.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BP_Projectile.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BP_SaveShooterAI.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/BB_BaseAI.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/BT_CloseCombat_AI.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/BT_Shooting_AI.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/BT_Stuned_AI.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Decorators/BTD_CanReach.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Decorators/BTD_CanSee.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Decorators/BTD_CheckDistanceTarget.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Decorators/BTD_HasEnergy.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Decorators/BTD_IsAlive.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Decorators/BTD_RandomInteger.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/EQS/LeftAndRight/EQS_LeftWalk.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/EQS/LeftAndRight/EQS_LeftWalkPoint.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/EQS/LeftAndRight/EQS_ReightWalt.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/EQS/LeftAndRight/EQS_RightWalkPoint.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Tasks/BTT_AttackMelee.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Tasks/BTT_AttackTargetRanged.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Tasks/BTT_ClearEnemy.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Tasks/BTT_SetInvestLocation.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Tasks/BTT_SetSpeed.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Tasks/BTT_SetState.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Tasks/Focus/BTT_Focus.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Tasks/Focus/BTT_LooseFocus.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Tasks/Focus/BTT_RTT.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Tasks/Patrol/BP_PatrolPoint.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Tasks/Patrol/BTT_ConstantPatrolPoint.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/BehaviorTree/Tasks/Patrol/BTT_ReleasePatrolPoint.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/Controllers/BP_MainAIController.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/Dummy/UE4/BP_Dummy_LiveRetarget_UE4.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/Dummy/UE5/BP_Dummy.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/Dummy/UE5/BP_Dummy_Target.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/Dummy/UE5/BP_UE4_Dummy_Target.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/EQS/Cover/EQS_FindCoverNearPlayer.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/EQS/Cover/EQS_SearchHide.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/EQS/EQS_Enemy.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/EQS/EQS_FindCover.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/EQS/EQS_FindFollowLocation.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/EQS/EQS_GetActor.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/EQS/EQS_GetEnemy.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/ExplosionItems/BP_ExplosionBarrel.uasset",
+      "ModernRPG/General/Blueprints/AI/Blueprints/ExplosionItems/BP_ExplosiveMine.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/AICharacters/BT/AC_PatrolPath.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/AICharacters/UE4/BP_CloseCombat_AI_UE4.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/AICharacters/UE4/BP_Shooting_AI_UE4.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/AICharacters/UE4/BP_UnarmedCloseCombat_AI_UE4.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/AICharacters/UE5/BP_CloseCombat_AI.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/AICharacters/UE5/BP_Shooting_AI.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/AICharacters/UE5/BP_UnarmedCloseCombat_AI.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/Barrels/BP_SaveBarrels.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/Doors/AC_Doors.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/Doors/BP_AnotherMap.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/Doors/BP_OpenableDoor.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/Doors/BP_OpenableDoor_B.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/Doors/BP_SaveDoors.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/Doors/BP_StaffDoor.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/Doors/E_Door.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/Mines/BP_SaveMines.uasset",
+      "ModernRPG/General/Blueprints/AI/Examples/ExampleShooter/Traps/BP_TrapsSave.uasset",
+      "ModernRPG/General/Blueprints/AI/Phrasses/BTT_SayPhrase.uasset",
+      "ModernRPG/General/Blueprints/AI/Spawner/BP_Spawner.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/AI/AC_AngleSpeed.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/AI/AC_FightHandler.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/AI/AC_Suspicious.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Binoculars/AC_Binoculars.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Conditions/AC_Conditions.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Death/AC_Death.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Death/BP_I_Death.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Death/DT_HitDegrees.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Death/E_HitDirection.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Emoting/AC_Emote.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/FallDamage/AC_FallDamage.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Flashlight/AC_Flashlight.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Footsteps/AC_Footsteps.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Grenade/AC_Grenades.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Grenade/BP_SaveGrenade.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Grenade/WB_FlashlightEffect.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Inventory/AC_Inventory.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Inventory/E_DraggedType.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Location/AC_SavePlayerLocation.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/NPC/AC_NPCMenu.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Parachute/AC_DistanceGround.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Parachute/AC_Parachute.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Selectable/AC_Selectable.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/State/AC_PlayerCurrentState.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Character/Statistics/AC_PlayerStatistics.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Characteristics/AC_Characteristics.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Characteristics/DT_StaminaValues.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Characteristics/E_StaminaSpentEvent.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/FallDamage/BP_NoFallDamage.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/FallDamage/FC_FallDamage.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Flashlight/BP_Flashlight.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/InteractActors/AC_EquipmentHandler.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/InteractActors/AC_Interaction.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Machinery/AC_Camera.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Machinery/AC_EnemiesDetector.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Machinery/AC_ExitFromVehicle.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Machinery/AC_VehicleController.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Machinery/AC_VehicleDeath.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Machinery/AC_VehicleHealth.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Machinery/AC_VehicleHit.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Machinery/AC_WriteStatistics.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Minimap/AC_Minimap.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/SpeedChange/AC_SpeedChange.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/ViewSwitch/AC_ShoulderSwitch.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/ViewSwitch/AC_ViewSwitch.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Water/AC_Swimming.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Water/WB_Swimming.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Weapon/AC_ABP_Connector.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Weapon/AC_Aiming.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Weapon/AC_ArmorEquipment.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Weapon/AC_HoldBreath.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Weapon/AC_HolsterWeapon.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Weapon/AC_Reload.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Weapon/AC_Skins.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Weapon/AC_SpineRotation.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Weapon/AC_Weapon.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/Weapon/AC_WeaponBlock.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/WidgetsInfo/AC_PauseMenu.uasset",
+      "ModernRPG/General/Blueprints/ActorComponents/WidgetsInfo/LC_Color.uasset",
+      "ModernRPG/General/Blueprints/Areas/BP_Area.uasset",
+      "ModernRPG/General/Blueprints/Areas/BP_NavPoint.uasset",
+      "ModernRPG/General/Blueprints/Areas/BP_TeleportationPoint.uasset",
+      "ModernRPG/General/Blueprints/Areas/BP_TravelPoint.uasset",
+      "ModernRPG/General/Blueprints/Areas/DT_Area.uasset"
+    ]
+  }
+}

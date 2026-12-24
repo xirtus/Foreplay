@@ -1,0 +1,173 @@
+{
+  "schema": "foreplay.persona.gate-receipt/1",
+  "gate": "G2",
+  "gate_title": "Edit / revision",
+  "spec": "docs/persona/super-persona.md section 5 G2, lines 662-674",
+  "round": 21,
+  "attempted_at_utc": "2026-12-21T09:33:52Z",
+  "recorded_at_utc": "2026-12-21T09:44:00Z",
+  "result": "fail",
+  "signed": false,
+  "summary": "G2 does not pass. Existing revision-ledger, CLI, Studio and harness tests are green, and a shared in-memory SuperPersonaProgram gives exactly one success plus one StaleRevision. But three of the four bullets have structural gaps: (1) the surfaces do not share a live revision (an already-open Studio session still writes from revision 0 after a CLI write); two independent writers both commit and last-save-wins; (2) only 13 commands exist and several required command families are absent, and undo does not restore the prior full canonical_digest because revision/edit_log advanced; (3) the precondition taxonomy/categories (topology, unresolved source, limited rights) do not exist; (4) there is no Super Persona scene placement through EditorCommand and no source-of-truth invariant test.",
+  "named_tree": {
+    "repo_path": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine",
+    "head_commit": "91bbef3eb2801a25c83372c7dd6dba5454c0a246",
+    "branch": "gemini-wip-2026-12-17",
+    "worktree_dirty": true,
+    "frozen": false,
+    "digest_at_2026-12-21T09:41:49Z": {
+      "sha256": "1b254676ba02b5e6aa9447f30a0756a5f427ae5a20a04e04e99f12ac62bd16e1",
+      "paths": 3993,
+      "files": 3973,
+      "missing": 20,
+      "total_bytes": 670879583
+    },
+    "digest_algorithm": "sha256 over sorted bytes entries 'F\\0path\\0sha256hex(content)\\n' for files and 'missing\\0path\\n' for index paths missing on disk; all tracked + untracked non-ignored paths excluding docs/persona/gates/**",
+    "cargo_lock_sha256": "fa120d91dd57137e8a89b2f76ff8239b2c9f77dca5e5154833469ebaebfddc88",
+    "concurrency_note": "Worktree not frozen; other agents were editing files during the round (for example round-21 port_mounts hair captures after the snapshot). Evidence binds to the 09:41:49Z digest.",
+    "digest_log": "docs/persona/gates/logs/G2-r21-tree-digest.txt"
+  },
+  "environment": {
+    "os": "macOS 27.0.1 (build 26A434)",
+    "arch": "arm64",
+    "host_target": "aarch64-apple-darwin",
+    "hardware": "MacBook Pro Mac17,2; Apple M5 10 cores; 16 GiB",
+    "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+    "cargo": "cargo 1.96.0 (30a34c682 2026-05-25)"
+  },
+  "bullets": [
+    {
+      "id": "G2-1",
+      "requirement": "From Studio, the MCP live tools, the harness and a CLI all target the same project and the same revision; each valid command returns a CommitReceipt; two different writers with the same expected revision produce exactly one success and one StaleRevision with no mutation.",
+      "status": "fail",
+      "subchecks": [
+        {
+          "case": "same shared in-memory program: optimistic rejection",
+          "status": "pass",
+          "evidence": "program_revisions::stale_revision_is_a_no_op: writer 1 ('user') applies at rev 0 -> CommitReceipt new_revision 1; writer 2 ('agent') applies at rev 0 -> StaleRevision {expected:0, actual:1}; snapshot equals before, revision 1, history len 1. Stale undo also rejected without mutation. Tests run: 29 passed in the program/CLI/probe run."
+        },
+        {
+          "case": "CommitReceipt on current commands per surface",
+          "status": "pass (for the 13 existing commands)",
+          "evidence": "super-persona program_cli::program_full_command_family_cli_roundtrip returns receipts through rev 13; Studio SuperPersonaSession::apply returns the program's CommitReceipt; harness super_persona_{set_title,replace_look,set_body_control,...} return receipts. Studio 27 tests + harness 11 tests pass."
+        },
+        {
+          "case": "Studio, MCP/harness and CLI target the same live revision",
+          "status": "fail",
+          "evidence": "New probe crates/foreplay-editor/tests/g2_cross_surface_probe.rs::cli_harness_mcp_and_open_studio_session_can_hold_different_revisions: Studio session opens rev 0; CLI program-set-title at 0 succeeds -> file rev 1; harness super_persona_show sees rev 1; the already-open Studio session still reads revision 0 (no reload/freshness check), its apply_at(0, SetTitle 'Studio stale writer') also succeeds, and save overwrites the CLI's rev-1 history with a different rev-1 history (history len 1, title 'Studio stale writer').",
+          "log": "docs/persona/gates/logs/G2-r21-cross-surface-probe-20261221T0942Z.log"
+        },
+        {
+          "case": "two different independent writers with same expected revision",
+          "status": "fail",
+          "evidence": "New probe crates/super-persona/tests/g2_edit_probe.rs::two_open_programs_at_the_same_revision_can_both_commit_and_last_save_wins: two SuperPersonaProgram::open() at rev 0 both commit SetTitle at expected 0 -> two receipts each new_revision 1; saving both yields a rev-1 file with only the last writer's title ('CLI writer') and history len 1. No StaleRevision, no no-mutation guarantee. No file CAS/lock exists (docs/persona/harness-super-persona.md also states no cross-process file lock and save is a plain write).",
+          "log": "docs/persona/gates/logs/G2-r21-super-persona-program-tests-20261221T0938Z.log"
+        }
+      ],
+      "smallest_fix_paths": [
+        "Make save a compare-and-swap: before writing, re-read the on-disk revision (or hold a file lock) and reject with StaleRevision unless the stored revision equals the writer's base revision; reload/refresh Studio's open session before apply or expose reload plus expected-revision check.",
+        "Then test one CLI/Studio/harness-MCP sequence where one of two same-base writers gets success and the other StaleRevision with both in-memory and file state unchanged on the loser."
+      ]
+    },
+    {
+      "id": "G2-2",
+      "requirement": "A command from every command family in section 4.3 (at least a minimal valid example) survives save/reopen; undo restores the prior canonical digest; a redo/undo chain is replayable. Uncommitted preview controls never leak into publish.",
+      "status": "fail",
+      "subchecks": [
+        {
+          "case": "every command family in section 4.3",
+          "status": "fail",
+          "evidence": "SuperPersonaCommand has only 13 variants (SetTitle, ReplaceLook, AttachCharacterDocument, SetCharacterControls, ClearCharacterDocument, SetBodyControls, ResetBodyControls, ClearBodyControls, PublishBodyControlsToCharacterDocument, SetHumanoitMacro, ResetHumanoitMacro, ClearHumanoitMacro, PublishHumanoitMacroToCharacterDocument). No command exists for rig/pose, groom, garments, animation, or provenance/export; source/import has only AttachCharacterDocument (no add source / resolve-override import plan / remove unreferenced source); anatomy/identity is only body_controls + Humanoit macro (no measurements/locks, regional sculpt, asymmetry, head/body blend, body presets); look is only whole-spec ReplaceLook (no skin layer/accent/freckle/makeup/eye/teeth/nail/wetness/texture override variants).",
+          "inventory_log": "docs/persona/gates/logs/G2-r21-surface-inventory.txt"
+        },
+        {
+          "case": "existing command variants survive save/reopen",
+          "status": "pass (for the 13 commands that exist)",
+          "evidence": "program_cli::program_full_command_family_cli_roundtrip: after 13 revisions SuperPersonaProgram::open reads revision 13, history len 13 and the expected body/macro/document state. The 29-test program/CLI run is green."
+        },
+        {
+          "case": "undo restores the prior canonical digest",
+          "status": "fail",
+          "evidence": "New probe g2_edit_probe::undo_restores_title_but_not_the_prior_full_canonical_digest: after SetTitle then undo, title is restored but SuperPersonaProgram::snapshot().canonical_digest() != the prior digest because revision, parent_revision and append-only edit_log advanced. Existing undo test only asserts field equality (title/look), not a content digest. There is no digest of the editable state excluding ledger metadata. Design tension: line 546 says a document hash covers the canonical serialization including the revision header (revision/parent_revision), which conflicts with asserting an equal digest after a new undo revision; the gate needs to define a content digest or a versioned-equivalence rule.",
+          "log": "docs/persona/gates/logs/G2-r21-super-persona-program-tests-20261221T0938Z.log"
+        },
+        {
+          "case": "redo/undo chain is replayable",
+          "status": "partial / fail",
+          "evidence": "Studio SuperPersonaSession has undo()/redo() for body-control snapshots and its tests cover an undo/redo chain plus reload (27 Studio tests pass). SuperPersonaProgram has no redo(); without a cheap undo call, calling undo repeatedly alternates titles as new revisions (g2 probe: rev 2 restores base title, rev 3 restores changed title, rev 4 restores base title) but each step changes the full canonical digest. There is no generalized replayable undo/redo chain for the other command families."
+        },
+        {
+          "case": "uncommitted preview controls never leak into publish",
+          "status": "pass for the derived preview that exists",
+          "evidence": "Studio preview tests confirm preview is derived from committed program body_controls, does not change revision/dirty state or project bytes, is not persisted (JSON has no \"preview\"), and after a program-only draft edit the attached CharacterDocument keeps the last published body value until explicit PublishBodyControlsToCharacterDocument. Caveat: there is no separate uncommitted control buffer in Super Persona (the legacy sandbox persona_set_controls surface is a separate live system)."
+        }
+      ],
+      "smallest_fix_paths": [
+        "Define the missing section 4.3 command families as typed SuperPersonaCommand variants (minimal valid example each) and add per-family save/reopen tests plus undo/redo round trips.",
+        "Add a canonical editable-state digest (or define canonical_digest over state excluding revision/parent/edit_log) and use it in the undo assertion; otherwise the literal 'undo restores prior canonical digest' cannot hold for an append-only ledger.",
+        "Add a program-level redo/replay operation over the ledger (Studio redo currently covers body controls only)."
+      ]
+    },
+    {
+      "id": "G2-3",
+      "requirement": "A command whose precondition is unmet (wrong topology, out of range, unresolved source, limited rights) is rejected atomically and leaves the last published revision usable.",
+      "status": "fail",
+      "subchecks": [
+        {
+          "case": "atomic rejection for validation / missing dependency",
+          "status": "pass (examples that exist)",
+          "evidence": "program_revisions::invalid_command_is_atomic_and_does_not_consume_request_id: empty and >200-char title are Validation errors with snapshot/revision/history unchanged; request id remains reusable. program_body_controls::invalid_body_controls_are_rejected_without_mutating_state_or_files: BodyControlState::set(ProportionHeight,99) -> BodyControlError::OutOfRange with no state change; invalid JSON fails open with file bytes unchanged. program_cli full-family test: publishing with no body controls exits nonzero and project file bytes are unchanged (last good rev 8 remains usable)."
+        },
+        {
+          "case": "topology, unresolved source, limited rights precondition categories",
+          "status": "fail",
+          "evidence": "The SuperPersonaError enum has no TopologyMismatch, RightsViolation, UnsupportedCapability, UnresolvedRefs, DeterminismMismatch or JobNotApproved variants (only Validation(String) among precondition-like errors). There are no commands for topology/source/rights to exercise; the standalone rights policy module is not wired into SuperPersonaProject/commands. So the four named categories cannot be attempted atomically."
+        }
+      ],
+      "smallest_fix_paths": [
+        "Add the missing typed error variants from section 4.3 and owners that return them before state mutation; wire topology/source-rights preconditions into the corresponding command family; add one atomic reject-and-reopen test per category (wrong topology, out-of-range, unresolved source, limited rights)."
+      ]
+    },
+    {
+      "id": "G2-4",
+      "requirement": "The source-of-truth invariant is tested: scene placement is an EditorCommand; no character mutation bypasses the facade.",
+      "status": "fail",
+      "subchecks": [
+        {
+          "case": "scene placement via EditorCommand + source-of-truth test",
+          "status": "fail",
+          "evidence": "grep -c EditorCommand in super_persona_session.rs, super_persona_preview.rs and persona_studio.rs is 0 (log G2-r21-surface-inventory.txt). No Super Persona scene placement path exists; docs/persona/studio-super-persona-adoption.md states live Studio persona is separate and no scene command is dispatched from Super Persona. No source-of-truth invariant test exists. Therefore there is nothing that demonstrates scene placement is an EditorCommand or that no character mutation bypasses the facade."
+        }
+      ],
+      "smallest_fix_paths": [
+        "Add a Super Persona scene-placement operation that emits an EditorCommand referencing the published project revision (not direct scene fields), route Studio placement through it, and add an invariant test that the scene change and its undo go through the EditorCommand/undo journal; assert character state is only changed through SuperPersonaProgram and ledger receipts."
+      ]
+    }
+  ],
+  "failing_gaps": [
+    "G2-1: no shared live revision/file CAS; already-open Studio writes stale revision 0 after CLI made rev 1 and overwrites; two independent programs both commit at expected 0 and last save wins.",
+    "G2-2: missing section 4.3 command families (rig/pose, groom, garments, animation, provenance/export; partial source/import, anatomy/identity, look); undo does not restore prior full canonical_digest; program has no general redo/replay.",
+    "G2-3: no typed topology/rights/unresolved-source precondition taxonomy or commands; only Validation/OutOfRange atomic rejections are exercised.",
+    "G2-4: no Super Persona scene placement through EditorCommand and no source-of-truth invariant test."
+  ],
+  "changes_this_round": [
+    "Added crates/super-persona/tests/g2_edit_probe.rs (2 tests): undo title restored but full canonical_digest differs; two independent open programs at the same revision both commit and last save wins.",
+    "Added crates/foreplay-editor/tests/g2_cross_surface_probe.rs (1 test): CLI write -> harness super_persona_show -> already-open Studio session still at rev 0 and can overwrite rev 1.",
+    "No production code changed; no tests deleted/weakened. The new probes assert the observed gap behavior, so they pass while the gate fails."
+  ],
+  "verification_runs": [
+    {"run": "G2-r21-super-persona-program-tests-20261221T0938Z", "command": "cargo test --locked -q -p super-persona --test program_revisions --test program_cli --test program_body_controls --test program_character_controls --test program_document_body_controls --test program_humanoit_macro --test g2_edit_probe", "result": "29 passed, 0 failed", "log": "docs/persona/gates/logs/G2-r21-super-persona-program-tests-20261221T0938Z.log"},
+    {"run": "G2-r21-editor-super-persona-tests-20261221T0938Z", "command": "cargo test --locked -q -p foreplay-editor --lib super_persona", "result": "27 passed, 0 failed (186 filtered out)", "log": "docs/persona/gates/logs/G2-r21-editor-super-persona-tests-20261221T0938Z.log"},
+    {"run": "G2-r21-harness-super-persona-tests-20261221T0939Z", "command": "cargo test --locked -q -p foreplay-harness --lib super_persona", "result": "11 passed, 0 failed (86 filtered out)", "log": "docs/persona/gates/logs/G2-r21-harness-super-persona-tests-20261221T0939Z.log"},
+    {"run": "G2-r21-cross-surface-probe-20261221T0942Z", "command": "cargo test --locked -q -p foreplay-editor --test g2_cross_surface_probe", "result": "1 passed, 0 failed (documents observed cross-surface gap)", "log": "docs/persona/gates/logs/G2-r21-cross-surface-probe-20261221T0942Z.log"},
+    {"run": "G2-r21-audit-refresh-20261221T0943Z", "command": "audit_super_persona_dependency_licenses.py --write && --check", "result": "wrote 3 files; check exit 0", "log": "docs/persona/gates/logs/G2-r21-audit-refresh-20261221T0943Z.log"}
+  ],
+  "static_evidence_log": "docs/persona/gates/logs/G2-r21-surface-inventory.txt",
+  "owner_signature": {
+    "required": true,
+    "present": false,
+    "candidate_receipt_id": "G2-r21-20261221T0944Z",
+    "binding_tree_snapshot_sha256": "1b254676ba02b5e6aa9447f30a0756a5f427ae5a20a04e04e99f12ac62bd16e1",
+    "status": "G2 FAIL; no candidate pass receipt issued"
+  }
+}

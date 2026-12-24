@@ -1,0 +1,9 @@
+RUN G1-r19-audit-refresh-20261221T0852Z
+START 2026-12-21T08:48:48Z
+wrote docs/persona/super-persona-release-dependency-audit.json (73358 bytes)
+wrote docs/persona/super-persona-release-sbom.cdx.json (1033042 bytes)
+wrote docs/persona/super-persona-release-dependency-licenses.md (14029 bytes)
+WRITE_EXIT 0
+dependency audit/SBOM up to date (3 files)
+CHECK_EXIT 0
+END 2026-12-21T08:48:49Z

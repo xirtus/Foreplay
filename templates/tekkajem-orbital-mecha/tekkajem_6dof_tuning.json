@@ -1,0 +1,321 @@
+{
+  "schema_version": "1.0.0",
+  "template_id": "tekkajem-orbital-mecha",
+  "license": "MPL-2.0",
+  "source_audit": "docs/ports/j3games-flagships/01_feature_audit.md",
+  "simulation": {
+    "fixed_step_hz": 60.0,
+    "rollback_enabled": true,
+    "tactical_slowmo_scale": 0.15,
+    "wasm_core_budget_kb": 128
+  },
+  "feel_spec_overrides": {
+    "celestial.star_brightness": 2.6,
+    "celestial.star_count": 12500.0,
+    "celestial.turbidity": 1.48,
+    "flight.afterburner_multiplier": 3.4,
+    "flight.cd_0": 0.018,
+    "flight.cl_alpha": 4.6,
+    "flight.coordinated_turn_gain": 1.0,
+    "flight.hover_cruise_speed_mps": 72.0,
+    "flight.max_thrust_n": 24000.0,
+    "flight.stall_angle_deg": 24.0,
+    "flight.supersonic_max_speed_mps": 460.0,
+    "flight.wing_area_m2": 2.6,
+    "grapple.detach_momentum_scale": 1.1,
+    "grapple.detach_up_boost": 4.5,
+    "grapple.max_rope_length": 65.0,
+    "grapple.swing_pump_accel": 16.0,
+    "grapple.winch_pull_accel": 24.0,
+    "grapple.winch_speed": 18.0,
+    "magboot.align_slerp_rate": 14.0,
+    "magboot.attach_distance_m": 2.4,
+    "magboot.breakaway_impulse_mps": 9.5,
+    "magboot.hull_velocity_inherit": 1.0,
+    "magboot.surface_normal_gravity_mps2": 9.81,
+    "orbital.angular_damping": 5.2,
+    "orbital.boost_drain_per_s": 14.0,
+    "orbital.boost_energy_max": 100.0,
+    "orbital.boost_regen_per_s": 20.0,
+    "orbital.pitch_rate_deg_s": 135.0,
+    "orbital.roll_rate_deg_s": 210.0,
+    "orbital.yaw_rate_deg_s": 115.0,
+    "orbital.zero_g_linear_damping": 1.4,
+    "stealth.cloak_dither_fade_s": 0.35,
+    "stealth.extraction_timer_s": 38.0,
+    "stealth.planar_reflection_blur_mips": 4.0,
+    "stealth.planar_reflection_scale": 0.5,
+    "synergy.companion.follow_distance": 3.5,
+    "synergy.decoy_aggro_radius_m": 36.0,
+    "synergy.decoy_duration_s": 8.5,
+    "synergy.decoy_threat_multiplier": 4.5,
+    "synergy.hull_scan_radius_m": 48.0,
+    "voltekka.beam_duration_s": 2.6,
+    "voltekka.beam_range_m": 180.0,
+    "voltekka.charge_per_hit": 18.0,
+    "voltekka.charge_required": 100.0
+  },
+  "orbital_6dof_flight": {
+    "flight_mode": "HeroicHover",
+    "mass_kg": 185.0,
+    "thruster_axes": ["SurgeZ", "StrafeX", "HeaveY", "Pitch", "Roll", "Yaw"],
+    "max_thrust_n": 24000.0,
+    "afterburner_multiplier": 3.4,
+    "cruise_speed_mps": 72.0,
+    "supersonic_max_speed_mps": 460.0,
+    "zero_g_linear_damping": 1.4,
+    "angular_damping": 5.2,
+    "pitch_rate_deg_s": 135.0,
+    "roll_rate_deg_s": 210.0,
+    "yaw_rate_deg_s": 115.0,
+    "flight_ring_boost_refill": 35.0,
+    "escape_pod_tow_max_mass_kg": 450.0
+  },
+  "magnetic_boots": {
+    "attach_distance_m": 2.4,
+    "surface_probe_ray_count": 4,
+    "align_slerp_rate": 14.0,
+    "surface_normal_gravity_mps2": 9.81,
+    "hull_velocity_inherit": 1.0,
+    "breakaway_impulse_mps": 9.5,
+    "attach_required_group": "magboot_surface"
+  },
+  "synergy_hologram_tactics": {
+    "companion_id": "synergy",
+    "follow_distance_m": 3.5,
+    "hull_scan_radius_m": 48.0,
+    "decoy_max_active": 2,
+    "decoy_duration_s": 8.5,
+    "decoy_aggro_radius_m": 36.0,
+    "decoy_threat_multiplier": 4.5,
+    "decoy_non_solid": true,
+    "showtime_knight_count": 6,
+    "hologram_tint_rgba": [0.68, 0.34, 1.0, 0.85]
+  },
+  "planar_reflection_stealth": {
+    "zone_name": "AndroStealthGoldVault",
+    "planar_reflection_enabled": true,
+    "resolution_scale": 0.5,
+    "filtered_blur_mips": 4,
+    "clip_plane_bias": 0.01,
+    "cloak_dither_fade_s": 0.35,
+    "camera_fade_near_m": 1.4,
+    "extraction_timer_s": 38.0,
+    "red_soldier_patrol_count": 6,
+    "guardian_boss": {
+      "id": "dobrai_guardian",
+      "triangle_budget": 119998,
+      "max_health": 2400.0
+    }
+  },
+  "gas_abilities": [
+    {
+      "id": "ga_lance_melee_combo",
+      "ability_tags": ["Ability.Melee.Lance", "Mode.Orbital6DOF"],
+      "activation_blocked_tags": ["Status.Stunned"],
+      "ability_level": 1,
+      "mana_cost": 0.0,
+      "cooldown_ticks": 0,
+      "cooldown_tags": [],
+      "frame_data": {
+        "startup_ticks": 4,
+        "active_ticks": 6,
+        "recovery_ticks": 8,
+        "cancel_after_tick": 10,
+        "hitstop_ticks": 4
+      },
+      "event_triggers": [
+        [5, "Event.Montage.Lance.ComboHit"]
+      ],
+      "effect_containers": {
+        "Event.Montage.Lance.ComboHit": {
+          "target_selector": "EventTarget",
+          "base_damage": 28.0,
+          "voltekka_charge_gain": 18.0,
+          "damage_execution": "RpgDamageExecution"
+        }
+      }
+    },
+    {
+      "id": "ga_lance_magnetic_throw",
+      "ability_tags": ["Ability.Ranged.LanceThrow", "Mode.Orbital6DOF"],
+      "ability_level": 1,
+      "mana_cost": 12.0,
+      "cooldown_ticks": 75,
+      "cooldown_tags": ["Cooldown.LanceThrow"],
+      "frame_data": {
+        "startup_ticks": 5,
+        "active_ticks": 18,
+        "recovery_ticks": 8,
+        "cancel_after_tick": 20,
+        "hitstop_ticks": 3
+      },
+      "event_triggers": [
+        [6, "Event.Montage.Lance.MagneticRecall"]
+      ],
+      "effect_containers": {
+        "Event.Montage.Lance.MagneticRecall": {
+          "target_selector": { "ProjectileLine": { "range_m": 42.0, "recall_homing": true } },
+          "base_damage": 44.0,
+          "voltekka_charge_gain": 22.0
+        }
+      }
+    },
+    {
+      "id": "ga_tek_wire_grapple",
+      "ability_tags": ["Ability.Traversal.TekWire", "Mode.Orbital6DOF"],
+      "ability_level": 1,
+      "mana_cost": 8.0,
+      "cooldown_ticks": 45,
+      "cooldown_tags": ["Cooldown.TekWire"],
+      "frame_data": {
+        "startup_ticks": 3,
+        "active_ticks": 24,
+        "recovery_ticks": 6,
+        "cancel_after_tick": 12,
+        "hitstop_ticks": 0
+      },
+      "event_triggers": [
+        [4, "Event.Traversal.TekWireAnchor"]
+      ],
+      "effect_containers": {
+        "Event.Traversal.TekWireAnchor": {
+          "target_selector": { "RaycastAnchor": { "max_rope_length_m": 65.0 } },
+          "winch_speed_mps": 18.0
+        }
+      }
+    },
+    {
+      "id": "ga_voltekka_chest_beam",
+      "ability_tags": ["Ability.Ultimate.Voltekka", "Mode.Orbital6DOF"],
+      "activation_required_tags": ["Charge.VoltekkaFull"],
+      "activation_blocked_tags": ["Cooldown.Voltekka"],
+      "ability_level": 1,
+      "mana_cost": 40.0,
+      "cooldown_ticks": 360,
+      "cooldown_tags": ["Cooldown.Voltekka"],
+      "frame_data": {
+        "startup_ticks": 14,
+        "active_ticks": 156,
+        "recovery_ticks": 24,
+        "cancel_after_tick": 170,
+        "hitstop_ticks": 8
+      },
+      "event_triggers": [
+        [15, "Event.Weapon.VoltekkaBeamFire"]
+      ],
+      "effect_containers": {
+        "Event.Weapon.VoltekkaBeamFire": {
+          "target_selector": { "BeamCylinder": { "range_m": 180.0, "radius_m": 2.8 } },
+          "base_damage": 240.0,
+          "damage_execution": "RpgDamageExecution"
+        }
+      }
+    },
+    {
+      "id": "ga_synergy_hologram_decoy",
+      "ability_tags": ["Ability.Tactical.HologramDecoy", "Companion.Synergy"],
+      "ability_level": 1,
+      "mana_cost": 20.0,
+      "cooldown_ticks": 240,
+      "cooldown_tags": ["Cooldown.HologramDecoy"],
+      "frame_data": {
+        "startup_ticks": 4,
+        "active_ticks": 10,
+        "recovery_ticks": 6,
+        "cancel_after_tick": 12,
+        "hitstop_ticks": 0
+      },
+      "event_triggers": [
+        [5, "Event.Synergy.SpawnDecoyEcho"]
+      ],
+      "effect_containers": {
+        "Event.Synergy.SpawnDecoyEcho": {
+          "target_selector": { "SphereOverlap": { "radius_m": 36.0 } },
+          "aggro_threat_multiplier": 4.5,
+          "duration_s": 8.5,
+          "non_solid": true
+        }
+      }
+    },
+    {
+      "id": "ga_synergy_showtime_knights",
+      "ability_tags": ["Ability.Tactical.ShowtimeKnights", "Companion.Synergy"],
+      "ability_level": 1,
+      "mana_cost": 35.0,
+      "cooldown_ticks": 480,
+      "cooldown_tags": ["Cooldown.Showtime"],
+      "frame_data": {
+        "startup_ticks": 10,
+        "active_ticks": 60,
+        "recovery_ticks": 16,
+        "cancel_after_tick": 48,
+        "hitstop_ticks": 5
+      },
+      "event_triggers": [
+        [12, "Event.Synergy.ProjectSixKnights"]
+      ],
+      "effect_containers": {
+        "Event.Synergy.ProjectSixKnights": {
+          "target_selector": { "SphereOverlap": { "radius_m": 28.0 } },
+          "projection_count": 6,
+          "base_damage": 95.0
+        }
+      }
+    },
+    {
+      "id": "ga_andro_phase_cloak",
+      "ability_tags": ["Ability.Stealth.PhaseCloak", "Mode.Infiltration"],
+      "ability_level": 1,
+      "mana_cost": 15.0,
+      "cooldown_ticks": 180,
+      "cooldown_tags": ["Cooldown.PhaseCloak"],
+      "frame_data": {
+        "startup_ticks": 3,
+        "active_ticks": 21,
+        "recovery_ticks": 6,
+        "cancel_after_tick": 18,
+        "hitstop_ticks": 0
+      },
+      "granted_tags_during_active": ["Status.StealthCloaked", "Render.DitheredOpacity"],
+      "dither_fade_s": 0.35
+    },
+    {
+      "id": "ga_magboot_surface_lock",
+      "ability_tags": ["Ability.Traversal.MagBootLock", "Mode.Orbital6DOF"],
+      "ability_level": 1,
+      "mana_cost": 0.0,
+      "cooldown_ticks": 12,
+      "cooldown_tags": [],
+      "frame_data": {
+        "startup_ticks": 2,
+        "active_ticks": 4,
+        "recovery_ticks": 4,
+        "cancel_after_tick": 6,
+        "hitstop_ticks": 0
+      },
+      "granted_tags_during_active": ["State.MagBootSurfaceLocked"]
+    }
+  ],
+  "mutan_progression": {
+    "idempotent_grant_ledger": true,
+    "ledger_crate": "foreplay-rpg::save::SaveLedger",
+    "total_abilities": 44,
+    "total_enemies": 18,
+    "total_levels": 45,
+    "world_mechanics": 54,
+    "link_gate_fusion": {
+      "is_reserved": true,
+      "link_gate": "ch7_starlight_rooftop_fusion",
+      "required_synergy_bond": 5
+    },
+    "ability_branches": [
+      { "branch": "FlightAndMobility", "count": 10, "unlock_gate": "tier_1_orbital" },
+      { "branch": "LanceAndMelee", "count": 8, "unlock_gate": "tier_1_combat" },
+      { "branch": "VoltekkaAndBeam", "count": 8, "unlock_gate": "tier_2_armada" },
+      { "branch": "SynergyAndStealth", "count": 8, "unlock_gate": "tier_2_infiltration" },
+      { "branch": "MagBootAndGrapple", "count": 6, "unlock_gate": "tier_1_hull_ops" },
+      { "branch": "LinkGateFusion", "count": 4, "unlock_gate": "tier_3_tekkajem_fusion" }
+    ]
+  }
+}

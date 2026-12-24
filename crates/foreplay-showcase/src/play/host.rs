@@ -1,0 +1,312 @@
+//! Embedded play: run the island game inside another program's window.
+//!
+//! The desktop build plays through winit ([`super::app::run_window`]). Hosts
+//! that own their window, input and sound themselves (a SexOS program on the
+//! `x86_64-sex-std` target, an editor viewport, a test harness) drive a
+//! [`HostSession`] instead:
+//!
+//! ```ignore
+//! let mut s = HostSession::new(&args)?;          // same flags as the binary
+//! loop {
+//!     s.input().key(Key::W, held_w);               // keys, buttons, mouse
+//!     let img = s.frame(dt_seconds)?;              // RGBA8, s.size()
+//!     present(img.as_raw());
+//!     let n = s.audio(&mut buf);                   // stereo f32 frames
+//! }
+//! ```
+//!
+//! The session runs the same fixed 120 Hz clock, input map, plugin gate and
+//! dynamic resolution as the window, renders offscreen with wgpu and reads the
+//! frame back, so a host only needs a pixel blit. Fewer copies (a shared
+//! swapchain image) can come later without changing this API.
+
+use super::app::{DynRes, InputState, TICK};
+use super::game::IslandGame;
+use super::Game;
+use crate::launch::{island_game, play_scene, project_options, LaunchOptions, PluginGate};
+use crate::late_look::{LateLook, LateMouse, Taken};
+use crate::render::Renderer;
+use crate::scene::Scene;
+use bevy_math::Vec2;
+use std::path::Path;
+use std::sync::Arc;
+
+pub use super::app::{Key, Mouse};
+
+/// The most ticks one [`HostSession::frame`] runs (a long hitch slows the
+/// game down instead of spiralling), as in the window loop.
+const MAX_TICKS: u32 = 24;
+
+/// One island game played inside a host program.
+pub struct HostSession {
+    /// Kept alive for the renderer and the game.
+    #[allow(dead_code)]
+    scene: Arc<Scene>,
+    game: PluginGate<IslandGame>,
+    renderer: Renderer,
+    input: InputState,
+    opts: LaunchOptions,
+    dynres: DynRes,
+    width: u32,
+    height: u32,
+    t: f64,
+    acc: f64,
+    fps_ema: f32,
+    image: image::RgbaImage,
+    /// Pointer position of the last motion the host passed on, see [`Self::late_pointer`].
+    late_base: Option<Vec2>,
+}
+
+impl std::fmt::Debug for HostSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostSession").field("size", &(self.width, self.height)).field("t", &self.t).finish()
+    }
+}
+
+impl HostSession {
+    /// Build the island and the renderer. `args` takes the binary's flags
+    /// (`--spawn`, `--width`, `--height`, `--scale`, `--budget-ms`,
+    /// `--fixed-res`, `--time`, `--weather` ...) plus `--project
+    /// Game.fpproject`, whose launch block and plugin list apply first.
+    pub fn new(args: &[String]) -> Result<Self, String> {
+        let mut s = Self::new_inner(args)?;
+        // weather flags from this list, not the host process's own arguments
+        s.game.inner.alive.weather = super::weather::WeatherSystem::from_arg_list(args);
+        Ok(s)
+    }
+
+    fn new_inner(args: &[String]) -> Result<Self, String> {
+        let mut rest = Vec::new();
+        let mut project = None;
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--project" {
+                project = args.get(i + 1).cloned();
+                i += 2;
+                continue;
+            }
+            rest.push(args[i].clone());
+            i += 1;
+        }
+        let opts = match project {
+            Some(p) => project_options(Path::new(&p), &rest)?.2,
+            None => LaunchOptions { play: true, ..Default::default() }.with_args(&rest),
+        };
+        Self::with_options(opts)
+    }
+
+    /// Build from explicit options.
+    pub fn with_options(opts: LaunchOptions) -> Result<Self, String> {
+        let scene = Arc::new(play_scene(&opts.level));
+        let renderer = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
+        let mut game = island_game(scene.clone(), &opts);
+        // the host plays the sound: never open the machine's output device
+        game.inner.alive.audio.use_virtual();
+        let mut renderer = renderer;
+        renderer.live_ocean = true;
+        renderer.prepare_overlays(&mut game.overlays());
+        let mut input = InputState::new();
+        input.panel = opts.live_panel()?;
+        let (width, height) = (opts.width.unwrap_or(1280), opts.height.unwrap_or(720));
+        let dynres = DynRes::new(opts.budget_ms.unwrap_or(16.7), 0.5, opts.render_scale);
+        Ok(Self {
+            scene,
+            game,
+            renderer,
+            input,
+            opts,
+            dynres,
+            width,
+            height,
+            t: 0.0,
+            acc: 0.0,
+            fps_ema: 60.0,
+            image: image::RgbaImage::new(1, 1),
+            late_base: None,
+        })
+    }
+
+    /// Keys, mouse buttons and mouse motion for the next ticks.
+    pub fn input(&mut self) -> &mut InputState {
+        &mut self.input
+    }
+
+    /// Turn on late look ([`crate::late_look`]): each frame is turned to the
+    /// newest mouse sample as the last thing the GPU does on it. Returns the 4 KiB
+    /// input page the host (or its driver) keeps writing, `None` where the GPU
+    /// cannot read memory the CPU still writes. `FP_LATE_LOOK=0` keeps it off.
+    pub fn late_look(&mut self) -> Option<*mut u8> {
+        if std::env::var("FP_LATE_LOOK").is_ok_and(|v| v == "0") {
+            return None;
+        }
+        if self.renderer.late_look.is_none() {
+            self.renderer.late_look = LateLook::new(&self.renderer.device);
+        }
+        self.renderer.late_look.as_ref().map(LateLook::page)
+    }
+
+    /// The pointer position (window pixels) up to which the host has passed the
+    /// motion on with [`InputState::mouse_motion`]; `None` while the pointer is
+    /// away. Frames turn by what the page holds beyond it.
+    pub fn late_pointer(&mut self, at: Option<(i16, i16)>) {
+        self.late_base = at.map(|(x, y)| Vec2::new(x as f32, y as f32));
+    }
+
+    /// The picture [`Self::frame`] returned last.
+    pub fn image(&self) -> &image::RgbaImage {
+        &self.image
+    }
+
+    /// What the frame [`Self::frame`] returned last took from the page.
+    pub fn late_taken(&self) -> Option<Taken> {
+        let l = self.renderer.late_look.as_ref()?;
+        l.taken(l.frame())
+    }
+
+    /// The host's window changed size (pixels).
+    pub fn resize(&mut self, width: u32, height: u32) {
+        self.width = width.max(1);
+        self.height = height.max(1);
+    }
+
+    /// Output size in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// Game time (s).
+    pub fn time(&self) -> f64 {
+        self.t
+    }
+
+    /// Advance by `dt` wall-clock seconds (whole 120 Hz ticks, the rest is
+    /// carried) and render one frame. Returns RGBA8 pixels, row-major,
+    /// [`Self::size`] big.
+    pub fn frame(&mut self, dt: f64) -> &image::RgbaImage {
+        let dt = dt.clamp(0.0, 0.25);
+        self.acc += dt;
+        let mut ticks = 0;
+        while self.acc >= TICK && ticks < MAX_TICKS {
+            let input = self.input.take_tick();
+            self.t += TICK;
+            self.game.step_120hz(&input, self.t as f32);
+            self.acc -= TICK;
+            ticks += 1;
+        }
+        if ticks == MAX_TICKS {
+            self.acc = self.acc.min(TICK);
+        }
+        let ms = dt as f32 * 1000.0;
+        if ms > 0.0 {
+            self.fps_ema += (1000.0 / ms - self.fps_ema) * 0.1;
+        }
+        let scale = match self.opts.budget_ms {
+            Some(_) if ms > 0.0 => self.dynres.update(ms),
+            Some(_) => self.dynres.scale,
+            None => self.opts.render_scale,
+        };
+        // marks the session live: the game opens its (virtual) sound device
+        self.game.frame_stats(self.fps_ema, ms, scale);
+        let alpha = (self.acc / TICK) as f32;
+        let mut frame = self.game.frame(alpha, self.t as f32);
+        self.input.panel.draw(&mut frame);
+        self.renderer.set_graphics(self.input.panel.settings);
+        let mouse = self.late_base.map(|base| LateMouse { base, owed: self.input.pending_look(), sensitivity: self.input.sensitivity });
+        if let Some(l) = &mut self.renderer.late_look {
+            l.view = self.game.inner.late_view.zip(mouse);
+        }
+        let mut overlays = self.game.overlays();
+        self.image = self.renderer.render_play_image(&frame, &mut overlays, self.width, self.height, scale);
+        &self.image
+    }
+
+    /// Take up to `out.len()` stereo frames of game sound (f32, -1..1) at
+    /// [`Self::sample_rate`]. Call after [`Self::frame`]; returns frames written.
+    pub fn audio(&mut self, out: &mut [[f32; 2]]) -> usize {
+        self.game.inner.alive.audio.drain(out)
+    }
+
+    /// Sample rate of [`Self::audio`] (Hz).
+    /// One line on the GPU for a host's log: the features the
+    /// device was made with, e.g. `ray_query=1` when the water is ray traced.
+    pub fn gpu_summary(&self) -> String {
+        let f = self.renderer.device.features();
+        format!(
+            "ray_query={} water_rt={}",
+            f.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) as u8,
+            (crate::water_rt::supported(&self.renderer.device) && crate::water_rt::wanted()) as u8
+        )
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.game.inner.alive.audio.sample_rate()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Builds the whole island and renders on the GPU (llvmpipe works, about a
+    /// minute): `cargo test -p foreplay-showcase --release host_session -- --ignored`.
+    #[test]
+    #[ignore = "builds the island and needs a GPU adapter"]
+    fn host_session_plays_and_sounds() {
+        let args: Vec<String> = ["--spawn", "plaza", "--width", "320", "--height", "180", "--fixed-res"].iter().map(|s| s.to_string()).collect();
+        let mut s = match HostSession::new(&args) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("skipped: {e}");
+                return;
+            }
+        };
+        s.input().key(Key::W, true);
+        let mut lit = 0;
+        for _ in 0..3 {
+            let img = s.frame(1.0 / 30.0);
+            assert_eq!(img.dimensions(), (320, 180));
+            lit = img.pixels().filter(|p| p.0[0] as u32 + p.0[1] as u32 + p.0[2] as u32 > 30).count();
+        }
+        assert!(lit > 320 * 180 / 4, "frame mostly black ({lit} lit pixels)");
+        assert!((s.time() - 0.1).abs() < 0.01, "3 frames of 1/30 s = 12 ticks, t = {}", s.time());
+        let mut buf = vec![[0.0f32; 2]; 4096];
+        let n = s.audio(&mut buf);
+        assert!(n > 0, "no sound queued");
+        assert!(s.sample_rate() >= 8000);
+    }
+
+    /// A frame turned by late look is much closer to the frame the turned camera
+    /// draws than to the one it started from. `FP_SHOTS=dir` keeps the pictures.
+    /// `cargo test -p foreplay-showcase --release late_look_turns -- --ignored`.
+    #[test]
+    #[ignore = "builds the island and needs a Vulkan adapter"]
+    fn late_look_turns_the_island() {
+        let args: Vec<String> = ["--spawn", "plaza", "--width", "640", "--height", "360", "--fixed-res"].iter().map(|s| s.to_string()).collect();
+        let mut s = HostSession::new(&args).expect("session");
+        assert!(s.late_look().is_some(), "no shared memory");
+        s.late_pointer(Some((100, 100)));
+        let put = |s: &HostSession, x: i16, y: i16| s.renderer.late_look.as_ref().expect("on").put(x, y, 7);
+        put(&s, 100, 100);
+        for _ in 0..3 {
+            s.frame(1.0 / 60.0);
+        }
+        let before = s.frame(0.0).clone();
+        put(&s, 140, 90);
+        let late = s.frame(0.0).clone();
+        let took = s.late_taken().expect("record");
+        s.input().mouse_motion(40.0, -10.0);
+        s.late_pointer(Some((140, 90)));
+        s.frame(super::TICK * 1.01);
+        let truth = s.frame(0.0).clone();
+        if let Some(d) = std::env::var_os("FP_SHOTS") {
+            for (n, i) in [("before", &before), ("late", &late), ("truth", &truth)] {
+                i.save(Path::new(&d).join(format!("{n}.png"))).expect("save");
+            }
+        }
+        let diff = |a: &image::RgbaImage, b: &image::RgbaImage| a.as_raw().iter().zip(b.as_raw()).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / a.as_raw().len() as f64;
+        let (moved, left) = (diff(&before, &truth), diff(&late, &truth));
+        println!("mean difference from the turned camera's frame: before={moved:.2} late={left:.2}");
+        assert!((took.motion.x - 40.0 * 0.0022).abs() < 1e-5 && took.tsc == 7);
+        assert!(left < moved * 0.5, "before={moved:.2} late={left:.2}");
+    }
+}

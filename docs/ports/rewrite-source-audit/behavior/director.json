@@ -1,0 +1,26 @@
+{
+  "access": {},
+  "counts": {
+    "call_sites": 503,
+    "calls": 289,
+    "code_files": 13,
+    "events": 4,
+    "parameters": 0,
+    "requirements": 0,
+    "schedule": 0,
+    "scopes": 59,
+    "typed_access": 24
+  },
+  "events": {
+    "Broadcast": 4
+  },
+  "private_gzip": {
+    "bytes": 3706,
+    "sha256": "d686da39e4d66750b50d2cda39abddc075606ea4218dc2090012996af6be540e"
+  },
+  "query_owners": 0,
+  "required_types": 0,
+  "schedule": {},
+  "schema": "foreplay.ue_behavior_graph/1",
+  "tree_sha256": "448b4641d4ad86b0247c7ad0b455e3f3cb0f496cb64b79db3057c348ba0b3e5b"
+}

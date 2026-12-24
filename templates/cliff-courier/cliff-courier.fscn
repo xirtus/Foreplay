@@ -1,0 +1,46 @@
+[foreplay_scene name="Cliff Courier" format=1]
+[node id="1:1" name="Post" type="Node3D"]
+endurance_s = 8.0
+recovery_s = 5.0
+
+[node id="2:1" name="Courier" type="CharacterBody3D" parent="1:1" groups=["players"]]
+position = Vec3(0.0, 0.0, 12.0)
+capsule_radius = 0.32
+capsule_height = 1.78
+
+[node id="3:1" name="LowerQuay" type="StaticBody3D" parent="1:1"]
+position = Vec3(0.00, -0.330, 7.10)
+size = Vec3(4.80, 0.66, 13.80)
+
+[node id="4:1" name="Mooring" type="StaticBody3D" parent="1:1"]
+position = Vec3(0.00, 0.310, 7.60)
+size = Vec3(4.80, 0.62, 0.40)
+
+[node id="5:1" name="Sort" type="StaticBody3D" parent="1:1"]
+position = Vec3(0.00, 0.570, 3.60)
+size = Vec3(4.80, 1.14, 0.68)
+
+[node id="6:1" name="Terrace" type="StaticBody3D" parent="1:1"]
+position = Vec3(0.00, 0.860, -4.33)
+size = Vec3(4.80, 1.72, 9.26)
+
+[node id="7:1" name="Sluice" type="StaticBody3D" parent="1:1"]
+position = Vec3(0.00, 3.340, -3.62)
+size = Vec3(4.80, 0.50, 1.18)
+
+[node id="8:1" name="Lighthouse" type="StaticBody3D" parent="1:1"]
+position = Vec3(0.00, 2.920, -12.55)
+size = Vec3(5.40, 6.12, 7.10)
+
+[node id="9:1" name="Base" type="Marker3D" parent="1:1"]
+position = Vec3(0.00, 1.72, -8.80)
+
+[node id="10:1" name="Beacon" type="Marker3D" parent="1:1"]
+position = Vec3(0.00, 5.98, -14.00)
+
+[node id="11:1" name="Porter" type="Marker3D" parent="1:1"]
+position = Vec3(1.48, 1.72, -6.36)
+
+[node id="12:1" name="Mailbox" type="StaticBody3D" parent="1:1"]
+position = Vec3(1.48, 2.310, -6.36)
+size = Vec3(0.91, 1.18, 0.72)

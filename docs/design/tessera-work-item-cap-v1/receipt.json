@@ -1,0 +1,160 @@
+{
+  "schema": "tessera-work-item-cap-v1",
+  "date": "2026-12-21",
+  "command": "cargo run --release -p foreplay-render --example tessera_work_item_cap -- --out <dir> --cols 96 --rows 32 --width 1024 --height 576 --warmup-frames 3 --steady-frames 32",
+  "adapter": {
+    "name": "Apple M5",
+    "backend": "Metal",
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "is_hardware_accelerated_report": true,
+    "adapter_summary": "Apple M5 (Metal) - Driver:  [IntegratedGpu]"
+  },
+  "legacy_cap": {
+    "legacy_alias_value": 2048,
+    "enforced_by_renderer": false,
+    "enforced_by_pipeline_execute": false,
+    "meaning": "12-bit payload meshlet_slot width = 2048 work items; kept as a legacy alias for source compatibility, no longer a renderer limit",
+    "absolute_workgroup_dispatch_capacity": 4294836225,
+    "absolute_capacity_formula": "65535 * 65535 workgroups = 4,294,836,225 single-item workgroups; work lists above are rejected, never truncated",
+    "index_buffer_required_above": 2048
+  },
+  "workload": {
+    "kind": "deterministic screen-filling grid of tiny independent 2-triangle quad clusters (procedural, not an authored asset)",
+    "cols": 96, "rows": 32, "work_items": 3072,
+    "triangles": 6144, "vertices": 12288,
+    "over_legacy_cap": true,
+    "over_legacy_cap_factor": 1.500,
+    "instances": 1
+  },
+  "renderer": {
+    "work_item_count": 3072,
+    "build_ms": 670.334,
+    "work_items_buffer_bytes": 98304,
+    "work_item_index_buffer_bytes": 2359296,
+    "routing_buffer_bytes": 12336,
+    "frame_storage_buffers_bytes": { "depth": 2359296, "payload": 2359296, "rgba8": 2359296, "work_item_index": 2359296, "output_texture": 2359296 },
+    "device_limits": {
+      "max_storage_buffer_binding_size": 1073741824,
+      "max_buffer_size": 2147483648,
+      "max_items_by_storage_binding": 33554432,
+      "max_items_by_routing_binding": 268435444,
+      "max_items_by_buffer_size": 67108864,
+      "max_items_by_dispatch_grid": 4294836225,
+      "effective_upper_bound_work_items": 33554432,
+      "note": "upper bound is the minimum of the 65535x65535 workgroup dispatch grid and the adapter's binding/buffer size limits for the 32 B work-item and 4 B/entry routing buffers; max_work_items_for_device() in nanite_compressed_visbuf.rs enforces this same minimum before allocation"
+    },
+    "dispatch": {
+      "clear": [9216, 1, 1],
+      "raster": [3072, 1, 1],
+      "finalize": [1, 1, 1],
+      "shade": [128, 72, 1],
+      "composite_vertices": 3, "composite_instances": 1
+    },
+    "vram_stats": {
+      "uncompressed_vertex_buffer_bytes": 0,
+      "compressed_geometry_bytes": 368640,
+      "equivalent_uncompressed_bytes": 663552,
+      "compression_ratio": 1.8000
+    }
+  },
+  "steady_state": {
+    "warmup_frames": 3, "measured_frames": 32,
+    "render_calls_before_verification_readback": 35,
+    "cpu_geometry_readback_in_draw_path": false,
+    "hal_counters_feature": "wgpu counters (dev-dependency feature, enabled for examples/tests)",
+    "hal_before": {
+      "buffers": 16,
+      "textures": 1,
+      "texture_views": 1,
+      "bind_groups": 6,
+      "bind_group_layouts": 18,
+      "render_pipelines": 4,
+      "compute_pipelines": 9,
+      "pipeline_layouts": 11,
+      "shader_modules": 11,
+      "command_encoders": 7,
+      "memory_allocations": 0,
+      "buffer_memory": 0,
+      "texture_memory": 0
+    },
+    "hal_after": {
+      "buffers": 16,
+      "textures": 1,
+      "texture_views": 1,
+      "bind_groups": 6,
+      "bind_group_layouts": 18,
+      "render_pipelines": 4,
+      "compute_pipelines": 9,
+      "pipeline_layouts": 11,
+      "shader_modules": 11,
+      "command_encoders": 29,
+      "memory_allocations": 0,
+      "buffer_memory": 0,
+      "texture_memory": 0
+    },
+    "hal_delta": {
+      "buffers": 0,
+      "textures": 0,
+      "texture_views": 0,
+      "bind_groups": 0,
+      "bind_group_layouts": 0,
+      "render_pipelines": 0,
+      "compute_pipelines": 0,
+      "pipeline_layouts": 0,
+      "shader_modules": 0,
+      "command_encoders": 22,
+      "memory_allocations": 0,
+      "buffer_memory": 0,
+      "texture_memory": 0
+    },
+    "gpu_resource_allocations_in_steady_frames": 0,
+    "submit_ms_cpu_wall": { "min": 0.0737, "median": 0.4935, "p95": 2.8444, "max": 5.9259 },
+    "note": "submit_ms is CPU wall clock around render() (queue.write_buffer + command encode + submit), not GPU frame time; the GPU resource delta is from live wgpu-HAL counters reported by device.get_internal_counters()"
+  },
+  "frame": {
+    "width": 1024, "height": 576, "total_pixels": 589824,
+    "covered_pixels": 589824, "sky_pixels": 0,
+    "coverage_fraction": 1.000000,
+    "work_item_indices": {
+      "pixels_lt_2048": 393210, "pixels_ge_2048": 196614,
+      "invalid_work_item_pixels": 0,
+      "covered_without_index": 0,
+      "background_with_index": 0,
+      "grid_cell_mismatches": 0,
+      "distinct_items_covering_pixels": 3072
+    },
+    "payload": { "invalid_payload_pixels": 0, "alias_low_bit_mismatches": 0 },
+    "routing_counters": {
+      "sw_clusters_count": 3072, "hw_clusters_count": 0,
+      "sw_triangles_count": 6144, "hw_triangles_count": 0,
+      "sw_pixels_written": 589824, "culled_triangles_count": 0,
+      "contested_pixels_count": 0, "hw_queue_overflow_count": 0
+    },
+    "two_consecutive_frames_bit_identical": true
+  },
+  "control_at_legacy_cap": {
+    "work_item_subset": "[1024, 3072)",
+    "work_items": 2048, "raster_workgroups": [2048, 1, 1],
+    "covered_pixels": 393210, "pixels_compared": 393210,
+    "rgba8_mismatches": 0, "depth_mismatches": 0,
+    "work_item_index_offset_mismatches": 0,
+    "covered_pixels_outside_control_region": 196614,
+    "note": "a second persistent renderer over exactly 2,048 items (the legacy cap) reproduces the >2048 frame's rgba8/depth bit-for-bit on its region; full work_item_indices = control index + 1024"
+  },
+  "execute_vs_render": { "equal": true, "fields": ["rgba8", "depth_bits", "payloads", "work_item_indices"] },
+  "verification": {
+    "png": "visbuf_3072_item_frame.png",
+    "readback_is_draw_path": false,
+    "verification_readbacks": 2,
+    "note": "read_back_frame() allocates staging buffers and maps them; it is only called after the measured draw-path frames"
+  },
+  "limits": [
+    "flat list of 3,072 independent clusters, not a DAG traversal; no tessera.rs/DAG builder change",
+    "single backend (this host's adapter), no streaming/skinning/authored-asset material binding",
+    "the 12-bit payload meshlet_slot keeps its old bits; work items >= 2,048 must be decoded from the separate 32-bit work_item_indices buffer (extra 4 B/pixel GPU buffer + one atomic store per winning pixel)",
+    "editor view guard in foreplay-editor/src/tessera_view.rs still rejects > 2,048 work items; unchanged in this slice",
+    "no GPU frame time measured; submit_ms is CPU wall clock"
+  ]
+}

@@ -1,0 +1,72 @@
+{
+ "schema": "foreplay.persona.mhr-static-document-cli-probe/1",
+ "captured": "2026-12-21",
+ "read_only": true,
+ "assets_committed": false,
+ "command": "super-persona evaluate-humanoit-macro <document.persona.json> --rig <rig.npz> --lod1 <lod1.npz> [--obj <out.obj>] [--uv-split-obj <out.obj>] [--expect-vertex-sha256 <hex>] [--expect-quantized-sha256 <hex>]",
+ "document": {
+  "kind": "real CharacterDocument revision 1 with an attached humanoit_macro snapshot",
+  "macro_case": "random_0 from docs/persona/research/humanoit-macro-parity-fixtures.json",
+  "macro_override_count": 29,
+  "evaluation_method": "CharacterDocument::evaluate_humanoit_macro(&MhrStaticModel) called by the CLI",
+  "mutated_document": false
+ },
+ "inputs": {
+  "rig_npz_sha256": "58edb549bda280c0f42a991b5d7f623cf5193c95afc524b252bf0c546de276b7",
+  "lod1_npz_sha256": "c49cbd7cb05938c9c650b8f52a267769b23eb3a901c4eba272a66336eedebef4",
+  "static_parity_fixture_sha256": "0f281202ae611cd17c2326b1174f5cc01b309cc04eb1001cd5124e387b4803b9",
+  "humanoit_macro_parity_fixtures_sha256": "615a00c389e952bd03ade0baeb9ac5607c17314a08607abdf1d7cb5ea8f77435"
+ },
+ "geometry": {
+  "vertex_count": 18439,
+  "joint_count": 127,
+  "triangle_count": 36874,
+  "units": "metres, Y-up, official LOD1 order",
+  "bbox_min_m": [
+   -0.6143563,
+   -0.040502362,
+   -0.18046589
+  ],
+  "bbox_max_m": [
+   0.6143566,
+   1.713701,
+   0.2438166
+  ],
+  "vertex_sha256_rust_f32_le": "bb3451c05c8baa05d65782eeee1b878ee3795d3acb0148a29063909c073ab3ff",
+  "vertex_sha256_rust_10um": "d76979ff4213f8bab4bbd4a2cdde27dae1aff8b501a4660a34980bc4915e56a7",
+  "digest_note": "Raw f32 and 10um digests differ from Python because Rust f32 arithmetic differs from the Python numpy float64 path by <=6.2e-7 m; these digests are implementation fingerprints, not a bitwise Python equality proof."
+ },
+ "python_parity": {
+  "fixture": "mhr-static-parity-fixture.json case random_0 (official pip mhr 1.2.2 + torch 2.16.0)",
+  "sample_vertex_count": 64,
+  "max_sampled_abs_error_m": 6.195e-07,
+  "gate_m": 0.0005,
+  "pass": true,
+  "python_f32_digest_for_reference": "8c78de8e0fe92e8698f629bba8015d3f20289d3acc13bf42109ed3256e41ac3a",
+  "python_10um_digest_for_reference": "9831fbecc39bc30c0a66e9171c64571c2dcbd9c4aa71a3c7f7fc4036bde3c637"
+ },
+ "uv_split_mapping": {
+  "glb_vertices": 19455,
+  "source_vertices": 18439,
+  "source_distinct": 18439,
+  "extra_split_copies": 1016,
+  "max_copies_per_source": 4,
+  "source_map_sha256_rust_f32": "6ee37b41cfcd6c48f1ab9f2a29647b61c43f865e5e168d2d0e1d9c86912461e2",
+  "uv_split_vertex_sha256_rust_f32": "f1b62e931f6ab3c56498cdbea9fadd118ba77012144d9257bd3e76d8ad9323cf",
+  "derived_from": "lod1.npz faces (36,874x3, 18,439 index space) + texcoord_faces (36,874x3, 19,455 index space)",
+  "note": "GLB/TEXCOORD vertex order source index map; ready for Studio order expansion. Actual Studio render wiring not done."
+ },
+ "preview_artifacts": {
+  "obj_lod1_vertices": 18439,
+  "obj_lod1_triangles": 36874,
+  "obj_uv_split_vertices": 19455,
+  "obj_uv_split_triangles": 36874,
+  "render_png": false,
+  "note": "optional OBJ preview written by CLI (not committed); no wgpu render in super-persona (the renderer lives in foreplay-editor and consumes BodyControlState/19,455 GLB order)."
+ },
+ "tests": {
+  "super_persona_cli": "cargo test -p super-persona --test mhr_static_document_cli with FOREPLAY_MHR_RIG_NPZ/FOREPLAY_MHR_LOD1_NPZ: 1 passed",
+  "mhr_static_parity": "cargo test -q -p foreplay-persona --test mhr_static_parity (with envs): 2 passed",
+  "character_document_macro": "cargo test -q -p super-persona --test character_document_humanoit_macro (with envs): 3 passed"
+ }
+}

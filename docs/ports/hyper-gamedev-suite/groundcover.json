@@ -1,0 +1,31 @@
+{
+  "counts": {
+    "alternate_rock_samples_per_km2": 1600,
+    "batches": 14,
+    "boxes": 55,
+    "coastal": 291,
+    "edges": 33,
+    "graph": 9466,
+    "ground_samples_per_km2": 6000,
+    "inland": 1360,
+    "map": 9446,
+    "seed": 831,
+    "selectors": [
+      6,
+      8,
+      5
+    ],
+    "source_thresholds_cm": [
+      85,
+      360,
+      140
+    ]
+  },
+  "files": {
+    "groundcover.json": {
+      "bytes": 2528,
+      "sha256": "11834b8fe65c75aa03dda7de6519ea07e9445fa6b022155cc6e2dc71298c590e"
+    }
+  },
+  "schema": "foreplay.hyper_groundcover/1"
+}

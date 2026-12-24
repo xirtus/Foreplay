@@ -1,0 +1,199 @@
+{
+  "schema": "foreplay.persona.g7-2-player-round58-probe/1",
+  "round": 58,
+  "status": "FAIL against predeclared round-57 contract",
+  "report": "docs/persona/research/g7-2-player-round58.md",
+  "captures": "port_mounts/persona-g7-2-player-round58/player-capture-receipt.json",
+  "metrics": "port_mounts/persona-g7-2-player-round58/metrics.json",
+  "contract": "docs/persona/gates/G7-2-tolerance-contract-round57.json",
+  "renderer": {
+    "api": "PlayerRuntime::unified_scene_input / render_offscreen_unified_hdr",
+    "adapter": "Apple M5 (Metal)",
+    "hardware_accelerated": true,
+    "backend": "Metal/wgpu30-Unified"
+  },
+  "viewport": {
+    "width": 1280,
+    "height": 720,
+    "fov_y_deg": 60.0
+  },
+  "ladder": {
+    "HeroLod0": 68005,
+    "NearLod1": 60000,
+    "CrowdLod2": 50000,
+    "ImpostorLod3": 40000
+  },
+  "boundaries": {
+    "6m": {
+      "distance_m": 6.0,
+      "previous_tier": "HeroLod0",
+      "new_tier": "NearLod1",
+      "eval_size_px": [
+        1280,
+        720
+      ],
+      "character_mask_prev_px": 4336,
+      "character_mask_new_px": 4331,
+      "silhouette_intersection_px": 4330,
+      "silhouette_union_px": 4337,
+      "silhouette_iou": 0.998386,
+      "silhouette_symmetric_diff_px": 7,
+      "hair_lod_mask_px": 291,
+      "gap_components_after_1px_aa": 0,
+      "gap_pixels_after_1px_aa": 0,
+      "gap_largest_bbox": [
+        0,
+        0
+      ],
+      "interior_hole_px": 1,
+      "interior_hole_pct_character_mask": 0.0231,
+      "interior_hole_largest_bbox": [
+        1,
+        1
+      ],
+      "boundary_changed_gt2_px": 76,
+      "boundary_pop_components": 37,
+      "boundary_pop_largest_bbox": [
+        5,
+        3
+      ],
+      "boundary_pop_largest_area": 9,
+      "outside_lod_max_channel_delta": 1,
+      "outside_lod_px_gt8": 0,
+      "checks": {
+        "silhouette_iou": true,
+        "gap_bbox": true,
+        "hole_pct": true,
+        "outside_lod_delta": true,
+        "boundary_pop_bbox": false
+      },
+      "pass": false
+    },
+    "18m": {
+      "distance_m": 18.0,
+      "previous_tier": "NearLod1",
+      "new_tier": "CrowdLod2",
+      "eval_size_px": [
+        1280,
+        720
+      ],
+      "character_mask_prev_px": 496,
+      "character_mask_new_px": 495,
+      "silhouette_intersection_px": 495,
+      "silhouette_union_px": 496,
+      "silhouette_iou": 0.997984,
+      "silhouette_symmetric_diff_px": 1,
+      "hair_lod_mask_px": 50,
+      "gap_components_after_1px_aa": 0,
+      "gap_pixels_after_1px_aa": 0,
+      "gap_largest_bbox": [
+        0,
+        0
+      ],
+      "interior_hole_px": 0,
+      "interior_hole_pct_character_mask": 0.0,
+      "interior_hole_largest_bbox": [
+        0,
+        0
+      ],
+      "boundary_changed_gt2_px": 25,
+      "boundary_pop_components": 14,
+      "boundary_pop_largest_bbox": [
+        3,
+        3
+      ],
+      "boundary_pop_largest_area": 6,
+      "outside_lod_max_channel_delta": 1,
+      "outside_lod_px_gt8": 0,
+      "checks": {
+        "silhouette_iou": true,
+        "gap_bbox": true,
+        "hole_pct": true,
+        "outside_lod_delta": true,
+        "boundary_pop_bbox": false
+      },
+      "pass": false
+    },
+    "45m": {
+      "distance_m": 45.0,
+      "previous_tier": "CrowdLod2",
+      "new_tier": "ImpostorLod3",
+      "eval_size_px": [
+        1280,
+        720
+      ],
+      "character_mask_prev_px": 82,
+      "character_mask_new_px": 82,
+      "silhouette_intersection_px": 82,
+      "silhouette_union_px": 82,
+      "silhouette_iou": 1.0,
+      "silhouette_symmetric_diff_px": 0,
+      "hair_lod_mask_px": 12,
+      "gap_components_after_1px_aa": 0,
+      "gap_pixels_after_1px_aa": 0,
+      "gap_largest_bbox": [
+        0,
+        0
+      ],
+      "interior_hole_px": 0,
+      "interior_hole_pct_character_mask": 0.0,
+      "interior_hole_largest_bbox": [
+        0,
+        0
+      ],
+      "boundary_changed_gt2_px": 10,
+      "boundary_pop_components": 1,
+      "boundary_pop_largest_bbox": [
+        4,
+        4
+      ],
+      "boundary_pop_largest_area": 10,
+      "outside_lod_max_channel_delta": 0,
+      "outside_lod_px_gt8": 0,
+      "checks": {
+        "silhouette_iou": true,
+        "gap_bbox": true,
+        "hole_pct": true,
+        "outside_lod_delta": true,
+        "boundary_pop_bbox": false
+      },
+      "pass": false
+    }
+  },
+  "camera_step_boundary_pop": {
+    "5.9->6.0": {
+      "changed_gt2_px": 3237,
+      "components": 103,
+      "largest_bbox": [
+        96,
+        170
+      ],
+      "largest_area": 2773,
+      "pass_2x2": false,
+      "note": "contains normal 0.1m camera perspective change; reverse direction masks are symmetric"
+    },
+    "17.9->18.0": {
+      "changed_gt2_px": 261,
+      "components": 36,
+      "largest_bbox": [
+        10,
+        23
+      ],
+      "largest_area": 111,
+      "pass_2x2": false,
+      "note": "contains normal 0.1m camera perspective change; reverse direction masks are symmetric"
+    },
+    "44.9->45.0": {
+      "changed_gt2_px": 28,
+      "components": 10,
+      "largest_bbox": [
+        4,
+        3
+      ],
+      "largest_area": 10,
+      "pass_2x2": false,
+      "note": "contains normal 0.1m camera perspective change; reverse direction masks are symmetric"
+    }
+  },
+  "all_boundaries_pass": false
+}

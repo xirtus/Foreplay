@@ -1,0 +1,194 @@
+{
+  "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+  "camera": {
+    "fov_y_degrees": 30.0,
+    "projection": "perspective",
+    "top_left_uv": [
+      0.0,
+      0.0
+    ],
+    "world_plane": "XY"
+  },
+  "date": "2026-12-21",
+  "directional_light_color": [
+    1.0,
+    0.95,
+    0.85
+  ],
+  "directional_light_energy": 3.4,
+  "directional_light_travel_direction_world": [
+    0.58,
+    -0.48,
+    -0.66
+  ],
+  "fixture": "docs/design/matsynth-trim-baseline-fixture",
+  "kind": "real_unified_renderer_textured_quad_capture",
+  "limitations": [
+    "One textured quad in the real unified renderer, not a full scene or mesh bake.",
+    "ImportedPbrTextures has no AO map: local AO is not part of this render.",
+    "Mip chains are per-region only; the packed atlas still has zero gutter and must not be sampled across regions.",
+    "No POM/parallax, anisotropic filtering, compressed textures, GI, shadow map, streaming or performance claim.",
+    "No comparison to external AAA references."
+  ],
+  "materials": {
+    "flat": "ImportedPbrTextures albedo only",
+    "full": "ImportedPbrTextures albedo + tangent normal + roughness (G)",
+    "uv_sampler": "per-region sampler from TrimSheetSpec wrap flags: U=wrap_u, V=wrap_v; linear/trilinear",
+    "with_mips": "same full material with per-region mip chains via ImportedImage::with_mip_levels"
+  },
+  "mip_source": "docs/design/matsynth-trim-mips-v1",
+  "regions": [
+    {
+      "artifacts": [
+        {
+          "bytes": 32643,
+          "file": "engine_flat_trim_mid_medieval_blocks_05.png",
+          "height": 96,
+          "role": "flat_albedo_only",
+          "sha256": "52e35c8fb1701bbd623c9b3b1b07336ea624d33cebbd8220f435cd17df40cc55",
+          "width": 192
+        },
+        {
+          "bytes": 39979,
+          "file": "engine_full_trim_mid_medieval_blocks_05.png",
+          "height": 96,
+          "role": "full_albedo_normal_roughness",
+          "sha256": "d6e4436f51cf1660110aa1c74acd71c32c2cef832feba96886864c23f2d24b58",
+          "width": 192
+        },
+        {
+          "bytes": 64828,
+          "file": "engine_comparison_trim_mid_medieval_blocks_05.png",
+          "height": 96,
+          "role": "comparison",
+          "sha256": "0ad9cbf8f83fa13fb03de91e92c2a99611c741bc06eddb1e441516c224293561",
+          "width": 388
+        },
+        {
+          "bytes": 33502,
+          "file": "engine_mips_on_trim_mid_medieval_blocks_05.png",
+          "height": 96,
+          "role": "full_with_mips",
+          "sha256": "1fbf1f6045268cffdd70c374928060be9daa1db4fe2b2120e1268f591920a443",
+          "width": 192
+        },
+        {
+          "bytes": 66095,
+          "file": "engine_mips_comparison_trim_mid_medieval_blocks_05.png",
+          "height": 96,
+          "role": "mips_off_vs_on_comparison",
+          "sha256": "2910482ab1ceff1403bcd7f78039ef3f592321de3f33e47d1239aae26ba822f3",
+          "width": 388
+        }
+      ],
+      "flat_albedo_only_mean_abs_rgb_u8": 6.393373842592593,
+      "flat_frame_total_ms": 2164.089334,
+      "flat_vs_full_changed_pixels": 15750,
+      "full_frame_total_ms": 35.605125,
+      "mips": {
+        "level_count": 7,
+        "mip_filter": "trilinear imported-material sampler (mipmap_filter=Linear)",
+        "mips_enabled_frame_total_ms": 34.813292000000004,
+        "mips_off_vs_on_changed_pixels": 15390,
+        "mips_off_vs_on_mean_abs_rgb_u8": 5.451461226851852,
+        "textures_with_mips": [
+          "albedo",
+          "normal_from_height",
+          "roughness"
+        ]
+      },
+      "physical_size_m": [
+        1.0,
+        0.5
+      ],
+      "region_id": "trim_mid_medieval_blocks_05",
+      "render_px": [
+        192,
+        96
+      ],
+      "source_crop_px": [
+        768,
+        384
+      ],
+      "total_pixels": 18432,
+      "used_hardware_gpu": true
+    },
+    {
+      "artifacts": [
+        {
+          "bytes": 93673,
+          "file": "engine_flat_trim_bottom_cobblestone_01.png",
+          "height": 288,
+          "role": "flat_albedo_only",
+          "sha256": "8f0345dd7e1510ddb37930e56a6332dfd1fb66e7fa8a987d363f8d0c5f791607",
+          "width": 192
+        },
+        {
+          "bytes": 149570,
+          "file": "engine_full_trim_bottom_cobblestone_01.png",
+          "height": 288,
+          "role": "full_albedo_normal_roughness",
+          "sha256": "878296d0fc88354849e79de4940e93f641cdde3734457b55394e9a3f1d7d3975",
+          "width": 192
+        },
+        {
+          "bytes": 220807,
+          "file": "engine_comparison_trim_bottom_cobblestone_01.png",
+          "height": 288,
+          "role": "comparison",
+          "sha256": "9b65acd4f3d40bfc3ea23c38551ba0b004b58140de7429edc907c9ddc2c7af4f",
+          "width": 388
+        },
+        {
+          "bytes": 119422,
+          "file": "engine_mips_on_trim_bottom_cobblestone_01.png",
+          "height": 288,
+          "role": "full_with_mips",
+          "sha256": "e0f60f4cd8f43cae08689a88af3a93e5647e892e82ba44b2f54b6ca775c1e659",
+          "width": 192
+        },
+        {
+          "bytes": 245632,
+          "file": "engine_mips_comparison_trim_bottom_cobblestone_01.png",
+          "height": 288,
+          "role": "mips_off_vs_on_comparison",
+          "sha256": "7499b44f043f1be995f2fbcfae2b2deeddc9cf69bd0864f9ce5aa9c9709e45de",
+          "width": 388
+        }
+      ],
+      "flat_albedo_only_mean_abs_rgb_u8": 16.640745563271604,
+      "flat_frame_total_ms": 52.551083999999996,
+      "flat_vs_full_changed_pixels": 49186,
+      "full_frame_total_ms": 80.083708,
+      "mips": {
+        "level_count": 7,
+        "mip_filter": "trilinear imported-material sampler (mipmap_filter=Linear)",
+        "mips_enabled_frame_total_ms": 72.609625,
+        "mips_off_vs_on_changed_pixels": 48166,
+        "mips_off_vs_on_mean_abs_rgb_u8": 7.690550250771605,
+        "textures_with_mips": [
+          "albedo",
+          "normal_from_height",
+          "roughness"
+        ]
+      },
+      "physical_size_m": [
+        0.6666667,
+        1.0
+      ],
+      "region_id": "trim_bottom_cobblestone_01",
+      "render_px": [
+        192,
+        288
+      ],
+      "source_crop_px": [
+        512,
+        768
+      ],
+      "total_pixels": 55296,
+      "used_hardware_gpu": true
+    }
+  ],
+  "schema": "foreplay.matsynth_trim_engine_proof",
+  "schema_version": 1
+}

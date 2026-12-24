@@ -1,0 +1,42 @@
+[foreplay_scene name="Tidepark" format=1]
+[feel_spec key="skate.hybrid_mode" value=1.0]
+[feel_spec key="skate.revert_base_secs" value=0.18]
+[feel_spec key="skate.max_speed" value=10.0]
+[feel_spec key="skate.push_impulse" value=3.5]
+[feel_spec key="skate.gravity" value=-9.8]
+[feel_spec key="skate.pop_impulse" value=4.8]
+[feel_spec key="skate.grind_lock_radius" value=0.42]
+[feel_spec key="skate.flip_angular_speed" value=12.566371]
+[feel_spec key="skate.carve_turn_rate" value=1.9]
+
+[node id="1:1" name="Tidepark" type="Node3D" groups=["world", "skate_district"]]
+target_score = 1000
+time_limit_s = 30
+
+[node id="2:1" name="Skater" type="SkateController" parent="1:1" groups=["players", "skaters"]]
+model = "res://models/rider.glb"
+position = Vec3(0.0, 0.095, 0.0)
+stance = "Regular"
+
+[node id="3:1" name="Breakwater" type="StaticBody3D" parent="1:1" groups=["street"]]
+position = Vec3(0.0, -0.25, 25.0)
+size = Vec3(12.0, 0.5, 60.0)
+surface_material = "AsphaltSmooth"
+
+[node id="4:1" name="SignalRail" type="StaticBody3D" parent="1:1" groups=["geometry", "grindable"]]
+grind_spline = [Vec3(0.0, 0.76, 10.0), Vec3(0.0, 0.76, 21.0)]
+rail_radius_m = 0.06
+surface_material = "MetalRail"
+
+[node id="5:1" name="LowTide" type="StaticBody3D" parent="1:1" groups=["geometry", "grindable"]]
+grind_spline = [Vec3(-2.75, 0.56, 22.0), Vec3(-2.75, 0.56, 32.0)]
+rail_radius_m = 0.075
+surface_material = "Granite"
+
+[node id="6:1" name="HighTide" type="StaticBody3D" parent="1:1" groups=["geometry", "grindable"]]
+grind_spline = [Vec3(2.75, 0.92, 27.0), Vec3(2.75, 0.92, 36.0)]
+rail_radius_m = 0.06
+surface_material = "MetalRail"
+
+[node id="7:1" name="Finish" type="Marker3D" parent="1:1" groups=["finish"]]
+position = Vec3(0.0, 0.0, 50.0)

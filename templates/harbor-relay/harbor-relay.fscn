@@ -1,0 +1,50 @@
+[foreplay_scene name="Harbor Relay" format=1]
+[node id="1:1" name="Quay" type="Node3D"]
+
+[node id="2:1" name="Start" type="Marker3D" parent="1:1"]
+position = Vec3(0.00, 0.0, 11.00)
+
+[node id="3:1" name="Arcade" type="Marker3D" parent="1:1"]
+position = Vec3(-10.00, 0.0, -3.00)
+
+[node id="4:1" name="Beacon" type="Marker3D" parent="1:1"]
+position = Vec3(0.00, 0.0, -8.00)
+
+[node id="5:1" name="Canal" type="Marker3D" parent="1:1"]
+position = Vec3(10.00, 0.0, -3.00)
+
+[node id="6:1" name="Bench6" type="StaticBody3D" parent="1:1" groups=["barrier"]]
+position = Vec3(0.00, 0.325, 5.00)
+size = Vec3(4.00, 0.65, 0.70)
+
+[node id="7:1" name="West7" type="StaticBody3D" parent="1:1" groups=["barrier"]]
+position = Vec3(-5.00, 1.875, 1.00)
+size = Vec3(2.20, 3.75, 3.00)
+
+[node id="8:1" name="East8" type="StaticBody3D" parent="1:1" groups=["barrier"]]
+position = Vec3(5.00, 1.875, 1.00)
+size = Vec3(2.20, 3.75, 3.00)
+
+[node id="9:1" name="Planter9" type="StaticBody3D" parent="1:1" groups=["barrier"]]
+position = Vec3(-12.00, 0.675, 6.00)
+size = Vec3(2.60, 1.35, 2.00)
+
+[node id="10:1" name="Planter10" type="StaticBody3D" parent="1:1" groups=["barrier"]]
+position = Vec3(12.00, 0.675, 6.00)
+size = Vec3(2.60, 1.35, 2.00)
+
+[node id="11:1" name="Planter11" type="StaticBody3D" parent="1:1" groups=["barrier"]]
+position = Vec3(-14.00, 0.675, -10.00)
+size = Vec3(2.40, 1.35, 2.00)
+
+[node id="12:1" name="Planter12" type="StaticBody3D" parent="1:1" groups=["barrier"]]
+position = Vec3(14.00, 0.675, -10.00)
+size = Vec3(2.40, 1.35, 2.00)
+
+[node id="13:1" name="Planter13" type="StaticBody3D" parent="1:1" groups=["barrier"]]
+position = Vec3(-7.00, 0.675, 11.00)
+size = Vec3(2.40, 1.35, 2.00)
+
+[node id="14:1" name="Planter14" type="StaticBody3D" parent="1:1" groups=["barrier"]]
+position = Vec3(7.00, 0.675, 11.00)
+size = Vec3(2.40, 1.35, 2.00)

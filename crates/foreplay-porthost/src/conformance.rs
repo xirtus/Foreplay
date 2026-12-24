@@ -266,7 +266,9 @@ volume_db = -4.0
     for i in 0..20 {
         let name = format!("deep_hierarchy_{i:02}");
         let depth = 5 + (i % 11); // 5 to 15 levels deep
-        let mut tscn = format!("[gd_scene format=3 uid=\"uid://deep_hier_{i}\"]\n\n[node name=\"Root_{i}\" type=\"Node3D\"]\n");
+        let mut tscn = format!(
+            "[gd_scene format=3 uid=\"uid://deep_hier_{i}\"]\n\n[node name=\"Root_{i}\" type=\"Node3D\"]\n"
+        );
 
         let mut current_parent = ".".to_string();
         for d in 1..=depth {

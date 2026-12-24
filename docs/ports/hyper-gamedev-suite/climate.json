@@ -1,0 +1,11 @@
+{
+  "bytes": 4064,
+  "day_s": 900.0,
+  "local_sha256": "ec36c1a0a66536f06df78251b3d61a307e2cfca6d6db55e56cb47bd92fe7e543",
+  "night_s": 240.0,
+  "packages": 23,
+  "profiles": 14,
+  "properties_sha256": "51ffec591f50f4a27cb5975e63e329435f6d5918b8767ff8efdbde83334d7599",
+  "relay_period_s": 0.01,
+  "schema": "foreplay.hyper_climate_receipt/1"
+}

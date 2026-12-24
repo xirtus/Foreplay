@@ -1,0 +1,50 @@
+{
+  "id": "dunes",
+  "name": "Dunes and dust storms",
+  "category": "terrain",
+  "summary": "Dry sand in the wind: sand seas with star dunes and no flat floor, knife-edge crests that footprints break, dunes that walk, slip and erode with every grain accounted for, ripples grown from hopping grains, drifts round tents and walls, sand streaming off crests, a dusty desert sky, and a storm wall that is a real 3D flow of heavy dusty air. Live games on top: walking the rims, a storm that buries the player under a crust that cracks open, dunes that rise as walls with a gap that shuts, a camel race, wet and dry quicksand with a camel to pull out, and a tornado that tears a camp of tents apart and carries people off.",
+  "status": "experimental",
+  "crate": "foreplay-sand",
+  "paths": [
+    "crates/foreplay-sand/src/dunes",
+    "crates/foreplay-sand/examples/dune_sea",
+    "crates/foreplay-sand/examples/sandways.rs",
+    "crates/foreplay-sand/examples/camel_race.rs",
+    "crates/foreplay-sand/examples/quicksand.rs",
+    "crates/foreplay-sand/src/bin/sandways_web.rs",
+    "crates/foreplay-sand/web"
+  ],
+  "entry": [
+    "dunes::Dunes",
+    "dunes::Sea",
+    "dunes::Edge",
+    "dunes::ripples::Ripples",
+    "dunes::render::Desert",
+    "dunes::render::StormSpec",
+    "dunes::live::Sandways",
+    "dunes::live::burial::Burial",
+    "dunes::live::wall::Wall",
+    "dunes::live::race::Race",
+    "dunes::live::tempest::Tempest",
+    "dunes::live::tent::Tent",
+    "dunes::live::mire::Quagmire"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "foreplay-sand"
+  ],
+  "tags": [
+    "sandbox",
+    "terrain",
+    "sand",
+    "weather",
+    "wind"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/design/dunes.md"
+  ],
+  "repo": "",
+  "notes": "Run: cargo run --release -p foreplay-sand --features app --example dune_sea -- --view all --out out. Tests: cargo test --release -p foreplay-sand --features render --lib dunes. Browser games: sh crates/foreplay-sand/web/build.sh OUT, then serve OUT. Pictures of them without a browser: example sandways, pack and play (last argument camp for the tornado)."
+}

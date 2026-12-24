@@ -4,13 +4,14 @@
 //! automatic ClassDB synchronization, and runtime C-ABI method dispatching.
 
 use crate::c_abi::{
-    AbiStringName, AbiVariant, GDExtensionBool, GDExtensionCallError, GDExtensionCallErrorType,
-    GDExtensionClassCreationInfo3, GDExtensionClassInstancePtr, GDExtensionClassLibraryPtr,
-    GDExtensionClassMethodInfo, GDExtensionConstStringNamePtr, GDExtensionConstVariantPtr,
-    GDExtensionInitialization, GDExtensionInitializationLevel,
-    GDExtensionInterfaceGetProcAddress, GDExtensionInt, GDExtensionObjectPtr,
-    GDExtensionPropertyInfo, GDExtensionVariantPtr, GDExtensionVariantType,
-    access_registry, gdext_float_from_variant, gdext_get_proc_address, gdext_variant_from_float,
+    AbiStringName, AbiVariant, DiagnosticEntry, GDExtensionBool, GDExtensionCallError,
+    GDExtensionCallErrorType, GDExtensionClassCreationInfo3, GDExtensionClassInstancePtr,
+    GDExtensionClassLibraryPtr, GDExtensionClassMethodInfo, GDExtensionConstStringNamePtr,
+    GDExtensionConstTypePtr, GDExtensionConstVariantPtr, GDExtensionInitialization,
+    GDExtensionInitializationLevel, GDExtensionInt, GDExtensionInterfaceGetProcAddress,
+    GDExtensionObjectPtr, GDExtensionPropertyInfo, GDExtensionTypePtr, GDExtensionVariantPtr,
+    GDExtensionVariantType, access_registry, gdext_float_from_variant, gdext_get_proc_address,
+    gdext_variant_from_float,
 };
 use foreplay_core::classdb::{ClassDb, ClassInfo};
 use foreplay_ir::IrValue;
@@ -72,6 +73,8 @@ pub struct GdExtensionHost {
     pub plugins: HashMap<String, GdExtensionPlugin>,
     pub instances: HashMap<u64, GdExtensionInstance>,
     next_instance_id: u64,
+    plugin_library_keys: HashMap<String, usize>,
+    next_library_key: usize,
 }
 
 impl Default for GdExtensionHost {
@@ -81,6 +84,8 @@ impl Default for GdExtensionHost {
             plugins: HashMap::new(),
             instances: HashMap::new(),
             next_instance_id: 1,
+            plugin_library_keys: HashMap::new(),
+            next_library_key: 0x1000,
         }
     }
 }
@@ -97,16 +102,38 @@ impl GdExtensionHost {
         name: impl Into<String>,
         entry_func: GDExtensionInitializationFunction,
     ) -> Result<(), GdExtError> {
+        self.load_plugin_from_entry_with_path(name, "", entry_func)
+    }
+
+    /// Loads a plugin from an entry point function while recording its library path for `get_library_path`.
+    pub fn load_plugin_from_entry_with_path(
+        &mut self,
+        name: impl Into<String>,
+        library_path: impl Into<String>,
+        entry_func: GDExtensionInitializationFunction,
+    ) -> Result<(), GdExtError> {
         let name_str = name.into();
+        let path_str = library_path.into();
         let mut init = GDExtensionInitialization::default();
-        let dummy_library = 0x1000_usize as GDExtensionClassLibraryPtr;
+        let library_key = self.next_library_key;
+        self.next_library_key += 0x100;
+        let library_ptr = library_key as GDExtensionClassLibraryPtr;
+
+        access_registry(|reg| {
+            reg.library_paths.insert(library_key, path_str);
+        });
 
         // SAFETY: Calling entry_func with real gdext_get_proc_address and valid pointer to init struct.
-        let ok = unsafe { entry_func(gdext_get_proc_address, dummy_library, &mut init) };
+        let ok = unsafe { entry_func(gdext_get_proc_address, library_ptr, &mut init) };
         if ok == 0 {
+            access_registry(|reg| {
+                reg.library_paths.remove(&library_key);
+            });
             return Err(GdExtError::PluginInitFailed(name_str));
         }
 
+        self.plugin_library_keys
+            .insert(name_str.clone(), library_key);
         self.plugins.insert(
             name_str.clone(),
             GdExtensionPlugin {
@@ -115,6 +142,67 @@ impl GdExtensionHost {
                 current_level: None,
             },
         );
+
+        Ok(())
+    }
+
+    /// Unloads a plugin, running its reverse deinitialization sequence and removing registered classes.
+    pub fn unload_plugin(&mut self, name: &str) -> Result<(), GdExtError> {
+        let plugin = self
+            .plugins
+            .remove(name)
+            .ok_or_else(|| GdExtError::ClassNotFound(name.to_string()))?;
+
+        for level in [
+            GDExtensionInitializationLevel::Editor,
+            GDExtensionInitializationLevel::Scene,
+            GDExtensionInitializationLevel::Servers,
+            GDExtensionInitializationLevel::Core,
+        ] {
+            if level as u32 >= plugin.initialization.minimum_initialization_level as u32
+                && let Some(deinit_fn) = plugin.initialization.deinitialize
+            {
+                // SAFETY: Calling registered plugin deinitialize callback in reverse order.
+                unsafe {
+                    deinit_fn(plugin.initialization.userdata, level);
+                }
+            }
+        }
+
+        if let Some(lib_key) = self.plugin_library_keys.remove(name) {
+            let removed_classes: Vec<String> = access_registry(|reg| {
+                reg.library_paths.remove(&lib_key);
+                let classes: Vec<String> = reg
+                    .classes
+                    .iter()
+                    .filter_map(|(cname, cls)| {
+                        if cls.library_key == lib_key {
+                            Some(cname.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                for cname in &classes {
+                    reg.classes.remove(cname);
+                }
+                classes
+            });
+            let ids_to_free: Vec<u64> = self
+                .instances
+                .iter()
+                .filter_map(|(&id, inst)| {
+                    if removed_classes.contains(&inst.class_name) {
+                        Some(id)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for id in ids_to_free {
+                let _ = self.free_instance(id);
+            }
+        }
 
         Ok(())
     }
@@ -182,11 +270,13 @@ impl GdExtensionHost {
         });
     }
 
-    /// Instantiates an extension class and registers it in the instance map.
-    pub fn instantiate_class(&mut self, class_name: &str) -> Result<u64, GdExtError> {
-        let (create_fn, class_userdata) = access_registry(|reg| {
+    fn create_native_instance_ptr(
+        class_name: &str,
+    ) -> Result<(GDExtensionClassInstancePtr, *mut c_void), GdExtError> {
+        let (create4, create3, class_userdata) = access_registry(|reg| {
             reg.classes.get(class_name).map(|c| {
                 (
+                    c.creation_info4.and_then(|i| i.create_instance_func),
                     c.creation_info.create_instance_func,
                     c.creation_info.class_userdata,
                 )
@@ -194,12 +284,22 @@ impl GdExtensionHost {
         })
         .ok_or_else(|| GdExtError::ClassNotFound(class_name.to_string()))?;
 
-        let instance_ptr = if let Some(create) = create_fn {
+        let instance_ptr = if let Some(create2) = create4 {
+            // SAFETY: Calling Godot 4.4 create_instance_func2 with class_userdata and notify_postinitialize=1.
+            unsafe { create2(class_userdata, 1) }
+        } else if let Some(create) = create3 {
             // SAFETY: Calling extension create_instance_func with class_userdata.
             unsafe { create(class_userdata) }
         } else {
             core::ptr::null_mut()
         };
+
+        Ok((instance_ptr, class_userdata))
+    }
+
+    /// Instantiates an extension class and registers it in the instance map.
+    pub fn instantiate_class(&mut self, class_name: &str) -> Result<u64, GdExtError> {
+        let (instance_ptr, class_userdata) = Self::create_native_instance_ptr(class_name)?;
 
         let id = self.next_instance_id;
         self.next_instance_id += 1;
@@ -218,6 +318,191 @@ impl GdExtensionHost {
         Ok(id)
     }
 
+    /// Destroys a managed extension instance and invokes its registered `free_instance_func`.
+    pub fn free_instance(&mut self, instance_id: u64) -> Result<(), GdExtError> {
+        let inst = self
+            .instances
+            .remove(&instance_id)
+            .ok_or(GdExtError::InstanceNotFound(instance_id))?;
+
+        let (free_fn, userdata) = access_registry(|reg| {
+            reg.classes
+                .get(&inst.class_name)
+                .map(|c| {
+                    (
+                        c.creation_info.free_instance_func,
+                        c.creation_info.class_userdata,
+                    )
+                })
+                .unwrap_or((None, core::ptr::null_mut()))
+        });
+
+        if let Some(free_cb) = free_fn
+            && !inst.instance_ptr.is_null()
+        {
+            // SAFETY: Invoking registered free_instance_func once on instance removal.
+            unsafe { free_cb(userdata, inst.instance_ptr) };
+        }
+        Ok(())
+    }
+
+    /// Sets a property on an instance via registered C-ABI `set_func`, updating local cache too.
+    pub fn set_property(
+        &mut self,
+        instance_id: u64,
+        prop_name: &str,
+        value: IrValue,
+    ) -> Result<(), GdExtError> {
+        let (class_name, instance_ptr) = {
+            let inst = self
+                .instances
+                .get_mut(&instance_id)
+                .ok_or(GdExtError::InstanceNotFound(instance_id))?;
+            inst.properties.insert(prop_name.to_string(), value.clone());
+            (inst.class_name.clone(), inst.instance_ptr)
+        };
+
+        let set_fn = access_registry(|reg| {
+            reg.classes
+                .get(&class_name)
+                .and_then(|c| c.creation_info.set_func)
+        });
+        if let Some(cb) = set_fn
+            && !instance_ptr.is_null()
+        {
+            let sn = AbiStringName::new(prop_name);
+            let var = AbiVariant::new(value);
+            // SAFETY: Invoking registered C-ABI property setter callback with stack ABI values.
+            unsafe {
+                cb(
+                    instance_ptr,
+                    (&sn as *const AbiStringName) as GDExtensionConstStringNamePtr,
+                    (&var as *const AbiVariant) as GDExtensionConstVariantPtr,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Gets a property on an instance via registered C-ABI `get_func` or cached property storage.
+    pub fn get_property(&self, instance_id: u64, prop_name: &str) -> Result<IrValue, GdExtError> {
+        let inst = self
+            .instances
+            .get(&instance_id)
+            .ok_or(GdExtError::InstanceNotFound(instance_id))?;
+        let get_fn = access_registry(|reg| {
+            reg.classes
+                .get(&inst.class_name)
+                .and_then(|c| c.creation_info.get_func)
+        });
+        if let Some(cb) = get_fn
+            && !inst.instance_ptr.is_null()
+        {
+            let sn = AbiStringName::new(prop_name);
+            let mut out = AbiVariant::new(IrValue::Nil);
+            // SAFETY: Invoking registered C-ABI property getter callback with valid output variant.
+            let handled = unsafe {
+                cb(
+                    inst.instance_ptr,
+                    (&sn as *const AbiStringName) as GDExtensionConstStringNamePtr,
+                    (&mut out as *mut AbiVariant) as GDExtensionVariantPtr,
+                )
+            };
+            if handled != 0 {
+                return Ok(out.val);
+            }
+        }
+        Ok(inst
+            .properties
+            .get(prop_name)
+            .cloned()
+            .unwrap_or(IrValue::Nil))
+    }
+
+    /// Invokes a Godot 4 virtual override callback (supporting both v3 and v4 virtual slots).
+    ///
+    /// # Safety
+    /// Caller must supply valid `p_args` and `r_ret` pointers matching the target virtual signature.
+    pub unsafe fn call_virtual_method(
+        &self,
+        class_name: &str,
+        instance_id: u64,
+        method_name: &str,
+        p_args: *const GDExtensionConstTypePtr,
+        r_ret: GDExtensionTypePtr,
+    ) -> Result<bool, GdExtError> {
+        let inst = self
+            .instances
+            .get(&instance_id)
+            .ok_or(GdExtError::InstanceNotFound(instance_id))?;
+        if inst.instance_ptr.is_null() {
+            return Ok(false);
+        }
+
+        let sn = AbiStringName::new(method_name);
+        let sn_ptr = (&sn as *const AbiStringName) as GDExtensionConstStringNamePtr;
+
+        let (info4, info3) = access_registry(|reg| {
+            reg.classes
+                .get(class_name)
+                .map(|c| (c.creation_info4, c.creation_info))
+                .ok_or_else(|| GdExtError::ClassNotFound(class_name.to_string()))
+        })?;
+
+        if let Some(v4) = info4 {
+            if let (Some(get_data), Some(call_data)) = (
+                v4.get_virtual_call_data_func,
+                v4.call_virtual_with_data_func,
+            ) {
+                // SAFETY: Calling Godot 4.4 virtual call-data resolver.
+                let data = unsafe { get_data(v4.class_userdata, sn_ptr, 0) };
+                if !data.is_null() {
+                    // SAFETY: Invoking v4 call_virtual_with_data_func.
+                    unsafe { call_data(inst.instance_ptr, sn_ptr, data, p_args, r_ret) };
+                    return Ok(true);
+                }
+            }
+            if let Some(get_v) = v4.get_virtual_func {
+                // SAFETY: Calling Godot 4.4 get_virtual_func2.
+                if let Some(call_v) = unsafe { get_v(v4.class_userdata, sn_ptr, 0) } {
+                    // SAFETY: Calling resolved virtual callback.
+                    unsafe { call_v(inst.instance_ptr, p_args, r_ret) };
+                    return Ok(true);
+                }
+            }
+        }
+
+        if let (Some(get_data), Some(call_data)) = (
+            info3.get_virtual_call_data_func,
+            info3.call_virtual_with_data_func,
+        ) {
+            // SAFETY: Calling v2/v3 get_virtual_call_data_func.
+            let data = unsafe { get_data(info3.class_userdata, sn_ptr) };
+            if !data.is_null() {
+                // SAFETY: Calling v2/v3 call_virtual_with_data_func.
+                unsafe { call_data(inst.instance_ptr, sn_ptr, data, p_args, r_ret) };
+                return Ok(true);
+            }
+        }
+
+        if let Some(get_v) = info3.get_virtual_func {
+            // SAFETY: Calling v2/v3 get_virtual_func.
+            if let Some(call_v) = unsafe { get_v(info3.class_userdata, sn_ptr) } {
+                // SAFETY: Calling resolved virtual callback.
+                unsafe { call_v(inst.instance_ptr, p_args, r_ret) };
+                return Ok(true);
+            }
+        }
+
+        Ok(false)
+    }
+
+    /// Returns a snapshot of captured C-ABI engine error/warning diagnostics.
+    #[must_use]
+    pub fn diagnostics(&self) -> Vec<DiagnosticEntry> {
+        access_registry(|reg| reg.diagnostics.clone())
+    }
+
     /// Invokes a registered GDExtension C-ABI method on an instance.
     pub fn invoke_extension_method(
         &mut self,
@@ -228,23 +513,7 @@ impl GdExtensionHost {
     ) -> Result<IrValue, GdExtError> {
         // Ensure instance exists; instantiate if needed.
         if let std::collections::hash_map::Entry::Vacant(e) = self.instances.entry(instance_id) {
-            let (create_fn, class_userdata) = access_registry(|reg| {
-                reg.classes.get(class_name).map(|c| {
-                    (
-                        c.creation_info.create_instance_func,
-                        c.creation_info.class_userdata,
-                    )
-                })
-            })
-            .ok_or_else(|| GdExtError::ClassNotFound(class_name.to_string()))?;
-
-            let instance_ptr = if let Some(create) = create_fn {
-                // SAFETY: Calling extension create_instance_func with class_userdata.
-                unsafe { create(class_userdata) }
-            } else {
-                core::ptr::null_mut()
-            };
-
+            let (instance_ptr, class_userdata) = Self::create_native_instance_ptr(class_name)?;
             e.insert(GdExtensionInstance {
                 instance_id,
                 class_name: class_name.to_string(),
@@ -390,41 +659,64 @@ unsafe extern "C" fn sample_initialize(
     // SAFETY: Transmuting resolved interface function pointer to FnClassdbRegisterExtensionClass3.
     let fn_reg_class = unsafe {
         let p = get_proc(c"classdb_register_extension_class3".as_ptr());
-        std::mem::transmute::<Option<unsafe extern "C" fn()>, Option<FnClassdbRegisterExtensionClass3>>(p)
+        std::mem::transmute::<
+            Option<unsafe extern "C" fn()>,
+            Option<FnClassdbRegisterExtensionClass3>,
+        >(p)
     };
     // SAFETY: Transmuting resolved interface function pointer to FnClassdbRegisterExtensionClassMethod.
     let fn_reg_method = unsafe {
         let p = get_proc(c"classdb_register_extension_class_method".as_ptr());
-        std::mem::transmute::<Option<unsafe extern "C" fn()>, Option<FnClassdbRegisterExtensionClassMethod>>(p)
+        std::mem::transmute::<
+            Option<unsafe extern "C" fn()>,
+            Option<FnClassdbRegisterExtensionClassMethod>,
+        >(p)
     };
     // SAFETY: Transmuting resolved interface function pointer to FnClassdbRegisterExtensionClassProperty.
     let fn_reg_prop = unsafe {
         let p = get_proc(c"classdb_register_extension_class_property".as_ptr());
-        std::mem::transmute::<Option<unsafe extern "C" fn()>, Option<FnClassdbRegisterExtensionClassProperty>>(p)
+        std::mem::transmute::<
+            Option<unsafe extern "C" fn()>,
+            Option<FnClassdbRegisterExtensionClassProperty>,
+        >(p)
     };
     // SAFETY: Transmuting resolved interface function pointer to FnClassdbRegisterExtensionClassSignal.
     let fn_reg_sig = unsafe {
         let p = get_proc(c"classdb_register_extension_class_signal".as_ptr());
-        std::mem::transmute::<Option<unsafe extern "C" fn()>, Option<FnClassdbRegisterExtensionClassSignal>>(p)
+        std::mem::transmute::<
+            Option<unsafe extern "C" fn()>,
+            Option<FnClassdbRegisterExtensionClassSignal>,
+        >(p)
     };
     // SAFETY: Transmuting resolved interface function pointer to FnStringNameNewWithUtf8Chars.
     let fn_str_name = unsafe {
         let p = get_proc(c"string_name_new_with_utf8_chars".as_ptr());
-        std::mem::transmute::<Option<unsafe extern "C" fn()>, Option<FnStringNameNewWithUtf8Chars>>(p)
+        std::mem::transmute::<Option<unsafe extern "C" fn()>, Option<FnStringNameNewWithUtf8Chars>>(
+            p,
+        )
     };
 
-    let Some(reg_class) = fn_reg_class else { return };
-    let Some(reg_method) = fn_reg_method else { return };
+    let Some(reg_class) = fn_reg_class else {
+        return;
+    };
+    let Some(reg_method) = fn_reg_method else {
+        return;
+    };
     let Some(reg_prop) = fn_reg_prop else { return };
     let Some(reg_sig) = fn_reg_sig else { return };
-    let Some(str_name_ctor) = fn_str_name else { return };
+    let Some(str_name_ctor) = fn_str_name else {
+        return;
+    };
 
     // Register class SkatePhysicsExtensionNode inheriting Node3D
     let mut class_name = std::mem::MaybeUninit::<AbiStringName>::uninit();
     let mut parent_name = std::mem::MaybeUninit::<AbiStringName>::uninit();
     // SAFETY: Constructing StringNames for class and parent.
     unsafe {
-        str_name_ctor(class_name.as_mut_ptr() as *mut c_void, c"SkatePhysicsExtensionNode".as_ptr());
+        str_name_ctor(
+            class_name.as_mut_ptr() as *mut c_void,
+            c"SkatePhysicsExtensionNode".as_ptr(),
+        );
         str_name_ctor(parent_name.as_mut_ptr() as *mut c_void, c"Node3D".as_ptr());
     }
 
@@ -455,8 +747,14 @@ unsafe extern "C" fn sample_initialize(
     // SAFETY: Constructing StringNames for property registration.
     unsafe {
         str_name_ctor(prop_name.as_mut_ptr() as *mut c_void, c"friction".as_ptr());
-        str_name_ctor(setter_name.as_mut_ptr() as *mut c_void, c"set_friction".as_ptr());
-        str_name_ctor(getter_name.as_mut_ptr() as *mut c_void, c"get_friction".as_ptr());
+        str_name_ctor(
+            setter_name.as_mut_ptr() as *mut c_void,
+            c"set_friction".as_ptr(),
+        );
+        str_name_ctor(
+            getter_name.as_mut_ptr() as *mut c_void,
+            c"get_friction".as_ptr(),
+        );
     }
     let prop_info = GDExtensionPropertyInfo {
         r#type: GDExtensionVariantType::Float,
@@ -482,7 +780,10 @@ unsafe extern "C" fn sample_initialize(
     let mut arg_name = std::mem::MaybeUninit::<AbiStringName>::uninit();
     // SAFETY: Constructing StringNames for signal registration.
     unsafe {
-        str_name_ctor(sig_name.as_mut_ptr() as *mut c_void, c"trick_landed".as_ptr());
+        str_name_ctor(
+            sig_name.as_mut_ptr() as *mut c_void,
+            c"trick_landed".as_ptr(),
+        );
         str_name_ctor(arg_name.as_mut_ptr() as *mut c_void, c"points".as_ptr());
     }
     let sig_arg = GDExtensionPropertyInfo {
@@ -505,7 +806,10 @@ unsafe extern "C" fn sample_initialize(
     let mut method_name = std::mem::MaybeUninit::<AbiStringName>::uninit();
     // SAFETY: Constructing StringName for method.
     unsafe {
-        str_name_ctor(method_name.as_mut_ptr() as *mut c_void, c"apply_kickflip".as_ptr());
+        str_name_ctor(
+            method_name.as_mut_ptr() as *mut c_void,
+            c"apply_kickflip".as_ptr(),
+        );
     }
     let method_info = GDExtensionClassMethodInfo {
         name: method_name.as_mut_ptr() as *mut c_void,
@@ -572,7 +876,9 @@ pub unsafe extern "C" fn sample_apply_kickflip(
 
 /// # Safety
 /// Creates dummy instance pointer.
-pub unsafe extern "C" fn sample_create_instance(_class_userdata: *mut c_void) -> GDExtensionObjectPtr {
+pub unsafe extern "C" fn sample_create_instance(
+    _class_userdata: *mut c_void,
+) -> GDExtensionObjectPtr {
     let dummy = Box::new(42u64);
     Box::into_raw(dummy) as GDExtensionObjectPtr
 }

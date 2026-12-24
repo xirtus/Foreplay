@@ -248,9 +248,11 @@ impl GpuParticles3DSim {
                     EmissionShape::Sphere { radius } => {
                         Vec3::new(r1, r2, r3).normalize_or_zero() * (radius * next_rnd())
                     }
-                    EmissionShape::Box { half_extents } => {
-                        Vec3::new(r1 * half_extents.x, r2 * half_extents.y, r3 * half_extents.z)
-                    }
+                    EmissionShape::Box { half_extents } => Vec3::new(
+                        r1 * half_extents.x,
+                        r2 * half_extents.y,
+                        r3 * half_extents.z,
+                    ),
                 };
 
                 let spread_vec = Vec3::new(

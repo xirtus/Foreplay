@@ -1,0 +1,1564 @@
+{
+ "schema": "foreplay.persona.ansur2-landmark-operator-probe/1",
+ "captured": "2026-12-21",
+ "read_only": true,
+ "raw_data_committed": false,
+ "sources": {
+  "ansur_validation": {
+   "path": "docs/persona/research/ansur-ii-validation.json",
+   "sha256": "c2d6653c02d7f7f8b4c1c64838f1459dfa5a5d94def748d334ed5914213103c0"
+  },
+  "identity_probe": {
+   "path": "docs/persona/research/mhr-identity-parity-probe.json",
+   "sha256": "94e6305f1d2c7e13a3435b597b6df34c285cae4151f0f972c4bc1c64bcc682d5"
+  },
+  "mhr_rig_npz_sha256": "58edb549bda280c0f42a991b5d7f623cf5193c95afc524b252bf0c546de276b7",
+  "mhr_lod1_npz_sha256": "c49cbd7cb05938c9c650b8f52a267769b23eb3a901c4eba272a66336eedebef4",
+  "ansur_csv_files": {
+   "Male": {
+    "file": "ANSUR_II_MALE_Public.csv",
+    "url": "https://tools.openlab.psu.edu/publicData/ANSUR_II_MALE_Public.csv",
+    "sha256": "0547aea0170e5293de519389981135e75803f02e6d40c77ace740decc0caac64",
+    "bytes": 2000794,
+    "rows": 4082
+   },
+   "Female": {
+    "file": "ANSUR_II_FEMALE_Public.csv",
+    "url": "https://tools.openlab.psu.edu/publicData/ANSUR_II_FEMALE_Public.csv",
+    "sha256": "ed7e800aa97a4d42f8286b988be2fe1883a2e789588169db959864b707d1757a",
+    "bytes": 976573,
+    "rows": 1986
+   }
+  },
+  "note": "ANSUR CSVs and MHR NPZ arrays are local-only and not redistributed; this receipt is aggregates only."
+ },
+ "split": {
+  "rule": "same round-16 deterministic salt/sha split: sha256('foreplay-ansur2-r16|'+sex+'|'+subjectid)[0] % 5 == 0 -> heldout",
+  "counts": {
+   "Male": {
+    "total": 4082,
+    "heldout": 825,
+    "train": 3257
+   },
+   "Female": {
+    "total": 1986,
+    "heldout": 372,
+    "train": 1614
+   }
+  }
+ },
+ "operator": {
+  "name": "ANSUR-height + horizontal surface-loop torso circumference",
+  "height_rule": "y_slice_cm = min_y(MHR skinned vertices) + subject's own ANSUR vertical landmark height (chestheight / waistheightomphalion / buttockheight, mm->cm). Not stature-normalised; same absolute height from the standing surface as the ANSUR definition.",
+  "contour_rule": "Intersect MHR triangles with horizontal plane; stitch crossing edges by shared mesh edge; closed loops; choose loop with largest projected perimeter (torso). Limb loops are ignored. Perimeter is the closed polygon length (true surface section), not convex hull.",
+  "secondary_rule": "width = x extent of chosen loop; depth = z extent; area = polygon shoelace area. ANSUR breadth/depth are caliper measures: chest breadth was taken with hands on hips and tissue compressed at maximal inspiration; these secondary comparisons are not a validation pass/fail criterion.",
+  "landmark_slices": {
+   "chest": {
+    "height": "chestheight",
+    "circumference": "chestcircumference",
+    "breadth": "chestbreadth",
+    "depth": "chestdepth",
+    "breadth_field": "chest_breadth_cm",
+    "depth_field": "chest_depth_cm"
+   },
+   "waist": {
+    "height": "waistheightomphalion",
+    "circumference": "waistcircumference",
+    "breadth": "waistbreadth",
+    "depth": "waistdepth",
+    "breadth_field": "waist_breadth_cm",
+    "depth_field": "waist_depth_cm"
+   },
+   "hip": {
+    "height": "buttockheight",
+    "circumference": "buttockcircumference",
+    "breadth": "hipbreadth",
+    "depth": "buttockdepth",
+    "breadth_field": "hip_breadth_cm",
+    "depth_field": "buttock_depth_cm"
+   }
+  },
+  "fit_states": "six mhr-identity-parity-probe.json fit.tiers states: identity20 + skeleton68, identity45 = identity20 + zeros for head/hand; these MHR skins reproduce the City Crowds ladder target vector under the old operator to <0.01 cm (recorded per preset).",
+  "remaining_unmatched": [
+   "exact omphalion / chest point anterior / buttock point surface landmarks are not located on the MHR mesh; only their subject-specific vertical heights are matched",
+   "respiration, posture and tape compression are not modelled (MHR rest pose; ANSUR chest breadth compressed at maximal inspiration)",
+   "shoulder biacromial/bideltoid widths and limb lengths are not measured by this operator",
+   "the six MHR bodies are fits to City Crowds ladder targets from round 16, not re-fit to ANSUR"
+  ]
+ },
+ "six_mhr_presets": [
+  {
+   "key": "male_under",
+   "sex": "Male",
+   "tier": "UnderWeight",
+   "band_holdout_n": 234,
+   "height_band_cm": 2.5,
+   "target_stature_cm": 174.08,
+   "mhr_stature_cm": 174.08,
+   "old_operator_target_max_delta_cm": 0.001,
+   "parts": {
+    "chest": {
+     "ansur_height_column": "chestheight",
+     "ansur_circumference_column": "chestcircumference",
+     "ansur_breadth_column": "chestbreadth",
+     "ansur_depth_column": "chestdepth",
+     "old_operator": {
+      "girth_cm": 101.429,
+      "median_abs_error_cm": 6.05,
+      "p90_abs_error_cm": 15.581,
+      "median_relative_error_pct": 5.823,
+      "p90_relative_error_pct": 13.604,
+      "median_signed_error_cm": -3.921
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 8.66,
+      "p90_abs_error_cm": 21.866,
+      "median_relative_error_pct": 8.236,
+      "p90_relative_error_pct": 18.306,
+      "median_signed_error_cm": -8.024,
+      "mhr_median_cm": 98.149,
+      "ansur_band_median_cm": 105.35,
+      "ansur_band_p10_cm": 94.83,
+      "ansur_band_p90_cm": 116.77
+     },
+     "width": {
+      "mhr_median_cm": 33.61,
+      "ansur_band_median_cm": 28.8,
+      "median_abs_error_cm": 4.73,
+      "p90_abs_error_cm": 7.34,
+      "median_relative_error_pct": 16.572,
+      "p90_relative_error_pct": 27.28,
+      "median_signed_error_cm": 4.73
+     },
+     "depth": {
+      "mhr_median_cm": 24.639,
+      "ansur_band_median_cm": 25.4,
+      "median_abs_error_cm": 1.981,
+      "p90_abs_error_cm": 4.276,
+      "median_relative_error_pct": 7.748,
+      "p90_relative_error_pct": 17.087,
+      "median_signed_error_cm": -1.068
+     },
+     "area_cm2": {
+      "mhr_median": 714.746,
+      "ansur_ellipse_reference_median": 567.784,
+      "median_abs_error_cm2": 136.485
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 8.888,
+      "p90_abs_error_cm": 22.001,
+      "median_relative_error_pct": 8.171,
+      "p90_relative_error_pct": 18.488,
+      "median_signed_error_cm": -8.214
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 8.533,
+      "p90_abs_error_cm": 20.805,
+      "median_relative_error_pct": 8.055,
+      "p90_relative_error_pct": 17.963,
+      "median_signed_error_cm": -8.214
+     },
+     "loop_count": {
+      "min": 1,
+      "median": 3.0,
+      "max": 3
+     },
+     "old_vs_matched": "worse"
+    },
+    "waist": {
+     "ansur_height_column": "waistheightomphalion",
+     "ansur_circumference_column": "waistcircumference",
+     "ansur_breadth_column": "waistbreadth",
+     "ansur_depth_column": "waistdepth",
+     "old_operator": {
+      "girth_cm": 86.891,
+      "median_abs_error_cm": 8.859,
+      "p90_abs_error_cm": 19.879,
+      "median_relative_error_pct": 9.583,
+      "p90_relative_error_pct": 19.126,
+      "median_signed_error_cm": -6.959
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 6.767,
+      "p90_abs_error_cm": 15.819,
+      "median_relative_error_pct": 7.104,
+      "p90_relative_error_pct": 17.885,
+      "median_signed_error_cm": -0.017,
+      "mhr_median_cm": 93.92,
+      "ansur_band_median_cm": 93.85,
+      "ansur_band_p10_cm": 79.6,
+      "ansur_band_p90_cm": 106.77
+     },
+     "width": {
+      "mhr_median_cm": 33.445,
+      "ansur_band_median_cm": 32.65,
+      "median_abs_error_cm": 2.182,
+      "p90_abs_error_cm": 5.069,
+      "median_relative_error_pct": 6.405,
+      "p90_relative_error_pct": 17.345,
+      "median_signed_error_cm": 0.907
+     },
+     "depth": {
+      "mhr_median_cm": 25.77,
+      "ansur_band_median_cm": 23.35,
+      "median_abs_error_cm": 2.625,
+      "p90_abs_error_cm": 5.661,
+      "median_relative_error_pct": 10.702,
+      "p90_relative_error_pct": 28.259,
+      "median_signed_error_cm": 2.106
+     },
+     "area_cm2": {
+      "mhr_median": 675.893,
+      "ansur_ellipse_reference_median": 601.046,
+      "median_abs_error_cm2": 108.047
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 6.766,
+      "p90_abs_error_cm": 15.82,
+      "median_relative_error_pct": 7.106,
+      "p90_relative_error_pct": 17.879,
+      "median_signed_error_cm": -0.027
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 6.766,
+      "p90_abs_error_cm": 15.82,
+      "median_relative_error_pct": 7.106,
+      "p90_relative_error_pct": 17.879,
+      "median_signed_error_cm": -0.027
+     },
+     "loop_count": {
+      "min": 1,
+      "median": 5.0,
+      "max": 9
+     },
+     "old_vs_matched": "improved"
+    },
+    "hip": {
+     "ansur_height_column": "buttockheight",
+     "ansur_circumference_column": "buttockcircumference",
+     "ansur_breadth_column": "hipbreadth",
+     "ansur_depth_column": "buttockdepth",
+     "old_operator": {
+      "girth_cm": 97.0,
+      "median_abs_error_cm": 5.75,
+      "p90_abs_error_cm": 13.11,
+      "median_relative_error_pct": 5.906,
+      "p90_relative_error_pct": 12.034,
+      "median_signed_error_cm": -4.15
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 4.945,
+      "p90_abs_error_cm": 11.868,
+      "median_relative_error_pct": 4.931,
+      "p90_relative_error_pct": 12.559,
+      "median_signed_error_cm": 2.414,
+      "mhr_median_cm": 103.176,
+      "ansur_band_median_cm": 101.15,
+      "ansur_band_p10_cm": 92.07,
+      "ansur_band_p90_cm": 110.11
+     },
+     "width": {
+      "mhr_median_cm": 38.034,
+      "ansur_band_median_cm": 34.2,
+      "median_abs_error_cm": 3.571,
+      "p90_abs_error_cm": 6.138,
+      "median_relative_error_pct": 10.39,
+      "p90_relative_error_pct": 19.394,
+      "median_signed_error_cm": 3.571
+     },
+     "depth": {
+      "mhr_median_cm": 22.9,
+      "ansur_band_median_cm": 24.4,
+      "median_abs_error_cm": 2.44,
+      "p90_abs_error_cm": 5.395,
+      "median_relative_error_pct": 10.62,
+      "p90_relative_error_pct": 21.041,
+      "median_signed_error_cm": -1.468
+     },
+     "area_cm2": {
+      "mhr_median": 742.534,
+      "ansur_ellipse_reference_median": 657.877,
+      "median_abs_error_cm2": 96.733
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 4.697,
+      "p90_abs_error_cm": 11.324,
+      "median_relative_error_pct": 4.667,
+      "p90_relative_error_pct": 11.74,
+      "median_signed_error_cm": 1.016
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 4.697,
+      "p90_abs_error_cm": 11.324,
+      "median_relative_error_pct": 4.667,
+      "p90_relative_error_pct": 11.74,
+      "median_signed_error_cm": 1.016
+     },
+     "loop_count": {
+      "min": 1,
+      "median": 1.0,
+      "max": 1
+     },
+     "old_vs_matched": "improved"
+    }
+   }
+  },
+  {
+   "key": "male_normal",
+   "sex": "Male",
+   "tier": "NormalWeight",
+   "band_holdout_n": 234,
+   "height_band_cm": 2.5,
+   "target_stature_cm": 174.08,
+   "mhr_stature_cm": 174.08,
+   "old_operator_target_max_delta_cm": 0.003,
+   "parts": {
+    "chest": {
+     "ansur_height_column": "chestheight",
+     "ansur_circumference_column": "chestcircumference",
+     "ansur_breadth_column": "chestbreadth",
+     "ansur_depth_column": "chestdepth",
+     "old_operator": {
+      "girth_cm": 112.747,
+      "median_abs_error_cm": 8.347,
+      "p90_abs_error_cm": 17.947,
+      "median_relative_error_pct": 7.532,
+      "p90_relative_error_pct": 18.894,
+      "median_signed_error_cm": 7.397
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 6.812,
+      "p90_abs_error_cm": 16.716,
+      "median_relative_error_pct": 6.497,
+      "p90_relative_error_pct": 15.988,
+      "median_signed_error_cm": 0.638,
+      "mhr_median_cm": 106.488,
+      "ansur_band_median_cm": 105.35,
+      "ansur_band_p10_cm": 94.83,
+      "ansur_band_p90_cm": 116.77
+     },
+     "width": {
+      "mhr_median_cm": 36.473,
+      "ansur_band_median_cm": 28.8,
+      "median_abs_error_cm": 7.654,
+      "p90_abs_error_cm": 10.5,
+      "median_relative_error_pct": 26.609,
+      "p90_relative_error_pct": 40.63,
+      "median_signed_error_cm": 7.654
+     },
+     "depth": {
+      "mhr_median_cm": 26.723,
+      "ansur_band_median_cm": 25.4,
+      "median_abs_error_cm": 2.101,
+      "p90_abs_error_cm": 5.354,
+      "median_relative_error_pct": 7.967,
+      "p90_relative_error_pct": 23.927,
+      "median_signed_error_cm": 1.291
+     },
+     "area_cm2": {
+      "mhr_median": 841.955,
+      "ansur_ellipse_reference_median": 567.784,
+      "median_abs_error_cm2": 264.098
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 6.909,
+      "p90_abs_error_cm": 16.547,
+      "median_relative_error_pct": 6.404,
+      "p90_relative_error_pct": 15.697,
+      "median_signed_error_cm": 0.372
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 6.823,
+      "p90_abs_error_cm": 15.464,
+      "median_relative_error_pct": 6.378,
+      "p90_relative_error_pct": 15.217,
+      "median_signed_error_cm": 0.372
+     },
+     "loop_count": {
+      "min": 1,
+      "median": 3.0,
+      "max": 3
+     },
+     "old_vs_matched": "improved"
+    },
+    "waist": {
+     "ansur_height_column": "waistheightomphalion",
+     "ansur_circumference_column": "waistcircumference",
+     "ansur_breadth_column": "waistbreadth",
+     "ansur_depth_column": "waistdepth",
+     "old_operator": {
+      "girth_cm": 92.552,
+      "median_abs_error_cm": 7.898,
+      "p90_abs_error_cm": 16.019,
+      "median_relative_error_pct": 8.501,
+      "p90_relative_error_pct": 17.81,
+      "median_signed_error_cm": -1.298
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 7.75,
+      "p90_abs_error_cm": 18.311,
+      "median_relative_error_pct": 8.263,
+      "p90_relative_error_pct": 22.907,
+      "median_signed_error_cm": 4.973,
+      "mhr_median_cm": 99.001,
+      "ansur_band_median_cm": 93.85,
+      "ansur_band_p10_cm": 79.6,
+      "ansur_band_p90_cm": 106.77
+     },
+     "width": {
+      "mhr_median_cm": 34.939,
+      "ansur_band_median_cm": 32.65,
+      "median_abs_error_cm": 2.675,
+      "p90_abs_error_cm": 6.384,
+      "median_relative_error_pct": 8.024,
+      "p90_relative_error_pct": 22.412,
+      "median_signed_error_cm": 2.424
+     },
+     "depth": {
+      "mhr_median_cm": 27.629,
+      "ansur_band_median_cm": 23.35,
+      "median_abs_error_cm": 3.965,
+      "p90_abs_error_cm": 7.468,
+      "median_relative_error_pct": 16.63,
+      "p90_relative_error_pct": 37.378,
+      "median_signed_error_cm": 3.912
+     },
+     "area_cm2": {
+      "mhr_median": 754.525,
+      "ansur_ellipse_reference_median": 601.046,
+      "median_abs_error_cm2": 155.795
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 7.749,
+      "p90_abs_error_cm": 18.308,
+      "median_relative_error_pct": 8.264,
+      "p90_relative_error_pct": 22.9,
+      "median_signed_error_cm": 4.961
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 7.749,
+      "p90_abs_error_cm": 18.308,
+      "median_relative_error_pct": 8.264,
+      "p90_relative_error_pct": 22.9,
+      "median_signed_error_cm": 4.961
+     },
+     "loop_count": {
+      "min": 1,
+      "median": 5.0,
+      "max": 9
+     },
+     "old_vs_matched": "improved"
+    },
+    "hip": {
+     "ansur_height_column": "buttockheight",
+     "ansur_circumference_column": "buttockcircumference",
+     "ansur_breadth_column": "hipbreadth",
+     "ansur_depth_column": "buttockdepth",
+     "old_operator": {
+      "girth_cm": 102.94,
+      "median_abs_error_cm": 4.94,
+      "p90_abs_error_cm": 11.586,
+      "median_relative_error_pct": 5.041,
+      "p90_relative_error_pct": 12.503,
+      "median_signed_error_cm": 1.79
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 6.625,
+      "p90_abs_error_cm": 15.417,
+      "median_relative_error_pct": 6.508,
+      "p90_relative_error_pct": 16.673,
+      "median_signed_error_cm": 6.028,
+      "mhr_median_cm": 106.767,
+      "ansur_band_median_cm": 101.15,
+      "ansur_band_p10_cm": 92.07,
+      "ansur_band_p90_cm": 110.11
+     },
+     "width": {
+      "mhr_median_cm": 38.949,
+      "ansur_band_median_cm": 34.2,
+      "median_abs_error_cm": 4.607,
+      "p90_abs_error_cm": 7.287,
+      "median_relative_error_pct": 13.631,
+      "p90_relative_error_pct": 22.978,
+      "median_signed_error_cm": 4.577
+     },
+     "depth": {
+      "mhr_median_cm": 23.926,
+      "ansur_band_median_cm": 24.4,
+      "median_abs_error_cm": 2.418,
+      "p90_abs_error_cm": 5.039,
+      "median_relative_error_pct": 9.747,
+      "p90_relative_error_pct": 20.989,
+      "median_signed_error_cm": -0.38
+     },
+     "area_cm2": {
+      "mhr_median": 795.815,
+      "ansur_ellipse_reference_median": 657.877,
+      "median_abs_error_cm2": 136.797
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 6.012,
+      "p90_abs_error_cm": 14.008,
+      "median_relative_error_pct": 5.892,
+      "p90_relative_error_pct": 15.1,
+      "median_signed_error_cm": 4.413
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 5.915,
+      "p90_abs_error_cm": 13.792,
+      "median_relative_error_pct": 5.838,
+      "p90_relative_error_pct": 14.459,
+      "median_signed_error_cm": 4.413
+     },
+     "loop_count": {
+      "min": 1,
+      "median": 1.0,
+      "max": 2
+     },
+     "old_vs_matched": "worse"
+    }
+   }
+  },
+  {
+   "key": "male_over",
+   "sex": "Male",
+   "tier": "OverWeight",
+   "band_holdout_n": 241,
+   "height_band_cm": 2.5,
+   "target_stature_cm": 174.69,
+   "mhr_stature_cm": 174.69,
+   "old_operator_target_max_delta_cm": 0.0,
+   "parts": {
+    "chest": {
+     "ansur_height_column": "chestheight",
+     "ansur_circumference_column": "chestcircumference",
+     "ansur_breadth_column": "chestbreadth",
+     "ansur_depth_column": "chestdepth",
+     "old_operator": {
+      "girth_cm": 120.85,
+      "median_abs_error_cm": 15.45,
+      "p90_abs_error_cm": 26.15,
+      "median_relative_error_pct": 14.659,
+      "p90_relative_error_pct": 27.614,
+      "median_signed_error_cm": 15.45
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 27.278,
+      "p90_abs_error_cm": 41.045,
+      "median_relative_error_pct": 25.807,
+      "p90_relative_error_pct": 44.614,
+      "median_signed_error_cm": 27.278,
+      "mhr_median_cm": 132.913,
+      "ansur_band_median_cm": 105.4,
+      "ansur_band_p10_cm": 94.7,
+      "ansur_band_p90_cm": 117.1
+     },
+     "width": {
+      "mhr_median_cm": 43.295,
+      "ansur_band_median_cm": 28.8,
+      "median_abs_error_cm": 14.246,
+      "p90_abs_error_cm": 16.969,
+      "median_relative_error_pct": 49.648,
+      "p90_relative_error_pct": 64.275,
+      "median_signed_error_cm": 14.246
+     },
+     "depth": {
+      "mhr_median_cm": 35.869,
+      "ansur_band_median_cm": 25.3,
+      "median_abs_error_cm": 10.299,
+      "p90_abs_error_cm": 13.941,
+      "median_relative_error_pct": 40.732,
+      "p90_relative_error_pct": 63.368,
+      "median_signed_error_cm": 10.299
+     },
+     "area_cm2": {
+      "mhr_median": 1347.157,
+      "ansur_ellipse_reference_median": 566.461,
+      "median_abs_error_cm2": 765.591
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 27.126,
+      "p90_abs_error_cm": 40.9,
+      "median_relative_error_pct": 25.664,
+      "p90_relative_error_pct": 44.456,
+      "median_signed_error_cm": 27.126
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 26.222,
+      "p90_abs_error_cm": 37.374,
+      "median_relative_error_pct": 25.009,
+      "p90_relative_error_pct": 39.454,
+      "median_signed_error_cm": 26.222
+     },
+     "loop_count": {
+      "min": 1,
+      "median": 3.0,
+      "max": 3
+     },
+     "old_vs_matched": "worse"
+    },
+    "waist": {
+     "ansur_height_column": "waistheightomphalion",
+     "ansur_circumference_column": "waistcircumference",
+     "ansur_breadth_column": "waistbreadth",
+     "ansur_depth_column": "waistdepth",
+     "old_operator": {
+      "girth_cm": 123.16,
+      "median_abs_error_cm": 29.36,
+      "p90_abs_error_cm": 43.66,
+      "median_relative_error_pct": 31.3,
+      "p90_relative_error_pct": 54.918,
+      "median_signed_error_cm": 29.36
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 40.204,
+      "p90_abs_error_cm": 54.712,
+      "median_relative_error_pct": 42.679,
+      "p90_relative_error_pct": 68.648,
+      "median_signed_error_cm": 40.204,
+      "mhr_median_cm": 134.137,
+      "ansur_band_median_cm": 93.8,
+      "ansur_band_p10_cm": 79.5,
+      "ansur_band_p90_cm": 106.8
+     },
+     "width": {
+      "mhr_median_cm": 44.779,
+      "ansur_band_median_cm": 32.3,
+      "median_abs_error_cm": 12.261,
+      "p90_abs_error_cm": 16.388,
+      "median_relative_error_pct": 37.404,
+      "p90_relative_error_pct": 57.938,
+      "median_signed_error_cm": 12.261
+     },
+     "depth": {
+      "mhr_median_cm": 39.965,
+      "ansur_band_median_cm": 23.2,
+      "median_abs_error_cm": 16.565,
+      "p90_abs_error_cm": 20.198,
+      "median_relative_error_pct": 70.791,
+      "p90_relative_error_pct": 102.569,
+      "median_signed_error_cm": 16.565
+     },
+     "area_cm2": {
+      "mhr_median": 1389.882,
+      "ansur_ellipse_reference_median": 599.887,
+      "median_abs_error_cm2": 792.033
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 40.193,
+      "p90_abs_error_cm": 54.694,
+      "median_relative_error_pct": 42.668,
+      "p90_relative_error_pct": 68.625,
+      "median_signed_error_cm": 40.193
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 40.193,
+      "p90_abs_error_cm": 54.694,
+      "median_relative_error_pct": 42.668,
+      "p90_relative_error_pct": 68.625,
+      "median_signed_error_cm": 40.193
+     },
+     "loop_count": {
+      "min": 1,
+      "median": 5.0,
+      "max": 9
+     },
+     "old_vs_matched": "worse"
+    },
+    "hip": {
+     "ansur_height_column": "buttockheight",
+     "ansur_circumference_column": "buttockcircumference",
+     "ansur_breadth_column": "hipbreadth",
+     "ansur_depth_column": "buttockdepth",
+     "old_operator": {
+      "girth_cm": 132.72,
+      "median_abs_error_cm": 31.82,
+      "p90_abs_error_cm": 40.62,
+      "median_relative_error_pct": 31.536,
+      "p90_relative_error_pct": 44.104,
+      "median_signed_error_cm": 31.82
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 26.433,
+      "p90_abs_error_cm": 35.954,
+      "median_relative_error_pct": 25.991,
+      "p90_relative_error_pct": 38.856,
+      "median_signed_error_cm": 26.433,
+      "mhr_median_cm": 126.916,
+      "ansur_band_median_cm": 100.9,
+      "ansur_band_p10_cm": 92.1,
+      "ansur_band_p90_cm": 110.2
+     },
+     "width": {
+      "mhr_median_cm": 47.67,
+      "ansur_band_median_cm": 34.2,
+      "median_abs_error_cm": 13.458,
+      "p90_abs_error_cm": 16.043,
+      "median_relative_error_pct": 39.352,
+      "p90_relative_error_pct": 50.624,
+      "median_signed_error_cm": 13.458
+     },
+     "depth": {
+      "mhr_median_cm": 27.872,
+      "ansur_band_median_cm": 24.3,
+      "median_abs_error_cm": 3.836,
+      "p90_abs_error_cm": 9.011,
+      "median_relative_error_pct": 15.134,
+      "p90_relative_error_pct": 40.803,
+      "median_signed_error_cm": 3.702
+     },
+     "area_cm2": {
+      "mhr_median": 1132.181,
+      "ansur_ellipse_reference_median": 654.912,
+      "median_abs_error_cm2": 463.482
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 25.278,
+      "p90_abs_error_cm": 35.836,
+      "median_relative_error_pct": 25.083,
+      "p90_relative_error_pct": 37.486,
+      "median_signed_error_cm": 25.278
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 25.278,
+      "p90_abs_error_cm": 35.836,
+      "median_relative_error_pct": 25.083,
+      "p90_relative_error_pct": 37.486,
+      "median_signed_error_cm": 25.278
+     },
+     "loop_count": {
+      "min": 1,
+      "median": 1.0,
+      "max": 1
+     },
+     "old_vs_matched": "improved"
+    }
+   }
+  },
+  {
+   "key": "female_under",
+   "sex": "Female",
+   "tier": "UnderWeight",
+   "band_holdout_n": 115,
+   "height_band_cm": 2.5,
+   "target_stature_cm": 162.99,
+   "mhr_stature_cm": 162.99,
+   "old_operator_target_max_delta_cm": 0.0,
+   "parts": {
+    "chest": {
+     "ansur_height_column": "chestheight",
+     "ansur_circumference_column": "chestcircumference",
+     "ansur_breadth_column": "chestbreadth",
+     "ansur_depth_column": "chestdepth",
+     "old_operator": {
+      "girth_cm": 85.47,
+      "median_abs_error_cm": 7.03,
+      "p90_abs_error_cm": 18.71,
+      "median_relative_error_pct": 7.6,
+      "p90_relative_error_pct": 17.958,
+      "median_signed_error_cm": -7.03
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 14.036,
+      "p90_abs_error_cm": 29.177,
+      "median_relative_error_pct": 15.24,
+      "p90_relative_error_pct": 28.146,
+      "median_signed_error_cm": -14.036,
+      "mhr_median_cm": 78.039,
+      "ansur_band_median_cm": 92.5,
+      "ansur_band_p10_cm": 84.04,
+      "ansur_band_p90_cm": 104.18
+     },
+     "width": {
+      "mhr_median_cm": 28.331,
+      "ansur_band_median_cm": 26.9,
+      "median_abs_error_cm": 2.26,
+      "p90_abs_error_cm": 4.299,
+      "median_relative_error_pct": 8.756,
+      "p90_relative_error_pct": 17.559,
+      "median_signed_error_cm": 1.627
+     },
+     "depth": {
+      "mhr_median_cm": 18.973,
+      "ansur_band_median_cm": 24.6,
+      "median_abs_error_cm": 5.368,
+      "p90_abs_error_cm": 9.642,
+      "median_relative_error_pct": 21.559,
+      "p90_relative_error_pct": 34.0,
+      "median_signed_error_cm": -5.368
+     },
+     "area_cm2": {
+      "mhr_median": 449.886,
+      "ansur_ellipse_reference_median": 511.883,
+      "median_abs_error_cm2": 70.711
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 14.15,
+      "p90_abs_error_cm": 29.322,
+      "median_relative_error_pct": 15.352,
+      "p90_relative_error_pct": 28.295,
+      "median_signed_error_cm": -14.15
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 14.15,
+      "p90_abs_error_cm": 29.322,
+      "median_relative_error_pct": 15.352,
+      "p90_relative_error_pct": 28.295,
+      "median_signed_error_cm": -14.15
+     },
+     "loop_count": {
+      "min": 3,
+      "median": 3.0,
+      "max": 3
+     },
+     "old_vs_matched": "worse"
+    },
+    "waist": {
+     "ansur_height_column": "waistheightomphalion",
+     "ansur_circumference_column": "waistcircumference",
+     "ansur_breadth_column": "waistbreadth",
+     "ansur_depth_column": "waistdepth",
+     "old_operator": {
+      "girth_cm": 69.33,
+      "median_abs_error_cm": 15.37,
+      "p90_abs_error_cm": 29.13,
+      "median_relative_error_pct": 18.146,
+      "p90_relative_error_pct": 29.585,
+      "median_signed_error_cm": -15.37
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 7.807,
+      "p90_abs_error_cm": 18.878,
+      "median_relative_error_pct": 9.487,
+      "p90_relative_error_pct": 20.073,
+      "median_signed_error_cm": -7.807,
+      "mhr_median_cm": 76.525,
+      "ansur_band_median_cm": 84.7,
+      "ansur_band_p10_cm": 74.94,
+      "ansur_band_p90_cm": 98.46
+     },
+     "width": {
+      "mhr_median_cm": 28.372,
+      "ansur_band_median_cm": 29.8,
+      "median_abs_error_cm": 2.21,
+      "p90_abs_error_cm": 5.137,
+      "median_relative_error_pct": 7.895,
+      "p90_relative_error_pct": 15.541,
+      "median_signed_error_cm": -1.377
+     },
+     "depth": {
+      "mhr_median_cm": 19.155,
+      "ansur_band_median_cm": 20.7,
+      "median_abs_error_cm": 1.647,
+      "p90_abs_error_cm": 5.521,
+      "median_relative_error_pct": 8.17,
+      "p90_relative_error_pct": 22.365,
+      "median_signed_error_cm": -1.404
+     },
+     "area_cm2": {
+      "mhr_median": 434.175,
+      "ansur_ellipse_reference_median": 478.928,
+      "median_abs_error_cm2": 65.535
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 7.83,
+      "p90_abs_error_cm": 18.9,
+      "median_relative_error_pct": 9.515,
+      "p90_relative_error_pct": 20.099,
+      "median_signed_error_cm": -7.83
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 7.83,
+      "p90_abs_error_cm": 18.9,
+      "median_relative_error_pct": 9.515,
+      "p90_relative_error_pct": 20.099,
+      "median_signed_error_cm": -7.83
+     },
+     "loop_count": {
+      "min": 1,
+      "median": 5.0,
+      "max": 9
+     },
+     "old_vs_matched": "improved"
+    },
+    "hip": {
+     "ansur_height_column": "buttockheight",
+     "ansur_circumference_column": "buttockcircumference",
+     "ansur_breadth_column": "hipbreadth",
+     "ansur_depth_column": "buttockdepth",
+     "old_operator": {
+      "girth_cm": 87.16,
+      "median_abs_error_cm": 13.54,
+      "p90_abs_error_cm": 23.04,
+      "median_relative_error_pct": 13.446,
+      "p90_relative_error_pct": 20.907,
+      "median_signed_error_cm": -13.54
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 11.456,
+      "p90_abs_error_cm": 21.474,
+      "median_relative_error_pct": 11.376,
+      "p90_relative_error_pct": 19.273,
+      "median_signed_error_cm": -11.456,
+      "mhr_median_cm": 89.798,
+      "ansur_band_median_cm": 100.7,
+      "ansur_band_p10_cm": 94.44,
+      "ansur_band_p90_cm": 110.2
+     },
+     "width": {
+      "mhr_median_cm": 32.609,
+      "ansur_band_median_cm": 35.0,
+      "median_abs_error_cm": 2.718,
+      "p90_abs_error_cm": 6.309,
+      "median_relative_error_pct": 7.668,
+      "p90_relative_error_pct": 16.465,
+      "median_signed_error_cm": -2.614
+     },
+     "depth": {
+      "mhr_median_cm": 21.159,
+      "ansur_band_median_cm": 22.6,
+      "median_abs_error_cm": 2.111,
+      "p90_abs_error_cm": 4.653,
+      "median_relative_error_pct": 9.042,
+      "p90_relative_error_pct": 18.479,
+      "median_signed_error_cm": -1.867
+     },
+     "area_cm2": {
+      "mhr_median": 576.948,
+      "ansur_ellipse_reference_median": 624.203,
+      "median_abs_error_cm2": 64.844
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 11.944,
+      "p90_abs_error_cm": 21.791,
+      "median_relative_error_pct": 11.79,
+      "p90_relative_error_pct": 19.54,
+      "median_signed_error_cm": -11.944
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 11.944,
+      "p90_abs_error_cm": 21.791,
+      "median_relative_error_pct": 11.79,
+      "p90_relative_error_pct": 19.54,
+      "median_signed_error_cm": -11.944
+     },
+     "loop_count": {
+      "min": 1,
+      "median": 1.0,
+      "max": 1
+     },
+     "old_vs_matched": "improved"
+    }
+   }
+  },
+  {
+   "key": "female_normal",
+   "sex": "Female",
+   "tier": "NormalWeight",
+   "band_holdout_n": 115,
+   "height_band_cm": 2.5,
+   "target_stature_cm": 162.95,
+   "mhr_stature_cm": 162.95,
+   "old_operator_target_max_delta_cm": 0.0,
+   "parts": {
+    "chest": {
+     "ansur_height_column": "chestheight",
+     "ansur_circumference_column": "chestcircumference",
+     "ansur_breadth_column": "chestbreadth",
+     "ansur_depth_column": "chestdepth",
+     "old_operator": {
+      "girth_cm": 95.04,
+      "median_abs_error_cm": 5.44,
+      "p90_abs_error_cm": 12.46,
+      "median_relative_error_pct": 5.994,
+      "p90_relative_error_pct": 14.121,
+      "median_signed_error_cm": 2.54
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 10.096,
+      "p90_abs_error_cm": 25.17,
+      "median_relative_error_pct": 11.037,
+      "p90_relative_error_pct": 24.045,
+      "median_signed_error_cm": -10.007,
+      "mhr_median_cm": 81.989,
+      "ansur_band_median_cm": 92.5,
+      "ansur_band_p10_cm": 84.04,
+      "ansur_band_p90_cm": 104.18
+     },
+     "width": {
+      "mhr_median_cm": 29.265,
+      "ansur_band_median_cm": 26.9,
+      "median_abs_error_cm": 2.513,
+      "p90_abs_error_cm": 5.536,
+      "median_relative_error_pct": 9.593,
+      "p90_relative_error_pct": 21.805,
+      "median_signed_error_cm": 2.513
+     },
+     "depth": {
+      "mhr_median_cm": 20.685,
+      "ansur_band_median_cm": 24.6,
+      "median_abs_error_cm": 3.703,
+      "p90_abs_error_cm": 7.802,
+      "median_relative_error_pct": 14.907,
+      "p90_relative_error_pct": 27.511,
+      "median_signed_error_cm": -3.703
+     },
+     "area_cm2": {
+      "mhr_median": 503.765,
+      "ansur_ellipse_reference_median": 511.883,
+      "median_abs_error_cm2": 77.506
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 10.211,
+      "p90_abs_error_cm": 25.341,
+      "median_relative_error_pct": 11.18,
+      "p90_relative_error_pct": 24.229,
+      "median_signed_error_cm": -10.211
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 10.211,
+      "p90_abs_error_cm": 25.341,
+      "median_relative_error_pct": 11.18,
+      "p90_relative_error_pct": 24.229,
+      "median_signed_error_cm": -10.211
+     },
+     "loop_count": {
+      "min": 3,
+      "median": 3.0,
+      "max": 3
+     },
+     "old_vs_matched": "worse"
+    },
+    "waist": {
+     "ansur_height_column": "waistheightomphalion",
+     "ansur_circumference_column": "waistcircumference",
+     "ansur_breadth_column": "waistbreadth",
+     "ansur_depth_column": "waistdepth",
+     "old_operator": {
+      "girth_cm": 76.81,
+      "median_abs_error_cm": 7.99,
+      "p90_abs_error_cm": 21.65,
+      "median_relative_error_pct": 9.729,
+      "p90_relative_error_pct": 21.988,
+      "median_signed_error_cm": -7.89
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 5.802,
+      "p90_abs_error_cm": 14.017,
+      "median_relative_error_pct": 6.998,
+      "p90_relative_error_pct": 17.848,
+      "median_signed_error_cm": 2.166,
+      "mhr_median_cm": 86.674,
+      "ansur_band_median_cm": 84.7,
+      "ansur_band_p10_cm": 74.94,
+      "ansur_band_p90_cm": 98.46
+     },
+     "width": {
+      "mhr_median_cm": 31.63,
+      "ansur_band_median_cm": 29.8,
+      "median_abs_error_cm": 2.41,
+      "p90_abs_error_cm": 5.385,
+      "median_relative_error_pct": 7.721,
+      "p90_relative_error_pct": 20.72,
+      "median_signed_error_cm": 1.801
+     },
+     "depth": {
+      "mhr_median_cm": 22.71,
+      "ansur_band_median_cm": 20.7,
+      "median_abs_error_cm": 2.449,
+      "p90_abs_error_cm": 4.784,
+      "median_relative_error_pct": 11.558,
+      "p90_relative_error_pct": 24.315,
+      "median_signed_error_cm": 2.064
+     },
+     "area_cm2": {
+      "mhr_median": 568.099,
+      "ansur_ellipse_reference_median": 478.928,
+      "median_abs_error_cm2": 103.78
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 5.809,
+      "p90_abs_error_cm": 14.023,
+      "median_relative_error_pct": 6.99,
+      "p90_relative_error_pct": 17.835,
+      "median_signed_error_cm": 2.163
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 5.809,
+      "p90_abs_error_cm": 14.023,
+      "median_relative_error_pct": 6.99,
+      "p90_relative_error_pct": 17.835,
+      "median_signed_error_cm": 2.163
+     },
+     "loop_count": {
+      "min": 1,
+      "median": 7.0,
+      "max": 9
+     },
+     "old_vs_matched": "improved"
+    },
+    "hip": {
+     "ansur_height_column": "buttockheight",
+     "ansur_circumference_column": "buttockcircumference",
+     "ansur_breadth_column": "hipbreadth",
+     "ansur_depth_column": "buttockdepth",
+     "old_operator": {
+      "girth_cm": 95.45,
+      "median_abs_error_cm": 5.65,
+      "p90_abs_error_cm": 14.75,
+      "median_relative_error_pct": 5.82,
+      "p90_relative_error_pct": 13.385,
+      "median_signed_error_cm": -5.25
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 4.252,
+      "p90_abs_error_cm": 12.881,
+      "median_relative_error_pct": 4.119,
+      "p90_relative_error_pct": 11.96,
+      "median_signed_error_cm": -2.22,
+      "mhr_median_cm": 98.523,
+      "ansur_band_median_cm": 100.7,
+      "ansur_band_p10_cm": 94.44,
+      "ansur_band_p90_cm": 110.2
+     },
+     "width": {
+      "mhr_median_cm": 36.951,
+      "ansur_band_median_cm": 35.0,
+      "median_abs_error_cm": 2.067,
+      "p90_abs_error_cm": 4.597,
+      "median_relative_error_pct": 5.856,
+      "p90_relative_error_pct": 14.049,
+      "median_signed_error_cm": 1.64
+     },
+     "depth": {
+      "mhr_median_cm": 21.109,
+      "ansur_band_median_cm": 22.6,
+      "median_abs_error_cm": 2.014,
+      "p90_abs_error_cm": 4.619,
+      "median_relative_error_pct": 9.023,
+      "p90_relative_error_pct": 18.436,
+      "median_signed_error_cm": -1.58
+     },
+     "area_cm2": {
+      "mhr_median": 663.538,
+      "ansur_ellipse_reference_median": 624.203,
+      "median_abs_error_cm2": 77.514
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 4.305,
+      "p90_abs_error_cm": 13.57,
+      "median_relative_error_pct": 4.443,
+      "p90_relative_error_pct": 12.342,
+      "median_signed_error_cm": -3.038
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 4.305,
+      "p90_abs_error_cm": 13.57,
+      "median_relative_error_pct": 4.443,
+      "p90_relative_error_pct": 12.342,
+      "median_signed_error_cm": -3.038
+     },
+     "loop_count": {
+      "min": 1,
+      "median": 1.0,
+      "max": 1
+     },
+     "old_vs_matched": "improved"
+    }
+   }
+  },
+  {
+   "key": "female_over",
+   "sex": "Female",
+   "tier": "OverWeight",
+   "band_holdout_n": 116,
+   "height_band_cm": 2.5,
+   "target_stature_cm": 163.27,
+   "mhr_stature_cm": 163.27,
+   "old_operator_target_max_delta_cm": 0.0,
+   "parts": {
+    "chest": {
+     "ansur_height_column": "chestheight",
+     "ansur_circumference_column": "chestcircumference",
+     "ansur_breadth_column": "chestbreadth",
+     "ansur_depth_column": "chestdepth",
+     "old_operator": {
+      "girth_cm": 107.95,
+      "median_abs_error_cm": 15.45,
+      "p90_abs_error_cm": 23.9,
+      "median_relative_error_pct": 16.703,
+      "p90_relative_error_pct": 28.436,
+      "median_signed_error_cm": 15.45
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 11.952,
+      "p90_abs_error_cm": 22.162,
+      "median_relative_error_pct": 12.957,
+      "p90_relative_error_pct": 25.503,
+      "median_signed_error_cm": 11.343,
+      "mhr_median_cm": 103.533,
+      "ansur_band_median_cm": 92.5,
+      "ansur_band_p10_cm": 84.05,
+      "ansur_band_p90_cm": 105.15
+     },
+     "width": {
+      "mhr_median_cm": 34.715,
+      "ansur_band_median_cm": 26.85,
+      "median_abs_error_cm": 8.048,
+      "p90_abs_error_cm": 10.569,
+      "median_relative_error_pct": 30.371,
+      "p90_relative_error_pct": 43.105,
+      "median_signed_error_cm": 8.048
+     },
+     "depth": {
+      "mhr_median_cm": 27.22,
+      "ansur_band_median_cm": 24.7,
+      "median_abs_error_cm": 2.968,
+      "p90_abs_error_cm": 6.387,
+      "median_relative_error_pct": 11.855,
+      "p90_relative_error_pct": 29.755,
+      "median_signed_error_cm": 2.876
+     },
+     "area_cm2": {
+      "mhr_median": 815.773,
+      "ansur_ellipse_reference_median": 512.963,
+      "median_abs_error_cm2": 303.565
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 11.871,
+      "p90_abs_error_cm": 22.01,
+      "median_relative_error_pct": 12.86,
+      "p90_relative_error_pct": 25.262,
+      "median_signed_error_cm": 11.203
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 11.871,
+      "p90_abs_error_cm": 22.01,
+      "median_relative_error_pct": 12.86,
+      "p90_relative_error_pct": 25.262,
+      "median_signed_error_cm": 11.203
+     },
+     "loop_count": {
+      "min": 3,
+      "median": 3.0,
+      "max": 3
+     },
+     "old_vs_matched": "improved"
+    },
+    "waist": {
+     "ansur_height_column": "waistheightomphalion",
+     "ansur_circumference_column": "waistcircumference",
+     "ansur_breadth_column": "waistbreadth",
+     "ansur_depth_column": "waistdepth",
+     "old_operator": {
+      "girth_cm": 103.13,
+      "median_abs_error_cm": 18.48,
+      "p90_abs_error_cm": 28.18,
+      "median_relative_error_pct": 21.831,
+      "p90_relative_error_pct": 37.598,
+      "median_signed_error_cm": 18.48
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 22.609,
+      "p90_abs_error_cm": 32.756,
+      "median_relative_error_pct": 26.996,
+      "p90_relative_error_pct": 43.638,
+      "median_signed_error_cm": 22.609,
+      "mhr_median_cm": 106.612,
+      "ansur_band_median_cm": 84.65,
+      "ansur_band_p10_cm": 74.95,
+      "ansur_band_p90_cm": 99.35
+     },
+     "width": {
+      "mhr_median_cm": 37.134,
+      "ansur_band_median_cm": 29.55,
+      "median_abs_error_cm": 8.023,
+      "p90_abs_error_cm": 11.005,
+      "median_relative_error_pct": 26.712,
+      "p90_relative_error_pct": 43.054,
+      "median_signed_error_cm": 8.023
+     },
+     "depth": {
+      "mhr_median_cm": 29.941,
+      "ansur_band_median_cm": 20.5,
+      "median_abs_error_cm": 9.49,
+      "p90_abs_error_cm": 11.79,
+      "median_relative_error_pct": 46.207,
+      "p90_relative_error_pct": 65.001,
+      "median_signed_error_cm": 9.49
+     },
+     "area_cm2": {
+      "mhr_median": 872.805,
+      "ansur_ellipse_reference_median": 478.551,
+      "median_abs_error_cm2": 404.29
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 22.605,
+      "p90_abs_error_cm": 32.751,
+      "median_relative_error_pct": 26.986,
+      "p90_relative_error_pct": 43.633,
+      "median_signed_error_cm": 22.605
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 22.605,
+      "p90_abs_error_cm": 32.751,
+      "median_relative_error_pct": 26.986,
+      "p90_relative_error_pct": 43.633,
+      "median_signed_error_cm": 22.605
+     },
+     "loop_count": {
+      "min": 1,
+      "median": 7.0,
+      "max": 9
+     },
+     "old_vs_matched": "worse"
+    },
+    "hip": {
+     "ansur_height_column": "buttockheight",
+     "ansur_circumference_column": "buttockcircumference",
+     "ansur_breadth_column": "hipbreadth",
+     "ansur_depth_column": "buttockdepth",
+     "old_operator": {
+      "girth_cm": 123.3,
+      "median_abs_error_cm": 22.65,
+      "p90_abs_error_cm": 29.55,
+      "median_relative_error_pct": 22.504,
+      "p90_relative_error_pct": 31.52,
+      "median_signed_error_cm": 22.65
+     },
+     "matched_surface_loop": {
+      "median_abs_error_cm": 22.089,
+      "p90_abs_error_cm": 29.047,
+      "median_relative_error_pct": 22.111,
+      "p90_relative_error_pct": 31.094,
+      "median_signed_error_cm": 22.089,
+      "mhr_median_cm": 123.307,
+      "ansur_band_median_cm": 100.65,
+      "ansur_band_p10_cm": 93.75,
+      "ansur_band_p90_cm": 110.2
+     },
+     "width": {
+      "mhr_median_cm": 46.994,
+      "ansur_band_median_cm": 35.0,
+      "median_abs_error_cm": 11.775,
+      "p90_abs_error_cm": 14.612,
+      "median_relative_error_pct": 33.531,
+      "p90_relative_error_pct": 45.816,
+      "median_signed_error_cm": 11.775
+     },
+     "depth": {
+      "mhr_median_cm": 27.81,
+      "ansur_band_median_cm": 22.5,
+      "median_abs_error_cm": 4.608,
+      "p90_abs_error_cm": 8.029,
+      "median_relative_error_pct": 19.705,
+      "p90_relative_error_pct": 36.461,
+      "median_signed_error_cm": 4.608
+     },
+     "area_cm2": {
+      "mhr_median": 1071.176,
+      "ansur_ellipse_reference_median": 623.657,
+      "median_abs_error_cm2": 434.561
+     },
+     "hull_of_same_loop": {
+      "median_abs_error_cm": 21.931,
+      "p90_abs_error_cm": 28.858,
+      "median_relative_error_pct": 22.038,
+      "p90_relative_error_pct": 30.909,
+      "median_signed_error_cm": 21.931
+     },
+     "hull_at_ansur_height_old_algorithm": {
+      "median_abs_error_cm": 21.931,
+      "p90_abs_error_cm": 28.858,
+      "median_relative_error_pct": 22.038,
+      "p90_relative_error_pct": 30.909,
+      "median_signed_error_cm": 21.931
+     },
+     "loop_count": {
+      "min": 1,
+      "median": 1.0,
+      "max": 1
+     },
+     "old_vs_matched": "improved"
+    }
+   }
+  }
+ ],
+ "aggregate": {
+  "old_vs_matched": {
+   "cells": 18,
+   "median_cells_improved": 11,
+   "p90_cells_improved": 10,
+   "mean_old_median_abs_error_cm": 12.782,
+   "mean_new_median_abs_error_cm": 13.643,
+   "mean_old_p90_abs_error_cm": 22.551,
+   "mean_new_p90_abs_error_cm": 24.293,
+   "median_old_median_abs_error_cm": 8.603,
+   "median_new_median_abs_error_cm": 9.378,
+   "deltas_median_cm": [
+    2.61,
+    -2.092,
+    -0.805,
+    -1.535,
+    -0.148,
+    1.685,
+    11.828,
+    10.844,
+    -5.387,
+    7.006,
+    -7.563,
+    -2.084,
+    4.656,
+    -2.188,
+    -1.398,
+    -3.498,
+    4.129,
+    -0.561
+   ],
+   "deltas_p90_cm": [
+    6.285,
+    -4.06,
+    -1.242,
+    -1.231,
+    2.292,
+    3.831,
+    14.895,
+    11.052,
+    -4.666,
+    10.467,
+    -10.252,
+    -1.566,
+    12.71,
+    -7.633,
+    -1.869,
+    -1.738,
+    4.576,
+    -0.503
+   ],
+   "note": "delta = matched_surface_loop - old_operator (negative = improved); 18 = 6 presets x 3 parts. Old operator values were re-measured on the same fitted MHR bodies (TierMeasurer), not copied from the preset ladder."
+  },
+  "surface_vs_hull_same_loop": {
+   "median_abs_difference_cm": 0.157,
+   "p90_abs_difference_cm": 1.013,
+   "n_slices": 3165
+  },
+  "hulls_at_ansur_height_old_algorithm_median_abs_error_cm": {
+   "chest": [
+    8.533,
+    6.823,
+    26.222,
+    14.15,
+    10.211,
+    11.871
+   ],
+   "waist": [
+    6.766,
+    7.749,
+    40.193,
+    7.83,
+    5.809,
+    22.605
+   ],
+   "hip": [
+    4.697,
+    5.915,
+    25.278,
+    11.944,
+    4.305,
+    21.931
+   ]
+  },
+  "loop_count": {
+   "n_slices": 3165,
+   "min": 1,
+   "median": 3.0,
+   "max": 9
+  },
+  "round16_old_error_pin": {
+   "male_under": {
+    "chest": [
+     6.05,
+     15.58
+    ],
+    "waist": [
+     8.86,
+     19.88
+    ],
+    "hip": [
+     5.75,
+     13.11
+    ]
+   },
+   "male_normal": {
+    "chest": [
+     8.35,
+     17.95
+    ],
+    "waist": [
+     7.9,
+     16.02
+    ],
+    "hip": [
+     4.94,
+     11.586
+    ]
+   },
+   "male_over": {
+    "chest": [
+     15.45,
+     26.15
+    ],
+    "waist": [
+     29.36,
+     43.66
+    ],
+    "hip": [
+     31.82,
+     40.62
+    ]
+   },
+   "female_under": {
+    "chest": [
+     7.03,
+     18.71
+    ],
+    "waist": [
+     15.37,
+     29.13
+    ],
+    "hip": [
+     13.54,
+     23.04
+    ]
+   },
+   "female_normal": {
+    "chest": [
+     5.44,
+     12.46
+    ],
+    "waist": [
+     7.99,
+     21.65
+    ],
+    "hip": [
+     5.65,
+     14.75
+    ]
+   },
+   "female_over": {
+    "chest": [
+     15.45,
+     23.9
+    ],
+    "waist": [
+     18.48,
+     28.18
+    ],
+    "hip": [
+     22.65,
+     29.55
+    ]
+   }
+  }
+ }
+}

@@ -1,0 +1,7 @@
+[foreplay_scene name="Tessera GPU-driven 1M editor view capture" format=1]
+
+[node id="1:1" name="Tessera1MDisplacedSphere" type="MeshInstance3D"]
+polyamour_primitive = "tessera_displaced_sphere"
+tessera_displaced_sphere_radius = 5.0
+tessera_displaced_sphere_slices = 720
+tessera_displaced_sphere_stacks = 700

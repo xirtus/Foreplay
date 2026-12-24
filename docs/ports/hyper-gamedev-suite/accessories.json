@@ -1,0 +1,16 @@
+{
+  "counts": {
+    "accessories": 7,
+    "garments": 30,
+    "inventory_grants": 2,
+    "sockets": 4,
+    "static_meshes": 6
+  },
+  "files": {
+    "accessories.json": {
+      "bytes": 1871,
+      "sha256": "7f9e81e34d88eaac80b7334974dcb91a690b5dc45819fc4a392190b43f5e9547"
+    }
+  },
+  "schema": "foreplay.accessories/1"
+}
