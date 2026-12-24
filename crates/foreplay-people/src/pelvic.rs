@@ -1851,6 +1851,7 @@ impl PelvicAnatomy {
                 // union of those supports is an organic shield, not the grid
                 // rectangle; outside them the patch is coincident with skin.
                 let mut f = 0.0f32;
+                let mut mons_lift = 0.0f32;
 
                 // Soft tissue volume under the vulva (a leaf-shaped cushion).
                 let b2 = (dx / 0.0122).powi(2) + ((t + 0.0095) / 0.0225).powi(2);
@@ -1858,9 +1859,16 @@ impl PelvicAnatomy {
                 f += 0.0015 * base;
 
                 // Mons pubis: suprapubic fat pad, a separate oval above the cleft.
-                let m2 = (dx / 0.0165).powi(2) + ((t - 0.0150) / 0.0130).powi(2);
+                // Its vertical support ends on the registered top rim
+                // (VULVA_REG_S[5]) so the pad gets its own C1 zero at the
+                // grid border. With the old 0.0130 half-height the mons was
+                // still ~9 mm tall inside the vv 0.90..1.0 feather and the
+                // window cut it into a horizontal shelf along the top.
+                let m2 = (dx / 0.0165).powi(2)
+                    + ((t - 0.0150) / (VULVA_REG_S[5] - 0.0150)).powi(2);
                 let mons = if m2 < 1.0 { (1.0 - m2).powf(1.5) } else { 0.0 };
-                f += (0.0008 + 0.011 * bf) * mons;
+                mons_lift = (0.0008 + 0.011 * bf) * mons;
+                f += mons_lift;
 
                 // Anterior commissure: the two folds meet in a soft bridge.
                 let ac2 = (dx / 0.0038).powi(2) + ((t - 0.0036) / 0.0021).powi(2);
@@ -1971,7 +1979,18 @@ impl PelvicAnatomy {
                 let w = smoothstep(0.0, 0.10, vv)
                     * (1.0 - smoothstep(0.90, 1.0, vv))
                     * (1.0 - smoothstep(0.88, 1.0, (2.0 * uu - 1.0).abs()));
-                let f = if dbg_no_field { 0.00001 } else { (f * w).max(0.00001) };
+                // Mons-only top-bar fix: its re-anchored oval (support ends
+                // on the registered top rim) must not also be cut by the old
+                // vv 0.90..1.0 window, or the shelf stays. Every other term
+                // keeps the calibrated old window unchanged.
+                let w_mons = smoothstep(0.0, 0.02, vv)
+                    * (1.0 - smoothstep(0.985, 1.0, vv))
+                    * (1.0 - smoothstep(0.88, 1.0, (2.0 * uu - 1.0).abs()));
+                let f = if dbg_no_field {
+                    0.00001
+                } else {
+                    (f * w + mons_lift * (w_mons - w)).max(0.00001)
+                };
                 // Narrow midline Gaussian so the registration z-shift only
                 // adjusts the vulva midline landmarks without stamping broad
                 // horizontal shelves across the surrounding pelvis.
