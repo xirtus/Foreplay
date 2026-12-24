@@ -78,7 +78,7 @@ fn home(id: &str, name: &str, words: &str, form: HouseForm) -> Stock {
         card: card(format!("house.{id}"), name, Family::Buildings, format!("home house {words}")),
         settings,
         habits: Box::new(move |s, of| Habits {
-            spacing: s.number(of, "width") + if shop { 0.0 } else { 9.0 + 3.2 * s.number(of, "garage") },
+            spacing: s.number(of, "width") + if shop { 0.0 } else { 9.0 + if form.is_old() { 0.0 } else { 3.2 * s.number(of, "garage") } },
             variants: 4,
             ..built()
         }),
@@ -87,7 +87,7 @@ fn home(id: &str, name: &str, words: &str, form: HouseForm) -> Stock {
             let brief = HouseBrief {
                 width: n("width").into(),
                 depth: n("depth").into(),
-                garage: n("garage") as u32,
+                garage: if shop || form.is_old() { 0 } else { n("garage") as u32 },
                 mirror: ask.seed & 1 == 1 && !shop,
                 furnished: ask.settings.on(of, "furniture") && !ask.draft,
                 seed: ask.seed >> 1,
@@ -117,7 +117,7 @@ fn home(id: &str, name: &str, words: &str, form: HouseForm) -> Stock {
             }
             let parts = heaps
                 .into_iter()
-                .map(|((g, dye), l)| Part::once(levels(l, if ask.draft { 0.06 } else { 0.035 }, 4, true), paint(g, dye)))
+                .map(|((g, dye), l)| Part::once(levels(l, 0.035, 6, true), paint(g, dye)))
                 .collect();
             Ok(outlined(parts, 1.0))
         }),

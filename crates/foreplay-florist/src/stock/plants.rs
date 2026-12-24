@@ -144,16 +144,16 @@ fn flower(sp: FlowerSpecies) -> Stock {
             let all: Vec<_> = (0..stems)
                 .map(|i| {
                     let seed = ask.seed.wrapping_add(u64::from(i) * 104_729);
-                    let (a, r) = (chance(i, seed) * 6.283, tall * k * 0.22 * (i as f32 / 3.0).sqrt());
+                    let a = chance(i, seed) * 6.283;
                     let r = FlowerRecipe { stage, scale: k * (0.85 + 0.3 * chance(i + 9, seed)), ..FlowerRecipe::new(sp, seed) };
-                    (grow_flower(&r), Vec3::new(a.cos(), 0.0, a.sin()) * tall * k * 0.22 * (i as f32 / 3.0).sqrt() * f32::from(u8::from(i > 0)), r)
+                    (grow_flower(&r), Vec3::new(a.cos(), 0.0, a.sin()) * tall * k * 0.22 * (i as f32 / 3.0).sqrt())
                 })
                 .collect();
             let mut petals = Vec::new();
             let mut green = Vec::new();
             for lod in if ask.draft { &[FlowerLod::Mid, FlowerLod::Far][..] } else { &[FlowerLod::Close, FlowerLod::Mid, FlowerLod::Far] } {
                 let mut two = [Lod::default(), Lod::default()];
-                for (plant, at, _) in &all {
+                for (plant, at) in &all {
                     let m = plant.mesh(*lod, FlowerWind::still());
                     let mut to = vec![u32::MAX; m.vertices.len()];
                     for t in m.indices.chunks_exact(3) {

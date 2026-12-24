@@ -2,10 +2,10 @@
 //! Flora's trees. Every dial is one of the numbers a tree grows from, so the tree changes the way
 //! a real one would and does not stretch.
 
-use super::{Stock, card, chance, mix, painted, shade};
+use super::{Stock, card, chance, mix, painted, shade, thin};
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_bouquet::{Family, Grown, Habits, Lod, Matter, Part, Setting, Settings, Shelf, Skin, Vertex, grain};
-use foreplay_flora::grow::{LEAF_CAP, LEVELS, TreeModel, grow};
+use foreplay_flora::grow::{LEVELS, TreeModel, grow};
 use foreplay_flora::species::{self, Form, LeafShape, Species};
 
 struct Sort {
@@ -158,17 +158,19 @@ fn tree_parts(sp: &Species, t: &TreeModel, season: &str, seed: u64) -> Grown {
             painted(pos, turn(b.normal), shade(c, ao))
         })
         .collect();
+    let mut lods: Vec<Lod> =
+        (0..LEVELS).filter(|k| t.bark_counts[*k] > 0).map(|k| pruned(&bark, &t.bark_index[..t.bark_counts[k] as usize])).collect();
+    if let Some(far) = lods.last().map(|l| thin(l, t.height * 0.012, false)).filter(|l| !l.indices.is_empty()) {
+        lods.push(far);
+    }
     let mut wood = Part::once(
-        (0..LEVELS)
-            .filter(|k| t.bark_counts[*k] > 0)
-            .map(|k| pruned(&bark, &t.bark_index[..t.bark_counts[k] as usize]))
-            .collect(),
+        lods,
         Skin { rough: 0.9, sway: 0.03, ..Skin::new(Skin::PAINT, grain::BARK).dyed("bark_colour") },
     );
     wood.two_sided = false;
     let mut parts = vec![wood];
     if season != "winter" && !t.leaves.is_empty() {
-        let lods = (0..LEVELS).map(|k| leaves(sp, t, season, k)).filter(|l| !l.indices.is_empty()).collect();
+        let lods = (0..SHARE.len()).map(|k| leaves(sp, t, season, k)).filter(|l| !l.indices.is_empty()).collect();
         let mut p = Part::once(lods, Skin { rough: 0.55, glow: 0.45, sway: 0.09, ..Skin::new(Skin::PAINT, grain::LEAF).dyed("leaf_colour") });
         p.two_sided = true;
         parts.push(p);
@@ -193,8 +195,11 @@ fn pruned(v: &[Vertex], index: &[u32]) -> Lod {
     out
 }
 
+/// Share of the leaves at each level; those that stay grow so that the crown stays as full.
+const SHARE: [f32; 5] = [1.0, 0.3, 0.09, 0.03, 0.009];
+
 fn leaves(sp: &Species, t: &TreeModel, season: &str, level: usize) -> Lod {
-    let share = LEAF_CAP[level];
+    let share = SHARE[level];
     let n = (t.leaves.len() as f32 * share).ceil() as usize;
     let grown = share.sqrt().recip();
     let base = match season {
@@ -224,8 +229,8 @@ fn leaves(sp: &Species, t: &TreeModel, season: &str, level: usize) -> Lod {
         match sp.leaf {
             LeafShape::SpruceShoot | LeafShape::PineTuft => {
                 let tuft = sp.leaf == LeafShape::PineTuft;
-                let count = [if tuft { 16u32 } else { 14 }, 7, 4, 3][level];
-                let thick = long * [0.018, 0.04, 0.085, 0.13][level];
+                let count = [if tuft { 16u32 } else { 14 }, 7, 4, 3, 2][level];
+                let thick = long * [0.018, 0.04, 0.085, 0.13, 0.2][level];
                 for k in 0..count {
                     let a = k as f32 * 2.399_963;
                     let f = (k as f32 + 0.5) / count as f32;

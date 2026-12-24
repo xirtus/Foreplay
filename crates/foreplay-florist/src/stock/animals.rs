@@ -110,7 +110,7 @@ fn animal(b: Beast) -> Stock {
         }),
         grow: Box::new(move |ask, of| {
             let size = ask.settings.number(of, "size");
-            let act = ask.settings.choice(of, "act");
+            let act = if of.iter().any(|s| s.key == "act") { ask.settings.choice(of, "act") } else { String::new() };
             let mut lift = 0.0;
             let time = chance(1, ask.seed) * 9.0;
             // detail by how large it is, so a mouse gets as much care as a horse
