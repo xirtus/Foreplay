@@ -106,14 +106,14 @@ fn pelt_touch(kind: u32, p: vec3<f32>, n: vec3<f32>, grain: vec3<f32>, px: f32) 
         }
         if (px < 0.012) { o.scar = 0.34 * pelt_scratches(p / 0.13, n, lie, 0.09, 0.007, px / 0.13); }
     } else if (kind == 1u || kind == 7u) {
-        let size = select(0.0036, 0.0075, kind == 7u);
-        o.gloss = 0.085; o.rough = vec2(0.34, 0.40); o.n = normalize(n - lie * 0.05);
+        let size = select(0.0036, 0.0062, kind == 7u);
+        o.gloss = select(0.085, 0.036, kind == 7u); o.rough = vec2(0.34, 0.40); o.n = normalize(n - lie * 0.05);
         let k = pelt_seen(px, size);
         if (k > 0.0) {
             let t = pelt_tiles(p / size, n, lie, 0.35, 0.0);
-            o.n = normalize(n - (b * t.x + lie * t.y) * (0.30 * k));
+            o.n = normalize(n - (b * t.x + lie * t.y) * (0.15 * k));
             o.shade *= 1.0 + k * (t.z * (0.90 + 0.20 * t.w) - 0.93);
-            o.gloss *= 1.0 + k * 1.3 * (t.w - 0.4);
+            o.gloss *= 1.0 + k * select(0.8, 0.3, kind == 7u) * (t.w - 0.4);
             o.rough = mix(o.rough, vec2(0.24, 0.27), k);
         }
     } else if (kind == 3u) {
@@ -145,13 +145,13 @@ fn pelt_touch(kind: u32, p: vec3<f32>, n: vec3<f32>, grain: vec3<f32>, px: f32) 
         }
     } else {
         var size = 0.0007; var soft = 0.30; var deep = 0.22;
-        if (kind == 5u) { size = 0.0085; soft = 0.16; deep = 0.38; }
+        if (kind == 5u) { size = 0.0050; soft = 0.30; deep = 0.34; }
         if (kind == 6u) { size = 0.0013; soft = 0.42; deep = 0.34; }
         o.gloss = select(0.034, 0.040, kind == 5u); o.rough = select(vec2(0.36, 0.40), vec2(0.52), kind == 4u);
         let k = pelt_seen(px, size);
         if (k > 0.0) {
             let t = pelt_cobbles(p / size, soft); let fall = t.fall - n * dot(t.fall, n);
-            o.n = normalize(n - fall * (deep * k)); o.shade *= 1.0 + k * (t.open * (0.92 + 0.16 * t.luck) - 0.95);
+            o.n = normalize(n - fall * (deep * k)); o.shade *= 1.0 + select(1.0, 0.55, kind == 5u) * k * (t.open * (0.92 + 0.16 * t.luck) - 0.95);
         }
         let w = pelt_seen(px, size * 0.18);
         if (w > 0.0) { o.n = normalize(o.n - b * (0.09 * w * pelt_lines(p / (size * 0.5), b, 2.6))); }

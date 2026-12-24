@@ -38,7 +38,7 @@ pub enum Cover {
     Leather = 5,
     /// Bare pebbled skin: paws and noses.
     Paw = 6,
-    /// Large scales, about 8 mm: a garibaldi.
+    /// Large scales, about 6 mm: a garibaldi.
     Scales = 7,
     /// Smooth horn with fine streaks along it: bills and claws.
     Horn = 8,
@@ -285,17 +285,18 @@ pub fn touch(cover: Cover, s: &Spot) -> Touch {
             }
         }
         Cover::FineScales | Cover::Scales => {
-            let size = if cover == Cover::Scales { 0.0075 } else { 0.0036 };
-            o.gloss = 0.085;
+            // the large scales of a reef fish are full of colour, the small ones mirrors
+            let (size, gloss, own) = if cover == Cover::Scales { (0.0062, 0.036, 0.3) } else { (0.0036, 0.085, 0.8) };
+            o.gloss = gloss;
             o.rough = vec2(0.34, 0.40);
             o.n = (n - lie * 0.05).normalize();
             let k = seen(size);
             if k > 0.0 {
                 let t = tiles(s.p / size, n, lie, 0.35, 0.0);
-                o.n = (n - (b * t[0] + lie * t[1]) * (0.30 * k)).normalize();
+                o.n = (n - (b * t[0] + lie * t[1]) * (0.15 * k)).normalize();
                 o.shade *= 1.0 + k * (t[2] * (0.90 + 0.20 * t[3]) - 0.93);
                 // Mirrors of guanine, each turned its own way.
-                o.gloss *= 1.0 + k * 1.3 * (t[3] - 0.4);
+                o.gloss *= 1.0 + k * own * (t[3] - 0.4);
                 o.rough = o.rough.lerp(vec2(0.24, 0.27), k);
             }
         }
@@ -316,7 +317,7 @@ pub fn touch(cover: Cover, s: &Spot) -> Touch {
         Cover::Scutes | Cover::Leather | Cover::Paw => {
             let (size, soft, deep) = match cover {
                 Cover::Scutes => (0.0007, 0.30, 0.22),
-                Cover::Leather => (0.0085, 0.16, 0.38),
+                Cover::Leather => (0.0050, 0.30, 0.34),
                 _ => (0.0013, 0.42, 0.34),
             };
             o.gloss = if cover == Cover::Leather { 0.040 } else { 0.034 };
@@ -327,7 +328,8 @@ pub fn touch(cover: Cover, s: &Spot) -> Touch {
                 let (fall, open, luck) = cobbles(s.p / size, soft);
                 let fall = fall - n * fall.dot(n);
                 o.n = (n - fall * (deep * k)).normalize();
-                o.shade *= 1.0 + k * (open * (0.92 + 0.16 * luck) - 0.95);
+                let dark = if cover == Cover::Leather { 0.55 } else { 1.0 };
+                o.shade *= 1.0 + dark * k * (open * (0.92 + 0.16 * luck) - 0.95);
             }
             // Creases on every one of them.
             let k = seen(size * 0.18);
