@@ -116,7 +116,7 @@ pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
     let time = number(ask.time).unwrap_or(8.0);
     let t0 = Instant::now();
     let mut look = shots::look(device, queue, wgpu::TextureFormat::Rgba8Unorm);
-    let mut d = Dive::new("Luca", 9000, 1.0, point(ask.at).unwrap_or(Vec3::new(-6.0, -8.6, 14.0))).ok_or("no dive")?;
+    let mut d = Dive::new("Luca", 20_000, 1.0, point(ask.at).unwrap_or(Vec3::new(-6.0, -8.6, 14.0))).ok_or("no dive")?;
     println!("the dive took {:.1} s", t0.elapsed().as_secs_f32());
     d.dress(&mut look);
     println!("and the picture {:.1} s; {} rocks and corals", t0.elapsed().as_secs_f32(), d.site.stones.len());
@@ -176,6 +176,11 @@ fn eye_of(d: &Dive, name: &str, game: Eye) -> Option<Eye> {
     } else if name == "s-chest" {
         let c = d.finds.all.iter().find(|f| f.what == CHEST)?;
         (c.at + Vec3::new(1.6, 1.1, 1.6), c.at, 50.0)
+    } else if name == "m-hand" || name == "m-nails" {
+        let (h, r) = (d.figure.hand(), Quat::from_rotation_y(d.diver.ahead().x.atan2(d.diver.ahead().z)));
+        let fov = if name == "m-nails" { 9.0 } else { 22.0 };
+        let on = if name == "m-nails" { Vec3::new(-0.03, -0.03, -0.20) } else { Vec3::new(-0.01, -0.02, -0.145) };
+        (h + r * Vec3::new(-0.34, 0.06, -0.24), h + r * on, fov)
     } else {
         let (_, at, to, fov) = VIEWS.iter().find(|v| v.0 == name)?;
         let (at, to) = (Vec3::from(*at), Vec3::from(*to));
