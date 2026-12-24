@@ -15,9 +15,10 @@
 
 mod plan;
 mod shape;
+pub mod streets;
 pub mod town;
 
-pub use plan::{District, DISTRICTS, Quarter};
+pub use plan::{AVENUES, Avenue, DISTRICTS, District, LANDMARKS, Landmark, PLAZA, Quarter};
 pub use shape::{Shape, smooth};
 
 use bevy_math::Vec2;

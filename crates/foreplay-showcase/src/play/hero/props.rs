@@ -269,8 +269,10 @@ pub fn handles(kind: super::anim::Held, both: bool) -> Handles {
     let trigger = Vec3::new(0.85, 0.0, 0.5);
     let [left, right] = match kind {
         Held::None => [None, None],
-        Held::Machete => [None, Some(Handle::stick(Vec3::ZERO, Vec3::Z, 0.0175))],
+        Held::Machete | Held::Dual | Held::Dagger | Held::Hatchet => [None, Some(Handle::stick(Vec3::ZERO, Vec3::Z, 0.0175))],
         Held::Great => [Some(Handle::stick(Vec3::new(0.0, 0.0, -0.16), Vec3::Z, 0.0175).sliding(0.055)), Some(Handle::stick(Vec3::ZERO, Vec3::Z, 0.0175))],
+        Held::Staff => [Some(Handle::stick(Vec3::new(0.0, 0.0, -0.22), Vec3::Z, 0.0175).sliding(0.08)), Some(Handle::stick(Vec3::ZERO, Vec3::Z, 0.0175))],
+        Held::Spear => [Some(Handle::stick(Vec3::new(0.0, 0.0, -0.22), Vec3::Z, 0.0175).sliding(0.08)), Some(Handle::stick(Vec3::ZERO, Vec3::Z, 0.0175))],
         Held::Rifle => [
             Some(Handle::stick(Vec3::new(0.0, 0.055, 0.33), Vec3::Z, 0.031).facing(Vec3::new(-0.5, 0.85, 0.0)).sliding(0.12)),
             Some(Handle::stick(Vec3::new(0.0, -0.025, 0.02), butt, 0.019).facing(trigger)),
@@ -279,6 +281,14 @@ pub fn handles(kind: super::anim::Held, both: bool) -> Handles {
         Held::Pistol => [Some(Handle::stick(Vec3::new(0.0, -0.03, 0.01), butt, 0.028).facing(Vec3::new(-0.85, 0.0, 0.5))), Some(Handle::stick(Vec3::new(0.0, -0.015, 0.0), butt, 0.017).facing(trigger))],
     };
     [left.filter(|_| both), right]
+}
+
+/// Separate left-hand handle for dual-wielded weapons.
+pub fn off_handle(kind: super::anim::Held) -> Option<Handle> {
+    match kind {
+        super::anim::Held::Dual => Some(Handle::stick(Vec3::ZERO, Vec3::Z, 0.0175)),
+        _ => None,
+    }
 }
 
 /// Where both hands hold a steering wheel, from the driver's hips.
@@ -302,8 +312,16 @@ pub fn weapon(kind: super::anim::Held) -> Option<Mesh> {
     match kind {
         Held::None => return None,
         // Edge up in the mesh, down in the hand.
-        Held::Machete | Held::Great => {
-            let sword = if kind == Held::Great { crate::play::combat::meshes::great_sword() } else { crate::play::combat::meshes::blade() };
+        Held::Machete | Held::Great | Held::Dual | Held::Staff | Held::Spear | Held::Dagger | Held::Hatchet => {
+            let sword = match kind {
+                Held::Great => crate::play::combat::meshes::great_sword(),
+                Held::Dual => crate::play::combat::meshes::dual_blade(),
+                Held::Staff => crate::play::combat::meshes::staff(),
+                Held::Spear => crate::play::combat::meshes::spear(),
+                Held::Dagger => crate::play::combat::meshes::dagger(),
+                Held::Hatchet => crate::play::combat::meshes::hatchet(),
+                _ => crate::play::combat::meshes::blade(),
+            };
             m.append(&sword, Mat4::from_rotation_z(PI));
             return Some(m);
         }

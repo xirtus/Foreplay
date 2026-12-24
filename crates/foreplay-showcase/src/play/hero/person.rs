@@ -124,6 +124,8 @@ pub struct PersonBody {
     hands: Option<Hands>,
     /// The thing in the hands, in character space.
     holds: Option<Grasp>,
+    /// Optional separate left-hand weapon (dual blades), in character space.
+    off_holds: Option<Grasp>,
 }
 
 impl std::fmt::Debug for PersonBody {
@@ -155,7 +157,7 @@ impl PersonBody {
         let hands = Hands::new(&body.person);
         let skater = SkaterBody::new(&body.person);
         let astride = AstrideBody::new(&body.person);
-        Some((Self { body, driver, joints, skull, grip: 0.0, skater, astride, riding: BodyPose::default(), on_board: 0.0, curl: 0.3, src: MotionGlobals::default(), pose: BodyPose::default(), hands, holds: None }, sk))
+        Some((Self { body, driver, joints, skull, grip: 0.0, skater, astride, riding: BodyPose::default(), on_board: 0.0, curl: 0.3, src: MotionGlobals::default(), pose: BodyPose::default(), hands, holds: None, off_holds: None }, sk))
     }
 
     /// Leg length over the motion skeleton's, for [`Rider::new`].
@@ -169,7 +171,7 @@ impl PersonBody {
     /// the whole body follows the board. `bike`: they ride, on such a perch in the
     /// frame of a bike that stands so in the world. `t`: game time, `dt` since the last call.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, g: &Globals, pose: &Pose, grip: bool, thing: Option<(Handles, Place)>, rider: Option<&Rider>, bike: Option<&(Perch, Mat4)>, model: Mat4, t: f32, dt: f32) -> Vec<DynDraw> {
+    pub fn draw(&mut self, g: &Globals, pose: &Pose, grip: bool, thing: Option<(Handles, Place)>, off_thing: Option<(foreplay_people::grip::Handle, Quat)>, rider: Option<&Rider>, bike: Option<&(Perch, Mat4)>, model: Mat4, t: f32, dt: f32) -> Vec<DynDraw> {
         self.src.pos.clear();
         self.src.pos.extend_from_slice(&g.pos[HIPS..]);
         self.src.rot.clear();
@@ -197,9 +199,16 @@ impl PersonBody {
             self.driver.mix(&self.riding, share, &mut self.pose);
         }
         self.holds = thing.zip(self.hands.as_mut()).map(|((handles, place), hands)| hands.take(&self.driver, &mut self.pose, &handles, place));
+        self.off_holds = off_thing.zip(self.hands.as_mut()).map(|((handle, turn), hands)| hands.take_in_hand(&self.driver, &mut self.pose, 0, handle, turn));
         let mut spec = pose_spec(&self.driver, &self.pose, 0.0);
-        let busy = [0, 1].map(|k| self.holds.as_ref().is_some_and(|h| h.holds[k].is_some()));
+        let busy = [
+            self.holds.as_ref().is_some_and(|h| h.holds[0].is_some()) || self.off_holds.as_ref().is_some_and(|h| h.holds[0].is_some()),
+            self.holds.as_ref().is_some_and(|h| h.holds[1].is_some()),
+        ];
         if let Some(h) = &self.holds {
+            h.close(&mut spec);
+        }
+        if let Some(h) = &self.off_holds {
             h.close(&mut spec);
         }
         for (side, finger, busy) in [(Side::Left, rig::L_FING1, busy[0]), (Side::Right, rig::R_FING1, busy[1])] {
@@ -227,6 +236,11 @@ impl PersonBody {
     /// Where the thing in the hands is, in character space.
     pub fn thing(&self) -> Option<(Vec3, Quat)> {
         self.holds.as_ref().map(|h| (h.at, h.turn))
+    }
+
+    /// Where the separate left-hand weapon (dual blades) is, in character space.
+    pub fn off_thing(&self) -> Option<(Vec3, Quat)> {
+        self.off_holds.as_ref().map(|h| (h.at, h.turn))
     }
 
     /// Where the person has joint `j` of the rig, in character space.

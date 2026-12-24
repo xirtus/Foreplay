@@ -153,7 +153,7 @@ impl Alive {
             WeaponKind::Shotgun => 2,
             WeaponKind::Sniper => 3,
             WeaponKind::Coil => 4,
-            WeaponKind::Blade | WeaponKind::Great => 9,
+            WeaponKind::Blade | WeaponKind::Great | WeaponKind::Dual | WeaponKind::Staff | WeaponKind::Spear | WeaponKind::Dagger | WeaponKind::Hatchet => 9,
             WeaponKind::Fists => 10,
         };
         if weapon.is_gun() && ce.causal.iter().any(|(_, _, k)| matches!(k, super::causal::ImpulseKind::GunSmoke)) {

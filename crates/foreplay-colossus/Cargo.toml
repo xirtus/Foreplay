@@ -23,6 +23,8 @@ foreplay-flame = { path = "../foreplay-flame", optional = true }
 foreplay-veil = { path = "../foreplay-veil", optional = true }
 
 [dev-dependencies]
+foreplay-flame = { path = "../foreplay-flame" }
+foreplay-veil = { path = "../foreplay-veil" }
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter" }
 foreplay-polyamour = { path = "../foreplay-polyamour" }
 wgpu = { workspace = true }

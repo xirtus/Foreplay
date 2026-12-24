@@ -100,6 +100,22 @@ impl Breathing {
     /// * `command` is effort as the brain orders it, 0..1, which lifts
     ///   breathing before the blood has changed at all.
     pub fn step(&mut self, dt: f32, who: &Subject, blood: Chemistry, hold: f32, command: f32) {
+        self.step_with_drive(dt, who, blood, hold, command, 0.0);
+    }
+
+    /// Moves breathing on by `dt` seconds with an optional extra respiratory
+    /// drive from regional plugins (`0.0..=2.0`).
+    ///
+    /// Passing `0.0` is identical to [`Self::step`].
+    pub fn step_with_drive(
+        &mut self,
+        dt: f32,
+        who: &Subject,
+        blood: Chemistry,
+        hold: f32,
+        command: f32,
+        extra_drive: f32,
+    ) {
         let Chemistry {
             vco2_l,
             paco2,
@@ -107,12 +123,15 @@ impl Breathing {
             ph,
         } = blood;
         let hold = hold.clamp(0.0, 1.0);
+        let extra_drive =
+            crate::plugin::sanitize_range(extra_drive, 0.0, crate::plugin::MAX_VENTILATION_DRIVE, 0.0);
         let set = Self::set_point(ph, pao2);
         // What the controller wants, plus a push from the brain that does not
         // wait for the blood, plus a trim for the error left over.
         let want_alveolar = (863.0 * vco2_l.max(0.01) / set.max(8.0))
             * (1.0 + 0.25 * (paco2 - set).clamp(-1.0, 8.0) / 8.0)
-            + 3.0 * command;
+            + 3.0 * command
+            + 6.0 * extra_drive;
         let vital = who.lungs_l();
         let most = 30.0 * vital;
         let want_alveolar = (want_alveolar.min(most * 0.8) * (1.0 - hold)).max(0.5 * (1.0 - hold));

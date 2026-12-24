@@ -11,7 +11,7 @@
 //! goes this way: skin knows nothing about physiology, and anything that links
 //! this crate takes on its licence.
 
-use crate::{Activity, Physiology, Subject};
+use crate::{Activity, PelvicTissueDrive, Physiology, RegionalPlugin, Subject};
 use foreplay_skin::{Drive, Physique, SkinRegion, Surroundings, Vitals};
 
 /// One body, with its insides and its skin kept in step.
@@ -51,6 +51,28 @@ impl LivingBody {
         // Sweat is water leaving the blood.
         let before = self.skin.sweat_g;
         self.inside.advance(dt, &doing);
+        self.sync_skin(dt, &doing, air, before);
+    }
+
+    /// Same as [`Self::step`], additionally running regional plugins inside
+    /// [`Physiology::advance_with_plugins`] and returning any sanitized
+    /// [`PelvicTissueDrive`].
+    pub fn step_with_plugins(
+        &mut self,
+        dt: f32,
+        doing: &Activity,
+        air: &Surroundings,
+        plugins: &mut [&mut dyn RegionalPlugin],
+    ) -> Option<PelvicTissueDrive> {
+        let mut doing = *doing;
+        doing.core_c = Some(self.skin.core_c);
+        let before = self.skin.sweat_g;
+        let drive = self.inside.advance_with_plugins(dt, &doing, plugins);
+        self.sync_skin(dt, &doing, air, before);
+        drive
+    }
+
+    fn sync_skin(&mut self, dt: f32, doing: &Activity, air: &Surroundings, sweat_before_g: f32) {
         let drive = Drive {
             oxygen: (self.inside.vo2_l * 1000.0 / self.inside.who.mass_kg - crate::REST_VO2)
                 .max(0.0),
@@ -64,7 +86,7 @@ impl LivingBody {
         self.skin.vo2 = self.inside.vo2_l * 1000.0 / self.inside.who.mass_kg;
         // Sweat comes out of the body's water, and about a third of what is
         // lost comes out of the blood itself.
-        let sweated_l = ((self.skin.sweat_g - before) * 1.0e-3).max(0.0);
+        let sweated_l = ((self.skin.sweat_g - sweat_before_g) * 1.0e-3).max(0.0);
         self.inside.blood.add_fluid(-0.35 * sweated_l);
     }
 

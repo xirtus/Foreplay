@@ -1991,15 +1991,19 @@ dependencies = [
  "foreplay-gdscript",
  "foreplay-harness",
  "foreplay-ir",
+ "foreplay-motion",
  "foreplay-net",
+ "foreplay-people",
  "foreplay-persona",
  "foreplay-physics",
+ "foreplay-physiology",
  "foreplay-platform",
  "foreplay-player",
  "foreplay-polyamour",
  "foreplay-porthost",
  "foreplay-render",
  "foreplay-script",
+ "foreplay-skin",
  "foreplay-terrain",
  "foreplay-threejs",
  "gltf",
@@ -2550,11 +2554,15 @@ name = "foreplay-rehearsal"
 version = "0.1.0"
 dependencies = [
  "bevy_math",
+ "eframe",
+ "egui",
  "foreplay-core",
  "foreplay-motion",
  "gltf",
  "miniz_oxide 0.8.9",
  "rayon",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2798,6 +2806,9 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "foreplay-crumple",
+ "foreplay-eris",
+ "foreplay-flame",
  "foreplay-flora",
  "foreplay-gameplay",
  "foreplay-ground",
@@ -2811,6 +2822,7 @@ dependencies = [
  "foreplay-polyamour",
  "foreplay-quarry",
  "foreplay-terrain",
+ "foreplay-veil",
  "image",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
  "pollster",

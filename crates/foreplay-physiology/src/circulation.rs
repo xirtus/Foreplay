@@ -372,6 +372,26 @@ impl Circulation {
 
     /// Moves the circulation on by `dt` seconds.
     pub fn step(&mut self, dt: f32, who: &Subject, d: &Demand) {
+        self.step_with_coupling(dt, who, d, 0.0, 0.0, 0.0);
+    }
+
+    /// Moves the circulation on by `dt` seconds with optional regional plugin
+    /// coupling routed into [`Bed::Other`] conductance and autonomic drive.
+    ///
+    /// Passing zeros is identical to [`Self::step`].
+    pub fn step_with_coupling(
+        &mut self,
+        dt: f32,
+        who: &Subject,
+        d: &Demand,
+        extra_other_flow_l_min: f32,
+        sympathetic_delta: f32,
+        vagal_delta: f32,
+    ) {
+        let extra_flow =
+            crate::plugin::sanitize_range(extra_other_flow_l_min, 0.0, crate::plugin::MAX_EXTRA_FLOW_L_MIN, 0.0);
+        let symp_delta = crate::plugin::sanitize_range(sympathetic_delta, -1.0, 1.0, 0.0);
+        let vagal_delta = crate::plugin::sanitize_range(vagal_delta, -1.0, 1.0, 0.0);
         let command = d.command.clamp(0.0, 1.5);
         // Blood volume: what is lost, what is drunk, and the plasma that
         // leaves the vessels for the working muscle (which is why haemoglobin
@@ -400,8 +420,10 @@ impl Circulation {
         // Howard & Convertino 2017, doi 10.1177/1535370217694099).
         let lost_share = self.lost_l / who.blood_l().max(0.5);
         self.giving_way = smooth(0.26, 0.42, lost_share).max(smooth(-4.5, -6.0, self.cvp) * 0.8);
+        let autonomic = 0.55 * symp_delta - 0.55 * vagal_delta;
         let want_nerve =
-            ((0.25 + 0.78 * command + 0.021 * error + 0.062 * underfilled + 0.45 * d.fear)
+            ((0.25 + 0.78 * command + 0.021 * error + 0.062 * underfilled + 0.45 * d.fear
+                + autonomic)
                 * (1.0 - 0.6 * self.giving_way))
                 .clamp(0.0, 1.0);
         ease(&mut self.nerve, want_nerve, dt, 2.5, 9.0);
@@ -418,6 +440,7 @@ impl Circulation {
         // comes down slowly afterwards because the nerves let go slowly.
         let (lo, hi) = (who.heart_rest(), who.heart_max());
         ease(&mut self.hr_drive, command.min(1.0), dt, 7.0, 72.0);
+        let hr_autonomic = 36.0 * symp_delta - 28.0 * vagal_delta;
         let want_hr = (lo
             + (hi - lo) * (0.92 * self.hr_drive + 0.1 * extra).clamp(0.0, 1.0)
             + 9.0 * (d.core_c - 36.9).max(0.0)
@@ -426,21 +449,28 @@ impl Circulation {
             - 45.0 * self.giving_way
             // Set so that 3842 m gives about the 15 beats measured there.
             + 120.0 * d.low_oxygen * (1.0 - command.min(1.0))
-            + 48.0 * d.fear)
+            + 48.0 * d.fear
+            + hr_autonomic)
             .clamp(0.5 * lo, hi);
         ease(&mut self.heart_bpm, want_hr, dt, 9.0, 48.0);
 
         // Each bed opens towards the flow it asks for and the nerves hold it
         // back. Working muscle asks for most and is held back least.
         let head = (self.map - self.cvp).max(12.0);
+        let extra_other_g = extra_flow / head;
         for b in Bed::ALL {
             let rest = self.rest_conductance[b];
-            let wants = (d.wants[b] / head).max(rest * b.close_most());
-            let target = wants.clamp(rest * b.close_most(), rest * b.open_most());
+            let (extra_want, open_max) = if b == Bed::Other {
+                (extra_flow, rest * b.open_most() + extra_other_g)
+            } else {
+                (0.0, rest * b.open_most())
+            };
+            let wants = ((d.wants[b] + extra_want) / head).max(rest * b.close_most());
+            let target = wants.clamp(rest * b.close_most(), open_max);
             let (up, down) = b.times();
             ease(&mut self.conductance[b], target, dt, up, down);
             self.conductance[b] =
-                self.conductance[b].clamp(rest * b.close_most() * 0.9, rest * b.open_most());
+                self.conductance[b].clamp(rest * b.close_most() * 0.9, open_max);
         }
 
         // The reflex holds the pressure it is defending by opening or
@@ -461,12 +491,17 @@ impl Circulation {
         let held = PerBed::of(|b| {
             let share = 0.25 + 0.75 * b.nerve_hold();
             let rest = self.rest_conductance[b];
+            let open_max = if b == Bed::Other {
+                rest * b.open_most() + extra_other_g
+            } else {
+                rest * b.open_most()
+            };
             // Two things narrow a bed: the nerves, which shut the gut and the
             // kidneys down hard and working muscle hardly at all, and the
             // overall tone that defends the pressure.
             let shut = 1.0 - b.nerve_hold() * extra * (1.0 - b.close_most());
             (self.conductance[b] * shut * self.tone.powf(share))
-                .clamp(rest * b.close_most(), rest * b.open_most())
+                .clamp(rest * b.close_most(), open_max)
         });
         let g_total = held.sum().max(1.0e-4);
         let blood_ml = self.blood_l * 1000.0 * (1.0 - self.plasma_shift);

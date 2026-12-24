@@ -88,6 +88,7 @@ pub fn plan() -> Plan {
         ends: r.ends,
         line: r.line.clone(),
         limit: f32::from(r.limit_kmh) / 3.6,
+        width: r.width,
     });
     let wilds = town.wilds.iter().filter_map(|w| {
         let (middle, size) = round(&w.outline);

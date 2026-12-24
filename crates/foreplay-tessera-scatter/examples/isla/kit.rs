@@ -63,7 +63,9 @@ impl Joined {
     /// Joins vertices that share a cell of `size` metres and drops what shrinks to nothing.
     fn coarser(&self, size: f32) -> Self {
         let cell = |p: [f32; 3]| p.map(|x| (x / size).round() as i32);
-        let mut spot: HashMap<[i32; 3], [f32; 3]> = HashMap::new();
+        // each axis on its own: the edges of two boards that overlap stay at one height even where one
+        // lies in front of the other, else light shows between them
+        let mut spot: [HashMap<i32, f32>; 3] = Default::default();
         let mut known: HashMap<([i32; 3], u8, u32), u32> = HashMap::new();
         let mut out = Self::default();
         let to: Vec<u32> = self
@@ -71,7 +73,7 @@ impl Joined {
             .iter()
             .map(|v| {
                 let c = cell(v.pos);
-                let pos = *spot.entry(c).or_insert(v.pos);
+                let pos = [0, 1, 2].map(|k| *spot[k].entry(c[k]).or_insert(v.pos[k]));
                 *known.entry((c, facing(v.normal), v.uv[0].to_bits() ^ v.aux.to_bits().rotate_left(9))).or_insert_with(|| {
                     out.vertices.push(ScatterVertex { pos, ..*v });
                     out.vertices.len() as u32 - 1

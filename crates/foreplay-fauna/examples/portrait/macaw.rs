@@ -512,6 +512,112 @@ pub fn bill(tris: &mut Vec<Tri>, kind: u16, line: &[Slice], back: Vec3, square: 
     });
 }
 
+/// Two toes ahead and two behind, closed round a branch.
+pub fn toes(
+    tris: &mut Vec<Tri>,
+    [foot, claw]: [u16; 2],
+    [bar, run, fore]: [Vec3; 3],
+    thick: f32,
+    side: f32,
+    apart: f32,
+    fat: f32,
+) {
+    for (x, ahead, long) in [
+        (5.0, 1.0, 1.75),
+        (-6.5, 1.0, 1.30),
+        (7.0, -1.0, 1.55),
+        (-4.0, -1.0, 1.15),
+    ] {
+        let x = x * side * fat;
+        let on = |a: f32, r: f32, wide: f32| {
+            let a = a * ahead;
+            bar + run * (side * apart + x * wide) + Vec3::Y * (a.cos() * r) + fore * (a.sin() * r)
+        };
+        let r = thick + 4.4 * fat;
+        let way: Vec<Vec3> = (0..=8)
+            .map(|i| {
+                let t = i as f32 / 8.0;
+                // It arches over every joint.
+                on(
+                    t * long,
+                    r + 1.0 * (t * 3.0 * PI).sin().abs(),
+                    0.35 + 1.2 * t,
+                )
+            })
+            .collect();
+        tube(
+            tris,
+            foot,
+            &way,
+            |t| (5.0 - 1.2 * t + 0.35 * (t * 3.0 * TAU).cos()) * fat,
+            28,
+            110,
+        );
+        let nail: Vec<Vec3> = (0..=6)
+            .map(|i| {
+                let t = i as f32 / 6.0;
+                on(
+                    long - 0.06 + t * 0.62,
+                    r + 1.6 + 3.0 * (t * PI).sin() - 5.0 * t * t,
+                    1.55 + 0.1 * t,
+                )
+            })
+            .collect();
+        tube(
+            tris,
+            claw,
+            &nail,
+            |t| (3.1 * (1.0 - t).powf(0.7) + 0.12) * fat,
+            18,
+            40,
+        );
+    }
+}
+
+/// A branch with bark: `run` is its way, `fore` across it.
+pub fn branch(tris: &mut Vec<Tri>, kind: u16, [bar, run, fore]: [Vec3; 3], thick: f32) {
+    let up = fore.cross(run).normalize();
+    let up = if up.y < 0.0 { -up } else { up };
+    let bark = |u: f32, v: f32| {
+        let (a, x) = (u * TAU, (v - 0.5) * 1500.0);
+        let p = vec2(a * 6.0, x * 0.055);
+        let crack = (1.0 - rough(p * vec2(1.0, 0.7)).abs() * 1.5)
+            .max(0.0)
+            .powi(3);
+        let r = thick - 1.0 + 1.3 * rough(vec2(a.cos() * 1.4 + 9.0, x * 0.02)) - 1.9 * crack
+            + 0.35 * noise(p * 7.0);
+        let r = r * (1.0 - 0.0007 * x);
+        let sag = 0.00016 * x * x;
+        bar + run * x + up * (a.cos() * r - sag) + fore * (a.sin() * r + 0.0003 * x * x)
+    };
+    sheet(tris, kind, 240, 2600, |u, v| {
+        let mut c = corner(bark(u, v), bent(bark, u, v), Vec3::ZERO);
+        c.uv = vec2(u * 38.0, v * 1500.0);
+        c
+    });
+}
+
+/// Colour and lean of bark, with moss: `more` of it, 0 for a little.
+pub fn wood(c: &Corner, more: f32) -> (Vec3, Vec3) {
+    let p = c.uv * vec2(0.22, 0.12);
+    let crack = (1.0
+        - rough(vec2(c.uv.x / 38.0 * TAU * 6.0, (c.uv.y - 750.0) * 0.055) * vec2(1.0, 0.7)).abs()
+            * 1.5)
+        .max(0.0)
+        .powi(3);
+    let base = vec3(0.17, 0.125, 0.090).lerp(vec3(0.30, 0.27, 0.23), smooth(-0.4, 0.9, rough(p)));
+    let moss = smooth(0.25, 0.8, rough(p * 0.55 + 20.0) + 0.5 * c.n.y + more);
+    let colour = base.lerp(vec3(0.075, 0.105, 0.020), moss * 0.8)
+        * (1.0 - 0.75 * crack)
+        * (0.85 + 0.25 * noise(c.uv * 3.0));
+    let g = vec3(
+        noise(c.uv * 2.6),
+        noise(c.uv * 2.6 + 4.0),
+        noise(c.uv * 2.6 + 9.0),
+    );
+    (colour, (c.n + g * 0.22).normalize())
+}
+
 pub struct Macaw {
     pub tris: Vec<Tri>,
     bird: Bird,
@@ -668,58 +774,15 @@ impl Macaw {
                 28,
                 60,
             );
-            for (x, ahead, long) in [
-                (5.0, 1.0, 1.75),
-                (-6.5, 1.0, 1.30),
-                (7.0, -1.0, 1.55),
-                (-4.0, -1.0, 1.15),
-            ] {
-                let x = x * side;
-                let on = |a: f32, r: f32, wide: f32| {
-                    let a = a * ahead;
-                    bar + run * (side * 25.0 + x * wide)
-                        + Vec3::Y * (a.cos() * r)
-                        + fore * (a.sin() * r)
-                };
-                let r = thick + 4.4;
-                let way: Vec<Vec3> = (0..=8)
-                    .map(|i| {
-                        let t = i as f32 / 8.0;
-                        // It arches over every joint.
-                        on(
-                            t * long,
-                            r + 1.0 * (t * 3.0 * PI).sin().abs(),
-                            0.35 + 1.2 * t,
-                        )
-                    })
-                    .collect();
-                tube(
-                    &mut tris,
-                    FOOT,
-                    &way,
-                    |t| 5.0 - 1.2 * t + 0.35 * (t * 3.0 * TAU).cos(),
-                    28,
-                    110,
-                );
-                let claw: Vec<Vec3> = (0..=6)
-                    .map(|i| {
-                        let t = i as f32 / 6.0;
-                        on(
-                            long - 0.06 + t * 0.62,
-                            r + 1.6 + 3.0 * (t * PI).sin() - 5.0 * t * t,
-                            1.55 + 0.1 * t,
-                        )
-                    })
-                    .collect();
-                tube(
-                    &mut tris,
-                    CLAW,
-                    &claw,
-                    |t| 3.1 * (1.0 - t).powf(0.7) + 0.12,
-                    18,
-                    40,
-                );
-            }
+            toes(
+                &mut tris,
+                [FOOT, CLAW],
+                [bar, run, fore],
+                thick,
+                side,
+                25.0,
+                1.0,
+            );
         }
         for (i, l) in thigh.iter().enumerate() {
             let own = coat(l, 60 + i as u64, [2.0, l.long() - 7.0], |a, r, _| {
@@ -732,24 +795,7 @@ impl Macaw {
             });
             feathers.extend(own);
         }
-        // The branch, with bark.
-        let bark = |u: f32, v: f32| {
-            let (a, x) = (u * TAU, (v - 0.5) * 1500.0);
-            let p = vec2(a * 6.0, x * 0.055);
-            let crack = (1.0 - rough(p * vec2(1.0, 0.7)).abs() * 1.5)
-                .max(0.0)
-                .powi(3);
-            let r = thick - 1.0 + 1.3 * rough(vec2(a.cos() * 1.4 + 9.0, x * 0.02)) - 1.9 * crack
-                + 0.35 * noise(p * 7.0);
-            let r = r * (1.0 - 0.0007 * x);
-            let sag = 0.00016 * x * x;
-            bar + run * x + Vec3::Y * (a.cos() * r - sag) + fore * (a.sin() * r + 0.0003 * x * x)
-        };
-        sheet(&mut tris, BARK, 240, 2600, |u, v| {
-            let mut c = corner(bark(u, v), bent(bark, u, v), Vec3::ZERO);
-            c.uv = vec2(u * 38.0, v * 1500.0);
-            c
-        });
+        branch(&mut tris, BARK, [bar, run, fore], thick);
         let thigh: [Loft; 2] = [thigh.remove(0), thigh.remove(0)];
         for (i, f) in feathers.iter().enumerate() {
             let l = if f.kind >= 32 {
@@ -943,27 +989,8 @@ impl Macaw {
                 c.n,
             ),
             BARK => {
-                let p = c.uv * vec2(0.22, 0.12);
-                let crack = (1.0
-                    - rough(
-                        vec2(c.uv.x / 38.0 * TAU * 6.0, (c.uv.y - 750.0) * 0.055) * vec2(1.0, 0.7),
-                    )
-                    .abs()
-                        * 1.5)
-                    .max(0.0)
-                    .powi(3);
-                let base = vec3(0.17, 0.125, 0.090)
-                    .lerp(vec3(0.30, 0.27, 0.23), smooth(-0.4, 0.9, rough(p)));
-                let moss = smooth(0.25, 0.8, rough(p * 0.55 + 20.0) + 0.5 * c.n.y);
-                let colour = base.lerp(vec3(0.075, 0.105, 0.020), moss * 0.8)
-                    * (1.0 - 0.75 * crack)
-                    * (0.85 + 0.25 * noise(c.uv * 3.0));
-                let g = vec3(
-                    noise(c.uv * 2.6),
-                    noise(c.uv * 2.6 + 4.0),
-                    noise(c.uv * 2.6 + 9.0),
-                );
-                plain(colour, 0.85, 0.025, (c.n + g * 0.22).normalize())
+                let (colour, n) = wood(c, 0.0);
+                plain(colour, 0.85, 0.025, n)
             }
             _ if kind % 32 == EYE => {
                 // Our own iris, under a clear cornea.

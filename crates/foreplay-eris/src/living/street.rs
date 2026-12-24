@@ -273,7 +273,8 @@ impl Street {
 }
 
 fn place(land: &Land, c: &Car) -> (Vec2, Vec2) {
-    way(land, &c.legs, c.leg, c.s, c.side - LANE)
+    let lane = land.roads[c.legs[c.leg].road as usize].lane();
+    way(land, &c.legs, c.leg, c.s, c.side - lane)
 }
 
 /// The point `s` metres along a leg, `side` metres left of the middle, and the way it points.
@@ -308,6 +309,40 @@ pub(crate) fn way(land: &Land, legs: &[Leg], leg: usize, s: f32, side: f32) -> (
     let ahead = if l.s1 >= l.s0 { 1.0 } else { -1.0 };
     (
         land.on_road(l.road, l.s0 + s * ahead) + dir.perp() * side,
+        dir,
+    )
+}
+
+/// Where somebody on foot is, `s` metres along a leg, and the way they look. The pavement is
+/// shorter than the road on the inside of a corner and longer on the outside, so the whole
+/// leg is spread over it and nobody halts at the corner.
+pub(crate) fn on_foot(land: &Land, legs: &[Leg], leg: usize, s: f32, id: u32) -> (Vec2, Vec2) {
+    let l = legs[leg];
+    let dir = direction(land, l);
+    let side = |l: Leg| -land.roads[l.road as usize].walk(id);
+    // How far past the junction the two pavements meet, along the first and the second.
+    let meet = |from: Leg, to: Leg| {
+        let (d, e) = (direction(land, from), direction(land, to));
+        let (sin, cos) = (d.perp_dot(e), d.dot(e));
+        if sin.abs() < 0.4 {
+            return (0.0, 0.0);
+        }
+        let (p, q) = (side(from), side(to));
+        let within = |x: f32, l: Leg| x.clamp(-0.45 * l.length(), 0.45 * l.length());
+        (
+            within((p * cos - q) / sin, from),
+            within((p - q * cos) / sin, to),
+        )
+    };
+    let start = if leg > 0 {
+        meet(legs[leg - 1], l).1
+    } else {
+        0.0
+    };
+    let end = l.length() + legs.get(leg + 1).map_or(0.0, |&n| meet(l, n).0);
+    let along = start + (end - start) * (s / l.length().max(0.01)).clamp(0.0, 1.0);
+    (
+        land.on_road(l.road, l.s0) + dir * along + dir.perp() * side(l),
         dir,
     )
 }

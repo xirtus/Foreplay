@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The block where things happen: a house made of all its pieces, a car to drive into it, and our
-//! giant, Big Crush, who comes when called.
+//! giant, Big Crush, who comes when called. What burns or breaks fills the air with flames, smoke
+//! and dust.
 
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
@@ -18,6 +19,9 @@ use foreplay_hometown::creature_skin::CreatureSkin;
 use foreplay_hometown::frame::Detail;
 use foreplay_hometown::ground::Ground;
 use foreplay_hometown::assembly::Material;
+use foreplay_hometown::parts::Frame;
+use foreplay_hometown::wreck::Event;
+use foreplay_flame::gas::{Puff, Room, Solid};
 use foreplay_isla::Isla;
 use foreplay_isla::town::{Town, town};
 use foreplay_tessera_scatter::{ScatterInstance, ScatterLod, ScatterPrototype, ScatterVertex};
@@ -66,6 +70,24 @@ fn land(x: f32, y: f32) -> f32 {
 fn nearest(a: Vec2, b: Vec2, p: Vec2) -> Vec2 {
     let d = b - a;
     a + d * ((p - a).dot(d) / d.length_squared().max(1e-9)).clamp(0.0, 1.0)
+}
+
+/// Edge of a cell of the air, metres.
+const CELL: f32 = 0.25;
+/// Seconds of burning that pass in one: a house is in full flames after a quarter of a minute.
+const HASTE: f32 = 12.0;
+/// Flames thinner than a cell mix into it and cool; this much more heat makes up for that.
+const VIGOUR: f32 = 3.0;
+
+/// Dust that a kilogram of something makes when it is crushed.
+fn dusty(m: Material) -> f32 {
+    match m {
+        Material::Drywall | Material::CeilingTile => 0.20,
+        Material::Brick | Material::Concrete | Material::Tile => 0.05,
+        Material::Insulation | Material::Carpet => 0.03,
+        Material::Glass | Material::Steel | Material::Copper | Material::Aluminium => 0.0,
+        _ => 0.006,
+    }
 }
 
 /// One drawn piece and what moves it.
@@ -135,6 +157,8 @@ impl Giant {
 
 pub struct Action {
     pub block: Block,
+    /// The house as it was built, and where the car waits.
+    whole: (Frame, Vec2),
     pub first: usize,
     drawn: Vec<Drawn>,
     /// Shape of each piece of the car, and how many copies of it can be shown.
@@ -145,6 +169,11 @@ pub struct Action {
     giant: Giant,
     site: Site,
     late: f32,
+    puffs: Vec<Puff>,
+    /// The air stands still and nothing goes into it: quicker, for times nobody sees.
+    pub calm: bool,
+    /// Seconds until the walls are looked at again, for the air.
+    look: f32,
 }
 
 /// A free, level place beside a street: where, the way its front looks, and the street's line.
@@ -212,14 +241,17 @@ fn car_vertices(m: &PartMesh, skin: Skin) -> Vec<ScatterVertex> {
     m.positions.iter().zip(&m.normals).map(|(&p, &n)| vertex(p.into(), n.into(), skin).0).collect()
 }
 
-fn instance(m: Mat4, proto: u32, seed: u32, a: f32) -> ScatterInstance {
+pub fn instance(m: Mat4, proto: u32, seed: u32, a: f32) -> ScatterInstance {
     let r = m.transpose().to_cols_array_2d();
     ScatterInstance { m: [r[0], r[1], r[2]], proto, seed, a, sat: 0.0 }
 }
 
 /// A box that turns the house's axes (Z up) into the island's.
 fn upright() -> Mat4 {
-    Mat4::from_rotation_x(-FRAC_PI_2)
+    Mat4::from_quat(upright_turn())
+}
+fn upright_turn() -> Quat {
+    Quat::from_rotation_x(-FRAC_PI_2)
 }
 
 impl Action {
@@ -239,14 +271,16 @@ impl Action {
         let home = |w: Vec3| house_side(site.turn.inverse() * (w - site.at) + site.middle);
         let on = home(Vec3::new(on.x, site.at.y, on.y)).truncate();
         let ground = Ground { shape: Some(land), ..Ground::around(&b) };
-        let block = Block::new(house.frame.clone(), ground, VehicleArchetype::VanguardMuscle, on, Vec2::X);
+        let whole = (house.frame.clone(), on);
+        let mut block = Block::new(house.frame.clone(), ground, VehicleArchetype::VanguardMuscle, on, Vec2::X);
+        block.fire.haste = HASTE;
 
         let first = s.instances.len();
         let before = s.protos.len();
         let drawn = pieces(s, &house);
         let (_, _, top) = b.extent();
         let giant = Giant::new(s, [lo[0] as f32, (lo[1] + hi[1]) as f32 * 0.5, top as f32]);
-        let mut a = Self { block, first, drawn, giant, car: HashMap::new(), skin: HashMap::new(), instances: Vec::new(), site, late: 0.0 };
+        let mut a = Self { block, whole, first, drawn, giant, car: HashMap::new(), skin: HashMap::new(), instances: Vec::new(), site, late: 0.0, puffs: Vec::new(), calm: false, look: 0.0 };
         for p in a.block.car.render_parts() {
             a.known(s, &p);
         }
@@ -274,7 +308,14 @@ impl Action {
         self.instances.extend(self.drawn.iter().map(|d| {
             let p = &w.parts[d.part];
             let m = if w.gone[d.part] { Mat4::ZERO } else { site * upright() * Mat4::from_rotation_translation(p.rotation, p.center) * Mat4::from_scale(p.half / d.half) };
-            instance(m, d.proto, d.part as u32, d.a)
+            let mut i = instance(m, d.proto, d.part as u32, d.a);
+            let (black, alight) = (self.block.fire.char(d.part), self.block.fire.burning(d.part));
+            if alight || black > 0.02 {
+                // no glow from layers that show only through the joints of what covers them
+                let hidden = matches!(w.parts[d.part].material, Material::Osb | Material::Housewrap | Material::Underlay);
+                i.sat = if alight && !hidden { 6.0 } else { 4.0 } + black;
+            }
+            i
         }));
         let mut free = self.car.clone();
         for p in self.block.car.render_parts() {
@@ -292,7 +333,7 @@ impl Action {
 
     /// Moves the block on by `dt` seconds and hands the renderer what changed. `shown` holds what
     /// the whole island draws.
-    pub fn step(&mut self, dt: f32, drive: &VehicleInput, r: &Renderer, shown: &mut [ScatterInstance]) -> Res<()> {
+    pub fn step(&mut self, dt: f32, drive: &VehicleInput, r: &mut Renderer, shown: &mut [ScatterInstance]) -> Res<()> {
         self.late += dt;
         let mut n = 0;
         while self.late >= STEP && n < MOST {
@@ -301,6 +342,9 @@ impl Action {
                 self.block.giant(self.giant.pose().bones(|q| land(q.x, q.y)));
             }
             self.block.step(drive);
+            if !self.calm {
+                self.smoke();
+            }
             self.late -= STEP;
             n += 1;
         }
@@ -308,6 +352,16 @@ impl Action {
         if n == 0 {
             return Ok(());
         }
+        self.look -= n as f32 * STEP;
+        if self.look <= 0.0 {
+            self.look = 0.5;
+            r.walls(&self.walls());
+        }
+        for some in 0..if self.calm { 0 } else { n } {
+            // all that came in goes into the first step
+            r.blow(STEP, if some == 0 { &self.puffs } else { &[] });
+        }
+        self.puffs.clear();
         // dents
         let mut free = self.car.clone();
         for p in self.block.car.render_parts() {
@@ -324,6 +378,92 @@ impl Action {
         self.lay();
         shown[self.first..self.first + self.instances.len()].copy_from_slice(&self.instances);
         r.instances(self.first, &self.instances)
+    }
+
+    /// The air over the block, for [`Renderer::breathe`].
+    pub fn air(&self) -> Room {
+        Room::on_ground(self.site.at - Vec3::Y * 0.6, Vec3::new(36.0, 40.0, 36.0), (40.0 / CELL) as u32)
+    }
+
+    /// Sheets that still stand: walls, floors, doors, panes.
+    fn walls(&self) -> Vec<Solid> {
+        let w = &self.block.wreck;
+        (w.parts.iter().enumerate())
+            .filter(|&(i, p)| !w.gone[i] && w.stands(i as u32) && p.half.to_array().iter().filter(|h| **h > 0.2).count() > 1)
+            .map(|(_, p)| Solid { centre: self.site.out(car_side(p.center)), half: p.half, turn: self.site.turn * upright_turn() * p.rotation })
+            .collect()
+    }
+
+    /// What the last step of the block leaves in the air.
+    fn smoke(&mut self) {
+        let (w, site) = (&self.block.wreck, &self.site);
+        let burn = |at: Vec3, kw: f32| {
+            // a kilogram of air that burns up gives 1600 kJ and is 1600 K hotter then
+            let air = kw * VIGOUR * STEP / 1600.0;
+            Puff { at, radius: CELL * 2.0, fuel: air * 0.8, heat: air * 0.2 * 1600.0, velocity: Vec3::Y, drags: air, ..Puff::default() }
+        };
+        for f in &self.block.fire.flames {
+            let p = &w.parts[f.part as usize];
+            let thin = p.half.min_position();
+            let mut off = Vec3::ZERO;
+            off[thin] = p.half[thin] + CELL;
+            let off = p.rotation * off;
+            // floors and table tops burn upwards
+            if off.z.abs() > 0.7 * off.length() {
+                self.puffs.push(burn(site.out(car_side(f.at + off * off.z.signum())), f.power));
+            } else {
+                self.puffs.extend([off, -off].map(|o| burn(site.out(car_side(f.at + o)), f.power * 0.5)));
+            }
+        }
+        let car = &self.block.car;
+        if car.burning {
+            let nose = car.pos + car.rot * Vec3::new(0.0, 0.5, car.spec.half_extents[2] * 0.6);
+            self.puffs.push(Puff { radius: 0.7, ..burn(site.out(nose), 1500.0) });
+        }
+        let mut dust = |at: Vec3, radius: f32, velocity: Vec3, dust: f32| {
+            if dust > 1e-4 {
+                self.puffs.push(Puff { at: site.out(car_side(at)), radius, velocity: site.turn * car_side(velocity), drags: dust * 30.0, dust, ..Puff::default() });
+            }
+        };
+        for e in &w.events {
+            match *e {
+                Event::Crack { at, material, area } => dust(at, 0.5, Vec3::ZERO, area.min(0.5) * dusty(material)),
+                Event::Crumble { part, velocity } => {
+                    let p = &w.parts[part as usize];
+                    dust(p.center, 0.7, velocity * 0.5, w.weight(part) * dusty(p.material));
+                }
+                Event::Impact { at, material, velocity, mass, .. } if velocity.length() > 1.5 => dust(at, 0.6, velocity * 0.3, (0.5 * mass * velocity.length_squared() * 1e-4).min(mass * 0.1) * dusty(material)),
+                _ => {}
+            }
+        }
+    }
+
+    /// Holds a torch to the house where it is nearest to a place.
+    pub fn torch(&mut self, from: Vec3) {
+        let site = &self.site;
+        let from = house_side(site.turn.inverse() * (from - site.at) + site.middle);
+        let from = from.with_z(1.2);
+        let w = &self.block.wreck;
+        let near = |i: usize| {
+            let p = &w.parts[i];
+            let q = p.rotation.inverse() * (from - p.center);
+            p.center + p.rotation * q.clamp(-p.half, p.half)
+        };
+        let burns = |i: usize| w.stands(i as u32) && !w.gone[i] && w.parts[i].material.properties().ignition.is_finite();
+        if let Some(at) = (0..w.parts.len()).filter(|&i| burns(i)).map(near).min_by(|a, b| a.distance_squared(from).total_cmp(&b.distance_squared(from))) {
+            self.block.fire.light(w, at, 1.0);
+        }
+    }
+
+    /// Builds the house up again, with the car in front of it and clean air over it.
+    pub fn again(&mut self, r: &mut Renderer) {
+        let ground = self.block.ground.clone();
+        self.block = Block::new(self.whole.0.clone(), ground, VehicleArchetype::VanguardMuscle, self.whole.1, Vec2::X);
+        self.block.fire.haste = HASTE;
+        self.giant.since = None;
+        self.puffs.clear();
+        self.look = 0.0;
+        r.clear_air();
     }
 
     /// Middle of the house on the island.

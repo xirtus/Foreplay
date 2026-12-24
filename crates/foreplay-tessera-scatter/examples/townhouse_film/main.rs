@@ -19,6 +19,8 @@
 #[path = "../townhouse/house.rs"]
 #[allow(dead_code)]
 mod house;
+#[path = "../townhouse/passers.rs"]
+mod passers;
 #[path = "../townhouse/render.rs"]
 mod render;
 mod dust;
