@@ -91,7 +91,7 @@ fn watch(name: &str) -> Option<(Fault, f32)> {
         () if any(&["radiator", "radiator hoses", "coolant hoses", "coolant pipe"]) => (Fault::Radiator, 0.07),
         () if any(&["fan", "radiator fan", "fan housing"]) => (Fault::Fan, 0.12),
         () if any(&["belt", "belts", "fan belt", "alternator", "water pump"]) => (Fault::Belt, 0.14),
-        () if any(&["battery", "starter battery"]) => (Fault::Battery, 0.38),
+        () if any(&["battery", "starter battery"]) => (Fault::Battery, 0.48),
         () if any(&["battery pack"]) => (Fault::Pack, 0.06),
         () if any(&["oil pan", "oil filter", "sump"]) => (Fault::Oil, 0.16),
         () if any(&["engine block", "engine"]) => (Fault::Engine, 0.45),
