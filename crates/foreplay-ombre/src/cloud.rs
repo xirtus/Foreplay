@@ -487,12 +487,16 @@ impl Cloud {
         self.leaks[k] = 0.0;
         let way = s.velocity.normalize_or(Vec3::Y);
         let (a, b) = way.any_orthonormal_pair();
+        // a fast hole lays them far apart: each is drawn out until it meets the next, or the trail is a row of dots
+        let gap = (s.velocity + s.going) * (dt / n as f32) * 0.6;
+        let wide = (Vec3::splat(size * size) + gap * gap).to_array();
+        let lean = [gap.x * gap.y, gap.x * gap.z, gap.y * gap.z];
         for i in 0..n {
             let (r, t) = (self.luck().sqrt() * s.radius, self.luck() * std::f32::consts::TAU);
             let along = (i as f32 + self.luck()) / n as f32 * dt;
             let at = s.at + (a * t.cos() + b * t.sin()) * r + s.velocity * along - s.going * (dt - along);
             let luck = (self.luck() * 1e6) as u32;
-            self.births.push(Parcel { at: at.to_array(), amount: much / n as f32, wide: [size * size; 3], kind: k as u32 | luck << 2, lean: [0.0; 3], stir: 0.0 });
+            self.births.push(Parcel { at: at.to_array(), amount: much / n as f32, wide, kind: k as u32 | luck << 2, lean, stir: 0.0 });
         }
     }
 

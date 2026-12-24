@@ -1,0 +1,36 @@
+name: swell-bench
+# The surf game and its dive on a macOS (Metal) runner: milliseconds a frame on a real graphics card, and proof
+# pictures. Manual, or on pushes that touch how they are drawn.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "crates/foreplay-swell/src/look/**"
+      - ".github/workflows/swell-bench.yml"
+
+jobs:
+  metal:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: swell
+      - name: Build
+        run: cargo build --release -p foreplay-swell --features app --bin swell
+      - name: Timings (1920x1080)
+        run: |
+          B="target/release/swell --shots shots --dive --at -22,-7,34 --aim 0.3,-0.1,-1 --size 1920x1080"
+          $B --time 2 --bench 90 | tee -a bench.txt
+          $B --time 4 --shark --hit 2 --bench 90 | tee -a bench.txt
+      - name: Pictures
+        run: target/release/swell --shots shots --dive --shark --armed --hit 3 --at -22,-7,34 --aim 0.3,-0.1,-1 --size 1200x800 --time 5 --view game,b-1.4,a-otter@0.35
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: swell
+          path: |
+            shots
+            bench.txt

@@ -14,6 +14,7 @@ struct Deep {
     holes: array<vec4<f32>, 16>, // dug: x, z, wide, deep
     push: array<vec4<f32>, 16>,  // swimmers: where, how wide
     shove: array<vec4<f32>, 16>, // and the water they drag along (m/s)
+    cuts: vec4<f32>,     // how far away the clouds of blood are, farthest first; how many
 };
 @group(1) @binding(0) var scene_t: texture_2d<f32>;
 @group(1) @binding(1) var depth_t: texture_depth_2d;
@@ -678,10 +679,10 @@ fn chop(p: vec2<f32>, far: f32) -> vec3<f32> {
 }
 
 // ---------------------------------------------------------------- the water between
-struct Full { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> };
-@vertex fn full(@builtin(vertex_index) i: u32) -> Full {
+struct Full { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) @interpolate(flat) part: u32 };
+@vertex fn full(@builtin(vertex_index) i: u32, @builtin(instance_index) part: u32) -> Full {
     let p = vec2(f32((i << 1u) & 2u), f32(i & 2u));
-    var o: Full; o.clip = vec4(p * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0); o.uv = p; return o;
+    var o: Full; o.clip = vec4(p * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0); o.uv = p; o.part = part; return o;
 }
 fn metres_at(px: vec2<i32>, uv: vec2<f32>) -> vec4<f32> {
     let z = textureLoad(depth_t, clamp(px, vec2(0), vec2<i32>(f.size.xy) - 1), 0);
@@ -715,7 +716,11 @@ fn metres_at(px: vec2<i32>, uv: vec2<f32>) -> vec4<f32> {
 @fragment fn between(i: Full) -> @location(0) vec4<f32> {
     let px = vec2<i32>(i.clip.xy);
     let r = metres_at(px, i.uv);
-    let v = veil(f.eye.xyz, r.xyz, r.w);
+    // the way through the water is cut where a cloud of blood lies: this is one part of it, the farthest first
+    let many = u32(d.cuts.w);
+    var from_ = 0.0; if (i.part < many) { from_ = min(d.cuts[i.part], r.w); }
+    var to = r.w; if (i.part > 0u) { to = min(d.cuts[i.part - 1u], r.w); }
+    let v = veil(f.eye.xyz + r.xyz * from_, r.xyz, to - from_);
     // smoothed, but not across edges
     var got = vec4(0.0); var all_w = 0.0; let top = vec2<i32>(textureDimensions(shafts_t)) - 1;
     for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
@@ -726,12 +731,12 @@ fn metres_at(px: vec2<i32>, uv: vec2<f32>) -> vec4<f32> {
     } }
     got /= all_w;
     let toward = ease(-0.35, 0.95, dot(r.xyz, d.sun.xyz));
-    var c = v.c * mix(1.0, got.a, 0.40 + 0.35 * toward) + got.rgb * vec3(0.030, 0.034, 0.032);
+    var c = v.c * mix(1.0, got.a, 0.40 + 0.35 * toward) + got.rgb * vec3(0.030, 0.034, 0.032) * step(f32(many), f32(i.part));
     c += textureLoad(scene_t, px, 0).rgb * v.left;
     return vec4(min(max(c, vec3(0.0)), vec3(40.0)), 1.0);
 }
 
-// ---------------------------------------------------------------- dust, bubbles, sand, blood
+// ---------------------------------------------------------------- dust, bubbles, sand
 struct Mote { @builtin(position) clip: vec4<f32>, @location(0) q: vec2<f32>, @location(1) c: vec4<f32>, @location(2) kind: f32, @location(3) at: vec3<f32> };
 fn corner(i: u32) -> vec2<f32> { return array<vec2<f32>, 6>(vec2(-1., -1.), vec2(1., -1.), vec2(-1., 1.), vec2(-1., 1.), vec2(1., -1.), vec2(1., 1.))[i]; }
 fn sheet_at(p: vec3<f32>, q: vec2<f32>, r: f32) -> vec4<f32> {
@@ -774,10 +779,10 @@ fn sheet_at(p: vec3<f32>, q: vec2<f32>, r: f32) -> vec4<f32> {
         let a = (0.14 + 0.62 * rim) * i.c.x;
         return vec4(c * left * i.c.x, a * left.g);
     }
-    // clouds: sand or blood
+    // clouds of sand
     let puff = noise3(vec3(i.q * 1.7 + i.c.y * 40.0, i.c.y * 9.0 + d.light.w * 0.12)) * 0.6 + noise3(vec3(i.q * 4.6 + i.c.y * 70.0, d.light.w * 0.2)) * 0.4;
     let a = i.c.x * ease(1.0, 0.0, r2 + 0.9 * (0.5 - puff)) * ease(0.15, 0.6, far);
-    var base = vec3(0.62, 0.54, 0.41); if (i.kind > 2.5) { base = vec3(0.26, 0.006, 0.008); }
+    let base = vec3(0.62, 0.54, 0.41);
     let l = sunlit(i.at.y) * net(i.at, 1.0) * 0.42 + sky_down(i.at.y) * 0.6 + vec3(1.0, 0.93, 0.82) * lamp(i.at).w;
     let v = veil(f.eye.xyz, way, far);
     return vec4((base * l * v.left + v.c) * a, a);

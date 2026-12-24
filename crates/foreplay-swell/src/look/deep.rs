@@ -9,12 +9,16 @@
 
 use super::{Bone, CORNER, Corner, DEPTH, Eye, GRID, HDR, HUNG, Hung, Look, Moment, PLACE, Place, Solid, bake, colour, look, pass_group};
 use crate::dive::site::Site;
+use crate::wave::ease;
 use bevy_math::{Mat4, Quat, Vec3, Vec4};
 use bytemuck::{Pod, Zeroable};
 use foreplay_eyes::{AnimalEye, Eye as Eyes, EyePicture};
+use foreplay_ombre::picture::Shot;
 use foreplay_seaflora::{SeaMesh, SeaVertex};
 use wgpu::util::DeviceExt;
 
+/// What a metre of depth takes from red, green and blue: `DOWN` in deep.wgsl.
+const DOWN: Vec3 = Vec3::new(0.072, 0.036, 0.027);
 const SHADE: u32 = 2048;
 /// Grids round the eye, each twice as coarse as the one inside it.
 const FLOORS: u32 = 6;
@@ -95,7 +99,7 @@ pub struct Beast {
 pub struct Mote {
     pub at: [f32; 3],
     pub radius: f32,
-    /// 0 a bubble, 1 a cloud of sand, 2 of blood.
+    /// 0 a bubble, 1 a cloud of sand.
     pub kind: f32,
     pub strength: f32,
     pub luck: f32,
@@ -143,6 +147,7 @@ struct Deep {
     holes: [[f32; 4]; PUSHES],
     push: [[f32; 4]; PUSHES],
     shove: [[f32; 4]; PUSHES],
+    cuts: [f32; 4],
 }
 
 /// A thing in the sizes it is drawn in: each up to so far away (m, for a thing of size 1).
@@ -173,6 +178,7 @@ struct Run {
 }
 
 pub(super) struct Reef {
+    pub(super) blood: Option<super::blood::Blood>,
     params: wgpu::Buffer,
     group: wgpu::BindGroup,
     layout: wgpu::BindGroupLayout,
@@ -350,6 +356,7 @@ impl Look {
         let flat = self.sun.with_y(0.0) / 1.333;
         let sun = flat.with_y((1.0 - flat.length_squared()).sqrt());
         self.reef = Some(Reef {
+            blood: Some(super::blood::Blood::new(&device, &queue, crate::dive::blood::STAINS)),
             ground: pipeline(&full, "floor_vs", Some("floor_fs"), &[&grid_b], Some(true), None),
             ground_dark: pipeline(&dark, "floor_dark", None, &[&grid_b], Some(true), None),
             own: pipeline(&full, "own_vs", Some("fs"), &[&corner_b, &place_b], Some(true), None),
@@ -479,7 +486,13 @@ impl Look {
             holes: [[0.0; 4]; PUSHES],
             push: [[0.0; 4]; PUSHES],
             shove: [[0.0; 4]; PUSHES],
+            cuts: [0.0; 4],
         };
+        let stains = reef.blood.as_ref().map_or(Vec::new(), |b| b.there(m.eye.at));
+        for (to, s) in d.cuts.iter_mut().zip(&stains) {
+            *to = s.0;
+        }
+        d.cuts[3] = stains.len() as f32;
         for (to, h) in d.holes.iter_mut().zip(m.site.holes.iter().rev()) {
             *to = [h.at.x, h.at.y, h.wide, h.deep];
         }
@@ -604,6 +617,21 @@ impl Look {
                 }
             }
         };
+        let card = (&self.device, &self.queue);
+        if let Some(b) = reef.blood.as_mut().filter(|_| !stains.is_empty()) {
+            let shot = Shot { view_proj: vp, eye: m.eye.at, reversed_depth: true, sun: reef.sun, sun_colour: Vec3::ONE, sky: Vec3::ONE };
+            let lit = |at: Vec3| {
+                // what a white board there sends back, as `lit` in deep.wgsl has it
+                let y = at.y.min(0.0);
+                let sun = Vec3::from_slice(&d.light) * (DOWN * y / reef.sun.y.max(0.3)).exp() * (2.1 / std::f32::consts::PI);
+                let sky = Vec3::from_slice(&d.dome) * (DOWN * y * 1.15).exp() * 0.62;
+                let to = at - m.lamp;
+                let far = to.length().max(0.05);
+                let on = m.lamp_power * ease(0.80, 0.89, (to / far).dot(m.beam.normalize_or(Vec3::Z))) * 1.1 / (0.35 + far * far) * (-0.085 * far).exp();
+                (sun, sky + Vec3::new(1.0, 0.93, 0.82) * on * (3.0 / std::f32::consts::PI))
+            };
+            b.prepare(card, &mut enc, &shot, size, lit);
+        }
         {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("deep shade"), depth_stencil_attachment: depth(&reef.shade, true), ..Default::default() });
             p.set_bind_group(0, &self.shared, &[]);
@@ -638,19 +666,35 @@ impl Look {
             }
         }
         let whole = wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 };
-        enc.copy_texture_to_texture(t.scene_tex.as_image_copy(), t.copy_tex.as_image_copy(), whole);
         enc.copy_texture_to_texture(t.depth_tex.as_image_copy(), t.depth_copy_tex.as_image_copy(), whole);
+        if let Some(b) = reef.blood.as_mut().filter(|_| !m.eye.under) {
+            // from above, the surface is laid over it afterwards
+            for s in &stains {
+                b.draw(card, &mut enc, s.1, &t.depth_copy, &t.scene);
+            }
+        }
+        enc.copy_texture_to_texture(t.scene_tex.as_image_copy(), t.copy_tex.as_image_copy(), whole);
         if m.eye.under {
-            for (view, pipe) in [(&own.shafts, &reef.shafts), (&t.scene, &reef.between)] {
+            let water = |enc: &mut wgpu::CommandEncoder, view, pipe: &wgpu::RenderPipeline, last: bool, k: u32| {
                 let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("water between"), color_attachments: &[colour(view, true)], ..Default::default() });
                 p.set_bind_group(0, &self.shared, &[]);
                 p.set_bind_group(1, &own.behind, &[]);
                 p.set_bind_group(2, &reef.group, &[]);
-                if std::ptr::eq(pipe, &reef.between) {
+                if last {
                     p.set_bind_group(3, &own.shafts_group, &[]);
                 }
                 p.set_pipeline(pipe);
-                p.draw(0..3, 0..1);
+                p.draw(0..3, k..k + 1);
+            };
+            water(&mut enc, &own.shafts, &reef.shafts, false, 0);
+            water(&mut enc, &t.scene, &reef.between, true, 0);
+            // blood lies in the water, not behind all of it: the water beyond a cloud, the cloud, the water before it
+            if let Some(b) = &mut reef.blood {
+                for (k, s) in stains.iter().enumerate() {
+                    b.draw(card, &mut enc, s.1, &t.depth_copy, &t.scene);
+                    enc.copy_texture_to_texture(t.scene_tex.as_image_copy(), t.copy_tex.as_image_copy(), whole);
+                    water(&mut enc, &t.scene, &reef.between, true, k as u32 + 1);
+                }
             }
         }
         {
