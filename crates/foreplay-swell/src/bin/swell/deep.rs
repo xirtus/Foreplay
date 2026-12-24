@@ -64,8 +64,10 @@ fn point(s: Option<&str>) -> Option<Vec3> {
     (v.len() == 3).then(|| Vec3::from_slice(&v))
 }
 
-/// Beside an animal: ahead of it a little, at so many lengths.
+/// Beside an animal: ahead of it a little, at so many lengths. `a-otter@0.8` looks closely
+/// at a place on it, from the snout (0) to the tail (1); `a-otter@0.8u` does so from below.
 fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
+    let (name, part) = name.split_once('@').map_or((name, None), |(n, p)| (n, Some(p)));
     let who = match name {
         "a-fish" => Who::Garibaldi,
         "a-salmon" => Who::Salmon,
@@ -77,6 +79,7 @@ fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
         "a-dolphin" => Who::Dolphin,
         "a-whale" => Who::Whale,
         "a-shark" => Who::Shark,
+        "a-leopard" => Who::Leopard,
         _ => return None,
     };
     let a = if who == Who::Shark {
@@ -89,6 +92,12 @@ fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
     let far = d.zoo.kind(who).long * a.size * if matches!(who, Who::Salmon | Who::Cormorant) { 2.2 } else if who == Who::Garibaldi { 5.0 } else { 1.35 };
     let side = Vec3::Y.cross(way).normalize_or(Vec3::X);
     let at = a.at();
+    if let Some(part) = part {
+        let below = part.ends_with('u');
+        let at = a.spot(&d.zoo, part.trim_end_matches('u').parse().ok()?);
+        let far = d.zoo.kind(who).long * a.size * 0.55;
+        return Some((at + side * far * 0.9 + way * far * 0.35 + Vec3::Y * far * if below { -0.5 } else { 0.25 }, at, 40.0));
+    }
     Some((at + side * far * 0.85 + way * far * 0.45 + Vec3::Y * far * 0.12, at, 50.0))
 }
 

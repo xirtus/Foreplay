@@ -7,7 +7,7 @@
 //! others sit on the water until the surfer comes too near. The birds and how
 //! they fly are Fauna's; only what they want is chosen here.
 
-use crate::look::{Bone, Corner, EACH, Herd, Hung};
+use crate::look::{Bone, Corner, EACH, Herd, Hung, packed};
 use crate::pod::Splash;
 use crate::wave::Wave;
 use bevy_math::Vec3;
@@ -164,7 +164,7 @@ impl Flock {
             let mut hung: Vec<Hung> = b
                 .vertices
                 .iter()
-                .map(|v| Hung { skin: Corner { at: v.pos.to_array(), normal: v.normal.to_array(), colour: v.colour.to_array(), kind: DRY }, bones: v.bones, weights: v.weights })
+                .map(|v| Hung { skin: Corner { at: v.pos.to_array(), normal: v.normal.to_array(), colour: v.colour.to_array(), kind: DRY }, bones: v.bones, weights: v.weights, grain: packed(v.grain) })
                 .collect();
             for i in b.eyes.iter().flat_map(|e| &b.indices[e.indices.clone()]) {
                 hung[*i as usize].skin.kind = GLASS;

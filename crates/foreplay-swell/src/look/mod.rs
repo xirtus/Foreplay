@@ -22,7 +22,7 @@ const SHADE: u32 = 1024;
 const DROPS: u32 = 110_000;
 const GRID: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x4];
 const CORNER: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32];
-const HUNG: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 4 => Uint8x4, 5 => Float32x4];
+const HUNG: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 4 => Uint8x4, 5 => Float32x4, 8 => Snorm8x4];
 /// Bones of all the animals together, and of one.
 pub const BONES: usize = 384;
 pub const EACH: usize = 12;
@@ -48,6 +48,15 @@ pub struct Hung {
     pub skin: Corner,
     pub bones: [u8; 4],
     pub weights: [f32; 4],
+    /// Which way its hair, scales or feathers lie, as [`packed`] gives it.
+    pub grain: [i8; 4],
+}
+
+/// A way of length 1 in four small bytes.
+#[must_use]
+pub fn packed(v: Vec3) -> [i8; 4] {
+    let b = (v.clamp(Vec3::NEG_ONE, Vec3::ONE) * 127.0).round();
+    [b.x as i8, b.y as i8, b.z as i8, 0]
 }
 
 /// So many animals that wear the same skin, one of those given to [`Look::add_animal`].

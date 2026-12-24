@@ -2077,6 +2077,7 @@ dependencies = [
  "bevy_math",
  "foreplay-eyes",
  "image",
+ "naga",
 ]
 
 [[package]]
