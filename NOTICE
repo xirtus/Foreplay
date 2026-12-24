@@ -28,6 +28,12 @@ Momentum Human Rig (MHR) v1.2.2
   and are accompanied by LICENSE-MHR.txt. Retain this attribution, the license
   text and the modification record with those files.
 
+AI-SPEAK: Serbian Audio-Visual Facial Animation Dataset
+  License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+  Source: https://zenodo.org/records/20310208
+  crates/foreplay-motion/src/speech.bin was fitted to its face tracking and
+  audio. It holds learned weights only; no recordings are in this repository.
+
 Matsynth
   License: MPL-2.0 (LICENSES/MPL-2.0.txt).
   Source: https://github.com/xirtus/Matsynth at commit

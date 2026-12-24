@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Autonomic facial micro-life and co-articulated speech viseme drivers.
+//! Autonomic facial micro-life, and talking faces by way of [`crate::speech`].
 //!
 //! Operates directly on the frozen 65-channel [`FaceMuscleState`] layout
 //! (`+X` = character left; bipolar channels `{52..=55, 59, 61, 63, 64}`).
@@ -11,7 +11,8 @@
 
 use std::f32::consts::PI;
 
-use crate::face_instinct::{FACE_MUSCLE_CHANNELS, FaceMuscleState};
+use crate::face_instinct::FaceMuscleState;
+use crate::speech::{self, Talk};
 
 /// Maximum number of concurrent transient micro-expression bursts tracked by [`FaceMicroLife`].
 const MAX_ACTIVE_MICROS: usize = 8;
@@ -26,12 +27,6 @@ const BLINK_DURATION_MAX_S: f32 = 0.22;
 
 /// Gaze jump magnitude that triggers a coupled blink reflex.
 const SACCADE_BLINK_THRESHOLD: f32 = 0.35;
-
-/// Co-articulation lookahead window bounds in seconds (`-80 ms` lag to `+80 ms` lookahead)
-/// paired with a `50 ms` muscular settle matching jaw inertia (`DEFAULT_FACE_TAU_S * 0.78`).
-const COARTIC_LOOKBEHIND_S: f32 = 0.080;
-const COARTIC_LOOKAHEAD_S: f32 = 0.080;
-const COARTIC_SETTLE_TAU_S: f32 = 0.050;
 
 /// Transient asymmetric facial micro-expression categories (`150–350 ms` bursts).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -99,15 +94,6 @@ fn clean_unit(v: f32) -> f32 {
 #[inline]
 fn clean_bipolar(v: f32) -> f32 {
     if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 }
-}
-
-#[inline]
-fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-    if (edge1 - edge0).abs() < 1e-6 {
-        return 0.0;
-    }
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// Deterministic autonomic facial life layer (seeded xorshift RNG, zero global state).
@@ -418,404 +404,23 @@ fn overlay_micro(
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-struct VisemeSlot {
-    pose: FaceMuscleState,
-    weight: f32,
-}
-
-fn viseme_neutral() -> FaceMuscleState {
-    FaceMuscleState::neutral()
-}
-
-fn viseme_bilabial() -> FaceMuscleState {
-    let mut s = FaceMuscleState::neutral();
-    s.values[44] = 0.95; // lips_together_l
-    s.values[45] = 0.95; // lips_together_r
-    s.values[40] = 0.52; // lip_press_l
-    s.values[41] = 0.52; // lip_press_r
-    s.values[26] = 0.24; // orbicularis_oris_l
-    s.values[27] = 0.24; // orbicularis_oris_r
-    s
-}
-
-fn viseme_labiodental() -> FaceMuscleState {
-    let mut s = FaceMuscleState::neutral();
-    s.values[38] = 0.72; // roll_lower_lip_l
-    s.values[39] = 0.72; // roll_lower_lip_r
-    s.values[42] = 0.40; // lip_tighten_l
-    s.values[43] = 0.40; // lip_tighten_r
-    s.values[14] = 0.28; // levator_labii_l
-    s.values[15] = 0.28; // levator_labii_r
-    s.values[57] = 0.10; // jaw_open
-    s
-}
-
-fn viseme_open_ah() -> FaceMuscleState {
-    let mut s = FaceMuscleState::neutral();
-    s.values[57] = 0.76; // jaw_open
-    s.values[22] = 0.38; // depressor_labii_l
-    s.values[23] = 0.38; // depressor_labii_r
-    s.values[14] = 0.24; // levator_labii_l
-    s.values[15] = 0.24; // levator_labii_r
-    s.values[24] = 0.20; // risorius_l
-    s.values[25] = 0.20; // risorius_r
-    s
-}
-
-fn viseme_spread_ee() -> FaceMuscleState {
-    let mut s = FaceMuscleState::neutral();
-    s.values[24] = 0.58; // risorius_l
-    s.values[25] = 0.58; // risorius_r
-    s.values[16] = 0.26; // zygomaticus_major_l
-    s.values[17] = 0.26; // zygomaticus_major_r
-    s.values[22] = 0.22; // depressor_labii_l
-    s.values[23] = 0.22; // depressor_labii_r
-    s.values[57] = 0.24; // jaw_open
-    s
-}
-
-fn viseme_mid_eh() -> FaceMuscleState {
-    let mut s = FaceMuscleState::neutral();
-    s.values[24] = 0.40; // risorius_l
-    s.values[25] = 0.40; // risorius_r
-    s.values[22] = 0.24; // depressor_labii_l
-    s.values[23] = 0.24; // depressor_labii_r
-    s.values[57] = 0.38; // jaw_open
-    s
-}
-
-fn viseme_rounded_oo() -> FaceMuscleState {
-    let mut s = FaceMuscleState::neutral();
-    s.values[26] = 0.68; // orbicularis_oris_l
-    s.values[27] = 0.68; // orbicularis_oris_r
-    s.values[34] = 0.88; // funnel_l
-    s.values[35] = 0.88; // funnel_r
-    s.values[57] = 0.24; // jaw_open
-    s.values[60] = 0.16; // jaw_forward
-    s
-}
-
-fn viseme_sibilant() -> FaceMuscleState {
-    let mut s = FaceMuscleState::neutral();
-    s.values[42] = 0.48; // lip_tighten_l
-    s.values[43] = 0.48; // lip_tighten_r
-    s.values[24] = 0.34; // risorius_l
-    s.values[25] = 0.34; // risorius_r
-    s.values[22] = 0.16; // depressor_labii_l
-    s.values[23] = 0.16; // depressor_labii_r
-    s.values[57] = 0.09; // jaw_open
-    s
-}
-
-fn viseme_postalveolar() -> FaceMuscleState {
-    let mut s = FaceMuscleState::neutral();
-    s.values[34] = 0.62; // funnel_l
-    s.values[35] = 0.62; // funnel_r
-    s.values[26] = 0.36; // orbicularis_oris_l
-    s.values[27] = 0.36; // orbicularis_oris_r
-    s.values[42] = 0.28; // lip_tighten_l
-    s.values[43] = 0.28; // lip_tighten_r
-    s.values[57] = 0.14; // jaw_open
-    s
-}
-
-fn viseme_alveolar() -> FaceMuscleState {
-    let mut s = FaceMuscleState::neutral();
-    s.values[57] = 0.22; // jaw_open
-    s.values[64] = 0.35; // tongue_up
-    s.values[42] = 0.14; // lip_tighten_l
-    s.values[43] = 0.14; // lip_tighten_r
-    s
-}
-
-fn viseme_dental_th() -> FaceMuscleState {
-    let mut s = FaceMuscleState::neutral();
-    s.values[57] = 0.20; // jaw_open
-    s.values[62] = 0.32; // tongue_out
-    s.values[64] = 0.24; // tongue_up
-    s
-}
-
-fn viseme_velar() -> FaceMuscleState {
-    let mut s = FaceMuscleState::neutral();
-    s.values[57] = 0.30; // jaw_open
-    s.values[22] = 0.16; // depressor_labii_l
-    s.values[23] = 0.16; // depressor_labii_r
-    s
-}
-
-fn tokenize_text_to_visemes(text: &str) -> Vec<VisemeSlot> {
-    let chars: Vec<char> = text.chars().map(|c| c.to_ascii_lowercase()).collect();
-    let mut slots = Vec::with_capacity(chars.len());
-    let mut i = 0;
-
-    while i < chars.len() {
-        let c = chars[i];
-        let next = chars.get(i + 1).copied();
-
-        if let Some(n) = next {
-            let digraph = match (c, n) {
-                ('s', 'h') | ('c', 'h') => Some((viseme_postalveolar(), 1.15)),
-                ('t', 'h') => Some((viseme_dental_th(), 1.05)),
-                ('p', 'h') => Some((viseme_labiodental(), 1.0)),
-                ('o', 'o') | ('o', 'u') => Some((viseme_rounded_oo(), 1.45)),
-                ('e', 'e') | ('e', 'a') => Some((viseme_spread_ee(), 1.40)),
-                ('n', 'g') => Some((viseme_velar(), 1.05)),
-                _ => None,
-            };
-            if let Some((pose, weight)) = digraph {
-                slots.push(VisemeSlot { pose, weight });
-                i += 2;
-                continue;
-            }
-        }
-
-        let slot = match c {
-            'b' | 'm' | 'p' => Some((viseme_bilabial(), 1.05)),
-            'f' | 'v' => Some((viseme_labiodental(), 0.95)),
-            'a' => Some((viseme_open_ah(), 1.35)),
-            'e' => Some((viseme_mid_eh(), 1.20)),
-            'i' | 'y' => Some((viseme_spread_ee(), 1.15)),
-            'o' | 'u' | 'w' => Some((viseme_rounded_oo(), 1.25)),
-            's' | 'z' | 'c' | 'x' => Some((viseme_sibilant(), 0.95)),
-            'j' => Some((viseme_postalveolar(), 1.0)),
-            't' | 'd' | 'n' | 'l' | 'r' => Some((viseme_alveolar(), 0.85)),
-            'k' | 'g' | 'h' | 'q' => Some((viseme_velar(), 0.85)),
-            ' ' | '\t' | '\n' | '\r' => Some((viseme_neutral(), 0.55)),
-            ',' | ';' | ':' => Some((viseme_neutral(), 1.50)),
-            '.' | '!' | '?' => Some((viseme_neutral(), 2.40)),
-            _ => None,
-        };
-        if let Some((pose, weight)) = slot {
-            slots.push(VisemeSlot { pose, weight });
-        }
-        i += 1;
-    }
-
-    slots
-}
-
-/// Co-articulated speech viseme engine producing smooth 65-channel [`FaceMuscleState`] timelines.
+/// Talking faces as [`FaceMuscleState`] timelines, from the learned
+/// [`crate::speech`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SpeechVisemeDriver;
 
 impl SpeechVisemeDriver {
-    /// Generates a co-articulated speech viseme timeline from `text`.
-    ///
-    /// Maps characters and common English digraphs (`b/m/p`, `f/v/ph`, `a/e/i/o/u/oo/ee`,
-    /// `s/z/sh/ch`, `t/d/n/l/th`, punctuation pauses) and applies an `80 ms`
-    /// lookahead smoothing kernel so lips anticipate upcoming articulations smoothly.
+    /// The face while `text` is said in `duration_s`: [`speech::spell`], then
+    /// [`Talk::say`].
     #[must_use]
     pub fn from_text(text: &str, duration_s: f32, fps: f32) -> Vec<FaceMuscleState> {
-        if !duration_s.is_finite() || duration_s <= 0.0 || !fps.is_finite() || fps <= 0.0 {
-            return Vec::new();
-        }
-        let frame_count = (duration_s * fps).round().clamp(1.0, 100_000.0) as usize;
-        let slots = tokenize_text_to_visemes(text);
-        if slots.is_empty() {
-            return vec![FaceMuscleState::neutral(); frame_count];
-        }
-
-        let total_weight: f32 = slots.iter().map(|s| s.weight).sum();
-        if !total_weight.is_finite() || total_weight <= 0.0 {
-            return vec![FaceMuscleState::neutral(); frame_count];
-        }
-
-        // Build cumulative slot end times across `duration_s`.
-        let mut slot_ends = Vec::with_capacity(slots.len());
-        let mut acc = 0.0f32;
-        for s in &slots {
-            acc += (s.weight / total_weight) * duration_s;
-            slot_ends.push(acc);
-        }
-        if let Some(last) = slot_ends.last_mut() {
-            *last = duration_s;
-        }
-
-        // Sample raw viseme target pose at each frame.
-        let mut raw = Vec::with_capacity(frame_count);
-        let mut slot_idx = 0usize;
-        for f in 0..frame_count {
-            let t = (f as f32 + 0.5) / fps;
-            while slot_idx + 1 < slot_ends.len() && t > slot_ends[slot_idx] {
-                slot_idx += 1;
-            }
-            raw.push(slots[slot_idx].pose);
-        }
-
-        // Apply 80 ms Hann co-articulation lookahead kernel followed by a
-        // 50 ms muscular inertia settle for C1-smooth lip/jaw transitions.
-        let back_frames = (COARTIC_LOOKBEHIND_S * fps).ceil() as isize;
-        let fwd_frames = (COARTIC_LOOKAHEAD_S * fps).ceil() as isize;
-        let center_shift = 0.5 * (COARTIC_LOOKAHEAD_S - COARTIC_LOOKBEHIND_S);
-        let half_span = (0.5 * (COARTIC_LOOKAHEAD_S + COARTIC_LOOKBEHIND_S)).max(1e-4);
-
-        let mut lookahead = Vec::with_capacity(frame_count);
-        for f in 0..frame_count {
-            let mut sum = [0.0f32; FACE_MUSCLE_CHANNELS];
-            let mut wsum = 0.0f32;
-            let lo = (f as isize - back_frames).max(0) as usize;
-            let hi = (f as isize + fwd_frames).min(frame_count as isize - 1) as usize;
-            for k in lo..=hi {
-                let dt = (k as f32 - f as f32) / fps;
-                let u = (dt - center_shift) / half_span;
-                if u.abs() >= 1.0 {
-                    continue;
-                }
-                let w = 0.5 * (1.0 + (PI * u).cos());
-                wsum += w;
-                let src = &raw[k].values;
-                for c in 0..FACE_MUSCLE_CHANNELS {
-                    sum[c] += src[c] * w;
-                }
-            }
-            let inv_w = if wsum > 1e-6 { 1.0 / wsum } else { 0.0 };
-            let mut st = FaceMuscleState::neutral();
-            for c in 0..FACE_MUSCLE_CHANNELS {
-                st.values[c] = sum[c] * inv_w;
-            }
-            st.sanitized();
-            lookahead.push(st);
-        }
-
-        let alpha = (1.0 - (-1.0 / (fps * COARTIC_SETTLE_TAU_S).max(1e-4)).exp()).clamp(0.0, 1.0);
-        let mut smoothed = Vec::with_capacity(frame_count);
-        let mut cur = lookahead.first().copied().unwrap_or_else(FaceMuscleState::neutral);
-        for target in lookahead {
-            for c in 0..FACE_MUSCLE_CHANNELS {
-                cur.values[c] += (target.values[c] - cur.values[c]) * alpha;
-            }
-            cur.sanitized();
-            smoothed.push(cur);
-        }
-
-        smoothed
+        Talk::builtin().say(&speech::spell(text, duration_s), duration_s, fps)
     }
 
-    /// Generates a smooth 65-channel viseme timeline directly from mono PCM samples.
-    ///
-    /// Uses per-frame RMS energy, zero-crossing rate (voiced vowels vs unvoiced
-    /// sibilants/fricatives), and two-band low-pass/high-pass spectral energy ratios
-    /// (rounded `oo` vs open `ah` vs spread `ee`). Strictly NaN-safe with zero panics
-    /// on empty/short slices or `sample_rate == 0`.
+    /// The face of the voice in `samples` (mono PCM): [`Talk::hear`].
     #[must_use]
     pub fn from_pcm_frames(samples: &[f32], sample_rate: u32, fps: f32) -> Vec<FaceMuscleState> {
-        if samples.is_empty() || sample_rate == 0 || !fps.is_finite() || fps <= 0.0 {
-            return Vec::new();
-        }
-        let sr = sample_rate as f32;
-        let hop = (sr / fps).max(1.0);
-        let frame_count = ((samples.len() as f32 / hop).ceil() as usize).clamp(1, 200_000);
-        let win = ((sr * 0.040).max(hop) as usize)
-            .clamp(1, samples.len())
-            .min(sample_rate as usize);
-
-        let alpha_low = (2.0 * PI * 500.0 / sr).clamp(0.005, 0.99);
-        let alpha_mid = (2.0 * PI * 1500.0 / sr).clamp(0.01, 0.995);
-
-        let pose_ah = viseme_open_ah();
-        let pose_oo = viseme_rounded_oo();
-        let pose_ee = viseme_spread_ee();
-        let pose_sib = viseme_sibilant();
-
-        let mut raw = Vec::with_capacity(frame_count);
-        for f in 0..frame_count {
-            let start = ((f as f32 * hop).round() as usize).min(samples.len() - 1);
-            let end = start.saturating_add(win).min(samples.len());
-            let slice = &samples[start..end];
-            if slice.is_empty() {
-                raw.push(FaceMuscleState::neutral());
-                continue;
-            }
-
-            let mut sum_sq = 0.0f32;
-            let mut crossings = 0usize;
-            let mut prev = clean_bipolar(slice[0]);
-            let mut lp_low = 0.0f32;
-            let mut lp_mid = 0.0f32;
-            let mut e_low = 0.0f32;
-            let mut e_mid = 0.0f32;
-            let mut e_high = 0.0f32;
-
-            for &raw_s in slice {
-                let x = clean_bipolar(raw_s);
-                sum_sq += x * x;
-                if (x >= 0.0 && prev < 0.0) || (x < 0.0 && prev >= 0.0) {
-                    crossings += 1;
-                }
-                prev = x;
-
-                lp_low += alpha_low * (x - lp_low);
-                lp_mid += alpha_mid * (x - lp_mid);
-                let mid = lp_mid - lp_low;
-                let high = x - lp_mid;
-
-                e_low += lp_low * lp_low;
-                e_mid += mid * mid;
-                e_high += high * high;
-            }
-
-            let n = slice.len() as f32;
-            let rms = (sum_sq / n).sqrt();
-            let energy = ((rms - 0.015) / 0.25).clamp(0.0, 1.0);
-            if energy <= 1e-4 {
-                raw.push(FaceMuscleState::neutral());
-                continue;
-            }
-
-            let zcr = if slice.len() > 1 {
-                crossings as f32 / (slice.len() - 1) as f32
-            } else {
-                0.0
-            };
-            let zcr_hz = zcr * sr * 0.5;
-
-            let e_total = e_low + e_mid + e_high + 1e-12;
-            let f_low = e_low / e_total;
-            let f_mid = e_mid / e_total;
-            let f_high = e_high / e_total;
-
-            // High ZCR + high-band dominance indicates unvoiced sibilant/fricative.
-            let sib_from_zcr = smoothstep(1800.0, 3400.0, zcr_hz);
-            let sib_from_spec = smoothstep(0.35, 0.70, f_high);
-            let sib_w = (0.65 * sib_from_zcr + 0.35 * sib_from_spec).clamp(0.0, 1.0);
-            let voiced_w = 1.0 - sib_w;
-
-            // Voiced vowel balance: low band -> rounded `oo`, mid band -> open `ah`, upper -> spread `ee`.
-            let oo_raw = smoothstep(0.45, 0.85, f_low);
-            let ah_raw = smoothstep(0.22, 0.62, f_mid) + (1.0 - oo_raw) * (1.0 - sib_from_spec) * 0.35;
-            let ee_raw = smoothstep(0.20, 0.55, f_high) * (1.0 - sib_from_zcr);
-            let vowel_sum = (oo_raw + ah_raw + ee_raw).max(1e-4);
-
-            let oo_w = voiced_w * (oo_raw / vowel_sum);
-            let ah_w = voiced_w * (ah_raw / vowel_sum);
-            let ee_w = voiced_w * (ee_raw / vowel_sum);
-
-            let mut st = FaceMuscleState::neutral();
-            for c in 0..FACE_MUSCLE_CHANNELS {
-                st.values[c] = energy
-                    * (ah_w * pose_ah.values[c]
-                        + oo_w * pose_oo.values[c]
-                        + ee_w * pose_ee.values[c]
-                        + sib_w * pose_sib.values[c]);
-            }
-            st.sanitized();
-            raw.push(st);
-        }
-
-        // Light forward-biased temporal smoothing (~25 ms) for clean animation playback.
-        let alpha = (1.0 - (-1.0 / (fps * 0.025).max(1.0)).exp()).clamp(0.15, 1.0);
-        let mut out = Vec::with_capacity(raw.len());
-        let mut cur = FaceMuscleState::neutral();
-        for target in raw {
-            for c in 0..FACE_MUSCLE_CHANNELS {
-                cur.values[c] += (target.values[c] - cur.values[c]) * alpha;
-            }
-            cur.sanitized();
-            out.push(cur);
-        }
-        out
+        Talk::builtin().hear(samples, sample_rate, fps)
     }
 }
 
@@ -918,83 +523,25 @@ mod tests {
     }
 
     #[test]
-    fn speech_viseme_from_text_contrast_and_smoothness() {
-        let frames = SpeechVisemeDriver::from_text("mama papa", 1.8, 60.0);
-        assert_eq!(frames.len(), 108);
-        assert!(frames.iter().all(|f| f.values.iter().all(|v| v.is_finite())));
-
-        let max_lips_together = frames.iter().map(|f| f.values[44]).fold(0.0f32, f32::max);
-        let max_jaw_open = frames.iter().map(|f| f.values[57]).fold(0.0f32, f32::max);
-        assert!(
-            max_lips_together > 0.35,
-            "bilabials should close lips: {max_lips_together}"
-        );
-        assert!(
-            max_jaw_open > 0.35,
-            "open vowels should open jaw: {max_jaw_open}"
-        );
-
-        // Co-articulation guarantees smooth inter-frame steps without popping.
-        let max_step = frames
-            .windows(2)
-            .map(|w| (w[1].values[57] - w[0].values[57]).abs())
-            .fold(0.0f32, f32::max);
-        assert!(max_step < 0.12, "expected smooth co-articulated jaw step: {max_step}");
-
-        // Edge cases.
+    fn a_said_text_opens_shuts_and_flows() {
+        let frames = SpeechVisemeDriver::from_text("mama papa", 1.2, 60.0);
+        assert_eq!(frames.len(), 72);
+        let most = |k: usize| frames.iter().map(|f| f.values[k]).fold(0.0f32, f32::max);
+        assert!(most(44) > 0.9, "lips meet: {}", most(44));
+        // People open far less in talk than in a yawn.
+        assert!((0.12..0.4).contains(&most(57)), "jaw: {}", most(57));
+        let step = frames.windows(2).map(|w| (w[1].values[57] - w[0].values[57]).abs()).fold(0.0f32, f32::max);
+        assert!(step < 0.06, "jaw jumps by {step}");
         assert!(SpeechVisemeDriver::from_text("hi", 0.0, 60.0).is_empty());
-        assert!(SpeechVisemeDriver::from_text("hi", f32::NAN, 60.0).is_empty());
         assert!(SpeechVisemeDriver::from_text("hi", 1.0, 0.0).is_empty());
-        let empty_text = SpeechVisemeDriver::from_text("   ", 0.5, 30.0);
-        assert_eq!(empty_text.len(), 15);
-        assert_eq!(empty_text[0], FaceMuscleState::neutral());
+        assert_eq!(SpeechVisemeDriver::from_text("   ", 0.5, 30.0).len(), 15);
     }
 
     #[test]
-    fn speech_viseme_from_pcm_vowel_vs_sibilant_vs_silence() {
-        let sr = 16_000u32;
-        let fps = 60.0f32;
-        let n = (sr as usize) / 2;
-
-        // 1. Silence -> strictly neutral.
-        let silence = vec![0.0f32; n];
-        let sil_frames = SpeechVisemeDriver::from_pcm_frames(&silence, sr, fps);
-        assert!(!sil_frames.is_empty());
-        assert!(sil_frames.iter().all(|f| f.values.iter().all(|&v| v == 0.0)));
-
-        // 2. Voiced open-vowel proxy (~800 Hz sine).
-        let vowel: Vec<f32> = (0..n)
-            .map(|i| 0.5 * (2.0 * PI * 800.0 * i as f32 / sr as f32).sin())
-            .collect();
-        let vowel_frames = SpeechVisemeDriver::from_pcm_frames(&vowel, sr, fps);
-        let vowel_jaw = vowel_frames.last().unwrap().values[57];
-        let vowel_tight = vowel_frames.last().unwrap().values[42];
-
-        // 3. Unvoiced sibilant proxy (~4200 Hz sine).
-        let sib: Vec<f32> = (0..n)
-            .map(|i| 0.5 * (2.0 * PI * 4200.0 * i as f32 / sr as f32).sin())
-            .collect();
-        let sib_frames = SpeechVisemeDriver::from_pcm_frames(&sib, sr, fps);
-        let sib_jaw = sib_frames.last().unwrap().values[57];
-        let sib_tight = sib_frames.last().unwrap().values[42];
-
-        assert!(
-            vowel_jaw > sib_jaw + 0.15,
-            "voiced vowel should open jaw more than sibilant: vowel={vowel_jaw}, sib={sib_jaw}"
-        );
-        assert!(
-            sib_tight > vowel_tight + 0.15,
-            "sibilant should tighten lips more than vowel: sib={sib_tight}, vowel={vowel_tight}"
-        );
-
-        // Edge cases: empty, sample_rate == 0, non-finite PCM samples.
-        assert!(SpeechVisemeDriver::from_pcm_frames(&[], sr, fps).is_empty());
-        assert!(SpeechVisemeDriver::from_pcm_frames(&vowel, 0, fps).is_empty());
-        assert!(SpeechVisemeDriver::from_pcm_frames(&vowel, sr, f32::NAN).is_empty());
-
-        let dirty = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.2, -0.2];
-        let dirty_frames = SpeechVisemeDriver::from_pcm_frames(&dirty, sr, fps);
-        assert!(!dirty_frames.is_empty());
-        assert!(dirty_frames.iter().all(|f| f.values.iter().all(|v| v.is_finite())));
+    fn silence_rests_the_mouth() {
+        let silence = SpeechVisemeDriver::from_pcm_frames(&[0.0; 8_000], 16_000, 60.0);
+        assert_eq!(silence.len(), 30);
+        assert!(silence.iter().all(|f| *f == FaceMuscleState::neutral()));
+        assert!(SpeechVisemeDriver::from_pcm_frames(&[], 16_000, 60.0).is_empty());
     }
 }

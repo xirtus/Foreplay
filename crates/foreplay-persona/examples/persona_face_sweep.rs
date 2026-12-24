@@ -19,11 +19,17 @@
 //! `--idle SECONDS` puts the clip on their own resting face, with so many
 //! seconds from one frame to the next; `--idle 0.033 --frames 300` alone is ten
 //! seconds of someone doing nothing.
+//!
+//! `--say "Maybe tomorrow" --seconds 1.2` lets them say it, 24 frames a second,
+//! and `--hear voice.wav` (16 bit) moves their face to a recorded voice; add
+//! `--idle 0.041667` to keep the rest of the face alive.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
 
 use bevy_math::Vec3;
+use foreplay_motion::speech::{Talk, spell};
+use foreplay_people::FaceMuscles;
 use foreplay_people::basis::head_size_offset;
 use foreplay_persona::dna_v28::DnaV28Document;
 use foreplay_persona::dna_v28_runtime::DnaV28Character;
@@ -32,6 +38,7 @@ use foreplay_persona::face_build::FaceBuild;
 use foreplay_persona::face_cast::{cast_member, default_cast_member};
 use foreplay_persona::face_control::{FaceControls, FaceMesh};
 use foreplay_persona::face_curves::{PHONE_SHAPES, muscles};
+use foreplay_persona::face_instinct_bridge::instinct_to_face_muscles;
 use foreplay_persona::face_space::{FaceRig, vertex_normals};
 use foreplay_persona::face_tissue::FaceTissue;
 use foreplay_persona::mouth::MouthRig;
@@ -176,6 +183,30 @@ fn curves(v: &serde_json::Value) -> Curves {
     map.iter().map(|(k, v)| (plain(k), v.as_f64().unwrap_or(0.0) as f32)).collect()
 }
 
+/// First channel and rate of a 16 bit wav file.
+fn wav(path: &str) -> (Vec<f32>, u32) {
+    let b = std::fs::read(path).expect("read the wav");
+    let u32_at = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().expect("wav"));
+    let (mut at, mut channels, mut rate) = (12, 1, 0);
+    while at + 8 <= b.len() {
+        let (from, size) = (at + 8, u32_at(at + 4) as usize);
+        match &b[at..at + 4] {
+            b"fmt " => {
+                assert_eq!(b[from + 14], 16, "a 16 bit wav, please");
+                (channels, rate) = (usize::from(b[from + 2]), u32_at(from + 4));
+            }
+            b"data" => {
+                let data = &b[from..(from + size).min(b.len())];
+                let one = |c: &[u8]| f32::from(i16::from_le_bytes([c[0], c[1]])) / 32768.0;
+                return (data.chunks_exact(2 * channels).map(one).collect(), rate);
+            }
+            _ => {}
+        }
+        at = from + size + size % 2;
+    }
+    panic!("no sound in {path}");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
@@ -186,7 +217,16 @@ fn main() {
     let other = value("--dna").map(|p| Other::open(p));
     // Turn, nod (degrees) of the head, per frame of a clip.
     let mut turns: Vec<[f32; 2]> = Vec::new();
+    let mut spoken: Vec<FaceMuscles> = Vec::new();
+    if let Some(text) = value("--say") {
+        let seconds = value("--seconds").map_or(2.0, |v| v.parse().expect("--seconds"));
+        spoken = Talk::builtin().say(&spell(text, seconds), seconds, 24.0).iter().map(instinct_to_face_muscles).collect();
+    } else if let Some(path) = value("--hear") {
+        let (voice, rate) = wav(path);
+        spoken = Talk::builtin().hear(&voice, rate, 24.0).iter().map(instinct_to_face_muscles).collect();
+    }
     let frames: Vec<(String, Curves)> = match value("--clip") {
+        None if !spoken.is_empty() => vec![(String::new(), Curves::new()); spoken.len()],
         None if value("--frames").is_some() => vec![(String::new(), Curves::new()); number("--frames", 1)],
         None => std::iter::once("neutral")
             .chain(PHONE_SHAPES)
@@ -281,7 +321,7 @@ fn main() {
     for i in (number("--from", 0)..=last).step_by(number("--step", 1)) {
         let (name, c) = &frames[i];
         let turn = turns.get(i).copied().unwrap_or_default();
-        let mut m = muscles(|n| c.get(n).copied().unwrap_or(0.0));
+        let mut m = spoken.get(i).copied().unwrap_or_else(|| muscles(|n| c.get(n).copied().unwrap_or(0.0)));
         if let Some(step) = idle {
             m = rest.under(&m, i as f32 * step);
         }

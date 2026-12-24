@@ -61,6 +61,8 @@
 //! * [`swim`]: crawl, breaststroke, treading water and more, without clips.
 //! * [`duo`]: moves for two people: greeting, hugging, holding hands, talking,
 //!   arguing; hands land on the other body and do not pass through it.
+//! * [`speech`]: lips and jaw of a talking face, from words or from a voice,
+//!   learned from filmed people.
 //!
 //! Units: metres, seconds, Y up, characters face +Z in their own frame.
 
@@ -89,6 +91,7 @@ pub mod rig_instinct;
 pub mod runout;
 pub mod runtime;
 pub mod skeleton;
+pub mod speech;
 pub mod swim;
 
 pub use bevy_math::{Quat, Vec3};
