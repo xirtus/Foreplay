@@ -22,7 +22,7 @@ fn hash(p: Vec2) -> f32 {
     ((q.x + q.y + 2.0 * k) * (q.x + k) * 7.13).rem_euclid(1.0)
 }
 
-fn noise(p: Vec2) -> f32 {
+pub fn noise(p: Vec2) -> f32 {
     let (i, f) = (p.floor(), p - p.floor());
     let w = f * f * (3.0 - 2.0 * f);
     let at = |a: f32, b: f32| hash(i + vec2(a, b));
@@ -149,7 +149,7 @@ const LOOK: Vec2 = vec2(0.088, 0.041);
 const BALL: f32 = 0.0190;
 
 /// Height of a traced line at x, smooth through its points.
-fn along(line: &Line, x: f32) -> f32 {
+pub fn along(line: &Line, x: f32) -> f32 {
     let i = line.partition_point(|p| p[0] < x).clamp(1, line.len() - 1);
     let at = |k: isize| line[(i as isize + k).clamp(0, line.len() as isize - 1) as usize];
     let ([x0, y0], [x1, y1]) = (at(-1), at(0));
@@ -707,7 +707,7 @@ impl Garibaldi {
     }
 }
 
-fn ripple(p: Vec3) -> f32 {
+pub fn ripple(p: Vec3) -> f32 {
     let q = vec2(p.x + 0.35 * p.y, p.z - 0.2 * p.y) * 5.2;
     let warp = vec2(noise(q * 0.9), noise(q * 0.9 + 31.0)) * 0.9;
     let line = |q: Vec2| (1.0 - noise(q).abs()).powi(7);
