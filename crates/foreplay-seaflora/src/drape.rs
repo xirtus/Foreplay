@@ -4,7 +4,9 @@
 //! that keep their length, a rim that has grown longer than the middle, a little weight, drag, and
 //! eddies. It is solved once per shape (position based dynamics) and then reused.
 use crate::rng::{Rng, wander};
+use crate::{Dial, Style};
 use bevy_math::{Quat, Vec2, Vec3};
+use std::borrow::Cow;
 
 /// What hangs, and the water it hangs in. Metres and seconds.
 #[derive(Clone, Copy, Debug)]
@@ -53,6 +55,89 @@ impl Draped {
     #[must_use]
     pub const fn index(&self, strap: usize, across: usize, along: usize) -> usize {
         (strap * self.grid[1] + along) * self.grid[0] + across
+    }
+
+    /// The same blade stiffer or limper, flatter or more ruffled, without solving it again. The
+    /// middle of every strap keeps its length.
+    pub(crate) fn styled(&self, style: &Style) -> Cow<'_, Self> {
+        if style.plain(Dial::Softness) && style.plain(Dial::Ruffle) {
+            Cow::Borrowed(self)
+        } else {
+            let [soft, ruffle] = [Dial::Softness, Dial::Ruffle].map(|d| style.times(d));
+            // leather hardly waves: past the usual it takes more to see it
+            Cow::Owned(self.reshaped(soft, ruffle + 1.5 * (ruffle - 1.0).max(0.0)))
+        }
+    }
+
+    fn reshaped(&self, soft: f32, ruffle: f32) -> Self {
+        let [nx, ny] = self.grid;
+        let mut out = self.clone();
+        for k in 0..self.straps {
+            let mid = |j: usize| self.points[self.index(k, nx / 2, j)];
+            let across =
+                |j: usize| self.points[self.index(k, nx - 1, j)] - self.points[self.index(k, 0, j)];
+            let start = (mid(2.min(ny - 1)) - mid(0)).normalize_or(Vec3::Y);
+            let mut at = mid(0);
+            for j in 0..ny {
+                let step = mid(j) - mid(j.saturating_sub(1));
+                let was = (mid((j + 1).min(ny - 1)) - mid(j.saturating_sub(1))).normalize_or(start);
+                // stiff: it goes on the way it starts; limp: its own weight takes it down
+                let t = j as f32 / (ny - 1) as f32;
+                let to = |d: Vec3| {
+                    if soft < 1.0 {
+                        (d * soft + start * (1.0 - soft) * (0.35 + 0.65 * d.dot(start).max(0.0)))
+                            .normalize_or(start)
+                    } else {
+                        (d - Vec3::Y * ((soft - 1.0) * 1.6 * ease(t * 2.5))).normalize_or(d)
+                    }
+                };
+                at += to(step.normalize_or(start)) * step.length();
+                let turn = Quat::from_rotation_arc(was, to(was));
+                // the way across, without its small waves
+                let side = (j.saturating_sub(4)..(j + 5).min(ny))
+                    .map(across)
+                    .sum::<Vec3>()
+                    .normalize_or(Vec3::X);
+                for i in 0..nx {
+                    let q = self.index(k, i, j);
+                    let d = self.points[q] - mid(j);
+                    let flat = side * d.dot(side);
+                    out.points[q] = at + turn * (flat + (d - flat) * ruffle);
+                }
+            }
+        }
+        // straps that were one blade stay one blade
+        for k in 1..self.straps {
+            for j in 0..ny {
+                let (a, b) = (self.index(k - 1, nx - 1, j), self.index(k, 0, j));
+                if self.points[a].distance_squared(self.points[b]) < 1e-10 {
+                    let mid = (out.points[a] + out.points[b]) * 0.5;
+                    (out.points[a], out.points[b]) = (mid, mid);
+                }
+            }
+        }
+        out.normals = self
+            .normals
+            .iter()
+            .enumerate()
+            .map(|(q, n)| {
+                // each normal turns the way the cloth round it has turned
+                let (i, j, k) = (q % nx, q / nx % ny, q / (nx * ny));
+                let frame = |p: &[Vec3]| {
+                    let x = p[self.index(k, (i + 1).min(nx - 1), j)]
+                        - p[self.index(k, i.saturating_sub(1), j)];
+                    let y = p[self.index(k, i, (j + 1).min(ny - 1))]
+                        - p[self.index(k, i, j.saturating_sub(1))];
+                    let f = x.cross(y).normalize_or(*n);
+                    let x = x.normalize_or(f.any_orthonormal_vector());
+                    [x, f, x.cross(f)]
+                };
+                let (was, is) = (frame(&self.points), frame(&out.points));
+                (is[0] * n.dot(was[0]) + is[1] * n.dot(was[1]) + is[2] * n.dot(was[2]))
+                    .normalize_or(is[1])
+            })
+            .collect();
+        out
     }
 }
 

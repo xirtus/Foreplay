@@ -1786,7 +1786,7 @@
     "id": "learned-motion",
     "name": "Instinct (procedural animation)",
     "category": "character",
-    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading), running out a stumble with procedural steps, riding anything with bars (riding::Astride) with a rider's own weight on the bike (balance::Balance: surging under the brakes, rocking the bike while pedalling, shoulders and eyes first into a bend), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading), running out a stumble with procedural steps, riding anything with bars (riding::Astride) with a rider's own weight on the bike (balance::Balance: surging under the brakes, rocking the bike while pedalling, shoulders and eyes first into a bend), talking faces learned from filmed people (speech::Talk: from words or from a recorded voice), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
@@ -1811,6 +1811,7 @@
       "riding::Astride",
       "balance::Balance",
       "own::database",
+      "speech::Talk",
       "foreplay_people::Mover"
     ],
     "used_by": [],
@@ -2958,11 +2959,12 @@
     "id": "seaflora",
     "name": "Flora under water",
     "category": "vegetation",
-    "summary": "Sea plants grown from a seed: turtle and manatee grass, floating sargassum, halimeda, turf, sea lettuce, peacock's tail, giant kelp from holdfast to floating canopy, and what grows under it: oarweed, walking kelp, red sheets, sea comb and stony pink coral weed. Ruffles are solved from growth and kelp hangs from a cloth solver, not drawn. Four detail levels of one shape, patchy meadows, one WGSL function that bends, trails and flutters them with any water speed (surge, current, swimmers), and one that gives wrinkles, veins and crust close up without textures.",
+    "summary": "Sea plants grown from a seed: turtle and manatee grass, floating sargassum, halimeda, turf, sea lettuce, peacock's tail, giant kelp from holdfast to floating canopy, and what grows under it: oarweed, walking kelp, red sheets, sea comb and stony pink coral weed. Ruffles are solved from growth and kelp hangs from a cloth solver, not drawn. Four detail levels of one shape, 8 to 14 sliders a plant (length, fullness, softness, age, colour, material and more), patchy meadows, one WGSL function that bends, trails and flutters them with any water speed (surge, current, swimmers), and one that gives wrinkles, veins and crust close up without textures.",
     "status": "experimental",
     "crate": "foreplay-seaflora",
     "paths": [
       "crates/foreplay-seaflora/src/lib.rs",
+      "crates/foreplay-seaflora/src/style.rs",
       "crates/foreplay-seaflora/src/mesh.rs",
       "crates/foreplay-seaflora/src/frill.rs",
       "crates/foreplay-seaflora/src/drape.rs",
@@ -2975,6 +2977,10 @@
     ],
     "entry": [
       "grow",
+      "Style",
+      "Dial",
+      "knobs",
+      "habit",
       "SeaPlant",
       "SeaLod",
       "SWAY_WGSL",
