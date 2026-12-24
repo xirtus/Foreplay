@@ -15,6 +15,31 @@ so measure the water over each rock, and point `canopy_heading` down the current
 space, before its yaw). A handful of plants per depth step of about a metre is enough. `kelp::rope_points` says where a rope
 runs, for hands and hiding fish. `Hero` kelp is for one plant right at the camera.
 
+## Changing them
+
+Every plant has its own sliders (`knobs(plant)`: key, label, hint, unit, ends, usual value, and which
+to show first). A `Style` holds where they stand:
+
+```rust
+let mut style = Style::new(SeaPlant::Oarweed);
+style.set(Dial::Stalk, 130.0);            // centimetres; clamped to its ends
+style.set(Dial::Softness, 1.6);           // 0 stiff, 1 as in nature, 2 limp
+style.colour = Some([0.01, 0.06, 0.09]);  // the leaves; stems stay brown
+style.material = Some(Skin::Film);        // one of MATERIALS
+let plant = style.grow(seed, SeaLod::Near);
+let another = style.varied(0.2, 77);      // the same bed, no two plants alike
+```
+
+Shape: length, width, fullness, forks, spread, softness, ruffles, age, and per plant stalk height,
+straps, gas berries, water depth, canopy. Colour: hue, strength, brightness, light through it. With
+all at their usual value a style grows what `grow` gives. A seed stays the same plant while a slider
+moves. Nothing is solved again: a stiffer or limper kelp blade turns each step of the settled cloth
+towards its base or towards the ground and keeps its length. So a `Near` plant takes 2 ms or less
+after the first one, and a slider can be live. Fuller plants cost more triangles, in step with the
+slider. `habit(plant)` says where it usually stands: ground, spacing, sizes, slope, tilt and depth.
+
+In the gallery: `sea_gallery OUT oarweed --set softness=0 --colour 0.1,0.02,0.06 --material "Thin film"`.
+
 ## Drawing them
 
 1. Upload `SeaVertex` (22 floats: position 3, normal 3, colour 4, look 4, sway 4, hold 4).
