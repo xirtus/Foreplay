@@ -3,6 +3,7 @@
 //! from photographs in the public domain (iNaturalist, CC0).
 
 use crate::down::{BARB, fluff};
+use crate::eye::{self, AnimalEye};
 use crate::hummingbird_inside::{self as inside, BONE, SOFT};
 use crate::macaw::{branch, hash, noise, quilt, toes, top, tube, wood};
 use crate::toucan_inside;
@@ -20,7 +21,6 @@ const MOSS: u16 = 1;
 const SKIN: u16 = 2;
 const UPPER: u16 = 3;
 const LOWER: u16 = 4;
-const EYE: u16 = 5;
 const FOOT: u16 = 6;
 const CLAW: u16 = 7;
 const BARK: u16 = 8;
@@ -63,8 +63,6 @@ pub struct Toucan {
     pub tris: Vec<Tri>,
     body: Loft,
     feathers: Vec<Feather3>,
-    gaze: [Vec3; 2],
-    eye: [Vec3; 2],
     /// Its eye at rest.
     mark: Vec3,
     /// Which feathers' normals are on their own upper side.
@@ -148,20 +146,20 @@ impl Toucan {
             c.uv = vec2(a, r);
             c
         });
-        let (mut eye, mut gaze) = ([Vec3::ZERO; 2], [Vec3::ZERO; 2]);
+        let mut eye = [Vec3::ZERO; 2];
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let r = side * spot.y;
             let n = (body.out(spot.x, r) + Vec3::Z * 0.08).normalize();
             let at = body.at(spot.x, r) - n * (BALL - 1.6);
-            (eye[i], gaze[i]) = (at, n);
-            sheet(&mut tris, EYE + i as u16 * 32, 80, 60, |u, v| {
-                let d = vec3(
-                    (u * TAU).cos() * (v * PI).sin(),
-                    (v * PI).cos(),
-                    (u * TAU).sin() * (v * PI).sin(),
-                );
-                corner(at + d * BALL, d, Vec3::ZERO)
-            });
+            eye[i] = at;
+            eye::set(
+                &mut tris,
+                AnimalEye::Toucan,
+                at,
+                [n, Vec3::Z],
+                [BALL, 0.76 * BALL],
+                |p| p,
+            );
             let x = n.cross(Vec3::Y).normalize();
             let y = x.cross(n);
             for (big, fat) in [(5.45, 0.62), (6.45, 0.60)] {
@@ -198,9 +196,7 @@ impl Toucan {
                 c.n = (tip - c.p).normalize_or(c.n);
             }
             for i in 0..2 {
-                let tip = air.bend(eye[i] + gaze[i], lone(1));
                 eye[i] = air.bend(eye[i], lone(1));
-                gaze[i] = (tip - eye[i]).normalize();
             }
         }
         // The branch climbs across the picture, the bird sits askew on it.
@@ -352,8 +348,6 @@ impl Toucan {
             tris,
             body,
             feathers: kept,
-            gaze,
-            eye,
             mark: back,
             up,
         }
@@ -502,18 +496,7 @@ impl Toucan {
                 );
                 plain(colour, 0.85, 0.02, n)
             }
-            _ if kind % 32 == EYE => {
-                let i = usize::from(kind / 32);
-                let d = (c.p - self.eye[i]) / BALL;
-                let rho = d.cross(self.gaze[i]).length() / 0.74;
-                let turn = d.dot(self.gaze[i].cross(Vec3::Y).normalize()).atan2(d.y);
-                // Dark brown, a thread paler at the rim.
-                let line = 0.7 + 0.5 * noise(vec2(turn * 22.0, rho * 3.0));
-                let colour = Vec3::splat(0.0025)
-                    .lerp(vec3(0.050, 0.020, 0.009) * line, smooth(0.50, 0.56, rho))
-                    .lerp(Vec3::splat(0.006), smooth(0.92, 1.0, rho));
-                plain(colour, 0.05, 0.036, d)
-            }
+
             _ => {
                 debug_assert_eq!(kind, PLAIN);
                 plain(c.colour, 0.6, 0.04, c.n)

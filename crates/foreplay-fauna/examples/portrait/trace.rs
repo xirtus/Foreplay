@@ -1,5 +1,6 @@
 //! A small path tracer: one sun, a soft sky, a lens, on the processor.
 
+use crate::eye::{Met, SIGHT, Sight, mirrors};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -72,7 +73,7 @@ impl Rng {
         z = (z ^ z >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
         ((z ^ z >> 31) >> 40) as f32 / (1u64 << 24) as f32
     }
-    fn disc(&mut self) -> Vec2 {
+    pub fn disc(&mut self) -> Vec2 {
         let (r, a) = (self.next().sqrt(), self.next() * TAU);
         vec2(a.cos(), a.sin()) * r
     }
@@ -87,8 +88,19 @@ pub struct Hit {
 
 pub type Water<'a> = dyn Fn(Vec3, f32) -> (Vec3, Vec3) + Sync + 'a;
 
+/// The first thing on a ray.
+struct Found {
+    t: f32,
+    m: Matter,
+    p: Vec3,
+    face: Vec3,
+    /// Which eye, if it is one.
+    eye: Option<(usize, Met)>,
+}
+
 pub struct Scene<'a> {
     pub tris: Vec<Tri>,
+    eyes: Vec<Sight>,
     nodes: Vec<Node>,
     /// The matter at this place of this kind; none lets the ray pass.
     /// The last number is the width of a pixel there.
@@ -118,6 +130,11 @@ pub struct Lens {
 
 impl<'a> Scene<'a> {
     pub fn build(mut self) -> Self {
+        self.eyes = self
+            .tris
+            .extract_if(.., |t| t.kind == SIGHT)
+            .map(|t| Sight::new(&t))
+            .collect();
         let n = self.tris.len();
         let boxes: Vec<(Vec3, Vec3)> = self
             .tris
@@ -143,6 +160,7 @@ impl<'a> Scene<'a> {
     ) -> Self {
         Self {
             tris,
+            eyes: Vec::new(),
             nodes: Vec::new(),
             matter,
             sky,
@@ -171,21 +189,54 @@ impl<'a> Scene<'a> {
         )
     }
 
+    /// What is outside of the eyes bends light like this.
+    fn outside(&self) -> f32 {
+        if self.water.is_some() { 1.334 } else { 1.0 }
+    }
+
     /// The first thing on the way that is really there.
-    fn cast(&self, from: Vec3, d: Vec3, far: f32, fine: f32) -> Option<(Hit, Matter, Vec3, Vec3)> {
+    fn cast(&self, from: Vec3, d: Vec3, far: f32, fine: f32) -> Option<Found> {
+        let mut eye: Option<(usize, Met)> = None;
+        for (i, s) in self.eyes.iter().enumerate() {
+            if let Some(m) = s.meet(from, d, eye.map_or(far, |e| e.1.t)) {
+                eye = Some((i, m));
+            }
+        }
+        let far = eye.map_or(far, |e| e.1.t);
         let mut start = 0.0;
         for _ in 0..12 {
-            let h = self.nearest(from, d, start, far)?;
+            let Some(h) = self.nearest(from, d, start, far) else {
+                break;
+            };
             let (c, face) = self.corner(&h);
             let front = face.dot(d) < 0.0;
             let kind = self.tris[h.tri as usize].kind;
             if let Some(m) = (self.matter)(kind, &c, front, fine * h.t) {
-                let face = if front { face } else { -face };
-                return Some((h, m, c.p, face));
+                return Some(Found {
+                    t: h.t,
+                    m,
+                    p: c.p,
+                    face: if front { face } else { -face },
+                    eye: None,
+                });
             }
             start = h.t * 1.000_01 + 1e-5;
         }
-        None
+        // Wet, white or clear.
+        eye.map(|(i, m)| Found {
+            t: m.t,
+            m: Matter {
+                colour: Vec3::ZERO,
+                through: Vec3::ZERO,
+                rough: if m.clear { 0.09 } else { 0.22 },
+                gloss: mirrors(1.0, self.outside()).max(0.004),
+                n: m.n,
+                film: Vec2::ZERO,
+            },
+            p: from + d * m.t,
+            face: m.n,
+            eye: Some((i, m)),
+        })
     }
 
     fn nearest(&self, from: Vec3, d: Vec3, start: f32, far: f32) -> Option<Hit> {
@@ -248,9 +299,7 @@ impl<'a> Scene<'a> {
     fn trace(&self, mut from: Vec3, mut d: Vec3, fine: f32, rng: &mut Rng) -> Vec3 {
         let (mut sum, mut left) = (Vec3::ZERO, Vec3::ONE);
         for bounce in 0..5 {
-            let Some((hit, m, p, face)) =
-                self.cast(from, d, 1e6, if bounce == 0 { fine } else { 0.0 })
-            else {
+            let Some(found) = self.cast(from, d, 1e6, if bounce == 0 { fine } else { 0.0 }) else {
                 sum += left
                     * if bounce == 0 {
                         (self.backdrop)(d)
@@ -260,8 +309,22 @@ impl<'a> Scene<'a> {
                 break;
             };
             if let (0, Some(water)) = (bounce, self.water) {
-                let (stays, adds) = water(d, hit.t);
+                let (stays, adds) = water(d, found.t);
                 (left, sum) = (stays, adds);
+            }
+            let Found {
+                mut m,
+                p,
+                face,
+                mut eye,
+                ..
+            } = found;
+            if let Some((i, met)) = &eye {
+                let (white, haze) = self.eyes[*i].white(met);
+                if rng.next() < haze {
+                    m.colour = white;
+                    eye = None;
+                }
             }
             let mut n = if m.n.dot(face) < 0.0 { -m.n } else { m.n };
             if n.dot(d) > -0.02 {
@@ -292,7 +355,11 @@ impl<'a> Scene<'a> {
                 sum += left * lit * self.sunlight * self.sunny(p + out * off, sun);
             }
             // On to the next: a gleam, through, or back.
-            let fresnel = m.mirror(-n.dot(d));
+            let fresnel = if found.eye.is_some() {
+                Vec3::splat(mirrors(-n.dot(d), self.outside()).max(0.002))
+            } else {
+                m.mirror(-n.dot(d))
+            };
             let gleam = fresnel.max_element() * (1.0 - 0.6 * m.rough);
             // Of a black thing the gleam is most of what there is to see.
             let dull = m.colour.max_element() + m.through.max_element();
@@ -311,6 +378,17 @@ impl<'a> Scene<'a> {
                 }
                 left *= fresnel / shiny;
                 from = p + face * off;
+            } else if let Some((i, met)) = &eye {
+                left *= (Vec3::ONE - fresnel) / (1.0 - shiny);
+                let within = self.eyes[*i].within(met, d, sun, self.outside(), rng);
+                if let Some((at, add, out)) = within.lit {
+                    sum += left * add * self.sunlight * self.sunny(at + out * off, sun);
+                }
+                let Some((at, way, keeps)) = within.on else {
+                    break;
+                };
+                left *= keeps;
+                (from, d) = (at + way * off, way);
             } else {
                 let r = rng.disc();
                 let up_ = (1.0 - r.length_squared()).max(0.0).sqrt();
@@ -398,6 +476,8 @@ impl<'a> Scene<'a> {
     }
 
     pub fn picture(&self, lens: &Lens, size: (usize, usize), rays: usize) -> Vec<Vec3> {
+        let near = crate::eye::near(&self.eyes, lens);
+        let lens = near.as_ref().unwrap_or(lens);
         self.expose(lens, size, rays, &|eye, d, fine, rng| {
             self.trace(eye, d, fine, rng)
         })

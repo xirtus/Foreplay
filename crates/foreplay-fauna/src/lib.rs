@@ -74,6 +74,7 @@ pub mod salmon;
 pub mod sea_lion;
 pub mod sea_otter;
 pub mod shape;
+pub mod shark;
 mod skeleton;
 pub mod swim;
 pub mod toucan;

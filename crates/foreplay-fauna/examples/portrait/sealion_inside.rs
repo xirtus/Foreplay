@@ -8,9 +8,10 @@
 //! after the review PMC7150363; bone counts and the rest are general knowledge). Places are millimetres in the plan
 //! of `sea_lion`: ahead is +x; the side towards us, +z, is its right.
 
+use crate::eye::{self, AnimalEye};
 use crate::flamingo_inside::{ARTERY, Bow, NERVE, RING, VEIN};
 use crate::hummingbird_inside::{BONE, Clay, DEEP, IVORY, MEAT, RED, SINEW, SOFT, look};
-use crate::sealion::{EYE, SeaLion, skull};
+use crate::sealion::{SeaLion, skull};
 use crate::smooth;
 use crate::trace::{Corner, Matter, Tri};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -229,11 +230,17 @@ fn head(c: &mut Clay) {
             ],
             |_| 6.0,
         );
-        crate::sheet(c.tris, EYE + u16::from(s < 0.0), 60, 40, |u, v| {
-            let (a, b) = (u * TAU, v * PI);
-            let n = vec3(b.sin() * a.cos(), b.cos(), b.sin() * a.sin());
-            crate::corner(EYE_AT * vec3(1.0, 1.0, s) + n * BALL, n, Vec3::ZERO)
-        });
+        eye::set(
+            c.tris,
+            AnimalEye::SeaLion,
+            EYE_AT * vec3(1.0, 1.0, s),
+            [
+                foreplay_fauna::sea_lion::look() * vec3(1.0, 1.0, s),
+                Vec3::X,
+            ],
+            [BALL, 0.80 * BALL],
+            |p| p,
+        );
         // Muscles that turn the ball.
         for k in 0..5 {
             let a = k as f32 / 5.0 * TAU;

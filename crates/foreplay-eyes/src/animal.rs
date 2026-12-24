@@ -7,12 +7,17 @@
 //!
 //! Most of what an animal shows of its eye is cornea. Its white is brown and
 //! hides behind the lids. Grazers have a bar for a pupil, which keeps the
-//! horizon in view; small cats have a slit.
+//! horizon in view, with dark grapes of iris that shade it from above; small
+//! cats have an upright oval. Whales, dolphins and rays let a flap down over
+//! theirs, which leaves a smile. A fish has a round lens too big for its
+//! pupil, and a gap beside it towards the nose.
+//!
+//! Shapes and colours were judged by eye on photographs of each kind.
 
 use bevy_math::Vec3;
 
 use crate::pigment::Pigment;
-use crate::{EyeAnatomy, EyeRecipe, IrisRecipe, ScleraRecipe};
+use crate::{Cells, EyeAnatomy, EyeRecipe, EyeSurface, IrisRecipe, ScleraRecipe};
 
 /// Whose eye it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,9 +34,9 @@ pub enum AnimalEye {
     Mouse,
     /// Amber to yellow, round.
     Wolf,
-    /// Gold green, an upright oval.
+    /// Amber to tan, an upright oval.
     Lynx,
-    /// Grey brown, round. Birds' eyes are nearly all iris and pupil.
+    /// Blood red, round. Birds' eyes are nearly all iris and pupil.
     Condor,
     /// Pale yellow, a small round pupil.
     Flamingo,
@@ -39,18 +44,38 @@ pub enum AnimalEye {
     Hummingbird,
     /// Straw yellow, round.
     Macaw,
-    /// Dark brown, round.
+    /// Olive green, darker round the pupil.
     Toucan,
-    /// Very large, dark brown.
+    /// Very large, brown; the pupil closes to an upright drop.
     SeaLion,
     /// Small and nearly black.
     SeaOtter,
-    /// Gold green, round, no lids.
+    /// Silver blue with a bright rim, drawn out to the nose, no lids.
     Garibaldi,
     /// Pale green gold, a lying oval.
     LeopardShark,
-    /// Dark gold, a lying oval.
+    /// Dark, with a fringed flap over the pupil.
     BatRay,
+    /// Dark red brown, a lying bar under a heavy fringe.
+    Camel,
+    /// Bright yellow, round, very large.
+    Owl,
+    /// Dark brown, round.
+    Crow,
+    /// Gold to copper, drawn out to the nose, no lids.
+    Salmon,
+    /// Nearly black with a thin pale ring round the pupil.
+    Turtle,
+    /// Dark blue, round. It looks black from afar.
+    WhiteShark,
+    /// Dark brown with a pale blue rim; a flap over the pupil.
+    Orca,
+    /// Brown with a pale blue rim; a flap over the pupil.
+    Dolphin,
+    /// Brown, small for the size of its owner; a flap over the pupil.
+    BlueWhale,
+    /// Dark brown; a flap over the pupil.
+    SpermWhale,
 }
 
 impl AnimalEye {
@@ -75,57 +100,214 @@ impl AnimalEye {
             Self::Garibaldi => 8.3,
             Self::LeopardShark => 11.2,
             Self::BatRay => 11.2,
+            Self::Camel => 19.0,
+            Self::Owl => 19.0,
+            Self::Crow => 6.6,
+            Self::Salmon => 9.0,
+            Self::Turtle => 15.0,
+            Self::WhiteShark => 21.0,
+            Self::Orca => 24.0,
+            Self::Dolphin => 15.0,
+            Self::BlueWhale => 74.0,
+            Self::SpermWhale => 32.0,
+        }
+    }
+
+    /// What its eye does with light: the hazy rim of the cornea, and the
+    /// crystals in the iris of a fish.
+    #[must_use]
+    pub fn surface(self) -> EyeSurface {
+        let (rim_haze, halo, iris_sheen) = match self {
+            Self::Orca | Self::Dolphin | Self::BlueWhale | Self::SpermWhale => {
+                (0.60, Vec3::new(1.1, 2.0, 3.6), 0.0)
+            }
+            Self::Horse | Self::Camel => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
+            Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
+            Self::LeopardShark | Self::WhiteShark | Self::BatRay => (0.35, Vec3::ONE, 0.03),
+            _ => (0.30, Vec3::ONE, 0.0),
+        };
+        EyeSurface { rim_haze, halo, iris_sheen, ..EyeSurface::default() }
+    }
+
+    /// The proportions of its eye and the colours in its iris.
+    fn look(self) -> Look {
+        const RUFF: [f32; 3] = [0.012, 0.008, 0.006];
+        const DARK: Vec3 = Vec3::new(0.05, 0.035, 0.03);
+        // Share of cornea, share and form of the pupil, and the colours of
+        // the iris round the pupil, out at the root, and at the very edge.
+        let look = |clear, open, shape, inner: [f32; 3], outer: [f32; 3], rim: [f32; 3]| Look {
+            clear,
+            dome: 1.13,
+            open,
+            shape,
+            drop: [0.0, 0.0],
+            veil: 0.0,
+            fringe: 0.0,
+            zone: 0.22,
+            hue: Hue::Cells(Cells { inner: inner.into(), outer: outer.into(), rim: rim.into() }),
+            // The brown behind the lids.
+            white: Vec3::new(0.20, 0.12, 0.08),
+        };
+        let round = [1.0, 1.0];
+        match self {
+            Self::Deer => Look {
+                hue: Hue::Melanin(Pigment::new(7.5, 5.0), Pigment::new(6.0, 5.0)),
+                ..look(0.80, 0.36, [1.65, 0.85], RUFF, RUFF, RUFF)
+            },
+            Self::Horse => Look {
+                veil: 0.17,
+                fringe: 1.0,
+                ..look(0.80, 0.34, [1.75, 0.80], [0.040, 0.016, 0.007], [0.066, 0.027, 0.011], RUFF)
+            },
+            Self::Camel => Look {
+                veil: 0.24,
+                fringe: 1.0,
+                ..look(0.80, 0.32, [1.65, 0.85], [0.050, 0.014, 0.007], [0.085, 0.024, 0.010], RUFF)
+            },
+            Self::Bear => look(0.76, 0.36, round, [0.110, 0.036, 0.018], [0.075, 0.024, 0.013], RUFF),
+            Self::Raccoon => look(0.84, 0.50, round, [0.024, 0.013, 0.008], [0.019, 0.011, 0.007], RUFF),
+            Self::Mouse => look(0.92, 0.80, round, [0.010, 0.007, 0.006], [0.010, 0.007, 0.006], RUFF),
+            Self::Wolf => Look {
+                white: Vec3::new(0.045, 0.030, 0.022),
+                zone: 0.44,
+                ..look(0.76, 0.32, round, [0.070, 0.036, 0.012], [0.27, 0.172, 0.066], RUFF)
+            },
+            Self::Lynx => look(0.82, 0.27, [0.78, 1.22], [0.42, 0.24, 0.09], [0.50, 0.28, 0.10], RUFF),
+            Self::Condor => Look {
+                white: Vec3::new(0.62, 0.025, 0.018),
+                ..look(0.76, 0.37, round, [0.20, 0.010, 0.006], [0.32, 0.013, 0.008], RUFF)
+            },
+            Self::Flamingo => look(0.78, 0.24, round, [0.74, 0.66, 0.13], [0.68, 0.64, 0.17], RUFF),
+            Self::Hummingbird => {
+                look(0.90, 0.72, round, [0.022, 0.011, 0.008], [0.020, 0.010, 0.007], RUFF)
+            }
+            Self::Macaw => look(0.78, 0.38, round, [0.46, 0.44, 0.25], [0.66, 0.62, 0.27], RUFF),
+            Self::Toucan => look(0.80, 0.38, round, [0.030, 0.021, 0.005], [0.100, 0.098, 0.009], RUFF),
+            Self::Owl => Look {
+                dome: 1.06,
+                white: DARK,
+                ..look(0.86, 0.42, round, [0.86, 0.50, 0.012], [0.88, 0.62, 0.020], RUFF)
+            },
+            Self::Crow => Look {
+                white: DARK,
+                ..look(0.80, 0.42, round, [0.090, 0.025, 0.011], [0.120, 0.034, 0.014], RUFF)
+            },
+            Self::SeaLion => Look {
+                dome: 1.30,
+                drop: [-std::f32::consts::FRAC_PI_2, 0.30],
+                ..look(0.86, 0.34, [0.55, 1.25], [0.062, 0.026, 0.017], [0.105, 0.045, 0.030], RUFF)
+            },
+            Self::SeaOtter => Look {
+                dome: 1.25,
+                ..look(0.84, 0.42, [1.25, 0.80], [0.030, 0.016, 0.011], [0.042, 0.023, 0.016], RUFF)
+            },
+            Self::Garibaldi => Look {
+                dome: 1.35,
+                drop: [0.0, 0.24],
+                white: Vec3::new(0.75, 0.25, 0.02),
+                ..look(0.90, 0.47, round, [0.30, 0.42, 0.62], [0.075, 0.15, 0.32], [0.90, 0.88, 0.76])
+            },
+            Self::Salmon => Look {
+                dome: 1.35,
+                drop: [0.0, 0.20],
+                white: Vec3::new(0.22, 0.20, 0.12),
+                ..look(0.88, 0.50, round, [0.66, 0.44, 0.17], [0.36, 0.20, 0.060], [0.85, 0.70, 0.36])
+            },
+            Self::LeopardShark => Look {
+                dome: 1.35,
+                white: Vec3::new(0.42, 0.42, 0.36),
+                ..look(0.86, 0.40, [1.50, 0.70], [0.25, 0.25, 0.14], [0.16, 0.17, 0.10], [0.32, 0.32, 0.20])
+            },
+            Self::BatRay => Look {
+                dome: 1.35,
+                veil: 0.62,
+                fringe: 0.35,
+                white: Vec3::new(0.36, 0.33, 0.26),
+                ..look(0.88, 0.50, [1.30, 0.95], [0.055, 0.042, 0.024], [0.04, 0.03, 0.018], [0.12, 0.09, 0.045])
+            },
+            Self::Turtle => Look {
+                dome: 1.40,
+                white: DARK,
+                ..look(0.80, 0.46, round, [0.034, 0.022, 0.017], [0.022, 0.013, 0.010], [0.26, 0.31, 0.30])
+            },
+            Self::WhiteShark => Look {
+                dome: 1.35,
+                white: Vec3::new(0.60, 0.58, 0.54),
+                ..look(0.90, 0.56, round, [0.010, 0.024, 0.060], [0.013, 0.032, 0.078], [0.012, 0.02, 0.04])
+            },
+            Self::Orca | Self::Dolphin | Self::BlueWhale | Self::SpermWhale => {
+                let (inner, outer) = match self {
+                    Self::Orca => ([0.050, 0.022, 0.013], [0.032, 0.015, 0.010]),
+                    Self::Dolphin => ([0.075, 0.034, 0.019], [0.048, 0.022, 0.013]),
+                    Self::BlueWhale => ([0.065, 0.034, 0.022], [0.045, 0.024, 0.016]),
+                    _ => ([0.040, 0.021, 0.014], [0.028, 0.015, 0.011]),
+                };
+                Look {
+                    dome: 1.45,
+                    veil: 0.66,
+                    white: Vec3::new(0.15, 0.10, 0.085),
+                    ..look(0.80, 0.50, [1.45, 0.92], inner, outer, RUFF)
+                }
+            }
         }
     }
 }
 
+/// How the iris gets its colour.
+enum Hue {
+    Melanin(Pigment, Pigment),
+    Cells(Cells),
+}
+
+/// What sets one kind of eye apart.
+struct Look {
+    /// Share of the globe that is cornea.
+    clear: f32,
+    /// Radius of the cornea over that of its rim: 1 is half a ball. Eyes that
+    /// see under water have flat ones.
+    dome: f32,
+    /// Pupil radius as a share of the cornea, and its form.
+    open: f32,
+    shape: [f32; 2],
+    drop: [f32; 2],
+    veil: f32,
+    fringe: f32,
+    /// How far out the colour round the pupil reaches.
+    zone: f32,
+    hue: Hue,
+    white: Vec3,
+}
+
 impl EyeRecipe {
-    /// An animal's eye in daylight.
+    /// An animal's eye in daylight. Its `+X` is towards the nose.
     #[must_use]
     pub fn animal(who: AnimalEye, seed: u32) -> Self {
-        // Share of the globe that is cornea, pupil radius as a share of the
-        // cornea, its shape, and the two pigments of the iris.
-        let p = Pigment::new;
-        let (clear, open, shape, inner, outer) = match who {
-            AnimalEye::Horse => (0.80, 0.34, [1.75, 0.80], p(5.0, 5.0), p(3.6, 5.0)),
-            AnimalEye::Deer => (0.80, 0.36, [1.65, 0.85], p(7.5, 5.0), p(6.0, 5.0)),
-            AnimalEye::Bear => (0.74, 0.36, [1.0, 1.0], p(5.6, 0.9), p(4.6, 1.0)),
-            AnimalEye::Raccoon => (0.80, 0.46, [1.0, 1.0], p(5.0, 0.3), p(4.6, 0.4)),
-            AnimalEye::Mouse => (0.90, 0.80, [1.0, 1.0], p(6.0, 0.0), p(6.0, 0.0)),
-            AnimalEye::Wolf => (0.72, 0.32, [1.0, 1.0], p(1.3, 2.8), p(0.8, 2.6)),
-            AnimalEye::Lynx => (0.82, 0.34, [0.72, 1.30], p(0.9, 2.4), p(0.62, 1.7)),
-            AnimalEye::Condor => (0.76, 0.42, [1.0, 1.0], p(3.0, 1.8), p(2.6, 1.6)),
-            AnimalEye::Flamingo => (0.78, 0.34, [1.0, 1.0], p(0.50, 8.0), p(0.50, 7.0)),
-            AnimalEye::Hummingbird => (0.88, 0.80, [1.0, 1.0], p(6.0, 0.0), p(6.0, 0.0)),
-            AnimalEye::Macaw => (0.78, 0.38, [1.0, 1.0], p(0.42, 7.0), p(0.40, 6.0)),
-            AnimalEye::SeaLion => (0.84, 0.58, [1.0, 1.0], p(5.6, 0.6), p(5.0, 0.8)),
-            AnimalEye::SeaOtter => (0.82, 0.56, [1.0, 1.0], p(5.8, 0.4), p(5.4, 0.6)),
-            AnimalEye::Garibaldi => (0.88, 0.46, [1.0, 1.0], p(0.35, 3.0), p(0.9, 4.0)),
-            AnimalEye::LeopardShark => (0.86, 0.34, [1.55, 0.72], p(0.5, 3.0), p(1.0, 2.4)),
-            AnimalEye::BatRay => (0.86, 0.40, [1.40, 0.80], p(2.2, 4.0), p(3.0, 3.0)),
-            AnimalEye::Toucan => (0.80, 0.50, [1.0, 1.0], p(4.6, 1.2), p(4.0, 1.4)),
-        };
+        let look = who.look();
         let man = EyeAnatomy::default();
-        let limbus_radius = clear * man.globe_radius;
+        let limbus_radius = look.clear * man.globe_radius;
         let anatomy = EyeAnatomy {
             limbus_radius,
-            cornea_radius: limbus_radius * 1.13,
+            cornea_radius: limbus_radius * look.dome,
             iris_root_depth: 0.9,
-            pupil_radius: open * limbus_radius,
-            pupil_shape: shape,
+            pupil_radius: look.open * limbus_radius,
+            pupil_shape: look.shape,
+            pupil_drop: look.drop,
+            veil: look.veil,
+            fringe: look.fringe,
             ..man
         };
-        let sclera = ScleraRecipe {
-            tint: Vec3::new(0.20, 0.12, 0.08),
-            seed: seed ^ 0xa11,
-            ..ScleraRecipe::default()
+        let sclera = ScleraRecipe { tint: look.white, seed: seed ^ 0xa11, ..ScleraRecipe::default() };
+        let (inner, outer, cells) = match look.hue {
+            Hue::Melanin(a, b) => (a, b, None),
+            Hue::Cells(c) => (Pigment::new(2.0, 1.0), Pigment::new(2.0, 1.0), Some(c)),
         };
         let iris = IrisRecipe {
             inner,
             outer,
-            collarette: 0.22,
+            cells,
+            collarette: look.zone,
             fibres: 3400,
-            crypts: 6,
+            crypts: if cells.is_some() { 0 } else { 6 },
             furrows: 5,
             freckles: 0,
             root_ring: 1.0,
@@ -149,5 +331,24 @@ mod tests {
         let lynx = EyeRecipe::animal(AnimalEye::Lynx, 1).anatomy;
         assert!(lynx.pupil_edge(up) > 1.5 * lynx.pupil_edge(0.0));
         assert!((EyeAnatomy::default().pupil_edge(0.7) - EyeAnatomy::default().pupil_radius).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_whale_shuts_its_pupil_to_a_smile() {
+        let up = std::f32::consts::FRAC_PI_2;
+        let orca = EyeRecipe::animal(AnimalEye::Orca, 1).anatomy;
+        let (a, b) = (orca.pupil_edge(0.0), orca.pupil_edge(up));
+        assert!(!orca.is_open(0.0, 0.0), "covered in the middle");
+        assert!(orca.is_open(0.8 * b, -up), "open below");
+        assert!(orca.is_open(0.93 * a, 0.0) && orca.is_open(0.93 * a, 2.0 * up), "and at both ends");
+        // No seam where the flap meets the rest of the iris.
+        let (low, high) = (orca.iris_rho(0.999 * b, up), orca.iris_rho(1.001 * b, up));
+        assert!((low - high).abs() < 0.01 && low > 0.2, "{low} {high}");
+    }
+
+    #[test]
+    fn a_fish_has_a_gap_towards_its_nose() {
+        let fish = EyeRecipe::animal(AnimalEye::Garibaldi, 1).anatomy;
+        assert!(fish.pupil_edge(0.0) > 1.2 * fish.pupil_edge(std::f32::consts::PI));
     }
 }

@@ -4,12 +4,13 @@
 
 use super::trace::{Corner, Matter, Rng, Tri};
 use super::{corner, sheet, smooth};
+use crate::eye::{self, AnimalEye};
 use crate::garibaldi::ripple;
 use crate::hummingbird_inside::{BONE, SOFT, look};
 use crate::macaw::tube;
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::garibaldi::{Fan, noise};
-use foreplay_fauna::salmon::{self, BALL, dye, eyes, fins, gape, iris, jaw, teeth};
+use foreplay_fauna::salmon::{self, BALL, dye, eyes, fins, gape, jaw, teeth};
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
@@ -20,7 +21,6 @@ const TOOTH: u16 = 5;
 const GUM: u16 = 6;
 const JAW: u16 = 7;
 /// Of every fish two, left and right.
-const EYE: u16 = 64;
 
 /// Swimming: a wave runs back along it.
 pub fn swim(p: Vec3) -> Vec3 {
@@ -40,14 +40,11 @@ fn other(p: Vec3) -> Vec3 {
 
 pub struct Salmon {
     pub tris: Vec<Tri>,
-    /// Middle, gaze and size of every eye.
-    eye: Vec<(Vec3, Vec3, f32)>,
 }
 
 /// One fish `fine` 1 for the net of a portrait, put into the river by `at`.
 fn fish(
     tris: &mut Vec<Tri>,
-    eye: &mut Vec<(Vec3, Vec3, f32)>,
     open: u8,
     fine: f32,
     swim: fn(Vec3) -> Vec3,
@@ -112,16 +109,18 @@ fn fish(
         }
     });
     for (k, p) in eyes().into_iter().enumerate() {
-        let kind = EYE + eye.len() as u16;
         let p = swim(p);
-        sheet(tris, kind, 64, 48, |u, v| {
-            let ((s, c), (t, q)) = ((u * TAU).sin_cos(), (v * PI).sin_cos());
-            let n = vec3(t * c, q, t * s);
-            corner(p + n * BALL, n, Vec3::ZERO)
-        });
-        let look = vec3(-0.16, 0.02, if k == 0 { 1.0 } else { -1.0 }).normalize();
-        let size = at(p + Vec3::X * BALL).distance(at(p));
-        eye.push((at(p), (at(p + look) - at(p)).normalize(), size));
+        eye::set(
+            tris,
+            AnimalEye::Salmon,
+            p,
+            [
+                vec3(-0.16, 0.02, if k == 0 { 1.0 } else { -1.0 }),
+                Vec3::NEG_X,
+            ],
+            [BALL, 0.86 * BALL],
+            |p| p,
+        );
     }
     let zero = at(Vec3::ZERO);
     for t in &mut tris[from..] {
@@ -159,8 +158,8 @@ impl Salmon {
     /// `open` shows the first without its skin: 1 to the muscles, 2 with its
     /// left side opened to the organs.
     pub fn new(open: u8, rng: &mut Rng) -> Self {
-        let (mut tris, mut eye) = (Vec::new(), Vec::new());
-        fish(&mut tris, &mut eye, open, 1.0, swim, |p| p);
+        let mut tris = Vec::new();
+        fish(&mut tris, open, 1.0, swim, |p| p);
         // The others of the run, further off.
         for (place, yaw, size, bend) in [
             (vec3(0.62, 0.10, -1.35), 0.10f32, 0.92f32, 0),
@@ -170,12 +169,10 @@ impl Salmon {
         ] {
             let turn = Quat::from_rotation_y(yaw);
             let bend = if bend == 0 { other } else { swim };
-            fish(&mut tris, &mut eye, 0, 0.22, bend, move |p| {
-                place + turn * p * size
-            });
+            fish(&mut tris, 0, 0.22, bend, move |p| place + turn * p * size);
         }
         bed(&mut tris, rng);
-        Self { tris, eye }
+        Self { tris }
     }
 
     pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
@@ -232,13 +229,7 @@ impl Salmon {
             },
             TOOTH => plain(vec3(0.60, 0.56, 0.46), 0.25, 0.045),
             GUM => plain(c.colour, 0.35, 0.03),
-            _ => {
-                let (at, gaze, size) = self.eye[usize::from(kind - EYE)];
-                let q = (c.p - at) / size;
-                let e = gaze.cross(Vec3::Y).normalize();
-                let flat = vec2(q.dot(e), q.dot(e.cross(gaze)));
-                plain(iris(flat.length(), flat.y.atan2(flat.x)), 0.03, 0.035)
-            }
+            _ => return None,
         })
     }
 }

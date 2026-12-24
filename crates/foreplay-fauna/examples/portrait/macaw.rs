@@ -3,12 +3,12 @@
 //! photographs in the public domain (iNaturalist, CC0), the bones behind them
 //! from Hargrave 1970 and the outer sizes from AVONET.
 
+use crate::eye::{self, AnimalEye};
 use crate::hummingbird_inside::{self as inside, BONE, SOFT};
 use crate::macaw_inside;
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{PLAIN, bent, corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
-use foreplay_eyes::{AnimalEye, EyeRecipe, IrisMaps};
 use foreplay_fauna::macaw::*;
 pub use foreplay_fauna::shape::{luck as hash, spots as noise};
 use foreplay_fauna::wing::{Held, Wing};
@@ -18,7 +18,6 @@ use std::f32::consts::{PI, TAU};
 const FACE: u16 = 1;
 const UPPER: u16 = 2;
 const LOWER: u16 = 3;
-const EYE: u16 = 4;
 const FOOT: u16 = 5;
 const CLAW: u16 = 6;
 const BARK: u16 = 7;
@@ -221,9 +220,6 @@ pub fn wood(c: &Corner, more: f32) -> (Vec3, Vec3) {
 pub struct Macaw {
     pub tris: Vec<Tri>,
     bird: Bird,
-    iris: IrisMaps,
-    gaze: [Vec3; 2],
-    eye: [Vec3; 2],
     /// Which feathers' normals are on their own upper side.
     up: Vec<bool>,
 }
@@ -268,20 +264,20 @@ impl Macaw {
             c
         });
         // Close the front, behind the bill.
-        let (mut eye, mut gaze) = ([Vec3::ZERO; 2], [Vec3::ZERO; 2]);
+        let mut eye = [Vec3::ZERO; 2];
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let r = side * EYE_AT.y;
             let n = (body.out(EYE_AT.x, r) + Vec3::Z * 0.10).normalize();
             let at = body.at(EYE_AT.x, r) - n * (BALL - 0.6);
-            (eye[i], gaze[i]) = (at, n);
-            sheet(&mut tris, EYE + (i as u16) * 32, 60, 40, |u, v| {
-                let d = vec3(
-                    (u * TAU).cos() * (v * PI).sin(),
-                    (v * PI).cos(),
-                    (u * TAU).sin() * (v * PI).sin(),
-                );
-                corner(at + d * BALL, d, Vec3::ZERO)
-            });
+            eye[i] = at;
+            eye::set(
+                &mut tris,
+                AnimalEye::Macaw,
+                at,
+                [n, Vec3::Z],
+                [BALL, 0.72 * BALL],
+                |p| p,
+            );
             // The lids: a grey, beaded ring.
             let x = n.cross(Vec3::Y).normalize();
             let y = x.cross(n);
@@ -312,7 +308,7 @@ impl Macaw {
         let fore = run.cross(Vec3::Y).normalize() * -1.0;
         let fore = if fore.z < 0.0 { -fore } else { fore };
         if let Some(beat) = beat {
-            return Self::aloft(beat, body, tris, feathers, (eye, gaze));
+            return Self::aloft(beat, body, tris, feathers, eye);
         }
         let (mut thigh, mut legs) = (Vec::new(), Vec::new());
         for side in [1.0f32, -1.0] {
@@ -414,7 +410,6 @@ impl Macaw {
         }
         println!("{} feathers", feathers.len());
         let _ = rng;
-        let iris = IrisMaps::grow(&EyeRecipe::animal(AnimalEye::Macaw, 3).iris, 1024, 128);
         Self {
             tris,
             bird: Bird {
@@ -422,9 +417,6 @@ impl Macaw {
                 thigh,
                 feathers,
             },
-            iris,
-            gaze,
-            eye,
             up,
         }
     }
@@ -435,7 +427,7 @@ impl Macaw {
         body: Loft,
         mut tris: Vec<Tri>,
         mut feathers: Vec<Feather3>,
-        (mut eye, mut gaze): ([Vec3; 2], [Vec3; 2]),
+        mut eye: [Vec3; 2],
     ) -> Self {
         let mut flight = flight(Vec3::ZERO, 0.0, 1.0);
         (flight.beat, flight.phase, flight.bank) = (1.0, beat, 0.22);
@@ -491,9 +483,7 @@ impl Macaw {
             c.n = (tip - c.p).normalize_or(c.n);
         }
         for i in 0..2 {
-            let tip = bend(eye[i] + gaze[i], lone(1));
             eye[i] = bend(eye[i], lone(1));
-            gaze[i] = (tip - eye[i]).normalize();
         }
         let lay = |tris: &mut Vec<Tri>,
                    f: &Feather3,
@@ -561,9 +551,6 @@ impl Macaw {
                 thigh: [bare(), bare()],
                 feathers,
             },
-            iris: IrisMaps::grow(&EyeRecipe::animal(AnimalEye::Macaw, 3).iris, 1024, 128),
-            gaze,
-            eye,
             up,
         }
     }
@@ -741,31 +728,7 @@ impl Macaw {
                 let (colour, n) = wood(c, 0.0);
                 plain(colour, 0.85, 0.025, n)
             }
-            _ if kind % 32 == EYE => {
-                // Our own iris, under a clear cornea.
-                let i = usize::from(kind / 32);
-                let d = (c.p - self.eye[i]) / BALL;
-                let (n, x) = (self.gaze[i], self.gaze[i].cross(Vec3::Y).normalize());
-                let q = vec2(d.dot(x), d.dot(x.cross(n)));
-                let rho = q.length() / 0.70;
-                let pupil = 0.40;
-                let colour = if rho < pupil {
-                    Vec3::splat(0.003)
-                } else if rho < 1.0 && d.dot(n) > 0.0 {
-                    let s = self
-                        .iris
-                        .sample((rho - pupil) / (1.0 - pupil), q.y.atan2(q.x));
-                    let pale = vec3(0.52, 0.47, 0.22);
-                    let lines = s.albedo / s.albedo.max_element().max(0.02);
-                    pale * (0.55 + 0.45 * lines)
-                        * (0.65 + 0.6 * s.shade.clamp(0.0, 1.0))
-                        * smooth(1.0, 0.82, rho).max(0.10)
-                        * smooth(pupil, pupil + 0.08, rho).max(0.2)
-                } else {
-                    vec3(0.05, 0.04, 0.035)
-                };
-                plain(colour, 0.06, 0.035, d)
-            }
+
             _ => {
                 debug_assert_eq!(kind, PLAIN);
                 plain(c.colour, 0.6, 0.04, c.n)

@@ -2,21 +2,20 @@
 //! on photographs from above (iNaturalist, CC0). One unit is the width of its
 //! disc; its head points along -x.
 
+use crate::eye::{self, AnimalEye};
 use crate::garibaldi::{noise, ripple};
 use crate::hummingbird_inside::{BONE, SOFT, look};
 use crate::leopard::{GRASS, SAND, bottom, ground};
 use crate::macaw::tube;
 use crate::trace::{Corner, Matter, Rng, Tri};
-use crate::{corner, sheet, smooth};
+use crate::{corner, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::batray::{self, BALL, LOOK};
 use foreplay_fauna::shape::{nets, slope};
-use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
 const TAIL: u16 = 2;
 const SPINE: u16 = 3;
-const EYE: u16 = 7;
 
 pub struct Batray {
     pub tris: Vec<Tri>,
@@ -40,16 +39,16 @@ impl Batray {
             10,
             50,
         );
-        for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
+        for side in [1.0f32, -1.0] {
             let at = LOOK * vec3(1.0, 1.0, side);
-            sheet(&mut tris, EYE + 16 * i as u16, 60, 40, |u, v| {
-                let d = vec3(
-                    (u * TAU).cos() * (v * PI).sin(),
-                    (v * PI).cos(),
-                    (u * TAU).sin() * (v * PI).sin(),
-                );
-                corner(at + d * BALL, d, d)
-            });
+            eye::set(
+                &mut tris,
+                AnimalEye::BatRay,
+                at,
+                [vec3(-0.10, 0.10, side), Vec3::NEG_X],
+                [BALL, 0.76 * BALL],
+                |p| p,
+            );
         }
         bottom(&mut tris, rng);
         Self { tris }
@@ -123,10 +122,7 @@ impl Batray {
                 )
             }
             SPINE => make(vec3(0.42, 0.36, 0.28), 0.5, 0.03, c.n),
-            _ => {
-                let colour = batray::iris(c.colour);
-                make(colour, 0.06, 0.040, c.n)
-            }
+            _ => return None,
         }
     }
 }

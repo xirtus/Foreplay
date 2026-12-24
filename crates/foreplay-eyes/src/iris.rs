@@ -25,6 +25,19 @@ use bevy_math::Vec3;
 use crate::noise::{Rng, fbm, smoothstep};
 use crate::pigment::{IrisPreset, POSTERIOR_EPITHELIUM, Pigment, stroma_albedo};
 
+/// Colour cells that lie over the stroma. The bright eyes of birds and the
+/// silver ones of fish do not come from melanin: they have yellow and red
+/// pigments, and plates of crystal that mirror. Linear reflectance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cells {
+    /// Round the pupil.
+    pub inner: Vec3,
+    /// Out to the root.
+    pub outer: Vec3,
+    /// The very edge of the pupil.
+    pub rim: Vec3,
+}
+
 /// Recipe for one iris.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IrisRecipe {
@@ -32,6 +45,8 @@ pub struct IrisRecipe {
     pub inner: Pigment,
     /// Ciliary-zone pigment (outside the collarette).
     pub outer: Pigment,
+    /// Colour cells over it, in place of the two pigments.
+    pub cells: Option<Cells>,
     /// Collarette position in rho (0 pupil .. 1 root), about 0.3.
     pub collarette: f32,
     /// Number of trabecula strands.
@@ -59,6 +74,7 @@ impl IrisRecipe {
         Self {
             inner,
             outer,
+            cells: None,
             collarette: 0.32,
             fibres: 3400,
             // Light irises show more open crypts; dark ones a smoother velvet.
@@ -113,6 +129,7 @@ impl IrisMaps {
         let mut posterior = vec![0.0f32; n];
         let mut mel = vec![1.0f32; n];
         let mut pigment = vec![Pigment::new(0.0, 0.0); n];
+        let mut cells = vec![Vec3::ZERO; if r.cells.is_some() { n } else { 0 }];
         let mut rng = Rng::new(r.seed ^ 0x1215);
         let seed = r.seed;
         let idx = |i: usize, j: usize| j * n_theta + i;
@@ -139,16 +156,24 @@ impl IrisMaps {
                 // The pupillary-zone colour bleeds unevenly into the ciliary
                 // zone: flames along the fibres, no drawn edge.
                 let bleed = 0.07 * fbm(a * 40.0, rho * 2.0, 6.0, 40, 3, seed ^ 0xb1ed);
-                let inner_t = smoothstep(c + 0.13 + bleed, c - 0.05, rho).powf(1.3);
+                // Colour cells thin out more slowly the further out they reach.
+                let soft = if r.cells.is_some() { (r.collarette - 0.22).max(0.0) * 1.7 } else { 0.0 };
+                let inner_t = smoothstep(c + 0.13 + bleed + soft, c - 0.05 - soft, rho).powf(1.3);
                 let mut p = r.outer.lerp(r.inner, inner_t);
                 // Blotches and radial streaks of pigment.
                 let blot = fbm(a * 9.0, rho * 3.0, 0.5, 9, 4, seed ^ 0xb107);
                 let streak = fbm(a * 60.0, rho * 1.2, 2.0, 60, 2, seed ^ 0x57e4);
                 let bundle = fbm(a * 140.0, rho * 0.8, 5.0, 140, 2, seed ^ 0x5b0d);
-                p = p.scaled((1.0 + 0.28 * blot + 0.3 * streak + 0.22 * bundle).max(0.3));
+                let dose = (1.0 + 0.28 * blot + 0.3 * streak + 0.22 * bundle).max(0.3);
+                p = p.scaled(dose);
                 // Darker ring at the root.
                 let ring = smoothstep(0.82, 1.0, rho) * r.root_ring;
                 p.eumelanin += ring * (0.6 + p.eumelanin * 0.5);
+                if let Some(c) = r.cells {
+                    // More of a pigment is deeper, not only darker.
+                    let hue = c.outer.lerp(c.inner, inner_t);
+                    cells[idx(i, j)] = hue.powf(0.55 + 0.45 * dose) * (-1.3 * ring).exp();
+                }
                 pigment[idx(i, j)] = p;
             }
         }
@@ -343,8 +368,12 @@ impl IrisMaps {
             p.eumelanin *= mel[k];
             let f = (0.35 + fibre[k]).min(1.5);
             // Between trabeculae the stroma is thin and reads darker.
-            let base = stroma_albedo(p, f) * (0.5 + 0.34 * f.min(1.2));
-            albedo[k] = base.lerp(POSTERIOR_EPITHELIUM, posterior[k].clamp(0.0, 1.0));
+            let thin = 0.5 + 0.34 * f.min(1.2);
+            let (base, rim) = match r.cells {
+                Some(c) => (cells[k] * (thin + 0.12), c.rim),
+                None => (stroma_albedo(p, f) * thin, POSTERIOR_EPITHELIUM),
+            };
+            albedo[k] = base.lerp(rim, posterior[k].clamp(0.0, 1.0));
         }
         Self { n_theta, n_rho, height, albedo, cavity, shade }
     }

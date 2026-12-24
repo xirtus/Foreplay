@@ -4,20 +4,19 @@
 //! CC0), the lengths of bill, shank and wing are AVONET's.
 
 use crate::down::{BARB, fluff};
+use crate::eye::{self, AnimalEye};
 use crate::flamingo_inside;
 use crate::hummingbird_inside::{self as inside, BONE, SOFT};
 use crate::macaw::{bill, hash, noise, quilt, tube};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{bent, corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
-use foreplay_eyes::{AnimalEye, EyeRecipe, IrisMaps};
 use foreplay_fauna::{Feather3, Loft, Slice, Vane, coat};
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
 const UPPER: u16 = 2;
 const LOWER: u16 = 3;
-const EYE: u16 = 4;
 const LEG: u16 = 6;
 const WEB: u16 = 7;
 const CLAW: u16 = 8;
@@ -249,9 +248,6 @@ pub struct Flamingo {
     /// Where the soles stand.
     pub feet: [Vec3; 2],
     feathers: Vec<Feather3>,
-    iris: IrisMaps,
-    eye: [Vec3; 2],
-    gaze: [Vec3; 2],
 }
 
 /// Where the skin of the head is bare: white from the bill to round the eye.
@@ -319,20 +315,20 @@ impl Flamingo {
             velvet(&mut tris, &body, Vec2::ZERO, 60_000, rng);
         }
         // Eyes: pale yellow, in a bare ring.
-        let (mut eye, mut gaze) = ([Vec3::ZERO; 2], [Vec3::ZERO; 2]);
+        let mut eye = [Vec3::ZERO; 2];
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let r = side * eye_at.y;
             let n = (neck.out(eye_at.x, r) + Vec3::Z * 0.08).normalize();
             let at = neck.at(eye_at.x, r) - n * (BALL - 1.6);
-            (eye[i], gaze[i]) = (at, n);
-            sheet(&mut tris, EYE + i as u16, 80, 60, |u, v| {
-                let d = vec3(
-                    (u * TAU).cos() * (v * PI).sin(),
-                    (v * PI).cos(),
-                    (u * TAU).sin() * (v * PI).sin(),
-                );
-                corner(at + d * BALL, d, Vec3::ZERO)
-            });
+            eye[i] = at;
+            eye::set(
+                &mut tris,
+                AnimalEye::Flamingo,
+                at,
+                [n, Vec3::Z],
+                [BALL, 0.74 * BALL],
+                |p| p,
+            );
             let x = n.cross(Vec3::Y).normalize();
             let y = n.cross(x);
             let y = if y.y < 0.0 { -y } else { y };
@@ -452,9 +448,6 @@ impl Flamingo {
             tris,
             feet,
             feathers,
-            iris: IrisMaps::grow(&EyeRecipe::animal(AnimalEye::Macaw, 5).iris, 1024, 128),
-            eye,
-            gaze,
         }
     }
 
@@ -622,29 +615,7 @@ impl Flamingo {
                     n.normalize(),
                 )
             }
-            _ => {
-                let i = usize::from(kind - EYE);
-                let d = (c.p - self.eye[i]) / BALL;
-                let (n, x) = (self.gaze[i], self.gaze[i].cross(Vec3::Y).normalize());
-                let q = vec2(d.dot(x), d.dot(x.cross(n)));
-                let rho = q.length() / 0.72;
-                let pupil = 0.34;
-                let colour = if rho < pupil || d.dot(n) < 0.0 {
-                    Vec3::splat(0.003)
-                } else if rho < 1.0 {
-                    let s = self
-                        .iris
-                        .sample((rho - pupil) / (1.0 - pupil), q.y.atan2(q.x));
-                    let lines = s.albedo / s.albedo.max_element().max(0.02);
-                    vec3(0.72, 0.58, 0.30)
-                        * (0.6 + 0.4 * lines)
-                        * (0.7 + 0.5 * s.shade.clamp(0.0, 1.0))
-                        * smooth(1.0, 0.84, rho).max(0.12)
-                } else {
-                    vec3(0.10, 0.07, 0.05)
-                };
-                plain(colour, 0.12, 0.045, d)
-            }
+            _ => return None,
         }
     }
 }

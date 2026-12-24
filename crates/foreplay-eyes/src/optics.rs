@@ -72,6 +72,10 @@ pub struct EyeSurface {
     /// Height on the globe (unit direction y) where the baked upper-lid
     /// shadow starts. Lower it when the lid rests lower over the eye.
     pub lid_shadow_top: f32,
+    /// Colour laid over that hazy rim: bluish round the eye of a whale.
+    pub halo: Vec3,
+    /// How much the iris itself mirrors: the crystals in the eye of a fish.
+    pub iris_sheen: f32,
     /// Painted catchlight for renderers whose lights the lid hides: centre
     /// (x, y in mm on the iris plane, +y up) and radius in mm. Baked maps
     /// only; the ray-traced eye makes its own glints.
@@ -87,6 +91,8 @@ impl Default for EyeSurface {
             sclera_wrap: Vec3::new(0.45, 0.25, 0.18),
             rim_haze: 0.45,
             lid_shadow_top: 0.12,
+            halo: Vec3::ONE,
+            iris_sheen: 0.0,
             catchlight: None,
         }
     }
@@ -159,16 +165,24 @@ impl Eye {
         }
     }
 
+    /// An animal's eye, as [`EyeRecipe::animal`](crate::EyeRecipe::animal)
+    /// describes it.
+    #[must_use]
+    pub fn animal(who: crate::AnimalEye, seed: u32) -> Self {
+        let r = crate::EyeRecipe::animal(who, seed);
+        Self { surface: who.surface(), ..Self::new(r.anatomy, &r.iris, &r.sclera) }
+    }
+
     /// Iris surface height (mm, eye-local z) at a point's radius/angle.
-    fn iris_z(&self, r: f32, th: f32) -> (f32, f32) {
+    pub fn iris_z(&self, r: f32, th: f32) -> (f32, f32) {
         let a = &self.anatomy;
         let rho = a.iris_rho(r, th);
-        let s = self.iris.sample(rho, th);
+        let s = self.iris.sample(rho, a.fibre_angle(r, th));
         (a.iris_base_z(r, th) + s.height, rho)
     }
 
     /// Iris normal from the relief (finite differences in mm).
-    fn iris_normal(&self, r: f32, th: f32) -> Vec3 {
+    pub fn iris_normal(&self, r: f32, th: f32) -> Vec3 {
         let e = 0.02;
         let (z0, _) = self.iris_z(r, th);
         let (zr, _) = self.iris_z(r + e, th);
@@ -195,7 +209,7 @@ impl Eye {
             }
             // The pupil margin is never a perfect circle.
             let pr = a.pupil_edge(th) * (1.0 + 0.02 * (5.0 * th + 1.3).sin() + 0.012 * (11.0 * th + 0.4).sin());
-            let (zs, _) = if r < pr {
+            let (zs, _) = if r < pr && a.flap(q.x, q.y) <= 0.0 {
                 // The pupil is an opening in a thin sheet, not a well.
                 (self.iris_z(a.pupil_edge(th), th).0 - 0.03, 0.0)
             } else {
@@ -209,7 +223,7 @@ impl Eye {
                 let r = h.x.hypot(h.y);
                 let th = h.y.atan2(h.x);
                 let pr = a.pupil_edge(th) * (1.0 + 0.02 * (5.0 * th + 1.3).sin() + 0.012 * (11.0 * th + 0.4).sin());
-                if r < pr {
+                if r < pr && a.flap(h.x, h.y) <= 0.0 {
                     // The pupil: light into the eye rarely comes back out.
                     return Vec3::new(0.006, 0.0035, 0.003) * env.irradiance(h, Vec3::Z);
                 }
@@ -231,7 +245,7 @@ impl Eye {
         lights: &[EyeLight],
     ) -> Vec3 {
         let a = &self.anatomy;
-        let s = self.iris.sample(a.iris_rho(r, th), th);
+        let s = self.iris.sample(a.iris_rho(r, th), a.fibre_angle(r, th));
         // Lighting uses a softened relief normal: the full fibre normals
         // alias into glitter once the iris is only tens of pixels wide.
         let n = Vec3::Z.lerp(self.iris_normal(r, th), 0.35).normalize();
@@ -316,7 +330,7 @@ impl Eye {
                 let inside = inner.unwrap_or_else(|| Vec3::new(0.01, 0.008, 0.008));
                 // Hazy rim: scleral fibres reach over the limbus.
                 let haze = smoothstep(a.limbus_radius - a.limbus_width * 0.55, a.limbus_radius, rr) * sf.rim_haze;
-                inside.lerp(sclera_here(p, n) * 0.92, haze)
+                inside.lerp(sclera_here(p, n) * sf.halo * 0.92, haze)
             }
         };
         Some(EyeHit { t, radiance: body * (1.0 - f) + spec, normal: n, shell })

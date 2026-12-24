@@ -2,11 +2,12 @@
 //! its coat a strand of its own with a dark root, a pale band and a dark tip.
 //! It goes along +z through fresh snow.
 
+use crate::eye;
 use crate::macaw::noise;
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{bent, corner, sheet, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
-use foreplay_eyes::{EyeRecipe, IrisMaps};
+
 use foreplay_fauna::{Intent, Plan, Walker, bone};
 use std::f32::consts::{PI, TAU};
 
@@ -14,7 +15,6 @@ const HIDE: u16 = 0;
 const HAIR: u16 = 1;
 const SNOW: u16 = 2;
 /// Left and right.
-const EYE: u16 = 3;
 const TRUNK: u16 = 5;
 
 /// How deep the snow lies.
@@ -42,11 +42,10 @@ fn ground(p: Vec2) -> f32 {
 
 pub struct Beast {
     pub tris: Vec<Tri>,
-    eyes: [(Vec3, Quat); 2],
-    ball: f32,
-    iris: IrisMaps,
     pub head: Vec3,
     pub body: Vec3,
+    /// Where its nose points.
+    pub ahead: Vec3,
 }
 
 impl Beast {
@@ -81,13 +80,27 @@ impl Beast {
                     uv: vec2(v.rough, v.hair),
                 }
             });
-            let eye = balls.iter().position(|b| b.contains(&(3 * k)));
+            let ball = balls.iter().any(|b| b.contains(&(3 * k)));
+            // Ours take the place of the plain dark balls.
             tris.push(Tri {
-                c,
-                kind: eye.map_or(HIDE, |i| EYE + i as u16),
+                c: if ball { [c[0]; 3] } else { c },
+                kind: HIDE,
             });
         }
-        let eyes = [0, 1].map(|i| grown.eyes[i].posed(&grown.rest, &pose));
+        let ahead = plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head;
+        let ahead = pose.joints[bone::HEAD].0 * ahead;
+        for e in &grown.eyes {
+            let (at, turn) = e.posed(&grown.rest, &pose);
+            let (long, open) = (e.radius, 0.80 * e.radius);
+            eye::set(
+                &mut tris,
+                plan.sight,
+                at,
+                [turn * Vec3::Z, ahead],
+                [long, open],
+                |p| p,
+            );
+        }
         let (turn, start) = pose.joints[bone::HEAD];
         let nose = plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head;
         let head = start + turn * nose * 0.45;
@@ -133,11 +146,9 @@ impl Beast {
         woods(&mut tris, body, rng);
         Self {
             tris,
-            eyes,
-            ball: grown.eyes[0].radius,
-            iris: IrisMaps::grow(&EyeRecipe::animal(plan.sight, 3).iris, 1024, 128),
             head,
             body,
+            ahead: ahead.normalize(),
         }
     }
 
@@ -148,11 +159,12 @@ impl Beast {
                 // Nose leather is cobbled.
                 let bare = smooth(0.003, 0.0, c.uv.y);
                 let p = vec2(c.p.x + 0.3 * c.p.z, c.p.y - 0.2 * c.p.z) * 1100.0;
-                let g = vec3(noise(p), noise(p + 9.0), noise(p + 21.0)) * 0.30 * bare;
+                let plate = 0.24 * bare * smooth(0.000_7, 0.000_2, fine);
+                let g = vec3(noise(p), noise(p + 9.0), noise(p + 21.0)) * plate;
                 (
                     c.colour,
                     Vec3::ZERO,
-                    c.uv.x.max(0.25),
+                    c.uv.x.max(0.25) + 0.10 * bare,
                     0.040,
                     (c.n + g).normalize(),
                 )
@@ -182,30 +194,7 @@ impl Beast {
                     .lerp(vec3(0.19, 0.155, 0.125), smooth(-0.5, 0.8, crack));
                 (bark, Vec3::ZERO, 0.85, 0.02, c.n)
             }
-            _ => {
-                let (at, turn) = self.eyes[usize::from(kind - EYE)];
-                let d = turn.inverse() * (c.p - at) / self.ball;
-                let q = vec2(d.x, d.y);
-                let rho = q.length() / 0.76;
-                let pupil = 0.44;
-                let colour = if d.z < 0.0 || rho > 1.0 {
-                    vec3(0.030, 0.018, 0.012)
-                } else if rho < pupil {
-                    Vec3::splat(0.003)
-                } else {
-                    let s = self
-                        .iris
-                        .sample((rho - pupil) / (1.0 - pupil), q.y.atan2(q.x));
-                    let lines = s.albedo / s.albedo.max_element().max(0.02);
-                    vec3(0.34, 0.185, 0.045)
-                        * smooth(0.80, 0.15, d.y).max(0.12)
-                        * (0.45 + 0.55 * lines)
-                        * (0.6 + 0.7 * s.shade.clamp(0.0, 1.0))
-                        * smooth(1.0, 0.80, rho).max(0.06)
-                        * smooth(pupil, pupil + 0.08, rho).max(0.1)
-                };
-                (colour, Vec3::ZERO, 0.05, 0.040, c.n)
-            }
+            _ => return None,
         };
         Some(Matter {
             colour,

@@ -36,6 +36,16 @@ pub struct EyeAnatomy {
     /// Shape of the pupil: how far it reaches sideways and up, in pupil radii.
     /// People have `[1, 1]`; a horse has a bar, a cat a slit.
     pub pupil_shape: [f32; 2],
+    /// A point the pupil is drawn out to: which way, in radians, and how far,
+    /// in shares of its radius. Many fish have one towards the nose, where the
+    /// lens leaves a gap.
+    pub pupil_drop: [f32; 2],
+    /// How far a flap of the iris hangs down into the pupil from above, 0..1
+    /// of its height. Whales and rays close theirs to a smile in bright light.
+    pub veil: f32,
+    /// How lumpy the edge of that flap is, 0..1: the dark grapes that hang
+    /// over the pupil of a horse or a camel, or the fringe of a ray.
+    pub fringe: f32,
     /// Width of the soft limbal blend where the clear cornea meets the white.
     pub limbus_width: f32,
     /// Refractive index of the cornea.
@@ -55,6 +65,9 @@ impl Default for EyeAnatomy {
             iris_bow: 0.35,
             pupil_radius: 1.65,
             pupil_shape: [1.0, 1.0],
+            pupil_drop: [0.0, 0.0],
+            veil: 0.0,
+            fringe: 0.0,
             limbus_width: 0.9,
             cornea_ior: 1.376,
             aqueous_ior: 1.336,
@@ -125,12 +138,52 @@ impl EyeAnatomy {
     #[must_use]
     pub fn pupil_edge(&self, th: f32) -> f32 {
         let [x, y] = self.pupil_shape;
+        let drop = if self.pupil_drop[1] == 0.0 {
+            1.0
+        } else {
+            1.0 + self.pupil_drop[1] * (th - self.pupil_drop[0]).cos().max(0.0).powi(7)
+        };
         if x == y {
-            return self.pupil_radius * x;
+            return self.pupil_radius * x * drop;
         }
         // Rounder than a box, fuller than an ellipse.
         let (c, s) = ((th.cos() / x).abs(), (th.sin() / y).abs());
-        self.pupil_radius / (c.powf(2.6) + s.powf(2.6)).powf(1.0 / 2.6)
+        self.pupil_radius * drop / (c.powf(2.6) + s.powf(2.6)).powf(1.0 / 2.6)
+    }
+
+    /// How deep a point of the iris plane lies in the flap that hangs into
+    /// the pupil, in millimetres: below 0 it is past its edge.
+    #[must_use]
+    pub fn flap(&self, x: f32, y: f32) -> f32 {
+        if self.veil <= 0.0 {
+            return f32::MIN;
+        }
+        let half = std::f32::consts::FRAC_PI_2;
+        let (a, b) = (self.pupil_edge(0.0), self.pupil_edge(half));
+        let u = x / (0.88 * a);
+        let arch = 1.0 - (u * u).powf(1.15);
+        let lumps = (u * 6.3 + 0.7).sin().abs().sqrt() * (0.75 + 0.25 * (u * 3.1 + 2.0).sin());
+        let deep = 1.0 + self.fringe * (1.3 * lumps - 1.0);
+        y - (b - 2.0 * b * self.veil * arch * if arch > 0.0 { deep } else { 1.0 })
+    }
+
+    /// Whether light goes in at this point of the iris plane.
+    #[must_use]
+    pub fn is_open(&self, r: f32, th: f32) -> bool {
+        r < self.pupil_edge(th) && self.flap(r * th.cos(), r * th.sin()) <= 0.0
+    }
+
+    /// The direction in which the fibres of the iris run at a point: from the
+    /// middle outwards, and down along a flap.
+    #[must_use]
+    pub fn fibre_angle(&self, r: f32, th: f32) -> f32 {
+        if self.veil <= 0.0 {
+            return th;
+        }
+        let b = self.pupil_edge(std::f32::consts::FRAC_PI_2);
+        let (x, y) = (r * th.cos(), r * th.sin());
+        let up = crate::noise::smoothstep(-1.4 * b, 0.6 * b, y);
+        (y + 1.6 * b * up).atan2(x)
     }
 
     /// z of the iris surface (before the stroma relief) at radius `r` in
@@ -148,7 +201,12 @@ impl EyeAnatomy {
     #[must_use]
     pub fn iris_rho(&self, r: f32, th: f32) -> f32 {
         let edge = self.pupil_edge(th);
-        (r - edge) / (self.iris_radius() - edge)
+        if self.veil <= 0.0 {
+            return (r - edge) / (self.iris_radius() - edge);
+        }
+        // From the nearest opening to the root.
+        let from = (r - edge).max(self.flap(r * th.cos(), r * th.sin()));
+        from / (from + self.iris_radius() - r).max(1e-3)
     }
 
     /// Point on the outer shell in direction `dir` from the centre and its normal.

@@ -2,19 +2,19 @@
 //! of its saddles and spots are measured on a photograph of a stranded one
 //! (iNaturalist, CC0). One unit is its length from snout to tail tip.
 
+use crate::eye::{self, AnimalEye};
 use crate::garibaldi::{noise, ripple};
 use crate::hummingbird_inside::{BONE, SOFT, look};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
-use foreplay_fauna::leopard::{BALL, Blade, eyes, fins, flank, iris};
-use std::f32::consts::{PI, TAU};
+use foreplay_fauna::leopard::{BALL, Blade, eyes, fins, flank};
+use std::f32::consts::TAU;
 
 const SKIN: u16 = 1;
 const FIN: u16 = 2;
 pub const SAND: u16 = 4;
 pub const GRASS: u16 = 5;
-const EYE: u16 = 6;
 
 /// It swims in one long bend that grows towards the tail.
 pub fn swim(p: Vec3) -> Vec3 {
@@ -43,7 +43,6 @@ fn blade(tris: &mut Vec<Tri>, f: &Blade) {
 
 pub struct Leopard {
     pub tris: Vec<Tri>,
-    eye: [Vec3; 2],
 }
 
 impl Leopard {
@@ -52,7 +51,8 @@ impl Leopard {
     pub fn new(open: u8, rng: &mut Rng) -> Self {
         let mut tris = Vec::new();
         if open > 0 {
-            crate::leopard_inside::build(&mut tris, open == 2);
+            let kin = crate::leopard_inside::Kin::leopard();
+            crate::leopard_inside::build(&mut tris, &kin, open == 2);
         }
         for side in [1.0f32, -1.0] {
             if open > 0 {
@@ -71,22 +71,21 @@ impl Leopard {
                 c
             });
         }
-        let eye = eyes();
-        for (i, at) in eye.into_iter().enumerate() {
-            sheet(&mut tris, EYE + 8 * i as u16, 60, 40, |u, v| {
-                let d = vec3(
-                    (u * TAU).cos() * (v * PI).sin(),
-                    (v * PI).cos(),
-                    (u * TAU).sin() * (v * PI).sin(),
-                );
-                corner(swim(at + d * BALL), d, d)
-            });
+        for at in eyes() {
+            eye::set(
+                &mut tris,
+                AnimalEye::LeopardShark,
+                at,
+                [vec3(-0.12, 0.0, at.z.signum()), Vec3::NEG_X],
+                [BALL, 0.82 * BALL],
+                &swim,
+            );
         }
         if open == 0 {
             fins(|_, f| blade(&mut tris, f));
         }
         bottom(&mut tris, rng);
-        Self { tris, eye }
+        Self { tris }
     }
 
     pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
@@ -136,13 +135,7 @@ impl Leopard {
                 )
             }
             SAND | GRASS => ground(kind, c, fine),
-            _ => {
-                let i = usize::from((kind - EYE) / 8);
-                let _ = self.eye[i];
-                // The way out from the ball is kept in its colour.
-                let colour = iris(c.colour);
-                make(colour, Vec3::ZERO, 0.06, 0.040, c.n)
-            }
+            _ => return None,
         }
     }
 }

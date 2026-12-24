@@ -2,18 +2,18 @@
 //! `foreplay_fauna::turtle`. One unit is the length of its shell.
 
 use crate::dolphin::web;
+use crate::eye::{self, AnimalEye};
 use crate::garibaldi::noise;
 use crate::hummingbird_inside::{BONE, SOFT, look};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::whale::motes;
 use crate::{corner, sheet, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
-use foreplay_fauna::turtle::{BALL, LIMBS, Limb, Rower, back, eyes, head, iris, tail, under};
+use foreplay_fauna::turtle::{BALL, LIMBS, Limb, Rower, back, eyes, head, tail, under};
 use std::f32::consts::{PI, TAU};
 
 const SHELL: u16 = 1;
 const SKIN: u16 = 2;
-const EYE: u16 = 6;
 const SAND: u16 = 41;
 const GRASS: u16 = 42;
 
@@ -121,13 +121,14 @@ fn one(tris: &mut Vec<Tri>, pose: &Pose, fine: usize) {
     });
     for at in eyes() {
         let swing = |p: Vec3| pose.neck(p);
-        let c = swing(at);
-        sheet(tris, EYE, 60, 40, |u, v| {
-            let (s, k) = (v * PI).sin_cos();
-            let d = vec3((u * TAU).cos() * s, k, (u * TAU).sin() * s);
-            let p = swing(at + d * BALL);
-            corner(p, (p - c).normalize(), d)
-        });
+        eye::set(
+            tris,
+            AnimalEye::Turtle,
+            at,
+            [vec3(-0.25, 0.10, at.z.signum()), Vec3::NEG_X],
+            [BALL, 0.70 * BALL],
+            swing,
+        );
     }
 }
 
@@ -254,7 +255,6 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
         vec3(noise(a), noise(a + 9.0), noise(a + 23.0))
     };
     match kind {
-        EYE => make(iris(c.colour), Vec3::ZERO, 0.05, 0.030, c.n),
         SHELL => {
             let g = bumps(420.0) * 0.030 * near;
             make(
