@@ -82,12 +82,7 @@ impl Frame<'_> {
     }
 }
 
-pub fn build(
-    tris: &mut Vec<Tri>,
-    hide: &Hide,
-    put: &(dyn Fn(Vec3) -> Vec3 + Sync),
-    deep: bool,
-) {
+pub fn build(tris: &mut Vec<Tri>, hide: &Hide, put: &(dyn Fn(Vec3) -> Vec3 + Sync), deep: bool) {
     let plan = hide.plan;
     let most = (0..50)
         .map(|i| along(plan.back, i as f32 / 50.0) - along(plan.belly, i as f32 / 50.0))
@@ -207,7 +202,11 @@ fn head(c: &mut Clay, f: &Frame, s: f32, open: bool) {
     let deep = 0.0045 * k;
     for upper in [true, false] {
         let from = f.hide.front(true).max(f.hide.front(false)) + 0.002;
-        let to = if upper { corner_at.x } else { corner_at.x * 1.05 };
+        let to = if upper {
+            corner_at.x
+        } else {
+            corner_at.x * 1.05
+        };
         let line: Vec<Vec3> = (0..=14)
             .map(|i| {
                 let x = from + (to - from) * i as f32 / 14.0;
@@ -218,7 +217,9 @@ fn head(c: &mut Clay, f: &Frame, s: f32, open: bool) {
                 (f.put)(vec3(p.x + 0.4 * deep, p.y + up * deep, p.z * 0.86)) * 1000.0
             })
             .collect();
-        c.rod(BONE, IVORY, &line, |t| k * if upper { 3.0 - t } else { 3.2 + 3.4 * t });
+        c.rod(BONE, IVORY, &line, |t| {
+            k * if upper { 3.0 - t } else { 3.2 + 3.4 * t }
+        });
     }
     let hinge = vec2(corner_at.x + 0.028 * k, corner_at.y - 0.012 * k) * 1000.0;
     // The blade of the lower jaw, back to its hinge.
@@ -227,7 +228,11 @@ fn head(c: &mut Clay, f: &Frame, s: f32, open: bool) {
         let x = from + (corner_at.x - from) * u;
         let a = f.hide.split(x);
         let p = f.hide.skin(x, a * (0.94 - 0.50 * v), s, false);
-        let q = vec3(hinge.x * 0.001, (hinge.y - 6.0 * k * (v - 0.3)) * 0.001, p.z);
+        let q = vec3(
+            hinge.x * 0.001,
+            (hinge.y - 6.0 * k * (v - 0.3)) * 0.001,
+            p.z,
+        );
         let p = p.lerp(q, smooth(0.80, 1.0, u));
         (f.put)(vec3(p.x, p.y, p.z * 0.88))
     };
@@ -316,7 +321,11 @@ fn head(c: &mut Clay, f: &Frame, s: f32, open: bool) {
     });
     // The great muscle of the cheek shuts the jaw; it is huge in those that
     // bite rock.
-    let strong = if matches!(plan.mouth.teeth, Teeth::Beak(_)) { 1.7 } else { 1.0 };
+    let strong = if matches!(plan.mouth.teeth, Teeth::Beak(_)) {
+        1.7
+    } else {
+        1.0
+    };
     let n = (8.0 * strong) as usize;
     for i in 0..n {
         let t = i as f32 / (n - 1) as f32;
@@ -328,7 +337,10 @@ fn head(c: &mut Clay, f: &Frame, s: f32, open: bool) {
         c.meat(colour, &[from, mid, to], 7.5 * k);
     }
     // Small ones lift the plates.
-    let (a, b) = (trail(plan.ridge, 0.0) * 1000.0, trail(plan.cover, 0.02) * 1000.0);
+    let (a, b) = (
+        trail(plan.ridge, 0.0) * 1000.0,
+        trail(plan.cover, 0.02) * 1000.0,
+    );
     for i in 0..5 {
         let p = a.lerp(b, 0.1 + 0.2 * i as f32);
         let on = |dx: f32, dy: f32, deep: f32| {
@@ -354,7 +366,11 @@ fn head(c: &mut Clay, f: &Frame, s: f32, open: bool) {
             IVORY,
             &[
                 at(x, low(x) + 4.0 * k, (6.0 + 8.0 * t) * k),
-                at(0.5 * (x + end), low(0.5 * (x + end)) - 1.0, (13.0 + 10.0 * t) * k),
+                at(
+                    0.5 * (x + end),
+                    low(0.5 * (x + end)) - 1.0,
+                    (13.0 + 10.0 * t) * k,
+                ),
                 at(end, low(end) + 3.0 * k, (16.0 + 13.0 * t) * k),
             ],
             |t| k * (2.1 - 1.1 * t),
@@ -379,7 +395,11 @@ fn girdle(c: &mut Clay, f: &Frame, s: f32) {
         let t = i as f32 / 5.0;
         let to = hinge + vec2(4.0 * k, -base * t);
         let from = hinge + vec2(-2.0 * k, 34.0 * k - 78.0 * k * t);
-        c.meat(RED * 1.35, &[at(from), at(from.lerp(to, 0.5)), at(to)], 5.5 * k);
+        c.meat(
+            RED * 1.35,
+            &[at(from), at(from.lerp(to, 0.5)), at(to)],
+            5.5 * k,
+        );
     }
 }
 
@@ -440,7 +460,9 @@ fn spine(c: &mut Clay, f: &Frame, step: f32, deep: bool) {
                         f.w(p.x, p.y, p.z * s)
                     })
                     .collect();
-                c.rod(BONE, IVORY, &line, |t| (1.7 * k).min(0.16 * step) * (1.0 - 0.6 * t));
+                c.rod(BONE, IVORY, &line, |t| {
+                    (1.7 * k).min(0.16 * step) * (1.0 - 0.6 * t)
+                });
             }
         }
     }
@@ -465,7 +487,11 @@ fn spine(c: &mut Clay, f: &Frame, step: f32, deep: bool) {
         let line: Vec<Vec3> = (0..=24)
             .map(|i| {
                 let x = from + (965.0 - from) * i as f32 / 24.0;
-                f.w(x, f.chord(x) + dy * fat * (1.0 - 0.45 * smooth(600.0, 960.0, x)), 0.0)
+                f.w(
+                    x,
+                    f.chord(x) + dy * fat * (1.0 - 0.45 * smooth(600.0, 960.0, x)),
+                    0.0,
+                )
             })
             .collect();
         c.rod(SOFT, colour, &line, |t| k.sqrt() * thick * (1.0 - 0.6 * t));
@@ -500,7 +526,11 @@ fn blades(c: &mut Clay, f: &Frame, deep: bool) {
         if many < 2 {
             continue;
         }
-        let line = if sign > 0.0 { f.plan.back } else { f.plan.belly };
+        let line = if sign > 0.0 {
+            f.plan.back
+        } else {
+            f.plan.belly
+        };
         for i in 0..many {
             let t = i as f32 / (many - 1) as f32;
             let x = (a + (b - a) * t) * 1000.0;
@@ -547,7 +577,11 @@ fn gills(c: &mut Clay, f: &Frame) {
         SOFT,
         vec3(0.62, 0.27, 0.22),
         f.w(0.5 * (from + to), mid, -6.0),
-        [Vec3::X * (to - from) * 0.75, Vec3::Y * high * 0.42, Vec3::Z * 9.0 * k],
+        [
+            Vec3::X * (to - from) * 0.75,
+            Vec3::Y * high * 0.42,
+            Vec3::Z * 9.0 * k,
+        ],
         0.05,
     );
     for i in (0..4).rev() {
@@ -570,7 +604,9 @@ fn gills(c: &mut Clay, f: &Frame) {
         for i in 0..30 {
             let p = arch.at(0.06 + 0.029 * i as f32);
             let q = p + vec3(-12.0, 2.5, 0.0) * k;
-            c.rod(BONE, IVORY, &[p, p.lerp(q, 0.5), q], |t| k * (0.75 - 0.5 * t));
+            c.rod(BONE, IVORY, &[p, p.lerp(q, 0.5), q], |t| {
+                k * (0.75 - 0.5 * t)
+            });
         }
         c.rod(
             SOFT,
@@ -602,13 +638,7 @@ fn gills(c: &mut Clay, f: &Frame) {
                         at.y + (dy - sign * 8.5) * k,
                         (8.0 + 7.0 * j as f32) * k,
                     );
-                    c.egg(
-                        BONE,
-                        IVORY * 1.45,
-                        p,
-                        axes(1.6 * k, 3.0 * k, 3.4 * k),
-                        0.0,
-                    );
+                    c.egg(BONE, IVORY * 1.45, p, axes(1.6 * k, 3.0 * k, 3.4 * k), 0.0);
                 }
             }
         }
@@ -629,8 +659,20 @@ fn organs(c: &mut Clay, f: &Frame) {
     let throat = f.section(f.gill).1 + 19.0 * k;
     let h = if inside.warm { 1.45 } else { 1.0 };
     for (dx, dy, z, colour, [a, b, w]) in [
-        (4.0f32, 13.0f32, 6.0f32, vec3(0.23, 0.022, 0.034), [13.0f32, 9.0f32, 13.0f32]),
-        (-4.0, -2.0, 9.0, vec3(0.40, 0.024, 0.022), [14.0, 11.0, 12.0]),
+        (
+            4.0f32,
+            13.0f32,
+            6.0f32,
+            vec3(0.23, 0.022, 0.034),
+            [13.0f32, 9.0f32, 13.0f32],
+        ),
+        (
+            -4.0,
+            -2.0,
+            9.0,
+            vec3(0.40, 0.024, 0.022),
+            [14.0, 11.0, 12.0],
+        ),
         (-22.0, -2.0, 6.0, vec3(0.70, 0.58, 0.52), [9.0, 6.0, 6.0]),
     ] {
         c.egg(
@@ -748,7 +790,11 @@ fn organs(c: &mut Clay, f: &Frame) {
         at(1.02, 0.02, 0.0),
     ]);
     // A plain grazer's gut is dark with what it scraped off the rock.
-    let full = if inside.stomach { gut } else { vec3(0.40, 0.30, 0.20) };
+    let full = if inside.stomach {
+        gut
+    } else {
+        vec3(0.40, 0.30, 0.20)
+    };
     c.rod(SOFT, full * vec3(0.95, 0.85, 0.8), &way, |_| 6.2 * k);
     // Spleen, and the long glands that ripen in season.
     c.egg(

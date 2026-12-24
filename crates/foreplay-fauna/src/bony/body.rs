@@ -78,8 +78,10 @@ impl Hide {
             if r > 1e-5 {
                 let t = (1.0 - far / r).clamp(0.0, 1.0);
                 lift -= r * (1.0 - (1.0 - t * t).sqrt()) * 0.9;
-                lift += blunt * plan.crisp * 0.32 * r * (-((far - 1.1 * r) / (0.75 * r)).powi(2)).exp();
-                lift -= blunt * plan.crisp * 0.17 * r * (-((far - 2.7 * r) / (0.5 * r)).powi(2)).exp();
+                lift +=
+                    blunt * plan.crisp * 0.32 * r * (-((far - 1.1 * r) / (0.75 * r)).powi(2)).exp();
+                lift -=
+                    blunt * plan.crisp * 0.17 * r * (-((far - 2.7 * r) / (0.5 * r)).powi(2)).exp();
             }
         }
         let z = (q.y + lift * out.y).max(0.0);
@@ -331,10 +333,7 @@ impl Fin {
         // Rays: round ribs that fork further out, and once more.
         let rib = |k: f32, w: f32| (-((k - k.round()) / w).powi(2)).exp();
         let soft = 1.0 - spine;
-        let (one, two) = (
-            smooth(0.34, 0.50, v) * soft,
-            smooth(0.66, 0.80, v) * soft,
-        );
+        let (one, two) = (smooth(0.34, 0.50, v) * soft, smooth(0.66, 0.80, v) * soft);
         let ray = (rib(k, 0.16 - 0.05 * v) * (1.0 - one) + rib(k * 2.0 + 0.5, 0.21) * one)
             * (1.0 - two)
             + rib(k * 4.0 + 0.5, 0.27) * two;
@@ -352,10 +351,7 @@ impl Fin {
         let thick = 0.010 * long * ray * (1.0 - 0.8 * v) * (1.0 + 0.8 * spine);
         let joint = 0.0012 * long * ray * (v * 150.0).sin() * smooth(0.2, 0.5, v) * soft;
         let out = self.out(plan, side);
-        (
-            root.lerp(tip, v) + bend + out * (sway + thick + joint),
-            ray,
-        )
+        (root.lerp(tip, v) + bend + out * (sway + thick + joint), ray)
     }
 }
 
@@ -383,7 +379,13 @@ impl Plan {
     fn bones(&self) -> Vec<Vec3> {
         let mut all: Vec<Vec3> = JOINTS
             .iter()
-            .map(|&x| self.set(vec3(x, 0.5 * (along(self.back, x) + along(self.belly, x)), 0.0)))
+            .map(|&x| {
+                self.set(vec3(
+                    x,
+                    0.5 * (along(self.back, x) + along(self.belly, x)),
+                    0.0,
+                ))
+            })
             .collect();
         let at = self.fins.iter().find_map(|f| match f.seat {
             Seat::Breast { at, .. } => Some(at),
@@ -417,7 +419,14 @@ impl Plan {
                     let x = from + (END - from) * (j as f32 / rows as f32).powf(1.35);
                     let s = hide.split(x);
                     let v = (i as f32 / across as f32).powf(1.25);
-                    (x, if upper { s + (1.0 - s) * v } else { s * (1.0 - v) })
+                    (
+                        x,
+                        if upper {
+                            s + (1.0 - s) * v
+                        } else {
+                            s * (1.0 - v)
+                        },
+                    )
                 };
                 let grid: Vec<(Vec3, Vec3)> = (0..(across + 1) * (rows + 1))
                     .map(|k| {
@@ -540,13 +549,20 @@ impl Plan {
                 let out = f.out(self, side);
                 let out = (self.set(out) - self.set(Vec3::ZERO)).normalize();
                 let breast = matches!(f.seat, Seat::Breast { .. });
-                c.sheet(nu, nv, &grid, |_| out, [0.38, -1.0], |k| {
-                    if breast {
-                        lone(JOINTS.len() + usize::from(side < 0.0))
-                    } else {
-                        spine_held(&JOINTS, JOINTS[0] - grid[k].0.z / self.long)
-                    }
-                });
+                c.sheet(
+                    nu,
+                    nv,
+                    &grid,
+                    |_| out,
+                    [0.38, -1.0],
+                    |k| {
+                        if breast {
+                            lone(JOINTS.len() + usize::from(side < 0.0))
+                        } else {
+                            spine_held(&JOINTS, JOINTS[0] - grid[k].0.z / self.long)
+                        }
+                    },
+                );
             }
         }
         if near == Near::Far {
@@ -555,9 +571,14 @@ impl Plan {
         for [a, b, tip] in hide.finlets() {
             let colour = self.finlets.map_or(Vec3::ONE, |f| f.colour);
             let grid = [a, b, tip, tip].map(|p| (self.set(p), colour));
-            c.sheet(1, 1, &grid, |_| Vec3::X, [0.4, -1.0], |_| {
-                spine_held(&JOINTS, a.x)
-            });
+            c.sheet(
+                1,
+                1,
+                &grid,
+                |_| Vec3::X,
+                [0.4, -1.0],
+                |_| spine_held(&JOINTS, a.x),
+            );
         }
     }
 

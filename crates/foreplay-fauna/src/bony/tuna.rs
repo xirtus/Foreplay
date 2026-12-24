@@ -223,7 +223,12 @@ pub static YELLOWFIN: Plan = Plan {
         },
         Fin {
             seat: Seat::Pelvic(0.300, 0.338, 0.20),
-            rim: &[[0.392, -0.158], [0.390, -0.144], [0.380, -0.130], [0.364, -0.122]],
+            rim: &[
+                [0.392, -0.158],
+                [0.390, -0.144],
+                [0.380, -0.130],
+                [0.364, -0.122],
+            ],
             rays: 6.0,
             spines: 1.0,
             cut: 0.0,
@@ -333,7 +338,10 @@ fn paint(s: &Spot) -> Coat {
         * smooth(0.93, 0.80, p.x)
         * smooth(0.045, 0.020, p.y)
         * smooth(0.02, 0.16, s.up);
-    c = c.over(silver(vec3(0.36, 0.38, 0.41), 0.62), 0.45 * smooth(0.28, 0.40, p.x));
+    c = c.over(
+        silver(vec3(0.36, 0.38, 0.41), 0.62),
+        0.45 * smooth(0.28, 0.40, p.x),
+    );
     c = c.over(silver(vec3(0.80, 0.82, 0.83), 0.72), 0.85 * lines);
     // A band of gold along the side, over which the back is steel blue to
     // black with a green and violet gleam where they meet.
@@ -359,7 +367,10 @@ fn paint(s: &Spot) -> Coat {
     // The corselet: thicker scales behind the head.
     let head = smooth(0.003, -0.003, s.cover);
     if head > 0.0 {
-        let mut h = silver(vec3(0.42, 0.43, 0.42) * (1.0 + 0.30 * soft_noise(p * 26.0) + 0.15 * fine), 0.72);
+        let mut h = silver(
+            vec3(0.42, 0.43, 0.42) * (1.0 + 0.30 * soft_noise(p * 26.0) + 0.15 * fine),
+            0.72,
+        );
         let brass = smooth(0.030, 0.062, p.y) * smooth(0.10, 0.13, p.x);
         h = h.over(silver(vec3(0.58, 0.46, 0.12), 0.60), 0.6 * brass);
         let top = 0.066 + 0.16 * (p.x - 0.05);
@@ -371,9 +382,8 @@ fn paint(s: &Spot) -> Coat {
                 rough: 0.25,
                 lift: 0.0,
             },
-            smooth(-0.006, 0.008, p.y - top + 0.004 * soft_noise(p * 40.0)).max(
-                smooth(0.045, 0.020, p.x) * smooth(0.016, 0.028, p.y),
-            ),
+            smooth(-0.006, 0.008, p.y - top + 0.004 * soft_noise(p * 40.0))
+                .max(smooth(0.045, 0.020, p.x) * smooth(0.016, 0.028, p.y)),
         );
         // Dusky lower jaw.
         h = h.over(

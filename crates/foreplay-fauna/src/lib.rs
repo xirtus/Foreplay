@@ -41,6 +41,7 @@ mod feather;
 mod fish;
 pub mod cormorant;
 pub mod crow;
+pub mod decapod;
 pub mod dolphin;
 pub mod flamingo;
 mod flesh;

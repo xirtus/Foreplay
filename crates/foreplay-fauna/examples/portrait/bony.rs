@@ -112,7 +112,11 @@ impl Stand {
         let dz = (self.swing * (u * u * 1.5 * (self.beat + 2.6 * u).cos())
             - self.swing * (t * t * 1.5 * (self.beat + 2.6 * t).cos()))
             / e;
-        let q = vec3(p.x - dz * p.z / (1.0 + dz * dz).sqrt(), p.y, z + p.z / (1.0 + dz * dz).sqrt());
+        let q = vec3(
+            p.x - dz * p.z / (1.0 + dz * dz).sqrt(),
+            p.y,
+            z + p.z / (1.0 + dz * dz).sqrt(),
+        );
         self.at + self.turn * (q - vec3(0.45, 0.0, 0.0)) * self.size
     }
 
@@ -142,7 +146,11 @@ fn outside(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
             let a = |x: f32, v: f32| {
                 let s = hide.split(x);
                 let v = v.powf(1.35);
-                if upper { s + (1.0 - s) * v } else { s * (1.0 - v) }
+                if upper {
+                    s + (1.0 - s) * v
+                } else {
+                    s * (1.0 - v)
+                }
             };
             let at = |u: f32, v: f32| {
                 let x = x(u);
@@ -208,9 +216,8 @@ fn rest(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
     for side in [1.0f32, -1.0] {
         for upper in [true, false] {
             if hide.beak(0.0, 0.0, side, upper).is_some() {
-                let beak = |u: f32, v: f32| {
-                    st.put(hide.beak(u, v, side, upper).expect("it has a beak"))
-                };
+                let beak =
+                    |u: f32, v: f32| st.put(hide.beak(u, v, side, upper).expect("it has a beak"));
                 sheet(tris, TOOTH, many(150.0), many(60.0), |u, v| {
                     let n = crate::bent(beak, u.clamp(0.005, 0.99), v.clamp(0.005, 0.99));
                     let hint = st.turn * vec3(-0.6, 0.0, side);
@@ -257,8 +264,14 @@ fn rest(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
                 c
             };
             let mid = a.lerp(tip, 0.6) + (a.lerp(b, 0.2) - a) * -0.6;
-            tris.push(Tri { c: [c(a), c(b), c(mid)], kind: FIN });
-            tris.push(Tri { c: [c(mid), c(b), c(tip)], kind: FIN });
+            tris.push(Tri {
+                c: [c(a), c(b), c(mid)],
+                kind: FIN,
+            });
+            tris.push(Tri {
+                c: [c(mid), c(b), c(tip)],
+                kind: FIN,
+            });
         }
     }
     for (at, gaze, r) in hide.eyes() {
@@ -289,13 +302,7 @@ fn home(plan: &Plan) -> Home {
     }
 }
 
-pub fn picture(
-    out: &str,
-    what: &str,
-    plan: &'static Plan,
-    (w, h): (usize, usize),
-    rays: usize,
-) {
+pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
     let hide = Hide::new(plan);
     let view = what.split_once('-').map_or("", |v| v.1);
@@ -322,15 +329,29 @@ pub fn picture(
         at: Vec3::ZERO,
         turn: Quat::IDENTITY,
         size: 1.0,
-        swing: if close || view == "side" || opened.is_some() { 0.0 } else { 0.20 },
+        swing: if close || view == "side" || opened.is_some() {
+            0.0
+        } else {
+            0.20
+        },
         beat: 0.0,
     };
-    build(&mut tris, &hide, &me, if close { 1.25 } else { 1.0 } * (0.25 + 0.75 * fine), opened);
+    build(
+        &mut tris,
+        &hide,
+        &me,
+        if close { 1.25 } else { 1.0 } * (0.25 + 0.75 * fine),
+        opened,
+    );
     if view.is_empty() || view == "school" {
         for i in 0..if view.is_empty() { 4 } else { 26 } {
             let r = |rng: &mut Rng| rng.next() * 2.0 - 1.0;
             let near = if view.is_empty() { 1.0 } else { 0.8 };
-            let at = vec3(1.7 * r(&mut rng), 0.05 + 0.42 * r(&mut rng), -near - 2.6 * rng.next());
+            let at = vec3(
+                1.7 * r(&mut rng),
+                0.05 + 0.42 * r(&mut rng),
+                -near - 2.6 * rng.next(),
+            );
             let turn = Quat::from_rotation_y(0.22 * r(&mut rng))
                 * Quat::from_rotation_z(0.08 * r(&mut rng));
             let st = Stand {
@@ -370,7 +391,11 @@ pub fn picture(
         lo.y = lo.y.min(plan.belly_at(x));
         hi.y = hi.y.max(plan.back_at(x));
     }
-    for f in plan.fins.iter().filter(|f| !matches!(f.seat, Seat::Breast { .. })) {
+    for f in plan
+        .fins
+        .iter()
+        .filter(|f| !matches!(f.seat, Seat::Breast { .. }))
+    {
         for p in f.rim {
             lo = lo.min(Vec2::from(*p));
             hi = hi.max(Vec2::from(*p));
@@ -392,7 +417,11 @@ pub fn picture(
         ),
         "back" => (vec3(-1.0, 1.6, 1.3), mid(0.52, 0.02), 0.38),
         "tail" => (vec3(0.6, 0.3, 1.8), mid(0.98, 0.0), 0.24),
-        _ => (vec3(-1.15, 0.18, 2.5), mid(heart.x - 0.03, heart.y), 1.06 * whole),
+        _ => (
+            vec3(-1.15, 0.18, 2.5),
+            mid(heart.x - 0.03, heart.y),
+            1.06 * whole,
+        ),
     };
     let (up, level, down) = match home {
         Home::River => (
@@ -423,14 +452,22 @@ pub fn picture(
         }
     };
     let backdrop = |d: Vec3| {
-        let k = smooth(-0.35, 0.30, d.y + 0.03 * soft_noise(vec2(d.x * 3.0, d.y * 2.0)));
+        let k = smooth(
+            -0.35,
+            0.30,
+            d.y + 0.03 * soft_noise(vec2(d.x * 3.0, d.y * 2.0)),
+        );
         match home {
             Home::River => vec3(0.020, 0.075, 0.066).lerp(vec3(0.090, 0.235, 0.200), k),
             Home::Reef => vec3(0.008, 0.075, 0.105).lerp(vec3(0.035, 0.250, 0.330), k),
             Home::Blue => vec3(0.002, 0.026, 0.105).lerp(vec3(0.018, 0.180, 0.420), k),
         }
     };
-    let weed = if home == Home::Reef { garibaldi::WEED } else { salmon::WEED };
+    let weed = if home == Home::Reef {
+        garibaldi::WEED
+    } else {
+        salmon::WEED
+    };
     let eye = to + from;
     let near = from.length();
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| {
@@ -497,16 +534,30 @@ pub fn picture(
         let far = (c.p.distance(eye) - near - 0.25).max(0.0);
         if fine > 0.0 && far > 0.0 {
             let murk = 1.0 - (-0.34 * far).exp();
-            m.colour = m.colour.lerp(backdrop((c.p - eye).normalize()) * 0.55, murk);
+            m.colour = m
+                .colour
+                .lerp(backdrop((c.p - eye).normalize()) * 0.55, murk);
             m.film.y *= 1.0 - murk;
             m.through *= 1.0 - murk;
         }
         Some(m)
     };
     let sun = match home {
-        Home::River => (vec3(-0.35, 0.85, 0.52), vec3(3.2, 3.2, 2.7) * PI * 0.50, 0.05),
-        Home::Reef => (vec3(-0.35, 0.82, 0.60), vec3(3.0, 3.1, 2.9) * PI * 0.40, 0.05),
-        Home::Blue => (vec3(-0.30, 0.86, 0.50), vec3(2.7, 3.0, 3.1) * PI * 0.46, 0.07),
+        Home::River => (
+            vec3(-0.35, 0.85, 0.52),
+            vec3(3.2, 3.2, 2.7) * PI * 0.50,
+            0.05,
+        ),
+        Home::Reef => (
+            vec3(-0.35, 0.82, 0.60),
+            vec3(3.0, 3.1, 2.9) * PI * 0.40,
+            0.05,
+        ),
+        Home::Blue => (
+            vec3(-0.30, 0.86, 0.50),
+            vec3(2.7, 3.0, 3.1) * PI * 0.46,
+            0.07,
+        ),
     };
     let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
     let lens = Lens {

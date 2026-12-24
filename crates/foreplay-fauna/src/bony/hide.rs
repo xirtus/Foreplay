@@ -111,7 +111,11 @@ pub fn grains(p: Vec3) -> (f32, f32) {
     let own = |c: Vec3, k: f32| hash(vec2(c.x + 17.0 * c.z, c.y - 31.0 * c.z) + k);
     let mut best = (f32::MAX, 0.0);
     for k in 0..27 {
-        let c = i + vec3((k % 3) as f32 - 1.0, (k / 3 % 3) as f32 - 1.0, (k / 9) as f32 - 1.0);
+        let c = i + vec3(
+            (k % 3) as f32 - 1.0,
+            (k / 3 % 3) as f32 - 1.0,
+            (k / 9) as f32 - 1.0,
+        );
         let at = c + 0.5 + 0.95 * (vec3(own(c, 3.7), own(c, 41.3), own(c, 97.1)) - 0.5);
         let d = p.distance(at);
         if d < best.0 {
@@ -290,7 +294,8 @@ impl Hide {
             let line = (-(s.arc / wide).powi(2)).exp() * (1.0 - head);
             lift += 0.35 * wide * line * (0.35 + 0.65 * bead);
             coat.colour *= 1.0 - 0.20 * line;
-            let pore = (-(vec2((s.on.x - 0.45) * high, s.arc) / (0.7 * wide)).length_squared()).exp();
+            let pore =
+                (-(vec2((s.on.x - 0.45) * high, s.arc) / (0.7 * wide)).length_squared()).exp();
             lift -= 0.35 * wide * pore * (1.0 - head);
             coat.colour *= 1.0 - 0.35 * pore * (1.0 - head);
         }
@@ -310,7 +315,11 @@ impl Hide {
         let foil = bare * smooth(0.25, 0.55, coat.silver);
         if foil > 0.0 {
             let u = p / plan.eye.open;
-            let [a, b, c] = [soft_noise(u * 0.9), soft_noise(u * 1.4 + 30.0), soft_noise(u * 6.0)];
+            let [a, b, c] = [
+                soft_noise(u * 0.9),
+                soft_noise(u * 1.4 + 30.0),
+                soft_noise(u * 6.0),
+            ];
             coat.colour *= Vec3::ONE
                 + foil * (vec3(0.30, -0.02, -0.16) * a + vec3(-0.12, 0.10, 0.04) * b + 0.28 * c);
             coat.silver *= 1.0 + foil * (0.45 * b + 0.35 * c);
@@ -318,7 +327,10 @@ impl Hide {
         }
         // Shade in the slit under the gill cover, and before its ridge.
         let ends = self.covered(p);
-        let slit = plan.crisp * ends * smooth(-0.0008, 0.0006, s.cover) * (-s.cover.max(0.0) / 0.0045).exp();
+        let slit = plan.crisp
+            * ends
+            * smooth(-0.0008, 0.0006, s.cover)
+            * (-s.cover.max(0.0) / 0.0045).exp();
         coat.colour *= 1.0 - 0.80 * slit;
         coat.silver *= 1.0 - 0.9 * slit;
         let ridge = self.behind(&self.ridge, p);
@@ -370,7 +382,8 @@ impl Hide {
             * (on * 0.017 * (-d.abs() / (0.16 * deep)).exp()
                 - (1.0 - on) * 0.013 * (-d.abs() / (0.022 * deep)).exp());
         // A soft hem.
-        lift -= plan.crisp * ends * on * deep * 0.0028 * smooth(0.040 * deep, 0.018 * deep, d.abs());
+        lift -=
+            plan.crisp * ends * on * deep * 0.0028 * smooth(0.040 * deep, 0.018 * deep, d.abs());
         let d = self.behind(&self.ridge, p);
         let on = smooth(0.0012, -0.0012, d);
         lift += self.ridged(p)
@@ -384,9 +397,12 @@ impl Hide {
             let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
             // A thin blade that widens to the back. Its upper edge slides
             // under the cheek, and only the lower and hind edges stand free.
-            let wide = m.strap_wide * (0.30 + 0.78 * t) * (1.0 + 0.16 * soft_noise(p / m.strap_wide * 0.8));
+            let wide = m.strap_wide
+                * (0.30 + 0.78 * t)
+                * (1.0 + 0.16 * soft_noise(p / m.strap_wide * 0.8));
             let d = beside(m.strap, p).abs();
-            let above = smooth(-0.35 * wide, 0.45 * wide, p.y - along(m.strap, x)) * smooth(b + 0.9 * wide, b, x);
+            let above = smooth(-0.35 * wide, 0.45 * wide, p.y - along(m.strap, x))
+                * smooth(b + 0.9 * wide, b, x);
             let free = 1.0 - above;
             let shown = plan.crisp.powi(2) * smooth(0.02, 0.62, t);
             let on = smooth(wide * (1.06 + 0.9 * above), wide * (0.86 - 0.7 * above), d);
@@ -398,11 +414,19 @@ impl Hide {
         }
         let e = p.distance(plan.eye.at) / plan.eye.open;
         lift += plan.eye.open
-            * ((0.045 + 0.03 * noise(p * 1.1 / plan.eye.open)) * (-((e - 1.17) / 0.15).powi(2)).exp() - 0.80 * smooth(1.03, 0.86, e));
+            * ((0.045 + 0.03 * noise(p * 1.1 / plan.eye.open))
+                * (-((e - 1.17) / 0.15).powi(2)).exp()
+                - 0.80 * smooth(1.03, 0.86, e));
         for (i, &[nx, ny, r]) in plan.nostrils.iter().enumerate() {
             // The one in front is round with a raised rim, the other a slit.
             let q = Vec2::from_angle(-0.5).rotate(p - vec2(nx, ny));
-            let d = (q * if i == 0 { vec2(1.05, 1.25) } else { vec2(1.7, 0.95) }).length() / r;
+            let d = (q * if i == 0 {
+                vec2(1.05, 1.25)
+            } else {
+                vec2(1.7, 0.95)
+            })
+            .length()
+                / r;
             let d = d * (1.0 + 0.12 * soft_noise(p / r * 0.9 + 40.0));
             lift += r * (0.22 * (-((d - 1.3) / 0.30).powi(2)).exp() - 1.6 * smooth(1.0, 0.55, d));
         }

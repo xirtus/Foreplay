@@ -12,7 +12,6 @@ pub(super) struct Photo {
 }
 
 impl Photo {
-
     pub const fn at(self, x: f32, y: f32) -> Vec2 {
         vec2((x - self.x) * self.k, (y - self.y) * self.k)
     }

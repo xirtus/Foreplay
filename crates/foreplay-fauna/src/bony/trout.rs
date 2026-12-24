@@ -3,7 +3,8 @@
 //! those of the kind.
 
 use super::{
-    Coat, Eye, Film, Fin, Inside, Mouth, Plan, Scales, Seat, Spot, Teeth, flecks, grains, soft_noise,
+    Coat, Eye, Film, Fin, Inside, Mouth, Plan, Scales, Seat, Spot, Teeth, flecks, grains,
+    soft_noise,
 };
 use crate::coat::smooth;
 use crate::garibaldi::{along, noise};
@@ -168,15 +169,22 @@ pub static RAINBOW: Plan = Plan {
         },
         Fin {
             seat: Seat::Back(0.803, 0.842),
-            rim: &[[0.820, 0.068], [0.838, 0.074], [0.854, 0.069], [0.862, 0.055]],
+            rim: &[
+                [0.820, 0.068],
+                [0.838, 0.074],
+                [0.854, 0.069],
+                [0.862, 0.055],
+            ],
             rays: 0.01,
             spines: 0.0,
             cut: 0.0,
             bow: 0.10,
             wave: vec2(0.001, 3.0),
             dye: |u, v, _| Film {
-                colour: vec3(0.115, 0.105, 0.045)
-                    .lerp(vec3(0.02, 0.02, 0.015), 0.8 * smooth(0.75, 0.95, v) + 0.1 * u),
+                colour: vec3(0.115, 0.105, 0.045).lerp(
+                    vec3(0.02, 0.02, 0.015),
+                    0.8 * smooth(0.75, 0.95, v) + 0.1 * u,
+                ),
                 clear: 0.25,
             },
         },
@@ -414,14 +422,24 @@ fn paint(s: &Spot) -> Coat {
         // Rose on the plate over the gills, and before its ridge.
         let on = |x: f32, y: f32, a: f32, b: f32| {
             let off = vec2((p.x - x) / a, (p.y - y) / b).length();
-            smooth(1.30, 0.35, off + 0.55 * torn(34.0, 20.0) + 0.22 * torn(120.0, 9.0))
+            smooth(
+                1.30,
+                0.35,
+                off + 0.55 * torn(34.0, 20.0) + 0.22 * torn(120.0, 9.0),
+            )
         };
         let rose = on(0.212, -0.024, 0.036, 0.040).max(0.70 * on(0.160, -0.024, 0.030, 0.034));
         h = h.over(
             Coat {
                 colour: vec3(0.56, 0.185, 0.180)
-                    .lerp(vec3(0.62, 0.34, 0.15), 0.6 * smooth(0.0, 0.5, torn(60.0, 31.0)))
-                    .lerp(vec3(0.42, 0.18, 0.34), 0.25 * smooth(0.1, 0.5, torn(52.0, 47.0))),
+                    .lerp(
+                        vec3(0.62, 0.34, 0.15),
+                        0.6 * smooth(0.0, 0.5, torn(60.0, 31.0)),
+                    )
+                    .lerp(
+                        vec3(0.42, 0.18, 0.34),
+                        0.25 * smooth(0.1, 0.5, torn(52.0, 47.0)),
+                    ),
                 silver: 0.62,
                 play: 0.7,
                 rough: 0.25,
@@ -478,7 +496,11 @@ fn paint(s: &Spot) -> Coat {
     let many = smooth(0.44, 0.62, up) * 0.80 + 0.25 * smooth(0.65, 0.95, p.x)
         - 0.45 * smooth(0.20, 0.10, p.x);
     let size = 0.13 + 0.24 * (own * 7.3).fract();
-    let spot = smooth(size + 0.07, size - 0.09, d + 0.10 * noise(q * 5.0) + 0.05 * noise(q * 13.0)) * smooth(1.0, 0.9, own / many.max(0.01));
+    let spot = smooth(
+        size + 0.07,
+        size - 0.09,
+        d + 0.10 * noise(q * 5.0) + 0.05 * noise(q * 13.0),
+    ) * smooth(1.0, 0.9, own / many.max(0.01));
     c = c.over(
         Coat {
             colour: vec3(0.012, 0.012, 0.010),

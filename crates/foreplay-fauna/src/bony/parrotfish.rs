@@ -2,9 +2,7 @@
 //! the Red Sea: a grown male. Measured on photographs of living ones, the main
 //! one in the public domain (CC0).
 
-use super::{
-    Coat, Eye, Film, Fin, Inside, Mouth, Plan, Scales, Seat, Spot, Teeth, soft_noise,
-};
+use super::{Coat, Eye, Film, Fin, Inside, Mouth, Plan, Scales, Seat, Spot, Teeth, soft_noise};
 use crate::coat::smooth;
 use crate::garibaldi::noise;
 use crate::swim::Stroke;
@@ -330,12 +328,18 @@ fn paint(s: &Spot) -> Coat {
     // narrow and weak in front and below, wide behind.
     let far = smooth(0.30, 0.95, p.x);
     let side = smooth(0.265, 0.36, p.x + 0.35 * (p.y - 0.10).max(0.0));
-    let oval = vec2((s.on.x - 0.36) / (0.25 + 0.15 * far), s.on.y / (0.47 + 0.05 * far));
+    let oval = vec2(
+        (s.on.x - 0.36) / (0.25 + 0.15 * far),
+        s.on.y / (0.47 + 0.05 * far),
+    );
     let round = oval.length() + 0.10 * noise(p * 90.0);
     let strong = side
         * (0.62 + 0.38 * smooth(0.40, 0.80, s.up).max(smooth(0.62, 0.84, p.x)))
         * smooth(0.04, 0.22, s.up);
-    c = c.over(coat(TEAL * (1.0 + 0.12 * fine)), 0.94 * strong * smooth(1.12, 0.80, round));
+    c = c.over(
+        coat(TEAL * (1.0 + 0.12 * fine)),
+        0.94 * strong * smooth(1.12, 0.80, round),
+    );
     // The back is teal; rose hems run up into it like flames.
     let back = s.up + 0.4 * edge;
     let flame = side
@@ -346,7 +350,10 @@ fn paint(s: &Spot) -> Coat {
         smooth(0.70, 0.79, back) * (1.0 - 0.80 * flame),
     );
     // The root of the tail is blue.
-    c = c.over(coat(vec3(0.005, 0.170, 0.420)), 0.75 * smooth(0.955, 1.0, p.x));
+    c = c.over(
+        coat(vec3(0.005, 0.170, 0.420)),
+        0.75 * smooth(0.955, 1.0, p.x),
+    );
 
     // The head: teal above, rose cheeks, and marks round eye and mouth.
     let head = smooth(0.012, -0.012, s.cover);
@@ -364,8 +371,14 @@ fn paint(s: &Spot) -> Coat {
         let torn = soft_noise(p * 17.0 + 5.0) + 0.5 * soft_noise(p * 61.0);
         h.colour = h
             .colour
-            .lerp(vec3(0.20, 0.17, 0.26), 0.55 * smooth(-0.1, 0.8, torn + 2.2 * (0.115 - p.x)))
-            .lerp(vec3(0.70, 0.18, 0.16), 0.4 * smooth(0.16, 0.26, p.x + 0.03 * torn));
+            .lerp(
+                vec3(0.20, 0.17, 0.26),
+                0.55 * smooth(-0.1, 0.8, torn + 2.2 * (0.115 - p.x)),
+            )
+            .lerp(
+                vec3(0.70, 0.18, 0.16),
+                0.4 * smooth(0.16, 0.26, p.x + 0.03 * torn),
+            );
         h.silver = 0.16 + 0.14 * smooth(-0.2, 0.6, soft_noise(p * 120.0));
         let forehead = 0.066 + 0.30 * (p.x - 0.08) - 0.02 * smooth(0.10, 0.03, p.x);
         let teal = coat(TEAL * (1.0 + 0.18 * cloud));
@@ -373,13 +386,26 @@ fn paint(s: &Spot) -> Coat {
         // Snout and upper lip.
         h = h.over(
             coat(vec3(0.030, 0.215, 0.420)),
-            0.92 * smooth(0.050, 0.022, p.x + 0.35 * (p.y - 0.01).abs()) * smooth(-0.009, -0.004, p.y),
+            0.92 * smooth(0.050, 0.022, p.x + 0.35 * (p.y - 0.01).abs())
+                * smooth(-0.009, -0.004, p.y),
         );
         let stripes = mark(&[[0.176, 0.049], [0.200, 0.050], [0.224, 0.046]], 0.0075)
-            .max(mark(&[[0.140, 0.052], [0.118, 0.048], [0.088, 0.042]], 0.0055))
-            .max(mark(&[[0.130, 0.018], [0.160, 0.024], [0.202, 0.019]], 0.0055))
-            .max(mark(&[[0.040, -0.034], [0.066, -0.031], [0.080, -0.036]], 0.0085))
-            .max(mark(&[[0.050, -0.070], [0.075, -0.057], [0.114, -0.048]], 0.0080));
+            .max(mark(
+                &[[0.140, 0.052], [0.118, 0.048], [0.088, 0.042]],
+                0.0055,
+            ))
+            .max(mark(
+                &[[0.130, 0.018], [0.160, 0.024], [0.202, 0.019]],
+                0.0055,
+            ))
+            .max(mark(
+                &[[0.040, -0.034], [0.066, -0.031], [0.080, -0.036]],
+                0.0085,
+            ))
+            .max(mark(
+                &[[0.050, -0.070], [0.075, -0.057], [0.114, -0.048]],
+                0.0080,
+            ));
         h = h.over(coat(vec3(0.004, 0.235, 0.330)), 0.92 * stripes);
         h = h.over(
             coat(vec3(0.012, 0.050, 0.270)),

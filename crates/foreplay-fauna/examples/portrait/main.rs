@@ -15,6 +15,7 @@ mod butterfly_inside;
 mod camel;
 mod condor;
 mod condor_inside;
+mod decapod;
 mod crow;
 mod crow_inside;
 mod dolphin;
@@ -365,6 +366,9 @@ fn main() {
     let h = w * 3 / 4;
     if let Some(kind) = seabird::called(&what) {
         return seabird::picture(&out, &what, kind, (w, h), rays);
+    }
+    if let Some(plan) = decapod::called(&what) {
+        return decapod::picture(&out, &what, plan, (w, h), rays);
     }
     if let Some(plan) = bony::called(&what) {
         return bony::picture(&out, &what, plan, (w, h), rays);
