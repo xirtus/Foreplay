@@ -459,7 +459,7 @@ pub fn reef_rock(spec: &ReefSpec) -> Result<Piece, String> {
     g.keep_largest();
     g.close();
     let own = g.clone();
-    Ok(finish(&g, 0, &spec.triangles, &|p| {
+    Ok(finish(&g, 0, &spec.triangles, false, &|p| {
         own.sample_of(&crust, p)
     }))
 }
@@ -603,7 +603,7 @@ fn rubble(spec: &ReefSpec) -> Piece {
     fill_voids(&mut g);
     g.close();
     let off = r.offset();
-    finish(&g, 1, &spec.triangles, &|p| {
+    finish(&g, 1, &spec.triangles, false, &|p| {
         0.5 + 0.8 * noise(p * 7.0 + off)
     })
 }
