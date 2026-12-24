@@ -329,7 +329,7 @@ fn main() {
     if what.starts_with("sealion") {
         return coast(&out, &what, (w, h), rays);
     }
-    if what.starts_with("jelly") {
+    if what.starts_with("jelly") || what.starts_with("game-jelly") {
         return deep(&out, &what, (w, h), rays);
     }
     if what.starts_with("otter") {
@@ -348,6 +348,12 @@ fn main() {
     let tiny = ["game-hummingbird", "game-monarch", "game-morpho"];
     if tiny.iter().any(|t| what.starts_with(t)) {
         return small(&out, &what, (w, h), rays);
+    }
+    if ["game-garibaldi", "game-leopard", "game-batray"]
+        .iter()
+        .any(|w| what.starts_with(w))
+    {
+        return shoal(&out, &what, (w, h), rays);
     }
     if what.starts_with("game-") {
         return aloft(&out, &what, (w, h), rays);
@@ -827,6 +833,92 @@ fn film(out: &str, who: &str, i: usize, (w, h): (usize, usize), rays: usize) {
         eye,
         to,
         view: 0.34,
+        open: 0.0,
+        focus: (to - eye).length(),
+    };
+    save(out, &scene.picture(&lens, (w, h), rays), w, 0.62);
+}
+
+/// A fish as a game has it: five moments of its way, or with `-near` one close
+/// by.
+fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    use foreplay_fauna::{Pose, batray, garibaldi, leopard};
+    // Goes on for so many pictures, and is then put where it is wanted.
+    macro_rules! gone {
+        ($one:expr, $way:ident => $swims:expr, $i:ident, $at:ident, $n:ident) => {{
+            let mut one = $one;
+            let place = if $i < 3 {
+                vec3(0.0, 0.0, 60.0)
+            } else {
+                vec3(40.0, 0.0, 9.0)
+            };
+            for _ in 0..$n {
+                one.step(1.0 / 60.0, place, $i != 0);
+            }
+            let $way = &mut one;
+            $swims.at = $at;
+            $swims.yaw -= if $i < 3 { 0.0 } else { 0.8 };
+            one.pose()
+        }};
+    }
+    type Goes = fn(usize, Vec3, usize) -> Pose;
+    let (body, goes): (_, Goes) = if what.starts_with("game-leopard") {
+        (
+            leopard::grow(),
+            |i, at, n| gone!(leopard::swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
+        )
+    } else if what.starts_with("game-batray") {
+        (
+            batray::grow(),
+            |i, at, n| gone!(batray::Ray::new(at, 0.0, 0.17 * i as f32), w => w.way, i, at, n),
+        )
+    } else {
+        (
+            garibaldi::grow(),
+            |i, at, n| gone!(garibaldi::swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
+        )
+    };
+    let close = what.ends_with("near");
+    let zs = body.vertices.iter().map(|v| v.pos.z);
+    let long = zs.clone().fold(f32::MIN, f32::max) - zs.fold(f32::MAX, f32::min);
+    let mut tris = Vec::new();
+    for i in 0..if close { 1 } else { 6 } {
+        let at = vec3(0.0, (i / 3) as f32 * -0.95, (i % 3) as f32 * 1.35) * long;
+        let posed = body.posed(&goes(i, at, if close { 20 } else { 30 + 23 * i }));
+        for t in body.indices.chunks_exact(3) {
+            let c = [t[0], t[1], t[2]].map(|k| Corner {
+                p: posed[k as usize].0,
+                n: posed[k as usize].1,
+                colour: body.vertices[k as usize].colour,
+                uv: vec2(body.vertices[k as usize].rough, 0.0),
+            });
+            tris.push(Tri { c, kind: 1 });
+        }
+    }
+    let (to, view) = if close {
+        (vec3(0.0, 0.0, -0.08) * long, 0.23)
+    } else {
+        (vec3(0.0, -0.45, 1.3) * long, 0.70)
+    };
+    let eye = to + vec3(5.0, if what.ends_with("top") { 5.0 } else { 0.9 }, 1.6) * long;
+    let sky =
+        |d: Vec3| vec3(0.02, 0.13, 0.20).lerp(vec3(0.30, 0.72, 0.80), smooth(-0.5, 0.9, d.y)) * 0.9;
+    let sun = (vec3(0.45, 0.85, 0.25), vec3(2.6, 2.9, 2.6) * PI * 0.7, 0.05);
+    let matter = |_: u16, c: &Corner, _: bool, _: f32| {
+        Some(trace::Matter {
+            colour: c.colour,
+            through: Vec3::ZERO,
+            rough: c.uv.x,
+            gloss: 0.03,
+            n: c.n,
+            film: Vec2::ZERO,
+        })
+    };
+    let scene = Scene::new(tris, &matter, &sky, &sky, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
         open: 0.0,
         focus: (to - eye).length(),
     };
@@ -1672,9 +1764,15 @@ fn coast(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
 
 fn deep(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
-    let tris = jelly::bloom(&mut Rng(3));
+    let game = what.starts_with("game-");
+    let tris = if game {
+        jelly::moments(what.ends_with("near"))
+    } else {
+        jelly::bloom(&mut Rng(3))
+    };
     println!("{} triangles", tris.len());
     let (from, to, view, open) = match what {
+        "game-jelly" => (vec3(0.5, -0.25, 5.2), vec3(0.0, -0.04, 0.0), 0.62, 0.0),
         "jelly-near" => (vec3(0.5, -0.25, 5.2), vec3(0.04, 0.05, 0.10), 0.115, 0.020),
         _ => (vec3(0.5, -0.25, 5.2), vec3(-0.02, -0.04, 0.0), 0.25, 0.026),
     };

@@ -25,34 +25,38 @@
 #![allow(clippy::needless_range_loop)] // The index is the side or the joint.
 #![allow(clippy::too_many_arguments)]
 
+pub mod batray;
 mod bear;
 mod bird;
 mod bird_inside;
 mod birds;
+pub mod butterfly;
 mod camel;
 mod coat;
-pub mod butterfly;
 pub mod condor;
 mod creature;
 mod deer;
 mod feather;
 mod fish;
+pub mod flamingo;
 mod flesh;
 mod fur;
 mod gait;
+pub mod garibaldi;
 mod hide;
 mod horse;
 mod horse_coat;
+pub mod hummingbird;
 mod insect;
 mod jelly;
+pub mod leopard;
 mod lids;
 mod lynx;
-pub mod flamingo;
-pub mod hummingbird;
 pub mod macaw;
 mod marine;
 mod monarch_wing;
 mod morpho_wing;
+pub mod moon_jelly;
 mod mouse;
 mod muscle;
 mod organs;
@@ -64,10 +68,11 @@ mod raccoon;
 mod scales;
 pub mod shape;
 mod skeleton;
-mod wild_coat;
-mod wolf;
+pub mod swim;
 pub mod toucan;
+mod wild_coat;
 pub mod wing;
+mod wolf;
 
 pub use coat::Skin;
 pub use creature::{Act, Creature};
