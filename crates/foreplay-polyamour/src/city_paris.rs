@@ -15,7 +15,7 @@
 
 use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::building_openings::OpeningHead;
-use crate::building_trim::{TrimPart, cornice_profile, join, panel_door, plate, scroll_bracket, soft_box};
+use crate::building_trim::{TrimPart, cornice_profile, join, panel_door, plate, scroll_bracket, soft_box, tube};
 use crate::city_street::*;
 use crate::classical::{ClassicalError, check_count, check_size, quarter};
 use crate::classical_run::modillion;
@@ -142,6 +142,73 @@ fn dormer(m: &mut BuildingModel, s: &HaussmannSpec, p: &HaussmannPlan, x: f64, w
     m.place(r, v3(x, y + h + 0.42, zf - 0.08), DMat3::from_rotation_x(-0.08), DVec3::ONE);
     m.bears = b;
     y + h + 0.5
+}
+
+/// What shows on a party wall that no neighbour hides: a coat of plaster as thick as a brick with
+/// the small windows of the stairs and closets cut into it wherever they were needed, chimney
+/// flues on their way up to the stack, a rain pipe, and the zinc over the ledge where the coat ends.
+fn bare_side(m: &mut BuildingModel, blocks: &mut Blocks, s: &HaussmannSpec, p: &HaussmannPlan, right: bool) {
+    const COAT: f64 = 0.16;
+    let mut dice = Dice(s.seed.wrapping_mul(1_640_531_527) ^ if right { 0x7a31 } else { 0x19c5 });
+    let (d, f, out) = (s.depth, &p.floors, if right { DVec3::X } else { DVec3::NEG_X });
+    let edge = if right { p.width } else { 0.0 };
+    let face = Face::Flat { origin: v3(edge + out.x * COAT, 0.0, if right { 0.0 } else { -d }), out };
+    let along = |z: f64| if right { -z } else { d + z };
+    let bears = std::mem::replace(&mut m.bears, false);
+
+    // the stack stands over the middle of the wall; the stairs are behind it, towards the yard
+    let stairs = -d * 0.5 - dice.span(2.7, 3.6);
+    let mut holes = Vec::new();
+    let mut open = |z: f64, y: f64, w: f64, h: f64| {
+        let u = along(z);
+        holes.push(Hole { u: [u - w * 0.5, u + w * 0.5], y: [y, y + h] });
+    };
+    if dice.next() < 0.8 {
+        for k in 1..6 {
+            // halfway between two floors, as the landings are; some were walled up again
+            if dice.next() < 0.85 {
+                open(stairs, f[k] - 0.75, 0.82, 1.45);
+            }
+        }
+    }
+    let closets = -d * 0.5 + dice.span(2.6, 3.4);
+    for k in 1..6 {
+        if dice.next() < 0.42 {
+            open(closets + dice.span(-0.35, 0.35), f[k] + dice.span(1.0, 1.3), 0.62, dice.span(0.7, 1.05));
+        }
+    }
+    let coat = AshlarSpec { thick: COAT + 0.02, course: 30.0, length: 30.0, edge: 0.0, stuff: Stuff::Plaster };
+    ashlar(m, blocks, &face, [0.3, d - 0.3], [0.0, p.eaves], &holes, &coat);
+    for h in &holes {
+        let (u, w, high) = ((h.u[0] + h.u[1]) * 0.5, h.u[1] - h.u[0], h.y[1] - h.y[0]);
+        for (stuff, mesh) in casement(w, high, 2, -0.075) {
+            let id = m.shape(mesh, stuff);
+            face.put(m, id, u, h.y[0], 0.0);
+        }
+        let sill = m.shape(soft_box(v3(-w * 0.5 - 0.07, -0.07, -0.1), v3(w * 0.5 + 0.07, 0.0, 0.06), 0.008), s.stuff);
+        face.put(m, sill, u, h.y[0], 0.0);
+    }
+
+    // flues: each hearth has its own, and they start on the floor of that hearth
+    for k in 0..4 {
+        let from = f[1 + dice.pick(4)] + dice.span(0.2, 0.9);
+        let (z, wide) = (-d * 0.5 - 1.2 + 0.8 * f64::from(k), dice.span(0.42, 0.56));
+        let flue = m.shape(soft_box(v3(-wide * 0.5, 0.0, -COAT), v3(wide * 0.5, p.break_line - 0.15 - from, dice.span(0.07, 0.13)), 0.02), Stuff::Plaster);
+        face.put(m, flue, along(z), from, 0.0);
+    }
+    let ledge = m.shape(soft_box(v3(-d * 0.5 + 0.3, 0.0, -COAT - 0.05), v3(d * 0.5 - 0.3, 0.035, 0.045), 0.006), Stuff::Zinc);
+    face.put(m, ledge, d * 0.5, p.eaves, 0.0);
+
+    // the rain pipe, with a shoe at its foot and a collar on every floor
+    let z = -d + 0.85;
+    let at = |z: f64, y: f64, o: f64| face.at(along(z), y, o).0;
+    let pipe = tube(&[at(z, p.eaves + 0.05, -0.02), at(z, p.eaves - 0.25, 0.10), at(z, 0.35, 0.10), at(z, 0.12, 0.17)], 0.05, 8);
+    m.once(pipe, Stuff::CastIron);
+    let collar = m.shape(soft_box(v3(-0.075, 0.0, 0.0), v3(0.075, 0.07, 0.165), 0.01), Stuff::CastIron);
+    for y in &f[1..6] {
+        face.put(m, collar, along(z), y - 0.4, 0.0);
+    }
+    m.bears = bears;
 }
 
 /// Builds one Haussmann house.
@@ -299,6 +366,11 @@ pub fn haussmann(s: &HaussmannSpec) -> Result<BuildingModel, ClassicalError> {
     };
     party(&mut m, 0.2);
     party(&mut m, w - 0.2);
+    for (side, bare) in s.bare.into_iter().enumerate() {
+        if bare {
+            bare_side(&mut m, &mut blocks, s, &p, side == 1);
+        }
+    }
     let backs = AshlarSpec { thick: 0.45, course: 1.0, length: 3.2, edge: 0.0, stuff: Stuff::Plaster };
     let back_face = Face::Flat { origin: v3(w, 0.0, -s.depth), out: DVec3::NEG_Z };
     ashlar(&mut m, &mut blocks, &back_face, [0.0, w], [0.0, p.eaves], &[], &backs);
@@ -444,6 +516,18 @@ mod tests {
         let a = haussmann_row(&RowSpec::default()).unwrap();
         let b = haussmann_row(&RowSpec::default()).unwrap();
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn bare_sides_have_depth_and_keep_the_house_as_wide() {
+        for seed in 0..12 {
+            let plain = haussmann(&HaussmannSpec { seed, ..Default::default() }).unwrap();
+            let bare = haussmann(&HaussmannSpec { seed, bare: [true, true], ..Default::default() }).unwrap();
+            assert!(bare.pieces.len() > plain.pieces.len() + 20);
+            let ((a, _), (b, c)) = (plain.bounds().unwrap(), bare.bounds().unwrap());
+            // the stacks of the chimneys reach out furthest, on either side
+            assert!((a.x - b.x).abs() < 1e-6 && (c.x + b.x - HaussmannSpec::default().plan().width).abs() < 1e-3, "{b} {c}");
+        }
     }
 
     #[test]

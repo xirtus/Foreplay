@@ -112,6 +112,13 @@ fn beside(line: &[DVec2], closed: bool) -> Vec<DVec2> {
         .collect()
 }
 
+/// Rows for the other side of a line (`side` -1), so that they still look up.
+fn faced(rows: [(f64, f64); 4], side: f64) -> [(f64, f64); 4] {
+    let mut rows = rows.map(|(a, up)| (a * side, up));
+    rows.sort_by(|p, q| p.0.total_cmp(&q.0));
+    rows
+}
+
 fn holds(poly: &[DVec2], p: DVec2) -> bool {
     let n = poly.len();
     (0..n).filter(|&i| { let (a, b) = (poly[i], poly[(i + 1) % n]); (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y) }).count() % 2 == 1
@@ -289,12 +296,88 @@ impl Place<'_> {
                 let rows = [(0.0, -0.03), (0.02, 0.15), (b.walk, 0.19), (b.walk + 0.02, -0.4)];
                 self.band(s, &ring, true, &rows, mat::SIDEWALK, &|a, t| (DVec2::new(a, t), 0.4));
             }
+            if b.walk > 0.0 && b.lot.len() > 2 {
+                self.bank(s, &ring, true, b.walk, 1.0, 0.9);
+            }
             let middle = b.kerb.iter().sum::<DVec2>() / b.kerb.len() as f64;
             let wide = b.kerb.iter().map(|p| p.distance(middle)).fold(0.0, f64::max);
             if b.what == Ground::Park && b.lot.len() > 2 && wide < 45.0 && b.walk > 0.0 && holds(&b.lot, middle) {
                 self.court(s, &b.lot, middle);
             }
         }
+    }
+
+    /// Grass that comes up to the back of a pavement and falls to the garden behind it.
+    fn bank(&self, s: &mut Scene, line: &[DVec2], closed: bool, walk: f64, side: f64, wide: f64) {
+        let rows = [(walk - 0.03, 0.165), (walk + wide * 0.35, 0.10), (walk + wide, -0.12), (walk + wide * 1.7, -0.55)];
+        let rows = faced(rows, side);
+        self.band(s, line, closed, &rows, LAND, &|_, t| (DVec2::new(0.8, 0.06 + 0.05 * (t * 0.4).sin()), 0.0));
+    }
+
+    /// Pavements along the outermost streets, on the side where no block brings one of its own.
+    fn rims(&self, s: &mut Scene, here: &dyn Fn(usize) -> bool) {
+        let plan = streets();
+        let bounds: Vec<(DVec2, DVec2)> = plan.blocks.iter().map(|b| (b.kerb.iter().fold(DVec2::MAX, |a, &p| a.min(p)), b.kerb.iter().fold(DVec2::MIN, |a, &p| a.max(p)))).collect();
+        // streets are known by their own number, junctions by theirs
+        let taken = |p: DVec2, own: Option<usize>, at: Option<usize>| {
+            plan.blocks.iter().zip(&bounds).any(|(b, (lo, hi))| p.cmpge(*lo).all() && p.cmple(*hi).all() && holds(&b.kerb, p))
+                || plan.plots.iter().any(|q| q.out(p) < 0.5)
+                || plan.junctions.iter().enumerate().any(|(k, (q, half))| Some(k) != at && q.distance(p) < half * 1.2)
+                || plan.ways.iter().enumerate().filter(|(k, _)| Some(*k) != own).any(|(_, w)| w.line.windows(2).any(|l| {
+                    let t = ((p - l[0]).dot(l[1] - l[0]) / (l[1] - l[0]).length_squared().max(1e-9)).clamp(0.0, 1.0);
+                    l[0].lerp(l[1], t).distance(p) < w.half + 0.3
+                }))
+                || !self.free(p)
+        };
+        let mut long = 0.0;
+        for (k, w) in plan.ways.iter().enumerate().filter(|(_, w)| w.name.is_some() || here(w.district)) {
+            let walk = Manner::of(&DISTRICTS[w.district]).walk;
+            if walk <= 0.0 {
+                continue;
+            }
+            let line = fine(&w.line, 3.0);
+            let out = beside(&line, false);
+            for side in [-1.0, 1.0] {
+                let open: Vec<bool> = line.iter().zip(&out).map(|(&p, &o)| ![0.3, walk * 0.5, walk + 0.4].iter().any(|a| taken(p + o * side * (w.half + a), Some(k), None))).collect();
+                let mut i = 0;
+                while i < line.len() {
+                    let n = open[i..].iter().take_while(|o| **o).count();
+                    if n >= 4 {
+                        let run = &line[i..i + n];
+                        let rows = [(0.0, -0.03), (0.02, 0.15), (walk, 0.19), (walk + 0.02, -0.4)];
+                        let rows = faced(rows.map(|(a, up)| (w.half + a, up)), side);
+                        self.band(s, run, false, &rows, mat::SIDEWALK, &|a, t| (DVec2::new(a.abs() - w.half, t), 0.4));
+                        self.bank(s, run, false, w.half + walk, side, 1.8);
+                        long += Walk::new(run).long;
+                    }
+                    i += n.max(1);
+                }
+            }
+        }
+        // round the outer corners, a finger lower than the straight ones they meet
+        for (k, &(p, half)) in plan.junctions.iter().enumerate() {
+            let Some(d) = DISTRICTS.iter().position(|d| d.contains(p.as_vec2())).filter(|&d| here(d)) else { continue };
+            let (walk, r) = (Manner::of(&DISTRICTS[d]).walk, half * 1.2 + 0.9);
+            if walk <= 0.0 {
+                continue;
+            }
+            const N: usize = 48;
+            let ray = |i: usize| DVec2::from_angle(-std::f64::consts::TAU * i as f64 / N as f64);
+            let open: Vec<bool> = (0..N).map(|i| ![0.1, walk * 0.5, walk + 0.4].iter().any(|a| taken(p + ray(i) * (r + a), None, Some(k)))).collect();
+            let Some(start) = open.iter().position(|o| !o) else { continue };
+            let mut i = 0;
+            while i < N {
+                let n = (i..N).take_while(|j| open[(start + j) % N]).count();
+                if n >= 3 {
+                    // one step further on either side, under the straight pavements
+                    let run: Vec<DVec2> = (0..n + 2).map(|j| p + ray((start + i + j + N - 1) % N) * r).collect();
+                    self.band(s, &run, false, &[(0.0, -0.03), (0.02, 0.135), (walk, 0.175), (walk + 0.02, -0.4)], mat::SIDEWALK, &|a, t| (DVec2::new(a, t), 0.4));
+                    self.bank(s, &run, false, walk, 1.0, 1.8);
+                }
+                i += n.max(1);
+            }
+        }
+        println!("{:.1} km of pavement along the edge of the city", long * 1e-3);
     }
 
     /// Stone flags over a whole place.
@@ -874,6 +957,7 @@ pub fn all(s: &mut Scene, isla: &Isla, book: &RefCell<Draft>, only: &dyn Fn(&Dis
     p.sheet(s, &|d| look(d).map_or([0.5, 0.2], |l| l.ground));
     p.roadways(s, &|d| look(d).map_or(mat::ASPHALT, |l| l.paving), &here);
     p.pavements(s, &here);
+    p.rims(s, &here);
 
     let mut seed = 7919u32;
     let mut dice = move || {

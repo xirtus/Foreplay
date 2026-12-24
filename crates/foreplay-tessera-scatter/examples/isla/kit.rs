@@ -31,6 +31,8 @@ pub enum Kind {
     Metal,
     /// Plaster that has windows in it where it looks to the yard.
     Rear,
+    /// Old plaster of a side wall that a neighbour once hid.
+    Side,
 }
 
 /// How a piece is drawn.
@@ -310,7 +312,7 @@ impl Loose {
             let Some(l) = shape.lods.last() else { continue };
             let (to, paint) = pile.part(skin(shape.stuff, p.tint));
             let r = p.m;
-            let rear = f32::from(Kind::Rear as u8);
+            let (rear, side) = (f32::from(Kind::Rear as u8), f32::from(Kind::Side as u8));
             let turn = |v: [f32; 3], w: f32| [0, 1, 2].map(|k| r[k][0] * v[0] + r[k][1] * v[1] + r[k][2] * v[2] + r[k][3] * w);
             // normals shrink where the piece is stretched
             let grow = [0, 1, 2].map(|k| (r[0][k].powi(2) + r[1][k].powi(2) + r[2][k].powi(2)).max(1e-12));
@@ -321,7 +323,7 @@ impl Loose {
                     .iter()
                     .map(|v| {
                         let n = Vec3::from(turn([0, 1, 2].map(|k| v.normal[k] / grow[k]), 0.0)).normalize_or(Vec3::Y);
-                        let (uv, aux) = paint.map_or((v.uv, v.edge), |c| ([c[0], 0.0], if c[1] == rear && n.z > -0.7 { 0.0 } else { c[1] }));
+                        let (uv, aux) = paint.map_or((v.uv, v.edge), |c| ([c[0], 0.0], if c[1] != rear || n.z < -0.7 { c[1] } else if n.x.abs() > 0.7 { side } else { 0.0 }));
                         ScatterVertex { pos: turn(v.pos, 1.0), normal: n.to_array(), uv, aux }
                     })
                     .collect(),
