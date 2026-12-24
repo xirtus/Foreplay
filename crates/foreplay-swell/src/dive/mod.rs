@@ -9,6 +9,8 @@
 
 pub mod figure;
 pub mod garden;
+pub mod life;
 pub mod shape;
+pub mod shark;
 pub mod site;
 pub mod swim;

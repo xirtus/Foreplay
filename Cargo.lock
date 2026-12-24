@@ -2841,6 +2841,7 @@ dependencies = [
  "cpal",
  "egui",
  "egui-wgpu",
+ "foreplay-eris",
  "foreplay-fauna",
  "foreplay-motion",
  "foreplay-people",
@@ -2855,6 +2856,7 @@ dependencies = [
  "image",
  "oxide-mst",
  "pollster",
+ "sisko-core",
  "wgpu",
  "winit",
 ]
@@ -5640,6 +5642,15 @@ name = "siphasher"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
+
+[[package]]
+name = "sisko-core"
+version = "0.1.0"
+source = "git+https://github.com/xirtus/sisko?tag=v0.1.0#8a31ead46aae55685357b1c3754d027ca76272cf"
+dependencies = [
+ "bevy_math",
+ "serde",
+]
 
 [[package]]
 name = "skrifa"

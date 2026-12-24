@@ -11,7 +11,7 @@ default = []
 # Draw it with wgpu.
 render = ["dep:wgpu", "dep:bytemuck"]
 # A finished person who rides it with Oxide's strength and breath, and dolphins.
-surfer = ["render", "dep:oxide-mst", "dep:foreplay-motion", "dep:foreplay-fauna", "dep:foreplay-people", "dep:foreplay-persona", "dep:foreplay-physics", "dep:foreplay-quarry", "dep:foreplay-reef", "dep:foreplay-seaflora", "dep:foreplay-skate"]
+surfer = ["render", "dep:oxide-mst", "dep:sisko-core", "dep:foreplay-eris", "dep:foreplay-motion", "dep:foreplay-fauna", "dep:foreplay-people", "dep:foreplay-persona", "dep:foreplay-physics", "dep:foreplay-quarry", "dep:foreplay-reef", "dep:foreplay-seaflora", "dep:foreplay-skate"]
 # The window and the pictures: `cargo run --release -p foreplay-swell --features app --bin swell`
 app = ["surfer", "dep:winit", "dep:pollster", "dep:image", "dep:egui", "dep:egui-wgpu", "dep:cpal", "dep:gilrs"]
 
@@ -24,6 +24,7 @@ required-features = ["app"]
 bevy_math = { workspace = true }
 wgpu = { workspace = true, optional = true }
 bytemuck = { workspace = true, optional = true }
+foreplay-eris = { path = "../foreplay-eris", optional = true }
 foreplay-fauna = { path = "../foreplay-fauna", optional = true }
 foreplay-motion = { path = "../foreplay-motion", optional = true }
 foreplay-people = { path = "../foreplay-people", optional = true }
@@ -33,6 +34,7 @@ foreplay-quarry = { path = "../foreplay-quarry", optional = true }
 foreplay-reef = { path = "../foreplay-reef", optional = true }
 foreplay-seaflora = { path = "../foreplay-seaflora", optional = true }
 foreplay-skate = { path = "../foreplay-skate", optional = true }
+sisko-core = { git = "https://github.com/xirtus/sisko", tag = "v0.1.0", optional = true }
 oxide-mst = { workspace = true, optional = true }
 winit = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
