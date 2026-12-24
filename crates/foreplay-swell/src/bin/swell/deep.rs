@@ -70,6 +70,7 @@ fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
         "a-fish" => Who::Garibaldi,
         "a-salmon" => Who::Salmon,
         "a-otter" => Who::Otter,
+        "a-cormorant" => Who::Cormorant,
         "a-ray" => Who::Ray,
         "a-turtle" => Who::Turtle,
         "a-jelly" => Who::Jelly,
@@ -81,11 +82,11 @@ fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
     let a = if who == Who::Shark {
         &d.sharks.all.first()?.body
     } else {
-        // the one with the most water round it
-        d.life.all.iter().filter(|a| a.who == who).max_by(|a, b| d.site.room(a.at()).0.total_cmp(&d.site.room(b.at()).0))?
+        // the one with the most water round it, or the deepest bird
+        d.life.all.iter().filter(|a| a.who == who).max_by(|a, b| if who == Who::Cormorant { b.at().y.total_cmp(&a.at().y) } else { d.site.room(a.at()).0.total_cmp(&d.site.room(b.at()).0) })?
     };
     let way = a.mover.way().0;
-    let far = d.zoo.kind(who).long * a.size * if who == Who::Salmon { 2.2 } else if who == Who::Garibaldi { 5.0 } else { 1.35 };
+    let far = d.zoo.kind(who).long * a.size * if matches!(who, Who::Salmon | Who::Cormorant) { 2.2 } else if who == Who::Garibaldi { 5.0 } else { 1.35 };
     let side = Vec3::Y.cross(way).normalize_or(Vec3::X);
     let at = a.at();
     Some((at + side * far * 0.85 + way * far * 0.45 + Vec3::Y * far * 0.12, at, 50.0))
