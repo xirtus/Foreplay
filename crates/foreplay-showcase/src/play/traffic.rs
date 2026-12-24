@@ -231,12 +231,14 @@ pub struct Driver {
     /// Farthest their head was thrown in this crash, and when they come to.
     thrown: f32,
     dazed_until: f32,
+    /// Out of the car, for the player to drive it.
+    ousted: bool,
 }
 
 impl Driver {
     fn new(car: usize, (lane, dir, s): (usize, f32, f32), mishaps: f32) -> Self {
         let rng = 0x1234_5678_9abc_def1u64 ^ ((car as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        let mut d = Self { car, lane, dir, s, phase: Phase::Cruise, stuck: 0.0, last_junction: None, input: VehicleInput::default(), rng, released: false, mind: Mind::of(0.5, 0.5, 0.5, 1.0, 0.0, 0.0), next_look: 0.0, away_until: 0.0, seen: (f32::MAX, 0.0, false), creep: 0.0, thrown: 0.0, dazed_until: 0.0 };
+        let mut d = Self { car, lane, dir, s, phase: Phase::Cruise, stuck: 0.0, last_junction: None, input: VehicleInput::default(), rng, released: false, mind: Mind::of(0.5, 0.5, 0.5, 1.0, 0.0, 0.0), next_look: 0.0, away_until: 0.0, seen: (f32::MAX, 0.0, false), creep: 0.0, thrown: 0.0, dazed_until: 0.0, ousted: false };
         let [bold, hot, diligent, able, drink, sleep] = std::array::from_fn(|_| d.rand());
         let drunk = if drink < 0.08 { 0.4 + 5.0 * drink } else { 0.0 };
         d.mind = Mind::of(bold, hot, diligent, 0.5 + 0.5 * able, drunk, (sleep - 0.8).max(0.0));
@@ -431,6 +433,7 @@ impl Traffic {
         let snapshot: Vec<(Vec3, Vec3, bool)> = garage.cars.iter().map(|c| (c.pos, c.vel, c.wrecked)).collect();
         let traffic_cars: Vec<usize> = self.drivers.iter().filter(|d| !d.released).map(|d| d.car).collect();
         for d in &mut self.drivers {
+            d.ousted |= player_car == Some(d.car);
             if d.released {
                 continue;
             }
@@ -721,6 +724,11 @@ impl Traffic {
             d.input = inp;
             garage.autopilot.insert(d.car, inp);
         }
+    }
+
+    /// Who sits in which car, and how limp (0..1): dazed, or out cold.
+    pub fn at_the_wheel(&self) -> impl Iterator<Item = (usize, f32)> + '_ {
+        self.drivers.iter().filter(|d| !d.ousted).map(|d| (d.car, if d.thrown > OUT { 1.0 } else if self.time < d.dazed_until { 0.5 } else { 0.0 }))
     }
 
     /// Throttle of the AI car `i` (for engine load), if it is driven by AI.

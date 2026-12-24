@@ -32,6 +32,7 @@ pub mod weather_fx;
 pub mod audio;
 pub mod traffic;
 pub mod crowd;
+pub mod riders;
 pub mod people;
 pub mod skin;
 pub mod flora;

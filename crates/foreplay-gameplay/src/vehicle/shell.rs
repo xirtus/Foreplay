@@ -657,6 +657,7 @@ impl Vehicle {
             body.ang = scrap.spin;
             body.mass = scrap.mass.max(0.3);
             body.center = 0.5 * (scrap.high + scrap.low);
+            body.stand_on(&scrap.mesh.points);
             if let Some(k) = part {
                 s.lost.push((k, scrap.at));
             }
