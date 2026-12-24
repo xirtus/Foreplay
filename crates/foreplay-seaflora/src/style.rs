@@ -646,7 +646,7 @@ fn light(c: Vec3) -> f32 {
 }
 
 /// Leaves, blades and discs, not stems and floats.
-fn leafy(look: f32) -> bool {
+pub(crate) fn leafy(look: f32) -> bool {
     let skin = look as u8;
     skin != Skin::Stem as u8 && skin != Skin::Float as u8
 }

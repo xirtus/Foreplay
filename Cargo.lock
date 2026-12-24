@@ -2720,6 +2720,7 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "foreplay-bouquet",
  "foreplay-quarry",
  "image",
  "naga",

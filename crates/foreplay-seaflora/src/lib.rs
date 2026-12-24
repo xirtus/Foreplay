@@ -19,6 +19,7 @@ pub mod drape;
 pub mod frill;
 pub mod grass;
 pub mod kelp;
+pub mod kinds;
 pub mod mesh;
 pub mod reef;
 pub mod rng;
