@@ -15,6 +15,7 @@
 //! shader (wrinkles, veins and crust close up). See `docs/design/sea-flora.md`.
 pub mod bed;
 pub mod cove;
+pub mod drape;
 pub mod frill;
 pub mod grass;
 pub mod kelp;

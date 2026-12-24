@@ -1590,6 +1590,7 @@ fn build(scan: &BodyScan, cast: &str, cache: Option<&str>) -> Film {
         flush: params.flush,
         lip_colour: params.lip_colour,
         bare: params.bare,
+        uneven: params.uneven,
         ..SkinLook::default()
     };
     Film { items, hair, fuzz, brows, eyes: eyes.to_vec(), look, hair_colour: params.hair_colour, iris: params.iris, regions: rig.regions.clone(), source, cover, joints }
