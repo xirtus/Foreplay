@@ -731,6 +731,7 @@ pub fn swimmer(at: Vec3, yaw: f32, time: f32) -> Swimmer {
         lag: 0.75,
         row: 1.0,
         turn: 3.2,
+        rises: false,
     };
     let rest = bones().into_iter().map(|p| p * 0.001).collect();
     Swimmer::new(stroke, rest, at, yaw, time)

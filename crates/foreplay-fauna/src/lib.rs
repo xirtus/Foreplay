@@ -76,6 +76,7 @@ pub mod shape;
 mod skeleton;
 pub mod swim;
 pub mod toucan;
+pub mod whale;
 mod wild_coat;
 pub mod wing;
 mod wolf;
