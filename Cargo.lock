@@ -2129,6 +2129,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-florist"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "egui",
+ "egui-wgpu",
+ "egui-winit",
+ "foreplay-bouquet",
+ "foreplay-fauna",
+ "foreplay-flora",
+ "foreplay-homestead",
+ "foreplay-polyamour",
+ "foreplay-quarry",
+ "foreplay-terrain",
+ "foreplay-tessera-scatter",
+ "image",
+ "pollster",
+ "serde_json",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "foreplay-fps"
 version = "1.1.0"
 dependencies = [

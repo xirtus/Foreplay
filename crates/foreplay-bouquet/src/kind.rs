@@ -129,6 +129,8 @@ pub struct Habits {
     pub fits_water: Option<f32>,
     /// Lies on the water instead of on the ground, such as drifting weed or a boat.
     pub floats: bool,
+    /// The ground under it is levelled to its foot, with a bank round it, as for a house.
+    pub levels: bool,
 }
 
 impl Default for Habits {
@@ -148,6 +150,7 @@ impl Default for Habits {
             rank: 0,
             fits_water: None,
             floats: false,
+            levels: false,
         }
     }
 }
@@ -260,6 +263,26 @@ impl Skin {
         self.dye = key;
         self
     }
+}
+
+/// What a painted part is made of, for [`Skin::code`] with [`Skin::PAINT`]: the vertices give the
+/// colour, and this the fine grain that is too small for a mesh.
+pub mod grain {
+    pub const PLAIN: u32 = 0;
+    pub const BARK: u32 = 1;
+    pub const LEAF: u32 = 2;
+    pub const STONE: u32 = 3;
+    pub const BRICK: u32 = 4;
+    pub const TILE: u32 = 5;
+    pub const WOOD: u32 = 6;
+    pub const METAL: u32 = 7;
+    pub const GLASS: u32 = 8;
+    pub const PLASTER: u32 = 9;
+    pub const CLOTH: u32 = 10;
+    pub const FUR: u32 = 11;
+    pub const EARTH: u32 = 12;
+    pub const THATCH: u32 = 13;
+    pub const ASPHALT: u32 = 14;
 }
 
 /// Where one copy of a part sits within the thing.
