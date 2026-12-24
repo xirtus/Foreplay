@@ -18,6 +18,7 @@
 //! assert!(rosa.height_m > 1.5);
 //! ```
 
+pub use crate::face_ideal_cast::GENNY;
 use crate::face_control::FaceControls;
 use crate::face_form::{FaceForm, FormMix, average_head};
 use crate::face_lifelike::{EIGHTH_WAVE, LIFELIKE, ScanForm};
@@ -1187,8 +1188,9 @@ const NEARER_HER: &[(&str, f32)] = &[("eye_long", -0.6), ("eye_scale", -0.25), (
 const NEARER_HIM: &[(&str, f32)] = &[("eye_long", -0.5), ("eye_scale", -0.2)];
 
 /// The named sets of ready people, ordered oldest → newest so the last entry
-/// is always the newest face set (`"lifelike"` today).
-pub static CAST_SETS: [(&str, &[CastMember]); 7] = [
+/// is always the newest face set. That is `"genny"`, the regular people of our
+/// games; the sets before it are kept as the "caveman pack".
+pub static CAST_SETS: [(&str, &[CastMember]); 8] = [
     ("cavepeople", &CAVEPEOPLE),
     ("first real", &FIRST_REAL),
     ("real", &REAL),
@@ -1196,9 +1198,17 @@ pub static CAST_SETS: [(&str, &[CastMember]); 7] = [
     ("natural", &NATURAL),
     ("eighth wave", &EIGHTH_WAVE),
     ("lifelike", &LIFELIKE),
+    ("genny", &GENNY),
 ];
 
-/// Returns the newest face set (`CAST_SETS` last entry: currently `"lifelike"`).
+/// Whether a set in [`CAST_SETS`] is one of the earlier ones, from before our
+/// people had measured proportions. They stay as presets, unchanged.
+#[must_use]
+pub fn is_caveman_pack(set: &str) -> bool {
+    set != latest_cast_set().0
+}
+
+/// Returns the newest face set (`CAST_SETS` last entry: currently `"genny"`).
 ///
 /// Whenever a newer cast set is appended to [`CAST_SETS`], all callers using
 /// this helper automatically default to the newest face set.
@@ -1214,13 +1224,13 @@ pub fn latest_cast() -> &'static [CastMember] {
 }
 
 /// Returns the canonical default face from the newest face set (prefers
-/// `"Elowen"` inside [`latest_cast`], falling back to its first member).
+/// `"Selene"` inside [`latest_cast`], falling back to its first member).
 #[must_use]
 pub fn default_cast_member() -> &'static CastMember {
     let newest = latest_cast();
     newest
         .iter()
-        .find(|c| c.name.eq_ignore_ascii_case("Elowen"))
+        .find(|c| c.name.eq_ignore_ascii_case("Selene"))
         .unwrap_or(&newest[0])
 }
 
@@ -1494,7 +1504,7 @@ mod tests {
     fn default_cast_always_uses_newest_set() {
         let (set_name, members) = latest_cast_set();
         assert_eq!(set_name, CAST_SETS.last().unwrap().0);
-        assert_eq!(set_name, "lifelike");
+        assert_eq!(set_name, "genny");
         assert!(!members.is_empty());
 
         let def = default_cast_member();
