@@ -128,7 +128,7 @@ fn main() {
     let mut verts: Vec<Vert> = Vec::new();
     let mut tris: Vec<[u32; 4]> = Vec::new();
     let mut things = vec![Thing::default()];
-    let mut grown_before = std::collections::HashMap::<(u32, u64, usize), Lod>::new();
+    let mut grown_before = std::collections::HashMap::<(u32, u64), Vec<Lod>>::new();
     while let Some(a) = args.next() {
         let mut val = || args.next().unwrap_or_else(|| panic!("{a} needs a value"));
         match a.as_str() {
@@ -264,24 +264,26 @@ fn main() {
                         );
                     };
                 put(&vs, &is, kind, seed, m, at, scale);
-                let near = key("near").unwrap_or(0.55);
                 for s in &settled {
                     // two colonies of each kind are enough, turned and scaled
                     let own = u64::from(s.pick % 2) + 3;
-                    let lod = usize::from(s.scale < near);
                     let l = grown_before
-                        .entry((s.coral as u32, own, lod))
+                        .entry((s.coral as u32, own))
                         .or_insert_with(|| {
                             let spec = CoralSpec::new(s.coral, s.coral.usual_size(), own);
-                            coral(&spec).expect("grow").lods.swap_remove(lod)
+                            coral(&spec).expect("grow").lods
                         });
+                    let to = m * s.at * scale + at;
+                    // as fine as the eye can tell; give --eye first
+                    let seen = s.scale * scale / eye.distance(to);
+                    let l = &l[usize::from(seen < 0.16) + usize::from(seen < 0.055)];
                     put(
                         &l.vertices,
                         &l.indices,
                         s.coral as u32,
                         s.pick % 5,
                         m * Mat3::from_quat(s.turn),
-                        m * s.at * scale + at,
+                        to,
                         s.scale * scale,
                     );
                 }

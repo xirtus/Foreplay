@@ -255,6 +255,15 @@ fn corals_settle_on_the_rock_in_the_light_with_room() {
         assert!(c.at.y > -0.3 && up.y > -0.3 && c.scale <= spec.largest);
         assert!((c.turn.length() - 1.0).abs() < 1e-3);
     }
+    // a small rock has room above it as well
+    let mut s = ReefSpec::new(Form::Block, Vec3::new(1.3, 0.8, 1.2), 9);
+    s.cells = 96;
+    let few = SettleSpec {
+        thick: 5.0,
+        largest: 0.5,
+        ..spec
+    };
+    assert!(settle(&reef_rock(&s).unwrap(), &few).len() > 4);
     let none = SettleSpec { thick: 0.0, ..spec };
     assert!(settle(&rock, &none).is_empty());
 }

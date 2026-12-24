@@ -101,6 +101,7 @@ pub fn settle(rock: &Piece, spec: &SettleSpec) -> Vec<Settled> {
     let want = (sum * spec.thick.clamp(0.0, 40.0)) as usize;
     let across = Vec3::new(spec.current.x, 0.0, spec.current.z).normalize_or(Vec3::Z);
     let patch = r.offset();
+    let (lo, hi) = rock.solid.bounds();
     let mut out: Vec<Settled> = Vec::new();
     let mut taken: Vec<(Vec3, f32)> = Vec::new();
     let tries = want * 14;
@@ -154,7 +155,11 @@ pub fn settle(rock: &Piece, spec: &SettleSpec) -> Vec<Settled> {
         }
         let up = n.lerp(Vec3::Y, upright).normalize_or(Vec3::Y);
         // the crown needs open water
-        let room = |t: f32| rock.solid.sample(p + up * size.y * t);
+        let room = |t: f32| {
+            let q = p + up * size.y * t;
+            // the grid ends close to the rock, and beyond it there is only more water
+            rock.solid.sample(q) + q.distance(q.clamp(lo, hi))
+        };
         if room(0.6) < 0.35 * foot || room(1.0) < 0.5 * foot {
             continue;
         }
