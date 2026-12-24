@@ -10,7 +10,7 @@ pub enum Changes {
     /// The thing is grown again.
     #[default]
     Shape,
-    /// Only its colour or finish: the grown shape can be kept.
+    /// Only its colour: the grown shape is kept, and [`crate::Skin::dye`] says which parts take it.
     Look,
 }
 

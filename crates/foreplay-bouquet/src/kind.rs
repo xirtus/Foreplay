@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Something that can be placed, and the shelf it is picked from.
 
-use crate::{Ground, Matter, Setting, Settings};
+use crate::{Ground, Matter, Setting, Settings, Shape};
 use bevy_math::Vec3;
 use std::any::Any;
 use std::fmt;
@@ -127,6 +127,8 @@ pub struct Habits {
     /// Grown to the water at its place, in steps of so many metres of depth. [`Ask::water_m`]
     /// says how much.
     pub fits_water: Option<f32>,
+    /// Lies on the water instead of on the ground, such as drifting weed or a boat.
+    pub floats: bool,
 }
 
 impl Default for Habits {
@@ -145,6 +147,7 @@ impl Default for Habits {
             variants: 4,
             rank: 0,
             fits_water: None,
+            floats: false,
         }
     }
 }
@@ -157,12 +160,15 @@ pub struct Ask<'a> {
     pub seed: u64,
     /// Somebody is holding a slider: answer fast, detail can wait.
     pub draft: bool,
-    /// Depth of the water it grows in, for kinds with [`Habits::fits_water`].
+    /// Depth of the water it grows in, for kinds with [`Habits::fits_water`]: the shallow end of
+    /// the step, so nothing that reaches for the surface sticks out of it.
     pub water_m: Option<f32>,
     /// The drawn line on the ground, for [`OnLine::Along`] and for land; one place for a spot.
     pub line: &'a [Vec3],
     /// Width of the drawn band in metres.
     pub width: f32,
+    /// Everything drawn, for kinds that change the land under it: see [`Shape::edge`].
+    pub shape: Option<&'a Shape>,
     pub ground: Option<&'a dyn Ground>,
 }
 
@@ -176,6 +182,7 @@ impl<'a> Ask<'a> {
             water_m: None,
             line: &[],
             width: 0.0,
+            shape: None,
             ground: None,
         }
     }
@@ -220,6 +227,9 @@ pub struct Skin {
     pub code: u32,
     /// Replaces the natural colour and keeps its light and dark.
     pub colour: Option<[f32; 3]>,
+    /// Key of the [`Setting::colour`] that dyes this part. The colour a person picks there goes
+    /// into `colour` without growing anything again. Empty when nothing dyes it.
+    pub dye: &'static str,
     /// 0 is wet and shiny, 1 is dry.
     pub rough: f32,
     /// Light that passes through a leaf from behind.
@@ -238,10 +248,17 @@ impl Skin {
             look,
             code,
             colour: None,
+            dye: "",
             rough: 0.85,
             glow: 0.0,
             sway: 0.0,
         }
+    }
+    /// Lets the colour setting of this key dye it.
+    #[must_use]
+    pub const fn dyed(mut self, key: &'static str) -> Self {
+        self.dye = key;
+        self
     }
 }
 
@@ -314,6 +331,8 @@ pub struct LandChange {
     pub height: Vec<[f32; 2]>,
     /// What the ground becomes. Empty leaves it as it was.
     pub matter: Vec<Option<Matter>>,
+    /// Linear colour of the ground where `matter` is set, or `None` for its natural one.
+    pub colour: Option<[f32; 3]>,
 }
 
 /// What came up. Its origin is on the ground at its foot; y is up and it faces +z.
@@ -380,6 +399,9 @@ pub trait Kind: Send + Sync {
     /// # Errors
     /// In words a person can act on.
     fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String>;
+    /// Slow work that is done once, so no slider has to wait for it. The tool calls it on a
+    /// thread of its own when somebody looks at the kind.
+    fn warm_up(&self) {}
 }
 
 /// The kinds a program offers.
