@@ -15,6 +15,8 @@ use crate::walls::Walls;
 const FIRST: u32 = 70;
 /// Most plants at once.
 const ROOM: usize = 90_000;
+/// Of these, most of each kind: grass, sorrel, fern, leaf, oak leaf, twig.
+const KINDS: [u32; 6] = [ROOM as u32, 4000, 1000, 2500, 3500, 1000];
 /// How far they reach, metres, and how far the eyes go before the patch follows.
 const FAR: f32 = 30.0;
 const FOLLOW: f32 = 2.5;
@@ -72,6 +74,13 @@ impl Yard {
         s
     }
 
+    /// Adds to `room` how many of each plant the renderer must have space for.
+    pub fn claim(&self, room: &mut Vec<u32>) {
+        let first = self.protos as usize;
+        room.resize(room.len().max(first + KINDS.len()), 0);
+        room[first..first + KINDS.len()].copy_from_slice(&KINDS);
+    }
+
     fn fill(&mut self) {
         self.instances.resize(ROOM, ScatterInstance { proto: self.protos, ..Default::default() });
     }
@@ -85,6 +94,7 @@ impl Yard {
         self.at = Some(e);
         self.instances.clear();
         let mut from = 0.0;
+        let mut stand = [0; KINDS.len()];
         for (ring, (to, step, grown)) in RINGS.into_iter().enumerate() {
             let n = (to / step).ceil() as i32;
             let mid = (e / step).floor().as_ivec2();
@@ -113,6 +123,11 @@ impl Yard {
                     k if k < 0.998 => (5, 0.7 + 0.6 * r.f()),
                     _ => (0, 0.7),
                 };
+                // more than there is space for would come out as pieces of something else
+                if stand[proto as usize] >= KINDS[proto as usize] {
+                    continue;
+                }
+                stand[proto as usize] += 1;
                 let grown = if proto < 2 { grown } else { 1.0 };
                 let up = Vec3::new(r.f() - 0.5, 2.6, r.f() - 0.5).normalize();
                 let m = place(up.to_array(), r.f() * std::f32::consts::TAU, size * grown, [p.x, y + if proto > 2 { 0.012 } else { -0.004 }, p.y]);

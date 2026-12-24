@@ -235,7 +235,11 @@ fn main() -> Res<()> {
     // one sample is a draft: fewer, smaller maps of the sky light
     let still = Quality::still(opt.size, opt.samples);
     let quality = if opt.samples > 1 { still } else { Quality { sky_views: 8, sky_size: 1024, sun_size: 4096, ..still } };
-    let mut r = Renderer::new(&s.protos, &s.instances, life.as_ref().map_or(&[], |l| &l.room), &yard::material(include_str!("../skyline/material.wgsl")), quality)?;
+    let mut room = life.as_ref().map_or_else(Vec::new, |l| l.room.clone());
+    if let Some(y) = &yard {
+        y.claim(&mut room);
+    }
+    let mut r = Renderer::new(&s.protos, &s.instances, &room, &yard::material(include_str!("../skyline/material.wgsl")), quality)?;
     r.day = 1.0;
     if let Some(a) = &action {
         // a house burns with thick, dark smoke
