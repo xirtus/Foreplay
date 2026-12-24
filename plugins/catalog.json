@@ -866,7 +866,7 @@
       "crates/foreplay-fauna/README.md"
     ],
     "repo": "",
-    "notes": "Eris decides what an animal does; Walker::step takes that as an Intent. A Creature has no walker yet: Creature::pose(act, time) is its movement and the game carries it along. Skin with Body::posed. Pictures without a GPU: cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck gallop 8. Units: metres and seconds, y up, facing +z."
+    "notes": "Eris decides what an animal does; Walker::step takes that as an Intent. A Creature has no walker yet: Creature::pose(act, time) is its movement and the game carries it along. Skin with Body::posed. Body::furred(locks) puts real fur on it, as triangles that move with the bones. Pictures without a GPU: cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck gallop 8. Units: metres and seconds, y up, facing +z."
   },
   {
     "id": "fernbank-island",
@@ -1282,6 +1282,43 @@
     "docs": [],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "giza-valley",
+    "name": "Giza valley through the ages",
+    "category": "terrain",
+    "summary": "The valley of Giza for any year from 2621 BC to today: about 580,000 blocks that know when they were laid and when they were carried off, sand of 18 ages blown in by the dune solver and live storms that bury or free the tombs and the Sphinx, the arm of the Nile with its flood, fields, palms and boats, and the real stars of that year with the pole wandering from Thuban to Polaris.",
+    "status": "experimental",
+    "crate": "foreplay-giza",
+    "paths": [
+      "crates/foreplay-giza"
+    ],
+    "entry": [
+      "Pack",
+      "Ages",
+      "valley::Valley",
+      "drift::Drift",
+      "stars::Moment",
+      "history"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "dunes"
+    ],
+    "tags": [
+      "terrain",
+      "sand",
+      "history",
+      "sky",
+      "stars"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/giza-valley.md"
+    ],
+    "repo": "",
+    "notes": "Bake first: cargo run --release -p foreplay-giza --example giza_bake -- DIR. Pictures: example giza_views. Browser page: sh crates/foreplay-giza/web/build.sh OUT. Star data HYG 4.1 is CC BY-SA 4.0: credit it where the sky is shown."
   },
   {
     "id": "gnm",

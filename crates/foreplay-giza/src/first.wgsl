@@ -1,0 +1,1 @@
+    { let to0 = g.eye.xyz - v.p; let far0 = length(to0); let px0 = far0 * g.res.w; let l0 = lie(v.p.xz, max(px0 * 1.5, .5)); let deep0 = realm.river.y - l0.h.x; if (deep0 > 0.) { return vec4f(water(vec3f(v.p.x, realm.river.y, v.p.z), deep0, to0 / far0, far0, px0), far0); } }

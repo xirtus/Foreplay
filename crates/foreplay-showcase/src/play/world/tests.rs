@@ -539,3 +539,30 @@ fn a_player_climbs_the_escarpment_from_foot_to_lip() {
     eprintln!("{up} of {} climbs, {} moves given up\n{log}", starts.len(), bad.len());
     assert!(up * 10 >= starts.len() * 9, "{up} of {}\n{log}", starts.len());
 }
+
+/// Wheels ride the drawn slope of a road, not a stair with a step at every point of it.
+#[test]
+fn roads_have_no_steps() {
+    let w = IslandWorld::new(lay());
+    let (mut n, mut steps, mut worst) = (0, 0, (0.0f32, Vec3::ZERO));
+    for road in w.lay.roads.iter().filter(|r| matches!(r.kind, crate::layout::RoadKind::Asphalt | crate::layout::RoadKind::Lane)) {
+        for p in road.pts.windows(2) {
+            let flat = Vec2::new(p[1].x - p[0].x, p[1].z - p[0].z).length().max(1e-3);
+            let slope = (p[1].y - p[0].y).abs() / flat;
+            let count = (flat / 0.25).ceil() as usize;
+            let at = |k: usize| p[0].lerp(p[1], k as f32 / count as f32);
+            for k in 0..count {
+                let (a, b) = (at(k), at(k + 1));
+                let (Some(ya), Some(yb)) = (w.road_top(a.x, a.z), w.road_top(b.x, b.z)) else { continue };
+                let step = (yb - ya).abs() - slope * 0.25;
+                n += 1;
+                steps += usize::from(step > 0.03);
+                if step > worst.0 {
+                    worst = (step, a);
+                }
+            }
+        }
+    }
+    println!("{steps} of {n} steps over 3 cm, worst {:.3} m at {}", worst.0, worst.1);
+    assert!(n > 5000 && steps * 500 < n, "{steps} of {n}");
+}

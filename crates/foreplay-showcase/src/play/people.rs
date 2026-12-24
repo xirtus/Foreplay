@@ -6,13 +6,11 @@ use super::skin::{GameSkin, SkinCoat};
 use super::DynDraw;
 use crate::mesh::{mat, Mesh, Vertex};
 use bevy_math::{Mat4, Quat, Vec3};
-use foreplay_people::basis::Basis;
-use foreplay_people::{FaceMuscles, LooseGarment, Outfit, Person, Piece, PoseSpec, Region};
+use foreplay_people::{FaceMuscles, LooseGarment, Outfit, Person, Piece, PoseSpec};
 use foreplay_persona::face_cast::{cast_member, cast_person};
-use foreplay_persona::face_detail::{iris_colour, skin_albedo, RegionSample, SkinLook};
-use foreplay_persona::face_space::{vertex_normals, EyeGlobe, FaceParams};
-use foreplay_persona::people_bridge::{face_rig, hair_shadow, people_face, people_hair, people_params};
-use foreplay_persona::scalp_hair::brow_colour;
+use foreplay_persona::face_space::{EyeGlobe, FaceParams};
+use foreplay_persona::finished::{eye_colour, Finished, Shape};
+use foreplay_persona::people_bridge::people_params;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -24,7 +22,7 @@ pub const TOWN: [&str; 8] = ["Alma", "Ellis", "Wren", "Kofi", "Iris", "Theo", "N
 
 /// Hair strands on the player's head. Each is drawn wider than a real hair, so
 /// that a few thousand cover the scalp.
-pub const HAIR: usize = 6_000;
+pub const HAIR: usize = foreplay_persona::finished::FULL_HAIR;
 /// Fewer and wider, for people seen from further away.
 pub const FAR_HAIR: usize = 1_800;
 
@@ -112,93 +110,18 @@ impl GamePerson {
     /// Puts eyes, brows and hair on `person` (tens of milliseconds: use a
     /// worker thread).
     fn dressed(person: Person, looks: &FaceParams, strands: usize) -> Option<Self> {
-        let skin = person.pose(&PoseSpec::rest()).ok()?;
         let skull = (0..person.anatomy.bones().len()).find(|i| person.anatomy.bone_name(*i) == Some("skull"))?;
         let h = person.anatomy.bones()[skull].head;
-        let face = people_face(&person, &skin, [0.0, person.height_m * 0.93, 6.0]).ok()?;
-        let rest = person.mesh(&skin);
-
-        // Lips, lids, cheeks and moles; skin shows under the hair, tinted by
-        // the roots.
-        let mut colors = rest.colors;
-        let f = &face_rig().ok()?.regions;
-        let tone = SkinLook { age_years: looks.age_years, sex_spectrum: looks.sex_spectrum, melanin: looks.melanin, seed: looks.seed, lip_colour: looks.lip_colour, bare: looks.bare, eye_shade: looks.eye_shade, ..SkinLook::default() };
-        let base = &Basis::builtin().base;
-        let plain = person.skin_albedo();
-        // As light as the recipe asks: measured on the plain skin of the body.
-        let light = |c: [f32; 3]| 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2];
-        let k = light(plain) / light(skin_albedo(Vec3::new(0.0, 120.0, 10.0), &RegionSample::default(), &tone).to_array());
-        let shadow = hair_shadow(&person);
-        for (c, &v) in colors.iter_mut().zip(&rest.source) {
-            let v = v as usize;
-            let part = person.regions()[v];
-            let at = Vec3::from(base[v]) * 100.0;
-            let r = RegionSample { lips: f.lips[v], lids: f.lids[v], nose: f.nose[v], cheeks: f.cheeks[v], forehead: f.forehead[v], beard: f.beard[v], ears: f.ears[v], face: f.face[v] };
-            let a = (skin_albedo(at, &r, &tone) * k).to_array();
-            *c = if part == Region::Hair {
-                let w = 0.85 * shadow(at);
-                [0, 1, 2].map(|k| a[k] * (1.0 - w) + person.outfit.hair_color[k] * w)
-            } else if part == Region::Skin {
-                // Nails keep their tint.
-                [0, 1, 2].map(|k| c[k] / plain[k] * a[k])
-            } else {
-                a
-            };
-        }
-
-        let bits = |p: &[f32; 3]| p.map(f32::to_bits);
-        // The scan's flat triangles across the eye openings go.
-        let place = |t: [usize; 3]| t.map(|i| bits(&skin[i]));
-        let shown: HashSet<_> = face.skin_triangles.iter().map(|t| place(t.map(|i| i as usize))).collect();
-        let closed: HashSet<_> = person.triangles().iter().map(|t| place(t.map(|i| i as usize))).filter(|t| !shown.contains(t)).collect();
-        let indices = rest
-            .indices
-            .chunks_exact(3)
-            .filter(|t| !closed.contains(&[0, 1, 2].map(|k| bits(&rest.positions[t[k] as usize]))))
-            .flatten()
-            .copied()
-            .collect();
-
-        let mut front = Mesh::default();
-        for g in &face.eyes {
-            let first = front.vertices.len() as u32;
-            for v in &g.positions {
-                let out = (*v - g.centre).normalize_or(g.gaze);
-                // Just inside the lid margin, so that the lids overlap it.
-                front.vertices.push(vertex(*v - out * 0.0007, out, eye_colour(out, g, looks), mat::GLOSS_PAINT));
-            }
-            front.indices.extend(g.indices.iter().map(|i| i + first));
-        }
-        // Each hair of lash and brow follows the skin at its root.
-        let near: Vec<u32> = (0..skin.len() as u32).filter(|&v| Vec3::from(skin[v as usize]).distance(face.eyes[0].centre.midpoint(face.eyes[1].centre)) < 0.09).collect();
-        let mut roots = Vec::new();
-        let mut follow = |m: &Mesh, root: Vec3| {
-            let at = near.iter().copied().min_by(|&a, &b| root.distance_squared(skin[a as usize].into()).total_cmp(&root.distance_squared(skin[b as usize].into())));
-            roots.resize(m.vertices.len(), at.unwrap_or(0));
+        let done = Finished::new(&person, looks, strands)?;
+        let shape = |s: &Shape, eyes: usize| Mesh {
+            vertices: (0..s.positions.len()).map(|i| vertex(s.positions[i], s.normals[i], s.colours[i], if i < eyes { mat::GLOSS_PAINT } else { mat::FABRIC })).collect(),
+            indices: s.triangles.clone(),
         };
-        let eye_vertices = front.vertices.len();
-        follow(&front, Vec3::ZERO);
-        let centre = (face.eyes[0].centre + face.eyes[1].centre) * 0.5 - Vec3::Z * 0.06;
-        for l in &face.hairs[..face.lash_count] {
-            ribbon(&mut front, &l.points, l.root_width * 1.5, l.tip_width, Vec3::new(0.012, 0.009, 0.007), centre);
-            follow(&front, l.points[0]);
-        }
-        let pos: Vec<Vec3> = skin.iter().map(|p| Vec3::from(*p)).collect();
-        let normals = vertex_normals(&pos, person.triangles());
-        for l in face_rig().ok()?.brows(&pos, &normals, looks, &face.eyes) {
-            ribbon(&mut front, &l.points, l.root_width * 1.5, l.tip_width, brow_colour(looks.hair_colour), centre);
-            follow(&front, l.points[0]);
-        }
-        roots.drain(..eye_vertices);
-        let mut hair = Mesh::default();
-        let wide = (HAIR as f32 / strands.max(1) as f32).sqrt();
-        for s in people_hair(&person, &skin, strands) {
-            ribbon(&mut hair, &s.strand.points, 0.0024 * wide, 0.0009 * wide, s.colour, centre);
-        }
-        let coat = SkinCoat::new(&person, &colors, looks.melanin);
-        let eyes = (face.eyes[0].centre + face.eyes[1].centre) * 0.5;
-        let parts = FaceParts { still: front.clone(), roots, skin: person.rest_skin(), globes: face.eyes, looks: looks.clone() };
-        Some(Self { clothes: Vec::new(), skin: None, coat, hair: Arc::new(hair), face: Arc::new(front), parts, indices, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        let (front, hair) = (shape(&done.face, done.eye_points), shape(&done.hair, 0));
+        let coat = SkinCoat::new(&person, &done.colours, looks.melanin);
+        let eyes = (done.globes[0].centre + done.globes[1].centre) * 0.5;
+        let parts = FaceParts { still: front.clone(), roots: done.roots, skin: person.rest_skin(), globes: done.globes, looks: looks.clone() };
+        Some(Self { clothes: Vec::new(), skin: None, coat, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// The face at game time `t`, before [`Person::pose`]: `meant` on top of
@@ -268,38 +191,4 @@ struct FaceParts {
 
 fn vertex(pos: Vec3, normal: Vec3, c: Vec3, mat: u32) -> Vertex {
     Vertex { pos: pos.into(), normal: normal.into(), uv: [0.0; 2], color: [c.x, c.y, c.z, 1.0], mat, aux: 0.0, wind: 0.0, ao: 1.0 }
-}
-
-/// Pupil, iris, then the white, darker toward the corners and under the upper
-/// lid; `out` points from the middle of the eyeball.
-fn eye_colour(out: Vec3, g: &EyeGlobe, looks: &FaceParams) -> Vec3 {
-    let s = g.radius * out.dot(g.gaze).clamp(-1.0, 1.0).acos();
-    if s < g.pupil_radius {
-        return Vec3::splat(0.01);
-    }
-    if s < g.iris_radius {
-        let rho = (s - g.pupil_radius) / (g.iris_radius - g.pupil_radius);
-        return iris_colour(rho, out.y.atan2(out.x), looks.iris, looks.seed);
-    }
-    let corner = ((s - g.iris_radius) / (g.radius * 0.9)).clamp(0.0, 1.0);
-    Vec3::new(0.40, 0.37, 0.35) * (1.0 - 0.45 * corner) * (1.0 - 0.35 * out.y.max(0.0))
-}
-
-/// A hair as a flat strip facing away from `centre`.
-fn ribbon(m: &mut Mesh, points: &[Vec3], root: f32, tip: f32, colour: Vec3, centre: Vec3) {
-    let first = m.vertices.len() as u32;
-    let last = points.len().saturating_sub(1).max(1);
-    for (i, &p) in points.iter().enumerate() {
-        let t = i as f32 / last as f32;
-        let along = points[(i + 1).min(last)] - points[i.saturating_sub(1)];
-        let out = (p - centre).normalize_or(Vec3::Y);
-        let side = along.cross(out).normalize_or(Vec3::X) * 0.5 * (root + (tip - root) * t);
-        for s in [-1.0, 1.0] {
-            m.vertices.push(vertex(p + side * s, out, colour * (0.75 + 0.35 * t), mat::FABRIC));
-        }
-        if i > 0 {
-            let a = first + 2 * i as u32 - 2;
-            m.indices.extend([a, a + 1, a + 2, a + 2, a + 1, a + 3]);
-        }
-    }
 }
