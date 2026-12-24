@@ -506,6 +506,33 @@ fn feet(w: &World, cast: &mut Cast, take: &mut Take) {
     }
 }
 
+/// Things to stand on the walk, from a text file: `v` place, normal and colour
+/// (nine numbers), `f` three corners from nought, `o` starts another thing.
+fn props(path: &Path) -> Vec<Drawn> {
+    let text = std::fs::read_to_string(path).expect("a file of props");
+    let mut all: Vec<Drawn> = vec![];
+    for line in text.lines() {
+        let mut w = line.split_ascii_whitespace();
+        let kind = w.next().unwrap_or("");
+        if kind == "o" {
+            all.push(Drawn::new(Stuff::Paint, vec![], vec![], vec![], vec![]));
+            continue;
+        }
+        let Some(d) = all.last_mut() else { continue };
+        let n: Vec<f32> = w.filter_map(|x| x.parse().ok()).collect();
+        match (kind, n.len()) {
+            ("v", 9) => {
+                d.at.push(Vec3::new(n[0], n[1], n[2]));
+                d.normal.push(Vec3::new(n[3], n[4], n[5]));
+                d.colour.push(Vec3::new(n[6], n[7], n[8]));
+            }
+            ("f", 3) => d.tris.push([n[0] as u32, n[1] as u32, n[2] as u32]),
+            _ => {}
+        }
+    }
+    all
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let what = args.first().map_or("", String::as_str);
@@ -514,7 +541,12 @@ fn main() {
     let clock = std::time::Instant::now();
     if what == "list" {
         for n in shots::ALL {
-            println!("{n}: {}", Take::new(n).expect("a shot").report);
+            let t = Take::new(n).expect("a shot");
+            println!("{n}: {}", t.report);
+            let down: Vec<String> = t.marks.iter().filter_map(|m| if let world::Mark::Print { born, .. } = m { Some(format!("{born:.3}")) } else { None }).collect();
+            if !down.is_empty() {
+                println!("  feet land at {}", down.join(" "));
+            }
         }
         return;
     }
@@ -531,7 +563,7 @@ fn main() {
     };
     std::fs::create_dir_all(dir).expect("a folder to write to");
     let quick = matches!(what, "sheet" | "feet");
-    let mut w = World::new(quick);
+    let mut w = World::new(quick, std::env::var("INSTINCT_PROPS").map(|p| props(Path::new(&p))).unwrap_or_default());
     let still = Scene::new(&w.solids.iter().collect::<Vec<_>>(), w.placed.clone());
     eprintln!("the walk {:.1} s", clock.elapsed().as_secs_f32());
     for name in names {

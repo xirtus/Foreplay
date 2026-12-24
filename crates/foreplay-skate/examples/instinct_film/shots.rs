@@ -17,7 +17,7 @@ use foreplay_motion::own::{self, Style};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 
-pub const ALL: [&str; 12] = ["walk", "loops", "instinct", "run", "great", "blade", "fists", "hug", "shake", "argue", "wave", "crowd"];
+pub const ALL: [&str; 15] = ["title", "end", "versus", "walk", "loops", "instinct", "run", "great", "blade", "fists", "hug", "shake", "argue", "wave", "crowd"];
 
 pub struct Take {
     pub people: Vec<Skater>,
@@ -103,6 +103,80 @@ impl Take {
         let normal = vec![(0.0, 1.0)];
         let mut take = Self { people: vec![], things: vec![], acts: vec![], seconds: 5.0, speed: normal, eye: Box::new(|_| Eye::new(Vec3::Z, Vec3::ZERO, 0.0, Lens::Long(40.0))), marks: vec![], report: String::new(), bands: vec![] };
         match name {
+            // In front of and behind tall letters (a file of props), both ways.
+            "title" => {
+                let who: [(&str, Style, f32, f32, f32); 6] = [
+                    ("Alma", Style::confident(), 1.42, -6.3, 1.65),
+                    ("Kofi", Style::relaxed(), -1.34, 5.6, 0.95),
+                    ("Mei", Style::confident(), -1.45, 8.3, 2.35),
+                    ("Ellis", Style::default(), 1.36, -8.6, 0.25),
+                    ("Wren", Style::default(), 1.40, -4.0, -4.2),
+                    ("Dorian", Style::confident(), -1.40, 4.6, -4.4),
+                ];
+                for (name, style, v, x, z) in who {
+                    let p = someone(name);
+                    let wish = move |_: f32, _: &foreplay_motion::control::Simulation| Wish { velocity: Vec3::X * v, facing: Some(FRAC_PI_2 * v.signum()) };
+                    let g = Going::new(&p.person, &library(&style), Way::Instinct, Vec3::new(x, 0.0, z), FRAC_PI_2 * v.signum(), 9.0, wish);
+                    take.acts.push(Box::new(Later(g, 0.6)));
+                    take.people.push(p);
+                }
+                take.seconds = 7.0;
+                take.eye = Box::new(|t| {
+                    let k = step(0.0, 7.0, t);
+                    let at = Vec3::new(-2.6 + 3.4 * k, 0.55 + 0.75 * k, 7.6 + 0.5 * k);
+                    Eye::new(at + shake(t, 21.0) * 0.6, Vec3::new(-0.15 + 0.15 * k, 1.72, -2.0) + shake(t, 22.0) * 0.4, 0.0, Lens::Long(46.0))
+                });
+            }
+            // Six people walk out from in front of the name, past the camera.
+            "end" => {
+                let who: [(&str, Style, f32, f32, f32); 6] = [
+                    ("Dorian", Style::confident(), 1.46, -1.15, -0.2),
+                    ("Wren", Style::default(), 1.42, 1.05, -0.4),
+                    ("Kofi", Style::relaxed(), 1.36, 2.25, 0.1),
+                    ("Mei", Style::confident(), 1.44, -2.35, 0.2),
+                    ("Naomi", Style::confident(), 1.44, 3.45, -0.5),
+                    ("Luca", Style::default(), 1.38, -3.55, -0.5),
+                ];
+                for (name, style, v, x, z) in who {
+                    let p = someone(name);
+                    let g = Going::new(&p.person, &library(&style), Way::Instinct, Vec3::new(x, 0.0, z - 1.4), 0.0, 10.0, straight(v, 0.0));
+                    take.acts.push(Box::new(Later(g, 1.0)));
+                    take.people.push(p);
+                }
+                take.seconds = 9.0;
+                take.eye = Box::new(|t| {
+                    let k = step(0.0, 9.0, t);
+                    let at = Vec3::new(0.5 - 0.5 * k, 0.55 + 0.25 * k, 6.0 + 0.7 * k);
+                    Eye::new(at + shake(t, 23.0) * 0.6, Vec3::new(0.0, 1.25, -2.0) + shake(t, 24.0) * 0.4, 0.0, Lens::Long(46.0))
+                });
+            }
+            // The same wishes side by side: looped clips on a dragged body on the left, Instinct on the right.
+            "versus" => {
+                for (way, x) in [(Way::Loops, -3.9), (Way::Instinct, 0.85)] {
+                    let p = someone("Dorian");
+                    let wish = |t: f32, _: &foreplay_motion::control::Simulation| {
+                        let to = |x: f32, z: f32| Vec3::new(x, 0.0, z).normalize();
+                        let velocity = match t {
+                            t if t < 0.5 => Vec3::ZERO,
+                            t if t < 2.7 => to(1.0, 0.25) * 1.45,
+                            t if t < 4.5 => to(-0.55, 1.0) * 1.45,
+                            t if t < 6.4 => to(-1.0, -0.6) * 1.6,
+                            _ => Vec3::ZERO,
+                        };
+                        Wish { velocity, facing: None }
+                    };
+                    let g = Going::new(&p.person, &library(&Style::default()), way, Vec3::new(x, 0.0, -1.2), FRAC_PI_2, 9.0, wish);
+                    take.report += &format!("feet that stand slide {:.1} cm/s; ", g.slide);
+                    take.marks.extend(g.marks.iter().cloned());
+                    take.acts.push(Box::new(g));
+                    take.people.push(p);
+                }
+                take.seconds = 7.6;
+                take.eye = Box::new(|t| {
+                    let at = Vec3::new(0.35 - 0.09 * t, 1.95, 6.9);
+                    Eye::new(at + shake(t, 31.0) * 0.5, Vec3::new(0.0, 1.22, -1.0) + shake(t, 32.0) * 0.3, 0.0, Lens::Long(42.0))
+                });
+            }
             // Towards the camera; a foot lands and the stone lights up.
             "walk" => {
                 let p = someone("Alma");

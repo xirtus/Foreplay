@@ -318,7 +318,8 @@ fn lawn(seed: i32) -> Drawn {
 }
 
 impl World {
-    pub fn new(quick: bool) -> Self {
+    /// `props`: things that stand on the walk, already in their places.
+    pub fn new(quick: bool, props: Vec<Drawn>) -> Self {
         let shape = Walk;
         let near = Vec2::new(16.0, 62.0);
         let mut drawn = vec![shape.mesh(near, if quick { 0.4 } else { 0.2 })];
@@ -329,6 +330,7 @@ impl World {
             t.iter().any(|i| p[*i as usize].x.abs() > near.x - 0.1 || p[*i as usize].z.abs() > near.y - 0.1)
         });
         drawn.push(far);
+        drawn.extend(props);
         let still = drawn.len();
         let kinds = [
             (&species::MAPLE, 11, 0.40),
