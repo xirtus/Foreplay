@@ -453,7 +453,6 @@ impl Flock {
     }
 
     /// Off to a seat.
-
     fn go(&mut self, i: usize, seat: Seat, ground: &Ground) {
         let b = &self.birds[i];
         let tall = b.tall();
