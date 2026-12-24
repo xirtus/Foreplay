@@ -107,11 +107,23 @@ fn dusted(o: ptr<function, Look>, s: ScatterSurface, n0: vec3f) {
     (*o).glow *= 1.0 - 0.7 * k;
 }
 
+// stones laid as they came: distance to the nearest one, to the joint beside it, and its own number
+fn stones(p: vec2f) -> vec3f {
+    let base = floor(p); var near = 9.0; var next = 9.0; var who = 0.0;
+    for (var j = -1; j < 2; j++) { for (var i = -1; i < 2; i++) {
+        let c = vec3i(i32(base.x) + i, i32(base.y) + j, 71);
+        let at = vec2f(f32(c.x), f32(c.y)) + 0.15 + 0.7 * vec2f(h3(c), h3(c + vec3i(0, 0, 9)));
+        let d = distance(p, at);
+        if (d < near) { next = near; near = d; who = h3(c + vec3i(0, 0, 21)); } else if (d < next) { next = d; }
+    } }
+    return vec3f(near, next - near, who);
+}
+
 struct Tile { role: i32, wear: f32, glass: i32, metal: bool, id: u32, pane: f32 };
 
 fn tile_of(s: ScatterSurface) -> Tile {
     var t = Tile(-1, 0.5, 0, false, 0u, 0.0);
-    if (s.aux < 9.5) { return t; }
+    if (s.aux < 9.5 || s.material == 48u) { return t; }       // 48 counts its kinds in aux
     if (s.aux > 19.0) { t.role = 7; t.pane = s.aux - 20.0; } else { t.role = i32(floor(s.aux)) - 10; t.wear = fract(s.aux); }
     let code = i32(s.a + 0.5);
     t.glass = (code % 10) % 5; t.metal = code % 10 > 4; t.id = u32(code / 10);
@@ -650,7 +662,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c = mix(c, vec3f(0.80), clamp(foam + smoothstep(0.30, 0.02, deep) * 0.7, 0.0, 1.0));
             o.albedo = c; o.rough = mix(0.10, 0.6, foam); o.f0 = 0.03;
         }
-        case 48u: {                                            // colour in the vertices: uv.x packed, aux 0 paint, 1 brick, 2 shingles, 3 plants, 4 ground, 5 metal, 6 yard side, 9 bare side
+        case 48u: {                                            // colour in the vertices: uv.x packed, aux 0 paint, 1 brick, 2 shingles, 3 plants, 4 ground, 5 metal, 6 yard side, 9 bare side, 10 old lime
             let n = i32(s.uv.x + 0.5); let kind = i32(s.aux + 0.5);
             var c = vec3f(f32(n / 1024), f32((n / 32) % 32), f32(n % 32)) / 31.0;
             c *= c;
@@ -704,6 +716,37 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 c = mix(c * (1.0 - 0.25 * smoothstep(0.645, 0.655, gone)), brick, hole);
                 o.rough = 0.9; o.f0 = 0.03;
                 o.n = bump(w, n0, 5.0, 0.22 * smoothstep(80.0, 8.0, dist));
+            } else if (kind == 10) {                           // lime on rubble and earth: coat over coat, none quite the same
+                let own = f32(s.seed % 997u);
+                let q = vec3f(u, w.y, own * 2.7);
+                let seen = smoothstep(120.0, 10.0, dist);
+                let flat_top = smoothstep(0.6, 0.9, abs(n0.y));
+                // clouds of older washes: some warmer, some bleached by the sun
+                let cloud = fbm3(q * vec3f(0.40, 0.55, 1.0));
+                c = mix(c, c * vec3f(0.82, 0.70, 0.56), 0.75 * smoothstep(0.50, 0.68, cloud));
+                c = mix(c, c * 0.70 + vec3f(0.18, 0.17, 0.15), 0.45 * smoothstep(0.46, 0.30, cloud));
+                // the reach of an arm with a brush: bands that do not line up
+                c *= 0.93 + 0.14 * vnoise(vec3f(u * 0.35, w.y * 1.6, own));
+                // rain runs from the top and from every sill; damp and dust from the lane
+                let wet = smoothstep(0.42, 0.62, fbm3(vec3f(u * 0.5, w.y * 0.35, own + 9.0)));        // not every stretch runs
+                c *= 1.0 - 0.32 * wet * smoothstep(0.50, 0.90, vnoise(vec3f(u * 2.1 + 0.8 * vnoise(q * 0.9), w.y * 0.16, own + 4.0))) * (1.0 - flat_top);
+                c *= 1.0 - 0.10 * wet * smoothstep(0.6, 0.9, vnoise(vec3f(u * 11.0, w.y * 0.30, own)));
+                let damp = smoothstep(1.7, 0.1, s.local_pos.y + 1.5 * (fbm3(q * vec3f(0.8, 0.4, 1.0)) - 0.4)) * (1.0 - flat_top);
+                c = mix(c, c * vec3f(0.60, 0.52, 0.42), damp * mix(0.45, 1.0, smoothstep(-2.5, 0.0, s.local_pos.y)));
+                // the coat has come off in places, first its skin, then down to earth and stones
+                let gone = fbm3(q * vec3f(0.75, 0.75, 1.0) + 17.0) + 0.13 * damp + 0.06 * (vnoise(q * 8.0) - 0.5);
+                let skin = smoothstep(0.615, 0.625, gone); let bare = smoothstep(0.665, 0.680, gone);
+                c = mix(c, vec3f(0.42, 0.315, 0.215) * (0.75 + 0.5 * vnoise(q * 5.0)), skin * 0.85);
+                let bed = stones(vec2f(u / 0.25, w.y / 0.165) + 0.35 * vec2f(vnoise(q * 4.0), vnoise(q * 4.0 + 5.0)));
+                let face = smoothstep(0.03, 0.16, bed.y);
+                let rubble = mix(vec3f(0.30, 0.225, 0.155), mix(vec3f(0.29, 0.185, 0.115), vec3f(0.27, 0.245, 0.205), step(0.55, bed.z)) * (0.55 + 0.75 * fract(bed.z * 7.0)), face) * (0.8 + 0.4 * vnoise(q * 23.0));
+                c = mix(c, rubble, bare);
+                // cracks that run from window to window, and stop
+                let run = stones(vec2f(u * 0.42, w.y * 0.33) + 0.55 * vec2f(fbm3(q * 1.7), fbm3(q * 1.7 + 8.0)) + own);
+                c *= 1.0 - 0.40 * smoothstep(0.010, 0.002, run.y) * smoothstep(0.50, 0.62, vnoise(q * 0.8 + 21.0)) * smoothstep(40.0, 6.0, dist) * (1.0 - flat_top);
+                o.rough = 0.93; o.f0 = 0.025;
+                o.n = bump(w, bump(w, n0, 1.6, 0.20 * seen), 9.0, 0.08 * smoothstep(60.0, 6.0, dist));
+                o.occ = 1.0 - 0.5 * bare * (1.0 - face) * smoothstep(50.0, 8.0, dist);
             } else if (kind == 1) {
                 let row = floor(w.y / 0.075);
                 let q = vec2f(u / 0.215 + 0.5 * (row - 2.0 * floor(row * 0.5)), w.y / 0.075);
