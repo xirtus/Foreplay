@@ -10,6 +10,8 @@ description = "Godot-style RenderingServer RIDs over hardware wgpu 30 (Clustered
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-anatomy = { path = "../foreplay-anatomy" }
+# Matsynth object bake: sun-time maps + sky visibility for static geometry (Rays House static tier).
+foreplay-matsynth = { workspace = true }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-platform = { path = "../foreplay-platform" }
 bevy_math = { workspace = true }
