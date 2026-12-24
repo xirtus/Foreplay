@@ -5,8 +5,8 @@
 use super::trace::{Corner, Matter, Rng, Tri};
 use super::{corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
-use foreplay_fauna::garibaldi::{self, BALL, Fan, eyes, fins};
 pub use foreplay_fauna::garibaldi::noise;
+use foreplay_fauna::garibaldi::{self, BALL, Fan, eyes, fins};
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
