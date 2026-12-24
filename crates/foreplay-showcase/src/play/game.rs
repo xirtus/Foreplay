@@ -1244,7 +1244,8 @@ impl IslandGame {
         }
 
         // ---- combat (on foot only)
-        self.combat.holstered = self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work());
+        // (nor does anyone who stands and watches the traffic)
+        self.combat.holstered = self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work()) || self.garage.head_on.is_some();
         if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy && !self.combat.holstered {
             if lock_edge {
                 self.combat.toggle_lock_on();

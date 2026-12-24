@@ -369,8 +369,8 @@ impl Traffic {
         let (li, s, f) = t.straight()?;
         let (mid, _) = t.net.lanes[li].at(s);
         let right = Vec3::new(-f.z, 0.0, f.x);
-        let stand = mid + right * 9.5 + f * 9.0;
-        Some((stand, (mid - f * 2.0 - stand).with_y(0.0).normalize_or(Vec3::Z)))
+        let stand = mid + right * 7.0 + f * 12.0;
+        Some((stand, (mid + f * 1.0 - stand).with_y(0.0).normalize_or(Vec3::Z)))
     }
 
     /// Put the cars there are on the coast road at `kmh`, in two streams, with drivers in them. The
