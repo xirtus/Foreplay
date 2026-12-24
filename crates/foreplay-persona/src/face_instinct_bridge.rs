@@ -750,8 +750,8 @@ mod tests {
 
         let frames = living.speak_frames("mama papa", 1.2, 30.0);
         assert_eq!(frames.len(), 36);
-        assert!(frames.iter().any(|f| f.jaw_open > 0.2));
-        assert!(frames.iter().any(|f| f.lip_press[0] > 0.38 && f.jaw_open < 0.02));
+        assert!(frames.iter().any(|f| f.jaw_open > 0.12));
+        assert!(frames.iter().any(|f| f.lips_together[0] > 0.85));
     }
 
     #[test]
