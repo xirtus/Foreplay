@@ -4,13 +4,16 @@
 
 //! Pictures under water without a window: `swell --shots DIR --dive ...`.
 use super::Failure;
+use crate::below;
+use crate::hud::{Hud, Say};
 use crate::shots;
-use bevy_math::{Vec2, Vec3};
-use foreplay_swell::dive::figure::Figure;
-use foreplay_swell::dive::garden;
-use foreplay_swell::dive::site::Site;
-use foreplay_swell::dive::swim::{Diver, Hands, STEP};
-use foreplay_swell::look::{Eye, Under};
+use bevy_math::{Quat, Vec2, Vec3};
+use foreplay_swell::dive::finds::CHEST;
+use foreplay_swell::dive::life::Who;
+use foreplay_swell::dive::swim::{Hands, STEP};
+use foreplay_swell::dive::world::{Buttons, Cue, Dive};
+use foreplay_swell::dive::wreck;
+use foreplay_swell::look::{Eye, Look};
 use std::time::Instant;
 
 /// Still cameras: where, where to, field of view.
@@ -29,66 +32,152 @@ const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 12] = [
     ("d-shallow", [0.0, -3.0, 60.0], [-10.0, -4.0, 40.0], 70.0),
 ];
 
-pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>) -> Result<(), Failure> {
+/// Everything the pictures of a dive can be asked for.
+#[derive(Debug, Default)]
+pub struct Ask<'a> {
+    pub view: Option<&'a str>,
+    pub size: Option<&'a str>,
+    pub time: Option<&'a str>,
+    /// Where the dive starts, "x,y,z", and which way it goes.
+    pub at: Option<&'a str>,
+    pub aim: Option<&'a str>,
+    /// How hard they swim, 0 to 2.
+    pub effort: Option<&'a str>,
+    /// Pictures of the last so many seconds, eight in a second.
+    pub strip: Option<&'a str>,
+    pub armed: bool,
+    pub lamp: bool,
+    /// Puts a shark before the diver and lets it bite.
+    pub shark: bool,
+    /// The display over the picture `game`.
+    pub hud: bool,
+}
+
+fn number(s: Option<&str>) -> Option<f32> {
+    s.and_then(|v| v.parse().ok())
+}
+
+fn point(s: Option<&str>) -> Option<Vec3> {
+    let v: Vec<f32> = s?.split(',').filter_map(|v| v.parse().ok()).collect();
+    (v.len() == 3).then(|| Vec3::from_slice(&v))
+}
+
+/// Beside an animal: ahead of it a little, at so many lengths.
+fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
+    let who = match name {
+        "a-fish" => Who::Garibaldi,
+        "a-ray" => Who::Ray,
+        "a-turtle" => Who::Turtle,
+        "a-jelly" => Who::Jelly,
+        "a-dolphin" => Who::Dolphin,
+        "a-whale" => Who::Whale,
+        "a-shark" => Who::Shark,
+        _ => return None,
+    };
+    let a = if who == Who::Shark {
+        &d.sharks.all.first()?.body
+    } else {
+        // the one with the most water round it
+        d.life.all.iter().filter(|a| a.who == who).max_by(|a, b| d.site.room(a.at()).0.total_cmp(&d.site.room(b.at()).0))?
+    };
+    let way = a.mover.way().0;
+    let far = d.zoo.kind(who).long * a.size * if who == Who::Garibaldi { 5.0 } else { 1.35 };
+    let side = Vec3::Y.cross(way).normalize_or(Vec3::X);
+    let at = a.at();
+    Some((at + side * far * 0.85 + way * far * 0.45 + Vec3::Y * far * 0.12, at, 50.0))
+}
+
+pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
     std::fs::create_dir_all(dir)?;
     let (device, queue) = shots::device()?;
-    let (w, h) = size.and_then(|s| s.split_once('x')).and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or((960u32, 540u32));
-    let time: f32 = time.and_then(|t| t.parse().ok()).unwrap_or(20.0);
-    let mut look = shots::look(device, queue, wgpu::TextureFormat::Rgba8Unorm);
-    let mut site = Site::reef().ok_or("no reef")?;
+    let (w, h) = ask.size.and_then(|s| s.split_once('x')).and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or((960u32, 540u32));
+    let time = number(ask.time).unwrap_or(8.0);
     let t0 = Instant::now();
-    garden::set_stones(&mut site);
-    println!("{} rocks", site.stones.len());
-    look.open_reef(&site);
-    garden::plant(&mut look, &site);
-    println!("the reef took {:.1} s", t0.elapsed().as_secs_f32());
-    let mut f = Figure::new("Luca", 9000).ok_or("no diver")?;
-    let aim = Vec3::new(0.35, -0.12, -1.0).normalize();
-    let mut d = Diver::new(Vec3::new(-6.0, -8.6, 14.0), 2.8);
-    let armed = std::env::args().any(|a| a == "--armed");
-    let effort: f32 = std::env::args().skip_while(|a| a != "--effort").nth(1).and_then(|v| v.parse().ok()).unwrap_or(1.0);
+    let mut look = shots::look(device, queue, wgpu::TextureFormat::Rgba8Unorm);
+    let mut d = Dive::new("Luca", 9000, 1.0, point(ask.at).unwrap_or(Vec3::new(-6.0, -8.6, 14.0))).ok_or("no dive")?;
+    println!("the dive took {:.1} s", t0.elapsed().as_secs_f32());
+    d.dress(&mut look);
+    println!("and the picture {:.1} s; {} rocks and corals", t0.elapsed().as_secs_f32(), d.site.stones.len());
+    d.lamp = ask.lamp;
+    let aim = point(ask.aim).unwrap_or(Vec3::new(0.35, -0.12, -1.0)).normalize();
+    let effort = number(ask.effort).unwrap_or(1.0);
+    let hands = Hands { go: Vec2::Y * effort.min(1.0), aim, sprint: effort > 1.0, ..Default::default() };
+    let strip = number(ask.strip).unwrap_or(0.0);
     let steps = (time * 120.0) as usize;
-    let hands = Hands { go: Vec2::Y * effort.min(1.0), aim, sprint: effort > 1.0, steady: armed, ..Default::default() };
-    for k in steps.saturating_sub(720)..steps {
-        d.step(&site, k as f32 * STEP, &hands, 1.0, |_| {});
+    let mut game = Eye { at: Vec3::ZERO, to: Vec3::Z, up: Vec3::Y, fov: 60.0, wet: 0.0, under: true };
+    let t0 = Instant::now();
+    for k in 0..steps {
+        let left = (steps - k) as f32 * STEP;
+        if ask.shark && left > 1.6 {
+            let me = d.diver.at + aim * 5.0;
+            d.sharks.all[0].body.mover.put(me);
+        }
+        d.step(&hands, &Buttons { draw: ask.armed, fire: ask.shark && ask.armed && (left - 1.4).abs() < 0.5 * STEP, ..Default::default() });
         if k % 2 == 0 {
-            f.follow(&d, aim, armed, 2.0 * STEP);
+            game = d.camera(ask.armed, 2.0 * STEP);
+        }
+        for c in d.cues.drain(..) {
+            if !matches!(c, Cue::Bubbles(_) | Cue::Ping(_)) {
+                println!("{:.2} {c:?}", d.time);
+            }
+        }
+        if left < strip && k % 15 == 0 {
+            for name in ask.view.unwrap_or("game").split(',') {
+                let eye = eye_of(&d, name, game).ok_or_else(|| format!("no view is called {name}"))?;
+                save(&mut look, &mut d, eye, (w, h), ask.hud && name == "game", &format!("{dir}/{name}-{:06.2}.png", time - left))?;
+            }
         }
     }
-    let (corners, index) = f.draw(aim);
-    look.set_rider(&corners, index);
-    println!("diver at {} going {}", d.at, d.vel);
-    for (name, at, to, fov) in VIEWS.iter().filter(|v| view.is_none_or(|n| n.split(',').any(|n| n == v.0))) {
+    println!("{:.2} ms a step", t0.elapsed().as_secs_f32() * 1000.0 / steps.max(1) as f32);
+    println!("diver at {} going {}, said {:?}", d.diver.at, d.diver.vel, d.said);
+    if strip > 0.0 {
+        return Ok(());
+    }
+    for name in ask.view.unwrap_or("game").split(',') {
         let t0 = Instant::now();
-        let (mut at, to) = (Vec3::from(*at), Vec3::from(*to));
-        let mut to = to;
-        if name.starts_with("m-") {
-            // seen from the diver: right, up, ahead
-            let r = bevy_math::Quat::from_rotation_y(d.ahead().x.atan2(d.ahead().z));
-            (at, to) = (d.at + r * at, d.at + r * to);
-        }
-        if at.y < 0.0 {
-            at = site.over(at, 0.7);
-        }
-        let m = Under {
-            time,
-            eye: Eye { at, to, up: Vec3::Y, fov: *fov, wet: 0.0, under: at.y < site.sea(at.x, at.z, time) },
-            exposure: 1.0,
-            focus: at + (to - at).normalize_or(Vec3::X) * 8.0,
-            lamp: at,
-            beam: to - at,
-            lamp_power: 0.0,
-            site: &site,
-            pieces: &[],
-            beasts: &[],
-            bones: &[],
-            motes: &[],
-            push: &[],
-        };
-        let px = shots::shot(&mut look, (2 * w, 2 * h), |look, v, size| look.draw_under(v, size, &m))?;
-        let big = image::RgbaImage::from_raw(2 * w, 2 * h, px).ok_or("the picture came back incomplete")?;
-        image::imageops::thumbnail(&big, w, h).save(format!("{dir}/{name}.png"))?;
+        let eye = eye_of(&d, name, game).ok_or_else(|| format!("no view is called {name}"))?;
+        save(&mut look, &mut d, eye, (w, h), ask.hud && name == "game", &format!("{dir}/{name}.png"))?;
         println!("{name}: {:.2} s", t0.elapsed().as_secs_f32());
     }
+    Ok(())
+}
+
+fn eye_of(d: &Dive, name: &str, game: Eye) -> Option<Eye> {
+    if name == "game" {
+        return Some(game);
+    }
+    let (at, to, fov) = if let Some(a) = beside(d, name) {
+        a
+    } else if name == "s-wreck" {
+        let m = wreck::middle(&d.site);
+        (m + Vec3::new(17.0, 4.5, 15.0), m + Vec3::Y * 1.5, 62.0)
+    } else if name == "s-chest" {
+        let c = d.finds.all.iter().find(|f| f.what == CHEST)?;
+        (c.at + Vec3::new(1.6, 1.1, 1.6), c.at, 50.0)
+    } else {
+        let (_, at, to, fov) = VIEWS.iter().find(|v| v.0 == name)?;
+        let (at, to) = (Vec3::from(*at), Vec3::from(*to));
+        if name.starts_with("m-") {
+            // seen from the diver: right, up, ahead
+            let r = Quat::from_rotation_y(d.diver.ahead().x.atan2(d.diver.ahead().z));
+            (d.diver.at + r * at, d.diver.at + r * to, *fov)
+        } else {
+            (at, to, *fov)
+        }
+    };
+    let at = if at.y < 0.0 { d.site.over(at, 0.7) } else { at };
+    Some(Eye { at, to, up: Vec3::Y, fov, wet: 0.0, under: at.y < d.site.sea(at.x, at.z, d.time) })
+}
+
+fn save(look: &mut Look, d: &mut Dive, eye: Eye, (w, h): (u32, u32), hud: bool, file: &str) -> Result<(), Failure> {
+    let px = shots::shot(look, (2 * w, 2 * h), |look, v, size| {
+        d.draw(look, v, size, eye, 0.0);
+        if hud {
+            let words = below::words(d, &eye, size.0 as f32 / size.1 as f32, false, true);
+            Hud::new(&look.device, wgpu::TextureFormat::Rgba8Unorm).draw(&look.device, &look.queue, v, size, &Say::Dive(words));
+        }
+    })?;
+    let big = image::RgbaImage::from_raw(2 * w, 2 * h, px).ok_or("the picture came back incomplete")?;
+    image::imageops::thumbnail(&big, w, h).save(file)?;
     Ok(())
 }

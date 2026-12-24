@@ -46,6 +46,7 @@ pub struct Stone {
     pub at: Vec3,
     pub turn: Quat,
     pub size: f32,
+    pub tint: Vec3,
 }
 
 struct Cut {
@@ -59,7 +60,13 @@ struct Rock {
 }
 
 fn rocks() -> Option<Vec<Rock>> {
-    let mut b = include_bytes!("../../assets/stones.swell").strip_prefix(b"STONES1\0")?;
+    let mut all = read(include_bytes!("../../assets/stones.swell"), kind::ROCK)?;
+    all.extend(read(include_bytes!("../../assets/corals.swell"), kind::CORAL)?);
+    Some(all)
+}
+
+fn read(b: &'static [u8], base: f32) -> Option<Vec<Rock>> {
+    let mut b = b.strip_prefix(b"STONES1\0")?;
     let mut take = |n: usize| -> Option<&'static [u8]> {
         let (a, rest) = b.split_at_checked(n)?;
         b = rest;
@@ -69,7 +76,7 @@ fn rocks() -> Option<Vec<Rock>> {
     let count = word(take(4))?;
     let mut out = Vec::new();
     for _ in 0..count {
-        let k = word(take(4))? as f32 + kind::ROCK;
+        let k = word(take(4))? as f32 + base;
         let reach = f32::from_bits(word(take(4))?);
         let lods = word(take(4))?;
         let mut cuts = Vec::new();
@@ -123,7 +130,7 @@ pub fn set_stones(site: &mut Site) {
     site.solids = rocks.into_iter().map(|r| r.solid).collect();
     let mut all: Vec<Stone> = Vec::new();
     for (p, yaw) in ARCHES {
-        all.push(Stone { which: ARCH, at: Vec3::new(p.x, site.floor(p.x, p.y) - 0.25, p.y), turn: Quat::from_rotation_y(yaw), size: 1.35 });
+        all.push(Stone { which: ARCH, at: Vec3::new(p.x, site.floor(p.x, p.y) - 0.25, p.y), turn: Quat::from_rotation_y(yaw), size: 1.35, tint: Vec3::ONE });
     }
     for k in 0..5200 {
         let (x, z) = (luck(k, 1) * 264.0 - 132.0, luck(k, 2) * 210.0 - 100.0);
@@ -140,19 +147,19 @@ pub fn set_stones(site: &mut Site) {
             let out = Vec2::new(n.x, n.z).normalize_or(Vec2::Y);
             let which = LEDGES[k % 2];
             let size = 0.55 + 0.75 * luck(k, 4);
-            Stone { which, at: Vec3::new(x, y - 1.15 * size, z) - Vec3::new(out.x, 0.0, out.y) * 0.5 * size, turn: Quat::from_rotation_y(out.x.atan2(out.y) + (luck(k, 5) - 0.5) * 0.7), size }
+            Stone { which, at: Vec3::new(x, y - 1.15 * size, z) - Vec3::new(out.x, 0.0, out.y) * 0.5 * size, turn: Quat::from_rotation_y(out.x.atan2(out.y) + (luck(k, 5) - 0.5) * 0.7), size, tint: Vec3::ONE }
         } else if rock > 0.30 && steep < 0.12 && luck(k, 6) < 0.55 {
             // heads on top of the reef
             let size = 0.35 + 0.75 * luck(k, 4).powi(2);
-            Stone { which: BLOCKS[k % 2], at: Vec3::new(x, y - 0.22 * size, z), turn: Quat::from_rotation_arc(Vec3::Y, Vec3::Y.lerp(n, 0.6).normalize()) * Quat::from_rotation_y(spin), size }
+            Stone { which: BLOCKS[k % 2], at: Vec3::new(x, y - 0.22 * size, z), turn: Quat::from_rotation_arc(Vec3::Y, Vec3::Y.lerp(n, 0.6).normalize()) * Quat::from_rotation_y(spin), size, tint: Vec3::ONE }
         } else if (0.05..0.4).contains(&rock) && steep < 0.2 {
             // broken pieces lie along the foot of the reef
             let size = 0.6 + 0.9 * luck(k, 4);
-            Stone { which: RUBBLE[k % 2], at: Vec3::new(x, y - 0.05, z), turn: Quat::from_rotation_arc(Vec3::Y, n) * Quat::from_rotation_y(spin), size }
+            Stone { which: RUBBLE[k % 2], at: Vec3::new(x, y - 0.05, z), turn: Quat::from_rotation_arc(Vec3::Y, n) * Quat::from_rotation_y(spin), size, tint: Vec3::ONE }
         } else if rock < 0.02 && luck(k, 6) < 0.012 {
             // and here and there a lonely one on the sand
             let size = 0.5 + 0.8 * luck(k, 4);
-            Stone { which: BLOCKS[k % 2], at: Vec3::new(x, y - 0.35 * size, z), turn: Quat::from_rotation_y(spin), size }
+            Stone { which: BLOCKS[k % 2], at: Vec3::new(x, y - 0.35 * size, z), turn: Quat::from_rotation_y(spin), size, tint: Vec3::ONE }
         } else {
             continue;
         };
@@ -162,7 +169,91 @@ pub fn set_stones(site: &mut Site) {
             all.push(s);
         }
     }
+    set_corals(site, &mut all);
     site.set_stones(all);
+}
+
+/// Where the corals start in the file, two of each: staghorn, table, brain, sea fan, boulder, plate, pillar, plume, tubes, barrel.
+const CORALS: usize = 7;
+const LIFE: [[Vec3; 3]; 10] = [
+    [Vec3::new(1.25, 0.80, 0.16), Vec3::new(0.35, 0.62, 1.40), Vec3::new(0.95, 0.45, 1.25)],
+    [Vec3::new(0.40, 1.05, 0.70), Vec3::new(1.05, 0.42, 0.95), Vec3::new(1.15, 0.90, 0.25)],
+    [Vec3::new(0.55, 1.15, 0.18), Vec3::new(0.16, 0.95, 0.80), Vec3::new(1.20, 0.62, 0.18)],
+    [Vec3::new(1.25, 0.18, 0.95), Vec3::new(1.40, 0.50, 0.08), Vec3::new(0.62, 0.20, 1.35)],
+    [Vec3::new(1.05, 0.85, 0.22), Vec3::new(0.45, 0.95, 0.35), Vec3::new(0.90, 0.40, 0.80)],
+    [Vec3::new(1.20, 0.35, 0.42), Vec3::new(0.35, 0.75, 1.10), Vec3::new(0.80, 0.95, 0.20)],
+    [Vec3::new(1.25, 0.75, 0.12), Vec3::new(0.25, 0.95, 0.90), Vec3::new(1.15, 0.38, 0.60)],
+    [Vec3::new(0.85, 0.32, 1.30), Vec3::new(1.30, 0.80, 0.18), Vec3::new(1.20, 0.30, 0.70)],
+    [Vec3::new(1.35, 0.85, 0.06), Vec3::new(1.05, 0.22, 1.10), Vec3::new(0.20, 0.75, 1.25)],
+    [Vec3::new(1.30, 0.32, 0.18), Vec3::new(0.90, 0.36, 0.95), Vec3::new(1.15, 0.65, 0.20)],
+];
+
+/// Sets corals where each kind would settle: branches and tables in the light on top, plates and
+/// sponges down the wall, fans on edges where the water runs. They grow in gardens of a few kinds.
+fn set_corals(site: &mut Site, all: &mut Vec<Stone>) {
+    site.set_stones(all.clone());
+    let rocks = all.len();
+    let mut near: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
+    let tile = |p: Vec3| ((p.x / 2.5).floor() as i32, (p.z / 2.5).floor() as i32);
+    for k in 0..90_000 {
+        let (x, z) = (luck(k, 41) * 250.0 - 125.0, luck(k, 42) * 176.0 - 96.0);
+        let wreck = Vec2::new((x + 56.0) / 15.0, (z - 2.0) / 28.0).length() < 1.0;
+        if site.rock(x, z) < 0.10 && !wreck {
+            continue;
+        }
+        // the first hard thing from above: a rock or the reef itself
+        let top = site.floor(x, z) + 4.5;
+        let from = Vec3::new(x, top.min(-0.6), z);
+        let Some(far) = site.hit(from, Vec3::NEG_Y, 8.0) else { continue };
+        let at = from - Vec3::Y * far;
+        let (_, n) = site.room(at + Vec3::Y * 0.02);
+        // on the ship only what found a timber
+        if n.y < 0.10 || at.y > -1.4 || wreck && at.y < site.floor(x, z) + 0.35 {
+            continue;
+        }
+        // which garden this is, and who lives in it
+        let cell = ((x / 9.0 + 1.7 * (z * 0.12).sin()).floor() as i32, (z / 9.0 + 1.7 * (x * 0.10).sin()).floor() as i32);
+        let garden = (cell.0 * 73 + cell.1 * 179 + 9000) as usize;
+        if luck(garden, 43) < 0.07 {
+            continue;
+        }
+        let deep = -at.y;
+        let flat = n.y > 0.72;
+        let weights: [f32; 10] = [
+            if flat && deep < 14.0 { 1.3 } else { 0.0 },
+            if n.y > 0.55 && deep < 16.0 { 0.9 } else { 0.0 },
+            if flat { 0.8 } else { 0.1 },
+            if deep > 5.0 { 0.9 + 0.8 * (1.0 - n.y) } else { 0.0 },
+            if flat { 0.9 } else { 0.2 },
+            0.3 + if deep > 11.0 { 1.4 } else { 0.0 },
+            if flat && deep < 20.0 { 0.7 } else { 0.0 },
+            if deep > 4.0 { 0.8 } else { 0.0 },
+            if deep > 6.0 { 0.55 } else { 0.0 },
+            if flat && deep > 9.0 { 0.5 } else { 0.0 },
+        ];
+        let weights: [f32; 10] = std::array::from_fn(|i| weights[i] * (0.12 + 2.2 * luck(garden * 10 + i, 44).powi(4)));
+        let mut pick = luck(k, 45) * weights.iter().sum::<f32>();
+        let Some(who) = weights.iter().position(|w| { pick -= w; pick < 0.0 }) else { continue };
+        let which = CORALS + who * 2 + usize::from(luck(k, 46) < 0.5);
+        let size = (0.50 + 0.95 * luck(k, 47).powf(1.6)) * if who == 4 || who == 9 { 1.35 } else { 1.0 };
+        // thickets of staghorn close up; tables hang over the rest
+        let own = site.solids[which].reach * size * [0.34, 0.50, 0.50, 0.32, 0.55, 0.50, 0.42, 0.32, 0.38, 0.60][who];
+        let t = tile(at);
+        let free = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (t.0 + i, t.1 + j))).flat_map(|c| near.get(&c).into_iter().flatten()).all(|o| all[*o].at.distance(at) > 0.85 * own + 0.28 * site.solids[all[*o].which].reach * all[*o].size);
+        if !free {
+            continue;
+        }
+        // stems grow up, plates and mounds lie on the slope
+        let lean = [0.35, 0.25, 0.85, 0.55, 0.9, 0.35, 0.3, 0.5, 0.45, 0.35][who];
+        let up = Vec3::Y.lerp(n, lean).normalize_or(Vec3::Y);
+        // a fan stands across the swell, which runs along z
+        let yaw = if who == 3 { (luck(k, 48) - 0.5) * 2.0 } else { luck(k, 48) * std::f32::consts::TAU };
+        let c = LIFE[who];
+        let tint = c[(luck(garden * 10 + who, 49) * 3.0) as usize % 3] * (0.85 + 0.3 * luck(k, 50));
+        near.entry(t).or_default().push(all.len());
+        all.push(Stone { which, at: at - up * 0.05 * size, turn: Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(yaw), size, tint });
+    }
+    debug_assert!(all.len() > rocks);
 }
 
 /// Hands rocks and plants to the picture.
@@ -176,14 +267,14 @@ pub fn plant(look: &mut Look, site: &Site) {
         let models: Vec<usize> = rocks
             .iter()
             .map(|r| {
-                let far = [5.0, 14.0, 34.0, 1e9];
+                let far = if r.lods[0].corners.first().is_some_and(|c| c.kind > 40.0) { [2.6, 8.0, 24.0, 1e9] } else { [5.0, 16.0, 70.0, 1e9] };
                 let lods: Vec<(&[Corner], &[u32], f32)> = r.lods.iter().zip(far).map(|(c, f)| (&c.corners[..], &c.index[..], f)).collect();
                 look.add_piece(&lods)
             })
             .collect();
         for (k, s) in site.stones.iter().enumerate() {
             let light = 0.85 + 0.35 * luck(k, 9);
-            put(false, models[s.which], s.at, 9.0, Grove::piece(s.at, s.size, s.turn, Vec3::splat(light)));
+            put(false, models[s.which], s.at, 9.0, Grove::piece(s.at, s.size, s.turn, s.tint * light));
         }
     }
     let mut grow = |plant: SeaPlant, kinds: u64, far: [f32; 3]| -> Vec<usize> {
@@ -203,16 +294,16 @@ pub fn plant(look: &mut Look, site: &Site) {
     let fans = grow(SeaPlant::PeacocksTail, 4, [3.0, 9.0, 30.0]);
 
     // meadows on the sand between the reef and the beach
-    for s in bed::meadow(11, [-110.0, 20.0], [220.0, 82.0], 0.21, 0.42) {
+    for s in bed::meadow(11, [-110.0, 20.0], [220.0, 82.0], 0.16, 0.50) {
         let y = site.floor(s.x, s.z);
-        let start = ease(26.0, 44.0, s.z + 7.0 * (s.x * 0.11).sin());
+        let start = ease(22.0, 34.0, s.z + 7.0 * (s.x * 0.11).sin());
         if site.rock(s.x, s.z) > 0.04 || luck(s.variant as usize, 3) > start {
             continue;
         }
         let v = s.variant as usize;
         let model = if v % 7 == 0 { thin[v % thin.len()] } else { grass[v % grass.len()] };
         let at = Vec3::new(s.x, y - 0.015, s.z);
-        put(true, model, at, 5.0, Grove::plant(at, s.yaw, s.scale * 1.15, luck(v, 4), 0.85 + 0.3 * luck(v, 5), Vec3::Y));
+        put(true, model, at, 5.0, Grove::plant(at, s.yaw, s.scale * 1.45, luck(v, 4), 0.85 + 0.3 * luck(v, 5), Vec3::Y));
     }
     // the reef: fuzz on every bare rock in the light, fans and discs among it, sheets where it is shallow
     for k in 0..150_000 {

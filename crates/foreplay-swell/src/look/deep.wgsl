@@ -223,18 +223,30 @@ fn spots(p: vec3<f32>, seed: f32) -> vec4<f32> {
 }
 // RockForge's reef rock (foreplay-reef): turf, crusts of pink algae, sponges in the shade, small corals.
 // `a` is own, light, open as its corners have them. Bright soft life of our own sits on top.
-fn reef_skin(p: vec3<f32>, n: vec3<f32>, a: vec3<f32>, kind: u32, px: f32) -> Skin {
+// RockForge's look is long: whoever needs it asks once, so that it is in each program one time only.
+fn reef_asked(p: vec3<f32>, n: vec3<f32>, a: vec3<f32>, kind: u32, px: f32) -> ReefSkin {
+    return reef_look(ReefAt(p, n, vec3(0.0, 1.0, 0.0), a.x, a.y, a.z, kind, 7u, px, 1.0, vec3(0.62, 0.54, 0.41)));
+}
+fn reef_skin(r: ReefSkin, p: vec3<f32>, n: vec3<f32>, a: vec3<f32>, kind: u32, px: f32) -> Skin {
     var s: Skin; s.thin = 0.0; s.glow = vec3(0.0); s.gloss = 0.018; s.open = a.z * (0.35 + 0.65 * a.y);
-    let r = reef_look(ReefAt(p, n, vec3(0.0, 1.0, 0.0), a.x, a.y, a.z, kind, 7u, px, 1.0, vec3(0.62, 0.54, 0.41)));
     s.n = r.normal; s.rough = r.rough;
     var c = r.albedo * 1.35;
     let grey = dot(c, vec3(0.30, 0.55, 0.15));
     c = max(mix(vec3(grey), c, 1.55), vec3(0.004));
+    // living crusts in wide patches: coralline pink and violet, sulphur sponge, blue-green film
+    let w = p + 0.5 * vec3(noise3(p * 1.7), noise3(p * 1.7 + 9.0), noise3(p * 1.7 + 17.0));
+    let u = noise3(w * 0.55 + 3.0); let q2 = noise3(w * 0.71 + 21.0); let edge = 0.10 * (noise3(p * 6.0) - 0.5);
+    let grain = mix(1.0, (0.55 + 0.9 * noise3(p * 34.0)) * (0.7 + 0.6 * noise3(p * 11.0)), 1.0 - ease(0.02, 0.10, px));
+    let bright = clamp(grey * 2.6 + 0.10, 0.10, 0.75) * grain;
+    c = mix(c, vec3(0.78, 0.22, 0.46) * bright, 0.80 * ease(0.56, 0.61, u + edge));
+    c = mix(c, vec3(0.42, 0.20, 0.72) * bright, 0.70 * ease(0.65, 0.69, q2 + edge));
+    c = mix(c, vec3(0.95, 0.52, 0.06) * bright, 0.85 * ease(0.60, 0.63, 1.0 - u + edge) * ease(0.45, 0.55, q2));
+    c = mix(c, vec3(0.08, 0.52, 0.46) * bright, 0.65 * ease(0.62, 0.68, 1.0 - q2 + edge));
     if (px < 0.30 && kind == 0u) {
         let small = noise3(p * 23.0); let mid = noise3(p * 5.0);
         // round colonies where there is light: lime, turquoise, violet, sun yellow, pink
         let k = spots(p * 1.9, 1.0);
-        let on = (1.0 - ease(0.36, 0.40, k.x + 0.22 * (mid - 0.5) + 0.05 * (small - 0.5))) * step(0.66, k.y) * ease(0.35, 0.7, a.y) * ease(0.1, 0.5, n.y);
+        let on = (1.0 - ease(0.36, 0.40, k.x + 0.22 * (mid - 0.5) + 0.05 * (small - 0.5))) * step(0.42, k.y) * ease(0.25, 0.6, a.y) * ease(0.1, 0.5, n.y);
         var q = vec3(0.42, 0.60, 0.05);
         if (k.z > 0.80) { q = vec3(0.03, 0.55, 0.42); } else if (k.z > 0.60) { q = vec3(0.36, 0.13, 0.62); } else if (k.z > 0.40) { q = vec3(0.80, 0.50, 0.04); } else if (k.z > 0.22) { q = vec3(0.85, 0.13, 0.36); }
         let cup = spots(p * 60.0, 5.0); let near = 1.0 - ease(0.004, 0.012, px);
@@ -242,6 +254,17 @@ fn reef_skin(p: vec3<f32>, n: vec3<f32>, a: vec3<f32>, kind: u32, px: f32) -> Sk
         c = mix(c, q, on * 0.92);
     }
     s.colour = c; return s;
+}
+// corals keep the pattern RockForge grew into them and take the bright colour of their colony
+fn coral_skin(r: ReefSkin, a: vec3<f32>, kind: u32, tint: vec3<f32>) -> Skin {
+    var s: Skin; s.glow = vec3(0.0); s.gloss = 0.025; s.open = a.z * (0.45 + 0.55 * a.y);
+    s.thin = select(0.14, 0.60, kind == 13u || kind == 17u);
+    let grey = dot(r.albedo, vec3(0.30, 0.55, 0.15));
+    s.n = r.normal; s.rough = r.rough;
+    s.colour = max(mix(vec3(grey), r.albedo, 0.35) * tint * 2.7, vec3(0.004));
+    // living tissue glows a little of its own where the blue light is strong
+    s.glow = s.colour * tint * d.dome.rgb * exp(-DOWN * d.dome.w) * 0.05 * a.y;
+    return s;
 }
 fn sand_skin(p: vec3<f32>, n: vec3<f32>, px: f32) -> Skin {
     var s: Skin; s.n = n; s.open = 1.0; s.thin = 0.0; s.glow = vec3(0.0); s.gloss = 0.0; s.rough = 0.8;
@@ -281,7 +304,8 @@ fn sand_skin(p: vec3<f32>, n: vec3<f32>, px: f32) -> Skin {
         s = sand_skin(i.at, m, px); s.open = clamp(0.9 + h * 7.0, 0.4, 1.0) * mix(1.0, 0.6, ease(0.05, 0.24, reef));
     }
     if (rocky > 0.0) {
-        let r = reef_skin(i.at, n, vec3(0.5, clamp(0.35 + 0.65 * n.y, 0.0, 1.0), open), 0u, px);
+        let a = vec3(0.5, clamp(0.35 + 0.65 * n.y, 0.0, 1.0), open);
+        let r = reef_skin(reef_asked(i.at, n, a, 0u, px), i.at, n, a, 0u, px);
         if (rocky >= 1.0) { s = r; } else { s.colour = mix(s.colour, r.colour, rocky); s.n = normalize(mix(s.n, r.n, rocky)); s.open = mix(s.open, r.open, rocky); s.gloss = 0.01; }
     }
     return vec4(min(max(lit(s, i.at, way), vec3(0.0)), vec3(40.0)), 1.0);
@@ -295,11 +319,17 @@ fn put(p: vec3<f32>, n: vec3<f32>, c: vec3<f32>, kind: f32, own: vec3<f32>, tint
 }
 @vertex fn own_vs(i: In) -> Out { return put(i.p, i.n, i.c, i.kind, i.p, vec3(1.0)); }
 @vertex fn own_dark(i: In) -> @builtin(position) vec4<f32> { return f.shade * vec4(i.p, 1.0); }
+// sea fans (53) and plumes (57) give way to the water: `far` is the way from the root to the edge
+fn swung(p: vec3<f32>, far: f32, kind: f32, at: vec3<f32>) -> vec3<f32> {
+    if (abs(kind - 53.0) > 0.5 && abs(kind - 57.0) > 0.5) { return p; }
+    let v = surge(at + p, min(at.y, -1.0)); let b = v * select(0.16, 0.26, kind > 55.0) * far * far;
+    let q = p + b; return normalize(q + vec3(0.0, 1e-4, 0.0)) * length(p);
+}
 @vertex fn piece_vs(i: In, @location(6) at: vec4<f32>, @location(7) q: vec4<f32>, @location(8) tint: vec4<f32>) -> Out {
-    return put(at.xyz + turned(q, i.p * at.w), turned(q, i.n), i.c, i.kind, i.p * at.w + at.xyz * 0.37, tint.rgb);
+    return put(at.xyz + swung(turned(q, i.p * at.w), i.c.x, i.kind, at.xyz), turned(q, i.n), i.c, i.kind, i.p * at.w + at.xyz * 0.37, tint.rgb);
 }
 @vertex fn piece_dark(i: In, @location(6) at: vec4<f32>, @location(7) q: vec4<f32>, @location(8) tint: vec4<f32>) -> @builtin(position) vec4<f32> {
-    return f.shade * vec4(at.xyz + turned(q, i.p * at.w), 1.0);
+    return f.shade * vec4(at.xyz + swung(turned(q, i.p * at.w), i.c.x, i.kind, at.xyz), 1.0);
 }
 struct Hung { p: vec3<f32>, n: vec3<f32> };
 fn hang(p0: vec3<f32>, n0: vec3<f32>, b: vec4<u32>, w: vec4<f32>, first: u32, size: f32) -> Hung {
@@ -332,12 +362,23 @@ fn suit(p: vec3<f32>) -> vec3<f32> {
     return c;
 }
 @fragment fn fs(i: Out) -> @location(0) vec4<f32> {
-    if (abs(i.kind - 10.0) < 0.5) { discard; }
+    if (i.kind > 9.5 && i.kind < 10.5) { discard; }
     let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);
     let px = far * f.size.z;
     var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
     var s: Skin; s.colour = i.c; s.n = n; s.open = 1.0; s.thin = 0.0; s.glow = vec3(0.0); s.gloss = 0.03; s.rough = 0.45;
-    if (i.kind < 0.5) { s.thin = 0.10; s.gloss = 0.030; s.rough = 0.42; }             // skin
+    // what grows on rock, coral, oak and iron
+    var r: ReefSkin; var on: Skin;
+    let grown = i.kind > 10.5 && i.kind < 23.5 || i.kind > 40.0;
+    if (grown) {
+        var p = i.own; var a = i.c; var kind = 0u; var w = px;
+        if (i.kind > 40.0) { kind = u32(i.kind - 39.5); w *= 1.4; }
+        else if (i.kind < 20.5) { kind = u32(i.kind - 10.5); w *= 1.4; }
+        else { a = vec3(0.5, 0.6 + 0.4 * n.y, 1.0); p *= select(1.7, 1.3, i.kind < 21.5); }
+        r = reef_asked(p, n, a, kind, w);
+        if (i.kind < 40.0) { on = reef_skin(r, p, n, a, kind, w); }
+    }
+    if (i.kind < 0.5) { s.colour *= vec3(1.38, 0.92, 0.72); s.thin = 0.10; s.gloss = 0.030; s.rough = 0.42; }             // skin
     else if (i.kind < 1.5) { s.gloss = 0.05; s.rough = 0.12; }                         // glassy
     else if (i.kind < 2.5) { s.gloss = 0.02; s.rough = 0.5; s.thin = 0.25; }           // hair
     else if (i.kind < 3.5) { s.colour *= i.tint; s.gloss = 0.045; s.rough = 0.30; s.thin = 0.05; } // hide, wet
@@ -354,22 +395,24 @@ fn suit(p: vec3<f32>) -> vec3<f32> {
         s.thin = 0.75; s.gloss = 0.05; s.rough = 0.18;
     }
     else if (i.kind < 20.5) {                                                          // rocks and corals of the reef
-        s = reef_skin(i.own, n, i.c, u32(i.kind - 10.5), px * 1.4); s.colour *= i.tint;
+        s = on; s.colour *= i.tint;
     }
     else if (i.kind < 21.5) {                                                          // old oak, eaten by worms, crusted
         let g = noise3(i.own * vec3(3.0, 60.0, 60.0)) * 0.5 + 0.5 * noise3(i.own * vec3(1.0, 17.0, 17.0));
         s.colour = mix(vec3(0.085, 0.055, 0.032), vec3(0.22, 0.16, 0.095), g) * (0.6 + 0.6 * i.c.x);
-        let r = reef_skin(i.own * 1.3, n, vec3(0.5, 0.6 + 0.4 * n.y, 1.0), 0u, px);
-        s.colour = mix(s.colour, r.colour, ease(0.46, 0.60, noise3(i.own * 1.1 + 6.0) + 0.22 * n.y + 0.10 * (noise3(i.own * 8.0) - 0.5)));
+        s.colour = mix(s.colour, on.colour, ease(0.46, 0.60, noise3(i.own * 1.1 + 6.0) + 0.22 * n.y + 0.10 * (noise3(i.own * 8.0) - 0.5)));
         s.gloss = 0.01; s.rough = 0.75;
+    }
+    else if (i.kind > 40.0) {                                                          // RockForge's corals
+        s = coral_skin(r, i.c, u32(i.kind - 39.5), i.tint);
     }
     else if (i.kind > 23.5) {                                                          // the wetsuit: `c` is the place on the body at rest
         s.colour = suit(i.c); s.gloss = 0.018; s.rough = 0.55;
         s.colour *= 0.88 + 0.24 * noise3(i.c * 900.0) * (1.0 - ease(0.0006, 0.003, px));
     }
     else {                                                                             // iron and bronze under a crust
-        let r = reef_skin(i.own * 1.7, n, vec3(0.5, 0.6 + 0.4 * n.y, 1.0), 0u, px); let rust = noise3(i.own * 11.0);
-        s.colour = mix(mix(vec3(0.20, 0.075, 0.03), vec3(0.42, 0.17, 0.05), rust) * i.c * 2.0, r.colour, ease(0.44, 0.62, noise3(i.own * 1.6 + 2.0) + 0.15 * n.y));
+        let rust = noise3(i.own * 11.0);
+        s.colour = mix(mix(vec3(0.20, 0.075, 0.03), vec3(0.42, 0.17, 0.05), rust) * i.c * 2.0, on.colour, ease(0.44, 0.62, noise3(i.own * 1.6 + 2.0) + 0.15 * n.y));
         s.gloss = 0.02; s.rough = 0.8;
     }
     return vec4(min(max(lit(s, i.at, way), vec3(0.0)), vec3(40.0)), 1.0);
@@ -423,6 +466,25 @@ fn rooted(p: vec3<f32>, n: vec3<f32>, look: vec4<f32>, sway: vec4<f32>, hold: ve
     let up = ease(-0.2, 0.9, m.y);
     let c = sky_down(i.at.y) * (0.10 + 1.1 * up) * fr + sunlit(i.at.y) * pow(max(dot(m, d.sun.xyz), 0.0), 220.0) * 2.0 * shaded(i.at, 1.0) + vec3(1.0) * pow(max(dot(m, lamp(i.at).xyz), 0.0), 60.0) * lamp(i.at).w * 0.4;
     return vec4(c, 0.10 + 0.5 * fr);
+}
+
+// jellies: clear bodies that take light in and hand it on. What the kind has over 10 is how much a place holds back
+@fragment fn jelly_fs(i: Out) -> @location(0) vec4<f32> {
+    let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);
+    var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
+    let stop = clamp((i.kind - 10.0) / 0.45, 0.0, 1.0);
+    let c = max(-dot(way, n), 0.03);
+    // along the rim one looks through more of it
+    let a = clamp(1.0 - pow(1.0 - clamp(stop, 0.0, 0.97), 0.55 + 0.45 / c), 0.0, 1.0);
+    let sun = sunlit(i.at.y) * net(i.at, 0.5) * mix(0.3, 1.0, shaded(i.at, 2.0)); let sky = sky_down(i.at.y);
+    let through = pow(max(dot(way, d.sun.xyz), 0.0), 3.0);
+    let l = lamp(i.at);
+    let glow = sun * (0.24 + 0.55 * through) + sky * 0.55 + vec3(1.0, 0.93, 0.82) * l.w * 0.8;
+    let fr = 0.02 + 0.30 * pow(1.0 - c, 4.0); let m = reflect(way, n);
+    let shine = sky * fr * (0.2 + 0.8 * max(m.y, 0.0)) + sun * pow(max(dot(m, d.sun.xyz), 0.0), 60.0) * 0.10;
+    let v = veil(f.eye.xyz, way, far);
+    let o = i.c * i.tint * glow * a + shine;
+    return vec4(min(o * v.left + v.c * a, vec3(40.0)), a);
 }
 
 // ---------------------------------------------------------------- the surface
@@ -503,7 +565,7 @@ fn metres_at(px: vec2<i32>, uv: vec2<f32>) -> vec4<f32> {
         let weight = exp(-0.075 * t + 0.05 * way.y * t) * dt;
         could += weight;
         if (p.y < 0.4) {
-            let c = net(p, 2.0);
+            let c = net(p, 2.6 + t * 0.10);
             let q = f.shade * vec4(p, 1.0); let uv = q.xy * vec2(0.5, -0.5) + 0.5;
             var s = 1.0;
             if (q.z > 0.01 && q.z < 1.0 && all(uv > vec2(0.0)) && all(uv < vec2(1.0))) { s = textureSampleCompareLevel(shade_t, shade_s, uv, q.z + 0.001); }

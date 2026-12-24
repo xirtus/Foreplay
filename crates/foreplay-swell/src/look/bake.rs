@@ -337,20 +337,28 @@ pub fn nets() -> Vec<Vec<Vec<u16>>> {
             waves.push([i as f32 / WIDE * TAU, j as f32 / WIDE * TAU, beats * TAU, roll() * TAU, steep]);
         }
     }
+    let turns: Vec<(Vec<f32>, Vec<f32>)> = (-11i32..=11).map(|i| (0..2 * NET).map(|x| { let (s, c) = (TAU * i as f32 * x as f32 / (2 * NET) as f32).sin_cos(); (c, s) }).unzip()).collect();
     let one = |k: usize| {
         let t = k as f32 / NETS as f32;
         let m = NET * 2;
-        // each wave is a turning pointer along a row
+        // along a row only 23 lengths of wave are left once those that share one are added up
         let (mut sx, mut sz) = (vec![0.0f32; m * m], vec![0.0f32; m * m]);
-        for [kx, kz, w, p, steep] in &waves {
-            let n = kx.hypot(*kz);
-            let (ds, dc) = (kx * WIDE / m as f32).sin_cos();
-            for y in 0..m {
-                let (mut s, mut c) = (kz * WIDE * y as f32 / m as f32 - w * t + p).sin_cos();
-                for x in 0..m {
-                    sx[y * m + x] += steep * kx / n * c;
-                    sz[y * m + x] += steep * kz / n * c;
-                    (s, c) = (s * dc + c * ds, c * dc - s * ds);
+        for y in 0..m {
+            let mut sums = [[0.0f32; 4]; 23];
+            for [kx, kz, w, p, steep] in &waves {
+                let n = kx.hypot(*kz);
+                let (s, c) = (kz * WIDE * y as f32 / m as f32 - w * t + p).sin_cos();
+                let (a, b) = (steep * kx / n, steep * kz / n);
+                let sum = &mut sums[((kx * WIDE / TAU).round() + 11.0) as usize];
+                for (to, v) in sum.iter_mut().zip([a * c, a * s, b * c, b * s]) {
+                    *to += v;
+                }
+            }
+            let (sx, sz) = (&mut sx[y * m..][..m], &mut sz[y * m..][..m]);
+            for ([ac, as_, bc, bs], (cos, sin)) in sums.iter().zip(&turns) {
+                for ((x, z), (c, s)) in sx.iter_mut().zip(sz.iter_mut()).zip(cos.iter().zip(sin)) {
+                    *x += ac * c - as_ * s;
+                    *z += bc * c - bs * s;
                 }
             }
         }

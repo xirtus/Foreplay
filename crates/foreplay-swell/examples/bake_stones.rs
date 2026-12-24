@@ -5,33 +5,23 @@
 //! Has RockForge grow the rocks of the reef and writes them small:
 //! `cargo run --release -p foreplay-swell --example bake_stones -- crates/foreplay-swell/assets/stones.swell`
 use bevy_math::Vec3;
-use foreplay_reef::{Form, ReefSpec, reef_rock};
+use foreplay_reef::{Coral, CoralSpec, Form, Piece, ReefSpec, coral, reef_rock};
 
+/// `cargo run ... -- FILE corals` writes the corals in place of the rocks.
 fn main() {
+    let corals = std::env::args().nth(2).is_some_and(|a| a == "corals");
     let out = std::env::args().nth(1).expect("where to write");
-    // the order is known to `dive/garden.rs`
-    let specs = [
-        (Form::Block, Vec3::new(3.0, 2.2, 2.6), 7u64),
-        (Form::Block, Vec3::new(2.2, 2.6, 2.0), 19),
-        (Form::Ledge, Vec3::new(5.0, 3.0, 2.4), 3),
-        (Form::Ledge, Vec3::new(4.2, 2.4, 2.2), 28),
-        (Form::Arch, Vec3::new(4.4, 3.2, 2.2), 11),
-        (Form::Rubble, Vec3::new(2.0, 0.3, 1.7), 5),
-        (Form::Rubble, Vec3::new(1.6, 0.3, 1.8), 31),
-    ];
+    let pieces = if corals { corals_() } else { rocks() };
     let mut bytes = b"STONES1\0".to_vec();
     let word = |b: &mut Vec<u8>, v: u32| b.extend(v.to_le_bytes());
-    word(&mut bytes, specs.len() as u32);
-    for (form, size, seed) in specs {
-        let mut spec = ReefSpec::new(form, size, seed);
-        spec.triangles = if form == Form::Rubble { [12_000, 4_000, 900, 160] } else { [26_000, 7_000, 1_400, 220] };
-        let p = reef_rock(&spec).expect("a rock");
+    word(&mut bytes, pieces.len() as u32);
+    for p in pieces {
         word(&mut bytes, p.kind);
         bytes.extend(p.reach.to_le_bytes());
         word(&mut bytes, p.lods.len() as u32);
         for l in &p.lods {
             assert!(l.vertices.len() < 65536);
-            println!("{form:?}: {} corners, {} triangles", l.vertices.len(), l.indices.len() / 3);
+            println!("{}: {} corners, {} triangles", p.kind, l.vertices.len(), l.indices.len() / 3);
             word(&mut bytes, l.vertices.len() as u32);
             word(&mut bytes, l.indices.len() as u32);
             for v in &l.vertices {
@@ -62,4 +52,44 @@ fn main() {
     }
     std::fs::write(&out, &bytes).expect("the rocks are written");
     println!("{} bytes", bytes.len());
+}
+
+/// The order is known to `dive/garden.rs`.
+fn rocks() -> Vec<Piece> {
+    [
+        (Form::Block, Vec3::new(3.0, 2.2, 2.6), 7u64),
+        (Form::Block, Vec3::new(2.2, 2.6, 2.0), 19),
+        (Form::Ledge, Vec3::new(5.0, 3.0, 2.4), 3),
+        (Form::Ledge, Vec3::new(4.2, 2.4, 2.2), 28),
+        (Form::Arch, Vec3::new(4.4, 3.2, 2.2), 11),
+        (Form::Rubble, Vec3::new(2.0, 0.3, 1.7), 5),
+        (Form::Rubble, Vec3::new(1.6, 0.3, 1.8), 31),
+    ]
+    .into_iter()
+    .map(|(form, size, seed)| {
+        let mut spec = ReefSpec::new(form, size, seed);
+        spec.triangles = if form == Form::Rubble { [12_000, 4_000, 900, 160] } else { [26_000, 7_000, 1_400, 220] };
+        reef_rock(&spec).expect("a rock")
+    })
+    .collect()
+}
+
+/// Two of each, in the order of `Coral::ALL`.
+fn corals_() -> Vec<Piece> {
+    std::thread::scope(|s| {
+        let all: Vec<_> = Coral::ALL
+            .into_iter()
+            .map(|c| {
+                s.spawn(move || {
+                    [5u64, 23].map(|seed| {
+                        let mut spec = CoralSpec::new(c, c.usual_size() * if seed == 5 { 1.0 } else { 0.85 }, seed);
+                        let fine = matches!(c, Coral::Staghorn | Coral::Table | Coral::SeaFan | Coral::Plume);
+                        spec.triangles = if fine { [32_000, 8_000, 1_600, 260] } else { [18_000, 5_000, 1_000, 200] };
+                        coral(&spec).expect("a coral")
+                    })
+                })
+            })
+            .collect();
+        all.into_iter().flat_map(|h| h.join().expect("a coral")).collect()
+    })
 }

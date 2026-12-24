@@ -27,6 +27,8 @@ pub mod kind {
     pub const IRON: f32 = 22.0;
     /// The colour is the place on the body at rest; the picture knows the wetsuit.
     pub const SUIT: f32 = 24.0;
+    /// RockForge's corals: this and the number of the kind (10 to 19).
+    pub const CORAL: f32 = 40.0;
 }
 
 #[derive(Clone, Debug, Default)]

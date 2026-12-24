@@ -44,7 +44,6 @@ pub struct Figure {
     person: Person,
     body: SkaterBody,
     swimmer: Swimmer,
-    skull: Vec3,
     colour: Vec<(Vec3, f32, f32)>,
     tris: Vec<u32>,
     head: Vec<Corner>,
@@ -73,6 +72,11 @@ pub struct Figure {
     index: Vec<u32>,
 }
 
+/// How high the suit goes on the neck, `z` towards the chin; for somebody 1.75 m tall.
+fn collar(z: f32) -> f32 {
+    1.50 - 0.25 * z
+}
+
 impl Figure {
     /// `name` is somebody of Persona's cast; `strands` how many hairs.
     #[must_use]
@@ -83,7 +87,7 @@ impl Figure {
         let mesh = person.mesh(&f.skin);
         let region: HashMap<[u32; 3], Region> = f.skin.iter().zip(person.regions()).map(|(p, r)| (bits(p), *r)).collect();
         let tall = person.height_m / 1.75;
-        let suited = |p: &[f32; 3]| matches!(region.get(&bits(p)), Some(Region::Top | Region::Bottom)) || p[1] < 0.16 * tall;
+        let suited = |p: &[f32; 3]| matches!(region.get(&bits(p)), Some(Region::Top | Region::Bottom)) || p[1] < 0.16 * tall || p[0].abs() < 0.12 * tall && (1.30 * tall..collar(p[2] / tall) * tall).contains(&p[1]);
         let colour = mesh
             .positions
             .iter()
@@ -139,9 +143,11 @@ impl Figure {
             let over = all.map(|k| { let a = k as f32 * round; near(Vec3::new(0.30 * a.sin(), y, 0.30 * a.cos()) * tall, Vec3::new(a.sin(), 0.0, a.cos())) }).collect();
             straps.push(Strap { over, wide, thick: 0.007, colour });
         }
+        // the collar, closed round the neck
+        let over = (0..=28).map(|k| { let a = k as f32 / 28.0 * std::f32::consts::TAU; let z = 0.085 * a.cos() - 0.01; near(Vec3::new(0.085 * a.sin(), collar(z), z) * tall, Vec3::new(a.sin(), 0.0, a.cos())) }).collect();
+        straps.push(Strap { over, wide: 0.013, thick: 0.0045, colour: INK + Vec3::splat(0.012) });
         let n = swimmer.sk.len();
-        Some(Self {
-            skull: f.skull,
+        let mut own = Self {
             person,
             body,
             swimmer,
@@ -166,7 +172,9 @@ impl Figure {
             kick: 0.0,
             loaded: true,
             index: Vec::new(),
-        })
+        };
+        own.follow(&Diver::new(Vec3::ZERO, 0.0), Vec3::Z, false, 0.0);
+        Some(own)
     }
 
     fn joint(&self, name: &str) -> usize {

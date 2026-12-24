@@ -132,6 +132,8 @@ struct Deep {
 struct Model {
     lods: Vec<(Solid, f32)>,
     radius: f32,
+    /// A jelly, seen through.
+    clear: bool,
 }
 
 /// A grove on the graphics card.
@@ -172,6 +174,7 @@ pub(super) struct Reef {
     piece_dark: wgpu::RenderPipeline,
     beast: wgpu::RenderPipeline,
     beast_dark: wgpu::RenderPipeline,
+    clear: wgpu::RenderPipeline,
     plant: wgpu::RenderPipeline,
     plant_dark: wgpu::RenderPipeline,
     glass: wgpu::RenderPipeline,
@@ -318,6 +321,7 @@ impl Look {
             piece_dark: pipeline(&dark, "piece_dark", None, &[&corner_b, &piece_b], Some(true), None),
             beast: pipeline(&full, "beast_vs", Some("fs"), &[&hung_b, &beast_b], Some(true), None),
             beast_dark: pipeline(&dark, "beast_dark", None, &[&hung_b, &beast_b], Some(true), None),
+            clear: pipeline(&full, "beast_vs", Some("jelly_fs"), &[&hung_b, &beast_b], Some(false), soft),
             plant: pipeline(&full, "plant_vs", Some("plant_fs"), &[&plant_b, &piece_b], Some(true), None),
             plant_dark: pipeline(&dark, "plant_dark", None, &[&plant_b, &piece_b], Some(true), None),
             glass: pipeline(&full, "own_vs", Some("glass_fs"), &[&corner_b], Some(false), soft),
@@ -352,7 +356,7 @@ impl Look {
         let radius = lods.iter().flat_map(|l| l.0).map(|c| Vec3::from(c.at).length()).fold(0.0, f32::max);
         let lods = lods.iter().map(|(c, i, far)| (self.upload(c, i), *far)).collect();
         self.reef.as_mut().map_or(0, |r| {
-            r.pieces.push(Model { lods, radius });
+            r.pieces.push(Model { lods, radius, clear: false });
             r.pieces.len() - 1
         })
     }
@@ -366,7 +370,7 @@ impl Look {
             .map(|(m, far)| (Solid { corners: b(bytemuck::cast_slice(&m.vertices), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(&m.indices), wgpu::BufferUsages::INDEX), count: m.indices.len() as u32 }, *far))
             .collect();
         self.reef.as_mut().map_or(0, |r| {
-            r.plants.push(Model { lods, radius });
+            r.plants.push(Model { lods, radius, clear: false });
             r.plants.len() - 1
         })
     }
@@ -401,13 +405,14 @@ impl Look {
     /// The same for an animal.
     pub fn add_beast(&mut self, lods: &[(&[Hung], &[u32], f32)]) -> usize {
         let b = |data: &[u8], usage| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("beast"), contents: data, usage });
+        let clear = lods.first().and_then(|l| l.0.first()).is_some_and(|c| (10.0..11.0).contains(&c.skin.kind));
         let radius = lods.iter().flat_map(|l| l.0).map(|c| Vec3::from(c.skin.at).length()).fold(0.0, f32::max);
         let lods = lods
             .iter()
             .map(|(c, i, far)| (Solid { corners: b(bytemuck::cast_slice(c), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(i), wgpu::BufferUsages::INDEX), count: i.len() as u32 }, *far))
             .collect();
         self.reef.as_mut().map_or(0, |r| {
-            r.beasts.push(Model { lods, radius });
+            r.beasts.push(Model { lods, radius, clear });
             r.beasts.len() - 1
         })
     }
@@ -552,7 +557,7 @@ impl Look {
             for (pipe, runs, data, models) in [(many, &piece_runs, &piece_b, &reef.pieces), (live, &beast_runs, &beast_b, &reef.beasts)] {
                 p.set_pipeline(pipe);
                 p.set_vertex_buffer(1, data.slice(..));
-                for r in runs {
+                for r in runs.iter().filter(|r| !models[r.model].clear) {
                     let s = &models[r.model].lods[r.lod].0;
                     p.set_vertex_buffer(0, s.corners.slice(..));
                     p.set_index_buffer(s.index.slice(..), wgpu::IndexFormat::Uint32);
@@ -614,6 +619,14 @@ impl Look {
             p.set_bind_group(1, &own.behind, &[]);
             p.set_bind_group(2, &reef.group, &[]);
             if m.eye.under {
+                p.set_pipeline(&reef.clear);
+                p.set_vertex_buffer(1, beast_b.slice(..));
+                for r in beast_runs.iter().filter(|r| reef.beasts[r.model].clear) {
+                    let s = &reef.beasts[r.model].lods[r.lod].0;
+                    p.set_vertex_buffer(0, s.corners.slice(..));
+                    p.set_index_buffer(s.index.slice(..), wgpu::IndexFormat::Uint32);
+                    p.draw_indexed(0..s.count, 0, r.from..r.to);
+                }
                 p.set_pipeline(&reef.dust);
                 p.draw(0..6, 0..DUST);
                 p.set_pipeline(&reef.mote);

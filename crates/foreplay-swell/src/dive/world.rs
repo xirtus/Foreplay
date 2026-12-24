@@ -131,10 +131,10 @@ impl Dive {
     #[must_use]
     pub fn new(name: &str, strands: usize, many: f32, start: Vec3) -> Option<Self> {
         let mut site = Site::reef()?;
-        garden::set_stones(&mut site);
         let (m, q) = (wreck::middle(&site), wreck::turn());
         let beams = wreck::ship().1.iter().map(|b| Beam { a: m + q * b.a, b: m + q * b.b, r: b.r }).collect();
         site.set_beams(beams);
+        garden::set_stones(&mut site);
         let life = Life::new(&site, many);
         let sharks = (0..(3.0 * many).ceil() as usize)
             .map(|k| {
@@ -458,7 +458,7 @@ impl Dive {
                 Heard::Hit { id, at, way, damage, killed, head } => {
                     self.cues.push(Cue::Hit(1.0));
                     for k in 0..5 {
-                        self.cloud(at - way * 0.05 * k as f32, way * 0.5, 2.0, 0.07 + 0.02 * k as f32, 0.7, 7.0);
+                        self.cloud(at - way * 0.05 * k as f32, way * 0.5, 2.0, 0.10 + 0.05 * k as f32, 0.34, 8.0);
                     }
                     self.sharks.bleed(at, if id >= SHARK { 0.9 } else { 0.45 });
                     if id >= SHARK {
@@ -521,7 +521,7 @@ impl Dive {
                     self.sharks.bleed(at, 0.8);
                     for j in 0..10 {
                         let o = Vec3::new(luck(j, 530) - 0.5, luck(j, 531) - 0.5, luck(j, 532) - 0.5);
-                        self.cloud(at + o * 0.4, way * 0.7 + o, 2.0, 0.14, 0.7, 8.0);
+                        self.cloud(at + o * 0.4, way * 0.7 + o, 2.0, 0.20, 0.42, 9.0);
                     }
                     self.bubbles(at, way, 40, 1.0);
                     self.cues.push(Cue::Bite);
@@ -537,7 +537,7 @@ impl Dive {
                     let at = self.life.all[id].at();
                     for j in 0..5 {
                         let o = Vec3::new(luck(j, 533) - 0.5, luck(j, 534) - 0.5, luck(j, 535) - 0.5);
-                        self.cloud(at + o * 0.3, o * 0.6, 2.0, 0.12, 0.6, 7.0);
+                        self.cloud(at + o * 0.3, o * 0.6, 2.0, 0.18, 0.36, 7.0);
                     }
                     if matches!(self.harpoon.spear, Spear::In(i, ..) if i == id as u64) {
                         self.harpoon.cut();
@@ -587,11 +587,13 @@ impl Dive {
             return Eye { at, to: at + aim, up: Vec3::Y, fov: 78.0 - 14.0 * k, wet: 0.0, under: at.y < sea };
         }
         let fast = ease(1.5, 3.5, d.vel.length());
-        let back = (3.3 + 0.7 * fast) * (1.0 - k) + 1.45 * k;
+        // with the gun up it looks over the shoulder, not over the hips
+        let mid = d.at + d.ahead() * 0.42 * k;
+        let back = (3.3 + 0.7 * fast) * (1.0 - k) + 1.35 * k;
         let side = 0.35 * (1.0 - k) + 0.62 * k;
-        let want = d.at + right * side + up * (0.62 * (1.0 - k) + 0.40 * k) - aim * back;
+        let want = mid + right * side + up * (0.62 * (1.0 - k) + 0.40 * k) - aim * back;
         // never inside a rock: from the diver outwards as far as there is water
-        let from = d.at + up * 0.35;
+        let from = mid + up * 0.35;
         let way = want - from;
         let far = way.length();
         let free = self.site.hit(from, way / far.max(1e-3), far + 0.25).map_or(far, |h| (h - 0.25).max(0.35));
@@ -603,6 +605,12 @@ impl Dive {
         let s = self.seat.get_or_insert(goal - d.at);
         let soft = 1.0 - (-dt * if draws { 14.0 } else { 8.0 }).exp();
         *s = s.lerp(goal - d.at, soft);
+        // it lags behind, but never on the far side of a rock
+        let far = (d.at + *s - from).length();
+        let way = (d.at + *s - from) / far.max(1e-3);
+        if let Some(h) = self.site.hit(from, way, far + 0.2) {
+            *s = from + way * (h - 0.2).max(0.3) - d.at;
+        }
         let mut at = d.at + *s;
         let top = self.site.sea(at.x, at.z, self.time);
         let under = at.y < top;
@@ -613,7 +621,7 @@ impl Dive {
         if room < 0.18 {
             at += out * (0.18 - room);
         }
-        let to = d.at + up * 0.30 + right * side + aim * 6.0;
+        let to = mid + up * 0.30 + right * side + aim * 6.0;
         Eye { at: at + shake, to, up: Vec3::Y, fov: 68.0 - 16.0 * k + 8.0 * fast, wet: 0.0, under }
     }
 

@@ -8,7 +8,7 @@ use bevy_math::Vec3;
 use foreplay_swell::look::{Eye, Look, Moment};
 use crate::camera::{Camera, View};
 use crate::game::Game;
-use crate::hud::{Hud, Words};
+use crate::hud::{Hud, Say, Words};
 use crate::score::Score;
 use foreplay_swell::ride::{Pilot, STEP};
 use foreplay_swell::surfer::Surfer;
@@ -104,7 +104,7 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
         let from = if name.starts_with("r-") { r.at } else { on };
         eyes.push((*name, Eye { at: from + Vec3::from(*at), to: from + Vec3::from(*to), up: Vec3::Y, fov: *fov, wet: 0.0, under: false }));
     }
-    let words = Words { score: &score, now: game.time, tube: r.tube, strength: game.body.strength(), breath: game.body.breath(), tired: game.body.tired(), speed: (r.vel - r.spot.flow).length(), help: true, watching: true };
+    let words = Say::Surf(Words { score: &score, now: game.time, tube: r.tube, strength: game.body.strength(), breath: game.body.breath(), tired: game.body.tired(), speed: (r.vel - r.spot.flow).length(), help: true, watching: true });
     for (name, eye) in eyes {
         let t0 = Instant::now();
         let px = still(&mut look, (2 * w, 2 * h), &game.moment(eye), name.ends_with("+hud").then_some(&words))?;
@@ -115,7 +115,7 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
     Ok(())
 }
 
-pub fn still(look: &mut Look, size: (u32, u32), m: &Moment<'_>, words: Option<&Words<'_>>) -> Result<Vec<u8>, Failure> {
+pub fn still(look: &mut Look, size: (u32, u32), m: &Moment<'_>, words: Option<&Say<'_>>) -> Result<Vec<u8>, Failure> {
     shot(look, size, |look, view, size| {
         look.draw(view, size, m);
         if let Some(words) = words {
