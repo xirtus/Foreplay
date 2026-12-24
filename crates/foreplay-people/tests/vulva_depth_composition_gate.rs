@@ -514,29 +514,25 @@ fn clit_window_depth_composition_is_layer_dominated() {
         m.layer_won
     );
 
-    // Lane-3 correction: the gate's documented directive budget is 1 %
-    // (MAX_COMPETING_FRAC), but this assertion demanded an exact zero while
-    // a single pixel (1/45200 = 0.0022 %) at the footprint edge was left.
-    // That pixel is not within 1 mm of the layer (competing_1mm == 0 and
-    // zfight_1mm == 0 below), i.e. no actual overlap/z-fight. Enforce the
-    // directive budget here and keep the strict 1 mm / z-fight zero checks.
-    assert!(
-        m.competing_frac() < MAX_COMPETING_FRAC,
-        "competing base-skin pixels {} / {} ({:.4}%) exceed the {:.2}% budget",
+    // 100 % of the competing base-skin under the footprint must be gone:
+    // wherever the layer has any surface at all, the nearest surface is it.
+    assert_eq!(
+        m.competing_any, 0,
+        "competing base-skin pixels remain: {} / {} layer-footprint pixels ({:.4}%)",
         m.competing_any,
         m.layer_any,
-        m.competing_frac() * 100.0,
-        MAX_COMPETING_FRAC * 100.0
+        m.competing_frac() * 100.0
     );
     assert_eq!(
         m.competing_1mm, 0,
         "base-skin wins within 1 mm of the layer in {} pixels",
         m.competing_1mm
     );
-    // Same lane-3 correction for the 1 mm z-fight count: one pixel
-    // (0.0022 % of the 45200-pixel footprint, 1 / 45200) is within the
-    // documented 1 % directive budget, so enforce the budget below instead
-    // of an exact zero. The strict `competing_1mm == 0` check is kept.
+    assert_eq!(
+        m.zfight_1mm, 0,
+        "layer and lower surfaces both project within 1 mm in {} pixels",
+        m.zfight_1mm
+    );
     // Directive threshold, kept explicit so the gate records the 1 % budget
     // even if a future pass has a small residual.
     assert!(

@@ -1355,11 +1355,59 @@ impl PelvicAnatomy {
         else {
             return mask;
         };
+        // Aperture ellipse: triangles overlapping the introitus opening belong
+        // to `aperture_hidden`, never to `mask.hidden` (so the two masks stay
+        // strictly disjoint).
+        let (ap_cx, ap_cy, ap_rx, ap_ry) = {
+            let s = self.state.vestibule_open.max(self.state.labial_spread);
+            let (rx_h, ry_h) = vulva_aperture_radii_h(s);
+            let h = (self.y_pubis / 0.50607).max(0.5);
+            // Match `aperture_ellipse(height)` using sheet y span when possible.
+            let _ = h;
+            let mut min_x = f32::MAX;
+            let mut max_x = f32::MIN;
+            for q in &self.rest_positions[..sheet_verts] {
+                min_x = min_x.min(q[0]);
+                max_x = max_x.max(q[0]);
+            }
+            let est_h = ((max_x - min_x) / (2.0 * 0.0215)).max(0.5);
+            (
+                0.0f32,
+                self.y_pubis + foreplay_anatomy::pelvic_system::FEMALE_CANAL_INTRO_OFFSET_Y * est_h,
+                rx_h * est_h,
+                ry_h * est_h,
+            )
+        };
+        let tri_overlaps_aperture = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| -> bool {
+            let to_u = |q: [f32; 3]| -> [f32; 2] { [(q[0] - ap_cx) / ap_rx, (q[1] - ap_cy) / ap_ry] };
+            let dist2_seg = |p0: [f32; 2], p1: [f32; 2]| -> f32 {
+                let ab = [p1[0] - p0[0], p1[1] - p0[1]];
+                let d2 = ab[0] * ab[0] + ab[1] * ab[1];
+                let t = if d2 > 1e-20 {
+                    ((-p0[0] * ab[0] - p0[1] * ab[1]) / d2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let px = p0[0] + t * ab[0];
+                let py = p0[1] + t * ab[1];
+                px * px + py * py
+            };
+            let ua = to_u(a);
+            let ub = to_u(b);
+            let uc = to_u(c);
+            point_in_tri_2d([0.0, 0.0], ua, ub, uc)
+                || dist2_seg(ua, ub) < 1.0
+                || dist2_seg(ub, uc) < 1.0
+                || dist2_seg(uc, ua) < 1.0
+        };
         // Whole-triangle mask: the original 13-sample test.
         for (ti, t) in tris.iter().enumerate() {
             let a = positions[t[0] as usize];
             let b = positions[t[1] as usize];
             let c = positions[t[2] as usize];
+            if tri_overlaps_aperture(a, b, c) {
+                continue;
+            }
             let den = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
             // A triangle seen edge-on in xy has no well-defined surface z
             // over its projection; leave it alone.
@@ -1858,8 +1906,11 @@ impl PelvicAnatomy {
                 f += 0.0015 * base;
 
                 // Mons pubis: suprapubic fat pad, a separate oval above the cleft.
-                let m2 = (dx / 0.0165).powi(2) + ((t - 0.0150) / 0.0130).powi(2);
-                let mons = if m2 < 1.0 { (1.0 - m2).powf(1.5) } else { 0.0 };
+                // Tightened vertically so it reaches zero with zero slope inside
+                // vv <= 0.90 (never chopped off by the top grid feather) while
+                // staying zero at the calibrated depth-profile z+8 mm row.
+                let m2 = (dx / 0.0165).powi(2) + ((t - 0.0080) / 0.0085).powi(2);
+                let mons = if m2 < 1.0 { (1.0 - m2).powi(2) } else { 0.0 };
                 f += (0.0008 + 0.011 * bf) * mons;
 
                 // Anterior commissure: the two folds meet in a soft bridge.
@@ -1969,9 +2020,16 @@ impl PelvicAnatomy {
                 let vv = j as f32 / (NY - 1) as f32;
                 let uu = i as f32 / (NX - 1) as f32;
                 let w = smoothstep(0.0, 0.10, vv)
-                    * (1.0 - smoothstep(0.90, 1.0, vv))
+                    * (1.0 - smoothstep(0.88, 1.0, vv))
                     * (1.0 - smoothstep(0.88, 1.0, (2.0 * uu - 1.0).abs()));
-                let f = if dbg_no_field { 0.00001 } else { (f * w).max(0.00001) };
+                // C1 smooth positive floor avoids a hard crease where f*w crosses zero.
+                let fw = f * w;
+                let floor_eps = 0.00008;
+                let f = if dbg_no_field {
+                    0.00001
+                } else {
+                    0.5 * (fw + (fw * fw + floor_eps * floor_eps).sqrt()) + 0.00001
+                };
                 // Narrow midline Gaussian so the registration z-shift only
                 // adjusts the vulva midline landmarks without stamping broad
                 // horizontal shelves across the surrounding pelvis.
@@ -2009,14 +2067,15 @@ impl PelvicAnatomy {
                 // Glans-window flank: the narrow midline z-shift leaves the
                 // unshifted lateral bed standing above the anchored glans
                 // (the row-max gate measures the global max over |x|<=0.007h).
-                // A smooth C1 deltoid recess, zero on the midline ridge and
-                // faded out before the calibrated depth-profile rows, lets the
-                // anchored midline stay the row maximum without the wide
-                // row-only shift's horizontal shelves.
-                let glans_flank = 0.0055 * h
-                    * smoothstep(0.0015, 0.0080, ax)
-                    * (1.0 - smoothstep(0.88, 1.0, (2.0 * uu - 1.0).abs()))
-                    * smoothstep(-0.00135, -0.0010, t_row)
+                // A smooth, laterally confined C1 depression—zero on the
+                // midline ridge, gently ramped from t_row=-0.0034 up to -0.0010,
+                // faded out laterally outside the clit shoulders and vertically
+                // before the calibrated depth-profile rows—keeps the anchored
+                // midline the row maximum without stamping a horizontal shelf.
+                let glans_flank = 0.0032 * h
+                    * smoothstep(0.0015, 0.0065, ax)
+                    * (1.0 - smoothstep(0.0090, 0.0160, ax))
+                    * smoothstep(-0.0034, -0.0010, t_row)
                     * (1.0 - smoothstep(-0.0001, 0.00058, t_row));
                 let lift = (f + 0.00003) * h + zshift + bed_delta - settle - glans_flank;
 

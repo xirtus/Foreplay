@@ -41,6 +41,7 @@ struct BedBind {
     tri: u32,
     bary: [f32; 3],
     local: [f32; 3],
+    #[allow(dead_code)]
     rest_area2: f32,
 }
 
@@ -71,8 +72,205 @@ pub struct SkinBed {
     formula: bool,
     y_pubis: f32,
     h: f32,
+    /// Unique coarse host vertex IDs referenced by `hidden` triangles.
+    host_verts: Vec<u32>,
+    /// For each entry in `host_verts`, its sorted deduplicated 1-ring host
+    /// neighbors and rest edge vectors `rest[u] - rest[v]` (for Horn SO(3)).
+    host_rings: Vec<Vec<(u32, [f64; 3])>>,
+    /// For each entry in `host_verts`, whether the host vertex is pinned to
+    /// the sacrum (weight >= 0.999). Sacrum-pure vertices use the shared rigid
+    /// `sacrum_refs` SO(3) rotation so femur motion in 1-ring neighbors cannot
+    /// leak onto the vulva rim.
+    host_sacrum: Vec<bool>,
+    /// All sacrum-pure host vertices in `host_verts` with their rest positions.
+    sacrum_refs: Vec<(u32, [f64; 3])>,
+    /// Compact indices into `host_verts` for each bed vertex's parent triangle.
+    tri_hosts: Vec<[u32; 3]>,
+    /// World-space rest offset `p - base` for each bed vertex (`[0,0,0]` on
+    /// boundary vertices; `[0,0,delta]` at build time; refreshed on `reflow`).
+    local_world: Vec<[f32; 3]>,
     /// Checksum of the rest skin the spline was built on (wrap detection).
     rest_checksum: f64,
+}
+
+const MAT3_ID: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+/// Solve Horn's 4x4 symmetric Davenport K-matrix from cross-covariance `b`
+/// (`B = sum d_posed * d_rest^T`) into a proper rotation matrix in SO(3).
+fn horn_so3_from_cov(b: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let scale = b
+        .iter()
+        .flat_map(|r| r.iter())
+        .map(|&x| x * x)
+        .sum::<f64>()
+        .sqrt();
+    if scale < 1e-18 {
+        return MAT3_ID;
+    }
+    // Symmetric Davenport 4x4 matrix K for q = (w, x, y, z) maximizing trace(R(q)^T B).
+    let [sxx, sxy, sxz] = b[0];
+    let [syx, syy, syz] = b[1];
+    let [szx, szy, szz] = b[2];
+    let mut k = [
+        [sxx + syy + szz, szy - syz, sxz - szx, syx - sxy],
+        [szy - syz, sxx - syy - szz, sxy + syx, sxz + szx],
+        [sxz - szx, sxy + syx, -sxx + syy - szz, syz + szy],
+        [syx - sxy, sxz + szx, syz + szy, -sxx - syy + szz],
+    ];
+    let mut vecs = [
+        [1.0f64, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    // Max-pivot Jacobi eigendecomposition (converges to <1e-14 in <= 15 sweeps).
+    for _ in 0..24 {
+        let (mut p, mut q) = (0usize, 1usize);
+        let mut max_off = 0.0f64;
+        for i in 0..4 {
+            for j in (i + 1)..4 {
+                let v = k[i][j].abs();
+                if v > max_off {
+                    max_off = v;
+                    p = i;
+                    q = j;
+                }
+            }
+        }
+        if max_off <= 1e-14 * scale {
+            break;
+        }
+        let app = k[p][p];
+        let aqq = k[q][q];
+        let apq = k[p][q];
+        let tau = (aqq - app) / (2.0 * apq);
+        let t = if tau >= 0.0 {
+            1.0 / (tau + (1.0 + tau * tau).sqrt())
+        } else {
+            -1.0 / (-tau + (1.0 + tau * tau).sqrt())
+        };
+        let c = 1.0 / (1.0 + t * t).sqrt();
+        let s = t * c;
+        k[p][p] = app - t * apq;
+        k[q][q] = aqq + t * apq;
+        k[p][q] = 0.0;
+        k[q][p] = 0.0;
+        for r in 0..4 {
+            if r != p && r != q {
+                let krp = k[r][p];
+                let krq = k[r][q];
+                k[r][p] = c * krp - s * krq;
+                k[p][r] = k[r][p];
+                k[r][q] = s * krp + c * krq;
+                k[q][r] = k[r][q];
+            }
+        }
+        for r in 0..4 {
+            let vrp = vecs[r][p];
+            let vrq = vecs[r][q];
+            vecs[r][p] = c * vrp - s * vrq;
+            vecs[r][q] = s * vrp + c * vrq;
+        }
+    }
+    let mut best = 0usize;
+    for i in 1..4 {
+        if k[i][i] > k[best][best] {
+            best = i;
+        }
+    }
+    let qw = vecs[0][best];
+    let qx = vecs[1][best];
+    let qy = vecs[2][best];
+    let qz = vecs[3][best];
+    let ql = (qw * qw + qx * qx + qy * qy + qz * qz).sqrt();
+    if ql < 1e-18 {
+        return MAT3_ID;
+    }
+    let (w, x, y, z) = (qw / ql, qx / ql, qy / ql, qz / ql);
+    [
+        [
+            1.0 - 2.0 * (y * y + z * z),
+            2.0 * (x * y - w * z),
+            2.0 * (x * z + w * y),
+        ],
+        [
+            2.0 * (x * y + w * z),
+            1.0 - 2.0 * (x * x + z * z),
+            2.0 * (y * z - w * x),
+        ],
+        [
+            2.0 * (x * z - w * y),
+            2.0 * (y * z + w * x),
+            1.0 - 2.0 * (x * x + y * y),
+        ],
+    ]
+}
+
+/// Best-fit proper rotation `R in SO(3)` minimizing `sum |d_posed - R * d_rest|^2`
+/// over a single host vertex's 1-ring neighbors.
+fn horn_so3(ring: &[(u32, [f64; 3])], v_pos: [f32; 3], skin: &[[f32; 3]]) -> [[f64; 3]; 3] {
+    if ring.len() < 2 {
+        return MAT3_ID;
+    }
+    let vx = v_pos[0] as f64;
+    let vy = v_pos[1] as f64;
+    let vz = v_pos[2] as f64;
+    let mut b = [[0.0f64; 3]; 3];
+    for &(u, dr) in ring {
+        let up = skin[u as usize];
+        let dp = [up[0] as f64 - vx, up[1] as f64 - vy, up[2] as f64 - vz];
+        for r in 0..3 {
+            for c in 0..3 {
+                b[r][c] += dp[r] * dr[c];
+            }
+        }
+    }
+    horn_so3_from_cov(b)
+}
+
+/// Best-fit proper rotation `R in SO(3)` over a centered point cloud (used for
+/// the shared rigid sacrum island so zero femur rotation can leak into it).
+fn horn_so3_cloud(refs: &[(u32, [f64; 3])], skin: &[[f32; 3]]) -> [[f64; 3]; 3] {
+    let n = refs.len();
+    if n < 3 {
+        return MAT3_ID;
+    }
+    let inv = 1.0 / n as f64;
+    let mut cr = [0.0f64; 3];
+    let mut cp = [0.0f64; 3];
+    for &(v, r) in refs {
+        let p = skin[v as usize];
+        for k in 0..3 {
+            cr[k] += r[k];
+            cp[k] += p[k] as f64;
+        }
+    }
+    for k in 0..3 {
+        cr[k] *= inv;
+        cp[k] *= inv;
+    }
+    let mut b = [[0.0f64; 3]; 3];
+    for &(v, r) in refs {
+        let p = skin[v as usize];
+        let dp = [p[0] as f64 - cp[0], p[1] as f64 - cp[1], p[2] as f64 - cp[2]];
+        let dr = [r[0] - cr[0], r[1] - cr[1], r[2] - cr[2]];
+        for row in 0..3 {
+            for col in 0..3 {
+                b[row][col] += dp[row] * dr[col];
+            }
+        }
+    }
+    horn_so3_from_cov(b)
+}
+
+#[inline]
+fn mat3_mul_vec3(m: &[[f64; 3]; 3], v: [f32; 3]) -> [f64; 3] {
+    let (x, y, z) = (v[0] as f64, v[1] as f64, v[2] as f64);
+    [
+        m[0][0] * x + m[0][1] * y + m[0][2] * z,
+        m[1][0] * x + m[1][1] * y + m[1][2] * z,
+        m[2][0] * x + m[2][1] * y + m[2][2] * z,
+    ]
 }
 
 #[inline]
@@ -430,6 +628,67 @@ impl SkinBed {
         }
 
         let mut bed = SkinBed::default();
+        // Build unique coarse host vertices and their full 1-ring rest edge vectors
+        // so `place()` can compute continuous per-vertex SO(3) frames across the
+        // sacrum/femur weight boundary.
+        let mut host_verts: Vec<u32> = Vec::new();
+        {
+            let mut seen = vec![false; verts.len()];
+            for &ti in &hidden {
+                for &v in &tris[ti as usize] {
+                    if !seen[v as usize] {
+                        seen[v as usize] = true;
+                        host_verts.push(v);
+                    }
+                }
+            }
+            host_verts.sort_unstable();
+        }
+        let mut host_slot: HashMap<u32, usize> = HashMap::with_capacity(host_verts.len());
+        for (idx, &v) in host_verts.iter().enumerate() {
+            host_slot.insert(v, idx);
+        }
+        let mut adj_raw: Vec<Vec<u32>> = vec![Vec::new(); host_verts.len()];
+        for t in tris.iter() {
+            for k in 0..3 {
+                let v = t[k];
+                if let Some(&slot) = host_slot.get(&v) {
+                    let u1 = t[(k + 1) % 3];
+                    let u2 = t[(k + 2) % 3];
+                    if u1 != v {
+                        adj_raw[slot].push(u1);
+                    }
+                    if u2 != v {
+                        adj_raw[slot].push(u2);
+                    }
+                }
+            }
+        }
+        let mut host_rings: Vec<Vec<(u32, [f64; 3])>> = Vec::with_capacity(host_verts.len());
+        for (slot, mut nbrs) in adj_raw.into_iter().enumerate() {
+            nbrs.sort_unstable();
+            nbrs.dedup();
+            let v = verts[host_verts[slot] as usize];
+            let ring = nbrs
+                .into_iter()
+                .map(|u| {
+                    let up = verts[u as usize];
+                    (
+                        u,
+                        [
+                            up[0] as f64 - v[0] as f64,
+                            up[1] as f64 - v[1] as f64,
+                            up[2] as f64 - v[2] as f64,
+                        ],
+                    )
+                })
+                .collect();
+            host_rings.push(ring);
+        }
+        bed.host_sacrum = vec![false; host_verts.len()];
+        bed.sacrum_refs = Vec::new();
+        bed.host_verts = host_verts;
+        bed.host_rings = host_rings;
         let mut map: HashMap<Key, u32> = HashMap::new();
         for &ti in &hidden {
             let t = tris[ti as usize];
@@ -514,6 +773,12 @@ impl SkinBed {
                         });
                         bed.anchor.push(anchor);
                         bed.boundary.push(boundary);
+                        bed.tri_hosts.push([
+                            host_slot[&t[0]] as u32,
+                            host_slot[&t[1]] as u32,
+                            host_slot[&t[2]] as u32,
+                        ]);
+                        bed.local_world.push([0.0, 0.0, delta]);
                         map.insert(key, id);
                         id
                     };
@@ -589,32 +854,92 @@ impl SkinBed {
         (b.tri, b.bary, b.local)
     }
 
+    /// Updates the sacrum-pure vertex mask after bone weights are pinned so
+    /// sacrum-pure host vertices share one rigid `SO(3)` rotation with zero
+    /// femur rotation leak from neighboring 1-ring vertices.
+    pub(crate) fn set_sacrum_mask(&mut self, sacrum_pure: &[bool], rest_skin: &[[f32; 3]]) {
+        self.host_sacrum.clear();
+        self.sacrum_refs.clear();
+        self.host_sacrum.reserve(self.host_verts.len());
+        for &v in &self.host_verts {
+            let is_sacrum = sacrum_pure.get(v as usize).copied().unwrap_or(false);
+            self.host_sacrum.push(is_sacrum);
+            if is_sacrum {
+                let p = rest_skin[v as usize];
+                self.sacrum_refs.push((v, [p[0] as f64, p[1] as f64, p[2] as f64]));
+            }
+        }
+    }
+
+    fn vertex_rotations(&self, skin: &[[f32; 3]]) -> Vec<[[f64; 3]; 3]> {
+        let use_sacrum = self.sacrum_refs.len() >= 3;
+        let r_sacrum = if use_sacrum {
+            horn_so3_cloud(&self.sacrum_refs, skin)
+        } else {
+            MAT3_ID
+        };
+        self.host_verts
+            .iter()
+            .zip(&self.host_rings)
+            .enumerate()
+            .map(|(k, (&v, ring))| {
+                if use_sacrum && self.host_sacrum.get(k).copied().unwrap_or(false) {
+                    r_sacrum
+                } else {
+                    horn_so3(ring, skin[v as usize], skin)
+                }
+            })
+            .collect()
+    }
+
     /// Posed (or rest) patch positions and smooth normals from host skin
     /// (`Basis` welded vertex order, as `Person::skin` returns).
+    ///
+    /// Uses continuous per-host-vertex `SO(3)` rotations (shared rigid Horn
+    /// `SO(3)` on sacrum-pure vertices so zero femur motion leaks onto the
+    /// vulva rim, and local 1-ring Horn `SO(3)` on non-sacrum vertices),
+    /// barycentrically interpolated inside each host triangle. Shared coarse
+    /// edges evaluate identically from both adjacent triangles. Boundary
+    /// vertices keep zero offset so the patch remains welded to the host edge.
     pub fn place(&self, skin: &[[f32; 3]]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
         let tris = &crate::basis::Basis::builtin().triangles;
+        let rots = self.vertex_rotations(skin);
         let mut out = Vec::with_capacity(self.rest_positions.len());
-        for b in &self.bind {
+        for i in 0..self.bind.len() {
+            let b = &self.bind[i];
             let t = tris[b.tri as usize];
             let a = skin[t[0] as usize];
             let bb = skin[t[1] as usize];
             let c = skin[t[2] as usize];
-            let e = sub(bb, a);
-            let f = sub(c, a);
-            let nn = cross(e, f);
-            let area2 = length(nn);
-            let n = if area2 > 1e-16 {
-                mul(nn, 1.0 / area2)
-            } else {
-                [0.0, 0.0, 1.0]
-            };
-            let e1 = unit(e);
-            let e2 = cross(n, e1);
-            let base = add(add(mul(a, b.bary[0]), mul(bb, b.bary[1])), mul(c, b.bary[2]));
-            let s = (area2 / b.rest_area2.max(1e-12)).sqrt().clamp(0.25, 4.0);
-            let mut p = base;
-            for k in 0..3 {
-                p[k] += s * (b.local[0] * e1[k] + b.local[1] * e2[k] + b.local[2] * n[k]);
+            let mut p = add(add(mul(a, b.bary[0]), mul(bb, b.bary[1])), mul(c, b.bary[2]));
+            let lw = self.local_world[i];
+            if !self.boundary[i] {
+                let lwl = (lw[0] as f64 * lw[0] as f64
+                    + lw[1] as f64 * lw[1] as f64
+                    + lw[2] as f64 * lw[2] as f64)
+                    .sqrt();
+                if lwl > 1e-12 {
+                    let th = self.tri_hosts[i];
+                    let d0 = mat3_mul_vec3(&rots[th[0] as usize], lw);
+                    let d1 = mat3_mul_vec3(&rots[th[1] as usize], lw);
+                    let d2 = mat3_mul_vec3(&rots[th[2] as usize], lw);
+                    let (wa, wb, wc) = (b.bary[0] as f64, b.bary[1] as f64, b.bary[2] as f64);
+                    let mut d = [
+                        wa * d0[0] + wb * d1[0] + wc * d2[0],
+                        wa * d0[1] + wb * d1[1] + wc * d2[1],
+                        wa * d0[2] + wb * d1[2] + wc * d2[2],
+                    ];
+                    let dl = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                    if dl > 1e-18 {
+                        let s = lwl / dl;
+                        d[0] *= s;
+                        d[1] *= s;
+                        d[2] *= s;
+                    }
+                    p[0] += d[0] as f32;
+                    p[1] += d[1] as f32;
+                    p[2] += d[2] as f32;
+                }
             }
             out.push(p);
         }
@@ -624,7 +949,8 @@ impl SkinBed {
 
     /// After a body wrap (`add_rest_offsets`), re-evaluate the patch on the
     /// new rest skin through the same host binds so it stays sewn on, then
-    /// refit the analytic layer surface to the moved dense sheet.
+    /// refresh the rest 1-rings and world offsets so `place(rest_skin)` stays
+    /// exact identity after wrap.
     pub(crate) fn reflow(&mut self, rest_skin: &[[f32; 3]]) {
         let mut sum = 0.0f64;
         for q in rest_skin {
@@ -635,6 +961,35 @@ impl SkinBed {
             return;
         }
         let (p, _) = self.place(rest_skin);
+        let tris = &crate::basis::Basis::builtin().triangles;
+        for i in 0..self.bind.len() {
+            if self.boundary[i] {
+                self.local_world[i] = [0.0; 3];
+            } else {
+                let b = &self.bind[i];
+                let t = tris[b.tri as usize];
+                let base = add(
+                    add(mul(rest_skin[t[0] as usize], b.bary[0]), mul(rest_skin[t[1] as usize], b.bary[1])),
+                    mul(rest_skin[t[2] as usize], b.bary[2]),
+                );
+                self.local_world[i] = sub(p[i], base);
+            }
+        }
+        for (slot, ring) in self.host_rings.iter_mut().enumerate() {
+            let v = rest_skin[self.host_verts[slot] as usize];
+            for (u, dr) in ring.iter_mut() {
+                let up = rest_skin[*u as usize];
+                *dr = [
+                    up[0] as f64 - v[0] as f64,
+                    up[1] as f64 - v[1] as f64,
+                    up[2] as f64 - v[2] as f64,
+                ];
+            }
+        }
+        for (v, r) in &mut self.sacrum_refs {
+            let p = rest_skin[*v as usize];
+            *r = [p[0] as f64, p[1] as f64, p[2] as f64];
+        }
         self.rest_positions = p;
         self.rest_checksum = sum;
         self.reindex();
@@ -729,32 +1084,35 @@ impl SkinBed {
         }
     }
 
-    /// Patch triangles that lie in the introitus ellipse and must be hidden
-    /// so the layer's real cut stays open. Same predicate the layer's own
-    /// cut uses for its coarse host triangles (any vertex / centroid inside,
-    /// or the centre covered).
+    /// Patch triangles that overlap the introitus ellipse and must be hidden
+    /// so the layer's real cut stays open. Uses an exact triangle-vs-ellipse
+    /// overlap test (closest point on the scaled triangle to the unit disc
+    /// origin) so a narrow vertical slit cannot be bridged by a triangle edge
+    /// whose vertices and midpoints all lie outside the ellipse.
     pub fn aperture_hidden(&self, cx: f32, cy: f32, rx: f32, ry: f32) -> Vec<bool> {
-        let inside = |x: f32, y: f32| -> bool {
-            let u = (x - cx) / rx;
-            let v = (y - cy) / ry;
-            u * u + v * v < 1.0
+        let to_u = |q: [f32; 3]| -> [f32; 2] { [(q[0] - cx) / rx, (q[1] - cy) / ry] };
+        let dist2_seg = |a: [f32; 2], b: [f32; 2]| -> f32 {
+            let ab = [b[0] - a[0], b[1] - a[1]];
+            let denom = ab[0] * ab[0] + ab[1] * ab[1];
+            let t = if denom > 1e-20 {
+                ((-a[0] * ab[0] - a[1] * ab[1]) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let px = a[0] + t * ab[0];
+            let py = a[1] + t * ab[1];
+            px * px + py * py
         };
         let mut out = Vec::with_capacity(self.triangles.len());
         let p = &self.rest_positions;
         for t in &self.triangles {
-            let a = p[t[0] as usize];
-            let b = p[t[1] as usize];
-            let c = p[t[2] as usize];
-            let mut hit = inside(a[0], a[1])
-                || inside(b[0], b[1])
-                || inside(c[0], c[1])
-                || inside((a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0)
-                || inside((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5)
-                || inside((a[0] + c[0]) * 0.5, (a[1] + c[1]) * 0.5)
-                || inside((b[0] + c[0]) * 0.5, (b[1] + c[1]) * 0.5);
-            if !hit {
-                hit = point_in_tri2(cx, cy, [a[0], a[1]], [b[0], b[1]], [c[0], c[1]]);
-            }
+            let a = to_u(p[t[0] as usize]);
+            let b = to_u(p[t[1] as usize]);
+            let c = to_u(p[t[2] as usize]);
+            let hit = point_in_tri2(0.0, 0.0, a, b, c)
+                || dist2_seg(a, b) < 1.0
+                || dist2_seg(b, c) < 1.0
+                || dist2_seg(c, a) < 1.0;
             out.push(hit);
         }
         out
@@ -779,4 +1137,118 @@ pub(crate) fn patch_normals(pos: &[[f32; 3]], tris: &[[u32; 3]]) -> Vec<[f32; 3]
         }
     }
     n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Person, PersonRecipe, PoseSpec};
+
+    #[test]
+    fn horn_so3_recovers_identity_and_exact_rotation() {
+        let rest = [
+            [0.0f32, 0.0, 0.0],
+            [0.02, 0.0, 0.0],
+            [0.0, 0.03, 0.0],
+            [0.0, 0.0, 0.015],
+            [-0.02, 0.01, -0.01],
+        ];
+        let ring: Vec<(u32, [f64; 3])> = (1..rest.len())
+            .map(|i| {
+                (
+                    i as u32,
+                    [rest[i][0] as f64, rest[i][1] as f64, rest[i][2] as f64],
+                )
+            })
+            .collect();
+        let ri = horn_so3(&ring, rest[0], &rest);
+        for r in 0..3 {
+            for c in 0..3 {
+                let want = if r == c { 1.0 } else { 0.0 };
+                assert!((ri[r][c] - want).abs() < 1e-12, "identity [{r},{c}]={}", ri[r][c]);
+            }
+        }
+        // 90° rotation around +Z, followed by a translation
+        let t = [0.1f32, -0.2, 0.3];
+        let posed: Vec<[f32; 3]> = rest
+            .iter()
+            .map(|p| [-p[1] + t[0], p[0] + t[1], p[2] + t[2]])
+            .collect();
+        let rz = horn_so3(&ring, posed[0], &posed);
+        let mapped = mat3_mul_vec3(&rz, [1.0, 0.0, 0.0]);
+        assert!((mapped[0]).abs() < 1e-6 && (mapped[1] - 1.0).abs() < 1e-6 && mapped[2].abs() < 1e-6);
+        let det = rz[0][0] * (rz[1][1] * rz[2][2] - rz[1][2] * rz[2][1])
+            - rz[0][1] * (rz[1][0] * rz[2][2] - rz[1][2] * rz[2][0])
+            + rz[0][2] * (rz[1][0] * rz[2][1] - rz[1][1] * rz[2][0]);
+        assert!((det - 1.0).abs() < 1e-12, "proper SO(3) det={det}");
+    }
+
+    #[test]
+    fn skin_bed_so3_is_identity_at_rest_and_continuous_across_shared_edges() {
+        let p = Person::new(&PersonRecipe::woman(12, 1.66, 60.0)).unwrap();
+        let bed = p.skin_bed.as_ref().expect("female skin bed");
+        let rest = p.rest_skin();
+        let (placed_rest, _) = bed.place(&rest);
+        let max_err = placed_rest
+            .iter()
+            .zip(&bed.rest_positions)
+            .map(|(a, b)| length(sub(*a, *b)))
+            .fold(0.0f32, f32::max);
+        assert!(max_err < 1e-6, "place(rest) error {max_err} m >= 1e-6 m");
+
+        // Under hip_flex45, verify that for every shared interior coarse host
+        // edge (a, b), the interpolated SO(3) rotation vector evaluated from
+        // either adjacent triangle agrees identically (zero frame jump across
+        // the sacrum/femur weight boundary).
+        let mut flex = PoseSpec::rest();
+        flex.rotate_sym("femur", [1.0, 0.0, 0.0], -45.0);
+        let skin = p.pose(&flex).unwrap();
+        let rots = bed.vertex_rotations(&skin);
+        let tris = &crate::basis::Basis::builtin().triangles;
+        let mut slot_of: HashMap<u32, usize> = HashMap::new();
+        for (i, &v) in bed.host_verts.iter().enumerate() {
+            slot_of.insert(v, i);
+        }
+        let mut checked = 0usize;
+        for i in 0..bed.vertex_count() {
+            if bed.boundary[i] {
+                continue;
+            }
+            let b = &bed.bind[i];
+            let zeros: Vec<usize> = (0..3).filter(|&k| b.bary[k] == 0.0).collect();
+            if zeros.len() != 1 {
+                continue;
+            }
+            let t = tris[b.tri as usize];
+            let keep: Vec<(u32, f32)> = (0..3)
+                .filter(|&k| k != zeros[0])
+                .map(|k| (t[k], b.bary[k]))
+                .collect();
+            let lw = bed.local_world[i];
+            let lwl = (lw[0] as f64).hypot(lw[1] as f64).hypot(lw[2] as f64);
+            if lwl < 1e-12 {
+                continue;
+            }
+            // Evaluate using the full triangle's `tri_hosts` vs directly from the
+            // two edge endpoints (same formula another adjacent triangle gets).
+            let th = bed.tri_hosts[i];
+            let d_tri = (0..3).fold([0.0f64; 3], |acc, k| {
+                let dk = mat3_mul_vec3(&rots[th[k] as usize], lw);
+                let wk = b.bary[k] as f64;
+                [acc[0] + wk * dk[0], acc[1] + wk * dk[1], acc[2] + wk * dk[2]]
+            });
+            let d_edge = keep.iter().fold([0.0f64; 3], |acc, &(v, w)| {
+                let dk = mat3_mul_vec3(&rots[slot_of[&v]], lw);
+                let wk = w as f64;
+                [acc[0] + wk * dk[0], acc[1] + wk * dk[1], acc[2] + wk * dk[2]]
+            });
+            let diff = ((d_tri[0] - d_edge[0]).powi(2)
+                + (d_tri[1] - d_edge[1]).powi(2)
+                + (d_tri[2] - d_edge[2]).powi(2))
+            .sqrt();
+            assert!(diff < 1e-12, "edge frame jump at bed vertex {i}: {diff}");
+            checked += 1;
+        }
+        assert!(checked > 20, "expected shared interior coarse edge vertices, got {checked}");
+    }
 }

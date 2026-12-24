@@ -853,6 +853,7 @@ impl Person {
         // sacrum as one piece.
         person.couple_pelvic_skin_weights();
         person.couple_perineum_skin_weights();
+        person.update_skin_bed_sacrum_mask();
         Ok(person)
     }
 
@@ -979,6 +980,24 @@ impl Person {
             // bone, so hip rotation cannot blend it at all.
             self.body.bones[v] = [sacrum as u32, 0, 0, 0];
             self.body.weights[v] = [1.0, 0.0, 0.0, 0.0];
+        }
+        self.update_skin_bed_sacrum_mask();
+    }
+
+    fn update_skin_bed_sacrum_mask(&mut self) {
+        let Some(sacrum) = foreplay_anatomy::pose::bone_index(&self.anatomy, "sacrum") else {
+            return;
+        };
+        let mask: Vec<bool> = self
+            .body
+            .bones
+            .iter()
+            .zip(&self.body.weights)
+            .map(|(b, w)| b[0] as usize == sacrum && w[0] >= 0.999)
+            .collect();
+        let rest = self.body.rest_positions.clone();
+        if let Some(bed) = self.skin_bed.as_mut() {
+            bed.set_sacrum_mask(&mask, &rest);
         }
     }
 
@@ -1474,9 +1493,12 @@ impl Person {
             }
         }
         // Dense posterior perineum patch (anus + raphe): same colour / UV /
-        // source anchor convention as the anterior bed.
+        // source anchor convention as the anterior bed, with smooth radial
+        // funnel darkening around `anus_center` so the recessed pore never
+        // renders as a flat bright pink disc in `Person::mesh`.
         if let (Some(b), Some((pp, pn))) = (pbed, perineum_placed.as_ref()) {
             let first = m.positions.len() as u32;
+            let ac = b.anus_center();
             for i in 0..pp.len() {
                 let a = b.anchor_vertex(i) as usize;
                 m.positions.push(pp[i]);
@@ -1488,9 +1510,19 @@ impl Person {
                         .max(1e-12);
                     [pn[i][0] / l, pn[i][1] / l, pn[i][2] / l]
                 };
+                let dx = pp[i][0] - ac[0];
+                let dz = pp[i][2] - ac[2];
+                let r = (dx * dx + dz * dz).sqrt();
+                let ao = if r < 0.0055 {
+                    let t = ((r - 0.0015) / (0.0055 - 0.0015)).clamp(0.0, 1.0);
+                    let s = t * t * (3.0 - 2.0 * t);
+                    0.18 + 0.82 * s
+                } else {
+                    1.0
+                };
                 m.normals.push(nrm);
                 m.uvs.push(self.seam.uv_of[a]);
-                m.colors.push(colors[a]);
+                m.colors.push([0, 1, 2].map(|k| colors[a][k] * ao));
                 m.source.push(a as u32);
             }
             for t in b.triangles.iter() {
