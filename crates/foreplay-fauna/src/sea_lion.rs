@@ -325,11 +325,28 @@ impl Oar {
     }
 }
 
+/// Half its height and half its width at `x`, stretched out.
+#[must_use]
+pub fn trunk(x: f32) -> [f32; 2] {
+    let x = x.clamp(-1.33, -0.03);
+    [along(&HIGH, x), along(&WIDE, x)]
+}
+
+/// A place in a fore or hind flipper on the +z side: `t` along it, `y` from
+/// its middle to its front edge.
+#[must_use]
+pub fn blade(hind: bool, t: f32, y: f32) -> Vec3 {
+    let o = oars()[usize::from(hind)];
+    let f = foil(hind, t, 0.0);
+    o.root + o.way * (t * o.long) + o.lead * (f.mid + f.half * y)
+}
+
 /// Distance to the skin of the swimming one, its flippers left out.
-fn far(p: Vec3) -> f32 {
+#[must_use]
+pub fn far(p: Vec3) -> f32 {
     // Round everywhere across, and closed by a cap at both ends.
     let x = p.x.clamp(-1.33, -0.03);
-    let (high, wide) = (along(&HIGH, x), along(&WIDE, x));
+    let [high, wide] = trunk(x);
     let mut d = egg(p - Vec3::X * x, vec3(high.min(wide), high, wide));
     if p.length() < 0.36 {
         d = join(d, head(p), 0.060);
@@ -355,7 +372,8 @@ fn far(p: Vec3) -> f32 {
 }
 
 /// Its coat in the water: dark above, warm on the throat and below.
-fn dye(p: Vec3) -> Vec3 {
+#[must_use]
+pub fn dye(p: Vec3) -> Vec3 {
     let blot = noise(p * 6.0) + 0.5 * noise(p * 15.0);
     let mut c = vec3(0.046, 0.032, 0.022) * (1.0 + 0.22 * blot);
     let low = smooth(0.02, -0.13, p.y + 0.02 * blot) * smooth(-1.2, -0.85, p.x);
