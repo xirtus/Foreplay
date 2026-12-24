@@ -22,12 +22,15 @@
 //!
 //! `--say "Maybe tomorrow" --seconds 1.2` lets them say it, 24 frames a second,
 //! and `--hear voice.wav` (16 bit) moves their face to a recorded voice; add
-//! `--idle 0.041667` to keep the rest of the face alive.
+//! `--idle 0.041667` to keep the rest of the face alive. `--feel happy` (calm,
+//! happy, sad, angry, afraid, disgusted, surprised) says it with that feeling,
+//! `--strength 0..1` how much (0.5).
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
 
 use bevy_math::Vec3;
+use foreplay_motion::feeling::{Feeling, Mood};
 use foreplay_motion::speech::{Talk, spell};
 use foreplay_people::FaceMuscles;
 use foreplay_people::basis::head_size_offset;
@@ -217,14 +220,23 @@ fn main() {
     let other = value("--dna").map(|p| Other::open(p));
     // Turn, nod (degrees) of the head, per frame of a clip.
     let mut turns: Vec<[f32; 2]> = Vec::new();
-    let mut spoken: Vec<FaceMuscles> = Vec::new();
+    let mut talk = Vec::new();
     if let Some(text) = value("--say") {
         let seconds = value("--seconds").map_or(2.0, |v| v.parse().expect("--seconds"));
-        spoken = Talk::builtin().say(&spell(text, seconds), seconds, 24.0).iter().map(instinct_to_face_muscles).collect();
+        talk = Talk::builtin().say(&spell(text, seconds), seconds, 24.0);
     } else if let Some(path) = value("--hear") {
         let (voice, rate) = wav(path);
-        spoken = Talk::builtin().hear(&voice, rate, 24.0).iter().map(instinct_to_face_muscles).collect();
+        talk = Talk::builtin().hear(&voice, rate, 24.0);
     }
+    if let Some(name) = value("--feel") {
+        let feeling = Feeling::ALL.into_iter().find(|f| f.name() == name).expect("--feel NAME");
+        let strength = value("--strength").map_or(0.5, |v| v.parse().expect("--strength"));
+        let person = value("--cast").and_then(|n| cast_member(n)).unwrap_or_else(default_cast_member).params().seed;
+        let felt = Mood { feeling, strength, person: u64::from(person) }.colour(&talk, 24.0);
+        turns = felt.iter().map(|f| [f.head[1], f.head[0]]).collect();
+        talk = felt.iter().map(|f| f.face).collect();
+    }
+    let spoken: Vec<FaceMuscles> = talk.iter().map(instinct_to_face_muscles).collect();
     let frames: Vec<(String, Curves)> = match value("--clip") {
         None if !spoken.is_empty() => vec![(String::new(), Curves::new()); spoken.len()],
         None if value("--frames").is_some() => vec![(String::new(), Curves::new()); number("--frames", 1)],

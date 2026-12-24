@@ -85,11 +85,13 @@ pub struct FaceMuscles {
     pub look_side: [f32; 2],
     /// Where each eye looks: -1 down .. 1 up. The lids follow.
     pub look_up: [f32; 2],
-    /// AU19 tongue out. The tongue is the drawer's to move.
+    /// AU19 tongue out, 1. Below 0 it is drawn back, -1 by a centimetre, as in
+    /// *oo*. The tongue is the drawer's to move.
     pub tongue_out: f32,
     /// Tongue to the side, -1 the person's right .. 1 left.
     pub tongue_side: f32,
-    /// Tongue tip -1 down .. 1 up.
+    /// Tongue tip -1 down .. 1 on the ridge behind the upper teeth, as in *t*,
+    /// however far the jaw is open.
     pub tongue_up: f32,
 }
 

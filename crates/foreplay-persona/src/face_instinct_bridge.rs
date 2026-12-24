@@ -73,7 +73,7 @@ pub fn instinct_to_face_muscles(state: &FaceMuscleState) -> FaceMuscles {
         jaw_side: clean_bipolar(v[59]),
         jaw_forward: clean_unit(v[60]),
         mouth_side: clean_bipolar(v[61]),
-        tongue_out: clean_unit(v[62]),
+        tongue_out: clean_bipolar(v[62]),
         tongue_side: clean_bipolar(v[63]),
         tongue_up: clean_bipolar(v[64]),
     }
