@@ -55,12 +55,21 @@ pub struct World {
     pub map: Arc<Map>,
     /// In the order of the plan.
     pub planted: Vec<Arc<Planted>>,
+    /// The ground that is taken by all of it.
+    taken: Arc<Clear>,
 }
 
 impl World {
+    /// Metres from a place to the nearest thing that keeps its ground free, negative inside it.
+    /// Things further away than four metres count as endlessly far.
+    #[must_use]
+    pub fn clear(&self, at: Vec2) -> f32 {
+        self.taken.at(at)
+    }
+
     #[must_use]
     pub fn bare(map: Arc<Map>) -> Self {
-        Self { map, planted: Vec::new() }
+        Self { map, planted: Vec::new(), taken: Arc::default() }
     }
 
     #[must_use]
@@ -226,7 +235,7 @@ pub fn order(plan: &Plan, shelf: &Shelf) -> Vec<PatchId> {
 }
 
 /// The ground that is taken already.
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 struct Clear {
     cells: HashMap<[i32; 2], Vec<u32>>,
     things: Vec<(Vec2, f32, f32, Option<Arc<Grown>>)>,
@@ -499,7 +508,7 @@ impl Grower {
             done.insert(id, Arc::new(out));
         }
         let planted = job.plan.patches.iter().filter_map(|p| done.remove(&p.id)).collect();
-        (World { map, planted }, missing)
+        (World { map, planted, taken: Arc::new(clear) }, missing)
     }
 
     fn lay(&mut self, key: u64, map: &Arc<Map>, changes: &[LandChange]) -> Arc<Map> {

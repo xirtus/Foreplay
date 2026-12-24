@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Animals, standing, perched, swimming or on the wing.
 
+use std::sync::{Arc, Mutex};
+
 use super::{Stock, card, chance, levels, painted};
 use bevy_math::Vec3;
 use foreplay_bouquet::{Family, Grown, Habits, Lod, Matter, Part, Setting, Shelf, Skin, grain};
@@ -85,6 +87,7 @@ fn animal(b: Beast) -> Stock {
         Home::Shore => settings.push(Setting::choice("act", "Doing", "what it is doing", DOES, "rest").front()),
         Home::Land => {}
     }
+    let kept = Kept::default();
     Stock {
         card: card(format!("animal.{}", b.id), b.name, Family::Animals, b.words),
         settings,
@@ -109,13 +112,19 @@ fn animal(b: Beast) -> Stock {
             }
         }),
         grow: Box::new(move |ask, of| {
+            // growing one takes seconds, and its size and colour do not change its body
+            let kept: &Kept = &kept;
             let size = ask.settings.number(of, "size");
             let act = if of.iter().any(|s| s.key == "act") { ask.settings.choice(of, "act") } else { String::new() };
-            let mut lift = 0.0;
+            let lift = match home {
+                Home::Sea => ask.water_m.unwrap_or(1.0) * ask.settings.number(of, "up"),
+                Home::Air if act != "rest" => ask.settings.number(of, "up"),
+                _ => 0.0,
+            };
             let time = chance(1, ask.seed) * 9.0;
             // detail by how large it is, so a mouse gets as much care as a horse
-            let cell = |reach: f32| reach / if ask.draft { 60.0 } else { 150.0 };
-            let (body, at): (Body, Vec<(Vec3, Vec3)>) = match from {
+            let cell = |reach: f32| reach / if ask.draft { 45.0 } else { 105.0 };
+            let grow = || -> (Body, Vec<(Vec3, Vec3)>) { match from {
                 Grows::Walks(f) => {
                     let b = f(ask.seed).grow(cell(apart.min(8.0) * 0.28));
                     let at = b.vertices.iter().map(|v| (v.pos, v.normal)).collect();
@@ -129,22 +138,19 @@ fn animal(b: Beast) -> Stock {
                         (_, "rush") => Act::Rush,
                         _ => Act::Rest,
                     };
-                    if home == Home::Sea {
-                        lift = ask.water_m.unwrap_or(1.0) * ask.settings.number(of, "up");
-                    } else if matches!(does, Act::Glide | Act::Rush) {
-                        lift = ask.settings.number(of, "up");
-                    }
                     let b = c.grow(cell(apart.min(6.0) * 0.3));
                     let at = b.posed(&c.pose(does, time)).iter().map(|v| (v.0, v.1)).collect();
                     (b, at)
                 }
-            };
+            } };
+            let grown = kept.get((ask.seed, ask.draft, act.clone()), grow);
+            let (body, at) = &*grown;
             let low = at.iter().map(|v| v.0.y).fold(f32::MAX, f32::min);
             let reach = at.iter().map(|v| v.0.length()).fold(0.01, f32::max);
             // who stands has its soles on the ground; who flies or swims hangs above it
             let up = if lift > 0.0 { lift / size.max(0.01) } else { -low };
             let mut l = Lod::default();
-            for (v, (p, n)) in body.vertices.iter().zip(&at) {
+            for (v, (p, n)) in body.vertices.iter().zip(at) {
                 l.vertices.push(painted((*p + Vec3::Y * up) * size, *n, v.colour.to_array()));
             }
             l.indices.clone_from(&body.indices);
@@ -154,5 +160,31 @@ fn animal(b: Beast) -> Stock {
             let wide = at.iter().map(|v| v.0.x.hypot(v.0.z)).fold(0.0, f32::max);
             Ok(Grown::of(vec![p], if lift > 0.0 { 0.0 } else { wide * size * 0.8 }))
         }),
+    }
+}
+
+/// One grown body and where its points are in its pose.
+type Posed = (Body, Vec<(Vec3, Vec3)>);
+
+/// The last few bodies that one animal grew.
+#[derive(Default)]
+struct Kept(Mutex<Vec<(Which, Arc<Posed>)>>);
+
+/// Seed, draft or finished, and what it is doing.
+type Which = (u64, bool, String);
+
+impl Kept {
+    fn get(&self, which: Which, grow: impl FnOnce() -> Posed) -> Arc<Posed> {
+        let all = || self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, b)) = all().iter().find(|(w, _)| *w == which) {
+            return b.clone();
+        }
+        let b = Arc::new(grow());
+        let mut kept = all();
+        if kept.len() >= 12 {
+            kept.remove(0);
+        }
+        kept.push((which, b.clone()));
+        b
     }
 }

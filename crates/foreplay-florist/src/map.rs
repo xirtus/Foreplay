@@ -58,6 +58,8 @@ pub struct Soil {
     pub matter: Matter,
     /// 1 on worn ways, 0 on untouched ground.
     pub worn: f32,
+    /// Share of the ground that wild grass covers.
+    pub grass: f32,
 }
 
 /// Square land with its colours, roads, trails and still water.
@@ -129,7 +131,8 @@ impl Map {
                 } else {
                     Matter::Soil
                 };
-                base.push(Soil { height, colour, matter, worn });
+                let grass = if matter == Matter::Soil { map.ground.grass.get_f32(x, z) } else { 0.0 };
+                base.push(Soil { height, colour, matter, worn, grass });
             }
         }
         let mut map = Self {
@@ -172,6 +175,13 @@ impl Map {
         &self.now
     }
 
+    /// The point of the ground nearest to a place.
+    #[must_use]
+    pub fn soil_at(&self, x: f32, z: f32) -> Soil {
+        let (i, u, v) = self.grid(x, z);
+        self.now[i + usize::from(u > 0.5) + if v > 0.5 { self.side } else { 0 }]
+    }
+
     /// The same land with nothing drawn into it.
     #[must_use]
     pub fn untouched(&self) -> Self {
@@ -202,6 +212,7 @@ impl Map {
                 if let Some(m) = c.matter.get(near).copied().flatten() {
                     ways |= m == Matter::Way || s.matter == Matter::Way;
                     s.matter = m;
+                    s.grass = 0.0;
                     s.worn = f32::from(u8::from(m == Matter::Way));
                     if let Some(colour) = c.colour {
                         s.colour = colour;
