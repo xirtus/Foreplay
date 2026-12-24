@@ -466,6 +466,38 @@ impl Vehicle {
         Some((at, hit.deep))
     }
 
+    /// Knocks the car as a whole, newton seconds, also in the middle of a crash.
+    pub fn shoved(&mut self, at: Vec3, push: Vec3) {
+        match &mut self.shell {
+            Some(s) if s.crashing => s.wreck.strike(push, at),
+            _ => self.knock(at, push),
+        }
+    }
+
+    /// Something far heavier than the car lies on it, stamps on it or sweeps through it: a car made
+    /// of parts is crushed by it in its next step. `inside` says for a place in the world where the
+    /// nearest surface of that thing is, which way it faces and how fast it moves, if the place is
+    /// inside. True when it touches the car.
+    pub fn crushed(&mut self, ground: f32, inside: impl Fn(Vec3) -> Option<(Vec3, Vec3, Vec3)>) -> bool {
+        let (pos, rot) = (self.pos, self.rot);
+        let Some(s) = &self.shell else { return false };
+        let pat = s.wreck.pattern.clone();
+        let place = |i: usize| if s.crashing { s.wreck.at[i] } else { pos + rot * (s.wreck.at[i] - s.origin) };
+        let on: Vec<(usize, (Vec3, Vec3, Vec3))> = (0..pat.nodes()).filter_map(|i| Some((i, inside(place(i))?))).collect();
+        let Some(&(_, (at, normal, velocity))) = on.first() else { return false };
+        if !s.crashing {
+            let closing = (velocity - self.vel).dot(normal);
+            if closing < 0.5 {
+                return true;
+            }
+            self.begin_crash(at, normal, closing, ground);
+        }
+        if let Some(s) = &mut self.shell {
+            s.later.extend(on.into_iter().map(|(i, (at, normal, velocity))| (i as u32, Face { whose: Whose::World, at, normal, velocity, friction: 0.6 })));
+        }
+        true
+    }
+
     /// Rolling into something too slowly to crash still marks a panel. `share` is how much of the
     /// weight of the car is behind it. Bumpers give and come back at a walk, doors do not.
     pub(super) fn soft_bump(&mut self, p: Vec3, n: Vec3, closing: f32, share: f32) {

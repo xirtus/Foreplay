@@ -137,6 +137,11 @@ mod tests {
             let wet = r.stations.iter().filter(|s| s.center.y < 0.8 && !s.bridge).count();
             assert!(wet * 50 < r.stations.len(), "{name}: {wet} of {} m are wet", r.stations.len());
         }
+        // the motorway stays well above the water, on its bridges too
+        let i = isla.road_names.iter().position(|n| *n == "Autopista del Valle").unwrap();
+        let low = isla.map.land.routes[i].stations.iter().map(|s| s.center.y).fold(f32::MAX, f32::min);
+        println!("the motorway's lowest place is {low:.1} m above the sea");
+        assert!(low > 2.0, "the motorway comes down to {low} m");
         let bikes: f32 = isla.map.land.paths.iter().filter(|p| p.kind == PathKind::Bike).map(|p| p.length_m).sum();
         assert!(bikes > 30_000.0, "{bikes} m of bike trail");
     }

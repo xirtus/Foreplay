@@ -14,6 +14,7 @@
 
 #[allow(dead_code)]
 mod action;
+mod car;
 mod cars;
 #[path = "../skyline/city.rs"]
 mod city;
@@ -35,6 +36,7 @@ mod render;
 mod town;
 mod walls;
 mod window;
+mod yard;
 
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -97,7 +99,7 @@ fn midtown(s: &mut Scene, book: &RefCell<Draft>, eyes: &[DVec2]) -> Res<()> {
 }
 
 /// A few moments of a morning in the busiest street of a district, the first of those in `ONLY`.
-fn street(r: &mut Renderer, s: &Scene, isla: &Isla, mut life: life::Life, opt: &Options, only: Option<&str>) -> Res<()> {
+fn street(r: &mut Renderer, s: &Scene, isla: &Isla, mut life: life::Life, yard: Option<&mut yard::Yard>, opt: &Options, only: Option<&str>) -> Res<()> {
     let d = DISTRICTS.iter().find(|d| only.is_some_and(|o| o.split(',').next() == Some(d.name))).unwrap_or(&DISTRICTS[0]);
     let mut city = life::morning();
     city.watch(Some((d.middle(), 420.0)));
@@ -108,9 +110,12 @@ fn street(r: &mut Renderer, s: &Scene, isla: &Isla, mut life: life::Life, opt: &
     let seen = city.seen(d.middle(), 350.0);
     let (eye, to) = life::busiest(&seen, isla).ok_or("nobody is out")?;
     println!("{} are out of doors in {}; the eyes are at {eye:.0}", seen.len(), d.name);
-    let mut walls = walls::Walls::new(&s.protos, &s.instances[..life.first], &[land::SEA, land::CROWN]);
+    let mut walls = walls::Walls::new(&s.protos, &s.instances[..yard.as_ref().map_or(life.first, |y| y.first)], &[land::SEA, land::CROWN]);
     walls.come(eye.xz(), 60.0);
     let mut shown = s.instances.clone();
+    if let Some(y) = yard {
+        y.step(eye, &walls, |_| false, r, &mut shown)?;
+    }
     let v = View { name: "life", cam: look(opt.size, eye.to_array(), to.to_array(), 58.0, 0.0, 0.25, 30_000.0), sun: (to.to_array(), 90.0), reach: 1500.0, exposure: 0.50 };
     let sun = Sun { dir: bevy_math::Vec3::new(-0.75, 0.50, 0.25).normalize().to_array(), color: [6.2, 5.15, 3.95], ..Default::default() };
     r.distance_haze(0.00013);
@@ -221,6 +226,8 @@ fn main() -> Res<()> {
         }
     };
     // what moves comes last, so that it can be replaced in one go
+    let low = live || ["block", "giant", "fire", "life"].contains(&&*opt.view);
+    let mut yard = low.then(|| yard::Yard::new(&mut s));
     let action = if live || ["block", "giant", "fire"].contains(&&*opt.view) { action::Action::new(&mut s, &isla) } else { None };
     let life = if live || opt.view == "life" { Some(life::Life::new(&mut s)?) } else { None };
     println!("{} pieces, {} shapes, {} million points, {} million triangles; {:.1?}", s.instances.len(), s.protos.len(), points(&s), s.protos.iter().flat_map(|p| &p.lods).map(|l| l.indices.len() / 3).sum::<usize>() / 1_000_000, t.elapsed());
@@ -228,7 +235,7 @@ fn main() -> Res<()> {
     // one sample is a draft: fewer, smaller maps of the sky light
     let still = Quality::still(opt.size, opt.samples);
     let quality = if opt.samples > 1 { still } else { Quality { sky_views: 8, sky_size: 1024, sun_size: 4096, ..still } };
-    let mut r = Renderer::new(&s.protos, &s.instances, life.as_ref().map_or(&[], |l| &l.room), include_str!("../skyline/material.wgsl"), quality)?;
+    let mut r = Renderer::new(&s.protos, &s.instances, life.as_ref().map_or(&[], |l| &l.room), &yard::material(include_str!("../skyline/material.wgsl")), quality)?;
     r.day = 1.0;
     if let Some(a) = &action {
         // a house burns with thick, dark smoke
@@ -237,12 +244,13 @@ fn main() -> Res<()> {
     let life = match life {
         Some(life) if live => {
             r.distance_haze(0.00009);
-            return window::open(r, &s, &isla, action, life, opt.size);
+            let yard = yard.ok_or("the window has a yard")?;
+            return window::open(r, &s, &isla, action, life, yard, opt.size);
         }
         life => life,
     };
     if let Some(life) = life {
-        street(&mut r, &s, &isla, life, &opt, only.as_deref())?;
+        street(&mut r, &s, &isla, life, yard.as_mut(), &opt, only.as_deref())?;
     }
     if let Some(mut a) = action {
         // the car drives into the house, the giant comes to it or it burns, seen from close by
@@ -254,10 +262,15 @@ fn main() -> Res<()> {
         let across = side.cross(bevy_math::Vec3::Y);
         let (eye, to) = if fire {
             (house - side * 17.0 + across * 13.0 + bevy_math::Vec3::Y * 2.4, house + bevy_math::Vec3::Y * 3.6)
-        } else if giant { (from + side * 1.0 - across * 1.0 + bevy_math::Vec3::Y * 2.2, house - across * 5.0 + bevy_math::Vec3::Y * 4.8) } else { (from + side * 6.0 + across * 9.0 + bevy_math::Vec3::Y * 2.6, from + side * 14.0 + bevy_math::Vec3::Y * 0.9) };
+        } else if giant { (from + side * 1.0 - across * 1.0 + bevy_math::Vec3::Y * 2.2, house - across * 5.0 + bevy_math::Vec3::Y * 4.8) } else { (from + side * 7.0 + across * 6.5 + bevy_math::Vec3::Y * 1.75, from + side * 14.5 - across * 0.5 + bevy_math::Vec3::Y * 1.15) };
         let v = View { name: "block", cam: look(opt.size, eye.to_array(), to.to_array(), 58.0, 0.0, 0.25, 30_000.0), sun: (house.to_array(), if giant { 90.0 } else { 60.0 }), reach: 1500.0, exposure: 0.50 };
         let sun = Sun { dir: (across * 0.7 - side * 0.5 + bevy_math::Vec3::Y * 0.6).normalize().to_array(), color: [6.2, 5.15, 3.95], ..Default::default() };
         r.distance_haze(0.00013);
+        if let Some(y) = &mut yard {
+            let mut walls = walls::Walls::new(&s.protos, &s.instances[..y.first], &[land::SEA, land::CROWN]);
+            walls.come(eye.xz(), 34.0);
+            y.step(eye, &walls, |p| a.covers(p), &r, &mut shown)?;
+        }
         if giant {
             a.call();
         } else if fire {

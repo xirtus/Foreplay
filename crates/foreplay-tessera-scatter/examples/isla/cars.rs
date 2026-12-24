@@ -21,14 +21,14 @@ pub struct CarShape {
 }
 
 /// How a finish looks.
-enum Look {
+pub enum Look {
     Lacquer,
     Part([f32; 3], Of),
     Pane([f32; 3], Pane),
 }
 
 /// As the game's own cars are painted (`foreplay-showcase`, `play/drive/parts.rs`).
-fn look(f: Finish, t: &Trim) -> Look {
+pub fn look(f: Finish, t: &Trim) -> Look {
     use Of::{Dull, Gloss, Metal};
     // in the car it is darker than out in the street
     let inside = |c: [f32; 3], open: f32| Look::Part(c.map(|x| x * open), Dull);

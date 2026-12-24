@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use bevy_math::{Vec2, Vec3, Vec3Swizzles as _};
 use foreplay_tessera_scatter::{ScatterInstance, ScatterPrototype};
 
+use crate::land::LAND;
+
 /// Side of a tile, in cells of one metre.
 const TILE: i32 = 32;
 /// Half the width of a body, metres.
@@ -15,6 +17,8 @@ const BODY: f32 = 0.28;
 const STEP: f32 = 0.55;
 
 type Tri = [Vec3; 3];
+/// A triangle, and how much grows on it, 0 to 1; less than nothing where it is no open ground.
+type Face = (Tri, f32);
 type Cell = (i32, i32);
 
 fn cell(p: Vec2) -> Cell {
@@ -58,7 +62,7 @@ pub struct Walls<'a> {
     instances: &'a [ScatterInstance],
     /// The pieces that reach into each tile.
     reach: HashMap<Cell, Vec<u32>>,
-    near: HashMap<Cell, HashMap<Cell, Vec<Tri>>>,
+    near: HashMap<Cell, HashMap<Cell, Vec<Face>>>,
 }
 
 impl<'a> Walls<'a> {
@@ -89,20 +93,23 @@ impl<'a> Walls<'a> {
         Self { protos, instances, reach, near: HashMap::new() }
     }
 
-    fn read(&self, t: Cell) -> HashMap<Cell, Vec<Tri>> {
+    fn read(&self, t: Cell) -> HashMap<Cell, Vec<Face>> {
         let (x0, z0) = (t.0 * TILE, t.1 * TILE);
-        let mut out: HashMap<Cell, Vec<Tri>> = HashMap::new();
+        let mut out: HashMap<Cell, Vec<Face>> = HashMap::new();
         for i in self.reach.get(&t).into_iter().flatten().map(|n| &self.instances[*n as usize]) {
-            let l = &self.protos[i.proto as usize].lods[0];
+            let p = &self.protos[i.proto as usize];
+            let l = &p.lods[0];
+            let open = p.material == LAND;
             let to = |p: [f32; 3]| Vec3::from([0, 1, 2].map(|r| i.m[r][0] * p[0] + i.m[r][1] * p[1] + i.m[r][2] * p[2] + i.m[r][3]));
             let at: Vec<Vec3> = l.vertices.iter().map(|v| to(v.pos)).collect();
             for k in l.indices.chunks_exact(3) {
                 let tri = [k[0], k[1], k[2]].map(|v| at[v as usize]);
+                let grows = if open { k.iter().map(|&v| &l.vertices[v as usize]).map(|v| v.uv[0].clamp(0.0, 1.0) * (1.0 - v.uv[1].clamp(0.0, 1.0)) * (1.0 - v.aux.clamp(0.0, 1.0))).sum::<f32>() / 3.0 } else { -1.0 };
                 let lo = cell(tri[0].min(tri[1]).min(tri[2]).xz());
                 let hi = cell(tri[0].max(tri[1]).max(tri[2]).xz());
                 for x in lo.0.max(x0)..=hi.0.min(x0 + TILE - 1) {
                     for z in lo.1.max(z0)..=hi.1.min(z0 + TILE - 1) {
-                        out.entry((x, z)).or_default().push(tri);
+                        out.entry((x, z)).or_default().push((tri, grows));
                     }
                 }
             }
@@ -136,18 +143,33 @@ impl<'a> Walls<'a> {
         self.near.retain(|t, _| (t.0 - here.0).abs().max((t.1 - here.1).abs()) <= 3);
     }
 
-    fn at(&self, c: Cell) -> &[Tri] {
+    /// Whether all tiles within `r` metres have been read.
+    pub fn ready(&self, p: Vec2, r: f32) -> bool {
+        let (a, b) = (tile(cell(p - r)), tile(cell(p + r)));
+        (a.0..=b.0).flat_map(|x| (a.1..=b.1).map(move |z| (x, z))).all(|t| self.near.contains_key(&t))
+    }
+
+    fn at(&self, c: Cell) -> &[Face] {
         self.near.get(&tile(c)).and_then(|t| t.get(&c)).map_or(&[], Vec::as_slice)
     }
 
     fn around(&self, p: Vec2, r: f32) -> impl Iterator<Item = &Tri> {
         let (a, b) = (cell(p - r), cell(p + r));
-        (a.0..=b.0).flat_map(move |x| (a.1..=b.1).map(move |z| (x, z))).flat_map(|c| self.at(c))
+        (a.0..=b.0).flat_map(move |x| (a.1..=b.1).map(move |z| (x, z))).flat_map(|c| self.at(c)).map(|f| &f.0)
+    }
+
+    /// Height of open ground under the sky and how much grows there; none on roads, floors and
+    /// what else covers it.
+    pub fn green(&self, p: Vec2) -> Option<(f32, f32)> {
+        let here = || self.at(cell(p)).iter().filter(|f| level(&f.0) > 0.5).filter_map(|f| Some((over(&f.0, p)?, f.1)));
+        let (y, grows) = here().filter(|h| h.1 >= 0.0).max_by(|a, b| a.0.total_cmp(&b.0))?;
+        // the leaves of a tree are no roof
+        (!here().any(|h| h.1 < 0.0 && h.0 > y - 0.25 && h.0 < y + 1.2)).then_some((y, grows))
     }
 
     /// The highest thing to stand on that feet at height `feet` can step onto.
     pub fn floor(&self, p: Vec2, feet: f32) -> Option<f32> {
-        self.at(cell(p)).iter().filter(|t| level(t) > 0.6).filter_map(|t| over(t, p)).filter(|y| *y <= feet + STEP).reduce(f32::max)
+        self.at(cell(p)).iter().map(|f| &f.0).filter(|t| level(t) > 0.6).filter_map(|t| over(t, p)).filter(|y| *y <= feet + STEP).reduce(f32::max)
     }
 
     /// Where somebody ends up who wants to stand at `p`: out of the walls.
@@ -180,7 +202,7 @@ impl<'a> Walls<'a> {
             let q = p + Vec2::from_angle(n as f32 * 2.399_963) * (n as f32).sqrt() * 1.5;
             self.come(q, 2.0);
             let feet = ground(q);
-            let covered = self.at(cell(q)).iter().filter_map(|t| over(t, q)).any(|y| y > feet + 1.0);
+            let covered = self.at(cell(q)).iter().filter_map(|t| over(&t.0, q)).any(|y| y > feet + 1.0);
             let tight = self.around(q, 1.5).any(|t| cut(t, feet + 1.0).is_some_and(|s| s.iter().any(|e| e.distance(q) < 1.5)));
             if !covered && !tight {
                 return q;

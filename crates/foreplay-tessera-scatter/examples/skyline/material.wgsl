@@ -618,17 +618,17 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.albedo = c * (1.0 - 0.25 * step(0.93, fract(along_face(w, n0) / 0.6))); o.rough = 0.6;
         }
         case 45u: {                                            // open land: uv.x plants, uv.y dirt road or path, aux rock
-            let steep = smoothstep(0.80, 0.55, n0.y);
+            let steep = smoothstep(0.76, 0.46, n0.y + 0.10 * (fbm3(w * 0.03) - 0.5));
             let tuft = vnoise(w * vec3f(1.7, 1.0, 1.7)); let field = fbm3(w * vec3f(0.013, 0.0, 0.013));
             var c = mix(vec3f(0.105, 0.120, 0.035), vec3f(0.036, 0.075, 0.018), clamp(s.uv.x * 1.2 + (field - 0.5) * 0.8, 0.0, 1.0));
             c *= 0.72 + 0.56 * mix(0.5, tuft, smoothstep(700.0, 60.0, dist));
-            let bed = vnoise(vec3f(w.x * 0.004, w.y * 0.17 + 1.5 * vnoise(w * 0.02), w.z * 0.004));
+            let bed = mix(fbm3(w * vec3f(0.012, 0.03, 0.012)), vnoise(vec3f(w.x * 0.004, w.y * 0.11 + 4.0 * vnoise(w * 0.012), w.z * 0.004)), 0.35);
             let crag = fbm3(w * vec3f(0.045, 0.09, 0.045));
             var stone = mix(vec3f(0.075, 0.066, 0.056), vec3f(0.185, 0.158, 0.126), bed) * (0.45 + 1.1 * crag) * (0.7 + 0.6 * fbm3(w * 0.21));
             // moss and ferns hold on wherever the rock leaves a ledge
-            stone = mix(stone, vec3f(0.040, 0.070, 0.020), smoothstep(0.42, 0.62, fbm3(w * vec3f(0.02, 0.07, 0.02) + 5.0)) * smoothstep(0.35, 0.75, n0.y + 0.2) * 0.8);
+            stone = mix(stone, vec3f(0.040, 0.070, 0.020), smoothstep(0.34, 0.56, fbm3(w * vec3f(0.02, 0.04, 0.02) + 5.0)) * smoothstep(0.25, 0.65, n0.y + 0.2) * 0.85);
             c = mix(c, stone, clamp(max(steep, s.aux * 0.9) + (fbm3(w * 0.09) - 0.5) * 0.7, 0.0, 1.0));
-            let dirt = mix(vec3f(0.235, 0.150, 0.088), vec3f(0.315, 0.222, 0.140), fbm3(w * 0.4)) * (0.75 + 0.5 * vnoise(w * 3.1));
+            let dirt = mix(vec3f(0.185, 0.135, 0.092), vec3f(0.285, 0.225, 0.160), fbm3(w * 0.4)) * (0.75 + 0.5 * vnoise(w * 3.1));
             c = mix(c, dirt, clamp(s.uv.y, 0.0, 1.0));
             // the beach and the wet sand at its foot
             let sand = mix(vec3f(0.62, 0.52, 0.36), vec3f(0.25, 0.20, 0.135), smoothstep(1.1, 0.2, w.y)) * (0.86 + 0.28 * fbm3(w * 0.5));
@@ -700,8 +700,12 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
         }
         case 47u: {                                            // crowns of the rain forest from afar
             let own = h1(s.seed);
-            var c = mix(vec3f(0.020, 0.052, 0.012), vec3f(0.070, 0.115, 0.022), own);
-            c = mix(c, vec3f(0.150, 0.125, 0.030), step(0.965, own));
+            // blue-green, olive and yellow-green kinds in groups, a few in flower or dry
+            let kin = fbm3(vec3f(w.x, 0.0, w.z) * 0.012 + 40.0);
+            var c = mix(vec3f(0.018, 0.043, 0.014), vec3f(0.062, 0.088, 0.022), own);
+            c = mix(c, mix(vec3f(0.055, 0.062, 0.022), vec3f(0.090, 0.100, 0.030), own), smoothstep(0.50, 0.68, kin));
+            c = mix(c, vec3f(0.120, 0.098, 0.040), step(0.97, own));
+            c = mix(c, vec3f(0.160, 0.062, 0.120), step(0.992, own));
             c *= 0.45 + 0.75 * smoothstep(-0.6, 0.8, n0.y) * (0.55 + 0.9 * vnoise(s.local_pos * 9.0 + own * 50.0));
             o.albedo = c; o.rough = 0.8;
             if (s.aux > 2.5) {                                 // wood of a tree that stands near
@@ -851,8 +855,14 @@ fn sun_at(p: vec3f, n: vec3f, turn: f32) -> f32 {
     return lit / 14.0;
 }
 
-fn scatter_gbuffer(s0: ScatterSurface, n0: vec3f) -> GBufferOut {
+// What a map adds when the eyes are near. The island puts its own here.
+fn close_up(o: ptr<function, Look>, s: ScatterSurface, n0: vec3f, dist: f32) {}
+// The side of a thing that the light counts as its own.
+fn lit_side(s: ScatterSurface, n: vec3f) -> vec3f { return n; }
+
+fn scatter_gbuffer(s0: ScatterSurface, drawn: vec3f) -> GBufferOut {
     DAY = 1.0;
+    let n0 = lit_side(s0, drawn);
     let tile = tile_of(s0);
     let s = decoded(s0, tile);
     let cam = frame.cam_pos_proj_scale.xyz;
@@ -865,6 +875,7 @@ fn scatter_gbuffer(s0: ScatterSurface, n0: vec3f) -> GBufferOut {
     } else {
         k = look(s, n0, v, dist);
         aged(&k, s, tile, n0);
+        close_up(&k, s, n0, dist);
     }
     let wrecked = s0.aux > 6.9 && s0.aux < 8.1;
     if (wrecked) {

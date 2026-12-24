@@ -5,10 +5,11 @@
 
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec3Swizzles as _};
-use foreplay_gameplay::vehicle::{PartId, PartMesh, RenderMaterial, RenderPart, VehicleArchetype, VehicleInput};
+use foreplay_gameplay::vehicle::VehicleInput;
+use foreplay_gameplay::{Vehicle, WorldQuery};
 use foreplay_homestead::breakable::{Breakable, breakable};
 use foreplay_homestead::dress::DressOptions;
 use foreplay_homestead::look::Look;
@@ -26,7 +27,7 @@ use foreplay_isla::Isla;
 use foreplay_isla::town::{Town, town};
 use foreplay_tessera_scatter::{ScatterInstance, ScatterLod, ScatterPrototype, ScatterVertex};
 
-use crate::city::mat;
+use crate::car::{self, Shape};
 use crate::house::Scene;
 use crate::kit::{COLOURED, Kind, Skin, house_skin, packed};
 use crate::render::{Renderer, Res};
@@ -161,10 +162,9 @@ pub struct Action {
     whole: (Frame, Vec2),
     pub first: usize,
     drawn: Vec<Drawn>,
-    /// Shape of each piece of the car, and how many copies of it can be shown.
-    car: HashMap<PartId, Vec<(u32, usize)>>,
-    /// Meshes the car's shapes have now.
-    skin: HashMap<u32, Arc<PartMesh>>,
+    car: Shape,
+    /// Corners of the house in its own plan.
+    plot: [Vec2; 2],
     instances: Vec<ScatterInstance>,
     giant: Giant,
     site: Site,
@@ -226,21 +226,6 @@ fn inside(look: Look) -> Option<Skin> {
     }
 }
 
-fn car_skin(p: &RenderPart) -> Skin {
-    let c = [p.color[0], p.color[1], p.color[2]];
-    match p.material {
-        RenderMaterial::Glass | RenderMaterial::GlassCracked => Skin::Own(mat::GLASS, 0.0),
-        RenderMaterial::Paint => Skin::Colour(c, Kind::Metal),
-        RenderMaterial::Chrome => Skin::Colour([0.55, 0.55, 0.56], Kind::Metal),
-        RenderMaterial::Lamp => Skin::Colour(c.map(|x| x.min(1.0)), Kind::Paint),
-        _ => Skin::Colour(c.map(|x| x.max(0.02)), Kind::Paint),
-    }
-}
-
-fn car_vertices(m: &PartMesh, skin: Skin) -> Vec<ScatterVertex> {
-    m.positions.iter().zip(&m.normals).map(|(&p, &n)| vertex(p.into(), n.into(), skin).0).collect()
-}
-
 pub fn instance(m: Mat4, proto: u32, seed: u32, a: f32) -> ScatterInstance {
     let r = m.transpose().to_cols_array_2d();
     ScatterInstance { m: [r[0], r[1], r[2]], proto, seed, a, sat: 0.0 }
@@ -252,6 +237,11 @@ fn upright() -> Mat4 {
 }
 fn upright_turn() -> Quat {
     Quat::from_rotation_x(-FRAC_PI_2)
+}
+
+/// The car that waits there.
+fn saloon(at: Vec3, yaw: f32, street: &dyn WorldQuery) -> Vehicle {
+    Vehicle::from_parts(car::pattern(), at, yaw, street)
 }
 
 impl Action {
@@ -272,7 +262,7 @@ impl Action {
         let on = home(Vec3::new(on.x, site.at.y, on.y)).truncate();
         let ground = Ground { shape: Some(land), ..Ground::around(&b) };
         let whole = (house.frame.clone(), on);
-        let mut block = Block::new(house.frame.clone(), ground, VehicleArchetype::VanguardMuscle, on, Vec2::X);
+        let mut block = Block::with_car(house.frame.clone(), ground, saloon, on, Vec2::X);
         block.fire.haste = HASTE;
 
         let first = s.instances.len();
@@ -280,24 +270,12 @@ impl Action {
         let drawn = pieces(s, &house);
         let (_, _, top) = b.extent();
         let giant = Giant::new(s, [lo[0] as f32, (lo[1] + hi[1]) as f32 * 0.5, top as f32]);
-        let mut a = Self { block, whole, first, drawn, giant, car: HashMap::new(), skin: HashMap::new(), instances: Vec::new(), site, late: 0.0, puffs: Vec::new(), calm: false, look: 0.0 };
-        for p in a.block.car.render_parts() {
-            a.known(s, &p);
-        }
+        let car = Shape::new(s, &block.car);
+        let mut a = Self { block, whole, first, drawn, giant, car, plot: [Vec2::new(lo[0] as f32, lo[1] as f32), Vec2::new(hi[0] as f32, hi[1] as f32)], instances: Vec::new(), site, late: 0.0, puffs: Vec::new(), calm: false, look: 0.0 };
         a.lay();
         println!("a house of {} parts, drawn as {} pieces of {} shapes, and a car", a.block.wreck.parts.len(), a.drawn.len(), s.protos.len() - before);
         s.instances.extend_from_slice(&a.instances);
         Some(a)
-    }
-
-    /// Gives a piece of the car a shape.
-    fn known(&mut self, s: &mut Scene, p: &RenderPart) {
-        let skin = car_skin(p);
-        let material = vertex(Vec3::ZERO, Vec3::Y, skin).1;
-        s.protos.push(ScatterPrototype { lods: vec![ScatterLod { vertices: car_vertices(&p.mesh, skin), indices: p.mesh.indices.clone(), min_px: 0.0 }], material, two_sided: true });
-        let id = s.protos.len() as u32 - 1;
-        self.car.entry(p.id).or_default().push((id, p.mesh.positions.len()));
-        self.skin.insert(id, p.mesh.clone());
     }
 
     /// Works out where everything is drawn now.
@@ -317,16 +295,7 @@ impl Action {
             }
             i
         }));
-        let mut free = self.car.clone();
-        for p in self.block.car.render_parts() {
-            // what the car had no shape for when it was new is left out
-            if let Some((id, _)) = free.get_mut(&p.id).and_then(|f| (!f.is_empty()).then(|| f.remove(0))) {
-                self.instances.push(instance(site * p.model, id, 1, 0.0));
-            }
-        }
-        for (id, _) in free.into_values().flatten() {
-            self.instances.push(instance(Mat4::ZERO, id, 1, 0.0));
-        }
+        self.instances.extend(self.car.lay(&self.block.car, site));
         let on = if self.giant.since.is_some() { site * Mat4::from_translation(car_side(self.giant.pose().at)) } else { Mat4::ZERO };
         self.instances.push(instance(on, self.giant.proto, 1, 0.0));
     }
@@ -363,14 +332,7 @@ impl Action {
         }
         self.puffs.clear();
         // dents
-        let mut free = self.car.clone();
-        for p in self.block.car.render_parts() {
-            let Some((id, long)) = free.get_mut(&p.id).and_then(|f| (!f.is_empty()).then(|| f.remove(0))) else { continue };
-            if !Arc::ptr_eq(&self.skin[&id], &p.mesh) && p.mesh.positions.len() == long {
-                r.reshape(id, &car_vertices(&p.mesh, car_skin(&p)))?;
-                self.skin.insert(id, p.mesh);
-            }
-        }
+        self.car.follow(&self.block.car, r)?;
         if self.giant.since.is_some() {
             let pose = self.giant.pose();
             r.reshape(self.giant.proto, &self.giant.vertices(&pose))?;
@@ -458,12 +420,19 @@ impl Action {
     /// Builds the house up again, with the car in front of it and clean air over it.
     pub fn again(&mut self, r: &mut Renderer) {
         let ground = self.block.ground.clone();
-        self.block = Block::new(self.whole.0.clone(), ground, VehicleArchetype::VanguardMuscle, self.whole.1, Vec2::X);
+        self.block = Block::with_car(self.whole.0.clone(), ground, saloon, self.whole.1, Vec2::X);
+        self.car.renew();
         self.block.fire.haste = HASTE;
         self.giant.since = None;
         self.puffs.clear();
         self.look = 0.0;
         r.clear_air();
+    }
+
+    /// Whether the house stands on a place.
+    pub fn covers(&self, p: Vec2) -> bool {
+        let q = house_side(self.site.turn.inverse() * (Vec3::new(p.x, self.site.at.y, p.y) - self.site.at) + self.site.middle).truncate();
+        q.cmpge(self.plot[0]).all() && q.cmple(self.plot[1]).all()
     }
 
     /// Middle of the house on the island.
