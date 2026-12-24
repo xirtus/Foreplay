@@ -3,6 +3,7 @@
 //! +x. All shapes come from their [`Kind`].
 
 use crate::down::{BARB, fluff};
+use crate::hummingbird_inside::{self as inside, BONE, SOFT};
 use crate::macaw::{noise, quilt, top, tube};
 use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
 use crate::{corner, save, sheet, smooth};
@@ -255,7 +256,9 @@ fn splits(a: f32, down: f32) -> f32 {
 
 impl Bird {
     /// Standing, or in the air at that place of a beat with so much work.
-    pub fn new(kind: &'static Kind, beat: Option<[f32; 3]>, rng: &mut Rng) -> Self {
+    /// `coat`: 2 whole, 1 its muscles, 0 opened.
+    pub fn new(kind: &'static Kind, beat: Option<[f32; 3]>, coat: u8, rng: &mut Rng) -> Self {
+        let whole = coat == 2;
         let flying = beat.is_some();
         let body = kind.trunk(flying);
         let mut tris = Vec::new();
@@ -279,26 +282,28 @@ impl Bird {
             });
         }
         let eye = kind.shape(flying).eye;
-        sheet(&mut tris, SKIN, 300, 700, |u, v| {
-            let r = u * TAU - PI;
-            let end = kind.shape(flying).marks[2] + 10.0;
-            let a = v * v.sqrt() * end;
-            let p = body.at(a, r);
-            let n = body.out(a.max(1.6), r);
-            let near = if a < kind.shape(flying).marks[0] {
-                vec2(p.y - eye.x, p.z - eye.y).length()
-            } else {
-                99.0
-            };
-            let sink = 0.5 * kind.ball * smooth(kind.open + 0.8, kind.open - 0.8, near);
-            let mut c = corner(
-                p - n * sink,
-                n,
-                kind.skin(flying, p, a, r).unwrap_or(Vec3::NEG_ONE),
-            );
-            c.uv = vec2(a, r);
-            c
-        });
+        if whole {
+            sheet(&mut tris, SKIN, 300, 700, |u, v| {
+                let r = u * TAU - PI;
+                let end = kind.shape(flying).marks[2] + 10.0;
+                let a = v * v.sqrt() * end;
+                let p = body.at(a, r);
+                let n = body.out(a.max(1.6), r);
+                let near = if a < kind.shape(flying).marks[0] {
+                    vec2(p.y - eye.x, p.z - eye.y).length()
+                } else {
+                    99.0
+                };
+                let sink = 0.5 * kind.ball * smooth(kind.open + 0.8, kind.open - 0.8, near);
+                let mut c = corner(
+                    p - n * sink,
+                    n,
+                    kind.skin(flying, p, a, r).unwrap_or(Vec3::NEG_ONE),
+                );
+                c.uv = vec2(a, r);
+                c
+            });
+        }
         let sight = Sight::new(kind);
         let (mut eyes, mut gaze) = ([Vec3::ZERO; 2], [Vec3::ZERO; 2]);
         let (at, n) = kind.eye(&body, flying);
@@ -352,13 +357,17 @@ impl Bird {
             sight,
             from: Vec3::Z,
         };
-        for f in kind.dress(&body, flying) {
-            bird.put(f, &body, rng);
+        if whole {
+            for f in kind.dress(&body, flying) {
+                bird.put(f, &body, rng);
+            }
+        } else {
+            crate::seabird_inside::build(&mut bird.tris, kind, &body, eyes, coat == 0);
         }
         if let Some(beat) = beat {
             bird.aloft(beat);
         } else {
-            for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
+            for (i, side) in [1.0f32, -1.0].into_iter().enumerate().filter(|_| whole) {
                 let l = kind.drumstick(side);
                 for f in kind.stocking(&l, 60 + i as u64) {
                     bird.put(f, &l, rng);
@@ -604,6 +613,10 @@ impl Bird {
             return make(colour, colour * 0.42, rough, gloss, n);
         }
         match kind {
+            BONE..=SOFT => {
+                let (colour, rough, gloss, n) = inside::look(kind, c);
+                plain(colour, rough, gloss, n)
+            }
             BARB => make(c.colour, c.colour * 0.5, 0.6, 0.012, c.n),
             SKIN if c.colour.x > 0.0 => {
                 // Naked: fine folds round the eye.
@@ -849,7 +862,16 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
         "under" => Some([0.12, 0.35, -0.15]),
         _ => None,
     };
-    let mut bird = Bird::new(kind, beat, &mut Rng(3));
+    let mut bird = Bird::new(
+        kind,
+        beat,
+        match part {
+            "muscles" => 1,
+            "inside" => 0,
+            _ => 2,
+        },
+        &mut Rng(3),
+    );
     println!("{} triangles", bird.tris.len());
     // Sizes go by the bird: its middle, and how long it is.
     let line = kind.shape(beat.is_some()).line;
@@ -875,6 +897,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
     let (eye, to, view, open) = match part {
         "head" => (vec3(4.6, 0.40, 2.6) * face, head, 0.30, 1.1),
         "back" => (vec3(1.7, 0.75, -1.9) * long, mid, 0.50, 5.0),
+        "muscles" | "inside" => (vec3(3.4, 0.15, 0.7) * long, mid, 0.36, 3.0),
         "side" => (vec3(3.6, 0.10, 0.0) * long, mid, 0.31, 5.0),
         "feet" => (
             vec3(0.62, 0.32, 0.95) * long,
