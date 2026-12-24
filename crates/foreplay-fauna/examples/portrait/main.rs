@@ -1,6 +1,6 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|bee|bee-head|bee-wing|sealion|sealion-head|sealion-bare|batray|batray-head|shark|shark-head|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|otter|otter-head|otter-side|otter-bare|flamingo|flamingo-head|flamingo-feet|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|bee|bee-head|bee-wing|sealion|sealion-head|sealion-bare|batray|batray-head|shark|shark-head|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod batray;
 mod beast;
@@ -9,6 +9,7 @@ mod camel;
 mod condor;
 mod down;
 mod flamingo;
+mod flamingo_inside;
 mod garibaldi;
 mod hummingbird;
 mod hummingbird_inside;
@@ -16,6 +17,7 @@ mod jelly;
 mod leopard;
 mod macaw;
 mod otter;
+mod otter_inside;
 mod sealion;
 mod toucan;
 mod trace;
@@ -881,7 +883,14 @@ fn hover(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
 
 fn lagoon(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
-    let mut bird = flamingo::Flamingo::new(&mut Rng(3));
+    let mut bird = flamingo::Flamingo::new(
+        &mut Rng(3),
+        match what {
+            "flamingo-inside" => 0,
+            "flamingo-muscles" => 1,
+            _ => 2,
+        },
+    );
     println!("{} triangles", bird.tris.len());
     let (from, to, view, open) = match what {
         "flamingo" => (
@@ -889,6 +898,12 @@ fn lagoon(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             vec3(0.0, -178.0, 6.0),
             0.172,
             14.0,
+        ),
+        "flamingo-inside" | "flamingo-muscles" => (
+            vec3(5200.0, 330.0, 900.0),
+            vec3(0.0, -60.0, 20.0),
+            0.108,
+            5.0,
         ),
         "flamingo-head" => (
             vec3(2300.0, 150.0, 700.0),
@@ -1033,10 +1048,20 @@ fn kelp(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
     let (cells, hairs) = match what {
         "otter-bare" => ([0.0010, 0.0024], [0, 0]),
+        "otter-inside" | "otter-muscles" => ([0.002; 2], [0, 0]),
         "otter-head" => ([0.0006, 0.0024], [1_100_000, 700_000]),
         _ => ([0.0010, 0.0020], [600_000, 1_500_000]),
     };
-    let mut otter = otter::Otter::new(cells, hairs, &mut Rng(3));
+    let mut otter = otter::Otter::new(
+        cells,
+        hairs,
+        match what {
+            "otter-inside" => 0,
+            "otter-muscles" => 1,
+            _ => 2,
+        },
+        &mut Rng(3),
+    );
     println!(
         "{} triangles, {:.1} s",
         otter.tris.len(),
@@ -1049,6 +1074,9 @@ fn kelp(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             0.096,
             0.010,
         ),
+        "otter-inside" | "otter-muscles" => {
+            (vec3(1.0, 3.6, 4.3), vec3(0.50, 0.16, 0.0), 0.146, 0.003)
+        }
         "otter-side" => (vec3(0.0, 1.4, 5.0), vec3(0.44, 0.06, 0.0), 0.17, 0.004),
         _ => (vec3(2.0, 1.05, 4.3), vec3(0.41, 0.050, 0.0), 0.156, 0.014),
     };
