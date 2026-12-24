@@ -2,7 +2,7 @@
 //! `foreplay_fauna::dolphin`. One unit is the length of the first of them
 //! from snout to the notch of its flukes.
 
-use crate::eye::{self, AnimalEye};
+use crate::eye;
 use crate::garibaldi::noise;
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::whale::{Swim, motes_beyond};
@@ -109,14 +109,9 @@ fn one(tris: &mut Vec<Tri>, plan: &Plan, swim: Swim, fine: usize) {
         }
     }
     for at in plan.eyes() {
-        let who = match plan.coat {
-            Coat::Sperm => AnimalEye::SpermWhale,
-            Coat::Dolphin => AnimalEye::Dolphin,
-            Coat::Orca => AnimalEye::Orca,
-        };
         eye::set(
             tris,
-            who,
+            plan.sight(),
             at,
             [vec3(-0.12, 0.0, at.z.signum()), Vec3::NEG_X],
             [plan.ball, 0.74 * plan.ball],

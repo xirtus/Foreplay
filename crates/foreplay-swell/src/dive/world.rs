@@ -117,6 +117,7 @@ pub struct Dive {
     first_find: usize,
     first_beast: usize,
     own_eyes: usize,
+    own_hair: usize,
     count: u32,
     ping: f32,
     drip: f32,
@@ -173,6 +174,7 @@ impl Dive {
             first_find: 0,
             first_beast: 0,
             own_eyes: 0,
+            own_hair: 0,
             count: 0,
             ping: 0.0,
             drip: 0.0,
@@ -209,6 +211,8 @@ impl Dive {
         }
         let (c, i) = self.figure.eyeballs();
         self.own_eyes = look.add_beast(&[(&c, &i, 60.0)]);
+        let (c, i) = self.figure.hair();
+        self.own_hair = look.add_beast(&[(&c, &i, 60.0)]);
     }
 
     fn say(&mut self, words: impl Into<String>) {
@@ -649,13 +653,15 @@ impl Dive {
             let near = |i: &u32| Vec3::from(all.corners[*i as usize].at).distance_squared(head) < 0.052;
             all.tris = all.tris.chunks_exact(3).filter(|t| !t.iter().any(near)).flatten().copied().collect();
         }
-        look.set_rider(&all.corners, &all.tris);
+        look.set_rider(&all.corners, &all.tris, &self.figure.places);
         if own {
             // they look at what matters most: a shark that comes, or where they are going
             let to = self.sharks.danger().unwrap_or(self.diver.at + self.aim * 8.0);
             let first = self.bones.len() as u32;
             self.bones.extend(self.figure.looks_at(to, self.time));
-            self.beasts.push(Beast { model: self.own_eyes, first, size: 1.0, tint: Vec3::ONE, at: self.figure.eyes().0 });
+            let at = self.figure.eyes().0;
+            self.beasts.push(Beast { model: self.own_eyes, first, size: 1.0, tint: Vec3::ONE, at });
+            self.beasts.push(Beast { model: self.own_hair, first: first + 2, size: 1.0, tint: Vec3::ONE, at });
         }
         self.pieces.clear();
         let white = Vec3::ONE;
