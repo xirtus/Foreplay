@@ -5,10 +5,10 @@
 use crate::garibaldi::{noise, ripple};
 use crate::leopard::{GRASS, SAND, bottom, ground, level};
 use crate::macaw::tube;
-use crate::otter::{both, cut, egg, join, limb, nets, slope};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
+use foreplay_fauna::shape::{both, cut, egg, join, limb, nets, slope};
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;

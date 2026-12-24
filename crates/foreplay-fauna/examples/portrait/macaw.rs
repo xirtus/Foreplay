@@ -7,6 +7,7 @@ use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{PLAIN, bent, corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::{AnimalEye, EyeRecipe, IrisMaps};
+pub use foreplay_fauna::shape::{luck as hash, spots as noise};
 use foreplay_fauna::{Feather3, Loft, Slice, Vane, coat};
 use std::f32::consts::{PI, TAU};
 
@@ -33,21 +34,6 @@ const ALULA: u8 = 9;
 
 const SCARLET: Vec3 = Vec3::new(0.56, 0.018, 0.008);
 const BLUE: Vec3 = Vec3::new(0.022, 0.105, 0.330);
-
-pub fn hash(a: f32, b: f32) -> f32 {
-    let x = (a * 127.1 + b * 311.7).sin() * 43_758.547;
-    x - x.floor()
-}
-
-/// Smooth noise, -1..1.
-pub fn noise(p: Vec2) -> f32 {
-    let (i, f) = (p.floor(), p - p.floor());
-    let w = f * f * (Vec2::splat(3.0) - 2.0 * f);
-    let at = |x: f32, y: f32| hash(i.x + x, i.y + y);
-    let a = at(0.0, 0.0) + (at(1.0, 0.0) - at(0.0, 0.0)) * w.x;
-    let b = at(0.0, 1.0) + (at(1.0, 1.0) - at(0.0, 1.0)) * w.x;
-    (a + (b - a) * w.y) * 2.0 - 1.0
-}
 
 fn rough(p: Vec2) -> f32 {
     noise(p) + 0.5 * noise(p * 2.1 + 7.0) + 0.25 * noise(p * 4.3 + 3.0)

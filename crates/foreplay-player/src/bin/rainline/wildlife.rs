@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The deer of the ravine, and those who live beside them or off them: a bear,
-//! two wolves, a lynx and two raccoons.
+//! two wolves, a lynx and two raccoons, and two condors over them all.
 //!
 //! Eris lives their lives: when each one is hungry, thirsty, tired or afraid,
 //! and where it goes for it. Fauna grows their bodies and moves them. This
@@ -15,6 +15,7 @@ use foreplay_eris::living::land::{Land, PlaceKind, Spot};
 use foreplay_eris::living::life::{Act, HOUR, Id, Species};
 use foreplay_eris::living::story::What;
 use foreplay_eris::living::world::World as Life;
+use foreplay_fauna::condor::{self, Flight};
 use foreplay_fauna::{Body, Head, Intent, Plan, Walker};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -91,6 +92,9 @@ const ALL: [(Kind, u64); 10] = [
     (RACCOON, 1),
     (RACCOON, 8),
 ];
+
+/// How far out the condors circle.
+const CIRCLE: [f32; 2] = [23.0, 31.0];
 
 const WEST: f32 = -45.0;
 const NORTH: f32 = -58.0;
@@ -594,6 +598,10 @@ pub(super) struct Wildlife {
     ground: Ground,
     life: Life,
     herd: Vec<Beast>,
+    /// Two condors on the air that rises here, and the middle of their circles.
+    condors: [Flight; 2],
+    aloft: Vec3,
+    wings: Vec<Vec3>,
     /// Their skins, each with its place among the bones already in it. None until
     /// they have grown: see [`Self::arrive`].
     pub(super) meshes: Vec<Mesh>,
@@ -676,7 +684,25 @@ impl Wildlife {
                 dice: 977 * (i as u32 + 1),
             });
         }
+        // Clear of the highest tree.
+        let mid = Vec3::new(-4.0, 0.0, 4.0);
+        let top = world
+            .solid
+            .vertices
+            .iter()
+            .map(|v| Vec3::from(v.position))
+            .filter(|p| (p.with_y(0.0) - mid).length() < CIRCLE[1] + 8.0)
+            .fold(ground.at(Vec2::new(mid.x, mid.z)), |y, p| y.max(p.y));
+        let aloft = mid.with_y(top + 12.0);
+        let condors = [0, 1].map(|i| {
+            let side = [1.0, -1.0][i] * CIRCLE[i];
+            let at = aloft + Vec3::new(side, 5.0 * i as f32, 0.0);
+            Flight::new(at, [PI, 0.0][i], 40.0 * i as f32)
+        });
         Ok(Self {
+            condors,
+            aloft,
+            wings: Vec::new(),
             ground,
             life,
             herd,
@@ -686,7 +712,7 @@ impl Wildlife {
         })
     }
 
-    /// Grows all the bodies, which takes a while: do it on a thread of its own.
+    /// Grows all the bodies, the herd's and one condor's, which takes a while: do it on a thread of its own.
     pub(super) fn grow() -> Result<Vec<Body>, String> {
         let next = std::sync::atomic::AtomicUsize::new(0);
         let done = std::sync::Mutex::new(Vec::new());
@@ -710,14 +736,13 @@ impl Wildlife {
             }
         });
         let mut done = done.into_inner().map_err(|_| "an animal did not grow")?;
-        ALL.iter()
-            .map(|(kind, seed)| {
-                let of = (kind.species as usize, *seed);
-                let i = done.iter().position(|d| d.0 == of);
-                i.map(|i| done.swap_remove(i).1)
-                    .ok_or_else(|| "an animal did not grow".into())
-            })
-            .collect()
+        let herd = ALL.iter().map(|(kind, seed)| {
+            let of = (kind.species as usize, *seed);
+            let i = done.iter().position(|d| d.0 == of);
+            i.map(|i| done.swap_remove(i).1)
+                .ok_or_else(|| "an animal did not grow".into())
+        });
+        herd.chain(std::iter::once(Ok(condor::grow()))).collect()
     }
 
     /// Gives everybody the body that has grown for them.
@@ -735,15 +760,23 @@ impl Wildlife {
             self.meshes.push(skinned(body, bones));
             bones += body.rest.len() as u32;
         }
+        if let Some(body) = bodies.get(self.herd.len()) {
+            self.wings.clone_from(&body.rest);
+            for _ in 0..self.condors.len() {
+                self.meshes.push(skinned(body, bones));
+                bones += body.rest.len() as u32;
+            }
+        }
     }
 
-    /// Bones of the whole herd.
+    /// Bones of everybody.
     pub(super) fn bones(&self) -> usize {
-        self.herd.iter().map(|d| d.rest.len()).sum()
+        self.herd.iter().map(|d| d.rest.len()).sum::<usize>()
+            + self.condors.len() * self.wings.len()
     }
 
     /// Every bone as a turn and a shift from where it is at rest. After them, for
-    /// each animal: its middle, how far it is down, which way it faces and its size,
+    /// each animal that walks: its middle, how far it is down, which way it faces and its size,
     /// and its four feet.
     pub(super) fn poses(&self) -> Vec<([f32; 4], [f32; 4])> {
         let touches = self.herd.iter().flat_map(|d| {
@@ -785,11 +818,29 @@ impl Wildlife {
                     });
                 set.collect::<Vec<_>>()
             })
+            .chain(self.condors.iter().flat_map(|bird| {
+                let joints = bird.pose().joints;
+                let set = joints
+                    .into_iter()
+                    .zip(&self.wings)
+                    .map(|((turn, start), &rest)| {
+                        (
+                            turn.to_array(),
+                            (start - turn * rest).extend(0.0).to_array(),
+                        )
+                    });
+                set.collect::<Vec<_>>()
+            }))
             .chain(touches)
             .collect()
     }
 
-    /// Where each of them is, and what it does.
+    /// The two in the air.
+    pub(super) fn condors(&self) -> &[Flight; 2] {
+        &self.condors
+    }
+
+    /// Where each of the herd is, and what it does.
     pub(super) fn herd(&self) -> impl Iterator<Item = (Vec3, f32, Doing, Species)> {
         self.herd
             .iter()
@@ -820,6 +871,10 @@ impl Wildlife {
             left -= step;
             for i in 0..self.herd.len() {
                 self.step(i, step, player);
+            }
+            for (i, bird) in self.condors.iter_mut().enumerate() {
+                let up = Vec3::Y * 5.0 * i as f32;
+                bird.step(step, self.aloft + up, CIRCLE[i]);
             }
         }
     }

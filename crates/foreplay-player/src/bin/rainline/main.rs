@@ -650,7 +650,29 @@ fn capture_wildlife(output: &Path) -> Result<(), Box<dyn Error>> {
     let mut wild = wildlife::Wildlife::new(&world)?;
     wild.arrive(&wildlife::Wildlife::grow()?);
     let mut graphics = graphics::Graphics::offscreen(&world, 960, 600)?;
-    graphics.set_wildlife(&wild.meshes, wild.bones());
+    graphics.set_wildlife(&wild.meshes, wild.bones(), wild.herd().count());
+    // The condors, from the air beside one.
+    for _ in 0..400 {
+        wild.frame(0.05, None);
+    }
+    for (name, i, off) in [
+        ("condor-front", 0, Vec3::new(1.6, 0.9, 3.6)),
+        ("condor-below", 0, Vec3::new(2.4, -4.2, 1.5)),
+        ("condor-beat", 1, Vec3::new(-3.4, 1.7, -2.6)),
+    ] {
+        let bird = wild.condors()[i].at;
+        graphics.pose_wildlife(&wild.poses());
+        let view = View {
+            eye: bird + off,
+            target: bird,
+            fov: 40.0,
+        };
+        let image = graphics.capture(view, 0.0)?;
+        image.save(output.join(format!("{name}.png")))?;
+        for _ in 0..70 {
+            wild.frame(0.05, None);
+        }
+    }
     let mut time = 0.0;
     let mut shoot = |wild: &wildlife::Wildlife, i: usize, far: f32, name: &str, time: f32| {
         let (at, yaw, doing, who) = wild.herd().nth(i).ok_or("no such animal")?;
