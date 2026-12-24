@@ -15,7 +15,8 @@ use foreplay_eris::living::land::{Land, PlaceKind, Spot};
 use foreplay_eris::living::life::{Act, HOUR, Id, Species};
 use foreplay_eris::living::story::What;
 use foreplay_eris::living::world::World as Life;
-use foreplay_fauna::condor::{self, Flight};
+use foreplay_fauna::condor;
+use foreplay_fauna::wing::Flight;
 use foreplay_fauna::{Body, Head, Intent, Plan, Walker};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -697,7 +698,7 @@ impl Wildlife {
         let condors = [0, 1].map(|i| {
             let side = [1.0, -1.0][i] * CIRCLE[i];
             let at = aloft + Vec3::new(side, 5.0 * i as f32, 0.0);
-            Flight::new(at, [PI, 0.0][i], 40.0 * i as f32)
+            condor::flight(at, [PI, 0.0][i], 40.0 * i as f32)
         });
         Ok(Self {
             condors,
