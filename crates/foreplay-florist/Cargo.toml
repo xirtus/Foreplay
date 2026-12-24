@@ -28,6 +28,7 @@ foreplay-quarry = { path = "../foreplay-quarry" }
 foreplay-polyamour = { path = "../foreplay-polyamour" }
 foreplay-homestead = { path = "../foreplay-homestead" }
 foreplay-fauna = { path = "../foreplay-fauna" }
+foreplay-seaflora = { path = "../foreplay-seaflora" }
 bevy_math = { workspace = true }
 serde_json = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }

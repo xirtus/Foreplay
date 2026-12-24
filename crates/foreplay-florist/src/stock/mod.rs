@@ -21,6 +21,9 @@ pub fn shelf() -> Shelf {
     plants::put(&mut s);
     buildings::put(&mut s);
     animals::put(&mut s);
+    for k in foreplay_seaflora::kinds::kinds() {
+        s.add_shared(k);
+    }
     s
 }
 
