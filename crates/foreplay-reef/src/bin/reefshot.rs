@@ -419,7 +419,7 @@ fn main() {
                 // as fine as the eye can tell
                 let seen = |size: f32, at: Vec3| {
                     let far = 2.0 * size / eye.distance(at).max(0.1);
-                    [0.10, 0.035, 0.012].iter().filter(|l| far < **l).count()
+                    [0.24, 0.05, 0.010].iter().filter(|l| far < **l).count()
                 };
                 let wide = part.lods[0].vertices.iter();
                 let wide = wide.map(|v| Vec3::from(v.pos).length()).fold(0.0, f32::max);
