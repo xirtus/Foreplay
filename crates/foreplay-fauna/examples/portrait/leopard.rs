@@ -11,8 +11,8 @@ use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::leopard::{BALL, Blade, eyes, fins, flank};
 use std::f32::consts::TAU;
 
-const SKIN: u16 = 1;
-const FIN: u16 = 2;
+pub const SKIN: u16 = 1;
+pub const FIN: u16 = 2;
 pub const SAND: u16 = 4;
 pub const GRASS: u16 = 5;
 
@@ -111,28 +111,12 @@ impl Leopard {
                 make(colour, Vec3::ZERO, rough, gloss, n)
             }
             SKIN | FIN => {
-                // Skin of tiny teeth: a sheen that runs along it.
-                let q = if kind == SKIN {
-                    vec2(c.uv.x * 900.0, c.uv.y * 260.0)
-                } else {
-                    c.uv * 180.0
-                };
-                let near = smooth(0.0012, 0.0002, fine);
-                let g = vec3(noise(q * vec2(1.0, 2.0)), noise(q + 9.0), noise(q + 23.0))
-                    * (0.05 + 0.13 * near);
-                let grain = 1.0 + 0.10 * near * noise(q * 1.3 + 5.0) + 0.05 * noise(q * 0.3);
                 let thin = if kind == FIN {
                     smooth(0.55, 1.0, c.uv.x) * 0.30
                 } else {
                     0.0
                 };
-                make(
-                    c.colour * net * grain,
-                    c.colour * thin * net,
-                    0.42,
-                    0.034,
-                    (c.n + g).normalize(),
-                )
+                make(c.colour * net, c.colour * thin * net, 0.42, 0.034, c.n)
             }
             SAND | GRASS => ground(kind, c, fine),
             _ => None,

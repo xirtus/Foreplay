@@ -2375,6 +2375,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-ombre"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "image",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-people"
 version = "0.1.0"
 dependencies = [

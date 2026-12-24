@@ -404,7 +404,7 @@ fn effort(m: &FaceMuscles) -> f32 {
         m.cheek_puff, m.cheek_suck, m.funnel, m.roll_upper_lip, m.roll_lower_lip, m.lip_press,
         m.lip_tighten, m.lips_together, m.zygomaticus_minor, m.nostril_flare, m.nostril_press,
     ];
-    let single = [m.mentalis, m.jaw_open, m.upper_lip_shrug, m.jaw_side, m.jaw_forward, m.mouth_side, m.tongue_out];
+    let single = [m.mentalis, m.jaw_open, m.upper_lip_shrug, m.jaw_side, m.jaw_forward, m.mouth_side, m.tongue_out.max(0.0)];
     pairs.into_iter().flatten().chain(single).fold(0.0, |a, v| a.max(v.abs()))
 }
 

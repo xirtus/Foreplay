@@ -18,6 +18,7 @@ use crate::wing::{
     Arm, Clay, Flight, Held, Laid, Manner, RUDDER, SKULL, TRUNK, Wing, hinges, level,
 };
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_eyes::AnimalEye;
 use std::f32::consts::{PI, TAU};
 
 pub const DISC: u8 = 0;
@@ -962,23 +963,13 @@ fn face(c: &mut Clay, flying: bool) {
         let n = vec3(side * 0.13, 0.03, 1.0).normalize();
         let x = n.cross(Vec3::Y).normalize();
         let y = x.cross(n);
-        // Out to the black rim of the lids.
-        let ball = |k: usize| {
-            let far = (k / 25) as f32 / 14.0;
-            let (sin, cos) = (far * 0.86).sin_cos();
-            let a = (k % 25) as f32 / 24.0 * TAU;
-            let d = n * cos + (x * a.cos() + y * a.sin()) * sin;
-            let rho = sin * BALL / OPEN;
-            let gold =
-                vec3(0.74, 0.46, 0.030).lerp(vec3(0.66, 0.54, 0.075), smooth(0.6, 0.92, rho));
-            let colour = Vec3::splat(0.002)
-                .lerp(gold, smooth(0.44, 0.52, rho))
-                .lerp(Vec3::splat(0.006), smooth(0.93, 1.02, rho));
-            (at + d * BALL, colour)
-        };
-        let grid: Vec<_> = (0..25 * 15).map(ball).collect();
-        let out = |k: usize| (grid[k].0 - at) / BALL;
-        c.sheet(24, 14, &grid, out, [0.05, 0.0], |_| only(SKULL));
+        c.eye(
+            AnimalEye::Owl,
+            SKULL,
+            at,
+            [n * BALL, Vec3::NEG_X * side],
+            OPEN / BALL,
+        );
         if !flying {
             // The upper lid waits under the brow and turns down over the eye.
             let lid = |k: usize| {

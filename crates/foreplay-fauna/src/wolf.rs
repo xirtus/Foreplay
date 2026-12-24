@@ -125,7 +125,7 @@ impl Plan {
                 whiskers: ([0.0, 0.7761, 0.7388], 0.070),
                 easy: [0.30, 0.10, -0.14],
                 graze: [1.12, 0.60, -0.92],
-                bow: 2.0,
+                bow: 2.4,
                 flag: 0.70,
                 gaits: vec![
                     Gait {

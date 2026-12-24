@@ -547,6 +547,12 @@ fn creature(it: &Creature, get: &dyn Fn(usize, &str) -> String) {
         }
         let mut camera = Camera::new(c + way * long * 2.0, c, 2.1);
         camera.fine = (it.size * 1.1).min(1.0);
+        if let ("eye", Some(e)) = (view.as_str(), body.eyes.first()) {
+            let (at, turn) = e.posed(&body.rest, &pose);
+            let from = turn * vec3(0.10, 0.12, 1.0);
+            camera = Camera::new(at + from * 16.0 * e.radius, at, 3.4);
+            camera.fine = (it.size * 1.1).min(1.0);
+        }
         // A tail that hangs below the feet needs a branch to sit on.
         let perched = !matches!(view.as_str(), "head" | "profile")
             && act == Act::Rest
@@ -578,10 +584,93 @@ fn creature(it: &Creature, get: &dyn Fn(usize, &str) -> String) {
         .expect("the picture could not be saved");
 }
 
+/// The bodies that games get of the grown swimmers and birds: `game NAME`
+/// shows one from `eye`, `head` or `side`, at rest.
+fn game(get: &dyn Fn(usize, &str) -> String) {
+    use foreplay_fauna as f;
+    let name = get(2, "otter");
+    let mut body = match name.as_str() {
+        "sealion" => f::sea_lion::grow(),
+        "white" => f::shark::GREAT_WHITE.grow(),
+        "leopard" => f::leopard::grow(),
+        "ray" => f::batray::grow(),
+        "orca" => f::dolphin::ORCA_BULL.grow(),
+        "dolphin" => f::dolphin::BOTTLENOSE.grow(),
+        "sperm" => f::dolphin::SPERM_BULL.grow(),
+        "whale" => f::whale::grow(false),
+        "turtle" => f::turtle::grow(),
+        "salmon" => f::salmon::grow(),
+        "garibaldi" => f::garibaldi::grow(),
+        "condor" => f::condor::grow(),
+        "crow" => f::crow::grow(),
+        "owl" => f::owl::grow(),
+        "macaw" => f::macaw::grow(),
+        "toucan" => f::toucan::grow(),
+        "flamingo" => f::flamingo::grow(),
+        _ => f::sea_otter::grow(60_000),
+    };
+    // All eyes at one size: the camera does not go near enough to small ones.
+    let k = 0.03 / body.eyes.first().map_or(0.03, |e| e.radius);
+    for v in &mut body.vertices {
+        v.pos *= k;
+        v.hair *= k;
+    }
+    body.rest.iter_mut().for_each(|p| *p *= k);
+    for e in &mut body.eyes {
+        (e.at, e.radius) = (e.at * k, e.radius * k);
+    }
+    let still = |p: &Vec3| (bevy_math::Quat::IDENTITY, *p);
+    let pose = Pose {
+        joints: body.rest.iter().map(still).collect(),
+        stream: Vec3::ZERO,
+        effort: f::Effort::default(),
+    };
+    let ball = body.eyes.first().expect("it has eyes");
+    let recipe = EyeRecipe::animal(ball.who, 3);
+    let eye = Eye::new(recipe.anatomy, &recipe.iris, &recipe.sclera);
+    let out = (ball.at * vec3(1.0, 0.0, 0.0)).normalize_or(Vec3::X);
+    let far = match get(3, "eye").as_str() {
+        "head" => 60.0,
+        "side" => 400.0,
+        _ => 14.0,
+    };
+    let from = (ball.gaze + 0.5 * out).normalize() * far * ball.radius;
+    let mut camera = Camera::new(ball.at + from, ball.at, 3.0);
+    camera.fine = 0.2;
+    let (w, h) = (900, 675);
+    let mut sheet = image::RgbImage::new(w as u32, h as u32);
+    let mut shape = layer(&body, None, None, false, &pose);
+    // Nothing that reaches behind the camera.
+    let ahead = |i: &u32| (shape.2[*i as usize].0 - camera.eye).dot(camera.ahead) > 0.01;
+    shape.1 = shape
+        .1
+        .chunks_exact(3)
+        .filter(|t| t.iter().all(ahead))
+        .flatten()
+        .copied()
+        .collect();
+    let pic = draw(
+        &shape,
+        &body,
+        &eye,
+        (&pose, ball.at),
+        &camera,
+        (w, h),
+        &|_| -99.0,
+    );
+    develop(&pic, &mut sheet, (0, 0), (w, h));
+    sheet
+        .save(get(0, "game.png"))
+        .expect("the picture could not be saved");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let get = |i: usize, or: &str| args.get(i).cloned().unwrap_or(or.into());
     let (out, who, what) = (get(0, "fauna.png"), get(1, "deer"), get(2, "stand"));
+    if who == "game" {
+        return game(&get);
+    }
     let frames: usize = get(3, "1").parse().unwrap_or(1);
     let view = get(4, "side");
     let seed = get(5, "3").parse().unwrap_or(3);

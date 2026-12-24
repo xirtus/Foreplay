@@ -6,11 +6,13 @@
 use crate::coat::smooth;
 use crate::flesh::Body;
 use crate::garibaldi::{along, noise};
+use crate::lids::Orbit;
 use crate::swim::{Stroke, Swimmer, spine_held};
 use crate::wing::{Clay, Held};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
+use foreplay_eyes::AnimalEye;
 use std::cell::Cell;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
 type Line = [[f32; 2]];
 
@@ -278,7 +280,8 @@ impl Blade<'_> {
             * (1.45 * u.sqrt() - 1.4 * u + 0.35 * u * u - 0.40 * u * u * u).max(0.0);
         let t = t * smooth(1.0, 0.96, v).max(0.1);
         let fray = 0.0011
-            * noise(vec2(v * 90.0, self.thick * 900.0))
+            * (0.55 * noise(vec2(v * 23.0, self.thick * 900.0))
+                + 0.30 * noise(vec2(v * 71.0, self.thick * 700.0)))
             * smooth(0.85, 1.0, u)
             * (2.2 - 1.2 * self.rays);
         let ray = 0.00018
@@ -608,19 +611,22 @@ pub fn grow() -> Body {
         }
     });
     for (at, side) in eyes().into_iter().zip([1.0f32, -1.0]) {
-        let spot = |k: usize| {
-            let (turn, rho) = ((k % 33) as f32 / 32.0 * TAU, (k / 33) as f32 / 18.0 * 1.5);
-            vec3(
-                turn.cos() * rho.sin(),
-                turn.sin() * rho.sin(),
-                side * rho.cos(),
-            )
-        };
-        let grid: Vec<(Vec3, Vec3)> = (0..33 * 19)
-            .map(|k| (set(at + spot(k) * BALL), iris(spot(k))))
-            .collect();
-        let out = |k: usize| (grid[k].0 - set(at)).normalize_or(Vec3::X * side);
-        c.sheet(32, 18, &grid, out, [0.06, 0.0], |_| lone(0));
+        let gaze = vec3(-0.12, 0.0, side).normalize() * BALL;
+        let far = |d: Vec3| set(at + d) - set(at);
+        Orbit {
+            who: AnimalEye::LeopardShark,
+            bone: 0,
+            at: set(at),
+            gaze: far(gaze),
+            nose: far(Vec3::NEG_X),
+            clear: 0.82,
+            open: vec2(0.96, 0.60),
+            oval: false,
+            reach: 0.80,
+            dark: 0.10,
+            edge: Vec3::splat(0.012),
+        }
+        .fit(&mut c);
     }
     c.done(&bones())
 }

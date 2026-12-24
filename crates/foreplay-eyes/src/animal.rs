@@ -199,7 +199,7 @@ impl AnimalEye {
             },
             Self::SeaOtter => Look {
                 dome: 1.25,
-                ..look(0.84, 0.42, [1.25, 0.80], [0.030, 0.016, 0.011], [0.042, 0.023, 0.016], RUFF)
+                ..look(0.84, 0.42, [1.25, 0.80], [0.012, 0.007, 0.005], [0.018, 0.010, 0.007], [0.008, 0.005, 0.004])
             },
             Self::Garibaldi => Look {
                 dome: 1.35,
@@ -230,10 +230,11 @@ impl AnimalEye {
                 white: DARK,
                 ..look(0.80, 0.46, round, [0.034, 0.022, 0.017], [0.022, 0.013, 0.010], [0.26, 0.31, 0.30])
             },
+            // Black to the lids; a paler thread where the iris ends.
             Self::WhiteShark => Look {
-                dome: 1.35,
-                white: Vec3::new(0.60, 0.58, 0.54),
-                ..look(0.90, 0.56, round, [0.010, 0.024, 0.060], [0.013, 0.032, 0.078], [0.012, 0.02, 0.04])
+                dome: 1.30,
+                white: Vec3::new(0.012, 0.011, 0.011),
+                ..look(0.92, 0.58, [0.96, 1.05], [0.005, 0.006, 0.008], [0.006, 0.008, 0.011], [0.020, 0.023, 0.027])
             },
             Self::Orca | Self::Dolphin | Self::BlueWhale | Self::SpermWhale => {
                 let (inner, outer) = match self {
@@ -276,6 +277,28 @@ struct Look {
     zone: f32,
     hue: Hue,
     white: Vec3,
+}
+
+impl AnimalEye {
+    /// Its colour from afar, for a plain ball in place of the grown eye:
+    /// `out` from the line it looks along, 1 at the rim of the clear front,
+    /// and `turn` round from the side of the nose.
+    #[must_use]
+    pub fn glance(self, out: f32, turn: f32) -> Vec3 {
+        let look = self.look();
+        if out > 1.0 {
+            return look.white;
+        }
+        let [x, y] = look.shape;
+        if (out * turn.cos() / x).hypot(out * turn.sin() / y) < look.open {
+            return Vec3::splat(0.002);
+        }
+        match look.hue {
+            Hue::Melanin(..) => Vec3::new(0.030, 0.018, 0.012),
+            Hue::Cells(c) if out > 0.93 => c.rim,
+            Hue::Cells(c) => c.inner.lerp(c.outer, ((out - look.open) / (0.9 - look.open)).clamp(0.0, 1.0)),
+        }
+    }
 }
 
 impl EyeRecipe {
