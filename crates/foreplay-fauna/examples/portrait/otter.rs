@@ -2,6 +2,8 @@
 //! forms, then given its two coats of hair, wet on the body and dry on the
 //! head. Shapes follow measured photographs (all CC0; see the study notes).
 
+use super::hummingbird_inside::{self as inside, BONE, SOFT};
+use super::otter_inside;
 use super::trace::{Corner, Matter, Rng, Tri};
 use super::{corner, sheet, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
@@ -71,12 +73,12 @@ pub fn both(p: Vec3) -> Vec3 {
 
 /// Where the head is and how it is turned. In its own frame it looks along X,
 /// its crown is at Y and its left at Z; the nose is 0.1 from the middle.
-struct Head {
-    at: Vec3,
-    turn: Quat,
+pub struct Head {
+    pub at: Vec3,
+    pub turn: Quat,
 }
 
-const EYE_AT: Vec3 = vec3(0.0378, 0.0170, 0.0418);
+pub const EYE_AT: Vec3 = vec3(0.0378, 0.0170, 0.0418);
 const BALL: f32 = 0.0098;
 const NOSE: Vec3 = vec3(0.0905, 0.0045, 0.0);
 const EAR: Vec3 = vec3(-0.043, -0.004, 0.0745);
@@ -93,7 +95,7 @@ impl Head {
     fn local(&self, p: Vec3) -> Vec3 {
         self.turn.inverse() * (p - self.at)
     }
-    fn world(&self, q: Vec3) -> Vec3 {
+    pub fn world(&self, q: Vec3) -> Vec3 {
         self.at + self.turn * q
     }
     /// Where an eye looks, in its own frame.
@@ -190,7 +192,7 @@ impl Head {
 }
 
 /// Bones of the limbs it folds over itself: shoulder, elbow, wrist, tips.
-const ARM: [Vec3; 4] = [
+pub const ARM: [Vec3; 4] = [
     vec3(0.225, 0.010, 0.088),
     vec3(0.352, 0.056, 0.122),
     vec3(0.306, 0.106, 0.046),
@@ -199,7 +201,7 @@ const ARM: [Vec3; 4] = [
 
 /// Hip, heel, and the way the paddle points: its left one stretched away,
 /// the right one folded over the belly.
-fn leg(left: bool) -> ([Vec3; 2], [Vec3; 3]) {
+pub fn leg(left: bool) -> ([Vec3; 2], [Vec3; 3]) {
     if left {
         let heel = vec3(0.690, 0.076, 0.105);
         let way = vec3(0.86, 0.42, 0.12).normalize();
@@ -220,7 +222,7 @@ fn frame(heel: Vec3, way: Vec3, wide: Vec3) -> [Vec3; 3] {
 
 /// Toe k of a paddle in its own flat frame: root, joint, tip. The fifth, on
 /// the outside, is the longest.
-fn toe(k: usize) -> [Vec2; 3] {
+pub fn toe(k: usize) -> [Vec2; 3] {
     let t = k as f32 / 4.0;
     let long = 0.108 + 0.058 * t;
     let lean = -0.27 + 0.62 * t;
@@ -331,7 +333,7 @@ fn paw(m: Vec3) -> f32 {
     d
 }
 
-fn finger(k: usize) -> [Vec3; 2] {
+pub fn finger(k: usize) -> [Vec3; 2] {
     let (a, b) = (ARM[2], ARM[3]);
     let way = (b - a).normalize();
     let wide = way.cross(vec3(0.45, 0.80, 0.35)).normalize();
@@ -592,20 +594,23 @@ pub struct Otter {
 }
 
 impl Otter {
-    pub fn new(cells: [f32; 2], hairs: [usize; 2], rng: &mut Rng) -> Self {
+    /// `coat` is 2 whole, 1 down to the muscles, 0 opened.
+    pub fn new(cells: [f32; 2], hairs: [usize; 2], coat: u8, rng: &mut Rng) -> Self {
         let head = Head::new();
         let mut tris = Vec::new();
-        let face = |p: Vec3| Head::far(head.local(p));
-        let reach = 0.125;
-        let grown = nets(head.at - reach, head.at + reach, cells[0], &face);
-        clothe(&mut tris, &grown, hairs[0], &|p| head_coat(&head, p), rng);
-        let grown = nets(
-            vec3(-0.06, -0.10, -0.20),
-            vec3(1.06, 0.30, 0.20),
-            cells[1],
-            &trunk,
-        );
-        clothe(&mut tris, &grown, hairs[1], &body_coat, rng);
+        if coat == 2 {
+            let face = |p: Vec3| Head::far(head.local(p));
+            let reach = 0.125;
+            let grown = nets(head.at - reach, head.at + reach, cells[0], &face);
+            clothe(&mut tris, &grown, hairs[0], &|p| head_coat(&head, p), rng);
+            let grown = nets(
+                vec3(-0.06, -0.10, -0.20),
+                vec3(1.06, 0.30, 0.20),
+                cells[1],
+                &trunk,
+            );
+            clothe(&mut tris, &grown, hairs[1], &body_coat, rng);
+        }
         for s in [1.0, -1.0] {
             let side = vec3(1.0, 1.0, s);
             sheet(&mut tris, EYE + u16::from(s < 0.0), 48, 32, |u, v| {
@@ -618,9 +623,27 @@ impl Otter {
                 )
             });
         }
-        whiskers(&mut tris, &head, rng);
+        if coat == 2 {
+            whiskers(&mut tris, &head, rng);
+        } else {
+            otter_inside::build(&mut tris, &head, coat == 0);
+        }
         claws(&mut tris);
-        sea(&mut tris, &head, rng);
+        if coat == 2 {
+            sea(&mut tris, &head, rng);
+        } else {
+            // Lying on the water, so that all of it can be seen.
+            for c in tris.iter_mut().flat_map(|t| &mut t.c) {
+                c.p.y += 0.175;
+            }
+            let from = tris.len();
+            sea(&mut tris, &head, rng);
+            let mut i = 0;
+            tris.retain(|t| {
+                i += 1;
+                i <= from || t.kind == WATER
+            });
+        }
         let face = head.world(vec3(0.03, -0.004, 0.0));
         Self {
             tris,
@@ -644,6 +667,16 @@ impl Otter {
             film: Vec2::ZERO,
         };
         Some(match kind {
+            BONE..=SOFT => {
+                // Its patterns count in millimetres.
+                let mm = Corner {
+                    p: c.p * 1000.0,
+                    uv: vec2(c.uv.x, c.uv.y * 1000.0),
+                    ..*c
+                };
+                let (colour, rough, gloss, n) = inside::look(kind, &mm);
+                plain(colour, rough, gloss, n)
+            }
             HAIR => Matter {
                 through: c.colour * (0.32 - 0.22 * c.uv.x),
                 ..plain(c.colour, 0.46 - 0.24 * c.uv.x, 0.030 + 0.022 * c.uv.x, c.n)

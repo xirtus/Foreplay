@@ -4,6 +4,8 @@
 //! CC0), the lengths of bill, shank and wing are AVONET's.
 
 use crate::down::{BARB, fluff};
+use crate::flamingo_inside;
+use crate::hummingbird_inside::{self as inside, BONE, SOFT};
 use crate::macaw::{bill, hash, noise, quilt, tube};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{bent, corner, sheet, smooth};
@@ -271,7 +273,9 @@ fn shore(x: f32, z: f32) -> f32 {
 }
 
 impl Flamingo {
-    pub fn new(rng: &mut Rng) -> Self {
+    /// `coat` is 2 with all its feathers, 1 down to the muscles, 0 opened.
+    pub fn new(rng: &mut Rng, coat_: u8) -> Self {
+        let whole = coat_ == 2;
         let (neck, body) = (neck(), trunk());
         let mut tris = Vec::new();
         // Near the eye of the photograph.
@@ -288,31 +292,32 @@ impl Flamingo {
                 }
             }
         }
-        sheet(&mut tris, SKIN, 200, 700, |u, v| {
-            let (a, r) = (v * v.sqrt() * (neck.long() - 1.0), u * TAU - PI);
-            let n = neck.out(a, r);
-            let hole = smooth(
-                8.5,
-                5.5,
-                vec2(a - eye_at.x, (r.abs() - eye_at.y) * 21.0).length(),
-            );
-            // Fine wrinkles where it is bare.
-            let fold = 0.22 * noise(vec2(a * 0.9, r * 16.0)) * smooth(40.0, 30.0, a);
-            let mut c = corner(neck.at(a, r) + n * (fold - 3.2 * hole), n, Vec3::ZERO);
-            c.uv = vec2(a, r);
-            c
-        });
-        sheet(&mut tris, SKIN, 120, 260, |u, v| {
-            let (a, r) = (v * 420.0, u * TAU - PI);
-            let n = body.out(a, r);
-            let mut c = corner(body.at(a, r) - n * 1.0, n, Vec3::ZERO);
-            c.uv = vec2(300.0, r);
-            c
-        });
-        velvet(&mut tris, &neck, eye_at, 330_000, rng);
-        // The front of the chest, where the coat of the body begins.
-        velvet(&mut tris, &body, Vec2::ZERO, 60_000, rng);
-
+        if whole {
+            sheet(&mut tris, SKIN, 200, 700, |u, v| {
+                let (a, r) = (v * v.sqrt() * (neck.long() - 1.0), u * TAU - PI);
+                let n = neck.out(a, r);
+                let hole = smooth(
+                    8.5,
+                    5.5,
+                    vec2(a - eye_at.x, (r.abs() - eye_at.y) * 21.0).length(),
+                );
+                // Fine wrinkles where it is bare.
+                let fold = 0.22 * noise(vec2(a * 0.9, r * 16.0)) * smooth(40.0, 30.0, a);
+                let mut c = corner(neck.at(a, r) + n * (fold - 3.2 * hole), n, Vec3::ZERO);
+                c.uv = vec2(a, r);
+                c
+            });
+            sheet(&mut tris, SKIN, 120, 260, |u, v| {
+                let (a, r) = (v * 420.0, u * TAU - PI);
+                let n = body.out(a, r);
+                let mut c = corner(body.at(a, r) - n * 1.0, n, Vec3::ZERO);
+                c.uv = vec2(300.0, r);
+                c
+            });
+            velvet(&mut tris, &neck, eye_at, 330_000, rng);
+            // The front of the chest, where the coat of the body begins.
+            velvet(&mut tris, &body, Vec2::ZERO, 60_000, rng);
+        }
         // Eyes: pale yellow, in a bare ring.
         let (mut eye, mut gaze) = ([Vec3::ZERO; 2], [Vec3::ZERO; 2]);
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
@@ -331,7 +336,7 @@ impl Flamingo {
             let x = n.cross(Vec3::Y).normalize();
             let y = n.cross(x);
             let y = if y.y < 0.0 { -y } else { y };
-            for (big, fat) in [(5.5, 0.62), (6.6, 0.75)] {
+            for (big, fat) in [(5.5, 0.62), (6.6, 0.75)].into_iter().filter(|_| whole) {
                 let way: Vec<Vec3> = (0..=40)
                     .map(|j| {
                         let t = j as f32 / 40.0 * TAU;
@@ -378,6 +383,9 @@ impl Flamingo {
             feathers.push(f);
         };
         for f in dress(&body) {
+            if !whole {
+                break;
+            }
             put(&mut tris, f, &body, rng);
         }
         // Legs. The joint that bends backwards is the ankle, not the knee.
@@ -402,7 +410,12 @@ impl Flamingo {
         {
             let sole = &mut feet[i];
             sole.y = lift(*sole) + 5.0;
-            leg(&mut tris, hip, hock, *sole);
+            leg(
+                &mut tris,
+                if whole { hip } else { hock + Vec3::Y * 30.0 },
+                hock,
+                *sole,
+            );
             foot(&mut tris, *sole, if i == 0 { 1.0 } else { -1.0 }, &|p| {
                 lift(p)
             });
@@ -423,9 +436,15 @@ impl Flamingo {
                     [0.2, 1.6],
                     1,
                 ))
-            }) {
+            })
+            .into_iter()
+            .filter(|_| whole)
+            {
                 put(&mut tris, f, &l, rng);
             }
+        }
+        if !whole {
+            flamingo_inside::build(&mut tris, [near_hock, far_hock], coat_ == 0);
         }
         land(&mut tris, ground, near_foot, &feet);
         println!("{} feathers besides the velvet of the neck", feathers.len());
@@ -469,6 +488,10 @@ impl Flamingo {
             );
         }
         match kind {
+            BONE..=SOFT => {
+                let (colour, rough, gloss, n) = inside::look(kind, c);
+                plain(colour, rough, gloss, n)
+            }
             BARB => make(c.colour, c.colour * 0.55, 0.6, 0.014, c.n),
             SKIN => {
                 let (a, r) = (c.uv.x, c.uv.y);
