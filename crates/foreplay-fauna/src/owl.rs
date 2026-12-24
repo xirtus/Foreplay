@@ -827,15 +827,18 @@ fn only(b: u8) -> Held {
 /// The upper lids of one that sits: a bone of their own.
 const LIDS: u8 = 3;
 
-/// A skin and the feathers on it, painted as a game sees them.
-fn coated(
+/// A skin and the feathers on it, painted as a game sees them: `paint` gives
+/// the skin its colour, `dye` a feather, `held` the bones that carry what is so
+/// far down the loft, and whether that is a feather of the tail.
+pub(crate) fn coated(
     c: &mut Clay,
     l: &Loft,
     feathers: &[Feather3],
     [from, to]: [f32; 2],
     [across, rows]: [usize; 2],
     paint: impl Fn(Vec3, f32, f32) -> Option<Vec3>,
-    bone: u8,
+    dye: impl Fn(&Feather3, f32, Vec3, f32) -> Vec3,
+    held: impl Fn(bool, f32) -> Held,
 ) {
     let spot = |k: usize| {
         let v = (k / (across + 1)) as f32 / rows as f32;
@@ -848,14 +851,16 @@ fn coated(
         .map(|k| {
             let (a, r) = spot(k);
             let p = l.at(a, r);
-            (p, paint(p, a, r).unwrap_or(DARK))
+            (p, paint(p, a, r).unwrap_or(Vec3::splat(0.02)))
         })
         .collect();
     let out = |k: usize| {
         let (a, r) = spot(k);
         l.out(a.max(1.6), r)
     };
-    c.sheet(across, rows, &grid, out, [0.85, 0.0], |_| only(bone));
+    c.sheet(across, rows, &grid, out, [0.85, 0.0], |k| {
+        held(false, spot(k).0)
+    });
     for f in feathers {
         let out = l.out(f.root.x, f.root.y);
         let at = l.at(f.root.x, f.root.y);
@@ -872,21 +877,24 @@ fn coated(
         if (0..rows * 3).any(|k| grid[k].0.distance(grid[k + 3].0) > far) {
             continue;
         }
-        let paint = |v: f32| tint(f, [v, 0.4, 0.2 * f.vane.half[0], v * long], at, run);
+        let paint = |v: f32| dye(f, v, at, run);
         if f.kind == TAIL {
-            let on = if bone == TRUNK { RUDDER } else { bone };
             for up in [1.0, -1.0] {
-                c.feather(f, [0.55, 0.6], paint, &grid, out * up, |_| only(on));
+                c.feather(f, [0.55, 0.6], paint, &grid, out * up, |_| {
+                    held(true, f.root.x)
+                });
             }
         } else {
-            c.feather(f, [0.75, 0.0], paint, &grid, out, |_| only(bone));
+            c.feather(f, [0.75, 0.0], paint, &grid, out, |v| {
+                held(false, f.root.x + 0.7 * v * long)
+            });
         }
     }
 }
 
 /// Every feather that matters from afar: all the large ones, and of the small
 /// ones a part, made larger.
-fn thinned(all: Vec<Feather3>) -> Vec<Feather3> {
+pub(crate) fn thinned(all: Vec<Feather3>) -> Vec<Feather3> {
     all.into_iter()
         .filter_map(|mut f| {
             let mixed = (f.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 44) as f32 * 1e-3;
@@ -904,6 +912,18 @@ fn thinned(all: Vec<Feather3>) -> Vec<Feather3> {
         .collect()
 }
 
+fn stained(f: &Feather3, v: f32, at: Vec3, run: f32) -> Vec3 {
+    tint(f, [v, 0.4, 0.2 * f.vane.half[0], v * f.vane.long], at, run)
+}
+
+fn crowned(_: bool, _: f32) -> Held {
+    only(SKULL)
+}
+
+fn seated(tail: bool, _: f32) -> Held {
+    only(if tail { RUDDER } else { TRUNK })
+}
+
 /// Head, eyes, bill and tufts.
 fn face(c: &mut Clay, flying: bool) {
     let skull = head(flying);
@@ -915,10 +935,19 @@ fn face(c: &mut Clay, flying: bool) {
         })
     };
     let coat = thinned(crown(&skull));
-    coated(c, &skull, &coat, [0.0, 125.0], [120, 90], paint, SKULL);
+    coated(
+        c,
+        &skull,
+        &coat,
+        [0.0, 125.0],
+        [120, 90],
+        paint,
+        stained,
+        crowned,
+    );
     for side in [1.0f32, -1.0] {
         let l = tuft(side);
-        let dark = |_: Vec3, _: f32, _: f32| None;
+        let dark = |_: Vec3, _: f32, _: f32| Some(DARK);
         coated(
             c,
             &l,
@@ -926,7 +955,8 @@ fn face(c: &mut Clay, flying: bool) {
             [0.0, 50.0],
             [12, 10],
             dark,
-            SKULL,
+            stained,
+            crowned,
         );
         let at = EYE * vec3(side, 1.0, 1.0);
         let n = vec3(side * 0.13, 0.03, 1.0).normalize();
@@ -1012,7 +1042,16 @@ pub fn grow() -> Body {
     let under =
         |_: Vec3, _: f32, r: f32| Some(GREY.lerp(WHITE, 0.3 * smooth(1.4, 2.0, r.abs())) * 0.7);
     let coat = thinned(dress(&body, true));
-    coated(&mut c, &body, &coat, [0.0, 400.0], [48, 60], under, TRUNK);
+    coated(
+        &mut c,
+        &body,
+        &coat,
+        [0.0, 400.0],
+        [48, 60],
+        under,
+        stained,
+        seated,
+    );
     for side in [1.0f32, -1.0] {
         spread(&mut c, side);
         // Feet drawn up under the tail.
@@ -1128,14 +1167,32 @@ pub fn sit() -> Body {
     let body = trunk(false);
     let under = |_: Vec3, _: f32, _: f32| Some(DARK * 1.3);
     let coat = thinned(dress(&body, false));
-    coated(&mut c, &body, &coat, [0.0, 400.0], [48, 60], under, TRUNK);
+    coated(
+        &mut c,
+        &body,
+        &coat,
+        [0.0, 400.0],
+        [48, 60],
+        under,
+        stained,
+        seated,
+    );
     let ground = [vec3(0.0, -392.0, -112.0), Vec3::X, Vec3::Z];
     for side in [1.0f32, -1.0] {
         let (lofts, claws) = foot(side, ground, 21.0);
         for (k, l) in lofts.iter().enumerate() {
             let white = |_: Vec3, _: f32, _: f32| Some(WHITE.lerp(BUFF, 0.4) * 0.7);
             let hairs = thinned(shaggy(l, k == 0, 60 + k as u64));
-            coated(&mut c, l, &hairs, [0.0, l.long()], [12, 10], white, TRUNK);
+            coated(
+                &mut c,
+                l,
+                &hairs,
+                [0.0, l.long()],
+                [12, 10],
+                white,
+                stained,
+                seated,
+            );
         }
         for way in claws {
             c.tube(
