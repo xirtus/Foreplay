@@ -191,7 +191,11 @@ impl FaceTissue {
         let strength = FaceStrength {
             brows: pair(0.14, 0.07),
             eyes: pair(0.10, 0.03),
-            smile: pair(0.12, 0.05),
+            // Lips are 1.6 times as uneven in a full smile as at rest (108 people
+            // filmed: "Fluctuating asymmetry of dynamic smiles", birmingham.elsevierpure.com
+            // file 70614446). Resting faces differ by about 1 mm, so the smile has
+            // to add about 1.2 mm.
+            smile: pair(0.12, 0.10),
             mouth: pair(0.12, 0.04),
         };
         let mut some = |often: f32, most: f32| {
@@ -832,7 +836,8 @@ mod tests {
         for (i, a) in acts.iter().enumerate() {
             assert_eq!(*a, FaceTissue::of(i as u64, build).weights(&smile));
             assert!(acts[..i].iter().all(|b| b != a));
-            assert!((0.5..0.95).contains(&a[32]));
+            // One side may lag well behind, as in life, but both smile.
+            assert!([a[32], a[33]].iter().all(|w| (0.4..1.0).contains(w)), "{} {}", a[32], a[33]);
         }
     }
 
