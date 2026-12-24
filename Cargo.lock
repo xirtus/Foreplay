@@ -1883,6 +1883,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-bouquet"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "foreplay-causeway"
 version = "1.1.0"
 dependencies = [
@@ -2077,6 +2086,7 @@ dependencies = [
  "bevy_math",
  "foreplay-eyes",
  "image",
+ "naga",
 ]
 
 [[package]]
@@ -2550,6 +2560,7 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "foreplay-bouquet",
  "image",
  "libm",
  "naga",
@@ -2602,11 +2613,13 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "foreplay-bouquet",
  "foreplay-quarry",
  "image",
  "libm",
  "naga",
  "pollster",
+ "serde_json",
  "wgpu",
 ]
 
@@ -2853,6 +2866,7 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "foreplay-eris",
+ "foreplay-eyes",
  "foreplay-fauna",
  "foreplay-motion",
  "foreplay-people",

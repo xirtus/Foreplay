@@ -33,3 +33,11 @@ cargo run --release -p foreplay-quarry --features render --bin rockshot -- OUT.p
 72-cell pebble. Cook at load or bake; it is not a per-frame job.
 
 Used by `foreplay-soil` for its field stones and pebbles.
+
+## On the shelf
+
+`foreplay_quarry::kinds::stock(&mut shelf)` puts eight stones (granite, sandstone, limestone,
+basalt, slate, gneiss, river cobbles, scree) on the shelf of `foreplay-bouquet`, with dials for
+size, roundness, height, layers, chips, cracks, roughness, how deep they sit and colour. Paint
+them on a map with `foreplay_bouquet::fill`. A draft for a moving slider takes about 0.3 s, the
+finished stone 2 to 6 s.

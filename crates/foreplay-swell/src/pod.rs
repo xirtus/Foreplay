@@ -6,7 +6,7 @@
 //! two race along in front of it and leap. The animals are Fauna's bottlenose
 //! dolphins, body, colours and tail beat; only their way is chosen here.
 
-use crate::look::{Bone, Corner, EACH, Hung};
+use crate::look::{Bone, Corner, EACH, Hung, packed};
 use crate::wave::{Wave, ease};
 use bevy_math::Vec3;
 use foreplay_fauna::dolphin::BOTTLENOSE;
@@ -125,7 +125,7 @@ impl Pod {
             .body
             .vertices
             .iter()
-            .map(|v| Hung { skin: Corner { at: v.pos.to_array(), normal: v.normal.to_array(), colour: v.colour.to_array(), kind: WET }, bones: v.bones, weights: v.weights })
+            .map(|v| Hung { skin: Corner { at: v.pos.to_array(), normal: v.normal.to_array(), colour: v.colour.to_array(), kind: WET }, bones: v.bones, weights: v.weights, grain: packed(v.grain) })
             .collect();
         (hung, &self.body.indices)
     }

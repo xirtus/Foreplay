@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/foreplay-swell",
+    "crates/foreplay-bouquet",
     "crates/foreplay-rumple",
     "crates/foreplay-isla",
     "crates/foreplay-drape",

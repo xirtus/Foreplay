@@ -20,6 +20,7 @@
 
 mod face;
 pub mod grid;
+pub mod kinds;
 pub mod mesh;
 pub mod noise;
 mod seat;
@@ -64,6 +65,8 @@ pub struct Rock {
     pub top: GroundGrid,
     /// Cubic metres, buried part included.
     pub volume: f32,
+    /// Signed distance on wider cells, right in its sign everywhere and in its size near the skin.
+    pub solid: grid::Grid,
     /// Largest distance of a vertex from the origin.
     pub reach: f32,
 }
@@ -92,6 +95,7 @@ pub fn quarry(spec: &StoneSpec) -> Result<Rock, String> {
         *d -= swell;
     }
     wide.close();
+    let solid = wide.clone();
     let targets: Vec<usize> = std::iter::successors(Some(full / 25), |t| Some(t / 5))
         .take_while(|t| *t >= 90)
         .collect();
@@ -140,6 +144,7 @@ pub fn quarry(spec: &StoneSpec) -> Result<Rock, String> {
         lithology: spec.lithology,
         footprint,
         top,
+        solid,
         volume: soups[0].volume(),
         reach: soups[0].p.iter().fold(0.0, |m, p| m.max(p.length())),
         lods,

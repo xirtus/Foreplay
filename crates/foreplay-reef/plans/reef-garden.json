@@ -1,0 +1,145 @@
+{
+ "patches": [
+  {
+   "id": 1,
+   "name": "Reef",
+   "seed": 5,
+   "shape": {
+    "line": {
+     "points": [
+      [
+       -9,
+       -7
+      ],
+      [
+       -3,
+       -3.5
+      ],
+      [
+       3,
+       -4.5
+      ],
+      [
+       9,
+       -9
+      ]
+     ],
+     "width": 3.5
+    }
+   },
+   "mix": [
+    {
+     "kind": "sea.reef_block",
+     "share": 1.0,
+     "settings": {
+      "size": {
+       "number": 2.4
+      },
+      "corals": {
+       "number": 0.75
+      }
+     }
+    },
+    {
+     "kind": "sea.reef_rubble",
+     "share": 0.5,
+     "settings": {}
+    }
+   ],
+   "rules": {
+    "thick": 1.3
+   }
+  },
+  {
+   "id": 2,
+   "name": "Coral garden",
+   "seed": 8,
+   "shape": {
+    "painted": [
+     {
+      "points": [
+       [
+        -3.5,
+        -0.5
+       ],
+       [
+        -1,
+        0.6
+       ],
+       [
+        1.2,
+        -0.4
+       ]
+      ],
+      "radius": 1.2
+     }
+    ]
+   },
+   "mix": [
+    {
+     "kind": "sea.staghorn",
+     "share": 1.0,
+     "settings": {
+      "size": {
+       "number": 0.8
+      }
+     }
+    },
+    {
+     "kind": "sea.table_coral",
+     "share": 0.7,
+     "settings": {
+      "size": {
+       "number": 1.1
+      }
+     }
+    },
+    {
+     "kind": "sea.brain_coral",
+     "share": 0.4,
+     "settings": {
+      "size": {
+       "number": 0.5
+      }
+     }
+    },
+    {
+     "kind": "sea.sea_fan",
+     "share": 0.7,
+     "settings": {
+      "size": {
+       "number": 0.7
+      }
+     }
+    },
+    {
+     "kind": "sea.boulder_coral",
+     "share": 0.4,
+     "settings": {
+      "size": {
+       "number": 0.8
+      }
+     }
+    },
+    {
+     "kind": "sea.plate_coral",
+     "share": 0.5,
+     "settings": {
+      "size": {
+       "number": 0.8
+      }
+     }
+    },
+    {
+     "kind": "sea.tube_sponge",
+     "share": 0.4,
+     "settings": {}
+    }
+   ],
+   "rules": {
+    "thick": 2.5,
+    "clump": 0.3
+   }
+  }
+ ]
+}

@@ -834,7 +834,7 @@
     "id": "fauna",
     "name": "Fauna: animals grown from measurements",
     "category": "character",
-    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every foot where the ground is, grazes, drinks, lies down, looks about, and shows alarm with ears and tail. White-tailed deer, riding horses in five colours, bear, raccoon, house mouse, wolf and lynx have a skeleton, 44 named muscles a side that tense as they move, and organs, vessels and nerves that weigh what they should. Creature adds fourteen that do not walk on four legs, each with its own anatomy: condor, flamingo, hummingbird, scarlet macaw and toucan with real feathers, sea lion, sea otter, garibaldi, leopard shark, bat ray, honey bee, monarch, blue morpho and moon jelly. A scarlet macaw (macaw::grow, macaw::flight) rows through the air on wings that half fold on the way up; the module wing is the open wing any flying bird can use. A keel-billed toucan (toucan::grow, toucan::flight) goes in waves, a burst of beats and a glide. A great horned owl (owl::sit and owl::Watch on a branch, owl::grow and owl::flight in the air) turns its head far round, blinks, dozes, and flies on slow, broad wings; it hunts in Rainline. The American crow (crow::stand and crow::Walk on the ground, crow::grow and crow::flight in the air) walks with a nodding head, looks with one eye, picks things up with its bill, and rows through the air with open fingers; three live in Rainline. The sockeye salmon (salmon::grow and salmon::swimmer) is a red male with a green head and hooked jaws on its way up a river; five hold in Rainline's creek. A blue whale of 24 m and her calf (whale::grow, whale::swimmer) swim with a tail that beats up and down, and so do orcas, bull and cow, and bottlenose dolphins (dolphin::ORCA_BULL, ORCA_COW, BOTTLENOSE: grow, swimmer). A great white shark of 4.6 m (shark::GREAT_WHITE: grow, swimmer) circles, hunts and bites with a jaw that opens. A green turtle (turtle::grow, turtle::Rower) rows along on its long fore flippers. An American flamingo (flamingo::grow, flamingo::flight) flies with neck and legs stretched out. A hummingbird (hummingbird::grow, hummingbird::Hover; ruby-throat or Anna's) hangs before a flower, drinks and darts to the next; two do in Rainline. Monarch and blue morpho (butterfly::grow, butterfly::Flutter) flutter from flower to flower and sit on them; monarchs do in Rainline. A honey bee (honey_bee::grow, honey_bee::Buzz) flies to a flower, lands and works there. A garibaldi and a leopard shark (garibaldi, leopard: grow, swimmer; module swim) bend through the water, a bat ray (batray::grow, batray::Ray) flies on its wings, and a clear moon jelly (moon_jelly::grow, moon_jelly::Pulse) pulses along. A sea otter (sea_otter::grow, sea_otter::Raft) floats on its back, rubs its face and rolls over, and a California sea lion (sea_lion::grow, sea_lion::Glider) flies through the water on its fore flippers. Sea birds (seabird::Kind: gull::WESTERN, pelican::CALIFORNIAN, cormorant::DOUBLE_CRESTED, tern::ELEGANT, frigatebird::MAGNIFICENT; seabird_life::Life) soar, skim the swell, fall on fish or dive after them, float and walk. A California condor (condor::grow, condor::flight) circles on rising air with every feather in place. They look at you with our own eyes.",
+    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every foot where the ground is, grazes, drinks, lies down, looks about, and shows alarm with ears and tail. White-tailed deer, riding horses in five colours, bear, raccoon, house mouse, wolf and lynx have a skeleton, 44 named muscles a side that tense as they move, and organs, vessels and nerves that weigh what they should. Creature adds fourteen that do not walk on four legs, each with its own anatomy: condor, flamingo, hummingbird, scarlet macaw and toucan with real feathers, sea lion, sea otter, garibaldi, leopard shark, bat ray, honey bee, monarch, blue morpho and moon jelly. A scarlet macaw (macaw::grow, macaw::flight) rows through the air on wings that half fold on the way up; the module wing is the open wing any flying bird can use. A keel-billed toucan (toucan::grow, toucan::flight) goes in waves, a burst of beats and a glide. A great horned owl (owl::sit and owl::Watch on a branch, owl::grow and owl::flight in the air) turns its head far round, blinks, dozes, and flies on slow, broad wings; it hunts in Rainline. The American crow (crow::stand and crow::Walk on the ground, crow::grow and crow::flight in the air) walks with a nodding head, looks with one eye, picks things up with its bill, and rows through the air with open fingers; three live in Rainline. The sockeye salmon (salmon::grow and salmon::swimmer) is a red male with a green head and hooked jaws on its way up a river; five hold in Rainline's creek. A blue whale of 24 m and her calf (whale::grow, whale::swimmer) swim with a tail that beats up and down, and so do orcas, bull and cow, and bottlenose dolphins (dolphin::ORCA_BULL, ORCA_COW, BOTTLENOSE: grow, swimmer). A great white shark of 4.6 m (shark::GREAT_WHITE: grow, swimmer) circles, hunts and bites with a jaw that opens. A green turtle (turtle::grow, turtle::Rower) rows along on its long fore flippers. An American flamingo (flamingo::grow, flamingo::flight) flies with neck and legs stretched out. A hummingbird (hummingbird::grow, hummingbird::Hover; ruby-throat or Anna's) hangs before a flower, drinks and darts to the next; two do in Rainline. Monarch and blue morpho (butterfly::grow, butterfly::Flutter) flutter from flower to flower and sit on them; monarchs do in Rainline. A honey bee (honey_bee::grow, honey_bee::Buzz) flies to a flower, lands and works there. A garibaldi and a leopard shark (garibaldi, leopard: grow, swimmer; module swim) bend through the water, a bat ray (batray::grow, batray::Ray) flies on its wings, and a clear moon jelly (moon_jelly::grow, moon_jelly::Pulse) pulses along. A sea otter (sea_otter::grow, sea_otter::Raft) floats on its back, rubs its face and rolls over, and a California sea lion (sea_lion::grow, sea_lion::Glider) flies through the water on its fore flippers. Sea birds (seabird::Kind: gull::WESTERN, pelican::CALIFORNIAN, cormorant::DOUBLE_CRESTED, tern::ELEGANT, frigatebird::MAGNIFICENT; seabird_life::Life) soar, skim the swell, fall on fish or dive after them, float and walk. A California condor (condor::grow, condor::flight) circles on rising air with every feather in place. They look at you with our own eyes. The module skin (Rust and WGSL, the same sums) gives any of them its skin up close: a shark's teeth that lie like carpet pile, fish scales, feather barbs, the scutes on a bird's foot, leather, paws, wet whale skin.",
     "status": "experimental",
     "crate": "foreplay-fauna",
     "paths": [
@@ -850,7 +850,9 @@
       "Paint",
       "Muscle",
       "Innards",
-      "Eyeball"
+      "Eyeball",
+      "skin::touch",
+      "skin::SKIN_WGSL"
     ],
     "used_by": [],
     "controls": {},
@@ -2339,7 +2341,9 @@
       "EyeRecipe",
       "Eye::trace",
       "Eye::bake",
-      "shade_eye_grown"
+      "shade_eye_grown",
+      "Eye::picture",
+      "EYE_WGSL"
     ],
     "used_by": [],
     "controls": {},
@@ -2354,7 +2358,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "Examples: cargo run --release -p foreplay-eyes --example eye_macro -- OUT.png all; eye_bake OUT_PREFIX hazel 2048. FOREPLAY_PERSONA_EYES=classic|source restores the old eyes."
+    "notes": "For a game shader: Eye::picture grows iris and white as texture layers with their shape, EYE_WGSL draws the bent view through the cornea, glint and shaded white (see foreplay-swell look/deep.rs). Examples: cargo run --release -p foreplay-eyes --example eye_macro -- OUT.png all; eye_bake OUT_PREFIX hazel 2048. FOREPLAY_PERSONA_EYES=classic|source restores the old eyes."
   },
   {
     "id": "persona-people",
@@ -2835,7 +2839,7 @@
     "id": "rockforge",
     "name": "RockForge geology",
     "category": "world",
-    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`; Trail Island also has a lantern-lit mine that goes through a hill, spawn `mine`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels (cut with picks, blasted, or changing between the two, with timber sets, roof boards and rails) with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail. Under water it grows reef blocks, ledges, swim-through arches and rubble, with crusts and sponges placed by light, and a solid for swimmers. Ten corals and sponges grow there too: staghorn, table, brain, boulder, plate, pillar, sea fan, sea plume, tube and barrel sponge, and they settle on the rocks by light, slope and room. For cold water: granite boulders, piles and pinnacles with crusts, barnacles and anemones.",
+    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`; Trail Island also has a lantern-lit mine that goes through a hill, spawn `mine`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels (cut with picks, blasted, or changing between the two, with timber sets, roof boards and rails) with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail. Under water it grows reef blocks, ledges, swim-through arches and rubble, with crusts and sponges placed by light, and a solid for swimmers. Ten corals and sponges grow there too: staghorn, table, brain, boulder, plate, pillar, sea fan, sea plume, tube and barrel sponge, and they settle on the rocks by light, slope and room. For cold water: granite boulders, piles and pinnacles with crusts, barnacles and anemones. All stones, sea rocks and corals stand on Bouquet's shelf with their own dials, ready to be painted on a map.",
     "status": "shipping",
     "crate": "foreplay-core",
     "paths": [
@@ -2861,6 +2865,7 @@
       "CoralSpec",
       "settle",
       "cold_rock",
+      "stock",
       "cook_rock_terrain",
       "plan_rock_cluster",
       "export_rock_glb"
@@ -2998,11 +3003,12 @@
     "id": "seaflora",
     "name": "Flora under water",
     "category": "vegetation",
-    "summary": "Sea plants grown from a seed: turtle and manatee grass, floating sargassum, halimeda, turf, sea lettuce, peacock's tail, giant kelp from holdfast to floating canopy, and what grows under it: oarweed, walking kelp, red sheets, sea comb and stony pink coral weed. Ruffles are solved from growth and kelp hangs from a cloth solver, not drawn. Four detail levels of one shape, patchy meadows, one WGSL function that bends, trails and flutters them with any water speed (surge, current, swimmers), and one that gives wrinkles, veins and crust close up without textures.",
+    "summary": "Sea plants grown from a seed: turtle and manatee grass, floating sargassum, halimeda, turf, sea lettuce, peacock's tail, giant kelp from holdfast to floating canopy, and what grows under it: oarweed, walking kelp, red sheets, sea comb and stony pink coral weed. Ruffles are solved from growth and kelp hangs from a cloth solver, not drawn. Four detail levels of one shape, 8 to 14 sliders a plant (length, fullness, softness, age, colour, material and more), patchy meadows, one WGSL function that bends, trails and flutters them with any water speed (surge, current, swimmers), and one that gives wrinkles, veins and crust close up without textures.",
     "status": "experimental",
     "crate": "foreplay-seaflora",
     "paths": [
       "crates/foreplay-seaflora/src/lib.rs",
+      "crates/foreplay-seaflora/src/style.rs",
       "crates/foreplay-seaflora/src/mesh.rs",
       "crates/foreplay-seaflora/src/frill.rs",
       "crates/foreplay-seaflora/src/drape.rs",
@@ -3015,6 +3021,10 @@
     ],
     "entry": [
       "grow",
+      "Style",
+      "Dial",
+      "knobs",
+      "habit",
       "SeaPlant",
       "SeaLod",
       "SWAY_WGSL",
