@@ -25,6 +25,8 @@ pub mod kind {
     pub const ROCK: f32 = 11.0;
     pub const OAK: f32 = 21.0;
     pub const IRON: f32 = 22.0;
+    /// The colour is the place on the body at rest; the picture knows the wetsuit.
+    pub const SUIT: f32 = 24.0;
 }
 
 #[derive(Clone, Debug, Default)]

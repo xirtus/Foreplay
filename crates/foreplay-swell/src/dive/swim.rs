@@ -309,21 +309,18 @@ impl Diver {
         // ---- the floor and the reef: the whole length of the body stays off them
         for (reach, off) in [(0.0, 0.34), (0.80, 0.24), (-0.85, 0.20)] {
             let p = self.at + ahead * reach;
-            let f = site.floor(p.x, p.z);
-            if p.y < f + off + 0.9 {
-                let n = site.normal(p.x, p.z);
-                let into = (f - p.y) * n.y + off;
-                if into > 0.0 {
-                    self.at += n * into;
-                    let hit = -self.vel.dot(n);
-                    if hit > 0.0 {
-                        self.vel += n * hit * 1.05;
-                        self.vel -= (self.vel - flow) * 0.02;
-                        if hit > 0.9 { hear(Event::Knock(p, hit)) }
-                    }
-                    // the ground turns the body along itself
-                    self.spin += (ahead * reach).cross(n) * into * 26.0 * dt.sqrt();
+            let (room, n) = site.room(p);
+            let into = off - room;
+            if into > 0.0 {
+                self.at += n * into;
+                let hit = -self.vel.dot(n);
+                if hit > 0.0 {
+                    self.vel += n * hit * 1.05;
+                    self.vel -= (self.vel - flow) * 0.02;
+                    if hit > 0.9 { hear(Event::Knock(p, hit)) }
                 }
+                // the ground turns the body along itself
+                self.spin += (ahead * reach).cross(n) * into * 26.0 * dt.sqrt();
             }
         }
         // fins near the sand whirl it up

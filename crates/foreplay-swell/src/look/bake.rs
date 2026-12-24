@@ -326,7 +326,7 @@ pub fn nets() -> Vec<Vec<Vec<u16>>> {
     for i in -11i32..=11 {
         for j in -11i32..=11 {
             let n = ((i * i + j * j) as f32).sqrt();
-            if !(2.0..=11.0).contains(&n) || roll() > 0.62 {
+            if !(2.0..=11.0).contains(&n) || roll() > 0.40 {
                 continue;
             }
             let k = TAU * n / WIDE;

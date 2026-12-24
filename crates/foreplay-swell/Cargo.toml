@@ -11,7 +11,7 @@ default = []
 # Draw it with wgpu.
 render = ["dep:wgpu", "dep:bytemuck"]
 # A finished person who rides it with Oxide's strength and breath, and dolphins.
-surfer = ["render", "dep:oxide-mst", "dep:foreplay-motion", "dep:foreplay-fauna", "dep:foreplay-people", "dep:foreplay-persona", "dep:foreplay-physics", "dep:foreplay-seaflora", "dep:foreplay-skate"]
+surfer = ["render", "dep:oxide-mst", "dep:foreplay-motion", "dep:foreplay-fauna", "dep:foreplay-people", "dep:foreplay-persona", "dep:foreplay-physics", "dep:foreplay-quarry", "dep:foreplay-reef", "dep:foreplay-seaflora", "dep:foreplay-skate"]
 # The window and the pictures: `cargo run --release -p foreplay-swell --features app --bin swell`
 app = ["surfer", "dep:winit", "dep:pollster", "dep:image", "dep:egui", "dep:egui-wgpu", "dep:cpal", "dep:gilrs"]
 
@@ -29,6 +29,8 @@ foreplay-motion = { path = "../foreplay-motion", optional = true }
 foreplay-people = { path = "../foreplay-people", optional = true }
 foreplay-persona = { path = "../foreplay-persona", optional = true }
 foreplay-physics = { path = "../foreplay-physics", optional = true }
+foreplay-quarry = { path = "../foreplay-quarry", optional = true }
+foreplay-reef = { path = "../foreplay-reef", optional = true }
 foreplay-seaflora = { path = "../foreplay-seaflora", optional = true }
 foreplay-skate = { path = "../foreplay-skate", optional = true }
 oxide-mst = { workspace = true, optional = true }
@@ -44,6 +46,7 @@ gilrs = { workspace = true, optional = true }
 # only to grow the coast and the rocks that ship with the crate
 foreplay-terrain = { path = "../foreplay-terrain" }
 foreplay-quarry = { path = "../foreplay-quarry" }
+foreplay-reef = { path = "../foreplay-reef" }
 image = { workspace = true }
 
 [lints]

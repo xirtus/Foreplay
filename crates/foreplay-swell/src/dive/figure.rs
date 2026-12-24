@@ -88,7 +88,7 @@ impl Figure {
             .positions
             .iter()
             .zip(&f.skin_colour)
-            .map(|(p, c)| if suited(p) { (suit(Vec3::from(*p) / tall), SUIT, kind::RUBBER) } else { (*c, 0.0, kind::SKIN) })
+            .map(|(p, c)| if suited(p) { (Vec3::from(*p) / tall, SUIT, kind::SUIT) } else { (*c, 0.0, kind::SKIN) })
             .collect();
         // the feet are in the fins
         let tris = f.tris.iter().filter(|t| !t.iter().all(|i| mesh.positions[*i as usize][1] < 0.075 * tall)).flatten().copied().collect();
@@ -434,23 +434,6 @@ impl Figure {
                 out.tris.extend([a, b, a + w, b, b + w, a + w]);
             }
         }
-    }
-}
-
-/// Colours of the wetsuit at a place of the body at rest, 1.75 m tall.
-fn suit(p: Vec3) -> Vec3 {
-    let x = p.x.abs();
-    // panels: a pink sweep down the flanks and arms with a thin lime line beside it
-    let arm = ease(0.19, 0.23, x);
-    let sweep = if arm > 0.5 { (p.z + 0.02 + 0.05 * ((x - 0.2) * 7.0).sin()).abs() - 0.022 } else { (x - (0.118 + 0.028 * ((p.y - 0.9) * 6.0).cos())).abs() - 0.026 * ease(0.15, 0.5, p.y) };
-    if p.y < 0.17 {
-        INK
-    } else if sweep < 0.0 {
-        if p.y > 0.98 || arm > 0.5 { SKY } else { PINK }
-    } else if sweep < 0.007 {
-        LIME
-    } else {
-        INK * (1.0 + 0.8 * ease(0.9, 1.3, p.y))
     }
 }
 

@@ -5,8 +5,10 @@
 //! The place: a sea floor grown by TerrainForge (`examples/bake_reef.rs`), and
 //! the water over it, which every swell pushes to and fro.
 
+use super::garden::{Solid, Stone};
 use crate::wave::ease;
 use bevy_math::{Vec2, Vec3};
+use std::collections::HashMap;
 
 /// Swells that run over the reef to the beach: way (x, z), wave number, height
 /// of the crest over the middle (m), and where in its beat it starts. The
@@ -45,7 +47,14 @@ pub struct Site {
     pub reef: Vec<f32>,
     /// Holes in the sand, newest last.
     pub holes: Vec<Hole>,
+    /// Rocks on it, and the shapes they are of (see `garden.rs`).
+    pub stones: Vec<Stone>,
+    pub solids: Vec<Solid>,
+    /// Which stones reach into each square of [`TILE`] metres.
+    near: HashMap<(i32, i32), Vec<u32>>,
 }
+
+const TILE: f32 = 6.0;
 
 impl Site {
     /// The reef that ships with the game.
@@ -64,6 +73,9 @@ impl Site {
             height: h.chunks_exact(2).map(|c| f32::from(u16::from_le_bytes([c[0], c[1]])) / 65535.0 * 60.0 - 50.0).collect(),
             reef: reef.iter().map(|r| f32::from(*r) / 255.0).collect(),
             holes: Vec::new(),
+            stones: Vec::new(),
+            solids: Vec::new(),
+            near: HashMap::new(),
         })
     }
 
@@ -103,13 +115,65 @@ impl Site {
         Vec3::new(self.floor(x - e, z) - self.floor(x + e, z), 2.0 * e, self.floor(x, z - e) - self.floor(x, z + e)).normalize()
     }
 
+    /// How far the picture's lumps stand out of the rock here, about.
+    #[must_use]
+    pub fn lump(&self, x: f32, z: f32) -> f32 {
+        0.05 * ease(0.1, 0.55, self.rock(x, z))
+    }
+
+    /// The rocks that lie here from now on.
+    pub fn set_stones(&mut self, stones: Vec<Stone>) {
+        self.near.clear();
+        for (k, s) in stones.iter().enumerate() {
+            let r = self.solids[s.which].reach * s.size + 1.2;
+            let t = |v: f32| (v / TILE).floor() as i32;
+            for i in t(s.at.x - r)..=t(s.at.x + r) {
+                for j in t(s.at.z - r)..=t(s.at.z + r) {
+                    self.near.entry((i, j)).or_default().push(k as u32);
+                }
+            }
+        }
+        self.stones = stones;
+    }
+
+    /// Metres to the nearest rock's skin (negative inside it; no more than about one is told), and the way out.
+    #[must_use]
+    pub fn stone(&self, p: Vec3) -> (f32, Vec3) {
+        let mut best = (1.0f32, Vec3::Y);
+        let key = ((p.x / TILE).floor() as i32, (p.z / TILE).floor() as i32);
+        for k in self.near.get(&key).into_iter().flatten() {
+            let s = &self.stones[*k as usize];
+            let shape = &self.solids[s.which];
+            if p.distance_squared(s.at) > (shape.reach * s.size + 1.0).powi(2) {
+                continue;
+            }
+            let q = s.turn.inverse() * (p - s.at) / s.size;
+            let d = shape.far(q) * s.size;
+            if d < best.0 {
+                let e = 0.12;
+                let g = |v: Vec3| shape.far(q + v * e) - shape.far(q - v * e);
+                best = (d, s.turn * Vec3::new(g(Vec3::X), g(Vec3::Y), g(Vec3::Z)).normalize_or(Vec3::Y));
+            }
+        }
+        best
+    }
+
+    /// Water between `p` and anything hard, up to a metre or so, and the way out of the nearest.
+    #[must_use]
+    pub fn room(&self, p: Vec3) -> (f32, Vec3) {
+        let n = self.normal(p.x, p.z);
+        let ground = ((p.y - self.floor(p.x, p.z)) * n.y - self.lump(p.x, p.z), n);
+        let stone = self.stone(p);
+        if stone.0 < ground.0 { stone } else { ground }
+    }
+
     /// How far it is before a line from `p` along the unit `way` meets the floor, if it does within `reach`.
     #[must_use]
     pub fn hit(&self, p: Vec3, way: Vec3, reach: f32) -> Option<f32> {
         let mut t = 0.0;
         while t < reach {
             let q = p + way * t;
-            let over = q.y - self.floor(q.x, q.z);
+            let over = self.room(q).0;
             if over < 0.01 {
                 return Some(t);
             }

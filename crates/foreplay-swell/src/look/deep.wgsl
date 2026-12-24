@@ -221,33 +221,27 @@ fn spots(p: vec3<f32>, seed: f32) -> vec4<f32> {
     } } }
     return best;
 }
-// everything grows on everything: pink crusts, turf, sponges in the shade
-fn reef_skin(p: vec3<f32>, n: vec3<f32>, open: f32, px: f32) -> Skin {
-    var s: Skin; s.n = n; s.open = open; s.thin = 0.0; s.glow = vec3(0.0); s.gloss = 0.02; s.rough = 0.7;
-    let big = noise3(p * 0.55 + 3.0); let mid = noise3(p * 2.3); let small = noise3(p * 9.0);
-    let up = ease(0.1, 0.8, n.y);
-    // bare old limestone, and the brown and olive turf over it
-    var c = mix(vec3(0.34, 0.29, 0.22), vec3(0.17, 0.155, 0.075), ease(0.35, 0.65, mid * 0.6 + big * 0.4));
-    c = mix(c, vec3(0.115, 0.17, 0.055), up * ease(0.5, 0.72, noise3(p * 1.3 + 20.0)) * 0.8);
-    // pink and violet crusts of coralline algae
-    let crust = ease(0.52, 0.60, noise3(p * 1.7 + 40.0) + 0.16 * (small - 0.5));
-    c = mix(c, mix(vec3(0.58, 0.17, 0.27), vec3(0.42, 0.17, 0.36), ease(0.4, 0.6, big)), crust * 0.8);
-    if (px < 0.6) {
-        // round colonies: brown, mustard, lime, turquoise; their skin is set with cups
-        let a = spots(p * 1.15, 1.0);
-        let on = (1.0 - ease(0.42, 0.50, a.x + 0.10 * (mid - 0.5))) * step(0.34, a.y) * (0.25 + 0.75 * up);
-        var k = vec3(0.42, 0.25, 0.10);
-        if (a.z > 0.80) { k = vec3(0.10, 0.62, 0.42); } else if (a.z > 0.62) { k = vec3(0.45, 0.62, 0.10); } else if (a.z > 0.42) { k = vec3(0.72, 0.46, 0.09); } else if (a.z > 0.30) { k = vec3(0.42, 0.22, 0.58); }
-        c = mix(c, k * (0.80 + 0.4 * small), on);
-        if (px < 0.02) { let cup = spots(p * 34.0, 5.0); c *= mix(1.0, 0.55 + 0.6 * ease(0.1, 0.6, cup.x), on * (1.0 - ease(0.008, 0.02, px))); }
-        // sponges like it out of the sun: red, orange, bright yellow
-        let b = spots(p * 1.9 + 9.0, 11.0);
-        let hid = (1.0 - ease(-0.1, 0.45, n.y)) * (1.0 - ease(0.40, 0.50, b.x + 0.16 * (small - 0.5))) * step(0.25, b.y);
-        var w = vec3(0.85, 0.16, 0.05); if (b.z > 0.72) { w = vec3(0.95, 0.62, 0.05); } else if (b.z > 0.45) { w = vec3(0.70, 0.05, 0.09); } else if (b.z > 0.30) { w = vec3(0.40, 0.10, 0.60); }
-        c = mix(c, w * (0.8 + 0.4 * small), hid);
+// RockForge's reef rock (foreplay-reef): turf, crusts of pink algae, sponges in the shade, small corals.
+// `a` is own, light, open as its corners have them. Bright soft life of our own sits on top.
+fn reef_skin(p: vec3<f32>, n: vec3<f32>, a: vec3<f32>, kind: u32, px: f32) -> Skin {
+    var s: Skin; s.thin = 0.0; s.glow = vec3(0.0); s.gloss = 0.018; s.open = a.z * (0.35 + 0.65 * a.y);
+    let r = reef_look(ReefAt(p, n, vec3(0.0, 1.0, 0.0), a.x, a.y, a.z, kind, 7u, px, 1.0, vec3(0.62, 0.54, 0.41)));
+    s.n = r.normal; s.rough = r.rough;
+    var c = r.albedo * 1.35;
+    let grey = dot(c, vec3(0.30, 0.55, 0.15));
+    c = max(mix(vec3(grey), c, 1.55), vec3(0.004));
+    if (px < 0.30 && kind == 0u) {
+        let small = noise3(p * 23.0); let mid = noise3(p * 5.0);
+        // round colonies where there is light: lime, turquoise, violet, sun yellow, pink
+        let k = spots(p * 1.9, 1.0);
+        let on = (1.0 - ease(0.36, 0.40, k.x + 0.22 * (mid - 0.5) + 0.05 * (small - 0.5))) * step(0.66, k.y) * ease(0.35, 0.7, a.y) * ease(0.1, 0.5, n.y);
+        var q = vec3(0.42, 0.60, 0.05);
+        if (k.z > 0.80) { q = vec3(0.03, 0.55, 0.42); } else if (k.z > 0.60) { q = vec3(0.36, 0.13, 0.62); } else if (k.z > 0.40) { q = vec3(0.80, 0.50, 0.04); } else if (k.z > 0.22) { q = vec3(0.85, 0.13, 0.36); }
+        let cup = spots(p * 60.0, 5.0); let near = 1.0 - ease(0.004, 0.012, px);
+        q *= mix(0.85, 0.45 + 0.85 * ease(0.15, 0.7, cup.x), near) * (0.75 + 0.5 * mid) * (0.7 + 0.5 * ease(0.0, 0.36, k.x));
+        c = mix(c, q, on * 0.92);
     }
-    s.colour = c * (0.62 + 0.60 * small) * (0.55 + 0.45 * open);
-    return s;
+    s.colour = c; return s;
 }
 fn sand_skin(p: vec3<f32>, n: vec3<f32>, px: f32) -> Skin {
     var s: Skin; s.n = n; s.open = 1.0; s.thin = 0.0; s.glow = vec3(0.0); s.gloss = 0.0; s.rough = 0.8;
@@ -287,7 +281,7 @@ fn sand_skin(p: vec3<f32>, n: vec3<f32>, px: f32) -> Skin {
         s = sand_skin(i.at, m, px); s.open = clamp(0.9 + h * 7.0, 0.4, 1.0) * mix(1.0, 0.6, ease(0.05, 0.24, reef));
     }
     if (rocky > 0.0) {
-        let r = reef_skin(i.at, n, open, px);
+        let r = reef_skin(i.at, n, vec3(0.5, clamp(0.35 + 0.65 * n.y, 0.0, 1.0), open), 0u, px);
         if (rocky >= 1.0) { s = r; } else { s.colour = mix(s.colour, r.colour, rocky); s.n = normalize(mix(s.n, r.n, rocky)); s.open = mix(s.open, r.open, rocky); s.gloss = 0.01; }
     }
     return vec4(min(max(lit(s, i.at, way), vec3(0.0)), vec3(40.0)), 1.0);
@@ -324,6 +318,19 @@ fn hang(p0: vec3<f32>, n0: vec3<f32>, b: vec4<u32>, w: vec4<f32>, first: u32, si
 @vertex fn beast_dark(i: In, @location(4) b: vec4<u32>, @location(5) w: vec4<f32>, @location(6) who: vec4<f32>, @location(7) tint: vec4<f32>) -> @builtin(position) vec4<f32> {
     return f.shade * vec4(hang(i.p, i.n, b, w, u32(who.x), who.y).p, 1.0);
 }
+fn suit(p: vec3<f32>) -> vec3<f32> {
+    let ink = vec3(0.012, 0.014, 0.022); let x = abs(p.x);
+    let arm = ease(0.19, 0.23, x) * step(0.95, p.y);
+    // a sweep of colour down the flanks and the arms, a thin lime line beside it
+    var e = x - (0.112 + 0.030 * cos((p.y - 0.9) * 6.0)); e = abs(e) - 0.024 * ease(0.15, 0.5, p.y);
+    if (arm > 0.5) { e = abs(p.z + 0.02 + 0.03 * sin((x - 0.2) * 7.0)) - 0.020; }
+    var c = ink * (1.0 + 0.9 * ease(0.95, 1.3, p.y));
+    // seams
+    c *= 1.0 - 0.6 * (1.0 - ease(0.0012, 0.003, abs(abs(p.y - 1.0) - 0.17)));
+    if (e < 0.0065 && p.y > 0.17) { c = vec3(0.50, 1.0, 0.03); }
+    if (e < 0.0 && p.y > 0.17) { c = select(vec3(1.0, 0.035, 0.26), vec3(0.02, 0.62, 1.0), p.y > 0.98); }
+    return c;
+}
 @fragment fn fs(i: Out) -> @location(0) vec4<f32> {
     if (abs(i.kind - 10.0) < 0.5) { discard; }
     let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);
@@ -346,21 +353,22 @@ fn hang(p0: vec3<f32>, n0: vec3<f32>, b: vec4<u32>, w: vec4<f32>, first: u32, si
     else if (i.kind < 9.5) {                                                           // clear fin blade
         s.thin = 0.75; s.gloss = 0.05; s.rough = 0.18;
     }
-    else if (i.kind < 20.5) {                                                          // rock grown over: hard, fresh, open in the colour
-        let e = max(px, 0.004); let t = normalize(cross(n, vec3(0.31, 0.2, 0.93))); let b = cross(t, n);
-        let h = lumps(i.own, px * 1.5); let g = vec2(lumps(i.own + t * e, px * 1.5) - h, lumps(i.own + b * e, px * 1.5) - h) / e;
-        n = normalize(n - (t * g.x + b * g.y) * 0.55);
-        s = reef_skin(i.own, n, i.c.z * clamp(0.8 + h * 1.2, 0.3, 1.0), px); s.colour *= i.tint;
+    else if (i.kind < 20.5) {                                                          // rocks and corals of the reef
+        s = reef_skin(i.own, n, i.c, u32(i.kind - 10.5), px * 1.4); s.colour *= i.tint;
     }
     else if (i.kind < 21.5) {                                                          // old oak, eaten by worms, crusted
         let g = noise3(i.own * vec3(3.0, 60.0, 60.0)) * 0.5 + 0.5 * noise3(i.own * vec3(1.0, 17.0, 17.0));
         s.colour = mix(vec3(0.085, 0.055, 0.032), vec3(0.22, 0.16, 0.095), g) * (0.6 + 0.6 * i.c.x);
-        let r = reef_skin(i.own * 1.3, n, 1.0, px);
+        let r = reef_skin(i.own * 1.3, n, vec3(0.5, 0.6 + 0.4 * n.y, 1.0), 0u, px);
         s.colour = mix(s.colour, r.colour, ease(0.46, 0.60, noise3(i.own * 1.1 + 6.0) + 0.22 * n.y + 0.10 * (noise3(i.own * 8.0) - 0.5)));
         s.gloss = 0.01; s.rough = 0.75;
     }
+    else if (i.kind > 23.5) {                                                          // the wetsuit: `c` is the place on the body at rest
+        s.colour = suit(i.c); s.gloss = 0.018; s.rough = 0.55;
+        s.colour *= 0.88 + 0.24 * noise3(i.c * 900.0) * (1.0 - ease(0.0006, 0.003, px));
+    }
     else {                                                                             // iron and bronze under a crust
-        let r = reef_skin(i.own * 1.7, n, 1.0, px); let rust = noise3(i.own * 11.0);
+        let r = reef_skin(i.own * 1.7, n, vec3(0.5, 0.6 + 0.4 * n.y, 1.0), 0u, px); let rust = noise3(i.own * 11.0);
         s.colour = mix(mix(vec3(0.20, 0.075, 0.03), vec3(0.42, 0.17, 0.05), rust) * i.c * 2.0, r.colour, ease(0.44, 0.62, noise3(i.own * 1.6 + 2.0) + 0.15 * n.y));
         s.gloss = 0.02; s.rough = 0.8;
     }

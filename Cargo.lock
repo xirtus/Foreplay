@@ -2847,6 +2847,7 @@ dependencies = [
  "foreplay-persona",
  "foreplay-physics",
  "foreplay-quarry",
+ "foreplay-reef",
  "foreplay-seaflora",
  "foreplay-skate",
  "foreplay-terrain",
