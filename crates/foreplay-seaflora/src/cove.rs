@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! What grows under giant kelp on cold rock: two brown kelps that stand on stalks of their own,
 //! and in their shade the red algae, from broad sheets to stony pink twigs.
-use crate::SeaLod;
 use crate::drape::{Drape, Draped, Hung, settle_all};
 use crate::frill::{Frill, Sheet};
 use crate::mesh::{Part, Path, Place, SeaMesh, SeaVertex, Skin};
 use crate::rng::{Rng, wander};
+use crate::{Dial, SeaLod, Style};
 use bevy_math::{Quat, Vec3};
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
@@ -120,9 +120,13 @@ impl Stalk {
 
 /// How a blade that hangs from the top of a stalk is painted: near black brown where it is thick,
 /// amber where it thins out to the rims, worn and pale at the ends.
-fn leather(rng: &mut Rng, fresh: Vec3) -> impl Fn(f32, f32, f32) -> (Vec3, f32, f32) {
-    let worn = rng.range(0.0, 0.25);
-    let old = rng.range(0.1, 0.6);
+fn leather(
+    rng: &mut Rng,
+    style: &Style,
+    fresh: Vec3,
+) -> impl Fn(f32, f32, f32) -> (Vec3, f32, f32) + use<> {
+    let worn = rng.range(0.0, 0.25) * style.aged(0.5) * 2.0;
+    let old = style.aged(rng.range(0.1, 0.6));
     let wave = rng.next_u64() as u32;
     move |u, all, t| {
         let rim = u.abs().powi(3);
@@ -143,7 +147,7 @@ fn leather(rng: &mut Rng, fresh: Vec3) -> impl Fn(f32, f32, f32) -> (Vec3, f32, 
 /// *Laminaria setchellii*: a round stalk, and one leathery blade that the swell has torn into
 /// straps. It has no rib: it hangs from the top of its stalk like wet cloth.
 #[must_use]
-pub fn oarweed(seed: u64, lod: SeaLod) -> SeaMesh {
+pub fn oarweed(style: &Style, seed: u64, lod: SeaLod) -> SeaMesh {
     static BLADES: OnceLock<Vec<Draped>> = OnceLock::new();
     let blades = BLADES.get_or_init(|| {
         let mut rng = Rng::new(5);
@@ -168,22 +172,33 @@ pub fn oarweed(seed: u64, lod: SeaLod) -> SeaMesh {
     let mut rng = Rng::new(seed ^ 0x0A2);
     let mut mesh = SeaMesh::default();
     let tall = rng.range(0.36, 0.78);
-    let mut stalk = Stalk::new(&mut rng, tall, 0.55);
-    stalk.draw(&mut mesh, &mut rng.fork(1), [0.0125, 0.0070], lod);
+    let up = style.times(Dial::Stalk);
+    let mut stalk = Stalk::new(&mut rng, tall * up, 0.55);
+    let thick = [0.0125, 0.0070].map(|r| r * up.sqrt());
+    stalk.draw(&mut mesh, &mut rng.fork(1), thick, lod);
     let top = stalk.path.at(1.0);
-    let cloth = &blades[(rng.next_u64() % 8) as usize];
+    let dice = rng.next_u64() as usize;
+    let cloth = if style.plain(Dial::Straps) {
+        &blades[dice % 8]
+    } else {
+        // of the blades that are torn so, one
+        let want = style.get(Dial::Straps).unwrap_or(7.0) as usize;
+        let fit: Vec<_> = blades.iter().filter(|b| b.straps == want).collect();
+        fit[dice % fit.len()]
+    };
+    let cloth = &cloth.styled(style);
     // the blade trails the way the stalk leans
     stalk.phase += rng.range(-0.5, 0.5);
     let hung = Hung {
         at: top.point - Vec3::Y * 0.006,
         yaw: -stalk.phase,
-        scale: (tall / 0.55).sqrt() * rng.range(0.85, 1.12),
-        wider: lod.pick([1.0, 1.0, 1.15, 2.3]),
+        scale: (tall / 0.55).sqrt() * rng.range(0.85, 1.12) * style.times(Dial::Length),
+        wider: lod.pick([1.0, 1.0, 1.15, 2.3]) * style.times(Dial::Width),
         skip: lod.pick([[1, 1, 1], [2, 4, 1], [4, 11, 1], [4, 19, 3]]),
     };
     let fresh = BROWN * rng.range(0.75, 1.2);
     let base = stalk.sway(1.0);
-    let paint = leather(&mut rng, fresh);
+    let paint = leather(&mut rng, style, fresh);
     mesh.drape(cloth, &hung, Skin::Leather, 0.0, paint, |t, p| {
         (
             [base[0], base[1], stalk.phase, 0.030 * t * t],
@@ -196,7 +211,7 @@ pub fn oarweed(seed: u64, lod: SeaLod) -> SeaMesh {
 /// *Pterygophora californica*: a woody trunk with two rows of straps and a longer one in the
 /// middle, all limp, like a mop held upright. It can live for twenty years.
 #[must_use]
-pub fn walking_kelp(seed: u64, lod: SeaLod) -> SeaMesh {
+pub fn walking_kelp(style: &Style, seed: u64, lod: SeaLod) -> SeaMesh {
     // straps for every way they can start against the stream
     const WAYS: usize = 10;
     const EACH: usize = 3;
@@ -228,13 +243,26 @@ pub fn walking_kelp(seed: u64, lod: SeaLod) -> SeaMesh {
     });
     let mut rng = Rng::new(seed ^ 0x97E);
     let mut mesh = SeaMesh::default();
-    let tall = rng.range(0.60, 1.20);
+    let up = style.times(Dial::Stalk);
+    let tall = rng.range(0.60, 1.20) * up;
     let stalk = Stalk::new(&mut rng, tall, 0.42);
-    stalk.draw(&mut mesh, &mut rng.fork(1), [0.0170, 0.0085], lod);
+    let thick = [0.0170, 0.0085].map(|r| r * up.sqrt());
+    stalk.draw(&mut mesh, &mut rng.fork(1), thick, lod);
+    let styled: Vec<Draped>;
+    let straps = if style.plain(Dial::Softness) && style.plain(Dial::Ruffle) {
+        straps
+    } else {
+        styled = straps
+            .iter()
+            .map(|s| s.styled(style).into_owned())
+            .collect();
+        &styled
+    };
     let palm = rng.range(0.0, TAU);
     let fresh = BROWN * rng.range(0.8, 1.25);
-    let pairs = rng.range(10.0, 15.0) as u32;
-    let crown = 0.17 / tall;
+    let pairs = style.many(rng.range(10.0, 15.0) as usize, Dial::Fullness) as u32;
+    // the crown grows with the straps, but never down the whole trunk
+    let crown = (0.17 * style.times(Dial::Fullness).sqrt() / tall).min(0.6);
     let every = lod.pick([1, 1, 2, 5]);
     for k in 0..=pairs * 2 {
         let mut own = rng.fork(200 + u64::from(k));
@@ -259,12 +287,14 @@ pub fn walking_kelp(seed: u64, lod: SeaLod) -> SeaMesh {
         let hung = Hung {
             at,
             yaw: -(stalk.phase + own.range(-0.2, 0.2)),
-            scale: own.range(0.75, 1.10) * if k == pairs * 2 { 1.3 } else { 1.0 },
-            wider: lod.pick([1.0, 1.0, 1.7, 3.6]),
+            scale: own.range(0.75, 1.10)
+                * if k == pairs * 2 { 1.3 } else { 1.0 }
+                * style.times(Dial::Length),
+            wider: lod.pick([1.0, 1.0, 1.7, 3.6]) * style.times(Dial::Width),
             skip: lod.pick([[1, 1, 1], [3, 5, 1], [6, 11, 1], [6, 15, 1]]),
         };
         let base = stalk.sway(t);
-        let paint = leather(&mut own, fresh);
+        let paint = leather(&mut own, style, fresh);
         mesh.drape(cloth, &hung, Skin::Leather, 0.0, paint, |t, p| {
             (
                 [base[0], base[1], stalk.phase, 0.026 * t * t],
@@ -277,7 +307,7 @@ pub fn walking_kelp(seed: u64, lod: SeaLod) -> SeaMesh {
 
 /// *Chondracanthus*, Turkish towel: broad wine red sheets, thick as felt and rough with nubs.
 #[must_use]
-pub fn red_sheet(seed: u64, lod: SeaLod) -> SeaMesh {
+pub fn red_sheet(style: &Style, seed: u64, lod: SeaLod) -> SeaMesh {
     static SHEETS: OnceLock<[Sheet; 5]> = OnceLock::new();
     let sheets = SHEETS.get_or_init(|| {
         [0, 1, 2, 3, 4].map(|k| {
@@ -302,7 +332,8 @@ pub fn red_sheet(seed: u64, lod: SeaLod) -> SeaMesh {
     let rng = Rng::new(seed ^ 0x2ED);
     let mut mesh = SeaMesh::default();
     let cut = lod.pick([[16, 30], [6, 10], [3, 4], [2, 2]]);
-    for k in 0..7_u64 {
+    let sheets_up = style.many(7, Dial::Fullness) as u64;
+    for k in 0..sheets_up {
         let mut own = rng.fork(k);
         let rank = own.f();
         if k > 1 && rank > lod.pick([1.0, 1.0, 0.75, 0.3]) {
@@ -310,9 +341,15 @@ pub fn red_sheet(seed: u64, lod: SeaLod) -> SeaMesh {
         }
         let a = k as f32 * 2.4 + own.range(-0.5, 0.5);
         let out = Vec3::new(a.cos(), 0.0, a.sin());
-        let lean = 0.10 + k as f32 * 0.16;
-        let long = own.range(0.13, 0.30) * (1.0 - 0.05 * k as f32);
-        let (droop, veer) = (own.range(0.4, 1.9), own.gauss() * 0.5);
+        // more sheets stand closer, not further over
+        let close = 7.0 / sheets_up.max(7) as f32;
+        let lean = 0.10 + k as f32 * 0.16 * close * style.times(Dial::Spread);
+        let usual = own.range(0.13, 0.30) * (1.0 - 0.05 * k as f32 * close);
+        let long = usual * style.times(Dial::Length);
+        let (droop, veer) = (
+            own.range(0.4, 1.9) * style.times(Dial::Softness),
+            own.gauss() * 0.5,
+        );
         let path = Path::walk(
             out * 0.006 - Vec3::Y * 0.004,
             Vec3::Y * lean.cos() + out * lean.sin(),
@@ -337,7 +374,10 @@ pub fn red_sheet(seed: u64, lod: SeaLod) -> SeaMesh {
         mesh.blade(
             &path,
             sheet,
-            wide,
+            [
+                wide * style.times(Dial::Width),
+                wide * style.times(Dial::Ruffle),
+            ],
             cut,
             &part,
             |u, t| {
@@ -345,7 +385,7 @@ pub fn red_sheet(seed: u64, lod: SeaLod) -> SeaMesh {
                 (
                     wine * (0.65 + 0.4 * t + 0.35 * rim),
                     0.45 + 0.3 * rim,
-                    0.3 * t,
+                    style.aged(0.3 * t),
                 )
             },
             |t, p| {
@@ -446,14 +486,15 @@ fn sliver(
 /// *Plocamium*, sea comb: crimson bushes that branch in one plane, over and over, with the
 /// smallest twigs in rows like the teeth of a comb.
 #[must_use]
-pub fn sea_comb(seed: u64, lod: SeaLod) -> SeaMesh {
+pub fn sea_comb(style: &Style, seed: u64, lod: SeaLod) -> SeaMesh {
     let mut rng = Rng::new(seed ^ 0x3E0C);
     let mut mesh = SeaMesh::default();
-    let tall = rng.range(0.09, 0.15);
+    let bigger = style.times(Dial::Length);
+    let tall = rng.range(0.09, 0.15) * bigger;
     let dark = Vec3::new(0.120, 0.008, 0.016);
     let bright = Vec3::new(0.165, 0.016, 0.022).lerp(Vec3::new(0.140, 0.015, 0.038), rng.f());
-    let axes = 9;
-    let wider = lod.pick([1.0, 1.5, 4.2, 9.0]);
+    let axes = style.many(9, Dial::Fullness) as u64;
+    let wider = lod.pick([1.0, 1.5, 4.2, 9.0]) * style.times(Dial::Width) * bigger.sqrt();
     let depth = lod.pick([3, 2, 1, 1]);
     // branches still to grow: from, along, side, length, order, metres from the root
     let mut todo = Vec::new();
@@ -464,7 +505,7 @@ pub fn sea_comb(seed: u64, lod: SeaLod) -> SeaMesh {
         }
         let a = k as f32 * 2.4 + own.range(-0.5, 0.5);
         let out = Vec3::new(a.cos(), 0.0, a.sin());
-        let lean = 0.15 + 0.85 * (k as f32 / axes as f32).sqrt();
+        let lean = 0.15 + 0.85 * style.times(Dial::Spread) * (k as f32 / axes as f32).sqrt();
         let along = Vec3::Y * lean.cos() + out * lean.sin();
         let turn = Quat::from_axis_angle(along, own.range(-0.9, 0.9));
         let long = tall * own.range(0.75, 1.1);
@@ -535,7 +576,8 @@ pub fn sea_comb(seed: u64, lod: SeaLod) -> SeaMesh {
                     let q = Quat::from_axis_angle(next, own.gauss() * 0.55);
                     let share = [0.46, 0.30, 0.34][order as usize];
                     let long = long * share * (1.0 - 0.72 * t) * own.range(0.75, 1.2)
-                        + [0.016, 0.0045, 0.0018][order as usize];
+                        + [0.016, 0.0045, 0.0018][order as usize] * bigger;
+                    let long = long * style.times(Dial::Branching);
                     let at = p.lerp(to, w as f32 / twigs as f32);
                     let sides = q * (side - next * side.dot(next)).normalize_or(side);
                     let fork = own.fork((i * 4 + w) as u64);
@@ -550,12 +592,13 @@ pub fn sea_comb(seed: u64, lod: SeaLod) -> SeaMesh {
 
 /// *Calliarthron*, bead coral weed: a red alga that has turned to stone, all but its joints.
 #[must_use]
-pub fn coral_weed(seed: u64, lod: SeaLod) -> SeaMesh {
+pub fn coral_weed(style: &Style, seed: u64, lod: SeaLod) -> SeaMesh {
     let mut rng = Rng::new(seed ^ 0xCA11);
     let mut mesh = SeaMesh::default();
-    let axes = 8;
+    let axes = style.many(8, Dial::Fullness) as u64;
     let bead = 0.0062;
-    let tall = rng.range(12.0, 17.0);
+    let tall = rng.range(12.0, 17.0) * style.times(Dial::Length);
+    let fat = style.times(Dial::Width);
     let pink = Vec3::new(0.330, 0.105, 0.150).lerp(Vec3::new(0.260, 0.085, 0.160), rng.f());
     let white = Vec3::new(0.62, 0.52, 0.50);
     for k in 0..axes {
@@ -565,7 +608,7 @@ pub fn coral_weed(seed: u64, lod: SeaLod) -> SeaMesh {
         }
         let a = k as f32 * 2.4 + own.range(-0.5, 0.5);
         let out = Vec3::new(a.cos(), 0.0, a.sin());
-        let lean = 0.12 + 0.95 * (k as f32 / axes as f32).sqrt();
+        let lean = 0.12 + 0.95 * style.times(Dial::Spread) * (k as f32 / axes as f32).sqrt();
         let along = Vec3::Y * lean.cos() + out * lean.sin();
         let turn = Quat::from_axis_angle(along, own.range(-1.2, 1.2));
         let side = turn * Vec3::Y.cross(out).normalize();
@@ -596,11 +639,11 @@ pub fn coral_weed(seed: u64, lod: SeaLod) -> SeaMesh {
                 let tone = if last { tone.lerp(white, 0.75) } else { tone };
                 if lod <= SeaLod::Near {
                     let shape = [p, to, side, face];
-                    stone_bead(&mut mesh, shape, size, tone, far, last, lod);
+                    stone_bead(&mut mesh, shape, [size, size * fat], tone, far, last, lod);
                 }
                 if main && i >= 2 && !last {
                     for s in [-1.0_f32, 1.0] {
-                        if own.f() < 0.22 {
+                        if own.f() < 1.0 - 0.78 * style.times(Dial::Branching) {
                             continue;
                         }
                         let next = Quat::from_axis_angle(face, s * own.range(0.55, 0.85)) * dir;
@@ -615,7 +658,7 @@ pub fn coral_weed(seed: u64, lod: SeaLod) -> SeaMesh {
                 let end = line[line.len() - 1];
                 let mid = line[line.len() / 2];
                 let face = side.cross(along).normalize_or(Vec3::Z);
-                let half = lod.pick([0.0, 0.0, 0.0030, 0.0150]);
+                let half = lod.pick([0.0, 0.0, 0.0030, 0.0150]) * fat;
                 let tone = |n: u32| pink * (0.55 + 0.6 * ((before + n) as f32 / tall).min(1.0));
                 let far = before as f32 * bead;
                 let high = tall * bead;
@@ -662,7 +705,7 @@ pub fn coral_weed(seed: u64, lod: SeaLod) -> SeaMesh {
 fn stone_bead(
     mesh: &mut SeaMesh,
     [from, to, side, face]: [Vec3; 4],
-    size: f32,
+    [size, fat]: [f32; 2],
     color: Vec3,
     far: f32,
     last: bool,
@@ -696,7 +739,7 @@ fn stone_bead(
         for k in 0..sides {
             let a = k as f32 / sides as f32 * TAU;
             let out = at.side * a.cos() + at.face * (a.sin() * 0.68);
-            let p = at.point + out * (wide * size);
+            let p = at.point + out * (wide * fat);
             let cap = if hero { (t - 0.55) * 2.0 } else { 0.0 };
             mesh.put(SeaVertex {
                 position: p.to_array(),
@@ -707,7 +750,7 @@ fn stone_bead(
                     .to_array(),
                 look: [
                     far + t * size,
-                    a * wide * size,
+                    a * wide * fat,
                     f32::from(Skin::Chalk as u8),
                     0.0,
                 ],

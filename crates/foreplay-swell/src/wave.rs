@@ -100,7 +100,7 @@ impl Wave {
         self.sheet.at(self.age(x, t), rung).label * self.depth * self.narrow + self.bend(x, t)
     }
 
-    fn point(&self, x: f32, rung: f32, t: f32) -> Vec3 {
+    pub(crate) fn point(&self, x: f32, rung: f32, t: f32) -> Vec3 {
         let r = self.sheet.at(self.age(x, t), rung);
         Vec3::new(x, r.y * self.depth * self.tall * self.swell(x, t), r.x * self.depth * self.narrow + self.bend(x, t))
     }
@@ -122,6 +122,34 @@ impl Wave {
             white: r.white,
             age,
         }
+    }
+
+    /// How high the water is over a place, the top of it where the lip hangs over,
+    /// with the small mixed sea that `look/water.wgsl` lays over it.
+    #[must_use]
+    pub fn height(&self, x: f32, z: f32, t: f32) -> f32 {
+        let mut a = self.point(x, 0.0, t);
+        let mut top = f32::MIN;
+        let (mut near, mut off) = (a.y, (a.z - z).abs());
+        for r in (3..RUNGS).step_by(3).chain([RUNGS - 1]) {
+            let b = self.point(x, r as f32, t);
+            if (a.z - z) * (b.z - z) <= 0.0 && (b.z - a.z).abs() > 1e-5 {
+                top = top.max(a.y + (b.y - a.y) * (z - a.z) / (b.z - a.z));
+            }
+            if (b.z - z).abs() < off {
+                (near, off) = (b.y, (b.z - z).abs());
+            }
+            a = b;
+        }
+        // past the ends of the sheet the sea is as high as there
+        let past = if top > f32::MIN { 0.0 } else { off };
+        let line = ((z + 0.0011 * x * x / (1.0 + x.abs() / 300.0)) * 0.0720 + 0.6 * (x * 0.006 + 1.0).sin()).sin();
+        let small = ease(-30.0, -75.0, z) * (1.5 * (0.5 + 0.5 * line).powf(2.6) - 0.35)
+            + 0.10 * (x * 0.33 + z * 0.21 - t * 1.9).sin()
+            + 0.07 * (x * -0.27 + z * 0.52 + t * 2.3).sin()
+            + 0.045 * (x * 0.9 + z * 0.6 - t * 3.1).sin();
+        let open = (past / 12.0).min(1.0).max(ease(60.0, 200.0, (x - self.peel * t).abs()));
+        (if past > 0.0 { near } else { top }) + small * (0.25 + 0.75 * open)
     }
 
     /// The rung whose water is nearest to `p`, looked for near `guess` first.

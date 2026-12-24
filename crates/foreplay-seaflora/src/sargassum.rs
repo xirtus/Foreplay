@@ -2,17 +2,17 @@
 //! Golden weed that never touches the bottom. A sprig is a wiry stem that forks every few
 //! centimetres, saw-edged leaves in a spiral round it, and a berry full of gas beside most
 //! leaves. Rafts are many sprigs side by side at the surface.
-use crate::SeaLod;
 use crate::frill::{Frill, Sheet};
 use crate::mesh::{Part, Path, SeaMesh, SeaVertex, Skin};
 use crate::rng::Rng;
+use crate::{Dial, SeaLod, Style};
 use bevy_math::Vec3;
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
 /// A sprig, about 0.4 m across. Its origin lies on the surface of the sea.
 #[must_use]
-pub fn grow(seed: u64, lod: SeaLod) -> SeaMesh {
+pub fn grow(style: &Style, seed: u64, lod: SeaLod) -> SeaMesh {
     let mut rng = Rng::new(seed ^ 0x5A46);
     let mut mesh = SeaMesh::default();
     let arms = 5;
@@ -23,10 +23,11 @@ pub fn grow(seed: u64, lod: SeaLod) -> SeaMesh {
         let out = Vec3::new(heading.cos(), own.range(-0.55, 0.12), heading.sin()).normalize();
         stem(
             &mut mesh,
+            style,
             &mut own,
             Vec3::new(0.0, -0.05, 0.0),
             out,
-            0.19,
+            0.19 * style.times(Dial::Length),
             0,
             lod,
         );
@@ -34,8 +35,10 @@ pub fn grow(seed: u64, lod: SeaLod) -> SeaMesh {
     mesh
 }
 
+#[allow(clippy::too_many_arguments)]
 fn stem(
     mesh: &mut SeaMesh,
+    style: &Style,
     rng: &mut Rng,
     from: Vec3,
     along: Vec3,
@@ -46,7 +49,7 @@ fn stem(
     let length = length * rng.range(0.75, 1.25);
     let (curl, veer) = (rng.gauss() * 4.0, rng.gauss() * 4.5);
     let path = Path::walk(from, along, Vec3::Y, length, 12, |t| {
-        Vec3::new(curl * (t * 5.0).cos(), veer * (t * 4.0).sin(), 6.0)
+        Vec3::new(curl * (t * 5.0).cos(), veer * (t * 4.0).sin(), 6.0) / style.times(Dial::Length)
     });
     let hue = rng.range(0.85, 1.15);
     let wood = Part {
@@ -76,7 +79,7 @@ fn stem(
         |_, p| free(p),
     );
 
-    let nodes = (length / 0.0085) as usize;
+    let nodes = (length / (0.0085 * style.times(Dial::Length))) as usize;
     for k in 1..=nodes {
         let t = k as f32 / nodes as f32;
         let at = path.at(t);
@@ -88,6 +91,7 @@ fn stem(
             let to = at.along * 0.75 + out * 0.85;
             stem(
                 mesh,
+                style,
                 &mut own,
                 at.point,
                 to,
@@ -97,17 +101,21 @@ fn stem(
             );
         }
         let rank = own.f();
-        if rank > lod.pick([1.0, 0.62, 0.26, 0.05]) {
+        if rank > lod.pick([1.0, 0.62, 0.26, 0.05]) * style.times(Dial::Fullness).min(1.0) {
             continue;
         }
         let grow: f32 = lod.pick([1.0, 1.2, 1.7, 3.4]);
         let tip = 1.0 - 0.45 * ((t - 0.7) / 0.3).max(0.0);
-        let long = own.range(0.022, 0.044) * tip * grow.min(2.0);
+        let long = own.range(0.022, 0.044)
+            * tip
+            * grow.min(2.0)
+            * style.times(Dial::Width)
+            * style.times(Dial::Length).sqrt();
         let lift = own.range(0.5, 1.0);
         let gold = Vec3::new(0.33, 0.130, 0.014).lerp(Vec3::new(0.31, 0.185, 0.022), own.f())
             * hue
             * own.range(0.75, 1.2);
-        let worn = own.range(0.0, 0.7);
+        let worn = style.aged(own.range(0.0, 0.7));
         leaf(
             mesh,
             &mut own,
@@ -120,7 +128,25 @@ fn stem(
             free(at.point),
             lod,
         );
-        if own.f() < lod.pick([0.5, 0.3, 0.0, 0.0]) && lod <= SeaLod::Near {
+        // a bushier sprig has a second leaf at some nodes
+        let mut more = own.fork(7);
+        if more.f() < style.times(Dial::Fullness) - 1.0 {
+            leaf(
+                mesh,
+                &mut more,
+                at.point,
+                at.along * lift - out,
+                long * 0.9,
+                grow,
+                gold,
+                worn,
+                free(at.point),
+                lod,
+            );
+        }
+        if own.f() < lod.pick([0.5, 0.3, 0.0, 0.0]) * style.times(Dial::Berries)
+            && lod <= SeaLod::Near
+        {
             let side = (at.along * 0.4 + out.cross(at.along)).normalize();
             berry(
                 mesh,
@@ -166,7 +192,7 @@ fn leaf(
     mesh.blade(
         &path,
         sheet,
-        long / sheet.length * if grow > 1.0 { 1.3 } else { 1.0 } * rng.range(0.75, 1.15),
+        [long / sheet.length * if grow > 1.0 { 1.3 } else { 1.0 } * rng.range(0.75, 1.15); 2],
         cut,
         &part,
         |u, t| (gold * (0.82 + 0.3 * t + 0.12 * u.abs()), 0.72, worn * t),

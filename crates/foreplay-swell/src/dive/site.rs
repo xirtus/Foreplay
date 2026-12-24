@@ -121,6 +121,15 @@ impl Site {
         self.sample(&self.reef, x, z)
     }
 
+    /// The cove in the south east where cold water wells up: 1 in its middle, 0 on the warm reef.
+    /// `look/deep.wgsl` has the same sum.
+    #[must_use]
+    pub fn cold(x: f32, z: f32) -> f32 {
+        1.0 - ease(0.72, 1.0, Vec2::new((x - Self::COVE.x) / 31.0, (z - Self::COVE.y) / 32.0).length() + 0.05 * (x * 0.31).sin() + 0.05 * (z * 0.27).sin())
+    }
+
+    pub const COVE: Vec2 = Vec2::new(103.0, 38.0);
+
     /// Out of the floor.
     #[must_use]
     pub fn normal(&self, x: f32, z: f32) -> Vec3 {

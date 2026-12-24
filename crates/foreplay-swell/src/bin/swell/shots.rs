@@ -16,13 +16,15 @@ use foreplay_swell::wave::Wave;
 use std::time::Instant;
 
 /// Named cameras: where from the curl (along, up, to the beach), where to, field of view.
-const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 13] = [
+const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 15] = [
     ("r-near", [4.2, 0.9, 2.6], [0.0, 0.9, 0.0], 45.0),
     ("r-wall", [3.5, 1.2, 5.5], [3.6, 1.1, -1.0], 60.0),
     ("r-rocks", [215.0, 5.0, 95.0], [300.0, 11.0, 185.0], 52.0),
     ("r-front", [7.5, 0.7, 2.2], [0.0, 1.0, 0.0], 40.0),
     ("r-side", [1.5, 1.3, 6.0], [0.0, 0.9, 0.0], 50.0),
     ("r-behind", [-6.0, 1.3, 4.2], [5.0, 1.0, -0.6], 62.0),
+    ("birds", [16.0, 1.8, 14.0], [10.0, 3.6, -2.0], 46.0),
+    ("sky", [2.0, 1.5, 20.0], [26.0, 7.0, 14.0], 62.0),
     ("bay", [-14.0, 3.4, -1.5], [30.0, 2.0, 3.0], 60.0),
     ("channel", [24.0, 1.7, 13.0], [-3.0, 2.3, -1.0], 38.0),
     ("tube", [-8.6, 0.75, 1.35], [12.0, 1.9, 0.5], 78.0),
@@ -61,8 +63,7 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
     let play: f32 = play.and_then(|p| p.parse().ok()).unwrap_or(0.0);
     let end: f32 = time.and_then(|t| t.parse().ok()).unwrap_or(20.0);
     let mut game = Game::new(look.wave.clone(), 10.0, Pilot { play: play.min(1.0), fly: play > 1.0 });
-    let (skin, index) = game.pod.skin();
-    look.set_animal(&skin, index);
+    game.dress(&mut look);
     // the game's own cameras follow the whole ride; `follow+hud` writes the points over it
     let mut cams: Vec<(&str, Camera)> = view.unwrap_or("").split(',').filter_map(|n| Some((n, Camera::new(View::named(n.trim_end_matches("+hud"))?)))).collect();
     let mut score = Score::default();
@@ -103,6 +104,13 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
     for (name, at, to, fov) in VIEWS.iter().filter(|v| view.is_none_or(|n| n.split(',').any(|n| n == v.0))) {
         let from = if name.starts_with("r-") { r.at } else { on };
         eyes.push((*name, Eye { at: from + Vec3::from(*at), to: from + Vec3::from(*to), up: Vec3::Y, fov: *fov, wet: 0.0, under: false }));
+    }
+    // a bird from near by: `bird-0` a flying pelican, `sits-1` a gull on the water
+    for name in view.unwrap_or("").split(',') {
+        let Some((how, kind)) = name.split_once('-').and_then(|(h, k)| Some((h, k.parse().ok()?))) else { continue };
+        if let Some((at, _)) = game.flock.of(kind).filter(|b| b.1 == (how == "bird")).nth(1) {
+            eyes.push((name, Eye { at: at + Vec3::new(2.2, 0.35, 2.4), to: at, up: Vec3::Y, fov: 38.0, wet: 0.0, under: false }));
+        }
     }
     let words = Say::Surf(Words { score: &score, now: game.time, tube: r.tube, strength: game.body.strength(), breath: game.body.breath(), tired: game.body.tired(), speed: (r.vel - r.spot.flow).length(), help: true, watching: true });
     for (name, eye) in eyes {

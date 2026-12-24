@@ -6,7 +6,8 @@
 use bevy_math::Vec3;
 use std::collections::VecDeque;
 use foreplay_swell::body::Body;
-use foreplay_swell::look::{Bone, Burst, Eye, Moment, TRAIL, WAKE};
+use foreplay_swell::flock::Flock;
+use foreplay_swell::look::{Bone, Burst, EACH, Eye, Herd, Look, Moment, TRAIL, WAKE};
 use foreplay_swell::pod::Pod;
 use foreplay_swell::ride::{Controls, Event, Pilot, Ride, STEP, State};
 use foreplay_swell::surfer::Surfer;
@@ -19,12 +20,14 @@ pub struct Game {
     pub time: f32,
     pub events: Vec<Event>,
     pub pod: Pod,
+    pub flock: Flock,
     pub body: Body,
     trail: [Burst; TRAIL],
     next: usize,
     wake: VecDeque<[f32; 4]>,
     foam: Vec<[f32; 4]>,
     bones: Vec<Bone>,
+    herds: Vec<Herd>,
     count: u32,
     beside: f32,
 }
@@ -33,7 +36,17 @@ impl Game {
     pub fn new(wave: Wave, time: f32, pilot: Pilot) -> Self {
         let ride = Ride::start(&wave, time, 9.0);
         let beside = wave.peel * time;
-        Self { wave, ride, pilot, time, events: Vec::new(), pod: Pod::new(4, 2), body: Body::new().expect("Oxide's own tables"), trail: [Burst { when: -100.0, ..Default::default() }; TRAIL], next: 0, wake: VecDeque::new(), foam: Vec::new(), bones: Vec::new(), count: 0, beside }
+        let flock = Flock::new(&wave, time);
+        Self { flock, herds: Vec::new(), wave, ride, pilot, time, events: Vec::new(), pod: Pod::new(4, 2), body: Body::new().expect("Oxide's own tables"), trail: [Burst { when: -100.0, ..Default::default() }; TRAIL], next: 0, wake: VecDeque::new(), foam: Vec::new(), bones: Vec::new(), count: 0, beside }
+    }
+
+    /// Hands the skins of all animals to the picture, once.
+    pub fn dress(&self, look: &mut Look) {
+        let (skin, index) = self.pod.skin();
+        look.add_animal(&skin, index);
+        for (skin, index) in self.flock.skins() {
+            look.add_animal(&skin, index);
+        }
     }
 
     /// All the picture needs to know. The land goes by slower than the ride.
@@ -41,8 +54,11 @@ impl Game {
         self.foam.clear();
         self.foam.extend(self.wake.iter().map(|w| [w[0], w[1], w[2], self.time - w[3]]));
         self.bones = self.pod.bones();
+        self.herds.clear();
+        self.herds.push(Herd { skin: 0, many: self.bones.len() / EACH });
+        self.flock.show(eye.at, 1, &mut self.bones, &mut self.herds);
         let r = &self.ride;
-        Moment { time: self.time, eye, exposure: 1.0, rider: r.at + r.up * 0.8, trail: &self.trail, wake: &self.foam, bones: &self.bones, coast: 0.75 * self.wave.peel * self.time }
+        Moment { time: self.time, eye, exposure: 1.0, rider: r.at + r.up * 0.8, trail: &self.trail, wake: &self.foam, bones: &self.bones, herds: &self.herds, coast: 0.75 * self.wave.peel * self.time }
     }
 
     /// One step. Without `controls` the pilot rides.
@@ -64,6 +80,13 @@ impl Game {
             let beside = curl + (self.ride.at.x - curl).clamp(-4.0, 8.0);
             self.beside += (beside - self.beside).clamp(-2.0, 2.0) * (2.0 * STEP * 1.2) + self.wave.peel * 2.0 * STEP;
             let (trail, next, now) = (&mut self.trail, &mut self.next, self.time);
+            self.flock.step(&self.wave, self.ride.at, self.time, 2.0 * STEP, |s| {
+                for k in 0..3 {
+                    let a = k as f32 * 2.094;
+                    trail[*next] = Burst { at: s.at, throw: s.vel + Vec3::new(a.cos() * 0.9, 0.6, a.sin() * 0.9), strength: 0.20, when: now };
+                    *next = (*next + 1) % TRAIL;
+                }
+            });
             self.pod.step(&self.wave, self.beside, self.time, 2.0 * STEP, |s| {
                 for k in 0..4 {
                     let a = k as f32 * 1.571;

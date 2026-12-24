@@ -50,6 +50,7 @@ Gold, coins and old things lie in the sand. The detector ticks faster near metal
 Blood brings sharks: from your wounds and from fish on your spear. Turtles, rays, dolphins, jellies and whales are protected.
 
 Pictures: `swell --shots DIR --dive --view game,m-side,a-turtle,s-wreck,d-reef --time 6 [--at X,Y,Z] [--aim X,Y,Z] [--hud]`.
+The kelp cove: add `--at 92,-6,56 --aim 0.4,0.05,-1`, or `--view d-kelp,a-otter,a-salmon`.
 How and why: [docs/design/swell-underwater.md](../../docs/design/swell-underwater.md).
 
 ## How it is made
@@ -65,11 +66,12 @@ How and why: [docs/design/swell-underwater.md](../../docs/design/swell-underwate
 | `surfer.rs` | a cast person on Genny's body, moved by the skate rider's springs, and the board under them; off the board they swim Instinct's strokes |
 | `body.rs` | strength and breath, by Oxide's vitals: pumping, turns and launches tire, the wave takes the breath |
 | `pod.rs` | Fauna's bottlenose dolphins, in the wall of the wave and leaping in front of it |
+| `flock.rs` | Fauna's seabirds round the wave: a pelican line, terns, gulls, a frigatebird, sitters |
 | `sound.rs` (game) | the sea out of filtered noise |
 | `dive/` | the reef as a place (`site`), what stands on it (`garden`), the diver (`swim`, `figure`), animals (`life`), sharks (`shark`), harpoon, wreck, finds, and all of it together (`world`) |
 | `look/deep.rs`, `deep.wgsl` | the picture under water |
 
 The solved wave ships as `assets/hollow.swell`. To solve it again: `cargo run --release -p foreplay-swell --example bake_wave`.
-The bay: `--example bake_coast`, its rocks: `--example bake_rocks`. The reef: `--example bake_reef`, `--example bake_stones`. The board without pictures: `--example try_ride 0.3 60`.
+The bay: `--example bake_coast`, its rocks: `--example bake_rocks`. The reef: `--example bake_reef`, `--example bake_stones -- FILE [corals|cold]`. The board without pictures: `--example try_ride 0.3 60`.
 
 Why it is done this way, and what was weighed against it: [docs/design/swell-waves.md](../../docs/design/swell-waves.md).

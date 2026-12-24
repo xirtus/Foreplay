@@ -2,18 +2,18 @@
 //! look like is in `foreplay_fauna::whale`. One unit is the length of the cow
 //! from snout to the notch of her flukes, 24 m.
 
+use crate::eye::{self, AnimalEye};
 use crate::garibaldi::noise;
 use crate::hummingbird_inside::{BONE, SOFT, look};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{corner, sheet, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
-use foreplay_fauna::whale::{BALL, Fin, eyes, fins, flank, iris};
+use foreplay_fauna::whale::{BALL, Fin, eyes, fins, flank};
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
 const FIN: u16 = 2;
 pub const MOTE: u16 = 3;
-const EYE: u16 = 6;
 /// Added to the kinds of the calf.
 const YOUNG: u16 = 1000;
 /// Eight and a half metres beside twenty four.
@@ -127,13 +127,14 @@ fn one(tris: &mut Vec<Tri>, swim: Swim, calf: bool, fine: usize) {
         }
     }
     for at in eyes() {
-        sheet(tris, EYE + add, 60, 40, |u, v| {
-            let (s, c) = (v * PI).sin_cos();
-            let d = vec3((u * TAU).cos() * s, c, (u * TAU).sin() * s);
-            let mut e = corner(swim.at(slim(at + d * BALL, calf)), swim.way(d), d);
-            e.uv = vec2(u, v);
-            e
-        });
+        eye::set(
+            tris,
+            AnimalEye::BlueWhale,
+            at,
+            [vec3(-0.12, 0.0, at.z.signum()), Vec3::NEG_X],
+            [BALL, 0.74 * BALL],
+            |p| swim.at(slim(p, calf)),
+        );
     }
 }
 
@@ -202,7 +203,6 @@ impl Whale {
                 make(colour, rough, gloss, n)
             }
             MOTE => make(c.colour, 0.8, 0.02, c.n),
-            EYE => make(iris(c.colour), 0.05, 0.030, c.n),
             k => {
                 // The finest skin: pits, scuffs and small parasites' marks.
                 let q = if k == SKIN {

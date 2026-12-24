@@ -1,0 +1,1057 @@
+//! Sharks for the game and for their portraits: great white first. Each is a
+//! plan of drawn lines, measured on photographs of living ones (iNaturalist)
+//! and held against the shares of length that books of sharks give. In a plan
+//! one unit is the length from snout to the tip of the tail, the snout at 0,
+//! up +y, left +z.
+
+use crate::coat::smooth;
+use crate::flesh::Body;
+use crate::gait::Pose;
+use crate::garibaldi::{along, noise};
+use crate::leopard::Blade;
+use crate::swim::{Stroke, Swimmer, spine_held};
+use crate::wing::{Clay, Held};
+use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
+use std::f32::consts::{PI, TAU};
+
+type Line = [[f32; 2]];
+
+/// The hide of a kind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hide {
+    White,
+}
+
+/// Where a fin stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stand {
+    /// Upright, on back, belly or tail.
+    Middle,
+    /// A pair: the place of its root, and how far it falls for every step out.
+    Pair(Vec3, f32),
+}
+
+#[derive(Debug)]
+pub struct Fin {
+    pub lead: &'static Line,
+    pub trail: &'static Line,
+    pub stand: Stand,
+    pub thick: f32,
+    /// As pale as the belly on both faces.
+    pub pale: bool,
+}
+
+/// A mouth under the snout, a bow from corner to corner. Shares up the side
+/// run from the belly 0 to the back 1.
+#[derive(Debug)]
+pub struct Mouth {
+    /// The middle of the upper lip, and its corners.
+    pub front: f32,
+    pub corner: Vec2,
+    pub gape: f32,
+    /// Teeth on each side, above and below, and how tall the largest is.
+    pub teeth: [usize; 2],
+    pub tall: f32,
+}
+
+#[derive(Debug)]
+pub struct Shark {
+    pub hide: Hide,
+    pub back: &'static Line,
+    pub belly: &'static Line,
+    /// Half its width.
+    pub wide: &'static Line,
+    /// How its cross-cut is rounded: 0.7 a box, 1 an ellipse, 1.6 an edge.
+    pub round: &'static Line,
+    /// Below this line it is pale.
+    pub pale: &'static Line,
+    pub mouth: Mouth,
+    /// Gill slits at the height of the axis, and their upper and lower ends.
+    pub gills: [f32; 5],
+    pub slit: Vec2,
+    pub look: Vec2,
+    pub ball: f32,
+    pub nose: Vec2,
+    pub fins: &'static [Fin],
+    /// Where the parts of a small shark lie in it: its thousandths, and those
+    /// of this one; first of skull, spine and belly, then of the gills.
+    pub parts: &'static Line,
+    pub throat: &'static Line,
+    /// Pieces of its spine, and turns of the stair in its gut.
+    pub links: usize,
+    pub turns: f32,
+    /// Its deep red muscle runs warm, as in the mackerel sharks.
+    pub warm: bool,
+    /// Millimetres.
+    pub long: f32,
+}
+
+pub static GREAT_WHITE: Shark = Shark {
+    hide: Hide::White,
+    back: &[
+        [0.0000, 0.0001],
+        [0.0020, 0.0040],
+        [0.0080, 0.0072],
+        [0.0200, 0.0118],
+        [0.0400, 0.0186],
+        [0.0700, 0.0276],
+        [0.1100, 0.0385],
+        [0.1600, 0.0500],
+        [0.2200, 0.0585],
+        [0.3000, 0.0650],
+        [0.3700, 0.0665],
+        [0.4500, 0.0640],
+        [0.5200, 0.0580],
+        [0.6000, 0.0480],
+        [0.6800, 0.0370],
+        [0.7400, 0.0288],
+        [0.7850, 0.0236],
+        [0.8100, 0.0220],
+        [0.8350, 0.0217],
+        [0.8600, 0.0180],
+        [0.8750, 0.0140],
+    ],
+    belly: &[
+        [0.0000, -0.0001],
+        [0.0020, -0.0042],
+        [0.0080, -0.0082],
+        [0.0200, -0.0134],
+        [0.0400, -0.0212],
+        [0.0600, -0.0268],
+        [0.0760, -0.0315],
+        [0.0840, -0.0395],
+        [0.0960, -0.0480],
+        [0.1150, -0.0560],
+        [0.1500, -0.0665],
+        [0.2100, -0.0775],
+        [0.3000, -0.0920],
+        [0.3800, -0.0985],
+        [0.4600, -0.0965],
+        [0.5400, -0.0840],
+        [0.6200, -0.0630],
+        [0.7000, -0.0385],
+        [0.7500, -0.0240],
+        [0.7850, -0.0145],
+        [0.8100, -0.0105],
+        [0.8350, -0.0050],
+        [0.8600, 0.0045],
+        [0.8750, 0.0130],
+    ],
+    wide: &[
+        [0.0000, 0.0006],
+        [0.0020, 0.0046],
+        [0.0080, 0.0100],
+        [0.0200, 0.0180],
+        [0.0400, 0.0282],
+        [0.0700, 0.0400],
+        [0.1100, 0.0530],
+        [0.1600, 0.0645],
+        [0.2200, 0.0730],
+        [0.3000, 0.0790],
+        [0.3800, 0.0795],
+        [0.4600, 0.0740],
+        [0.5400, 0.0625],
+        [0.6200, 0.0475],
+        [0.7000, 0.0320],
+        [0.7450, 0.0250],
+        [0.7800, 0.0262],
+        [0.8050, 0.0275],
+        [0.8300, 0.0215],
+        [0.8550, 0.0095],
+        [0.8750, 0.0008],
+    ],
+    round: &[
+        [0.0, 0.95],
+        [0.05, 0.86],
+        [0.12, 0.84],
+        [0.30, 0.92],
+        [0.68, 1.00],
+        [0.76, 1.45],
+        [0.80, 1.75],
+        [0.875, 1.60],
+    ],
+    pale: &[
+        [0.0000, -0.0010],
+        [0.0200, -0.0040],
+        [0.0450, -0.0095],
+        [0.0700, -0.0125],
+        [0.1000, -0.0165],
+        [0.1300, -0.0230],
+        [0.1700, -0.0270],
+        [0.2250, -0.0320],
+        [0.2600, -0.0430],
+        [0.2950, -0.0560],
+        [0.3300, -0.0610],
+        [0.4000, -0.0620],
+        [0.4800, -0.0600],
+        [0.5600, -0.0510],
+        [0.6300, -0.0370],
+        [0.6900, -0.0280],
+        [0.7400, -0.0180],
+        [0.8000, -0.0120],
+        [0.8750, -0.0100],
+    ],
+    mouth: Mouth {
+        front: 0.0800,
+        corner: vec2(0.1290, 0.385),
+        gape: 0.0135,
+        teeth: [10, 10],
+        tall: 0.0106,
+    },
+    gills: [0.2480, 0.2630, 0.2770, 0.2890, 0.2980],
+    slit: vec2(0.0300, -0.0590),
+    look: vec2(0.0710, 0.0050),
+    ball: 0.0058,
+    nose: vec2(0.0430, -0.0095),
+    fins: &[
+        Fin {
+            lead: &[
+                [0.3850, 0.0529],
+                [0.4090, 0.0678],
+                [0.4346, 0.0901],
+                [0.4586, 0.1143],
+                [0.4810, 0.1343],
+                [0.4994, 0.1470],
+                [0.5114, 0.1516],
+                [0.5170, 0.1519],
+            ],
+            trail: &[
+                [0.5066, 0.0436],
+                [0.5338, 0.0608],
+                [0.5154, 0.0692],
+                [0.5066, 0.0854],
+                [0.5058, 0.1068],
+                [0.5106, 0.1273],
+                [0.5162, 0.1431],
+                [0.5186, 0.1513],
+            ],
+            stand: Stand::Middle,
+            thick: 0.0088,
+            pale: false,
+        },
+        Fin {
+            lead: &[
+                [0.6920, 0.0310],
+                [0.7040, 0.0415],
+                [0.7140, 0.0480],
+                [0.7205, 0.0498],
+            ],
+            trail: &[
+                [0.7200, 0.0250],
+                [0.7365, 0.0325],
+                [0.7255, 0.0390],
+                [0.7215, 0.0495],
+            ],
+            stand: Stand::Middle,
+            thick: 0.0024,
+            pale: false,
+        },
+        Fin {
+            lead: &[
+                [0.716, -0.030],
+                [0.727, -0.0425],
+                [0.737, -0.0500],
+                [0.7430, -0.0520],
+            ],
+            trail: &[
+                [0.742, -0.020],
+                [0.7580, -0.0310],
+                [0.7475, -0.0385],
+                [0.7440, -0.0516],
+            ],
+            stand: Stand::Middle,
+            thick: 0.0022,
+            pale: true,
+        },
+        // Two lobes of the tail, almost alike.
+        Fin {
+            lead: &[
+                [0.788, 0.0180],
+                [0.822, 0.0330],
+                [0.858, 0.0580],
+                [0.895, 0.0880],
+                [0.932, 0.1150],
+                [0.966, 0.1350],
+                [0.990, 0.1455],
+                [0.9985, 0.1475],
+            ],
+            trail: &[
+                [0.8350, -0.0010],
+                [0.8651, 0.0120],
+                [0.8844, 0.0330],
+                [0.9173, 0.0640],
+                [0.9500, 0.0940],
+                [0.9710, 0.1130],
+                [0.9791, 0.1250],
+                [0.9995, 0.1465],
+            ],
+            stand: Stand::Middle,
+            thick: 0.0072,
+            pale: false,
+        },
+        Fin {
+            lead: &[
+                [0.792, 0.0030],
+                [0.815, -0.0170],
+                [0.838, -0.0440],
+                [0.858, -0.0720],
+                [0.874, -0.0960],
+                [0.8850, -0.1110],
+                [0.8900, -0.1150],
+            ],
+            trail: &[
+                [0.835, 0.0190],
+                [0.8640, 0.0125],
+                [0.8760, -0.0080],
+                [0.8820, -0.0380],
+                [0.8880, -0.0700],
+                [0.8925, -0.0980],
+                [0.8915, -0.1145],
+            ],
+            stand: Stand::Middle,
+            thick: 0.0066,
+            pale: false,
+        },
+        // The breast fins, long as sickles, and those of the belly.
+        Fin {
+            lead: &[
+                [0.2800, -0.0200],
+                [0.2900, 0.0180],
+                [0.3100, 0.0580],
+                [0.3370, 0.1000],
+                [0.3670, 0.1420],
+                [0.3940, 0.1750],
+                [0.4120, 0.1930],
+                [0.4180, 0.1965],
+            ],
+            trail: &[
+                [0.3600, -0.0200],
+                [0.3790, 0.0060],
+                [0.3700, 0.0330],
+                [0.3680, 0.0680],
+                [0.3800, 0.1080],
+                [0.3970, 0.1500],
+                [0.4140, 0.1820],
+                [0.4205, 0.1962],
+            ],
+            stand: Stand::Pair(vec3(0.322, -0.0600, 0.0640), 0.62),
+            thick: 0.0092,
+            pale: false,
+        },
+        Fin {
+            lead: &[
+                [0.556, -0.012],
+                [0.568, 0.010],
+                [0.584, 0.028],
+                [0.5980, 0.0380],
+                [0.6060, 0.0400],
+            ],
+            trail: &[
+                [0.602, -0.012],
+                [0.6270, 0.0050],
+                [0.6150, 0.0160],
+                [0.6090, 0.0290],
+                [0.6085, 0.0395],
+            ],
+            stand: Stand::Pair(vec3(0.575, -0.0660, 0.0290), 0.75),
+            thick: 0.0040,
+            pale: false,
+        },
+    ],
+    parts: &[
+        [0.0, 0.0],
+        [30.0, 43.0],
+        [62.0, 71.0],
+        [98.0, 128.0],
+        [120.0, 165.0],
+        [204.0, 298.0],
+        [541.0, 588.0],
+        [900.0, 890.0],
+        [984.0, 975.0],
+        [1000.0, 1000.0],
+    ],
+    throat: &[
+        [0.0, 0.0],
+        [62.0, 100.0],
+        [119.0, 234.0],
+        [173.0, 288.0],
+        [214.0, 306.0],
+        [1000.0, 1000.0],
+    ],
+    links: 172,
+    turns: 47.0,
+    warm: true,
+    long: 4_600.0,
+};
+
+/// The bone of the lower jaw.
+pub const JAW: usize = 10;
+
+/// Where the spine bends, back from the snout.
+pub const JOINTS: [f32; 8] = [0.30, 0.40, 0.49, 0.57, 0.64, 0.71, 0.77, 0.83];
+
+fn bump(x: f32, wide: f32) -> f32 {
+    (-(x / wide).powi(2)).exp()
+}
+
+fn cells(q: Vec2) -> (Vec2, Vec2) {
+    let c = q.floor();
+    (c, q - c - 0.5)
+}
+
+impl Shark {
+    /// Where the hull ends, inside the tail.
+    #[must_use]
+    pub fn end(&self) -> f32 {
+        self.back[self.back.len() - 1][0]
+    }
+
+    /// The front edge of the upper lobe of its tail.
+    #[must_use]
+    pub fn lobe(&self) -> &'static Line {
+        let high = |f: &Fin| f.lead[f.lead.len() - 1][0];
+        self.fins
+            .iter()
+            .filter(|f| f.stand == Stand::Middle)
+            .max_by(|a, b| high(a).total_cmp(&high(b)))
+            .map_or(self.back, |f| f.lead)
+    }
+
+    /// Half its smooth hull, `a` from the belly 0 to the back 1.
+    #[must_use]
+    pub fn hull(&self, x: f32, a: f32) -> Vec3 {
+        let (top, low) = (along(self.back, x), along(self.belly, x));
+        let (s, c) = ((a - 0.5) * PI).sin_cos();
+        let z = along(self.wide, x).max(0.0004) * c.max(0.0).powf(along(self.round, x));
+        vec3(x, (top + low) * 0.5 + (top - low) * 0.5 * s, z)
+    }
+
+    /// Out of the hull there.
+    #[must_use]
+    pub fn out(&self, x: f32, a: f32) -> Vec3 {
+        let e = 0.002;
+        let dx = self.hull(x + e, a) - self.hull((x - e).max(0.0), a);
+        let da = self.hull(x, (a + e).min(1.0)) - self.hull(x, (a - e).max(0.0));
+        dx.cross(da).normalize_or(Vec3::Y)
+    }
+
+    /// Upper and lower lip at that share up the side, and how near its corner
+    /// it is.
+    #[must_use]
+    pub fn lips(&self, a: f32) -> [f32; 3] {
+        let m = &self.mouth;
+        let t = (a / m.corner.y).clamp(0.0, 1.0);
+        let upper = m.front + (m.corner.x - m.front) * t.powf(1.9);
+        let open = m.gape * (1.0 - t.powi(3)).max(0.0).powf(0.7);
+        [upper, upper + open, t]
+    }
+
+    fn skin(&self, x: f32, y: f32, a: f32, side: f32) -> (Vec3, f32) {
+        let q = vec2(x, (a - 0.5) * 0.24 + 0.8 * side);
+        let fine = noise(q * 900.0) + 0.6 * noise(q * 2100.0);
+        let cloud = noise(q * vec2(16.0, 30.0)) + 0.5 * noise(q * vec2(48.0, 80.0));
+        let mut lift = 0.0;
+        // Slate on the back, warmer and lighter down the flank.
+        let line = along(self.pale, x);
+        let high = ((y - line) / (along(self.back, x) - line).max(1e-4)).clamp(0.0, 1.0);
+        let slate = vec3(0.030, 0.031, 0.033);
+        let flank = vec3(0.098, 0.092, 0.084);
+        let mut c = flank.lerp(slate, smooth(0.10, 0.85, high + 0.10 * cloud));
+        c *= 1.0 + 0.10 * cloud + 0.05 * fine;
+        // A few darker flecks.
+        let fleck = noise(q * vec2(120.0, 160.0)) + 0.5 * noise(q * vec2(330.0, 380.0));
+        c *= 1.0 - 0.35 * smooth(0.70, 0.95, fleck);
+        // The border is torn like paper.
+        let torn = 0.0060 * noise(vec2(x * 21.0, side))
+            + 0.0032 * noise(vec2(x * 90.0, 3.0 + side))
+            + 0.0030 * noise(vec2(x * 210.0 + 30.0 * y, y * 40.0 + 5.0 * side))
+            + 0.0022 * noise(vec2(x * 480.0 + 90.0 * y, y * 130.0))
+            + 0.0014 * noise(vec2(x * 1150.0, y * 420.0));
+        let torn = torn * smooth(0.02, 0.13, x);
+        let white = vec3(0.74, 0.725, 0.68) * (1.0 - 0.05 * cloud.abs() - 0.03 * fine);
+        let soft = 0.0009 + 0.0040 * smooth(0.10, 0.03, x);
+        let (spot, d) = cells(q * vec2(210.0, 210.0));
+        let island = noise(spot * 1.31 + 3.0) > 0.52 && d.length() < 0.30;
+        let near = smooth(0.016, 0.004, (y - line).abs());
+        let on = smooth(line + torn + soft, line + torn - soft, y);
+        let on = if island { on * (1.0 - 0.8 * near) } else { on };
+        c = c.lerp(white, on);
+        // Pores that feel the heartbeat of its prey.
+        if (0.004..0.105).contains(&x) {
+            let round = 1.45 * (along(self.back, x) - along(self.belly, x)) + 0.004;
+            let q = vec2(x, (a - 0.5) * round + 0.8 * side);
+            let (cell, d) = cells(q * 460.0);
+            let luck = noise(cell * 1.7);
+            let there = noise(q * vec2(55.0, 60.0) + 7.0) + 0.7 * smooth(0.07, 0.02, x);
+            if luck > -0.05 && there > 0.15 {
+                let d = d + 0.42 * vec2(noise(cell * 5.3 + 1.7), noise(cell * 2.9 + 4.0));
+                let pore = smooth(0.20, 0.10, d.length()) * smooth(0.105, 0.085, x);
+                lift -= 0.00022 * pore;
+                c *= 1.0 - 0.72 * pore;
+            }
+        }
+        // Old bites: rows of short pale lines.
+        for (k, wide) in [(0.0f32, 0.150f32), (1.0, 0.095)] {
+            let cell = ((q + 5.0 * k) / wide).floor();
+            let luck = |s: f32| noise(cell * 3.17 + s + 7.0 * k);
+            if luck(9.0) < 0.18 {
+                continue;
+            }
+            let mid = (cell + 0.5 + 0.25 * vec2(luck(1.0), luck(5.0))) * wide - 5.0 * k;
+            let d = q - mid;
+            let (s, co) = (luck(2.0) * 2.4).sin_cos();
+            let bow = 2.2 * d.length_squared();
+            let (go, off) = (d.x * co + d.y * s, d.y * co - d.x * s + bow);
+            let step = 0.0042 + 0.0014 * luck(3.0);
+            let own = (off / step).round();
+            if own.abs() > 2.5 || go.abs() > 0.17 * wide {
+                continue;
+            }
+            let ends = smooth(0.17, 0.08, go.abs() / wide + 0.02 * own.abs());
+            let cut = ends * bump(off - own * step, 0.00034) * (0.6 + 0.4 * noise(q * 500.0));
+            c = c.lerp(vec3(0.42, 0.37, 0.34), 0.65 * cut.max(0.0));
+            lift -= 0.00016 * cut;
+        }
+        // The line along its side that hears.
+        let hears = along(self.back, x) * 0.42 + 0.006;
+        let there = smooth(0.24, 0.30, x) * smooth(0.82, 0.76, x);
+        c *= 1.0 - 0.14 * there * bump(y - hears, 0.0006);
+        lift += 0.00004 * fine;
+        (c, lift)
+    }
+
+    /// The hide with all that is cut into it, `a` from the belly 0 to the
+    /// back 1.
+    #[must_use]
+    pub fn flank(&self, x: f32, a: f32, side: f32) -> (Vec3, Vec3) {
+        let p = self.hull(x, a);
+        let y = p.y;
+        let (mut c, mut lift) = self.skin(x, y, a, side);
+        let dark = vec3(0.014, 0.013, 0.013);
+        let mut pull = Vec3::ZERO;
+
+        // The mouth.
+        let m = &self.mouth;
+        if a < m.corner.y + 0.05 && x < m.corner.x + 0.03 {
+            let [upper, lower, t] = self.lips(a);
+            let into = (x - upper).min(lower - x);
+            let there = f32::from(u8::from(a <= m.corner.y));
+            let lip = |d: f32, wide: f32| bump(d, wide) * there;
+            // Lips round it; folds over the upper one, a cushion below.
+            lift += 0.0015 * lip(x - upper + 0.0030, 0.0030);
+            lift += 0.0013 * lip(x - lower - 0.0045, 0.0050) * (1.0 - 0.5 * t);
+            for k in 0..4 {
+                let k = k as f32;
+                let at = upper - 0.0068 - 0.0030 * k + 0.0006 * noise(vec2(a * 40.0, k * 3.0));
+                lift -= 0.00034 * lip(x - at, 0.0005) * smooth(0.95, 0.5, t);
+            }
+            if into > 0.0 && there > 0.0 {
+                // Gums stand behind the lips, and then it is deep and dark.
+                let gum = smooth(0.0044, 0.0030, into);
+                let deep = 0.0022 + 0.026 * smooth(0.0030, 0.0062, into);
+                let ragged = 0.0008 * noise(vec2(a * 160.0, x * 700.0));
+                lift = -deep * smooth(0.0, 0.0008, into) + ragged;
+                let flesh =
+                    vec3(0.40, 0.145, 0.130) * (1.0 + 0.30 * noise(vec2(a * 90.0, x * 400.0)));
+                let throat = vec3(0.090, 0.024, 0.022);
+                c = c.lerp(throat.lerp(flesh, gum), smooth(0.0, 0.0010, into));
+                pull = vec3(0.35, 0.0, 0.0) * lift;
+            }
+            // The crease that runs back from the corner.
+            let q = vec2(x - m.corner.x, (a - m.corner.y) * 0.16);
+            let off = q.y + 0.10 * q.x;
+            let on = smooth(-0.004, 0.0, q.x) * smooth(0.016, 0.004, q.x);
+            lift -= 0.0016 * on * bump(off, 0.0008);
+            c *= 1.0 - 0.55 * on * bump(off, 0.0007);
+        }
+
+        // Gill slits: each cheek lies over the next like a tile.
+        let span = self.slit.x - self.slit.y;
+        for (i, at) in self.gills.into_iter().enumerate() {
+            let k = i as f32;
+            let t = (self.slit.x - 0.0030 * k - y) / span;
+            if !(-0.05..=1.05).contains(&t) {
+                continue;
+            }
+            // Bent like a bow, the lower end further back.
+            let line = at - 0.016 * bump(t, 0.35)
+                + 0.010 * t * t
+                + 0.0010 * noise(vec2(t * 9.0, k * 5.0 + side));
+            let e = x - line;
+            let ends = smooth(0.0, 0.10, t) * smooth(1.0, 0.92, t);
+            lift += ends * 0.0030 * smooth(-0.0110, -0.0008, e) * smooth(0.0004, -0.0004, e);
+            lift -= ends * 0.0034 * bump(e - 0.0009, 0.0008);
+            c = c.lerp(
+                vec3(0.030, 0.016, 0.014),
+                0.60 * ends * bump(e - 0.0007, 0.0008),
+            );
+        }
+
+        // The eye: round, black, without a lid that closes.
+        let e = vec2(x, y) - self.look;
+        let r = e.length() / self.ball;
+        lift += self.ball * 0.05 * bump(r - 1.32, 0.30);
+        lift -= self.ball * 0.60 * smooth(1.04, 0.80, r);
+        c = c.lerp(dark, 0.85 * smooth(1.16, 0.98, r));
+        for (at, deep) in [(1.72f32, 0.030f32), (2.15, 0.018)] {
+            let ring = r + 0.10 * noise(e * 240.0);
+            lift -= self.ball * deep * bump(ring - at, 0.07) * smooth(-0.2, 1.0, e.x / self.ball);
+        }
+        // Its nostril, a comma with a flap.
+        let e = vec2(x, y) - self.nose;
+        let e = vec2(e.x * 0.80 + e.y * 0.60, e.y * 0.80 - e.x * 0.60);
+        let hole = vec2(e.x / 0.0034, (e.y - 55.0 * e.x * e.x) / 0.0013).length();
+        lift -= 0.0034 * smooth(1.05, 0.55, hole);
+        lift += 0.0004 * bump(hole - 1.45, 0.35);
+        c = c.lerp(dark, 0.90 * smooth(1.10, 0.80, hole));
+
+        let n = self.out(x, a);
+        let put = p + n * lift * smooth(0.0, 0.004, x) - pull;
+        (
+            vec3(put.x, put.y, put.z.max(0.0) * side),
+            c.max(Vec3::splat(0.004)),
+        )
+    }
+
+    /// Its teeth: where each is rooted, its tip, and the way its flat side
+    /// runs; the length of that is half its width.
+    #[must_use]
+    pub fn teeth(&self) -> Vec<(Vec3, Vec3, Vec3)> {
+        let m = &self.mouth;
+        let mut all = Vec::new();
+        for (jaw, count) in m.teeth.into_iter().enumerate() {
+            for row in 0..2 {
+                for i in 0..count {
+                    let t = (i as f32 + 0.5 + 0.25 * row as f32) / (count as f32 + 0.6);
+                    let a = m.corner.y * t.powf(0.92) * 0.96;
+                    let luck = noise(vec2(i as f32 * 3.7, jaw as f32 * 9.0 + row as f32 * 5.0));
+                    let [upper, lower, _] = self.lips(a);
+                    let behind = 0.0016 + 0.0024 * row as f32;
+                    let (x, way) = if jaw == 0 {
+                        (upper + behind, 1.0)
+                    } else {
+                        (lower - behind, -1.0)
+                    };
+                    let n = self.out(x, a);
+                    let root = self.hull(x, a) - n * (0.0034 + 0.0010 * row as f32);
+                    let e = 0.004;
+                    let run = (self.hull(self.lips(a + e)[jaw], a + e)
+                        - self.hull(self.lips((a - e).max(0.0))[jaw], (a - e).max(0.0)))
+                    .normalize_or(Vec3::Z);
+                    // Toward the other jaw, out of the mouth, and back a little.
+                    let over = n.cross(run).normalize_or(Vec3::X);
+                    let over = if over.x * way < 0.0 { -over } else { over };
+                    let size = m.tall
+                        * (1.0 - 0.62 * t.powf(1.6))
+                        * (1.0 + 0.10 * luck)
+                        * (1.0 - 0.55 * row as f32);
+                    let up = if jaw == 0 {
+                        n * 0.74 + over * 0.55
+                    } else {
+                        n * 0.80 + over * 0.42
+                    };
+                    let tip = root + (up.normalize() + run * 0.14 * t) * size;
+                    let half = size * if jaw == 0 { 0.44 } else { 0.30 };
+                    all.push((root, tip, run * half));
+                }
+            }
+        }
+        all
+    }
+
+    /// The middles of its eyes, left and right.
+    #[must_use]
+    pub fn eyes(&self) -> [Vec3; 2] {
+        let (top, low) = (
+            along(self.back, self.look.x),
+            along(self.belly, self.look.x),
+        );
+        let s = (self.look.y - 0.5 * (top + low)) / (0.5 * (top - low));
+        let a = s.clamp(-1.0, 1.0).asin() / PI + 0.5;
+        let p = self.hull(self.look.x, a) - self.out(self.look.x, a) * 0.72 * self.ball;
+        [p, p * vec3(1.0, 1.0, -1.0)]
+    }
+
+    /// Hands `put` every fin; those in pairs with the side they are on, and
+    /// whether they are the breast fins.
+    pub fn each_fin(&self, mut put: impl FnMut(Option<(f32, bool)>, &Blade)) {
+        let mut breast = true;
+        for fin in self.fins {
+            let pale = |q: Vec2| {
+                vec3(0.70, 0.685, 0.64) * (1.0 + 0.05 * noise(q * 90.0) + 0.03 * noise(q * 400.0))
+            };
+            let grey = |q: Vec2, u: f32| {
+                let cloud = noise(q * 45.0) + 0.5 * noise(q * 130.0);
+                vec3(0.062, 0.061, 0.060).lerp(vec3(0.032, 0.032, 0.034), smooth(0.5, 1.0, u))
+                    * (1.0 + 0.14 * cloud + 0.05 * noise(q * 900.0))
+            };
+            match fin.stand {
+                Stand::Middle => {
+                    let tint = |q: Vec2, u: f32| if fin.pale { pale(q) } else { grey(q, u) };
+                    put(
+                        None,
+                        &Blade {
+                            lead: fin.lead,
+                            trail: fin.trail,
+                            put: &|q| vec3(q.x, q.y, 0.0),
+                            out: Vec3::Z,
+                            thick: fin.thick,
+                            rays: 0.2,
+                            tint: &tint,
+                        },
+                    );
+                }
+                Stand::Pair(root, fall) => {
+                    for side in [1.0f32, -1.0] {
+                        let way = vec2(1.0, fall).normalize();
+                        let place = |q: Vec2| {
+                            let o = q.y;
+                            vec3(
+                                q.x,
+                                root.y - way.y * o - 0.30 * o * o.abs(),
+                                side * (root.z + way.x * o),
+                            )
+                        };
+                        // Left and upper is face 1 of the left one.
+                        let out = vec3(0.0, way.x, side * way.y);
+                        put(
+                            Some((side, breast)),
+                            &Blade {
+                                lead: fin.lead,
+                                trail: fin.trail,
+                                put: &place,
+                                out,
+                                thick: fin.thick,
+                                rays: 0.2,
+                                tint: &grey,
+                            },
+                        );
+                    }
+                    breast = false;
+                }
+            }
+        }
+    }
+
+    /// Colour under a paired fin: white with a black tip.
+    #[must_use]
+    pub fn under(&self, q: Vec2, v: f32) -> Vec3 {
+        let ragged = 0.05 * noise(q * 90.0) + 0.04 * noise(q * 260.0);
+        let white = vec3(0.70, 0.685, 0.64) * (1.0 + 0.05 * noise(q * 90.0));
+        white.lerp(vec3(0.050, 0.050, 0.052), smooth(0.80, 0.86, v + ragged))
+    }
+
+    /// From the plan into the space of a game: ahead is +z, left +x.
+    fn set(&self, p: Vec3) -> Vec3 {
+        vec3(p.z, p.y, JOINTS[0] - p.x) * self.long
+    }
+
+    /// Where the lower jaw hangs, in the plan.
+    #[must_use]
+    pub fn hinge(&self) -> Vec3 {
+        let m = &self.mouth;
+        self.hull(m.corner.x + 0.004, m.corner.y) * vec3(1.0, 1.0, 0.0)
+    }
+
+    /// How much of the hide there goes with the lower jaw.
+    fn jaw(&self, x: f32, a: f32) -> f32 {
+        let m = &self.mouth;
+        let [upper, lower, _] = self.lips(a);
+        smooth(upper + 0.2 * (lower - upper), lower, x)
+            * smooth(m.corner.x + 0.030, m.corner.x - 0.012, x)
+            * smooth(m.corner.y + 0.030, m.corner.y - 0.050, a)
+    }
+
+    /// Trunk and spine, the two breast fins, the jaw.
+    fn bones(&self) -> Vec<Vec3> {
+        let mut all: Vec<Vec3> = JOINTS
+            .iter()
+            .map(|&x| {
+                let mid = 0.5 * (along(self.back, x) + along(self.belly, x));
+                self.set(vec3(x, mid, 0.0))
+            })
+            .collect();
+        let root = self
+            .fins
+            .iter()
+            .find_map(|f| match f.stand {
+                Stand::Pair(at, _) => Some(at),
+                Stand::Middle => None,
+            })
+            .unwrap_or(Vec3::ZERO);
+        all.extend([1.0, -1.0].map(|side| self.set(root * vec3(1.0, 1.0, side))));
+        all.push(self.set(self.hinge()));
+        all
+    }
+
+    /// The body for a game, in metres.
+    #[must_use]
+    pub fn grow(&self) -> Body {
+        let mut c = Clay::default();
+        let (across, rows) = (110usize, 420usize);
+        let end = self.end();
+        for side in [1.0f32, -1.0] {
+            // Closer at the head and round the mouth.
+            let spot = |k: usize| {
+                let (i, j) = (k % (across + 1), k / (across + 1));
+                (
+                    end * (j as f32 / rows as f32).powf(1.7),
+                    i as f32 / across as f32,
+                )
+            };
+            let grid: Vec<(Vec3, Vec3)> = (0..(across + 1) * (rows + 1))
+                .map(|k| {
+                    let (x, a) = spot(k);
+                    let (p, colour) = self.flank(x, a, side);
+                    (self.set(p), colour)
+                })
+                .collect();
+            let out = |k: usize| {
+                let (x, a) = spot(k);
+                let f = (a - 0.5) * PI;
+                vec3(side * (f.cos() + 0.001), f.sin(), smooth(0.03, 0.0, x)).normalize()
+            };
+            c.sheet(across, rows, &grid, out, [0.42, 0.0], |k| {
+                let (x, a) = spot(k);
+                let w = self.jaw(x, a);
+                if w > 0.0 {
+                    ([0, JAW as u8, 0, 0], [1.0 - w, w, 0.0, 0.0])
+                } else {
+                    spine_held(&JOINTS, x)
+                }
+            });
+        }
+        let start = self.set(Vec3::ZERO);
+        self.each_fin(|pair, fin| {
+            let (nu, nv) = (18usize, 30usize);
+            for face in [1.0f32, -1.0] {
+                let spot = |k: usize| {
+                    let u = (k % (nu + 1)) as f32 / nu as f32;
+                    (u * u * (1.6 - 0.6 * u), (k / (nu + 1)) as f32 / nv as f32)
+                };
+                let grid: Vec<(Vec3, Vec3)> = (0..(nu + 1) * (nv + 1))
+                    .map(|k| {
+                        let (u, v) = spot(k);
+                        let q = fin.drawn(u, v);
+                        let colour = if pair.is_some() && face < 0.0 {
+                            self.under(q, v)
+                        } else {
+                            (fin.tint)(q, u)
+                        };
+                        (self.set(fin.at(face, u, v)), colour)
+                    })
+                    .collect();
+                let out = (self.set(fin.out * face) - start).normalize();
+                c.sheet(
+                    nu,
+                    nv,
+                    &grid,
+                    |_| out,
+                    [0.42, 0.0],
+                    |k| match pair {
+                        Some((side, true)) => lone(JOINTS.len() + usize::from(side < 0.0)),
+                        _ => spine_held(&JOINTS, JOINTS[0] - grid[k].0.z / self.long),
+                    },
+                );
+            }
+        });
+        for side in [1.0f32, -1.0] {
+            for (i, (root, tip, flat)) in self.teeth().into_iter().enumerate() {
+                let low = i >= 2 * self.mouth.teeth[0];
+                let turn = vec3(1.0, 1.0, side);
+                let thin = (tip - root).cross(flat).normalize_or(Vec3::Y) * flat.length() * 0.30;
+                for face in [1.0f32, -1.0] {
+                    let grid: Vec<(Vec3, Vec3)> = (0..5 * 5)
+                        .map(|k| {
+                            let p = tooth(
+                                (root, tip, flat, thin * face),
+                                (k % 5) as f32 / 4.0,
+                                (k / 5) as f32 / 4.0,
+                            );
+                            (self.set(p * turn), IVORY)
+                        })
+                        .collect();
+                    let out = (self.set(thin * face * turn) - start).normalize_or(Vec3::Y);
+                    c.sheet(
+                        4,
+                        4,
+                        &grid,
+                        |_| out,
+                        [0.20, 0.0],
+                        |_| lone(if low { JAW } else { 0 }),
+                    );
+                }
+            }
+        }
+        for (at, side) in self.eyes().into_iter().zip([1.0f32, -1.0]) {
+            let ball = |k: usize| {
+                let turn = (k % 21) as f32 / 20.0 * TAU * side;
+                let (rho, deep) = ((k / 21) as f32 / 14.0 * 1.5).sin_cos();
+                let d = vec3(rho * turn.cos(), rho * turn.sin(), deep * side);
+                (self.set(at + d * self.ball), iris(d))
+            };
+            let grid: Vec<(Vec3, Vec3)> = (0..21 * 15).map(ball).collect();
+            c.sheet(20, 14, &grid, |_| Vec3::X * side, [0.05, 0.0], |_| lone(0));
+        }
+        c.done(&self.bones())
+    }
+
+    /// How it goes: its body stiff, its tail quick.
+    #[must_use]
+    pub fn swimmer(&self, at: Vec3, yaw: f32, time: f32) -> Hunter {
+        let stroke = match self.hide {
+            Hide::White => Stroke {
+                fast: 9.0,
+                slow: 1.3,
+                rate: 1.1,
+                sweep: 1.15,
+                lag: 0.72,
+                row: 0.0,
+                turn: 0.75,
+                rises: false,
+            },
+        };
+        let mut rest: Vec<Vec3> = self.bones().into_iter().map(|p| p * 0.001).collect();
+        let hinge = rest.pop().unwrap_or(Vec3::ZERO) - rest[0];
+        Hunter {
+            way: Swimmer::new(stroke, rest, at, yaw, time),
+            hinge,
+            bite: 0.0,
+            open: 0.0,
+        }
+    }
+}
+
+/// One that swims and bites.
+#[derive(Clone, Debug)]
+pub struct Hunter {
+    pub way: Swimmer,
+    hinge: Vec3,
+    /// How far it wants its jaw open: 0 as it cruises, 1 for a bite.
+    pub bite: f32,
+    open: f32,
+}
+
+impl Hunter {
+    /// On by `dt` seconds towards `place`, in a hurry or not.
+    pub fn step(&mut self, dt: f32, place: Vec3, hurry: bool) {
+        self.way.step(dt, place, hurry);
+        // It opens in a sixth of a second and shuts faster.
+        let want = self.bite.clamp(0.0, 1.0);
+        let rate = if want > self.open { 14.0 } else { 26.0 };
+        self.open += (want - self.open) * (1.0 - (-rate * dt).exp());
+    }
+
+    /// How far its jaw is open now, 0 to 1.
+    #[must_use]
+    pub fn open(&self) -> f32 {
+        self.open
+    }
+
+    /// Its mouth, where a bite lands.
+    #[must_use]
+    pub fn mouth(&self) -> Vec3 {
+        let (up, at) = self.way.pose().joints[0];
+        at + up * (self.hinge * vec3(0.0, 1.2, 1.15))
+    }
+
+    #[must_use]
+    pub fn pose(&self) -> Pose {
+        let mut pose = self.way.pose();
+        // It lifts its snout as it opens.
+        let (up, at) = pose.joints[0];
+        let turn = Quat::from_rotation_x(0.72 * self.open);
+        pose.joints
+            .push(((up * turn).normalize(), at + up * self.hinge));
+        pose
+    }
+}
+
+pub const IVORY: Vec3 = vec3(0.76, 0.73, 0.64);
+
+/// A place on one face of a tooth `(root, tip, half its width, half its
+/// thickness)`: a blade with a saw for an edge, `u` across and `v` up.
+#[must_use]
+pub fn tooth((root, tip, flat, thin): (Vec3, Vec3, Vec3, Vec3), u: f32, v: f32) -> Vec3 {
+    let s = 2.0 * u - 1.0;
+    // Its sides are a little hollow, its foot broad.
+    let half = (1.0 - v).powf(0.86) * (1.0 - 0.22 * (v * PI).sin()) + 0.02;
+    let saw = 1.0 + 0.035 * (v * 95.0).sin() * smooth(0.90, 1.0, s.abs()) * smooth(1.0, 0.8, v);
+    let bulge = (1.0 - s * s).max(0.0).sqrt() * (1.0 - v * 0.85);
+    root.lerp(tip, v) + flat * s * half * saw + thin * bulge
+}
+
+/// Its eye in the direction `d` from the middle: almost black, blue where the
+/// light falls into it.
+#[must_use]
+pub fn iris(d: Vec3) -> Vec3 {
+    let rho = vec2(d.x, d.y).length();
+    let lines = 0.7 + 0.6 * noise(vec2(d.y.atan2(d.x) * 9.0, rho * 6.0)).abs();
+    let ring = vec3(0.007, 0.010, 0.016) * lines;
+    ring.lerp(Vec3::splat(0.003), smooth(0.66, 0.58, rho))
+}
+
+fn lone(b: usize) -> Held {
+    ([b as u8, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static ALL: [&Shark; 1] = [&GREAT_WHITE];
+
+    #[test]
+    fn they_are_whole() {
+        for shark in ALL {
+            let pose = shark.swimmer(Vec3::ZERO, 0.0, 0.0).pose();
+            crate::swim::look_over(&shark.grow(), &pose, shark.long * 0.001);
+        }
+    }
+
+    #[test]
+    fn they_swim_to_their_places() {
+        for shark in ALL {
+            let wide = 6.0 * shark.long * 0.001;
+            crate::swim::try_out(shark.swimmer(vec3(1.0, 0.0, 1.0), 2.0, 0.3).way, wide);
+        }
+    }
+
+    #[test]
+    fn it_bites_and_circles() {
+        let mut shark = GREAT_WHITE.swimmer(vec3(6.0, 0.0, 0.0), 0.0, 0.0);
+        shark.bite = 1.0;
+        let shut = GREAT_WHITE.swimmer(vec3(6.0, 0.0, 0.0), 0.0, 0.0).pose();
+        assert_eq!(shut.joints.len(), JAW + 1);
+        // Round a diver, always a little ahead of itself.
+        for _ in 0..60 * 60 {
+            let round = shark.way.at.x.atan2(shark.way.at.z) + 0.7;
+            shark.step(1.0 / 60.0, vec3(round.sin(), 0.0, round.cos()) * 6.0, false);
+            let far = shark.way.at.length();
+            assert!((3.0..9.0).contains(&far), "{far} m from the diver");
+        }
+        assert!(shark.open() > 0.98);
+        let (up, _) = shark.pose().joints[0];
+        let (jaw, _) = shark.pose().joints[JAW];
+        assert!((up.inverse() * jaw * Vec3::Z).y < -0.5, "it opens downward");
+        shark.bite = 0.0;
+        (0..30).for_each(|_| shark.step(1.0 / 60.0, Vec3::ZERO, false));
+        assert!(shark.open() < 0.01);
+    }
+
+    #[test]
+    fn teeth_stand_in_the_mouth() {
+        for shark in ALL {
+            let teeth = shark.teeth();
+            assert_eq!(
+                teeth.len(),
+                2 * (shark.mouth.teeth[0] + shark.mouth.teeth[1])
+            );
+            for (root, tip, _) in teeth {
+                assert!(root.x > shark.mouth.front - 0.004);
+                assert!(tip.x < shark.mouth.corner.x + 0.02);
+                assert!((tip - root).length() <= 1.3 * shark.mouth.tall);
+            }
+        }
+    }
+}

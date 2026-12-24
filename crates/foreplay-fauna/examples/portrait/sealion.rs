@@ -2,6 +2,7 @@
 //! Its stance and outline are measured on a photograph (iNaturalist, CC0),
 //! its face on a second one. It looks along +x, its left is -z.
 
+use crate::eye::{self, AnimalEye};
 use crate::otter::{WHISKER, bristle};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{corner, sheet, smooth};
@@ -14,7 +15,6 @@ const HAIR: u16 = 1;
 const HIDE: u16 = 2;
 const ROCK: u16 = 3;
 const SEA: u16 = 4;
-pub const EYE: u16 = 5;
 const SHELL: u16 = 8;
 
 /// The photograph's dots, and the ground it stands on.
@@ -331,15 +331,14 @@ impl SeaLion {
             }
         }
         for s in [1.0f32, -1.0] {
-            sheet(&mut tris, EYE + u16::from(s < 0.0), 60, 40, |u, v| {
-                let (a, b) = (u * TAU, v * PI);
-                let n = vec3(b.sin() * a.cos(), b.cos(), b.sin() * a.sin());
-                corner(
-                    skull() + EYE_AT * vec3(1.0, 1.0, s) + n * BALL,
-                    n,
-                    Vec3::ZERO,
-                )
-            });
+            eye::set(
+                &mut tris,
+                AnimalEye::SeaLion,
+                EYE_AT * vec3(1.0, 1.0, s),
+                [look() * vec3(1.0, 1.0, s), Vec3::X],
+                [BALL, 0.80 * BALL],
+                |p| skull() + p,
+            );
         }
         whiskers(
             || rng.next(),
@@ -411,20 +410,7 @@ impl SeaLion {
                     c.n,
                 )
             }
-            _ => {
-                let s = if kind == EYE { 1.0 } else { -1.0 };
-                let q = (c.p - skull()) * vec3(1.0, 1.0, s) - EYE_AT;
-                let look = look();
-                let side = look.cross(Vec3::Y).normalize();
-                let flat = vec2(q.dot(side), q.dot(side.cross(look))) / BALL;
-                let rho = flat.length() / 0.74;
-                let lines = 0.8 + 0.4 * noise(vec3(flat.y.atan2(flat.x) * 14.0, rho * 6.0, 1.0));
-                let brown = vec3(0.030, 0.0125, 0.0055) * lines;
-                let colour = brown
-                    .lerp(Vec3::splat(0.002), smooth(0.60, 0.50, rho))
-                    .lerp(vec3(0.030, 0.018, 0.014), smooth(0.95, 1.05, rho));
-                plain(colour, 0.03, 0.045, c.n)
-            }
+            _ => return None,
         })
     }
 }

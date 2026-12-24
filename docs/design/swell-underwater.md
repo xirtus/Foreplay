@@ -34,7 +34,30 @@ The blades are springs that the water bends. A gun in the hands turns the body w
 
 They smell blood by distance and age of the cloud, follow it, circle, nudge, and only then rush. To look at one, to push it off,
 a spear and dolphins all lower what a rush is worth. `T` shows the sums as Eris explains them.
-They are Fauna's leopard shark, enlarged and greyed: a stand-in until Fauna's great white and reef sharks are ready.
+They are Fauna's great white, three to four metres long here; the jaw opens on the last metres of a rush.
+Its skin is `foreplay_fauna::skin`, tiny teeth that lie like the pile of a carpet: lighter with the lie, darker against it.
+Leopard sharks of their real size live over the sand of the cove and harm nobody.
+
+## Eyes
+
+Every eye is grown by `foreplay_eyes`: `Eye::picture` gives the iris and the white as layers of one texture array, `EYE_WGSL` looks through the
+cornea at the iris that lies behind it. `look::deep::EYES` lists the animals that have one; `Body::eyes` in Fauna says where it sits.
+The diver's own come from Persona; they look ahead, jump a little as eyes do, and turn to a shark that means harm.
+Close views: `a-otter@eye`, `@eyer`, `@eye+`, `m-eyes`.
+From above, otters and kelp mirror in the sea by a short march over the picture, and what lies below is no longer smeared at its edge.
+
+## The cove
+
+In the south east, round (103, 38), cold water wells up (`Site::cold`): the water turns green, RockForge's granite takes the place of
+coral rock (`cold_rock`, baked into `assets/cold.swell`), and Flora's giant kelp grows from it to the surface, with oarweed, walking kelp
+and red weeds on the stones. Leaves between the camera and the diver are thinned out (`in_the_way`). The kelp is grown for whole metres of water and scaled to the rest; lanes stay open to swim through.
+Otters sleep in its roof and salmon go between the stems. The salmon wear the red they have on the way to their river, not the silver of the open sea.
+
+## Birds
+
+`flock.rs`: Fauna's pelicans go in line over the crest and slowly overtake the surfer, terns fall on fish in front of the wave,
+gulls and a frigatebird hang on the wind, others sit on the water and leave before the surfer or the broken water gets there.
+Under water cormorants dive from the surface, take a fish and come up again.
 
 ## Numbers
 
@@ -43,4 +66,4 @@ Not measured yet: a picture on a real graphics card. The window lowers its own r
 
 ## Next
 
-A cold cove with giant kelp, otters and salmon; reef fish of more kinds; sea birds above and cormorants below; Fauna's sharks.
+Reef fish of more kinds; Fauna's reef sharks; birds in the air over the dive.

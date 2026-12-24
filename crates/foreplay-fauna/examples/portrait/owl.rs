@@ -3,6 +3,7 @@
 //! public domain (iNaturalist, CC0).
 
 use crate::down::{BARB, fluff};
+use crate::eye::{self, AnimalEye};
 use crate::hummingbird_inside::{self as inside, BONE, SOFT};
 use crate::macaw::{noise, quilt, tube, wood};
 use crate::owl_inside;
@@ -18,7 +19,6 @@ const MOSS: u16 = 1;
 const SKIN: u16 = 2;
 const BILL: u16 = 3;
 const LID: u16 = 4;
-const EYE_: u16 = 5;
 const CLAW: u16 = 7;
 const BARK: u16 = 8;
 const PLUME: u16 = 64;
@@ -26,10 +26,6 @@ const PLUME: u16 = 64;
 pub struct Owl {
     pub tris: Vec<Tri>,
     feathers: Vec<(Feather3, Vec3, f32)>,
-    gaze: [Vec3; 2],
-    eye: [Vec3; 2],
-    /// Without its coat: then the white of the eye shows.
-    bare: bool,
 }
 
 /// The hooked bill: `upper` or lower half.
@@ -95,18 +91,18 @@ impl Owl {
         for (l, _) in &ears {
             skin(&mut tris, l, 0.0, 50.0, [40, 40]);
         }
-        let (mut eye, mut gaze) = ([Vec3::ZERO; 2], [Vec3::ZERO; 2]);
+        let mut eye = [Vec3::ZERO; 2];
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let n = vec3(side * 0.13, 0.03, 1.0).normalize();
             let at = EYE * vec3(side, 1.0, 1.0);
-            sheet(&mut tris, EYE_ + i as u16 * 32, 120, 90, |u, v| {
-                let d = vec3(
-                    (u * TAU).cos() * (v * PI).sin(),
-                    (v * PI).cos(),
-                    (u * TAU).sin() * (v * PI).sin(),
-                );
-                corner(at + d * BALL, d, Vec3::ZERO)
-            });
+            eye::set(
+                &mut tris,
+                AnimalEye::Owl,
+                at,
+                [n, Vec3::NEG_X * side],
+                [BALL, OPEN],
+                |p| p,
+            );
             // Lids: a black rim, the upper one cuts across the top.
             let x = n.cross(Vec3::Y).normalize();
             let y = x.cross(n);
@@ -132,7 +128,7 @@ impl Owl {
                     420,
                 );
             }
-            (eye[i], gaze[i]) = (turned(at), spin * n);
+            eye[i] = turned(at);
         }
         for c in tris.iter_mut().flat_map(|t| &mut t.c) {
             (c.p, c.n) = (turned(c.p), spin * c.n);
@@ -255,9 +251,6 @@ impl Owl {
         Self {
             tris,
             feathers: kept,
-            gaze,
-            eye,
-            bare: coat_ < 2,
         }
     }
 
@@ -351,33 +344,7 @@ impl Owl {
                 );
                 plain(colour, 0.85, 0.02, n)
             }
-            _ => {
-                let i = usize::from(kind / 32);
-                let d = (c.p - self.eye[i]) / BALL;
-                let rho = d.cross(self.gaze[i]).length() * BALL / OPEN;
-                let x = self.gaze[i].cross(Vec3::Y).normalize();
-                let turn = d.dot(x).atan2(d.dot(x.cross(self.gaze[i])));
-                // Fibres that run in towards a wide pupil, and a dark limb.
-                let line = noise(vec2(turn * 26.0, rho * 2.2))
-                    + 0.6 * noise(vec2(turn * 60.0, rho * 4.0 + 7.0));
-                let blot = noise(vec2(turn.cos() * 4.0, turn.sin() * 4.0) * (0.5 + rho));
-                let gold = vec3(0.74, 0.46, 0.030)
-                    .lerp(vec3(0.66, 0.54, 0.075), smooth(0.60, 0.92, rho))
-                    * (0.92 + 0.13 * line + 0.10 * blot);
-                let inner = smooth(0.62, 0.50, rho);
-                let colour = Vec3::splat(0.0015)
-                    .lerp(
-                        gold.lerp(vec3(0.50, 0.22, 0.010), 0.55 * inner),
-                        smooth(0.475, 0.500, rho + 0.004 * line),
-                    )
-                    .lerp(Vec3::splat(0.006), smooth(0.93, 1.02, rho));
-                if self.bare && (rho > 1.03 || d.dot(self.gaze[i]) < 0.0) {
-                    return None;
-                }
-                // Under the brow the lids throw a shade on the ball.
-                let top = smooth(0.35, 0.95, d.dot(x.cross(self.gaze[i])).abs() * BALL / OPEN);
-                plain(colour * (1.0 - 0.35 * top), 0.03, 0.030, d)
-            }
+            _ => None,
         }
     }
 }

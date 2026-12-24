@@ -151,6 +151,17 @@ impl Plan {
             carve(hole + Vec3::Z * r, hole - Vec3::Z * r, r, 0.4 * r);
             carve(hole, hole + slit, 0.55 * r, 0.4 * r);
         }
+        // The cleft from the nose down to the lip.
+        let from = vec3(0.0, hole.y - r, hole.z - 4.0 * r);
+        let cleft: Vec<Vec3> = (0..=6)
+            .map(|i| {
+                let a = 0.10 + 0.17 * i as f32;
+                surface(&skull, from, vec3(0.0, -a.sin(), a.cos()))
+            })
+            .collect();
+        for w in cleft.windows(2) {
+            carve(w[0], w[1], 0.26 * r, 0.3 * r);
+        }
         let ([front, corner], deep) = (s.lips.0.map(v), s.lips.1);
         let ahead = (front - corner).normalize();
         let lip: Vec<Vec3> = (-14..=14)

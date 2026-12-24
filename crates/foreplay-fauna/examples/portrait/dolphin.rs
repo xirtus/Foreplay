@@ -2,6 +2,7 @@
 //! `foreplay_fauna::dolphin`. One unit is the length of the first of them
 //! from snout to the notch of its flukes.
 
+use crate::eye::{self, AnimalEye};
 use crate::garibaldi::noise;
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::whale::{Swim, motes_beyond};
@@ -10,12 +11,10 @@ use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::dolphin::{
     BOTTLENOSE, Coat, FINS, Fin, ORCA_BULL, ORCA_COW, PEGS, Plan, SPERM_BULL,
 };
-use foreplay_fauna::whale::iris;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
 const SKIN: u16 = 1;
 const FIN: u16 = 2;
-const EYE: u16 = 6;
 const TOOTH: u16 = 43;
 
 /// Light drawn together by the waves close above: a net of bright threads
@@ -110,11 +109,19 @@ fn one(tris: &mut Vec<Tri>, plan: &Plan, swim: Swim, fine: usize) {
         }
     }
     for at in plan.eyes() {
-        sheet(tris, EYE, 60, 40, |u, v| {
-            let (s, c) = (v * PI).sin_cos();
-            let d = vec3((u * TAU).cos() * s, c, (u * TAU).sin() * s);
-            corner(swim.at(at + d * plan.ball), swim.way(d), d)
-        });
+        let who = match plan.coat {
+            Coat::Sperm => AnimalEye::SpermWhale,
+            Coat::Dolphin => AnimalEye::Dolphin,
+            Coat::Orca => AnimalEye::Orca,
+        };
+        eye::set(
+            tris,
+            who,
+            at,
+            [vec3(-0.12, 0.0, at.z.signum()), Vec3::NEG_X],
+            [plan.ball, 0.74 * plan.ball],
+            |p| swim.at(p),
+        );
     }
 }
 
@@ -210,7 +217,6 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
     };
     let lit = 0.55 + 1.9 * web(c.p) * smooth(0.0, 0.9, c.n.y);
     match kind {
-        EYE => make(iris(c.colour) * 0.13, 0.05, 0.030, c.n),
         TOOTH => make(c.colour * (0.7 + 0.5 * lit), 0.25, 0.045, c.n),
         SKIN | FIN => {
             // Smooth as rubber, with the finest scratches.

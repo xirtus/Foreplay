@@ -2078,6 +2078,7 @@ dependencies = [
  "bevy_math",
  "foreplay-eyes",
  "image",
+ "naga",
 ]
 
 [[package]]
@@ -2843,6 +2844,7 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "foreplay-eris",
+ "foreplay-eyes",
  "foreplay-fauna",
  "foreplay-motion",
  "foreplay-people",
