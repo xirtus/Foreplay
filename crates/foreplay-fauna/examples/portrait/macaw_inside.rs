@@ -1,5 +1,5 @@
 //! The same macaw without its coat: skeleton, muscles, organs, vessels and
-//! nerves.
+//! nerves. From the neck down the toucan is built from it too.
 //!
 //! What only a parrot has: an upper bill that swings on a hinge at the brow, a
 //! ring of bone right round the eye, and two jaw muscles no other bird owns,
@@ -16,21 +16,49 @@ use bevy_math::{Vec3, vec3};
 use foreplay_fauna::Loft;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-/// `deep` opens its left side. `legs` are heel and sole of either foot.
-pub fn build(tris: &mut Vec<Tri>, body: &Loft, legs: [[Vec3; 2]; 2], eyes: [Vec3; 2], deep: bool) {
-    let b = |a: f32, back: f32, side: f32| {
-        let (l, r) = (body.at(a, FRAC_PI_2), body.at(a, -FRAC_PI_2));
+/// Where things lie in a perching bird: places as the macaw has them, `map`
+/// from its millimetres along the spine to the other's, `k` its size.
+pub struct Frame<'a> {
+    pub body: &'a Loft,
+    pub map: &'a [[f32; 2]],
+    pub k: f32,
+    /// How much of the depth in front is flesh and not feathers, against the
+    /// macaw.
+    pub front: f32,
+}
+
+impl Frame<'_> {
+    /// Along the spine, and how far to the skin of back and left side.
+    pub fn at(&self, a: f32, back: f32, side: f32) -> Vec3 {
+        let i = self.map.partition_point(|m| m[0] <= a);
+        let i = i.clamp(1, self.map.len() - 1);
+        let [p, q] = [self.map[i - 1], self.map[i]];
+        let a = p[1] + (q[1] - p[1]) * (a - p[0]) / (q[0] - p[0]);
+        let (l, r) = (self.body.at(a, FRAC_PI_2), self.body.at(a, -FRAC_PI_2));
         // Its left is +x.
         let (l, r) = if l.x > r.x { (l, r) } else { (r, l) };
         let mid = (l + r) * 0.5;
-        let skin = body.at(a, if back > 0.0 { 0.0 } else { PI });
-        mid + (skin - mid) * back.abs() + (l - mid) * side
-    };
-    // Half axes of a shape there: along, to the back, to the side.
-    let axes = |a: f32, along: f32, back: f32, side: f32| {
-        let run = (b(a + 1.0, 0.0, 0.0) - b(a - 1.0, 0.0, 0.0)).normalize();
+        let skin = self.body.at(a, if back > 0.0 { 0.0 } else { PI });
+        let back = if back < 0.0 { back * self.front } else { back };
+        (mid + (skin - mid) * back.abs() + (l - mid) * side) / self.k
+    }
+    /// Half axes of a shape there: along, to the back, to the side.
+    pub fn axes(&self, a: f32, along: f32, back: f32, side: f32) -> [Vec3; 3] {
+        let run = (self.at(a + 1.0, 0.0, 0.0) - self.at(a - 1.0, 0.0, 0.0)).normalize();
         [Vec3::X * side, run.cross(Vec3::X) * back, run * along]
+    }
+}
+
+/// `deep` opens its left side. `legs` are heel and sole of either foot.
+pub fn build(tris: &mut Vec<Tri>, body: &Loft, legs: [[Vec3; 2]; 2], eyes: [Vec3; 2], deep: bool) {
+    let frame = Frame {
+        body,
+        map: &[[0.0, 0.0], [100.0, 100.0]],
+        k: 1.0,
+        front: 1.0,
     };
+    let b = |a: f32, back: f32, side: f32| frame.at(a, back, side);
+    let axes = |a: f32, along: f32, back: f32, side: f32| frame.axes(a, along, back, side);
     let mut c = Clay { tris, mm: 1.0 };
 
     // Skull: a high round case, the brow, and the ring round either eye.
@@ -190,6 +218,17 @@ pub fn build(tris: &mut Vec<Tri>, body: &Loft, legs: [[Vec3; 2]; 2], eyes: [Vec3
         |t| 5.5 * (1.0 - t.powi(6)).max(0.02),
     );
 
+    below(tris, &frame, legs, deep, true);
+}
+
+/// All from the neck down. `crop`: with one, and without a gall bladder.
+pub fn below(tris: &mut Vec<Tri>, frame: &Frame, legs: [[Vec3; 2]; 2], deep: bool, crop: bool) {
+    let b = |a: f32, back: f32, side: f32| frame.at(a, back, side);
+    let axes = |a: f32, along: f32, back: f32, side: f32| frame.axes(a, along, back, side);
+    let k = frame.k;
+    let legs = legs.map(|l| l.map(|p| p / k));
+    let mut c = Clay { tris, mm: k };
+
     // Twelve bones of the neck, in the shape of an S.
     let neck = Bow::new(&[
         b(48.0, -0.04, 0.0),
@@ -271,7 +310,7 @@ pub fn build(tris: &mut Vec<Tri>, body: &Loft, legs: [[Vec3; 2]; 2], eyes: [Vec3
         b(117.0 + 78.0 * v, -0.34 + 0.12 * x * x, x * wide)
     };
     sheet(c.tris, BONE, 60, 90, |u, v| {
-        corner(plate(u, v), bent(plate, u, v), IVORY)
+        corner(plate(u, v) * k, bent(plate, u, v), IVORY)
     });
     for face in [1.0f32, -1.0] {
         let keel = |u: f32, v: f32| {
@@ -283,7 +322,7 @@ pub fn build(tris: &mut Vec<Tri>, body: &Loft, legs: [[Vec3; 2]; 2], eyes: [Vec3
             )
         };
         sheet(c.tris, BONE, 40, 90, |u, v| {
-            corner(keel(u, v), Vec3::X * face, IVORY)
+            corner(keel(u, v) * k, Vec3::X * face, IVORY)
         });
     }
 
@@ -645,15 +684,39 @@ pub fn build(tris: &mut Vec<Tri>, body: &Loft, legs: [[Vec3; 2]; 2], eyes: [Vec3
     // Gullet, crop across the root of the neck, glandular stomach, gizzard.
     let gut = vec3(0.58, 0.27, 0.20);
     let mut gullet = beside(0.0, 0.46, -7.5, -3.0, 10);
-    gullet.push(b(92.0, -0.44, 0.0));
+    gullet.push(b(92.0, if crop { -0.44 } else { -0.30 }, 0.0));
     c.rod(SOFT, vec3(0.52, 0.215, 0.165), &gullet, |_| 2.9);
-    c.egg(
-        SOFT,
-        vec3(0.60, 0.29, 0.20),
-        b(98.0, -0.50, 0.06),
-        axes(98.0, 13.0, 11.5, 19.0),
-        0.09,
-    );
+    if crop {
+        c.egg(
+            SOFT,
+            vec3(0.60, 0.29, 0.20),
+            b(98.0, -0.50, 0.06),
+            axes(98.0, 13.0, 11.5, 19.0),
+            0.09,
+        );
+    } else {
+        // Only a gullet that widens, and a long green bladder of gall.
+        c.rod(
+            SOFT,
+            vec3(0.52, 0.215, 0.165),
+            &[
+                b(91.0, -0.28, 0.0),
+                b(97.0, -0.32, 0.0),
+                b(106.0, -0.32, 0.0),
+            ],
+            |t| 2.9 + 1.6 * (t * PI).sin(),
+        );
+        c.rod(
+            SOFT,
+            vec3(0.050, 0.145, 0.040),
+            &[
+                b(158.0, -0.34, 0.40),
+                b(172.0, -0.42, 0.46),
+                b(186.0, -0.46, 0.46),
+            ],
+            |t| 1.2 + 3.0 * (t * PI * 0.86).sin(),
+        );
+    }
     c.rod(
         SOFT,
         vec3(0.52, 0.215, 0.165),

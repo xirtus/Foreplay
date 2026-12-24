@@ -63,6 +63,7 @@ pub mod shape;
 mod skeleton;
 mod wild_coat;
 mod wolf;
+pub mod toucan;
 pub mod wing;
 
 pub use coat::Skin;

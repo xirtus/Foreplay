@@ -95,7 +95,7 @@ struct Bird {
 
 /// Whether a feather's normal, from its corners at the root and one at the
 /// tip, is on the side of `out`.
-fn top([a, b, c]: [Vec3; 3], out: Vec3) -> bool {
+pub fn top([a, b, c]: [Vec3; 3], out: Vec3) -> bool {
     (c - a).cross(b - a).dot(out) > 0.0
 }
 

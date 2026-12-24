@@ -5,13 +5,13 @@
 
 use crate::down::{BARB, fluff};
 use crate::macaw::{hash, noise as spots, quilt, tube};
-use crate::toucan::trail;
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{FUR, corner, hair, sheet, smooth};
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::Feather3;
 use foreplay_fauna::condor::*;
 use foreplay_fauna::shape::{both, flow, nets, noise, slope};
+use foreplay_fauna::toucan::trail;
 use foreplay_fauna::wing::Wing;
 use std::f32::consts::{PI, TAU};
 

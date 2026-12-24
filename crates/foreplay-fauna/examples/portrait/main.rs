@@ -1,6 +1,6 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|bee|bee-head|bee-wing|sealion|sealion-head|sealion-bare|batray|batray-head|shark|shark-head|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|bee|bee-head|bee-wing|sealion|sealion-head|sealion-bare|batray|batray-head|shark|shark-head|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod batray;
 mod beast;
@@ -21,6 +21,7 @@ mod otter;
 mod otter_inside;
 mod sealion;
 mod toucan;
+mod toucan_inside;
 mod trace;
 
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
@@ -340,8 +341,9 @@ fn main() {
     if what.starts_with("hummingbird") {
         return hover(&out, &what, (w, h), rays);
     }
-    if let Some(i) = what.strip_prefix("film-macaw-") {
-        return film(&out, i.parse().unwrap_or(0), (w, h), rays);
+    if let Some(i) = what.strip_prefix("film-") {
+        let (who, i) = i.split_once('-').unwrap_or((i, "0"));
+        return film(&out, who == "toucan", i.parse().unwrap_or(0), (w, h), rays);
     }
     if what.starts_with("game-") {
         return aloft(&out, &what, (w, h), rays);
@@ -692,11 +694,19 @@ fn parrot(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
 
 /// Two macaws as a game has them, over the forest: picture `i` of a film with
 /// 24 a second.
-fn film(out: &str, i: usize, (w, h): (usize, usize), rays: usize) {
-    use foreplay_fauna::macaw::{flight, grow};
-    let body = grow();
+fn film(out: &str, toucans: bool, i: usize, (w, h): (usize, usize), rays: usize) {
+    use foreplay_fauna::{macaw, toucan};
+    let (body, flight, size) = if toucans {
+        (
+            toucan::grow(),
+            toucan::flight as fn(Vec3, f32, f32) -> _,
+            0.66,
+        )
+    } else {
+        (macaw::grow(), macaw::flight as fn(Vec3, f32, f32) -> _, 1.0)
+    };
     let time = i as f32 / 24.0;
-    let mut birds = [
+    let mut birds: [foreplay_fauna::wing::Flight; 2] = [
         flight(vec3(0.0, 0.0, 0.0), 0.0, 9.2),
         flight(vec3(1.5, 0.5, -1.3), 0.0, 31.0),
     ];
@@ -716,15 +726,17 @@ fn film(out: &str, i: usize, (w, h): (usize, usize), rays: usize) {
             let left = vec3(ahead.z, 0.0, -ahead.x);
             // The camera drifts from beside them to before and above them.
             let t = smooth(0.0, 4.5, time);
-            eye =
-                near + left * (3.9 - 0.9 * t) + ahead * (0.7 + 2.0 * t) + Vec3::Y * (0.1 + 1.1 * t);
+            eye = near
+                + (left * (3.9 - 0.9 * t) + ahead * (0.7 + 2.0 * t) + Vec3::Y * (0.1 + 1.1 * t))
+                    * size;
         }
         if k == 1 {
             // It keeps by the first, a little behind and beyond it.
             let ahead = vec3(bird.yaw.sin(), 0.0, bird.yaw.cos());
             let left = vec3(ahead.z, 0.0, -ahead.x);
             let sway = vec2((time * 0.9).sin(), (time * 1.3 + 1.0).sin()) * 0.08;
-            bird.at = near - ahead * (0.75 + sway.x) - left * 0.95 + Vec3::Y * (0.30 + sway.y);
+            bird.at =
+                near + (Vec3::Y * (0.30 + sway.y) - ahead * (0.75 + sway.x) - left * 0.95) * size;
         }
         let posed = body.posed(&bird.pose());
         for t in body.indices.chunks_exact(3) {
@@ -771,14 +783,22 @@ fn film(out: &str, i: usize, (w, h): (usize, usize), rays: usize) {
 
 /// A bird as a game has it, in air of nothing but light.
 fn aloft(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
-    use foreplay_fauna::{condor, macaw};
+    use foreplay_fauna::{condor, macaw, toucan};
     let small = what.starts_with("game-macaw");
+    let tiny = what.starts_with("game-toucan");
     let (body, size) = if small {
         (macaw::grow(), 0.40)
+    } else if tiny {
+        (toucan::grow(), 0.27)
     } else {
         (condor::grow(), 1.0)
     };
-    let flight = if small { macaw::flight } else { condor::flight };
+    let flight = match (small, tiny) {
+        (true, _) => macaw::flight,
+        (_, true) => toucan::flight,
+        _ => condor::flight,
+    };
+    let small = small || tiny;
     println!(
         "{} vertices, {} triangles",
         body.vertices.len(),
@@ -909,7 +929,20 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
 
 fn perched(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
-    let mut bird = toucan::Toucan::new(&mut Rng(3));
+    let mut bird = toucan::Toucan::new(
+        match what {
+            "toucan-fly" => Some(0.94),
+            "toucan-under" => Some(0.14),
+            _ => None,
+        },
+        match what {
+            "toucan-inside" => 0,
+            "toucan-muscles" => 1,
+            _ => 2,
+        },
+        &mut Rng(3),
+    );
+    let air = matches!(what, "toucan-fly" | "toucan-under");
     println!("{} triangles", bird.tris.len());
     let (eye, to, view, open) = match what {
         "toucan" => (
@@ -919,6 +952,21 @@ fn perched(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             7.0,
         ),
         "toucan-head" => (vec3(620.0, 40.0, 330.0), vec3(0.0, -12.0, 34.0), 0.27, 3.0),
+        "toucan-inside" | "toucan-muscles" => {
+            (vec3(1500.0, 40.0, 110.0), vec3(0.0, -94.0, 2.0), 0.215, 3.0)
+        }
+        "toucan-fly" => (
+            vec3(2600.0, 330.0, 850.0),
+            vec3(0.0, 25.0, -90.0),
+            0.225,
+            6.0,
+        ),
+        "toucan-under" => (
+            vec3(1900.0, -1500.0, 1000.0),
+            vec3(0.0, 0.0, -90.0),
+            0.235,
+            6.0,
+        ),
         "toucan-wing" => {
             let to = bird.place(165.0, 1.1);
             (to + vec3(560.0, 150.0, -60.0), to, 0.26, 2.5)
@@ -931,17 +979,31 @@ fn perched(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         ),
     };
     let backdrop = garden(23, (to - eye).normalize());
-    let backdrop = |d: Vec3| backdrop(d) * 0.75;
+    let backdrop = |d: Vec3| {
+        if air {
+            canopy(d, vec2(7.0, 3.0))
+        } else {
+            backdrop(d) * 0.75
+        }
+    };
     let sky = |d: Vec3| {
         vec3(0.07, 0.10, 0.04).lerp(vec3(0.78, 0.88, 0.98), smooth(-0.15, 0.75, d.y)) * 1.0
     };
     let tris = std::mem::take(&mut bird.tris);
-    let matter = |k: u16, c: &Corner, _: bool, fine: f32| bird.matter(k, c, fine);
-    let sun = (
-        vec3(0.62, 0.95, 0.55),
-        vec3(3.2, 3.0, 2.6) * PI * 0.62,
-        0.09,
-    );
+    let matter = |k: u16, c: &Corner, front: bool, fine: f32| bird.matter(k, c, front, fine);
+    let sun = if air {
+        (
+            vec3(0.75, 0.85, 0.30),
+            vec3(3.3, 3.0, 2.5) * PI * 0.80,
+            0.04,
+        )
+    } else {
+        (
+            vec3(0.62, 0.95, 0.55),
+            vec3(3.2, 3.0, 2.6) * PI * 0.62,
+            0.09,
+        )
+    };
     let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
     let lens = Lens {
         eye,
