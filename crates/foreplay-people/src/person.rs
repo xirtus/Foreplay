@@ -853,6 +853,7 @@ impl Person {
         // sacrum as one piece.
         person.couple_pelvic_skin_weights();
         person.couple_perineum_skin_weights();
+        person.refresh_skin_bed_weights();
         Ok(person)
     }
 
@@ -875,6 +876,7 @@ impl Person {
             self.pelvic = p;
             self.couple_pelvic_skin_weights();
             self.couple_perineum_skin_weights();
+            self.refresh_skin_bed_weights();
         }
     }
 
@@ -949,6 +951,18 @@ impl Person {
             self.pelvic = p;
             self.couple_pelvic_skin_weights();
             self.couple_perineum_skin_weights();
+            self.refresh_skin_bed_weights();
+        }
+    }
+
+    /// Recompute the dense skin bed's continuous sacrum-weight field after
+    /// the host skin weights were pinned to the pelvis.
+    fn refresh_skin_bed_weights(&mut self) {
+        let Some(sacrum) = foreplay_anatomy::pose::bone_index(&self.anatomy, "sacrum") else {
+            return;
+        };
+        if let Some(bed) = self.skin_bed.as_mut() {
+            bed.set_sacrum_weights(&self.body.weights, &self.body.bones, sacrum as u32);
         }
     }
 

@@ -42,6 +42,12 @@ struct BedBind {
     bary: [f32; 3],
     local: [f32; 3],
     rest_area2: f32,
+    /// World-rest-space dish offset (metres) at rest. Under pose it is
+    /// rotated by the sacrum-blended frame, never by a per-triangle frame.
+    offset_rest: [f32; 3],
+    /// Rest-space orthonormal frame of the host triangle: columns
+    /// [along edge, across, normal]. Updated on a wrap `reflow`.
+    frame_rest: [[f32; 3]; 3],
 }
 
 /// The dense anterior skin-bed patch for one person (rest pose/space).
@@ -73,6 +79,16 @@ pub struct SkinBed {
     h: f32,
     /// Checksum of the rest skin the spline was built on (wrap detection).
     rest_checksum: f64,
+    /// Unique host vertices the binds reference, with their rest positions.
+    host_refs: Vec<(u32, [f32; 3])>,
+    /// Per bed vertex: barycentric-interpolated sacrum weight of its host
+    /// vertices (the continuous vertex-weight field that blends the host
+    /// triangle frame toward the sacrum frame).
+    w_sacrum: Vec<f32>,
+    /// Pure-sacrum (`w == 1`) host vertices with rest positions: the support
+    /// of the single sacrum rest-space rotation the blend turns toward.
+    /// Empty until `set_sacrum_weights` is called.
+    sacrum_refs: Vec<(u32, [f32; 3])>,
 }
 
 #[inline]
@@ -111,6 +127,85 @@ fn unit(a: [f32; 3]) -> [f32; 3] {
     } else {
         [0.0, 0.0, 1.0]
     }
+}
+
+/// Rotation matrix (images of e_x, e_y, e_z as columns) taking the rest
+/// frame to the posed frame: R = F_posed * F_rest^T.
+fn rotation_from_frames(rest: &[[f32; 3]; 3], posed: &[[f32; 3]; 3]) -> [[f32; 3]; 3] {
+    let mut cols = [[0.0f32; 3]; 3];
+    for ax in 0..3 {
+        let r = [rest[0][ax], rest[1][ax], rest[2][ax]]; // F_rest^T e_ax
+        let mut o = [0.0f32; 3];
+        for k in 0..3 {
+            for j in 0..3 {
+                o[j] += posed[k][j] * r[k];
+            }
+        }
+        cols[ax] = o;
+    }
+    cols
+}
+#[inline]
+fn rotate_cols(r: &[[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|k| r[0][k] * v[0] + r[1][k] * v[1] + r[2][k] * v[2])
+}
+fn quat_from_cols(r: &[[f32; 3]; 3]) -> [f32; 4] {
+    let (m00, m01, m02) = (r[0][0], r[1][0], r[2][0]);
+    let (m10, m11, m12) = (r[0][1], r[1][1], r[2][1]);
+    let (m20, m21, m22) = (r[0][2], r[1][2], r[2][2]);
+    let tr = m00 + m11 + m22;
+    if tr > 0.0 {
+        let s = ((tr + 1.0).max(1e-24)).sqrt() * 2.0;
+        [0.25 * s, (m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s]
+    } else if m00 > m11 && m00 > m22 {
+        let s = ((1.0 + m00 - m11 - m22).max(1e-24)).sqrt() * 2.0;
+        [(m21 - m12) / s, 0.25 * s, (m01 + m10) / s, (m02 + m20) / s]
+    } else if m11 > m22 {
+        let s = ((1.0 + m11 - m00 - m22).max(1e-24)).sqrt() * 2.0;
+        [(m02 - m20) / s, (m01 + m10) / s, 0.25 * s, (m12 + m21) / s]
+    } else {
+        let s = ((1.0 + m22 - m00 - m11).max(1e-24)).sqrt() * 2.0;
+        [(m10 - m01) / s, (m02 + m20) / s, (m12 + m21) / s, 0.25 * s]
+    }
+}
+fn normalize_quat(q: [f32; 4]) -> [f32; 4] {
+    let l = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    if l > 1e-20 {
+        [q[0] / l, q[1] / l, q[2] / l, q[3] / l]
+    } else {
+        [1.0, 0.0, 0.0, 0.0]
+    }
+}
+fn slerp_quat(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    let mut d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    let mut b2 = b;
+    if d < 0.0 {
+        d = -d;
+        b2 = [-b[0], -b[1], -b[2], -b[3]];
+    }
+    if d > 0.9995 {
+        return normalize_quat([
+            a[0] + (b2[0] - a[0]) * t,
+            a[1] + (b2[1] - a[1]) * t,
+            a[2] + (b2[2] - a[2]) * t,
+            a[3] + (b2[3] - a[3]) * t,
+        ]);
+    }
+    let theta = d.clamp(-1.0, 1.0).acos();
+    let st = theta.sin();
+    let wa = ((1.0 - t) * theta).sin() / st;
+    let wb = (t * theta).sin() / st;
+    [
+        wa * a[0] + wb * b2[0],
+        wa * a[1] + wb * b2[1],
+        wa * a[2] + wb * b2[2],
+        wa * a[3] + wb * b2[3],
+    ]
+}
+fn rotate_quat(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+    let u = [q[1], q[2], q[3]];
+    let t = mul(cross(u, v), 2.0);
+    add(add(v, mul(t, q[0])), cross(u, t))
 }
 
 #[inline]
@@ -497,6 +592,9 @@ impl SkinBed {
                             delta * dot([0.0, 0.0, 1.0], e2),
                             delta * dot([0.0, 0.0, 1.0], n),
                         ];
+                        let e1r = unit(sub(b, a));
+                        let nr = unit(cross(sub(b, a), sub(c, a)));
+                        let e2r = cross(nr, e1r);
                         let anchor = if wa >= wb && wa >= wc {
                             t[0]
                         } else if wb >= wc {
@@ -511,6 +609,8 @@ impl SkinBed {
                             bary: [wa, wb, wc],
                             local,
                             rest_area2: length(cross(sub(b, a), sub(c, a))),
+                            offset_rest: [0.0, 0.0, delta],
+                            frame_rest: [e1r, e2r, nr],
                         });
                         bed.anchor.push(anchor);
                         bed.boundary.push(boundary);
@@ -557,8 +657,142 @@ impl SkinBed {
             .filter(|&v| seam[v])
             .map(|v| v as u32)
             .collect();
+        bed.host_refs = SkinBed::collect_host_refs(&bed.bind, verts);
         bed.reindex();
         Some(bed)
+    }
+
+    /// Unique host vertices the binds reference, with their rest positions.
+    fn collect_host_refs(bind: &[BedBind], verts: &[[f32; 3]]) -> Vec<(u32, [f32; 3])> {
+        let tris = &crate::basis::Basis::builtin().triangles;
+        let mut set = std::collections::BTreeSet::new();
+        for b in bind {
+            for &v in &tris[b.tri as usize] {
+                set.insert(v);
+            }
+        }
+        set.into_iter().map(|v| (v, verts[v as usize])).collect()
+    }
+
+    /// Recompute the continuous sacrum-weight field after the host skin
+    /// weights were pinned to the pelvis. `w_sacrum[i]` is the barycentric
+    /// interpolation of the three host vertex sacrum weights; the pure-sacrum
+    /// host vertices become the support of the single sacrum rotation the
+    /// blend turns toward.
+    pub(crate) fn set_sacrum_weights(
+        &mut self,
+        weights: &[[f32; 4]],
+        bones: &[[u32; 4]],
+        sacrum: u32,
+    ) {
+        let sw = |v: usize| -> f32 {
+            (0..4)
+                .filter(|&k| bones[v][k] == sacrum)
+                .map(|k| weights[v][k])
+                .sum()
+        };
+        let tris = &crate::basis::Basis::builtin().triangles;
+        self.w_sacrum = self
+            .bind
+            .iter()
+            .map(|b| {
+                let t = tris[b.tri as usize];
+                (0..3)
+                    .map(|k| b.bary[k] * sw(t[k] as usize))
+                    .sum::<f32>()
+                    .clamp(0.0, 1.0)
+            })
+            .collect();
+        self.sacrum_refs = self
+            .host_refs
+            .iter()
+            .filter(|(v, _)| sw(*v as usize) >= 1.0 - 1e-6)
+            .copied()
+            .collect();
+    }
+
+    /// Fit one affine rest-space map to the pure-sacrum host vertices and
+    /// return its rotation part (orthonormalised column basis). `None` if
+    /// there are too few refs or the fit is singular.
+    fn sacrum_rotation(&self, skin: &[[f32; 3]]) -> Option<[[f32; 3]; 3]> {
+        let refs = &self.sacrum_refs;
+        if refs.len() < 4 {
+            return None;
+        }
+        let mut c = [0.0f64; 3];
+        for (_, r) in refs {
+            for k in 0..3 {
+                c[k] += r[k] as f64;
+            }
+        }
+        for k in 0..3 {
+            c[k] /= refs.len() as f64;
+        }
+        let mut nm = [[0.0f64; 4]; 4];
+        let mut rhs = [[0.0f64; 3]; 4];
+        for (v, r) in refs {
+            let p = [
+                r[0] as f64 - c[0],
+                r[1] as f64 - c[1],
+                r[2] as f64 - c[2],
+                1.0,
+            ];
+            let y = skin[*v as usize];
+            for i in 0..4 {
+                for j in 0..4 {
+                    nm[i][j] += p[i] * p[j];
+                }
+                for k in 0..3 {
+                    rhs[i][k] += p[i] * y[k] as f64;
+                }
+            }
+        }
+        for col in 0..4 {
+            let mut piv = col;
+            for r in col + 1..4 {
+                if nm[r][col].abs() > nm[piv][col].abs() {
+                    piv = r;
+                }
+            }
+            if nm[piv][col].abs() < 1e-18 {
+                return None;
+            }
+            nm.swap(col, piv);
+            rhs.swap(col, piv);
+            let d = nm[col][col];
+            for j in 0..4 {
+                nm[col][j] /= d;
+            }
+            for k in 0..3 {
+                rhs[col][k] /= d;
+            }
+            for r in 0..4 {
+                if r == col {
+                    continue;
+                }
+                let f = nm[r][col];
+                if f == 0.0 {
+                    continue;
+                }
+                for j in 0..4 {
+                    nm[r][j] -= f * nm[col][j];
+                }
+                for k in 0..3 {
+                    rhs[r][k] -= f * rhs[col][k];
+                }
+            }
+        }
+        let mut c0 = [rhs[0][0] as f32, rhs[0][1] as f32, rhs[0][2] as f32];
+        let mut c1 = [rhs[1][0] as f32, rhs[1][1] as f32, rhs[1][2] as f32];
+        let c2raw = [rhs[2][0] as f32, rhs[2][1] as f32, rhs[2][2] as f32];
+        c0 = unit(c0);
+        let d = dot(c1, c0);
+        c1 = unit([c1[0] - d * c0[0], c1[1] - d * c0[1], c1[2] - d * c0[2]]);
+        let mut c2 = cross(c0, c1);
+        if dot(c2, c2raw) < 0.0 {
+            c2 = mul(c2, -1.0);
+        }
+        Some([c0, c1, c2])
     }
 
     /// Number of dense patch vertices.
@@ -593,8 +827,9 @@ impl SkinBed {
     /// (`Basis` welded vertex order, as `Person::skin` returns).
     pub fn place(&self, skin: &[[f32; 3]]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
         let tris = &crate::basis::Basis::builtin().triangles;
+        let rs = self.sacrum_rotation(skin);
         let mut out = Vec::with_capacity(self.rest_positions.len());
-        for b in &self.bind {
+        for (i, b) in self.bind.iter().enumerate() {
             let t = tris[b.tri as usize];
             let a = skin[t[0] as usize];
             let bb = skin[t[1] as usize];
@@ -611,10 +846,32 @@ impl SkinBed {
             let e1 = unit(e);
             let e2 = cross(n, e1);
             let base = add(add(mul(a, b.bary[0]), mul(bb, b.bary[1])), mul(c, b.bary[2]));
+            // Grow the triangle frame with the skin: uniform stretch changes
+            // area by k^2, so the generated offsets follow it by k.
             let s = (area2 / b.rest_area2.max(1e-12)).sqrt().clamp(0.25, 4.0);
             let mut p = base;
-            for k in 0..3 {
-                p[k] += s * (b.local[0] * e1[k] + b.local[1] * e2[k] + b.local[2] * n[k]);
+            if dot(b.offset_rest, b.offset_rest) > 0.0 {
+                // Continuous sacrum-weight field: blend the host triangle
+                // frame's rotation toward the single sacrum rotation by the
+                // vertex's interpolated sacrum weight (w == 1 -> pure sacrum,
+                // w == 0 -> host frame). Rotations are blended (slerp), not
+                // affine matrices, so the rest dish never shears or tilts.
+                let w = self.w_sacrum.get(i).copied().unwrap_or(1.0);
+                let r_old = rotation_from_frames(&b.frame_rest, &[e1, e2, n]);
+                let off = match (rs, w) {
+                    (Some(q), _) if w >= 1.0 - 1e-6 => rotate_cols(&q, b.offset_rest),
+                    (Some(q), _) if w > 1e-6 => {
+                        let qb = slerp_quat(quat_from_cols(&r_old), quat_from_cols(&q), w);
+                        rotate_quat(qb, b.offset_rest)
+                    }
+                    _ => rotate_cols(&r_old, b.offset_rest),
+                };
+                // The sacrum region is rigid (s == 1); let the scalar stretch
+                // fade out with the sacrum weight where the host skin blends.
+                let se = 1.0 + w.min(1.0) * (s - 1.0);
+                for k in 0..3 {
+                    p[k] += se * off[k];
+                }
             }
             out.push(p);
         }
@@ -634,9 +891,52 @@ impl SkinBed {
             // Same rest skin the spline was built on (initial rebuild).
             return;
         }
-        let (p, _) = self.place(rest_skin);
+        // A wrap moves the rest skin: re-evaluate the patch through its host
+        // triangle frames exactly as before this pass (WYSIWYG rest shape),
+        // then re-express each dish offset in the moved rest space so the
+        // blended `place(rest)` is the identity (both rotations are the
+        // identity at rest) and the rest geometry is unchanged.
+        let tris = &crate::basis::Basis::builtin().triangles;
+        let mut p = Vec::with_capacity(self.bind.len());
+        for b in &self.bind {
+            let t = tris[b.tri as usize];
+            let a = rest_skin[t[0] as usize];
+            let bb = rest_skin[t[1] as usize];
+            let c = rest_skin[t[2] as usize];
+            let e = sub(bb, a);
+            let f = sub(c, a);
+            let nn = cross(e, f);
+            let area2 = length(nn);
+            let n = if area2 > 1e-16 { mul(nn, 1.0 / area2) } else { [0.0, 0.0, 1.0] };
+            let e1 = unit(e);
+            let e2 = cross(n, e1);
+            let base = add(add(mul(a, b.bary[0]), mul(bb, b.bary[1])), mul(c, b.bary[2]));
+            let s = (area2 / b.rest_area2.max(1e-12)).sqrt().clamp(0.25, 4.0);
+            let r_old = rotation_from_frames(&b.frame_rest, &[e1, e2, n]);
+            let off = rotate_cols(&r_old, b.offset_rest);
+            p.push(add(base, mul(off, s)));
+        }
+        for (i, b) in self.bind.iter_mut().enumerate() {
+            let t = tris[b.tri as usize];
+            let a = rest_skin[t[0] as usize];
+            let bb = rest_skin[t[1] as usize];
+            let c = rest_skin[t[2] as usize];
+            let base = add(add(mul(a, b.bary[0]), mul(bb, b.bary[1])), mul(c, b.bary[2]));
+            b.offset_rest = sub(p[i], base);
+            b.rest_area2 = length(cross(sub(bb, a), sub(c, a)));
+            let e1r = unit(sub(bb, a));
+            let nr = unit(cross(sub(bb, a), sub(c, a)));
+            let e2r = cross(nr, e1r);
+            b.frame_rest = [e1r, e2r, nr];
+        }
         self.rest_positions = p;
         self.rest_checksum = sum;
+        for (v, r) in &mut self.host_refs {
+            *r = rest_skin[*v as usize];
+        }
+        for (v, r) in &mut self.sacrum_refs {
+            *r = rest_skin[*v as usize];
+        }
         self.reindex();
         // The analytic formula belonged to the unwrapped natural samples;
         // the reflowed sheet is the dense surface itself, so sample it.
