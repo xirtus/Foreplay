@@ -1,0 +1,34 @@
+[package]
+name = "foreplay-ombre"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Ombre: blood, ink, paint and oil in water. Moving water on the graphics card, and colour that stretches into thin skins, curls, mixes and thins out"
+
+[features]
+default = ["water"]
+# The moving water, the parcels and their pictures. Without it: stuffs, colours and oil drops, plain CPU code.
+water = ["dep:wgpu", "dep:bytemuck"]
+# A glass tank and a stretch of sea to show them in.
+show = ["water"]
+# The program `ombre`: films and speed numbers.
+film = ["show", "dep:pollster", "dep:image"]
+
+[[bin]]
+name = "ombre"
+path = "src/bin/ombre.rs"
+required-features = ["film"]
+
+[dependencies]
+bevy_math = { workspace = true }
+wgpu = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+
+[dev-dependencies]
+pollster = { workspace = true }
+
+[lints]
+workspace = true

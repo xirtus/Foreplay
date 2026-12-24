@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Drops of fat and oil in a [`Cloud`]: hundreds of them, each a body with a skin of its own.
+
+use crate::cloud::Cloud;
+use crate::fat::{Oil, beads};
+use bevy_math::Vec3;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Bead {
+    pub at: [f32; 3],
+    /// Metres; 0 is no drop.
+    pub radius: f32,
+    pub velocity: [f32; 3],
+    goal: u32,
+    axis: [f32; 3],
+    /// How much longer than round along its axis.
+    pub long: f32,
+    swing: f32,
+    luck: f32,
+    rest: f32,
+    age: f32,
+}
+
+/// The drops of one oil in one cloud.
+#[derive(Debug)]
+pub struct Beads {
+    pub oil: Oil,
+    /// Light it swallows, 1/m in red, green and blue.
+    pub tint: Vec3,
+    /// How far behind the drops the scene is that they show upside down, m.
+    pub behind: f32,
+    most: u32,
+    slot: u32,
+    dice: u32,
+    left: f32,
+    fresh: Vec<Bead>,
+    pub(crate) all: wgpu::Buffer,
+    numbers: wgpu::Buffer,
+    pub(crate) look: wgpu::Buffer,
+    group: wgpu::BindGroup,
+    lines: [wgpu::ComputePipeline; 4],
+}
+
+impl Beads {
+    /// Room for `most` drops; every drop looks at every other, so stay below a few thousand.
+    #[must_use]
+    pub fn new(dev: &wgpu::Device, cloud: &Cloud, oil: Oil, most: u32) -> Self {
+        let store = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
+        let uniform = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
+        let buffer = |label, size: u64, usage| dev.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
+        let all = buffer("ombre beads", u64::from(most) * size_of::<Bead>() as u64, store);
+        let numbers = buffer("ombre oil", 48, uniform);
+        let look = buffer("ombre oil's look", 32, uniform);
+        let next = buffer("ombre next bead", 4, store);
+        let kinds = [wgpu::BufferBindingType::Storage { read_only: false }, wgpu::BufferBindingType::Uniform, wgpu::BufferBindingType::Storage { read_only: false }];
+        let entries: Vec<_> = kinds
+            .iter()
+            .enumerate()
+            .map(|(i, &ty)| wgpu::BindGroupLayoutEntry { binding: i as u32, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None }, count: None })
+            .collect();
+        let layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("ombre beads"), entries: &entries });
+        let entries: Vec<_> = [&all, &numbers, &next].iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() }).collect();
+        let group = dev.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("ombre beads"), layout: &layout, entries: &entries });
+        let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ombre beads"),
+            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("../shaders/flow.wgsl"), include_str!("../shaders/beads.wgsl")).into()),
+        });
+        let lay = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("ombre beads"), bind_group_layouts: &[Some(cloud.flow_layout()), Some(&layout)], immediate_size: 0 });
+        let lines = ["float_", "meet", "join", "leave"]
+            .map(|entry| dev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&lay), module: &module, entry_point: Some(entry), compilation_options: Default::default(), cache: None }));
+        Self { oil, tint: Vec3::new(14.0, 60.0, 320.0), behind: 0.2, most, slot: most, dice: 0x2545_F491, left: 0.0, fresh: Vec::new(), all, numbers, look, group, lines }
+    }
+
+    fn luck(&mut self) -> f32 {
+        crate::cloud::roll(&mut self.dice)
+    }
+
+    /// One drop.
+    pub fn add(&mut self, at: Vec3, radius: f32, velocity: Vec3) {
+        let luck = self.luck();
+        self.fresh.push(Bead { at: at.to_array(), radius, velocity: velocity.to_array(), goal: u32::MAX, axis: [0.0, 1.0, 0.0], long: 0.3 * luck, luck, ..Bead::default() });
+    }
+
+    /// Oil leaks out of a hole of `radius` metres at `flow` m³/s for `dt` seconds. The thread it makes
+    /// breaks into drops at once.
+    pub fn leak(&mut self, at: Vec3, velocity: Vec3, radius: f32, flow: f32, dt: f32) {
+        self.left += flow * dt;
+        for _ in 0..64 {
+            // drops of many sizes, as many small ones as there is room for between the big
+            let r = beads(radius) * (0.35 + 0.9 * self.luck().powf(1.7));
+            let v = 4.18879 * r * r * r;
+            if v > self.left {
+                break;
+            }
+            self.left -= v;
+            let off = Vec3::new(self.luck(), self.luck(), self.luck()) - 0.5;
+            self.add(at + off * radius, r, velocity + off * velocity.length() * 0.4);
+        }
+    }
+
+    /// Moves the drops on; call it after [`Cloud::step`] with the same `dt`. `surface` is the height
+    /// at which they stop.
+    pub fn step(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, cloud: &Cloud, dt: f32, surface: f32) {
+        for b in std::mem::take(&mut self.fresh) {
+            // from the top down; the card takes room from below when it tears one
+            self.slot = if self.slot == 0 { self.most - 1 } else { self.slot - 1 };
+            queue.write_buffer(&self.all, u64::from(self.slot) * size_of::<Bead>() as u64, bytemuck::bytes_of(&b));
+        }
+        let w = cloud.water();
+        let o = self.oil;
+        let n: [[f32; 4]; 2] = [[0.0, o.tension / w.density, 0.0, 1.0 - o.density / w.density], [surface, o.viscosity / o.density, dt, 0.0]];
+        queue.write_buffer(&self.numbers, 0, bytemuck::cast_slice(&n));
+        queue.write_buffer(&self.numbers, 32, bytemuck::cast_slice(&[self.most, 0, 0, 0]));
+        let mut enc = dev.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("ombre beads"), timestamp_writes: None });
+            pass.set_bind_group(0, cloud.flow_group(), &[]);
+            pass.set_bind_group(1, &self.group, &[]);
+            for l in &self.lines {
+                pass.set_pipeline(l);
+                pass.dispatch_workgroups(self.most.div_ceil(16), 1, 1);
+            }
+        }
+        queue.submit([enc.finish()]);
+    }
+
+    pub(crate) fn tell(&self, queue: &wgpu::Queue, behind: bool) {
+        let n = [self.tint.extend(self.oil.index / 1.339).to_array(), [self.behind, f32::from(u8::from(behind)), 0.0, 0.0]];
+        queue.write_buffer(&self.look, 0, bytemuck::cast_slice(&n));
+    }
+
+    #[must_use]
+    pub fn most(&self) -> u32 {
+        self.most
+    }
+
+    /// Waits for the card and reads the drops there are. Slow: for tests.
+    #[must_use]
+    pub fn read(&self, dev: &wgpu::Device, queue: &wgpu::Queue) -> Vec<Bead> {
+        let mut all: Vec<Bead> = crate::cloud::read(dev, queue, &self.all, u64::from(self.most) * size_of::<Bead>() as u64);
+        all.retain(|b| b.radius > 0.0);
+        all
+    }
+}

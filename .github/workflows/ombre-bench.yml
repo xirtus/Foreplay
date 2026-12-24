@@ -1,0 +1,65 @@
+name: ombre-bench
+# Blood, ink, paint and fat in water on a macOS (Metal) runner: tests on a real graphics card,
+# milliseconds a step and a picture, and films. Manual, or on pushes that touch the crate.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "crates/foreplay-ombre/**"
+      - ".github/workflows/ombre-bench.yml"
+
+jobs:
+  metal:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ombre
+      - name: Build
+        run: cargo build --release -p foreplay-ombre --features film --bin ombre
+      - name: Tests
+        run: cargo test --release -p foreplay-ombre -- --nocapture --test-threads 1
+      - name: Timings
+        run: |
+          B=target/release/ombre
+          for room in 100000 200000 400000; do
+            for cells in 48 64 96; do
+              echo "== sea, $cells cells, room $room, play, 1920x1080"
+              $B --scene sea --play --cells $cells --room $room --size 1920x1080 --from 3 --bench 120
+            done
+          done
+
+  film:
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { scene: blood, cells: 144, seconds: 6, size: 1080x1440 }
+          - { scene: paint, cells: 144, seconds: 6, size: 1280x1280 }
+          - { scene: fat, cells: 112, seconds: 6, size: 1080x1350 }
+          - { scene: sea, cells: 128, seconds: 10, size: 1920x1080 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ombre
+      - run: cargo build --release -p foreplay-ombre --features film --bin ombre
+      - name: Film
+        run: |
+          target/release/ombre --scene ${{ matrix.scene }} --cells ${{ matrix.cells }} --seconds ${{ matrix.seconds }} --size ${{ matrix.size }} --fps 30 --out film | awk 'NR < 4 || NR % 15 == 0'
+          which ffmpeg || brew install -q ffmpeg
+          ffmpeg -loglevel error -framerate 30 -i film/%04d.png -c:v libx264 -crf 19 -preset slow -pix_fmt yuv420p -movflags +faststart ${{ matrix.scene }}.mp4
+          ls -l *.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ombre-${{ matrix.scene }}
+          path: "*.mp4"
+      # the film as text, for whoever can read the log but not the artifact
+      - name: Film as text
+        run: base64 -b 4000 -i ${{ matrix.scene }}.mp4
