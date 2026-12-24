@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // The land: a grid of heights, with the colours TerrainForge gave it and the fine detail of what
 // it is made of. Pasted after scene, rock_look and soil_look.
-struct Cell { h: f32, c: u32 };     // c: 7 bits a colour, matter 3 bits, worn 8 bits
+struct Cell { h: f32, c: u32 };     // c: 7 bits a colour, matter 3 bits, grass 8 bits
 @group(0) @binding(0) var<uniform> sc: Scene;
 @group(0) @binding(1) var<storage, read> cells: array<Cell>;
 @group(0) @binding(2) var<storage, read> mask: array<f32>;
@@ -44,6 +44,14 @@ fn mask_at(p: vec2f) -> f32 {
     let at = i.y * n + i.x;
     return mix(mix(mask[at], mask[at + 1], f.x), mix(mask[at + n], mask[at + n + 1], f.x), f.y);
 }
+// Rounded stones: height 0 to 1, a number for each stone, and the slope.
+fn stones(p: vec2f, scale: f32, e: f32) -> vec4f {
+    let a = soil_cells(p * scale, 0.95);
+    let b = soil_cells((p + vec2f(e, 0.0)) * scale, 0.95);
+    let c = soil_cells((p + vec2f(0.0, e)) * scale, 0.95);
+    let h = sqrt(max(vec3f(1.0) - vec3f(a.x, b.x, c.x) * vec3f(a.x, b.x, c.x) * 2.2, vec3f(0.0)));
+    return vec4f(h.x, a.w, clamp(vec2f(h.y - h.x, h.z - h.x) / (e * scale), vec2f(-1.2), vec2f(1.2)));
+}
 @fragment fn fs(i: Out) -> GOut {
     let p = i.world;
     let q = (p.xz - sc.map.xy) / sc.map.z;
@@ -55,14 +63,19 @@ fn mask_at(p: vec2f) -> f32 {
     let w = vec2f(rock_n(vec3f(p.xz * 1.3, 3.0)), rock_n(vec3f(p.xz * 1.3, 9.0))) * 0.45 + vec2f(rock_n(vec3f(p.xz * 5.0, 3.0)), rock_n(vec3f(p.xz * 5.0, 9.0))) * 0.25;
     let g = q + w; let gi = vec2i(floor(g)); let gf = smoothstep(vec2f(0.2), vec2f(0.8), fract(g));
     var share: array<f32, 6>;
-    var base = vec3f(0.0);
+    var base = vec3f(0.0); var grass = 0.0;
     for (var k = 0; k < 4; k++) {
         let o = vec2i(k & 1, k >> 1);
         let one = cell(gi.x + o.x, gi.y + o.y).c;
         let weight = select(1.0 - gf.x, gf.x, o.x == 1) * select(1.0 - gf.y, gf.y, o.y == 1);
         share[(one >> 21u) & 7u] += weight;
         base += colour(one) * weight;
+        grass += f32(one >> 24u) / 255.0 * weight;
     }
+    // between the blades one sees last year's straw and the earth; from afar only the blades
+    let blades = grass * smoothstep(0.02, 0.10, px);
+    let mat = mix(vec3f(0.085, 0.062, 0.034), vec3f(0.16, 0.135, 0.062), clamp(0.5 + rock_n(p * 6.0) + 0.6 * rock_n(p * 45.0), 0.0, 1.0));
+    base = mix(mix(base, mat, 0.80 * grass), base * vec3f(0.50, 0.56, 0.42), blades);
     var tone = vec3f(0.0); var bump = vec3f(0.0); var rough = 0.0;
     let big = 1.0 + 0.16 * rock_n(p * 0.21) + 0.10 * rock_n(p * 0.83);
     // earth between the plants
@@ -90,11 +103,16 @@ fn mask_at(p: vec2f) -> f32 {
         rough += share[2] * r.rough;
     }
     if (share[3] > 0.01) {
-        let a = soil_cells(p.xz * 21.0, 0.9); let b = soil_cells(p.xz * 60.0, 0.9);
-        let k = rock_keep(0.045, px); let k2 = rock_keep(0.016, px);
-        let dome = 1.0 - smoothstep(0.0, 0.75, a.x);
-        tone += share[3] * vec3f(big * mix(1.0, (0.35 + 0.9 * dome) * (0.7 + 0.7 * a.w), k) * mix(1.0, 0.75 + 0.5 * b.w, k2));
-        bump += share[3] * (rock_nd(p * 21.0).xyz * 0.5 * k);
+        // stones lying on each other: large ones, and small ones where those leave room
+        let e = max(0.004, px * 0.7);
+        let k = rock_keep(0.07, px); let k2 = rock_keep(0.022, px);
+        let big_ = stones(p.xz, 13.0, e); let small = stones(p.xz + 3.7, 43.0, e);
+        let on = smoothstep(0.10, 0.22, big_.x);
+        let st = mix(small * vec4f(0.3, 1.0, 1.0, 1.0), big_ + vec4f(0.3, 0.0, 0.0, 0.0), on);
+        let hue = mix(vec3f(1.12, 1.0, 0.86), vec3f(0.92, 1.0, 1.08), st.y);
+        let shade = clamp(0.42 + 0.95 * st.x, 0.35, 1.1) * (0.62 + 0.76 * st.y);
+        tone += share[3] * big * mix(vec3f(0.95), hue * shade, mix(k2, k, on)) * (1.0 + 0.16 * rock_n(p * 130.0) * rock_keep(0.008, px));
+        bump += share[3] * vec3f(st.z, 0.0, st.w) * mix(k2, k, on) * 0.8;
         rough += share[3] * 0.85;
     }
     if (share[4] > 0.01) {
@@ -107,7 +125,7 @@ fn mask_at(p: vec2f) -> f32 {
         let a = rock_nd(p * 9.0); let b = rock_nd(p * 44.0);
         let g = rock_grains(p * 30.0);
         let stone = smoothstep(0.6, 0.72, g.w) * rock_keep(0.034, px);
-        tone += share[5] * vec3f(big * (1.0 + 0.16 * a.w * rock_keep(0.11, px) + 0.22 * b.w * rock_keep(0.023, px)) * (1.0 + 0.5 * stone));
+        tone += share[5] * vec3f(0.62 * big * (1.0 + 0.16 * a.w * rock_keep(0.11, px) + 0.22 * b.w * rock_keep(0.023, px)) * (1.0 + 0.5 * stone));
         bump += share[5] * (a.xyz * 0.13 * rock_keep(0.11, px) + b.xyz * 0.17 * rock_keep(0.023, px));
         rough += share[5] * 0.95;
     }

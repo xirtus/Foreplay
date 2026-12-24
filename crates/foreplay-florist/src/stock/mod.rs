@@ -73,7 +73,7 @@ fn shade(c: [f32; 3], k: f32) -> [f32; 3] {
 }
 
 /// Evenly spread numbers from 0 to 1 that depend on nothing but `i` and `seed`.
-fn chance(i: u32, seed: u64) -> f32 {
+pub(crate) fn chance(i: u32, seed: u64) -> f32 {
     let mut h = u64::from(i).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ seed.wrapping_mul(0xD1B5_4A32_D192_ED03);
     h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);

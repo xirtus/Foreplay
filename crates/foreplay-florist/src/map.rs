@@ -126,7 +126,8 @@ impl Map {
                 } else if shore.is_some_and(|s| s < reach) {
                     colour = [0.47, 0.38, 0.25];
                     Matter::Sand
-                } else if map.land.land.scree_m.get_f32(x, z) > 0.15 {
+                } else if map.land.land.scree_m.get_f32(x, z) > 0.4 {
+                    colour = [0.21, 0.195, 0.17];
                     Matter::Gravel
                 } else {
                     Matter::Soil

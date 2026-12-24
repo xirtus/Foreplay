@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Whole houses from Homestead, and Polymour's town houses and landmarks.
 
-use super::{Stock, card, chance, levels, mix, painted, shade};
+use super::{Stock, card, chance, levels, mix, painted, shade, thin};
 use bevy_math::{Mat3, Vec3};
 use foreplay_bouquet::{Ask, Draw, Family, Grown, Habits, Lod, OnLine, Part, Seat, Setting, Shelf, Skin, Turn, grain};
 use foreplay_homestead::dress::{DressOptions, dress};
@@ -117,7 +117,11 @@ fn home(id: &str, name: &str, words: &str, form: HouseForm) -> Stock {
             }
             let parts = heaps
                 .into_iter()
-                .map(|((g, dye), l)| Part::once(levels(l, 0.035, 6, true), paint(g, dye)))
+                .map(|((g, dye), l)| {
+                    // a brick front has millions of rounded corners; close up two centimetres are enough
+                    let l = if l.indices.len() > 1_200_000 { thin(&l, 0.02, true) } else { l };
+                    Part::once(levels(l, 0.035, 6, true), paint(g, dye))
+                })
                 .collect();
             Ok(outlined(parts, 1.0))
         }),

@@ -9,7 +9,7 @@ description = "Pick any builder Foreplay has, paint it on a map, and change it w
 [features]
 default = []
 # The picture: the map and everything on it, through Tessera scatter.
-render = ["dep:wgpu", "dep:bytemuck", "dep:pollster"]
+render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:foreplay-soil"]
 # The tool itself, for a window, an editor pane or a test.
 tool = ["render", "dep:egui", "dep:egui-wgpu", "dep:serde_json"]
 # Its window, the program `florist`.
@@ -29,6 +29,7 @@ foreplay-polyamour = { path = "../foreplay-polyamour" }
 foreplay-homestead = { path = "../foreplay-homestead" }
 foreplay-fauna = { path = "../foreplay-fauna" }
 foreplay-reef = { path = "../foreplay-reef" }
+foreplay-soil = { path = "../foreplay-soil", optional = true }
 foreplay-seaflora = { path = "../foreplay-seaflora" }
 bevy_math = { workspace = true }
 serde_json = { workspace = true, optional = true }
@@ -44,6 +45,10 @@ foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter" }
 
 [[example]]
 name = "sizes"
+
+[[example]]
+name = "shot"
+required-features = ["tool"]
 
 [lints]
 workspace = true

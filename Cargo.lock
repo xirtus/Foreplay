@@ -2147,6 +2147,7 @@ dependencies = [
  "foreplay-quarry",
  "foreplay-reef",
  "foreplay-seaflora",
+ "foreplay-soil",
  "foreplay-terrain",
  "foreplay-tessera-scatter",
  "image",

@@ -94,7 +94,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     } else {
         // the grass that grows by itself takes the tone of the ground it stands on
         let g = vec3f(vec3u(s.seed, s.seed >> 8u, s.seed >> 16u) & vec3u(255u)) / 255.0;
-        c = mix(c, g * g * luma(c) / max(luma(g * g), 0.02), 0.55);
+        c = mix(c, g * g * luma(c) / max(luma(g * g), 0.02), 0.45) * 1.25;
     }
     if (skin.dye.w > 0.5) { c = skin.dye.rgb * clamp(luma(c) / max(skin.how.z, 0.004), 0.0, 2.6); }
     c *= 1.0 + s.a;

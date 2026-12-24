@@ -9,6 +9,8 @@
 //! - `look::Painter` (feature `render`) draws the world, and `tool::Tool` (feature `tool`) is the
 //!   tool people use, for a window, an editor pane or a test.
 
+#[cfg(feature = "render")]
+pub mod look;
 pub mod map;
 pub mod stock;
 pub mod world;
