@@ -19,6 +19,11 @@ const POUCH: u16 = 7;
 const SPECK: u16 = 8;
 const LIP: u16 = 9;
 const GAME: u16 = 10;
+const EGG: u16 = 11;
+const MUSCLE: u16 = 12;
+const SLICE: u16 = 13;
+const NERVE: u16 = 14;
+const EYESPOT: u16 = 15;
 
 /// A face over (u, v), with its own normals.
 fn skin(tris: &mut Vec<Tri>, kind: u16, nu: usize, nv: usize, at: &dyn Fn(f32, f32) -> Vec3) {
@@ -47,51 +52,189 @@ fn tube(tris: &mut Vec<Tri>, kind: u16, line: &[Vec3], thick: &dyn Fn(f32) -> f3
     });
 }
 
-/// One jelly: some 550 hairs hang from its rim.
-fn one(rng: &mut Rng) -> Vec<Tri> {
+/// Which way it is cut open, and how wide.
+const CUT: (f32, f32) = (1.75, 0.62);
+
+/// Whether a place round it is still there when it is opened.
+fn kept(open: bool, a: f32) -> bool {
+    let off = (a - CUT.0 + PI).rem_euclid(TAU) - PI;
+    !open || off.abs() > CUT.1
+}
+
+/// One jelly, whole or with a wedge cut out of its bell.
+fn one(open: bool, rng: &mut Rng) -> Vec<Tri> {
     let mut tris = Vec::new();
-    skin(&mut tris, OUTER, 512, 160, &|u, v| bell(v, u * TAU, 0.0));
-    skin(&mut tris, INNER, 512, 160, &|u, v| bell(v, u * TAU, 1.0));
-    // A rolled rim joins the two.
-    let rim: Vec<Vec3> = (0..=900)
-        .map(|i| bell(1.0, i as f32 / 900.0 * TAU, 0.5))
+    let round = move |u: f32| {
+        if open {
+            CUT.0 + CUT.1 + u * (TAU - 2.0 * CUT.1)
+        } else {
+            u * TAU
+        }
+    };
+    let faces = |tris: &mut Vec<Tri>, kind: u16, deep: f32| {
+        sheet(tris, kind, 900, 260, |u, v| {
+            let at = |a: f32, s: f32| bell(s, a, deep);
+            let (e, a) = (0.002, round(u));
+            let du = at(a + e, v) - at(a - e, v);
+            let dv = at(a, (v + e).min(1.0)) - at(a, (v - e).max(0.0));
+            let mut c = corner(at(a, v), dv.cross(du).normalize_or(Vec3::Y), Vec3::ZERO);
+            c.uv = vec2((a / TAU).rem_euclid(1.0), v);
+            c
+        });
+    };
+    faces(&mut tris, OUTER, 0.0);
+    faces(&mut tris, INNER, 1.0);
+    if open {
+        faces(&mut tris, MUSCLE, 1.02);
+        for a in [CUT.0 - CUT.1, CUT.0 + CUT.1] {
+            // The cut goes through clear jelly between two thin skins.
+            skin(&mut tris, SLICE, 40, 260, &|u, v| bell(v, a, u));
+            for deep in [0.0f32, 1.0] {
+                let line: Vec<Vec3> = (0..=160).map(|i| bell(i as f32 / 160.0, a, deep)).collect();
+                tube(&mut tris, LIP, &line, &|_| 0.0016);
+            }
+        }
+        nerves(&mut tris, rng);
+    }
+    // A rolled rim joins the two, beaded with the roots of its tentacles.
+    let rim: Vec<Vec3> = (0..=1400)
+        .map(|i| bell(1.0, round(i as f32 / 1400.0), 0.5))
         .collect();
-    tube(&mut tris, LIP, &rim, &|_| 0.0026);
+    tube(&mut tris, LIP, &rim, &|_| 0.0030);
     for k in 0..8 {
-        // Where each lobe ends sits a small organ of balance and light.
-        let p = bell(1.0, k as f32 * PI / 4.0, 0.5);
-        ball(&mut tris, LIP, p, 0.0052);
+        // In each notch sits a small organ of balance and light.
+        let a = k as f32 * PI / 4.0;
+        if !kept(open, a) {
+            continue;
+        }
+        let (p, q) = (bell(0.985, a, 0.5), bell(1.0, a, 0.5));
+        let out = (q - p).normalize_or(Vec3::NEG_Y);
+        ball(&mut tris, LIP, q, 0.0062);
+        ball(
+            &mut tris,
+            if open { EYESPOT } else { LIP },
+            q + out * 0.0055,
+            0.0036,
+        );
+        for s in [-1.0f32, 1.0] {
+            let side = vec3(-a.sin(), 0.0, a.cos()) * s;
+            let line: Vec<Vec3> = (0..=8)
+                .map(|i| {
+                    let t = i as f32 / 8.0;
+                    q + side * 0.010 * (t * PI).sin().max(0.2) + out * 0.020 * t
+                })
+                .collect();
+            tube(&mut tris, LIP, &line, &|v| 0.0030 * (1.0 - v * v).max(0.05));
+        }
     }
     canals(
         || rng.next(),
         |line, thick| {
             let line: Vec<Vec3> = (0..=24).map(|i| line(i as f32 / 24.0)).collect();
-            tube(&mut tris, CANAL, &line, &|v| thick * (1.0 - 0.18 * v));
+            let mid = line[12];
+            if kept(open, mid.z.atan2(mid.x)) {
+                tube(&mut tris, CANAL, &line, &|v| thick * (1.0 - 0.18 * v));
+            }
         },
     );
-    let ring: Vec<Vec3> = (0..=720)
-        .map(|i| bell(0.985, i as f32 / 720.0 * TAU, 0.93))
+    let ring: Vec<Vec3> = (0..=1000)
+        .map(|i| bell(0.978, round(i as f32 / 1000.0), 0.93))
         .collect();
-    tube(&mut tris, CANAL, &ring, &|_| 0.0014);
+    tube(&mut tris, CANAL, &ring, &|_| 0.0017);
     for k in 0..4 {
-        skin(&mut tris, ORGAN, 700, 16, &|u, v| ribbon(k, u, v));
+        skin(&mut tris, ORGAN, 1100, 22, &|u, v| ribbon(k, u, v));
         skin(&mut tris, POUCH, 60, 24, &|u, v| pouch(k, u, v));
+        filaments(&mut tris, k, rng);
         for side in [-1.0f32, 1.0] {
-            skin(&mut tris, ARM, 26, 1600, &|u, v| frill(k, side, u, v));
+            skin(&mut tris, ARM, 40, 2200, &|u, v| frill(k, side, u, v));
+            // Short fingers and carried eggs all along its hem.
+            for _ in 0..520 {
+                let v = 0.02 + 0.80 * rng.next().powf(1.35);
+                let u = 1.0 - 0.45 * rng.next().powi(3);
+                let p = frill(k, side, u, v);
+                let j = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
+                ball(&mut tris, EGG, p + j * 0.003, 0.0006 + 0.0010 * rng.next());
+            }
         }
         let line: Vec<Vec3> = (0..=60).map(|i| rib(k, i as f32 / 60.0)).collect();
         tube(&mut tris, ARM, &line, &|v| {
-            0.0060 * (1.0 - v).powf(0.7) + 0.0008
+            0.0070 * (1.0 - v).powf(0.7) + 0.0008
         });
     }
     hairs(
+        1100,
         || rng.next(),
-        |_, line| {
-            let line: Vec<Vec3> = (0..=22).map(|i| line(i as f32 / 22.0)).collect();
-            tube(&mut tris, HAIR, &line, &|v| 0.000_85 * (1.0 - 0.6 * v));
+        |a, line| {
+            if kept(open, a) {
+                let line: Vec<Vec3> = (0..=44).map(|i| line(i as f32 / 44.0)).collect();
+                tube(&mut tris, HAIR, &line, &|v| 0.000_80 * (1.0 - 0.55 * v));
+                ball(&mut tris, LIP, line[0], 0.0024);
+            }
         },
     );
     tris
+}
+
+/// Threads in the stomach, inside each horseshoe, that kill and digest.
+fn filaments(tris: &mut Vec<Tri>, k: usize, rng: &mut Rng) {
+    for i in 0..90 {
+        let u = 0.04 + 0.92 * (i as f32 + rng.next()) / 90.0;
+        let (p, q) = (ribbon(k, u, 0.2), pouch(k, 0.0, 0.0));
+        let to = vec3(q.x - p.x, 0.0, q.z - p.z);
+        let (a, b) = (rng.next() * TAU, 0.20 + 0.22 * rng.next());
+        let line: Vec<Vec3> = (0..=10)
+            .map(|i| {
+                let t = i as f32 / 10.0;
+                p + to * b * t
+                    + vec3(
+                        0.003 * (a + t * 5.0).sin(),
+                        -0.006 * t,
+                        0.003 * (a + t * 4.0).cos(),
+                    ) * t
+            })
+            .collect();
+        tube(tris, ORGAN, &line, &|v| 0.0006 * (1.0 - 0.6 * v));
+    }
+}
+
+/// Its nerves are a net without a brain, thickest round the eight organs at
+/// its rim.
+fn nerves(tris: &mut Vec<Tri>, rng: &mut Rng) {
+    let on = |s: f32, a: f32| bell(s, a, 1.045);
+    for k in 0..8 {
+        let a = k as f32 * PI / 4.0;
+        for _ in 0..34 {
+            let (to_s, to_a) = (0.30 + 0.60 * rng.next(), a + (rng.next() - 0.5) * 1.15);
+            let sway = (rng.next() - 0.5) * 0.12;
+            let line: Vec<Vec3> = (0..=20)
+                .map(|i| {
+                    let t = i as f32 / 20.0;
+                    on(
+                        0.985 + (to_s - 0.985) * t,
+                        a + (to_a - a) * t + sway * (t * PI).sin(),
+                    )
+                })
+                .collect();
+            let m = line[10];
+            if kept(true, m.z.atan2(m.x)) && kept(true, a) {
+                tube(tris, NERVE, &line, &|v| 0.0011 * (1.0 - 0.65 * v));
+            }
+        }
+    }
+    for _ in 0..520 {
+        let (s, a) = (0.28 + 0.66 * rng.next().sqrt(), rng.next() * TAU);
+        let (ds, da) = ((rng.next() - 0.5) * 0.14, (rng.next() - 0.5) * 0.30);
+        if kept(true, a) && kept(true, a + da) {
+            let line: Vec<Vec3> = (0..=6)
+                .map(|i| {
+                    let t = i as f32 / 6.0;
+                    on(s + ds * t, a + da * t)
+                })
+                .collect();
+            tube(tris, NERVE, &line, &|_| 0.0005);
+            ball(tris, NERVE, line[0], 0.0014);
+        }
+    }
 }
 
 fn ball(tris: &mut Vec<Tri>, kind: u16, at: Vec3, r: f32) {
@@ -103,16 +246,20 @@ fn ball(tris: &mut Vec<Tri>, kind: u16, at: Vec3, r: f32) {
 }
 
 /// One near, others far behind, and what drifts in the water.
-pub fn bloom(rng: &mut Rng) -> Vec<Tri> {
-    let first = one(rng);
+pub fn bloom(open: bool, rng: &mut Rng) -> Vec<Tri> {
+    let first = one(open, rng);
     let mut tris = Vec::new();
+    let others = if open { 1 } else { 5 };
     for (at, tilt, spin, size) in [
         (vec3(0.0, 0.02, 0.0), vec2(0.66, -0.42), 0.35, 1.0),
         (vec3(-1.25, 0.95, -3.0), vec2(-0.25, 0.5), 1.9, 0.92),
         (vec3(0.95, -0.42, -2.1), vec2(0.45, 0.35), 4.0, 0.60),
         (vec3(0.80, 1.00, -5.6), vec2(0.1, -0.6), 2.9, 1.0),
         (vec3(-0.90, -0.62, -4.4), vec2(0.7, 0.2), 0.9, 0.8),
-    ] {
+    ]
+    .into_iter()
+    .take(others)
+    {
         let turn = Quat::from_rotation_x(tilt.x)
             * Quat::from_rotation_z(tilt.y)
             * Quat::from_rotation_y(spin);
@@ -183,10 +330,25 @@ pub fn moments(one: bool) -> Vec<Tri> {
 /// glows in the light from above.
 pub fn matter(kind: u16, c: &Corner) -> Option<Matter> {
     let (u, v) = (c.uv.x, c.uv.y);
-    let (stop, glow) = if kind == GAME {
-        (u, c.colour)
-    } else {
-        glow(layer(kind), u, v)
+    let way = Vec2::from_angle(u * TAU) * v;
+    let (stop, glow) = match kind {
+        GAME => (u, c.colour),
+        EGG => (0.34, vec3(1.0, 0.92, 0.76) * 0.80),
+        MUSCLE => {
+            // A broad band of ring muscle by the rim, fine rays further in.
+            let ring = 0.5 + 0.5 * (v * 520.0 + 3.0 * moon_jelly::noise(way * 9.0)).sin();
+            let ray = 0.5 + 0.5 * (u * TAU * 210.0 + 2.0 * moon_jelly::noise(way * 14.0)).sin();
+            let k = smooth(0.50, 0.62, v) * smooth(0.985, 0.95, v);
+            let there = smooth(0.26, 0.34, v);
+            (
+                there * (0.16 + 0.44 * ring * k + 0.30 * ray * (1.0 - k)),
+                vec3(0.62, 0.085, 0.060),
+            )
+        }
+        SLICE => (0.16, vec3(0.25, 0.62, 1.0) * 0.60),
+        NERVE => (0.75, vec3(0.95, 0.62, 0.10)),
+        EYESPOT => (0.92, vec3(0.42, 0.10, 0.06)),
+        _ => glow(layer(kind), u, v),
     };
     // Light falls from above and fades on its way down.
     let light = 0.70 + 0.85 * smooth(-0.45, 0.40, c.p.y);
@@ -197,6 +359,11 @@ pub fn matter(kind: u16, c: &Corner) -> Option<Matter> {
         rough: 1.0,
         gloss: 0.0,
         n: c.n,
-        film: Vec2::ZERO,
+        // The bell is a lens of clear jelly between its two skins.
+        film: match kind {
+            OUTER => vec2(0.36, 260.0),
+            INNER => vec2(0.36, 90.0),
+            _ => Vec2::ZERO,
+        },
     })
 }

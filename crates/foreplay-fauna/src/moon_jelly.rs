@@ -49,23 +49,23 @@ pub fn bell(s: f32, a: f32, deep: f32) -> Vec3 {
         0.315 * f.cos().max(0.0).powf(0.80),
     );
     // Thick at the crown, thin at the rim.
-    let thick = 0.088 * (1.0 - s * s).powf(1.1) + 0.007;
+    let thick = 0.104 * (1.0 - s * s).powf(1.05) + 0.006;
     let out = vec2(f.sin(), f.cos() * 1.25).normalize();
     r -= out.x * thick * deep;
     y -= out.y * thick * deep;
-    // The rim draws in, then flares.
-    let rim = smooth(0.80, 1.0, s);
-    r += 0.020 * rim * rim - 0.012 * smooth(0.70, 0.86, s) * (1.0 - rim);
-    // Eight broad lobes with a small notch between.
-    let notch = (a * 4.0).cos().abs().powi(60);
-    y += 0.010 * notch * rim - 0.014 * rim * (1.0 - notch);
-    r *= 1.0 - 0.014 * notch * rim;
+    // Eight lobes: each hangs and swells between two notches.
+    let rim = smooth(0.74, 1.0, s);
+    let across = (a / (PI / 4.0)).rem_euclid(1.0) * 2.0 - 1.0;
+    let lobe = 1.0 - across.abs().powf(2.6);
+    let notch = across.abs().powi(24);
+    r += rim * rim * (0.012 * lobe - 0.020 * notch) - 0.008 * smooth(0.90, 1.0, s);
+    y -= rim * rim * (0.024 * lobe - 0.004);
+    // Furrows run up from the notches.
+    r -= 0.004 * smooth(0.45, 0.95, s) * across.abs().powi(12);
     // It is soft: no two sides are the same.
     let way = Vec2::from_angle(a);
-    r *= 1.0 + s * (0.020 * noise(way * 1.3 + 4.0) + 0.012 * rim * noise(way * 5.0));
-    y += s.powi(3)
-        * (0.026 * noise(way * 1.1 - 7.0)
-            + 0.012 * (a * 16.0 + 2.0 * noise(way * 2.0)).sin() * rim);
+    r *= 1.0 + s * (0.018 * noise(way * 1.3 + 4.0) + 0.007 * rim * noise(way * 5.0));
+    y += s.powi(3) * (0.020 * noise(way * 1.1 - 7.0) + 0.004 * noise(way * 6.0) * rim);
     vec3(way.x * r, y, way.y * r)
 }
 
@@ -166,10 +166,10 @@ fn arm_way(k: usize) -> (Vec2, f32) {
 #[must_use]
 pub fn rib(k: usize, v: f32) -> Vec3 {
     let (way, seed) = arm_way(k);
-    let r = 0.012 + 0.27 * v.powf(0.85);
-    let turn = 0.22 * noise(vec2(v * 1.8, seed)) * v;
+    let r = 0.012 + 0.34 * v.powf(0.85);
+    let turn = 0.55 * noise(vec2(v * 1.6, seed)) * v;
     let p = Vec2::from_angle(turn).rotate(way) * r;
-    let y = 0.175 - 0.055 * smooth(0.0, 0.10, v) - 0.13 * v - 0.23 * v * v;
+    let y = 0.165 - 0.045 * smooth(0.0, 0.10, v) - 0.08 * v - 0.13 * v * v;
     vec3(p.x, y + 0.02 * noise(vec2(v * 3.0, seed + 4.0)), p.y)
 }
 
@@ -179,34 +179,50 @@ pub fn frill(k: usize, side: f32, u: f32, v: f32) -> Vec3 {
     let (way, seed) = arm_way(k);
     let across = vec3(-way.y, 0.0, way.x);
     let u = u.clamp(0.0, 1.0);
-    let wide = (0.078 * (1.0 - v).powf(0.60) + 0.007) * (0.55 + 0.45 * smooth(0.0, 0.15, v));
+    let wide = 0.128 * (v + 0.10).powf(0.45) * (1.0 - v).powf(0.70) + 0.004;
     let swing = 0.55 + 0.35 * noise(vec2(v * 4.0, seed + side));
     let out = (across * side * swing.cos() + Vec3::NEG_Y * swing.sin()).normalize();
     let lift = out.cross(vec3(way.x, -0.6, way.y).normalize()) * side;
-    // More rim than rib: it has to fold.
-    let one = (v * 64.0 + seed + 5.0 * noise(vec2(v * 9.0, seed + side))).sin();
-    let two = (v * 150.0 + seed * 2.0 + side + 5.0 * noise(vec2(v * 21.0, seed))).sin();
+    // More rim than rib: it has to fold, in broad waves with a fine frill.
+    let one = (v * 25.0 + seed + 4.0 * noise(vec2(v * 5.0, seed + side))).sin();
+    let two = (v * 83.0 + seed * 2.0 + side + 6.0 * noise(vec2(v * 13.0, seed))).sin();
+    let three = (v * 260.0 + 9.0 * noise(vec2(v * 31.0, seed))).sin();
     rib(k, v)
         + out * wide * u
-        + lift * (0.021 * one * u * u + 0.0075 * two * u * u) * (1.0 - 0.5 * v)
+        + lift
+            * (0.018 * one * u * u + 0.0050 * two * u.powi(3) + 0.0018 * three * u.powi(6))
+            * (1.0 - 0.5 * v)
 }
 
-/// The hairs that hang from its rim, each a line from 0 to 1 at its angle.
-pub fn hairs(mut luck: impl FnMut() -> f32, mut put: impl FnMut(f32, &dyn Fn(f32) -> Vec3)) {
-    for k in 0..560 {
-        let a = (k as f32 + 0.6 * luck()) / 560.0 * TAU;
+/// The tentacles that hang from its rim, so many of them, each a line from 0
+/// to 1 at its angle.
+pub fn hairs(
+    count: usize,
+    mut luck: impl FnMut() -> f32,
+    mut put: impl FnMut(f32, &dyn Fn(f32) -> Vec3),
+) {
+    for k in 0..count {
+        let a = (k as f32 + 0.7 * luck()) / count as f32 * TAU;
         let root = bell(0.998, a, 0.9);
         let way = Vec2::from_angle(a);
         let out = vec3(way.x, 0.0, way.y);
-        let long = (0.085 + 0.085 * luck()) * (0.75 + 0.5 * noise(way * 3.0 + 2.0).abs());
-        let (turn, tight) = (luck() * TAU, 5.0 + 6.0 * luck());
         let side = vec3(-way.y, 0.0, way.x);
-        let drift = vec3(noise(way * 2.0), 0.0, noise(way * 2.0 + 9.0)) * 0.35;
+        // Neighbours stream alike, as the same water holds them.
+        let long = (0.27 + 0.10 * noise(way * 2.3 + 2.0)) * (0.62 + 0.45 * luck().sqrt());
+        let flow = vec2(noise(way * 1.7), noise(way * 1.7 + 9.0));
+        let own = vec2(luck() - 0.5, luck() - 0.5);
+        let (turn, tight) = (luck() * TAU, 0.7 + 0.8 * luck());
         put(a, &|t| {
-            let curl = 0.010 * t * t;
-            let (s, c) = (t * tight + turn).sin_cos();
-            root + (Vec3::NEG_Y * t + (out * (0.35 - 0.55 * t) + drift * t) * t) * long
-                + (side * s + out * c) * curl
+            let bow = out * (0.10 * (t * PI).sin() - 0.16 * t * t);
+            let drift = (side * (0.30 * flow.x + 0.12 * own.x)
+                + out * (0.24 * flow.y + 0.08 * own.y))
+                * t
+                * t;
+            // Its end curls up.
+            let curl = smooth(0.70, 1.0, t);
+            let (s, c) = (curl * 3.6 * tight + turn).sin_cos();
+            let round = (side * (s - turn.sin()) + Vec3::Y * (c - turn.cos())) * 0.055 * curl;
+            root + (Vec3::NEG_Y * (t - 0.12 * curl) + bow + drift + round) * long
         });
     }
 }
@@ -215,14 +231,17 @@ pub fn hairs(mut luck: impl FnMut() -> f32, mut put: impl FnMut(f32, &dyn Fn(f32
 /// light from above.
 #[must_use]
 pub fn glow(layer: Layer, u: f32, v: f32) -> (f32, Vec3) {
-    let white = vec3(0.80, 0.93, 1.0);
+    let white = vec3(0.70, 0.89, 1.0);
     let way = Vec2::from_angle(u * TAU) * v;
     match layer {
         Layer::Outer => {
-            // Fine grains of sting cells, and the clear jelly under them.
-            let grain = smooth(0.35, 0.75, noise(way * 150.0)) * 0.020;
-            let rim = smooth(0.80, 1.0, v);
-            (0.022 + grain + 0.035 * rim, white * 0.62)
+            // Warts of sting cells in rows on a clear skin.
+            let q = vec2(u * 260.0 * v.max(0.12).sqrt(), v * 62.0);
+            let cell = q.floor();
+            let at = cell + 0.5 + 0.35 * (vec2(hash(cell.x, cell.y), hash(cell.y, cell.x)) - 0.5);
+            let wart = smooth(0.24, 0.08, at.distance(q)) * 0.055;
+            let rim = smooth(0.90, 1.0, v);
+            (0.010 + wart + 0.030 * rim, white * 0.70)
         }
         Layer::Inner => {
             // Muscle runs round near the rim, and outward further in.
@@ -240,7 +259,7 @@ pub fn glow(layer: Layer, u: f32, v: f32) -> (f32, Vec3) {
             white * 0.85,
         ),
         Layer::Lip => (0.17, white * 0.95),
-        Layer::Organ => (0.17 + 0.16 * v, vec3(0.92, 0.42, 0.72) * (0.72 + 0.28 * v)),
+        Layer::Organ => (0.24 + 0.20 * v, vec3(0.86, 0.30, 0.58) * (0.70 + 0.25 * v)),
         Layer::Pouch => (0.030, vec3(0.80, 0.72, 0.92) * 0.6),
         Layer::Arm => {
             let edge = smooth(0.72, 1.0, u);
@@ -454,10 +473,10 @@ pub fn grow() -> Clear {
             bell_held,
         );
     }
-    hairs(&mut luck, |a, line| {
+    hairs(520, &mut luck, |a, line| {
         let side = vec3(-a.sin(), 0.0, a.cos());
         let at = |u: f32, v: f32| line(v) + side * 0.0011 * (1.0 - 0.6 * v) * (2.0 * u - 1.0);
-        c.sheet(Layer::Hair, 1, 7, at, |_, _, v| {
+        c.sheet(Layer::Hair, 1, 12, at, |_, _, v| {
             shared(a, Some(1), 2, smooth(0.0, 0.5, v))
         });
     });
