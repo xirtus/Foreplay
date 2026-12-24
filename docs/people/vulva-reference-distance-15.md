@@ -1,0 +1,232 @@
+# Vulva reference distance — pass 15 baseline (built layer vs Vicky, bidirectional)
+
+**Date:** 2026-12-23. **Mode:** ENGINE R&D, measurement only.
+**Branch:** `codex/genny-vulva-reference-distance` @ `74ee190a` (candidate
+`22 mesh / depth3 / people30 / pose2 / perineum8 / occlusion3 / seam1 / crotch4`
+unchanged; no `crates/` geometry edited for this baseline).
+**Status:** baseline numbers + tooling; **not a visual GO**.
+
+This pass builds the direct reference-distance baseline the lead asked for:
+the built vulva layer is scored against the Vicky reference surface as a
+signed-frame surface-to-surface distance in millimetres, with per-region
+breakdowns, a heatmap, and a rerunnable loop (`change a number -> dump ->
+score -> heatmap`). The reference is read read-only from the local Vicky
+`.blend`; only derived stats and a derived distance heatmap are committed.
+
+## What was measured
+
+- **Reference:** `vicki.blend`, object `Base female` (17 801 base verts),
+  opened read-only with Blender 5.2 in `--factory-startup --disable-autoexec`
+  mode, all modifiers disabled and armatures in REST — exactly the rule used
+  by the review-14 reference renderer (`render_reference_vulva_views.py`).
+  Normalisation is the review-14 one: world-space evaluated rest mesh, x/y
+  centred on the body bbox, feet at z=0.
+  `H_ref = 1.7727416204288602 m`, body depth half = `126.56 mm`.
+  Vertex-group selection: `Clitoris`, `Labia_Minora_Left/Right`,
+  `Labia_Majora_Left/Right`, the core anus quadrants
+  (`Anus_Left/Right/Top/Bottom`), and the broad `Genitals` skin patch.
+  Kept: 2 041 vertices / 3 942 triangles (fan-triangulated where the base
+  cage has a quad/ngon).
+- **Our frame** (docs/people/vulva-registration-pass-1.md and addendum 3 of
+  vulva-visual-review-14.md): `s = our_h / H_ref = 1.6634302 / 1.7727416 =
+  0.93833765`; `x_our = x_mm*s/1000`, `y_our = up_mm*s/1000`,
+  `z_our = 0.0230 + fwd_mm*s/1000`. The documented landmarks transformed by
+  this code land at glans `(0, 0.84066, 0.07039)`, introitus
+  `(0, 0.83869, 0.06888)`, fourchette `(0, 0.83625, 0.06476)`, anus
+  `(0, 0.85492, -0.00599)` — the same as the registered candidates in the
+  docs (glans 0.84065 / 0.07044, introitus 0.83851 / 0.06852, fourchette
+  0.83601 / 0.06471). No ICP, no pose fit, no per-shape re-registration: the
+  calibrated frame is used as-is.
+- **Candidate:** `PersonRecipe::woman(12, 1.66, 60.0)`, nude (same recipe as
+  `vulva_review`), `animate(Idle, 0)`, neutral `PelvicState`; the dump
+  contains the pelvic layer sheet (`g.place + g.triangles`, 19 526 v /
+  38 480 t) plus the two bed patches with the same visibility filter
+  `vulva_review::build` uses (skin bed 491 v / 725 t, perineum bed 1499 v /
+  2 838 t inside the analysis window). Candidate triangles restricted to
+  the window x ±46, up 884..968, fwd −62..84 mm; 42 043 triangles / 21 516
+  verts survive.
+
+### Reference regions (overlapping anatomical masks, plate mm)
+
+| region | mask | verts |
+|---|---|---:|
+| anus | `Anus_Left/Right/Top/Bottom` core group members | 188 |
+| clitoris (hood/glans) | `Clitoris` group members | 291 |
+| minora_left | `Labia_Minora_Left` members | 256 |
+| minora_right | `Labia_Minora_Right` members | 256 |
+| majora | `Labia_Majora_Left` + `_Right` members | 210 |
+| introitus | window \|x\|≤8, up 888.5..900.5, fwd ≥20 | 378 |
+| perineum | window \|x\|≤14, up 890..916, fwd −20..45 | 816 |
+
+`overall` = union of these masks: 1 155 vertices / 2 226 triangles. Masks
+overlap (a vertex may belong to several regions); the union is deduplicated
+only for the `overall` direction. The `Genitals`-only surrounding patch is
+kept in the reference *triangle set* used as nearest-surface target for
+candidate→reference, but is not one of the seven named regions (candidate
+samples whose nearest reference triangle is in no named mask are reported as
+`unattributed`). The broad `Anus` group is **not** used (review-14: it is
+contaminated by gluteal skin); only the quadrants are.
+
+### Distance method
+
+Exact **point-to-triangle** distance (not vertex-to-vertex), both
+directions, on **area-weighted random surface samples**, seed 1515:
+
+- candidate→reference: 8 000 samples on candidate triangles → nearest of
+  all 3 942 reference triangles (full selected reference surface);
+- reference→candidate: 4 000 samples on the reference union triangles →
+  nearest of the 42 043 candidate window triangles.
+
+Per-region candidate→reference stats use the nearest reference triangle's
+mask membership; per-region reference→candidate stats sample that region's
+reference triangles. With 4–8 k samples the p95/max are sampling estimates
+(repeat the run with a different `--seed` to see the spread); the mean and
+RMS are stable at ~0.05 mm between seeds.
+
+## Baseline (HEAD `74ee190a`, neutral, seed 1515)
+
+| direction | n | mean | RMS | p50 | p95 | max |
+|---|---:|---:|---:|---:|---:|---:|
+| candidate → reference | 8 000 | **2.922** | 3.458 | 2.856 | 6.001 | 11.392 |
+| reference → candidate | 4 000 | **4.875** | 6.589 | 3.440 | 14.335 | 22.208 |
+| symmetric | — | chamfer mean **3.898** | chamfer RMS 5.023 | — | — | Hausdorff **22.208** |
+
+All mm. Symmetric chamfer = mean of the two directional means; Hausdorff =
+max of the two directional maxima. `attribution`: of the 8 000 candidate
+samples 6 046 nearest a named reference region, 1 954 unattributed
+(surrounding reference skin; still in the overall candidate→reference row).
+
+### Per region (mm) — reference→candidate / candidate→reference
+
+| region | ref→cand mean | p95 | max | cand→ref mean | p95 | max |
+|---|---:|---:|---:|---:|---:|---:|
+| **anus** | **8.57** | **19.77** | **22.21** | 2.37 | 5.11 | 7.76 |
+| clitoris (hood/glans) | 4.07 | 9.98 | 11.06 | 2.36 | 5.24 | 7.03 |
+| minora_left | 4.46 | 10.34 | 11.53 | 1.85 | 5.69 | 6.95 |
+| minora_right | 3.45 | 9.77 | 11.26 | 1.81 | 4.95 | 7.03 |
+| majora | 3.98 | 10.97 | 16.72 | 2.77 | 5.78 | 8.48 |
+| **introitus** | **6.30** | 10.63 | 11.53 | **2.91** | 5.92 | 7.03 |
+| perineum | 4.34 | 10.55 | 15.52 | 1.80 | 5.15 | 7.46 |
+
+![vr15 base distance heatmap](figures/vulva/vr15-base-heatmap.png)
+
+Left: Vicky reference samples coloured by distance to the built layer.
+Right: built layer + bed samples coloured by distance to Vicky. Shared
+colour scale clamped at the p99 of both directions; titles give the true
+mean/p95/max (mm). Derived image only — no reference pixels are committed.
+
+## Where the largest mismatches are (exact, plate-frame mm)
+
+Reference→candidate worst samples (22 samples, top 25 similar):
+
+| distance | x | up | fwd | note |
+|---:|---:|---:|---:|---|
+| 22.21 | 0.6 | 923.5 | −54.5 | anus, deep / upper lumen |
+| 21.97 | −0.1 | 925.1 | −52.9 | anus, deep |
+| 21.26 | −6.4 | 930.8 | −19.1 | anus upper rim |
+| 21.25 | 0.8 | 930.3 | −16.8 | anus upper rim |
+| 21.15 | 6.3 | 930.6 | −19.1 | anus upper rim |
+| 20.79 | −0.9 | 921.5 | −54.1 | anus, deep |
+| 20.63 | −8.1 | 930.3 | −20.9 | anus upper rim |
+
+So the worst region is not the hood: it is the **anus** (mean 8.57 mm;
+p95 19.77; max 22.21). The mismatch is two clusters: deep/upper anus
+(up ≈ 921–925, fwd ≈ −52..−54) and the upper anus rim (up ≈ 929–931,
+fwd ≈ −17..−21). The built perineum bed ends around up 912 / fwd −31 in
+this frame (`y_pubis + 0.0076 h`, z −0.006 — its own convention), while the
+reference anus-quadrant surface spans up 894.6..931.2 and fwd −54.6..−14.4;
+that is the concrete gap. Second is the **introitus** (ref→cand mean 6.30,
+candidate→reference mean 2.91 — the candidate surface sits 2–3 mm from the
+reference on average there but the reference is deeper in the slit than the
+candidate reaches).
+
+Candidate→reference worst samples: max 11.39 mm (position not tabulated in
+the JSON; rerun `measure.py` and sort with the same seed to print them).
+The 1 954 unattributed candidate samples are the broad surrounding mons /
+anterior skin beyond the named region masks.
+
+## Honest limits
+
+- This measures *outer-surface geometric difference*, not visual similarity:
+  no normals, shading, colour, topology or undercut/isometry metric. A small
+  chamfer can still read wrong (hood/glans lacks the reference overhang).
+- Reference = weighted vertex-group patch of the base cage (subdivision/
+  displacement modifiers off, same as the review-14 reference renders). It
+  contains interior-weighted vertices too; the anus-quadrant mask in
+  particular is a ~36 mm patch, not just the pore. Per-region masks overlap.
+- One global uniform scale + one depth offset (the documented calibrated
+  frame), no ICP/nonrigid fit. Left/right are compared as-is (Vicky is
+  symmetric); candidate seed-12 asymmetry is included in the score.
+- Sampling: 4 000/8 000 area-weighted samples, fixed seed 1515; p95/max are
+  estimates. The distance itself is exact point-to-triangle for each sample.
+  Candidate bed triangles are filtered exactly like `vulva_review::build`
+  (layer all triangles; hidden bed triangles excluded).
+- Reference bytes (the `.npz` cache: 2 041 vertices / 3 942 triangles) stay
+  in the git-ignored `target/vulva-reference/`; the committed
+  `vr15-reference-regions.json` holds only counts/bboxes. No reference
+  image, crop or mesh is committed.
+
+## Reproduce / tune loop
+
+```sh
+# 1. read-only reference cache once (derived stats committed, cache ignored)
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup \
+  --disable-autoexec --python scripts/vulva_reference_distance/extract_vicky_reference.py -- \
+  --out target/vulva-reference/vicky-reference.npz \
+  --stats-out docs/people/figures/vulva/vr15-reference-regions.json
+
+# 2. score current candidate + heatmap into docs (one command)
+uv run --with numpy --with scipy --with matplotlib \
+  python scripts/vulva_reference_distance/run_distance.py --label base
+
+# 3. change numbers: env overrides only for this run (or a 2-column CSV)
+python scripts/vulva_reference_distance/run_distance.py --label hood-2p2 \
+  --set VR_PRESET_SCALE=1.2
+echo 'VR_PRESET_SCALE,1.2' > /tmp/vulva-params.csv
+python scripts/vulva_reference_distance/run_distance.py --label sweep1 --csv /tmp/vulva-params.csv
+```
+
+`run_distance.py` builds the release example
+`crates/foreplay-people/examples/vulva_reference_dump.rs`, writes
+`target/vulva-reference/candidate-<label>.txt`, then calls `measure.py`
+(`--out-json` / `--out-heatmap`, plus `--label`, `--n-ref`, `--n-cand`,
+`--seed`). Outputs `docs/people/figures/vulva/vr15-<label>-distance.json`
+and `vr15-<label>-heatmap.png`. `target/` is git-ignored so the candidate
+dump and reference cache never enter the commit; commit only the derived
+JSON/PNG names you choose.
+
+### Parameter knobs (documented, existing + to add)
+
+- `VR_PRESET_SCALE` (already in `pelvic.rs`): scales the signed relief-preset
+  lift (the whole extracted depth map) — controls *how strongly* the
+  reference-derived relief is applied; 1.0 is current. `VR_NO_PRESET`,
+  `VR_NO_HOOD`, `VR_NO_MINORA`, `VR_NO_ZSHIFT`, `VR_NO_FIELD`,
+  `VR_NO_SETTLE` remove individual terms (diagnostics only).
+- Hood fold: `AMP_MM = 3.5` (sagittal y-wave amplitude over rows 34..62,
+  columns ±12 around mid) — the hood/glans overhang term.
+- Minora: `A_MM = 1.6` (mgaussian leaf height, columns ±8.5), `SIG = 2.6`
+  (leaf width), `CX = 8.5` (leaf centre in columns), `G_MM = 0.5`,
+  `GW = 1.8`, `GX = 6.7` (groove depth/width/centre).
+- Anus/perineum (`perineum_bed.rs`, global consts, not yet env-sweepable):
+  `ANUS_DEPTH = 5 mm`, `ANUS_PORE_RADIUS = 1.7 mm`, `ANUS_RIM_RADIUS =
+  5.2 mm`, `ANUS_PUCKER_FOLDS = 10`, `ANUS_PUCKER_AMPLITUDE = 0.55 mm`.
+  `person.rs` places the bed/anchor at `y_pubis + 0.0076 h` / z −0.006.
+- **No tweak was applied in this commit.** The baseline identifies the anus
+  (not the hood) as the worst region; the next, smallest effective lever is
+  the perineum-bed coverage/anchor plus anus depth, then the introitus
+  reach. Adding env overrides for those consts and sweeping them is the
+  immediate next step; the scoring loop is ready for it.
+
+## Files
+
+- `scripts/vulva_reference_distance/extract_vicky_reference.py` — Blender,
+  read-only reference extraction (cache to target/, stats to docs).
+- `scripts/vulva_reference_distance/measure.py` — exact point-to-triangle
+  bidirectional scorer + heatmap.
+- `scripts/vulva_reference_distance/run_distance.py` — build → dump →
+  score → heatmap loop with `--set KEY=VALUE` / `--csv`.
+- `crates/foreplay-people/examples/vulva_reference_dump.rs` — release dump
+  of layer + beds.
+- `docs/people/figures/vulva/vr15-base-distance.json`,
+  `vr15-base-heatmap.png`, `vr15-reference-regions.json` — derived numbers
+  and heatmap (no reference bytes).
