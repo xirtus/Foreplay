@@ -27,8 +27,8 @@ pub mod kind {
     pub const EYE: f32 = 26.0;
     pub const OAK: f32 = 21.0;
     pub const IRON: f32 = 22.0;
-    /// The colour is the place on the body at rest; the picture knows the wetsuit.
-    pub const SUIT: f32 = 24.0;
+    /// The diver's body: this, and ten times the metres past the hem of the suit, 0.4 at most. Bare skin above it, the suit below.
+    pub const SUIT: f32 = 24.5;
     /// RockForge's corals: this and the number of the kind (10 to 19).
     pub const CORAL: f32 = 40.0;
 }

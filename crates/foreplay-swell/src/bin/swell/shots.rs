@@ -67,6 +67,7 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
     // the game's own cameras follow the whole ride; `follow+hud` writes the points over it
     let mut cams: Vec<(&str, Camera)> = view.unwrap_or("").split(',').filter_map(|n| Some((n, Camera::new(View::named(n.trim_end_matches("+hud"))?)))).collect();
     let mut score = Score::default();
+    let places = std::sync::Arc::clone(&surfer.places);
     let mut frame = 0;
     let strip: Option<f32> = strip.and_then(|s| s.parse().ok());
     let mut eyes = Vec::new();
@@ -88,7 +89,7 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
             let (corners, index) = surfer.draw(4.0 * STEP);
             // the last seconds before the end as a row of pictures, five a second
             if strip.is_some_and(|s| game.time > end - s) && frame % 24 == 0 {
-                look.set_rider(&corners, index);
+                look.set_rider(&corners, index, &places);
                 for (name, eye) in &eyes {
                     let px = still(&mut look, (w, h), &game.moment(*eye), None)?;
                     image::RgbaImage::from_raw(w, h, px).ok_or("the picture came back incomplete")?.save(format!("{dir}/{name}-{:06.2}.png", game.time))?;
@@ -97,7 +98,7 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
         }
     }
     let (corners, index) = surfer.draw(1.0 / 120.0);
-    look.set_rider(&corners, index);
+    look.set_rider(&corners, index, &places);
     let r = &game.ride;
     println!("{:?} {:.1} m from the curl, tube {:.1} s, {} points", r.state, r.ahead(&game.wave, game.time), r.tube, score.points);
     let on = Vec3::X * look.wave.peel * game.time;
