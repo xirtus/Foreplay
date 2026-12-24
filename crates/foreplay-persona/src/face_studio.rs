@@ -16,7 +16,7 @@ use foreplay_people::FaceMuscles;
 use foreplay_people::basis::head_size_offset;
 
 use crate::face_build::{FaceBuild, FaceShift};
-use crate::face_cast::{CastMember, cast_member};
+use crate::face_cast::{CastMember, cast_member, default_cast_member};
 use crate::face_control::{FaceControls, FaceMesh, Side, handle_position, handles, on_midline};
 use crate::face_sculpt::MEAN_HEIGHT_CM;
 use crate::face_space::{FaceParams, FaceRig, FaceRigError, vertex_normals};
@@ -35,6 +35,18 @@ pub struct FaceDraft {
     pub cast: &'static str,
     pub controls: FaceControls,
     pub build: FaceBuild,
+}
+
+impl Default for FaceDraft {
+    /// Always starts from the newest face set ([`default_cast_member`]).
+    fn default() -> Self {
+        let who = default_cast_member();
+        Self {
+            cast: who.name,
+            controls: FaceControls::default(),
+            build: own_build(who),
+        }
+    }
 }
 
 impl FaceDraft {

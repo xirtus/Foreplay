@@ -30,6 +30,7 @@ pub mod dna_v28_runtime;
 pub mod dna_v28_skin;
 pub mod face_cast;
 pub mod face_form;
+pub mod face_instinct_bridge;
 pub mod face_lifelike;
 pub mod face_build;
 pub mod face_control;

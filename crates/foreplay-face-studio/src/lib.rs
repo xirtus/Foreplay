@@ -78,10 +78,9 @@ impl std::fmt::Debug for FaceStudioPanel {
 
 impl Default for FaceStudioPanel {
     fn default() -> Self {
-        let first = CAST_SETS.iter().rev().find_map(|(_, set)| set.first());
-        let draft = FaceDraft::of("Elowen").or_else(|| FaceDraft::of(first?.name));
+        // Always default to the newest face set via `FaceDraft::default()`.
         Self {
-            draft: draft.expect("the cast has someone in it"),
+            draft: FaceDraft::default(),
             history: History::default(),
             before: None,
             look: Look::default(),

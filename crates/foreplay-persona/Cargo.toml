@@ -8,6 +8,7 @@ description = "Persona: lean, ECS-native character stack with reference-format D
 
 [dependencies]
 foreplay-core = { path = "../foreplay-core" }
+foreplay-motion = { path = "../foreplay-motion" }
 foreplay-people = { path = "../foreplay-people" }
 foreplay-skin = { path = "../foreplay-skin" }
 foreplay-eyes = { path = "../foreplay-eyes" }
