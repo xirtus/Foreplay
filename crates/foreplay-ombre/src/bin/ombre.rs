@@ -28,6 +28,10 @@ fn options() -> Options {
     let mut o = Options { scene: "blood".into(), seconds: 4.0, from: 0.0, fps: 24.0, cells: 144, size: (1280, 720), care: Care::FILM, out: PathBuf::from("ombre"), bench: None, room: None };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
+        if a == "--play" {
+            o.care = Care::PLAY;
+            continue;
+        }
         let v = args.next().unwrap_or_else(|| panic!("{a} needs a value"));
         let whole = || v.parse::<u32>().expect("whole number");
         let number = || v.parse::<f32>().expect("number");
@@ -40,7 +44,6 @@ fn options() -> Options {
             "--cells" => o.cells = whole(),
             "--slabs" => o.care.slabs = whole(),
             "--shrink" => o.care.shrink = whole(),
-            "--play" => o.care = Care::PLAY,
             "--out" => o.out = PathBuf::from(v),
             "--bench" => o.bench = Some(whole()),
             "--room" => o.room = Some(whole()),

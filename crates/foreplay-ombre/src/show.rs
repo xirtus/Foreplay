@@ -123,9 +123,9 @@ impl Scene {
         let (mut springs, mut leaks) = (Vec::new(), Vec::new());
         if name == "fat" {
             fat = Some(Beads::new(dev, &cloud, Oil::LIVER, 768));
-            let at = Vec3::new(2.0, -33.0, 0.0) * mm;
+            let at = Vec3::new(2.0, -14.0, 0.0) * mm;
             leaks.push((0.0, 5.0, at, 0.9e-3, 1.6e-7));
-            springs.push((0.0, 2.2, Spring { at, velocity: Vec3::new(-0.02, 0.16, 0.01), radius: 1.6e-3, flow: 6.0e-7, stuff: 0, going: Vec3::ZERO }));
+            springs.push((0.0, 2.2, Spring { at, velocity: Vec3::new(-0.02, 0.16, 0.01), radius: 1.3e-3, flow: 3.2e-7, stuff: 0, going: Vec3::ZERO }));
         }
         let mut scene = Self {
             cloud,
@@ -143,6 +143,11 @@ impl Scene {
             sky: Vec3::splat(0.75),
             paper: [Vec3::new(0.98, 0.97, 0.95), Vec3::new(0.62, 0.64, 0.66)],
         };
+        if name == "fat" {
+            scene.eye.y = 0.004;
+            scene.target.y = 0.0;
+            scene.angle = 22.5;
+        }
         if name == "sea" {
             let c = &mut scene.cloud;
             c.fineness = 24.0;
