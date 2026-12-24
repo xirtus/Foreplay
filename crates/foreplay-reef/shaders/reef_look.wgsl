@@ -322,7 +322,96 @@ fn reef_coral_look(a: ReefAt) -> ReefSkin {
     return ReefSkin(max(c, vec3f(0.003)), n, rough, 1.0);
 }
 
+// Granite in cold water, kind 2. Bare where sand scours its foot; above, pink crust, brown turf,
+// barnacles in the open, and gardens of little anemones on the shaded sides.
+fn reef_cold_look(a: ReefAt) -> ReefSkin {
+    let s = vec3f(rock_f(rock_h(vec3i(i32(a.seed), 31, 7))), rock_f(rock_h(vec3i(i32(a.seed), 32, 7))),
+                  rock_f(rock_h(vec3i(i32(a.seed), 33, 7))));
+    let p = a.p + s * 31.0;
+    let bare = rock_look(RockAt(a.p, a.n, a.up, max(a.p.y, 0.0) + 1.0, 0.5, 0.0, a.open, 0u, a.seed, a.px, 0.0, 0.0, a.sand));
+    let level = dot(a.n, a.up);
+    let broad = rock_fbm(p * 1.4, 3);
+    let blot = rock_fbm(p * 11.0 + 5.0, 3);
+    let k1 = rock_keep(0.008, a.px);
+    let k2 = rock_keep(0.0024, a.px);
+    let g1 = rock_nd(p / 0.008);
+    let g2 = rock_nd(p / 0.0024 + 7.0);
+    var c = bare.albedo * 0.80;
+    var n = bare.normal;
+    var rough = 0.9;
+    let grown = a.life * rock_ss(0.10, 0.75, a.own + 0.35 * broad + 0.12 * blot);
+    let lit = clamp(a.light + 0.12 * broad, 0.0, 1.0);
+
+    // brown and olive turf, trapped silt between its threads
+    let turf = grown * rock_ss(-0.25, 0.30, rock_fbm(p * 3.1 + 17.0, 4) + 0.5 * (lit - 0.45));
+    let tc = mix(vec3f(0.062, 0.040, 0.020), vec3f(0.050, 0.054, 0.022), rock_ss(-0.3, 0.4, blot)) * (1.0 + 0.45 * g1.w * k1 + 0.45 * g2.w * k2);
+    c = mix(c, tc, 0.88 * turf);
+    n = normalize(n - (g1.xyz * 0.26 * k1 + g2.xyz * 0.34 * k2) * turf);
+
+    // pink stony algae: wide plates that meet and grow over each other
+    for (var i = 0; i < 2; i++) {
+        let size = select(0.045, 0.16, i == 0);
+        let m = reef_patch(p, size, 0.72 * grown * rock_ss(-0.45, 0.25, rock_n(p * 1.7 + 50.0) + 0.25 * (0.6 - lit)), s.x * 40.0 + f32(i) * 9.0);
+        if (m.x <= 0.0) { continue; }
+        var pink = mix(vec3f(0.235, 0.082, 0.112), vec3f(0.150, 0.050, 0.085), m.z);
+        pink *= 1.0 + 0.30 * blot + 0.20 * g2.w * k2;
+        pink = mix(pink, vec3f(0.42, 0.30, 0.30), 0.55 * rock_ss(0.05, 0.0, m.y));
+        c = mix(c, pink, 0.90 * m.x);
+        n = normalize(mix(n, a.n - g1.xyz * 0.16 * k1, 0.7 * m.x));
+        rough = mix(rough, 0.72, m.x);
+    }
+
+    // strawberry anemones crowd the steep, shaded faces: one colour to a garden
+    let steep = rock_ss(0.70, 0.25, level);
+    let garden = grown * steep * rock_ss(0.00, 0.22, rock_fbm(p * 1.9 + 70.0, 3) + 0.10);
+    if (garden > 0.0) {
+        let size = 0.021;
+        let ka = rock_keep(size, a.px);
+        let v = rock_grains(p / size);
+        let hue = rock_n(p * 0.9 + 90.0) + 0.12 * (v.y - 0.5);
+        var ac = mix(vec3f(0.340, 0.050, 0.075), vec3f(0.400, 0.120, 0.035), rock_ss(-0.05, 0.05, hue));
+        ac = mix(ac, vec3f(0.260, 0.070, 0.190), rock_ss(0.22, 0.30, hue));
+        let disc = rock_ss(0.05, 0.20, v.x);
+        // pale beads on the arms round each disc
+        let bead = rock_ss(0.10, 0.16, v.x) * rock_ss(0.26, 0.18, v.x) * rock_ss(0.0, 0.35, rock_n(p / 0.0026)) * k2;
+        ac = ac * mix(0.75, 0.30 + 0.95 * disc, ka) + vec3f(0.30, 0.24, 0.24) * bead;
+        let on = rock_ss(0.40, 0.55, garden + 0.35 * (v.z - 0.5));
+        c = mix(c, ac, on);
+        n = normalize(mix(n, a.n - (v.yzw - 0.5) * 0.55 * ka, on));
+        rough = mix(rough, 0.55, on);
+    }
+
+    // barnacles, white cones in crowds on the open tops
+    let crowd = grown * rock_ss(0.35, 0.7, lit) * rock_ss(0.10, 0.30, rock_n(p * 2.3 + 120.0));
+    if (crowd > 0.0) {
+        let q = p / 0.013;
+        let i = vec3i(floor(q));
+        var d = 9.0; var off = vec3f(0.0); var id = 0u;
+        for (var k = 0; k < 27; k++) {
+            let cc = vec3i(k % 3, (k / 3) % 3, k / 9) - 1;
+            let h = rock_h(i + cc + 900);
+            let e = vec3f(cc) + 0.2 + 0.6 * rock_f3(h) - fract(q);
+            let l = length(e - a.n * dot(e, a.n)) + abs(dot(e, a.n)) * 0.35;
+            if (l < d) { d = l; off = e; id = h; }
+        }
+        let big = 0.26 + 0.20 * rock_f(id * 0x9e3779b1u);
+        let on = step(rock_f(id), 0.75 * crowd) * rock_ss(big, big - 0.05, d) * rock_keep(0.010, a.px);
+        let mouth = rock_ss(0.10, 0.06, d);
+        let rib = 0.85 + 0.25 * rock_n(p / 0.0021);
+        c = mix(c, mix(vec3f(0.46, 0.43, 0.38) * rib, vec3f(0.05, 0.045, 0.04), mouth), on);
+        n = normalize(mix(n, a.n - off * 1.4 * (1.0 - mouth), on));
+        c = mix(c, c * 1.0 + vec3f(0.05), crowd * 0.6 * (1.0 - rock_keep(0.010, a.px)));
+    }
+
+    let hollow = rock_ss(0.86, 0.35, a.open);
+    c *= mix(1.0, 0.42, hollow * 0.9);
+    let dust = rock_ss(0.72, 0.95, level + 0.22 * hollow + 0.20 * blot) * 0.35;
+    c = mix(c, a.sand * 0.8, dust * rock_ss(-0.1, 0.35, rock_n(p * 17.0 + 71.0)));
+    return ReefSkin(max(c, vec3f(0.003)), n, rough, 1.0);
+}
+
 fn reef_look(a: ReefAt) -> ReefSkin {
+    if (a.kind == 2u) { return reef_cold_look(a); }
     if (a.kind >= 10u) { return reef_coral_look(a); }
     return reef_rock_look(a);
 }

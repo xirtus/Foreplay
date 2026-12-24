@@ -96,6 +96,12 @@ impl Loft {
         }
     }
 
+    /// The slice at `a` along the spine.
+    #[must_use]
+    pub fn slice(&self, a: f32) -> Slice {
+        self.slices[(a.max(0.0) as usize).min(self.slices.len() - 1)]
+    }
+
     #[must_use]
     pub fn long(&self) -> f32 {
         self.slices.len() as f32 - 1.0
