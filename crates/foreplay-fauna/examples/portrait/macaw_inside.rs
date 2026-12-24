@@ -25,6 +25,8 @@ pub struct Frame<'a> {
     /// How much of the depth in front is flesh and not feathers, against the
     /// macaw.
     pub front: f32,
+    /// Elbow, wrist and fingertip of either open wing; shut without.
+    pub wings: Option<[[Vec3; 3]; 2]>,
 }
 
 impl Frame<'_> {
@@ -56,6 +58,7 @@ pub fn build(tris: &mut Vec<Tri>, body: &Loft, legs: [[Vec3; 2]; 2], eyes: [Vec3
         map: &[[0.0, 0.0], [100.0, 100.0]],
         k: 1.0,
         front: 1.0,
+        wings: None,
     };
     let b = |a: f32, back: f32, side: f32| frame.at(a, back, side);
     let axes = |a: f32, along: f32, back: f32, side: f32| frame.axes(a, along, back, side);
@@ -218,11 +221,17 @@ pub fn build(tris: &mut Vec<Tri>, body: &Loft, legs: [[Vec3; 2]; 2], eyes: [Vec3
         |t| 5.5 * (1.0 - t.powi(6)).max(0.02),
     );
 
-    below(tris, &frame, legs, deep, true);
+    below(tris, &frame, legs, deep, [true, false]);
 }
 
-/// All from the neck down. `crop`: with one, and without a gall bladder.
-pub fn below(tris: &mut Vec<Tri>, frame: &Frame, legs: [[Vec3; 2]; 2], deep: bool, crop: bool) {
+/// All from the neck down, with a `crop` and with a bladder of `gall` or not.
+pub fn below(
+    tris: &mut Vec<Tri>,
+    frame: &Frame,
+    legs: [[Vec3; 2]; 2],
+    deep: bool,
+    [crop, gall]: [bool; 2],
+) {
     let b = |a: f32, back: f32, side: f32| frame.at(a, back, side);
     let axes = |a: f32, along: f32, back: f32, side: f32| frame.axes(a, along, back, side);
     let k = frame.k;
@@ -478,30 +487,14 @@ pub fn below(tris: &mut Vec<Tri>, frame: &Frame, legs: [[Vec3; 2]; 2], deep: boo
                 thick,
             );
         }
-        // Shut wing: arm back, forearm forward again, hand back along it.
-        let elbow = b(178.0, 0.14, 0.80 * side);
-        let wrist = b(94.0, -0.16, 0.90 * side);
-        let hand = b(140.0, -0.34, 0.90 * side);
-        c.bone(shoulder, elbow, 4.6);
-        c.bone(elbow, wrist, 3.0);
-        c.bone(
-            b(180.0, -0.02, 0.82 * side),
-            b(97.0, -0.26, 0.90 * side),
-            4.0,
-        );
-        c.bone(wrist, hand, 3.6);
-        c.bone(
-            b(98.0, -0.28, 0.88 * side),
-            b(138.0, -0.42, 0.88 * side),
-            2.2,
-        );
-        c.bone(hand, b(162.0, -0.40, 0.88 * side), 2.8);
-        c.bone(
-            b(162.0, -0.40, 0.88 * side),
-            b(180.0, -0.42, 0.86 * side),
-            1.9,
-        );
-        c.bone(wrist, b(110.0, -0.10, 0.93 * side), 1.9);
+        let open = frame.wings.map(|w| w[i].map(|p| p / k));
+        let shut = [b(178.0, 0.14, 0.80 * side), b(94.0, -0.16, 0.90 * side)];
+        let [elbow, wrist] = open.map_or(shut, |w| [w[0], w[1]]);
+        if let Some([.., tip]) = open {
+            spread(&mut c, [shoulder, elbow, wrist, tip]);
+        } else {
+            folded(&mut c, &b, side, [shoulder, elbow, wrist]);
+        }
         // The great muscle of the downstroke fans from the keel to the arm.
         for k in 0..13 {
             let t = k as f32 / 12.0;
@@ -513,7 +506,11 @@ pub fn below(tris: &mut Vec<Tri>, frame: &Frame, legs: [[Vec3; 2]; 2], deep: boo
                     b(a, low, 0.05 * side),
                     b(a * 0.92 + 9.0, low + 0.14, 0.52 * side),
                     b(a * 0.55 + 52.0, -0.18 - 0.05 * t, (0.80 - 0.10 * t) * side),
-                    b(112.0 + 5.0 * t, 0.12, 0.72 * side),
+                    if open.is_none() {
+                        b(112.0 + 5.0 * t, 0.12, 0.72 * side)
+                    } else {
+                        shoulder.lerp(elbow, 0.10 + 0.30 * t) - Vec3::Y * 5.0
+                    },
                 ],
                 9.8 - 1.8 * t,
             );
@@ -532,29 +529,6 @@ pub fn below(tris: &mut Vec<Tri>, frame: &Frame, legs: [[Vec3; 2]; 2], deep: boo
                 b(110.0, 0.60, 0.44 * side),
                 b(110.0, 0.30, 0.70 * side),
                 7.6,
-                RED,
-            ),
-            (shoulder, b(136.0, 0.28, 0.84 * side), elbow, 7.4, RED),
-            (
-                b(106.0, 0.10, 0.70 * side),
-                b(136.0, 0.08, 0.84 * side),
-                elbow,
-                6.0,
-                DEEP,
-            ),
-            (elbow, b(148.0, 0.10, 0.90 * side), wrist, 5.8, RED),
-            (
-                elbow,
-                b(152.0, -0.10, 0.90 * side),
-                b(98.0, -0.26, 0.92 * side),
-                5.2,
-                DEEP,
-            ),
-            (
-                b(98.0, -0.24, 0.94 * side),
-                b(116.0, -0.32, 0.94 * side),
-                hand,
-                3.2,
                 RED,
             ),
         ] {
@@ -695,7 +669,7 @@ pub fn below(tris: &mut Vec<Tri>, frame: &Frame, legs: [[Vec3; 2]; 2], deep: boo
             0.09,
         );
     } else {
-        // Only a gullet that widens, and a long green bladder of gall.
+        // Only a gullet that widens.
         c.rod(
             SOFT,
             vec3(0.52, 0.215, 0.165),
@@ -706,6 +680,8 @@ pub fn below(tris: &mut Vec<Tri>, frame: &Frame, legs: [[Vec3; 2]; 2], deep: boo
             ],
             |t| 2.9 + 1.6 * (t * PI).sin(),
         );
+    }
+    if gall {
         c.rod(
             SOFT,
             vec3(0.050, 0.145, 0.040),
@@ -920,4 +896,222 @@ pub fn below(tris: &mut Vec<Tri>, frame: &Frame, legs: [[Vec3; 2]; 2], deep: boo
 
 fn out(side: f32) -> Vec3 {
     Vec3::X * side
+}
+
+/// Shut wing: arm back, forearm forward again, hand back along it.
+fn folded(
+    c: &mut Clay,
+    b: &impl Fn(f32, f32, f32) -> Vec3,
+    side: f32,
+    [shoulder, elbow, wrist]: [Vec3; 3],
+) {
+    let hand = b(140.0, -0.34, 0.90 * side);
+    c.bone(shoulder, elbow, 4.6);
+    c.bone(elbow, wrist, 3.0);
+    c.bone(
+        b(180.0, -0.02, 0.82 * side),
+        b(97.0, -0.26, 0.90 * side),
+        4.0,
+    );
+    c.bone(wrist, hand, 3.6);
+    c.bone(
+        b(98.0, -0.28, 0.88 * side),
+        b(138.0, -0.42, 0.88 * side),
+        2.2,
+    );
+    c.bone(hand, b(162.0, -0.40, 0.88 * side), 2.8);
+    c.bone(
+        b(162.0, -0.40, 0.88 * side),
+        b(180.0, -0.42, 0.86 * side),
+        1.9,
+    );
+    c.bone(wrist, b(110.0, -0.10, 0.93 * side), 1.9);
+    for (from, bulge, to, thick, colour) in [
+        (shoulder, b(136.0, 0.28, 0.84 * side), elbow, 7.4, RED),
+        (
+            b(106.0, 0.10, 0.70 * side),
+            b(136.0, 0.08, 0.84 * side),
+            elbow,
+            6.0,
+            DEEP,
+        ),
+        (elbow, b(148.0, 0.10, 0.90 * side), wrist, 5.8, RED),
+        (
+            elbow,
+            b(152.0, -0.10, 0.90 * side),
+            b(98.0, -0.26, 0.92 * side),
+            5.2,
+            DEEP,
+        ),
+        (
+            b(98.0, -0.24, 0.94 * side),
+            b(116.0, -0.32, 0.94 * side),
+            hand,
+            3.2,
+            RED,
+        ),
+    ] {
+        c.meat(colour, &[from, bulge, to], thick);
+    }
+}
+
+/// Open wing: bones, the muscles of arm and forearm, sinews to the hand,
+/// vessels and nerves, and the band that holds the skin before the elbow.
+fn spread(c: &mut Clay, [shoulder, elbow, wrist, tip]: [Vec3; 4]) {
+    // Ahead and up in the wing.
+    let (ahead, up) = (Vec3::Z, Vec3::Y);
+    c.bone(shoulder, elbow, 5.2);
+    let bow = elbow.lerp(wrist, 0.5) - ahead * 7.0;
+    let ulna = [elbow - ahead * 4.0, bow, wrist - ahead * 2.5];
+    c.rod(BONE, IVORY, &ulna, |t| {
+        4.0 * (0.80 + 0.4 * (2.0 * t - 1.0).powi(4))
+    });
+    c.bone(elbow + ahead * 4.0, wrist + ahead * 2.5, 2.7);
+    // Knobs of the ulna where the quills of the arm are tied.
+    for i in 1..16 {
+        let t = i as f32 / 16.0;
+        let mid = ulna[0].lerp(ulna[2], t);
+        let at = mid - ahead * (4.0 * t * (1.0 - t) * 3.7 + 3.6);
+        c.egg(BONE, IVORY, at, [Vec3::X * 1.3, up * 1.0, ahead * 1.2], 0.0);
+    }
+    let hand = |t: f32, z: f32| wrist.lerp(tip, t) + ahead * z;
+    c.bone(hand(0.0, 1.0), hand(0.56, 2.0), 3.9);
+    let slim = [hand(0.05, -2.0), hand(0.3, -7.0), hand(0.56, -2.5)];
+    c.rod(BONE, IVORY, &slim, |_| 2.2);
+    c.bone(hand(0.57, 1.0), hand(0.82, 0.0), 3.3);
+    c.bone(hand(0.83, 0.0), hand(1.0, -1.0), 2.0);
+    c.bone(hand(0.05, 4.0), hand(0.24, 13.0), 2.0);
+    let on = |a: Vec3, z: Vec3, t: f32, f: f32, u: f32| a.lerp(z, t) + ahead * f + up * u;
+    let arm = |t: f32, f: f32, u: f32| on(shoulder, elbow, t, f, u);
+    let fore = |t: f32, f: f32, u: f32| on(elbow, wrist, t, f, u);
+    // Benders in front of the arm, stretchers behind it, on both faces.
+    for (way, thick, colour) in [
+        (
+            [
+                arm(0.0, 6.0, -3.0),
+                arm(0.5, 10.0, -3.0),
+                fore(0.16, 3.0, -2.0),
+            ],
+            9.5,
+            RED,
+        ),
+        (
+            [arm(0.0, 7.0, 5.0), arm(0.45, 8.0, 5.0), arm(0.86, 3.0, 2.0)],
+            8.0,
+            DEEP,
+        ),
+        (
+            [
+                arm(-0.03, -6.0, -2.0),
+                arm(0.5, -10.0, -4.0),
+                fore(-0.02, -8.0, 0.0),
+            ],
+            10.0,
+            DEEP,
+        ),
+        (
+            [
+                arm(0.02, -7.0, 5.0),
+                arm(0.55, -11.0, 5.0),
+                fore(0.0, -8.0, 3.0),
+            ],
+            9.0,
+            RED,
+        ),
+        (
+            [
+                fore(-0.05, 7.0, 0.0),
+                fore(0.26, 10.0, 0.0),
+                fore(0.72, 5.0, 0.0),
+            ],
+            8.4,
+            RED,
+        ),
+        (
+            [
+                fore(-0.03, 2.0, -4.0),
+                fore(0.28, 2.5, -7.0),
+                fore(0.70, 1.0, -4.0),
+            ],
+            8.0,
+            RED * 1.08,
+        ),
+        (
+            [
+                fore(-0.03, -5.0, -4.0),
+                fore(0.30, -7.0, -6.0),
+                fore(0.74, -4.0, -4.0),
+            ],
+            7.4,
+            DEEP,
+        ),
+        (
+            [
+                fore(-0.03, 3.0, 5.0),
+                fore(0.30, 3.0, 7.0),
+                fore(0.74, 1.0, 4.0),
+            ],
+            7.4,
+            DEEP,
+        ),
+        (
+            [hand(0.02, 5.0), hand(0.20, 6.0) - up * 3.0, hand(0.52, 4.0)],
+            3.8,
+            RED,
+        ),
+        (
+            [
+                hand(0.08, -3.0) - up * 2.0,
+                hand(0.28, -3.0) - up * 3.5,
+                hand(0.55, -1.0),
+            ],
+            3.6,
+            DEEP,
+        ),
+    ] {
+        c.meat(colour, &way, thick);
+    }
+    for (f, u, end) in [
+        (4.5f32, 0.0f32, 0.10f32),
+        (1.0, -4.0, 0.55),
+        (-3.6, -4.0, 0.80),
+        (1.0, 4.0, 0.80),
+    ] {
+        let way = [
+            fore(0.62, f, u),
+            fore(0.98, f, u),
+            hand(end, f * 0.6) + up * u * 0.6,
+        ];
+        c.rod(BONE, SINEW, &way, |_| 0.95);
+    }
+    // The band from shoulder to wrist, and the small muscle that pulls it.
+    let mid = shoulder.lerp(wrist, 0.5) + ahead * 5.0;
+    c.rod(
+        BONE,
+        SINEW,
+        &[shoulder + ahead * 12.0, mid, wrist + ahead * 5.0],
+        |_| 1.0,
+    );
+    let pull = [
+        shoulder + ahead * 5.0 + up * 5.0,
+        shoulder.lerp(mid, 0.14) + ahead * 11.0,
+        shoulder.lerp(mid, 0.42) + ahead * 6.0,
+    ];
+    c.meat(RED, &pull, 5.0);
+    for (z, u, colour, thick) in [
+        (-1.0f32, -6.6f32, ARTERY, 1.3f32),
+        (-4.0, -7.0, VEIN, 1.6),
+        (2.0, -7.0, NERVE, 0.9),
+    ] {
+        let way = [
+            arm(0.0, z, u - 3.0),
+            arm(0.5, z - 1.5, u - 6.0),
+            fore(0.0, z + 1.0, u - 2.0),
+            fore(0.5, z - 1.0, u - 3.0),
+            fore(0.97, z, u * 0.6),
+            hand(0.5, z * 0.8) + up * u * 0.6,
+            hand(0.8, z * 0.4) + up * u * 0.4,
+        ];
+        c.rod(SOFT, colour, &way, |t| thick * (1.0 - 0.7 * t));
+    }
 }

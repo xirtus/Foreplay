@@ -1,20 +1,23 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|bee|bee-head|bee-wing|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|shark|shark-head|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod batray;
 mod beast;
 mod bee;
 mod camel;
 mod condor;
+mod condor_inside;
 mod down;
 mod flamingo;
 mod flamingo_inside;
 mod garibaldi;
+mod garibaldi_inside;
 mod hummingbird;
 mod hummingbird_inside;
 mod jelly;
 mod leopard;
+mod leopard_inside;
 mod macaw;
 mod macaw_inside;
 mod otter;
@@ -1480,17 +1483,40 @@ fn soar(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         let x = (x - z * x.dot(z)).normalize();
         Mat3::from_cols(x, z.cross(x), z)
     };
-    let slant = 0.50f32;
+    let slant = if what == "condor-inside" {
+        0.12f32
+    } else {
+        0.50
+    };
+    // Opened it is seen from its left, a little below.
+    let (seen, right) = if what == "condor-inside" {
+        (vec3(0.93, -0.30, 0.22).normalize(), Vec3::NEG_Z)
+    } else {
+        (seen, Vec3::X)
+    };
     let turn = Quat::from_mat3(
-        &(frame(to_eye, vec3(slant.cos(), slant.sin(), 0.0)) * frame(seen, Vec3::X).transpose()),
+        &(frame(to_eye, vec3(slant.cos(), slant.sin(), 0.0)) * frame(seen, right).transpose()),
     );
+    let open_to = match what {
+        "condor-muscles" => 1,
+        "condor-inside" => 2,
+        _ => 0,
+    };
     let cell = if what == "condor-head" { 0.62 } else { 0.9 };
-    let mut bird = condor::Condor::new(cell, turn, &mut Rng(3));
+    let mut bird = condor::Condor::new(cell, turn, open_to, &mut Rng(3));
     println!("{} triangles", bird.tris.len());
     let (eye, to, view, open) = match what {
         "condor" => {
             let to = turn * vec3(60.0, 0.0, -150.0);
             (to + to_eye * 9000.0, to, 0.240, 12.0)
+        }
+        "condor-muscles" => {
+            let to = turn * vec3(60.0, 0.0, -150.0);
+            (to + to_eye * 9000.0, to, 0.222, 8.0)
+        }
+        "condor-inside" => {
+            let to = turn * vec3(0.0, -20.0, -230.0);
+            (to + to_eye * 5000.0, to, 0.150, 4.0)
         }
         "condor-head" => {
             let to = bird.face(vec3(-20.0, -14.0, 0.0));
@@ -2015,7 +2041,14 @@ fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
     type Look = Box<dyn Fn(u16, &Corner, f32) -> Option<Matter> + Sync>;
     let (tris, look): (Vec<Tri>, Look) = if what.starts_with("shark") {
-        let mut fish = leopard::Leopard::new(&mut Rng(3));
+        let mut fish = leopard::Leopard::new(
+            match what {
+                "shark-muscles" => 1,
+                "shark-inside" => 2,
+                _ => 0,
+            },
+            &mut Rng(3),
+        );
         let tris = std::mem::take(&mut fish.tris);
         (tris, Box::new(move |k, c, fine| fish.matter(k, c, fine)))
     } else if what.starts_with("batray") {
@@ -2023,7 +2056,14 @@ fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         let tris = std::mem::take(&mut fish.tris);
         (tris, Box::new(move |k, c, fine| fish.matter(k, c, fine)))
     } else {
-        let mut fish = garibaldi::Garibaldi::new(&mut Rng(3));
+        let mut fish = garibaldi::Garibaldi::new(
+            match what {
+                "garibaldi-muscles" => 1,
+                "garibaldi-inside" => 2,
+                _ => 0,
+            },
+            &mut Rng(3),
+        );
         let tris = std::mem::take(&mut fish.tris);
         (tris, Box::new(move |k, c, fine| fish.matter(k, c, fine)))
     };
@@ -2032,7 +2072,7 @@ fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "garibaldi-head" => (vec3(-1.5, 0.35, 4.6), vec3(0.17, 0.025, 0.05), 0.095, 0.030),
         "batray" => (vec3(-1.80, 1.35, 0.80), vec3(0.46, 0.03, 0.0), 0.50, 0.012),
         "batray-head" => (vec3(-1.25, 0.42, 0.95), vec3(0.14, 0.02, 0.03), 0.24, 0.008),
-        "shark" => (
+        "shark" | "shark-muscles" | "shark-inside" => (
             vec3(-1.15, 0.16, 2.2),
             vec3(0.47, -0.030, 0.0),
             0.325,

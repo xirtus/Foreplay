@@ -4,6 +4,7 @@
 
 use super::trace::{Corner, Matter, Rng, Tri};
 use super::{corner, sheet, smooth};
+use crate::hummingbird_inside::{BONE, SOFT, look};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 pub use foreplay_fauna::garibaldi::noise;
 use foreplay_fauna::garibaldi::{self, BALL, Fan, eyes, fins};
@@ -16,7 +17,7 @@ const ROCK: u16 = 4;
 const WEED: u16 = 5;
 
 /// Swimming: its rear sweeps aside.
-fn swim(p: Vec3) -> Vec3 {
+pub fn swim(p: Vec3) -> Vec3 {
     let t = (p.x - 0.35).max(0.0);
     vec3(
         p.x - 0.10 * t * t * t,
@@ -53,9 +54,17 @@ pub struct Garibaldi {
 }
 
 impl Garibaldi {
-    pub fn new(rng: &mut Rng) -> Self {
+    /// `open` shows it without its skin: 1 to the muscles, 2 with its left side
+    /// opened to the organs.
+    pub fn new(open: u8, rng: &mut Rng) -> Self {
         let mut tris = Vec::new();
+        if open > 0 {
+            crate::garibaldi_inside::build(&mut tris, open == 2);
+        }
         for side in [1.0f32, -1.0] {
+            if open > 0 {
+                break;
+            }
             // The far side is hardly seen.
             let (nu, nv) = if side > 0.0 { (1900, 1100) } else { (500, 300) };
             let x = |u: f32| 1.02 * u.powf(1.35);
@@ -71,7 +80,12 @@ impl Garibaldi {
                 c
             });
         }
-        fins(|_, f| fan(&mut tris, f));
+        fins(|side, f| {
+            // The near breast fin would hide the organs.
+            if open < 2 || side != Some(1.0) {
+                fan(&mut tris, f);
+            }
+        });
         let eye = eyes();
         for (k, at) in eye.iter().enumerate() {
             sheet(&mut tris, EYE + (k as u16) * 16, 64, 48, |u, v| {
@@ -96,6 +110,18 @@ impl Garibaldi {
         // Bright nets that waves throw down through the water.
         let net = 0.72 + 0.62 * ripple(c.p) * smooth(-0.2, 0.7, c.n.y);
         Some(match kind {
+            BONE..=SOFT => {
+                let mm = Corner {
+                    p: c.p * 250.0,
+                    uv: vec2(c.uv.x, c.uv.y * 1000.0),
+                    ..*c
+                };
+                let (colour, rough, gloss, n) = look(kind, &mm);
+                Matter {
+                    n,
+                    ..plain(colour, rough, gloss)
+                }
+            }
             SKIN => {
                 let grain = 1.0
                     + 0.10

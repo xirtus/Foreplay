@@ -4,6 +4,7 @@
 //! CC BY; nothing of them is in here but the measures).
 
 use crate::down::{BARB, fluff};
+use crate::hummingbird_inside::{BONE, SOFT, look};
 use crate::macaw::{hash, noise as spots, quilt, tube};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{FUR, corner, hair, sheet, smooth};
@@ -40,21 +41,28 @@ pub struct Condor {
 }
 
 impl Condor {
-    pub fn new(cell: f32, turn: Quat, rng: &mut Rng) -> Self {
+    /// `open` shows it without its coat: 1 to the muscles, 2 with its left side
+    /// opened to the organs.
+    pub fn new(cell: f32, turn: Quat, open: u8, rng: &mut Rng) -> Self {
         let body = trunk();
         let mut tris = Vec::new();
-        sheet(&mut tris, HIDE, 160, 260, |u, v| {
-            let (a, r) = (1.0 + v * 640.0, u * TAU - PI);
-            let n = body.out(a, r);
-            let bare = smooth(1.12, 0.95, crop(a, r));
-            let full = 9.0 * smooth(1.2, 0.2, crop(a, r));
-            let mut c = corner(body.at(a, r) + n * full, n, BLACK);
-            c.colour = BLACK.lerp(vec3(0.52, 0.135, 0.120), bare);
-            c.uv = vec2(a, r * 90.0);
-            c
-        });
+        if open == 0 {
+            sheet(&mut tris, HIDE, 160, 260, |u, v| {
+                let (a, r) = (1.0 + v * 640.0, u * TAU - PI);
+                let n = body.out(a, r);
+                let bare = smooth(1.12, 0.95, crop(a, r));
+                let full = 9.0 * smooth(1.2, 0.2, crop(a, r));
+                let mut c = corner(body.at(a, r) + n * full, n, BLACK);
+                c.colour = BLACK.lerp(vec3(0.52, 0.135, 0.120), bare);
+                c.uv = vec2(a, r * 90.0);
+                c
+            });
+        }
         let mut kept: Vec<Feather3> = Vec::new();
         for mut f in dress(&body) {
+            if open > 0 && f.kind != TAIL {
+                continue;
+            }
             let tint = 0.8 + 0.5 * hash(f.seed as f32 * 0.37 % 97.0, 5.0);
             if matches!(f.kind, DOWNY | RUFF) {
                 let many = if f.kind == RUFF { 26 } else { 44 };
@@ -84,17 +92,26 @@ impl Condor {
         }
         for side in [1.0f32, -1.0] {
             let w = Wing { arm: &ARMS, side };
-            sheet(&mut tris, HIDE, 120, 260, |u, v| {
-                let x = -36.0 + 1010.0 * v;
-                let s = (2.0 * u - 1.0) * 236.0 * (1.0 - 0.4 * v);
-                let mut c = corner(w.skin(x, s), w.out(x, s), BLACK);
-                if s < 0.0 {
-                    c.colour = BLACK.lerp(WHITE * 0.8, lining(x, -s));
-                }
-                c.uv = vec2(x, s);
-                c
-            });
+            leg(&mut tris, side);
+            if open == 2 && side > 0.0 {
+                continue;
+            }
+            if open == 0 {
+                sheet(&mut tris, HIDE, 120, 260, |u, v| {
+                    let x = -36.0 + 1010.0 * v;
+                    let s = (2.0 * u - 1.0) * 236.0 * (1.0 - 0.4 * v);
+                    let mut c = corner(w.skin(x, s), w.out(x, s), BLACK);
+                    if s < 0.0 {
+                        c.colour = BLACK.lerp(WHITE * 0.8, lining(x, -s));
+                    }
+                    c.uv = vec2(x, s);
+                    c
+                });
+            }
             for laid in wing(side) {
+                if open > 0 && !laid.quill {
+                    continue;
+                }
                 let rows = (laid.feather.vane.long / 8.0).clamp(7.0, 60.0) as usize;
                 let grid = laid
                     .grid(&w, 8, rows)
@@ -111,7 +128,6 @@ impl Condor {
                 quilt(&mut tris, grid, 8, rows, PLUME + kept.len() as u16);
                 kept.push(f);
             }
-            leg(&mut tris, side);
         }
         println!("{} feathers", kept.len());
         let head = Head {
@@ -128,7 +144,22 @@ impl Condor {
                 Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y)))
             },
         };
-        skull(&mut tris, &head, cell, rng);
+        // Opened, its neck runs straight on into the skull.
+        let head = if open == 0 {
+            head
+        } else {
+            Head {
+                at: vec3(0.0, 23.0, 98.0),
+                turn: Quat::from_mat3(&Mat3::from_cols(Vec3::Z, Vec3::Y, Vec3::NEG_X)),
+            }
+        };
+        if open == 0 {
+            skull(&mut tris, &head, cell, rng);
+        } else {
+            let put = |q: Vec3| head.at + head.turn * q;
+            crate::condor_inside::build(&mut tris, &body, put, open == 2);
+            bill(&mut tris, &head, cell);
+        }
         for t in &mut tris {
             for c in &mut t.c {
                 c.p = turn * c.p;
@@ -194,6 +225,10 @@ impl Condor {
         let q = self.head.turn.inverse() * (self.turn.inverse() * c.p - self.head.at);
         let near = smooth(0.9, 0.15, fine);
         match kind {
+            BONE..=SOFT => {
+                let (colour, rough, gloss, n) = look(kind, c);
+                make(colour, Vec3::ZERO, rough, gloss, n)
+            }
             BARB => make(c.colour, c.colour * 0.5, 0.45, 0.030, c.n),
             FUR => make(c.colour, c.colour * 0.3, 0.45, 0.03, c.n),
             HIDE => make(c.colour, c.colour * 0.1, 0.6, 0.03, c.n),
@@ -303,6 +338,13 @@ fn skull(tris: &mut Vec<Tri>, head: &Head, cell: f32, rng: &mut Rng) {
             );
         }
     }
+    bill(tris, head, cell);
+}
+
+/// The horn of the bill, and the eyes.
+fn bill(tris: &mut Vec<Tri>, head: &Head, cell: f32) {
+    let put =
+        |q: Vec3, n: Vec3, colour: Vec3| corner(head.at + head.turn * q, head.turn * n, colour);
     let skin = nets(
         vec3(38.0, -50.0, -24.0),
         vec3(104.0, 18.0, 24.0),

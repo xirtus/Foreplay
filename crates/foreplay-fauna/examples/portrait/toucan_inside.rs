@@ -89,6 +89,7 @@ pub fn build(tris: &mut Vec<Tri>, body: &Loft, legs: [[Vec3; 2]; 2], eyes: [Vec3
         map: &[[0.0, 0.0], [100.0, 100.0]],
         k: 1.0,
         front: 1.0,
+        wings: None,
     };
     let b = |a: f32, back: f32, side: f32| own.at(a, back, side);
     let axes = |a: f32, along: f32, back: f32, side: f32| own.axes(a, along, back, side);
@@ -247,6 +248,7 @@ pub fn build(tris: &mut Vec<Tri>, body: &Loft, legs: [[Vec3; 2]; 2], eyes: [Vec3
         ],
         k: 0.87,
         front: 0.80,
+        wings: None,
     };
-    below(tris, &frame, legs, deep, false);
+    below(tris, &frame, legs, deep, [false, true]);
 }
