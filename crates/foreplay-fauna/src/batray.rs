@@ -349,6 +349,7 @@ impl Ray {
             lag: 0.0,
             row: 0.0,
             turn: 0.9,
+            rises: false,
         };
         let rest = bones().into_iter().map(|p| p * 0.001).collect();
         Self {

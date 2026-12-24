@@ -85,6 +85,8 @@ pub struct Hit {
     pub v: f32,
 }
 
+pub type Water<'a> = dyn Fn(Vec3, f32) -> (Vec3, Vec3) + Sync + 'a;
+
 pub struct Scene<'a> {
     pub tris: Vec<Tri>,
     nodes: Vec<Node>,
@@ -99,6 +101,9 @@ pub struct Scene<'a> {
     pub sunlight: Vec3,
     /// Half its width, as a tangent.
     pub sun_size: f32,
+    /// What water leaves of the light on its way to the eye, and what it
+    /// adds, for a direction and a length.
+    pub water: Option<&'a Water<'a>>,
 }
 
 pub struct Lens {
@@ -145,6 +150,7 @@ impl<'a> Scene<'a> {
             sun: sun.normalize(),
             sunlight,
             sun_size,
+            water: None,
         }
         .build()
     }
@@ -242,7 +248,7 @@ impl<'a> Scene<'a> {
     fn trace(&self, mut from: Vec3, mut d: Vec3, fine: f32, rng: &mut Rng) -> Vec3 {
         let (mut sum, mut left) = (Vec3::ZERO, Vec3::ONE);
         for bounce in 0..5 {
-            let Some((_, m, p, face)) =
+            let Some((hit, m, p, face)) =
                 self.cast(from, d, 1e6, if bounce == 0 { fine } else { 0.0 })
             else {
                 sum += left
@@ -253,6 +259,10 @@ impl<'a> Scene<'a> {
                     };
                 break;
             };
+            if let (0, Some(water)) = (bounce, self.water) {
+                let (stays, adds) = water(d, hit.t);
+                (left, sum) = (stays, adds);
+            }
             let mut n = if m.n.dot(face) < 0.0 { -m.n } else { m.n };
             if n.dot(d) > -0.02 {
                 n = (n - d * (n.dot(d) + 0.02)).normalize();

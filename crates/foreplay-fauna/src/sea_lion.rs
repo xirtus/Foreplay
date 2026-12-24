@@ -618,6 +618,7 @@ impl Glider {
             lag: 0.0,
             row: 0.0,
             turn: 2.4,
+            rises: false,
         };
         Self {
             way: Swimmer::new(stroke, bones(), at, yaw, time),
