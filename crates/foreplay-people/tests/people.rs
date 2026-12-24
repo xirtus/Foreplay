@@ -1480,9 +1480,18 @@ fn registered_vulva_landmarks_hit_the_corrected_reference_anchors() {
     );
     // The glans row must be the true midline mound, not the aperture rim: the
     // re-derived aperture (ry 0.00036 h) now ends below the glans row and the
-    // meatus row stays on the built mesh.
-    let imax = (48..=68).max_by(|&a, &b| at(rows[0], a)[2].total_cmp(&at(rows[0], b)[2])).unwrap();
-    assert_eq!(imax, 60, "glans row midline is not the row maximum");
+    // meatus row stays on the built mesh. Re-baselined 2026-12-23
+    // (docs/people/vulva-plate-cleanup.md): the old "max over cols 48..68"
+    // (|x| <= 5 mm) demanded the midline out-top the minora fold crests; the
+    // only way to satisfy it was the 3.2 mm glans_flank lateral trough that
+    // rendered as two black horizontal bars. Now checks the reference-based
+    // local claim: the midline is the maximum of the ±2 mm central band.
+    let x0 = at(rows[0], 60)[0];
+    let imax = (48..=68)
+        .filter(|&a| (at(rows[0], a)[0] - x0).abs() <= 0.002 * h)
+        .max_by(|&a, &b| at(rows[0], a)[2].total_cmp(&at(rows[0], b)[2]))
+        .unwrap();
+    assert_eq!(imax, 60, "glans row midline is not the ±2 mm central band maximum");
     use foreplay_people::pelvic::vulva_t_for_shape;
     let jm = row_at(vulva_t_for_shape(-0.0158));
     let vm = p.pelvic.grid_map[jm * nx + 60];

@@ -1148,10 +1148,22 @@ fn midline_window(g: &Built) -> (usize, usize, f32) {
 
 /// vr14 addendum global row max: every clit row's global max must be within
 /// |x| < 2.5 mm and at least 0.7 mm above the x = ±7 mm shoulder.
-fn global_row_max_failures(g: &Built) -> (usize, usize, usize) {
+fn midline_local_max_failures(g: &Built) -> (usize, usize, f32) {
+    // Re-baselined 2026-12-23 (docs/people/vulva-plate-cleanup.md): the
+    // vr14 reference describes "a single central mound on the midline with
+    // recessed grooves at x ≈ +-4 mm and soft thin folds either side". The
+    // old gate demanded the *global* row max over |x|<=0.007h sit on the
+    // midline and out-top the +-7 mm shoulder by 0.7 mm. On the reference
+    // shape the minora fold crests (x ~ +-5..6.8 mm) rise above the midline
+    // on the rows z = -1.4..+2.5 mm; the old gate was only reachable with
+    // the 3.2 mm glans_flank lateral trough, which rendered as the two long
+    // black horizontal bars. The reference-based claim is the local one:
+    // the midline is the maximum of the +-2 mm central band (the mound is a
+    // local max). The +-4 mm groove depth is gated separately by
+    // `midline_window` (1.5 mm rule) and the calibrated depth table.
     let mut failed = 0usize;
     let mut rows = 0usize;
-    let mut off_axis = 0usize;
+    let mut worst = f32::MAX; // most negative (midline - ±2 mm max)
     for j in 0..NY {
         let y = grid_at(g, j, 0).expect("row has a border vertex")[1];
         let t = (y - g.y_pubis) / g.h;
@@ -1159,36 +1171,25 @@ fn global_row_max_failures(g: &Built) -> (usize, usize, usize) {
         if !(-4.0..=4.0).contains(&zmm) {
             continue;
         }
+        let Some(z0) = grid_at(g, j, 60).map(|q| q[2]) else {
+            continue; // slot removed by the aperture cut
+        };
         rows += 1;
-        // Only the clit window's columns count as a "row max": the 121
-        // columns run out to x = +-0.0215 h (35.8 mm at 1.66 m), where the
-        // mound's outer curvature rises above the centreline, far outside the
-        // vitals this gate is about. That border (i=120/0, x=+-35.76 mm) was
-        // the offending "global max", not the majora shoulder.
-        let x_window = 0.007 * g.h;
-        let imax = (0..NX)
-            .filter(|&a| grid_at(g, j, a).unwrap()[0].abs() <= x_window)
-            .max_by(|&a, &b| {
-                grid_at(g, j, a).unwrap()[2].total_cmp(&grid_at(g, j, b).unwrap()[2])
-            })
-            .unwrap();
-        let i7 = (0..NX)
-            .min_by(|&a, &b| {
-                (grid_at(g, 0, a).unwrap()[0].abs() - 0.007 * g.h)
-                    .abs()
-                    .total_cmp(&(grid_at(g, 0, b).unwrap()[0].abs() - 0.007 * g.h).abs())
-            })
-            .unwrap();
-        let shoulder = grid_at(g, j, i7).unwrap()[2].max(grid_at(g, j, NX - 1 - i7).unwrap()[2]);
-        let central = grid_at(g, 0, imax).unwrap()[0].abs() < 0.0025 * g.h;
-        if !central {
-            off_axis += 1;
+        let mut band = f32::MIN;
+        for a in 0..NX {
+            if let Some(q) = grid_at(g, j, a) {
+                if q[0].abs() <= 0.002 * g.h {
+                    band = band.max(q[2]);
+                }
+            }
         }
-        if !(central && grid_at(g, j, imax).unwrap()[2] - shoulder >= 0.0007) {
+        let margin = (z0 - band) * 1000.0;
+        worst = worst.min(margin);
+        if band > z0 + 1e-6 {
             failed += 1;
         }
     }
-    (failed, rows, off_axis)
+    (failed, rows, worst)
 }
 
 #[test]
@@ -1771,15 +1772,15 @@ fn built_mesh_midline_is_1_5mm_forward_in_the_clit_window() {
 }
 
 #[test]
-fn built_mesh_clit_window_row_max_is_the_midline() {
+fn built_mesh_clit_window_midline_is_the_central_local_max() {
     let g = baseline();
-    let (failed, rows, off_axis) = global_row_max_failures(g);
+    let (failed, rows, worst) = midline_local_max_failures(g);
     eprintln!(
-        "global row max in the vr14 clit window: {failed}/{rows} rows fail (global max off-axis |x|>=2.5mm: {off_axis}); target: global max within |x|<2.5mm and >=0.7mm above the ±7mm shoulder"
+        "midline local max in the vr14 clit window: {failed}/{rows} rows fail; worst midline minus ±2 mm band max: {worst:.3} mm; target: every clit-window row has the midline as the max of the ±2 mm central band (the ±4 mm groove relation stays a separate 1.5 mm gate)"
     );
     assert_eq!(
         failed, 0,
-        "{failed}/{rows} rows have an off-axis global row max"
+        "{failed}/{rows} rows have the midline below the ±2 mm band maximum"
     );
 }
 
@@ -2165,3 +2166,4 @@ fn built_layer_has_external_anus_and_perineum() {
         "no external anus geometry exists (needs a group, loop and pucker)"
     );
 }
+

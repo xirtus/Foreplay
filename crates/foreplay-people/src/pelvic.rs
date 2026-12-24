@@ -2079,20 +2079,13 @@ impl PelvicAnatomy {
                 } else {
                     (0.00184 * intro_settle + 0.00044 * four_settle) * h
                 };
-                // Glans-window flank: the narrow midline z-shift leaves the
-                // unshifted lateral bed standing above the anchored glans
-                // (the row-max gate measures the global max over |x|<=0.007h).
-                // A smooth, laterally confined C1 depression—zero on the
-                // midline ridge, gently ramped from t_row=-0.0034 up to -0.0010,
-                // faded out laterally outside the clit shoulders and vertically
-                // before the calibrated depth-profile rows—keeps the anchored
-                // midline the row maximum without stamping a horizontal shelf.
-                let glans_flank = 0.0032 * h
-                    * smoothstep(0.0015, 0.0065, ax)
-                    * (1.0 - smoothstep(0.0090, 0.0120, ax))
-                    * smoothstep(-0.0034, -0.0010, t_row)
-                    * (1.0 - smoothstep(-0.0001, 0.00058, t_row));
-                let lift = (f + 0.00003) * h + zshift + bed_delta - settle - glans_flank;
+                // No glans flank. The 3.2 mm depression that used to sit here
+                // (x 1.5..12 mm, t_row -0.0034..0.0006) existed only to force
+                // the old global-row-max gate (midline >= ±7 mm shoulder). It
+                // rendered as two long black horizontal bars either side of
+                // centre. Removed 2026-12-23 with that gate re-baselined to
+                // the local ±2 mm mound criterion (vulva-plate-cleanup).
+                let lift = (f + 0.00003) * h + zshift + bed_delta - settle;
 
                 // Displace along world +Z (out of the pelvis), not along the
                 // local surface normal: in the concave crotch the normals
