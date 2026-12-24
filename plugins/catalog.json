@@ -1648,7 +1648,7 @@
       "crates/foreplay-isla/README.md"
     ],
     "repo": "",
-    "notes": "Fly over it or walk in it: cargo run --release -p foreplay-tessera-scatter --example isla -- --view window. B goes to a car and a house that breaks into its real pieces, E gets in, G calls our giant to it. Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
+    "notes": "Fly over it or walk in it: cargo run --release -p foreplay-tessera-scatter --example isla -- --view window. B goes to a car and a house that breaks into its real pieces, E gets in, G calls our giant to it, T sets it on fire, R builds it again. Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
   },
   {
     "id": "island-renderer",
@@ -2689,16 +2689,19 @@
   },
   {
     "id": "rehearsal",
-    "name": "Rehearsal (trains Instinct from a folder of animations)",
+    "name": "Rehearsal & Instinct Studio (batch animation trainer and .fipack packs)",
     "category": "character",
-    "summary": "One command on a folder of GLB or BVH animations: puts every move on our skeleton whatever its bones are called, measures timing, speed, balance and strain, reports which moves our own code still lacks, and trains the network (foreplay_motion::instinct) that fills in spine, shoulders, elbows and knees between hands, feet and head. Keeps what packs allow apart (rights.txt).",
+    "summary": "Batch-trains Instinct (FPINST01 /rig/biped/core) and isolated RigInstinct buses (FPINST02 /rig/biped/anatomy, /rig/biped/aux, /rig/quadruped, /rig/arachnid, /rig/avian, /rig/custom/<slug>) with strict OSC/MIDI-style RigClass and schema_hash isolation and zero cross-class weight sharing. Exports checksummed FPACK02 multi-bus .fipack containers (backwards-compatible reader for FPACK01) with zero raw keyframes, inspects packs via CLI (rehearse pack / rehearse inspect), and provides a native egui desktop app (instinct-studio behind --features app). Enforces rights.txt and refuses output inside git repos.",
     "status": "experimental",
     "crate": "foreplay-rehearsal",
     "paths": [
       "crates/foreplay-rehearsal"
     ],
     "entry": [
-      "instinct::Instinct"
+      "instinct::Instinct",
+      "rig_instinct::RigInstinct",
+      "rig_instinct::InstinctBus",
+      "pack::InstinctPack"
     ],
     "used_by": [],
     "controls": {},
@@ -2715,7 +2718,7 @@
       "docs/REHEARSAL.md"
     ],
     "repo": "",
-    "notes": "cargo run --release -p foreplay-rehearsal -- FOLDER [OUT] [--minutes 2] [--study]. OUT must be outside any git repository."
+    "notes": "CLI: cargo run --release -p foreplay-rehearsal -- pack [--rig auto|humanoid|universal] [--aux-bones CSV] [--tips CSV]|inspect|FOLDER. GUI: cargo run --release -p foreplay-rehearsal --features app --bin instinct-studio. OUT must be outside any git repository."
   },
   {
     "id": "robe",

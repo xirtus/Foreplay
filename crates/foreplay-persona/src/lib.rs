@@ -36,6 +36,7 @@ pub mod face_control;
 pub mod face_curves;
 pub mod face_studio;
 pub mod face_tissue;
+pub mod finished;
 pub mod face_detail;
 pub mod face_sculpt;
 pub mod face_range;

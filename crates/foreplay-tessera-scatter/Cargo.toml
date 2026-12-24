@@ -33,6 +33,7 @@ foreplay-polyamour = { path = "../foreplay-polyamour" }
 # The townhouse film: passers-by and street trees.
 foreplay-people = { path = "../foreplay-people" }
 foreplay-persona = { path = "../foreplay-persona" }
+foreplay-motion = { path = "../foreplay-motion" }
 foreplay-flora = { path = "../foreplay-flora" }
 foreplay-homestead = { path = "../foreplay-homestead" }
 # The Golden Gate example (the strait) and the vernacular set stand on TerrainForge land.
