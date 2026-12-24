@@ -185,25 +185,29 @@ pub fn apply_edits(
     if patch.edits.is_empty() {
         return;
     }
-    let gone = |k: &SlotKey| patch.edits.get(k).is_some_and(|e| e.gone);
-    places.retain(|p| !gone(&p.key));
-    let have: HashMap<SlotKey, usize> =
-        places.iter().enumerate().map(|(i, p)| (p.key, i)).collect();
     let work = Work::new(patch, habits, ground, &|_| f32::INFINITY);
-    for (key, e) in patch.edits.iter().filter(|(_, e)| !e.gone) {
-        match have.get(key) {
-            Some(&i) => work.touch(&mut places[i], e),
-            None if e.at.is_some() => {
-                let Some((s, seat)) = work.seat(*key) else {
-                    continue;
-                };
-                if window.is_none_or(|w| w.holds(seat.at)) {
-                    let mut p = work.place(s, &seat, 1.0, 1.0, None);
-                    work.touch(&mut p, e);
-                    places.push(p);
-                }
-            }
-            None => {}
+    let inside = |p: Vec2| window.is_none_or(|w| w.holds(p));
+    places.retain_mut(|p| match patch.edits.get(&p.key) {
+        Some(e) if e.gone => false,
+        // those of the pattern are found again below
+        Some(e) if e.at.is_some() && work.seat(p.key).is_some() => false,
+        Some(e) => {
+            work.touch(p, e);
+            true
+        }
+        None => true,
+    });
+    for (key, e) in &patch.edits {
+        if e.gone || e.at.is_none() {
+            continue;
+        }
+        let Some((s, seat)) = work.seat(*key).filter(|(_, seat)| inside(seat.at)) else {
+            continue;
+        };
+        if let Some(grown) = work.growth(seat.late) {
+            let mut p = work.place(s, &seat, grown, None);
+            work.touch(&mut p, e);
+            places.push(p);
         }
     }
 }
@@ -213,7 +217,7 @@ type CellId = [i32; 2];
 /// Tries on ground that is as full as it gets, as the sum of their feet over the ground.
 const FULL: f32 = 6.0;
 /// Half the least distance, as a share of the usual one: so there is room for more.
-const FOOT: f32 = 0.4;
+const FOOT: f32 = 0.36;
 const MOST_TRIES: f32 = 1000.0;
 
 /// A pick, with what its habits and the rules of the patch make of it.
@@ -529,12 +533,12 @@ impl<'a> Work<'a> {
             let t = ((n + 0.12) / 0.4).clamp(0.0, 1.0);
             let group = t * t * (3.0 - 2.0 * t);
             // as many as without groups, but closer together
-            want *= 1.0 + sort.clump * (1.7 * group - 1.0);
+            want *= 1.0 + sort.clump * (2.3 * group - 1.0);
         }
         want *= self.follow(&r.thick_follows, p);
         // tries needed to get so many of them to stand
-        let full = 1.0 - (-1.2 * want).exp();
-        (0.66 * want * (1.0 + 2.0 * full.powi(4)) / FULL).min(1.0)
+        let full = 1.0 - (-1.5 * want).exp();
+        (0.82 * want * (1.0 + 2.0 * full.powi(4)) / FULL).min(1.0)
     }
 
     fn tries(&self, s: usize) -> f32 {
@@ -650,18 +654,21 @@ impl<'a> Work<'a> {
                 return Err(Why::WrongGround);
             }
             let depth = self.ground.depth(at.x, at.y);
-            if depth < h.depth[0] {
+            if depth < h.depth[0] || h.floats && depth <= 0.0 {
                 return Err(Why::TooShallow);
             }
             if depth > h.depth[1] {
                 return Err(Why::TooDeep);
             }
-            let slope = steep(self.ground.normal(at.x, at.y));
-            if slope > h.slope[1] {
-                return Err(Why::TooSteep);
-            }
-            if slope < h.slope[0] {
-                return Err(Why::TooLevel);
+            // the bed does not matter to what floats over it
+            if !h.floats {
+                let slope = steep(self.ground.normal(at.x, at.y));
+                if slope > h.slope[1] {
+                    return Err(Why::TooSteep);
+                }
+                if slope < h.slope[0] {
+                    return Err(Why::TooLevel);
+                }
             }
             if !ways && self.ground.to_way(at.x, at.y) < foot {
                 return Err(Why::Blocked);
@@ -707,26 +714,28 @@ impl<'a> Work<'a> {
 
     /// A seat as far as it has grown, or nothing yet.
     fn grown(&self, s: usize, seat: &Seat, front: Option<Vec2>) -> Option<Place> {
-        // the old ones come up first, and the young ones follow
-        let born = 0.6 * seat.late;
-        let t = (self.patch.rules.grown.clamp(0.0, 1.0) - born) / (1.0 - born);
-        (t > 0.0).then(|| {
-            let grown = 0.15 + 0.85 * t * (2.0 - t);
-            // what stands at the rim stays a little smaller
-            let rim = match front {
-                Some(_) => 1.0,
-                None => 0.7 + 0.3 * self.cover(seat.at).min(1.0),
-            };
-            self.place(s, seat, grown, rim, front)
-        })
+        let grown = self.growth(seat.late)?;
+        // what stands at the rim stays a little smaller
+        let rim = match front {
+            Some(_) => 1.0,
+            None => 0.7 + 0.3 * self.cover(seat.at).min(1.0),
+        };
+        Some(self.place(s, seat, grown * rim, front))
     }
 
-    fn place(&self, s: usize, seat: &Seat, grown: f32, rim: f32, front: Option<Vec2>) -> Place {
+    /// The old ones come up first, and the young ones follow.
+    fn growth(&self, late: f32) -> Option<f32> {
+        let born = 0.6 * late;
+        let t = (self.patch.rules.grown.clamp(0.0, 1.0) - born) / (1.0 - born);
+        (t > 0.0).then_some(0.15 + 0.85 * t * (2.0 - t))
+    }
+
+    fn place(&self, s: usize, seat: &Seat, grown: f32, front: Option<Vec2>) -> Place {
         let h = self.sorts[s].habits;
         let mut r = Rng(mix(mix(self.patch.seed, seat.key), 0x7A11));
         let any = r.dir();
         let front = front.unwrap_or_else(|| self.front(h.turn, seat.at, any));
-        let size = seat.size * grown * rim;
+        let size = seat.size * grown;
         Place {
             key: seat.key,
             pick: s,
@@ -740,13 +749,21 @@ impl<'a> Work<'a> {
     }
 
     fn tilt(&self, s: usize) -> f32 {
-        let usual = self.sorts[s].habits.tilt;
+        let h = self.sorts[s].habits;
+        if h.floats {
+            return 0.0;
+        }
+        let usual = h.tilt;
         self.patch.rules.tilt.unwrap_or(usual).clamp(0.0, 1.0)
     }
 
     /// Its place on the ground, down until its foot meets the ground all round.
     fn foot(&self, s: usize, at: Vec2, size: f32) -> Vec3 {
         let y = self.ground.height(at.x, at.y);
+        if self.sorts[s].habits.floats {
+            let water = self.ground.water(at.x, at.y).unwrap_or(y);
+            return Vec3::new(at.x, water.max(y), at.y);
+        }
         let foot = 0.6 * self.sorts[s].foot * size;
         let low = [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
             .map(|d| at + d * foot)
@@ -1327,6 +1344,22 @@ mod tests {
                 face.z * (q.at.z - 1.5) < 0.0,
                 "a house looks away from the street"
             );
+        }
+    }
+
+    #[test]
+    fn what_floats_lies_on_the_water_and_nowhere_else() {
+        let (mut p, mut h) = some();
+        p.shape = square(30.0, 20.0);
+        p.shape.shift(Vec2::new(-35.0, 0.0));
+        for h in &mut h {
+            h.floats = true;
+            h.depth = [0.0, 100.0];
+        }
+        let out = fill(&p, &h, &Hills, &free, None);
+        assert!(out.len() > 20);
+        for q in &out {
+            assert!(q.at.y == 6.0 && q.at.x < -20.0 && (q.turn * Vec3::Y).y > 0.999);
         }
     }
 

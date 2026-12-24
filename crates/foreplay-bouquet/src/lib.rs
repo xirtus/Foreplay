@@ -17,7 +17,7 @@
 //!
 //! Units are metres and degrees, y is up, and colours are linear.
 
-mod fill;
+pub mod fill;
 mod ground;
 mod kind;
 mod plan;
