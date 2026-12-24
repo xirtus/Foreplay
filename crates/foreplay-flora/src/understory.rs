@@ -105,6 +105,18 @@ pub struct UnderstoryPlant {
 impl UnderstoryPlant {
     #[must_use]
     pub fn grow(species: UnderstorySpecies, seed: u64) -> Self {
+        Self::grow_shaped(species, seed, 1.0, 1.0)
+    }
+
+    /// `fronds` times as many fronds as usual, the first of them where they always are, that rise
+    /// `upright` times as steeply.
+    #[must_use]
+    pub fn grow_shaped(
+        species: UnderstorySpecies,
+        seed: u64,
+        fronds: f32,
+        upright: f32,
+    ) -> Self {
         use UnderstorySpecies::*;
         let mut rng = Rng::new(seed);
         let (count, size) = match species {
@@ -116,14 +128,15 @@ impl UnderstoryPlant {
             RibwortPlantain => (11, 0.24),
         };
         let rotation = rng.range(0.0, TAU);
-        let shoots = (0..count)
+        let many = ((count as f32 * fronds).round() as usize).max(1);
+        let shoots = (0..many)
             .map(|i| {
                 let angle = rotation + i as f32 * 2.3999631 + rng.range(-0.22, 0.22);
-                let tier = i as f32 / (count - 1) as f32;
+                let tier = (i as f32 / (count - 1) as f32).min(1.0);
                 Shoot {
                     heading: Vec3::new(angle.cos(), 0.0, angle.sin()),
                     length: size * (1.1 - 0.39 * tier) * rng.range(0.84, 1.12),
-                    rise: (0.44 + 0.50 * tier) * rng.range(0.87, 1.13),
+                    rise: (0.44 + 0.50 * tier) * rng.range(0.87, 1.13) * upright,
                     tint: rng.range(0.74, 1.20),
                     phase: rng.range(0.0, TAU),
                 }

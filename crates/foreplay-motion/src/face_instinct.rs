@@ -193,7 +193,7 @@ pub const FACE_CHANNEL_NAMES: [&str; FACE_MUSCLE_CHANNELS] = [
 /// Returns `true` for signed bipolar channels clamped to `-1.0..=1.0`.
 #[must_use]
 pub const fn is_bipolar_channel(idx: usize) -> bool {
-    matches!(idx, 52..=55 | 59 | 61 | 63 | 64)
+    matches!(idx, 52..=55 | 59 | 61..=64)
 }
 
 #[inline]
@@ -2135,7 +2135,7 @@ mod tests {
         assert_eq!(FACE_CHANNEL_NAMES[64], "tongue_up");
 
         for i in 0..FACE_MUSCLE_CHANNELS {
-            let bipolar = matches!(i, 52..=55 | 59 | 61 | 63 | 64);
+            let bipolar = matches!(i, 52..=55 | 59 | 61..=64);
             assert_eq!(is_bipolar_channel(i), bipolar);
         }
 

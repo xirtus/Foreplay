@@ -2114,11 +2114,13 @@ dependencies = [
  "bevy_math",
  "bytemuck",
  "foreplay-audio",
+ "foreplay-bouquet",
  "foreplay-core",
  "foreplay-ground",
  "foreplay-ir",
  "foreplay-quarry",
  "foreplay-seaflora",
+ "foreplay-soil",
  "foreplay-tessera-scatter",
  "gilrs",
  "image",
@@ -2370,6 +2372,17 @@ dependencies = [
  "foreplay-core",
  "foreplay-ir",
  "foreplay-platform",
+]
+
+[[package]]
+name = "foreplay-ombre"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "image",
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]

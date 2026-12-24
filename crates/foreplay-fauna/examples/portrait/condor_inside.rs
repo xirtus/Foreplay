@@ -173,6 +173,7 @@ pub fn build(tris: &mut Vec<Tri>, body: &Loft, q: impl Fn(Vec3) -> Vec3, deep: b
             .map(|(x, y)| w.mid(x, level(FRONT, x) + y))
     });
     let frame = Frame {
+        shanks: true,
         body,
         map: &[
             [0.0, -68.0],

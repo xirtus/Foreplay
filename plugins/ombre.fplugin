@@ -1,0 +1,39 @@
+{
+  "id": "ombre",
+  "name": "Ombre (blood, ink, paint and fat mixing in water)",
+  "category": "water",
+  "summary": "Blood, ink and paint that fall, curl, stretch into thin skins and dilute in moving water, on the graphics card. The water is a grid; the dye is hundreds of thousands of parcels that the flow stretches exactly, so skins stay thinner than a cell. Real blood colour from measured haemoglobin, paints that mix like paint, wounds that bleed from moving animals whose wakes tear the cloud. Oil and fat rise as drops that tear and join and leave a coloured film on the surface. A blood trail on the processor lets sharks smell and follow it.",
+  "status": "experimental",
+  "crate": "foreplay-ombre",
+  "paths": [
+    "crates/foreplay-ombre"
+  ],
+  "entry": [
+    "Cloud",
+    "Spring",
+    "Drop",
+    "Mover",
+    "Stuff",
+    "Beads",
+    "Picture",
+    "Scent",
+    "Slick"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "water",
+    "blood",
+    "paint",
+    "ink",
+    "oil",
+    "underwater"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "crates/foreplay-ombre/README.md"
+  ],
+  "repo": "",
+  "notes": "Films: cargo run --release -p foreplay-ombre --features film --bin ombre -- --scene paint --out DIR. Draw after solid things, before the water's haze. Units: metres, Y up."
+}

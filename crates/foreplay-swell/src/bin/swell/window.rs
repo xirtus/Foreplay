@@ -91,13 +91,14 @@ impl Run {
         let mut look = shots::look(device.clone(), queue.clone(), config.format);
         let mut surfer = Surfer::new(name, 9000).ok_or_else(|| format!("nobody in the cast is called {name}"))?;
         let game = Game::new(look.wave.clone(), 10.0, Pilot { play: 0.3, fly: true });
+        let places = Arc::clone(&surfer.places);
         let (corners, index) = surfer.draw(STEP);
-        look.set_rider(&corners, index);
+        look.set_rider(&corners, index, &places);
         game.dress(&mut look);
         let who = name.to_owned();
         Ok(Self {
             dive: None,
-            grows: Some(std::thread::spawn(move || Dive::new(&who, 9000, 1.0, below::START))),
+            grows: Some(std::thread::spawn(move || Dive::new(&who, 20_000, 1.0, below::START))),
             below,
             reins: Reins::default(),
             minds: false,
@@ -261,8 +262,9 @@ impl Run {
         }
         let Some(t) = frame(&self.surface, &self.device, &self.config) else { return };
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let places = Arc::clone(&self.surfer.places);
         let (corners, index) = self.surfer.draw(dt.max(1e-3));
-        self.look.set_rider(&corners, index);
+        self.look.set_rider(&corners, index, &places);
         let eye = self.camera.look(&self.game, &mut self.surfer, dt);
         let size = (self.config.width, self.config.height);
         self.look.draw(&view, inner(size, self.share), &self.game.moment(eye));

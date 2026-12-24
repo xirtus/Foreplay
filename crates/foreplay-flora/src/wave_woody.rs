@@ -114,6 +114,35 @@ pub fn bamboo_tile(seed: u64, tile: [i32; 2], halo_m: f32) -> Vec<BambooCulm> {
     result
 }
 
+/// One clump of bamboo around the origin: `culms` stems within `spread_m`, `height` and
+/// `thickness` times the usual. One more culm leaves the others where they are.
+#[must_use]
+pub fn bamboo_clump(
+    seed: u64,
+    lod: WaveWoodyLod,
+    culms: usize,
+    spread_m: f32,
+    [height, thickness]: [f32; 2],
+) -> WaveWoodyMesh {
+    let mut mesh = WaveWoodyMesh::default();
+    let turn = Rng::new(seed).range(0.0, TAU);
+    for i in 0..culms {
+        let mut rng = Rng::new(seed.wrapping_add((i as u64 + 1) << 32));
+        let out = (i as f32 * 0.618_034 + 0.2 * rng.f()).fract().sqrt();
+        let root_m = radial(turn + i as f32 * 2.399_963 + rng.range(-0.4, 0.4))
+            * (if i == 0 { 0.1 } else { out } * spread_m);
+        let culm = BambooCulm {
+            id: i as u32,
+            root_m,
+            height_m: rng.range(7.3, 14.8) * height,
+            radius_m: rng.range(0.035, 0.073) * thickness,
+            phase: rng.range(0.0, TAU),
+        };
+        bamboo(&mut mesh, culm, lod, WaveWoodyPose::default());
+    }
+    mesh
+}
+
 #[must_use]
 pub fn grow_woody(
     species: WaveWoodySpecies,

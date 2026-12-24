@@ -189,9 +189,31 @@ pub struct GrassBlade {
     variation: f32,
 }
 
+/// Times as much as the species usually has: all 1 is the species itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GrassShape {
+    /// Blades in a tuft.
+    pub count: f32,
+    /// Blades and seed stalks.
+    pub length: f32,
+    pub width: f32,
+    /// How far a blade bows over.
+    pub bend: f32,
+    /// How far the tuft opens at its foot.
+    pub spread: f32,
+}
+
+impl Default for GrassShape {
+    fn default() -> Self {
+        Self { count: 1.0, length: 1.0, width: 1.0, bend: 1.0, spread: 1.0 }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct GrassPatch {
     species: GrassSpecies,
+    /// How long it is for its species.
+    tall: f32,
     blades: Vec<GrassBlade>,
 }
 
@@ -207,6 +229,21 @@ struct SpeciesProfile {
     twist: f32,
     compliance: f32,
     green: Vec3,
+}
+
+impl SpeciesProfile {
+    fn shaped(self, by: GrassShape) -> Self {
+        Self {
+            // the seed stalks stand on the first five
+            count: ((self.count as f32 * by.count).round() as usize).max(5),
+            length_m: self.length_m * by.length,
+            width_m: self.width_m * by.width,
+            arch_rad: self.arch_rad * by.bend,
+            emergence_rad: self.emergence_rad * (0.4 + 0.6 * by.spread),
+            spread_m: self.spread_m * by.spread,
+            ..self
+        }
+    }
 }
 
 fn basal_blades(profile: SpeciesProfile, seed: u64) -> Vec<GrassBlade> {
@@ -242,9 +279,16 @@ fn basal_blades(profile: SpeciesProfile, seed: u64) -> Vec<GrassBlade> {
 
 impl GrassPatch {
     pub fn grow(species: GrassSpecies, seed: u64) -> Self {
+        Self::grow_shaped(species, seed, GrassShape::default())
+    }
+
+    /// A tuft that is fuller, longer or limper than usual. A seed stays the same tuft: more blades
+    /// come beside the ones that are there.
+    pub fn grow_shaped(species: GrassSpecies, seed: u64, shape: GrassShape) -> Self {
         Self {
             species,
-            blades: basal_blades(species.profile(), seed),
+            tall: shape.length,
+            blades: basal_blades(species.profile().shaped(shape), seed),
         }
     }
 
@@ -299,6 +343,7 @@ pub(crate) fn blue_grama_mesh(
     lod: GrassLod,
     pose: GrassPose,
     maturity: f32,
+    shape: GrassShape,
 ) -> GrassMesh {
     let profile = SpeciesProfile {
         count: 17,
@@ -311,14 +356,15 @@ pub(crate) fn blue_grama_mesh(
         twist: 0.29,
         compliance: 1.01,
         green: Vec3::new(0.123, 0.225, 0.072),
-    };
+    }
+    .shaped(shape);
     let blades = basal_blades(profile, seed);
     let pose = pose.sanitized();
     let mut mesh = leafy_mesh(&blades, profile, lod, pose, |t| {
         (0.62 + 0.38 * (t / 0.21).clamp(0.0, 1.0)) * (1.0 - t).powf(0.59)
     });
     if maturity.is_finite() && maturity > 0.025 {
-        inflorescence::append_blue_grama(&mut mesh, &blades, profile, lod, pose, maturity.min(1.0));
+        inflorescence::append_blue_grama(&mut mesh, &blades, profile, lod, pose, maturity.min(1.0), shape.length);
     }
     mesh
 }

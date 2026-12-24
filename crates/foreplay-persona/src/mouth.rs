@@ -78,6 +78,12 @@ pub const STOMION_CM: Vec3 = Vec3::new(0.0, 155.73, 13.6);
 /// GUESS, judged by eye.
 const TONGUE_STAYS_CM: f32 = 0.9;
 
+/// Middle of the resting tongue's tip.
+const TONGUE_TIP_CM: Vec3 = Vec3::new(0.0, 155.0, 12.0);
+/// Where that is when the tip lies on the ridge behind the upper front teeth.
+/// GUESS, judged by eye.
+const RIDGE_CM: Vec3 = Vec3::new(0.0, 156.1, 12.0);
+
 /// Overall tooth size: slightly above the textbook means, which read small
 /// in a smile next to full lips. GUESS, judged by eye.
 const TOOTH_SCALE: f32 = 0.92;
@@ -482,11 +488,14 @@ impl Carry {
     }
 }
 
-/// A point of the resting tongue (cm) with the tongue put out, 0..1.
+/// A point of the resting tongue (cm) with the tongue put out, 0..1, or drawn
+/// back, -1..0.
 fn tongue_put_out(p: Vec3, out: f32, side: f32, up: f32, open: f32) -> Vec3 {
     // Longer toward the tip, and no thicker than fits between the teeth.
     let along = smoothstep(7.7, 12.2, p.z);
-    let z = p.z + 3.3 * out * along;
+    let back = (-out).max(0.0);
+    let out = out.max(0.0);
+    let z = p.z + (3.3 * out - back) * along;
     let over = smoothstep(10.0, 12.4, z);
     let past = (z - 13.6).max(0.0);
     let thin = 1.0 - 0.35 * out * over;
@@ -498,8 +507,8 @@ fn tongue_put_out(p: Vec3, out: f32, side: f32, up: f32, open: f32) -> Vec3 {
     let bend = smoothstep(8.6, 12.4 + 3.0 * out, z);
     let past = (z - 13.0).max(0.0);
     let lift = if up > 0.0 {
-        let inside = (1.0 + 1.2 * open) * (1.0 - out) + 0.15 * out;
-        up * (inside * bend + 0.42 * out * past)
+        // Inside the mouth it rises to the palate: see `MouthRig::pose_tongue`.
+        up * (0.15 * out * bend + 0.42 * out * past)
     } else {
         up * (0.3 * bend + 0.5 * out * past)
     };
@@ -630,25 +639,28 @@ impl MouthRig {
     /// ([`FaceMuscles::tongue_out`] opens it).
     #[must_use]
     pub fn pose_tongue(&self, mean_cm: &[Vec3], posed_m: &[Vec3], m: &FaceMuscles) -> MouthMesh {
-        let out = m.tongue_out.clamp(0.0, 1.0);
+        let out = m.tongue_out.clamp(-1.0, 1.0);
         let open = m.jaw_open.clamp(0.0, 1.0);
-        let [side, lift] = [m.tongue_side, m.tongue_up].map(|v| v.clamp(-1.0, 1.0));
-        let moved = out > 0.0 || side != 0.0 || lift != 0.0 || open > 0.0;
+        let [side, raise] = [m.tongue_side, m.tongue_up].map(|v| v.clamp(-1.0, 1.0));
+        // A tongue that curls up to the ridge gets shorter, but its tip stays
+        // behind the teeth.
+        let out = if out < 0.0 { out * (1.0 - 0.85 * raise.max(0.0)) } else { out };
+        let moved = out != 0.0 || side != 0.0 || raise != 0.0 || open > 0.0;
         let (up, low) = self.arches(mean_cm, posed_m);
         let mut m = self.rest.clone();
         let mut at = m.rest_cm.clone();
+        let mut tongue = vec![false; at.len()];
         if moved {
-            let mut tongue = vec![false; at.len()];
             for (t, k) in m.indices.iter().zip(&m.material) {
                 if *k == MouthMaterial::Tongue {
                     t.iter().for_each(|&i| tongue[i as usize] = true);
                 }
             }
-            for (p, _) in at.iter_mut().zip(tongue).filter(|(_, tongue)| *tongue) {
+            for (p, _) in at.iter_mut().zip(&tongue).filter(|(_, tongue)| **tongue) {
                 // An open jaw does not take the tongue all the way down: its
                 // back stays up and shows over the lower teeth.
-                p.y += TONGUE_STAYS_CM * open * (1.0 - out) * smoothstep(7.8, 10.0, p.z);
-                *p = tongue_put_out(*p, out, side, lift, open);
+                p.y += TONGUE_STAYS_CM * open * (1.0 - out.max(0.0)) * smoothstep(7.8, 10.0, p.z);
+                *p = tongue_put_out(*p, out, side, raise, open);
             }
         }
         m.positions = at
@@ -666,6 +678,22 @@ impl MouthRig {
         let lift = self.gums_behind_lips(mean_cm, posed_m, &m.positions, up.scale.y);
         for (p, &w) in m.positions.iter_mut().zip(&self.jaw) {
             p.y += lift[0] * (1.0 - w) + lift[1] * w;
+        }
+        if raise > 0.0 && out < 1.0 {
+            let back = (-out).max(0.0);
+            // From where the tip is now to the ridge, wherever the jaw is.
+            let tip = TONGUE_TIP_CM + Vec3::Y * TONGUE_STAYS_CM * open;
+            let tip = low.apply(tongue_put_out(tip, out, 0.0, 0.0, open)).y - through + lift[1];
+            let rise = (up.apply(RIDGE_CM).y + lift[0] - tip).max(0.0) * raise * (1.0 - out.max(0.0));
+            for ((p, at), _) in m.positions.iter_mut().zip(&mut at).zip(&tongue).filter(|(_, tongue)| **tongue) {
+                // Its underside stays near the floor, tied there by the
+                // frenulum, and is what one sees below the upper teeth.
+                let under = smoothstep(155.05, 154.75, at.y);
+                let rise = rise * smoothstep(8.6, TONGUE_TIP_CM.z, at.z + back);
+                p.y += rise * (1.0 - 0.75 * under);
+                // For the light below: the whole front is up in the open.
+                at.y += rise / up.scale.y;
+            }
         }
         let back = self.behind_lip(mean_cm, posed_m, &m.positions, up.scale.z);
         for p in &mut m.positions {

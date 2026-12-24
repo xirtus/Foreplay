@@ -66,7 +66,9 @@ pub(super) fn append(
     pose: GrassPose,
     maturity: f32,
 ) {
-    let seed_head = Panicle::of(patch.species);
+    let mut seed_head = Panicle::of(patch.species);
+    seed_head.height_m *= patch.tall;
+    seed_head.head_m *= patch.tall;
     let (stalk_stride, tier_stride, shoots) = match lod {
         GrassLod::Near => (2, 1, seed_head.count),
         GrassLod::Middle => (4, 2, seed_head.count.div_ceil(2)),
@@ -161,6 +163,7 @@ pub(super) fn append_blue_grama(
     lod: GrassLod,
     pose: GrassPose,
     maturity: f32,
+    tall: f32,
 ) {
     let (shoots, step_by, spike_stride) = match lod {
         GrassLod::Near => (5, 2, 1),
@@ -174,7 +177,7 @@ pub(super) fn append_blue_grama(
         culm.arch = 0.12 + source.arch * 0.09;
         let root = pose.origin_m + culm.root_m;
         let loads = BladeLoads::new(root, &culm, profile, pose);
-        let length = maturity * (0.245 + 0.178 * source.variation);
+        let length = tall * maturity * (0.245 + 0.178 * source.variation);
         let stem_color = profile
             .green
             .lerp(Vec3::new(0.31, 0.225, 0.083), 0.72 * pose.senescence);
@@ -202,7 +205,7 @@ pub(super) fn append_blue_grama(
             .cross(culm.direction)
             .normalize_or(axis.any_orthonormal_vector());
         let lateral = plane.cross(axis);
-        let head_m = maturity * (0.032 + 0.022 * source.variation);
+        let head_m = tall * maturity * (0.032 + 0.022 * source.variation);
         // A broad eyebrow curve, with the flowering units aligned on one side.
         let shape = |s: f32| {
             center + head_m * (lateral * (s - 0.17) + axis * (0.36 * s - 0.58 * s * s + 0.02))

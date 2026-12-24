@@ -18,7 +18,8 @@
     "FaceRig",
     "ScalpHair",
     "DnaReader",
-    "GarmentDrapeSolver"
+    "GarmentDrapeSolver",
+    "skin_near::{skin_near, SKIN_NEAR_WGSL}"
   ],
   "used_by": [],
   "controls": {},

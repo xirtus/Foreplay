@@ -789,8 +789,12 @@ fn build_encoder_input(
     prev: &FaceMuscleState,
     ctx: &FaceContext,
 ) -> [f32; ENC_IN_DIM] {
-    let cur = state.clamped();
-    let prv = prev.clamped();
+    // It has never seen a tongue drawn back (`tongue_out` below 0).
+    let [cur, prv] = [state, prev].map(|s| {
+        let mut s = s.clamped();
+        s.values[62] = s.values[62].max(0.0);
+        s
+    });
     let c = ctx.sanitized().to_array();
     let mut x = [0.0f32; ENC_IN_DIM];
     let mut i = 0usize;
@@ -980,6 +984,7 @@ impl FaceJepa {
                 *v = 0.0;
             }
         }
+        y[62] = y[62].max(0.0);
         EgmFaceConstraints::project(&FaceMuscleState { values: y })
     }
 
