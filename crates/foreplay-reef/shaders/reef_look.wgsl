@@ -168,6 +168,161 @@ fn reef_rock_look(a: ReefAt) -> ReefSkin {
     return ReefSkin(max(c, vec3f(0.003)), n, rough, 1.0);
 }
 
+// What lives in the cells of a coral colours it. Three steps from the shade to the light.
+fn reef_tone(s: vec3f, which: u32) -> vec3f {
+    let brown = vec3f(0.135, 0.078, 0.030);
+    let gold = vec3f(0.215, 0.140, 0.040);
+    let green = vec3f(0.085, 0.120, 0.045);
+    let cream = vec3f(0.270, 0.205, 0.115);
+    let mauve = vec3f(0.150, 0.092, 0.135);
+    if (which == 10u) { return mix(select(brown, gold, s.x > 0.4), cream, 0.45 * s.y); }
+    if (which == 11u) { return mix(select(brown, green, s.x > 0.6), gold, 0.5 * s.y); }
+    if (which == 12u) { return mix(brown, select(gold, green, s.x > 0.5), 0.35 + 0.4 * s.y); }
+    return mix(mauve, gold, s.y);
+}
+
+// Winding valleys of one width. Every cell of space lends the point a ripple with a direction of
+// its own along the surface; what counts is only the phase they add up to, so the ridges stay
+// even while they turn, end and fork. xyz the way the phase grows, w the phase.
+fn reef_ripple(p: vec3f, n: vec3f, wave: f32) -> vec4f {
+    let q = p / (wave * 1.55);
+    let i = vec3i(floor(q));
+    let f = fract(q);
+    var sum = vec2f(0.0);
+    var dir = vec3f(0.0);
+    var all = 1e-5;
+    for (var k = 0; k < 27; k++) {
+        let c = vec3i(k % 3, (k / 3) % 3, k / 9) - 1;
+        let h = rock_h(i + c + 300);
+        let r = rock_f3(h);
+        let d = f - vec3f(c) - r;
+        let w = max(0.0, 1.0 - dot(d, d) * 0.72);
+        if (w <= 0.0) { continue; }
+        // neighbours nearly agree about the direction, so valleys run on for a while
+        let at = (vec3f(i + c) + r) * 0.40;
+        var v = vec3f(rock_n(at), rock_n(at + 40.0), rock_n(at + 80.0)) + 0.30 * (rock_f3(h * 0x9e3779b1u) - 0.5);
+        v = normalize(v - n * dot(v, n) + vec3f(1e-4, 0.0, 0.0));
+        let a = 6.2831853 * (dot(d, v) * 1.55 + rock_f(h * 0x85ebca6bu));
+        let ww = w * w * w;
+        sum += ww * vec2f(cos(a), sin(a));
+        // signs differ between cells: keep the axis
+        dir += ww * v;
+        all += ww;
+    }
+    return vec4f(dir / all, atan2(sum.y, sum.x));
+}
+
+fn reef_coral_look(a: ReefAt) -> ReefSkin {
+    let s = vec3f(rock_f(rock_h(vec3i(i32(a.seed), 21, 7))), rock_f(rock_h(vec3i(i32(a.seed), 22, 7))),
+                  rock_f(rock_h(vec3i(i32(a.seed), 23, 7))));
+    let p = a.p + s * 13.0;
+    let blot = rock_fbm(p * 14.0, 3);
+    let live = reef_tone(s, a.kind);
+    var c = live * (1.0 + 0.26 * blot);
+    var slope = vec3f(0.0);
+    var rough = 0.75;
+    // old skeleton under turf, where the colony has died from below
+    let dead_c = mix(vec3f(0.105, 0.082, 0.050), vec3f(0.120, 0.062, 0.068), rock_ss(0.0, 0.3, rock_n(p * 19.0)))
+        * (1.0 + 0.4 * rock_n(p * 120.0) * rock_keep(0.008, a.px));
+    var dead = 0.0;
+
+    if (a.kind == 10u || a.kind == 11u) {
+        // little cups stand out of the branches; the growing ends are pale and bare of colour
+        let size = select(0.0030, 0.0042, a.kind == 10u);
+        let k = rock_keep(size, a.px);
+        let g = rock_grains(p / size);
+        let cup = rock_ss(0.04, 0.38, g.x);
+        c *= mix(1.0, 0.52 + 0.80 * cup, k);
+        slope += (g.yzw - 0.5) * 0.85 * k + rock_nd(p / 0.0019).xyz * 0.20 * rock_keep(0.0019, a.px);
+        let tip = rock_ss(0.80, 1.0, a.own + 0.05 * blot);
+        let pale = mix(vec3f(0.62, 0.56, 0.46), vec3f(0.34, 0.33, 0.47), rock_ss(0.55, 0.75, s.z));
+        let edge = select(rock_ss(0.86, 1.0, a.own), tip, a.kind == 10u);
+        c = mix(c, pale * (0.75 + 0.35 * cup), 0.85 * edge);
+        dead = rock_ss(0.10, 0.0, a.own + 0.08 * blot) * rock_ss(0.60, 0.25, a.light);
+        if (a.kind == 11u) { dead = max(dead, rock_ss(-0.45, -0.8, dot(a.n, a.up)) * 0.6); }
+    } else if (a.kind == 12u) {
+        // broad ridges with a fine groove along them, and valleys where the mouths are
+        let wave = mix(0.013, 0.021, s.z);
+        let r = reef_ripple(p, a.n, wave);
+        let k = rock_keep(wave * 0.6, a.px);
+        let h = cos(r.w);
+        let ridge = rock_ss(-0.45, 0.35, h);
+        let groove = rock_ss(0.955, 0.995, h) * rock_keep(wave * 0.12, a.px);
+        let valley = mix(vec3f(0.036, 0.052, 0.020), vec3f(0.062, 0.090, 0.042), s.y);
+        let top_c = live * 1.18;
+        c = mix(mix(valley, top_c, 0.5), mix(valley, top_c, ridge), k) * (1.0 + 0.18 * blot);
+        c *= 1.0 - 0.35 * groove * k;
+        c *= mix(1.0, 0.62 + 0.38 * rock_ss(-1.0, -0.1, h), k);
+        slope += -r.xyz * sin(r.w) * 1.25 * k * rock_ss(1.0, 0.75, abs(h));
+        // fine blades cross the ridges
+        let kb = rock_keep(0.0016, a.px);
+        let b = rock_nd(p / 0.0021);
+        slope += b.xyz * 0.24 * kb;
+        c *= 1.0 + 0.22 * b.w * kb;
+        dead = rock_ss(0.55, 0.30, a.own);
+    } else if (a.kind >= 14u && a.kind <= 16u) {
+        // small polyps set close, and folds that follow them
+        let size = select(0.0024, 0.0052, a.kind == 16u);
+        let k = rock_keep(size, a.px);
+        let g = rock_grains(p / size + 0.25 * rock_n(p / (size * 2.3)));
+        let cup = rock_ss(0.03, 0.34, g.x);
+        c = mix(vec3f(0.200, 0.145, 0.058), vec3f(0.128, 0.112, 0.052), rock_ss(0.4, 0.6, s.x));
+        if (a.kind == 14u) { c = mix(c, vec3f(0.150, 0.098, 0.120), rock_ss(0.72, 0.78, s.x)); }
+        if (a.kind == 15u) { c = mix(vec3f(0.160, 0.085, 0.040), vec3f(0.125, 0.130, 0.060), rock_ss(0.45, 0.55, s.x)); }
+        c *= (1.0 + 0.24 * blot) * mix(1.0, 0.62 + 0.58 * cup, k);
+        slope += (g.yzw - 0.5) * 0.42 * k;
+        let kn = rock_keep(0.012, a.px);
+        let b = rock_nd(p / 0.016);
+        slope += b.xyz * 0.22 * kn;
+        c *= 1.0 + 0.22 * b.w * kn;
+        if (a.kind == 15u) {
+            // the rim is where a plate grows; its underside is bare
+            c = mix(c, vec3f(0.42, 0.36, 0.27), 0.80 * rock_ss(0.90, 1.0, a.own + 0.03 * blot));
+            let under = rock_ss(-0.10, -0.55, dot(a.n, a.up));
+            c = mix(c, c * vec3f(0.85, 0.55, 0.60) + vec3f(0.012, 0.004, 0.006), under);
+            dead = rock_ss(0.20, 0.05, a.own);
+        } else if (a.kind == 14u) {
+            dead = rock_ss(0.55, 0.30, a.own);
+        } else {
+            // furry with open polyps
+            c *= mix(1.0, 0.75 + 0.35 * rock_n(p / 0.0021 + 9.0), rock_keep(0.0021, a.px));
+            dead = rock_ss(0.16, 0.04, a.own + 0.05 * blot);
+        }
+    } else if (a.kind >= 18u) {
+        // sponges: a felted skin with pores, dark inside
+        if (a.kind == 18u) {
+            c = mix(vec3f(0.150, 0.070, 0.175), vec3f(0.420, 0.250, 0.030), rock_ss(0.50, 0.56, s.x));
+            c = mix(c, vec3f(0.360, 0.130, 0.060), rock_ss(0.80, 0.86, s.x));
+        } else {
+            c = mix(vec3f(0.175, 0.078, 0.052), vec3f(0.150, 0.105, 0.070), s.x);
+        }
+        let g = rock_nd(p / 0.010 + 4.0);
+        let g2 = rock_nd(p / 0.0032);
+        let ka = rock_keep(0.010, a.px);
+        let kb = rock_keep(0.0032, a.px);
+        c *= (1.0 + 0.24 * blot) * (1.0 + 0.34 * g.w * ka + 0.26 * g2.w * kb);
+        c *= 1.0 - 0.70 * rock_ss(0.38, 0.50, rock_n(p / 0.0058 + 60.0)) * rock_keep(0.0058, a.px);
+        c *= mix(0.80, 1.25, rock_ss(0.55, 1.0, a.own));
+        slope += g.xyz * 0.34 * ka + g2.xyz * 0.24 * kb;
+        rough = 0.92;
+    } else {
+        // sea fan and plume: a horny skeleton in a thin living bark
+        c = mix(vec3f(0.150, 0.040, 0.135), vec3f(0.300, 0.150, 0.030), rock_ss(0.55, 0.65, s.x));
+        c = mix(c, vec3f(0.210, 0.040, 0.042), rock_ss(0.82, 0.86, s.x));
+        if (a.kind == 17u) { c = mix(vec3f(0.165, 0.130, 0.115), vec3f(0.150, 0.095, 0.150), s.x); }
+        c *= (0.60 + 0.60 * a.own) * (1.0 + 0.25 * blot);
+        c *= 1.0 + 0.35 * rock_n(p / 0.0016) * rock_keep(0.0016, a.px);
+    }
+    c = mix(c, dead_c, dead);
+    let hollow = rock_ss(0.92, 0.40, a.open);
+    c *= mix(vec3f(1.0), vec3f(0.36, 0.38, 0.40), hollow * 0.85);
+    // bleached when the reef is not well
+    c = mix(c, vec3f(0.62, 0.60, 0.55) * (0.8 + 0.4 * dot(c, vec3f(2.0))), (1.0 - a.life) * (1.0 - dead));
+    let n = normalize(a.n - (slope - a.n * dot(slope, a.n)));
+    return ReefSkin(max(c, vec3f(0.003)), n, rough, 1.0);
+}
+
 fn reef_look(a: ReefAt) -> ReefSkin {
+    if (a.kind >= 10u) { return reef_coral_look(a); }
     return reef_rock_look(a);
 }

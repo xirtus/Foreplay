@@ -151,7 +151,7 @@ fn sunlight(p: vec3<f32>) -> vec3<f32> {
     let day = DAY * (1.0 + 0.8 * s.normal.y) + vec3<f32>(0.09, 0.10, 0.08) * max(-s.normal.y, 0.0);
     let day_behind = DAY * (1.0 - 0.8 * s.normal.y);
     // light that crosses the blade takes on its own strong colour
-    let glow = pow(max(s.color, vec3<f32>(1e-4)), vec3<f32>(0.62)) * 0.62;
+    let glow = pow(max(s.color, vec3<f32>(1e-4)), vec3<f32>(0.66)) * 0.56;
     var c = s.color * (sun * lit * max(side, 0.0) + day);
     c += glow * s.thin * (sun * mix(0.25, 1.0, lit) * max(-side, 0.0) + sun * 0.12 * lit + day_behind * 0.75);
     let h = normalize(eye + F.sun.xyz);

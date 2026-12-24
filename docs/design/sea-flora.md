@@ -4,10 +4,16 @@ Crate `foreplay-seaflora` (also `foreplay_flora::sea`). Sea plants grown from a 
 for any game: it depends on `bevy_math` and `bytemuck` only.
 
 ```rust
-use foreplay_seaflora::{SeaLod, SeaPlant, bed, grow};
+use foreplay_seaflora::{SeaLod, SeaPlant, bed, grow, kelp::{self, KelpSpec}};
 let tuft = grow(SeaPlant::TurtleGrass, seed, SeaLod::Near);          // vertices, indices
 let stands = bed::meadow(seed, [x, z], [40.0, 40.0], 0.125, 0.6);    // where they stand
+let kelp = kelp::grow(&KelpSpec { depth_m: 9.0, canopy_heading: 0.4, ..Default::default() }, seed, SeaLod::Near);
 ```
+
+Giant kelp is made for the depth it stands in: its canopy lies exactly at `depth_m` above its foot,
+so measure the water over each rock, and point `canopy_heading` down the current (in the plant's own
+space, before its yaw). A handful of plants per depth step of about a metre is enough. `kelp::rope_points` says where a rope
+runs, for hands and hiding fish. `Hero` kelp is for one plant right at the camera.
 
 ## Drawing them
 
@@ -33,8 +39,16 @@ Triangles per plant (seed 1):
 | turf patch, 10 cm | 5600 | 1080 | 200 | 20 |
 | sea lettuce | 10720 | 2160 | 252 | 30 |
 | peacock's tail | 12320 | 1568 | 336 | 80 |
+| giant kelp, 12 m deep | 496426 | 37840 | 4247 | 683 |
+| oarweed, knee high | 6202 | 822 | 63 | 23 |
+| walking kelp, waist high | 9370 | 1146 | 117 | 33 |
+| red sheet (Turkish towel) | 17909 | 798 | 147 | 36 |
+| sea comb | 30762 | 5058 | 189 | 30 |
+| coral weed | 22272 | 2784 | 254 | 16 |
 
-`cargo test -p foreplay-seaflora costs -- --ignored --nocapture` prints it again. Every level of one
+`cargo test -p foreplay-seaflora costs -- --ignored --nocapture` prints it again. Under the kelp
+(`cove.rs`), red sheets, sea comb and coral weed sit on the shaded sides of rocks and want tilting to
+the rock; oarweed and walking kelp stand upright on the tops. Every level of one
 seed is cut from the same grown plant. Coarser levels keep fewer parts, each wider, so that the plant
 covers as much of the picture.
 

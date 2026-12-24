@@ -4,13 +4,14 @@
 //! `reefshot OUT.png [--size WxH] [--samples N] [--clay] [--depth M] [--eye x,y,z]
 //!  [--target x,y,z] [--fov D] [--sun x,y,z] [--exposure E] THING...` where a THING is
 //!  `form:sx,sy,sz:seed[:key=value,...]`: block, ledge, arch or rubble, with the keys x y z yaw
-//!  scale undercut holes growth cells lod life.
+//!  scale undercut holes growth cells lod life. Or staghorn, table, brain, fan, boulder, plate,
+//!  pillar, plume, tubes or barrel, where the size may be left out: `brain::3:x=1`.
 use std::time::Instant;
 
 use bevy_math::{Mat3, Vec3};
 use bytemuck::{Pod, Zeroable};
 use foreplay_quarry::noise::noise;
-use foreplay_reef::{Form, ReefSpec, reef_rock};
+use foreplay_reef::{Coral, CoralSpec, Form, ReefSpec, coral, reef_rock};
 use wgpu::util::DeviceExt;
 
 #[repr(C)]
@@ -150,19 +151,43 @@ fn main() {
                 };
                 let t = Instant::now();
                 let seed: u64 = part[2].parse().expect("seed");
-                let form = match part[0] {
-                    "block" => Form::Block,
-                    "ledge" => Form::Ledge,
-                    "arch" => Form::Arch,
-                    "rubble" => Form::Rubble,
-                    o => panic!("no piece {o}"),
+                let grown = match part[0] {
+                    "staghorn" => Some(Coral::Staghorn),
+                    "table" => Some(Coral::Table),
+                    "brain" => Some(Coral::Brain),
+                    "fan" => Some(Coral::SeaFan),
+                    "boulder" => Some(Coral::Boulder),
+                    "plate" => Some(Coral::Plate),
+                    "pillar" => Some(Coral::Pillar),
+                    "plume" => Some(Coral::Plume),
+                    "tubes" => Some(Coral::TubeSponge),
+                    "barrel" => Some(Coral::BarrelSponge),
+                    _ => None,
                 };
-                let mut s = ReefSpec::new(form, v3(part[1]), seed);
-                s.undercut = key("undercut").unwrap_or(s.undercut);
-                s.holes = key("holes").unwrap_or(s.holes);
-                s.growth = key("growth").unwrap_or(s.growth);
-                s.cells = key("cells").map_or(s.cells, |v| v as u32);
-                let mut piece = reef_rock(&s).expect("cook");
+                let mut piece = if let Some(kind) = grown {
+                    let size = if part[1].is_empty() {
+                        kind.usual_size()
+                    } else {
+                        v3(part[1])
+                    };
+                    let mut s = CoralSpec::new(kind, size, seed);
+                    s.cells = key("cells").map_or(s.cells, |v| v as u32);
+                    coral(&s).expect("grow")
+                } else {
+                    let form = match part[0] {
+                        "block" => Form::Block,
+                        "ledge" => Form::Ledge,
+                        "arch" => Form::Arch,
+                        "rubble" => Form::Rubble,
+                        o => panic!("no piece {o}"),
+                    };
+                    let mut s = ReefSpec::new(form, v3(part[1]), seed);
+                    s.undercut = key("undercut").unwrap_or(s.undercut);
+                    s.holes = key("holes").unwrap_or(s.holes);
+                    s.growth = key("growth").unwrap_or(s.growth);
+                    s.cells = key("cells").map_or(s.cells, |v| v as u32);
+                    reef_rock(&s).expect("cook")
+                };
                 println!(
                     "{} {seed}: triangles {:?}, {:.0} ms",
                     part[0],
