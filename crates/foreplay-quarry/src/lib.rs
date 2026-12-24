@@ -26,7 +26,7 @@ mod seat;
 mod stone;
 
 use bevy_math::Vec3;
-pub use seat::{GroundGrid, NO_ROCK};
+pub use seat::{GroundGrid, NO_ROCK, seat};
 pub use stone::{Lithology, StoneSpec, Volume, cook};
 
 /// The surface look, WGSL: `rock_look(...)` colours a point from its place and channels.

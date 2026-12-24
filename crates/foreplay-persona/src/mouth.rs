@@ -74,6 +74,10 @@ pub struct MouthRig {
 /// Lip contact point on the MHR mean (cm).
 pub const STOMION_CM: Vec3 = Vec3::new(0.0, 155.73, 13.6);
 
+/// How much higher than the jaw would take it the tongue stays, wide open.
+/// GUESS, judged by eye.
+const TONGUE_STAYS_CM: f32 = 0.9;
+
 /// Overall tooth size: slightly above the textbook means, which read small
 /// in a smile next to full lips. GUESS, judged by eye.
 const TOOTH_SCALE: f32 = 0.92;
@@ -629,7 +633,7 @@ impl MouthRig {
         let out = m.tongue_out.clamp(0.0, 1.0);
         let open = m.jaw_open.clamp(0.0, 1.0);
         let [side, lift] = [m.tongue_side, m.tongue_up].map(|v| v.clamp(-1.0, 1.0));
-        let moved = out > 0.0 || side != 0.0 || lift != 0.0;
+        let moved = out > 0.0 || side != 0.0 || lift != 0.0 || open > 0.0;
         let (up, low) = self.arches(mean_cm, posed_m);
         let mut m = self.rest.clone();
         let mut at = m.rest_cm.clone();
@@ -641,6 +645,9 @@ impl MouthRig {
                 }
             }
             for (p, _) in at.iter_mut().zip(tongue).filter(|(_, tongue)| *tongue) {
+                // An open jaw does not take the tongue all the way down: its
+                // back stays up and shows over the lower teeth.
+                p.y += TONGUE_STAYS_CM * open * (1.0 - out) * smoothstep(7.8, 10.0, p.z);
                 *p = tongue_put_out(*p, out, side, lift, open);
             }
         }
@@ -664,6 +671,7 @@ impl MouthRig {
         for p in &mut m.positions {
             p.z += back;
         }
+        self.inside_cheeks(mean_cm, posed_m, &mut m, up.scale.x);
         // Light finds the tongue where it is now, not where it rests.
         if moved {
             for (rest, at) in m.rest_cm.iter_mut().zip(&at) {
@@ -723,6 +731,65 @@ impl MouthRig {
             (upper - SHOWN * cm - gum[0]).clamp(0.0, FURTHEST * cm),
             (lower + SHOWN * cm - gum[1]).clamp(-FURTHEST * cm, 0.0),
         ]
+    }
+
+    /// Draws the cavity's walls in under the skin of narrow or stretched
+    /// cheeks, which they would otherwise come through beside the lips.
+    fn inside_cheeks(&self, mean_cm: &[Vec3], posed: &[Vec3], m: &mut MouthMesh, cm: f32) {
+        /// Least thickness of cheek and lip over the cavity (cm).
+        const CHEEK_CM: f32 = 0.45;
+        const STEPS: usize = 48;
+        const LAYER_CM: f32 = 0.35;
+        let wall: Vec<usize> = {
+            let mut is = vec![false; m.positions.len()];
+            for (t, k) in m.indices.iter().zip(&m.material) {
+                if *k == MouthMaterial::Cavity {
+                    t.iter().for_each(|&i| is[i as usize] = true);
+                }
+            }
+            (0..is.len()).filter(|&i| is[i]).collect()
+        };
+        let Some(low) = wall.iter().map(|&i| m.positions[i].y).reduce(f32::min) else { return };
+        let high = wall.iter().map(|&i| m.positions[i].y).fold(low, f32::max);
+        let axis = wall.iter().map(|&i| m.positions[i]).sum::<Vec3>() / wall.len() as f32;
+        // The front half of the skin around the mouth, by turn and by height.
+        let layers = ((high - low) / (LAYER_CM * cm)) as usize + 3;
+        let turn = |p: Vec3| {
+            let a = (p.x - axis.x).atan2(p.z - axis.z) / std::f32::consts::PI + 0.5;
+            (a * STEPS as f32).floor()
+        };
+        let layer = |p: Vec3| ((p.y - low) / (LAYER_CM * cm) + 1.0).floor();
+        let away = |p: Vec3| Vec3::new(p.x - axis.x, 0.0, p.z - axis.z).length();
+        let mut room = vec![f32::INFINITY; STEPS * layers];
+        for (rest, p) in mean_cm.iter().zip(posed) {
+            if rest.z < 8.0 || rest.x.abs() > 7.5 || !(149.0..161.0).contains(&rest.y) {
+                continue;
+            }
+            let (a, y) = (turn(*p), layer(*p));
+            if a >= 0.0 && y >= 0.0 && (a as usize) < STEPS && (y as usize) < layers {
+                let cell = &mut room[y as usize * STEPS + a as usize];
+                *cell = cell.min(away(*p));
+            }
+        }
+        for i in wall {
+            let p = m.positions[i];
+            let (a, y) = (turn(p) as isize, layer(p) as isize);
+            let mut least = f32::INFINITY;
+            for dy in -1..=1 {
+                for da in -1..=1 {
+                    let (a, y) = (a + da, y + dy);
+                    if (0..STEPS as isize).contains(&a) && (0..layers as isize).contains(&y) {
+                        least = least.min(room[y as usize * STEPS + a as usize]);
+                    }
+                }
+            }
+            let (now, most) = (away(p), (least - CHEEK_CM * cm).max(0.5 * cm));
+            if now > most {
+                let k = most / now;
+                m.positions[i].x = axis.x + (p.x - axis.x) * k;
+                m.positions[i].z = axis.z + (p.z - axis.z) * k;
+            }
+        }
     }
 
     /// How far the mouth must move back (<= 0, in posed units) so that no part
@@ -829,6 +896,44 @@ mod tests {
         assert!(to(1.0, 0.0).x > 1.0 && to(-1.0, 0.0).x < -1.0);
         assert!(to(0.0, 1.0).y > to(0.0, 0.0).y + 1.0 && to(0.0, -1.0).y < to(0.0, 0.0).y - 0.5);
         assert!(tongue_put_out(root, 1.0, 1.0, 1.0, 0.4).distance(root) < 0.1);
+    }
+
+    #[test]
+    fn the_cavity_stays_under_the_skin_of_narrow_cheeks() {
+        // A round lower face, 4 cm to the skin where the mouth is, then 2.9 cm.
+        let skin = |r: f32| -> Vec<Vec3> {
+            (0..64 * 40)
+                .map(|i| {
+                    let a = ((i % 64) as f32 / 63.0 - 0.5) * std::f32::consts::PI;
+                    Vec3::new(r * a.sin(), 150.0 + (i / 64) as f32 * 0.25, 9.0 + r * a.cos())
+                })
+                .collect()
+        };
+        // Only its front half lies under cheek; the back is in the throat.
+        let widest = |m: &MouthMesh| {
+            m.indices
+                .iter()
+                .zip(&m.material)
+                .filter(|(_, k)| **k == MouthMaterial::Cavity)
+                .flat_map(|(t, _)| *t)
+                .map(|i| m.positions[i as usize])
+                .filter(|p| p.z > 10.0)
+                .map(|p| p.x.abs())
+                .fold(0.0, f32::max)
+        };
+        let rig = MouthRig::new(&[]);
+        let mut resting = rig.rest().clone();
+        resting.positions = resting.rest_cm.clone();
+        assert!(widest(&resting) > 2.6, "nothing to pull in");
+        let mean = skin(4.2);
+        for (r, most) in [(4.2, 3.8), (2.9, 2.6)] {
+            let mut m = resting.clone();
+            rig.inside_cheeks(&mean, &skin(r), &mut m, 1.0);
+            assert!(widest(&m) < most, "{} in cheeks of {r}", widest(&m));
+        }
+        let mut free = resting.clone();
+        rig.inside_cheeks(&skin(4.2), &skin(6.0), &mut free, 1.0);
+        assert_eq!(free.positions, resting.positions);
     }
 
     #[test]

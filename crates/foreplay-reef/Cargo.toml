@@ -1,0 +1,32 @@
+[package]
+name = "foreplay-reef"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "RockForge under water: reef blocks, ledges, swim-through arches, rubble and corals, grown in a distance grid and handed over with levels of detail, light, a ground footprint and a solid for swimmers"
+
+[features]
+default = []
+# Path-traced underwater pictures with wgpu: the `reefshot` program.
+render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "foreplay-quarry/render"]
+
+[[bin]]
+name = "reefshot"
+path = "src/bin/reefshot.rs"
+required-features = ["render"]
+
+[dependencies]
+bevy_math = { workspace = true }
+foreplay-quarry = { path = "../foreplay-quarry" }
+libm = "0.2.16"
+wgpu = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+
+[lints]
+workspace = true
