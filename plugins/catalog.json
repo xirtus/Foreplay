@@ -2334,7 +2334,8 @@
       "crates/foreplay-showcase/src/play/people.rs",
       "crates/foreplay-showcase/src/play/hero/person.rs",
       "crates/foreplay-showcase/src/play/crowd.rs",
-      "crates/foreplay-showcase/src/play/riders.rs"
+      "crates/foreplay-showcase/src/play/riders.rs",
+      "crates/foreplay-showcase/src/play/bailout.rs"
     ],
     "entry": [
       "Person::random",
