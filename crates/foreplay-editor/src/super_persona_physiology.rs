@@ -11,21 +11,110 @@
 
 use foreplay_people::{Flex, Load, MuscleRig, Person, PersonError, PoseSpec};
 use foreplay_persona::SkinComplexionParams;
+use foreplay_physiology::fatigue::{GROUPS, Group};
 use foreplay_physiology::people::FlexingBody;
+use foreplay_physiology::plugin::PhysiologySnapshot;
 use foreplay_physiology::skin::LivingBody;
-use foreplay_physiology::{Activity, PelvicTissueDrive, RegionalPlugin, Subject};
+use foreplay_physiology::{
+    Activity, Air, OrganCoupling, PelvicTissueDrive, RegionalPlugin, Subject,
+};
 use foreplay_skin::vitals::DRIP_G_M2;
 use foreplay_skin::{SkinRegion, Surroundings};
+
+/// Activity preset selector for the Super Persona Physiology UI.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PhysiologyActivityPreset {
+    #[default]
+    Rest,
+    Walk,
+    Run,
+    Cycle,
+    Work,
+}
+
+impl PhysiologyActivityPreset {
+    pub const ALL: [Self; 5] = [Self::Rest, Self::Walk, Self::Run, Self::Cycle, Self::Work];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Rest => "Rest",
+            Self::Walk => "Walk",
+            Self::Run => "Run",
+            Self::Cycle => "Cycle",
+            Self::Work => "Work",
+        }
+    }
+
+    #[must_use]
+    pub fn to_activity(self, altitude_m: f32, fear: f32) -> Activity {
+        let mut a = match self {
+            Self::Rest => Activity::rest(),
+            Self::Walk => Activity::run(1.4),
+            Self::Run => Activity::run(3.2),
+            Self::Cycle => Activity::cycle(0.7),
+            Self::Work => Activity::work(0.8),
+        };
+        a = a.at_altitude(altitude_m.clamp(0.0, 8000.0));
+        a.fear = fear.clamp(0.0, 1.0);
+        a
+    }
+}
+
+/// Optional built-in regional preview plugin used only when the Studio
+/// `RegionalPlugin / PelvicTissueDrive` toggle is explicitly enabled.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PreviewPelvisPlugin {
+    pub drive_level: f32,
+}
+
+impl RegionalPlugin for PreviewPelvisPlugin {
+    fn id(&self) -> &'static str {
+        "genny-pelvis-preview"
+    }
+
+    fn step(&mut self, _dt: f32, _snap: &PhysiologySnapshot) -> OrganCoupling {
+        let level = self.drive_level.clamp(0.0, 1.0);
+        OrganCoupling {
+            extra_flow_l_min: 0.35 * level,
+            pooled_blood_l: 0.08 * level,
+            extra_vo2_l_min: 0.04 * level,
+            sympathetic_delta: 0.12 * level,
+            vagal_delta: 0.08 * level,
+            ventilation_drive: 0.10 * level,
+            pelvic_floor_effort: 0.20 * level,
+        }
+    }
+
+    fn tissue_drive(&self) -> Option<PelvicTissueDrive> {
+        let level = self.drive_level.clamp(0.0, 1.0);
+        Some(PelvicTissueDrive {
+            perfusion: 0.2 + 0.65 * level,
+            engorgement: level,
+            compliance_scale: 1.0 - 0.3 * level,
+            moisture: 0.15 + 0.55 * level,
+            temp_delta_c: 0.9 * level,
+            color_shift: 0.55 * level,
+            pelvic_floor_tone: 0.35 * level,
+        })
+    }
+}
 
 /// Read-only snapshot of Super Persona's live physiological & muscle-tension state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SuperPersonaPhysiologySummary {
     pub heart_bpm: f32,
+    pub map_mmhg: f32,
+    pub cvp_mmhg: f32,
+    pub spo2_pct: f32,
+    pub lactate_mmol: f32,
     pub ventilation_l_min: f32,
     pub core_c: f32,
     pub sweat_g: f32,
     pub cheek_flush: f32,
     pub forearm_veins: f32,
+    pub pooled_blood_l: f32,
+    pub joint_fatigue: [f32; GROUPS],
     pub mean_jiggle_tension: f32,
     pub pelvic_drive: Option<PelvicTissueDrive>,
 }
@@ -35,6 +124,11 @@ pub struct SuperPersonaPhysiologySummary {
 #[derive(Clone, Debug)]
 pub struct SuperPersonaPhysiologyDriver {
     pub subject: Subject,
+    pub preset: PhysiologyActivityPreset,
+    pub altitude_m: f32,
+    pub fear: f32,
+    pub regional_plugin_enabled: bool,
+    pub preview_pelvis_drive: f32,
     pub activity: Activity,
     pub surroundings: Surroundings,
     pub living_body: LivingBody,
@@ -55,12 +149,33 @@ impl SuperPersonaPhysiologyDriver {
     pub fn new(subject: Subject) -> Self {
         Self {
             subject,
+            preset: PhysiologyActivityPreset::Rest,
+            altitude_m: 0.0,
+            fear: 0.0,
+            regional_plugin_enabled: false,
+            preview_pelvis_drive: 0.5,
             activity: Activity::rest(),
             surroundings: Surroundings::at(22.0),
             living_body: LivingBody::new(subject),
             flexing_body: FlexingBody::new(subject),
             last_pelvic_drive: None,
             last_tension: Vec::new(),
+        }
+    }
+
+    /// Rebuilds `self.activity` from `(preset, altitude_m, fear)` and steps
+    /// [`LivingBody`] for `dt` seconds, routing an empty `&mut []` plugin slice
+    /// unless `regional_plugin_enabled` is turned on.
+    pub fn step_live(&mut self, dt: f32) -> Option<PelvicTissueDrive> {
+        self.activity = self.preset.to_activity(self.altitude_m, self.fear);
+        self.activity.air = Air::at_altitude(self.altitude_m.clamp(0.0, 8000.0));
+        if self.regional_plugin_enabled {
+            let mut plugin = PreviewPelvisPlugin {
+                drive_level: self.preview_pelvis_drive,
+            };
+            self.step(dt, &mut [&mut plugin])
+        } else {
+            self.step(dt, &mut [])
         }
     }
 
@@ -148,13 +263,24 @@ impl SuperPersonaPhysiologyDriver {
             self.last_tension.iter().sum::<f32>() / self.last_tension.len() as f32
         };
         let v = &self.living_body.skin;
+        let inside = &self.living_body.inside;
+        let mut joint_fatigue = [0.0; GROUPS];
+        for g in Group::ALL {
+            joint_fatigue[g as usize] = inside.fatigue.groups[g as usize].tired;
+        }
         SuperPersonaPhysiologySummary {
             heart_bpm: v.heart_bpm,
+            map_mmhg: inside.blood.map,
+            cvp_mmhg: inside.blood.cvp,
+            spo2_pct: (inside.sao2 * 100.0).clamp(0.0, 100.0),
+            lactate_mmol: inside.lactate_mmol,
             ventilation_l_min: v.ventilation,
             core_c: v.core_c,
             sweat_g: v.sweat_g,
             cheek_flush: v.skin.flush[SkinRegion::Face],
             forearm_veins: v.skin.veins[SkinRegion::Forearms],
+            pooled_blood_l: inside.pooled_blood_l(),
+            joint_fatigue,
             mean_jiggle_tension,
             pelvic_drive: self.last_pelvic_drive,
         }

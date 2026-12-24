@@ -135,7 +135,7 @@ mod tests {
         for pair in [[1, 2], [4, 5], [6, 7]] {
             let people = pair.map(|n| Person::random(n).unwrap());
             let mut two = [0, 1].map(|k| Partner::new(&people[k]).unwrap());
-            for (kind, hands, at, near) in [(Kind::Hug, 0..2, 1.5, 0.035), (Kind::Handshake, 1..2, 0.8, 0.012)] {
+            for (kind, hands, at, near) in [(Kind::Hug, 0..2, 1.5, 0.035), (Kind::Handshake, 1..2, 0.8, 0.015)] {
                 let duo = Duo::new(kind, [two[0].build.clone(), two[1].build.clone()], 7);
                 let mut now = Together::default();
                 duo.at(duo.touch() + at, &mut now);

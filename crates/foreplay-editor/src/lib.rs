@@ -14,6 +14,7 @@ pub mod modals;
 pub mod persona_live_protocol;
 pub mod persona_studio;
 pub mod scene_doc;
+pub mod super_persona_instinct;
 pub mod super_persona_physiology;
 pub mod super_persona_preview;
 pub mod super_persona_session;
