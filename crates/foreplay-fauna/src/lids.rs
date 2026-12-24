@@ -436,7 +436,9 @@ impl Plan {
                 let out = (d - gaze * high) / away.max(1e-6);
                 v.pos = at + out * away.min(0.8 * r) + gaze * (high - 0.35 * r).min(-0.25 * r);
                 v.hair = 0.0;
-                v.colour = Vec3::splat(0.006);
+                if away < edge * r {
+                    v.colour = Vec3::splat(0.006);
+                }
             }
         }
 
