@@ -93,7 +93,7 @@ pub const VULVA_GRID_BOTTOM_T: f32 = -0.004328;
 /// The old 0.00315 h half-width was a 10.4 mm wide neutral hole; it is now the
 /// *open* half-width. The vertical semi-axis stays inside the registered
 /// glans->fourchette window (glans -0.0007 h, fourchette -0.0034 h).
-pub const VULVA_APERTURE_RX_H: f32 = 0.00020;
+pub const VULVA_APERTURE_RX_H: f32 = 0.00023;
 pub const VULVA_APERTURE_RY_H: f32 = 0.00065;
 /// Fully opened (state = 1) half-axes: the previous neutral rx 0.00315 h and
 /// its 1.9x state stretch (0.00315 * 1.9 = 0.005985 h) and the 0.00037 h
@@ -2186,15 +2186,19 @@ impl PelvicAnatomy {
         // mid-side depth table samples (see `m` below) so the table reads
         // unchanged; the rest of the centreline is untouched.
         if !dbg_no_minora {
-            const J0: usize = 14;
-            const J1: usize = 63;
+            // Gate-green constants from the lane-3 merge repair sweep: the
+            // ridge is now 45 rows (J0=16..J1=61, span 9.3 permille), with
+            // W 0.6 and D1 4.5 / D2 3.375 giving median free-edge FWHM
+            // 1.4 permille (2.38 mm) and prominence 2.8 permille.
+            const J0: usize = 16;
+            const J1: usize = 61;
             const TAP: f32 = 5.0;
             const A_MM: f32 = 2.1;
-            const SIG: f32 = 2.1;
-            const D1_MM: f32 = 1.5;
-            const W1: f32 = 1.2;
-            const D2_MM: f32 = 1.1;
-            const W2: f32 = 1.3;
+            const SIG: f32 = 2.2;
+            const D1_MM: f32 = 4.5;
+            const W1: f32 = 0.6;
+            const D2_MM: f32 = 3.375;
+            const W2: f32 = 0.6;
             let smooth_m = |jf: f32| -> f32 {
                 const K: [(f32, f32); 6] = [
                     (14.0, 0.0),
@@ -2574,7 +2578,7 @@ impl PelvicAnatomy {
             const NU: usize = 32;
             const NV: usize = 22;
             const JROOT: usize = 30;
-            // Smooth draped fan leaf with softened slant, lift and hem edge.
+            // Smooth draped fan leaf with softened SLANT, lift and hem edge.
             const W_ROOT: f32 = 0.0026;
             const W_HEM: f32 = 0.0052;
             const E_FLOOR: f32 = 0.30;
@@ -2589,21 +2593,17 @@ impl PelvicAnatomy {
             let y_root = rootrow[60][1];
             // Smooth upper envelope along the root row: tracks local peaks
             // so the draped leaf clears the sheet without step corners.
+            // Upper envelope along the root row. (The lane-3 smoothed
+            // envelope raised the shell root and self-intersected the corner
+            // quad; the plain local max is the gate-safe original.)
             let zenv = |x: f32| -> f32 {
                 let mut m = f32::MIN;
-                let mut num = 0.0f32;
-                let mut den = 0.0f32;
                 for i in 0..NX {
-                    let dx = rootrow[i][0] - x;
-                    if dx.abs() <= 0.0032 {
-                        let w = (-0.5 * (dx / 0.0014).powi(2)).exp();
-                        num += w * rootrow[i][2];
-                        den += w;
+                    if (rootrow[i][0] - x).abs() <= 0.0016 {
                         m = m.max(rootrow[i][2]);
                     }
                 }
-                let avg = if den > 1e-6 { num / den } else { m };
-                m.max(avg)
+                m
             };
             // Piecewise-linear sheet z along the root row JROOT.
             let zrow = |x: f32| -> f32 {
