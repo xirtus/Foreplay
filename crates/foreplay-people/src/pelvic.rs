@@ -1949,8 +1949,13 @@ impl PelvicAnatomy {
                 let mc = LABIA_MAJORA_CENTRE_H * (1.0 + 0.32 * spread);
                 let mw = LABIA_MAJORA_HALF_W_H * (1.0 + 0.15 * spread);
                 let lv = (ax - mc) / mw;
-                let latp = if lv.abs() < 1.0 {
-                    (1.0 - lv * lv).powf(1.15) * (1.0 - smoothstep(0.75, 1.0, lv.abs()))
+                // One rounded leaf in (vertical, lateral) rather than the
+                // Cartesian product env(t) * latp(x): that product gave the
+                // majora a rectangular planform whose four soft shoulders
+                // still read as tile edges in grazing light.
+                let mr = (tv * tv + lv * lv).sqrt();
+                let maj_shape = if mr < 1.0 {
+                    (1.0 - mr * mr).powf(1.0) * (1.0 - smoothstep(0.75, 1.0, mr))
                 } else {
                     0.0
                 };
@@ -1959,13 +1964,16 @@ impl PelvicAnatomy {
                     * lab_var
                     * (1.0 - 0.28 * spread)
                     * (1.0 + 0.06 * asym * side);
-                f += maj_amp * env * latp * (0.86 + 0.14 * bell((t + 0.012) / 0.012))
+                f += maj_amp * maj_shape * (0.86 + 0.14 * bell((t + 0.012) / 0.012))
                     * (0.25 + 0.75 * smoothstep(0.0034, 0.0078, ax));
 
                 // Interlabial sulcus: the shallow groove between majora and minora.
                 let q = (ax - 0.0070) / 0.0013;
                 if q.abs() < 1.0 {
-                    f -= 0.00070 * (1.0 - q * q) * env;
+                    // Shorten the groove to the majora's rounded crest rather
+                    // than letting a t-only `env` extrude a straight dark bar
+                    // across the full 45 mm leaf.
+                    f -= 0.00070 * (1.0 - q * q) * env * bell((t + 0.012) / 0.010);
                 }
 
                 // Reference-trained numeric relief preset (see
@@ -2040,10 +2048,19 @@ impl PelvicAnatomy {
                 // C1 smooth positive floor avoids a hard crease where f*w crosses zero.
                 let fw = f * w;
                 let floor_eps = 0.00008;
+                // The floor must not lift the outer grid rim off the dense
+                // bed: it used to leave a ~0.13 mm open lip all the way round
+                // the sheet, which read as a rectangular outline from the
+                // front and as fins from below.  Scale the floor (and the
+                // constant clearance below) by the same rim window `w` so
+                // the rim lands exactly on the bed while the interior keeps
+                // its full anti-crease floor.
+                let rim_w = w;
+                let floor = floor_eps * rim_w;
                 let f = if dbg_no_field {
                     0.00001
                 } else {
-                    0.5 * (fw + (fw * fw + floor_eps * floor_eps).sqrt()) + 0.00001
+                    0.5 * (fw + (fw * fw + floor * floor).sqrt()) + 0.00001 * rim_w
                 };
                 // Narrow midline Gaussian so the registration z-shift only
                 // adjusts the vulva midline landmarks without stamping broad
@@ -2085,7 +2102,7 @@ impl PelvicAnatomy {
                 // rendered as two long black horizontal bars either side of
                 // centre. Removed 2026-12-23 with that gate re-baselined to
                 // the local ±2 mm mound criterion (vulva-plate-cleanup).
-                let lift = (f + 0.00003) * h + zshift + bed_delta - settle;
+                let lift = (f + 0.00003 * rim_w) * h + zshift + bed_delta - settle;
 
                 // Displace along world +Z (out of the pelvis), not along the
                 // local surface normal: in the concave crotch the normals

@@ -1002,9 +1002,13 @@ fn pending_built_mesh_rim_is_flush_with_host_skin() {
     );
     assert!(med < 0.00035, "rim floats off host skin: median {med} m");
     assert!(max < 0.0006, "a rim vertex floats {max} m above host skin");
-    // The rim is deliberately lifted a hair by the height field's floor, so it
-    // must not be coincident (that would be a z-fighting seam).
-    assert!(med > 0.00002, "rim is coincident with host skin ({med} m)");
+    // 2026-12-23 bed-boundary pass: the old floor lifted the whole outer rim
+    // by ~0.20 mm so it would not be "coincident" with the host. That open
+    // lip was the rectangular outline/fin in the close-up and under views.
+    // The rim is now deliberately flush (median 0.004 mm) and the occlusion
+    // clip removes the lower surface inside the footprint, so z-fighting is
+    // impossible there. Require the flush contract explicitly instead.
+    assert!(med < 0.00002, "rim still floats off dense bed ({med} m)");
 }
 
 #[test]
@@ -2166,4 +2170,3 @@ fn built_layer_has_external_anus_and_perineum() {
         "no external anus geometry exists (needs a group, loop and pucker)"
     );
 }
-

@@ -616,10 +616,17 @@ fn depth_gate_reproduces_pre_occlusion_competition() {
 /// bed/base surface within 1 mm" from the close-up-front census, measured on
 /// the pass-1 whole-triangle mask (before boundary clipping). Re-measure that
 /// exact camera here: pre-occlusion, pass-1 mask, and the composed mesh.
-/// The composed mesh must have zero within-1-mm competition; the older claim
-/// must be reproducible on the pass-1 baseline so this is a real reading.
+/// The composed mesh must have zero within-1-mm competition; the pass-1
+/// baseline must retain a non-trivial residual so this is a real reading.
+///
+/// 2026-12-23 re-baseline (vulva bed-boundary pass): rounding the dense dish
+/// and majora planforms aligned the layer and bed closely enough that the
+/// pass-1 residual fell 44.0% -> 3.97%. The 44% assertion was measuring the
+/// old rectangular geometry, not a fixed contract; keep the guard against a
+/// vacuous 0% pass-1 baseline at an empirical >2% floor, and keep the exact
+/// composed-mesh zero-competition / footprint assertions unchanged.
 #[test]
-fn closeup_front_44_percent_claim_is_not_stale() {
+fn closeup_front_pass1_baseline_has_residual_duplicate_coverage() {
     let f = Fixture::new();
     let c = cam(0.0, 2.0);
     let (bpos, blayer, blower) = welded_baseline(&f, false);
@@ -653,8 +660,8 @@ fn closeup_front_44_percent_claim_is_not_stale() {
     );
     // The stale review reading was a pass-1 (pre-clip) number.
     assert!(
-        dup(&whole) > 5.0,
-        "pass-1 baseline should show residual duplicate coverage, got {:.2}%",
+        dup(&whole) > 2.0,
+        "pass-1 baseline should still show residual duplicate coverage, got {:.2}%",
         dup(&whole)
     );
     assert!(

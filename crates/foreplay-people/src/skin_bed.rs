@@ -326,10 +326,18 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 fn dish_depth(x: f32, y: f32, y_pubis: f32, h: f32) -> f32 {
     let t = (y - y_pubis) / h;
     let ax = x.abs() / h;
-    let wx = 1.0 - smoothstep(0.014, 0.028, ax);
     let rise = smoothstep(-0.0140, -0.0010, t);
     let fall = 1.0 - smoothstep(0.0035, 0.0200, t);
-    0.0098 * rise * fall * wx
+    let core = rise * fall;
+    // Do not multiply the vertical rise/fall by a fixed x window: that drew
+    // a rectangular amphitheatre around the vulva.  Narrow the lateral
+    // feather continuously as the dish fades vertically so its support is a
+    // rounded leaf.  At full depth (the calibrated clit rows) this is the
+    // original window, widened slightly at the outer tail; at the top/bottom
+    // tips the feather contracts with the amplitude.
+    let half = core.sqrt().max(1e-4);
+    let wx = 1.0 - smoothstep(0.014 * half, 0.032 * half, ax);
+    0.0098 * core * wx
 }
 
 /// Midline x-relief restore (metres), linear through the four measured gap
