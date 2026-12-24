@@ -3,7 +3,7 @@
 //! those of the kind.
 
 use super::{
-    Coat, Eye, Film, Fin, Inside, Mouth, Plan, Scales, Seat, Spot, Teeth, flecks, soft_noise,
+    Coat, Eye, Film, Fin, Inside, Mouth, Plan, Scales, Seat, Spot, Teeth, flecks, grains, soft_noise,
 };
 use crate::coat::smooth;
 use crate::garibaldi::{along, noise};
@@ -461,10 +461,10 @@ fn paint(s: &Spot) -> Coat {
                 silver: 0.10,
                 ..Coat::dull(vec3(0.62, 0.59, 0.55))
             },
-            smooth(0.26, 0.08, up + 0.03 * fine),
+            smooth(0.26, 0.08, up + 0.03 * fine) * (1.0 - nose),
         );
         // Grains of black all over it, finer towards the lips.
-        let (d, own) = flecks(p * 620.0, 0.95);
+        let (d, own) = grains(s.q * 620.0);
         let grain = smooth(0.42, 0.22, d) * smooth(0.25, 0.75, own + 0.35 * cloud);
         h.colour *= 1.0 - 0.60 * grain * smooth(0.10, 0.35, up);
         h.silver *= 1.0 - 0.4 * grain;

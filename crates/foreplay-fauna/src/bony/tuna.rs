@@ -2,7 +2,7 @@
 //! Cortez and up to southern California. Measured on photographs.
 
 use super::{
-    Coat, Eye, Film, Fin, Finlets, Inside, Mouth, Plan, Scales, Seat, Spot, Teeth, flecks,
+    Coat, Eye, Film, Fin, Finlets, Inside, Mouth, Plan, Scales, Seat, Spot, Teeth, grains,
     soft_noise,
 };
 use crate::coat::smooth;
@@ -380,7 +380,7 @@ fn paint(s: &Spot) -> Coat {
             silver(vec3(0.26, 0.27, 0.29), 0.45),
             0.7 * smooth(0.050, 0.020, p.x) * smooth(0.018, 0.006, p.y),
         );
-        let (d, own) = flecks(p * 420.0, 0.95);
+        let (d, own) = grains(s.q * 420.0);
         h.colour *= 1.0 - 0.18 * smooth(0.35, 0.15, d) * own;
         c = c.over(h, head);
     }

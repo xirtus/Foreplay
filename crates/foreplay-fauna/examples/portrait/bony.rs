@@ -182,6 +182,7 @@ fn outside(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
         }
     }
     if fine >= 0.12 {
+        let start = tris.len();
         for (way, thick) in hide.teeth() {
             tube(
                 tris,
@@ -191,6 +192,11 @@ fn outside(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
                 10,
                 12,
             );
+        }
+        for t in &mut tris[start..] {
+            for c in &mut t.c {
+                c.colour = vec3(0.66, 0.63, 0.55);
+            }
         }
     }
 }
@@ -277,7 +283,7 @@ enum Home {
 
 fn home(plan: &Plan) -> Home {
     match plan.name {
-        "trout" => Home::River,
+        "trout" | "kingsalmon" | "piranha" => Home::River,
         "tuna" | "roosterfish" | "dorado" | "sardine" => Home::Blue,
         _ => Home::Reef,
     }

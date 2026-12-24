@@ -17,9 +17,10 @@ pub mod parrotfish;
 pub mod reef;
 pub mod trout;
 pub mod tuna;
+pub mod west;
 
 pub use body::{Finlet, Near};
-pub use hide::{Coat, Hide, Spot, Texel, flecks, past, soft_noise};
+pub use hide::{Coat, Hide, Spot, Texel, flecks, grains, past, soft_noise};
 
 use crate::garibaldi::{Line, along};
 use crate::swim::Stroke;
@@ -51,6 +52,8 @@ pub enum Teeth {
     None,
     /// A row of cones: how many on each side, and how long.
     Cones(u32, f32),
+    /// Three-cornered blades that shut like a trap.
+    Blades(u32, f32),
     /// Teeth grown together to a beak, this high.
     Beak(f32),
 }
@@ -288,6 +291,11 @@ pub static ALL: &[&Plan] = &[
     &tuna::YELLOWFIN,
     &kelp::GARIBALDI,
     &kelp::VERMILION,
+    &west::SHEEPHEAD,
+    &west::KELP_BASS,
+    &west::LINGCOD,
+    &west::KING_SALMON,
+    &west::PIRANHA,
     &reef::KING,
     &reef::BARBER,
     &reef::IDOL,

@@ -121,8 +121,10 @@ impl Hide {
     /// Teeth that stand alone: root, middle and tip, with their thickness.
     #[must_use]
     pub fn teeth(&self) -> Vec<([Vec3; 3], f32)> {
-        let Teeth::Cones(many, long) = self.plan.mouth.teeth else {
-            return Vec::new();
+        let (many, long, stout) = match self.plan.mouth.teeth {
+            Teeth::Cones(many, long) => (many, long, 0.17),
+            Teeth::Blades(many, long) => (many, long, 0.34),
+            _ => return Vec::new(),
         };
         let c = self.corner();
         let mut all = Vec::new();
@@ -146,7 +148,7 @@ impl Hide {
                         root + vec3(0.0, 0.85 * long * down, 0.0) + lean * 0.3,
                         root + vec3(0.0, 1.55 * long * down, 0.0) + lean,
                     ],
-                    0.17 * long,
+                    stout * long,
                 ));
             }
         }

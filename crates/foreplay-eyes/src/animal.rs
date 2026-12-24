@@ -90,6 +90,10 @@ pub enum AnimalEye {
     ReefGold,
     /// Sardine, roosterfish, dorado: bright silver.
     Silverside,
+    /// Sheephead: red.
+    Sheephead,
+    /// Red piranha: pale silver with a dark bar.
+    Piranha,
 }
 
 impl AnimalEye {
@@ -131,6 +135,8 @@ impl AnimalEye {
             Self::ReefDark => 5.5,
             Self::ReefGold => 5.0,
             Self::Silverside => 6.5,
+            Self::Sheephead => 8.0,
+            Self::Piranha => 6.5,
         }
     }
 
@@ -160,7 +166,9 @@ impl AnimalEye {
             | Self::Rockfish
             | Self::ReefDark
             | Self::ReefGold
-            | Self::Silverside => (0.22, Vec3::ONE, 0.20),
+            | Self::Silverside
+            | Self::Sheephead
+            | Self::Piranha => (0.22, Vec3::ONE, 0.20),
             Self::LeopardShark | Self::WhiteShark | Self::BatRay => (0.35, Vec3::ONE, 0.03),
             _ => (0.30, Vec3::ONE, 0.0),
         };
@@ -307,6 +315,22 @@ impl AnimalEye {
                 white: Vec3::new(0.30, 0.31, 0.31),
                 ..look(0.92, 0.47, round, [0.40, 0.37, 0.27], [0.12, 0.125, 0.12], [0.56, 0.50, 0.33])
                     .foil([0.30, 0.30, 0.25], 0.42)
+            },
+            Self::Sheephead => Look {
+                dome: 1.38,
+                drop: [0.0, 0.08],
+                zone: -0.02,
+                white: Vec3::new(0.34, 0.045, 0.045),
+                ..look(0.90, 0.50, round, [0.36, 0.085, 0.060], [0.20, 0.018, 0.018], [0.58, 0.28, 0.14])
+                    .foil([0.17, 0.018, 0.020], 0.40)
+            },
+            Self::Piranha => Look {
+                dome: 1.36,
+                drop: [0.0, 0.0],
+                zone: 0.03,
+                white: Vec3::new(0.40, 0.38, 0.30),
+                ..look(0.92, 0.42, round, [0.40, 0.34, 0.20], [0.16, 0.13, 0.075], [0.62, 0.50, 0.24])
+                    .foil([0.21, 0.17, 0.095], 0.44)
             },
             Self::LeopardShark => Look {
                 dome: 1.35,

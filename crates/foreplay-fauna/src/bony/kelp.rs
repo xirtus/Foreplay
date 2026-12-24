@@ -3,7 +3,7 @@
 use super::photo::Photo;
 use super::{
     Coat, Eye, Film, Fin, Inside, Mouth, PERCH, Plan, ROWER, SOFT, Scales, Seat, Spot, Teeth,
-    flecks, past, soft_noise,
+    grains, past, soft_noise,
 };
 use crate::coat::smooth;
 use crate::garibaldi::noise;
@@ -256,7 +256,7 @@ fn vermilion(s: &Spot) -> Coat {
     h = h.over(coat(vec3(0.52, 0.22, 0.16)), 0.7 * smooth(0.30, 0.12, s.up));
     c = c.over(h, head);
     // Fine dark grains.
-    let (d, own) = flecks(p * 330.0, 0.95);
+    let (d, own) = grains(s.q * 330.0);
     c.colour *= 1.0 - 0.35 * smooth(0.36, 0.18, d) * smooth(0.45, 0.8, own) * smooth(0.2, 0.5, s.up);
     let hem = smooth(0.62, 0.98, s.edge);
     c.colour *= 1.0 + 0.16 * (s.own - 0.5) - 0.26 * hem * smooth(-0.02, 0.02, s.cover);

@@ -12,6 +12,9 @@ use std::f32::consts::{PI, TAU};
 pub struct Spot {
     /// Seen from the side.
     pub p: Vec2,
+    /// Where it is in the round, for grains that must not streak where the
+    /// skin turns away from the side.
+    pub q: Vec3,
     /// From the belly 0 to the back 1.
     pub up: f32,
     /// How far round the body from the line of the side; above it is more
@@ -99,6 +102,23 @@ pub fn flecks(p: Vec2, loose: f32) -> (f32, f32) {
         }
     }
     best
+}
+
+/// The same as grains that fill space, of which the skin shows a cut.
+#[must_use]
+pub fn grains(p: Vec3) -> (f32, f32) {
+    let i = p.floor();
+    let own = |c: Vec3, k: f32| hash(vec2(c.x + 17.0 * c.z, c.y - 31.0 * c.z) + k);
+    let mut best = (f32::MAX, 0.0);
+    for k in 0..27 {
+        let c = i + vec3((k % 3) as f32 - 1.0, (k / 3 % 3) as f32 - 1.0, (k / 9) as f32 - 1.0);
+        let at = c + 0.5 + 0.95 * (vec3(own(c, 3.7), own(c, 41.3), own(c, 97.1)) - 0.5);
+        let d = p.distance(at);
+        if d < best.0 {
+            best = (d, own(c, 77.0));
+        }
+    }
+    (best.0 * 0.86, best.1)
 }
 
 const COLUMNS: usize = 600;
@@ -198,12 +218,13 @@ impl Hide {
     pub fn spot(&self, x: f32, a: f32) -> (Spot, f32) {
         let plan = self.plan;
         let (q, high, arc) = self.lattice(x, a);
-        let y = plan.flat(x, a).x;
-        let p = vec2(x, y);
+        let f = plan.flat(x, a);
+        let p = vec2(x, f.x);
         let (edge, on, row) = tile(q);
         (
             Spot {
                 p,
+                q: vec3(x, f.x, f.y),
                 up: a,
                 arc,
                 cover: self.behind(&self.cover, p),
