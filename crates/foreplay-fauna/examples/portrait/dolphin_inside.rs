@@ -56,6 +56,13 @@ pub fn build(tris: &mut Vec<Tri>, plan: &Plan, swim: Swim, deep: bool) {
             nape: 166.0,
             brain: vec3(13.0, 11.0, 15.0),
         },
+        Coat::Sperm => Kind {
+            spine: [11, 8, 24],
+            teeth: 22,
+            tooth: (8.0, 1.9),
+            nape: 166.0,
+            brain: vec3(9.0, 7.0, 10.0),
+        },
         Coat::Dolphin => Kind {
             spine: [13, 17, 27],
             teeth: 23,
@@ -482,8 +489,8 @@ impl Frame<'_> {
         c.egg(
             SOFT,
             Vec3::splat(0.006),
-            at(eye.x, eye.y, eye.z + ball * 0.42),
-            axes(ball * 0.5, ball * 0.4, ball * 0.18),
+            at(eye.x, eye.y, eye.z + ball * 0.66),
+            axes(ball * 0.62, ball * 0.50, ball * 0.26),
             0.0,
         );
         for k in 0..6 {
@@ -513,7 +520,7 @@ impl Frame<'_> {
     fn melon(&self, c: &mut Clay) {
         let nape = self.kind.nape;
         let blow = self.plan.blow * 1000.0;
-        let from = nape * if self.plan.crease > 0.0 { 0.34 } else { 0.17 };
+        let from = nape * if self.plan.crease > 0.0 { 0.34 } else { 0.085 };
         let to = blow - 7.0;
         let place = |u: f32, v: f32| {
             let x = from + (to - from) * u;
@@ -522,7 +529,10 @@ impl Frame<'_> {
             let a = 1.0 - 0.40 * r.abs();
             let ends = 13.0 * (1.0 - (4.0 * u * (1.0 - u)).powf(0.45));
             let p = self.wall(x, a, 5.0 + 11.0 * r.abs().powi(4) + ends);
-            self.w(p.x, p.y, p.z * r.signum()) * 0.001
+            // In front it runs down into the bone of the snout.
+            let nose = smooth(0.30, 0.0, u).powf(1.6);
+            let y = p.y + (self.lip(x) + 5.0 - p.y) * nose;
+            self.w(p.x, y, p.z * r.signum() * (1.0 - 0.25 * nose)) * 0.001
         };
         sheet(c.tris, SOFT, 160, 120, |u, v| {
             let n = bent(place, u.clamp(0.004, 0.996), v.clamp(0.004, 0.996));
@@ -795,7 +805,7 @@ impl Frame<'_> {
             self.fan(
                 c,
                 s,
-                &|u| vec2(nape * 0.10, low + (high - low) * u),
+                &|u| vec2(nape * 0.22, low + (high - low) * u),
                 &|u| vec2(last + 12.0, low + (high - low) * u),
                 (3.2, 1.6, cords),
                 DEEP * 1.9,
@@ -825,44 +835,125 @@ impl Frame<'_> {
         let mid = |u: f32, v: f32| (on(1.0, u, v) + on(-1.0, u, v)) * 0.5;
         if let Fin::Flipper(side) = fin {
             let arm = self.plan.arm * 1000.0;
-            // The broader the paddle, the stouter its bones.
-            let stout = (mid(1.0, 0.4).distance(mid(0.0, 0.4)) / 55.0).max(1.0);
-            let head = self.w(arm.x + 12.0, arm.y + 8.0, (arm.z - 6.0) * side);
-            c.bone(head, mid(0.44, 0.27), 10.5 * stout.sqrt());
-            c.egg(BONE, IVORY, head, axes(10.0, 9.5, 9.0), 0.03);
-            for (u, r) in [(0.30f32, 7.0f32), (0.62, 5.6)] {
-                c.bone(mid(u, 0.285), mid(u + 0.02, 0.45), r * stout);
+            // Bones of a paddle are flat plates, narrow in the middle, that
+            // together fill most of it. Each from one place to another in
+            // the fin, half as wide as given at its ends.
+            // They lie in a sole of gristle that has the shape of the paddle.
+            for face in [1.0f32, -1.0] {
+                let sole = |u: f32, v: f32| {
+                    let (u, v) = (0.03 + 0.94 * u, 0.24 + 0.74 * v);
+                    on(face, u, v).lerp(on(-face, u, v), 0.34) * 0.001
+                };
+                sheet(c.tris, MEAT, 60, 120, |u, v| {
+                    let n = bent(sole, u.clamp(0.02, 0.98), v.clamp(0.01, 0.99));
+                    let out = self.swim.way(Plan::out(fin) * face);
+                    let n = if n.dot(out) < 0.0 { -n } else { n };
+                    let warm = 0.15 * noise(vec2(u * 9.0, v * 14.0));
+                    let tan = vec3(0.210, 0.085, 0.065) * (1.0 + warm);
+                    let mut q = corner(sole(u, v), n, tan);
+                    q.uv = vec2(u * 1.8, v * 60.0);
+                    q
+                });
             }
-            c.bone(mid(0.80, 0.27), mid(0.90, 0.31), 2.8 * stout);
-            for u in [0.22f32, 0.40, 0.58, 0.74] {
-                c.egg(
-                    BONE,
-                    IVORY,
-                    mid(u, 0.485),
-                    axes(4.4 * stout, 4.0 * stout, 3.0),
-                    0.08,
+            let mut plate = |from: Vec2, to: Vec2, wide: [f32; 2], waist: f32, full: f32| {
+                let place = |s: f32, t: f32| {
+                    let q = from.lerp(to, t);
+                    let (sa, ca) = (s * TAU).sin_cos();
+                    let round = (1.0 - (2.0 * t - 1.0).abs().powi(9)).max(0.0).sqrt();
+                    let thin = 1.0 - waist * (t * PI).sin().powi(2);
+                    let half = (wide[0] + (wide[1] - wide[0]) * t) * thin * round;
+                    let u = (q.x + half * ca.signum() * ca.abs().powf(0.75)).clamp(0.02, 0.98);
+                    let up = 0.5 + 0.5 * full * sa.signum() * sa.abs().powf(0.7) * round;
+                    on(-1.0, u, q.y).lerp(on(1.0, u, q.y), up) * 0.001
+                };
+                sheet(c.tris, BONE, 48, 40, |s, t| {
+                    let n = bent(place, s, t.clamp(0.02, 0.98));
+                    let core = (place(0.0, t) + place(0.5, t)) * 0.5;
+                    let out = place(s, t) - core;
+                    let n = if n.dot(out) < 0.0 { -n } else { n };
+                    let mut q = corner(place(s, t), n, IVORY);
+                    q.uv = vec2(s * 2.0, t * 24.0);
+                    q
+                });
+            };
+            plate(
+                vec2(0.46, 0.100),
+                vec2(0.45, 0.285),
+                [0.17, 0.27],
+                0.22,
+                0.95,
+            );
+            plate(
+                vec2(0.27, 0.295),
+                vec2(0.27, 0.465),
+                [0.17, 0.18],
+                0.16,
+                0.90,
+            );
+            plate(
+                vec2(0.64, 0.295),
+                vec2(0.65, 0.465),
+                [0.14, 0.13],
+                0.24,
+                0.86,
+            );
+            plate(vec2(0.84, 0.275), vec2(0.88, 0.335), [0.05, 0.03], 0.0, 0.8);
+            for (u, v, half) in [
+                (0.17f32, 0.498f32, 0.055f32),
+                (0.31, 0.492, 0.065),
+                (0.46, 0.500, 0.062),
+                (0.61, 0.493, 0.062),
+                (0.75, 0.500, 0.050),
+            ] {
+                plate(
+                    vec2(u, v - 0.021),
+                    vec2(u, v + 0.021),
+                    [half, half],
+                    -0.12,
+                    0.82,
                 );
             }
             // Five fingers; the second and the third are long.
             let fingers = [
-                (0.12f32, 1usize, 0.60f32),
-                (0.29, 7, 0.955),
-                (0.47, 6, 0.900),
-                (0.65, 3, 0.74),
-                (0.80, 2, 0.64),
+                (0.10f32, 2usize, 0.625f32, 0.055f32),
+                (0.28, 7, 0.955, 0.086),
+                (0.48, 6, 0.910, 0.084),
+                (0.67, 4, 0.770, 0.074),
+                (0.83, 2, 0.640, 0.055),
             ];
-            for (u, count, end) in fingers {
+            for (u, count, end, half) in fingers {
+                let sum: f32 = (0..count).map(|j| 1.0 - 0.075 * j as f32).sum();
+                let mut v = 0.533;
                 for j in 0..count {
-                    let v = |t: f32| 0.515 + (end - 0.515) * (j as f32 + t) / count as f32;
-                    let thick = 3.6 * stout * (1.0 - 0.55 * j as f32 / count as f32);
-                    let lean = |v: f32| u + (u - 0.45) * 0.30 * (v - 0.5);
-                    c.bone(
-                        mid(lean(v(0.03)), v(0.03)),
-                        mid(lean(v(0.96)), v(0.96)),
-                        thick,
+                    let long = (end - 0.533) * (1.0 - 0.075 * j as f32) / sum;
+                    let lean = |v: f32| u + (u - 0.42) * 0.22 * (v - 0.5);
+                    let small = |k: f32| half * (1.0 - 0.45 * k / count as f32);
+                    plate(
+                        vec2(lean(v), v),
+                        vec2(lean(v + long), v + long * 0.86),
+                        [small(j as f32), small(j as f32 + 0.8)],
+                        0.20,
+                        0.80,
                     );
+                    v += long;
                 }
             }
+            // The ball of the shoulder.
+            let head = self.w(arm.x + 12.0, arm.y + 8.0, (arm.z - 6.0) * side);
+            let stout = mid(1.0, 0.2).distance(mid(0.0, 0.2)) / 55.0;
+            c.rod(
+                BONE,
+                IVORY,
+                &[head, mid(0.46, 0.05), mid(0.46, 0.13)],
+                |_| 8.0 * stout.sqrt(),
+            );
+            c.egg(
+                BONE,
+                IVORY,
+                head,
+                axes(10.0, 9.5, 9.0).map(|h| h * stout.max(1.0).sqrt()),
+                0.03,
+            );
             for k in 0..7 {
                 let u = 0.20 + 0.60 * k as f32 / 6.0;
                 c.rod(
@@ -877,7 +968,7 @@ impl Frame<'_> {
                 c.meat(
                     RED * 1.15,
                     &[mid(u, 0.12), mid(u, 0.26), mid(u * 0.9 + 0.05, 0.44)],
-                    3.6 * stout,
+                    2.7 * stout.max(1.0),
                 );
             }
             return;
