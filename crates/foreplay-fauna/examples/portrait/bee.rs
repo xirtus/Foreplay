@@ -2,6 +2,8 @@
 //! its left is +z; its middle is the middle of the chest. Proportions and
 //! colours follow measured photographs (iNaturalist, CC0).
 
+use crate::bee_inside::{SHIFT, cut, gone_chest, gone_head, gone_rear};
+use crate::hummingbird_inside::{BONE, SOFT, look};
 use crate::macaw::tube;
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{FUR, corner, hair, sheet, smooth};
@@ -42,7 +44,8 @@ pub struct Bee {
 }
 
 impl Bee {
-    pub fn new(cell: f32, at: Vec3, turn: Quat, rng: &mut Rng) -> Self {
+    /// `open` cuts its left side away: 1 to the muscles, 2 to the organs.
+    pub fn new(cell: f32, open: u8, at: Vec3, turn: Quat, rng: &mut Rng) -> Self {
         let mut tris = Vec::new();
         let skin = nets(vec3(1.3, -3.4, -2.1), vec3(4.4, 1.5, 2.1), cell, &head);
         for t in &skin.tris {
@@ -80,9 +83,36 @@ impl Bee {
         });
         let end = tris.len();
         coat(&mut tris, [skull, trunk, end], rng);
+        if open > 0 {
+            let loose = tris.split_off(end);
+            let shell = tris;
+            tris = cut(&shell[..skull], gone_head, LIMB);
+            tris.append(&mut cut(&shell[skull..trunk], gone_chest, LIMB));
+            tris.append(&mut cut(&shell[trunk..], gone_rear, LIMB));
+            // Of its coat what stands on the rest.
+            tris.extend(loose.into_iter().filter(|t| {
+                let p = t.c[0].p;
+                let gone = if p.x < -2.35 {
+                    gone_rear(p)
+                } else if head(p) < chest(p) {
+                    gone_head(p)
+                } else {
+                    gone_chest(p)
+                };
+                gone < -0.06
+            }));
+            crate::bee_inside::build(&mut tris, open == 2);
+        }
         mouth(&mut tris);
+        if open > 0 {
+            // The left great eye goes with its side of the head.
+            tris.retain(|t| t.kind != EYE || t.c[0].p.z < 0.0);
+        }
         legs(&mut tris, rng);
         for (i, h) in hinges().iter().enumerate() {
+            if open > 0 && i % 2 == 0 {
+                continue;
+            }
             let sail = &SAILS[i / 2];
             let put = |p: Vec2| h.at + h.turn * vec3(p.x, p.y, sail.height(p));
             sheet(&mut tris, WING + i as u16, 620, 220, |u, v| {
@@ -100,6 +130,9 @@ impl Bee {
         for _ in 0..420 {
             let d = jitter(rng).normalize_or(Vec3::Y);
             let p = d * vec3(2.4, 2.25, 2.3) * (0.93 + 0.12 * rng.next());
+            if open > 0 && gone_chest(p) > -0.1 {
+                continue;
+            }
             grain(
                 &mut tris,
                 p,
@@ -131,6 +164,15 @@ impl Bee {
         };
         let near = smooth(0.030, 0.006, fine);
         Some(match kind {
+            k if (BONE + SHIFT..=SOFT + SHIFT).contains(&k) => {
+                let c = Corner {
+                    p: c.p * 24.0,
+                    uv: vec2(c.uv.x, c.uv.y * 24.0),
+                    ..*c
+                };
+                let (colour, rough, gloss, n) = look(k - SHIFT, &c);
+                plain(colour, rough, gloss, n)
+            }
             SHELL => {
                 // Horn, pitted where the hairs stand.
                 let q = c.p * 13.0;

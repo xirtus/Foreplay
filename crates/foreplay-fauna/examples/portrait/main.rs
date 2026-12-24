@@ -1,11 +1,12 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod batray;
 mod batray_inside;
 mod beast;
 mod bee;
+mod bee_inside;
 mod camel;
 mod condor;
 mod condor_inside;
@@ -1861,8 +1862,13 @@ fn garden_bee(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
     let mut rng = Rng(5);
     let turn = Quat::from_rotation_y(0.35) * Quat::from_rotation_z(-0.10);
+    let open = match what {
+        "bee-muscles" => 1,
+        "bee-inside" => 2,
+        _ => 0,
+    };
     let cell = if what == "bee-head" { 0.018 } else { 0.026 };
-    let mut bee = bee::Bee::new(cell, vec3(1.6, 6.2, 0.6), turn, &mut rng);
+    let mut bee = bee::Bee::new(cell, open, vec3(1.6, 6.2, 0.6), turn, &mut rng);
     let mut tris = std::mem::take(&mut bee.tris);
     flower(&mut tris, &mut rng);
     println!("{} triangles", tris.len());
@@ -1893,6 +1899,12 @@ fn garden_bee(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             bee.put(vec3(2.7, -0.7, 0.3)),
             0.052,
             0.60,
+        ),
+        "bee-muscles" | "bee-inside" => (
+            vec3(38.0, 20.0, 88.0),
+            bee.put(vec3(-2.35, -1.25, 0.0)),
+            0.108,
+            0.45,
         ),
         "bee-wing" => (
             vec3(-12.0, 78.0, 44.0),
