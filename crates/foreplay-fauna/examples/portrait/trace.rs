@@ -85,6 +85,8 @@ pub struct Hit {
     pub v: f32,
 }
 
+pub type Water<'a> = dyn Fn(Vec3, f32) -> (Vec3, Vec3) + Sync + 'a;
+
 pub struct Scene<'a> {
     pub tris: Vec<Tri>,
     nodes: Vec<Node>,
@@ -99,6 +101,9 @@ pub struct Scene<'a> {
     pub sunlight: Vec3,
     /// Half its width, as a tangent.
     pub sun_size: f32,
+    /// What water leaves of the light on its way to the eye, and what it
+    /// adds, for a direction and a length.
+    pub water: Option<&'a Water<'a>>,
 }
 
 pub struct Lens {
@@ -145,6 +150,7 @@ impl<'a> Scene<'a> {
             sun: sun.normalize(),
             sunlight,
             sun_size,
+            water: None,
         }
         .build()
     }
@@ -242,7 +248,7 @@ impl<'a> Scene<'a> {
     fn trace(&self, mut from: Vec3, mut d: Vec3, fine: f32, rng: &mut Rng) -> Vec3 {
         let (mut sum, mut left) = (Vec3::ZERO, Vec3::ONE);
         for bounce in 0..5 {
-            let Some((_, m, p, face)) =
+            let Some((hit, m, p, face)) =
                 self.cast(from, d, 1e6, if bounce == 0 { fine } else { 0.0 })
             else {
                 sum += left
@@ -253,6 +259,10 @@ impl<'a> Scene<'a> {
                     };
                 break;
             };
+            if let (0, Some(water)) = (bounce, self.water) {
+                let (stays, adds) = water(d, hit.t);
+                (left, sum) = (stays, adds);
+            }
             let mut n = if m.n.dot(face) < 0.0 { -m.n } else { m.n };
             if n.dot(d) > -0.02 {
                 n = (n - d * (n.dot(d) + 0.02)).normalize();
@@ -335,9 +345,13 @@ impl<'a> Scene<'a> {
     /// Light along a ray through clear things: each layer lets `through`
     /// pass straight on and glows with `colour`, more where it is seen aslant.
     /// Water takes `murk` of it for each length of the way past the focus.
+    /// A face with a `film` bounds jelly: `film.x` is what each length of the
+    /// way in it scatters, and such a face also mirrors, and bends what is
+    /// seen behind it.
     fn clear(&self, from: Vec3, d: Vec3, focus: f32, murk: f32) -> Vec3 {
         let (mut sum, mut left, mut start) = (Vec3::ZERO, Vec3::ONE, 0.0);
-        for _ in 0..160 {
+        let (mut within, mut seen) = (None::<(f32, f32)>, d);
+        for _ in 0..200 {
             let Some(h) = self.nearest(from, d, start, 1e6) else {
                 break;
             };
@@ -347,8 +361,25 @@ impl<'a> Scene<'a> {
             let Some(m) = (self.matter)(kind, &c, true, 0.0) else {
                 continue;
             };
-            let aslant = 1.0 / c.n.dot(d).abs().max(0.07);
             let far = (-(h.t - focus).max(0.0) * murk).exp();
+            let across = c.n.dot(d);
+            if m.film.x > 0.0 {
+                if let Some((since, thick)) = within.take() {
+                    let stop = (1.0 - (-(h.t - since) * thick).exp()) * far;
+                    sum += left * stop * m.colour;
+                    left *= 1.0 - stop;
+                } else {
+                    within = Some((h.t, m.film.x));
+                }
+                let n = if across > 0.0 { -c.n } else { c.n };
+                let fresnel = 0.004 + 0.30 * (1.0 - across.abs()).powi(4);
+                let back = d - n * 2.0 * d.dot(n);
+                let glint = back.dot(self.sun).max(0.0).powf(m.film.y);
+                sum += left * far * fresnel * (self.sky)(back);
+                sum += left * far * (0.02 + fresnel) * glint * self.sunlight;
+                seen = (seen - n * 0.05 * (1.0 - across.abs())).normalize();
+            }
+            let aslant = 1.0 / across.abs().max(0.07);
             let stop = (Vec3::ONE - m.through.powf(aslant)) * far;
             sum += left * stop * m.colour;
             left *= Vec3::ONE - stop;
@@ -356,7 +387,7 @@ impl<'a> Scene<'a> {
                 return sum;
             }
         }
-        sum + left * (self.backdrop)(d)
+        sum + left * (self.backdrop)(seen)
     }
 
     /// As `picture`, of things light goes straight through.

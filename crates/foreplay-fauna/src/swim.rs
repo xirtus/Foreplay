@@ -25,6 +25,8 @@ pub struct Stroke {
     pub row: f32,
     /// The tightest it turns, in radians a second.
     pub turn: f32,
+    /// Its tail beats up and down, as that of a whale, not from side to side.
+    pub rises: bool,
 }
 
 /// One that swims. Its bones are the trunk, the joints of its spine from
@@ -113,8 +115,14 @@ impl Swimmer {
         let wave = |late: f32| (self.phase * TAU - late).sin();
         let lean = (-0.16 * self.bend * self.speed / slow.max(0.01)).clamp(-0.4, 0.4);
         // The head swings a little against the tail.
-        let trunk = Quat::from_rotation_y(self.yaw - 0.10 * hard * wave(-0.6))
-            * Quat::from_rotation_x(-self.tilt + 0.02 * (t * 0.9).sin())
+        let nod = -0.10 * hard * wave(-0.6);
+        let (aside, nod) = if self.stroke.rises {
+            (0.0, nod)
+        } else {
+            (nod, 0.0)
+        };
+        let trunk = Quat::from_rotation_y(self.yaw + aside)
+            * Quat::from_rotation_x(-self.tilt + nod + 0.02 * (t * 0.9).sin())
             * Quat::from_rotation_z(lean + 0.03 * (t * 0.7).sin());
         let mut joints = vec![(trunk, self.at)];
         for k in 1..=spine {
@@ -122,7 +130,12 @@ impl Swimmer {
             let share = k as f32 / (spine * (spine + 1)) as f32 * 2.0;
             // It curves into its turn.
             let curve = -0.30 * self.bend / spine as f32;
-            let turn = Quat::from_rotation_y(hard * share * wave(lag * k as f32) + curve);
+            let beat = hard * share * wave(lag * k as f32);
+            let turn = if self.stroke.rises {
+                Quat::from_rotation_y(curve) * Quat::from_rotation_x(beat)
+            } else {
+                Quat::from_rotation_y(beat + curve)
+            };
             joints.push((
                 (up * turn).normalize(),
                 start + up * (self.rest[k] - self.rest[k - 1]),
