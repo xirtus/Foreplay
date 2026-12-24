@@ -3,10 +3,10 @@
 //!
 //! What the tool draws is a plain painted mesh. A game that wants the plants with their own skin
 //! and their own sway takes [`SeaGrown`] out of [`Grown::native`].
-use crate::{Dial, Ground, MATERIALS, SeaLod, SeaMesh, SeaPlant, Skin, Style, habit, kelp, knobs};
+use crate::{Dial, Ground, MATERIALS, SeaLod, SeaMesh, SeaPlant, Style, habit, kelp, knobs};
 use foreplay_bouquet::{
-    Ask, Card, Changes, Draw, Family, Grown, Habits, Kind, Lod, Matter, OnLine, Part, Setting,
-    SettingKind, Settings, Turn, Value, Vertex,
+    Ask, Card, Draw, Family, Grown, Habits, Kind, Lod, Matter, OnLine, Part, Setting, SettingKind,
+    Settings, Turn, Value, Vertex,
 };
 use std::sync::Arc;
 
@@ -291,7 +291,8 @@ fn paint(mesh: &SeaMesh, leaves: bool) -> Lod {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use foreplay_bouquet::Shelf;
+    use crate::Skin;
+    use foreplay_bouquet::{Changes, Shelf};
 
     #[test]
     fn all_plants_stand_on_the_shelf_and_grow() {
