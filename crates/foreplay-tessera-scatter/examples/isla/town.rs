@@ -14,7 +14,7 @@ use foreplay_homestead::plan::{self, HouseBrief, HouseForm};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::city_paris::{HaussmannSpec, haussmann};
 use foreplay_polyamour::landmark_set::landmark;
-use foreplay_polyamour::morocco_riad::{RiadSpec, fes_riad};
+use foreplay_polyamour::morocco_riad::{ADDED, FRONT, RiadSpec, SHUTTER, fes_riad};
 use foreplay_polyamour::sf_victorian::{RowHouseSpec, RowStyle, row_house};
 use foreplay_polyamour::skyline_kit::Mesher;
 
@@ -186,7 +186,7 @@ impl Place<'_> {
     }
 
     /// The ground under everything, a little below the streets.
-    fn sheet(&self, s: &mut Scene, looks: &dyn Fn(usize) -> [f64; 2]) {
+    fn sheet(&self, s: &mut Scene, looks: &dyn Fn(usize) -> [f64; 2], dirt: &dyn Fn(usize) -> bool) {
         let plan = streets();
         let cell = |p: DVec2| (p / CELL).floor().as_ivec2();
         let mut own: HashMap<IVec2, [f64; 2]> = HashMap::new();
@@ -197,6 +197,15 @@ impl Place<'_> {
             for c in (lo.y..=hi.y).flat_map(|y| (lo.x..=hi.x).map(move |x| IVec2::new(x, y))) {
                 if holds(&b.kerb, (c.as_dvec2() + 0.5) * CELL) {
                     own.insert(c, mark);
+                }
+            }
+        }
+        // the land under a trodden lane is trodden as well, where it comes up through it
+        for w in plan.ways.iter().filter(|w| w.name.is_none() && dirt(w.district)) {
+            for p in fine(&w.line, CELL * 0.4) {
+                let (lo, hi) = (cell(p - w.half - CELL), cell(p + w.half + CELL));
+                for c in (lo.y..=hi.y).flat_map(|y| (lo.x..=hi.x).map(move |x| IVec2::new(x, y))) {
+                    own.entry(c).or_insert_with(|| looks(w.district));
                 }
             }
         }
@@ -440,7 +449,7 @@ impl Place<'_> {
         let level = hi + 0.06;
         k.put(s, DVec3::new(front.x, level, front.y), yaw);
         self.book.borrow_mut().sites.push(Site { district: district as u8, what, model, at: middle.as_vec2(), size: DVec2::new(k.width, k.depth).as_vec2(), yaw: Some(yaw as f32), floors: k.floors });
-        if level - lo > 0.05 {
+        if level - lo > k.roots.max(0.05) {
             s.put(foot, DVec3::new(middle.x, lo - 0.6, middle.y), yaw, DVec3::new(k.width - 0.1, level - lo + 0.62, k.depth - 0.1), 0.0);
         }
     }
@@ -777,10 +786,28 @@ fn south(stuff: Stuff, tint: f32) -> Skin {
 }
 
 /// Lime washes of a Moroccan town: white, cream, ochre and the pink earth of Marrakech.
-const WASHES: [[f32; 3]; 9] = [
-    [0.66, 0.40, 0.28], [0.70, 0.58, 0.42], [0.60, 0.33, 0.23], [0.72, 0.68, 0.60], [0.64, 0.45, 0.30], [0.68, 0.36, 0.26], [0.58, 0.42, 0.29], [0.73, 0.64, 0.50], [0.56, 0.29, 0.20],
-];
-
+/// A house of the Medina, painted its own way: the lane side washed anew, the sides left to the
+/// weather, what was added on top in whatever was at hand.
+fn medina(stuff: Stuff, tint: f32, k: usize) -> Skin {
+    const FRONTS: [[f32; 3]; 6] = [[0.76, 0.73, 0.66], [0.72, 0.60, 0.43], [0.64, 0.37, 0.25], [0.70, 0.50, 0.36], [0.74, 0.70, 0.58], [0.40, 0.52, 0.62]];
+    const WOODS: [[f32; 3]; 5] = [[0.05, 0.22, 0.26], [0.07, 0.24, 0.13], [0.22, 0.12, 0.06], [0.08, 0.17, 0.36], [0.30, 0.17, 0.08]];
+    const CLOTHS: [[f32; 3]; 6] = [[0.44, 0.07, 0.05], [0.66, 0.63, 0.56], [0.09, 0.15, 0.34], [0.62, 0.38, 0.06], [0.16, 0.30, 0.16], [0.50, 0.20, 0.28]];
+    const SIDES: [[f32; 3]; 6] = [[0.66, 0.47, 0.30], [0.58, 0.30, 0.19], [0.70, 0.63, 0.50], [0.47, 0.34, 0.23], [0.72, 0.52, 0.36], [0.55, 0.45, 0.35]];
+    let own = SIDES[(k * 5 + 1) % 6];
+    match stuff {
+        Stuff::Plaster | Stuff::Stucco => Skin::Colour(
+            if tint == FRONT { FRONTS[(k * 5 + 2) % 6] } else if tint == ADDED { [own, [0.52, 0.47, 0.40], FRONTS[(k + 1) % 5]][k % 3] } else { own },
+            Kind::Lime,
+        ),
+        Stuff::Adobe => Skin::Colour([0.46, 0.33, 0.23], Kind::Lime),
+        Stuff::PaintedWood if tint == SHUTTER => Skin::Colour(WOODS[(k * 3 + 1) % 5], Kind::Paint),
+        Stuff::Terracotta => Skin::Colour([0.40, 0.19, 0.10], Kind::Shingles),
+        Stuff::Cloth => Skin::Colour(CLOTHS[(tint as usize + k) % 6], Kind::Paint),
+        Stuff::Steel => Skin::Colour([0.35, 0.35, 0.36], Kind::Metal),
+        Stuff::Lead => Skin::Colour([0.62, 0.62, 0.60], Kind::Paint),
+        own => south(own, tint),
+    }
+}
 /// A whole wooden or brick house of `foreplay-homestead`, as seen from the street.
 fn homestead(brief: &HouseBrief) -> Loose {
     let clay = [[0.30, 0.115, 0.075], [0.24, 0.10, 0.075], [0.40, 0.25, 0.15], [0.21, 0.125, 0.09], [0.50, 0.44, 0.34], [0.33, 0.15, 0.09]][(brief.seed / 3) as usize % 6];
@@ -859,15 +886,12 @@ fn set(s: &mut Scene, quarter: Quarter) -> Res<Set> {
             Look { ground: [0.85, 0.05], trees: 11.0, ..base }
         }
         Quarter::Medina | Quarter::Mosques => {
-            for k in 0..9u64 {
+            for k in 0..12u64 {
                 let f = |i: u32| f64::from(unit(k as u32 * 17 + i));
-                let spec = RiadSpec { seed: 5 + k, court: 3.8 + 4.6 * f(1), room: 2.4 + 0.8 * f(2), ground_storey: 3.9 + 1.9 * f(3), upper_storey: 2.9 + 1.3 * f(4), door: 2.2, furnished: false, ..Default::default() };
-                kits.push(Box::new(move || Ok(Loose::of_model(&bent(fes_riad(&spec).map_err(|e| e.to_string())?, &format!("riad {k}"), 1350), 0.03, LIGHT, &|stuff, tint| match (stuff, south(stuff, tint)) {
-                    (Stuff::Plaster | Stuff::Stucco, Skin::Colour(_, kind)) => Skin::Colour(WASHES[k as usize], kind),
-                    (_, own) => own,
-                }))));
+                let spec = RiadSpec { seed: 5 + k, court: 4.45 + 4.0 * f(1), room: 2.4 + 0.8 * f(2), ground_storey: 3.9 + 1.9 * f(3), upper_storey: 2.9 + 1.3 * f(4), door: 2.2, furnished: false, grown: true, roots: 6.0, ..Default::default() };
+                kits.push(Box::new(move || Ok(Loose::of_model(&bent(fes_riad(&spec).map_err(|e| e.to_string())?, &format!("riad {k}"), 1350), 0.02, 2 * LIGHT, &|stuff, tint| medina(stuff, tint, k as usize)).roots(6.0))));
             }
-            Look { paving: LAND, ground: [0.0, 0.8], gap: [-0.3, 1.0], crooked: 0.05, ..base }
+            Look { paving: LAND, ground: [0.0, 0.8], gap: [-0.25, 0.3], crooked: 0.04, ..base }
         }
         Quarter::MainStreet => {
             for k in 0..8 {
@@ -976,7 +1000,7 @@ pub fn all(s: &mut Scene, isla: &Isla, book: &RefCell<Draft>, only: &dyn Fn(&Dis
         }
     }
     let look = |d: usize| sets.get(&DISTRICTS[d].quarter).map(|s| s.look);
-    p.sheet(s, &|d| look(d).map_or([0.5, 0.2], |l| l.ground));
+    p.sheet(s, &|d| look(d).map_or([0.5, 0.2], |l| l.ground), &|d| look(d).is_some_and(|l| l.paving == LAND));
     p.roadways(s, &|d| look(d).map_or(mat::ASPHALT, |l| l.paving), &here);
     p.pavements(s, &here);
     p.rims(s, &here);

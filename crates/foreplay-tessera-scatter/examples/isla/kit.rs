@@ -33,6 +33,8 @@ pub enum Kind {
     Rear,
     /// Old plaster of a side wall that a neighbour once hid. 7 and 8 mean wrecked in the shader.
     Side = 9,
+    /// Lime on old rubble and earth, washed over many times.
+    Lime = 10,
 }
 
 /// How a piece is drawn.
@@ -47,6 +49,9 @@ pub enum Skin {
 pub fn packed(c: [f32; 3]) -> f32 {
     c.iter().fold(0.0, |n, &x| n * 32.0 + (x.clamp(0.0, 1.0).sqrt() * 31.0).round())
 }
+
+/// What stays smooth when a house gives up detail.
+const SMOOTH: Option<(Kind, f32)> = Some((Kind::Lime, 0.008));
 
 #[derive(Clone, Debug, Default)]
 struct Joined {
@@ -64,18 +69,25 @@ fn facing(n: [f32; 3]) -> u8 {
 impl Joined {
     /// Joins vertices that share a cell of `size` metres and drops what shrinks to nothing.
     fn coarser(&self, size: f32) -> Self {
-        let cell = |p: [f32; 3]| p.map(|x| (x / size).round() as i32);
+        self.coarser_but(size, None)
+    }
+
+    /// The same, with cells no larger than `least` for one kind of surface: a wide bent wall would
+    /// go up and down in steps as deep as a cell, and each step draws a black line in low sun.
+    fn coarser_but(&self, size: f32, least: Option<(Kind, f32)>) -> Self {
+        let fine = |v: &ScatterVertex| least.is_some_and(|(k, _)| v.aux == f32::from(k as u8));
+        let cell = |v: &ScatterVertex| { let s = least.filter(|_| fine(v)).map_or(size, |l| l.1.min(size)); v.pos.map(|x| (x / s).round() as i32) };
         // each axis on its own: the edges of two boards that overlap stay at one height even where one
         // lies in front of the other, else light shows between them
-        let mut spot: [HashMap<i32, f32>; 3] = Default::default();
+        let mut spot: [HashMap<(i32, bool), f32>; 3] = Default::default();
         let mut known: HashMap<([i32; 3], u8, u32), u32> = HashMap::new();
         let mut out = Self::default();
         let to: Vec<u32> = self
             .vertices
             .iter()
             .map(|v| {
-                let c = cell(v.pos);
-                let pos = [0, 1, 2].map(|k| *spot[k].entry(c[k]).or_insert(v.pos[k]));
+                let c = cell(v);
+                let pos = [0, 1, 2].map(|k| *spot[k].entry((c[k], fine(v))).or_insert(v.pos[k]));
                 *known.entry((c, facing(v.normal), v.uv[0].to_bits() ^ v.aux.to_bits().rotate_left(9))).or_insert_with(|| {
                     out.vertices.push(ScatterVertex { pos, ..*v });
                     out.vertices.len() as u32 - 1
@@ -85,9 +97,9 @@ impl Joined {
         // layers that fall together are one
         let mut laid = HashSet::new();
         for t in self.indices.chunks_exact(3) {
-            let mut c = [t[0], t[1], t[2]].map(|i| cell(self.vertices[i as usize].pos));
+            let mut c = [t[0], t[1], t[2]].map(|i| cell(&self.vertices[i as usize]));
             c.sort_unstable();
-            if c[0] != c[1] && c[1] != c[2] && laid.insert((c, facing(self.vertices[t[0] as usize].normal))) {
+            if c[0] != c[1] && c[1] != c[2] && laid.insert((c, facing(self.vertices[t[0] as usize].normal), fine(&self.vertices[t[0] as usize]))) {
                 out.indices.extend(t.iter().map(|&i| to[i as usize]));
             }
         }
@@ -125,6 +137,8 @@ pub struct Kit {
     pub width: f64,
     pub depth: f64,
     pub floors: u8,
+    /// How far its walls go into the ground by themselves.
+    pub roots: f64,
     pub triangles: usize,
 }
 
@@ -135,9 +149,14 @@ pub struct Loose {
     width: f64,
     depth: f64,
     pub floors: u8,
+    roots: f64,
 }
 
 impl Loose {
+    pub fn roots(self, roots: f64) -> Self {
+        Self { roots, ..self }
+    }
+
     pub fn floors(self, floors: usize) -> Self {
         Self { floors: floors.clamp(1, 200) as u8, ..self }
     }
@@ -152,7 +171,7 @@ impl Loose {
                 (s.protos.len() as u32 - 1, a)
             })
             .collect();
-        Kit { parts, width: self.width, depth: self.depth, floors: self.floors, triangles }
+        Kit { parts, width: self.width, depth: self.depth, floors: self.floors, roots: self.roots, triangles }
     }
 }
 
@@ -263,7 +282,7 @@ impl Pile {
             if count(&self) <= most {
                 break;
             }
-            self.0.values_mut().for_each(|j| *j = j.coarser(cell));
+            self.0.values_mut().for_each(|j| *j = j.coarser_but(cell, SMOOTH));
             finest = cell;
         }
         let mut parts: Vec<_> = self.0.into_iter().filter(|(_, j)| !j.indices.is_empty()).collect();
@@ -298,7 +317,7 @@ impl Pile {
                 (material, f32::from_bits(a), lods)
             })
             .collect();
-        Loose { parts: ids, width, depth, floors: 1 }
+        Loose { parts: ids, width, depth, floors: 1, roots: 0.0 }
     }
 }
 
@@ -330,7 +349,7 @@ impl Loose {
                 indices: l.mesh.indices.clone(),
             };
             if finest > 0.0 {
-                one = one.coarser(finest);
+                one = one.coarser_but(finest, SMOOTH);
             }
             to.add(&one);
         }

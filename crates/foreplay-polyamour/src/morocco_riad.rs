@@ -32,6 +32,9 @@ use crate::wall_layup::{whole, Core, Layup, Skin, Wall};
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::f64::consts::{PI, TAU};
 
+mod outside;
+pub use outside::{ADDED, FRONT, RAW, SHUTTER};
+
 /// Measures of the house, in metres.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RiadSpec {
@@ -54,6 +57,11 @@ pub struct RiadSpec {
     /// a metre long under lime plaster in bay-wide panels, floor beds a bay long. The far
     /// version (false) keeps each storey of a wall as one piece.
     pub near: bool,
+    /// Lived in for centuries: tops at many heights, rooms on the terrace, an upper room over the
+    /// lane, windows of all sizes, steps along the wall. The street door looks to the lane at +Z.
+    pub grown: bool,
+    /// How much deeper the walls go into the ground, for a house on a slope.
+    pub roots: f64,
 }
 
 impl Default for RiadSpec {
@@ -69,6 +77,8 @@ impl Default for RiadSpec {
             door: 2.6,
             furnished: true,
             near: false,
+            grown: false,
+            roots: 0.0,
         }
     }
 }
@@ -185,16 +195,18 @@ pub fn riad_on(s: &RiadSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
     let upper = floor + s.ground_storey;
     let roof = upper + s.upper_storey;
     let lv = Levels {
-        foot: lo - 0.45,
+        foot: lo - 0.45 - s.roots,
         floor,
         court: floor - 0.14,
         upper,
         roof,
     };
 
+    let grown = s.grown.then(|| outside::Outside::of(s, &lv));
+
     // what carries the house to the ground bears; tiles, carving, doors and things in the
     // rooms hang on it
-    walls(&mut m, &mut rng, s, &lv);
+    walls(&mut m, &mut rng, s, &lv, grown.as_ref());
     m.bears = false;
     court(&mut m, &mut rng, s, &lv);
     m.bears = true;
@@ -202,7 +214,11 @@ pub fn riad_on(s: &RiadSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
     stair(&mut m, s, &lv);
     m.bears = false;
     roof_terrace(&mut m, &mut rng, s, &lv);
-    doors_and_windows(&mut m, &mut rng, s, &lv, ground);
+    doors_and_windows(&mut m, &mut rng, s, &lv, ground, grown.as_ref());
+    if let Some(g) = &grown {
+        g.build(&mut m, s, &lv);
+        m.bears = false;
+    }
     if s.furnished {
         for k in 0..4 {
             furnish(&mut m, &mut rng, s, &lv, Side::of(k), k);
@@ -229,6 +245,17 @@ pub fn riad_on(s: &RiadSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
     Ok(m)
 }
 
+/// Where the arch of the upper gallery springs.
+fn gallery_spring(s: &RiadSpec) -> f64 {
+    let spring = (s.upper_storey * 0.55).max(1.9);
+    if !s.grown {
+        return spring;
+    }
+    // the arch ends under the roof beams: no parapet stands on this wall to hide it
+    let rise = top_of(&opening(s.door * 0.86, 1.0, MoorishHead::LOBED)) - 1.0;
+    spring.min(s.upper_storey - 0.45 - rise)
+}
+
 /// The court wall's big doorway and its two windows, on one storey.
 fn court_openings(s: &RiadSpec, upper: bool) -> Vec<(Vec<DVec2>, f64)> {
     let side_u = (s.door * 0.5 + s.court * 0.5) * 0.5 + 0.1;
@@ -242,7 +269,7 @@ fn court_openings(s: &RiadSpec, upper: bool) -> Vec<(Vec<DVec2>, f64)> {
             (moved(win, v2(side_u, 1.55)), side_u),
         ]
     } else {
-        let spring = (s.upper_storey * 0.55).max(1.9);
+        let spring = gallery_spring(s);
         let gallery = opening(s.door * 0.86, spring, MoorishHead::LOBED);
         let win = opening(0.72, 1.15, MoorishHead::ROUND);
         vec![
@@ -253,15 +280,15 @@ fn court_openings(s: &RiadSpec, upper: bool) -> Vec<(Vec<DVec2>, f64)> {
     }
 }
 
-fn walls(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
+fn walls(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels, grown: Option<&outside::Outside>) {
     let c = s.court * 0.5;
     let t = s.wall;
     let o = s.half();
     let inner = o - s.outer_wall;
     let mid_room = c + t + s.room * 0.5;
     let part_door = |y: f64| moved(opening(0.95, 2.0, MoorishHead::ROUND), v2(0.0, y));
-    let par_out = 1.15;
-    let par_in = 0.85;
+    // a grown house brings the tops of its walls itself
+    let (par_out, par_in) = if grown.is_some() { (0.0, 0.0) } else { (1.15, 0.85) };
     let mut layup = Layup::default();
     for k in 0..4 {
         let sd = Side::of(k);
@@ -326,7 +353,9 @@ fn walls(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
         for (storey, y0, y1) in [(0, lv.foot, lv.upper), (1, lv.upper, lv.roof + par_out)] {
             let base = if storey == 0 { lv.floor } else { lv.upper };
             let mut holes = Vec::new();
-            if storey == 1 {
+            if let (1, Some(g)) = (storey, grown) {
+                holes.extend(g.holes(k).into_iter().map(|h| moved(h, v2(0.0, base - y0))));
+            } else if storey == 1 {
                 for u in [-c * 0.55, c * 0.55] {
                     holes.push(moved(
                         opening(0.55, 0.75, MoorishHead::ROUND),
@@ -340,16 +369,18 @@ fn walls(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
                     v2(mid_room, base - y0),
                 ));
                 // and a slit high up for light in the passage
-                holes.push(rect(
-                    mid_room - 0.12,
-                    mid_room + 0.12,
-                    base - y0 + 3.6,
-                    base - y0 + 4.3,
-                ));
-            } else {
+                if grown.is_none() {
+                    holes.push(rect(
+                        mid_room - 0.12,
+                        mid_room + 0.12,
+                        base - y0 + 3.6,
+                        base - y0 + 4.3,
+                    ));
+                }
+            } else if grown.is_none() {
                 holes.push(rect(-0.14, 0.14, base - y0 + 3.4, base - y0 + 4.0));
             }
-            m.tint = 1.0;
+            m.tint = if grown.is_some() && k == 0 { FRONT } else { RAW };
             m.storey = storey;
             let outer = rect(u0, u1, 0.0, y1 - y0);
             let w = Wall {
@@ -368,9 +399,12 @@ fn walls(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
             }
         }
         m.storey = 1;
+        if grown.is_some() && k % 2 == 1 {
+            continue; // neighbours stand there
+        }
         // stepped merlons along the outside parapet
         let mer = m.shape(merlon(0.5, 0.55, 2, s.outer_wall * 0.7), Stuff::Plaster);
-        let n = ((u1 - u0) / 0.95).floor() as i32;
+        let n = if grown.is_some() { 0 } else { ((u1 - u0) / 0.95).floor() as i32 };
         for i in 0..n {
             let u = u0 + (u1 - u0) * (i as f64 + 0.5) / n as f64;
             m.place(
@@ -587,7 +621,7 @@ fn court(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
                 };
                 let spring = match (storey, i) {
                     (0, 0) => (s.ground_storey * 0.58).max(2.4),
-                    (1, 0) => (s.upper_storey * 0.55).max(1.9),
+                    (1, 0) => gallery_spring(s),
                     (0, _) => 1.25,
                     _ => 1.15,
                 };
@@ -1255,6 +1289,7 @@ fn doors_and_windows(
     s: &RiadSpec,
     lv: &Levels,
     ground: &dyn Fn(f64, f64) -> f64,
+    grown: Option<&outside::Outside>,
 ) {
     let c = s.court * 0.5;
     let t = s.wall;
@@ -1374,6 +1409,9 @@ fn doors_and_windows(
             );
         }
         // ----- upper windows on the street: small and grilled
+        if grown.is_some() {
+            continue;
+        }
         let id = m.shape(
             crate::building_trim::tube(&[v3(0.0, 0.0, 0.0), v3(0.0, 1.05, 0.0)], 0.01, 6),
             Stuff::WroughtIron,
@@ -1417,81 +1455,91 @@ fn doors_and_windows(
         at_side(band, sd, v3(mid_room, lv.floor, o + 0.03)),
         Stuff::Sandstone,
     );
-    // a frame of zellij round the door, with a blue border, standing out of the plaster
-    // the frame comes down to the threshold either side and runs up past the crown of the
-    // stone arch to the canopy, so it is drawn round the doorway rather than with it as a hole
-    let way = opening(1.25 + 0.56, 2.35, MoorishHead::ROUND);
-    let outline = crate::wall_layup::round_doorway(&rect(-1.25, 1.25, 0.0, 4.02), &way);
-    m.tint = 0.0;
-    m.once(
-        at_side(
-            crate::wall_layup::prism(&outline, 0.05),
-            sd,
-            v3(mid_room, lv.floor, o + 0.025),
-        ),
-        Stuff::GlazedTile,
-    );
-    m.tint = 1.0;
-    for (a0, a1, b0, b1) in [
-        (-1.35, -1.25, -0.02, 4.12),
-        (1.25, 1.35, -0.02, 4.12),
-        (-1.35, 1.35, 4.02, 4.12),
-    ] {
+    let style = grown.map_or(0, |g| g.door);
+    if style == 0 {
+        // a frame of zellij round the door, with a blue border, standing out of the plaster
+        // the frame comes down to the threshold either side and runs up past the crown of the
+        // stone arch to the canopy, so it is drawn round the doorway rather than with it as a hole
+        let way = opening(1.25 + 0.56, 2.35, MoorishHead::ROUND);
+        let outline = crate::wall_layup::round_doorway(&rect(-1.25, 1.25, 0.0, 4.02), &way);
+        m.tint = 0.0;
         m.once(
             at_side(
-                soft_box(v3(a0, b0, 0.0), v3(a1, b1, 0.07), 0.006),
+                crate::wall_layup::prism(&outline, 0.05),
                 sd,
-                v3(mid_room, lv.floor, o),
+                v3(mid_room, lv.floor, o + 0.025),
             ),
             Stuff::GlazedTile,
         );
-    }
-    // a little roof of green tiles over the door on two carved cedar brackets
-    m.tint = 1.0;
-    let brk = m.shape(
-        soft_box(v3(-0.07, -0.45, 0.0), v3(0.07, 0.0, 0.62), 0.015),
-        Stuff::PaintedWood,
-    );
-    for u in [-1.15, 1.15] {
-        m.place(
-            brk,
-            sd.p(mid_room + u, lv.floor + 4.15, o),
-            sd.turn(),
-            DVec3::ONE,
-        );
-    }
-    m.once(
-        at_side(
-            soft_box(v3(-1.35, 0.0, 0.0), v3(1.35, 0.06, 0.68), 0.01),
-            sd,
-            v3(mid_room, lv.floor + 4.15, o),
-        ),
-        Stuff::PaintedWood,
-    );
-    let pan = m.shape(barrel(0.5, 0.085, 0.012, false), Stuff::GlazedTile);
-    let cover = m.shape(barrel(0.5, 0.07, 0.012, true), Stuff::GlazedTile);
-    let slope = 0.42f64;
-    let along_slope = (sd.n * slope.cos() - DVec3::Y * slope.sin()).normalize();
-    let up = sd.a.cross(along_slope).normalize();
-    let up = if up.y < 0.0 { -up } else { up };
-    let turn = DMat3::from_cols(along_slope, up, along_slope.cross(up));
-    m.tint = 2.0;
-    let n = 15;
-    for i in 0..n {
-        let u = -1.3 + 2.6 * (i as f64 + 0.5) / n as f64;
-        let start = sd.p(mid_room + u, lv.floor + 4.42, o - 0.02);
-        let wob = DMat3::from_rotation_x(rng.pm(0.03));
-        m.place(pan, start, turn * wob, DVec3::ONE);
-        if i + 1 < n {
-            m.place(
-                cover,
-                start + sd.a * (1.3 / n as f64) + up * 0.045,
-                turn * wob,
-                DVec3::ONE,
+        m.tint = 1.0;
+        for (a0, a1, b0, b1) in [
+            (-1.35, -1.25, -0.02, 4.12),
+            (1.25, 1.35, -0.02, 4.12),
+            (-1.35, 1.35, 4.02, 4.12),
+        ] {
+            m.once(
+                at_side(
+                    soft_box(v3(a0, b0, 0.0), v3(a1, b1, 0.07), 0.006),
+                    sd,
+                    v3(mid_room, lv.floor, o),
+                ),
+                Stuff::GlazedTile,
             );
         }
     }
+    if style != 1 {
+        // a little roof of green tiles over the door on two carved cedar brackets
+        m.tint = 1.0;
+        let brk = m.shape(
+            soft_box(v3(-0.07, -0.45, 0.0), v3(0.07, 0.0, 0.62), 0.015),
+            Stuff::PaintedWood,
+        );
+        for u in [-1.15, 1.15] {
+            m.place(
+                brk,
+                sd.p(mid_room + u, lv.floor + 4.15, o),
+                sd.turn(),
+                DVec3::ONE,
+            );
+        }
+        m.once(
+            at_side(
+                soft_box(v3(-1.35, 0.0, 0.0), v3(1.35, 0.06, 0.68), 0.01),
+                sd,
+                v3(mid_room, lv.floor + 4.15, o),
+            ),
+            Stuff::PaintedWood,
+        );
+        let pan = m.shape(barrel(0.5, 0.085, 0.012, false), Stuff::GlazedTile);
+        let cover = m.shape(barrel(0.5, 0.07, 0.012, true), Stuff::GlazedTile);
+        let slope = 0.42f64;
+        let along_slope = (sd.n * slope.cos() - DVec3::Y * slope.sin()).normalize();
+        let up = sd.a.cross(along_slope).normalize();
+        let up = if up.y < 0.0 { -up } else { up };
+        let turn = DMat3::from_cols(along_slope, up, along_slope.cross(up));
+        m.tint = 2.0;
+        let n = 15;
+        for i in 0..n {
+            let u = -1.3 + 2.6 * (i as f64 + 0.5) / n as f64;
+            let start = sd.p(mid_room + u, lv.floor + 4.42, o - 0.02);
+            let wob = DMat3::from_rotation_x(rng.pm(0.03));
+            m.place(pan, start, turn * wob, DVec3::ONE);
+            if i + 1 < n {
+                m.place(
+                    cover,
+                    start + sd.a * (1.3 / n as f64) + up * 0.045,
+                    turn * wob,
+                    DVec3::ONE,
+                );
+            }
+        }
+    }
     m.tint = 0.0;
+    if grown.is_some() {
+        m.bears = true;
+        outside::landing(m, rng, s, lv, s.roots.min(2.8));
+        return;
+    }
     // steps down to the street, following the ground
     let g = ground(mid_room, o + 0.6);
     let mut y = lv.floor;
@@ -1893,6 +1941,21 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_grown_house_can_be_demolished_and_no_two_are_alike() {
+        let look = |seed: u64| {
+            let s = RiadSpec { seed, court: 4.2 + 0.5 * (seed % 9) as f64, room: 2.6, ground_storey: 4.4, upper_storey: 3.1, door: 2.0, furnished: false, grown: true, roots: 1.5, near: seed == 9, ..RiadSpec::default() };
+            let m = fes_riad(&s).unwrap();
+            crate::demolish::demolishable(&m).unwrap_or_else(|e| panic!("{seed}: {e}"));
+            let (lo, hi) = m.bounds().unwrap();
+            // neighbours can stand wall to wall
+            assert!(hi.x - lo.x < 2.0 * s.half() + 0.3, "{seed}: {}", hi.x - lo.x);
+            (hi.y * 100.0) as i32
+        };
+        let tops: std::collections::HashSet<i32> = std::thread::scope(|t| (5..10).map(|seed| t.spawn(move || look(seed))).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap()).collect());
+        assert!(tops.len() > 3, "{tops:?}");
+    }
 
     #[test]
     fn riad_has_court_rooms_and_measured_size() {
