@@ -15,7 +15,7 @@ use wgpu::util::DeviceExt;
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADE: u32 = 1024;
-const DROPS: u32 = 52_000;
+const DROPS: u32 = 110_000;
 const GRID: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x4];
 const CORNER: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32];
 pub const TRAIL: usize = 96;
@@ -87,11 +87,9 @@ struct Targets {
     size: (u32, u32),
     scene: wgpu::TextureView,
     scene_tex: wgpu::Texture,
-    copy: wgpu::TextureView,
     copy_tex: wgpu::Texture,
     depth: wgpu::TextureView,
     depth_tex: wgpu::Texture,
-    depth_copy: wgpu::TextureView,
     depth_copy_tex: wgpu::Texture,
     solids: wgpu::BindGroup,
     behind: wgpu::BindGroup,
@@ -489,11 +487,9 @@ impl Look {
             drops: pass_group(&self.device, &self.pass_layout, [&copy, &depth_copy, &self.shade], &self.linear),
             scene,
             scene_tex,
-            copy,
             copy_tex,
             depth,
             depth_tex,
-            depth_copy,
             depth_copy_tex,
             downs,
             ups,

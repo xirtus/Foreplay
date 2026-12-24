@@ -72,14 +72,14 @@ fn drop(k: u32, p0: vec3<f32>, v0: vec3<f32>, old: f32, life: f32, mist: f32, st
     let p = p0 + wind * old + (v0 - wind) * k1 - vec3(0.0, fall * 0.5 * old * old, 0.0) * mix(0.8, 0.6, mist);
     let vel = wind + (v0 - wind) * exp(-drag * old) - vec3(0.0, fall * old, 0.0);
     let u = old / life;
-    let size = mix(0.010 + 0.022 * r * r, 0.16 + 0.75 * u + 0.25 * r, mist);
+    let size = mix(0.0035 + 0.013 * r * r * r, 0.16 + 0.75 * u + 0.25 * r, mist);
     let way = normalize(p - f.eye.xyz); let far = distance(p, f.eye.xyz);
     let c = array(vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0));
     // fast drops are drawn out along their way
     var up = normalize(cross(cross(way, vel + vec3(0.0, 1e-3, 0.0)), way));
     let side = normalize(cross(way, up));
-    let long = mix(1.0 + min(length(vel) * 0.02 / size, 3.5) * 0.6, 1.0, mist);
-    let real = max(size, far * f.size.z * 0.9);
+    let long = mix(1.0 + min(length(vel) * 0.004 / size, 1.6), 1.0, mist);
+    let real = max(size, far * f.size.z * 0.65);
     let q = p + (side * c[k].x + up * c[k].y * long) * real;
     o.clip = f.vp * vec4(q, 1.0);
     o.uv = c[k];
@@ -91,7 +91,7 @@ fn drop(k: u32, p0: vec3<f32>, v0: vec3<f32>, old: f32, life: f32, mist: f32, st
     let dome = sky(vec3(0.0, 1.0, 0.0)) * 0.75;
     let fade = ease(0.0, 0.06, u) * (1.0 - ease(0.35, 1.0, u));
     let small = (size * size) / (real * real);
-    let a = mix(0.80, 0.055, mist) * fade * strength * mix(small, 1.0, mist) * ease(0.5, mix(3.5, 2.5, mist), far);
+    let a = mix(0.85, 0.030, mist) * fade * strength * mix(small, 1.0, mist) * ease(0.5, mix(3.5, 2.5, mist), far);
     o.c = vec4(haze(sun + dome, way, far), a);
     o.kind = vec2(mist, seed);
     return o;

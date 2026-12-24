@@ -10,8 +10,10 @@ license = "MPL-2.0"
 default = []
 # Draw it with wgpu.
 render = ["dep:wgpu", "dep:bytemuck"]
+# A finished person who rides it.
+surfer = ["render", "dep:foreplay-people", "dep:foreplay-persona", "dep:foreplay-physics", "dep:foreplay-skate"]
 # The window and the pictures: `cargo run --release -p foreplay-swell --features app --bin swell`
-app = ["render", "dep:winit", "dep:pollster", "dep:image"]
+app = ["surfer", "dep:winit", "dep:pollster", "dep:image"]
 
 [[bin]]
 name = "swell"
@@ -22,6 +24,10 @@ required-features = ["app"]
 bevy_math = { workspace = true }
 wgpu = { workspace = true, optional = true }
 bytemuck = { workspace = true, optional = true }
+foreplay-people = { path = "../foreplay-people", optional = true }
+foreplay-persona = { path = "../foreplay-persona", optional = true }
+foreplay-physics = { path = "../foreplay-physics", optional = true }
+foreplay-skate = { path = "../foreplay-skate", optional = true }
 winit = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
 image = { workspace = true, optional = true }

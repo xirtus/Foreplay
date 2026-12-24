@@ -1,0 +1,412 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A board on the wave.
+//!
+//! The board is pushed by the water the tank worked out: the flow runs up the
+//! face at metres a second, the hull slides along its length and holds against
+//! it sideways, gravity pulls down the slope. Trim, stall, pump, snap and air
+//! all come out of that. The wave never pulls the board anywhere.
+
+use crate::sheet::{LIP, TROUGH};
+use crate::wave::{Spot, Wave, ease};
+use bevy_math::{Quat, Vec3};
+
+const GRAVITY: f32 = 9.81;
+/// The body is stepped this often.
+pub const STEP: f32 = 1.0 / 120.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Controls {
+    /// Turn: 1 up the face, -1 down it.
+    pub steer: f32,
+    /// Bend and stretch for speed.
+    pub pump: bool,
+    /// Weight on the tail: slows down.
+    pub stall: f32,
+    /// Low, for the tube.
+    pub tuck: bool,
+    /// Jump off the lip.
+    pub pop: bool,
+    /// Hold the rail in the air.
+    pub grab: bool,
+    /// Turn in the air.
+    pub spin: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum State {
+    #[default]
+    Water,
+    Air,
+    /// Off the board.
+    Down,
+}
+
+/// What just happened.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Event {
+    /// Came out of the tube after this many seconds in it.
+    Tube(f32),
+    /// A hard turn; how hard (m/s²).
+    Snap(f32),
+    TookOff,
+    /// Landed clean: seconds in the air, whole turns spun, held the rail.
+    Landed { air: f32, turns: f32, grab: bool },
+    Fell,
+}
+
+#[derive(Clone, Debug)]
+pub struct Ride {
+    pub state: State,
+    pub at: Vec3,
+    /// In the world that walks along with the crest line, like [`Spot::flow`].
+    pub vel: Vec3,
+    /// Way the nose points and the deck faces.
+    pub nose: Vec3,
+    pub up: Vec3,
+    /// Where on the wave the board lies.
+    pub rung: f32,
+    pub spot: Spot,
+    /// Seconds in this state.
+    pub held: f32,
+    /// How far the body is bent, 0 to 1.
+    pub crouch: f32,
+    /// How far over the board is on its rail (rad); up the face is over 0.
+    pub lean: f32,
+    /// Seconds in the tube, 0 outside.
+    pub tube: f32,
+    /// Sideways push of the water on the hull (m/s²).
+    pub push: f32,
+    /// Turned in this flight (rad).
+    pub spun: f32,
+    pub grabbed: bool,
+    bite: f32,
+    snap: f32,
+    drowned: f32,
+    out: f32,
+    pumped: f32,
+    loose: f32,
+}
+
+impl Ride {
+    /// Up and riding, `ahead` metres in front of the curl.
+    #[must_use]
+    pub fn start(w: &Wave, t: f32, ahead: f32) -> Self {
+        let x = w.peel * t + ahead;
+        let rung = Self::rung_at(w, x, t, 0.45);
+        let spot = w.spot(x, rung, t);
+        let nose = (Vec3::X + spot.up * -0.25).normalize();
+        Self {
+            state: State::Water,
+            at: spot.at,
+            vel: Vec3::new(w.peel * 1.0, 0.0, 0.0),
+            nose: (nose - spot.normal * nose.dot(spot.normal)).normalize(),
+            up: spot.normal,
+            rung,
+            spot,
+            held: 0.0,
+            crouch: 0.2,
+            lean: 0.0,
+            tube: 0.0,
+            push: 0.0,
+            spun: 0.0,
+            grabbed: false,
+            bite: 0.0,
+            snap: 0.0,
+            drowned: 0.0,
+            out: 0.0,
+            pumped: 0.0,
+            loose: 0.0,
+        }
+    }
+
+    /// The rung a share of the way up the open face at `x`.
+    #[must_use]
+    pub fn rung_at(w: &Wave, x: f32, t: f32, share: f32) -> f32 {
+        let (low, high) = (w.spot(x, TROUGH as f32, t).at.y, w.spot(x, LIP as f32, t).at.y);
+        let want = low + (high - low) * share;
+        (LIP..=TROUGH).rev().find(|r| w.spot(x, *r as f32, t).at.y >= want).unwrap_or(TROUGH) as f32
+    }
+
+    /// Metres ahead of the curl.
+    #[must_use]
+    pub fn ahead(&self, w: &Wave, t: f32) -> f32 {
+        self.at.x - w.peel * t
+    }
+
+    /// Height of the crest here.
+    fn top(&self, w: &Wave, t: f32) -> f32 {
+        w.spot(self.at.x, crate::sheet::CREST as f32, t).at.y
+    }
+
+    /// Is there a roof of water over the rider?
+    #[must_use]
+    pub fn roofed(&self, w: &Wave, t: f32) -> bool {
+        let age = w.age(self.at.x, t);
+        if age < 0.25 || age > w.sheet.to - 1.0 {
+            return false;
+        }
+        let head = self.at + self.up * 0.8;
+        let mut last = w.spot(self.at.x, LIP as f32 - 8.0, t).at;
+        (LIP - 7..TROUGH).step_by(2).any(|r| {
+            let p = w.spot(self.at.x, r as f32, t).at;
+            let over = (last.z - head.z) * (p.z - head.z) <= 0.0 && last.y.min(p.y) > head.y;
+            last = p;
+            over
+        })
+    }
+
+    pub fn step(&mut self, w: &Wave, t: f32, c: &Controls, mut say: impl FnMut(Event)) {
+        let dt = STEP;
+        self.held += dt;
+        match self.state {
+            State::Water => self.slide(w, t, c, dt, &mut say),
+            State::Air => self.fly(w, t, c, dt, &mut say),
+            State::Down => {
+                // tumbled along by the broken water
+                let s = w.spot(self.at.x, self.rung, t);
+                self.vel += (Vec3::new(w.peel * 0.35, 0.0, 2.0) - self.vel) * dt * 1.5;
+                self.at += self.vel * dt;
+                self.rung = w.nearest(self.at, t, None);
+                self.at.y += (s.at.y - 0.2 - self.at.y) * (dt * 5.0).min(1.0);
+                if self.held > 2.6 {
+                    *self = Self::start(w, t + dt, 11.0);
+                }
+            }
+        }
+        // the tube counts while the roof is there; a gap of a moment does not end it
+        if self.state != State::Down && self.roofed(w, t) {
+            self.tube += dt;
+            self.out = 0.0;
+        } else if self.tube > 0.0 {
+            self.out += dt;
+            if self.out > 0.5 || self.state == State::Down {
+                if self.tube > 0.5 && self.state != State::Down {
+                    say(Event::Tube(self.tube));
+                }
+                self.tube = 0.0;
+            }
+        }
+    }
+
+    fn fall(&mut self, say: &mut impl FnMut(Event)) {
+        if self.state != State::Down {
+            self.state = State::Down;
+            self.held = 0.0;
+            say(Event::Fell);
+        }
+    }
+
+    fn slide(&mut self, w: &Wave, t: f32, c: &Controls, dt: f32, say: &mut impl FnMut(Event)) {
+        let s = w.spot(self.at.x, self.rung, t);
+        let n = s.normal;
+        let mut nose = (self.nose - n * self.nose.dot(n)).normalize_or(Vec3::X);
+        let across = nose.cross(n);
+        let through = self.vel - s.flow;
+        let (long, side) = (through.dot(nose), through.dot(across));
+        let fast = through.length();
+
+        // the hull slides on its length and bites sideways, harder on its rail
+        let bend = if c.tuck { 0.85 } else if c.pump { 0.5 + 0.5 * (self.held * 9.0).sin() } else { 0.25 + 0.35 * c.steer.abs() };
+        self.crouch += (bend - self.crouch) * (dt / 0.10).min(1.0);
+        let grip = 1.0 + 0.45 * self.lean.abs();
+        let bite = -side * (1.5 + 0.42 * fast) * grip;
+        self.bite = bite.clamp(-38.0, 38.0);
+        let drag = long * long.abs() * (0.0125 + 0.05 * c.stall.clamp(0.0, 1.0) - if c.tuck { 0.002 } else { 0.0 }) + 0.08 * long;
+        let mut push = across * self.bite - nose * drag;
+        // stretching up against a face that curves pushes the board on
+        let slope = 1.0 - n.y;
+        if c.pump {
+            self.pumped = (self.pumped + dt * 2.0).min(1.0);
+        } else {
+            self.pumped = (self.pumped - dt).max(0.0);
+        }
+        push += nose * 3.4 * self.pumped * slope.clamp(0.0, 1.0);
+        let pull = Vec3::NEG_Y * GRAVITY;
+        self.vel += (push + pull - n * pull.dot(n)) * dt;
+        self.push = self.bite;
+
+        // the rail turns it, more with speed
+        let up_face = s.up.dot(across).signum();
+        let rate = c.steer.clamp(-1.0, 1.0) * 3.3 * ease(1.0, 9.0, fast) * (1.0 + 0.4 * c.stall);
+        // a hull left alone swings its nose into the flow
+        let along = through.normalize_or(nose);
+        let vane = nose.cross(along).dot(n) * 1.6 * (1.0 - 0.7 * c.steer.abs());
+        nose = Quat::from_axis_angle(n, (-rate * up_face + vane) * dt) * nose;
+        self.lean += ((c.steer * 0.62 * ease(1.0, 8.0, fast)).clamp(-0.8, 0.8) - self.lean) * (dt / 0.13).min(1.0);
+        let hard = self.bite.abs();
+        if hard > 21.0 && self.held > 0.6 {
+            self.snap = self.snap.max(hard);
+        } else if self.snap > 0.0 && hard < 12.0 {
+            say(Event::Snap(self.snap));
+            self.snap = 0.0;
+        }
+
+        // on with the water; the face lifts or drops away under the hull
+        self.at += self.vel * dt;
+        let next = w.nearest(self.at, t + dt, Some(self.rung));
+        let to = w.spot(self.at.x, next, t + dt);
+        let rise = (w.spot(self.at.x, next, t + dt).at - w.spot(self.at.x, next, t).at).dot(to.normal) / dt;
+        let into = self.vel.dot(to.normal) - rise;
+        let hold = -into / dt + GRAVITY * to.normal.y;
+        let off = (self.at - to.at).dot(to.normal);
+        let suck = 9.0 + 26.0 * (1.0 - ease(0.35, 0.9, self.at.y / (self.top(w, t)).max(0.5))) + 12.0 * f32::from(u8::from(c.tuck));
+        self.loose = if hold < -suck && off > 0.0 && fast > 5.0 { self.loose + dt } else { 0.0 };
+        let leaves = self.loose > 0.04;
+        let jumps = c.pop && self.held > 0.35 && (next < LIP as f32 + 34.0 || slope > 0.35);
+        if leaves || jumps {
+            self.state = State::Air;
+            self.held = 0.0;
+            self.spun = 0.0;
+            self.grabbed = false;
+            if jumps {
+                self.vel += Vec3::Y * 2.4 + to.normal * 1.6;
+            }
+            self.nose = nose;
+            self.up = n;
+            say(Event::TookOff);
+            return;
+        }
+        self.at = to.at;
+        self.vel -= to.normal * into;
+        self.rung = next;
+        self.nose = (nose - to.normal * nose.dot(to.normal)).normalize_or(nose);
+        self.up = to.normal;
+        self.spot = to;
+        // broken water takes the board away
+        if to.white > 0.72 && self.held > 0.5 {
+            self.drowned += dt;
+        } else {
+            self.drowned = (self.drowned - dt).max(0.0);
+        }
+        if self.drowned > 0.55 || (to.normal.y < -0.35 && fast < 9.0) || self.ahead(w, t) < -26.0 {
+            self.fall(say);
+        }
+    }
+
+    fn fly(&mut self, w: &Wave, t: f32, c: &Controls, dt: f32, say: &mut impl FnMut(Event)) {
+        self.vel += Vec3::NEG_Y * GRAVITY * dt;
+        self.at += self.vel * dt;
+        let turn = c.spin.clamp(-1.0, 1.0) * 7.2 * ease(0.0, 0.16, self.held);
+        self.spun += turn * dt;
+        self.grabbed |= c.grab;
+        self.crouch += (if c.grab { 0.95 } else { 0.55 } - self.crouch) * (dt / 0.09).min(1.0);
+        self.lean *= 1.0 - dt * 3.0;
+        // the deck turns to meet the water it will come down on
+        let r = w.nearest(self.at, t + dt, None);
+        let s = w.spot(self.at.x, r, t + dt);
+        let gap = (self.at - s.at).dot(s.normal);
+        let meet = (1.0 - gap / 2.5).clamp(0.0, 1.0);
+        let want = Vec3::Y.lerp(s.normal, meet * 0.9).normalize_or(Vec3::Y);
+        self.up = self.up.lerp(want, dt * 4.5).normalize_or(want);
+        self.nose = Quat::from_axis_angle(self.up, turn * dt) * self.nose;
+        // left alone the nose drops towards the way it goes
+        let way = self.vel - s.flow;
+        let flat = (way - self.up * way.dot(self.up)).normalize_or(self.nose);
+        if c.spin.abs() < 0.1 {
+            self.nose = self.nose.lerp(flat, dt * 3.0).normalize_or(flat);
+        }
+        self.nose = (self.nose - self.up * self.nose.dot(self.up)).normalize_or(self.nose);
+        self.rung = r;
+        self.spot = s;
+        if self.held > 0.08 && gap < 0.0 || self.held > 4.0 {
+            let hit = -way.dot(s.normal);
+            let straight = self.nose.dot(flat).abs();
+            if hit > 10.5 || straight < 0.35 || self.up.dot(s.normal) < 0.25 || s.normal.y < -0.1 {
+                self.at = s.at;
+                self.fall(say);
+                return;
+            }
+            // tail first is a landing too; it swings round by itself
+            if self.nose.dot(flat) < 0.0 {
+                self.nose = -self.nose;
+            }
+            if self.held > 0.35 {
+                say(Event::Landed { air: self.held, turns: (self.spun / std::f32::consts::TAU).abs(), grab: self.grabbed });
+            }
+            self.vel += s.normal * hit;
+            self.at = s.at;
+            self.state = State::Water;
+            self.held = 0.0;
+            self.crouch = 1.0;
+        }
+    }
+}
+
+/// A surfer who knows the wave: trims, sets up for the tube, comes out and turns off the top.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pilot {
+    /// 0 sit in the tube, 1 carve in front of it.
+    pub play: f32,
+}
+
+impl Pilot {
+    #[must_use]
+    pub fn steer(&self, r: &Ride, w: &Wave, t: f32) -> Controls {
+        if r.state == State::Air {
+            return Controls { grab: r.held > 0.12, ..Default::default() };
+        }
+        let ahead = r.ahead(w, t);
+        let want = -5.2 + self.play * 12.0;
+        // how fast along the crest, to be where it wants to be
+        let speed = w.peel - ((ahead - want) * 0.45).clamp(-3.0, 2.4);
+        let slow = speed - r.vel.x;
+        // which line on the face: low under the roof, up and down in front of it
+        let line = 151.0 - 9.0 * ease(0.0, 6.0, ahead) - self.play * 21.0 * (t * 1.9).sin() + slow.clamp(-1.0, 2.0) * 3.5;
+        let climb = ((r.rung - line) * 0.34).clamp(-6.0, 6.0);
+        let n = r.spot.normal;
+        // the hull goes the way it points through the water, and the water runs up the face
+        let aim = (Vec3::X * speed + r.spot.up * climb - r.spot.flow).normalize_or(r.nose);
+        let aim = (aim - n * aim.dot(n)).normalize_or(r.nose);
+        let side = r.nose.cross(n);
+        let up_face = r.spot.up.dot(side).signum();
+        let turn = r.nose.cross(aim).dot(n);
+        Controls {
+            steer: (-turn * up_face * 3.2).clamp(-1.0, 1.0),
+            stall: (-slow * 0.6).clamp(0.0, 1.0),
+            pump: slow > 0.6,
+            tuck: r.tube > 0.0 || (self.play < 0.3 && ahead < 1.0),
+            ..Default::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sheet::RUNGS;
+
+    #[test]
+    fn a_board_left_alone_stays_on_the_water() {
+        let w = Wave::default();
+        let mut t = 10.0;
+        let mut r = Ride::start(&w, t, 12.0);
+        for _ in 0..360 {
+            r.step(&w, t, &Controls::default(), |_| {});
+            t += STEP;
+            assert!(r.at.is_finite() && r.vel.length() < 40.0, "{r:?}");
+            if r.state == State::Water {
+                assert!((r.nose.dot(r.up)).abs() < 1e-2);
+                assert!(r.rung >= 0.0 && r.rung <= (RUNGS - 1) as f32);
+            }
+        }
+    }
+
+    /// The point of it all: somebody who knows the wave gets inside the tube and stays there.
+    #[test]
+    fn the_pilot_rides_the_tube() {
+        let w = Wave::default();
+        let mut t = 10.0;
+        let mut r = Ride::start(&w, t, 9.0);
+        let (mut best, mut falls) = (0.0f32, 0);
+        for _ in 0..120 * 25 {
+            let c = Pilot { play: 0.0 }.steer(&r, &w, t);
+            r.step(&w, t, &c, |e| falls += u32::from(e == Event::Fell));
+            t += STEP;
+            best = best.max(r.tube);
+        }
+        assert!(best > 4.0, "longest tube {best:.1} s, {falls} falls");
+    }
+}

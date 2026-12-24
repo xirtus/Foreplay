@@ -203,6 +203,9 @@ struct Ride {
 pub struct Rider {
     /// Right foot forward.
     pub goofy: bool,
+    /// 0 stands on a skateboard; 1 stands on a surfboard: feet wide apart,
+    /// knees deep, hands out over the rails.
+    pub surf: f32,
     /// Body size over 1.75 m.
     scale: f32,
     skeleton: Skeleton,
@@ -267,6 +270,7 @@ impl Rider {
         };
         let mut rider = Self {
             goofy,
+            surf: 0.0,
             scale,
             skeleton: own::skeleton().scaled(scale),
             springs: [Spring::default(); NUMBERS],
@@ -663,6 +667,12 @@ impl Rider {
         s.arms[1].out += 0.35 * turn.abs();
         s.shoulders += 0.22 * turn * self.sign() * if backward { -1.0 } else { 1.0 };
         s.hips -= 0.05 * turn.abs();
+        let low = self.surf.clamp(0.0, 1.0);
+        s.hips -= 0.10 * low + 0.12 * rig.crouch_depth * low;
+        s.fold += 0.16 * low + 0.5 * rig.crouch_depth * low;
+        s.arms[0].out += 0.45 * low;
+        s.arms[0].ahead += 0.25 * low;
+        s.arms[1].out += 0.55 * low;
 
         match rig.state {
             SkateState::Airborne => self.in_the_air(rig, input, &mut s),
@@ -830,6 +840,9 @@ impl Rider {
     fn on_deck(&self, x: f32, z: f32, yaw: f32) -> (Vec3, Quat) {
         let (at, turn) = (self.ride.board.0, self.ride.deck);
         let e = 0.03;
+        // A surfboard is flat where the feet are.
+        let flat = 1.0 - self.surf.clamp(0.0, 1.0);
+        let deck_top = |x: f32, z: f32| deck_top(x, z) * flat;
         let up = Vec3::new(0.0, 2.0 * e, deck_top(x, z - e) - deck_top(x, z + e)).normalize();
         let toes = Vec3::new(-self.sign() * yaw.cos(), 0.0, yaw.sin());
         let foot = basis(up, toes - up * toes.dot(up));
@@ -852,9 +865,11 @@ impl Rider {
         // Up the board in the first part of an ollie, back over the bolts to land.
         let slide = self.slide;
         let front_z = mix(mix(0.205, 0.075, set * (1.0 - slide)), 0.17, step);
+        let wide = self.surf.clamp(0.0, 1.0);
+        let (front_z, back_z) = (front_z + 0.12 * wide, mix(-0.235, -0.335, set) - 0.14 * wide);
         let mut feet = [
             self.on_deck(0.0, front_z, mix(mix(0.40, 0.55, set), 1.25, step)),
-            self.on_deck(0.0, mix(-0.235, -0.335, set), mix(-0.04, 0.06, set)),
+            self.on_deck(0.0, back_z, mix(-0.04, 0.06, set)),
         ];
         // The pushing foot walks on the ground beside the board.
         if p > 0.0 {

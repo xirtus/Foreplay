@@ -44,7 +44,7 @@ fn skin(x: f32, v: f32, off: f32) -> Skin {
     let lip = exp(-pow((rung - 96.0) / 7.0, 2.0)) * ease(-0.05, 0.55, age) * (1.0 - ease(1.4, 2.0, age));
     let torn = textureSampleLevel(pattern_t, linear, vec2(x * 0.083, f.eye.w * 0.05 + 0.2), 1.0).b * 0.75
         + textureSampleLevel(pattern_t, linear, vec2(x * 0.31, 0.61 - f.eye.w * 0.09), 0.0).b * 0.5 - 0.62;
-    p += normalize(vec3(0.0, w.y * f.wave.y, w.x * f.wave.z) + vec3(0.0, 0.0, 1e-4)) * lip * torn * 0.75;
+    p += normalize(vec3(0.0, w.y * f.wave.y, w.x * f.wave.z) + vec3(0.0, 0.0, 1e-4)) * lip * torn * 0.55;
     s.lip = lip;
     s.open = clamp(abs(off) / 12.0, 0.0, 1.0);
     // broken water is a heap of rolling heads
@@ -171,7 +171,9 @@ fn shaded(p: vec3<f32>) -> f32 {
     var old = ease(0.50, 0.76, blot * 0.72 + blot2 * 0.36) * inside * 0.50;
     old = max(old, ease(0.62, 0.74, blot) * 0.22 * (1.0 - ease(150.0, 700.0, far)));
     let fresh = white * (0.72 + 0.6 * i.more.y);
-    let edge_w = i.more.z * 0.85;
+    let rung = i.more.x * 223.0;
+    // the thrown edge has been torn by the air since it left the crest
+    let edge_w = ease(74.0, 97.0, rung) * (1.0 - ease(97.0, 107.0, rung)) * ease(-0.25, 0.7, age) * (0.62 + 0.75 * (blot2 - 0.3));
     let cover = clamp(max(old, max(fresh, edge_w)), 0.0, 1.0);
     var foam = ease(0.98 - cover, 1.26 - cover * 0.95, lace + 0.28 * cover);
     foam = max(foam, ease(0.45, 0.95, white + 0.35 * i.more.y));
@@ -179,7 +181,6 @@ fn shaded(p: vec3<f32>) -> f32 {
     // broken water: heads and hollows
     var nf = n0;
     {
-        let rung = i.more.x * (RUNGS - 1.0);
         let q = vec2(i.at.x * 0.105 + 0.02 * t, rung * 0.0135 - t * 0.42);
         let e = 0.004;
         let h = textureSample(pattern_t, linear, q * 2.0).b + 0.7 * textureSample(pattern_t, linear, q * 5.3 + 0.2).b;
@@ -222,7 +223,7 @@ fn shaded(p: vec3<f32>) -> f32 {
     } else if (behind < 22.0) {
         beyond = textureLoad(scene_t, spx, 0).rgb;
     }
-    var col = (b.c + min(beyond, vec3(10.0)) * b.left) * (1.0 - fr);
+    var col = (b.c + min(beyond, vec3(3.0)) * b.left) * (1.0 - fr);
     let mir = reflect(way, n);
     if (sea < 0.5) { col += mirrored(i.at + n0 * 0.05, mir, dither) * fr; }
     else { col += min(sky(normalize(vec3(mir.x, max(mir.y, 0.03), mir.z))), vec3(12.0)) * fr; }
@@ -244,5 +245,8 @@ fn shaded(p: vec3<f32>) -> f32 {
     let milk = ease(0.15, 0.9, cover) * 0.30 * (1.0 - foam);
     col = mix(col, fc * vec3(0.42, 0.80, 0.78), milk);
     col = mix(col, fc, foam * mix(0.86, 1.0, thick));
-    return vec4(haze(col, way, far), 1.0);
+    col = haze(col, way, far);
+    if (!(col.x + col.y + col.z < 1e6)) { col = fc; }
+    if (!(col.x + col.y + col.z < 1e6)) { col = vec3(0.1, 0.3, 0.3); }
+    return vec4(col, 1.0);
 }

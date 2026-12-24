@@ -6,11 +6,18 @@
 use super::Failure;
 use bevy_math::Vec3;
 use foreplay_swell::look::{Eye, Look, Moment};
+use super::game::Game;
+use foreplay_swell::ride::Pilot;
+use foreplay_swell::surfer::Surfer;
 use foreplay_swell::wave::Wave;
 use std::time::Instant;
 
 /// Named cameras: where from the curl (along, up, to the beach), where to, field of view.
-const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 8] = [
+const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 12] = [
+    ("r-near", [4.2, 0.9, 2.6], [0.0, 0.9, 0.0], 45.0),
+    ("r-front", [7.5, 0.7, 2.2], [0.0, 1.0, 0.0], 40.0),
+    ("r-side", [1.5, 1.3, 6.0], [0.0, 0.9, 0.0], 50.0),
+    ("r-behind", [-4.2, 1.1, 0.8], [6.0, 0.9, 0.2], 72.0),
     ("bay", [-14.0, 3.4, -1.5], [30.0, 2.0, 3.0], 60.0),
     ("channel", [24.0, 1.7, 13.0], [-3.0, 2.3, -1.0], 38.0),
     ("tube", [-8.6, 0.75, 1.35], [12.0, 1.9, 0.5], 78.0),
@@ -28,7 +35,7 @@ pub fn device() -> Result<(wgpu::Device, wgpu::Queue), Failure> {
     Ok(pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..Default::default() }))?)
 }
 
-pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>) -> Result<(), Failure> {
+pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>, play: Option<&str>) -> Result<(), Failure> {
     std::fs::create_dir_all(dir)?;
     let (device, queue) = device()?;
     let (w, h) = size.and_then(|s| s.split_once('x')).and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or((960u32, 540u32));
@@ -38,12 +45,33 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
     if let Some((c, i)) = foreplay_swell::coast::coast() {
         look.set_coast(&c, &i);
     }
-    let time: f32 = time.and_then(|t| t.parse().ok()).unwrap_or(20.0);
+    let t0 = Instant::now();
+    let mut surfer = Surfer::new("Luca", 9000).ok_or("no surfer")?;
+    println!("the surfer took {:.1} s", t0.elapsed().as_secs_f32());
+    let play: f32 = play.and_then(|p| p.parse().ok()).unwrap_or(0.0);
+    let end: f32 = time.and_then(|t| t.parse().ok()).unwrap_or(20.0);
+    let mut game = Game::new(look.wave.clone(), 10.0, Pilot { play });
+    while game.time < end {
+        game.step(None, &mut surfer);
+    }
+    let time = game.time;
+    for _ in 0..40 {
+        let _ = surfer.draw(1.0 / 60.0);
+    }
+    let (corners, index) = surfer.draw(1.0 / 60.0);
+    look.set_rider(&corners, index);
+    let r = &game.ride;
+    println!("{:?} {:.1} m from the curl, tube {:.1} s", r.state, r.ahead(&game.wave, time), r.tube);
     for (name, at, to, fov) in VIEWS.iter().filter(|v| view.is_none_or(|n| n.split(',').any(|n| n == v.0))) {
         let t0 = Instant::now();
         let on = Vec3::new(look.wave.peel * time, 0.0, 0.0);
-        let eye = Eye { at: Vec3::from(*at) + on, to: Vec3::from(*to) + on, up: Vec3::Y, fov: *fov, wet: 0.0 };
-        let px = still(&mut look, (w, h), &Moment { time, eye, exposure: 1.0, rider: on, trail: &[], coast: 0.75 * on.x })?;
+        let eye = if let Some(shot) = name.strip_prefix("r-") {
+            let _ = shot;
+            Eye { at: r.at + Vec3::from(*at), to: r.at + Vec3::from(*to), up: Vec3::Y, fov: *fov, wet: 0.0 }
+        } else {
+            Eye { at: Vec3::from(*at) + on, to: Vec3::from(*to) + on, up: Vec3::Y, fov: *fov, wet: 0.0 }
+        };
+        let px = still(&mut look, (w, h), &Moment { time, eye, exposure: 1.0, rider: r.at + r.up * 0.8, trail: game.trail(), coast: 0.75 * on.x })?;
         image::RgbaImage::from_raw(w, h, px).ok_or("the picture came back incomplete")?.save(format!("{dir}/{name}.png"))?;
         println!("{name}: {:.2} s", t0.elapsed().as_secs_f32());
     }

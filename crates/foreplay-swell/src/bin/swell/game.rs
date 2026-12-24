@@ -1,0 +1,58 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The ride, the surfer on it and the spray off the rail, a step at a time.
+use bevy_math::Vec3;
+use foreplay_swell::look::{Burst, TRAIL};
+use foreplay_swell::ride::{Controls, Event, Pilot, Ride, STEP, State};
+use foreplay_swell::surfer::Surfer;
+use foreplay_swell::wave::Wave;
+
+pub struct Game {
+    pub wave: Wave,
+    pub ride: Ride,
+    pub pilot: Pilot,
+    pub time: f32,
+    pub events: Vec<Event>,
+    trail: [Burst; TRAIL],
+    next: usize,
+    count: u32,
+}
+
+impl Game {
+    pub fn new(wave: Wave, time: f32, pilot: Pilot) -> Self {
+        let ride = Ride::start(&wave, time, 9.0);
+        Self { wave, ride, pilot, time, events: Vec::new(), trail: [Burst { when: -100.0, ..Default::default() }; TRAIL], next: 0, count: 0 }
+    }
+
+    pub fn trail(&self) -> &[Burst] {
+        &self.trail
+    }
+
+    /// One step. Without `controls` the pilot rides.
+    pub fn step(&mut self, controls: Option<Controls>, surfer: &mut Surfer) {
+        let c = controls.unwrap_or_else(|| self.pilot.steer(&self.ride, &self.wave, self.time));
+        let events = &mut self.events;
+        self.ride.step(&self.wave, self.time, &c, |e| events.push(e));
+        self.time += STEP;
+        self.count += 1;
+        if self.count % 2 == 0 {
+            surfer.follow(&self.ride, &c, 2.0 * STEP);
+        }
+        if self.count % 2 == 0 && self.ride.state == State::Water {
+            // water thrown off the rail that bites, back and up over the face
+            let r = &self.ride;
+            let across = r.nose.cross(r.up) * r.push.signum();
+            let through = r.vel - r.spot.flow;
+            let hard = ((r.push.abs() - 4.0) / 22.0).clamp(0.0, 1.0);
+            self.trail[self.next] = Burst {
+                at: r.at - r.nose * 0.55 - across * 0.12,
+                throw: r.vel - through * 0.42 - across * (1.0 + 5.5 * hard) + r.up * (0.8 + 4.2 * hard) + Vec3::Y * 0.6,
+                strength: 0.18 + 0.82 * hard,
+                when: self.time,
+            };
+            self.next = (self.next + 1) % TRAIL;
+        }
+    }
+}

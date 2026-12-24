@@ -29,8 +29,8 @@ struct Frame {
 
 const PI = 3.14159265;
 // what a metre of this water takes from light, and what it throws about
-const TAKES = vec3<f32>(0.42, 0.105, 0.098);
-const THROWS = vec3<f32>(0.0040, 0.0215, 0.0250);
+const TAKES = vec3<f32>(0.50, 0.135, 0.150);
+const THROWS = vec3<f32>(0.0045, 0.0270, 0.0270);
 
 fn ease(a: f32, b: f32, x: f32) -> f32 { return smoothstep(a, b, x); }
 fn hash1(n: u32) -> f32 {

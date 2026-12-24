@@ -5,7 +5,10 @@
 #![forbid(unsafe_code)]
 //! Swell: breaking waves solved from the equations of water, and a surf game that rides them.
 
+pub mod ride;
 pub mod sheet;
+#[cfg(feature = "surfer")]
+pub mod surfer;
 pub mod tank;
 pub mod wave;
 #[cfg(feature = "render")]
