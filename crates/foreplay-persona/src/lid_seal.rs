@@ -7,8 +7,11 @@
 //! A blink, a smile and raised cheeks each close the eye, and as plain shapes
 //! they add up: the upper lid slid far past the lower one and showed as one
 //! big smooth patch. Real lids stop where they touch, near the lower lid.
-//! The skin over the crease then slides down over most of the lid, and the
-//! harder the ring muscle squeezes, the less lid is left to see.
+//!
+//! There are two ways to shut an eye. Resting (a blink, sleep) the lid unrolls:
+//! its crease opens out into one smooth dome, as scanned, and the movement
+//! ends where the lids meet. Squeezed (a wink, pain) the ring
+//! muscle pushes the skin above down over the lid in a single fold.
 
 use bevy_math::Vec3;
 use foreplay_people::FaceMuscles;
@@ -19,8 +22,8 @@ use crate::face_space::{EyeOpening, find_opening};
 ///
 /// Crease over the upper lid's edge in an open eye ([`crate::lid_shape`]).
 const CREASE: f32 = 0.105;
-/// Lid to see under the crease of a softly closed eye, and of a squeezed one.
-const SHOWN: [f32; 2] = [0.24, 0.155];
+/// Lid to see under the fold when the ring muscle starts to squeeze, and at most.
+const SHOWN: [f32; 2] = [0.30, 0.17];
 /// How far over the upper lid's edge and under the lower one skin follows.
 const OVER: f32 = 0.56;
 const UNDER: f32 = 0.38;
@@ -60,6 +63,8 @@ struct Follower {
     off: f32,
     /// 1 over the opening, fading out past its corners.
     beside: f32,
+    /// How far the skin comes out when its own crease is pulled smooth.
+    unroll: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -109,6 +114,34 @@ fn edge_line(mut m: Vec<(f32, f32)>) -> [f32; STEPS + 1] {
         let (a, b) = (m[k - 1], m[k]);
         mix(a.1, b.1, ((u - a.0) / (b.0 - a.0).max(1e-9)).clamp(0.0, 1.0))
     })
+}
+
+/// Finds the depth each upper lid vertex has once the crease is pulled out: a
+/// plane through the skin around it, wide enough to pass over the crease.
+fn unroll(mut all: Vec<Follower>) -> Vec<Follower> {
+    const NEAR: f32 = 0.10;
+    let mut upper: Vec<(f32, f32, f32)> =
+        all.iter().filter(|f| f.off >= 0.0 && f.off.is_sign_positive()).map(|f| (f.u, f.off, f.still.z)).collect();
+    upper.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for f in all.iter_mut().filter(|f| f.off.is_sign_positive()) {
+        let from = upper.partition_point(|q| q.0 < f.u - 2.0 * NEAR);
+        // Weighted least squares of z = a + b du + c doff.
+        let mut m = bevy_math::DMat3::ZERO;
+        let mut v = bevy_math::DVec3::ZERO;
+        for q in upper[from..].iter().take_while(|q| q.0 < f.u + 2.0 * NEAR) {
+            let (du, dv) = (f64::from(q.0 - f.u), f64::from(q.1 - f.off));
+            let g = (-(du * du + dv * dv) / f64::from(NEAR * NEAR)).exp();
+            let row = bevy_math::DVec3::new(1.0, du, dv);
+            m += bevy_math::DMat3::from_cols(row * g, row * du * g, row * dv * g);
+            v += row * f64::from(q.2 - f.still.z) * g;
+        }
+        if m.determinant().abs() > 1e-9 {
+            // The edge itself stays, and so does the skin far above.
+            let keep = smooth01(f.off / 0.05) * (1.0 - smooth01((f.off - 0.3) / 0.2));
+            f.unroll = (m.inverse() * v).x as f32 * keep;
+        }
+    }
+    all
 }
 
 impl LidSeal {
@@ -167,9 +200,10 @@ impl Eye {
                 };
                 let near = off < OVER && off > -UNDER;
                 let beside = 1.0 - smooth01((-u).max(u - 1.0) / 0.35);
-                (near && beside > 0.0).then_some(Follower { vertex, still: p, u, off, beside })
+                (near && beside > 0.0).then_some(Follower { vertex, still: p, u, off, beside, unroll: 0.0 })
             })
             .collect();
+        let followers = unroll(followers);
         Some(Self { side: e.side, upper: e.upper, lower: e.lower, rest, width, followers })
     }
 
@@ -207,6 +241,22 @@ impl Eye {
             let inside = smooth01(u.min(1.0 - u) / 0.15);
             new_low[i] + slit * (up[i] - low[i]).max(0.0) - 0.012 * w * (1.0 - slit) * inside
         });
+        // Shapes that add up push the upper lid past the lower one. It goes only
+        // so far along its own way that they meet, which keeps its form.
+        let (mut goes, mut has) = (0.0, 0.0);
+        for i in 0..=STEPS {
+            goes += (self.rest[0][i] - new_up[i]).max(0.0);
+            has += (self.rest[0][i] - up[i]).max(0.0);
+        }
+        let part = (goes / has.max(1e-9)).min(1.0);
+        let back = |f: &Follower, p: Vec3| {
+            p.lerp(f.still, (1.0 - part) * shut * (1.0 - smooth01(f.off / OVER)))
+        };
+        let up = {
+            let edge = self.followers.iter().filter(|f| f.off == 0.0 && f.off.is_sign_positive());
+            edge_line(edge.map(|f| (f.u, back(f, posed[f.vertex as usize]).y)).collect())
+        };
+        let hard = smooth01(squeeze / 0.6);
         let shown = mix(SHOWN[0], SHOWN[1], smooth01(squeeze));
         let middle = 0.5 * (inner.y + outer.y);
         // Lids slide over the eyeball, so height changes depth too.
@@ -220,7 +270,8 @@ impl Eye {
             let (mut over, mut under) = (Vec::new(), Vec::new());
             for f in self.followers.iter().filter(|f| f.off == 0.0) {
                 if f.off.is_sign_positive() {
-                    over.push((f.u, f.still.z + bulge(f.u, at(&new_up, f.u)) - bulge(f.u, f.still.y)));
+                    let p = back(f, posed[f.vertex as usize]);
+                    over.push((f.u, p.z + bulge(f.u, at(&new_up, f.u)) - bulge(f.u, p.y)));
                 } else {
                     let p = posed[f.vertex as usize];
                     under.push((f.u, p.z + bulge(f.u, at(&new_low, f.u)) - bulge(f.u, p.y)));
@@ -242,31 +293,30 @@ impl Eye {
             let on_line = smooth01(2.0 * shut) * (1.0 - smooth01((u - 0.82) / 0.14));
             let upper = f.off > 0.0 || (f.off == 0.0 && f.off.is_sign_positive());
             let (to, depth) = if upper {
+                let q = back(f, p) + Vec3::Z * f.unroll * shut;
                 let edge = at(&new_up, u);
                 // The crease runs into the inner corner and past the outer one.
                 let reach = 0.35 + 0.65 * smooth01(u / 0.35) * (1.0 - 0.45 * smooth01((u - 0.7) / 0.35));
                 let crease = CREASE * (0.45 + 0.55 * smooth01(u / 0.4));
-                let slid = p.y + (edge - at(&up, u)) * (1.0 - smooth01(f.off / OVER));
+                let slid = q.y + (edge - at(&up, u)) * (1.0 - smooth01(f.off / OVER));
                 let slid = mix(slid, edge + f.off * w, on_line * (1.0 - smooth01(f.off / 0.08)));
                 let shown = shown * reach;
                 let over = f.off - crease;
                 let folded = if over < 0.0 {
                     edge + w * shown * f.off / crease
                 } else {
-                    mix(edge + w * (shown + over), p.y, smooth01(over / (OVER - crease)))
+                    mix(edge + w * (shown + over), q.y, smooth01(over / (OVER - crease)))
                 };
-                // The skin above hangs over the lid in a soft roll.
+                // Squeezed, the skin above hangs over the lid. The lid goes in
+                // under it; the skin itself stays smooth, so there is one line.
                 let run = smooth01((u - 0.05) / 0.25) * smooth01((1.15 - u) / 0.25);
-                let groove = (-(over / 0.026).powi(2)).exp();
-                let roll = (-((over - 0.07) / 0.065).powi(2)).exp();
-                let depth = run * w * (0.016 * roll * (0.7 + 0.5 * squeeze) - 0.020 * groove);
-                // Shapes that shut the eye crumple the lid; the calm one is whole.
-                let y = mix(slid, folded, fold);
+                let under = smooth01(f.off / crease) * (1.0 - smooth01(over / 0.05));
+                let depth = -run * w * hard * 0.024 * under;
+                let y = mix(slid, folded, fold * hard);
                 let own = fold * (1.0 - smooth01((f.off - crease) / (OVER - crease)));
-                let slid = Vec3::new(p.x, y, p.z + (bulge(u, y) - bulge(u, p.y)) * shut);
-                let calm = Vec3::new(f.still.x, y, f.still.z + bulge(u, y) - bulge(u, f.still.y));
                 let touch = at(&apart, u) * own * (1.0 - smooth01(f.off / (2.4 * crease)));
-                (slid.lerp(calm, own), depth * fold + touch)
+                let x = mix(q.x, f.still.x, on_line * (1.0 - smooth01(f.off / 0.08)));
+                (Vec3::new(x, y, q.z + (bulge(u, y) - bulge(u, q.y)) * shut), depth * fold + touch)
             } else {
                 let follow = 1.0 - smooth01(-f.off / UNDER);
                 // The edge itself lies right on its line, to leave no slit.
