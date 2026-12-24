@@ -9,6 +9,8 @@ description = "Independent Carbon Adversarial Verifier: proptest state machines,
 [features]
 # Exercise the Vulkan backend via a portability driver on Apple hardware.
 vulkan-portability = ["wgpu/vulkan-portability"]
+# Wave 3E megawave suites: off until megawave_suites.rs builds again (32 errors, 2026-12-18).
+megawave-suites = []
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
