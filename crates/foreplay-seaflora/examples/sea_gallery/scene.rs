@@ -4,7 +4,7 @@ use bevy_math::{Quat, Vec3, vec3};
 use foreplay_quarry::{Lithology, StoneSpec, quarry};
 use foreplay_seaflora::kelp::KelpSpec;
 use foreplay_seaflora::{
-    SeaLod, SeaMesh, SeaPlant, bed, grow,
+    Dial, SeaLod, SeaMesh, SeaPlant, Style, bed,
     rng::{Rng, plane},
 };
 use std::collections::BTreeMap;
@@ -149,6 +149,10 @@ impl Scene {
     }
 
     fn plant(&mut self, plant: SeaPlant, stands: Vec<Stand>, lods: impl Fn(f32) -> SeaLod) {
+        self.styled(&Style::new(plant), stands, lods);
+    }
+
+    fn styled(&mut self, style: &Style, stands: Vec<Stand>, lods: impl Fn(f32) -> SeaLod) {
         let mut sorted: BTreeMap<(u32, SeaLod), Vec<[f32; 12]>> = BTreeMap::new();
         for (([x, y, z], up), yaw, scale, variant) in stands {
             let up = Vec3::from(up).normalize();
@@ -171,7 +175,7 @@ impl Scene {
         }
         for ((variant, lod), stands) in sorted {
             self.batches.push(Batch {
-                mesh: grow(plant, u64::from(variant) + 1, lod),
+                mesh: style.grow(u64::from(variant) + 1, lod),
                 stands,
             });
         }
@@ -188,9 +192,6 @@ impl Scene {
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        if let Some(&plant) = SeaPlant::ALL.iter().find(|p| p.slug() == name) {
-            return Some(Self::portrait(plant));
-        }
         Some(match name {
             "meadow" => {
                 let mut s = Self::reef_water(vec3(0.0, 0.62, 3.0), vec3(0.3, 0.32, 0.0));
@@ -445,7 +446,8 @@ impl Scene {
     }
 
     /// One kind, close.
-    fn portrait(plant: SeaPlant) -> Self {
+    pub fn portrait(style: &Style) -> Self {
+        let plant = style.plant();
         let (tall, away) = match plant {
             SeaPlant::TurtleGrass | SeaPlant::ManateeGrass => (0.15, 0.85),
             SeaPlant::Sargassum => (0.0, 0.62),
@@ -455,12 +457,40 @@ impl Scene {
             SeaPlant::WalkingKelp => (0.62, 2.3),
             SeaPlant::RedSheet => (0.10, 0.62),
             SeaPlant::SeaComb | SeaPlant::CoralWeed => (0.05, 0.27),
+            SeaPlant::GiantKelp => (5.8, 9.0),
             _ => (0.07, 0.42),
         };
+        // step back from a bigger plant
+        let times = |d: Dial| {
+            let k = style.knob(d);
+            k.map_or(1.0, |k| style.get(d).unwrap_or(k.usual) / k.usual)
+        };
+        let bigger = match plant {
+            SeaPlant::GiantKelp => times(Dial::Depth),
+            SeaPlant::Oarweed | SeaPlant::WalkingKelp => {
+                times(Dial::Stalk) * 0.6 + times(Dial::Length) * 0.4
+            }
+            _ => times(Dial::Length),
+        };
+        let (tall, away) = (tall * bigger, away * bigger.max(0.7));
         let mut s = Self::reef_water(
             vec3(0.0, sand(0.0, 0.0) + tall + away * 0.38, away),
             vec3(0.0, sand(0.0, 0.0) + tall, 0.0),
         );
+        if let Some(depth) = style.get(Dial::Depth) {
+            s.depth = depth + sand(0.0, 0.0);
+            s.reach = away;
+            s.lens = 0.95;
+            s.fog = [0.11, 0.034, 0.050, 0.046];
+            s.tint = [0.040, 0.30, 0.22, 1.15];
+            s.eye.y = s.target.y * 0.75;
+            s.bed(40.0);
+            let stands = [[0.0, 0.0], [-3.4, -3.0], [3.6, -4.2], [0.6, -8.0]];
+            let stands = (0..4).zip(stands);
+            let stands = stands.map(|(k, [x, z])| (([x, sand(x, z), z], UP), 0.4, 1.0, k));
+            s.styled(style, stands.collect(), |far| by_distance(far * 0.4));
+            return s;
+        }
         s.reach = away * 1.6;
         s.lens = 0.62;
         s.stream[3] = 0.12;
@@ -468,8 +498,8 @@ impl Scene {
             s.eye = vec3(0.0, s.depth - 0.30, away);
             s.target = vec3(0.0, s.depth - 0.06, 0.0);
             s.bed(20.0);
-            s.plant(
-                plant,
+            s.styled(
+                style,
                 vec![(([0.0, s.depth - 0.02, 0.0], UP), 0.0, 1.0, 1)],
                 |_| SeaLod::Hero,
             );
@@ -491,7 +521,7 @@ impl Scene {
                 )
             })
             .collect();
-        s.plant(plant, stands, |_| SeaLod::Hero);
+        s.styled(style, stands, |_| SeaLod::Hero);
         s
     }
 }

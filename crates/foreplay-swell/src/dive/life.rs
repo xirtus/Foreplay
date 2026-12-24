@@ -9,13 +9,14 @@
 use super::garden::luck;
 use super::shape::kind;
 use super::site::Site;
-use crate::look::{Beast, Bone, Corner, Hung};
+use crate::look::{Beast, Bone, Corner, EYES, Hung, packed};
 use crate::wave::ease;
-use bevy_math::{IVec3, Quat, Vec2, Vec3};
+use bevy_math::{IVec3, Mat3, Quat, Vec2, Vec3};
+use foreplay_eyes::{EyeAnatomy, EyeRecipe, UvLayout};
 use foreplay_fauna::moon_jelly::Pulse;
 use foreplay_fauna::swim::Swimmer;
 use foreplay_fauna::seabird_life::{self, Doing, Wish};
-use foreplay_fauna::{cormorant, salmon, sea_otter, Body, Pose, batray, dolphin, garibaldi, leopard, moon_jelly, turtle, whale};
+use foreplay_fauna::{cormorant, salmon, sea_otter, shark, skin::Cover, Body, Pose, batray, dolphin, garibaldi, leopard, moon_jelly, turtle, whale};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 
@@ -33,10 +34,11 @@ pub enum Who {
     Salmon,
     Otter,
     Cormorant,
+    Leopard,
 }
 
 impl Who {
-    pub const ALL: [Self; 11] = [Self::Garibaldi, Self::Shark, Self::Ray, Self::Turtle, Self::Jelly, Self::Dolphin, Self::Whale, Self::Calf, Self::Salmon, Self::Otter, Self::Cormorant];
+    pub const ALL: [Self; 12] = [Self::Garibaldi, Self::Shark, Self::Ray, Self::Turtle, Self::Jelly, Self::Dolphin, Self::Whale, Self::Calf, Self::Salmon, Self::Otter, Self::Cormorant, Self::Leopard];
 
     /// Nobody shoots at these: the gun stays shut.
     #[must_use]
@@ -59,6 +61,8 @@ pub type Cut = (Vec<Hung>, Vec<u32>, f32);
 pub struct Kind {
     pub lods: Vec<Cut>,
     rest: Vec<Vec3>,
+    /// Bone, middle, gaze and radius of each eye.
+    eyes: Vec<(usize, Vec3, Vec3, f32)>,
     /// Snout to tail (m).
     pub long: f32,
 }
@@ -71,14 +75,17 @@ pub struct Zoo {
 
 /// The same skin with fewer corners: those that share a cell of `h` metres become one.
 fn coarser((corners, tris): (&[Hung], &[u32]), h: f32) -> (Vec<Hung>, Vec<u32>) {
-    let mut cells: HashMap<(IVec3, [bool; 3]), u32> = HashMap::new();
+    let mut cells: HashMap<(IVec3, [bool; 3], u32), u32> = HashMap::new();
     let mut out: Vec<(Hung, f32)> = Vec::new();
     let map: Vec<u32> = corners
         .iter()
         .map(|c| {
             // the two sides of a thin fin stay apart
             let n = Vec3::from(c.skin.normal);
-            let key = ((Vec3::from(c.skin.at) / h).floor().as_ivec3(), [n.x > 0.0, n.y > 0.0, n.z > 0.0]);
+            // an eye keeps its shape longest
+            let eye = c.skin.kind >= kind::EYE;
+            let h = if eye { h * 0.3 } else { h };
+            let key = ((Vec3::from(c.skin.at) / h).floor().as_ivec3(), [n.x > 0.0, n.y > 0.0, n.z > 0.0], if eye { c.skin.kind.to_bits() } else { 0 });
             let at = *cells.entry(key).or_insert_with(|| {
                 out.push((Hung { skin: Corner { at: [0.0; 3], normal: [0.0; 3], colour: [0.0; 3], ..c.skin }, ..*c }, 0.0));
                 out.len() as u32 - 1
@@ -98,7 +105,11 @@ fn coarser((corners, tris): (&[Hung], &[u32]), h: f32) -> (Vec<Hung>, Vec<u32>) 
         .map(|(mut c, n)| {
             c.skin.at = c.skin.at.map(|v| v / n);
             c.skin.colour = c.skin.colour.map(|v| v / n);
-            c.skin.normal = Vec3::from(c.skin.normal).normalize_or(Vec3::Y).to_array();
+            if c.skin.kind < kind::EYE {
+                c.skin.normal = Vec3::from(c.skin.normal).normalize_or(Vec3::Y).to_array();
+            } else {
+                c.skin.normal = c.skin.normal.map(|v| v / n);
+            }
             c
         })
         .collect();
@@ -106,32 +117,68 @@ fn coarser((corners, tris): (&[Hung], &[u32]), h: f32) -> (Vec<Hung>, Vec<u32>) 
     (corners, tris)
 }
 
+/// One of our eyes, number `n` of the picture. Its corners carry what the picture needs to see into
+/// it: for a colour the place in the eye's own frame, for a normal its up, a radius long, for a lie its gaze.
+/// `e` is its bone, middle, gaze, up and radius; `nose` is above 0 where the nose is on its +x side.
+pub(super) fn set_eye(shape: &EyeAnatomy, n: usize, (bone, at, gaze, up, radius): (usize, Vec3, Vec3, Vec3, f32), nose: f32, hung: &mut Vec<Hung>, tris: &mut Vec<u32>) {
+    let ball = shape.outer_mesh(12, 28, UvLayout::default());
+    let x = up.cross(gaze).normalize_or(Vec3::X);
+    let nose = if nose < 0.0 { -1.0 } else { 1.0 };
+    let turn = Mat3::from_cols(x * nose, gaze.cross(x), gaze);
+    let first = hung.len() as u32;
+    let kind = kind::EYE + n as f32 + if nose < 0.0 { 0.25 } else { 0.0 };
+    hung.extend(ball.positions.iter().map(|p| {
+        let p = *p / shape.globe_radius;
+        Hung { skin: Corner { at: (at + turn * p * radius).to_array(), normal: (up * radius).to_array(), colour: p.to_array(), kind }, bones: [bone as u8, 0, 0, 0], weights: [1.0, 0.0, 0.0, 0.0], grain: packed(gaze) }
+    }));
+    tris.extend(ball.indices.iter().map(|i| first + i));
+}
+
+/// A hide with this on it, as the picture knows it.
+fn hide(c: Cover) -> f32 {
+    kind::HIDE + 0.05 * c as u32 as f32
+}
+
 /// `cells`: the coarser sizes to make, and how far each one is good for.
 fn kind_of(body: &Body, k: f32, near: f32, cells: &[(f32, f32)]) -> Kind {
     let mut hung: Vec<Hung> = body
         .vertices
         .iter()
-        .map(|v| Hung { skin: Corner { at: v.pos.to_array(), normal: v.normal.to_array(), colour: v.colour.to_array(), kind: k }, bones: v.bones, weights: v.weights })
+        .map(|v| {
+            // a bird's bare legs and feet
+            let k = if k == hide(Cover::Barbs) && v.hair == 0.0 { hide(Cover::Scutes) } else { k };
+            Hung { skin: Corner { at: v.pos.to_array(), normal: v.normal.to_array(), colour: v.colour.to_array(), kind: k }, bones: v.bones, weights: v.weights, grain: packed(v.grain) }
+        })
         .collect();
-    if k == kind::HIDE {
-        for e in &body.eyes {
+    let mut tris = body.indices.clone();
+    // the plain dark balls make way for real eyes, last first so that the others keep their place
+    let mut eyes: Vec<_> = body.eyes.iter().collect();
+    eyes.sort_by_key(|e| std::cmp::Reverse(e.indices.start));
+    for e in eyes {
+        if let Some(n) = EYES.iter().position(|w| *w == e.who) {
+            tris.drain(e.indices.clone());
+            let gaze = e.gaze.normalize();
+            let x = e.up.cross(gaze);
+            set_eye(&EyeRecipe::animal(e.who, 3).anatomy, n, (e.bone, e.at, gaze, e.up, e.radius), x.z, &mut hung, &mut tris);
+        } else {
             for i in &body.indices[e.indices.clone()] {
                 hung[*i as usize].skin.kind = kind::GLOSS;
             }
         }
     }
     let ends = body.vertices.iter().map(|v| v.pos.z).fold((f32::MAX, f32::MIN), |a, z| (a.0.min(z), a.1.max(z)));
-    let mut lods: Vec<Cut> = cells.iter().map(|(h, far)| (coarser((&hung, &body.indices), *h), *far)).map(|((c, t), f)| (c, t, f)).collect();
-    lods.insert(0, (hung, body.indices.clone(), near));
-    Kind { lods, rest: body.rest.clone(), long: ends.1 - ends.0 }
+    let mut lods: Vec<Cut> = cells.iter().map(|(h, far)| (coarser((&hung, &tris), *h), *far)).map(|((c, t), f)| (c, t, f)).collect();
+    lods.insert(0, (hung, tris, near));
+    Kind { lods, rest: body.rest.clone(), eyes: body.eyes.iter().map(|e| (e.bone, e.at, e.gaze, e.radius)).collect(), long: ends.1 - ends.0 }
 }
 
 fn grow(who: Who) -> Kind {
     match who {
-        Who::Garibaldi => kind_of(&garibaldi::grow(), kind::HIDE, 1.6, &[(0.004, 4.0), (0.011, 11.0), (0.024, 60.0)]),
-        Who::Shark => kind_of(&leopard::grow(), kind::HIDE, 5.0, &[(0.012, 14.0), (0.032, 70.0)]),
-        Who::Ray => kind_of(&batray::grow(), kind::HIDE, 5.0, &[(0.016, 14.0), (0.045, 70.0)]),
-        Who::Turtle => kind_of(&turtle::grow(), kind::HIDE, 6.0, &[(0.012, 15.0), (0.034, 70.0)]),
+        Who::Garibaldi => kind_of(&garibaldi::grow(), hide(Cover::Scales), 1.6, &[(0.004, 4.0), (0.011, 11.0), (0.024, 60.0)]),
+        Who::Shark => kind_of(&shark::GREAT_WHITE.grow(), hide(Cover::Denticles), 11.0, &[(0.022, 24.0), (0.060, 90.0)]),
+        Who::Leopard => kind_of(&leopard::grow(), hide(Cover::Denticles), 5.0, &[(0.012, 14.0), (0.032, 70.0)]),
+        Who::Ray => kind_of(&batray::grow(), hide(Cover::Denticles), 5.0, &[(0.016, 14.0), (0.045, 70.0)]),
+        Who::Turtle => kind_of(&turtle::grow(), hide(Cover::Leather), 6.0, &[(0.012, 15.0), (0.034, 70.0)]),
         Who::Jelly => {
             let c = moon_jelly::grow();
             let mut k = kind_of(&c.body, kind::GLASS, 3.0, &[]);
@@ -144,12 +191,12 @@ fn grow(who: Who) -> Kind {
             k.lods.push((a, b, 60.0));
             k
         }
-        Who::Dolphin => kind_of(&dolphin::BOTTLENOSE.grow(), kind::HIDE, 12.0, &[(0.035, 30.0), (0.08, 90.0)]),
-        Who::Whale => kind_of(&whale::grow(false), kind::HIDE, 40.0, &[(0.25, 200.0)]),
-        Who::Salmon => kind_of(&salmon::grow(), kind::HIDE, 2.5, &[(0.007, 7.0), (0.020, 60.0)]),
+        Who::Dolphin => kind_of(&dolphin::BOTTLENOSE.grow(), hide(Cover::Wet), 12.0, &[(0.035, 30.0), (0.08, 90.0)]),
+        Who::Whale => kind_of(&whale::grow(false), hide(Cover::Wet), 40.0, &[(0.25, 200.0)]),
+        Who::Salmon => kind_of(&salmon::grow(), hide(Cover::FineScales), 2.5, &[(0.007, 7.0), (0.020, 60.0)]),
         Who::Otter => kind_of(&sea_otter::grow(24_000), kind::HAIR, 5.0, &[(0.016, 14.0), (0.040, 60.0)]),
-        Who::Cormorant => kind_of(&cormorant::DOUBLE_CRESTED.standing(), kind::HIDE, 5.0, &[(0.006, 12.0), (0.016, 60.0)]),
-        Who::Calf => kind_of(&whale::grow(true), kind::HIDE, 20.0, &[(0.10, 200.0)]),
+        Who::Cormorant => kind_of(&cormorant::DOUBLE_CRESTED.standing(), hide(Cover::Barbs), 5.0, &[(0.006, 12.0), (0.016, 60.0)]),
+        Who::Calf => kind_of(&whale::grow(true), hide(Cover::Wet), 20.0, &[(0.10, 200.0)]),
     }
 }
 
@@ -179,6 +226,8 @@ impl Default for Zoo {
 #[derive(Clone, Debug)]
 pub enum Mover {
     Fish(Swimmer),
+    /// Bites.
+    Hunter(Box<shark::Hunter>),
     Ray(batray::Ray),
     Turtle(turtle::Rower),
     Jelly(Pulse),
@@ -192,6 +241,7 @@ impl Mover {
     pub fn at(&self) -> Vec3 {
         match self {
             Self::Fish(s) => s.at,
+            Self::Hunter(s) => s.way.at,
             Self::Ray(r) => r.way.at,
             Self::Turtle(t) => t.way.at,
             Self::Jelly(j) => j.at,
@@ -203,6 +253,7 @@ impl Mover {
     pub fn put(&mut self, at: Vec3) {
         match self {
             Self::Fish(s) => s.at = at,
+            Self::Hunter(s) => s.way.at = at,
             Self::Ray(r) => r.way.at = at,
             Self::Turtle(t) => t.way.at = at,
             Self::Jelly(j) => j.at = at,
@@ -216,6 +267,7 @@ impl Mover {
     pub fn way(&self) -> (Vec3, f32) {
         match self {
             Self::Fish(s) => (s.ahead(), s.speed),
+            Self::Hunter(s) => (s.way.ahead(), s.way.speed),
             Self::Ray(r) => (r.way.ahead(), r.way.speed),
             Self::Turtle(t) => (t.way.ahead(), t.way.speed),
             Self::Jelly(j) => (j.turn * Vec3::Y, j.speed),
@@ -228,6 +280,7 @@ impl Mover {
     pub fn step(&mut self, dt: f32, place: Vec3, hurry: bool, sea: impl Fn(Vec2) -> f32, bed: impl Fn(Vec2) -> f32) {
         match self {
             Self::Fish(s) => s.step(dt, place, hurry),
+            Self::Hunter(s) => s.step(dt, place, hurry),
             Self::Ray(r) => r.step(dt, place, hurry),
             Self::Turtle(t) => t.step(dt, place, hurry),
             Self::Jelly(j) => j.step(dt, place),
@@ -249,6 +302,7 @@ impl Mover {
     fn pose(&self) -> Pose {
         match self {
             Self::Fish(s) => s.pose(),
+            Self::Hunter(s) => s.pose(),
             Self::Ray(r) => r.pose(),
             Self::Turtle(t) => t.pose(),
             Self::Jelly(j) => j.pose(),
@@ -318,6 +372,16 @@ impl Animal {
     pub fn spot(&self, zoo: &Zoo, along: f32) -> Vec3 {
         let (way, _) = self.mover.way();
         self.at() + way * zoo.kind(self.who).long * self.size * (0.45 - along)
+    }
+
+    /// Its left or its right eye now: the middle, the way it looks, the radius.
+    #[must_use]
+    pub fn eye(&self, zoo: &Zoo, right: bool) -> Option<(Vec3, Vec3, f32)> {
+        let k = zoo.kind(self.who);
+        let (bone, at, gaze, r) = *k.eyes.get(usize::from(right))?;
+        let (turn, start) = *self.mover.pose().joints.get(bone)?;
+        let q = start + turn * (at - k.rest[bone]);
+        Some((self.at() + (q - self.at()) * self.size, turn * gaze, r * self.size))
     }
 
     /// The bones and the piece of the picture.
@@ -430,6 +494,13 @@ impl Life {
             let a = k as f32 * 1.7;
             l.add(Who::Otter, Mover::Raft(sea_otter::Raft::new(c.with_y(0.0) + Vec3::new(a.cos(), 0.0, a.sin()) * 2.6, a, luck(id, 116) * 20.0)), 0.95 + 0.15 * luck(id, 117), l.schools.len() - 1, id);
         }
+        // leopard sharks on the sand under the kelp, harmless to all but crabs
+        l.schools.push(School { who: Who::Leopard, at: c, to: c, wait: 0.0, wide: 2.0, luck: 610 });
+        for k in 0..count(5.0) {
+            let id = 1500 + k;
+            let p = site.over(c + Vec3::new(luck(id, 131) - 0.5, -9.0, luck(id, 132) - 0.5) * 9.0, 0.6);
+            l.add(Who::Leopard, Mover::Fish(leopard::swimmer(p, luck(id, 133) * TAU, luck(id, 134) * 7.0)), 0.8 + 0.3 * luck(id, 135), l.schools.len() - 1, id);
+        }
         // cormorants fish over the reef and at the edge of the kelp
         for (n, home) in [Vec3::new(4.0, 0.0, 6.0), Vec3::new(82.0, 0.0, 50.0)].into_iter().enumerate() {
             l.schools.push(School { who: Who::Cormorant, at: home, to: home, wait: 1e9, wide: 9.0, luck: 602 + n });
@@ -483,6 +554,7 @@ impl Life {
                 Who::Garibaldi => (1.3 + news.speed * 0.8, 0.55),
                 Who::Salmon => (2.0 + news.speed * 0.9, 0.6),
                 Who::Ray => (2.4 + news.speed * 0.7, 0.8),
+                Who::Leopard => (1.8 + news.speed * 0.9, 0.7),
                 Who::Turtle => (1.2 + news.speed * 0.3, 0.5),
                 _ => (0.0, 0.0),
             };
@@ -536,6 +608,7 @@ impl Life {
             Who::Garibaldi => (0.35, 14.0),
             Who::Ray => (0.9, 0.0),
             Who::Salmon => (1.1, 0.0),
+            Who::Leopard => (0.45, 0.0),
             Who::Turtle => (0.6, 0.0),
             Who::Dolphin => (3.2, 0.0),
             Who::Whale => (1.9, 0.0),
@@ -557,6 +630,10 @@ impl Life {
             Who::Salmon => {
                 let p = Site::COVE + Vec2::from_angle(a) * 21.0 * roll(3).sqrt();
                 site.over(Vec3::new(p.x, -2.2 - 4.5 * roll(4), p.y), 1.2)
+            }
+            Who::Leopard => {
+                let p = Site::COVE + Vec2::from_angle(a) * 19.0 * roll(3).sqrt();
+                site.over(Vec3::new(p.x, -99.0, p.y), 0.5)
             }
             Who::Ray => (0..8).map(|j| s.at + Vec3::new((a + j as f32).cos(), 0.0, (a + j as f32).sin()) * 22.0).find(|p| site.rock(p.x, p.z) < 0.2 && p.with_y(0.0).length() < 80.0).map_or(Vec3::new(10.0, -10.0, 8.0), |p| site.over(p.with_y(-99.0), 1.2)),
             Who::Turtle => {
@@ -639,6 +716,12 @@ fn want(a: &Animal, k: usize, s: &School, site: &Site, t: f32) -> Vec3 {
             let to = (s.to - s.at).normalize_or(Vec3::X);
             let place = Vec3::new(luck(k, 118) - 0.5, (luck(k, 119) - 0.5) * 0.6, luck(k, 120) - 0.5) * s.wide * 2.4;
             site.over(s.at + to * 4.0 + place + Vec3::Y * 0.2 * (t * 0.6 + o).sin(), 0.5)
+        }
+        Who::Leopard => {
+            // each on its own round, close over the floor
+            let turn = t * 0.05 * (0.7 + 0.6 * a.own) + o;
+            let p = s.at + Vec3::new(turn.cos(), 0.0, (turn * 1.3).sin()) * s.wide * (1.5 + 1.5 * a.own);
+            site.over(p.with_y(-99.0), 0.35 + 0.5 * a.own)
         }
         Who::Cormorant => {
             // a dive, a rest on the water, the next dive a little further on

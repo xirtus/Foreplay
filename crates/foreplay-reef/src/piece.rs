@@ -54,7 +54,8 @@ pub(crate) fn fill_voids(g: &mut Grid) {
 }
 
 /// True distances from a grid whose sign is right but whose values are only good near the skin.
-pub(crate) fn distances(g: &Grid) -> Grid {
+#[must_use]
+pub fn distances(g: &Grid) -> Grid {
     let [nx, ny, nz] = g.n;
     let far = 1.0e6;
     let mut d: Vec<f32> =

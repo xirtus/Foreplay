@@ -4,12 +4,13 @@
 //! rope with a blade every hand's breadth, each held up by a pear-shaped float. New blades split off
 //! one by one from the curved blade at its tip. At its foot stands a skirt of narrow blades that
 //! carry the spores, and under it a mound of forked roots that grip the rock.
-use crate::SeaLod;
 use crate::drape::{Drape, Draped, Hung, settle_all};
 use crate::frill::{Frill, Sheet};
 use crate::mesh::{Part, Path, Place, SeaMesh, SeaVertex, Skin};
 use crate::rng::{Rng, wander};
+use crate::{Dial, SeaLod, SeaPlant, Style};
 use bevy_math::Vec3;
+use std::borrow::Cow;
 use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
@@ -70,16 +71,23 @@ impl Rope {
 
 #[must_use]
 pub fn grow(spec: &KelpSpec, seed: u64, lod: SeaLod) -> SeaMesh {
+    styled(spec, &Style::new(SeaPlant::GiantKelp), seed, lod)
+}
+
+/// The blades of `style` on the ropes of `spec`.
+pub(crate) fn styled(spec: &KelpSpec, style: &Style, seed: u64, lod: SeaLod) -> SeaMesh {
+    let cloths = Cloths::new(style);
     let depth = spec.depth_m.max(1.0);
     let rng = Rng::new(seed ^ 0x6E1B);
     let mut mesh = SeaMesh::default();
     holdfast(&mut mesh, &mut rng.fork(900), lod);
     for f in 0..spec.fronds.max(1) {
         let (rope, mut own) = rope(spec, seed, f);
-        frond(&mut mesh, &rope, &mut own, depth, lod);
+        frond(&mut mesh, &cloths, &rope, &mut own, depth, lod);
     }
     skirt(
         &mut mesh,
+        &cloths,
         &mut rng.fork(901),
         spec.fronds,
         spec.canopy_heading,
@@ -159,7 +167,7 @@ fn rope(spec: &KelpSpec, seed: u64, f: u32) -> (Rope, Rng) {
     )
 }
 
-fn frond(mesh: &mut SeaMesh, rope: &Rope, rng: &mut Rng, depth: f32, lod: SeaLod) {
+fn frond(mesh: &mut SeaMesh, cloths: &Cloths, rope: &Rope, rng: &mut Rng, depth: f32, lod: SeaLod) {
     let long = rope.path.length();
     let part = Part {
         skin: Skin::Stem,
@@ -201,24 +209,30 @@ fn frond(mesh: &mut SeaMesh, rope: &Rope, rng: &mut Rng, depth: f32, lod: SeaLod
         let t = s / long;
         // light is what blades are for: few and worn at the bottom, close together at the top
         let shade = 1.0 - (s / depth).min(1.0);
-        let old = (shade * 0.95 + own.range(-0.2, 0.15)).clamp(0.0, 0.95);
+        let old = cloths
+            .style
+            .aged((shade * 0.95 + own.range(-0.2, 0.15)).clamp(0.0, 0.95));
         let size = own.range(0.75, 1.15) * (1.0 - 0.45 * shade * own.f());
         let lost = own.f() < 0.40 * shade * shade * shade;
-        s += (0.092 + 0.085 * (s / long * PI).sin()) * own.range(0.8, 1.25);
+        s += (0.092 + 0.085 * (s / long * PI).sin()) * own.range(0.8, 1.25)
+            / cloths.style.times(Dial::Branching);
         let rank = own.f();
         if lost || rank > lod.pick([0.95, 0.85, 0.66, 0.145]) {
             continue;
         }
         let grow = lod.pick([1.0, 1.0, 1.25, 2.2]);
-        blade(mesh, rope, &mut own, t, turn, size, old, grow, depth, lod);
+        blade(
+            mesh, cloths, rope, &mut own, t, turn, size, old, grow, depth, lod,
+        );
     }
-    tip(mesh, rope, rng, making, turn, depth, lod);
+    tip(mesh, cloths, rope, rng, making, turn, depth, lod);
 }
 
 /// A blade with its float.
 #[allow(clippy::too_many_arguments)]
 fn blade(
     mesh: &mut SeaMesh,
+    cloths: &Cloths,
     rope: &Rope,
     rng: &mut Rng,
     t: f32,
@@ -259,13 +273,13 @@ fn blade(
             lod,
         );
     }
-    let cloth = ribbon(azimuth - rope.phase, afloat > 0.5, rng);
-    let scale = size * rng.range(0.82, 1.22);
+    let cloth = cloths.pick(azimuth - rope.phase, afloat > 0.5, rng);
+    let scale = size * rng.range(0.82, 1.22) * cloths.style.times(Dial::Length);
     let hung = Hung {
         at: root,
         yaw: -rope.phase,
         scale,
-        wider: grow * rng.range(0.85, 1.2),
+        wider: grow * rng.range(0.85, 1.2) * cloths.style.times(Dial::Width),
         skip: lod.pick([[1, 2, 1], [3, 6, 1], [6, 6, 1], [6, 18, 1]]),
     };
     let first = mesh.vertices.len();
@@ -297,13 +311,42 @@ fn blade(
     }
 }
 
+/// The settled blades one plant is hung with, in its own style.
+struct Cloths<'a> {
+    style: &'a Style,
+    all: Cow<'static, [Draped]>,
+}
+
+impl<'a> Cloths<'a> {
+    fn new(style: &'a Style) -> Self {
+        let all = ribbons();
+        let plain = style.plain(Dial::Softness) && style.plain(Dial::Ruffle);
+        Self {
+            style,
+            all: if plain {
+                Cow::Borrowed(all)
+            } else {
+                all.iter().map(|r| r.styled(style).into_owned()).collect()
+            },
+        }
+    }
+
+    /// A blade that starts `turn` radians from the stream, under water or in the canopy.
+    fn pick(&self, turn: f32, afloat: bool, rng: &mut Rng) -> &Draped {
+        let way = (turn / TAU * WAYS as f32).round().rem_euclid(WAYS as f32) as usize % WAYS;
+        &self.all
+            [(usize::from(afloat) * WAYS + way) * EACH + (rng.next_u64() % EACH as u64) as usize]
+    }
+}
+
+const WAYS: usize = 8;
+const EACH: usize = 3;
+
 /// The blades of giant kelp: long limp ribbons, settled for every way they can start against the
-/// stream (`turn` radians from it), under water or hanging from the canopy.
-fn ribbon(turn: f32, afloat: bool, rng: &mut Rng) -> &'static Draped {
-    const WAYS: usize = 8;
-    const EACH: usize = 3;
+/// stream, under water and then hanging from the canopy.
+fn ribbons() -> &'static [Draped] {
     static RIBBONS: OnceLock<Vec<Draped>> = OnceLock::new();
-    let all = RIBBONS.get_or_init(|| {
+    RIBBONS.get_or_init(|| {
         let mut rng = Rng::new(31);
         let shapes = (0..2 * WAYS * EACH).map(|k| {
             let a = (k / EACH % WAYS) as f32 / WAYS as f32 * TAU;
@@ -332,9 +375,7 @@ fn ribbon(turn: f32, afloat: bool, rng: &mut Rng) -> &'static Draped {
             }
         });
         settle_all(shapes.collect(), 300)
-    });
-    let way = (turn / TAU * WAYS as f32).round().rem_euclid(WAYS as f32) as usize % WAYS;
-    &all[(usize::from(afloat) * WAYS + way) * EACH + (rng.next_u64() % EACH as u64) as usize]
+    })
 }
 
 /// The rim of a kelp blade carries a row of soft spines that point to its tip.
@@ -422,8 +463,10 @@ fn float_(
 }
 
 /// The growing end: a curved blade from whose inner side young blades split, smaller and smaller.
+#[allow(clippy::too_many_arguments)]
 fn tip(
     mesh: &mut SeaMesh,
+    cloths: &Cloths,
     rope: &Rope,
     rng: &mut Rng,
     making: f32,
@@ -443,6 +486,7 @@ fn tip(
         let side = turn + own.range(-0.18, 0.18);
         blade(
             mesh,
+            cloths,
             rope,
             &mut own,
             t,
@@ -475,7 +519,7 @@ fn tip(
     mesh.blade(
         &path,
         &blades()[0],
-        0.62,
+        [0.62; 2],
         lod.pick([[6, 16], [2, 6], [2, 2], [1, 2]]),
         &part,
         |u, _| (GOLD * (0.9 + 0.2 * u.abs()), 0.8, 0.0),
@@ -489,7 +533,15 @@ fn tip(
 }
 
 /// Narrow blades without floats, close to the rock.
-fn skirt(mesh: &mut SeaMesh, rng: &mut Rng, fronds: u32, heading: f32, lod: SeaLod) {
+#[allow(clippy::too_many_arguments)]
+fn skirt(
+    mesh: &mut SeaMesh,
+    cloths: &Cloths,
+    rng: &mut Rng,
+    fronds: u32,
+    heading: f32,
+    lod: SeaLod,
+) {
     let count = (fronds.min(16) * 2 + 8) as usize;
     let keep = lod.pick([1.0, 0.8, 0.35, 0.10]);
     for k in 0..count {
@@ -504,11 +556,13 @@ fn skirt(mesh: &mut SeaMesh, rng: &mut Rng, fronds: u32, heading: f32, lod: SeaL
         let hung = Hung {
             at: root,
             yaw: -heading,
-            scale: own.range(0.50, 0.95),
-            wider: own.range(0.55, 0.85) * lod.pick([1.0, 1.0, 1.5, 2.8]),
+            scale: own.range(0.50, 0.95) * cloths.style.times(Dial::Length),
+            wider: own.range(0.55, 0.85)
+                * lod.pick([1.0, 1.0, 1.5, 2.8])
+                * cloths.style.times(Dial::Width),
             skip: lod.pick([[1, 2, 1], [3, 6, 1], [6, 9, 1], [6, 18, 1]]),
         };
-        let cloth = ribbon(a - heading, false, &mut own);
+        let cloth = cloths.pick(a - heading, false, &mut own);
         mesh.drape(
             cloth,
             &hung,

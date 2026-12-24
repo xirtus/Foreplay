@@ -66,6 +66,8 @@
 //!
 //! Units: metres, seconds, Y up, characters face +Z in their own frame.
 
+#![forbid(unsafe_code)]
+
 pub mod balance;
 pub mod body;
 pub mod buried;
@@ -77,6 +79,7 @@ pub mod database;
 pub mod duo;
 pub mod face_dynamics;
 pub mod face_instinct;
+pub mod face_jepa;
 pub mod grow;
 pub mod ik;
 pub mod inertia;
@@ -100,6 +103,10 @@ pub use face_dynamics::{FaceMicroLife, MicroExpressionKind, SpeechVisemeDriver};
 pub use face_instinct::{
     FACE_CHANNEL_NAMES, FACE_CONTEXT_DIM, FACE_HIDDEN_DIM, FACE_INSTINCT_MAGIC,
     FACE_INSTINCT_VERSION, FACE_MUSCLE_CHANNELS, FaceContext, FaceInstinct, FaceMuscleState,
+};
+pub use face_jepa::{
+    CRAFT_MAGIC, CRAFT_RANK, CraftEvalReceipt, EgmFaceConstraints, FaceJepa, JEPA_LATENT_DIM,
+    JEPA_MAGIC, JepaTrainReport, SomaFaceCraft,
 };
 pub use pack::{InstinctPack, PackBusInfo, PackError, PackLicense, PackMetadata};
 pub use rig_instinct::{

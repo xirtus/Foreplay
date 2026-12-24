@@ -17,11 +17,12 @@ use foreplay_swell::look::{Eye, Look};
 use std::time::Instant;
 
 /// Still cameras: where, where to, field of view.
-const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 14] = [
+const VIEWS: [(&str, [f32; 3], [f32; 3], f32); 15] = [
     ("m-side", [2.6, 0.5, 0.2], [0.0, 0.0, 0.0], 50.0),
     ("m-front", [0.9, 0.2, 2.6], [0.0, 0.0, 0.3], 45.0),
     ("m-back", [-1.0, 1.1, -3.0], [0.0, 0.0, 0.5], 55.0),
     ("m-face", [0.35, 0.05, 1.75], [0.0, 0.05, 0.75], 34.0),
+    ("m-eyes", [0.10, 0.10, 1.32], [0.0, 0.09, 0.75], 22.0),
     ("m-under", [1.6, -1.2, 1.4], [0.0, 0.0, 0.0], 60.0),
     ("d-reef", [-18.0, -9.5, 22.0], [2.0, -9.0, -20.0], 70.0),
     ("d-sand", [16.0, -10.8, 8.0], [22.0, -11.6, -10.0], 65.0),
@@ -64,8 +65,10 @@ fn point(s: Option<&str>) -> Option<Vec3> {
     (v.len() == 3).then(|| Vec3::from_slice(&v))
 }
 
-/// Beside an animal: ahead of it a little, at so many lengths.
+/// Beside an animal: ahead of it a little, at so many lengths. `a-otter@0.8` looks closely
+/// at a place on it, from the snout (0) to the tail (1); `a-otter@0.8u` does so from below. `a-otter@eye` looks into its left eye, `@eyer` its right one, `@eye+` with the face.
 fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
+    let (name, part) = name.split_once('@').map_or((name, None), |(n, p)| (n, Some(p)));
     let who = match name {
         "a-fish" => Who::Garibaldi,
         "a-salmon" => Who::Salmon,
@@ -77,6 +80,7 @@ fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
         "a-dolphin" => Who::Dolphin,
         "a-whale" => Who::Whale,
         "a-shark" => Who::Shark,
+        "a-leopard" => Who::Leopard,
         _ => return None,
     };
     let a = if who == Who::Shark {
@@ -89,6 +93,19 @@ fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
     let far = d.zoo.kind(who).long * a.size * if matches!(who, Who::Salmon | Who::Cormorant) { 2.2 } else if who == Who::Garibaldi { 5.0 } else { 1.35 };
     let side = Vec3::Y.cross(way).normalize_or(Vec3::X);
     let at = a.at();
+    if let Some(part) = part {
+        if let Some(side) = part.strip_prefix("eye") {
+            // into its left eye, or its right one; `eye+` from further off
+            let (at, gaze, r) = a.eye(&d.zoo, side.contains('r'))?;
+            let far = r * if side.contains('+') { 40.0 } else { 13.0 };
+            let to = (gaze + way * 0.25 + Vec3::Y * 0.12).normalize();
+            return Some((at + to * far, at, 22.0));
+        }
+        let below = part.ends_with('u');
+        let at = a.spot(&d.zoo, part.trim_end_matches('u').parse().ok()?);
+        let far = d.zoo.kind(who).long * a.size * 0.55;
+        return Some((at + side * far * 0.9 + way * far * 0.35 + Vec3::Y * far * if below { -0.5 } else { 0.25 }, at, 40.0));
+    }
     Some((at + side * far * 0.85 + way * far * 0.45 + Vec3::Y * far * 0.12, at, 50.0))
 }
 
