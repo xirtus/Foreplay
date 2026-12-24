@@ -58,6 +58,8 @@ struct Which { k: vec4u }
 @group(1) @binding(0) var<uniform> dome: Which;
 @vertex fn vs_dome(@builtin(vertex_index) v: u32, i: In) -> @builtin(position) vec4f { if (gone(i)) { return vec4f(0., 0., 2., 1.); } let c = side_of(v / 6u, quad(v % 6u)); return g.dome_vp[dome.k.x] * vec4f(i.at + turned_by(i.turn, lean(c.p * i.half.xyz * .985, i.half, i.look.y)), 1.); }
 
+// how far a wall has gone from freshly dressed to weathered
+fn wall_old(years: vec2f) -> f32 { return sat((g_year() - year_of(years.x)) / 1800.); }
 @fragment fn fs_stone(v: V) -> @location(0) vec4f {
     let to = g.eye.xyz - v.p; let dist = length(to); let view = to / dist; let px = dist * g.res.w; let n0 = normalize(v.n); var n = n0; let kind = v.look.x; var seed = u32(v.look.z) | (u32(v.look.w) << 8u); var q = v.q; var half = v.half; var joint = 0.; var y0 = v.years;
     if ((v.look.y & 4u) != 0u) {
@@ -65,8 +67,8 @@ struct Which { k: vec4u }
         let wide = select(select(1.25, 1.5, kind == 1u), 2.1, kind == 4u); let u0 = (v.q.x + v.half.x) / wide + rnd(seed, 1u).x * 9.; let u = u0 + .3 * sin(u0 * 2.39 + f32(seed)); let k = floor(u); let f = u - k; seed = seed * 31u + u32(k);
         let r = rnd(seed, 3u); if (kind == 1u && year_of(y0.y) < 3000. && g_year() > year_of(y0.y) + (r.x - .5) * 60.) { discard; }
         if (g_year() < year_of(y0.x) + r.y * .12) { discard; }
-        joint = max(smoothstep(.06, .0, min(f, 1. - f) * wide - px * .3), 0.) * smoothstep(.9, .15, px);
-        if (kind == 0u) { n = normalize(n + (r - .5) * .22); }
+        let bite = select(0., wall_old(y0) * .22 * max(textureSampleLevel(puff_t, lin_s, v.p / .7, 0.).x - .42, 0.) * 2., kind == 4u); joint = max(smoothstep(.06, .0, min(f, 1. - f) * wide - px * .3 - bite), 0.) * smoothstep(.9, .15, px);
+        if (kind == 0u) { n = normalize(n + (r - .5) * .22); } if (kind == 4u) { n = normalize(n + (r - .5) * .26 * wall_old(y0)); }
     }
     let r = rnd(seed, 9u); let s = v.p / 1.; let a = textureSampleLevel(puff_t, lin_s, s / 3.7, max(log2(px * 17.), 0.)).x; let b = textureSampleLevel(puff_t, lin_s, s / .61 + r, max(log2(px * 105.), 0.)).x; let c1 = grainy(vec2f(s.x + s.z * .7, s.y * 1.3 + s.z * .3), .43, px); let old = sat((g_year() - max(year_of(y0.x), select(-9999., open_since(v.p), kind == 0u))) / 2500.);
     // shape of the surface: pits and beds, stronger with age
@@ -82,7 +84,7 @@ struct Which { k: vec4u }
     }
     c *= 1. - select(.75, .16, kind == 1u) * joint;
     // edges gather shade: neighbours stand close
-    let ed = (half - abs(q)); let e1 = min(min(select(ed.x, 9., abs(n0.x) > 2.), ed.y), 9.); if ((v.look.y & 4u) == 0u && kind != 3u) { c *= 1. - select(.45, mix(.13, .4, old), kind == 1u) * smoothstep(select(.05, .02, kind == 1u) + px, 0., e1) * smoothstep(.5, .05, px); }
+    let ed = (half - abs(q)); var e1 = min(min(select(ed.x, 9., abs(n0.x) > 2.), ed.y), 9.); let bitten = select(0., wall_old(y0), kind == 4u); e1 -= bitten * .16 * max(b - .42, 0.) * 2.; if (((v.look.y & 4u) == 0u || kind == 4u) && kind != 3u) { c *= 1. - select(.45, mix(.13, .4, old), kind == 1u) * smoothstep(select(.05, .02, kind == 1u) + px, 0., e1) * smoothstep(.5, .05, px); }
     // sand on whatever faces up
     let drift = smoothstep(.55, .95, n.y + (a - .5) * .5 - .1) * g.side.w * select(.8, .05, kind == 1u && old < .3); c = mix(c, g.sand.rgb, drift);
     let d = deep(v.p); let through = sun_through(d.x); let below = sky_through(d.y); let sh = sun_past(v.p + n0 * .8) * sun_open(v.p, n0, v.pos.xy); let open = mix(.12, 1., sky_open(v.p, n0, v.pos.xy)) * mix(.55, 1., sat(n0.y + .5 + f32(kind == 1u)));
