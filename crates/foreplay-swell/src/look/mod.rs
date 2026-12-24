@@ -5,6 +5,10 @@
 //! Draws the wave.
 
 mod bake;
+#[cfg(feature = "surfer")]
+mod deep;
+#[cfg(feature = "surfer")]
+pub use deep::{Beast, Grove, Mote, Piece, Push, Under};
 
 use crate::sheet::RUNGS;
 use crate::wave::Wave;
@@ -160,6 +164,8 @@ pub struct Look {
     coast: Option<Solid>,
     rider: Option<Solid>,
     pod: Option<Solid>,
+    #[cfg(feature = "surfer")]
+    reef: Option<deep::Reef>,
 }
 
 fn full_mips(n: u32) -> u32 {
@@ -391,6 +397,8 @@ impl Look {
             coast: None,
             rider: None,
             pod: None,
+            #[cfg(feature = "surfer")]
+            reef: None,
             device: device.clone(),
             queue: queue.clone(),
         };
@@ -411,6 +419,11 @@ impl Look {
     }
 
     fn write(&self, m: &Moment<'_>, size: (u32, u32)) {
+        self.write_with(m, size, None);
+    }
+
+    /// Writes the frame, with another shadow map's view if one is given; the view of the picture comes back.
+    fn write_with(&self, m: &Moment<'_>, size: (u32, u32), shade: Option<Mat4>) -> Mat4 {
         let e = &m.eye;
         let half = (e.fov.to_radians() * 0.5).tan();
         let aspect = size.0 as f32 / size.1 as f32;
@@ -419,7 +432,7 @@ impl Look {
         let proj = Mat4::from_cols(Vec4::new(1.0 / (half * aspect), 0.0, 0.0, 0.0), Vec4::new(0.0, 1.0 / half, 0.0, 0.0), Vec4::new(0.0, 0.0, 0.0, -1.0), Vec4::new(0.0, 0.0, near, 0.0));
         let vp = proj * look(e.at, e.to - e.at, e.up);
         let reach = 2.6;
-        let shade = Mat4::from_cols(Vec4::new(1.0 / reach, 0.0, 0.0, 0.0), Vec4::new(0.0, 1.0 / reach, 0.0, 0.0), Vec4::new(0.0, 0.0, 1.0 / (4.0 * reach), 0.0), Vec4::new(0.0, 0.0, 1.0, 1.0)) * look(m.rider + self.sun * 2.0 * reach, -self.sun, Vec3::Y);
+        let shade = shade.unwrap_or_else(|| Mat4::from_cols(Vec4::new(1.0 / reach, 0.0, 0.0, 0.0), Vec4::new(0.0, 1.0 / reach, 0.0, 0.0), Vec4::new(0.0, 0.0, 1.0 / (4.0 * reach), 0.0), Vec4::new(0.0, 0.0, 1.0, 1.0)) * look(m.rider + self.sun * 2.0 * reach, -self.sun, Vec3::Y));
         let w = &self.wave;
         let mut trail = [[0.0; 4]; TRAIL];
         let mut fling = [[0.0, 0.0, 0.0, -100.0]; TRAIL];
@@ -455,6 +468,7 @@ impl Look {
             bones,
         };
         self.queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&f));
+        vp
     }
 
     fn upload(&self, corners: &[Corner], index: &[u32]) -> Solid {
@@ -608,6 +622,12 @@ impl Look {
             p.set_bind_group(1, &t.drops, &[]);
             p.draw(0..6, 0..DROPS);
         }
+        self.last_look(&mut enc, t, out);
+        self.queue.submit([enc.finish()]);
+    }
+
+    /// Glow round bright things and the tones of film, into `out`.
+    fn last_look(&self, enc: &mut wgpu::CommandEncoder, t: &Targets, out: &wgpu::TextureView) {
         let mut post = |view: &wgpu::TextureView, pipe: &wgpu::RenderPipeline, group: &wgpu::BindGroup| {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("post"), color_attachments: &[colour(view, true)], ..Default::default() });
             p.set_pipeline(pipe);
@@ -622,7 +642,6 @@ impl Look {
             post(v, &self.up, g);
         }
         post(out, &self.last, &t.finish);
-        self.queue.submit([enc.finish()]);
     }
 }
 

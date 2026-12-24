@@ -4,12 +4,14 @@
 
 //! The game in a window.
 use crate::Failure;
+use crate::below::{self, Reins};
 use crate::camera::Camera;
 use crate::game::Game;
-use crate::hud::{Hud, Words};
+use crate::hud::{Hud, Say, Words};
 use crate::score::Score;
 use crate::shots;
 use crate::sound::{Mix, Speaker};
+use foreplay_swell::dive::world::Dive;
 use foreplay_swell::look::Look;
 use foreplay_swell::ride::{Controls, Pilot, STEP};
 use foreplay_swell::surfer::Surfer;
@@ -17,20 +19,21 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, KeyEvent, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Fullscreen, Window, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
-pub fn run(name: &str) -> Result<(), Failure> {
+pub fn run(name: &str, dive: bool) -> Result<(), Failure> {
     let el = EventLoop::new()?;
-    let mut app = App { name: name.to_owned(), run: None, failed: None };
+    let mut app = App { name: name.to_owned(), dive, run: None, failed: None };
     el.run_app(&mut app)?;
     app.failed.map_or(Ok(()), Err)
 }
 
 struct App {
     name: String,
+    dive: bool,
     run: Option<Run>,
     failed: Option<Failure>,
 }
@@ -54,6 +57,12 @@ struct Run {
     watching: bool,
     help: bool,
     mute: bool,
+    /// The dive, once it was grown in the background; whether one is under now; and the hands on it.
+    dive: Option<Dive>,
+    grows: Option<std::thread::JoinHandle<Option<Dive>>>,
+    below: bool,
+    reins: Reins,
+    minds: bool,
     last: Instant,
     owed: f32,
     /// Share of the window's points that are really drawn, and how long pictures take.
@@ -63,7 +72,7 @@ struct Run {
 }
 
 impl Run {
-    fn new(el: &ActiveEventLoop, name: &str) -> Result<Self, Failure> {
+    fn new(el: &ActiveEventLoop, name: &str, below: bool) -> Result<Self, Failure> {
         let window = Arc::new(el.create_window(Window::default_attributes().with_title("Swell").with_inner_size(winit::dpi::LogicalSize::new(1440.0, 810.0)))?);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = instance.create_surface(window.clone())?;
@@ -86,7 +95,13 @@ impl Run {
         look.set_rider(&corners, index);
         let (skin, index) = game.pod.skin();
         look.set_animal(&skin, index);
+        let who = name.to_owned();
         Ok(Self {
+            dive: None,
+            grows: Some(std::thread::spawn(move || Dive::new(&who, 9000, 1.0, below::START))),
+            below,
+            reins: Reins::default(),
+            minds: false,
             hud: Hud::new(&device, config.format),
             window,
             surface,
@@ -144,21 +159,85 @@ impl Run {
         (!self.watching).then(|| Controls::hands(&self.game.ride, &self.game.wave, steer, go, tuck, self.pop, grab))
     }
 
+    /// Under water or back on the board.
+    fn go(&mut self, below: bool) {
+        self.below = below;
+        self.owed = 0.0;
+        self.held.clear();
+        self.reins.right = false;
+        let grab = below && [CursorGrabMode::Locked, CursorGrabMode::Confined].into_iter().any(|g| self.window.set_cursor_grab(g).is_ok());
+        if !grab {
+            // a window that was closed over the mouse just keeps it
+            let _ = self.window.set_cursor_grab(CursorGrabMode::None);
+        }
+        self.window.set_cursor_visible(!below);
+        if !below {
+            let (skin, index) = self.game.pod.skin();
+            self.look.set_animal(&skin, index);
+        }
+    }
+
+    /// The dive is ready: hand it to the picture. Waits for it if one is already on the way down.
+    fn take_dive(&mut self) {
+        if self.dive.is_none() && self.grows.as_ref().is_some_and(|g| self.below || g.is_finished()) {
+            if let Some(mut d) = self.grows.take().and_then(|g| g.join().ok()).flatten() {
+                d.dress(&mut self.look);
+                self.dive = Some(d);
+                self.last = Instant::now();
+                if self.below {
+                    self.go(true);
+                }
+            } else {
+                self.below = false;
+            }
+        }
+    }
+
     fn draw(&mut self) {
+        self.take_dive();
         let real = self.last.elapsed().as_secs_f32();
         self.last = Instant::now();
         let dt = real.min(0.1);
-        self.owed += dt;
-        while self.owed >= STEP {
-            self.owed -= STEP;
-            let c = self.hands();
-            self.game.step(c, &mut self.surfer);
+        self.keep_up(real);
+        if self.below { self.draw_dive(dt) } else { self.draw_surf(dt) }
+    }
+
+    fn draw_dive(&mut self, dt: f32) {
+        let Some(d) = &mut self.dive else { return };
+        if let Some(p) = &mut self.pads {
+            while let Some(e) = p.next_event() {
+                if let gilrs::EventType::ButtonPressed(b, _) = e.event {
+                    self.reins.pad_key(d, b);
+                }
+            }
         }
-        self.pop = false;
-        for e in self.game.events.drain(..) {
-            self.score.hear(e, self.game.time);
+        let n = below::owed(&mut self.owed, dt);
+        let pad = self.pads.as_ref().and_then(|p| p.gamepads().next()).map(|g| g.1);
+        if n > 0 {
+            let (hands, buttons) = self.reins.read(&self.held, pad, d.figure.armed, dt);
+            below::swim(d, hands, buttons, n);
         }
-        // fewer points if the card cannot keep up, more when it can again
+        if let Some(s) = &self.speaker {
+            s.set(Mix::dive(d, if self.mute { 0.0 } else { 0.8 }));
+            for c in d.cues.drain(..) {
+                s.hear(c);
+            }
+        }
+        d.cues.clear();
+        let eye = d.camera(self.reins.right, dt);
+        let size = (self.config.width, self.config.height);
+        let words = below::words(d, &eye, size.0 as f32 / size.1 as f32, self.help, self.minds);
+        let Some(t) = frame(&self.surface, &self.device, &self.config) else { return };
+        let view = t.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let d = self.dive.as_mut().expect("the dive that was stepped");
+        d.draw(&mut self.look, &view, inner(size, self.share), eye, dt);
+        self.hud.draw(&self.device, &self.queue, &view, size, &Say::Dive(words));
+        self.window.pre_present_notify();
+        self.queue.present(t);
+    }
+
+    /// Fewer points if the card cannot keep up, more when it can again.
+    fn keep_up(&mut self, real: f32) {
         self.took += (real - self.took) * 0.08;
         self.since += real;
         if self.since > 1.2 {
@@ -169,31 +248,48 @@ impl Run {
             }
             self.since = 0.0;
         }
+    }
+
+    fn draw_surf(&mut self, dt: f32) {
+        self.owed += dt;
+        while self.owed >= STEP {
+            self.owed -= STEP;
+            let c = self.hands();
+            self.game.step(c, &mut self.surfer);
+        }
+        self.pop = false;
+        for e in self.game.events.drain(..) {
+            self.score.hear(e, self.game.time);
+        }
         if let Some(s) = &self.speaker {
             s.set(Mix::of(&self.game, if self.mute { 0.0 } else { 0.8 }));
         }
-        use wgpu::CurrentSurfaceTexture as C;
-        let t = match self.surface.get_current_texture() {
-            C::Success(t) | C::Suboptimal(t) => t,
-            C::Outdated | C::Lost => return self.surface.configure(&self.device, &self.config),
-            _ => return,
-        };
+        let Some(t) = frame(&self.surface, &self.device, &self.config) else { return };
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let (corners, index) = self.surfer.draw(dt.max(1e-3));
         self.look.set_rider(&corners, index);
         let eye = self.camera.look(&self.game, &mut self.surfer, dt);
         let size = (self.config.width, self.config.height);
-        let inner = ((size.0 as f32 * self.share) as u32, (size.1 as f32 * self.share) as u32);
-        self.look.draw(&view, (inner.0.max(16), inner.1.max(16)), &self.game.moment(eye));
+        self.look.draw(&view, inner(size, self.share), &self.game.moment(eye));
         let r = &self.game.ride;
-        let words = Words { score: &self.score, now: self.game.time, tube: r.tube, strength: self.game.body.strength(), breath: self.game.body.breath(), tired: self.game.body.tired(), speed: (r.vel - r.spot.flow).length(), help: self.help, watching: self.watching };
+        let words = Say::Surf(Words { score: &self.score, now: self.game.time, tube: r.tube, strength: self.game.body.strength(), breath: self.game.body.breath(), tired: self.game.body.tired(), speed: (r.vel - r.spot.flow).length(), help: self.help, watching: self.watching });
         self.hud.draw(&self.device, &self.queue, &view, size, &words);
         self.window.pre_present_notify();
         self.queue.present(t);
     }
 
     fn key(&mut self, el: &ActiveEventLoop, k: KeyCode) {
+        if self.below && !matches!(k, KeyCode::Escape | KeyCode::KeyM | KeyCode::KeyH | KeyCode::KeyG | KeyCode::F11 | KeyCode::KeyF) {
+            if k == KeyCode::KeyT {
+                self.minds = !self.minds;
+            }
+            if let Some(d) = &mut self.dive {
+                self.reins.key(d, k);
+            }
+            return;
+        }
         match k {
+            KeyCode::KeyG => self.go(!self.below),
             KeyCode::Escape => el.exit(),
             KeyCode::Space => self.pop = true,
             KeyCode::KeyC => self.camera.view = self.camera.view.next(),
@@ -210,10 +306,28 @@ impl Run {
     }
 }
 
+/// The next picture of the window, if it has one now.
+fn frame(surface: &wgpu::Surface<'_>, device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> Option<wgpu::SurfaceTexture> {
+    use wgpu::CurrentSurfaceTexture as C;
+    match surface.get_current_texture() {
+        C::Success(t) | C::Suboptimal(t) => Some(t),
+        C::Outdated | C::Lost => {
+            surface.configure(device, config);
+            None
+        }
+        _ => None,
+    }
+}
+
+/// The points that are really drawn.
+fn inner(size: (u32, u32), share: f32) -> (u32, u32) {
+    (((size.0 as f32 * share) as u32).max(16), ((size.1 as f32 * share) as u32).max(16))
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.run.is_none() {
-            match Run::new(el, &self.name) {
+            match Run::new(el, &self.name, self.dive) {
                 Ok(r) => self.run = Some(r),
                 Err(e) => {
                     self.failed = Some(e);
@@ -232,7 +346,15 @@ impl ApplicationHandler for App {
                 (run.config.width, run.config.height) = (s.width.max(1), s.height.max(1));
                 run.surface.configure(&run.device, &run.config);
             }
-            WindowEvent::Focused(false) => run.held.clear(),
+            WindowEvent::Focused(false) => {
+                run.held.clear();
+                run.reins.right = false;
+            }
+            WindowEvent::MouseInput { state, button, .. } if run.below => match button {
+                MouseButton::Left if state == ElementState::Pressed => run.reins.click(),
+                MouseButton::Right => run.reins.right = state == ElementState::Pressed,
+                _ => {}
+            },
             WindowEvent::KeyboardInput { event: KeyEvent { physical_key: PhysicalKey::Code(k), state, repeat, .. }, .. } => {
                 if state == ElementState::Released {
                     run.held.remove(&k);
@@ -242,6 +364,16 @@ impl ApplicationHandler for App {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, e: DeviceEvent) {
+        if let (Some(run), DeviceEvent::MouseMotion { delta: (x, y) }) = (&mut self.run, e)
+            && run.below
+            && run.window.has_focus()
+        {
+            let armed = run.dive.as_ref().map_or(0.0, |d| d.figure.armed);
+            run.reins.turn(bevy_math::Vec2::new(x as f32, y as f32), armed);
         }
     }
 

@@ -8,7 +8,7 @@ use bevy_math::Vec3;
 use foreplay_swell::look::{Eye, Look, Moment};
 use crate::camera::{Camera, View};
 use crate::game::Game;
-use crate::hud::{Hud, Words};
+use crate::hud::{Hud, Say, Words};
 use crate::score::Score;
 use foreplay_swell::ride::{Pilot, STEP};
 use foreplay_swell::surfer::Surfer;
@@ -104,7 +104,7 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
         let from = if name.starts_with("r-") { r.at } else { on };
         eyes.push((*name, Eye { at: from + Vec3::from(*at), to: from + Vec3::from(*to), up: Vec3::Y, fov: *fov, wet: 0.0, under: false }));
     }
-    let words = Words { score: &score, now: game.time, tube: r.tube, strength: game.body.strength(), breath: game.body.breath(), tired: game.body.tired(), speed: (r.vel - r.spot.flow).length(), help: true, watching: true };
+    let words = Say::Surf(Words { score: &score, now: game.time, tube: r.tube, strength: game.body.strength(), breath: game.body.breath(), tired: game.body.tired(), speed: (r.vel - r.spot.flow).length(), help: true, watching: true });
     for (name, eye) in eyes {
         let t0 = Instant::now();
         let px = still(&mut look, (2 * w, 2 * h), &game.moment(eye), name.ends_with("+hud").then_some(&words))?;
@@ -115,7 +115,17 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
     Ok(())
 }
 
-pub fn still(look: &mut Look, (w, h): (u32, u32), m: &Moment<'_>, words: Option<&Words<'_>>) -> Result<Vec<u8>, Failure> {
+pub fn still(look: &mut Look, size: (u32, u32), m: &Moment<'_>, words: Option<&Say<'_>>) -> Result<Vec<u8>, Failure> {
+    shot(look, size, |look, view, size| {
+        look.draw(view, size, m);
+        if let Some(words) = words {
+            Hud::new(&look.device, wgpu::TextureFormat::Rgba8Unorm).draw(&look.device, &look.queue, view, size, words);
+        }
+    })
+}
+
+/// What `draw` draws, as pixels.
+pub fn shot(look: &mut Look, (w, h): (u32, u32), draw: impl FnOnce(&mut Look, &wgpu::TextureView, (u32, u32))) -> Result<Vec<u8>, Failure> {
     let tex = look.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("still"),
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -127,10 +137,7 @@ pub fn still(look: &mut Look, (w, h): (u32, u32), m: &Moment<'_>, words: Option<
         view_formats: &[],
     });
     let view = tex.create_view(&Default::default());
-    look.draw(&view, (w, h), m);
-    if let Some(words) = words {
-        Hud::new(&look.device, tex.format()).draw(&look.device, &look.queue, &view, (w, h), words);
-    }
+    draw(look, &view, (w, h));
     let bpr = (w * 4).next_multiple_of(256);
     let back = look.device.create_buffer(&wgpu::BufferDescriptor { label: Some("back"), size: u64::from(bpr * h), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
     let mut enc = look.device.create_command_encoder(&Default::default());

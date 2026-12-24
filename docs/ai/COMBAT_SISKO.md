@@ -22,8 +22,9 @@ This is the actual public API in the upstream
 
 ## Important availability fact
 
-**Sisko is not in this checkout's Cargo graph yet.** Adding `sisko-core` and
-the Foreplay adapter is ENGINE R&D. In GAME mode, use the combat path already
+`foreplay-swell` uses `sisko-core` for its harpoon (`src/dive/harpoon.rs`), so the
+kernel is in the Cargo graph. **The shared Foreplay adapter is not there yet**:
+adding it is ENGINE R&D. In GAME mode, use the combat path already
 wired into the game. Existing `foreplay-fps` combat and `foreplay-abilities`
 are still the code a game compiles against today; do not paste the snippet
 above into a crate that does not declare `sisko-core`.

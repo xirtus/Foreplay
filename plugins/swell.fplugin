@@ -1,8 +1,8 @@
 {
   "id": "swell",
-  "name": "Swell: barrels to surf",
+  "name": "Swell: barrels to surf, a reef to dive",
   "category": "gameplay",
-  "summary": "A breaking wave solved from the equations of water (boundary element tank), baked into a table and peeled along a reef: lip, tube, bore. Lit through the water, with foam the wave stretches, spray, a TerrainForge bay, board physics on the wave's own flow RockForge sea stacks, dolphins in the wall, and a finished cast surfer who tires, is held under and swims back.",
+  "summary": "A breaking wave solved from the equations of water (boundary element tank), baked into a table and peeled along a reef: lip, tube, bore. Lit through the water, with foam the wave stretches, spray, a TerrainForge bay, board physics on the wave's own flow, RockForge sea stacks, dolphins in the wall, and a finished cast surfer who tires, is held under and swims back. Under it a reef to dive: water that dims and colours light, light nets and shafts, RockForge rocks and corals, sea plants that give way, a scuba diver on Instinct's strokes, a harpoon on a line flown by Sisko, sharks that think with Eris, dolphins that help, a wreck, and treasure to find with a metal detector.",
   "status": "experimental",
   "crate": "foreplay-swell",
   "paths": [
@@ -16,7 +16,13 @@
     "Body",
     "Pod",
     "Ride",
-    "Surfer"
+    "Surfer",
+    "dive::world::Dive",
+    "dive::site::Site",
+    "dive::garden",
+    "dive::shark::Sharks",
+    "dive::harpoon::Harpoon",
+    "dive::finds::Finds"
   ],
   "used_by": [],
   "controls": {
@@ -26,14 +32,19 @@
     "Space": "launch off the lip",
     "E": "grab the board in the air",
     "C": "follow, eyes, drone, boat view",
-    "P / R / M / H": "watch the pilot, restart, sound, help"
+    "P / R / M / H": "watch the pilot, restart, sound, help",
+    "G": "dive on the reef, and back to the board",
+    "Diving": "W A S D and the mouse swim, Space / Ctrl up and down, Shift hard, Z / X roll, right mouse gun, left mouse shoots, R reels, E digs and takes, Q fends off, L lamp, C view, T what sharks think"
   },
   "depends": [
+    "eris",
     "fauna",
     "learned-motion",
     "oxide-mst",
     "persona-people",
     "rockforge",
+    "seaflora",
+    "sisko",
     "terrain"
   ],
   "tags": [
@@ -44,7 +55,8 @@
   "license": "MPL-2.0",
   "docs": [
     "crates/foreplay-swell/README.md",
-    "docs/design/swell-waves.md"
+    "docs/design/swell-waves.md",
+    "docs/design/swell-underwater.md"
   ],
   "repo": "",
   "notes": "Run: cargo run --release -p foreplay-swell --features app --bin swell. The open sea of `surf` is a height field and cannot curl over; this is the wave that does. Trick names come from surf-feel-lab."
