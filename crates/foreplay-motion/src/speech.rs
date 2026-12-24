@@ -10,6 +10,13 @@
 //! Serbian sentences in front of a face-tracking phone, 60 frames a second.
 //! None of the recordings are here, only what was learned from them.
 //!
+//! The tongue comes from two French speakers with sensors glued to theirs:
+//! PB2007 (<https://zenodo.org/records/6390598>) for sounds, that and BY2014
+//! (<https://zenodo.org/records/154083>) for voices, both CC BY-SA 4.0. In
+//! sentences left out of the fit the height of its tip correlates by 0.85 with
+//! the measured one; from the voice of the other speaker by 0.62. English
+//! `th` and `r` were in neither and are set by hand.
+//!
 //! Two ways in: [`Talk::say`] from sounds with their times ([`spell`] makes
 //! them from English text), and [`Talk::hear`] from a recorded voice.
 //!
@@ -23,8 +30,7 @@ use std::sync::OnceLock;
 
 use crate::face_instinct::FaceMuscleState;
 
-/// A sound of speech, as the mouth makes it. Voiced English `th` and the like
-/// are spelled with the nearest of these.
+/// A sound of speech, as the mouth makes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 #[rustfmt::skip]
@@ -55,6 +61,16 @@ pub enum Phone {
     Sh,
     /// As in mea*s*ure.
     Zh,
+    /// As in *th*is and *th*in. Not among the learned sounds: lips as for `D`,
+    /// tongue between the teeth.
+    Th,
+}
+
+impl Phone {
+    /// Its place among the learned sounds.
+    fn learned(self) -> usize {
+        if self == Self::Th { Self::D as usize } else { self as usize }
+    }
 }
 
 /// A sound and when it is made, seconds.
@@ -76,6 +92,10 @@ const BANDS: usize = 24;
 const HEAR_LAGS: [isize; 10] = [-12, -8, -5, -3, -1, 1, 3, 5, 8, 12];
 const HEARD: usize = BANDS * HEAR_LAGS.len();
 const HIDDEN: usize = 48;
+/// Tongue outputs: height of its tip, from where it lies on the jaw (0) to the
+/// ridge behind the upper teeth (1), and how far forward it is, cm.
+const TONGUE: usize = 2;
+const TONGUE_HIDDEN: usize = 16;
 
 /// Muscle channels (left; right is the next one, unless alone) of the outputs.
 const TO: [(usize, bool); 18] = [
@@ -100,6 +120,7 @@ const TO: [(usize, bool); 18] = [
 ];
 
 type Frame = [f32; OUT];
+type Tongue = [f32; TONGUE];
 
 /// How mouths move when people talk. See the module's text.
 #[derive(Debug)]
@@ -107,6 +128,20 @@ pub struct Talk {
     /// Usual length of each sound, seconds.
     lengths: Vec<f32>,
     /// `[lag][phone][out]`, then what is always there.
+    words: Vec<f32>,
+    words_base: Vec<f32>,
+    mean: Vec<f32>,
+    scale: Vec<f32>,
+    first: Vec<f32>,
+    first_base: Vec<f32>,
+    second: Vec<f32>,
+    second_base: Vec<f32>,
+    tongue: HeardTongue,
+}
+
+#[derive(Debug)]
+struct HeardTongue {
+    /// As `words`, for the tongue.
     words: Vec<f32>,
     words_base: Vec<f32>,
     mean: Vec<f32>,
@@ -125,13 +160,56 @@ fn smooth01(t: f32) -> f32 {
 /// 1 while a sound that needs shut lips (m, b, p) is made. Lips arrive just
 /// after the sound begins and leave just after it ends.
 fn contact(sounds: &[Sound], t: f32) -> f32 {
-    let shut = sounds.iter().filter(|s| matches!(s.phone, Phone::M | Phone::B | Phone::P));
-    shut.map(|s| {
-        let (from, to) = (s.start + 0.02, (s.end + 0.02).max(s.start + 0.06));
-        smooth01((t - from + 0.045) / 0.045) * smooth01((to + 0.045 - t) / 0.045)
-    })
-    .fold(0.0, f32::max)
+    held(sounds, t, |p| matches!(p, Phone::M | Phone::B | Phone::P))
 }
+
+/// 1 while a sound that `is` one of some is made, with quick ways in and out.
+fn held(sounds: &[Sound], t: f32, is: impl Fn(Phone) -> bool) -> f32 {
+    sounds
+        .iter()
+        .filter(|s| is(s.phone))
+        .map(|s| {
+            let (from, to) = (s.start + 0.02, (s.end + 0.02).max(s.start + 0.06));
+            smooth01((t - from + 0.045) / 0.045) * smooth01((to + 0.045 - t) / 0.045)
+        })
+        .fold(0.0, f32::max)
+}
+
+/// `inputs` through one hidden layer.
+fn layers<const H: usize, const N: usize>(
+    inputs: impl Iterator<Item = f32>,
+    [mean, scale, first, first_base, second, second_base]: [&[f32]; 6],
+) -> [f32; N] {
+    let mut hidden: [f32; H] = std::array::from_fn(|k| first_base[k]);
+    for (j, x) in inputs.enumerate() {
+        let x = (x - mean[j]) * scale[j];
+        hidden.iter_mut().zip(&first[j * H..(j + 1) * H]).for_each(|(h, w)| *h += w * x);
+    }
+    let mut out: [f32; N] = std::array::from_fn(|k| second_base[k]);
+    for (h, row) in hidden.iter().zip(second.chunks_exact(N)) {
+        out.iter_mut().zip(row).for_each(|(o, w)| *o += w * h.tanh());
+    }
+    out
+}
+
+/// How much of each frame each sound fills, a little blurred, at a lag, times
+/// what was learned for it.
+fn from_sounds<const N: usize>(share: &[[f32; PHONES]], i: usize, words: &[f32], base: &[f32]) -> [f32; N] {
+    let mut out: [f32; N] = std::array::from_fn(|k| base[k]);
+    for (lag, by_phone) in words.chunks_exact(PHONES * N).enumerate() {
+        let at = i + PAD + 3 * lag - 3 * (LAGS / 2);
+        for (p, by_out) in by_phone.chunks_exact(N).enumerate() {
+            let x = 0.25 * share[at - 1][p] + 0.5 * share[at][p] + 0.25 * share[at + 1][p];
+            if x != 0.0 {
+                out.iter_mut().zip(by_out).for_each(|(o, w)| *o += w * x);
+            }
+        }
+    }
+    out
+}
+
+/// Frames before and after the first and last that lags may reach.
+const PAD: usize = 40;
 
 impl Talk {
     /// The one that comes with Foreplay.
@@ -142,7 +220,7 @@ impl Talk {
     }
 
     fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        let body = bytes.strip_prefix(b"FPTALK01")?;
+        let body = bytes.strip_prefix(b"FPTALK02")?;
         let all: Vec<f32> =
             body.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
         let mut rest = all.as_slice();
@@ -161,6 +239,16 @@ impl Talk {
             first_base: take(HIDDEN)?,
             second: take(HIDDEN * OUT)?,
             second_base: take(OUT)?,
+            tongue: HeardTongue {
+                words: take(LAGS * PHONES * TONGUE)?,
+                words_base: take(TONGUE)?,
+                mean: take(HEARD)?,
+                scale: take(HEARD)?,
+                first: take(HEARD * TONGUE_HIDDEN)?,
+                first_base: take(TONGUE_HIDDEN)?,
+                second: take(TONGUE_HIDDEN * TONGUE)?,
+                second_base: take(TONGUE)?,
+            },
         };
         rest.is_empty().then_some(talk)
     }
@@ -168,7 +256,7 @@ impl Talk {
     /// Usual length of a sound, seconds.
     #[must_use]
     pub fn length(&self, phone: Phone) -> f32 {
-        self.lengths[phone as usize]
+        self.lengths[phone.learned()]
     }
 
     /// The face while `sounds` are said, `fps` frames a second for
@@ -177,26 +265,21 @@ impl Talk {
     pub fn say(&self, sounds: &[Sound], duration_s: f32, fps: f32) -> Vec<FaceMuscleState> {
         let Some(n) = frames(duration_s, RATE) else { return Vec::new() };
         let raw = self.say_raw(sounds, n);
-        resample(&raw, duration_s, fps, |t, f| {
+        resample(&raw, duration_s, fps, |t, f, tongue| {
             // Lips that must meet do; elsewhere they may just as well.
-            let met = contact(sounds, t).max(smooth01((f[OUT - 1] - 0.72) / 0.35));
-            let tongue = sounds.iter().filter(|s| matches!(s.phone, Phone::T | Phone::D | Phone::N | Phone::L));
-            let up = tongue
-                .map(|s| smooth01((t - s.start + 0.04) / 0.05) * smooth01((s.end + 0.04 - t) / 0.05))
-                .fold(0.0, f32::max);
-            face(f, met, up)
+            let met = contact(sounds, t).max(shut(f, 0.72));
+            face(f, met, tongue, held(sounds, t, |p| p == Phone::Th))
         })
     }
 
-    fn say_raw(&self, sounds: &[Sound], n: usize) -> Vec<Frame> {
+    fn say_raw(&self, sounds: &[Sound], n: usize) -> Vec<(Frame, Tongue)> {
         // Share of each frame that each sound fills; what is left is rest.
-        const PAD: usize = 40;
         let mut share = vec![[0.0_f32; PHONES]; n + 2 * PAD];
         for s in sounds.iter().filter(|s| s.start.is_finite() && s.end.is_finite()) {
             let (a, b) = (s.start * RATE + PAD as f32, s.end * RATE + PAD as f32);
             let last = (b.ceil().max(0.0) as usize).min(share.len());
             for (i, row) in share.iter_mut().enumerate().take(last).skip(a.max(0.0) as usize) {
-                row[s.phone as usize] += (b.min(i as f32 + 1.0) - a.max(i as f32)).max(0.0);
+                row[s.phone.learned()] += (b.min(i as f32 + 1.0) - a.max(i as f32)).max(0.0);
             }
         }
         for row in &mut share {
@@ -204,19 +287,11 @@ impl Talk {
                 row[Phone::Rest as usize] = 1.0;
             }
         }
+        let t = &self.tongue;
         (0..n)
             .map(|i| {
-                let mut out: Frame = std::array::from_fn(|k| self.words_base[k]);
-                for (lag, by_phone) in self.words.chunks_exact(PHONES * OUT).enumerate() {
-                    let at = i + PAD + 3 * lag - 3 * (LAGS / 2);
-                    for (p, by_out) in by_phone.chunks_exact(OUT).enumerate() {
-                        let x = 0.25 * share[at - 1][p] + 0.5 * share[at][p] + 0.25 * share[at + 1][p];
-                        if x != 0.0 {
-                            out.iter_mut().zip(by_out).for_each(|(o, w)| *o += w * x);
-                        }
-                    }
-                }
-                out
+                let lips = from_sounds(&share, i, &self.words, &self.words_base);
+                (lips, from_sounds(&share, i, &t.words, &t.words_base))
             })
             .collect()
     }
@@ -232,45 +307,52 @@ impl Talk {
         let Some(n) = frames(duration, RATE) else { return Vec::new() };
         let Some(bands) = loudness(samples, sample_rate, n) else {
             // Nothing to hear: the mouth rests.
-            return resample(&vec![[0.0; OUT]; n], duration, fps, |_, _| FaceMuscleState::neutral());
+            return resample(&vec![([0.0; OUT], [0.0; TONGUE]); n], duration, fps, |_, _, _| FaceMuscleState::neutral());
         };
         let raw = self.hear_raw(&bands);
-        resample(&raw, duration, fps, |_, f| face(f, smooth01((f[OUT - 1] - 0.45) / 0.35), 0.0))
+        resample(&raw, duration, fps, |_, f, tongue| {
+            face(f, shut(f, 0.45), tongue, 0.0)
+        })
     }
 
-    fn hear_raw(&self, bands: &[[f32; BANDS]]) -> Vec<Frame> {
+    fn hear_raw(&self, bands: &[[f32; BANDS]]) -> Vec<(Frame, Tongue)> {
         let n = bands.len();
         let near = |i: isize| i.clamp(0, n as isize - 1) as usize;
-        let sharp: Vec<Frame> = (0..n as isize)
+        let lips = [&self.mean, &self.scale, &self.first, &self.first_base, &self.second, &self.second_base]
+            .map(Vec::as_slice);
+        let t = &self.tongue;
+        let tongue =
+            [&t.mean, &t.scale, &t.first, &t.first_base, &t.second, &t.second_base].map(Vec::as_slice);
+        let sharp: Vec<(Frame, Tongue)> = (0..n as isize)
             .map(|i| {
-                let mut hidden: [f32; HIDDEN] = std::array::from_fn(|k| self.first_base[k]);
-                let heard = HEAR_LAGS.iter().flat_map(|l| &bands[near(i + l)]);
-                for (j, x) in heard.enumerate() {
-                    let x = (x - self.mean[j]) * self.scale[j];
-                    let row = &self.first[j * HIDDEN..(j + 1) * HIDDEN];
-                    hidden.iter_mut().zip(row).for_each(|(h, w)| *h += w * x);
-                }
-                let mut out: Frame = std::array::from_fn(|k| self.second_base[k]);
-                for (h, row) in hidden.iter().zip(self.second.chunks_exact(OUT)) {
-                    out.iter_mut().zip(row).for_each(|(o, w)| *o += w * h.tanh());
-                }
-                out
+                let heard = || HEAR_LAGS.iter().flat_map(|l| bands[near(i + l)]);
+                (layers::<HIDDEN, OUT>(heard(), lips), layers::<TONGUE_HIDDEN, TONGUE>(heard(), tongue))
             })
             .collect();
-        // Lips have weight: a bell of 0.15 s.
+        // Lips have weight: a bell of 0.15 s. The tip of the tongue is light.
         let bell: [f32; 9] = std::array::from_fn(|k| 0.1 * (1.0 - (2.0 * PI * (k as f32 + 1.0) / 10.0).cos()));
         (0..n as isize)
             .map(|i| {
-                std::array::from_fn(|k| {
-                    bell.iter().enumerate().map(|(j, w)| w * sharp[near(i + j as isize - 4)][k]).sum()
-                })
+                let at = |j: usize| &sharp[near(i + j as isize)];
+                let lips = std::array::from_fn(|k| {
+                    bell.iter().enumerate().map(|(j, w)| w * sharp[near(i + j as isize - 4)].0[k]).sum()
+                });
+                let tongue = std::array::from_fn(|k| 0.25 * sharp[near(i - 1)].1[k] + 0.5 * at(0).1[k] + 0.25 * at(1).1[k]);
+                (lips, tongue)
             })
             .collect()
     }
 }
 
-/// Muscles of a learned frame; `met` 1 shuts the lips.
-fn face(f: &Frame, met: f32, tongue_up: f32) -> FaceMuscleState {
+/// How far a learned frame has the lips shut, from `at` on; not when they are
+/// round.
+fn shut(f: &Frame, at: f32) -> f32 {
+    smooth01((f[OUT - 1] - at) / 0.35) * (1.0 - smooth01((f[2] - 0.35) / 0.3))
+}
+
+/// Muscles of a learned frame; `met` 1 shuts the lips, `th` 1 has the tongue
+/// between the teeth.
+fn face(f: &Frame, met: f32, [up, forward]: Tongue, th: f32) -> FaceMuscleState {
     let mut s = FaceMuscleState::neutral();
     for (k, &(to, both)) in TO.iter().enumerate() {
         let part = match to {
@@ -285,7 +367,17 @@ fn face(f: &Frame, met: f32, tongue_up: f32) -> FaceMuscleState {
             s.values[to + 1] = v;
         }
     }
-    s.values[64] = 0.35 * tongue_up;
+    // Round lips look shut to the camera that filmed them; air still comes out.
+    let round = smooth01((f[2] - 0.35) / 0.3) * (1.0 - met);
+    s.values[57] = s.values[57].max(0.16 * th).max(0.15 * round);
+    s.values[34] = s.values[34].max(0.55 * round);
+    s.values[35] = s.values[34];
+    s.values[44] *= 1.0 - round;
+    s.values[45] = s.values[44];
+    let th_at = |rest: f32, there: f32| rest + (there - rest) * th;
+    s.values[64] = th_at(up.clamp(-1.0, 1.0), 0.3);
+    // Drawn back by up to a centimetre; forward it stops at the teeth.
+    s.values[62] = th_at(forward.clamp(-1.0, 0.0), 0.28);
     s
 }
 
@@ -296,19 +388,21 @@ fn frames(duration_s: f32, fps: f32) -> Option<usize> {
 
 /// `raw` at [`RATE`] as faces at `fps`.
 fn resample(
-    raw: &[Frame],
+    raw: &[(Frame, Tongue)],
     duration_s: f32,
     fps: f32,
-    mut face: impl FnMut(f32, &Frame) -> FaceMuscleState,
+    mut face: impl FnMut(f32, &Frame, Tongue) -> FaceMuscleState,
 ) -> Vec<FaceMuscleState> {
+    fn mix<const N: usize>(a: &[f32; N], b: &[f32; N], t: f32) -> [f32; N] {
+        std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t)
+    }
     let n = frames(duration_s, fps).unwrap_or(0);
     (0..n)
         .map(|i| {
             let t = (i as f32 + 0.5) / fps;
             let x = (t * RATE - 0.5).clamp(0.0, (raw.len() - 1) as f32);
-            let (a, b) = (x as usize, (x as usize + 1).min(raw.len() - 1));
-            let mid: Frame = std::array::from_fn(|k| raw[a][k] + (raw[b][k] - raw[a][k]) * x.fract());
-            face(t, &mid)
+            let (a, b) = (&raw[x as usize], &raw[(x as usize + 1).min(raw.len() - 1)]);
+            face(t, &mix(&a.0, &b.0, x.fract()), mix(&a.1, &b.1, x.fract()))
         })
         .collect()
 }
@@ -461,7 +555,7 @@ fn word_phones(w: &[char]) -> Vec<Phone> {
         let (sounds, used): (&[P], usize) = match (c, next) {
             ('s', 'h') => (&[P::Sh], 2),
             ('c', 'h') => (&[P::Ch], 2),
-            ('t', 'h') => (&[P::D], 2),
+            ('t', 'h') => (&[P::Th], 2),
             ('p', 'h') => (&[P::F], 2),
             ('w', 'h') => (&[P::U], 2),
             ('c', 'k') => (&[P::K], 2),
@@ -540,9 +634,40 @@ mod tests {
             s(Phone::U, 0.52, 0.7),
         ];
         let raw = Talk::builtin().say_raw(&sounds, 42);
-        close(&raw[16], [0.0451, -0.0287, 0.0163, 0.0487, 0.0031, 1.0227]);
-        close(&raw[24], [0.2136, 0.1775, 0.1094, 0.0767, 0.2749, 0.2452]);
-        close(&raw[36], [0.0291, 0.1748, 0.7055, 0.1261, -0.1289, 1.5025]);
+        close(&raw[16].0, [0.0451, -0.0287, 0.0163, 0.0487, 0.0031, 1.0227]);
+        close(&raw[24].0, [0.2136, 0.1775, 0.1094, 0.0767, 0.2749, 0.2452]);
+        close(&raw[36].0, [0.0291, 0.1748, 0.7055, 0.1261, -0.1289, 1.5025]);
+    }
+
+    #[test]
+    fn the_tongue_moves_as_measured() {
+        let s = |phone, start, end| Sound { phone, start, end };
+        let sounds = [
+            s(Phone::Rest, 0.0, 0.2),
+            s(Phone::T, 0.2, 0.3),
+            s(Phone::A, 0.3, 0.45),
+            s(Phone::L, 0.45, 0.52),
+            s(Phone::U, 0.52, 0.7),
+        ];
+        let raw = Talk::builtin().say_raw(&sounds, 42);
+        // Numbers from the script that fitted it.
+        for (i, want) in [(15, [0.7197, 0.0365]), (24, [0.0205, -0.6444]), (30, [0.4017, -0.7678])] {
+            let got = raw[i].1;
+            assert!((got[0] - want[0]).abs() < 3e-3 && (got[1] - want[1]).abs() < 3e-3, "{i}: {got:?}");
+        }
+    }
+
+    #[test]
+    fn th_puts_the_tongue_between_the_teeth() {
+        let sounds = spell("the other three", 1.2);
+        let ths: Vec<_> = sounds.iter().filter(|s| s.phone == Phone::Th).collect();
+        assert_eq!(ths.len(), 3);
+        let all = Talk::builtin().say(&sounds, 1.2, 60.0);
+        for s in ths {
+            let f = &all[((s.start + s.end) * 30.0) as usize + 1];
+            assert!(f.values[62] > 0.2 && f.values[57] > 0.12, "{s:?}");
+        }
+        assert!(all.iter().all(|f| f.values[62] < 0.3));
     }
 
     #[test]
@@ -558,9 +683,9 @@ mod tests {
             .collect();
         let bands = loudness(&voice, sr, 60).unwrap();
         let raw = Talk::builtin().hear_raw(&bands);
-        close(&raw[10], [0.1664, 0.252, 0.211, 0.0817, 0.2477, 0.2788]);
-        close(&raw[30], [0.1766, 0.1987, -0.0811, 0.0407, 0.2426, 0.2109]);
-        close(&raw[50], [0.0884, 0.1049, -0.1957, -0.0126, 0.3653, 0.2154]);
+        close(&raw[10].0, [0.1664, 0.252, 0.211, 0.0817, 0.2477, 0.2788]);
+        close(&raw[30].0, [0.1766, 0.1987, -0.0811, 0.0407, 0.2426, 0.2109]);
+        close(&raw[50].0, [0.0884, 0.1049, -0.1957, -0.0126, 0.3653, 0.2154]);
     }
 
     #[test]

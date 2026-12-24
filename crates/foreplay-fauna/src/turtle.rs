@@ -12,9 +12,11 @@ use crate::coat::smooth;
 use crate::flesh::Body;
 use crate::gait::{Effort, Pose};
 use crate::garibaldi::{along, noise};
+use crate::lids::Orbit;
 use crate::swim::{Stroke, Swimmer};
 use crate::wing::{Clay, Held};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_eyes::AnimalEye;
 use std::f32::consts::{PI, TAU};
 
 /// Length of the shell in millimetres.
@@ -873,22 +875,22 @@ pub fn grow() -> Body {
     };
     c.sheet(24, 16, &grid, out, [0.45, 0.0], |_| two(0, 0, 0.0));
     for (at, side) in eyes().into_iter().zip([1.0f32, -1.0]) {
-        let grid: Vec<(Vec3, Vec3)> = (0..21 * 15)
-            .map(|k| {
-                let turn = (k % 21) as f32 / 20.0 * TAU * side;
-                let (rho, deep) = ((k / 21) as f32 / 14.0 * 1.45).sin_cos();
-                let d = vec3(rho * turn.cos(), rho * turn.sin(), deep * side);
-                (set(at + d * BALL), iris(d))
-            })
-            .collect();
-        c.sheet(
-            20,
-            14,
-            &grid,
-            |_| Vec3::X * side,
-            [0.05, 0.0],
-            |_| two(1, 1, 0.0),
-        );
+        let gaze = vec3(-0.25, 0.10, side).normalize() * BALL;
+        let far = |d: Vec3| set(at + d) - set(at);
+        Orbit {
+            who: AnimalEye::Turtle,
+            bone: 1,
+            at: set(at),
+            gaze: far(gaze),
+            nose: far(Vec3::NEG_X),
+            clear: 0.70,
+            open: vec2(0.94, 0.74),
+            oval: false,
+            reach: 0.90,
+            dark: 0.30,
+            edge: Vec3::splat(0.012),
+        }
+        .fit(&mut c);
     }
     c.done(&bones())
 }

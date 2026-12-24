@@ -6,9 +6,11 @@
 
 use crate::coat::smooth;
 use crate::flesh::Body;
+use crate::lids::Orbit;
 use crate::swim::{Stroke, Swimmer, spine_held};
 use crate::wing::{Clay, Held};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
+use foreplay_eyes::AnimalEye;
 use std::f32::consts::{PI, TAU};
 
 pub fn hash(p: Vec2) -> f32 {
@@ -699,23 +701,22 @@ pub fn grow() -> Body {
         );
     });
     for (at, side) in eyes().into_iter().zip([1.0f32, -1.0]) {
-        let look = vec3(side, 0.02, 0.22).normalize();
-        let e = look.cross(Vec3::Y).normalize();
-        let up = e.cross(look);
-        let ball = |k: usize| {
-            let (i, j) = (k % 21, k / 21);
-            let (turn, rho) = (i as f32 / 20.0 * TAU, (j as f32 / 14.0 * 1.45).sin());
-            let deep = (j as f32 / 14.0 * 1.45).cos();
-            let d = look * deep + (e * turn.cos() + up * turn.sin()) * rho;
-            let ring = smooth(0.44, 0.50, rho) * smooth(0.62, 0.54, rho);
-            let colour = vec3(0.016, 0.030, 0.045).lerp(vec3(0.040, 0.19, 0.21), ring);
-            let colour = colour.lerp(vec3(0.10, 0.050, 0.022), 0.85 * smooth(0.66, 0.82, rho));
-            let colour = colour * smooth(0.355, 0.375, rho).max(0.02);
-            (set(at) + d * BALL * LONG, colour)
-        };
-        let grid: Vec<(Vec3, Vec3)> = (0..21 * 15).map(ball).collect();
-        let out = |k: usize| (grid[k].0 - set(at)).normalize_or(look);
-        c.sheet(20, 14, &grid, out, [0.05, 0.0], |_| lone(0));
+        let gaze = vec3(-0.22, 0.02, side).normalize() * BALL;
+        let far = |d: Vec3| set(at + d) - set(at);
+        Orbit {
+            who: AnimalEye::Garibaldi,
+            bone: 0,
+            at: set(at),
+            gaze: far(gaze),
+            nose: far(Vec3::NEG_X),
+            clear: 0.80,
+            open: vec2(0.90, 0.90),
+            oval: true,
+            reach: 0.80,
+            dark: 0.12,
+            edge: Vec3::splat(0.012),
+        }
+        .fit(&mut c);
     }
     c.done(&bones())
 }

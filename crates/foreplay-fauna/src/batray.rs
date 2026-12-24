@@ -6,10 +6,12 @@ use crate::coat::smooth;
 use crate::flesh::{Body, Vertex};
 use crate::gait::{Effort, Pose};
 use crate::garibaldi::{along as level, noise};
+use crate::lids::Orbit;
 use crate::shape::{both, cut, egg, join, limb, nets, slope};
 use crate::swim::{Stroke, Swimmer};
 use crate::wing::{Clay, Held};
 use bevy_math::{Quat, Vec3, vec2, vec3};
+use foreplay_eyes::AnimalEye;
 use std::f32::consts::TAU;
 
 /// Front and rear edge of the disc, by the way out from its middle.
@@ -308,23 +310,23 @@ pub fn grow() -> Body {
     for v in &mut c.body.vertices[first..] {
         (v.bones, v.weights) = held(unset(v.pos));
     }
-    for side in [1.0f32, -1.0] {
-        let at = LOOK * vec3(1.0, 1.0, side);
-        let spot = |k: usize| {
-            let (turn, rho) = ((k % 25) as f32 / 24.0 * TAU, (k / 25) as f32 / 16.0 * 1.5);
-            vec3(
-                turn.cos() * rho.sin(),
-                turn.sin() * rho.sin(),
-                side * rho.cos(),
-            )
-        };
-        let grid: Vec<(Vec3, Vec3)> = (0..25 * 17)
-            .map(|k| (set(at + spot(k) * BALL), iris(spot(k))))
-            .collect();
-        let out = |k: usize| (grid[k].0 - set(at)).normalize_or(Vec3::X * side);
-        c.sheet(24, 16, &grid, out, [0.06, 0.0], |_| {
-            ([0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
-        });
+    for (at, side) in [1.0f32, -1.0].map(|s| (LOOK * vec3(1.0, 1.0, s), s)) {
+        let gaze = vec3(-0.10, 0.10, side).normalize() * BALL;
+        let far = |d: Vec3| set(at + d) - set(at);
+        Orbit {
+            who: AnimalEye::BatRay,
+            bone: 0,
+            at: set(at),
+            gaze: far(gaze),
+            nose: far(Vec3::NEG_X),
+            clear: 0.76,
+            open: vec2(0.90, 0.78),
+            oval: true,
+            reach: 0.80,
+            dark: 0.16,
+            edge: Vec3::splat(0.012),
+        }
+        .fit(&mut c);
     }
     c.done(&bones())
 }
