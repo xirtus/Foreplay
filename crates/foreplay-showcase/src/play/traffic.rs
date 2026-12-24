@@ -31,7 +31,7 @@
 
 use super::drive::Garage;
 use crate::layout::{Layout, RoadKind};
-use bevy_math::{Vec2, Vec3};
+use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_core::gpu_traffic_tiers::TrafficTierConfig;
 use foreplay_eris::living::street::Driver as Mind;
 use foreplay_gameplay::vehicle::VehicleInput;
@@ -297,6 +297,10 @@ impl Traffic {
             return;
         }
         self.spawned = true;
+        if let Some((kmh, late)) = garage.head_on {
+            self.head_on(garage, world, kmh, late);
+            return;
+        }
         let models: Vec<_> = (0..garage.cars.len()).filter_map(|i| garage.model(i)).collect();
         let arch = [VehicleArchetype::ApexGT, VehicleArchetype::VanguardMuscle, VehicleArchetype::Outlander4x4];
         // longest roads first
@@ -339,6 +343,72 @@ impl Traffic {
                 garage.push_model(models[(n * 3 + 1) % models.len()].clone(), p, yaw, world)
             };
             self.drivers.push(Driver::new(idx, slot, self.mishaps));
+        }
+    }
+
+    /// Where on the coast road to stage [`Self::head_on`]: the lane, how far along, the direction.
+    fn straight(&self) -> Option<(usize, f32, Vec3)> {
+        const LONG: f32 = 130.0;
+        let li = (0..self.net.lanes.len()).filter(|k| self.net.lanes[*k].closed).max_by(|a, b| self.net.lanes[*a].len().total_cmp(&self.net.lanes[*b].len()))?;
+        let lane = &self.net.lanes[li];
+        let strays = |s: f32| {
+            let (a, b) = (lane.at(s).0, lane.at(s + LONG).0);
+            let along = (b - a).normalize_or_zero();
+            let most = (0..14).map(|k| lane.at(s + LONG * k as f32 / 13.0).0 - a).map(|v| (v - along * v.dot(along)).length()).fold(0.0, f32::max);
+            let junction = self.net.junctions.iter().any(|j| j.lane == li && lane.wrap(j.s - s) < LONG + 40.0);
+            most + 20.0 * along.y.abs() + if junction { 100.0 } else { 0.0 }
+        };
+        let s = (0..(lane.len() / 10.0) as usize).map(|k| k as f32 * 10.0).min_by(|a, b| strays(*a).total_cmp(&strays(*b)))?;
+        Some((li, s + 0.5 * LONG, lane.at(s + 0.5 * LONG).1))
+    }
+
+    /// Where to stand to see [`Self::head_on`], and which way to look.
+    #[must_use]
+    pub fn head_on_view(lay: &Layout) -> Option<(Vec3, Vec3)> {
+        let t = Self::new(lay);
+        let (li, s, f) = t.straight()?;
+        let (mid, _) = t.net.lanes[li].at(s);
+        let right = Vec3::new(-f.z, 0.0, f.x);
+        let stand = mid + right * 7.0 + f * 12.0;
+        Some((stand, (mid + f * 1.0 - stand).with_y(0.0).normalize_or(Vec3::Z)))
+    }
+
+    /// Put the cars there are on the coast road at `kmh`, in two streams, with drivers in them. The
+    /// first of the oncoming ones has nodded off and drifts over the line; from there on nothing is
+    /// arranged. `late` moves the two that meet apart along the road (m).
+    pub fn head_on(&mut self, garage: &mut Garage, world: &dyn WorldQuery, kmh: f32, late: f32) {
+        self.spawned = true;
+        let Some((li, mid, _)) = self.straight() else { return };
+        let v = kmh / 3.6;
+        self.net.lanes[li].cruise = v;
+        let lane = &self.net.lanes[li];
+        for i in 0..garage.cars.len() {
+            // two streams: 0, 2, 4 one way and 1, 3, 5 the other
+            let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let nods = i == 1;
+            let back = v * 1.0 + 3.0 + (i / 2) as f32 * 11.0 + if nods { late } else { 0.0 };
+            let s = mid - dir * back;
+            let (c, t) = lane.at(s);
+            let fwd = t * dir;
+            let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+            let p = c + right * lane.width * 0.25;
+            // over the line within a second
+            let head = if nods { (fwd * v - right * lane.width * 0.5).normalize() } else { fwd };
+            let Some(shell) = garage.cars[i].shell().map(|s| s.pattern().clone()) else { continue };
+            let mut car = Vehicle::from_parts(shell, p.with_y(world.height(p.x, p.z)), head.x.atan2(head.z), world);
+            // the road climbs: nose along it, or the car starts by digging in
+            let h = |d: f32| world.height(p.x + head.x * d, p.z + head.z * d);
+            car.rot = Quat::from_rotation_arc(head, (head * 3.0).with_y(h(1.5) - h(-1.5)).normalize()) * car.rot;
+            car.vel = car.forward() * v;
+            let turns = v / car.spec.wheel_radius_m;
+            car.wheels.iter_mut().for_each(|w| w.omega = turns);
+            garage.cars[i] = car;
+            let mut d = Driver::new(i, (li, dir, lane.wrap(s)), if nods { 0.0 } else { self.mishaps });
+            if nods {
+                d.away_until = self.time + 4.0;
+            }
+            garage.autopilot.insert(i, VehicleInput { throttle: 0.3, ..VehicleInput::default() });
+            self.drivers.push(d);
         }
     }
 
@@ -713,6 +783,44 @@ mod tests {
         assert!(max_off < 3.5, "left the road by {max_off} m");
         let wrecked = garage.cars[parked..].iter().filter(|c| c.damage.front_peak > 0.25 || c.wrecked).count();
         assert!(wrecked == 0, "{wrecked} traffic cars crashed");
+    }
+
+    /// The scene to film: a car over the line at speed, and the traffic behind both.
+    #[test]
+    fn a_driver_who_nods_off_meets_the_oncoming_traffic() {
+        let lay = test_layout();
+        IslandWorld::register_props(&crate::scene::Scene::build().content.instanced);
+        let world = IslandWorld::new(lay);
+        let mut garage = Garage::new();
+        for (k, n) in ["denim", "poplin", "poplin", "denim", "batik-v2", "poplin"].into_iter().enumerate() {
+            garage.push(Vehicle::from_parts(crate::play::drive::parts::shell_named(n), lay.town.plaza + Vec3::X * 8.0 * k as f32, 0.0, &world), [1.0; 4]);
+        }
+        let mut tr = Traffic::new(lay);
+        tr.head_on(&mut garage, &world, 95.0, 1.5);
+        let (eye, _) = Traffic::head_on_view(lay).unwrap();
+        let start: Vec<f32> = garage.cars.iter().map(|c| c.pos.y).collect();
+        let n = garage.cars.len();
+        let (mut hit, mut up, mut tilt, mut first) = (vec![false; n], vec![0.0f32; n], vec![1.0f32; n], None);
+        for tick in 0..120 * 5 {
+            tr.step(1.0 / 120.0, &mut garage, &world, None, eye, &[]);
+            garage.step_120hz(None, &world);
+            for (k, c) in garage.cars.iter().enumerate() {
+                assert!(c.pos.is_finite() && c.vel.length() < 60.0);
+                if c.crashing() {
+                    hit[k] = true;
+                    first.get_or_insert((tick as f32 / 120.0, c.pos.distance(eye)));
+                }
+                up[k] = up[k].max(c.pos.y - start[k]);
+                tilt[k] = tilt[k].min((c.rot * Vec3::Y).y);
+            }
+        }
+        let tilt: Vec<f32> = tilt.iter().map(|t| t.clamp(-1.0, 1.0).acos().to_degrees()).collect();
+        println!("first {first:.1?} hit {hit:?} up {up:.2?} tilt {tilt:.0?}");
+        let (when, far) = first.expect("a crash");
+        assert!(when > 0.6, "nobody starts out in a crash: {when} s");
+        assert!(far < 30.0, "in view: {far} m");
+        assert!(hit[0] && hit[1], "they meet");
+        assert!(hit.iter().filter(|h| **h).count() >= 3, "and so do some behind them: {hit:?}");
     }
 
     /// Minutes on the road with people who hardly look at it, in cars made of all their parts.

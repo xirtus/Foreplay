@@ -506,7 +506,7 @@ fn drilled(q: Vec3, side: f32, u: f32, w: f32, h: f32, run: f32, d: f32) -> (f32
     };
     const APART: f32 = 0.52;
     let i = (girth / APART).floor();
-    let salt = (i as i32 as u32).wrapping_mul(2) + u32::from(side > 0.0) + 40;
+    let salt = (i as i32 as u32).wrapping_mul(2).wrapping_add(u32::from(side > 0.0) + 40);
     // holes are never quite straight, or where they were marked
     let bend = 0.10 * (cell(round, salt ^ 0x33) - 0.5) * f;
     let mid = (i + 0.5 + 0.34 * (cell(round, salt) - 0.5)) * APART + bend;
