@@ -1,0 +1,55 @@
+# Land plants with sliders
+
+`foreplay_flora::garden` gives every land plant of Flora one interface: 13 trees and shrubs, 6 ferns,
+5 grasses, 15 flowers, wood sorrel, ribwort, moss, mushrooms, fallen leaves and twigs. A plant has 8 to
+15 sliders, and a colour or two that a person can pick. Trees that shed have seasons, leaves can be made
+of something else (waxy, velvet, dry paper, white edges, pale spots, red edges, frost).
+
+```rust
+use foreplay_flora::garden::{Dial, LandLod, LandPlant, Season, Style, knobs};
+
+let mut style = Style::new(LandPlant::Oak);
+style.set(Dial::Height, 14.0);          // metres; it stops at the ends of the slider
+style.set(Dial::Wind, 0.7);
+style.season = Season::Autumn;
+let tree = style.grow(7, LandLod::Near); // positions, normals, linear colours, tissue
+for k in knobs(LandPlant::Oak) { /* label, hint, unit, least, usual, most, basic */ }
+```
+
+- The same seed stays the same plant while a slider moves. Trees are grown once and kept; bending,
+  leaves and colours are done again, which takes 15 to 80 ms
+  on one processor core for the level shown while a slider is held.
+- `Style::varied(0.3, seed)` shakes the shape so that no two plants in a wood are alike.
+- `style.model(seed)` is the forest's own model under a tree, for `foreplay_flora::render`. It is not
+  shaped by the sliders.
+- `habit(plant)` says how far apart it stands, on what slope and in how much water.
+
+## On a map
+
+`garden::kinds()` puts all of them on the shelf of the drawing tool (`foreplay-bouquet`), as `tree.oak`,
+`plant.sword_fern` and so on. Leaves, petals and bark are separate parts, so a picked colour is applied
+without growing anything again. `Grown::native` holds a `LandGrown` with the style and the meshes.
+
+## Triangles
+
+| | Near | Middle | Far | Distant |
+|---|---|---|---|---|
+| Trees and hazel | 100,000 to 610,000 | 38,000 to 170,000 | 10,000 to 48,000 | 2,000 to 18,000 |
+| Ferns | 3,000 to 165,000 | 1,200 to 58,000 | 400 to 17,000 | |
+| Grass tuft | 10,000 to 18,000 | 1,000 to 1,600 | 150 to 200 | |
+| Flowers | 9,000 to 143,000 | 2,300 to 37,000 | 640 to 10,000 | |
+| Moss, mushrooms, litter, small herbs | 2,300 to 11,000 | 800 to 4,700 | 130 to 2,200 | |
+
+`Near` is for a tree right at the camera. For whole forests use Flora's own renderer.
+
+## Pictures
+
+    cargo run --release -p foreplay-flora --example land_gallery -- OUT \
+        "oaks:oak+oak,wind=1+oak,season=autumn,height=9" "poppies:corn_poppy,stems=9"
+
+## Not done
+
+- The wind of `Dial::Wind` is years of growth, always towards +x of the plant. Bouquet turns every plant
+  its own way, so a row of windswept trees does not lean one way yet.
+- Frame time on a real graphics card has not been measured.
+- The fruit, the eelgrass and the second redwood of the older modules have no sliders.

@@ -6,6 +6,7 @@
 pub mod dynamics;
 pub mod env;
 pub mod floor;
+pub mod garden;
 pub mod flowers;
 pub mod grass;
 pub mod grow;
