@@ -75,6 +75,7 @@ pub mod database;
 pub mod duo;
 pub mod face_dynamics;
 pub mod face_instinct;
+pub mod face_jepa;
 pub mod grow;
 pub mod ik;
 pub mod inertia;
