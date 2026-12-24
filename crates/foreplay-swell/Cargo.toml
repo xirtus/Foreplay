@@ -1,0 +1,13 @@
+[package]
+name = "foreplay-swell"
+description = "Swell: breaking waves solved from the equations of water, and a surf game that rides them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+
+[dependencies]
+bevy_math = { workspace = true }
+
+[lints]
+workspace = true
