@@ -12,7 +12,7 @@ use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
 const FIN: u16 = 2;
-const MOTE: u16 = 3;
+pub const MOTE: u16 = 3;
 const EYE: u16 = 6;
 /// Added to the kinds of the calf.
 const YOUNG: u16 = 1000;
@@ -117,14 +117,9 @@ fn one(tris: &mut Vec<Tri>, swim: Swim, calf: bool, fine: usize) {
                 let e = 0.003;
                 let du = at((u + e).min(1.0), v) - at((u - e).max(0.0), v);
                 let dv = at(u, (v + e).min(1.0)) - at(u, (v - e).max(0.0));
-                let out = swim.way(f.out() * face);
+                let out = swim.way(f.side(face, v));
                 let n = du.cross(dv).normalize_or(out);
-                let mut n = if n.dot(out) < 0.0 { -n } else { n };
-                if let Fin::Flipper(side) = f.kind() {
-                    // The hide runs on from the flank without an edge.
-                    let flank = swim.way(vec3(0.0, -0.35, side)).normalize();
-                    n = n.lerp(flank, 0.8 * smooth(0.34, 0.10, v)).normalize();
-                }
+                let n = if n.dot(out) < 0.0 { -n } else { n };
                 let mut c = corner(at(u, v), n, f.tint(face, u, v));
                 c.uv = vec2(u, v * if f.kind() == Fin::Back { 0.2 } else { 1.0 });
                 c
@@ -138,6 +133,20 @@ fn one(tris: &mut Vec<Tri>, swim: Swim, calf: bool, fine: usize) {
             let mut e = corner(swim.at(slim(at + d * BALL, calf)), swim.way(d), d);
             e.uv = vec2(u, v);
             e
+        });
+    }
+}
+
+/// Small life that drifts in the light.
+pub fn motes(tris: &mut Vec<Tri>, rng: &mut Rng) {
+    for _ in 0..900 {
+        let r = |rng: &mut Rng| rng.next() - 0.5;
+        let at = vec3(0.4 + 2.6 * r(rng), 0.9 * r(rng), 0.25 + 1.3 * rng.next());
+        let size = 0.00022 + 0.00035 * rng.next().powi(3);
+        sheet(tris, MOTE, 6, 4, |u, v| {
+            let (s, c) = (v * PI).sin_cos();
+            let d = vec3((u * TAU).cos() * s, c, (u * TAU).sin() * s);
+            corner(at + d * size, d, vec3(0.45, 0.55, 0.55))
         });
     }
 }
@@ -157,17 +166,7 @@ impl Whale {
         if calf {
             one(&mut tris, Swim::calf(), true, fine / 2);
         }
-        // Small life that drifts in the light.
-        for _ in 0..900 {
-            let r = |rng: &mut Rng| rng.next() - 0.5;
-            let at = vec3(0.4 + 2.6 * r(rng), 0.9 * r(rng), 0.25 + 1.3 * rng.next());
-            let size = 0.00022 + 0.00035 * rng.next().powi(3);
-            sheet(&mut tris, MOTE, 6, 4, |u, v| {
-                let (s, c) = (v * PI).sin_cos();
-                let d = vec3((u * TAU).cos() * s, c, (u * TAU).sin() * s);
-                corner(at + d * size, d, vec3(0.45, 0.55, 0.55))
-            });
-        }
+        motes(&mut tris, rng);
         Self { tris }
     }
 

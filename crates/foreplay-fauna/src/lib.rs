@@ -39,6 +39,7 @@ mod deer;
 mod feather;
 mod fish;
 pub mod crow;
+pub mod dolphin;
 pub mod flamingo;
 mod flesh;
 mod fur;
