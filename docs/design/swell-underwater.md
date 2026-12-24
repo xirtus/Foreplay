@@ -40,7 +40,7 @@ They are Fauna's leopard shark, enlarged and greyed: a stand-in until Fauna's gr
 
 In the south east, round (103, 38), cold water wells up (`Site::cold`): the water turns green, RockForge's granite takes the place of
 coral rock (`cold_rock`, baked into `assets/cold.swell`), and Flora's giant kelp grows from it to the surface, with oarweed, walking kelp
-and red weeds on the stones. The kelp is grown for whole metres of water and scaled to the rest; lanes stay open to swim through.
+and red weeds on the stones. Leaves between the camera and the diver are thinned out (`in_the_way`). The kelp is grown for whole metres of water and scaled to the rest; lanes stay open to swim through.
 Otters sleep in its roof and salmon go between the stems. The salmon wear the red they have on the way to their river, not the silver of the open sea.
 
 ## Birds
@@ -56,4 +56,4 @@ Not measured yet: a picture on a real graphics card. The window lowers its own r
 
 ## Next
 
-Reef fish of more kinds; Fauna's great white and reef sharks; birds in the air over the dive; kelp that moves out of the camera's way.
+Reef fish of more kinds; Fauna's great white and reef sharks; birds in the air over the dive.
