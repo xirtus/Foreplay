@@ -348,6 +348,7 @@ impl Kind {
         let iris = IrisRecipe {
             inner: ground.scaled(1.25),
             outer: ground,
+            cells: None,
             collarette: 0.20,
             fibres: 3800,
             crypts: 0,

@@ -46,7 +46,7 @@ pub mod socket;
 pub use animal::AnimalEye;
 pub use anatomy::{EyeAnatomy, EyeMesh, Shell};
 pub use bake::{EyeTextures, UvLayout};
-pub use iris::{IrisMaps, IrisRecipe};
+pub use iris::{Cells, IrisMaps, IrisRecipe};
 pub use optics::{Eye, EyeHit, EyeLight, EyeSurface, OpenStudio, Surroundings};
 pub use pigment::{IrisPreset, Pigment, stroma_albedo};
 pub use sclera::{ScleraMaps, ScleraRecipe};

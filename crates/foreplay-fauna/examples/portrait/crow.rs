@@ -3,6 +3,7 @@
 //! photographs in the public domain (iNaturalist, CC0).
 
 use crate::down::{BARB, fluff};
+use crate::eye::{self, AnimalEye};
 use crate::hummingbird_inside::{self as inside, BONE, SOFT};
 use crate::macaw::{noise, quilt, tube, wood};
 use crate::owl::moss;
@@ -19,7 +20,6 @@ const MOSS: u16 = 1;
 const SKIN: u16 = 2;
 const UPPER: u16 = 3;
 const LOWER: u16 = 4;
-const EYE: u16 = 5;
 const LEG: u16 = 6;
 const CLAW: u16 = 7;
 const BARK: u16 = 8;
@@ -29,8 +29,6 @@ const PLUME: u16 = 64;
 pub struct Crow {
     pub tris: Vec<Tri>,
     feathers: Vec<Feather3>,
-    gaze: [Vec3; 2],
-    eye: [Vec3; 2],
 }
 
 fn bill(tris: &mut Vec<Tri>) {
@@ -140,20 +138,20 @@ impl Crow {
                 corner(p - n * sink, n, p)
             });
         }
-        let (mut balls, mut gaze) = ([Vec3::ZERO; 2], [Vec3::ZERO; 2]);
+        let mut balls = [Vec3::ZERO; 2];
         let (at, n) = eye(&body);
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let flip = vec3(side, 1.0, 1.0);
             let (at, n) = (at * flip, n * flip);
-            (balls[i], gaze[i]) = (at, n);
-            sheet(&mut tris, EYE + i as u16 * 32, 80, 60, |u, v| {
-                let d = vec3(
-                    (u * TAU).cos() * (v * PI).sin(),
-                    (v * PI).cos(),
-                    (u * TAU).sin() * (v * PI).sin(),
-                );
-                corner(at + d * BALL, d, Vec3::ZERO)
-            });
+            balls[i] = at;
+            eye::set(
+                &mut tris,
+                AnimalEye::Crow,
+                at,
+                [n, Vec3::Z],
+                [BALL, OPEN],
+                |p| p,
+            );
             let x = n.cross(Vec3::Y).normalize();
             let y = x.cross(n);
             // The rim of the lids, set with small pale beads.
@@ -243,8 +241,6 @@ impl Crow {
         Self {
             tris,
             feathers: kept,
-            gaze,
-            eye: balls,
         }
     }
 
@@ -341,21 +337,7 @@ impl Crow {
                 );
                 plain(colour, 0.85, 0.02, n)
             }
-            _ => {
-                let i = usize::from(kind / 32);
-                let d = (c.p - self.eye[i]) / BALL;
-                let rho = d.cross(self.gaze[i]).length() * BALL / OPEN;
-                let x = self.gaze[i].cross(Vec3::Y).normalize();
-                let turn = d.dot(x).atan2(d.y);
-                // Dark brown, a little warmer half way out.
-                let line = 0.75 + 0.4 * noise(vec2(turn * 24.0, rho * 3.0));
-                let brown = vec3(0.030, 0.0135, 0.0075)
-                    .lerp(vec3(0.013, 0.0070, 0.0050), smooth(0.70, 0.98, rho));
-                let colour = Vec3::splat(0.0015)
-                    .lerp(brown * line, smooth(0.50, 0.55, rho))
-                    .lerp(Vec3::splat(0.004), smooth(0.93, 1.0, rho));
-                plain(colour, 0.03, 0.036, d)
-            }
+            _ => None,
         }
     }
 }

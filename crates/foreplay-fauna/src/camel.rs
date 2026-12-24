@@ -765,7 +765,7 @@ impl Plan {
             mouth: h(0.0, 0.420, -0.112),
             eyes: [h(0.078, 0.122, 0.030), h(-0.078, 0.122, 0.030)],
             eye_radius: 0.0215,
-            sight: AnimalEye::Horse,
+            sight: AnimalEye::Camel,
             gaze: vec3(0.88, 0.06, 0.47),
             lean: 0.55,
             ribs: 12,

@@ -4,19 +4,18 @@
 //! follow Clark 1906 and Wetmore 1936, the mirrors of the throat Giraldo 2018.
 
 use crate::down::{self, BARB};
+use crate::eye::{self, AnimalEye};
 use crate::hummingbird_inside::{self as inside, BONE, SOFT};
 use crate::macaw::{hash, noise, quilt, tube};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{PLAIN, bent, corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
-use foreplay_eyes::{AnimalEye, EyeRecipe, IrisMaps};
 pub use foreplay_fauna::hummingbird::*;
 use foreplay_fauna::{Feather3, Loft, Slice, coat};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 const SKIN: u16 = 9;
 const BILL: u16 = 2;
-const EYE: u16 = 3;
 const FOOT: u16 = 5;
 const TONGUE: u16 = 6;
 const PETAL: u16 = 7;
@@ -26,9 +25,6 @@ const PLUME: u16 = 64;
 pub struct Hummingbird {
     pub tris: Vec<Tri>,
     feathers: Vec<Feather3>,
-    iris: IrisMaps,
-    eye: [Vec3; 2],
-    gaze: [Vec3; 2],
 }
 
 pub fn pipe(tris: &mut Vec<Tri>, kind: u16, way: &[Vec3], size: impl Fn(f32) -> f32, n: usize) {
@@ -78,20 +74,20 @@ impl Hummingbird {
                 c
             });
         }
-        let (mut eye, mut gaze) = ([Vec3::ZERO; 2], [Vec3::ZERO; 2]);
+        let mut eye = [Vec3::ZERO; 2];
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let (a, r) = (EYE_AT.x * MM, side * EYE_AT.y);
             let n = (body.out(a, r) + Vec3::Z * 0.10).normalize();
             let at = body.at(a, r) - n * (BALL - 0.42 * MM);
-            (eye[i], gaze[i]) = (at, n);
-            sheet(&mut tris, EYE + i as u16, 80, 60, |u, v| {
-                let d = vec3(
-                    (u * TAU).cos() * (v * PI).sin(),
-                    (v * PI).cos(),
-                    (u * TAU).sin() * (v * PI).sin(),
-                );
-                corner(at + d * BALL, d, Vec3::ZERO)
-            });
+            eye[i] = at;
+            eye::set(
+                &mut tris,
+                AnimalEye::Hummingbird,
+                at,
+                [n, Vec3::Z],
+                [BALL, 0.78 * BALL],
+                |p| p,
+            );
             // Lids: a thin dark rim, a little flat above.
             let x = n.cross(Vec3::Y).normalize();
             let y = x.cross(n) * -1.0;
@@ -259,18 +255,7 @@ impl Hummingbird {
         }
         flower(&mut tris, rng);
         println!("{on_body} feathers on the body, {} in all", feathers.len());
-        let iris = IrisMaps::grow(
-            &EyeRecipe::animal(AnimalEye::Hummingbird, 3).iris,
-            1024,
-            128,
-        );
-        Self {
-            tris,
-            feathers,
-            iris,
-            eye,
-            gaze,
-        }
+        Self { tris, feathers }
     }
 
     pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
@@ -418,23 +403,7 @@ impl Hummingbird {
                 let g = noise(c.uv * vec2(24.0, 0.25));
                 plain(c.colour * (0.9 + 0.2 * g), 0.55, 0.035, c.n)
             }
-            _ if kind == EYE || kind == EYE + 1 => {
-                let i = usize::from(kind - EYE);
-                let d = (c.p - self.eye[i]) / BALL;
-                let (n, x) = (self.gaze[i], self.gaze[i].cross(Vec3::Y).normalize());
-                let q = vec2(d.dot(x), d.dot(x.cross(n)));
-                let rho = q.length() / 0.72;
-                let pupil = 0.55;
-                let colour = if rho < pupil || rho > 1.0 || d.dot(n) < 0.0 {
-                    Vec3::splat(0.002)
-                } else {
-                    let s = self
-                        .iris
-                        .sample((rho - pupil) / (1.0 - pupil), q.y.atan2(q.x));
-                    s.albedo * 0.35 * (0.5 + 0.5 * s.shade.clamp(0.0, 1.0)) * smooth(1.0, 0.85, rho)
-                };
-                plain(colour, 0.13, 0.05, d)
-            }
+
             _ => {
                 debug_assert!(kind <= PLAIN + 1);
                 plain(c.colour, 0.6, 0.04, c.n)

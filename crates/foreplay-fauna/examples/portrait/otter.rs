@@ -6,8 +6,9 @@ use super::hummingbird_inside::{self as inside, BONE, SOFT};
 use super::otter_inside;
 use super::trace::{Corner, Matter, Rng, Tri};
 use super::{corner, sheet, smooth};
+use crate::eye::{self, AnimalEye};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
-use foreplay_eyes::{EyeRecipe, IrisMaps};
+
 pub use foreplay_fauna::sea_otter::{ARM, EYE_AT, Head, finger, leg, toe};
 use foreplay_fauna::sea_otter::{BALL, Coat, body_coat, claws, head_coat, trunk, whiskers};
 use foreplay_fauna::shape::{Skin, flow, hash, nets, noise};
@@ -19,12 +20,9 @@ const WATER: u16 = 3;
 const KELP: u16 = 4;
 const CLAW: u16 = 5;
 pub const WHISKER: u16 = 6;
-const EYE: u16 = 7;
 
 pub struct Otter {
     pub tris: Vec<Tri>,
-    head: Head,
-    iris: IrisMaps,
     pub face: Vec3,
 }
 
@@ -49,15 +47,14 @@ impl Otter {
         }
         for s in [1.0, -1.0] {
             let side = vec3(1.0, 1.0, s);
-            sheet(&mut tris, EYE + u16::from(s < 0.0), 48, 32, |u, v| {
-                let (a, b) = (u * TAU, v * PI);
-                let n = vec3(b.sin() * a.cos(), b.cos(), b.sin() * a.sin());
-                corner(
-                    head.world(EYE_AT * side + n * BALL),
-                    head.turn * n,
-                    Vec3::ZERO,
-                )
-            });
+            eye::set(
+                &mut tris,
+                AnimalEye::SeaOtter,
+                EYE_AT * side,
+                [Head::look() * side, Vec3::X],
+                [BALL, 0.84 * BALL],
+                |p| head.world(p),
+            );
         }
         if coat == 2 {
             whiskers(
@@ -92,16 +89,7 @@ impl Otter {
             });
         }
         let face = head.world(vec3(0.03, -0.004, 0.0));
-        Self {
-            tris,
-            head,
-            iris: IrisMaps::grow(
-                &EyeRecipe::animal(foreplay_eyes::AnimalEye::SeaOtter, 3).iris,
-                1024,
-                128,
-            ),
-            face,
-        }
+        Self { tris, face }
     }
 
     pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
@@ -158,27 +146,7 @@ impl Otter {
                     ..plain(colour, 0.24, 0.042, c.n)
                 }
             }
-            _ => {
-                let s = if kind == EYE { 1.0 } else { -1.0 };
-                let q = self.head.local(c.p) * vec3(1.0, 1.0, s) - EYE_AT;
-                let look = Head::look();
-                let side = look.cross(Vec3::Y).normalize();
-                let flat = vec2(q.dot(side), q.dot(side.cross(look))) / BALL;
-                let rho = flat.length() / 0.80;
-                let colour = if rho > 1.0 || q.dot(look) < 0.0 {
-                    vec3(0.030, 0.018, 0.013)
-                } else {
-                    let s = self
-                        .iris
-                        .sample((rho - 0.2).max(0.0) / 0.8, flat.y.atan2(flat.x));
-                    let lines = s.albedo / s.albedo.max_element().max(0.02);
-                    vec3(0.017, 0.0075, 0.0038)
-                        * (0.4 + 0.6 * lines)
-                        * smooth(1.0, 0.82, rho).max(0.15)
-                        * smooth(0.42, 0.52, rho).max(0.03)
-                };
-                plain(colour, 0.03, 0.045, c.n)
-            }
+            _ => return None,
         })
     }
 }
