@@ -41,8 +41,15 @@ const TRAIL: &[[f32; 2]] = &[
 pub const LOOK: Vec3 = vec3(0.092, 0.019, 0.0835);
 pub const BALL: f32 = 0.0125;
 
+/// Front and rear edge of the disc, `s` out from its middle.
+#[must_use]
+pub fn edges(s: f32) -> [f32; 2] {
+    [level(LEAD, s), level(TRAIL, s)]
+}
+
 /// Height of the wings, raised by `up`: tips high, rear edge trailing after.
-fn stroke(x: f32, s: f32, up: f32) -> f32 {
+#[must_use]
+pub fn lift(x: f32, s: f32, up: f32) -> f32 {
     let s2 = s * s;
     up * (0.98 * s2 - 0.80 * s2 * s2 - 1.05 * s2 * (x - 0.33))
         + 0.010 * (s * 26.0 - x * 9.0).sin() * smooth(0.16, 0.40, s) * smooth(0.25, 0.44, x)
@@ -51,7 +58,7 @@ fn stroke(x: f32, s: f32, up: f32) -> f32 {
 fn wing(m: Vec3, up: f32, rim: f32) -> f32 {
     let s = m.z.min(0.5);
     let (a, b) = (level(LEAD, s), level(TRAIL, s));
-    let q = (m.y - stroke(m.x, s, up)).abs();
+    let q = (m.y - lift(m.x, s, up)).abs();
     let u = ((m.x - a) / (b - a).max(0.004)).clamp(0.0, 1.0);
     let thick = 0.030 * (1.0 - s / 0.5).max(0.0).powf(0.85) + 0.0035;
     let h = (thick * 1.75 * u.sqrt() * (1.0 - u).powf(0.75)).max(rim);
@@ -139,7 +146,7 @@ pub fn far(p: Vec3, up: f32, rim: f32) -> f32 {
 #[must_use]
 pub fn hide(p: Vec3, up: f32) -> Vec3 {
     let m = both(p);
-    let mid = stroke(m.x, m.z.min(0.5), up) - 0.012 * smooth(0.16, 0.06, m.z);
+    let mid = lift(m.x, m.z.min(0.5), up) - 0.012 * smooth(0.16, 0.06, m.z);
     let under = smooth(
         0.004,
         -0.004,
