@@ -17,7 +17,7 @@ const EYE: u16 = 6;
 
 /// Light drawn together by the waves close above: a net of bright threads
 /// round darker cells.
-fn web(p: Vec3) -> f32 {
+pub fn web(p: Vec3) -> f32 {
     let q = vec2(p.x + 0.3 * p.y, p.z - 0.25 * p.y);
     let q = q + 0.030 * vec2(noise(q * 9.0), noise(q * 9.0 + 31.0));
     let q = q + 0.007 * vec2(noise(q * 38.0 + 3.0), noise(q * 38.0 + 57.0));

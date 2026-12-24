@@ -38,6 +38,8 @@ mod sealion_inside;
 mod toucan;
 mod toucan_inside;
 mod trace;
+mod turtle;
+mod turtle_inside;
 mod whale;
 mod whale_inside;
 
@@ -362,7 +364,7 @@ fn main() {
     {
         return reef(&out, &what, (w, h), rays);
     }
-    if ["whale", "orca", "dolphin"]
+    if ["whale", "orca", "dolphin", "turtle"]
         .iter()
         .any(|t| what.starts_with(t))
     {
@@ -407,6 +409,7 @@ fn main() {
         "game-garibaldi",
         "game-whale",
         "game-orca",
+        "game-turtle",
         "game-dolphin",
         "game-salmon",
         "game-leopard",
@@ -947,7 +950,9 @@ fn film(out: &str, who: &str, i: usize, (w, h): (usize, usize), rays: usize) {
 /// A fish as a game has it: five moments of its way, or with `-near` one close
 /// by.
 fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
-    use foreplay_fauna::{Pose, batray, dolphin, garibaldi, leopard, salmon, sea_lion, whale};
+    use foreplay_fauna::{
+        Pose, batray, dolphin, garibaldi, leopard, salmon, sea_lion, turtle, whale,
+    };
     // Goes on for so many pictures, and is then put where it is wanted.
     macro_rules! gone {
         ($one:expr, $way:ident => $swims:expr, $i:ident, $at:ident, $n:ident) => {{
@@ -981,6 +986,11 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         (
             whale::grow(false),
             |i, at, n| gone!(whale::swimmer(false, at, 0.0, 0.17 * i as f32), w => w, i, at, n),
+        )
+    } else if what.starts_with("game-turtle") {
+        (
+            turtle::grow(),
+            |i, at, n| gone!(turtle::Rower::new(at, 0.0, 0.17 * i as f32), w => w.way, i, at, n),
         )
     } else if what.starts_with("game-orca") {
         (
@@ -2646,7 +2656,7 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let open = match what {
         _ if what.ends_with("-muscles") || what.ends_with("-face") => 1,
         "orca-inside" | "orca-heart" | "dolphin-inside" | "dolphin-heart" | "whale-inside"
-        | "whale-heart" => 2,
+        | "whale-heart" | "turtle-inside" | "turtle-heart" => 2,
         _ => 0,
     };
     let fine = if w > 1000 { 800 } else { 500 };
@@ -2658,8 +2668,11 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     } else {
         None
     };
+    let turtle = what.starts_with("turtle");
     let mut pair = whale::Whale { tris: Vec::new() };
-    let tris = if let Some(coat) = coat {
+    let tris = if turtle {
+        turtle::build(what, open, if w > 1000 { 420 } else { 260 }, &mut Rng(3))
+    } else if let Some(coat) = coat {
         let alone = !matches!(what, "orca" | "dolphin");
         dolphin::pod(
             coat,
@@ -2696,18 +2709,31 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "dolphin" => (vec3(-0.95, 0.04, 1.20), vec3(0.430, 0.000, -0.10), 0.50),
         "dolphin-side" => (vec3(0.0, 0.03, 2.0), vec3(0.50, 0.03, 0.0), 0.44),
         "dolphin-head" => (vec3(-0.36, 0.06, 0.52), vec3(0.120, -0.005, 0.02), 0.36),
+        "turtle" => (vec3(-1.10, 0.36, 1.15), vec3(0.30, 0.02, -0.05), 0.52),
+        "turtle-muscles" | "turtle-inside" => {
+            (vec3(-0.55, 1.15, 1.25), vec3(0.330, 0.0, 0.03), 0.60)
+        }
+        "turtle-face" => (vec3(-0.35, 0.22, 0.62), vec3(-0.080, 0.040, 0.03), 0.42),
+        "turtle-heart" => (vec3(-0.20, 0.75, 0.62), vec3(0.300, 0.0, 0.06), 0.44),
+        "turtle-side" => (vec3(0.0, 0.10, 2.0), vec3(0.36, 0.0, 0.0), 0.44),
+        "turtle-top" => (vec3(0.0, 2.0, 0.10), vec3(0.36, 0.0, 0.0), 0.44),
+        "turtle-head" => (vec3(-0.42, 0.10, 0.52), vec3(-0.150, 0.060, 0.04), 0.36),
+        "turtle-under" => (vec3(-0.75, -0.40, 1.35), vec3(0.30, 0.0, 0.0), 0.46),
+        "turtle-shell" => (vec3(0.05, 0.75, 0.55), vec3(0.42, 0.12, 0.10), 0.34),
         _ => (vec3(-1.02, -0.02, 1.08), vec3(0.395, -0.005, 0.02), 0.44),
     };
     // What is opened is shown in clearer water.
     // Smaller animals are seen from nearer by, through less of it.
     let clear = match coat {
-        _ if open > 0 => 0.30,
+        _ if open > 0 || turtle => 0.30,
         Some(Coat::Orca) => 0.62,
         Some(Coat::Dolphin) => 0.45,
         None => 1.0,
     };
     // What is opened is lit all round, as a diver's lamps would.
-    let lamp = if open > 0 {
+    let lamp = if turtle && open > 0 {
+        vec3(0.07, 0.07, 0.07)
+    } else if open > 0 {
         vec3(0.20, 0.21, 0.22)
     } else {
         Vec3::ZERO
@@ -2782,13 +2808,20 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     };
     let near = from.length();
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| {
+        if turtle && k != whale::MOTE {
+            return turtle::matter(k, c, fine);
+        }
         coat.filter(|_| k != whale::MOTE)
             .and_then(|_| dolphin::matter(k, c, fine))
             .or_else(|| pair.matter(k, c, fine))
     };
     // Water takes the light on its way to the eye, red first.
     let murk = |d: Vec3, far: f32| {
-        let stays = (-0.34 * clear * far).exp();
+        let stays = if turtle {
+            (-(0.27 * far).powi(2)).exp()
+        } else {
+            (-0.34 * clear * far).exp()
+        };
         let dim = vec3(0.62, 0.17, 0.10) * -far * clear;
         let dim = vec3(dim.x.exp(), dim.y.exp(), dim.z.exp());
         (dim * stays, water(d) * (1.0 - stays))
