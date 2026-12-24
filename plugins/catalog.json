@@ -2954,13 +2954,14 @@
     "id": "seaflora",
     "name": "Flora under water",
     "category": "vegetation",
-    "summary": "Sea plants grown from a seed: turtle and manatee grass, floating sargassum, halimeda, turf, sea lettuce and peacock's tail. Ruffles are solved from growth, not drawn. Four detail levels of one shape, patchy meadows, one WGSL function that bends, trails and flutters them with any water speed (surge, current, swimmers), and one that gives wrinkles, veins and crust close up without textures.",
+    "summary": "Sea plants grown from a seed: turtle and manatee grass, floating sargassum, halimeda, turf, sea lettuce, peacock's tail, and giant kelp from holdfast to floating canopy. Ruffles are solved from growth, not drawn. Four detail levels of one shape, patchy meadows, one WGSL function that bends, trails and flutters them with any water speed (surge, current, swimmers), and one that gives wrinkles, veins and crust close up without textures.",
     "status": "experimental",
     "crate": "foreplay-seaflora",
     "paths": [
       "crates/foreplay-seaflora/src/lib.rs",
       "crates/foreplay-seaflora/src/mesh.rs",
       "crates/foreplay-seaflora/src/frill.rs",
+      "crates/foreplay-seaflora/src/kelp.rs",
       "crates/foreplay-seaflora/src/sway.rs",
       "crates/foreplay-seaflora/src/bed.rs",
       "crates/foreplay-seaflora/shaders/sway.wgsl",
@@ -2990,7 +2991,7 @@
       "docs/design/sea-flora.md"
     ],
     "repo": "",
-    "notes": "Pictures: cargo run --release -p foreplay-seaflora --example sea_gallery -- OUT meadow reef raft"
+    "notes": "Pictures: cargo run --release -p foreplay-seaflora --example sea_gallery -- OUT meadow reef raft kelp"
   },
   {
     "id": "sisko",
