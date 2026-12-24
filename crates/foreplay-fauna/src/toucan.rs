@@ -14,6 +14,7 @@ use crate::wing::{
     Arm, Clay, Flight, Held, Laid, Manner, RUDDER, SKULL, TRUNK, Wing, hinges, level,
 };
 use bevy_math::{Vec2, Vec3, vec2, vec3};
+use foreplay_eyes::AnimalEye;
 use std::f32::consts::{PI, TAU};
 
 pub const DOWNY: u8 = 0;
@@ -862,21 +863,7 @@ fn head_and_foot(c: &mut Clay, body: &Loft, look: Vec2, side: f32) {
     let r = side * look.y;
     let n = (body.out(look.x, r) + Vec3::Z * 0.08).normalize();
     let at = body.at(look.x, r) - n * (BALL - 1.6);
-    let x = n.cross(Vec3::Y).normalize();
-    let y = x.cross(n);
-    let ball = |k: usize| {
-        let (sin, cos) = ((k / 13) as f32 / 8.0 * 1.2).sin_cos();
-        let a = (k % 13) as f32 / 12.0 * TAU;
-        let d = n * cos + (x * a.cos() + y * a.sin()) * sin;
-        let colour = match k / 13 {
-            0..=3 => Vec3::splat(0.004),
-            _ => vec3(0.045, 0.020, 0.010),
-        };
-        (at + d * BALL, colour)
-    };
-    let grid: Vec<_> = (0..13 * 9).map(ball).collect();
-    let out = |k: usize| (grid[k].0 - at) / BALL;
-    c.sheet(12, 8, &grid, out, [0.07, 0.0], |_| lone(SKULL));
+    c.eye(AnimalEye::Toucan, SKULL, at, [n * BALL, Vec3::Z], 0.76);
     let [hock, foot] = tucked(body, side);
     let blue = vec3(0.075, 0.190, 0.320);
     c.tube(&[hock, foot], |_| 4.2, blue);
