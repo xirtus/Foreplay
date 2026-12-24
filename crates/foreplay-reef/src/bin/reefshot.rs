@@ -7,7 +7,7 @@
 //!  scale undercut holes growth cells lod life. Or staghorn, table, brain, fan, boulder, plate,
 //!  pillar, plume, tubes or barrel, where the size may be left out: `brain::3:x=1`.
 //!  `--plan FILE` places what a saved `foreplay_bouquet` plan says, on hilly sand; `--wider M`,
-//!  `--thick X` and `--grown X` turn those dials of all its patches.
+//!  `--thick X` and `--grown X` turn those dials of all its patches, `--coarse 2` draws with fewer triangles.
 //!  Cold water: cobble, granite, pile, pinnacle. `settle=3` puts corals on a reef rock.
 use std::time::Instant;
 
@@ -256,7 +256,7 @@ fn main() {
     let mut things = vec![Thing::default()];
     let mut grown_before = std::collections::HashMap::<(u32, u64), Vec<Lod>>::new();
     let mut plan: Option<Plan> = None;
-    let (mut wider, mut thick, mut young) = (0.0f32, 1.0f32, 1.0f32);
+    let (mut wider, mut thick, mut young, mut coarse) = (0.0f32, 1.0f32, 1.0f32, 1.0f32);
     while let Some(a) = args.next() {
         let mut val = || args.next().unwrap_or_else(|| panic!("{a} needs a value"));
         match a.as_str() {
@@ -278,6 +278,7 @@ fn main() {
             }
             "--wider" => wider = val().parse().expect("metres"),
             "--thick" => thick = val().parse().expect("number"),
+            "--coarse" => coarse = val().parse().expect("number"),
             "--grown" => young = val().parse().expect("0 to 1"),
             "--fov" => fov = val().parse().expect("degrees"),
             _ => {
@@ -418,7 +419,7 @@ fn main() {
             for part in &s.thing.parts {
                 // as fine as the eye can tell
                 let seen = |size: f32, at: Vec3| {
-                    let far = 2.0 * size / eye.distance(at).max(0.1);
+                    let far = 2.0 * size / eye.distance(at).max(0.1) / coarse;
                     [0.24, 0.05, 0.010].iter().filter(|l| far < **l).count()
                 };
                 let wide = part.lods[0].vertices.iter();
