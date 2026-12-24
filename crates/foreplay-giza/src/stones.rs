@@ -155,6 +155,11 @@ impl Quarry {
     /// the eye sees; shadows are kept within `reach` of `middle`.
     pub fn choose(&mut self, eye: Vec3, planes: &[[f32; 4]], pixel: f32, year: f32, middle: Vec3, reach: f32) {
         self.list.clear();
+        // a pyramid is drawn finely or coarsely as a whole, or the border would show on its face
+        let whole = |c: &Clump| {
+            let [x, _, z] = c.middle;
+            crate::valley::TOMBS[..3].iter().find(|t| c.faces != [0.0; 3] && (x - t.0[0]).abs().max((z - t.0[2]).abs()) < t.1 + 3.0).map(|t| (Vec3::from(t.0).distance(eye) - t.1).max(0.5))
+        };
         for c in &self.clumps {
             if year < c.years[0] || year >= c.years[1] {
                 continue;
@@ -170,7 +175,8 @@ impl Quarry {
             }
             // one stone is about 1.2 m
             let px = 1.2 / (far * pixel);
-            let ([from, n], each) = if c.far[1] > 0 && px < 2.2 { (c.far, PLAIN) } else if px > 34.0 { (c.near, WORN) } else { (c.near, PLAIN) };
+            let afar = whole(c).map_or(px, |d| 1.2 / (d * pixel));
+            let ([from, n], each) = if c.far[1] > 0 && afar < 2.0 { (c.far, PLAIN) } else if px > 34.0 { (c.near, WORN) } else { (c.near, PLAIN) };
             if seen && front {
                 self.list.push(([each, from, n], shades));
             } else {

@@ -1,12 +1,12 @@
 // fields in long strips off the canals, palms' shade left to the trees themselves
 struct Crop { c: vec3f, s: vec2f }
 fn fields(x: vec2f, px: f32) -> Crop {
-    let a = .32 + (noise(x / 3900.).x - .5) * .5; let r = mat2x2f(cos(a), sin(a), -sin(a), cos(a)); let q = r * x + (noise(x / 420.).xy - .5) * 34.; let big = vec2f(310., 178.); let b = floor(q / big); let turn = h21(b + 3.) > .5; var u = q - b * big; if (turn) { u = u.yx; }
+    let a = .32 + (noise(x / 3900.).x - .5) * .5; let r = mat2x2f(cos(a), sin(a), -sin(a), cos(a)); let bent = noise(x / 5200.).xy; let q = r * x + (bent - .5) * 110.; let big = vec2f(310., 178.); let b = floor(q / big); let turn = h21(b + 3.) > .5; var u = q - b * big; if (turn) { u = u.yx; }
     let wide_ = 14. + 22. * h21(b + 9.); let k = floor(u.x / wide_); let f = u.x / wide_ - k; let id = h21(b * 7.1 + k); let len = select(big.y, big.x, turn); let half_ = floor(u.y / (len * (.35 + .3 * id))); let own = h21(vec2f(id * 91., half_ + 5.)); let own2 = h21(vec2f(own * 77., 2.));
     let mud = mix(vec3f(.115, .082, .055), vec3f(.175, .128, .086), noise(x / 37.).x) * (.85 + .3 * grainy(x, 2.3, px).x); let go = realm.when.z; var c = mud; var s = vec2f(0.);
     let row = sin(u.x * 2. * PI / .75) * smoothstep(.35, .06, px); let leaf = grainy(x, .9, px); let when = go - .25 * (own2 - .5);
-    let green = mix(vec3f(.085, .150, .030), vec3f(.150, .205, .045), own) * (.7 + .55 * leaf.x); let gold = mix(vec3f(.43, .31, .115), vec3f(.52, .40, .185), own) * (.78 + .4 * leaf.y);
-    let sown = own2 > .10; if (sown && when > 0.) { c = mix(mud, green, smoothstep(.1, .75, when) * (.62 + .38 * row)); c = mix(c, gold, smoothstep(1.15, 1.8, when)); }
+    let green = mix(mix(vec3f(.070, .112, .034), vec3f(.145, .172, .058), own), vec3f(.205, .195, .085), smoothstep(.70, 1., h21(vec2f(own * 31., 8.)))) * (.7 + .55 * leaf.x); let gold = mix(vec3f(.43, .31, .115), vec3f(.52, .40, .185), own) * (.78 + .4 * leaf.y);
+    let sown = own2 > .22; if (sown && when > 0.) { c = mix(mud, green, smoothstep(.1, .75, when) * (.62 + .38 * row)); c = mix(c, gold, smoothstep(1.15, 1.8, when)); }
     if (go < 0.) { let crack = grainy(x, 5.7, px); c = mix(c * 1.25, vec3f(.36, .27, .16) * (.8 + .3 * leaf.y), sat(-go) * select(0., .55, own > .35)); c *= 1. - .35 * smoothstep(.60, .66, crack.x) * smoothstep(.12, .02, px); }
     // banks between the strips, and ditches round the blocks
     let bank = 1. - smoothstep(.5, 1.1, min(f, 1. - f) * wide_ - px * .3); let v = min(u.y, len - u.y); let ditch = 1. - smoothstep(1.2, 2.6, min(v, min(u.x, select(big.x, big.y, turn) - u.x)) - px * .3);

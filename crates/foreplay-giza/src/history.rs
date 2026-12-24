@@ -143,7 +143,7 @@ const fn e(year: f32, title: &'static str, text: &'static str) -> Event {
 pub const EVENTS: &[Event] = &[
     e(-2620.0, "Bare rock", "A shelf of limestone over the valley. An arm of the Nile runs right below it."),
     e(-2585.0, "Khufu builds", "The first of about 2.3 million blocks. Boats bring white limestone from Tura, over the river, on the arm of the Nile."),
-    e(-2560.0, "The Great Pyramid is done", "146.6 metres, white and smooth. Nothing higher is built for 3,800 years."),
+    e(-2559.0, "The Great Pyramid is done", "146.6 metres, white and smooth. Nothing higher is built for 3,800 years."),
     e(-2546.0, "Khafre and the Sphinx", "The second pyramid grows, and the Sphinx is cut out of the rock beside its causeway."),
     e(-2508.0, "Menkaure's pyramid", "The smallest of the three, its lower courses in red granite from Aswan, 800 kilometres up the river."),
     e(-2180.0, "The Old Kingdom falls", "The floods fail and nobody keeps the sand away any more. The first tombs go under."),

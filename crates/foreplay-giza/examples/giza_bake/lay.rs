@@ -2,7 +2,7 @@
 //! Lays every stone with its years.
 
 use super::Res;
-use super::land::Land;
+use super::land::{Land, ease};
 use bevy_math::{DVec3, Quat, Vec3};
 use foreplay_giza::history::{self, KHAFRE as KHAFRE_YEARS, KHUFU as KHUFU_YEARS, MENKAURE as MENKAURE_YEARS, QUARRIED};
 use foreplay_giza::stones::{Kind, Masonry, Stone};
@@ -13,7 +13,7 @@ use foreplay_polyamour::giza_khufu::{KhufuSpec, khufu};
 use foreplay_polyamour::giza_plateau::{KHAFRE, KHUFU, MENKAURE, SPHINX};
 use foreplay_polyamour::giza_pyramid::{Age, Detail, kind};
 use foreplay_polyamour::giza_sphinx::{SphinxSpec, sphinx};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// It is still there.
 const STAYS: f32 = 4100.0;
@@ -247,6 +247,20 @@ fn pile(m: &mut Masonry, solid: &mut Vec<Block>, p: &Pile) {
     let per = (h / p.tall) * (p.years[1] - p.years[0]);
     let when = |k: usize| p.years[0] + k as f32 * per;
     let (mut near, mut far) = (Vec::new(), Vec::new());
+    // people carry a wall off from the top down, here more and there less: what is left at the end,
+    // as a share of its height, along the wall
+    let left = |q: usize, u: f32| {
+        let at = |i: f32| dice(key ^ 0x77 ^ (q as u64) << 40, (i + 500.0) as u64);
+        let soft = |s: f32| {
+            let v = u / s;
+            at(v.floor()) + (at(v.floor() + 1.0) - at(v.floor())) * ease(0.0, 1.0, v - v.floor())
+        };
+        1.0 - p.robbed * (0.30 + 0.75 * soft(5.3) + 0.25 * soft(1.7))
+    };
+    let mean = ((1.0 - p.robbed * 0.8).max(0.0) * n as f32) as usize;
+    let fell = p.robbers[0] + (p.robbers[1] - p.robbers[0]) * 0.55;
+    // the year a stone at share `s` of the height goes, if `keep` is left there
+    let goes = |s: f32, keep: f32, r: f32| if s <= keep { STAYS } else { p.robbers[0] + (p.robbers[1] - p.robbers[0]) * ((1.0 - s) / (1.0 - keep).max(0.05) * 0.85 + 0.15 * r) };
     for k in 0..n {
         let y = k as f32 * h;
         let shrink = p.lean * y;
@@ -270,11 +284,10 @@ fn pile(m: &mut Masonry, solid: &mut Vec<Block>, p: &Pile) {
                     l = run - u;
                 }
                 let (first, last) = (j == 0, u + l > run - 0.01);
-                // the upper courses and the corners go first
-                let risk = p.robbed * (0.45 + 0.75 * (k as f32 + 1.0) / n as f32 + if first || last { 0.2 } else { 0.0 });
-                let taken = if r(1) < risk { p.robbers[0] + (p.robbers[1] - p.robbers[0]) * (0.15 + 0.85 * r(2)) * (1.0 - 0.3 * k as f32 / n as f32) } else { STAYS };
+                let share = (k as f32 + 0.35 + 0.5 * r(1)) / n as f32;
+                let taken = goes(share, left(q, u + l * 0.5), r(2));
                 let sit = t * Quat::from_euler(bevy_math::EulerRot::YXZ, (r(3) - 0.5) * 0.012, (r(4) - 0.5) * 0.01, (r(5) - 0.5) * 0.008);
-                near.push(Stone::new(mid(u + l * 0.5, thick * 0.5 + 0.02 * r(6)), Vec3::new(l * 0.5 - 0.004, h * 0.5 - 0.003, thick * 0.5), p.lean, sit, [when(k) + per * r(7), taken], p.kind, u8::from(first) | u8::from(last) << 1, (r(8) * 65535.0) as u16));
+                near.push(Stone::new(mid(u + l * 0.5, thick * 0.5 + 0.02 * r(6)), Vec3::new(l * 0.5 - 0.004, h * 0.5 - 0.003 - 0.014 * (q % 2) as f32, thick * 0.5), p.lean, sit, [when(k) + per * r(7), taken], p.kind, u8::from(first) | u8::from(last) << 1, (r(8) * 65535.0) as u16));
                 u += l;
                 j += 1;
             }
@@ -285,14 +298,19 @@ fn pile(m: &mut Masonry, solid: &mut Vec<Block>, p: &Pile) {
                 let r = |i: u64| dice(key ^ 0xabcd ^ (k as u64) << 48 ^ (q as u64) << 56, j * 16 + i);
                 let l = (p.long * 1.2 * (0.6 + 0.9 * r(0))).min(run - u);
                 let d = 0.8f32.min(reach * 0.5).max(0.1);
-                let s = Stone::new(p.at + t * Vec3::new(u + l * 0.5, y + h * 0.5, reach - d - 0.4 * r(1)), Vec3::new(l * 0.5, h * 0.5, d), 0.0, t * Quat::from_rotation_y((r(3) - 0.5) * 0.08), [when(k), STAYS], Kind::Core, 0, (r(8) * 65535.0) as u16);
+                let s = Stone::new(p.at + t * Vec3::new(u + l * 0.5, y + h * 0.5, reach - d - 0.4 * r(1)), Vec3::new(l * 0.5, h * 0.5 - 0.035 - 0.03 * r(6) - 0.02 * (q % 2) as f32, d), 0.0, t * Quat::from_rotation_y((r(3) - 0.5) * 0.08), [when(k), goes((k as f32 + 0.5 * r(1)) / n as f32, left(q, u) + 0.08, r(2))], Kind::Core, 0, (r(8) * 65535.0) as u16);
                 near.push(s);
                 u += l;
                 j += 1;
             }
         }
         // the top of what is done
-        let floor = Stone::new(p.at + Vec3::Y * (y + h * 0.5), Vec3::new((hx - 1.6).max(0.2), h * 0.5 - 0.02, (hz - 1.6).max(0.2)), 0.0, turn, [when(k), if k + 1 == n { STAYS } else { when(k + 1) + per }], Kind::Floor, 0, 0);
+        let floor = Stone::new(p.at + Vec3::Y * (y + h * 0.5), Vec3::new((hx - 1.6).max(0.2), h * 0.5 - 0.10, (hz - 1.6).max(0.2)), 0.0, turn, [when(k), if k + 1 == n { if p.robbed > 0.2 { fell } else { STAYS } } else { when(k + 1) + per }], Kind::Floor, 0, 0);
+        if p.robbed > 0.2 && k == mean {
+            let s = Stone::new(p.at + Vec3::Y * (y + h * 0.5), Vec3::new((hx - 1.6).max(0.2), h * 0.5 - 0.10, (hz - 1.6).max(0.2)), 0.0, turn, [fell, STAYS], Kind::Core, 0, 5);
+            near.push(s);
+            far.push(s);
+        }
         near.push(floor);
         far.push(floor);
     }
@@ -363,7 +381,7 @@ fn tombs(m: &mut Masonry, solid: &mut Vec<Block>, land: &Land) {
     }
     // his temples and that of the Sphinx: walls of huge blocks round a hall of granite pillars
     site.court([393.0, 487.0], [22.0, 22.0], 11.5, 6.0, 0.35, [-2548.0, -2538.0]);
-    site.court([397.0, 430.0], [22.0, 24.0], 7.5, 5.0, 0.75, [-2543.0, -2534.0]);
+    site.court([397.0, 430.0], [22.0, 24.0], 6.0, 5.0, 0.75, [-2543.0, -2534.0]);
     site.court([-206.0, 354.0], [18.0, 28.0], 9.0, 4.5, 0.90, [-2540.0, -2533.0]);
     site.court([147.0, 0.0], [20.0, 26.0], 7.0, 3.0, 0.98, [-2564.0, -2560.0]);
     site.court([-500.0, 739.0], [15.0, 24.0], 8.0, 4.0, 0.80, [-2512.0, -2506.0]);
@@ -390,7 +408,9 @@ impl Site<'_> {
     fn wall(&mut self, a: [f32; 2], b: [f32; 2], c: &Course) {
         let d = [b[0] - a[0], b[1] - a[1]];
         let run = d[0].hypot(d[1]);
-        let n = (run / 11.0).ceil().max(1.0);
+        // one length where the ground is level
+        let level = (0..=8).map(|k| self.land.at(a[0] + d[0] * k as f32 / 8.0, a[1] + d[1] * k as f32 / 8.0)).fold((f32::MAX, f32::MIN), |m, h| (m.0.min(h), m.1.max(h)));
+        let n = if level.1 - level.0 < 1.1 { 1.0 } else { (run / 11.0).ceil().max(1.0) };
         for k in 0..n as usize {
             let at = |f: f32| self.land.at(a[0] + d[0] * f, a[1] + d[1] * f);
             let f = |o: f32| (k as f32 + 0.5 + o) / n;
@@ -400,7 +420,7 @@ impl Site<'_> {
                 yaw: (-d[1]).atan2(d[0]),
                 half: [run / n * 0.5, c.thick * 0.5],
                 tall: c.tall,
-                lean: 0.02,
+                lean: 0.0,
                 course: 0.95,
                 long: c.long,
                 kind: Kind::Wall,
@@ -443,6 +463,36 @@ impl Site<'_> {
     }
 }
 
+/// The same shape with one corner in each `cell` metres.
+fn plainer(v: &[Mark], idx: &[u32], cell: f32) -> (Vec<Mark>, Vec<u32>) {
+    let mut cells: HashMap<[i32; 3], u32> = HashMap::new();
+    let mut sums: Vec<(Vec3, Vec3, f32, f32)> = Vec::new();
+    let of: Vec<u32> = v
+        .iter()
+        .map(|m| {
+            let p = m.place();
+            let k = *cells.entry((p / cell).round().to_array().map(|v| v as i32)).or_insert_with(|| {
+                sums.push((Vec3::ZERO, Vec3::ZERO, 0.0, m.what()));
+                sums.len() as u32 - 1
+            });
+            let s = &mut sums[k as usize];
+            (s.0, s.1, s.2) = (s.0 + p, s.1 + m.way(), s.2 + 1.0);
+            k
+        })
+        .collect();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for t in idx.chunks_exact(3) {
+        let t = [of[t[0] as usize], of[t[1] as usize], of[t[2] as usize]];
+        let mut key = t;
+        key.sort_unstable();
+        if t[0] != t[1] && t[1] != t[2] && t[2] != t[0] && seen.insert(key) {
+            out.extend(t);
+        }
+    }
+    (sums.iter().map(|s| Mark::new(s.0 / s.2, s.1.normalize_or(Vec3::Y), s.3)).collect(), out)
+}
+
 fn statue(age: Age) -> Res<(Vec<Mark>, Vec<u32>)> {
     let model = sphinx(&SphinxSpec { age, detail: Detail::Near, ..Default::default() })?;
     let (mut v, mut idx) = (Vec::new(), Vec::new());
@@ -458,8 +508,7 @@ fn statue(age: Age) -> Res<(Vec<Mark>, Vec<u32>)> {
         }
         idx.extend(mesh.indices.iter().map(|i| i + base));
     }
-    // left-handed pieces turn their faces round
-    Ok((v, idx))
+    Ok(plainer(&v, &idx, 0.15))
 }
 
 pub fn build(land: &Land) -> Res<Built> {

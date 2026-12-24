@@ -48,7 +48,9 @@ fn levels() -> Vec<([f32; 2], [f32; 2], f32, f32)> {
     v.push(([-590.0, 835.0], [70.0, 34.0], 11.5, 40.0));
     // the hollow of the Sphinx with the temples before it
     let s = SPHINX.at;
-    v.push(([s.x as f32 + 26.0, s.z as f32 + 14.0], [66.0, 34.0], s.y as f32 + 0.35, 4.0));
+    v.push(([s.x as f32 + 2.0, s.z as f32 + 2.0], [44.0, 25.0], s.y as f32 + 0.35, 5.0));
+    // the terrace of the temples before it, with a slope down to the harbour
+    v.push(([s.x as f32 + 76.0, s.z as f32 + 26.0], [34.0, 66.0], s.y as f32 - 0.5, 34.0));
     v
 }
 
@@ -106,7 +108,10 @@ pub fn grow() -> Res<Land> {
     for j in 0..cells {
         for i in 0..cells {
             let (x, z) = (low.x + i as f32 * step, low.y + j as f32 * step);
-            ground.data[(j * cells + i) as usize] = level(x, z, far(x, z));
+            // the hill in the south from which one looks over it all; it stands a little higher than it does
+            let hill = |at: [f32; 2], r: [f32; 2], tall: f32| tall * (-((x - at[0]) / r[0]).powi(2) - ((z - at[1]) / r[1]).powi(2)).exp();
+            let more = hill([90.0, 1215.0], [190.0, 130.0], 40.0) + hill([-190.0, 1330.0], [260.0, 150.0], 26.0);
+            ground.data[(j * cells + i) as usize] = level(x, z, far(x, z) + more);
         }
     }
     let mut config = MapConfig { seed: 2560, roads: 1, size_m: size, cells, origin: low, ..MapConfig::new(MapPlace::Highland) };

@@ -73,5 +73,8 @@ fn night(d: vec3f) -> vec3f {
     if (realm.when.w <= 0. || d.y < 0.) { return vec3f(0.); } let q = vec3f(dot(realm.sky[0].xyz, d), dot(realm.sky[1].xyz, d), dot(realm.sky[2].xyz, d));
     let c = textureSampleLevel(glow_t, lin_s, vec2f(atan2(q.y, q.x) / (2. * PI), asin(clamp(q.z, -1., 1.)) / PI + .5), 0.).rgb;
     // faint air glow towards the horizon, then the haze takes the rest
-    return (c * exp(-.22 / max(d.y, .03)) + vec3f(.020, .026, .030) * (1. + 1.2 * exp(-d.y * 5.))) * realm.when.w;
+    return (c * exp(-.22 / max(d.y, .03)) + vec3f(.0035, .0045, .0055) * (1. + 1.2 * exp(-d.y * 5.))) * realm.when.w;
 }
+
+// no ripples stand on silt, nor under water
+fn dry(x: vec2f) -> f32 { return smoothstep(.3, 1.6, quick_height(x, 4.) - max(realm.river.x, realm.river.y)); }
