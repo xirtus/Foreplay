@@ -9,7 +9,10 @@
 //! (empty `&mut []` by default; populated only when an external `GPL-3.0-only`
 //! plugin such as `genny-pelvis` is enabled).
 
-use bevy_math::{Quat, Vec3};
+use crate::super_persona_pelvis::{
+    StudioPelvicSurfaceConfig, stitch_pelvic_surface_onto_preview_mesh,
+};
+use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_people::{Flex, Load, MuscleRig, Person, PersonError, PoseSpec};
 use foreplay_persona::SkinComplexionParams;
 use foreplay_physiology::fatigue::{GROUPS, Group};
@@ -158,6 +161,9 @@ pub struct SuperPersonaPhysiologyDriver {
     pub last_pelvic_drive: Option<PelvicTissueDrive>,
     pub last_tension: Vec<f32>,
     pub pelvic_surface: PelvicSurfaceSlotSummary,
+    pub pelvic_config: StudioPelvicSurfaceConfig,
+    pub pelvic_obj_path_input: String,
+    pub pelvic_load_error: Option<String>,
 }
 
 impl Default for SuperPersonaPhysiologyDriver {
@@ -184,6 +190,9 @@ impl SuperPersonaPhysiologyDriver {
             last_pelvic_drive: None,
             last_tension: Vec::new(),
             pelvic_surface: PelvicSurfaceSlotSummary::default(),
+            pelvic_config: StudioPelvicSurfaceConfig::default(),
+            pelvic_obj_path_input: String::new(),
+            pelvic_load_error: None,
         }
     }
 
@@ -205,15 +214,33 @@ impl SuperPersonaPhysiologyDriver {
     ) -> Option<PelvicTissueDrive> {
         self.activity = self.preset.to_activity(self.altitude_m, self.fear);
         self.activity.air = Air::at_altitude(self.altitude_m.clamp(0.0, 8000.0));
+        self.pelvic_config.enabled = self.regional_plugin_enabled;
         if self.regional_plugin_enabled {
             let mut plugin = PreviewPelvisPlugin {
                 drive_level: self.preview_pelvis_drive,
             };
             let drive = self.step(dt, &mut [&mut plugin]);
+            let d = drive.unwrap_or_default();
+            // Compute actual subdivided cage vertex/triangle counts for summary readout.
+            let dummy_pos = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.72, 0.0)];
+            let dummy_idx = [0u32, 1, 0];
+            let dummy_uv = [Vec2::ZERO, Vec2::ZERO];
+            let stitched = stitch_pelvic_surface_onto_preview_mesh(
+                &dummy_pos,
+                &dummy_idx,
+                &dummy_uv,
+                &self.pelvic_config,
+                &d,
+                anatomy_bus_prediction,
+            );
             self.pelvic_surface = PelvicSurfaceSlotSummary {
-                provider_id: "ProceduralPelvicSurfaceProvider",
-                vertex_count: 33 * 41,
-                triangle_count: 32 * 40 * 2,
+                provider_id: if self.pelvic_config.cage_path.is_some() {
+                    "genny-pelvis.subd_cage(custom_obj)"
+                } else {
+                    "genny-pelvis.subd_cage(starter_13x15)"
+                },
+                vertex_count: stitched.pelvis_vertex_count,
+                triangle_count: stitched.pelvis_triangle_count,
                 anatomy_bus_channels: anatomy_bus_prediction.map_or(0, |p| p.len()),
             };
             drive
@@ -440,9 +467,10 @@ mod tests {
         let active_summary = driver.summary();
         assert_eq!(
             active_summary.pelvic_surface.provider_id,
-            "ProceduralPelvicSurfaceProvider"
+            "genny-pelvis.subd_cage(starter_13x15)"
         );
-        assert_eq!(active_summary.pelvic_surface.vertex_count, 33 * 41);
+        assert!(active_summary.pelvic_surface.vertex_count > 1000);
+        assert!(active_summary.pelvic_surface.triangle_count > 1500);
         assert_eq!(active_summary.pelvic_surface.anatomy_bus_channels, 1);
     }
 }

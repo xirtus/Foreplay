@@ -2027,25 +2027,49 @@ impl PersonaStudioPanel {
                     self.super_persona_preview_ui.error = Some(message.clone());
                     return Err(message);
                 };
+                let pelvis_opt = if self.super_persona_physiology.regional_plugin_enabled {
+                    let drive = self
+                        .super_persona_physiology
+                        .last_pelvic_drive
+                        .unwrap_or_default();
+                    Some((
+                        &self.super_persona_physiology.pelvic_config,
+                        drive,
+                        self.super_persona_instinct
+                            .predict_bus_checked(
+                                crate::super_persona_instinct::ANATOMY_BUS_NAMESPACE,
+                                &foreplay_motion::rig_instinct::RigClass::BipedAnatomy,
+                                (bevy_math::Vec3::ZERO, bevy_math::Quat::IDENTITY),
+                                &[],
+                            )
+                            .ok(),
+                    ))
+                } else {
+                    None
+                };
                 match runtime_look_document.as_ref() {
                     Some(document) => {
-                        super_persona_preview::render_preview_rgba_look_from_runtime_look(
+                        let params = document.preview_params();
+                        super_persona_preview::render_preview_rgba_with_pelvis(
                             base,
                             preview,
                             size,
                             size,
                             look,
                             super_persona_preview::SKIN_PREVIEW_TEXTURE_SIZE,
-                            document,
+                            Some(&params),
+                            pelvis_opt.as_ref().map(|(c, d, b)| (*c, d, b.as_deref())),
                         )
                     }
-                    None => super_persona_preview::render_preview_rgba_look(
+                    None => super_persona_preview::render_preview_rgba_with_pelvis(
                         base,
                         preview,
                         size,
                         size,
                         look,
                         super_persona_preview::SKIN_PREVIEW_TEXTURE_SIZE,
+                        None,
+                        pelvis_opt.as_ref().map(|(c, d, b)| (*c, d, b.as_deref())),
                     ),
                 }
                 .map(|rgba| (rgba, SuperPersonaPreviewStamp::of(preview, skin)))
@@ -2570,7 +2594,9 @@ impl PersonaStudioPanel {
                 .changed()
             {
                 self.super_persona_physiology.regional_plugin_enabled = plugin_on;
+                self.super_persona_physiology.pelvic_config.enabled = plugin_on;
                 self.super_persona_instinct.set_anatomy_plugin_enabled(plugin_on);
+                self.super_persona_preview_ui.stamp = None;
             }
             if self.super_persona_physiology.regional_plugin_enabled {
                 ui.add(
@@ -2582,6 +2608,48 @@ impl PersonaStudioPanel {
                 );
             }
         });
+
+        if self.super_persona_physiology.regional_plugin_enabled {
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                ui.label("Cage .obj:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.super_persona_physiology.pelvic_obj_path_input)
+                        .hint_text("optional conformed Catmull-Clark .obj path"),
+                );
+                if ui.button("Load .obj Cage").clicked() {
+                    let path = self.super_persona_physiology.pelvic_obj_path_input.trim().to_owned();
+                    match self.super_persona_physiology.pelvic_config.load_obj_cage(&path) {
+                        Ok(()) => {
+                            self.super_persona_physiology.pelvic_load_error = None;
+                            changed = true;
+                        }
+                        Err(e) => {
+                            self.super_persona_physiology.pelvic_load_error = Some(e);
+                        }
+                    }
+                }
+                if ui.button("Starter Cage").clicked() {
+                    self.super_persona_physiology.pelvic_config.reset_to_starter_cage();
+                    self.super_persona_physiology.pelvic_load_error = None;
+                    changed = true;
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                let p = &mut self.super_persona_physiology.pelvic_config.params;
+                changed |= ui.add(egui::Slider::new(&mut p.aperture_width, 0.0..=1.0).text("aperture")).changed();
+                changed |= ui.add(egui::Slider::new(&mut p.hood_coverage, 0.0..=1.0).text("hood")).changed();
+                changed |= ui.add(egui::Slider::new(&mut p.outer_fold_fullness, 0.0..=1.0).text("outer_fold")).changed();
+                changed |= ui.add(egui::Slider::new(&mut p.inner_fold_projection, 0.0..=1.0).text("inner_fold")).changed();
+            });
+            if let Some(err) = &self.super_persona_physiology.pelvic_load_error {
+                ui.label(RichText::new(err).small().color(egui::Color32::LIGHT_RED));
+            }
+            if changed {
+                self.super_persona_physiology.step_with_anatomy_bus(0.0, None);
+                self.super_persona_preview_ui.stamp = None;
+            }
+        }
 
         let summary = self.super_persona_physiology.summary();
         ui.label(
