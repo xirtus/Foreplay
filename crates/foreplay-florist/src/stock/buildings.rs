@@ -43,7 +43,7 @@ pub fn put(shelf: &mut Shelf) {
 
 fn built() -> Habits {
     Habits {
-        draws: &[Draw::Line, Draw::Spot, Draw::Area],
+        draws: &[Draw::Spot, Draw::Line, Draw::Area],
         on_line: OnLine::Row,
         slope: [0.0, 24.0],
         size: [1.0, 1.0],

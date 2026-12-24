@@ -30,7 +30,7 @@ pub use kind::{
     Shelf, Skin, Turn, Vertex, grain,
 };
 pub use plan::{
-    Edit, Follow, FollowWhat, Patch, PatchId, Pick, Plan, Rules, Shape, SlotKey, Spot, Stroke,
+    Edit, Follow, FollowWhat, Patch, PatchId, Pick, PlacesOf, Plan, Rules, Shape, SlotKey, Spot, Stroke,
 };
 pub use setting::{Changes, Dial, Setting, SettingKind, Settings, Value};
 

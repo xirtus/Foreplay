@@ -1996,6 +1996,7 @@ dependencies = [
  "foreplay-export",
  "foreplay-face-studio",
  "foreplay-flora",
+ "foreplay-florist",
  "foreplay-gdext",
  "foreplay-gdscript",
  "foreplay-harness",

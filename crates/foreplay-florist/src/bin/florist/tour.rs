@@ -68,7 +68,9 @@ impl Hand {
     /// Types a word into the search and clicks the card.
     fn pick(&mut self, word: &str, id: &str) {
         self.press("search");
-        self.frame(vec![Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND }]);
+        let all = |pressed| Event::Key { key: egui::Key::A, physical_key: None, pressed, repeat: false, modifiers: Modifiers::COMMAND };
+        self.frame(vec![all(true)]);
+        self.frame(vec![all(false)]);
         self.frame(vec![Event::Text(word.into())]);
         self.press(id);
     }
@@ -107,11 +109,14 @@ impl Hand {
 
     fn keep(&mut self, dir: &Path, name: &str) {
         self.settle();
+        self.tool.blind = false;
         let away = pos2(self.size.0 as f32 * 0.5, 4.0);
         self.frame(vec![Event::PointerMoved(away)]);
         for _ in 0..14 {
             self.frame(Vec::new());
         }
+        // the clicks between need no picture
+        self.tool.blind = true;
         let px = read_back(&self.dev, &self.queue, &self.out);
         let img = image::RgbaImage::from_raw(self.size.0, self.size.1, px).expect("size");
         let path = dir.join(format!("{name}.png"));
@@ -143,7 +148,7 @@ pub fn run(o: &Options, dir: &Path) {
     // paint trees, then more of them, then in another colour
     h.pick("beech", "tree.beech");
     h.stroke(&[v(0.25, 0.42), v(0.45, 0.36), v(0.62, 0.40)]);
-    h.keep(dir, "2-trees");
+    h.settle();
     let few = h.tool.world().count();
     assert!(few > 0, "the brush planted nothing");
     h.turn("How many", 0.45);
@@ -152,7 +157,7 @@ pub fn run(o: &Options, dir: &Path) {
     h.press("Leaf colour 3");
     h.keep(dir, "3-more-in-orange");
 
-    h.pick("poppy", "flower.corn_poppy");
+    h.pick("poppy", "plant.corn_poppy");
     h.stroke(&[v(0.30, 0.70), v(0.50, 0.66), v(0.66, 0.72)]);
     h.pick("granite", "rock.granite");
     h.stroke(&[v(0.74, 0.62), v(0.80, 0.66)]);
@@ -160,19 +165,22 @@ pub fn run(o: &Options, dir: &Path) {
     h.stroke(&[v(0.12, 0.62), v(0.30, 0.58), v(0.50, 0.55), v(0.70, 0.52), v(0.92, 0.48)]);
     h.pick("family", "house.family");
     let at = h.on_map(0.52, 0.47);
+    let count = h.tool.world().count();
     h.click(at);
+    h.settle();
+    assert_eq!(h.tool.world().count(), count + 1, "a click with a house picked puts one house there");
     h.keep(dir, "4-place");
 
     // a swap keeps every place
     let before: usize = h.tool.world().count();
     h.press("mode Hand");
     h.tool.chosen = Some(1);
-    h.press("⇄ Swap");
+    h.press("Swap");
     h.pick("birch", "tree.birch");
     h.settle();
     println!("swapped: {before} things before, {} after", h.tool.world().count());
     h.keep(dir, "5-swapped");
-    h.press("↶ Undo");
-    h.keep(dir, "6-undone");
+    h.press("Undo");
+    h.settle();
     assert_eq!(h.tool.plan.patches[0].mix[0].kind, "tree.beech", "undo did not bring the beeches back");
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! What a person drew. The only thing that is saved.
 
-use crate::{Settings, Shelf};
+use crate::{Habits, Settings, Shelf};
 use bevy_math::Vec2;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -216,9 +216,9 @@ pub struct Pick {
     /// the usual spacing of the kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cell: Option<f32>,
-    /// The kind whose places it took over when it was swapped, which keeps them where they were.
+    /// What it took over when it was swapped, which keeps every place where it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub places_of: Option<String>,
+    pub places_of: Option<PlacesOf>,
     /// [`crate::Kind::edition`] when somebody last looked at it. A newer builder grows it anew
     /// from the same settings; this only tells that it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -241,7 +241,7 @@ impl Pick {
     /// The name its places are found by: its own, or the one it took over.
     #[must_use]
     pub fn places_name(&self) -> &str {
-        self.places_of.as_deref().unwrap_or(&self.kind)
+        self.places_of.as_ref().map_or(&self.kind, |p| &p.kind)
     }
 
     /// Puts another kind in its place. Everything stands where it stood, and settings that both
@@ -249,21 +249,64 @@ impl Pick {
     pub fn swap(&mut self, shelf: &Shelf, to: &str) -> bool {
         let Some(new) = shelf.get(to) else { return false };
         let old = shelf.get(&self.kind);
+        let old_settings = old.map_or(&[][..], |k| k.settings());
+        let old = old.map(|k| k.habits(&self.settings));
         if self.cell.is_none() {
-            self.cell = old.map(|k| k.habits(&self.settings).spacing);
+            self.cell = old.as_ref().map(|h| h.spacing);
+        }
+        if self.places_of.is_none() {
+            let h = old.unwrap_or_else(|| new.habits(&Settings::default()));
+            self.places_of = Some(PlacesOf {
+                kind: self.kind.clone(),
+                spacing: h.spacing,
+                size: h.size,
+                clump: h.clump,
+                rank: h.rank,
+            });
         }
         let mut settings = Settings::default();
         for s in new.settings() {
-            // a size in metres means the same for both only when it fits
-            if let Some(v) = self.settings.0.get(s.key).filter(|v| s.fit(v) == **v) {
+            // a size means the same for both only in the same unit and when it fits
+            let same = old_settings.iter().any(|o| o.key == s.key && o.unit() == s.unit());
+            if let Some(v) = self.settings.0.get(s.key).filter(|v| same && s.fit(v) == **v) {
                 settings.set(s, v);
             }
         }
-        let before = std::mem::replace(&mut self.kind, new.card().id.clone());
-        self.places_of.get_or_insert(before);
+        self.kind.clone_from(&new.card().id);
         self.settings = settings;
         self.edition = Some(new.edition());
         true
+    }
+}
+
+/// How the first kind of a swapped pick stood on the map.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlacesOf {
+    pub kind: String,
+    pub spacing: f32,
+    pub size: [f32; 2],
+    pub clump: f32,
+    pub rank: i32,
+}
+
+/// Something that needs more than this many times the room of what it replaces takes that room,
+/// and some places are lost: an oak wood in place of a poppy field.
+const FITS: f32 = 2.0;
+
+impl Pick {
+    /// The habits it is placed by: its own, or after a swap those of what stood there before.
+    #[must_use]
+    pub fn placed_by(&self, own: &Habits) -> Habits {
+        let mut h = own.clone();
+        if let Some(p) = &self.places_of {
+            h.size = p.size;
+            h.clump = p.clump;
+            h.rank = p.rank;
+            if own.spacing < FITS * p.spacing {
+                h.spacing = p.spacing;
+            }
+        }
+        h
     }
 }
 
@@ -325,6 +368,8 @@ pub struct Rules {
     pub clump: Option<f32>,
     /// 0 stands straight up, 1 square on the slope. `None` is the kind's own way.
     pub tilt: Option<f32>,
+    /// All look this way, in degrees, as trees bent by one wind. `None` is the kind's own way.
+    pub facing: Option<f32>,
     /// Metres over which it thins out towards the edge.
     pub soft_edge: f32,
     /// Ignore steepness, water and kind of ground.
@@ -343,6 +388,7 @@ impl Default for Rules {
             vary: 1.0,
             clump: None,
             tilt: None,
+            facing: None,
             soft_edge: 1.0,
             anywhere: false,
             thick_follows: Vec::new(),

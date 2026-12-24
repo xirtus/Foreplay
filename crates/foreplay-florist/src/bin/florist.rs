@@ -68,7 +68,7 @@ fn main() {
     let o = options();
     match (&o.tour, &o.cards) {
         (Some(dir), _) => tour::run(&o, dir),
-        (_, Some(dir)) => cards::run(dir),
+        (_, Some(dir)) => cards::run(dir, std::env::var("ONLY").ok().as_deref()),
         _ => window::show(&o),
     }
 }

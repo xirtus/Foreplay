@@ -96,7 +96,8 @@ fn shade(px: vec2f, p: vec3f, n: vec3f, albedo: vec4f, glow: f32, wet: f32) -> v
     var sun = sun_light(p, n * select(1.0, 0.4, glow > 0.05), turn);
     let over = map_light(2, p + n * 0.25, 2.2 / sc.size.z, 12, turn);
     let open_ = mix(1.0, 0.30 + 0.70 * over.x, over.y);
-    let ao = near_occlusion(px, p, n, dist, turn) * open_;
+    let near_ = near_occlusion(px, p, n, dist, turn);
+    let ao = near_ * open_;
     var deep = vec3f(1.0);
     if (wet > 0.0) {
         deep = exp(-wet * vec3f(0.30, 0.055, 0.045));
@@ -117,7 +118,10 @@ fn shade(px: vec2f, p: vec3f, n: vec3f, albedo: vec4f, glow: f32, wet: f32) -> v
     // light through a leaf from behind
     let through = pow(max(dot(-v, l), 0.0), 3.0) * 0.8 + 0.35 * max(-ndl, 0.0);
     c += albedo.rgb * vec3f(1.25, 1.25, 0.55) * glow * through * sc.sun.rgb * sun;
-    c += albedo.rgb * (sky + bounce) * ao;
+    // and light that has gone from leaf to leaf, which fills a crown with green
+    let crown = (0.20 + 0.45 * over.x * over.y) * (0.45 + 0.55 * near_) * max(l.y, 0.0) * (1.0 - 0.8 * sun * front);
+    c += albedo.rgb * vec3f(1.15, 1.25, 0.60) * glow * crown * sc.sun.rgb * select(1.0, 0.6, wet > 0.0);
+    c += albedo.rgb * (sky + bounce) * mix(ao, sqrt(ao), min(glow * 1.5, 0.7));
     let gloss = 1.0 - smoothstep(0.06, 0.6, albedo.a);
     let fr = f0 + (max(1.0 - albedo.a, f0) - f0) * pow(1.0 - ndv, 5.0);
     let rv = reflect(-v, n);

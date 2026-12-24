@@ -313,7 +313,7 @@ impl Tool {
                             if many && ui.button("✕").on_hover_text("Out of the mix").clicked() {
                                 out = Some(i);
                             }
-                            if ui.button("⇄ Swap").on_hover_text("Something else in the same places").clicked() {
+                            if ui.button("Swap").on_hover_text("Something else in the same places").clicked() {
                                 self.choosing = Some(Choosing::Swap(id, i));
                             }
                         });
@@ -339,6 +339,18 @@ impl Tool {
                     let r = ui.checkbox(&mut p.rules.anywhere, "Grows anywhere").on_hover_text("On rock, under water, up a cliff");
                     if r.changed() {
                         told = Some((r.id, false));
+                    }
+                    let mut same = p.rules.facing.is_some();
+                    let r = ui.checkbox(&mut same, "All face the same way").on_hover_text("Like trees that one wind has bent");
+                    if r.changed() {
+                        p.rules.facing = same.then_some(90.0);
+                        told = Some((r.id, false));
+                    }
+                    if let Some(f) = &mut p.rules.facing
+                        && let Some(t) = dial(ui, "Way they face", "Turn all of them together", *f, [0.0, 360.0], 90.0, "°", false, false, &mut named)
+                    {
+                        *f = t.value;
+                        told = Some((t.from, t.held));
                     }
                     ui.add_space(4.0);
                     if follows(ui, "How many follows the land", &mut p.rules.thick_follows) {
@@ -422,7 +434,7 @@ impl Tool {
         ui.horizontal_centered(|ui| {
             for (m, icon, name, tip) in [
                 (Mode::Hand, "✋", "Hand", "Choose things, move them, look around"),
-                (Mode::Paint, "🖌", "Paint", "Fill the ground"),
+                (Mode::Paint, "✏", "Paint", "Fill the ground"),
                 (Mode::Line, "〰", "Line", "Along a line: a road, a row of trees"),
                 (Mode::Spot, "📍", "One", "One at a time"),
                 (Mode::Rubber, "✖", "Rub out", "Take away"),
@@ -442,10 +454,10 @@ impl Tool {
                 ui.add(egui::Slider::new(&mut self.brush, 0.5..=60.0).logarithmic(true).show_value(false)).on_hover_text("How wide the brush is");
             }
             ui.separator();
-            if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("↶ Undo")).clicked() {
+            if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo")).clicked() {
                 self.step(true);
             }
-            if ui.add_enabled(!self.redo.is_empty(), egui::Button::new("↷ Redo")).clicked() {
+            if ui.add_enabled(!self.redo.is_empty(), egui::Button::new("Redo")).clicked() {
                 self.step(false);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

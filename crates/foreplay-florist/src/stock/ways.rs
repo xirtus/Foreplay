@@ -161,7 +161,7 @@ fn lay(ask: &Ask<'_>, of: &[Setting], top: Top) -> Result<Grown, String> {
     let land = LandChange { width, depth, origin_xz: lo.into(), cell, height, matter, colour: Some(verge) };
 
     let strips = if ask.draft { 10 } else { ((half * 2.0 / 0.16) as usize).clamp(8, 90) };
-    let lines = ask.settings.choice(of, "lines");
+    let lines = if top == Top::Asphalt { ask.settings.choice(of, "lines") } else { String::new() };
     let paint = [0.62, 0.60, 0.54];
     let part = |keep: usize, thin: usize| {
         let stations: Vec<usize> = (0..count).step_by(keep).chain([count - 1]).collect();

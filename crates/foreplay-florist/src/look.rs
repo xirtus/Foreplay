@@ -9,7 +9,7 @@ use crate::stock;
 use crate::world::{Planted, World, matrix};
 use bevy_math::{Mat4, Vec2, Vec3, Vec4};
 use bytemuck::{Pod, Zeroable};
-use foreplay_bouquet::{Ask, Family, Grown, Matter, Part, PatchId, Settings, Shape, SlotKey};
+use foreplay_bouquet::{Grown, Matter, Part, PatchId, Shape, SlotKey};
 use foreplay_quarry::ROCK_LOOK_WGSL;
 use foreplay_reef::REEF_LOOK_WGSL;
 use foreplay_soil::SOIL_LOOK_WGSL;
@@ -488,7 +488,7 @@ impl Painter {
             live,
             rest,
             turf,
-            turf_kinds: turf_kinds(),
+            turf_kinds: stock::turf::clumps().into_iter().map(Arc::new).collect(),
             turf_at: None,
             held: Vec::new(),
             settled: Vec::new(),
@@ -746,7 +746,7 @@ impl Painter {
         let Some(t) = &self.targets else { unreachable!("made above") };
         let (w, h) = (shot.size.0 * shot.samples, shot.size.1 * shot.samples);
         let at = shot.eye.at;
-        let far = world.map.size_m() * 2.0 + 500.0;
+        let far = (world.map.size_m() * 2.0 + 500.0).max(3.0 * at.distance(shot.eye.target));
         let cam = camera::look_at(at.into(), shot.eye.target.into(), shot.eye.fov.to_radians(), w, h, 0.08, far);
         let day = &shot.day;
         let sun = day.to_sun.normalize();
@@ -882,27 +882,6 @@ impl Painter {
         let all: HashSet<PatchId> = self.live.whose.keys().chain(self.rest.whose.keys()).map(|k| k.0).collect();
         all.len()
     }
-}
-
-/// A few tufts of the grasses on the shelf, for grass that grows by itself.
-fn turf_kinds() -> Vec<Arc<Grown>> {
-    let shelf = stock::shelf();
-    let mut out = Vec::new();
-    for k in shelf.iter().filter(|k| k.card().family == Family::Plants && k.card().id.starts_with("grass.") && !k.card().id.contains("beach")) {
-        for seed in 0..3 {
-            let mut set = Settings::default();
-            for (key, v) in [("height", 1.5f32), ("tufts", 13.0), ("dry", 0.22)] {
-                if let Some(s) = k.settings().iter().find(|s| s.key == key) {
-                    set.set(s, &foreplay_bouquet::Value::Number(v));
-                }
-            }
-            if let Ok(mut g) = k.grow(&Ask::new(&set, seed * 77 + 5)) {
-                g.parts.iter_mut().for_each(|p| p.skin.look = "turf");
-                out.push(Arc::new(g));
-            }
-        }
-    }
-    out
 }
 
 fn ground_line(dev: &wgpu::Device, module: &wgpu::ShaderModule, colour: bool) -> wgpu::RenderPipeline {

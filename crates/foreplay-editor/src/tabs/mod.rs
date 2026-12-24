@@ -10,6 +10,7 @@ pub mod causal_strip;
 pub mod console;
 pub mod debugger;
 pub mod filesystem;
+pub mod florist;
 pub mod hierarchy;
 pub mod history_dock;
 pub(crate) mod hornbeam;
@@ -67,6 +68,7 @@ pub enum EditorTab {
     MandalaGraph,
     GeometrySpreadsheet,
     NeptuneBuilder,
+    Florist,
 }
 
 impl EditorTab {
@@ -99,6 +101,7 @@ impl EditorTab {
             Self::MandalaGraph => "MandalaEffect (SOP / COP)",
             Self::GeometrySpreadsheet => "Geometry Spreadsheet",
             Self::NeptuneBuilder => "Neptune Shore Builder",
+            Self::Florist => "Florist (place anything)",
         }
     }
 }
@@ -116,6 +119,7 @@ pub fn build_default_dock_state() -> DockState<EditorTab> {
         EditorTab::Viewport2D,
         EditorTab::PolyamourModel,
         EditorTab::MandalaGraph,
+        EditorTab::Florist,
         EditorTab::PersonaStudio,
         EditorTab::NeptuneBuilder,
         EditorTab::ScriptView,
@@ -245,6 +249,7 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::NeptuneBuilder => {
                 neptune_builder::show(self.app, ui);
             }
+            EditorTab::Florist => florist::show(self.app, ui),
         }
     }
 }
@@ -252,6 +257,18 @@ impl TabViewer for EditorTabViewer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn florist_tab_says_what_it_needs_without_a_card() {
+        let mut app = ForeplayEditorApp::new("FloristTabTest");
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            EditorTabViewer::new(&mut app).ui(ui, &mut EditorTab::Florist);
+        });
+        assert!(!out.shapes.is_empty());
+        assert!(matches!(app.florist, florist::FloristTab::Closed));
+        out.textures_delta.clear();
+    }
 
     #[test]
     fn persona_studio_tab_renders_headlessly_via_tab_viewer() {

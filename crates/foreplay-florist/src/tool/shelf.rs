@@ -174,6 +174,8 @@ impl Tool {
             Some(Draw::Spot) => Mode::Spot,
             _ => Mode::Paint,
         };
+        // far enough away to see several of them
+        self.look.away = self.look.away.max((h.spacing * 9.0).min(150.0));
         self.brush = (h.spacing * 1.7).clamp(1.5, 24.0);
         self.still = 0;
     }

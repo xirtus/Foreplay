@@ -198,7 +198,7 @@ fn join(a: u64, b: u64) -> u64 {
 }
 
 fn habits(patch: &Patch, shelf: &Shelf) -> Option<Vec<Habits>> {
-    patch.mix.iter().map(|p| shelf.get(&p.kind).map(|k| k.habits(&p.settings))).collect()
+    patch.mix.iter().map(|p| shelf.get(&p.kind).map(|k| p.placed_by(&k.habits(&p.settings)))).collect()
 }
 
 /// Whether the kind takes everything that was drawn as one thing: hills, roads, walls.

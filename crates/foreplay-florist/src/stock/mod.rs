@@ -7,8 +7,8 @@ use foreplay_bouquet::{Ask, Card, Family, Grown, Habits, Kind, Lod, Setting, Set
 mod animals;
 mod buildings;
 mod land;
-mod plants;
-mod trees;
+#[cfg(feature = "render")]
+pub(crate) mod turf;
 mod ways;
 
 /// Everything that can be placed.
@@ -17,13 +17,11 @@ pub fn shelf() -> Shelf {
     let mut s = Shelf::default();
     land::put(&mut s);
     ways::put(&mut s);
-    trees::put(&mut s);
-    plants::put(&mut s);
     buildings::put(&mut s);
     animals::put(&mut s);
     foreplay_quarry::kinds::stock(&mut s);
     foreplay_reef::kinds::stock(&mut s);
-    for k in foreplay_seaflora::kinds::kinds() {
+    for k in foreplay_flora::garden::kinds().into_iter().chain(foreplay_seaflora::kinds::kinds()) {
         s.add_shared(k);
     }
     s

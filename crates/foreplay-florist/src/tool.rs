@@ -100,6 +100,8 @@ pub struct Tool {
     pub hour: f32,
     /// Let wind and water move all the time.
     pub alive: bool,
+    /// Leaves the picture of the map as it is, for tests that only click.
+    pub blind: bool,
     seconds: f32,
     ring: Ring,
     marks: Marks,
@@ -135,26 +137,30 @@ impl std::fmt::Debug for Tool {
 /// The looks of the whole interface.
 pub fn dress(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
-    ctx.global_style_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(8.0, 7.0);
-        s.spacing.button_padding = egui::vec2(11.0, 6.0);
-        s.spacing.slider_width = 196.0;
-        let v = &mut s.visuals;
-        v.panel_fill = INK;
-        v.window_fill = INK;
-        v.override_text_color = Some(PALE);
-        v.selection.bg_fill = PINK.gamma_multiply(0.55);
-        v.selection.stroke.color = PALE;
-        v.slider_trailing_fill = true;
-        let round = egui::CornerRadius::same(9);
-        for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-            w.corner_radius = round;
-        }
-        v.widgets.inactive.weak_bg_fill = PLUM;
-        v.widgets.inactive.bg_fill = PLUM;
-        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(64, 48, 78);
-        v.widgets.active.weak_bg_fill = PINK.gamma_multiply(0.6);
-    });
+    ctx.global_style_mut(clothes);
+}
+
+/// The look of the tool. A host with a look of its own puts it on the pane alone, with
+/// `clothes(ui.style_mut())`.
+pub fn clothes(s: &mut egui::Style) {
+    s.spacing.item_spacing = egui::vec2(8.0, 7.0);
+    s.spacing.button_padding = egui::vec2(11.0, 6.0);
+    s.spacing.slider_width = 196.0;
+    let v = &mut s.visuals;
+    v.panel_fill = INK;
+    v.window_fill = INK;
+    v.override_text_color = Some(PALE);
+    v.selection.bg_fill = PINK.gamma_multiply(0.55);
+    v.selection.stroke.color = PALE;
+    v.slider_trailing_fill = true;
+    let round = egui::CornerRadius::same(9);
+    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.corner_radius = round;
+    }
+    v.widgets.inactive.weak_bg_fill = PLUM;
+    v.widgets.inactive.bg_fill = PLUM;
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(64, 48, 78);
+    v.widgets.active.weak_bg_fill = PINK.gamma_multiply(0.6);
 }
 
 pub(crate) fn small(text: impl Into<String>) -> RichText {
@@ -208,6 +214,7 @@ impl Tool {
             pull: None,
             hour: 10.0,
             alive: false,
+            blind: false,
             seconds: 3.0,
             ring: Ring::None,
             marks: Marks::default(),
@@ -404,7 +411,7 @@ impl Tool {
     fn paint(&mut self, Card { dev, queue }: Card<'_>, paint: &mut egui_wgpu::Renderer, dt: f32) {
         // a moving picture is drawn plain; a still one gets four points a pixel
         let samples = if self.still >= 12 && !self.alive { 2 } else { 1 };
-        if self.still > 12 && !self.fresh && !self.alive {
+        if self.blind || self.still != 0 && self.still != 12 && !self.fresh && !self.alive {
             return;
         }
         if self.alive {
@@ -442,12 +449,12 @@ impl Tool {
 
     fn lay_out(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("shelf").exact_size(286.0).resizable(false).show(ui, |ui| self.shelf_panel(ui));
+        egui::Panel::bottom("tools").exact_size(62.0).show(ui, |ui| self.bar(ui));
         if self.chosen_patch().is_some() {
             egui::Panel::right("patch").exact_size(286.0).resizable(false).show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.patch_panel(ui));
             });
         }
-        egui::Panel::bottom("tools").exact_size(62.0).show(ui, |ui| self.bar(ui));
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(INK)).show(ui, |ui| self.scene(ui));
         let typing = ui.ctx().egui_wants_keyboard_input();
         ui.input_mut(|i| {
