@@ -1325,11 +1325,10 @@ mod tests {
         h[0].on_line = OnLine::Row;
         h[0].turn = Turn::ToWay;
         h[0].spacing = 6.0;
-        let street = |x: f32| Shape::Line {
-            points: vec![Vec2::ZERO, Vec2::new(30.0, 3.0), Vec2::new(x, 0.0)],
+        p.shape = Shape::Line {
+            points: vec![Vec2::ZERO, Vec2::new(30.0, 3.0), Vec2::new(60.0, 0.0)],
             width: 16.0,
         };
-        p.shape = street(60.0);
         let out = fill(&p, &h, &Hills, &free, None);
         let houses: Vec<_> = out.iter().filter(|p| p.pick == 0).collect();
         println!(
