@@ -23,7 +23,11 @@ use crate::render::{Renderer, Res};
 use crate::walls::Walls;
 
 /// The material of people and of car paint.
-const BODY: u32 = 49;
+pub const BODY: u32 = 49;
+/// How parts of a car shine, as that material knows it.
+pub const DULL: f32 = 4.25;
+pub const METAL: f32 = 4.5;
+pub const GLOSS: f32 = 4.75;
 /// Game seconds in a real one: a day is an hour.
 const PACE: f32 = 24.0;
 /// How far off people and cars are shown, metres.
@@ -193,10 +197,7 @@ fn figure(s: &mut Scene, w: &Who, index: usize) -> Res<Figure> {
 
 /// How a finish looks from the street: the material's number for the part, and its colour. What
 /// lies out of sight under the skin or behind the panes has none.
-fn finish(f: Finish, t: &Trim) -> Option<(f32, [f32; 3])> {
-    const DULL: f32 = 4.25;
-    const METAL: f32 = 4.5;
-    const GLOSS: f32 = 4.75;
+pub fn finish(f: Finish, t: &Trim) -> Option<(f32, [f32; 3])> {
     Some(match f {
         Finish::Paint => (9.0, [0.0; 3]),
         Finish::Second => (GLOSS, t.second),

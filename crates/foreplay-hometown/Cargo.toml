@@ -55,6 +55,7 @@ foreplay-gameplay = { path = "../foreplay-gameplay", optional = true }
 foreplay-polyamour = { path = "../foreplay-polyamour", optional = true }
 
 [dev-dependencies]
+foreplay-crumple = { path = "../foreplay-crumple" }
 serde_json = { workspace = true }
 
 [[example]]

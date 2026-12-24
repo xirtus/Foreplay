@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use bevy_math::{DVec2, DVec3, IVec2, Vec3, Vec3Swizzles};
 use foreplay_isla::town::{Draft, Site, Street, Use};
 use foreplay_isla::streets::{Block, Manner, Plot, Use as Ground, streets};
-use foreplay_isla::{DISTRICTS, District, Isla, LANDMARKS, Landmark, Quarter};
+use foreplay_isla::{DISTRICTS, District, Isla, LANDMARKS, Landmark, Quarter, smooth};
 use foreplay_homestead::dress::{DressOptions, dress};
 use foreplay_homestead::plan::{self, HouseBrief, HouseForm};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
@@ -164,6 +164,14 @@ impl Place<'_> {
         DVec3::new(h - self.floor(p + DVec2::X * e), e, h - self.floor(p + DVec2::Y * e)).normalize()
     }
 
+    /// What grows on the land outside the blocks, and how bare it is trodden.
+    fn wild(&self, p: DVec2) -> [f64; 2] {
+        let m = &self.isla.map;
+        let g = m.height_field().world_to_grid(p.as_vec2()).round().as_uvec2();
+        let worn = (m.land.trodden.get_f32(g.x, g.y) * 0.75).max(m.land.compaction.get_f32(g.x, g.y) * 0.8);
+        [f64::from(m.ground.grass.get_f32(g.x, g.y).max(m.ground.trees.get_f32(g.x, g.y))), f64::from(worn)]
+    }
+
     /// The ground under everything, a little below the streets.
     fn sheet(&self, s: &mut Scene, looks: &dyn Fn(usize) -> [f64; 2]) {
         let plan = streets();
@@ -187,10 +195,10 @@ impl Place<'_> {
                 if plan.depth(((c.as_dvec2() + 0.5) * CELL).as_vec2()) < 7.0 {
                     continue;
                 }
-                let mark = own.get(&c).copied().unwrap_or([0.05, 0.8]);
+                let mark = own.get(&c).copied();
                 let corners = [(0, 0), (0, 1), (1, 1), (1, 0)].map(|(a, b)| {
                     let p = (c + IVec2::new(a, b)).as_dvec2() * CELL;
-                    land.v(DVec3::new(p.x, self.floor(p) - 0.10, p.y), self.up(p), DVec2::from(mark), 0.0)
+                    land.v(DVec3::new(p.x, self.floor(p) - 0.03 - 0.3 * (1.0 - f64::from(smooth(7.0, 12.0, plan.depth(p.as_vec2())))), p.y), self.up(p), DVec2::from(mark.unwrap_or_else(|| self.wild(p))), 0.0)
                 });
                 land.quad(corners);
             }
@@ -351,6 +359,7 @@ impl Place<'_> {
         }
         sides.sort_by(|p, q| Walk::new(q).long.total_cmp(&Walk::new(p).long));
         let mut stands: Vec<Rect> = Vec::new();
+        let terraces = dice() < 0.28;
         for side in &sides {
             let way = Walk::new(side);
             // shops only where the main street passes
@@ -362,11 +371,13 @@ impl Place<'_> {
             let far = !set.outer.is_empty() && !main;
             let look = set.look;
             let (kits, setback, gap) = if far { (&set.outer, 7.5, [3.5, 7.0]) } else { (&set.inner, look.setback, look.gap) };
+            // a block of brick terraces, or one of tall houses: streets were built by one hand at a time
+            let kits = if d.quarter == Quarter::OldEurope { if terraces { &kits[11..] } else { &kits[..11] } } else { &kits[..] };
             let slim = kits.iter().map(|k| k.width).fold(f64::MAX, f64::min);
             let (mut t, mut last) = (0.0, usize::MAX);
             while way.long - t > slim {
                 let at_corner = t == 0.0 && !set.corners.is_empty();
-                let of = if at_corner { &set.corners } else { kits };
+                let of = if at_corner { &set.corners[..] } else { kits };
                 let mut i = (dice() * of.len() as f64) as usize % of.len();
                 if i == last && !at_corner {
                     i = (i + 1) % of.len();
@@ -394,6 +405,7 @@ impl Place<'_> {
                     continue;
                 }
                 let kind = if at_corner { lots::Set::Corner } else if far { lots::Set::Outskirts } else { lots::Set::Row };
+                let i = if terraces && d.quarter == Quarter::OldEurope { i + 11 } else { i };
                 let model = format!("{:?} {:?} {i}", d.quarter, kind).to_lowercase();
                 self.house(s, k, front, yaw, set.foot, b.district, model, lots::house_use(d.quarter, kind, i, k.floors, front));
                 stands.push(own);
@@ -440,6 +452,23 @@ impl Place<'_> {
                     trees.push((p.x, p.y, 0.55 + 0.6 * dice()));
                 }
             }
+        }
+    }
+}
+
+/// Old trees in the yards behind the houses, `deep` metres in from the street line.
+fn gardens(b: &Block, deep: f64, dice: &mut dyn FnMut() -> f64, trees: &mut Vec<(f64, f64, f64)>) {
+    let (lo, hi) = (b.lot.iter().fold(DVec2::MAX, |a, &p| a.min(p)), b.lot.iter().fold(DVec2::MIN, |a, &p| a.max(p)));
+    let n = ((hi - lo) / 7.5).ceil().as_ivec2();
+    for (j, i) in (0..n.y).flat_map(|j| (0..n.x).map(move |i| (j, i))) {
+        let p = lo + (DVec2::new(f64::from(i), f64::from(j)) + DVec2::new(dice(), dice())) * 7.5;
+        let far = (0..b.lot.len()).all(|k| {
+            let (a, c) = (b.lot[k], b.lot[(k + 1) % b.lot.len()]);
+            let on = a + (c - a) * ((p - a).dot(c - a) / (c - a).length_squared().max(1e-9)).clamp(0.0, 1.0);
+            on.distance(p) > deep
+        });
+        if far && holds(&b.lot, p) && dice() < 0.6 {
+            trees.push((p.x, p.y, 0.40 + 0.45 * dice()));
         }
     }
 }
@@ -574,6 +603,22 @@ fn europe(stuff: Stuff, tint: f32) -> Skin {
     }
 }
 
+/// Weathered stone and lime washes of the avenues, and what covers their roofs: every house has
+/// its own of both.
+fn avenue(stuff: Stuff, tint: f32, k: usize) -> Skin {
+    const WALL: [[f32; 3]; 11] = [
+        [0.42, 0.37, 0.28], [0.33, 0.30, 0.25], [0.44, 0.31, 0.17], [0.46, 0.42, 0.34], [0.37, 0.32, 0.24], [0.40, 0.25, 0.19], [0.29, 0.27, 0.23], [0.45, 0.40, 0.29], [0.38, 0.35, 0.30], [0.36, 0.38, 0.33], [0.43, 0.35, 0.24],
+    ];
+    match stuff {
+        Stuff::Limestone | Stuff::Stucco => Skin::Colour(WALL[k % 11], Kind::Paint),
+        Stuff::Plaster => Skin::Colour(WALL[k % 11].map(|c| c * 0.86), Kind::Rear),
+        // zinc gone grey, copper-brown or slate; clay tiles on the plastered houses
+        Stuff::Zinc | Stuff::Lead if k % 4 == 2 => Skin::Colour([0.27, 0.105, 0.055], Kind::Shingles),
+        Stuff::Zinc | Stuff::Lead => Skin::Colour([[0.105, 0.120, 0.140], [0.145, 0.155, 0.165], [0.075, 0.080, 0.092], [0.125, 0.115, 0.105]][k % 4], Kind::Metal),
+        s => europe(s, tint),
+    }
+}
+
 /// The brick, slate and white joinery of a London terrace, by the townhouse's own materials.
 fn london(material: u32, a: f32, k: u32) -> Skin {
     use crate::house::mat as own;
@@ -689,7 +734,7 @@ fn set(s: &mut Scene, quarter: Quarter) -> Res<Set> {
                     stuff: if k % 4 == 2 { Stuff::Stucco } else { Stuff::Limestone },
                     ..Default::default()
                 };
-                kits.push(Box::new(move || Ok(Loose::of_model(&bent(haussmann(&spec).map_err(|e| e.to_string())?, &format!("haussmann {k}"), 1865), 0.025, LIGHT, &europe))));
+                kits.push(Box::new(move || Ok(Loose::of_model(&bent(haussmann(&spec).map_err(|e| e.to_string())?, &format!("haussmann {k}"), 1865), 0.025, LIGHT, &|stuff, tint| avenue(stuff, tint, k as usize)))));
             }
             // the brick townhouses of London, three together as they were built
             for k in 0..4u32 {
@@ -706,7 +751,7 @@ fn set(s: &mut Scene, quarter: Quarter) -> Res<Set> {
                     Ok(Loose::of_scene(&o, 0.0, x, 0.03, 2 * LIGHT, &|material, a| london(material, a, k)).floors(4))
                 }));
             }
-            Look { ground: [0.1, 0.35], trees: 11.0, ..base }
+            Look { ground: [0.85, 0.05], trees: 11.0, ..base }
         }
         Quarter::Medina | Quarter::Mosques => {
             for k in 0..9u64 {
@@ -843,6 +888,9 @@ pub fn all(s: &mut Scene, isla: &Isla, book: &RefCell<Draft>, only: &dyn Fn(&Dis
         p.green(b, set.look.trees, &mut dice, &mut own);
         if b.what == Ground::Houses && b.lot.len() > 2 {
             count[b.district] += p.row(s, b, set, &mut dice, &mut own);
+            if matches!(DISTRICTS[b.district].quarter, Quarter::OldEurope | Quarter::MainStreet) {
+                gardens(b, 18.0, &mut dice, &mut own);
+            }
         }
         trees.extend(own);
     }
