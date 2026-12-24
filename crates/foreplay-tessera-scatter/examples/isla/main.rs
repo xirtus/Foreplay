@@ -180,6 +180,17 @@ fn main() -> Res<()> {
         let high = isla.height(eye[0], eye[2]).max(0.0) + eye[1];
         (View { name, cam: look(opt.size, [eye[0], high, eye[2]], to, fov, rise, 1.0, 60_000.0), sun: ([to[0], 60.0, to[2]], radius), reach: 2400.0, exposure: 0.50 }, dir)
     };
+    // a lane of the Medina, wherever the street plan has put it: forty metres of the longest one
+    let (from, to) = streets()
+        .ways
+        .iter()
+        .filter(|w| w.along && w.name.is_none() && DISTRICTS[w.district].name == "Medina" && w.line.len() > 2)
+        .max_by(|a, b| a.line[0].distance(a.line[a.line.len() - 1]).total_cmp(&b.line[0].distance(b.line[b.line.len() - 1])))
+        .map_or_else(Default::default, |w| {
+            let i = w.line.len() / 3;
+            let far = w.line[i..].iter().find(|p| p.distance(w.line[i]) > 40.0).unwrap_or(&w.line[w.line.len() - 1]);
+            (w.line[i], *far)
+        });
     let mut views = vec![
         shot("island", [-5200.0, 2300.0, 3300.0], [0.0, 0.0, 100.0], 42.0, 0.0, 5400.0, [-0.75, 0.50, -0.25]),
         shot("valley", [-1500.0, 330.0, 1350.0], [350.0, 170.0, -150.0], 52.0, 0.0, 1900.0, [-0.80, 0.42, 0.25]),
@@ -188,7 +199,7 @@ fn main() -> Res<()> {
         shot("colinas", [-1010.0, 60.0, 250.0], [-700.0, 75.0, -60.0], 55.0, 0.1, 520.0, [-0.80, 0.50, 0.25]),
         shot("viejo", [-330.0, 75.0, 1190.0], [90.0, 60.0, 820.0], 55.0, 0.1, 650.0, [-0.80, 0.50, 0.25]),
         shot("medina", [-900.0, 45.0, 1290.0], [-640.0, 60.0, 1040.0], 55.0, 0.1, 450.0, [-0.80, 0.50, 0.25]),
-        shot("derb", [-713.0, 1.7, 956.5], [-651.0, isla.height(-651.0, 919.0) + 4.0, 919.0], 64.0, 0.0, 130.0, [-0.62, 0.62, 0.48]),
+        shot("derb", [from.x as f32, 1.7, from.y as f32], [to.x as f32, isla.height(to.x as f32, to.y as f32) + 4.0, to.y as f32], 66.0, 0.0, 130.0, [-0.62, 0.70, 0.36]),
         shot("cupulas", [-880.0, 70.0, 1690.0], [-580.0, 70.0, 1490.0], 55.0, 0.1, 480.0, [-0.80, 0.50, 0.25]),
         shot("main_street", [-240.0, 30.0, -945.0], [0.0, 55.0, -1130.0], 55.0, 0.1, 420.0, [-0.60, 0.50, 0.45]),
         shot("jardines", [640.0, 45.0, 700.0], [900.0, 60.0, 380.0], 55.0, 0.1, 520.0, [-0.80, 0.50, 0.25]),

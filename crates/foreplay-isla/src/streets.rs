@@ -45,8 +45,9 @@ impl Manner {
             (_, "Barrio Italia") => m(0.42, 96.0, 62.0, 5.2, 3.8, 8.0, 0.14, false),
             (Quarter::OldEurope, _) => m(0.1, 100.0, 66.0, 5.4, 4.0, 6.0, 0.12, false),
             (Quarter::SanFrancisco, _) => m(0.12, 118.0, 52.0, 5.6, 3.6, 3.0, 0.08, false),
-            (Quarter::Medina, _) => m(0.35, 52.0, 27.5, 1.9, 0.0, 13.0, 0.22, true),
-            (Quarter::Mosques, _) => m(-0.12, 54.0, 27.5, 1.9, 0.0, 11.0, 0.20, true),
+            // two rows of houses back to back, with nothing to spare
+            (Quarter::Medina, _) => m(0.35, 52.0, 29.5, 1.9, 0.0, 13.0, 0.22, true),
+            (Quarter::Mosques, _) => m(-0.12, 54.0, 29.5, 1.9, 0.0, 11.0, 0.20, true),
             (Quarter::MainStreet, _) => m(0.05, 92.0, 56.0, 5.4, 3.4, 5.0, 0.10, false),
             (Quarter::Suburb, "La Reina") => m(0.5, 140.0, 64.0, 4.4, 2.0, 30.0, 0.25, true),
             (Quarter::Suburb, "Los Olivos") => m(-0.35, 150.0, 66.0, 4.4, 2.0, 34.0, 0.28, true),
