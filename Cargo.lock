@@ -2586,6 +2586,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-reef"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "foreplay-quarry",
+ "image",
+ "libm",
+ "naga",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-rehearsal"
 version = "0.1.0"
 dependencies = [
