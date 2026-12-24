@@ -13,4 +13,6 @@
 pub mod look;
 pub mod map;
 pub mod stock;
+#[cfg(feature = "tool")]
+pub mod tool;
 pub mod world;

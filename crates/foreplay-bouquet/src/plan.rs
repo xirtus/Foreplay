@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! What a person drew. The only thing that is saved.
 
-use crate::Settings;
+use crate::{Settings, Shelf};
 use bevy_math::Vec2;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -216,6 +216,13 @@ pub struct Pick {
     /// the usual spacing of the kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cell: Option<f32>,
+    /// The kind whose places it took over when it was swapped, which keeps them where they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub places_of: Option<String>,
+    /// [`crate::Kind::edition`] when somebody last looked at it. A newer builder grows it anew
+    /// from the same settings; this only tells that it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edition: Option<u32>,
 }
 
 impl Pick {
@@ -226,7 +233,37 @@ impl Pick {
             settings: Settings::default(),
             share: 1.0,
             cell: None,
+            places_of: None,
+            edition: None,
         }
+    }
+
+    /// The name its places are found by: its own, or the one it took over.
+    #[must_use]
+    pub fn places_name(&self) -> &str {
+        self.places_of.as_deref().unwrap_or(&self.kind)
+    }
+
+    /// Puts another kind in its place. Everything stands where it stood, and settings that both
+    /// kinds have, such as height or colour, are taken along.
+    pub fn swap(&mut self, shelf: &Shelf, to: &str) -> bool {
+        let Some(new) = shelf.get(to) else { return false };
+        let old = shelf.get(&self.kind);
+        if self.cell.is_none() {
+            self.cell = old.map(|k| k.habits(&self.settings).spacing);
+        }
+        let mut settings = Settings::default();
+        for s in new.settings() {
+            // a size in metres means the same for both only when it fits
+            if let Some(v) = self.settings.0.get(s.key).filter(|v| s.fit(v) == **v) {
+                settings.set(s, v);
+            }
+        }
+        let before = std::mem::replace(&mut self.kind, new.card().id.clone());
+        self.places_of.get_or_insert(before);
+        self.settings = settings;
+        self.edition = Some(new.edition());
+        true
     }
 }
 
@@ -390,5 +427,42 @@ impl Plan {
     }
     pub fn get_mut(&mut self, id: PatchId) -> Option<&mut Patch> {
         self.patches.iter_mut().find(|p| p.id == id)
+    }
+
+    /// Swaps a kind for another everywhere on the map, also where it was picked by hand. Every
+    /// place, every size and every change by hand stays. Returns how many patches it was in.
+    pub fn swap(&mut self, shelf: &Shelf, from: &str, to: &str) -> usize {
+        let mut count = 0;
+        for p in &mut self.patches {
+            let picks = p.mix.iter_mut().chain(p.edits.values_mut().filter_map(|e| e.pick.as_mut()));
+            let mut hit = false;
+            for k in picks.filter(|k| k.kind == from) {
+                hit |= k.swap(shelf, to);
+            }
+            count += usize::from(hit);
+        }
+        count
+    }
+
+    /// Kinds on this map whose builder is newer now than when the map was last looked at.
+    #[must_use]
+    pub fn renewed(&self, shelf: &Shelf) -> Vec<String> {
+        let mut all: Vec<String> = self
+            .patches
+            .iter()
+            .flat_map(|p| &p.mix)
+            .filter(|k| k.edition.is_some_and(|e| shelf.get(&k.kind).is_some_and(|n| n.edition() > e)))
+            .map(|k| k.kind.clone())
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
+    /// Writes down that somebody has seen the map with the builders of today.
+    pub fn seen(&mut self, shelf: &Shelf) {
+        for k in self.patches.iter_mut().flat_map(|p| &mut p.mix) {
+            k.edition = shelf.get(&k.kind).map(|n| n.edition()).or(k.edition);
+        }
     }
 }

@@ -425,12 +425,19 @@ pub trait Kind: Send + Sync {
     /// Slow work that is done once, so no slider has to wait for it. The tool calls it on a
     /// thread of its own when somebody looks at the kind.
     fn warm_up(&self) {}
+    /// Counts up when the same settings grow something new to look at. Old maps grow the new one
+    /// in the same places, and the tool can say so.
+    fn edition(&self) -> u32 {
+        1
+    }
 }
 
 /// The kinds a program offers.
 #[derive(Clone, Default)]
 pub struct Shelf {
     kinds: Vec<Arc<dyn Kind>>,
+    /// Ids that are no more, and who took their place.
+    heirs: Vec<(String, String)>,
 }
 
 impl fmt::Debug for Shelf {
@@ -456,9 +463,24 @@ impl Shelf {
             None => self.kinds.push(kind),
         }
     }
+    /// Lets one kind take the place of another that is taken off the shelf, on every map that
+    /// was made with the old one.
+    pub fn retire(&mut self, old: impl Into<String>, heir: impl Into<String>) {
+        let old = old.into();
+        self.kinds.retain(|k| k.card().id != old);
+        self.heirs.push((old, heir.into()));
+    }
+    /// The kind of this id, or the one that took its place.
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&Arc<dyn Kind>> {
-        self.kinds.iter().find(|k| k.card().id == id)
+        let mut id = id;
+        for _ in 0..=self.heirs.len() {
+            if let Some(k) = self.kinds.iter().find(|k| k.card().id == id) {
+                return Some(k);
+            }
+            id = &self.heirs.iter().find(|h| h.0 == id)?.1;
+        }
+        None
     }
     pub fn iter(&self) -> impl Iterator<Item = &Arc<dyn Kind>> {
         self.kinds.iter()

@@ -11,7 +11,7 @@ default = []
 # The picture: the map and everything on it, through Tessera scatter.
 render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:foreplay-soil"]
 # The tool itself, for a window, an editor pane or a test.
-tool = ["render", "dep:egui", "dep:egui-wgpu", "dep:serde_json"]
+tool = ["render", "dep:egui", "dep:egui-wgpu", "dep:serde_json", "dep:serde"]
 # Its window, the program `florist`.
 app = ["tool", "dep:winit", "dep:egui-winit"]
 
@@ -32,6 +32,7 @@ foreplay-reef = { path = "../foreplay-reef" }
 foreplay-soil = { path = "../foreplay-soil", optional = true }
 foreplay-seaflora = { path = "../foreplay-seaflora" }
 bevy_math = { workspace = true }
+serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 bytemuck = { workspace = true, optional = true }

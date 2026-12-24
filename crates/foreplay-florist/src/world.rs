@@ -529,7 +529,7 @@ impl Grower {
 
     /// The places of a patch. A longer stroke only looks at the ground it added.
     fn places(&mut self, patch: &Patch, habits: &[Habits], map: &Arc<Map>, land: u64, clear: &Clear, taken: u64) -> Vec<Place> {
-        let picks: Vec<_> = patch.mix.iter().map(|p| (&p.kind, p.share, p.cell)).collect();
+        let picks: Vec<_> = patch.mix.iter().map(|p| (p.places_name(), p.share, p.cell)).collect();
         let rest = join(join(land, taken), hash(&(picks, habits, &patch.rules, patch.seed)));
         let near = |p: Vec2| clear.at(p);
         let old = self.filled.remove(&patch.id).filter(|f| f.rest == rest);

@@ -436,10 +436,10 @@ impl<'a> Work<'a> {
                 // its name counts and not its place in the mix, so others can come and go
                 let twin = patch.mix[..i]
                     .iter()
-                    .filter(|p| p.kind == pick.kind)
+                    .filter(|p| p.places_name() == pick.places_name())
                     .count();
                 let tag = pick
-                    .kind
+                    .places_name()
                     .bytes()
                     .fold(twin as u64 + 1, |h, b| mix(h, u64::from(b)));
                 let middle = 0.5 * (h.size[0] + h.size[1]);
