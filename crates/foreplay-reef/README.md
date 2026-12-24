@@ -14,6 +14,21 @@ let rock = reef_rock(&ReefSpec::new(Form::Arch, Vec3::new(4.0, 3.0, 2.0), 7))?;
 | `Arch` | a swim-through along z. `ReefSpec::way_through()` gives the opening, which stays clear |
 | `Rubble` | broken coral and cobbles on sand |
 
+## Corals and sponges
+
+```rust
+let kind = Coral::Table;
+let table = coral(&CoralSpec::new(kind, kind.usual_size(), 7))?;
+```
+
+`Staghorn`, `Table`, `Brain`, `Boulder`, `Plate`, `Pillar`, `SeaFan`, `Plume`, `TubeSponge` and
+`BarrelSponge`. Branches grow from their ends towards the light, fork, and give way to each other;
+massive corals swell; brain valleys are drawn by the look at one even width. `usual_size()` is that
+of a grown colony. `uv.x` is 1 where a coral grows and 0 where it is old. For the two that sway
+(`Coral::sways()`) it is the way from the root, 0, to the far edge, 1: bend by its square.
+
+## What comes back
+
 | `Piece` field | What it is |
 |---|---|
 | `lods` | closed meshes, finest first, at the numbers of triangles in `ReefSpec::triangles`. The vertex is `foreplay_quarry::Vertex`: `uv` = crust, share of the light from above; `aux` = openness |
@@ -33,5 +48,5 @@ cargo run --release -p foreplay-reef --features render --bin reefshot -- OUT.png
   --eye 0,1.6,7 --target 0,.9,0 --fov 48 block:3,2.2,2.6:4:x=-2.6 arch:4,3,2:5:x=1.8
 ```
 
-**Cost.** 6 to 8 s a big piece on 4 cores, 3 s for rubble (`--example cook_time`). Cook at load or
-bake; it is not a per-frame job. Not timed on a real graphics card yet.
+**Cost.** 6 to 8 s a big piece on 4 cores, 3 s for rubble (`--example cook_time`). A coral takes
+0.1 to 3 s, plates and tables 7 to 8 s. Cook at load or bake; it is not a per-frame job. Not timed on a real graphics card yet.
