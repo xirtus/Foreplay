@@ -23,10 +23,10 @@ use std::f32::consts::{PI, TAU};
 const BALEEN: Vec3 = vec3(0.085, 0.076, 0.072);
 /// Full of what holds oxygen for the dive, so darker than that of any land
 /// animal.
-const RED: Vec3 = vec3(0.205, 0.024, 0.020);
-const DEEP: Vec3 = vec3(0.135, 0.014, 0.014);
-const IVORY: Vec3 = vec3(0.400, 0.320, 0.210);
-const SINEW: Vec3 = vec3(0.470, 0.400, 0.320);
+pub const RED: Vec3 = vec3(0.205, 0.024, 0.020);
+pub const DEEP: Vec3 = vec3(0.135, 0.014, 0.014);
+pub const IVORY: Vec3 = vec3(0.400, 0.320, 0.210);
+pub const SINEW: Vec3 = vec3(0.470, 0.400, 0.320);
 
 fn w(x: f32, y: f32, z: f32) -> Vec3 {
     Swim::cow().at(vec3(x, y, z) * 0.001) * 1000.0
@@ -54,23 +54,34 @@ fn chord(x: f32) -> f32 {
 }
 
 /// A sheet of muscle on the wall between two heights.
-struct Band<'a> {
-    from: f32,
-    to: f32,
-    low: &'a dyn Fn(f32) -> f32,
-    top: &'a dyn Fn(f32) -> f32,
-    deep: f32,
+pub struct Band<'a> {
+    pub from: f32,
+    pub to: f32,
+    pub low: &'a dyn Fn(f32) -> f32,
+    pub top: &'a dyn Fn(f32) -> f32,
+    pub deep: f32,
     /// How far its belly stands out.
-    belly: f32,
+    pub belly: f32,
     /// How its fibres lean, and how many bundles lie side by side.
-    lean: f32,
-    cords: f32,
-    colour: Vec3,
+    pub lean: f32,
+    pub cords: f32,
+    pub colour: Vec3,
     /// Shares of its length that are sinew, in front and behind.
-    ends: (f32, f32),
+    pub ends: (f32, f32),
 }
 
 fn band(c: &mut Clay, side: f32, b: &Band) {
+    laid(c, side, b, &wall, &|p| w(p.x, p.y, p.z));
+}
+
+/// The same on the `wall` of any animal, put where its swimming takes it.
+pub fn laid(
+    c: &mut Clay,
+    side: f32,
+    b: &Band,
+    wall: &(dyn Fn(f32, f32, f32) -> Vec3 + Sync),
+    put: &(dyn Fn(Vec3) -> Vec3 + Sync),
+) {
     let place = |u: f32, v: f32| {
         let x = b.from + (b.to - b.from) * u;
         let (low, top) = ((b.low)(x), (b.top)(x));
@@ -87,7 +98,7 @@ fn band(c: &mut Clay, side: f32, b: &Band) {
             0.0
         };
         let p = wall(x, a, b.deep - out + dive);
-        w(p.x, p.y, p.z * side) * 0.001
+        put(vec3(p.x, p.y, p.z * side)) * 0.001
     };
     let n = ((b.to - b.from) as usize).clamp(60, 700);
     sheet(c.tris, MEAT, n, 160, |u, v| {

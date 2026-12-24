@@ -321,7 +321,7 @@ pub enum Fin {
     Fluke(f32),
 }
 
-fn curve(line: &Line, t: f32) -> Vec2 {
+pub(crate) fn curve(line: &Line, t: f32) -> Vec2 {
     let n = line.len() - 1;
     let x = (t * n as f32).clamp(0.0, n as f32 - 0.0001);
     let (i, f) = (x as usize, x.fract());
@@ -373,10 +373,9 @@ impl Blade {
             Fin::Back => vec3(q.x, q.y, 0.0),
             Fin::Flipper(side) => {
                 let o = q.y;
-                // It widens and swells into the shoulder.
-                let root = smooth(0.034, 0.0, o);
-                q.x += root * root * (0.034 * u - 0.016);
-                thick += 0.0055 * root * shape.max(0.0);
+                // It widens into the shoulder.
+                let root = smooth(0.040, 0.0, o);
+                q.x += root * root * (0.044 * u - 0.021);
                 vec3(
                     q.x,
                     -0.046 - 0.74 * o - 0.9 * o * o,
@@ -390,7 +389,23 @@ impl Blade {
                 vec3(q.x, 0.0006 + 0.040 * o * o / 0.12, side * o)
             }
         };
-        put + self.out() * face * thick
+        let p = put + self.out() * face * thick;
+        let Fin::Flipper(side) = self.kind else {
+            return p;
+        };
+        // Its root is a ring on the hull, so hide runs on without an edge.
+        let h = hull(q.x, 0.345 + face * 0.17 * shape.max(0.0));
+        p.lerp(h * vec3(1.0, 1.0, side), smooth(0.36, 0.0, v))
+    }
+
+    /// Which way is outside there, roughly.
+    #[must_use]
+    pub fn side(&self, face: f32, v: f32) -> Vec3 {
+        let out = self.out() * face;
+        match self.kind {
+            Fin::Flipper(side) => out.lerp(vec3(0.0, -0.45, 0.9 * side), smooth(0.30, 0.06, v)),
+            _ => out,
+        }
     }
 
     #[must_use]
@@ -420,7 +435,7 @@ impl Blade {
                 // The hide of the flank runs out over its root.
                 .lerp(
                     skin(q.x, -0.046, -0.3, side).0,
-                    smooth(0.36, 0.12, v + 0.10 * noise(p * 50.0)),
+                    smooth(0.50, 0.14, v + 0.10 * noise(p * 50.0)),
                 ),
             Fin::Fluke(side) => c.lerp(vec3(0.30, 0.335, 0.35), 0.35 * under).lerp(
                 skin(q.x, 0.0, 0.2, side).0,
@@ -611,19 +626,14 @@ pub fn grow(calf: bool) -> Body {
                     (put(fin.at(face, u, v)), fin.tint(face, u, v))
                 })
                 .collect();
-            let o = fin.out() * face;
-            let out = vec3(o.z, o.y, -o.x);
-            c.sheet(
-                nu,
-                nv,
-                &grid,
-                |_| out,
-                [0.36, 0.0],
-                |k| match fin.kind {
-                    Fin::Flipper(side) => lone(JOINTS.len() + usize::from(side < 0.0)),
-                    _ => spine_held(&JOINTS, JOINTS[0] - grid[k].0.z / long),
-                },
-            );
+            let out = |k: usize| {
+                let o = fin.side(face, spot(k).1);
+                vec3(o.z, o.y, -o.x)
+            };
+            c.sheet(nu, nv, &grid, out, [0.36, 0.0], |k| match fin.kind {
+                Fin::Flipper(side) => lone(JOINTS.len() + usize::from(side < 0.0)),
+                _ => spine_held(&JOINTS, JOINTS[0] - grid[k].0.z / long),
+            });
         }
     }
     for (at, side) in eyes().into_iter().zip([1.0f32, -1.0]) {
