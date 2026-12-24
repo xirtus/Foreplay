@@ -41,6 +41,7 @@ pub mod finished;
 pub mod face_detail;
 pub mod face_sculpt;
 pub mod face_range;
+pub mod lid_seal;
 pub mod lid_shape;
 pub mod lip_seal;
 pub mod face_space;

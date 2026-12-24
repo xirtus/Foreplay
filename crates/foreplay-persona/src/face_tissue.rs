@@ -212,6 +212,13 @@ impl FaceTissue {
             calm.levator_palpebrae[k] = m.levator_palpebrae[k] + 0.2 * s;
             calm.buccinator[k] = m.buccinator[k] + h.tuck * s;
         }
+        // A wink takes the ring around the eye: the brow comes down and the
+        // cheek up to meet it.
+        for (k, one) in crate::lid_seal::wink(&m).into_iter().enumerate() {
+            calm.orbicularis_oculi[k] = calm.orbicularis_oculi[k].max(0.55 * one);
+            calm.cheek_raiser[k] = calm.cheek_raiser[k].max(0.6 * one);
+            calm.frontalis_outer[k] *= 1.0 - one;
+        }
         // Both halves of the lips part together. That opens the jaw enough.
         let lift = 0.5 * (m.levator_labii[0] + m.levator_labii[1]);
         let both = 0.5 * (smile[0] + smile[1]);

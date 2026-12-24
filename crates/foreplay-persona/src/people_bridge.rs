@@ -14,6 +14,7 @@ use crate::anatomy::{DefinitionParams, PersonaRig, sculpt_definition};
 use crate::face_form::FormMix;
 use crate::face_range::FaceRange;
 use crate::face_tissue::{FaceTissue, SCANNED};
+use crate::lid_seal::{LidSeal, squeeze};
 use crate::lid_shape::EyeShape;
 use crate::lip_seal::{LipSeal, held_shut};
 use crate::face_sculpt::{FaceSculpt, MEAN_HEIGHT_CM, SCULPT_CONTROLS};
@@ -892,6 +893,7 @@ pub struct HeadActor<'a> {
     carry: HeadCarry,
     shapes: SparseBlock,
     seal: LipSeal,
+    lids: LidSeal,
 }
 
 /// Air behind the cheeks pushes the soft part between jaw and cheekbone out
@@ -942,6 +944,7 @@ impl<'a> HeadActor<'a> {
             tissue,
             still: head.to_vec(),
             seal: LipSeal::new(&rest_cm, &space.faces, &seam),
+            lids: LidSeal::new(&rest_cm, &space.faces, head),
             mean,
             height,
             carry: HeadCarry::new(&space.mean, &space.faces),
@@ -974,6 +977,7 @@ impl<'a> HeadActor<'a> {
             }
         }
         self.seal.close(&self.still, &mut head, k * 0.01, held_shut(m));
+        self.lids.settle(&mut head, squeeze(m));
         head
     }
 
