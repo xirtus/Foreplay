@@ -38,6 +38,7 @@ pub fn fluff(
             let steps = 5;
             let shade = 0.88 + 0.24 * rng.next();
             let mut line = Vec::with_capacity(steps + 1);
+            let mut folded = body.stretch(f.root.x, f.root.y).x < 0.35;
             for k in 0..=steps {
                 let t = k as f32 / steps as f32;
                 let v = (s + t * reach / long).min(1.15);
@@ -45,7 +46,17 @@ pub fn fluff(
                 let h = f.rise[0] * smooth(0.0, 0.30, v) + f.rise[1] * v + lift * t + 0.02 * mm;
                 line.push((body.at(q.x, q.y) + n * h, n, v));
                 let a = turn + side * open * (1.0 - 0.65 * t) + stray * t;
-                q += vec2(a.cos(), a.sin()) * (reach / steps as f32) / body.stretch(q.x, q.y);
+                let run = body.stretch(q.x, q.y);
+                folded |= run.x < 0.25;
+                q += vec2(a.cos(), a.sin()) * (reach / steps as f32) / run;
+            }
+            if folded {
+                continue;
+            }
+            // Where the skin folds in on itself a strand would fly off.
+            let far = 3.0 * reach / steps as f32 + 1.0;
+            if line.windows(2).any(|w| w[0].0.distance(w[1].0) > far) {
+                continue;
             }
             let colour = |v: f32| dye(v.min(1.0), side) * shade;
             let at = |k: usize, x: f32| {
