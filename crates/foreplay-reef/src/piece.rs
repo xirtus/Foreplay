@@ -54,7 +54,7 @@ pub(crate) fn fill_voids(g: &mut Grid) {
 }
 
 /// True distances from a grid whose sign is right but whose values are only good near the skin.
-fn distances(g: &Grid) -> Grid {
+pub(crate) fn distances(g: &Grid) -> Grid {
     let [nx, ny, nz] = g.n;
     let far = 1.0e6;
     let mut d: Vec<f32> =
@@ -132,6 +132,40 @@ fn skylight(solid: &Grid, p: Vec3, n: Vec3, from: f32, far: f32) -> f32 {
     got / all
 }
 
+/// Light and shelter round a piece, for the channels of its vertices.
+pub(crate) struct Surroundings<'a> {
+    g: &'a Grid,
+    rough: &'a Grid,
+    near: Vec<f32>,
+    mid: Vec<f32>,
+    l: f32,
+}
+
+impl<'a> Surroundings<'a> {
+    /// `rough` holds true distances of the same thing, on cells that may be wider.
+    pub(crate) fn new(g: &'a Grid, rough: &'a Grid, l: f32) -> Self {
+        Self {
+            near: g.solid((l * 0.008).max(g.h * 1.6)),
+            mid: g.solid(l * 0.035),
+            g,
+            rough,
+            l,
+        }
+    }
+    pub(crate) fn vertex(&self, p: Vec3, n: Vec3, own: f32) -> Vertex {
+        let shut = |f: &[f32]| 1.0 - (self.g.sample_of(f, p) - 0.5).max(0.0) * 2.0;
+        Vertex {
+            pos: p.to_array(),
+            normal: n.to_array(),
+            uv: [
+                own.clamp(0.0, 1.0),
+                skylight(self.rough, p, n, self.rough.h * 1.1, self.l),
+            ],
+            aux: (shut(&self.near) * shut(&self.mid)).clamp(0.0, 1.0),
+        }
+    }
+}
+
 /// [`coarser`] for a large skin: slabs are thinned side by side with their seams held, then the
 /// whole once more.
 fn thin_out(m: &Soup, target: usize, far: f32) -> Vec<Soup> {
@@ -205,11 +239,12 @@ fn thin_out(m: &Soup, target: usize, far: f32) -> Vec<Soup> {
 }
 
 /// Mesh the grid at each number of triangles, finest first, and work out the light.
-/// `own` gives `uv.x` at a point of the skin.
+/// `own` gives `uv.x` at a point of the skin. `thin` keeps slender branches at every level.
 pub(crate) fn finish(
     g: &Grid,
     kind: u32,
     targets: &[usize],
+    thin: bool,
     own: &(dyn Fn(Vec3) -> f32 + Sync),
 ) -> Piece {
     let (lo, hi) = g.bounds();
@@ -225,6 +260,13 @@ pub(crate) fn finish(
     };
     if soups.is_empty() {
         soups.push(fine);
+    }
+    let mut targets = targets;
+    if thin {
+        // Branches would melt away on wider cells, and they have no tunnels: thin the skin itself.
+        let more = coarser(&soups[0], &targets[1..], l * 0.05);
+        soups.extend(more);
+        targets = &targets[soups.len() - 1..];
     }
     // From further off nobody sees the holes, and their tunnels would only be in the way:
     // each next level is cut from a blurred, wider grid and swollen back to the same volume.
@@ -254,23 +296,12 @@ pub(crate) fn finish(
         }
     }
 
-    let near = g.solid((l * 0.008).max(g.h * 1.6));
-    let mid = g.solid(l * 0.035);
+    let air = Surroundings::new(g, &rough, l);
     let dress = |s: &Soup| {
         let n = s.normals();
         let mut vertices = vec![Vertex::default(); s.p.len()];
         layers(&mut vertices, 1, |i, v| {
-            let p = s.p[i];
-            let shut = |f: &[f32], k: f32| 1.0 - k * (g.sample_of(f, p) - 0.5).max(0.0) * 2.0;
-            v[0] = Vertex {
-                pos: p.to_array(),
-                normal: n[i].to_array(),
-                uv: [
-                    own(p).clamp(0.0, 1.0),
-                    skylight(&rough, p, n[i], rough.h * 1.1, l),
-                ],
-                aux: (shut(&near, 1.0) * shut(&mid, 1.0)).clamp(0.0, 1.0),
-            };
+            v[0] = air.vertex(s.p[i], n[i], own(s.p[i]));
         });
         Lod {
             vertices,
