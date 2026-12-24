@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Rays House Independent Adversarial Verifier, Pre-Tonemap Linear-HDR Parity Gate &
-//! Competitive Scorecard (`foreplay-verifier::rays_house_gate`).
+//! Competitive Scorecard (`foreplay-rays-gate`, re-exported as `foreplay-verifier::rays_house_gate`).
+//!
+//! Its own crate so a SexOS program can link the gates without the verifier's other suites
+//! (audio, physics, player...) and run them on the x17's RTX over NVK.
 //!
 //! 1. **Adversarial `proptest` Invariant Suite:**
 //!    - Fuzzes [`GpuSceneContract`] & [`LightRemap`] under arbitrary sequences of entity/light
@@ -93,7 +96,14 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config as ProptestConfig, TestRunner};
 use wgpu::util::DeviceExt;
 
-use crate::VerificationReceipt;
+/// Summary receipt produced by an adversarial verification run (re-exported by
+/// `foreplay-verifier`, which uses the same type for all of its suites).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct VerificationReceipt {
+    pub suite_name: String,
+    pub cases_executed: usize,
+    pub invariants_held: bool,
+}
 
 // ============================================================================
 // Pinned UE5.9 Lumen HWRT + MegaLights Competitive Reference Baselines

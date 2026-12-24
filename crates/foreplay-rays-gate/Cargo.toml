@@ -1,0 +1,19 @@
+[package]
+name = "foreplay-rays-gate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+description = "Rays House gates (proptest invariants, pre-tonemap linear-HDR parity, moonshot and competitive gates): small enough to link into a SexOS program and run on the RTX"
+
+[dependencies]
+foreplay-core = { path = "../foreplay-core" }
+foreplay-render = { path = "../foreplay-render" }
+bevy_math = { workspace = true }
+proptest = { workspace = true }
+flip-rs = { version = "0.1.2", default-features = false }
+wgpu = { workspace = true }
+bytemuck = { workspace = true }
+
+[lints]
+workspace = true

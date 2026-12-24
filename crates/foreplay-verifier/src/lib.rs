@@ -9,7 +9,7 @@ pub mod megawave_suites;
 pub mod parser_fuzzers;
 pub mod persona_moonshot_suites;
 pub mod persona_suites;
-pub mod rays_house_gate;
+pub use foreplay_rays_gate as rays_house_gate;
 pub mod scene_tree_fuzzer;
 pub mod scorecard;
 pub mod subsystem_fuzzers;
@@ -239,13 +239,8 @@ pub use wave29_arbor_flora_suites::{
 };
 pub use zero_alloc_gate::{HotPathBudgetGate, HotPathGateReport};
 
-/// Summary receipt produced by an adversarial verification run.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct VerificationReceipt {
-    pub suite_name: String,
-    pub cases_executed: usize,
-    pub invariants_held: bool,
-}
+/// Summary receipt produced by an adversarial verification run (defined in `foreplay-rays-gate`).
+pub use foreplay_rays_gate::VerificationReceipt;
 
 #[cfg(test)]
 mod tests {

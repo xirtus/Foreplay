@@ -23,6 +23,7 @@ foreplay-gdext = { path = "../foreplay-gdext" }
 foreplay-harness = { path = "../foreplay-harness" }
 foreplay-porthost = { path = "../foreplay-porthost" }
 foreplay-render = { path = "../foreplay-render" }
+foreplay-rays-gate = { path = "../foreplay-rays-gate" }
 foreplay-audio = { path = "../foreplay-audio" }
 foreplay-platform = { path = "../foreplay-platform" }
 foreplay-export = { path = "../foreplay-export" }
