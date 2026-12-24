@@ -232,6 +232,15 @@ impl Hero {
         Some(h)
     }
 
+    /// A person who only ever sits at the wheel ([`Self::set_seat`]).
+    pub fn seated(body: crate::play::people::GamePerson) -> Option<Self> {
+        let (body, sk) = person::PersonBody::new(body)?;
+        let mut h = Self::from_character(Arc::new(Character { sk, mesh: Default::default() }), Gait::BRAWLER);
+        h.person = Some(body);
+        h.anim.held = Held::None;
+        Some(h)
+    }
+
     /// Is this one of the weapons a hand holds?
     pub fn is_weapon(&self, mesh: &Arc<Mesh>) -> bool {
         self.weapons.iter().any(|(_, m)| Arc::ptr_eq(m, mesh))

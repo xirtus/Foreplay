@@ -502,6 +502,7 @@ impl IslandGame {
         if let Some(c) = self.alive.crowd.as_mut() {
             c.use_persona_people(7);
         }
+        self.alive.riders = Some(super::riders::Riders::default());
         self.combat.use_persona_people(11);
     }
 
