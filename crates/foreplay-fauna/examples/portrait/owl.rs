@@ -251,7 +251,7 @@ impl Owl {
             owl_inside::build(&mut tris, [legs[0], legs[1]], coat_ == 0);
         }
         println!("{} feathers", kept.len());
-        moss(&mut tris, [bar, run, fore], thick, rng);
+        moss(&mut tris, [bar, run, fore], thick, 0.40, rng);
         Self {
             tris,
             feathers: kept,
@@ -387,14 +387,20 @@ fn limb(tris: &mut Vec<Tri>, frame: [Vec3; 3], thick: f32) {
     crate::macaw::branch(tris, BARK, frame, thick);
 }
 
-/// Cushions of moss along the top of the branch.
-fn moss(tris: &mut Vec<Tri>, [bar, run, fore]: [Vec3; 3], thick: f32, rng: &mut Rng) {
+/// Cushions of moss along the top of a branch, `rich` how much of it.
+pub fn moss(
+    tris: &mut Vec<Tri>,
+    [bar, run, fore]: [Vec3; 3],
+    thick: f32,
+    rich: f32,
+    rng: &mut Rng,
+) {
     let up = fore.cross(run).normalize();
     let up = if up.y < 0.0 { -up } else { up };
     for _ in 0..170_000 {
         let (x, a) = ((rng.next() - 0.5) * 900.0, (rng.next() - 0.5) * 4.4);
         let q = vec2(x * 0.016, a * 0.9);
-        let thickly = noise(q + 30.0) + 0.5 * noise(q * 2.7) + 0.40 * a.cos();
+        let thickly = noise(q + 30.0) + 0.5 * noise(q * 2.7) + rich * a.cos();
         if thickly < 0.15 + 0.3 * rng.next() {
             continue;
         }

@@ -1,6 +1,6 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-near|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|wolf|wolf-head|wolf-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-near|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod batray;
 mod batray_inside;
@@ -11,6 +11,8 @@ mod butterfly_inside;
 mod camel;
 mod condor;
 mod condor_inside;
+mod crow;
+mod crow_inside;
 mod down;
 mod flamingo;
 mod flamingo_inside;
@@ -395,6 +397,9 @@ fn main() {
     {
         return shoal(&out, &what, (w, h), rays);
     }
+    if what == "game-crow-walk" {
+        return stroll(&out, (w, h), rays);
+    }
     if what == "game-owl-sit" {
         return roost(&out, (w, h), rays);
     }
@@ -406,6 +411,9 @@ fn main() {
     }
     if what.starts_with("condor") {
         return soar(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("crow") {
+        return misty(&out, &what, (w, h), rays);
     }
     if what.starts_with("owl") {
         return watching(&out, &what, (w, h), rays);
@@ -1261,6 +1269,11 @@ fn flyer(who: &str) -> (foreplay_fauna::Body, Fly, f32) {
     use foreplay_fauna::{condor, flamingo, macaw, owl, toucan};
     match who {
         "macaw" => (macaw::grow(), macaw::flight, 0.40),
+        "crow" => (
+            foreplay_fauna::crow::grow(),
+            foreplay_fauna::crow::flight,
+            0.34,
+        ),
         "owl" => (owl::grow(), owl::flight, 0.50),
         "toucan" => (toucan::grow(), toucan::flight, 0.27),
         "flamingo" => (flamingo::grow(), flamingo::flight, 0.62),
@@ -1597,7 +1610,67 @@ fn roost(out: &str, (w, h): (usize, usize), rays: usize) {
             tris.push(Tri { c, kind: 1 });
         }
     }
-    let to = vec3(0.63, 0.17, 0.0);
+    plain(out, tris, vec3(0.63, 0.17, 0.0), 0.27, (w, h), rays);
+}
+
+/// Crows that stand, walk and pick things up.
+fn stroll(out: &str, (w, h): (usize, usize), rays: usize) {
+    use foreplay_fauna::crow::{Walk, stand};
+    let body = stand();
+    println!(
+        "{} vertices, {} triangles",
+        body.vertices.len(),
+        body.indices.len() / 3
+    );
+    let mut tris = Vec::new();
+    for i in 0..4 {
+        let at = vec3(0.46 * i as f32, 0.0, 0.0);
+        let mut bird = Walk::new(at, PI * 0.5, 0.0);
+        match i {
+            0 => {}
+            3 => {
+                bird.pick(3);
+                for _ in 0..19 {
+                    bird.step(1.0 / 60.0, |_| 0.0);
+                }
+            }
+            _ => {
+                bird.goal = Some(at + Vec3::X * 9.0);
+                for _ in 0..100 + 13 * i {
+                    bird.step(1.0 / 60.0, |_| 0.0);
+                }
+            }
+        }
+        (bird.at, bird.yaw) = (at, PI * 0.5 - 0.35);
+        let posed = body.posed(&bird.pose());
+        for t in body.indices.chunks_exact(3) {
+            let c = [t[0], t[1], t[2]].map(|k| Corner {
+                p: posed[k as usize].0,
+                n: posed[k as usize].1,
+                colour: body.vertices[k as usize].colour,
+                uv: vec2(body.vertices[k as usize].rough, 0.0),
+            });
+            tris.push(Tri { c, kind: 1 });
+        }
+    }
+    let far = 6.0;
+    let floor = [(-far, -far), (far, -far), (far, far), (-far, far)].map(|(x, z)| Corner {
+        p: vec3(x, 0.0, z),
+        n: Vec3::Y,
+        colour: vec3(0.16, 0.15, 0.10),
+        uv: vec2(0.9, 0.0),
+    });
+    for k in [[0, 1, 2], [0, 2, 3]] {
+        tris.push(Tri {
+            c: k.map(|i| floor[i]),
+            kind: 1,
+        });
+    }
+    plain(out, tris, vec3(0.70, 0.12, 0.0), 0.19, (w, h), rays);
+}
+
+/// Game bodies in plain light.
+fn plain(out: &str, tris: Vec<Tri>, to: Vec3, view: f32, (w, h): (usize, usize), rays: usize) {
     let eye = to + vec3(0.6, 0.5, 5.0);
     let sky = |d: Vec3| vec3(0.42, 0.55, 0.78) * (0.7 + 0.3 * d.y) * 0.9;
     let sun = (vec3(0.5, 0.75, 0.75), vec3(3.5, 3.1, 2.6) * PI * 0.6, 0.03);
@@ -1615,11 +1688,110 @@ fn roost(out: &str, (w, h): (usize, usize), rays: usize) {
     let lens = Lens {
         eye,
         to,
-        view: 0.27,
+        view,
         open: 0.0,
         focus: 5.0,
     };
     save(out, &scene.picture(&lens, (w, h), rays), w, 0.62);
+}
+
+/// An American crow on an old branch in the morning mist.
+fn misty(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let coat = match what {
+        "crow-inside" => 0,
+        "crow-muscles" => 1,
+        _ => 2,
+    };
+    let mut bird = crow::Crow::new(coat, &mut Rng(3));
+    println!("{} triangles", bird.tris.len());
+    let (eye, to, view, open) = match what {
+        "crow" => (
+            vec3(1500.0, 60.0, 900.0),
+            vec3(0.0, -115.0, -140.0),
+            0.27,
+            6.0,
+        ),
+        "crow-head" => (vec3(620.0, 40.0, 330.0), vec3(0.0, -6.0, -4.0), 0.135, 2.0),
+        "crow-back" => (
+            vec3(1100.0, 420.0, -1300.0),
+            vec3(0.0, -110.0, -170.0),
+            0.27,
+            5.0,
+        ),
+        "crow-feet" => (
+            vec3(420.0, -120.0, 420.0),
+            vec3(0.0, -215.0, -125.0),
+            0.20,
+            2.0,
+        ),
+        _ => (
+            vec3(1900.0, 0.0, -120.0),
+            vec3(0.0, -110.0, -165.0),
+            0.225,
+            5.0,
+        ),
+    };
+    let ahead = (to - eye).normalize();
+    let backdrop = mist(ahead);
+    let sky =
+        |d: Vec3| vec3(0.16, 0.16, 0.13).lerp(vec3(1.05, 1.12, 1.22), smooth(-0.2, 0.7, d.y)) * 1.1;
+    let tris = std::mem::take(&mut bird.tris);
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| bird.matter(k, c, fine);
+    let sun = (
+        vec3(0.55, 0.85, 0.35),
+        vec3(3.3, 3.0, 2.6) * PI * 0.85,
+        0.13,
+    );
+    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open,
+        focus: (to - eye).length() - 20.0,
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.62);
+}
+
+/// Fog between firs: every row of them paler than the one before.
+fn mist(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
+    let right = ahead.cross(Vec3::Y).normalize();
+    let up = right.cross(ahead);
+    move |d: Vec3| {
+        let z = d.dot(ahead).max(0.05);
+        let (x, y) = (d.dot(right) / z, d.dot(up) / z);
+        let n = |a: f32, b: f32| macaw::noise(vec2(a, b));
+        let fog = vec3(0.40, 0.44, 0.46).lerp(vec3(0.62, 0.65, 0.66), smooth(-0.25, 0.35, y));
+        let mut c = fog;
+        for row in 0..4 {
+            let k = row as f32;
+            let deep = 0.16 + 0.17 * k;
+            let gap = 0.085 + 0.045 * k;
+            let cell = (x / gap + 7.3 * k).floor();
+            for step in -1..=1 {
+                let own = cell + step as f32;
+                let luck =
+                    |j: f32| (n(own * 3.7 + j * 11.0, k * 5.0 + j) * 0.5 + 0.5).clamp(0.0, 1.0);
+                let mid = (own - 7.3 * k + 0.2 + 0.6 * luck(1.0)) * gap;
+                let tip = 0.10 + 0.22 * luck(2.0) + 0.05 * k;
+                let down = (tip - y).max(0.0);
+                // A cone of boughs with a soft ragged rim.
+                let wide =
+                    0.16 * down + 0.010 * n(y * 60.0 + own * 9.0, k) * smooth(0.0, 0.1, down);
+                let on = smooth(
+                    1.0 + 0.012 / (wide + 0.004),
+                    0.75,
+                    (x - mid).abs() / (wide + 0.004),
+                );
+                let dark = vec3(0.075, 0.098, 0.090).lerp(fog, 1.0 - deep * 1.25);
+                c = c.lerp(dark, on * smooth(0.0, 0.03, down) * 0.85);
+            }
+        }
+        c.lerp(fog, 0.35 * smooth(0.0, -0.3, y))
+    }
 }
 
 /// Trunks and boughs of a conifer forest far out of focus, light between them.

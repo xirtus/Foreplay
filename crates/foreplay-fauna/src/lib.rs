@@ -38,6 +38,7 @@ mod creature;
 mod deer;
 mod feather;
 mod fish;
+pub mod crow;
 pub mod flamingo;
 mod flesh;
 mod fur;

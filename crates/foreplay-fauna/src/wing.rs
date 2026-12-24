@@ -331,6 +331,19 @@ impl Clay {
 }
 
 impl Clay {
+    /// How many corners it has so far.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.body.vertices.len()
+    }
+
+    /// Hangs all corners from `start` on, by where they are, on other bones.
+    pub fn hold(&mut self, start: usize, held: impl Fn(Vec3) -> Held) {
+        for v in &mut self.body.vertices[start..] {
+            (v.bones, v.weights) = held(v.pos);
+        }
+    }
+
     /// In metres, with its bones.
     #[must_use]
     pub fn done(self, bones: &[Vec3]) -> Body {
