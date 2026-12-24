@@ -2851,6 +2851,7 @@ dependencies = [
  "foreplay-iguazu",
  "foreplay-ir",
  "foreplay-isla",
+ "foreplay-motion",
  "foreplay-people",
  "foreplay-persona",
  "foreplay-polyamour",

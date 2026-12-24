@@ -46,9 +46,10 @@ anywhere on the island, but so far only that house stops it and breaks.
 
 People and cars near the eyes are Eris's own (`examples/isla/life.rs`): she runs the whole island
 on a thread beside the window, and up to 72 people and 28 cars near by get a body. Ten people take
-turns in it, dressed in loose garments, and eight cars of `foreplay-crumple`. `--view life` takes
-five pictures of a morning; `ONLY="Las Colinas"` builds and visits that district alone. The cars have
-no visible driver yet, and the sun in the window does not follow the time of day.
+turns in it, with the skin, eyes, brows and hair they have in the game and loose garments
+(`folk.rs`), and eight cars of `foreplay-crumple` with every part, see-through windows and somebody
+at the wheel (`cars.rs`). `--view life` takes five pictures of a morning; `ONLY="Las Colinas"`
+builds and visits that district alone. The sun in the window does not follow the time of day yet.
 
 On foot, walls, steps and floors are read from the drawn triangles around you (`examples/isla/walls.rs`).
 
