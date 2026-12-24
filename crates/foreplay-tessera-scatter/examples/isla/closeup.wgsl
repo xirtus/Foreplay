@@ -146,13 +146,13 @@ fn close_earth(o: ptr<function, Look>, s: ScatterSurface, n0: vec3f, plants: f32
 
 // Light goes through a blade, so it is as bright as the meadow and not as its own flank.
 fn lit_side(s: ScatterSurface, n: vec3f) -> vec3f {
-    if (s.material >= 50u && s.material < 63u) { return normalize(vec3f(0.45 * n.x, 1.0, 0.45 * n.z)); }
+    if (s.material >= 70u && s.material < 83u) { return normalize(vec3f(0.45 * n.x, 1.0, 0.45 * n.z)); }
     return n;
 }
 
 fn close_up(o: ptr<function, Look>, s: ScatterSurface, n0: vec3f, dist: f32) {
-    if (s.material >= 50u && s.material < 63u) {                 // plants and litter of `yard.rs`
-        var u = s; u.material = s.material - 50u;
+    if (s.material >= 70u && s.material < 83u) {                 // plants and litter of `yard.rs`
+        var u = s; u.material = s.material - 70u;
         let c = undergrowth_colour(u);
         (*o).albedo = c.rgb * 0.80; (*o).occ = clamp(c.a, 0.45, 1.0); (*o).rough = 0.72; (*o).n = n0;
         // no two tufts are the same green, and some have dried

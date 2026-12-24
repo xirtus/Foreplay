@@ -12,7 +12,7 @@ use crate::render::{Renderer, Res};
 use crate::walls::Walls;
 
 /// The undergrowth's materials come after those of the city.
-const FIRST: u32 = 50;
+const FIRST: u32 = 70;
 /// Most plants at once.
 const ROOM: usize = 90_000;
 /// How far they reach, metres, and how far the eyes go before the patch follows.
