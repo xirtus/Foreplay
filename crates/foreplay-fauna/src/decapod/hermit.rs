@@ -37,6 +37,7 @@ pub static BLUEBAND: Plan = Plan {
     full: 0.88,
     high: 8.8,
     nose: 0.10,
+    fork: None,
     thorns: &[],
     rough: (0, 0.0),
     tail: None,
@@ -92,6 +93,7 @@ pub static BLUEBAND: Plan = Plan {
     plates: &[],
     scale: [0.0, 0.0],
     hairy: 0.85,
+    moss: 0,
     paint: blueband,
     sideways: false,
     house: Some(House {
