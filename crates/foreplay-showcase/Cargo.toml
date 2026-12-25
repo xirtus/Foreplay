@@ -52,6 +52,10 @@ tessera_scatter = { package = "foreplay-tessera-scatter", path = "../foreplay-te
 iguazu = { package = "foreplay-iguazu", path = "../foreplay-iguazu" }
 gltf = { workspace = true }
 
+[dev-dependencies]
+foreplay-powder = { path = "../foreplay-powder" }
+foreplay-snow = { path = "../foreplay-snow" }
+
 [lints]
 workspace = true
 

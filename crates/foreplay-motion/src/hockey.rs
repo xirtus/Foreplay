@@ -31,7 +31,7 @@
 use crate::ball::{Ball, GRAVITY, Goal, Make, Touch};
 use crate::duo::{Build, Fingers};
 use crate::ice::{BLADE, Edge, Skates};
-use crate::limbs::{One, ease};
+use crate::limbs::{One, Shaft, ease};
 use crate::own::smooth;
 use crate::skeleton::{Globals, wrap_pi};
 use crate::soccer::chance;
@@ -680,36 +680,9 @@ impl Skater {
             // The upper one further, or the wrist folds over the stick.
             let out = if k == top { Vec3::new(0.20 * l, -0.10, -0.10) } else { Vec3::new(0.12 * l, -0.22, -0.10) };
             let elbow = shoulder.lerp(p, 0.45) + turn * out * size;
-            let thumb = -up;
-            let f = (p - elbow).reject_from_normalized(thumb).normalize_or(turn * Vec3::Z);
-            // The palm that goes with such fingers and thumb.
-            let n = if k == 0 { f.cross(thumb) } else { thumb.cross(f) };
             let pole = (elbow - shoulder.lerp(p, 0.5)).normalize_or(Vec3::NEG_Y);
-            // The hand may turn round the shaft: it does so towards what is
-            // easier, a little at a time.
-            let aim = |roll: f32| {
-                let n = Quat::from_axis_angle(up, roll) * n;
-                let f = if k == 0 { thumb.cross(n) } else { n.cross(thumb) };
-                // The shaft lies across the palm at a slant, from the heel of
-                // the hand to the first finger, or no wrist could follow it.
-                let f = Quat::from_axis_angle(n, SLANT * l) * f;
-                self.one.palm_on(k, p - n * radius, n, f, pole)
-            };
-            let roll = self.roll[k];
-            let [_, _, fore, wrist] = self.one.joints.arms[k];
-            let fingers = self.one.build.palms[k].fingers;
-            let cost = [-0.12, 0.0, 0.12].map(|d| {
-                let effort = self.one.effort(k, aim(roll + d), g, &mut room);
-                // A straight wrist is the strong one.
-                let bend = (room.pos[wrist] - room.pos[fore]).angle_between(room.rot[wrist] * fingers);
-                effort + 0.8 * bend * bend
-            });
-            let slope = (cost[2] - cost[0]) / 0.24;
-            let curve = ((cost[2] + cost[0] - 2.0 * cost[1]) / 0.0144).max(4.0);
-            let roll = roll + (-slope / curve).clamp(-0.12, 0.12) * (1.0 - (-14.0 * dt).exp());
-            let roll = if k == top { roll.clamp(-1.5, 2.4) } else { roll.clamp(0.1, 1.5) };
-            let aim = aim(roll);
-            self.roll[k] = roll;
+            let round = if k == top { (-1.5, 2.4) } else { (0.1, 1.5) };
+            let aim = self.one.grasp(dt, k, Shaft { at: p, thumb: -up, radius }, (elbow, pole), (&mut self.roll[k], round), g, &mut room);
             self.one.arm_along(k, &[(aim, 1.0)], g);
         }
         Stick { blade, toe, up, shots: self.shots }
@@ -718,8 +691,6 @@ impl Skater {
 
 /// The upper hand stays this far from its shoulder.
 const ROOM: f32 = 0.45;
-/// How far from square the shaft lies across a palm.
-const SLANT: f32 = 0.7;
 
 impl Send {
     /// What the puck must get at `from` to end up where it is aimed, for

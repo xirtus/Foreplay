@@ -35,8 +35,97 @@ pub struct Camera {
     pub lens: f32,
 }
 
+/// A white cloud, as snow dust or mist: how thick it is in each cell of a box, 1/m. Light goes on in it
+/// from bit to bit, mostly forward.
+#[derive(Clone, Default)]
+pub struct Haze {
+    pub from: Vec3,
+    pub cell: f32,
+    pub n: [usize; 3],
+    pub thick: Vec<f32>,
+    /// The thickest cell; [`Scene::ready`] finds it.
+    pub most: f32,
+}
+
+/// Of the light that meets a bit of ice, how much goes on, and how straight.
+const WHITE: f32 = 0.995;
+const FORWARD: f32 = 0.55;
+
+impl Haze {
+    #[allow(dead_code)] // only some pictures have a cloud
+    pub fn new(from: Vec3, cell: f32, n: [usize; 3]) -> Self {
+        Self { from, cell, n, thick: vec![0.0; n[0] * n[1] * n[2]], most: 0.0 }
+    }
+
+    /// Puts something with a shadow of so many m2 there.
+    #[allow(dead_code)]
+    pub fn put(&mut self, p: Vec3, shadow: f32) {
+        let q = (p - self.from) / self.cell - 0.5;
+        let (f, w) = (q.floor(), q - q.floor());
+        for k in 0..8usize {
+            let o = [k & 1, k >> 1 & 1, k >> 2];
+            let at: [i64; 3] = std::array::from_fn(|a| f[a] as i64 + o[a] as i64);
+            if (0..3).all(|a| at[a] >= 0 && at[a] < self.n[a] as i64) {
+                let share: f32 = (0..3).map(|a| if o[a] == 1 { w[a] } else { 1.0 - w[a] }).product();
+                let i = at[0] as usize + self.n[0] * (at[1] as usize + self.n[1] * at[2] as usize);
+                self.thick[i] += shadow * share / self.cell.powi(3);
+            }
+        }
+    }
+
+    fn at(&self, p: Vec3) -> f32 {
+        let q = (p - self.from) / self.cell;
+        if q.min_element() < 0.0 || (0..3).any(|a| q[a] >= self.n[a] as f32) {
+            return 0.0;
+        }
+        self.thick[q.x as usize + self.n[0] * (q.y as usize + self.n[1] * q.z as usize)]
+    }
+
+    /// Where a ray is inside the box.
+    fn span(&self, o: Vec3, d: Vec3, far: f32) -> Option<(f32, f32)> {
+        let to = self.from + Vec3::from(self.n.map(|n| n as f32)) * self.cell;
+        let inv = d.recip();
+        let (a, b) = ((self.from - o) * inv, (to - o) * inv);
+        let (near, end) = (a.min(b).max_element().max(0.0), a.max(b).min_element().min(far));
+        (near < end).then_some((near, end))
+    }
+
+    /// The first bit in the way of a ray.
+    fn meet(&self, o: Vec3, d: Vec3, far: f32, dice: &mut Dice) -> Option<f32> {
+        if self.most <= 0.0 {
+            return None;
+        }
+        let (mut t, end) = self.span(o, d, far)?;
+        loop {
+            t -= (1.0 - dice.roll()).max(1e-9).ln() / self.most;
+            if t >= end {
+                return None;
+            }
+            if dice.roll() * self.most < self.at(o + d * t) {
+                return Some(t);
+            }
+        }
+    }
+
+    /// Light that gets through.
+    fn open(&self, o: Vec3, d: Vec3, far: f32) -> f32 {
+        let Some((near, end)) = self.span(o, d, far) else { return 1.0 };
+        let step = self.cell;
+        let n = ((end - near) / step).ceil();
+        let sum: f32 = (0..n as usize).map(|i| self.at(o + d * (near + (i as f32 + 0.5) * (end - near) / n))).sum();
+        (-sum * (end - near) / n).exp()
+    }
+}
+
+/// How much light goes on by an angle of this cosine, per steradian.
+fn onward(cos: f32) -> f32 {
+    let g = FORWARD;
+    (1.0 - g * g) / (4.0 * PI * (1.0 + g * g - 2.0 * g * cos).powf(1.5))
+}
+
 #[derive(Clone, Default)]
 pub struct Scene {
+    pub haze: Option<Haze>,
     tris: Vec<Tri>,
     nodes: Vec<Node>,
     pub lamps: Vec<Lamp>,
@@ -46,11 +135,34 @@ pub struct Scene {
     pub sky: [Vec3; 2],
     /// What stands still from picture to picture of a film, ready already.
     pub still: Option<std::sync::Arc<Scene>>,
+    /// Things that stand in many places, each made once.
+    pub stands: Vec<Stand>,
+    yard: Vec<Node>,
     /// Less light that comes round by way of mirrors: fewer white dots.
     pub calm: bool,
     /// Some of it is see-through; [`Scene::ready`] looks.
     glass: bool,
 }
+
+/// One more of something, `ready` already, that stands elsewhere.
+#[derive(Clone)]
+pub struct Stand {
+    pub of: std::sync::Arc<Scene>,
+    pub at: Vec3,
+    pub turn: Quat,
+    pub size: f32,
+}
+
+impl Stand {
+    /// A ray as it goes past the thing itself.
+    fn past(&self, o: Vec3, d: Vec3) -> (Vec3, Vec3) {
+        let back = self.turn.inverse();
+        (back * (o - self.at) / self.size, back * d)
+    }
+}
+
+/// Of no [`Stand`].
+const OWN: u32 = u32::MAX;
 
 #[derive(Clone, Copy)]
 struct Node {
@@ -63,6 +175,8 @@ struct Node {
 
 struct Hit {
     t: f32,
+    /// The thing it belongs to, or [`OWN`].
+    stand: u32,
     tri: u32,
     u: f32,
     v: f32,
@@ -120,6 +234,9 @@ impl Scene {
 
     /// Call once, when everything is there.
     pub fn ready(&mut self) {
+        if let Some(h) = &mut self.haze {
+            h.most = h.thick.iter().fold(0.0, |a, b| b.max(a));
+        }
         let mut order: Vec<(Vec3, u32)> = self
             .tris
             .iter()
@@ -134,23 +251,86 @@ impl Scene {
         build(tris, nodes, &mut order, &mut done);
         self.glass = tris.iter().any(|t| matches!(t.stuff, Stuff::Clear { .. }));
         self.tris = done.into_iter().map(|i| tris[i as usize]).collect();
+        // Boxes round what stands about, as triangles that fill them.
+        let boxes: Vec<Tri> = self
+            .stands
+            .iter()
+            .map(|s| {
+                let Node { lo, hi, .. } = s.of.nodes[0];
+                let corner = |k: u32| s.at + s.turn * Vec3::new([lo.x, hi.x][(k & 1) as usize], [lo.y, hi.y][(k >> 1 & 1) as usize], [lo.z, hi.z][(k >> 2) as usize]) * s.size;
+                let (a, b) = (0..8).map(corner).fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(a, b), p| (a.min(p), b.max(p)));
+                Tri { at: [a, b, a], n: [Vec3::Y; 3], c: [Vec3::ZERO; 3], stuff: Stuff::Solid { rough: 1.0, coat: 0.0 } }
+            })
+            .collect();
+        if !boxes.is_empty() {
+            let mut order: Vec<(Vec3, u32)> = boxes.iter().enumerate().map(|(i, t)| ((t.at[0] + t.at[1]) / 2.0, i as u32)).collect();
+            let mut done = vec![];
+            self.yard.clear();
+            build(&boxes, &mut self.yard, &mut order, &mut done);
+            self.stands = done.into_iter().map(|i| self.stands[i as usize].clone()).collect();
+        }
     }
 
     /// Triangles of what stands still are counted on from the others.
-    fn tri(&self, i: u32) -> &Tri {
+    fn tri(&self, h: &Hit) -> Tri {
+        if h.stand != OWN {
+            let s = &self.stands[h.stand as usize];
+            let mut t = s.of.tris[h.tri as usize];
+            t.at = t.at.map(|p| s.at + s.turn * p * s.size);
+            t.n = t.n.map(|n| s.turn * n);
+            return t;
+        }
         let own = self.tris.len() as u32;
         match &self.still {
-            Some(s) if i >= own => &s.tris[(i - own) as usize],
-            _ => &self.tris[i as usize],
+            Some(s) if h.tri >= own => s.tris[(h.tri - own) as usize],
+            _ => self.tris[h.tri as usize],
         }
     }
 
     fn hit(&self, o: Vec3, d: Vec3, most: f32) -> Option<Hit> {
-        let near = self.first(o, d, most);
-        let Some(still) = &self.still else { return near };
-        let far = near.as_ref().map_or(most, |h| h.t);
-        let own = self.tris.len() as u32;
-        still.first(o, d, far).map(|h| Hit { tri: h.tri + own, ..h }).or(near)
+        let mut near = self.first(o, d, most);
+        if let Some(still) = &self.still {
+            let far = near.as_ref().map_or(most, |h| h.t);
+            let own = self.tris.len() as u32;
+            near = still.first(o, d, far).map(|h| Hit { tri: h.tri + own, ..h }).or(near);
+        }
+        self.yard(o, d, |k, s| {
+            let far = near.as_ref().map_or(most, |h| h.t);
+            let (o, d) = s.past(o, d);
+            if let Some(h) = s.of.first(o, d, far / s.size) {
+                near = Some(Hit { t: h.t * s.size, stand: k, ..h });
+            }
+            false
+        });
+        near
+    }
+
+    /// Asks `of` about everything that a ray may meet, until it says yes.
+    fn yard(&self, o: Vec3, d: Vec3, mut of: impl FnMut(u32, &Stand) -> bool) -> bool {
+        if self.stands.is_empty() {
+            return false;
+        }
+        let inv = d.recip();
+        let mut stack = [0u32; 64];
+        let mut top = 1;
+        while top > 0 {
+            top -= 1;
+            let at = stack[top] as usize;
+            let node = &self.yard[at];
+            if !meets(node, o, inv, 1e6) {
+                continue;
+            }
+            if node.count == 0 {
+                stack[top] = node.from;
+                stack[top + 1] = at as u32 + 1;
+                top += 2;
+                continue;
+            }
+            if (node.from..node.from + node.count).any(|i| of(i, &self.stands[i as usize])) {
+                return true;
+            }
+        }
+        false
     }
 
     fn first(&self, o: Vec3, d: Vec3, most: f32) -> Option<Hit> {
@@ -197,7 +377,7 @@ impl Scene {
                 let k = e2.dot(q) / det;
                 if k > 1e-5 && k < far {
                     far = k;
-                    best = Some(Hit { t: k, tri: i, u, v });
+                    best = Some(Hit { t: k, stand: OWN, tri: i, u, v });
                 }
             }
         }
@@ -241,6 +421,10 @@ impl Scene {
             }
         }
         self.still.as_ref().is_some_and(|s| s.blocks(o, d, most))
+            || self.yard(o, d, |_, s| {
+                let (o, d) = s.past(o, d);
+                s.of.blocks(o, d, most / s.size)
+            })
     }
 
     /// How far it is along `d`.
@@ -254,7 +438,7 @@ impl Scene {
         if self.blocks(o, d, most) {
             return Vec3::ZERO;
         }
-        let mut through = Vec3::ONE;
+        let mut through = Vec3::splat(self.haze.as_ref().map_or(1.0, |f| f.open(o, d, most)));
         if !self.glass && self.still.as_ref().is_none_or(|s| !s.glass) {
             return through;
         }
@@ -262,7 +446,7 @@ impl Scene {
             let Some(h) = self.hit(o, d, most) else {
                 return through;
             };
-            let t = self.tri(h.tri);
+            let t = self.tri(&h);
             if !matches!(t.stuff, Stuff::Clear { .. }) {
                 return Vec3::ZERO;
             }
@@ -314,8 +498,31 @@ impl Scene {
         // Lamps are seen straight and in mirrors; else they are sampled.
         let mut sharp = true;
         let mut round = false;
+        let mut bits = 0;
         for bounce in 0..9 {
-            let hit = self.hit(o, d, 1e6);
+            let mut hit = self.hit(o, d, 1e6);
+            if let Some(haze) = &self.haze {
+                while let Some(t) = haze.meet(o, d, hit.as_ref().map_or(1e6, |h| h.t), dice) {
+                    bits += 1;
+                    if bits > 60 {
+                        return sum;
+                    }
+                    o += d * t;
+                    left *= WHITE;
+                    if let Some((to, light, _)) = self.sun {
+                        sum += left * light * onward(d.dot(to)) * self.open(o, to, 1e6);
+                    }
+                    // On in another direction.
+                    let g = FORWARD;
+                    let k = (1.0 - g * g) / (1.0 - g + 2.0 * g * dice.roll());
+                    let cos = ((1.0 + g * g - k * k) / (2.0 * g)).clamp(-1.0, 1.0);
+                    let (a, b) = frame(d);
+                    let (sin, turn) = ((1.0 - cos * cos).sqrt(), dice.roll() * TAU);
+                    d = (d * cos + a * (sin * turn.cos()) + b * (sin * turn.sin())).normalize();
+                    (sharp, round) = (false, true);
+                    hit = self.hit(o, d, 1e6);
+                }
+            }
             let far = hit.as_ref().map_or(1e6, |h| h.t);
             if sharp {
                 for l in &self.lamps {
@@ -335,7 +542,7 @@ impl Scene {
             let Some(h) = hit else {
                 return sum + left * self.sky(d);
             };
-            let t = self.tri(h.tri);
+            let t = self.tri(&h);
             let w = [1.0 - h.u - h.v, h.u, h.v];
             let mix = |x: &[Vec3; 3]| x[0] * w[0] + x[1] * w[1] + x[2] * w[2];
             let p = o + d * h.t;
@@ -492,7 +699,7 @@ impl Scene {
                 let q = Vec2::new(((i % w) as f32 + a) / w as f32 * 2.0 - 1.0, 1.0 - ((i / w) as f32 + b) / h as f32 * 2.0);
                 let d = (ahead + right * (q.x * k * w as f32 / h as f32) + up * (q.y * k)).normalize();
                 if let Some(h) = self.hit(cam.eye, d, 1e6) {
-                    let t = self.tri(h.tri);
+                    let t = self.tri(&h);
                     let m = |x: &[Vec3; 3]| x[0] * (1.0 - h.u - h.v) + x[1] * h.u + x[2] * h.v;
                     let way = m(&t.n).normalize_or(Vec3::Y);
                     c += m(&t.c).clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) * 0.25;

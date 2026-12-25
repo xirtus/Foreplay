@@ -1,0 +1,210 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Snow in the air. What the skis throw up breaks into lumps, crumbs and dust. Lumps fly like thrown
+//! snowballs. Dust would stop within a hand's breadth in still air, but there is so much of it that it
+//! takes the air along: [`Air`] is that wind, which goes on, spreads and dies down, and carries the cloud.
+
+use crate::ski::Skier;
+use bevy_math::Vec3;
+use std::collections::HashMap;
+
+/// Density of a lump of fresh snow that has been thrown, and of the bits that dust is made of, kg/m3.
+pub const LUMP: f32 = 120.0;
+/// Smaller than this it is dust: seen as a cloud, not one by one.
+pub const DUST: f32 = 0.0025;
+
+/// A lump, or a puff of many smaller bits of one size.
+#[derive(Clone, Copy, Debug)]
+pub struct Clump {
+    pub at: Vec3,
+    pub velocity: Vec3,
+    /// Metres across, each bit of it.
+    pub size: f32,
+    /// kg, all together.
+    pub mass: f32,
+}
+
+impl Clump {
+    /// How much light it stops, as the shadow of all its bits, m2.
+    #[must_use]
+    pub fn shadow(&self) -> f32 {
+        1.5 * self.mass / (LUMP * self.size)
+    }
+}
+
+/// The air that the snow moves, in cells.
+#[derive(Clone, Debug, Default)]
+pub struct Air {
+    cells: HashMap<[i32; 3], Vec3>,
+}
+
+impl Air {
+    pub const CELL: f32 = 0.25;
+    const RHO: f32 = 1.1;
+
+    fn cell(p: Vec3) -> [i32; 3] {
+        (p / Self::CELL).floor().as_ivec3().to_array()
+    }
+
+    #[must_use]
+    pub fn at(&self, p: Vec3) -> Vec3 {
+        let q = p / Self::CELL - 0.5;
+        let f = q.floor();
+        let (i, w) = (f.as_ivec3(), q - f);
+        let mut sum = Vec3::ZERO;
+        for k in 0..8 {
+            let o = bevy_math::IVec3::new(k & 1, k >> 1 & 1, k >> 2);
+            let share = Vec3::select(o.cmpeq(bevy_math::IVec3::ONE), w, 1.0 - w).element_product();
+            if let Some(v) = self.cells.get(&(i + o).to_array()) {
+                sum += *v * share;
+            }
+        }
+        sum
+    }
+
+    /// The air goes on where it was going, drags its neighbours along and tires.
+    fn step(&mut self, dt: f32, pushed: HashMap<[i32; 3], Vec3>) {
+        let volume = Self::RHO * Self::CELL.powi(3);
+        for (c, p) in pushed {
+            *self.cells.entry(c).or_default() += p / volume;
+        }
+        let was = std::mem::take(self);
+        let mut to: HashMap<[i32; 3], Vec3> = HashMap::with_capacity(was.cells.len() * 2);
+        let near = |c: [i32; 3]| (0..3).flat_map(move |a| [-1, 1].map(|d| { let mut n = c; n[a] += d; n }));
+        let all: std::collections::HashSet<[i32; 3]> = was.cells.keys().flat_map(|c| near(*c).chain([*c])).collect();
+        for c in all {
+            let p = (Vec3::from(c.map(|i| i as f32)) + 0.5) * Self::CELL;
+            let here = was.at(p);
+            let v = was.at(p - here * dt);
+            let round = near(c).map(|n| was.cells.get(&n).copied().unwrap_or_default()).sum::<Vec3>() / 6.0;
+            // Eddies mix over a tenth of a cell's width times the speed there.
+            let mix = (0.6 * (here.length() + round.length()) * dt / Self::CELL).min(0.5);
+            let v = v.lerp(round, mix) * (1.0 - 0.7 * dt);
+            if v.length_squared() > 0.0025 {
+                to.insert(c, v);
+            }
+        }
+        self.cells = to;
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Spray {
+    pub clumps: Vec<Clump>,
+    pub air: Air,
+    /// No more than this many at once.
+    pub most: usize,
+    /// Moves the air, m/s.
+    pub wind: Vec3,
+    dice: u32,
+}
+
+impl Spray {
+    #[must_use]
+    pub fn new(most: usize) -> Self {
+        Self { clumps: vec![], air: Air::default(), most, wind: Vec3::ZERO, dice: 1 }
+    }
+
+    fn roll(&mut self) -> f32 {
+        self.dice = self.dice.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
+        f32::from(((self.dice >> 12) ^ self.dice) as u16) / 65535.0
+    }
+
+    /// What a skier has just thrown up, in puffs of about `per` kg.
+    pub fn throw(&mut self, s: &Skier, per: f32) {
+        let (kg, way) = s.spray;
+        let n = (kg / per).ceil().min((self.most - self.clumps.len().min(self.most)) as f32) as usize;
+        let (ahead, left) = s.axes();
+        let foot = s.feet() + Vec3::Y * (0.8 * s.sunk);
+        let per = kg / n.max(1) as f32;
+        for _ in 0..n {
+            let r: [f32; 9] = std::array::from_fn(|_| self.roll());
+            // Half of it dust, half of it crumbs and lumps of up to a few centimetres.
+            let size = if r[4] < 0.5 { 0.0003 * 8.0f32.powf(2.0 * r[4]) } else { DUST * 18.0f32.powf(2.0 * r[4] - 1.0) };
+            // One lump may weigh more than a puff; then there are as many fewer of them.
+            let own = LUMP * std::f32::consts::FRAC_PI_6 * size.powi(3);
+            if own > per && r[8] > per / own {
+                continue;
+            }
+            // Where legs and skis go through the snow: by the boots, less toward the tips.
+            let along = (0.55 * (r[0] + r[1]) - 0.25) * 0.5 * s.skis.length;
+            let at = foot + ahead * along + left * (0.55 * (r[2] - 0.5)) + Vec3::Y * (0.10 * r[3]);
+            let out = left * (at - foot).dot(left) * 5.0;
+            let loose = Vec3::new(r[5] - 0.5, r[6] - 0.4, r[7] - 0.5) * (0.4 * way.length());
+            self.clumps.push(Clump { at, velocity: way * (0.55 + 0.6 * r[6]) + out + loose, size, mass: own.max(per) });
+        }
+    }
+
+    /// `dt` seconds on; `ground` is how high the snow lies. Gives back what has landed.
+    pub fn step(&mut self, dt: f32, ground: impl Fn(f32, f32) -> f32) -> Vec<Clump> {
+        let mut down = vec![];
+        let mut pushed: HashMap<[i32; 3], Vec3> = HashMap::new();
+        let mut clumps = std::mem::take(&mut self.clumps);
+        clumps.retain_mut(|c| {
+            let air = self.wind + self.air.at(c.at);
+            // Eddies smaller than a cell.
+            let stir = Vec3::new(self.roll() - 0.5, self.roll() - 0.5, self.roll() - 0.5) * (1.2 * (air - self.wind).length());
+            let off = c.velocity - air - stir;
+            // The drag of a rough ball, and Stokes' for the finest.
+            let k = 0.75 * 1.29 / (LUMP * c.size) * off.length() + 18.0 * 1.7e-5 / (LUMP * c.size * c.size);
+            let now = air + stir + (off - Vec3::Y * (9.81 * dt)) / (1.0 + k * dt);
+            // What the snow loses, the air gets.
+            *pushed.entry(Air::cell(c.at)).or_default() += (c.velocity - Vec3::Y * (9.81 * dt) - now) * c.mass;
+            c.velocity = now;
+            c.at += c.velocity * dt;
+            let up = c.at.y > ground(c.at.x, c.at.z);
+            if !up {
+                down.push(*c);
+            }
+            up
+        });
+        self.clumps = clumps;
+        self.air.step(dt, pushed);
+        down
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fist of snow falls like a stone at first, dust floats down at walking pace or less.
+    #[test]
+    fn dust_hangs_and_lumps_fall() {
+        let fall = |size: f32| {
+            let mut s = Spray::new(4);
+            s.clumps.push(Clump { at: Vec3::Y * 2.0, velocity: Vec3::ZERO, size, mass: 0.0 });
+            let mut t = 0.0;
+            while !s.clumps.is_empty() && t < 60.0 {
+                s.step(1.0 / 60.0, |_, _| 0.0);
+                t += 1.0 / 60.0;
+            }
+            t
+        };
+        let (lump, dust) = (fall(0.05), fall(0.0005));
+        println!("{lump:.2} s, {dust:.2} s");
+        assert!((0.6..0.8).contains(&lump) && dust > 1.5);
+    }
+
+    /// One puff of dust stops at once; a whole shovel of it goes metres, for it takes the air along.
+    #[test]
+    fn much_snow_takes_the_air_along() {
+        let far = |kg: f32| {
+            let mut s = Spray::new(4000);
+            for i in 0..2000 {
+                let r = |k: i32| ((i * k) % 101) as f32 / 101.0 - 0.5;
+                let at = Vec3::new(r(37), 3.0 + r(53), r(71)) * Vec3::new(0.4, 1.0, 0.4);
+                s.clumps.push(Clump { at, velocity: Vec3::X * 8.0, size: 0.0005, mass: kg / 2000.0 });
+            }
+            for _ in 0..30 {
+                s.step(1.0 / 60.0, |_, _| 0.0);
+            }
+            s.clumps.iter().map(|c| c.at.x).sum::<f32>() / s.clumps.len() as f32
+        };
+        let (puff, shovel) = (far(0.0005), far(0.5));
+        println!("{puff:.2} m, {shovel:.2} m");
+        assert!(puff < 0.6 && shovel > 2.0 * puff);
+    }
+}
