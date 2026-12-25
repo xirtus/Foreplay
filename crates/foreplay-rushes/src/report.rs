@@ -6,7 +6,7 @@
 //! that says what was measured, how sure it is, and what is not known.
 
 use crate::film::{Film, Picture, Reel, Square};
-use crate::marks::{Kind, Marks};
+use crate::marks::{Kind, MIDDLE, Marks};
 use crate::measure::Measured;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,6 @@ use std::process::{Command, Stdio};
 
 /// Lines between points, by number of the point.
 const BIRD: [[usize; 2]; 7] = [[0, 1], [1, 8], [2, 5], [2, 3], [3, 4], [5, 6], [6, 7]];
-const SWIMMER: [[usize; 2]; 5] = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5]];
 
 /// Draws what is known of picture `n`: white lines are the solved body, dots
 /// are followed points, full dots are marks, and the ring around a dot is its
@@ -43,9 +42,7 @@ pub fn draw(p: &mut Picture, all: &Measured, n: usize, part: Square) {
             }
         }
         (None, Kind::Swimmer) => {
-            let there: Vec<usize> = (0..SWIMMER.len() + 1)
-                .filter(|s| seen(*s).is_some())
-                .collect();
+            let there: Vec<usize> = MIDDLE.into_iter().filter(|s| seen(*s).is_some()).collect();
             for w in there.windows(2) {
                 if let (Some(a), Some(b)) = (seen(w[0]), seen(w[1])) {
                     p.line(on(a.at), on(b.at), thick, [255, 255, 255]);

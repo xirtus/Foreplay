@@ -45,8 +45,8 @@ impl Clothes {
         for g in &set {
             dressed.wear(&g.design, &g.fabric);
         }
-        for k in 1..=40 {
-            let s = k as f32 / 40.0;
+        for k in 1..=90 {
+            let s = k as f32 / 90.0;
             let pose = Dressed::towards(first, s * s * (3.0 - 2.0 * s));
             dressed.step(&person.pose(&pose).expect("pose"), 1.0 / 60.0);
         }

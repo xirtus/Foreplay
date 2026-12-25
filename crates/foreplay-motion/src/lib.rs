@@ -50,6 +50,9 @@
 //!   moved and turned by the game, cross-faded, like how our people move today.
 //! * [`joints`]: how far human ankles, toes and knees go; [`body`] keeps every
 //!   driven person inside that, whatever asked for the pose.
+//! * [`reflex`]: walking on the ground somebody believes is there. Where they
+//!   are wrong, the foot really meets the curb: scuffs, trips, missed steps,
+//!   and how they catch themselves; more of it when tired or not looking.
 //! * [`riding`]: astride a motorcycle or bicycle, from where its seat, grips
 //!   and pedals are.
 //! * [`using`]: a thing says how it is used, any body does it; [`knacks`] has a
@@ -67,6 +70,9 @@
 //!   whales and sharks that earn their speed with every beat of the tail.
 //! * [`duo`]: moves for two people: greeting, hugging, holding hands, talking,
 //!   arguing; hands land on the other body and do not pass through it.
+//! * [`beat`]: where the music is, for feet and hands that land on it.
+//! * [`dance`]: couples dance waltz, Viennese waltz, foxtrot, quickstep, tango,
+//!   rumba, cha-cha and jive to any music with a steady beat.
 //! * [`using`]: using things: an object says how it is used (where to stand,
 //!   what each hand, foot and the face do, and when) and any body follows it;
 //!   [`knacks`] has a drinking fountain, a bar and a smoke break.
@@ -81,12 +87,14 @@
 pub mod animal;
 pub mod balance;
 pub mod ball;
+pub mod beat;
 pub mod body;
 pub mod buried;
 pub mod bvh;
 pub mod combat;
 pub mod comfort;
 pub mod control;
+pub mod dance;
 pub mod database;
 pub mod duo;
 pub mod face_dynamics;
@@ -101,11 +109,13 @@ pub mod joints;
 pub mod knacks;
 mod limbs;
 pub mod feeling;
+mod figures;
 pub mod metrics;
 pub mod mired;
 pub mod music;
 pub mod own;
 pub mod pack;
+pub mod reflex;
 pub mod riding;
 pub mod rig_instinct;
 pub mod runout;

@@ -16,7 +16,8 @@ struct Tri {
 }
 
 /// A glowing rectangle: middle, two half sides, light. It shines to both
-/// sides and is seen.
+/// sides and is seen. One smaller than a square of 6 cm, like a candle's flame,
+/// is only seen: let something bigger give its light.
 #[derive(Clone, Copy)]
 pub struct Lamp {
     pub at: Vec3,
@@ -34,7 +35,7 @@ pub struct Camera {
     pub lens: f32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Scene {
     tris: Vec<Tri>,
     nodes: Vec<Node>,
@@ -242,6 +243,12 @@ impl Scene {
         self.still.as_ref().is_some_and(|s| s.blocks(o, d, most))
     }
 
+    /// How far it is along `d`.
+    #[allow(dead_code)] // for clips only
+    pub fn far(&self, o: Vec3, d: Vec3) -> f32 {
+        self.hit(o, d, 1e6).map_or(1e6, |h| h.t)
+    }
+
     /// How much light gets from `o` along `d`: glass lets most of it pass.
     fn open(&self, mut o: Vec3, d: Vec3, mut most: f32) -> Vec3 {
         if self.blocks(o, d, most) {
@@ -290,7 +297,7 @@ impl Scene {
                 light,
             );
         }
-        for l in &self.lamps {
+        for l in self.lamps.iter().filter(|l| l.u.cross(l.v).length() > 9e-4) {
             let q = l.at + l.u * (2.0 * dice.roll() - 1.0) + l.v * (2.0 * dice.roll() - 1.0);
             let to = q - p;
             let d2 = to.length_squared().max(1e-4);
@@ -513,6 +520,13 @@ impl Scene {
         rays: u32,
         exposure: f32,
     ) -> Vec<u8> {
+        self.photograph_where(cam, w, h, rays, exposure, |_, _| true)
+    }
+
+    /// The same, of which only the dots (column, row) that are asked for are
+    /// taken; the others stay black. Two scenes have the same grain wherever
+    /// the light goes the same way.
+    pub fn photograph_where(&self, cam: &Camera, w: usize, h: usize, rays: u32, exposure: f32, wanted: impl Fn(usize, usize) -> bool + Sync) -> Vec<u8> {
         let ahead = (cam.target - cam.eye).normalize();
         let right = ahead.cross(Vec3::Y).normalize();
         let up = right.cross(ahead);
@@ -529,6 +543,9 @@ impl Scene {
                     }
                     let row = (0..w)
                         .map(|x| {
+                            if !wanted(x, y) {
+                                return Vec3::ZERO;
+                            }
                             let mut dice = Dice((y * w + x) as u32 ^ 0x5bd1_e995);
                             for _ in 0..3 {
                                 dice.roll();

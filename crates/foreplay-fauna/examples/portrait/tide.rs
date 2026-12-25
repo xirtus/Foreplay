@@ -76,6 +76,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, size: (usize, usize),
         wide,
         close: view == "close",
         opened: false,
+        bare: false,
         clear: 1.5 * kind.reach,
     };
     stage(out, tris, &shot, size, rays);

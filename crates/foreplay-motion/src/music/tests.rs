@@ -143,3 +143,14 @@ fn hands_do_what_players_do() {
     let romance = Musician::plain(Skill::Guitar, &tunes::romance(), 1.72).fingering();
     assert!(romance.iter().take(12).filter(|n| n.1.starts_with("71:")).all(|n| n.1.contains("string 1 fret 7")), "{:?}", &romance[..12]);
 }
+
+#[test]
+fn the_band_and_the_dancers_share_a_clock() {
+    let tune = tunes::groove(8).later(1.0);
+    let clock = tune.clock(4);
+    // The loud snare is on two and four of every bar but the fills.
+    let on = |t: f32| tune.notes.iter().any(|n| n.key == 38 && (n.at - t).abs() < 0.02);
+    for beat in [1.0, 3.0] {
+        assert!(on(clock.seconds(0, beat) as f32) && on(clock.seconds(4, beat) as f32), "beat {beat}");
+    }
+}

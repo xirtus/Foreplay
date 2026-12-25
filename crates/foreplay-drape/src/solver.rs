@@ -295,7 +295,7 @@ impl Cloth {
             (a.0.min(b.0), a.1.max(b.1))
         });
         let place = |i: u32, s: f32| body.from[i as usize].lerp(body.to[i as usize], s);
-        let all = body.to.iter().zip(&body.from).map(|(a, b)| *a - *b).sum::<Vec3>() / (body.to.len().max(1) * steps) as f32;
+        let whole = Whole::new(body, steps);
         self.side.resize(n, Vec3::ZERO);
         let mut skin: Vec<Option<u32>> = vec![None; n];
         for k in 0..steps {
@@ -372,7 +372,7 @@ impl Cloth {
                 }
             }
             self.keep_apart(&near, &was);
-            self.stop_short(&near, &was, all);
+            self.stop_short(&near, &was, &whole, s0);
             for i in 0..n {
                 self.speed[i] = (self.at[i] - was[i]) / h;
             }
@@ -382,11 +382,12 @@ impl Cloth {
     /// Shortens each point's way so that nothing meets. Between two close parts
     /// stands a gap with two flat sides; neither part may use up more than
     /// 45 hundredths of it. Away from each other and past each other is free, and
-    /// so is `all`, the way the wearer goes as a whole.
-    fn stop_short(&mut self, near: &[Touch], was: &[Vec3], all: Vec3) {
+    /// so is the way the wearer goes and turns as a whole.
+    fn stop_short(&mut self, near: &[Touch], was: &[Vec3], whole: &Whole, s: f32) {
         let n = self.at.len();
         let far = 0.45 * SEE * self.span;
-        let go: Vec<Vec3> = self.at.iter().zip(was).map(|(a, b)| (*a - *b - all).clamp_length_max(far)).collect();
+        let all: Vec<Vec3> = was.iter().map(|p| whole.way(*p, s)).collect();
+        let go: Vec<Vec3> = self.at.iter().zip(was).zip(&all).map(|((a, b), all)| (*a - *b - *all).clamp_length_max(far)).collect();
         let mut part = vec![1.0f32; n];
         for t in near {
             let may = 0.45 * (t.gap - 1e-5).max(0.0);
@@ -399,7 +400,7 @@ impl Cloth {
             }
         }
         for i in 0..n {
-            self.at[i] = was[i] + all + go[i] * part[i];
+            self.at[i] = was[i] + all[i] + go[i] * part[i];
         }
     }
 
@@ -689,6 +690,39 @@ impl Cloth {
     }
 }
 
+/// How a wearer goes as a whole in one small step: along, and round the
+/// upright. Without the turn, layers that touch in the crook of an arm would
+/// be left behind by somebody who spins, and the sleeve would come off.
+struct Whole {
+    middle: [Vec3; 2],
+    along: Vec3,
+    /// Sine and cosine less one of the turn.
+    turn: [f32; 2],
+}
+
+impl Whole {
+    fn new(body: &Body, steps: usize) -> Self {
+        let mean = |p: &[Vec3]| p.iter().sum::<Vec3>() / p.len().max(1) as f32;
+        let middle = [mean(&body.from), mean(&body.to)];
+        let (mut across, mut same) = (0.0, 0.0);
+        for (a, b) in body.from.iter().zip(&body.to) {
+            let (a, b) = (*a - middle[0], *b - middle[1]);
+            across += a.z * b.x - a.x * b.z;
+            same += a.x * b.x + a.z * b.z;
+        }
+        let turn = if same > 0.0 || across != 0.0 { across.atan2(same) } else { 0.0 } / steps as f32;
+        Self { middle, along: (middle[1] - middle[0]) / steps as f32, turn: [turn.sin(), turn.cos() - 1.0] }
+    }
+
+    /// Where a point that goes with them gets to from `p`, `s` of the way
+    /// through the step.
+    fn way(&self, p: Vec3, s: f32) -> Vec3 {
+        let r = p - self.middle[0].lerp(self.middle[1], s);
+        let [sin, cos] = self.turn;
+        self.along + Vec3::new(r.x * cos + r.z * sin, 0.0, r.z * cos - r.x * sin)
+    }
+}
+
 fn blend(q: [Vec3; 3], w: Vec3) -> Vec3 {
     q[0] * w.x + q[1] * w.y + q[2] * w.z
 }
@@ -773,6 +807,21 @@ mod tests {
         c.tuck(&mut skin, &[Vec3::Z; 3], 0.002);
         assert!((skin[0].z + 0.002).abs() < 1e-5, "{}", skin[0]);
         assert_eq!(skin[1..], was[1..]);
+    }
+
+    #[test]
+    fn a_wearer_goes_and_turns_as_a_whole() {
+        let from = vec![Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, 1.0, 0.0), Vec3::new(0.0, 2.0, 0.5), Vec3::new(0.2, 1.0, -0.5)];
+        let (turn, go) = (bevy_math::Quat::from_rotation_y(0.1), Vec3::new(0.3, 0.0, 0.1));
+        let to: Vec<Vec3> = from.iter().map(|p| turn * *p + go).collect();
+        let body = Body { from: from.clone(), to: to.clone(), tris: vec![] };
+        let whole = Whole::new(&body, 20);
+        for (mut p, end) in from.into_iter().zip(to) {
+            for k in 0..20 {
+                p += whole.way(p, k as f32 / 20.0);
+            }
+            assert!(p.distance(end) < 1e-3, "{p} instead of {end}");
+        }
     }
 
     #[test]

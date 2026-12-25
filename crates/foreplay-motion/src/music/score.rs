@@ -4,6 +4,7 @@
 
 //! The notes: what is heard and what the hands do both come from here.
 
+use crate::beat::Beat;
 use std::collections::HashMap;
 
 /// One note, or one stroke on a drum.
@@ -47,6 +48,15 @@ impl Score {
     pub fn new(mut notes: Vec<Note>, beat: f32) -> Self {
         notes.sort_by(|a, b| a.at.total_cmp(&b.at).then(a.key.cmp(&b.key)));
         Self { notes, pedal: vec![], beat }
+    }
+
+    /// The clock of this music, for whoever dances or claps to it. The first
+    /// note is taken for the one; where it is not, say so with
+    /// [`Beat::starting`].
+    #[must_use]
+    pub fn clock(&self, per_bar: u32) -> Beat {
+        let first = self.notes.first().map_or(0.0, |n| n.at);
+        Beat::new(60.0 / f64::from(self.beat), per_bar).starting(first.into())
     }
 
     /// Until the last note ends.

@@ -174,7 +174,7 @@ impl Shape {
     }
 
     /// Points all over the skin.
-    fn skin<'a>(&'a self, g: &'a Globals) -> impl Iterator<Item = Vec3> + 'a {
+    pub(crate) fn skin<'a>(&'a self, g: &'a Globals) -> impl Iterator<Item = Vec3> + 'a {
         self.rings.iter().flat_map(move |k| {
             k.r.iter().enumerate().map(move |(s, r)| {
                 let way = s as f32 / SPOKES as f32 * TAU;
